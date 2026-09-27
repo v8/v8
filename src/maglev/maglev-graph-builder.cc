@@ -4584,12 +4584,9 @@ MaybeReduceResult MaglevGraphBuilder::TryBuildPropertyLoad(
     case compiler::PropertyAccessInfo::kTypedArrayLength: {
       CHECK(!IsRabGsabTypedArrayElementsKind(access_info.elements_kind()));
       if (receiver != lookup_start_object) {
-        // We're accessing the TypedArray length via a prototype (a TypedArray
-        // object in the prototype chain, objects below it not having a "length"
-        // property, reading via super.length). That will throw a TypeError.
-        // This should never occur in any realistic code, so we can deopt here
-        // instead of implementing special handling for it.
-        return reducer_.EmitUnconditionalDeopt(DeoptimizeReason::kWrongMap);
+        // The getter uses the receiver, which may itself be a TypedArray.
+        // The access info only describes the lookup-start object.
+        return {};
       }
       if (!broker()->dependencies()->DependOnArrayBufferDetachingProtector()) {
         RETURN_IF_ABORT(AddNewNode<CheckTypedArrayValid>(
