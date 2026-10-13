@@ -5366,6 +5366,13 @@ void Simulator::VisitNEON3Extension(Instruction* instr) {
       }
 
       break;
+    case NEON_UDOT:
+      if (vf == kFormat4S || vf == kFormat2S) {
+        udot(vf, rd, rn, rm);
+      } else {
+        VisitUnallocated(instr);
+      }
+      break;
     default:
       UNIMPLEMENTED();
   }

@@ -9025,7 +9025,8 @@ struct Simd128ConstantOp : FixedArityOperationT<0, Simd128ConstantOp> {
   V(F16x8Lt)                                       \
   V(F16x8Le)                                       \
   V(I32x4AddPairwise)                              \
-  V(I32x4DotI8x16S)
+  V(I32x4DotI8x16S)                                \
+  V(I32x4DotI8x16U)
 
 #define FOREACH_SIMD_128_BINARY_OPCODE(V)     \
   FOREACH_SIMD_128_BINARY_MANDATORY_OPCODE(V) \
@@ -9095,6 +9096,7 @@ struct Simd128BinopOp : FixedArityOperationT<2, Simd128BinopOp> {
       case Kind::kI16x8DotI8x16I7x16S:
       case Kind::kI32x4AddPairwise:
       case Kind::kI32x4DotI8x16S:
+      case Kind::kI32x4DotI8x16U:
         return false;
       case Kind::kI8x16Eq:
       case Kind::kI8x16Ne:

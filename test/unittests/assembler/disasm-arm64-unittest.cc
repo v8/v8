@@ -4103,6 +4103,10 @@ TEST_F(DisasmArm64Test, neon_3different) {
             "sdot v11.2s, v20.8b, v25.8b");
     COMPARE(Sdot(v26.V4S(), v5.V16B(), v14.V16B()),
             "sdot v26.4s, v5.16b, v14.16b");
+    COMPARE(Udot(v11.V2S(), v20.V8B(), v25.V8B()),
+            "udot v11.2s, v20.8b, v25.8b");
+    COMPARE(Udot(v26.V4S(), v5.V16B(), v14.V16B()),
+            "udot v26.4s, v5.16b, v14.16b");
   }
 
   CLEANUP();

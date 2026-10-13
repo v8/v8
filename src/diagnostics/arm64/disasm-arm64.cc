@@ -2281,6 +2281,7 @@ void DisassemblingDecoder::VisitNEON3Extension(Instruction* instr) {
 
   switch (instr->Mask(NEON3ExtensionMask)) {
     case NEON_SDOT:
+    case NEON_UDOT:
       if (instr->NEONSize() != 2) {
         VisitUnallocated(instr);
         return;
@@ -2288,7 +2289,7 @@ void DisassemblingDecoder::VisitNEON3Extension(Instruction* instr) {
 
       form = instr->Bit(30) == 1 ? "'Vd.4s, 'Vn.16b, 'Vm.16b"
                                  : "'Vd.2s, 'Vn.8b, 'Vm.8b";
-      mnemonic = "sdot";
+      mnemonic = instr->Mask(NEON3ExtensionMask) == NEON_SDOT ? "sdot" : "udot";
       break;
     default:
       form = "(NEON3Extension)";

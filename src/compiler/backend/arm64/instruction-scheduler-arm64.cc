@@ -188,6 +188,7 @@ ArchInstResource InstructionScheduler::GetInstructionResource(
     case kArm64I32x4UConvertF32x4:
     case kArm64I32x4BitMask:
     case kArm64I32x4DotI8x16AddS:
+    case kArm64I32x4DotI8x16AddU:
     case kArm64IAddv:
     case kArm64IAddp:
     case kArm64IAddpScalar:
@@ -699,6 +700,7 @@ int InstructionScheduler::GetTargetInstructionFlags(
     case kArm64I32x4UConvertF32x4:
     case kArm64I32x4BitMask:
     case kArm64I32x4DotI8x16AddS:
+    case kArm64I32x4DotI8x16AddU:
     case kArm64IAddv:
     case kArm64IAddp:
     case kArm64IAddpScalar:
@@ -1144,6 +1146,7 @@ int InstructionScheduler::GetInstructionLatency(const Instruction* instr) {
     case kArm64Mla:
     case kArm64Mls:
     case kArm64I32x4DotI8x16AddS:
+    case kArm64I32x4DotI8x16AddU:
       return kSimdMultiplyLatency;
 
     case kArm64IAddv:

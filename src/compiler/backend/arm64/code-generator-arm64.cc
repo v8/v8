@@ -3599,6 +3599,15 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
               i.InputSimd128Register(1).V16B());
       break;
     }
+    case kArm64I32x4DotI8x16AddU: {
+      DCHECK(CpuFeatures::IsSupported(DOTPROD));
+      CpuFeatureScope scope(masm(), DOTPROD);
+
+      DCHECK_EQ(i.OutputSimd128Register(), i.InputSimd128Register(2));
+      __ Udot(i.OutputSimd128Register().V4S(), i.InputSimd128Register(0).V16B(),
+              i.InputSimd128Register(1).V16B());
+      break;
+    }
     case kArm64IExtractLaneU: {
       VectorFormat f =
           VectorFormatFillQ(LaneSizeBits(LaneSizeField::decode(opcode)));

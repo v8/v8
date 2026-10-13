@@ -2156,6 +2156,8 @@ class Simulator : public SimulatorBase {
                      bool is_src1_signed, bool is_src2_signed);
   LogicVRegister sdot(VectorFormat vform, LogicVRegister dst,
                       const LogicVRegister& src1, const LogicVRegister& src2);
+  LogicVRegister udot(VectorFormat vform, LogicVRegister dst,
+                      const LogicVRegister& src1, const LogicVRegister& src2);
   LogicVRegister sqdmulh(VectorFormat vform, LogicVRegister dst,
                          const LogicVRegister& src1,
                          const LogicVRegister& src2);

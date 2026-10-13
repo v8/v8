@@ -5592,16 +5592,25 @@ void InstructionSelector::VisitI32x4DotI8x16I7x16AddS(OpIndex node) {
   }
 }
 
-void InstructionSelector::VisitI32x4DotI8x16S(OpIndex node) {
+void VisitI32x4DotI8x16(InstructionSelector* selector, OpIndex node,
+                        ArchOpcode opcode) {
   DCHECK(CpuFeatures::IsSupported(DOTPROD));
-  Arm64OperandGenerator g(this);
-  const Simd128BinopOp& op = Cast<Simd128BinopOp>(node);
+  Arm64OperandGenerator g(selector);
+  const Simd128BinopOp& op = selector->Cast<Simd128BinopOp>(node);
   InstructionOperand left = g.UseUniqueRegister(op.left());
   InstructionOperand right = g.UseUniqueRegister(op.right());
   InstructionOperand acc = g.TempSimd128Register();
-  Emit(kArm64S128Const, acc, g.UseImmediate(0), g.UseImmediate(0),
-       g.UseImmediate(0), g.UseImmediate(0));
-  Emit(kArm64I32x4DotI8x16AddS, g.DefineSameAsInput(node, 2), left, right, acc);
+  selector->Emit(kArm64S128Const, acc, g.UseImmediate(0), g.UseImmediate(0),
+                 g.UseImmediate(0), g.UseImmediate(0));
+  selector->Emit(opcode, g.DefineSameAsInput(node, 2), left, right, acc);
+}
+
+void InstructionSelector::VisitI32x4DotI8x16S(OpIndex node) {
+  VisitI32x4DotI8x16(this, node, kArm64I32x4DotI8x16AddS);
+}
+
+void InstructionSelector::VisitI32x4DotI8x16U(OpIndex node) {
+  VisitI32x4DotI8x16(this, node, kArm64I32x4DotI8x16AddU);
 }
 
 void VisitDot(InstructionSelector* selector, OpIndex node, int lane_size) {
@@ -6690,31 +6699,30 @@ void InstructionSelector::VisitI32x4Add(OpIndex node) {
                  this, node, LaneSize::kL32)) {
     return;
   } else {
-    Arm64OperandGenerator g(this);
     const Simd128BinopOp& binop = Get(node).Cast<Simd128BinopOp>();
-    if (CanCover(node, binop.left())) {
-      if (auto dot = Get(binop.left()).TryCast<Simd128BinopOp>()) {
-        if (dot->kind == Simd128BinopOp::Kind::kI32x4DotI8x16S) {
-          InstructionOperand left = g.UseRegister(dot->left());
-          InstructionOperand right = g.UseRegister(dot->right());
-          InstructionOperand acc = g.UseRegister(binop.right());
-          Emit(kArm64I32x4DotI8x16AddS, g.DefineSameAsInput(node, 2), left,
-               right, acc);
-          return;
+    auto TryEmitDotAdd = [this, node](OpIndex dot_node, OpIndex acc_node) {
+      if (CanCover(node, dot_node)) {
+        if (const auto* dot = Get(dot_node).TryCast<Simd128BinopOp>()) {
+          using Kind = Simd128BinopOp::Kind;
+          if (dot->kind ==
+              any_of(Kind::kI32x4DotI8x16S, Kind::kI32x4DotI8x16U)) {
+            ArchOpcode opcode = dot->kind == Kind::kI32x4DotI8x16S
+                                    ? kArm64I32x4DotI8x16AddS
+                                    : kArm64I32x4DotI8x16AddU;
+            Arm64OperandGenerator g(this);
+            InstructionOperand left = g.UseRegister(dot->left());
+            InstructionOperand right = g.UseRegister(dot->right());
+            InstructionOperand acc = g.UseRegister(acc_node);
+            Emit(opcode, g.DefineSameAsInput(node, 2), left, right, acc);
+            return true;
+          }
         }
       }
-    }
-    if (CanCover(node, binop.right())) {
-      if (auto dot = Get(binop.right()).TryCast<Simd128BinopOp>()) {
-        if (dot->kind == Simd128BinopOp::Kind::kI32x4DotI8x16S) {
-          InstructionOperand left = g.UseRegister(dot->left());
-          InstructionOperand right = g.UseRegister(dot->right());
-          InstructionOperand acc = g.UseRegister(binop.left());
-          Emit(kArm64I32x4DotI8x16AddS, g.DefineSameAsInput(node, 2), left,
-               right, acc);
-          return;
-        }
-      }
+      return false;
+    };
+    if (TryEmitDotAdd(binop.left(), binop.right()) ||
+        TryEmitDotAdd(binop.right(), binop.left())) {
+      return;
     }
     if (TryEmitSumOfDotProducts(this, node)) {
       return;

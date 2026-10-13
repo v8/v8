@@ -142,6 +142,7 @@ namespace compiler {
   V(Arm64I32x4UConvertF32x4)            \
   V(Arm64I32x4BitMask)                  \
   V(Arm64I32x4DotI8x16AddS)             \
+  V(Arm64I32x4DotI8x16AddU)             \
   V(Arm64IAddv)                         \
   V(Arm64IAddp)                         \
   V(Arm64IAddpScalar)                   \

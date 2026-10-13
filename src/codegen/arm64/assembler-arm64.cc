@@ -1878,6 +1878,14 @@ void Assembler::sdot(const VRegister& vd, const VRegister& vn,
   Emit(VFormat(vd) | NEON_SDOT | Rm(vm) | Rn(vn) | Rd(vd));
 }
 
+void Assembler::udot(const VRegister& vd, const VRegister& vn,
+                     const VRegister& vm) {
+  DCHECK(IsEnabled(DOTPROD));
+  DCHECK((vn.Is16B() && vd.Is4S()) || (vn.Is8B() && vd.Is2S()));
+  DCHECK(AreSameFormat(vn, vm));
+  Emit(VFormat(vd) | NEON_UDOT | Rm(vm) | Rn(vn) | Rd(vd));
+}
+
 void Assembler::NEON3DifferentL(const VRegister& vd, const VRegister& vn,
                                 const VRegister& vm, NEON3DifferentOp vop) {
   DCHECK(AreSameFormat(vn, vm));

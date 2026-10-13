@@ -3382,18 +3382,25 @@ TEST_F(TurboshaftInstructionSelectorTest, I32x4DotI8x16I7x16AddS) {
   }
 }
 
-TEST_F(TurboshaftInstructionSelectorTest, I32x4DotI8x16S) {
+using TurboshaftInstructionSelectorDotTest =
+    TurboshaftInstructionSelectorTestWithParam<bool>;
+
+TEST_P(TurboshaftInstructionSelectorDotTest, I32x4DotI8x16) {
   if (!CpuFeatures::IsSupported(DOTPROD)) return;
 
+  const bool is_unsigned = GetParam();
   StreamBuilder m(this, MachineType::Simd128(), MachineType::Simd128(),
                   MachineType::Simd128());
-  V<Simd128> dot = m.I32x4DotI8x16S(m.Parameter(0), m.Parameter(1));
+  V<Simd128> dot = is_unsigned
+                       ? m.I32x4DotI8x16U(m.Parameter(0), m.Parameter(1))
+                       : m.I32x4DotI8x16S(m.Parameter(0), m.Parameter(1));
   m.Return(dot);
   Stream s = m.Build();
 
   ASSERT_EQ(2U, s.size());
   EXPECT_EQ(kArm64S128Const, s[0]->arch_opcode());
-  EXPECT_EQ(kArm64I32x4DotI8x16AddS, s[1]->arch_opcode());
+  EXPECT_EQ(is_unsigned ? kArm64I32x4DotI8x16AddU : kArm64I32x4DotI8x16AddS,
+            s[1]->arch_opcode());
   EXPECT_EQ(3U, s[1]->InputCount());
   EXPECT_EQ(1U, s[1]->OutputCount());
   EXPECT_EQ(s.ToVreg(m.Parameter(0)), s.ToVreg(s[1]->InputAt(0)));
@@ -3401,17 +3408,21 @@ TEST_F(TurboshaftInstructionSelectorTest, I32x4DotI8x16S) {
   EXPECT_EQ(s.ToVreg(s[0]->Output()), s.ToVreg(s[1]->InputAt(2)));
 }
 
-TEST_F(TurboshaftInstructionSelectorTest, I32x4AddWithDotI8x16SOnLeft) {
+TEST_P(TurboshaftInstructionSelectorDotTest, I32x4AddWithDotI8x16OnLeft) {
   if (!CpuFeatures::IsSupported(DOTPROD)) return;
 
+  const bool is_unsigned = GetParam();
   StreamBuilder m(this, MachineType::Simd128(), MachineType::Simd128(),
                   MachineType::Simd128(), MachineType::Simd128());
-  V<Simd128> dot = m.I32x4DotI8x16S(m.Parameter(0), m.Parameter(1));
+  V<Simd128> dot = is_unsigned
+                       ? m.I32x4DotI8x16U(m.Parameter(0), m.Parameter(1))
+                       : m.I32x4DotI8x16S(m.Parameter(0), m.Parameter(1));
   m.Return(m.I32x4Add(dot, m.Parameter(2)));
   Stream s = m.Build();
 
   ASSERT_EQ(1U, s.size());
-  EXPECT_EQ(kArm64I32x4DotI8x16AddS, s[0]->arch_opcode());
+  EXPECT_EQ(is_unsigned ? kArm64I32x4DotI8x16AddU : kArm64I32x4DotI8x16AddS,
+            s[0]->arch_opcode());
   EXPECT_EQ(3U, s[0]->InputCount());
   EXPECT_EQ(1U, s[0]->OutputCount());
   EXPECT_EQ(s.ToVreg(m.Parameter(0)), s.ToVreg(s[0]->InputAt(0)));
@@ -3419,23 +3430,31 @@ TEST_F(TurboshaftInstructionSelectorTest, I32x4AddWithDotI8x16SOnLeft) {
   EXPECT_EQ(s.ToVreg(m.Parameter(2)), s.ToVreg(s[0]->InputAt(2)));
 }
 
-TEST_F(TurboshaftInstructionSelectorTest, I32x4AddWithDotI8x16SOnRight) {
+TEST_P(TurboshaftInstructionSelectorDotTest, I32x4AddWithDotI8x16OnRight) {
   if (!CpuFeatures::IsSupported(DOTPROD)) return;
 
+  const bool is_unsigned = GetParam();
   StreamBuilder m(this, MachineType::Simd128(), MachineType::Simd128(),
                   MachineType::Simd128(), MachineType::Simd128());
-  V<Simd128> dot = m.I32x4DotI8x16S(m.Parameter(1), m.Parameter(2));
+  V<Simd128> dot = is_unsigned
+                       ? m.I32x4DotI8x16U(m.Parameter(1), m.Parameter(2))
+                       : m.I32x4DotI8x16S(m.Parameter(1), m.Parameter(2));
   m.Return(m.I32x4Add(m.Parameter(0), dot));
   Stream s = m.Build();
 
   ASSERT_EQ(1U, s.size());
-  EXPECT_EQ(kArm64I32x4DotI8x16AddS, s[0]->arch_opcode());
+  EXPECT_EQ(is_unsigned ? kArm64I32x4DotI8x16AddU : kArm64I32x4DotI8x16AddS,
+            s[0]->arch_opcode());
   EXPECT_EQ(3U, s[0]->InputCount());
   EXPECT_EQ(1U, s[0]->OutputCount());
   EXPECT_EQ(s.ToVreg(m.Parameter(1)), s.ToVreg(s[0]->InputAt(0)));
   EXPECT_EQ(s.ToVreg(m.Parameter(2)), s.ToVreg(s[0]->InputAt(1)));
   EXPECT_EQ(s.ToVreg(m.Parameter(0)), s.ToVreg(s[0]->InputAt(2)));
 }
+
+INSTANTIATE_TEST_SUITE_P(TurboshaftInstructionSelectorTest,
+                         TurboshaftInstructionSelectorDotTest,
+                         ::testing::Bool());
 
 TEST_F(TurboshaftInstructionSelectorTest, I16x8DotI8x16I7x16S) {
   StreamBuilder m(this, MachineType::Simd128(), MachineType::Simd128(),

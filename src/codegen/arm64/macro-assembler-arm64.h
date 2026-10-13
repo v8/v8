@@ -527,6 +527,7 @@ class V8_EXPORT_PRIVATE MacroAssembler : public MacroAssemblerBase {
   V(uaddl, Uaddl)                \
   V(uaddw2, Uaddw2)              \
   V(uaddw, Uaddw)                \
+  V(udot, Udot)                  \
   V(uhadd, Uhadd)                \
   V(uhsub, Uhsub)                \
   V(umaxp, Umaxp)                \
