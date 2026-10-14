@@ -135,6 +135,7 @@ specific_include_rules = {
     "+include/libplatform/v8-tracing.h",
     "+perfetto/tracing/track_event.h",
     "+perfetto/tracing/track_event_legacy.h",
+    "+third_party/partition_alloc/src/partition_alloc/partition_address_space.h",
     "+third_party/partition_alloc/src/partition_alloc/partition_alloc.h",
     "+third_party/partition_alloc/src/partition_alloc/partition_root.h",
     "+third_party/partition_alloc/src/partition_alloc/shim/allocator_shim_default_dispatch_to_partition_alloc.h"

@@ -802,10 +802,8 @@ if (v8_enable_short_builtin_calls &&
 if (v8_enable_sandbox == "") {
   # TODO(saelo, v8:11880) remove dependency on v8_enable_external_code_space
   # once that is enabled everywhere by default.
-  # TODO(chromium:1325784) the sandbox is not currently supported in Chromium
-  # on Fuchsia.
-  v8_enable_sandbox = v8_enable_pointer_compression_shared_cage &&
-                      v8_enable_external_code_space && target_os != "fuchsia"
+  v8_enable_sandbox =
+      v8_enable_pointer_compression_shared_cage && v8_enable_external_code_space
 }
 
 if (v8_enable_generated_code_validator == "") {

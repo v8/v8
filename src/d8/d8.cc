@@ -110,9 +110,13 @@
 #endif  // V8_ENABLE_SPARKPLUG
 
 #ifdef V8_ENABLE_PARTITION_ALLOC
+#include "third_party/partition_alloc/src/partition_alloc/partition_address_space.h"
 #include "third_party/partition_alloc/src/partition_alloc/partition_alloc.h"
 #include "third_party/partition_alloc/src/partition_alloc/partition_root.h"
 #include "third_party/partition_alloc/src/partition_alloc/shim/allocator_shim_default_dispatch_to_partition_alloc.h"
+#if PA_BUILDFLAG(IS_FUCHSIA)
+#include <lib/zx/vmar.h>
+#endif  // PA_BUILDFLAG(IS_FUCHSIA)
 #endif  // V8_ENABLE_PARTITION_ALLOC
 
 #if V8_OS_POSIX
@@ -469,10 +473,15 @@ class PAInSandboxAllocator final : public v8::Allocator {
     // region start is initialized and the configurable pool allocations do have
     // out-of-line metadata.
     partition_alloc::internal::PartitionAddressSpace::Init();
-    partition_alloc::internal::PartitionAddressSpace::InitConfigurablePool(
-        pool_base, pool_size,
-        sandbox->address_space()->ActiveMemoryProtectionKey().value_or(
-            partition_alloc::internal::kInvalidPkey));
+    partition_alloc::internal::PartitionAddressSpace::InitConfigurablePool({
+        .pool_base = pool_base,
+        .size = pool_size,
+        .pkey = sandbox->address_space()->ActiveMemoryProtectionKey().value_or(
+            partition_alloc::internal::kInvalidPkey),
+#if PA_BUILDFLAG(IS_FUCHSIA)
+        .vmar = zx::unowned_vmar(sandbox->address_space()->GetVmarHandle()),
+#endif  // PA_BUILDFLAG(IS_FUCHSIA)
+    });
 
     partition_alloc::PartitionOptions opts;
     opts.backup_ref_ptr = partition_alloc::PartitionOptions::kDisabled;
