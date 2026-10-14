@@ -16,6 +16,7 @@
 #include "src/compiler/turboshaft/copying-phase.h"
 #include "src/compiler/turboshaft/index.h"
 #include "src/compiler/turboshaft/operations.h"
+#include "src/compiler/turboshaft/opmasks.h"
 #include "src/compiler/turboshaft/representations.h"
 #include "src/compiler/turboshaft/utils.h"
 
@@ -290,6 +291,61 @@ class InstructionSelectionNormalizationReducer : public Next {
 
  private:
 #if V8_ENABLE_SIMD128 && V8_TARGET_ARCH_ARM64
+  // Return the unmasked value if truncation makes the AND redundant,
+  // `input` if the AND must be kept, or std::nullopt if a lane may saturate.
+  std::optional<V<Simd128>> TryMatchTruncatingMask(V<Simd128> input,
+                                                   Simd128BinopOp::Kind kind) {
+    const OperationMatcher& matcher = __ matcher();
+    const Simd128BinopOp* bitwise_and =
+        matcher.TryCast<Opmask::kSimd128And>(input);
+    if (!bitwise_and) return std::nullopt;
+    V<Simd128> value = bitwise_and->left();
+    const Simd128ConstantOp* mask =
+        matcher.TryCast<Simd128ConstantOp>(bitwise_and->right());
+    if (!mask) {
+      value = bitwise_and->right();
+      mask = matcher.TryCast<Simd128ConstantOp>(bitwise_and->left());
+    }
+    if (!mask) return std::nullopt;
+    std::array<uint8_t, kSimd128Size> range_mask;
+    switch (kind) {
+      case Simd128BinopOp::Kind::kI8x16UConvertI16x8:
+        range_mask = {0xff, 0, 0xff, 0, 0xff, 0, 0xff, 0,
+                      0xff, 0, 0xff, 0, 0xff, 0, 0xff, 0};
+        break;
+      case Simd128BinopOp::Kind::kI8x16SConvertI16x8:
+        range_mask = {0x7f, 0, 0x7f, 0, 0x7f, 0, 0x7f, 0,
+                      0x7f, 0, 0x7f, 0, 0x7f, 0, 0x7f, 0};
+        break;
+      case Simd128BinopOp::Kind::kI16x8UConvertI32x4:
+        range_mask = {0xff, 0xff, 0, 0, 0xff, 0xff, 0, 0,
+                      0xff, 0xff, 0, 0, 0xff, 0xff, 0, 0};
+        break;
+      case Simd128BinopOp::Kind::kI16x8SConvertI32x4:
+        range_mask = {0xff, 0x7f, 0, 0, 0xff, 0x7f, 0, 0,
+                      0xff, 0x7f, 0, 0, 0xff, 0x7f, 0, 0};
+        break;
+      default:
+        UNREACHABLE();
+    }
+
+    // Check that no masked lane needs saturation.
+    for (int byte = 0; byte < kSimd128Size; ++byte) {
+      if (mask->value[byte] > range_mask[byte]) {
+        return std::nullopt;
+      }
+    }
+
+    // Drop the AND when it only clears bits discarded by truncation.
+    if (kind == any_of(Simd128BinopOp::Kind::kI8x16UConvertI16x8,
+                       Simd128BinopOp::Kind::kI16x8UConvertI32x4) &&
+        mask->value == range_mask) {
+      return value;
+    }
+    // The AND clears a bit that truncation preserves, keep the AND.
+    return input;
+  }
+
   // This function returns
   //  * The unshifted value if truncation makes both shifts redundant.
   //  * `input` if truncation is safe but the shifts must be kept.
@@ -354,6 +410,10 @@ class InstructionSelectionNormalizationReducer : public Next {
     if (const auto* constant = matcher.TryCast<Simd128ConstantOp>(input);
         constant && constant->IsZero()) {
       return input;
+    }
+    if (std::optional<V<Simd128>> masked =
+            TryMatchTruncatingMask(input, kind)) {
+      return masked;
     }
     return TryMatchTruncatingShift(input, kind);
   }

@@ -19,6 +19,22 @@ const TruncateConfigs = [
     shl: kExprI16x8Shl,
     shrS: kExprI16x8ShrS,
     shrU: kExprI16x8ShrU,
+
+    unsignedMask: {
+      value: 0xff,
+      bytes: [0xff, 0, 0xff, 0, 0xff, 0, 0xff, 0,
+              0xff, 0, 0xff, 0, 0xff, 0, 0xff, 0],
+    },
+    signedMask: {
+      value: 0x7f,
+      bytes: [0x7f, 0, 0x7f, 0, 0x7f, 0, 0x7f, 0,
+              0x7f, 0, 0x7f, 0, 0x7f, 0, 0x7f, 0],
+    },
+    outOfRangeMask: {
+      value: 0x817f,
+      bytes: [0x7f, 0x81, 0x7f, 0x81, 0x7f, 0x81, 0x7f, 0x81,
+              0x7f, 0x81, 0x7f, 0x81, 0x7f, 0x81, 0x7f, 0x81],
+    },
   },
   {
     laneBits: 32,
@@ -31,6 +47,22 @@ const TruncateConfigs = [
     shl: kExprI32x4Shl,
     shrS: kExprI32x4ShrS,
     shrU: kExprI32x4ShrU,
+
+    unsignedMask: {
+      value: 0xffff,
+      bytes: [0xff, 0xff, 0, 0, 0xff, 0xff, 0, 0,
+              0xff, 0xff, 0, 0, 0xff, 0xff, 0, 0],
+    },
+    signedMask: {
+      value: 0x7fff,
+      bytes: [0xff, 0x7f, 0, 0, 0xff, 0x7f, 0, 0,
+              0xff, 0x7f, 0, 0, 0xff, 0x7f, 0, 0],
+    },
+    outOfRangeMask: {
+      value: 0x80017fff,
+      bytes: [0xff, 0x7f, 1, 0x80, 0xff, 0x7f, 1, 0x80,
+              0xff, 0x7f, 1, 0x80, 0xff, 0x7f, 1, 0x80],
+    },
   },
 ];
 
@@ -38,13 +70,60 @@ const TruncateConfigs = [
 const left = [...wasmI32Const(0), ...SimdInstr(kExprS128LoadMem), 0, 0];
 const right = [...wasmI32Const(16), ...SimdInstr(kExprS128LoadMem), 0, 0];
 const resultOffset = 32;
+const zero = wasmS128Const(new Array(16).fill(0));
+
+function narrowName(laneBits, signed) {
+  return `i${laneBits}_narrow${signed ? 'S' : 'U'}`;
+}
+
+function addPairTests(cases, pair, values, zeroValues) {
+  cases.push(pair);
+  cases.push({
+    ...pair, name: pair.name + '_zero_high', high: zero, highValues: zeroValues,
+  });
+
+  // An unmodified input can still require saturation on either side.
+  cases.push({
+    ...pair, name: pair.name + '_left_only', high: right, highValues: values,
+  });
+  cases.push({
+    ...pair, name: pair.name + '_right_only', low: left, lowValues: values,
+  });
+}
+
+// The out-of-range mask preserves the first bit above the narrow lane and
+// the source sign bit, so the masked value can saturate in either direction.
+function addMaskTests(config, cases, signed) {
+  const {values, unsignedMask, signedMask, outOfRangeMask} = config;
+  const name = narrowName(config.laneBits, signed);
+  const and = SimdInstr(kExprS128And);
+  const zeroValues = new Array(values.length).fill(0);
+  const shifted = shiftCase(config, {signed, shr: config.narrowBits});
+  for (const mask of [unsignedMask, signedMask, outOfRangeMask]) {
+    const constant = wasmS128Const(mask.bytes);
+    const masked = values.map(value => value & mask.value);
+    const pair = {
+      name: `${name}_mask0x${mask.value.toString(16)}`,
+      signed,
+      low: [...left, ...constant, ...and],
+      high: [...constant, ...right, ...and],
+      lowValues: masked,
+      highValues: masked,
+    };
+    addPairTests(cases, pair, values, zeroValues);
+    cases.push({
+      ...pair, name: pair.name + '_shift_high',
+      high: shifted.high, highValues: shifted.highValues,
+    });
+  }
+}
 
 // Apply Shr{S,U}(v, shr) and Shr{S,U}(Shl(v, shl), shr) to both inputs.
 // For signed i16 -> i8, (x << 8) >> 8 preserves the low byte.
 // (x << 8) >> 9 also fits in i8 but changes the low byte.
 function shiftCase(config, {signed, shl, shr, arithmetic = signed}) {
   const {laneBits, values} = config;
-  let name = signed ? 'narrowS' : 'narrowU';
+  let name = narrowName(laneBits, signed);
   const shifts = [];
   if (shl !== undefined) {
     name += `_shl${shl}`;
@@ -80,7 +159,7 @@ function shiftCase(config, {signed, shl, shr, arithmetic = signed}) {
 //   Narrow{S,U}(x | zero, Shift(y))
 function addShiftTests(config, cases, signed) {
   const {laneBits, narrowBits, values} = config;
-  const zero = wasmS128Const(new Array(16).fill(0));
+  const zeroValues = new Array(values.length).fill(0);
   const nonzero = wasmS128Const(new Array(16).fill(1));
   const constant = laneBits === 16 ? 0x0101 : 0x01010101;
 
@@ -89,30 +168,15 @@ function addShiftTests(config, cases, signed) {
     shiftCase(config, {signed, shl: narrowBits, shr: narrowBits}),
   ];
   for (const pair of pairs) {
-    cases.push(pair);
-
-    // A zero input clears its half of the result (left = low, right = high).
+    addPairTests(cases, pair, values, zeroValues);
     cases.push({
-      ...pair, name: pair.name + '_zero',
-      high: zero, highValues: new Array(values.length).fill(0),
-    });
-    cases.push({
-      ...pair, name: pair.name + '_zero_low',
-      low: zero, lowValues: new Array(values.length).fill(0),
+      ...pair, name: pair.name + '_zero_low', low: zero, lowValues: zeroValues,
     });
 
     // NarrowU(ShrU(x, 8), 0x0101) must clamp the upper lanes to 0xff.
     cases.push({
-      ...pair, name: pair.name + '_nonzero',
+      ...pair, name: pair.name + '_nonzero_high',
       high: nonzero, highValues: new Array(values.length).fill(constant),
-    });
-
-    // An unshifted input can still require saturation on either side.
-    cases.push({
-      ...pair, name: pair.name + '_left_only', high: right, highValues: values,
-    });
-    cases.push({
-      ...pair, name: pair.name + '_right_only', low: left, lowValues: values,
     });
   }
 
@@ -220,6 +284,7 @@ function runTests(config, cases) {
 for (const config of TruncateConfigs) {
   const cases = [];
   for (const signed of [false, true]) {
+    addMaskTests(config, cases, signed);
     addShiftTests(config, cases, signed);
   }
   runTests(config, cases);
