@@ -43,6 +43,9 @@ namespace v8::internal::compiler::turboshaft {
 //
 //  * Canonicalizing SIMD multiplications of matching widening extensions into
 //    ExtMul operations.
+//
+//  * Replacing SIMD saturating narrowing conversions with truncating
+//    conversions when saturation is not required on ARM64.
 
 #include "src/compiler/turboshaft/define-assembler-macros.inc"
 
@@ -142,6 +145,11 @@ class InstructionSelectionNormalizationReducer : public Next {
 #if V8_TARGET_ARCH_ARM64
     using BinopKind = Simd128BinopOp::Kind;
     using UnaryKind = Simd128UnaryOp::Kind;
+
+    if (std::optional<V<Simd128>> result =
+            TryReduceNarrowing(left, right, kind)) {
+      return *result;
+    }
 
     if (std::optional<WideningMulMatch> match =
             TryMatchMulOfExtends(left, right, kind)) {
@@ -282,6 +290,95 @@ class InstructionSelectionNormalizationReducer : public Next {
 
  private:
 #if V8_ENABLE_SIMD128 && V8_TARGET_ARCH_ARM64
+  // This function returns
+  //  * The unshifted value if truncation makes both shifts redundant.
+  //  * `input` if truncation is safe but the shifts must be kept.
+  //  * `std::nullopt` if we cannot remove saturation.
+  std::optional<V<Simd128>> TryMatchTruncatingShift(V<Simd128> input,
+                                                    Simd128BinopOp::Kind kind) {
+    const OperationMatcher& matcher = __ matcher();
+    const Simd128ShiftOp* right_shift = matcher.TryCast<Simd128ShiftOp>(input);
+    if (!right_shift) return std::nullopt;
+    const MachineRepresentation wide_lane_rep =
+        Simd128BinopOp::input_element_rep(kind);
+    if (right_shift->input_element_rep() != wide_lane_rep) {
+      return std::nullopt;
+    }
+    const bool is_signed_narrow =
+        kind == any_of(Simd128BinopOp::Kind::kI8x16SConvertI16x8,
+                       Simd128BinopOp::Kind::kI16x8SConvertI32x4);
+    using ShiftKind = Simd128ShiftOp::Kind;
+    if (is_signed_narrow &&
+        right_shift->kind !=
+            any_of(ShiftKind::kI16x8ShrS, ShiftKind::kI32x4ShrS)) {
+      return std::nullopt;
+    }
+    if (!is_signed_narrow &&
+        right_shift->kind !=
+            any_of(ShiftKind::kI16x8ShrU, ShiftKind::kI32x4ShrU)) {
+      return std::nullopt;
+    }
+    int32_t right_shift_amount;
+    if (!matcher.MatchIntegralWord32Constant(right_shift->shift(),
+                                             &right_shift_amount)) {
+      return std::nullopt;
+    }
+
+    const int wide_lane_bits = ElementSizeInBits(wide_lane_rep);
+    // Shift amounts must be modulo lane_bits.
+    right_shift_amount &= wide_lane_bits - 1;
+    const int narrow_lane_bits = wide_lane_bits / 2;
+    if (right_shift_amount < narrow_lane_bits) return std::nullopt;
+    if (right_shift_amount > narrow_lane_bits) return input;
+
+    const Simd128ShiftOp* left_shift =
+        matcher.TryCast<Simd128ShiftOp>(right_shift->input());
+    if (left_shift &&
+        left_shift->kind ==
+            any_of(ShiftKind::kI16x8Shl, ShiftKind::kI32x4Shl) &&
+        left_shift->input_element_rep() == right_shift->input_element_rep()) {
+      int32_t left_shift_amount;
+      if (matcher.MatchIntegralWord32Constant(left_shift->shift(),
+                                              &left_shift_amount) &&
+          // Shift amounts must be modulo lane_bits.
+          (left_shift_amount & (wide_lane_bits - 1)) == narrow_lane_bits) {
+        return left_shift->input();
+      }
+    }
+    return input;
+  }
+
+  std::optional<V<Simd128>> TryMatchTruncatingInput(V<Simd128> input,
+                                                    Simd128BinopOp::Kind kind) {
+    const OperationMatcher& matcher = __ matcher();
+    if (const auto* constant = matcher.TryCast<Simd128ConstantOp>(input);
+        constant && constant->IsZero()) {
+      return input;
+    }
+    return TryMatchTruncatingShift(input, kind);
+  }
+
+  std::optional<V<Simd128>> TryReduceNarrowing(V<Simd128> left,
+                                               V<Simd128> right,
+                                               Simd128BinopOp::Kind kind) {
+    using Kind = Simd128BinopOp::Kind;
+    if (kind != any_of(Kind::kI8x16SConvertI16x8, Kind::kI8x16UConvertI16x8,
+                       Kind::kI16x8SConvertI32x4, Kind::kI16x8UConvertI32x4)) {
+      return std::nullopt;
+    }
+
+    if (const auto low = TryMatchTruncatingInput(left, kind)) {
+      if (const auto high = TryMatchTruncatingInput(right, kind)) {
+        const int lane_bits =
+            ElementSizeInBits(Simd128BinopOp::input_element_rep(kind));
+        const Kind truncate_kind = lane_bits == 16 ? Kind::kI8x16TruncateI16x8
+                                                   : Kind::kI16x8TruncateI32x4;
+        return __ Simd128Binop(*low, *high, truncate_kind);
+      }
+    }
+    return std::nullopt;
+  }
+
   struct WideningMulMatch {
     V<Simd128> left;
     V<Simd128> right;

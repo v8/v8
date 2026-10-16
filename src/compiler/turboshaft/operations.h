@@ -9066,6 +9066,8 @@ struct Simd128ConstantOp : FixedArityOperationT<0, Simd128ConstantOp> {
   V(F16x8Ne)                                       \
   V(F16x8Lt)                                       \
   V(F16x8Le)                                       \
+  V(I8x16TruncateI16x8)                            \
+  V(I16x8TruncateI32x4)                            \
   V(I32x4AddPairwise)                              \
   V(I32x4DotI8x16S)                                \
   V(I32x4DotI8x16U)
@@ -9129,8 +9131,10 @@ struct Simd128BinopOp : FixedArityOperationT<2, Simd128BinopOp> {
       case Kind::kI64x2ExtMulHighI32x4U:
       case Kind::kI8x16SConvertI16x8:
       case Kind::kI8x16UConvertI16x8:
+      case Kind::kI8x16TruncateI16x8:
       case Kind::kI16x8SConvertI32x4:
       case Kind::kI16x8UConvertI32x4:
+      case Kind::kI16x8TruncateI32x4:
         return false;
       case Kind::kI8x16Swizzle:
       case Kind::kI8x16RelaxedSwizzle:
@@ -9301,6 +9305,7 @@ struct Simd128BinopOp : FixedArityOperationT<2, Simd128BinopOp> {
       case Kind::kI16x8GeU:
       case Kind::kI8x16SConvertI16x8:
       case Kind::kI8x16UConvertI16x8:
+      case Kind::kI8x16TruncateI16x8:
       case Kind::kI16x8Q15MulRSatS:
       case Kind::kI16x8Add:
       case Kind::kI16x8AddSatS:
@@ -9328,6 +9333,7 @@ struct Simd128BinopOp : FixedArityOperationT<2, Simd128BinopOp> {
       case Kind::kI32x4GeU:
       case Kind::kI16x8SConvertI32x4:
       case Kind::kI16x8UConvertI32x4:
+      case Kind::kI16x8TruncateI32x4:
       case Kind::kI32x4Add:
       case Kind::kI32x4Sub:
       case Kind::kI32x4Mul:
@@ -9747,11 +9753,6 @@ struct Simd128ShiftOp : FixedArityOperationT<2, Simd128ShiftOp> {
 
   static constexpr OpEffects effects = OpEffects();
 
-  static bool IsArithmeticShiftRight(Kind kind) {
-    return kind == any_of(Kind::kI8x16ShrS, Kind::kI16x8ShrS, Kind::kI32x4ShrS,
-                          Kind::kI64x2ShrS);
-  }
-
   static MachineRepresentation InputElementRep(Kind kind) {
     switch (kind) {
       default:
@@ -9811,8 +9812,6 @@ struct Simd128ShiftOp : FixedArityOperationT<2, Simd128ShiftOp> {
 
   V<Simd128> input() const { return Base::input<Simd128>(0); }
   V<Word32> shift() const { return Base::input<Word32>(1); }
-
-  bool IsArithmeticShiftRight() const { return IsArithmeticShiftRight(kind); }
 
   MachineRepresentation input_element_rep() const {
     return InputElementRep(kind);

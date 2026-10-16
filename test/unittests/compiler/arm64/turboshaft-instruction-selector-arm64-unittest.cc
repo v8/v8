@@ -3184,6 +3184,94 @@ INSTANTIATE_TEST_SUITE_P(TurboshaftInstructionSelectorTest,
                          TurboshaftInstructionSelectorSIMDIntNarrowingTest,
                          ::testing::ValuesIn(kSIMDIntNarrowingInstructions));
 
+namespace {
+
+struct SIMDIntTruncateInst {
+  const char* name;
+  TSBinop operation;
+  int lane_size;
+};
+
+std::ostream& operator<<(std::ostream& os, const SIMDIntTruncateInst& inst) {
+  return os << inst.name;
+}
+
+const SIMDIntTruncateInst kSIMDIntTruncateInstructions[] = {
+    {"I8x16TruncateI16x8", TSBinop::kI8x16TruncateI16x8, 8},
+    {"I16x8TruncateI32x4", TSBinop::kI16x8TruncateI32x4, 16},
+};
+
+}  // namespace
+
+using TurboshaftInstructionSelectorSIMDIntTruncateTest =
+    TurboshaftInstructionSelectorTestWithParam<SIMDIntTruncateInst>;
+
+TEST_P(TurboshaftInstructionSelectorSIMDIntTruncateTest, Truncate) {
+  const SIMDIntTruncateInst param = GetParam();
+  const MachineType type = MachineType::Simd128();
+  StreamBuilder builder(this, type, type, type);
+  const V<Simd128> low = builder.Parameter(0);
+  const V<Simd128> high = builder.Parameter(1);
+  const OpIndex result = builder.Emit(param.operation, low, high);
+  builder.Return(result);
+  const Stream stream = builder.Build();
+
+  ASSERT_EQ(1U, stream.size());
+
+  EXPECT_EQ(kArm64S128UnzipLeft, stream[0]->arch_opcode());
+  EXPECT_EQ(param.lane_size,
+            LaneSizeBits(LaneSizeField::decode(stream[0]->opcode())));
+  ASSERT_EQ(2U, stream[0]->InputCount());
+  ASSERT_EQ(1U, stream[0]->OutputCount());
+  EXPECT_EQ(stream.ToVreg(low), stream.ToVreg(stream[0]->InputAt(0)));
+  EXPECT_EQ(stream.ToVreg(high), stream.ToVreg(stream[0]->InputAt(1)));
+  EXPECT_EQ(stream.ToVreg(result), stream.ToVreg(stream[0]->Output()));
+}
+
+TEST_P(TurboshaftInstructionSelectorSIMDIntTruncateTest, ZeroUpperHalf) {
+  const SIMDIntTruncateInst config = GetParam();
+  const MachineType type = MachineType::Simd128();
+  StreamBuilder builder(this, type, type);
+  const V<Simd128> low = builder.Parameter(0);
+  const V<Simd128> zero = builder.Simd128Constant(Simd128ConstantOp::kZero);
+  const OpIndex result = builder.Emit(config.operation, low, zero);
+  builder.Return(result);
+  const Stream stream = builder.Build();
+
+  ASSERT_EQ(1U, stream.size());
+  EXPECT_EQ(kArm64S128ExtractNarrow, stream[0]->arch_opcode());
+  EXPECT_EQ(config.lane_size,
+            LaneSizeBits(LaneSizeField::decode(stream[0]->opcode())));
+  EXPECT_EQ(64,
+            VectorLengthBits(VectorLengthField::decode(stream[0]->opcode())));
+  ASSERT_EQ(1U, stream[0]->InputCount());
+  ASSERT_EQ(1U, stream[0]->OutputCount());
+  EXPECT_EQ(stream.ToVreg(low), stream.ToVreg(stream[0]->InputAt(0)));
+  EXPECT_EQ(stream.ToVreg(result), stream.ToVreg(stream[0]->Output()));
+}
+
+TEST_P(TurboshaftInstructionSelectorSIMDIntTruncateTest, ZeroLowerHalf) {
+  const SIMDIntTruncateInst config = GetParam();
+  const MachineType type = MachineType::Simd128();
+  StreamBuilder builder(this, type, type);
+  const V<Simd128> zero = builder.Simd128Constant(Simd128ConstantOp::kZero);
+  const V<Simd128> high = builder.Parameter(0);
+  builder.Return(builder.Emit(config.operation, zero, high));
+  const Stream stream = builder.Build();
+
+  ASSERT_EQ(2U, stream.size());
+  EXPECT_EQ(kArm64S128Const, stream[0]->arch_opcode());
+  EXPECT_EQ(kArm64S128UnzipLeft, stream[1]->arch_opcode());
+  ASSERT_EQ(2U, stream[1]->InputCount());
+  EXPECT_EQ(stream.ToVreg(stream[0]->Output()),
+            stream.ToVreg(stream[1]->InputAt(0)));
+  EXPECT_EQ(stream.ToVreg(high), stream.ToVreg(stream[1]->InputAt(1)));
+}
+
+INSTANTIATE_TEST_SUITE_P(TurboshaftInstructionSelectorTest,
+                         TurboshaftInstructionSelectorSIMDIntTruncateTest,
+                         ::testing::ValuesIn(kSIMDIntTruncateInstructions));
+
 struct SIMDShiftInst {
   const char* shift_constructor_name;
   TSBinop shift_operation;
@@ -5891,7 +5979,7 @@ TEST_F(TurboshaftInstructionSelectorTest, Shuffle8x4Test) {
 
 namespace {
 
-struct AddSubHighNarrowConvertConfig {
+struct AddSubHighNarrowTruncateConfig {
   const char* name;
   TSBinop operation;
   int lane_size;
@@ -5902,36 +5990,43 @@ struct AddSubHighNarrowConvertConfig {
 };
 
 std::ostream& operator<<(std::ostream& os,
-                         const AddSubHighNarrowConvertConfig& config) {
+                         const AddSubHighNarrowTruncateConfig& config) {
   return os << config.name;
 }
 
-const AddSubHighNarrowConvertConfig kAddSubHighNarrowConvertConfigs[] = {
-    {"I16x8SConvertI32x4Add", TSBinop::kI16x8SConvertI32x4, 32,
+const AddSubHighNarrowTruncateConfig kAddSubHighNarrowTruncateConfigs[] = {
+    {"I16x8TruncateI32x4AddShrS", TSBinop::kI16x8TruncateI32x4, 32,
      TSBinop::kI32x4Add, TSBinop::kI32x4ShrS, kArm64Addhn, kArm64Addhn2},
-    {"I16x8SConvertI32x4Sub", TSBinop::kI16x8SConvertI32x4, 32,
+    {"I16x8TruncateI32x4SubShrS", TSBinop::kI16x8TruncateI32x4, 32,
      TSBinop::kI32x4Sub, TSBinop::kI32x4ShrS, kArm64Subhn, kArm64Subhn2},
-    {"I16x8UConvertI32x4Add", TSBinop::kI16x8UConvertI32x4, 32,
+    {"I16x8TruncateI32x4AddShrU", TSBinop::kI16x8TruncateI32x4, 32,
      TSBinop::kI32x4Add, TSBinop::kI32x4ShrU, kArm64Addhn, kArm64Addhn2},
-    {"I16x8UConvertI32x4Sub", TSBinop::kI16x8UConvertI32x4, 32,
+    {"I16x8TruncateI32x4SubShrU", TSBinop::kI16x8TruncateI32x4, 32,
      TSBinop::kI32x4Sub, TSBinop::kI32x4ShrU, kArm64Subhn, kArm64Subhn2},
-    {"I8x16SConvertI16x8Add", TSBinop::kI8x16SConvertI16x8, 16,
+    {"I8x16TruncateI16x8AddShrS", TSBinop::kI8x16TruncateI16x8, 16,
      TSBinop::kI16x8Add, TSBinop::kI16x8ShrS, kArm64Addhn, kArm64Addhn2},
-    {"I8x16SConvertI16x8Sub", TSBinop::kI8x16SConvertI16x8, 16,
+    {"I8x16TruncateI16x8SubShrS", TSBinop::kI8x16TruncateI16x8, 16,
      TSBinop::kI16x8Sub, TSBinop::kI16x8ShrS, kArm64Subhn, kArm64Subhn2},
-    {"I8x16UConvertI16x8Add", TSBinop::kI8x16UConvertI16x8, 16,
+    {"I8x16TruncateI16x8AddShrU", TSBinop::kI8x16TruncateI16x8, 16,
      TSBinop::kI16x8Add, TSBinop::kI16x8ShrU, kArm64Addhn, kArm64Addhn2},
-    {"I8x16UConvertI16x8Sub", TSBinop::kI8x16UConvertI16x8, 16,
+    {"I8x16TruncateI16x8SubShrU", TSBinop::kI8x16TruncateI16x8, 16,
      TSBinop::kI16x8Sub, TSBinop::kI16x8ShrU, kArm64Subhn, kArm64Subhn2},
 };
 
 }  // namespace
 
-using TurboshaftInstructionSelectorAddSubHighNarrowConvertTest =
-    TurboshaftInstructionSelectorTestWithParam<AddSubHighNarrowConvertConfig>;
+using TurboshaftInstructionSelectorAddSubHighNarrowTruncateTest =
+    TurboshaftInstructionSelectorTestWithParam<AddSubHighNarrowTruncateConfig>;
 
-TEST_P(TurboshaftInstructionSelectorAddSubHighNarrowConvertTest,
+TEST_P(TurboshaftInstructionSelectorAddSubHighNarrowTruncateTest,
        ShiftedAddSub) {
+  // Input:
+  //   Truncate(
+  //       Shr{S,U}(Add/Sub(left_low, right_low), {8, 16}),
+  //       Shr{S,U}(Add/Sub(left_high, right_high), {8, 16}))
+  // Expected:
+  //   low = ADDHN/SUBHN(left_low, right_low)
+  //   ADDHN2/SUBHN2(low, left_high, right_high)
   const auto& param = GetParam();
   const MachineType type = MachineType::Simd128();
   StreamBuilder m(this, type, type, type, type, type);
@@ -5964,10 +6059,41 @@ TEST_P(TurboshaftInstructionSelectorAddSubHighNarrowConvertTest,
   EXPECT_EQ(s.ToVreg(result), s.ToVreg(s[1]->Output()));
 }
 
+TEST_P(TurboshaftInstructionSelectorAddSubHighNarrowTruncateTest,
+       TruncateZeroUpperHalf) {
+  // Input:
+  //   Truncate(Shr{S,U}(Add/Sub(left, right), {8, 16}), zero)
+  // Expected:
+  //   ADDHN/SUBHN(left, right)
+  const AddSubHighNarrowTruncateConfig& config = GetParam();
+  const MachineType type = MachineType::Simd128();
+  StreamBuilder builder(this, type, type, type);
+  const OpIndex value =
+      builder.Emit(config.binop, builder.Parameter(0), builder.Parameter(1));
+  const OpIndex shifted = builder.Emit(
+      config.shift, value, builder.Int32Constant(config.lane_size / 2));
+  const V<Simd128> zero = builder.Simd128Constant(Simd128ConstantOp::kZero);
+  const OpIndex result = builder.Emit(config.operation, shifted, zero);
+  builder.Return(result);
+  const Stream stream = builder.Build();
+
+  ASSERT_EQ(1U, stream.size());
+  EXPECT_EQ(config.hn_opcode, stream[0]->arch_opcode());
+  EXPECT_EQ(config.lane_size,
+            LaneSizeBits(LaneSizeField::decode(stream[0]->opcode())));
+  ASSERT_EQ(2U, stream[0]->InputCount());
+  ASSERT_EQ(1U, stream[0]->OutputCount());
+  EXPECT_EQ(stream.ToVreg(builder.Parameter(0)),
+            stream.ToVreg(stream[0]->InputAt(0)));
+  EXPECT_EQ(stream.ToVreg(builder.Parameter(1)),
+            stream.ToVreg(stream[0]->InputAt(1)));
+  EXPECT_EQ(stream.ToVreg(result), stream.ToVreg(stream[0]->Output()));
+}
+
 INSTANTIATE_TEST_SUITE_P(
     TurboshaftInstructionSelectorTest,
-    TurboshaftInstructionSelectorAddSubHighNarrowConvertTest,
-    ::testing::ValuesIn(kAddSubHighNarrowConvertConfigs));
+    TurboshaftInstructionSelectorAddSubHighNarrowTruncateTest,
+    ::testing::ValuesIn(kAddSubHighNarrowTruncateConfigs));
 
 TEST_F(TurboshaftInstructionSelectorTest, Shuffle8x8Test) {
   const MachineType type = MachineType::Simd128();
