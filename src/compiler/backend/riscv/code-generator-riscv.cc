@@ -2927,7 +2927,7 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
       Register destination = i.OutputRegister();
       Register handle = i.TempRegister(0);
       RecordTrapInfoIfNeeded(zone(), this, opcode, instr, __ pc_offset());
-      __ Lw(handle, MemOperand(base, offset));
+      __ Lwu(handle, MemOperand(base, offset));
       __ Srl64(handle, handle, kTrustedPointerHandleShift);
       __ CalcScaledAddress(destination, table, handle,
                            kTrustedPointerTableEntrySizeLog2);

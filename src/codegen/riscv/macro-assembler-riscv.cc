@@ -349,7 +349,7 @@ void MacroAssembler::LoadTrustedUnknownPointerField(
 #ifdef V8_ENABLE_SANDBOX
   {
     Register handle = scratch1;
-    Lw(handle, field_operand);
+    Lwu(handle, field_operand);
 
     static_assert(kNullTrustedPointerHandle == 0);
     Branch(is_unavailable, eq, handle, Operand(zero_reg));
@@ -8090,7 +8090,7 @@ void MacroAssembler::DecompressProtected(const Register& destination,
   ASM_CODE_COMMENT(this);
   UseScratchRegisterScope temps(this);
   Register scratch = temps.Acquire();
-  Lw(destination, field_operand, std::forward<Trapper>(trapper));
+  Lwu(destination, field_operand, std::forward<Trapper>(trapper));
   LoadWord(scratch,
            MemOperand(kRootRegister, IsolateData::trusted_cage_base_offset()));
   Or(destination, destination, scratch);
