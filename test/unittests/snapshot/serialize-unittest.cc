@@ -4594,6 +4594,67 @@ TEST_F(UninitializedSerializeTest, SnapshotCreatorInternalizedExternalString) {
   FreeCurrentEmbeddedBlob();
 }
 
+// A v8::External promoted to read-only space must stay valid after a GC,
+// as well as in other isolates sharing the read-only space.
+TEST_F(UninitializedSerializeTest, SnapshotCreatorReadOnlyExternal) {
+  DisableEmbeddedBlobRefcounting();
+  v8::StartupData blob;
+  {
+    SnapshotCreatorParams testing_params(original_external_references);
+    v8::SnapshotCreator creator(testing_params.create_params);
+    v8::Isolate* isolate = creator.GetIsolate();
+    {
+      v8::HandleScope handle_scope(isolate);
+      v8::Local<v8::Context> context = v8::Context::New(isolate);
+      v8::Context::Scope context_scope(context);
+      v8::Local<v8::External> external =
+          v8::External::New(isolate, &serialized_static_field, kIntPointerTag);
+      v8::Local<v8::FunctionTemplate> callback =
+          v8::FunctionTemplate::New(isolate, SerializedCallback, external);
+      callback->SealAndPrepareForPromotionToReadOnly();
+      v8::Local<v8::Value> function =
+          callback->GetFunction(context).ToLocalChecked();
+      CHECK(context->Global()
+                ->Set(context, v8_str(isolate, "f"), function)
+                .FromJust());
+      creator.SetDefaultContext(context);
+    }
+    blob =
+        creator.CreateBlob(v8::SnapshotCreator::FunctionCodeHandling::kClear);
+  }
+
+  v8::Isolate::CreateParams params;
+  params.snapshot_blob = &blob;
+  params.array_buffer_allocator = array_buffer_allocator();
+  params.external_references = original_external_references;
+  // The first isolate deserializes the read-only space, the second one is
+  // created while the first one is alive and shares it.
+  std::vector<v8::Isolate*> isolates;
+  for (int i = 0; i < 2; i++) {
+    v8::Isolate* isolate = TestSerializer::NewIsolate(params);
+    isolates.push_back(isolate);
+    v8::Isolate::Scope isolate_scope(isolate);
+    v8::HandleScope handle_scope(isolate);
+    v8::Local<v8::Context> context = v8::Context::New(isolate);
+    v8::Context::Scope context_scope(context);
+    // Ensure the v8::External was promoted to RO space.
+    v8::Local<v8::Function> v8_func =
+        CompileRun(isolate, "f").As<v8::Function>();
+    auto func = Cast<i::JSFunction>(Utils::OpenHandle(*v8_func));
+    Tagged<FunctionTemplateInfo> func_temp = func->shared()->api_func_data();
+    CHECK(HeapLayout::InReadOnlySpace(func_temp));
+    Tagged<Object> external = func_temp->callback_data(kAcquireLoad);
+    CHECK(IsJSExternalObject(external));
+    CHECK(HeapLayout::InReadOnlySpace(Cast<HeapObject>(external)));
+    i::InvokeMajorGC(reinterpret_cast<i::Isolate*>(isolate));
+    ExpectInt32(isolate, "f()", 42);
+  }
+  for (v8::Isolate* isolate : isolates) isolate->Dispose();
+
+  delete[] blob.data;
+  FreeCurrentEmbeddedBlob();
+}
+
 TEST_F(UninitializedSerializeTest, SnapshotCreatorShortExternalReferences) {
   DisableEmbeddedBlobRefcounting();
   v8::StartupData blob;
