@@ -7,6 +7,7 @@
 #include <cstring>
 
 #include "src/base/atomicops.h"
+#include "src/base/memcopy.h"
 #include "src/base/numerics/safe_conversions.h"
 #include "src/common/globals.h"
 #include "src/common/message-template.h"
@@ -3786,6 +3787,12 @@ class TypedElementsAccessor
     SBXCHECK(sizeof(ElementType) * end <= ArrayBuffer::kMaxByteLength);
 
     if (typed_array->buffer()->is_shared()) {
+      if constexpr (sizeof(ElementType) == 1) {
+        // Compilers don't merge relaxed stores, so do it explicitly. This is
+        // sound as no synchronization can occur between the Unordered stores.
+        base::Relaxed_Memset(first, scalar, end - start);
+        return MaybeDirectHandle<Object>(typed_array);
+      }
       // TypedArrays backed by shared buffers need to be filled using atomic
       // operations. Since 8-byte data are not currently always 8-byte aligned,
       // manually fill using SetImpl, which abstracts over alignment and atomic
