@@ -74,7 +74,7 @@ class Arm64OperandConverter final : public InstructionOperandConverter {
       DCHECK_EQ(0, base::bit_cast<int64_t>(InputDouble(index)));
       return xzr;
     }
-    DCHECK(instr_->InputAt(index)->IsDoubleRegister());
+    DCHECK(instr_->InputAt(index)->IsFPRegister());
     return InputDoubleRegister(index);
   }
 
