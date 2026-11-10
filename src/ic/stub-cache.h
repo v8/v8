@@ -5,6 +5,8 @@
 #ifndef V8_IC_STUB_CACHE_H_
 #define V8_IC_STUB_CACHE_H_
 
+#include <algorithm>
+
 #include "include/v8-callbacks.h"
 #include "src/objects/name.h"
 #include "src/objects/tagged-value.h"
@@ -26,6 +28,7 @@ class SCTableReference {
 
   Address address_;
 
+  friend class PrototypeHasCache;
   friend class StubCache;
 };
 
@@ -143,6 +146,43 @@ class V8_EXPORT_PRIVATE StubCache {
   friend class Isolate;
   friend class SCTableReference;
 };
+
+// Memoizes prototype chain lookup results for megamorphic `in` checks, keyed
+// by a prototype validity cell and a unique name. Because a validity cell is
+// invalidated whenever its prototype chain or any object on it changes,
+// entries need no explicit invalidation and are shared across receiver maps
+// with the same prototype. Like StubCache, the table holds weak references to
+// old or read-only space objects and is cleared on every full GC.
+class PrototypeHasCache {
+ public:
+  // An empty entry stores Smi zero in every field, while a populated entry
+  // holds a unique name, a validity cell, and a boolean result.
+  struct Entry {
+    StrongTaggedValue name;
+    StrongTaggedValue validity_cell;
+    StrongTaggedValue result;
+  };
+
+  // Generated code reuses the primary StubCache hash and scales the index to
+  // the Entry stride, so Entry alignment must match StubCache.
+  static constexpr int kTableBits = 9;
+  static constexpr int kTableSize = 1 << kTableBits;
+  static_assert(sizeof(Entry) % (1 << StubCache::kCacheIndexShift) == 0);
+
+  PrototypeHasCache() = default;
+  PrototypeHasCache(const PrototypeHasCache&) = delete;
+  PrototypeHasCache& operator=(const PrototypeHasCache&) = delete;
+
+  void Clear() { std::ranges::fill(entries_, Entry{}); }
+
+  SCTableReference table_reference() {
+    return SCTableReference(reinterpret_cast<Address>(entries_));
+  }
+
+ private:
+  Entry entries_[kTableSize] = {};
+};
+
 }  // namespace internal
 }  // namespace v8
 

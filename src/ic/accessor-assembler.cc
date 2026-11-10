@@ -3204,8 +3204,14 @@ enum AccessorAssembler::StubCacheTable : int {
   kSecondary = static_cast<int>(StubCache::kSecondary)
 };
 
+TNode<IntPtrT> AccessorAssembler::StubCachePrimaryOffset(
+    TNode<Name> name, TNode<HeapObject> map) {
+  return StubCachePrimaryOffset(name, map, StubCache::kPrimaryTableBits);
+}
+
 TNode<IntPtrT> AccessorAssembler::StubCachePrimaryOffset(TNode<Name> name,
-                                                         TNode<Map> map) {
+                                                         TNode<HeapObject> map,
+                                                         int table_bits) {
   // Compute the hash of the name (use entire hash field).
   TNode<Uint32T> raw_hash_field = LoadNameRawHashField(name);
   CSA_DCHECK(this,
@@ -3218,12 +3224,11 @@ TNode<IntPtrT> AccessorAssembler::StubCachePrimaryOffset(TNode<Name> name,
   // 4Gb (and not at all if it isn't).
   TNode<IntPtrT> map_word = BitcastTaggedToWord(map);
 
-  TNode<Int32T> map32 = TruncateIntPtrToInt32(UncheckedCast<IntPtrT>(
-      WordXor(map_word, WordShr(map_word, StubCache::kPrimaryTableBits))));
+  TNode<Int32T> map32 = TruncateIntPtrToInt32(
+      UncheckedCast<IntPtrT>(WordXor(map_word, WordShr(map_word, table_bits))));
   // Base the offset on a simple combination of name and map.
   TNode<Word32T> hash = Int32Add(raw_hash_field, map32);
-  uint32_t mask = (StubCache::kPrimaryTableSize - 1)
-                  << StubCache::kCacheIndexShift;
+  uint32_t mask = ((1u << table_bits) - 1) << StubCache::kCacheIndexShift;
   TNode<UintPtrT> result =
       ChangeUint32ToWord(Word32And(hash, Int32Constant(mask)));
   return Signed(result);
@@ -5926,11 +5931,142 @@ void AccessorAssembler::GenerateKeyedHasIC_Megamorphic() {
   using Descriptor = KeyedHasICWithVectorDescriptor;
 
   auto receiver = Parameter<JSAny>(Descriptor::kReceiver);
-  auto name = Parameter<Object>(Descriptor::kName);
+  auto key = Parameter<Object>(Descriptor::kName);
   auto context = Parameter<Context>(Descriptor::kContext);
-  // TODO(magardn): implement HasProperty handling in KeyedLoadICGeneric
-  Return(HasProperty(context, receiver, name,
-                     HasPropertyLookupMode::kHasProperty));
+
+  // Own properties are looked up inline, while prototype chain results are
+  // memoized in PrototypeHasCache by the receiver prototype's validity cell.
+  // This path avoids runtime calls and never creates handlers or validity
+  // cells, so it leaves inspected objects untouched.
+  Label generic(this, Label::kDeferred), return_true(this), return_false(this);
+
+  GotoIf(TaggedIsSmi(receiver), &generic);
+  GotoIf(TaggedIsSmi(key), &generic);
+  TNode<Map> receiver_map = LoadMap(CAST(receiver));
+  TNode<Uint16T> receiver_instance_type = LoadMapInstanceType(receiver_map);
+  GotoIf(IsSpecialReceiverInstanceType(receiver_instance_type), &generic);
+  GotoIfNot(IsUniqueNameNoIndex(CAST(key)), &generic);
+  TNode<Name> name = CAST(key);
+
+  Label lookup_in_prototype_chain(this);
+  TryHasOwnProperty(CAST(receiver), receiver_map, receiver_instance_type, name,
+                    &return_true, &lookup_in_prototype_chain, &generic);
+
+  BIND(&lookup_in_prototype_chain);
+  // Private names are never looked up on the prototype chain.
+  GotoIf(IsPrivateSymbol(name), &return_false);
+  // Typed arrays treat canonical numeric strings as absent elements rather
+  // than looking them up on the prototype chain.
+  GotoIf(IsJSTypedArrayInstanceType(receiver_instance_type), &generic);
+
+  TNode<JSPrototype> prototype = LoadMapPrototype(receiver_map);
+  GotoIf(IsNull(prototype), &return_false);
+  TNode<Map> prototype_map = LoadMap(prototype);
+
+  TNode<ExternalReference> cache = ExternalConstant(ExternalReference::Create(
+      isolate()->prototype_has_cache()->table_reference()));
+  using Entry = PrototypeHasCache::Entry;
+  constexpr int kMultiplier = sizeof(Entry) >> StubCache::kCacheIndexShift;
+  auto entry_offset = [&](TNode<Cell> cell) {
+    return IntPtrMul(
+        StubCachePrimaryOffset(name, cell, PrototypeHasCache::kTableBits),
+        IntPtrConstant(kMultiplier));
+  };
+  auto field = [&](TNode<IntPtrT> entry, size_t field_offset) {
+    return IntPtrAdd(entry, IntPtrConstant(field_offset));
+  };
+
+  // Holds the validity cell guarding the prototype chain, or Smi zero when no
+  // valid cell exists and the walk below must skip memoization.
+  TVARIABLE(Object, var_validity_cell, SmiConstant(0));
+  Label walk(this, &var_validity_cell);
+  {
+    TNode<Object> maybe_cell =
+        LoadObjectField(prototype_map, offsetof(Map, prototype_validity_cell_));
+    GotoIf(TaggedIsSmi(maybe_cell), &walk);
+    TNode<Cell> cell = CAST(maybe_cell);
+    GotoIf(
+        TaggedEqual(LoadCellMaybeValue(cell), PrototypeChainInvalidConstant()),
+        &walk);
+    var_validity_cell = cell;
+    TNode<IntPtrT> entry = entry_offset(cell);
+    // Empty entries hold Smi zero as their name, so they never match.
+    GotoIf(TaggedNotEqual(
+               name, Load<Object>(cache, field(entry, offsetof(Entry, name)))),
+           &walk);
+    GotoIf(TaggedNotEqual(
+               cell, Load<Object>(
+                         cache, field(entry, offsetof(Entry, validity_cell)))),
+           &walk);
+    Return(Load<Boolean>(cache, field(entry, offsetof(Entry, result))));
+  }
+
+  BIND(&walk);
+  {
+    TVARIABLE(HeapObject, var_holder, prototype);
+    TVARIABLE(Map, var_holder_map, prototype_map);
+    TVARIABLE(Boolean, var_result, FalseConstant());
+    Label loop(this, {&var_holder, &var_holder_map}), found(this),
+        done(this, &var_result);
+    Goto(&loop);
+    BIND(&loop);
+    {
+      TNode<Map> holder_map = var_holder_map.value();
+      TNode<Uint16T> holder_instance_type = LoadMapInstanceType(holder_map);
+      // The validity cell does not speak for holders that can answer a
+      // lookup without consulting their properties.
+      GotoIf(IsSpecialReceiverInstanceType(holder_instance_type), &generic);
+      GotoIf(IsJSTypedArrayInstanceType(holder_instance_type), &generic);
+      Label next(this);
+      TryHasOwnProperty(var_holder.value(), holder_map, holder_instance_type,
+                        name, &found, &next, &generic);
+      BIND(&next);
+      TNode<JSPrototype> next_holder = LoadMapPrototype(holder_map);
+      GotoIf(IsNull(next_holder), &done);
+      var_holder = next_holder;
+      var_holder_map = LoadMap(next_holder);
+      Goto(&loop);
+    }
+
+    BIND(&found);
+    var_result = TrueConstant();
+    Goto(&done);
+
+    BIND(&done);
+    Label return_result(this);
+    GotoIf(TaggedIsSmi(var_validity_cell.value()), &return_result);
+    {
+      // The table is off-heap and not a GC root, so write barriers are not
+      // needed. Stored names, cells, and booleans never live in the young
+      // generation, and full GCs clear the table before addresses are reused.
+      TNode<Cell> cell = CAST(var_validity_cell.value());
+      CSA_DCHECK(this, IsPageFlagReset(BitcastTaggedToWord(name),
+                                       MemoryChunk::kIsInYoungGenerationMask));
+      CSA_DCHECK(this, IsPageFlagReset(BitcastTaggedToWord(cell),
+                                       MemoryChunk::kIsInYoungGenerationMask));
+      TNode<IntPtrT> entry = entry_offset(cell);
+      UnsafeStoreNoWriteBarrier(MachineRepresentation::kTagged, cache,
+                                field(entry, offsetof(Entry, name)), name);
+      UnsafeStoreNoWriteBarrier(MachineRepresentation::kTagged, cache,
+                                field(entry, offsetof(Entry, validity_cell)),
+                                cell);
+      UnsafeStoreNoWriteBarrier(MachineRepresentation::kTagged, cache,
+                                field(entry, offsetof(Entry, result)),
+                                var_result.value());
+      Goto(&return_result);
+    }
+    BIND(&return_result);
+    Return(var_result.value());
+  }
+
+  BIND(&return_true);
+  Return(TrueConstant());
+
+  BIND(&return_false);
+  Return(FalseConstant());
+
+  BIND(&generic);
+  TailCallBuiltin(Builtin::kHasProperty, context, receiver, key);
 }
 
 void AccessorAssembler::GenerateKeyedHasIC_PolymorphicName() {

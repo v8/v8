@@ -717,7 +717,11 @@ class V8_EXPORT_PRIVATE AccessorAssembler : public CodeStubAssembler {
   // including stub cache header.
   enum StubCacheTable : int;
 
-  TNode<IntPtrT> StubCachePrimaryOffset(TNode<Name> name, TNode<Map> map);
+  // {map} can also be a validity cell, see GenerateKeyedHasIC_Megamorphic.
+  TNode<IntPtrT> StubCachePrimaryOffset(TNode<Name> name,
+                                        TNode<HeapObject> map);
+  TNode<IntPtrT> StubCachePrimaryOffset(TNode<Name> name, TNode<HeapObject> map,
+                                        int table_bits);
   TNode<IntPtrT> StubCacheSecondaryOffset(TNode<Name> name, TNode<Map> map);
 
   void TryProbeStubCacheTable(StubCache* stub_cache, StubCacheTable table_id,
