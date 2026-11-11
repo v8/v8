@@ -181,8 +181,8 @@ void LiftoffAssembler::PrepareTailCall(int num_callee_stack_params,
 
   // Set the new stack and frame pointer.
   AddS64(sp, fp, Operand(-stack_param_delta * kSystemPointerSize));
-  Pop(r0, fp);
-  mtlr(r0);
+  Pop(scratch, fp);
+  mtlr(scratch);
 }
 
 void LiftoffAssembler::AlignFrameSize() {}
