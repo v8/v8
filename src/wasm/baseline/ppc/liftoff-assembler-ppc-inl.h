@@ -2594,7 +2594,9 @@ void LiftoffAssembler::emit_f64x2_splat(LiftoffRegister dst,
 
 void LiftoffAssembler::emit_f32x4_splat(LiftoffRegister dst,
                                         LiftoffRegister src) {
-  F32x4Splat(dst.simd128(), src.fp(), kScratchDoubleReg, r0);
+  UseScratchRegisterScope temps(this);
+  Register scratch = temps.Acquire();
+  F32x4Splat(dst.simd128(), src.fp(), kScratchDoubleReg, scratch);
 }
 
 void LiftoffAssembler::emit_i64x2_splat(LiftoffRegister dst,
