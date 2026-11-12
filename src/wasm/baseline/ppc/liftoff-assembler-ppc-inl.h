@@ -2595,7 +2595,9 @@ void LiftoffAssembler::emit_inc_i32_at(Address address) {
 
 void LiftoffAssembler::emit_f64x2_splat(LiftoffRegister dst,
                                         LiftoffRegister src) {
-  F64x2Splat(dst.simd128(), src.fp(), r0);
+  UseScratchRegisterScope temps(this);
+  Register scratch = temps.Acquire();
+  F64x2Splat(dst.simd128(), src.fp(), scratch);
 }
 
 void LiftoffAssembler::emit_f32x4_splat(LiftoffRegister dst,
