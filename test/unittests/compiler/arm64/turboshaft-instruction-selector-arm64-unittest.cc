@@ -7717,19 +7717,19 @@ static const MemoryAccess kMemoryAccesses[] = {
      kLoadStoreImmediates64},
     {MemoryRepresentation::Float32(),
      RegisterRepresentation::Float32(),
-     kArm64LdrS,
-     kArm64StrS,
+     kArm64LdrVs,
+     kArm64StrVs,
      kLoadStoreImmediates32},
     {MemoryRepresentation::Float64(),
      RegisterRepresentation::Float64(),
-     kArm64LdrD,
-     kArm64StrD,
+     kArm64LdrVd,
+     kArm64StrVd,
      kLoadStoreImmediates64},
 #if V8_ENABLE_WEBASSEMBLY
     {MemoryRepresentation::Simd128(),
      RegisterRepresentation::Simd128(),
-     kArm64LdrQ,
-     kArm64StrQ,
+     kArm64LdrVq,
+     kArm64StrVq,
      {-256, -255, -3,   -2,   -1,   0,     1,     2,     3,     255,
       256,  272,  4096, 8192, 8208, 16384, 16400, 32752, 65504, 65520}},
 #endif  // V8_ENABLE_WEBASSEMBLY
@@ -8384,7 +8384,7 @@ TEST_F(TurboshaftInstructionSelectorTest, LoadTransform) {
     int expected_lanesize = std::get<2>(config);
 
     ASSERT_EQ(2U, s.size());
-    EXPECT_EQ(kArm64LdrD, s[0]->arch_opcode());
+    EXPECT_EQ(kArm64LdrVd, s[0]->arch_opcode());
     EXPECT_EQ(expected_opcode, s[1]->arch_opcode());
     EXPECT_EQ(expected_lanesize,
               LaneSizeBits(LaneSizeField::decode(s[1]->opcode())));
@@ -8468,6 +8468,42 @@ TEST_F(TurboshaftInstructionSelectorTest, AtomicStoreWithWriteBarrier) {
   EXPECT_EQ(kMode_MRR, s[1]->addressing_mode());
   EXPECT_EQ(RecordWriteModeField::decode(s[1]->opcode()),
             RecordWriteMode::kValueIsAny);
+}
+
+TEST_F(TurboshaftInstructionSelectorTest, LoadFloat16) {
+  StreamBuilder builder(this, MachineType::Float32(), MachineType::Pointer());
+  OpIndex load = builder.Load(
+      builder.Parameter(0), builder.Int64Constant(2), LoadOp::Kind::Trapping(),
+      MemoryRepresentation::Float16(), RegisterRepresentation::Float32());
+  builder.Return(load);
+  Stream stream = builder.Build();
+  ASSERT_EQ(2U, stream.size());
+  EXPECT_EQ(kArm64LdrVh, stream[0]->arch_opcode());
+  EXPECT_EQ(kMemoryAccessTrapping,
+            AccessModeField::decode(stream[0]->opcode()));
+  EXPECT_EQ(kArm64Float16ToFloat32, stream[1]->arch_opcode());
+  EXPECT_EQ(stream.ToVreg(stream[0]->Output()),
+            stream.ToVreg(stream[1]->InputAt(0)));
+  EXPECT_EQ(stream.ToVreg(load), stream.ToVreg(stream[1]->Output()));
+}
+
+TEST_F(TurboshaftInstructionSelectorTest, StoreFloat16) {
+  StreamBuilder builder(this, MachineType::Int32(), MachineType::Pointer(),
+                        MachineType::Float32());
+  builder.Store(builder.Parameter(0), builder.Int64Constant(2),
+                builder.Parameter(1), StoreOp::Kind::Trapping(),
+                MemoryRepresentation::Float16(), kNoWriteBarrier);
+  builder.Return(builder.Int32Constant(0));
+  Stream stream = builder.Build();
+  ASSERT_EQ(2U, stream.size());
+  EXPECT_EQ(kArm64Float32ToFloat16, stream[0]->arch_opcode());
+  EXPECT_EQ(kArm64StrVh, stream[1]->arch_opcode());
+  EXPECT_EQ(kMemoryAccessTrapping,
+            AccessModeField::decode(stream[1]->opcode()));
+  EXPECT_EQ(stream.ToVreg(builder.Parameter(1)),
+            stream.ToVreg(stream[0]->InputAt(0)));
+  EXPECT_EQ(stream.ToVreg(stream[0]->Output()),
+            stream.ToVreg(stream[1]->InputAt(0)));
 }
 
 // -----------------------------------------------------------------------------

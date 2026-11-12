@@ -16,17 +16,18 @@ namespace compiler {
 #define TARGET_ARCH_OPCODE_WITH_MEMORY_ACCESS_MODE_LIST(V) \
   V(Arm64Ldr)                                              \
   V(Arm64Ldrb)                                             \
-  V(Arm64LdrD)                                             \
   V(Arm64Ldrh)                                             \
-  V(Arm64LdrQ)                                             \
-  V(Arm64LdrS)                                             \
-  V(Arm64LdrH)                                             \
   V(Arm64Ldrsb)                                            \
   V(Arm64LdrsbW)                                           \
   V(Arm64Ldrsh)                                            \
   V(Arm64LdrshW)                                           \
   V(Arm64Ldrsw)                                            \
   V(Arm64LdrW)                                             \
+  V(Arm64LdrVb)                                            \
+  V(Arm64LdrVh)                                            \
+  V(Arm64LdrVs)                                            \
+  V(Arm64LdrVd)                                            \
+  V(Arm64LdrVq)                                            \
   IF_SIMD128(V, Arm64LoadLane)                             \
   IF_SIMD128(V, Arm64LoadSplat)                            \
   IF_SIMD128(V, Arm64StoreLane)                            \
@@ -34,12 +35,13 @@ namespace compiler {
   V(Arm64Str)                                              \
   V(Arm64StrPair)                                          \
   V(Arm64Strb)                                             \
-  V(Arm64StrD)                                             \
   V(Arm64Strh)                                             \
-  V(Arm64StrQ)                                             \
-  V(Arm64StrS)                                             \
-  V(Arm64StrH)                                             \
   V(Arm64StrW)                                             \
+  V(Arm64StrVb)                                            \
+  V(Arm64StrVh)                                            \
+  V(Arm64StrVs)                                            \
+  V(Arm64StrVd)                                            \
+  V(Arm64StrVq)                                            \
   V(Arm64StrWPair)                                         \
   V(Arm64LdrDecompressTaggedSigned)                        \
   V(Arm64LdrDecompressTagged)                              \
@@ -356,6 +358,8 @@ namespace compiler {
   V(Arm64Float32RoundTiesEven)                       \
   V(Arm64Float64RoundTiesEven)                       \
   V(Arm64Float64SilenceNaN)                          \
+  V(Arm64Float16ToFloat32)                           \
+  V(Arm64Float32ToFloat16)                           \
   V(Arm64Float32ToFloat64)                           \
   V(Arm64Float64ToFloat32)                           \
   V(Arm64Float64ToFloat16RawBits)                    \

@@ -2459,6 +2459,12 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
       __ Fnmul(i.OutputDoubleRegister(), i.InputDoubleRegister(0),
                i.InputDoubleRegister(1));
       break;
+    case kArm64Float16ToFloat32:
+      __ Fcvt(i.OutputDoubleRegister().S(), i.InputDoubleRegister(0).H());
+      break;
+    case kArm64Float32ToFloat16:
+      __ Fcvt(i.OutputDoubleRegister().H(), i.InputDoubleRegister(0).S());
+      break;
     case kArm64Float32ToFloat64:
       __ Fcvt(i.OutputDoubleRegister(), i.InputDoubleRegister(0).S());
       break;
@@ -2786,47 +2792,43 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
       __ StoreSandboxedPointerField(i.InputOrZeroRegister64(0),
                                     i.MemoryOperand(1));
       break;
-    case kArm64LdrH: {
+    case kArm64LdrVb:
+      RecordTrapInfoIfNeeded(zone(), this, opcode, instr, __ pc_offset());
+      __ Ldr(i.OutputDoubleRegister().B(), i.MemoryOperand());
+      break;
+    case kArm64LdrVh:
       RecordTrapInfoIfNeeded(zone(), this, opcode, instr, __ pc_offset());
       __ Ldr(i.OutputDoubleRegister().H(), i.MemoryOperand());
-      __ Fcvt(i.OutputDoubleRegister().S(), i.OutputDoubleRegister().H());
       break;
-    }
-    case kArm64StrH: {
-      if (instr->InputAt(0)->IsImmediate()) {
-        DCHECK_EQ(0, base::bit_cast<int32_t>(i.InputFloat32(0)));
-        RecordTrapInfoIfNeeded(zone(), this, opcode, instr, __ pc_offset());
-        __ Strh(wzr, i.MemoryOperand(1));
-        break;
-      }
-      UseScratchRegisterScope temps(masm());
-      VRegister tmp_h = temps.AcquireH();
-      __ Fcvt(tmp_h, i.InputFloatRegister(0).S());
-      RecordTrapInfoIfNeeded(zone(), this, opcode, instr, __ pc_offset());
-      __ Str(tmp_h, i.MemoryOperand(1));
-      break;
-    }
-    case kArm64LdrS:
+    case kArm64LdrVs:
       RecordTrapInfoIfNeeded(zone(), this, opcode, instr, __ pc_offset());
       __ Ldr(i.OutputDoubleRegister().S(), i.MemoryOperand());
       break;
-    case kArm64StrS:
-      RecordTrapInfoIfNeeded(zone(), this, opcode, instr, __ pc_offset());
-      __ Str(i.InputFloat32OrZeroRegister(0), i.MemoryOperand(1));
-      break;
-    case kArm64LdrD:
+    case kArm64LdrVd:
       RecordTrapInfoIfNeeded(zone(), this, opcode, instr, __ pc_offset());
       __ Ldr(i.OutputDoubleRegister(), i.MemoryOperand());
       break;
-    case kArm64StrD:
-      RecordTrapInfoIfNeeded(zone(), this, opcode, instr, __ pc_offset());
-      __ Str(i.InputFloat64OrZeroRegister(0), i.MemoryOperand(1));
-      break;
-    case kArm64LdrQ:
+    case kArm64LdrVq:
       RecordTrapInfoIfNeeded(zone(), this, opcode, instr, __ pc_offset());
       __ Ldr(i.OutputSimd128Register(), i.MemoryOperand());
       break;
-    case kArm64StrQ:
+    case kArm64StrVb:
+      RecordTrapInfoIfNeeded(zone(), this, opcode, instr, __ pc_offset());
+      __ Str(i.InputDoubleRegister(0).B(), i.MemoryOperand(1));
+      break;
+    case kArm64StrVh:
+      RecordTrapInfoIfNeeded(zone(), this, opcode, instr, __ pc_offset());
+      __ Str(i.InputDoubleRegister(0).H(), i.MemoryOperand(1));
+      break;
+    case kArm64StrVs:
+      RecordTrapInfoIfNeeded(zone(), this, opcode, instr, __ pc_offset());
+      __ Str(i.InputFloat32OrZeroRegister(0), i.MemoryOperand(1));
+      break;
+    case kArm64StrVd:
+      RecordTrapInfoIfNeeded(zone(), this, opcode, instr, __ pc_offset());
+      __ Str(i.InputFloat64OrZeroRegister(0), i.MemoryOperand(1));
+      break;
+    case kArm64StrVq:
       RecordTrapInfoIfNeeded(zone(), this, opcode, instr, __ pc_offset());
       __ Str(i.InputSimd128Register(0), i.MemoryOperand(1));
       break;
