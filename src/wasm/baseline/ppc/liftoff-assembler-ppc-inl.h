@@ -2360,7 +2360,9 @@ SIMD_SHIFT_RR_LIST(EMIT_SIMD_SHIFT_RR)
 #define EMIT_SIMD_SHIFT_RI(name, op, mask)                                     \
   void LiftoffAssembler::emit_##name(LiftoffRegister dst, LiftoffRegister lhs, \
                                      int32_t rhs) {                            \
-    op(dst.simd128(), lhs.simd128(), Operand(rhs & mask), r0,                  \
+    UseScratchRegisterScope temps(this);                                       \
+    Register scratch = temps.Acquire();                                        \
+    op(dst.simd128(), lhs.simd128(), Operand(rhs & mask), scratch,             \
        kScratchSimd128Reg);                                                    \
   }
 SIMD_SHIFT_RI_LIST(EMIT_SIMD_SHIFT_RI)
