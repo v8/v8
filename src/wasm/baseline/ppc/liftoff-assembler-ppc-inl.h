@@ -2724,8 +2724,9 @@ void LiftoffAssembler::emit_i64x2_mul(LiftoffRegister dst, LiftoffRegister lhs,
   UseScratchRegisterScope temps(this);
   Register scratch1 = temps.Acquire();
   Register scratch2 = temps.Acquire();
-  I64x2Mul(dst.simd128(), lhs.simd128(), rhs.simd128(), scratch1, r0, scratch2,
-           kScratchSimd128Reg);
+  Register scratch3 = temps.Acquire();
+  I64x2Mul(dst.simd128(), lhs.simd128(), rhs.simd128(), scratch1, scratch2,
+           scratch3, kScratchSimd128Reg);
 }
 
 void LiftoffAssembler::emit_f64x2_min(LiftoffRegister dst, LiftoffRegister lhs,
