@@ -2992,7 +2992,8 @@ void LiftoffAssembler::emit_s128_const(LiftoffRegister dst,
 #endif
   UseScratchRegisterScope temps(this);
   Register scratch = temps.Acquire();
-  S128Const(dst.simd128(), vals[1], vals[0], r0, scratch);
+  Register scratch2 = temps.Acquire();
+  S128Const(dst.simd128(), vals[1], vals[0], scratch, scratch2);
 }
 
 void LiftoffAssembler::emit_s128_select(LiftoffRegister dst,
