@@ -2970,7 +2970,8 @@ void LiftoffAssembler::emit_v128_anytrue(LiftoffRegister dst,
                                          LiftoffRegister src) {
   UseScratchRegisterScope temps(this);
   Register scratch = temps.Acquire();
-  V128AnyTrue(dst.gp(), src.simd128(), r0, scratch, kScratchSimd128Reg);
+  Register scratch2 = temps.Acquire();
+  V128AnyTrue(dst.gp(), src.simd128(), scratch2, scratch, kScratchSimd128Reg);
 }
 
 void LiftoffAssembler::emit_i8x16_bitmask(LiftoffRegister dst,
