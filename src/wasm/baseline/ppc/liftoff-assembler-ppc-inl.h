@@ -2978,7 +2978,8 @@ void LiftoffAssembler::emit_i8x16_bitmask(LiftoffRegister dst,
                                           LiftoffRegister src) {
   UseScratchRegisterScope temps(this);
   Register scratch = temps.Acquire();
-  I8x16BitMask(dst.gp(), src.simd128(), scratch, r0, kScratchSimd128Reg);
+  Register scratch2 = temps.Acquire();
+  I8x16BitMask(dst.gp(), src.simd128(), scratch, scratch2, kScratchSimd128Reg);
 }
 
 void LiftoffAssembler::emit_s128_const(LiftoffRegister dst,
