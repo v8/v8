@@ -195,7 +195,7 @@ class V8_EXPORT Message {
    * The callback can be used to selectively include or redact frames based on
    * their script names. (true to include a frame)
    */
-  V8_DEPRECATE_SOON(
+  V8_DEPRECATED(
       "Use the overload taking "
       "PrintCurrentStackTraceWithOriginFilterCallback.")
   static void PrintCurrentStackTrace(
