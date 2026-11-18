@@ -1241,6 +1241,34 @@ WASM_EXEC_TEST(I32x4ConvertF32x4) {
   }
 }
 
+WASM_EXEC_TEST(I32x4ConvertF32x4MixedLanes) {
+  WasmRunner<int32_t> r(execution_tier);
+  const WasmGlobal* input = r.builder().AddGlobal(kWasmS128);
+  const WasmGlobal* signed_result = r.builder().AddGlobal(kWasmS128);
+  const WasmGlobal* unsigned_result = r.builder().AddGlobal(kWasmS128);
+  const float infinity = std::numeric_limits<float>::infinity();
+  const std::array<float, 4> lanes = {std::numeric_limits<float>::quiet_NaN(),
+                                      infinity, -infinity, 123.456f};
+  r.builder().WriteGlobal(*input, WasmValue(SimdForGlobal(lanes)));
+  r.Build({WASM_GLOBAL_SET(
+               1, WASM_SIMD_UNOP(kExprI32x4SConvertF32x4, WASM_GLOBAL_GET(0))),
+           WASM_GLOBAL_SET(
+               2, WASM_SIMD_UNOP(kExprI32x4UConvertF32x4, WASM_GLOBAL_GET(0))),
+           WASM_ONE});
+
+  r.Call();
+  const std::array<int32_t, 4> expected_signed = {0, kMaxInt, kMinInt, 123};
+  const std::array<uint32_t, 4> expected_unsigned = {0, kMaxUInt32, 0, 123};
+  const Simd128 actual_signed =
+      r.builder().ReadGlobal(*signed_result).to_s128();
+  const Simd128 actual_unsigned =
+      r.builder().ReadGlobal(*unsigned_result).to_s128();
+  for (size_t i = 0; i < lanes.size(); ++i) {
+    CHECK_EQ(expected_signed[i], LANE(actual_signed.to_i32x4(), i));
+    CHECK_EQ(expected_unsigned[i], ULANE(actual_unsigned.to_i32x4(), i));
+  }
+}
+
 // Tests both signed and unsigned conversion from I16x8 (unpacking).
 WASM_EXEC_TEST(I32x4ConvertI16x8) {
   WasmRunner<int32_t, int32_t> r(execution_tier);
