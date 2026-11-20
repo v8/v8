@@ -3547,10 +3547,11 @@ FlagsCondition MapForCbz(FlagsCondition cond) {
   }
 }
 
-void EmitBranchOrDeoptimize(InstructionSelector* selector,
-                            InstructionCode opcode, InstructionOperand value,
-                            FlagsContinuation* cont) {
-  DCHECK(cont->IsBranch() || cont->IsDeoptimize());
+void EmitBranchDeoptimizeOrTrap(InstructionSelector* selector,
+                                InstructionCode opcode,
+                                InstructionOperand value,
+                                FlagsContinuation* cont) {
+  DCHECK(cont->IsBranch() || cont->IsDeoptimize() || cont->IsTrap());
   if ((cont->IsBranch() && cont->hint() != BranchHint::kNone) ||
       cont->IsDeoptimize()) {
     opcode |= BranchHintField::encode(true);
@@ -3587,8 +3588,10 @@ bool TryEmitCbzOrTbz(InstructionSelector* selector, OpIndex node,
                      typename CbzOrTbzMatchTrait<N>::IntegralType value,
                      OpIndex user, FlagsCondition cond,
                      FlagsContinuation* cont) {
-  // Only handle branches and deoptimisations.
-  if (!cont->IsBranch() && !cont->IsDeoptimize()) return false;
+  // Only handle branches, deoptimisations and traps.
+  if (!cont->IsBranch() && !cont->IsDeoptimize() && !cont->IsTrap()) {
+    return false;
+  }
 
   switch (cond) {
     case kSignedLessThan:
@@ -3598,6 +3601,10 @@ bool TryEmitCbzOrTbz(InstructionSelector* selector, OpIndex node,
       // Deoptimisations are handled like branches: TBZ/TBNZ have a shorter
       // range than conditional branches, but deopt exits normally land
       // within it, and the assembler veneers the rare out-of-range case.
+      // Traps keep the conditional branch: wasm functions outgrow the
+      // TBZ/TBNZ range more often, and their trap exits all lie past the
+      // end of the body.
+      if (cont->IsTrap()) return false;
       Arm64OperandGenerator g(selector);
       cont->Overwrite(MapForTbz(cond));
 
@@ -3652,9 +3659,9 @@ bool TryEmitCbzOrTbz(InstructionSelector* selector, OpIndex node,
       if (value != 0) return false;
       Arm64OperandGenerator g(selector);
       cont->Overwrite(MapForCbz(cond));
-      EmitBranchOrDeoptimize(selector,
-                             CbzOrTbzMatchTrait<N>::kCompareAndBranchOpcode,
-                             g.UseRegister(node), cont);
+      EmitBranchDeoptimizeOrTrap(selector,
+                                 CbzOrTbzMatchTrait<N>::kCompareAndBranchOpcode,
+                                 g.UseRegister(node), cont);
       return true;
     }
     default:
@@ -4512,10 +4519,11 @@ void InstructionSelector::VisitWordCompareZero(OpIndex user, OpIndex value,
     Emit(cont->Encode(kArm64CompareAndBranch32), g.NoOutput(),
          g.UseRegister(value), g.Label(cont->true_block()),
          g.Label(cont->false_block()));
-  } else if (cont->IsDeoptimize()) {
-    // Deoptimization checks compare-and-branch too, saving the tst:
-    // their exits are laid out at the end of the code, within cbz/cbnz
-    // range, and AssembleArchDeoptBranch assembles this pseudo
+  } else if (cont->IsDeoptimize() || cont->IsTrap()) {
+    // Deoptimization and trap checks compare-and-branch too, saving the
+    // tst: their exits are laid out at the end of the code, within
+    // cbz/cbnz range (the same range as the conditional branch), and
+    // AssembleArchDeoptBranch and AssembleArchTrap assemble this pseudo
     // instruction exactly as AssembleArchBranch does.
     EmitWithContinuation(kArm64CompareAndBranch32, g.UseRegister(value), cont);
   } else {

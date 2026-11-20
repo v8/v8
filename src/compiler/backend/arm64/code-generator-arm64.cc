@@ -4038,15 +4038,14 @@ void CodeGenerator::AssembleArchJumpRegardlessOfAssemblyOrder(
 void CodeGenerator::AssembleArchTrap(Instruction* instr,
                                      FlagsCondition condition) {
   auto ool = zone()->New<WasmOutOfLineTrap>(this, instr);
-  Label* tlabel = ool->entry();
-  Condition cc = FlagsConditionToCondition(condition);
+  BranchInfo branch;
+  branch.condition = condition;
+  branch.true_label = ool->entry();
+  branch.false_label = nullptr;
   // Assume traps aren't taken, so they're consistent.
-  if (CpuFeatures::IsSupported(HBC)) {
-    CpuFeatureScope scope(masm(), HBC);
-    __ Bc(cc, tlabel);
-  } else {
-    __ B(cc, tlabel);
-  }
+  branch.hinted = true;
+  branch.fallthru = true;
+  AssembleArchBranch(instr, &branch);
 }
 #endif  // V8_ENABLE_WEBASSEMBLY
 
