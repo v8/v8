@@ -149,6 +149,92 @@ class TestDebugHelper {
 
 using DebugHelperTest = ::v8::TestWithIsolate;
 
+TEST(DebugHelperHandleTest, GetHandleValue) {
+  static Address slot_value = 0;
+  static size_t read_count = 0;
+  static d::MemoryAccessResult read_status = d::MemoryAccessResult::kOk;
+  auto read_slot = [](uintptr_t address, void* destination, size_t byte_count) {
+    CHECK_EQ(address, reinterpret_cast<uintptr_t>(&slot_value));
+    CHECK_EQ(byte_count, sizeof(Address));
+    ++read_count;
+    // Even a failing reader can have written partial or unusable bytes.
+    memcpy(destination, &slot_value, byte_count);
+    return read_status;
+  };
+  uintptr_t slot_address = reinterpret_cast<uintptr_t>(&slot_value);
+  const Address values[] = {
+      0,  // Smi zero is a value in both storage kinds.
+      Smi::FromInt(42).ptr(),
+      Smi::FromInt(-17).ptr(),
+      static_cast<Address>(UINT64_C(0x1234567887654321)),
+      static_cast<Address>(UINT64_C(0x1234567887654321)) | kWeakHeapObjectMask,
+      kClearedWeakHeapObjectLower32,
+      static_cast<Address>(UINT64_C(0x1234567800000000)),
+  };
+  read_status = d::MemoryAccessResult::kOk;
+  for (auto kind :
+       {d::HandleStorageKind::kDirect, d::HandleStorageKind::kIndirect}) {
+    for (uintptr_t storage_address : {uintptr_t{0}, uintptr_t{0x2000}}) {
+      for (Address value : values) {
+        read_count = 0;
+        slot_value = value;
+        auto result = d::GetHandleValue(
+            kind,
+            kind == d::HandleStorageKind::kIndirect ? slot_address : value,
+            read_slot, storage_address);
+        CHECK_EQ(result.memory_access_result, d::MemoryAccessResult::kOk);
+        CHECK(!result.is_empty);
+        CHECK_EQ(result.value, value);
+        CHECK_EQ(result.value_address, kind == d::HandleStorageKind::kIndirect
+                                           ? slot_address
+                                           : storage_address);
+        CHECK_EQ(read_count, kind == d::HandleStorageKind::kIndirect ? 1 : 0);
+      }
+    }
+    // Direct tagged-null (1) and a null indirect slot pointer are empty.
+    read_count = 0;
+    auto empty = d::GetHandleValue(
+        kind, kind == d::HandleStorageKind::kIndirect ? 0 : kTaggedNullAddress,
+        nullptr, 0x2000);
+    CHECK_EQ(empty.memory_access_result, d::MemoryAccessResult::kOk);
+    CHECK(empty.is_empty);
+    CHECK_EQ(empty.value, 0);
+    CHECK_EQ(empty.value_address, 0);
+    CHECK_EQ(read_count, 0);
+  }
+  // A non-null indirect slot containing direct tagged-null (1) is not empty.
+  read_count = 0;
+  slot_value = kTaggedNullAddress;
+  auto sentinel_slot = d::GetHandleValue(d::HandleStorageKind::kIndirect,
+                                         slot_address, read_slot);
+  CHECK_EQ(sentinel_slot.memory_access_result, d::MemoryAccessResult::kOk);
+  CHECK(!sentinel_slot.is_empty);
+  CHECK_EQ(sentinel_slot.value, kTaggedNullAddress);
+  CHECK_EQ(sentinel_slot.value_address, slot_address);
+  CHECK_EQ(read_count, 1);
+
+  auto register_value =
+      d::GetHandleValue(d::HandleStorageKind::kDirect, 0, nullptr);
+  CHECK_EQ(register_value.memory_access_result, d::MemoryAccessResult::kOk);
+  CHECK(!register_value.is_empty);
+  CHECK_EQ(register_value.value, 0);
+  CHECK_EQ(register_value.value_address, 0);
+
+  for (auto failure : {d::MemoryAccessResult::kAddressNotValid,
+                       d::MemoryAccessResult::kAddressValidButInaccessible}) {
+    read_count = 0;
+    read_status = failure;
+    slot_value = values[3];
+    auto result = d::GetHandleValue(d::HandleStorageKind::kIndirect,
+                                    slot_address, read_slot, 0x2000);
+    CHECK_EQ(result.memory_access_result, failure);
+    CHECK(!result.is_empty);
+    CHECK_EQ(result.value, 0);
+    CHECK_EQ(result.value_address, 0);
+    CHECK_EQ(read_count, 1);
+  }
+}
+
 TEST_F(DebugHelperTest, GetObjectProperties) {
   v8::Isolate* isolate = v8_isolate();
   i::Isolate* i_isolate = reinterpret_cast<i::Isolate*>(isolate);

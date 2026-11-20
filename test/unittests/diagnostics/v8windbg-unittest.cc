@@ -10,5 +10,13 @@ namespace internal {
 
 TEST(V8windbgTest, V8windbg) { v8windbg_test::RunTests(); }
 
+TEST(V8windbgTest, V8windbgHandles) { v8windbg_test::RunHandleTests(); }
+
+#if defined(_M_X64)
+TEST(V8windbgTest, V8windbgHandlesOptimized) {
+  v8windbg_test::RunHandleTests(true);
+}
+#endif
+
 }  // namespace internal
 }  // namespace v8

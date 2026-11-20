@@ -205,8 +205,12 @@ HRESULT Extension::Initialize() {
 
   // Register that parent model for all known types that act like v8::Local.
   std::vector<const wchar_t*> handle_class_names = {
-      L"v8::Local<*>", L"v8::MaybeLocal<*>", L"v8::internal::Handle<*>",
-      L"v8::internal::MaybeHandle<*>"};
+      L"v8::Local<*>",
+      L"v8::MaybeLocal<*>",
+      L"v8::internal::Handle<*>",
+      L"v8::internal::MaybeHandle<*>",
+      L"v8::internal::DirectHandle<*>",
+      L"v8::internal::MaybeDirectHandle<*>"};
   for (const wchar_t* name : handle_class_names) {
     WRL::ComPtr<IDebugHostTypeSignature> signature;
     RETURN_IF_FAIL(

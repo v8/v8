@@ -82,14 +82,13 @@ _debug_helper_sources = [
   "debug-helper-internal.cc",
   "debug-helper-internal.h",
   "debug-helper.h",
+  "get-handle-value.cc",
   "get-object-properties.cc",
   "heap-constants.cc",
   "heap-constants.h",
 ]
 
-_debug_helper_public_deps = [
-  "../..:run_torque",
-]
+_debug_helper_public_deps = [ "../..:run_torque" ]
 if (v8_use_metagen) {
   _debug_helper_public_deps += [ "../..:run_metagen" ]
 }
