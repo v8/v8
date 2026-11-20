@@ -7162,6 +7162,8 @@ ReduceResult MaglevGraphBuilder::VisitDefineKeyedOwnProperty() {
   // DefineKeyedOwnProperty <object> <key> <flags> <slot>
   ValueNode* object = LoadRegister(0);
   ValueNode* key = LoadRegister(1);
+  int raw_flags = GetFlag8Operand(2);
+  DefineKeyedOwnPropertyFlags flags(raw_flags);
   FeedbackSlot slot = GetSlotOperand(3);
   compiler::FeedbackSource feedback_source{feedback(), slot};
 
@@ -7169,13 +7171,22 @@ ReduceResult MaglevGraphBuilder::VisitDefineKeyedOwnProperty() {
       broker()->GetFeedbackForPropertyAccess(
           feedback_source, compiler::AccessMode::kDefine, std::nullopt);
 
-  auto build_generic_access = [this, object, key, &feedback_source]() {
+  auto build_generic_access = [this, object, key, raw_flags,
+                               &feedback_source]() {
     ValueNode* context = GetContext();
     ValueNode* value = GetAccumulator();
-    ValueNode* flags = GetSmiConstant(GetFlag8Operand(2));
+    ValueNode* flags_node = GetSmiConstant(raw_flags);
     return AddNewNode<DefineKeyedOwnGeneric>(
-        {context, object, key, value, flags}, feedback_source);
+        {context, object, key, value, flags_node}, feedback_source);
   };
+
+  if (flags & DefineKeyedOwnPropertyFlag::kSetFunctionName) {
+    if (processed_feedback.IsInsufficient()) {
+      return reducer_.EmitUnconditionalDeopt(
+          DeoptimizeReason::kInsufficientTypeFeedbackForGenericKeyedAccess);
+    }
+    return build_generic_access();
+  }
 
   return BuildSetKeyedProperty(object, key, compiler::AccessMode::kDefine,
                                feedback_source, processed_feedback,

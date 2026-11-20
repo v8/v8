@@ -2827,6 +2827,14 @@ Reduction JSNativeContextSpecialization::ReduceJSDefineKeyedOwnProperty(
   JSDefineKeyedOwnPropertyNode n(node);
   PropertyAccess const& p = n.Parameters();
   if (!p.feedback().IsValid()) return NoChange();
+
+  NumberMatcher mflags(n.flags());
+  CHECK(mflags.HasResolvedValue());
+  DefineKeyedOwnPropertyFlags cflags(mflags.ResolvedValue());
+  if (cflags & DefineKeyedOwnPropertyFlag::kSetFunctionName) {
+    return NoChange();
+  }
+
   return ReducePropertyAccess(node, n.key(), std::nullopt, n.value(),
                               FeedbackSource(p.feedback()),
                               AccessMode::kDefine);
