@@ -16172,6 +16172,14 @@ ReduceResult MaglevGraphBuilder::VisitSuspendGenerator() {
     if (!liveness->RegisterIsLive(reg.index())) {
       return GetRootConstant(RootIndex::kOptimizedOut);
     }
+    // The generator register holds the generator itself, which the initial
+    // yield stored and which is never reassigned.
+    // LINT.IfChange(SkipGeneratorRegisterStore)
+    if (suspend_id != 0 && can_skip_generator_register_ &&
+        reg == iterator_.GetRegisterOperand(0)) {
+      return GetRootConstant(RootIndex::kOptimizedOut);
+    }
+    // LINT.ThenChange(:SkipGeneratorRegisterRestore)
     return GetTaggedValue(reg);
   };
 
@@ -16241,6 +16249,8 @@ void MaglevGraphBuilder::AnalyzeResumableFunction() {
       IsGeneratorFunction(shared.kind()) && !is_inline() &&
       !compilation_unit_->is_osr() && !scope_info.SloppyEvalCanExtendVars() &&
       !scope_info.HasContextExtensionSlot();
+  can_skip_generator_register_ = can_skip_unassigned_param_stores_ &&
+                                 !IsAsyncGeneratorFunction(shared.kind());
 }
 
 ReduceResult MaglevGraphBuilder::VisitResumeGenerator() {
@@ -16276,8 +16286,20 @@ ReduceResult MaglevGraphBuilder::VisitResumeGenerator() {
   const compiler::BytecodeLivenessState* liveness =
       GetOutLivenessFor(next_offset());
   RootConstant* stale = GetRootConstant(RootIndex::kStaleRegister);
+  // The generator register already holds the generator object.
+  const interpreter::Register generator_register =
+      iterator_.GetRegisterOperand(0);
   for (int i = 0; i < registers.register_count(); ++i) {
     interpreter::Register reg = registers[i];
+    // Mirrors the store skipped in VisitSuspendGenerator. Async functions and
+    // async generators still restore it because keeping the incoming generator
+    // register live across their builtin calls causes an entry spill and
+    // reload.
+    // LINT.IfChange(SkipGeneratorRegisterRestore)
+    if (reg == generator_register && can_skip_generator_register_) {
+      continue;
+    }
+    // LINT.ThenChange(:SkipGeneratorRegisterStore)
     if (liveness->RegisterIsLive(reg.index())) {
       int array_index = parameter_count_without_receiver() + i;
       ValueNode* value;
