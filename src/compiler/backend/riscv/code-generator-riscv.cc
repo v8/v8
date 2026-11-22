@@ -1255,7 +1255,7 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
       // don't emit code for nops.
       break;
     case kArchPause:
-      __ sync();
+      __ pause();
       break;
     case kArchDeoptimize: {
       DeoptimizationExit* exit =

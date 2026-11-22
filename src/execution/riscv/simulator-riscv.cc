@@ -58,6 +58,7 @@
 
 #include "src/base/bits.h"
 #include "src/base/overflowing-math.h"
+#include "src/base/platform/yield-processor.h"
 #include "src/base/unique-array.h"
 #include "src/base/vector.h"
 #include "src/codegen/assembler-inl.h"
@@ -6310,6 +6311,10 @@ void Simulator::DecodeRVIType() {
     }
 #endif /*V8_TARGET_ARCH_RISCV64*/
     case RO_FENCE: {
+      if (instr_.InstructionBits() == kPauseInstr) {
+        YIELD_PROCESSOR;
+        break;
+      }
       // The simulator executes simulated threads on different host threads, so
       // a guest fence must translate into a host memory barrier. Otherwise
       // simulated memory accesses are not ordered and concurrent programs such

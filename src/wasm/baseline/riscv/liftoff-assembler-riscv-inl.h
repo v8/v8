@@ -2844,7 +2844,7 @@ void LiftoffAssembler::emit_inc_i32_at(Address address) {
 }
 
 void LiftoffAssembler::AtomicFence(AtomicMemoryOrder /*order*/) { sync(); }
-void LiftoffAssembler::Pause() { sync(); }
+void LiftoffAssembler::Pause() { pause(); }
 
 }  // namespace v8::internal::wasm
 
