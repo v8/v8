@@ -1038,8 +1038,10 @@ class Sweeper::SweeperImpl final {
         ScheduleLowPriorityIncrementalSweeping();
         return;
       case SweepResult::kMainThreadDoneConcurrentInProgress:
+        // Throttle incremental sweeping while the concurrent Job is still
+        // making progress.
         ScheduleLowPriorityIncrementalSweeping(
-            kDelayWhileLowPrioritySweepingMakesProgress);
+            kDelayWhileConcurrentSweepingMakesProgress);
         return;
     }
     UNREACHABLE();
@@ -1468,9 +1470,13 @@ class Sweeper::SweeperImpl final {
 
   static constexpr double kMaxHeapPercentageForNoSweeping = 50;
 
+  // Delay for the regular-priority fallback task while low-priority sweeping
+  // is still making progress.
   static constexpr auto kDelayWhileLowPrioritySweepingMakesProgress =
       v8::base::TimeDelta::FromMilliseconds(100);
 
+  // Delay for incremental sweeping tasks while waiting on the concurrent
+  // sweeping Job to finish or produce more swept pages.
   static constexpr auto kDelayWhileConcurrentSweepingMakesProgress =
       v8::base::TimeDelta::FromMilliseconds(5);
 

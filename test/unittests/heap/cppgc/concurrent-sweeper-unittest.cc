@@ -429,6 +429,7 @@ class ControlledExecutionPlatform final : public cppgc::Platform {
 
     std::unique_ptr<cppgc::Task> immediate_task;
     std::unique_ptr<cppgc::Task> delayed_task;
+    double last_delay_in_seconds = 0.0;
 
    protected:
     void PostTaskImpl(std::unique_ptr<cppgc::Task>,
@@ -450,6 +451,7 @@ class ControlledExecutionPlatform final : public cppgc::Platform {
       EXPECT_EQ(nullptr, delayed_task);
       EXPECT_GT(delay_in_seconds, 0.0);
       delayed_task = std::move(task);
+      last_delay_in_seconds = delay_in_seconds;
     }
   };
 
@@ -498,11 +500,14 @@ TEST_F(ConcurrentSweeperTest,
   ASSERT_NE(nullptr, runner.immediate_task);
   ASSERT_NE(nullptr, runner.delayed_task);
 
-  // Clear the regular-priority fallback task posted by StartSweeping(), then
-  // run the low-priority task while concurrent sweeping is still active and no
-  // swept-unfinalized pages are ready yet. It must back off with a delayed task
-  // rather than reposting a zero-delay task.
+  // Record the regular-priority fallback watchdog delay posted by
+  // StartSweeping(), clear it, then run the low-priority task while concurrent
+  // sweeping is still active and no swept-unfinalized pages are ready yet. It
+  // must back off with a delay shorter than the fallback watchdog rather than
+  // reposting a zero-delay task or sleeping through the full watchdog interval.
+  const double fallback_delay = runner.last_delay_in_seconds;
   runner.delayed_task.reset();
+  runner.last_delay_in_seconds = 0.0;
   auto task = std::move(runner.immediate_task);
   task->Run();
 
@@ -510,6 +515,7 @@ TEST_F(ConcurrentSweeperTest,
   EXPECT_EQ(0u, g_destructor_callcount);
   EXPECT_EQ(nullptr, runner.immediate_task);
   ASSERT_NE(nullptr, runner.delayed_task);
+  EXPECT_LT(runner.last_delay_in_seconds, fallback_delay);
 
   // Once concurrent sweeping completes, the rescheduled task finishes sweeping.
   WaitForConcurrentSweeping(internal_heap);
