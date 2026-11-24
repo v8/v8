@@ -197,14 +197,17 @@ class V8_EXPORT ThreadIsolation {
   // Check for a potential dead lock in case we want to lookup the jit
   // allocation from inside a signal handler.
   static bool CanLookupStartOfJitAllocationAt(Address inner_pointer);
-  static std::optional<Address> StartOfJitAllocationAt(Address inner_pointer);
+  static std::optional<Address> StartOfJitAllocationAt(Address inner_pointer,
+                                                       JitAllocationType type);
 
   // Write-protect a given range of memory. Address and size need to be page
   // aligned.
   V8_NODISCARD static bool WriteProtectMemory(
       Address addr, size_t size, PageAllocator::Permission page_permissions);
 
-  static void RegisterJitAllocationForTesting(Address obj, size_t size);
+  static void RegisterJitAllocationForTesting(
+      Address obj, size_t size,
+      JitAllocationType type = JitAllocationType::kInstructionStream);
   static void UnregisterJitAllocationForTesting(Address addr, size_t size);
 
 #if V8_HAS_PKU_JIT_WRITE_PROTECT
@@ -279,7 +282,8 @@ class V8_EXPORT ThreadIsolation {
                                      const std::vector<base::Address>& addr);
     void UnregisterRange(base::Address addr, size_t size);
 
-    base::Address StartOfAllocationAt(base::Address inner_pointer);
+    std::optional<base::Address> StartOfAllocationAt(
+        base::Address inner_pointer, JitAllocationType type);
     std::pair<base::Address, JitAllocation&> AllocationContaining(
         base::Address addr);
     base::Address EndOfLastAllocation();

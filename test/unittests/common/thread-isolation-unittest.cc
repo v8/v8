@@ -170,5 +170,43 @@ TEST(ThreadIsolation, InvalidFreeRange) {
   ThreadIsolation::UnregisterJitPage(address1, size);
 }
 
+TEST(ThreadIsolation, StartOfJitAllocationAtChecksType) {
+  InitializeThreadIsolation();
+
+  using JitAllocationType = ThreadIsolation::JitAllocationType;
+
+  Address address1 = 0x4100000;
+  size_t size = 0x1000;
+  ThreadIsolation::RegisterJitPage(address1, size);
+
+  Address istream_alloc = address1 + 0x100;
+  size_t istream_size = 0x80;
+  ThreadIsolation::RegisterJitAllocationForTesting(
+      istream_alloc, istream_size, JitAllocationType::kInstructionStream);
+
+  Address wasm_alloc = address1 + 0x300;
+  size_t wasm_size = 0x60;
+  ThreadIsolation::RegisterJitAllocationForTesting(
+      wasm_alloc, wasm_size, JitAllocationType::kWasmCode);
+
+  EXPECT_EQ(ThreadIsolation::StartOfJitAllocationAt(
+                istream_alloc + 1, JitAllocationType::kInstructionStream),
+            istream_alloc);
+  EXPECT_EQ(ThreadIsolation::StartOfJitAllocationAt(
+                wasm_alloc, JitAllocationType::kInstructionStream),
+            std::nullopt);
+  EXPECT_EQ(ThreadIsolation::StartOfJitAllocationAt(
+                wasm_alloc + 1, JitAllocationType::kWasmCode),
+            wasm_alloc);
+  EXPECT_EQ(ThreadIsolation::StartOfJitAllocationAt(
+                address1, JitAllocationType::kInstructionStream),
+            std::nullopt);
+
+  ThreadIsolation::UnregisterJitAllocationForTesting(wasm_alloc, wasm_size);
+  ThreadIsolation::UnregisterJitAllocationForTesting(istream_alloc,
+                                                     istream_size);
+  ThreadIsolation::UnregisterJitPage(address1, size);
+}
+
 }  // namespace internal
 }  // namespace v8

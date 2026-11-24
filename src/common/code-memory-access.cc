@@ -415,9 +415,19 @@ void ThreadIsolation::JitPageReference::UnregisterAllocationsExcept(
   jit_page_->allocations_.swap(keep_allocations);
 }
 
-base::Address ThreadIsolation::JitPageReference::StartOfAllocationAt(
-    base::Address inner_pointer) {
-  return AllocationContaining(inner_pointer).first;
+std::optional<base::Address>
+ThreadIsolation::JitPageReference::StartOfAllocationAt(
+    base::Address inner_pointer, JitAllocationType type) {
+  auto it = jit_page_->allocations_.upper_bound(inner_pointer);
+  if (it == jit_page_->allocations_.begin()) {
+    return {};
+  }
+  it--;
+  size_t offset = inner_pointer - it->first;
+  if (it->second.Size() <= offset || it->second.Type() != type) {
+    return {};
+  }
+  return it->first;
 }
 
 std::pair<base::Address, ThreadIsolation::JitAllocation&>
@@ -552,9 +562,9 @@ void ThreadIsolation::RegisterJitAllocations(Address start,
   }
 }
 
-void ThreadIsolation::RegisterJitAllocationForTesting(Address obj,
-                                                      size_t size) {
-  RegisterJitAllocation(obj, size, JitAllocationType::kInstructionStream);
+void ThreadIsolation::RegisterJitAllocationForTesting(Address obj, size_t size,
+                                                      JitAllocationType type) {
+  RegisterJitAllocation(obj, size, type);
 }
 
 // static
@@ -620,13 +630,13 @@ ThreadIsolation::SplitJitPages(Address addr1, size_t size1, Address addr2,
 
 // static
 std::optional<Address> ThreadIsolation::StartOfJitAllocationAt(
-    Address inner_pointer) {
+    Address inner_pointer, JitAllocationType type) {
   CFIMetadataWriteScope write_scope("StartOfJitAllocationAt");
   std::optional<JitPageReference> page = TryLookupJitPage(inner_pointer, 1);
   if (!page) {
     return {};
   }
-  return page->StartOfAllocationAt(inner_pointer);
+  return page->StartOfAllocationAt(inner_pointer, type);
 }
 
 // static
