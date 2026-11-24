@@ -171,9 +171,7 @@ TEST_F(PointerAuthArm64Test, ReplacePCAfterGC) {
 
 #ifdef USE_SIMULATOR
 TEST_F(PointerAuthArm64Test, SimulatorComputePAC) {
-  Decoder<DispatchingDecoderVisitor>* decoder =
-      new Decoder<DispatchingDecoderVisitor>();
-  Simulator simulator(decoder);
+  std::unique_ptr<Simulator> simulator = Simulator::New();
 
   uint64_t data1 = 0xfb623599da6e8127;
   uint64_t data2 = 0x27979fadf7d53cb7;
@@ -190,9 +188,7 @@ TEST_F(PointerAuthArm64Test, SimulatorComputePAC) {
 
 TEST_F(PointerAuthArm64Test, SimulatorAddAndAuthPAC) {
   i::v8_flags.sim_abort_on_bad_auth.Set(false);
-  Decoder<DispatchingDecoderVisitor>* decoder =
-      new Decoder<DispatchingDecoderVisitor>();
-  Simulator simulator(decoder);
+  std::unique_ptr<Simulator> simulator = Simulator::New();
 
   uint64_t ptr = 0x0000000012345678;
   uint64_t context = 0x477d469dec0b8762;
@@ -219,16 +215,14 @@ TEST_F(PointerAuthArm64Test, SimulatorAddAndAuthPAC) {
 }
 
 TEST_F(PointerAuthArm64Test, SimulatorAddAndStripPAC) {
-  Decoder<DispatchingDecoderVisitor>* decoder =
-      new Decoder<DispatchingDecoderVisitor>();
-  Simulator simulator(decoder);
+  std::unique_ptr<Simulator> simulator = Simulator::New();
 
   uint64_t ptr = 0xff00000012345678;
   uint64_t pac_mask =
       Simulator::CalculatePACMask(ptr, Simulator::kInstructionPointer, 0);
   uint64_t ptr_a = ptr | pac_mask;
 
-  CHECK_EQ(simulator.StripPAC(ptr_a, Simulator::kInstructionPointer), ptr);
+  CHECK_EQ(simulator->StripPAC(ptr_a, Simulator::kInstructionPointer), ptr);
 }
 #endif  // USE_SIMULATOR
 

@@ -6,6 +6,7 @@
 #define V8_CODEGEN_ARM64_DECODER_ARM64_H_
 
 #include <list>
+#include <utility>
 
 #include "src/codegen/arm64/instructions-arm64.h"
 #include "src/common/globals.h"
@@ -153,12 +154,13 @@ class V8_EXPORT_PRIVATE DispatchingDecoderVisitor : public DecoderVisitor {
 template <typename V>
 class Decoder : public V {
  public:
-  Decoder() {}
+  template <typename... Args>
+  explicit Decoder(Args&&... args) : V(std::forward<Args>(args)...) {}
   virtual ~Decoder() {}
 
   // Top-level instruction decoder function. Decodes an instruction and calls
   // the visitor functions registered with the Decoder class.
-  virtual void Decode(Instruction* instr);
+  void Decode(Instruction* instr);
 
  private:
   // Decode the PC relative addressing instruction, and call the corresponding

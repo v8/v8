@@ -126,17 +126,11 @@ namespace internal {
       AllocateAssemblerBuffer(buf_size, nullptr, JitPermission::kNoJit);      \
   MacroAssembler masm(isolate, v8::internal::CodeObjectRequired{true},        \
                       ExternalAssemblerBuffer(owned_buf->start(), buf_size)); \
-  Decoder<DispatchingDecoderVisitor>* decoder =                               \
-      new Decoder<DispatchingDecoderVisitor>();                               \
-  Simulator simulator(decoder);                                               \
-  std::unique_ptr<PrintDisassembler> pdis;                                    \
+  std::unique_ptr<Simulator> owned_simulator = Simulator::New();              \
+  [[maybe_unused]] Simulator& simulator = *owned_simulator;                   \
   RegisterDump core;                                                          \
   HandleScope handle_scope(isolate);                                          \
-  Handle<Code> code;                                                          \
-  if (i::v8_flags.trace_sim) {                                                \
-    pdis.reset(new PrintDisassembler(stdout));                                \
-    decoder->PrependVisitor(pdis.get());                                      \
-  }
+  Handle<Code> code;
 
 // Reset the assembler and simulator, so that instructions can be generated,
 // but don't actually emit any code. This can be used by tests that need to

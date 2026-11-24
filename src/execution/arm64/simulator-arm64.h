@@ -13,6 +13,7 @@
 #include <stdarg.h>
 
 #include <atomic>
+#include <memory>
 #include <vector>
 
 #include "src/base/compiler-specific.h"
@@ -714,10 +715,9 @@ class Simulator : public DecoderVisitor, public SimulatorBase {
     USE(size);
   }
 
-  V8_EXPORT_PRIVATE explicit Simulator(
-      Decoder<DispatchingDecoderVisitor>* decoder, Isolate* isolate = nullptr,
-      FILE* stream = stderr);
-  Simulator();
+  // Creates a simulator that writes its traces and disassembly to stream.
+  V8_EXPORT_PRIVATE static std::unique_ptr<Simulator> New(
+      Isolate* isolate = nullptr, FILE* stream = stderr);
   V8_EXPORT_PRIVATE ~Simulator();
 
   // System functions.
@@ -841,8 +841,6 @@ class Simulator : public DecoderVisitor, public SimulatorBase {
 
     pc_modified_ = false;
   }
-
-  virtual void Decode(Instruction* instr) { decoder_->Decode(instr); }
 
   // Branch Target Identification (BTI)
   //
@@ -1003,36 +1001,6 @@ class Simulator : public DecoderVisitor, public SimulatorBase {
     nzcv().SetZ(0);
     nzcv().SetC(1);  // Indicates "option B" implementation.
     nzcv().SetV(0);
-  }
-
-  void ExecuteInstruction() {
-    DCHECK(IsAligned(reinterpret_cast<uintptr_t>(pc_), kInstrSize));
-#ifdef V8_USE_ADDRESS_SANITIZER
-    if (V8_ENABLE_SANDBOX_BOOL) {
-      uintptr_t current_pc = reinterpret_cast<uintptr_t>(pc_);
-      // Check if PC falls into non-canonical address range or kernel range.
-      if (current_pc >= 0x1'0000'0000'0000ULL) [[unlikely]] {
-        // Trigger SEGFAULT by accessing memory exactly at PC address.
-        // This is necessary because regular access to current instruction
-        // below would trigger SEGFAULT at corresponding ASan's shadow memory
-        // address which might produce false positive "sandbox violation"
-        // report if the shadow memory address falls into canonical address
-        // range.
-        NoSanitizeProbeMemory(current_pc);
-      }
-    }
-#endif  // V8_USE_ADDRESS_SANITIZER
-    // Only an indirect branch leaves BTYPE set.
-    if (V8_UNLIKELY(btype() != DefaultBType)) {
-      CheckBType();
-      ResetBType();
-    }
-    if (V8_UNLIKELY(break_on_next_)) CheckBreakNext();
-    Decode(pc_);
-    last_instr_ = pc_;
-    increment_pc();
-    LogAllWrittenRegisters();
-    if (V8_UNLIKELY(!breakpoints_.empty())) CheckBreakpoints();
   }
 
 // Declare all Visitor functions.
@@ -1500,17 +1468,6 @@ class Simulator : public DecoderVisitor, public SimulatorBase {
   int log_parameters() { return log_parameters_; }
   void set_log_parameters(int new_parameters) {
     log_parameters_ = new_parameters;
-    if (!decoder_) {
-      if (new_parameters & LOG_DISASM) {
-        PrintF("Run --debug-sim to dynamically turn on disassembler\n");
-      }
-      return;
-    }
-    if (new_parameters & LOG_DISASM) {
-      decoder_->InsertVisitorBefore(print_disasm_, this);
-    } else {
-      decoder_->RemoveVisitor(print_disasm_);
-    }
   }
 
   // Helper functions for register tracing.
@@ -1573,6 +1530,11 @@ class Simulator : public DecoderVisitor, public SimulatorBase {
   V8_EXPORT_PRIVATE static uint64_t StripPAC(uint64_t ptr, PointerType type);
 
  protected:
+  // ExecuteInstruction relies on every simulator that runs code being a
+  // Decoder<Simulator>, so create one with New or current instead.
+  V8_EXPORT_PRIVATE explicit Simulator(Isolate* isolate = nullptr,
+                                       FILE* stream = stderr);
+
   // Simulation helpers ------------------------------------
   bool ConditionPassed(Condition cond) {
     SimSystemRegister& flags = nzcv();
@@ -2521,7 +2483,6 @@ class Simulator : public DecoderVisitor, public SimulatorBase {
   // Added in Simulator::StackLimit()
   static const int kAdditionalStackMargin = 20 * KB;
 
-  Decoder<DispatchingDecoderVisitor>* decoder_;
   Decoder<DispatchingDecoderVisitor>* disassembler_decoder_;
 
   // Indicates if the pc has been modified by the instruction and should not be
@@ -2660,6 +2621,9 @@ class Simulator : public DecoderVisitor, public SimulatorBase {
 
  private:
   void Init(FILE* stream);
+
+  // Simulates the instruction at pc_.
+  inline void ExecuteInstruction();
 
   V8_EXPORT_PRIVATE void CallImpl(Address entry, CallArgument* args);
 

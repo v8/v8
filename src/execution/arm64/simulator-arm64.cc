@@ -134,15 +134,15 @@ Simulator* Simulator::current(Isolate* isolate) {
 
   Simulator* sim = isolate_data->simulator();
   if (sim == nullptr) {
-    if (v8_flags.trace_sim || v8_flags.debug_sim) {
-      sim = new Simulator(new Decoder<DispatchingDecoderVisitor>(), isolate);
-    } else {
-      sim = new Decoder<Simulator>();
-      sim->isolate_ = isolate;
-    }
+    sim = New(isolate).release();
     isolate_data->set_simulator(sim);
   }
   return sim;
+}
+
+std::unique_ptr<Simulator> Simulator::New(Isolate* isolate, FILE* stream) {
+  // ExecuteInstruction relies on the simulator being a Decoder<Simulator>.
+  return std::make_unique<Decoder<Simulator>>(isolate, stream);
 }
 
 void Simulator::CallImpl(Address entry, CallArgument* args) {
@@ -381,35 +381,18 @@ void Simulator::SetRedirectInstruction(Instruction* instruction) {
       HLT | Assembler::ImmException(kImmExceptionIsRedirectedCall));
 }
 
-Simulator::Simulator(Decoder<DispatchingDecoderVisitor>* decoder,
-                     Isolate* isolate, FILE* stream)
-    : decoder_(decoder),
-      guard_pages_(ENABLE_CONTROL_FLOW_INTEGRITY_BOOL),
+Simulator::Simulator(Isolate* isolate, FILE* stream)
+    : guard_pages_(ENABLE_CONTROL_FLOW_INTEGRITY_BOOL),
       last_debugger_input_(nullptr),
       log_parameters_(NO_PARAM),
       icount_for_stop_sim_at_(0),
       isolate_(isolate),
       builtins_(isolate_) {
-  // Setup the decoder.
-  decoder_->AppendVisitor(this);
-
   Init(stream);
 
   if (v8_flags.trace_sim) {
-    decoder_->InsertVisitorBefore(print_disasm_, this);
     log_parameters_ = LOG_ALL;
   }
-}
-
-Simulator::Simulator()
-    : decoder_(nullptr),
-      guard_pages_(ENABLE_CONTROL_FLOW_INTEGRITY_BOOL),
-      last_debugger_input_(nullptr),
-      log_parameters_(NO_PARAM),
-      isolate_(nullptr),
-      builtins_(isolate_) {
-  Init(stdout);
-  CHECK(!v8_flags.trace_sim);
 }
 
 void Simulator::Init(FILE* stream) {
@@ -466,7 +449,41 @@ Simulator::~Simulator() {
   delete[] reinterpret_cast<uint8_t*>(stack_);
   delete disassembler_decoder_;
   delete print_disasm_;
-  delete decoder_;
+}
+
+V8_INLINE void Simulator::ExecuteInstruction() {
+  DCHECK(IsAligned(reinterpret_cast<uintptr_t>(pc_), kInstrSize));
+#ifdef V8_USE_ADDRESS_SANITIZER
+  if (V8_ENABLE_SANDBOX_BOOL) {
+    uintptr_t current_pc = reinterpret_cast<uintptr_t>(pc_);
+    // Check if PC falls into non-canonical address range or kernel range.
+    if (current_pc >= 0x1'0000'0000'0000ULL) [[unlikely]] {
+      // Trigger SEGFAULT by accessing memory exactly at PC address.
+      // This is necessary because regular access to current instruction
+      // below would trigger SEGFAULT at corresponding ASan's shadow memory
+      // address which might produce false positive "sandbox violation"
+      // report if the shadow memory address falls into canonical address
+      // range.
+      NoSanitizeProbeMemory(current_pc);
+    }
+  }
+#endif  // V8_USE_ADDRESS_SANITIZER
+  // Only an indirect branch leaves BTYPE set.
+  if (V8_UNLIKELY(btype() != DefaultBType)) {
+    CheckBType();
+    ResetBType();
+  }
+  if (V8_UNLIKELY(break_on_next_)) CheckBreakNext();
+  if (V8_UNLIKELY(log_parameters_ & LOG_DISASM)) {
+    disassembler_decoder_->Decode(pc_);
+  }
+  // New creates every simulator that runs code as a Decoder<Simulator>, which
+  // calls the visitors directly.
+  V8_INLINE_STATEMENT static_cast<Decoder<Simulator>*>(this)->Decode(pc_);
+  last_instr_ = pc_;
+  increment_pc();
+  LogAllWrittenRegisters();
+  if (V8_UNLIKELY(!breakpoints_.empty())) CheckBreakpoints();
 }
 
 void Simulator::Run() {
