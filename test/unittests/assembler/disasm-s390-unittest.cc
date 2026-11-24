@@ -225,6 +225,60 @@ TEST_F(DisasmS390Test, SixBytes) {
   VERIFY_RUN();
 }
 
+TEST_F(DisasmS390Test, AddRegister) {
+  SET_UP();
+
+  // RR format.
+  COMPARE(ar(r1, r2), "1a12           ar\tr1,r2");
+  COMPARE(ar(fp, ip), "1abc           ar\tfp,ip");
+  COMPARE(ar(sp, r0), "1af0           ar\tsp,r0");
+  COMPARE(alr(r2, r3), "1e23           alr\tr2,r3");
+  COMPARE(alr(r13, r14), "1ede           alr\tr13,r14");
+  // RRE format.
+  COMPARE(agr(r1, r2), "b9080012       agr\tr1,r2");
+  COMPARE(agr(sp, r0), "b90800f0       agr\tsp,r0");
+  COMPARE(agfr(r5, r6), "b9180056       agfr\tr5,r6");
+  COMPARE(algr(r7, r8), "b90a0078       algr\tr7,r8");
+  COMPARE(algfr(r9, r10), "b91a009a       algfr\tr9,r10");
+  COMPARE(alcr(r1, r2), "b9980012       alcr\tr1,r2");
+  COMPARE(alcgr(r3, r4), "b9880034       alcgr\tr3,r4");
+  // RRF-a format.
+  COMPARE(ark(r1, r2, r3), "b9f83012       ark\tr1,r2,r3");
+  COMPARE(ark(sp, fp, ip), "b9f8c0fb       ark\tsp,fp,ip");
+  COMPARE(agrk(r7, r8, r9), "b9e89078       agrk\tr7,r8,r9");
+  COMPARE(alrk(r10, r9, r8), "b9fa80a9       alrk\tr10,r9,r8");
+  COMPARE(algrk(r1, r2, r3), "b9ea3012       algrk\tr1,r2,r3");
+
+  VERIFY_RUN();
+}
+
+TEST_F(DisasmS390Test, SubRegister) {
+  SET_UP();
+
+  // RR format.
+  COMPARE(sr(r1, r2), "1b12           sr\tr1,r2");
+  COMPARE(sr(fp, ip), "1bbc           sr\tfp,ip");
+  COMPARE(sr(sp, r0), "1bf0           sr\tsp,r0");
+  COMPARE(slr(r2, r3), "1f23           slr\tr2,r3");
+  COMPARE(slr(r13, r14), "1fde           slr\tr13,r14");
+  // RRE format.
+  COMPARE(sgr(r1, r2), "b9090012       sgr\tr1,r2");
+  COMPARE(sgr(sp, r0), "b90900f0       sgr\tsp,r0");
+  COMPARE(sgfr(r5, r6), "b9190056       sgfr\tr5,r6");
+  COMPARE(slgr(r7, r8), "b90b0078       slgr\tr7,r8");
+  COMPARE(slgfr(r9, r10), "b91b009a       slgfr\tr9,r10");
+  COMPARE(slbr(r1, r2), "b9990012       slbr\tr1,r2");
+  COMPARE(slbgr(r3, r4), "b9890034       slbgr\tr3,r4");
+  // RRF-a format.
+  COMPARE(srk(r1, r2, r3), "b9f93012       srk\tr1,r2,r3");
+  COMPARE(srk(sp, fp, ip), "b9f9c0fb       srk\tsp,fp,ip");
+  COMPARE(sgrk(r7, r8, r9), "b9e99078       sgrk\tr7,r8,r9");
+  COMPARE(slrk(r10, r9, r8), "b9fb80a9       slrk\tr10,r9,r8");
+  COMPARE(slgrk(r1, r2, r3), "b9eb3012       slgrk\tr1,r2,r3");
+
+  VERIFY_RUN();
+}
+
 #undef SET_UP
 #undef COMPARE
 #undef EMIT_PENDING_LITERALS
