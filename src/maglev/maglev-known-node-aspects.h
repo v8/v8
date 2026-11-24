@@ -315,7 +315,7 @@ class KnownNodeAspects {
 
   void ClearUnstableNodeAspectsForStoreMap(StoreMap* node,
                                            bool is_tracing_enabled);
-  void ClearUnstableNodeAspectsForMigration(Node* node,
+  void ClearUnstableNodeAspectsForMigration(ValueNode* object,
                                             bool is_tracing_enabled);
   void ClearUnstableNodeAspects(bool is_tracing_enabled);
 
@@ -689,7 +689,8 @@ class KnownNodeAspects {
       }
     } else if constexpr (std::is_same_v<NodeT, CheckMapsWithMigration> ||
                          std::is_same_v<NodeT, MigrateMapIfNeeded>) {
-      ClearUnstableNodeAspectsForMigration(node, is_tracing_enabled);
+      ClearUnstableNodeAspectsForMigration(node->ReceiverInput().node(),
+                                           is_tracing_enabled);
     } else if constexpr (std::is_same_v<NodeT, StoreMap>) {
       ClearUnstableNodeAspectsForStoreMap(node, is_tracing_enabled);
     } else if constexpr (!IsSimpleFieldStore(Node::opcode_of<NodeT>) &&
