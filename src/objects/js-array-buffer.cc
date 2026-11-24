@@ -320,9 +320,10 @@ ArrayBufferExtension* JSArrayBuffer::CreateExtension(
   // inaccurate. However, a full GC will sweep both lists and promote all to
   // old, so it doesn't matter which list initially holds the extension in this
   // case.
-  const auto age = HeapLayout::InYoungGeneration(Tagged<JSArrayBuffer>(this))
-                       ? ArrayBufferExtension::Age::kYoung
-                       : ArrayBufferExtension::Age::kOld;
+  const auto age =
+      TrustedHeapLayout::InYoungGeneration(Tagged<JSArrayBuffer>(this))
+          ? ArrayBufferExtension::Age::kYoung
+          : ArrayBufferExtension::Age::kOld;
   ArrayBufferExtension* extension = new ArrayBufferExtension(
       std::move(backing_store), age, is_shared(), is_resizable_by_js());
   set_extension(extension);
