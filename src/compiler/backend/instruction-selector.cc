@@ -631,10 +631,27 @@ InstructionOperand ConstantOperandForDeopt(Isolate* isolate,
                  ? g->UseImmediate(constant)
                  : InstructionOperand();
     case Constant::kFloat64:
-      return (rep == MachineRepresentation::kFloat64 ||
-              rep == MachineRepresentation::kTagged)
-                 ? g->UseImmediate(constant)
-                 : InstructionOperand();
+      if (rep == MachineRepresentation::kFloat64 ||
+          rep == MachineRepresentation::kTagged) {
+        return g->UseImmediate(constant);
+      }
+      if (rep == MachineRepresentation::kWord32 ||
+          rep == MachineRepresentation::kWord64) {
+        // ConstantOp::Kind::kNumber is represented as Constant::kFloat64.
+        // When a Smi-valued Number constant is bitcast to Word32/Word64 (e.g.
+        // via TaggedBitcast[Smi] lowered as EmitIdentity), its raw Smi bits are
+        // Smi::FromInt(smi).ptr().
+        int smi;
+        if (DoubleToSmiInteger(constant.ToFloat64().value(), &smi)) {
+          Address smi_bits = Smi::FromInt(smi).ptr();
+          if (rep == MachineRepresentation::kWord32) {
+            return g->UseImmediate(static_cast<int32_t>(smi_bits));
+          }
+          DCHECK(Is64());
+          return g->UseImmediate64(static_cast<int64_t>(smi_bits));
+        }
+      }
+      return InstructionOperand();
     case Constant::kHeapObject:
     case Constant::kCompressedHeapObject: {
       if (constant.type() == Constant::kCompressedHeapObject
