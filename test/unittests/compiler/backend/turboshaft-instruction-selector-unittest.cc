@@ -426,6 +426,142 @@ TARGET_TEST_F(TurboshaftInstructionSelectorTest,
 #endif
 }
 
+TARGET_TEST_F(TurboshaftInstructionSelectorTest,
+              DeoptimizeWithBitcastNumberConstantInputs) {
+  StreamBuilder m(this, MachineType::Int32(), MachineType::AnyTagged());
+  OpIndex closure = m.Parameter(0);
+
+  OpIndex c_num_zero = m.NumberConstant(0.0);
+  OpIndex c_num_pos = m.NumberConstant(5.0);
+  OpIndex c_num_neg = m.NumberConstant(-3.0);
+  OpIndex c_num_min_smi = m.NumberConstant(static_cast<double>(Smi::kMinValue));
+  OpIndex c_num_max_smi = m.NumberConstant(static_cast<double>(Smi::kMaxValue));
+  OpIndex c_num_non_smi = m.NumberConstant(3.5);
+  OpIndex c_num_minus_zero = m.NumberConstant(-0.0);
+  OpIndex c_num_below_min =
+      m.NumberConstant(static_cast<double>(Smi::kMinValue) - 1.0);
+  OpIndex c_num_above_max =
+      m.NumberConstant(static_cast<double>(Smi::kMaxValue) + 1.0);
+  OpIndex c_num_nan =
+      m.NumberConstant(std::numeric_limits<double>::quiet_NaN());
+
+  auto bitcast_wordptr = [&](OpIndex c) {
+    return m.TaggedBitcast(c, RegisterRepresentation::Tagged(),
+                           RegisterRepresentation::WordPtr(),
+                           TaggedBitcastOp::Kind::kSmi);
+  };
+
+  FrameStateData::Builder builder;
+  // Closure
+  builder.AddInput(MachineType::AnyTagged(), closure);
+  // Context
+  builder.AddInput(MachineType::AnyTagged(), m.UndefinedConstant());
+  // Locals: WordPtr bitcasts (lowered via EmitIdentity on all architectures).
+  MachineType wordptr_type =
+      Is64() ? MachineType::Int64() : MachineType::Int32();
+  builder.AddInput(wordptr_type, bitcast_wordptr(c_num_zero));
+  builder.AddInput(wordptr_type, bitcast_wordptr(c_num_pos));
+  builder.AddInput(wordptr_type, bitcast_wordptr(c_num_neg));
+  builder.AddInput(wordptr_type, bitcast_wordptr(c_num_min_smi));
+  builder.AddInput(wordptr_type, bitcast_wordptr(c_num_max_smi));
+  builder.AddInput(wordptr_type, bitcast_wordptr(c_num_non_smi));
+  builder.AddInput(wordptr_type, bitcast_wordptr(c_num_minus_zero));
+  builder.AddInput(wordptr_type, bitcast_wordptr(c_num_below_min));
+  builder.AddInput(wordptr_type, bitcast_wordptr(c_num_above_max));
+  builder.AddInput(wordptr_type, bitcast_wordptr(c_num_nan));
+  // Word32 bitcasts: lowered via EmitIdentity on 64-bit pointer-compressed
+  // architectures except Loong64 and RISCV64, which sign-extend 32-bit Smis.
+#if V8_TARGET_ARCH_64_BIT && defined(V8_COMPRESS_POINTERS) && \
+    !defined(V8_TARGET_ARCH_LOONG64) && !defined(V8_TARGET_ARCH_RISCV64)
+  auto bitcast_word32 = [&](OpIndex c) {
+    return m.TaggedBitcast(c, RegisterRepresentation::Tagged(),
+                           RegisterRepresentation::Word32(),
+                           TaggedBitcastOp::Kind::kSmi);
+  };
+  builder.AddInput(MachineType::Int32(), bitcast_word32(c_num_zero));
+  builder.AddInput(MachineType::Int32(), bitcast_word32(c_num_pos));
+  builder.AddInput(MachineType::Int32(), bitcast_word32(c_num_neg));
+  builder.AddInput(MachineType::Int32(), bitcast_word32(c_num_min_smi));
+  builder.AddInput(MachineType::Int32(), bitcast_word32(c_num_max_smi));
+  builder.AddInput(MachineType::Int32(), bitcast_word32(c_num_non_smi));
+  builder.AddInput(MachineType::Int32(), bitcast_word32(c_num_minus_zero));
+  builder.AddInput(MachineType::Int32(), bitcast_word32(c_num_below_min));
+  builder.AddInput(MachineType::Int32(), bitcast_word32(c_num_above_max));
+  builder.AddInput(MachineType::Int32(), bitcast_word32(c_num_nan));
+#endif
+  const int local_count = static_cast<int>(builder.Inputs().size()) - 2;
+  // Accumulator
+  builder.AddUnusedRegister();
+
+  const FrameStateInfo* frame_state_info = zone()->New<FrameStateInfo>(
+      BytecodeOffset(0), OutputFrameStateCombine::Ignore(),
+      m.GetFrameStateFunctionInfo(0, local_count));
+  V<EagerFrameState> frame_state = m.FrameState<EagerFrameState>(
+      builder.Inputs(), builder.inlined(),
+      builder.AllocateFrameStateData(*frame_state_info, zone()));
+  m.Deoptimize(frame_state, DeoptimizeReason::kUnknown, FeedbackSource());
+
+  Stream s = m.Build(kAllExceptNopInstructions);
+  const Instruction* deopt_instr = nullptr;
+  for (size_t i = 0; i < s.size(); ++i) {
+    if (s[i]->arch_opcode() == kArchDeoptimize) {
+      deopt_instr = s[i];
+      break;
+    }
+  }
+  ASSERT_NE(nullptr, deopt_instr);
+  ASSERT_EQ(static_cast<size_t>(3 + local_count), deopt_instr->InputCount());
+
+  for (size_t i = 3; i < deopt_instr->InputCount(); ++i) {
+    EXPECT_TRUE(deopt_instr->InputAt(i)->IsImmediate());
+  }
+#if V8_TARGET_ARCH_64_BIT
+  EXPECT_EQ(static_cast<int64_t>(Smi::FromInt(0).ptr()),
+            s.ToInt64(deopt_instr->InputAt(3)));
+  EXPECT_EQ(static_cast<int64_t>(Smi::FromInt(5).ptr()),
+            s.ToInt64(deopt_instr->InputAt(4)));
+  EXPECT_EQ(static_cast<int64_t>(Smi::FromInt(-3).ptr()),
+            s.ToInt64(deopt_instr->InputAt(5)));
+  EXPECT_EQ(static_cast<int64_t>(Smi::FromInt(Smi::kMinValue).ptr()),
+            s.ToInt64(deopt_instr->InputAt(6)));
+  EXPECT_EQ(static_cast<int64_t>(Smi::FromInt(Smi::kMaxValue).ptr()),
+            s.ToInt64(deopt_instr->InputAt(7)));
+#else
+  EXPECT_EQ(static_cast<int32_t>(Smi::FromInt(0).ptr()),
+            s.ToInt32(deopt_instr->InputAt(3)));
+  EXPECT_EQ(static_cast<int32_t>(Smi::FromInt(5).ptr()),
+            s.ToInt32(deopt_instr->InputAt(4)));
+  EXPECT_EQ(static_cast<int32_t>(Smi::FromInt(-3).ptr()),
+            s.ToInt32(deopt_instr->InputAt(5)));
+  EXPECT_EQ(static_cast<int32_t>(Smi::FromInt(Smi::kMinValue).ptr()),
+            s.ToInt32(deopt_instr->InputAt(6)));
+  EXPECT_EQ(static_cast<int32_t>(Smi::FromInt(Smi::kMaxValue).ptr()),
+            s.ToInt32(deopt_instr->InputAt(7)));
+#endif
+  for (size_t i = 8; i <= 12; ++i) {
+    EXPECT_EQ(int{FrameStateDescriptor::kImpossibleValue},
+              s.ToInt32(deopt_instr->InputAt(i)));
+  }
+
+#if V8_TARGET_ARCH_64_BIT && defined(V8_COMPRESS_POINTERS) && \
+    !defined(V8_TARGET_ARCH_LOONG64) && !defined(V8_TARGET_ARCH_RISCV64)
+  EXPECT_EQ(static_cast<int32_t>(Smi::FromInt(0).ptr()),
+            s.ToInt32(deopt_instr->InputAt(13)));
+  EXPECT_EQ(static_cast<int32_t>(Smi::FromInt(5).ptr()),
+            s.ToInt32(deopt_instr->InputAt(14)));
+  EXPECT_EQ(static_cast<int32_t>(Smi::FromInt(-3).ptr()),
+            s.ToInt32(deopt_instr->InputAt(15)));
+  EXPECT_EQ(static_cast<int32_t>(Smi::FromInt(Smi::kMinValue).ptr()),
+            s.ToInt32(deopt_instr->InputAt(16)));
+  EXPECT_EQ(static_cast<int32_t>(Smi::FromInt(Smi::kMaxValue).ptr()),
+            s.ToInt32(deopt_instr->InputAt(17)));
+  for (size_t i = 18; i <= 22; ++i) {
+    EXPECT_EQ(int{FrameStateDescriptor::kImpossibleValue},
+              s.ToInt32(deopt_instr->InputAt(i)));
+  }
+#endif
+}
+
 // TODO(dmercadier): port following tests to Turboshaft.
 #if 0
 
