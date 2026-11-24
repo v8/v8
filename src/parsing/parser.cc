@@ -708,18 +708,20 @@ template void Parser::DeserializeScopeChain(
     MaybeDirectHandle<ScopeInfo> maybe_outer_scope_info,
     Scope::DeserializationMode mode, DirectHandle<Script> script);
 
-namespace {
-
-void MaybeProcessSourceRanges(ParseInfo* parse_info, Expression* root,
-                              uintptr_t stack_limit_) {
-  if (parse_info->source_range_map() != nullptr) {
-    SourceRangeAstVisitor visitor(stack_limit_, root,
-                                  parse_info->source_range_map());
-    visitor.Run();
+Parser::SourceRangesResult Parser::MaybeProcessSourceRanges(
+    ParseInfo* info, FunctionLiteral* root) {
+  if (info->source_range_map() == nullptr) {
+    return SourceRangesResult::kSuccess;
   }
+  SourceRangeAstVisitor visitor(stack_limit_, root, info->source_range_map());
+  visitor.Run();
+  if (visitor.HasStackOverflow()) {
+    visitor.ClearStackOverflow();
+    set_stack_overflow();
+    return SourceRangesResult::kStackOverflow;
+  }
+  return SourceRangesResult::kSuccess;
 }
-
-}  // namespace
 
 void Parser::ParseProgram(Isolate* isolate, DirectHandle<Script> script,
                           ParseInfo* info,
@@ -763,8 +765,10 @@ void Parser::ParseProgram(Isolate* isolate, DirectHandle<Script> script,
   }
   result->scope()->set_is_hoisted_in_context(
       info->flags().is_hoisted_in_context());
-  if (flags().allow_heap_allocation()) {
-    MaybeProcessSourceRanges(info, result, stack_limit_);
+  if (flags().allow_heap_allocation() &&
+      MaybeProcessSourceRanges(info, result) ==
+          SourceRangesResult::kStackOverflow) {
+    return;
   }
   PostProcessParseResult(isolate, info, result);
 
@@ -1137,7 +1141,10 @@ void Parser::ParseFunction(Isolate* isolate, ParseInfo* info,
   result->scope()->set_is_hoisted_in_context(
       info->flags().is_hoisted_in_context());
 
-  MaybeProcessSourceRanges(info, result, stack_limit_);
+  if (MaybeProcessSourceRanges(info, result) ==
+      SourceRangesResult::kStackOverflow) {
+    return;
+  }
   PostProcessParseResult(isolate, info, result);
   if (V8_UNLIKELY(v8_flags.log_function_events)) {
     double ms = timer.Elapsed().InMillisecondsF();
@@ -3763,7 +3770,10 @@ void Parser::ParseOnBackground(LocalIsolate* isolate, ParseInfo* info,
     if (result == nullptr) return;
     result->scope()->set_is_hoisted_in_context(
         info->flags().is_hoisted_in_context());
-    MaybeProcessSourceRanges(info, result, stack_limit_);
+    if (MaybeProcessSourceRanges(info, result) ==
+        SourceRangesResult::kStackOverflow) {
+      result = nullptr;
+    }
   });
   // We need to unpark by now though, to be able to internalize.
   if (result == nullptr) return;

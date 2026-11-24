@@ -252,6 +252,15 @@ class V8_EXPORT_PRIVATE Parser : public NON_EXPORTED_BASE(ParserBase<Parser>) {
   void PostProcessParseResult(IsolateT* isolate, ParseInfo* info,
                               FunctionLiteral* literal);
 
+  enum class SourceRangesResult { kSuccess, kStackOverflow };
+
+  // Runs the SourceRangeAstVisitor over {root} if {info} has a source range
+  // map (i.e. block coverage is enabled). Returns kStackOverflow and sets the
+  // parser's stack overflow state if the visitor ran out of stack.
+  V8_WARN_UNUSED_RESULT
+  SourceRangesResult MaybeProcessSourceRanges(ParseInfo* info,
+                                              FunctionLiteral* root);
+
   FunctionLiteral* DoParseFunction(Isolate* isolate, ParseInfo* info,
                                    int start_position, int end_position,
                                    int function_literal_id,
