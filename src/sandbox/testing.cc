@@ -21,6 +21,7 @@
 #include "src/objects/fixed-array.h"
 #include "src/objects/instance-type.h"
 #include "src/objects/js-objects.h"
+#include "src/objects/scope-info.h"
 #include "src/objects/templates.h"
 #include "src/sandbox/sandbox.h"
 
@@ -1360,6 +1361,12 @@ SandboxTesting::InstanceTypeMap& SandboxTesting::GetInstanceTypeMap() {
     types["FEEDBACK_VECTOR_TYPE"] = FEEDBACK_VECTOR_TYPE;
     types["WEAK_HOMOMORPHIC_FIXED_ARRAY_TYPE"] =
         WEAK_HOMOMORPHIC_FIXED_ARRAY_TYPE;
+    for (std::underlying_type_t<InstanceType> context_type = FIRST_CONTEXT_TYPE;
+         context_type <= LAST_CONTEXT_TYPE; ++context_type) {
+      InstanceType instance_type = static_cast<InstanceType>(context_type);
+      types[ToString(instance_type)] = instance_type;
+    }
+    types["SCOPE_INFO_TYPE"] = SCOPE_INFO_TYPE;
 #ifdef V8_ENABLE_WEBASSEMBLY
     types["WASM_MODULE_OBJECT_TYPE"] = WASM_MODULE_OBJECT_TYPE;
     types["WASM_INSTANCE_OBJECT_TYPE"] = WASM_INSTANCE_OBJECT_TYPE;
@@ -1388,6 +1395,7 @@ SandboxTesting::FieldOffsetMap& SandboxTesting::GetFieldOffsetMap() {
         offsetof(JSFunction, shared_function_info_);
     fields[JS_FUNCTION_TYPE]["feedback_cell"] =
         offsetof(JSFunction, feedback_cell_);
+    fields[JS_FUNCTION_TYPE]["context"] = offsetof(JSFunction, context_);
     fields[JS_BOUND_FUNCTION_TYPE]["bound_arguments"] =
         offsetof(JSBoundFunction, bound_arguments_);
     fields[JS_ARRAY_TYPE]["elements"] = offsetof(JSObject, elements_);
@@ -1433,6 +1441,17 @@ SandboxTesting::FieldOffsetMap& SandboxTesting::GetFieldOffsetMap() {
         FeedbackVector::kRawFeedbackSlotsOffset;
     fields[WEAK_HOMOMORPHIC_FIXED_ARRAY_TYPE]["length"] =
         offsetof(WeakFixedArray, length_);
+    for (std::underlying_type_t<InstanceType> context_type = FIRST_CONTEXT_TYPE;
+         context_type <= LAST_CONTEXT_TYPE; ++context_type) {
+      InstanceType instance_type = static_cast<InstanceType>(context_type);
+      fields[instance_type]["scope_info"] = Context::kScopeInfoOffset;
+      fields[instance_type]["previous"] = Context::kPreviousOffset;
+    }
+    fields[SCOPE_INFO_TYPE]["flags"] = offsetof(ScopeInfo, flags_);
+    fields[SCOPE_INFO_TYPE]["parameter_count"] =
+        offsetof(ScopeInfo, parameter_count_);
+    fields[SCOPE_INFO_TYPE]["context_local_count"] =
+        offsetof(ScopeInfo, context_local_count_);
 #ifdef V8_INTL_SUPPORT
     fields[JS_SEGMENTS_TYPE]["icu_iterator_with_text"] =
         offsetof(JSSegments, icu_iterator_with_text_);
