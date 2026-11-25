@@ -942,6 +942,7 @@
 ['not test_only_sync_points', {
   # Requires test-only sync points.
   'ConcurrentMarkingTest.WeakTableOnStackDuringConcurrentMarkingIsStrongified': [SKIP],
+  'MergeDeserializedCodeTest.ConcurrentScopeInfoMutationDuringCodeCacheSerialization': [SKIP],
 }],  # not test_only_sync_points
 
 ]
