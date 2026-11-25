@@ -224,6 +224,55 @@ TEST_F(PointerAuthArm64Test, SimulatorAddAndStripPAC) {
 
   CHECK_EQ(simulator.StripPAC(ptr_a, Simulator::kInstructionPointer), ptr);
 }
+
+TEST_F(PointerAuthArm64Test, SimulatorPACCache) {
+  i::v8_flags.sim_abort_on_bad_auth.Set(false);
+  Simulator::PACCache cache;
+
+  // Keys that differ in only one half, so that a cache entry must match both.
+  Simulator::PACKey keys[] = {{0x84be85ce9804e94b, 0xec2802d4e0a488e9, 0},
+                              {0x84be85ce9804e94b, 0xd7f6b76e1cea585e, 1},
+                              {0xec1119e288704d13, 0xec2802d4e0a488e9, 1}};
+  uint64_t ptr = 0x0000000012345678;
+
+  // More codes than the cache holds, twice, so that both hits and evictions
+  // are checked against codes computed without the cache.
+  for (int pass = 0; pass < 2; pass++) {
+    for (uint64_t i = 0; i < 200; i++) {
+      uint64_t context = 0x477d469dec0b8762 + i * 16;
+      for (const Simulator::PACKey& key : keys) {
+        uint64_t signed_ptr = Simulator::AddPAC(ptr, context, key,
+                                                Simulator::kInstructionPointer);
+        CHECK_EQ(Simulator::AddPAC(ptr, context, key,
+                                   Simulator::kInstructionPointer, &cache),
+                 signed_ptr);
+        for (const Simulator::PACKey& auth_key : keys) {
+          CHECK_EQ(Simulator::AuthPAC(signed_ptr, context, auth_key,
+                                      Simulator::kInstructionPointer, &cache),
+                   Simulator::AuthPAC(signed_ptr, context, auth_key,
+                                      Simulator::kInstructionPointer));
+        }
+      }
+    }
+  }
+
+  // More pointers than the cache holds under one context and key, so that
+  // some share an entry that only the pointer tells apart.
+  uint64_t context = 0x477d469dec0b8762;
+  for (int pass = 0; pass < 2; pass++) {
+    for (uint64_t i = 0; i < 200; i++) {
+      uint64_t data = ptr + i * 16;
+      uint64_t signed_ptr = Simulator::AddPAC(data, context, keys[0],
+                                              Simulator::kInstructionPointer);
+      CHECK_EQ(Simulator::AddPAC(data, context, keys[0],
+                                 Simulator::kInstructionPointer, &cache),
+               signed_ptr);
+      CHECK_EQ(Simulator::AuthPAC(signed_ptr, context, keys[0],
+                                  Simulator::kInstructionPointer, &cache),
+               data);
+    }
+  }
+}
 #endif  // USE_SIMULATOR
 
 }  // namespace internal

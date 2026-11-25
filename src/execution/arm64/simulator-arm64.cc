@@ -4039,12 +4039,14 @@ void Simulator::VisitSystem(Instruction* instr) {
   if (instr->Mask(SystemPAuthFMask) == SystemPAuthFixed) {
     // The BType check for PACIBSP happens in CheckBType().
     switch (instr->Mask(SystemPAuthMask)) {
-#define DEFINE_PAUTH_FUNCS(SUFFIX, DST, MOD, KEY)                     \
-  case PACI##SUFFIX:                                                  \
-    set_xreg(DST, AddPAC(xreg(DST), MOD, KEY, kInstructionPointer));  \
-    break;                                                            \
-  case AUTI##SUFFIX:                                                  \
-    set_xreg(DST, AuthPAC(xreg(DST), MOD, KEY, kInstructionPointer)); \
+#define DEFINE_PAUTH_FUNCS(SUFFIX, DST, MOD, KEY)                             \
+  case PACI##SUFFIX:                                                          \
+    set_xreg(DST,                                                             \
+             AddPAC(xreg(DST), MOD, KEY, kInstructionPointer, &pac_cache_));  \
+    break;                                                                    \
+  case AUTI##SUFFIX:                                                          \
+    set_xreg(DST,                                                             \
+             AuthPAC(xreg(DST), MOD, KEY, kInstructionPointer, &pac_cache_)); \
     break;
 
       PAUTH_SYSTEM_MODES(DEFINE_PAUTH_FUNCS)
