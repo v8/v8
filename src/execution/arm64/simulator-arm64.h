@@ -391,6 +391,16 @@ class SimRegisterBase {
     NotifyRegisterWrite();
   }
 
+  // Clear the bytes of the register from offset onwards, leaving the ones
+  // below it unchanged.
+  void ClearFrom(unsigned offset) {
+    DCHECK_LE(offset, static_cast<unsigned>(kSizeInBytes));
+    if (offset < static_cast<unsigned>(kSizeInBytes)) {
+      memset(value_ + offset, 0, kSizeInBytes - offset);
+      NotifyRegisterWrite();
+    }
+  }
+
   template <typename T>
   T Get(int lane = 0) const {
     T result;
@@ -572,10 +582,7 @@ class LogicVRegister {
   // When setting a result in a register of size less than Q, the top bits of
   // the Q register must be cleared.
   void ClearForWrite(VectorFormat vform) const {
-    unsigned size = RegisterSizeInBytesFromFormat(vform);
-    for (unsigned i = size; i < kQRegSize; i++) {
-      SetUint(kFormat16B, i, 0);
-    }
+    register_.ClearFrom(RegisterSizeInBytesFromFormat(vform));
   }
 
   // Saturation state for each lane of a vector.
