@@ -33,6 +33,7 @@ enum class FreeMemoryHandling : uint8_t {
 enum class PurgeMemoryMode : uint8_t {
   kOff,
   kDiscard,
+  kDecommit,
 };
 
 struct MarkingConfig {

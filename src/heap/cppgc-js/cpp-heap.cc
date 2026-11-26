@@ -30,6 +30,7 @@
 #include "src/heap/cppgc-internal/marker.h"
 #include "src/heap/cppgc-internal/marking-state.h"
 #include "src/heap/cppgc-internal/marking-visitor.h"
+#include "src/heap/cppgc-internal/memory.h"
 #include "src/heap/cppgc-internal/metric-recorder.h"
 #include "src/heap/cppgc-internal/object-allocator.h"
 #include "src/heap/cppgc-internal/page-memory.h"
@@ -670,6 +671,10 @@ void CppHeap::AttachIsolate(Isolate* isolate) {
   SetMetricRecorder(std::make_unique<MetricRecorderAdapter>(*this));
   oom_handler().SetCustomHandler(&FatalOutOfMemoryHandlerImpl);
   UpdateGCCapabilitiesFromFlags();
+  if (v8_flags.cppgc_decommit_free_memory &&
+      cppgc::internal::CanPurgeMemory()) {
+    set_purge_memory_mode(cppgc::internal::PurgeMemoryMode::kDecommit);
+  }
   sweeping_on_mutator_thread_observer_ =
       std::make_unique<SweepingOnMutatorThreadForGlobalHandlesObserver>(
           *this, *isolate_);

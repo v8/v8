@@ -256,11 +256,13 @@ class V8_EXPORT_PRIVATE NormalPage final : public BasePage {
   // accounted for once.
   void PurgeSystemPages(Address begin, size_t size);
   // Restores all system pages that [begin, begin + size) touches so that they
-  // are recorded as resident again. Needs to be called when memory that may be
-  // purged is reused.
+  // are recorded as resident again, and recommits them if they were
+  // decommitted. Needs to be called before memory that may be purged is reused.
   void RestoreSystemPages(Address begin, size_t size);
   // Returns the size of the system pages of this page that are purged.
   size_t purged_memory() const;
+  // Returns true if this page has decommitted system pages.
+  bool HasDecommittedMemory() const;
 
  private:
   NormalPage(HeapBase& heap, BaseSpace& space);

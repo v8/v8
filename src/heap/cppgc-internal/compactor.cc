@@ -261,6 +261,15 @@ class CompactionState final {
       used_bytes_in_current_page_ = 0;
       compact_frontier = current_page_->PayloadStart();
     }
+    if (used_bytes_in_current_page_ == 0) {
+      // Compaction writes to the whole payload of a page that is compacted
+      // into: its start is filled with the moved objects and the unused rest is
+      // overwritten when the page is returned to the space. All memory that was
+      // purged on the page is thus resident again. Decommitted memory needs to
+      // be recommitted before the first write.
+      current_page_->RestoreSystemPages(current_page_->PayloadStart(),
+                                        NormalPage::PayloadSize());
+    }
     if (V8_LIKELY(compact_frontier != header)) {
       // Use a non-overlapping copy, if possible.
       if (current_page_ == page) {
@@ -288,7 +297,11 @@ class CompactionState final {
 
     // Return remaining available pages back to the backend.
     for (NormalPage* page : available_pages_) {
-      SetMemoryInaccessible(page->PayloadStart(), NormalPage::PayloadSize());
+      if (!page->HasDecommittedMemory()) {
+        // Pages with decommitted memory are returned to the OS instead of
+        // pooled and must not be written to without recommitting.
+        SetMemoryInaccessible(page->PayloadStart(), NormalPage::PayloadSize());
+      }
       NormalPage::Destroy(page);
     }
   }
@@ -296,6 +309,7 @@ class CompactionState final {
   void FinishCompactingPage(NormalPage* page) {
 #if DEBUG || defined(V8_USE_MEMORY_SANITIZER) || \
     defined(V8_USE_ADDRESS_SANITIZER)
+    static_assert(!CanPurgeMemory());
     // Zap the unused portion, until it is either compacted into or freed.
     if (current_page_ != page) {
       ZapMemory(page->PayloadStart(), NormalPage::PayloadSize());
@@ -310,12 +324,6 @@ class CompactionState final {
  private:
   void ReturnCurrentPageToSpace() {
     DCHECK_EQ(space_, &current_page_->space());
-    // Compaction writes to the whole payload of a page that is compacted into:
-    // Its start was filled with the moved objects and the unused rest is
-    // overwritten below. All memory that was purged on the page is thus
-    // resident again.
-    current_page_->RestoreSystemPages(current_page_->PayloadStart(),
-                                      NormalPage::PayloadSize());
     space_->AddPage(current_page_);
     if (used_bytes_in_current_page_ != NormalPage::PayloadSize()) {
       // Put the remainder of the page onto the free list.

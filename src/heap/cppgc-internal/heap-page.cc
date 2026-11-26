@@ -221,6 +221,7 @@ void NormalPage::Destroy(NormalPage* page) {
   const BaseSpace& space = page->space();
   DCHECK_EQ(space.end(), std::find(space.begin(), space.end(), page));
   USE(space);
+  const bool has_decommitted_memory = page->HasDecommittedMemory();
   const size_t purged_memory = page->purged_memory();
   if (purged_memory) {
     heap.stats_collector()->DecrementPurgedMemory(purged_memory);
@@ -228,7 +229,13 @@ void NormalPage::Destroy(NormalPage* page) {
   page->~NormalPage();
   PageBackend* backend = heap.page_backend();
   heap.stats_collector()->NotifyFreedMemory(kPageSize);
-  backend->FreeNormalPageMemory(reinterpret_cast<Address>(page));
+  if (has_decommitted_memory) {
+    // Pooled pages are fully committed. Return a page with decommitted memory
+    // to the OS instead.
+    backend->ReleaseNormalPageMemory(reinterpret_cast<Address>(page));
+  } else {
+    backend->FreeNormalPageMemory(reinterpret_cast<Address>(page));
+  }
 }
 
 NormalPage::NormalPage(HeapBase& heap, BaseSpace& space)
@@ -256,18 +263,26 @@ void NormalPage::PurgeSystemPages(Address begin, size_t size) {
   const uintptr_t start_offset =
       reinterpret_cast<uintptr_t>(begin) - page_start;
   const uintptr_t end_offset = start_offset + size;
-  const size_t removed_pages =
-      resident_system_pages_.Remove(start_offset, end_offset, page_size_bits);
-  if (removed_pages == 0) {
+  ::heap::base::ActiveSystemPages updated_pages = resident_system_pages_;
+  if (updated_pages.Remove(start_offset, end_offset, page_size_bits) == 0) {
     return;
   }
+  PageAllocator& page_allocator = *heap().platform()->GetPageAllocator();
   switch (mode) {
     case PurgeMemoryMode::kOff:
       UNREACHABLE();
     case PurgeMemoryMode::kDiscard:
-      heap().platform()->GetPageAllocator()->DiscardSystemPages(begin, size);
+      page_allocator.DiscardSystemPages(begin, size);
+      break;
+    case PurgeMemoryMode::kDecommit:
+      // Decommitting can fail, e.g. when the limit of memory mappings is
+      // reached. The memory then stays resident.
+      if (!page_allocator.DecommitPages(begin, size)) {
+        return;
+      }
       break;
   }
+  const size_t removed_pages = resident_system_pages_.Reduce(updated_pages);
   heap().stats_collector()->IncrementPurgedMemory(removed_pages
                                                   << page_size_bits);
 }
@@ -285,6 +300,21 @@ void NormalPage::RestoreSystemPages(Address begin, size_t size) {
   if (added_pages == 0) {
     return;
   }
+  if (heap().purge_memory_mode() == PurgeMemoryMode::kDecommit) {
+    // Decommitted memory is inaccessible and needs to be recommitted. This may
+    // also cover system pages that are still committed, which is fine.
+    const size_t commit_page_size = size_t{1} << page_size_bits;
+    const uintptr_t recommit_begin =
+        RoundDown(reinterpret_cast<uintptr_t>(begin), commit_page_size);
+    const uintptr_t recommit_end =
+        RoundUp(reinterpret_cast<uintptr_t>(begin) + size, commit_page_size);
+    if (V8_UNLIKELY(!heap().platform()->GetPageAllocator()->SetPermissions(
+            reinterpret_cast<void*>(recommit_begin),
+            recommit_end - recommit_begin,
+            PageAllocator::Permission::kReadWrite))) {
+      heap().oom_handler()("Oilpan: Recommit memory.");
+    }
+  }
   heap().stats_collector()->DecrementPurgedMemory(added_pages
                                                   << page_size_bits);
 }
@@ -294,6 +324,11 @@ size_t NormalPage::purged_memory() const {
       resident_system_pages_.Size(heap().commit_page_size_bits());
   DCHECK_LE(resident_size, kPageSize);
   return kPageSize - resident_size;
+}
+
+bool NormalPage::HasDecommittedMemory() const {
+  return purged_memory() > 0 &&
+         heap().purge_memory_mode() == PurgeMemoryMode::kDecommit;
 }
 
 NormalPage::iterator NormalPage::begin() {

@@ -133,6 +133,7 @@ class V8_EXPORT_PRIVATE HeapBase : public cppgc::HeapHandle,
   size_t commit_page_size_bits() const { return commit_page_size_bits_; }
 
   // How free system pages on normal pages are purged when memory is released.
+  // Decommitted memory is inaccessible until it is recommitted.
   PurgeMemoryMode purge_memory_mode() const { return purge_memory_mode_; }
   // Sets the purge memory mode. Sweeping must not be in progress,
   // `CanPurgeMemory()` must hold for modes other than `kOff`, and no memory
