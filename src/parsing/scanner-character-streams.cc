@@ -4,18 +4,26 @@
 
 #include "src/parsing/scanner-character-streams.h"
 
+#include <cstdint>
 #include <memory>
 #include <vector>
 
+#include "include/cppgc/cross-thread-persistent.h"
+#include "include/cppgc/custom-space.h"
 #include "include/v8-callbacks.h"
 #include "include/v8-primitive.h"
 #include "src/base/iterator.h"
+#include "src/base/logging.h"
 #include "src/base/strings.h"
+#include "src/base/thread-id.h"
 #include "src/common/globals.h"
 #include "src/execution/isolate-utils.h"
+#include "src/execution/isolate.h"
 #include "src/handles/handles.h"
 #include "src/logging/runtime-call-stats-scope.h"
 #include "src/objects/objects-inl.h"
+#include "src/objects/string-inl.h"
+#include "src/objects/tagged.h"
 #include "src/parsing/scanner.h"
 #include "src/strings/unicode-inl.h"
 
@@ -24,29 +32,46 @@ namespace internal {
 
 class V8_NODISCARD ScopedExternalStringLock {
  public:
-  explicit ScopedExternalStringLock(Tagged<ExternalString> string) {
-    DCHECK(!string.is_null());
-    if (IsExternalOneByteString(string)) {
-      resource_ = Cast<ExternalOneByteString>(string)->resource();
-    } else {
-      DCHECK(IsExternalTwoByteString(string));
-      resource_ = Cast<ExternalTwoByteString>(string)->resource();
-    }
-    DCHECK(resource_);
-    resource_->Lock();
+  ScopedExternalStringLock(Isolate* isolate, Tagged<ExternalString> string)
+      : wrapper_(string->resource_wrapper(isolate)) {
+    DCHECK_EQ(base::ThreadId::Current(), isolate->thread_id());
+    resource()->Lock();
   }
 
   // Copying a lock increases the locking depth.
   ScopedExternalStringLock(const ScopedExternalStringLock& other) V8_NOEXCEPT
-      : resource_(other.resource_) {
-    resource_->Lock();
+      : wrapper_(other.wrapper_) {
+    resource()->Lock();
   }
 
-  ~ScopedExternalStringLock() { resource_->Unlock(); }
+  ScopedExternalStringLock& operator=(const ScopedExternalStringLock&) = delete;
+
+  ~ScopedExternalStringLock() { resource()->Unlock(); }
+
+  template <typename Char>
+  const Char* data() const {
+    using Resource = typename CharTraits<Char>::ExternalString::Resource;
+    // Downcast to the encoding-specific resource subclass for `data()`, then
+    // cast `const char*` to `const uint8_t*` in the one-byte case.
+    const Resource* res = static_cast<const Resource*>(resource());
+    return reinterpret_cast<const Char*>(res->data());
+  }
 
  private:
-  // Not nullptr.
-  const v8::String::ExternalStringResourceBase* resource_;
+  const v8::String::ExternalStringResourceBase* resource() const {
+    DCHECK_NOT_NULL(wrapper_.Get());
+    const v8::String::ExternalStringResourceBase* res = wrapper_->resource();
+    DCHECK_NOT_NULL(res);
+    return res;
+  }
+
+  // For off-thread access, Oilpan must not move the wrapper (asserted here)
+  // or anything it references (it has no Oilpan references).
+  static_assert(!cppgc::internal::IsAllocatedOnCompactableSpace<
+                ExternalStringResourceWrapper>::value);
+
+  const cppgc::subtle::CrossThreadPersistent<ExternalStringResourceWrapper>
+      wrapper_;
 };
 
 namespace {
@@ -101,10 +126,10 @@ class ExternalStringStream {
   using ExternalString = typename CharTraits<Char>::ExternalString;
 
  public:
-  ExternalStringStream(Tagged<ExternalString> string, size_t start_offset,
-                       size_t length)
-      : lock_(string),
-        data_(string->GetChars() + start_offset),
+  ExternalStringStream(Isolate* isolate, Tagged<ExternalString> string,
+                       size_t start_offset, size_t length)
+      : lock_(isolate, string),
+        data_(lock_.data<Char>() + start_offset),
         length_(length) {}
 
   ExternalStringStream(const ExternalStringStream& other) V8_NOEXCEPT
@@ -1006,12 +1031,14 @@ Utf16CharacterStream* ScannerStream::For(Isolate* isolate, Handle<String> data,
   }
   if (IsExternalOneByteString(*data)) {
     return new BufferedCharacterStream<ExternalStringStream>(
-        static_cast<size_t>(start_pos), Cast<ExternalOneByteString>(*data),
-        start_offset, static_cast<size_t>(end_pos));
+        static_cast<size_t>(start_pos), isolate,
+        Cast<ExternalOneByteString>(*data), start_offset,
+        static_cast<size_t>(end_pos));
   } else if (IsExternalTwoByteString(*data)) {
     return new UnbufferedCharacterStream<ExternalStringStream>(
-        static_cast<size_t>(start_pos), Cast<ExternalTwoByteString>(*data),
-        start_offset, static_cast<size_t>(end_pos));
+        static_cast<size_t>(start_pos), isolate,
+        Cast<ExternalTwoByteString>(*data), start_offset,
+        static_cast<size_t>(end_pos));
   } else if (IsSeqOneByteString(*data)) {
     return new BufferedCharacterStream<OnHeapStream>(
         static_cast<size_t>(start_pos), Cast<SeqOneByteString>(data),

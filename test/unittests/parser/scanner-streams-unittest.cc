@@ -547,6 +547,9 @@ void TestCharacterStreams(const char* one_byte_source, unsigned length,
     std::unique_ptr<i::Utf16CharacterStream> uc16_stream(
         i::ScannerStream::For(isolate, uc16_string, start, end));
     TestCharacterStream(one_byte_source, uc16_stream.get(), length, start, end);
+    // Destroy the stream before detaching the resource from its wrapper, as
+    // ~ScopedExternalStringLock() unlocks via wrapper_->resource().
+    uc16_stream.reset();
 
     // This avoids the GC from trying to free a stack allocated resource.
     if (IsExternalString(*uc16_string)) {
@@ -569,6 +572,8 @@ void TestCharacterStreams(const char* one_byte_source, unsigned length,
         i::ScannerStream::For(isolate, ext_one_byte_string, start, end));
     TestCharacterStream(one_byte_source, one_byte_stream.get(), length, start,
                         end);
+    // Destroy the stream before detaching the resource from its wrapper.
+    one_byte_stream.reset();
     // This avoids the GC from trying to free a stack allocated resource.
     if (IsExternalString(*ext_one_byte_string)) {
       i::Cast<i::ExternalString>(ext_one_byte_string)
@@ -1023,6 +1028,9 @@ TEST_F(ScannerStreamsTest, CloneCharacterStreams) {
     CHECK_EQ(1, resource.LockDepth());
 
     TestCloneCharacterStream(one_byte_source, uc16_stream.get(), length);
+    // Destroy the stream before detaching the resource from its wrapper, as
+    // ~ScopedExternalStringLock() unlocks via wrapper_->resource().
+    uc16_stream.reset();
 
     // This avoids the GC from trying to free a stack allocated resource.
     if (IsExternalString(*uc16_string)) {
@@ -1044,6 +1052,8 @@ TEST_F(ScannerStreamsTest, CloneCharacterStreams) {
     std::unique_ptr<i::Utf16CharacterStream> one_byte_stream(
         i::ScannerStream::For(i_isolate(), ext_one_byte_string, 0, length));
     TestCloneCharacterStream(one_byte_source, one_byte_stream.get(), length);
+    // Destroy the stream before detaching the resource from its wrapper.
+    one_byte_stream.reset();
     // This avoids the GC from trying to free a stack allocated resource.
     if (IsExternalString(*ext_one_byte_string)) {
       i::Cast<i::ExternalString>(ext_one_byte_string)
