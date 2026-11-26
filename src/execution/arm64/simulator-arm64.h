@@ -1644,7 +1644,17 @@ class Simulator : public DecoderVisitor, public SimulatorBase {
                                       AddrMode addr_mode);
   void NEONLoadStoreSingleStructHelper(const Instruction* instr,
                                        AddrMode addr_mode);
-  void CheckMemoryAccess(uintptr_t address, uintptr_t stack);
+  // Accesses below the stack pointer (but above the platform stack limit) are
+  // not allowed in the ABI.
+  void CheckMemoryAccess(uintptr_t address, uintptr_t stack) {
+    address = SimMemory::AddressUntag(address);
+    stack = SimMemory::AddressUntag(stack);
+    if (V8_UNLIKELY((address >= stack_limit_) && (address < stack))) {
+      ReportAccessBelowStackPointer(address, stack);
+    }
+  }
+  [[noreturn]] V8_NOINLINE void ReportAccessBelowStackPointer(uintptr_t address,
+                                                              uintptr_t stack);
 
   // "Probe" if an address range can be read. This is currently implemented
   // by doing a 1-byte read of the last accessed byte, since the assumption is
