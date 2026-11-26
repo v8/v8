@@ -2277,13 +2277,16 @@ class V8_EXPORT_PRIVATE MacroAssembler : public MacroAssemblerBase {
                                                 int num_arguments);
 
   // Convenience function: Same as above, but takes the fid instead.
-  V8_REG_CLOBBERS_CALLER_SAVED void CallRuntime(Runtime::FunctionId fid,
-                                                int num_arguments) {
+  V8_REG_CLOBBERS_CALLER_SAVED
+  V8_ASM_NO_FALLTHROUGH_IF(fid, Runtime::IsNonReturning)
+  void CallRuntime(Runtime::FunctionId fid, int num_arguments) {
     CallRuntime(Runtime::FunctionForId(fid), num_arguments);
   }
 
   // Convenience function: Same as above, but takes the fid instead.
-  V8_REG_CLOBBERS_CALLER_SAVED void CallRuntime(Runtime::FunctionId fid) {
+  V8_REG_CLOBBERS_CALLER_SAVED
+  V8_ASM_NO_FALLTHROUGH_IF(fid, Runtime::IsNonReturning)
+  void CallRuntime(Runtime::FunctionId fid) {
     const Runtime::Function* function = Runtime::FunctionForId(fid);
     CallRuntime(function, function->nargs);
   }

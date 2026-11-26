@@ -685,6 +685,11 @@ struct FuncSummary {
   std::string invalid_cond_clobber_error;
   bool clobbers_caller_saved = false;
   bool no_fallthrough = false;
+  // V8_ASM_NO_FALLTHROUGH_IF(param, predicate): the call does not fall
+  // through when the constexpr `predicate` holds for the argument passed as
+  // parameter `no_fallthrough_if_param`.
+  int no_fallthrough_if_param = -1;
+  const clang::FunctionDecl* no_fallthrough_if_pred = nullptr;
   bool zeroing_if_same = false;
   bool is_push = false;
   bool is_pop = false;
@@ -1107,6 +1112,43 @@ FuncSummary ExtractExplicitSummary(const clang::FunctionDecl* fn,
       } else if (tag == "v8_asm_no_fallthrough") {
         sum.has_explicit_annotations = true;
         sum.no_fallthrough = true;
+      } else if (tag == "v8_asm_no_fallthrough_if") {
+        sum.has_explicit_annotations = true;
+        llvm::StringRef pname;
+        const clang::FunctionDecl* pred = nullptr;
+        unsigned arg_idx = 0;
+        for (const clang::Expr* arg : attr->args()) {
+          const clang::Expr* e = arg->IgnoreParenImpCasts();
+          while (const auto* full = llvm::dyn_cast<clang::FullExpr>(e)) {
+            e = full->getSubExpr()->IgnoreParenImpCasts();
+          }
+          if (arg_idx == 0) {
+            if (const auto* sl = llvm::dyn_cast<clang::StringLiteral>(e)) {
+              pname = sl->getString();
+            }
+          } else if (arg_idx == 1) {
+            if (const auto* uo = llvm::dyn_cast<clang::UnaryOperator>(e)) {
+              if (uo->getOpcode() == clang::UO_AddrOf) {
+                e = uo->getSubExpr()->IgnoreParenImpCasts();
+              }
+            }
+            if (const auto* dre = llvm::dyn_cast<clang::DeclRefExpr>(e)) {
+              pred = llvm::dyn_cast<clang::FunctionDecl>(dre->getDecl());
+            }
+          }
+          ++arg_idx;
+        }
+        if (pred && !pname.empty()) {
+          for (const clang::FunctionDecl* pform : forms) {
+            for (unsigned pi = 0; pi < pform->getNumParams(); ++pi) {
+              const clang::ParmVarDecl* pd = pform->getParamDecl(pi);
+              if (pd->getIdentifier() && pd->getName() == pname) {
+                sum.no_fallthrough_if_param = static_cast<int>(pi);
+                sum.no_fallthrough_if_pred = pred;
+              }
+            }
+          }
+        }
       } else if (tag == "v8_asm_zeroing_if_same") {
         sum.has_explicit_annotations = true;
         sum.zeroing_if_same = true;
@@ -5048,6 +5090,39 @@ class RegmoleAnalyzer {
     }
   }
 
+  // Returns true if this call never falls through: either unconditionally, or
+  // because its V8_ASM_NO_FALLTHROUGH_IF predicate constant-evaluates to true
+  // for the argument at this call site.
+  bool CallNeverFallsThrough(const clang::CallExpr* ce,
+                             const FuncSummary& sum) {
+    if (sum.no_fallthrough) return true;
+    const clang::FunctionDecl* pred = sum.no_fallthrough_if_pred;
+    if (!pred || sum.no_fallthrough_if_param < 0 ||
+        static_cast<unsigned>(sum.no_fallthrough_if_param) >=
+            ce->getNumArgs() ||
+        pred->getNumParams() != 1) {
+      return false;
+    }
+    clang::Expr* arg = const_cast<clang::Expr*>(
+        ce->getArg(static_cast<unsigned>(sum.no_fallthrough_if_param)));
+    if (arg->isValueDependent() || arg->isTypeDependent()) return false;
+    clang::SourceLocation loc = ce->getExprLoc();
+    clang::ValueDecl* pred_decl = const_cast<clang::FunctionDecl*>(pred);
+    clang::Expr* fn_ref = clang::DeclRefExpr::Create(
+        ast_ctx_, clang::NestedNameSpecifierLoc(), clang::SourceLocation(),
+        pred_decl, /*RefersToEnclosingVariableOrCapture=*/false, loc,
+        pred->getType(), clang::VK_LValue);
+    clang::Expr* fn_ptr = clang::ImplicitCastExpr::Create(
+        ast_ctx_, ast_ctx_.getPointerType(pred->getType()),
+        clang::CK_FunctionToPointerDecay, fn_ref, nullptr, clang::VK_PRValue,
+        clang::FPOptionsOverride());
+    clang::Expr* call = clang::CallExpr::Create(
+        ast_ctx_, fn_ptr, {arg}, pred->getReturnType(), clang::VK_PRValue, loc,
+        clang::FPOptionsOverride());
+    bool result = false;
+    return call->EvaluateAsBooleanCondition(result, ast_ctx_) && result;
+  }
+
   static bool HasCallerSavedOnStack(const Env& env) {
     for (const SavedStackEntry& e : env.asm_stack) {
       if (e.kind == SavedStackEntry::kCallerSaved ||
@@ -5212,7 +5287,7 @@ class RegmoleAnalyzer {
             n == "FatalNoSecurityImpact" || n == "Abort") {
           return true;
         }
-        return GetOrInferSummary(cal).no_fallthrough;
+        return CallNeverFallsThrough(ce, GetOrInferSummary(cal));
       }
     }
     return false;
@@ -7414,7 +7489,14 @@ class RegmoleAnalyzer {
       }
     }
 
-    const FuncSummary& sum = GetOrInferSummary(callee);
+    const FuncSummary& base_sum = GetOrInferSummary(callee);
+    FuncSummary no_return_sum;
+    if (!base_sum.no_fallthrough && CallNeverFallsThrough(ce, base_sum)) {
+      no_return_sum = base_sum;
+      no_return_sum.no_fallthrough = true;
+    }
+    const FuncSummary& sum =
+        no_return_sum.no_fallthrough ? no_return_sum : base_sum;
 
     // 5. Check for Zeroing Idiom:
     // - 2-arg x64: `xorq(reg, reg)` / `subq(reg, reg)`

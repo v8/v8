@@ -992,7 +992,48 @@ class Runtime : public AllStatic {
   // to its caller normally, i.e. whether it'll always raise an exception.
   // More specifically: The C++ implementation returns the Heap::exception
   // sentinel, always.
-  static bool IsNonReturning(FunctionId id);
+  static constexpr bool IsNonReturning(FunctionId id) {
+    switch (id) {
+      case Runtime::kThrowUnsupportedSuperError:
+      case Runtime::kThrowConstructorNonCallableError:
+      case Runtime::kThrowStaticPrototypeError:
+      case Runtime::kThrowSuperAlreadyCalledError:
+      case Runtime::kThrowSuperNotCalled:
+      case Runtime::kReThrow:
+      case Runtime::kReThrowWithMessage:
+      case Runtime::kThrow:
+      case Runtime::kThrowTargetNonFunction:
+      case Runtime::kThrowCalledNonCallable:
+      case Runtime::kThrowConstructedNonConstructable:
+      case Runtime::kThrowConstructorReturnedNonObject:
+      case Runtime::kThrowInvalidStringLength:
+      case Runtime::kThrowInvalidTypedArrayAlignment:
+      case Runtime::kThrowIteratorError:
+      case Runtime::kThrowIteratorResultNotAnObject:
+      case Runtime::kThrowThrowMethodMissing:
+      case Runtime::kThrowSymbolIteratorInvalid:
+      case Runtime::kThrowNotConstructor:
+      case Runtime::kThrowRangeError:
+      case Runtime::kThrowReferenceError:
+      case Runtime::kThrowAccessedUninitializedVariable:
+      case Runtime::kThrowStackOverflow:
+      case Runtime::kThrowSymbolAsyncIteratorInvalid:
+      case Runtime::kThrowTypeError:
+      case Runtime::kThrowConstAssignError:
+      case Runtime::kThrowExpectAnObjectWithUsing:
+      case Runtime::kThrowSuppressedErrorAtDisposal:
+      case Runtime::kTerminateExecution:
+#if V8_ENABLE_WEBASSEMBLY
+      case Runtime::kThrowWasmError:
+      case Runtime::kThrowWasmStackOverflow:
+      case Runtime::kThrowWasmJSPISuspendError:
+      case Runtime::kThrowWasmFXSuspendError:
+#endif  // V8_ENABLE_WEBASSEMBLY
+        return true;
+      default:
+        return false;
+    }
+  }
 
   // Check if a runtime function with the given {id} may trigger a heap
   // allocation.

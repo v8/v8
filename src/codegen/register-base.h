@@ -124,12 +124,17 @@ inline std::ostream& operator<<(std::ostream& os, RegType reg) {
 // - V8_ASM_NO_FALLTHROUGH: marks an unconditional control transfer (jmp, ret,
 //   TailCall, Abort, Trap) where sequential assembly execution does not
 //   fall through to the next instruction.
+// - V8_ASM_NO_FALLTHROUGH_IF: like V8_ASM_NO_FALLTHROUGH, but only when the
+//   given constexpr predicate returns true for the named parameter's value
+//   (e.g. a runtime call that never returns for some runtime functions).
 // - V8_ASM_ZEROING_IF_SAME: marks a 2-operand instruction (xor, sub, pxor)
 //   that becomes a pure write (V8_REG_OUT) when dst == src.
 // - V8_ASM_PUSH / V8_ASM_POP: marks LIFO stack save/restore operations.
 #define V8_ASM_BIND __attribute__((annotate("v8_asm_bind")))
 #define V8_ASM_BRANCH __attribute__((annotate("v8_asm_branch")))
 #define V8_ASM_NO_FALLTHROUGH __attribute__((annotate("v8_asm_no_fallthrough")))
+#define V8_ASM_NO_FALLTHROUGH_IF(param, predicate) \
+  __attribute__((annotate("v8_asm_no_fallthrough_if", #param, &predicate)))
 #define V8_ASM_ZEROING_IF_SAME \
   __attribute__((annotate("v8_asm_zeroing_if_same")))
 #define V8_ASM_PUSH __attribute__((annotate("v8_asm_push")))
@@ -150,6 +155,7 @@ inline std::ostream& operator<<(std::ostream& os, RegType reg) {
 #define V8_ASM_BIND
 #define V8_ASM_BRANCH
 #define V8_ASM_NO_FALLTHROUGH
+#define V8_ASM_NO_FALLTHROUGH_IF(param, predicate)
 #define V8_ASM_ZEROING_IF_SAME
 #define V8_ASM_PUSH
 #define V8_ASM_POP

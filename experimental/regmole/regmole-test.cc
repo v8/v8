@@ -432,6 +432,27 @@ void TestReturnRegisterAfterCallGood(MacroAssembler* masm, Register out) {
   __ movq(out, rax);
 }
 
+// Runtime functions that always throw never return to the call site, so code
+// after the call is only reachable through a bound label.
+void TestNonReturningRuntimeCallGood(MacroAssembler* masm, Register val) {
+  Label ok;
+  __ testq(val, val);
+  __ j(not_zero, &ok);
+  __ CallRuntime(Runtime::kThrowStackOverflow);
+  __ bind(&ok);
+  __ incq(val);
+}
+
+void TestReturningRuntimeCallBad(MacroAssembler* masm, Register val) {
+  Label ok;
+  __ testq(val, val);
+  __ j(not_zero, &ok);
+  __ CallRuntime(Runtime::kStackGuard);
+  __ bind(&ok);
+  // EXPECT-WARNING: Use of register 'val' after it was clobbered
+  __ incq(val);
+}
+
 // Helpers that cannot reach an assembler only manipulate register identities.
 inline Register ReassignForTest(Register& reg) {
   Register result = reg;
