@@ -1510,6 +1510,31 @@ void TestCompareRangeDirectCondClobber(MacroAssembler* masm, Register val) {
   __ addq(val, kScratchRegister);
 }
 
+// Storing or pushing a constant only needs kScratchRegister when the constant
+// doesn't fit in a 32-bit immediate.
+void TestSmallConstantKeepsScratchGood(MacroAssembler* masm, Register val) {
+  __ movq(kScratchRegister, Immediate(7));
+  __ Move(Operand(rbp, 0), 0);
+  __ Push(Smi::FromInt(0));
+  __ addq(val, kScratchRegister);
+}
+
+void TestLargeConstantClobbersScratchBad(MacroAssembler* masm, Register val) {
+  __ movq(kScratchRegister, Immediate(7));
+  __ Move(Operand(rbp, 0), intptr_t{0x100000000});
+  // EXPECT-WARNING: Use of physical register 'r10' after it was clobbered
+  __ addq(val, kScratchRegister);
+}
+
+// An operand built from a register the helper itself modified stays usable
+// until that register is written again.
+void TestOperandFromModifiedIndexGood(MacroAssembler* masm) {
+  __ popq(kScratchRegister);
+  __ movq(kScratchRegister,
+          __ EntryFromBuiltinIndexAsOperand(kScratchRegister));
+  __ jmp(kScratchRegister);
+}
+
 // Root-relative ExternalReferenceAsOperand:
 // Outside Maglev, IsolateFieldId is always root-relative, whereas raw
 // ExternalReference::address_of_pending_message(isolate) may use scratch when

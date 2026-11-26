@@ -2473,6 +2473,40 @@ class RegmoleAnalyzer {
     return std::nullopt;
   }
 
+  // Like TryEvalConstInt, but also evaluates constants of class types that
+  // wrap exactly one integer (such as Tagged<Smi>) to that raw value.
+  std::optional<int64_t> TryEvalConstWord(const clang::Expr* expr,
+                                          const ExprSubMap& subs) {
+    if (auto iv = TryEvalConstInt(expr, subs)) return iv;
+    if (!expr || expr->isValueDependent() || !expr->isPRValue() ||
+        !expr->getType()->isRecordType()) {
+      return std::nullopt;
+    }
+    clang::Expr::EvalResult r;
+    if (!expr->EvaluateAsRValue(r, ast_ctx_)) return std::nullopt;
+    int leaves = 0;
+    int64_t word = 0;
+    std::function<void(const clang::APValue&)> visit =
+        [&](const clang::APValue& v) {
+          if (v.isInt()) {
+            ++leaves;
+            word = v.getInt().getSExtValue();
+          } else if (v.isStruct()) {
+            for (unsigned i = 0; i < v.getStructNumBases(); ++i) {
+              visit(v.getStructBase(i));
+            }
+            for (unsigned i = 0; i < v.getStructNumFields(); ++i) {
+              visit(v.getStructField(i));
+            }
+          } else {
+            leaves += 2;
+          }
+        };
+    visit(r.Val);
+    if (leaves != 1) return std::nullopt;
+    return word;
+  }
+
   std::optional<int> ResolveAccessorToInputIndex(
       const clang::CXXMethodDecl* md) {
     if (!md || md->getNumParams() != 0) return std::nullopt;
@@ -8121,7 +8155,7 @@ class RegmoleAnalyzer {
       for (const ConditionalClobber& cc : sum.conditional_clobbers) {
         if (cc.param_index < ce->getNumArgs()) {
           const clang::Expr* carg = ce->getArg(cc.param_index);
-          if (auto iv = TryEvalConstInt(carg, env.local_expr_bindings)) {
+          if (auto iv = TryEvalConstWord(carg, env.local_expr_bindings)) {
             if (EvalCondCmpOp(cc.op, *iv, cc.rhs)) {
               uncond_clobbers |= cc.mask;
             }
@@ -8350,8 +8384,19 @@ class RegmoleAnalyzer {
     // 14. If this call returns an Operand/MemOperand, snapshot its scratch
     // register versions right now before subsequent expressions execute!
     if (IsOperandType(ce->getType())) {
-      fctx.call_operand_deps[ce] =
-          BuildCallReturnedOperandDep(ce, callee, sum, env, fctx);
+      OperandDep dep = BuildCallReturnedOperandDep(ce, callee, sum, env, fctx);
+      // A register that backs the returned operand and was overwritten by
+      // this very call holds whatever the callee computed for the operand, so
+      // the operand stays valid until that register is written again.
+      for (int r = 0; r < arch_.num_gprs; ++r) {
+        if ((dep.phys_mask & (1u << r)) &&
+            env.phys[r].status == RegStatus::kClobbered &&
+            env.phys[r].clobber.loc == call_loc) {
+          dep.phys_mask &= ~(1u << r);
+          dep.scratch_phys_versions.push_back({r, env.phys[r].def_version});
+        }
+      }
+      fctx.call_operand_deps[ce] = std::move(dep);
     }
   }
 

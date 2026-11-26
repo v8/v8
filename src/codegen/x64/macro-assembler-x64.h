@@ -104,7 +104,11 @@ class V8_EXPORT_PRIVATE MacroAssembler
   V8_ASM_PUSH void Push(V8_REG_IN Register src);
   V8_ASM_PUSH void Push(Operand src);
   V8_ASM_PUSH void Push(Immediate value);
-  V8_ASM_PUSH V8_REG_CLOBBERS(kScratchRegister) void Push(Tagged<Smi> smi);
+  // Only needs kScratchRegister if the tagged value doesn't fit in 32 bits.
+  V8_ASM_PUSH
+  V8_REG_CLOBBERS_IF(smi > 2147483647, kScratchRegister)
+  V8_REG_CLOBBERS_IF(smi < -2147483648, kScratchRegister)
+  void Push(Tagged<Smi> smi);
   V8_ASM_PUSH void Push(Tagged<TaggedIndex> index) {
     Push(Immediate(static_cast<uint32_t>(index.ptr())));
   }
@@ -529,7 +533,10 @@ class V8_EXPORT_PRIVATE MacroAssembler
       movq(dst, Immediate64(x));
     }
   }
-  V8_REG_CLOBBERS(kScratchRegister) void Move(Operand dst, intptr_t x);
+  // Only needs kScratchRegister if {x} doesn't fit in 32 bits.
+  V8_REG_CLOBBERS_IF(x > 2147483647, kScratchRegister)
+  V8_REG_CLOBBERS_IF(x < -2147483648, kScratchRegister)
+  void Move(Operand dst, intptr_t x);
   void Move(V8_REG_OUT Register dst, Tagged<Smi> source);
 
   V8_REG_CLOBBERS(kScratchRegister)
