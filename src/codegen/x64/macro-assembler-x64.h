@@ -1232,8 +1232,10 @@ class V8_EXPORT_PRIVATE MacroAssembler
 
   // Allocates an EXIT/BUILTIN_EXIT/API_CALLBACK_EXIT frame with given number
   // of slots in non-GCed area.
+  V8_ASM_ENTER_EXIT_FRAME
   void EnterExitFrame(int extra_slots, StackFrame::Type frame_type);
-  V8_REG_CLOBBERS(rsi, rbp, kScratchRegister) void LeaveExitFrame();
+  V8_ASM_LEAVE_EXIT_FRAME V8_REG_CLOBBERS(
+      rsi, rbp, kScratchRegister) void LeaveExitFrame();
 
   // ---------------------------------------------------------------------------
   // JavaScript invokes

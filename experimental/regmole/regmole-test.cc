@@ -453,6 +453,36 @@ void TestReturningRuntimeCallBad(MacroAssembler* masm, Register val) {
   __ incq(val);
 }
 
+// Calls inside an exit frame target C++ code and preserve C callee-saved
+// registers; the same call elsewhere may clobber any register.
+void TestExitFrameCallPreservesCalleeSavedGood(MacroAssembler* masm,
+                                               Register out) {
+  __ EnterExitFrame(0, StackFrame::EXIT);
+  __ movq(r15, Immediate(1));
+  __ call(rbx);
+  __ movq(out, r15);
+  __ LeaveExitFrame();
+}
+
+void TestExitFrameCallClobbersCallerSavedBad(MacroAssembler* masm,
+                                             Register out) {
+  __ EnterExitFrame(0, StackFrame::EXIT);
+  __ movq(rcx, Immediate(1));
+  __ call(rbx);
+  // EXPECT-WARNING: Use of physical register 'rcx' after it was clobbered
+  __ movq(out, rcx);
+  __ LeaveExitFrame();
+}
+
+void TestCallAfterLeavingExitFrameBad(MacroAssembler* masm, Register out) {
+  __ EnterExitFrame(0, StackFrame::EXIT);
+  __ LeaveExitFrame();
+  __ movq(r15, Immediate(1));
+  __ call(rbx);
+  // EXPECT-WARNING: Use of physical register 'r15' after it was clobbered
+  __ movq(out, r15);
+}
+
 // Helpers that cannot reach an assembler only manipulate register identities.
 inline Register ReassignForTest(Register& reg) {
   Register result = reg;

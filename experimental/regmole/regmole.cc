@@ -690,6 +690,11 @@ struct FuncSummary {
   // parameter `no_fallthrough_if_param`.
   int no_fallthrough_if_param = -1;
   const clang::FunctionDecl* no_fallthrough_if_pred = nullptr;
+  // V8_ASM_ENTER_EXIT_FRAME / V8_ASM_LEAVE_EXIT_FRAME: generated code between
+  // entering and leaving an exit frame calls into C++, so calls there follow
+  // the C calling convention.
+  bool enters_exit_frame = false;
+  bool leaves_exit_frame = false;
   bool zeroing_if_same = false;
   bool is_push = false;
   bool is_pop = false;
@@ -1149,6 +1154,12 @@ FuncSummary ExtractExplicitSummary(const clang::FunctionDecl* fn,
             }
           }
         }
+      } else if (tag == "v8_asm_enter_exit_frame") {
+        sum.has_explicit_annotations = true;
+        sum.enters_exit_frame = true;
+      } else if (tag == "v8_asm_leave_exit_frame") {
+        sum.has_explicit_annotations = true;
+        sum.leaves_exit_frame = true;
       } else if (tag == "v8_asm_zeroing_if_same") {
         sum.has_explicit_annotations = true;
         sum.zeroing_if_same = true;
@@ -1321,6 +1332,8 @@ struct ScratchScopeFrame {
 struct Env {
   bool reachable = true;
   bool cpp_reachable = true;
+  // Whether generated code at this point runs inside an exit frame.
+  bool in_exit_frame = false;
   PhysRegState phys[kMaxGprs];
 
   void MarkCppUnreachable() {
@@ -1453,6 +1466,7 @@ bool EnvEquivalentForFixpoint(const Env& a, const Env& b, int num_gprs) {
       a.maglev_double_scratches_used != b.maglev_double_scratches_used) {
     return false;
   }
+  if (a.in_exit_frame != b.in_exit_frame) return false;
   if (a.pushed_container_params != b.pushed_container_params ||
       a.restored_container_params != b.restored_container_params ||
       a.param_live_written_mask != b.param_live_written_mask ||
@@ -1487,6 +1501,7 @@ Env MergeEnvs(const Env& a, const Env& b, int num_gprs) {
 
   Env out = a;
   out.cpp_reachable = true;
+  out.in_exit_frame = a.in_exit_frame && b.in_exit_frame;
   out.path_max_baseline_scratch =
       std::min(a.path_max_baseline_scratch, b.path_max_baseline_scratch);
   out.path_max_arm64_scratch =
@@ -1882,7 +1897,7 @@ class RegmoleAnalyzer {
           sum.param_roles[i] = static_cast<ParamRole>(r);
         }
         int ccs = 0, nft = 0, zis = 0, ipu = 0, ipo = 0, hea = 0;
-        int mus = 0, mcos = 0, hba = 0;
+        int mus = 0, mcos = 0, hba = 0, eef = 0, lef = 0;
         iss >> sum.implicit_in >> sum.implicit_out >> sum.clobbers >> ccs >>
             nft >> zis >> ipu >> ipo >> hea >> sum.baseline_scratch_used >>
             sum.must_baseline_scratch_used >> sum.arm64_scratch_used >>
@@ -1897,7 +1912,7 @@ class RegmoleAnalyzer {
             sum.returned_operand_input_param_mask >>
             sum.returned_operand_input_phys_mask >>
             sum.preserved_across_call_param_mask >>
-            sum.preserved_across_call_phys_mask >> hba;
+            sum.preserved_across_call_phys_mask >> hba >> eef >> lef;
         sum.clobbers_caller_saved = (ccs != 0);
         sum.no_fallthrough = (nft != 0);
         sum.zeroing_if_same = (zis != 0);
@@ -1907,6 +1922,8 @@ class RegmoleAnalyzer {
         sum.maglev_uses_save_reg_state = (mus != 0);
         sum.maglev_calls_outside_save_scope = (mcos != 0);
         sum.has_body_analyzed = (hba != 0);
+        sum.enters_exit_frame = (eef != 0);
+        sum.leaves_exit_frame = (lef != 0);
         size_t n_ec = 0;
         iss >> n_ec;
         for (size_t i = 0; i < n_ec; ++i) {
@@ -2055,6 +2072,8 @@ class RegmoleAnalyzer {
           << sum.preserved_across_call_param_mask << " "
           << sum.preserved_across_call_phys_mask << " "
           << (sum.has_body_analyzed ? 1 : 0) << " "
+          << (sum.enters_exit_frame ? 1 : 0) << " "
+          << (sum.leaves_exit_frame ? 1 : 0) << " "
           << sum.early_clobber_param_pairs.size();
       for (const auto& [a, b] : sum.early_clobber_param_pairs) {
         out << " " << a << " " << b;
@@ -2259,6 +2278,7 @@ class RegmoleAnalyzer {
     std::vector<bool> param_written_before_read_any;
     bool any_push_param0 = false;
     bool any_pop_param0 = false;
+    bool left_exit_frame = false;
     RegMask phys_read_entry = 0;
     RegMask phys_written_any = 0;
     RegMask phys_clobbered_any = 0;
@@ -2303,6 +2323,8 @@ class RegmoleAnalyzer {
     dst.early_clobber_phys_before_param =
         inferred.early_clobber_phys_before_param;
     dst.has_body_analyzed |= inferred.has_body_analyzed;
+    dst.enters_exit_frame |= inferred.enters_exit_frame;
+    dst.leaves_exit_frame |= inferred.leaves_exit_frame;
     dst.baseline_scratch_used = inferred.baseline_scratch_used;
     dst.must_baseline_scratch_used = inferred.must_baseline_scratch_used;
     dst.arm64_scratch_used = inferred.arm64_scratch_used;
@@ -7837,7 +7859,8 @@ class RegmoleAnalyzer {
           "clobbered by caller-saved call '" + callee_name + "'";
       bool ret0_was_initial =
           (env.phys[arch_.ret_reg0].status == RegStatus::kInitial);
-      bool is_c_abi_call = (callee_name.find("CallC") != std::string::npos);
+      bool is_c_abi_call =
+          (callee_name.find("CallC") != std::string::npos) || env.in_exit_frame;
       PhysRegState saved_c_callee_phys[kMaxGprs];
       if (is_c_abi_call) {
         for (int r = 0; r < arch_.num_gprs; ++r) {
@@ -8208,6 +8231,11 @@ class RegmoleAnalyzer {
 
     if (sum.no_fallthrough || is_unconditional_arm64_b) {
       env.reachable = false;
+    }
+    if (sum.enters_exit_frame) env.in_exit_frame = true;
+    if (sum.leaves_exit_frame) {
+      if (!env.in_exit_frame) fctx.left_exit_frame = true;
+      env.in_exit_frame = false;
     }
 
     // 14. If this call returns an Operand/MemOperand, snapshot its scratch
@@ -10055,6 +10083,8 @@ class RegmoleAnalyzer {
     }
 
     inf.no_fallthrough = !merged_exit.reachable;
+    inf.enters_exit_frame = merged_exit.reachable && merged_exit.in_exit_frame;
+    inf.leaves_exit_frame = fctx.left_exit_frame;
     inf.is_push = fctx.any_push_param0 && !fctx.any_pop_param0;
     inf.is_pop = fctx.any_pop_param0 && !fctx.any_push_param0;
     inf.clobbers_caller_saved =
