@@ -695,6 +695,11 @@ struct FuncSummary {
   // the C calling convention.
   bool enters_exit_frame = false;
   bool leaves_exit_frame = false;
+  // Physical registers left pushed on the machine stack when the function
+  // returns (bottom to top), and physical registers it pops that it did not
+  // push itself (in pop order). Lets a save helper pair with a restore helper.
+  std::vector<int> exit_pushed_phys;
+  std::vector<int> entry_popped_phys;
   bool zeroing_if_same = false;
   bool is_push = false;
   bool is_pop = false;
@@ -1309,6 +1314,8 @@ struct SavedStackEntry {
   PhysRegState saved_phys_all[kMaxGprs];
   std::map<const clang::ValueDecl*, SymRegState> saved_syms_all;
   bool saved_clobbered_caller_saved = false;
+  // Pushed inside a callee that returned with the register still on the stack.
+  bool from_callee = false;
 };
 
 struct ScratchScopeFrame {
@@ -1334,6 +1341,9 @@ struct Env {
   bool cpp_reachable = true;
   // Whether generated code at this point runs inside an exit frame.
   bool in_exit_frame = false;
+  // Physical registers popped while this function had nothing pushed.
+  std::vector<int> entry_pops;
+  bool entry_pops_valid = true;
   PhysRegState phys[kMaxGprs];
 
   void MarkCppUnreachable() {
@@ -1502,6 +1512,8 @@ Env MergeEnvs(const Env& a, const Env& b, int num_gprs) {
   Env out = a;
   out.cpp_reachable = true;
   out.in_exit_frame = a.in_exit_frame && b.in_exit_frame;
+  out.entry_pops_valid =
+      a.entry_pops_valid && b.entry_pops_valid && a.entry_pops == b.entry_pops;
   out.path_max_baseline_scratch =
       std::min(a.path_max_baseline_scratch, b.path_max_baseline_scratch);
   out.path_max_arm64_scratch =
@@ -1955,6 +1967,20 @@ class RegmoleAnalyzer {
               iss >> a >> b;
               sum.scratch_interference_param_pairs.insert({a, b});
             }
+            size_t n_push = 0;
+            if (iss >> n_push) {
+              sum.exit_pushed_phys.resize(n_push, -1);
+              for (size_t i = 0; i < n_push; ++i) {
+                iss >> sum.exit_pushed_phys[i];
+              }
+              size_t n_pop = 0;
+              if (iss >> n_pop) {
+                sum.entry_popped_phys.resize(n_pop, -1);
+                for (size_t i = 0; i < n_pop; ++i) {
+                  iss >> sum.entry_popped_phys[i];
+                }
+              }
+            }
           }
         }
         if (iss) {
@@ -2091,6 +2117,10 @@ class RegmoleAnalyzer {
       for (const auto& [a, b] : sum.scratch_interference_param_pairs) {
         out << " " << a << " " << b;
       }
+      out << " " << sum.exit_pushed_phys.size();
+      for (int r : sum.exit_pushed_phys) out << " " << r;
+      out << " " << sum.entry_popped_phys.size();
+      for (int r : sum.entry_popped_phys) out << " " << r;
       out << "\n";
     }
     for (const auto& [canon_cls, spec] : maglev_spec_cache_) {
@@ -2325,6 +2355,8 @@ class RegmoleAnalyzer {
     dst.has_body_analyzed |= inferred.has_body_analyzed;
     dst.enters_exit_frame |= inferred.enters_exit_frame;
     dst.leaves_exit_frame |= inferred.leaves_exit_frame;
+    dst.exit_pushed_phys = inferred.exit_pushed_phys;
+    dst.entry_popped_phys = inferred.entry_popped_phys;
     dst.baseline_scratch_used = inferred.baseline_scratch_used;
     dst.must_baseline_scratch_used = inferred.must_baseline_scratch_used;
     dst.arm64_scratch_used = inferred.arm64_scratch_used;
@@ -7098,6 +7130,94 @@ class RegmoleAnalyzer {
     return false;
   }
 
+  // Pops one register off the modeled machine stack, restoring the state it
+  // had when it was pushed. Entries above the matching one are dropped if a
+  // call may have consumed them as stack arguments or if a callee left them
+  // behind (e.g. a frame that was torn down by resetting the stack pointer).
+  void PopSavedRegister(const clang::ValueDecl* sym, int phys, Env& env) {
+    if (env.asm_stack.empty()) {
+      if (phys >= 0 && phys < arch_.num_gprs) env.entry_pops.push_back(phys);
+      return;
+    }
+    if (env.asm_stack.back().kind != SavedStackEntry::kSingleReg) return;
+    for (int k = static_cast<int>(env.asm_stack.size()) - 1; k >= 0; --k) {
+      const SavedStackEntry& e = env.asm_stack[k];
+      if (e.kind != SavedStackEntry::kSingleReg) break;
+      if ((sym && e.root_decl == sym) || (phys >= 0 && e.phys_reg == phys)) {
+        env.asm_stack.resize(static_cast<size_t>(k) + 1);
+        break;
+      }
+      if (!env.clobbered_caller_saved && !e.from_callee) break;
+    }
+    SavedStackEntry top = std::move(env.asm_stack.back());
+    env.asm_stack.pop_back();
+    if (sym && top.root_decl == sym) {
+      env.syms[sym] = top.saved_sym;
+    }
+    if (phys >= 0 && top.phys_reg == phys) {
+      env.phys[phys] = top.saved_phys;
+    }
+  }
+
+  // Resolves a range-for over a constexpr array of GPR registers (optionally
+  // through a single adapter that iterates it in reverse, detected by its
+  // std::reverse_iterator) to the register codes in iteration order.
+  bool ResolveConstRegArrayRange(const clang::CXXForRangeStmt* range_stmt,
+                                 std::vector<int>& out_codes) {
+    const clang::Expr* e = range_stmt->getRangeInit();
+    bool wrapped = false;
+    while (e) {
+      e = e->IgnoreParenImpCasts();
+      if (const auto* m = llvm::dyn_cast<clang::MaterializeTemporaryExpr>(e)) {
+        e = m->getSubExpr();
+      } else if (const auto* b =
+                     llvm::dyn_cast<clang::CXXBindTemporaryExpr>(e)) {
+        e = b->getSubExpr();
+      } else if (const auto* c = llvm::dyn_cast<clang::ExprWithCleanups>(e)) {
+        e = c->getSubExpr();
+      } else if (const auto* ce = llvm::dyn_cast<clang::CallExpr>(e);
+                 ce && !wrapped && ce->getNumArgs() == 1 &&
+                 !llvm::isa<clang::CXXMemberCallExpr>(ce) &&
+                 !llvm::isa<clang::CXXOperatorCallExpr>(ce)) {
+        wrapped = true;
+        e = ce->getArg(0);
+      } else {
+        break;
+      }
+    }
+    const auto* dre = llvm::dyn_cast_or_null<clang::DeclRefExpr>(e);
+    if (!dre) return false;
+    const auto* vd = llvm::dyn_cast<clang::VarDecl>(dre->getDecl());
+    if (!vd) return false;
+    const clang::ConstantArrayType* arr_ty =
+        ast_ctx_.getAsConstantArrayType(vd->getType());
+    if (!arr_ty || !IsCoreGprRegType(arr_ty->getElementType())) return false;
+    const clang::APValue* val = vd->evaluateValue();
+    if (!val || !val->isArray() || val->hasArrayFiller()) return false;
+
+    bool reversed = false;
+    if (const auto* begin_stmt = range_stmt->getBeginStmt()) {
+      if (begin_stmt->isSingleDecl()) {
+        if (const auto* bv =
+                llvm::dyn_cast<clang::VarDecl>(begin_stmt->getSingleDecl())) {
+          reversed = IsTypeNamed(bv->getType(), "reverse_iterator");
+        }
+      }
+    }
+    if (wrapped != reversed) return false;
+
+    std::vector<int> codes;
+    for (unsigned i = 0; i < val->getArrayInitializedElts(); ++i) {
+      auto code =
+          ExtractGprCodeFromAPValue(val->getArrayInitializedElt(i), arch_);
+      if (!code || *code < 0 || *code >= arch_.num_gprs) return false;
+      codes.push_back(*code);
+    }
+    if (reversed) std::reverse(codes.begin(), codes.end());
+    out_codes = std::move(codes);
+    return true;
+  }
+
   void BindLabelIntoEnv(const clang::ValueDecl* lbl, Env& env,
                         FunctionAnalysisContext& fctx) {
     fctx.bound_labels.insert(lbl);
@@ -7648,6 +7768,15 @@ class RegmoleAnalyzer {
         env.asm_stack.push_back(std::move(entry));
       }
     }
+    for (int r : sum.exit_pushed_phys) {
+      if (r < 0 || r >= arch_.num_gprs) continue;
+      SavedStackEntry entry;
+      entry.kind = SavedStackEntry::kSingleReg;
+      entry.phys_reg = r;
+      entry.saved_phys = env.phys[r];
+      entry.from_callee = true;
+      env.asm_stack.push_back(std::move(entry));
+    }
 
     // Snapshot registers passed to parameters the callee restores before
     // returning (e.g. a register list it pushes and pops around an internal
@@ -7808,30 +7937,7 @@ class RegmoleAnalyzer {
             env.syms[sym].param_index == 0) {
           fctx.any_pop_param0 = true;
         }
-        if (!env.asm_stack.empty() &&
-            env.asm_stack.back().kind == SavedStackEntry::kSingleReg) {
-          // If an intervening runtime call popped its pushed stack arguments,
-          // scan down `env.asm_stack` to match `sym` when present.
-          if (env.clobbered_caller_saved && sym &&
-              env.asm_stack.back().root_decl != sym) {
-            for (int k = static_cast<int>(env.asm_stack.size()) - 1; k >= 0;
-                 --k) {
-              if (env.asm_stack[k].kind != SavedStackEntry::kSingleReg) break;
-              if (env.asm_stack[k].root_decl == sym) {
-                env.asm_stack.resize(static_cast<size_t>(k) + 1);
-                break;
-              }
-            }
-          }
-          SavedStackEntry top = std::move(env.asm_stack.back());
-          env.asm_stack.pop_back();
-          if (sym && top.root_decl == sym) {
-            env.syms[sym] = top.saved_sym;
-          }
-          if (phys && *phys >= 0 && top.phys_reg == *phys) {
-            env.phys[*phys] = top.saved_phys;
-          }
-        }
+        PopSavedRegister(sym, phys ? *phys : -1, env);
       }
     }
 
@@ -8071,6 +8177,9 @@ class RegmoleAnalyzer {
                              call_loc, reason, env, fctx);
         }
       }
+    }
+    for (int r : sum.entry_popped_phys) {
+      PopSavedRegister(nullptr, r, env);
     }
 
     // 12. Dynamic scratch scope slot & physical pool clobbering / exhaustion &
@@ -9582,7 +9691,39 @@ class RegmoleAnalyzer {
       if (range_stmt->getRangeStmt()) {
         VisitStmt(range_stmt->getRangeStmt(), env, fctx);
       }
-      if (const clang::VarDecl* loop_var = range_stmt->getLoopVariable()) {
+      const clang::VarDecl* loop_var = range_stmt->getLoopVariable();
+      std::vector<int> reg_codes;
+      if (loop_var && IsCoreGprRegType(loop_var->getType()) &&
+          ResolveConstRegArrayRange(range_stmt, reg_codes)) {
+        // The loop runs once per known register: unroll it.
+        const clang::ValueDecl* canon_lv = CanonValueDecl(loop_var);
+        CfTarget loop_cf;
+        loop_cf.is_loop = true;
+        loop_cf.scratch_scope_depth = env.scratch_scope_stack.size();
+        loop_cf.break_env.MarkCppUnreachable();
+        loop_cf.continue_env.MarkCppUnreachable();
+        fctx.cf_stack.push_back(std::move(loop_cf));
+        for (int r : reg_codes) {
+          if (!env.cpp_reachable) break;
+          SymRegState s;
+          s.root_decl = canon_lv;
+          s.phys_reg = r;
+          s.status = env.phys[r].status;
+          s.clobber = env.phys[r].clobber;
+          s.def_version = fctx.next_version++;
+          env.syms[canon_lv] = s;
+          fctx.cf_stack.back().continue_env.MarkCppUnreachable();
+          VisitStmt(range_stmt->getBody(), env, fctx);
+          env =
+              MergeEnvs(env, fctx.cf_stack.back().continue_env, arch_.num_gprs);
+        }
+        env = MergeEnvs(env, fctx.cf_stack.back().break_env, arch_.num_gprs);
+        fctx.cf_stack.pop_back();
+        PopScratchScopesToDepth(saved_scope_depth, range_stmt->getEndLoc(), env,
+                                fctx);
+        return;
+      }
+      if (loop_var) {
         if (const clang::Expr* range_init = range_stmt->getRangeInit()) {
           env.range_loop_containers[CanonValueDecl(loop_var)] = range_init;
         }
@@ -10083,6 +10224,28 @@ class RegmoleAnalyzer {
     }
 
     inf.no_fallthrough = !merged_exit.reachable;
+    if (!fctx.exit_envs.empty()) {
+      auto pushed_phys = [](const Env& e) -> std::optional<std::vector<int>> {
+        std::vector<int> regs;
+        for (const SavedStackEntry& entry : e.asm_stack) {
+          if (entry.kind != SavedStackEntry::kSingleReg || entry.phys_reg < 0) {
+            return std::nullopt;
+          }
+          regs.push_back(entry.phys_reg);
+        }
+        return regs;
+      };
+      auto first_pushed = pushed_phys(fctx.exit_envs.front());
+      bool pushes_agree = first_pushed.has_value();
+      bool pops_agree = fctx.exit_envs.front().entry_pops_valid;
+      for (const Env& e : fctx.exit_envs) {
+        pushes_agree = pushes_agree && pushed_phys(e) == first_pushed;
+        pops_agree = pops_agree && e.entry_pops_valid &&
+                     e.entry_pops == fctx.exit_envs.front().entry_pops;
+      }
+      if (pushes_agree) inf.exit_pushed_phys = *first_pushed;
+      if (pops_agree) inf.entry_popped_phys = fctx.exit_envs.front().entry_pops;
+    }
     inf.enters_exit_frame = merged_exit.reachable && merged_exit.in_exit_frame;
     inf.leaves_exit_frame = fctx.left_exit_frame;
     inf.is_push = fctx.any_push_param0 && !fctx.any_pop_param0;

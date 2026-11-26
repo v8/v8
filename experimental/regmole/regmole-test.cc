@@ -6,6 +6,7 @@
 #include <initializer_list>
 #include <optional>
 
+#include "src/base/iterator.h"
 #include "src/baseline/baseline-assembler-inl.h"
 #include "src/codegen/macro-assembler-inl.h"
 #include "src/wasm/baseline/liftoff-register.h"
@@ -451,6 +452,48 @@ void TestReturningRuntimeCallBad(MacroAssembler* masm, Register val) {
   __ bind(&ok);
   // EXPECT-WARNING: Use of register 'val' after it was clobbered
   __ incq(val);
+}
+
+// A helper that pushes a fixed list of registers pairs with a helper that
+// pops them again, restoring those registers across a call in between.
+constexpr Register kTestSavedRegisters[] = {rsi, rcx, rdx};
+
+void HelperSaveTestRegisters(MacroAssembler* masm) {
+  for (Register reg : kTestSavedRegisters) {
+    __ Push(reg);
+  }
+}
+
+void HelperRestoreTestRegisters(MacroAssembler* masm) {
+  for (Register reg : base::Reversed(kTestSavedRegisters)) {
+    __ Pop(reg);
+  }
+}
+
+void TestSaveRestoreHelpersAcrossCallGood(MacroAssembler* masm, Register out) {
+  HelperSaveTestRegisters(masm);
+  // Stack arguments consumed by the runtime call.
+  __ Push(rsi);
+  __ CallRuntime(Runtime::kAbort);
+  HelperRestoreTestRegisters(masm);
+  __ movq(out, rsi);
+  __ addq(out, rdx);
+}
+
+void TestSaveRestoreHelpersUnsavedRegisterBad(MacroAssembler* masm,
+                                              Register out) {
+  HelperSaveTestRegisters(masm);
+  __ CallRuntime(Runtime::kAbort);
+  HelperRestoreTestRegisters(masm);
+  // EXPECT-WARNING: Use of physical register 'rbx' after it was clobbered
+  __ movq(out, rbx);
+}
+
+void TestSaveWithoutRestoreBad(MacroAssembler* masm, Register out) {
+  HelperSaveTestRegisters(masm);
+  __ CallRuntime(Runtime::kAbort);
+  // EXPECT-WARNING: Use of physical register 'rdx' after it was clobbered
+  __ movq(out, rdx);
 }
 
 // Calls inside an exit frame target C++ code and preserve C callee-saved
