@@ -169,6 +169,100 @@ void TestNoFallthroughAbortDoesNotPoisonBindGood(MacroAssembler* masm,
   __ incq(val);
 }
 
+void TestNoFallthroughAbortStillChecksAfterBindBad(MacroAssembler* masm,
+                                                   Register val,
+                                                   Register scratch) {
+  Label ok;
+  __ IsObjectType(scratch, JS_OBJECT_TYPE, val);
+  __ j(not_zero, &ok);
+  __ Abort(AbortReason::kNoReason);
+  __ bind(&ok);
+  // EXPECT-WARNING: Use of register 'val' after it was clobbered
+  __ incq(val);
+}
+
+void TestNoFallthroughAbortDoesNotClobberInParamGood(
+    MacroAssembler* masm, Register V8_REG_IN val,
+    Register V8_REG_SCRATCH scratch) {
+  Label ok;
+  __ IsObjectType(val, JS_OBJECT_TYPE, scratch);
+  __ j(equal, &ok);
+  __ Abort(AbortReason::kNoReason);
+  __ bind(&ok);
+  __ testq(val, val);
+}
+
+void TestDcheckEqDoesNotReadClobberedRegGood(MacroAssembler* masm,
+                                             Register val) {
+  Register other = val;
+  __ CallRuntime(Runtime::kAbort);
+  DCHECK_EQ(other, val);
+}
+
+void TestDcheckNotAliasedOutScratchGood(MacroAssembler* masm,
+                                        Register V8_REG_OUT dst,
+                                        Register V8_REG_SCRATCH scratch,
+                                        Register V8_REG_IN obj) {
+  DCHECK(!AreAliased(dst, scratch));
+  __ movq(scratch, obj);
+  __ movq(dst, scratch);
+}
+
+V8_REG_CLOBBERS_CALLER_SAVED void HelperMaterialiseToOut(
+    MacroAssembler* masm, Register V8_REG_OUT dst) {
+  __ CallRuntime(Runtime::kAbort);
+  __ movq(dst, Immediate(1));
+}
+
+void TestEqualSymReconciledAfterCallOutGood(MacroAssembler* masm,
+                                            Register target_reg,
+                                            Register scratch, Register out) {
+  HelperMaterialiseToOut(masm, target_reg);
+  if (target_reg == scratch) {
+    __ movq(out, scratch);
+  }
+}
+
+void TestEqualSymStaleAliveStillWarnsBad(MacroAssembler* masm, Register a,
+                                         Register b, Register out) {
+  __ movq(a, Immediate(1));
+  __ IsObjectType(out, JS_OBJECT_TYPE, b);
+  if (a == b) {
+    // `b` was clobbered after `a` was written, so `b` is still clobbered.
+    // EXPECT-WARNING: Use of register 'b' after it was clobbered
+    __ movq(out, b);
+  }
+}
+
+void TestLocalCallLabelReceivesPreCallStateGood(MacroAssembler* masm,
+                                                Register arg, Register out) {
+  Label local_sub, done;
+  __ movq(arg, Immediate(7));
+  __ call(&local_sub);
+  __ jmp(&done);
+  __ bind(&local_sub);
+  __ movq(out, arg);
+  __ ret(0);
+  __ bind(&done);
+}
+
+void HelperPushCallPopBeforeBind(MacroAssembler* masm, Register flag,
+                                 Register saved_param) {
+  Label skip;
+  __ testq(flag, flag);
+  __ j(not_zero, &skip);
+  __ Push(saved_param);
+  __ CallRuntime(Runtime::kAbort);
+  __ Pop(saved_param);
+  __ bind(&skip);
+  __ testq(saved_param, saved_param);
+}
+
+void TestPushCallPopBeforeBindNoFalseEarlyClobberGood(MacroAssembler* masm,
+                                                      Register flag) {
+  HelperPushCallPopBeforeBind(masm, flag, rbx);
+}
+
 // Regression test modeled on crbug.com/1439691 (loop-carried register clobber
 // across backward branch to bound Label):
 void TestBackwardBranchLoopClobberBad(MacroAssembler* masm, Register current,
@@ -1450,6 +1544,24 @@ struct MaglevDefineSameAsSecondClobberGood : NodeBase {
     Register first = ToRegister(FirstInput());
     __ movq(res, Immediate(0));
     __ addq(res, first);
+  }
+};
+
+// PushCallerSaved / PopCallerSaved satisfies caller-saved preservation in
+// non-Call Maglev nodes (e.g. CallVerifySkippedWriteBarrierStubSaveRegisters).
+void HelperCallWrappedInPushCallerSaved(FakeMaglevAssembler* masm) {
+  __ PushCallerSaved(SaveFPRegsMode::kIgnore);
+  __ CallRuntime(Runtime::kAbort);
+  __ PopCallerSaved(SaveFPRegsMode::kIgnore);
+}
+
+struct MaglevPushCallerSavedHelperGood : NodeBase {
+  Input ValInput() { return input(0); }
+
+  void SetValueLocationConstraints() { UseRegister(ValInput()); }
+
+  void GenerateCode(FakeMaglevAssembler* masm) {
+    HelperCallWrappedInPushCallerSaved(masm);
   }
 };
 

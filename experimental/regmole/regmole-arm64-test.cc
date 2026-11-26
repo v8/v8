@@ -205,6 +205,35 @@ void TestArm64CalleeScratchClobbersPhysIp0Bad(MacroAssembler* masm,
   __ Mov(out, x16);
 }
 
+void HelperOutWithInternalScratches(MacroAssembler* masm,
+                                    Register V8_REG_OUT dst, Register src) {
+  if (src == x0) {
+    UseScratchRegisterScope temps(masm);
+    Register t1 = temps.AcquireX();
+    Register t2 = temps.AcquireX();
+    __ Add(t1, src, t2);
+  }
+  __ Mov(dst, src);
+}
+
+void TestArm64OutRegNotClobberedByCalleeScratchGood(MacroAssembler* masm,
+                                                    Register src,
+                                                    Register out) {
+  HelperOutWithInternalScratches(masm, x17, src);
+  __ Mov(out, x17);
+}
+
+void TestArm64IncludeCpuRegListGood(MacroAssembler* masm, Register out) {
+  UseScratchRegisterScope temps(masm);
+  temps.Include(CPURegList(kXRegSizeInBits, {x12, x13, x14, x15}));
+  Register s1 = temps.AcquireX();
+  Register s2 = temps.AcquireX();
+  Register s3 = temps.AcquireX();
+  Register s4 = temps.AcquireX();
+  __ Add(s1, s2, s3);
+  __ Add(out, s1, s4);
+}
+
 // -----------------------------------------------------------------------------
 // 7. ARM64 Maglev Register Allocator Contract Tests
 // -----------------------------------------------------------------------------
