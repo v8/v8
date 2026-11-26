@@ -21,6 +21,31 @@ void TestArm64ScratchClobberBad(MacroAssembler* masm, Register obj, Register s1,
   __ Add(obj, obj, s1);
 }
 
+// `map` is dead once `type_reg` is written, so callers may share a register.
+void HelperArm64LoadThenCompare(MacroAssembler* masm, Register obj,
+                                Register V8_REG_SCRATCH map,
+                                Register V8_REG_SCRATCH type_reg) {
+  __ Ldr(map, MemOperand(obj, 0));
+  __ Ldrh(type_reg, MemOperand(map, 8));
+  __ Cmp(type_reg, 1);
+}
+
+// `map` is read again after `type_reg` is written.
+void HelperArm64OverlappingScratches(MacroAssembler* masm, Register obj,
+                                     Register V8_REG_SCRATCH map,
+                                     Register V8_REG_SCRATCH type_reg) {
+  __ Ldr(map, MemOperand(obj, 0));
+  __ Mov(type_reg, 1);
+  __ Add(map, map, type_reg);
+}
+
+void TestArm64SharedScratchCallSites(MacroAssembler* masm, Register obj,
+                                     Register s) {
+  HelperArm64LoadThenCompare(masm, obj, s, s);
+  // EXPECT-WARNING: Distinct output/scratch parameters 'map' and 'type_reg'
+  HelperArm64OverlappingScratches(masm, obj, s, s);
+}
+
 void TestArm64WXPhysicalAliasingBad(MacroAssembler* masm, Register dst) {
   __ Mov(x2, 42);
   __ CallRuntime(Runtime::kAbort);

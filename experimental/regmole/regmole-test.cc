@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 #include <array>
+#include <initializer_list>
 #include <optional>
 
 #include "src/baseline/baseline-assembler-inl.h"
@@ -333,9 +334,19 @@ void HelperTwoScratches(MacroAssembler* masm, Register V8_REG_SCRATCH s1,
                         Register V8_REG_SCRATCH s2) {
   __ movq(s1, Immediate(1));
   __ movq(s2, Immediate(2));
+  __ addq(s1, s2);
 }
 
-void TestEarlyClobberCallSites(MacroAssembler* masm, Register r) {
+// `s1` is dead by the time `s2` is written, so sharing a register is fine.
+void HelperTwoScratchesNoOverlap(MacroAssembler* masm,
+                                 Register V8_REG_SCRATCH s1,
+                                 Register V8_REG_SCRATCH s2, Register obj) {
+  __ movq(s1, obj);
+  __ movq(s2, Operand(s1, 8));
+  __ testq(s2, s2);
+}
+
+void TestEarlyClobberCallSites(MacroAssembler* masm, Register r, Register obj) {
   // EXPECT-WARNING: Register passed as 'dst' to 'HelperEarlyClobber' aliases
   HelperEarlyClobber(masm, r, r);
 
@@ -344,6 +355,96 @@ void TestEarlyClobberCallSites(MacroAssembler* masm, Register r) {
 
   // EXPECT-WARNING: Distinct output/scratch parameters 's1' and 's2'
   HelperTwoScratches(masm, r, r);
+  HelperTwoScratchesNoOverlap(masm, r, r, obj);
+}
+
+// -----------------------------------------------------------------------------
+// 4b. Registers Preserved Across Calls
+// -----------------------------------------------------------------------------
+
+void HelperPreservesRdi(MacroAssembler* masm) {
+  __ Push(rdi);
+  __ CallRuntime(Runtime::kAbort);
+  __ Pop(rdi);
+}
+
+void TestPreservedPhysAcrossHelperGood(MacroAssembler* masm, Register out) {
+  __ movq(rdi, Immediate(1));
+  HelperPreservesRdi(masm);
+  __ movq(out, rdi);
+}
+
+void TestUnpreservedPhysAcrossHelperBad(MacroAssembler* masm, Register out) {
+  __ movq(rcx, Immediate(1));
+  HelperPreservesRdi(masm);
+  // EXPECT-WARNING: Use of physical register 'rcx' after it was clobbered
+  __ movq(out, rcx);
+}
+
+void HelperKeepAcrossCall(MacroAssembler* masm, Register target,
+                          const std::initializer_list<Register> keep) {
+  for (auto reg : keep) {
+    __ Push(reg);
+  }
+  __ movq(kCArgRegs[1], target);
+  __ CallRuntime(Runtime::kAbort);
+  for (auto reg : keep) {
+    __ Pop(reg);
+  }
+}
+
+void TestKeepListPreservedGood(MacroAssembler* masm, Register target,
+                               Register kept, Register out) {
+  HelperKeepAcrossCall(masm, target, {kept, target});
+  __ movq(out, kept);
+  __ movq(out, target);
+}
+
+void TestNotInKeepListBad(MacroAssembler* masm, Register target, Register kept,
+                          Register other, Register out) {
+  HelperKeepAcrossCall(masm, target, {kept});
+  // EXPECT-WARNING: Use of register 'other' after it was clobbered
+  __ movq(out, other);
+}
+
+void HelperKeepThenClobber(MacroAssembler* masm,
+                           const std::initializer_list<Register> keep) {
+  for (auto reg : keep) {
+    __ Push(reg);
+  }
+  __ CallRuntime(Runtime::kAbort);
+  for (auto reg : keep) {
+    __ Pop(reg);
+  }
+  __ CallRuntime(Runtime::kAbort);
+}
+
+void TestKeepListClobberedAfterPopBad(MacroAssembler* masm, Register kept,
+                                      Register out) {
+  HelperKeepThenClobber(masm, {kept});
+  // EXPECT-WARNING: Use of register 'kept' after it was clobbered
+  __ movq(out, kept);
+}
+
+void TestReturnRegisterAfterCallGood(MacroAssembler* masm, Register out) {
+  __ movq(rax, Immediate(1));
+  __ CallRuntime(Runtime::kAbort);
+  __ movq(out, rax);
+}
+
+// Helpers that cannot reach an assembler only manipulate register identities.
+inline Register ReassignForTest(Register& reg) {
+  Register result = reg;
+  reg = no_reg;
+  return result;
+}
+
+void TestRegisterIdentityHelperGood(MacroAssembler* masm, Register obj,
+                                    Register scratch) {
+  __ IsObjectType(obj, JS_OBJECT_TYPE, scratch);
+  Register reused = ReassignForTest(scratch);
+  __ movq(reused, Immediate(0));
+  __ addq(obj, reused);
 }
 
 // -----------------------------------------------------------------------------

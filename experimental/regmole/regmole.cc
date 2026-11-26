@@ -716,11 +716,22 @@ struct FuncSummary {
   uint32_t returned_operand_input_param_mask = 0;
   RegMask returned_operand_input_phys_mask = 0;
   uint32_t preserved_across_call_param_mask = 0;
+  // Physical registers whose entry value is restored on every exit of a
+  // function that clobbers caller-saved registers internally (e.g. saved with
+  // Push/Pop around a call).
+  RegMask preserved_across_call_phys_mask = 0;
+  // Whether the summary was inferred from an analyzed function body (as
+  // opposed to explicit annotations only).
+  bool has_body_analyzed = false;
 
   // Early-clobber pairs (out_param_idx, in_param_idx): writing out_param_idx
   // happens before reading in_param_idx on at least one path without an
   // aliasing-safe guard.
   std::set<std::pair<unsigned, unsigned>> early_clobber_param_pairs;
+  // Symmetric pairs (a, b) of parameters with live-range interference inside
+  // the callee body (one is written while the other holds a live written value
+  // that is read afterward without an aliasing guard).
+  std::set<std::pair<unsigned, unsigned>> scratch_interference_param_pairs;
   // Physical registers overwritten before reading param `in_param_idx`.
   std::vector<RegMask> early_clobber_phys_before_param;
 };
@@ -1336,6 +1347,17 @@ struct Env {
   uint32_t params_written_mask = 0;
   uint32_t promoted_param_read_mask = 0;
   uint32_t promoted_param_written_mask = 0;
+  // Register-container parameters (e.g. `std::initializer_list<Register>`)
+  // whose elements were pushed, and later popped back without an intervening
+  // write after the pop.
+  uint32_t pushed_container_params = 0;
+  uint32_t restored_container_params = 0;
+  // Range-for loop variables bound to their range initializer expressions.
+  std::map<const clang::ValueDecl*, const clang::Expr*> range_loop_containers;
+  // Parameters currently holding a value written in this function, and for
+  // each such parameter, the parameters written since its last write.
+  uint32_t param_live_written_mask = 0;
+  std::array<uint32_t, 32> params_written_since{};
   std::array<RegMask, 32> phys_written_before_param{};
   bool clobbered_caller_saved = false;
 };
@@ -1387,6 +1409,12 @@ bool EnvEquivalentForFixpoint(const Env& a, const Env& b, int num_gprs) {
       a.maglev_double_temps_used != b.maglev_double_temps_used ||
       a.maglev_gpr_scratches_used != b.maglev_gpr_scratches_used ||
       a.maglev_double_scratches_used != b.maglev_double_scratches_used) {
+    return false;
+  }
+  if (a.pushed_container_params != b.pushed_container_params ||
+      a.restored_container_params != b.restored_container_params ||
+      a.param_live_written_mask != b.param_live_written_mask ||
+      a.params_written_since != b.params_written_since) {
     return false;
   }
   return true;
@@ -1662,6 +1690,25 @@ Env MergeEnvs(const Env& a, const Env& b, int num_gprs) {
       a.promoted_param_read_mask | b.promoted_param_read_mask;
   out.promoted_param_written_mask =
       a.promoted_param_written_mask | b.promoted_param_written_mask;
+  // Container push/pop tracking is per-element: a loop path that skips the
+  // body corresponds to an empty container, so merge with union.
+  out.pushed_container_params =
+      a.pushed_container_params | b.pushed_container_params;
+  out.restored_container_params =
+      a.restored_container_params | b.restored_container_params;
+  out.param_live_written_mask =
+      a.param_live_written_mask | b.param_live_written_mask;
+  for (unsigned p = 0; p < 32; ++p) {
+    out.params_written_since[p] =
+        a.params_written_since[p] | b.params_written_since[p];
+  }
+  out.range_loop_containers.clear();
+  for (const auto& [k, v] : a.range_loop_containers) {
+    auto it = b.range_loop_containers.find(k);
+    if (it != b.range_loop_containers.end() && it->second == v) {
+      out.range_loop_containers[k] = v;
+    }
+  }
   for (unsigned p = 0; p < 32; ++p) {
     out.phys_written_before_param[p] =
         a.phys_written_before_param[p] | b.phys_written_before_param[p];
@@ -1793,7 +1840,7 @@ class RegmoleAnalyzer {
           sum.param_roles[i] = static_cast<ParamRole>(r);
         }
         int ccs = 0, nft = 0, zis = 0, ipu = 0, ipo = 0, hea = 0;
-        int mus = 0, mcos = 0;
+        int mus = 0, mcos = 0, hba = 0;
         iss >> sum.implicit_in >> sum.implicit_out >> sum.clobbers >> ccs >>
             nft >> zis >> ipu >> ipo >> hea >> sum.baseline_scratch_used >>
             sum.must_baseline_scratch_used >> sum.arm64_scratch_used >>
@@ -1807,7 +1854,8 @@ class RegmoleAnalyzer {
             sum.returned_operand_scratch_param_mask >>
             sum.returned_operand_input_param_mask >>
             sum.returned_operand_input_phys_mask >>
-            sum.preserved_across_call_param_mask;
+            sum.preserved_across_call_param_mask >>
+            sum.preserved_across_call_phys_mask >> hba;
         sum.clobbers_caller_saved = (ccs != 0);
         sum.no_fallthrough = (nft != 0);
         sum.zeroing_if_same = (zis != 0);
@@ -1816,6 +1864,7 @@ class RegmoleAnalyzer {
         sum.has_explicit_annotations = (hea != 0);
         sum.maglev_uses_save_reg_state = (mus != 0);
         sum.maglev_calls_outside_save_scope = (mcos != 0);
+        sum.has_body_analyzed = (hba != 0);
         size_t n_ec = 0;
         iss >> n_ec;
         for (size_t i = 0; i < n_ec; ++i) {
@@ -1840,9 +1889,23 @@ class RegmoleAnalyzer {
             sum.conditional_clobbers.push_back(
                 {pi, static_cast<CondCmpOp>(op_i), rhs_v, m});
           }
+          size_t n_si = 0;
+          if (iss >> n_si) {
+            for (size_t i = 0; i < n_si; ++i) {
+              unsigned a = 0, b = 0;
+              iss >> a >> b;
+              sum.scratch_interference_param_pairs.insert({a, b});
+            }
+          }
         }
         if (iss) {
-          imported_summaries_[key] = std::move(sum);
+          // Several TUs may export the same function; prefer a summary
+          // inferred from its body over an annotation-only declaration.
+          auto existing = imported_summaries_.find(key);
+          if (existing == imported_summaries_.end() || sum.has_body_analyzed ||
+              !existing->second.has_body_analyzed) {
+            imported_summaries_[key] = std::move(sum);
+          }
         }
       } else if (kind == "MAGLEV") {
         std::string cls_tok;
@@ -1948,6 +2011,8 @@ class RegmoleAnalyzer {
           << sum.returned_operand_input_param_mask << " "
           << sum.returned_operand_input_phys_mask << " "
           << sum.preserved_across_call_param_mask << " "
+          << sum.preserved_across_call_phys_mask << " "
+          << (sum.has_body_analyzed ? 1 : 0) << " "
           << sum.early_clobber_param_pairs.size();
       for (const auto& [a, b] : sum.early_clobber_param_pairs) {
         out << " " << a << " " << b;
@@ -1960,6 +2025,10 @@ class RegmoleAnalyzer {
       for (const ConditionalClobber& cc : sum.conditional_clobbers) {
         out << " " << cc.param_index << " " << static_cast<int>(cc.op) << " "
             << cc.rhs << " " << cc.mask;
+      }
+      out << " " << sum.scratch_interference_param_pairs.size();
+      for (const auto& [a, b] : sum.scratch_interference_param_pairs) {
+        out << " " << a << " " << b;
       }
       out << "\n";
     }
@@ -2153,6 +2222,7 @@ class RegmoleAnalyzer {
     RegMask phys_clobbered_any = 0;
     std::vector<ConditionalClobber> propagated_conditional_clobbers;
     std::set<std::pair<unsigned, unsigned>> early_clobber_param_pairs;
+    std::set<std::pair<unsigned, unsigned>> scratch_interference_param_pairs;
     std::vector<RegMask> early_clobber_phys_before_param;
 
     // Returned Operand/MemOperand provenance:
@@ -2186,8 +2256,11 @@ class RegmoleAnalyzer {
       return;
     }
     dst.early_clobber_param_pairs = inferred.early_clobber_param_pairs;
+    dst.scratch_interference_param_pairs =
+        inferred.scratch_interference_param_pairs;
     dst.early_clobber_phys_before_param =
         inferred.early_clobber_phys_before_param;
+    dst.has_body_analyzed |= inferred.has_body_analyzed;
     dst.baseline_scratch_used = inferred.baseline_scratch_used;
     dst.must_baseline_scratch_used = inferred.must_baseline_scratch_used;
     dst.arm64_scratch_used = inferred.arm64_scratch_used;
@@ -2215,6 +2288,8 @@ class RegmoleAnalyzer {
         inferred.maglev_calls_outside_save_scope;
     dst.preserved_across_call_param_mask |=
         inferred.preserved_across_call_param_mask;
+    dst.preserved_across_call_phys_mask |=
+        inferred.preserved_across_call_phys_mask;
     RegMask cond_mask = 0;
     for (const ConditionalClobber& cc : dst.conditional_clobbers) {
       cond_mask |= cc.mask;
@@ -5040,6 +5115,10 @@ class RegmoleAnalyzer {
     if (const auto* fce = llvm::dyn_cast<clang::CXXFunctionalCastExpr>(cur)) {
       return ExtractRegListExprs(fce->getSubExpr(), out_regs);
     }
+    if (const auto* std_il =
+            llvm::dyn_cast<clang::CXXStdInitializerListExpr>(cur)) {
+      return ExtractRegListExprs(std_il->getSubExpr(), out_regs);
+    }
     if (const auto* ile = llvm::dyn_cast<clang::InitListExpr>(cur)) {
       for (const clang::Expr* elem : ile->inits()) {
         if (!ExtractRegListExprs(elem, out_regs)) return false;
@@ -5608,6 +5687,133 @@ class RegmoleAnalyzer {
     std::optional<int> p0 = ResolvePhysReg(ce->getArg(0), env);
     std::optional<int> p1 = ResolvePhysReg(ce->getArg(1), env);
     return p0 && p1 && *p0 >= 0 && *p0 == *p1;
+  }
+
+  // Returns true if `qt` is a class template specialization (such as
+  // `std::initializer_list<Register>`) whose element type is a GPR register.
+  static bool IsRegContainerType(clang::QualType qt) {
+    if (qt.isNull()) return false;
+    qt = qt.getNonReferenceType().getUnqualifiedType();
+    const auto* spec =
+        llvm::dyn_cast_or_null<clang::ClassTemplateSpecializationDecl>(
+            qt->getAsCXXRecordDecl());
+    if (!spec) return false;
+    const clang::TemplateArgumentList& args = spec->getTemplateArgs();
+    if (args.size() < 1 || args[0].getKind() != clang::TemplateArgument::Type) {
+      return false;
+    }
+    return IsTrackableRegType(args[0].getAsType());
+  }
+
+  // Resolves an expression derived from a register-container parameter (a
+  // range-for variable over `keep`, `keep.begin()[i]`, `*(keep.end() - 1)`, or
+  // an adapter such as `base::Reversed(keep)`) to that parameter's index.
+  std::optional<unsigned> ResolveContainerParamIndex(
+      const clang::Expr* expr, const Env& env,
+      const FunctionAnalysisContext& fctx, int depth = 0) {
+    if (!expr || depth > 8 || !fctx.fn) return std::nullopt;
+    const clang::Expr* cur = expr->IgnoreParenImpCasts();
+    while (cur) {
+      if (const auto* m =
+              llvm::dyn_cast<clang::MaterializeTemporaryExpr>(cur)) {
+        cur = m->getSubExpr()->IgnoreParenImpCasts();
+      } else if (const auto* b =
+                     llvm::dyn_cast<clang::CXXBindTemporaryExpr>(cur)) {
+        cur = b->getSubExpr()->IgnoreParenImpCasts();
+      } else if (const auto* c = llvm::dyn_cast<clang::ExprWithCleanups>(cur)) {
+        cur = c->getSubExpr()->IgnoreParenImpCasts();
+      } else if (const auto* cc = llvm::dyn_cast<clang::CXXConstructExpr>(cur);
+                 cc && cc->getNumArgs() >= 1) {
+        cur = cc->getArg(0)->IgnoreParenImpCasts();
+      } else {
+        break;
+      }
+    }
+    if (!cur) return std::nullopt;
+    if (const auto* dre = llvm::dyn_cast<clang::DeclRefExpr>(cur)) {
+      const clang::ValueDecl* d = CanonValueDecl(dre->getDecl());
+      auto it = env.range_loop_containers.find(d);
+      if (it != env.range_loop_containers.end()) {
+        return ResolveContainerParamIndex(it->second, env, fctx, depth + 1);
+      }
+      if (const auto* pvd = llvm::dyn_cast<clang::ParmVarDecl>(d)) {
+        if (!IsRegContainerType(pvd->getType())) return std::nullopt;
+        for (unsigned i = 0; i < fctx.fn->getNumParams(); ++i) {
+          if (fctx.fn->getParamDecl(i)->getCanonicalDecl() ==
+              pvd->getCanonicalDecl()) {
+            return i;
+          }
+        }
+      }
+      return std::nullopt;
+    }
+    if (const auto* mce = llvm::dyn_cast<clang::CXXMemberCallExpr>(cur)) {
+      return ResolveContainerParamIndex(mce->getImplicitObjectArgument(), env,
+                                        fctx, depth + 1);
+    }
+    if (const auto* oce = llvm::dyn_cast<clang::CXXOperatorCallExpr>(cur)) {
+      if (oce->getNumArgs() >= 1) {
+        return ResolveContainerParamIndex(oce->getArg(0), env, fctx, depth + 1);
+      }
+      return std::nullopt;
+    }
+    if (const auto* ase = llvm::dyn_cast<clang::ArraySubscriptExpr>(cur)) {
+      return ResolveContainerParamIndex(ase->getBase(), env, fctx, depth + 1);
+    }
+    if (const auto* uo = llvm::dyn_cast<clang::UnaryOperator>(cur)) {
+      return ResolveContainerParamIndex(uo->getSubExpr(), env, fctx, depth + 1);
+    }
+    if (const auto* bo = llvm::dyn_cast<clang::BinaryOperator>(cur)) {
+      if (bo->isAdditiveOp()) {
+        return ResolveContainerParamIndex(bo->getLHS(), env, fctx, depth + 1);
+      }
+      return std::nullopt;
+    }
+    if (const auto* ce = llvm::dyn_cast<clang::CallExpr>(cur)) {
+      if (ce->getNumArgs() == 1 && !IsTrackableRegType(ce->getType())) {
+        return ResolveContainerParamIndex(ce->getArg(0), env, fctx, depth + 1);
+      }
+    }
+    return std::nullopt;
+  }
+
+  // Records that parameter `p` was written: every other parameter currently
+  // holding a written value now has `p` written after it.
+  static void NoteParamWrite(unsigned p, Env& env) {
+    if (p >= 32) return;
+    for (unsigned i = 0; i < 32; ++i) {
+      if (i != p && (env.param_live_written_mask & (1u << i))) {
+        env.params_written_since[i] |= (1u << p);
+      }
+    }
+    env.params_written_since[p] = 0;
+    env.param_live_written_mask |= (1u << p);
+  }
+
+  // Reading a written value of parameter `p` after writing other parameters
+  // means their live ranges overlap, so callers must not pass them the same
+  // register unless an aliasing guard proves them distinct on this path.
+  void CheckParamReadInterference(unsigned p, const Env& env,
+                                  FunctionAnalysisContext& fctx) {
+    if (p >= 32 || p >= fctx.fn->getNumParams() ||
+        !(env.param_live_written_mask & (1u << p))) {
+      return;
+    }
+    uint32_t since = env.params_written_since[p];
+    const clang::ValueDecl* pd = fctx.fn->getParamDecl(p)->getCanonicalDecl();
+    for (unsigned j = 0; j < 32 && since; ++j) {
+      if (!(since & (1u << j))) continue;
+      since &= ~(1u << j);
+      if (j >= fctx.fn->getNumParams()) continue;
+      const clang::ValueDecl* jd = fctx.fn->getParamDecl(j)->getCanonicalDecl();
+      if (env.known_no_reg.contains(pd) || env.known_no_reg.contains(jd) ||
+          env.known_not_equal.contains({pd, jd}) ||
+          env.known_not_equal.contains({jd, pd})) {
+        continue;
+      }
+      fctx.scratch_interference_param_pairs.insert(
+          {std::min(p, j), std::max(p, j)});
+    }
   }
 
   bool IsSymSavedOnStack(const clang::ValueDecl* sym, int phys_reg,
@@ -6371,6 +6577,10 @@ class RegmoleAnalyzer {
           RecordEntryParamReadAndCheckEarlyClobber(
               static_cast<unsigned>(s.param_index), sym, use_loc, env, fctx);
         }
+        if (s.param_index >= 0) {
+          CheckParamReadInterference(static_cast<unsigned>(s.param_index), env,
+                                     fctx);
+        }
         if (fctx.maglev_node_cls && s.maglev_role == MaglevRole::kInput) {
           CheckMaglevEarlyClobberOnRead(
               sym, s.maglev_input_key, s.maglev_input_label, s.is_double_reg,
@@ -6453,6 +6663,10 @@ class RegmoleAnalyzer {
           RecordEntryParamReadAndCheckEarlyClobber(
               static_cast<unsigned>(s.param_index), sd, use_loc, env, fctx);
         }
+        if (s.param_index >= 0) {
+          CheckParamReadInterference(static_cast<unsigned>(s.param_index), env,
+                                     fctx);
+        }
         if (fctx.maglev_node_cls && s.maglev_role == MaglevRole::kInput) {
           CheckMaglevEarlyClobberOnRead(
               sd, s.maglev_input_key, s.maglev_input_label, s.is_double_reg,
@@ -6529,6 +6743,7 @@ class RegmoleAnalyzer {
     auto it = env.syms.find(sym);
     if (it == env.syms.end()) return;
     SymRegState& s = it->second;
+    env.restored_container_params = 0;
 
     if (s.readonly_kind == ReadonlyKind::kExplicitAttr &&
         !IsSymSavedOnStack(sym, s.phys_reg, env)) {
@@ -6562,6 +6777,7 @@ class RegmoleAnalyzer {
         }
       }
       if (!aliases_known_out_param) {
+        NoteParamWrite(p_idx, env);
         if (s.status == RegStatus::kInitial && p_idx < 32 &&
             !(env.params_read_mask & (1u << p_idx))) {
           fctx.param_written_before_read_any[p_idx] = true;
@@ -6650,6 +6866,7 @@ class RegmoleAnalyzer {
         if (s.param_index >= 0) {
           from_sym_param = true;
           unsigned p_idx = static_cast<unsigned>(s.param_index);
+          NoteParamWrite(p_idx, env);
           if (s.status == RegStatus::kInitial && p_idx < 32 &&
               !(env.params_read_mask & (1u << p_idx))) {
             fctx.param_written_before_read_any[p_idx] = true;
@@ -6672,6 +6889,9 @@ class RegmoleAnalyzer {
       }
     }
 
+    // Any register write after popping a pushed register container may
+    // overwrite one of its elements again.
+    env.restored_container_params = 0;
     PhysRegState& ps = env.phys[r];
     ps.status = is_clobber ? RegStatus::kClobbered : RegStatus::kAlive;
     ps.holds_entry_value = false;
@@ -6739,6 +6959,44 @@ class RegmoleAnalyzer {
       if (const auto* rec = deref->getAsCXXRecordDecl()) {
         if (GetRecordKind(rec) != RecordKind::kOther) return true;
       }
+    }
+    return false;
+  }
+
+  // Returns true if objects of `rec` (or its bases) store an assembler,
+  // directly or through a pointer/reference field (including lambda
+  // captures), so its methods may emit code without an assembler parameter.
+  static bool RecordHoldsAssembler(const clang::CXXRecordDecl* rec,
+                                   int depth = 0) {
+    if (!rec || depth > 4 || !rec->hasDefinition()) return false;
+    rec = rec->getDefinition();
+    if (GetRecordKind(rec) != RecordKind::kOther) return true;
+    for (const clang::FieldDecl* f : rec->fields()) {
+      clang::QualType ft = f->getType();
+      clang::QualType deref =
+          ft->isPointerType() ? ft->getPointeeType() : ft.getNonReferenceType();
+      if (const auto* frec = deref->getAsCXXRecordDecl()) {
+        if (GetRecordKind(frec) != RecordKind::kOther) return true;
+      }
+    }
+    for (const clang::CXXBaseSpecifier& base : rec->bases()) {
+      if (RecordHoldsAssembler(base.getType()->getAsCXXRecordDecl(),
+                               depth + 1)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // A call can only emit instructions if the callee can reach an assembler:
+  // through a parameter or through the object it is invoked on. Other calls
+  // (e.g. `ReassignRegister(reg)` or register-bookkeeping helper classes)
+  // only manipulate register identities, not register contents.
+  static bool CallCanEmitCode(const clang::FunctionDecl* callee) {
+    if (TakesAssemblerParam(callee)) return true;
+    if (IsOperandType(callee->getReturnType())) return true;
+    if (const auto* md = llvm::dyn_cast<clang::CXXMethodDecl>(callee)) {
+      if (!md->isStatic()) return RecordHoldsAssembler(md->getParent());
     }
     return false;
   }
@@ -7040,6 +7298,7 @@ class RegmoleAnalyzer {
         }
       }
     }
+    if (!CallCanEmitCode(callee)) return;
     if (callee_name == "AreAliased" || callee_name == "AreSameSizeAndType" ||
         callee_name == "AreSameFormat" || callee_name == "AreConsecutive" ||
         callee_name == "AreEven" || callee_name == "CheckOpImpl" ||
@@ -7185,6 +7444,31 @@ class RegmoleAnalyzer {
     if (fctx.emit_diagnostics) {
       CheckCallSiteAliasing(ce, callee, sum, num_args, env, fctx);
     }
+    // Propagate callee live-range interference between parameters to the
+    // caller's own parameters passed in those positions.
+    for (const auto& [a, b] : sum.scratch_interference_param_pairs) {
+      if (a >= num_args || b >= num_args) continue;
+      if (llvm::isa<clang::CXXDefaultArgExpr>(ce->getArg(a)) ||
+          llvm::isa<clang::CXXDefaultArgExpr>(ce->getArg(b))) {
+        continue;
+      }
+      const clang::ValueDecl* sa = ResolveSymDecl(ce->getArg(a), env);
+      const clang::ValueDecl* sb = ResolveSymDecl(ce->getArg(b), env);
+      if (!sa || !sb || sa == sb) continue;
+      auto ia = env.syms.find(sa);
+      auto ib = env.syms.find(sb);
+      if (ia == env.syms.end() || ib == env.syms.end()) continue;
+      int pa = ia->second.param_index;
+      int pb = ib->second.param_index;
+      if (pa < 0 || pb < 0 || pa == pb) continue;
+      if (env.known_not_equal.contains({sa, sb}) ||
+          env.known_not_equal.contains({sb, sa})) {
+        continue;
+      }
+      fctx.scratch_interference_param_pairs.insert(
+          {static_cast<unsigned>(std::min(pa, pb)),
+           static_cast<unsigned>(std::max(pa, pb))});
+    }
 
     // 7. Process all READS first (within a single instruction/call, inputs are
     // read before outputs/clobbers are written).
@@ -7197,6 +7481,16 @@ class RegmoleAnalyzer {
       if (IsInputLikeRole(role) || role == ParamRole::kInOut ||
           role == ParamRole::kInClobber) {
         ReadRegisterExpr(ce->getArg(i), ce->getArg(i)->getExprLoc(), env, fctx);
+      } else if (i < callee->getNumParams() &&
+                 IsRegContainerType(callee->getParamDecl(i)->getType())) {
+        // Registers passed in a register container (e.g. a list of registers
+        // to save around a call) are read by the callee.
+        std::vector<const clang::Expr*> regs;
+        if (ExtractRegListExprs(ce->getArg(i), regs)) {
+          for (const clang::Expr* re : regs) {
+            ReadRegisterExpr(re, re->getExprLoc(), env, fctx);
+          }
+        }
       }
     }
 
@@ -7225,6 +7519,10 @@ class RegmoleAnalyzer {
       for (unsigned i = 0; i < ce->getNumArgs(); ++i) {
         const clang::Expr* argi = ce->getArg(i);
         if (llvm::isa<clang::CXXDefaultArgExpr>(argi)) continue;
+        if (auto k = ResolveContainerParamIndex(argi, env, fctx);
+            k && *k < 32) {
+          env.pushed_container_params |= (1u << *k);
+        }
         const clang::Expr* uarg = UnwrapExpr(argi);
         if (!uarg || !IsTrackableRegType(uarg->getType())) continue;
         std::optional<int> p = ResolvePhysReg(argi, env);
@@ -7244,6 +7542,40 @@ class RegmoleAnalyzer {
           entry.saved_phys = env.phys[*p];
         }
         env.asm_stack.push_back(std::move(entry));
+      }
+    }
+
+    // Snapshot registers passed to parameters the callee restores before
+    // returning (e.g. a register list it pushes and pops around an internal
+    // call), before this call's own writes and clobbers are applied.
+    std::map<const clang::ValueDecl*, SymRegState> preserved_arg_syms;
+    RegMask preserved_arg_phys = 0;
+    PhysRegState preserved_arg_phys_state[kMaxGprs];
+    if (sum.clobbers_caller_saved && sum.preserved_across_call_param_mask) {
+      for (unsigned i = 0; i < num_args && i < 32; ++i) {
+        if (!(sum.preserved_across_call_param_mask & (1u << i))) continue;
+        const clang::Expr* arg = ce->getArg(i);
+        if (llvm::isa<clang::CXXDefaultArgExpr>(arg)) continue;
+        const clang::Expr* uarg = UnwrapExpr(arg);
+        bool is_list = uarg && !IsTrackableRegType(uarg->getType());
+        std::vector<const clang::Expr*> regs;
+        if (is_list) {
+          if (!ExtractRegListExprs(arg, regs)) continue;
+        } else {
+          regs.push_back(arg);
+        }
+        for (const clang::Expr* re : regs) {
+          const clang::ValueDecl* sd = ResolveSymDecl(re, env);
+          if (sd && env.syms.count(sd)) {
+            if (is_list) preserved_arg_syms[sd] = env.syms[sd];
+            continue;
+          }
+          if (auto p = ResolvePhysReg(re, env);
+              p && *p >= 0 && *p < arch_.num_gprs) {
+            preserved_arg_phys |= (1u << *p);
+            preserved_arg_phys_state[*p] = env.phys[*p];
+          }
+        }
       }
     }
 
@@ -7358,6 +7690,10 @@ class RegmoleAnalyzer {
       for (unsigned i = 0; i < ce->getNumArgs(); ++i) {
         const clang::Expr* argi = ce->getArg(i);
         if (llvm::isa<clang::CXXDefaultArgExpr>(argi)) continue;
+        if (auto k = ResolveContainerParamIndex(argi, env, fctx);
+            k && *k < 32 && (env.pushed_container_params & (1u << *k))) {
+          env.restored_container_params |= (1u << *k);
+        }
         const clang::Expr* uarg = UnwrapExpr(argi);
         if (!uarg || !IsTrackableRegType(uarg->getType())) continue;
         std::optional<int> phys = ResolvePhysReg(argi, env);
@@ -7414,6 +7750,7 @@ class RegmoleAnalyzer {
       }
       CheckMaglevCallProperty(callee_name, sum, call_loc, env, fctx);
       env.clobbered_caller_saved = true;
+      env.restored_container_params = 0;
       std::string reason =
           "clobbered by caller-saved call '" + callee_name + "'";
       bool ret0_was_initial =
@@ -7425,11 +7762,24 @@ class RegmoleAnalyzer {
           saved_c_callee_phys[r] = env.phys[r];
         }
       }
+      // Registers the callee restores on every exit (from its summary, or
+      // passed to its preserved parameters) keep their pre-call state.
+      RegMask keep_phys =
+          (sum.preserved_across_call_phys_mask | preserved_arg_phys) &
+          ~arch_.pinned_mask;
+      PhysRegState saved_keep_phys[kMaxGprs];
+      for (int r = 0; r < arch_.num_gprs; ++r) {
+        if (keep_phys & (1u << r)) {
+          saved_keep_phys[r] = (preserved_arg_phys & (1u << r))
+                                   ? preserved_arg_phys_state[r]
+                                   : env.phys[r];
+        }
+      }
       std::map<const clang::ValueDecl*, SymRegState> saved_c_callee_syms;
       for (const auto& [decl, s] : env.syms) {
-        if (s.phys_reg >= 0 &&
-            (arch_.c_callee_saved_mask & (1u << s.phys_reg)) &&
-            s.scratch_slot < 0) {
+        if (s.phys_reg >= 0 && s.scratch_slot < 0 &&
+            ((arch_.c_callee_saved_mask | sum.preserved_across_call_phys_mask) &
+             (1u << s.phys_reg))) {
           saved_c_callee_syms[decl] = s;
         }
       }
@@ -7461,17 +7811,27 @@ class RegmoleAnalyzer {
           }
         }
       }
+      for (const auto& [decl, saved_s] : preserved_arg_syms) {
+        saved_c_callee_syms[decl] = saved_s;
+      }
       for (const auto& [decl, saved_s] : saved_c_callee_syms) {
         env.syms[decl] = saved_s;
       }
-      if (ret0_was_initial || callee_name == "CallBuiltin" || is_c_abi_call) {
+      for (int r = 0; r < arch_.num_gprs; ++r) {
+        if (keep_phys & (1u << r)) env.phys[r] = saved_keep_phys[r];
+      }
+      // A returning call leaves its result in the ABI return register, so the
+      // physical return register holds a defined value afterwards.
+      if (!(keep_phys & (1u << arch_.ret_reg0))) {
         env.phys[arch_.ret_reg0].status = RegStatus::kAlive;
       }
-      if (callee_name == "CallBuiltin" || is_c_abi_call) {
+      if ((callee_name == "CallBuiltin" || is_c_abi_call) &&
+          !(keep_phys & (1u << arch_.ret_reg1))) {
         env.phys[arch_.ret_reg1].status = RegStatus::kAlive;
       }
       for (auto& [decl, s] : env.syms) {
         if (IsOperandType(decl->getType())) continue;
+        if (saved_c_callee_syms.count(decl)) continue;
         if (s.phys_reg >= 0 && (arch_.pinned_mask & (1u << s.phys_reg))) {
           continue;
         }
@@ -7868,6 +8228,12 @@ class RegmoleAnalyzer {
           // Allow xzr/wzr (pinned zero register) to appear multiple times on
           // ARM64 (e.g. Pop(xzr, padreg)).
           if (phys_i && *phys_i >= 0 && (arch_.pinned_mask & (1u << *phys_i))) {
+            continue;
+          }
+          // With an analyzed body, sharing one register is only a problem if
+          // the two scratch live ranges overlap inside the callee.
+          if (sum.has_body_analyzed &&
+              !sum.scratch_interference_param_pairs.contains({i, j})) {
             continue;
           }
           QueueWarning(
@@ -9106,6 +9472,11 @@ class RegmoleAnalyzer {
       if (range_stmt->getRangeStmt()) {
         VisitStmt(range_stmt->getRangeStmt(), env, fctx);
       }
+      if (const clang::VarDecl* loop_var = range_stmt->getLoopVariable()) {
+        if (const clang::Expr* range_init = range_stmt->getRangeInit()) {
+          env.range_loop_containers[CanonValueDecl(loop_var)] = range_init;
+        }
+      }
       VisitLoop(nullptr, nullptr, range_stmt->getCond(), range_stmt->getInc(),
                 range_stmt->getBody(), env, fctx);
       PopScratchScopesToDepth(saved_scope_depth, range_stmt->getEndLoc(), env,
@@ -9574,7 +9945,10 @@ class RegmoleAnalyzer {
     FuncSummary inf;
     unsigned num_params = fctx.fn->getNumParams();
     inf.param_roles.assign(num_params, ParamRole::kNone);
+    inf.has_body_analyzed = true;
     inf.early_clobber_param_pairs = fctx.early_clobber_param_pairs;
+    inf.scratch_interference_param_pairs =
+        fctx.scratch_interference_param_pairs;
     inf.early_clobber_phys_before_param = fctx.early_clobber_phys_before_param;
     inf.baseline_scratch_used = fctx.max_baseline_scratch_used;
     inf.arm64_scratch_used = fctx.max_arm64_scratch_used;
@@ -9641,6 +10015,13 @@ class RegmoleAnalyzer {
         }
         continue;
       }
+      if (IsRegContainerType(p->getType())) {
+        if (i < 32 && merged_exit.reachable && inf.clobbers_caller_saved &&
+            (merged_exit.restored_container_params & (1u << i))) {
+          inf.preserved_across_call_param_mask |= (1u << i);
+        }
+        continue;
+      }
       if (!IsTrackableRegType(p->getType()) && !IsOperandType(p->getType())) {
         continue;
       }
@@ -9699,6 +10080,16 @@ class RegmoleAnalyzer {
           } else if (ps.status == RegStatus::kAlive) {
             inf.implicit_out |= (1u << r);
           }
+        }
+      }
+    }
+    if (merged_exit.reachable && inf.clobbers_caller_saved) {
+      // Internal calls clobber every caller-saved register, so any register
+      // still holding its entry value on all exits was explicitly restored.
+      for (int r = 0; r < arch_.num_gprs; ++r) {
+        if (arch_.pinned_mask & (1u << r)) continue;
+        if (merged_exit.phys[r].holds_entry_value) {
+          inf.preserved_across_call_phys_mask |= (1u << r);
         }
       }
     }
