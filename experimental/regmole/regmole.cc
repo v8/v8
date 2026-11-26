@@ -678,6 +678,20 @@ inline bool ParseConditionalClobberString(llvm::StringRef raw,
 
 struct FuncSummary {
   std::vector<ParamRole> param_roles;
+  // For V8_REG_{IN,OUT,INOUT}_LOW(bits) parameters: the number of low bits the
+  // role applies to (0 = the whole register). Empty if no parameter is
+  // partial-width.
+  std::vector<uint8_t> param_low_bits;
+  uint8_t LowBits(unsigned i) const {
+    return i < param_low_bits.size() ? param_low_bits[i] : 0;
+  }
+  void SetLowBits(unsigned i, uint8_t bits) {
+    if (bits == 0 && param_low_bits.empty()) return;
+    if (param_low_bits.size() < param_roles.size()) {
+      param_low_bits.resize(param_roles.size(), 0);
+    }
+    if (i < param_low_bits.size()) param_low_bits[i] = bits;
+  }
   RegMask implicit_in = 0;
   RegMask implicit_out = 0;
   RegMask clobbers = 0;
@@ -1194,6 +1208,18 @@ FuncSummary ExtractExplicitSummary(const clang::FunctionDecl* fn,
         } else if (tag == "v8_reg_inout") {
           sum.param_roles[i] = ParamRole::kInOut;
           sum.has_explicit_annotations = true;
+        } else if (tag == "v8_reg_in_low" || tag == "v8_reg_out_low" ||
+                   tag == "v8_reg_inout_low") {
+          sum.param_roles[i] = tag == "v8_reg_in_low"    ? ParamRole::kIn
+                               : tag == "v8_reg_out_low" ? ParamRole::kOut
+                                                         : ParamRole::kInOut;
+          sum.has_explicit_annotations = true;
+          clang::Expr::EvalResult bits;
+          if (attr->args_size() == 1 &&
+              (*attr->args_begin())->EvaluateAsInt(bits, ast_ctx)) {
+            sum.SetLowBits(
+                i, static_cast<uint8_t>(bits.Val.getInt().getZExtValue()));
+          }
         } else if (tag == "v8_reg_scratch") {
           sum.param_roles[i] = ParamRole::kScratch;
           sum.has_explicit_annotations = true;
@@ -1285,6 +1311,14 @@ struct SymRegState {
   // this register is proven distinct from that input (empty = unconditionally).
   std::map<std::string, std::vector<MaglevCondAtom>> known_distinct_from_inputs;
   ClobberNote clobber;
+  // Number of low bits that hold a valid value although the register as a
+  // whole does not (e.g. after a byte load into a clobbered scratch register).
+  // Only meaningful while `low_bits_version == def_version`.
+  uint8_t low_bits = 0;
+  uint64_t low_bits_version = 0;
+  uint8_t ValidLowBits() const {
+    return low_bits_version == def_version ? low_bits : 0;
+  }
 };
 
 struct PhysRegState {
@@ -1292,6 +1326,14 @@ struct PhysRegState {
   bool holds_entry_value = true;
   uint64_t def_version = 0;
   ClobberNote clobber;
+  // Number of low bits that hold a valid value although the register as a
+  // whole does not (e.g. after a byte load into a clobbered scratch register).
+  // Only meaningful while `low_bits_version == def_version`.
+  uint8_t low_bits = 0;
+  uint64_t low_bits_version = 0;
+  uint8_t ValidLowBits() const {
+    return low_bits_version == def_version ? low_bits : 0;
+  }
 };
 
 struct OperandDep {
@@ -1500,6 +1542,15 @@ RegStatus MergeStatus(RegStatus a, RegStatus b, ClobberNote* out_note,
   return RegStatus::kInitial;
 }
 
+// Low bits valid on both incoming paths (a register that is valid as a whole
+// has all of its bits valid).
+uint8_t MergeLowBits(RegStatus status_a, uint8_t low_a, RegStatus status_b,
+                     uint8_t low_b) {
+  if (status_a == RegStatus::kAlive) low_a = 64;
+  if (status_b == RegStatus::kAlive) low_b = 64;
+  return std::min(low_a, low_b);
+}
+
 Env MergeEnvs(const Env& a, const Env& b, int num_gprs) {
   if (!a.reachable && !b.reachable) {
     Env out = a.cpp_reachable ? a : b;
@@ -1527,6 +1578,10 @@ Env MergeEnvs(const Env& a, const Env& b, int num_gprs) {
         a.phys[r].holds_entry_value && b.phys[r].holds_entry_value;
     out.phys[r].def_version =
         std::max(a.phys[r].def_version, b.phys[r].def_version);
+    out.phys[r].low_bits =
+        MergeLowBits(a.phys[r].status, a.phys[r].ValidLowBits(),
+                     b.phys[r].status, b.phys[r].ValidLowBits());
+    out.phys[r].low_bits_version = out.phys[r].def_version;
   }
 
   for (const auto& [decl, b_sym] : b.syms) {
@@ -1557,12 +1612,24 @@ Env MergeEnvs(const Env& a, const Env& b, int num_gprs) {
             }
           }
         }
+        uint8_t merged_low = MergeLowBits(a_eff_status, a_sym.ValidLowBits(),
+                                          b_eff_status, b_sym.ValidLowBits());
+        // A parameter that had only its low bits written on one path still
+        // holds the caller's upper bits there.
+        bool partially_written =
+            (a_sym.status == RegStatus::kInitial && a_sym.ValidLowBits() > 0) ||
+            (b_sym.status == RegStatus::kInitial && b_sym.ValidLowBits() > 0);
         a_sym.status = MergeStatus(a_eff_status, b_eff_status, &note,
                                    a_sym.clobber, b_sym.clobber);
+        if (partially_written && a_sym.status == RegStatus::kAlive) {
+          a_sym.status = RegStatus::kInitial;
+        }
         a_sym.clobber = note;
         a_sym.holds_entry_value =
             a_sym.holds_entry_value && b_sym.holds_entry_value;
         a_sym.def_version = std::max(a_sym.def_version, b_sym.def_version);
+        a_sym.low_bits = merged_low;
+        a_sym.low_bits_version = a_sym.def_version;
         if (a_sym.phys_reg != b_sym.phys_reg) {
           a_sym.phys_reg = -1;
         }
@@ -1979,6 +2046,15 @@ class RegmoleAnalyzer {
                 for (size_t i = 0; i < n_pop; ++i) {
                   iss >> sum.entry_popped_phys[i];
                 }
+                size_t n_low = 0;
+                if (iss >> n_low) {
+                  sum.param_low_bits.resize(n_low, 0);
+                  for (size_t i = 0; i < n_low; ++i) {
+                    int bits = 0;
+                    iss >> bits;
+                    sum.param_low_bits[i] = static_cast<uint8_t>(bits);
+                  }
+                }
               }
             }
           }
@@ -2121,6 +2197,10 @@ class RegmoleAnalyzer {
       for (int r : sum.exit_pushed_phys) out << " " << r;
       out << " " << sum.entry_popped_phys.size();
       for (int r : sum.entry_popped_phys) out << " " << r;
+      out << " " << sum.param_low_bits.size();
+      for (uint8_t bits : sum.param_low_bits) {
+        out << " " << static_cast<int>(bits);
+      }
       out << "\n";
     }
     for (const auto& [canon_cls, spec] : maglev_spec_cache_) {
@@ -2306,6 +2386,9 @@ class RegmoleAnalyzer {
     std::vector<bool> param_written_any;
     std::vector<bool> param_clobbered_any;
     std::vector<bool> param_written_before_read_any;
+    // Parameters that had only their low bits written while still holding
+    // their entry value.
+    std::vector<bool> param_low_written;
     bool any_push_param0 = false;
     bool any_pop_param0 = false;
     bool left_exit_frame = false;
@@ -6109,6 +6192,7 @@ class RegmoleAnalyzer {
           auto it = param_map.find(CanonValueDecl(dre->getDecl()));
           if (it != param_map.end()) {
             out.param_roles[it->second] = callee_sum.param_roles[i];
+            out.SetLowBits(it->second, callee_sum.LowBits(i));
           }
         }
       }
@@ -6145,6 +6229,7 @@ class RegmoleAnalyzer {
       fctx.param_written_any.assign(num_params, false);
       fctx.param_clobbered_any.assign(num_params, false);
       fctx.param_written_before_read_any.assign(num_params, false);
+      fctx.param_low_written.assign(num_params, false);
       fctx.early_clobber_phys_before_param.assign(num_params, 0);
 
       Env env;
@@ -6778,6 +6863,35 @@ class RegmoleAnalyzer {
     }
   }
 
+  // Reads only the low `bits` bits of a register. This is fine for a register
+  // that is not valid as a whole as long as those bits were written since.
+  void ReadRegisterLowBits(const clang::Expr* expr, uint8_t bits,
+                           clang::SourceLocation use_loc, Env& env,
+                           FunctionAnalysisContext& fctx) {
+    if (!env.reachable || !expr) return;
+    const clang::Expr* uexpr = UnwrapExpr(expr);
+    if (uexpr && IsCoreGprRegType(uexpr->getType())) {
+      if (const clang::ValueDecl* sym = ResolveSymDecl(uexpr, env)) {
+        auto it = env.syms.find(sym);
+        if (it != env.syms.end() && it->second.status != RegStatus::kAlive &&
+            it->second.ValidLowBits() >= bits) {
+          if (it->second.param_index >= 0) {
+            CheckParamReadInterference(
+                static_cast<unsigned>(it->second.param_index), env, fctx);
+          }
+          return;
+        }
+      } else if (auto phys = ResolvePhysReg(expr, env);
+                 phys && *phys >= 0 && *phys < arch_.num_gprs) {
+        const PhysRegState& ps = env.phys[*phys];
+        if (ps.status == RegStatus::kClobbered && ps.ValidLowBits() >= bits) {
+          return;
+        }
+      }
+    }
+    ReadRegisterExpr(expr, use_loc, env, fctx);
+  }
+
   void ReadOperandExpr(const clang::Expr* expr, clang::SourceLocation use_loc,
                        Env& env, FunctionAnalysisContext& fctx) {
     OperandDep dep = ExtractOperandDep(expr, env, fctx);
@@ -7092,6 +7206,80 @@ class RegmoleAnalyzer {
         }
       }
     }
+  }
+
+  // Writes only the low `bits` bits of a register and keeps its upper bits. A
+  // valid register stays valid. Otherwise the register still does not hold a
+  // valid value as a whole, but its low bits can be read from now on.
+  void WriteRegisterLowBits(const clang::ValueDecl* sym,
+                            std::optional<int> phys, uint8_t bits,
+                            clang::SourceLocation loc,
+                            const std::string& callee_name, Env& env,
+                            FunctionAnalysisContext& fctx) {
+    std::string full_reason = "overwritten by '" + callee_name + "'";
+    std::string low_reason = "only its low " + std::to_string(bits) +
+                             " bits were written by '" + callee_name + "'";
+    if (sym) {
+      if (env.known_no_reg.contains(sym)) return;
+      auto it = env.syms.find(sym);
+      if (it == env.syms.end()) return;
+      SymRegState& s = it->second;
+      if (s.status == RegStatus::kAlive) {
+        WriteOrClobberSym(sym, /*is_clobber=*/false, loc, full_reason, env,
+                          fctx);
+        return;
+      }
+      uint8_t low = std::max(s.ValidLowBits(), bits);
+      if (s.status == RegStatus::kInitial && s.param_index >= 0) {
+        // The parameter keeps the caller's upper bits, so it stays in its
+        // initial state: reading the whole register still reads the entry
+        // value, and callers see a write of the low bits only.
+        unsigned p_idx = static_cast<unsigned>(s.param_index);
+        NoteParamWrite(p_idx, env);
+        if (p_idx < 32) {
+          if (!(env.params_read_mask & (1u << p_idx))) {
+            fctx.param_written_before_read_any[p_idx] = true;
+          }
+          env.params_written_mask |= (1u << p_idx);
+        }
+        fctx.param_written_any[p_idx] = true;
+        fctx.param_low_written[p_idx] = true;
+        env.restored_container_params = 0;
+        s.holds_entry_value = false;
+        s.def_version = fctx.next_version++;
+      } else {
+        bool was_clobbered = s.status == RegStatus::kClobbered;
+        ClobberNote note = s.clobber;
+        WriteOrClobberSym(sym, /*is_clobber=*/true, loc, low_reason, env, fctx);
+        if (was_clobbered) s.clobber = note;
+      }
+      s.low_bits = low;
+      s.low_bits_version = s.def_version;
+      if (!s.is_double_reg && s.phys_reg >= 0 && s.phys_reg < arch_.num_gprs) {
+        PhysRegState& ps = env.phys[s.phys_reg];
+        if (ps.status == RegStatus::kClobbered) {
+          ps.low_bits = low;
+          ps.low_bits_version = ps.def_version;
+        }
+      }
+      return;
+    }
+    if (!phys || *phys < 0 || *phys >= arch_.num_gprs) return;
+    PhysRegState& ps = env.phys[*phys];
+    if (ps.status == RegStatus::kAlive) {
+      WriteOrClobberPhys(*phys, /*is_clobber=*/false, /*from_sym_param=*/false,
+                         loc, full_reason, env, fctx);
+      return;
+    }
+    uint8_t low = std::max(ps.ValidLowBits(), bits);
+    bool was_clobbered = ps.status == RegStatus::kClobbered;
+    ClobberNote note = ps.clobber;
+    WriteOrClobberPhys(*phys, /*is_clobber=*/true, /*from_sym_param=*/false,
+                       loc, low_reason, env, fctx);
+    if (ps.status != RegStatus::kClobbered) return;
+    if (was_clobbered) ps.clobber = note;
+    ps.low_bits = low;
+    ps.low_bits_version = ps.def_version;
   }
 
   ScratchScopeKind MatchScratchAcquireCall(const clang::Expr* expr) {
@@ -7738,7 +7926,13 @@ class RegmoleAnalyzer {
       }
       if (IsInputLikeRole(role) || role == ParamRole::kInOut ||
           role == ParamRole::kInClobber) {
-        ReadRegisterExpr(ce->getArg(i), ce->getArg(i)->getExprLoc(), env, fctx);
+        if (uint8_t low_bits = sum.LowBits(i)) {
+          ReadRegisterLowBits(ce->getArg(i), low_bits,
+                              ce->getArg(i)->getExprLoc(), env, fctx);
+        } else {
+          ReadRegisterExpr(ce->getArg(i), ce->getArg(i)->getExprLoc(), env,
+                           fctx);
+        }
       } else if (i < callee->getNumParams() &&
                  IsRegContainerType(callee->getParamDecl(i)->getType())) {
         // Registers passed in a register container (e.g. a list of registers
@@ -7941,7 +8135,10 @@ class RegmoleAnalyzer {
         std::string reason = (is_clobber ? "clobbered as scratch argument to '"
                                          : "overwritten by '") +
                              callee_name + "'";
-        if (sym) {
+        if (uint8_t low_bits = is_clobber ? 0 : sum.LowBits(i)) {
+          WriteRegisterLowBits(sym, phys, low_bits, call_loc, callee_name, env,
+                               fctx);
+        } else if (sym) {
           WriteOrClobberSym(sym, is_clobber, call_loc, reason, env, fctx);
         } else if (phys && *phys >= 0 && *phys < arch_.num_gprs) {
           WriteOrClobberPhys(*phys, is_clobber, /*from_sym_param=*/false,
@@ -10359,10 +10556,12 @@ class RegmoleAnalyzer {
            (merged_exit.promoted_param_written_mask & (1u << i)));
       bool restored_on_exit = false;
       RegStatus exit_status = RegStatus::kInitial;
+      uint8_t exit_low_bits = 0;
       if (merged_exit.reachable && merged_exit.syms.count(canon_p)) {
         const SymRegState& es = merged_exit.syms.at(canon_p);
         exit_status = es.status;
         restored_on_exit = es.holds_entry_value;
+        exit_low_bits = es.ValidLowBits();
       }
 
       if (restored_on_exit || (!written_any && !fctx.param_clobbered_any[i])) {
@@ -10374,6 +10573,16 @@ class RegmoleAnalyzer {
         inf.param_roles[i] = (exit_status == RegStatus::kClobbered)
                                  ? ParamRole::kInClobber
                                  : ParamRole::kInOut;
+      } else if (exit_status == RegStatus::kInitial &&
+                 fctx.param_low_written[i]) {
+        // Only the low bits were written, so the caller's upper bits survive.
+        // If not every path wrote them, the caller's low bits may survive too.
+        if (exit_low_bits > 0) {
+          inf.param_roles[i] = ParamRole::kOut;
+          inf.SetLowBits(i, exit_low_bits);
+        } else {
+          inf.param_roles[i] = ParamRole::kInOut;
+        }
       } else {
         inf.param_roles[i] = (exit_status == RegStatus::kClobbered)
                                  ? ParamRole::kScratch

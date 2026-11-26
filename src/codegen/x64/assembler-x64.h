@@ -980,15 +980,15 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
   void leave();
 
   // Moves
-  void movb(Register V8_REG_INOUT dst, Operand src);
-  void movb(Register V8_REG_INOUT dst, Immediate imm);
-  void movb(Operand dst, Register src);
+  void movb(Register V8_REG_OUT_LOW(8) dst, Operand src);
+  void movb(Register V8_REG_OUT_LOW(8) dst, Immediate imm);
+  void movb(Operand dst, Register V8_REG_IN_LOW(8) src);
   void movb(Operand dst, Immediate imm);
 
   // Move the low 16 bits of a 64-bit register value to a 16-bit
   // memory location.
-  void movw(Register V8_REG_INOUT dst, Operand src);
-  void movw(Operand dst, Register src);
+  void movw(Register V8_REG_OUT_LOW(16) dst, Operand src);
+  void movw(Operand dst, Register V8_REG_IN_LOW(16) src);
   void movw(Operand dst, Immediate imm);
 
   // Move the offset of the label location relative to the current
@@ -1016,13 +1016,13 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
   // Loads a 64-bit immediate into a register without using the constant pool.
   void movq_imm64(Register V8_REG_OUT dst, int64_t value);
 
-  void movsxbl(Register V8_REG_OUT dst, Register src);
+  void movsxbl(Register V8_REG_OUT dst, Register V8_REG_IN_LOW(8) src);
   void movsxbl(Register V8_REG_OUT dst, Operand src);
-  void movsxbq(Register V8_REG_OUT dst, Register src);
+  void movsxbq(Register V8_REG_OUT dst, Register V8_REG_IN_LOW(8) src);
   void movsxbq(Register V8_REG_OUT dst, Operand src);
-  void movsxwl(Register V8_REG_OUT dst, Register src);
+  void movsxwl(Register V8_REG_OUT dst, Register V8_REG_IN_LOW(16) src);
   void movsxwl(Register V8_REG_OUT dst, Operand src);
-  void movsxwq(Register V8_REG_OUT dst, Register src);
+  void movsxwq(Register V8_REG_OUT dst, Register V8_REG_IN_LOW(16) src);
   void movsxwq(Register V8_REG_OUT dst, Operand src);
   void movsxlq(Register V8_REG_OUT dst, Register src);
   void movsxlq(Register V8_REG_OUT dst, Operand src);
@@ -1052,7 +1052,7 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
   void cmovl(Condition cc, Register V8_REG_INOUT dst, Register src);
   void cmovl(Condition cc, Register V8_REG_INOUT dst, Operand src);
 
-  void cmpb(Register dst, Immediate src) {
+  void cmpb(Register V8_REG_IN_LOW(8) dst, Immediate src) {
     immediate_arithmetic_op_8(0x7, dst, src);
   }
 
@@ -1067,7 +1067,9 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
 
   V8_REG_IMPLICIT_IN(rax) void cmpb_al(Immediate src);
 
-  void cmpb(Register dst, Register src) { arithmetic_op_8(0x3A, dst, src); }
+  void cmpb(Register V8_REG_IN_LOW(8) dst, Register V8_REG_IN_LOW(8) src) {
+    arithmetic_op_8(0x3A, dst, src);
+  }
 
   // Used for JCC erratum performance mitigation.
   void aligned_cmpb(Register dst, Register src) {
@@ -1078,7 +1080,9 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
     cmpb(dst, src);
   }
 
-  void cmpb(Register dst, Operand src) { arithmetic_op_8(0x3A, dst, src); }
+  void cmpb(Register V8_REG_IN_LOW(8) dst, Operand src) {
+    arithmetic_op_8(0x3A, dst, src);
+  }
 
   // Used for JCC erratum performance mitigation.
   void aligned_cmpb(Register dst, Operand src) {
@@ -1089,7 +1093,9 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
     cmpb(dst, src);
   }
 
-  void cmpb(Operand dst, Register src) { arithmetic_op_8(0x38, src, dst); }
+  void cmpb(Operand dst, Register V8_REG_IN_LOW(8) src) {
+    arithmetic_op_8(0x38, src, dst);
+  }
 
   // Used for JCC erratum performance mitigation.
   void aligned_cmpb(Operand dst, Register src) {
@@ -1124,7 +1130,7 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
     cmpw(dst, src);
   }
 
-  void cmpw(Register dst, Immediate src) {
+  void cmpw(Register V8_REG_IN_LOW(16) dst, Immediate src) {
     immediate_arithmetic_op_16(0x7, dst, src);
   }
 
@@ -1137,7 +1143,9 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
     cmpw(dst, src);
   }
 
-  void cmpw(Register dst, Operand src) { arithmetic_op_16(0x3B, dst, src); }
+  void cmpw(Register V8_REG_IN_LOW(16) dst, Operand src) {
+    arithmetic_op_16(0x3B, dst, src);
+  }
 
   // Used for JCC erratum performance mitigation.
   void aligned_cmpw(Register dst, Operand src) {
@@ -1148,7 +1156,9 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
     cmpw(dst, src);
   }
 
-  void cmpw(Register dst, Register src) { arithmetic_op_16(0x3B, dst, src); }
+  void cmpw(Register V8_REG_IN_LOW(16) dst, Register V8_REG_IN_LOW(16) src) {
+    arithmetic_op_16(0x3B, dst, src);
+  }
 
   // Used for JCC erratum performance mitigation.
   void aligned_cmpw(Register dst, Register src) {
@@ -1159,7 +1169,9 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
     cmpw(dst, src);
   }
 
-  void cmpw(Operand dst, Register src) { arithmetic_op_16(0x39, src, dst); }
+  void cmpw(Operand dst, Register V8_REG_IN_LOW(16) src) {
+    arithmetic_op_16(0x39, src, dst);
+  }
 
   // Used for JCC erratum performance mitigation.
   void aligned_cmpw(Operand dst, Register src) {
@@ -1170,36 +1182,36 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
     cmpw(dst, src);
   }
 
-  void testb(Register reg, Operand op) { testb(op, reg); }
+  void testb(Register V8_REG_IN_LOW(8) reg, Operand op) { testb(op, reg); }
 
   // Used for JCC erratum performance mitigation.
   void aligned_testb(Register reg, Operand op) { aligned_testb(op, reg); }
 
-  void testw(Register reg, Operand op) { testw(op, reg); }
+  void testw(Register V8_REG_IN_LOW(16) reg, Operand op) { testw(op, reg); }
 
   // Used for JCC erratum performance mitigation.
   void aligned_testw(Register reg, Operand op) { aligned_testw(op, reg); }
 
-  void andb(Register V8_REG_INOUT dst, Immediate src) {
+  void andb(Register V8_REG_INOUT_LOW(8) dst, Immediate src) {
     immediate_arithmetic_op_8(0x4, dst, src);
   }
 
-  void decb(Register V8_REG_INOUT dst);
+  void decb(Register V8_REG_INOUT_LOW(8) dst);
   void decb(Operand dst);
 
   // Lock prefix.
   void lock();
 
-  void xchgb(Register V8_REG_INOUT reg, Operand op);
-  void xchgw(Register V8_REG_INOUT reg, Operand op);
+  void xchgb(Register V8_REG_INOUT_LOW(8) reg, Operand op);
+  void xchgw(Register V8_REG_INOUT_LOW(16) reg, Operand op);
 
   void xaddb(Operand dst, Register V8_REG_INOUT src);
   void xaddw(Operand dst, Register V8_REG_INOUT src);
   void xaddl(Operand dst, Register V8_REG_INOUT src);
   void xaddq(Operand dst, Register V8_REG_INOUT src);
 
-  void negb(Register V8_REG_INOUT reg);
-  void negw(Register V8_REG_INOUT reg);
+  void negb(Register V8_REG_INOUT_LOW(8) reg);
+  void negw(Register V8_REG_INOUT_LOW(16) reg);
   void negl(Register V8_REG_INOUT reg);
   void negq(Register V8_REG_INOUT reg);
   void negb(Operand op);
@@ -1266,13 +1278,13 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
   V8_REG_IMPLICIT_IN(rax) void store_rax(Address dst, RelocInfo::Mode mode);
   V8_REG_IMPLICIT_IN(rax) void store_rax(ExternalReference ref);
 
-  void subb(Register V8_REG_INOUT dst, Immediate src) {
+  void subb(Register V8_REG_INOUT_LOW(8) dst, Immediate src) {
     immediate_arithmetic_op_8(0x5, dst, src);
   }
 
   void sub_sp_32(uint32_t imm);
 
-  void testb(Register dst, Register src);
+  void testb(Register V8_REG_IN_LOW(8) dst, Register V8_REG_IN_LOW(8) src);
   // Used for JCC erratum performance mitigation.
   void aligned_testb(Register dst, Register src) {
     DCHECK(CpuFeatures::IsSupported(INTEL_JCC_ERRATUM_MITIGATION));
@@ -1282,7 +1294,7 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
     testb(dst, src);
   }
 
-  void testb(Register reg, Immediate mask);
+  void testb(Register V8_REG_IN_LOW(8) reg, Immediate mask);
   // Used for JCC erratum performance mitigation.
   void aligned_testb(Register reg, Immediate mask) {
     DCHECK(CpuFeatures::IsSupported(INTEL_JCC_ERRATUM_MITIGATION));
@@ -1301,7 +1313,7 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
     testb(op, mask);
   }
 
-  void testb(Operand op, Register reg);
+  void testb(Operand op, Register V8_REG_IN_LOW(8) reg);
   // Used for JCC erratum performance mitigation.
   void aligned_testb(Operand op, Register reg) {
     DCHECK(CpuFeatures::IsSupported(INTEL_JCC_ERRATUM_MITIGATION));
@@ -1311,7 +1323,7 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
     testb(op, reg);
   }
 
-  void testw(Register dst, Register src);
+  void testw(Register V8_REG_IN_LOW(16) dst, Register V8_REG_IN_LOW(16) src);
   // Used for JCC erratum performance mitigation.
   void aligned_testw(Register dst, Register src) {
     DCHECK(CpuFeatures::IsSupported(INTEL_JCC_ERRATUM_MITIGATION));
@@ -1321,7 +1333,7 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
     testw(dst, src);
   }
 
-  void testw(Register reg, Immediate mask);
+  void testw(Register V8_REG_IN_LOW(16) reg, Immediate mask);
   // Used for JCC erratum performance mitigation.
   void aligned_testw(Register reg, Immediate mask) {
     DCHECK(CpuFeatures::IsSupported(INTEL_JCC_ERRATUM_MITIGATION));
@@ -1340,7 +1352,7 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
     testw(op, mask);
   }
 
-  void testw(Operand op, Register reg);
+  void testw(Operand op, Register V8_REG_IN_LOW(16) reg);
   // Used for JCC erratum performance mitigation.
   void aligned_testw(Operand op, Register reg) {
     DCHECK(CpuFeatures::IsSupported(INTEL_JCC_ERRATUM_MITIGATION));
@@ -1383,7 +1395,7 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
   void nop();
   V8_ASM_NO_FALLTHROUGH void ret(int imm16);
   V8_ASM_NO_FALLTHROUGH void ud2();
-  void setcc(Condition cc, Register V8_REG_INOUT reg);
+  void setcc(Condition cc, Register V8_REG_OUT_LOW(8) reg);
   void endbr64();
 
   void pblendw(XMMRegister dst, Operand src, uint8_t mask);
@@ -4176,9 +4188,11 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
   void emit_mov(Register V8_REG_OUT dst, Immediate64 value, int size);
 
   void emit_movzxb(Register V8_REG_OUT dst, Operand src, int size);
-  void emit_movzxb(Register V8_REG_OUT dst, Register src, int size);
+  void emit_movzxb(Register V8_REG_OUT dst, Register V8_REG_IN_LOW(8) src,
+                   int size);
   void emit_movzxw(Register V8_REG_OUT dst, Operand src, int size);
-  void emit_movzxw(Register V8_REG_OUT dst, Register src, int size);
+  void emit_movzxw(Register V8_REG_OUT dst, Register V8_REG_IN_LOW(16) src,
+                   int size);
 
   void emit_neg(Register V8_REG_INOUT dst, int size);
   void emit_neg(Operand dst, int size);

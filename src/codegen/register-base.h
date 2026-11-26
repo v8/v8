@@ -93,12 +93,19 @@ inline std::ostream& operator<<(std::ostream& os, RegType reg) {
 // - V8_REG_IN: read on entry, preserved on exit (default for Register/Operand).
 // - V8_REG_OUT: not read on entry, holds valid output on exit.
 // - V8_REG_INOUT: read on entry, holds valid output on exit.
+// - V8_REG_IN_LOW(bits), V8_REG_OUT_LOW(bits), V8_REG_INOUT_LOW(bits): like
+//   V8_REG_IN, V8_REG_OUT and V8_REG_INOUT, but only the low `bits` bits of the
+//   register are read or written; the upper bits are left alone.
 // - V8_REG_SCRATCH: not read on entry, clobbered on exit.
 // - V8_REG_IN_CLOBBER: read on entry, clobbered on exit.
 // - V8_REG_RDONLY: read on entry, must not be modified or clobbered in body.
 #define V8_REG_IN __attribute__((annotate("v8_reg_in")))
 #define V8_REG_OUT __attribute__((annotate("v8_reg_out")))
 #define V8_REG_INOUT __attribute__((annotate("v8_reg_inout")))
+#define V8_REG_IN_LOW(bits) __attribute__((annotate("v8_reg_in_low", bits)))
+#define V8_REG_OUT_LOW(bits) __attribute__((annotate("v8_reg_out_low", bits)))
+#define V8_REG_INOUT_LOW(bits) \
+  __attribute__((annotate("v8_reg_inout_low", bits)))
 #define V8_REG_SCRATCH __attribute__((annotate("v8_reg_scratch")))
 #define V8_REG_IN_CLOBBER __attribute__((annotate("v8_reg_in_clobber")))
 #define V8_REG_RDONLY __attribute__((annotate("v8_reg_rdonly")))
@@ -150,6 +157,9 @@ inline std::ostream& operator<<(std::ostream& os, RegType reg) {
 #define V8_REG_IN
 #define V8_REG_OUT
 #define V8_REG_INOUT
+#define V8_REG_IN_LOW(bits)
+#define V8_REG_OUT_LOW(bits)
+#define V8_REG_INOUT_LOW(bits)
 #define V8_REG_SCRATCH
 #define V8_REG_IN_CLOBBER
 #define V8_REG_RDONLY

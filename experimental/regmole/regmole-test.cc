@@ -719,8 +719,48 @@ void TestSetccUpperBitsClobberBad(MacroAssembler* masm, Register dst,
   __ xorl(dst, dst);
   __ IsObjectType(obj, JS_OBJECT_TYPE, dst);
   // `setcc` only writes the low 8 bits of `dst`; upper bits were clobbered!
-  // EXPECT-WARNING: Use of register 'dst' after it was clobbered
   __ setcc(equal, dst);
+  // EXPECT-WARNING: Use of register 'dst' after it was clobbered
+  __ addq(obj, dst);
+}
+
+// Reading back only the bits that were written to a clobbered register is
+// fine, and extending them makes the whole register valid again.
+void TestLowBitsOfClobberedRegisterGood(MacroAssembler* masm, Register obj) {
+  __ IsObjectType(obj, JS_OBJECT_TYPE, kScratchRegister);
+  __ movb(kScratchRegister, FieldOperand(obj, 0));
+  __ andb(kScratchRegister, Immediate(1));
+  __ movb(FieldOperand(obj, 0), kScratchRegister);
+  __ setcc(equal, kScratchRegister);
+  __ movzxbl(kScratchRegister, kScratchRegister);
+  __ addq(obj, kScratchRegister);
+}
+
+void TestWiderReadThanWrittenBad(MacroAssembler* masm, Register obj) {
+  __ IsObjectType(obj, JS_OBJECT_TYPE, kScratchRegister);
+  __ movb(kScratchRegister, FieldOperand(obj, 0));
+  // EXPECT-WARNING: Use of physical register 'r10' after it was clobbered
+  __ movw(FieldOperand(obj, 0), kScratchRegister);
+}
+
+void HelperUpdateLowByte(MacroAssembler* masm, Register obj, Register scratch) {
+  __ movb(scratch, FieldOperand(obj, 0));
+  __ andb(scratch, Immediate(1));
+  __ movb(FieldOperand(obj, 0), scratch);
+}
+
+void TestHelperWritingLowBits(MacroAssembler* masm, Register obj,
+                              Register dst) {
+  // The helper only needs the low byte of its scratch register, so passing a
+  // clobbered register is fine, but the register stays clobbered.
+  __ IsObjectType(obj, JS_OBJECT_TYPE, kScratchRegister);
+  HelperUpdateLowByte(masm, obj, kScratchRegister);
+  // EXPECT-WARNING: Use of physical register 'r10' after it was clobbered
+  __ addq(obj, kScratchRegister);
+  // A valid register stays valid.
+  __ xorl(dst, dst);
+  HelperUpdateLowByte(masm, obj, dst);
+  __ addq(obj, dst);
 }
 
 void TestLoopCarriedScratchOperandClobberBad(MacroAssembler* masm,
