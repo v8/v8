@@ -3,12 +3,16 @@
 // found in the LICENSE file.
 
 #include <array>
+#include <deque>
+#include <thread>
 
 #include "include/v8-embedder-heap.h"
 #include "include/v8-function.h"
 #include "include/v8-traced-handle.h"
+#include "src/base/synchronization-point-support.h"
 #include "src/handles/handles.h"
 #include "src/handles/traced-handles.h"
+#include "src/heap/cppgc-js/unified-heap-marking-state-inl.h"
 #include "test/unittests/heap/cppgc-js/unified-heap-utils.h"
 #include "test/unittests/heap/heap-utils.h"
 
@@ -317,6 +321,135 @@ TEST_F(EmbedderRootsHandlerTest,
     InvokeMinorGC();
     CHECK_EQ(initial_count, traced_handles->used_node_count());
   }
+}
+
+TEST_F(EmbedderRootsHandlerTest,
+       YoungGC_ParallelResetRootSurvivingSharedWrappableAcrossWorlds) {
+  if (v8_flags.single_generation || !v8_flags.reclaim_unmodified_wrappers ||
+      !v8_flags.parallel_reclaim_unmodified_wrappers ||
+      V8::GetCurrentPlatform()->NumberOfWorkerThreads() < 1) {
+    GTEST_SKIP();
+  }
+
+  ManualGCScope manual_gc(i_isolate());
+  DisableConservativeStackScanningScopeForTesting no_stack_scanning(
+      i_isolate()->heap());
+  GrowNewSpaceToMaximumCapacity();
+
+  auto* traced_handles = i_isolate()->traced_handles();
+  const size_t initial_count = traced_handles->used_node_count();
+
+  // Store the two wrapper handles on the stack (see Android MTE note above).
+  v8::TracedReference<v8::Object> inline_wrapper;
+  v8::TracedReference<v8::Object> secondary_wrapper;
+  v8::Global<v8::Object> strong_ref;
+  std::deque<v8::TracedReference<v8::Object>> dummy_refs;
+
+  SharedWrappableEmbedderRootsHandler handler(v8_isolate(), &inline_wrapper,
+                                              &secondary_wrapper);
+  TemporaryEmbedderRootsHandleScope roots_handler_scope(v8_isolate(), &handler);
+
+  v8::HandleScope outer_scope(v8_isolate());
+  v8::Local<v8::Context> context = v8_isolate()->GetCurrentContext();
+  v8::Local<v8::Function> ctor = v8::FunctionTemplate::New(v8_isolate())
+                                     ->GetFunction(context)
+                                     .ToLocalChecked();
+
+  {
+    v8::HandleScope scope(v8_isolate());
+    v8::Local<v8::Object> dummy_obj = v8::Object::New(v8_isolate());
+
+    auto block_of = [](const v8::TracedReference<v8::Object>& ref) {
+      Address* slot =
+          BasicTracedReferenceExtractor::GetObjectSlotForMarking(ref);
+      return &TracedNodeBlock::From(*TracedNode::FromLocation(slot));
+    };
+
+    auto fill_current_block = [&]() {
+      while (true) {
+        dummy_refs.emplace_back(v8_isolate(), dummy_obj);
+        if (block_of(dummy_refs.back())->IsFull()) {
+          break;
+        }
+      }
+    };
+
+    // ParallelWeakHandlesProcessor uses kBlocksPerTask = 8. Populate 8 full
+    // non-droppable young blocks before and after our two target blocks so that
+    // at least 9 blocks remain when the first thread blocks at its sync point,
+    // ensuring GetMaxConcurrency() >= 2 regardless of block list ordering.
+    for (int b = 0; b < 8; ++b) {
+      fill_current_block();
+    }
+
+    // Place the surviving main-world wrapper in its own block, kept alive via
+    // an independent strong handle while leaving the API object unmodified (so
+    // its TracedNode is marked weak in ComputeWeaknessForYoungObjects).
+    v8::Local<v8::Object> surviving_obj =
+        ctor->NewInstance(context).ToLocalChecked();
+    WrapperHelper::SetWrappableConnection(v8_isolate(), surviving_obj,
+                                          &inline_wrapper);
+    inline_wrapper.Reset(
+        v8_isolate(), surviving_obj,
+        typename v8::TracedReference<v8::Object>::IsDroppable{});
+    strong_ref.Reset(v8_isolate(), surviving_obj);
+    TracedNodeBlock* inline_block = block_of(inline_wrapper);
+    if (!inline_block->IsFull()) {
+      fill_current_block();
+    }
+
+    // Place the dying isolated-world wrapper in a separate block.
+    v8::Local<v8::Object> dying_obj =
+        ctor->NewInstance(context).ToLocalChecked();
+    WrapperHelper::SetWrappableConnection(v8_isolate(), dying_obj,
+                                          &inline_wrapper);
+    secondary_wrapper.Reset(
+        v8_isolate(), dying_obj,
+        typename v8::TracedReference<v8::Object>::IsDroppable{});
+    TracedNodeBlock* secondary_block = block_of(secondary_wrapper);
+    CHECK_NE(inline_block, secondary_block);
+    if (!secondary_block->IsFull()) {
+      fill_current_block();
+    }
+
+    for (int b = 0; b < 8; ++b) {
+      fill_current_block();
+    }
+  }
+
+  static constexpr base::TimeDelta kTimeout = base::TimeDelta::FromSeconds(10);
+  static constexpr std::string_view kResetSyncPoint = "ClearWeaknessResetNode";
+  static constexpr std::string_view kUpdateSyncPoint =
+      "ClearWeaknessUpdateSurvivingNode";
+
+  auto* sync_points = base::SynchronizationPointSupport::Get();
+  // Arm both sync points from a short-lived thread so neither the main thread
+  // nor the worker thread triggers the self-deadlock guard.
+  std::thread([sync_points]() {
+    sync_points->RequestBlockAt(std::string(kResetSyncPoint), kTimeout);
+    sync_points->RequestBlockAt(std::string(kUpdateSyncPoint), kTimeout);
+  }).join();
+
+  // Wait until one thread reaches the dead-node reset branch and another thread
+  // reaches the surviving-node update branch, then release both together.
+  std::thread helper([sync_points]() {
+    ASSERT_TRUE(sync_points->WaitUntilBlocked(kResetSyncPoint, kTimeout));
+    ASSERT_TRUE(sync_points->WaitUntilBlocked(kUpdateSyncPoint, kTimeout));
+    ASSERT_TRUE(sync_points->Resume(kResetSyncPoint));
+    ASSERT_TRUE(sync_points->Resume(kUpdateSyncPoint));
+  });
+
+  InvokeMinorGC();
+  helper.join();
+
+  CHECK(!inline_wrapper.IsEmpty());
+  CHECK(secondary_wrapper.IsEmpty());
+  inline_wrapper.Reset();
+  strong_ref.Reset();
+  for (auto& ref : dummy_refs) {
+    ref.Reset();
+  }
+  CHECK_EQ(initial_count, traced_handles->used_node_count());
 }
 
 }  // namespace v8::internal

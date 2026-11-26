@@ -211,8 +211,8 @@ class TracedNodeBlock final {
   static TracedNodeBlock* Create(TracedHandles&);
   static void Delete(TracedNodeBlock*);
 
-  static TracedNodeBlock& From(TracedNode& node);
-  static const TracedNodeBlock& From(const TracedNode& node);
+  V8_EXPORT_PRIVATE static TracedNodeBlock& From(TracedNode& node);
+  V8_EXPORT_PRIVATE static const TracedNodeBlock& From(const TracedNode& node);
 
   V8_INLINE TracedNode* AllocateNode();
   void FreeNode(TracedNode* node, Address zap_value);

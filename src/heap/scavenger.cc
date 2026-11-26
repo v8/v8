@@ -930,7 +930,9 @@ class GlobalHandlesWeakRootsUpdatingVisitor final : public RootVisitor {
                  ->is_quarantined());
       return;
     }
-    UpdateHeapObjectReferenceSlot(FullHeapObjectSlot(p), dest);
+    // Use a relaxed store as another worker thread in ClearWeaknessProcessor
+    // may concurrently read this TracedNode slot via EqualHandles().
+    p.Relaxed_Store(dest);
     // The destination object should be in the "to" space. However, it could
     // also be a large string or a pinned object on a quarantined page if the
     // original object was a shortcut candidate.

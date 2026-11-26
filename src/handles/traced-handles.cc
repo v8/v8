@@ -11,6 +11,7 @@
 #include "include/v8-traced-handle.h"
 #include "src/base/logging.h"
 #include "src/base/platform/memory.h"
+#include "src/base/synchronization-point-support.h"
 #include "src/common/globals.h"
 #include "src/handles/handles.h"
 #include "src/handles/traced-handles-inl.h"
@@ -582,6 +583,7 @@ class ClearWeaknessProcessor final
 
       const bool should_reset = should_reset_handle_(heap(), node->location());
       if (should_reset) {
+        SYNCHRONIZATION_POINT_TEST_ONLY("ClearWeaknessResetNode");
         FullObjectSlot slot = node->location();
         bool node_cleared = true;
         if constexpr (IsMainThread) {
@@ -601,6 +603,7 @@ class ClearWeaknessProcessor final
           block->SetReprocessing(true);
         }
       } else {
+        SYNCHRONIZATION_POINT_TEST_ONLY("ClearWeaknessUpdateSurvivingNode");
         node->set_weak(false);
         if (visitor_) {
           visitor_->VisitRootPointer(Root::kTracedHandles, nullptr,
