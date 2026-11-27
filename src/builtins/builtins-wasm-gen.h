@@ -39,6 +39,10 @@ class WasmBuiltinsAssembler : public CodeStubAssembler {
 
   TNode<Object> LoadWasmRefFromSlot(TNode<Object> object,
                                     TNode<IntPtrT> offset);
+
+  TNode<Object> SelectCallIndirectTarget(TNode<BoolT> is_same_instance,
+                                         TNode<Smi> same_instance_target,
+                                         TNode<Symbol> cross_instance_symbol);
 };
 
 }  // namespace internal

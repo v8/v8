@@ -427,6 +427,9 @@ class V8_EXPORT_PRIVATE CodeAssembler {
   bool IsWord64PopcntSupported() const;
   bool IsWord32CtzSupported() const;
   bool IsWord64CtzSupported() const;
+  bool IsWord32SelectSupported() const;
+  bool IsWord64SelectSupported() const;
+  bool IsWordSelectSupported() const;
 
   // A scheduler to ensure deterministic builtin compilation regardless of
   // v8_flags.concurrent_builtin_generation.
@@ -1338,6 +1341,14 @@ class V8_EXPORT_PRIVATE CodeAssembler {
   }
   TNode<Word32T> Word32Shr(TNode<Word32T> value, int shift);
   TNode<Word32T> Word32Sar(TNode<Word32T> value, int shift);
+
+  // Conditional moves; callers must check IsWord*SelectSupported() first.
+  TNode<Word32T> Word32Select(TNode<BoolT> condition, TNode<Word32T> true_value,
+                              TNode<Word32T> false_value);
+  TNode<Word64T> Word64Select(TNode<BoolT> condition, TNode<Word64T> true_value,
+                              TNode<Word64T> false_value);
+  TNode<WordT> WordSelect(TNode<BoolT> condition, TNode<WordT> true_value,
+                          TNode<WordT> false_value);
 
   // Convenience overloads.
   TNode<Int32T> Int32Sub(TNode<Int32T> left, int right) {
