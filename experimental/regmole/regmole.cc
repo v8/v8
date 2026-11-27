@@ -215,10 +215,12 @@ enum class ParamRole {
   kInClobber,
   kBind,
   kBranch,
+  kValuePreserving,
 };
 
 bool IsInputLikeRole(ParamRole role) {
-  return role == ParamRole::kIn || role == ParamRole::kRdOnly;
+  return role == ParamRole::kIn || role == ParamRole::kRdOnly ||
+         role == ParamRole::kValuePreserving;
 }
 
 const char* ParamRoleToString(ParamRole role) {
@@ -241,6 +243,8 @@ const char* ParamRoleToString(ParamRole role) {
       return "V8_ASM_BIND";
     case ParamRole::kBranch:
       return "V8_ASM_BRANCH";
+    case ParamRole::kValuePreserving:
+      return "V8_REG_VALUE_PRESERVING";
   }
   return "unknown";
 }
@@ -1201,6 +1205,9 @@ FuncSummary ExtractExplicitSummary(const clang::FunctionDecl* fn,
           sum.has_explicit_annotations = true;
         } else if (tag == "v8_reg_rdonly") {
           sum.param_roles[i] = ParamRole::kRdOnly;
+          sum.has_explicit_annotations = true;
+        } else if (tag == "v8_reg_value_preserving") {
+          sum.param_roles[i] = ParamRole::kValuePreserving;
           sum.has_explicit_annotations = true;
         } else if (tag == "v8_reg_out") {
           sum.param_roles[i] = ParamRole::kOut;
@@ -10703,6 +10710,14 @@ class RegmoleAnalyzer {
                 "' is modified/clobbered in body (inferred " +
                 ParamRoleToString(i_role) +
                 ") but is annotated as input-only (V8_REG_IN).");
+      } else if (e_role == ParamRole::kValuePreserving &&
+                 (i_role == ParamRole::kScratch ||
+                  i_role == ParamRole::kInClobber)) {
+        EmitImmediateWarning(p->getLocation(),
+                             "Parameter '" + p_name + "' of '" + fn_name +
+                                 "' is clobbered in body (inferred " +
+                                 ParamRoleToString(i_role) +
+                                 ") but is annotated V8_REG_VALUE_PRESERVING.");
       } else if ((e_role == ParamRole::kOut || e_role == ParamRole::kScratch) &&
                  (i_role == ParamRole::kInOut ||
                   i_role == ParamRole::kInClobber)) {

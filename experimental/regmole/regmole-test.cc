@@ -1845,6 +1845,32 @@ struct MaglevDefineAsRegisterClobberedInputGood : NodeBase {
 
 }  // namespace maglev_test
 
+// V8_REG_VALUE_PRESERVING allows a helper to touch unused bits of a register
+// while letting callers (such as V8_REG_IN assertions) treat it as preserved.
+void HelperScrambleUnusedBitsGood(MacroAssembler* masm,
+                                  V8_REG_VALUE_PRESERVING Register smi) {
+  __ xorq(smi, Immediate(0));
+}
+
+void HelperAssertWithValuePreservingGood(MacroAssembler* masm,
+                                         V8_REG_IN Register obj) {
+  HelperScrambleUnusedBitsGood(masm, obj);
+}
+
+void TestValuePreservingReadClobberedBad(MacroAssembler* masm, Register obj) {
+  __ IsObjectType(obj, JS_OBJECT_TYPE, kScratchRegister);
+  // EXPECT-WARNING: Use of physical register 'r10' after it was clobbered
+  HelperScrambleUnusedBitsGood(masm, kScratchRegister);
+}
+
+void HelperValuePreservingClobberBad(
+    MacroAssembler* masm, Register obj,
+    // EXPECT-WARNING: is clobbered in body (inferred V8_REG_SCRATCH) but is
+    // annotated V8_REG_VALUE_PRESERVING
+    V8_REG_VALUE_PRESERVING Register smi) {
+  __ IsObjectType(obj, JS_OBJECT_TYPE, smi);
+}
+
 #undef __
 
 }  // namespace internal

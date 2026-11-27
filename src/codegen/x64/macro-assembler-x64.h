@@ -422,7 +422,7 @@ class V8_EXPORT_PRIVATE MacroAssembler
 
   // This can be used in testing to ensure we never rely on what is in the
   // unused smi bits.
-  void ClobberDecompressedSmiBits(V8_REG_INOUT Register smi);
+  void ClobberDecompressedSmiBits(V8_REG_VALUE_PRESERVING Register smi);
 
   // Abort execution if argument is a smi, enabled via --debug-code.
   void AssertNotSmi(V8_REG_IN Register object) NOOP_UNLESS_DEBUG_CODE;

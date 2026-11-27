@@ -99,6 +99,8 @@ inline std::ostream& operator<<(std::ostream& os, RegType reg) {
 // - V8_REG_SCRATCH: not read on entry, clobbered on exit.
 // - V8_REG_IN_CLOBBER: read on entry, clobbered on exit.
 // - V8_REG_RDONLY: read on entry, must not be modified or clobbered in body.
+// - V8_REG_VALUE_PRESERVING: read on entry; body may rewrite unused bits while
+//   preserving the logical value, so callers treat it like V8_REG_IN.
 #define V8_REG_IN __attribute__((annotate("v8_reg_in")))
 #define V8_REG_OUT __attribute__((annotate("v8_reg_out")))
 #define V8_REG_INOUT __attribute__((annotate("v8_reg_inout")))
@@ -109,6 +111,8 @@ inline std::ostream& operator<<(std::ostream& os, RegType reg) {
 #define V8_REG_SCRATCH __attribute__((annotate("v8_reg_scratch")))
 #define V8_REG_IN_CLOBBER __attribute__((annotate("v8_reg_in_clobber")))
 #define V8_REG_RDONLY __attribute__((annotate("v8_reg_rdonly")))
+#define V8_REG_VALUE_PRESERVING \
+  __attribute__((annotate("v8_reg_value_preserving")))
 
 // Function-level implicit physical register annotations
 // (V8_REG_CLOBBERS_IF takes a parameter comparison such as `low != 0`):
@@ -163,6 +167,7 @@ inline std::ostream& operator<<(std::ostream& os, RegType reg) {
 #define V8_REG_SCRATCH
 #define V8_REG_IN_CLOBBER
 #define V8_REG_RDONLY
+#define V8_REG_VALUE_PRESERVING
 #define V8_REG_IMPLICIT_IN(...)
 #define V8_REG_IMPLICIT_OUT(...)
 #define V8_REG_IMPLICIT_INOUT(...)
