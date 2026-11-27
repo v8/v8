@@ -670,10 +670,34 @@ def setup_eval(
     for variant in variants:
       ref = ref_map[variant]
       wt_dir = os.path.join(work_dir, _hash_name(f"{cid}:{variant}:{run_id}"))
+      # Disable git hooks and mark the worktree gitdir so neither a main-repo
+      # post-checkout hook nor a concurrent install_for_jetski.py backfill can
+      # symlink `.agents`, `GEMINI.md`, or `AGENTS.md` into the isolated eval
+      # worktree before `_strip_eval_leaks` removes files under `.agents/`.
       _run(
-          ["git", "worktree", "add", "--detach", wt_dir, ref],
+          [
+              "git",
+              "-c",
+              f"core.hooksPath={os.devnull}",
+              "-c",
+              "hook.post-checkout.enabled=false",
+              "worktree",
+              "add",
+              "--detach",
+              wt_dir,
+              ref,
+          ],
           cwd=repo_root,
       )
+      wt_git_dir = _run(["git", "rev-parse", "--git-dir"],
+                        cwd=wt_dir).stdout.strip()
+      if not os.path.isabs(wt_git_dir):
+        wt_git_dir = os.path.join(wt_dir, wt_git_dir)
+      open(
+          os.path.join(wt_git_dir, "v8-skip-agent-links"),
+          "a",
+          encoding="utf-8",
+      ).close()
       created_worktrees.append(wt_dir)
       if variant == "after" and apply_working_tree:
         _overlay_agents_dir(repo_root, wt_dir)

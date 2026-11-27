@@ -251,11 +251,29 @@ def setup_case(
   cleanup_case(case.case_id, worktree_root, repo_root=repo_root)
   worktree_root.mkdir(parents=True, exist_ok=True)
 
+  # Disable git hooks and mark the worktree gitdir so neither a main-repo
+  # post-checkout hook nor a concurrent install_for_jetski.py backfill can
+  # symlink `.agents`, `GEMINI.md`, or `AGENTS.md` into isolated eval sandboxes
+  # (and so unlinking `.agents/skills/v8-understanding` cannot touch main).
   _run_git(
       repo_root,
-      ["worktree", "add", "-f", "-B", base_branch,
-       str(worktree_dir), "HEAD"],
+      [
+          "-c",
+          f"core.hooksPath={os.devnull}",
+          "-c",
+          "hook.post-checkout.enabled=false",
+          "worktree",
+          "add",
+          "-f",
+          "-B",
+          base_branch,
+          str(worktree_dir),
+          "HEAD",
+      ],
   )
+  wt_git_dir = (worktree_dir / _run_git(
+      worktree_dir, ["rev-parse", "--git-dir"]).stdout.strip()).resolve()
+  (wt_git_dir / "v8-skip-agent-links").touch()
 
   if docs_ref == "none":
     _run_git(
