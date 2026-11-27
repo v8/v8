@@ -4999,12 +4999,9 @@ MaybeReduceResult MaglevReducer<BaseT>::DoTryReduceMathRound(
   }
   ValueNode* arg = args[0];
   auto arg_repr = arg->value_representation();
-  if (arg_repr == ValueRepresentation::kInt32 ||
-      arg_repr == ValueRepresentation::kUint32 ||
-      arg_repr == ValueRepresentation::kIntPtr) {
+  if (IsIntegerRepresentation(arg_repr) || CheckType(arg, NodeType::kSmi)) {
     return arg;
   }
-  if (CheckType(arg, NodeType::kSmi)) return arg;
   if (!IsSupported(CpuOperation::kFloat64Round)) {
     return {};
   }
@@ -5042,8 +5039,13 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceMathTrunc(
   if (args.count() < 1) {
     return GetRootConstant(RootIndex::kNanValue);
   }
+  ValueNode* arg = args[0];
+  if (IsIntegerRepresentation(arg->value_representation()) ||
+      CheckType(arg, NodeType::kSmi)) {
+    return arg;
+  }
 
-  if (!CanSpeculateCall() && args[0]->is_tagged()) {
+  if (!CanSpeculateCall() && arg->is_tagged()) {
     return {};
   }
 
@@ -5052,8 +5054,8 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceMathTrunc(
   }
 
   ValueNode* value;
-  GET_VALUE_OR_ABORT(
-      value, GetFloat64ForToNumber(args[0], NodeType::kNumberOrOddball));
+  GET_VALUE_OR_ABORT(value,
+                     GetFloat64ForToNumber(arg, NodeType::kNumberOrOddball));
   return AddNewNode<Float64Round>({value}, Float64Round::Kind::kTrunc);
 }
 

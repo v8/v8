@@ -948,6 +948,12 @@ enum class ValueRepresentation : uint8_t {
   kNone,
 };
 
+inline constexpr bool IsIntegerRepresentation(ValueRepresentation repr) {
+  return repr == ValueRepresentation::kInt32 ||
+         repr == ValueRepresentation::kUint32 ||
+         repr == ValueRepresentation::kIntPtr;
+}
+
 inline constexpr bool IsDoubleRepresentation(ValueRepresentation repr) {
   return repr == ValueRepresentation::kFloat64 ||
          repr == ValueRepresentation::kHoleyFloat64;
