@@ -2242,5 +2242,91 @@ TEST_F(InspectorTest, DispatchProtocolMessageRespectsDisallowJavascript) {
   v8::String::Utf8Value side_effects_utf8(isolate, side_effects);
   EXPECT_EQ("0", std::string(*side_effects_utf8));
 }
+
+TEST_F(InspectorTest, ConsoleCallbacksAfterInspectorDestruction) {
+  v8::Isolate* isolate = v8_isolate();
+  v8::HandleScope handle_scope(isolate);
+  v8::Local<v8::Context> context = v8_context();
+
+  v8_inspector::V8InspectorClient default_client;
+  std::unique_ptr<V8Inspector> inspector;
+  NoopChannel channel;
+  std::unique_ptr<V8InspectorSession> session;
+
+  auto reset_inspector = [&]() {
+    session.reset();
+    inspector.reset();
+  };
+  auto init_inspector = [&]() {
+    reset_inspector();
+    inspector = V8Inspector::create(isolate, &default_client);
+    V8ContextInfo context_info(context, 1, StringView());
+    context_info.hasMemoryOnConsole = true;
+    inspector->contextCreated(context_info);
+    session = inspector->connect(1, &channel, StringView(),
+                                 V8Inspector::kFullyTrusted);
+    session->dispatchProtocolMessage(Utf8View(
+        R"({"id":1,"method":"Runtime.evaluate","params":{"expression":"globalThis.stashedKeys = keys; globalThis.stashedDir = dir; globalThis.stashedInspect = inspect; globalThis.stashedQueryObjects = queryObjects; globalThis.preExistingTask = console.createTask('pre');","contextId":1,"includeCommandLineAPI":true}})"));
+  };
+
+  using ResetFn = std::function<void()>;
+  ResetFn reset_cb = reset_inspector;
+  auto destroy_callback = [](const v8::FunctionCallbackInfo<v8::Value>& info) {
+    auto* cb = static_cast<ResetFn*>(info.Data().As<v8::External>()->Value(
+        v8::kExternalPointerTypeTagDefault));
+    (*cb)();
+    info.GetReturnValue().Set(7);
+  };
+  v8::Local<v8::Function> destroy_fn =
+      v8::Function::New(context, destroy_callback,
+                        v8::External::New(isolate, &reset_cb,
+                                          v8::kExternalPointerTypeTagDefault))
+          .ToLocalChecked();
+  CHECK(context->Global()
+            ->Set(context, NewString("teardownInspector"), destroy_fn)
+            .FromJust());
+
+  // 1. Direct calls to console extensions and stashed CommandLineAPI functions
+  // after V8Inspector has been torn down must behave as no-ops rather than
+  // crashing.
+  init_inspector();
+  reset_inspector();
+  EXPECT_TRUE(RunJS("console.createTask('post-teardown')")->IsUndefined());
+  EXPECT_TRUE(RunJS("console.memory")->IsUndefined());
+  RunJS("console.memory = {}");
+  EXPECT_TRUE(RunJS("preExistingTask.run(() => 1)")->IsUndefined());
+  EXPECT_TRUE(RunJS("stashedKeys({a: 1})")->IsUndefined());
+  EXPECT_TRUE(RunJS("stashedDir({})")->IsUndefined());
+
+  // 2. Tearing down V8Inspector reentrantly inside a console task callback.
+  init_inspector();
+  v8::Local<v8::Value> task_res =
+      RunJS("console.createTask('nested').run(teardownInspector)");
+  EXPECT_EQ(7, task_res->Int32Value(context).FromJust());
+  EXPECT_EQ(nullptr, inspector.get());
+
+  // 3. Tearing down V8Inspector reentrantly during console label conversion
+  // and CommandLineAPI option/argument inspection.
+  init_inspector();
+  RunJS("console.count({ toString() { teardownInspector(); return 'x'; } })");
+  EXPECT_EQ(nullptr, inspector.get());
+
+  init_inspector();
+  RunJS(
+      "console.timeStamp({ toString() { teardownInspector(); return 't'; } })");
+  EXPECT_EQ(nullptr, inspector.get());
+
+  init_inspector();
+  RunJS(
+      "stashedInspect({}, { get focus() { teardownInspector(); return false; } "
+      "})");
+  EXPECT_EQ(nullptr, inspector.get());
+
+  init_inspector();
+  RunJS(
+      "stashedQueryObjects(new Proxy(function() {}, { get() { "
+      "teardownInspector(); return {}; } }))");
+  EXPECT_EQ(nullptr, inspector.get());
+}
 }  // namespace internal
 }  // namespace v8

@@ -112,6 +112,7 @@ class V8Console final : public cppgc::GarbageCollected<V8Console>,
   }
 
  private:
+  friend class ConsoleHelper;
   friend class TaskInfo;
 
   class CommandLineAPIData
@@ -184,7 +185,7 @@ class V8Console final : public cppgc::GarbageCollected<V8Console>,
         info.Data().As<v8::CppHeapExternal>()->Value<V8Console>(
             info.GetIsolate(), {kPointerTag, kPointerTag});
     CHECK_NOT_NULL(console);
-    CHECK_NOT_NULL(console->m_inspector);
+    if (!console->m_inspector) return;
     (console->*func)(info);
   }
   template <void (V8Console::*func)(const v8::FunctionCallbackInfo<v8::Value>&,
@@ -197,7 +198,7 @@ class V8Console final : public cppgc::GarbageCollected<V8Console>,
     CHECK_NOT_NULL(data);
     V8Console* console = data->console();
     CHECK_NOT_NULL(console);
-    CHECK_NOT_NULL(console->m_inspector);
+    if (!console->m_inspector) return;
     (console->*func)(info, data->sessionId());
   }
   template <void (V8Console::*func)(const v8::debug::ConsoleCallArguments&,
@@ -207,7 +208,7 @@ class V8Console final : public cppgc::GarbageCollected<V8Console>,
         info.Data().As<v8::CppHeapExternal>()->Value<V8Console>(
             info.GetIsolate(), {kPointerTag, kPointerTag});
     CHECK_NOT_NULL(console);
-    CHECK_NOT_NULL(console->m_inspector);
+    if (!console->m_inspector) return;
     v8::debug::ConsoleCallArguments args(info);
     (console->*func)(args, v8::debug::ConsoleContext());
   }
