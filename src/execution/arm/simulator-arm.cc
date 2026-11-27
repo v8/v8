@@ -2105,6 +2105,23 @@ Boxed VFPBinop(Boxed n, Boxed m, Op op) {
   return Boxed::FromBits(base::bit_cast<decltype(n.get_bits())>(result));
 }
 
+// Computes VMLA (FPAdd(d, FPMul(n, m))) or VMLS (FPAdd(d, FPNeg(FPMul(n, m))))
+// per the ARM Architecture Reference Manual. Performing FPMul via VFPBinop
+// first also preserves intermediate rounding to target precision (VMLA and
+// VMLS are unfused). For VMLS, FPNeg flips the sign bit of the product even if
+// it is a NaN.
+template <typename Boxed>
+Boxed VFPMulAccumulate(Boxed d, Boxed n, Boxed m, bool is_vmls) {
+  using Scalar = decltype(d.get_scalar());
+  Boxed product = VFPBinop(n, m, std::multiplies<Scalar>());
+  if (is_vmls) {
+    using Bits = decltype(product.get_bits());
+    constexpr Bits kSignBit = Bits{1} << (sizeof(Bits) * kBitsPerByte - 1);
+    product = Boxed::FromBits(product.get_bits() ^ kSignBit);
+  }
+  return VFPBinop(d, product, std::plus<Scalar>());
+}
+
 }  // namespace
 
 // Stop helper functions.
@@ -3470,33 +3487,16 @@ void Simulator::DecodeTypeVFP(Instruction* instr) {
       // vmla, vmls
       const bool is_vmls = (instr->Opc3Value() & 0x1);
       if (instr->SzValue() == 0x1) {
-        const double dd_val = get_double_from_d_register(vd).get_scalar();
-        const double dn_val = get_double_from_d_register(vn).get_scalar();
-        const double dm_val = get_double_from_d_register(vm).get_scalar();
-
-        // Note: we do the mul and add/sub in separate steps to avoid getting a
-        // result with too high precision.
-        const double res = dn_val * dm_val;
-        set_d_register_from_double(vd, res);
-        if (is_vmls) {
-          set_d_register_from_double(vd, canonicalizeNaN(dd_val - res));
-        } else {
-          set_d_register_from_double(vd, canonicalizeNaN(dd_val + res));
-        }
+        set_d_register_from_double(
+            vd,
+            canonicalizeNaN(VFPMulAccumulate(
+                get_double_from_d_register(vd), get_double_from_d_register(vn),
+                get_double_from_d_register(vm), is_vmls)));
       } else {
-        const float sd_val = get_float_from_s_register(d).get_scalar();
-        const float sn_val = get_float_from_s_register(n).get_scalar();
-        const float sm_val = get_float_from_s_register(m).get_scalar();
-
-        // Note: we do the mul and add/sub in separate steps to avoid getting a
-        // result with too high precision.
-        const float res = sn_val * sm_val;
-        set_s_register_from_float(d, res);
-        if (is_vmls) {
-          set_s_register_from_float(d, canonicalizeNaN(sd_val - res));
-        } else {
-          set_s_register_from_float(d, canonicalizeNaN(sd_val + res));
-        }
+        set_s_register_from_float(
+            d, canonicalizeNaN(VFPMulAccumulate(
+                   get_float_from_s_register(d), get_float_from_s_register(n),
+                   get_float_from_s_register(m), is_vmls)));
       }
     } else if ((instr->Opc1Value() == 0x4) && !(instr->Opc3Value() & 0x1)) {
       // vdiv

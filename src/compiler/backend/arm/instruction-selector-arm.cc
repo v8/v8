@@ -1814,7 +1814,10 @@ void InstructionSelector::VisitFloat64Add(OpIndex node) {
   ArmOperandGenerator g(this);
   const FloatBinopOp& add = this->Get(node).template Cast<FloatBinopOp>();
   const Operation& lhs = this->Get(add.left());
-  if (lhs.Is<Opmask::kFloat64Mul>() && CanCover(node, add.left())) {
+  // VMLA.f64 has the multiplication on the RHS, so we cannot use it if we need
+  // deterministic NaN patterns.
+  if (!ensure_deterministic_nan_ && lhs.Is<Opmask::kFloat64Mul>() &&
+      CanCover(node, add.left())) {
     const FloatBinopOp& mul = lhs.Cast<FloatBinopOp>();
     Emit(kArmVmlaF64, g.DefineSameAsFirst(node), g.UseRegister(add.right()),
          g.UseRegister(mul.left()), g.UseRegister(mul.right()));
@@ -1834,7 +1837,11 @@ void InstructionSelector::VisitFloat32Sub(OpIndex node) {
   ArmOperandGenerator g(this);
   const FloatBinopOp& sub = this->Get(node).template Cast<FloatBinopOp>();
   const Operation& rhs = this->Get(sub.right());
-  if (rhs.Is<Opmask::kFloat32Mul>() && CanCover(node, sub.right())) {
+  // VMLS.f32 computes FPAdd(d, FPNeg(FPMul(n, m))), which flips the sign bit of
+  // a NaN product unlike separate VMUL + VSUB. Disable it if we need
+  // deterministic NaN patterns.
+  if (!ensure_deterministic_nan_ && rhs.Is<Opmask::kFloat32Mul>() &&
+      CanCover(node, sub.right())) {
     const FloatBinopOp& mul = rhs.Cast<FloatBinopOp>();
     Emit(kArmVmlsF32, g.DefineSameAsFirst(node), g.UseRegister(sub.left()),
          g.UseRegister(mul.left()), g.UseRegister(mul.right()));
@@ -1847,7 +1854,11 @@ void InstructionSelector::VisitFloat64Sub(OpIndex node) {
   ArmOperandGenerator g(this);
   const FloatBinopOp& sub = this->Get(node).template Cast<FloatBinopOp>();
   const Operation& rhs = this->Get(sub.right());
-  if (rhs.Is<Opmask::kFloat64Mul>() && CanCover(node, sub.right())) {
+  // VMLS.f64 computes FPAdd(d, FPNeg(FPMul(n, m))), which flips the sign bit of
+  // a NaN product unlike separate VMUL + VSUB. Disable it if we need
+  // deterministic NaN patterns.
+  if (!ensure_deterministic_nan_ && rhs.Is<Opmask::kFloat64Mul>() &&
+      CanCover(node, sub.right())) {
     const FloatBinopOp& mul = rhs.Cast<FloatBinopOp>();
     Emit(kArmVmlsF64, g.DefineSameAsFirst(node), g.UseRegister(sub.left()),
          g.UseRegister(mul.left()), g.UseRegister(mul.right()));
