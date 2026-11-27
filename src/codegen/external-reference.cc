@@ -268,7 +268,7 @@ ExternalReference ExternalReference::Create(Runtime::FunctionId id) {
 // static
 ExternalReference ExternalReference::Create(const Runtime::Function* f) {
   return ExternalReference(
-      Redirect(f->entry, BuiltinCallTypeForResultSize(f->result_size)));
+      Redirect(f->entry(), BuiltinCallTypeForResultSize(f->result_size)));
 }
 
 // static
@@ -1508,7 +1508,7 @@ ExternalReference ExternalReference::debug_hook_on_function_call_address(
 ExternalReference ExternalReference::runtime_function_table_address(
     Isolate* isolate) {
   return ExternalReference(
-      const_cast<Runtime::Function*>(Runtime::RuntimeFunctionTable(isolate)));
+      const_cast<Address*>(Runtime::RuntimeFunctionTable(isolate)));
 }
 
 static Address InvalidatePrototypeChainsWrapper(Address raw_map) {
@@ -1889,7 +1889,7 @@ std::ostream& operator<<(std::ostream& os, ExternalReference reference) {
   } else {
     const Runtime::Function* fn =
         Runtime::FunctionForEntry(reference.address());
-    if (fn) os << " <" << fn->name << ".entry>";
+    if (fn) os << " <" << fn->name() << ".entry>";
   }
   return os;
 }

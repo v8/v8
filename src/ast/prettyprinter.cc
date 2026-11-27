@@ -1475,7 +1475,7 @@ void AstPrinter::VisitCallNew(CallNew* node) {
 
 void AstPrinter::VisitCallRuntime(CallRuntime* node) {
   std::array<char, 128> buf;
-  base::SNPrintF(buf, "CALL RUNTIME %s", node->function()->name);
+  base::SNPrintF(buf, "CALL RUNTIME %s", node->function()->name());
   IndentedScope indent(this, buf.data(), node->position());
   PrintArguments(node->arguments());
 }

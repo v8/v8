@@ -466,7 +466,7 @@ bool DebugEvaluate::IsSideEffectFreeIntrinsic(Runtime::FunctionId id) {
     default:
       if (v8_flags.trace_side_effect_free_debug_evaluate) {
         PrintF("[debug-evaluate] intrinsic %s may cause side effect.\n",
-               Runtime::FunctionForId(id)->name);
+               Runtime::FunctionForId(id)->name());
       }
       return false;
   }

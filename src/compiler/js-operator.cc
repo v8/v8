@@ -1104,7 +1104,7 @@ const Operator* JSOperatorBuilder::CallRuntime(
 
 const Operator* JSOperatorBuilder::CallRuntime(
     const Runtime::Function* f, size_t arity, Operator::Properties properties) {
-  CallRuntimeParameters parameters(f->function_id, arity);
+  CallRuntimeParameters parameters(f->function_id(), arity);
   DCHECK(f->nargs == -1 || f->nargs == static_cast<int>(parameters.arity()));
   return zone()->New<Operator1<CallRuntimeParameters>>(  // --
       IrOpcode::kJSCallRuntime, properties,              // opcode

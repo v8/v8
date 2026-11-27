@@ -88,7 +88,7 @@ uint8_t BytecodeDecoder::RacyDecodeEmbeddedFeedback(Address operand_start) {
 namespace {
 
 const char* NameForRuntimeId(Runtime::FunctionId idx) {
-  return Runtime::FunctionForId(idx)->name;
+  return Runtime::FunctionForId(idx)->name();
 }
 
 const char* NameForNativeContextIndex(uint32_t idx) {

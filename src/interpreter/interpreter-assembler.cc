@@ -1155,12 +1155,8 @@ TNode<T> InterpreterAssembler::CallRuntimeN(TNode<Uint32T> function_id,
   // Get the function entry from the function id.
   TNode<RawPtrT> function_table = ReinterpretCast<RawPtrT>(ExternalConstant(
       ExternalReference::runtime_function_table_address(isolate())));
-  TNode<Word32T> function_offset =
-      Int32Mul(function_id, Int32Constant(sizeof(Runtime::Function)));
-  TNode<WordT> function =
-      IntPtrAdd(function_table, ChangeUint32ToWord(function_offset));
   TNode<RawPtrT> function_entry = Load<RawPtrT>(
-      function, IntPtrConstant(offsetof(Runtime::Function, entry)));
+      function_table, TimesSystemPointerSize(ChangeUint32ToWord(function_id)));
 
   Builtin centry = Builtins::InterpreterCEntry(return_count);
   return CallBuiltin<T>(centry, context, args.reg_count(),

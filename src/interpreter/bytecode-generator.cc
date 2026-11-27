@@ -7755,7 +7755,7 @@ void BytecodeGenerator::VisitCallRuntime(CallRuntime* expr) {
   // Evaluate all arguments to the runtime call.
   RegisterList args = register_allocator()->NewGrowableRegisterList();
   VisitArguments(expr->arguments(), &args);
-  Runtime::FunctionId function_id = expr->function()->function_id;
+  Runtime::FunctionId function_id = expr->function()->function_id();
   builder()->CallRuntime(function_id, args);
 }
 

@@ -4,6 +4,9 @@
 
 #include "src/runtime/runtime.h"
 
+#include <limits>
+#include <type_traits>
+
 #include "src/base/hashmap.h"
 #include "src/execution/isolate.h"
 #include "src/runtime/runtime-utils.h"
@@ -25,27 +28,85 @@ FOR_EACH_INTRINSIC_RETURN_OBJECT(F)
 FOR_EACH_INTRINSIC_RETURN_PAIR(P)
 #undef P
 
-// clang-format off
-#define F(name, number_of_args, result_size, ...) \
-  {                                                          \
-      Runtime::k##name, Runtime::RUNTIME,                    \
-      #name,        FUNCTION_ADDR(Runtime_##name),           \
-      number_of_args,   result_size},
+namespace {
 
-#define I(name, number_of_args, result_size, ...) \
-  {                                                          \
-      Runtime::kInline##name, Runtime::INLINE,               \
-      "_" #name,        FUNCTION_ADDR(Runtime_##name),       \
-      number_of_args,   result_size},
-// clang-format on
+// Pack all intrinsic names into a single contiguous .rodata struct so
+// kIntrinsicFunctions can store uint16_t offsets instead of const char*
+// pointers. Entries declared with I() have both a runtime name ("Bar") and
+// an inline name ("_Bar"); storing "_Bar" once lets the runtime entry share
+// the suffix at offset + 1.
+//
+// For example, given F(Foo, 1, 1) and I(Bar, 2, 1), this expands to:
+//   struct IntrinsicFunctionStrings {
+//     char str_Foo[sizeof("Foo")];
+//     char str_Bar[sizeof("_Bar")];
+//   };
+//   constexpr IntrinsicFunctionStrings kIntrinsicFunctionStrings = {
+//       "Foo",
+//       "_Bar",
+//   };
+struct IntrinsicFunctionStrings {
+#define F(name, ...) char str_##name[sizeof(#name)];
+#define I(name, ...) char str_##name[sizeof("_" #name)];
+  FOR_EACH_INTRINSIC_IMPL(F, I)
+#undef I
+#undef F
+};
+static_assert(std::is_standard_layout_v<IntrinsicFunctionStrings>);
+static_assert(sizeof(IntrinsicFunctionStrings) <=
+              std::numeric_limits<uint16_t>::max());
 
-static const Runtime::Function kIntrinsicFunctions[] = {
-    FOR_EACH_INTRINSIC(F) FOR_EACH_INLINE_INTRINSIC(I)};
+constexpr IntrinsicFunctionStrings kIntrinsicFunctionStrings = {
+#define F(name, ...) #name,
+#define I(name, ...) "_" #name,
+    FOR_EACH_INTRINSIC_IMPL(F, I)
+#undef I
+#undef F
+};
+
+// Metadata table in .rodata, indexed by Runtime::FunctionId.
+// FOR_EACH_INTRINSIC_IMPL(F, I) emits all runtime entries (using offset + 1
+// for I() entries to skip the leading '_'), followed by
+// FOR_EACH_INLINE_INTRINSIC(F) which emits inline entries at offset + 0.
+//
+// For example, given F(Foo, 1, 1) and I(Bar, 2, 1), this expands to:
+//   constexpr Runtime::Function kIntrinsicFunctions[] = {
+//       {offsetof(..., str_Foo), 1, 1},      // kFoo ("Foo")
+//       {offsetof(..., str_Bar) + 1, 2, 1},  // kBar ("Bar")
+//       {offsetof(..., str_Bar), 2, 1},      // kInlineBar ("_Bar")
+//   };
+#define F(name, number_of_args, result_size, ...)                            \
+  Runtime::Function{                                                         \
+      static_cast<uint16_t>(offsetof(IntrinsicFunctionStrings, str_##name)), \
+      number_of_args, result_size},
+#define I(name, number_of_args, result_size, ...)                            \
+  Runtime::Function{static_cast<uint16_t>(                                   \
+                        offsetof(IntrinsicFunctionStrings, str_##name) + 1), \
+                    number_of_args, result_size},
+
+constexpr Runtime::Function kIntrinsicFunctions[] = {
+    FOR_EACH_INTRINSIC_IMPL(F, I) FOR_EACH_INLINE_INTRINSIC(F)};
 
 #undef I
 #undef F
 
-namespace {
+// Parallel C++ entry-point table in .data.rel.ro, indexed by
+// Runtime::FunctionId.
+//
+// For example, given F(Foo, 1, 1) and I(Bar, 2, 1), this expands to:
+//   const Address kIntrinsicEntries[] = {
+//       FUNCTION_ADDR(Runtime_Foo),  // kFoo
+//       FUNCTION_ADDR(Runtime_Bar),  // kBar
+//       FUNCTION_ADDR(Runtime_Bar),  // kInlineBar
+//   };
+#define F(name, ...) FUNCTION_ADDR(Runtime_##name),
+const Address kIntrinsicEntries[] = {FOR_EACH_INTRINSIC(F)
+                                         FOR_EACH_INLINE_INTRINSIC(F)};
+#undef F
+
+static_assert(sizeof(Runtime::Function) == 4);
+static_assert(arraysize(kIntrinsicFunctions) == Runtime::kNumFunctions);
+static_assert(arraysize(kIntrinsicEntries) == Runtime::kNumFunctions);
 
 V8_DECLARE_ONCE(initialize_function_name_map_once);
 static const base::CustomMatcherHashMap* kRuntimeFunctionNameMap;
@@ -77,9 +138,10 @@ void InitializeIntrinsicFunctionNames() {
       new base::CustomMatcherHashMap(IntrinsicFunctionIdentifier::Match);
   for (size_t i = 0; i < arraysize(kIntrinsicFunctions); ++i) {
     const Runtime::Function* function = &kIntrinsicFunctions[i];
+    const char* name = function->name();
     IntrinsicFunctionIdentifier* identifier = new IntrinsicFunctionIdentifier(
-        reinterpret_cast<const unsigned char*>(function->name),
-        static_cast<int>(strlen(function->name)));
+        reinterpret_cast<const unsigned char*>(name),
+        static_cast<int>(strlen(name)));
     base::HashMap::Entry* entry =
         function_name_map->InsertNew(identifier, identifier->Hash());
     entry->value = const_cast<Runtime::Function*>(function);
@@ -352,6 +414,22 @@ bool Runtime::IsEnabledForFuzzing(FunctionId id) {
   }
 }
 
+Runtime::FunctionId Runtime::Function::function_id() const {
+  ptrdiff_t index = this - kIntrinsicFunctions;
+  DCHECK_GE(index, 0);
+  DCHECK_LT(index, static_cast<ptrdiff_t>(arraysize(kIntrinsicFunctions)));
+  return static_cast<FunctionId>(index);
+}
+
+const char* Runtime::Function::name() const {
+  return reinterpret_cast<const char*>(&kIntrinsicFunctionStrings) +
+         name_offset;
+}
+
+Address Runtime::Function::entry() const {
+  return kIntrinsicEntries[function_id()];
+}
+
 const Runtime::Function* Runtime::FunctionForName(const unsigned char* name,
                                                   int length) {
   base::CallOnce(&initialize_function_name_map_once,
@@ -367,8 +445,8 @@ const Runtime::Function* Runtime::FunctionForName(const unsigned char* name,
 
 
 const Runtime::Function* Runtime::FunctionForEntry(Address entry) {
-  for (size_t i = 0; i < arraysize(kIntrinsicFunctions); ++i) {
-    if (entry == kIntrinsicFunctions[i].entry) {
+  for (size_t i = 0; i < arraysize(kIntrinsicEntries); ++i) {
+    if (entry == kIntrinsicEntries[i]) {
       return &(kIntrinsicFunctions[i]);
     }
   }
@@ -380,19 +458,17 @@ const Runtime::Function* Runtime::FunctionForId(Runtime::FunctionId id) {
   return &(kIntrinsicFunctions[static_cast<int>(id)]);
 }
 
-const Runtime::Function* Runtime::RuntimeFunctionTable(Isolate* isolate) {
+const Address* Runtime::RuntimeFunctionTable(Isolate* isolate) {
 #ifdef USE_SIMULATOR
   // When running with the simulator we need to provide a table which has
   // redirected runtime entry addresses.
   if (!isolate->runtime_state()->redirected_intrinsic_functions()) {
-    size_t function_count = arraysize(kIntrinsicFunctions);
-    Function* redirected_functions = new Function[function_count];
-    memcpy(redirected_functions, kIntrinsicFunctions,
-           sizeof(kIntrinsicFunctions));
+    size_t function_count = arraysize(kIntrinsicEntries);
+    Address* redirected_functions = new Address[function_count];
     for (size_t i = 0; i < function_count; i++) {
       ExternalReference redirected_entry =
           ExternalReference::Create(static_cast<Runtime::FunctionId>(i));
-      redirected_functions[i].entry = redirected_entry.address();
+      redirected_functions[i] = redirected_entry.address();
     }
     isolate->runtime_state()->set_redirected_intrinsic_functions(
         redirected_functions);
@@ -400,12 +476,12 @@ const Runtime::Function* Runtime::RuntimeFunctionTable(Isolate* isolate) {
 
   return isolate->runtime_state()->redirected_intrinsic_functions();
 #else
-  return kIntrinsicFunctions;
+  return kIntrinsicEntries;
 #endif
 }
 
 std::ostream& operator<<(std::ostream& os, Runtime::FunctionId id) {
-  return os << Runtime::FunctionForId(id)->name;
+  return os << Runtime::FunctionForId(id)->name();
 }
 
 int g_num_isolates_for_testing = 1;

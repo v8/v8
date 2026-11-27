@@ -9723,7 +9723,7 @@ void ConstructForwardVarargs::PrintParams(std::ostream& os) const {
 }
 
 void CallRuntime::PrintParams(std::ostream& os) const {
-  os << "(" << Runtime::FunctionForId(function_id())->name << ")";
+  os << "(" << Runtime::FunctionForId(function_id())->name() << ")";
 }
 
 int ReduceInterruptBudgetForLoop::MaxCallStackArgs() const { return 3; }
@@ -9741,7 +9741,7 @@ void Deopt::PrintParams(std::ostream& os) const {
 }
 
 void Throw::PrintParams(std::ostream& os) const {
-  os << "(" << Runtime::FunctionForId(runtime_function())->name << ", "
+  os << "(" << Runtime::FunctionForId(runtime_function())->name() << ", "
      << "has_input=" << has_input() << ")";
 }
 

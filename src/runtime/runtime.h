@@ -22,8 +22,6 @@ namespace internal {
 //    * (optionally) %_#name, which can be inlined or just a runtime call, the
 //      compiler in question decides.
 //
-// * IntrinsicTypes are Runtime::RUNTIME and Runtime::INLINE, respectively.
-//
 // * IDs are Runtime::k##name and Runtime::kInline##name, respectively.
 //
 // * All intrinsics have a C++ implementation Runtime_##name.
@@ -966,19 +964,16 @@ class Runtime : public AllStatic {
       FOR_EACH_INLINE_INTRINSIC(COUNT);
 #undef COUNT
 
-  enum IntrinsicType { RUNTIME, INLINE };
-
   // Intrinsic function descriptor.
-  struct Function {
-    FunctionId function_id;
-    IntrinsicType intrinsic_type;
+  struct V8_EXPORT_PRIVATE Function {
+    FunctionId function_id() const;
     // The JS name of the function.
-    const char* name;
+    const char* name() const;
 
-    // For RUNTIME functions, this is the C++ entry point.
-    // For INLINE functions this is the C++ entry point of the fall back.
-    Address entry;
+    // The C++ entry point.
+    Address entry() const;
 
+    uint16_t name_offset;
     // The number of arguments expected. nargs is -1 if the function takes
     // a variable number of arguments.
     int8_t nargs;
@@ -1015,8 +1010,8 @@ class Runtime : public AllStatic {
   // Get the intrinsic function with the given function entry address.
   static const Function* FunctionForEntry(Address ref);
 
-  // Get the runtime intrinsic function table.
-  static const Function* RuntimeFunctionTable(Isolate* isolate);
+  // Get the runtime intrinsic function entry table.
+  static const Address* RuntimeFunctionTable(Isolate* isolate);
 
   V8_EXPORT_PRIVATE V8_WARN_UNUSED_RESULT static Maybe<bool>
   DeleteObjectProperty(Isolate* isolate, DirectHandle<JSReceiver> receiver,
@@ -1112,12 +1107,12 @@ class RuntimeState {
   }
 #endif
 
-  Runtime::Function* redirected_intrinsic_functions() {
+  Address* redirected_intrinsic_functions() {
     return redirected_intrinsic_functions_.get();
   }
 
   void set_redirected_intrinsic_functions(
-      Runtime::Function* redirected_intrinsic_functions) {
+      Address* redirected_intrinsic_functions) {
     redirected_intrinsic_functions_.reset(redirected_intrinsic_functions);
   }
 
@@ -1128,7 +1123,7 @@ class RuntimeState {
   unibrow::Mapping<unibrow::ToLowercase, 128> to_lower_mapping_;
 #endif
 
-  std::unique_ptr<Runtime::Function[]> redirected_intrinsic_functions_;
+  std::unique_ptr<Address[]> redirected_intrinsic_functions_;
 
   friend class Isolate;
   friend class Runtime;
