@@ -2090,8 +2090,9 @@ std::vector<int> Script::GetProducedCompileHints() const {
   if (!IsUndefined(maybe_array_list)) {
     i::Tagged<i::ArrayList> array_list =
         i::Cast<i::ArrayList>(maybe_array_list);
-    result.reserve(array_list->length());
-    for (int i = 0; i < array_list->length(); ++i) {
+    const uint32_t array_list_len = array_list->length().value();
+    result.reserve(array_list_len);
+    for (uint32_t i = 0; i < array_list_len; ++i) {
       i::Tagged<i::Object> item = array_list->get(i);
       CHECK(IsSmi(item));
       result.push_back(i::Smi::ToInt(item));
@@ -2121,8 +2122,9 @@ std::vector<int> CompileHintsCollector::GetCompileHints(
   if (!IsUndefined(maybe_array_list)) {
     i::Tagged<i::ArrayList> array_list =
         i::Cast<i::ArrayList>(maybe_array_list);
-    result.reserve(array_list->length());
-    for (int i = 0; i < array_list->length(); ++i) {
+    const uint32_t array_list_len = array_list->length().value();
+    result.reserve(array_list_len);
+    for (uint32_t i = 0; i < array_list_len; ++i) {
       i::Tagged<i::Object> item = array_list->get(i);
       CHECK(IsSmi(item));
       result.push_back(i::Smi::ToInt(item));
@@ -11138,7 +11140,8 @@ void Isolate::RemoveMessageListeners(MessageCallback callback) {
   i::DisallowGarbageCollection no_gc;
   i::Tagged<i::ArrayList> listeners = i_isolate->heap()->message_listeners();
   i::ReadOnlyRoots roots(i_isolate);
-  for (int i = 0; i < listeners->length(); i++) {
+  const uint32_t listeners_len = listeners->length().value();
+  for (uint32_t i = 0; i < listeners_len; i++) {
     if (i::IsUndefined(listeners->get(i))) {
       continue;  // skip deleted ones
     }

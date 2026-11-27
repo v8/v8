@@ -1871,8 +1871,8 @@ RUNTIME_FUNCTION(Runtime_CheckFastIterableToListPrototype) {
     //  - <name, intrinsic marker, property details, property value>
     //    (intrinsic data property).
     // See ApiNatives::AddDataProperty()/AddAccessorProperty() for details.
-    int properties_length = properties->length();
-    for (int i = 0; i < properties_length;) {
+    const uint32_t properties_length = properties->length().value();
+    for (uint32_t i = 0; i < properties_length;) {
       Tagged<Name> name = Cast<Name>(properties->get(i++));
       Tagged<Object> intrinsic_marker_or_details = properties->get(i++);
       if (IsSmi(intrinsic_marker_or_details)) {

@@ -485,14 +485,11 @@ Tagged<HeapObject> WeakArrayList::Iterator::Next() {
   return Tagged<HeapObject>();
 }
 
-int ArrayList::length() const {
-  DCHECK_LE(length_, kMaxInt);
-  return static_cast<int>(length_);
+SafeHeapObjectSize ArrayList::length() const {
+  return SafeHeapObjectSize(length_);
 }
 
-SafeHeapObjectSize ArrayList::ulength() const {
-  return SafeHeapObjectSize(static_cast<uint32_t>(length()));
-}
+SafeHeapObjectSize ArrayList::ulength() const { return length(); }
 
 void ArrayList::set_length(uint32_t value) { length_ = value; }
 
