@@ -1964,7 +1964,7 @@ class RepresentationSelector {
          NodeProperties::GetType(node).Is(Type::Unsigned32()))) {
       // => unsigned Uint32Mod
       VisitWord32TruncatingBinop<T>(node);
-      if (lower<T>()) DeferReplacement(node, lowering->Uint32Mod(node));
+      if (lower<T>()) ReplaceWithValueNode(node, lowering->Uint32Mod(node));
       return;
     }
     if (BothInputsAre(node, Type::Signed32OrMinusZeroOrNaN()) &&
@@ -1972,7 +1972,7 @@ class RepresentationSelector {
          NodeProperties::GetType(node).Is(Type::Signed32()))) {
       // => signed Int32Mod
       VisitWord32TruncatingBinop<T>(node);
-      if (lower<T>()) DeferReplacement(node, lowering->Int32Mod(node));
+      if (lower<T>()) ReplaceWithValueNode(node, lowering->Int32Mod(node));
       return;
     }
 
@@ -2043,7 +2043,7 @@ class RepresentationSelector {
          NodeProperties::GetType(node).Is(Type::Unsigned32()))) {
       VisitBinop<T>(node, UseInfo::TruncatingWord32(),
                     MachineRepresentation::kWord32, Type::Number());
-      if (lower<T>()) DeferReplacement(node, lowering->Uint32Mod(node));
+      if (lower<T>()) ReplaceWithValueNode(node, lowering->Uint32Mod(node));
       return;
     }
     if (TypeOf(node->InputAt(0)).Is(Type::Signed32()) &&
@@ -2052,7 +2052,7 @@ class RepresentationSelector {
          NodeProperties::GetType(node).Is(Type::Signed32()))) {
       VisitBinop<T>(node, UseInfo::TruncatingWord32(),
                     MachineRepresentation::kWord32, Type::Number());
-      if (lower<T>()) DeferReplacement(node, lowering->Int32Mod(node));
+      if (lower<T>()) ReplaceWithValueNode(node, lowering->Int32Mod(node));
       return;
     }
 
@@ -2367,7 +2367,7 @@ class RepresentationSelector {
                     UseInfo::Any(), MachineRepresentation::kWord64);
       if (lower<T>()) {
         if (shift_amount > 63) {
-          DeferReplacement(node, jsgraph_->Int64Constant(0));
+          ReplaceWithPureNode(node, jsgraph_->Int64Constant(0));
         } else if (shift_amount == 0) {
           DeferReplacement(node, node->InputAt(0));
         } else {
@@ -2408,7 +2408,7 @@ class RepresentationSelector {
                     UseInfo::Any(), MachineRepresentation::kWord64);
       if (lower<T>()) {
         if (shift_amount > 63) {
-          DeferReplacement(node, jsgraph_->Int64Constant(0));
+          ReplaceWithPureNode(node, jsgraph_->Int64Constant(0));
         } else if (shift_amount == 0) {
           DeferReplacement(node, node->InputAt(0));
         } else {
@@ -3081,20 +3081,24 @@ class RepresentationSelector {
             !truncation.check_safe_integer()) {
           // => unsigned Uint32Div
           VisitWord32TruncatingBinop<T>(node);
-          if (lower<T>()) DeferReplacement(node, lowering->Uint32Div(node));
+          if (lower<T>()) ReplaceWithValueNode(node, lowering->Uint32Div(node));
           return;
         }
         if (BothInputsAreSigned32(node)) {
           if (NodeProperties::GetType(node).Is(Type::Signed32())) {
             // => signed Int32Div
             VisitWord32TruncatingBinop<T>(node);
-            if (lower<T>()) DeferReplacement(node, lowering->Int32Div(node));
+            if (lower<T>()) {
+              ReplaceWithValueNode(node, lowering->Int32Div(node));
+            }
             return;
           }
           if (truncation.IsUsedAsWord32() && !truncation.check_safe_integer()) {
             // => signed Int32Div
             VisitWord32TruncatingBinop<T>(node);
-            if (lower<T>()) DeferReplacement(node, lowering->Int32Div(node));
+            if (lower<T>()) {
+              ReplaceWithValueNode(node, lowering->Int32Div(node));
+            }
             return;
           }
         }
@@ -3591,9 +3595,9 @@ class RepresentationSelector {
             is_asuintn ? Type::UnsignedBigInt64() : Type::SignedBigInt64());
         if (lower<T>()) {
           if (p.bits() == 0) {
-            DeferReplacement(node, InsertTypeOverrideForVerifier(
-                                       Type::UnsignedBigInt63(),
-                                       jsgraph_->Int64Constant(0)));
+            ReplaceWithValueNode(node, InsertTypeOverrideForVerifier(
+                                           Type::UnsignedBigInt63(),
+                                           jsgraph_->Int64Constant(0)));
           } else if (p.bits() == 64) {
             DeferReplacement(node, InsertTypeOverrideForVerifier(
                                        is_asuintn ? Type::UnsignedBigInt64()
