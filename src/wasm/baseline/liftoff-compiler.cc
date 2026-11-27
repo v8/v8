@@ -1678,7 +1678,7 @@ class LiftoffCompiler {
         pinned.set(__ GetUnusedRegister(kGpReg, pinned));
     LoadObjectField(decoder, length_reg, input.gp(), no_reg,
                     offsetof(String, length_) - kHeapObjectTag, kI32,
-                    false /* is_signed */, false /* trapping */, pinned);
+                    false /* is_signed */, false /* trapping */);
     FuzzerChargeSteps(decoder, length_reg, kI32, pinned);
   }
 
@@ -7010,7 +7010,7 @@ class LiftoffCompiler {
       LiftoffRegister result_reg =
           pinned.set(__ GetUnusedRegister(reg_class_for(field_kind), pinned));
       LoadObjectField(decoder, result_reg, obj.gp(), no_reg, offset, field_kind,
-                      false, implicit_check, pinned);
+                      false, implicit_check);
       LiftoffRegister new_value = opcode == kExprStructAtomicExchange
                                       ? value
                                       : pinned.set(__ GetUnusedRegister(
@@ -7163,7 +7163,7 @@ class LiftoffCompiler {
       LiftoffRegister result_reg =
           pinned.set(__ GetUnusedRegister(reg_class_for(field_kind), pinned));
       LoadObjectField(decoder, result_reg, obj.gp(), no_reg, offset, field_kind,
-                      false, implicit_check, pinned);
+                      false, implicit_check);
       {
         Label end;
         FREEZE_STATE(frozen);
@@ -7396,7 +7396,7 @@ class LiftoffCompiler {
       LiftoffRegister result_reg =
           pinned.set(__ GetUnusedRegister(reg_class_for(elem_kind), pinned));
       LoadObjectField(decoder, result_reg, array.gp(), index.gp(), offset,
-                      elem_kind, true, false, pinned);
+                      elem_kind, true, false);
       LiftoffRegister new_value = opcode == kExprArrayAtomicExchange
                                       ? value
                                       : pinned.set(__ GetUnusedRegister(
@@ -7579,7 +7579,7 @@ class LiftoffCompiler {
       LiftoffRegister result_reg =
           pinned.set(__ GetUnusedRegister(reg_class_for(elem_kind), pinned));
       LoadObjectField(decoder, result_reg, array.gp(), index.gp(), offset,
-                      elem_kind, true, false, pinned);
+                      elem_kind, true, false);
       {
         Label end;
         FREEZE_STATE(frozen);
@@ -8145,7 +8145,7 @@ class LiftoffCompiler {
     LiftoffRegister rtt = __ GetUnusedRegister(kGpReg, pinned);
     LoadObjectField(decoder, rtt, descriptor.gp(), no_reg,
                     WasmStruct::kHeaderSize - kHeapObjectTag, kRef, false,
-                    implicit_check, pinned);
+                    implicit_check);
     return rtt;
   }
 
@@ -8271,7 +8271,7 @@ class LiftoffCompiler {
     LiftoffRegister value =
         __ GetUnusedRegister(reg_class_for(field_kind), pinned);
     LoadObjectField(decoder, value, obj.gp(), no_reg, offset, field_kind,
-                    is_signed, implicit_check, pinned);
+                    is_signed, implicit_check);
     __ PushRegister(unpacked(field_kind), value);
   }
 
@@ -8435,7 +8435,7 @@ class LiftoffCompiler {
           null_check_strategy_ == compiler::NullCheckStrategy::kTrapHandler;
       LoadObjectField(decoder, array_length, array_reg.gp(), no_reg,
                       offsetof(WasmArray, length_) - kHeapObjectTag, kI32,
-                      false, implicit_null_check, pinned);
+                      false, implicit_null_check);
       LiftoffRegister index = pinned.set(__ PeekToRegister(2, pinned));
       LiftoffRegister length = pinned.set(__ PeekToRegister(0, pinned));
       LiftoffRegister index_plus_length =
@@ -8489,7 +8489,7 @@ class LiftoffCompiler {
     LoadObjectField(
         decoder, value, array.gp(), index.gp(),
         WasmArray::HeaderSize(imm.array_type->is_shared()) - kHeapObjectTag,
-        elem_kind, is_signed, false, pinned);
+        elem_kind, is_signed, false);
     __ PushRegister(unpacked(elem_kind), value);
   }
 
@@ -8589,7 +8589,7 @@ class LiftoffCompiler {
         array_obj.type.is_nullable() &&
         null_check_strategy_ == compiler::NullCheckStrategy::kTrapHandler;
     LoadObjectField(decoder, len, obj.gp(), no_reg, kLengthOffset, kI32,
-                    false /* is_signed */, implicit_null_check, pinned);
+                    false /* is_signed */, implicit_null_check);
     __ PushRegister(kI32, len);
   }
 
@@ -8909,7 +8909,7 @@ class LiftoffCompiler {
     if (!v8_flags.wasm_merged_descriptors) {
       LoadObjectField(decoder, value, value.gp(), no_reg,
                       offsetof(Map, instance_descriptors_) - kHeapObjectTag,
-                      kRef, false, false, pinned);
+                      kRef, false, false);
     }
     __ PushRegister(kRef, value);
   }
@@ -9921,7 +9921,7 @@ class LiftoffCompiler {
     LiftoffRegister value = __ GetUnusedRegister(kGpReg, pinned);
     LoadObjectField(decoder, value, string_reg.gp(), no_reg,
                     offsetof(String, length_) - kHeapObjectTag, ValueKind::kI32,
-                    false /* is_signed */, false /* trapping */, pinned);
+                    false /* is_signed */, false /* trapping */);
     __ PushRegister(kI32, value);
   }
 
@@ -11222,7 +11222,7 @@ class LiftoffCompiler {
 
   void LoadObjectField(FullDecoder* decoder, LiftoffRegister dst, Register src,
                        Register offset_reg, int offset, ValueKind kind,
-                       bool is_signed, bool trapping, LiftoffRegList pinned) {
+                       bool is_signed, bool trapping) {
     uint32_t trapping_load_pc = 0;
     if (is_reference(kind)) {
       __ LoadTaggedPointer(dst.gp(), src, offset_reg, offset,
