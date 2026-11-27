@@ -1423,6 +1423,7 @@ struct Env {
   std::map<const clang::ValueDecl*, const clang::Expr*> local_expr_bindings;
   std::map<const clang::ValueDecl*, std::pair<std::string, std::string>>
       local_maglev_inputs;
+  std::set<std::pair<std::string, std::string>> maglev_distinct_input_nodes;
   std::set<std::string> known_is_gpr_inputs;
   std::set<std::string> known_is_fp_inputs;
   std::set<std::string> known_not_gpr_inputs;
@@ -1751,6 +1752,12 @@ Env MergeEnvs(const Env& a, const Env& b, int num_gprs) {
     auto it = b.local_maglev_inputs.find(k);
     if (it != b.local_maglev_inputs.end() && it->second == v) {
       out.local_maglev_inputs[k] = v;
+    }
+  }
+  out.maglev_distinct_input_nodes.clear();
+  for (const auto& pair : a.maglev_distinct_input_nodes) {
+    if (b.maglev_distinct_input_nodes.contains(pair)) {
+      out.maglev_distinct_input_nodes.insert(pair);
     }
   }
   auto intersect_str_set = [](const std::set<std::string>& sa,
@@ -5012,9 +5019,25 @@ class RegmoleAnalyzer {
         }
         // Under SAME_AS_INPUT, input(idx) can only alias input(k) when both
         // refer to the same ValueNode, which is impossible if their declared
-        // ValueRepresentations differ.
+        // ValueRepresentations differ or a branch proved node() != node().
         if (!MatchesSameAsInput(spec, input_key, *p)) {
           int target_idx = p->result.same_as_input_index;
+          int in_idx = ResolveInputKeyIndex(spec, input_key);
+          bool known_distinct_node = false;
+          if (target_idx >= 0 && in_idx >= 0) {
+            for (const auto& [k1, k2] : env.maglev_distinct_input_nodes) {
+              int i1 = ResolveInputKeyIndex(spec, k1);
+              int i2 = ResolveInputKeyIndex(spec, k2);
+              if ((i1 == target_idx && i2 == in_idx) ||
+                  (i2 == target_idx && i1 == in_idx)) {
+                known_distinct_node = true;
+                break;
+              }
+            }
+          }
+          if (known_distinct_node) {
+            continue;
+          }
           int same_repr = (target_idx >= 0 && static_cast<size_t>(target_idx) <
                                                   spec.input_reprs.size())
                               ? spec.input_reprs[target_idx]
@@ -9361,6 +9384,23 @@ class RegmoleAnalyzer {
       bool eq_val = false;
       if (ExtractResultEqInput(cond, ne_branch, res_d, in_key, eq_val)) {
         RecordSymDistinctFromInput(res_d, in_key, {}, ne_branch);
+      }
+      auto extract_input_node_key = [&](const clang::Expr* e) -> std::string {
+        const auto* mce =
+            llvm::dyn_cast_or_null<clang::CXXMemberCallExpr>(UnwrapExpr(e));
+        if (!mce || mce->getNumArgs() != 0 ||
+            SafeDeclName(mce->getMethodDecl()) != "node") {
+          return "";
+        }
+        return ExtractMaglevInputKey(mce->getImplicitObjectArgument(),
+                                     ne_branch.local_maglev_inputs,
+                                     ne_branch.local_expr_bindings)
+            .first;
+      };
+      std::string kl = extract_input_node_key(lhs);
+      std::string kr = extract_input_node_key(rhs);
+      if (!kl.empty() && !kr.empty() && kl != kr) {
+        ne_branch.maglev_distinct_input_nodes.insert({kl, kr});
       }
     }
   }

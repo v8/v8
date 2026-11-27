@@ -1843,6 +1843,31 @@ struct MaglevDefineAsRegisterClobberedInputGood : NodeBase {
   }
 };
 
+// Under DefineSameAsFirst, checking LeftInput().node() == RightInput().node()
+// proves result() cannot alias RightInput() on the non-equal branch even in
+// release builds where DCHECK_NE is compiled out.
+struct MaglevSameAsFirstDistinctInputNodeGood : NodeBase {
+  Input LeftInput() { return input(0); }
+  Input RightInput() { return input(1); }
+
+  void SetValueLocationConstraints() {
+    UseRegister(LeftInput());
+    UseRegister(RightInput());
+    DefineSameAsFirst(this);
+  }
+
+  void GenerateCode(FakeMaglevAssembler* masm) {
+    Register res = ToRegister(result());
+    Register right = ToRegister(RightInput());
+    if (LeftInput().node() == RightInput().node()) {
+      __ addq(res, right);
+      return;
+    }
+    __ movq(res, Immediate(0));
+    __ addq(res, right);
+  }
+};
+
 }  // namespace maglev_test
 
 // V8_REG_VALUE_PRESERVING allows a helper to touch unused bits of a register
