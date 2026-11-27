@@ -4169,26 +4169,9 @@ class TurboshaftGraphBuildingInterface
     uint32_t delta = static_cast<uint32_t>(input_sig->parameters().size() -
                                            output_sig->parameters().size());
 
-    // Allocate and initialize the new continuation.
-    compiler::turboshaft::Uninitialized<WasmContinuationObject>
-        uninitialized_cont = __ template Allocate<WasmContinuationObject>(
-            WasmContinuationObject::kSize, AllocationType::kYoung,
-            AllocationAlignment::kTaggedAligned);
-    V<WasmStackObject> stack_obj =
-        __ Load(input_cont.op, LoadOp::Kind::TaggedBase(),
-                MemoryRepresentation::TaggedPointer(),
-                offsetof(WasmContinuationObject, stack_obj_));
-    V<Map> map = __ RootConstant<RootIndex::kWasmContinuationObjectMap>();
-    __ InitializeField(uninitialized_cont,
-                       AccessBuilder::ForMap(compiler::kNoWriteBarrier), map);
-    compiler::FieldAccess access = {
-        compiler::kTaggedBase,    offsetof(WasmContinuationObject, stack_obj_),
-        Handle<Name>(),           compiler::OptionalMapRef(),
-        compiler::Type::Object(), MachineType::TaggedPointer(),
-        kNoWriteBarrier,          "StackObj"};
-    __ InitializeField(uninitialized_cont, access, stack_obj);
-    V<WasmContinuationObject> cont =
-        __ FinishInitialization(std::move(uninitialized_cont));
+    // Allocate and initialize the new continuation from the validated
+    // out-of-sandbox StackMemory* (avoiding an in-sandbox double-fetch).
+    V<WasmContinuationObject> cont = AllocateContinuationObject(stack);
 
     // Update the StackMemory state and store the bound arguments.
     auto sig = FixedSizeSignature<MachineType>::Params(
@@ -4409,7 +4392,7 @@ class TurboshaftGraphBuildingInterface
         decoder->module_->signature(con_imm.cont_type->contfun_typeindex());
     DCHECK_GT(sig->parameters().size(), 0);
 
-    V<WasmContinuationObject> cont = AllocateContinuation(decoder);
+    V<WasmContinuationObject> cont = AllocateContinuation();
 
     V<WordPtr> arg_buffer = __ Load(stack, LoadOp::Kind::RawAligned(),
                                     MemoryRepresentation::UintPtr(),
@@ -4474,22 +4457,50 @@ class TurboshaftGraphBuildingInterface
     return MemoryRepresentation::FromMachineType(type.machine_type());
   }
 
-  V<WasmContinuationObject> AllocateContinuation(FullDecoder* decoder) {
+  V<WasmContinuationObject> AllocateContinuationObject(
+      OptionalV<WordPtr> stack = {}) {
+    AllocationType allocation_type = v8_flags.single_generation
+                                         ? AllocationType::kOld
+                                         : AllocationType::kYoung;
     compiler::turboshaft::Uninitialized<WasmContinuationObject>
         uninitialized_cont = __ template Allocate<WasmContinuationObject>(
-            WasmContinuationObject::kSize, AllocationType::kYoung,
+            WasmContinuationObject::kSize, allocation_type,
             AllocationAlignment::kTaggedAligned);
     V<Map> map = __ RootConstant<RootIndex::kWasmContinuationObjectMap>();
     __ InitializeField(uninitialized_cont,
                        AccessBuilder::ForMap(compiler::kNoWriteBarrier), map);
-    // The {stack_obj_} field is initialized properly in the
-    // {suspend_wasmfx_stack} or {switch_wasmfx_stack} C call.
-    __ InitializeField(uninitialized_cont,
-                       AccessBuilder::ForJSObjectOffset(
-                           offsetof(WasmContinuationObject, stack_obj_),
-                           compiler::kNoWriteBarrier),
-                       __ RootConstant(RootIndex::kUndefinedValue));
+    // Load {stack_obj_} from the trusted StackMemory* after {Allocate}, so no
+    // Tagged reference is held live across a slow-path allocation GC (which
+    // updates {StackMemory::stack_obj_} in place) while still allowing
+    // MemoryOptimizationReducer to fold away the young-allocation barrier.
+    V<WordPtr> resolved_stack =
+        stack.has_value()
+            ? stack.value()
+            : __ Load(__ IsolateField(IsolateFieldId::kActiveStack),
+                      LoadOp::Kind::RawAligned(),
+                      MemoryRepresentation::UintPtr());
+    V<WasmStackObject> stack_obj =
+        __ Load(resolved_stack, LoadOp::Kind::RawAligned(),
+                MemoryRepresentation::UncompressedTaggedPointer(),
+                StackMemory::stack_obj_offset());
+    compiler::FieldAccess access = {
+        compiler::kTaggedBase,
+        offsetof(WasmContinuationObject, stack_obj_),
+        Handle<Name>(),
+        compiler::OptionalMapRef(),
+        compiler::Type::OtherInternal(),
+        MachineType::TaggedPointer(),
+        compiler::kPointerWriteBarrier,
+        "StackObj"};
+    __ InitializeField(uninitialized_cont, access, stack_obj);
     return __ FinishInitialization(std::move(uninitialized_cont));
+  }
+
+  // Allocates a continuation object for the currently active stack, which is
+  // about to be suspended (by {suspend} or {switch}). Every off-central
+  // StackMemory has a non-null {stack_obj_} when --wasm-wasmfx is enabled.
+  V<WasmContinuationObject> AllocateContinuation() {
+    return AllocateContinuationObject();
   }
 
   void Suspend(FullDecoder* decoder, const TagIndexImmediate& imm,
@@ -4512,7 +4523,7 @@ class TurboshaftGraphBuildingInterface
             TrustedFixedArray);
     auto wanted_tag = V<WasmExceptionTag>::Cast(
         __ LoadTrustedFixedArrayElement(instance_tags, imm.index));
-    V<WasmContinuationObject> cont = AllocateContinuation(decoder);
+    V<WasmContinuationObject> cont = AllocateContinuation();
 
     auto [arg_size, arg_alignment] =
         GetBufferSizeAndAlignmentFor(sig->parameters());

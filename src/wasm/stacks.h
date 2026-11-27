@@ -252,6 +252,9 @@ class V8_EXPORT_PRIVATE StackMemory
   constexpr static uint32_t signature_id_offset() {
     return OFFSET_OF(StackMemory, signature_id_);
   }
+  constexpr static uint32_t stack_obj_offset() {
+    return OFFSET_OF(StackMemory, stack_obj_);
+  }
   CanonicalTypeIndex signature_id() { return signature_id_; }
   void set_signature_id(CanonicalTypeIndex id) { signature_id_ = id; }
   constexpr static uint32_t wasm_code_offset() {

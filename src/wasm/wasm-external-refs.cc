@@ -1223,7 +1223,9 @@ Address suspend_wasmfx_stack(Isolate* isolate, Address sp, Address fp,
   Tagged<Object> cont_obj(cont_raw);
   auto cont = Cast<WasmContinuationObject>(cont_obj);
   wasm::StackMemory* from = isolate->isolate_data()->active_stack();
-  cont->set_stack_obj(from->stack_obj());
+  // The {stack_obj} field was already initialized by the generated code.
+  DCHECK(!from->stack_obj().is_null());
+  DCHECK_EQ(cont->stack_obj(), from->stack_obj());
   CanonicalTypeIndex cont_sig_index;
   wasm::StackMemory* to =
       find_wasmfx_handler_stack(from, wanted_tag_raw, false, &cont_sig_index);
@@ -1252,7 +1254,9 @@ Address switch_wasmfx_stack(Isolate* isolate, Address sp, Address fp,
   auto cont = Cast<WasmContinuationObject>(cont_obj);
   wasm::StackMemory* from = isolate->isolate_data()->active_stack();
 
-  cont->set_stack_obj(from->stack_obj());
+  // The {stack_obj} field was already initialized by the generated code.
+  DCHECK(!from->stack_obj().is_null());
+  DCHECK_EQ(cont->stack_obj(), from->stack_obj());
   wasm::StackMemory* parent =
       find_wasmfx_handler_stack(from, wanted_tag_raw, true, nullptr);
   if (!parent) return kNullAddress;
