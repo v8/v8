@@ -1769,7 +1769,8 @@ TEST_F(CodeGeneratorTest, TurboFanFrameSlotAlignment) {
 }
 #endif
 
-#if V8_TARGET_ARCH_IA32 || V8_TARGET_ARCH_X64 || V8_TARGET_ARCH_ARM64
+#if V8_TARGET_ARCH_IA32 || V8_TARGET_ARCH_X64 || V8_TARGET_ARCH_ARM64 || \
+    V8_TARGET_ARCH_LOONG64
 TEST_F(CodeGeneratorTest, GapMoveCycleMixedRep) {
   enum class CycleKind {
     kRegDstWithStackTemp,
