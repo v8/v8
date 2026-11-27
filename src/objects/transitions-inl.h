@@ -551,8 +551,9 @@ std::pair<Handle<String>, Handle<Map>> TransitionsAccessor::ExpectedTransition(
       // TransitionArrays up to kMaxElementsForLinearSearch are unsorted, so
       // filter linearly by precomputed Name::hash(). Larger arrays are sorted
       // by Name::hash() (see TransitionArray::SearchName).
-      uint32_t hash = Name::HashBits::decode(StringHasher::HashSequentialString(
-          key_chars.begin(), key_chars.length(), HashSeed(isolate_)));
+      uint32_t hash =
+          Name::Hash::HashBits::decode(StringHasher::HashSequentialString(
+              key_chars.begin(), key_chars.length(), HashSeed(isolate_)));
       if (entries <= TransitionArray::kMaxElementsForLinearSearch) {
         for (int i = entries - 1; i >= 0; i--) {
           Tagged<Name> name = array->GetKey(i);

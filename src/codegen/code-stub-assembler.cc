@@ -2868,7 +2868,7 @@ TNode<Uint32T> CodeStubAssembler::UnseedArrayIndexValue(TNode<Uint32T> value) {
 TNode<Uint32T> CodeStubAssembler::LoadNameHashAssumeComputed(TNode<Name> name) {
   TNode<Uint32T> hash_field = LoadNameRawHashField(name);
   CSA_DCHECK(this, IsClearWord32(hash_field, Name::kHashNotComputedMask));
-  return DecodeWord32<Name::HashBits>(hash_field);
+  return DecodeWord32<Name::Hash::HashBits>(hash_field);
 }
 
 TNode<Uint32T> CodeStubAssembler::LoadNameHash(TNode<Name> name,
@@ -2877,7 +2877,7 @@ TNode<Uint32T> CodeStubAssembler::LoadNameHash(TNode<Name> name,
   TNode<Uint32T> raw_hash_field = LoadNameRawHashField(name);
   GotoIf(IsSetWord32(raw_hash_field, Name::kHashNotComputedMask),
          if_hash_not_computed);
-  return DecodeWord32<Name::HashBits>(raw_hash_field);
+  return DecodeWord32<Name::Hash::HashBits>(raw_hash_field);
 }
 
 TNode<Smi> CodeStubAssembler::LoadStringLengthAsSmi(TNode<String> string) {

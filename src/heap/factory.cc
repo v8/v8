@@ -1533,7 +1533,7 @@ Tagged<Symbol> Factory::NewSymbolInternal(PrivateSymbolKind kind,
       sizeof(Symbol), allocation, read_only_roots().symbol_map()));
   DisallowGarbageCollection no_gc;
   // Generate a random hash value.
-  int hash = isolate()->GenerateIdentityHash(Name::HashBits::kMax);
+  int hash = isolate()->GenerateIdentityHash(Name::Hash::HashBits::kMax);
   symbol->set_raw_hash_field(
       Name::CreateHashFieldValue(hash, Name::HashFieldType::kHash));
   if (isolate()->read_only_heap()->roots_init_complete()) {

@@ -272,7 +272,7 @@ TEST_F(DescriptorArrayTest, DescriptorArrayHashCollisionMassive) {
 
   // Use the same hash value for all names.
   uint32_t hash = static_cast<uint32_t>(
-      isolate->GenerateIdentityHash(Name::HashBits::kMax));
+      isolate->GenerateIdentityHash(Name::Hash::HashBits::kMax));
 
   for (int i = 0; i < kMaxNumberOfDescriptors / 2; ++i) {
     // Add pairs of names having the same base hash value but having different
@@ -310,7 +310,7 @@ TEST_F(DescriptorArrayTest, DescriptorArrayHashCollision) {
     if (i % 2 == 0) {
       // Change hash value for every pair of names.
       hash = static_cast<uint32_t>(
-          isolate->GenerateIdentityHash(Name::HashBits::kMax));
+          isolate->GenerateIdentityHash(Name::Hash::HashBits::kMax));
     }
 
     // Add pairs of names having the same base hash value but having different
@@ -345,7 +345,7 @@ TEST_F(DescriptorArrayTest, TransitionArrayHashCollisionMassive) {
 
   // Use the same hash value for all names.
   uint32_t hash = static_cast<uint32_t>(
-      isolate->GenerateIdentityHash(Name::HashBits::kMax));
+      isolate->GenerateIdentityHash(Name::Hash::HashBits::kMax));
 
   for (int i = 0; i < TransitionsAccessor::kMaxNumberOfTransitions / 2; ++i) {
     // Add pairs of names having the same base hash value but having different
@@ -397,13 +397,13 @@ TEST_F(DescriptorArrayTest, TransitionArrayHashCollision) {
 
   // Use the same hash value for all names.
   uint32_t hash = static_cast<uint32_t>(
-      isolate->GenerateIdentityHash(Name::HashBits::kMax));
+      isolate->GenerateIdentityHash(Name::Hash::HashBits::kMax));
 
   for (int i = 0; i < TransitionsAccessor::kMaxNumberOfTransitions / 2; ++i) {
     if (i % 2 == 0) {
       // Change hash value for every pair of names.
       hash = static_cast<uint32_t>(
-          isolate->GenerateIdentityHash(Name::HashBits::kMax));
+          isolate->GenerateIdentityHash(Name::Hash::HashBits::kMax));
     }
     // Add pairs of names having the same base hash value but having different
     // values of is_integer bit.

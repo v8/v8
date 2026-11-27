@@ -1918,7 +1918,7 @@ uint32_t String::ComputeAndSetRawHash(
   // Check the hash code is there.
   DCHECK(HasHashCode());
   // Ensure that the hash value of 0 is never computed.
-  DCHECK_NE(HashBits::decode(raw_hash_field), 0);
+  DCHECK_NE(Hash::HashBits::decode(raw_hash_field), 0);
   return raw_hash_field;
 }
 

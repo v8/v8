@@ -31,7 +31,8 @@ V8_EXPORT_PRIVATE uint64_t HashConvertingTo8Bit(const uint16_t* chars,
 template <typename T>
 uint32_t ConvertRawHashToUsableHash(T raw_hash) {
   // Limit to the supported bits.
-  const int32_t hash = static_cast<int32_t>(raw_hash & String::HashBits::kMax);
+  const int32_t hash =
+      static_cast<int32_t>(raw_hash & Name::Hash::HashBits::kMax);
   // Ensure that the hash is kZeroHash, if the computed value is 0.
   return hash == 0 ? StringHasher::kZeroHash : hash;
 }
@@ -102,7 +103,7 @@ uint32_t StringHasher::GetTrivialHash(uint32_t length) {
   // The hash of a large string is simply computed from the length.
   // Ensure that the max length is small enough to be encoded without losing
   // information.
-  static_assert(String::kMaxLength <= String::HashBits::kMax);
+  static_assert(String::kMaxLength <= Name::Hash::HashBits::kMax);
   uint32_t hash = length;
   return String::CreateHashFieldValue(hash, String::HashFieldType::kHash);
 }

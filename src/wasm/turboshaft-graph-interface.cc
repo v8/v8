@@ -6595,9 +6595,9 @@ class TurboshaftGraphBuildingInterface
     GOTO_IF(hash_not_computed, runtime_label);
 
     // Fast path if hash is already computed: Decode raw hash value.
-    static_assert(Name::HashBits::kLastUsedBit == kBitsPerInt - 1);
+    static_assert(Name::Hash::HashBits::kLastUsedBit == kBitsPerInt - 1);
     V<Word32> hash = __ Word32ShiftRightLogical(
-        raw_hash, static_cast<int32_t>(Name::HashBits::kShift));
+        raw_hash, static_cast<int32_t>(Name::Hash::HashBits::kShift));
     GOTO(end_label, hash);
 
     BIND(runtime_label);

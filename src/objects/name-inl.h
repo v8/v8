@@ -125,7 +125,7 @@ bool Name::IsIntegerIndex(uint32_t raw_hash_field) {
 // static
 uint32_t Name::CreateHashFieldValue(uint32_t hash, HashFieldType type) {
   DCHECK_NE(type, HashFieldType::kEmpty);
-  return HashBits::encode(hash & HashBits::kMax) |
+  return Hash::HashBits::encode(hash & Hash::HashBits::kMax) |
          Hash::HashFieldTypeBits::encode(type);
 }
 
@@ -153,22 +153,22 @@ uint32_t Name::EnsureRawHash(
   return Cast<String>(this)->ComputeAndSetRawHash(access_guard);
 }
 
-uint32_t Name::EnsureHash() { return HashBits::decode(EnsureRawHash()); }
+uint32_t Name::EnsureHash() { return Hash::HashBits::decode(EnsureRawHash()); }
 
 uint32_t Name::EnsureHash(const SharedStringAccessGuardIfNeeded& access_guard) {
-  return HashBits::decode(EnsureRawHash(access_guard));
+  return Hash::HashBits::decode(EnsureRawHash(access_guard));
 }
 
 uint32_t Name::hash() const {
   uint32_t field = raw_hash_field();
   DCHECK(IsHashFieldComputed(field));
-  return HashBits::decode(field);
+  return Hash::HashBits::decode(field);
 }
 
 bool Name::TryGetHash(uint32_t* hash) const {
   uint32_t field = raw_hash_field();
   if (IsHashFieldComputed(field)) {
-    *hash = HashBits::decode(field);
+    *hash = Hash::HashBits::decode(field);
     return true;
   }
   return false;
