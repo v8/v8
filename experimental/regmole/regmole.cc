@@ -4947,6 +4947,13 @@ class RegmoleAnalyzer {
         continue;
       }
       const MaglevInputConstraint* ic = LookupInputConstraint(*p, input_key);
+      // A UseAndClobberRegister input ends up free and blocked, and
+      // EnsureFreeRegisterAtEnd never unblocks a free-and-blocked register,
+      // so a DefineAsRegister result cannot alias it.
+      if (p->result.kind == MaglevResultKind::kDefineAsRegister && ic &&
+          ic->kind == MaglevInputKind::kUseAndClobberRegister) {
+        continue;
+      }
       if (p->result.kind == MaglevResultKind::kDefineAsFixed && ic &&
           (ic->kind == MaglevInputKind::kUseFixed ||
            ic->kind == MaglevInputKind::kUseAndClobberFixed) &&

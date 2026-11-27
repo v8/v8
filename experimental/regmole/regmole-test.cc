@@ -1825,6 +1825,24 @@ struct MaglevPushCallerSavedHelperGood : NodeBase {
   }
 };
 
+// A DefineAsRegister result cannot alias a UseAndClobberRegister input because
+// EnsureFreeRegisterAtEnd avoids free-and-blocked registers.
+struct MaglevDefineAsRegisterClobberedInputGood : NodeBase {
+  Input LengthInput() { return input(0); }
+
+  void SetValueLocationConstraints() {
+    UseAndClobberRegister(LengthInput());
+    DefineAsRegister(this);
+  }
+
+  void GenerateCode(FakeMaglevAssembler* masm) {
+    Register res = ToRegister(result());
+    Register len = ToRegister(LengthInput());
+    __ movq(res, Immediate(0));
+    __ addq(res, len);
+  }
+};
+
 }  // namespace maglev_test
 
 #undef __
