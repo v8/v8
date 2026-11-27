@@ -608,6 +608,8 @@ void MacroAssembler::PushArray(Register array, Register size, Register scratch,
 }
 
 void MacroAssembler::MultiPush(RegList regs, Register location) {
+  if (regs.is_empty()) return;
+
   int16_t num_to_push = regs.Count();
   int16_t stack_offset = num_to_push * kSystemPointerSize;
 
@@ -621,6 +623,8 @@ void MacroAssembler::MultiPush(RegList regs, Register location) {
 }
 
 void MacroAssembler::MultiPop(RegList regs, Register location) {
+  if (regs.is_empty()) return;
+
   int16_t stack_offset = 0;
 
   for (int16_t i = 0; i < Register::kNumRegisters; i++) {
@@ -633,6 +637,8 @@ void MacroAssembler::MultiPop(RegList regs, Register location) {
 }
 
 void MacroAssembler::MultiPushDoubles(DoubleRegList dregs, Register location) {
+  if (dregs.is_empty()) return;
+
   int16_t num_to_push = dregs.Count();
   int16_t stack_offset = num_to_push * kDoubleSize;
 
@@ -648,6 +654,8 @@ void MacroAssembler::MultiPushDoubles(DoubleRegList dregs, Register location) {
 
 void MacroAssembler::MultiPushV128(DoubleRegList dregs, Register scratch,
                                    Register location) {
+  if (dregs.is_empty()) return;
+
   int16_t num_to_push = dregs.Count();
   int16_t stack_offset = num_to_push * kSimd128Size;
 
@@ -662,6 +670,8 @@ void MacroAssembler::MultiPushV128(DoubleRegList dregs, Register scratch,
 }
 
 void MacroAssembler::MultiPopDoubles(DoubleRegList dregs, Register location) {
+  if (dregs.is_empty()) return;
+
   int16_t stack_offset = 0;
 
   for (int16_t i = 0; i < DoubleRegister::kNumRegisters; i++) {
@@ -676,6 +686,8 @@ void MacroAssembler::MultiPopDoubles(DoubleRegList dregs, Register location) {
 
 void MacroAssembler::MultiPopV128(DoubleRegList dregs, Register scratch,
                                   Register location) {
+  if (dregs.is_empty()) return;
+
   int16_t stack_offset = 0;
 
   for (int16_t i = 0; i < Simd128Register::kNumRegisters; i++) {
