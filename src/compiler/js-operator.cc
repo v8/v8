@@ -1032,9 +1032,9 @@ const Operator* JSOperatorBuilder::StoreInArrayLiteral(
   FeedbackParameter parameters(feedback);
   return zone()->New<Operator1<FeedbackParameter>>(  // --
       IrOpcode::kJSStoreInArrayLiteral,
-      Operator::kNoThrow,       // opcode
+      Operator::kNoProperties,  // opcode
       "JSStoreInArrayLiteral",  // name
-      kArity, 1, 1, 0, 1, 1,    // counts
+      kArity, 1, 1, 0, 1, 2,    // counts
       parameters);              // parameter
 }
 

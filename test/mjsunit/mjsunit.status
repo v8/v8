@@ -276,6 +276,7 @@
   'cross-realm-filtering': [SKIP],
 
   # Tests that need to run sequentially (e.g. due to memory consumption).
+  'compiler/regress-590725423': [PASS, HEAVY],
   'd8/d8-worker-shutdown*': [PASS, HEAVY],
   'huge-typedarrays-*': [PASS, HEAVY],
   'json2': [PASS, SLOW, HEAVY],
@@ -519,6 +520,7 @@
 ['mode == debug', {
   # Skip slow tests in debug mode.
   'array-functions-prototype-misc': [SKIP],
+  'compiler/regress-590725423': [SKIP],
   'compiler/regress-808472': [SKIP],
   'compiler/regress-1161357': [SKIP],
   'es6/promise-all-overflow-2': [SKIP],
@@ -631,6 +633,7 @@
 ##############################################################################
 ['simulator_run', {
   # Skip/annotate tests that are too slow on simulators.
+  'compiler/regress-590725423': [SKIP],
   'random-bit-correlations': [SLOW],
   'regress/regress-crbug-941743': [SKIP],
   'regress/regress-crbug-1041232': [SKIP],
@@ -1542,6 +1545,7 @@
 # 32-bit platforms
 ['arch in (ia32, arm, riscv32)', {
   # Needs >2GB of available contiguous memory.
+  'compiler/regress-590725423': [SKIP],
   'wasm/grow-huge-memory': [SKIP],
   'wasm/grow-huge-memory-resizable-buffer': [SKIP],
   'wasm/huge-memory': [SKIP],
@@ -1783,6 +1787,7 @@
 
   # BUG(v8:11745) The test allocates too much memory, making it slow on TSAN.
   'compiler/regress-crbug-11564': [SKIP],
+  'compiler/regress-590725423': [SKIP],
 
   # BUG(v8:12822): Flakes on TSAN.
   'regress/regress-crbug-1239907': [SKIP],
@@ -2796,6 +2801,10 @@
 
 ##############################################################################
 ['variant == slow_path', {
+  # These tests allocate a ~max-capacity array; in slow_path, array concat
+  # and spread take minutes and can exceed the heap limit.
+  'compiler/regress-590725423': [SKIP],
+
   # This tests creates a pretty big array and calls Array.prototype.slice on
   # it. In the slow path, this results in one runtime call per element, which
   # takes several minutes overall.

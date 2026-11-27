@@ -538,7 +538,6 @@ void JSGenericLowering::LowerJSStoreInArrayLiteral(Node* node) {
   JSStoreInArrayLiteralNode n(node);
   FeedbackParameter const& p = n.Parameters();
   static_assert(JSStoreInArrayLiteralNode::FeedbackVectorIndex() == 3);
-  RelaxControls(node);
   node->InsertInput(zone(), 3,
                     jsgraph()->TaggedIndexConstant(p.feedback().index()));
   ReplaceWithBuiltinCall(node, Builtin::kStoreInArrayLiteralIC);
