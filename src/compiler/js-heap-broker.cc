@@ -489,8 +489,8 @@ const ProcessedFeedback& JSHeapBroker::NewInsufficientFeedback(
 }
 
 ProcessedFeedback const& JSHeapBroker::ReadFeedbackForPropertyAccess(
-    FeedbackSource const& source, AccessMode mode, OptionalNameRef static_name,
-    bool allow_homomorphic) {
+    FeedbackSource const& source, AccessMode mode,
+    OptionalNameRef static_name) {
   FeedbackNexus nexus(source.vector, source.slot, feedback_nexus_config());
   FeedbackSlotKind kind = nexus.kind();
   if (nexus.IsUninitialized()) return NewInsufficientFeedback(kind);
@@ -539,7 +539,8 @@ ProcessedFeedback const& JSHeapBroker::ReadFeedbackForPropertyAccess(
   OptionalNameRef name =
       static_name.has_value() ? static_name : GetNameFeedback(nexus);
 
-  if (allow_homomorphic && nexus.ic_state() == InlineCacheState::HOMOMORPHIC) {
+  if (nexus.ic_state() == InlineCacheState::HOMOMORPHIC) {
+    DCHECK(v8_flags.homomorphic_ic);
     DCHECK(maps.empty());
     Tagged<Smi> handler;
     if (!TryCast<Smi>(nexus.GetFeedbackExtra(), &handler)) {
@@ -558,16 +559,14 @@ ProcessedFeedback const& JSHeapBroker::ReadFeedbackForPropertyAccess(
 
   // If no maps were found for a non-megamorphic access, then our maps died
   // and we should soft-deopt.
-  if (maps.empty() && nexus.ic_state() != InlineCacheState::MEGAMORPHIC &&
-      nexus.ic_state() != InlineCacheState::HOMOMORPHIC) {
+  if (maps.empty() && nexus.ic_state() != InlineCacheState::MEGAMORPHIC) {
     return NewInsufficientFeedback(kind);
   }
 
   if (name.has_value()) {
     // We rely on this invariant in JSGenericLowering.
     DCHECK_IMPLIES(maps.empty(),
-                   nexus.ic_state() == InlineCacheState::MEGAMORPHIC ||
-                       nexus.ic_state() == InlineCacheState::HOMOMORPHIC);
+                   nexus.ic_state() == InlineCacheState::MEGAMORPHIC);
     DCHECK_EQ(maps.size(), handlers.size());
     if (mode == AccessMode::kLoad && maps.size() == 1 &&
         maps[0].instance_type() == JS_PROXY_TYPE && handlers[0].has_value() &&
@@ -906,11 +905,11 @@ ProcessedFeedback const& JSHeapBroker::ProcessFeedbackForForIn(
 }
 
 ProcessedFeedback const& JSHeapBroker::GetFeedbackForPropertyAccess(
-    FeedbackSource const& source, AccessMode mode, OptionalNameRef static_name,
-    bool allow_homomorphic) {
+    FeedbackSource const& source, AccessMode mode,
+    OptionalNameRef static_name) {
   if (HasFeedback(source)) return GetFeedback(source);
-  ProcessedFeedback const& feedback = ReadFeedbackForPropertyAccess(
-      source, mode, static_name, allow_homomorphic);
+  ProcessedFeedback const& feedback =
+      ReadFeedbackForPropertyAccess(source, mode, static_name);
   SetFeedback(source, &feedback);
   return feedback;
 }

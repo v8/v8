@@ -6462,8 +6462,8 @@ MaybeReduceResult MaglevGraphBuilder::TryBuildLoadNamedProperty(
     compiler::FeedbackSource& feedback_source,
     GenericAccessFunc&& build_generic_access) {
   const compiler::ProcessedFeedback& processed_feedback =
-      broker()->GetFeedbackForPropertyAccess(
-          feedback_source, compiler::AccessMode::kLoad, name, true);
+      broker()->GetFeedbackForPropertyAccess(feedback_source,
+                                             compiler::AccessMode::kLoad, name);
   switch (processed_feedback.kind()) {
     case compiler::ProcessedFeedback::kInsufficient:
       return reducer_.EmitUnconditionalDeopt(
@@ -16212,7 +16212,7 @@ MaybeReduceResult MaglevGraphBuilder::TryReduceArrayIteratorForOfNext(
   const compiler::ProcessedFeedback& iterated_feedback =
       broker()->GetFeedbackForPropertyAccess(iterated_object_feedback,
                                              compiler::AccessMode::kLoad,
-                                             broker()->iterator_symbol(), true);
+                                             broker()->iterator_symbol());
   if (iterated_feedback.kind() != compiler::ProcessedFeedback::kNamedAccess) {
     return {};
   }
