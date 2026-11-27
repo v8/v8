@@ -1986,7 +1986,10 @@ ReduceResult MaglevReducer<BaseT>::GetFloat64ForToNumber(
       // become the canonical float64_alternative if they are a known number
       // (and therefore not oddball).
       DCHECK(NodeTypeIs(narrowed_input_type, NodeType::kNumberOrOddball));
-      return BuildNumberOrOddballToFloat64(value, narrowed_input_type);
+      // NumberOrOddball conversions always accept all numbers, so keep kNumber
+      // in assumed_input_type even if known_type narrowed it out.
+      return BuildNumberOrOddballToFloat64(
+          value, UnionType(narrowed_input_type, NodeType::kNumber));
     }
     case ValueRepresentation::kInt32:
       return set_float64_alternative(
@@ -2075,7 +2078,10 @@ ReduceResult MaglevReducer<BaseT>::GetHoleyFloat64ForToNumber(
     }
     if (!NodeTypeIs(narrowed_input_type, NodeType::kNumber)) {
       DCHECK(NodeTypeIs(narrowed_input_type, NodeType::kNumberOrOddball));
-      return BuildNumberOrOddballToHoleyFloat64(value, narrowed_input_type);
+      // NumberOrOddball conversions always accept all numbers, so keep kNumber
+      // in assumed_input_type even if known_type narrowed it out.
+      return BuildNumberOrOddballToHoleyFloat64(
+          value, UnionType(narrowed_input_type, NodeType::kNumber));
     }
   }
 
@@ -3420,6 +3426,7 @@ ReduceResult MaglevReducer<BaseT>::BuildNumberOrOddballToFloat64(
 template <typename BaseT>
 ReduceResult MaglevReducer<BaseT>::BuildNumberOrOddballToHoleyFloat64(
     ValueNode* node, NodeType assumed_input_type) {
+  DCHECK(NodeTypeIs(NodeType::kNumber, assumed_input_type));
   DCHECK(!NodeTypeIs(assumed_input_type, NodeType::kNumber));
   EnsureTypeResult ensure_res =
       known_node_aspects().EnsureType(broker(), node, assumed_input_type);

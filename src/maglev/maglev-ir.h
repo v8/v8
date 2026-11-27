@@ -4444,6 +4444,7 @@ class CheckedNumberOrOddballToFloat64
                                            NodeType assumed_input_type)
       : Base(bitfield), assumed_input_type_(assumed_input_type) {
     DCHECK(NodeTypeIs(assumed_input_type, NodeType::kNumberOrOddball));
+    DCHECK(NodeTypeIs(NodeType::kNumber, assumed_input_type));
     // CheckedNumberToFloat64 should be used instead for kNumber.
     DCHECK(!NodeTypeIs(assumed_input_type, NodeType::kNumber));
   }
@@ -4477,6 +4478,7 @@ class CheckedNumberOrOddballToHoleyFloat64
                                                 NodeType assumed_input_type)
       : Base(bitfield), assumed_input_type_(assumed_input_type) {
     DCHECK(NodeTypeIs(assumed_input_type, NodeType::kNumberOrOddball));
+    DCHECK(NodeTypeIs(NodeType::kNumber, assumed_input_type));
     // CheckedNumberToFloat64 should be used instead for kNumber.
     DCHECK(!NodeTypeIs(assumed_input_type, NodeType::kNumber));
   }
@@ -4514,6 +4516,7 @@ class UnsafeNumberOrOddballToFloat64
                                           NodeType assumed_input_type)
       : Base(bitfield), assumed_input_type_(assumed_input_type) {
     DCHECK(NodeTypeIs(assumed_input_type, NodeType::kNumberOrOddball));
+    DCHECK(NodeTypeIs(NodeType::kNumber, assumed_input_type));
     // UnsafeNumberToFloat64 should be used instead for kNumber.
     DCHECK(!NodeTypeIs(assumed_input_type, NodeType::kNumber));
   }
@@ -4541,6 +4544,8 @@ class UnsafeNumberOrOddballToHoleyFloat64
                                                NodeType assumed_input_type)
       : Base(bitfield), assumed_input_type_(assumed_input_type) {
     DCHECK(NodeTypeIs(assumed_input_type, NodeType::kNumberOrOddball));
+    DCHECK(NodeTypeIs(NodeType::kNumber, assumed_input_type));
+    DCHECK(!NodeTypeIs(assumed_input_type, NodeType::kNumber));
   }
 
   static constexpr OpProperties kProperties = OpProperties::HoleyFloat64();
