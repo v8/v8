@@ -5,6 +5,8 @@
 #ifndef V8_BUILTINS_BUILTINS_H_
 #define V8_BUILTINS_BUILTINS_H_
 
+#include <cstdint>
+
 #include "include/v8-object.h"
 #include "src/base/bounds.h"
 #include "src/base/flags.h"
@@ -292,7 +294,18 @@ class Builtins {
 #endif  // V8_ENABLE_WEBASSEMBLY
 
   // The different builtin kinds are documented in builtins-definitions.h.
-  enum Kind { CPP, TFJ_TSA, TFJ, TFC_TSA, TFC, TFS, TFH, BCH_TSA, BCH, ASM };
+  enum Kind : uint8_t {
+    CPP,
+    TFJ_TSA,
+    TFJ,
+    TFC_TSA,
+    TFC,
+    TFS,
+    TFH,
+    BCH_TSA,
+    BCH,
+    ASM
+  };
 
   static BytecodeOffset GetContinuationBytecodeOffset(Builtin builtin);
   static Builtin GetBuiltinFromBytecodeOffset(BytecodeOffset);
