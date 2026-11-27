@@ -3672,25 +3672,20 @@ class LiftoffCompiler {
 
   void LocalGet(FullDecoder* decoder, Value* result,
                 const IndexImmediate& imm) {
-    auto local_slot = __ cache_state()->stack_state[imm.index];
+    VarState local_slot = __ cache_state()->stack_state[imm.index];
     // Copying an existing local preserves its kind, so {has_ref_values_} was
     // already updated when the local was initialized.
-    __ cache_state()->stack_state.emplace_back(
-        local_slot.kind(), __ NextSpillOffset(local_slot.kind()));
-    auto* slot = &__ cache_state()->stack_state.back();
-    if (local_slot.is_reg()) {
+    int offset = __ NextSpillOffset(local_slot.kind());
+    if (V8_LIKELY(local_slot.is_reg())) {
       __ cache_state()->inc_used(local_slot.reg());
-      slot->MakeRegister(local_slot.reg());
-    } else if (local_slot.is_const()) {
-      slot->MakeConstant(local_slot.i32_const());
-    } else {
-      DCHECK(local_slot.is_stack());
-      auto rc = reg_class_for(local_slot.kind());
+    } else if (local_slot.is_stack()) {
+      RegClass rc = reg_class_for(local_slot.kind());
       LiftoffRegister reg = __ GetUnusedRegister(rc, {});
       __ cache_state()->inc_used(reg);
-      slot->MakeRegister(reg);
       __ Fill(reg, local_slot.offset(), local_slot.kind());
+      local_slot.MakeRegister(reg);
     }
+    __ cache_state()->stack_state.push_back(local_slot.WithOffset(offset));
   }
 
   void LocalSetFromStackSlot(VarState* dst_slot, uint32_t local_index) {

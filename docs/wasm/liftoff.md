@@ -26,7 +26,7 @@ Beyond baseline execution and call-site type feedback collection (`--wasm-inlini
 ## 2. Abstract Value State, Register Allocation & Control-Flow Merges
 
 ### 1. `LiftoffAssembler::CacheState` and `LiftoffVarState`
-`CacheState::stack_state` unifies parameters and locals at `[0, num_locals_)` with active operand-stack values (and implicit caught exception references in `catch` handlers) from `num_locals_` upward. Each `LiftoffVarState` records a slot's `ValueKind`, `Location`, payload, and stack-frame spill offset:
+`CacheState::stack_state` unifies parameters and locals at `[0, num_locals_)` with active operand-stack values (and implicit caught exception references in `catch` handlers) from `num_locals_` upward. Each 8-byte `LiftoffVarState` packs a slot's `Location`, `ValueKind`, and 4-byte-aligned spill offset (aborting via `V8::FatalProcessOutOfMemory` if the frame offset exceeds `kMaxSpillOffset`) alongside a 32-bit payload:
 
 | `LiftoffVarState::Location` | Active Payload | Meaning |
 |---|---|---|

@@ -12,6 +12,7 @@
 #include "src/codegen/macro-assembler-inl.h"
 #include "src/compiler/linkage.h"
 #include "src/compiler/wasm-compiler.h"
+#include "src/init/v8.h"
 #include "src/utils/ostreams.h"
 #include "src/wasm/baseline/liftoff-assembler-inl.h"
 #include "src/wasm/baseline/liftoff-register.h"
@@ -1221,6 +1222,20 @@ void LiftoffAssembler::set_num_locals(uint32_t num_locals) {
         base::Malloc(num_locals * sizeof(ValueKind)));
     DCHECK_NOT_NULL(more_local_kinds_);
   }
+}
+
+// static
+void LiftoffVarState::HandleInvalidSpillOffset(int offset) {
+  // Negative or misaligned offsets indicate an internal Liftoff bug.
+  CHECK_LE(0, offset);
+  CHECK_EQ(0, offset & 3);
+  // Spill offsets are packed into 26 bits (4-byte aligned, [0, 256 MiB)).
+  // Exceeding 256 MiB requires ~16.8M simultaneously live v128 values (~16,800
+  // unconsumed 1,000-return calls; locals cap at 0.8 MiB and single-value
+  // opcodes at ~58 MiB), which is near-impossible in production and would
+  // immediately stack-overflow at runtime. Treat it as OOM, consistent with
+  // Assembler::GrowBuffer.
+  V8::FatalProcessOutOfMemory(nullptr, "Liftoff frame too large");
 }
 
 std::ostream& operator<<(std::ostream& os, LiftoffVarState slot) {
