@@ -3458,6 +3458,8 @@ TEST_F(ParsingTest, InnerAssignment) {
       {"'use strict'; { const x = 1; }; x = 0;", true, false, false},
       {"'use strict'; { function x() {} }; x = 0;", true, false, false},
       {"with ({}) { x = 1; }", true, true, false},
+      {"x; x = 1;", true, false, false},
+      {"with ({}) { x; x = 1; }", true, true, false},
       {"eval('');", true, false, false},
       {"'use strict'; { let y; eval('') }", true, false, false},
       {"function h() { x = 0; }", true, false, false},

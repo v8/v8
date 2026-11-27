@@ -40,6 +40,7 @@ class Declaration;
 class ParseInfo;
 class Parser;
 class PreparseDataBuilder;
+class ScopeLookupCache;
 class SloppyBlockFunctionStatement;
 class Statement;
 class StringSet;
@@ -852,11 +853,11 @@ class V8_EXPORT_PRIVATE Scope : public NON_EXPORTED_BASE(ZoneObject) {
                                     Scope* scope, Scope* outer_scope_end,
                                     int* access_position, Scope* cache_scope,
                                     bool force_context_allocation);
-  static void ResolvePreparsedVariable(VariableProxy* proxy, Scope* scope,
-                                       Scope* end);
+  void ResolvePreparsedVariables(Scope* end, ScopeLookupCache* cache);
   void ResolveTo(VariableProxy* proxy, Variable* var, int access_position);
   void ResolveVariable(VariableProxy* proxy);
-  V8_WARN_UNUSED_RESULT bool ResolveVariablesRecursively(Scope* end);
+  V8_WARN_UNUSED_RESULT bool ResolveVariablesRecursively(
+      Scope* end, ScopeLookupCache* cache);
 
   // Finds free variables of this scope. This mutates the unresolved variables
   // list along the way, so full resolution cannot be done afterwards.

@@ -176,6 +176,8 @@ TEST_F(PreParserTest, PreParserScopeAnalysis) {
       {"var var1; function f() { var1; }"},
       {"var var1; var1 = 5; function f() { var1; }"},
       {"var var1; function f() { var1 = 5; }"},
+      {"var var1; function f() { var1; var1 = 5; }"},
+      {"var var1; function f() { with ({}) { var1; var1 = 5; } }", SKIP_STRICT},
       {"function f1() { f2(); } function f2() {}"},
 
       // Let declarations and assignments.

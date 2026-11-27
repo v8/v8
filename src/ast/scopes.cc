@@ -8,6 +8,7 @@
 #include <set>
 
 #include "src/ast/ast.h"
+#include "src/base/bits.h"
 #include "src/base/logging.h"
 #include "src/builtins/accessors.h"
 #include "src/common/message-template.h"
@@ -1464,6 +1465,42 @@ void DeclarationScope::DeserializeReceiver(AstValueFactory* ast_value_factory) {
   }
 }
 
+// Direct-mapped cache of variable lookup results for the unresolved references
+// of a single scope. An entry is valid only if its bit in valid_ is set, so
+// Reset() is O(1) and does not re-initialize the entries.
+class ScopeLookupCache {
+ public:
+  void Reset() { valid_ = 0; }
+
+  // Returns the cached result for `name`, or calls `lookup` and caches its
+  // result.
+  template <typename LookupFn>
+  V8_INLINE Variable* Lookup(const AstRawString* name, uint32_t hash,
+                             LookupFn&& lookup) {
+    uint32_t index = hash & (kSize - 1);
+    uint64_t bit = uint64_t{1} << index;
+    if ((valid_ & bit) != 0 && entries_[index].name == name) {
+      return entries_[index].var;
+    }
+    Variable* var = lookup();
+    entries_[index] = {name, var};
+    valid_ |= bit;
+    return var;
+  }
+
+ private:
+  static constexpr uint32_t kSize = 64;
+  static_assert(base::bits::IsPowerOfTwo(kSize));
+  static_assert(kSize <= kBitsPerByte * sizeof(uint64_t));
+
+  struct Entry {
+    const AstRawString* name;
+    Variable* var;
+  };
+  Entry entries_[kSize];
+  uint64_t valid_ = 0;
+};
+
 bool DeclarationScope::AllocateVariables(ParseInfo* info) {
   // Module variables must be allocated before variable resolution
   // to ensure that UpdateNeedsHoleCheck() can detect import variables.
@@ -1476,7 +1513,8 @@ bool DeclarationScope::AllocateVariables(ParseInfo* info) {
     return false;
   }
 
-  if (!ResolveVariablesRecursively(info->scope())) {
+  ScopeLookupCache cache;
+  if (!ResolveVariablesRecursively(info->scope(), &cache)) {
     DCHECK(info->pending_error_handler()->has_pending_error());
     return false;
   }
@@ -1752,34 +1790,45 @@ void Scope::AnalyzePartially(DeclarationScope* max_outer_scope,
                              AstNodeFactory* ast_node_factory,
                              UnresolvedList* new_unresolved_list,
                              bool maybe_in_arrowhead) {
-  this->ForEach([max_outer_scope, ast_node_factory, new_unresolved_list,
-                 maybe_in_arrowhead](Scope* scope) {
+  ScopeLookupCache cache;
+  Scope* const outer_scope_end = max_outer_scope->outer_scope();
+
+  this->ForEach([&cache, max_outer_scope, outer_scope_end, ast_node_factory,
+                 new_unresolved_list, maybe_in_arrowhead](Scope* scope) {
     // Functions inside arrowheads may have already been lazily parsed. Their
     // unresolved variables were already resolved against their own scope, so
     // continue resolving them from their outer scope.
     bool was_lazily_parsed = WasLazilyParsed(scope);
+    USE(max_outer_scope);
     DCHECK_IMPLIES(was_lazily_parsed, max_outer_scope->is_arrow_scope());
     Scope* lookup_scope = was_lazily_parsed ? scope->outer_scope() : scope;
 
+    cache.Reset();
     for (VariableProxy* proxy = scope->unresolved_list_.first();
          proxy != nullptr; proxy = proxy->next_unresolved()) {
       if (proxy->is_removed_from_unresolved()) continue;
       DCHECK(!proxy->is_resolved());
       const AstRawString* name = proxy->raw_name();
-      Variable* var =
-          Lookup<kParsedScope, false>(proxy, name, name->Hash(), lookup_scope,
-                                      max_outer_scope->outer_scope(), nullptr);
+      uint32_t hash = name->Hash();
+      // Without access position tracking, the lookup depends on `proxy` only
+      // through is_assigned(), which is applied per proxy below and reaches
+      // shadowed variables via local_if_not_shadowed().
+      Variable* var = cache.Lookup(name, hash, [&] {
+        Variable* found = Lookup<kParsedScope, false>(
+            proxy, name, hash, lookup_scope, outer_scope_end, nullptr);
+        if (found != nullptr) found->set_is_used();
+        return found;
+      });
       if (var == nullptr) {
         // Don't copy unresolved references to the script scope, unless it's a
         // reference to a private name or method. In that case keep it so we
         // can fail later.
-        if (!max_outer_scope->outer_scope()->is_script_scope() ||
-            maybe_in_arrowhead) {
+        if (!outer_scope_end->is_script_scope() || maybe_in_arrowhead) {
           VariableProxy* copy = ast_node_factory->CopyVariableProxy(proxy);
           new_unresolved_list->Add(copy);
         }
       } else {
-        var->set_is_used();
+        DCHECK(var->is_used());
         if (proxy->is_assigned()) var->SetMaybeAssigned();
       }
     }
@@ -2599,37 +2648,43 @@ void Scope::ResolveTo(VariableProxy* proxy, Variable* var,
   proxy->BindTo(var);
 }
 
-void Scope::ResolvePreparsedVariable(VariableProxy* proxy, Scope* scope,
-                                     Scope* end) {
-  const AstRawString* name = proxy->raw_name();
-  uint32_t hash = name->Hash();
-  uint64_t filter_mask = VariableMap::FilterMask(hash);
-  // Resolve the variable in all parsed scopes to force context allocation.
-  for (Scope* s = scope->outer_scope_; s != end; s = s->outer_scope_) {
-    Variable* var = s->LookupLocal(name, hash, filter_mask);
-    if (var != nullptr) {
-      var->set_is_used();
-      if (!var->is_dynamic()) {
-        var->ForceContextAllocation();
-        if (proxy->is_assigned()) var->SetMaybeAssigned();
-        return;
+void Scope::ResolvePreparsedVariables(Scope* end, ScopeLookupCache* cache) {
+  DCHECK(WasLazilyParsed(this));
+  DCHECK_EQ(variables_.occupancy(), 0);
+  DCHECK(!unresolved_list_.is_empty());
+  // Resolve in all parsed scopes except for the script scope.
+  if (!end->is_script_scope()) end = end->outer_scope();
+  if (outer_scope_ == end) return;
+
+  cache->Reset();
+  for (VariableProxy* proxy : unresolved_list_) {
+    const AstRawString* name = proxy->raw_name();
+    uint32_t hash = name->Hash();
+    Variable* var = cache->Lookup(name, hash, [&]() -> Variable* {
+      uint64_t filter_mask = VariableMap::FilterMask(hash);
+      // Resolve the variable in all parsed scopes to force context allocation.
+      for (Scope* s = outer_scope_; s != end; s = s->outer_scope_) {
+        Variable* found = s->LookupLocal(name, hash, filter_mask);
+        if (found != nullptr) {
+          found->set_is_used();
+          if (!found->is_dynamic()) {
+            found->ForceContextAllocation();
+            return found;
+          }
+        }
       }
-    }
+      return nullptr;
+    });
+    if (var != nullptr && proxy->is_assigned()) var->SetMaybeAssigned();
   }
 }
 
-bool Scope::ResolveVariablesRecursively(Scope* end) {
+bool Scope::ResolveVariablesRecursively(Scope* end, ScopeLookupCache* cache) {
   // Lazy parsed declaration scopes are already partially analyzed. If there are
   // unresolved references remaining, they just need to be resolved in outer
   // scopes.
   if (WasLazilyParsed(this)) {
-    DCHECK_EQ(variables_.occupancy(), 0);
-    // Resolve in all parsed scopes except for the script scope.
-    if (!end->is_script_scope()) end = end->outer_scope();
-
-    for (VariableProxy* proxy : unresolved_list_) {
-      ResolvePreparsedVariable(proxy, this, end);
-    }
+    if (!unresolved_list_.is_empty()) ResolvePreparsedVariables(end, cache);
   } else {
     // Resolve unresolved variables for this scope.
     for (VariableProxy* proxy : unresolved_list_) {
@@ -2639,7 +2694,7 @@ bool Scope::ResolveVariablesRecursively(Scope* end) {
     // Resolve unresolved variables for inner scopes.
     for (Scope* scope = inner_scope_; scope != nullptr;
          scope = scope->sibling_) {
-      if (!scope->ResolveVariablesRecursively(end)) return false;
+      if (!scope->ResolveVariablesRecursively(end, cache)) return false;
     }
   }
   return true;
