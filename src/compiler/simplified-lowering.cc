@@ -3844,10 +3844,7 @@ class RepresentationSelector {
       }
       case IrOpcode::kSpeculativeBigIntDivide:
       case IrOpcode::kSpeculativeBigIntModulus: {
-        if (truncation.IsUnused() && BothInputsAre(node, Type::BigInt())) {
-          VisitUnused<T>(node);
-          return;
-        }
+        // A zero divisor must still throw if the result is unused.
         BigIntOperationHint hint = BigIntOperationHintOf(node->op());
         switch (hint) {
           case BigIntOperationHint::kBigInt64: {
