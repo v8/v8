@@ -294,7 +294,6 @@ INCOMPATIBLE_FLAGS_PER_VARIANT = {
     "assert_types": [
         "--concurrent-recompilation",
         "--stress_concurrent_inlining",
-        "--hole-fuzzing",
     ],
     "wasm_assert_types": [
         # 'wasm_assert_types' disables Liftoff, which conflicts with flags that

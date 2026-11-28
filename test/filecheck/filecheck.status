@@ -10,6 +10,9 @@
 
   # Tests for d8 CLI flags where compiler variants do not apply.
   'd8-disallow-shell': [PASS, NO_VARIANTS],
+
+  # This PoC only reaches a hole's payload in the default variant.
+  'crash/regress-590791360': [PASS, NO_VARIANTS],
 }],
 
 ['variant == code_serializer', {
@@ -23,11 +26,17 @@
 }],  # not has_webassembly or variant == jitless
 
 ['not has_turbofan or variant in (jitless, nooptimization)', {
+  'crash/hole-fuzzing-payload-access': [SKIP],
+  'crash/regress-562551197': [SKIP],
   'deopt-now-fuzzing': [SKIP],
   'js-wasm-wrapper-inlining-lazy-deopt': [SKIP],
   'js-wasm-wrapper-inlining-eager-deopt': [SKIP],
   'js-wasm-wrapper-inlining-type-combos': [SKIP],
 }],  # not has_turbofan or variant in (jitless, nooptimization)
+
+['not has_maglev', {
+  'crash/regress-590791360': [SKIP],
+}],  # not has_maglev
 
 ['variant == jitless', {
   # Deopt tests are not supported in jitless mode.
@@ -38,6 +47,9 @@
 }], # variant == jitless
 
 ['single_generation', {
+  # Relies on allocation site tracking, which is disabled in single generation.
+  'crash/regress-562551197': [SKIP],
+
   # TODO(42204563): These tests rely on the shared heap which is incompatible
   # with single generation.
   'wasm/pause': [SKIP],
@@ -67,6 +79,21 @@
 
 ['not sandbox', {
   'wasm/regress-509312806': [SKIP],
+}],
+
+['system != linux', {
+  # --hole-fuzzing is only available on Linux.
+  'crash/hole-fuzzing*': [SKIP],
+  'crash/regress-562551197': [SKIP],
+  'crash/regress-590187664': [SKIP],
+  'crash/regress-590791360': [SKIP],
+}],
+
+['simulator_run', {
+  # In simulators, JIT/builtin trap instructions call C++ UNREACHABLE() ->
+  # OS::Abort() rather than raising a host SIGTRAP.
+  'crash/regress-562551197': [SKIP],
+  'crash/regress-590187664': [SKIP],
 }],
 
 ['not memory_corruption_api', {

@@ -266,7 +266,7 @@ class TestCase(object):
     def remove_ignored_flags(flags):
       # TODO(500181840): remove if/when --fuzzing no longer influences the flag
       # processing mode.
-      if "--fuzzing" in flags:
+      if "--fuzzing" in flags or "--hole-fuzzing" in flags:
         return []
       flags = remove_flags_after(
           flags, "--flag-processing-mode=ignore-contradictions")

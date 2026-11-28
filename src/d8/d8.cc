@@ -7454,6 +7454,7 @@ bool Shell::SetOptions(int argc, char* argv[]) {
                FlagMatches("--sandbox-fuzzing", &argv[i], KeepFlag{true}) ||
                FlagMatches("--sandbox-trap-fuzzing", &argv[i],
                            KeepFlag{true}) ||
+               FlagMatches("--hole-fuzzing", &argv[i], KeepFlag{true}) ||
                FlagMatches("--allow-natives-for-differential-fuzzing", &argv[i],
                            KeepFlag{true})) {
       // Match --fuzzing and all V8 flags that imply --fuzzing. V8 flag

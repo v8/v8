@@ -21,6 +21,7 @@
 #include "src/debug/debug.h"
 #include "src/deoptimizer/deoptimizer.h"
 #include "src/execution/frames.h"
+#include "src/execution/hole-fuzzing.h"
 #include "src/execution/isolate.h"
 #include "src/execution/simulator.h"
 #include "src/flags/flags.h"
@@ -152,7 +153,7 @@ void V8::InitializePlatformForTesting(v8::Platform* platform) {
 
 namespace {
 base::AbortMode ChooseAbortMode() {
-  if (v8_flags.sandbox_fuzzing || v8_flags.hole_fuzzing) {
+  if (v8_flags.sandbox_fuzzing) {
     // In this mode, controlled crashes are harmless. Furthermore, DCHECK
     // failures should be ignored (and execution should continue past them) as
     // they may otherwise hide issues.
@@ -164,6 +165,11 @@ base::AbortMode ChooseAbortMode() {
     // sandbox regression tests, which should "pass" if they crash in a
     // controlled fashion (e.g. in a SBXCHECK).
     return base::AbortMode::kExitWithSuccessAndIgnoreDcheckFailures;
+  }
+  if (v8_flags.hole_fuzzing) {
+    // Same as --sandbox-fuzzing, but checked after --sandbox-testing so that
+    // combining --sandbox-testing --hole-fuzzing preserves exit-0 semantics.
+    return base::AbortMode::kExitWithFailureAndIgnoreDcheckFailures;
   }
   if (v8_flags.fuzzing || v8_flags.allow_natives_for_differential_fuzzing ||
       v8_flags.run_as_security_poc || v8_flags.run_as_sandbox_security_poc) {
@@ -271,6 +277,8 @@ void V8::Initialize() {
     SandboxTesting::Enable(mode);
   }
 #endif  // V8_ENABLE_SANDBOX
+
+  if (v8_flags.hole_fuzzing) HoleFuzzing::InstallCrashFilter();
 
 #if defined(V8_USE_PERFETTO)
   if (perfetto::Tracing::IsInitialized() && v8_flags.perfetto_code_logger) {

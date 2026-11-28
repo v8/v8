@@ -350,6 +350,7 @@ DEFINE_IMPLICATION(run_as_security_poc, disallow_unsafe_flags)
 // LINT.IfChange(FuzzingImplications)
 DEFINE_IMPLICATION(sandbox_trap_fuzzing, sandbox_fuzzing)
 DEFINE_IMPLICATION(sandbox_fuzzing, fuzzing)
+DEFINE_IMPLICATION(hole_fuzzing, fuzzing)
 DEFINE_IMPLICATION(allow_natives_for_differential_fuzzing, fuzzing)
 DEFINE_IMPLICATION(fuzzing, disallow_unsafe_flags)
 // LINT.ThenChange(/src/d8/d8.cc:FuzzingImplications)
@@ -3694,10 +3695,12 @@ DEFINE_BOOL(
 
 DEFINE_BOOL(
     hole_fuzzing, false,
-    "Fuzzers use this flag to turn DCHECKs into NOPs  and CHECK failures into "
-    "silent exits. This is useful if we want to find memory corruption "
-    "primitives with a leaked hole, where the engine is already in a weird "
-    "state")
+    "Enable hole fuzzing mode (Linux only; implies --fuzzing), for finding "
+    "memory corruption primitives with a leaked hole (see %LeakHole), where "
+    "the engine is already in a weird state. DCHECK failures are ignored; "
+    "CHECK failures, traps, and accesses to unmapped hole payloads become "
+    "non-zero exits instead of crashes.")
+DEFINE_IMPLICATION(hole_fuzzing, unmap_holes)
 
 //
 // Sandbox-related flags.

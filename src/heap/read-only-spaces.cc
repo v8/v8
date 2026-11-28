@@ -33,6 +33,9 @@ namespace v8 {
 namespace internal {
 
 ReadOnlyArtifacts::~ReadOnlyArtifacts() {
+  // Unregister ReadOnlyHeap guard regions before freeing the backing pages.
+  read_only_heap_.reset();
+
   // SharedReadOnlySpace is aware that it doesn't actually own the pages.
   shared_read_only_space_->TearDown(nullptr);
 

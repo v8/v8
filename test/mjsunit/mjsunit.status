@@ -156,9 +156,10 @@
   # CRASH. See unittests.status for details (v8:13945).
   'verify-check-false': [FAIL, NO_VARIANTS, ['official_build', CRASH]],
   'verify-assert-false': [NO_VARIANTS, ['mode == release and dcheck_always_on == False', PASS], ['mode == debug', FAIL]],
-  'compiler/constant-field-hole-crash': [FAIL, NO_VARIANTS, ['official_build', CRASH]],
-  'maglev/constant-field-hole-crash': [FAIL, NO_VARIANTS, ['official_build', CRASH]],
-  'maglev/regress-590080869': [FAIL, NO_VARIANTS],
+  # --hole-fuzzing is only available on Linux.
+  'compiler/constant-field-hole-crash': [FAIL, NO_VARIANTS, ['official_build', CRASH], ['system != linux', SKIP]],
+  'maglev/constant-field-hole-crash': [FAIL, NO_VARIANTS, ['official_build', CRASH], ['system != linux', SKIP]],
+  'maglev/regress-590080869': [FAIL, NO_VARIANTS, ['system != linux', SKIP]],
 
   ##############################################################################
   # Tests with different versions for release and debug.
@@ -174,6 +175,9 @@
 
   # This test should always fail: %AssertNotPeeled() in a peeled loop.
   'turbolev/assert-not-peeled-fail': [FAIL],
+
+  # --hole-fuzzing is only available on Linux.
+  'hole-fuzzing': [PASS, ['system != linux', SKIP]],
 
   # This test variant makes only sense on arm.
   'math-floor-of-div-nosudiv': [PASS, SLOW, ['arch not in [arm, arm64]', SKIP]],
@@ -1413,6 +1417,7 @@
 
   # These tests rely on TurboFan being enabled and suppress flag contradiction
   # checks (--flag-processing-mode=ignore-contradictions or --fuzzing).
+  'compiler/constant-field-hole-crash': [SKIP],
   'ensure-growing-store-learns': [SKIP],
   'regress/regress-390675705': [SKIP],
 

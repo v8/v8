@@ -1848,6 +1848,8 @@ filegroup(
         "src/execution/frames-inl.h",
         "src/execution/futex-emulation.cc",
         "src/execution/futex-emulation.h",
+        "src/execution/hole-fuzzing.cc",
+        "src/execution/hole-fuzzing.h",
         "src/execution/interrupts-scope.cc",
         "src/execution/interrupts-scope.h",
         "src/execution/isolate.cc",
