@@ -173,7 +173,14 @@ class V8_EXPORT_PRIVATE MemoryChunk final {
 
   template <typename HeapObject>
   V8_INLINE static MemoryChunk* FromHeapObject(Tagged<HeapObject> object) {
-    return FromAddress(object.ptr());
+    Address addr = object.ptr();
+#if defined(V8_ENABLE_DIRECT_HANDLE) && \
+    (defined(__clang__) || defined(__GNUC__))
+    // Keep the unmasked HeapObject pointer `addr` live so CSE cannot drop it
+    // when hoisting the derived MemoryChunk* across a GC-triggering call.
+    asm volatile("" : : "r"(addr));
+#endif
+    return FromAddress(addr);
   }
 
   MemoryChunk(MainThreadFlags flags, BasePage* metadata);
