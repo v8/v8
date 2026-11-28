@@ -191,7 +191,7 @@ deps = {
   'build':
     Var('chromium_url') + '/chromium/src/build.git' + '@' + '16d42015e68e44f3d1f2b3a8c35cfa461e59a225',
   'buildtools':
-    Var('chromium_url') + '/chromium/src/buildtools.git' + '@' + '9810deffc0b8f7e8b275fe337231faa810b9358c',
+    Var('chromium_url') + '/chromium/src/buildtools.git' + '@' + '828c029ac3a096297bb43eab03549e904a5fe488',
   'buildtools/linux64': {
     'packages': [
       {
@@ -366,7 +366,7 @@ deps = {
   'third_party/jsoncpp/src':
     Var('chromium_url') + '/external/github.com/open-source-parsers/jsoncpp.git'+ '@' + '93acc7b155048f1a66c43235cc205519f1e7a6ea',
   'third_party/libc++/src':
-    Var('chromium_url') + '/external/github.com/llvm/llvm-project/libcxx.git' + '@' + '3630ae896fdab3325484a41118f46672c564d6e9',
+    Var('chromium_url') + '/external/github.com/llvm/llvm-project/libcxx.git' + '@' + '94b3fb7cac4a5fbf7353ff26e6f23adf4ea7dbe8',
   'third_party/libc++abi/src':
     Var('chromium_url') + '/external/github.com/llvm/llvm-project/libcxxabi.git' + '@' + '53d9d9a264e0f2526e6dd8f2eba3a0d6cb2c3d2f',
   'third_party/libpfm4':
