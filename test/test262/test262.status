@@ -1077,4 +1077,12 @@
 }],
 # End roll-watcher patch
 ####
+
+####
+# Roll-watcher patch
+[ALWAYS, {
+  'built-ins/String/prop-desc': [SKIP],
+}],
+# End roll-watcher patch
+####
 ]
