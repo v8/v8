@@ -33,6 +33,7 @@
 #include "src/logging/counters.h"
 #include "src/logging/log.h"
 #include "src/objects/objects-inl.h"
+#include "src/sandbox/hardware-support.h"
 #include "src/snapshot/embedded/embedded-data-inl.h"
 #include "src/tracing/trace-event.h"
 #include "src/utils/ostreams.h"
@@ -1534,6 +1535,16 @@ WasmCode* NativeModule::PublishCodeLocked(std::unique_ptr<WasmCode> owned_code,
 
   if (should_update_code_table(code, prior_code, for_deopt)) {
     code_table_[slot_idx] = code;
+    if (prior_code && prior_code->is_turbofan() && !code->is_turbofan()) {
+      // Stale Liftoff frames may have raised the budget while top-tier code
+      // existed (see Runtime_WasmTriggerTierUp). A deopt replaces the code of
+      // every inlined function, so reset the budget here rather than only for
+      // the deoptimizing function.
+      AllowSandboxAccess sandbox_access_for_write(
+          "Writing in-sandbox tiering budget. Not reading any untrusted data.");
+      tiering_budgets_[slot_idx].store(v8_flags.wasm_tiering_budget,
+                                       std::memory_order_relaxed);
+    }
     if (prior_code) {
       // Code in the code table is always live, so `AddRef` can be used instead
       // of `AddRefIfNotDying`.
@@ -2841,6 +2852,12 @@ void NativeModule::RemoveCompiledCode(RemoveFilter filter) {
     for (uint32_t i = 0; i < num_functions; i++) {
       WasmCode* code = code_table_[i];
       if (code && ShouldRemoveCode(code, filter)) {
+        // Stale Liftoff frames may have raised the budget while top-tier
+        // code existed (see Runtime_WasmTriggerTierUp).
+        if (code->is_turbofan()) {
+          tiering_budgets_[i].store(v8_flags.wasm_tiering_budget,
+                                    std::memory_order_relaxed);
+        }
         code_table_[i] = nullptr;
         // Add the code to the {WasmCodeRefScope}, so the ref count cannot drop
         // to zero here. It might in the {WasmCodeRefScope} destructor, though.

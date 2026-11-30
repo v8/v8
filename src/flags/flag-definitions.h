@@ -2092,6 +2092,7 @@ DEFINE_NEG_NEG_IMPLICATION(liftoff, wasm_dynamic_tiering)
 DEFINE_BOOL(wasm_sync_tier_up, false, "run Wasm tier up jobs synchronously")
 DEFINE_INT(wasm_tiering_budget, 13'000'000,
            "budget for dynamic tiering (rough approximation of bytes executed")
+DEFINE_MIN_VALUE_IMPLICATION(wasm_tiering_budget, 1)
 DEFINE_SMI(wasm_wrapper_tiering_budget, wasm::kGenericWrapperBudget,
            "budget for wrapper tierup (number of calls until tier-up)")
 DEFINE_MIN_VALUE_IMPLICATION(wasm_wrapper_tiering_budget, 1)

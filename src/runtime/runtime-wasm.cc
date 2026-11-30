@@ -649,6 +649,20 @@ RUNTIME_FUNCTION(Runtime_WasmTriggerTierUp) {
           wasm::defined_function_index(trusted_data->module(), func_index);
       trusted_data->tiering_budget_array()[array_index].store(
           v8_flags.wasm_tiering_budget, std::memory_order_relaxed);
+    } else if (trusted_data->native_module()->HasCodeWithTier(
+                   func_index, wasm::ExecutionTier::kTurbofan)) {
+      // This Liftoff activation outlived the publication of top-tier code
+      // (e.g. an interpreter loop). It only needs to come back for
+      // interrupts (dynamic tiering omits loop stack checks), so refill a
+      // larger budget instead of requesting tier-up again.
+      constexpr int64_t kStaleLiftoffBudgetFactor = 16;
+      uint32_t budget = static_cast<uint32_t>(
+          std::min(int64_t{kMaxInt},
+                   kStaleLiftoffBudgetFactor * v8_flags.wasm_tiering_budget));
+      int array_index =
+          wasm::defined_function_index(trusted_data->module(), func_index);
+      trusted_data->tiering_budget_array()[array_index].store(
+          budget, std::memory_order_relaxed);
     } else {
       wasm::TriggerTierUp(isolate, trusted_data, func_index);
     }
