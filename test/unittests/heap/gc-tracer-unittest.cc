@@ -6,8 +6,11 @@
 
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <optional>
+#include <vector>
 
+#include "include/v8-metrics.h"
 #include "src/base/platform/platform.h"
 #include "src/common/globals.h"
 #include "src/execution/isolate.h"
@@ -623,6 +626,78 @@ TEST_F(GCTracerTest, CyclePriorities) {
   i_isolate()->SetPriority(Priority::kUserBlocking);
   i_isolate()->SetPriority(Priority::kUserVisible);
   EXPECT_FALSE(tracer->current_.priority.has_value());
+}
+
+namespace {
+
+class FullCycleMetricsRecorder final : public v8::metrics::Recorder {
+ public:
+  void AddMainThreadEvent(const v8::metrics::GarbageCollectionFullCycle& event,
+                          ContextId context_id) override {
+    events_.push_back(event);
+  }
+
+  const std::vector<v8::metrics::GarbageCollectionFullCycle>& events() const {
+    return events_;
+  }
+
+ private:
+  std::vector<v8::metrics::GarbageCollectionFullCycle> events_;
+};
+
+}  // namespace
+
+TEST_F(GCTracerTest, FullCycleMetricsEndObjectSizeExceedsStart) {
+  if (v8_flags.stress_incremental_marking) return;
+  auto recorder = std::make_shared<FullCycleMetricsRecorder>();
+  isolate()->SetMetricsRecorder(recorder);
+
+  Heap* heap = i_isolate()->heap();
+  GCTracer* tracer = heap->tracer();
+  tracer->ResetForTesting();
+
+  // Case 1: end_object_size > start_object_size (e.g. alignment fillers added
+  // during compaction). bytes_freed and derived rates must clamp to 0.
+  StartTracing(tracer, GarbageCollector::MARK_COMPACTOR,
+               StartTracingMode::kAtomic);
+  tracer->current_.start_object_size = 1000;
+  tracer->current_.end_object_size = 1008;
+  tracer->current_.scopes[GCTracer::Scope::MARK_COMPACTOR] =
+      base::TimeDelta::FromMicroseconds(100);
+  StopTracing(heap, GarbageCollector::MARK_COMPACTOR);
+
+  ASSERT_EQ(1u, recorder->events().size());
+  {
+    const v8::metrics::GarbageCollectionFullCycle& event =
+        recorder->events().back();
+    EXPECT_EQ(1000, event.objects.bytes_before);
+    EXPECT_EQ(1008, event.objects.bytes_after);
+    EXPECT_EQ(0, event.objects.bytes_freed);
+    EXPECT_DOUBLE_EQ(0.0, event.collection_rate_in_percent);
+    EXPECT_DOUBLE_EQ(0.0, event.efficiency_in_bytes_per_us);
+    EXPECT_DOUBLE_EQ(0.0, event.main_thread_efficiency_in_bytes_per_us);
+  }
+
+  // Case 2: start_object_size > end_object_size reports normal freed bytes.
+  StartTracing(tracer, GarbageCollector::MARK_COMPACTOR,
+               StartTracingMode::kAtomic);
+  tracer->current_.start_object_size = 1000;
+  tracer->current_.end_object_size = 600;
+  tracer->current_.scopes[GCTracer::Scope::MARK_COMPACTOR] =
+      base::TimeDelta::FromMicroseconds(100);
+  StopTracing(heap, GarbageCollector::MARK_COMPACTOR);
+
+  ASSERT_EQ(2u, recorder->events().size());
+  {
+    const v8::metrics::GarbageCollectionFullCycle& event =
+        recorder->events().back();
+    EXPECT_EQ(1000, event.objects.bytes_before);
+    EXPECT_EQ(600, event.objects.bytes_after);
+    EXPECT_EQ(400, event.objects.bytes_freed);
+    EXPECT_DOUBLE_EQ(0.4, event.collection_rate_in_percent);
+    EXPECT_DOUBLE_EQ(4.0, event.efficiency_in_bytes_per_us);
+    EXPECT_DOUBLE_EQ(4.0, event.main_thread_efficiency_in_bytes_per_us);
+  }
 }
 
 }  // namespace v8::internal

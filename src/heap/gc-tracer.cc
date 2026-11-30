@@ -1721,10 +1721,14 @@ void GCTracer::ReportFullCycleToRecorder() {
       incremental_sweeping.InMicroseconds();
 
   // Objects:
+  // `end_object_size` can exceed `start_object_size`, e.g. when compaction
+  // inserts alignment fillers on previously swept pages.
   event.objects.bytes_before = current_.start_object_size;
   event.objects.bytes_after = current_.end_object_size;
   event.objects.bytes_freed =
-      current_.start_object_size - current_.end_object_size;
+      current_.start_object_size > current_.end_object_size
+          ? current_.start_object_size - current_.end_object_size
+          : 0U;
   // Memory:
   event.memory.bytes_before = current_.start_memory_size;
   event.memory.bytes_after = current_.end_memory_size;
