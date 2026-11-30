@@ -1074,16 +1074,15 @@ CALLBACK(CreateTraversal) {
   if (!RequireArguments(info, 1)) return;
   Node* root = ToNodeOrThrow(info, info[0], "parameter 1");
   if (!root) return;
-  double what_to_show = 0xFFFFFFFF;
+  uint32_t what_to_show = 0xFFFFFFFFu;
   if (info.Length() > 1 && !info[1]->IsUndefined() &&
-      !ToNumber(info, info[1], &what_to_show)) {
+      !info[1]->Uint32Value(isolate->GetCurrentContext()).To(&what_to_show)) {
     return;
   }
   Local<Value> filter;
   if (info.Length() > 2) filter = info[2];
-  Return(info, MakeGarbageCollected<Traversal>(
-                   isolate, isolate, interface, root,
-                   static_cast<uint32_t>(what_to_show), filter));
+  Return(info, MakeGarbageCollected<Traversal>(isolate, isolate, interface,
+                                               root, what_to_show, filter));
 }
 
 // TreeWalker.nextNode()

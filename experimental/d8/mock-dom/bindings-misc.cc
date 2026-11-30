@@ -246,10 +246,17 @@ void ReturnIterator(const CallbackInfo& info, int kind) {
   }
   Local<Array> array = Array::New(isolate, items.data(), items.size());
   Local<Value> iterator_function;
+  if (!array->Get(context, Symbol::GetIterator(isolate))
+           .ToLocal(&iterator_function)) {
+    return;
+  }
+  if (!iterator_function->IsFunction()) {
+    ThrowTypeError(isolate,
+                   "Result of the Symbol.iterator method is not a function.");
+    return;
+  }
   Local<Value> iterator;
-  if (array->Get(context, Symbol::GetIterator(isolate))
-          .ToLocal(&iterator_function) &&
-      iterator_function.As<Function>()
+  if (iterator_function.As<Function>()
           ->Call(context, array, 0, nullptr)
           .ToLocal(&iterator)) {
     info.GetReturnValue().Set(iterator);

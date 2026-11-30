@@ -5,6 +5,8 @@
 #ifndef V8_EXPERIMENTAL_D8_MOCK_DOM_BINDINGS_H_
 #define V8_EXPERIMENTAL_D8_MOCK_DOM_BINDINGS_H_
 
+#include <cmath>
+#include <limits>
 #include <string>
 
 #include "experimental/d8/mock-dom/dom.h"
@@ -94,6 +96,18 @@ bool ToStringNullAsEmpty(const CallbackInfo& info, Local<Value> value,
 bool ToStringOrNull(const CallbackInfo& info, Local<Value> value, String* out);
 bool ToNumber(const CallbackInfo& info, Local<Value> value, double* out);
 bool ToInt(const CallbackInfo& info, Local<Value> value, int* out);
+
+// Converts a JS number from ToNumber() into an index in [0, limit), rejecting
+// NaN, infinities, negative values, and out-of-range doubles without invoking
+// float-to-integer UB.
+inline bool ToBoundedIndex(double value, size_t limit, size_t* out) {
+  if (!std::isfinite(value) || value < 0 ||
+      value >= static_cast<double>(limit)) {
+    return false;
+  }
+  *out = static_cast<size_t>(value);
+  return true;
+}
 
 // Returns the Node behind |value| or throws a TypeError naming |what|.
 Node* ToNodeOrThrow(const CallbackInfo& info, Local<Value> value,

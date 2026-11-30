@@ -1244,14 +1244,22 @@ bool ReplaceData(const CallbackInfo& info, CharacterData* node, double offset,
                  double count, const String& replacement) {
   Isolate* isolate = info.GetIsolate();
   std::u16string data = DataAsUtf16(node->data());
-  if (offset < 0 || offset > static_cast<double>(data.size())) {
+  if (!std::isfinite(offset) || offset < 0 ||
+      offset > static_cast<double>(data.size())) {
     ThrowDOMException(isolate, "IndexSizeError",
                       "The offset is larger than the data's length.");
     return false;
   }
   size_t start = static_cast<size_t>(offset);
-  size_t length = count < 0 ? data.size() : static_cast<size_t>(count);
-  if (start + length > data.size()) length = data.size() - start;
+  size_t remaining = data.size() - start;
+  size_t length = 0;
+  if (!std::isfinite(count)) {
+    length = count > 0 ? remaining : 0;
+  } else if (count < 0 || count >= static_cast<double>(remaining)) {
+    length = remaining;
+  } else {
+    length = static_cast<size_t>(count);
+  }
   data.replace(start, length, DataAsUtf16(replacement));
   node->SetData(isolate, MakeString(data));
   return true;
@@ -1306,13 +1314,23 @@ void InstallCharacterDataBindings(Isolate* isolate) {
         }
         std::u16string data =
             DataAsUtf16(Receiver<CharacterData>(info)->data());
-        if (offset < 0 || offset > static_cast<double>(data.size())) {
+        if (!std::isfinite(offset) || offset < 0 ||
+            offset > static_cast<double>(data.size())) {
           ThrowDOMException(info.GetIsolate(), "IndexSizeError",
                             "The offset is larger than the data's length.");
           return;
         }
-        Return(info, MakeString(data.substr(static_cast<size_t>(offset),
-                                            static_cast<size_t>(count))));
+        size_t start = static_cast<size_t>(offset);
+        size_t remaining = data.size() - start;
+        size_t length = 0;
+        if (std::isfinite(count) && count > 0) {
+          length = count >= static_cast<double>(remaining)
+                       ? remaining
+                       : static_cast<size_t>(count);
+        } else if (count > 0) {
+          length = remaining;
+        }
+        Return(info, MakeString(data.substr(start, length)));
       },
       2);
   DefineMethod(
@@ -1389,7 +1407,8 @@ void InstallCharacterDataBindings(Isolate* isolate) {
         if (!ToNumber(info, info[0], &offset)) return;
         CharacterData* node = Receiver<CharacterData>(info);
         std::u16string data = DataAsUtf16(node->data());
-        if (offset < 0 || offset > static_cast<double>(data.size())) {
+        if (!std::isfinite(offset) || offset < 0 ||
+            offset > static_cast<double>(data.size())) {
           ThrowDOMException(isolate, "IndexSizeError",
                             "The offset is larger than the Text node's "
                             "length.");
@@ -1490,7 +1509,8 @@ void InstallCollectionBindings(Isolate* isolate) {
           double index = 0;
           if (info.Length() > 0 && !ToNumber(info, info[0], &index)) return;
           Node* node =
-              index >= 0
+              std::isfinite(index) && index >= 0 &&
+                      index <= std::numeric_limits<uint32_t>::max()
                   ? Receiver<NodeList>(info)->item(static_cast<uint32_t>(index))
                   : nullptr;
           Return(info, node);

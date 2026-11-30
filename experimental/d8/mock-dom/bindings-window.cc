@@ -212,9 +212,11 @@ void InstallStorageBindings(Isolate* isolate) {
       [](const CallbackInfo& info) {
         double index = 0;
         if (info.Length() > 0 && !ToNumber(info, info[0], &index)) return;
-        ReturnOrNull(info, index < 0 ? String()
-                                     : Receiver<Storage>(info)->Key(
-                                           static_cast<uint32_t>(index)));
+        ReturnOrNull(info, std::isfinite(index) && index >= 0 &&
+                                   index <= std::numeric_limits<uint32_t>::max()
+                               ? Receiver<Storage>(info)->Key(
+                                     static_cast<uint32_t>(index))
+                               : String());
       },
       1);
   DefineMethod(

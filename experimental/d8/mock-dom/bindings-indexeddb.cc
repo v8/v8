@@ -1193,7 +1193,11 @@ void ReadRecords(const CallbackInfo& info, IDBObjectStore* store,
   if (all && !Arg(info, 1)->IsUndefined()) {
     double count = 0;
     if (!ToNumber(info, info[1], &count)) return;
-    if (count >= 1) limit = static_cast<size_t>(count);
+    if (std::isfinite(count) && count >= 1) {
+      limit = count >= static_cast<double>(std::numeric_limits<uint32_t>::max())
+                  ? kNoLimit
+                  : static_cast<size_t>(count);
+    }
   }
   std::vector<IDBKey> keys =
       KeysInRange(*store->data, index_data, range, limit);
@@ -1373,12 +1377,13 @@ void InstallStringListBindings(Isolate* isolate) {
         DOMStringList* list = Receiver<DOMStringList>(info);
         double index = 0;
         if (info.Length() > 0 && !ToNumber(info, info[0], &index)) return;
-        if (index < 0 || index >= list->items.size()) {
+        size_t i = 0;
+        if (!ToBoundedIndex(index, list->items.size(), &i)) {
           info.GetReturnValue().SetNull();
           return;
         }
-        info.GetReturnValue().Set(ToV8StringFromUtf8(
-            info.GetIsolate(), list->items[static_cast<size_t>(index)]));
+        info.GetReturnValue().Set(
+            ToV8StringFromUtf8(info.GetIsolate(), list->items[i]));
       },
       1);
   DefineMethod(
@@ -2158,13 +2163,16 @@ void InstallCursorBindings(Isolate* isolate) {
         if (!RequireArguments(info, 1) || !ToNumber(info, info[0], &count)) {
           return;
         }
-        if (!(count >= 1)) {
+        if (!std::isfinite(count) || count < 1) {
           ThrowTypeError(info.GetIsolate(),
                          "A count argument with value 0 (zero) was supplied, "
                          "must be greater than 0.");
           return;
         }
-        MoveCursor(info, IDBKey(), static_cast<int>(count));
+        int steps = count >= std::numeric_limits<int>::max()
+                        ? std::numeric_limits<int>::max()
+                        : static_cast<int>(count);
+        MoveCursor(info, IDBKey(), steps);
       },
       1);
   DefineMethod(

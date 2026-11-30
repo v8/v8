@@ -257,14 +257,13 @@ void InstallAttributeBindings(Isolate* isolate) {
         element->SynchronizeAttributes();
         double index = 0;
         if (info.Length() > 0 && !ToNumber(info, info[0], &index)) return;
-        if (index < 0 || index >= element->attributes().size()) {
+        size_t i = 0;
+        if (!ToBoundedIndex(index, element->attributes().size(), &i)) {
           info.GetReturnValue().SetNull();
           return;
         }
-        Return(info,
-               MakeGarbageCollected<Attr>(
-                   isolate, element,
-                   element->attributes()[static_cast<size_t>(index)].name));
+        Return(info, MakeGarbageCollected<Attr>(isolate, element,
+                                                element->attributes()[i].name));
       },
       1);
   DefineMethod(
@@ -391,11 +390,12 @@ void InstallTokenListBindings(Isolate* isolate) {
         DOMTokenList* list = Receiver<DOMTokenList>(info);
         double index = 0;
         if (info.Length() > 0 && !ToNumber(info, info[0], &index)) return;
-        if (index < 0 || index >= list->tokens().size()) {
+        size_t i = 0;
+        if (!ToBoundedIndex(index, list->tokens().size(), &i)) {
           info.GetReturnValue().SetNull();
           return;
         }
-        Return(info, list->tokens()[static_cast<size_t>(index)]);
+        Return(info, list->tokens()[i]);
       },
       1);
   DefineMethod(
@@ -536,11 +536,12 @@ void InstallStyleBindings(Isolate* isolate) {
         CSSStyleDeclaration* style = Receiver<CSSStyleDeclaration>(info);
         double index = 0;
         if (info.Length() > 0 && !ToNumber(info, info[0], &index)) return;
-        if (index < 0 || index >= style->properties().size()) {
+        size_t i = 0;
+        if (!ToBoundedIndex(index, style->properties().size(), &i)) {
           Return(info, String::Empty());
           return;
         }
-        Return(info, style->properties()[static_cast<size_t>(index)].name);
+        Return(info, style->properties()[i].name);
       },
       1);
   DefineMethod(
@@ -1321,7 +1322,14 @@ CALLBACK(HTMLElementConstructor) {
            .ToLocal(&prototype)) {
     return;
   }
-  if (wrapper->SetPrototype(context, prototype).IsNothing()) return;
+  bool set_ok = false;
+  if (!wrapper->SetPrototype(context, prototype).To(&set_ok) || !set_ok) {
+    if (!isolate->HasPendingException()) {
+      ThrowTypeError(isolate,
+                     "Failed to set prototype during custom element upgrade.");
+    }
+    return;
+  }
   info.GetReturnValue().Set(wrapper);
 }
 

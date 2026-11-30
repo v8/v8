@@ -4,7 +4,9 @@
 
 #include "experimental/d8/mock-dom/selector.h"
 
+#include <algorithm>
 #include <cstdlib>
+#include <limits>
 
 #include "experimental/d8/mock-dom/isolate-data.h"
 
@@ -281,10 +283,18 @@ class SelectorParser {
       simple->a = 2;
       simple->b = 0;
     } else {
+      auto parse_int = [](const std::string& text) {
+        char* end = nullptr;
+        long long value = std::strtoll(text.c_str(), &end, 10);
+        if (end == text.c_str()) return 0;
+        return static_cast<int>(
+            std::clamp<long long>(value, std::numeric_limits<int>::min(),
+                                  std::numeric_limits<int>::max()));
+      };
       size_t n = argument.find('n');
       if (n == std::string::npos) {
         simple->a = 0;
-        simple->b = std::atoi(argument.c_str());
+        simple->b = parse_int(argument);
       } else {
         std::string a = argument.substr(0, n);
         if (a.empty() || a == "+") {
@@ -292,10 +302,10 @@ class SelectorParser {
         } else if (a == "-") {
           simple->a = -1;
         } else {
-          simple->a = std::atoi(a.c_str());
+          simple->a = parse_int(a);
         }
         std::string b = argument.substr(n + 1);
-        simple->b = b.empty() ? 0 : std::atoi(b.c_str());
+        simple->b = b.empty() ? 0 : parse_int(b);
       }
     }
     return true;
@@ -463,8 +473,9 @@ int IndexAmongSiblings(Element* element, bool of_type, bool from_end) {
 
 bool MatchesNth(int index, int a, int b) {
   if (a == 0) return index == b;
-  int diff = index - b;
-  return diff % a == 0 && diff / a >= 0;
+  int64_t diff = static_cast<int64_t>(index) - static_cast<int64_t>(b);
+  int64_t step = a;
+  return diff % step == 0 && diff / step >= 0;
 }
 
 bool MatchesAttribute(Element* element, const Simple& simple) {

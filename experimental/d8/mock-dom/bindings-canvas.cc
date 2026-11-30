@@ -396,6 +396,11 @@ CALLBACK(CreateImageData) {
       !ToNumber(info, info[offset + 1], &height)) {
     return;
   }
+  if (!std::isfinite(width) || !std::isfinite(height)) {
+    ThrowDOMException(isolate, "IndexSizeError",
+                      "The source width or height is zero or too large.");
+    return;
+  }
   width = std::abs(std::floor(width));
   height = std::abs(std::floor(height));
   if (width == 0 || height == 0 || width * height > (1 << 26)) {
