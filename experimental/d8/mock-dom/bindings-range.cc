@@ -9,6 +9,7 @@
 // adjusted when the tree is mutated behind their back.
 
 #include <algorithm>
+#include <cmath>
 
 #include "experimental/d8/mock-dom/bindings.h"
 #include "experimental/d8/mock-dom/css.h"
@@ -180,12 +181,15 @@ class Range final : public ScriptWrappable {
     if (start_container == end_container &&
         start_container->IsCharacterData()) {
       std::u16string data = Utf16Data(start_container.Get());
-      return FromUtf16(data.substr(start_offset, end_offset - start_offset));
+      size_t from = std::min<size_t>(start_offset, data.size());
+      size_t to = std::max(from, std::min<size_t>(end_offset, data.size()));
+      return FromUtf16(data.substr(from, to - from));
     }
     std::u16string out;
     Node* node = start_container.Get();
     if (node->IsText()) {
-      out += Utf16Data(node).substr(start_offset);
+      std::u16string data = Utf16Data(node);
+      out += data.substr(std::min<size_t>(start_offset, data.size()));
       node = node->NextSkippingChildren(nullptr);
     } else {
       Node* child = ChildAt(node, start_offset);
@@ -200,7 +204,8 @@ class Range final : public ScriptWrappable {
       if (node->IsText()) out += Utf16Data(node);
     }
     if (end->IsText() && node == end) {
-      out += Utf16Data(end).substr(0, end_offset);
+      std::u16string data = Utf16Data(end);
+      out += data.substr(0, std::min<size_t>(end_offset, data.size()));
     }
     return FromUtf16(out);
   }
@@ -219,7 +224,9 @@ class Range final : public ScriptWrappable {
     auto take_text = [&](Node* node, uint32_t from, uint32_t to,
                          ContainerNode* into) {
       std::u16string data = Utf16Data(node);
-      to = std::min<uint32_t>(to, static_cast<uint32_t>(data.size()));
+      uint32_t length = static_cast<uint32_t>(data.size());
+      from = std::min(from, length);
+      to = std::max(from, std::min(to, length));
       if (into) {
         Node* copy = node->Clone(isolate, document, false);
         static_cast<CharacterData*>(copy)->SetData(
@@ -239,6 +246,7 @@ class Range final : public ScriptWrappable {
     }
 
     Node* common = CommonAncestor();
+    if (!common) return;
     // The children of |common| that are (partially) inside the range.
     Node* first_partial = nullptr;
     if (!start->Contains(end)) {
@@ -350,12 +358,14 @@ DOMRect* RangeRect(Isolate* isolate, Range* range) {
   FontMetrics(element, &char_width, &line_height);
   if (range->start_container->IsText()) {
     // Within a text node, characters advance by a fixed width on one line.
+    uint32_t length = NodeLength(range->start_container.Get());
+    uint32_t start = std::min(range->start_offset, length);
     uint32_t end = range->start_container == range->end_container
-                       ? range->end_offset
-                       : NodeLength(range->start_container.Get());
-    return MakeGarbageCollected<DOMRect>(
-        isolate, box.x + range->start_offset * char_width, box.y,
-        (end - range->start_offset) * char_width, line_height);
+                       ? std::max(start, std::min(range->end_offset, length))
+                       : length;
+    return MakeGarbageCollected<DOMRect>(isolate, box.x + start * char_width,
+                                         box.y, (end - start) * char_width,
+                                         line_height);
   }
   if (range->collapsed()) {
     return MakeGarbageCollected<DOMRect>(isolate, box.x, box.y, 0,
@@ -365,14 +375,24 @@ DOMRect* RangeRect(Isolate* isolate, Range* range) {
                                        box.height);
 }
 
+bool ValidateNodeOffset(Isolate* isolate, const Node* node, double value,
+                        uint32_t* out) {
+  if (!std::isfinite(value) || value < 0 || value > NodeLength(node)) {
+    ThrowDOMException(isolate, "IndexSizeError",
+                      "The offset is larger than the node's length.");
+    return false;
+  }
+  *out = static_cast<uint32_t>(value);
+  return true;
+}
+
 bool NodeAndOffset(const CallbackInfo& info, Node** node, uint32_t* offset) {
   if (!RequireArguments(info, 2)) return false;
   *node = ToNodeOrThrow(info, info[0], "parameter 1");
   if (!*node) return false;
-  double value;
-  if (!ToNumber(info, info[1], &value)) return false;
-  *offset = value > 0 ? static_cast<uint32_t>(value) : 0;
-  return true;
+  return info[1]
+      ->Uint32Value(info.GetIsolate()->GetCurrentContext())
+      .To(offset);
 }
 
 template <bool start>
@@ -465,10 +485,11 @@ CALLBACK(RangeInsertNode) {
     }
     // Split the text node at the start offset.
     std::u16string data = Utf16Data(start);
+    size_t offset = std::min<size_t>(range->start_offset, data.size());
     Node* tail = start->document()->CreateTextNode(
-        isolate, FromUtf16(data.substr(range->start_offset)));
+        isolate, FromUtf16(data.substr(offset)));
     static_cast<CharacterData*>(start)->SetData(
-        isolate, FromUtf16(data.substr(0, range->start_offset)));
+        isolate, FromUtf16(data.substr(0, offset)));
     parent->InsertBefore(isolate, tail, start->next_sibling(),
                          &exception_state);
     reference = tail;
@@ -706,15 +727,24 @@ class Selection final : public ScriptWrappable {
   }
 
   // Sets the selection to anchor..focus, which may be in either order.
+  // If anchor and focus are in different trees, collapses to focus so the
+  // underlying range never spans disconnected trees.
   void Set(Isolate* isolate, Node* anchor, uint32_t anchor_offset, Node* focus,
            uint32_t focus_offset) {
     Range* updated = MakeGarbageCollected<Range>(isolate, document_.Get());
-    backwards = anchor->Root() == focus->Root() &&
-                ComparePoints(anchor, anchor_offset, focus, focus_offset) > 0;
-    updated->start_container = backwards ? focus : anchor;
-    updated->start_offset = backwards ? focus_offset : anchor_offset;
-    updated->end_container = backwards ? anchor : focus;
-    updated->end_offset = backwards ? anchor_offset : focus_offset;
+    if (anchor->Root() != focus->Root()) {
+      backwards = false;
+      updated->start_container = focus;
+      updated->start_offset = focus_offset;
+      updated->end_container = focus;
+      updated->end_offset = focus_offset;
+    } else {
+      backwards = ComparePoints(anchor, anchor_offset, focus, focus_offset) > 0;
+      updated->start_container = backwards ? focus : anchor;
+      updated->start_offset = backwards ? focus_offset : anchor_offset;
+      updated->end_container = backwards ? anchor : focus;
+      updated->end_offset = backwards ? anchor_offset : focus_offset;
+    }
     range = updated;
     DidChange(isolate);
   }
@@ -838,12 +868,8 @@ void InstallSelectionBindings(Isolate* isolate) {
     if (!node) return;
     double offset = 0;
     if (info.Length() > 1 && !ToNumber(info, info[1], &offset)) return;
-    if (offset < 0 || offset > NodeLength(node)) {
-      ThrowDOMException(isolate, "IndexSizeError",
-                        "The offset is larger than the node's length.");
-      return;
-    }
-    uint32_t point = static_cast<uint32_t>(offset);
+    uint32_t point = 0;
+    if (!ValidateNodeOffset(isolate, node, offset, &point)) return;
     selection->Set(isolate, node, point, node, point);
   };
   DefineMethod(isolate, kSelection, "collapse", collapse, 1);
@@ -878,12 +904,12 @@ void InstallSelectionBindings(Isolate* isolate) {
         if (!node) return;
         double value = 0;
         if (info.Length() > 1 && !ToNumber(info, info[1], &value)) return;
-        offset = value > 0 ? static_cast<uint32_t>(value) : 0;
         if (!selection->range) {
           ThrowDOMException(isolate, "InvalidStateError",
                             "This Selection object doesn't have any Ranges.");
           return;
         }
+        if (!ValidateNodeOffset(isolate, node, value, &offset)) return;
         selection->Set(isolate, selection->anchor_node(),
                        selection->anchor_offset(), node, offset);
       },
@@ -902,15 +928,14 @@ void InstallSelectionBindings(Isolate* isolate) {
             !ToNumber(info, info[3], &focus_offset)) {
           return;
         }
-        if (anchor_offset < 0 || anchor_offset > NodeLength(anchor) ||
-            focus_offset < 0 || focus_offset > NodeLength(focus)) {
-          ThrowDOMException(isolate, "IndexSizeError",
-                            "The offset is larger than the node's length.");
+        uint32_t anchor_point = 0, focus_point = 0;
+        if (!ValidateNodeOffset(isolate, anchor, anchor_offset,
+                                &anchor_point) ||
+            !ValidateNodeOffset(isolate, focus, focus_offset, &focus_point)) {
           return;
         }
-        Receiver<Selection>(info)->Set(
-            isolate, anchor, static_cast<uint32_t>(anchor_offset), focus,
-            static_cast<uint32_t>(focus_offset));
+        Receiver<Selection>(info)->Set(isolate, anchor, anchor_point, focus,
+                                       focus_point);
       },
       4);
   DefineMethod(
