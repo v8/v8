@@ -224,7 +224,7 @@ std::vector<Address> MemoryMeasurement::StartProcessing() {
   processing_ = std::move(received_);
   for (const auto& request : processing_) {
     DirectHandle<WeakFixedArray> contexts = request.contexts;
-    const uint32_t contexts_len = contexts->ulength().value();
+    const uint32_t contexts_len = contexts->length().value();
     for (uint32_t i = 0; i < contexts_len; i++) {
       Tagged<HeapObject> context;
       if (contexts->get(i).GetHeapObject(&context)) {
@@ -348,7 +348,7 @@ void MemoryMeasurement::ReportResults() {
     v8::LocalVector<v8::Context> contexts(
         reinterpret_cast<v8::Isolate*>(isolate_));
     std::vector<size_t> size_in_bytes;
-    const uint32_t contexts_len = request.contexts->ulength().value();
+    const uint32_t contexts_len = request.contexts->length().value();
     DCHECK_EQ(request.sizes.size(), contexts_len);
     for (uint32_t i = 0; i < contexts_len; i++) {
       Tagged<HeapObject> raw_context;

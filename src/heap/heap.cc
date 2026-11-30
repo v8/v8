@@ -3124,7 +3124,7 @@ Tagged<FixedArrayBase> Heap::LeftTrimFixedArray(Tagged<FixedArrayBase> object,
   static_assert(offsetof(FixedArrayBase, length_) == kTaggedSize);
   static_assert(sizeof(FixedArrayBase) == 2 * kTaggedSize);
 
-  const uint32_t len = object->ulength().value();
+  const uint32_t len = object->length().value();
   DCHECK_LE(elements_to_trim, len);
 
   // Calculate location of new array start.
