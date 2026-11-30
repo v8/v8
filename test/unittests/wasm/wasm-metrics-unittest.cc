@@ -372,6 +372,16 @@ COMPILE_TEST(TestEventMetrics) {
   platform->ExecuteTasks();  // Complete pending tasks beyond compilation.
   CHECK_EQ(CompilationStatus::kFinished, status);
 
+  // V8 only measures durations with a high resolution clock. Otherwise the
+  // events keep the default duration of -1.
+  auto check_duration = [](int64_t duration_in_us) {
+    if (v8::base::TimeTicks::IsHighResolution()) {
+      CHECK_LE(0, duration_in_us);
+    } else {
+      CHECK_EQ(-1, duration_in_us);
+    }
+  };
+
   CHECK_EQ(1, recorder->module_decoded_.size());
   CHECK(recorder->module_decoded_.back().success);
   CHECK(recorder->module_decoded_.back().async);
@@ -380,7 +390,7 @@ COMPILE_TEST(TestEventMetrics) {
   CHECK_EQ(buffer.size(),
            recorder->module_decoded_.back().module_size_in_bytes);
   CHECK_EQ(1, recorder->module_decoded_.back().function_count);
-  CHECK_LE(0, recorder->module_decoded_.back().wall_clock_duration_in_us);
+  check_duration(recorder->module_decoded_.back().wall_clock_duration_in_us);
 
   CHECK_EQ(1, recorder->module_compiled_.size());
   CHECK(recorder->module_compiled_.back().success);
@@ -394,14 +404,15 @@ COMPILE_TEST(TestEventMetrics) {
   CHECK_LT(0, recorder->module_compiled_.back().code_size_in_bytes);
   CHECK_EQ(native_module->generated_code_size(),
            recorder->module_compiled_.back().code_size_in_bytes);
-  CHECK_LE(0, recorder->module_compiled_.back().wall_clock_duration_in_us);
+  check_duration(recorder->module_compiled_.back().wall_clock_duration_in_us);
 
   CHECK_EQ(1, recorder->module_instantiated_.size());
   CHECK(recorder->module_instantiated_.back().success);
   // We currently don't support true async instantiation.
   CHECK(!recorder->module_instantiated_.back().async);
   CHECK_EQ(0, recorder->module_instantiated_.back().imported_function_count);
-  CHECK_LE(0, recorder->module_instantiated_.back().wall_clock_duration_in_us);
+  check_duration(
+      recorder->module_instantiated_.back().wall_clock_duration_in_us);
 }
 
 }  // namespace v8::internal::wasm
