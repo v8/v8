@@ -2641,8 +2641,6 @@ DEFINE_DEVELOPER_FLAG(trace_parallel_scavenge, "trace parallel scavenge")
 DEFINE_EXPERIMENTAL_FEATURE(
     cppgc_young_generation,
     "run young generation garbage collections in Oilpan")
-// CppGC young generation (enables unified young heap) is based on Minor MS.
-DEFINE_IMPLICATION(cppgc_young_generation, minor_ms)
 // Unified young generation disables the unmodified wrapper reclamation
 // optimization.
 DEFINE_NEG_IMPLICATION(cppgc_young_generation, reclaim_unmodified_wrappers)
@@ -3878,8 +3876,8 @@ DEFINE_NEG_NEG_IMPLICATION(text_is_readable, partial_constant_pool)
 //
 DEFINE_DEVELOPER_FLAG(trace_minor_ms_parallel_marking,
                       "trace parallel marking for the young generation")
-DEFINE_EXPERIMENTAL_FEATURE(minor_ms, "perform young generation mark sweep GCs")
-DEFINE_IMPLICATION(minor_ms, page_promotion)
+DEFINE_BOOL_READONLY(minor_ms, false,
+                     "DEPRECATED. perform young generation mark sweep GCs")
 
 DEFINE_BOOL(concurrent_minor_ms_marking, true,
             "perform young generation marking concurrently")
@@ -3894,19 +3892,10 @@ DEFINE_BOOL_READONLY(
     black_allocated_pages, V8_ENABLE_BLACK_ALLOCATED_PAGES_BOOL,
     "allocate non-young objects during incremental marking on separate pages")
 
-#ifdef V8_ENABLE_STICKY_MARK_BITS
-#define V8_ENABLE_STICKY_MARK_BITS_BOOL true
-#if V8_ENABLE_BLACK_ALLOCATED_PAGES_BOOL
-#error "Black allocated pages are not supported with sticky mark bits"
-#endif  // V8_ENABLE_BLACK_ALLOCATED_PAGES_BOOL
-#else
 #define V8_ENABLE_STICKY_MARK_BITS_BOOL false
-#endif
-DEFINE_BOOL_READONLY(sticky_mark_bits, V8_ENABLE_STICKY_MARK_BITS_BOOL,
-                     "use sticky mark bits for separation of generations")
-DEFINE_IMPLICATION(sticky_mark_bits, minor_ms)
-// TODO(333906585): Copy mark bits and live bytes on compaction.
-DEFINE_NEG_IMPLICATION(sticky_mark_bits, compact)
+DEFINE_BOOL_READONLY(
+    sticky_mark_bits, false,
+    "DEPRECATED. use sticky mark bits for separation of generations")
 
 #ifndef DEBUG
 #define V8_MINOR_MS_CONCURRENT_MARKING_MIN_CAPACITY_DEFAULT 8
@@ -3930,7 +3919,6 @@ DEFINE_SIZE_T(minor_ms_min_lab_size_kb, 0,
 DEFINE_BOOL(
     handle_weak_ref_weakly_in_minor_gc, true,
     "Enables weak handling of WeakRef and FinalizationRegistry in minor GCs.")
-DEFINE_NEG_IMPLICATION(minor_ms, handle_weak_ref_weakly_in_minor_gc)
 DEFINE_NEG_IMPLICATION(scavenger_precise_object_pinning,
                        handle_weak_ref_weakly_in_minor_gc)
 DEFINE_NEG_IMPLICATION(scavenger_conservative_object_pinning,

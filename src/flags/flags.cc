@@ -1552,7 +1552,6 @@ void FlagList::ResolveContradictionsWhenFuzzing() {
                 turboshaft_assert_types);
   CONTRADICTION(turboshaft, stress_concurrent_inlining);
   CONTRADICTION(turboshaft, stress_concurrent_inlining_attach_code);
-  CONTRADICTION(minor_ms, handle_weak_ref_weakly_in_minor_gc);
 
   // These stresses enable additional CHECKs that are classified as
   // non-issues by the sandbox fuzzer crash filters, and hence may result in
