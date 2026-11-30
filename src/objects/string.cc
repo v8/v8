@@ -2122,7 +2122,7 @@ ExternalStringResourceWrapper* ExternalStringResourceWrapper::New(
   static_assert(sizeof(resource_) == sizeof(Address));
   DCHECK(AllowGarbageCollection::IsAllowed());
   return cppgc::MakeGarbageCollected<ExternalStringResourceWrapper>(
-      isolate->heap()->cpp_heap()->GetAllocationHandle());
+      isolate->heap()->v8_cpp_heap()->GetAllocationHandle());
 }
 
 ExternalStringResourceWrapper::~ExternalStringResourceWrapper() {

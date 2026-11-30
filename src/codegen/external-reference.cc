@@ -689,7 +689,7 @@ class GCedBuffer final : public cppgc::GarbageCollected<GCedBuffer> {
 
 void* allocate_buffer_impl(Isolate* isolate, uint32_t size) {
   void* result = cppgc::MakeGarbageCollected<GCedBuffer>(
-      isolate->heap()->cpp_heap()->GetAllocationHandle(),
+      isolate->heap()->v8_cpp_heap()->GetAllocationHandle(),
       cppgc::AdditionalBytes(size));
   CHECK_NOT_NULL(result);
 #ifdef V8_ENABLE_SANDBOX_HARDWARE_SUPPORT

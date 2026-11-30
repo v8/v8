@@ -1182,6 +1182,7 @@ class Heap final {
   // ===========================================================================
 
   v8::CppHeap* cpp_heap() const { return cpp_heap_; }
+  v8::CppHeap* v8_cpp_heap() const { return cpp_heap_; }
 
   // Returns the isolate that the CppHeap which allocated the cppgc object
   // `object` is attached to, or null once it's detached (e.g. in its final GC

@@ -44,7 +44,7 @@ void MicrotaskQueue::SetUpDefaultMicrotaskQueue(Isolate* isolate) {
   DCHECK_NULL(isolate->default_microtask_queue());
 
   cppgc::AllocationHandle& handle =
-      isolate->heap()->cpp_heap()->GetAllocationHandle();
+      isolate->heap()->v8_cpp_heap()->GetAllocationHandle();
   MicrotaskQueue* microtask_queue =
       cppgc::MakeGarbageCollected<MicrotaskQueue>(handle);
   isolate->RegisterMicrotaskQueue(microtask_queue);
@@ -56,7 +56,7 @@ MicrotaskQueue* MicrotaskQueue::New(Isolate* isolate) {
   DCHECK_NOT_NULL(isolate->default_microtask_queue());
 
   cppgc::AllocationHandle& handle =
-      isolate->heap()->cpp_heap()->GetAllocationHandle();
+      isolate->heap()->v8_cpp_heap()->GetAllocationHandle();
   MicrotaskQueue* microtask_queue =
       cppgc::MakeGarbageCollected<MicrotaskQueue>(handle);
 

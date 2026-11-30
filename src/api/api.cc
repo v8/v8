@@ -10088,7 +10088,7 @@ void Isolate::SetEmbedderRootsHandler(EmbedderRootsHandler* handler) {
 
 CppHeap* Isolate::GetCppHeap() const {
   const i::Isolate* i_isolate = reinterpret_cast<const i::Isolate*>(this);
-  return i_isolate->heap()->cpp_heap();
+  return i_isolate->heap()->v8_cpp_heap();
 }
 
 void Isolate::SetReleaseCppHeapCallbackForTesting(
