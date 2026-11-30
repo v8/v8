@@ -153,7 +153,7 @@ SharedFunctionInfo::ScriptIterator::ScriptIterator(Handle<WeakFixedArray> infos)
     : infos_(infos), index_(0) {}
 
 Tagged<SharedFunctionInfo> SharedFunctionInfo::ScriptIterator::Next() {
-  const uint32_t infos_len = infos_->ulength().value();
+  const uint32_t infos_len = infos_->length().value();
   while (index_ < infos_len) {
     Tagged<MaybeObject> raw = infos_->get(index_++);
     Tagged<HeapObject> heap_object;
@@ -196,7 +196,7 @@ void SharedFunctionInfo::SetScript(IsolateForSandbox isolate,
     Tagged<WeakFixedArray> list = script->infos();
 #ifdef DEBUG
     DCHECK_LT(static_cast<uint32_t>(function_literal_id),
-              list->ulength().value());
+              list->length().value());
     Tagged<MaybeObject> maybe_object = list->get(function_literal_id);
     Tagged<HeapObject> heap_object;
     if (maybe_object.GetHeapObjectIfWeak(&heap_object)) {
@@ -216,7 +216,7 @@ void SharedFunctionInfo::SetScript(IsolateForSandbox isolate,
     Tagged<WeakFixedArray> list = old_script->infos();
 #ifdef DEBUG
     DCHECK_LT(static_cast<uint32_t>(function_literal_id),
-              list->ulength().value());
+              list->length().value());
     Tagged<MaybeObject> maybe_object = list->get(function_literal_id);
     Tagged<HeapObject> heap_object;
     if (maybe_object.GetHeapObjectIfWeak(&heap_object)) {
@@ -488,7 +488,7 @@ Handle<Object> SharedFunctionInfo::GetSourceCodeHarmony(
   builder.AppendCharacter('(');
   DirectHandle<FixedArray> args(
       Cast<Script>(shared->script())->wrapped_arguments(), isolate);
-  const uint32_t argc = args->ulength().value();
+  const uint32_t argc = args->length().value();
   for (uint32_t i = 0; i < argc; i++) {
     if (i > 0) builder.AppendCStringLiteral(", ");
     builder.AppendString(

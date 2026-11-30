@@ -58,7 +58,7 @@ void DeoptimizationData::SetBytecodeOffset(int i, BytecodeOffset value) {
 }
 
 uint32_t DeoptimizationData::DeoptCount() const {
-  uint32_t len = ulength().value();
+  const uint32_t len = length().value();
   DCHECK_GE(len, kFirstDeoptEntryIndex);
   return (len - kFirstDeoptEntryIndex) / kDeoptEntrySize;
 }

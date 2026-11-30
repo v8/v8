@@ -504,7 +504,7 @@ DEF_HEAP_OBJECT_PREDICATE(IsDeoptimizationData) {
   // a deoptimization data array.  Since this is used for asserts we can
   // check that the length is zero or else the fixed size plus a multiple of
   // the entry size.
-  uint32_t length = array->ulength().value();
+  uint32_t length = array->length().value();
   if (length == 0) return true;
 
   if (length < DeoptimizationData::kFirstDeoptEntryIndex) return false;

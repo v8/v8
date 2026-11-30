@@ -158,7 +158,7 @@ bool Code::Inlines(Tagged<SharedFunctionInfo> sfi) {
   DCHECK(is_optimized_code());
   DisallowGarbageCollection no_gc;
   Tagged<DeoptimizationData> const data = deoptimization_data();
-  if (data->ulength().value() == 0) return false;
+  if (data->length().value() == 0) return false;
   if (data->GetSharedFunctionInfo() == sfi) return true;
   Tagged<DeoptimizationLiteralArray> const literals = data->LiteralArray();
   int const inlined_count = data->InlinedFunctionCount().value();
@@ -174,7 +174,7 @@ bool Code::InlinesWasmFunction(const wasm::NativeModule* native_module,
   DCHECK(is_optimized_code());
   DisallowGarbageCollection no_gc;
   Tagged<DeoptimizationData> const data = deoptimization_data();
-  if (data->ulength().value() == 0) return false;
+  if (data->length().value() == 0) return false;
   IsolateForSandbox isolate = GetCurrentIsolateForSandbox();
   Tagged<DeoptimizationLiteralArray> const literals = data->LiteralArray();
   int const inlined_count = data->InlinedFunctionCount().value();
@@ -265,7 +265,7 @@ void Code::SetMarkedForDeoptimization(Isolate* isolate,
     Address end = instruction_end();
     if (uses_deoptimization_data()) {
       Tagged<DeoptimizationData> data = deoptimization_data();
-      if (data->ulength().value() > 0) {
+      if (data->length().value() > 0) {
         end = start + data->DeoptExitStart().value();
       }
     }

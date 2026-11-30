@@ -35,7 +35,7 @@ Tagged<JSFunction> SearchLiteralsMap(Tagged<CompilationCacheTable> cache,
   DCHECK(IsTheHole(obj) || IsWeakFixedArray(obj));
   if (IsWeakFixedArray(obj)) {
     Tagged<WeakFixedArray> literals_map = Cast<WeakFixedArray>(obj);
-    uint32_t length = literals_map->ulength().value();
+    const uint32_t length = literals_map->length().value();
     for (uint32_t i = 0; i < length; i++) {
       DCHECK(literals_map->get(i).IsWeakOrCleared());
       Tagged<JSFunction> js_function;
@@ -60,7 +60,7 @@ void AddToJSFunctionMap(DirectHandle<CompilationCacheTable> cache,
   // Check that there's no confusion between FixedArray and WeakFixedArray (the
   // object used to be a FixedArray here).
   DCHECK(IsTheHole(obj) || IsWeakFixedArray(obj));
-  if (IsTheHole(obj) || Cast<WeakFixedArray>(obj)->ulength().value() == 0) {
+  if (IsTheHole(obj) || Cast<WeakFixedArray>(obj)->length().value() == 0) {
     new_js_functions =
         isolate->factory()->NewWeakFixedArray(1, AllocationType::kOld);
     entry = 0;
@@ -69,7 +69,7 @@ void AddToJSFunctionMap(DirectHandle<CompilationCacheTable> cache,
                                                   isolate);
     // Can we reuse an entry?
     DCHECK(!entry);
-    uint32_t length = old_js_functions->ulength().value();
+    const uint32_t length = old_js_functions->length().value();
     for (uint32_t i = 0; i < length; i++) {
       if (old_js_functions->get(i).IsCleared()) {
         new_js_functions = old_js_functions;
@@ -82,14 +82,15 @@ void AddToJSFunctionMap(DirectHandle<CompilationCacheTable> cache,
       // Copy old optimized code map and append one new entry.
       new_js_functions =
           isolate->factory()->CopyWeakFixedArrayAndGrow(old_js_functions, 1);
-      entry = old_js_functions->ulength().value();
+      entry = old_js_functions->length().value();
     }
   }
 
   new_js_functions->set(*entry, MakeWeak(*js_function));
 
 #ifdef DEBUG
-  for (uint32_t i = 0; i < new_js_functions->ulength().value(); i++) {
+  const uint32_t new_js_functions_length = new_js_functions->length().value();
+  for (uint32_t i = 0; i < new_js_functions_length; i++) {
     Tagged<MaybeObject> object = new_js_functions->get(i);
     DCHECK_IMPLIES(!object.IsCleared(),
                    IsJSFunction(object.GetHeapObjectAssumeWeak()));
@@ -259,8 +260,8 @@ bool ScriptCacheKey::MatchesScript(Tagged<Script> script) {
     }
     Tagged<FixedArray> wrapped_arguments = *wrapped_arguments_handle;
     Tagged<FixedArray> other_wrapped_arguments = script->wrapped_arguments();
-    uint32_t length = wrapped_arguments->ulength().value();
-    if (length != other_wrapped_arguments->ulength().value()) {
+    const uint32_t length = wrapped_arguments->length().value();
+    if (length != other_wrapped_arguments->length().value()) {
       return false;
     }
     for (uint32_t i = 0; i < length; i++) {
@@ -273,7 +274,7 @@ bool ScriptCacheKey::MatchesScript(Tagged<Script> script) {
       }
     }
     Tagged<WeakFixedArray> infos = script->infos();
-    uint32_t infos_length = infos->ulength().value();
+    const uint32_t infos_length = infos->length().value();
     Tagged<SharedFunctionInfo> wrapped_sfi;
     for (uint32_t i = 0; i < infos_length; i++) {
       Tagged<HeapObject> heap_object;
@@ -310,8 +311,8 @@ bool ScriptCacheKey::MatchesScript(Tagged<Script> script) {
       Cast<FixedArray>(*maybe_host_defined_options);
   Tagged<FixedArray> script_options =
       Cast<FixedArray>(script->host_defined_options());
-  uint32_t length = host_defined_options->ulength().value();
-  if (length != script_options->ulength().value()) return false;
+  const uint32_t length = host_defined_options->length().value();
+  if (length != script_options->length().value()) return false;
 
   for (uint32_t i = 0; i < length; i++) {
     // host-defined options is a v8::PrimitiveArray.
@@ -361,7 +362,7 @@ ScriptCacheKey::ScriptCacheKey(Handle<String> source, MaybeHandle<Object> name,
 #ifdef DEBUG
   DirectHandle<FixedArray> wrapped_arguments;
   if (maybe_wrapped_arguments.ToHandle(&wrapped_arguments)) {
-    uint32_t length = wrapped_arguments->ulength().value();
+    const uint32_t length = wrapped_arguments->length().value();
     for (uint32_t i = 0; i < length; i++) {
       Tagged<Object> arg = wrapped_arguments->get(i);
       DCHECK(IsString(arg));
@@ -374,7 +375,7 @@ bool ScriptCacheKey::IsMatch(Tagged<Object> other) {
   DisallowGarbageCollection no_gc;
   DCHECK(IsWeakFixedArray(other));
   Tagged<WeakFixedArray> other_array = Cast<WeakFixedArray>(other);
-  DCHECK_EQ(other_array->ulength().value(), kEnd);
+  DCHECK_EQ(other_array->length().value(), kEnd);
 
   // A hash check can quickly reject many non-matches, even though this step
   // isn't strictly necessary.

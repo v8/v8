@@ -171,7 +171,7 @@ std::optional<Tagged<Name>> FunctionTemplateInfo::TryGetCachedPropertyName(
 
 uint32_t FunctionTemplateInfo::GetCFunctionsCount() const {
   i::DisallowHeapAllocation no_gc;
-  return Cast<FixedArray>(GetCFunctionOverloads())->ulength().value();
+  return Cast<FixedArray>(GetCFunctionOverloads())->length().value();
 }
 
 CFunctionWithSignature FunctionTemplateInfo::GetCFunction(
@@ -250,7 +250,7 @@ DirectHandle<JSObject> DictionaryTemplateInfo::NewInstance(
   Isolate* isolate = Isolate::Current();
   DirectHandle<FixedArray> property_names(self->property_names(), isolate);
 
-  const uint32_t property_names_len = property_names->ulength().value();
+  const uint32_t property_names_len = property_names->length().value();
   CHECK_EQ(property_names_len, property_values.size());
   const uint32_t num_properties_set = static_cast<uint32_t>(std::count_if(
       property_values.begin(), property_values.end(),

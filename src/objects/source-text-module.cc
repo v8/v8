@@ -116,8 +116,8 @@ void SourceTextModule::VerifyRequestedModules() const {
   DisallowGarbageCollection no_gc;
   Tagged<FixedArray> requests = info()->module_requests();
   Tagged<FixedArray> modules = requested_modules();
-  uint32_t len = modules->ulength().value();
-  CHECK_EQ(len, requests->ulength().value());
+  const uint32_t len = modules->length().value();
+  CHECK_EQ(len, requests->length().value());
   if (status() >= kLinked) {
     for (uint32_t i = 0; i < len; ++i) {
       Tagged<ModuleRequest> req = Cast<ModuleRequest>(requests->get(i));
@@ -156,7 +156,7 @@ void SourceTextModule::CreateExport(Isolate* isolate,
                                     DirectHandle<InState<kPreLinking>> module,
                                     int cell_index,
                                     DirectHandle<FixedArray> names) {
-  const uint32_t names_len = names->ulength().value();
+  const uint32_t names_len = names->length().value();
   DCHECK_LT(0, names_len);
   DirectHandle<Cell> cell = isolate->factory()->NewCell();
   module->regular_exports()->set(ExportIndex(cell_index), *cell);
@@ -349,7 +349,7 @@ MaybeHandle<Cell> SourceTextModule::ResolveExportUsingStarExports(
     Handle<Cell> unique_cell;
     DirectHandle<FixedArray> special_exports(module->info()->special_exports(),
                                              isolate);
-    const uint32_t special_exports_len = special_exports->ulength().value();
+    const uint32_t special_exports_len = special_exports->length().value();
     for (uint32_t i = 0; i < special_exports_len; ++i) {
       i::DirectHandle<i::SourceTextModuleInfoEntry> entry(
           i::Cast<i::SourceTextModuleInfoEntry>(special_exports->get(i)),
@@ -416,7 +416,7 @@ bool SourceTextModule::PrepareInstantiate(
                                            isolate);
   DirectHandle<FixedArray> requested_modules(module->requested_modules(),
                                              isolate);
-  const uint32_t module_requests_len = module_requests->ulength().value();
+  const uint32_t module_requests_len = module_requests->length().value();
   for (uint32_t i = 0; i < module_requests_len; ++i) {
     DirectHandle<ModuleRequest> module_request(
         Cast<ModuleRequest>(module_requests->get(i)), isolate);
@@ -484,7 +484,7 @@ bool SourceTextModule::PrepareInstantiate(
   }
 
   // Recurse.
-  const uint32_t requested_modules_len = requested_modules->ulength().value();
+  const uint32_t requested_modules_len = requested_modules->length().value();
   for (uint32_t i = 0; i < requested_modules_len; ++i) {
     DirectHandle<ModuleRequest> module_request(
         Cast<ModuleRequest>(module_requests->get(i)), isolate);
@@ -515,7 +515,7 @@ bool SourceTextModule::PrepareInstantiate(
   // the SourceTextModuleInfoEntry by that Cell (see ResolveExport).
   DirectHandle<FixedArray> special_exports(module_info->special_exports(),
                                            isolate);
-  const uint32_t special_exports_len = special_exports->ulength().value();
+  const uint32_t special_exports_len = special_exports->length().value();
   for (uint32_t i = 0; i < special_exports_len; ++i) {
     DirectHandle<SourceTextModuleInfoEntry> entry(
         Cast<SourceTextModuleInfoEntry>(special_exports->get(i)), isolate);
@@ -710,7 +710,7 @@ bool SourceTextModule::FinishInstantiate(
                                            isolate);
   DirectHandle<FixedArray> requested_modules(module->requested_modules(),
                                              isolate);
-  const uint32_t requested_modules_len = requested_modules->ulength().value();
+  const uint32_t requested_modules_len = requested_modules->length().value();
   for (uint32_t i = 0; i < requested_modules_len; ++i) {
     DirectHandle<ModuleRequest> module_request(
         Cast<ModuleRequest>(module_requests->get(i)), isolate);
@@ -755,7 +755,7 @@ bool SourceTextModule::FinishInstantiate(
   // strongly connected component are resolved.
   DirectHandle<FixedArray> regular_imports(module_info->regular_imports(),
                                            isolate);
-  const uint32_t regular_imports_len = regular_imports->ulength().value();
+  const uint32_t regular_imports_len = regular_imports->length().value();
   for (uint32_t i = 0; i < regular_imports_len; ++i) {
     DirectHandle<SourceTextModuleInfoEntry> entry(
         Cast<SourceTextModuleInfoEntry>(regular_imports->get(i)), isolate);
@@ -774,7 +774,7 @@ bool SourceTextModule::FinishInstantiate(
   // Resolve indirect exports.
   DirectHandle<FixedArray> special_exports(module_info->special_exports(),
                                            isolate);
-  const uint32_t special_exports_len = special_exports->ulength().value();
+  const uint32_t special_exports_len = special_exports->length().value();
   for (uint32_t i = 0; i < special_exports_len; ++i) {
     DirectHandle<SourceTextModuleInfoEntry> entry(
         Cast<SourceTextModuleInfoEntry>(special_exports->get(i)), isolate);
@@ -814,7 +814,7 @@ void SourceTextModule::FetchStarExports(
   ReadOnlyRoots roots(isolate);
   DirectHandle<FixedArray> special_exports(module->info()->special_exports(),
                                            isolate);
-  const uint32_t special_exports_len = special_exports->ulength().value();
+  const uint32_t special_exports_len = special_exports->length().value();
   for (uint32_t i = 0; i < special_exports_len; ++i) {
     DirectHandle<SourceTextModuleInfoEntry> entry(
         Cast<SourceTextModuleInfoEntry>(special_exports->get(i)), isolate);
@@ -1436,7 +1436,7 @@ bool SourceTextModule::InnerModuleEvaluation(
         ZoneVector<Handle<Module>> evaluation_list(&zone);
         UnorderedModuleSet seen_modules(&zone);
         const uint32_t requested_modules_len =
-            requested_modules->ulength().value();
+            requested_modules->length().value();
         for (uint32_t i = 0; i < requested_modules_len; ++i) {
           DirectHandle<ModuleRequest> module_request(
               Cast<ModuleRequest>(module_requests->get(i)), isolate);
@@ -1656,7 +1656,7 @@ void SourceTextModule::GatherAsynchronousTransitiveDependencies(
       source_text_module->info()->module_requests(), isolate);
   DirectHandle<FixedArray> requested_modules(
       source_text_module->requested_modules(), isolate);
-  const uint32_t requested_modules_len = requested_modules->ulength().value();
+  const uint32_t requested_modules_len = requested_modules->length().value();
   for (uint32_t i = 0; i < requested_modules_len; ++i) {
     DirectHandle<ModuleRequest> module_request(
         Cast<ModuleRequest>(module_requests->get(i)), isolate);
@@ -1720,7 +1720,7 @@ bool SourceTextModule::ReadyForSyncExecution(Isolate* isolate,
         DirectHandle<FixedArray> requested_modules(m->requested_modules(),
                                                    isolate);
         const uint32_t requested_modules_len =
-            requested_modules->ulength().value();
+            requested_modules->length().value();
         for (uint32_t i = 0; i < requested_modules_len; ++i) {
           DirectHandle<ModuleRequest> module_request(
               Cast<ModuleRequest>(module_requests->get(i)), isolate);
@@ -1806,7 +1806,7 @@ void SourceTextModule::InnerGetStalledTopLevelAwaitModule(
   // The module isn't what we are looking for, continue looking in the graph.
   Tagged<FixedArray> requests = info()->module_requests();
   Tagged<FixedArray> requested = requested_modules();
-  const uint32_t length = requested->ulength().value();
+  const uint32_t length = requested->length().value();
   for (uint32_t i = 0; i < length; ++i) {
     Tagged<ModuleRequest> request = Cast<ModuleRequest>(requests->get(i));
     if (request->phase() != ModuleImportPhase::kEvaluation) {

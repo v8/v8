@@ -219,7 +219,7 @@ Tagged<FixedArray> StackTraceInfo::frames() const { return frames_.load(); }
 
 inline int StackTraceInfo::length() const {
   // TODO(375937549): Convert to uint32_t.
-  return static_cast<int>(frames()->ulength().value());
+  return static_cast<int>(frames()->length().value());
 }
 
 inline Tagged<StackFrameInfo> StackTraceInfo::get(int index) const {

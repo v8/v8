@@ -767,7 +767,7 @@ InlineCacheState FeedbackNexus::ic_state() const {
           Tagged<Object> extra_object = extra.GetHeapObjectAssumeStrong();
           Tagged<WeakFixedArray> extra_array =
               Cast<WeakFixedArray>(extra_object);
-          return extra_array->ulength().value() > 2
+          return extra_array->length().value() > 2
                      ? InlineCacheState::POLYMORPHIC
                      : InlineCacheState::MONOMORPHIC;
         }
@@ -1032,7 +1032,7 @@ void FeedbackNexus::ConfigureCloneObject(
       const uint32_t kMaxElements = v8_flags.max_valid_polymorphic_map_count *
                                     kCloneObjectPolymorphicEntrySize;
       DirectHandle<WeakFixedArray> array = Cast<WeakFixedArray>(feedback);
-      const uint32_t array_len = array->ulength().value();
+      const uint32_t array_len = array->length().value();
       uint32_t i = 0;
       for (; i < array_len; i += kCloneObjectPolymorphicEntrySize) {
         Tagged<MaybeObject> feedback_map = array->get(i);
@@ -1540,7 +1540,7 @@ void FeedbackIterator::Advance() {
 void FeedbackIterator::AdvancePolymorphic() {
   CHECK(!done_);
   CHECK_EQ(state_, kPolymorphic);
-  const uint32_t length = polymorphic_feedback_->ulength().value();
+  const uint32_t length = polymorphic_feedback_->length().value();
   Tagged<HeapObject> heap_object;
 
   DCHECK_GE(index_, 0);

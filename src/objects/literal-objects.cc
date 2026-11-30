@@ -626,7 +626,7 @@ class ObjectDescriptor {
   void Finalize(IsolateT* isolate) {
     if (HasDictionaryProperties()) {
       DCHECK_EQ(current_computed_index_,
-                computed_properties_->ulength().value());
+                computed_properties_->length().value());
       if (!V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
         properties_dictionary_template()->set_next_enumeration_index(
             next_enumeration_index_);

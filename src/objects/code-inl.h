@@ -690,10 +690,10 @@ void Code::IterateDeoptimizationLiterals(RootVisitor* v) {
   }
 
   auto deopt_data = deoptimization_data();
-  if (deopt_data->ulength().value() == 0) return;
+  if (deopt_data->length().value() == 0) return;
 
   Tagged<DeoptimizationLiteralArray> literals = deopt_data->LiteralArray();
-  const uint32_t literals_length = literals->ulength().value();
+  const uint32_t literals_length = literals->length().value();
   for (uint32_t i = 0; i < literals_length; ++i) {
     Tagged<MaybeObject> maybe_literal = literals->get_raw(i);
     Tagged<HeapObject> heap_literal;
