@@ -617,14 +617,13 @@ class LoopMergePointInterpreterFrameState final
   void MergeLoop(Graph* graph, bool is_tracing,
                  MaglevCompilationUnit& compilation_unit,
                  InterpreterFrameState& loop_end_state,
-                 BasicBlock* loop_end_block, DeoptFrame* backedge_deopt_frame);
+                 BasicBlock* loop_end_block);
   // Merges a frame-state that might not be mergable, in which case we need to
   // re-compile the loop again. Calls FinishBlock only if the merge succeeded.
   bool TryMergeLoop(compiler::JSHeapBroker* broker, Graph* graph,
                     bool is_tracing, MaglevCompilationUnit& compilation_unit,
                     InterpreterFrameState& loop_end_state,
-                    const std::function<BasicBlock*()>& FinishBlock,
-                    DeoptFrame* backedge_deopt_frame);
+                    const std::function<BasicBlock*()>& FinishBlock);
 
   void set_loop_effects(LoopEffects* loop_effects) {
     DCHECK_NULL(loop_effects_);
@@ -641,8 +640,6 @@ class LoopMergePointInterpreterFrameState final
            loop_header_effect_epoch_ !=
                backedge_known_node_aspects()->effect_epoch_;
   }
-
-  DeoptFrame* backedge_deopt_frame() const { return backedge_deopt_frame_; }
 
   KnownNodeAspects* backedge_known_node_aspects() const {
     DCHECK_NOT_NULL(backedge_known_node_aspects_);
@@ -668,9 +665,6 @@ class LoopMergePointInterpreterFrameState final
   // The KNA from the backedge (end of the loop).
   KnownNodeAspects::Ptr backedge_known_node_aspects_ = nullptr;
   uint32_t loop_header_effect_epoch_ = KnownNodeAspects::kEffectEpochOverflow;
-  // The deopt frame for the backedge, in case we want to insert a deopting
-  // conversion during phi untagging. It is set when visiting the JumpLoop.
-  DeoptFrame* backedge_deopt_frame_ = nullptr;
 };
 
 inline LoopMergePointInterpreterFrameState*
@@ -698,7 +692,7 @@ inline void MergePointInterpreterFrameState::clear_is_loop() {
 // These asserts only exist to avoid accidentally bloating the merge states;
 // the sizes can be increased if more fields are actually needed.
 static_assert(sizeof(MergePointInterpreterFrameState) == 104);
-static_assert(sizeof(LoopMergePointInterpreterFrameState) == 136);
+static_assert(sizeof(LoopMergePointInterpreterFrameState) == 128);
 #endif
 
 struct LoopEffects {

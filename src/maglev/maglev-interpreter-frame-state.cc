@@ -395,8 +395,7 @@ void MergePointInterpreterFrameState::Merge(
 
 void LoopMergePointInterpreterFrameState::MergeLoop(
     Graph* graph, bool is_tracing, MaglevCompilationUnit& compilation_unit,
-    InterpreterFrameState& loop_end_state, BasicBlock* loop_end_block,
-    DeoptFrame* backedge_deopt_frame) {
+    InterpreterFrameState& loop_end_state, BasicBlock* loop_end_block) {
   // This should be the last predecessor we try to merge.
   DCHECK_EQ(predecessors_so_far_, predecessor_count_ - 1);
   DCHECK(is_unmerged_loop());
@@ -408,7 +407,6 @@ void LoopMergePointInterpreterFrameState::MergeLoop(
     backedge_known_node_aspects_ =
         loop_end_state.known_node_aspects()->CloneForLoopBackedge();
   }
-  backedge_deopt_frame_ = backedge_deopt_frame;
 
   const MaglevCompilationInfo* info = compilation_unit.info();
   TRACE(TraceColor::kInfo << "Merging loop backedge...");
@@ -431,8 +429,7 @@ bool LoopMergePointInterpreterFrameState::TryMergeLoop(
     compiler::JSHeapBroker* broker, Graph* graph, bool is_tracing,
     MaglevCompilationUnit& compilation_unit,
     InterpreterFrameState& loop_end_state,
-    const std::function<BasicBlock*()>& FinishBlock,
-    DeoptFrame* backedge_deopt_frame) {
+    const std::function<BasicBlock*()>& FinishBlock) {
   // This should be the last predecessor we try to merge.
   DCHECK_EQ(predecessors_so_far_, predecessor_count_ - 1);
   DCHECK(is_unmerged_loop());
@@ -480,7 +477,6 @@ bool LoopMergePointInterpreterFrameState::TryMergeLoop(
     backedge_known_node_aspects_ =
         loop_end_state.known_node_aspects()->CloneForLoopBackedge();
   }
-  backedge_deopt_frame_ = backedge_deopt_frame;
 
   BasicBlock* loop_end_block = FinishBlock();
   int input = predecessor_count_ - 1;

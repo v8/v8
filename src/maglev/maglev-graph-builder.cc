@@ -505,8 +505,7 @@ void MaglevGraphBuilder::MaglevSubGraphBuilder::EndLoop(LoopLabel* loop_label) {
   {
     BorrowParentKnownNodeAspects borrow(this);
     merge_state->MergeLoop(builder_->graph(), builder_->is_tracing(),
-                           *dummy_unit_, variable_frame_, block,
-                           builder_->GetLatestCheckpointedFrame());
+                           *dummy_unit_, variable_frame_, block);
   }
   block->set_predecessor_id(merge_state->predecessor_count() - 1);
 }
@@ -14837,8 +14836,7 @@ ReduceResult MaglevGraphBuilder::VisitJumpLoop() {
       // Let's see if we can finish this loop without peeling it.
       if (!merge_states_[target]->AsLoopHeader()->TryMergeLoop(
               broker(), graph(), is_tracing(), *compilation_unit(),
-              current_interpreter_frame_, FinishLoopBlock,
-              GetLatestCheckpointedFrame())) {
+              current_interpreter_frame_, FinishLoopBlock)) {
         merge_states_[target]->MergeDeadLoop(*compilation_unit());
       }
       if (is_loop_effect_tracking_enabled()) {
@@ -14849,7 +14847,7 @@ ReduceResult MaglevGraphBuilder::VisitJumpLoop() {
     BasicBlock* block = FinishLoopBlock();
     merge_states_[target]->AsLoopHeader()->MergeLoop(
         graph(), is_tracing(), *compilation_unit(), current_interpreter_frame_,
-        block, GetLatestCheckpointedFrame());
+        block);
     block->set_predecessor_id(merge_states_[target]->predecessor_count() - 1);
     if (is_peeled_loop) {
       DCHECK(!in_peeled_iteration());
