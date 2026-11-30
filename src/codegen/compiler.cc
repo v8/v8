@@ -2155,13 +2155,19 @@ class ConstantPoolPointerForwarder {
       // We can get an empty scope info (or only the outer scope info) here for
       // a function that is racily getting compiled, which is ok because
       // returning kMissingOwnScopeInfo ensures we will revisit it during
-      // foreground merging.
-      scope_info = Cast<SharedFunctionInfo>(info)->TryGetScopeInfoForMerge();
-      if (scope_info->IsEmpty()) {
+      // foreground merging. Avoid calling SharedFunctionInfo::UniqueIdInScript
+      // / StartPosition here since StartPosition is not thread-safe against
+      // concurrent main-thread lazy compilation.
+      SharedFunctionInfo::MergeScopeInfoKind scope_info_kind =
+          SharedFunctionInfo::MergeScopeInfoKind::kEmpty;
+      scope_info = Cast<SharedFunctionInfo>(info)->TryGetScopeInfoForMerge(
+          &scope_info_kind);
+      if (scope_info_kind == SharedFunctionInfo::MergeScopeInfoKind::kEmpty) {
+        DCHECK(scope_info->IsEmpty());
         return RecordResult::kMissingOwnScopeInfo;
       }
-      if (scope_info->UniqueIdInScript() !=
-          Cast<SharedFunctionInfo>(info)->UniqueIdInScript()) {
+      DCHECK(!scope_info->IsEmpty());
+      if (scope_info_kind == SharedFunctionInfo::MergeScopeInfoKind::kOuter) {
         result = RecordResult::kMissingOwnScopeInfo;
       }
     } else {

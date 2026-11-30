@@ -470,7 +470,19 @@ V8_OBJECT class SharedFunctionInfo : public HeapObject {
   // Get the outer scope info whether this function is compiled or not.
   inline bool HasOuterScopeInfo() const;
   inline Tagged<ScopeInfo> GetOuterScopeInfo() const;
-  inline Tagged<ScopeInfo> TryGetScopeInfoForMerge() const;
+  enum class MergeScopeInfoKind {
+    kOwn,
+    kOuter,
+    kEmpty,
+  };
+  // Concurrently-safe read of the own ScopeInfo (setting `*kind` to kOwn) or
+  // outer ScopeInfo (if uncompiled without own ScopeInfo, setting `*kind` to
+  // kOuter) for background merging. Re-reads and returns the newly installed
+  // own ScopeInfo if a concurrent compile overwrites raw outer scope info with
+  // FeedbackMetadata, and returns empty_scope_info (setting `*kind` to kEmpty)
+  // only if neither is present.
+  inline Tagged<ScopeInfo> TryGetScopeInfoForMerge(
+      MergeScopeInfoKind* kind) const;
   inline Tagged<ScopeInfo> TryGetOuterScopeInfo() const;
 
   // [feedback metadata] Metadata template for feedback vectors of instances of

@@ -330,7 +330,7 @@ V8_OBJECT class ScopeInfo : public HeapObject {
   FunctionKind function_kind() const;
 
   // Returns true if this ScopeInfo is linked to an outer ScopeInfo.
-  bool HasOuterScopeInfo() const;
+  V8_EXPORT_PRIVATE bool HasOuterScopeInfo() const;
 
   // Returns true if this ScopeInfo was created for a debug-evaluate scope.
   bool IsDebugEvaluateScope() const;
@@ -502,7 +502,7 @@ V8_OBJECT class ScopeInfo : public HeapObject {
   // Total byte size of this object (depends on flags and local counts).
   inline int AllocatedSize() const;
 
-  bool IsEmpty() const;
+  V8_EXPORT_PRIVATE bool IsEmpty() const;
 
   // Returns the size in bytes for a ScopeInfo with |length| variable-part
   // (tail) slots. |length| is the count returned by length(). Defined

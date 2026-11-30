@@ -767,15 +767,18 @@ uint32_t SharedFunctionInfo::context_extension_count() const {
   return count;
 }
 
-Tagged<ScopeInfo> SharedFunctionInfo::TryGetScopeInfoForMerge() const {
+Tagged<ScopeInfo> SharedFunctionInfo::TryGetScopeInfoForMerge(
+    MergeScopeInfoKind* kind) const {
   Tagged<Object> maybe_scope_info = name_or_scope_info(kAcquireLoad);
   if (IsScopeInfo(maybe_scope_info)) {
+    *kind = MergeScopeInfoKind::kOwn;
     return Cast<ScopeInfo>(maybe_scope_info);
   }
   SYNCHRONIZATION_POINT_TEST_ONLY("BeforeGetScopeInfoForMerge");
   Tagged<Object> maybe_outer_scope_info_or_feedback =
       raw_outer_scope_info_or_feedback_metadata(kAcquireLoad);
   if (IsScopeInfo(maybe_outer_scope_info_or_feedback)) {
+    *kind = MergeScopeInfoKind::kOuter;
     return Cast<ScopeInfo>(maybe_outer_scope_info_or_feedback);
   }
   // If `raw_outer_scope_info_or_feedback_metadata` transitioned to
@@ -786,8 +789,11 @@ Tagged<ScopeInfo> SharedFunctionInfo::TryGetScopeInfoForMerge() const {
   // `ScopeInfo`.
   maybe_scope_info = name_or_scope_info(kAcquireLoad);
   if (IsScopeInfo(maybe_scope_info)) {
+    *kind = MergeScopeInfoKind::kOwn;
     return Cast<ScopeInfo>(maybe_scope_info);
   }
+  DCHECK(IsTheHole(maybe_outer_scope_info_or_feedback));
+  *kind = MergeScopeInfoKind::kEmpty;
   return GetReadOnlyRoots().empty_scope_info();
 }
 

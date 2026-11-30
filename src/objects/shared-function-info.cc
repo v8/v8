@@ -9,6 +9,7 @@
 #include "src/ast/ast.h"
 #include "src/ast/scopes.h"
 #include "src/base/strong-alias.h"
+#include "src/base/synchronization-point-support.h"
 #include "src/codegen/compiler.h"
 #include "src/codegen/optimized-compilation-info.h"
 #include "src/common/globals.h"
@@ -730,6 +731,7 @@ int SharedFunctionInfo::StartPosition() const {
   }
   IsolateForSandbox isolate = GetCurrentIsolateForSandbox();
   if (HasUncompiledData(isolate)) {
+    SYNCHRONIZATION_POINT_TEST_ONLY("BeforeUncompiledDataInStartPosition");
     // Works with or without scope.
     return uncompiled_data(isolate)->start_position();
   }
