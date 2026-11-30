@@ -4579,7 +4579,7 @@ MaybeReduceResult MaglevGraphBuilder::TryBuildPropertyLoad(
           string, BuildLoadTaggedField(lookup_start_object,
                                        offsetof(JSPrimitiveWrapper, value_),
                                        NodeType::kString));
-      return AddNewNodeNoInputConversion<StringLength>({string});
+      return AddNewNode<StringLength>({string});
     }
     case compiler::PropertyAccessInfo::kTypedArrayLength: {
       CHECK(!IsRabGsabTypedArrayElementsKind(access_info.elements_kind()));
@@ -4882,8 +4882,9 @@ MaybeReduceResult MaglevGraphBuilder::TryBuildHomomorphicNamedAccess(
   if (is_double) {
     RETURN_IF_ABORT(BuildCheckInstanceType(result, NodeType::kHeapNumber,
                                            HEAP_NUMBER_TYPE, HEAP_NUMBER_TYPE));
-    result = AddNewNodeNoInputConversion<LoadFloat64>(
-        {result}, static_cast<int>(offsetof(HeapNumber, value_)));
+    GET_VALUE_OR_ABORT(
+        result, AddNewNode<LoadFloat64>(
+                    {result}, static_cast<int>(offsetof(HeapNumber, value_))));
   }
   return result;
 }
@@ -11788,7 +11789,7 @@ MaglevGraphBuilder::TryExtractArgumentsFromElements(
                 el = GetRootConstant(RootIndex::kUndefinedValue);
               }
             }
-            return el->Unwrap();
+            return el;
           });
     }
     if (elements->map()->IsFixedDoubleArrayMap()) {
@@ -11809,7 +11810,7 @@ MaglevGraphBuilder::TryExtractArgumentsFromElements(
             } else if (el->is_holey_float64()) {
               return {};
             }
-            return el->Unwrap();
+            return el;
           });
     }
     return {};

@@ -610,6 +610,7 @@ ReduceResult MaglevReducer<BaseT>::BuildLoadTaggedField(
   if constexpr (ReducerBaseWithAllocationTracking<BaseT>) {
     if (std::optional<ValueNode*> val =
             base_->TryBuildLoadTaggedFieldFromAllocation(object, offset)) {
+      DCHECK(!(*val)->is_conversion());
       return *val;
     }
   }
@@ -2346,6 +2347,10 @@ template <typename BaseT>
 template <typename MapContainer>
 MaybeReduceResult MaglevReducer<BaseT>::TryFoldCheckConstantMaps(
     ValueNode* object, const MapContainer& maps) {
+  NodeType object_type = GetType(object);
+  if (IsEmptyNodeType(object_type)) {
+    return BuildAbort(AbortReason::kUnreachable);
+  }
   // For constants with stable maps that match one of the desired maps, we
   // don't need to emit a map check, and can use the dependency -- we
   // can't do this for unstable maps because the constant could migrate
@@ -2355,7 +2360,7 @@ MaybeReduceResult MaglevReducer<BaseT>::TryFoldCheckConstantMaps(
     return TryFoldCheckConstantMaps(constant->map(broker()), maps);
   }
 
-  if (NodeTypeIs(GetType(object), NodeType::kNumber)) {
+  if (NodeTypeIs(object_type, NodeType::kNumber)) {
     compiler::MapRef heap_number_map =
         MakeRef(broker(), local_isolate()->factory()->heap_number_map());
     return TryFoldCheckConstantMaps(heap_number_map, maps);
