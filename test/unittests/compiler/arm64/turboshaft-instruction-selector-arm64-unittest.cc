@@ -7710,6 +7710,40 @@ TEST_P(TurboshaftInstructionSelectorMemoryAccessTest, LoadWithImmediateIndex) {
   }
 }
 
+#ifdef V8_ENABLE_SANDBOX
+TEST_F(TurboshaftInstructionSelectorTest,
+       LoadProtectedPointerWithImmediateIndex) {
+  TRACED_FOREACH(int32_t, index, kLoadStoreImmediates32) {
+    StreamBuilder m(this, MachineType::ProtectedPointer(),
+                    MachineType::Pointer());
+    m.Return(m.Load(MemoryRepresentation::ProtectedPointer(),
+                    RegisterRepresentation::Tagged(), m.Parameter(0),
+                    m.Int64Constant(index)));
+    Stream s = m.Build();
+    ASSERT_EQ(1U, s.size());
+    EXPECT_EQ(kArm64LdrDecompressProtected, s[0]->arch_opcode());
+    ASSERT_EQ(2U, s[0]->InputCount());
+    EXPECT_EQ(kMode_MRI, s[0]->addressing_mode());
+    ASSERT_EQ(InstructionOperand::IMMEDIATE, s[0]->InputAt(1)->kind());
+    EXPECT_EQ(index, s.ToInt32(s[0]->InputAt(1)));
+  }
+  // Offsets not encodable as a 32-bit load immediate use a register.
+  const int32_t kNonImmediates[] = {-257, 257, 16384};
+  TRACED_FOREACH(int32_t, index, kNonImmediates) {
+    StreamBuilder m(this, MachineType::ProtectedPointer(),
+                    MachineType::Pointer());
+    m.Return(m.Load(MemoryRepresentation::ProtectedPointer(),
+                    RegisterRepresentation::Tagged(), m.Parameter(0),
+                    m.Int64Constant(index)));
+    Stream s = m.Build();
+    ASSERT_EQ(1U, s.size());
+    EXPECT_EQ(kArm64LdrDecompressProtected, s[0]->arch_opcode());
+    EXPECT_EQ(kMode_MRR, s[0]->addressing_mode());
+    EXPECT_EQ(2U, s[0]->InputCount());
+  }
+}
+#endif  // V8_ENABLE_SANDBOX
+
 TEST_P(TurboshaftInstructionSelectorMemoryAccessTest, StoreWithParameters) {
   const MemoryAccess memacc = GetParam();
   StreamBuilder m(this, MachineType::Int32(), MachineType::Pointer(),

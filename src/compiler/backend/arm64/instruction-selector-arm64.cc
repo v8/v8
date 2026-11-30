@@ -1490,7 +1490,10 @@ std::tuple<InstructionCode, ImmediateMode> GetLoadOpcodeAndImmediate(
       return {kArm64Ldr, kLoadStoreImm64};
     case MemoryRepresentation::ProtectedPointer():
       CHECK(V8_ENABLE_SANDBOX_BOOL);
-      return {kArm64LdrDecompressProtected, kNoImmediate};
+      DCHECK_EQ(result_rep, RegisterRepresentation::Tagged());
+      // DecompressProtected starts with a plain 32-bit Ldr of the field, so
+      // the usual (scaled or unscaled) 32-bit immediate offsets apply.
+      return {kArm64LdrDecompressProtected, kLoadStoreImm32};
     case MemoryRepresentation::TrustedPointer():
       // Only LoadTrustedPointer uses this representation.
       UNREACHABLE();
