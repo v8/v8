@@ -7,6 +7,12 @@
 #include <span>
 #include <string>
 
+#include "include/cppgc/allocation.h"
+#include "include/cppgc/garbage-collected.h"
+#include "include/cppgc/heap-state.h"
+#include "include/cppgc/member.h"
+#include "include/cppgc/persistent.h"
+#include "include/v8-cppgc.h"
 #include "include/v8-external.h"
 #include "include/v8-function.h"
 #include "include/v8-inspector.h"
@@ -2074,6 +2080,313 @@ TEST_F(InspectorTest, BareContextAndRegexUnderDisallowJavascriptWithExposeGc) {
       inspector->associateExceptionData(context, error, meta_key, meta_value));
 }
 
+class InspectorPromiseCollectionTest : public TestWithHeapInternalsAndContext {
+ protected:
+  void CollectGarbageWithoutStack() {
+    DisableConservativeStackScanningScopeForTesting no_stack_scanning(heap());
+    InvokeAtomicMajorGC();
+    if (v8::CppHeap* cpp_heap = v8_isolate()->GetCppHeap()) {
+      cpp_heap->FinishSweepingForTesting();
+    }
+  }
+};
+
+namespace {
+
+class OilpanChild final : public cppgc::GarbageCollected<OilpanChild> {
+ public:
+  explicit OilpanChild(std::shared_ptr<bool> destroyed)
+      : destroyed_(std::move(destroyed)) {}
+  ~OilpanChild() { *destroyed_ = true; }
+  void Trace(cppgc::Visitor*) const {}
+
+ private:
+  std::shared_ptr<bool> destroyed_;
+};
+
+class OilpanHolder final : public cppgc::GarbageCollected<OilpanHolder> {
+ public:
+  void SetChild(OilpanChild* child) { child_ = child; }
+  OilpanChild* child() const { return child_.Get(); }
+  void Trace(cppgc::Visitor* visitor) const { visitor->Trace(child_); }
+
+ private:
+  cppgc::Member<OilpanChild> child_;
+};
+
+class CallbackChannel : public V8Inspector::Channel {
+ public:
+  explicit CallbackChannel(
+      std::function<void(int, const std::string&)> on_response = {})
+      : on_response_(std::move(on_response)) {}
+  ~CallbackChannel() override = default;
+
+  void sendResponse(int callId,
+                    std::unique_ptr<StringBuffer> message) override {
+    std::string response = toString16(message->string()).utf8();
+    responses_[callId].push_back(response);
+    if (on_response_) on_response_(callId, response);
+  }
+  void sendNotification(std::unique_ptr<StringBuffer> message) override {}
+  void flushProtocolNotifications() override {}
+
+  const std::vector<std::string>& responsesFor(int callId) {
+    return responses_[callId];
+  }
+
+ private:
+  std::function<void(int, const std::string&)> on_response_;
+  std::unordered_map<int, std::vector<std::string>> responses_;
+};
+
+}  // namespace
+
+TEST_F(InspectorPromiseCollectionTest,
+       CollectedPromiseResponseDeferredOutOfGC) {
+  v8::Isolate* isolate = v8_isolate();
+  v8::CppHeap* cpp_heap = isolate->GetCppHeap();
+  ASSERT_NE(cpp_heap, nullptr);
+
+  auto child_destroyed = std::make_shared<bool>(false);
+  cppgc::Persistent<OilpanHolder> holder =
+      cppgc::MakeGarbageCollected<OilpanHolder>(
+          cpp_heap->GetAllocationHandle());
+
+  bool saw_eval_response = false;
+  CallbackChannel channel([&](int call_id, const std::string& response) {
+    if (call_id != 1) return;
+    saw_eval_response = true;
+    EXPECT_EQ(Heap::NOT_IN_GC, i_isolate()->heap()->gc_state());
+    EXPECT_FALSE(
+        cppgc::subtle::HeapState::IsInAtomicPause(cpp_heap->GetHeapHandle()));
+    // Allocating an Oilpan object and storing it in a live object must survive
+    // the GC cycle rather than being swept as unmarked.
+    holder->SetChild(cppgc::MakeGarbageCollected<OilpanChild>(
+        cpp_heap->GetAllocationHandle(), child_destroyed));
+  });
+
+  v8_inspector::V8InspectorClient client;
+  std::unique_ptr<V8Inspector> inspector =
+      V8Inspector::create(isolate, &client);
+  inspector->contextCreated(V8ContextInfo(v8_context(), 1, StringView()));
+  std::unique_ptr<V8InspectorSession> session = inspector->connect(
+      1, &channel, toStringView("{}"), V8Inspector::kFullyTrusted);
+
+  {
+    v8::HandleScope inner_scope(isolate);
+    session->dispatchProtocolMessage(Utf8View(
+        R"json({"id":1,"method":"Runtime.evaluate","params":{"expression":"await new Promise(() => {})","replMode":true,"objectGroup":"console","contextId":1}})json"));
+    session->dispatchProtocolMessage(Utf8View(
+        R"({"id":2,"method":"Runtime.releaseObjectGroup","params":{"objectGroup":"console"}})"));
+  }
+  ASSERT_FALSE(saw_eval_response);
+
+  CollectGarbageWithoutStack();
+  // The response must not be sent synchronously inside the GC pause.
+  EXPECT_FALSE(saw_eval_response);
+
+  EmptyMessageQueues();
+  EXPECT_TRUE(saw_eval_response);
+  ASSERT_EQ(1u, channel.responsesFor(1).size());
+  EXPECT_NE(channel.responsesFor(1)[0].find("Promise was collected"),
+            std::string::npos)
+      << channel.responsesFor(1)[0];
+  EXPECT_NE(holder->child(), nullptr);
+  EXPECT_FALSE(*child_destroyed);
+
+  // Confirm the newly allocated Oilpan object survives a subsequent GC and is
+  // collected only once unreachable.
+  CollectGarbageWithoutStack();
+  EXPECT_FALSE(*child_destroyed);
+  holder.Clear();
+  CollectGarbageWithoutStack();
+  EXPECT_TRUE(*child_destroyed);
+}
+
+TEST_F(InspectorPromiseCollectionTest,
+       CollectedPromiseTaskAfterInspectorDestroyAndRecreate) {
+  v8::Isolate* isolate = v8_isolate();
+  v8_inspector::V8InspectorClient client;
+
+  {
+    CallbackChannel channel1;
+    std::unique_ptr<V8Inspector> inspector1 =
+        V8Inspector::create(isolate, &client);
+    inspector1->contextCreated(V8ContextInfo(v8_context(), 1, StringView()));
+    std::unique_ptr<V8InspectorSession> session1 = inspector1->connect(
+        1, &channel1, toStringView("{}"), V8Inspector::kFullyTrusted);
+
+    {
+      v8::HandleScope inner_scope(isolate);
+      session1->dispatchProtocolMessage(Utf8View(
+          R"json({"id":1,"method":"Runtime.evaluate","params":{"expression":"await new Promise(() => {})","replMode":true,"objectGroup":"console","contextId":1}})json"));
+      session1->dispatchProtocolMessage(Utf8View(
+          R"({"id":2,"method":"Runtime.releaseObjectGroup","params":{"objectGroup":"console"}})"));
+    }
+    ASSERT_TRUE(channel1.responsesFor(1).empty());
+
+    CollectGarbageWithoutStack();
+    // Destroy session1 and inspector1 before pumping the queued task.
+  }
+
+  // Recreate a new inspector on the same isolate; its PromiseHandlerTracker
+  // starts handler IDs from 1 again.
+  CallbackChannel channel2;
+  std::unique_ptr<V8Inspector> inspector2 =
+      V8Inspector::create(isolate, &client);
+  inspector2->contextCreated(V8ContextInfo(v8_context(), 1, StringView()));
+  std::unique_ptr<V8InspectorSession> session2 = inspector2->connect(
+      1, &channel2, toStringView("{}"), V8Inspector::kFullyTrusted);
+
+  {
+    v8::HandleScope inner_scope(isolate);
+    session2->dispatchProtocolMessage(Utf8View(
+        R"({"id":10,"method":"Runtime.evaluate","params":{"expression":"await new Promise(r => globalThis.resolve2 = r); 42","replMode":true,"contextId":1}})"));
+  }
+  ASSERT_TRUE(channel2.responsesFor(10).empty());
+
+  // Pumping the stale task from inspector1 must neither UAF nor discard
+  // inspector2's handler with matching ID 1.
+  EmptyMessageQueues();
+  EXPECT_TRUE(channel2.responsesFor(10).empty());
+
+  {
+    v8::HandleScope inner_scope(isolate);
+    RunJS("globalThis.resolve2();");
+    isolate->PerformMicrotaskCheckpoint();
+  }
+  ASSERT_EQ(1u, channel2.responsesFor(10).size());
+  EXPECT_NE(channel2.responsesFor(10)[0].find("\"value\":42"),
+            std::string::npos);
+}
+
+TEST_F(InspectorPromiseCollectionTest, CollectedPromiseAndContextInSameGC) {
+  v8::Isolate* isolate = v8_isolate();
+  v8_inspector::V8InspectorClient client;
+  CallbackChannel channel;
+
+  std::unique_ptr<V8Inspector> inspector =
+      V8Inspector::create(isolate, &client);
+  std::unique_ptr<V8InspectorSession> session = inspector->connect(
+      1, &channel, toStringView("{}"), V8Inspector::kFullyTrusted);
+
+  {
+    v8::HandleScope inner_scope(isolate);
+    v8::Local<v8::Context> temp_context = v8::Context::New(isolate);
+    inspector->contextCreated(V8ContextInfo(temp_context, 1, StringView()));
+    session->dispatchProtocolMessage(Utf8View(
+        R"json({"id":1,"method":"Runtime.evaluate","params":{"expression":"await new Promise(() => {})","replMode":true,"objectGroup":"console","contextId":1}})json"));
+    session->dispatchProtocolMessage(Utf8View(
+        R"({"id":2,"method":"Runtime.releaseObjectGroup","params":{"objectGroup":"console"}})"));
+  }
+  ASSERT_TRUE(channel.responsesFor(1).empty());
+
+  // Both temp_context and the weak evaluation promise become unreachable and
+  // are collected in the same GC.
+  CollectGarbageWithoutStack();
+
+  // Before ContextCollectedCallbacks runs, InspectedContext still exists with
+  // an empty v8::Context handle; Scope::initialize must return an error rather
+  // than crashing on Enter().
+  {
+    v8::HandleScope inner_scope(isolate);
+    session->dispatchProtocolMessage(Utf8View(
+        R"({"id":3,"method":"Runtime.evaluate","params":{"expression":"1","contextId":1}})"));
+  }
+  ASSERT_EQ(1u, channel.responsesFor(3).size());
+  EXPECT_NE(channel.responsesFor(3)[0].find("Cannot find context"),
+            std::string::npos);
+
+  // Pumping foreground tasks runs both ContextCollectedCallbacks and
+  // DiscardCollectedPromiseTask; call 1 must get exactly one error response.
+  EmptyMessageQueues();
+  ASSERT_EQ(1u, channel.responsesFor(1).size());
+  const std::string& resp = channel.responsesFor(1)[0];
+  EXPECT_TRUE(resp.find("Promise was collected") != std::string::npos ||
+              resp.find("Execution context was destroyed.") !=
+                  std::string::npos)
+      << resp;
+}
+
+TEST_F(InspectorPromiseCollectionTest,
+       CollectedPromiseSettledWithNestedTaskPumpInCallback) {
+  v8::Isolate* isolate = v8_isolate();
+  isolate->SetMicrotasksPolicy(v8::MicrotasksPolicy::kExplicit);
+
+  struct PumpContext {
+    InspectorPromiseCollectionTest* test;
+    bool called = false;
+    bool pumped_task = false;
+  } pump_ctx{this, false, false};
+
+  {
+    v8::HandleScope inner_scope(isolate);
+    v8::Local<v8::Function> pump_fn =
+        v8::Function::New(
+            v8_context(),
+            [](const v8::FunctionCallbackInfo<v8::Value>& info) {
+              auto* ctx = GetData<PumpContext>(info);
+              ctx->called = true;
+              while (v8::platform::PumpMessageLoop(ctx->test->platform(),
+                                                   info.GetIsolate())) {
+                ctx->pumped_task = true;
+              }
+            },
+            MakeData(isolate, &pump_ctx))
+            .ToLocalChecked();
+    v8_context()
+        ->Global()
+        ->Set(v8_context(), NewString("pumpTasks"), pump_fn)
+        .Check();
+  }
+
+  v8_inspector::V8InspectorClient client;
+  CallbackChannel channel;
+  std::unique_ptr<V8Inspector> inspector =
+      V8Inspector::create(isolate, &client);
+  inspector->contextCreated(V8ContextInfo(v8_context(), 1, StringView()));
+  std::unique_ptr<V8InspectorSession> session = inspector->connect(
+      1, &channel, toStringView("{}"), V8Inspector::kFullyTrusted);
+
+  {
+    v8::HandleScope inner_scope(isolate);
+    session->dispatchProtocolMessage(Utf8View(
+        R"json({"id":1,"method":"Runtime.evaluate","params":{"expression":"new Promise(r => { globalThis.resolvePromise = r; })","awaitPromise":true,"returnByValue":true,"objectGroup":"console","contextId":1}})json"));
+    ASSERT_TRUE(channel.responsesFor(1).empty());
+    RunJS(
+        "globalThis.resolvePromise({"
+        "  get x() { globalThis.pumpTasks(); return 42; }"
+        "});"
+        "globalThis.resolvePromise = null;");
+  }
+
+  EmptyMessageQueues();
+
+  {
+    v8::HandleScope inner_scope(isolate);
+    session->dispatchProtocolMessage(Utf8View(
+        R"({"id":2,"method":"Runtime.releaseObjectGroup","params":{"objectGroup":"console"}})"));
+  }
+
+  // With kExplicit microtasks, the fulfillment reaction job is queued while the
+  // weak JSPromise itself is unreachable. GC collects the promise and queues
+  // DiscardCollectedPromiseTask.
+  CollectGarbageWithoutStack();
+  EXPECT_TRUE(channel.responsesFor(1).empty());
+
+  // Running microtasks invokes thenCallback, whose returnByValue serialization
+  // runs the getter and pumps foreground tasks while thenCallback is still on
+  // the stack.
+  isolate->PerformMicrotaskCheckpoint();
+  EXPECT_TRUE(pump_ctx.called);
+  EXPECT_TRUE(pump_ctx.pumped_task);
+  ASSERT_EQ(1u, channel.responsesFor(1).size());
+  EXPECT_NE(channel.responsesFor(1)[0].find("\"x\":42"), std::string::npos)
+      << channel.responsesFor(1)[0];
+  EXPECT_EQ(channel.responsesFor(1)[0].find("Promise was collected"),
+            std::string::npos)
+      << channel.responsesFor(1)[0];
+}
 namespace {
 class DisallowJsTestClient : public v8_inspector::V8InspectorClient {
  public:
