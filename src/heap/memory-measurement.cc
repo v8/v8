@@ -12,8 +12,10 @@
 #include "src/heap/incremental-marking.h"
 #include "src/heap/marking-worklist.h"
 #include "src/logging/counters.h"
+#include "src/objects/instance-type-inl.h"
 #include "src/objects/js-array-buffer-inl.h"
 #include "src/objects/js-promise-inl.h"
+#include "src/objects/string-inl.h"
 #include "src/tasks/task-utils.h"
 
 #if V8_ENABLE_WEBASSEMBLY
@@ -403,7 +405,13 @@ void NativeContextStats::IncrementExternalSize(Address context, Tagged<Map> map,
     }
   } else {
     DCHECK(InstanceTypeChecker::IsExternalString(instance_type));
-    external_size = Cast<ExternalString>(object)->ExternalPayloadSize();
+    // The ExternalString may have concurrently transitioned to a ThinString on
+    // the main thread since `map` was loaded, so only cast to `String` and read
+    // the encoding from `instance_type`.
+    size_t length_multiplier =
+        InstanceTypeChecker::IsTwoByteString(instance_type) ? i::kShortSize
+                                                            : kCharSize;
+    external_size = Cast<String>(object)->length() * length_multiplier;
   }
   size_by_context_[context] += external_size;
 }
