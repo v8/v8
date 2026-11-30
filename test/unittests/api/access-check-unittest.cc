@@ -675,4 +675,50 @@ TEST_F(AccessCheckTest, NewRemoteInstance) {
   CheckCrossContextAccess(context, obj);
 }
 
+TEST_F(AccessCheckTest, GetConstructorNameAcrossContextGlobalProxy) {
+  isolate()->SetFailedAccessCheckCallbackFunction(
+      [](Local<Object>, AccessType, Local<Value>) {});
+
+  Local<FunctionTemplate> victim_global_ctor = FunctionTemplate::New(isolate());
+  victim_global_ctor->SetClassName(v8_str(isolate(), "VictimWindow"));
+  Local<ObjectTemplate> victim_global_tmpl =
+      victim_global_ctor->InstanceTemplate();
+  victim_global_tmpl->SetAccessCheckCallback(AccessCheck);
+
+  Local<Context> victim_ctx =
+      Context::New(isolate(), nullptr, victim_global_tmpl);
+  {
+    Context::Scope scope(victim_ctx);
+    CompileRun(isolate(),
+               "globalThis[Symbol.toStringTag] = 'SECRET_TAG';"
+               "Object.defineProperty(globalThis, 'constructor', {"
+               "  value: function SecretCtor() {},"
+               "  configurable: true"
+               "});")
+        .ToLocalChecked();
+  }
+
+  Local<Context> attacker_ctx = Context::New(isolate());
+  Context::Scope attacker_scope(attacker_ctx);
+  Local<Object> victim_global = victim_ctx->Global();
+  attacker_ctx->Global()
+      ->Set(attacker_ctx, v8_str(isolate(), "victimGlobal"), victim_global)
+      .FromJust();
+
+  // Cross-origin JSGlobalProxy retains its template class name directly.
+  EXPECT_THAT(victim_global->GetConstructorName(), IsString("VictimWindow"));
+
+  // Plain objects inheriting from cross-origin JSGlobalProxy must not leak
+  // VictimWindow or properties from the underlying JSGlobalObject.
+  Local<Object> derived_from_global =
+      CompileRun(isolate(), "Object.create(victimGlobal);")
+          .ToLocalChecked()
+          .As<Object>();
+  EXPECT_THAT(derived_from_global->GetConstructorName(), IsString("Object"));
+
+  // Even after victimGlobal's map is promoted to a prototype map by
+  // Object.create(), JSGlobalProxy still retains its template class name.
+  EXPECT_THAT(victim_global->GetConstructorName(), IsString("VictimWindow"));
+}
+
 }  // namespace v8

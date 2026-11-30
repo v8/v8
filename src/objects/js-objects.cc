@@ -755,11 +755,10 @@ std::pair<MaybeDirectHandle<JSFunction>, DirectHandle<String>>
 GetConstructorHelper(Isolate* isolate, DirectHandle<JSReceiver> receiver) {
   DisallowGarbageCollection no_gc;
   // If the object was instantiated simply with base == new.target, the
-  // constructor on the map provides the most accurate name.
-  // Don't provide the info for prototypes, since their constructors are
-  // reclaimed and replaced by Object in OptimizeAsPrototype.
-  if (!IsJSProxy(*receiver) && receiver->map()->new_target_is_base() &&
-      !receiver->map()->is_prototype_map()) {
+  // constructor on the map provides the most accurate name. Prototypes whose
+  // constructors were replaced by Object in OptimizeAsPrototype are filtered
+  // out below so they fall back to Symbol.toStringTag or the prototype chain.
+  if (!IsJSProxy(*receiver) && receiver->map()->new_target_is_base()) {
     DirectHandle<Object> maybe_constructor(receiver->map()->GetConstructor(),
                                            isolate);
     if (IsJSFunction(*maybe_constructor)) {
@@ -784,6 +783,12 @@ GetConstructorHelper(Isolate* isolate, DirectHandle<JSReceiver> receiver) {
   bool is_hidden_prototype = false;
   for (PrototypeIterator it(isolate, receiver, kStartAtReceiver); !it.IsAtEnd();
        it.AdvanceIgnoringProxies()) {
+    // Skip access checks when no context is active (e.g., during heap snapshot
+    // generation under NullContextForSnapshotScope); otherwise stop before
+    // inspecting or advancing past any holder that fails MayAccess().
+    if (!isolate->context().is_null() && !it.HasAccess()) {
+      break;
+    }
     auto current = PrototypeIterator::GetCurrent<JSReceiver>(it);
 
     LookupIterator it_to_string_tag(

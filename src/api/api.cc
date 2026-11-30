@@ -6784,6 +6784,7 @@ static i::DirectHandle<ObjectType> CreateEnvironment(
 
       proxy_template->SetInternalFieldCount(
           global_template->InternalFieldCount());
+      proxy_constructor->set_class_name(global_constructor->class_name());
 
       // Migrate security handlers from global_template to
       // proxy_template.  Temporarily removing access check
