@@ -201,8 +201,9 @@ class IsolateData final {
   MicrotaskQueue* current_microtask_queue() const {
     return current_microtask_queue_;
   }
-  void set_current_microtask_queue(MicrotaskQueue* queue) {
-    current_microtask_queue_ = queue;
+  void ClearCurrentMicrotaskQueueCache() {
+    current_microtask_native_context_ = Smi::zero();
+    current_microtask_queue_ = nullptr;
   }
   const RootsTable& roots() const { return roots_table_; }
   ExternalReferenceTable* external_reference_table() {
@@ -447,10 +448,15 @@ class IsolateData final {
   // This is data that should be preserved on newly created continuations.
   Tagged<Object> continuation_preserved_embedder_data_ = Smi::zero();
 
-  // Cache for EnqueueMicrotask: avoids the NativeContext → EPT →
-  // MicrotaskQueue chain when the same NativeContext is seen repeatedly.
-  // Set lazily by EnqueueMicrotask, cleared at the end of RunMicrotasks.
-  CPPGC_PLUGIN_IGNORE("Cache field, cleared manually")
+  // Cache shared by EnqueueMicrotask and RunMicrotasks::PrepareForContext:
+  // avoids the NativeContext -> CppHeapPointerTable -> MicrotaskQueue lookup
+  // when the same NativeContext is seen repeatedly. Either empty (Smi::zero(),
+  // nullptr) or a NativeContext and a non-null MicrotaskQueue.
+  //
+  // Neither field is visited by the GC. The cache is instead cleared on every
+  // GC, so the queue (which is only freed by CppHeap sweeping) cannot be
+  // freed while cached, even if the context no longer references it.
+  CPPGC_PLUGIN_IGNORE("Cache field, cleared on every GC")
   MicrotaskQueue* current_microtask_queue_ = nullptr;
   Tagged<Object> current_microtask_native_context_ = Smi::zero();
 

@@ -2369,13 +2369,12 @@ class V8_EXPORT_PRIVATE Isolate final : private HiddenFactory {
   Tagged<Object> current_microtask_native_context() const {
     return isolate_data_.current_microtask_native_context_;
   }
-  void set_current_microtask_native_context(Tagged<Object> context) {
-    isolate_data_.current_microtask_native_context_ = context;
+  void ClearCurrentMicrotaskQueueCache() {
+    isolate_data_.ClearCurrentMicrotaskQueueCache();
   }
-  Address current_microtask_native_context_address() {
-    return reinterpret_cast<Address>(
-        &isolate_data_.current_microtask_native_context_);
-  }
+#ifdef VERIFY_HEAP
+  void VerifyCurrentMicrotaskQueueCache();
+#endif  // VERIFY_HEAP
 
   struct PromiseHookFields {
     using HasContextPromiseHook = base::BitField<bool, 0, 1>;

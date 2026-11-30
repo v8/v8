@@ -977,9 +977,11 @@ void Heap::GarbageCollectionPrologueInSafepoint(GarbageCollector collector) {
 #ifdef VERIFY_HEAP
   if (v8_flags.verify_heap) {
     isolate_->allocation_site_cache()->Verify();
+    isolate_->VerifyCurrentMicrotaskQueueCache();
   }
 #endif  // VERIFY_HEAP
   isolate_->allocation_site_cache()->Clear();
+  isolate_->ClearCurrentMicrotaskQueueCache();
   gc_count_ = GCEpoch(gc_count_.value() + 1);
   ++stress_compaction_gc_count_;
   new_space_allocation_counter_ = NewSpaceAllocationCounter();
@@ -4356,11 +4358,6 @@ void Heap::IterateWeakRoots(RootVisitor* v, base::EnumSet<SkipRoot> options) {
     v->VisitRootPointer(
         Root::kWeakRoots, nullptr,
         FullObjectSlot(isolate()->topmost_script_having_context_address()));
-    // EnqueueMicrotask cache: weak so the GC can clear it if the
-    // NativeContext becomes unreachable.
-    v->VisitRootPointer(
-        Root::kWeakRoots, nullptr,
-        FullObjectSlot(isolate()->current_microtask_native_context_address()));
   }
 
   if (!options.contains(SkipRoot::kOldGeneration) &&
@@ -6264,6 +6261,8 @@ void Heap::TearDown() {
     }
   }
 
+  // The cached MicrotaskQueue is owned by the CppHeap.
+  isolate_->ClearCurrentMicrotaskQueueCache();
   CppHeap::From(cpp_heap_)->DetachIsolate();
   cpp_heap_ = nullptr;
   isolate_->RunReleaseCppHeapCallback(std::move(owning_cpp_heap_));

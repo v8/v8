@@ -7279,9 +7279,8 @@ void Context::SetMicrotaskQueue(v8::MicrotaskQueue* queue) {
                   "Cannot set Microtask Queue with an entered context");
   auto* mq = static_cast<i::MicrotaskQueue*>(queue);
   context->set_microtask_queue(i_isolate, mq);
-  // Invalidate the EnqueueMicrotask cache if it references this context.
   if (i_isolate->current_microtask_native_context() == *context) {
-    i_isolate->set_current_microtask_native_context(i::Smi::zero());
+    i_isolate->ClearCurrentMicrotaskQueueCache();
   }
 }
 
