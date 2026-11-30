@@ -41,13 +41,14 @@ macro CreatePromiseAllResolveElementContext(
 macro CreatePromiseAllResolveElementFunction(
     implicit context: Context)(
     resolveElementContext: PromiseAllResolveElementContext, index: Smi,
+    nativeContext: NativeContext,
     resolveFunction: constexpr intptr): JSFunction {
   dcheck(index > 0);
   dcheck(index < kPropertyArrayHashFieldMax);
+  dcheck(nativeContext == LoadNativeContext(resolveElementContext));
 
   const resolve = AllocateRootFunctionWithContext(
-      resolveFunction, resolveElementContext,
-      LoadNativeContext(resolveElementContext));
+      resolveFunction, resolveElementContext, nativeContext);
 
   dcheck(kPropertyArrayNoHashSentinel == 0);
   resolve.properties_or_hash = index;
@@ -93,10 +94,10 @@ struct PromiseAllResolveElementFunctor {
   macro Call(
       implicit context: Context)(
       resolveElementContext: PromiseAllResolveElementContext,
-      _nativeContext: NativeContext, index: Smi,
+      nativeContext: NativeContext, index: Smi,
       _capability: PromiseCapability): Callable {
     return CreatePromiseAllResolveElementFunction(
-        resolveElementContext, index,
+        resolveElementContext, index, nativeContext,
         kPromiseAllResolveElementClosureSharedFun);
   }
 }
@@ -118,10 +119,10 @@ struct PromiseAllSettledResolveElementFunctor {
   macro Call(
       implicit context: Context)(
       resolveElementContext: PromiseAllResolveElementContext,
-      _nativeContext: NativeContext, index: Smi,
+      nativeContext: NativeContext, index: Smi,
       _capability: PromiseCapability): Callable {
     return CreatePromiseAllResolveElementFunction(
-        resolveElementContext, index,
+        resolveElementContext, index, nativeContext,
         kPromiseAllSettledResolveElementClosureSharedFun);
   }
 }
@@ -133,10 +134,10 @@ struct PromiseAllSettledRejectElementFunctor {
   macro Call(
       implicit context: Context)(
       resolveElementContext: PromiseAllResolveElementContext,
-      _nativeContext: NativeContext, index: Smi,
+      nativeContext: NativeContext, index: Smi,
       _capability: PromiseCapability): Callable {
     return CreatePromiseAllResolveElementFunction(
-        resolveElementContext, index,
+        resolveElementContext, index, nativeContext,
         kPromiseAllSettledRejectElementClosureSharedFun);
   }
 }
