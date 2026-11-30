@@ -614,5 +614,93 @@ TEST_F(TryGetWithNoSideEffectsTest, CrossContextAccess) {
   EXPECT_TRUE(value->StrictEquals(NewString("data")));
 }
 
+TEST_F(TryGetWithNoSideEffectsTest, PreservesPendingExceptionAndMessage) {
+  AccessorNameGetterCallback ok_getter =
+      [](Local<Name>, const PropertyCallbackInfo<Value>& info) {
+        info.GetReturnValue().Set(42);
+      };
+  AccessorNameGetterCallback throwing_getter =
+      [](Local<Name>, const PropertyCallbackInfo<Value>& info) {
+        info.GetIsolate()->ThrowError("inner getter error");
+      };
+
+  Local<Object> object = Object::New(isolate());
+  ASSERT_TRUE(object
+                  ->SetNativeDataProperty(context(), NewString("ok"), ok_getter,
+                                          nullptr, Local<Value>(), None,
+                                          SideEffectType::kHasNoSideEffect)
+                  .FromJust());
+  ASSERT_TRUE(object
+                  ->SetNativeDataProperty(
+                      context(), NewString("throws"), throwing_getter, nullptr,
+                      Local<Value>(), None, SideEffectType::kHasNoSideEffect)
+                  .FromJust());
+
+  Local<Function> callback =
+      Function::New(context(), [](const FunctionCallbackInfo<Value>& info) {
+        Isolate* isolate = info.GetIsolate();
+        Local<Context> context = isolate->GetCurrentContext();
+        Local<Object> target = info[0].As<Object>();
+        i::Isolate* i_isolate = reinterpret_cast<i::Isolate*>(isolate);
+
+        isolate->ThrowError("outer scheduled error");
+        ASSERT_TRUE(i_isolate->has_exception());
+        ASSERT_TRUE(i_isolate->has_pending_message());
+        i::DirectHandle<i::Object> saved_exception(i_isolate->exception(),
+                                                   i_isolate);
+        i::DirectHandle<i::Object> saved_message(i_isolate->pending_message(),
+                                                 i_isolate);
+
+        // 1. TryGetWithNoSideEffects on a succeeding getter preserves both
+        // exception and pending_message and still returns the value.
+        Local<Value> val;
+        ASSERT_TRUE(target
+                        ->TryGetWithNoSideEffects(
+                            context, String::NewFromUtf8Literal(isolate, "ok"))
+                        .ToLocal(&val));
+        EXPECT_EQ(42, val->Int32Value(context).FromJust());
+        EXPECT_EQ(*saved_exception, i_isolate->exception());
+        EXPECT_EQ(*saved_message, i_isolate->pending_message());
+
+        // 2. TryGetWithNoSideEffects on a throwing getter swallows the
+        // inner exception without clobbering the outer exception or
+        // pending_message.
+        EXPECT_TRUE(
+            target
+                ->TryGetWithNoSideEffects(
+                    context, String::NewFromUtf8Literal(isolate, "throws"))
+                .IsEmpty());
+        EXPECT_EQ(*saved_exception, i_isolate->exception());
+        EXPECT_EQ(*saved_message, i_isolate->pending_message());
+
+        // 3. JSReceiver::GetDataProperty on a throwing getter also
+        // preserves both exception and pending_message.
+        i::DirectHandle<i::JSReceiver> i_obj = Utils::OpenDirectHandle(*target);
+        i::DirectHandle<i::Object> prop_val = i::JSReceiver::GetDataProperty(
+            i_isolate, i_obj,
+            i_isolate->factory()->InternalizeUtf8String("throws"));
+        EXPECT_TRUE(i::IsUndefined(*prop_val));
+        EXPECT_EQ(*saved_exception, i_isolate->exception());
+        EXPECT_EQ(*saved_message, i_isolate->pending_message());
+      }).ToLocalChecked();
+
+  ASSERT_TRUE(context()
+                  ->Global()
+                  ->Set(context(), NewString("run"), callback)
+                  .FromJust());
+  ASSERT_TRUE(context()
+                  ->Global()
+                  ->Set(context(), NewString("target"), object)
+                  .FromJust());
+
+  TryCatch try_catch(isolate());
+  try_catch.SetCaptureMessage(true);
+  EXPECT_TRUE(TryRunJS("run(target)").IsEmpty());
+  ASSERT_TRUE(try_catch.HasCaught());
+  ASSERT_FALSE(try_catch.Message().IsEmpty());
+  String::Utf8Value msg(isolate(), try_catch.Message()->Get());
+  EXPECT_NE(nullptr, strstr(*msg, "outer scheduled error"));
+}
+
 }  // namespace
 }  // namespace v8

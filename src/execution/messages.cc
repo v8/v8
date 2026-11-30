@@ -116,8 +116,8 @@ void MessageHandler::ReportMessage(Isolate* isolate, const MessageLocation* loc,
     exception = direct_handle(isolate->exception(), isolate);
   }
 
-  Isolate::ExceptionScope exception_scope(isolate);
   isolate->clear_pending_message();
+  Isolate::ExceptionScope exception_scope(isolate);
 
   // Turn the exception on the message into a string if it is an object.
   if (IsJSObject(message->argument())) {
@@ -383,6 +383,9 @@ MaybeDirectHandle<JSAny> ErrorUtils::FormatStackTrace(
       // CallSite.toString threw. Parts of the current frame might have been
       // stringified already regardless. Still, try to append a string
       // representation of the thrown exception.
+      if (isolate->is_execution_terminating()) {
+        return {};
+      }
 
       DirectHandle<Object> exception(isolate->exception(), isolate);
       try_catch.Reset();
@@ -391,6 +394,9 @@ MaybeDirectHandle<JSAny> ErrorUtils::FormatStackTrace(
           ErrorUtils::ToString(isolate, exception);
       if (exception_string.is_null()) {
         // Formatting the thrown exception threw again, give up.
+        if (isolate->is_execution_terminating()) {
+          return {};
+        }
 
         builder.AppendCStringLiteral("<error>");
       } else {
@@ -732,6 +738,7 @@ Tagged<Object> ErrorUtils::ThrowShadowRealmTypeErrorCopy(
       DirectHandle<Object> exception =
           direct_handle(isolate->exception(), isolate);
       isolate->clear_exception();
+      isolate->clear_pending_message();
       // Throw a new side-effect-free TypeError to be loud about inner error.
       THROW_NEW_ERROR_RETURN_FAILURE(
           isolate, NewTypeError(MessageTemplate::kShadowRealmErrorStackThrows,
@@ -757,20 +764,22 @@ Tagged<Object> ErrorUtils::ThrowShadowRealmTypeErrorCopy(
 
   DirectHandle<Object> no_caller;
   DirectHandle<JSFunction> constructor = isolate->type_error_function();
-  DirectHandle<JSObject> new_error =
+  DirectHandle<JSObject> new_error;
+  ASSIGN_RETURN_FAILURE_ON_EXCEPTION(
+      isolate, new_error,
       ErrorUtils::Construct(isolate, constructor, constructor, msg, options,
-                            FrameSkipMode::SKIP_NONE, no_caller, collection)
-          .ToHandleChecked();
+                            FrameSkipMode::SKIP_NONE, no_caller, collection));
 
   // If collection is disabled, reuse the existing stack string from the
   // original error object.
   if (collection == StackTraceCollection::kDisabled) {
     // Error stack symbol is a private symbol and set it on an error object
     // created from built-in error constructor should not throw.
-    Object::SetProperty(
-        isolate, new_error, isolate->factory()->error_stack_symbol(),
-        error_stack, StoreOrigin::kMaybeKeyed, Just(ShouldThrow::kThrowOnError))
-        .Check();
+    RETURN_FAILURE_ON_EXCEPTION(
+        isolate, Object::SetProperty(isolate, new_error,
+                                     isolate->factory()->error_stack_symbol(),
+                                     error_stack, StoreOrigin::kMaybeKeyed,
+                                     Just(ShouldThrow::kThrowOnError)));
   }
 
   return isolate->Throw(*new_error);

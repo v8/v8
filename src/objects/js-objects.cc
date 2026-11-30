@@ -13,10 +13,11 @@
 #include "src/common/assert-scope.h"
 #include "src/common/globals.h"
 #include "src/date/date.h"
+#include "src/debug/debug.h"
 #include "src/execution/arguments.h"
 #include "src/execution/frames.h"
+#include "src/execution/isolate-inl.h"
 #include "src/execution/isolate-utils.h"
-#include "src/execution/isolate.h"
 #include "src/handles/handles-inl.h"
 #include "src/handles/maybe-handles.h"
 #include "src/heap/factory-inl.h"
@@ -193,12 +194,16 @@ Handle<Object> JSReceiver::GetDataProperty(LookupIterator* it,
         auto accessors = it->GetAccessors();
         // Special handling for AccessorInfo, which behaves like a data
         // property.
-        if (allow_allocation && IsAccessorInfo(*accessors)) {
+        Isolate* isolate = it->isolate();
+        if (allow_allocation && !isolate->is_execution_terminating() &&
+            IsAccessorInfo(*accessors)) {
           auto info = Cast<AccessorInfo>(accessors);
           if (info->getter_side_effect_type() ==
               SideEffectType::kHasNoSideEffect) {
-            v8::TryCatch try_catch(
-                reinterpret_cast<v8::Isolate*>(it->isolate()));
+            std::optional<Isolate::ExceptionScope> exception_scope;
+            if (isolate->has_exception()) exception_scope.emplace(isolate);
+            SuppressDebug suppress_debug(isolate->debug());
+            v8::TryCatch try_catch(reinterpret_cast<v8::Isolate*>(isolate));
             try_catch.SetVerbose(false);
             try_catch.SetCaptureMessage(false);
             Handle<Object> result;
@@ -208,7 +213,7 @@ Handle<Object> JSReceiver::GetDataProperty(LookupIterator* it,
           }
         }
         it->NotFound();
-        return it->isolate()->factory()->undefined_value();
+        return isolate->factory()->undefined_value();
       }
       case LookupIterator::TYPED_ARRAY_INDEX_NOT_FOUND:
         return it->isolate()->factory()->undefined_value();
@@ -259,7 +264,12 @@ MaybeHandle<Object> JSReceiver::TryGetDataProperty(LookupIterator* it) {
             SideEffectType::kHasNoSideEffect) {
           return {};
         }
-        v8::TryCatch try_catch(reinterpret_cast<v8::Isolate*>(it->isolate()));
+        Isolate* isolate = it->isolate();
+        if (isolate->is_execution_terminating()) return {};
+        std::optional<Isolate::ExceptionScope> exception_scope;
+        if (isolate->has_exception()) exception_scope.emplace(isolate);
+        SuppressDebug suppress_debug(isolate->debug());
+        v8::TryCatch try_catch(reinterpret_cast<v8::Isolate*>(isolate));
         try_catch.SetVerbose(false);
         try_catch.SetCaptureMessage(false);
         Handle<Object> result;

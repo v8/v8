@@ -1076,7 +1076,7 @@ MaybeHandle<Object> Object::OrdinaryHasInstance(Isolate* isolate,
   if (IsJSBoundFunction(*callable)) {
     // Since there is a mutual recursion here, we might run out of stack
     // space for long chains of bound functions.
-    STACK_CHECK(isolate, MaybeHandle<Object>());
+    STACK_CHECK(isolate);
     DirectHandle<JSCallable> bound_callable(
         Cast<JSBoundFunction>(callable)->bound_target_function(), isolate);
     return Object::InstanceOf(isolate, object, bound_callable);
@@ -1413,7 +1413,7 @@ MaybeHandle<JSAny> JSProxy::GetProperty(Isolate* isolate,
   *was_found = true;
 
   DCHECK(!name->IsAnyPrivate());
-  STACK_CHECK(isolate, kNullMaybeHandle);
+  STACK_CHECK(isolate);
   DirectHandle<Name> trap_name = isolate->factory()->get_string();
   // 1. Assert: IsPropertyKey(P) is true.
   // 2. Let handler be the value of the [[ProxyHandler]] internal slot of O.
@@ -1540,7 +1540,7 @@ MaybeDirectHandle<JSPrototype> JSProxy::GetPrototype(
   Isolate* isolate = Isolate::Current();
   DirectHandle<String> trap_name = isolate->factory()->getPrototypeOf_string();
 
-  STACK_CHECK(isolate, {});
+  STACK_CHECK(isolate);
 
   // 1. Let handler be the value of the [[ProxyHandler]] internal slot.
   // 2. If handler is null, throw a TypeError exception.
@@ -3078,7 +3078,7 @@ Maybe<bool> JSProxy::IsArray(DirectHandle<JSProxy> proxy) {
 Maybe<bool> JSProxy::HasProperty(Isolate* isolate, DirectHandle<JSProxy> proxy,
                                  DirectHandle<Name> name) {
   DCHECK(!name->IsAnyPrivate());
-  STACK_CHECK(isolate, Nothing<bool>());
+  STACK_CHECK(isolate);
   // 1. (Assert)
   // 2. Let handler be the value of the [[ProxyHandler]] internal slot of O.
   DirectHandle<Object> handler(proxy->handler(), isolate);
@@ -3153,7 +3153,7 @@ Maybe<bool> JSProxy::SetProperty(DirectHandle<JSProxy> proxy,
                                  Maybe<ShouldThrow> should_throw) {
   DCHECK(!name->IsAnyPrivate());
   Isolate* isolate = Isolate::Current();
-  STACK_CHECK(isolate, Nothing<bool>());
+  STACK_CHECK(isolate);
   Factory* factory = isolate->factory();
   DirectHandle<String> trap_name = factory->set_string();
 
@@ -3203,7 +3203,7 @@ Maybe<bool> JSProxy::DeletePropertyOrElement(DirectHandle<JSProxy> proxy,
   ShouldThrow should_throw =
       is_sloppy(language_mode) ? kDontThrow : kThrowOnError;
   Isolate* isolate = Isolate::Current();
-  STACK_CHECK(isolate, Nothing<bool>());
+  STACK_CHECK(isolate);
   Factory* factory = isolate->factory();
   DirectHandle<String> trap_name = factory->deleteProperty_string();
 
@@ -3507,7 +3507,7 @@ Maybe<bool> JSProxy::DefineOwnProperty(Isolate* isolate,
                                        DirectHandle<Object> key,
                                        PropertyDescriptor* desc,
                                        Maybe<ShouldThrow> should_throw) {
-  STACK_CHECK(isolate, Nothing<bool>());
+  STACK_CHECK(isolate);
   if (IsSymbol(*key) && Cast<Symbol>(key)->IsPrivateInternal()) {
     return JSProxy::SetPrivateSymbol(isolate, proxy, Cast<Symbol>(key), desc,
                                      should_throw);
@@ -3679,7 +3679,7 @@ Maybe<bool> JSProxy::GetOwnPropertyDescriptor(Isolate* isolate,
                                               DirectHandle<Name> name,
                                               PropertyDescriptor* desc) {
   DCHECK(!name->IsAnyPrivate());
-  STACK_CHECK(isolate, Nothing<bool>());
+  STACK_CHECK(isolate);
 
   DirectHandle<String> trap_name =
       isolate->factory()->getOwnPropertyDescriptor_string();
@@ -3801,7 +3801,7 @@ Maybe<bool> JSProxy::GetOwnPropertyDescriptor(Isolate* isolate,
 Maybe<bool> JSProxy::PreventExtensions(DirectHandle<JSProxy> proxy,
                                        ShouldThrow should_throw) {
   Isolate* isolate = Isolate::Current();
-  STACK_CHECK(isolate, Nothing<bool>());
+  STACK_CHECK(isolate);
   Factory* factory = isolate->factory();
   DirectHandle<String> trap_name = factory->preventExtensions_string();
 
@@ -3844,7 +3844,7 @@ Maybe<bool> JSProxy::PreventExtensions(DirectHandle<JSProxy> proxy,
 
 Maybe<bool> JSProxy::IsExtensible(DirectHandle<JSProxy> proxy) {
   Isolate* isolate = Isolate::Current();
-  STACK_CHECK(isolate, Nothing<bool>());
+  STACK_CHECK(isolate);
   Factory* factory = isolate->factory();
   DirectHandle<String> trap_name = factory->isExtensible_string();
 
@@ -4595,7 +4595,7 @@ Maybe<bool> JSProxy::SetPrototype(Isolate* isolate, DirectHandle<JSProxy> proxy,
                                   DirectHandle<JSPrototype> value,
                                   bool from_javascript,
                                   ShouldThrow should_throw) {
-  STACK_CHECK(isolate, Nothing<bool>());
+  STACK_CHECK(isolate);
   DirectHandle<Name> trap_name = isolate->factory()->setPrototypeOf_string();
   // 1. Assert: Either Type(V) is Object or Type(V) is Null.
   DCHECK(IsJSReceiver(*value) || IsNull(*value));

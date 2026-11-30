@@ -272,7 +272,7 @@ bool Module::PrepareInstantiate(Isolate* isolate, Handle<Module> module,
       [&](Handle<InState<Module, kUnlinked>> unlinked) {
         Handle<InState<Module, kPreLinking>> pre_linking =
             TransitionStatus<kPreLinking>(unlinked);
-        STACK_CHECK(isolate, false);
+        STACK_CHECK_VALUE(isolate, false);
         if (Handle<InState<SourceTextModule, kPreLinking>> stm;
             TryCast(pre_linking, &stm)) {
           return SourceTextModule::PrepareInstantiate(isolate, stm, context,
@@ -295,7 +295,7 @@ bool Module::FinishInstantiate(
       [](DirectHandle<InState<Module, kLinking, kLinked, kEvaluatingAsync,
                               kEvaluated, kEvaluatedError>>) { return true; },
       [&](Handle<InState<Module, kPreLinking>> pre_linking) {
-        STACK_CHECK(isolate, false);
+        STACK_CHECK_VALUE(isolate, false);
         if (Handle<InState<SourceTextModule, kPreLinking>> stm;
             TryCast(pre_linking, &stm)) {
           return SourceTextModule::FinishInstantiate(

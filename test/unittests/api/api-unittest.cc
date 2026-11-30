@@ -26879,8 +26879,7 @@ TEST_F(ApiTest, StackCheckTermination) {
   v8::TryCatch try_catch(isolate);
   CHECK(timeout_thread.Start());
   auto should_continue = [i_isolate]() {
-    using StackLimitCheck = i::StackLimitCheck;
-    STACK_CHECK(i_isolate, false);
+    STACK_CHECK_VALUE(i_isolate, false);
     return true;
   };
   while (should_continue()) {

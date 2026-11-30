@@ -377,7 +377,7 @@ bool JsonParseInternalizer::RecurseAndApply(Handle<JSReceiver> holder,
                                             Handle<String> name,
                                             Handle<Object> val_node,
                                             Handle<Object> snapshot) {
-  STACK_CHECK(isolate_, false);
+  STACK_CHECK_VALUE(isolate_, false);
   DCHECK(IsCallable(*reviver_));
   DirectHandle<Object> result;
   ASSIGN_RETURN_ON_EXCEPTION_VALUE(

@@ -217,14 +217,18 @@ Handle<JSGlobalProxy> Isolate::global_proxy() {
 }
 
 Isolate::ExceptionScope::ExceptionScope(Isolate* isolate)
-    : isolate_(isolate), exception_(isolate_->exception(), isolate_) {
+    : isolate_(isolate),
+      exception_(isolate_->exception(), isolate_),
+      pending_message_(isolate_->pending_message(), isolate_) {
   isolate_->clear_internal_exception();
+  isolate_->clear_pending_message();
 }
 
 Isolate::ExceptionScope::~ExceptionScope() {
   // Do not interrupt termination.
   if (isolate_->is_execution_terminating()) return;
   isolate_->set_exception(*exception_);
+  isolate_->set_pending_message(*pending_message_);
 }
 
 bool Isolate::IsInitialArrayPrototype(Tagged<JSArray> array) {

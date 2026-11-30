@@ -1301,7 +1301,7 @@ class NameComparator {
 // Returns |true| on success, |nothing| in case of exception.
 Maybe<bool> KeyAccumulator::CollectOwnJSProxyKeys(
     DirectHandle<JSReceiver> receiver, DirectHandle<JSProxy> proxy) {
-  STACK_CHECK(isolate_, Nothing<bool>());
+  STACK_CHECK(isolate_);
   if (filter_ == PRIVATE_NAMES_ONLY) {
     if (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
       RETURN_NOTHING_IF_NOT_SUCCESSFUL(CollectKeysFromDictionary(

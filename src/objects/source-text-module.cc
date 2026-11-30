@@ -1418,10 +1418,10 @@ bool SourceTextModule::InnerModuleEvaluation(
         stack->push_front(evaluating_module);
 
         // Check for stack overflow or interrupts after pushing
-        // {evaluating_module} onto {stack} so that if STACK_CHECK throws and
-        // returns false, {evaluating_module} is already on {stack} and will be
-        // transitioned to kEvaluatedError by SourceTextModule::Evaluate.
-        STACK_CHECK(isolate, false);
+        // {evaluating_module} onto {stack} so that if STACK_CHECK_VALUE throws
+        // and returns false, {evaluating_module} is already on {stack} and will
+        // be transitioned to kEvaluatedError by SourceTextModule::Evaluate.
+        STACK_CHECK_VALUE(isolate, false);
 
         DirectHandle<FixedArray> module_requests(
             evaluating_module->info()->module_requests(), isolate);

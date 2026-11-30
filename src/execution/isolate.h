@@ -936,13 +936,15 @@ class V8_EXPORT_PRIVATE Isolate final : private HiddenFactory {
   class V8_NODISCARD ExceptionScope {
    public:
     // Scope currently can only be used for regular exceptions,
-    // not termination exception.
+    // not termination exception. Saves and restores both the pending exception
+    // and pending message.
     inline explicit ExceptionScope(Isolate* isolate);
     inline ~ExceptionScope();
 
    private:
     Isolate* isolate_;
     Handle<Object> exception_;
+    Handle<Object> pending_message_;
   };
 
   void SetCaptureStackTraceForUncaughtExceptions(
@@ -3194,14 +3196,35 @@ class StackLimitCheck {
 
 // This macro may be used in context that disallows JS execution.
 // That is why it checks only for a stack overflow and termination.
-#define STACK_CHECK(isolate, result_value)                                     \
+#define STACK_CHECK_VALUE(isolate, result_value)                               \
   do {                                                                         \
-    StackLimitCheck stack_check(isolate);                                      \
+    internal::Isolate* __isolate__ = (isolate);                                \
+    internal::StackLimitCheck stack_check(__isolate__);                        \
     if (V8_UNLIKELY(stack_check.InterruptRequested()) &&                       \
         V8_UNLIKELY(stack_check.HandleStackOverflowAndTerminationRequest())) { \
       return result_value;                                                     \
     }                                                                          \
   } while (false)
+
+#define STACK_CHECK(isolate) STACK_CHECK_VALUE(isolate, internal::kNullMaybe)
+
+// Unlike STACK_CHECK*, STACK_OVERFLOW_CHECK* checks only for physical stack
+// overflow and intentionally skips pending termination interrupts. Use this
+// only in bounded, side-effect-free helpers (e.g. JSWrappedFunction name and
+// length getters) where turning a pending termination request into an
+// exception would break callers.
+#define STACK_OVERFLOW_CHECK_VALUE(isolate, result_value) \
+  do {                                                    \
+    internal::Isolate* __isolate__ = (isolate);           \
+    internal::StackLimitCheck stack_check(__isolate__);   \
+    if (V8_UNLIKELY(stack_check.HasOverflowed())) {       \
+      __isolate__->StackOverflow();                       \
+      return result_value;                                \
+    }                                                     \
+  } while (false)
+
+#define STACK_OVERFLOW_CHECK(isolate) \
+  STACK_OVERFLOW_CHECK_VALUE(isolate, internal::kNullMaybe)
 
 class StackTraceFailureMessage {
  public:

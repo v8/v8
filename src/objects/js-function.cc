@@ -512,7 +512,7 @@ MaybeHandle<String> JSWrappedFunction::GetName(
     Isolate* isolate, DirectHandle<JSWrappedFunction> function,
     ShouldThrow should_throw) {
   if (should_throw == kThrowOnError) {
-    STACK_CHECK(isolate, MaybeHandle<String>());
+    STACK_OVERFLOW_CHECK(isolate);
   } else {
     StackLimitCheck stack_check(isolate);
     if (V8_UNLIKELY(stack_check.HasOverflowed())) {
@@ -542,7 +542,7 @@ MaybeHandle<String> JSWrappedFunction::GetName(
 // static
 Maybe<uint32_t> JSWrappedFunction::GetLength(
     Isolate* isolate, DirectHandle<JSWrappedFunction> function) {
-  STACK_CHECK(isolate, Nothing<uint32_t>());
+  STACK_OVERFLOW_CHECK(isolate);
   DirectHandle<JSReceiver> target(function->wrapped_target_function(), isolate);
   if (IsJSBoundFunction(*target)) {
     return JSBoundFunction::GetLength(
