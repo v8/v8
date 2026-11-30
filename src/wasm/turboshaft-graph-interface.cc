@@ -4,8 +4,12 @@
 
 #include "src/wasm/turboshaft-graph-interface.h"
 
+#include <algorithm>
+#include <array>
+#include <bit>
 #include <optional>
 #include <type_traits>
+#include <utility>
 
 #include "absl/container/btree_map.h"
 #include "include/v8-fast-api-calls.h"
@@ -4866,69 +4870,33 @@ class TurboshaftGraphBuildingInterface
 
   void InlineMemCopy(const WasmMemory* dst_memory, const WasmMemory* src_memory,
                      V<WordPtr> dst_offset, V<WordPtr> src_offset,
-                     V<WordPtr> size_op, int32_t bytes_to_copy) {
+                     V<WordPtr> size_op, int32_t size) {
     MemCopyBoundsCheck(dst_memory, src_memory, dst_offset, src_offset, size_op);
-    // We've performed the bounds check above.
-    constexpr auto strategy = compiler::BoundsCheckResult::kDynamicallyChecked;
+    if (size == 0) return;
 
-    // Calculate the effective addresses of src and dst.
-    V<WordPtr> src_mem_start = MemStart(src_memory->index);
-    V<WordPtr> dst_mem_start = MemStart(dst_memory->index);
-    V<WordPtr> src_base = __ WordPtrAdd(src_mem_start, src_offset);
-    V<WordPtr> dst_base = __ WordPtrAdd(dst_mem_start, dst_offset);
-
-    // Try to use the largest types first for the transfer.
-    base::SmallVector<MemoryRepresentation, 5> memory_reps;
-    if (CpuFeatures::SupportsSimd128()) {
-      memory_reps = base::SmallVector<MemoryRepresentation, 5>(
-          {MemoryRepresentation::Simd128(), MemoryRepresentation::Uint64(),
-           MemoryRepresentation::Uint32(), MemoryRepresentation::Uint16(),
-           MemoryRepresentation::Uint8()});
-    } else {
-      memory_reps = base::SmallVector<MemoryRepresentation, 5>(
-          {MemoryRepresentation::Uint64(), MemoryRepresentation::Uint32(),
-           MemoryRepresentation::Uint16(), MemoryRepresentation::Uint8()});
+    V<WordPtr> src_base =
+        __ WordPtrAdd(MemStart(src_memory->index), src_offset);
+    V<WordPtr> dst_base =
+        __ WordPtrAdd(MemStart(dst_memory->index), dst_offset);
+    constexpr std::array kScalarReps = {
+        MemoryRepresentation::Uint8(), MemoryRepresentation::Uint16(),
+        MemoryRepresentation::Uint32(), MemoryRepresentation::Uint64()};
+    MemoryRepresentation rep =
+        size >= kSimd128Size && CpuFeatures::SupportsSimd128()
+            ? MemoryRepresentation::Simd128()
+            : kScalarReps[std::bit_width(std::min<uint32_t>(size, 8)) - 1];
+    const int32_t width = rep.SizeInBytes();
+    constexpr auto kind = LoadOp::Kind::RawAligned().NotLoadEliminable();
+    base::SmallVector<std::pair<OpIndex, int32_t>, 16> loads;
+    // Load every source byte before writing to a potentially overlapping range.
+    for (int32_t i = 0; i < size; i += width) {
+      // Back up a partial final transfer so it ends at the checked boundary.
+      const int32_t offset = std::min(i, size - width);
+      loads.emplace_back(__ Load(src_base, kind, rep, offset), offset);
     }
-
-    // Load all of the data into registers.
-    base::SmallVector<OpIndex, 16> loads;
-    int32_t load_bytes_remaining = bytes_to_copy;
-    int32_t load_offset = 0;
-    for (MemoryRepresentation mem_rep : memory_reps) {
-      RegisterRepresentation result_rep = mem_rep.ToRegisterRepresentation();
-      LoadOp::Kind load_kind = GetMemoryAccessKind(mem_rep, strategy);
-      DCHECK_EQ(load_kind, LoadOp::Kind::RawAligned().NotLoadEliminable());
-      uint8_t bytes_per_load = mem_rep.SizeInBytes();
-      unsigned num_loads = load_bytes_remaining / mem_rep.SizeInBytes();
-      for (unsigned i = 0; i < num_loads; ++i) {
-        loads.push_back(__ Load(src_base, OpIndex::Invalid(), load_kind,
-                                mem_rep, result_rep, load_offset));
-        load_offset += bytes_per_load;
-        load_bytes_remaining -= bytes_per_load;
-      }
+    for (const auto& [load, offset] : loads) {
+      __ Store(dst_base, load, kind, rep, kNoWriteBarrier, offset);
     }
-
-    // Copy to the destination.
-    int32_t store_bytes_remaining = bytes_to_copy;
-    int32_t store_offset = 0;
-    unsigned store_index = 0;
-    for (MemoryRepresentation mem_rep : memory_reps) {
-      StoreOp::Kind store_kind = GetMemoryAccessKind(mem_rep, strategy);
-      DCHECK_EQ(store_kind, StoreOp::Kind::RawAligned().NotLoadEliminable());
-      uint8_t bytes_per_store = mem_rep.SizeInBytes();
-      unsigned num_stores = store_bytes_remaining / mem_rep.SizeInBytes();
-      for (unsigned i = 0; i < num_stores; ++i) {
-        __ Store(dst_base, OpIndex::Invalid(), loads[store_index], store_kind,
-                 mem_rep, compiler::kNoWriteBarrier, store_offset);
-        ++store_index;
-        store_offset += bytes_per_store;
-        store_bytes_remaining -= bytes_per_store;
-      }
-    }
-    DCHECK_EQ(load_bytes_remaining, 0);
-    DCHECK_EQ(store_bytes_remaining, 0);
-    DCHECK_EQ(load_offset, store_offset);
-    DCHECK_EQ(store_index, loads.size());
   }
 
   void MemoryCopy(FullDecoder* decoder, const MemoryCopyImmediate& imm,
@@ -4952,13 +4920,18 @@ class TurboshaftGraphBuildingInterface
     // the register pressure will likely be too high.
 #ifdef V8_TARGET_ARCH_64_BIT
     DCHECK_IMPLIES(!size.op.valid(), __ generating_unreachable_operations());
-    if ((v8_flags.wasm_bulkmem_inlining) &&
+    if (v8_flags.wasm_bulkmem_inlining &&
         !__ generating_unreachable_operations()) {
-      static constexpr uint32_t kMaxInlineBytes = 112;
+#if V8_TARGET_ARCH_ARM64
+      static constexpr uint32_t kMaxInlineCopyBytes = 256;
+#else
+      // All loads are live until the first store. Limit SIMD register pressure.
+      static constexpr uint32_t kMaxInlineCopyBytes = 112;
+#endif
       if (SupportedOperations::HasFullUnalignedSupport()) {
         auto const_size =
             __ output_graph().Get(size.op).template TryCast<ConstantOp>();
-        if (const_size && const_size->integral() <= kMaxInlineBytes) {
+        if (const_size && const_size->integral() <= kMaxInlineCopyBytes) {
           InlineMemCopy(dst_memory, src_memory, dst_offset, src_offset, size_op,
                         static_cast<int32_t>(const_size->integral()));
           return;
