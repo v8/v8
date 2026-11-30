@@ -13498,28 +13498,18 @@ MaybeReduceResult MaglevGraphBuilder::TryReduceJSConstructStub(
   if (construct_as_builtin) {
     implicit_receiver = GetRootConstant(RootIndex::kTdzHoleValue);
   } else {
-    // We do not create a construct stub lazy deopt frame, since
-    // FastNewObject cannot fail if target is a JSFunction.
-    if (compiler::OptionalJSFunctionRef new_target_function =
-            TryGetConstant<JSFunction>(new_target)) {
-      if (compiler::OptionalMapRef map = TryGetDerivedMap(
-              broker(), target_constant, new_target_function.value())) {
-        GET_VALUE_OR_ABORT(
-            implicit_receiver,
-            reducer_.BuildInlinedAllocation(
-                reducer_.CreateJSConstructor(new_target_function.value())));
-      }
+    // TODO(jgruber): Support ConstructStubCreate for deoptimizing during
+    // object construction; for these cases, we have to resume before the
+    // `target` call.
+    compiler::OptionalJSFunctionRef new_target_function =
+        TryGetConstant<JSFunction>(new_target);
+    if (!new_target_function ||
+        !TryGetDerivedMap(broker(), target_constant, *new_target_function)) {
+      return {};
     }
-    if (implicit_receiver == nullptr) {
-      // TODO(jgruber): Support ConstructStubCreate for deoptimizing during
-      // object construction; for these cases, we have to resume before the
-      // `target` call.
-      if (target != new_target) return {};
-      GET_VALUE_OR_ABORT(
-          implicit_receiver,
-          BuildCallBuiltinWithTaggedInputs<Builtin::kFastNewObject>(
-              {target, new_target}));
-    }
+    GET_VALUE_OR_ABORT(implicit_receiver,
+                       reducer_.BuildInlinedAllocation(
+                           reducer_.CreateJSConstructor(*new_target_function)));
     RETURN_IF_ABORT(
         reducer_.RecordType(implicit_receiver, NodeType::kJSReceiver));
   }
