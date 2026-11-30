@@ -197,7 +197,9 @@ void ReleasePages(v8::PageAllocator* page_allocator, void* address, size_t size,
   DCHECK_NOT_NULL(page_allocator);
   DCHECK_LT(new_size, size);
   DCHECK(IsAligned(new_size, page_allocator->CommitPageSize()));
-  CHECK(page_allocator->ReleasePages(address, size, new_size));
+  if (!page_allocator->ReleasePages(address, size, new_size)) {
+    V8::FatalProcessOutOfMemory(nullptr, "ReleasePages");
+  }
 }
 
 bool SetPermissions(v8::PageAllocator* page_allocator, void* address,
