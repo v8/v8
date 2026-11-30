@@ -417,7 +417,8 @@ class ConcurrentLookupIterator final : public AllStatic {
 
   // As above, the contract is that the elements and elements kind should be
   // read from the same holder, but this function is implemented defensively to
-  // tolerate concurrency issues.
+  // tolerate concurrency issues. Gives up if the holder requires access checks,
+  // has an indexed interceptor, or is a module namespace object.
   V8_EXPORT_PRIVATE static Result TryGetOwnConstantElement(
       Tagged<Object>* result_out, Isolate* isolate, LocalIsolate* local_isolate,
       Tagged<JSObject> holder, Tagged<FixedArrayBase> elements,

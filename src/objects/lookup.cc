@@ -1569,6 +1569,13 @@ ConcurrentLookupIterator::TryGetOwnConstantElement(
 
   DCHECK_LE(index, JSObject::kMaxElementIndex);
 
+  Tagged<Map> holder_map = holder->map(kAcquireLoad);
+  if (holder_map->is_access_check_needed() ||
+      holder_map->has_indexed_interceptor() ||
+      IsJSModuleNamespaceMap(holder_map)) {
+    return kGaveUp;
+  }
+
   // Own 'constant' elements (PropertyAttributes READ_ONLY|DONT_DELETE) occur in
   // three main cases:
   //
