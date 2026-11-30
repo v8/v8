@@ -519,6 +519,7 @@ v8_cluster_source_set("v8_unittests_sources") {
     "objects/property-details-unittest.cc",
     "objects/representation-unittest.cc",
     "objects/roots-unittest.cc",
+    "objects/simd-unittest.cc",
     "objects/smi-lexicographic-compare-unittest.cc",
     "objects/string-table-unittest.cc",
     "objects/swiss-hash-table-helpers-unittest.cc",

@@ -733,6 +733,7 @@ include_rules = [
   '+third_party/ittapi/include',
   '+third_party/v8/codegen',
   '+third_party/vtune',
+  '+hwy/foreach_target.h',
   '+hwy/highway.h',
   '+simdutf.h',
   # Abseil features are allow-listed. Please use your best judgement when adding

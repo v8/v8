@@ -8,6 +8,7 @@
 #include "src/base/strings.h"
 #include "src/base/vector.h"
 #include "src/execution/isolate.h"
+#include "src/objects/simd.h"
 #include "src/objects/string.h"
 
 namespace v8 {
@@ -67,15 +68,28 @@ class StringSearch : private StringSearchBase {
       }
     }
     int pattern_length = pattern_.length();
-    if (pattern_length < kBMMinPatternLength) {
-      if (pattern_length == 1) {
-        strategy_ = &SingleCharSearch;
+    if (pattern_length == 1) {
+      strategy_ = &SingleCharSearch;
+      return;
+    }
+#ifdef V8_SIMD_ONE_BYTE_SEARCH
+    if constexpr (sizeof(PatternChar) == 1 && sizeof(SubjectChar) == 1) {
+      strategy_ = &SimdOneByteSearch;
+      return;
+    } else {
+      if (pattern_length < kBMMinPatternLength) {
+        strategy_ = &LinearSearch;
         return;
       }
+      strategy_ = &InitialSearch;
+    }
+#else
+    if (pattern_length < kBMMinPatternLength) {
       strategy_ = &LinearSearch;
       return;
     }
     strategy_ = &InitialSearch;
+#endif  // V8_SIMD_ONE_BYTE_SEARCH
   }
 
   int Search(base::Vector<const SubjectChar> subject, int index) {
@@ -109,6 +123,13 @@ class StringSearch : private StringSearchBase {
   static int LinearSearch(StringSearch<PatternChar, SubjectChar>* search,
                           base::Vector<const SubjectChar> subject,
                           int start_index);
+
+#ifdef V8_SIMD_ONE_BYTE_SEARCH
+  static int SimdOneByteSearch(StringSearch<PatternChar, SubjectChar>* search,
+                               base::Vector<const SubjectChar> subject,
+                               int start_index)
+    requires(sizeof(PatternChar) == 1 && sizeof(SubjectChar) == 1);
+#endif  // V8_SIMD_ONE_BYTE_SEARCH
 
   static int InitialSearch(StringSearch<PatternChar, SubjectChar>* search,
                            base::Vector<const SubjectChar> subject,
@@ -288,6 +309,43 @@ int StringSearch<PatternChar, SubjectChar>::LinearSearch(
   }
   return -1;
 }
+
+#ifdef V8_SIMD_ONE_BYTE_SEARCH
+// Search for one-byte patterns in one-byte subjects with memchr and a SIMD
+// first+last character filter. Switches to Boyer-Moore-Horspool if false
+// positives get too costly.
+template <typename PatternChar, typename SubjectChar>
+int StringSearch<PatternChar, SubjectChar>::SimdOneByteSearch(
+    StringSearch<PatternChar, SubjectChar>* search,
+    base::Vector<const SubjectChar> subject, int start_index)
+  requires(sizeof(PatternChar) == 1 && sizeof(SubjectChar) == 1)
+{
+  base::Vector<const PatternChar> pattern = search->pattern_;
+  const int pattern_length = pattern.length();
+  const int last_valid = subject.length() - pattern_length;
+  CHECK_GE(start_index, 0);
+  CHECK_GE(pattern_length, 2);
+  if (start_index > last_valid) return -1;
+  // Many searches find no occurrence of the first pattern character, or a
+  // match at its first occurrence. Handle these inline, as LinearSearch does.
+  const int first = FindFirstCharacter(pattern, subject, start_index);
+  if (first == -1) return -1;
+  if (CharCompare(pattern.begin() + 1, subject.begin() + first + 1,
+                  pattern_length - 1)) {
+    return first;
+  }
+  if (first == last_valid) return -1;
+  const bool allow_bailout = pattern_length >= kBMMinPatternLength;
+  int resume_index;
+  int result = SimdSearchOneByte(subject, pattern, first + 1, allow_bailout,
+                                 &resume_index);
+  if (result != kSimdSearchBailout) return result;
+  DCHECK(allow_bailout);
+  search->PopulateBoyerMooreHorspoolTable();
+  search->strategy_ = &BoyerMooreHorspoolSearch;
+  return BoyerMooreHorspoolSearch(search, subject, resume_index);
+}
+#endif  // V8_SIMD_ONE_BYTE_SEARCH
 
 //---------------------------------------------------------------------
 // Boyer-Moore string search

@@ -2476,6 +2476,7 @@ filegroup(
         "src/objects/shared-function-info.cc",
         "src/objects/shared-function-info.h",
         "src/objects/shared-function-info-inl.h",
+        "src/objects/simd-search.cc",
         "src/objects/simd.cc",
         "src/objects/simd.h",
         "src/objects/slots.h",

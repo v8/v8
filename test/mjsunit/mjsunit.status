@@ -1517,6 +1517,7 @@
   'regress/regress-crbug-1276923': [SKIP],
   'regress/regress-crbug-540324230': [SKIP],
   'regress/regress-crbug-854299': [SKIP],
+  'string-indexof-simd': [SKIP],
   'wasm/memory-resizable-buffer-array-concat': [SKIP],
   'wasm/memory-resizable-buffer-array-flat-flatmap-from': [SKIP],
   'wasm/memory-resizable-buffer-array-flat-grows-detaches': [SKIP],
