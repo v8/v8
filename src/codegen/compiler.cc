@@ -2195,12 +2195,23 @@ class ConstantPoolPointerForwarder {
     return result;
   }
 
-  // Runs the update after the setup functions above specified the work to do.
-  void IterateAndForwardPointers() {
+  // Runs the update during background merging, polling for safepoints between
+  // bytecode arrays.
+  void IterateAndForwardPointersWithSafepoints() {
     DCHECK(HasAnythingToForward());
     for (DirectHandle<BytecodeArray> entry : bytecode_arrays_to_update_) {
       local_heap_->Safepoint();
       DisallowGarbageCollection no_gc;
+      IterateConstantPool(entry->constant_pool());
+    }
+  }
+
+  // Runs the update inside an active foreground DisallowGarbageCollection
+  // scope without polling safepoints.
+  void IterateAndForwardPointers(const DisallowGarbageCollection& no_gc) {
+    USE(no_gc);
+    DCHECK(HasAnythingToForward());
+    for (DirectHandle<BytecodeArray> entry : bytecode_arrays_to_update_) {
       IterateConstantPool(entry->constant_pool());
     }
   }
@@ -2739,7 +2750,7 @@ void BackgroundMergeTask::BeginMergeInBackground(
       DisallowGarbageCollection no_gc;
       forwarder.UpdateScopeInfo(*new_compiled_data.new_sfi);
     }
-    forwarder.IterateAndForwardPointers();
+    forwarder.IterateAndForwardPointersWithSafepoints();
   }
   persistent_handles_ = local_heap->DetachPersistentHandles();
   state_ = kPendingForegroundWork;
@@ -2762,104 +2773,110 @@ Handle<SharedFunctionInfo> BackgroundMergeTask::CompleteMergeInForeground(
   // SFIs.
   uint32_t old_script_infos_len = old_script->infos()->ulength().value();
   MERGE_MODEL_STEP_WITH_SAFEPOINT(FG_RESCAN_START);
-  for (uint32_t i = 0; i < old_script_infos_len; ++i) {
+  Handle<SharedFunctionInfo> result;
+  {
+    // Keep the entire foreground merge atomic with respect to GC so weak slots
+    // in old_script->infos() and new_script->infos() cannot be cleared between
+    // scanning, forwarding, and publishing.
     DisallowGarbageCollection no_gc;
-    Tagged<MaybeObject> maybe_old_info = old_script->infos()->get(i);
-    Tagged<MaybeObject> maybe_new_info = new_script->infos()->get(i);
-    if (maybe_new_info == maybe_old_info) continue;
-    if (maybe_new_info.IsSmi()) {
-      DCHECK(maybe_old_info.IsWeak());
-      new_script->infos()->set(i, maybe_old_info);
-      if (!Cast<SharedFunctionInfo>(maybe_old_info.GetHeapObjectAssumeWeak())
-               ->HasScopeInfo()) {
-        continue;
-      }
-    }
-    if (maybe_old_info.IsWeak()) {
-      if (Is<SharedFunctionInfo>(maybe_old_info.GetHeapObjectAssumeWeak())) {
-        MERGE_MODEL_STEP(FG_DETECT_CONCURRENT_SFI);
-        forwarder.set_has_shared_function_info_to_forward();
-      }
-      forwarder.RecordScopeInfos(maybe_old_info);
-    }
-  }
-
-  // If we found anything in the pass before, update the new data that we'll
-  // merge in before actually merging it in.
-  if (forwarder.HasAnythingToForward()) {
-    MERGE_MODEL_STEP_WITH_SAFEPOINT(FG_FORWARD_POINTERS);
-    for (DirectHandle<SharedFunctionInfo> new_sfi : used_new_sfis_) {
-      forwarder.UpdateScopeInfo(*new_sfi);
-      if (new_sfi->HasBytecodeArray()) {
-        forwarder.AddBytecodeArray(new_sfi->GetBytecodeArray(isolate));
-      }
-    }
-    for (const auto& new_compiled_data : new_compiled_data_for_cached_sfis_) {
-      // Unconditionally track the new_compiled_data for updating, even if we
-      // might not use it because old_sfi is already compiled. It's possible
-      // that the old_sfi bytecode is dropped before we decide whether to
-      // actually copy it.
-      Tagged<SharedFunctionInfo> sfi = *new_compiled_data.new_sfi;
-      forwarder.UpdateScopeInfo(sfi);
-      if (new_compiled_data.new_sfi->HasBytecodeArray()) {
-        forwarder.AddBytecodeArray(
-            new_compiled_data.new_sfi->GetBytecodeArray(isolate));
-      }
-    }
-    forwarder.IterateAndForwardPointers();
-  }
-
-  auto compiled_data_it = new_compiled_data_for_cached_sfis_.rbegin();
-
-  // Release the compiled data backwards to make sure that subtrees are always
-  // consistent. Infos in the table are ordered by nesting, so this ensures that
-  // e.g. by the time we release bytecode, its scope infos and sfis are already
-  // in the table as well.
-  // This is important because other background merge tasks as well as
-  // concurrently running optimizing compile jobs might be looking at what we
-  // release here.
-  MERGE_MODEL_STEP_WITH_SAFEPOINT(FG_RELEASE_BACKWARDS_START);
-  for (uint32_t index = 0; index < old_script_infos_len; ++index) {
-    uint32_t i = old_script_infos_len - 1 - index;
-    Tagged<MaybeObject> maybe_old_info = old_script->infos()->get(i);
-    Tagged<MaybeObject> maybe_new_info = new_script->infos()->get(i);
-    if (maybe_new_info == maybe_old_info) {
-      DCHECK_LE(i, kMaxInt);
-      if (compiled_data_it != new_compiled_data_for_cached_sfis_.rend() &&
-          compiled_data_it->cached_sfi->function_literal_id(kRelaxedLoad) >=
-              static_cast<int32_t>(i)) {
-        CHECK_EQ(
-            compiled_data_it->cached_sfi->function_literal_id(kRelaxedLoad), i);
-        Tagged<SharedFunctionInfo> sfi = *compiled_data_it->cached_sfi;
-        if (!sfi->is_compiled() && !sfi->HasDebugInfo(isolate) &&
-            compiled_data_it->new_sfi->is_compiled()) {
-          // Updating existing DebugInfos is not supported; skip merging
-          // compiled data when an uncompiled SFI already has DebugInfo.
-          MERGE_MODEL_STEP(FG_COPY_FROM);
-          sfi->CopyFrom(*compiled_data_it->new_sfi, isolate);
+    for (uint32_t i = 0; i < old_script_infos_len; ++i) {
+      Tagged<MaybeObject> maybe_old_info = old_script->infos()->get(i);
+      Tagged<MaybeObject> maybe_new_info = new_script->infos()->get(i);
+      if (maybe_new_info == maybe_old_info) continue;
+      if (maybe_new_info.IsSmi()) {
+        DCHECK(maybe_old_info.IsWeak());
+        new_script->infos()->set(i, maybe_old_info);
+        if (!Cast<SharedFunctionInfo>(maybe_old_info.GetHeapObjectAssumeWeak())
+                 ->HasScopeInfo()) {
+          continue;
         }
-        compiled_data_it++;
       }
-    } else if (!maybe_old_info.IsWeak()) {
-      if (maybe_new_info.IsWeak() &&
-          Is<ScopeInfo>(maybe_new_info.GetHeapObjectAssumeWeak())) {
-        // Canonicalize standalone ScopeInfos in case old_script concurrently
-        // allocated a matching ScopeInfo (e.g. via partial eager compile) while
-        // old_script->infos()[i] remained empty.
-        maybe_new_info = MakeWeak(forwarder.UpdateStandaloneScopeInfo(
-            Cast<ScopeInfo>(maybe_new_info.GetHeapObjectAssumeWeak())));
+      if (maybe_old_info.IsWeak()) {
+        if (Is<SharedFunctionInfo>(maybe_old_info.GetHeapObjectAssumeWeak())) {
+          MERGE_MODEL_STEP(FG_DETECT_CONCURRENT_SFI);
+          forwarder.set_has_shared_function_info_to_forward();
+        }
+        forwarder.RecordScopeInfos(maybe_old_info);
       }
-      MERGE_MODEL_STEP(FG_PUBLISH_NEW_SFI);
-      old_script->infos()->set(i, maybe_new_info, kReleaseStore);
     }
-  }
 
-  Tagged<MaybeObject> maybe_toplevel_sfi =
-      old_script->infos()->get(kFunctionLiteralIdTopLevel);
-  CHECK(maybe_toplevel_sfi.IsWeak());
-  Handle<SharedFunctionInfo> result = handle(
-      Cast<SharedFunctionInfo>(maybe_toplevel_sfi.GetHeapObjectAssumeWeak()),
-      isolate);
+    // If we found anything in the pass before, update the new data that we'll
+    // merge in before actually merging it in.
+    if (forwarder.HasAnythingToForward()) {
+      MERGE_MODEL_STEP(FG_FORWARD_POINTERS);
+      for (DirectHandle<SharedFunctionInfo> new_sfi : used_new_sfis_) {
+        forwarder.UpdateScopeInfo(*new_sfi);
+        if (new_sfi->HasBytecodeArray()) {
+          forwarder.AddBytecodeArray(new_sfi->GetBytecodeArray(isolate));
+        }
+      }
+      for (const auto& new_compiled_data : new_compiled_data_for_cached_sfis_) {
+        // Unconditionally track the new_compiled_data for updating, even if we
+        // might not use it because cached_sfi is already compiled, to keep this
+        // decoupled from the CopyFrom eligibility checks below.
+        Tagged<SharedFunctionInfo> sfi = *new_compiled_data.new_sfi;
+        forwarder.UpdateScopeInfo(sfi);
+        if (new_compiled_data.new_sfi->HasBytecodeArray()) {
+          forwarder.AddBytecodeArray(
+              new_compiled_data.new_sfi->GetBytecodeArray(isolate));
+        }
+      }
+      forwarder.IterateAndForwardPointers(no_gc);
+    }
+
+    auto compiled_data_it = new_compiled_data_for_cached_sfis_.rbegin();
+
+    // Release the compiled data backwards to make sure that subtrees are always
+    // consistent. Infos in the table are ordered by nesting, so this ensures
+    // that e.g. by the time we release bytecode, its scope infos and sfis are
+    // already in the table as well.
+    // This is important because other background merge tasks as well as
+    // concurrently running optimizing compile jobs might be looking at what we
+    // release here.
+    MERGE_MODEL_STEP(FG_RELEASE_BACKWARDS_START);
+    for (uint32_t index = 0; index < old_script_infos_len; ++index) {
+      uint32_t i = old_script_infos_len - 1 - index;
+      Tagged<MaybeObject> maybe_old_info = old_script->infos()->get(i);
+      Tagged<MaybeObject> maybe_new_info = new_script->infos()->get(i);
+      if (maybe_new_info == maybe_old_info) {
+        DCHECK_LE(i, kMaxInt);
+        if (compiled_data_it != new_compiled_data_for_cached_sfis_.rend() &&
+            compiled_data_it->cached_sfi->function_literal_id(kRelaxedLoad) >=
+                static_cast<int32_t>(i)) {
+          CHECK_EQ(
+              compiled_data_it->cached_sfi->function_literal_id(kRelaxedLoad),
+              i);
+          Tagged<SharedFunctionInfo> sfi = *compiled_data_it->cached_sfi;
+          if (!sfi->is_compiled() && !sfi->HasDebugInfo(isolate) &&
+              compiled_data_it->new_sfi->is_compiled()) {
+            // Updating existing DebugInfos is not supported; skip merging
+            // compiled data when an uncompiled SFI already has DebugInfo.
+            MERGE_MODEL_STEP(FG_COPY_FROM);
+            sfi->CopyFrom(*compiled_data_it->new_sfi, isolate);
+          }
+          compiled_data_it++;
+        }
+      } else if (!maybe_old_info.IsWeak()) {
+        if (maybe_new_info.IsWeak() &&
+            Is<ScopeInfo>(maybe_new_info.GetHeapObjectAssumeWeak())) {
+          // Canonicalize standalone ScopeInfos in case old_script concurrently
+          // allocated a matching ScopeInfo (e.g. via partial eager compile)
+          // while old_script->infos()[i] remained empty.
+          maybe_new_info = MakeWeak(forwarder.UpdateStandaloneScopeInfo(
+              Cast<ScopeInfo>(maybe_new_info.GetHeapObjectAssumeWeak())));
+        }
+        MERGE_MODEL_STEP(FG_PUBLISH_NEW_SFI);
+        old_script->infos()->set(i, maybe_new_info, kReleaseStore);
+      }
+    }
+
+    Tagged<MaybeObject> maybe_toplevel_sfi =
+        old_script->infos()->get(kFunctionLiteralIdTopLevel);
+    CHECK(maybe_toplevel_sfi.IsWeak());
+    result = handle(
+        Cast<SharedFunctionInfo>(maybe_toplevel_sfi.GetHeapObjectAssumeWeak()),
+        isolate);
+  }
 
   state_ = kDone;
 

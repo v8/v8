@@ -24,9 +24,12 @@
 #include "src/codegen/compiler.h"
 #include "src/codegen/script-details.h"
 #include "src/debug/debug-interface.h"
+#include "src/execution/local-isolate-inl.h"
 #include "src/heap/heap-inl.h"
 #include "src/heap/heap-verifier.h"
 #include "src/heap/local-heap-inl.h"
+#include "src/heap/parked-scope.h"
+#include "src/heap/safepoint.h"
 #include "src/logging/tracing-flags.h"
 #include "src/objects/js-function-inl.h"
 #include "src/objects/scope-info-inl.h"
@@ -2969,6 +2972,214 @@ TEST_F(MergeDeserializedCodeTest, ForegroundStandaloneEvalScopeInfo) {
         ScriptCompiler::Compile(context(), &source,
                                 ScriptCompiler::kConsumeCodeCache)
             .ToLocalChecked();
+    CHECK(!source.GetCachedData()->rejected);
+    i::HeapVerifier::VerifyHeap(i_isolate->heap());
+
+    {
+      i::DisallowGarbageCollection no_gc;
+      i::Tagged<i::Script> s =
+          i::Cast<i::Script>(GetSharedFunctionInfo(merged)->script());
+      i::Tagged<i::ScopeInfo> inner_si;
+      i::Tagged<i::ScopeInfo> standalone_si;
+      for (uint32_t i = 1; i < s->infos()->ulength().value(); ++i) {
+        i::Tagged<i::HeapObject> obj;
+        if (!s->infos()->get(i).GetHeapObjectIfWeak(&obj)) continue;
+        if (i::Is<i::ScopeInfo>(obj)) {
+          standalone_si = i::Cast<i::ScopeInfo>(obj);
+        } else if (i::Is<i::SharedFunctionInfo>(obj)) {
+          auto sfi = i::Cast<i::SharedFunctionInfo>(obj);
+          if (sfi->HasScopeInfo() &&
+              sfi->Name()->IsEqualTo(base::OneByteVector("inner", 5))) {
+            inner_si = sfi->scope_info();
+          }
+        }
+      }
+      CHECK(!inner_si.is_null());
+      CHECK_EQ(standalone_si, inner_si);
+    }
+
+    CHECK(!merged->Run(context()).IsEmpty());
+    CHECK_EQ(2, Eval("makeOuter()()")->Int32Value(context()).FromJust());
+  }
+}
+
+// Regression test: if a background thread requests a GC before or during
+// CompleteMergeInForeground, CompleteMergeInForeground must keep rescan,
+// forwarding, and backwards publication atomic with respect to GC so a weak
+// standalone ScopeInfo slot in new_script->infos() cannot be cleared before
+// it is published into old_script->infos().
+TEST_F(MergeDeserializedCodeTest, ForegroundMergeAtomicWithRequestedGC) {
+  i::v8_flags.merge_background_deserialized_script_with_compilation_cache.Set(
+      true);
+  i::v8_flags.flush_bytecode.Set(true);
+
+  std::string chain = "y";
+  for (int i = 0; i < 250; ++i) chain += " + 1 - 1";
+  std::string src =
+      "function outer() { return (function inner() { "
+      "let y = 1; return eval('y') + " +
+      chain + "; }); } globalThis.makeOuter = outer;";
+  constexpr char kUrl[] = "http://example.com/fg_eval_gc.js";
+
+  std::unique_ptr<ScriptCompiler::CachedData> cached_data;
+  {
+    IsolateAndContextScope scope(this);
+    i::Isolate* i_isolate = reinterpret_cast<i::Isolate*>(isolate());
+    i::FlagScope<bool> no_stress_flush(&i::v8_flags.stress_flush_code, false);
+    v8::Global<v8::UnboundScript> unbound;
+    {
+      v8::HandleScope hs(isolate());
+      ScriptOrigin origin(NewString(kUrl));
+      Local<Script> script =
+          Script::Compile(context(), NewString(src.c_str()), &origin)
+              .ToLocalChecked();
+      unbound.Reset(isolate(), script->GetUnboundScript());
+      CHECK(!script->Run(context()).IsEmpty());
+      // Compile inner() once so script->infos()[eval_idx] gets MakeWeak(S_new).
+      CHECK_EQ(2, Eval("makeOuter()()")->Int32Value(context()).FromJust());
+      // Age only inner()'s SFI so FlushWithMajorGC flushes inner() while
+      // leaving outer() and the top-level script compiled.
+      Local<Function> inner_fn = Eval("makeOuter()").As<Function>();
+      i::SharedFunctionInfo::EnsureOldForTesting(
+          GetSharedFunctionInfo(inner_fn));
+    }
+    FlushWithMajorGC(i_isolate);
+    {
+      v8::HandleScope hs(isolate());
+      Local<Function> outer_fn = context()
+                                     ->Global()
+                                     ->Get(context(), NewString("makeOuter"))
+                                     .ToLocalChecked()
+                                     .As<Function>();
+      CHECK(GetSharedFunctionInfo(outer_fn)->is_compiled());
+      Local<Function> inner_fn = Eval("makeOuter()").As<Function>();
+      i::Tagged<i::SharedFunctionInfo> inner_sfi =
+          GetSharedFunctionInfo(inner_fn);
+      CHECK(!inner_sfi->is_compiled());
+      CHECK(inner_sfi->HasScopeInfo());
+      Local<UnboundScript> u = unbound.Get(isolate());
+      CHECK((*v8::Utils::OpenDirectHandle(*u))->is_compiled());
+      cached_data.reset(ScriptCompiler::CreateCodeCache(u));
+    }
+  }
+  CHECK_NOT_NULL(cached_data);
+
+  {
+    IsolateAndContextScope scope(this);
+    i::Isolate* i_isolate = reinterpret_cast<i::Isolate*>(isolate());
+    i::FlagScope<bool> no_stress_flush(&i::v8_flags.stress_flush_code, false);
+    PersistentScriptOrigin origin(isolate(), NewString(kUrl));
+    {
+      v8::HandleScope hs(isolate());
+      ScriptOrigin script_origin = origin.AsScriptOrigin();
+      Local<Script> script =
+          Script::Compile(context(), NewString(src.c_str()), &script_origin)
+              .ToLocalChecked();
+      CHECK(!script->Run(context()).IsEmpty());
+      i::SharedFunctionInfo::EnsureOldForTesting(GetSharedFunctionInfo(script));
+    }
+    FlushWithMajorGC(i_isolate);
+
+    auto task =
+        StartMergeTask(src.c_str(), origin.AsScriptOrigin(), cached_data.get());
+
+    // Trigger a stack-overflowed partial eager compile of `outer()` on
+    // old_script so `inner` gets an uncompiled SFI with ScopeInfo S_old while
+    // old_script->infos()[eval_idx] stays empty.
+    {
+      v8::HandleScope hs(isolate());
+      Local<Function> make_outer = context()
+                                       ->Global()
+                                       ->Get(context(), NewString("makeOuter"))
+                                       .ToLocalChecked()
+                                       .As<Function>();
+      i::Handle<i::SharedFunctionInfo> outer_sfi(
+          GetSharedFunctionInfo(make_outer), i_isolate);
+      CHECK(!outer_sfi->is_compiled());
+      const uintptr_t original_limit = i_isolate->stack_guard()->real_climit();
+      const uintptr_t current_sp = i::GetCurrentStackPosition();
+      CHECK_GT(current_sp, original_limit);
+      const size_t max_budget = current_sp - original_limit;
+      for (size_t budget = 2 * i::KB;
+           budget < max_budget && !outer_sfi->is_compiled();
+           budget += 2 * i::KB) {
+        i_isolate->stack_guard()->SetStackLimit(current_sp - budget);
+        i::IsCompiledScope is_compiled_scope;
+        i::Compiler::Compile(i_isolate, outer_sfi, i::Compiler::CLEAR_EXCEPTION,
+                             &is_compiled_scope);
+      }
+      i_isolate->stack_guard()->SetStackLimit(original_limit);
+    }
+
+    {
+      v8::HandleScope hs(isolate());
+      Local<Value> make_outer = context()
+                                    ->Global()
+                                    ->Get(context(), NewString("makeOuter"))
+                                    .ToLocalChecked();
+      i::DisallowGarbageCollection no_gc;
+      i::Tagged<i::Script> s = i::Cast<i::Script>(
+          GetSharedFunctionInfo(make_outer.As<Function>())->script());
+      bool saw_uncompiled_inner_with_si = false;
+      bool saw_standalone_si = false;
+      for (uint32_t i = 1; i < s->infos()->ulength().value(); ++i) {
+        i::Tagged<i::HeapObject> obj;
+        if (!s->infos()->get(i).GetHeapObjectIfWeak(&obj)) continue;
+        if (i::Is<i::ScopeInfo>(obj)) {
+          saw_standalone_si = true;
+        } else if (i::Is<i::SharedFunctionInfo>(obj)) {
+          auto sfi = i::Cast<i::SharedFunctionInfo>(obj);
+          if (!sfi->is_compiled() && sfi->HasScopeInfo() &&
+              sfi->Name()->IsEqualTo(base::OneByteVector("inner", 5))) {
+            saw_uncompiled_inner_with_si = true;
+          }
+        }
+      }
+      CHECK(saw_uncompiled_inner_with_si);
+      CHECK(!saw_standalone_si);
+    }
+
+    Local<String> source_str = NewString(src.c_str());
+    ScriptCompiler::Source source(source_str, origin.AsScriptOrigin(),
+                                  cached_data.release(), task.release());
+
+    class BackgroundGCRequesterThread final : public base::Thread {
+     public:
+      BackgroundGCRequesterThread(i::Isolate* isolate,
+                                  base::Semaphore* thread_unparked)
+          : base::Thread(Options("BackgroundGCRequester")),
+            isolate_(isolate),
+            thread_unparked_(thread_unparked) {}
+      void Run() override {
+        i::LocalIsolate local_isolate(isolate_, i::ThreadKind::kBackground);
+        i::UnparkedScope unparked(&local_isolate);
+        thread_unparked_->Signal();
+        CHECK(isolate_->heap()->TriggerAndWaitForGCFromBackgroundThread(
+            local_isolate.heap(), i::RequestedGCKind::kMajor));
+      }
+
+     private:
+      i::Isolate* isolate_;
+      base::Semaphore* thread_unparked_;
+    };
+    base::Semaphore thread_unparked(0);
+    BackgroundGCRequesterThread gc_thread(i_isolate, &thread_unparked);
+    CHECK(gc_thread.Start());
+    thread_unparked.Wait();
+    {
+      // Wait for gc_thread to park inside AwaitCollectionBackground(), which
+      // runs strictly after main_thread_local_heap() has CollectionRequested
+      // set.
+      i::IsolateSafepointScope safepoint(i_isolate->heap());
+    }
+
+    Local<Script> merged =
+        ScriptCompiler::Compile(context(), &source,
+                                ScriptCompiler::kConsumeCodeCache)
+            .ToLocalChecked();
+    i_isolate->main_thread_local_heap()->Safepoint();
+    gc_thread.Join();
+
     CHECK(!source.GetCachedData()->rejected);
     i::HeapVerifier::VerifyHeap(i_isolate->heap());
 
