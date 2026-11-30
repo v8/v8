@@ -13623,26 +13623,32 @@ ReduceResult MaglevGraphBuilder::BuildConstruct(
   if (new_target_feedback.has_value() &&
       new_target_feedback->IsAllocationSite()) {
     // The feedback is an AllocationSite, which means we have called the
-    // Array function and collected transition feedback for the resulting
-    // arrays.
+    // Array function with new.target equal to Array and collected transition
+    // feedback for the resulting arrays. Keep in sync with
+    // CollectConstructFeedback in ic-callable.tq.
     compiler::JSFunctionRef array_function =
         broker()->target_native_context().array_function(broker());
-    RETURN_IF_ABORT(BuildCheckValueByReference(
-        target, array_function, DeoptimizeReason::kWrongConstructor));
-    PROCESS_AND_RETURN_IF_DONE(
-        TryReduceConstructArrayConstructor(
-            array_function, GetConstant(array_function), args,
-            new_target_feedback->AsAllocationSite()),
-        SetAccumulator);
-    return SetAccumulator(BuildGenericConstruct(
-        target, new_target, GetContext(), args, feedback_source));
-  }
-
-  // Specialize to new_target_feedback if possible.
-  compiler::OptionalHeapObjectRef new_target_constant =
-      TryGetConstant<HeapObject>(new_target);
-  if (new_target_feedback.has_value() && !new_target_constant.has_value() &&
-      new_target_feedback->map(broker()).is_constructor()) {
+    auto could_be_array = [&](ValueNode* node) {
+      auto constant = TryGetConstant<HeapObject>(node);
+      return !constant.has_value() || constant->equals(array_function);
+    };
+    if (could_be_array(target) && could_be_array(new_target)) {
+      RETURN_IF_ABORT(BuildCheckValueByReference(
+          target, array_function, DeoptimizeReason::kWrongConstructor));
+      RETURN_IF_ABORT(BuildCheckValueByReference(
+          new_target, array_function, DeoptimizeReason::kWrongCallTarget));
+      PROCESS_AND_RETURN_IF_DONE(
+          TryReduceConstructArrayConstructor(
+              array_function, GetConstant(array_function), args,
+              new_target_feedback->AsAllocationSite()),
+          SetAccumulator);
+      return SetAccumulator(BuildGenericConstruct(
+          target, new_target, GetContext(), args, feedback_source));
+    }
+  } else if (new_target_feedback.has_value() &&
+             !TryGetConstant<HeapObject>(new_target).has_value() &&
+             new_target_feedback->map(broker()).is_constructor()) {
+    // Specialize to new_target_feedback if possible.
     RETURN_IF_ABORT(
         BuildCheckValueByReference(new_target, new_target_feedback.value(),
                                    DeoptimizeReason::kWrongCallTarget));
