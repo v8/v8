@@ -5040,6 +5040,11 @@ v8_library(
         ":is_v8_use_metagen": [":icu/run_metagen"],
         "//conditions:default": [],
     }),
+    local_defines = select({
+        # Match third_party/highway/BUILD.gn: disable SVE targets on arm64.
+        "@v8//bazel/config:is_arm64": ["HWY_BROKEN_TARGETS=HWY_ALL_SVE"],
+        "//conditions:default": [],
+    }),
     noicu_deps = [
         ":noicu/generated_torque_definitions_headers",
     ] + select({
