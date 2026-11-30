@@ -310,6 +310,29 @@ class Arm64OperandConverter final : public InstructionOperandConverter {
 
 namespace {
 
+class OutOfLineTruncateDoubleToI final : public OutOfLineCode {
+ public:
+  OutOfLineTruncateDoubleToI(CodeGenerator* gen, Register result,
+                             DoubleRegister input, StubCallMode stub_mode)
+      : OutOfLineCode(gen),
+        result_(result),
+        input_(input),
+        stub_mode_(stub_mode),
+        lr_status_(gen->frame_access_state()->has_frame()
+                       ? kLRHasBeenSaved
+                       : kLRHasNotBeenSaved) {}
+
+  void Generate() final {
+    __ CallDoubleToI(result_, input_, stub_mode_, lr_status_);
+  }
+
+ private:
+  Register const result_;
+  DoubleRegister const input_;
+  StubCallMode const stub_mode_;
+  LinkRegisterStatus const lr_status_;
+};
+
 class OutOfLineRecordWrite final : public OutOfLineCode {
  public:
   OutOfLineRecordWrite(
@@ -1283,14 +1306,27 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
     case kArchStackCheckOffset:
       __ Move(i.OutputRegister(), Smi::FromInt(GetStackCheckOffset()));
       break;
-    case kArchTruncateDoubleToI:
-      __ TruncateDoubleToI(isolate(), zone(), i.OutputRegister(),
-                           i.InputDoubleRegister(0), DetermineStubCallMode(),
-                           frame_access_state()->has_frame()
-                               ? kLRHasBeenSaved
-                               : kLRHasNotBeenSaved);
-
+    case kArchTruncateDoubleToI: {
+      Register result = i.OutputRegister();
+      DoubleRegister input = i.InputDoubleRegister(0);
+      if (CpuFeatures::IsSupported(JSCVT)) {
+        __ Fjcvtzs(result.W(), input);
+        break;
+      }
+      auto ool = zone()->New<OutOfLineTruncateDoubleToI>(
+          this, result, input, DetermineStubCallMode());
+      // The low 32 bits of the int64 conversion are the ToInt32 result unless
+      // the conversion saturated. Fcvtzs saturates to INT64_MIN or INT64_MAX,
+      // the top two bits of which differ, so doubling the result overflows.
+      // This also sends other values outside [-2^62, 2^62) to the builtin,
+      // which handles every input.
+      __ Fcvtzs(result.X(), input);
+      __ Cmn(result.X(), result.X());
+      __ B(vs, ool->entry());
+      __ Uxtw(result.W(), result.W());
+      __ Bind(ool->exit());
       break;
+    }
     case kArchStoreWithWriteBarrier: {
       RecordWriteMode mode = RecordWriteModeField::decode(instr->opcode());
       // Indirect pointer writes must use a different opcode.

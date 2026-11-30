@@ -3017,24 +3017,10 @@ void MacroAssembler::TryConvertDoubleToInt64(Register result,
   B(vc, done);
 }
 
-void MacroAssembler::TruncateDoubleToI(Isolate* isolate, Zone* zone,
-                                       Register result,
-                                       DoubleRegister double_input,
-                                       StubCallMode stub_mode,
-                                       LinkRegisterStatus lr_status) {
+void MacroAssembler::CallDoubleToI(Register result, DoubleRegister double_input,
+                                   StubCallMode stub_mode,
+                                   LinkRegisterStatus lr_status) {
   ASM_CODE_COMMENT(this);
-  if (CpuFeatures::IsSupported(JSCVT)) {
-    Fjcvtzs(result.W(), double_input);
-    return;
-  }
-
-  Label done;
-
-  // Try to convert the double to an int64. If successful, the bottom 32 bits
-  // contain our truncated int32 result.
-  TryConvertDoubleToInt64(result, double_input, &done);
-
-  // If we fell through then inline version didn't succeed - call stub instead.
   if (lr_status == kLRHasNotBeenSaved) {
     Push<MacroAssembler::kSignLR>(lr, double_input);
   } else {
@@ -3052,7 +3038,8 @@ void MacroAssembler::TruncateDoubleToI(Isolate* isolate, Zone* zone,
   } else {
     CallBuiltin(Builtin::kDoubleToI);
   }
-  Ldr(result, MemOperand(sp, 0));
+  // Loading the low word leaves the upper 32 bits of the result zero.
+  Ldr(result.W(), MemOperand(sp, 0));
 
   DCHECK_EQ(xzr.SizeInBytes(), double_input.SizeInBytes());
 
@@ -3062,10 +3049,6 @@ void MacroAssembler::TruncateDoubleToI(Isolate* isolate, Zone* zone,
   } else {
     Drop(2);
   }
-
-  Bind(&done);
-  // Keep our invariant that the upper 32 bits are zero.
-  Uxtw(result.W(), result.W());
 }
 
 void MacroAssembler::Float64Mod(VRegister out, VRegister left,

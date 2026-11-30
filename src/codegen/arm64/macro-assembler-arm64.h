@@ -1249,14 +1249,13 @@ class V8_EXPORT_PRIVATE MacroAssembler : public MacroAssemblerBase {
       SetIsolateDataSlots set_isolate_data_slots = SetIsolateDataSlots::kYes,
       V8_ASM_BIND Label* return_location = nullptr);
 
-  // Performs a truncating conversion of a floating point number as used by
-  // the JS bitwise operations. See ECMA-262 9.5: ToInt32.
-  // Exits with 'result' holding the answer.
+  // Calls the DoubleToI builtin, which performs the truncating conversion of
+  // a floating point number as used by the JS bitwise operations. See
+  // ECMA-262 9.5: ToInt32. Exits with 'result' holding the zero-extended
+  // answer.
   V8_REG_CLOBBERS(lr)
-  void TruncateDoubleToI(Isolate* isolate, Zone* zone,
-                         V8_REG_OUT Register result,
-                         DoubleRegister double_input, StubCallMode stub_mode,
-                         LinkRegisterStatus lr_status);
+  void CallDoubleToI(V8_REG_OUT Register result, DoubleRegister double_input,
+                     StubCallMode stub_mode, LinkRegisterStatus lr_status);
 
   V8_REG_CLOBBERS_CALLER_SAVED void Float64Mod(VRegister out, VRegister left,
                                                VRegister right);

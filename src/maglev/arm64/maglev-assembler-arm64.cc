@@ -614,24 +614,17 @@ void MaglevAssembler::TruncateDoubleToInt32(Register dst, DoubleRegister src) {
   // (as ECMA-262 requires).
   Fcvtzs(dst.X(), src);
 
-  // The values INT64_MIN (0x800...00) or INT64_MAX (0x7FF...FF) are not
-  // representable using a double, so if the result is one of those then we know
-  // that saturation occurred, and we need to manually handle the conversion.
-  //
-  // It is easy to detect INT64_MIN and INT64_MAX because adding or subtracting
-  // 1 will cause signed overflow.
-  Cmp(dst.X(), 1);
-  Ccmp(dst.X(), -1, VFlag, vc);
+  // The top two bits of INT64_MIN and INT64_MAX differ, so doubling the result
+  // overflows if saturation occurred. This also sends other values outside
+  // [-2^62, 2^62) to the builtin, which handles every input.
+  Cmn(dst.X(), dst.X());
 
   JumpToDeferredIf(
       vs,
       [](MaglevAssembler* masm, DoubleRegister src, Register dst,
          ZoneLabelRef done) {
-        __ MacroAssembler::Push(xzr, src);
-        __ CallBuiltin(Builtin::kDoubleToI);
-        __ Ldr(dst.W(), MemOperand(sp, 0));
-        DCHECK_EQ(xzr.SizeInBytes(), src.SizeInBytes());
-        __ Drop(2);
+        __ CallDoubleToI(dst, src, StubCallMode::kCallCodeObject,
+                         kLRHasBeenSaved);
         __ Jump(*done);
       },
       src, dst, done);
