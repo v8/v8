@@ -661,7 +661,7 @@ Maybe<bool> JSReceiver::SetOrCopyDataProperties(
   }
 
   // 4. Repeat for each element nextKey of keys in List order,
-  const uint32_t keys_len = keys->ulength().value();
+  const uint32_t keys_len = keys->length().value();
   for (uint32_t i = 0; i < keys_len; ++i) {
     DirectHandle<Object> next_key(keys->get(i), isolate);
     if (!excluded_properties.empty() &&
@@ -1387,7 +1387,7 @@ MaybeDirectHandle<Object> JSReceiver::DefineProperties(
       KeyAccumulator::GetKeys(isolate, props, KeyCollectionMode::kOwnOnly,
                               ALL_PROPERTIES));
   // 6. Let descriptors be an empty List.s
-  const uint32_t capacity = keys->ulength().value();
+  const uint32_t capacity = keys->length().value();
   std::vector<PropertyDescriptor> descriptors(capacity);
   size_t descriptors_index = 0;
   // 7. Repeat for each element nextKey of keys in List order,
@@ -2282,7 +2282,7 @@ Maybe<bool> JSReceiver::SetIntegrityLevel(Isolate* isolate,
   no_conf_no_write.set_configurable(false);
   no_conf_no_write.set_writable(false);
 
-  const uint32_t keys_len = keys->ulength().value();
+  const uint32_t keys_len = keys->length().value();
   if (level == SEALED) {
     for (uint32_t i = 0; i < keys_len; ++i) {
       DirectHandle<Object> key(keys->get(i), isolate);
@@ -2326,7 +2326,7 @@ Maybe<bool> GenericTestIntegrityLevel(Isolate* isolate,
   ASSIGN_RETURN_ON_EXCEPTION(isolate, keys,
                              JSReceiver::OwnPropertyKeys(isolate, receiver));
 
-  const uint32_t keys_len = keys->ulength().value();
+  const uint32_t keys_len = keys->length().value();
   for (uint32_t i = 0; i < keys_len; ++i) {
     DirectHandle<Object> key(keys->get(i), isolate);
     PropertyDescriptor current_desc;
@@ -2549,7 +2549,7 @@ V8_WARN_UNUSED_RESULT Maybe<bool> FastGetOwnValuesOrEntries(
     count++;
   }
 
-  DCHECK_LE(count, values_or_entries->ulength().value());
+  DCHECK_LE(count, values_or_entries->length().value());
   *result = FixedArray::RightTrimOrEmpty(isolate, values_or_entries, count);
   return Just(true);
 }
@@ -2576,7 +2576,7 @@ MaybeDirectHandle<FixedArray> GetOwnValuesOrEntries(
       KeyAccumulator::GetKeys(isolate, object, KeyCollectionMode::kOwnOnly,
                               key_filter, GetKeysConversion::kConvertToString));
 
-  const uint32_t keys_len = keys->ulength().value();
+  const uint32_t keys_len = keys->length().value();
   values_or_entries = isolate->factory()->NewFixedArray(keys_len);
   uint32_t length = 0;
 
@@ -2607,7 +2607,7 @@ MaybeDirectHandle<FixedArray> GetOwnValuesOrEntries(
     values_or_entries->set(length, *value);
     length++;
   }
-  DCHECK_LE(length, values_or_entries->ulength().value());
+  DCHECK_LE(length, values_or_entries->length().value());
   return FixedArray::RightTrimOrEmpty(isolate, values_or_entries, length);
 }
 
@@ -3340,7 +3340,7 @@ bool JSObject::IsUnmodifiedApiObject(FullObjectSlot o) {
   Tagged<Object> maybe_constructor = map->GetConstructor();
   if (!IsJSFunction(maybe_constructor)) return false;
   Tagged<JSObject> js_object = Cast<JSObject>(object);
-  if (js_object->elements()->ulength().value() != 0) return false;
+  if (js_object->elements()->length().value() != 0) return false;
   // Check that the object is not a key in a WeakMap (over-approximation).
   if (!IsUndefined(js_object->GetIdentityHash())) return false;
 
@@ -4768,7 +4768,7 @@ DirectHandle<NumberDictionary> CreateElementDictionary(
       !object->HasSlowStringWrapperElements()) {
     const uint32_t length = IsJSArray(*object)
                                 ? Smi::ToUInt(Cast<JSArray>(object)->length())
-                                : object->elements()->ulength().value();
+                                : object->elements()->length().value();
     new_element_dictionary =
         length == 0 ? isolate->factory()->empty_slow_element_dictionary()
                     : object->GetElementsAccessor()->Normalize(isolate, object);
@@ -5025,9 +5025,9 @@ bool JSObject::HasEnumerableElements() {
     case PACKED_SEALED_ELEMENTS:
     case PACKED_NONEXTENSIBLE_ELEMENTS:
     case PACKED_DOUBLE_ELEMENTS: {
-      uint32_t length = IsJSArray(object)
-                            ? Smi::ToUInt(Cast<JSArray>(object)->length())
-                            : object->elements()->ulength().value();
+      const uint32_t length = IsJSArray(object)
+                                  ? Smi::ToUInt(Cast<JSArray>(object)->length())
+                                  : object->elements()->length().value();
       return length > 0;
     }
     case HOLEY_SMI_ELEMENTS:
@@ -5038,7 +5038,7 @@ bool JSObject::HasEnumerableElements() {
       Tagged<FixedArray> elements = Cast<FixedArray>(object->elements());
       const uint32_t length = IsJSArray(object)
                                   ? Smi::ToUInt(Cast<JSArray>(object)->length())
-                                  : elements->ulength().value();
+                                  : elements->length().value();
       Isolate* isolate = Isolate::Current();
       for (uint32_t i = 0; i < length; i++) {
         if (!elements->is_the_hole(isolate, i)) return true;
@@ -5048,7 +5048,7 @@ bool JSObject::HasEnumerableElements() {
     case HOLEY_DOUBLE_ELEMENTS: {
       const uint32_t length = IsJSArray(object)
                                   ? Smi::ToUInt(Cast<JSArray>(object)->length())
-                                  : object->elements()->ulength().value();
+                                  : object->elements()->length().value();
       // Zero-length arrays would use the empty FixedArray...
       if (length == 0) return false;
       // ...so only cast to FixedDoubleArray otherwise.
@@ -5087,7 +5087,7 @@ bool JSObject::HasEnumerableElements() {
           0) {
         return true;
       }
-      return object->elements()->ulength().value() > 0;
+      return object->elements()->length().value() > 0;
     case WASM_ARRAY_ELEMENTS:
       UNIMPLEMENTED();
 
@@ -5736,7 +5736,7 @@ void JSObject::ValidateElements(Isolate* isolate, Tagged<JSObject> object) {
 
 bool JSObject::WouldConvertToSlowElements(uint32_t index) {
   if (!HasFastElements()) return false;
-  const uint32_t capacity = elements()->ulength().value();
+  const uint32_t capacity = elements()->length().value();
   uint32_t new_capacity;
   return ShouldConvertToSlowElements(this, capacity, index, &new_capacity);
 }
@@ -5830,7 +5830,7 @@ Maybe<bool> JSObject::AddDataElement(Isolate* isolate,
                *object, Cast<NumberDictionary>(elements), index, &new_capacity)
                ? BestFittingFastElementsKind(*object)
                : dictionary_kind;
-  } else if (ShouldConvertToSlowElements(*object, elements->ulength().value(),
+  } else if (ShouldConvertToSlowElements(*object, elements->length().value(),
                                          index, &new_capacity)) {
     kind = dictionary_kind;
   }
@@ -5913,7 +5913,7 @@ void JSObject::TransitionElementsKind(Isolate* isolate,
   } else {
     DCHECK((IsSmiElementsKind(from_kind) && IsDoubleElementsKind(to_kind)) ||
            (IsDoubleElementsKind(from_kind) && IsObjectElementsKind(to_kind)));
-    const uint32_t c = object->elements()->ulength().value();
+    const uint32_t c = object->elements()->length().value();
     if (ElementsAccessor::ForKind(to_kind)
             ->GrowCapacityAndConvert(isolate, object, c)
             .IsNothing()) {
@@ -5934,7 +5934,7 @@ static uint32_t HoleyElementsUsage(Tagged<JSObject> object,
   Isolate* isolate = Isolate::Current();
   const uint32_t limit = IsJSArray(object)
                              ? Smi::ToUInt(Cast<JSArray>(object)->length())
-                             : store->ulength().value();
+                             : store->length().value();
   uint32_t used = 0;
   for (uint32_t i = 0; i < limit; ++i) {
     if (!store->is_the_hole(isolate, i)) ++used;
@@ -5952,7 +5952,7 @@ uint32_t JSObject::GetFastElementsUsage() {
     case PACKED_SEALED_ELEMENTS:
     case PACKED_NONEXTENSIBLE_ELEMENTS:
       return Is<JSArray>(this) ? Smi::ToUInt(Cast<JSArray>(this)->length())
-                               : store->ulength().value();
+                               : store->length().value();
     case FAST_SLOPPY_ARGUMENTS_ELEMENTS:
       store = Cast<SloppyArgumentsElements>(store)->arguments();
       [[fallthrough]];
@@ -5964,7 +5964,7 @@ uint32_t JSObject::GetFastElementsUsage() {
     case FAST_STRING_WRAPPER_ELEMENTS:
       return HoleyElementsUsage(this, Cast<FixedArray>(store));
     case HOLEY_DOUBLE_ELEMENTS:
-      if (elements()->ulength().value() == 0) return 0;
+      if (elements()->length().value() == 0) return 0;
       return HoleyElementsUsage(this, Cast<FixedDoubleArray>(store));
 
     case SLOW_SLOPPY_ARGUMENTS_ELEMENTS:

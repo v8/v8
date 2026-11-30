@@ -71,7 +71,7 @@ DirectHandle<JSRegExpResultIndices> JSRegExpResultIndices::BuildIndices(
   // their corresponding capture indices.
   auto names = direct_handle(
       TrustedCast<IrRegExpData>(re_data)->capture_name_map(), isolate);
-  const int num_names = static_cast<int>(names->ulength().value() >> 1);
+  const int num_names = static_cast<int>(names->length().value() >> 1);
   DirectHandle<HeapObject> group_names;
   if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
     group_names = isolate->factory()->NewSwissNameDictionary(num_names);

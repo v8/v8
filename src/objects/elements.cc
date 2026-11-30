@@ -225,8 +225,8 @@ void CopyObjectToObjectElements(Isolate* isolate,
                                 Tagged<FixedArrayBase> to_base,
                                 ElementsKind to_kind, uint32_t to_start,
                                 uint32_t raw_copy_size) {
-  uint32_t from_base_len = from_base->ulength().value();
-  uint32_t to_base_len = to_base->ulength().value();
+  const uint32_t from_base_len = from_base->length().value();
+  const uint32_t to_base_len = to_base->length().value();
   DCHECK_LE(from_start, from_base_len);
   DCHECK_LE(to_start, to_base_len);
   // |raw_copy_size| is either kCopyToEndAndInitializeToHole or it must not
@@ -270,7 +270,7 @@ void CopyDictionaryToObjectElements(Isolate* isolate,
   // Dictionaries requiring slow elements must never reach here and for
   // the other dictionaries max_number_key() is guaranteed to be computed.
   CHECK_LE(from_start, Cast<NumberDictionary>(from_base)->max_number_key());
-  uint32_t to_base_len = to_base->ulength().value();
+  const uint32_t to_base_len = to_base->length().value();
   DCHECK_LE(to_start, to_base_len);
   // |raw_copy_size| value could be larger than to_base array's length.
   // The code below handles this case.
@@ -291,7 +291,7 @@ void CopyDictionaryToObjectElements(Isolate* isolate,
   DCHECK(IsSmiOrObjectElementsKind(to_kind));
   if (copy_size == 0) return;
   Tagged<FixedArray> to = Cast<FixedArray>(to_base);
-  uint32_t to_length = to->ulength().value();
+  const uint32_t to_length = to->length().value();
   if (to_start + copy_size > to_length) {
     copy_size = to_length - to_start;
   }
@@ -316,8 +316,8 @@ void CopyDoubleToObjectElements(Isolate* isolate,
                                 uint32_t from_start,
                                 Tagged<FixedArrayBase> to_base,
                                 uint32_t to_start, uint32_t raw_copy_size) {
-  uint32_t from_base_len = from_base->ulength().value();
-  uint32_t to_base_len = to_base->ulength().value();
+  const uint32_t from_base_len = from_base->length().value();
+  const uint32_t to_base_len = to_base->length().value();
   DCHECK_LE(from_start, from_base_len);
   DCHECK_LE(to_start, to_base_len);
   // |raw_copy_size| is either kCopyToEndAndInitializeToHole or it must not
@@ -368,8 +368,8 @@ void CopyDoubleToDoubleElements(Tagged<FixedArrayBase> from_base,
                                 uint32_t from_start,
                                 Tagged<FixedArrayBase> to_base,
                                 uint32_t to_start, uint32_t raw_copy_size) {
-  uint32_t from_base_len = from_base->ulength().value();
-  uint32_t to_base_len = to_base->ulength().value();
+  const uint32_t from_base_len = from_base->length().value();
+  const uint32_t to_base_len = to_base->length().value();
   DCHECK_LE(from_start, from_base_len);
   DCHECK_LE(to_start, to_base_len);
   // |raw_copy_size| is either kCopyToEndAndInitializeToHole or it must not
@@ -410,8 +410,8 @@ void CopySmiToDoubleElements(Tagged<FixedArrayBase> from_base,
                              uint32_t from_start,
                              Tagged<FixedArrayBase> to_base, uint32_t to_start,
                              uint32_t raw_copy_size) {
-  uint32_t from_base_len = from_base->ulength().value();
-  uint32_t to_base_len = to_base->ulength().value();
+  const uint32_t from_base_len = from_base->length().value();
+  const uint32_t to_base_len = to_base->length().value();
   DCHECK_LE(from_start, from_base_len);
   DCHECK_LE(to_start, to_base_len);
   // |raw_copy_size| is either kCopyToEndAndInitializeToHole or it must not
@@ -449,9 +449,9 @@ void CopyPackedSmiToDoubleElements(Tagged<FixedArrayBase> from_base,
                                    uint32_t to_start, uint32_t packed_size,
                                    uint32_t raw_copy_size) {
 #ifdef DEBUG
-  uint32_t from_base_len = from_base->ulength().value();
+  const uint32_t from_base_len = from_base->length().value();
 #endif
-  uint32_t to_base_len = to_base->ulength().value();
+  const uint32_t to_base_len = to_base->length().value();
   DCHECK_LE(from_start, from_base_len);
   DCHECK_LE(to_start, to_base_len);
   DCHECK_NE(packed_size, kPackedSizeNotKnown);
@@ -492,8 +492,8 @@ void CopyObjectToDoubleElements(Tagged<FixedArrayBase> from_base,
                                 uint32_t from_start,
                                 Tagged<FixedArrayBase> to_base,
                                 uint32_t to_start, uint32_t raw_copy_size) {
-  uint32_t from_base_len = from_base->ulength().value();
-  uint32_t to_base_len = to_base->ulength().value();
+  const uint32_t from_base_len = from_base->length().value();
+  const uint32_t to_base_len = to_base->length().value();
   DCHECK_LE(from_start, from_base_len);
   DCHECK_LE(to_start, to_base_len);
   // |raw_copy_size| is either kCopyToEndAndInitializeToHole or it must not
@@ -533,7 +533,7 @@ void CopyDictionaryToDoubleElements(Isolate* isolate,
   // Dictionaries requiring slow elements must never reach here and for
   // the other dictionaries max_number_key() is guaranteed to be computed.
   CHECK_LE(from_start, Cast<NumberDictionary>(from_base)->max_number_key());
-  uint32_t to_base_len = to_base->ulength().value();
+  const uint32_t to_base_len = to_base->length().value();
   DCHECK_LE(to_start, to_base_len);
   // |raw_copy_size| value could be larger than to_base array's length.
   // The code below handles this case.
@@ -549,7 +549,7 @@ void CopyDictionaryToDoubleElements(Isolate* isolate,
   }
   if (copy_size == 0) return;
   Tagged<FixedDoubleArray> to = Cast<FixedDoubleArray>(to_base);
-  uint32_t to_length = to->ulength().value();
+  const uint32_t to_length = to->length().value();
   if (to_start + copy_size > to_length) {
     copy_size = to_length - to_start;
   }
@@ -699,7 +699,7 @@ class ElementsAccessorBase : public InternalElementsAccessor {
     } else if (IsJSTypedArray(holder)) {
       length = Cast<JSTypedArray>(holder)->GetLength();
     } else {
-      length = static_cast<size_t>(fixed_array_base->ulength().value());
+      length = static_cast<size_t>(fixed_array_base->length().value());
     }
     Subclass::ValidateContents(isolate, holder, length);
   }
@@ -877,7 +877,7 @@ class ElementsAccessorBase : public InternalElementsAccessor {
     }
 
     // Check whether the backing store should be shrunk or grown.
-    uint32_t capacity = backing_store->ulength().value();
+    uint32_t capacity = backing_store->length().value();
     old_length = std::min(old_length, capacity);
     if (length == 0) {
       array->initialize_elements();
@@ -893,7 +893,7 @@ class ElementsAccessorBase : public InternalElementsAccessor {
       // Fill the non-trimmed elements with holes.
       // Also use min if we don't RightTrim. It's possible we got here through
       // left-trimming.
-      capacity = backing_store->ulength().value();
+      capacity = backing_store->length().value();
       Cast<BackingStore>(*backing_store)
           ->FillWithHoles(length, std::min(old_length, capacity));
     } else {
@@ -1022,7 +1022,7 @@ class ElementsAccessorBase : public InternalElementsAccessor {
         DCHECK(
             (IsSmiElementsKind(from_kind) && IsDoubleElementsKind(to_kind)) ||
             (IsDoubleElementsKind(from_kind) && IsObjectElementsKind(to_kind)));
-        const uint32_t capacity = object->elements()->ulength().value();
+        const uint32_t capacity = object->elements()->length().value();
         // Since the max length of FixedArray and FixedDoubleArray is the same,
         // we can safely assume that element conversion with the same capacity
         // will succeed.
@@ -1056,7 +1056,7 @@ class ElementsAccessorBase : public InternalElementsAccessor {
     // elements.
     DCHECK(IsDoubleElementsKind(from_kind) != IsDoubleElementsKind(kind()) ||
            IsDictionaryElementsKind(from_kind) ||
-           old_elements->ulength().value() < capacity);
+           old_elements->length().value() < capacity);
     return Subclass::BasicGrowCapacityAndConvertImpl(
         isolate, object, old_elements, from_kind, kind(), capacity);
   }
@@ -1109,7 +1109,7 @@ class ElementsAccessorBase : public InternalElementsAccessor {
     }
     DirectHandle<FixedArrayBase> old_elements(object->elements(), isolate);
     uint32_t new_capacity = JSObject::NewElementsCapacity(index + 1);
-    DCHECK_LT(old_elements->ulength().value(), new_capacity);
+    DCHECK_LT(old_elements->length().value(), new_capacity);
     static_assert(FixedArray::kMaxLength == FixedDoubleArray::kMaxLength);
     constexpr uint32_t kMaxLength = FixedArray::kMaxLength;
 
@@ -1244,8 +1244,9 @@ class ElementsAccessorBase : public InternalElementsAccessor {
     uint32_t count = 0;
     uint32_t i = 0;
     ElementsKind original_elements_kind = object->GetElementsKind();
+    const uint32_t keys_length = keys->length().value();
 
-    for (; i < keys->ulength().value(); ++i) {
+    for (; i < keys_length; ++i) {
       DirectHandle<Object> key(keys->get(i), isolate);
       uint32_t index;
       if (!Object::ToUint32(*key, &index)) continue;
@@ -1270,7 +1271,7 @@ class ElementsAccessorBase : public InternalElementsAccessor {
     }
 
     // Slow path caused by changes in elements kind during iteration.
-    for (; i < keys->ulength().value(); i++) {
+    for (; i < keys_length; i++) {
       DirectHandle<Object> key(keys->get(i), isolate);
       uint32_t index;
       if (!Object::ToUint32(*key, &index)) continue;
@@ -1370,7 +1371,7 @@ class ElementsAccessorBase : public InternalElementsAccessor {
                             DirectHandle<FixedArrayBase> backing_store,
                             DirectHandle<FixedArray> keys,
                             GetKeysConversion convert, PropertyFilter filter) {
-    uint32_t nof_property_keys = keys->ulength().value();
+    const uint32_t nof_property_keys = keys->length().value();
     size_t nof_elements_szt =
         Subclass::GetMaxNumberOfEntries(isolate, *object, *backing_store);
 
@@ -1437,7 +1438,7 @@ class ElementsAccessorBase : public InternalElementsAccessor {
         IsSloppyArgumentsElementsKind(kind())) {
       // Shrink combined_keys to the final size.
       uint32_t final_size = nof_indices + nof_property_keys;
-      DCHECK_LE(final_size, combined_keys->ulength().value());
+      DCHECK_LE(final_size, combined_keys->length().value());
       return FixedArray::RightTrimOrEmpty(isolate, combined_keys, final_size);
     }
 
@@ -1453,7 +1454,7 @@ class ElementsAccessorBase : public InternalElementsAccessor {
 
   static uint32_t GetCapacityImpl(Tagged<JSObject> holder,
                                   Tagged<FixedArrayBase> backing_store) {
-    return backing_store->ulength().value();
+    return backing_store->length().value();
   }
 
   size_t GetCapacity(Tagged<JSObject> holder,
@@ -2209,7 +2210,7 @@ class FastElementsAccessor : public ElementsAccessorBase<Subclass, KindTraits> {
   static void DeleteAtEnd(Isolate* isolate, DirectHandle<JSObject> obj,
                           DirectHandle<BackingStore> backing_store,
                           uint32_t entry) {
-    uint32_t length = backing_store->ulength().value();
+    const uint32_t length = backing_store->length().value();
     DCHECK_LT(entry, length);
     for (; entry > 0; entry--) {
       if (!backing_store->is_the_hole(isolate, entry - 1)) break;
@@ -2235,7 +2236,7 @@ class FastElementsAccessor : public ElementsAccessorBase<Subclass, KindTraits> {
            obj->HasNonextensibleElements() || obj->HasFastArgumentsElements() ||
            obj->HasFastStringWrapperElements());
     DirectHandle<BackingStore> backing_store = Cast<BackingStore>(store);
-    uint32_t store_len = store->ulength().value();
+    const uint32_t store_len = store->length().value();
     if (!IsJSArray(*obj) && entry == store_len - 1) {
       DeleteAtEnd(isolate, obj, backing_store, entry);
       return;
@@ -2247,7 +2248,7 @@ class FastElementsAccessor : public ElementsAccessorBase<Subclass, KindTraits> {
     // If the backing store is larger than a certain size and
     // has too few used values, normalize it.
     const uint32_t kMinLengthForSparsenessCheck = 64;
-    uint32_t backing_store_len = backing_store->ulength().value();
+    const uint32_t backing_store_len = backing_store->length().value();
     if (backing_store_len < kMinLengthForSparsenessCheck) return;
     uint32_t length = 0;
     if (IsJSArray(*obj)) {
@@ -2415,7 +2416,7 @@ class FastElementsAccessor : public ElementsAccessorBase<Subclass, KindTraits> {
     Tagged<BackingStore> backing_store = Cast<BackingStore>(elements);
     DCHECK(length <= std::numeric_limits<int>::max());
     uint32_t ulength = static_cast<uint32_t>(length);
-    uint32_t capacity = backing_store->ulength().value();
+    const uint32_t capacity = backing_store->length().value();
     if (IsSmiElementsKind(KindTraits::Kind)) {
       HandleScope scope(isolate);
       for (uint32_t i = 0; i < ulength; i++) {
@@ -2499,7 +2500,7 @@ class FastElementsAccessor : public ElementsAccessorBase<Subclass, KindTraits> {
     if (start_from >= length) return Just(false);
 
     // Elements beyond the capacity of the backing store treated as undefined.
-    uint32_t elements_length = elements_base->ulength().value();
+    const uint32_t elements_length = elements_base->length().value();
     if (value == undefined && elements_length < length) return Just(true);
     if (elements_length == 0) {
       DCHECK_NE(value, undefined);
@@ -2727,7 +2728,7 @@ class FastElementsAccessor : public ElementsAccessorBase<Subclass, KindTraits> {
       uint32_t add_size, Where add_position) {
     uint32_t length = Smi::ToUInt(receiver->length());
     DCHECK_LT(0, add_size);
-    uint32_t elms_len = backing_store->ulength().value();
+    const uint32_t elms_len = backing_store->length().value();
     // Check we do not overflow the new_length.
     DCHECK(add_size <= static_cast<uint32_t>(Smi::kMaxValue - length));
     uint32_t new_length = length + add_size;
@@ -2890,7 +2891,7 @@ class FastSmiOrObjectElementsAccessor
       // Collecting entries needs to allocate, so this code must be handlified.
       DirectHandle<FixedArray> elements(Cast<FixedArray>(object->elements()),
                                         isolate);
-      uint32_t length = elements->ulength().value();
+      const uint32_t length = elements->length().value();
       for (uint32_t index = 0; index < length; ++index) {
         InternalIndex entry(index);
         if (!Subclass::HasEntryImpl(isolate, *elements, entry)) continue;
@@ -2903,7 +2904,7 @@ class FastSmiOrObjectElementsAccessor
       // No allocations here, so we can avoid handlification overhead.
       DisallowGarbageCollection no_gc;
       Tagged<FixedArray> elements = Cast<FixedArray>(object->elements());
-      uint32_t length = elements->ulength().value();
+      const uint32_t length = elements->length().value();
       for (uint32_t index = 0; index < length; ++index) {
         InternalIndex entry(index);
         if (!Subclass::HasEntryImpl(isolate, elements, entry)) continue;
@@ -2925,7 +2926,7 @@ class FastSmiOrObjectElementsAccessor
 
     if (start_from >= length) return Just<int64_t>(-1);
 
-    length = std::min<size_t>(elements_base->ulength().value(), length);
+    length = std::min<size_t>(elements_base->length().value(), length);
 
     // Only FAST_{,HOLEY_}ELEMENTS can store non-numbers.
     if (!IsNumber(value) && !IsObjectElementsKind(Subclass::kind()) &&
@@ -3374,7 +3375,7 @@ class FastDoubleElementsAccessor
     DirectHandle<FixedDoubleArray> elements(
         Cast<FixedDoubleArray>(object->elements()), isolate);
     uint32_t count = 0;
-    uint32_t length = elements->ulength().value();
+    const uint32_t length = elements->length().value();
     for (uint32_t index = 0; index < length; ++index) {
       InternalIndex entry(index);
       if (!Subclass::HasEntryImpl(isolate, *elements, entry)) continue;
@@ -3397,7 +3398,7 @@ class FastDoubleElementsAccessor
     Tagged<FixedArrayBase> elements_base = receiver->elements();
     Tagged<Object> value = *search_value;
 
-    length_szt = std::min<size_t>(elements_base->ulength().value(), length_szt);
+    length_szt = std::min<size_t>(elements_base->length().value(), length_szt);
     DCHECK_LE(length_szt, std::numeric_limits<int>::max());
 
     if (start_from_szt >= length_szt) return Just<int64_t>(-1);
@@ -5043,7 +5044,7 @@ class SloppyArgumentsElementsAccessor
                                 InternalIndex entry) {
     DirectHandle<SloppyArgumentsElements> elements(
         Cast<SloppyArgumentsElements>(parameters), isolate);
-    uint32_t length = elements->ulength().value();
+    const uint32_t length = elements->length().value();
     if (entry.as_uint32() < length) {
       // Read context mapped entry.
       DisallowGarbageCollection no_gc;
@@ -5082,7 +5083,7 @@ class SloppyArgumentsElementsAccessor
                              Tagged<Object> value) {
     Tagged<SloppyArgumentsElements> elements =
         Cast<SloppyArgumentsElements>(store);
-    uint32_t length = elements->ulength().value();
+    const uint32_t length = elements->length().value();
     if (entry.as_uint32() < length) {
       // Store context mapped entry.
       DisallowGarbageCollection no_gc;
@@ -5123,7 +5124,7 @@ class SloppyArgumentsElementsAccessor
     Tagged<SloppyArgumentsElements> elements =
         Cast<SloppyArgumentsElements>(store);
     Tagged<FixedArray> arguments = elements->arguments();
-    return elements->ulength().value() +
+    return elements->length().value() +
            ArgumentsAccessor::GetCapacityImpl(holder, arguments);
   }
 
@@ -5133,7 +5134,7 @@ class SloppyArgumentsElementsAccessor
     Tagged<SloppyArgumentsElements> elements =
         Cast<SloppyArgumentsElements>(backing_store);
     Tagged<FixedArrayBase> arguments = elements->arguments();
-    uint32_t length = elements->ulength().value();
+    const uint32_t length = elements->length().value();
     uint32_t max_entries =
         ArgumentsAccessor::GetMaxNumberOfEntries(isolate, holder, arguments);
     DCHECK_LE(max_entries, std::numeric_limits<uint32_t>::max() - length);
@@ -5147,7 +5148,7 @@ class SloppyArgumentsElementsAccessor
         Cast<SloppyArgumentsElements>(backing_store);
     Tagged<FixedArrayBase> arguments = elements->arguments();
     uint32_t nof_elements = 0;
-    uint32_t length = elements->ulength().value();
+    const uint32_t length = elements->length().value();
     for (uint32_t index = 0; index < length; index++) {
       if (HasParameterMapArg(isolate, elements, index)) nof_elements++;
     }
@@ -5174,7 +5175,7 @@ class SloppyArgumentsElementsAccessor
                            InternalIndex entry) {
     Tagged<SloppyArgumentsElements> elements =
         Cast<SloppyArgumentsElements>(parameters);
-    uint32_t length = elements->ulength().value();
+    const uint32_t length = elements->length().value();
     if (entry.raw_value() < length) {
       return HasParameterMapArg(isolate, elements, entry.raw_value());
     }
@@ -5207,14 +5208,14 @@ class SloppyArgumentsElementsAccessor
     if (entry.is_not_found()) return entry;
     // Arguments entries could overlap with the dictionary entries, hence offset
     // them by the number of context mapped entries.
-    return entry.adjust_up(elements->ulength().value());
+    return entry.adjust_up(elements->length().value());
   }
 
   static PropertyDetails GetDetailsImpl(Tagged<JSObject> holder,
                                         InternalIndex entry) {
     Tagged<SloppyArgumentsElements> elements =
         Cast<SloppyArgumentsElements>(holder->elements());
-    uint32_t length = elements->ulength().value();
+    const uint32_t length = elements->length().value();
     if (entry.as_uint32() < length) {
       return PropertyDetails(PropertyKind::kData, NONE,
                              PropertyCellType::kNoCell);
@@ -5227,7 +5228,7 @@ class SloppyArgumentsElementsAccessor
   static bool HasParameterMapArg(Isolate* isolate,
                                  Tagged<SloppyArgumentsElements> elements,
                                  size_t index) {
-    uint32_t length = elements->ulength().value();
+    const uint32_t length = elements->length().value();
     if (index >= length) return false;
     return !IsTheHole(
         elements->mapped_entries(static_cast<uint32_t>(index), kRelaxedLoad));
@@ -5237,7 +5238,7 @@ class SloppyArgumentsElementsAccessor
                          InternalIndex entry) {
     DirectHandle<SloppyArgumentsElements> elements(
         Cast<SloppyArgumentsElements>(obj->elements()), isolate);
-    uint32_t length = elements->ulength().value();
+    const uint32_t length = elements->length().value();
     InternalIndex delete_or_entry = entry;
     if (entry.as_uint32() < length) {
       delete_or_entry = InternalIndex::NotFound();
@@ -5282,7 +5283,7 @@ class SloppyArgumentsElementsAccessor
       PropertyFilter filter, Handle<FixedArray> list, uint32_t max_nof_indices,
       uint32_t* nof_indices, uint32_t insertion_index = 0) {
     auto elements = Cast<SloppyArgumentsElements>(backing_store);
-    uint32_t length = elements->ulength().value();
+    const uint32_t length = elements->length().value();
 
     for (uint32_t i = 0; i < length; ++i) {
       if (IsTheHole(elements->mapped_entries(i, kRelaxedLoad))) {
@@ -5414,7 +5415,7 @@ class SlowSloppyArgumentsElementsAccessor
     if (entry.is_not_found()) return;
     DirectHandle<NumberDictionary> dict(
         Cast<NumberDictionary>(elements->arguments()), isolate);
-    uint32_t length = elements->ulength().value();
+    const uint32_t length = elements->length().value();
     dict =
         NumberDictionary::DeleteEntry(isolate, dict, entry.adjust_down(length));
     elements->set_arguments(*dict);
@@ -5446,7 +5447,7 @@ class SlowSloppyArgumentsElementsAccessor
                               InternalIndex entry, DirectHandle<Object> value,
                               PropertyAttributes attributes) {
     auto elements = Cast<SloppyArgumentsElements>(store);
-    uint32_t length = elements->ulength().value();
+    const uint32_t length = elements->length().value();
     if (entry.as_uint32() < length) {
       Tagged<Object> probe =
           elements->mapped_entries(entry.as_uint32(), kRelaxedLoad);
@@ -5520,7 +5521,7 @@ class FastSloppyArgumentsElementsAccessor
     // kMaxUInt32 indicates that a context mapped element got deleted. In this
     // case we only normalize the elements (aka. migrate to SLOW_SLOPPY).
     if (entry->is_not_found()) return dictionary;
-    uint32_t length = elements->ulength().value();
+    const uint32_t length = elements->length().value();
     if (entry->as_uint32() >= length) {
       *entry = dictionary->FindEntry(isolate, entry->as_uint32() - length)
                    .adjust_up(length);
@@ -5546,7 +5547,7 @@ class FastSloppyArgumentsElementsAccessor
         Cast<SloppyArgumentsElements>(object->elements()), isolate);
     DirectHandle<FixedArray> old_arguments(elements->arguments(), isolate);
     if (IsNumberDictionary(*old_arguments) ||
-        old_arguments->ulength().value() < new_capacity) {
+        old_arguments->length().value() < new_capacity) {
       MAYBE_RETURN(GrowCapacityAndConvertImpl(isolate, object, new_capacity),
                    Nothing<bool>());
     }
@@ -5598,7 +5599,7 @@ class FastSloppyArgumentsElementsAccessor
     // This method should only be called if there's a reason to update the
     // elements.
     DCHECK(from_kind == SLOW_SLOPPY_ARGUMENTS_ELEMENTS ||
-           old_arguments->ulength().value() < capacity);
+           old_arguments->length().value() < capacity);
     DirectHandle<FixedArrayBase> arguments;
     ASSIGN_RETURN_ON_EXCEPTION(
         isolate, arguments,
@@ -5761,7 +5762,7 @@ class StringWrapperElementsAccessor
     // This method should only be called if there's a reason to update the
     // elements.
     DCHECK(from_kind == SLOW_STRING_WRAPPER_ELEMENTS ||
-           old_elements->ulength().value() < capacity);
+           old_elements->length().value() < capacity);
     return Subclass::BasicGrowCapacityAndConvertImpl(
         isolate, object, old_elements, from_kind, FAST_STRING_WRAPPER_ELEMENTS,
         capacity);

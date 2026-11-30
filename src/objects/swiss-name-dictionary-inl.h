@@ -760,7 +760,7 @@ Tagged<ByteArray> SwissNameDictionary::meta_table() const {
 
 void SwissNameDictionary::set_meta_table(Tagged<ByteArray> value,
                                          WriteBarrierMode mode) {
-  DCHECK_GE(value->ulength().value(),
+  DCHECK_GE(value->length().value(),
             static_cast<uint32_t>(kMetaTableEnumerationDataStartIndex));
   meta_table_.store(this, value, mode);
 }

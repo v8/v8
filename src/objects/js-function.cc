@@ -462,14 +462,14 @@ MaybeHandle<String> JSBoundFunction::GetName(
 // static
 Maybe<uint32_t> JSBoundFunction::GetLength(
     Isolate* isolate, DirectHandle<JSBoundFunction> function) {
-  uint32_t nof_bound_arguments = function->bound_arguments()->ulength().value();
+  uint32_t nof_bound_arguments = function->bound_arguments()->length().value();
   while (IsJSBoundFunction(function->bound_target_function())) {
     function = direct_handle(
         Cast<JSBoundFunction>(function->bound_target_function()), isolate);
     // Make sure we never overflow {nof_bound_arguments}, the number of
     // arguments of a function is strictly limited by the max length of an
     // JSAarray, Smi::kMaxValue is thus a reasonably good overestimate.
-    const uint32_t length = function->bound_arguments()->ulength().value();
+    const uint32_t length = function->bound_arguments()->length().value();
     if (V8_LIKELY(Smi::kMaxValue - nof_bound_arguments > length)) {
       nof_bound_arguments += length;
     } else {
@@ -701,7 +701,7 @@ void JSFunction::CreateAndAttachFeedbackVector(
   EnsureClosureFeedbackCellArray(isolate, function);
   DirectHandle<ClosureFeedbackCellArray> closure_feedback_cell_array(
       function->closure_feedback_cell_array(), isolate);
-  CHECK_EQ(closure_feedback_cell_array->ulength().value(),
+  CHECK_EQ(closure_feedback_cell_array->length().value(),
            static_cast<uint32_t>(
                shared->feedback_metadata()->create_closure_slot_count()));
   DirectHandle<FeedbackVector> feedback_vector = FeedbackVector::New(
@@ -748,7 +748,7 @@ void JSFunction::InitializeFeedbackCell(
   bool has_closure_feedback_cell_array =
       function->has_closure_feedback_cell_array();
   if (has_closure_feedback_cell_array) {
-    CHECK_EQ(function->closure_feedback_cell_array()->ulength().value(),
+    CHECK_EQ(function->closure_feedback_cell_array()->length().value(),
              static_cast<uint32_t>(function->shared()
                                        ->feedback_metadata()
                                        ->create_closure_slot_count()));

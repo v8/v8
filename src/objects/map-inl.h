@@ -1339,7 +1339,7 @@ int NormalizedMapCache::GetIndex(Isolate* isolate, Tagged<Map> map,
 
 DEF_HEAP_OBJECT_PREDICATE(IsNormalizedMapCache) {
   if (!IsWeakFixedArray(obj)) return false;
-  if (Cast<WeakFixedArray>(obj)->ulength().value() !=
+  if (Cast<WeakFixedArray>(obj)->length().value() !=
       NormalizedMapCache::kEntries) {
     return false;
   }

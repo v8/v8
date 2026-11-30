@@ -36,7 +36,7 @@ std::optional<Tagged<Object>> Dictionary<Derived, Shape>::TryValueAt(
   // initialized object which is not pending allocation.
   if (static_cast<uint32_t>(DerivedHashTable::EntryToIndex(entry) +
                             Derived::kEntryValueIndex) >=
-      this->ulength().value()) {
+      this->length().value()) {
     return {};
   }
   return ValueAt(entry);

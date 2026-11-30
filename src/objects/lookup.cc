@@ -943,7 +943,7 @@ Maybe<bool> LookupIterator::TransitionToAccessorPair(
     if (receiver->HasSlowArgumentsElements()) {
       Tagged<SloppyArgumentsElements> parameter_map =
           Cast<SloppyArgumentsElements>(receiver->elements());
-      const uint32_t length = parameter_map->ulength().value();
+      const uint32_t length = parameter_map->length().value();
       if (number_.is_found() && number_.as_uint32() < length) {
         parameter_map->set_mapped_entries(
             number_.as_int(), ReadOnlyRoots(isolate_).the_hole_value());
@@ -1537,7 +1537,7 @@ std::optional<Tagged<Object>> ConcurrentLookupIterator::TryGetOwnCowElement(
   // The former is the source of truth, but due to concurrent reads it may not
   // match the given `array_elements`.
   if (index >= static_cast<size_t>(array_length)) return {};
-  if (index >= static_cast<size_t>(array_elements->ulength().value())) {
+  if (index >= static_cast<size_t>(array_elements->length().value())) {
     return {};
   }
 
@@ -1594,7 +1594,7 @@ ConcurrentLookupIterator::TryGetOwnConstantElement(
   if (IsFrozenElementsKind(elements_kind)) {
     if (!IsFixedArray(elements)) return kGaveUp;
     Tagged<FixedArray> elements_fixed_array = Cast<FixedArray>(elements);
-    if (index >= elements_fixed_array->ulength().value()) {
+    if (index >= elements_fixed_array->length().value()) {
       return kGaveUp;
     }
     Tagged<Object> result =

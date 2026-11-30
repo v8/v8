@@ -46,7 +46,7 @@ namespace v8::internal {
 namespace {
 
 static bool ContainsOnlyValidKeys(DirectHandle<FixedArray> array) {
-  const uint32_t len = array->ulength().value();
+  const uint32_t len = array->length().value();
   for (uint32_t i = 0; i < len; i++) {
     Tagged<Object> e = array->get(i);
     if (!(IsName(e) || IsNumber(e))) return false;
@@ -70,7 +70,7 @@ static Handle<FixedArray> CombineKeys(Isolate* isolate,
                                       DirectHandle<JSReceiver> receiver,
                                       bool may_have_elements) {
   const uint32_t prototype_chain_keys_length =
-      prototype_chain_keys->ulength().value();
+      prototype_chain_keys->length().value();
   if (prototype_chain_keys_length == 0) return own_keys;
 
   Tagged<Map> map = receiver->map();
@@ -79,7 +79,7 @@ static Handle<FixedArray> CombineKeys(Isolate* isolate,
 
   DirectHandle<DescriptorArray> descs(map->instance_descriptors(), isolate);
   const uint32_t own_keys_length =
-      own_keys.is_null() ? 0 : own_keys->ulength().value();
+      own_keys.is_null() ? 0 : own_keys->length().value();
   Handle<FixedArray> combined_keys = isolate->factory()->NewFixedArray(
       own_keys_length + prototype_chain_keys_length);
   if (own_keys_length != 0) {
@@ -189,7 +189,7 @@ ExceptionStatus KeyAccumulator::AddKey(DirectHandle<Object> key,
 
 ExceptionStatus KeyAccumulator::AddKeys(DirectHandle<FixedArray> array,
                                         AddKeyConversion convert) {
-  const uint32_t add_length = array->ulength().value();
+  const uint32_t add_length = array->length().value();
   for (uint32_t i = 0; i < add_length; i++) {
     DirectHandle<Object> current(array->get(i), isolate_);
     RETURN_FAILURE_IF_NOT_SUCCESSFUL(AddKey(current, convert));
@@ -214,7 +214,7 @@ MaybeDirectHandle<FixedArray> FilterProxyKeys(KeyAccumulator* accumulator,
   }
   Isolate* isolate = accumulator->isolate();
   uint32_t store_position = 0;
-  const uint32_t keys_len = keys->ulength().value();
+  const uint32_t keys_len = keys->length().value();
   for (uint32_t i = 0; i < keys_len; ++i) {
     DirectHandle<Name> key(Cast<Name>(keys->get(i)), isolate);
     if (Object::FilterKey(*key, filter)) continue;  // Skip this key.
@@ -394,7 +394,7 @@ namespace {
 Handle<FixedArray> ReduceFixedArrayTo(Isolate* isolate,
                                       Handle<FixedArray> array, uint32_t length,
                                       bool& used_same_array) {
-  const uint32_t array_len = array->ulength().value();
+  const uint32_t array_len = array->length().value();
   DCHECK_LE(length, array_len);
   if (array_len == length) {
     used_same_array = true;
@@ -419,7 +419,7 @@ Handle<FixedArray> GetFastEnumPropertyKeys(Isolate* isolate,
   if (enum_length != kInvalidEnumCacheSentinel) {
     DCHECK(map->OnlyHasSimpleProperties());
     DCHECK_GE(enum_length, 0);
-    DCHECK_LE(static_cast<uint32_t>(enum_length), keys->ulength().value());
+    DCHECK_LE(static_cast<uint32_t>(enum_length), keys->length().value());
     DCHECK_EQ(enum_length, map->NumberOfEnumerableProperties());
     isolate->counters()->enum_cache_hits()->Increment();
     return ReduceFixedArrayTo(isolate, keys, enum_length, is_from_enum_cache);
@@ -431,7 +431,7 @@ Handle<FixedArray> GetFastEnumPropertyKeys(Isolate* isolate,
   // Check if there's already a shared enum cache on the {map}s
   // DescriptorArray with sufficient number of entries.
   DCHECK_GE(enum_length, 0);
-  if (static_cast<uint32_t>(enum_length) <= keys->ulength().value()) {
+  if (static_cast<uint32_t>(enum_length) <= keys->length().value()) {
     if (map->OnlyHasSimpleProperties()) map->SetEnumLength(enum_length);
     isolate->counters()->enum_cache_hits()->Increment();
     return ReduceFixedArrayTo(isolate, keys, static_cast<uint32_t>(enum_length),
@@ -472,8 +472,8 @@ MaybeHandle<FixedArray> GetOwnKeysWithElements(Isolate* isolate,
   Handle<FixedArray> result_array;
   if (v8_flags.trace_for_in_enumerate && result.ToHandle(&result_array)) {
     PrintF("| strings=%d symbols=0 elements=%u || prototypes>=1 ||\n",
-           keys->ulength().value(),
-           result_array->ulength().value() - keys->ulength().value());
+           keys->length().value(),
+           result_array->length().value() - keys->length().value());
   }
   return result;
 }
@@ -557,7 +557,7 @@ MaybeHandle<FixedArray> FastKeyAccumulator::GetKeysFast(
             .ToHandle(&keys)) {
       if (v8_flags.trace_for_in_enumerate) {
         PrintF("| strings=%d symbols=0 elements=0 || prototypes>=1 ||\n",
-               keys->ulength().value());
+               keys->length().value());
       }
       has_initialized_and_usable_enum_cache_ =
           object->map()->EnumLength() != kInvalidEnumCacheSentinel;
@@ -585,7 +585,7 @@ Handle<FixedArray> FastKeyAccumulator::InitializeFastPropertyEnumCache(
 
   // The enum cache should have been a hit if the number of enumerable
   // properties is fewer than what's already in the cache.
-  DCHECK_LT(descriptors->enum_cache()->keys()->ulength().value(),
+  DCHECK_LT(descriptors->enum_cache()->keys()->length().value(),
             static_cast<uint32_t>(enum_length));
   isolate->counters()->enum_cache_misses()->Increment();
 
@@ -604,7 +604,7 @@ Handle<FixedArray> FastKeyAccumulator::InitializeFastPropertyEnumCache(
     if (details.location() != PropertyLocation::kField) fields_only = false;
     index++;
   }
-  DCHECK_EQ(index, keys->ulength().value());
+  DCHECK_EQ(index, keys->length().value());
 
   // Optionally also create the indices array.
   DirectHandle<FixedArray> indices = isolate->factory()->empty_fixed_array();
@@ -626,7 +626,7 @@ Handle<FixedArray> FastKeyAccumulator::InitializeFastPropertyEnumCache(
       raw_indices->set(index, Smi::FromInt(field_index.GetLoadByFieldIndex()));
       index++;
     }
-    DCHECK_EQ(index, indices->ulength().value());
+    DCHECK_EQ(index, indices->length().value());
   }
 
   DescriptorArray::InitializeOrChangeEnumCache(descriptors, isolate, keys,
@@ -911,7 +911,7 @@ void CommonCopyEnumKeysTo(Isolate* isolate, DirectHandle<Dictionary> dictionary,
                           DirectHandle<FixedArray> storage,
                           KeyCollectionMode mode, KeyAccumulator* accumulator) {
   DCHECK_IMPLIES(mode != KeyCollectionMode::kOwnOnly, accumulator != nullptr);
-  const uint32_t length = storage->ulength().value();
+  const uint32_t length = storage->length().value();
   uint32_t properties = 0;
   ReadOnlyRoots roots(isolate);
 
@@ -963,7 +963,7 @@ void CopyEnumKeysTo(Isolate* isolate, DirectHandle<Dictionary> dictionary,
   CommonCopyEnumKeysTo<Dictionary>(isolate, dictionary, storage, mode,
                                    accumulator);
 
-  const uint32_t length = storage->ulength().value();
+  const uint32_t length = storage->length().value();
 
   DisallowGarbageCollection no_gc;
   Tagged<Dictionary> raw_dictionary = *dictionary;
@@ -1088,7 +1088,7 @@ Maybe<bool> KeyAccumulator::CollectOwnPropertyNames(
       // we do not have to filter out non-enumerable ones
       Tagged<Map> map = object->map();
       int nof_descriptors = map->NumberOfOwnDescriptors();
-      if (enum_keys->ulength().value() !=
+      if (enum_keys->length().value() !=
           static_cast<uint32_t>(nof_descriptors)) {
         if (map->prototype() != ReadOnlyRoots(isolate_).null_value()) {
           AllowGarbageCollection allow_gc;
@@ -1115,7 +1115,7 @@ Maybe<bool> KeyAccumulator::CollectOwnPropertyNames(
     if (IsJSModuleNamespace(*object)) {
       // Simulate [[GetOwnProperty]] for establishing enumerability, which
       // throws for uninitialized exports.
-      const uint32_t enum_keys_len = enum_keys->ulength().value();
+      const uint32_t enum_keys_len = enum_keys->length().value();
       for (uint32_t i = 0; i < enum_keys_len; ++i) {
         DirectHandle<String> key(Cast<String>(enum_keys->get(i)), isolate_);
         if (Cast<JSModuleNamespace>(object)
@@ -1362,7 +1362,7 @@ Maybe<bool> KeyAccumulator::CollectOwnJSProxyKeys(
       ZoneHashMapImpl::kDefaultHashMapCapacity, NameComparator(isolate_),
       ZoneAllocationPolicy(&set_zone));
   int unchecked_result_keys_size = 0;
-  const uint32_t trap_result_len = trap_result->ulength().value();
+  const uint32_t trap_result_len = trap_result->length().value();
   for (uint32_t i = 0; i < trap_result_len; ++i) {
     Handle<Name> key(Cast<Name>(trap_result->get(i)), isolate_);
     auto entry = unchecked_result_keys.LookupOrInsert(key, key->EnsureHash());
@@ -1389,7 +1389,7 @@ Maybe<bool> KeyAccumulator::CollectOwnJSProxyKeys(
   // To save memory, we're reusing target_keys and will modify it in-place.
   DirectHandle<FixedArray> target_configurable_keys = target_keys;
   // 15. Let targetNonconfigurableKeys be an empty List.
-  const uint32_t target_keys_len = target_keys->ulength().value();
+  const uint32_t target_keys_len = target_keys->length().value();
   DirectHandle<FixedArray> target_nonconfigurable_keys =
       isolate_->factory()->NewFixedArray(target_keys_len);
   uint32_t nonconfigurable_keys_length = 0;
@@ -1443,7 +1443,7 @@ Maybe<bool> KeyAccumulator::CollectOwnJSProxyKeys(
   }
   // 21. Repeat, for each key that is an element of targetConfigurableKeys:
   const uint32_t target_configurable_keys_len =
-      target_configurable_keys->ulength().value();
+      target_configurable_keys->length().value();
   for (uint32_t i = 0; i < target_configurable_keys_len; ++i) {
     Tagged<Object> raw_key = target_configurable_keys->get(i);
     if (IsSmi(raw_key)) continue;  // Zapped entry, was nonconfigurable.
