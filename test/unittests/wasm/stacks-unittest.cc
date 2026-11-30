@@ -5,15 +5,24 @@
 #include "src/wasm/stacks.h"
 
 #include <algorithm>
+#include <atomic>
+#include <cstdint>
+#include <cstring>
 #include <map>
 #include <memory>
+#include <optional>
 #include <vector>
 
+#include "include/v8-array-buffer.h"
 #include "src/base/platform/mutex.h"
 #include "src/base/platform/platform.h"
 #include "src/execution/isolate.h"
 #include "src/flags/flags.h"
 #include "src/utils/allocation.h"
+#include "src/wasm/wasm-module-builder.h"
+#include "src/wasm/wasm-opcodes.h"
+#include "src/zone/accounting-allocator.h"
+#include "src/zone/zone.h"
 #include "test/common/flag-utils.h"
 #include "test/unittests/test-utils.h"
 
@@ -259,5 +268,237 @@ TEST_F(CentralStackBoundsTest, IsOnCentralStackUsesReservedLimit) {
   i_isolate()->SetStackSize(old_stack_size);
 }
 #endif  // !USE_SIMULATOR
+
+#if V8_TARGET_ARCH_IA32 || V8_TARGET_ARCH_ARM
+namespace {
+
+// Passes a one-shot address hint to the next hint-less reservation.
+class HintingPageAllocator : public ReservationTrackingPageAllocator {
+ public:
+  using ReservationTrackingPageAllocator::ReservationTrackingPageAllocator;
+  void set_hint(Address hint) { hint_ = hint; }
+  void* AllocatePages(void* address, size_t size, size_t alignment,
+                      Permission access) override {
+    if (address == nullptr) {
+      address = reinterpret_cast<void*>(hint_.exchange(kNullAddress));
+    }
+    return ReservationTrackingPageAllocator::AllocatePages(address, size,
+                                                           alignment, access);
+  }
+
+ private:
+  std::atomic<Address> hint_{kNullAddress};
+};
+
+// Keeps {allocator_} alive past {~WithDefaultPlatformMixin} ({v8::V8::Dispose})
+// so pooled {VirtualMemory} reservations freed during teardown (e.g. under
+// {--managed-zone-memory} / {--future}) still see a valid {v8::PageAllocator*}.
+template <typename TMixin>
+class WithHintingPageAllocatorStorageMixin : public TMixin {
+ protected:
+  std::optional<HintingPageAllocator> allocator_;
+};
+
+// Installed before Isolate creation so no background thread races on the
+// global page allocator pointer.
+template <typename TMixin>
+class WithHintingPageAllocatorMixin : public TMixin {
+ public:
+  WithHintingPageAllocatorMixin() {
+    this->allocator_.emplace(GetPlatformPageAllocator());
+    old_allocator_ = SetPlatformPageAllocatorForTesting(&*this->allocator_);
+  }
+  ~WithHintingPageAllocatorMixin() override {
+    v8::PageAllocator* expected = &*this->allocator_;
+    CHECK_EQ(expected, SetPlatformPageAllocatorForTesting(old_allocator_));
+  }
+
+ private:
+  v8::PageAllocator* old_allocator_;
+};
+
+}  // namespace
+
+// Regression tests for https://crbug.com/587037183: 32-bit large-frame stack
+// checks must not wrap when a secondary stack is mapped near address 0 or near
+// 2^32.
+class WasmStackCheckWraparoundTest
+    : public WithContextMixin<WithIsolateScopeMixin<WithIsolateMixin<
+          WithHintingPageAllocatorMixin<WithDefaultPlatformMixin<
+              WithHintingPageAllocatorStorageMixin<::testing::Test>>>>>> {
+ protected:
+  enum Boundary { kLow, kHigh };
+  // {large} keeps 43 * 1000 f64 values alive across calls (~344 KiB frame in
+  // both Liftoff and Turboshaft, exceeding ARM's ~248 KiB low-stack top).
+  static constexpr size_t kNumValues = 1000;
+  static constexpr size_t kNumCalls = 43;
+  static constexpr size_t kFrameSize = kNumCalls * kNumValues * sizeof(double);
+
+  std::unique_ptr<StackMemory> NewBoundaryStack(Boundary boundary) {
+    const size_t page = allocator_->AllocatePageSize();
+    const size_t reservation =
+        RoundUp((v8_flags.wasm_stack_switching_stack_size +
+                 StackMemory::JSGrowableStackLimitMarginKB()) *
+                    KB,
+                page) +
+        2 * page;
+    for (size_t distance = 64 * KB; distance < kFrameSize;
+         distance += 64 * KB) {
+      if (boundary == kLow && distance + reservation >= kFrameSize) break;
+      allocator_->set_hint(
+          boundary == kLow ? distance : uintptr_t{0} - distance - reservation);
+      std::unique_ptr<StackMemory> stack = StackMemory::New();
+      allocator_->set_hint(kNullAddress);
+      const uintptr_t limit = reinterpret_cast<uintptr_t>(stack->jslimit());
+      if (boundary == kLow ? stack->base() < kFrameSize
+                           : limit + kFrameSize < limit) {
+        return stack;
+      }
+    }
+    return nullptr;
+  }
+
+  v8::Local<v8::ArrayBuffer> BuildLargeFrameModule() {
+    AccountingAllocator allocator;
+    Zone zone(&allocator, ZONE_NAME);
+    WasmModuleBuilder builder(&zone);
+
+    FunctionSig::Builder produce_sig(&zone, kNumValues, 0);
+    FunctionSig::Builder consume_sig(&zone, 0, kNumValues);
+    for (size_t i = 0; i < kNumValues; ++i) {
+      produce_sig.AddReturn(kWasmF64);
+      consume_sig.AddParam(kWasmF64);
+    }
+    WasmFunctionBuilder* produce = builder.AddFunction(produce_sig.Get());
+    for (size_t i = 0; i < kNumValues; ++i) produce->EmitF64Const(1.0);
+    produce->Emit(kExprEnd);
+
+    WasmFunctionBuilder* consume = builder.AddFunction(consume_sig.Get());
+    consume->Emit(kExprEnd);
+
+    uint32_t table = builder.AddTable(kWasmFuncRef, 2, 2);
+    builder.SetIndirectFunction(table, 0, produce->func_index());
+    builder.SetIndirectFunction(table, 1, consume->func_index());
+
+    ValueType i32 = kWasmI32;
+    FunctionSig sig_v_i(0, 1, &i32);
+    WasmFunctionBuilder* large = builder.AddFunction(&sig_v_i);
+    large->EmitGetLocal(0);
+    large->EmitWithU8(kExprIf, kVoidCode);
+    for (size_t c = 0; c < kNumCalls; ++c) {
+      large->EmitI32Const(0);
+      large->Emit(kExprCallIndirect);
+      large->EmitU32V(produce->sig_index());
+      large->EmitU32V(table);
+    }
+    for (size_t c = 0; c < kNumCalls; ++c) {
+      large->EmitI32Const(1);
+      large->Emit(kExprCallIndirect);
+      large->EmitU32V(consume->sig_index());
+      large->EmitU32V(table);
+    }
+    large->Emit(kExprEnd);
+    large->Emit(kExprEnd);
+    builder.AddExport("large", large);
+
+    ZoneBuffer buffer(&zone);
+    builder.WriteTo(&buffer);
+    v8::Local<v8::ArrayBuffer> ab =
+        v8::ArrayBuffer::New(v8_isolate(), buffer.size());
+    std::memcpy(ab->GetBackingStore()->Data(), buffer.begin(), buffer.size());
+    return ab;
+  }
+
+  void CheckLargeFrame(Boundary boundary, bool liftoff, bool growable = false,
+                       int max_stack_size_kb = 500,
+                       bool expect_overflow = true) {
+    if (v8_flags.jitless || v8_flags.wasm_jitless) GTEST_SKIP();
+    if (!liftoff) {
+#if !defined(V8_ENABLE_TURBOFAN)
+      GTEST_SKIP();
+#else
+      if (v8_flags.disable_optimizing_compilers) GTEST_SKIP();
+#endif
+    }
+    FlagScope<bool> liftoff_only(&v8_flags.liftoff_only, liftoff);
+    FlagScope<bool> liftoff_flag(&v8_flags.liftoff, liftoff);
+    FlagScope<bool> lazy_compile(&v8_flags.wasm_lazy_compilation, false);
+    FlagScope<bool> tier_up(&v8_flags.wasm_tier_up, false);
+    FlagScope<bool> dynamic_tiering(&v8_flags.wasm_dynamic_tiering, false);
+    FlagScope<bool> no_stress_switch(&v8_flags.stress_wasm_stack_switching,
+                                     false);
+    FlagScope<bool> growable_flag(&v8_flags.wasm_growable_stacks, growable);
+    FlagScope<int> max_stack_size(&v8_flags.stack_size, max_stack_size_kb);
+    FlagScope<int> switching_size(&v8_flags.wasm_stack_switching_stack_size,
+                                  16);
+
+    v8_context()
+        ->Global()
+        ->Set(v8_context(), NewString("bytes"), BuildLargeFrameModule())
+        .Check();
+    RunJS(
+        "const large = WebAssembly.promising(new WebAssembly.Instance("
+        "    new WebAssembly.Module(bytes)).exports.large);"
+        "let resolved = false;"
+        "let error;");
+
+    i_isolate()->stack_pool().ReleaseFinishedStacks();
+    std::unique_ptr<StackMemory> stack = NewBoundaryStack(boundary);
+    // Assert on standard 4 KiB-page Linux builds so low-address coverage cannot
+    // silently skip on CI; high addresses, ASan, Android, and larger pages may
+    // not permit mapping in the target boundary range.
+#if V8_OS_LINUX && !V8_OS_ANDROID && !defined(ADDRESS_SANITIZER)
+    if (boundary == kLow && allocator_->AllocatePageSize() == 4 * KB) {
+      ASSERT_NE(nullptr, stack);
+    }
+#endif
+    if (!stack) GTEST_SKIP() << "Boundary address range unavailable";
+    i_isolate()->stack_pool().Add(std::move(stack));
+
+    if (expect_overflow) {
+      // Without the fix, the stack check wraps and {large(0)} fulfills instead
+      // of rejecting with RangeError.
+      RunJS("large(0).then(() => resolved = true, e => error = e);");
+      v8_isolate()->PerformMicrotaskCheckpoint();
+      EXPECT_TRUE(RunJS("error instanceof RangeError")->IsTrue());
+    } else {
+      // With growable stacks and sufficient headroom, {large(1)} must grow the
+      // low segment and write all spilled frame slots without crashing.
+      RunJS("large(1).then(() => resolved = true, e => error = e);");
+      v8_isolate()->PerformMicrotaskCheckpoint();
+      EXPECT_TRUE(RunJS("resolved")->IsTrue());
+      EXPECT_TRUE(RunJS("error === undefined")->IsTrue());
+    }
+  }
+};
+
+TEST_F(WasmStackCheckWraparoundTest, LiftoffLowAddress) {
+  CheckLargeFrame(kLow, /*liftoff=*/true);
+}
+
+TEST_F(WasmStackCheckWraparoundTest, TurboshaftLowAddress) {
+  CheckLargeFrame(kLow, /*liftoff=*/false);
+}
+
+TEST_F(WasmStackCheckWraparoundTest, LiftoffHighAddress) {
+  CheckLargeFrame(kHigh, /*liftoff=*/true);
+}
+
+TEST_F(WasmStackCheckWraparoundTest, TurboshaftHighAddress) {
+  CheckLargeFrame(kHigh, /*liftoff=*/false);
+}
+
+TEST_F(WasmStackCheckWraparoundTest, GrowableLowAddress) {
+  // Exercises WasmGrowableStackHasOverflowed (segment growth succeeds).
+  CheckLargeFrame(kLow, /*liftoff=*/true, /*growable=*/true,
+                  /*max_stack_size_kb=*/500, /*expect_overflow=*/false);
+}
+
+TEST_F(WasmStackCheckWraparoundTest, GrowableLowAddressOverflow) {
+  // Exercises WasmHasOverflowed fallback when segment growth hits stack_size.
+  CheckLargeFrame(kLow, /*liftoff=*/true, /*growable=*/true,
+                  /*max_stack_size_kb=*/360, /*expect_overflow=*/true);
+}
+#endif  // V8_TARGET_ARCH_IA32 || V8_TARGET_ARCH_ARM
 
 }  // namespace v8::internal::wasm

@@ -242,6 +242,7 @@
   'WasmMetricsTest.*': [SKIP],
   'WasmSerialization*': [SKIP],
   'WasmSharedEngineTest.*': [SKIP],
+  'WasmStackCheckWraparoundTest.*': [SKIP],
   'WasmStackTest.*': [SKIP],
   'WasmTrapPositionTest.*': [SKIP],
   'HeapProfilerTest.HeapSnapshotWithWasmInstance': [SKIP],
