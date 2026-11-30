@@ -192,8 +192,8 @@ class WasmGCTypeAnalyzer {
                                   phase_zone_};
 
   const Block* current_block_ = nullptr;
-  // For any operation that could potentially refined, this map stores an entry
-  // to the inferred input type based on the analysis.
+  // For any operation that could potentially be refined, this map stores an
+  // entry to the inferred input type based on the analysis.
   ZoneUnorderedMap<OpIndex, wasm::ValueType> input_type_map_{phase_zone_};
   // The diamond Phis (see {DiamondPhi}) whose arms have different reference
   // types.

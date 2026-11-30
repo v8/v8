@@ -66,6 +66,10 @@ void WasmGCTypeAnalyzer::Run() {
         ProcessBlock(loop_header);
         Snapshot old_snapshot = block_to_snapshot_[loop_header.index()].value();
         Snapshot snapshot = types_table_.Seal();
+        // Since the backedge is reachable, the loop header was previously
+        // reachable, and monotonicity guarantees it cannot become unreachable
+        // upon merging the backedge.
+        DCHECK(IsReachable(loop_header));
         // TODO(14108): The snapshot isn't needed at all, we only care about the
         // information if two snapshots are equivalent. Unfortunately, currently
         // this can only be answered by creating a merge snapshot.
@@ -164,7 +168,7 @@ void WasmGCTypeAnalyzer::StartNewSnapshotFor(const Block& block) {
   }
   block_is_unreachable_.Remove(block.index().id());
   // Start new snapshot based on predecessor information.
-  if (block.HasPredecessors() == 0) {
+  if (!block.HasPredecessors()) {
     // The first block just starts with an empty snapshot.
     DCHECK_EQ(block.index().id(), 0);
     types_table_.StartNewSnapshot();
@@ -182,6 +186,7 @@ void WasmGCTypeAnalyzer::StartNewSnapshotFor(const Block& block) {
     MaybeSnapshot back_edge_snap =
         block_to_snapshot_[block.LastPredecessor()->index()];
     if (back_edge_snap.has_value() && block_was_previously_reachable) {
+      DCHECK(IsReachable(forward_predecessor));
       // The loop was already visited at least once. In this case use the
       // available information from the backedge.
       // Note that we only do this if the loop wasn't marked as unreachable
@@ -511,40 +516,46 @@ wasm::ValueType WasmGCTypeAnalyzer::GetTypeForPhiInput(const PhiOp& phi,
 }
 
 void WasmGCTypeAnalyzer::ProcessPhi(const PhiOp& phi) {
-  // The result type of a phi is the union of all its input types.
-  // If any of the inputs is the default value ValueType(), there isn't any type
-  // knowledge inferrable.
+  // The result type of a phi is the union of all its input types from reachable
+  // predecessors. If any reachable input is the default value ValueType(),
+  // there isn't any type knowledge inferrable.
   DCHECK_GT(phi.input_count, 0);
+  if (phi.rep != RegisterRepresentation::Tagged()) return;
   OpIndex phi_idx = graph_.Index(phi);
+  if (!IsReachable(*current_block_)) {
+    RefineTypeKnowledge(phi_idx, wasm::kWasmBottom, phi);
+    return;
+  }
   if (is_first_loop_header_evaluation_) {
     // We don't know anything about the backedge yet, so we only use the
     // forward edge. We will revisit the loop header again once the block with
     // the back edge is evaluated.
-    RefineTypeKnowledge(phi_idx, GetResolvedType((phi.input(0))), phi);
+    RefineTypeKnowledge(phi_idx, GetResolvedType(phi.input(0)), phi);
     return;
   }
-  const bool maybe_diamond_phi = current_block_->IsMerge() &&
-                                 phi.input_count == 2 &&
-                                 phi.rep == RegisterRepresentation::Tagged();
+  const bool maybe_diamond_phi =
+      current_block_->IsMerge() && phi.input_count == 2;
   if (maybe_diamond_phi && !diamond_phis_.empty() &&
       block_to_snapshot_[current_block_->index()].has_value()) {
     // On loop revisits (snapshot already sealed), clear any stale entry before
     // re-evaluating.
     diamond_phis_.erase(phi_idx);
   }
-  wasm::ValueType union_type = GetTypeForPhiInput(phi, 0);
-  if (union_type == wasm::ValueType()) return;
-  wasm::ValueType input0_type = union_type;
-  wasm::ValueType input1_type;
-  for (int i = 1; i < phi.input_count; ++i) {
+  DCHECK_EQ(current_block_->PredecessorCount(), phi.input_count);
+  wasm::ValueType union_type = wasm::kWasmBottom;
+  wasm::ValueType diamond_input_types[2] = {wasm::kWasmBottom,
+                                            wasm::kWasmBottom};
+  // PredecessorsIterable() visits predecessors in reverse order of phi inputs.
+  int i = phi.input_count;
+  for (const Block* pred : current_block_->PredecessorsIterable()) {
+    --i;
+    if (!IsReachable(*pred)) continue;
     wasm::ValueType input_type = GetTypeForPhiInput(phi, i);
     if (input_type == wasm::ValueType()) return;
-    if (maybe_diamond_phi) input1_type = input_type;
-    // <bottom> types have to be skipped as an unreachable predecessor doesn't
-    // change our type knowledge.
-    // TODO(mliedtke): Ideally, we'd skip unreachable predecessors here
-    // completely, as we might loosen the known type due to an unreachable
-    // predecessor.
+    if (maybe_diamond_phi) diamond_input_types[i] = input_type;
+    // Uninhabited types should only occur in unreachable predecessors, which
+    // are skipped above.
+    DCHECK(!input_type.is_uninhabited());
     if (input_type.is_uninhabited()) continue;
     if (union_type.is_uninhabited()) {
       union_type = input_type;
@@ -552,17 +563,27 @@ void WasmGCTypeAnalyzer::ProcessPhi(const PhiOp& phi) {
       union_type = wasm::Union(union_type, input_type, module_).type;
     }
   }
+  DCHECK_EQ(i, 0);
   RefineTypeKnowledge(phi_idx, union_type, phi);
-  if (maybe_diamond_phi && union_type.is_ref() && input0_type != input1_type &&
-      !input0_type.is_uninhabited() && !input1_type.is_uninhabited()) {
-    TryRecordDiamondPhi(phi_idx, input0_type, input1_type);
+  if (maybe_diamond_phi && union_type.is_ref() &&
+      diamond_input_types[0] != diamond_input_types[1] &&
+      !diamond_input_types[0].is_uninhabited() &&
+      !diamond_input_types[1].is_uninhabited()) {
+    TryRecordDiamondPhi(phi_idx, diamond_input_types[0],
+                        diamond_input_types[1]);
   }
   if (v8_flags.trace_wasm_typer) {
-    for (int i = 0; i < phi.input_count; ++i) {
-      OpIndex input = phi.input(i);
-      wasm::ValueType type = GetTypeForPhiInput(phi, i);
-      TRACE("- phi input %d: #%u(%s) -> %s\n", i, input.id(),
-            OpcodeName(graph_.Get(input).opcode), type.name().c_str());
+    base::SmallVector<Block*, 8> predecessors = current_block_->Predecessors();
+    for (int idx = 0; idx < phi.input_count; ++idx) {
+      OpIndex input = phi.input(idx);
+      if (!IsReachable(*predecessors[idx])) {
+        TRACE("- phi input %d: #%u(%s) -> <unreachable>\n", idx, input.id(),
+              OpcodeName(graph_.Get(input).opcode));
+      } else {
+        wasm::ValueType type = GetTypeForPhiInput(phi, idx);
+        TRACE("- phi input %d: #%u(%s) -> %s\n", idx, input.id(),
+              OpcodeName(graph_.Get(input).opcode), type.name().c_str());
+      }
     }
   }
 }
