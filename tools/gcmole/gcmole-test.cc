@@ -4042,5 +4042,189 @@ void TestBitCastDestinationTypesAndByValueRefDecomp(Isolate* isolate) {
   }
 }
 
+// ------- Test block-scoped DisableGCMole (Pass 1 and Pass 2) -------
+
+void HelperGuardedInBlock(Isolate* isolate) {
+  {
+    DisableGCMole no_gc_mole;
+    CauseGCManaged(42, isolate);
+  }
+}
+
+void HelperGuardedBlockThenGC(Isolate* isolate) {
+  {
+    DisableGCMole no_gc_mole;
+    CauseGCManaged(42, isolate);
+  }
+  CauseGCManaged(42, isolate);
+}
+
+void HelperGCThenGuardedInBlock(Isolate* isolate) {
+  CauseGCManaged(42, isolate);
+  DisableGCMole no_gc_mole;
+  CauseGCManaged(42, isolate);
+}
+
+void HelperGuardedInIfInit(bool cond, Isolate* isolate) {
+  if (DisableGCMole no_gc_mole; cond) {
+    CauseGCManaged(42, isolate);
+  } else {
+    CauseGCManaged(42, isolate);
+  }
+}
+
+void HelperGuardedIfInitThenGC(bool cond, Isolate* isolate) {
+  if (DisableGCMole no_gc_mole; cond) {
+    CauseGCManaged(42, isolate);
+  }
+  CauseGCManaged(42, isolate);
+}
+
+void HelperGuardedInForInit(bool cond, Isolate* isolate) {
+  for (DisableGCMole no_gc_mole; cond; cond = false) {
+    CauseGCManaged(42, isolate);
+  }
+}
+
+void HelperGuardedForInitThenGC(bool cond, Isolate* isolate) {
+  for (DisableGCMole no_gc_mole; cond; cond = false) {
+    CauseGCManaged(42, isolate);
+  }
+  CauseGCManaged(42, isolate);
+}
+
+void HelperGuardedInSwitchInit(int x, Isolate* isolate) {
+  switch (DisableGCMole no_gc_mole; x) {
+    case 0:
+      CauseGCManaged(42, isolate);
+      break;
+    default:
+      break;
+  }
+}
+
+void HelperGuardedSwitchInitThenGC(int x, Isolate* isolate) {
+  switch (DisableGCMole no_gc_mole; x) {
+    case 0:
+      CauseGCManaged(42, isolate);
+      break;
+    default:
+      break;
+  }
+  CauseGCManaged(42, isolate);
+}
+
+void HelperUnbracedWhileGuardThenGC(bool cond, Isolate* isolate) {
+  while (cond) DisableGCMole no_gc_mole;
+  CauseGCManaged(42, isolate);
+}
+
+void TestBlockScopedDisableGCMoleCallers(bool cond, int x, Isolate* isolate) {
+  // Pass 1 (`CalleesPrinter`) silences GC calls guarded by block- or
+  // statement-scoped `DisableGCMole`, so callers do not warn.
+  {
+    Tagged<JSObject> raw_obj = *isolate->factory()->NewJSObjectWithNullProto();
+    HelperGuardedInBlock(isolate);
+    HelperGuardedInIfInit(cond, isolate);
+    HelperGuardedInForInit(cond, isolate);
+    HelperGuardedInSwitchInit(x, isolate);
+    // Shouldn't cause warning.
+    Print(raw_obj);
+  }
+
+  // Pass 1 (`CalleesPrinter`) pops `DisableGCMole` when leaving a block or
+  // statement scope and does not retroactively silence earlier GCs.
+  {
+    Tagged<JSObject> raw_obj = *isolate->factory()->NewJSObjectWithNullProto();
+    HelperGuardedBlockThenGC(isolate);
+    // Should cause warning.
+    Print(raw_obj);
+  }
+  {
+    Tagged<JSObject> raw_obj = *isolate->factory()->NewJSObjectWithNullProto();
+    HelperGCThenGuardedInBlock(isolate);
+    // Should cause warning.
+    Print(raw_obj);
+  }
+  {
+    Tagged<JSObject> raw_obj = *isolate->factory()->NewJSObjectWithNullProto();
+    HelperGuardedIfInitThenGC(cond, isolate);
+    // Should cause warning.
+    Print(raw_obj);
+  }
+  {
+    Tagged<JSObject> raw_obj = *isolate->factory()->NewJSObjectWithNullProto();
+    HelperGuardedForInitThenGC(cond, isolate);
+    // Should cause warning.
+    Print(raw_obj);
+  }
+  {
+    Tagged<JSObject> raw_obj = *isolate->factory()->NewJSObjectWithNullProto();
+    HelperGuardedSwitchInitThenGC(x, isolate);
+    // Should cause warning.
+    Print(raw_obj);
+  }
+  {
+    Tagged<JSObject> raw_obj = *isolate->factory()->NewJSObjectWithNullProto();
+    HelperUnbracedWhileGuardThenGC(cond, isolate);
+    // Should cause warning.
+    Print(raw_obj);
+  }
+}
+
+void TestStatementScopedDisableGCMole(bool cond, int x, Isolate* isolate) {
+  // Pass 2 (`FunctionAnalyzer`) isolates `GCScope` for `if`, `for`, `switch`,
+  // and `while` so `DisableGCMole` guards the statement without leaking past
+  // it.
+  {
+    Tagged<JSObject> raw_obj = *isolate->factory()->NewJSObjectWithNullProto();
+    if (DisableGCMole no_gc_mole; cond) {
+      CauseGCManaged(42, isolate);
+      // Shouldn't cause warning.
+      Print(raw_obj);
+    } else {
+      CauseGCManaged(42, isolate);
+      // Shouldn't cause warning.
+      Print(raw_obj);
+    }
+    CauseGCManaged(42, isolate);
+    // Should cause warning.
+    Print(raw_obj);
+  }
+  {
+    Tagged<JSObject> raw_obj = *isolate->factory()->NewJSObjectWithNullProto();
+    for (DisableGCMole no_gc_mole; cond; cond = false) {
+      CauseGCManaged(42, isolate);
+      // Shouldn't cause warning.
+      Print(raw_obj);
+    }
+    CauseGCManaged(42, isolate);
+    // Should cause warning.
+    Print(raw_obj);
+  }
+  {
+    Tagged<JSObject> raw_obj = *isolate->factory()->NewJSObjectWithNullProto();
+    switch (DisableGCMole no_gc_mole; x) {
+      case 0:
+        CauseGCManaged(42, isolate);
+        // Shouldn't cause warning.
+        Print(raw_obj);
+        break;
+      default:
+        break;
+    }
+    CauseGCManaged(42, isolate);
+    // Should cause warning.
+    Print(raw_obj);
+  }
+  {
+    Tagged<JSObject> raw_obj = *isolate->factory()->NewJSObjectWithNullProto();
+    while (cond) DisableGCMole no_gc_mole;
+    CauseGCManaged(42, isolate);
+    // Should cause warning.
+    Print(raw_obj);
+  }
+}
+
 }  // namespace internal
 }  // namespace v8

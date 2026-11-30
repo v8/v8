@@ -2984,4 +2984,94 @@ tools/gcmole/gcmole-test.cc:4040:5: note: Call might cause unexpected GC.
 tools/gcmole/gcmole-test.cc:42:1: note: GC call here.
    42 | Tagged<Managed<int>> CauseGCManaged(int i, Isolate* isolate) {
       | ^
-331 warnings generated.
+tools/gcmole/gcmole-test.cc:4141:11: warning: Possibly stale variable due to GCs.
+ 4141 |     Print(raw_obj);
+      |           ^
+tools/gcmole/gcmole-test.cc:4139:5: note: Call might cause unexpected GC.
+ 4139 |     HelperGuardedBlockThenGC(isolate);
+      |     ^
+tools/gcmole/gcmole-test.cc:4054:1: note: GC call here.
+ 4054 | void HelperGuardedBlockThenGC(Isolate* isolate) {
+      | ^
+tools/gcmole/gcmole-test.cc:4147:11: warning: Possibly stale variable due to GCs.
+ 4147 |     Print(raw_obj);
+      |           ^
+tools/gcmole/gcmole-test.cc:4145:5: note: Call might cause unexpected GC.
+ 4145 |     HelperGCThenGuardedInBlock(isolate);
+      |     ^
+tools/gcmole/gcmole-test.cc:4062:1: note: GC call here.
+ 4062 | void HelperGCThenGuardedInBlock(Isolate* isolate) {
+      | ^
+tools/gcmole/gcmole-test.cc:4153:11: warning: Possibly stale variable due to GCs.
+ 4153 |     Print(raw_obj);
+      |           ^
+tools/gcmole/gcmole-test.cc:4151:5: note: Call might cause unexpected GC.
+ 4151 |     HelperGuardedIfInitThenGC(cond, isolate);
+      |     ^
+tools/gcmole/gcmole-test.cc:4076:1: note: GC call here.
+ 4076 | void HelperGuardedIfInitThenGC(bool cond, Isolate* isolate) {
+      | ^
+tools/gcmole/gcmole-test.cc:4159:11: warning: Possibly stale variable due to GCs.
+ 4159 |     Print(raw_obj);
+      |           ^
+tools/gcmole/gcmole-test.cc:4157:5: note: Call might cause unexpected GC.
+ 4157 |     HelperGuardedForInitThenGC(cond, isolate);
+      |     ^
+tools/gcmole/gcmole-test.cc:4089:1: note: GC call here.
+ 4089 | void HelperGuardedForInitThenGC(bool cond, Isolate* isolate) {
+      | ^
+tools/gcmole/gcmole-test.cc:4165:11: warning: Possibly stale variable due to GCs.
+ 4165 |     Print(raw_obj);
+      |           ^
+tools/gcmole/gcmole-test.cc:4163:5: note: Call might cause unexpected GC.
+ 4163 |     HelperGuardedSwitchInitThenGC(x, isolate);
+      |     ^
+tools/gcmole/gcmole-test.cc:4106:1: note: GC call here.
+ 4106 | void HelperGuardedSwitchInitThenGC(int x, Isolate* isolate) {
+      | ^
+tools/gcmole/gcmole-test.cc:4171:11: warning: Possibly stale variable due to GCs.
+ 4171 |     Print(raw_obj);
+      |           ^
+tools/gcmole/gcmole-test.cc:4169:5: note: Call might cause unexpected GC.
+ 4169 |     HelperUnbracedWhileGuardThenGC(cond, isolate);
+      |     ^
+tools/gcmole/gcmole-test.cc:4117:1: note: GC call here.
+ 4117 | void HelperUnbracedWhileGuardThenGC(bool cond, Isolate* isolate) {
+      | ^
+tools/gcmole/gcmole-test.cc:4192:11: warning: Possibly stale variable due to GCs.
+ 4192 |     Print(raw_obj);
+      |           ^
+tools/gcmole/gcmole-test.cc:4190:5: note: Call might cause unexpected GC.
+ 4190 |     CauseGCManaged(42, isolate);
+      |     ^
+tools/gcmole/gcmole-test.cc:42:1: note: GC call here.
+   42 | Tagged<Managed<int>> CauseGCManaged(int i, Isolate* isolate) {
+      | ^
+tools/gcmole/gcmole-test.cc:4203:11: warning: Possibly stale variable due to GCs.
+ 4203 |     Print(raw_obj);
+      |           ^
+tools/gcmole/gcmole-test.cc:4201:5: note: Call might cause unexpected GC.
+ 4201 |     CauseGCManaged(42, isolate);
+      |     ^
+tools/gcmole/gcmole-test.cc:42:1: note: GC call here.
+   42 | Tagged<Managed<int>> CauseGCManaged(int i, Isolate* isolate) {
+      | ^
+tools/gcmole/gcmole-test.cc:4218:11: warning: Possibly stale variable due to GCs.
+ 4218 |     Print(raw_obj);
+      |           ^
+tools/gcmole/gcmole-test.cc:4216:5: note: Call might cause unexpected GC.
+ 4216 |     CauseGCManaged(42, isolate);
+      |     ^
+tools/gcmole/gcmole-test.cc:42:1: note: GC call here.
+   42 | Tagged<Managed<int>> CauseGCManaged(int i, Isolate* isolate) {
+      | ^
+tools/gcmole/gcmole-test.cc:4225:11: warning: Possibly stale variable due to GCs.
+ 4225 |     Print(raw_obj);
+      |           ^
+tools/gcmole/gcmole-test.cc:4223:5: note: Call might cause unexpected GC.
+ 4223 |     CauseGCManaged(42, isolate);
+      |     ^
+tools/gcmole/gcmole-test.cc:42:1: note: GC call here.
+   42 | Tagged<Managed<int>> CauseGCManaged(int i, Isolate* isolate) {
+      | ^
+341 warnings generated.
