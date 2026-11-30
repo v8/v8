@@ -151,7 +151,8 @@ class LiftoffAssembler : public MacroAssembler {
 
     // TODO(jkummerow): Wrap all accesses to {stack_state} in accessors that
     // check {frozen}.
-    SmallZoneVector<VarState, 16> stack_state;
+    // 24 * 8B = 192B inline; avoids Zone allocations for most functions.
+    SmallZoneVector<VarState, 24> stack_state;
     LiftoffRegList used_registers;
     uint32_t register_use_count[kAfterMaxLiftoffRegCode] = {0};
     LiftoffRegList last_spilled_regs;
