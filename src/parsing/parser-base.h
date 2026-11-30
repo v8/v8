@@ -5790,7 +5790,7 @@ typename ParserBase<Impl>::ExpressionT ParserBase<Impl>::ParseV8Intrinsic() {
   int pos = peek_position();
   Consume(Token::kMod);
   // Allow "eval" or "arguments" for backward compatibility.
-  IdentifierT name = ParseIdentifier();
+  IdentifierT name = ParseAndClassifyIdentifier(Next());
   if (peek() != Token::kLeftParen) {
     impl()->ReportUnexpectedToken(peek());
     return impl()->FailureExpression();
