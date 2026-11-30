@@ -2957,7 +2957,6 @@ void Debug::OnException(DirectHandle<Object> exception,
         if (found_unsilenced_frame) break;
 #if V8_ENABLE_WEBASSEMBLY
       } else if (it.frame()->is_wasm()) {
-        const WasmFrame* frame = WasmFrame::cast(it.frame());
         bool is_interpreter_entry = false;
 #if V8_ENABLE_DRUMBRAKE
         is_interpreter_entry = it.frame()->is_wasm_interpreter_entry();
@@ -2967,11 +2966,14 @@ void Debug::OnException(DirectHandle<Object> exception,
           // on top of a non-Liftoff Wasm frame so that JavaScript executed
           // during the pause cannot invalidate state in the active frame.
           wasm::WasmCodeRefScope code_ref_scope;
-          if (!frame->wasm_code()->is_liftoff()) return;
+          if (!WasmFrame::cast(it.frame())->wasm_code()->is_liftoff()) return;
         }
-        int top_wasm_position =
-            FrameSummary::GetInnermost(frame).AsWasm().SourcePosition();
-        if (IsMutedAtWasmLocation(frame->script(), top_wasm_position)) return;
+        FrameSummary summary =
+            FrameSummary::GetInnermost(CommonFrame::cast(it.frame()));
+        if (IsMutedAtWasmLocation(Cast<Script>(*summary.script()),
+                                  summary.SourcePosition())) {
+          return;
+        }
         // Wasm is always subject to debugging
         break;
 #endif  // V8_ENABLE_WEBASSEMBLY

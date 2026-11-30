@@ -1096,7 +1096,7 @@ void ScopeIterator::VisitLocalScope(const Visitor& visitor, Mode mode,
 
         if (arguments_optimized_out) {
           Handle<JSObject> arguments = Accessors::FunctionGetArguments(
-              frame, frame_inspector_->inlined_frame_index());
+              frame, frame_inspector_->inlined_jsframe_index());
           if (visitor(isolate_->factory()->arguments_string(), arguments,
                       scope_type)) {
             return;

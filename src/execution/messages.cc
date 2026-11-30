@@ -804,7 +804,9 @@ bool ComputeLocation(Isolate* isolate, MessageLocation* target) {
       return false;
     }
 #endif
-    auto& summary = summaries.frames.back().AsJavaScript();
+    const FrameSummary& top_summary = summaries.frames.back();
+    if (!top_summary.IsJavaScript()) return false;
+    auto& summary = top_summary.AsJavaScript();
     Handle<SharedFunctionInfo> shared(summary.function()->shared(), isolate);
     Handle<Object> script(shared->script(), isolate);
     SharedFunctionInfo::EnsureSourcePositionsAvailable(isolate, shared);

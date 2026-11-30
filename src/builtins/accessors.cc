@@ -510,6 +510,7 @@ DirectHandle<Object> Accessors::GetLegacyFunctionArguments(
       JavaScriptFrame* frame = it.frame();
       FrameSummaries summaries = frame->Summarize();
       for (int i = summaries.size() - 1; i >= 0; i--) {
+        if (!summaries.frames[i].IsJavaScript()) continue;
         DirectHandle<JSFunction> frame_function =
             summaries.frames[i].AsJavaScript().function();
         // Don't cross origins boundary we are not allowed to access.
@@ -517,7 +518,7 @@ DirectHandle<Object> Accessors::GetLegacyFunctionArguments(
           return null_value;
         }
         if (*frame_function == *function) {
-          return GetFrameArguments(isolate, &it, i);
+          return GetFrameArguments(isolate, &it, summaries.GetJSFrameIndex(i));
         }
       }
     }
@@ -564,14 +565,15 @@ class FrameFunctionIterator {
   // the value to JavaScript. Make sure to store the materialized value and
   // trigger a deoptimization of the underlying frame.
   DirectHandle<JSFunction> MaterializeFunction() {
-    if (inlined_frame_index_ == 0) return function_;
+    int jsframe_index = summaries_.GetJSFrameIndex(inlined_frame_index_);
+    if (jsframe_index == 0) return function_;
 
     JavaScriptFrame* frame = frame_iterator_.frame();
     TranslatedState translated_values(frame);
     translated_values.Prepare(frame->fp());
 
     TranslatedFrame* translated_frame =
-        translated_values.GetFrameFromJSFrameIndex(inlined_frame_index_);
+        translated_values.GetFrameFromJSFrameIndex(jsframe_index);
     TranslatedFrame::iterator iter = translated_frame->begin();
 
     // First value is the function.
@@ -598,6 +600,7 @@ class FrameFunctionIterator {
       }
 
       --inlined_frame_index_;
+      if (!summaries_.frames[inlined_frame_index_].IsJavaScript()) continue;
       DirectHandle<JSFunction> next_function =
           summaries_.frames[inlined_frame_index_].AsJavaScript().function();
       // Don't cross origins boundary we are not allowed to access.

@@ -3577,13 +3577,18 @@ MaybeDirectHandle<JSFunction> Compiler::GetFunctionFromEval(
     // If the position is missing, attempt to get the code offset by
     // walking the stack. Do not translate the code offset into source
     // position, but store it as negative value for lazy translation.
+    bool found_js_frame = false;
     DebuggableStackFrameIterator it(isolate);
     if (!it.done() && it.is_javascript()) {
       FrameSummary summary = it.GetTopValidFrame();
-      outer_info =
-          direct_handle(summary.AsJavaScript().function()->shared(), isolate);
-      eval_position = -summary.code_offset();
-    } else {
+      if (summary.IsJavaScript()) {
+        outer_info =
+            direct_handle(summary.AsJavaScript().function()->shared(), isolate);
+        eval_position = -summary.code_offset();
+        found_js_frame = true;
+      }
+    }
+    if (!found_js_frame) {
       eval_position = 0;
       allow_eval_cache = false;
     }

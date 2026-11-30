@@ -608,10 +608,13 @@ void JsonParser<Char>::ReportUnexpectedToken(
     DebuggableStackFrameIterator it(isolate_);
     if (!it.done() && it.is_javascript()) {
       FrameSummary summary = it.GetTopValidFrame();
-      script->set_eval_from_shared(summary.AsJavaScript().function()->shared());
-      if (IsScript(*summary.script())) {
-        script->set_origin_options(
-            Cast<Script>(*summary.script())->origin_options());
+      if (summary.IsJavaScript()) {
+        script->set_eval_from_shared(
+            summary.AsJavaScript().function()->shared());
+        if (IsScript(*summary.script())) {
+          script->set_origin_options(
+              Cast<Script>(*summary.script())->origin_options());
+        }
       }
     }
   }

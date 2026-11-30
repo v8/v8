@@ -20,7 +20,9 @@ namespace internal {
 FrameInspector::FrameInspector(CommonFrame* frame, int inlined_frame_index,
                                Isolate* isolate)
     : frame_(frame),
+#if V8_ENABLE_WEBASSEMBLY
       inlined_frame_index_(inlined_frame_index),
+#endif  // V8_ENABLE_WEBASSEMBLY
       isolate_(isolate) {
   // Extract the relevant information from the frame summary and discard it.
   FrameSummary summary = FrameSummary::Get(frame, inlined_frame_index);
@@ -53,15 +55,10 @@ FrameInspector::FrameInspector(CommonFrame* frame, int inlined_frame_index,
   // Calculate the deoptimized frame.
   if (is_optimized_) {
     DCHECK_NOT_NULL(js_frame);
-    int jsframe_index = 0;
     FrameSummaries summaries = js_frame->Summarize();
-    for (int i = 0; i < inlined_frame_index; ++i) {
-      if (summaries.frames[i].IsJavaScript()) {
-        jsframe_index++;
-      }
-    }
+    inlined_jsframe_index_ = summaries.GetJSFrameIndex(inlined_frame_index);
     deoptimized_frame_.reset(Deoptimizer::DebuggerInspectableFrame(
-        js_frame, jsframe_index, isolate));
+        js_frame, inlined_jsframe_index_, isolate));
   }
 }
 

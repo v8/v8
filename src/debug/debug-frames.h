@@ -50,14 +50,20 @@ class V8_EXPORT_PRIVATE FrameInspector {
 
   JavaScriptFrame* javascript_frame();
 
-  int inlined_frame_index() const { return inlined_frame_index_; }
+  int inlined_jsframe_index() const {
+    DCHECK(IsJavaScript());
+    return inlined_jsframe_index_;
+  }
 
  private:
   bool ParameterIsShadowedByContextLocal(DirectHandle<ScopeInfo> info,
                                          DirectHandle<String> parameter_name);
 
   CommonFrame* frame_;
+#if V8_ENABLE_WEBASSEMBLY
   int inlined_frame_index_;
+#endif  // V8_ENABLE_WEBASSEMBLY
+  int inlined_jsframe_index_ = 0;
   std::unique_ptr<DeoptimizedFrameInfo> deoptimized_frame_;
   Isolate* isolate_;
   Handle<Script> script_;

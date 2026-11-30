@@ -143,6 +143,7 @@
   'regress/regress-572834323': [SKIP],
   'regress/regress-576981470': [SKIP],
   'regress/regress-577352626': [SKIP],
+  'regress/regress-578381963': [SKIP],
   'regress/regress-580839926': [SKIP],
   'regress/regress-581361633': [SKIP],
   'regress/regress-crbug-1032042': [SKIP],
@@ -343,6 +344,7 @@
   'debugger/restart-frame/restart-inlined-frame': [SKIP],
   'debugger/value-unavailable-scopes': [SKIP],
   'debugger/wasm-inlined-breakpoints': [SKIP],
+  'regress/regress-578381963': [SKIP],
   'regress/regress-586444654': [SKIP],
 }], # lite_mode or variant in (nooptimization, jitless, assert_types)
 
@@ -408,6 +410,7 @@
   # Wasm-into-JS body inlining is not supported on 32-bit platforms.
   'debugger/wasm-inlined-breakpoints': [SKIP],
   'debugger/wasm-inlined-frame-summary': [SKIP],
+  'regress/regress-578381963': [SKIP],
 }],  # 'arch in (ia32, arm, riscv32)'
 
 ##############################################################################

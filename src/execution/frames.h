@@ -613,7 +613,7 @@ class V8_EXPORT_PRIVATE FrameSummary {
 #define FRAME_SUMMARY_CAST(kind_, type, field, desc)      \
   bool Is##desc() const { return base_.kind() == kind_; } \
   const type& As##desc() const {                          \
-    DCHECK_EQ(base_.kind(), kind_);                       \
+    CHECK_EQ(base_.kind(), kind_);                        \
     return field;                                         \
   }
   FRAME_SUMMARY_VARIANTS(FRAME_SUMMARY_CAST)
@@ -644,6 +644,22 @@ struct FrameSummaries {
   }
 
   int size() const { return static_cast<int>(frames.size()); }
+
+  // Maps a FrameSummaries index for a JavaScript summary to the JavaScript-only
+  // frame index expected by TranslatedState::GetFrameFromJSFrameIndex and
+  // TranslatedState::GetArgumentsInfoFromJSFrameIndex.
+  int GetJSFrameIndex(int frame_index) const {
+    DCHECK_GE(frame_index, 0);
+    DCHECK_LT(frame_index, size());
+    DCHECK(frames[frame_index].IsJavaScript());
+    int jsframe_index = 0;
+    for (int i = 0; i < frame_index; ++i) {
+      if (frames[i].IsJavaScript()) {
+        jsframe_index++;
+      }
+    }
+    return jsframe_index;
+  }
 };
 
 class CommonFrame : public StackFrame {
