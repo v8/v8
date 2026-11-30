@@ -75,8 +75,8 @@ class V8_EXPORT_PRIVATE WriteBarrier final {
                                                Isolate* isolate);
   static int MarkingFromCode(Isolate* isolate, Address raw_host,
                              Address raw_slot);
-  static int TrustedPointerMarkingFromCode(Address raw_host, Address raw_slot,
-                                           Address raw_tag);
+  static int TrustedPointerMarkingFromCode(Isolate* isolate, Address raw_host,
+                                           Address raw_slot, Address raw_tag);
   static int SharedMarkingFromCode(Isolate* isolate, Address raw_host,
                                    Address raw_slot);
   static int SharedFromCode(Isolate* isolate, Address raw_host,

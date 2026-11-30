@@ -294,7 +294,8 @@ int WriteBarrier::MarkingFromCode(Isolate* isolate, Address raw_host,
   return 0;
 }
 
-int WriteBarrier::TrustedPointerMarkingFromCode(Address raw_host,
+int WriteBarrier::TrustedPointerMarkingFromCode(Isolate* isolate,
+                                                Address raw_host,
                                                 Address raw_slot,
                                                 Address raw_tag) {
   Tagged<HeapObject> host = Cast<HeapObject>(Tagged<Object>(raw_host));
@@ -302,17 +303,16 @@ int WriteBarrier::TrustedPointerMarkingFromCode(Address raw_host,
   DCHECK(IsValidTrustedPointerTag(tag));
   TrustedPointerSlot slot(raw_slot, tag);
 
-  Isolate* isolate = Isolate::Current();
 #if DEBUG
   DCHECK(!HeapLayout::InWritableSharedSpace(host));
-  DCHECK(IsAnyMarking(isolate));
+  DCHECK(IsMajorMarking(isolate));
+  DCHECK_EQ(isolate->main_thread_local_heap()->marking_barrier(),
+            LocalHeap::Current()->marking_barrier());
   DCHECK(IsExposedTrustedObject(slot.load(isolate)));
 #endif
 
-  if (IsMajorMarking(isolate)) {
-    isolate->main_thread_local_heap()->marking_barrier()->Write(isolate, host,
-                                                                slot);
-  }
+  isolate->main_thread_local_heap()->marking_barrier()->Write(isolate, host,
+                                                              slot);
   // Called by WriteBarrierCodeStubAssembler, which doesn't accept void type
   return 0;
 }

@@ -144,6 +144,16 @@ class WriteBarrierCodeStubAssembler : public CodeStubAssembler {
         Int32Constant(0));
   }
 
+  TNode<BoolT> IsMajorMarking() {
+    TNode<ExternalReference> is_marking_addr = ExternalConstant(
+        ExternalReference::heap_is_marking_flag_address(this->isolate()));
+    return Word32NotEqual(
+        Word32And(Load<Uint8T>(is_marking_addr),
+                  Int32Constant(static_cast<uint8_t>(
+                      IsolateMarkingFlag::kLocalMajorMarking))),
+        Int32Constant(0));
+  }
+
   TNode<BoolT> IsMinorMarking() {
     TNode<ExternalReference> is_marking_addr = ExternalConstant(
         ExternalReference::heap_is_marking_flag_address(this->isolate()));
@@ -292,6 +302,9 @@ class WriteBarrierCodeStubAssembler : public CodeStubAssembler {
   void TrustedPointerWriteBarrier(SaveFPRegsMode fp_mode) {
     CSA_DCHECK(this, IsMarking());
 
+    Label next(this);
+    GotoIfNot(IsMajorMarking(), &next);
+
     // For this barrier, the slot contains an index into a pointer table and not
     // directly a pointer to a HeapObject. Further, the slot address is tagged
     // with the indirect pointer tag of the slot, so it cannot directly be
@@ -308,9 +321,14 @@ class WriteBarrierCodeStubAssembler : public CodeStubAssembler {
             write_barrier_trusted_pointer_marking_from_code_function());
     CallCFunctionWithCallerSavedRegisters(
         function, MachineTypeOf<Int32T>::value, fp_mode,
+        std::make_pair(MachineTypeOf<ExternalReference>::value,
+                       IsolateAddress()),
         std::make_pair(MachineTypeOf<IntPtrT>::value, object),
         std::make_pair(MachineTypeOf<IntPtrT>::value, slot),
         std::make_pair(MachineTypeOf<IntPtrT>::value, tag));
+    Goto(&next);
+
+    BIND(&next);
   }
 
   void GenerationalOrSharedBarrierSlow(TNode<IntPtrT> slot, Label* next,
