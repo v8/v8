@@ -727,8 +727,14 @@ void CppHeap::DetachIsolate() {
     detached_override_stack_state_ = heap_->overridden_stack_state();
     override_stack_state_scope_.reset();
   }
+
+  // Clear remembered V8->C++ references so a detached CppHeap does not keep
+  // stale entries from this isolate.
+  ResetCrossHeapRememberedSet();
+
   isolate_ = nullptr;
   heap_ = nullptr;
+  static_cast<CppgcPlatformAdapter*>(platform())->SetIsolate(nullptr);
   // Any future garbage collections will ignore the V8->C++ references.
   oom_handler().SetCustomHandler(nullptr);
   // Enter no GC scope.
@@ -1054,13 +1060,13 @@ void CppHeap::FinishMarkingAndProcessWeakness() {
   }
   marker_.reset();
 
-  if (isolate_) {
-    // The size is used for recomputing the global heap limit.
-    used_size_ = stats_collector_->marked_bytes();
-    // Force a check next time increased memory is reported. This allows for
-    // setting limits close to actual heap sizes.
-    allocated_size_limit_for_check_ = 0;
+  // The size is used for recomputing the global heap limit.
+  used_size_ = stats_collector_->marked_bytes();
+  // Force a check next time increased memory is reported. This allows for
+  // setting limits close to actual heap sizes.
+  allocated_size_limit_for_check_ = 0;
 
+  if (isolate_) {
     RecordEmbedderMarkingSpeed(isolate_->heap()->tracer(),
                                stats_collector_->marking_time(), used_size_);
   }
@@ -1236,6 +1242,24 @@ void CppHeap::CollectGarbageForTesting(CollectionType collection_type,
     CompactAndSweep();
     FinishAtomicSweepingIfRunning();
   });
+}
+
+void CppHeap::CollectGarbageOnReleaseForTesting() {
+  DCHECK_NULL(isolate_);
+  DCHECK(!IsMarking());
+  // Finalizers must run now, even if a test forced incremental sweeping.
+  force_incremental_sweeping_for_testing_ = false;
+  // A precise atomic GC, so that only persistents keep objects alive.
+  InitializeMarking(CollectionType::kMajor, /*schedule=*/nullptr,
+                    GarbageCollectionFlagValues::kForced);
+  StartMarking();
+  EnterFinalPause(StackState::kNoHeapPointers);
+  EnterProcessGlobalAtomicPause();
+  CHECK(AdvanceMarking(v8::base::TimeDelta::Max(), SIZE_MAX,
+                       StackState::kNoHeapPointers));
+  FinishMarkingAndProcessWeakness();
+  CompactAndSweep();
+  FinishAtomicSweepingIfRunning();
 }
 
 void CppHeap::EnableDetachedGarbageCollectionsForTesting() {
@@ -1460,11 +1484,11 @@ std::optional<int> CppHeap::UpdateAllocationTimeout() {
 #endif  // V8_ENABLE_ALLOCATION_TIMEOUT
 
 void CppHeap::ResetCrossHeapRememberedSet() {
-  if (!generational_gc_supported()) {
+  if (!generational_gc_supported() || !isolate_) {
+    // The set is only filled with young generation, and emptied on detach.
     DCHECK(cross_heap_remembered_set_.IsEmpty());
     return;
   }
-  DCHECK(isolate_);
   cross_heap_remembered_set_.Reset(*isolate_);
 }
 

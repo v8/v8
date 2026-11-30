@@ -7746,6 +7746,10 @@ void Isolate::SetReleaseCppHeapCallback(
 
 void Isolate::RunReleaseCppHeapCallback(std::unique_ptr<v8::CppHeap> cpp_heap) {
   if (release_cpp_heap_callback_) {
+    // Collect the objects that only this isolate kept alive, so that their
+    // finalizers never run with a different isolate attached. This must happen
+    // before the token is invalidated, as finalizers check it.
+    CppHeap::From(cpp_heap.get())->CollectGarbageOnReleaseForTesting();
     // Invalidate the isolate alive token, as the CppHeap will continue to exist
     // after the isolate is destroyed.
     CppHeap::From(cpp_heap.get())->invalidate_isolate_alive_token();

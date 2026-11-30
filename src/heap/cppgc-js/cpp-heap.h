@@ -211,6 +211,9 @@ class V8_EXPORT_PRIVATE CppHeap final
   // Testing-only APIs.
   void EnableDetachedGarbageCollectionsForTesting();
   void CollectGarbageForTesting(CollectionType, StackState);
+  // Collects the objects that only the detached isolate kept alive. For heaps
+  // released via `v8::Isolate::SetReleaseCppHeapCallbackForTesting()`.
+  void CollectGarbageOnReleaseForTesting();
   void UpdateGCCapabilitiesFromFlagsForTesting();
   // Only meaningful for a heap attached to an isolate: CompactAndSweep()
   // requires atomic sweeping when there is no isolate.

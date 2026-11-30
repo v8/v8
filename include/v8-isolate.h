@@ -1278,6 +1278,9 @@ class V8_EXPORT Isolate {
    * Sets a callback on the isolate that gets called when the CppHeap gets
    * detached. The callback can then either take ownership of the CppHeap, or
    * the CppHeap gets deallocated.
+   *
+   * Before the callback is invoked, the CppHeap is garbage collected without
+   * scanning the stack, so that only Persistent handles keep objects alive.
    */
   void SetReleaseCppHeapCallbackForTesting(ReleaseCppHeapCallback callback);
 
