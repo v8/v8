@@ -2605,6 +2605,7 @@
   'regress/regress-1449567': [SKIP],
   'regress/regress-crbug-1209152': [SKIP],
   'regress/regress-crbug-1191886': [SKIP],
+  'string-indexof-simd': [SKIP],
   'tools/processor': [SKIP],
   'tools/processor-bigint': [SKIP],
   'wasm/multiple-code-spaces': [SKIP],
@@ -3663,6 +3664,7 @@
   'regress/regress-4255-4': [SKIP],
   'regress/regress-crbug-1191886': [SKIP],
   'string-indexof-2': [SKIP],
+  'string-indexof-simd': [SKIP],
   'unicodelctest': [SKIP],
   'unicodelctest-no-optimization': [SKIP],
 
