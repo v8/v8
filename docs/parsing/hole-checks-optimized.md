@@ -37,6 +37,8 @@ When `value` might be `tdz_hole_value` at runtime, `MaglevGraphBuilder` emits th
 - **`ThrowSuperNotCalledIfTdzHole`** for derived class `this` accesses before `super()`.
 - **`ThrowSuperAlreadyCalledIfNotTdzHole`** before initializing `this` in a `super()` call.
 
+If a later pass after `MaglevGraphOptimizer` (such as `TruncationProcessor::UnwrapInputs` unwrapping a single-input `Phi`) exposes a constant input on one of these nodes, code generation (`EmitThrowForTdzHole` in `src/maglev/maglev-ir.cc`) evaluates `TryEvaluateIsRootConstant` and folds the check into either an unconditional jump to the deferred throw or a no-op.
+
 ---
 
 ## 2. Sharp Edge: The "Inverted Generator" & `try`/`catch` Context Load Caching
