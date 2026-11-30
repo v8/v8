@@ -1023,7 +1023,7 @@ inline void MaglevAssembler::LoadUnalignedFloat32AndReverseByteOrder(
   Register address = temps.AcquireScratch();
   Register scratch = temps.AcquireScratch();
   Add64(address, base, index);
-  LoadWord(scratch, MemOperand(address));
+  Lw(scratch, MemOperand(address));
   ByteSwap(scratch, scratch, 4, address);
   fmv_w_x(dst, scratch);
   fcvt_d_s(dst, dst);
