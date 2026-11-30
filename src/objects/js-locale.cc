@@ -1073,10 +1073,11 @@ std::string JSLocale::ToString(DirectHandle<JSLocale> locale) {
   return Intl::ToLanguageTag(*icu_locale).FromJust();
 }
 
-DirectHandle<String> JSLocale::ToString(Isolate* isolate,
-                                        DirectHandle<JSLocale> locale) {
+MaybeDirectHandle<String> JSLocale::ToString(Isolate* isolate,
+                                             DirectHandle<JSLocale> locale) {
   std::string locale_str = JSLocale::ToString(locale);
-  return isolate->factory()->NewStringFromAsciiChecked(locale_str.c_str());
+  return isolate->factory()->NewStringFromOneByte(
+      base::OneByteVector(locale_str.data(), locale_str.length()));
 }
 
 }  // namespace internal

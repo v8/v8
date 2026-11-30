@@ -11222,10 +11222,15 @@ Maybe<std::string> Isolate::ValidateAndCanonicalizeUnicodeLocaleId(
 #ifdef V8_INTL_SUPPORT
   return i::Intl::ValidateAndCanonicalizeUnicodeLocaleId(i_isolate, tag);
 #else
+  constexpr size_t kMaxPrintedLength = 1000;
+  static_assert(kMaxPrintedLength <= i::String::kMaxLength);
+  i::DirectHandle<i::String> tag_str =
+      tag.size() <= kMaxPrintedLength
+          ? i_isolate->factory()->NewStringFromUtf8(tag).ToHandleChecked()
+          : i_isolate->factory()->NewStringFromStaticChars("<string too long>");
   THROW_NEW_ERROR(
       i_isolate,
-      NewRangeError(i::MessageTemplate::kInvalidLanguageTag,
-                    i_isolate->factory()->NewStringFromAsciiChecked(tag)));
+      NewRangeError(i::MessageTemplate::kInvalidLanguageTag, tag_str));
 #endif
 }
 

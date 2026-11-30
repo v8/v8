@@ -32695,14 +32695,48 @@ TEST_F(ApiTest, GettingHashSeed) {
 TEST_F(ApiTest, CanonicalizingUnicodeLocaleId) {
   LocalContext env;
   v8::Isolate* isolate = env.isolate();
+  v8::HandleScope scope(isolate);
   // Test the function exists, and that if Intl is unsupported, Nothing is
   // returned. The functionality itself is mostly not useful to test here as
   // it's locale-dependent.
 #ifdef V8_INTL_SUPPORT
   CHECK(isolate->ValidateAndCanonicalizeUnicodeLocaleId("en").IsJust());
 #else
-  CHECK(isolate->ValidateAndCanonicalizeUnicodeLocaleId("en").IsNothing());
+  {
+    v8::TryCatch try_catch(isolate);
+    CHECK(isolate->ValidateAndCanonicalizeUnicodeLocaleId("en").IsNothing());
+    CHECK(try_catch.HasCaught());
+  }
 #endif
+  {
+    v8::TryCatch try_catch(isolate);
+    CHECK(isolate->ValidateAndCanonicalizeUnicodeLocaleId("\xC3\xA9")
+              .IsNothing());
+    CHECK(try_catch.HasCaught());
+    v8::String::Utf8Value msg(isolate, try_catch.Message()->Get());
+    CHECK_EQ(std::string(*msg),
+             "Uncaught RangeError: Invalid language tag: \xC3\xA9");
+  }
+  {
+    v8::TryCatch try_catch(isolate);
+    std::string long_tag(1001, 'a');
+    CHECK(
+        isolate->ValidateAndCanonicalizeUnicodeLocaleId(long_tag).IsNothing());
+    CHECK(try_catch.HasCaught());
+    v8::String::Utf8Value msg(isolate, try_catch.Message()->Get());
+    CHECK_EQ(std::string(*msg),
+             "Uncaught RangeError: Invalid language tag: <string too long>");
+  }
+  if constexpr (V8_LOWER_LIMITS_MODE_BOOL) {
+    v8::TryCatch try_catch(isolate);
+    std::string too_long(i::String::kMaxLength + 1, 'a');
+    CHECK(
+        isolate->ValidateAndCanonicalizeUnicodeLocaleId(too_long).IsNothing());
+    CHECK(try_catch.HasCaught());
+    v8::String::Utf8Value msg(isolate, try_catch.Message()->Get());
+    CHECK_EQ(std::string(*msg),
+             "Uncaught RangeError: Invalid language tag: <string too long>");
+  }
 }
 
 TEST_F(ApiTest, LocalCasts) {

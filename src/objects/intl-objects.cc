@@ -794,16 +794,28 @@ Maybe<std::string> CanonicalizeLanguageTag(Isolate* isolate,
   return Intl::ValidateAndCanonicalizeUnicodeLocaleId(isolate, locale);
 }
 
+Maybe<std::string> ThrowInvalidLanguageTagError(Isolate* isolate,
+                                                std::string_view locale) {
+  // Cap the printed tag well below String::kMaxLength so lossy UTF-8 decoding
+  // (which can expand unpaired surrogates 3x) and MessageFormatter::Format
+  // cannot overflow.
+  constexpr size_t kMaxPrintedLength = 1000;
+  static_assert(kMaxPrintedLength <= String::kMaxLength);
+  DirectHandle<String> locale_str =
+      locale.size() <= kMaxPrintedLength
+          ? isolate->factory()->NewStringFromUtf8(locale).ToHandleChecked()
+          : isolate->factory()->NewStringFromStaticChars("<string too long>");
+  THROW_NEW_ERROR(
+      isolate, NewRangeError(MessageTemplate::kInvalidLanguageTag, locale_str));
+}
+
 }  // anonymous namespace
 
 // static
 Maybe<std::string> Intl::ValidateAndCanonicalizeUnicodeLocaleId(
     Isolate* isolate, std::string_view locale_in) {
   if (!IsStructurallyValidLanguageTag(locale_in)) {
-    THROW_NEW_ERROR(isolate, NewRangeError(MessageTemplate::kInvalidLanguageTag,
-                                           isolate->factory()
-                                               ->NewStringFromUtf8(locale_in)
-                                               .ToHandleChecked()));
+    return ThrowInvalidLanguageTagError(isolate, locale_in);
   }
 
   std::string locale(locale_in);
@@ -837,30 +849,18 @@ Maybe<std::string> Intl::ValidateAndCanonicalizeUnicodeLocaleId(
   icu::Locale icu_locale = icu::Locale::forLanguageTag(locale, error);
 
   if (U_FAILURE(error) || icu_locale.isBogus()) {
-    THROW_NEW_ERROR(
-        isolate,
-        NewRangeError(
-            MessageTemplate::kInvalidLanguageTag,
-            isolate->factory()->NewStringFromUtf8(locale).ToHandleChecked()));
+    return ThrowInvalidLanguageTagError(isolate, locale);
   }
 
   // Use LocaleBuilder to validate locale.
   icu_locale = icu::LocaleBuilder().setLocale(icu_locale).build(error);
   icu_locale.canonicalize(error);
   if (U_FAILURE(error) || icu_locale.isBogus()) {
-    THROW_NEW_ERROR(
-        isolate,
-        NewRangeError(
-            MessageTemplate::kInvalidLanguageTag,
-            isolate->factory()->NewStringFromUtf8(locale).ToHandleChecked()));
+    return ThrowInvalidLanguageTagError(isolate, locale);
   }
   Maybe<std::string> maybe_to_language_tag = Intl::ToLanguageTag(icu_locale);
   if (maybe_to_language_tag.IsNothing()) {
-    THROW_NEW_ERROR(
-        isolate,
-        NewRangeError(
-            MessageTemplate::kInvalidLanguageTag,
-            isolate->factory()->NewStringFromUtf8(locale).ToHandleChecked()));
+    return ThrowInvalidLanguageTagError(isolate, locale);
   }
 
   return maybe_to_language_tag;
@@ -2203,8 +2203,9 @@ MaybeDirectHandle<JSArray> CreateArrayFromList(
   for (uint32_t i = 0; i < length; i++) {
     // a. Let status be CreateDataProperty(array, ! ToString(n), e).
     const std::string& part = elements[i];
-    DirectHandle<String> value =
-        factory->NewStringFromUtf8(part).ToHandleChecked();
+    DirectHandle<String> value;
+    ASSIGN_RETURN_ON_EXCEPTION(isolate, value,
+                               factory->NewStringFromUtf8(part));
     MAYBE_RETURN(JSObject::AddDataElement(isolate, array, i, value, attr), {});
   }
   // 5. Return array.
