@@ -2160,8 +2160,18 @@ ProcessResult MaglevGraphOptimizer::VisitLoadTaggedField(
     }
   }
   if (!node->property_key().is_none()) {
-    REPLACE_AND_RETURN_IF_DONE(known_node_aspects().TryFindLoadedProperty(
-        node->ValueInput().node(), node->property_key(), node->constness()));
+    if (ValueNode* cached = known_node_aspects().TryFindLoadedProperty(
+            node->ValueInput().node(), node->property_key(),
+            node->constness())) {
+      // Preserve the static field type from `node` on `cached` (or abort on
+      // contradiction in dead code) before dropping the load.
+      if (node->type() != NodeType::kUnknown) {
+        if (reducer_.RecordType(cached, node->type()).IsDoneWithAbort()) {
+          return ProcessResult::kTruncateBlock;
+        }
+      }
+      return ReplaceWith(cached);
+    }
   }
   return ProcessResult::kContinue;
 }

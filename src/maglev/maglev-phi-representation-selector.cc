@@ -1385,6 +1385,21 @@ ProcessResult MaglevPhiRepresentationSelector::UpdateNodePhiInput(
 ProcessResult MaglevPhiRepresentationSelector::UpdateNodePhiInput(
     AssumeType* node, Phi* phi, int input_index, const ProcessingState* state) {
   DCHECK_EQ(input_index, 0);
+  if (!phi->is_tagged()) {
+    // Untagging erases Smi vs. HeapNumber representation (a HeapNumber value
+    // can later canonicalize to a Smi on re-tagging), so any tagged-era type
+    // admitting HeapNumber must also admit Smi.
+    // TODO(496266449): Remove once `kTagged` is split into `kTaggedSigned` and
+    // `kTaggedPointer` and Smi vs. HeapNumber is moved out of NodeType.
+    NodeType asserted = node->asserted_type();
+    if (NodeTypeCanBe(asserted, NodeType::kHeapNumber)) {
+      asserted = UnionType(asserted, NodeType::kSmi);
+      if (NodeTypeIs(phi->GetStaticType(graph_->broker()), asserted)) {
+        return ProcessResult::kRemove;
+      }
+      node->set_asserted_type(asserted);
+    }
+  }
   return ProcessResult::kContinue;
 }
 

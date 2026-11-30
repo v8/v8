@@ -7730,6 +7730,7 @@ class AssumeType : public NodeT<AssumeType> {
   static constexpr OpProperties kProperties = OpProperties::Pure();
 
   NodeType asserted_type() const { return asserted_type_; }
+  void set_asserted_type(NodeType type) { asserted_type_ = type; }
   auto options() const { return std::tuple{asserted_type_}; }
   void VerifyInputs() const { DCHECK_EQ(input_count(), 1); }
 #ifdef V8_COMPRESS_POINTERS
@@ -7739,7 +7740,7 @@ class AssumeType : public NodeT<AssumeType> {
   void GenerateCode(MaglevAssembler*, const ProcessingState&);
 
  private:
-  const NodeType asserted_type_;
+  NodeType asserted_type_;
 };
 
 class Retain : public FixedInputNodeT<1, Retain> {
