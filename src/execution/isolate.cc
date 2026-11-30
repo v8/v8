@@ -589,8 +589,8 @@ size_t Isolate::HashIsolateForEmbeddedBlob() {
   }
 
   // The builtins constants table is also tightly tied to embedded builtins.
-  hash = base::hash_combine(
-      hash, heap_.builtins_constants_table()->ulength().value());
+  hash = base::hash_combine(hash,
+                            heap_.builtins_constants_table()->length().value());
 
   return hash;
 }
@@ -1705,7 +1705,7 @@ Handle<FixedArray> CaptureSimpleStackTrace(Isolate* isolate, int limit,
 
   Handle<FixedArray> stack_trace = builder.Build();
   TRACE_EVENT_END(TRACE_DISABLED_BY_DEFAULT("v8.stack_trace"), "frameCount",
-                  stack_trace->ulength().value());
+                  stack_trace->length().value());
   return stack_trace;
 }
 
@@ -1715,8 +1715,8 @@ DirectHandle<StackTraceInfo> GetDetailedStackTraceFromCallSiteInfos(
   Handle<FixedArray> expanded = CallSiteInfo::ExpandDeferredFrames(
       isolate, handle(*raw_data_for_call_site_infos, isolate));
   raw_data_for_call_site_infos = expanded;
-  uint32_t call_site_infos_len =
-      raw_data_for_call_site_infos->ulength().value() /
+  const uint32_t call_site_infos_len =
+      raw_data_for_call_site_infos->length().value() /
       CallSiteInfo::Fields::kCount;
   auto frames =
       isolate->factory()->NewFixedArray(std::min(limit, call_site_infos_len));
@@ -1806,8 +1806,9 @@ MaybeDirectHandle<JSObject> Isolate::CaptureAndSetErrorStack(
       DCHECK_GE(stack_trace_limit, 0);
       // Compare in frames rather than raw slots to avoid overflowing for
       // large Error.stackTraceLimit values.
-      uint32_t frame_count = raw_data_for_call_site_infos->ulength().value() /
-                             CallSiteInfo::Fields::kCount;
+      const uint32_t frame_count =
+          raw_data_for_call_site_infos->length().value() /
+          CallSiteInfo::Fields::kCount;
       if (static_cast<uint32_t>(stack_trace_limit) < frame_count) {
         call_site_infos_or_formatted_stack = FixedArray::RightTrimOrEmpty(
             this, raw_data_for_call_site_infos,
@@ -1857,7 +1858,8 @@ Handle<FixedArray> Isolate::GetSimpleStackTrace(
 
   raw_data = CallSiteInfo::ExpandDeferredFrames(this, raw_data);
 
-  int frame_count = raw_data->ulength().value() / CallSiteInfo::Fields::kCount;
+  const int frame_count =
+      raw_data->length().value() / CallSiteInfo::Fields::kCount;
   Handle<FixedArray> call_site_infos = factory()->NewFixedArray(frame_count);
   for (int i = 0; i < frame_count; ++i) {
     DirectHandle<CallSiteInfo> call_site_info =
@@ -1980,7 +1982,7 @@ DirectHandle<StackTraceInfo> Isolate::CaptureDetailedStackTrace(
   VisitStack(this, &builder, options);
   auto frames = builder.Build();
   TRACE_EVENT_END(TRACE_DISABLED_BY_DEFAULT("v8.stack_trace"), "frameCount",
-                  frames->ulength().value());
+                  frames->length().value());
   auto stack_trace = factory()->NewStackTraceInfo(frames);
   OnStackTraceCaptured(stack_trace);
   return stack_trace;
@@ -3609,8 +3611,8 @@ void Isolate::PrintCurrentStackTrace(
                               SKIP_NONE, factory()->undefined_value());
   frames = CallSiteInfo::ExpandDeferredFrames(this, frames);
 
-  uint32_t frame_count =
-      frames->ulength().value() / CallSiteInfo::Fields::kCount;
+  const uint32_t frame_count =
+      frames->length().value() / CallSiteInfo::Fields::kCount;
   DirectHandleVector<Script> frame_scripts(this);
   if (origin_filter_callback) {
     frame_scripts.resize(frame_count);
@@ -3747,7 +3749,7 @@ bool Isolate::ComputeLocationFromSimpleStackTrace(
   }
   DirectHandle<FixedArray> call_site_infos =
       GetSimpleStackTrace(Cast<JSReceiver>(exception));
-  uint32_t call_site_infos_count = call_site_infos->ulength().value();
+  const uint32_t call_site_infos_count = call_site_infos->length().value();
   for (uint32_t i = 0; i < call_site_infos_count; ++i) {
     DirectHandle<CallSiteInfo> call_site_info(
         Cast<CallSiteInfo>(call_site_infos->get(i)), this);
@@ -7410,7 +7412,7 @@ MaybeDirectHandle<FixedArray> Isolate::GetImportAttributesFromArgument(
   // The attributes will be passed to the host in the form: [key1,
   // value1, key2, value2, ...].
   constexpr uint32_t kAttributeEntrySizeForDynamicImport = 2;
-  uint32_t attributes_keys_len = attribute_keys->ulength().value();
+  const uint32_t attributes_keys_len = attribute_keys->length().value();
   import_attributes_array = factory()->NewFixedArray(
       attributes_keys_len * kAttributeEntrySizeForDynamicImport);
   for (uint32_t i = 0; i < attributes_keys_len; i++) {

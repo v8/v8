@@ -135,7 +135,8 @@ void BytecodeVerifier::VerifyFull(IsolateForSandbox isolate,
     VerifyRegister(incoming_new_target_or_generator, true);
   }
 
-  uint32_t constant_pool_length = bytecode->constant_pool()->ulength().value();
+  const uint32_t constant_pool_length =
+      bytecode->constant_pool()->length().value();
 
   interpreter::BytecodeArrayIterator iterator(bytecode);
   interpreter::Bytecode previous_bytecode = interpreter::Bytecode::kIllegal;

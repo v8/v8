@@ -260,7 +260,7 @@ DebugEvaluate::ContextBuilder::ContextBuilder(Isolate* isolate,
               KeyCollectionMode::kOwnOnly, ENUMERABLE_STRINGS,
               GetKeysConversion::kConvertToString, false, true)
               .ToHandleChecked();
-      uint32_t keys_len = keys->ulength().value();
+      const uint32_t keys_len = keys->length().value();
       context_chain_element.original_values.reserve(keys_len);
       for (uint32_t i = 0; i < keys_len; i++) {
         DCHECK(IsString(keys->get(i)));

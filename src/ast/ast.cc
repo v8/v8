@@ -957,7 +957,7 @@ Handle<TemplateObjectDescription> GetTemplateObject::GetOrBuildDescription(
   {
     DisallowGarbageCollection no_gc;
     Tagged<FixedArray> raw_strings = *raw_strings_handle;
-    uint32_t raw_strings_len = raw_strings->ulength().value();
+    const uint32_t raw_strings_len = raw_strings->length().value();
     for (uint32_t i = 0; i < raw_strings_len; ++i) {
       if (this->raw_strings()->at(i) != this->cooked_strings()->at(i)) {
         // If the AstRawStrings don't match, then neither should the allocated
@@ -978,7 +978,7 @@ Handle<TemplateObjectDescription> GetTemplateObject::GetOrBuildDescription(
         this->cooked_strings()->length(), AllocationType::kOld);
     DisallowGarbageCollection no_gc;
     Tagged<FixedArray> cooked_strings = *cooked_strings_handle;
-    uint32_t cooked_strings_len = cooked_strings->ulength().value();
+    const uint32_t cooked_strings_len = cooked_strings->length().value();
     ReadOnlyRoots roots(isolate);
     for (uint32_t i = 0; i < cooked_strings_len; ++i) {
       if (this->cooked_strings()->at(i) != nullptr) {

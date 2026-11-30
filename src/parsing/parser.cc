@@ -959,7 +959,7 @@ ZonePtrList<const AstRawString>* Parser::PrepareWrappedArguments(
   DCHECK_NOT_NULL(isolate);
   DirectHandle<FixedArray> arguments =
       maybe_wrapped_arguments_.ToHandleChecked();
-  uint32_t arguments_length = arguments->ulength().value();
+  const uint32_t arguments_length = arguments->length().value();
   SBXCHECK_LE(arguments_length, static_cast<uint32_t>(Code::kMaxArguments -
                                                       kJSArgcReceiverSlots));
   ZonePtrList<const AstRawString>* arguments_for_wrapped_function =

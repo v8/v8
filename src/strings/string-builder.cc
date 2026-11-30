@@ -119,7 +119,7 @@ FixedArrayBuilder::FixedArrayBuilder(DirectHandle<FixedArray> backing_store)
     : array_(backing_store), length_(0), has_non_smi_elements_(false) {
   // Require a non-zero initial size. Ensures that doubling the size to
   // extend the array will work.
-  DCHECK_GT(backing_store->ulength().value(), 0);
+  DCHECK_GT(backing_store->length().value(), 0);
 }
 
 FixedArrayBuilder::FixedArrayBuilder(Isolate* isolate)
@@ -133,13 +133,13 @@ FixedArrayBuilder FixedArrayBuilder::Lazy(Isolate* isolate) {
 }
 
 bool FixedArrayBuilder::HasCapacity(uint32_t elements) {
-  uint32_t length = array_->ulength().value();
+  const uint32_t length = array_->length().value();
   uint32_t required_length = length_ + elements;
   return (length >= required_length);
 }
 
 void FixedArrayBuilder::EnsureCapacity(Isolate* isolate, uint32_t elements) {
-  uint32_t length = array_->ulength().value();
+  const uint32_t length = array_->length().value();
   uint32_t required_length = length_ + elements;
   if (length < required_length) {
     if (length == 0) {
@@ -173,7 +173,7 @@ void FixedArrayBuilder::Add(Tagged<Smi> value) {
   length_++;
 }
 
-SafeHeapObjectSize FixedArrayBuilder::capacity() { return array_->ulength(); }
+SafeHeapObjectSize FixedArrayBuilder::capacity() { return array_->length(); }
 
 ReplacementStringBuilder::ReplacementStringBuilder(
     Heap* heap, DirectHandle<String> subject, uint32_t estimated_part_count)
@@ -202,7 +202,7 @@ void ReplacementStringBuilder::AddString(DirectHandle<String> string) {
 
 MaybeDirectHandle<String> ReplacementStringBuilder::ToString() {
   Isolate* isolate = Isolate::FromHeap(heap_);
-  uint32_t array_builder_len = array_builder_.length().value();
+  const uint32_t array_builder_len = array_builder_.length().value();
   if (array_builder_len == 0) {
     return isolate->factory()->empty_string();
   }

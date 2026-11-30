@@ -156,7 +156,7 @@ void MessageHandler::ReportMessageNoExceptions(
 
   DirectHandle<ArrayList> global_listeners =
       isolate->factory()->message_listeners();
-  const uint32_t global_length = global_listeners->ulength().value();
+  const uint32_t global_length = global_listeners->length().value();
   if (global_length == 0) {
     DefaultMessageReport(isolate, loc, message);
   } else {
@@ -208,8 +208,8 @@ namespace {
 // a JSArray of JSCallSite objects.
 MaybeDirectHandle<JSArray> GetStackFrames(
     Isolate* isolate, DirectHandle<FixedArray> raw_data_for_call_site_infos) {
-  uint32_t frame_count = raw_data_for_call_site_infos->ulength().value() /
-                         CallSiteInfo::Fields::kCount;
+  const uint32_t frame_count = raw_data_for_call_site_infos->length().value() /
+                               CallSiteInfo::Fields::kCount;
   DirectHandle<JSFunction> constructor = isolate->callsite_function();
   DirectHandle<FixedArray> sites =
       isolate->factory()->NewFixedArray(frame_count);
@@ -366,8 +366,8 @@ MaybeDirectHandle<JSAny> ErrorUtils::FormatStackTrace(
 
   RETURN_ON_EXCEPTION(isolate, AppendErrorString(isolate, error, &builder));
 
-  uint32_t elems_len = raw_data_for_call_site_infos->ulength().value() /
-                       CallSiteInfo::Fields::kCount;
+  const uint32_t elems_len = raw_data_for_call_site_infos->length().value() /
+                             CallSiteInfo::Fields::kCount;
   for (uint32_t i = 0; i < elems_len; ++i) {
     builder.AppendCStringLiteral("\n    at ");
 

@@ -239,7 +239,7 @@ void StartupSerializer::CheckNoDirtyFinalizationRegistries() {
 }
 
 void SerializedHandleChecker::AddToSet(Tagged<FixedArray> serialized) {
-  uint32_t length = serialized->ulength().value();
+  const uint32_t length = serialized->length().value();
   for (uint32_t i = 0; i < length; i++) serialized_.insert(serialized->get(i));
 }
 

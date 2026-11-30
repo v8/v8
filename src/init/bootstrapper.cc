@@ -107,7 +107,7 @@ void SourceCodeCache::Iterate(RootVisitor* v) {
 
 bool SourceCodeCache::Lookup(Isolate* isolate, std::string_view name,
                              DirectHandle<SharedFunctionInfo>* handle) {
-  uint32_t cache_len = cache_->ulength().value();
+  const uint32_t cache_len = cache_->length().value();
   for (uint32_t i = 0; i < cache_len; i += 2) {
     Tagged<SeqOneByteString> str = Cast<SeqOneByteString>(cache_->get(i));
     if (str->IsOneByteEqualTo(name)) {
@@ -123,7 +123,7 @@ void SourceCodeCache::Add(Isolate* isolate, std::string_view name,
                           DirectHandle<SharedFunctionInfo> shared) {
   Factory* factory = isolate->factory();
   HandleScope scope(isolate);
-  uint32_t length = cache_->ulength().value();
+  const uint32_t length = cache_->length().value();
   DirectHandle<FixedArray> new_array =
       factory->NewFixedArray(length + 2, AllocationType::kOld);
   FixedArray::CopyElements(isolate, *new_array, 0, cache_, 0, length);
@@ -6730,7 +6730,7 @@ void Genesis::TransferNamedProperties(DirectHandle<JSObject> from,
         isolate());
     DirectHandle<FixedArray> indices =
         GlobalDictionary::IterationIndices(isolate(), properties);
-    uint32_t indices_len = indices->ulength().value();
+    const uint32_t indices_len = indices->length().value();
     for (uint32_t i = 0; i < indices_len; i++) {
       InternalIndex index(Smi::ToInt(indices->get(i)));
       DirectHandle<PropertyCell> cell(properties->CellAt(index), isolate());
@@ -6779,7 +6779,7 @@ void Genesis::TransferNamedProperties(DirectHandle<JSObject> from,
                                             isolate());
     DirectHandle<FixedArray> key_indices =
         NameDictionary::IterationIndices(isolate(), properties);
-    uint32_t key_indices_len = key_indices->ulength().value();
+    const uint32_t key_indices_len = key_indices->length().value();
     ReadOnlyRoots roots(isolate());
     for (uint32_t i = 0; i < key_indices_len; i++) {
       InternalIndex key_index(Smi::ToInt(key_indices->get(i)));

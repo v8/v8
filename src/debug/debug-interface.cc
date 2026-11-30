@@ -320,7 +320,7 @@ bool GetPrivateMembers(Local<Context> context, Local<Object> object, int filter,
   auto count_private_entry =
       [&](i::VariableMode mode, i::DirectHandle<i::String>,
           i::DirectHandle<i::Object>) { private_entries_count++; };
-  uint32_t keys_len = keys->ulength().value();
+  const uint32_t keys_len = keys->length().value();
   for (uint32_t i = 0; i < keys_len; ++i) {
     // Exclude the private brand symbols.
     i::DirectHandle<i::Symbol> key(i::Cast<i::Symbol>(keys->get(i)), isolate);
@@ -744,7 +744,7 @@ Maybe<int> Script::GetSourceOffset(const Location& location,
     }
     return {};
   }
-  uint32_t lines_end_len = line_ends->ulength().value();
+  const uint32_t lines_end_len = line_ends->length().value();
   if (static_cast<uint32_t>(line) >= lines_end_len) {
     if (mode == GetSourceOffsetMode::kClamp) {
       DCHECK_GT(lines_end_len, 0);

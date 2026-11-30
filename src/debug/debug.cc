@@ -366,7 +366,7 @@ MaybeDirectHandle<FixedArray> Debug::CheckBreakPointsForLocations(
     if (!check_result.is_null()) {
       DirectHandle<FixedArray> break_points_current_hit =
           check_result.ToHandleChecked();
-      uint32_t num_objects = break_points_current_hit->ulength().value();
+      const uint32_t num_objects = break_points_current_hit->length().value();
       for (uint32_t j = 0; j < num_objects; ++j) {
         break_points_hit->set(break_points_hit_count++,
                               break_points_current_hit->get(j));
@@ -1012,7 +1012,7 @@ bool Debug::IsBreakOnInstrumentation(Handle<DebugInfo> debug_info,
   }
 
   DirectHandle<FixedArray> array(Cast<FixedArray>(*break_points), isolate_);
-  uint32_t array_len = array->ulength().value();
+  const uint32_t array_len = array->length().value();
   for (uint32_t i = 0; i < array_len; ++i) {
     const auto break_point =
         Cast<BreakPoint>(direct_handle(array->get(i), isolate_));
@@ -1245,7 +1245,7 @@ void Debug::ApplyBreakPoints(Handle<DebugInfo> debug_info) {
       return;
     }
     Tagged<FixedArray> break_points = debug_info->break_points();
-    uint32_t break_points_len = break_points->ulength().value();
+    const uint32_t break_points_len = break_points->length().value();
     for (uint32_t i = 0; i < break_points_len; i++) {
       if (IsUndefined(break_points->get(i))) continue;
       Tagged<BreakPointInfo> info = Cast<BreakPointInfo>(break_points->get(i));
@@ -1489,7 +1489,7 @@ MaybeHandle<FixedArray> Debug::GetHitBreakPoints(
   }
 
   DirectHandle<FixedArray> array(Cast<FixedArray>(*break_points), isolate_);
-  uint32_t num_objects = array->ulength().value();
+  const uint32_t num_objects = array->length().value();
   Handle<FixedArray> break_points_hit =
       isolate_->factory()->NewFixedArray(num_objects);
   uint32_t break_points_hit_count = 0;
@@ -1772,7 +1772,7 @@ void Debug::PrepareStep(StepAction step_action) {
                     isolate_->factory()->promise_awaited_by_symbol());
             if (IsWeakFixedArray(*awaited_by_holder)) {
               auto weak_fixed_array = Cast<WeakFixedArray>(awaited_by_holder);
-              if (weak_fixed_array->ulength().value() == 1 &&
+              if (weak_fixed_array->length().value() == 1 &&
                   weak_fixed_array->get(0).IsWeak()) {
                 DirectHandle<HeapObject> awaited_by(
                     weak_fixed_array->get(0).GetHeapObjectAssumeWeak(isolate_),
@@ -1866,7 +1866,8 @@ DirectHandle<Object> Debug::GetSourceBreakLocations(
   DirectHandle<FixedArray> locations = isolate->factory()->NewFixedArray(
       debug_info->GetBreakPointCount(isolate));
   uint32_t count = 0;
-  uint32_t break_points_len = debug_info->break_points()->ulength().value();
+  const uint32_t break_points_len =
+      debug_info->break_points()->length().value();
   for (uint32_t i = 0; i < break_points_len; ++i) {
     if (!IsUndefined(debug_info->break_points()->get(i))) {
       Tagged<BreakPointInfo> break_point_info =
@@ -2465,7 +2466,7 @@ bool Debug::FindSharedFunctionInfosIntersectingRange(
     }
 
     if (!triedTopLevelCompile && !candidateSubsumesRange &&
-        script->infos()->ulength().value() > 0) {
+        script->infos()->length().value() > 0) {
       MaybeDirectHandle<SharedFunctionInfo> shared =
           GetTopLevelWithRecompile(script, &triedTopLevelCompile);
       if (shared.is_null()) return false;
@@ -2502,7 +2503,7 @@ bool Debug::FindSharedFunctionInfosIntersectingRange(
 MaybeDirectHandle<SharedFunctionInfo> Debug::GetTopLevelWithRecompile(
     Handle<Script> script, bool* did_compile) {
   DCHECK_LE(static_cast<uint32_t>(kFunctionLiteralIdTopLevel),
-            script->infos()->ulength().value());
+            script->infos()->length().value());
   Tagged<MaybeObject> maybeToplevel =
       script->infos()->get(kFunctionLiteralIdTopLevel);
   Tagged<HeapObject> heap_object;
@@ -3019,7 +3020,7 @@ void Debug::OnDebugBreak(DirectHandle<FixedArray> break_points_hit,
 
   std::vector<int> inspector_break_points_hit;
   // This array contains breakpoints installed using JS debug API.
-  uint32_t break_points_hit_count = break_points_hit->ulength().value();
+  const uint32_t break_points_hit_count = break_points_hit->length().value();
   for (uint32_t i = 0; i < break_points_hit_count; ++i) {
     Tagged<BreakPoint> break_point = Cast<BreakPoint>(break_points_hit->get(i));
     inspector_break_points_hit.push_back(break_point->id());

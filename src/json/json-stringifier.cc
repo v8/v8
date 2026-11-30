@@ -1413,7 +1413,7 @@ JsonStringifier::Result JsonStringifier::SerializeJSReceiverSlow(
   AppendCharacter('{');
   Indent();
   bool comma = false;
-  uint32_t contents_len = contents->ulength().value();
+  const uint32_t contents_len = contents->length().value();
   for (uint32_t i = 0; i < contents_len; i++) {
     Handle<String> key(Cast<String>(contents->get(i)), isolate_);
     Handle<Object> property;

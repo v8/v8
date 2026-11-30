@@ -213,7 +213,7 @@ bool DebugPropertyIterator::FillKeysForCurrentPrototypeAndStage() {
                               filter, GetKeysConversion::kConvertToString,
                               false, skip_indices_ || IsJSTypedArray(*receiver))
           .ToHandle(&current_keys_)) {
-    current_keys_length_ = current_keys_->ulength().value();
+    current_keys_length_ = current_keys_->length().value();
     return true;
   }
   return false;

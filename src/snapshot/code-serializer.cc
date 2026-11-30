@@ -953,7 +953,7 @@ SerializedCodeData::SourceHash::SourceHash(
     // parameter or extension count changes invalidate the cache.
     if (!wrapped_arguments.is_null()) {
       sha256.Update(&context_extension_count, sizeof(context_extension_count));
-      uint32_t argc = wrapped_arguments->ulength().value();
+      const uint32_t argc = wrapped_arguments->length().value();
       sha256.Update(&argc, sizeof(argc));
       for (uint32_t i = 0; i < argc; ++i) {
         DirectHandle<String> arg(Cast<String>(wrapped_arguments->get(i)),

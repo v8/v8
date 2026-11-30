@@ -258,8 +258,8 @@ MaybeHandle<Object> JsonParseInternalizer::InternalizeJsonProperty(
       if (reviver_mode == kWithSource) {
         auto val_nodes_and_snapshots =
             Cast<FixedArray>(val_node.ToHandleChecked());
-        uint32_t snapshot_length =
-            val_nodes_and_snapshots->ulength().value() / 2;
+        const uint32_t snapshot_length =
+            val_nodes_and_snapshots->length().value() / 2;
         for (uint32_t i = 0; i < length; i++) {
           HandleScope inner_scope(isolate_);
           DirectHandle<Object> index = isolate_->factory()->NewNumber(i);
@@ -306,7 +306,7 @@ MaybeHandle<Object> JsonParseInternalizer::InternalizeJsonProperty(
       if (reviver_mode == kWithSource) {
         auto val_nodes_and_snapshots =
             Cast<ObjectTwoHashTable>(val_node.ToHandleChecked());
-        uint32_t contents_len = contents->ulength().value();
+        const uint32_t contents_len = contents->length().value();
         for (uint32_t i = 0; i < contents_len; i++) {
           HandleScope inner_scope(isolate_);
           Handle<String> key_name(Cast<String>(contents->get(i)), isolate_);
@@ -332,7 +332,7 @@ MaybeHandle<Object> JsonParseInternalizer::InternalizeJsonProperty(
       } else {
         DCHECK(reviver_mode == kWithoutSource ||
                reviver_mode == kWithoutContext);
-        uint32_t contents_len = contents->ulength().value();
+        const uint32_t contents_len = contents->length().value();
         for (uint32_t i = 0; i < contents_len; i++) {
           HandleScope inner_scope(isolate_);
           Handle<String> key_name(Cast<String>(contents->get(i)), isolate_);

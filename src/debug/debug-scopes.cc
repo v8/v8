@@ -936,7 +936,7 @@ bool ScopeIterator::VisitLocals(const Visitor& visitor, Mode mode,
               generator_->parameters_and_registers();
           CHECK_GE(index, 0);
           CHECK_LT(static_cast<uint32_t>(index),
-                   parameters_and_registers->ulength().value());
+                   parameters_and_registers->length().value());
           value = handle(parameters_and_registers->get(index), isolate_);
         } else if (var.is_receiver) {
           value = frame_inspector_->GetReceiver();
@@ -959,7 +959,7 @@ bool ScopeIterator::VisitLocals(const Visitor& visitor, Mode mode,
           index += parameter_count;
           CHECK_GE(index, 0);
           CHECK_LT(static_cast<uint32_t>(index),
-                   parameters_and_registers->ulength().value());
+                   parameters_and_registers->length().value());
           value = handle(parameters_and_registers->get(index), isolate_);
           if (IsStaleRegister(*value)) {
             value = isolate_->factory()->optimized_out();
@@ -1108,7 +1108,7 @@ void ScopeIterator::VisitLocalScope(const Visitor& visitor, Mode mode,
                                 true)
             .ToHandleChecked();
 
-    uint32_t keys_len = keys->ulength().value();
+    const uint32_t keys_len = keys->length().value();
     for (uint32_t i = 0; i < keys_len; i++) {
       // Names of variables introduced by eval are strings.
       DCHECK(IsString(keys->get(i)));
@@ -1149,7 +1149,7 @@ bool ScopeIterator::SetLocalVariableValue(DirectHandle<String> variable_name,
                 generator_->parameters_and_registers(), isolate_);
             CHECK_GE(index, 0);
             CHECK_LT(static_cast<uint32_t>(index),
-                     parameters_and_registers->ulength().value());
+                     parameters_and_registers->length().value());
             parameters_and_registers->set(index, *new_value);
           } else {
             JavaScriptFrame* frame = GetFrame();
@@ -1173,7 +1173,7 @@ bool ScopeIterator::SetLocalVariableValue(DirectHandle<String> variable_name,
                 generator_->parameters_and_registers(), isolate_);
             CHECK_GE(index, 0);
             CHECK_LT(static_cast<uint32_t>(index),
-                     parameters_and_registers->ulength().value());
+                     parameters_and_registers->length().value());
             Tagged<Object> current_val = parameters_and_registers->get(index);
             // Intentional: SetLocalVariableValue intentionally checks only
             // actual hole values (IsTheHole / IsTdzHole) and does not call

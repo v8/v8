@@ -349,7 +349,7 @@ void BaselineBatchCompiler::EnsureQueueCapacity() {
                                                 AllocationType::kOld));
     return;
   }
-  if (last_index_ >= compilation_queue_->ulength().value()) {
+  if (last_index_ >= compilation_queue_->length().value()) {
     DirectHandle<WeakFixedArray> new_queue =
         isolate_->factory()->CopyWeakFixedArrayAndGrow(compilation_queue_,
                                                        last_index_);
