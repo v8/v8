@@ -531,7 +531,7 @@ class Runner {
     if (op_ == kList) {
       ListTests();
     } else if (op_ == kTest) {
-      RunTest();
+      return RunTest();
     } else if (op_ == kNoOp) {
       // Probably just --help, do nothing.
     } else if (op_ == kThresholds) {
