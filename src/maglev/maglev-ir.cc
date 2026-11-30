@@ -5266,16 +5266,29 @@ void Trap::GenerateCode(MaglevAssembler* masm, const ProcessingState& state) {
 }
 
 void LogicalNot::SetValueLocationConstraints() {
-  // MaglevAssembler::IsRootConstant (used in GenerateCode below) does not
-  // support constant inputs (which UseAny allows). Constants should have been
-  // optimized already by MaglevGraphBuilder or MaglevGraphOptimizer.
-  DCHECK(!IsConstantNode(ValueInput().node()->opcode()));
-
   UseAny(ValueInput());
   DefineAsRegister(this);
 }
 void LogicalNot::GenerateCode(MaglevAssembler* masm,
                               const ProcessingState& state) {
+  if (std::optional<bool> is_true =
+          __ TryEvaluateIsRootConstant(ValueInput(), RootIndex::kTrueValue)) {
+    if (is_true.value()) {
+      __ LoadRoot(ToRegister(result()), RootIndex::kFalseValue);
+      return;
+    }
+    if (v8_flags.debug_code) {
+      std::optional<bool> is_false =
+          __ TryEvaluateIsRootConstant(ValueInput(), RootIndex::kFalseValue);
+      if (!is_false.value()) {
+        __ Abort(AbortReason::kUnexpectedValue);
+        return;
+      }
+    }
+    __ LoadRoot(ToRegister(result()), RootIndex::kTrueValue);
+    return;
+  }
+
   if (v8_flags.debug_code) {
     // LogicalNot expects either TrueValue or FalseValue.
     Label next;
@@ -6960,93 +6973,96 @@ void Float64ToString::GenerateCode(MaglevAssembler* masm,
   masm->DefineLazyDeoptPoint(this->lazy_deopt_info());
 }
 
+namespace {
+enum class TdzCheckMode { kThrowIfTdzHole, kThrowIfNotTdzHole };
+
+template <TdzCheckMode kMode, typename NodeT, typename Function>
+void EmitThrowForTdzHole(MaglevAssembler* masm, NodeT* node,
+                         Function&& emit_throw) {
+  constexpr bool kThrowIfTdzHole = kMode == TdzCheckMode::kThrowIfTdzHole;
+  if (std::optional<bool> is_tdz_hole = __ TryEvaluateIsRootConstant(
+          node->ValueInput(), RootIndex::kTdzHoleValue)) {
+#ifdef V8_ENABLE_TDZ_HOLE
+    if (v8_flags.debug_code) {
+      std::optional<bool> is_the_hole = __ TryEvaluateIsRootConstant(
+          node->ValueInput(), RootIndex::kTheHoleValue);
+      if (is_the_hole.value()) {
+        __ Abort(AbortReason::kUnexpectedValue);
+      }
+    }
+#endif
+    if (is_tdz_hole.value() == kThrowIfTdzHole) {
+      if (v8_flags.code_comments) __ RecordComment("-- Jump to deferred code");
+      __ Jump(__ MakeDeferredCode(std::forward<Function>(emit_throw), node));
+    } else {
+      new (node->exception_handler_info()) ExceptionHandlerInfo();
+      masm->DefineExceptionHandlerPoint(node);
+    }
+    return;
+  }
+#ifdef V8_ENABLE_TDZ_HOLE
+  if (v8_flags.debug_code) {
+    __ Assert(NegateCondition(__ IsRootConstant(node->ValueInput(),
+                                                RootIndex::kTheHoleValue)),
+              AbortReason::kUnexpectedValue);
+  }
+#endif
+  Condition cond =
+      __ IsRootConstant(node->ValueInput(), RootIndex::kTdzHoleValue);
+  if constexpr (!kThrowIfTdzHole) {
+    cond = NegateCondition(cond);
+  }
+  __ JumpToDeferredIf(cond, std::forward<Function>(emit_throw), node);
+}
+}  // namespace
+
 int ThrowReferenceErrorIfTdzHole::MaxCallStackArgs() const { return 1; }
 void ThrowReferenceErrorIfTdzHole::SetValueLocationConstraints() {
-  // MaglevAssembler::IsRootConstant (used in GenerateCode below) does not
-  // support constant inputs (which UseAny allows). Constants should have been
-  // optimized already by MaglevGraphBuilder or MaglevGraphOptimizer.
-  DCHECK(!IsConstantNode(ValueInput().node()->opcode()));
-
   UseAny(ValueInput());
 }
 void ThrowReferenceErrorIfTdzHole::GenerateCode(MaglevAssembler* masm,
                                                 const ProcessingState& state) {
-#ifdef V8_ENABLE_TDZ_HOLE
-  if (v8_flags.debug_code) {
-    __ Assert(NegateCondition(
-                  __ IsRootConstant(ValueInput(), RootIndex::kTheHoleValue)),
-              AbortReason::kUnexpectedValue);
-  }
-#endif
-  __ JumpToDeferredIf(
-      __ IsRootConstant(ValueInput(), RootIndex::kTdzHoleValue),
+  EmitThrowForTdzHole<TdzCheckMode::kThrowIfTdzHole>(
+      masm, this,
       [](MaglevAssembler* masm, ThrowReferenceErrorIfTdzHole* node) {
         __ Push(node->name().object());
         __ Move(kContextRegister, masm->native_context().object());
         __ CallRuntime(Runtime::kThrowAccessedUninitializedVariable, 1);
         masm->DefineExceptionHandlerAndLazyDeoptPoint(node);
         __ Abort(AbortReason::kUnexpectedReturnFromThrow);
-      },
-      this);
+      });
 }
 
 int ThrowSuperNotCalledIfTdzHole::MaxCallStackArgs() const { return 0; }
 void ThrowSuperNotCalledIfTdzHole::SetValueLocationConstraints() {
-  // MaglevAssembler::IsRootConstant (used in GenerateCode below) does not
-  // support constant inputs (which UseAny allows). Constants should have been
-  // optimized already by MaglevGraphBuilder or MaglevGraphOptimizer.
-  DCHECK(!IsConstantNode(ValueInput().node()->opcode()));
-
   UseAny(ValueInput());
 }
 void ThrowSuperNotCalledIfTdzHole::GenerateCode(MaglevAssembler* masm,
                                                 const ProcessingState& state) {
-#ifdef V8_ENABLE_TDZ_HOLE
-  if (v8_flags.debug_code) {
-    __ Assert(NegateCondition(
-                  __ IsRootConstant(ValueInput(), RootIndex::kTheHoleValue)),
-              AbortReason::kUnexpectedValue);
-  }
-#endif
-  __ JumpToDeferredIf(
-      __ IsRootConstant(ValueInput(), RootIndex::kTdzHoleValue),
+  EmitThrowForTdzHole<TdzCheckMode::kThrowIfTdzHole>(
+      masm, this,
       [](MaglevAssembler* masm, ThrowSuperNotCalledIfTdzHole* node) {
         __ Move(kContextRegister, masm->native_context().object());
         __ CallRuntime(Runtime::kThrowSuperNotCalled, 0);
         masm->DefineExceptionHandlerAndLazyDeoptPoint(node);
         __ Abort(AbortReason::kUnexpectedReturnFromThrow);
-      },
-      this);
+      });
 }
 
 int ThrowSuperAlreadyCalledIfNotTdzHole::MaxCallStackArgs() const { return 0; }
 void ThrowSuperAlreadyCalledIfNotTdzHole::SetValueLocationConstraints() {
-  // MaglevAssembler::IsRootConstant (used in GenerateCode below) does not
-  // support constant inputs (which UseAny allows). Constants should have been
-  // optimized already by MaglevGraphBuilder or MaglevGraphOptimizer.
-  DCHECK(!IsConstantNode(ValueInput().node()->opcode()));
-
   UseAny(ValueInput());
 }
 void ThrowSuperAlreadyCalledIfNotTdzHole::GenerateCode(
     MaglevAssembler* masm, const ProcessingState& state) {
-#ifdef V8_ENABLE_TDZ_HOLE
-  if (v8_flags.debug_code) {
-    __ Assert(NegateCondition(
-                  __ IsRootConstant(ValueInput(), RootIndex::kTheHoleValue)),
-              AbortReason::kUnexpectedValue);
-  }
-#endif
-  __ JumpToDeferredIf(
-      NegateCondition(
-          __ IsRootConstant(ValueInput(), RootIndex::kTdzHoleValue)),
+  EmitThrowForTdzHole<TdzCheckMode::kThrowIfNotTdzHole>(
+      masm, this,
       [](MaglevAssembler* masm, ThrowSuperAlreadyCalledIfNotTdzHole* node) {
         __ Move(kContextRegister, masm->native_context().object());
         __ CallRuntime(Runtime::kThrowSuperAlreadyCalledError, 0);
         masm->DefineExceptionHandlerAndLazyDeoptPoint(node);
         __ Abort(AbortReason::kUnexpectedReturnFromThrow);
-      },
-      this);
+      });
 }
 
 int ThrowIfNotCallable::MaxCallStackArgs() const { return 1; }

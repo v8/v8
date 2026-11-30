@@ -210,7 +210,11 @@ class V8_EXPORT_PRIVATE MaglevAssembler : public MacroAssembler {
     set_reachable(false);
   }
 
+  // IsRootConstant does not support ConstantOperand inputs; callers with
+  // UseAny inputs must fold constants via TryEvaluateIsRootConstant first.
   inline Condition IsRootConstant(Input input, RootIndex root_index);
+  inline std::optional<bool> TryEvaluateIsRootConstant(Input input,
+                                                       RootIndex root_index);
 
   inline void Branch(Condition condition, BasicBlock* if_true,
                      BasicBlock* if_false, BasicBlock* next_block);

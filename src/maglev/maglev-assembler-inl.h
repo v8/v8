@@ -518,6 +518,24 @@ inline void MaglevAssembler::Branch(Condition condition, Label* if_true,
   }
 }
 
+inline std::optional<bool> MaglevAssembler::TryEvaluateIsRootConstant(
+    Input input, RootIndex root_index) {
+  DCHECK(RootsTable::IsImmortalImmovable(root_index));
+  ValueNode* node = input.node();
+  if (!IsConstantNode(node->opcode())) {
+    DCHECK(!input.operand().IsConstant());
+    return std::nullopt;
+  }
+  if (auto* constant = node->TryCast<RootConstant>()) {
+    if (constant->index() == root_index) return true;
+    DCHECK(RootsTable::IsImmortalImmovable(constant->index()));
+    return isolate()->root(constant->index()) == isolate()->root(root_index);
+  }
+  // Immortal-immovable roots are canonicalized to RootConstant by
+  // Graph::GetConstant.
+  return false;
+}
+
 inline void MaglevAssembler::LoadTaggedField(Register result,
                                              MemOperand operand) {
   MacroAssembler::LoadTaggedField(result, operand);
