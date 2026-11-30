@@ -78,7 +78,7 @@ void SetUsedLength(Tagged<ProtectedWeakFixedArray> uses, int length) {
   uses->set(0, Smi::FromInt(length));
 }
 int GetUsedLength(Tagged<ProtectedWeakFixedArray> uses) {
-  if (uses->ulength().value() == 0) return 0;
+  if (uses->length().value() == 0) return 0;
   return Cast<Smi>(uses->get(0)).value();
 }
 void SetEntry(Tagged<ProtectedWeakFixedArray> uses, int slot_index,
@@ -325,7 +325,7 @@ int WasmTableObject::Grow(Isolate* isolate, DirectHandle<WasmTableObject> table,
   // Even with 2x over-allocation, there should not be an integer overflow.
   static_assert(wasm::kV8MaxWasmTableSize <= kMaxInt / 2);
   DCHECK_GE(kMaxInt, new_size);
-  uint32_t old_capacity = table->entries()->ulength().value();
+  const uint32_t old_capacity = table->entries()->length().value();
   if (new_size > old_capacity) {
     uint32_t grow = new_size - old_capacity;
     // Grow at least by the old capacity, to implement exponential growing.
@@ -905,7 +905,7 @@ void WasmMemoryObject::UpdateInstances(Isolate* isolate) {
     // TODO(clemensb): Avoid the iteration by also remembering the memory index
     // if we ever see larger numbers of memories.
     Tagged<FixedArray> memory_objects = trusted_data->memory_objects();
-    uint32_t num_memories = memory_objects->ulength().value();
+    const uint32_t num_memories = memory_objects->length().value();
     for (uint32_t mem_idx = 0; mem_idx < num_memories; ++mem_idx) {
       if (memory_objects->get(mem_idx) == Tagged<WasmMemoryObject>(this)) {
         SetInstanceMemory(trusted_data, backing_store().as_shared_ptr(),
@@ -1428,7 +1428,7 @@ void WasmTrustedInstanceData::SetRawMemory(uint32_t memory_index,
     CHECK_NE(size_or_address, kNullAddress);
     CHECK(IsAligned(size_or_address, alignof(size_t)));
     // Verify that the shared BackingStore is kept alive in trusted space.
-    CHECK_LT(memory_index, shared_memory_backing_stores()->ulength().value());
+    CHECK_LT(memory_index, shared_memory_backing_stores()->length().value());
     Tagged<Object> backing_store_obj =
         shared_memory_backing_stores()->get(memory_index);
     CHECK_EQ(size_or_address,
@@ -1643,7 +1643,7 @@ bool WasmTrustedInstanceData::CopyTableEntries(
     DirectHandle<WasmTrustedInstanceData> trusted_instance_data,
     uint32_t table_dst_index, uint32_t table_src_index, uint32_t dst,
     uint32_t src, uint32_t count) {
-  uint32_t table_len = trusted_instance_data->tables()->ulength().value();
+  const uint32_t table_len = trusted_instance_data->tables()->length().value();
   CHECK_LT(table_dst_index, table_len);
   CHECK_LT(table_src_index, table_len);
   auto table_dst =
@@ -1700,8 +1700,7 @@ std::optional<MessageTemplate> WasmTrustedInstanceData::InitTableEntries(
   if (!base::IsInBounds<uint64_t>(dst, count, table_object->current_length())) {
     return {MessageTemplate::kWasmTrapTableOutOfBounds};
   }
-  if (!base::IsInBounds<uint64_t>(src, count,
-                                  elem_segment->ulength().value())) {
+  if (!base::IsInBounds<uint64_t>(src, count, elem_segment->length().value())) {
     return {MessageTemplate::kWasmTrapElementSegmentOutOfBounds};
   }
   DirectHandle<WasmDispatchTable> dispatch_table(
@@ -2501,7 +2500,7 @@ void WasmDispatchTable::AddUse(Isolate* isolate,
 Tagged<ProtectedWeakFixedArray> WasmDispatchTable::MaybeGrowUsesList(
     Isolate* isolate, DirectHandle<WasmDispatchTable> dispatch_table) {
   Tagged<ProtectedWeakFixedArray> uses = dispatch_table->protected_uses();
-  uint32_t capacity = uses->ulength().value();
+  const uint32_t capacity = uses->length().value();
   if (capacity == 0) {
     constexpr uint32_t kInitialLength = 3;  // 1 slot + 1 pair.
     DirectHandle<ProtectedWeakFixedArray> new_uses =

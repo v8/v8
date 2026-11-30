@@ -61,7 +61,7 @@ void CreateMapForType(Isolate* isolate, const WasmModule* module,
   // Try to find the canonical map for this type in the isolate store.
   DirectHandle<WeakFixedArray> canonical_rtts =
       direct_handle(isolate->heap()->wasm_canonical_rtts(), isolate);
-  DCHECK_GT(canonical_rtts->ulength().value(), canonical_type_index.index);
+  DCHECK_GT(canonical_rtts->length().value(), canonical_type_index.index);
   Tagged<MaybeObject> maybe_canonical_map =
       canonical_rtts->get(canonical_type_index.index);
   if (!maybe_canonical_map.IsCleared()) {
@@ -82,7 +82,7 @@ void CreateMapForType(Isolate* isolate, const WasmModule* module,
                  shared_space_isolate->wasm_shared_canonical_types_mutex());
     DirectHandle<WeakFixedArray> shared_canonical_rtts(
         shared_space_isolate->heap()->wasm_shared_canonical_rtts(), isolate);
-    DCHECK_GT(shared_canonical_rtts->ulength().value(),
+    DCHECK_GT(shared_canonical_rtts->length().value(),
               canonical_type_index.index);
     Tagged<MaybeObject> maybe_shared_canonical_map =
         shared_canonical_rtts->get(canonical_type_index.index);
@@ -369,7 +369,7 @@ bool ResolveBoundJSFastApiFunction(const wasm::CanonicalSig* expected_sig,
   if (IsJSBoundFunction(*callable)) {
     auto bound_target = Cast<JSBoundFunction>(callable);
     // Nested bound functions and arguments not supported yet.
-    if (bound_target->bound_arguments()->ulength().value() > 0) {
+    if (bound_target->bound_arguments()->length().value() > 0) {
       return false;
     }
     if (IsJSBoundFunction(bound_target->bound_target_function())) {
@@ -510,7 +510,7 @@ WellKnownImport CheckForWellKnownImport(
   // is {Function.prototype.call}, and which only binds a receiver.
   if (!IsJSBoundFunction(*callable)) return kGeneric;
   auto bound = Cast<JSBoundFunction>(callable);
-  if (bound->bound_arguments()->ulength().value() != 0) return kGeneric;
+  if (bound->bound_arguments()->length().value() != 0) return kGeneric;
   if (!IsJSFunction(bound->bound_target_function())) return kGeneric;
   Tagged<SharedFunctionInfo> sfi =
       Cast<JSFunction>(bound->bound_target_function())->shared();
@@ -2871,7 +2871,7 @@ void InstanceBuilder::LoadTableSegments() {
 void InstanceBuilder::InitializeTags() {
   DirectHandle<TrustedFixedArray> tags_table(trusted_data_->tags_table(),
                                              isolate_);
-  uint32_t tags_table_len = tags_table->length().value();
+  const uint32_t tags_table_len = tags_table->length().value();
   for (uint32_t index = 0; index < tags_table_len; ++index) {
     if (tags_table->get(index) != Smi::zero()) continue;
     DirectHandle<WasmExceptionTag> tag = WasmExceptionTag::New(isolate_, index);

@@ -1176,7 +1176,7 @@ int FindBreakpointInfoInsertPos(Tagged<FixedArray> breakpoint_infos,
 
   int left = 0;  // inclusive
   int right =
-      static_cast<int>(breakpoint_infos->ulength().value());  // exclusive
+      static_cast<int>(breakpoint_infos->length().value());  // exclusive
   while (right - left > 1) {
     int mid = left + (right - left) / 2;
     Tagged<Object> mid_obj = breakpoint_infos->get(mid);
@@ -1195,7 +1195,7 @@ bool HasBreakpointAtPosition(Tagged<Script> script, int position) {
   if (!script->has_wasm_breakpoint_infos()) return false;
   Tagged<FixedArray> breakpoint_infos = script->wasm_breakpoint_infos();
   int pos = FindBreakpointInfoInsertPos(breakpoint_infos, position);
-  return pos < static_cast<int>(breakpoint_infos->ulength().value()) &&
+  return pos < static_cast<int>(breakpoint_infos->length().value()) &&
          GetBreakpointPos(breakpoint_infos->get(pos)) == position;
 }
 
@@ -1235,7 +1235,7 @@ bool WasmScript::ClearBreakPoint(DirectHandle<Script> script, int position,
   int int_pos = FindBreakpointInfoInsertPos(*breakpoint_infos, position);
   DCHECK_GE(int_pos, 0);
   uint32_t pos = static_cast<uint32_t>(int_pos);
-  uint32_t breakpoint_infos_len = breakpoint_infos->ulength().value();
+  const uint32_t breakpoint_infos_len = breakpoint_infos->length().value();
 
   // Does a BreakPointInfo object already exist for this position?
   if (pos == breakpoint_infos_len ||
@@ -1290,7 +1290,7 @@ bool WasmScript::ClearBreakPointById(DirectHandle<Script> script,
   DirectHandle<FixedArray> breakpoint_infos(script->wasm_breakpoint_infos(),
                                             isolate);
   // If the array exists, it should not be empty.
-  uint32_t breakpoint_infos_len = breakpoint_infos->ulength().value();
+  const uint32_t breakpoint_infos_len = breakpoint_infos->length().value();
   DCHECK_LT(0, breakpoint_infos_len);
 
   for (uint32_t i = 0, e = breakpoint_infos_len; i < e; ++i) {
@@ -1333,7 +1333,7 @@ void WasmScript::AddBreakpointToInfo(DirectHandle<Script> script, int position,
   }
 
   int insert_pos = FindBreakpointInfoInsertPos(*breakpoint_infos, position);
-  uint32_t breakpoint_infos_len = breakpoint_infos->ulength().value();
+  const uint32_t breakpoint_infos_len = breakpoint_infos->length().value();
 
   // If a BreakPointInfo object already exists for this position, add the new
   // breakpoint object and return.
@@ -1484,7 +1484,7 @@ MaybeDirectHandle<FixedArray> WasmScript::CheckBreakPoints(
   DirectHandle<FixedArray> breakpoint_infos(script->wasm_breakpoint_infos(),
                                             isolate);
   int insert_pos = FindBreakpointInfoInsertPos(*breakpoint_infos, position);
-  if (insert_pos >= static_cast<int>(breakpoint_infos->ulength().value())) {
+  if (insert_pos >= static_cast<int>(breakpoint_infos->length().value())) {
     return {};
   }
 
@@ -1511,7 +1511,7 @@ MaybeDirectHandle<FixedArray> WasmScript::CheckBreakPoints(
   }
 
   auto array = Cast<FixedArray>(break_points);
-  const uint32_t array_len = array->ulength().value();
+  const uint32_t array_len = array->length().value();
   DirectHandle<FixedArray> break_points_hit =
       isolate->factory()->NewFixedArray(array_len);
   uint32_t break_points_hit_count = 0;

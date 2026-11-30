@@ -1107,7 +1107,7 @@ Local<v8::FixedArray> MakeInternalFixedArray(Isolate* isolate, Args... args) {
     fixed_array->set(index++, *Utils::OpenDirectHandle(*obj));
   };
   (add(args), ...);
-  DCHECK_EQ(fixed_array->ulength().value(), index);
+  DCHECK_EQ(fixed_array->length().value(), index);
   return Utils::FixedArrayToLocal(fixed_array);
 }
 

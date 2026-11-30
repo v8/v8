@@ -1039,7 +1039,7 @@ std::shared_ptr<BackingStore>
 WasmInterpreterRuntime::GetSharedMemoryBackingStore(uint32_t memory_index) {
   Tagged<ProtectedFixedArray> backing_stores =
       wasm_trusted_instance_data()->shared_memory_backing_stores();
-  SBXCHECK_LT(memory_index, backing_stores->ulength().value());
+  SBXCHECK_LT(memory_index, backing_stores->length().value());
   return TrustedCast<TrustedManaged<BackingStore>>(
              backing_stores->get(memory_index))
       ->get();
