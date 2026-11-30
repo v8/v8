@@ -97,18 +97,13 @@ void EmbedderDataSlot::clear_cpp_heap_pointer_field(Address slot_address) {
   CppHeapPointerSlot(slot_address + kCppHeapPointerOffset)
       .Relaxed_StoreHandle(kNullCppHeapPointerHandle);
 #else
-  base::WriteUnalignedValue<Address>(slot_address + kCppHeapPointerOffset,
-                                     kNullAddress);
+  CppHeapPointerSlot(slot_address + kCppHeapPointerOffset).store(kNullAddress);
 #endif
 }
 
 bool EmbedderDataSlot::ToAlignedPointer(
     IsolateForPointerCompression isolate, void** out_pointer,
     CppHeapPointerTagRange tag_range) const {
-  // We don't care about atomicity of access here because embedder slots
-  // are accessed this way only from the main thread via API during "mutator"
-  // phase which is properly synched with GC (concurrent marker may still look
-  // at the tagged part of the embedder slot but read-only access is ok).
 #ifdef V8_COMPRESS_POINTERS
   CppHeapPointerSlot slot(address() + kCppHeapPointerOffset);
   CppHeapPointerHandle handle = slot.Relaxed_LoadHandle();
@@ -126,7 +121,7 @@ bool EmbedderDataSlot::ToAlignedPointer(
   return true;
 #else
   Address raw_value =
-      base::ReadUnalignedValue<Address>(address() + kCppHeapPointerOffset);
+      CppHeapPointerSlot(address() + kCppHeapPointerOffset).load();
   *out_pointer = reinterpret_cast<void*>(raw_value);
   return true;
 #endif  // V8_COMPRESS_POINTERS
@@ -194,10 +189,10 @@ bool EmbedderDataSlot::store_aligned_pointer(Isolate* isolate,
   ObjectSlot(address() + kTaggedPayloadOffset).Relaxed_Store(Smi::zero());
   return true;
 #else
-  base::WriteUnalignedValue<Address>(address() + kCppHeapPointerOffset, value);
+  CppHeapPointerSlot slot(address() + kCppHeapPointerOffset);
+  slot.store(value);
   ObjectSlot(address() + kTaggedPayloadOffset).Relaxed_Store(Smi::zero());
   if (ptr != nullptr) {
-    CppHeapPointerSlot slot(address() + kCppHeapPointerOffset);
     WriteBarrier::ForCppHeapPointer(Cast<CppHeapPointerWrapperObjectT>(host),
                                     slot, ptr);
   }
@@ -242,7 +237,7 @@ EmbedderDataSlot::RawData EmbedderDataSlot::load_raw(
   return base::ReadUnalignedValue<EmbedderDataSlot::RawData>(address());
 #else
   return RawData{
-      base::ReadUnalignedValue<Address>(address() + kCppHeapPointerOffset),
+      CppHeapPointerSlot(address() + kCppHeapPointerOffset).load(),
       ObjectSlot(address() + kTaggedPayloadOffset).Relaxed_Load().ptr()};
 #endif
 }
@@ -273,8 +268,7 @@ void EmbedderDataSlot::store_raw(IsolateForPointerCompression isolate,
 #else
   ObjectSlot(address() + kTaggedPayloadOffset)
       .Relaxed_Store(Tagged<Object>(value.tagged));
-  base::WriteUnalignedValue<Address>(address() + kCppHeapPointerOffset,
-                                     value.pointer);
+  CppHeapPointerSlot(address() + kCppHeapPointerOffset).store(value.pointer);
 #endif
 }
 
@@ -291,7 +285,7 @@ bool EmbedderDataSlot::MustClearDuringSerialization(
   return base::AsAtomic32::Relaxed_Load(location) != kNullCppHeapPointerHandle;
 #else   // !V8_COMPRESS_POINTERS
   Address raw_value =
-      base::ReadUnalignedValue<Address>(address() + kCppHeapPointerOffset);
+      CppHeapPointerSlot(address() + kCppHeapPointerOffset).load();
   return raw_value != kNullAddress;
 #endif  // !V8_COMPRESS_POINTERS
 }
