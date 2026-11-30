@@ -873,22 +873,27 @@ TEST_F(DisasmX64Test, DisasmX64CheckOutputSSE) {
   COMPARE("f3480f2a8c8b10270000 REX.W cvtsi2ss xmm1,[rbx+rcx*4+0x2710]",
           cvtqsi2ss(xmm1, Operand(rbx, rcx, times_4, 10000)));
   COMPARE("f3480f2aca           REX.W cvtsi2ss xmm1,rdx", cvtqsi2ss(xmm1, rdx));
-  COMPARE("f3480f5bc1           REX.W cvttps2dq xmm0,xmm1",
-          cvttps2dq(xmm0, xmm1));
-  COMPARE("f3480f5b848b10270000 REX.W cvttps2dq xmm0,[rbx+rcx*4+0x2710]",
+  COMPARE("f30f5bc1             cvttps2dq xmm0,xmm1", cvttps2dq(xmm0, xmm1));
+  COMPARE("f30f5b848b10270000   cvttps2dq xmm0,[rbx+rcx*4+0x2710]",
           cvttps2dq(xmm0, Operand(rbx, rcx, times_4, 10000)));
   COMPARE("0f28c1               movaps xmm0,xmm1", movaps(xmm0, xmm1));
   COMPARE("0f28848b10270000     movaps xmm0,[rbx+rcx*4+0x2710]",
           movaps(xmm0, Operand(rbx, rcx, times_4, 10000)));
-  COMPARE("66480f6f44240c       REX.W movdqa xmm0,[rsp+0xc]",
+  COMPARE("660f6f44240c         movdqa xmm0,[rsp+0xc]",
           movdqa(xmm0, Operand(rsp, 12)));
-  COMPARE("66480f7f44240c       REX.W movdqa [rsp+0xc],xmm0",
+  COMPARE("660f7f44240c         movdqa [rsp+0xc],xmm0",
           movdqa(Operand(rsp, 12), xmm0));
-  COMPARE("f3480f6f44240c       REX.W movdqu xmm0,[rsp+0xc]",
+  COMPARE("f30f6f44240c         movdqu xmm0,[rsp+0xc]",
           movdqu(xmm0, Operand(rsp, 12)));
-  COMPARE("f3480f7f44240c       REX.W movdqu [rsp+0xc],xmm0",
+  COMPARE("f30f7f44240c         movdqu [rsp+0xc],xmm0",
           movdqu(Operand(rsp, 12), xmm0));
-  COMPARE("f3480f6fc8           REX.W movdqu xmm1,xmm0", movdqu(xmm1, xmm0));
+  COMPARE("f30f6fc8             movdqu xmm1,xmm0", movdqu(xmm1, xmm0));
+  COMPARE("f3440f6fc1           movdqu xmm8,xmm1", movdqu(xmm8, xmm1));
+  COMPARE("f3410f6f4108         movdqu xmm0,[r9+0x8]",
+          movdqu(xmm0, Operand(r9, 8)));
+  COMPARE("f3450f5b08           cvttps2dq xmm9,[r8]",
+          cvttps2dq(xmm9, Operand(r8, 0)));
+  COMPARE("f3440f5bc1           cvttps2dq xmm8,xmm1", cvttps2dq(xmm8, xmm1));
   COMPARE("0f12e9               movhlps xmm5,xmm1", movhlps(xmm5, xmm1));
   COMPARE("440f12848b10270000   movlps xmm8,[rbx+rcx*4+0x2710]",
           movlps(xmm8, Operand(rbx, rcx, times_4, 10000)));
@@ -962,11 +967,14 @@ TEST_F(DisasmX64Test, DisasmX64CheckOutputSSE2) {
           movupd(xmm0, Operand(rbx, rcx, times_4, 10000)));
   COMPARE("660f11848b10270000   movupd [rbx+rcx*4+0x2710],xmm0",
           movupd(Operand(rbx, rcx, times_4, 10000), xmm0));
-  COMPARE("66480f6f848b10270000 REX.W movdqa xmm0,[rbx+rcx*4+0x2710]",
+  COMPARE("660f6f848b10270000   movdqa xmm0,[rbx+rcx*4+0x2710]",
           movdqa(xmm0, Operand(rbx, rcx, times_4, 10000)));
-  COMPARE("66480f7f848b10270000 REX.W movdqa [rbx+rcx*4+0x2710],xmm0",
+  COMPARE("660f7f848b10270000   movdqa [rbx+rcx*4+0x2710],xmm0",
           movdqa(Operand(rbx, rcx, times_4, 10000), xmm0));
-  COMPARE("66480f7fc8           REX.W movdqa xmm0,xmm1", movdqa(xmm0, xmm1));
+  COMPARE("660f7fc8             movdqa xmm0,xmm1", movdqa(xmm0, xmm1));
+  COMPARE("66440f7fc9           movdqa xmm1,xmm9", movdqa(xmm1, xmm9));
+  COMPARE("66410f7f410c         movdqa [r9+0xc],xmm0",
+          movdqa(Operand(r9, 12), xmm0));
   COMPARE("660f2ec1             ucomisd xmm0,xmm1", ucomisd(xmm0, xmm1));
   COMPARE("66440f2e849310270000 ucomisd xmm8,[rbx+rdx*4+0x2710]",
           ucomisd(xmm8, Operand(rbx, rdx, times_4, 10000)));
