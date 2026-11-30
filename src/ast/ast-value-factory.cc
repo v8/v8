@@ -27,6 +27,8 @@
 
 #include "src/ast/ast-value-factory.h"
 
+#include <iterator>
+
 #include "src/base/hashmap-entry.h"
 #include "src/base/logging.h"
 #include "src/base/small-vector.h"
@@ -314,7 +316,7 @@ AstStringConstants::AstStringConstants(Isolate* isolate,
     static const char data[] = str;                                         \
     base::Vector<const uint8_t> literal(                                    \
         reinterpret_cast<const uint8_t*>(data),                             \
-        static_cast<int>(arraysize(data) - 1));                             \
+        static_cast<int>(std::size(data) - 1));                             \
     IndirectHandle<InternalizedString> handle = isolate->factory()->name(); \
     uint32_t raw_hash_field = handle->raw_hash_field();                     \
     DCHECK_EQ(raw_hash_field,                                               \

@@ -8,6 +8,7 @@
 #include <stdarg.h>
 
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <optional>
 
@@ -1634,7 +1635,7 @@ bool IsSpecialIndex(Tagged<String> string,
   if (std::isnan(d)) return false;
   // Compute reverse string.
   char reverse_buffer[kBufferSize + 1];  // Result will be /0 terminated.
-  base::Vector<char> reverse_vector(reverse_buffer, arraysize(reverse_buffer));
+  base::Vector<char> reverse_vector(reverse_buffer, std::size(reverse_buffer));
   std::string_view reverse_string = DoubleToStringView(d, reverse_vector);
 
   if (reverse_string.length() != length) return false;

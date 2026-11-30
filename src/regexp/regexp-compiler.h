@@ -6,6 +6,7 @@
 #define V8_REGEXP_REGEXP_COMPILER_H_
 
 #include <bitset>
+#include <iterator>
 
 #include "include/v8config.h"
 #include "src/base/bit-field.h"
@@ -44,19 +45,19 @@ constexpr int kSpaceRanges[] = {
     '\t',   '\r' + 1, ' ',    ' ' + 1, 0x00A0, 0x00A1, 0x1680,
     0x1681, 0x2000,   0x200B, 0x2028,  0x202A, 0x202F, 0x2030,
     0x205F, 0x2060,   0x3000, 0x3001,  0xFEFF, 0xFF00, kRangeEndMarker};
-constexpr int kSpaceRangeCount = arraysize(kSpaceRanges);
+constexpr int kSpaceRangeCount = std::size(kSpaceRanges);
 
 constexpr int kWordRanges[] = {'0',     '9' + 1, 'A',     'Z' + 1,        '_',
                                '_' + 1, 'a',     'z' + 1, kRangeEndMarker};
-constexpr int kWordRangeCount = arraysize(kWordRanges);
+constexpr int kWordRangeCount = std::size(kWordRanges);
 constexpr int kDigitRanges[] = {'0', '9' + 1, kRangeEndMarker};
-constexpr int kDigitRangeCount = arraysize(kDigitRanges);
+constexpr int kDigitRangeCount = std::size(kDigitRanges);
 constexpr int kSurrogateRanges[] = {kLeadSurrogateStart,
                                     kLeadSurrogateStart + 1, kRangeEndMarker};
-constexpr int kSurrogateRangeCount = arraysize(kSurrogateRanges);
+constexpr int kSurrogateRangeCount = std::size(kSurrogateRanges);
 constexpr int kLineTerminatorRanges[] = {0x000A, 0x000B, 0x000D,         0x000E,
                                          0x2028, 0x202A, kRangeEndMarker};
-constexpr int kLineTerminatorRangeCount = arraysize(kLineTerminatorRanges);
+constexpr int kLineTerminatorRangeCount = std::size(kLineTerminatorRanges);
 
 // More makes code generation slower, less makes V8 benchmark score lower.
 constexpr uint32_t kMaxLookaheadForBoyerMoore = 8;

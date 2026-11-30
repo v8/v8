@@ -4,6 +4,7 @@
 
 #include "src/json/json-parser.h"
 
+#include <iterator>
 #include <optional>
 
 #include "hwy/highway.h"
@@ -463,8 +464,8 @@ bool JsonParser<Char>::IsSpecialString() {
   V("NaN")
   switch (length) {
 #define CASE(n)          \
-  case arraysize(n) - 1: \
-    return CompareCharsEqual(chars_ + offset, n, arraysize(n) - 1);
+  case std::size(n) - 1: \
+    return CompareCharsEqual(chars_ + offset, n, std::size(n) - 1);
     CASES(CASE)
     default:
       return false;
@@ -620,7 +621,7 @@ void JsonParser<Char>::ReportUnexpectedToken(
   MessageLocation location(script, pos, pos + 1);
   DirectHandle<Object> args[] = {arg, arg2, arg3};
   size_t num_args = 0;
-  while (num_args < arraysize(args) && !args[num_args].is_null()) {
+  while (num_args < std::size(args) && !args[num_args].is_null()) {
     ++num_args;
   }
   isolate()->ThrowAt(

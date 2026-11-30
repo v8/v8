@@ -8,6 +8,8 @@
 #include "src/parsing/scanner.h"
 // Include the non-inl header before the rest of the headers.
 
+#include <iterator>
+
 #include "src/parsing/keywords-gen.h"
 #include "src/strings/char-predicates-inl.h"
 #include "src/utils/utils.h"
@@ -239,7 +241,7 @@ static constexpr const uint8_t character_scan_flags[128] = {
 };
 
 inline bool CharCanBeKeyword(base::uc32 c) {
-  return static_cast<uint32_t>(c) < arraysize(character_scan_flags) &&
+  return static_cast<uint32_t>(c) < std::size(character_scan_flags) &&
          CanBeKeyword(character_scan_flags[c]);
 }
 
@@ -255,7 +257,7 @@ V8_INLINE Token::Value Scanner::ScanIdentifierOrKeywordInner() {
   bool escaped = false;
   bool can_be_keyword = true;
 
-  static_assert(arraysize(character_scan_flags) == kMaxAscii + 1);
+  static_assert(std::size(character_scan_flags) == kMaxAscii + 1);
   if (V8_LIKELY(static_cast<uint32_t>(c0_) <= kMaxAscii)) {
     if (V8_LIKELY(c0_ != '\\')) {
       can_be_keyword = CanBeKeywordStart(character_scan_flags[c0_]);
