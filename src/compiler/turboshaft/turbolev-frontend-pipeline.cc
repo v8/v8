@@ -368,6 +368,7 @@ struct PostHocPhase {
     }
     // Escape analysis.
     maglev::GraphMultiProcessor<maglev::ReturnedValueRepresentationSelector,
+                                maglev::DeoptCheckpointRemovalProcessor,
                                 maglev::AnyUseMarkingProcessor>
         processor(
             maglev::AnyUseMarkingProcessor{!v8_flags.turbolev_escape_analysis});

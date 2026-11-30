@@ -322,7 +322,7 @@ class LiveRangeAndNextUseProcessor {
     MarkJumpInputUses(node->id(), node->target(), state);
   }
   void MarkInputUses(CheckpointedJump* node, const ProcessingState& state) {
-    MarkJumpInputUses(node->id(), node->target(), state);
+    UNREACHABLE();
   }
   void MarkJumpInputUses(uint32_t use, BasicBlock* target,
                          const ProcessingState& state) {

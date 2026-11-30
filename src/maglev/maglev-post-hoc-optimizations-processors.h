@@ -231,6 +231,34 @@ constexpr bool CanBeStoreToNonEscapedObject() {
   return CanBeStoreToNonEscapedObject(NodeBase::opcode_of<NodeT>);
 }
 
+// Deopt checkpoints (CheckpointedJump, JumpLoop) only exist so that phi
+// untagging can attach their frame to the conversions it inserts. Once phi
+// untagging ran, drop them before subsequent post-hoc passes.
+class DeoptCheckpointRemovalProcessor {
+ public:
+  void PreProcessGraph(Graph* graph) {}
+  void PostProcessGraph(Graph* graph) {}
+  BlockProcessResult PreProcessBasicBlock(BasicBlock* block) {
+    return BlockProcessResult::kContinue;
+  }
+  BlockProcessResult PostProcessBasicBlock(BasicBlock* block) {
+    return BlockProcessResult::kContinue;
+  }
+  void PostPhiProcessing() {}
+
+  ProcessResult Process(CheckpointedJump* node, const ProcessingState& state) {
+    node->OverwriteWith<Jump>();
+    return ProcessResult::kRevisit;
+  }
+  ProcessResult Process(JumpLoop* node, const ProcessingState& state) {
+    node->DropDeoptCheckpoint();
+    return ProcessResult::kContinue;
+  }
+  ProcessResult Process(NodeBase* node, const ProcessingState& state) {
+    return ProcessResult::kContinue;
+  }
+};
+
 class AnyUseMarkingProcessor {
  public:
   // TODO(victorgomes): extract the escape analysis to a separate processor.
@@ -434,6 +462,9 @@ class DeadNodeSweepingProcessor {
 
   template <typename NodeT>
   ProcessResult Process(NodeT* node, const ProcessingState& state) {
+    if constexpr (NodeT::kProperties.is_deopt_checkpoint()) {
+      DCHECK(!node->properties().is_deopt_checkpoint());
+    }
     if constexpr (CanBeStoreToNonEscapedObject<NodeT>()) {
       if (V8_UNLIKELY(v8_flags.trace_maglev_escape_analysis) &&
           IsSweepableDeadNode(node)) {

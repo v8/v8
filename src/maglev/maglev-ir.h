@@ -11876,6 +11876,15 @@ class JumpLoop : public UnconditionalControlNodeT<JumpLoop> {
   static constexpr OpProperties kProperties =
       OpProperties::DeoptCheckpoint() | Base::kProperties;
 
+  // Un-shadow NodeTMixin::properties() (which statically returns kProperties)
+  // so callers observe the dropped DeoptCheckpoint in bitfield_.
+  using NodeBase::properties;
+  void DropDeoptCheckpoint() {
+    if (properties().has_eager_deopt_info()) {
+      set_properties(Base::kProperties);
+    }
+  }
+
   void SetValueLocationConstraints();
   void GenerateCode(MaglevAssembler*, const ProcessingState&);
 

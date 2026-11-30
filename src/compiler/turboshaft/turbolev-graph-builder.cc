@@ -4141,8 +4141,7 @@ class GraphBuildingNodeProcessor {
   }
   maglev::ProcessResult Process(maglev::CheckpointedJump* node,
                                 const maglev::ProcessingState& state) {
-    BuildJump(node->target());
-    return maglev::ProcessResult::kContinue;
+    UNREACHABLE();
   }
 
   maglev::ProcessResult Process(maglev::JumpLoop* node,

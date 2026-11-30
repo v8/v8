@@ -224,7 +224,7 @@ bool MaglevCompiler::Compile(LocalIsolate* local_isolate,
     }
     graph->UnwrapDeoptFrames();
     GraphMultiProcessor<ReturnedValueRepresentationSelector,
-                        AnyUseMarkingProcessor,
+                        DeoptCheckpointRemovalProcessor, AnyUseMarkingProcessor,
                         RegallocNodeInfoAllocationProcessor>
         processor;
     processor.ProcessGraph(graph);
