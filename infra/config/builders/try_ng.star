@@ -298,13 +298,6 @@ trybot_pair(
 )
 
 trybot_pair(
-    name = "v8_linux64_sticky_mark_bits_dbg",
-    cq_properties = CQ.OPTIONAL,
-    cq_compile_only_properties = CQ.BLOCK,
-    dimensions = {"os": "Ubuntu-22.04", "cpu": "x86-64"},
-)
-
-trybot_pair(
     name = "v8_linux64_rel",
     cq_properties = CQ.BLOCK,
     cq_branch_properties = CQ.OPTIONAL,

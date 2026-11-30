@@ -275,8 +275,6 @@ REDLINE_TUNABLE(kFlagsStressFlushCode, "flags.stress_flush_code", 0.05, 0, 1,
                 "probability of --stress-flush-code");
 REDLINE_TUNABLE(kFlagsNoFlushBytecode, "flags.no_flush_bytecode", 0.1, 0, 1,
                 "probability of --no-flush-bytecode");
-REDLINE_TUNABLE(kFlagsMinorMs, "flags.minor_ms", 0.1, 0, 1,
-                "probability of --minor-ms");
 REDLINE_TUNABLE(kFlagsScavengerChaosMode, "flags.scavenger_chaos_mode", 0.1, 0,
                 1,
                 "probability of --scavenger-chaos-mode, together with "
@@ -552,7 +550,6 @@ constexpr FuzzilliFlagEntry kFuzzilliFlagTable[] = {
      "--no-baseline-batch-compilation", 0, 0},
     {FuzzilliCond::kTop, FuzzilliDrawKind::kFlag, 0.8,
      "--no-lazy-feedback-allocation", 0, 0},
-    {FuzzilliCond::kTop, FuzzilliDrawKind::kFlag, 0.1, "--minor-ms", 0, 0},
     {FuzzilliCond::kTop, FuzzilliDrawKind::kFlag, 0.25, "--shared-strings", 0,
      0},
     {FuzzilliCond::kIfMaglev, FuzzilliDrawKind::kFlag, 0.1,
@@ -1791,7 +1788,6 @@ std::vector<std::string> RandomD8Flags(
               kFlagsRandomGcIntervalMin, kFlagsRandomGcIntervalMax);
   maybe(kFlagsStressFlushCode, "--stress-flush-code");
   maybe(kFlagsNoFlushBytecode, "--no-flush-bytecode");
-  maybe(kFlagsMinorMs, "--minor-ms");
   if (maybe(kFlagsScavengerChaosMode, "--scavenger-chaos-mode")) {
     add_value("--scavenger-chaos-mode-threshold",
               kFlagsScavengerChaosThresholdMin.AsInt(),

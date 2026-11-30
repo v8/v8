@@ -69,12 +69,6 @@ in_category(
         notify_owners = ["cbruni@chromium.org"],
         notifies = ["blamelist"],
     ),
-    experiment_builder(
-        name = "V8 Linux64 - sticky mark bits - debug",
-        parent_builder = "V8 Linux64 - sticky mark bits - debug builder",
-        parent_bucket = "ci",
-        notify_owners = ["bikineev@chromium.org", "omerkatz@chromium.org"],
-    ),
     experiment_builder_pair(
         name = "V8 Linux64 - undefined double - debug",
         triggered_by = [TRIGGER.FILTERED],

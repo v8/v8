@@ -114,7 +114,6 @@ ALL_VARIANT_FLAGS = {
         "--sparkplug",
         "--regexp-tier-up-ticks=0",
     ],
-    "minor_ms": ["--minor-ms"],
     "no_lfa": ["--no-lazy-feedback-allocation"],
     "no_memory_protection_keys": ["--no-memory-protection-keys"],
     # No optimization means disable all optimizations. OptimizeFunctionOnNextCall

@@ -147,9 +147,6 @@ public func v8ProcessArgs(config: ProcessArgsConfig, forSandbox: Bool) -> [Strin
     //
     // Future features that should sometimes be enabled.
     //
-    if probability(0.1) {
-        args.append("--minor-ms")
-    }
 
     // Enable the shared heap.
     if probability(0.25) {

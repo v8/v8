@@ -144,11 +144,6 @@ in_category(
         dimensions = {"os": "Ubuntu-22.04", "cpu": "x86-64"},
     ),
     main_multibranch_builder(
-        name = "V8 Linux64 - sticky mark bits - debug builder",
-        dimensions = {"os": "Ubuntu-22.04", "cpu": "x86-64"},
-        barrier = BARRIER.TREE_CLOSER,
-    ),
-    main_multibranch_builder(
         name = "V8 Linux64 - verify builtins",
         release_branches = True,
         dimensions = {"os": "Ubuntu-22.04", "cpu": "x86-64"},
