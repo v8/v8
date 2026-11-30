@@ -377,6 +377,12 @@ int FuzzWasmDeopt(base::Vector<const uint8_t> data, v8::Isolate* isolate) {
 
     ExecutionResult actual_result;
     if (exception) {
+      if (strcmp(exception.get(),
+                 "RangeError: Maximum call stack size exceeded") == 0) {
+        // Optimized frames can be larger than Liftoff frames, causing a stack
+        // overflow where the reference run didn't. Ignore this.
+        return -1;
+      }
       actual_result = exception.get();
     } else {
       actual_result = result_value;
