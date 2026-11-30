@@ -974,6 +974,11 @@ assert(!cppgc_enable_young_generation || cppgc_enable_caged_heap,
 assert(!cppgc_enable_pointer_compression || cppgc_enable_caged_heap,
        "Pointer compression in CppGC requires caged heap")
 
+assert(
+    !v8_enable_pointer_compression || v8_current_cpu != "x64" ||
+        !v8_support_la57 || cppgc_enable_caged_heap,
+    "Pointer compression on x64 requires the CppGC caged heap to support LA57")
+
 if (v8_enable_single_generation == true) {
   assert(
       v8_enable_unconditional_write_barriers || v8_disable_write_barriers,

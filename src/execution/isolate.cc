@@ -5034,6 +5034,14 @@ void Isolate::CheckIsolateLayout() {
                     Isolate, isolate_data_.external_pointer_table_)) ==
                 Internals::kIsolateExternalPointerTableOffset);
 
+  static_assert(
+      static_cast<int>(OFFSET_OF(Isolate, isolate_data_.cpp_heap_cage_base_)) ==
+      Internals::kIsolateCppHeapCageBaseOffset);
+
+  static_assert(static_cast<int>(OFFSET_OF(
+                    Isolate, isolate_data_.cpp_heap_pointer_table_)) ==
+                Internals::kIsolateCppHeapPointerTableOffset);
+
   static_assert(static_cast<int>(OFFSET_OF(
                     Isolate, isolate_data_.shared_external_pointer_table_)) ==
                 Internals::kIsolateSharedExternalPointerTableAddressOffset);

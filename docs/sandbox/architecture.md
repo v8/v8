@@ -125,6 +125,7 @@ JSDispatchEntry on x64 with LA57 (V8_TARGET_ARCH_X64 && V8_SUPPORT_LA57): 32 byt
 
 ### 4. `CppHeapPointerTable` (`src/sandbox/cppheap-pointer-table.h`)
 * Dedicated table (using 15-bit `CppHeapPointerTag`s) for references from V8 `JSObject` wrappers to Oilpan (`CppHeap`) C++ objects.
+* **x64 LA57 (`V8_COMPRESS_CPPHEAP_POINTERS`)**: Since a 57-bit pointer cannot fit alongside the 15-bit tag and 1-bit mark bit, regular entries store offsets from `CagedHeapBase` (requiring `cppgc_enable_caged_heap`) and evacuation entries store handle locations compressed relative to the V8 heap cage base.
 
 ---
 
