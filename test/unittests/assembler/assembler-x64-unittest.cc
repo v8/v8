@@ -3281,6 +3281,72 @@ TEST_F(AssemblerX64Test, AVX10RegisterCodes) {
 #endif  // V8_ENABLE_AVX10_1
 
 #ifdef V8_ENABLE_AVX10_1
+TEST_F(AssemblerX64Test, AVX10OpMaskRegisterCodes) {
+  CHECK_EQ(0, KRegister::k0.code());
+  CHECK_EQ(7, KRegister::k7.code());
+}
+
+TEST_F(AssemblerX64Test, AVX10Vcmpph) {
+  auto buffer = AllocateAssemblerBuffer();
+  Assembler masm(AssemblerOptions{}, buffer->CreateView());
+  // Encoding only: do not execute AVX10.1 instructions on the test host.
+  CpuFeatureScope fscope(&masm, AVX10_1, CpuFeatureScope::kDontCheckSupported);
+
+  __ vcmpph(KRegister::k1, xmm2, xmm1, 0x0);
+  __ vcmpph(KRegister::k1, xmm2, xmm1, 0x1);
+  __ vcmpph(KRegister::k1, xmm2, xmm1, 0x2);
+  __ vcmpph(KRegister::k1, xmm2, xmm1, 0x4);
+  __ vcmpph(KRegister::k3, ymm2, ymm1, 0x0);
+  __ vcmpph(KRegister::k1, xmm2, Operand(rbx, 64), 0x0);
+  __ vcmpph(KRegister::k1, ymm2, Operand(rbx, 128), 0x0);
+
+  int instruction_length = masm.pc_offset();
+  CodeDesc desc;
+  masm.GetCode(i_isolate(), &desc);
+  // Independently checked with LLVM's assembler: EVEX.NP.0F3A.W0 C2 /r ib.
+  // Keep one instruction per line.
+  // clang-format off
+  const uint8_t expected[] = {
+      // Opmask destination in ModR/M.reg, first source in EVEX.vvvv.
+      0x62, 0xf3, 0x6c, 0x08, 0xc2, 0xc9, 0x00,
+      0x62, 0xf3, 0x6c, 0x08, 0xc2, 0xc9, 0x01,
+      0x62, 0xf3, 0x6c, 0x08, 0xc2, 0xc9, 0x02,
+      0x62, 0xf3, 0x6c, 0x08, 0xc2, 0xc9, 0x04,
+      0x62, 0xf3, 0x6c, 0x28, 0xc2, 0xd9, 0x00,
+      // Compressed disp8: scale is 16 bytes for XMM, 32 for YMM.
+      0x62, 0xf3, 0x6c, 0x08, 0xc2, 0x4b, 0x04, 0x00,
+      0x62, 0xf3, 0x6c, 0x28, 0xc2, 0x4b, 0x04, 0x00};
+  // clang-format on
+  CHECK_EQ(static_cast<int>(sizeof(expected)), instruction_length);
+  CHECK_EQ(0, memcmp(expected, desc.buffer, sizeof(expected)));
+}
+
+TEST_F(AssemblerX64Test, AVX10Vpmovm2w) {
+  auto buffer = AllocateAssemblerBuffer();
+  Assembler masm(AssemblerOptions{}, buffer->CreateView());
+  CpuFeatureScope fscope(&masm, AVX10_1, CpuFeatureScope::kDontCheckSupported);
+
+  __ vpmovm2w(xmm3, KRegister::k1);
+  __ vpmovm2w(ymm3, KRegister::k1);
+  __ vpmovm2w(xmm3, KRegister::k7);
+
+  int instruction_length = masm.pc_offset();
+  CodeDesc desc;
+  masm.GetCode(i_isolate(), &desc);
+  // Independently checked with LLVM's assembler: EVEX.F3.0F38.W1 28 /r.
+  // EVEX.vvvv is reserved and encoded as all-ones.
+  // clang-format off
+  const uint8_t expected[] = {
+      0x62, 0xf2, 0xfe, 0x08, 0x28, 0xd9,
+      0x62, 0xf2, 0xfe, 0x28, 0x28, 0xd9,
+      0x62, 0xf2, 0xfe, 0x08, 0x28, 0xdf};
+  // clang-format on
+  CHECK_EQ(static_cast<int>(sizeof(expected)), instruction_length);
+  CHECK_EQ(0, memcmp(expected, desc.buffer, sizeof(expected)));
+}
+#endif  // V8_ENABLE_AVX10_1
+
+#ifdef V8_ENABLE_AVX10_1
 TEST_F(AssemblerX64Test, AVX10Vaddph) {
   auto buffer = AllocateAssemblerBuffer();
   Assembler masm(AssemblerOptions{}, buffer->CreateView());
@@ -3897,8 +3963,8 @@ TEST_F(AssemblerX64Test, AVX10TernaryLogic) {
   __ vpternlogq(xmm3, xmm2, xmm1, 0xca);
   __ vpternlogq(ymm3, ymm2, ymm1, 0xca);
   // Masking: {k1} merging and {k1}{z} zeroing.
-  __ vpternlogd(xmm3, xmm2, xmm1, 0x33, Assembler::k1);
-  __ vpternlogd(xmm3, xmm2, xmm1, 0x33, Assembler::k1, Assembler::kZeroing);
+  __ vpternlogd(xmm3, xmm2, xmm1, 0x33, KRegister::k1);
+  __ vpternlogd(xmm3, xmm2, xmm1, 0x33, KRegister::k1, Assembler::kZeroing);
 
   int instruction_length = masm.pc_offset();
   CodeDesc desc;

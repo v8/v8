@@ -386,15 +386,17 @@ void Assembler::emit_evex_byte2(VexW w, XMMRegister v, Operand rm,
 }
 
 // TODO(fanchen): support b(broadcast).
-void Assembler::emit_evex_byte3(VectorLength l, XMMRegister v, OpMask aaa,
+void Assembler::emit_evex_byte3(VectorLength l, XMMRegister v, KRegister aaa,
                                 MaskingType z) {
+  // Zeroing-masking with k0 (no mask) is an invalid encoding and raises #UD.
+  DCHECK_IMPLIES(z == kZeroing, aaa != KRegister::k0);
   uint8_t v1 = v.bit4() ? 0 : 0x8;
-  emit(z | (l << 3) | v1 | aaa);
+  emit(z | (l << 3) | v1 | aaa.code());
 }
 
 void Assembler::emit_evex_prefix(XMMRegister reg, XMMRegister vreg,
                                  XMMRegister rm, VectorLength l, SIMDPrefix pp,
-                                 LeadingOpcode mm, VexW w, OpMask aaa,
+                                 LeadingOpcode mm, VexW w, KRegister aaa,
                                  MaskingType z) {
   emit_evex_byte0();
   emit_evex_byte1(reg, rm, mm);
@@ -404,7 +406,7 @@ void Assembler::emit_evex_prefix(XMMRegister reg, XMMRegister vreg,
 
 void Assembler::emit_evex_prefix(XMMRegister reg, XMMRegister vreg, Operand rm,
                                  VectorLength l, SIMDPrefix pp,
-                                 LeadingOpcode mm, VexW w, OpMask aaa,
+                                 LeadingOpcode mm, VexW w, KRegister aaa,
                                  MaskingType z) {
   emit_evex_byte0();
   emit_evex_byte1(reg, rm, mm);

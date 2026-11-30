@@ -4656,7 +4656,7 @@ void Assembler::emit_sse_operand(XMMRegister reg, Operand adr,
 
 void Assembler::vinstr_evex(uint8_t op, XMMRegister dst, XMMRegister src1,
                             XMMRegister src2, SIMDPrefix pp, LeadingOpcode m,
-                            VexW w, OpMask mask, MaskingType z,
+                            VexW w, KRegister mask, MaskingType z,
                             CpuFeature feature) {
   DCHECK(IsEnabled(feature));
   EnsureSpace ensure_space(this);
@@ -4667,7 +4667,7 @@ void Assembler::vinstr_evex(uint8_t op, XMMRegister dst, XMMRegister src1,
 
 void Assembler::vinstr_evex(uint8_t op, XMMRegister dst, XMMRegister src1,
                             Operand src2, SIMDPrefix pp, LeadingOpcode m,
-                            VexW w, TupleType tuple_type, OpMask mask,
+                            VexW w, TupleType tuple_type, KRegister mask,
                             MaskingType z, CpuFeature feature) {
   DCHECK(IsEnabled(feature));
   EnsureSpace ensure_space(this);
@@ -4679,7 +4679,7 @@ void Assembler::vinstr_evex(uint8_t op, XMMRegister dst, XMMRegister src1,
 
 void Assembler::vinstr_evex(uint8_t op, YMMRegister dst, YMMRegister src1,
                             YMMRegister src2, SIMDPrefix pp, LeadingOpcode m,
-                            VexW w, OpMask mask, MaskingType z,
+                            VexW w, KRegister mask, MaskingType z,
                             CpuFeature feature) {
   DCHECK(IsEnabled(feature));
   EnsureSpace ensure_space(this);
@@ -4690,7 +4690,7 @@ void Assembler::vinstr_evex(uint8_t op, YMMRegister dst, YMMRegister src1,
 
 void Assembler::vinstr_evex(uint8_t op, YMMRegister dst, YMMRegister src1,
                             Operand src2, SIMDPrefix pp, LeadingOpcode m,
-                            VexW w, TupleType tuple_type, OpMask mask,
+                            VexW w, TupleType tuple_type, KRegister mask,
                             MaskingType z, CpuFeature feature) {
   DCHECK(IsEnabled(feature));
   EnsureSpace ensure_space(this);

@@ -763,7 +763,8 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
     kMap5 = 0x5,  // EVEX only (FP16).
     kMap6 = 0x6   // EVEX only (FP16).
   };
-  enum OpMask { k0 = 0x0, k1 = 0x1, k2 = 0x2 };
+  // EVEX masking type for the {z} bit; the mask register itself is passed
+  // separately as a {KRegister} (k0 selects no masking).
   enum MaskingType { kMerging = 0x0, kZeroing = 0x80 };
   enum TupleType {
     kFull,
@@ -1588,19 +1589,19 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
 
   void vinstr_evex(uint8_t op, XMMRegister dst, XMMRegister src1,
                    XMMRegister src2, SIMDPrefix pp, LeadingOpcode m, VexW w,
-                   OpMask mask = k0, MaskingType z = kMerging,
+                   KRegister mask = KRegister::k0, MaskingType z = kMerging,
                    CpuFeature feature = AVX10_1);
   void vinstr_evex(uint8_t op, XMMRegister dst, XMMRegister src1, Operand src2,
                    SIMDPrefix pp, LeadingOpcode m, VexW w, TupleType tuple_type,
-                   OpMask mask = k0, MaskingType z = kMerging,
+                   KRegister mask = KRegister::k0, MaskingType z = kMerging,
                    CpuFeature feature = AVX10_1);
   void vinstr_evex(uint8_t op, YMMRegister dst, YMMRegister src1,
                    YMMRegister src2, SIMDPrefix pp, LeadingOpcode m, VexW w,
-                   OpMask mask = k0, MaskingType z = kMerging,
+                   KRegister mask = KRegister::k0, MaskingType z = kMerging,
                    CpuFeature feature = AVX10_1);
   void vinstr_evex(uint8_t op, YMMRegister dst, YMMRegister src1, Operand src2,
                    SIMDPrefix pp, LeadingOpcode m, VexW w, TupleType tuple_type,
-                   OpMask mask = k0, MaskingType z = kMerging,
+                   KRegister mask = KRegister::k0, MaskingType z = kMerging,
                    CpuFeature feature = AVX10_1);
 
   // Compressed-displacement (disp8*N) scale factor N in bytes, per Intel SDM
@@ -2785,6 +2786,52 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
     emit(static_cast<uint8_t>(mode) | 0x8);
   }
 
+  // Packed FP16 compare: writes one bit per lane into an opmask register.
+  // {cmp} is a comparison predicate (see AVX_CMP_P below for the encodings
+  // shared with the packed-single compares). Unmasked and without SAE.
+  //
+  // EVEX.128.NP.0F3A.W0 C2 /r ib. The opmask destination occupies the ModR/M
+  // reg field, which encodes k0-k7 with the same bits as xmm0-xmm7, so the
+  // shared EVEX emitter can be reused (cf. {vpmovmskb}, which does the same
+  // for a general-purpose destination).
+  void vcmpph(KRegister dst, XMMRegister src1, XMMRegister src2, uint8_t cmp) {
+    vinstr_evex(0xc2, XMMRegister::from_code(dst.code()), src1, src2, kNoPrefix,
+                k0F3A, kW0);
+    emit(cmp);
+  }
+  void vcmpph(KRegister dst, XMMRegister src1, Operand src2, uint8_t cmp) {
+    vinstr_evex(0xc2, XMMRegister::from_code(dst.code()), src1, src2, kNoPrefix,
+                k0F3A, kW0, kFull);
+    emit(cmp);
+  }
+  void vcmpph(KRegister dst, YMMRegister src1, YMMRegister src2, uint8_t cmp) {
+    vinstr_evex(0xc2, YMMRegister::from_code(dst.code()), src1, src2, kNoPrefix,
+                k0F3A, kW0);
+    emit(cmp);
+  }
+  void vcmpph(KRegister dst, YMMRegister src1, Operand src2, uint8_t cmp) {
+    vinstr_evex(0xc2, YMMRegister::from_code(dst.code()), src1, src2, kNoPrefix,
+                k0F3A, kW0, kFull);
+    emit(cmp);
+  }
+
+  // Expand an opmask into a vector: each 16-bit lane of {dst} becomes all-ones
+  // or all-zeros according to the corresponding bit of {src}. This is the
+  // inverse of {vcmpph} and produces the all-ones/all-zeros lane masks that
+  // Wasm SIMD comparisons are defined to return.
+  //
+  // EVEX.128.F3.0F38.W1 28 /r. The opmask source occupies the ModR/M r/m
+  // field; EVEX.vvvv is reserved and must be all-ones, which is what passing
+  // xmm0/ymm0 as the (unused) second source encodes.
+  void vpmovm2w(XMMRegister dst, KRegister src) {
+    vinstr_evex(0x28, dst, xmm0, XMMRegister::from_code(src.code()), kF3, k0F38,
+                kW1);
+  }
+  void vpmovm2w(YMMRegister dst, KRegister src) {
+    vinstr_evex(0x28, dst, ymm0, YMMRegister::from_code(src.code()), kF3, k0F38,
+                kW1);
+  }
+
   // Packed FP16 FMA, without masking, broadcast, or embedded rounding.
   // The destination is also the first multiplicand: (+/- dst * src1) + src2.
   void vfmadd213ph(XMMRegister dst, XMMRegister src1, XMMRegister src2) {
@@ -2873,42 +2920,46 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
 
   // vpternlogd/q — bitwise ternary logic.
   void vpternlogd(XMMRegister dst, XMMRegister src1, XMMRegister src2,
-                  uint8_t imm8, OpMask mask = k0, MaskingType z = kMerging) {
+                  uint8_t imm8, KRegister mask = KRegister::k0,
+                  MaskingType z = kMerging) {
     vinstr_evex(0x25, dst, src1, src2, k66, k0F3A, kW0, mask, z);
     emit(imm8);
   }
   void vpternlogd(XMMRegister dst, XMMRegister src1, Operand src2, uint8_t imm8,
-                  OpMask mask = k0, MaskingType z = kMerging) {
+                  KRegister mask = KRegister::k0, MaskingType z = kMerging) {
     vinstr_evex(0x25, dst, src1, src2, k66, k0F3A, kW0, kFull, mask, z);
     emit(imm8);
   }
   void vpternlogd(YMMRegister dst, YMMRegister src1, YMMRegister src2,
-                  uint8_t imm8, OpMask mask = k0, MaskingType z = kMerging) {
+                  uint8_t imm8, KRegister mask = KRegister::k0,
+                  MaskingType z = kMerging) {
     vinstr_evex(0x25, dst, src1, src2, k66, k0F3A, kW0, mask, z);
     emit(imm8);
   }
   void vpternlogd(YMMRegister dst, YMMRegister src1, Operand src2, uint8_t imm8,
-                  OpMask mask = k0, MaskingType z = kMerging) {
+                  KRegister mask = KRegister::k0, MaskingType z = kMerging) {
     vinstr_evex(0x25, dst, src1, src2, k66, k0F3A, kW0, kFull, mask, z);
     emit(imm8);
   }
   void vpternlogq(XMMRegister dst, XMMRegister src1, XMMRegister src2,
-                  uint8_t imm8, OpMask mask = k0, MaskingType z = kMerging) {
+                  uint8_t imm8, KRegister mask = KRegister::k0,
+                  MaskingType z = kMerging) {
     vinstr_evex(0x25, dst, src1, src2, k66, k0F3A, kW1, mask, z);
     emit(imm8);
   }
   void vpternlogq(XMMRegister dst, XMMRegister src1, Operand src2, uint8_t imm8,
-                  OpMask mask = k0, MaskingType z = kMerging) {
+                  KRegister mask = KRegister::k0, MaskingType z = kMerging) {
     vinstr_evex(0x25, dst, src1, src2, k66, k0F3A, kW1, kFull, mask, z);
     emit(imm8);
   }
   void vpternlogq(YMMRegister dst, YMMRegister src1, YMMRegister src2,
-                  uint8_t imm8, OpMask mask = k0, MaskingType z = kMerging) {
+                  uint8_t imm8, KRegister mask = KRegister::k0,
+                  MaskingType z = kMerging) {
     vinstr_evex(0x25, dst, src1, src2, k66, k0F3A, kW1, mask, z);
     emit(imm8);
   }
   void vpternlogq(YMMRegister dst, YMMRegister src1, Operand src2, uint8_t imm8,
-                  OpMask mask = k0, MaskingType z = kMerging) {
+                  KRegister mask = KRegister::k0, MaskingType z = kMerging) {
     vinstr_evex(0x25, dst, src1, src2, k66, k0F3A, kW1, kFull, mask, z);
     emit(imm8);
   }
@@ -3612,15 +3663,16 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
   inline void emit_evex_byte1(XMMRegister reg, Operand rm, LeadingOpcode m);
   inline void emit_evex_byte2(VexW w, XMMRegister v, SIMDPrefix pp);
   inline void emit_evex_byte2(VexW w, XMMRegister v, Operand rm, SIMDPrefix pp);
-  inline void emit_evex_byte3(VectorLength l, XMMRegister v, OpMask aaa,
+  inline void emit_evex_byte3(VectorLength l, XMMRegister v, KRegister aaa,
                               MaskingType z);
   inline void emit_evex_prefix(XMMRegister reg, XMMRegister vreg,
                                XMMRegister rm, VectorLength l, SIMDPrefix pp,
-                               LeadingOpcode mm, VexW w, OpMask aaa = k0,
+                               LeadingOpcode mm, VexW w,
+                               KRegister aaa = KRegister::k0,
                                MaskingType z = kMerging);
   inline void emit_evex_prefix(XMMRegister reg, XMMRegister vreg, Operand rm,
                                VectorLength l, SIMDPrefix pp, LeadingOpcode mm,
-                               VexW w, OpMask aaa = k0,
+                               VexW w, KRegister aaa = KRegister::k0,
                                MaskingType z = kMerging);
 
   // Emit the ModR/M byte, and optionally the SIB byte and

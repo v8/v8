@@ -2329,10 +2329,25 @@ TEST_F(DisasmX64Test, DisasmX64CheckOutputAVX10) {
   COMPARE_INSTR("vpternlogq ymm19,ymm18,ymm17,0xca",
                 vpternlogq(ymm19, ymm18, ymm17, 0xca));
   COMPARE_INSTR("vpternlogd xmm3{k1},xmm2,xmm1,0x33",
-                vpternlogd(xmm3, xmm2, xmm1, 0x33, Assembler::k1));
+                vpternlogd(xmm3, xmm2, xmm1, 0x33, KRegister::k1));
   COMPARE_INSTR(
       "vpternlogd xmm3{k1}{z},xmm2,xmm1,0x33",
-      vpternlogd(xmm3, xmm2, xmm1, 0x33, Assembler::k1, Assembler::kZeroing));
+      vpternlogd(xmm3, xmm2, xmm1, 0x33, KRegister::k1, Assembler::kZeroing));
+
+  // vcmpph: opmask destination, high registers, reg-mem, and an imm8 >= 16
+  // that has no pseudo-op name.
+  COMPARE_INSTR("vcmpph k1,xmm2,xmm1,(eq)",
+                vcmpph(KRegister::k1, xmm2, xmm1, 0x00));
+  COMPARE_INSTR("vcmpph k7,ymm18,ymm17,(le)",
+                vcmpph(KRegister::k7, ymm18, ymm17, 0x02));
+  COMPARE_INSTR("vcmpph k1,xmm2,[rbx+0x40],(lt)",
+                vcmpph(KRegister::k1, xmm2, Operand(rbx, 64), 0x01));
+  COMPARE_INSTR("vcmpph k1,xmm2,xmm1,0x1d",
+                vcmpph(KRegister::k1, xmm2, xmm1, 0x1d));
+
+  // vpmovm2w: low and high destination registers.
+  COMPARE_INSTR("vpmovm2w xmm2,k1", vpmovm2w(xmm2, KRegister::k1));
+  COMPARE_INSTR("vpmovm2w ymm18,k7", vpmovm2w(ymm18, KRegister::k7));
 }
 #endif  // V8_ENABLE_AVX10_1
 

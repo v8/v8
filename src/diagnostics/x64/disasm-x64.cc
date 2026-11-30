@@ -1114,6 +1114,40 @@ int DisassemblerX64::AVXVectorInstruction(uint8_t* data) {
     }
     return static_cast<int>(current - data);
   }
+  if (is_evex() && evex_pp_none() && leading_0f3a() && opcode == 0xc2 &&
+      !evex_w() && (evex_byte3_ & 0xd7) == 0) {
+    // vcmpph k1,xmm2,xmm3/m128,imm8 (EVEX.NP.0F3A.W0 C2 /r ib). Only the
+    // unmasked, non-broadcast form without SAE is emitted; EVEX.z, L', b and
+    // aaa must be zero.
+    int mod, regop, rm;
+    get_modrm(*current, &mod, &regop, &rm);
+    AppendToBuffer("vcmpph %s,%s,", NameOfKRegister(regop & 0x7),
+                   NameOfAVXRegister(get_vreg()));
+    current += PrintRightEVEXOperand(current, TupleType::kFull);
+    uint8_t imm = *current;
+    current += 1;
+    if (imm < arraysize(cmp_pseudo_op)) {
+      AppendToBuffer(",(%s)", cmp_pseudo_op[imm]);
+    } else {
+      AppendToBuffer(",0x%x", imm);
+    }
+    return static_cast<int>(current - data);
+  }
+  if (is_evex() && evex_pp_f3() && leading_0f38() && opcode == 0x28 &&
+      evex_w() && (evex_byte3_ & 0xd7) == 0 && get_vreg() == 0) {
+    // vpmovm2w xmm1,k1 (EVEX.F3.0F38.W1 28 /r). The opmask source is in the
+    // ModR/M r/m field, which must be a register.
+    int mod, regop, rm;
+    get_modrm(*current, &mod, &regop, &rm);
+    if (mod == 3) {
+      AppendToBuffer("vpmovm2w %s,%s", NameOfAVXRegister(regop),
+                     NameOfKRegister(rm & 0x7));
+      current += 1;
+    } else {
+      UnimplementedInstruction();
+    }
+    return static_cast<int>(current - data);
+  }
   if (simd_prefix_66() && leading_0f38()) {
     int mod, regop, rm, vvvv = get_vreg();
     get_modrm(*current, &mod, &regop, &rm);

@@ -243,6 +243,17 @@ constexpr int kRegisterPassedArguments = arraysize(kCArgRegs);
 #define ALL_YMM_REGISTERS(V) YMM_REGISTERS(V)
 #endif  // V8_ENABLE_AVX10_1
 
+// AVX-512/AVX10 opmask registers.
+#define OPMASK_REGISTERS(V) \
+  V(k0)                     \
+  V(k1)                     \
+  V(k2)                     \
+  V(k3)                     \
+  V(k4)                     \
+  V(k5)                     \
+  V(k6)                     \
+  V(k7)
+
 #ifdef V8_TARGET_OS_WIN
 #define C_CALL_CALLEE_SAVE_REGISTERS rbx, rdi, rsi, r12, r13, r14, r15
 #define C_CALL_CALLEE_SAVE_FP_REGISTERS \
@@ -278,6 +289,34 @@ static_assert(static_cast<int>(kDoubleAfterLast) ==
                   static_cast<int>(kYMMAfterLast),
               "The number of XMM register codes must match the number of YMM "
               "register codes");
+
+enum OpMaskRegisterCode {
+#define REGISTER_CODE(R) kOpMaskCode_##R,
+  OPMASK_REGISTERS(REGISTER_CODE)
+#undef REGISTER_CODE
+      kOpMaskAfterLast
+};
+
+// AVX-512/AVX10 opmask register (k0-k7). An opmask register holds one bit per
+// vector lane. It is written by EVEX compare instructions (e.g. vcmpph), read
+// by mask-expansion instructions (e.g. vpmovm2w), and encoded in the EVEX.aaa
+// field to predicate a masked instruction, where k0 means "no masking".
+class KRegister : public RegisterBase<KRegister, kOpMaskAfterLast> {
+ public:
+  // Scoped as KRegister::k0..k7 rather than bare names in v8::internal, since
+  // k1, k2, ... are common local names and would trigger -Wshadow.
+#define DECLARE_REGISTER(R) static const KRegister R;
+  OPMASK_REGISTERS(DECLARE_REGISTER)
+#undef DECLARE_REGISTER
+
+ protected:
+  friend class RegisterBase<KRegister, kOpMaskAfterLast>;
+  explicit constexpr KRegister(int code) : RegisterBase(code) {}
+};
+
+ASSERT_TRIVIALLY_COPYABLE(KRegister);
+static_assert(sizeof(KRegister) <= sizeof(int),
+              "KRegister can efficiently be passed by value");
 
 class XMMRegister : public RegisterBase<XMMRegister, kDoubleAfterLast> {
  public:
@@ -350,10 +389,17 @@ constexpr DoubleRegister no_dreg = DoubleRegister::no_reg();
 ALL_YMM_REGISTERS(DECLARE_REGISTER)
 #undef DECLARE_REGISTER
 
+#define DECLARE_REGISTER(R)                 \
+  inline constexpr KRegister KRegister::R = \
+      KRegister::from_code(kOpMaskCode_##R);
+OPMASK_REGISTERS(DECLARE_REGISTER)
+#undef DECLARE_REGISTER
+
 // Define {RegisterName} methods for the register types.
 DEFINE_REGISTER_NAMES(Register, GENERAL_REGISTERS)
 DEFINE_REGISTER_NAMES(XMMRegister, ALL_XMM_REGISTERS)
 DEFINE_REGISTER_NAMES(YMMRegister, ALL_YMM_REGISTERS)
+DEFINE_REGISTER_NAMES(KRegister, OPMASK_REGISTERS)
 
 // Give alias names to registers for calling conventions.
 constexpr Register kStackPointerRegister = rsp;
