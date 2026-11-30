@@ -181,7 +181,7 @@ void StatisticsExtension::GetCounters(
       if (!Is<TrustedByteArray>(maybe_source_positions)) continue;
       Tagged<TrustedByteArray> source_positions =
           TrustedCast<TrustedByteArray>(maybe_source_positions);
-      if (source_positions->ulength().value() == 0) continue;
+      if (source_positions->length().value() == 0) continue;
       source_position_table_total += source_positions->AllocatedSize();
     }
   }

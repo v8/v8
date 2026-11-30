@@ -421,7 +421,8 @@ bool AddDescriptorsByTemplate(
     DirectHandle<NumberDictionary> elements_dictionary_template,
     DirectHandle<FixedArray> computed_properties,
     DirectHandle<JSObject> receiver, RuntimeArguments& args) {
-  uint32_t computed_properties_length = computed_properties->ulength().value();
+  const uint32_t computed_properties_length =
+      computed_properties->length().value();
 
   // Shallow-copy properties template.
   Handle<Dictionary> properties_dictionary =

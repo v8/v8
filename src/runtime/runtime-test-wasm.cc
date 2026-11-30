@@ -178,7 +178,7 @@ RUNTIME_FUNCTION(Runtime_CountUnoptimizedWasmToJSWrapper) {
     }
   }
   Tagged<ProtectedFixedArray> dispatch_tables = trusted_data->dispatch_tables();
-  uint32_t table_count = dispatch_tables->ulength().value();
+  const uint32_t table_count = dispatch_tables->length().value();
   for (uint32_t table_index = 0; table_index < table_count; ++table_index) {
     if (dispatch_tables->get(table_index) == Smi::zero()) continue;
     Tagged<WasmDispatchTable> table =
@@ -511,7 +511,7 @@ RUNTIME_FUNCTION(Runtime_GetWasmExceptionTagId) {
   CHECK(IsWasmExceptionTag(*tag));
   DirectHandle<TrustedFixedArray> tags_table(trusted_data->tags_table(),
                                              isolate);
-  uint32_t tags_table_len = tags_table->length().value();
+  const uint32_t tags_table_len = tags_table->length().value();
   for (uint32_t index = 0; index < tags_table_len; ++index) {
     if (tags_table->get(index) == *tag) return Smi::FromUInt(index);
   }

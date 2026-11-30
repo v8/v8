@@ -967,7 +967,7 @@ MaybeHandle<String> Factory::NewStringFromUtf8(
     DirectHandle<ByteArray> array, uint32_t start, uint32_t end,
     unibrow::Utf8Variant utf8_variant, AllocationType allocation) {
   DCHECK_LE(start, end);
-  DCHECK_LE(end, array->ulength().value());
+  DCHECK_LE(end, array->length().value());
   // {end - start} can never be more than what the Utf8Decoder can handle.
   static_assert(ByteArray::kMaxLength <= static_cast<uint32_t>(kMaxInt));
   auto peek_bytes = [&]() -> base::Vector<const uint8_t> {
@@ -2884,7 +2884,7 @@ Handle<JSObject> Factory::CopyJSObjectWithAllocationSite(
   SLOW_DCHECK(clone->GetElementsKind() == source->GetElementsKind());
   Tagged<FixedArrayBase> elements = source->elements();
   // Update elements if necessary.
-  if (elements->ulength().value() > 0) {
+  if (elements->length().value() > 0) {
     Tagged<FixedArrayBase> elem;
     if (elements->map() == *fixed_cow_array_map()) {
       elem = elements;
@@ -3082,7 +3082,8 @@ DirectHandle<WeakArrayList> Factory::CompactWeakArrayList(
   Tagged<WeakArrayList> raw_src = *src;
   Tagged<WeakArrayList> raw_result = *result;
   WriteBarrierModeScope mode = raw_result->GetWriteBarrierMode(no_gc);
-  uint32_t copy_to = 0, length = raw_src->length().value();
+  uint32_t copy_to = 0;
+  const uint32_t length = raw_src->length().value();
   for (uint32_t i = 0; i < length; i++) {
     Tagged<MaybeObject> element = raw_src->Get(i);
     if (element.IsCleared()) continue;
@@ -3103,7 +3104,7 @@ DirectHandle<PropertyArray> Factory::CopyPropertyArrayAndGrow(
 Handle<FixedArray> Factory::CopyFixedArrayUpTo(DirectHandle<FixedArray> array,
                                                uint32_t new_len,
                                                AllocationType allocation) {
-  DCHECK_LE(new_len, array->ulength().value());
+  DCHECK_LE(new_len, array->length().value());
   if (new_len == 0) return empty_fixed_array();
   Tagged<HeapObject> heap_object = AllocateRawFixedArray(new_len, allocation);
   DisallowGarbageCollection no_gc;
@@ -3121,14 +3122,14 @@ Handle<FixedArray> Factory::CopyFixedArrayUpTo(DirectHandle<FixedArray> array,
 }
 
 Handle<FixedArray> Factory::CopyFixedArray(Handle<FixedArray> array) {
-  if (array->ulength().value() == 0) return array;
+  if (array->length().value() == 0) return array;
   return CopyArrayWithMap(DirectHandle<FixedArray>(array),
                           direct_handle(array->map(), isolate()));
 }
 
 Handle<FixedDoubleArray> Factory::CopyFixedDoubleArray(
     Handle<FixedDoubleArray> array) {
-  const uint32_t len = array->ulength().value();
+  const uint32_t len = array->length().value();
   if (len == 0) return array;
   Handle<FixedDoubleArray> result =
       Cast<FixedDoubleArray>(NewFixedDoubleArray(len));
@@ -3660,7 +3661,7 @@ Handle<JSArray> Factory::NewJSArrayWithElements(
 Handle<JSArray> Factory::NewJSArrayWithUnverifiedElements(
     DirectHandle<FixedArrayBase> elements, ElementsKind elements_kind,
     uint32_t length, AllocationType allocation) {
-  DCHECK_LE(length, elements->ulength().value());
+  DCHECK_LE(length, elements->length().value());
   Tagged<NativeContext> native_context = isolate()->raw_native_context();
   Tagged<Map> map = native_context->GetInitialJSArrayMap(elements_kind);
   if (map.is_null()) {
@@ -3686,14 +3687,14 @@ DirectHandle<JSArray> Factory::NewJSArrayForTemplateLiteralArray(
     DirectHandle<FixedArray> cooked_strings,
     DirectHandle<FixedArray> raw_strings, int function_literal_id,
     int slot_id) {
-  const uint32_t raw_strings_len = raw_strings->ulength().value();
+  const uint32_t raw_strings_len = raw_strings->length().value();
   DirectHandle<JSArray> raw_object = NewJSArrayWithElements(
       raw_strings, PACKED_ELEMENTS, raw_strings_len, AllocationType::kOld);
   JSReceiver::SetIntegrityLevel(isolate(), raw_object, FROZEN, kThrowOnError)
       .ToChecked();
 
   DirectHandle<NativeContext> native_context = isolate()->native_context();
-  const uint32_t cooked_strings_len = cooked_strings->ulength().value();
+  const uint32_t cooked_strings_len = cooked_strings->length().value();
   auto template_object =
       Cast<TemplateLiteralObject>(NewJSArrayWithUnverifiedElements(
           direct_handle(native_context->js_array_template_literal_object_map(),
@@ -3868,10 +3869,10 @@ DirectHandle<SourceTextModule> Factory::NewSourceTextModule(
   DirectHandle<FixedArray> regular_exports =
       NewFixedArray(module_info->RegularExportCount());
   const uint32_t regular_imports_len =
-      module_info->regular_imports()->ulength().value();
+      module_info->regular_imports()->length().value();
   DirectHandle<FixedArray> regular_imports = NewFixedArray(regular_imports_len);
   const uint32_t requested_modules_length =
-      module_info->module_requests()->ulength().value();
+      module_info->module_requests()->length().value();
   DirectHandle<FixedArray> requested_modules =
       requested_modules_length > 0 ? NewFixedArray(requested_modules_length)
                                    : empty_fixed_array();
@@ -3912,7 +3913,7 @@ Handle<SyntheticModule> Factory::NewSyntheticModule(
     DirectHandle<Object> host_defined_options) {
   ReadOnlyRoots roots(isolate());
 
-  const uint32_t exports_len = export_names->ulength().value();
+  const uint32_t exports_len = export_names->length().value();
   DirectHandle<ObjectHashTable> exports =
       ObjectHashTable::New(isolate(), exports_len);
 

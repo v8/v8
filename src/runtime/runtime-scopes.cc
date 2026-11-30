@@ -161,7 +161,7 @@ RUNTIME_FUNCTION(Runtime_DeclareModuleExports) {
   DirectHandle<FixedArray> exports(
       Cast<SourceTextModule>(context->extension())->regular_exports(), isolate);
 
-  uint32_t length = declarations->ulength().value();
+  const uint32_t length = declarations->length().value();
   FOR_WITH_HANDLE_SCOPE(isolate, uint32_t i = 0, i, i < length, i++) {
     Tagged<Object> decl = declarations->get(i);
     int index;
@@ -204,7 +204,7 @@ RUNTIME_FUNCTION(Runtime_DeclareGlobals) {
       isolate);
 
   // Traverse the name/value pairs and set the properties.
-  uint32_t length = declarations->ulength().value();
+  const uint32_t length = declarations->length().value();
   FOR_WITH_HANDLE_SCOPE(isolate, uint32_t i = 0, i, i < length, i++) {
     Handle<Object> decl(declarations->get(i), isolate);
     Handle<String> name;

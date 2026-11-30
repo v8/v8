@@ -20,7 +20,7 @@ int WasmExportWrapperCache::CountWrappersForTesting(Isolate* isolate) {
   int num_wrappers = 0;
   Tagged<ProtectedWeakFixedArray> wrappers =
       isolate->heap()->js_to_wasm_wrappers();
-  const uint32_t wrappers_length = wrappers->ulength().value();
+  const uint32_t wrappers_length = wrappers->length().value();
   for (uint32_t i = kReservedSlots; i < wrappers_length; i += kSlotsPerEntry) {
     // Each entry consists of two array slots, for key and value:
     // If the key is Smi(kUnused), then the value is also Smi(kUnused).

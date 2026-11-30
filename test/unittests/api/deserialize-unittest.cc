@@ -1640,7 +1640,8 @@ TEST_F(MergeDeserializedCodeTest,
 
     i::Tagged<i::SharedFunctionInfo> top_sfi = GetSharedFunctionInfo(script);
     i::Tagged<i::Script> old_script = i::Cast<i::Script>(top_sfi->script());
-    for (uint32_t k = 0; k < old_script->infos()->ulength().value(); ++k) {
+    const uint32_t infos_len = old_script->infos()->length().value();
+    for (uint32_t k = 0; k < infos_len; ++k) {
       i::Tagged<i::HeapObject> ho;
       if (old_script->infos()->get(k).GetHeapObjectIfWeak(&ho) &&
           i::Is<i::SharedFunctionInfo>(ho)) {
@@ -2067,7 +2068,8 @@ TEST_F(MergeDeserializedCodeTest, UnpairedUncompiledSfiWithSmiSentinel) {
   auto age_all_compiled_sfis = [&](Local<Script> script) {
     i::Tagged<i::SharedFunctionInfo> top_sfi = GetSharedFunctionInfo(script);
     i::Tagged<i::Script> i_script = i::Cast<i::Script>(top_sfi->script());
-    for (uint32_t k = 0; k < i_script->infos()->ulength().value(); ++k) {
+    const uint32_t infos_len = i_script->infos()->length().value();
+    for (uint32_t k = 0; k < infos_len; ++k) {
       i::Tagged<i::HeapObject> ho;
       if (i_script->infos()->get(k).GetHeapObjectIfWeak(&ho) &&
           i::Is<i::SharedFunctionInfo>(ho)) {
@@ -2266,7 +2268,8 @@ TEST_F(MergeDeserializedCodeTest,
     // drops the only strong references to the nested SFIs (the outer constant
     // pools), so after GC the nested infos() slots become cleared and
     // subsequent lazy compilation will allocate *fresh* SFIs there.
-    for (uint32_t k = 0; k < old_infos->ulength().value(); ++k) {
+    const uint32_t old_infos_len = old_infos->length().value();
+    for (uint32_t k = 0; k < old_infos_len; ++k) {
       i::Tagged<i::MaybeObject> mo = old_infos->get(k);
       i::Tagged<i::HeapObject> ho;
       if (mo.GetHeapObjectIfWeak(&ho) && i::Is<i::SharedFunctionInfo>(ho)) {
@@ -2698,7 +2701,8 @@ TEST_F(MergeDeserializedCodeTest,
       // compilation cache).
       i::Tagged<i::Script> old_script =
           i::Cast<i::Script>(GetSharedFunctionInfo(script)->script());
-      for (uint32_t k = 0; k < old_script->infos()->ulength().value(); ++k) {
+      const uint32_t infos_len = old_script->infos()->length().value();
+      for (uint32_t k = 0; k < infos_len; ++k) {
         i::Tagged<i::HeapObject> ho;
         if (old_script->infos()->get(k).GetHeapObjectIfWeak(&ho) &&
             i::Is<i::SharedFunctionInfo>(ho)) {
@@ -2948,7 +2952,8 @@ TEST_F(MergeDeserializedCodeTest, ForegroundStandaloneEvalScopeInfo) {
           GetSharedFunctionInfo(make_outer.As<Function>())->script());
       bool saw_uncompiled_inner_with_si = false;
       bool saw_standalone_si = false;
-      for (uint32_t i = 1; i < s->infos()->ulength().value(); ++i) {
+      const uint32_t infos_len = s->infos()->length().value();
+      for (uint32_t i = 1; i < infos_len; ++i) {
         i::Tagged<i::HeapObject> obj;
         if (!s->infos()->get(i).GetHeapObjectIfWeak(&obj)) continue;
         if (i::Is<i::ScopeInfo>(obj)) {
@@ -2981,7 +2986,8 @@ TEST_F(MergeDeserializedCodeTest, ForegroundStandaloneEvalScopeInfo) {
           i::Cast<i::Script>(GetSharedFunctionInfo(merged)->script());
       i::Tagged<i::ScopeInfo> inner_si;
       i::Tagged<i::ScopeInfo> standalone_si;
-      for (uint32_t i = 1; i < s->infos()->ulength().value(); ++i) {
+      const uint32_t infos_len = s->infos()->length().value();
+      for (uint32_t i = 1; i < infos_len; ++i) {
         i::Tagged<i::HeapObject> obj;
         if (!s->infos()->get(i).GetHeapObjectIfWeak(&obj)) continue;
         if (i::Is<i::ScopeInfo>(obj)) {

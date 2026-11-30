@@ -693,7 +693,7 @@ RUNTIME_FUNCTION(Runtime_GetProperty) {
       if (IsDoubleElementsKind(elements_kind)) {
         if (Smi::ToInt(*key_obj) >=
             static_cast<int>(
-                lookup_start_object->elements()->ulength().value())) {
+                lookup_start_object->elements()->length().value())) {
           elements_kind = IsHoleyElementsKind(elements_kind) ? HOLEY_ELEMENTS
                                                              : PACKED_ELEMENTS;
           JSObject::TransitionElementsKind(isolate, lookup_start_object,
@@ -1416,7 +1416,7 @@ Maybe<bool> CollectPrivateMembersFromReceiver(
     }
   }
 
-  uint32_t keys_len = keys->ulength().value();
+  const uint32_t keys_len = keys->length().value();
   for (uint32_t i = 0; i < keys_len; ++i) {
     DirectHandle<Object> obj_key(keys->get(i), isolate);
     Handle<Symbol> symbol(Cast<Symbol>(*obj_key), isolate);

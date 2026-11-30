@@ -33,7 +33,7 @@ MaybeDirectHandle<ForInEnumeratorHolder> TryCreateEnumeratorHolder(
     if (!IsSmi(length) || Smi::ToInt(length) <= 0) return {};
     elem_len = static_cast<uint32_t>(Smi::ToInt(length));
   } else {
-    elem_len = object->elements()->ulength().value();
+    elem_len = object->elements()->length().value();
     if (elem_len == 0 || !Smi::IsValid(elem_len)) return {};
   }
 
@@ -48,7 +48,7 @@ MaybeDirectHandle<ForInEnumeratorHolder> TryCreateEnumeratorHolder(
       DirectHandle<DescriptorArray> descriptors(map->instance_descriptors(),
                                                 isolate);
       DirectHandle<FixedArray> keys(descriptors->enum_cache()->keys(), isolate);
-      if (static_cast<uint32_t>(enum_length) <= keys->ulength().value()) {
+      if (static_cast<uint32_t>(enum_length) <= keys->length().value()) {
         map->SetEnumLength(enum_length);
       } else {
         FastKeyAccumulator::InitializeFastPropertyEnumCache(isolate, map,

@@ -2725,7 +2725,7 @@ RUNTIME_FUNCTION(Runtime_GetBytecode) {
 
   DirectHandle<TrustedFixedArray> constant_pool(bytecode_array->constant_pool(),
                                                 isolate);
-  uint32_t cp_length = constant_pool->ulength().value();
+  const uint32_t cp_length = constant_pool->length().value();
   Handle<JSArray> constant_pool_array =
       isolate->factory()->NewJSArray(cp_length);
   for (uint32_t i = 0; i < cp_length; ++i) {
@@ -2737,7 +2737,7 @@ RUNTIME_FUNCTION(Runtime_GetBytecode) {
 
   DirectHandle<TrustedByteArray> handler_table(bytecode_array->handler_table(),
                                                isolate);
-  size_t ht_length = static_cast<size_t>(handler_table->ulength().value());
+  const size_t ht_length = static_cast<size_t>(handler_table->length().value());
   Handle<JSArrayBuffer> handler_table_buffer =
       isolate->factory()
           ->NewJSArrayBufferAndBackingStore(ht_length, InitializedFlag{false})

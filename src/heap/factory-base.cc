@@ -630,8 +630,8 @@ FactoryBase<Impl>::NewTemplateObjectDescription(
     DirectHandle<FixedArray> raw_strings,
     DirectHandle<FixedArray> cooked_strings) {
 #ifdef DEBUG
-  const uint32_t raw_strings_len = raw_strings->ulength().value();
-  const uint32_t cooked_strings_len = cooked_strings->ulength().value();
+  const uint32_t raw_strings_len = raw_strings->length().value();
+  const uint32_t cooked_strings_len = cooked_strings->length().value();
   DCHECK_EQ(raw_strings_len, cooked_strings_len);
   DCHECK_LT(0, raw_strings_len);
 #endif
@@ -1060,7 +1060,7 @@ inline Handle<String> FactoryBase<Impl>::SmiToString(Tagged<Smi> number,
   // LINT.IfChange(CheckPreallocatedNumberStrings)
   {
     DCHECK_EQ(kPreallocatedNumberStringTableSize,
-              preallocated_number_string_table()->ulength().value());
+              preallocated_number_string_table()->length().value());
     int index = number.value();
     if (static_cast<uint32_t>(index) < kPreallocatedNumberStringTableSize) {
       return handle(

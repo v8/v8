@@ -65,7 +65,7 @@ int LookupNamedCapture(Matcher name_matches,
   // internalized strings.
 
   int maybe_capture_index = -1;
-  const uint32_t named_capture_count = capture_name_map->ulength().value() >> 1;
+  const uint32_t named_capture_count = capture_name_map->length().value() >> 1;
   DCHECK_LE(static_cast<uint32_t>(index_in_val), named_capture_count);
   for (uint32_t j = static_cast<uint32_t>(index_in_val);
        j < named_capture_count; j++) {
@@ -1216,7 +1216,7 @@ DirectHandle<JSObject> ConstructNamedCaptureGroupsObject(
   DirectHandle<JSObject> groups =
       isolate->factory()->NewJSObjectWithNullProto();
 
-  const uint32_t named_capture_count = capture_map->ulength().value() >> 1;
+  const uint32_t named_capture_count = capture_map->length().value() >> 1;
   for (uint32_t i = 0; i < named_capture_count; i++) {
     const uint32_t name_ix = i * 2;
     const uint32_t index_ix = i * 2 + 1;
@@ -1263,7 +1263,7 @@ DirectHandle<FixedArray> CopyMatches(Isolate* isolate,
       matches, isolate->factory()->fixed_array_map());
   if (!has_named_captures) return copy;
 
-  const uint32_t length = copy->ulength().value();
+  const uint32_t length = copy->length().value();
   for (uint32_t i = 0; i < length; i++) {
     // Subject slices are encoded as smis; only matches carry captures.
     if (!IsJSArray(copy->get(i))) continue;
@@ -1274,9 +1274,9 @@ DirectHandle<FixedArray> CopyMatches(Isolate* isolate,
             elements, isolate->factory()->fixed_array_map());
     // The groups object is appended last, after match, captures, index and
     // subject. GetArgcForReplaceCallable counts the match itself as a capture.
-    DCHECK_EQ(new_elements->ulength().value(),
+    DCHECK_EQ(new_elements->length().value(),
               GetArgcForReplaceCallable(capture_count + 1, true));
-    const uint32_t groups_index = new_elements->ulength().value() - 1;
+    const uint32_t groups_index = new_elements->length().value() - 1;
     DCHECK(IsJSObject(new_elements->get(groups_index)));
     DirectHandle<JSObject> groups(
         Cast<JSObject>(new_elements->get(groups_index)), isolate);
@@ -1295,7 +1295,7 @@ DirectHandle<FixedArray> CopyMatches(Isolate* isolate,
 bool CachedMatchesBelongTo(Tagged<FixedArray> matches,
                            Tagged<NativeContext> native_context) {
   DisallowGarbageCollection no_gc;
-  const uint32_t length = matches->ulength().value();
+  const uint32_t length = matches->length().value();
   for (uint32_t i = 0; i < length; i++) {
     Tagged<Object> match = matches->get(i);
     if (!IsJSArray(match)) continue;

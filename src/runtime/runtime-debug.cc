@@ -583,7 +583,7 @@ RUNTIME_FUNCTION(Runtime_DebugGetLoadedScriptIds) {
   }
 
   // Convert the script objects to proper JS objects.
-  uint32_t instances_len = instances->ulength().value();
+  const uint32_t instances_len = instances->length().value();
   for (uint32_t i = 0; i < instances_len; i++) {
     DirectHandle<Script> script(Cast<Script>(instances->get(i)), isolate);
     instances->set(i, Smi::FromInt(script->id()));

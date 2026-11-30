@@ -162,7 +162,7 @@ MaybeHandle<JSObject> JSObjectWalkVisitor<ContextObject>::StructureWalk(
         DirectHandle<NameDictionary> dict(copy->property_dictionary(), isolate);
         DirectHandle<FixedArray> key_indices =
             NameDictionary::IterationIndices(isolate, dict);
-        uint32_t key_indices_len = key_indices->ulength().value();
+        const uint32_t key_indices_len = key_indices->length().value();
         for (uint32_t i = 0; i < key_indices_len; i++) {
           InternalIndex key_index(Smi::ToInt(key_indices->get(i)));
           Tagged<Object> raw = dict->ValueAt(key_index);
@@ -177,7 +177,7 @@ MaybeHandle<JSObject> JSObjectWalkVisitor<ContextObject>::StructureWalk(
     }
 
     // Assume non-arrays don't end up having elements.
-    if (copy->elements()->ulength().value() == 0) return copy;
+    if (copy->elements()->length().value() == 0) return copy;
   }
 
   // Deep copy own elements.
@@ -192,7 +192,7 @@ MaybeHandle<JSObject> JSObjectWalkVisitor<ContextObject>::StructureWalk(
     case HOLEY_ELEMENTS: {
       DirectHandle<FixedArray> elements(Cast<FixedArray>(copy->elements()),
                                         isolate);
-      uint32_t elements_len = elements->ulength().value();
+      const uint32_t elements_len = elements->length().value();
       if (elements->map() == ReadOnlyRoots(isolate).fixed_cow_array_map()) {
 #ifdef DEBUG
         for (uint32_t i = 0; i < elements_len; i++) {
@@ -745,7 +745,8 @@ Handle<JSObject> CreateArrayLiteral(
       copied_elements_values = constant_elements_values;
       if (DEBUG_BOOL) {
         auto fixed_array_values = Cast<FixedArray>(copied_elements_values);
-        uint32_t fixed_array_values_len = fixed_array_values->ulength().value();
+        const uint32_t fixed_array_values_len =
+            fixed_array_values->length().value();
         for (uint32_t i = 0; i < fixed_array_values_len; i++) {
           DCHECK(!IsFixedArray(fixed_array_values->get(i)));
         }
@@ -756,7 +757,8 @@ Handle<JSObject> CreateArrayLiteral(
       Handle<FixedArray> fixed_array_values_copy =
           isolate->factory()->CopyFixedArray(fixed_array_values);
       copied_elements_values = fixed_array_values_copy;
-      uint32_t fixed_array_values_len = fixed_array_values->ulength().value();
+      const uint32_t fixed_array_values_len =
+          fixed_array_values->length().value();
       for (uint32_t i = 0; i < fixed_array_values_len; i++) {
         Tagged<Object> value = fixed_array_values_copy->get(i);
         Tagged<HeapObject> value_heap_object;
@@ -784,7 +786,7 @@ Handle<JSObject> CreateArrayLiteral(
   }
   return isolate->factory()->NewJSArrayWithElements(
       copied_elements_values, constant_elements_kind,
-      copied_elements_values->ulength().value(), allocation);
+      copied_elements_values->length().value(), allocation);
 }
 
 template <typename LiteralHelper>

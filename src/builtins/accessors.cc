@@ -445,7 +445,7 @@ Handle<JSObject> GetFrameArguments(Isolate* isolate,
   DirectHandle<FixedArray> array = isolate->factory()->NewFixedArray(length);
 
   // Copy the parameters to the arguments object.
-  DCHECK_EQ(array->ulength().value(), length);
+  DCHECK_EQ(array->length().value(), length);
   for (uint32_t i = 0; i < length; i++) {
     Tagged<Object> value = frame->GetParameter(i);
     if (IsTheHole(value)) {
@@ -466,8 +466,8 @@ Handle<JSObject> GetFrameArguments(Isolate* isolate,
         ArgumentsFromDeoptInfo(frame, function_index);
     DirectHandle<FixedArray> elements_from_deopt_info(
         Cast<FixedArray>(arguments_from_deopt_info->elements()), isolate);
-    uint32_t common_length =
-        std::min(length, elements_from_deopt_info->ulength().value());
+    const uint32_t common_length =
+        std::min(length, elements_from_deopt_info->length().value());
     for (uint32_t i = 0; i < common_length; i++) {
       array->set(i, elements_from_deopt_info->get(i));
     }

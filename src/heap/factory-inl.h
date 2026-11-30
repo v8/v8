@@ -91,7 +91,7 @@ Handle<JSArray> Factory::NewJSArrayWithElements(
     DirectHandle<FixedArrayBase> elements, ElementsKind elements_kind,
     AllocationType allocation) {
   return NewJSArrayWithElements(elements, elements_kind,
-                                elements->ulength().value(), allocation);
+                                elements->length().value(), allocation);
 }
 
 Handle<JSObject> Factory::NewFastOrSlowJSObjectFromMap(

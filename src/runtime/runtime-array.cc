@@ -174,7 +174,7 @@ RUNTIME_FUNCTION(Runtime_GrowArrayElements) {
   if (value < 0) return Smi::zero();
   uint32_t index = static_cast<uint32_t>(value);
 
-  uint32_t capacity = object->elements()->ulength().value();
+  const uint32_t capacity = object->elements()->length().value();
 
   if (index >= capacity) {
     bool has_grown;
