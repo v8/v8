@@ -3731,4 +3731,105 @@ TEST_F(MergeDeserializedCodeTest, RecordScopeInfosDoesNotRaceStartPosition) {
   }
 }
 
+// Regression test: background compiler (JSHeapBroker) threads may read
+// immutable SFI fields (formal_parameter_count_, unique_id_) concurrently
+// while CompleteMergeInForeground runs SharedFunctionInfo::CopyFrom on an
+// uncompiled cached SFI.
+TEST_F(MergeDeserializedCodeTest, ConcurrentBrokerReadsDuringCopyFrom) {
+  i::v8_flags.merge_background_deserialized_script_with_compilation_cache.Set(
+      true);
+  i::v8_flags.flush_bytecode.Set(true);
+
+  constexpr char kSrc[] =
+      "function g(a, b) { return a + b; } globalThis.g = g;";
+  constexpr char kUrl[] = "http://example.com/copyfrom_broker_race.js";
+  auto cached_data = MakeCodeCache(kSrc, kUrl, "g(1, 2)");
+
+  {
+    IsolateAndContextScope scope(this);
+    i::Isolate* i_isolate = reinterpret_cast<i::Isolate*>(isolate());
+    PersistentScriptOrigin origin(isolate(), NewString(kUrl));
+    {
+      v8::HandleScope hs(isolate());
+      ScriptOrigin script_origin = origin.AsScriptOrigin();
+      Local<Script> script =
+          Script::Compile(context(), NewString(kSrc), &script_origin)
+              .ToLocalChecked();
+      CHECK(!script->Run(context()).IsEmpty());
+      i::SharedFunctionInfo::EnsureOldForTesting(GetSharedFunctionInfo(script));
+    }
+    FlushWithMajorGC(i_isolate);
+
+    auto task =
+        StartMergeTask(kSrc, origin.AsScriptOrigin(), cached_data.get());
+
+    // Keep cached_sfi non-moving across the merge while a background reader
+    // polls immutable fields concurrently with CopyFrom (as JSHeapBroker does).
+    std::atomic<bool> stop{false};
+    std::atomic<bool> started{false};
+
+    class BrokerReaderThread : public v8::base::Thread {
+     public:
+      BrokerReaderThread(i::Tagged<i::SharedFunctionInfo> sfi,
+                         int32_t expected_unique_id, std::atomic<bool>* started,
+                         std::atomic<bool>* stop)
+          : v8::base::Thread(Options("BrokerReaderThread")),
+            sfi_(sfi),
+            expected_unique_id_(expected_unique_id),
+            started_(started),
+            stop_(stop) {}
+      void Run() override {
+        started_->store(true, std::memory_order_release);
+        while (!stop_->load(std::memory_order_acquire)) {
+          CHECK_EQ(2, sfi_->internal_formal_parameter_count_without_receiver());
+          CHECK_EQ(3, sfi_->internal_formal_parameter_count_with_receiver());
+          CHECK_EQ(expected_unique_id_, sfi_->unique_id());
+        }
+      }
+
+     private:
+      i::Tagged<i::SharedFunctionInfo> sfi_;
+      int32_t expected_unique_id_;
+      std::atomic<bool>* started_;
+      std::atomic<bool>* stop_;
+    };
+
+    ScriptCompiler::Source source(NewString(kSrc), origin.AsScriptOrigin(),
+                                  cached_data.release(), task.release());
+    Local<Script> merged;
+    {
+      i::ManualGCScope manual_gc_scope(i_isolate);
+      i::AlwaysAllocateScopeForTesting always_allocate(i_isolate->heap());
+      v8::EscapableHandleScope hs(isolate());
+      Local<Function> g = context()
+                              ->Global()
+                              ->Get(context(), NewString("g"))
+                              .ToLocalChecked()
+                              .As<Function>();
+      i::Tagged<i::SharedFunctionInfo> cached_sfi = GetSharedFunctionInfo(g);
+      CHECK(!cached_sfi->is_compiled());
+      int32_t expected_unique_id = cached_sfi->unique_id();
+
+      BrokerReaderThread reader(cached_sfi, expected_unique_id, &started,
+                                &stop);
+      CHECK(reader.Start());
+      while (!started.load(std::memory_order_acquire)) {
+      }
+
+      merged =
+          hs.Escape(ScriptCompiler::Compile(context(), &source,
+                                            ScriptCompiler::kConsumeCodeCache)
+                        .ToLocalChecked());
+      stop.store(true, std::memory_order_release);
+      reader.Join();
+      CHECK(cached_sfi->is_compiled());
+      CHECK_EQ(expected_unique_id, cached_sfi->unique_id());
+    }
+
+    CHECK(!source.GetCachedData()->rejected);
+    CHECK(!merged->Run(context()).IsEmpty());
+    CHECK_EQ(3, Eval("g(1, 2)")->Int32Value(context()).FromJust());
+  }
+}
+
 }  // namespace v8

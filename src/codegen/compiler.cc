@@ -2835,13 +2835,6 @@ Handle<SharedFunctionInfo> BackgroundMergeTask::CompleteMergeInForeground(
             compiled_data_it->new_sfi->is_compiled()) {
           // Updating existing DebugInfos is not supported; skip merging
           // compiled data when an uncompiled SFI already has DebugInfo.
-          //
-          // The goal here is to copy every field except script from
-          // new_sfi to cached_sfi. The safest way to do so (including a DCHECK
-          // that no fields were skipped) is to first copy the script from
-          // cached_sfi to new_sfi, and then copy every field using CopyFrom.
-          compiled_data_it->new_sfi->set_script(sfi->script(kAcquireLoad),
-                                                kReleaseStore);
           MERGE_MODEL_STEP(FG_COPY_FROM);
           sfi->CopyFrom(*compiled_data_it->new_sfi, isolate);
         }
@@ -3021,6 +3014,7 @@ bool BackgroundCompileTask::FinalizeFunction(
                                  finalize_unoptimized_compilation_data_);
 
   // Move the compiled data from the placeholder SFI back to the real SFI.
+  DCHECK_EQ(input_shared_info->script(), result->script());
   input_shared_info->CopyFrom(*result, isolate);
 
   return true;
