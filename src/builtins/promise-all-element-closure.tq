@@ -160,7 +160,7 @@ transitioning macro PromiseAllResolveElementClosure<F: type>(
             kPromiseAllResolveElementValuesSlot) = kEmptyFixedArray;
 
     const valuesArray = NewJSArray(arrayMap, values);
-    Call(context, resolve, Undefined, valuesArray);
+    return Call(context, resolve, Undefined, valuesArray);
   }
   return Undefined;
 }

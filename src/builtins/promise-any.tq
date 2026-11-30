@@ -160,7 +160,8 @@ transitioning javascript builtin PromiseAnyRejectElementClosure(
         context,
         PromiseAnyRejectElementContextSlots::
             kPromiseAnyRejectElementCapabilitySlot);
-    Call(context, UnsafeCast<Callable>(capability.reject), Undefined, error);
+    return Call(
+        context, UnsafeCast<Callable>(capability.reject), Undefined, error);
   }
 
   // 12. Return undefined.
