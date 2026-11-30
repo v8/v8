@@ -25,6 +25,10 @@
   'wasm/*': [SKIP],
 }],  # not has_webassembly or variant == jitless
 
+['arch in (arm, riscv32, riscv64) or no_simd_hardware', {
+  'wasm/memory-fill-inline-overlapping': [SKIP],
+}],
+
 ['not has_turbofan or variant in (jitless, nooptimization)', {
   'crash/hole-fuzzing-payload-access': [SKIP],
   'crash/regress-562551197': [SKIP],

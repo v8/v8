@@ -5005,81 +5005,65 @@ class TurboshaftGraphBuildingInterface
         TrapId::kTrapMemOutOfBounds);
   }
 
-  void InlineMemFill(const WasmMemory* memory, V<WordPtr> offset,
-                     const V<Word32> value, V<WordPtr> size_op,
-                     int32_t bytes_to_copy) {
-    MemFillBoundsCheck(memory, offset, size_op);
-    // We've performed the bounds check above.
-    constexpr auto strategy = compiler::BoundsCheckResult::kDynamicallyChecked;
-
-    // Calculate the effective address of dst.
-    V<WordPtr> mem_start = MemStart(memory->index);
-    V<WordPtr> dst_base = __ WordPtrAdd(mem_start, offset);
-
-    // Build the value to store in both a simd register and scalar.
-    OpIndex scalar_val = __ Word32BitwiseAnd(value, 0xFF);
-    scalar_val =
-        __ Word32BitwiseOr(__ Word32ShiftLeft(scalar_val, 8), scalar_val);
-    scalar_val =
-        __ Word32BitwiseOr(__ Word32ShiftLeft(scalar_val, 16), scalar_val);
-
-    OpIndex simd_val =
-        CpuFeatures::SupportsSimd128()
-            ? __ Simd128Splat(
-                  value, compiler::turboshaft::Simd128SplatOp::Kind::kI8x16)
-            : OpIndex::Invalid();
-
-    // Use Simd128 if possible and for the vast bulk of the work.
-    base::SmallVector<MemoryRepresentation, 4> memory_reps;
-    if (CpuFeatures::SupportsSimd128()) {
-      memory_reps = base::SmallVector<MemoryRepresentation, 4>(
-          {MemoryRepresentation::Simd128(), MemoryRepresentation::Uint32(),
-           MemoryRepresentation::Uint16(), MemoryRepresentation::Uint8()});
-    } else {
-      memory_reps = base::SmallVector<MemoryRepresentation, 4>(
-          {MemoryRepresentation::Uint32(), MemoryRepresentation::Uint16(),
-           MemoryRepresentation::Uint8()});
+  void InlineMemFill(V<WordPtr> dst_base, V<Word32> value, int32_t size) {
+    constexpr auto kind = StoreOp::Kind::RawAligned().NotLoadEliminable();
+    int32_t offset = 0;
+    if (size >= kSimd128Size && CpuFeatures::SupportsSimd128()) {
+      OpIndex fill = __ Simd128Splat(
+          value, compiler::turboshaft::Simd128SplatOp::Kind::kI8x16);
+      while (offset + kSimd128Size <= size) {
+        __ Store(dst_base, fill, kind, MemoryRepresentation::Simd128(),
+                 kNoWriteBarrier, offset);
+        offset += kSimd128Size;
+      }
+      if (offset != size) {
+        // Overlap the previous store so the final vector ends at the boundary.
+        __ Store(dst_base, fill, kind, MemoryRepresentation::Simd128(),
+                 kNoWriteBarrier, size - kSimd128Size);
+      }
+      return;
     }
 
-    // Write to the destination.
-    int32_t store_bytes_remaining = bytes_to_copy;
-    int32_t store_offset = 0;
-    for (MemoryRepresentation mem_rep : memory_reps) {
-      StoreOp::Kind store_kind = GetMemoryAccessKind(mem_rep, strategy);
-      DCHECK_EQ(store_kind, StoreOp::Kind::RawAligned().NotLoadEliminable());
-      uint8_t bytes_per_store = mem_rep.SizeInBytes();
-      unsigned num_stores = store_bytes_remaining / mem_rep.SizeInBytes();
-      OpIndex val_to_store =
-          bytes_per_store == kSimd128Size ? simd_val : scalar_val;
-
-      for (unsigned i = 0; i < num_stores; ++i) {
-        __ Store(dst_base, OpIndex::Invalid(), val_to_store, store_kind,
-                 mem_rep, compiler::kNoWriteBarrier, store_offset);
-        store_offset += bytes_per_store;
-        store_bytes_remaining -= bytes_per_store;
+    V<Word32> scalar = value;
+    if (size >= 2) {
+      scalar = __ Word32BitwiseAnd(value, 0xff);
+      scalar = __ Word32BitwiseOr(__ Word32ShiftLeft(scalar, 8), scalar);
+      if (size >= 4) {
+        scalar = __ Word32BitwiseOr(__ Word32ShiftLeft(scalar, 16), scalar);
       }
     }
-    DCHECK_EQ(store_bytes_remaining, 0);
-    DCHECK_EQ(store_offset, bytes_to_copy);
+    for (MemoryRepresentation rep :
+         {MemoryRepresentation::Uint32(), MemoryRepresentation::Uint16(),
+          MemoryRepresentation::Uint8()}) {
+      int32_t width = rep.SizeInBytes();
+      while (offset + width <= size) {
+        __ Store(dst_base, scalar, kind, rep, kNoWriteBarrier, offset);
+        offset += width;
+      }
+    }
   }
 
   void MemoryFill(FullDecoder* decoder, const MemoryIndexImmediate& imm,
                   const Value& dst, const Value& value, const Value& size) {
-    AddressType address_type = imm.memory->address_type;
+    const WasmMemory* memory = imm.memory;
+    AddressType address_type = memory->address_type;
     V<WordPtr> dst_offset =
         MemoryAddressToUintPtrOrOOBTrap(address_type, dst.get<Word>());
     V<WordPtr> size_op =
         MemoryAddressToUintPtrOrOOBTrap(address_type, size.get<Word>());
+    MemFillBoundsCheck(memory, dst_offset, size_op);
+    V<WordPtr> dst_mem_start = MemStart(memory->index);
+    V<WordPtr> dst_base = __ WordPtrAdd(dst_mem_start, dst_offset);
 
     DCHECK_IMPLIES(!size.op.valid(), __ generating_unreachable_operations());
-    if ((v8_flags.wasm_bulkmem_inlining) &&
+    if (v8_flags.wasm_bulkmem_inlining &&
         !__ generating_unreachable_operations()) {
-      static constexpr uint32_t kMaxInlineBytes = 144;
+      static constexpr uint32_t kMaxInlineBytes = 256;
       if (SupportedOperations::HasFullUnalignedSupport()) {
         auto const_size =
             __ output_graph().Get(size.op).template TryCast<ConstantOp>();
         if (const_size && const_size->integral() <= kMaxInlineBytes) {
-          InlineMemFill(imm.memory, dst_offset, value.get<Word32>(), size_op,
+          InlineMemFill(dst_base, value.get<Word32>(),
                         static_cast<int32_t>(const_size->integral()));
           return;
         }
@@ -5088,20 +5072,10 @@ class TurboshaftGraphBuildingInterface
 
 #if V8_TARGET_ARCH_ARM64
     if (CpuFeatures::IsSupported(MOPS)) {
-      const WasmMemory* memory = imm.memory;
-      MemFillBoundsCheck(memory, dst_offset, size_op);
-      // Calculate the effective address of dst.
-      V<WordPtr> dst_mem_start = MemStart(memory->index);
-      V<WordPtr> dst_base = __ WordPtrAdd(dst_mem_start, dst_offset);
       __ MemoryFill(dst_base, value.get<Word32>(), size_op);
       return;
     }
 #endif  // V8_TARGET_ARCH_ARM64
-
-    const WasmMemory* memory = imm.memory;
-    MemFillBoundsCheck(memory, dst_offset, size_op);
-    V<WordPtr> dst_mem_start = MemStart(memory->index);
-    V<WordPtr> dst_base = __ WordPtrAdd(dst_mem_start, dst_offset);
 
     auto sig = FixedSizeSignature<MachineType>::Returns(MachineType::Pointer())
                    .Params(MachineType::Pointer(), MachineType::Int32(),
