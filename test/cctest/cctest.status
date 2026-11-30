@@ -291,9 +291,13 @@
   'test-streaming-compilation/SingleThreadedTestDeserializationBypassesCompilation': [SKIP],
   'test-streaming-compilation/SingleThreadedTestDeserializationFails': [SKIP],
   'test-streaming-compilation/SingleThreadedTestIncrementalCaching': [SKIP],
+  'test-streaming-compilation/SingleThreadedFinishStreamInApiInterruptIsDeferred': [SKIP],
+  'test-streaming-compilation/SingleThreadedTestDestroyDuringDeserializationFinish': [SKIP],
   'test-streaming-compilation/AsyncTestDeserializationFails': [SKIP],
   'test-streaming-compilation/AsyncTestDeserializationBypassesCompilation': [SKIP],
   'test-streaming-compilation/AsyncTestIncrementalCaching': [SKIP],
+  'test-streaming-compilation/AsyncFinishStreamInApiInterruptIsDeferred': [SKIP],
+  'test-streaming-compilation/AsyncTestDestroyDuringDeserializationFinish': [SKIP],
 
   # %ObserveNode tests rely on TurboFan.
   'test-calls-with-arraylike-or-spread/*': [SKIP],

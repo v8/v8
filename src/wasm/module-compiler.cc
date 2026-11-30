@@ -2462,7 +2462,8 @@ class AsyncStreamingProcessor final : public StreamingProcessor {
   void OnAbort() override;
 
   bool Deserialize(base::Vector<const uint8_t> module_bytes,
-                   base::OwnedVector<const uint8_t>& wire_bytes) override;
+                   base::OwnedVector<const uint8_t>& wire_bytes,
+                   bool can_finish_synchronously) override;
 
  private:
   void CommitCompilationUnits();
@@ -2972,21 +2973,40 @@ class AsyncCompileJob::PrepareNativeModule : public CompileStep {
 //==========================================================================
 class AsyncCompileJob::FinishCompilation : public CompileStep {
  public:
-  explicit FinishCompilation(std::shared_ptr<NativeModule> final_native_module)
-      : final_native_module_(std::move(final_native_module)) {}
+  explicit FinishCompilation(
+      std::shared_ptr<NativeModule> final_native_module,
+      IndirectHandle<WasmModuleObject> deserialized_module_object = {})
+      : final_native_module_(std::move(final_native_module)),
+        deserialized_module_object_(deserialized_module_object) {}
+
+  ~FinishCompilation() override {
+    GlobalHandles::Destroy(deserialized_module_object_.location());
+  }
 
  private:
   void RunInForeground(AsyncCompileJob* job) override {
     TRACE_COMPILE("(3) Compilation finished\n");
-    DCHECK_EQ(job->isolate_specific_info_.isolate_, Isolate::Current());
+    Isolate* isolate = job->isolate_specific_info_.isolate_;
+    DCHECK_EQ(isolate, Isolate::Current());
+    DirectHandle<WasmModuleObject> deserialized_module_object;
+    if (!deserialized_module_object_.is_null()) {
+      deserialized_module_object =
+          direct_handle(*deserialized_module_object_, isolate);
+      GlobalHandles::Destroy(deserialized_module_object_.location());
+      deserialized_module_object_ = {};
+    }
     // Then finalize and publish the generated module.
     // This invalidates the {AsyncCompileJob}.
-    bool cache_hit = final_native_module_ != job->new_native_module_;
-    std::move(*job).FinishCompile(std::move(final_native_module_), {},
-                                  cache_hit);
+    bool cache_hit = deserialized_module_object.is_null() &&
+                     final_native_module_ != job->new_native_module_;
+    std::move(*job).FinishCompile(std::move(final_native_module_),
+                                  deserialized_module_object, cache_hit);
   }
 
   std::shared_ptr<NativeModule> final_native_module_;
+  // Optional global handle for a cached module deserialized synchronously
+  // during streaming finish whose completion was deferred to a foreground task.
+  IndirectHandle<WasmModuleObject> deserialized_module_object_;
 };
 
 //==========================================================================
@@ -3261,9 +3281,7 @@ void AsyncStreamingProcessor::OnFinishedStream(
                                                   job_->compile_imports_);
       owns_cache_entry_ = false;
     }
-    // Calling {Failed} will invalidate the {AsyncCompileJob} and delete {this}.
-    HandleScope handle_scope(isolate);
-    std::move(*job_).Failed();
+    job_->DoSync<AsyncCompileJob::Fail>();
     return;
   }
 
@@ -3295,13 +3313,6 @@ void AsyncStreamingProcessor::OnFinishedStream(
         false /* functions_are_validated_ */, code_size_estimate);
     return;
   }
-
-  // We have to open a HandleScope and prepare the Context for
-  // CreateNativeModule, PrepareRuntimeObjects and FinishCompile as this is a
-  // callback from the embedder.
-  HandleScope scope(isolate);
-  SaveAndSwitchContext saved_context(
-      isolate, *job_->isolate_specific_info_.native_context_);
 
   // Record the size of the wire bytes and the number of functions. In
   // synchronous and asynchronous (non-streaming) compilation, this happens in
@@ -3348,19 +3359,23 @@ void AsyncStreamingProcessor::OnFinishedStream(
     final_native_module = GetWasmEngine()->UpdateNativeModuleCache(
         failed, job_->new_native_module_, isolate);
     owns_cache_entry_ = false;
-    cache_hit = final_native_module != job_->new_native_module_;
-    // We finally call {Failed} or {FinishCompile}, which will invalidate the
-    // {AsyncCompileJob} and delete {this}.
     if (failed) {
       SetCrashKey("CompilationState failed");
-      std::move(*job_).Failed();
+      job_->DoSync<AsyncCompileJob::Fail>();
       return;
     }
   }
 
   if (needs_finish) {
-    std::move(*job_).FinishCompile(std::move(final_native_module), {},
-                                   cache_hit);
+    // Always defer completion to a non-nestable foreground task. Embedders
+    // such as Blink can call `WasmStreaming::Finish` inside an API interrupt
+    // (crbug.com/580857997) or while author script is forbidden via
+    // `blink::ScriptForbiddenScope` (which does not set V8's
+    // `DisallowJavascriptExecutionScope`, see crbug.com/590127500), where
+    // resolving compilation promises or running instantiation JS synchronously
+    // on the `Finish` call stack is unsafe.
+    job_->DoSync<AsyncCompileJob::FinishCompilation>(
+        std::move(final_native_module));
   }
 }
 
@@ -3382,7 +3397,8 @@ void AsyncStreamingProcessor::OnAbort() {
 
 bool AsyncStreamingProcessor::Deserialize(
     base::Vector<const uint8_t> module_bytes,
-    base::OwnedVector<const uint8_t>& wire_bytes) {
+    base::OwnedVector<const uint8_t>& wire_bytes,
+    bool can_finish_synchronously) {
   TRACE_EVENT("v8.wasm", "wasm.Deserialize");
   Isolate* isolate = job_->isolate_specific_info_.isolate_;
   std::optional<TimedHistogramScope> time_scope;
@@ -3410,10 +3426,28 @@ bool AsyncStreamingProcessor::Deserialize(
   CppGCManaged<NativeModule>::Ptr deserialized_native_module =
       module_object->native_module();
   job_->wire_bytes_ = ModuleWireBytes(deserialized_native_module->wire_bytes());
-  // Calling {FinishCompile} deletes the {AsyncCompileJob} and {this}.
-  std::move(*job_).FinishCompile(
-      std::move(deserialized_native_module).as_shared_ptr(), module_object,
-      false);
+  // Only `WasmModuleCompilation::Finish` sets `can_finish_synchronously`
+  // because Node.js (`DeserializeWasmModule`) relies on synchronous completion
+  // when cached bytes are accepted, and `WasmModuleCompilation` invokes a C++
+  // callback without resolving JS promises or instantiating the module.
+  // `WasmStreaming::Finish` (`can_finish_synchronously == false`) must always
+  // defer to a non-nestable foreground task because embedders like Blink can
+  // call `Finish` inside `blink::ScriptForbiddenScope` without setting V8's
+  // `DisallowJavascriptExecutionScope` (crbug.com/590127500), and even
+  // `WasmModuleCompilation` must defer inside an API interrupt or
+  // `DisallowJavascriptExecutionScope` (crbug.com/580857997).
+  if (can_finish_synchronously && !isolate->is_executing_api_interrupt() &&
+      isolate->is_javascript_execution_allowed()) {
+    std::move(*job_).FinishCompile(
+        std::move(deserialized_native_module).as_shared_ptr(), module_object,
+        /*cache_hit=*/false);
+  } else {
+    IndirectHandle<WasmModuleObject> global_module_object =
+        isolate->global_handles()->Create(*module_object);
+    job_->DoSync<AsyncCompileJob::FinishCompilation>(
+        std::move(deserialized_native_module).as_shared_ptr(),
+        global_module_object);
+  }
   return true;
 }
 
