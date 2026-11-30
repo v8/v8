@@ -56,9 +56,10 @@ bool SerializerDeserializer::CanBeDeferred(Tagged<HeapObject> o,
   // * Internalized strings cannot be deferred as they might be
   //   converted to thin strings during post processing, at which point forward
   //   references to the now-thin string will already have been written.
-  // * JS objects with embedder fields cannot be deferred because the
-  //   serialize/deserialize callbacks need the back reference immediately to
-  //   identify the object.
+  // * JS objects with embedder fields and API wrapper objects cannot be
+  //   deferred because the serialize/deserialize callbacks need the back
+  //   reference immediately to identify the object. An API wrapper object
+  //   needs no embedder fields to have its callback run.
   // * ByteArray cannot be deferred as JSTypedArray needs the base_pointer
   //   ByteArray immediately if it's on heap.
   // * JSArrayBuffer and JSTypedArray cannot be deferred because their
@@ -69,7 +70,8 @@ bool SerializerDeserializer::CanBeDeferred(Tagged<HeapObject> o,
   // were resolved after object post processing?
   return !IsInternalizedString(o) &&
          !(IsJSObject(o) && Cast<JSObject>(o)->GetEmbedderFieldCount() > 0) &&
-         !IsByteArray(o) && !IsJSArrayBuffer(o) && !IsJSTypedArray(o);
+         !IsJSApiWrapperObject(o) && !IsByteArray(o) && !IsJSArrayBuffer(o) &&
+         !IsJSTypedArray(o);
 }
 
 }  // namespace internal
