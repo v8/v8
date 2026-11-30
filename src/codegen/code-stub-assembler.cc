@@ -22,6 +22,7 @@
 #include "src/execution/frame-constants.h"
 #include "src/execution/frames-inl.h"
 #include "src/execution/frames.h"
+#include "src/execution/messages.h"
 #include "src/execution/protectors.h"
 #include "src/heap/heap-inl.h"  // For MutablePage. TODO(jkummerow): Drop.
 #include "src/heap/mutable-page.h"
@@ -8399,6 +8400,22 @@ TNode<BoolT> CodeStubAssembler::IsExecutionTerminating() {
   return TaggedEqual(pending_message,
                      LoadRoot(RootIndex::kTerminationException));
 }
+
+#ifdef DEBUG
+void CodeStubAssembler::AssertIsStackOverflowError(TNode<Context> context,
+                                                   TNode<Object> exception) {
+  CSA_DCHECK(this, TaggedIsNotSmi(exception));
+  CSA_DCHECK(this, HasInstanceType(CAST(exception), JS_ERROR_TYPE));
+  TNode<Object> message = GetProperty(context, CAST(exception),
+                                      isolate()->factory()->message_string());
+  TNode<String> expected = StringConstant(
+      MessageFormatter::TemplateString(MessageTemplate::kStackOverflow));
+  CSA_DCHECK(this,
+             TaggedEqual(CallRuntime(Runtime::kStringEqual, NoContextConstant(),
+                                     message, expected),
+                         TrueConstant()));
+}
+#endif
 
 TNode<Object> CodeStubAssembler::GetContinuationPreservedEmbedderData() {
   TNode<ExternalReference> continuation_data =

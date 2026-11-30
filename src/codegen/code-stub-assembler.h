@@ -2939,6 +2939,11 @@ class V8_EXPORT_PRIVATE CodeStubAssembler
   TNode<Object> GetContinuationPreservedEmbedderData();
   void SetContinuationPreservedEmbedderData(TNode<Object> value);
 
+#ifdef DEBUG
+  void AssertIsStackOverflowError(TNode<Context> context,
+                                  TNode<Object> exception);
+#endif
+
   // Type checks.
   // Check whether the map is for an object with special properties, such as a
   // JSProxy or an object with interceptors.

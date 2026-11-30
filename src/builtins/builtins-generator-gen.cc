@@ -20,13 +20,6 @@ class GeneratorBuiltinsAssembler : public CodeStubAssembler {
       : CodeStubAssembler(state) {}
 
  protected:
-  // Currently, AsyncModules in V8 are built on top of JSAsyncFunctionObjects
-  // with an initial yield. Thus, we need some way to 'resume' the
-  // underlying JSAsyncFunctionObject owned by an AsyncModule. To support this
-  // the body of resume is factored out below, and shared by JSGeneratorObject
-  // prototype methods as well as AsyncModuleEvaluate. The only difference
-  // between AsyncModuleEvaluate and JSGeneratorObject::PrototypeNext is
-  // the expected receiver.
   void InnerResume(CodeStubArguments* args, TNode<JSGeneratorObject> receiver,
                    TNode<Object> value, TNode<Context> context,
                    JSGeneratorObject::ResumeMode resume_mode,
@@ -151,26 +144,6 @@ void GeneratorBuiltinsAssembler::GeneratorPrototypeResume(
                          method_name);
   TNode<JSGeneratorObject> generator = CAST(receiver);
   InnerResume(args, generator, value, context, resume_mode, method_name);
-}
-
-TF_BUILTIN(AsyncModuleEvaluate, GeneratorBuiltinsAssembler) {
-  const int kValueArg = 0;
-
-  auto argc = UncheckedParameter<Int32T>(Descriptor::kJSActualArgumentsCount);
-  CodeStubArguments args(this, argc);
-
-  TNode<Object> receiver = args.GetReceiver();
-  TNode<Object> value = args.GetOptionalArgumentValue(kValueArg);
-  auto context = Parameter<Context>(Descriptor::kContext);
-
-  // AsyncModules act like JSAsyncFunctions. Thus we check here
-  // that the {receiver} is a JSAsyncFunction.
-  char const* const method_name = "[AsyncModule].evaluate";
-  ThrowIfNotInstanceType(context, receiver, JS_ASYNC_FUNCTION_OBJECT_TYPE,
-                         method_name);
-  TNode<JSAsyncFunctionObject> async_function = CAST(receiver);
-  InnerResume(&args, async_function, value, context, JSGeneratorObject::kNext,
-              method_name);
 }
 
 // https://tc39.es/ecma262/#sec-generator.prototype.next

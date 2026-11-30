@@ -1356,8 +1356,7 @@ MaybeDirectHandle<Object> SourceTextModule::InnerExecuteAsyncModule(
   async_function_object->set_promise(*capability);
   DirectHandle<JSFunction> resume(
       isolate->native_context()->async_module_evaluate_internal(), isolate);
-  return Execution::TryCall(isolate, resume, async_function_object, {},
-                            Execution::MessageHandling::kKeepPending, nullptr);
+  return Execution::Call(isolate, resume, async_function_object, {});
 }
 
 bool SourceTextModule::ExecuteModule(
