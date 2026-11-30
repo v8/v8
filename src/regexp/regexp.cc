@@ -1511,7 +1511,7 @@ bool RegExpImpl::Compile(Isolate* isolate, Zone* zone, CompileData* data,
       auto bytecode = CheckedCast<TrustedByteArray>(result.code);
       std::unique_ptr<char[]> pattern_cstring =
           re_data->escaped_source()->ToCString();
-      RegExpBytecodeDisassemble(bytecode->begin(), bytecode->ulength().value(),
+      RegExpBytecodeDisassemble(bytecode->begin(), bytecode->length().value(),
                                 pattern_cstring.get());
     }
 #endif
@@ -1798,7 +1798,7 @@ void ResultsCache::Enter(Isolate* isolate, DirectHandle<String> key_string,
   }
   // If the array is a reasonably short list of substrings, convert it into a
   // list of internalized strings.
-  uint32_t value_array_len = value_array->ulength().value();
+  const uint32_t value_array_len = value_array->length().value();
   if (type == STRING_SPLIT_SUBSTRINGS && value_array_len < 100) {
     for (uint32_t i = 0; i < value_array_len; i++) {
       DirectHandle<String> str(Cast<String>(value_array->get(i)), isolate);
@@ -1856,7 +1856,7 @@ void ResultsCache_MatchGlobalAtom::TryInsert(Isolate* isolate,
   DCHECK(Smi::IsValid(last_match_index));
   if (!IsSlicedString(subject)) return;
   Tagged<FixedArray> cache = isolate->heap()->regexp_match_global_atom_cache();
-  DCHECK_EQ(cache->ulength().value(), kSize);
+  DCHECK_EQ(cache->length().value(), kSize);
   cache->set(kSubjectIndex, subject);
   cache->set(kPatternIndex, pattern);
   cache->set(kNumberOfMatchesIndex, Smi::FromUInt(number_of_matches));
@@ -1870,7 +1870,7 @@ bool ResultsCache_MatchGlobalAtom::TryGet(
     Tagged<SlicedString>* cached_subject_out) {
   DisallowGarbageCollection no_gc;
   Tagged<FixedArray> cache = isolate->heap()->regexp_match_global_atom_cache();
-  DCHECK_EQ(cache->ulength().value(), kSize);
+  DCHECK_EQ(cache->length().value(), kSize);
 
   if (!IsSlicedString(subject)) return false;
   if (pattern != cache->get(kPatternIndex)) return false;

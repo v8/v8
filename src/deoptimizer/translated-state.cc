@@ -2895,7 +2895,7 @@ void TranslatedState::StoreMaterializedValuesAndDeopt(JavaScriptFrame* frame) {
     new_store = true;
   }
 
-  CHECK_EQ(length, previously_materialized_objects->ulength().value());
+  CHECK_EQ(length, previously_materialized_objects->length().value());
 
   bool value_changed = false;
   for (uint32_t i = 0; i < length; i++) {
@@ -2958,7 +2958,7 @@ void TranslatedState::UpdateFromPreviouslyMaterializedObjects() {
   DirectHandle<Object> marker = isolate_->factory()->arguments_marker();
 
   uint32_t length = base::checked_cast<uint32_t>(object_positions_.size());
-  CHECK_EQ(length, previously_materialized_objects->ulength().value());
+  CHECK_EQ(length, previously_materialized_objects->length().value());
 
   for (uint32_t i = 0; i < length; i++) {
     // For a previously materialized objects, inject their value into the

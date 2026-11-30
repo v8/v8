@@ -718,7 +718,7 @@ template <typename IsolateT>
 void EnsureInfosArrayOnScript(DirectHandle<Script> script,
                               ParseInfo* parse_info, IsolateT* isolate) {
   DCHECK(parse_info->flags().is_toplevel());
-  uint32_t script_infos_len = script->infos()->ulength().value();
+  const uint32_t script_infos_len = script->infos()->length().value();
   if (script_infos_len > 0) {
     DCHECK_EQ(script_infos_len,
               static_cast<uint32_t>(parse_info->max_info_id() + 1));
@@ -2406,14 +2406,14 @@ class ConstantPoolPointerForwarder {
   }
 
   void IterateConstantPool(Tagged<TrustedFixedArray> constant_pool) {
-    uint32_t length = constant_pool->ulength().value();
+    const uint32_t length = constant_pool->length().value();
     for (uint32_t i = 0; i < length; ++i) {
       IterateConstantPoolEntry(constant_pool, i);
     }
   }
 
   void IterateConstantPoolNestedArray(Tagged<FixedArray> nested_array) {
-    uint32_t length = nested_array->ulength().value();
+    const uint32_t length = nested_array->length().value();
     for (uint32_t i = 0; i < length; ++i) {
       IterateConstantPoolEntry(nested_array, i);
     }
@@ -2482,7 +2482,7 @@ void VerifyConstantPoolEntry(Tagged<Object> entry, DirectHandle<Script> script,
     }
   } else if (Is<FixedArray>(entry)) {
     Tagged<FixedArray> nested = Cast<FixedArray>(entry);
-    uint32_t nested_len = nested->ulength().value();
+    const uint32_t nested_len = nested->length().value();
     for (uint32_t idx = 0; idx < nested_len; ++idx) {
       VerifyConstantPoolEntry(nested->get(idx), script, verify_scope_info);
     }
@@ -2515,7 +2515,7 @@ void VerifyCodeMerge(Isolate* isolate, DirectHandle<Script> script) {
       scope_info = scope_info->OuterScopeInfo();
     }
   };
-  uint32_t script_infos_len = script->infos()->ulength().value();
+  const uint32_t script_infos_len = script->infos()->length().value();
   for (uint32_t info_idx = 0; info_idx < script_infos_len; info_idx++) {
     Tagged<ScopeInfo> scope_info;
     if (!script->infos()->get(info_idx).IsWeak()) continue;
@@ -2528,7 +2528,7 @@ void VerifyCodeMerge(Isolate* isolate, DirectHandle<Script> script) {
       if (sfi->HasBytecodeArray()) {
         Tagged<BytecodeArray> bytecode = sfi->GetBytecodeArray(isolate);
         Tagged<TrustedFixedArray> constant_pool = bytecode->constant_pool();
-        uint32_t constant_pool_len = constant_pool->ulength().value();
+        const uint32_t constant_pool_len = constant_pool->length().value();
         for (uint32_t constant_idx = 0; constant_idx < constant_pool_len;
              ++constant_idx) {
           VerifyConstantPoolEntry(constant_pool->get(constant_idx), script,
@@ -2622,8 +2622,8 @@ void BackgroundMergeTask::BeginMergeInBackground(
 
   // Iterate the SFI lists on both Scripts to set up the forwarding table and
   // follow-up worklists for the main thread.
-  uint32_t old_script_infos_len = old_script->infos()->ulength().value();
-  uint32_t new_script_infos_len = new_script->infos()->ulength().value();
+  const uint32_t old_script_infos_len = old_script->infos()->length().value();
+  const uint32_t new_script_infos_len = new_script->infos()->length().value();
   CHECK_EQ(old_script_infos_len, new_script_infos_len);
   for (uint32_t i = 0; i < old_script_infos_len; ++i) {
     MERGE_MODEL_STEP_WITH_SAFEPOINT(BG_INSPECT_SLOT);
@@ -2771,7 +2771,7 @@ Handle<SharedFunctionInfo> BackgroundMergeTask::CompleteMergeInForeground(
   // need to be updated to point to the cached script's SFI instead. The cached
   // script's SFI's outer scope infos need to be used by the new script's outer
   // SFIs.
-  uint32_t old_script_infos_len = old_script->infos()->ulength().value();
+  const uint32_t old_script_infos_len = old_script->infos()->length().value();
   MERGE_MODEL_STEP_WITH_SAFEPOINT(FG_RESCAN_START);
   Handle<SharedFunctionInfo> result;
   {
@@ -2923,7 +2923,7 @@ MaybeHandle<SharedFunctionInfo> BackgroundCompileTask::FinalizeScript(
      Background Compilation related corner cases.
   */
   Tagged<WeakFixedArray> infos = script->infos();
-  uint32_t length = infos->ulength().value();
+  const uint32_t length = infos->length().value();
   bool may_have_parallel_tasks =
       flags_.post_parallel_compile_tasks_for_eager_toplevel() ||
       flags_.post_parallel_compile_tasks_for_lazy();

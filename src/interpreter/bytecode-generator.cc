@@ -1042,7 +1042,7 @@ class BytecodeGenerator::TopLevelDeclarationsBuilder final : public ZoneObject {
         }
       }
     }
-    DCHECK_EQ(array_index, data->ulength().value());
+    DCHECK_EQ(array_index, data->length().value());
     return data;
   }
 

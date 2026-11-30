@@ -285,7 +285,7 @@ namespace {
 ZoneVector<CFunctionInfoWithDetails> GetCFunctionsWithSignatures(
     Tagged<FixedArray> function_overloads, Isolate* isolate, Zone* zone) {
   DisallowGarbageCollection no_gc;
-  const uint32_t len = function_overloads->ulength().value();
+  const uint32_t len = function_overloads->length().value();
   ZoneVector<CFunctionInfoWithDetails> c_functions_with_signatures(len, zone);
   for (uint32_t i = 0; i < len; i++) {
     const CFunction* c_function = reinterpret_cast<const CFunction*>(
@@ -1746,7 +1746,7 @@ StringRef StringRef::UnpackIfThin(JSHeapBroker* broker) {
 }
 
 uint32_t ArrayBoilerplateDescriptionRef::constants_elements_length() const {
-  return object()->constant_elements()->ulength().value();
+  return object()->constant_elements()->length().value();
 }
 
 OptionalObjectRef FixedArrayRef::TryGet(JSHeapBroker* broker,
@@ -1785,7 +1785,7 @@ Address BytecodeArrayRef::handler_table_address() const {
 }
 
 uint32_t BytecodeArrayRef::handler_table_size() const {
-  return object()->handler_table()->ulength().value();
+  return object()->handler_table()->length().value();
 }
 
 #define IF_ACCESS_FROM_HEAP_C(name)  \
@@ -2711,7 +2711,7 @@ OptionalFixedArrayBaseRef JSObjectRef::elements(JSHeapBroker* broker,
 
 uint32_t FixedArrayBaseRef::length() const {
   if (data_->should_access_heap()) {
-    return object()->ulength().value();
+    return object()->length().value();
   }
   return data()->AsFixedArrayBase()->length();
 }
