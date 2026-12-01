@@ -5,6 +5,7 @@
 #include "experimental/redline/engine/flag_minimizer.h"
 
 #include <algorithm>
+#include <limits>
 #include <memory>
 
 #include "experimental/redline/exec/process_run.h"
@@ -12,6 +13,13 @@
 #include "experimental/redline/fast/parser.h"
 
 namespace redline {
+
+namespace {
+
+constexpr int kMaxCrashesTimeoutRetries = 1;
+constexpr int kMaxCountTimeoutRetries = 2;
+
+}  // namespace
 
 PlainCrashRunner::PlainCrashRunner(const TargetOptions& target,
                                    CrashSignature signature,
@@ -21,54 +29,59 @@ PlainCrashRunner::PlainCrashRunner(const TargetOptions& target,
       signature_(std::move(signature)),
       timeout_us_(timeout_us) {}
 
-bool PlainCrashRunner::Crashes(const std::vector<std::string>& args, int runs,
-                               int needed) {
+int PlainCrashRunner::RunBatch(const std::vector<std::string>& args, int runs,
+                               int needed, int max_timeout_retries,
+                               bool early_stop) {
   last_runs_ = 0;
   last_hits_ = 0;
   error_.clear();
-  for (int run = 0; run < runs; run++) {
-    // Stop when the hits so far decide the result.
-    if (last_hits_ >= needed || last_hits_ + (runs - run) < needed ||
-        (stop_ && stop_())) {
+  int retries = 0;
+  bool retrying = false;
+  const uint64_t retry_timeout_us =
+      timeout_us_ <= std::numeric_limits<uint64_t>::max() / 2 ? 2 * timeout_us_
+                                                              : timeout_us_;
+  for (int run = 0; run < runs && !(stop_ && stop_());) {
+    if (early_stop &&
+        (last_hits_ >= needed || last_hits_ + (runs - run) < needed)) {
       break;
     }
-    const ProcessResult result =
-        RunProcess(executable_, args, env_, timeout_us_);
-    if (!result.started) {
-      error_ = result.error;
-      return false;
-    }
-    processes_++;
-    last_runs_++;
-    if (!result.timed_out &&
-        CrashSignature::FromOutput(result.signal, result.exit_code,
-                                   result.stderr_text) == signature_) {
-      last_hits_++;
-    }
-  }
-  return last_hits_ >= needed;
-}
-
-int PlainCrashRunner::Count(const std::vector<std::string>& args, int runs) {
-  last_runs_ = 0;
-  last_hits_ = 0;
-  error_.clear();
-  for (int run = 0; run < runs && !(stop_ && stop_()); run++) {
-    const ProcessResult result =
-        RunProcess(executable_, args, env_, timeout_us_);
+    const ProcessResult result = RunProcess(
+        executable_, args, env_, retrying ? retry_timeout_us : timeout_us_);
     if (!result.started) {
       error_ = result.error;
       break;
     }
     processes_++;
+    if (result.timed_out && retries < max_timeout_retries) {
+      // Retry transient load timeouts at twice the time limit without masking
+      // persistent hangs.
+      retries++;
+      retrying = true;
+      continue;
+    }
+    retrying = false;
     last_runs_++;
+    run++;
     if (!result.timed_out &&
         CrashSignature::FromOutput(result.signal, result.exit_code,
-                                   result.stderr_text) == signature_) {
+                                   result.stderr_text)
+            .Matches(signature_)) {
       last_hits_++;
     }
   }
   return last_hits_;
+}
+
+bool PlainCrashRunner::Crashes(const std::vector<std::string>& args, int runs,
+                               int needed) {
+  return RunBatch(args, runs, needed, kMaxCrashesTimeoutRetries,
+                  /*early_stop=*/true) >= needed &&
+         error_.empty();
+}
+
+int PlainCrashRunner::Count(const std::vector<std::string>& args, int runs) {
+  return RunBatch(args, runs, /*needed=*/runs, kMaxCountTimeoutRetries,
+                  /*early_stop=*/false);
 }
 
 FlagMinimization MinimizeFlags(

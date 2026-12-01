@@ -266,6 +266,29 @@ std::vector<std::string> RecursionCycle(
 }
 
 // static
+bool CrashSignature::TextsMatch(std::string_view a, std::string_view b) {
+  if (a == b) {
+    return true;
+  }
+  auto segv_frames = [](std::string_view s, std::string_view* frames) {
+    constexpr std::string_view kMap = "sig11 SEGV_MAPERR ";
+    constexpr std::string_view kAcc = "sig11 SEGV_ACCERR ";
+    if (s.starts_with(kMap)) {
+      *frames = s.substr(kMap.size());
+      return !frames->empty();
+    }
+    if (s.starts_with(kAcc)) {
+      *frames = s.substr(kAcc.size());
+      return !frames->empty();
+    }
+    return false;
+  };
+  std::string_view frames_a, frames_b;
+  return segv_frames(a, &frames_a) && segv_frames(b, &frames_b) &&
+         frames_a == frames_b;
+}
+
+// static
 CrashSignature CrashSignature::FromExecution(const Execution& execution) {
   return FromOutput(execution.signal, execution.exit_code,
                     execution.stderr_output);

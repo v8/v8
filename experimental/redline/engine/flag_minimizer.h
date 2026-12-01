@@ -51,6 +51,9 @@ class PlainCrashRunner {
   const std::string& error() const { return error_; }
 
  private:
+  int RunBatch(const std::vector<std::string>& args, int runs, int needed,
+               int max_timeout_retries, bool early_stop);
+
   std::string executable_;
   std::vector<std::pair<std::string, std::string>> env_;
   CrashSignature signature_;

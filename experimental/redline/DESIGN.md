@@ -484,7 +484,7 @@ With one test, `dataflow` can remove a group of prelude statements that the prog
   Else `NAME.repro.js` gets all flags of the target, as without the search.
   If this count is complete with a miss and the search removed flags, Redline also counts all flags of the target.
   `NAME.repro.js` always stays. The report and the crash event give the last count in `repro_rate` and `repro_rate_note`.
-  The check runs at most two counts. Each process takes at most the timeout of the target plus 10 s. After a stop request, the check starts no new process.
+  The check runs at most two counts. Each process takes at most the timeout of the target plus 10 s. If a process hits the time limit, Redline retries it up to twice at twice that limit. After a stop request, the check starts no new process.
 - `NAME.js` keeps its meaning: the program alone, without the prelude statements. Redline uses the minimized program for `NAME.js` only if it also crashes with the same signature behind its prelude (`min_program_verified`). With `prelude.on_demand`, this prelude is the part for the minimized program.
 - The node counts of `minimized:`, `min_nodes_before` and `min_nodes_after` are the counts of the program alone, as in `NAME.js`.
   `min_script_nodes` and `min_prelude_statements` give the nodes of the whole tree and its top-level prelude statements.

@@ -320,7 +320,7 @@ int Run(const Flags& flags) {
       return execute(candidate, &execution, probe_timeout_us) &&
              execution.crashed() &&
              (any_crash ||
-              CrashSignature::FromExecution(execution) == signature);
+              CrashSignature::FromExecution(execution).Matches(signature));
     };
   } else if (oracle_name == "fail") {
     if (first.outcome != Outcome::kFailed) {

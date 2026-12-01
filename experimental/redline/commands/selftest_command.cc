@@ -750,6 +750,29 @@ void RunCrashSignatureChecks(Checker* checker) {
       "crash signature: a failed CSA_DCHECK names its builtin and message",
       d.text == "csa regexp-test-tq-csa.cc:174 Torque assert 'Is<A>(o)' failed",
       d.text);
+  auto accerr_trace = [&](const char* top, int depth) {
+    std::string text = trace(top, depth);
+    const size_t at = text.find("SEGV_MAPERR");
+    text.replace(at, 11, "SEGV_ACCERR");
+    return text;
+  };
+  const CrashSignature a_acc = CrashSignature::FromOutput(
+      11, 0, accerr_trace("_ZN2v88internal4Top1Ev", 57));
+  const CrashSignature c_acc = CrashSignature::FromOutput(
+      11, 0, accerr_trace("_ZN2v88internal4Top1Ev", 2));
+  const CrashSignature other_acc = CrashSignature::FromOutput(
+      11, 0, accerr_trace("_ZN2v88internal4Top2Ev", 2));
+  const CrashSignature bare_map =
+      CrashSignature::FromOutput(11, 0, "no frames");
+  const CrashSignature bare_acc{"sig11 SEGV_ACCERR", 0};
+  checker->Check(
+      "crash signature: `Matches` tolerates `SEGV_MAPERR` vs `SEGV_ACCERR` "
+      "with identical frames",
+      a.Matches(a_acc) && c.Matches(c_acc) && !c.Matches(other_acc) &&
+          !c.Matches(d) &&
+          !CrashSignature::TextsMatch("sig11 SEGV_MAPERR", bare_acc.text) &&
+          !bare_map.Matches(bare_acc),
+      c.text + " vs " + c_acc.text + " / " + other_acc.text);
 }
 
 // Offline: the d8 bundle of a state-dependent crash (MakeReprlBundle).
@@ -2316,6 +2339,76 @@ void RunFlagMinimizerChecks(Checker* checker) {
           !KeepReproFlag("--allow-natives-syntax", false) &&
           !KeepReproFlag("--jit-fuzzing", true),
       "");
+
+  // Fake `/bin/bash` runner checks for `PlainCrashRunner`: a transient timeout
+  // retries, a persistent hang or clean miss still fails, and `SEGV_ACCERR`
+  // with the same stack frame matches.
+  const std::string count_file =
+      StringPrintf("/tmp/redline-cf-runner.%d", static_cast<int>(getpid()));
+  auto stack_err = [](const char* code, const char* sym) {
+    return StringPrintf(
+        "Received signal 11 %s 414141414141\n\n"
+        "==== C stack trace ===============================\n\n"
+        "./d8(%s+0x10)[0x5555]\n[end of stack trace]\n",
+        code, sym);
+  };
+  auto crash_cmd = [](const char* code, const char* sym) {
+    return StringPrintf(
+        "printf '%%s\\n' 'Received signal 11 %s 414141414141' '' "
+        "'==== C stack trace ===============================' '' "
+        "'./d8(%s+0x10)[0x5555]' '[end of stack trace]' >&2; kill -11 $$",
+        code, sym);
+  };
+  const CrashSignature wanted = CrashSignature::FromOutput(
+      11, 0, stack_err("SEGV_MAPERR", "_ZN2v88internal3FooEv"));
+  TargetOptions fake_target;
+  fake_target.executable = "/bin/bash";
+  fake_target.extra_env = {{"COUNT_FILE", count_file}};
+  auto reset_count = [&] { unlink(count_file.c_str()); };
+  const std::string crash_foo =
+      crash_cmd("SEGV_MAPERR", "_ZN2v88internal3FooEv");
+  const std::string count_prefix =
+      "n=0; [ -e \"$COUNT_FILE\" ] && read -r n < \"$COUNT_FILE\"; "
+      "n=$((n+1)); echo \"$n\" > \"$COUNT_FILE\"; ";
+
+  reset_count();
+  PlainCrashRunner retry_runner(fake_target, wanted, 1'000'000);
+  const int retry_hits = retry_runner.Count(
+      {"-c",
+       count_prefix + "if [ \"$n\" -eq 1 ]; then sleep 4; fi; " + crash_foo},
+      5);
+  const int retry_runs = retry_runner.last_runs();
+  const int retry_procs = retry_runner.processes();
+
+  PlainCrashRunner hang_runner(fake_target, wanted, 100'000);
+  const int hang_hits = hang_runner.Count({"-c", "sleep 2"}, 5);
+  const int hang_runs = hang_runner.last_runs();
+
+  reset_count();
+  PlainCrashRunner miss_runner(fake_target, wanted, 5'000'000);
+  const int miss_hits = miss_runner.Count(
+      {"-c",
+       count_prefix + "if [ \"$n\" -eq 1 ]; then exit 0; fi; " + crash_foo},
+      5);
+  const int miss_runs = miss_runner.last_runs();
+  const int miss_procs = miss_runner.processes();
+
+  PlainCrashRunner segv_runner(fake_target, wanted, 5'000'000);
+  const bool acc_same = segv_runner.Crashes(
+      {"-c", crash_cmd("SEGV_ACCERR", "_ZN2v88internal3FooEv")}, 2, 2);
+  const bool acc_other = segv_runner.Crashes(
+      {"-c", crash_cmd("SEGV_ACCERR", "_ZN2v88internal3BarEv")}, 2, 2);
+  reset_count();
+  checker->Check(
+      "crash flags: `PlainCrashRunner` retries transient timeouts without "
+      "hiding misses",
+      retry_hits == 5 && retry_runs == 5 && retry_procs == 6 &&
+          hang_hits == 0 && hang_runs == 5 && miss_hits == 4 &&
+          miss_runs == 5 && miss_procs == 5 && acc_same && !acc_other,
+      StringPrintf("retry=%d/%d(%dp) hang=%d/%d miss=%d/%d(%dp) acc=%d/%d",
+                   retry_hits, retry_runs, retry_procs, hang_hits, hang_runs,
+                   miss_hits, miss_runs, miss_procs, acc_same ? 1 : 0,
+                   acc_other ? 1 : 0));
 }
 
 // Offline: the plain test of an amplified crash. Its processes follow the
@@ -2688,6 +2781,12 @@ std::string RunReproLine(const std::string& repro,
       .text;
 }
 
+bool PlainMatchesSignature(const std::string& plain,
+                           const std::string& signature) {
+  return !signature.empty() && !plain.empty() && plain.front() != '(' &&
+         CrashSignature::TextsMatch(plain, signature);
+}
+
 // A crash behind the default prelude, in a short session. The crash
 // minimizer reduces the tree of the prelude and the program. NAME.repro.js
 // must keep the 2 prelude helpers that the program reaches, and no other
@@ -2704,7 +2803,8 @@ void RunCrashReproCheck(Checker* checker, const TargetOptions& target,
   const char* crash_call =
       fuzzilli_target ? "fuzzilli('FUZZILLI_CRASH'" : "redline('REDLINE_CRASH'";
   const CrashSession session = RunCrashSession(
-      target, {}, {StringPrintf("assertThrows(() => %s, 1));\n", crash_call)});
+      target, {"--timeout-ms=5000"},
+      {StringPrintf("assertThrows(() => %s, 1));\n", crash_call)});
   const std::string& repro = session.repro;
   // Two header lines, then the script.
   const size_t first_line = repro.find('\n');
@@ -2765,7 +2865,7 @@ void RunCrashReproCheck(Checker* checker, const TargetOptions& target,
                   nodes_before == orig_nodes && nodes_after == js_nodes &&
                   script_before > nodes_before && absolute &&
                   ReportValue(report, "repro_rate") == "5/5" &&
-                  !signature.empty() && plain == signature;
+                  PlainMatchesSignature(plain, signature);
   checker->Check(
       name, ok,
       StringPrintf("%s, %.0f s, helpers \"%s\", min_tree %s, "
@@ -2798,8 +2898,9 @@ void RunCrashOnDemandCheck(Checker* checker, const TargetOptions& target,
       fuzzilli_target ? "fuzzilli('FUZZILLI_CRASH'" : "redline('REDLINE_CRASH'";
   const std::string program =
       StringPrintf("assertThrows(() => %s, 1));\n", crash_call);
-  const CrashSession session =
-      RunCrashSession(target, {"--tunable=prelude.on_demand=1"}, {program});
+  const CrashSession session = RunCrashSession(
+      target, {"--tunable=prelude.on_demand=1", "--timeout-ms=5000"},
+      {program});
   // The session set the tunable of this process.
   TunableRegistry::Instance().Reset();
   // The prelude statements that the program gets. The crash needs 2 of
@@ -2840,7 +2941,7 @@ void RunCrashOnDemandCheck(Checker* checker, const TargetOptions& target,
               StringPrintf("on demand (prelude.on_demand=1), %zu of %zu "
                            "statements",
                            part, on_demand->statements()) &&
-          rate == "5/5" && !signature.empty() && plain == signature,
+          rate == "5/5" && PlainMatchesSignature(plain, signature),
       StringPrintf("%s, %.0f s, helpers \"%s\", min_tree %s, "
                    "min_prelude_statements %s, min_program_verified %s, "
                    "prelude \"%s\", repro_rate %s, plain d8 run \"%s\", "
@@ -2881,7 +2982,7 @@ void RunCrashFallbackCheck(Checker* checker, const TargetOptions& target,
     const char* crash_call = fuzzilli_target ? "fuzzilli('FUZZILLI_CRASH'"
                                              : "redline('REDLINE_CRASH'";
     session = RunCrashSession(
-        target, {"--prelude=" + prelude},
+        target, {"--prelude=" + prelude, "--timeout-ms=5000"},
         {StringPrintf("if (f.toString().includes(\"/*keep*/\")) %s, 1);\n",
                       crash_call)});
     error = session.error;
@@ -2919,7 +3020,7 @@ void RunCrashFlagsCheck(Checker* checker, const TargetOptions& target,
       fuzzilli_target ? "fuzzilli('FUZZILLI_CRASH'" : "redline('REDLINE_CRASH'";
   const CrashSession session =
       RunCrashSession(target,
-                      {"--d8-extra-args=--hole-fuzzing",
+                      {"--d8-extra-args=--hole-fuzzing", "--timeout-ms=5000",
                        R"(--config={"crash_flag_budget_sec": 1000})"},
                       {StringPrintf("%s, 7);\n", crash_call)});
   // The flags that the search keeps, in the order of the target.
@@ -2949,8 +3050,8 @@ void RunCrashFlagsCheck(Checker* checker, const TargetOptions& target,
       std::equal(expected.begin(), expected.end(), words.begin() + 1) &&
       note.find(", budget used up") == std::string::npos &&
       note.find(", the session stopped") == std::string::npos &&
-      rate == "5/5" && temporary == 0 && !signature.empty() &&
-      plain == signature;
+      rate == "5/5" && temporary == 0 &&
+      PlainMatchesSignature(plain, signature);
   checker->Check(
       name, ok,
       StringPrintf("%s, %.0f s, repro_flags \"%s\" (expected \"%s\"), %s, "
@@ -3035,7 +3136,7 @@ void RunCrashAmplifiedCheck(Checker* checker, const TargetOptions& target,
                   ReportValue(report, "min_oracle").starts_with("1 of ") &&
                   stop == "budget" &&
                   !ReportValue(report, "repro_rate").empty() && stress_runs &&
-                  !signature.empty() && plain == signature;
+                  PlainMatchesSignature(plain, signature);
   checker->Check(
       name, ok,
       StringPrintf(
@@ -3077,7 +3178,7 @@ void RunCrashBundleCheck(Checker* checker, const TargetOptions& target,
   }
   const CrashSession session = RunCrashSession(
       target,
-      {"--prelude=none",
+      {"--prelude=none", "--timeout-ms=5000",
        R"(--config={"amplify": {"strategy": "none"}, "crash_bundle_min_budget_sec": 60})"},
       {IsolateStateProgram("C0", fuzzilli_target),
        IsolateStateProgram("C1", fuzzilli_target)},
@@ -3123,7 +3224,7 @@ void RunCrashBundleCheck(Checker* checker, const TargetOptions& target,
   const std::string min_rate = ReportValue(report, "bundle_min_rate");
   const bool ok = ReportValue(report, "state_dependent") == "yes" && read &&
                   parts(min) < parts(bundle) && hits(min_rate) >= hits(rate) &&
-                  hits(rate) > 0 && !signature.empty() && plain == signature;
+                  hits(rate) > 0 && PlainMatchesSignature(plain, signature);
   checker->Check(
       name, ok,
       StringPrintf("%s, %.0f s, bundle_rate %s, bundle_min_rate %s, "

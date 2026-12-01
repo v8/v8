@@ -257,11 +257,11 @@ class FlagsStrategy final : public AmplifyStrategy {
       const ProcessResult probe =
           RunProcess(request.target.executable, args, env, timeout_us);
       result.total_processes++;
-      const bool throws =
-          probe.started && !probe.timed_out && probe.signal == 0 &&
-          probe.exit_code != 0 &&
-          !(CrashSignature::FromOutput(probe.signal, probe.exit_code,
-                                       probe.stderr_text) == request.signature);
+      const bool throws = probe.started && !probe.timed_out &&
+                          probe.signal == 0 && probe.exit_code != 0 &&
+                          !CrashSignature::FromOutput(
+                               probe.signal, probe.exit_code, probe.stderr_text)
+                               .Matches(request.signature);
       if (throws) {
         wrapped = WrapInTry(request.program);
         if (!wrapped.empty() && !write(wrapped)) {
@@ -306,9 +306,9 @@ class FlagsStrategy final : public AmplifyStrategy {
           result.note = "cannot start d8: " + run.error;
           return result;
         }
-        if (!run.timed_out &&
-            CrashSignature::FromOutput(run.signal, run.exit_code,
-                                       run.stderr_text) == request.signature) {
+        if (!run.timed_out && CrashSignature::FromOutput(
+                                  run.signal, run.exit_code, run.stderr_text)
+                                  .Matches(request.signature)) {
           hits++;
         }
       }

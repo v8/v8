@@ -2625,8 +2625,8 @@ class Worker {
       }
       info->bundle_runs++;
       if (!run.timed_out &&
-          CrashSignature::FromOutput(run.signal, run.exit_code,
-                                     run.stderr_text) == info->signature) {
+          CrashSignature::FromOutput(run.signal, run.exit_code, run.stderr_text)
+              .Matches(info->signature)) {
         info->bundle_hits++;
       }
     }
@@ -2708,7 +2708,7 @@ class Worker {
     const CrashSignature& wanted = info->signature;
     auto same_crash = [&](const Execution& execution) {
       return execution.crashed() &&
-             CrashSignature::FromExecution(execution) == wanted;
+             CrashSignature::FromExecution(execution).Matches(wanted);
     };
     // A text of the one tree runs as it is. A program runs behind the
     // prelude.
@@ -3448,7 +3448,7 @@ class Worker {
         continue;
       }
       info.reproduced++;
-      if (CrashSignature::FromExecution(again) == info.signature) {
+      if (CrashSignature::FromExecution(again).Matches(info.signature)) {
         info.same_signature++;
       }
       if (info.reproduced >= config().crash_reruns_stop_after) {
