@@ -774,7 +774,7 @@ These checks protect the design. [CONTRIBUTE.md](CONTRIBUTE.md) tells when to ru
 Such a generator is a template of one bug. It finds that bug again, and little else.
 A lower weight does not solve the problem: the weight changes how often the generator runs, not what its programs do. Make the generator more general instead.
 
-The V8 bots build Redline, because the root `BUILD.gn` adds it to `gn_all` on Linux. The bots do not run these checks.
+The basic Linux64 bots build Redline: they set `v8_build_redline=true`, and then the root `BUILD.gn` adds it to `gn_all`. The bots do not run these checks.
 
 ## 11. Measuring a change
 

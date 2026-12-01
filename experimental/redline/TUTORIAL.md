@@ -88,13 +88,14 @@ Redline is a normal V8 executable. It needs no coverage instrumentation.
 Build it in its own output directory:
 
 ```shell
-gn gen out/redline --args='is_debug=false target_cpu="x64" use_allocator_shim=false use_remoteexec=true'
+gn gen out/redline --args='is_debug=false target_cpu="x64" use_allocator_shim=false v8_build_redline=true use_remoteexec=true'
 autoninja -C out/redline redline
 ```
 
 If you do not have remote build execution, remove `use_remoteexec=true` from the arguments.
 `use_allocator_shim=false` keeps the system `malloc`.
 With the allocator shim, all worker threads of Redline share one PartitionAlloc lock and lose CPU time to it.
+`v8_build_redline=true` adds the `redline` target to the build. Without it, GN does not define the target.
 
 Keep the binary in `out/redline`.
 Redline looks for its presets and its test data in `experimental/redline`, two directories above its binary.

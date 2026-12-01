@@ -13,7 +13,7 @@ The corpus programs and the crash files are plain JavaScript files.
 ## Status
 
 - Redline is experimental, and it builds only on Linux.
-- The V8 bots compile Redline on Linux, because the root `BUILD.gn` adds `experimental/redline` to `gn_all`.
+- Builds include Redline only with the GN arg `v8_build_redline=true`. Then the root `BUILD.gn` adds `experimental/redline` to `gn_all`. The basic Linux64 bots set it and compile Redline.
 - The bots do not run the Redline tests yet. Run the [checks](#checks) before you upload a change.
 - With a d8 that has coverage counters, Redline can fuzz the changes of a CL (change-based fuzzing). See [TUTORIAL.md](TUTORIAL.md) section 7.9.
 
@@ -37,7 +37,7 @@ autoninja -C out/fuzzbuild d8
 Redline itself needs no coverage instrumentation:
 
 ```shell
-gn gen out/redline --args='is_debug=false target_cpu="x64" use_allocator_shim=false use_remoteexec=true'
+gn gen out/redline --args='is_debug=false target_cpu="x64" use_allocator_shim=false v8_build_redline=true use_remoteexec=true'
 autoninja -C out/redline redline
 ```
 

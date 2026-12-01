@@ -22,7 +22,8 @@ NO_BUILD_PATHS = [
     "tools/gcmole/(Makefile|README|bootstrap\\.sh|gcmole\\.cc|package\\.sh)",
 ]
 
-# Redline is compiled as part of gn_all on Linux, but not tested. Only a single
+# Redline is compiled only by the basic Linux64 builders that set the GN arg
+# v8_build_redline (see infra/mb/mb_config.pyl), but not tested. Only a single
 # compile-only builder verifies changes touching only Redline.
 REDLINE_PATHS = ["experimental/redline/.+"]
 

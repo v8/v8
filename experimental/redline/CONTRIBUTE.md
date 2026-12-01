@@ -34,7 +34,7 @@ Contents:
 ```sh
 V8=<your V8 checkout>
 cd $V8
-gn gen out/redline --args='is_debug=false target_cpu="x64" use_allocator_shim=false use_remoteexec=true'
+gn gen out/redline --args='is_debug=false target_cpu="x64" use_allocator_shim=false v8_build_redline=true use_remoteexec=true'
 autoninja -C out/redline redline        # TUTORIAL.md section 2 explains the args
 alias redline=$V8/out/redline/redline
 export REDLINE_D8=$V8/out/fuzzbuild/d8  # TUTORIAL.md section 1 builds it

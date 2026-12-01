@@ -76,6 +76,7 @@ REDLINE_GN_ARGS = [
     'is_debug=false',
     'target_cpu="x64"',
     'use_allocator_shim=false',
+    'v8_build_redline=true',
 ]
 
 ASAN_OPTIONS = ('abort_on_error=1:detect_leaks=0:allow_user_segv_handler=1:'
