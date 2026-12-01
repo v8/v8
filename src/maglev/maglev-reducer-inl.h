@@ -5412,8 +5412,6 @@ void MaglevReducer<BaseT>::RecordKnownProperty(
     ValueNode* lookup_start_object, PropertyKey key, ValueNode* value,
     PropertyConstness constness, compiler::AccessMode access_mode) {
   value = value->Unwrap();
-  auto& props_for_key =
-      known_node_aspects().GetLoadedPropertiesForKey(constness, key);
   if (constness == PropertyConstness::kMutable && IsAnyStore(access_mode)) {
     if constexpr (ReducerBaseWithLoopEffectTracking<BaseT>) {
       if (base_->loop_effects()) {
@@ -5434,7 +5432,7 @@ void MaglevReducer<BaseT>::RecordKnownProperty(
     // TODO(leszeks): Do some light aliasing analysis here, e.g. checking
     // whether there's an intersection of known maps.
     TRACE("  * Removing all non-constant cached properties with " << key);
-    props_for_key.clear();
+    known_node_aspects().ClearLoadedPropertiesForKey(key);
   }
 
   TRACE("  * Recording " << (constness == PropertyConstness::kConst
@@ -5446,7 +5444,8 @@ void MaglevReducer<BaseT>::RecordKnownProperty(
                          << "] = " << PrintNodeLabel(value) << ": "
                          << PrintNode(value));
 
-  props_for_key[lookup_start_object] = value;
+  known_node_aspects().RecordLoadedProperty(constness, key, lookup_start_object,
+                                            value);
 }
 
 template <typename BaseT>

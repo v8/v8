@@ -57,6 +57,96 @@ class MaglevGraphProcessorTest : public TestWithNativeContextAndZone {
 
     persistent_scope.Detach();
   }
+
+  struct AliasTestContext {
+    Graph* graph;
+    compiler::JSHeapBroker* broker;
+    MaglevReducer<MaglevGraphOptimizer>& reducer;
+    BasicBlock* entry_block;
+    MergePointInterpreterFrameState* non_loop_merge;
+    LoopMergePointInterpreterFrameState* loop_merge;
+    BasicBlock* int_block;
+    ValueNode* int_node;
+    ValueNode* ctx;
+    ValueNode* obj;
+  };
+
+  template <typename Function>
+  void RunAliasTest(Function&& body) {
+    i::v8_flags.allow_natives_syntax.Set(true);
+    HandleScope scope(isolate());
+    const char* script = R"(
+      function f(a) {
+        let x = 1;
+        if (a) { x = 2; }
+        for (let i = 0; i < a; i++) {}
+        return x + (a & 7);
+      }
+      %PrepareFunctionForOptimization(f);
+      f(0);
+      f(1);
+      f(2);
+      (f)
+    )";
+    Handle<JSFunction> function = RunJS<JSFunction>(script);
+    auto info =
+        MaglevCompilationInfo::New(isolate(), function, BytecodeOffset::None());
+    Graph* graph = Graph::New(info.get());
+    compiler::CurrentHeapBrokerScope current_broker(info->broker());
+    PersistentHandlesScope persistent_scope(isolate());
+    MaglevGraphBuilder graph_builder(isolate()->AsLocalIsolate(),
+                                     info->toplevel_compilation_unit(), graph);
+    ASSERT_TRUE(graph_builder.Build());
+
+    ReachableExceptionHandlerTracker tracker(graph);
+    RecomputeKnownNodeAspectsProcessor kna_processor(graph, tracker);
+    MaglevGraphOptimizer optimizer(graph, kna_processor);
+    MaglevReducer<MaglevGraphOptimizer> reducer(
+        &optimizer, graph, info->toplevel_compilation_unit());
+
+    [&]() {
+      BasicBlock* entry_block = graph->blocks()[0];
+      MergePointInterpreterFrameState* non_loop_merge = nullptr;
+      LoopMergePointInterpreterFrameState* loop_merge = nullptr;
+      BasicBlock* int_block = nullptr;
+      ValueNode* int_node = nullptr;
+      for (BasicBlock* block : graph->blocks()) {
+        if (block->has_state()) {
+          if (block->is_loop()) {
+            loop_merge = block->state()->AsLoopHeader();
+          } else if (!block->is_exception_handler_block()) {
+            non_loop_merge = block->state();
+          }
+        }
+        if (!block->is_dead()) {
+          for (Node* node : block->nodes()) {
+            if (auto* bitwise_and = node->TryCast<Int32BitwiseAnd>()) {
+              int_node = bitwise_and;
+              int_block = block;
+            }
+          }
+        }
+      }
+      ASSERT_NE(non_loop_merge, nullptr);
+      ASSERT_NE(loop_merge, nullptr);
+      ASSERT_NE(int_node, nullptr);
+      ASSERT_NE(int_block, nullptr);
+      ASSERT_FALSE(graph->parameters().empty());
+
+      reducer.set_current_block(entry_block);
+      reducer.set_known_node_aspects(KnownNodeAspects::New(graph->kna_pool()));
+      ValueNode* ctx = reducer.AddNewNodeNoInputConversion<InitialValue>(
+          {}, interpreter::Register::current_context(), NodeType::kContext);
+      ValueNode* obj = graph->parameters().front();
+
+      AliasTestContext test_ctx{
+          graph,      info->broker(), reducer,  entry_block, non_loop_merge,
+          loop_merge, int_block,      int_node, ctx,         obj};
+      body(test_ctx);
+      reducer.FlushNodesToBlock();
+    }();
+    persistent_scope.Detach();
+  }
 };
 
 namespace {
@@ -278,6 +368,50 @@ TEST_F(MaglevGraphProcessorTest, SubgraphAbruptExit) {
         // Destructor of abrupt exit subgraph completes cleanly.
         EXPECT_EQ(block, reducer.current_block());
       });
+}
+
+TEST_F(MaglevGraphProcessorTest, KnownNodeAspectsPropertyAliasNormalization) {
+  RunAliasTest([&](AliasTestContext& t) {
+    auto* load_elem =
+        t.reducer.AddNewNodeNoInputConversion<LoadFixedArrayElement>(
+            {t.obj, t.int_node}, LoadType::kUnknown);
+    ValueNode* val1 = t.reducer.GetSmiConstant(1);
+
+    Phi* phi_obj =
+        Node::New<Phi>(zone(), 1, t.non_loop_merge, interpreter::Register(0));
+    phi_obj->set_input(0, t.obj);
+    ASSERT_TRUE(phi_obj->IsAlias());
+
+    Phi* phi_index =
+        Node::New<Phi>(zone(), 1, t.non_loop_merge, interpreter::Register(1));
+    phi_index->set_input(0, t.int_node);
+    ASSERT_TRUE(phi_index->IsAlias());
+
+    KnownNodeAspects::Ptr kna = KnownNodeAspects::New(t.graph->kna_pool());
+    kna->RecordLoadedProperty(PropertyConstness::kMutable,
+                              PropertyKey::Elements(), phi_obj, val1);
+    EXPECT_EQ(kna->TryFindLoadedProperty(t.obj, PropertyKey::Elements()), val1);
+    EXPECT_EQ(kna->TryFindLoadedProperty(phi_obj, PropertyKey::Elements()),
+              val1);
+
+    kna->RecordTaggedKeyedProperty(phi_obj, t.int_node, load_elem);
+    EXPECT_EQ(kna->TryFindTaggedKeyedProperty(t.obj, phi_index), load_elem);
+
+    Phi* loop_obj =
+        Node::New<Phi>(zone(), 1, t.loop_merge, interpreter::Register(2));
+    loop_obj->set_input(0, t.obj);
+    ASSERT_FALSE(loop_obj->IsAlias());
+
+    kna->RecordLoadedProperty(PropertyConstness::kMutable,
+                              PropertyKey::TypedArrayLength(), loop_obj, val1);
+    t.loop_merge->clear_is_loop();
+    ASSERT_TRUE(loop_obj->IsAlias());
+
+    kna->UnwrapAliasesInKeys();
+    EXPECT_EQ(
+        kna->TryFindLoadedProperty(t.obj, PropertyKey::TypedArrayLength()),
+        val1);
+  });
 }
 
 }  // namespace maglev

@@ -107,7 +107,7 @@ class RecomputeKnownNodeAspectsProcessor {
                 << "## Forward KNA:" << TraceNewline{} << *known_node_aspects_
                 << TraceNewline{} << "## Backward KNA:" << TraceNewline{}
                 << *backedge_known_node_aspects);
-      backedge_known_node_aspects->UnwrapIdentitiesAndPhisInKeys();
+      backedge_known_node_aspects->UnwrapAliasesInKeys();
       known_node_aspects_->MergeForLoop(
           *backedge_known_node_aspects, zone(),
           block->state()->AsLoopHeader()->loop_effects(),
@@ -508,9 +508,9 @@ class RecomputeKnownNodeAspectsProcessor {
             known_node_aspects())) {
       return OnContradiction();
     }
-    auto& props_for_key = known_node_aspects().GetLoadedPropertiesForKey(
-        PropertyConstness::kMutable, PropertyKey::Elements());
-    props_for_key[node->ObjectInput().node()] = node;
+    known_node_aspects().RecordLoadedProperty(PropertyConstness::kMutable,
+                                              PropertyKey::Elements(),
+                                              node->ObjectInput().node(), node);
     return ProcessResult::kContinue;
   }
 
@@ -530,9 +530,9 @@ class RecomputeKnownNodeAspectsProcessor {
       }
     }
     if (!node->property_key().is_none()) {
-      auto& props_for_key = known_node_aspects().GetLoadedPropertiesForKey(
-          node->constness(), node->property_key());
-      props_for_key[node->ValueInput().node()] = node;
+      known_node_aspects().RecordLoadedProperty(
+          node->constness(), node->property_key(), node->ValueInput().node(),
+          node);
     }
     return ProcessResult::kContinue;
   }
@@ -547,9 +547,9 @@ class RecomputeKnownNodeAspectsProcessor {
     PropertyConstness constness = v8_flags.track_array_buffer_views
                                       ? PropertyConstness::kMutable
                                       : PropertyConstness::kConst;
-    auto& props_for_key = known_node_aspects().GetLoadedPropertiesForKey(
-        constness, PropertyKey::ArrayBufferViewByteLength());
-    props_for_key[node->ValueInput().node()] = node;
+    known_node_aspects().RecordLoadedProperty(
+        constness, PropertyKey::ArrayBufferViewByteLength(),
+        node->ValueInput().node(), node);
     return ProcessResult::kContinue;
   }
 
@@ -557,9 +557,9 @@ class RecomputeKnownNodeAspectsProcessor {
     PropertyConstness constness = v8_flags.track_array_buffer_views
                                       ? PropertyConstness::kMutable
                                       : PropertyConstness::kConst;
-    auto& props_for_key = known_node_aspects().GetLoadedPropertiesForKey(
-        constness, PropertyKey::ArrayBufferViewDataPointer());
-    props_for_key[node->ValueInput().node()] = node;
+    known_node_aspects().RecordLoadedProperty(
+        constness, PropertyKey::ArrayBufferViewDataPointer(),
+        node->ValueInput().node(), node);
     return ProcessResult::kContinue;
   }
 
@@ -568,9 +568,9 @@ class RecomputeKnownNodeAspectsProcessor {
       PropertyConstness constness = v8_flags.track_array_buffer_views
                                         ? PropertyConstness::kMutable
                                         : PropertyConstness::kConst;
-      auto& props_for_key = known_node_aspects().GetLoadedPropertiesForKey(
-          constness, PropertyKey::TypedArrayLength());
-      props_for_key[node->ValueInput().node()] = node;
+      known_node_aspects().RecordLoadedProperty(
+          constness, PropertyKey::TypedArrayLength(), node->ValueInput().node(),
+          node);
     }
     return ProcessResult::kContinue;
   }
@@ -602,16 +602,16 @@ class RecomputeKnownNodeAspectsProcessor {
       known_node_aspects().ClearLoadedPropertiesForKey(
           PropertyKey(node->property_key().name()));
     }
-    auto& props_for_key = known_node_aspects().GetLoadedPropertiesForKey(
-        PropertyConstness::kMutable, node->property_key());
     // We don't do any aliasing analysis, so stores clobber all other cached
     // loads of a property with that key. We only need to do this for
     // non-constant properties, since constant properties are known not to
     // change and therefore can't be clobbered.
     // TODO(leszeks): Do some light aliasing analysis here, e.g. checking
     // whether there's an intersection of known maps.
-    props_for_key.clear();
-    props_for_key[node->ObjectInput().node()] = node->ValueInput().node();
+    known_node_aspects().ClearLoadedPropertiesForKey(node->property_key());
+    known_node_aspects().RecordLoadedProperty(
+        PropertyConstness::kMutable, node->property_key(),
+        node->ObjectInput().node(), node->ValueInput().node());
   }
 
   ProcessResult ProcessNode(StoreTaggedFieldNoWriteBarrier* node) {

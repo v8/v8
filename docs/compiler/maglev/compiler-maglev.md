@@ -160,6 +160,10 @@ In addition to `node_infos_`, `KnownNodeAspects` maintains five path-sensitive c
 * `loaded_context_constants_` and `loaded_context_slots_`: Cached `Context` slot reads, with alias tracking (`ContextSlotLoadsAlias`: `kNever`, `kOnlyLoadsRelativeToCurrentContext`, `kOnlyLoadsRelativeToConstant`, `kAlways`).
 * `available_expressions_`: Hash table mapping `(hash -> {NodeBase*, effect_epoch})` for on-the-fly Common Subexpression Elimination (CSE) (`FindExpression` / `AddExpression`). Pure instructions use `kEffectEpochForPureInstructions` (`UINT32_MAX`), while effect-sensitive instructions check `effect_epoch_ <= it->second.effect_epoch`.
 
+**Key/value normalization**:
+* Property keys (`object`, `elements`, `index`) and optimizer-recorded property values strip aliases only (`UnwrapAliases()`: `Identity` and single-input non-loop `Phi`s left by `MergeDeadLoop`), preserving Smi/`HeapNumber` types on `LoadTaggedField` replacement.
+* Builder-recorded property values (`RecordKnownProperty`) additionally strip conversions (`Unwrap()`).
+
 ### 4. Side-Effect Invalidation (`MarkPossibleSideEffect`) & `LoopEffects`
 Whenever a node `node` is added to the graph, `KnownNodeAspects::MarkPossibleSideEffect(node, broker, ...)` checks `NodeT::kProperties.can_write()`:
 * If `!can_write()`, nothing is invalidated.

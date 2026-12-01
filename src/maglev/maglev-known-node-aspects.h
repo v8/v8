@@ -390,12 +390,11 @@ class KnownNodeAspects {
   // and available_expressions_ are dropped.
   Ptr CloneForLoopBackedge() const;
 
-  // Unwraps identities and single-input phis in the node-valued keys of the
-  // aspect maps (node_infos_ keys, loaded-property object keys and context-slot
-  // context keys), rebuilding them and combining node_infos entries whose keys
-  // collide afterwards. Used at loop headers to normalize the cached backedge
-  // KNA before merging it into the forward KNA.
-  void UnwrapIdentitiesAndPhisInKeys();
+  // Unwraps aliases in the node-valued keys of the surviving backedge caches
+  // (loaded-property object keys, keyed-property elements/index keys, and
+  // context-slot context keys). Used at loop headers to normalize the cached
+  // backedge KNA before merging it into the forward KNA.
+  V8_EXPORT_PRIVATE void UnwrapAliasesInKeys();
 
   // Rewrites references to replaced loop-header phis (keys and cached values)
   // in a peeled loop's saved backedge KNA before the old phis are overwritten
@@ -615,18 +614,11 @@ class KnownNodeAspects {
     }
   }
 
-  // Note: the returned `PropertyObjectMap&` reference is invalidated by
-  // subsequent insertions, erasures, merges, or `Clone()` on the outer
-  // `LoadedPropertyMap`.
-  PropertyObjectMap& GetLoadedPropertiesForKey(PropertyConstness constness,
-                                               PropertyKey key) {
-    LoadedPropertyMap& properties = constness == PropertyConstness::kConst
-                                        ? loaded_constant_properties_
-                                        : loaded_properties_;
-    // Try to get loaded_properties[key] if it already exists, otherwise
-    // construct loaded_properties[key] = PropertyObjectMap{pool}.
-    return properties.try_emplace(key, &pool_->property_object_pool)
-        .first->second;
+  void RecordLoadedProperty(PropertyConstness constness, PropertyKey key,
+                            ValueNode* object, ValueNode* value) {
+    object = object->UnwrapAliases();
+    value = value->UnwrapAliases();
+    GetLoadedPropertiesForKey(constness, key)[object] = value;
   }
 
   bool ClearLoadedPropertiesForKey(PropertyKey key) {
@@ -952,6 +944,15 @@ class KnownNodeAspects {
   }
 
   KNAPool* pool_;
+  // Keys and values in the property caches are unwrapped with UnwrapAliases()
+  // on insert and lookup. Only RecordKnownProperty strips conversions too
+  // (Unwrap()); other writes keep conversions to preserve type checks (e.g.
+  // Smi vs. HeapNumber).
+  //
+  // A key can still turn into an alias later (e.g. when MergeDeadLoop
+  // collapses a loop Phi). Lookups just miss that old entry until
+  // UnwrapAliasesInKeys() re-keys the maps.
+  //
   // Valid across side-effecting calls, as long as we install a dependency.
   LoadedPropertyMap loaded_constant_properties_;
   // Flushed after side-effecting calls.
@@ -997,13 +998,27 @@ class KnownNodeAspects {
   KnownNodeAspects(const KnownNodeAspects& other, bool optimistic_initial_state,
                    LoopEffects* loop_effects);
 
+  // Note: the returned `PropertyObjectMap&` reference is invalidated by
+  // subsequent insertions, erasures, merges, or `Clone()` on the outer
+  // `LoadedPropertyMap`.
+  PropertyObjectMap& GetLoadedPropertiesForKey(PropertyConstness constness,
+                                               PropertyKey key) {
+    LoadedPropertyMap& properties = constness == PropertyConstness::kConst
+                                        ? loaded_constant_properties_
+                                        : loaded_properties_;
+    // Try to get loaded_properties[key] if it already exists, otherwise
+    // construct loaded_properties[key] = PropertyObjectMap{pool}.
+    return properties.try_emplace(key, &pool_->property_object_pool)
+        .first->second;
+  }
+
   ValueNode* TryFindLoadedProperty(const LoadedPropertyMap& properties,
                                    ValueNode* lookup_start_object,
                                    PropertyKey name) const {
     auto props_for_name = properties.find(name);
     if (props_for_name == properties.end()) return nullptr;
 
-    auto it = props_for_name->second.find(lookup_start_object);
+    auto it = props_for_name->second.find(lookup_start_object->UnwrapAliases());
     if (it == props_for_name->second.end()) return nullptr;
 
     return it->second->UnwrapAliases();

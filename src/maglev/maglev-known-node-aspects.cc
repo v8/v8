@@ -224,9 +224,10 @@ bool NodeInfoTypeIs(const NodeInfo& before, const NodeInfo& after) {
 }
 
 bool SameValue(ValueNode* before, ValueNode* after) {
-  // Nodes from loop headers can contain identities since the KnownNodeAspects
-  // constructor used in CloneForLoopHeader does not unwrap them.
-  return before == after || (before && before->UnwrapAliases() == after);
+  // Strip aliases on both sides; keys/values from loop headers may hold
+  // identities or demoted single-input phis.
+  return before == after ||
+         (before && after && before->UnwrapAliases() == after->UnwrapAliases());
 }
 
 }  // namespace
@@ -312,7 +313,7 @@ void KnownNodeAspects::MergeForLoop(const KnownNodeAspects& backedge,
                                     Zone* zone, const LoopEffects* loop_effects,
                                     bool loop_has_effects) {
   // The backedge snapshot drops node infos and expressions. Reading them would
-  // first require remapping their keys in UnwrapIdentitiesAndPhisInKeys and
+  // first require remapping their keys in UnwrapAliasesInKeys and
   // RemapLoopHeaderPhis.
   DCHECK(backedge.node_infos_.empty());
   DCHECK(backedge.available_expressions_.empty());
@@ -466,7 +467,7 @@ KnownNodeAspects::Ptr KnownNodeAspects::CloneForLoopBackedge() const {
   return snapshot;
 }
 
-void KnownNodeAspects::UnwrapIdentitiesAndPhisInKeys() {
+void KnownNodeAspects::UnwrapAliasesInKeys() {
   auto unwrap = [](ValueNode* node) -> ValueNode* {
     return node == nullptr ? nullptr : node->UnwrapAliases();
   };
