@@ -331,24 +331,41 @@ for (const boundary of [2048, 4096]) {
 }
 
 // 6. Calling fromBase64 / setFromBase64 near the stack limit throws RangeError
-//    cleanly instead of overflowing the C++ stack:
+//    cleanly instead of overflowing the C++ stack. Avoid calling JS helpers
+//    inside catch while still at the stack limit so lazy compilation cannot
+//    cascade StackOverflow exceptions across frames.
 {
   const big = 'QUJD'.repeat(2048);
   const target = new Uint8Array(6144);
   const sharedTarget = new Uint8Array(new SharedArrayBuffer(6144));
-  function recurse(fn) {
+  let outerErr, err1, err2, err3;
+  function recurse() {
     try {
-      return recurse(fn);
+      return recurse();
     } catch (e) {
-      assertInstanceof(e, RangeError);
+      outerErr = e;
       try {
-        fn();
-      } catch (inner) {
-        assertInstanceof(inner, RangeError);
+        Uint8Array.fromBase64(big);
+      } catch (err) {
+        err1 = err;
+      }
+      try {
+        target.setFromBase64(big);
+      } catch (err) {
+        err2 = err;
+      }
+      try {
+        sharedTarget.setFromBase64(big);
+      } catch (err) {
+        err3 = err;
       }
     }
   }
-  recurse(() => Uint8Array.fromBase64(big));
-  recurse(() => target.setFromBase64(big));
-  recurse(() => sharedTarget.setFromBase64(big));
+  recurse();
+  assertInstanceof(outerErr, RangeError);
+  for (const err of [err1, err2, err3]) {
+    if (err !== undefined) {
+      assertInstanceof(err, RangeError);
+    }
+  }
 }
