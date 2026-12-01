@@ -1267,7 +1267,10 @@ class ElementsAccessorBase : public InternalElementsAccessor {
       }
       if (get_entries) value = MakeEntryPair(isolate, index, value);
       values_or_entries->set(count++, *value);
-      if (object->GetElementsKind() != original_elements_kind) break;
+      if (object->GetElementsKind() != original_elements_kind) {
+        ++i;
+        break;
+      }
     }
 
     // Slow path caused by changes in elements kind during iteration.
