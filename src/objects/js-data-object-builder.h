@@ -128,7 +128,28 @@ class JSDataObjectBuilder {
       PropertyIterator&& it,
       MaybeDirectHandle<FixedArrayBase> maybe_elements = {});
 
+  // Fast path for constructing a plain JSObject directly from a non-deprecated
+  // fast JSObject target map (`property_count ==
+  // map->NumberOfOwnDescriptors()`, all `NONE`-attributed data fields) when all
+  // property keys have already been matched in descriptor order and the object
+  // has no indexed elements. `get_value(i)` is invoked both during validation
+  // and after object allocation, so its backing storage must remain rooted
+  // across GC. Returns an empty MaybeHandle if `map` has non-fast elements,
+  // out-of-object properties, or any property value fails representation or
+  // FieldType checks against `map`'s descriptors.
+  template <typename GetValueFunction>
+  V8_INLINE static MaybeHandle<JSObject> TryBuildFastObject(
+      Isolate* isolate, DirectHandle<Map> map, int property_count,
+      HeapNumberMode heap_number_mode, GetValueFunction&& get_value);
+
  private:
+  template <typename ValueIterator>
+  V8_INLINE static Handle<JSObject> AllocateAndInitialiseFastObject(
+      Isolate* isolate, DirectHandle<Map> map, int property_count,
+      uint32_t extra_heap_numbers_needed, HeapNumberMode heap_number_mode,
+      ValueIterator&& value_it,
+      MaybeDirectHandle<FixedArrayBase> maybe_elements = {});
+
   template <typename ValueIterator>
   V8_INLINE void CreateAndInitialiseObject(
       ValueIterator&& value_it, DirectHandle<FixedArrayBase> elements);

@@ -1127,7 +1127,8 @@ class Heap final {
   void CompleteSweepingYoung(CompleteSweepingReason reason);
 
   // Ensures that sweeping is finished for that object's page.
-  void EnsureSweepingCompletedForObject(Tagged<HeapObject> object);
+  V8_EXPORT_PRIVATE void EnsureSweepingCompletedForObject(
+      Tagged<HeapObject> object);
 
   HeapGrowingMode CurrentHeapGrowingMode();
 
