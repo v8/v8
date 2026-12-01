@@ -310,7 +310,6 @@ CheckResult RunDeterminismCheck(
                              CheckRun* run)>& rerun) {
   CheckResult result;
   result.pending_held = pending_held;
-  const bool claimed_was_empty = claimed.empty();
   std::vector<uint32_t>& edges = result.edges;
   edges = std::move(claimed);
   // Only edges of the candidate go here, never edges of a pending commit.
@@ -333,7 +332,7 @@ CheckResult RunDeterminismCheck(
   // candidate that still loses edges after max_reruns reruns did not
   // converge and is dropped. A program of --import-all can have no new
   // edges. It also runs again, so that only reliable programs are published.
-  while (result.deterministic && (!edges.empty() || claimed_was_empty)) {
+  while (result.deterministic && (!edges.empty() || rules.keep_without_edges)) {
     const int required = full ? rules.min_reruns : clean_reruns;
     if (stable >= rules.min_stable_reruns && result.reruns >= required) {
       result.converged = true;
@@ -369,8 +368,7 @@ CheckResult RunDeterminismCheck(
   }
   // Only --import-all publishes a program without new edges. It must still
   // run reliably.
-  const bool keep_without_edges =
-      edges.empty() && claimed_was_empty && rules.keep_without_edges;
+  const bool keep_without_edges = edges.empty() && rules.keep_without_edges;
   result.survived = result.deterministic && result.converged &&
                     (!edges.empty() || keep_without_edges);
   if (!result.survived) {
@@ -1030,7 +1028,7 @@ class Worker {
     ProgramPtr added = CommitNow(
         program, std::move(claimed), execution, config().minimize_imports,
         config().import_all ? config().import_reruns : config().min_reruns,
-        /*credit_stats=*/nullptr);
+        /*credit_stats=*/nullptr, config().import_all);
     if (added == nullptr) {
       stats().imports_failed++;
       fuzzer_->LogEvent(event.Add("result", "flaky"));
@@ -1892,14 +1890,15 @@ class Worker {
 
   // The rules of the determinism check of a program that runs `min_reruns`
   // times again.
-  CheckRules MakeCheckRules(int min_reruns) const {
+  CheckRules MakeCheckRules(int min_reruns,
+                            bool keep_without_edges = false) const {
     CheckRules rules;
     rules.min_reruns = min_reruns;
     rules.clean_min_reruns = config().clean_min_reruns;
     rules.min_stable_reruns = config().min_stable_reruns;
     rules.max_reruns = config().max_reruns;
     rules.flaky_threshold = config().flaky_threshold;
-    rules.keep_without_edges = config().import_all;
+    rules.keep_without_edges = keep_without_edges;
     return rules;
   }
 
@@ -1914,7 +1913,7 @@ class Worker {
       std::shared_ptr<Program> program, std::vector<uint32_t> claimed,
       const Execution& first_execution, int min_reruns,
       const std::vector<uint32_t>* pending_edges = nullptr,
-      bool* pending_held = nullptr) {
+      bool* pending_held = nullptr, bool keep_without_edges = false) {
     FlagPin pin(runner_->child());
     const CoverageMap& coverage = runner_->coverage();
     auto holds_pending = [&] {
@@ -1962,9 +1961,9 @@ class Worker {
       run->pending_held = holds_pending();
       return true;
     };
-    CheckResult result =
-        RunDeterminismCheck(fuzzer_->coverage_, MakeCheckRules(min_reruns),
-                            std::move(claimed), first_held, rerun);
+    CheckResult result = RunDeterminismCheck(
+        fuzzer_->coverage_, MakeCheckRules(min_reruns, keep_without_edges),
+        std::move(claimed), first_held, rerun);
     if (pending_held != nullptr) {
       *pending_held = result.pending_held;
     }
@@ -2026,10 +2025,12 @@ class Worker {
   ProgramPtr CommitNow(std::shared_ptr<Program> program,
                        std::vector<uint32_t> claimed,
                        const Execution& first_execution, bool minimize,
-                       int min_reruns, ComponentStats* credit_stats) {
+                       int min_reruns, ComponentStats* credit_stats,
+                       bool keep_without_edges = false) {
     FlagPin pin(runner_->child());
-    std::optional<CheckedCandidate> checked = Check(
-        std::move(program), std::move(claimed), first_execution, min_reruns);
+    std::optional<CheckedCandidate> checked =
+        Check(std::move(program), std::move(claimed), first_execution,
+              min_reruns, nullptr, nullptr, keep_without_edges);
     if (!checked.has_value()) {
       return nullptr;
     }

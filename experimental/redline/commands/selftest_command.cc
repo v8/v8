@@ -1559,6 +1559,56 @@ void RunCoalesceChecks(Checker* checker) {
                      clean.reruns, history.reruns, dropped.reruns));
   }
   {
+    // `--import-all` keeps a deterministic program even if reruns drop all
+    // claimed edges, but drops it if a rerun fails.
+    SharedCoverage shared;
+    const bool ok = shared.Initialize(255, 32, &error);
+    const std::vector<uint8_t> b = EdgeBitmap({30, 31, 32});
+    (void)shared.ClaimNewEdges(b.data());
+    CheckRun lose_all;
+    lose_all.succeeded = true;
+    lose_all.missing = {30, 31, 32};
+    CheckRun fail_run;
+    fail_run.succeeded = false;
+    CheckRules import_all_rules;
+    import_all_rules.min_reruns = 1;
+    import_all_rules.keep_without_edges = true;
+    auto run_with = [&](std::vector<uint32_t> claimed,
+                        std::vector<CheckRun> runs, const CheckRules& r) {
+      size_t next = 0;
+      return RunDeterminismCheck(
+          shared, r, std::move(claimed), true,
+          [&](const std::vector<uint32_t>& edges, CheckRun* run) {
+            if (next < runs.size()) {
+              *run = runs[next++];
+            } else {
+              run->succeeded = true;
+            }
+            std::vector<uint32_t> missing;
+            std::set_intersection(edges.begin(), edges.end(),
+                                  run->missing.begin(), run->missing.end(),
+                                  std::back_inserter(missing));
+            run->missing = std::move(missing);
+            return true;
+          });
+    };
+    const CheckResult kept = run_with({30}, {lose_all}, import_all_rules);
+    const CheckResult failed_after_drop =
+        run_with({31}, {lose_all, fail_run}, import_all_rules);
+    CheckRules normal_rules;
+    normal_rules.min_reruns = 1;
+    const CheckResult rejected = run_with({32}, {lose_all}, normal_rules);
+    checker->Check(
+        "coalesce: --import-all keeps deterministic run after losing all edges",
+        ok && kept.survived && kept.converged && kept.deterministic &&
+            kept.edges.empty() && kept.dropped == 1 && !shared.IsSeen(30) &&
+            shared.AnyFlaky({30}) && !failed_after_drop.survived &&
+            !failed_after_drop.deterministic && !shared.IsSeen(31) &&
+            !rejected.survived && !shared.IsSeen(32),
+        StringPrintf("kept=%d fail=%d rej=%d", kept.survived,
+                     failed_after_drop.survived, rejected.survived));
+  }
+  {
     // The parts of the Finalize executions add up.
     const std::vector<uint64_t> split = SplitByEdges(10, {3, 1});
     const std::vector<uint64_t> even = SplitByEdges(5, {0, 0});
@@ -3934,6 +3984,133 @@ void RunIsolateRespawnOfflineChecks(Checker* checker) {
       StringPrintf("hits=%d misses=%d oom=%d tunable=%d presets=%d/%d",
                    native_hits, native_misses, oom_hits, tunable_ok, presets_on,
                    presets_checked));
+}
+
+// Offline: `--import-all` keeps empty-edge seeds during import.
+// Fuzz candidates that lose all claimed edges during reruns are still dropped.
+void RunImportAllFuzzPhaseCheck(Checker* checker) {
+  char dir_tmpl[] = "/tmp/redline-importall-fuzz.XXXXXX";
+  bool ok = false;
+  std::string detail;
+  if (mkdtemp(dir_tmpl) != nullptr) {
+    const std::string dir = dir_tmpl;
+    const std::string imp_dir = dir + "/import";
+    const std::string target_path = dir + "/fake_d8.py";
+    std::string err;
+    const std::string fake_d8 =
+        "#!/usr/bin/python3\n"
+        "import mmap, os, signal, struct\n"
+        "shm_name = os.environ['SHM_ID'].lstrip('/')\n"
+        "fd = os.open('/dev/shm/' + shm_name, os.O_RDWR)\n"
+        "buf = mmap.mmap(fd, 4 + 16)\n"
+        "buf[0:4] = struct.pack('<I', 64)\n"
+        "os.write(101, b'HELO')\n"
+        "if os.read(100, 4) != b'HELO':\n"
+        "  os._exit(2)\n"
+        "counts = {}\n"
+        "mut_idx = 0\n"
+        "def set_edge(e):\n"
+        "  buf[4 + (e // 8)] |= (1 << (e % 8))\n"
+        "while True:\n"
+        "  op = os.read(100, 4)\n"
+        "  if len(op) < 4:\n"
+        "    break\n"
+        "  raw_sz = b''\n"
+        "  while len(raw_sz) < 8:\n"
+        "    chunk = os.read(100, 8 - len(raw_sz))\n"
+        "    if not chunk:\n"
+        "      os._exit(3)\n"
+        "    raw_sz += chunk\n"
+        "  sz = struct.unpack('<Q', raw_sz)[0]\n"
+        "  script = os.pread(102, sz, 0) if sz > 0 else b''\n"
+        "  if b'FUZZILLI_CRASH' in script:\n"
+        "    os.kill(os.getpid(), signal.SIGABRT)\n"
+        "  elif script:\n"
+        "    c = counts.get(script, 0)\n"
+        "    counts[script] = c + 1\n"
+        "    if script == b'let seed_a = 1;\\n':\n"
+        "      if c == 0:\n"
+        "        set_edge(1)\n"
+        "    elif script == b'let seed_b = 2;\\n':\n"
+        "      pass\n"
+        "    else:\n"
+        "      if c == 0:\n"
+        "        set_edge(10 + (mut_idx % 40))\n"
+        "        mut_idx += 1\n"
+        "  os.write(101, b'\\x00\\x00\\x00\\x00')\n"
+        "buf.close()\n"
+        "os.close(fd)\n";
+    if (MakeDirectories(imp_dir, &err) &&
+        WriteStringToFile(imp_dir + "/00.js", "let seed_a = 1;\n", &err) &&
+        WriteStringToFile(imp_dir + "/01.js", "let seed_b = 2;\n", &err) &&
+        WriteStringToFile(target_path, fake_d8, &err) &&
+        chmod(target_path.c_str(), 0700) == 0) {
+      const std::string d8_flag = "--d8=" + target_path;
+      const std::string imp_flag = "--import=" + imp_dir;
+      const std::string out_flag = "--out=" + dir + "/out";
+      std::vector<std::string> storage = {
+          "redline",
+          "fuzz",
+          "--jobs=1",
+          "--seed=1",
+          "--no-introspect",
+          "--quiet",
+          "--no-save-corpus",
+          "--no-component-stats",
+          "--allow-no-dcheck",
+          "--prelude=none",
+          "--timeout-ms=5000",
+          d8_flag,
+          "--target-kind=fuzzilli",
+          "--d8-args=--noop",
+          imp_flag,
+          out_flag,
+          "--import-all",
+          "--import-reruns=1",
+          "--min-reruns=1",
+          "--min-stable-reruns=1",
+          "--max-reruns=4",
+          "--no-minimize",
+          "--no-value-prefix",
+          "--mutator-weights=CodeGen=1",
+          "--generator-weights=IntegerDecl=1",
+          "--max-execs=12",
+      };
+      std::vector<const char*> argv;
+      for (const std::string& s : storage) {
+        argv.push_back(s.c_str());
+      }
+      Flags flags = Flags::Parse(static_cast<int>(argv.size()), argv.data(), 2);
+      FuzzConfig cfg;
+      if (FuzzConfig::Load(flags, &cfg, &err)) {
+        const LogLevel saved = GetLogLevel();
+        SetLogLevel(LogLevel::kError);
+        Fuzzer fuzzer(std::move(cfg));
+        if (fuzzer.Initialize(&err) && fuzzer.Run() == 0) {
+          const uint64_t imp = fuzzer.stats().imports_added.load();
+          const uint64_t cands = fuzzer.stats().candidates.load();
+          const uint64_t added = fuzzer.stats().corpus_added.load();
+          ok = imp == 2 && cands >= 1 && added == imp;
+          detail = StringPrintf("imports=%llu cands=%llu corpus_added=%llu",
+                                static_cast<unsigned long long>(imp),
+                                static_cast<unsigned long long>(cands),
+                                static_cast<unsigned long long>(added));
+        } else {
+          detail = err.empty() ? "run failed" : err;
+        }
+        SetLogLevel(saved);
+      } else {
+        detail = err;
+      }
+    } else {
+      detail = err.empty() ? "setup failed" : err;
+    }
+    TunableRegistry::Instance().Reset();
+    RemoveTree(dir);
+  }
+  checker->Check(
+      "import-all: drops flaky fuzz candidates whose reruns lose all edges", ok,
+      detail);
 }
 
 void RunIsolateRespawnTargetChecks(Checker* checker,
@@ -6381,6 +6558,7 @@ int RunSelftest(const Flags& flags) {
   RunOnDemandPreludeChecks(&checker);
   RunTestFlagChecks(&checker);
   RunIsolateRespawnOfflineChecks(&checker);
+  RunImportAllFuzzPhaseCheck(&checker);
   RunMaterialChecks(&checker);
   RunAmplifiedTestChecks(&checker);
   RunBundleStepChecks(&checker);
