@@ -764,6 +764,16 @@ namespace {
 std::pair<MaybeDirectHandle<JSFunction>, DirectHandle<String>>
 GetConstructorHelper(Isolate* isolate, DirectHandle<JSReceiver> receiver) {
   DisallowGarbageCollection no_gc;
+  std::optional<bool> has_receiver_access;
+  auto check_receiver_access = [&]() -> bool {
+    if (!has_receiver_access.has_value()) {
+      has_receiver_access = isolate->context().is_null() ||
+                            !IsAccessCheckNeeded(*receiver) ||
+                            isolate->MayAccess(isolate->native_context(),
+                                               Cast<JSObject>(receiver));
+    }
+    return *has_receiver_access;
+  };
   // If the object was instantiated simply with base == new.target, the
   // constructor on the map provides the most accurate name. Prototypes whose
   // constructors were replaced by Object in OptimizeAsPrototype are filtered
@@ -774,11 +784,25 @@ GetConstructorHelper(Isolate* isolate, DirectHandle<JSReceiver> receiver) {
     if (IsJSFunction(*maybe_constructor)) {
       DirectHandle<JSFunction> constructor =
           Cast<JSFunction>(maybe_constructor);
-      DirectHandle<String> name = JSFunction::GetDebugName(
-          isolate, constructor, AllowAllocation{false});
-      if (name->length() != 0 &&
+      // Do not query JS-modifiable properties (such as a redefined
+      // constructor.name) on access-checked receivers without access; fall back
+      // to the static API template name when available.
+      DirectHandle<String> name;
+      bool allow_access = check_receiver_access();
+      if (allow_access) {
+        name = JSFunction::GetDebugName(isolate, constructor,
+                                        AllowAllocation{false});
+      } else if (constructor->shared()->IsApiFunction()) {
+        name = SharedFunctionInfo::DebugName(
+            isolate, direct_handle(constructor->shared(), isolate),
+            AllowAllocation{false});
+      }
+      if (!name.is_null() && name->length() != 0 &&
           !name->Equals(ReadOnlyRoots(isolate).Object_string())) {
-        return std::make_pair(indirect_handle(constructor, isolate), name);
+        return std::make_pair(allow_access
+                                  ? indirect_handle(constructor, isolate)
+                                  : MaybeHandle<JSFunction>(),
+                              name);
       }
     } else if (IsFunctionTemplateInfo(*maybe_constructor)) {
       DirectHandle<FunctionTemplateInfo> function_template =
@@ -790,16 +814,22 @@ GetConstructorHelper(Isolate* isolate, DirectHandle<JSReceiver> receiver) {
       }
     }
   }
+  if (!check_receiver_access()) {
+    return std::make_pair(MaybeHandle<JSFunction>(),
+                          handle(receiver->class_name(), isolate));
+  }
   bool is_hidden_prototype = false;
   for (PrototypeIterator it(isolate, receiver, kStartAtReceiver); !it.IsAtEnd();
        it.AdvanceIgnoringProxies()) {
     // Skip access checks when no context is active (e.g., during heap snapshot
     // generation under NullContextForSnapshotScope); otherwise stop before
     // inspecting or advancing past any holder that fails MayAccess().
-    if (!isolate->context().is_null() && !it.HasAccess()) {
+    // Access to |receiver| was already checked above.
+    auto current = PrototypeIterator::GetCurrent<JSReceiver>(it);
+    if (!receiver.is_identical_to(current) && !isolate->context().is_null() &&
+        !it.HasAccess()) {
       break;
     }
-    auto current = PrototypeIterator::GetCurrent<JSReceiver>(it);
 
     LookupIterator it_to_string_tag(
         isolate, receiver, isolate->factory()->to_string_tag_symbol(), current,
