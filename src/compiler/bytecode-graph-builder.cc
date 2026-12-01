@@ -3531,13 +3531,13 @@ void BytecodeGraphBuilder::VisitGetSuperConstructor() {
 }
 
 void BytecodeGraphBuilder::VisitFindNonDefaultConstructorOrConstruct() {
-  Node* this_function =
+  Node* super_constructor =
       environment()->LookupRegister(bytecode_iterator().GetRegisterOperand(0));
   Node* new_target =
       environment()->LookupRegister(bytecode_iterator().GetRegisterOperand(1));
 
   Node* node = NewNode(javascript()->FindNonDefaultConstructorOrConstruct(),
-                       this_function, new_target);
+                       super_constructor, new_target);
 
   // The outputs of the JSFindNonDefaultConstructor node are [boolean_thing,
   // object_thing]. In some cases we reduce it to JSCreate, which has only one

@@ -2358,7 +2358,7 @@ class V8_EXPORT_PRIVATE CodeStubAssembler
                                         Label* if_bailout);
   TNode<Object> GetConstructor(TNode<Map> map);
 
-  void FindNonDefaultConstructor(TNode<JSFunction> this_function,
+  void FindNonDefaultConstructor(TNode<Object> super_constructor,
                                  TVariable<Object>& constructor,
                                  Label* found_default_base_ctor,
                                  Label* found_something_else);

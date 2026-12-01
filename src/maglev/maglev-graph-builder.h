@@ -1245,7 +1245,7 @@ class MaglevGraphBuilder {
       const compiler::GlobalAccessFeedback& global_access_feedback);
 
   MaybeReduceResult TryBuildFindNonDefaultConstructorOrConstruct(
-      ValueNode* this_function, ValueNode* new_target,
+      ValueNode* super_constructor, ValueNode* new_target,
       std::pair<interpreter::Register, interpreter::Register> result);
 
   ReduceResult BuildSmiUntag(ValueNode* node);

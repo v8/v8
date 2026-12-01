@@ -3210,22 +3210,22 @@ IGNITION_HANDLER(ThrowIfNotSuperConstructor, InterpreterAssembler) {
   }
 }
 
-// FindNonDefaultConstructorOrConstruct <this_function> <new_target> <output>
+// FindNonDefaultConstructorOrConstruct <super_constructor> <new_target>
+// <output>
 //
-// Walks the prototype chain from <this_function>'s super ctor until we see a
-// non-default ctor. If the walk ends at a default base ctor, creates an
-// instance and stores it in <output[1]> and stores true into output[0].
-// Otherwise, stores the first non-default ctor into <output[1]> and false into
-// <output[0]>.
+// Walks the prototype chain from <super_constructor> until we see a non-default
+// ctor. If the walk ends at a default base ctor, creates an instance and stores
+// it in <output[1]> and stores true into output[0]. Otherwise, stores the first
+// non-default ctor into <output[1]> and false into <output[0]>.
 IGNITION_HANDLER(FindNonDefaultConstructorOrConstruct, InterpreterAssembler) {
   TNode<Context> context = GetContext();
   TVARIABLE(Object, constructor);
   Label found_default_base_ctor(this, &constructor),
       found_something_else(this, &constructor);
 
-  TNode<JSFunction> this_function = CAST(LoadRegisterAtOperandIndex(0));
+  TNode<Object> super_constructor = LoadRegisterAtOperandIndex(0);
 
-  FindNonDefaultConstructor(this_function, constructor,
+  FindNonDefaultConstructor(super_constructor, constructor,
                             &found_default_base_ctor, &found_something_else);
 
   BIND(&found_default_base_ctor);

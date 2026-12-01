@@ -2735,11 +2735,11 @@ class FindNonDefaultConstructorOrConstructDescriptor
  public:
   INTERNAL_DESCRIPTOR()
   SANDBOXING_MODE(kSandboxed)
-  DEFINE_RESULT_AND_PARAMETERS(2, kThisFunction, kNewTarget)
+  DEFINE_RESULT_AND_PARAMETERS(2, kSuperConstructor, kNewTarget)
   DEFINE_RESULT_AND_PARAMETER_TYPES(
       MachineType::AnyTagged(),  // result 1 (true / false)
       MachineType::AnyTagged(),  // result 2 (constructor_or_instance)
-      MachineType::AnyTagged(),  // kThisFunction
+      MachineType::AnyTagged(),  // kSuperConstructor
       MachineType::AnyTagged())  // kNewTarget
   DECLARE_DESCRIPTOR(FindNonDefaultConstructorOrConstructDescriptor)
 };

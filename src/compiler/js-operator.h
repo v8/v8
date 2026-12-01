@@ -1926,8 +1926,8 @@ class JSFindNonDefaultConstructorOrConstructNode final
               node->opcode());
   }
 
-#define INPUTS(V)                           \
-  V(ThisFunction, this_function, 0, Object) \
+#define INPUTS(V)                                   \
+  V(SuperConstructor, super_constructor, 0, Object) \
   V(NewTarget, new_target, 1, Object)
   INPUTS(DEFINE_INPUT_ACCESSORS)
 #undef INPUTS

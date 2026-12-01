@@ -1795,7 +1795,7 @@ TF_BUILTIN(CreateDataProperty, CodeStubAssembler) {
 }
 
 TF_BUILTIN(FindNonDefaultConstructorOrConstruct, CodeStubAssembler) {
-  auto this_function = Parameter<JSFunction>(Descriptor::kThisFunction);
+  auto super_constructor = Parameter<Object>(Descriptor::kSuperConstructor);
   auto new_target = Parameter<JSReceiver>(Descriptor::kNewTarget);
   auto context = Parameter<Context>(Descriptor::kContext);
 
@@ -1803,7 +1803,7 @@ TF_BUILTIN(FindNonDefaultConstructorOrConstruct, CodeStubAssembler) {
   Label found_default_base_ctor(this, &constructor),
       found_something_else(this, &constructor);
 
-  FindNonDefaultConstructor(this_function, constructor,
+  FindNonDefaultConstructor(super_constructor, constructor,
                             &found_default_base_ctor, &found_something_else);
 
   BIND(&found_default_base_ctor);

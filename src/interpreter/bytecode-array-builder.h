@@ -431,7 +431,7 @@ class V8_EXPORT_PRIVATE BytecodeArrayBuilder final {
   BytecodeArrayBuilder& GetSuperConstructor(Register out);
 
   BytecodeArrayBuilder& FindNonDefaultConstructorOrConstruct(
-      Register this_function, Register new_target, RegisterList output);
+      Register super_constructor, Register new_target, RegisterList output);
 
   // Deletes property from an object. This expects that accumulator contains
   // the key to be deleted and the register contains a reference to the object.

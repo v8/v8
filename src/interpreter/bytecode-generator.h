@@ -516,8 +516,8 @@ class BytecodeGenerator final : public AstVisitor<BytecodeGenerator> {
                                         Register new_target,
                                         Register constructor,
                                         BytecodeLabel* super_ctor_call_done);
-  void BuildSuperCallOptimization(Register this_function, Register new_target,
-                                  Register constructor_then_instance,
+  void BuildSuperCallOptimization(Register constructor_then_instance,
+                                  Register new_target,
                                   BytecodeLabel* super_ctor_call_done);
 
   // Visitors for obtaining expression result in the accumulator, in a

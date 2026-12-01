@@ -460,7 +460,7 @@ Reduction
 JSNativeContextSpecialization::ReduceJSFindNonDefaultConstructorOrConstruct(
     Node* node) {
   JSFindNonDefaultConstructorOrConstructNode n(node);
-  Node* this_function = n.this_function();
+  Node* super_constructor = n.super_constructor();
   Node* new_target = n.new_target();
   Node* effect = n.effect();
   Control control = n.control();
@@ -482,14 +482,14 @@ JSNativeContextSpecialization::ReduceJSFindNonDefaultConstructorOrConstruct(
   // Tools would always see the full stack trace.
 
   // Check if the input is a known JSFunction.
-  HeapObjectMatcher m(this_function);
+  HeapObjectMatcher m(super_constructor);
   if (!m.HasResolvedValue() || !m.Ref(broker()).IsJSFunction()) {
     return NoChange();
   }
 
-  JSFunctionRef this_function_ref = m.Ref(broker()).AsJSFunction();
-  MapRef function_map = this_function_ref.map(broker());
-  HeapObjectRef current = function_map.prototype(broker());
+  JSFunctionRef super_constructor_ref = m.Ref(broker()).AsJSFunction();
+  MapRef super_constructor_map = super_constructor_ref.map(broker());
+  HeapObjectRef current = super_constructor_ref;
   // The uppermost JSFunction on the class hierarchy (above it, there can be
   // other JSObjects, e.g., Proxies).
   OptionalJSObjectRef last_function;
@@ -547,7 +547,7 @@ JSNativeContextSpecialization::ReduceJSFindNonDefaultConstructorOrConstruct(
         return_value = jsgraph()->BooleanConstant(true);
 
         // Generate a builtin call for creating the instance.
-        Node* constructor =
+        Node* base_constructor =
             jsgraph()->ConstantNoHole(current_function, broker());
 
         // In the current FrameState setup, the two outputs of this bytecode are
@@ -574,7 +574,7 @@ JSNativeContextSpecialization::ReduceJSFindNonDefaultConstructorOrConstruct(
             OutputFrameStateCombine::PokeAt(old_poke_offset - 1));
 
         effect = ctor_or_instance = graph()->NewNode(
-            jsgraph()->javascript()->Create(), constructor, new_target,
+            jsgraph()->javascript()->Create(), base_constructor, new_target,
             n.context(), new_frame_state, effect, control);
       } else {
         return_value = jsgraph()->BooleanConstant(false);
@@ -588,8 +588,11 @@ JSNativeContextSpecialization::ReduceJSFindNonDefaultConstructorOrConstruct(
     current = current_function.map(broker()).prototype(broker());
   }
 
-  dependencies()->DependOnStablePrototypeChain(
-      function_map, WhereToStart::kStartAtReceiver, last_function);
+  DCHECK(last_function.has_value());
+  if (!super_constructor_ref.equals(last_function.value())) {
+    dependencies()->DependOnStablePrototypeChain(
+        super_constructor_map, WhereToStart::kStartAtReceiver, last_function);
+  }
 
   // Update the uses of {node}.
   for (Edge edge : node->use_edges()) {

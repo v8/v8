@@ -18738,11 +18738,11 @@ TNode<HeapObject> CodeStubAssembler::GetSuperConstructor(
 }
 
 void CodeStubAssembler::FindNonDefaultConstructor(
-    TNode<JSFunction> this_function, TVariable<Object>& constructor,
+    TNode<Object> super_constructor, TVariable<Object>& constructor,
     Label* found_default_base_ctor, Label* found_something_else) {
   Label loop(this, &constructor);
 
-  constructor = GetSuperConstructor(this_function);
+  constructor = super_constructor;
 
   // Disable the optimization if the debugger is active, so that we can still
   // put breakpoints into default constructors.

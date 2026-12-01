@@ -50,10 +50,12 @@ snippet: "
 "
 frame size: 8
 parameter count: 1
-bytecode array length: 49
+bytecode array length: 53
 bytecodes: [
                 B(Mov), R(closure), R(1),
-  /*   62 S> */ B(FindNonDefaultConstructorOrConstruct), R(1), R(0), R(6),
+  /*   62 S> */ B(Ldar), R(1),
+                B(GetSuperConstructor), R(4),
+  /*   62 E> */ B(FindNonDefaultConstructorOrConstruct), R(4), R(0), R(6),
                 B(Ldar), R(6),
                 B(Mov), R(1), R(3),
                 B(Mov), R(0), R(5),
@@ -94,16 +96,14 @@ snippet: "
 "
 frame size: 4
 parameter count: 1
-bytecode array length: 44
+bytecode array length: 40
 bytecodes: [
   /*   85 S> */ B(LdaImmutableCurrentContextSlot), C8(4),
+                B(GetSuperConstructor), R(1),
                 B(Star0),
                 B(LdaImmutableCurrentContextSlot), C8(3),
+  /*   85 E> */ B(ThrowIfNotSuperConstructor), R(1),
                 B(Star2),
-                B(Ldar), R(0),
-  /*   85 E> */ B(GetSuperConstructor), R(1),
-                B(ThrowIfNotSuperConstructor), R(1),
-                B(Ldar), R(2),
   /*   85 E> */ B(Construct), R(1), R(0), RegCount8(0), FBV(0),
                 B(Star1),
                 B(LdaImmutableCurrentContextSlot), C8(2),

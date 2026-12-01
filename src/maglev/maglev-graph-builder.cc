@@ -7475,17 +7475,17 @@ bool MaglevGraphBuilder::HasValidInitialMap(
 
 MaybeReduceResult
 MaglevGraphBuilder::TryBuildFindNonDefaultConstructorOrConstruct(
-    ValueNode* this_function, ValueNode* new_target,
+    ValueNode* super_constructor, ValueNode* new_target,
     std::pair<interpreter::Register, interpreter::Register> result) {
   // See also:
   // JSNativeContextSpecialization::ReduceJSFindNonDefaultConstructorOrConstruct
 
   compiler::OptionalHeapObjectRef maybe_constant =
-      TryGetConstant<HeapObject>(this_function);
+      TryGetConstant<HeapObject>(super_constructor);
   if (!maybe_constant) return {};
 
-  compiler::MapRef function_map = maybe_constant->map(broker());
-  compiler::HeapObjectRef current = function_map.prototype(broker());
+  compiler::MapRef super_constructor_map = maybe_constant->map(broker());
+  compiler::HeapObjectRef current = maybe_constant.value();
 
   // TODO(v8:13091): Don't produce incomplete stack traces when debug is active.
   // We already deopt when a breakpoint is set. But it would be even nicer to
@@ -7562,8 +7562,11 @@ MaglevGraphBuilder::TryBuildFindNonDefaultConstructorOrConstruct(
         StoreRegister(result.second, GetConstant(current));
       }
 
-      broker()->dependencies()->DependOnStablePrototypeChain(
-          function_map, WhereToStart::kStartAtReceiver, current_function);
+      if (!maybe_constant->equals(current_function)) {
+        broker()->dependencies()->DependOnStablePrototypeChain(
+            super_constructor_map, WhereToStart::kStartAtReceiver,
+            current_function);
+      }
       return ReduceResult::Done();
     }
 
@@ -7573,19 +7576,19 @@ MaglevGraphBuilder::TryBuildFindNonDefaultConstructorOrConstruct(
 }
 
 ReduceResult MaglevGraphBuilder::VisitFindNonDefaultConstructorOrConstruct() {
-  ValueNode* this_function = LoadRegister(0);
+  ValueNode* super_constructor = LoadRegister(0);
   ValueNode* new_target = LoadRegister(1);
 
   auto register_pair = iterator_.GetRegisterPairOperand(2);
 
   RETURN_IF_DONE(TryBuildFindNonDefaultConstructorOrConstruct(
-      this_function, new_target, register_pair));
+      super_constructor, new_target, register_pair));
 
   CallBuiltin* result;
   GET_VALUE_OR_ABORT(result,
                      BuildCallBuiltinWithTaggedInputs<
                          Builtin::kFindNonDefaultConstructorOrConstruct>(
-                         {this_function, new_target}));
+                         {super_constructor, new_target}));
   StoreRegisterPair(register_pair, result);
   return ReduceResult::Done();
 }

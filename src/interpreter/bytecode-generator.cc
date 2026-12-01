@@ -7528,10 +7528,19 @@ void BytecodeGenerator::VisitCallSuper(Call* expr) {
 
   BytecodeLabel super_ctor_call_done;
 
+  // The super constructor must be obtained before evaluating arguments.
+  builder()
+      ->LoadAccumulatorWithRegister(this_function)
+      .GetSuperConstructor(constructor_then_instance);
+
+  const bool can_omit_super_ctor =
+      v8_flags.omit_default_ctors &&
+      IsDerivedConstructor(info()->literal()->kind());
+
   if (spread_position == Call::kHasNonFinalSpread) {
     RegisterAllocationScope inner_register_scope(this);
     RegisterList construct_args(constructor_then_instance);
-    const Register& constructor = constructor_then_instance;
+    const Register& super_constructor = constructor_then_instance;
 
     // Generate the array containing all arguments.
     BuildCreateArrayLiteral(args, nullptr);
@@ -7543,8 +7552,11 @@ void BytecodeGenerator::VisitCallSuper(Call* expr) {
         register_allocator()->GrowRegisterList(&construct_args);
     VisitForRegisterValue(super->new_target_var(), new_target);
 
-    BuildGetAndCheckSuperConstructor(this_function, new_target, constructor,
-                                     &super_ctor_call_done);
+    if (can_omit_super_ctor) {
+      BuildSuperCallOptimization(super_constructor, new_target,
+                                 &super_ctor_call_done);
+    }
+    builder()->ThrowIfNotSuperConstructor(super_constructor);
 
     // Now pass that array to %reflect_construct.
     builder()->CallJSRuntime(Context::REFLECT_CONSTRUCT_INDEX, construct_args);
@@ -7558,9 +7570,12 @@ void BytecodeGenerator::VisitCallSuper(Call* expr) {
     Register new_target = register_allocator()->NewRegister();
     VisitForRegisterValue(super->new_target_var(), new_target);
 
-    const Register& constructor = constructor_then_instance;
-    BuildGetAndCheckSuperConstructor(this_function, new_target, constructor,
-                                     &super_ctor_call_done);
+    const Register& super_constructor = constructor_then_instance;
+    if (can_omit_super_ctor) {
+      BuildSuperCallOptimization(super_constructor, new_target,
+                                 &super_ctor_call_done);
+    }
+    builder()->ThrowIfNotSuperConstructor(super_constructor);
 
     builder()->LoadAccumulatorWithRegister(new_target);
     builder()->SetExpressionPosition(expr);
@@ -7568,7 +7583,7 @@ void BytecodeGenerator::VisitCallSuper(Call* expr) {
     int feedback_slot_index = feedback_index(feedback_spec()->AddCallICSlot());
 
     if (spread_position == Call::kHasFinalSpread) {
-      builder()->ConstructWithSpread(constructor, args_regs,
+      builder()->ConstructWithSpread(super_constructor, args_regs,
                                      feedback_slot_index);
     } else {
       DCHECK_EQ(spread_position, Call::kNoSpread);
@@ -7579,7 +7594,7 @@ void BytecodeGenerator::VisitCallSuper(Call* expr) {
       // is not an ideal solution for super constructor calls, but it gets
       // the job done for now. In the long run we might want to revisit this
       // and come up with a better way.
-      builder()->Construct(constructor, args_regs, feedback_slot_index);
+      builder()->Construct(super_constructor, args_regs, feedback_slot_index);
     }
   }
 
@@ -7648,13 +7663,12 @@ void BytecodeGenerator::BuildGetAndCheckSuperConstructor(
   bool omit_super_ctor = v8_flags.omit_default_ctors &&
                          IsDerivedConstructor(info()->literal()->kind());
 
+  builder()
+      ->LoadAccumulatorWithRegister(this_function)
+      .GetSuperConstructor(constructor);
+
   if (omit_super_ctor) {
-    BuildSuperCallOptimization(this_function, new_target, constructor,
-                               super_ctor_call_done);
-  } else {
-    builder()
-        ->LoadAccumulatorWithRegister(this_function)
-        .GetSuperConstructor(constructor);
+    BuildSuperCallOptimization(constructor, new_target, super_ctor_call_done);
   }
 
   // Check if the constructor is in fact a constructor.
@@ -7662,12 +7676,12 @@ void BytecodeGenerator::BuildGetAndCheckSuperConstructor(
 }
 
 void BytecodeGenerator::BuildSuperCallOptimization(
-    Register this_function, Register new_target,
-    Register constructor_then_instance, BytecodeLabel* super_ctor_call_done) {
+    Register constructor_then_instance, Register new_target,
+    BytecodeLabel* super_ctor_call_done) {
   DCHECK(v8_flags.omit_default_ctors);
   RegisterList output = register_allocator()->NewRegisterList(2);
-  builder()->FindNonDefaultConstructorOrConstruct(this_function, new_target,
-                                                  output);
+  builder()->FindNonDefaultConstructorOrConstruct(constructor_then_instance,
+                                                  new_target, output);
   builder()->MoveRegister(output[1], constructor_then_instance);
   builder()->LoadAccumulatorWithRegister(output[0]).JumpIfTrue(
       ToBooleanMode::kAlreadyBoolean, super_ctor_call_done);
