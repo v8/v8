@@ -1039,6 +1039,7 @@
   'regress/wasm/regress-493529579': [SKIP],
   'regress/wasm/regress-493521637': [SKIP],
   'regress/wasm/regress-557846268': [SKIP],
+  'regress/wasm/regress-586579761': [SKIP],
   'regress/wasm/regress-wasmfx-unreachable-resume': [SKIP],
   'sandbox/regress/regress-513487394': [SKIP],
   'sandbox/regress/regress-513487394-switch': [SKIP],

@@ -4729,7 +4729,6 @@ void Builtins::Generate_WasmFXSuspend(MacroAssembler* masm) {
   Register cont = WasmFXSuspendDescriptor::GetRegisterParameter(1);
   Register arg_buffer = WasmFXSuspendDescriptor::GetRegisterParameter(2);
   Label resume;
-  __ Push(arg_buffer);
   __ Push(cont);
   __ Push(kContextRegister);
   {
@@ -4756,7 +4755,6 @@ void Builtins::Generate_WasmFXSuspend(MacroAssembler* masm) {
   __ Pop(kContextRegister);
   cont = kReturnRegister0;
   __ Pop(cont);
-  __ Pop(arg_buffer);
 
   Label ok;
   // Do not use {JumpIf} for the null check as it emits a {cmpl}.

@@ -1275,6 +1275,7 @@ Address suspend_wasmfx_stack(Isolate* isolate, Address sp, Address fp,
   from->set_current_continuation(cont);
   from->set_signature_id(cont_sig_index);
   to->set_wasm_code(nullptr);
+  isolate->isolate_data()->set_wasmfx_arg_buffer(arg_buffer);
 
   if (v8_flags.trace_wasm_stack_switching) {
     PrintF("Switch from stack %d to %d (suspend)\n", from->id(), to->id());

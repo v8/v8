@@ -4302,19 +4302,23 @@ class TurboshaftGraphBuildingInterface
     // handler block. It works the same way but generates the continuation
     // object instead of the exception.
     V<Object> cont = __ CatchBlockBegin();
-    V<WordPtr> arg_buffer = __ WasmFXArgBuffer();
 
     // Unpack tag params.
     const FunctionSig* sig = handler.tag.tag->sig;
-    IterateWasmFXArgBuffer(sig->parameters(), [&](size_t index, int offset) {
-      DCHECK(IsSubtypeOf(sig->GetParam(index), tag_params[index].type,
-                         decoder->module_));
-      OpIndex loaded =
-          __ LoadOffHeap(arg_buffer, offset,
-                         MemoryRepresentationOffHeap(sig->GetParam(index)));
-      tag_params[index].op =
-          AnnotateResultIfReference(loaded, tag_params[index].type);
-    });
+    if (sig->parameter_count() > 0) {
+      V<WordPtr> arg_buffer =
+          __ Load(__ IsolateField(IsolateFieldId::kWasmFXArgBuffer),
+                  LoadOp::Kind::RawAligned(), MemoryRepresentation::UintPtr());
+      IterateWasmFXArgBuffer(sig->parameters(), [&](size_t index, int offset) {
+        DCHECK(IsSubtypeOf(sig->GetParam(index), tag_params[index].type,
+                           decoder->module_));
+        OpIndex loaded =
+            __ LoadOffHeap(arg_buffer, offset,
+                           MemoryRepresentationOffHeap(sig->GetParam(index)));
+        tag_params[index].op =
+            AnnotateResultIfReference(loaded, tag_params[index].type);
+      });
+    }
 
     cont_val->op = __ AnnotateWasmType(cont, cont_val->type);
     DCHECK_EQ(kOnSuspend, handler.kind);

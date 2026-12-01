@@ -237,6 +237,8 @@ class IsolateData final {
 #if V8_ENABLE_WEBASSEMBLY
   wasm::StackMemory* active_stack() { return active_stack_; }
   void set_active_stack(wasm::StackMemory* stack) { active_stack_ = stack; }
+  Address wasmfx_arg_buffer() const { return wasmfx_arg_buffer_; }
+  void set_wasmfx_arg_buffer(Address addr) { wasmfx_arg_buffer_ = addr; }
   Tagged<WasmSuspenderObject> active_suspender() { return active_suspender_; }
   void set_active_suspender(Tagged<WasmSuspenderObject> v) {
     active_suspender_ = v;
@@ -494,6 +496,9 @@ class IsolateData final {
 
 #if V8_ENABLE_WEBASSEMBLY
   wasm::StackMemory* active_stack_ = nullptr;
+  // Temporarily passes the suspend argument buffer from suspend_wasmfx_stack to
+  // the matching effect handler block before any Wasm user code runs.
+  Address wasmfx_arg_buffer_ = kNullAddress;
   Tagged<WasmSuspenderObject> active_suspender_;
 #endif
 
