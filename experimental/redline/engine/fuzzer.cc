@@ -4082,7 +4082,7 @@ void Fuzzer::RecordTargetChild(bool hit) {
 
 void Fuzzer::RecordImportedFlags(const std::vector<std::string>& flags,
                                  double score) {
-  imported_flags_.Record(flags, score);
+  imported_flags_.Record(FilterImportedFlags(flags), score);
 }
 
 void Fuzzer::RecordMaterialFlags(const MaterialBank& bank) {
@@ -4095,7 +4095,7 @@ void Fuzzer::RecordMaterialFlags(const MaterialBank& bank) {
       break;
     }
     if (!prog->flags.empty()) {
-      imported_flags_.Record(prog->flags, 0.5);
+      RecordImportedFlags(prog->flags, 0.5);
     }
   }
 }

@@ -284,6 +284,7 @@ For each execution, Redline writes the script, sends a command and waits for a s
   In normal mode, a draw can start from the `// Flags:` set of an imported test (`flags.imported_chance`).
   It can also start from a random flag set that found more new edges than the mean (`flags.affinity_chance`).
   The importer removes the `// Flags:` flags that the denylist of `tools/clusterfuzz/js_fuzzer/exceptions.js` rejects, and the flags that write logs or traces (`IsAllowedTestFlag`).
+  `Program::flags` keeps resource-limit flags for that seed, and `FilterImportedFlags` removes those limit flags before `RecordImportedFlags` adds a set to the shared pool.
   A mutant gets the flags of its parents (`Program::flags`, at most 6). A worker prefers a seed that shares a flag with its process (`flags.seed_affinity_tries`).
   Redline saves `Program::flags` in the `// redline-flags:` comment of a corpus file (5.7). A program that Redline reads again from `DIR/corpus` gets these flags back.
   If a process with new random flags stops before its handshake, Redline starts it again without them. `D8FlagBlacklist` then blocks the flag that stopped it for the rest of the session. A pinned process keeps its flags.

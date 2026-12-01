@@ -5062,7 +5062,23 @@ void RunTestFlagChecks(Checker* checker) {
   FuzzConfig cfg;
   cfg.randomize_d8_flags = true;
   Fuzzer fuzzer(std::move(cfg));
-  fuzzer.RecordImportedFlags({"--imported-sentinel", "--blocked-sentinel"});
+  fuzzer.RecordImportedFlags(
+      {"--imported-sentinel", "--blocked-sentinel",
+       "--wasm-max-module-size=128", "--wasm-max-code-space-size-mb=1",
+       "--wasm-max-committed-code-mb=1", "--max-wasm-functions=10",
+       "--max-old-space-size=64"});
+  fuzzer.RecordImportedFlags({"--wasm-max-module-size=64"});
+  const bool resource_limit_ok =
+      IsResourceLimitFlag("--wasm-max-module-size=128") &&
+      IsResourceLimitFlag("--wasm_max_code_space_size_mb=1") &&
+      IsResourceLimitFlag("--wasm-max-committed-code-mb=1") &&
+      IsResourceLimitFlag("--max-wasm-functions=10") &&
+      IsResourceLimitFlag("--max-old-space-size=64") &&
+      !IsResourceLimitFlag("--wasm-shared") &&
+      !IsResourceLimitFlag("--turbolev") &&
+      FilterImportedFlags({"--wasm-shared", "--wasm-max-module-size=128",
+                           "--max-wasm-functions=4", "--turbolev"}) ==
+          std::vector<std::string>{"--wasm-shared", "--turbolev"};
   fuzzer.RecordSpawn({"--blocked-sentinel"}, false);
   fuzzer.RecordProductiveFlags({"--productive-a"}, 10, 1000);
   const size_t productive_first = fuzzer.productive_flag_sets();
@@ -5071,10 +5087,18 @@ void RunTestFlagChecks(Checker* checker) {
   Random draw_rng(11);
   int imported = 0;
   int blocked = 0;
+  int resource_leaked = 0;
   for (int i = 0; i < 50; i++) {
     const std::vector<std::string> drawn = fuzzer.DrawD8Flags(draw_rng);
     imported += contains(drawn, "--imported-sentinel") ? 1 : 0;
     blocked += contains(drawn, "--blocked-sentinel") ? 1 : 0;
+    for (const std::string& arg : drawn) {
+      if (arg.starts_with("--wasm-max-") ||
+          arg.starts_with("--max-wasm-functions") ||
+          arg.starts_with("--max-old-space-size")) {
+        resource_leaked++;
+      }
+    }
   }
   tunable_reg.Set("flags.imported_chance", 0.0, &tunable_err);
   tunable_reg.Set("flags.affinity_chance", 1.0, &tunable_err);
@@ -5086,12 +5110,14 @@ void RunTestFlagChecks(Checker* checker) {
   tunable_reg.Reset();
   checker->Check(
       "test flags: DrawD8Flags uses the imported and productive flag sets",
-      set_ok && imported == 50 && blocked == 0 && productive_first == 0 &&
+      set_ok && resource_limit_ok && imported == 50 && blocked == 0 &&
+          resource_leaked == 0 && productive_first == 0 &&
           fuzzer.productive_flag_sets() == 1 && productive == 50,
-      StringPrintf("imported %d, blocked %d, productive sets %zu then %zu, "
-                   "productive %d",
-                   imported, blocked, productive_first,
-                   fuzzer.productive_flag_sets(), productive));
+      StringPrintf(
+          "resource_ok %d, imported %d, blocked %d, resource_leaked %d, "
+          "productive sets %zu then %zu, productive %d",
+          resource_limit_ok, imported, blocked, resource_leaked,
+          productive_first, fuzzer.productive_flag_sets(), productive));
 
   // A fake target: /bin/bash does the REPRL handshake and answers each
   // execution with the status 0. Use /bin/bash instead of /bin/sh because
@@ -5938,11 +5964,16 @@ void RunMaterialChecks(Checker* checker) {
 
   RunMaterialCompactChecks(checker, syntax.get());
 
-  // 10. `RecordMaterialFlags` fills free pool slots without evicting seeds.
+  // 10. `RecordMaterialFlags` fills free pool slots without evicting seeds
+  // and filters resource-limit flags before pooling.
   {
     files_ok = files_ok && MakeDirectories(dir + "/pool_flags", &err);
-    write_file("/pool_flags/m1.js", "// Flags: --mat-flag-one\nlet m1 = 1;\n");
+    write_file("/pool_flags/m1.js",
+               "// Flags: --mat-flag-one --wasm-max-module-size=128\n"
+               "let m1 = 1;\n");
     write_file("/pool_flags/m2.js", "// Flags: --mat-flag-two\nlet m2 = 2;\n");
+    write_file("/pool_flags/m3.js",
+               "// Flags: --max-wasm-functions=10\nlet m3 = 3;\n");
     MaterialBank pool_bank;
     MaterialBank::Options pool_opts;
     pool_opts.paths = {dir + "/pool_flags"};
@@ -5956,6 +5987,24 @@ void RunMaterialChecks(Checker* checker) {
     fuzzer_partial.RecordImportedFlags({"--seed-flag-0"});
     fuzzer_partial.RecordMaterialFlags(pool_bank);
     const bool added_to_pool = fuzzer_partial.imported_flag_sets() == 3;
+    TunableRegistry& reg = TunableRegistry::Instance();
+    std::string reg_err;
+    reg.Set("flags.imported_chance", 1.0, &reg_err);
+    Random partial_rng(5);
+    bool partial_limit_leaked = false;
+    bool saw_filtered_mat = false;
+    for (int i = 0; i < 30; i++) {
+      for (const std::string& f : fuzzer_partial.DrawD8Flags(partial_rng)) {
+        if (f == "--wasm-max-module-size=128" ||
+            f == "--max-wasm-functions=10") {
+          partial_limit_leaked = true;
+        }
+        if (f == "--mat-flag-one") {
+          saw_filtered_mat = true;
+        }
+      }
+    }
+    reg.Reset();
 
     FuzzConfig cfg_full;
     cfg_full.randomize_d8_flags = true;
@@ -5964,8 +6013,6 @@ void RunMaterialChecks(Checker* checker) {
       fuzzer_full.RecordImportedFlags({StringPrintf("--seed-slot-%d", i)});
     }
     fuzzer_full.RecordMaterialFlags(pool_bank);
-    TunableRegistry& reg = TunableRegistry::Instance();
-    std::string reg_err;
     reg.Set("flags.imported_chance", 1.0, &reg_err);
     Random draw_rng(5);
     bool saw_material = false;
@@ -5979,11 +6026,13 @@ void RunMaterialChecks(Checker* checker) {
     reg.Reset();
     checker->Check(
         "material: RecordMaterialFlags fills free slots without evicting seeds",
-        files_ok && added_to_pool && fuzzer_full.imported_flag_sets() == 2048 &&
+        files_ok && added_to_pool && !partial_limit_leaked &&
+            saw_filtered_mat && fuzzer_full.imported_flag_sets() == 2048 &&
             !saw_material,
-        StringPrintf("partial=%zu full=%zu saw_mat=%d",
-                     fuzzer_partial.imported_flag_sets(),
-                     fuzzer_full.imported_flag_sets(), saw_material));
+        StringPrintf("partial=%zu leak=%d mat=%d full=%zu saw_mat=%d",
+                     fuzzer_partial.imported_flag_sets(), partial_limit_leaked,
+                     saw_filtered_mat, fuzzer_full.imported_flag_sets(),
+                     saw_material));
   }
 
   RemoveTree(dir);

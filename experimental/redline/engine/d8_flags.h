@@ -88,6 +88,14 @@ std::vector<std::string> SanitizeTestFlags(
     const std::vector<std::string>& raw,
     std::vector<std::string>* rejected = nullptr);
 
+// True if `flag` sets a heap, code-space, module, table, stack or thread limit.
+bool IsResourceLimitFlag(std::string_view flag);
+
+// Removes resource-limit flags from `flags` before `RecordImportedFlags`
+// stores them.
+std::vector<std::string> FilterImportedFlags(
+    const std::vector<std::string>& flags);
+
 // Removes the flags of `flags` that have the name of a flag of `fixed_args`,
 // or its `--no-` form. The flag of `fixed_args` comes later and wins.
 void RemoveFixedD8Flags(std::vector<std::string>* flags,

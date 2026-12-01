@@ -991,6 +991,53 @@ constexpr std::string_view kDeniedTestFlagPrefixes[] = {
     "--wasm-pgo",
 };
 
+// Resource-limit flags from `src/flags/flag-definitions.h` and `src/d8/d8.h`.
+// These caps starve unrelated targets in the process-wide flag pool.
+constexpr std::string_view kResourceLimitFlags[] = {
+    // WebAssembly size, memory, table, code-space, stack and thread limits.
+    "--wasm-max-module-size",
+    "--wasm-max-mem-pages",
+    "--wasm-max-table-size",
+    "--wasm-max-committed-code-mb",
+    "--wasm-max-code-space-size-mb",
+    "--wasm-max-initial-code-space-reservation",
+    "--max-wasm-functions",
+    "--wasm-disassembly-max-mb",
+    "--wasm-stack-switching-stack-size",
+    "--wasm-capi-thread-pool-size",
+    "--drumbrake-fuzzer-timeout-limit-ms",
+    // Heap, GC, stack, serialization, regex memory and thread-pool limits.
+    "--min-semi-space-size",
+    "--max-semi-space-size",
+    "--max-old-space-size",
+    "--max-heap-size",
+    "--initial-heap-size",
+    "--initial-old-space-size",
+    "--preconfigured-old-space-size",
+    "--initial-shared-heap-size",
+    "--max-shared-heap-size",
+    "--max-large-page-pool-size",
+    "--external-memory-max-reasonable-size",
+    "--compaction-max-evacuated-bytes-mb",
+    "--compaction-max-evacuated-bytes-mb-for-reduce-memory",
+    "--compaction-max-evacuated-bytes-mb-for-optimize-memory",
+    "--mock-arraybuffer-allocator-limit",
+    "--experimental-regexp-engine-capture-group-opt-max-memory-usage",
+    "--stack-size",
+    "--sim-stack-size",
+    "--stack-trace-limit",
+    "--max-stack-trace-source-length",
+    "--max-serializer-nesting",
+    "--heap-snapshot-string-limit",
+    "--json-parse-max-heuristically-internalized-strings",
+    "--thread-pool-size",
+    "--concurrent-marking-max-worker-num",
+    "--concurrent-turbofan-max-threads",
+    "--concurrent-maglev-max-threads",
+    "--concurrent-sparkplug-max-threads",
+    "--lazy-compile-dispatcher-max-threads",
+};
+
 std::string_view FlagPrefix(std::string_view flag) {
   const size_t eq = flag.find('=');
   return eq == std::string_view::npos ? flag : flag.substr(0, eq);
@@ -1884,6 +1931,28 @@ std::vector<std::string> SanitizeTestFlags(const std::vector<std::string>& raw,
   }
   SanitizeD8Flags(&flags);
   return flags;
+}
+
+bool IsResourceLimitFlag(std::string_view flag) {
+  const std::string name = NormalizedName(flag);
+  for (std::string_view limit : kResourceLimitFlags) {
+    if (name == limit) {
+      return true;
+    }
+  }
+  return false;
+}
+
+std::vector<std::string> FilterImportedFlags(
+    const std::vector<std::string>& flags) {
+  std::vector<std::string> filtered;
+  filtered.reserve(flags.size());
+  for (const std::string& flag : flags) {
+    if (!IsResourceLimitFlag(flag)) {
+      filtered.push_back(flag);
+    }
+  }
+  return filtered;
 }
 
 void RemoveFixedD8Flags(std::vector<std::string>* flags,
