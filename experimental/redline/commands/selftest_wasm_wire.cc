@@ -17,6 +17,7 @@
 #include "experimental/redline/commands/selftest_wasm_helpers.h"
 #include "experimental/redline/core/random.h"
 #include "experimental/redline/wasm/body_edit.h"
+#include "experimental/redline/wasm/inline_edit.h"
 #include "experimental/redline/wasm/module_edit.h"
 #include "experimental/redline/wasm/opcodes.h"
 #include "experimental/redline/wasm/typing.h"
@@ -588,6 +589,58 @@ void CheckOpcodeFlagsAndSafety(Checker* checker) {
       boc_ok, "");
 }
 
+void CheckInlineEditGuards(Checker* checker) {
+  auto wki = wasm::BuildWellKnownImportsModule();
+  auto sr_wki = wasm::BuildStringRefWkiModule();
+  std::string aerr;
+  bool mods_ok = wasm::AnalyzeModule(wki, &aerr) != nullptr &&
+                 wasm::AnalyzeModule(sr_wki, &aerr) != nullptr;
+
+  const std::vector<uint8_t> base_mod =
+      BuildSingleFuncWasmModule({0x60, 0x00, 0x00}, {0x00, 0x0b});
+  auto base_a = wasm::AnalyzeModule(base_mod, &aerr);
+  bool edit_ok = base_a != nullptr;
+  if (edit_ok) {
+    wasm::InlineEditTunables cfg;
+    Random rng(42);
+    std::string detail;
+    if (wasm::BuildInlineCandidateEdit(*base_a, rng, cfg, nullptr, &detail)) {
+      edit_ok = false;
+    }
+    wasm::ModuleEditPlan plan;
+    wasm::InlineCandidateSpec spec;
+    edit_ok = edit_ok &&
+              wasm::BuildInlineCandidateEdit(*base_a, rng, cfg, &plan, &detail,
+                                             &spec) &&
+              !plan.appends.empty();
+    wasm::InlineEditTunables neg_cfg = cfg;
+    neg_cfg.max_inline_body_bytes = -1;
+    neg_cfg.max_module_bytes = -1;
+    neg_cfg.max_globals = -1;
+    wasm::InlineSuiteResult neg_res;
+    neg_res.bytes = {1, 2, 3};
+    neg_res.tf_struct_export = "keep";
+    const bool neg_rejected = !wasm::AppendInlineCandidateSuite(
+        base_mod, *base_a, rng, neg_cfg, &neg_res);
+    const bool out_preserved_neg =
+        neg_res.bytes == std::vector<uint8_t>{1, 2, 3} &&
+        neg_res.tf_struct_export == "keep" &&
+        neg_res.gc_producer_export.empty() && neg_res.boundary_exports.empty();
+    wasm::InlineSuiteResult ok_res;
+    const bool suite_ok = wasm::AppendInlineCandidateSuite(base_mod, *base_a,
+                                                           rng, cfg, &ok_res) &&
+                          !ok_res.bytes.empty() &&
+                          wasm::AnalyzeModule(ok_res.bytes) != nullptr;
+    edit_ok = edit_ok && neg_rejected && out_preserved_neg && suite_ok;
+  }
+  checker->Check(
+      "wasm inline edit: helper modules analyze, reject negatives, preserve "
+      "*out",
+      mods_ok && edit_ok,
+      StringPrintf("mods=%d edit=%d err=%s", mods_ok ? 1 : 0, edit_ok ? 1 : 0,
+                   aerr.c_str()));
+}
+
 }  // namespace
 
 void RunWasmWireChecks(Checker* checker) {
@@ -596,6 +649,7 @@ void RunWasmWireChecks(Checker* checker) {
   CheckMinKeptTypeRecGroupsCases(checker);
   CheckMinKeptGlobalsAndFunctionsCases(checker);
   CheckOpcodeFlagsAndSafety(checker);
+  CheckInlineEditGuards(checker);
 }
 
 }  // namespace redline
