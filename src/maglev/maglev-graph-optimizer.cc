@@ -2599,7 +2599,9 @@ ProcessResult MaglevGraphOptimizer::VisitChangeIntPtrToFloat64(
 
 ProcessResult MaglevGraphOptimizer::VisitCheckedFloat64ToInt32(
     CheckedFloat64ToInt32* node, const ProcessingState& state) {
-  // TODO(b/424157317): Optimize.
+  if (ValueNode* int32_input = reducer_.TryGetInt32(node->input_node(0))) {
+    return ReplaceWith(int32_input);
+  }
   return ProcessResult::kContinue;
 }
 
@@ -2653,7 +2655,9 @@ ProcessResult MaglevGraphOptimizer::VisitTruncateUint32ToInt32(
 
 ProcessResult MaglevGraphOptimizer::VisitTruncateFloat64ToInt32(
     TruncateFloat64ToInt32* node, const ProcessingState& state) {
-  // TODO(b/424157317): Optimize.
+  if (ValueNode* int32_input = reducer_.TryGetInt32(node->input_node(0))) {
+    return ReplaceWith(int32_input);
+  }
   return ProcessResult::kContinue;
 }
 
@@ -3226,6 +3230,42 @@ ProcessResult MaglevGraphOptimizer::VisitInt32MultiplyOverflownBits(
   return ProcessResult::kContinue;
 }
 
+ProcessResult MaglevGraphOptimizer::VisitInt32Min(
+    Int32Min* node, const ProcessingState& state) {
+  ValueNode* lhs = node->LeftInput().node();
+  ValueNode* rhs = node->RightInput().node();
+  REPLACE_AND_RETURN_IF_DONE(reducer_.TryFoldInt32Min(lhs, rhs));
+  if (IsRangeLessEqual(lhs, rhs)) return ReplaceWith(lhs);
+  if (IsRangeLessEqual(rhs, lhs)) return ReplaceWith(rhs);
+  if (auto lhs_range = GetRange(lhs)) {
+    if (auto rhs_range = GetRange(rhs)) {
+      if (!lhs_range->is_empty() && !rhs_range->is_empty()) {
+        if (*lhs_range <= *rhs_range) return ReplaceWith(lhs);
+        if (*rhs_range <= *lhs_range) return ReplaceWith(rhs);
+      }
+    }
+  }
+  return ProcessResult::kContinue;
+}
+
+ProcessResult MaglevGraphOptimizer::VisitInt32Max(
+    Int32Max* node, const ProcessingState& state) {
+  ValueNode* lhs = node->LeftInput().node();
+  ValueNode* rhs = node->RightInput().node();
+  REPLACE_AND_RETURN_IF_DONE(reducer_.TryFoldInt32Max(lhs, rhs));
+  if (IsRangeLessEqual(lhs, rhs)) return ReplaceWith(rhs);
+  if (IsRangeLessEqual(rhs, lhs)) return ReplaceWith(lhs);
+  if (auto lhs_range = GetRange(lhs)) {
+    if (auto rhs_range = GetRange(rhs)) {
+      if (!lhs_range->is_empty() && !rhs_range->is_empty()) {
+        if (*lhs_range <= *rhs_range) return ReplaceWith(rhs);
+        if (*rhs_range <= *lhs_range) return ReplaceWith(lhs);
+      }
+    }
+  }
+  return ProcessResult::kContinue;
+}
+
 ProcessResult MaglevGraphOptimizer::VisitInt32AddWithOverflow(
     Int32AddWithOverflow* node, const ProcessingState& state) {
   RETURN_IF_SUCCESS(TryFoldInt32Operation<Operation::kAdd>(node));
@@ -3520,15 +3560,31 @@ ProcessResult MaglevGraphOptimizer::VisitFloat64ToBoolean(
 
 ProcessResult MaglevGraphOptimizer::VisitFloat64Min(
     Float64Min* node, const ProcessingState& state) {
-  REPLACE_AND_RETURN_IF_DONE(reducer_.TryFoldFloat64Min(
-      node->LeftInput().node(), node->RightInput().node()));
+  ValueNode* lhs = node->LeftInput().node();
+  ValueNode* rhs = node->RightInput().node();
+  REPLACE_AND_RETURN_IF_DONE(reducer_.TryFoldFloat64Min(lhs, rhs));
+  if (ValueNode* lhs_int32 = reducer_.TryGetInt32(lhs)) {
+    if (ValueNode* rhs_int32 = reducer_.TryGetInt32(rhs)) {
+      ReduceResult int32_min = reducer_.BuildInt32Min(lhs_int32, rhs_int32);
+      CHECK(int32_min.IsDoneWithValue());
+      REPLACE_AND_RETURN_IF_DONE(reducer_.GetFloat64(int32_min.value()));
+    }
+  }
   return ProcessResult::kContinue;
 }
 
 ProcessResult MaglevGraphOptimizer::VisitFloat64Max(
     Float64Max* node, const ProcessingState& state) {
-  REPLACE_AND_RETURN_IF_DONE(reducer_.TryFoldFloat64Max(
-      node->LeftInput().node(), node->RightInput().node()));
+  ValueNode* lhs = node->LeftInput().node();
+  ValueNode* rhs = node->RightInput().node();
+  REPLACE_AND_RETURN_IF_DONE(reducer_.TryFoldFloat64Max(lhs, rhs));
+  if (ValueNode* lhs_int32 = reducer_.TryGetInt32(lhs)) {
+    if (ValueNode* rhs_int32 = reducer_.TryGetInt32(rhs)) {
+      ReduceResult int32_max = reducer_.BuildInt32Max(lhs_int32, rhs_int32);
+      CHECK(int32_max.IsDoneWithValue());
+      REPLACE_AND_RETURN_IF_DONE(reducer_.GetFloat64(int32_max.value()));
+    }
+  }
   return ProcessResult::kContinue;
 }
 

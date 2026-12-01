@@ -1768,6 +1768,8 @@ class MaglevReducer {
   MaybeReduceResult TryFoldFloat64BinaryOperationForToNumber(
       NodeType assumed_input_type, ValueNode* left, double cst_right);
 
+  MaybeReduceResult TryFoldInt32Min(ValueNode* left, ValueNode* right);
+  MaybeReduceResult TryFoldInt32Max(ValueNode* left, ValueNode* right);
   MaybeReduceResult TryFoldFloat64Min(ValueNode* left, ValueNode* right);
   MaybeReduceResult TryFoldFloat64Max(ValueNode* left, ValueNode* right);
 

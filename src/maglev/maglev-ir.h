@@ -150,6 +150,8 @@ class ExceptionHandlerInfo;
   V(Int32Multiply)                             \
   V(Int32MultiplyOverflownBits)                \
   V(Int32Divide)                               \
+  V(Int32Max)                                  \
+  V(Int32Min)                                  \
   V(Int32Increment)                            \
   V(Int32Decrement)                            \
   V(Int32AddWithOverflow)                      \
@@ -655,6 +657,8 @@ constexpr bool IsCommutativeNode(Opcode opcode) {
     case Opcode::kInt32BitwiseAnd:
     case Opcode::kInt32BitwiseOr:
     case Opcode::kInt32BitwiseXor:
+    case Opcode::kInt32Max:
+    case Opcode::kInt32Min:
     case Opcode::kInt32Multiply:
     case Opcode::kInt32MultiplyOverflownBits:
     case Opcode::kInt32MultiplyWithOverflow:
@@ -3492,6 +3496,28 @@ class Int32MultiplyOverflownBits
     : public FixedInputValueNodeT<2, Int32MultiplyOverflownBits> {
  public:
   explicit Int32MultiplyOverflownBits(uint64_t bitfield) : Base(bitfield) {}
+
+  static constexpr OpProperties kProperties = OpProperties::Int32();
+  DECLARE_BINOP(Int32, Int32)
+
+  void SetValueLocationConstraints();
+  void GenerateCode(MaglevAssembler*, const ProcessingState&);
+};
+
+class Int32Min : public FixedInputValueNodeT<2, Int32Min> {
+ public:
+  explicit Int32Min(uint64_t bitfield) : Base(bitfield) {}
+
+  static constexpr OpProperties kProperties = OpProperties::Int32();
+  DECLARE_BINOP(Int32, Int32)
+
+  void SetValueLocationConstraints();
+  void GenerateCode(MaglevAssembler*, const ProcessingState&);
+};
+
+class Int32Max : public FixedInputValueNodeT<2, Int32Max> {
+ public:
+  explicit Int32Max(uint64_t bitfield) : Base(bitfield) {}
 
   static constexpr OpProperties kProperties = OpProperties::Int32();
   DECLARE_BINOP(Int32, Int32)

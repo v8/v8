@@ -4753,6 +4753,20 @@ class GraphBuildingNodeProcessor {
                                           Map(node->RightInput())));
     return maglev::ProcessResult::kContinue;
   }
+  maglev::ProcessResult Process(maglev::Int32Min* node,
+                                const maglev::ProcessingState& state) {
+    V<Word32> lhs = Map(node->LeftInput());
+    V<Word32> rhs = Map(node->RightInput());
+    SetMap(node, __ Word32Select(__ Int32LessThan(rhs, lhs), rhs, lhs));
+    return maglev::ProcessResult::kContinue;
+  }
+  maglev::ProcessResult Process(maglev::Int32Max* node,
+                                const maglev::ProcessingState& state) {
+    V<Word32> lhs = Map(node->LeftInput());
+    V<Word32> rhs = Map(node->RightInput());
+    SetMap(node, __ Word32Select(__ Int32LessThan(lhs, rhs), rhs, lhs));
+    return maglev::ProcessResult::kContinue;
+  }
   maglev::ProcessResult Process(maglev::Float64SpeculateSafeAdd* node,
                                 const maglev::ProcessingState& state) {
     // Just lower it as Float64Add.

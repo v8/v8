@@ -282,6 +282,38 @@ void Int32MultiplyOverflownBits::GenerateCode(MaglevAssembler* masm,
   __ smull(scratch, out, left, right);
 }
 
+void Int32Min::SetValueLocationConstraints() {
+  UseRegister(LeftInput());
+  UseRegister(RightInput());
+  DefineSameAsFirst(this);
+}
+
+void Int32Min::GenerateCode(MaglevAssembler* masm,
+                            const ProcessingState& state) {
+  Register left = ToRegister(LeftInput());
+  Register right = ToRegister(RightInput());
+  if (left != right) {
+    __ cmp(left, right);
+    __ mov(left, right, LeaveCC, gt);
+  }
+}
+
+void Int32Max::SetValueLocationConstraints() {
+  UseRegister(LeftInput());
+  UseRegister(RightInput());
+  DefineSameAsFirst(this);
+}
+
+void Int32Max::GenerateCode(MaglevAssembler* masm,
+                            const ProcessingState& state) {
+  Register left = ToRegister(LeftInput());
+  Register right = ToRegister(RightInput());
+  if (left != right) {
+    __ cmp(left, right);
+    __ mov(left, right, LeaveCC, lt);
+  }
+}
+
 void Int32Divide::SetValueLocationConstraints() {
   UseRegister(LeftInput());
   UseRegister(RightInput());

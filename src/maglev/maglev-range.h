@@ -189,6 +189,16 @@ class Range {
     return Range::Add(r1, Range::Negate(r2));
   }
 
+  static Range Min(Range r1, Range r2) {
+    if (r1.is_empty() || r2.is_empty()) return Range::Empty();
+    return Range(std::min(r1.min_, r2.min_), std::min(r1.max_, r2.max_));
+  }
+
+  static Range Max(Range r1, Range r2) {
+    if (r1.is_empty() || r2.is_empty()) return Range::Empty();
+    return Range(std::max(r1.min_, r2.min_), std::max(r1.max_, r2.max_));
+  }
+
   // [a, b] * [c, d] = [min(ac,ad,bc,bd), max(ac,ad,bc,bd)]
   static Range Mul(Range r1, Range r2) {
     if (r1.is_empty() || r2.is_empty()) return Range::Empty();

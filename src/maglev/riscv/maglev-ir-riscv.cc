@@ -348,6 +348,80 @@ void Int32MultiplyOverflownBits::GenerateCode(MaglevAssembler* masm,
 #endif
 }
 
+void Int32Min::SetValueLocationConstraints() {
+  UseRegister(LeftInput());
+  UseRegister(RightInput());
+  DefineAsRegister(this);
+}
+
+void Int32Min::GenerateCode(MaglevAssembler* masm,
+                            const ProcessingState& state) {
+  Register left = ToRegister(LeftInput());
+  Register right = ToRegister(RightInput());
+  Register out = ToRegister(result());
+#ifdef V8_TARGET_ARCH_RISCV64
+  MaglevAssembler::TemporaryRegisterScope temps(masm);
+  Register lhs = SignExtendedInt32(masm, left, temps.AcquireScratch());
+  Register rhs = SignExtendedInt32(masm, right, temps.AcquireScratch());
+#else
+  Register lhs = left;
+  Register rhs = right;
+#endif
+  if (CpuFeatures::IsSupported(ZBB)) {
+    __ min(out, lhs, rhs);
+    return;
+  }
+  Label use_rhs, done;
+  __ MacroAssembler::Branch(&use_rhs, greater, lhs, Operand(rhs),
+                            Label::Distance::kNear);
+  __ Move(out, lhs);
+  if (lhs != rhs) {
+    __ MacroAssembler::Branch(&done, Label::Distance::kNear);
+    __ bind(&use_rhs);
+    __ Move(out, rhs);
+    __ bind(&done);
+  } else {
+    __ bind(&use_rhs);
+  }
+}
+
+void Int32Max::SetValueLocationConstraints() {
+  UseRegister(LeftInput());
+  UseRegister(RightInput());
+  DefineAsRegister(this);
+}
+
+void Int32Max::GenerateCode(MaglevAssembler* masm,
+                            const ProcessingState& state) {
+  Register left = ToRegister(LeftInput());
+  Register right = ToRegister(RightInput());
+  Register out = ToRegister(result());
+#ifdef V8_TARGET_ARCH_RISCV64
+  MaglevAssembler::TemporaryRegisterScope temps(masm);
+  Register lhs = SignExtendedInt32(masm, left, temps.AcquireScratch());
+  Register rhs = SignExtendedInt32(masm, right, temps.AcquireScratch());
+#else
+  Register lhs = left;
+  Register rhs = right;
+#endif
+  if (CpuFeatures::IsSupported(ZBB)) {
+    __ max(out, lhs, rhs);
+    return;
+  }
+  Label use_rhs, done;
+  __ MacroAssembler::Branch(&use_rhs, less, lhs, Operand(rhs),
+                            Label::Distance::kNear);
+  __ Move(out, lhs);
+  if (lhs != rhs) {
+    __ MacroAssembler::Branch(&done, Label::Distance::kNear);
+    __ bind(&use_rhs);
+    __ Move(out, rhs);
+    __ bind(&done);
+  } else {
+    __ bind(&use_rhs);
+  }
+}
+
 void Int32Increment::SetValueLocationConstraints() {
   UseRegister(ValueInput());
   DefineAsRegister(this);

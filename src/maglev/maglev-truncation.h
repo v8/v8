@@ -64,6 +64,20 @@ inline Range RefinedInputRange(ValueNode* node) {
         refined = Range(0, int64_t{UINT32_MAX} >> s);
       }
       break;
+    case Opcode::kInt32Min:
+      for (int i = 0; i < 2; ++i) {
+        if (auto bound = node->TryGetInt32ConstantInput(i)) {
+          refined = Range::Intersect(refined, Range(INT32_MIN, *bound));
+        }
+      }
+      break;
+    case Opcode::kInt32Max:
+      for (int i = 0; i < 2; ++i) {
+        if (auto bound = node->TryGetInt32ConstantInput(i)) {
+          refined = Range::Intersect(refined, Range(*bound, INT32_MAX));
+        }
+      }
+      break;
     default:
       break;
   }

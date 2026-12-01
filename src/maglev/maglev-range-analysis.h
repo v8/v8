@@ -449,6 +449,16 @@ class RangeProcessor {
         node, Range::Sub(Get(node->input_node(0)), Get(node->input_node(1))));
     return ProcessResult::kContinue;
   }
+  ProcessResult Process(Int32Min* node, const ProcessingState&) {
+    UnionUpdateInt32(
+        node, Range::Min(Get(node->input_node(0)), Get(node->input_node(1))));
+    return ProcessResult::kContinue;
+  }
+  ProcessResult Process(Int32Max* node, const ProcessingState&) {
+    UnionUpdateInt32(
+        node, Range::Max(Get(node->input_node(0)), Get(node->input_node(1))));
+    return ProcessResult::kContinue;
+  }
   ProcessResult Process(Float64Add* node, const ProcessingState&) {
     UnionUpdate(node,
                 Range::Add(Get(node->input_node(0)), Get(node->input_node(1))));

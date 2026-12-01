@@ -385,6 +385,50 @@ void Int32MultiplyOverflownBits::GenerateCode(MaglevAssembler* masm,
   __ xor_(out, out, scratch);
 }
 
+void Int32Min::SetValueLocationConstraints() {
+  UseRegister(LeftInput());
+  UseRegister(RightInput());
+  DefineAsRegister(this);
+}
+
+void Int32Min::GenerateCode(MaglevAssembler* masm,
+                            const ProcessingState& state) {
+  Register left = ToRegister(LeftInput());
+  Register right = ToRegister(RightInput());
+  Register out = ToRegister(result());
+  MaglevAssembler::TemporaryRegisterScope temps(masm);
+  Register lhs = temps.AcquireScratch();
+  Register rhs = temps.AcquireScratch();
+  __ slli_w(lhs, left, 0);
+  __ slli_w(rhs, right, 0);
+  __ slt(out, lhs, rhs);
+  __ maskeqz(lhs, lhs, out);
+  __ masknez(rhs, rhs, out);
+  __ or_(out, lhs, rhs);
+}
+
+void Int32Max::SetValueLocationConstraints() {
+  UseRegister(LeftInput());
+  UseRegister(RightInput());
+  DefineAsRegister(this);
+}
+
+void Int32Max::GenerateCode(MaglevAssembler* masm,
+                            const ProcessingState& state) {
+  Register left = ToRegister(LeftInput());
+  Register right = ToRegister(RightInput());
+  Register out = ToRegister(result());
+  MaglevAssembler::TemporaryRegisterScope temps(masm);
+  Register lhs = temps.AcquireScratch();
+  Register rhs = temps.AcquireScratch();
+  __ slli_w(lhs, left, 0);
+  __ slli_w(rhs, right, 0);
+  __ slt(out, rhs, lhs);
+  __ maskeqz(lhs, lhs, out);
+  __ masknez(rhs, rhs, out);
+  __ or_(out, lhs, rhs);
+}
+
 void Int32Divide::SetValueLocationConstraints() {
   UseRegister(LeftInput());
   UseRegister(RightInput());

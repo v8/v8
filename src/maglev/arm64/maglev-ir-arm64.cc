@@ -350,6 +350,58 @@ void Int32MultiplyOverflownBits::GenerateCode(MaglevAssembler* masm,
   __ Lsr(out, out, 32);
 }
 
+void Int32Min::SetValueLocationConstraints() {
+  UseRegister(LeftInput());
+  if (auto right_const = TryGetInt32ConstantInput(kRightIndex);
+      right_const && *right_const == 0) {
+    UseAny(RightInput());
+  } else {
+    UseRegister(RightInput());
+  }
+  DefineAsRegister(this);
+}
+
+void Int32Min::GenerateCode(MaglevAssembler* masm,
+                            const ProcessingState& state) {
+  Register left = ToRegister(LeftInput()).W();
+  Register out = ToRegister(result()).W();
+  if (!RightInput().operand().IsRegister()) {
+    DCHECK_EQ(*TryGetInt32ConstantInput(kRightIndex), 0);
+    __ Cmp(left, 0);
+    __ Csel(out, left, wzr, lt);
+  } else {
+    Register right = ToRegister(RightInput()).W();
+    __ Cmp(left, right);
+    __ Csel(out, left, right, lt);
+  }
+}
+
+void Int32Max::SetValueLocationConstraints() {
+  UseRegister(LeftInput());
+  if (auto right_const = TryGetInt32ConstantInput(kRightIndex);
+      right_const && *right_const == 0) {
+    UseAny(RightInput());
+  } else {
+    UseRegister(RightInput());
+  }
+  DefineAsRegister(this);
+}
+
+void Int32Max::GenerateCode(MaglevAssembler* masm,
+                            const ProcessingState& state) {
+  Register left = ToRegister(LeftInput()).W();
+  Register out = ToRegister(result()).W();
+  if (!RightInput().operand().IsRegister()) {
+    DCHECK_EQ(*TryGetInt32ConstantInput(kRightIndex), 0);
+    __ Cmp(left, 0);
+    __ Csel(out, left, wzr, gt);
+  } else {
+    Register right = ToRegister(RightInput()).W();
+    __ Cmp(left, right);
+    __ Csel(out, left, right, gt);
+  }
+}
+
 void Int32Divide::SetValueLocationConstraints() {
   UseRegister(LeftInput());
   UseRegister(RightInput());
