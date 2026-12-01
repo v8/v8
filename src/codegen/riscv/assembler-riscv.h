@@ -385,6 +385,15 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase,
   // register.
   static constexpr int kPcLoadDelta = 4;
 
+  // Offset from the return address of a direct (auipc+jalr) call back to the
+  // start of the call sequence. Used to locate patchable baseline call sites.
+  // Note that patching such a call site writes two instructions (auipc+jalr)
+  // non-atomically, unlike the single-instruction call sequences on
+  // x64/arm64/loong64. This is safe because baseline call-site patching only
+  // happens on the main thread, and NEAR_BUILTIN_ENTRY call sites are not
+  // visited by concurrent marking.
+  static constexpr int kCallTargetAddressOffset = 2 * kInstrSize;
+
   // Bits available for offset field in branches
   static constexpr int kBranchOffsetBits = 13;
 

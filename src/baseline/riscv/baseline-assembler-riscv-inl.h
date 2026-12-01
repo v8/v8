@@ -172,6 +172,136 @@ void BaselineAssembler::JumpIfSmi(Condition cc, Register lhs, Register rhs,
   __ CompareTaggedAndBranch(target, cc, lhs, Operand(rhs));
 }
 
+#ifdef V8_ENABLE_SPARKPLUG_PLUS
+void BaselineAssembler::JumpIfNotBothSmi(Register lhs, Register rhs,
+                                         Label* target, Label::Distance) {
+  ScratchRegisterScope temps(this);
+  Register scratch = temps.AcquireScratch();
+  __ Or(scratch, lhs, rhs);
+  __ JumpIfNotSmi(scratch, target);
+}
+
+void BaselineAssembler::JumpIfTagged(Condition cc, Register lhs, Register rhs,
+                                     Label* target, Label::Distance) {
+  __ CompareTaggedAndBranch(target, cc, lhs, Operand(rhs));
+}
+
+void BaselineAssembler::SmiAddConstantAndJumpIfOverflow(
+    Register value, int constant, Label* overflow, Label::Distance distance) {
+  DCHECK(Smi::IsValid(constant));
+  SmiAddSubAndJumpIfOverflow(value, value, Smi::FromInt(constant),
+                             Operation::kAdd, overflow, distance);
+}
+
+void BaselineAssembler::SmiAddSubAndJumpIfOverflow(
+    Register output, Register lhs, Tagged<Smi> rhs, Operation operation,
+    Label* overflow, Label::Distance) {
+  DCHECK(IsInlineSmiArithmeticBinaryOperationSupported(operation));
+
+  const int rhs_value = rhs.value();
+  ScratchRegisterScope temps(this);
+  if (SmiValuesAre31Bits()) {
+    Register canonical_lhs = temps.AcquireScratch();
+    Register result = temps.AcquireScratch();
+    __ SignExtendWord(canonical_lhs, lhs);
+    switch (operation) {
+      case Operation::kAdd:
+        __ Add32(result, canonical_lhs, Operand(rhs));
+        __ Branch(overflow, rhs_value > 0 ? lt : gt, result,
+                  Operand(canonical_lhs));
+        break;
+      case Operation::kSubtract:
+        __ Sub32(result, canonical_lhs, Operand(rhs));
+        __ Branch(overflow, rhs_value > 0 ? gt : lt, result,
+                  Operand(canonical_lhs));
+        break;
+      default:
+        UNREACHABLE();
+    }
+    __ Move(output, result);
+  } else {
+    DCHECK(SmiValuesAre32Bits());
+    Register result = temps.AcquireScratch();
+    Operand rhs_operand = Operand(rhs);
+    if (rhs.value() == Smi::kMinValue) {
+      // In 32-bit Smi configurations the tagged representation of
+      // Smi::kMinValue is INT64_MIN. Add64/Sub64 and the li helpers negate or
+      // bias the immediate internally, which overflows int64_t for INT64_MIN
+      // (undefined behaviour), so materialize the value in a register instead.
+      Register rhs_reg = temps.AcquireScratch();
+      __ Li(rhs_reg, static_cast<intptr_t>(rhs.ptr()));
+      rhs_operand = Operand(rhs_reg);
+    }
+    switch (operation) {
+      case Operation::kAdd:
+        __ Add64(result, lhs, rhs_operand);
+        __ Branch(overflow, rhs_value > 0 ? lt : gt, result, Operand(lhs));
+        break;
+      case Operation::kSubtract:
+        __ Sub64(result, lhs, rhs_operand);
+        __ Branch(overflow, rhs_value > 0 ? gt : lt, result, Operand(lhs));
+        break;
+      default:
+        UNREACHABLE();
+    }
+    __ Move(output, result);
+  }
+}
+
+void BaselineAssembler::SmiBitwiseOp(Register lhs, Tagged<Smi> rhs,
+                                     Operation operation) {
+  DCHECK(IsInlineSmiBitwiseBinaryOperationSupported(operation));
+
+  if (SmiValuesAre31Bits()) {
+    switch (operation) {
+      case Operation::kShiftRight: {
+        const int shift = rhs.value() & 31;
+        if (shift == 0) return;
+        // Shift the tagged value, then clear the bit shifted into the Smi tag.
+        __ Sra32(lhs, lhs, shift);
+        __ And(lhs, lhs, Operand(~kSmiTagMask));
+        break;
+      }
+      case Operation::kBitwiseAnd:
+        __ And(lhs, lhs, Operand(rhs));
+        break;
+      case Operation::kBitwiseOr:
+        __ Or(lhs, lhs, Operand(rhs));
+        break;
+      case Operation::kBitwiseXor:
+        __ Xor(lhs, lhs, Operand(rhs));
+        break;
+      default:
+        UNREACHABLE();
+    }
+  } else {
+    DCHECK(SmiValuesAre32Bits());
+    switch (operation) {
+      case Operation::kShiftRight: {
+        const int shift = rhs.value() & 31;
+        if (shift == 0) return;
+        // Combine untagging with the shift, then restore the Smi tag and
+        // padding.
+        __ Sra64(lhs, lhs, kSmiShiftSize + kSmiTagSize + shift);
+        __ Sll64(lhs, lhs, kSmiShiftSize + kSmiTagSize);
+        break;
+      }
+      case Operation::kBitwiseAnd:
+        __ And(lhs, lhs, Operand(rhs));
+        break;
+      case Operation::kBitwiseOr:
+        __ Or(lhs, lhs, Operand(rhs));
+        break;
+      case Operation::kBitwiseXor:
+        __ Xor(lhs, lhs, Operand(rhs));
+        break;
+      default:
+        UNREACHABLE();
+    }
+  }
+}
+#endif  // V8_ENABLE_SPARKPLUG_PLUS
+
 #ifdef V8_STATIC_ROOTS
 void BaselineAssembler::JumpIfStaticRootToBoolean(
     Register value, Label* true_target, Label::Distance true_distance,
