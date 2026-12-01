@@ -1279,7 +1279,8 @@ class FeedbackMaker {
     WasmCodePointer handle = WasmCodePointer{untrusted_code_pointer};
     Address entry = GetProcessWideWasmCodePointerTable()
                         ->GetEntrypointWithoutSignatureCheck(handle);
-    WasmCodeRefScope code_ref_scope;
+    // The surrounding {TransitiveTypeFeedbackProcessor::Process*} opens a
+    // {WasmCodeRefScope} outside {type_feedback.mutex}.
     wasm::WasmCode* code = instance_data_->native_module()->Lookup(entry);
     if (!code || code->IsAnonymous()) {
       // Was not in the main table (e.g., because it's an imported function).
@@ -1397,8 +1398,22 @@ TransitiveTypeFeedbackProcessor::TransitiveTypeFeedbackProcessor(
       mutex_guard(&module_->type_feedback.mutex),
       feedback_for_function_(module_->type_feedback.feedback_for_function) {}
 
+void TransitiveTypeFeedbackProcessor::Process(
+    Isolate* isolate, Tagged<WasmTrustedInstanceData> trusted_instance_data,
+    int func_index) {
+  // The {WasmCodeRefScope} must outlive {type_feedback.mutex} to avoid
+  // lock-order inversion with {WasmEngine::mutex_} in {~WasmCodeRefScope}.
+  WasmCodeRefScope code_ref_scope;
+  TransitiveTypeFeedbackProcessor ttfp{isolate, trusted_instance_data};
+  ttfp.queue_.insert(func_index);
+  ttfp.ProcessQueue();
+}
+
 void TransitiveTypeFeedbackProcessor::ProcessAll(
     Isolate* isolate, Tagged<WasmTrustedInstanceData> trusted_instance_data) {
+  // The {WasmCodeRefScope} must outlive {type_feedback.mutex} to avoid
+  // lock-order inversion with {WasmEngine::mutex_} in {~WasmCodeRefScope}.
+  WasmCodeRefScope code_ref_scope;
   TransitiveTypeFeedbackProcessor ttfp{isolate, trusted_instance_data};
   const WasmModule* module = trusted_instance_data->native_module()->module();
   for (int func_index = module->num_imported_functions;

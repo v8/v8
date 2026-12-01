@@ -856,7 +856,7 @@ class V8_EXPORT_PRIVATE NativeModule final {
 
   // Check whether this modules is in debug state.
   DebugState IsInDebugState() const {
-    base::RecursiveMutexGuard lock(&allocation_mutex_);
+    base::MutexGuard lock(&allocation_mutex_);
     return debug_state_;
   }
 
@@ -1053,9 +1053,18 @@ class V8_EXPORT_PRIVATE NativeModule final {
   // This takes the code by value because ownership will be transferred to the
   // {NativeModule}. The {AssumptionsJournal} (if provided) will be checked
   // before publishing the code, but should only be deallocated by the caller
-  // after releasing the lock, to keep the critical section small.
+  // after releasing the lock, to keep the critical section small. Returns
+  // {nullptr} if any assumption in {AssumptionsJournal} was invalidated; the
+  // caller must then call {AllowAnotherTopTierJob} after releasing
+  // {allocation_mutex_}.
   WasmCode* PublishCodeLocked(std::unique_ptr<WasmCode>, AssumptionsJournal*,
                               bool for_deopt = false);
+
+  // Hold the {allocation_mutex_} (inside a {WasmCodeRefScope} outliving the
+  // lock). Unlike {RemoveCompiledCode}, this does not call
+  // {AllowAnotherTopTierJobForAllFunctions}; callers removing debug or TurboFan
+  // code must do so after releasing {allocation_mutex_}.
+  void RemoveCompiledCodeLocked(RemoveFilter filter);
 
   // Transfer owned code from {new_owned_code_} to {owned_code_}.
   void TransferNewOwnedCodeLocked() const;
@@ -1116,12 +1125,7 @@ class V8_EXPORT_PRIVATE NativeModule final {
 #endif  // V8_ENABLE_SANDBOX_HARDWARE_SUPPORT
 
   // This mutex protects concurrent calls to {AddCode} and friends.
-  // TODO(dlehmann): Revert this to a regular {Mutex} again.
-  // This needs to be a {RecursiveMutex} only because of {CodeSpaceWriteScope}
-  // usages, which are (1) either at places that already hold the
-  // {allocation_mutex_} or (2) because of multiple open {CodeSpaceWriteScope}s
-  // in the call hierarchy. Both are fixable.
-  mutable base::RecursiveMutex allocation_mutex_;
+  mutable base::Mutex allocation_mutex_;
 
   //////////////////////////////////////////////////////////////////////////////
   // Protected by {allocation_mutex_}:

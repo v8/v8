@@ -399,6 +399,9 @@ RUNTIME_FUNCTION(Runtime_GenerateWasmCompilationHints) {
       isolate, instance->trusted_data(isolate));
 
   if (v8_flags.trace_wasm_generate_compilation_hints) {
+    // The {WasmCodeRefScope} must outlive {type_feedback.mutex} to avoid
+    // lock-order inversion with {WasmEngine::mutex_} in {~WasmCodeRefScope}.
+    wasm::WasmCodeRefScope code_ref_scope;
     base::MutexGuard compilation_hints_mutex_guard(
         &module->compilation_hints_mutex);
     base::MutexGuard mutex(&module->type_feedback.mutex);
@@ -407,7 +410,6 @@ RUNTIME_FUNCTION(Runtime_GenerateWasmCompilationHints) {
     int num_total_functions = static_cast<int>(module->functions.size());
 
     for (int i = num_imported_functions; i < num_total_functions; i++) {
-      wasm::WasmCodeRefScope code_ref_scope;
       wasm::WasmCode* code = native_module->GetCode(i);
       if (code) {
         if (!code->is_liftoff()) {

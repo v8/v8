@@ -295,11 +295,7 @@ class V8_EXPORT_PRIVATE TransitiveTypeFeedbackProcessor {
  public:
   static void Process(Isolate* isolate,
                       Tagged<WasmTrustedInstanceData> trusted_instance_data,
-                      int func_index) {
-    TransitiveTypeFeedbackProcessor ttfp{isolate, trusted_instance_data};
-    ttfp.queue_.insert(func_index);
-    ttfp.ProcessQueue();
-  }
+                      int func_index);
 
   static void ProcessAll(Isolate* isolate,
                          Tagged<WasmTrustedInstanceData> trusted_instance_data);

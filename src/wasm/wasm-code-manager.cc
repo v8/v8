@@ -1050,7 +1050,7 @@ NativeModule::NativeModule(WasmEnabledFeatures enabled_features,
   // are just constructing it), we need to hold the mutex to fulfill the
   // precondition of {WasmCodeAllocator::Init}, which calls
   // {NativeModule::AddCodeSpaceLocked}.
-  base::RecursiveMutexGuard guard{&allocation_mutex_};
+  base::MutexGuard guard{&allocation_mutex_};
   auto initial_region = code_space.region();
   code_allocator_.Init(std::move(code_space));
   const bool has_code_space = initial_region.size() > 0;
@@ -1173,16 +1173,18 @@ WasmCode* NativeModule::AddCodeForTesting(const WasmCompilationResult& result,
   const int jump_table_info_offset = desc.jump_table_info_offset;
   const int instr_size = desc.instr_size;
 
-  base::RecursiveMutexGuard guard{&allocation_mutex_};
-  base::Vector<uint8_t> dst_code_bytes =
-      code_allocator_.AllocateForCode(this, desc.instr_size);
+  base::Vector<uint8_t> dst_code_bytes;
+  JumpTablesRef jump_tables;
+  {
+    base::MutexGuard guard{&allocation_mutex_};
+    dst_code_bytes = code_allocator_.AllocateForCode(this, desc.instr_size);
+    jump_tables =
+        FindJumpTablesForRegionLocked(base::AddressRegionOf(dst_code_bytes));
+  }
 
   // Reserve memory for WasmCode. We need the pointer for the reloc info.
   WasmCode* reserved_code =
       static_cast<WasmCode*>(operator new(sizeof(WasmCode)));
-
-  JumpTablesRef jump_tables =
-      FindJumpTablesForRegionLocked(base::AddressRegionOf(dst_code_bytes));
 
   {
     WritableJitAllocation jit_allocation =
@@ -1228,6 +1230,7 @@ WasmCode* NativeModule::AddCodeForTesting(const WasmCompilationResult& result,
 
   // Test code is anonymous and does not participate in assumption tracking.
   DCHECK_NULL(result.assumptions);
+  base::MutexGuard guard{&allocation_mutex_};
   return PublishCodeLocked(std::move(unique_code),
                            UnpublishedWasmCode::kNoAssumptions);
 }
@@ -1414,12 +1417,8 @@ std::unique_ptr<WasmCode> NativeModule::AddCodeWithCodeSpace(
 }
 
 WasmCode* NativeModule::PublishCode(UnpublishedWasmCode unpublished_code) {
-  TRACE_EVENT(TRACE_DISABLED_BY_DEFAULT("v8.wasm.detailed"),
-              "wasm.PublishCode");
-  base::RecursiveMutexGuard lock(&allocation_mutex_);
-  return PublishCodeLocked(std::move(unpublished_code.code),
-                           unpublished_code.assumptions.get(),
-                           unpublished_code.for_deopt);
+  std::vector<WasmCode*> published_code = PublishCode({&unpublished_code, 1});
+  return published_code.empty() ? nullptr : published_code[0];
 }
 
 std::vector<WasmCode*> NativeModule::PublishCode(
@@ -1428,18 +1427,30 @@ std::vector<WasmCode*> NativeModule::PublishCode(
               "number", unpublished_codes.size());
   std::vector<WasmCode*> published_code;
   published_code.reserve(unpublished_codes.size());
-  base::RecursiveMutexGuard lock(&allocation_mutex_);
-  // The published code is put into the top-most surrounding {WasmCodeRefScope}.
-  for (auto& unpublished_code : unpublished_codes) {
-    WasmCode* code = PublishCodeLocked(std::move(unpublished_code.code),
-                                       unpublished_code.assumptions.get(),
-                                       unpublished_code.for_deopt);
-    if (code == nullptr) {
-      // There were invalid assumptions in the code.
-      DCHECK_NOT_NULL(unpublished_code.assumptions);
-      continue;
+  base::SmallVector<uint32_t, 4> allow_another_top_tier_job;
+  {
+    base::MutexGuard lock(&allocation_mutex_);
+    // The published code is put into the top-most surrounding
+    // {WasmCodeRefScope}.
+    for (auto& unpublished_code : unpublished_codes) {
+      int func_index = unpublished_code.code->index();
+      WasmCode* code = PublishCodeLocked(std::move(unpublished_code.code),
+                                         unpublished_code.assumptions.get(),
+                                         unpublished_code.for_deopt);
+      if (code == nullptr) {
+        // There were invalid assumptions in the code.
+        DCHECK_NOT_NULL(unpublished_code.assumptions);
+        DCHECK_GE(func_index, 0);
+        allow_another_top_tier_job.push_back(static_cast<uint32_t>(func_index));
+        continue;
+      }
+      published_code.push_back(code);
     }
-    published_code.push_back(code);
+  }
+  // Release {allocation_mutex_} before acquiring {type_feedback.mutex} inside
+  // {AllowAnotherTopTierJob}.
+  for (uint32_t func_index : allow_another_top_tier_job) {
+    compilation_state_->AllowAnotherTopTierJob(func_index);
   }
   return published_code;
 }
@@ -1449,12 +1460,16 @@ void NativeModule::UpdateWellKnownImports(
   // The {~WasmCodeRefScope} destructor must run after releasing the {lock},
   // to avoid lock order inversion.
   WasmCodeRefScope ref_scope;
-  base::RecursiveMutexGuard lock(&allocation_mutex_);
-  WellKnownImportsList::UpdateResult result =
-      module_->type_feedback.well_known_imports.Update(entries);
-  if (result == WellKnownImportsList::kFoundIncompatibility) {
-    RemoveCompiledCode(NativeModule::RemoveFilter::kRemoveTurbofanCode);
+  {
+    base::MutexGuard lock(&allocation_mutex_);
+    WellKnownImportsList::UpdateResult result =
+        module_->type_feedback.well_known_imports.Update(entries);
+    if (result != WellKnownImportsList::kFoundIncompatibility) return;
+    RemoveCompiledCodeLocked(NativeModule::RemoveFilter::kRemoveTurbofanCode);
+    // To avoid lock order inversion, release the {allocation_mutex_} before
+    // acquiring the {type_feedback.mutex} inside {AllowAnother...} below.
   }
+  compilation_state_->AllowAnotherTopTierJobForAllFunctions();
 }
 
 WasmCode::Kind GetCodeKind(const WasmCompilationResult& result) {
@@ -1491,7 +1506,6 @@ WasmCode* NativeModule::PublishCodeLocked(std::unique_ptr<WasmCode> owned_code,
     WellKnownImportsList& current = module_->type_feedback.well_known_imports;
     for (auto [import_index, status] : assumptions->import_statuses()) {
       if (V8_UNLIKELY(current.get(import_index) != status)) {
-        compilation_state_->AllowAnotherTopTierJob(owned_code->index());
         return nullptr;
       }
     }
@@ -1596,7 +1610,7 @@ bool NativeModule::should_update_code_table(WasmCode* new_code,
 }
 
 void NativeModule::ReinstallDebugCode(WasmCode* code) {
-  base::RecursiveMutexGuard lock(&allocation_mutex_);
+  base::MutexGuard lock(&allocation_mutex_);
 
   DCHECK_EQ(this, code->native_module());
   DCHECK_EQ(kWithBreakpoints, code->for_debugging());
@@ -1623,7 +1637,7 @@ void NativeModule::ReinstallDebugCode(WasmCode* code) {
 
 std::pair<base::Vector<uint8_t>, NativeModule::JumpTablesRef>
 NativeModule::AllocateForDeserializedCode(size_t total_code_size) {
-  base::RecursiveMutexGuard guard{&allocation_mutex_};
+  base::MutexGuard guard{&allocation_mutex_};
   base::Vector<uint8_t> code_space =
       code_allocator_.AllocateForCode(this, total_code_size);
   auto jump_tables =
@@ -1673,7 +1687,7 @@ std::unique_ptr<WasmCode> NativeModule::AddDeserializedCode(
 
 std::pair<std::vector<WasmCode*>, std::vector<WellKnownImport>>
 NativeModule::SnapshotCodeTable() const {
-  base::RecursiveMutexGuard lock(&allocation_mutex_);
+  base::MutexGuard lock(&allocation_mutex_);
   WasmCode** start = code_table_.get();
   WasmCode** end = start + module_->num_defined_functions;
   for (WasmCode* code : base::VectorOf(start, end - start)) {
@@ -1689,7 +1703,7 @@ NativeModule::SnapshotCodeTable() const {
 }
 
 std::vector<WasmCode*> NativeModule::SnapshotAllOwnedCode() const {
-  base::RecursiveMutexGuard lock(&allocation_mutex_);
+  base::MutexGuard lock(&allocation_mutex_);
   if (!new_owned_code_.empty()) TransferNewOwnedCodeLocked();
 
   std::vector<WasmCode*> all_code;
@@ -1702,7 +1716,7 @@ std::vector<WasmCode*> NativeModule::SnapshotAllOwnedCode() const {
 }
 
 WasmCode* NativeModule::GetCode(uint32_t index) const {
-  base::RecursiveMutexGuard guard(&allocation_mutex_);
+  base::MutexGuard guard(&allocation_mutex_);
   WasmCode* code = code_table_[defined_function_index(module(), index)];
   // Code in the code table is always live, so `AddRef` can be used instead of
   // `AddRefIfNotDying`.
@@ -1711,25 +1725,25 @@ WasmCode* NativeModule::GetCode(uint32_t index) const {
 }
 
 bool NativeModule::HasCode(uint32_t index) const {
-  base::RecursiveMutexGuard guard(&allocation_mutex_);
+  base::MutexGuard guard(&allocation_mutex_);
   return code_table_[defined_function_index(module(), index)] != nullptr;
 }
 
 bool NativeModule::HasCodeWithTier(uint32_t index, ExecutionTier tier) const {
-  base::RecursiveMutexGuard guard(&allocation_mutex_);
+  base::MutexGuard guard(&allocation_mutex_);
   return code_table_[defined_function_index(module(), index)] != nullptr &&
          code_table_[defined_function_index(module(), index)]->tier() == tier;
 }
 
 void NativeModule::SetWasmSourceMapIfUnset(
     std::unique_ptr<WasmModuleSourceMap> source_map) {
-  base::RecursiveMutexGuard guard(&allocation_mutex_);
+  base::MutexGuard guard(&allocation_mutex_);
   if (source_map_) return;
   source_map_ = std::move(source_map);
 }
 
 WasmModuleSourceMap* NativeModule::GetWasmSourceMap() const {
-  base::RecursiveMutexGuard guard(&allocation_mutex_);
+  base::MutexGuard guard(&allocation_mutex_);
   return source_map_.get();
 }
 
@@ -2018,7 +2032,7 @@ void NativeModule::TransferNewOwnedCodeLocked() const {
 }
 
 WasmCode* NativeModule::Lookup(Address pc) const {
-  base::RecursiveMutexGuard lock(&allocation_mutex_);
+  base::MutexGuard lock(&allocation_mutex_);
   if (!new_owned_code_.empty()) TransferNewOwnedCodeLocked();
   auto iter = owned_code_.upper_bound(pc);
   if (iter == owned_code_.begin()) return nullptr;
@@ -2117,7 +2131,7 @@ NativeModule::CreateIndirectCallTargetToFunctionIndexMap() const {
 }
 
 Builtin NativeModule::GetBuiltinInJumptableSlot(Address target) const {
-  base::RecursiveMutexGuard guard(&allocation_mutex_);
+  base::MutexGuard guard(&allocation_mutex_);
 
   for (auto& code_space_data : code_space_data_) {
     if (code_space_data.far_jump_table != nullptr &&
@@ -2765,7 +2779,7 @@ std::vector<UnpublishedWasmCode> NativeModule::AddCompiledCode(
   base::Vector<uint8_t> code_space;
   NativeModule::JumpTablesRef jump_tables;
   {
-    base::RecursiveMutexGuard guard{&allocation_mutex_};
+    base::MutexGuard guard{&allocation_mutex_};
     code_space = code_allocator_.AllocateForCode(this, total_code_space);
     // Lookup the jump tables to use once, then use for all code objects.
     jump_tables =
@@ -2818,7 +2832,7 @@ std::vector<UnpublishedWasmCode> NativeModule::AddCompiledCode(
 }
 
 void NativeModule::SetDebugState(DebugState new_debug_state) {
-  base::RecursiveMutexGuard lock(&allocation_mutex_);
+  base::MutexGuard lock(&allocation_mutex_);
   debug_state_ = new_debug_state;
 }
 
@@ -2844,29 +2858,34 @@ bool ShouldRemoveCode(WasmCode* code, NativeModule::RemoveFilter filter) {
 }
 }  // namespace
 
-void NativeModule::RemoveCompiledCode(RemoveFilter filter) {
+void NativeModule::RemoveCompiledCodeLocked(RemoveFilter filter) {
+  allocation_mutex_.AssertHeld();
   const uint32_t num_imports = module_->num_imported_functions;
   const uint32_t num_functions = module_->num_defined_functions;
-  {
-    base::RecursiveMutexGuard guard(&allocation_mutex_);
-    for (uint32_t i = 0; i < num_functions; i++) {
-      WasmCode* code = code_table_[i];
-      if (code && ShouldRemoveCode(code, filter)) {
-        // Stale Liftoff frames may have raised the budget while top-tier
-        // code existed (see Runtime_WasmTriggerTierUp).
-        if (code->is_turbofan()) {
-          tiering_budgets_[i].store(v8_flags.wasm_tiering_budget,
-                                    std::memory_order_relaxed);
-        }
-        code_table_[i] = nullptr;
-        // Add the code to the {WasmCodeRefScope}, so the ref count cannot drop
-        // to zero here. It might in the {WasmCodeRefScope} destructor, though.
-        WasmCodeRefScope::AddRef(code);
-        code->DecRefOnLiveCode();
-        uint32_t func_index = i + num_imports;
-        UseLazyStubLocked(func_index);
+  for (uint32_t i = 0; i < num_functions; i++) {
+    WasmCode* code = code_table_[i];
+    if (code && ShouldRemoveCode(code, filter)) {
+      // Stale Liftoff frames may have raised the budget while top-tier
+      // code existed (see Runtime_WasmTriggerTierUp).
+      if (code->is_turbofan()) {
+        tiering_budgets_[i].store(v8_flags.wasm_tiering_budget,
+                                  std::memory_order_relaxed);
       }
+      code_table_[i] = nullptr;
+      // Add the code to the {WasmCodeRefScope}, so the ref count cannot drop
+      // to zero here. It might in the {WasmCodeRefScope} destructor, though.
+      WasmCodeRefScope::AddRef(code);
+      code->DecRefOnLiveCode();
+      uint32_t func_index = i + num_imports;
+      UseLazyStubLocked(func_index);
     }
+  }
+}
+
+void NativeModule::RemoveCompiledCode(RemoveFilter filter) {
+  {
+    base::MutexGuard guard(&allocation_mutex_);
+    RemoveCompiledCodeLocked(filter);
     // To avoid lock order inversion, release the {allocation_mutex_} before
     // acquiring the {type_feedback.mutex} inside {AllowAnother...} below.
   }
@@ -2880,7 +2899,7 @@ void NativeModule::RemoveCompiledCode(RemoveFilter filter) {
 }
 
 size_t NativeModule::SumLiftoffCodeSizeForTesting() const {
-  base::RecursiveMutexGuard guard(&allocation_mutex_);
+  base::MutexGuard guard(&allocation_mutex_);
   const uint32_t num_functions = module_->num_defined_functions;
   size_t codesize_liftoff = 0;
   for (uint32_t i = 0; i < num_functions; i++) {
@@ -2893,7 +2912,7 @@ size_t NativeModule::SumLiftoffCodeSizeForTesting() const {
 }
 
 void NativeModule::FreeCode(base::Vector<WasmCode* const> codes) {
-  base::RecursiveMutexGuard guard(&allocation_mutex_);
+  base::MutexGuard guard(&allocation_mutex_);
   // Free the code space.
   code_allocator_.FreeCode(codes);
 
@@ -2910,24 +2929,24 @@ void NativeModule::FreeCode(base::Vector<WasmCode* const> codes) {
 }
 
 size_t NativeModule::GetNumberOfCodeSpacesForTesting() const {
-  base::RecursiveMutexGuard guard{&allocation_mutex_};
+  base::MutexGuard guard{&allocation_mutex_};
   return code_allocator_.GetNumCodeSpaces();
 }
 
 bool NativeModule::HasDebugInfo() const {
-  base::RecursiveMutexGuard guard(&allocation_mutex_);
+  base::MutexGuard guard(&allocation_mutex_);
   return debug_info_ != nullptr;
 }
 
 DebugInfo* NativeModule::GetDebugInfo() {
-  base::RecursiveMutexGuard guard(&allocation_mutex_);
+  base::MutexGuard guard(&allocation_mutex_);
   if (!debug_info_) debug_info_ = std::make_unique<DebugInfo>(this);
   return debug_info_.get();
 }
 
 NamesProvider* NativeModule::GetNamesProvider() {
   DCHECK(HasWireBytes());
-  base::RecursiveMutexGuard guard(&allocation_mutex_);
+  base::MutexGuard guard(&allocation_mutex_);
   if (!names_provider_) {
     names_provider_ =
         std::make_unique<NamesProvider>(module_.get(), wire_bytes());
@@ -2936,7 +2955,7 @@ NamesProvider* NativeModule::GetNamesProvider() {
 }
 
 size_t NativeModule::EstimateCurrentMemoryConsumption() const {
-  UPDATE_WHEN_CLASS_CHANGES(NativeModule, 528);
+  UPDATE_WHEN_CLASS_CHANGES(NativeModule, 520);
   size_t result = sizeof(NativeModule);
 
   std::shared_ptr<base::UniqueArray<const uint8_t>> wire_bytes =
@@ -2965,7 +2984,7 @@ size_t NativeModule::EstimateCurrentMemoryConsumption() const {
             (sizeof(std::atomic<Address>) + sizeof(CFunctionInfo*));
   DebugInfo* debug_info;
   {
-    base::RecursiveMutexGuard lock(&allocation_mutex_);
+    base::MutexGuard lock(&allocation_mutex_);
     result += ContentSize(owned_code_);
     for (auto& [address, unique_code_ptr] : owned_code_) {
       result += unique_code_ptr->EstimateCurrentMemoryConsumption();

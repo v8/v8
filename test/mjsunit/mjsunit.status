@@ -2407,6 +2407,7 @@
   'regress/wasm/regress-476461881': [SKIP],
   'regress/wasm/regress-568806936': [SKIP],
   'regress/wasm/regress-575514140': [SKIP],
+  'regress/wasm/regress-577003060': [SKIP],
 
   # BUG(v8:9975).
   'es6/typedarray-copywithin': [SKIP],

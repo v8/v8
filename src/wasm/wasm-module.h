@@ -664,6 +664,10 @@ struct TypeFeedbackStorage {
   // - PGO deserializer: writes everything, currently not locked, relies on
   //   being called before multi-threading enters the picture.
   // - Deoptimizer: sets needs_reprocessing_after_deopt.
+  // Lock order: `WasmEngine::mutex_` -> `compilation_hints_mutex` ->
+  // `type_feedback.mutex` -> `NativeModule::allocation_mutex_`. Never destroy a
+  // `WasmCodeRefScope` while holding this mutex (its destructor may acquire
+  // `WasmEngine::mutex_`).
   mutable base::Mutex mutex;
 
   WellKnownImportsList well_known_imports;
