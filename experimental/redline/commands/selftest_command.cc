@@ -2908,59 +2908,63 @@ void RunCrashFlagsCheck(Checker* checker, const TargetOptions& target,
                    session.error.empty() ? "" : ", ", session.error.c_str()));
 }
 
-// A program that changes one more protector of the isolate in each run. The
-// protectors stay changed in the next runs of the same process, so the 5th
-// run in one process crashes. `type` names its class, so that two programs
-// can have different sources. The last statement is an unused declaration.
-// The dataflow reducer tests the later statements first, so the first test
-// of the minimizer removes this declaration, and the test passes.
-std::string ProtectorProgram(const char* type, bool fuzzilli_target) {
+// A program that advances a 2-bit isolate state across runs. Both state bits
+// stay across REPRL and `--stress-runs` runs in one process, so the 4th run
+// crashes. `type` names its class, so that two programs can have different
+// sources. The last statement is an unused declaration. The dataflow reducer
+// tests the later statements first, so the first test of the minimizer
+// removes this declaration, and the test passes.
+std::string IsolateStateProgram(const char* type, bool fuzzilli_target) {
   const char* crash_call =
       fuzzilli_target ? "fuzzilli('FUZZILLI_CRASH'" : "redline('REDLINE_CRASH'";
   return StringPrintf(
       "class %s {}\n"
-      "if (!%%TypedArraySpeciesProtector()) {\n"
+      "let blocked = false;\n"
+      "try {\n"
+      "  new Function({toString() { return ''; }});\n"
+      "} catch (e) {\n"
+      "  blocked = true;\n"
+      "}\n"
+      "if (blocked && %%IsEfficiencyModeEnabled()) {\n"
       "  %s, 1);\n"
-      "} else if (!%%RegExpSpeciesProtector()) {\n"
-      "  Object.defineProperty(Uint8Array, Symbol.species, {value: %s});\n"
-      "} else if (!%%PromiseSpeciesProtector()) {\n"
-      "  Object.defineProperty(RegExp, Symbol.species, {value: %s});\n"
-      "} else if (!%%ArraySpeciesProtector()) {\n"
-      "  Object.defineProperty(Promise, Symbol.species, {value: %s});\n"
+      "} else if (blocked) {\n"
+      "  %%SetPriorityBestEffort();\n"
+      "} else if (%%IsEfficiencyModeEnabled()) {\n"
+      "  %%DisallowCodegenFromStrings(true);\n"
+      "  %%SetPriorityUserBlocking();\n"
       "} else {\n"
-      "  Object.defineProperty(Array, Symbol.species, {value: %s});\n"
+      "  %%SetPriorityBestEffort();\n"
       "}\n"
       "var unused = 0;\n",
-      type, crash_call, type, type, type, type);
+      type, crash_call);
 }
 
 // An amplified crash, in a short session without the prelude, with
-// harvest_crashes. Each run of the program changes one more protector of the
-// isolate. The protectors stay changed in the next runs of the same process,
-// and the 5th run crashes. Thus a fresh target with crash_reruns runs does
-// not crash, and the amplify step finds --stress-runs. The minimizer reduces
-// the program with the amplified flags in plain d8 processes. The `// run:`
-// line of NAME.repro.js keeps --stress-runs, and it crashes a plain d8
-// process with the signature.
+// harvest_crashes. Each run of the program advances a 2-bit isolate state that
+// stays across REPRL runs of the same process, and the 4th run crashes. Thus a
+// fresh target with crash_reruns runs does not crash, and the amplify step
+// finds --stress-runs. The minimizer reduces the program with the amplified
+// flags in plain d8 processes. The `// run:` line of NAME.repro.js keeps
+// --stress-runs, and it crashes a plain d8 process with the signature.
 void RunCrashAmplifiedCheck(Checker* checker, const TargetOptions& target,
                             bool fuzzilli_target) {
   const char* name =
       "amplified crashes: an amplified crash gets NAME.repro.js with "
       "--stress-runs";
-  // With min_reruns 5, the 4th determinism rerun of the first program is the
-  // 5th run, and HarvestCrash takes its crash. The second program, with a
-  // different source, makes the test independent of the number of reruns.
-  // The time limit of 2 s stops the minimization before its end. The time
-  // limit starts after the start check, and the first test of the minimizer
-  // removes the unused declaration (ProtectorProgram). Thus the minimizer
-  // accepts this test also on a loaded machine, and the last check must run
-  // after the time limit.
+  // With `clean_min_reruns` 5, the 3rd determinism rerun of the first program
+  // is the 4th run, and `HarvestCrash` takes its crash. The second program,
+  // with a different source, makes the test independent of the number of
+  // reruns. The time limit of 2 s stops the minimization before its end. The
+  // time limit starts after the start check, and the first test of the
+  // minimizer removes the unused declaration (`IsolateStateProgram`). Thus the
+  // minimizer accepts this test also on a loaded machine, and the last check
+  // must run after the time limit.
   const CrashSession session = RunCrashSession(
       target,
-      {"--prelude=none",
-       R"(--config={"crash_history": 0, "crash_amplified_budget_sec": 2, "harvest_crashes": true})"},
-      {ProtectorProgram("C0", fuzzilli_target),
-       ProtectorProgram("C1", fuzzilli_target)});
+      {"--prelude=none", "--timeout-ms=5000",
+       R"(--config={"stages": {"check": {"clean_min_reruns": 5}}, "crash_history": 0, "crash_amplified_budget_sec": 2, "harvest_crashes": true})"},
+      {IsolateStateProgram("C0", fuzzilli_target),
+       IsolateStateProgram("C1", fuzzilli_target)});
   const std::string& report = session.report;
   const std::vector<std::string> words = RunLineWords(session.repro);
   const std::string plain =
@@ -3020,8 +3024,8 @@ void RunCrashBundleCheck(Checker* checker, const TargetOptions& target,
       target,
       {"--prelude=none",
        R"(--config={"amplify": {"strategy": "none"}, "crash_bundle_min_budget_sec": 60})"},
-      {ProtectorProgram("C0", fuzzilli_target),
-       ProtectorProgram("C1", fuzzilli_target)},
+      {IsolateStateProgram("C0", fuzzilli_target),
+       IsolateStateProgram("C1", fuzzilli_target)},
       "bundle_min");
   const std::string& report = session.report;
   const std::string crashes = session.dir + "/out/crashes/";
