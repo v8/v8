@@ -111,6 +111,14 @@ class MaglevCompilationUnit : public ZoneObject {
                                     Handle<JSFunction> function) {
     return zone->New<MaglevCompilationUnit>(info, function);
   }
+  static MaglevCompilationUnit* New(
+      Zone* zone, MaglevCompilationInfo* info,
+      DirectHandle<JSFunction> function,
+      IndirectHandle<SharedFunctionInfo> shared_function_info,
+      IndirectHandle<BytecodeArray> bytecode) {
+    return zone->New<MaglevCompilationUnit>(info, function,
+                                            shared_function_info, bytecode);
+  }
   static MaglevCompilationUnit* NewInner(
       Zone* zone, const MaglevCompilationUnit* caller,
       compiler::SharedFunctionInfoRef shared_function_info,
@@ -133,11 +141,16 @@ class MaglevCompilationUnit : public ZoneObject {
                         DirectHandle<JSFunction> function);
 
   MaglevCompilationUnit(MaglevCompilationInfo* info,
-                        const MaglevCompilationUnit* caller,
-                        compiler::SharedFunctionInfoRef shared_function_info,
-                        compiler::FeedbackCellRef feedback_cell,
-                        ValueNode* context = nullptr,
-                        ValueNode* function = nullptr);
+                        DirectHandle<JSFunction> function,
+                        IndirectHandle<SharedFunctionInfo> shared_function_info,
+                        IndirectHandle<BytecodeArray> bytecode);
+
+  MaglevCompilationUnit(
+      MaglevCompilationInfo* info, const MaglevCompilationUnit* caller,
+      compiler::SharedFunctionInfoRef shared_function_info,
+      compiler::FeedbackCellRef feedback_cell, ValueNode* context = nullptr,
+      ValueNode* function = nullptr,
+      compiler::OptionalBytecodeArrayRef bytecode = std::nullopt);
 
   MaglevCompilationUnit(MaglevCompilationInfo* info,
                         const MaglevCompilationUnit* caller, int register_count,

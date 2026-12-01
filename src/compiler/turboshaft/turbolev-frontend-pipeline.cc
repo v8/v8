@@ -84,12 +84,12 @@ bool TurbolevFrontendPipeline::TurbolevPhaseMatchesFilter(
   return false;
 }
 
-
 TurbolevFrontendPipeline::TurbolevFrontendPipeline(PipelineData* data,
                                                    Linkage* linkage)
     : data_(*data),
       compilation_info_(maglev::MaglevCompilationInfo::NewForTurbolev(
           data->isolate(), data->broker(), data->info()->closure(),
+          data->info()->shared_info(), data->info()->bytecode_array(),
           data->info()->osr_offset(),
           data->info()->function_context_specializing(),
           data->info()->debug_name())) {

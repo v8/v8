@@ -137,12 +137,14 @@ class MaglevCompilationInfo final {
  public:
   static std::unique_ptr<MaglevCompilationInfo> NewForTurbolev(
       Isolate* isolate, compiler::JSHeapBroker* broker,
-      IndirectHandle<JSFunction> function, BytecodeOffset osr_offset,
+      IndirectHandle<JSFunction> function,
+      IndirectHandle<SharedFunctionInfo> shared,
+      IndirectHandle<BytecodeArray> bytecode, BytecodeOffset osr_offset,
       bool specialize_to_function_context, std::string function_name) {
     // Doesn't use make_unique due to the private ctor.
     return std::unique_ptr<MaglevCompilationInfo>(new MaglevCompilationInfo(
         isolate, function, osr_offset, broker, specialize_to_function_context,
-        /*is_turbolev*/ true, std::move(function_name)));
+        /*is_turbolev=*/true, std::move(function_name), shared, bytecode));
   }
   static std::unique_ptr<MaglevCompilationInfo> New(
       Isolate* isolate, IndirectHandle<JSFunction> function,
@@ -229,7 +231,10 @@ class MaglevCompilationInfo final {
       BytecodeOffset osr_offset,
       std::optional<compiler::JSHeapBroker*> broker = std::nullopt,
       std::optional<bool> specialize_to_function_context = std::nullopt,
-      bool is_turbolev = false, std::string function_name = "");
+      bool is_turbolev = false,
+      std::optional<std::string> function_name = std::nullopt,
+      MaybeIndirectHandle<SharedFunctionInfo> shared = {},
+      MaybeIndirectHandle<BytecodeArray> bytecode = {});
 
   // Storing the raw pointer to the CanonicalHandlesMap is generally not safe.
   // Use DetachCanonicalHandles() to transfer ownership instead.
