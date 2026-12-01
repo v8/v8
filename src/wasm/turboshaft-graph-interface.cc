@@ -9381,9 +9381,16 @@ class TurboshaftGraphBuildingInterface
       inlinee_decoder.interface().set_no_liftoff_inlining_budget(
           no_liftoff_inlining_budget_);
     }
+    OpIndex caller_origin = __ current_operation_origin();
+    DCHECK_EQ(caller_origin,
+              WasmPositionToOpIndex(decoder->position(), inlining_id_));
     inlinee_decoder.Decode();
     // The function was already validated, so decoding cannot fail.
     DCHECK(inlinee_decoder.ok());
+    // Restore the caller's origin so post-inlining operations (exception
+    // forwarding, return phis, subsequent polymorphic checks, and non-inlined
+    // slow paths) are attributed to the caller rather than the inlinee's end.
+    __ SetCurrentOrigin(caller_origin);
 
     DCHECK_IMPLIES(!is_tail_call && inlinee_mode == kInlinedWithCatch,
                    inlinee_return_phis != nullptr);
