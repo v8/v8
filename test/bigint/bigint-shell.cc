@@ -886,7 +886,119 @@ class Runner {
     }
   }
 
+  void TestCachedModForDivisor(Digits B, int* count) {
+    const uint32_t n = B.len();
+    ScratchDigits R(n, platform_);
+    ScratchDigits R_exp(n, platform_);
+    processor()->CachedMod_MakeInverse(B);
+
+    auto check = [&](Digits A) {
+      for (uint32_t i = 0; i < n; i++) R[i] = 0xA5;
+      digit_t top = processor()->CachedMod(R, A);
+      CHECK(top == R[n - 1]);
+      auto [done, exp_top] = ModuloSmall(R_exp, A, B);
+      if (!done) {
+        processor()->ModuloLarge(R_exp, A, B);
+      }
+      AssertEquals(A, B, R_exp, R);
+      (*count)++;
+    };
+
+    // Boundary cases at a_len == n, including A < B (unreachable from JS).
+    {
+      ScratchDigits A(n, platform_);
+      for (uint32_t i = 0; i < n; i++) A[i] = B[i];
+      check(A);
+      if (error_) return;
+      for (uint32_t pos = 0; pos < n; pos++) {
+        if (B[pos] > 0) {
+          for (uint32_t i = 0; i < n; i++) A[i] = B[i];
+          A[pos] = B[pos] - 1;
+          if (A.msd() != 0) check(A);
+          if (error_) return;
+        }
+        if (B[pos] < ~digit_t{0}) {
+          for (uint32_t i = 0; i < n; i++) A[i] = B[i];
+          A[pos] = B[pos] + 1;
+          check(A);
+          if (error_) return;
+        }
+      }
+    }
+
+    // Sweep every dividend length a_len in [n, 2*n] with extreme carries and
+    // random inputs.
+    for (uint32_t a_len = n; a_len <= 2 * n; a_len++) {
+      ScratchDigits A(a_len, platform_);
+      for (uint32_t i = 0; i < a_len; i++) A[i] = ~digit_t{0};
+      check(A);
+      if (error_) return;
+
+      for (uint32_t i = 0; i < n; i++) A[i] = ~digit_t{0};
+      for (uint32_t i = n; i < a_len; i++) A[i] = 1;
+      check(A);
+      if (error_) return;
+
+      A.Clear();
+      A[a_len - 1] = 1;
+      check(A);
+      if (error_) return;
+      A[a_len - 1] = ~digit_t{0};
+      check(A);
+      if (error_) return;
+
+      GenerateRandom(A);
+      check(A);
+      if (error_) return;
+    }
+  }
+
+  void TestCachedModFold(int* count) {
+    constexpr digit_t kMaxDigit = ~digit_t{0};
+    for (uint32_t n : {2u, 3u, 4u, 5u}) {
+      ScratchDigits B(n, platform_);
+      // q == 1 (MSB == 1), including C == ~digit_t{0}.
+      for (digit_t c : {digit_t{1}, digit_t{19}, kMaxDigit}) {
+        for (uint32_t i = 0; i < n; i++) B[i] = kMaxDigit;
+        B[0] = kMaxDigit - (c - 1);
+        TestCachedModForDivisor(B, count);
+        if (error_) return;
+      }
+      // q == 2 (MSB == 0, Ed25519 shape at n == 4 on 64-bit).
+      for (uint32_t i = 0; i < n; i++) B[i] = kMaxDigit;
+      B[0] = kMaxDigit - 18;
+      B[n - 1] = kMaxDigit >> 1;
+      TestCachedModForDivisor(B, count);
+      if (error_) return;
+      // q == 3.
+      for (uint32_t i = 0; i < n; i++) B[i] = kMaxDigit / 3;
+      TestCachedModForDivisor(B, count);
+      if (error_) return;
+      // q == 4 (largest admitted fold quotient).
+      for (uint32_t i = 0; i < n; i++) B[i] = kMaxDigit;
+      B[n - 1] = kMaxDigit >> 2;
+      TestCachedModForDivisor(B, count);
+      if (error_) return;
+    }
+
+#if UINTPTR_MAX == 0xFFFFFFFFFFFFFFFF
+    // Secp256k1 (2^256 - 2^32 - 977) on 64-bit platforms.
+    {
+      constexpr digit_t kSecpC = (digit_t{1} << 32) + 977;
+      ScratchDigits B(4, platform_);
+      B[0] = kMaxDigit - (kSecpC - 1);
+      B[1] = kMaxDigit;
+      B[2] = kMaxDigit;
+      B[3] = kMaxDigit;
+      TestCachedModForDivisor(B, count);
+    }
+#endif
+  }
+
   void TestCachedMod(int* count) {
+    TestCachedModFold(count);
+    if (error_) return;
+
     // We could support b_len == 1, but it's not relevant in practice and
     // the implementation would have to special-case it.
     for (uint32_t b_len = 2; b_len <= 20; b_len++) {

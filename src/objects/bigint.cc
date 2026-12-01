@@ -1683,7 +1683,8 @@ int32_t MutableBigInt_AbsoluteModAndCanonicalize(Address result_addr,
   if (y == heap->cached_bigint_divisor()) [[likely]] {
     bigint::Digits X = x->digits();
     bigint::Processor* processor = isolate->bigint_processor();
-    if (X.len() <= 2 * processor->GetCachedDivisor().len()) [[likely]] {
+    uint32_t cached_len = processor->GetCachedDivisor().len();
+    if (X.len() - cached_len <= cached_len) [[likely]] {
       bigint::RWDigits Z = result->rw_digits();
       bigint::digit_t top_digit = processor->CachedMod(Z, X);
       MutableBigInt::Canonicalize(result, Z.len(), top_digit);
