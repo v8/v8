@@ -1750,8 +1750,7 @@ class Heap final {
       Tagged<String> (*)(Heap* heap, FullObjectSlot pointer);
 
   // External strings table is a place where all external strings are
-  // registered.  We need to keep track of such strings to properly
-  // finalize them.
+  // registered.
   class ExternalStringTable {
    public:
     explicit ExternalStringTable(Heap* heap) : heap_(heap) {}
@@ -1768,9 +1767,6 @@ class Heap final {
     // Restores internal invariant and gets rid of collected strings. Must be
     // called after each Iterate*() that modified the strings.
     void CleanUp();
-
-    // Finalize all registered external strings and clear tables.
-    void TearDown();
 
     void UpdateReferences(
         Heap::ExternalStringTableUpdaterCallback updater_func);

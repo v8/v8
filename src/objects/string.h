@@ -1279,13 +1279,6 @@ class V8_EXPORT_PRIVATE ExternalStringResourceWrapper final
   void Trace(cppgc::Visitor*) const {}
 
  private:
-  // For Heap::ExternalStringTable::TearDown().
-  friend class Heap;
-
-  // Unaccounts the resource from the isolate and disposes it, if the wrapper
-  // still owns one.
-  void DisposeResource();
-
   // The owned resource; null until attached and once detached or disposed.
   v8::String::ExternalStringResourceBase* resource_ = nullptr;
 };

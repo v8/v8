@@ -6223,9 +6223,6 @@ void Heap::TearDownWithSharedHeap() {
   // heap/isolate.
   HeapVerifier::VerifyHeapIfEnabled(this);
 
-  // Might use the external pointer which might be in the shared heap.
-  external_string_table_.TearDown();
-
   // Publish shared object worklist for the main thread if incremental marking
   // is enabled for the shared heap.
   main_thread_local_heap()->marking_barrier()->PublishSharedIfNeeded();
@@ -6890,22 +6887,6 @@ void Heap::ExternalStringTable::CleanUp() {
   if (v8_flags.verify_heap) {
     Verify();
   }
-}
-
-void Heap::ExternalStringTable::TearDown() {
-  // The resources must be unaccounted while the isolate is alive, which the
-  // resource wrapper finalizers can't guarantee: the CppHeap may outlive it.
-  // TODO(crbug.com/562847435): Find a better solution.
-  for (size_t i = 0; i < old_strings_.size(); ++i) {
-    Tagged<Object> o = old_strings_[i];
-    // Dont finalize thin strings.
-    if (IsThinString(o)) continue;
-    if (ExternalStringResourceWrapper* wrapper =
-            Cast<ExternalString>(o)->resource_wrapper(heap_->isolate())) {
-      wrapper->DisposeResource();
-    }
-  }
-  old_strings_.clear();
 }
 
 void Heap::RememberUnmappedPage(Address page, bool compacted) {

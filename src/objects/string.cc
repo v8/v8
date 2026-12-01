@@ -2126,10 +2126,6 @@ ExternalStringResourceWrapper* ExternalStringResourceWrapper::New(
 }
 
 ExternalStringResourceWrapper::~ExternalStringResourceWrapper() {
-  DisposeResource();
-}
-
-void ExternalStringResourceWrapper::DisposeResource() {
   v8::String::ExternalStringResourceBase* resource = ReleaseResource();
   if (!resource) return;
   // Null once the CppHeap is detached, e.g. in its final GC during the
