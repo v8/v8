@@ -12,6 +12,8 @@ namespace redline {
 
 namespace {
 constexpr const char* kLog = "runner";
+// Minimum time limit for startup execution of an empty script.
+constexpr uint64_t kInitTimeoutUs = 10'000'000;
 
 // Tells `coverage` if the current process of `child` runs with optimized
 // code coverage, and if a process of this target can run with it. The
@@ -58,7 +60,9 @@ bool ScriptRunner::Initialize(std::string* error) {
   }
   // An empty script lets the target start up and publish its edge count.
   Execution execution;
-  if (!child_->Execute("", options_.timeout_us, &execution, error)) {
+  const uint64_t init_timeout_us =
+      std::max(options_.timeout_us, kInitTimeoutUs);
+  if (!child_->Execute("", init_timeout_us, &execution, error)) {
     return false;
   }
   if (!execution.succeeded()) {

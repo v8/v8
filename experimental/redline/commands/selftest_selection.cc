@@ -1250,6 +1250,55 @@ void CheckCommitCostConfig(Checker* checker) {
           neg_flags.crash_minimizer.max_time_ms == 0 &&
           low.import_reruns == low.min_stable_reruns,
       clamp_error + low_error + neg_flag_error);
+  {
+    const FuzzConfig defaults;
+    FuzzConfig cfg_json;
+    const std::string json_err = LoadFullConfig(
+        R"({"timeout_ms": 200, "import_timeout_ms": 1500})", &cfg_json);
+    const std::string dump_str = cfg_json.ToJson(FuzzConfig::Detail::kFull);
+    JsonValue parsed;
+    std::string p_err;
+    FuzzConfig again_cfg;
+    const bool rt = JsonValue::Parse(dump_str, &parsed, &p_err) &&
+                    parsed.GetNumber("import_timeout_ms", -1) == 1500 &&
+                    FuzzConfig::LoadJsonForTest(parsed, &again_cfg, &p_err) &&
+                    again_cfg.ToJson(FuzzConfig::Detail::kFull) == dump_str;
+    FuzzConfig bad_json;
+    const bool neg_json =
+        !LoadFullConfig(R"({"import_timeout_ms": -1})", &bad_json).empty();
+    const bool over_json =
+        !LoadFullConfig(R"({"import_timeout_ms": 2147483648})", &bad_json)
+             .empty();
+    const char* argv_ok[] = {"redline", "fuzz", "--timeout-ms=50",
+                             "--import-timeout-ms=900"};
+    Flags f_ok = Flags::Parse(4, argv_ok, 2);
+    FuzzConfig cli_cfg;
+    std::string cli_err;
+    const bool cli_ok =
+        FuzzConfig::Load(f_ok, &cli_cfg, &cli_err, /*for_run=*/false);
+    const char* argv_bad[] = {"redline", "fuzz", "--import-timeout-ms=0"};
+    Flags f_bad = Flags::Parse(3, argv_bad, 2);
+    FuzzConfig bad_cli;
+    std::string bad_cli_err;
+    const bool cli_rej =
+        !FuzzConfig::Load(f_bad, &bad_cli, &bad_cli_err, /*for_run=*/false);
+    const char* argv_over[] = {"redline", "fuzz",
+                               "--import-timeout-ms=2147483648"};
+    Flags f_over = Flags::Parse(3, argv_over, 2);
+    std::string over_cli_err;
+    const bool cli_over =
+        !FuzzConfig::Load(f_over, &bad_cli, &over_cli_err, /*for_run=*/false);
+    TunableRegistry::Instance().Reset();
+    checker->Check(
+        "config: --import-timeout-ms overrides target timeout for imports",
+        defaults.import_timeout_us == 0 &&
+            defaults.ImportTimeoutUs() == defaults.target.timeout_us &&
+            json_err.empty() && cfg_json.import_timeout_us == 1500 * 1000 &&
+            cfg_json.ImportTimeoutUs() == 1500 * 1000 && rt && neg_json &&
+            over_json && cli_ok && cli_cfg.target.timeout_us == 50 * 1000 &&
+            cli_cfg.ImportTimeoutUs() == 900 * 1000 && cli_rej && cli_over,
+        json_err + p_err + cli_err + bad_cli_err + over_cli_err);
+  }
 }
 
 // The "init" and "accept" blocks, stages.minimize.reducers and

@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
+#include <limits>
 #include <string_view>
 
 #include "experimental/redline/base/file_util.h"
@@ -825,6 +826,15 @@ bool ApplyJson(const JsonValue& json, FuzzConfig* c, std::string* error,
       json.GetNumber("timeout_ms",
                      static_cast<double>(c->target.timeout_us) / 1000.0) *
       1000.0);
+  if (json.Has("import_timeout_ms")) {
+    const double import_ms = json.GetNumber("import_timeout_ms", -1.0);
+    if (!std::isfinite(import_ms) || import_ms < 0.0 ||
+        import_ms > static_cast<double>(std::numeric_limits<int32_t>::max())) {
+      *error = "config: import_timeout_ms must be between 0 and 2147483647";
+      return false;
+    }
+    c->import_timeout_us = static_cast<uint64_t>(import_ms * 1000.0);
+  }
   c->target.max_execs_before_respawn = static_cast<int>(json.GetInt(
       "max_execs_before_respawn", c->target.max_execs_before_respawn));
   if (json.Has("d8")) {
@@ -1083,6 +1093,14 @@ bool FuzzConfig::Load(const Flags& flags, FuzzConfig* c, std::string* error,
         return false;
       }
       c->target.timeout_us = static_cast<uint64_t>(timeout_ms) * 1000;
+    }
+    if (flags.Has("import-timeout-ms")) {
+      int64_t import_ms = flags.GetInt("import-timeout-ms", 0);
+      if (import_ms <= 0 || import_ms > std::numeric_limits<int32_t>::max()) {
+        *error = "--import-timeout-ms must be between 1 and 2147483647";
+        return false;
+      }
+      c->import_timeout_us = static_cast<uint64_t>(import_ms) * 1000;
     }
     if (flags.Has("max-execs-before-respawn")) {
       c->target.max_execs_before_respawn =
@@ -1478,6 +1496,7 @@ std::string FuzzConfig::ToJson(Detail detail) const {
   o.Add("target_kind", TargetKindName(target.kind));
   o.AddArray("d8_args", target.args);
   o.Add("timeout_ms", static_cast<double>(target.timeout_us) / 1000.0);
+  o.Add("import_timeout_ms", static_cast<double>(import_timeout_us) / 1000.0);
   o.Add("max_execs_before_respawn", target.max_execs_before_respawn);
   o.Add("prelude", prelude_source);
   o.Add("jobs", jobs);
@@ -1646,7 +1665,8 @@ std::string FuzzConfig::JsonHelp() {
       "    \"d8_trials\": \"\",              // a "
       "clusterfuzz_trials_config.json "
       "file: more random d8 flags\n"
-      "    \"timeout_ms\": 1000, \"jobs\": 8, \"seed\": 1, \"out_dir\": "
+      "    \"timeout_ms\": 1000, \"import_timeout_ms\": 0, \"jobs\": 8, "
+      "\"seed\": 1, \"out_dir\": "
       "\"redline-out\",\n"
       "    \"imports\": [\"test/mjsunit\"], \"import_root\": \".\", "
       "\"prelude\": \"default\",\n"

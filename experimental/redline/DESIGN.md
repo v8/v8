@@ -295,7 +295,10 @@ For each execution, Redline writes the script, sends a command and waits for a s
   If the CHECK does not crash the target, the session does not start. If the DCHECK does not crash it, the session also does not start.
   With `--allow-no-dcheck`, Redline only writes a warning for the DCHECK.
   With `--hole-fuzzing`, `--sandbox-fuzzing`, `--sandbox-trap-fuzzing` or `--sandbox-testing` in the d8 flags of the target, a failed CHECK or DCHECK does not crash d8. Then Redline does not do these tests (`FiltersCrashProbes`).
+  Startup initialization and crash probes use a 10 s minimum timeout (`kInitTimeoutUs` and `kCrashProbeTimeoutUs`), so short timeouts do not stop loaded targets.
 - A session uses a short timeout (`FuzzConfig::Load` in `engine/config.cc`), because a mutant that runs longer is almost always an endless loop.
+  `import_timeout_ms` (`--import-timeout-ms`, default `0` uses `timeout_ms`) sets a separate timeout for seed import.
+  It applies to import execution, determinism checks, import minimization, and edge checks.
 - By default, the target decides if a program is valid: an uncaught SyntaxError without a stack frame marks it invalid.
   With `syntax_check`, the V8 parser in the Redline process checks each mutant first.
 - The default prelude defines the mjsunit assertion functions so that they do not throw.

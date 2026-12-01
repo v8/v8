@@ -681,6 +681,7 @@ out/redline/redline fuzz --d8=out/fuzzbuild/d8 --config=/tmp/redline-tutorial/ty
 ```
 
 `--import-all` keeps all programs that run successfully, also the programs without new edges.
+`--import-timeout-ms=N` (`import_timeout_ms` in JSON) sets a higher timeout for seed import, while fuzz runs keep `--timeout-ms`.
 
 ### 7.8 Reproduce and minimize a crash
 

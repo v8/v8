@@ -54,6 +54,8 @@ const char kUsage[] =
     "  --import-root=DIR        base directory for load(\"test/...\") paths\n"
     "  --import-all             keep seeds that run fine but add no coverage\n"
     "  --import-reruns=N        re-runs of each seed with --import-all (1)\n"
+    "  --import-timeout-ms=N    timeout of each seed import in ms (default:\n"
+    "                           --timeout-ms)\n"
     "  --material=DIR|FILE,...  donor .js files to load without execution\n"
     "                           (repeatable flag)\n"
     "  --material-max=N         keep at most N donor files (default 20000)\n"

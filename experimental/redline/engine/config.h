@@ -159,6 +159,12 @@ struct FuzzConfig {
   bool minimize_imports = false;
   // Keep imported programs that run successfully even without new edges.
   bool import_all = false;
+  // Time limit of each seed import execution in microseconds (0: use
+  // `target.timeout_us`).
+  uint64_t import_timeout_us = 0;
+  uint64_t ImportTimeoutUs() const {
+    return import_timeout_us > 0 ? import_timeout_us : target.timeout_us;
+  }
   // Programs generated from scratch when there is nothing to import.
   int initial_programs = 32;
   // The "init" block of the configuration (DESIGN.md 5.1) sets the import

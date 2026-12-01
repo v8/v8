@@ -122,8 +122,10 @@ struct FuzzerStats {
 };
 
 // The timeout of a minimizer probe for a program that runs in
-// exec_time_us (FuzzConfig::probe_timeout_*).
-uint64_t MinimizerProbeTimeout(const FuzzConfig& config, uint64_t exec_time_us);
+// exec_time_us (FuzzConfig::probe_timeout_*), capped at `max_timeout_us` when
+// positive or `config.target.timeout_us`.
+uint64_t MinimizerProbeTimeout(const FuzzConfig& config, uint64_t exec_time_us,
+                               uint64_t max_timeout_us = 0);
 // The timeout of the next minimizer probe after the minimizer kept a
 // reduction whose probe ran in accepted_exec_us. The result is between
 // probe_timeout_min_ms and first_timeout_us
@@ -301,6 +303,7 @@ struct PendingCommit {
   CheckedCandidate candidate;
   std::vector<CommitCredit> credits;
   int merges = 0;
+  uint64_t timeout_us = 0;
 };
 
 // The limits of a merge (FuzzConfig::max_coalesce_*).

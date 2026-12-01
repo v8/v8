@@ -1817,18 +1817,23 @@ void RunCommitCostChecks(Checker* checker) {
     const uint64_t capped = TightenedProbeTimeout(config, first, 400000);
     config.probe_timeout_tighten_factor = 0;
     const uint64_t off = TightenedProbeTimeout(config, first, 20000);
+    const uint64_t raised = MinimizerProbeTimeout(config, 400000, 3000000);
+    const uint64_t raised_cap = MinimizerProbeTimeout(config, 1000000, 3000000);
     checker->Check(
         "commit: a kept reduction tightens the probe timeout to 2.5 times its "
         "run time plus 50 ms, between 50 ms and the first timeout",
         first == 520000 && tight == 100000 && floor == 50000 &&
-            capped == first && off == first,
+            capped == first && off == first && raised == 2020000 &&
+            raised_cap == 3000000,
         StringPrintf("first %llu, tight %llu, floor %llu, capped %llu, off "
-                     "%llu us",
+                     "%llu, raised %llu, raised_cap %llu us",
                      static_cast<unsigned long long>(first),
                      static_cast<unsigned long long>(tight),
                      static_cast<unsigned long long>(floor),
                      static_cast<unsigned long long>(capped),
-                     static_cast<unsigned long long>(off)));
+                     static_cast<unsigned long long>(off),
+                     static_cast<unsigned long long>(raised),
+                     static_cast<unsigned long long>(raised_cap)));
   }
   {
     // A program that the minimizer did not change: the edges of all runs of
@@ -4113,6 +4118,122 @@ void RunImportAllFuzzPhaseCheck(Checker* checker) {
       detail);
 }
 
+// Offline: `--import-timeout-ms` also governs import minimization probes and
+// candidate verification inside `Finalize`.
+void RunImportTimeoutFinalizeCheck(Checker* checker) {
+  char dir_tmpl[] = "/tmp/redline-import-timeout-fin.XXXXXX";
+  bool ok = false;
+  std::string detail;
+  if (mkdtemp(dir_tmpl) != nullptr) {
+    const std::string dir = dir_tmpl;
+    const std::string imp_dir = dir + "/import";
+    const std::string target_path = dir + "/fake_d8.py";
+    std::string err;
+    const std::string fake_d8 =
+        "#!/usr/bin/python3\n"
+        "import mmap, os, signal, struct, time\n"
+        "shm_name = os.environ['SHM_ID'].lstrip('/')\n"
+        "fd = os.open('/dev/shm/' + shm_name, os.O_RDWR)\n"
+        "buf = mmap.mmap(fd, 4 + 16)\n"
+        "buf[0:4] = struct.pack('<I', 64)\n"
+        "os.write(101, b'HELO')\n"
+        "if os.read(100, 4) != b'HELO':\n"
+        "  os._exit(2)\n"
+        "while True:\n"
+        "  op = os.read(100, 4)\n"
+        "  if len(op) < 4:\n"
+        "    break\n"
+        "  raw_sz = b''\n"
+        "  while len(raw_sz) < 8:\n"
+        "    chunk = os.read(100, 8 - len(raw_sz))\n"
+        "    if not chunk:\n"
+        "      os._exit(3)\n"
+        "    raw_sz += chunk\n"
+        "  sz = struct.unpack('<Q', raw_sz)[0]\n"
+        "  script = os.pread(102, sz, 0) if sz > 0 else b''\n"
+        "  if b'FUZZILLI_CRASH' in script:\n"
+        "    os.kill(os.getpid(), signal.SIGABRT)\n"
+        "  elif script:\n"
+        "    time.sleep(0.15)\n"
+        "    buf[4] |= (1 << 1)\n"
+        "  os.write(101, b'\\x00\\x00\\x00\\x00')\n"
+        "buf.close()\n"
+        "os.close(fd)\n";
+    if (MakeDirectories(imp_dir, &err) &&
+        WriteStringToFile(imp_dir + "/00.js",
+                          "if (false) {\n  unused();\n}\nconst keep = 1;\n",
+                          &err) &&
+        WriteStringToFile(target_path, fake_d8, &err) &&
+        chmod(target_path.c_str(), 0700) == 0) {
+      const std::string d8_flag = "--d8=" + target_path;
+      const std::string imp_flag = "--import=" + imp_dir;
+      const std::string out_flag = "--out=" + dir + "/out";
+      std::vector<std::string> storage = {
+          "redline",
+          "fuzz",
+          "--jobs=1",
+          "--seed=1",
+          "--no-introspect",
+          "--quiet",
+          "--no-save-corpus",
+          "--no-component-stats",
+          "--allow-no-dcheck",
+          "--prelude=none",
+          "--timeout-ms=50",
+          "--import-timeout-ms=2000",
+          d8_flag,
+          "--target-kind=fuzzilli",
+          "--d8-args=--noop",
+          imp_flag,
+          out_flag,
+          "--import-reruns=1",
+          "--min-reruns=1",
+          "--minimize-imports",
+          "--scheduler=rarity",
+          "--no-value-prefix",
+          "--max-execs=50",
+      };
+      std::vector<const char*> argv;
+      for (const std::string& s : storage) {
+        argv.push_back(s.c_str());
+      }
+      Flags flags = Flags::Parse(static_cast<int>(argv.size()), argv.data(), 2);
+      FuzzConfig cfg;
+      if (FuzzConfig::Load(flags, &cfg, &err)) {
+        const LogLevel saved = GetLogLevel();
+        SetLogLevel(LogLevel::kError);
+        Fuzzer fuzzer(std::move(cfg));
+        if (fuzzer.Initialize(&err) && fuzzer.Run() == 0) {
+          const uint64_t imp = fuzzer.stats().imports_added.load();
+          const uint64_t removed =
+              fuzzer.stats().minimizer_nodes_removed.load();
+          const uint64_t rejected = fuzzer.stats().minimizer_rejected.load();
+          const uint64_t tmo = fuzzer.stats().timed_out.load();
+          ok = imp == 1 && removed > 0 && rejected == 0;
+          detail =
+              StringPrintf("imports=%llu removed=%llu rejected=%llu tmo=%llu",
+                           static_cast<unsigned long long>(imp),
+                           static_cast<unsigned long long>(removed),
+                           static_cast<unsigned long long>(rejected),
+                           static_cast<unsigned long long>(tmo));
+        } else {
+          detail = err.empty() ? "run failed" : err;
+        }
+        SetLogLevel(saved);
+      } else {
+        detail = err;
+      }
+    } else {
+      detail = err.empty() ? "setup failed" : err;
+    }
+    TunableRegistry::Instance().Reset();
+    RemoveTree(dir);
+  }
+  checker->Check(
+      "import: Finalize keeps --import-timeout-ms for minimize and verify", ok,
+      detail);
+}
+
 void RunIsolateRespawnTargetChecks(Checker* checker,
                                    const TargetOptions& target) {
   struct ImportCounts {
@@ -4360,6 +4481,65 @@ void RunIsolateRespawnTargetChecks(Checker* checker,
   checker->Check(
       "isolate respawn: fuzz phase respawns after isolate-mutating native",
       fuzz_ok, fuzz_detail);
+}
+
+void RunImportTimeoutTargetCheck(Checker* checker,
+                                 const TargetOptions& target) {
+  auto run_imp = [&](const std::vector<std::string>& extra, int* added,
+                     int* timed_out, std::string* fail_reason) {
+    *added = 0;
+    *timed_out = 0;
+    fail_reason->clear();
+    std::vector<std::string> flags = {"--import-all", "--prelude=none",
+                                      "--import-reruns=1"};
+    flags.insert(flags.end(), extra.begin(), extra.end());
+    const CrashSession session = RunCrashSession(
+        target, flags,
+        {"const end = Date.now() + 900;\nwhile (Date.now() < end) {}\n"});
+    TunableRegistry::Instance().Reset();
+    std::string events, error = session.error;
+    bool read_ok =
+        error.empty() &&
+        ReadFileToString(session.dir + "/out/events.jsonl", &events, &error);
+    if (!session.dir.empty()) {
+      RemoveTree(session.dir);
+    }
+    if (!read_ok) {
+      *fail_reason = error;
+      return false;
+    }
+    size_t start = 0;
+    while (start < events.size()) {
+      size_t end = events.find('\n', start);
+      if (end == std::string::npos) end = events.size();
+      JsonValue ev;
+      std::string perr;
+      if (JsonValue::Parse(std::string_view(events).substr(start, end - start),
+                           &ev, &perr) &&
+          ev.is_object() && ev.Get("event").as_string() == "import") {
+        const std::string& res = ev.Get("result").as_string();
+        if (res == "added")
+          (*added)++;
+        else if (res == "timed_out")
+          (*timed_out)++;
+      }
+      start = end + 1;
+    }
+    return true;
+  };
+  int off_added = 0, off_tmo = 0, on_added = 0, on_tmo = 0;
+  std::string off_err, on_err;
+  const bool off_ok =
+      run_imp({"--timeout-ms=350"}, &off_added, &off_tmo, &off_err);
+  const bool on_ok = run_imp({"--timeout-ms=350", "--import-timeout-ms=5000"},
+                             &on_added, &on_tmo, &on_err);
+  checker->Check(
+      "import: --import-timeout-ms raises the import timeout independently",
+      off_ok && on_ok && off_added == 0 && off_tmo == 1 && on_added == 1 &&
+          on_tmo == 0,
+      StringPrintf("off %d/%d%s%s on %d/%d%s%s", off_added, off_tmo,
+                   off_err.empty() ? "" : ": ", off_err.c_str(), on_added,
+                   on_tmo, on_err.empty() ? "" : ": ", on_err.c_str()));
 }
 
 // Offline: exception line extraction, AST statement salvage and local type
@@ -6559,6 +6739,7 @@ int RunSelftest(const Flags& flags) {
   RunTestFlagChecks(&checker);
   RunIsolateRespawnOfflineChecks(&checker);
   RunImportAllFuzzPhaseCheck(&checker);
+  RunImportTimeoutFinalizeCheck(&checker);
   RunMaterialChecks(&checker);
   RunAmplifiedTestChecks(&checker);
   RunBundleStepChecks(&checker);
@@ -7016,6 +7197,7 @@ int RunSelftest(const Flags& flags) {
   RunCrashBundleCheck(&checker, target, fuzzilli_target);
   RunImportAllCheck(&checker, target);
   RunIsolateRespawnTargetChecks(&checker, target);
+  RunImportTimeoutTargetCheck(&checker, target);
 
   printf("selftest: %d passed, %d failed\n", checker.passed(),
          checker.failed());

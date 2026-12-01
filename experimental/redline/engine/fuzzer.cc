@@ -228,14 +228,16 @@ bool ExceedsMutantNodeLimit(const fast::Tree& tree, size_t max_nodes) {
          fast::CountNodesUpTo(tree.root(), max_nodes) > max_nodes;
 }
 
-uint64_t MinimizerProbeTimeout(const FuzzConfig& config,
-                               uint64_t exec_time_us) {
+uint64_t MinimizerProbeTimeout(const FuzzConfig& config, uint64_t exec_time_us,
+                               uint64_t max_timeout_us) {
   auto probe = static_cast<uint64_t>(config.probe_timeout_factor *
                                          static_cast<double>(exec_time_us) +
                                      config.probe_timeout_extra_ms * 1000.0);
   probe = std::max(probe,
                    static_cast<uint64_t>(config.probe_timeout_min_ms * 1000.0));
-  return std::min(probe, config.target.timeout_us);
+  const uint64_t ceiling =
+      max_timeout_us > 0 ? max_timeout_us : config.target.timeout_us;
+  return std::min(probe, ceiling);
 }
 
 uint64_t TightenedProbeTimeout(const FuzzConfig& config,
@@ -527,10 +529,13 @@ class Worker {
 
   // Runs CrashProbeScript(kind) in the target (Fuzzer::CheckTargetCrashes).
   bool ProbeCrash(int kind, bool* crashed, std::string* error) {
+    static constexpr uint64_t kCrashProbeTimeoutUs = 10'000'000;
+    const uint64_t probe_timeout_us =
+        std::max(config().target.timeout_us, kCrashProbeTimeoutUs);
     Execution execution;
     if (!runner_->RunWithoutEvaluation(
             CrashProbeScript(runner_->coverage().is_fuzzilli(), kind),
-            config().target.timeout_us, &execution, error)) {
+            probe_timeout_us, &execution, error)) {
       return false;
     }
     *crashed = execution.crashed();
@@ -814,8 +819,9 @@ class Worker {
   // program being reduced (stages.minimize.probe_timeout_*): generous
   // enough for JIT-tier variance, short enough that a probe which runs
   // forever is cheap.
-  uint64_t ProbeTimeout(uint64_t exec_time_us) const {
-    return MinimizerProbeTimeout(config(), exec_time_us);
+  uint64_t ProbeTimeout(uint64_t exec_time_us,
+                        uint64_t max_timeout_us = 0) const {
+    return MinimizerProbeTimeout(config(), exec_time_us, max_timeout_us);
   }
 
   // Bookkeeping for a mutant that is not valid JavaScript: per-mutator and
@@ -987,8 +993,9 @@ class Worker {
         program->flags.push_back(std::move(flag));
       }
     }
+    const uint64_t import_timeout_us = config().ImportTimeoutUs();
     Execution execution;
-    if (!Execute(program->source(), &execution)) {
+    if (!Execute(program->source(), &execution, import_timeout_us)) {
       stats().imports_failed++;
       fuzzer_->LogEvent(event.Add("result", "infrastructure_failure"));
       return;
@@ -1028,7 +1035,7 @@ class Worker {
     ProgramPtr added = CommitNow(
         program, std::move(claimed), execution, config().minimize_imports,
         config().import_all ? config().import_reruns : config().min_reruns,
-        /*credit_stats=*/nullptr, config().import_all);
+        /*credit_stats=*/nullptr, import_timeout_us, config().import_all);
     if (added == nullptr) {
       stats().imports_failed++;
       fuzzer_->LogEvent(event.Add("result", "flaky"));
@@ -1913,7 +1920,8 @@ class Worker {
       std::shared_ptr<Program> program, std::vector<uint32_t> claimed,
       const Execution& first_execution, int min_reruns,
       const std::vector<uint32_t>* pending_edges = nullptr,
-      bool* pending_held = nullptr, bool keep_without_edges = false) {
+      bool* pending_held = nullptr, uint64_t timeout_us = 0,
+      bool keep_without_edges = false) {
     FlagPin pin(runner_->child());
     const CoverageMap& coverage = runner_->coverage();
     auto holds_pending = [&] {
@@ -1934,7 +1942,7 @@ class Worker {
     check_stage.invocations++;
     auto rerun = [&](const std::vector<uint32_t>& edges, CheckRun* run) {
       Execution execution;
-      if (!Execute(program->source(), &execution)) {
+      if (!Execute(program->source(), &execution, timeout_us)) {
         return false;
       }
       stats().rerun_executions++;
@@ -2026,11 +2034,12 @@ class Worker {
                        std::vector<uint32_t> claimed,
                        const Execution& first_execution, bool minimize,
                        int min_reruns, ComponentStats* credit_stats,
+                       uint64_t timeout_us = 0,
                        bool keep_without_edges = false) {
     FlagPin pin(runner_->child());
     std::optional<CheckedCandidate> checked =
         Check(std::move(program), std::move(claimed), first_execution,
-              min_reruns, nullptr, nullptr, keep_without_edges);
+              min_reruns, nullptr, nullptr, timeout_us, keep_without_edges);
     if (!checked.has_value()) {
       return nullptr;
     }
@@ -2040,6 +2049,7 @@ class Worker {
     PendingCommit commit;
     commit.credits.push_back(std::move(checked->credit));
     commit.candidate = std::move(*checked);
+    commit.timeout_us = timeout_us;
     return Finalize(std::move(commit));
   }
 
@@ -2072,7 +2082,8 @@ class Worker {
       // A reduction can turn a terminating loop into an infinite one; such
       // probes must not pay the full target timeout (plus a child respawn).
       // Each kept reduction sets the timeout from the run time of its probe.
-      const uint64_t first_probe_timeout_us = ProbeTimeout(exec_time_us);
+      const uint64_t first_probe_timeout_us =
+          ProbeTimeout(exec_time_us, commit.timeout_us);
       uint64_t probe_timeout_us = first_probe_timeout_us;
       // The property that the minimizer keeps (see MinimizationProperty).
       bool fragile_only = false;
@@ -2130,7 +2141,7 @@ class Worker {
         for (int attempt = 0; attempt < config().verify_attempts && !stopping();
              attempt++) {
           Execution execution;
-          if (!Execute(candidate->source(), &execution)) {
+          if (!Execute(candidate->source(), &execution, commit.timeout_us)) {
             break;
           }
           stats().rerun_executions++;
@@ -2194,7 +2205,8 @@ class Worker {
       // run the program again.
       while (hit_edges.runs() < kHitEdgeRuns && !stopping()) {
         Execution execution;
-        if (!Execute(program->source(), &execution) || !execution.succeeded()) {
+        if (!Execute(program->source(), &execution, commit.timeout_us) ||
+            !execution.succeeded()) {
           hit_edges.Clear();
           break;
         }
