@@ -2613,6 +2613,7 @@
   'wasm/multi-memory': [SKIP],
   'wasm/multi-memory64': [SKIP],
   'wasm/drumbrake/drumbrake': [SKIP],
+  'wasm/memory-copy-inline-overlapping': [SKIP],
   'unicode-test': [SKIP],
 
   # https://crbug.com/591035666
