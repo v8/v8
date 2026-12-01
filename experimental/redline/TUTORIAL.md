@@ -941,6 +941,30 @@ mkdir -p /tmp/wasm-tutorial
 out/redline/redline mutate --generate --generator=WasmModule --n=3 --seed=1 --out-dir=/tmp/wasm-tutorial
 ```
 
+### 8.3 Run WebAssembly mutators
+
+Test WebAssembly mutators directly on generated programs:
+
+```shell
+out/redline/redline mutate --mutator=WasmInsert,WasmJsDrive \
+  --n=1 --run --d8=out/fuzzbuild/d8 \
+  --timeout-ms=500 /tmp/wasm-tutorial/*.js
+```
+
+Enable optional `WasmJsDrive` modes and tune probabilities with `--tunable`:
+
+```shell
+out/redline/redline mutate --mutator=WasmJsDrive \
+  --tunable=mutators.WasmJsDrive.js_inline_weight=1,mutators.WasmJsDrive.exceptions_stacks_weight=1 \
+  --n=2 --seed=1 --print /tmp/wasm-tutorial/WasmModule-0-0.js
+```
+
+List all WebAssembly tunables:
+
+```shell
+out/redline/redline fuzz --help-tunables | grep -E 'Wasm|wasm'
+```
+
 ## 9. Next steps
 
 - [CONTRIBUTE.md](CONTRIBUTE.md): add your own generator, mutator or reducer, if your area needs code that no component writes.

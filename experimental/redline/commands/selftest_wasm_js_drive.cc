@@ -1,0 +1,1341 @@
+// Copyright 2026 the V8 project authors. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "experimental/redline/commands/selftest_wasm_js_drive.h"
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <unordered_set>
+#include <vector>
+
+#include "experimental/redline/base/log.h"
+#include "experimental/redline/base/v8_runtime.h"
+#include "experimental/redline/core/builder.h"
+#include "experimental/redline/core/environment.h"
+#include "experimental/redline/core/program.h"
+#include "experimental/redline/core/random.h"
+#include "experimental/redline/core/tunable.h"
+#include "experimental/redline/fast/parser.h"
+#include "experimental/redline/fast/printer.h"
+#include "experimental/redline/generators/generator.h"
+#include "experimental/redline/generators/wasm_module.h"
+#include "experimental/redline/mutators/mutator.h"
+#include "experimental/redline/mutators/wasm_drive_helpers.h"
+#include "experimental/redline/wasm/inline_edit.h"
+#include "experimental/redline/wasm/typing.h"
+
+namespace redline {
+
+namespace {
+
+ProgramPtr ParseSeed(std::string_view source, std::string* err) {
+  fast::ParseError perr;
+  std::unique_ptr<fast::Tree> tree =
+      fast::Parser::ParseScript(source, fast::ParseOptions{}, &perr);
+  if (tree == nullptr) {
+    if (err != nullptr) {
+      *err = perr.ToString();
+    }
+    return nullptr;
+  }
+  return Program::FromTree(std::move(tree), {});
+}
+
+// Formats raw module bytes into a plain `Uint8Array` JS literal.
+std::string FormatBytesArray(const std::vector<uint8_t>& bytes) {
+  std::string out = "[";
+  for (size_t i = 0; i < bytes.size(); ++i) {
+    if (i > 0) {
+      out += ", ";
+    }
+    out += std::to_string(bytes[i]);
+  }
+  out += ']';
+  return out;
+}
+
+// Hand-crafted module with imports (func, memory, table, global, tag),
+// non-identifier export names, and a custom section `"meta"`.
+std::vector<uint8_t> BuildInterfaceTestModule() {
+  // clang-format off
+  return {
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      // Type section: type 0 `(i32) -> (i32)`, type 1 `(i32) -> ()`.
+      0x01, 0x0a, 0x02, 0x60, 0x01, 0x7f, 0x01, 0x7f, 0x60, 0x01, 0x7f, 0x00,
+      // Import section: 5 imports from `"mod-a"`.
+      0x02, 0x44, 0x05,
+      // func `"mod-a"."f-0"`
+      0x05, 0x6d, 0x6f, 0x64, 0x2d, 0x61, 0x03, 0x66, 0x2d, 0x30, 0x00, 0x00,
+      // table `"mod-a"."t-0"`
+      0x05, 0x6d, 0x6f, 0x64, 0x2d, 0x61, 0x03, 0x74, 0x2d, 0x30, 0x01, 0x70,
+      0x01, 0x02, 0x05,
+      // mem `"mod-a"."m-0"`
+      0x05, 0x6d, 0x6f, 0x64, 0x2d, 0x61, 0x03, 0x6d, 0x2d, 0x30, 0x02, 0x01,
+      0x01, 0x04,
+      // global `"mod-a"."g-0"`
+      0x05, 0x6d, 0x6f, 0x64, 0x2d, 0x61, 0x03, 0x67, 0x2d, 0x30, 0x03, 0x7f,
+      0x01,
+      // tag `"mod-a"."e-0"`
+      0x05, 0x6d, 0x6f, 0x64, 0x2d, 0x61, 0x03, 0x65, 0x2d, 0x30, 0x04, 0x00,
+      0x01,
+      // Function section: defined func #1 uses type 0.
+      0x03, 0x02, 0x01, 0x00,
+      // Export section: `"fn-1"`, `"tab-1"`, `"mem-1"`, `"glob-1"`, `"tag-1"`.
+      0x07, 0x29, 0x05,
+      0x04, 0x66, 0x6e, 0x2d, 0x31, 0x00, 0x01,
+      0x05, 0x74, 0x61, 0x62, 0x2d, 0x31, 0x01, 0x00,
+      0x05, 0x6d, 0x65, 0x6d, 0x2d, 0x31, 0x02, 0x00,
+      0x06, 0x67, 0x6c, 0x6f, 0x62, 0x2d, 0x31, 0x03, 0x00,
+      0x05, 0x74, 0x61, 0x67, 0x2d, 0x31, 0x04, 0x00,
+      // Code section: func #1 returns param 0.
+      0x0a, 0x06, 0x01, 0x04, 0x00, 0x20, 0x00, 0x0b,
+      // Custom section `"meta"`.
+      0x00, 0x06, 0x04, 0x6d, 0x65, 0x74, 0x61, 0x01,
+  };
+  // clang-format on
+}
+
+// Hand-crafted module with NUL+digit UTF-8 names, `__proto__` and
+// `constructor` exports to test strict-mode string quoting and own-property
+// lookup guards.
+std::vector<uint8_t> BuildAdversarialUtf8Module() {
+  // clang-format off
+  return {
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      // Type 0: `(i32) -> (i32)`.
+      0x01, 0x06, 0x01, 0x60, 0x01, 0x7f, 0x01, 0x7f,
+      // Imports: `"m\x001"."f\x009"` and `"__proto__"."__proto__"`.
+      0x02, 0x21, 0x02,
+      0x03, 0x6d, 0x00, 0x31, 0x03, 0x66, 0x00, 0x39, 0x00, 0x00,
+      0x09, 0x5f, 0x5f, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x5f, 0x5f,
+      0x09, 0x5f, 0x5f, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x5f, 0x5f, 0x00, 0x00,
+      // Defined func #2 of type 0.
+      0x03, 0x02, 0x01, 0x00,
+      // Exports: `"a\x001"`, `"constructor"`, `"__proto__"`.
+      0x07, 0x21, 0x03,
+      0x03, 0x61, 0x00, 0x31, 0x00, 0x02,
+      0x0b, 0x63, 0x6f, 0x6e, 0x73, 0x74, 0x72, 0x75, 0x63, 0x74, 0x6f, 0x72,
+      0x00, 0x02,
+      0x09, 0x5f, 0x5f, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x5f, 0x5f, 0x00, 0x02,
+      // Code: func #2 returns param 0.
+      0x0a, 0x06, 0x01, 0x04, 0x00, 0x20, 0x00, 0x0b,
+      // Custom section `"c\x000"`.
+      0x00, 0x05, 0x03, 0x63, 0x00, 0x30, 0x01,
+  };
+  // clang-format on
+}
+
+// Hand-crafted WasmGC module with nullable and non-nullable GC reference
+// imports, parameters and results to test `SetNatives(false)` ref synthesis.
+std::vector<uint8_t> BuildGcRefModule() {
+  // clang-format off
+  return {
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      // Type 0: empty struct.
+      // Type 1: `(structref, (ref struct), arrayref, (ref array), eqref,
+      //           (ref eq), anyref, (ref any)) -> ((ref struct))`.
+      // Type 2: `() -> ((ref struct))`.
+      // Type 3: `() -> ((ref array))`.
+      0x01, 0x1e, 0x04,
+      0x5f, 0x00,
+      0x60, 0x08, 0x6b, 0x64, 0x6b, 0x6a, 0x64, 0x6a, 0x6d, 0x64, 0x6d, 0x6e,
+      0x64, 0x6e, 0x01, 0x64, 0x6b,
+      0x60, 0x00, 0x01, 0x64, 0x6b,
+      0x60, 0x00, 0x01, 0x64, 0x6a,
+      // Imports: `"m"."s"` (type 2), `"m"."a"` (type 3).
+      0x02, 0x0d, 0x02,
+      0x01, 0x6d, 0x01, 0x73, 0x00, 0x02,
+      0x01, 0x6d, 0x01, 0x61, 0x00, 0x03,
+      // Defined func #2 (type 1) and #3 (type 2, zero-arg producer).
+      0x03, 0x03, 0x02, 0x01, 0x02,
+      // Exports: `"make"` (func #3), `"use"` (func #2).
+      0x07, 0x0e, 0x02,
+      0x04, 0x6d, 0x61, 0x6b, 0x65, 0x00, 0x03,
+      0x03, 0x75, 0x73, 0x65, 0x00, 0x02,
+      // Code: both return `struct.new_default 0`.
+      0x0a, 0x0d, 0x02,
+      0x05, 0x00, 0xfb, 0x01, 0x00, 0x0b,
+      0x05, 0x00, 0xfb, 0x01, 0x00, 0x0b,
+  };
+  // clang-format on
+}
+
+void SetSingleMode(std::string_view active_weight) {
+  static constexpr std::string_view kWeights[] = {
+      "mutators.WasmJsDrive.opt_caller_weight",
+      "mutators.WasmJsDrive.tier_drive_weight",
+      "mutators.WasmJsDrive.multi_instance_weight",
+      "mutators.WasmJsDrive.compile_paths_weight",
+      "mutators.WasmJsDrive.jspi_weight",
+      "mutators.WasmJsDrive.worker_threads_weight",
+      "mutators.WasmJsDrive.memory_lifecycle_weight",
+      "mutators.WasmJsDrive.module_lifecycle_weight",
+      "mutators.WasmJsDrive.exceptions_stacks_weight",
+      "mutators.WasmJsDrive.debugger_profiler_weight",
+      "mutators.WasmJsDrive.js_inline_weight",
+  };
+  TunableRegistry::Instance().Reset();
+  std::string err;
+  for (std::string_view name : kWeights) {
+    TunableRegistry::Instance().Set(name, name == active_weight ? 1.0 : 0.0,
+                                    &err);
+  }
+}
+
+void CheckAllModesAndSeeds(Checker* checker) {
+  const Environment& env = Environment::Default();
+  auto mutators = MutatorSet::CreateDefault();
+  auto generators = GeneratorSet::CreateDefault();
+  Mutator* mut = mutators->Find("WasmJsDrive");
+  if (!checker->Check("wasm js drive: mutator registered with weight 0",
+                      mut != nullptr && mut->weight() == 0.0,
+                      mut == nullptr ? "not found" : "")) {
+    return;
+  }
+
+  SyntaxChecker syntax;
+
+  // Non-Wasm program must be a no-op.
+  {
+    std::string err;
+    ProgramPtr plain = ParseSeed("const x = 1 + 2;", &err);
+    Random rng(1);
+    std::string detail;
+    auto res =
+        ApplyMutation(*mut, *plain, nullptr, rng, env, *generators, 1, &detail);
+    checker->Check("wasm js drive: returns no-op on non-Wasm program",
+                   plain != nullptr && res == nullptr, err);
+  }
+
+  // Build 3 seed shapes: bytes-var, inline `new WebAssembly.Module(new
+  // Uint8Array(...))`, and raw array var.
+  const std::vector<uint8_t> mod_bytes = BuildInterfaceTestModule();
+  const std::string arr_text = FormatBytesArray(mod_bytes);
+  const std::array<std::pair<const char*, std::string>, 3> seeds = {{
+      {"bytes-var", "const b0 = new Uint8Array(" + arr_text + ");\n"},
+      {"inline-mod", "try { new WebAssembly.Module(new Uint8Array(" + arr_text +
+                         ")); } catch (e) {}\n"},
+      {"array-var", "const raw0 = " + arr_text + ";\n"},
+  }};
+
+  struct ModeCheck {
+    const char* name;
+    const char* weight_tunable;
+    const char* expected_token;
+  };
+  static constexpr std::array<ModeCheck, 11> kModes = {{
+      {"opt-caller", "mutators.WasmJsDrive.opt_caller_weight",
+       "%OptimizeFunctionOnNextCall"},
+      {"tier-drive", "mutators.WasmJsDrive.tier_drive_weight",
+       "%WasmTierUpFunction"},
+      {"multi-instance", "mutators.WasmJsDrive.multi_instance_weight",
+       "WebAssembly.Module.imports"},
+      {"compile-paths", "mutators.WasmJsDrive.compile_paths_weight",
+       "WebAssembly.Module.customSections"},
+      {"jspi", "mutators.WasmJsDrive.jspi_weight", "WebAssembly.promising"},
+      {"worker-threads", "mutators.WasmJsDrive.worker_threads_weight",
+       "Atomics.notify"},
+      {"memory-lifecycle", "mutators.WasmJsDrive.memory_lifecycle_weight",
+       "toResizableBuffer"},
+      {"module-lifecycle", "mutators.WasmJsDrive.module_lifecycle_weight",
+       "%WasmTriggerCodeGC"},
+      {"exceptions-stacks", "mutators.WasmJsDrive.exceptions_stacks_weight",
+       "Error.prepareStackTrace"},
+      {"debugger-profiler", "mutators.WasmJsDrive.debugger_profiler_weight",
+       "d8.profiler.setOnProfileEndListener"},
+      {"js-inline", "mutators.WasmJsDrive.js_inline_weight", "%OptimizeOsr"},
+  }};
+
+  int total_checked = 0;
+  int total_ok = 0;
+  std::string first_fail;
+
+  for (const ModeCheck& mc : kModes) {
+    SetSingleMode(mc.weight_tunable);
+    for (const auto& [seed_name, seed_src] : seeds) {
+      std::string parse_err;
+      ProgramPtr seed = ParseSeed(seed_src, &parse_err);
+      Random rng(42);
+      std::string detail;
+      auto tree = ApplyMutation(*mut, *seed, nullptr, rng, env, *generators, 1,
+                                &detail);
+      ++total_checked;
+      if (tree == nullptr) {
+        if (first_fail.empty()) {
+          first_fail = StringPrintf("%s/%s: no-op", mc.name, seed_name);
+        }
+        continue;
+      }
+      const std::string printed = fast::Print(tree->root());
+      std::string v8_err;
+      const bool v8_ok = syntax.Accepts(printed, &v8_err);
+      fast::ParseError rep_err;
+      auto reparsed =
+          fast::Parser::ParseScript(printed, fast::ParseOptions{}, &rep_err);
+      const bool has_token =
+          printed.find(mc.expected_token) != std::string::npos;
+      if (v8_ok && reparsed != nullptr && has_token) {
+        ++total_ok;
+      } else if (first_fail.empty()) {
+        first_fail =
+            StringPrintf("%s/%s: v8=%d reparse=%d tok=%d err=%s", mc.name,
+                         seed_name, v8_ok ? 1 : 0, reparsed != nullptr ? 1 : 0,
+                         has_token ? 1 : 0, v8_err.c_str());
+      }
+    }
+  }
+  TunableRegistry::Instance().Reset();
+  checker->Check(
+      "wasm js drive: all 11 modes accept non-identifier names and 3 seed "
+      "shapes",
+      total_ok == total_checked,
+      total_ok == total_checked
+          ? StringPrintf("%d/%d mode-seed pairs valid", total_ok, total_checked)
+          : first_fail);
+
+  // Determinism check: identical seed produces identical output.
+  {
+    std::string err;
+    ProgramPtr seed = ParseSeed(seeds[0].second, &err);
+    Random r1(777);
+    Random r2(777);
+    std::string d1;
+    std::string d2;
+    auto t1 = ApplyMutation(*mut, *seed, nullptr, r1, env, *generators, 1, &d1);
+    auto t2 = ApplyMutation(*mut, *seed, nullptr, r2, env, *generators, 1, &d2);
+    const bool ok = t1 != nullptr && t2 != nullptr &&
+                    fast::Print(t1->root()) == fast::Print(t2->root()) &&
+                    d1 == d2;
+    checker->Check("wasm js drive: identical seed produces identical output",
+                   ok, ok ? d1 : "output mismatch");
+  }
+
+  // `SetNatives(false)` must emit zero `%` native calls across all modes on
+  // both standard and WasmGC reference modules.
+  {
+    const std::string gc_seed_src = "const b0 = new Uint8Array(" +
+                                    FormatBytesArray(BuildGcRefModule()) +
+                                    ");\n";
+    const std::array<std::pair<const char*, std::string>, 2> nat_seeds = {{
+        {"interface", seeds[0].second},
+        {"wasm-gc", gc_seed_src},
+    }};
+    mut->SetNatives(false);
+    int clean = 0;
+    int total = 0;
+    std::string bad;
+    for (const auto& [sname, ssrc] : nat_seeds) {
+      for (const ModeCheck& mc : kModes) {
+        SetSingleMode(mc.weight_tunable);
+        std::string err;
+        ProgramPtr seed = ParseSeed(ssrc, &err);
+        Random rng(123);
+        std::string detail;
+        auto tree = ApplyMutation(*mut, *seed, nullptr, rng, env, *generators,
+                                  1, &detail);
+        ++total;
+        if (tree == nullptr) {
+          if (bad.empty()) {
+            bad = StringPrintf("%s/%s: no-op", sname, mc.name);
+          }
+          continue;
+        }
+        const std::string printed = fast::Print(tree->root());
+        std::string v8_err;
+        const bool v8_ok = syntax.Accepts(printed, &v8_err);
+        const bool no_pct = printed.find('%') == std::string::npos;
+        if (v8_ok && no_pct) {
+          ++clean;
+        } else if (bad.empty()) {
+          bad = StringPrintf("%s/%s: v8=%d no_pct=%d", sname, mc.name,
+                             v8_ok ? 1 : 0, no_pct ? 1 : 0);
+        }
+      }
+    }
+    mut->SetNatives(true);
+    TunableRegistry::Instance().Reset();
+    checker->Check(
+        "wasm js drive: SetNatives(false) emits valid JS with zero % natives",
+        clean == total,
+        clean == total
+            ? StringPrintf("%d/%d mode-module pairs clean", clean, total)
+            : bad);
+  }
+
+  // Strict-mode adversarial UTF-8 names (NUL followed by digits, `__proto__`,
+  // `constructor`) must quote without legacy octal escapes and guard own
+  // property lookup.
+  {
+    const std::string adv_src = "\"use strict\";\nconst b0 = new Uint8Array(" +
+                                FormatBytesArray(BuildAdversarialUtf8Module()) +
+                                ");\n";
+    int ok_count = 0;
+    int total = 0;
+    std::string bad;
+    for (const ModeCheck& mc : kModes) {
+      SetSingleMode(mc.weight_tunable);
+      std::string err;
+      ProgramPtr seed = ParseSeed(adv_src, &err);
+      Random rng(500);
+      std::string detail;
+      auto tree = ApplyMutation(*mut, *seed, nullptr, rng, env, *generators, 1,
+                                &detail);
+      ++total;
+      if (tree == nullptr) {
+        if (bad.empty()) {
+          bad = StringPrintf("%s: no-op", mc.name);
+        }
+        continue;
+      }
+      const std::string printed = fast::Print(tree->root());
+      std::string v8_err;
+      const bool v8_ok = syntax.Accepts(printed, &v8_err);
+      fast::ParseError rep_err;
+      auto reparsed =
+          fast::Parser::ParseScript(printed, fast::ParseOptions{}, &rep_err);
+      const bool no_octal = printed.find("\\00") == std::string::npos &&
+                            printed.find("\\01") == std::string::npos &&
+                            printed.find("\\09") == std::string::npos;
+      const bool has_hex_nul = printed.find("\\x00") != std::string::npos;
+      const bool has_own = printed.find("Object.hasOwn") != std::string::npos;
+      if (v8_ok && reparsed != nullptr && no_octal && has_hex_nul && has_own) {
+        ++ok_count;
+      } else if (bad.empty()) {
+        bad = StringPrintf("%s: v8=%d rep=%d no_oct=%d hex=%d own=%d err=%s",
+                           mc.name, v8_ok ? 1 : 0, reparsed != nullptr ? 1 : 0,
+                           no_octal ? 1 : 0, has_hex_nul ? 1 : 0,
+                           has_own ? 1 : 0, v8_err.c_str());
+      }
+    }
+    TunableRegistry::Instance().Reset();
+    checker->Check(
+        "wasm js drive: strict mode NUL+digit and prototype names stay valid",
+        ok_count == total,
+        ok_count == total ? StringPrintf("%d/%d modes valid", ok_count, total)
+                          : bad);
+  }
+
+  // Facility modes keep weight 0 for noisy threads/profiler, emit required
+  // guards, and support cross-instance tables and adaptive stack overflow.
+  {
+    TunableRegistry::Instance().Reset();
+    const Tunable* worker_t = TunableRegistry::Instance().Find(
+        "mutators.WasmJsDrive.worker_threads_weight");
+    const Tunable* mem_t = TunableRegistry::Instance().Find(
+        "mutators.WasmJsDrive.memory_lifecycle_weight");
+    const Tunable* exc_t = TunableRegistry::Instance().Find(
+        "mutators.WasmJsDrive.exceptions_stacks_weight");
+    const Tunable* dbg_t = TunableRegistry::Instance().Find(
+        "mutators.WasmJsDrive.debugger_profiler_weight");
+    const double worker_def = worker_t != nullptr ? (*worker_t)() : -1.0;
+    const double mem_def = mem_t != nullptr ? (*mem_t)() : -1.0;
+    const double exc_def = exc_t != nullptr ? (*exc_t)() : -1.0;
+    const double dbg_def = dbg_t != nullptr ? (*dbg_t)() : -1.0;
+    bool fac_ok =
+        worker_def == 0.0 && mem_def == 0.0 && exc_def == 0.0 && dbg_def == 0.0;
+    std::string fac_msg;
+    if (!fac_ok) {
+      fac_msg =
+          StringPrintf("default weights worker=%.2f mem=%.2f exc=%.2f dbg=%.2f",
+                       worker_def, mem_def, exc_def, dbg_def);
+    }
+
+    struct FacilityCheck {
+      const char* weight;
+      const char* required_a;
+      const char* required_b;
+    };
+    static constexpr std::array<FacilityCheck, 5> kFacChecks = {{
+        {"mutators.WasmJsDrive.worker_threads_weight",
+         "globalThis.onmessage =", "terminateAndWait"},
+        {"mutators.WasmJsDrive.memory_lifecycle_weight",
+         "transferToFixedLength", "maxByteLength"},
+        {"mutators.WasmJsDrive.module_lifecycle_weight", "WebAssembly.compile",
+         "%FlushLiftoffCode"},
+        {"mutators.WasmJsDrive.exceptions_stacks_weight",
+         "Error.prepareStackTrace = undefined", "RangeError"},
+        {"mutators.WasmJsDrive.debugger_profiler_weight", "debugger;",
+         "console.profileEnd"},
+    }};
+    const std::string seed_src = "const b0 = new Uint8Array(" +
+                                 FormatBytesArray(BuildInterfaceTestModule()) +
+                                 ");\n";
+    for (const FacilityCheck& fc : kFacChecks) {
+      if (!fac_ok) {
+        break;
+      }
+      SetSingleMode(fc.weight);
+      std::string err;
+      ProgramPtr seed = ParseSeed(seed_src, &err);
+      Random rng(99);
+      std::string detail;
+      auto tree = ApplyMutation(*mut, *seed, nullptr, rng, env, *generators, 1,
+                                &detail);
+      if (tree == nullptr) {
+        fac_ok = false;
+        fac_msg = StringPrintf("%s: no-op", fc.weight);
+        break;
+      }
+      const std::string printed = fast::Print(tree->root());
+      std::string v8_err;
+      const bool v8_ok = syntax.Accepts(printed, &v8_err);
+      const bool has_a = printed.find(fc.required_a) != std::string::npos;
+      const bool has_b = printed.find(fc.required_b) != std::string::npos;
+      if (!v8_ok || !has_a || !has_b) {
+        fac_ok = false;
+        fac_msg =
+            StringPrintf("%s: v8=%d a=%d b=%d err=%s", fc.weight, v8_ok ? 1 : 0,
+                         has_a ? 1 : 0, has_b ? 1 : 0, v8_err.c_str());
+        break;
+      }
+    }
+    TunableRegistry::Instance().Reset();
+    checker->Check(
+        "wasm js drive: facility modes preserve noisy-mode zero weights and "
+        "required guards",
+        fac_ok, fac_ok ? "5/5 facility modes verified" : fac_msg);
+  }
+
+  // Check profiler setup binding and guarded Memory/Tag allocations.
+  {
+    const std::string seed_src = "const b0 = new Uint8Array(" +
+                                 FormatBytesArray(BuildInterfaceTestModule()) +
+                                 ");\n";
+    auto run_mode = [&](const char* weight, std::string* printed_out) {
+      SetSingleMode(weight);
+      std::string err;
+      ProgramPtr seed = ParseSeed(seed_src, &err);
+      Random rng(99);
+      std::string detail;
+      auto tree = ApplyMutation(*mut, *seed, nullptr, rng, env, *generators, 1,
+                                &detail);
+      if (tree == nullptr) {
+        return false;
+      }
+      *printed_out = fast::Print(tree->root());
+      return true;
+    };
+    auto all_allocs_inside_try = [](const std::string& src,
+                                    const char* needle) {
+      std::vector<std::string_view> lines;
+      size_t start = 0;
+      while (start <= src.size()) {
+        size_t nl = src.find('\n', start);
+        if (nl == std::string::npos) {
+          lines.push_back(std::string_view(src).substr(start));
+          break;
+        }
+        lines.push_back(std::string_view(src).substr(start, nl - start));
+        start = nl + 1;
+      }
+      int found = 0;
+      for (size_t i = 0; i < lines.size(); ++i) {
+        if (lines[i].find(needle) == std::string_view::npos) {
+          continue;
+        }
+        ++found;
+        bool has_try = false;
+        for (size_t back = 1; back <= 2 && i >= back; ++back) {
+          if (lines[i - back].find("try {") != std::string_view::npos) {
+            has_try = true;
+            break;
+          }
+        }
+        if (!has_try) {
+          return false;
+        }
+      }
+      return found > 0;
+    };
+
+    std::string dbg_src;
+    std::string mem_src;
+    std::string exc_src;
+    bool guard_ok =
+        run_mode("mutators.WasmJsDrive.debugger_profiler_weight", &dbg_src) &&
+        run_mode("mutators.WasmJsDrive.memory_lifecycle_weight", &mem_src) &&
+        run_mode("mutators.WasmJsDrive.exceptions_stacks_weight", &exc_src);
+    std::string guard_msg = "emit failed";
+    if (guard_ok) {
+      std::string stripped;
+      size_t start = 0;
+      bool saw_combined_listener = false;
+      bool saw_prof_assign_elsewhere = false;
+      while (start <= dbg_src.size()) {
+        size_t nl = dbg_src.find('\n', start);
+        std::string_view line =
+            nl == std::string::npos
+                ? std::string_view(dbg_src).substr(start)
+                : std::string_view(dbg_src).substr(start, nl - start);
+        if (line.find("setOnProfileEndListener") != std::string_view::npos) {
+          if (line.find("wprof") != std::string_view::npos &&
+              line.find("= true") != std::string_view::npos) {
+            saw_combined_listener = true;
+          }
+        } else {
+          if (line.find("wprof") != std::string_view::npos &&
+              line.find("= true") != std::string_view::npos) {
+            saw_prof_assign_elsewhere = true;
+          }
+          stripped.append(line);
+          stripped.push_back('\n');
+        }
+        if (nl == std::string::npos) {
+          break;
+        }
+        start = nl + 1;
+      }
+      std::string strip_err;
+      const bool strip_valid = syntax.Accepts(stripped, &strip_err);
+      const bool mem_guarded =
+          all_allocs_inside_try(mem_src, "new WebAssembly.Memory");
+      const bool tag_guarded =
+          all_allocs_inside_try(exc_src, "new WebAssembly.Tag");
+      guard_ok = saw_combined_listener && !saw_prof_assign_elsewhere &&
+                 strip_valid && mem_guarded && tag_guarded;
+      if (!guard_ok) {
+        guard_msg = StringPrintf("comb=%d else=%d strip=%d(%s) mem=%d tag=%d",
+                                 saw_combined_listener ? 1 : 0,
+                                 saw_prof_assign_elsewhere ? 1 : 0,
+                                 strip_valid ? 1 : 0, strip_err.c_str(),
+                                 mem_guarded ? 1 : 0, tag_guarded ? 1 : 0);
+      }
+    }
+    TunableRegistry::Instance().Reset();
+    checker->Check(
+        "wasm js drive: profiler readiness shares setup statement and "
+        "Memory/Tag allocs stay inside try",
+        guard_ok,
+        guard_ok ? "combined listener-ready + guarded Memory/Tag" : guard_msg);
+  }
+
+  // Reusing a nullable or `{}` `exports` variable must normalize it and check
+  // `Object.hasOwn`, and `tier_debug_chance=1` must emit paired debug natives.
+  {
+    const std::string null_exp_src =
+        "const b0 = new Uint8Array(" +
+        FormatBytesArray(BuildAdversarialUtf8Module()) +
+        ");\nlet exp = null;\ntry {\n"
+        "  exp = new WebAssembly.Instance(new WebAssembly.Module(b0), "
+        "{}).exports;\n} catch {}\n";
+    bool ok = true;
+    std::string fail_msg;
+    for (const char* w : {"mutators.WasmJsDrive.opt_caller_weight",
+                          "mutators.WasmJsDrive.tier_drive_weight"}) {
+      SetSingleMode(w);
+      std::string err;
+      TunableRegistry::Instance().Set("mutators.WasmJsDrive.tier_debug_chance",
+                                      1.0, &err);
+      ProgramPtr seed = ParseSeed(null_exp_src, &err);
+      Random rng(77);
+      std::string detail;
+      auto tree = ApplyMutation(*mut, *seed, nullptr, rng, env, *generators, 1,
+                                &detail);
+      if (tree == nullptr) {
+        ok = false;
+        fail_msg = StringPrintf("%s: no-op", w);
+        break;
+      }
+      const std::string printed = fast::Print(tree->root());
+      std::string v8_err;
+      const bool v8_ok = syntax.Accepts(printed, &v8_err);
+      const bool has_norm =
+          printed.find("typeof exp === \"object\"") != std::string::npos;
+      const bool has_own = printed.find("Object.hasOwn") != std::string::npos;
+      const bool has_debug =
+          std::string_view(w) != "mutators.WasmJsDrive.tier_drive_weight" ||
+          (printed.find("%WasmEnterDebugging") != std::string::npos &&
+           printed.find("%WasmLeaveDebugging") != std::string::npos);
+      if (!v8_ok || !has_norm || !has_own || !has_debug) {
+        ok = false;
+        fail_msg =
+            StringPrintf("%s: v8=%d norm=%d own=%d dbg=%d err=%s", w,
+                         v8_ok ? 1 : 0, has_norm ? 1 : 0, has_own ? 1 : 0,
+                         has_debug ? 1 : 0, v8_err.c_str());
+        break;
+      }
+    }
+    TunableRegistry::Instance().Reset();
+    checker->Check(
+        "wasm js drive: guards null reused exports and emits paired debug "
+        "cycle when enabled",
+        ok, ok ? "opt_caller and tier_drive guarded" : fail_msg);
+  }
+
+  // `js-inline` defaults to weight 0, exercises WKI/FastAPI/GC/deopt/OSR
+  // callers, and produces deterministic output.
+  {
+    TunableRegistry::Instance().Reset();
+    const Tunable* jsi_w = TunableRegistry::Instance().Find(
+        "mutators.WasmJsDrive.js_inline_weight");
+    const bool def_zero = jsi_w != nullptr && (*jsi_w)() == 0.0;
+
+    SetSingleMode("mutators.WasmJsDrive.js_inline_weight");
+    const std::string seed_src = "const b0 = new Uint8Array(" +
+                                 FormatBytesArray(BuildInterfaceTestModule()) +
+                                 ");\n";
+    std::string err;
+    ProgramPtr seed = ParseSeed(seed_src, &err);
+    Random rng1(2026);
+    Random rng2(2026);
+    std::string detail1;
+    std::string detail2;
+    auto t1 = ApplyMutation(*mut, *seed, nullptr, rng1, env, *generators, 1,
+                            &detail1);
+    auto t2 = ApplyMutation(*mut, *seed, nullptr, rng2, env, *generators, 1,
+                            &detail2);
+    const std::string p1 = t1 != nullptr ? fast::Print(t1->root()) : "";
+    const std::string p2 = t2 != nullptr ? fast::Print(t2->root()) : "";
+    std::string v8_err;
+    const bool v8_ok = !p1.empty() && syntax.Accepts(p1, &v8_err);
+    const bool det_ok = p1 == p2 && detail1 == detail2;
+    const bool has_wki =
+        p1.find("DataView.prototype") != std::string::npos &&
+        p1.find("Number.prototype") != std::string::npos &&
+        p1.find("String.prototype") != std::string::npos &&
+        p1.find("FastCAPI") != std::string::npos &&
+        p1.find("importedStringConstants") != std::string::npos;
+    const bool has_osr = p1.find("%OptimizeOsr") != std::string::npos;
+    const bool has_deopt3 = p1.find("valueOf") != std::string::npos;
+
+    // Zero append probability preserves module bytes while still driving.
+    TunableRegistry::Instance().Set(
+        "mutators.WasmJsDrive.js_inline_append_chance", 0.0, &err);
+    Random rng3(7);
+    auto t_noapp =
+        ApplyMutation(*mut, *seed, nullptr, rng3, env, *generators, 1, &err);
+    const std::string p_noapp =
+        t_noapp != nullptr ? fast::Print(t_noapp->root()) : "";
+    const std::string seed_bytes_arr =
+        FormatBytesArray(BuildInterfaceTestModule());
+    const bool noapp_ok = !p_noapp.empty() && syntax.Accepts(p_noapp, &err) &&
+                          p_noapp.find(seed_bytes_arr) != std::string::npos &&
+                          p_noapp.find("inl_mks_") == std::string::npos &&
+                          p_noapp.find("inl_s_") == std::string::npos;
+
+    // Program limits cap chained `WasmJsDrive` steps and obey higher bounds.
+    SetSingleMode("mutators.WasmJsDrive.js_inline_weight");
+    Random r_cap(123);
+    ProgramPtr cur_cap = seed;
+    int cap_steps = 0;
+    bool cap_stopped = false;
+    bool cap_resumed = false;
+    for (int step = 0; step < 12; ++step) {
+      auto next = ApplyMutation(*mut, *cur_cap, nullptr, r_cap, env,
+                                *generators, 1, &err);
+      if (next == nullptr) {
+        cap_stopped = (cap_steps >= 2);
+        break;
+      }
+      ++cap_steps;
+      cur_cap = Program::FromTree(std::move(next), {});
+    }
+    if (cap_stopped) {
+      TunableRegistry::Instance().Set(
+          "mutators.WasmJsDrive.max_program_modules", 32, &err);
+      TunableRegistry::Instance().Set(
+          "mutators.WasmJsDrive.max_program_wasm_bytes", 262144, &err);
+      TunableRegistry::Instance().Set(
+          "mutators.WasmJsDrive.max_program_drivers", 64, &err);
+      auto next_high = ApplyMutation(*mut, *cur_cap, nullptr, r_cap, env,
+                                     *generators, 1, &err);
+      cap_resumed = (next_high != nullptr);
+    }
+    TunableRegistry::Instance().Reset();
+
+    // Non-instantiation opt intrinsics and multi-instance drivers do not block
+    // default `WasmJsDrive`, while true driver saturation still stops it.
+    SetSingleMode("mutators.WasmJsDrive.opt_caller_weight");
+    const std::string bytes_arr = FormatBytesArray(BuildInterfaceTestModule());
+    std::string opt_seed_src =
+        "const b0 = new Uint8Array(" + bytes_arr +
+        ");\n"
+        "const m0 = new WebAssembly.Module(b0);\n"
+        "const i0 = new WebAssembly.Instance(m0, {'mod-a': {'f-0': x => x, "
+        "'t-0': new WebAssembly.Table({initial: 2, maximum: 5, element: "
+        "'anyfunc'}), 'm-0': new WebAssembly.Memory({initial: 1, maximum: 4}), "
+        "'g-0': new WebAssembly.Global({value: 'i32', mutable: true}, 0), "
+        "'e-0': new WebAssembly.Tag({parameters: ['i32']})}});\n"
+        "const b1 = new Uint8Array(" +
+        bytes_arr +
+        ");\n"
+        "const i1 = new WebAssembly.Instance(new WebAssembly.Module(b1), {});\n"
+        "const raw = d8.wasm.serializeModule(m0);\n"
+        "for (let k = 0; k < 8; ++k) {\n"
+        "  function h() { return k; }\n"
+        "  %PrepareFunctionForOptimization(h);\n"
+        "  h(); h();\n"
+        "}\n"
+        "%WasmTriggerTierUpForTesting(i0.exports['fn-1']);\n";
+    ProgramPtr opt_seed = ParseSeed(opt_seed_src, &err);
+    Random r_opt(456);
+    auto opt_mut = opt_seed != nullptr
+                       ? ApplyMutation(*mut, *opt_seed, nullptr, r_opt, env,
+                                       *generators, 1, &err)
+                       : nullptr;
+    const bool opt_not_blocked =
+        opt_mut != nullptr &&
+        syntax.Accepts(fast::Print(opt_mut->root()), &err);
+
+    std::string sat_seed_src = "const b0 = new Uint8Array(" + bytes_arr +
+                               ");\n"
+                               "const m0 = new WebAssembly.Module(b0);\n";
+    for (int i = 0; i < 12; ++i) {
+      sat_seed_src +=
+          StringPrintf("const i%d = new WebAssembly.Instance(m0, {});\n", i);
+    }
+    ProgramPtr sat_seed = ParseSeed(sat_seed_src, &err);
+    Random r_sat(457);
+    const bool sat_blocked = sat_seed != nullptr &&
+                             ApplyMutation(*mut, *sat_seed, nullptr, r_sat, env,
+                                           *generators, 1, &err) == nullptr;
+    TunableRegistry::Instance().Reset();
+
+    checker->Check(
+        "wasm js drive: js-inline keeps weight 0, hits WKI/OSR/deopt3, "
+        "and respects limits",
+        def_zero && v8_ok && det_ok && has_wki && has_osr && has_deopt3 &&
+            noapp_ok && cap_stopped && cap_resumed && opt_not_blocked &&
+            sat_blocked,
+        StringPrintf("def0=%d v8=%d(%s) det=%d wki=%d osr=%d d3=%d noapp=%d "
+                     "cap=%d(%d) res=%d opt=%d sat=%d",
+                     def_zero ? 1 : 0, v8_ok ? 1 : 0, v8_err.c_str(),
+                     det_ok ? 1 : 0, has_wki ? 1 : 0, has_osr ? 1 : 0,
+                     has_deopt3 ? 1 : 0, noapp_ok ? 1 : 0, cap_stopped ? 1 : 0,
+                     cap_steps, cap_resumed ? 1 : 0, opt_not_blocked ? 1 : 0,
+                     sat_blocked ? 1 : 0));
+  }
+
+  // Test cache-evicted deserializeModule, wrapper tier-up loops, code logging,
+  // and JSPI debugger hooks (each inert by default).
+  {
+    TunableRegistry::Instance().Reset();
+    const char* kZeroDefaults[] = {
+        "mutators.WasmJsDrive.serialize_evict_cache_chance",
+        "mutators.WasmJsDrive.deserialize_mismatch_chance",
+        "mutators.WasmJsDrive.jspi_debug_hook_chance",
+        "mutators.WasmJsDrive.wrapper_tierup_chance",
+        "mutators.WasmJsDrive.code_logging_chance",
+    };
+    bool def_ok = true;
+    for (const char* key : kZeroDefaults) {
+      const Tunable* tun = TunableRegistry::Instance().Find(key);
+      if (tun == nullptr || (*tun)() != 0.0) {
+        def_ok = false;
+      }
+    }
+    const Tunable* calls_tun = TunableRegistry::Instance().Find(
+        "mutators.WasmJsDrive.wrapper_tierup_calls");
+    def_ok = def_ok && calls_tun != nullptr && calls_tun->AsInt() == 1024;
+
+    std::string err;
+    const std::string seed_src = "const b0 = new Uint8Array(" +
+                                 FormatBytesArray(BuildInterfaceTestModule()) +
+                                 ");\n";
+    ProgramPtr seed = ParseSeed(seed_src, &err);
+    auto mutate_with =
+        [&](const char* mode_weight,
+            std::initializer_list<std::pair<const char*, double>> overrides,
+            bool natives, uint64_t seed_val, std::string* printed) -> bool {
+      SetSingleMode(mode_weight);
+      for (const auto& [k, v] : overrides) {
+        if (!TunableRegistry::Instance().Set(k, v, &err)) {
+          return false;
+        }
+      }
+      mut->SetNatives(natives);
+      Random rng(seed_val);
+      std::string detail;
+      auto tree = ApplyMutation(*mut, *seed, nullptr, rng, env, *generators, 1,
+                                &detail);
+      mut->SetNatives(true);
+      if (tree == nullptr) {
+        err = "no-op";
+        return false;
+      }
+      *printed = fast::Print(tree->root());
+      fast::ParseError rep_err;
+      auto rep =
+          fast::Parser::ParseScript(*printed, fast::ParseOptions{}, &rep_err);
+      return syntax.Accepts(*printed, &err) && rep != nullptr;
+    };
+
+    std::string cp_src;
+    const bool cp_ok =
+        seed != nullptr &&
+        mutate_with("mutators.WasmJsDrive.compile_paths_weight",
+                    {{"mutators.WasmJsDrive.serialize_chance", 1.0},
+                     {"mutators.WasmJsDrive.serialize_evict_cache_chance", 1.0},
+                     {"mutators.WasmJsDrive.deserialize_mismatch_chance", 1.0},
+                     {"mutators.WasmJsDrive.code_logging_chance", 1.0}},
+                    true, 99, &cp_src) &&
+        cp_src.find("serializeModule") != std::string::npos &&
+        cp_src.find("deserializeModule") != std::string::npos &&
+        cp_src.find("() =>") != std::string::npos &&
+        cp_src.find("gc()") != std::string::npos &&
+        cp_src.find("%EnableCodeLoggingForTesting()") != std::string::npos &&
+        cp_src.find("115, 109") != std::string::npos;
+
+    std::string cp_nonat;
+    const bool cp_nonat_ok =
+        seed != nullptr &&
+        mutate_with("mutators.WasmJsDrive.compile_paths_weight",
+                    {{"mutators.WasmJsDrive.serialize_chance", 1.0},
+                     {"mutators.WasmJsDrive.serialize_evict_cache_chance", 1.0},
+                     {"mutators.WasmJsDrive.code_logging_chance", 1.0}},
+                    false, 99, &cp_nonat) &&
+        cp_nonat.find('%') == std::string::npos;
+
+    std::string td_src;
+    const bool td_ok =
+        seed != nullptr &&
+        mutate_with("mutators.WasmJsDrive.tier_drive_weight",
+                    {{"mutators.WasmJsDrive.wrapper_tierup_chance", 1.0},
+                     {"mutators.WasmJsDrive.code_logging_chance", 1.0}},
+                    true, 100, &td_src) &&
+        td_src.find("< 1024") != std::string::npos &&
+        td_src.find("break;") != std::string::npos &&
+        td_src.find("%EnableCodeLoggingForTesting()") != std::string::npos;
+
+    std::string td_nonat;
+    const bool td_nonat_ok =
+        seed != nullptr &&
+        mutate_with("mutators.WasmJsDrive.tier_drive_weight",
+                    {{"mutators.WasmJsDrive.wrapper_tierup_chance", 1.0},
+                     {"mutators.WasmJsDrive.code_logging_chance", 1.0}},
+                    false, 100, &td_nonat) &&
+        td_nonat.find("< 1024") != std::string::npos &&
+        td_nonat.find('%') == std::string::npos;
+
+    std::string jspi_src;
+    const bool jspi_ok =
+        seed != nullptr &&
+        mutate_with("mutators.WasmJsDrive.jspi_weight",
+                    {{"mutators.WasmJsDrive.jspi_debug_hook_chance", 1.0}},
+                    false, 101, &jspi_src) &&
+        jspi_src.find("d8.debugger.enable()") != std::string::npos &&
+        jspi_src.find("finally") != std::string::npos &&
+        jspi_src.find("d8.debugger.disable()") != std::string::npos &&
+        jspi_src.find("WebAssembly.promising") != std::string::npos &&
+        jspi_src.find('%') == std::string::npos;
+
+    TunableRegistry::Instance().Reset();
+    checker->Check(
+        "wasm js drive: cache eviction, mismatch, wrapper tier-up, logging, "
+        "and jspi debugger hook",
+        def_ok && cp_ok && cp_nonat_ok && td_ok && td_nonat_ok && jspi_ok,
+        StringPrintf("def=%d cp=%d cp_nn=%d td=%d td_nn=%d jspi=%d err=%s",
+                     def_ok ? 1 : 0, cp_ok ? 1 : 0, cp_nonat_ok ? 1 : 0,
+                     td_ok ? 1 : 0, td_nonat_ok ? 1 : 0, jspi_ok ? 1 : 0,
+                     err.c_str()));
+  }
+}
+
+void CheckInlineEditGuards(Checker* checker) {
+  // Check that helper modules analyze, negative bounds fail, and *out stays
+  // unchanged on failure.
+  auto wki = wasm::BuildWellKnownImportsModule();
+  auto sr_wki = wasm::BuildStringRefWkiModule();
+  std::string aerr;
+  bool mods_ok = wasm::AnalyzeModule(wki, &aerr) != nullptr &&
+                 wasm::AnalyzeModule(sr_wki, &aerr) != nullptr;
+
+  const std::vector<uint8_t> base_mod = BuildInterfaceTestModule();
+  auto base_a = wasm::AnalyzeModule(base_mod, &aerr);
+  bool edit_ok = base_a != nullptr;
+  if (edit_ok) {
+    wasm::InlineEditTunables cfg;
+    Random rng(42);
+    std::string detail;
+    if (wasm::BuildInlineCandidateEdit(*base_a, rng, cfg, nullptr, &detail)) {
+      edit_ok = false;
+    }
+    wasm::ModuleEditPlan plan;
+    wasm::InlineCandidateSpec spec;
+    edit_ok = edit_ok &&
+              wasm::BuildInlineCandidateEdit(*base_a, rng, cfg, &plan, &detail,
+                                             &spec) &&
+              !plan.appends.empty();
+
+    wasm::InlineEditTunables neg_cfg = cfg;
+    neg_cfg.max_inline_body_bytes = -1;
+    neg_cfg.max_module_bytes = -1;
+    neg_cfg.max_globals = -1;
+    wasm::InlineSuiteResult neg_res;
+    neg_res.bytes = {1, 2, 3};
+    neg_res.tf_struct_export = "keep";
+    const bool neg_rejected = !wasm::AppendInlineCandidateSuite(
+        base_mod, *base_a, rng, neg_cfg, &neg_res);
+    const bool out_preserved_neg =
+        neg_res.bytes == std::vector<uint8_t>{1, 2, 3} &&
+        neg_res.tf_struct_export == "keep" &&
+        neg_res.gc_producer_export.empty() && neg_res.boundary_exports.empty();
+
+    // Check that a tight byte cap that fails after building the suite leaves
+    // *out unchanged.
+    wasm::InlineEditTunables tight_cfg = cfg;
+    tight_cfg.max_module_bytes = static_cast<int>(base_mod.size()) + 4;
+    wasm::InlineSuiteResult tight_res;
+    tight_res.bytes = {9, 8};
+    tight_res.tf_struct_export = "keep2";
+    const bool tight_rejected = !wasm::AppendInlineCandidateSuite(
+        base_mod, *base_a, rng, tight_cfg, &tight_res);
+    const bool out_preserved_tight =
+        tight_res.bytes == std::vector<uint8_t>{9, 8} &&
+        tight_res.tf_struct_export == "keep2" &&
+        tight_res.gc_producer_export.empty() &&
+        tight_res.boundary_exports.empty();
+
+    wasm::InlineSuiteResult ok_res;
+    const bool suite_ok = wasm::AppendInlineCandidateSuite(base_mod, *base_a,
+                                                           rng, cfg, &ok_res) &&
+                          !ok_res.bytes.empty() &&
+                          wasm::AnalyzeModule(ok_res.bytes) != nullptr;
+    edit_ok = edit_ok && neg_rejected && out_preserved_neg && tight_rejected &&
+              out_preserved_tight && suite_ok;
+  }
+  checker->Check(
+      "wasm inline edit: helper modules analyze, reject negatives, preserve "
+      "*out",
+      mods_ok && edit_ok,
+      StringPrintf("mods=%d edit=%d err=%s", mods_ok ? 1 : 0, edit_ok ? 1 : 0,
+                   aerr.c_str()));
+}
+
+void CheckDriveHelpersGuards(Checker* checker) {
+  // Check compile option detection across mixed string-constant imports,
+  // nullable externref globals, non-builtin imports, and bad builtin types.
+  std::string aerr;
+  const std::vector<uint8_t> mixed_str_mod = {
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x04, 0x01, 0x60,
+      0x00, 0x00,
+      // 2 imports in "env": immutable `(ref extern)` global + `()->()` func.
+      0x02, 0x13, 0x02, 0x03, 'e', 'n', 'v', 0x01, 's', 0x03, 0x64, 0x6f, 0x00,
+      0x03, 'e', 'n', 'v', 0x01, 'f', 0x00, 0x00, 0x03, 0x02, 0x01, 0x00, 0x07,
+      0x05, 0x01, 0x01, 'e', 0x00, 0x01, 0x0a, 0x04, 0x01, 0x02, 0x00, 0x0b};
+  const std::vector<uint8_t> nullable_str_mod = {
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x04, 0x01, 0x60,
+      0x00, 0x00,
+      // 1 import in "c": immutable nullable `externref` global.
+      0x02, 0x08, 0x01, 0x01, 'c', 0x01, 's', 0x03, 0x6f, 0x00, 0x03, 0x02,
+      0x01, 0x00, 0x07, 0x05, 0x01, 0x01, 'e', 0x00, 0x00, 0x0a, 0x04, 0x01,
+      0x02, 0x00, 0x0b};
+  const std::vector<uint8_t> non_builtin_js_str_mod = {
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x09, 0x02,
+      0x60, 0x01, 0x6f, 0x01, 0x7f, 0x60, 0x00, 0x00, 0x02, 0x31, 0x02,
+      0x0e, 'w',  'a',  's',  'm',  ':',  'j',  's',  '-',  's',  't',
+      'r',  'i',  'n',  'g',  0x06, 'l',  'e',  'n',  'g',  't',  'h',
+      0x00, 0x00, 0x0e, 'w',  'a',  's',  'm',  ':',  'j',  's',  '-',
+      's',  't',  'r',  'i',  'n',  'g',  0x06, 'c',  'u',  's',  't',
+      'o',  'm',  0x00, 0x01, 0x03, 0x02, 0x01, 0x01, 0x07, 0x05, 0x01,
+      0x01, 'e',  0x00, 0x02, 0x0a, 0x04, 0x01, 0x02, 0x00, 0x0b};
+  const std::vector<uint8_t> wrong_sig_js_str_mod = {
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x04, 0x01, 0x60,
+      0x00, 0x00, 0x02, 0x19, 0x01, 0x0e, 'w',  'a',  's',  'm',  ':',  'j',
+      's',  '-',  's',  't',  'r',  'i',  'n',  'g',  0x06, 'l',  'e',  'n',
+      'g',  't',  'h',  0x00, 0x00, 0x03, 0x02, 0x01, 0x00, 0x07, 0x05, 0x01,
+      0x01, 'e',  0x00, 0x01, 0x0a, 0x04, 0x01, 0x02, 0x00, 0x0b};
+
+  auto ma_mixed = wasm::AnalyzeModule(mixed_str_mod, &aerr);
+  auto ma_null = wasm::AnalyzeModule(nullable_str_mod, &aerr);
+  auto ma_nonb = wasm::AnalyzeModule(non_builtin_js_str_mod, &aerr);
+  auto ma_wrong = wasm::AnalyzeModule(wrong_sig_js_str_mod, &aerr);
+
+  const wasm_drive::CompileOptionsInfo opts_mixed =
+      ma_mixed != nullptr ? wasm_drive::DetectCompileOptions(*ma_mixed)
+                          : wasm_drive::CompileOptionsInfo{};
+  const wasm_drive::CompileOptionsInfo opts_null =
+      ma_null != nullptr ? wasm_drive::DetectCompileOptions(*ma_null)
+                         : wasm_drive::CompileOptionsInfo{};
+  const wasm_drive::CompileOptionsInfo opts_nonb =
+      ma_nonb != nullptr ? wasm_drive::DetectCompileOptions(*ma_nonb)
+                         : wasm_drive::CompileOptionsInfo{};
+  const wasm_drive::CompileOptionsInfo opts_wrong =
+      ma_wrong != nullptr ? wasm_drive::DetectCompileOptions(*ma_wrong)
+                          : wasm_drive::CompileOptionsInfo{};
+
+  const bool mixed_ok =
+      ma_mixed != nullptr && opts_mixed.string_constants_module.empty();
+  const bool null_ok =
+      ma_null != nullptr && opts_null.string_constants_module == "c" &&
+      opts_null.IsCompileTimeImport(ma_null->imports[0], *ma_null);
+  const bool nonb_ok =
+      ma_nonb != nullptr && opts_nonb.needs_js_string &&
+      opts_nonb.IsCompileTimeImport(ma_nonb->imports[0], *ma_nonb) &&
+      !opts_nonb.IsCompileTimeImport(ma_nonb->imports[1], *ma_nonb);
+  const bool wrong_ok =
+      ma_wrong != nullptr && !opts_wrong.needs_js_string &&
+      !opts_wrong.IsCompileTimeImport(ma_wrong->imports[0], *ma_wrong);
+
+  checker->Check(
+      "wasm drive helpers: compile options skip mixed string constants and "
+      "non-builtins",
+      mixed_ok && null_ok && nonb_ok && wrong_ok,
+      StringPrintf("mixed=%d null=%d nonb=%d wrong=%d err=%s", mixed_ok ? 1 : 0,
+                   null_ok ? 1 : 0, nonb_ok ? 1 : 0, wrong_ok ? 1 : 0,
+                   aerr.c_str()));
+
+  // Check nested binding overwrites, out-of-range indexed types, terminator
+  // clone slots, and clamped negative limits.
+  const std::vector<uint8_t> base_mod = BuildInterfaceTestModule();
+  auto base_a = wasm::AnalyzeModule(base_mod, &aerr);
+  const Environment& env = Environment::Default();
+  std::unique_ptr<MutatorSet> mutators = MutatorSet::CreateDefault();
+  std::unique_ptr<GeneratorSet> generators = GeneratorSet::CreateDefault();
+  Mutator* mut = mutators != nullptr ? mutators->Find("WasmJsDrive") : nullptr;
+  SyntaxChecker syntax;
+
+  bool nested_write_ok = false;
+  bool terminator_ok = false;
+  bool bounds_ok = false;
+  if (mut != nullptr && base_a != nullptr) {
+    SetSingleMode("mutators.WasmJsDrive.module_lifecycle_weight");
+    const std::string bytes_arr = FormatBytesArray(base_mod);
+    std::string perr;
+    ProgramPtr p_try = ParseSeed("let b0 = new Uint8Array(" + bytes_arr +
+                                     ");\ntry { b0 = null; } catch (e) {}\n",
+                                 &perr);
+    ProgramPtr p_for = ParseSeed(
+        "let b0 = new Uint8Array(" + bytes_arr + ");\nfor (b0 of [1]) {}\n",
+        &perr);
+    ProgramPtr p_destr =
+        ParseSeed("let b0 = new Uint8Array(" + bytes_arr +
+                      ");\ntry { [b0] = [null]; } catch (e) {}\n",
+                  &perr);
+    Random rng_n(55);
+    auto m_try = p_try != nullptr ? ApplyMutation(*mut, *p_try, nullptr, rng_n,
+                                                  env, *generators, 1, &perr)
+                                  : nullptr;
+    auto m_for = p_for != nullptr ? ApplyMutation(*mut, *p_for, nullptr, rng_n,
+                                                  env, *generators, 1, &perr)
+                                  : nullptr;
+    auto m_destr = p_destr != nullptr
+                       ? ApplyMutation(*mut, *p_destr, nullptr, rng_n, env,
+                                       *generators, 1, &perr)
+                       : nullptr;
+    const std::string s_try =
+        m_try != nullptr ? fast::Print(m_try->root()) : "";
+    const std::string s_for =
+        m_for != nullptr ? fast::Print(m_for->root()) : "";
+    const std::string s_destr =
+        m_destr != nullptr ? fast::Print(m_destr->root()) : "";
+    const size_t try_pos = s_try.find(" b0 = null;");
+    const size_t try_mod = s_try.find("WebAssembly.Module");
+    const size_t for_pos = s_for.find("for (");
+    const size_t for_mod = s_for.find("WebAssembly.Module");
+    const size_t destr_pos = s_destr.find("[b0] = [null]");
+    const size_t destr_mod = s_destr.find("WebAssembly.Module");
+    nested_write_ok = !s_try.empty() && try_pos != std::string::npos &&
+                      try_mod != std::string::npos && try_mod < try_pos &&
+                      !s_for.empty() && for_pos != std::string::npos &&
+                      for_mod != std::string::npos && for_mod < for_pos &&
+                      !s_destr.empty() && destr_pos != std::string::npos &&
+                      destr_mod != std::string::npos && destr_mod < destr_pos;
+
+    ProgramPtr p_ret = ParseSeed(
+        "function f() {\n  return new WebAssembly.Module(new Uint8Array(" +
+            bytes_arr + "));\n}\nf();\n",
+        &perr);
+    auto m_ret = p_ret != nullptr ? ApplyMutation(*mut, *p_ret, nullptr, rng_n,
+                                                  env, *generators, 1, &perr)
+                                  : nullptr;
+    const std::string s_ret =
+        m_ret != nullptr ? fast::Print(m_ret->root()) : "";
+    const size_t ret_pos = s_ret.find("return new WebAssembly.Module");
+    const size_t inst_pos = s_ret.find("WebAssembly.Instance");
+    terminator_ok = !s_ret.empty() && syntax.Accepts(s_ret, &perr) &&
+                    ret_pos != std::string::npos &&
+                    inst_pos != std::string::npos && inst_pos < ret_pos;
+
+    const bool compat_oob_false = !wasm_drive::IsJsCompatibleValueType(
+        wasm::ValueType::IndexedRef(9999, true), *base_a);
+    fast::ParseError tmp_err;
+    auto tmp_tree =
+        fast::Parser::ParseScript("", fast::ParseOptions{}, &tmp_err);
+    Random rng_rt(77);
+    std::string rt_js;
+    if (tmp_tree != nullptr) {
+      Builder rt_b(tmp_tree.get(), &rng_rt, &env);
+      std::vector<double> nums = {0.0, 1.0};
+      wasm_drive::JsValuePool pool{*base_a, nums, true, {}, {}, {}};
+      wasm_drive::RuntimeImportOptions ropts;
+      ropts.max_memory_pages = -5;
+      ropts.max_table_size = -5;
+      ropts.grow_delta = -5;
+      wasm_drive::BuiltImportObject built =
+          wasm_drive::BuildRuntimeImports(rt_b, pool, {}, ropts);
+      for (fast::Statement* st : built.setup_stmts) {
+        rt_js += fast::Print(st) + "\n";
+      }
+    }
+    bounds_ok = compat_oob_false &&
+                rt_js.find("4294967") == std::string::npos &&
+                rt_js.find("initial: 0") != std::string::npos;
+    TunableRegistry::Instance().Reset();
+  }
+  checker->Check(
+      "wasm drive helpers: catches nested writes, terminator clones, negative "
+      "bounds",
+      nested_write_ok && terminator_ok && bounds_ok,
+      StringPrintf("nested=%d term=%d bounds=%d", nested_write_ok ? 1 : 0,
+                   terminator_ok ? 1 : 0, bounds_ok ? 1 : 0));
+}
+
+void CheckDriveModeGuards(Checker* checker) {
+  // Check that `exceptions_stacks` keeps non-empty `finally` blocks, guards
+  // `wje.stack`, and captures exported ref globals before picking a callable.
+  const std::vector<uint8_t> base_mod = BuildInterfaceTestModule();
+  const Environment& env = Environment::Default();
+  std::unique_ptr<MutatorSet> mutators = MutatorSet::CreateDefault();
+  std::unique_ptr<GeneratorSet> generators = GeneratorSet::CreateDefault();
+  Mutator* mut = mutators != nullptr ? mutators->Find("WasmJsDrive") : nullptr;
+  SyntaxChecker syntax;
+
+  bool exc_finally_ok = false;
+  bool exc_stack_guard_ok = false;
+  bool exc_cap_before_pick_ok = false;
+  if (mut != nullptr) {
+    SetSingleMode("mutators.WasmJsDrive.exceptions_stacks_weight");
+    std::string perr;
+    ProgramPtr seed = ParseSeed(
+        "const b0 = new Uint8Array(" + FormatBytesArray(base_mod) + ");\n",
+        &perr);
+    Random rng_e(42);
+    auto mt = seed != nullptr ? ApplyMutation(*mut, *seed, nullptr, rng_e, env,
+                                              *generators, 1, &perr)
+                              : nullptr;
+    const std::string printed = mt != nullptr ? fast::Print(mt->root()) : "";
+    const bool no_empty_fin =
+        !printed.empty() && printed.find("finally {}") == std::string::npos &&
+        printed.find("finally {\n}") == std::string::npos &&
+        printed.find("} finally") != std::string::npos;
+    size_t fin_resets = 0;
+    size_t pos = 0;
+    while ((pos = printed.find("finally {", pos)) != std::string::npos) {
+      size_t end_b = printed.find('}', pos);
+      if (end_b != std::string::npos &&
+          printed.substr(pos, end_b - pos).find("= 0") != std::string::npos) {
+        ++fin_resets;
+      }
+      pos += 9;
+    }
+    exc_finally_ok = no_empty_fin && fin_resets >= 3;
+
+    const size_t wje_catch = printed.find("catch (wje");
+    if (wje_catch != std::string::npos) {
+      const size_t catch_end = printed.find("finally", wje_catch);
+      if (catch_end != std::string::npos) {
+        const std::string catch_body =
+            printed.substr(wje_catch, catch_end - wje_catch);
+        exc_stack_guard_ok = catch_body.find("try {") != std::string::npos &&
+                             catch_body.find(".stack") != std::string::npos;
+      }
+    }
+
+    // Exported global `(ref 0)` supplies the non-nullable param of `f`.
+    const std::vector<uint8_t> cap_mod = {
+        0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+        // Type 0: `()->()`, Type 1: `((ref 0))->()`.
+        0x01, 0x09, 0x02, 0x60, 0x00, 0x00, 0x60, 0x01, 0x64, 0x00, 0x00,
+        // Funcs: f0 (type 0), f1 (type 1).
+        0x03, 0x03, 0x02, 0x00, 0x01,
+        // Global 0: immutable `(ref 0)` = `ref.func 0`.
+        0x06, 0x07, 0x01, 0x64, 0x00, 0x00, 0xd2, 0x00, 0x0b,
+        // Exports: `"g"` global 0, `"f"` func 1.
+        0x07, 0x09, 0x02, 0x01, 'g', 0x03, 0x00, 0x01, 'f', 0x00, 0x01,
+        // Element declarative segment for `ref.func 0`.
+        0x09, 0x05, 0x01, 0x03, 0x00, 0x01, 0x00,
+        // Code: 2 empty bodies.
+        0x0a, 0x07, 0x02, 0x02, 0x00, 0x0b, 0x02, 0x00, 0x0b};
+    std::string cerr;
+    ProgramPtr cap_seed = ParseSeed(
+        "const b0 = new Uint8Array(" + FormatBytesArray(cap_mod) + ");\n",
+        &cerr);
+    Random rng_c(11);
+    auto m_cap = cap_seed != nullptr
+                     ? ApplyMutation(*mut, *cap_seed, nullptr, rng_c, env,
+                                     *generators, 1, &cerr)
+                     : nullptr;
+    exc_cap_before_pick_ok =
+        m_cap != nullptr && syntax.Accepts(fast::Print(m_cap->root()), &cerr);
+    TunableRegistry::Instance().Reset();
+  }
+  checker->Check(
+      "wasm js drive: exceptions_stacks emits non-empty finally, guards stack, "
+      "captures refs",
+      exc_finally_ok && exc_stack_guard_ok && exc_cap_before_pick_ok,
+      StringPrintf("fin=%d guard=%d cap=%d", exc_finally_ok ? 1 : 0,
+                   exc_stack_guard_ok ? 1 : 0, exc_cap_before_pick_ok ? 1 : 0));
+
+  // Check that every WasmJsDrive mode builds a tree with unique AST node
+  // pointers.
+  bool unique_nodes_ok = mut != nullptr;
+  std::string unique_err;
+  if (unique_nodes_ok) {
+    static constexpr const char* kAllModes[] = {
+        "mutators.WasmJsDrive.opt_caller_weight",
+        "mutators.WasmJsDrive.tier_drive_weight",
+        "mutators.WasmJsDrive.multi_instance_weight",
+        "mutators.WasmJsDrive.compile_paths_weight",
+        "mutators.WasmJsDrive.jspi_weight",
+        "mutators.WasmJsDrive.worker_threads_weight",
+        "mutators.WasmJsDrive.memory_lifecycle_weight",
+        "mutators.WasmJsDrive.module_lifecycle_weight",
+        "mutators.WasmJsDrive.exceptions_stacks_weight",
+        "mutators.WasmJsDrive.debugger_profiler_weight",
+        "mutators.WasmJsDrive.js_inline_weight",
+    };
+    const std::string seed_src = "const b0 = new Uint8Array(" +
+                                 FormatBytesArray(BuildInterfaceTestModule()) +
+                                 ");\n";
+    ProgramPtr seed = ParseSeed(seed_src, &unique_err);
+    unique_nodes_ok = seed != nullptr;
+    for (size_t mi = 0; mi < 11; ++mi) {
+      SetSingleMode(kAllModes[mi]);
+      Random mrng(static_cast<uint64_t>(700 + mi));
+      std::string merr;
+      auto mutated =
+          ApplyMutation(*mut, *seed, nullptr, mrng, env, *generators, 1, &merr);
+      if (mutated == nullptr) {
+        unique_nodes_ok = false;
+        if (!unique_err.empty()) unique_err += "; ";
+        unique_err += std::string(kAllModes[mi]) + ": no-op";
+        continue;
+      }
+      std::unordered_set<const fast::Node*> visited;
+      const fast::Node* dup = nullptr;
+      fast::Walk(mutated->root(), [&](fast::Node* n) {
+        if (!visited.insert(n).second) {
+          dup = n;
+          return false;
+        }
+        return true;
+      });
+      if (dup != nullptr) {
+        unique_nodes_ok = false;
+        if (!unique_err.empty()) unique_err += "; ";
+        unique_err += std::string(kAllModes[mi]) + ": shared AST node";
+      }
+    }
+    TunableRegistry::Instance().Reset();
+  }
+  checker->Check(
+      "wasm js drive: all 11 modes produce trees with unique AST nodes",
+      unique_nodes_ok, unique_nodes_ok ? "11/11 modes unique" : unique_err);
+}
+
+}  // namespace
+
+void RunWasmJsDriveChecks(Checker* checker) {
+  CheckAllModesAndSeeds(checker);
+  CheckInlineEditGuards(checker);
+  CheckDriveHelpersGuards(checker);
+  CheckDriveModeGuards(checker);
+}
+
+}  // namespace redline

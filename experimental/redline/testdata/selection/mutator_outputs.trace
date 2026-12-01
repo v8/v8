@@ -103,3 +103,8 @@ WasmInsert	1	3c1110bad16d326d		noop
 WasmInsert	2	3c1110bad16d326d		noop
 WasmInsert	3	3c1110bad16d326d		noop
 WasmInsert	4	3c1110bad16d326d		noop
+WasmJsDrive	0	3c1110bad16d326d		noop
+WasmJsDrive	1	3c1110bad16d326d		noop
+WasmJsDrive	2	3c1110bad16d326d		noop
+WasmJsDrive	3	3c1110bad16d326d		noop
+WasmJsDrive	4	3c1110bad16d326d		noop

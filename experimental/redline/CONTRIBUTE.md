@@ -555,6 +555,15 @@ The capture saved the parent, the child and a JSON file with the worker, the tim
 Compare the parent with the child. In this capture, the mutator negated the test of a `for` loop, and the program timed out.
 A possible change: remove the loop cases from `TestOf`. Measure the change with section 10 before you keep it.
 
+### 4.7 Add a WasmJsDrive mode
+
+`WasmJsDrive` selects among mode emitters split across `mutators/wasm_js_drive_*.cc`. They share `DriveState`, `BoundFuncExport`, `ImportBuildOptions` and AST helpers through `mutators/wasm_js_drive_internal.h` and `mutators/wasm_drive_helpers.h`.
+
+1. Declare the `Emit*Mode` function in `mutators/wasm_js_drive_internal.h`.
+2. Add the mode implementation and its mode-private tunables (`mutators.WasmJsDrive.*`) to the matching `mutators/wasm_js_drive_*.cc` file, or create a new file in `BUILD.gn`.
+3. Add the enumerator to `DriveMode` and its weight tunable (`mutators.WasmJsDrive.*_weight`) in `mutators/wasm_js_drive.cc`. Keep weights at `0` for non-deterministic or heavy modes.
+4. Dispatch the new `DriveMode` in `WasmJsDriveMutator::Mutate`, and add deterministic AST and target tests in `commands/selftest_wasm_js_drive.cc`.
+
 ---
 
 ## 5. Add a reducer

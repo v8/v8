@@ -28,6 +28,7 @@
 #include "experimental/redline/mutators/mutator.h"
 #include "experimental/redline/mutators/probing.h"
 #include "experimental/redline/mutators/wasm_insert.h"
+#include "experimental/redline/mutators/wasm_js_drive.h"
 
 namespace redline {
 
@@ -4713,6 +4714,7 @@ std::unique_ptr<MutatorSet> MutatorSet::CreateDefault() {
   add(std::make_unique<CallSiteStressMutator>());
   add(std::make_unique<WasmByteFlipMutator>());
   add(std::make_unique<WasmInsertMutator>());
+  add(std::make_unique<WasmJsDriveMutator>());
   std::string error;
   if (!set->SetSelector(
           std::make_unique<WeightedSelector<Mutator>>(
