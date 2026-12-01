@@ -3978,6 +3978,7 @@ void Shell::CreateWasmMemoryMapDescriptor(
     const v8::FunctionCallbackInfo<v8::Value>& info) {
   Isolate* isolate = info.GetIsolate();
   CHECK(i::v8_flags.wasm_memory_control);
+  CHECK(!i::v8_flags.fuzzing);
   DCHECK(i::ValidateCallbackInfo(info));
   SafeUtf8Value file_name(isolate, info[0]);
   if (!file_name) return;
@@ -5424,7 +5425,10 @@ Local<ObjectTemplate> Shell::CreateD8Template(Isolate* isolate) {
     file_template->Set(isolate, "exists",
                        FunctionTemplate::New(isolate, Shell::FileExists));
 #if V8_TARGET_OS_LINUX && V8_ENABLE_WEBASSEMBLY
-    if (i::v8_flags.wasm_memory_control) {
+    // Do not expose under --fuzzing: mapping files O_RDWR with MAP_SHARED
+    // allows filesystem side effects and SIGBUS if the file is truncated
+    // while mapped (e.g. v8.prof overwritten by console.profileEnd()).
+    if (i::v8_flags.wasm_memory_control && !i::v8_flags.fuzzing) {
       file_template->Set(
           isolate, "create_wasm_memory_map_descriptor",
           FunctionTemplate::New(isolate, Shell::CreateWasmMemoryMapDescriptor));
