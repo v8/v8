@@ -348,6 +348,7 @@ class V8_EXPORT_PRIVATE NativeModuleSerializer {
   void WriteCode(const WasmCode*, Writer*,
                  const NativeModule::CallIndirectTargetMap&);
   void WriteTieringBudget(Writer* writer);
+  void WriteFunctionBodyHints(Writer* writer);
 
   uint32_t CanonicalSigIdToModuleLocalTypeId(uint32_t canonical_sig_id);
 
@@ -412,8 +413,9 @@ size_t NativeModuleSerializer::Measure() {
     size += MeasureCode(code);
   }
 
-  // Tiering budget, wrote in {Write} directly.
-  size += native_module_->module()->num_defined_functions * sizeof(uint32_t);
+  // Tiering budget and FunctionBodyHints, written in {Write} directly.
+  size += native_module_->module()->num_defined_functions *
+          (sizeof(uint32_t) + sizeof(uint32_t));
 
   return size;
 }
@@ -618,6 +620,14 @@ void NativeModuleSerializer::WriteTieringBudget(Writer* writer) {
   }
 }
 
+void NativeModuleSerializer::WriteFunctionBodyHints(Writer* writer) {
+  const WasmModule* module = native_module_->module();
+  uint32_t first_wasm_fn = module->num_imported_functions;
+  for (uint32_t i = 0; i < module->num_defined_functions; ++i) {
+    writer->Write(module->functions[first_wasm_fn + i].hints().raw_bits());
+  }
+}
+
 uint32_t NativeModuleSerializer::CanonicalSigIdToModuleLocalTypeId(
     uint32_t canonical_sig_id) {
   if (canonical_sig_ids_to_module_local_ids_.empty()) {
@@ -671,6 +681,7 @@ bool NativeModuleSerializer::Write(Writer* writer) {
   CHECK_EQ(total_written_code_, total_code_size);
 
   WriteTieringBudget(writer);
+  WriteFunctionBodyHints(writer);
   return true;
 }
 
@@ -767,6 +778,7 @@ class V8_EXPORT_PRIVATE NativeModuleDeserializer {
   void ReadHeader(Reader* reader);
   DeserializationUnit ReadCode(int fn_index, Reader* reader);
   void ReadTieringBudget(Reader* reader);
+  void ReadFunctionBodyHints(Reader* reader);
   void CopyAndRelocate(const DeserializationUnit& unit);
   void Publish(std::vector<DeserializationUnit> batch);
 
@@ -906,6 +918,7 @@ void NativeModuleDeserializer::Read(Reader* reader) {
   job_handle->Join();
 
   ReadTieringBudget(reader);
+  ReadFunctionBodyHints(reader);
 
   // Hard fail if there's additional data. We assume that embedders pass valid
   // bytes, as we can only check very few things about it anyway.
@@ -1129,6 +1142,19 @@ void NativeModuleDeserializer::ReadTieringBudget(Reader* reader) {
 
   memcpy(native_module_->tiering_budget_array(), serialized_budget.begin(),
          size_of_tiering_budget);
+}
+
+void NativeModuleDeserializer::ReadFunctionBodyHints(Reader* reader) {
+  const WasmModule* module = native_module_->module();
+  size_t size_of_hints = module->num_defined_functions * sizeof(uint32_t);
+  if (size_of_hints > reader->current_size()) {
+    return;
+  }
+  uint32_t first_wasm_fn = module->num_imported_functions;
+  for (uint32_t i = 0; i < module->num_defined_functions; ++i) {
+    module->functions[first_wasm_fn + i].set_hints(
+        FunctionBodyHints(reader->Read<uint32_t>()));
+  }
 }
 
 void NativeModuleDeserializer::Publish(std::vector<DeserializationUnit> batch) {

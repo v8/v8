@@ -549,12 +549,14 @@ void WasmFunctionCompiler::Build(base::Vector<const uint8_t> bytes) {
       native_module->IsInDebugState() ? kForDebugging : kNotForDebugging;
 
   WasmDetectedFeatures unused_detected_features;
+  FunctionBodyHints hints;
   DecodeResult validation_result =
       ValidateFunctionBody(zone_, env.enabled_features, env.module,
-                           &unused_detected_features, func_body);
+                           &unused_detected_features, func_body, &hints);
   if (validation_result.failed()) {
     FATAL("Validation failed: %s", validation_result.error().message().c_str());
   }
+  function_->set_hints(hints);
 
   if (v8_flags.wasm_jitless) return;
 

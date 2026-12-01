@@ -7557,22 +7557,6 @@ TEST_F(FunctionBodyDecoderTest, Waitqueue) {
       kAppendEnd, "Invalid types for ref.test null");
 }
 
-template <typename Subclass,
-          typename ValidationTag = Decoder::FullValidationTag>
-class EmptyInterfaceBase {
- public:
-  static constexpr DecodingMode decoding_mode = kFunctionBody;
-  static constexpr bool kUsesPoppedArgs = false;
-  using Value = ValueBase<ValidationTag>;
-  using Control = ControlBase<Value, ValidationTag>;
-  using FullDecoder = WasmFullDecoder<ValidationTag, Subclass>;
-
-#define DEFINE_EMPTY_CALLBACK(name, ...) \
-  void name(FullDecoder* decoder, ##__VA_ARGS__) {}
-  INTERFACE_FUNCTIONS(DEFINE_EMPTY_CALLBACK)
-#undef DEFINE_EMPTY_CALLBACK
-};
-
 class PublishTrackingInterface
     : public EmptyInterfaceBase<PublishTrackingInterface> {
  public:
@@ -7697,6 +7681,106 @@ TEST_F(FunctionBodyDecoderTest, Publish) {
   EXPECT_FALSE(ExpectPublish(TestSignatures::v_v(),
                              {kExprUnreachable, kAtomicPrefix,
                               static_cast<uint8_t>(kExprPublish), WASM_DROP}));
+}
+
+TEST_F(FunctionBodyDecoderTest, FunctionBodyHints) {
+  auto validate_hints = [&](bool expect_ok, const FunctionSig* sig,
+                            std::initializer_list<const uint8_t> raw_code) {
+    base::Vector<const uint8_t> code =
+        PrepareBytecode(CodeToVector(raw_code), kAppendEnd);
+    FunctionBody body(sig, 0, code.begin(), code.end());
+    WasmDetectedFeatures unused_detected_features;
+    FunctionBodyHints hints;
+    DecodeResult result =
+        ValidateFunctionBody(this->zone(), enabled_features_, module,
+                             &unused_detected_features, body, &hints);
+    EXPECT_EQ(expect_ok, result.ok()) << result.error().message();
+    return hints;
+  };
+
+  // Default-constructed (invalid) hints must fall back conservatively.
+  FunctionBodyHints invalid_hints;
+  EXPECT_FALSE(invalid_hints.is_valid());
+  EXPECT_EQ(0u, invalid_hints.raw_bits());
+  EXPECT_TRUE(invalid_hints.has_calls_in_loop());
+  EXPECT_FALSE(invalid_hints.has_mem_access_in_loop());
+  EXPECT_EQ(0u, invalid_hints.loop_read_locals_mask());
+
+  builder.AddMemory();
+  module->memories[0].max_memory_size = kWasmPageSize;
+  ModuleTypeIndex sig_index = builder.AddSignature(TestSignatures::v_v());
+  uint8_t func_index = builder.AddFunction(sig_index);
+
+  // Add 30 i32 locals so we test both in-range (< 29) and out-of-range (>= 29)
+  // locals in `loop_read_locals_mask()`.
+  AddLocals(kWasmI32, 30);
+
+  // Invalid body must leave hints_out untouched (!is_valid()).
+  {
+    FunctionBodyHints hints =
+        validate_hints(false, TestSignatures::i_v(), {WASM_NOP});
+    EXPECT_FALSE(hints.is_valid());
+    EXPECT_EQ(0u, hints.raw_bits());
+  }
+
+  // Unreachable loop call and local.get must not set loop hints.
+  {
+    FunctionBodyHints hints = validate_hints(
+        true, TestSignatures::v_v(),
+        {kExprUnreachable,
+         WASM_LOOP(WASM_LOCAL_GET(0), WASM_DROP,
+                   WASM_CALL_FUNCTION0(func_index),
+                   WASM_LOAD_MEM(MachineType::Int32(), WASM_ZERO), WASM_DROP)});
+    EXPECT_TRUE(hints.is_valid());
+    EXPECT_FALSE(hints.has_calls_in_loop());
+    EXPECT_FALSE(hints.has_mem_access_in_loop());
+    EXPECT_EQ(0u, hints.loop_read_locals_mask());
+  }
+
+  // Call-free nested loop reading locals 0, 2, 28, and 29 inside loops and
+  // locals 1 and 3 outside loops, with a memory load inside the outer loop
+  // after the inner loop closes (verifying `loop_depth_` tracking).
+  {
+    FunctionBodyHints hints = validate_hints(
+        true, TestSignatures::v_v(),
+        {WASM_LOCAL_GET(1), WASM_DROP,
+         WASM_LOOP(WASM_LOOP(WASM_LOCAL_GET(0), WASM_DROP), WASM_LOCAL_GET(2),
+                   WASM_DROP, WASM_LOCAL_GET(28), WASM_DROP, WASM_LOCAL_GET(29),
+                   WASM_DROP, WASM_LOAD_MEM(MachineType::Int32(), WASM_ZERO),
+                   WASM_DROP),
+         WASM_LOCAL_GET(3), WASM_DROP});
+    EXPECT_TRUE(hints.is_valid());
+    EXPECT_FALSE(hints.has_calls_in_loop());
+    EXPECT_TRUE(hints.has_mem_access_in_loop());
+    EXPECT_EQ((uint32_t{1} << 0) | (uint32_t{1} << 2) | (uint32_t{1} << 28),
+              hints.loop_read_locals_mask());
+  }
+
+  // Memory load and call outside a loop must not set loop flags.
+  {
+    FunctionBodyHints hints = validate_hints(
+        true, TestSignatures::v_v(),
+        {WASM_LOAD_MEM(MachineType::Int32(), WASM_ZERO), WASM_DROP,
+         WASM_CALL_FUNCTION0(func_index), WASM_LOOP(WASM_NOP)});
+    EXPECT_TRUE(hints.is_valid());
+    EXPECT_FALSE(hints.has_mem_access_in_loop());
+    EXPECT_FALSE(hints.has_calls_in_loop());
+  }
+
+  // Calls (Wasm call or runtime-calling op like `memory.grow`) inside a loop
+  // set `has_calls_in_loop()`.
+  {
+    FunctionBodyHints hints =
+        validate_hints(true, TestSignatures::v_v(),
+                       {WASM_LOOP(WASM_CALL_FUNCTION0(func_index))});
+    EXPECT_TRUE(hints.has_calls_in_loop());
+  }
+  {
+    FunctionBodyHints hints =
+        validate_hints(true, TestSignatures::v_v(),
+                       {WASM_LOOP(WASM_MEMORY_GROW(WASM_I32V(1)), WASM_DROP)});
+    EXPECT_TRUE(hints.has_calls_in_loop());
+  }
 }
 
 #undef B1

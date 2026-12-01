@@ -50,11 +50,13 @@ WasmCompilationResult WasmCompilationUnit::ExecuteCompilation(
   // in production.
   if (validation_ == kMustValidate) {
     Zone validation_zone{GetWasmEngine()->allocator(), ZONE_NAME};
+    FunctionBodyHints hints;
     if (ValidateFunctionBody(&validation_zone, env->enabled_features,
-                             env->module, detected, func_body)
+                             env->module, detected, func_body, &hints)
             .failed()) {
       return {.bailout_reason = kDecodeError};
     }
+    func->set_hints(hints);
   }
 
   WasmCompilationResult result;

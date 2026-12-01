@@ -878,4 +878,113 @@ TEST_F(WasmSerializationTest, SerializeDetectedFeatures) {
   }
 }
 
+TEST_F(WasmSerializationTest, SerializeFunctionBodyHints) {
+  // Compile with Turbofan right away so serialization succeeds immediately.
+  FlagScope<bool> no_liftoff{&v8_flags.liftoff, false};
+  FlagScope<bool> no_lazy_compilation{&v8_flags.wasm_lazy_compilation, false};
+  FlagScope<bool> expose_gc{&v8_flags.expose_gc, true};
+
+  i::Isolate* i_isolate = WasmExecutionTestBase::InitIsolateOnce();
+  v8::Isolate* v8_isolate = WasmExecutionTestBase::current_isolate();
+  v8::internal::AccountingAllocator allocator;
+  Zone zone(&allocator, ZONE_NAME);
+  HandleScope handle_scope(i_isolate);
+
+  ZoneBuffer buffer(&zone);
+  {
+    WasmModuleBuilder builder{&zone};
+    builder.AddMemory(1, 1);
+    ModuleTypeIndex sig_i_i = builder.AddSignature(TestSignatures::i_i(), true);
+    WasmFunctionBuilder* leaf = builder.AddFunction(sig_i_i);
+    leaf->EmitCode(
+        {WASM_LOOP(WASM_LOAD_MEM(MachineType::Int32(), WASM_LOCAL_GET(0)),
+                   WASM_DROP),
+         WASM_LOCAL_GET(0), WASM_END});
+    builder.AddExport("leaf", leaf);
+
+    WasmFunctionBuilder* caller = builder.AddFunction(sig_i_i);
+    caller->EmitCode(
+        {WASM_LOOP(WASM_CALL_FUNCTION(leaf->func_index(), WASM_LOCAL_GET(0)),
+                   WASM_DROP),
+         WASM_LOCAL_GET(0), WASM_END});
+    builder.AddExport("caller", caller);
+
+    builder.WriteTo(&buffer);
+  }
+
+  FunctionBodyHints expected_leaf_hints;
+  FunctionBodyHints expected_caller_hints;
+  std::weak_ptr<NativeModule> weak_native_module;
+  v8::OwnedBuffer serialized_module;
+  {
+    ErrorThrower thrower(i_isolate, "");
+    {
+      v8::Isolate::Scope isolate_scope(v8_isolate);
+      HandleScope scope(i_isolate);
+      v8::Local<v8::Context> serialization_context =
+          v8::Context::New(v8_isolate);
+      serialization_context->Enter();
+
+      DirectHandle<WasmModuleObject> module_object =
+          GetWasmEngine()
+              ->SyncCompile(
+                  i_isolate, WasmEnabledFeatures::FromIsolate(i_isolate),
+                  CompileTimeImports{}, &thrower, base::UniqueCopyOf(buffer))
+              .ToHandleChecked();
+      CppGCManaged<NativeModule>::Ptr native_module =
+          module_object->native_module();
+      const WasmModule* mod = native_module->module();
+      expected_leaf_hints = mod->functions[0].hints();
+      expected_caller_hints = mod->functions[1].hints();
+      CHECK(expected_leaf_hints.is_valid());
+      CHECK(!expected_leaf_hints.has_calls_in_loop());
+      CHECK(expected_leaf_hints.has_mem_access_in_loop());
+      CHECK_EQ(uint32_t{1} << 0, expected_leaf_hints.loop_read_locals_mask());
+      CHECK(expected_caller_hints.is_valid());
+      CHECK(expected_caller_hints.has_calls_in_loop());
+
+      weak_native_module = native_module.as_shared_ptr();
+      v8::Local<v8::WasmModuleObject> v8_module_object =
+          v8::Utils::ToLocal(module_object);
+      serialized_module = v8_module_object->GetCompiledModule().Serialize();
+    }
+
+    CHECK(!serialized_module.empty());
+
+    const auto end_time =
+        std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    while (weak_native_module.lock()) {
+      DisableConservativeStackScanningScopeForTesting no_stack_scanning(
+          i_isolate->heap());
+      v8_isolate->RequestGarbageCollectionForTesting(
+          v8::Isolate::kFullGarbageCollection);
+      if (std::chrono::steady_clock::now() > end_time) {
+        FATAL("NativeModule did not die within 60 seconds");
+      }
+    }
+  }
+
+  {
+    v8::Local<v8::Context> deserialization_context =
+        v8::Context::New(WasmExecutionTestBase::current_isolate());
+    deserialization_context->Enter();
+    std::string_view kNoSourceUrl;
+    base::UniqueArray<const uint8_t> wire_bytes_copy =
+        base::UniqueCopyOf(buffer);
+    DirectHandle<WasmModuleObject> module_object =
+        DeserializeNativeModule(i_isolate,
+                                WasmEnabledFeatures::FromIsolate(i_isolate),
+                                serialized_module.as_span(), wire_bytes_copy,
+                                CompileTimeImports{}, kNoSourceUrl)
+            .ToHandleChecked();
+    CppGCManaged<NativeModule>::Ptr native_module =
+        module_object->native_module();
+    const WasmModule* mod = native_module->module();
+    CHECK_EQ(expected_leaf_hints.raw_bits(),
+             mod->functions[0].hints().raw_bits());
+    CHECK_EQ(expected_caller_hints.raw_bits(),
+             mod->functions[1].hints().raw_bits());
+  }
+}
+
 }  // namespace v8::internal::wasm

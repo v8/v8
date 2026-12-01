@@ -9261,24 +9261,28 @@ class TurboshaftGraphBuildingInterface
 
     // If this is eager streaming compilation, the inlinee might not have been
     // validated yet, so do that now.
-    if (V8_UNLIKELY(validate_inlinees_ == kMustValidate) &&
-        ValidateFunctionBody(decoder->zone_, decoder->enabled_,
-                             decoder->module_, decoder->detected_, inlinee_body)
-            .failed()) {
-      // At this point we cannot easily raise a compilation error any more.
-      // Since this situation is highly unlikely though, we just ignore this
-      // inlinee, emit a regular call, and move on. The same validation error
-      // will be triggered again when actually compiling the invalid function.
-      V<WordPtr> callee =
-          __ RelocatableConstant(func_index, RelocInfo::WASM_CALL);
-      V<WasmTrustedInstanceData> instance_data =
-          instance_cache_.trusted_instance_data();
-      if (is_tail_call) {
-        BuildWasmMaybeReturnCall(decoder, sig, callee, instance_data, args);
-      } else {
-        BuildWasmCall(decoder, sig, callee, instance_data, args, returns);
+    if (V8_UNLIKELY(validate_inlinees_ == kMustValidate)) {
+      FunctionBodyHints hints;
+      if (ValidateFunctionBody(decoder->zone_, decoder->enabled_,
+                               decoder->module_, decoder->detected_,
+                               inlinee_body, &hints)
+              .failed()) {
+        // At this point we cannot easily raise a compilation error any more.
+        // Since this situation is highly unlikely though, we just ignore this
+        // inlinee, emit a regular call, and move on. The same validation error
+        // will be triggered again when actually compiling the invalid function.
+        V<WordPtr> callee =
+            __ RelocatableConstant(func_index, RelocInfo::WASM_CALL);
+        V<WasmTrustedInstanceData> instance_data =
+            instance_cache_.trusted_instance_data();
+        if (is_tail_call) {
+          BuildWasmMaybeReturnCall(decoder, sig, callee, instance_data, args);
+        } else {
+          BuildWasmCall(decoder, sig, callee, instance_data, args, returns);
+        }
+        return;
       }
-      return;
+      inlinee.set_hints(hints);
     }
 
     BlockPhis fresh_return_phis(decoder->zone_);

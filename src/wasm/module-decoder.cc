@@ -507,12 +507,14 @@ class ValidateFunctionsTask : public JobTask {
     FunctionBody body{function.sig, function.code.offset(),
                       wire_bytes_.begin() + function.code.offset(),
                       wire_bytes_.begin() + function.code.end_offset()};
+    FunctionBodyHints hints;
     DecodeResult validation_result = ValidateFunctionBody(
-        zone, enabled_features_, module_, detected_features, body);
+        zone, enabled_features_, module_, detected_features, body, &hints);
     if (V8_UNLIKELY(validation_result.failed())) {
       SetError(func_index, std::move(validation_result).error());
       return false;
     }
+    function.set_hints(hints);
     return true;
   }
 

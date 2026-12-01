@@ -1122,8 +1122,13 @@ DecodeResult ValidateSingleFunction(Zone* zone, const WasmModule* module,
                                     WasmDetectedFeatures* detected_features) {
   const WasmFunction* func = &module->functions[func_index];
   FunctionBody body{func->sig, func->code.offset(), code.begin(), code.end()};
-  return ValidateFunctionBody(zone, enabled_features, module, detected_features,
-                              body);
+  FunctionBodyHints hints;
+  DecodeResult result = ValidateFunctionBody(zone, enabled_features, module,
+                                             detected_features, body, &hints);
+  if (V8_LIKELY(result.ok())) {
+    func->set_hints(hints);
+  }
+  return result;
 }
 
 class CompileLazyTimingScope {

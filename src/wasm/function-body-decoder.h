@@ -23,6 +23,7 @@ class Zone;
 
 namespace v8::internal::wasm {
 
+class FunctionBodyHints;
 class WasmDetectedFeatures;
 class WasmEnabledFeatures;
 struct WasmModule;  // forward declaration of module interface.
@@ -43,7 +44,8 @@ enum class LoadTransformationKind : uint8_t { kSplat, kExtend, kZeroExtend };
 
 V8_EXPORT_PRIVATE DecodeResult ValidateFunctionBody(
     Zone* zone, WasmEnabledFeatures enabled, const WasmModule* module,
-    WasmDetectedFeatures* detected, const FunctionBody& body);
+    WasmDetectedFeatures* detected, const FunctionBody& body,
+    FunctionBodyHints* hints_out = nullptr);
 
 struct BodyLocalDecls {
   // The size of the encoded declarations.

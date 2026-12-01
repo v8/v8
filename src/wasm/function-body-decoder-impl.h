@@ -3663,6 +3663,26 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
     return 1;
   }
 
+  // Interfaces that do not specialize codegen per simple opcode (e.g.,
+  // validation via `EmptyInterfaceBase`) share one handler per signature (~23
+  // instead of ~123) and force-inline `BuildSimpleOperator` into each handler.
+  // This shrinks the decoder and avoids LLVM IPSCCP breaking tail calls when an
+  // internal-linkage `BuildSimpleOperator` always returns `1`.
+  static constexpr bool kShareSimpleOpcodeHandlers = []() {
+    if constexpr (requires { Interface::kShareSimpleOpcodeHandlers; }) {
+      return Interface::kShareSimpleOpcodeHandlers;
+    }
+    return false;
+  }();
+
+#define BUILD_SIMPLE_SIG_HANDLER(sig, ...)           \
+  DECODE(SimpleOperator_##sig) {                     \
+    V8_INLINE_STATEMENT                              \
+    return BuildSimpleOperator(opcode, __VA_ARGS__); \
+  }
+  FOREACH_SIGNATURE(BUILD_SIMPLE_SIG_HANDLER)
+#undef BUILD_SIMPLE_SIG_HANDLER
+
 #define BUILD_SIMPLE_OPCODE(op, _, sig, ...) \
   DECODE(op) { return BuildSimpleOperator_##sig(kExpr##op); }
   FOREACH_SIMPLE_NON_CONST_OPCODE(BUILD_SIMPLE_OPCODE)
@@ -5230,10 +5250,21 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
 
   static constexpr OpcodeHandler GetOpcodeHandlerTableEntry(size_t idx) {
     DECODE_IMPL(Nop);
-#define BUILD_SIMPLE_OPCODE(op, ...) DECODE_IMPL(op);
+#define BUILD_SIMPLE_OPCODE(op, _, sig, ...)       \
+  if constexpr (kShareSimpleOpcodeHandlers) {      \
+    DECODE_IMPL2(kExpr##op, SimpleOperator_##sig); \
+  } else {                                         \
+    DECODE_IMPL(op);                               \
+  }
     FOREACH_SIMPLE_NON_CONST_OPCODE(BUILD_SIMPLE_OPCODE)
 #undef BUILD_SIMPLE_OPCODE
-#define BUILD_SIMPLE_EXTENDED_CONST_OPCODE(op, ...) DECODE_IMPL_CONST(op);
+#define BUILD_SIMPLE_EXTENDED_CONST_OPCODE(op, _, sig, ...) \
+  if constexpr (kShareSimpleOpcodeHandlers &&               \
+                decoding_mode != kConstantExpression) {     \
+    DECODE_IMPL_CONST2(kExpr##op, SimpleOperator_##sig);    \
+  } else {                                                  \
+    DECODE_IMPL_CONST(op);                                  \
+  }
     FOREACH_SIMPLE_EXTENDED_CONST_OPCODE(BUILD_SIMPLE_EXTENDED_CONST_OPCODE)
 #undef BUILD_SIMPLE_EXTENDED_CONST_OPCODE
     DECODE_IMPL(Block);
@@ -8478,14 +8509,17 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
   static constexpr ValidationTag validate = {};
 };
 
-class EmptyInterface {
+template <typename Subclass,
+          typename ValidationTagT = Decoder::FullValidationTag>
+class EmptyInterfaceBase {
  public:
-  using ValidationTag = Decoder::FullValidationTag;
+  using ValidationTag = ValidationTagT;
   static constexpr DecodingMode decoding_mode = kFunctionBody;
   static constexpr bool kUsesPoppedArgs = false;
+  static constexpr bool kShareSimpleOpcodeHandlers = true;
   using Value = ValueBase<ValidationTag>;
   using Control = ControlBase<Value, ValidationTag>;
-  using FullDecoder = WasmFullDecoder<ValidationTag, EmptyInterface>;
+  using FullDecoder = WasmFullDecoder<ValidationTag, Subclass>;
 
 #define DEFINE_EMPTY_CALLBACK(name, ...) \
   void name(FullDecoder* decoder, ##__VA_ARGS__) {}

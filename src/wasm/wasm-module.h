@@ -9,6 +9,7 @@
 #error This header should only be included if WebAssembly is enabled.
 #endif  // !V8_ENABLE_WEBASSEMBLY
 
+#include <atomic>
 #include <map>
 #include <memory>
 #include <optional>
@@ -74,6 +75,54 @@ class WireBytesRef {
   uint32_t length_ = 0;
 };
 
+// Compact per-function static hints recorded during mandatory upfront
+// validation (`ValidateFunctionBody`) and preserved across module
+// serialization (`WasmSerializer`).
+// All loop hints are function-wide (any loop call disables hints for all loops
+// in the function, and `loop_read_locals_mask` is the union across all loops).
+// A value of 0 (`!is_valid()`) indicates hints were not collected (e.g. test
+// helpers or skipped validation) and consumers must fall back conservatively.
+class FunctionBodyHints {
+ public:
+  enum Flag : uint32_t {
+    kValid = 1u << 0,
+    // Any Wasm or builtin/runtime call that unconditionally spills registers
+    // inside a reachable loop.
+    kHasCallsInLoop = 1u << 1,
+    // Any linear memory load/store inside a reachable loop.
+    kHasMemAccessInLoop = 1u << 2,
+  };
+
+  // Upper 29 bits (`bits 3..31`) store a bitmask of locals (`0..28`) that are
+  // read (`local.get`) inside at least one reachable loop. Keeping these
+  // register locals (both loop-invariant and induction variables) across
+  // call-free loops avoids pre-loop spills, in-loop fills, and back-edge
+  // stores. Default 0 is conservative (keep no locals across loops).
+  static constexpr uint32_t kLoopReadLocalsShift = 3;
+  static constexpr uint32_t kMaxTrackedLoopLocals = 32 - kLoopReadLocalsShift;
+
+  constexpr FunctionBodyHints() = default;
+  explicit constexpr FunctionBodyHints(uint32_t bits) : bits_(bits) {}
+
+  constexpr uint32_t raw_bits() const { return bits_; }
+  constexpr bool is_valid() const { return (bits_ & kValid) != 0; }
+  constexpr bool has_calls_in_loop() const {
+    return !is_valid() || (bits_ & kHasCallsInLoop) != 0;
+  }
+  constexpr bool has_mem_access_in_loop() const {
+    return is_valid() && (bits_ & kHasMemAccessInLoop) != 0;
+  }
+  // Returns a bitmask where bit `i` (`i < kMaxTrackedLoopLocals`) is 1 iff
+  // local `i` is read inside a reachable loop. Returns 0 when `!is_valid()`.
+  constexpr uint32_t loop_read_locals_mask() const {
+    if (!is_valid()) return 0;
+    return bits_ >> kLoopReadLocalsShift;
+  }
+
+ private:
+  uint32_t bits_ = 0;
+};
+
 // Static representation of a wasm function.
 struct WasmFunction {
   const FunctionSig* sig = nullptr;  // signature of the function.
@@ -89,6 +138,19 @@ struct WasmFunction {
   // TODO(jkummerow): Should we merge {sig_index} and {exact} into a
   // {ValueType} field?
   bool exact = false;  // Only meaningful for imported functions.
+  // Bitfield of `FunctionBodyHints` populated during upfront validation
+  // (accessed atomically via `std::atomic_ref` while keeping `WasmFunction` a
+  // movable aggregate).
+  mutable uint32_t body_hints = 0;
+
+  FunctionBodyHints hints() const {
+    return FunctionBodyHints(
+        std::atomic_ref<uint32_t>(body_hints).load(std::memory_order_relaxed));
+  }
+  void set_hints(FunctionBodyHints hints) const {
+    std::atomic_ref<uint32_t>(body_hints)
+        .store(hints.raw_bits(), std::memory_order_relaxed);
+  }
 };
 
 // Static representation of a wasm global variable.
