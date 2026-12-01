@@ -161,11 +161,6 @@ void WasmCompilationUnit::CompileWasmFunction(NativeModule* native_module,
                                               WasmDetectedFeatures* detected,
                                               const WasmFunction* function,
                                               ExecutionTier tier) {
-  ModuleWireBytes wire_bytes(native_module->wire_bytes());
-  FunctionBody function_body{function->sig, function->code.offset(),
-                             wire_bytes.start() + function->code.offset(),
-                             wire_bytes.start() + function->code.end_offset()};
-
   DCHECK_LE(native_module->num_imported_functions(), function->func_index);
   DCHECK_LT(function->func_index, native_module->num_functions());
   WasmCompilationUnit unit(function->func_index, tier, kNotForDebugging,
