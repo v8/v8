@@ -610,6 +610,7 @@ WasmError GetWasmErrorWithName(base::Vector<const uint8_t> wire_bytes,
 DecodedNameSection::DecodedNameSection(base::Vector<const uint8_t> wire_bytes,
                                        WireBytesRef name_section) {
   if (name_section.is_empty()) return;  // No name section.
+  DCHECK(ModuleWireBytes(wire_bytes).BoundsCheck(name_section));
   Decoder decoder(wire_bytes.begin() + name_section.offset(),
                   wire_bytes.begin() + name_section.end_offset(),
                   name_section.offset());

@@ -80,6 +80,11 @@ template void IndirectNameMap::FinishInitialization();
 
 WireBytesRef LazilyGeneratedNames::LookupFunctionName(
     ModuleWireBytes wire_bytes, uint32_t function_index) {
+  // During streaming compilation (e.g. with --print-wasm-code) or in some
+  // unit tests, wire bytes may not be available yet. Do not cache an empty
+  // result (which would permanently hide names once wire bytes arrive) and
+  // do not return an offset the caller cannot dereference.
+  if (wire_bytes.length() == 0) return WireBytesRef();
   base::MutexGuard lock(&mutex_);
   if (!has_functions_) {
     has_functions_ = true;
