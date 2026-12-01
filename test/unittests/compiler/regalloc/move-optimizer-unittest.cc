@@ -596,6 +596,119 @@ TEST_F(MoveOptimizerTest, VerifierDropsOverlappingMultiSlotStackAssessments) {
   CHECK_EQ(11, FinalAssessment::cast(slot0_it->second)->virtual_register());
 }
 
+TEST_F(MoveOptimizerTest, NarrowingStackSelfMoveNarrowsPrecedingSpill) {
+  const int kSimd256Slots =
+      ElementSizeInPointers(MachineRepresentation::kSimd256);
+  const int kSimd128Slots =
+      ElementSizeInPointers(MachineRepresentation::kSimd128);
+  CHECK_GT(kSimd256Slots, kSimd128Slots);
+
+  const int top = kSimd256Slots - 1;
+  const int upper_dead_slot = top - kSimd128Slots;
+  const int src_slot = top + kSimd256Slots;
+
+  StartBlock();
+  Instruction* instr = EmitNop();
+  // START gap spills a wide s256 slot.
+  AddMove(instr, Slot(src_slot, MachineRepresentation::kSimd256),
+          Slot(top, MachineRepresentation::kSimd256), Instruction::START);
+  // END gap narrows the anchor slot to s128 while overwriting a dead upper
+  // slot. CompressGaps must narrow the spill to s128 instead of dropping it.
+  AddMove(instr, Slot(top, MachineRepresentation::kSimd256),
+          Slot(top, kSimd128), Instruction::END);
+  AddMove(instr, Reg(0), Slot(upper_dead_slot), Instruction::END);
+  EndBlock(Last());
+
+  Optimize();
+
+  ParallelMove* start_moves = instr->parallel_moves()[0];
+  CHECK_EQ(2, NonRedundantSize(start_moves));
+  CHECK(Contains(start_moves, Slot(src_slot, MachineRepresentation::kSimd256),
+                 Slot(top, kSimd128)));
+  CHECK(Contains(start_moves, Reg(0), Slot(upper_dead_slot)));
+}
+
+TEST_F(MoveOptimizerTest, FinalizeMovesKeepsNarrowingStackSelfMoveInSlot0) {
+  const int kSimd256Slots =
+      ElementSizeInPointers(MachineRepresentation::kSimd256);
+  const int top = kSimd256Slots - 1;
+
+  StartBlock();
+  Instruction* instr = EmitNop();
+  AddMove(instr, Slot(top, MachineRepresentation::kSimd256),
+          FPReg(kS128_1, kSimd128), Instruction::START);
+  AddMove(instr, Slot(top, MachineRepresentation::kSimd256),
+          Slot(top, kSimd128), Instruction::START);
+  EndBlock(Last());
+
+  Optimize();
+
+  ParallelMove* slot0 = instr->parallel_moves()[0];
+  ParallelMove* slot1 = instr->parallel_moves()[1];
+  CHECK_EQ(2, NonRedundantSize(slot0));
+  CHECK(Contains(slot0, Slot(top, MachineRepresentation::kSimd256),
+                 FPReg(kS128_1, kSimd128)));
+  CHECK(Contains(slot0, Slot(top, MachineRepresentation::kSimd256),
+                 Slot(top, kSimd128)));
+  CHECK(slot1 == nullptr || NonRedundantSize(slot1) == 0);
+}
+
+TEST_F(MoveOptimizerTest, VerifierNarrowsMultiSlotStackAssessment) {
+  const int kSimd256Slots =
+      ElementSizeInPointers(MachineRepresentation::kSimd256);
+  const int kSimd128Slots =
+      ElementSizeInPointers(MachineRepresentation::kSimd128);
+  CHECK_GT(kSimd256Slots, kSimd128Slots);
+
+  WireBlocks();
+  BlockAssessments assessments(zone(), 0, sequence());
+
+  const int top = kSimd256Slots - 1;
+  const int upper_dead_slot_idx = top - kSimd128Slots;
+  const int lower_live_slot_idx = top - kSimd128Slots + 1;
+
+  InstructionOperand wide_slot = AllocatedOperand(
+      LocationOperand::STACK_SLOT, MachineRepresentation::kSimd256, top);
+  InstructionOperand narrow_slot =
+      AllocatedOperand(LocationOperand::STACK_SLOT, kSimd128, top);
+  InstructionOperand upper_slot =
+      AllocatedOperand(LocationOperand::STACK_SLOT,
+                       MachineRepresentation::kWord32, upper_dead_slot_idx);
+  InstructionOperand lower_slot =
+      AllocatedOperand(LocationOperand::STACK_SLOT,
+                       MachineRepresentation::kWord32, lower_live_slot_idx);
+  InstructionOperand r0 = AllocatedOperand(LocationOperand::REGISTER,
+                                           MachineRepresentation::kWord32, 0);
+
+  assessments.AddDefinition(wide_slot, 10);
+  assessments.AddDefinition(r0, 11);
+
+  // Narrowing [fp_stack:top|s128] = [fp_stack:top|s256] in parallel with
+  // overwriting a dead upper slot must preserve slot `top` as s128.
+  ParallelMove* pm1 = zone()->New<ParallelMove>(zone());
+  pm1->AddMove(wide_slot, narrow_slot);
+  pm1->AddMove(r0, upper_slot);
+  assessments.PerformParallelMoves(pm1);
+  auto it = assessments.map().find(narrow_slot);
+  CHECK_NE(assessments.map().end(), it);
+  CHECK_EQ(10, FinalAssessment::cast(it->second)->virtual_register());
+  CHECK_EQ(kSimd128, LocationOperand::cast(it->first).representation());
+
+  // A subsequent write to the dead upper slot must still leave s128 intact.
+  ParallelMove* pm2 = zone()->New<ParallelMove>(zone());
+  pm2->AddMove(r0, upper_slot);
+  assessments.PerformParallelMoves(pm2);
+  it = assessments.map().find(narrow_slot);
+  CHECK_NE(assessments.map().end(), it);
+  CHECK_EQ(10, FinalAssessment::cast(it->second)->virtual_register());
+
+  // Writing a slot inside the narrowed s128 range must drop it.
+  ParallelMove* pm3 = zone()->New<ParallelMove>(zone());
+  pm3->AddMove(r0, lower_slot);
+  assessments.PerformParallelMoves(pm3);
+  CHECK_EQ(assessments.map().end(), assessments.map().find(narrow_slot));
+}
+
 }  // namespace compiler
 }  // namespace internal
 }  // namespace v8

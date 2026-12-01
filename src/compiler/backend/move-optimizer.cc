@@ -529,9 +529,12 @@ void MoveOptimizer::FinalizeMoves(Instruction* instr) {
 
   ParallelMove* parallel_moves = instr->parallel_moves()[0];
   if (parallel_moves == nullptr) return;
-  // Find all the loads.
+  // Find all the loads. Skip redundant moves as well as narrowing stack
+  // self-moves (e.g., [fp_stack:7|s128] = [fp_stack:7|s256]), which are
+  // no-ops at codegen time and must stay in slot 0 rather than being split
+  // into a register-to-stack store in slot 1.
   for (MoveOperands* move : *parallel_moves) {
-    if (move->IsRedundant()) continue;
+    if (move->IsRedundantForCodegen()) continue;
     if (move->source().IsConstant() || IsSlot(move->source())) {
       loads.push_back(move);
     }

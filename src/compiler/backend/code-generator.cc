@@ -711,6 +711,7 @@ void CodeGenerator::GetPushCompatibleMoves(Instruction* instr,
     ParallelMove* parallel_move = instr->GetParallelMove(inner_pos);
     if (parallel_move != nullptr) {
       for (auto move : *parallel_move) {
+        if (move->IsRedundantForCodegen()) continue;
         InstructionOperand source = move->source();
         InstructionOperand destination = move->destination();
         // If there are any moves from slots that will be overridden by pushes,

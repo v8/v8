@@ -893,8 +893,36 @@ class V8_EXPORT_PRIVATE MoveOperands final
   void SetPending() { destination_ = InstructionOperand(); }
 
   // A move is redundant if it's been eliminated or if its source and
-  // destination are the same.
-  bool IsRedundant() const {
+  // destination are the same, except for narrowing stack self-moves.
+  static bool IsRedundant(const InstructionOperand& source,
+                          const InstructionOperand& destination) {
+    DCHECK_IMPLIES(source.IsInvalid(), destination.IsInvalid());
+    DCHECK_IMPLIES(!destination.IsInvalid(), !destination.IsConstant());
+    if (source.IsInvalid()) return true;
+    if (!source.EqualsCanonicalized(destination)) return false;
+    // A narrowing stack self-move (e.g., [fp_stack:7|s128] = [fp_stack:7|s256])
+    // shrinks the live stack slot range at the same anchor index (on x64, an
+    // elided lane-0 ExtractF128 aliases a Simd128 value to a Simd256 virtual
+    // register, and AllocateFixed narrows fixed stack slots back to Simd128).
+    // Keep it non-redundant until GapResolver so MoveOptimizer narrows any
+    // preceding wide spill instead of eliminating it when dead upper slots are
+    // overwritten, and RegisterAllocatorVerifier narrows the tracked slot width
+    // before upper slots are dropped.
+    if (V8_UNLIKELY(!source.Equals(destination) && source.IsAnyStackSlot())) {
+      int src_slots = LocationOperand::cast(source).NumStackSlots();
+      int dst_slots = LocationOperand::cast(destination).NumStackSlots();
+      DCHECK_GE(src_slots, dst_slots);
+      return src_slots == dst_slots;
+    }
+    return true;
+  }
+
+  bool IsRedundant() const { return IsRedundant(source_, destination_); }
+
+  // A move is redundant for codegen if it has been eliminated or if its source
+  // and destination share the same canonical location (including narrowing
+  // stack self-moves, which preserve the lower slots in place).
+  bool IsRedundantForCodegen() const {
     DCHECK_IMPLIES(!destination_.IsInvalid(), !destination_.IsConstant());
     return IsEliminated() || source_.EqualsCanonicalized(destination_);
   }
@@ -938,7 +966,8 @@ class V8_EXPORT_PRIVATE ParallelMove final
   MoveOperands* AddMove(const InstructionOperand& from,
                         const InstructionOperand& to,
                         Zone* operand_allocation_zone) {
-    if (from.EqualsCanonicalized(to)) return nullptr;
+    DCHECK(!from.IsInvalid() && !to.IsInvalid());
+    if (MoveOperands::IsRedundant(from, to)) return nullptr;
     MoveOperands* move = operand_allocation_zone->New<MoveOperands>(from, to);
     if (empty()) reserve(4);
     push_back(move);
