@@ -353,7 +353,10 @@ DEFINE_IMPLICATION(sandbox_fuzzing, fuzzing)
 DEFINE_IMPLICATION(hole_fuzzing, fuzzing)
 DEFINE_IMPLICATION(allow_natives_for_differential_fuzzing, fuzzing)
 DEFINE_IMPLICATION(fuzzing, disallow_unsafe_flags)
-// LINT.ThenChange(/src/d8/d8.cc:FuzzingImplications)
+// LINT.ThenChange(
+//     /src/d8/d8.cc:FuzzingImplications,
+//     /tools/testrunner/objects/testcase.py:FuzzingImplications
+// )
 
 #define DEFINE_UNSAFE_FLAG(nam, cmt)                        \
   FLAG(BOOL, bool, nam, false, cmt " (test-only / unsafe)") \
