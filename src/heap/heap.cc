@@ -4923,50 +4923,52 @@ void Heap::ConfigureHeap(const v8::ResourceConstraints& constraints,
     max_old_generation_size =
         RoundDown<NormalPage::kPageSize>(max_old_generation_size);
 
-    // Initialize initial_old_generation_size.
-    const std::optional<size_t> configured_initial_old_generation_size =
-        [&]() -> std::optional<size_t> {
-      if (v8_flags.initial_old_space_size > 0) {
-        return static_cast<size_t>(v8_flags.initial_old_space_size) * MB;
-      }
-      if (v8_flags.initial_heap_size > 0) {
-        size_t initial_heap_size =
-            static_cast<size_t>(v8_flags.initial_heap_size) * MB;
-        size_t young_generation_size =
-            YoungGenerationSizeFromSemiSpaceSize(initial_semispace_size_);
-        return initial_heap_size > young_generation_size
-                   ? initial_heap_size - young_generation_size
-                   : 0;
-      }
-      return std::nullopt;
-    }();
+    const auto clamp_and_align = [max_old_generation_size](size_t size) {
+      size = std::max(size, MinOldGenerationSize());
+      size = std::min(size, max_old_generation_size / 2);
+      return RoundDown<NormalPage::kPageSize>(size);
+    };
 
-    size_t initial_old_generation_size;
-    if (configured_initial_old_generation_size.has_value()) {
-      initial_old_generation_size = *configured_initial_old_generation_size;
-    } else if (v8_flags.preconfigured_old_space_size > 0) {
-      initial_old_generation_size =
-          static_cast<size_t>(v8_flags.preconfigured_old_space_size) * MB;
-    } else if (constraints.initial_old_generation_size_in_bytes() > 0) {
+    // Initialize min_old_generation_size.
+    size_t min_old_generation_size = 0;
+    if (v8_flags.min_old_space_size > 0) {
+      min_old_generation_size = clamp_and_align(
+          static_cast<size_t>(v8_flags.min_old_space_size) * MB);
+    }
+
+    // Initialize initial_old_generation_size.
+    constexpr size_t kDefaultInitialOldGenerationSize = 32 * MB;
+    size_t initial_old_generation_size = kDefaultInitialOldGenerationSize;
+    if (constraints.initial_old_generation_size_in_bytes() > 0) {
       initial_old_generation_size =
           constraints.initial_old_generation_size_in_bytes();
-    } else {
-      constexpr size_t kDefaultInitialOldGenerationSize = 32 * MB;
-      initial_old_generation_size = kDefaultInitialOldGenerationSize;
     }
+    if (v8_flags.initial_old_space_size > 0) {
+      initial_old_generation_size =
+          static_cast<size_t>(v8_flags.initial_old_space_size) * MB;
+    } else if (v8_flags.initial_heap_size > 0) {
+      size_t initial_heap_size =
+          static_cast<size_t>(v8_flags.initial_heap_size) * MB;
+      size_t young_generation_size =
+          YoungGenerationSizeFromSemiSpaceSize(initial_semispace_size_);
+      initial_old_generation_size =
+          initial_heap_size > young_generation_size
+              ? initial_heap_size - young_generation_size
+              : 0;
+    }
+    initial_old_generation_size = clamp_and_align(initial_old_generation_size);
     initial_old_generation_size =
-        std::max(initial_old_generation_size, MinOldGenerationSize());
-    initial_old_generation_size =
-        std::min(initial_old_generation_size, max_old_generation_size / 2);
-    initial_old_generation_size =
-        RoundDown<NormalPage::kPageSize>(initial_old_generation_size);
+        std::max(initial_old_generation_size, min_old_generation_size);
+
+    DCHECK_LE(min_old_generation_size, initial_old_generation_size);
+    DCHECK_LE(initial_old_generation_size, max_old_generation_size);
 
     limits_.reset(new HeapLimits(this, constraints, max_old_generation_size,
                                  initial_old_generation_size));
-    if (configured_initial_old_generation_size.has_value()) {
-      // If the initial old generation size is explicitly configured via flags,
-      // then allow V8 to skip full GCs below that threshold.
-      limits()->SetMinimumSizes(initial_old_generation_size,
+    if (min_old_generation_size > 0) {
+      // If the minimum old generation size is explicitly configured via
+      // --min-old-space-size, allow V8 to skip full GCs below that threshold.
+      limits()->SetMinimumSizes(min_old_generation_size,
                                 constraints.physical_memory_size_in_bytes());
     }
   }

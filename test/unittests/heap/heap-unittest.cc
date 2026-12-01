@@ -229,8 +229,8 @@ TEST_F(HeapTest, LimitsComputationBoundariesConstruction) {
 }
 
 TEST_F(HeapTest, InitialOldGenerationAllocationLimit) {
-  if (v8_flags.initial_old_space_size != 0 || v8_flags.initial_heap_size != 0 ||
-      v8_flags.preconfigured_old_space_size != 0 ||
+  if (v8_flags.min_old_space_size != 0 ||
+      v8_flags.initial_old_space_size != 0 || v8_flags.initial_heap_size != 0 ||
       v8_flags.max_old_space_size != 0 || v8_flags.max_heap_size != 0) {
     return;
   }
@@ -283,11 +283,11 @@ TEST_F(HeapTest, InitialOldGenerationAllocationLimit) {
     isolate->Dispose();
   }
 
-  // Explicit --preconfigured-old-space-size overrides constraints without
-  // setting a minimum.
+  // Explicit --initial-old-space-size overrides constraints and
+  // --initial-heap-size without setting a minimum.
   {
-    FlagScope<size_t> preconfigured_old_space(
-        &v8_flags.preconfigured_old_space_size, 20);
+    FlagScope<size_t> initial_heap(&v8_flags.initial_heap_size, 80);
+    FlagScope<size_t> initial_old_space(&v8_flags.initial_old_space_size, 20);
     v8::Isolate::CreateParams create_params;
     create_params.array_buffer_allocator = array_buffer_allocator.get();
     create_params.constraints.set_max_old_generation_size_in_bytes(256 * MB);
@@ -301,12 +301,63 @@ TEST_F(HeapTest, InitialOldGenerationAllocationLimit) {
     isolate->Dispose();
   }
 
-  // Explicit --initial-old-space-size overrides both --preconfigured-old-space-
-  // size and constraints, and sets minimum.
+  // Explicit --initial-heap-size sets the initial limit without setting a
+  // minimum.
+  if (v8_flags.min_semi_space_size == 0 && v8_flags.max_semi_space_size == 0) {
+    FlagScope<size_t> initial_heap(&v8_flags.initial_heap_size, 128);
+    v8::Isolate::CreateParams create_params;
+    create_params.array_buffer_allocator = array_buffer_allocator.get();
+    create_params.constraints.set_max_old_generation_size_in_bytes(256 * MB);
+    create_params.constraints.set_initial_old_generation_size_in_bytes(10 * MB);
+    v8::Isolate* isolate = v8::Isolate::New(create_params);
+    Heap* heap = reinterpret_cast<Isolate*>(isolate)->heap();
+    if (heap->limits()->using_initial_limit()) {
+      EXPECT_GT(heap->OldGenerationAllocationLimitForTesting(), 10u * MB);
+      EXPECT_LE(heap->OldGenerationAllocationLimitForTesting(), 128u * MB);
+    }
+    EXPECT_EQ(0u, heap->limits()->min_old_generation_size());
+    isolate->Dispose();
+  }
+
+  // Explicit --min-old-space-size sets minimum without shrinking the default
+  // initial limit when smaller than 32 MB.
   {
-    FlagScope<size_t> preconfigured_old_space(
-        &v8_flags.preconfigured_old_space_size, 20);
+    FlagScope<size_t> min_old_space(&v8_flags.min_old_space_size, 20);
+    v8::Isolate::CreateParams create_params;
+    create_params.array_buffer_allocator = array_buffer_allocator.get();
+    create_params.constraints.set_max_old_generation_size_in_bytes(256 * MB);
+    v8::Isolate* isolate = v8::Isolate::New(create_params);
+    Heap* heap = reinterpret_cast<Isolate*>(isolate)->heap();
+    if (heap->limits()->using_initial_limit()) {
+      EXPECT_EQ(32u * MB, heap->OldGenerationAllocationLimitForTesting());
+    }
+    EXPECT_EQ(20u * MB, heap->limits()->min_old_generation_size());
+    isolate->Dispose();
+  }
+
+  // Explicit --min-old-space-size and --initial-old-space-size work
+  // independently when initial >= min.
+  {
+    FlagScope<size_t> min_old_space(&v8_flags.min_old_space_size, 20);
     FlagScope<size_t> initial_old_space(&v8_flags.initial_old_space_size, 64);
+    v8::Isolate::CreateParams create_params;
+    create_params.array_buffer_allocator = array_buffer_allocator.get();
+    create_params.constraints.set_max_old_generation_size_in_bytes(256 * MB);
+    create_params.constraints.set_initial_old_generation_size_in_bytes(48 * MB);
+    v8::Isolate* isolate = v8::Isolate::New(create_params);
+    Heap* heap = reinterpret_cast<Isolate*>(isolate)->heap();
+    if (heap->limits()->using_initial_limit()) {
+      EXPECT_EQ(64u * MB, heap->OldGenerationAllocationLimitForTesting());
+    }
+    EXPECT_EQ(20u * MB, heap->limits()->min_old_generation_size());
+    isolate->Dispose();
+  }
+
+  // Explicit --min-old-space-size clamps the initial limit up when larger than
+  // --initial-old-space-size and constraints.
+  {
+    FlagScope<size_t> min_old_space(&v8_flags.min_old_space_size, 64);
+    FlagScope<size_t> initial_old_space(&v8_flags.initial_old_space_size, 20);
     v8::Isolate::CreateParams create_params;
     create_params.array_buffer_allocator = array_buffer_allocator.get();
     create_params.constraints.set_max_old_generation_size_in_bytes(256 * MB);
