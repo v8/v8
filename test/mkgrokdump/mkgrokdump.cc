@@ -19,6 +19,7 @@
 #include "src/heap/read-only-spaces.h"
 #include "src/heap/safepoint.h"
 #include "src/heap/spaces.h"
+#include "src/objects/code-kind.h"
 #include "src/objects/objects-inl.h"
 
 namespace v8 {
@@ -280,6 +281,14 @@ static int DumpHeapConstants(FILE* out, const char* argv0) {
     STACK_FRAME_TYPE_LIST(DUMP_MARKER)
     i::PrintF(out, ")\n");
 #undef DUMP_MARKER
+
+    // Dump code kinds
+    i::PrintF(out, "\n# List of known V8 Code Kinds.\n");
+#define DUMP_CODE_KIND(K) i::PrintF(out, "  \"%s\",\n", #K);
+    i::PrintF(out, "CODE_KINDS = (\n");
+    CODE_KIND_LIST(DUMP_CODE_KIND)
+    i::PrintF(out, ")\n");
+#undef DUMP_CODE_KIND
   }
 
   i::PrintF(out, "\n# This set of constants is generated from a %s build.\n",
