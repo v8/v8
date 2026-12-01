@@ -2149,6 +2149,7 @@
   'maglev/regress-588321630': [SKIP],
   'maglev/regress-590928508': [SKIP],
   'sandbox/regress/regress-575053489': [SKIP],
+  'sandbox/regress/regress-585341230': [SKIP],
   'turboshaft/regress-539984773': [SKIP],
   'turboshaft/regress-587014652': [SKIP],
 

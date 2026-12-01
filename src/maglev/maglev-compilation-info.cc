@@ -69,7 +69,9 @@ MaglevCompilationInfo::MaglevCompilationInfo(
     Isolate* isolate, IndirectHandle<JSFunction> function,
     BytecodeOffset osr_offset, std::optional<compiler::JSHeapBroker*> js_broker,
     std::optional<bool> specialize_to_function_context, bool is_turbolev,
-    std::string function_name)
+    std::optional<std::string> function_name,
+    MaybeIndirectHandle<SharedFunctionInfo> shared,
+    MaybeIndirectHandle<BytecodeArray> bytecode)
     : zone_(std::in_place, isolate->allocator(), kMaglevZoneName),
       zone_ptr_(&*zone_),
       broker_(js_broker.has_value()
@@ -78,19 +80,23 @@ MaglevCompilationInfo::MaglevCompilationInfo(
                                                v8_flags.trace_heap_broker,
                                                CodeKind::MAGLEV)),
       toplevel_function_(function),
-      function_name_(function_name.empty()
-                         ? function->shared()->DebugNameCStr().get()
-                         : std::move(function_name)),
+      function_name_(
+          function_name.has_value()
+              ? std::move(*function_name)
+              : std::string(function->shared()->DebugNameCStr().get())),
       osr_offset_(osr_offset),
       trace_id_(static_cast<uint16_t>(
           reinterpret_cast<uint64_t>(this) ^ function.address() ^
-          function->shared()->function_literal_id(kRelaxedLoad))),
+          (shared.is_null() ? function->shared() : *shared.ToHandleChecked())
+              ->function_literal_id(kRelaxedLoad))),
       owns_broker_(!js_broker.has_value()),
       is_turbolev_(is_turbolev),
       flags_(is_turbolev ? CompilationFlags::ForTurbolev()
                          : CompilationFlags::ForMaglev()),
       specialize_to_function_context_(SpecializeToFunctionContext(
           isolate, osr_offset, function, specialize_to_function_context)) {
+  DCHECK_EQ(owns_broker_, shared.is_null());
+  DCHECK_EQ(owns_broker_, bytecode.is_null());
   if (owns_broker_) {
     canonical_handles_ = std::make_unique<CanonicalHandlesMap>(
         isolate->heap(), ZoneAllocationPolicy(zone()));
@@ -116,8 +122,12 @@ MaglevCompilationInfo::MaglevCompilationInfo(
     toplevel_compilation_unit_ =
         MaglevCompilationUnit::New(zone(), this, function);
   } else {
-    toplevel_compilation_unit_ =
-        MaglevCompilationUnit::New(zone(), this, function);
+    // When borrowing an external broker off-thread (TurbolevFrontendPipeline),
+    // use the SharedFunctionInfo and BytecodeArray handles pinned on the main
+    // thread rather than re-reading them concurrently from the JSFunction.
+    toplevel_compilation_unit_ = MaglevCompilationUnit::New(
+        zone(), this, function, shared.ToHandleChecked(),
+        bytecode.ToHandleChecked());
   }
 
   if (FlagsMightEnableMaglevTracing()) {
