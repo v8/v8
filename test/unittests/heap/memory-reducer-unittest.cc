@@ -495,7 +495,10 @@ TEST_F(LimitBasedMemoryReducerTest, LimitBasedMemoryReducerNotifyMarkCompact) {
   auto* memory_reducer =
       static_cast<LimitBasedMemoryReducer*>(heap->memory_reducer());
 
-  heap->limits()->UpdateConsumedAfterGC();
+  InvokeMajorGC();
+  CHECK(memory_reducer->is_scheduled());
+  CHECK(platform.PendingTask());
+  platform.PerformTask();
 
   CHECK(!platform.PendingTask());
   CHECK(!memory_reducer->is_scheduled());
@@ -524,7 +527,10 @@ TEST_F(LimitBasedMemoryReducerTest, LimitBasedMemoryReducerBackgrounded) {
   auto* memory_reducer =
       static_cast<LimitBasedMemoryReducer*>(heap->memory_reducer());
 
-  heap->limits()->UpdateConsumedAfterGC();
+  InvokeMajorGC();
+  CHECK(memory_reducer->is_scheduled());
+  CHECK(platform.PendingTask());
+  platform.PerformTask();
 
   CHECK(!memory_reducer->is_scheduled());
   CHECK(!platform.PendingTask());
@@ -566,12 +572,25 @@ TEST_F(LimitBasedMemoryReducerTest, LimitBasedMemoryReducerOvershoot) {
   auto* memory_reducer =
       static_cast<LimitBasedMemoryReducer*>(heap->memory_reducer());
 
-  heap->limits()->UpdateConsumedAfterGC();
-
-  // Allocate 20MB in old space after the simulated GC and start major
-  // incremental marking.
+  // Keep 20MB alive across a major GC so limits are computed from a non-trivial
+  // live set, then drain the reducer task scheduled by that GC.
   v8_flags.memory_reducer_for_small_heaps.Set(false);
+  HandleScope scope(isolate);
+  DirectHandle<FixedArray> retained =
+      isolate->factory()->NewFixedArray(20, AllocationType::kOld);
   for (int i = 0; i < 20; i++) {
+    retained->set(i, *isolate->factory()->NewFixedArray(
+                         1024 * 1024 / kTaggedSize, AllocationType::kOld));
+  }
+  InvokeMajorGC();
+  CHECK(memory_reducer->is_scheduled());
+  CHECK(platform.PendingTask());
+  platform.PerformTask();
+  CHECK(!memory_reducer->is_scheduled());
+  CHECK(!platform.PendingTask());
+
+  // Allocate 4MB in old space after the GC and start major incremental marking.
+  for (int i = 0; i < 4; i++) {
     isolate->factory()->NewFixedArray(1024 * 1024 / kTaggedSize,
                                       AllocationType::kOld);
   }

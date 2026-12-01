@@ -141,9 +141,8 @@ class V8_EXPORT_PRIVATE HeapLimits {
 
   size_t PromotedSinceLastGC(size_t old_generation_size) const;
 
-  bool using_initial_limit() const {
-    return using_initial_limit_.load(std::memory_order_relaxed);
-  }
+  // True before the first full GC while using the initial allocation limit.
+  bool using_initial_limit() const;
 
   size_t old_generation_allocation_limit() const {
     return old_generation_allocation_limit_.load(std::memory_order_relaxed);
@@ -215,11 +214,6 @@ class V8_EXPORT_PRIVATE HeapLimits {
   Heap* const heap_;
 
   size_t initial_max_old_generation_size_ = 0;
-
-  // True before the first full GC while using the initial allocation limit.
-  // Cleared after the first full GC once allocation limits are computed from
-  // GC statistics.
-  std::atomic<bool> using_initial_limit_ = true;
 
   // Full garbage collections can be skipped if the old generation size
   // is below this threshold.

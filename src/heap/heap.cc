@@ -2363,11 +2363,6 @@ void Heap::PerformGarbageCollection(GarbageCollector collector,
   tracer()->StopInSafepoint(atomic_pause_end_time);
 
   ResumeConcurrentThreadsInClients(std::move(paused_clients));
-
-  // After every full GC the old generation allocation limit should be
-  // configured.
-  DCHECK_IMPLIES(!IsYoungGenerationCollector(collector),
-                 !limits()->using_initial_limit());
 }
 
 void Heap::PerformHeapVerification() {
@@ -5624,8 +5619,7 @@ Heap::IncrementalMarkingLimitReached() {
 
   if (old_generation_space_available > new_space_target_capacity &&
       (global_memory_available > new_space_target_capacity)) {
-    if (gc_count_ == kInitialGCEpoch && limits()->using_initial_limit() &&
-        !v8_flags.memory_reducer_limit_based) {
+    if (gc_count_ == kInitialGCEpoch && !v8_flags.memory_reducer_limit_based) {
       // At this point the embedder memory is above the activation
       // threshold. No GC happened so far and it's thus unlikely to get a
       // configured heap any time soon. Start a memory reducer in this case
@@ -7521,20 +7515,18 @@ void Heap::FinishSweepingIfOutOfWork(CompleteSweepingReason reason) {
     DCHECK_IMPLIES(!delay_sweeper_tasks_for_testing_,
                    !sweeper()->HasUnsweptPagesForMajorSweeping());
     EnsureSweepingCompleted(SweepingForcedFinalizationMode::kV8Only, reason);
-    if (!limits()->using_initial_limit()) {
-      // Ensure that we don't update limits when starting incremental marking.
-      // Shrinking limits there could lead to finalizing incremental marking
-      // prematurely.
-      DCHECK_NE(reason, CompleteSweepingReason::kStartMajorMarking);
-      DCHECK_NE(reason, CompleteSweepingReason::kMajorGC);
-      // Make sure we don't increase heap limits here.
-      HeapLimitBounds bounds = limits()->AtMostCurrentLimits();
-      // But don't go below the soft limits for starting incremental marking.
-      const size_t new_space_capacity = NewSpaceCapacity();
-      bounds.AtLeast(OldGenerationConsumedBytes() + new_space_capacity,
-                     GlobalConsumedBytes() + new_space_capacity);
-      limits()->UpdateAllocationLimits(CurrentHeapGrowingMode(), bounds);
-    }
+    // Ensure that we don't update limits when starting incremental marking.
+    // Shrinking limits there could lead to finalizing incremental marking
+    // prematurely.
+    DCHECK_NE(reason, CompleteSweepingReason::kStartMajorMarking);
+    DCHECK_NE(reason, CompleteSweepingReason::kMajorGC);
+    // Make sure we don't increase heap limits here.
+    HeapLimitBounds bounds = limits()->AtMostCurrentLimits();
+    // But don't go below the soft limits for starting incremental marking.
+    const size_t new_space_capacity = NewSpaceCapacity();
+    bounds.AtLeast(OldGenerationConsumedBytes() + new_space_capacity,
+                   GlobalConsumedBytes() + new_space_capacity);
+    limits()->UpdateAllocationLimits(CurrentHeapGrowingMode(), bounds);
   }
   // Ensure that sweeping is also completed for the C++ managed heap if it's
   // out of work.

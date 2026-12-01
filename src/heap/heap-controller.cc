@@ -7,6 +7,7 @@
 #include "src/base/logging.h"
 #include "src/base/numerics/safe_conversions.h"
 #include "src/execution/isolate-inl.h"
+#include "src/heap/heap-inl.h"
 #include "src/heap/spaces.h"
 #include "src/tracing/trace-event.h"
 
@@ -444,8 +445,6 @@ void HeapLimits::UpdateConsumedAfterGC() {
   // `is_external_memory_limit_updates_suspended_` is true.
   uint64_t external_memory_total = heap_->external_memory();
   UpdateExternalMemoryLowSinceLastGC(external_memory_total);
-  // Limits can now be computed based on estimate from MARK_COMPACT.
-  using_initial_limit_.store(false, std::memory_order_relaxed);
 }
 
 void HeapLimits::UpdateExternalMemoryLowSinceLastGC(uint64_t value) {
@@ -471,6 +470,11 @@ size_t HeapLimits::PromotedSinceLastGC(size_t old_generation_size) const {
   return old_generation_size > old_generation_size_at_last_gc_
              ? old_generation_size - old_generation_size_at_last_gc_
              : 0;
+}
+
+bool HeapLimits::using_initial_limit() const {
+  DCHECK(heap_->IsMainThread());
+  return heap_->ms_count() == 0;
 }
 
 Isolate* HeapLimits::isolate() const { return heap_->isolate(); }
