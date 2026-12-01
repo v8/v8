@@ -296,9 +296,8 @@ MinorMarkSweepCollector::MinorMarkSweepCollector(Heap* heap)
 void MinorMarkSweepCollector::PerformWrapperTracing() {
   TRACE_GC(heap_->tracer(), GCTracer::Scope::MINOR_MS_MARK_EMBEDDER_TRACING);
   local_marking_worklists()->PublishCppHeapObjects();
-  CppHeap::From(heap_->cpp_heap_)
-      ->AdvanceMarking(v8::base::TimeDelta::Max(), SIZE_MAX,
-                       StackState::kMayContainHeapPointers);
+  heap_->cpp_heap()->AdvanceMarking(v8::base::TimeDelta::Max(), SIZE_MAX,
+                                    StackState::kMayContainHeapPointers);
 }
 
 MinorMarkSweepCollector::~MinorMarkSweepCollector() = default;
@@ -325,7 +324,7 @@ void MinorMarkSweepCollector::FinishConcurrentMarking() {
   CHECK(heap_->concurrent_marking()->IsStopped());
   heap_->tracer()->SampleConcurrencyEsimate(
       heap_->concurrent_marking()->FetchAndResetConcurrencyEstimate());
-  CppHeap::From(heap_->cpp_heap_)->FinishConcurrentMarkingIfNeeded();
+  heap_->cpp_heap()->FinishConcurrentMarkingIfNeeded();
 }
 
 #ifdef DEBUG
@@ -361,7 +360,7 @@ void MinorMarkSweepCollector::StartMarking(bool force_use_background_threads) {
   use_background_threads_in_cycle_ =
       force_use_background_threads || heap_->ShouldUseBackgroundThreads();
 
-  auto* cpp_heap = CppHeap::From(heap_->cpp_heap_);
+  auto* cpp_heap = heap_->cpp_heap();
   // CppHeap's marker must be initialized before the V8 marker to allow
   // exchanging of worklists.
   if (cpp_heap->generational_gc_supported()) {
@@ -421,7 +420,7 @@ void MinorMarkSweepCollector::CollectGarbage() {
   is_in_atomic_pause_.store(true, std::memory_order_relaxed);
 
   MarkLiveObjects();
-  CppHeap::From(heap_->cpp_heap_)->ProcessCrossThreadWeakness();
+  heap_->cpp_heap()->ProcessCrossThreadWeakness();
   ClearNonLiveReferences();
 #ifdef VERIFY_HEAP
   if (v8_flags.verify_heap) {
@@ -431,7 +430,7 @@ void MinorMarkSweepCollector::CollectGarbage() {
   }
 #endif  // VERIFY_HEAP
 
-  CppHeap::From(heap_->cpp_heap_)->FinishMarkingAndProcessWeakness();
+  heap_->cpp_heap()->FinishMarkingAndProcessWeakness();
 
   Sweep();
   Finish();
@@ -468,7 +467,7 @@ void MinorMarkSweepCollector::ClearNonLiveReferences() {
              GCTracer::Scope::MINOR_MS_CLEAR_WEAK_GLOBAL_HANDLES);
     isolate->global_handles()->ProcessWeakYoungObjects(
         nullptr, &IsUnmarkedObjectInYoungGeneration);
-    if (CppHeap::From(heap_->cpp_heap_)->generational_gc_supported()) {
+    if (heap_->cpp_heap()->generational_gc_supported()) {
       isolate->traced_handles()->ResetYoungDeadNodes(
           &IsUnmarkedObjectInYoungGeneration);
     } else {
@@ -568,7 +567,7 @@ void VisitObjectWithCppHeapPointerField(
 void MinorMarkSweepCollector::MarkRootsFromTracedHandles(
     YoungGenerationRootMarkingVisitor& root_visitor) {
   TRACE_GC(heap_->tracer(), GCTracer::Scope::MINOR_MS_MARK_TRACED_HANDLES);
-  auto* cpp_heap = CppHeap::From(heap_->cpp_heap_);
+  auto* cpp_heap = heap_->cpp_heap();
   if (cpp_heap->generational_gc_supported()) {
     // Visit the Oilpan-to-V8 remembered set.
     heap_->isolate()->traced_handles()->IterateAndMarkYoungRootsWithOldHosts(
@@ -677,8 +676,7 @@ void MinorMarkSweepCollector::MarkLiveObjects() {
   MarkRoots(root_visitor, was_marked_incrementally);
 
   // CppGC starts parallel marking tasks that will trace TracedReferences.
-  CppHeap::From(heap_->cpp_heap())
-      ->EnterFinalPause(heap_->embedder_stack_state_);
+  heap_->cpp_heap()->EnterFinalPause(heap_->embedder_stack_state_);
 
   {
     // Mark the transitive closure in parallel.
@@ -701,7 +699,7 @@ void MinorMarkSweepCollector::MarkLiveObjects() {
 
   {
     TRACE_GC(heap_->tracer(), GCTracer::Scope::MINOR_MS_MARK_CLOSURE);
-    CppHeap::From(heap_->cpp_heap())->EnterProcessGlobalAtomicPause();
+    heap_->cpp_heap()->EnterProcessGlobalAtomicPause();
     DrainMarkingWorklist();
   }
   CHECK(local_marking_worklists()->IsEmpty());

@@ -469,8 +469,8 @@ void MarkCompactCollector::StartMarking(
   // exchanging of worklists.
   {
     TRACE_GC(heap()->tracer(), GCTracer::Scope::MC_MARK_EMBEDDER_PROLOGUE);
-    CppHeap::From(heap_->cpp_heap())
-        ->InitializeMarking(CppHeap::CollectionType::kMajor, schedule);
+    heap_->cpp_heap()->InitializeMarking(CppHeap::CollectionType::kMajor,
+                                         schedule);
   }
 
   std::vector<Address> contexts =
@@ -487,7 +487,7 @@ void MarkCompactCollector::StartMarking(
   marking_worklists_.CreateContextWorklists(contexts);
   local_marking_worklists_ = std::make_unique<MarkingWorklists::Local>(
       &marking_worklists_,
-      CppHeap::From(heap_->cpp_heap_)->CreateCppMarkingStateForMutatorThread());
+      heap_->cpp_heap()->CreateCppMarkingStateForMutatorThread());
   local_weak_objects_ = std::make_unique<WeakObjects::Local>(weak_objects());
   marking_visitor_ = std::make_unique<MainMarkingVisitor>(
       local_marking_worklists_.get(), local_weak_objects_.get(), heap_, epoch(),
@@ -523,7 +523,7 @@ void MarkCompactCollector::MaybeEnableBackgroundThreadsInCycle(
       heap_->concurrent_marking()->RescheduleJobIfNeeded(
           GarbageCollector::MARK_COMPACTOR);
 
-      CppHeap::From(heap_->cpp_heap_)->ReEnableConcurrentMarking();
+      heap_->cpp_heap()->ReEnableConcurrentMarking();
     }
   }
 }
@@ -537,7 +537,7 @@ void MarkCompactCollector::CollectGarbage() {
 
   MarkLiveObjects();
 
-  CppHeap::From(heap_->cpp_heap_)->ProcessCrossThreadWeakness();
+  heap_->cpp_heap()->ProcessCrossThreadWeakness();
 
   // This will walk dead object graphs and so requires that all references are
   // still intact.
@@ -545,7 +545,7 @@ void MarkCompactCollector::CollectGarbage() {
   ClearNonLiveReferences();
   VerifyMarking();
 
-  CppHeap::From(heap_->cpp_heap_)->FinishMarkingAndProcessWeakness();
+  heap_->cpp_heap()->FinishMarkingAndProcessWeakness();
 
   heap_->memory_measurement()->FinishProcessing(native_context_stats_);
 
@@ -823,7 +823,7 @@ void MarkCompactCollector::Prepare() {
       TRACE_GC(heap_->tracer(), GCTracer::Scope::MC_MARK_EMBEDDER_PROLOGUE);
       // `StartMarking()` immediately starts marking which requires V8 worklists
       // to be set up.
-      CppHeap::From(heap_->cpp_heap_)->StartMarking();
+      heap_->cpp_heap()->StartMarking();
     }
   }
   if (auto* new_space = heap_->new_space()) {
@@ -841,7 +841,7 @@ void MarkCompactCollector::FinishConcurrentMarking() {
     heap_->concurrent_marking()->FlushMemoryChunkData();
     heap_->concurrent_marking()->FlushNativeContexts(&native_context_stats_);
   }
-  CppHeap::From(heap_->cpp_heap_)->FinishConcurrentMarkingIfNeeded();
+  heap_->cpp_heap()->FinishConcurrentMarkingIfNeeded();
 }
 
 void MarkCompactCollector::VerifyMarking() {
@@ -2267,9 +2267,8 @@ void MarkCompactCollector::MarkTransitiveClosureLinear() {
 
 void MarkCompactCollector::ProcessCppHeapWorklist() {
   TRACE_GC(heap_->tracer(), GCTracer::Scope::MC_MARK_EMBEDDER_TRACING);
-  CppHeap::From(heap_->cpp_heap_)
-      ->AdvanceMarking(v8::base::TimeDelta::Max(), SIZE_MAX,
-                       StackState::kMayContainHeapPointers);
+  heap_->cpp_heap()->AdvanceMarking(v8::base::TimeDelta::Max(), SIZE_MAX,
+                                    StackState::kMayContainHeapPointers);
 }
 
 namespace {
@@ -2567,8 +2566,7 @@ void MarkCompactCollector::MarkLiveObjects() {
   state_ = MARK_LIVE_OBJECTS;
 #endif
 
-  CppHeap::From(heap_->cpp_heap_)
-      ->EnterFinalPause(heap_->embedder_stack_state_);
+  heap_->cpp_heap()->EnterFinalPause(heap_->embedder_stack_state_);
 
   RootMarkingVisitor root_visitor(this);
 
@@ -2606,7 +2604,7 @@ void MarkCompactCollector::MarkLiveObjects() {
     CHECK(heap_->concurrent_marking()->IsStopped());
     // Lock the process-global mutex here and mark cross-thread roots again.
     // This is done as late as possible to keep locking durations short.
-    CppHeap::From(heap_->cpp_heap())->EnterProcessGlobalAtomicPause();
+    heap_->cpp_heap()->EnterProcessGlobalAtomicPause();
     if (!MarkTransitiveClosureFixpoint()) {
       MarkTransitiveClosureLinear();
     }

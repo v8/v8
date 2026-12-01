@@ -11,7 +11,7 @@
 #include "include/cppgc/heap-state.h"
 #include "include/v8-platform.h"
 #include "src/flags/flags.h"
-#include "src/heap/cppgc-internal/heap-base.h"
+#include "src/heap/cppgc-js/cpp-heap.h"
 #include "src/heap/heap-controller.h"
 #include "src/heap/heap-inl.h"
 #include "src/heap/incremental-marking.h"
@@ -468,8 +468,7 @@ TEST_F(LimitBasedMemoryReducerTest, LimitBasedMemoryReducerTriggersGC) {
   }
   CHECK(marking->IsStopped());
   CHECK_EQ(cppgc::EmbedderStackState::kNoHeapPointers,
-           cppgc::internal::HeapBase::From(heap->cpp_heap()->GetHeapHandle())
-               .stack_state_of_prev_gc());
+           heap->cpp_heap()->stack_state_of_prev_gc());
 
   // We did a GC, so memory reducer should be rescheduled.
   CHECK(platform.PendingTask());

@@ -174,7 +174,7 @@ using UnifiedHeapTestWithAllocationBeforeConfigureHeap = WithUnifiedHeap<  //
 TEST_F(UnifiedHeapTestWithAllocationBeforeConfigureHeap,
        AllocationBeforeConfigureHeap) {
   auto& js_heap = *isolate()->heap();
-  auto& cpp_heap = *CppHeap::From(isolate()->heap()->cpp_heap());
+  auto& cpp_heap = *isolate()->heap()->cpp_heap();
   auto weak_holder = std::move(weak_holder_);
   {
     InvokeMajorGC();
@@ -803,7 +803,7 @@ TEST_F(UnifiedHeapTest, CppgcSweepingDuringMinorV8Sweeping) {
   v8_flags.single_threaded_gc.Set(true);
   ManualGCScope manual_gc(isolate());
   Heap* heap = isolate()->heap();
-  CppHeap* cppheap = CppHeap::From(heap->cpp_heap());
+  CppHeap* cppheap = heap->cpp_heap();
   cppheap->UpdateGCCapabilitiesFromFlagsForTesting();
   heap->CollectGarbage(AllocationSpace::OLD_SPACE,
                        GarbageCollectionReason::kTesting,
@@ -845,7 +845,7 @@ struct UnifiedHeapTestWithRandomGCInterval : RandomGCIntervalTestSetter,
 TEST_F(UnifiedHeapTestWithRandomGCInterval, AllocationTimeout) {
   if (v8_flags.stress_incremental_marking) return;
   if (v8_flags.stress_concurrent_allocation) return;
-  auto& cpp_heap = *CppHeap::From(isolate()->heap()->cpp_heap());
+  auto& cpp_heap = *isolate()->heap()->cpp_heap();
   auto& allocator = cpp_heap.object_allocator();
   const int initial_allocation_timeout =
       allocator.get_allocation_timeout_for_testing();
@@ -899,7 +899,7 @@ class ThreadUsingV8Locker final : public v8::base::Thread {
 
 TEST_F(UnifiedHeapMinimalTest, UsingV8Locker) {
   Isolate* isolate = reinterpret_cast<Isolate*>(v8_isolate());
-  i::CppHeap* cpp_heap = i::CppHeap::From(isolate->heap()->cpp_heap());
+  i::CppHeap* cpp_heap = isolate->heap()->cpp_heap();
   // The use of v8::Locker in this test should suppress DCHECKs and CHECKS
   // that enforce that the current thread is the creation thread of the heap
   // or of a persistent.

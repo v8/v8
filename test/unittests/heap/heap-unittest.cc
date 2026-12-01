@@ -724,7 +724,7 @@ void ShrinkNewSpace(NewSpace* new_space) {
   tracer->StopObservablePause(GarbageCollector::MARK_COMPACTOR,
                               base::TimeTicks::Now());
   cppgc::internal::StatsCollector* stats_collector =
-      CppHeap::From(heap->cpp_heap())->stats_collector();
+      heap->cpp_heap()->stats_collector();
   stats_collector->NotifyMarkingStarted(
       cppgc::internal::CollectionType::kMajor,
       cppgc::Heap::MarkingType::kAtomic,

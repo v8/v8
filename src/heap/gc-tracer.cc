@@ -683,8 +683,7 @@ void GCTracer::NotifyYoungSweepingCompletedAndStopCycleIfFinished() {
 void GCTracer::NotifyFullCppGCCompleted() {
   // Stop a full GC cycle only when both v8 and cppgc GCs have finished
   // sweeping. This method is invoked by cppgc.
-  const auto* metric_recorder =
-      CppHeap::From(heap_->cpp_heap())->GetMetricRecorder();
+  const auto* metric_recorder = heap_->cpp_heap()->GetMetricRecorder();
   USE(metric_recorder);
   DCHECK(metric_recorder->FullGCMetricsReportPending());
   DCHECK(!notified_full_cppgc_completed_);
@@ -703,8 +702,7 @@ void GCTracer::NotifyYoungCppGCCompleted() {
   // Stop a young GC cycle only when both v8 and cppgc GCs have finished
   // sweeping. This method is invoked by cppgc.
   DCHECK(notified_young_cppgc_running_);
-  const auto* metric_recorder =
-      CppHeap::From(heap_->cpp_heap())->GetMetricRecorder();
+  const auto* metric_recorder = heap_->cpp_heap()->GetMetricRecorder();
   USE(metric_recorder);
   DCHECK(metric_recorder->YoungGCMetricsReportPending());
   DCHECK(!notified_young_cppgc_completed_);
@@ -1576,7 +1574,7 @@ void FlushBatchedEvents(
 void GCTracer::ReportFullCycleToRecorder() {
   DCHECK(!Event::IsYoungGenerationEvent(current_.type));
   DCHECK_EQ(Event::State::NOT_RUNNING, current_.state);
-  auto* cpp_heap = v8::internal::CppHeap::From(heap_->cpp_heap());
+  auto* cpp_heap = heap_->cpp_heap();
   DCHECK(cpp_heap->GetMetricRecorder()->FullGCMetricsReportPending());
   const std::shared_ptr<metrics::Recorder>& recorder =
       heap_->isolate()->metrics_recorder();
@@ -1806,7 +1804,7 @@ void GCTracer::ReportIncrementalMarkingStepToRecorder(double v8_duration) {
   incremental_mark_batched_events_.events.emplace_back();
   const std::optional<
       cppgc::internal::MetricRecorder::MainThreadIncrementalMark>
-      cppgc_event = v8::internal::CppHeap::From(heap_->cpp_heap())
+      cppgc_event = heap_->cpp_heap()
                         ->GetMetricRecorder()
                         ->ExtractLastIncrementalMarkEvent();
   if (cppgc_event.has_value()) {
@@ -1844,7 +1842,7 @@ void GCTracer::ReportYoungCycleToRecorder() {
   const std::shared_ptr<metrics::Recorder>& recorder =
       heap_->isolate()->metrics_recorder();
   DCHECK_NOT_NULL(recorder);
-  auto* cpp_heap = v8::internal::CppHeap::From(heap_->cpp_heap());
+  auto* cpp_heap = heap_->cpp_heap();
   if (!recorder->HasEmbedderRecorder()) {
     cpp_heap->GetMetricRecorder()->ClearCachedYoungEvents();
     return;

@@ -384,8 +384,7 @@ ManualGCScope::ManualGCScope(Isolate* isolate)
   v8_flags.cppheap_concurrent_marking.Set(false);
 
   if (isolate_) {
-    CppHeap::From(isolate_->heap()->cpp_heap())
-        ->UpdateGCCapabilitiesFromFlagsForTesting();
+    isolate_->heap()->cpp_heap()->UpdateGCCapabilitiesFromFlagsForTesting();
   }
 }
 
@@ -401,8 +400,7 @@ ManualGCScope::~ManualGCScope() {
   v8_flags.cppheap_concurrent_marking.Set(flag_cppheap_concurrent_marking_);
 
   if (isolate_) {
-    CppHeap::From(isolate_->heap()->cpp_heap())
-        ->UpdateGCCapabilitiesFromFlagsForTesting();
+    isolate_->heap()->cpp_heap()->UpdateGCCapabilitiesFromFlagsForTesting();
   }
 }
 

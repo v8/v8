@@ -463,9 +463,7 @@ TEST_F(UnifiedHeapWithCustomSpaceSnapshotTest, ConsistentIdAfterCompaction) {
   EXPECT_EQ(original_pointer, gced->object.Get());
 
   // Manually run a GC with compaction. The GCed object should move.
-  CppHeap::From(isolate()->heap()->cpp_heap())
-      ->compactor()
-      .EnableForNextGCForTesting();
+  isolate()->heap()->cpp_heap()->compactor().EnableForNextGCForTesting();
   i::InvokeMajorGC(isolate(), i::GCFlag::kReduceMemoryFootprint);
   EXPECT_NE(original_pointer, gced->object.Get());
 

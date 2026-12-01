@@ -1948,7 +1948,7 @@ class V8_EXPORT_PRIVATE Isolate final : private HiddenFactory {
 
   void SetReleaseCppHeapCallback(v8::Isolate::ReleaseCppHeapCallback callback);
 
-  void RunReleaseCppHeapCallback(std::unique_ptr<v8::CppHeap> cpp_heap);
+  void RunReleaseCppHeapCallback(std::unique_ptr<CppHeap> cpp_heap);
   std::shared_ptr<bool> cpp_heap_isolate_alive_token() const;
 
 #ifdef V8_ENABLE_PROMISE_HOOKS

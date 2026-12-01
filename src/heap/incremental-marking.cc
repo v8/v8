@@ -311,7 +311,7 @@ void IncrementalMarking::StartMarkingMajor() {
     // `StartMarking()` may call back into V8 in corner cases, requiring that
     // marking (including write barriers) is fully set up.
     TRACE_GC(heap()->tracer(), GCTracer::Scope::MC_MARK_EMBEDDER_PROLOGUE);
-    CppHeap::From(heap()->cpp_heap())->StartMarking();
+    heap()->cpp_heap()->StartMarking();
   }
 
   heap_->InvokeIncrementalMarkingEpilogueCallbacks();
@@ -469,7 +469,7 @@ std::pair<v8::base::TimeDelta, size_t> IncrementalMarking::CppHeapStep(
     v8::base::TimeDelta max_duration, std::optional<size_t> marked_bytes_limit,
     StepOrigin step_origin) {
   DCHECK(IsMarking());
-  auto* cpp_heap = CppHeap::From(heap_->cpp_heap());
+  auto* cpp_heap = heap_->cpp_heap();
   if (!cpp_heap->incremental_marking_supported()) {
     return {};
   }
@@ -652,7 +652,7 @@ size_t IncrementalMarking::GetScheduledBytes(StepOrigin step_origin) {
   // as the full marker marks both the young and old generations.
   size_t estimated_live_bytes = heap_->OldGenerationSizeOfObjects();
   if (v8_flags.incremental_marking_unified_schedule) {
-    estimated_live_bytes += CppHeap::From(heap_->cpp_heap())->used_size();
+    estimated_live_bytes += heap_->cpp_heap()->used_size();
   }
   const size_t marked_bytes_limit =
       schedule_->GetNextIncrementalStepDuration(estimated_live_bytes);
@@ -722,7 +722,7 @@ void IncrementalMarking::AdvanceOnAllocation() {
 bool IncrementalMarking::ShouldFinalize() const {
   DCHECK(IsMarking());
 
-  const auto* cpp_heap = CppHeap::From(heap_->cpp_heap());
+  const auto* cpp_heap = heap_->cpp_heap();
   return heap()
              ->mark_compact_collector()
              ->local_marking_worklists()

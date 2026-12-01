@@ -1188,8 +1188,8 @@ class Heap final {
   // Unified heap (C++) support. ===============================================
   // ===========================================================================
 
-  v8::CppHeap* cpp_heap() const { return cpp_heap_; }
-  v8::CppHeap* v8_cpp_heap() const { return cpp_heap_; }
+  CppHeap* cpp_heap() const { return cpp_heap_.get(); }
+  v8::CppHeap* v8_cpp_heap() const;
 
   // Returns the isolate that the CppHeap which allocated the cppgc object
   // `object` is attached to, or null once it's detached (e.g. in its final GC
@@ -1749,7 +1749,7 @@ class Heap final {
  private:
   class AllocationTrackerForDebugging;
 
-  void AttachCppHeap(v8::CppHeap* cpp_heap);
+  void AttachCppHeap(std::unique_ptr<CppHeap> cpp_heap);
 
   using ExternalStringTableUpdaterCallback =
       Tagged<String> (*)(Heap* heap, FullObjectSlot pointer);
@@ -2308,14 +2308,9 @@ class Heap final {
   std::unique_ptr<CodeRange> code_range_;
 #endif
 
-  // V8 configuration where V8 owns the heap which is either created or passed
-  // in during Isolate initialization.
-  std::unique_ptr<CppHeap> owning_cpp_heap_;
-  // Deprecated API where the heap is owned by the embedder. This field is
-  // always set, independent of which CppHeap configuration (owned, unowned) is
-  // used. As soon as Isolate::AttachCppHeap() is removed, this field should
-  // also be removed and we should exclusively rely on the owning version.
-  v8::CppHeap* cpp_heap_ = nullptr;
+  // The CppHeap owned by V8, which is either created or passed in during
+  // Isolate initialization.
+  std::unique_ptr<CppHeap> cpp_heap_;
   EmbedderRootsHandler* embedder_roots_handler_ =
       nullptr;  // Owned by the embedder.
 
@@ -2828,7 +2823,7 @@ class V8_NODISCARD DisableConservativeStackScanningScopeForTesting {
 
 class V8_NODISCARD CppClassNamesAsHeapObjectNameScope final {
  public:
-  explicit CppClassNamesAsHeapObjectNameScope(v8::CppHeap* heap);
+  explicit CppClassNamesAsHeapObjectNameScope(CppHeap* heap);
   ~CppClassNamesAsHeapObjectNameScope();
 
  private:

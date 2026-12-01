@@ -1317,9 +1317,8 @@ void Heap::CollectAllAvailableGarbage(GarbageCollectionReason gc_reason) {
     js_roots += isolate()->global_handles()->handles_count();
     js_roots += isolate()->eternal_handles()->handles_count();
     size_t cpp_roots = 0;
-    auto* cpp_heap = CppHeap::From(cpp_heap_);
-    cpp_roots += cpp_heap->GetStrongPersistentRegion().NodesInUse();
-    cpp_roots += cpp_heap->GetStrongCrossThreadPersistentRegion().NodesInUse();
+    cpp_roots += cpp_heap_->GetStrongPersistentRegion().NodesInUse();
+    cpp_roots += cpp_heap_->GetStrongCrossThreadPersistentRegion().NodesInUse();
     return js_roots + cpp_roots;
   };
 
@@ -1572,7 +1571,7 @@ void Heap::CollectGarbage(
       }
       if (collector == GarbageCollector::MARK_COMPACTOR ||
           collector == GarbageCollector::MINOR_MARK_SWEEPER) {
-        CppHeap::From(cpp_heap())->FinishAtomicSweepingIfRunning();
+        cpp_heap()->FinishAtomicSweepingIfRunning();
       }
     }
 
@@ -1940,7 +1939,7 @@ void Heap::CompleteSweepingFull(CompleteSweepingReason reason) {
   EnsureSweepingCompleted(SweepingForcedFinalizationMode::kUnifiedHeap, reason);
 
   DCHECK(!sweeping_in_progress());
-  DCHECK(!CppHeap::From(cpp_heap())->sweeper().IsSweepingInProgress());
+  DCHECK(!cpp_heap()->sweeper().IsSweepingInProgress());
   DCHECK(!tracer()->IsSweepingInProgress());
 }
 
@@ -2347,7 +2346,7 @@ void Heap::PerformGarbageCollection(GarbageCollector collector,
     // collection pause and thus needs to be called *before* any operation
     // that can potentially trigger recursive garbage collections.
     TRACE_GC(tracer(), GCTracer::Scope::HEAP_EMBEDDER_TRACING_EPILOGUE);
-    CppHeap::From(cpp_heap())->CompactAndSweep();
+    cpp_heap()->CompactAndSweep();
   }
 
   if (collector == GarbageCollector::MARK_COMPACTOR) {
@@ -2482,9 +2481,8 @@ void Heap::CompleteSweepingYoung(CompleteSweepingReason reason) {
 
 #if defined(CPPGC_YOUNG_GENERATION)
   // Always complete sweeping if young generation is enabled.
-  if (auto* iheap = CppHeap::From(cpp_heap());
-      iheap->generational_gc_supported()) {
-    iheap->FinishSweepingIfRunning();
+  if (cpp_heap()->generational_gc_supported()) {
+    cpp_heap()->FinishSweepingIfRunning();
   }
 #endif  // defined(CPPGC_YOUNG_GENERATION)
 }
@@ -4978,9 +4976,8 @@ void Heap::ConfigureHeap(const v8::ResourceConstraints& constraints,
     cpp_heap = v8::CppHeap::Create(i::V8::GetCurrentPlatform(),
                                    CppHeapCreateParams{{}});
   }
-  AttachCppHeap(cpp_heap.get());
-  owning_cpp_heap_.reset(CppHeap::From(cpp_heap.release()));
-  auto stack_start_marker = owning_cpp_heap_->stack_start_marker();
+  AttachCppHeap(std::unique_ptr<CppHeap>(CppHeap::From(cpp_heap.release())));
+  auto stack_start_marker = cpp_heap_->stack_start_marker();
   if (stack_start_marker) {
     stack_start_marker_ = stack_start_marker->stack_start();
   }
@@ -5256,9 +5253,7 @@ size_t Heap::YoungGenerationConsumedBytes() const {
          new_lo_space()->SizeOfObjects();
 }
 
-size_t Heap::EmbedderSizeOfObjects() const {
-  return CppHeap::From(cpp_heap_)->used_size();
-}
+size_t Heap::EmbedderSizeOfObjects() const { return cpp_heap_->used_size(); }
 
 uint64_t Heap::GlobalSizeOfObjects() const {
   return OldGenerationSizeOfObjects() + EmbedderSizeOfObjects() +
@@ -6113,13 +6108,15 @@ EmbedderRootsHandler* Heap::GetEmbedderRootsHandler() const {
   return embedder_roots_handler_;
 }
 
-void Heap::AttachCppHeap(v8::CppHeap* cpp_heap) {
+v8::CppHeap* Heap::v8_cpp_heap() const { return cpp_heap_.get(); }
+
+void Heap::AttachCppHeap(std::unique_ptr<CppHeap> cpp_heap) {
   // Only a single CppHeap can be attached at a time.
-  CHECK(!owning_cpp_heap_);
+  CHECK(!cpp_heap_);
 
   CHECK_IMPLIES(incremental_marking(), !incremental_marking()->IsMarking());
-  CppHeap::From(cpp_heap)->AttachIsolate(isolate());
-  cpp_heap_ = cpp_heap;
+  cpp_heap->AttachIsolate(isolate());
+  cpp_heap_ = std::move(cpp_heap);
 }
 
 // static
@@ -6168,8 +6165,8 @@ bool Heap::ShouldCheckForTLSOnStack() const {
 #ifdef VERIFY_HEAP
   if (v8_flags.verify_heap) return true;
 #endif  // VERIFY_HEAP
-  if (const auto* cpp_heap = CppHeap::From(cpp_heap_)) {
-    return cpp_heap->ShouldCheckForTLSOnStack();
+  if (cpp_heap_) {
+    return cpp_heap_->ShouldCheckForTLSOnStack();
   }
   return true;
 }
@@ -6177,7 +6174,7 @@ bool Heap::ShouldCheckForTLSOnStack() const {
 void Heap::StartTearDown() {
   // This may invoke a GC in case marking is running to get us into a
   // well-defined state for tear down.
-  CppHeap::From(cpp_heap_)->StartDetachingIsolate();
+  cpp_heap_->StartDetachingIsolate();
 
   // Stressing incremental marking should make it likely to force a GC here with
   // a CppHeap present. Stress compaction serves as a more deterministic way to
@@ -6248,9 +6245,8 @@ void Heap::TearDown() {
 
   // The cached MicrotaskQueue is owned by the CppHeap.
   isolate_->ClearCurrentMicrotaskQueueCache();
-  CppHeap::From(cpp_heap_)->DetachIsolate();
-  cpp_heap_ = nullptr;
-  isolate_->RunReleaseCppHeapCallback(std::move(owning_cpp_heap_));
+  cpp_heap_->DetachIsolate();
+  isolate_->RunReleaseCppHeapCallback(std::move(cpp_heap_));
 
   minor_gc_job_.reset();
 
@@ -7340,7 +7336,7 @@ bool Heap::AllowedToBeMigrated(Tagged<Map> map, Tagged<HeapObject> object,
 }
 
 uint64_t Heap::EmbedderAllocationCounter() const {
-  return CppHeap::From(cpp_heap_)->allocated_size();
+  return cpp_heap_->allocated_size();
 }
 
 uint64_t Heap::ExternalAllocationCounter() const {
@@ -7565,7 +7561,7 @@ void Heap::FinishSweepingIfOutOfWork(CompleteSweepingReason reason) {
   }
   // Ensure that sweeping is also completed for the C++ managed heap if it's
   // out of work.
-  CppHeap::From(cpp_heap())->FinishSweepingIfOutOfWork();
+  cpp_heap()->FinishSweepingIfOutOfWork();
 }
 
 void Heap::EnsureSweepingCompleted(SweepingForcedFinalizationMode mode,
@@ -7626,8 +7622,8 @@ void Heap::EnsureSweepingCompleted(SweepingForcedFinalizationMode mode,
 
   if (mode == SweepingForcedFinalizationMode::kUnifiedHeap) {
     // Ensure that sweeping is also completed for the C++ managed heap.
-    CppHeap::From(cpp_heap())->FinishSweepingIfRunning();
-    DCHECK(!CppHeap::From(cpp_heap())->sweeper().IsSweepingInProgress());
+    cpp_heap()->FinishSweepingIfRunning();
+    DCHECK(!cpp_heap()->sweeper().IsSweepingInProgress());
   }
 
   DCHECK_IMPLIES(mode == SweepingForcedFinalizationMode::kUnifiedHeap,
@@ -7799,9 +7795,9 @@ EmbedderStackStateScope::~EmbedderStackStateScope() {
 }
 
 CppClassNamesAsHeapObjectNameScope::CppClassNamesAsHeapObjectNameScope(
-    v8::CppHeap* heap)
+    CppHeap* heap)
     : scope_(std::make_unique<cppgc::internal::ClassNameAsHeapObjectNameScope>(
-          *CppHeap::From(heap))) {}
+          *heap)) {}
 
 CppClassNamesAsHeapObjectNameScope::~CppClassNamesAsHeapObjectNameScope() =
     default;

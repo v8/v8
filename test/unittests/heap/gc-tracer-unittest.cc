@@ -84,7 +84,7 @@ void StopTracing(Heap* heap, GarbageCollector collector,
       tracer->NotifyYoungSweepingCompletedAndStopCycleIfFinished();
       break;
     case GarbageCollector::MARK_COMPACTOR: {
-      CppHeap* cpp_heap = CppHeap::From(heap->cpp_heap());
+      CppHeap* cpp_heap = heap->cpp_heap();
       cpp_heap->object_allocator().ResetLinearAllocationBuffers();
       cppgc::internal::StatsCollector* stats_collector =
           cpp_heap->stats_collector();

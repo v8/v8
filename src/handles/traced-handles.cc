@@ -631,7 +631,7 @@ void TracedHandles::ProcessWeakYoungObjects(
 
   auto* heap = isolate_->heap();
   // ResetRoot() below should not trigger allocations in CppGC.
-  auto* cpp_heap = CppHeap::From(heap->cpp_heap());
+  auto* cpp_heap = heap->cpp_heap();
   cpp_heap->EnterDisallowGCScope();
   cpp_heap->EnterNoGCScope();
 

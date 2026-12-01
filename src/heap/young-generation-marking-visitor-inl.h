@@ -28,7 +28,7 @@ YoungGenerationMarkingVisitor<marking_mode>::YoungGenerationMarkingVisitor(
       isolate_(heap->isolate()),
       marking_worklists_local_(
           heap->minor_mark_sweep_collector()->marking_worklists(),
-          CppHeap::From(heap->cpp_heap())->CreateCppMarkingState()),
+          heap->cpp_heap()->CreateCppMarkingState()),
       ephemeron_table_list_local_(
           *heap->minor_mark_sweep_collector()->ephemeron_table_list()),
       shortcut_strings_(heap->CanShortcutStringsDuringGC(

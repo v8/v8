@@ -98,16 +98,14 @@ void WriteBarrier::MarkingSlowFromCppHeapWrappable(
 #endif  // V8_COMPRESS_POINTERS
 
   if (object) {
-    CppHeap::From(heap->cpp_heap())->WriteBarrier(object);
+    heap->cpp_heap()->WriteBarrier(object);
   }
 }
 
 // static
 void WriteBarrier::GenerationalBarrierForCppHeapPointerSlow(
     Heap* heap, Tagged<CppHeapPointerWrapperObjectT> host, void* value) {
-  auto* cpp_heap = heap->cpp_heap();
-  v8::internal::CppHeap::From(cpp_heap)->RememberCrossHeapReferenceIfNeeded(
-      host, value);
+  heap->cpp_heap()->RememberCrossHeapReferenceIfNeeded(host, value);
 }
 
 void WriteBarrier::MarkingSlow(Tagged<InstructionStream> host,
