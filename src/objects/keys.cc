@@ -363,6 +363,7 @@ void FastKeyAccumulator::Prepare() {
       !IsCustomElementsReceiverMap(receiver_->map());
   Tagged<JSReceiver> last_prototype;
   may_have_elements_ = MayHaveElements(*receiver_);
+  bool can_use_prototype_info_cache = true;
   for (PrototypeIterator iter(isolate_, *receiver_); !iter.IsAtEnd();
        iter.Advance()) {
     Tagged<JSReceiver> current = iter.GetCurrent<JSReceiver>();
@@ -374,11 +375,15 @@ void FastKeyAccumulator::Prepare() {
     }
     bool has_no_properties = CheckAndInitializeEmptyEnumCache(current);
     if (has_no_properties) continue;
+    if (IsSpecialReceiverMap(current->map())) [[unlikely]] {
+      can_use_prototype_info_cache = false;
+    }
     last_prototype = current;
     has_empty_prototype_ = false;
   }
   // Check if we should try to create/use prototype info cache.
-  try_prototype_info_cache_ = TryPrototypeInfoCache(receiver_);
+  try_prototype_info_cache_ =
+      can_use_prototype_info_cache && TryPrototypeInfoCache(receiver_);
   if (has_prototype_info_cache_) return;
   if (has_empty_prototype_) {
     has_initialized_and_usable_enum_cache_ =

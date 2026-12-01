@@ -86,6 +86,45 @@ TEST_F(InterceptorTest, GetPropertyDescriptorWithObjectPrototypeProps) {
 
 namespace {
 
+// Calls the function passed as data and reports no keys.
+void NamedEnumeratorCallingData(const PropertyCallbackInfo<Array>& info) {
+  v8::Isolate* isolate = info.GetIsolate();
+  Local<Function> callback = info.Data().As<Value>().As<Function>();
+  callback
+      ->Call(isolate->GetCurrentContext(), v8::Undefined(isolate), 0, nullptr)
+      .ToLocalChecked();
+}
+
+}  // namespace
+
+TEST_F(InterceptorTest, ForInWithNamedEnumeratorMutatingReceiver) {
+  v8::HandleScope scope(isolate());
+
+  Local<Value> callback = RunJS("(function() { delete receiver.b; })");
+  Local<FunctionTemplate> tmpl = FunctionTemplate::New(isolate());
+  tmpl->InstanceTemplate()->SetHandler(
+      NamedPropertyHandlerConfiguration(NamedGetter, nullptr, nullptr, nullptr,
+                                        NamedEnumeratorCallingData, callback));
+
+  Local<Function> ctor = tmpl->GetFunction(context()).ToLocalChecked();
+  Local<Object> obj = ctor->NewInstance(context()).ToLocalChecked();
+  SetGlobalProperty("obj", obj);
+
+  // The enumerator normalizes the receiver while the keys of its prototype
+  // chain are collected. The remaining own property must still be enumerated.
+  v8::String::Utf8Value keys(isolate(), RunJS(R"(
+      Object.setPrototypeOf(obj, {p: 1});
+      var receiver = {a: 1, b: 2};
+      Object.setPrototypeOf(receiver, obj);
+      var keys = [];
+      for (var key in receiver) keys.push(key);
+      keys.join();
+    )"));
+  EXPECT_STREQ("a,p", *keys);
+}
+
+namespace {
+
 struct InterceptorData {
   int call_count = 0;
   std::vector<int> items = {11, 22, 33};
