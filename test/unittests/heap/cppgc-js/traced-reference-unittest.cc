@@ -11,6 +11,7 @@
 #include "include/v8-traced-handle.h"
 #include "src/api/api-inl.h"
 #include "src/base/platform/platform.h"
+#include "src/execution/isolate-inl.h"
 #include "src/handles/global-handles.h"
 #include "src/heap/cppgc-internal/marker.h"
 #include "src/heap/cppgc-internal/visitor.h"
@@ -488,15 +489,17 @@ namespace {
 class ConcurrentMarkerThread final : public v8::base::Thread {
  public:
   ConcurrentMarkerThread(
-      cppgc::Visitor& visitor,
+      Isolate* isolate, cppgc::Visitor& visitor,
       const std::vector<v8::TracedReference<v8::Object>>& refs,
       std::atomic<bool>& stop)
       : v8::base::Thread(Options("ConcurrentMarkerThread")),
+        isolate_(isolate),
         visitor_(visitor),
         refs_(refs),
         stop_(stop) {}
 
   void Run() override {
+    SetCurrentIsolateScope isolate_scope(isolate_);
     while (!stop_.load(std::memory_order_relaxed)) {
       for (const auto& ref : refs_) {
         visitor_.Trace(ref);
@@ -505,6 +508,7 @@ class ConcurrentMarkerThread final : public v8::base::Thread {
   }
 
  private:
+  Isolate* isolate_;
   cppgc::Visitor& visitor_;
   const std::vector<v8::TracedReference<v8::Object>>& refs_;
   std::atomic<bool>& stop_;
@@ -534,8 +538,8 @@ TEST_F(TracedReferenceUnifiedHeapTest, Regress40059554) {
   SimulateIncrementalMarking(false);
 
   std::atomic<bool> stop{false};
-  ConcurrentMarkerThread marker_thread(cpp_heap().AsBase().marker()->Visitor(),
-                                       refs, stop);
+  ConcurrentMarkerThread marker_thread(
+      i_isolate(), cpp_heap().AsBase().marker()->Visitor(), refs, stop);
   CHECK(marker_thread.Start());
 
   // Create new references while the concurrent marker is already active. This

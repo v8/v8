@@ -83,8 +83,10 @@ v8::VirtualAddressSpace* GetPlatformVirtualAddressSpace() {
 
 #ifdef V8_ENABLE_SANDBOX
 v8::PageAllocator* GetSandboxPageAllocator() {
-  CHECK(Sandbox::current()->is_initialized());
-  return Sandbox::current()->page_allocator();
+  Sandbox* sandbox = Sandbox::current();
+  CHECK_NOT_NULL(sandbox);
+  CHECK(sandbox->is_initialized());
+  return sandbox->page_allocator();
 }
 #endif
 

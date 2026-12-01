@@ -124,12 +124,6 @@ ConcurrentUnifiedHeapMarkingVisitor::ConcurrentUnifiedHeapMarkingVisitor(
   // are not yet attached to an Isolate.
   if (v8_heap) {
     current_isolate_scope_.emplace(v8_heap->isolate());
-#ifdef V8_COMPRESS_POINTERS_IN_MULTIPLE_CAGES
-    // This method might be called on a thread that's not bound to any Isolate
-    // and thus IsolateGroup::current could be unset.
-    saved_isolate_group_ = IsolateGroup::current();
-    IsolateGroup::set_current(v8_heap->isolate()->isolate_group());
-#endif
   }
 }
 
@@ -137,9 +131,6 @@ ConcurrentUnifiedHeapMarkingVisitor::~ConcurrentUnifiedHeapMarkingVisitor() {
   if (local_marking_worklist_) {
     local_marking_worklist_->Publish();
   }
-#ifdef V8_COMPRESS_POINTERS_IN_MULTIPLE_CAGES
-  IsolateGroup::set_current(saved_isolate_group_);
-#endif
 }
 
 bool ConcurrentUnifiedHeapMarkingVisitor::DeferTraceToMutatorThreadIfConcurrent(

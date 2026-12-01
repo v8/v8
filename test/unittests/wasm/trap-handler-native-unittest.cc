@@ -2,6 +2,8 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <optional>
+
 #include "include/v8config.h"
 
 #if V8_OS_LINUX || V8_OS_FREEBSD
@@ -97,6 +99,7 @@ class TrapHandlerTest : public TestWithPlatform,
 
     isolate_ = v8::Isolate::New(create_params);
     CHECK_NOT_NULL(isolate_);
+    isolate_scope_.emplace(isolate_);
 
     backing_store_ = BackingStore::AllocateWasmMemory(
         i_isolate(), 1, 1, WasmMemoryFlag::kWasmMemory32, SharedFlag{false});
@@ -146,6 +149,7 @@ class TrapHandlerTest : public TestWithPlatform,
     buffer_.reset();
     recovery_buffer_.reset();
     backing_store_.reset();
+    isolate_scope_.reset();
     isolate_->Dispose();
     delete array_buffer_allocator_;
 
@@ -283,6 +287,7 @@ class TrapHandlerTest : public TestWithPlatform,
   // The array buffer allocator and the isolate used in the tests.
   v8::ArrayBuffer::Allocator* array_buffer_allocator_;
   v8::Isolate* isolate_;
+  std::optional<v8::Isolate::Scope> isolate_scope_;
 
   // The backing store used for testing the trap handler.
   std::unique_ptr<BackingStore> backing_store_;
