@@ -244,7 +244,7 @@ void Script::InitLineEndsInternal(IsolateT* isolate,
 void Script::SetSource(Isolate* isolate, DirectHandle<Script> script,
                        DirectHandle<String> source) {
   script->set_source(*source);
-  if (isolate->NeedsSourcePositions()) {
+  if (isolate->NeedsSourcePositionsAndLineEnds()) {
     InitLineEnds(isolate, script);
   } else if (script->line_ends() ==
              ReadOnlyRoots(isolate).empty_fixed_array()) {

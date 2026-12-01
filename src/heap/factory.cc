@@ -1906,7 +1906,8 @@ void Factory::ProcessNewScript(DirectHandle<Script> script,
                                     AllocationType::kOld);
     isolate()->heap()->set_script_list(*scripts);
   }
-  if (IsString(script->source()) && isolate()->NeedsSourcePositions()) {
+  if (IsString(script->source()) &&
+      isolate()->NeedsSourcePositionsAndLineEnds()) {
     Script::InitLineEnds(isolate(), script);
   }
   LOG(isolate(), ScriptEvent(script_event_type, script_id));

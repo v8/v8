@@ -2167,7 +2167,7 @@ TEST_F(SerializeTest, CodeSerializerSkipsScriptCachedFields) {
   DirectHandle<Script> deserialized_script(Cast<Script>(deserialized->script()),
                                            isolate);
   EXPECT_NE(*deserialized_script, *script);
-  if (!isolate->NeedsSourcePositions()) {
+  if (!isolate->NeedsSourcePositionsAndLineEnds()) {
     EXPECT_FALSE(deserialized_script->has_line_ends());
   }
   EXPECT_TRUE(

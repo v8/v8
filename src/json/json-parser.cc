@@ -598,7 +598,8 @@ void JsonParser<Char>::ReportUnexpectedToken(
   }
 
   Handle<Script> script(factory->NewScript(original_source_));
-  DCHECK_IMPLIES(isolate_->NeedsSourcePositions(), script->has_line_ends());
+  DCHECK_IMPLIES(isolate_->NeedsSourcePositionsAndLineEnds(),
+                 script->has_line_ends());
   if (script_details_.has_value()) {
     const ScriptDetails& details = script_details_.value();
     DisallowGarbageCollection no_gc;

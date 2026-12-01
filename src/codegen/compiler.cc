@@ -1474,9 +1474,9 @@ void FinalizeUnoptimizedCompilation(
     compile_state->pending_error_handler()->ReportWarnings(isolate, script);
   }
 
-  bool need_source_positions =
-      v8_flags.stress_lazy_source_positions ||
-      (!flags.collect_source_positions() && isolate->NeedsSourcePositions());
+  bool need_source_positions = v8_flags.stress_lazy_source_positions ||
+                               (!flags.collect_source_positions() &&
+                                isolate->NeedsSourcePositionsAndLineEnds());
 
   for (const auto& finalize_data : finalize_unoptimized_compilation_data_list) {
     DirectHandle<SharedFunctionInfo> shared_info =
@@ -1560,7 +1560,8 @@ void FinalizeUnoptimizedScriptCompilation(
   StressLazy(isolate, script);
 
   script->set_compilation_state(Script::CompilationState::kCompiled);
-  DCHECK_IMPLIES(isolate->NeedsSourcePositions(), script->has_line_ends());
+  DCHECK_IMPLIES(isolate->NeedsSourcePositionsAndLineEnds(),
+                 script->has_line_ends());
 }
 
 void CompileAllWithBaseline(Isolate* isolate,
@@ -2880,7 +2881,7 @@ Handle<SharedFunctionInfo> BackgroundMergeTask::CompleteMergeInForeground(
 
   state_ = kDone;
 
-  if (isolate->NeedsSourcePositions()) {
+  if (isolate->NeedsSourcePositionsAndLineEnds()) {
     Script::InitLineEnds(isolate, old_script);
     SharedFunctionInfo::EnsureSourcePositionsAvailable(isolate, result);
   }

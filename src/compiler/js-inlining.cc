@@ -760,7 +760,7 @@ Reduction JSInliner::ReduceJSCall(Node* node) {
           broker()->local_isolate_or_isolate())) {
     // This case is expected to be very rare, since we generate source
     // positions for all functions when debugging or profiling are turned
-    // on (see Isolate::NeedsDetailedOptimizedCodeLineInfo). Source
+    // on (see Isolate::NeedsSourcePositionTables). Source
     // positions should only be missing here if there is a race between 1)
     // enabling/disabling the debugger/profiler, and 2) this compile job.
     // In that case, we simply don't inline.

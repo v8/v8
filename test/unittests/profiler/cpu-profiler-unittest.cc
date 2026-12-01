@@ -4649,12 +4649,12 @@ TEST_F(CpuProfilerUninitializedTest, DetailedSourcePositionAPI) {
     v8::Context::Scope context_scope(context);
     i::Isolate* i_isolate = reinterpret_cast<i::Isolate*>(isolate);
 
-    CHECK(!i_isolate->NeedsDetailedOptimizedCodeLineInfo());
+    CHECK(!i_isolate->NeedsSourcePositionTables());
 
     int non_detailed_positions = GetSourcePositionEntryCount(i_isolate, source);
 
     v8::CpuProfiler::UseDetailedSourcePositionsForProfiling(isolate);
-    CHECK(i_isolate->NeedsDetailedOptimizedCodeLineInfo());
+    CHECK(i_isolate->NeedsSourcePositionTables());
 
     int detailed_positions = GetSourcePositionEntryCount(i_isolate, source);
 
@@ -4702,7 +4702,7 @@ TEST_F(CpuProfilerUninitializedTest, DetailedSourcePositionAPI_Inlining) {
     v8::Context::Scope context_scope(context);
     i::Isolate* i_isolate = reinterpret_cast<i::Isolate*>(isolate);
 
-    CHECK(!i_isolate->NeedsDetailedOptimizedCodeLineInfo());
+    CHECK(!i_isolate->NeedsSourcePositionTables());
 
     int non_detailed_positions =
         GetSourcePositionEntryCount(i_isolate, source, EntryCountMode::kAll);
@@ -4710,7 +4710,7 @@ TEST_F(CpuProfilerUninitializedTest, DetailedSourcePositionAPI_Inlining) {
         i_isolate, source, EntryCountMode::kOnlyInlined);
 
     v8::CpuProfiler::UseDetailedSourcePositionsForProfiling(isolate);
-    CHECK(i_isolate->NeedsDetailedOptimizedCodeLineInfo());
+    CHECK(i_isolate->NeedsSourcePositionTables());
 
     int detailed_positions =
         GetSourcePositionEntryCount(i_isolate, source, EntryCountMode::kAll);

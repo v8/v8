@@ -1615,13 +1615,17 @@ class V8_EXPORT_PRIVATE Isolate final : private HiddenFactory {
 
   bool initialized_from_snapshot() { return initialized_from_snapshot_; }
 
-  bool NeedsSourcePositions() const;
+  // Returns true if source positions and eager Script line ends computation
+  // are needed. Implies NeedsSourcePositionTables().
+  bool NeedsSourcePositionsAndLineEnds() const;
 
   bool IsLoggingCodeCreation() const;
 
   bool AllowsCodeCompaction() const;
 
-  bool NeedsDetailedOptimizedCodeLineInfo() const;
+  // Returns true if source position tables are needed for bytecode and
+  // optimized code (without necessarily eagerly computing Script line ends).
+  bool NeedsSourcePositionTables() const;
 
   bool is_best_effort_code_coverage() const {
     return code_coverage_mode() == debug::CoverageMode::kBestEffort;

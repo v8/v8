@@ -319,7 +319,7 @@ void DeserializeTest::RunDuringOffThreadDeserialize(const Action& action) {
   // Check that `action` left the then-unfinalized script untouched: no line
   // ends and no source positions were computed for it early.
   i::DirectHandle<i::JSFunction> foo = GetGlobalJSFunction("foo");
-  if (!i_isolate->NeedsSourcePositions() &&
+  if (!i_isolate->NeedsSourcePositionsAndLineEnds() &&
       !i_isolate->IsLoggingCodeCreation()) {
     CHECK(!i::Cast<i::Script>(foo->shared()->script())->has_line_ends());
     if (i::v8_flags.enable_lazy_source_positions &&

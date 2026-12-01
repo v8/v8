@@ -6966,8 +6966,9 @@ bool Isolate::use_optimizer() {
          CpuFeatures::SupportsOptimizer() && !is_precise_count_code_coverage();
 }
 
-bool Isolate::NeedsDetailedOptimizedCodeLineInfo() const {
-  return NeedsSourcePositions() || detailed_source_positions_for_profiling();
+bool Isolate::NeedsSourcePositionTables() const {
+  return NeedsSourcePositionsAndLineEnds() ||
+         detailed_source_positions_for_profiling();
 }
 
 bool Isolate::IsLoggingCodeCreation() const {
@@ -6980,7 +6981,7 @@ bool Isolate::AllowsCodeCompaction() const {
   return v8_flags.compact_code_space && logger()->allows_code_compaction();
 }
 
-bool Isolate::NeedsSourcePositions() const {
+bool Isolate::NeedsSourcePositionsAndLineEnds() const {
   return
       // Static conditions.
       v8_flags.trace_deopt || v8_flags.trace_turbo ||

@@ -45,7 +45,7 @@ OptimizedCompilationInfo::OptimizedCompilationInfo(
   // Collect source positions for optimized code when profiling or if debugger
   // is active, to be able to get more precise source positions at the price of
   // more memory consumption.
-  if (isolate->NeedsDetailedOptimizedCodeLineInfo()) {
+  if (isolate->NeedsSourcePositionTables()) {
     // We might not have source positions if collection fails (e.g. because we
     // run out of stack space).
     if (bytecode_array_->HasSourcePositionTable()) {

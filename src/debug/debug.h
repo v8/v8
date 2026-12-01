@@ -642,7 +642,7 @@ class V8_EXPORT_PRIVATE Debug {
 
   // Debugger is active, i.e. there is a debug event listener attached.
   // This field is atomic because background compilation jobs can read it
-  // through Isolate::NeedsDetailedOptimizedCodeLineInfo.
+  // through Isolate::NeedsSourcePositionTables.
   std::atomic<bool> is_active_;
   // Debugger needs to be notified on every new function call.
   // Used for stepping and read-only checks

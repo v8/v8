@@ -146,7 +146,7 @@ MaglevCompilationInfo::MaglevCompilationInfo(
                                        : v8_flags.maglev_print_filter);
   }
 
-  collect_source_positions_ = isolate->NeedsDetailedOptimizedCodeLineInfo();
+  collect_source_positions_ = isolate->NeedsSourcePositionTables();
 }
 
 MaglevCompilationInfo::~MaglevCompilationInfo() {
