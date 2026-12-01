@@ -4,7 +4,7 @@ Version: N/A
 Revision: 42e892d96e47b1f6e29844cc705e148ec4856448
 Update Mechanism: Manual
 License: JsonCPP
-License File: src/LICENSE
+License File: //third_party/jsoncpp/src/LICENSE
 Security Critical: yes
 Shipped: yes
 
