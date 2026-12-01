@@ -15,7 +15,12 @@
 
 #include "experimental/redline/base/log.h"
 #include "experimental/redline/commands/selftest_wasm_helpers.h"
+#include "experimental/redline/core/builder.h"
+#include "experimental/redline/core/environment.h"
 #include "experimental/redline/core/random.h"
+#include "experimental/redline/fast/parser.h"
+#include "experimental/redline/fast/printer.h"
+#include "experimental/redline/mutators/wasm_drive_helpers.h"
 #include "experimental/redline/wasm/body_edit.h"
 #include "experimental/redline/wasm/inline_edit.h"
 #include "experimental/redline/wasm/module_edit.h"
@@ -641,6 +646,59 @@ void CheckInlineEditGuards(Checker* checker) {
                    aerr.c_str()));
 }
 
+void CheckDriveHelpersGuards(Checker* checker) {
+  std::string aerr;
+  const std::vector<uint8_t> mixed_str_mod = {
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x04, 0x01,
+      0x60, 0x00, 0x00, 0x02, 0x13, 0x02, 0x03, 'e',  'n',  'v',  0x01,
+      's',  0x03, 0x64, 0x6f, 0x00, 0x03, 'e',  'n',  'v',  0x01, 'f',
+      0x00, 0x00, 0x03, 0x02, 0x01, 0x00, 0x07, 0x05, 0x01, 0x01, 'e',
+      0x00, 0x01, 0x0a, 0x04, 0x01, 0x02, 0x00, 0x0b};
+  const std::vector<uint8_t> nullable_str_mod = {
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x04, 0x01,
+      0x60, 0x00, 0x00, 0x02, 0x08, 0x01, 0x01, 'c',  0x01, 's',  0x03,
+      0x6f, 0x00, 0x03, 0x02, 0x01, 0x00, 0x07, 0x05, 0x01, 0x01, 'e',
+      0x00, 0x00, 0x0a, 0x04, 0x01, 0x02, 0x00, 0x0b};
+  auto ma_mixed = wasm::AnalyzeModule(mixed_str_mod, &aerr);
+  auto ma_null = wasm::AnalyzeModule(nullable_str_mod, &aerr);
+  const bool opts_ok =
+      ma_mixed != nullptr &&
+      wasm_drive::DetectCompileOptions(*ma_mixed)
+          .string_constants_module.empty() &&
+      ma_null != nullptr &&
+      wasm_drive::DetectCompileOptions(*ma_null).string_constants_module ==
+          "c" &&
+      !wasm_drive::IsJsCompatibleValueType(
+          wasm::ValueType::IndexedRef(9999, true), *ma_null);
+  const std::vector<uint8_t> mem_imp_mod = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00,
+                                            0x00, 0x00, 0x02, 0x08, 0x01, 0x01,
+                                            'm',  0x01, 'p',  0x02, 0x00, 0x02};
+  auto ma_mem = wasm::AnalyzeModule(mem_imp_mod, &aerr);
+  fast::ParseError tmp_err;
+  auto tmp_tree = fast::Parser::ParseScript("", fast::ParseOptions{}, &tmp_err);
+  const Environment& env = Environment::Default();
+  Random rng_rt(77);
+  std::string rt_js;
+  if (tmp_tree != nullptr && ma_mem != nullptr) {
+    Builder rt_b(tmp_tree.get(), &rng_rt, &env);
+    std::vector<double> nums = {0.0, 1.0};
+    wasm_drive::JsValuePool pool{*ma_mem, nums, true, {}, {}, {}};
+    wasm_drive::RuntimeImportOptions ropts;
+    ropts.max_memory_pages = -5;
+    ropts.max_table_size = -5;
+    ropts.grow_delta = -5;
+    wasm_drive::BuiltImportObject built =
+        wasm_drive::BuildRuntimeImports(rt_b, pool, {}, ropts);
+    for (fast::Statement* st : built.setup_stmts) {
+      rt_js += fast::Print(st) + "\n";
+    }
+  }
+  const bool bounds_ok = rt_js.find("4294967") == std::string::npos &&
+                         rt_js.find("initial: 0") != std::string::npos;
+  checker->Check("wasm drive helpers: options and negative bounds hold",
+                 opts_ok && bounds_ok);
+}
+
 }  // namespace
 
 void RunWasmWireChecks(Checker* checker) {
@@ -650,6 +708,7 @@ void RunWasmWireChecks(Checker* checker) {
   CheckMinKeptGlobalsAndFunctionsCases(checker);
   CheckOpcodeFlagsAndSafety(checker);
   CheckInlineEditGuards(checker);
+  CheckDriveHelpersGuards(checker);
 }
 
 }  // namespace redline

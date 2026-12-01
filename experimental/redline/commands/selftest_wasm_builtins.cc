@@ -22,6 +22,7 @@
 #include "experimental/redline/exec/runner.h"
 #include "experimental/redline/fast/ast.h"
 #include "experimental/redline/mutators/mutator.h"
+#include "experimental/redline/mutators/wasm_drive_helpers.h"
 #include "experimental/redline/mutators/wasm_insert.h"
 #include "experimental/redline/wasm/body_edit.h"
 #include "experimental/redline/wasm/opcodes.h"
@@ -761,8 +762,11 @@ void RunWasmBuiltinsChecks(Checker* checker) {
       AppendWasmSection(&mod, 10, code_sec);
 
       std::shared_ptr<const wasm::ModuleAnalysis> ma = mgr.Analyze(mod);
-      const bool str_mod_ok = ma != nullptr && ma->functions.size() == 1 &&
-                              ma->StringConstantsModule() == "str_consts";
+      const bool str_mod_ok =
+          ma != nullptr && ma->functions.size() == 1 &&
+          ma->StringConstantsModule() == "str_consts" &&
+          wasm_drive::DetectCompileOptions(*ma).string_constants_module ==
+              "str_consts";
       checker->Check(
           "wasm builtins: StringConstantsModule skips wasm:* builtin "
           "namespaces",
