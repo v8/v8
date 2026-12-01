@@ -274,22 +274,12 @@ class InternalizedStringKey final : public StringTableKey {
                                    !shape.IsUncachedExternal() &&
                                    !isolate->is_executing_api_interrupt();
     if (can_move_resource && shape.IsExternalOneByte()) {
-      // Shared external strings are always in-place internalizable.
-      // If this assumption is invalidated in the future, make sure that we
-      // fully initialize (copy contents) for shared external strings, as the
-      // original string is not transitioned to a ThinString (setting the
-      // resource) immediately.
       DCHECK(!shape.IsShared());
       internalized_string_ =
           isolate->factory()->InternalizeExternalString<ExternalOneByteString>(
               string_);
     } else if (can_move_resource && shape.IsExternalTwoByte() &&
                !known_one_byte_content) {
-      // Shared external strings are always in-place internalizable.
-      // If this assumption is invalidated in the future, make sure that we
-      // fully initialize (copy contents) for shared external strings, as the
-      // original string is not transitioned to a ThinString (setting the
-      // resource) immediately.
       // External two-byte strings whose content fits in one byte fall through
       // to NewInternalizedStringImpl below, which allocates a SeqOneByteString.
       // The original external resource stays alive on the source string until

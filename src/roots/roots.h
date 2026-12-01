@@ -221,12 +221,6 @@ class RootVisitor;
     UncachedExternalOneByteStringMap)                                          \
   V(Map, shared_seq_one_byte_string_map, SharedSeqOneByteStringMap)            \
   V(Map, shared_seq_two_byte_string_map, SharedSeqTwoByteStringMap)            \
-  V(Map, shared_external_one_byte_string_map, SharedExternalOneByteStringMap)  \
-  V(Map, shared_external_two_byte_string_map, SharedExternalTwoByteStringMap)  \
-  V(Map, shared_uncached_external_one_byte_string_map,                         \
-    SharedUncachedExternalOneByteStringMap)                                    \
-  V(Map, shared_uncached_external_two_byte_string_map,                         \
-    SharedUncachedExternalTwoByteStringMap)                                    \
   /* Oddball maps */                                                           \
   V(Map, undefined_map, UndefinedMap)                                          \
   V(Map, null_map, NullMap)                                                    \

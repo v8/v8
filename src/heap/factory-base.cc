@@ -1397,11 +1397,9 @@ MaybeDirectHandle<Map> FactoryBase<Impl>::GetInPlaceInternalizedStringMap(
     case SHARED_SEQ_ONE_BYTE_STRING_TYPE:
       map = internalized_one_byte_string_map();
       break;
-    case SHARED_EXTERNAL_TWO_BYTE_STRING_TYPE:
     case EXTERNAL_TWO_BYTE_STRING_TYPE:
       map = external_internalized_two_byte_string_map();
       break;
-    case SHARED_EXTERNAL_ONE_BYTE_STRING_TYPE:
     case EXTERNAL_ONE_BYTE_STRING_TYPE:
       map = external_internalized_one_byte_string_map();
       break;

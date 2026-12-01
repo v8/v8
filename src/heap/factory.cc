@@ -1299,18 +1299,6 @@ StringTransitionStrategy Factory::ComputeSharingStrategyForString(
     case SEQ_ONE_BYTE_STRING_TYPE:
       *shared_map = shared_seq_one_byte_string_map();
       return StringTransitionStrategy::kInPlace;
-    case EXTERNAL_TWO_BYTE_STRING_TYPE:
-      *shared_map = shared_external_two_byte_string_map();
-      return StringTransitionStrategy::kInPlace;
-    case EXTERNAL_ONE_BYTE_STRING_TYPE:
-      *shared_map = shared_external_one_byte_string_map();
-      return StringTransitionStrategy::kInPlace;
-    case UNCACHED_EXTERNAL_TWO_BYTE_STRING_TYPE:
-      *shared_map = shared_uncached_external_two_byte_string_map();
-      return StringTransitionStrategy::kInPlace;
-    case UNCACHED_EXTERNAL_ONE_BYTE_STRING_TYPE:
-      *shared_map = shared_uncached_external_one_byte_string_map();
-      return StringTransitionStrategy::kInPlace;
     default:
       return StringTransitionStrategy::kCopy;
   }

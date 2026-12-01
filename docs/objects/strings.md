@@ -41,7 +41,7 @@ Bit:   6                      5             4                   3          2   1
 3. **Bit 4: Uncached External String (`kUncachedExternalStringMask = 1 << 4 = 0x10`)**:
    - `kUncachedExternalStringTag = 0x10`: Set on `ExternalString` instances whose C++ resource data pointer is not cached directly inside the V8 heap object (requiring a virtual call `resource()->data()`).
 4. **Bit 5: Shared String (`kSharedStringMask = 1 << 5 = 0x20`)**:
-   - `kSharedStringTag = 0x20`: Set when the string resides in the shared heap (`SharedSpace` or `ReadOnlySpace`) and can be accessed concurrently across multiple worker isolates (`JSAtomics` / shared structs). Only sequential and external strings can be shared (`SHARED_SEQ_*`, `SHARED_EXTERNAL_*`).
+   - `kSharedStringTag = 0x20`: Set when the string resides in the shared heap (`SharedSpace` or `ReadOnlySpace`) and can be accessed concurrently across multiple worker isolates (`JSAtomics` / shared structs). Only sequential strings can be shared (`SHARED_SEQ_*`).
 5. **Bit 6: Not Internalized (`kIsNotInternalizedMask = 1 << 6 = 0x40`)**:
    - `kInternalizedTag = 0x0`: The string is canonicalized in the `StringTable`. Only `SeqString` and `ExternalString` instances can be internalized.
    - `kNotInternalizedTag = 0x40`: Normal (non-internalized) string.

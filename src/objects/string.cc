@@ -209,39 +209,25 @@ Tagged<Map> ComputeExternalStringMap(Isolate* isolate, Tagged<String> string,
                                      int size) {
   ReadOnlyRoots roots(isolate);
   StringShape shape(string);
+  DCHECK(!shape.IsShared());
   const bool is_internalized = shape.IsInternalized();
-  const bool is_shared = shape.IsShared();
   if constexpr (is_one_byte) {
     if (size < static_cast<int>(sizeof(ExternalString))) {
-      if (is_internalized) {
-        return roots.uncached_external_internalized_one_byte_string_map();
-      } else {
-        return is_shared ? roots.shared_uncached_external_one_byte_string_map()
-                         : roots.uncached_external_one_byte_string_map();
-      }
+      return is_internalized
+                 ? roots.uncached_external_internalized_one_byte_string_map()
+                 : roots.uncached_external_one_byte_string_map();
     } else {
-      if (is_internalized) {
-        return roots.external_internalized_one_byte_string_map();
-      } else {
-        return is_shared ? roots.shared_external_one_byte_string_map()
-                         : roots.external_one_byte_string_map();
-      }
+      return is_internalized ? roots.external_internalized_one_byte_string_map()
+                             : roots.external_one_byte_string_map();
     }
   } else {
     if (size < static_cast<int>(sizeof(ExternalString))) {
-      if (is_internalized) {
-        return roots.uncached_external_internalized_two_byte_string_map();
-      } else {
-        return is_shared ? roots.shared_uncached_external_two_byte_string_map()
-                         : roots.uncached_external_two_byte_string_map();
-      }
+      return is_internalized
+                 ? roots.uncached_external_internalized_two_byte_string_map()
+                 : roots.uncached_external_two_byte_string_map();
     } else {
-      if (is_internalized) {
-        return roots.external_internalized_two_byte_string_map();
-      } else {
-        return is_shared ? roots.shared_external_two_byte_string_map()
-                         : roots.external_two_byte_string_map();
-      }
+      return is_internalized ? roots.external_internalized_two_byte_string_map()
+                             : roots.external_two_byte_string_map();
     }
   }
 }

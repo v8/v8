@@ -242,11 +242,8 @@ inline bool StringShape::IsValidFor(Tagged<String> string) const {
   // conversion from shared to internalized. Make sure that the two shapes are
   // compatible.
 #if V8_STATIC_ROOTS_BOOL
-  // Since the two maps are not equal, one must be a shared string and the
-  // other an internalized string, in exactly that combination. All other
-  // properties (sequential vs external, one vs two byte) should be the same.
-  // The following transitions are the only possible ones -- in particular,
-  // shared uncached external strings cannot be internalized in-place.
+  // Since the two maps are not equal, one must be a shared sequential string
+  // and the other a sequential internalized string, with the same encoding.
   Tagged_t before_map_val = V8HeapCompressionScheme::CompressObject(map_.ptr());
   Tagged_t after_map_val = V8HeapCompressionScheme::CompressObject(map.ptr());
   if (before_map_val == StaticReadOnlyRoot::kSharedSeqOneByteStringMap) {
@@ -255,20 +252,11 @@ inline bool StringShape::IsValidFor(Tagged<String> string) const {
   if (before_map_val == StaticReadOnlyRoot::kSharedSeqTwoByteStringMap) {
     return after_map_val == StaticReadOnlyRoot::kInternalizedTwoByteStringMap;
   }
-  if (before_map_val == StaticReadOnlyRoot::kSharedExternalOneByteStringMap) {
-    return after_map_val ==
-           StaticReadOnlyRoot::kExternalInternalizedOneByteStringMap;
-  }
-  if (before_map_val == StaticReadOnlyRoot::kSharedExternalTwoByteStringMap) {
-    return after_map_val ==
-           StaticReadOnlyRoot::kExternalInternalizedTwoByteStringMap;
-  }
   return false;
 #else
-  // Since the two types are not equal, one must be a shared string and the
-  // other an internalized string, in exactly that combination. All other
-  // properties (sequential vs external, one vs two byte) should be the same,
-  // so the XOR of the two instance types should be precisely
+  // Since the two types are not equal, one must be a shared sequential string
+  // and the other a sequential internalized string, with the same encoding, so
+  // the XOR of the two instance types should be precisely
   // `kSharedStringTag | kNotInternalizedTag`.
   static_assert(
       (INTERNALIZED_ONE_BYTE_STRING_TYPE ^ SHARED_SEQ_ONE_BYTE_STRING_TYPE) ==
@@ -1895,8 +1883,6 @@ bool String::IsInPlaceInternalizable(InstanceType instance_type) {
     case SHARED_SEQ_ONE_BYTE_STRING_TYPE:
     case EXTERNAL_TWO_BYTE_STRING_TYPE:
     case EXTERNAL_ONE_BYTE_STRING_TYPE:
-    case SHARED_EXTERNAL_TWO_BYTE_STRING_TYPE:
-    case SHARED_EXTERNAL_ONE_BYTE_STRING_TYPE:
       return true;
     default:
       return false;
