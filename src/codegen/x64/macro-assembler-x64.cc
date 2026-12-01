@@ -3750,6 +3750,7 @@ void MacroAssembler::CallBuiltin(Builtin builtin) {
       Call(BuiltinEntry(builtin), RelocInfo::OFF_HEAP_TARGET);
       break;
     case BuiltinCallJumpMode::kPCRelative:
+      AssertSpAlignedForCall();
       near_call(static_cast<intptr_t>(builtin), RelocInfo::NEAR_BUILTIN_ENTRY);
       break;
     case BuiltinCallJumpMode::kIndirect:
@@ -3757,6 +3758,7 @@ void MacroAssembler::CallBuiltin(Builtin builtin) {
       break;
     case BuiltinCallJumpMode::kForMksnapshot: {
       Handle<Code> code = isolate()->builtins()->code_handle(builtin);
+      AssertSpAlignedForCall();
       call(code, RelocInfo::CODE_TARGET);
       break;
     }
@@ -4369,9 +4371,26 @@ void MacroAssembler::CanonicalizeNaN(const DoubleRegister dst,
 #ifdef V8_ENABLE_DEBUG_CODE
 
 void MacroAssembler::AssertSpAlignedForCall() {
-  if (V8_X64_16BYTE_STACK_ALIGNMENT_BOOL && v8_flags.debug_code) {
+  if (V8_X64_16BYTE_STACK_ALIGNMENT_BOOL && v8_flags.debug_code &&
+      !skip_sp_alignment_check_for_call_) {
     CheckStackAlignment();
   }
+}
+
+void MacroAssembler::AssertFpAligned() {
+  if (!V8_X64_16BYTE_STACK_ALIGNMENT_BOOL || !v8_flags.debug_code) return;
+  ASM_CODE_COMMENT(this);
+  // This is used in the frame setup helpers (EnterFrame, Prologue, ...), which
+  // otherwise preserve EFLAGS, so preserve them here too. pushfq moves rsp but
+  // not rbp, so the test below is not affected by it.
+  static_assert(kSystemPointerSize == 8);
+  Label ok;
+  pushfq();
+  testq(rbp, Immediate(2 * kSystemPointerSize - 1));
+  j(zero, &ok, Label::kNear);
+  int3();
+  bind(&ok);
+  popfq();
 }
 
 void MacroAssembler::AssertFPCRState() {
@@ -4931,6 +4950,7 @@ void MacroAssembler::StubPrologue(StackFrame::Type type) {
   ASM_CODE_COMMENT(this);
   pushq(rbp);  // Caller's frame pointer.
   movq(rbp, rsp);
+  AssertFpAligned();
   Push(Immediate(StackFrame::TypeToMarker(type)));
 }
 
@@ -4938,6 +4958,7 @@ void MacroAssembler::Prologue() {
   ASM_CODE_COMMENT(this);
   pushq(rbp);  // Caller's frame pointer.
   movq(rbp, rsp);
+  AssertFpAligned();
   Push(kContextRegister);                 // Callee's context.
   Push(kJSFunctionRegister);              // Callee's JS function.
   Push(kJavaScriptCallArgCountRegister);  // Actual argument count.
@@ -4947,6 +4968,7 @@ void MacroAssembler::EnterFrame(StackFrame::Type type) {
   ASM_CODE_COMMENT(this);
   pushq(rbp);
   movq(rbp, rsp);
+  AssertFpAligned();
   if (!StackFrame::IsJavaScript(type)) {
     static_assert(CommonFrameConstants::kContextOrFrameTypeOffset ==
                   -kSystemPointerSize);
@@ -5036,6 +5058,7 @@ void MacroAssembler::EnterExitFrame(int extra_slots,
   DCHECK_EQ(0 * kSystemPointerSize, ExitFrameConstants::kCallerFPOffset);
   pushq(rbp);
   movq(rbp, rsp);
+  AssertFpAligned();
 
   Push(Immediate(StackFrame::TypeToMarker(frame_type)));
   DCHECK_EQ(-2 * kSystemPointerSize, ExitFrameConstants::kSPOffset);

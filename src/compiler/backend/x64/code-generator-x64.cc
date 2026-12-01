@@ -8808,6 +8808,10 @@ void CodeGenerator::AssembleConstructFrame() {
     DCHECK(offset.from_frame_pointer());
     __ movq(Operand(rbp, offset.offset()), Immediate(0));
   }
+
+  // The complete frame (fixed header, spill slots, callee-saved registers and
+  // return slots) keeps rsp 16-byte aligned (16-byte stack alignment only).
+  __ AssertSpAlignedForCall();
 }
 
 void CodeGenerator::AssembleReturn(InstructionOperand* additional_pop_count) {

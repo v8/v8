@@ -24,14 +24,22 @@ void BaselineCompiler::Prologue() {
   ASM_CODE_COMMENT(&masm_);
   DCHECK_EQ(kJSFunctionRegister, kJavaScriptCallTargetRegister);
   int max_frame_size = bytecode_->max_frame_size();
-  CallBuiltin<Builtin::kBaselineOutOfLinePrologue>(
-      kContextRegister, kJSFunctionRegister, kJavaScriptCallArgCountRegister,
-      max_frame_size, kJavaScriptCallNewTargetRegister, bytecode_);
+  {
+    // BaselineOutOfLinePrologue is called before this code has a frame
+    // (rsp % 16 == 8), and builds the frame for it. Its deopt continuation
+    // (BaselineOutOfLinePrologueDeopt) is entered by the deoptimizer, not
+    // through a call, so it needs no exemption.
+    MacroAssembler::NoSpAlignmentCheckScope no_sp_alignment_check(&masm_);
+    CallBuiltin<Builtin::kBaselineOutOfLinePrologue>(
+        kContextRegister, kJSFunctionRegister, kJavaScriptCallArgCountRegister,
+        max_frame_size, kJavaScriptCallNewTargetRegister, bytecode_);
+  }
 #ifdef V8_ENABLE_CET_SHADOW_STACK
   __ MaybeEmitPlaceHolderForDeopt();
 #endif  // V8_ENABLE_CET_SHADOW_STACK
 
   PrologueFillFrame();
+  __ masm()->AssertSpAlignedForCall();
 }
 
 void BaselineCompiler::PrologueFillFrame() {

@@ -1282,6 +1282,9 @@ void Builtins::Generate_InterpreterEntryTrampoline(
     __ subq(rcx, Immediate(kSystemPointerSize));
     __ j(greater_equal, &loop_header, Label::kNear);
   }
+  // The interpreter frame (fixed header plus register file) keeps rsp 16-byte
+  // aligned (16-byte stack alignment only).
+  __ AssertSpAlignedForCall();
 
   // If the bytecode array has a valid incoming new target or generator object
   // register, initialize it with incoming value which was passed in rdx.

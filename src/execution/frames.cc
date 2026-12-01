@@ -198,6 +198,28 @@ StackFrameIterator::StackFrameIterator(Isolate* isolate,
 }
 #endif
 
+namespace {
+// With 16-byte stack alignment (V8_X64_16BYTE_STACK_ALIGNMENT), rsp is 16-byte
+// aligned at every call and every frame starts with the return address and the
+// caller's rbp, so the frame pointer of every V8 frame is 16-byte aligned.
+// Check that on every stack walk (GC, exceptions, stack traces, deopt). A
+// failure means that some code pushed an odd number of slots before a call;
+// running with --debug-code traps closer to the culprit.
+void DCheckFrameIsAligned(const StackFrame* frame) {
+#if defined(DEBUG) && V8_TARGET_ARCH_X64
+  if constexpr (V8_X64_16BYTE_STACK_ALIGNMENT_BOOL) {
+    if (frame == nullptr || frame->fp() == kNullAddress) return;
+    if (IsAligned(frame->fp(), 2 * kSystemPointerSize)) return;
+    FATAL(
+        "x64 16-byte stack alignment: misaligned frame pointer %p in frame of "
+        "type %d (pc %p)",
+        reinterpret_cast<void*>(frame->fp()), static_cast<int>(frame->type()),
+        reinterpret_cast<void*>(frame->pc()));
+  }
+#endif  // defined(DEBUG) && V8_TARGET_ARCH_X64
+}
+}  // namespace
+
 void StackFrameIterator::Advance() {
   DCHECK(!done());
   // Compute the state of the calling frame before restoring
@@ -230,6 +252,7 @@ void StackFrameIterator::Advance() {
            (frame_->type() == StackFrame::WASM_STACK_ENTRY &&
             type == StackFrame::WASM_STACK_EXIT));
     SetNewFrame(type, &state);
+    DCheckFrameIsAligned(frame_);
     return;
   }
 #endif
@@ -251,6 +274,7 @@ void StackFrameIterator::Advance() {
   }
   // Advance to the calling frame.
   SetNewFrame(type, &state);
+  DCheckFrameIsAligned(frame_);
   // When we're done iterating over the stack frames, the handler
   // chain must have been completely unwound. Except if we are only iterating
   // the first stack of the chain for wasm stack-switching.
@@ -308,6 +332,7 @@ void StackFrameIterator::Reset(ThreadLocalTop* top) {
 #endif
   handler_ = StackHandler::FromAddress(Isolate::handler(top));
   SetNewFrame(type, &state);
+  DCheckFrameIsAligned(frame_);
 }
 
 #if V8_ENABLE_WEBASSEMBLY
@@ -325,6 +350,7 @@ void StackFrameIterator::Reset(ThreadLocalTop* top, wasm::StackMemory* stack) {
                        CommonFrameConstants::kContextOrFrameTypeOffset));
   DCHECK(type == StackFrame::WASM_JSPI || type == StackFrame::WASM_STACK_EXIT);
   SetNewFrame(type, &state);
+  DCheckFrameIsAligned(frame_);
 }
 #endif
 

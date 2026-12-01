@@ -598,6 +598,8 @@ void MaglevAssembler::OSRPrologue(Graph* graph) {
            Immediate((target_frame_size - size_so_far) * kSystemPointerSize));
     }
   }
+  // The grown frame keeps rsp 16-byte aligned (16-byte stack alignment only).
+  AssertSpAlignedForCall();
 }
 
 void MaglevAssembler::Prologue(Graph* graph) {
@@ -669,6 +671,9 @@ void MaglevAssembler::Prologue(Graph* graph) {
     // no need to initialise these.
     subq(rsp, Immediate(graph->untagged_stack_slots() * kSystemPointerSize));
   }
+  // The complete frame keeps rsp 16-byte aligned (16-byte stack alignment
+  // only).
+  AssertSpAlignedForCall();
 }
 
 void MaglevAssembler::MaybeEmitDeoptBuiltinsCall(size_t eager_deopt_count,

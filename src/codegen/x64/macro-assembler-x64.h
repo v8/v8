@@ -842,6 +842,41 @@ class V8_EXPORT_PRIVATE MacroAssembler
   // by default.
   void AssertSpAlignedForCall() NOOP_UNLESS_DEBUG_CODE;
 
+  // Checks that rbp is 16-byte aligned. Used right after a frame pointer is set
+  // up (`push rbp; mov rbp, rsp`), which holds for every V8 frame when the
+  // caller kept rsp aligned at its call (or when the callee popped its return
+  // address before setting up the frame). Preserves EFLAGS. No-op unless
+  // V8_X64_16BYTE_STACK_ALIGNMENT_BOOL and --debug-code.
+  void AssertFpAligned() NOOP_UNLESS_DEBUG_CODE;
+
+  // Disables AssertSpAlignedForCall while in scope. Only for calls that are
+  // intentionally made with a misaligned rsp, e.g. the call to
+  // BaselineOutOfLinePrologue at the very start of baseline code, before that
+  // code has a frame.
+  class V8_NODISCARD NoSpAlignmentCheckScope {
+   public:
+#ifdef V8_ENABLE_DEBUG_CODE
+    explicit NoSpAlignmentCheckScope(MacroAssembler* masm)
+        : masm_(masm), old_value_(masm->skip_sp_alignment_check_for_call_) {
+      masm_->skip_sp_alignment_check_for_call_ = true;
+    }
+    ~NoSpAlignmentCheckScope() {
+      masm_->skip_sp_alignment_check_for_call_ = old_value_;
+    }
+#else
+    explicit NoSpAlignmentCheckScope(MacroAssembler*) {}
+    ~NoSpAlignmentCheckScope() = default;
+#endif  // V8_ENABLE_DEBUG_CODE
+    NoSpAlignmentCheckScope(const NoSpAlignmentCheckScope&) = delete;
+    NoSpAlignmentCheckScope& operator=(const NoSpAlignmentCheckScope&) = delete;
+
+#ifdef V8_ENABLE_DEBUG_CODE
+   private:
+    MacroAssembler* const masm_;
+    const bool old_value_;
+#endif  // V8_ENABLE_DEBUG_CODE
+  };
+
   void AssertFPCRState() NOOP_UNLESS_DEBUG_CODE;
   void CanonicalizeNaN(const DoubleRegister dst, const DoubleRegister src);
   void CanonicalizeNaN(const DoubleRegister reg) { CanonicalizeNaN(reg, reg); }
@@ -1523,6 +1558,12 @@ class V8_EXPORT_PRIVATE MacroAssembler
   void InvokePrologue(V8_REG_IN_CLOBBER Register expected_parameter_count,
                       V8_REG_IN Register actual_parameter_count,
                       InvokeType type);
+
+#ifdef V8_ENABLE_DEBUG_CODE
+  // Set by NoSpAlignmentCheckScope while emitting a call that is intentionally
+  // made with a misaligned rsp, so AssertSpAlignedForCall must not fire.
+  bool skip_sp_alignment_check_for_call_ = false;
+#endif  // V8_ENABLE_DEBUG_CODE
 
   DISALLOW_IMPLICIT_CONSTRUCTORS(MacroAssembler);
 };
