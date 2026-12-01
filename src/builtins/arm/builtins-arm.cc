@@ -3555,7 +3555,7 @@ void Builtins::Generate_WasmFXResumeThrowRef(MacroAssembler* masm) {
 
 void Builtins::Generate_WasmFXSuspend(MacroAssembler* masm) {
   __ EnterFrame(StackFrame::WASM_STACK_EXIT);
-  Register tag = WasmFXSuspendDescriptor::GetRegisterParameter(0);
+  Register tag_index = WasmFXSuspendDescriptor::GetRegisterParameter(0);
   Register cont = WasmFXSuspendDescriptor::GetRegisterParameter(1);
   Register arg_buffer = WasmFXSuspendDescriptor::GetRegisterParameter(2);
   Label resume;
@@ -3564,7 +3564,7 @@ void Builtins::Generate_WasmFXSuspend(MacroAssembler* masm) {
   {
     FrameScope scope(masm, StackFrame::MANUAL);
     __ PrepareCallCFunction(7);
-    __ str(tag, MemOperand(sp, 0));                              // arg 4
+    __ str(tag_index, MemOperand(sp, 0));                        // arg 4
     __ str(cont, MemOperand(sp, kSystemPointerSize));            // arg 5
     __ str(arg_buffer, MemOperand(sp, 2 * kSystemPointerSize));  // arg 6
     __ Move(kCArgRegs[0], ExternalReference::isolate_address());
@@ -3600,7 +3600,7 @@ void Builtins::Generate_WasmFXSuspend(MacroAssembler* masm) {
 
 void Builtins::Generate_WasmFXSwitch(MacroAssembler* masm) {
   __ EnterFrame(StackFrame::WASM_STACK_EXIT);
-  Register tag = WasmFXSwitchDescriptor::GetRegisterParameter(0);
+  Register tag_index = WasmFXSwitchDescriptor::GetRegisterParameter(0);
   Register cont = WasmFXSwitchDescriptor::GetRegisterParameter(1);
   Register target_stack_reg = WasmFXSwitchDescriptor::GetRegisterParameter(2);
   Register arg_buffer_reg = WasmFXSwitchDescriptor::GetRegisterParameter(3);
@@ -3615,7 +3615,7 @@ void Builtins::Generate_WasmFXSwitch(MacroAssembler* masm) {
   {
     FrameScope scope(masm, StackFrame::MANUAL);
     __ PrepareCallCFunction(9);
-    __ str(tag, MemOperand(sp, 0 * kSystemPointerSize));
+    __ str(tag_index, MemOperand(sp, 0 * kSystemPointerSize));
     __ str(cont, MemOperand(sp, 1 * kSystemPointerSize));
     __ str(target_stack_reg, MemOperand(sp, 2 * kSystemPointerSize));
     __ str(arg_buffer_reg, MemOperand(sp, 3 * kSystemPointerSize));

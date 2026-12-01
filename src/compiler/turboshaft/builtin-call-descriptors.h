@@ -1925,8 +1925,9 @@ struct BuiltinCallDescriptor {
 
   struct WasmFXSuspend : public Descriptor<WasmFXSuspend> {
     static constexpr auto kFunction = Builtin::kWasmFXSuspend;
+    // Tag index, continuation, and arg buffer.
     using arguments_t =
-        std::tuple<V<WasmExceptionTag>, V<WasmContinuationObject>, V<WordPtr>>;
+        std::tuple<V<WordPtr>, V<WasmContinuationObject>, V<WordPtr>>;
     // Arg buffer.
     using results_t = std::tuple<V<WordPtr>>;
 
@@ -1938,9 +1939,10 @@ struct BuiltinCallDescriptor {
 
   struct WasmFXSwitch : public Descriptor<WasmFXSwitch> {
     static constexpr auto kFunction = Builtin::kWasmFXSwitch;
-    using arguments_t =
-        std::tuple<V<WasmExceptionTag>, V<WasmContinuationObject>, V<WordPtr>,
-                   V<WordPtr>, V<Word32>>;
+    // Tag index, continuation, target stack, arg buffer, and canonical sig
+    // index.
+    using arguments_t = std::tuple<V<WordPtr>, V<WasmContinuationObject>,
+                                   V<WordPtr>, V<WordPtr>, V<Word32>>;
     // Arg buffer.
     using results_t = std::tuple<V<WordPtr>>;
 

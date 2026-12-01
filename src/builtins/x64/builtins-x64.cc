@@ -4725,7 +4725,7 @@ void Builtins::Generate_WasmFXResumeThrowRef(MacroAssembler* masm) {
 
 void Builtins::Generate_WasmFXSuspend(MacroAssembler* masm) {
   __ EnterFrame(StackFrame::WASM_STACK_EXIT);
-  Register tag = WasmFXSuspendDescriptor::GetRegisterParameter(0);
+  Register tag_index = WasmFXSuspendDescriptor::GetRegisterParameter(0);
   Register cont = WasmFXSuspendDescriptor::GetRegisterParameter(1);
   Register arg_buffer = WasmFXSuspendDescriptor::GetRegisterParameter(2);
   Label resume;
@@ -4736,12 +4736,12 @@ void Builtins::Generate_WasmFXSuspend(MacroAssembler* masm) {
     FrameScope scope(masm, StackFrame::MANUAL);
     __ PrepareCallCFunction(7);
 #ifdef V8_TARGET_OS_WIN
-    __ movq(MemOperand(rsp, 4 * kSystemPointerSize), tag);
+    __ movq(MemOperand(rsp, 4 * kSystemPointerSize), tag_index);
     __ movq(MemOperand(rsp, 5 * kSystemPointerSize), cont);
     __ movq(MemOperand(rsp, 6 * kSystemPointerSize), arg_buffer);
 #else
     DCHECK_NE(kCArgRegs[4], cont);
-    __ Move(kCArgRegs[4], tag);
+    __ Move(kCArgRegs[4], tag_index);
     __ Move(kCArgRegs[5], cont);
     __ movq(MemOperand(rsp, 0), arg_buffer);
 #endif
@@ -4779,7 +4779,7 @@ void Builtins::Generate_WasmFXSuspend(MacroAssembler* masm) {
 
 void Builtins::Generate_WasmFXSwitch(MacroAssembler* masm) {
   __ EnterFrame(StackFrame::WASM_STACK_EXIT);
-  Register tag = WasmFXSwitchDescriptor::GetRegisterParameter(0);
+  Register tag_index = WasmFXSwitchDescriptor::GetRegisterParameter(0);
   Register cont = WasmFXSwitchDescriptor::GetRegisterParameter(1);
   Register target_stack_reg = WasmFXSwitchDescriptor::GetRegisterParameter(2);
   Register arg_buffer_reg = WasmFXSwitchDescriptor::GetRegisterParameter(3);
@@ -4791,14 +4791,14 @@ void Builtins::Generate_WasmFXSwitch(MacroAssembler* masm) {
     FrameScope scope(masm, StackFrame::MANUAL);
     __ PrepareCallCFunction(9);
 #ifdef V8_TARGET_OS_WIN
-    __ movq(MemOperand(rsp, 4 * kSystemPointerSize), tag);
+    __ movq(MemOperand(rsp, 4 * kSystemPointerSize), tag_index);
     __ movq(MemOperand(rsp, 5 * kSystemPointerSize), cont);
     __ movq(MemOperand(rsp, 6 * kSystemPointerSize), target_stack_reg);
     __ movq(MemOperand(rsp, 7 * kSystemPointerSize), arg_buffer_reg);
     __ movq(kScratchRegister, sig_op);
     __ movq(MemOperand(rsp, 8 * kSystemPointerSize), kScratchRegister);
 #else
-    __ Move(kCArgRegs[4], tag);
+    __ Move(kCArgRegs[4], tag_index);
     __ Move(kCArgRegs[5], cont);
     __ movq(MemOperand(rsp, 0), target_stack_reg);
     __ movq(MemOperand(rsp, kSystemPointerSize), arg_buffer_reg);

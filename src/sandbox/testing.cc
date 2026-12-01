@@ -1758,6 +1758,8 @@ SandboxTesting::FieldOffsetMap& SandboxTesting::GetFieldOffsetMap() {
     fields[WASM_TABLE_OBJECT_TYPE]["trusted_dispatch_table"] =
         offsetof(WasmTableObject, trusted_dispatch_table_);
     fields[WASM_TAG_OBJECT_TYPE]["tag"] = offsetof(WasmTagObject, tag_);
+    fields[WASM_TAG_OBJECT_TYPE]["canonical_type_index"] =
+        offsetof(WasmTagObject, canonical_type_index_);
 #endif  // V8_ENABLE_WEBASSEMBLY
   }
   return fields;

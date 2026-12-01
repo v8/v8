@@ -4159,7 +4159,7 @@ void Builtins::Generate_WasmFXResumeThrowRef(MacroAssembler* masm) {
 
 void Builtins::Generate_WasmFXSuspend(MacroAssembler* masm) {
   __ EnterFrame(StackFrame::WASM_STACK_EXIT);
-  Register tag = WasmFXSuspendDescriptor::GetRegisterParameter(0);
+  Register tag_index = WasmFXSuspendDescriptor::GetRegisterParameter(0);
   Register cont = WasmFXSuspendDescriptor::GetRegisterParameter(1);
   Register arg_buffer = WasmFXSuspendDescriptor::GetRegisterParameter(2);
   Label resume;
@@ -4169,7 +4169,7 @@ void Builtins::Generate_WasmFXSuspend(MacroAssembler* masm) {
     FrameScope scope(masm, StackFrame::MANUAL);
     DCHECK(!AreAliased(kCArgRegs[4], cont, arg_buffer));
     DCHECK(!AreAliased(kCArgRegs[5], arg_buffer));
-    __ Mov(kCArgRegs[4], tag);
+    __ Mov(kCArgRegs[4], tag_index);
     __ Mov(kCArgRegs[5], cont);
     __ Mov(kCArgRegs[6], arg_buffer);
     __ Mov(kCArgRegs[0], ExternalReference::isolate_address());
@@ -4205,7 +4205,7 @@ void Builtins::Generate_WasmFXSuspend(MacroAssembler* masm) {
 
 void Builtins::Generate_WasmFXSwitch(MacroAssembler* masm) {
   __ EnterFrame(StackFrame::WASM_STACK_EXIT);
-  Register tag = WasmFXSwitchDescriptor::GetRegisterParameter(0);
+  Register tag_index = WasmFXSwitchDescriptor::GetRegisterParameter(0);
   Register cont = WasmFXSwitchDescriptor::GetRegisterParameter(1);
   Register target_stack_reg = WasmFXSwitchDescriptor::GetRegisterParameter(2);
   Register arg_buffer_reg = WasmFXSwitchDescriptor::GetRegisterParameter(3);
@@ -4213,7 +4213,7 @@ void Builtins::Generate_WasmFXSwitch(MacroAssembler* masm) {
   Label resume;
 
   Register scratch = x10;
-  DCHECK(!AreAliased(scratch, tag, cont, target_stack_reg));
+  DCHECK(!AreAliased(scratch, tag_index, cont, target_stack_reg));
 
   __ Ldr(scratch,
          MemOperand(target_stack_reg, wasm::StackMemory::arg_buffer_offset()));
@@ -4222,9 +4222,9 @@ void Builtins::Generate_WasmFXSwitch(MacroAssembler* masm) {
     FrameScope scope(masm, StackFrame::MANUAL);
     DCHECK(!AreAliased(kCArgRegs[4], cont, target_stack_reg));
     DCHECK(!AreAliased(kCArgRegs[5], target_stack_reg));
-    DCHECK(!AreAliased(kCArgRegs[7], tag, cont, target_stack_reg));
+    DCHECK(!AreAliased(kCArgRegs[7], tag_index, cont, target_stack_reg));
     __ Mov(kCArgRegs[7], arg_buffer_reg);
-    __ Mov(kCArgRegs[4], tag);
+    __ Mov(kCArgRegs[4], tag_index);
     __ Mov(kCArgRegs[5], cont);
     __ Mov(kCArgRegs[6], target_stack_reg);
     __ Ldr(x8, sig_op);

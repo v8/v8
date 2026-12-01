@@ -978,10 +978,10 @@ class WasmFXSuspendDescriptor final
     : public StaticCallInterfaceDescriptor<WasmFXSuspendDescriptor> {
   INTERNAL_DESCRIPTOR()
   SANDBOXING_MODE(kSandboxed)
-  DEFINE_RESULT_AND_PARAMETERS(1, kTag, kContinuation, kArgBuffer)
+  DEFINE_RESULT_AND_PARAMETERS(1, kTagIndex, kContinuation, kArgBuffer)
   DEFINE_RESULT_AND_PARAMETER_TYPES(
       MachineType::IntPtr(),         // Result: arg buffer
-      MachineType::TaggedPointer(),  // Param 0: tag.
+      MachineType::IntPtr(),         // Param 0: tag index.
       MachineType::TaggedPointer(),  // Param 1: continuation.
       MachineType::IntPtr())         // Param 2: arg buffer.
   DECLARE_DESCRIPTOR(WasmFXSuspendDescriptor)
@@ -995,11 +995,11 @@ class WasmFXSwitchDescriptor final
     : public StaticCallInterfaceDescriptor<WasmFXSwitchDescriptor> {
   INTERNAL_DESCRIPTOR()
   SANDBOXING_MODE(kSandboxed)
-  DEFINE_RESULT_AND_PARAMETERS(1, kTag, kContinuation, kTargetStack, kArgBuffer,
-                               kSig)
+  DEFINE_RESULT_AND_PARAMETERS(1, kTagIndex, kContinuation, kTargetStack,
+                               kArgBuffer, kSig)
   DEFINE_RESULT_AND_PARAMETER_TYPES(
       MachineType::IntPtr(),         // Result: arg buffer
-      MachineType::TaggedPointer(),  // Param 0: tag.
+      MachineType::IntPtr(),         // Param 0: tag index.
       MachineType::TaggedPointer(),  // Param 1: continuation.
       MachineType::IntPtr(),         // Param 2: target stack.
       MachineType::IntPtr(),         // Param 3: arg buffer.

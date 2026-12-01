@@ -4193,7 +4193,7 @@ void Builtins::Generate_WasmFXResumeThrowRef(MacroAssembler* masm) {
 
 void Builtins::Generate_WasmFXSuspend(MacroAssembler* masm) {
   __ EnterFrame(StackFrame::WASM_STACK_EXIT);
-  Register tag = WasmFXSuspendDescriptor::GetRegisterParameter(0);
+  Register tag_index = WasmFXSuspendDescriptor::GetRegisterParameter(0);
   Register cont = WasmFXSuspendDescriptor::GetRegisterParameter(1);
   Register arg_buffer = WasmFXSuspendDescriptor::GetRegisterParameter(2);
   Label resume;
@@ -4202,7 +4202,7 @@ void Builtins::Generate_WasmFXSuspend(MacroAssembler* masm) {
   __ Push(kContextRegister);
   {
     FrameScope scope(masm, StackFrame::MANUAL);
-    DCHECK(!AreAliased(edi, tag, cont, arg_buffer));
+    DCHECK(!AreAliased(edi, tag_index, cont, arg_buffer));
     Register scratch = edi;
     __ PrepareCallCFunction(7, scratch);
     __ Move(Operand(esp, 0 * kSystemPointerSize),
@@ -4211,7 +4211,7 @@ void Builtins::Generate_WasmFXSuspend(MacroAssembler* masm) {
     __ mov(MemOperand(esp, 2 * kSystemPointerSize), ebp);
     __ LoadLabelAddress(scratch, &resume);
     __ mov(MemOperand(esp, 3 * kSystemPointerSize), scratch);
-    __ mov(MemOperand(esp, 4 * kSystemPointerSize), tag);
+    __ mov(MemOperand(esp, 4 * kSystemPointerSize), tag_index);
     __ mov(MemOperand(esp, 5 * kSystemPointerSize), cont);
     __ mov(MemOperand(esp, 6 * kSystemPointerSize), arg_buffer);
     __ CallCFunction(ExternalReference::wasm_suspend_wasmfx_stack(), 7);
@@ -4242,7 +4242,7 @@ void Builtins::Generate_WasmFXSuspend(MacroAssembler* masm) {
 
 void Builtins::Generate_WasmFXSwitch(MacroAssembler* masm) {
   __ EnterFrame(StackFrame::WASM_STACK_EXIT);
-  Register tag = WasmFXSwitchDescriptor::GetRegisterParameter(0);
+  Register tag_index = WasmFXSwitchDescriptor::GetRegisterParameter(0);
   Register cont = WasmFXSwitchDescriptor::GetRegisterParameter(1);
   Register target_stack_reg = WasmFXSwitchDescriptor::GetRegisterParameter(2);
   Register arg_buffer_reg = WasmFXSwitchDescriptor::GetRegisterParameter(3);
@@ -4266,7 +4266,7 @@ void Builtins::Generate_WasmFXSwitch(MacroAssembler* masm) {
     __ mov(MemOperand(esp, 2 * kSystemPointerSize), ebp);
     __ LoadLabelAddress(scratch, &resume);
     __ mov(MemOperand(esp, 3 * kSystemPointerSize), scratch);
-    __ mov(MemOperand(esp, 4 * kSystemPointerSize), tag);
+    __ mov(MemOperand(esp, 4 * kSystemPointerSize), tag_index);
     __ mov(MemOperand(esp, 5 * kSystemPointerSize), cont);
     __ mov(MemOperand(esp, 6 * kSystemPointerSize), target_stack_reg);
     __ mov(MemOperand(esp, 7 * kSystemPointerSize), arg_buffer_reg);

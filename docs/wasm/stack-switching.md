@@ -86,6 +86,7 @@ flowchart LR
 
 - **Retirement safety (`ExternalPointerTable::ManagedResource`)**: Under `V8_COMPRESS_POINTERS`, `StackMemory` inherits from `ExternalPointerTable::ManagedResource` so `Isolate::RetireWasmStack` clears the EPT entry purely from off-heap state (`ClearExternalPointerTableEntry()`). Reading the handle back from in-sandbox `WasmStackObject::stack_` would let an attacker swap it before retirement and leave the original EPT entry dangling (UAF).
 - **Off-heap validation (`CheckContAndGetStack`)**: Every continuation-consuming opcode checks nullness and non-zero EPT resolution, then verifies two off-heap fields without trusting in-sandbox object layouts: exact pointer equality against `StackMemory::current_cont_` (enforcing spec-mandated one-shot linearity) and exact equality against `StackMemory::signature_id_` (`CanonicalTypeIndex`, valid because spec continuation types are invariant and non-castable, preventing register or argument-buffer type confusion).
+- **Tag-signature verification (`find_wasmfx_handler_stack`)**: `WasmFXSuspend` and `WasmFXSwitch` pass the compile-time tag index rather than a loaded tag pointer; on cross-instance or differing-index handler matches, `find_wasmfx_handler_stack` `SBXCHECK`s that caller and handler canonical tag signatures match directly from their trusted `WasmModule`s (defending against corrupted in-sandbox `WasmTagObject::canonical_type_index` or swapped `WasmTagObject::tag_` fields).
 
 ## 4. Stack Frames, Effect Handlers, and Interop Boundaries
 

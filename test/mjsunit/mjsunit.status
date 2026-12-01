@@ -872,6 +872,8 @@
 
   'sandbox/regress/regress-334120897': [SKIP],
   'sandbox/regress/regress-349502157': [SKIP],
+  'sandbox/regress/regress-513487394': [SKIP],
+  'sandbox/regress/regress-513487394-switch': [SKIP],
   'sandbox/regress/regress-572826713': [SKIP],
   'sandbox/regress/regress-574792351': [SKIP],
   'sandbox/regress/regress-575053489': [SKIP],
@@ -1037,6 +1039,8 @@
   'regress/wasm/regress-493521637': [SKIP],
   'regress/wasm/regress-557846268': [SKIP],
   'regress/wasm/regress-wasmfx-unreachable-resume': [SKIP],
+  'sandbox/regress/regress-513487394': [SKIP],
+  'sandbox/regress/regress-513487394-switch': [SKIP],
   'wasm/cont-bind': [SKIP],
   'wasm/regress-496645739': [SKIP],
   'wasm/regress-497667917': [SKIP],

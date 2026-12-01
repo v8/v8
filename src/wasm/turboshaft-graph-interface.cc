@@ -4411,13 +4411,6 @@ class TurboshaftGraphBuildingInterface
       }
     });
 
-    V<TrustedFixedArray> instance_tags =
-        LOAD_IMMUTABLE_PROTECTED_INSTANCE_FIELD(
-            instance_cache_.trusted_instance_data(), TagsTable,
-            TrustedFixedArray);
-    auto wanted_tag = V<WasmExceptionTag>::Cast(
-        __ LoadTrustedFixedArrayElement(instance_tags, tag_imm.index));
-
     const ContType* return_cont_type =
         decoder->module_->cont_type(sig->parameters().back().ref_index());
     const FunctionSig* return_sig =
@@ -4433,7 +4426,7 @@ class TurboshaftGraphBuildingInterface
 
     CallBuiltinThroughJumptable<BuiltinCallDescriptor::WasmFXSwitch>(
         decoder, native_context,
-        {wanted_tag, cont, stack, result_buffer,
+        {__ WordPtrConstant(tag_imm.index), cont, stack, result_buffer,
          __ RelocatableWasmCanonicalSignatureId(return_csig_index.index)},
         CheckForException::kCatchInThisFrame);
     // Keep the continuation object alive to ensure that the external stack
@@ -4517,12 +4510,6 @@ class TurboshaftGraphBuildingInterface
     // Reserve a stack buffer, move the tag params there and pass it to the
     // target stack.
     const FunctionSig* sig = imm.tag->sig;
-    V<TrustedFixedArray> instance_tags =
-        LOAD_IMMUTABLE_PROTECTED_INSTANCE_FIELD(
-            instance_cache_.trusted_instance_data(), TagsTable,
-            TrustedFixedArray);
-    auto wanted_tag = V<WasmExceptionTag>::Cast(
-        __ LoadTrustedFixedArrayElement(instance_tags, imm.index));
     V<WasmContinuationObject> cont = AllocateContinuation();
 
     auto [arg_size, arg_alignment] =
@@ -4540,7 +4527,8 @@ class TurboshaftGraphBuildingInterface
                       MemoryRepresentationOffHeap(args[index].type), offset);
     });
     CallBuiltinThroughJumptable<BuiltinCallDescriptor::WasmFXSuspend>(
-        decoder, native_context, {wanted_tag, cont, arg_buffer},
+        decoder, native_context,
+        {__ WordPtrConstant(imm.index), cont, arg_buffer},
         CheckForException::kCatchInThisFrame);
 
     // Unpack tag returns.
