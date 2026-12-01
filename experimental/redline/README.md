@@ -112,7 +112,7 @@ out/redline/redline fuzz --d8=out/fuzzbuild/d8 --preset=maglev --jobs=4 --durati
 | `skills/` | The skills for AI agents: the presubmit checks, the A/B tests, the known bugs, change-based fuzzing, the generators and ASD-STE100. [AGENTS.md](AGENTS.md) lists them. |
 | `testdata/` | The golden traces of `redline selftest --offline`. [testdata/README.md](testdata/README.md) describes them. |
 | `tools/` | `edge_map.py` and `change_targets.py`, which make the targets of change-based fuzzing. |
-| `wasm/` | WebAssembly typing analysis, cache, and canonicalizer guard. |
+| `wasm/` | WebAssembly typing analysis, section and wire editing, opcode tables, cache, and canonicalizer guard. |
 
 ## Code conventions
 

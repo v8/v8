@@ -10,6 +10,10 @@
 #include "experimental/redline/fast/ast_visit.h"
 #include "experimental/redline/fast/parser.h"
 #include "experimental/redline/fast/tree.h"
+#include "experimental/redline/wasm/module_edit.h"
+#include "experimental/redline/wasm/opcodes.h"
+#include "experimental/redline/wasm/wire_builder.h"
+#include "experimental/redline/wasm/wire_edit.h"
 
 namespace redline {
 
@@ -36,7 +40,32 @@ bool ScopedTunableRestore::Set(std::string_view name, double value,
 }
 
 std::vector<uint8_t> BuildWasmModuleHeader() {
-  return {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00};
+  return std::vector<uint8_t>(wasm::kWasmModuleHeaderBytes.begin(),
+                              wasm::kWasmModuleHeaderBytes.end());
+}
+
+void AppendWasmSection(std::vector<uint8_t>* out, uint8_t id,
+                       std::span<const uint8_t> payload) {
+  wasm::AppendSection(id, payload, out);
+}
+
+void AppendWasmCodeBody(std::vector<uint8_t>* code_payload,
+                        std::span<const uint8_t> raw_body) {
+  wasm::EncodeU32Leb(static_cast<uint32_t>(raw_body.size()), code_payload);
+  wasm::AppendBytes(raw_body, code_payload);
+}
+
+std::vector<uint8_t> BuildSingleFuncWasmModule(
+    std::span<const uint8_t> func_type, std::span<const uint8_t> raw_body) {
+  std::vector<uint8_t> mod = BuildWasmModuleHeader();
+  std::vector<uint8_t> type_sec = {0x01};
+  wasm::AppendBytes(func_type, &type_sec);
+  AppendWasmSection(&mod, wasm::kSectionType, type_sec);
+  AppendWasmSection(&mod, wasm::kSectionFunction, {0x01, 0x00});
+  std::vector<uint8_t> code_sec = {0x01};
+  AppendWasmCodeBody(&code_sec, raw_body);
+  AppendWasmSection(&mod, wasm::kSectionCode, code_sec);
+  return mod;
 }
 
 std::vector<uint8_t> BuildDamagedWasmModule() {
@@ -44,6 +73,22 @@ std::vector<uint8_t> BuildDamagedWasmModule() {
   mod.push_back(0xff);
   mod.push_back(0xff);
   return mod;
+}
+
+std::vector<uint8_t> BuildUnreachableGapI32Module() {
+  // Single `() -> i32` body: `block (result i32) i32.const 1 br 0` followed
+  // by unreachable gap `i32.const 7 nop end`, then `i32.const 2 i32.add end`.
+  return BuildSingleFuncWasmModule(
+      {0x60, 0x00, 0x01, 0x7f}, {0x00, 0x02, 0x7f, 0x41, 0x01, 0x0c, 0x00, 0x41,
+                                 0x07, 0x01, 0x0b, 0x41, 0x02, 0x6a, 0x0b});
+}
+
+std::vector<uint8_t> BuildNestedLoopI32Module() {
+  // Single `() -> i32` body with outer and inner loops (`loop_depth` 0..2).
+  return BuildSingleFuncWasmModule(
+      {0x60, 0x00, 0x01, 0x7f},
+      {0x00, 0x41, 0x01, 0x03, 0x40, 0x41, 0x02, 0x1a, 0x03, 0x40, 0x41, 0x03,
+       0x1a, 0x0b, 0x0b, 0x41, 0x04, 0x6a, 0x0b});
 }
 
 void AppendCommaSeparatedBytes(std::span<const uint8_t> bytes,
@@ -115,6 +160,20 @@ std::vector<std::vector<uint8_t>> ExtractWasmModules(
     return {};
   }
   return ExtractWasmModules(tree->root());
+}
+
+std::string FormatMissingOpcodes(std::span<const uint32_t> required,
+                                 const std::unordered_set<uint32_t>& seen) {
+  std::string missing;
+  for (uint32_t op : required) {
+    if (seen.count(op) == 0) {
+      if (!missing.empty()) {
+        missing += ", ";
+      }
+      missing += wasm::OpcodeName(op);
+    }
+  }
+  return missing;
 }
 
 }  // namespace redline

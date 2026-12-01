@@ -8,7 +8,6 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
-#include <initializer_list>
 #include <memory>
 #include <span>
 #include <string>
@@ -27,75 +26,14 @@
 #include "experimental/redline/fast/parser.h"
 #include "experimental/redline/fast/tree.h"
 #include "experimental/redline/generators/wasm_module.h"
+#include "experimental/redline/wasm/module_edit.h"
 #include "experimental/redline/wasm/typing.h"
 #include "experimental/redline/wasm/typing_internal.h"
+#include "experimental/redline/wasm/wire_edit.h"
 
 namespace redline {
 
 namespace {
-
-constexpr uint8_t kSectionType = 1;
-constexpr uint8_t kSectionImport = 2;
-constexpr uint8_t kSectionFunction = 3;
-constexpr uint8_t kSectionTable = 4;
-constexpr uint8_t kSectionMemory = 5;
-constexpr uint8_t kSectionGlobal = 6;
-constexpr uint8_t kSectionElement = 9;
-constexpr uint8_t kSectionCode = 10;
-
-inline void EncodeU32Leb(uint32_t value, std::vector<uint8_t>* out) {
-  do {
-    uint8_t byte = value & 0x7f;
-    value >>= 7;
-    if (value != 0) {
-      byte |= 0x80;
-    }
-    out->push_back(byte);
-  } while (value != 0);
-}
-
-inline void AppendWasmSection(std::vector<uint8_t>* out, uint8_t id,
-                              std::span<const uint8_t> payload) {
-  out->push_back(id);
-  EncodeU32Leb(static_cast<uint32_t>(payload.size()), out);
-  out->insert(out->end(), payload.begin(), payload.end());
-}
-
-inline void AppendWasmSection(std::vector<uint8_t>* out, uint8_t id,
-                              std::initializer_list<uint8_t> payload) {
-  AppendWasmSection(out, id, std::span<const uint8_t>(payload));
-}
-
-inline void AppendWasmCodeBody(std::vector<uint8_t>* code_payload,
-                               std::span<const uint8_t> raw_body) {
-  EncodeU32Leb(static_cast<uint32_t>(raw_body.size()), code_payload);
-  code_payload->insert(code_payload->end(), raw_body.begin(), raw_body.end());
-}
-
-inline void AppendWasmCodeBody(std::vector<uint8_t>* code_payload,
-                               std::initializer_list<uint8_t> raw_body) {
-  AppendWasmCodeBody(code_payload, std::span<const uint8_t>(raw_body));
-}
-
-inline std::vector<uint8_t> BuildSingleFuncWasmModule(
-    std::span<const uint8_t> func_type, std::span<const uint8_t> raw_body) {
-  std::vector<uint8_t> mod = BuildWasmModuleHeader();
-  std::vector<uint8_t> type_sec = {0x01};
-  type_sec.insert(type_sec.end(), func_type.begin(), func_type.end());
-  AppendWasmSection(&mod, kSectionType, type_sec);
-  AppendWasmSection(&mod, kSectionFunction, {0x01, 0x00});
-  std::vector<uint8_t> code_sec = {0x01};
-  AppendWasmCodeBody(&code_sec, raw_body);
-  AppendWasmSection(&mod, kSectionCode, code_sec);
-  return mod;
-}
-
-inline std::vector<uint8_t> BuildSingleFuncWasmModule(
-    std::initializer_list<uint8_t> func_type,
-    std::span<const uint8_t> raw_body) {
-  return BuildSingleFuncWasmModule(std::span<const uint8_t>(func_type),
-                                   raw_body);
-}
 
 // Small hand-crafted WebAssembly module with 3 functions:
 //   func #0 (i32) -> (i32), local i64:
@@ -1386,9 +1324,9 @@ void CheckStackPoolBudget(Checker* checker) {
   // A 1000-element `array.new_fixed` push sequence fits inside the module-wide
   // budget (~500k pool entries) without any per-function byte-length cap.
   std::vector<uint8_t> arr1000_mod = BuildWasmModuleHeader();
-  AppendWasmSection(&arr1000_mod, kSectionType,
+  AppendWasmSection(&arr1000_mod, wasm::kSectionType,
                     {0x02, 0x5e, 0x7f, 0x00, 0x60, 0x00, 0x00});
-  AppendWasmSection(&arr1000_mod, kSectionFunction, {0x01, 0x01});
+  AppendWasmSection(&arr1000_mod, wasm::kSectionFunction, {0x01, 0x01});
   std::vector<uint8_t> arr1000_body;
   arr1000_body.reserve(1 + 2000 + 7);
   arr1000_body.push_back(0x00);
@@ -1405,7 +1343,7 @@ void CheckStackPoolBudget(Checker* checker) {
   arr1000_body.push_back(0x0b);  // end
   std::vector<uint8_t> arr1000_code = {0x01};
   AppendWasmCodeBody(&arr1000_code, arr1000_body);
-  AppendWasmSection(&arr1000_mod, kSectionCode, arr1000_code);
+  AppendWasmSection(&arr1000_mod, wasm::kSectionCode, arr1000_code);
   std::string arr_err;
   auto arr1000_res = wasm::AnalyzeModule(arr1000_mod, &arr_err);
   const bool arr1000_ok =
@@ -1450,14 +1388,15 @@ void CheckControlCallGraphSubtypingAndBuiltins(Checker* checker) {
   //    live frame feeds, and `i32.atomic.wait` timeout protection.
   std::vector<uint8_t> ctrl_mod = BuildWasmModuleHeader();
   // Types: (0) () -> ()
-  AppendWasmSection(&ctrl_mod, kSectionType, {0x01, 0x60, 0x00, 0x00});
+  AppendWasmSection(&ctrl_mod, wasm::kSectionType, {0x01, 0x60, 0x00, 0x00});
   // Functions: func 0..2 all type 0
-  AppendWasmSection(&ctrl_mod, kSectionFunction, {0x03, 0x00, 0x00, 0x00});
+  AppendWasmSection(&ctrl_mod, wasm::kSectionFunction,
+                    {0x03, 0x00, 0x00, 0x00});
   // Memory: 1 shared memory (min 1, max 1) for `memory.atomic.wait32`.
-  AppendWasmSection(&ctrl_mod, kSectionMemory, {0x01, 0x03, 0x01, 0x01});
+  AppendWasmSection(&ctrl_mod, wasm::kSectionMemory, {0x01, 0x03, 0x01, 0x01});
   // Global 0: mut i32 = 3 (used in loop condition). Global 1: mut i32 = 0.
   AppendWasmSection(
-      &ctrl_mod, kSectionGlobal,
+      &ctrl_mod, wasm::kSectionGlobal,
       {0x02, 0x7f, 0x01, 0x41, 0x03, 0x0b, 0x7f, 0x01, 0x41, 0x00, 0x0b});
   std::vector<uint8_t> ctrl_code = {0x03};
   // func 0 uses local 0 (i32), an unrelated dead calc, and a counted loop
@@ -1481,7 +1420,7 @@ void CheckControlCallGraphSubtypingAndBuiltins(Checker* checker) {
   // func 2: `memory.atomic.wait32` timeout producer protection (`i64.const 5`).
   AppendWasmCodeBody(&ctrl_code, {0x00, 0x41, 0x00, 0x41, 0x00, 0x42, 0x05,
                                   0xfe, 0x01, 0x02, 0x00, 0x1a, 0x0b});
-  AppendWasmSection(&ctrl_mod, kSectionCode, ctrl_code);
+  AppendWasmSection(&ctrl_mod, wasm::kSectionCode, ctrl_code);
 
   std::string ctrl_err;
   auto ctrl_res = wasm::AnalyzeModule(ctrl_mod, &ctrl_err);
@@ -1528,8 +1467,10 @@ void CheckControlCallGraphSubtypingAndBuiltins(Checker* checker) {
   // the outer loop (`br_if 1` or `if { br 2 }`). Leave the unrelated prefix
   // (`i32.const 9; drop`) unprotected.
   std::vector<uint8_t> outer_exit_mod = BuildWasmModuleHeader();
-  AppendWasmSection(&outer_exit_mod, kSectionType, {0x01, 0x60, 0x00, 0x00});
-  AppendWasmSection(&outer_exit_mod, kSectionFunction, {0x02, 0x00, 0x00});
+  AppendWasmSection(&outer_exit_mod, wasm::kSectionType,
+                    {0x01, 0x60, 0x00, 0x00});
+  AppendWasmSection(&outer_exit_mod, wasm::kSectionFunction,
+                    {0x02, 0x00, 0x00});
   std::vector<uint8_t> outer_exit_code = {0x02};
   AppendWasmCodeBody(&outer_exit_code,
                      {0x00, 0x03, 0x40, 0x03, 0x40, 0x41, 0x09, 0x1a, 0x41,
@@ -1538,7 +1479,7 @@ void CheckControlCallGraphSubtypingAndBuiltins(Checker* checker) {
                      {0x00, 0x02, 0x40, 0x03, 0x40, 0x41, 0x01, 0x0d, 0x01,
                       0x03, 0x40, 0x41, 0x09, 0x1a, 0x41, 0x01, 0x04, 0x40,
                       0x0c, 0x02, 0x0b, 0x0c, 0x00, 0x0b, 0x0b, 0x0b, 0x0b});
-  AppendWasmSection(&outer_exit_mod, kSectionCode, outer_exit_code);
+  AppendWasmSection(&outer_exit_mod, wasm::kSectionCode, outer_exit_code);
   auto outer_exit_res = wasm::AnalyzeModule(outer_exit_mod, &err);
   bool outer_exit_ok =
       outer_exit_res != nullptr && outer_exit_res->functions.size() == 2;
@@ -1582,28 +1523,28 @@ void CheckControlCallGraphSubtypingAndBuiltins(Checker* checker) {
   // `kMaxCanonicalTypes`.
   std::vector<uint8_t> big_types_mod = BuildWasmModuleHeader();
   std::vector<uint8_t> big_type_sec;
-  EncodeU32Leb(1, &big_type_sec);
+  wasm::EncodeU32Leb(1, &big_type_sec);
   big_type_sec.push_back(0x4e);
-  EncodeU32Leb(1200, &big_type_sec);
+  wasm::EncodeU32Leb(1200, &big_type_sec);
   for (uint32_t i = 0; i < 1200; ++i) {
     big_type_sec.push_back(0x60);
     big_type_sec.push_back(0x00);
     big_type_sec.push_back(0x00);
   }
-  AppendWasmSection(&big_types_mod, kSectionType, big_type_sec);
+  AppendWasmSection(&big_types_mod, wasm::kSectionType, big_type_sec);
   auto big_types_ok_res = wasm::AnalyzeModule(big_types_mod, &err);
 
   std::vector<uint8_t> huge_cap_mod = BuildWasmModuleHeader();
   std::vector<uint8_t> huge_type_sec;
-  EncodeU32Leb(1, &huge_type_sec);
+  wasm::EncodeU32Leb(1, &huge_type_sec);
   huge_type_sec.push_back(0x4e);
-  EncodeU32Leb(2000000, &huge_type_sec);
+  wasm::EncodeU32Leb(2000000, &huge_type_sec);
   huge_type_sec.reserve(huge_type_sec.size() + 4000000);
   for (uint32_t i = 0; i < 2000000; ++i) {
     huge_type_sec.push_back(0x5f);  // empty struct
     huge_type_sec.push_back(0x00);
   }
-  AppendWasmSection(&huge_cap_mod, kSectionType, huge_type_sec);
+  AppendWasmSection(&huge_cap_mod, wasm::kSectionType, huge_type_sec);
   const uint64_t cap_failures_before =
       wasm::TypingManager::Instance().Stats().failures;
   std::string huge_cap_err;
@@ -1614,14 +1555,14 @@ void CheckControlCallGraphSubtypingAndBuiltins(Checker* checker) {
   auto make_bad_large_types = [](std::vector<uint8_t> tail) {
     std::vector<uint8_t> mod = BuildWasmModuleHeader();
     std::vector<uint8_t> sec;
-    EncodeU32Leb(1101, &sec);
+    wasm::EncodeU32Leb(1101, &sec);
     for (uint32_t i = 0; i < 1100; ++i) {
       sec.push_back(0x60);
       sec.push_back(0x00);
       sec.push_back(0x00);
     }
     sec.insert(sec.end(), tail.begin(), tail.end());
-    AppendWasmSection(&mod, kSectionType, sec);
+    AppendWasmSection(&mod, wasm::kSectionType, sec);
     return mod;
   };
   std::string bad_heap_err;
@@ -1646,7 +1587,7 @@ void CheckControlCallGraphSubtypingAndBuiltins(Checker* checker) {
   // FindDefinedFunction.
   std::vector<uint8_t> cg_mod = BuildWasmModuleHeader();
   // Types: (0) () -> (), (1) (externref) -> i32, (2) (externref) -> ()
-  AppendWasmSection(&cg_mod, kSectionType,
+  AppendWasmSection(&cg_mod, wasm::kSectionType,
                     {0x03, 0x60, 0x00, 0x00, 0x60, 0x01, 0x6f, 0x01, 0x7f, 0x60,
                      0x01, 0x6f, 0x00});
   // Imports: func 0 `"wasm:js-string" "length"` (pure),
@@ -1665,27 +1606,28 @@ void CheckControlCallGraphSubtypingAndBuiltins(Checker* checker) {
   push_name("ext", &imp_sec);
   imp_sec.push_back(0x00);
   imp_sec.push_back(0x00);
-  AppendWasmSection(&cg_mod, kSectionImport, imp_sec);
+  AppendWasmSection(&cg_mod, wasm::kSectionImport, imp_sec);
   // Defined functions 2..5 (type 0):
   //   func 2 calls pure builtin 0 (`ref.null extern`, `call 0`, `drop`),
   //   func 3 calls func 2 (`call 2`),
   //   func 4 calls untrusted import 1 (`call 1`),
   //   func 5 uses `call_indirect` into table 0 (`i32.const 0`, `call_indirect
   //   0`).
-  AppendWasmSection(&cg_mod, kSectionFunction, {0x04, 0x00, 0x00, 0x00, 0x00});
+  AppendWasmSection(&cg_mod, wasm::kSectionFunction,
+                    {0x04, 0x00, 0x00, 0x00, 0x00});
   // Table 0: funcref min 2 (immutable slots: no table.set)
-  AppendWasmSection(&cg_mod, kSectionTable, {0x01, 0x70, 0x00, 0x02});
+  AppendWasmSection(&cg_mod, wasm::kSectionTable, {0x01, 0x70, 0x00, 0x02});
   // Element section: active entry at table 0 offset 0 with func 3 and
   // declarative entry 2.
   AppendWasmSection(
-      &cg_mod, kSectionElement,
+      &cg_mod, wasm::kSectionElement,
       {0x02, 0x00, 0x41, 0x00, 0x0b, 0x01, 0x03, 0x03, 0x00, 0x01, 0x02});
   std::vector<uint8_t> cg_code = {0x04};
   AppendWasmCodeBody(&cg_code, {0x00, 0xd0, 0x6f, 0x10, 0x00, 0x1a, 0x0b});
   AppendWasmCodeBody(&cg_code, {0x00, 0x10, 0x02, 0x0b});
   AppendWasmCodeBody(&cg_code, {0x00, 0x10, 0x01, 0x0b});
   AppendWasmCodeBody(&cg_code, {0x00, 0x41, 0x00, 0x11, 0x00, 0x00, 0x0b});
-  AppendWasmSection(&cg_mod, kSectionCode, cg_code);
+  AppendWasmSection(&cg_mod, wasm::kSectionCode, cg_code);
 
   auto cg_res = wasm::AnalyzeModule(cg_mod, &err);
   bool cg_ok = cg_res != nullptr && cg_res->functions.size() == 4 &&
@@ -1717,7 +1659,7 @@ void CheckControlCallGraphSubtypingAndBuiltins(Checker* checker) {
   std::vector<uint8_t> sub_mod = BuildWasmModuleHeader();
   // Types: 0 = non-final struct{}, 1 = final struct{} sub 0,
   //        2 = array(mut i32), 3 = func () -> ()
-  AppendWasmSection(&sub_mod, kSectionType,
+  AppendWasmSection(&sub_mod, wasm::kSectionType,
                     {0x04, 0x50, 0x00, 0x5f, 0x00, 0x4f, 0x01, 0x00, 0x5f, 0x00,
                      0x5e, 0x7f, 0x01, 0x60, 0x00, 0x00});
   auto sub_res = wasm::AnalyzeModule(sub_mod, &err);

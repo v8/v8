@@ -66,7 +66,7 @@ It is C++ code in the V8 tree, so that the V8 team can own and change it. It bui
 | `corpus/` | The shared corpus and the seed and partner strategies. |
 | `minimizer/` | The minimizer and its reducers. |
 | `engine/` | The configuration, the stages, the fuzzer and its workers, the shared coverage, the crash signatures, the amplify step, the importer, exception salvage and the prelude. |
-| `wasm/` | WebAssembly typing analysis, cache and canonicalizer guard. |
+| `wasm/` | WebAssembly typing analysis, section and wire editing, opcode tables, cache and canonicalizer guard. |
 | `presets/`, `testdata/` | The presets, and the golden traces of the offline selftest. |
 
 ### 4.2 The fuzzing loop
@@ -128,6 +128,14 @@ The analysis turns on all WebAssembly features (`WasmEnabledFeatures::All()`), s
   A gap can hold the `end` or `else` of a block, so a mutator must keep its bytes unchanged.
 - `CheckFunctionBody` checks new body bytes against the decoded module with V8's `ValidateFunctionBody`, without registering canonical types.
   It enables staged and shipped features plus features detected in the original module, so an edit cannot introduce experimental or pre-staged features.
+- `wasm/wire_builder.h` appends WebAssembly wire constants, types, code entries, and section frames.
+- `wasm/wire_edit.h` replaces a byte range in one function body, appends extra `i32` locals when requested and updates the body size LEB128 and the code section size LEB128.
+- `wasm/module_edit.h` rewrites and appends module sections in canonical order and keeps `DataCount` aligned with `Data`.
+  It also parses and encodes `Type`, `Global`, `Table` and `Memory` sections and edits non-parameter local declarations in `Code`.
+- `wasm/body_edit.h` builds, checks (with one re-analysis on stale epochs) and applies one function-body byte edit.
+- `wasm/values.h` holds shared numeric encoding and interesting-value pickers for WebAssembly helpers.
+- `wasm/opcodes.h` groups zero-immediate opcodes by signature from V8's opcode table (`WasmOpcodes::Signature()` and `OpcodeLength`), and exports tables.
+  It also decodes and encodes typed immediates, value types, block types and constant expressions.
 
 **Type canonicalizer limit and reset.** `DecodeWasmModule` registers new type groups in V8's process-global `TypeCanonicalizer`, which has a hard type limit.
 The process-wide `TypingManager` reads the type count before each uncached analysis and guards the table with a shared/exclusive lock.
@@ -811,10 +819,16 @@ A worker owns its target, its coverage map, its random generator, its isolate fo
 
 **Type canonicalizer limit and epochs.** V8 stores decoded recursion groups in a process-global `TypeCanonicalizer` under `wasm.typing.type_limit`. On a cache miss, if types reach `type_limit`, `TypingManager` tries a reset under an exclusive `epoch_mutex` lock (ordered before `cache_mutex`). Modules above the small-module type bound take an exclusive `epoch_mutex` lock and cap added-type estimates with `kV8MaxWasmTypes`. If that sum reaches `TypeCanonicalizer` capacity, they refuse early. A reset runs only when `wasm.typing.allow_reset` holds and `NativeModuleCount()` equals zero. It clears the cache, resets `TypeCanonicalizer`, and increments `epoch`. Concurrent readers hold a shared `epoch_mutex` lock during small-module analysis and body checks, so `CheckFunctionBody` reports `kStale` after a reset.
 
+**Bytecode and section edits.** Section and body utilities rewrite modules along separate paths:
+
+- **Function-body edits.** `wasm/wire_edit.cc` builds a candidate body, prepends new RLE local declarations when needed, and updates the LEB128 body length. `wasm/body_edit.cc` (`CheckAndApplyBodyEdit`) rejects bodies larger than `max_body_bytes` and calls `wasm::CheckFunctionBody`. `CheckFunctionBody` runs V8's `ValidateFunctionBody` under `CheckFeaturesForModule(detected)` (excluding un-detected experimental and pre-staged features). On `kStale`, `CheckAndApplyBodyEdit` re-analyzes the module once and retries. Once valid, `ReplaceFunctionBodyRange` splices the body and rebuilds the code section framing.
+- **Whole-module edits.** `ApplyModuleSectionEdits` (`wasm/module_edit.cc`) builds section replacements and updates `DataCount` in canonical order, checking candidates with `wasm::AnalyzeModule`.
+
 ### 14.2 Where V8 decides and where Redline parses twice
 
 **What V8 decides.** V8 acts as the oracle for wire syntax, type canonicalization, subtyping, stack typing, and validity:
 
+- `wasm/opcodes.cc` derives opcode tables, names, fixed signatures, and proposal tags from V8's `WasmOpcodes` tables.
 - `ModuleAnalysis::IsSubtypeOf` (`wasm/typing_types.cc`) checks heap and value subtyping using V8's canonical type IDs and supertype chains.
 - WebAssembly checking accepts edits only after V8 accepts them in `CheckFunctionBody` or `AnalyzeModule`.
 
@@ -822,6 +836,10 @@ A worker owns its target, its coverage map, its random generator, its isolate fo
 
 - **Explicit recursion groups (`wasm/typing_types.cc`).** V8's `WasmModule` canonicalizes types and drops `0x4e rec` boundaries. `ScanTypeSectionRecGroups` re-parses the type section to recover explicit recursion-group spans. `VerifyRecGroupsMatchV8Module` checks decoded counts and kinds against V8 and fails `AnalyzeModule` cleanly on disagreement.
 - **Active element initializers and custom section names (`wasm/typing.cc`).** V8 keeps unevaluated segment expressions and raw custom section bounds. Redline decodes `ref.func` and `ref.null` expressions (within `max_known_table_slots` and `max_init_table_slots`) to find `call_indirect` targets. It also reads custom section names.
+- **Sections, RLE locals, and entity records (`wasm/wire_edit.cc`, `wasm/module_edit.cc`).** V8 builds internal runtime objects rather than mutable wire syntax. Redline decodes and encodes LEB128 section vectors, RLE local runs (`EditFunctionLocalDecl`, `BuildLocalDeclsWithExtraLocals`), and type entries (`ParseTypeSection`, `EncodeTypeSection`). It also handles globals, tables, and memories (`kMemory64`, `kShared`) so structural edits preserve earlier indices.
+- **Instruction immediates and `MemArg` flags (`wasm/opcodes.cc`, `wasm/typing_control.cc`).** `RecordingInterface` reports opcodes, offsets, and stack types without decoded immediates. Redline decodes `MemArgInstruction` flags, alignment, memory index, memory order, offset, and lane bytes (`DecodeMemArgInstruction`, `EncodeMemArgInstruction`). It also decodes branch depths and index immediates for slices and rewrites.
+
+Every Wasm edit from these secondary parsers still passes V8 checking (`CheckFunctionBody` or `AnalyzeModule`).
 
 ### 14.3 Termination rules and known limits
 
