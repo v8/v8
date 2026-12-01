@@ -157,7 +157,9 @@
   'kraken/audio-dft': [SLOW],
   'kraken/audio-fft': [SLOW],
   'kraken/audio-oscillator': [SLOW],
-  'octane/pdfjs': [SLOW],
+
+  # https://crbug.com/568633434 (flaky TSAN race)
+  'octane/pdfjs': [SKIP],
 }],  # 'tsan'
 
 ##############################################################################
