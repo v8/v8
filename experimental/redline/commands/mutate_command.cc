@@ -38,6 +38,7 @@
 #include "experimental/redline/fast/printer.h"
 #include "experimental/redline/generators/generator.h"
 #include "experimental/redline/mutators/mutator.h"
+#include "experimental/redline/wasm/typing.h"
 
 namespace redline {
 
@@ -525,6 +526,7 @@ int RunBench(const Flags& flags, bool audit) {
   }
 
   Evaluator evaluator(options, &checker, runner.get());
+  const wasm::TypingStats wt_before = wasm::TypingManager::Instance().Stats();
   Stopwatch stopwatch;
   uint64_t noop = 0;
   uint64_t mutation_time_us = 0;
@@ -679,6 +681,31 @@ int RunBench(const Flags& flags, bool audit) {
                             static_cast<double>(total + noop)
                       : 0.0,
          stopwatch.ElapsedSeconds());
+  const wasm::TypingStats wt_after = wasm::TypingManager::Instance().Stats();
+  const uint64_t wt_analyses = wt_after.analyses - wt_before.analyses;
+  const uint64_t wt_failures = wt_after.failures - wt_before.failures;
+  const uint64_t wt_cache_hits = wt_after.cache_hits - wt_before.cache_hits;
+  const uint64_t wt_resets = wt_after.resets - wt_before.resets;
+  const uint64_t wt_refusals = wt_after.refusals - wt_before.refusals;
+  const uint64_t wt_body_checks = wt_after.body_checks - wt_before.body_checks;
+  const uint64_t wt_body_invalid =
+      wt_after.body_checks_invalid - wt_before.body_checks_invalid;
+  if (wt_analyses > 0 || wt_body_checks > 0) {
+    const double invalid_pct =
+        wt_body_checks > 0 ? 100.0 * static_cast<double>(wt_body_invalid) /
+                                 static_cast<double>(wt_body_checks)
+                           : 0.0;
+    printf(
+        "wasm typing: analyses=%llu failures=%llu cache_hits=%llu resets=%llu "
+        "refusals=%llu body_checks=%llu invalid=%llu (%.2f%%)\n",
+        static_cast<unsigned long long>(wt_analyses),
+        static_cast<unsigned long long>(wt_failures),
+        static_cast<unsigned long long>(wt_cache_hits),
+        static_cast<unsigned long long>(wt_resets),
+        static_cast<unsigned long long>(wt_refusals),
+        static_cast<unsigned long long>(wt_body_checks),
+        static_cast<unsigned long long>(wt_body_invalid), invalid_pct);
+  }
   if (options.audit && evaluator.PrintAudit() > 0) {
     return kExitFailure;
   }

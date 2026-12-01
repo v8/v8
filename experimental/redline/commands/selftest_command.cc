@@ -41,6 +41,7 @@
 #include "experimental/redline/commands/flags_command.h"
 #include "experimental/redline/commands/selftest_checker.h"
 #include "experimental/redline/commands/selftest_selection.h"
+#include "experimental/redline/commands/selftest_wasm_typing.h"
 #include "experimental/redline/core/environment.h"
 #include "experimental/redline/core/program.h"
 #include "experimental/redline/core/random.h"
@@ -7028,6 +7029,9 @@ int RunSelftest(const Flags& flags) {
   RunBundleStepChecks(&checker);
   RunNodeKindChecks(&checker);
   RunPresetChecks(&checker);
+  // Run before `RunSelectionChecks`, which compiles Wasm via the public API
+  // and leaves live native modules in V8.
+  RunWasmTypingChecks(&checker);
   std::string testdata = flags.GetString("testdata", DefaultTestdataDir());
   if (testdata.empty()) {
     checker.Check("selection: locate experimental/redline/testdata", false,
@@ -7036,6 +7040,7 @@ int RunSelftest(const Flags& flags) {
     RunSelectionChecks(&checker, testdata,
                        flags.GetBool("write-golden", false));
   }
+  RunWasmTypingBlockedResetCheck(&checker);
   if (flags.GetBool("offline", false)) {
     printf("selftest: %d passed, %d failed\n", checker.passed(),
            checker.failed());

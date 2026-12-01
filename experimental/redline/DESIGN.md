@@ -66,6 +66,7 @@ It is C++ code in the V8 tree, so that the V8 team can own and change it. It bui
 | `corpus/` | The shared corpus and the seed and partner strategies. |
 | `minimizer/` | The minimizer and its reducers. |
 | `engine/` | The configuration, the stages, the fuzzer and its workers, the shared coverage, the crash signatures, the amplify step, the importer, exception salvage and the prelude. |
+| `wasm/` | WebAssembly typing analysis, cache and canonicalizer guard. |
 | `presets/`, `testdata/` | The presets, and the golden traces of the offline selftest. |
 
 ### 4.2 The fuzzing loop
@@ -109,6 +110,35 @@ Init runs first (5.1). Then each worker runs this loop:
 - Each stage has three switches. `log` writes one event per occurrence. `capture` saves the programs of the stage when a trigger fires.
   `stats` adds a row to the stage table.
 - Each corpus file starts with its lineage: its origin, its parent and its position in the chain.
+
+### 4.4 WebAssembly typing analysis
+
+`wasm/typing.h` decodes a WebAssembly module with V8's in-process decoder and validator.
+Only `.cc` files and internal headers under `wasm/` include V8 internal headers, so the rest of Redline uses plain Redline types.
+`AnalyzeModule` returns a shared immutable `ModuleAnalysis`, or `nullptr` with an error text.
+The analysis turns on all WebAssembly features (`WasmEnabledFeatures::All()`), so `d8` can still reject an accepted module when a `d8` flag is off.
+
+- The result records the wire sections, the module item counts and each defined function with its signature, locals and body range.
+  It also records module type definitions with V8 canonical type ids, tables with slot immutability, tags and declared `ref.func` targets.
+  It also records imports, exports, memory and table limits and custom section names.
+  A static call graph and protected loop-control flags guard synthesis and mutation against non-termination.
+- For each instruction that V8 reaches, the result records its wire offset, byte length, full opcode, name, control depth, loop depth and operand stack types.
+- Each function keeps its operand stacks in a deduplicated flat `stack_pool` under `wasm.typing.max_stack_pool_entries`, and records skipped unreachable byte ranges as `UnreachableGap` entries.
+  If a module exceeds that pool budget or operand work budget, `AnalyzeModule` stops decoding early and returns `nullptr`.
+  A gap can hold the `end` or `else` of a block, so a mutator must keep its bytes unchanged.
+- `CheckFunctionBody` checks new body bytes against the decoded module with V8's `ValidateFunctionBody`, without registering canonical types.
+  It enables staged and shipped features plus features detected in the original module, so an edit cannot introduce experimental or pre-staged features.
+
+**Type canonicalizer limit and reset.** `DecodeWasmModule` registers new type groups in V8's process-global `TypeCanonicalizer`, which has a hard type limit.
+The process-wide `TypingManager` reads the type count before each uncached analysis and guards the table with a shared/exclusive lock.
+
+- The `wasm.typing.type_limit` tunable sets the type threshold, `wasm.typing.allow_reset` controls resets and `wasm.typing.max_cache_entries` with `wasm.typing.max_cache_bytes` bound the process-wide LRU cache.
+- Type sections above the small-module type bound serialize under an exclusive lock and refuse before exceeding V8's `TypeCanonicalizer` capacity.
+- At the threshold, if `wasm.typing.allow_reset` is nonzero and V8 has no live native module, the manager takes an exclusive lock.
+- Under the exclusive lock, it empties the cache, resets V8's type table and increments the epoch.
+- Analyses from an older epoch stay readable, but `CheckFunctionBody` reports them as stale.
+- When resets are off or V8 has a live native module, the manager refuses the analysis with a reason and keeps the process alive.
+- Section 14 covers the WebAssembly fuzzing pipeline, secondary parsers, termination guards, state isolation, selection rules, and coverage tools.
 
 ## 5. Stages
 
@@ -742,6 +772,7 @@ A worker owns its target, its coverage map, its random generator, its isolate fo
 | seen edges and crash edges | atomic operations on 64-bit words |
 | mutator and generator strategies | no state between calls, or a mutex of their own (`adaptive`). The swarm mask of a worker is a thread-local value. |
 | flaky-edge counts, crash bookkeeping, event log | a mutex each |
+| WebAssembly typing cache and type canonicalizer | a shared/exclusive lock for epochs and resets, and a mutex for the cache |
 | counters | atomic counters |
 
 - Each worker seeds its random generator from the session seed and its worker number.
@@ -776,6 +807,41 @@ A worker owns its target, its coverage map, its random generator, its isolate fo
 
 **Module literal parsing.** `fast/lexer.cc` (`TryScanFastWasmBytes`) fast-scans unparenthesized decimal arrays starting with `[0, 97, 115, 109, 1, 0, 0, 0]`. When it falls back, `fast/parser.cc` (`TryParseWasmBytesLiteral`) matches any integer-literal array in `0..255` without sparse holes or legacy octals. The parser stores matching arrays as one `WasmBytesLiteral` leaf node (`fast/ast.h`). Standard mutators and type guesses treat `WasmBytesLiteral` as an opaque array leaf (`fast/ast_visit.h`, `core/builder.cc`).
 
+**In-process V8 decoding and analysis.** `base/v8_runtime.cc` (`InitializeV8`) starts the in-process V8 engine with `--wasm-allow-mixed-eh-for-testing`, `--wasm-staging`, and `--no-compilation-cache`. Mutators and helpers call `wasm::AnalyzeModule` (`wasm/typing.cc`). `TypingManager` checks an LRU cache keyed by hash and raw bytes (`wasm.typing.max_cache_entries` and `wasm.typing.max_cache_bytes`). On a miss, `AnalyzeModule` calls V8's `DecodeWasmModule` with `WasmEnabledFeatures::All()` so every shipped, staged, and experimental proposal decodes. It then walks every defined function body with V8's `WasmFullDecoder` and `RecordingInterface`. That pass records offsets, opcodes, control nesting, operand stack types (`stack_pool` bounded by `wasm.typing.max_stack_pool_entries`), and trailing dead bytes (`unreachable_gaps`). Secondary passes check recursion-group spans (`wasm/typing_types.cc`), element initializers, custom section names, the call graph (`wasm/typing_call_graph.cc`), and loop-control slices (`wasm/typing_control.cc`).
+
+**Type canonicalizer limit and epochs.** V8 stores decoded recursion groups in a process-global `TypeCanonicalizer` under `wasm.typing.type_limit`. On a cache miss, if types reach `type_limit`, `TypingManager` tries a reset under an exclusive `epoch_mutex` lock (ordered before `cache_mutex`). Modules above the small-module type bound take an exclusive `epoch_mutex` lock and cap added-type estimates with `kV8MaxWasmTypes`. If that sum reaches `TypeCanonicalizer` capacity, they refuse early. A reset runs only when `wasm.typing.allow_reset` holds and `NativeModuleCount()` equals zero. It clears the cache, resets `TypeCanonicalizer`, and increments `epoch`. Concurrent readers hold a shared `epoch_mutex` lock during small-module analysis and body checks, so `CheckFunctionBody` reports `kStale` after a reset.
+
+### 14.2 Where V8 decides and where Redline parses twice
+
+**What V8 decides.** V8 acts as the oracle for wire syntax, type canonicalization, subtyping, stack typing, and validity:
+
+- `ModuleAnalysis::IsSubtypeOf` (`wasm/typing_types.cc`) checks heap and value subtyping using V8's canonical type IDs and supertype chains.
+- WebAssembly checking accepts edits only after V8 accepts them in `CheckFunctionBody` or `AnalyzeModule`.
+
+**Where Redline keeps a second parser and why.** Redline runs secondary parsers when V8 exposes runtime descriptors instead of editable wire, AST, or control structures:
+
+- **Explicit recursion groups (`wasm/typing_types.cc`).** V8's `WasmModule` canonicalizes types and drops `0x4e rec` boundaries. `ScanTypeSectionRecGroups` re-parses the type section to recover explicit recursion-group spans. `VerifyRecGroupsMatchV8Module` checks decoded counts and kinds against V8 and fails `AnalyzeModule` cleanly on disagreement.
+- **Active element initializers and custom section names (`wasm/typing.cc`).** V8 keeps unevaluated segment expressions and raw custom section bounds. Redline decodes `ref.func` and `ref.null` expressions (within `max_known_table_slots` and `max_init_table_slots`) to find `call_indirect` targets. It also reads custom section names.
+
+### 14.3 Termination rules and known limits
+
+**Protected loop control and wait timeouts (`wasm/typing_control.cc`).** `AnalyzeModuleLoopControl` marks loop branches, exit branches, enclosing control headers, and full bodies of unconditional no-exit loops as `protected_loop_control`. A module-wide backward slice protects operand producers, local reads and writes (`protected_locals`), and global reads and writes (`is_protected_loop_control`). It also flags live frame producers (`top_feeds_loop_control`, `frame_feeds_loop_control`) and `i32.atomic.wait` or `i64.atomic.wait` timeout producers.
+
+**Call-graph and indirect-call acyclicity (`wasm/typing_call_graph.cc`).** `AnalyzeCallGraphAndTableWrites` tracks direct calls, tail calls, `ref.func` edges, and table writes (`table.set`, `table.fill`, `table.grow`, `table.copy`, `table.init`). Indirect calls, stack switches (`resume`, `resume_throw`, `resume_throw_ref`, `switch`), and callers reaching them set `func_reaches_untrusted`, so `CanFunctionReach` assumes they reach every function. Pure builtins (`wasm:js-string`, `wasm:text-encoder`, `wasm:text-decoder`) cannot call back into user code, so `CanFunctionReach` treats them as safe inside loops. Other imports count as untrusted. Tables used by `call_indirect` must be unshared, non-truncated, and immutable (`slots_immutable()`), with acyclic slots.
+
+**Known limits.** Termination guarantees have explicit boundaries:
+
+- **Heap and indirect data flow.** `AnalyzeModuleLoopControl` traces Wasm locals and globals. It does not track loop counters in linear memory, GC structs or arrays, tables, or JavaScript host objects.
+- **Pre-existing and cross-boundary callbacks.** Pre-existing `atomic.wait` sites in input seeds can block until notified.
+
+### 14.4 State that can survive a program and avoidance by mutators
+
+**In-process Redline state.** In-process decoding shares V8's `TypeCanonicalizer` across worker threads. `TypingManager` resets it under exclusive `epoch_mutex` only when reaching `type_limit` with `allow_reset` nonzero and zero native modules. Wasm components consume only their passed `Random` stream and traverse candidates deterministically so global type state never changes generated outputs.
+
+**How each WebAssembly component avoids leaking state:**
+
+- **`WasmModule`.** Instantiates modules into fresh local bindings per program without installing persistent global hooks, listeners, or host debuggers.
+
 ### 14.6 Edit selection and tunable naming
 
 **Registration and applicability.** All Wasm mutators (`WasmByteFlip`) construct with weight `0` (`mutators/mutator.h`). `WasmModule` also registers at weight `0`. `presets/wasm.json` enables `WasmModule` alongside JS and JIT generators (`JitOptimize`, `OsrLoop`, `TypedArrayOps`) under `fuzzilli-wasm`. Callers activate Wasm mutators via presets, `--mutator`, `--mutator-weights`, or `--tunable`.
@@ -784,6 +850,7 @@ A worker owns its target, its coverage map, its random generator, its isolate fo
 
 - `generators.WasmModule.{<setting>_probability,max_*}`
 - `mutators.<Mutator>.<setting>_{weight,chance}` and `{max,min}_*`
+- `wasm.typing.<setting>`
 
 ### 14.7 Defaults turned off and why
 

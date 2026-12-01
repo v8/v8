@@ -65,6 +65,11 @@ bool InitializeV8(const std::string& flags, std::string* error) {
                  exe.c_str());
   }
   v8::V8::InitializeExternalStartupData(exe.c_str());
+  // Allow mixed Wasm EH proposals and staged Wasm features during
+  // in-process decoding and generation. Apply before `flags` so callers
+  // can override them.
+  v8::V8::SetFlagsFromString(
+      "--wasm-allow-mixed-eh-for-testing --wasm-staging");
   if (!flags.empty()) {
     v8::V8::SetFlagsFromString(flags.c_str());
   }
