@@ -30,6 +30,7 @@ The suite json format is expected to be:
     {
       "name": <name of the variant>,
       "flags": [<flag to the test file>, ...],
+      "archs": [<architecture name for which this variant is run>, ...],
       <other suite properties>
     }, ...
   ]
@@ -832,6 +833,9 @@ def BuildGraphConfigs(suite, parent, arch) -> GraphConfig:
     graph = VariantConfig(suite, parent, arch)
     variant_class = GetGraphConfigClass(suite, parent)
     for variant_suite in variants:
+      # Skip variants that are restricted to other architectures.
+      if arch not in variant_suite.get('archs', SUPPORTED_ARCHS):
+        continue
       # Propagate down the results_regexp and default if they are not
       # overridden in the variant.
       variant_suite.setdefault('results_regexp',

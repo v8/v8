@@ -251,6 +251,7 @@
       "main": "run.js",
       "resources": ["forof.js"],
       "flags": ["--for_of_optimization", "--maglev", "--no-turbofan"],
+      "archs": ["arm", "arm64", "riscv64", "x64"],
       "results_regexp": "^%s\\-Iterators\\(Score\\): (.+)$",
       "tests": [
         {"name": "ForOf"}

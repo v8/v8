@@ -460,6 +460,50 @@ class PerfTest(unittest.TestCase):
         (os.path.join('out', 'x64.release',
                       'd7'), '--flag', '--variant-b-flag', 'run.js'))
 
+  def testOneRunVariantsWithArchs(self):
+    config = copy.deepcopy(V8_VARIANTS_JSON)
+
+    # VariantA is restricted to another architecture and must not run.
+    config['variants'][1]['archs'] = ['arm']
+
+    self._WriteTestInput(config)
+    self._MockCommand(['.', '.'], [
+        'x\nRichards: 3.3\nDeltaBlue: 3000\ny\n',
+        'x\nRichards: 1.1\nDeltaBlue: 1000\ny\n'
+    ])
+    self.assertEqual(0, self._CallMain())
+    self._VerifyResultTraces([
+        {
+            'units': 'score',
+            'graphs': ['test', 'default', 'Richards'],
+            'results': [1.1],
+            'stddev': ''
+        },
+        {
+            'units': 'score',
+            'graphs': ['test', 'default', 'DeltaBlue'],
+            'results': [1000],
+            'stddev': ''
+        },
+        {
+            'units': 'score',
+            'graphs': ['test', 'VariantB', 'Richards'],
+            'results': [3.3],
+            'stddev': ''
+        },
+        {
+            'units': 'score',
+            'graphs': ['test', 'VariantB', 'DeltaBlue'],
+            'results': [3000],
+            'stddev': ''
+        },
+    ])
+    self._VerifyErrors([])
+    self._VerifyMockMultiple(
+        (os.path.join('out', 'x64.release', 'd7'), '--flag', 'run.js'),
+        (os.path.join('out', 'x64.release',
+                      'd7'), '--flag', '--variant-b-flag', 'run.js'))
+
   def testOneRunVariantsWithDefault(self):
     config = dict(V8_VARIANTS_JSON)
 
