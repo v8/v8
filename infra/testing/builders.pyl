@@ -961,7 +961,7 @@
       'os': 'Windows-10-19045',
     },
     'tests': [
-      {'name': 'v8testing', 'shards': 5},
+      {'name': 'd8testing', 'variant': 'default'},
     ],
   },
   'v8_win64_cet_shadow_stack_rel': {
@@ -1036,7 +1036,7 @@
       'os': 'Mac-15',
     },
     'tests': [
-      {'name': 'v8testing', 'shards': 8},
+      {'name': 'd8testing', 'variant': 'default', 'shards': 2},
     ],
   },
   'v8_mac64_dbg': {
@@ -1964,7 +1964,7 @@
       'os': 'Mac-15',
     },
     'tests': [
-      {'name': 'v8testing', 'shards': 10},
+      {'name': 'd8testing', 'variant': 'default', 'shards': 2},
     ],
   },
   'V8 Mac - arm64 - gc stress': {
@@ -2139,7 +2139,7 @@
       'os': 'Windows-10-19045',
     },
     'tests': [
-      {'name': 'v8testing', 'shards': 7},
+      {'name': 'd8testing', 'variant': 'default', 'shards': 2},
     ],
   },
   'V8 Win64 PGO instrumentation - builder' : {
