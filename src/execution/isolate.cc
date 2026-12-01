@@ -2521,22 +2521,28 @@ Tagged<Object> Isolate::StackOverflow() {
   // frames until we reach this method.
   // If this DCHECK fails, one of the frames on the stack should be augmented by
   // an additional stack check.
+#ifdef DEBUG
 #if defined(V8_USE_ADDRESS_SANITIZER) || defined(MEMORY_SANITIZER)
   // Allow for a bit more overflow in sanitizer builds, because C++ frames take
   // significantly more space there.
-  DCHECK_GE(GetCurrentStackPosition(), stack_guard()->real_climit() - 64 * KB);
+  constexpr uintptr_t kStackOverflowSlack = 64 * KB;
 #elif (defined(V8_TARGET_ARCH_RISCV64) || defined(V8_TARGET_ARCH_RISCV32)) && \
     defined(USE_SIMULATOR)
   // Allow for more overflow on riscv simulator, because C++ frames take more
   // there.
-  DCHECK_GE(GetCurrentStackPosition(), stack_guard()->real_climit() - 12 * KB);
+  constexpr uintptr_t kStackOverflowSlack = 12 * KB;
 #elif defined(ENABLE_SLOW_DCHECKS) && V8_HAS_ATTRIBUTE_TRIVIAL_ABI
   // In this configuration, direct handles are not trivially copyable. This
   // prevents some C++ compiler optimizations and uses more stack space.
-  DCHECK_GE(GetCurrentStackPosition(), stack_guard()->real_climit() - 10 * KB);
+  constexpr uintptr_t kStackOverflowSlack = 10 * KB;
 #else
-  DCHECK_GE(GetCurrentStackPosition(), stack_guard()->real_climit() - 8 * KB);
+  constexpr uintptr_t kStackOverflowSlack = 8 * KB;
 #endif
+  const uintptr_t real_climit = stack_guard()->real_climit();
+  DCHECK_GE(GetCurrentStackPosition(), real_climit > kStackOverflowSlack
+                                           ? real_climit - kStackOverflowSlack
+                                           : 0);
+#endif  // DEBUG
 
   if (v8_flags.correctness_fuzzer_suppressions) {
     base::FatalNoSecurityImpact("Aborting on stack overflow");

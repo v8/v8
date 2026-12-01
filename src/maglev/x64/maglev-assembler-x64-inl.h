@@ -1678,12 +1678,22 @@ inline void MaglevAssembler::AssertStackSizeCorrect() {
 inline Condition MaglevAssembler::FunctionEntryStackCheck(
     int stack_check_offset) {
   Register stack_cmp_reg = rsp;
-  if (stack_check_offset > kStackLimitSlackForDeoptimizationInBytes) {
+  Label underflow;
+  const bool has_offset =
+      stack_check_offset > kStackLimitSlackForDeoptimizationInBytes;
+  if (has_offset) {
     stack_cmp_reg = kScratchRegister;
-    leaq(stack_cmp_reg, Operand(rsp, -stack_check_offset));
+    movq(stack_cmp_reg, rsp);
+    subq(stack_cmp_reg, Immediate(stack_check_offset));
+    // If rsp < stack_check_offset (CF == 1), skip cmpq so CF remains 1
+    // (kUnsignedGreaterThanEqual evaluates to false).
+    j(carry, &underflow, Label::kNear);
   }
   cmpq(stack_cmp_reg,
        StackLimitAsOperand(StackLimitKind::kInterruptStackLimit));
+  if (has_offset) {
+    bind(&underflow);
+  }
   return kUnsignedGreaterThanEqual;
 }
 

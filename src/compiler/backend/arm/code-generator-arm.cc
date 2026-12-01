@@ -1055,15 +1055,17 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
 
       Register lhs_register = sp;
       uint32_t offset;
+      Condition cmp_cond = al;
 
       if (ShouldApplyOffsetToStackCheck(instr, &offset)) {
         lhs_register = i.TempRegister(0);
-        __ sub(lhs_register, sp, Operand(offset));
+        __ sub(lhs_register, sp, Operand(offset), SetCC);
+        cmp_cond = hs;
       }
 
       constexpr size_t kValueIndex = 0;
       DCHECK(instr->InputAt(kValueIndex)->IsRegister());
-      __ cmp(lhs_register, i.InputRegister(kValueIndex));
+      __ cmp(lhs_register, i.InputRegister(kValueIndex), cmp_cond);
       break;
     }
     case kArchStackCheckOffset:

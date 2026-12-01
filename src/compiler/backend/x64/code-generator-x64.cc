@@ -2219,10 +2219,17 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
 
       Register lhs_register = rsp;
       uint32_t offset;
+      Label underflow;
+      const bool has_offset = ShouldApplyOffsetToStackCheck(instr, &offset);
 
-      if (ShouldApplyOffsetToStackCheck(instr, &offset)) {
+      if (has_offset) {
+        DCHECK(is_int32(offset));
         lhs_register = kScratchRegister;
-        __ leaq(lhs_register, Operand(rsp, static_cast<int32_t>(offset) * -1));
+        __ movq(lhs_register, rsp);
+        __ subq(lhs_register, Immediate(static_cast<int32_t>(offset)));
+        // If rsp < offset (CF == 1, ZF == 0), skip cmpq so CF remains 1; both
+        // `above` (false) and `below_equal` (true) evaluate accurately.
+        __ j(carry, &underflow, Label::kNear);
       }
 
       constexpr size_t kValueIndex = 0;
@@ -2230,6 +2237,9 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
         __ cmpq(lhs_register, i.MemoryOperand(kValueIndex));
       } else {
         __ cmpq(lhs_register, i.InputRegister(kValueIndex));
+      }
+      if (has_offset) {
+        __ bind(&underflow);
       }
       break;
     }
@@ -8685,21 +8695,25 @@ void CodeGenerator::AssembleConstructFrame() {
     Label done;
 
     // If the frame is bigger than the stack, we throw the stack overflow
-    // exception unconditionally. Thereby we can avoid the integer overflow
-    // check in the condition code.
+    // exception unconditionally.
     if (stack_space < static_cast<size_t>(v8_flags.stack_size) * KB) {
+      Label overflow;
       if (stack_space == 0) {
         __ cmpq(rsp, __ StackLimitAsOperand(StackLimitKind::kRealStackLimit));
       } else {
         __ movq(kScratchRegister,
                 __ StackLimitAsOperand(StackLimitKind::kRealStackLimit));
         __ addq(kScratchRegister, Immediate(static_cast<int32_t>(stack_space)));
+        __ j(carry, &overflow, Label::kNear);
         __ cmpq(rsp, kScratchRegister);
       }
       // With 16-byte stack alignment, the slow path below may be a few bytes
       // longer (padding around the calls), so don't rely on a near jump.
       __ j(above_equal, &done,
            V8_X64_16BYTE_STACK_ALIGNMENT_BOOL ? Label::kFar : Label::kNear);
+      if (stack_space != 0) {
+        __ bind(&overflow);
+      }
     }
 
     // rsp is only aligned here if the fixed frame header below rbp

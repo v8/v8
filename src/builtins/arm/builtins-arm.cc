@@ -1029,10 +1029,10 @@ void Builtins::Generate_BaselineOutOfLinePrologue(MacroAssembler* masm) {
     UseScratchRegisterScope temps(masm);
 
     Register sp_minus_frame_size = temps.Acquire();
-    __ sub(sp_minus_frame_size, sp, frame_size);
+    __ sub(sp_minus_frame_size, sp, frame_size, SetCC);
     Register interrupt_limit = temps.Acquire();
     __ LoadStackLimit(interrupt_limit, StackLimitKind::kInterruptStackLimit);
-    __ cmp(sp_minus_frame_size, interrupt_limit);
+    __ cmp(sp_minus_frame_size, interrupt_limit, hs);
     __ b(&call_stack_guard, lo);
   }
 
@@ -1201,9 +1201,9 @@ void Builtins::Generate_InterpreterEntryTrampoline(
     __ add(r9, r4, Operand(r9, LSL, kSystemPointerSizeLog2));
 
     // Do a stack check to ensure we don't go over the limit.
-    __ sub(r9, sp, Operand(r9));
+    __ sub(r9, sp, Operand(r9), SetCC);
     __ LoadStackLimit(r2, StackLimitKind::kRealStackLimit);
-    __ cmp(r9, Operand(r2));
+    __ cmp(r9, Operand(r2), hs);
     __ b(lo, &stack_overflow);
 
     // If ok, push undefined as the initial value for all register file entries.
@@ -3932,17 +3932,14 @@ void JSToWasmWrapperHelper(MacroAssembler* masm, wasm::Promise mode) {
       __ sub(total_space, total_space, Operand(stack_params_offset));
       __ add(total_space, total_space, return_space);
 
-      // Compare sp - total_space with the real stack limit.
-      // Note: sp - total_space will not underflow because sp is a valid stack
-      // pointer (far above 0) and total_space is bounded by Wasm limits (~tens
-      // of KiB). Thus, the unsigned comparison (lo) against the real stack
-      // limit is safe.
+      // Compare sp - total_space with the real stack limit, checking for
+      // unsigned underflow.
       Register hypothetical_sp = total_space;
-      __ sub(hypothetical_sp, sp, total_space);
+      __ sub(hypothetical_sp, sp, total_space, SetCC);
 
       DEFINE_SCOPED(stack_limit);
       __ LoadStackLimit(stack_limit, StackLimitKind::kRealStackLimit);
-      __ cmp(hypothetical_sp, stack_limit);
+      __ cmp(hypothetical_sp, stack_limit, hs);
       __ b(lo, &stack_overflow);
     }
 

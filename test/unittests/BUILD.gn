@@ -381,6 +381,7 @@ v8_cluster_source_set("v8_unittests_sources") {
     "execution/hole-fuzzing-unittest.cc",
     "execution/lockers-unittest.cc",
     "execution/microtask-queue-unittest.cc",
+    "execution/stack-limit-unittest.cc",
     "execution/thread-termination-unittest.cc",
     "execution/threads-unittest.cc",
     "execution/unwinder-code-pages-unittest.cc",

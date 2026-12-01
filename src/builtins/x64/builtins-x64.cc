@@ -1264,9 +1264,9 @@ void Builtins::Generate_InterpreterEntryTrampoline(
     __ leaq(r11, Operand(rcx, r11, times_system_pointer_size, 0));
 
     // Do a stack check to ensure we don't go over the limit.
-    __ movq(rax, rsp);
-    __ subq(rax, r11);
-    __ cmpq(rax, __ StackLimitAsOperand(StackLimitKind::kRealStackLimit));
+    __ addq(r11, __ StackLimitAsOperand(StackLimitKind::kRealStackLimit));
+    __ j(carry, &stack_overflow);
+    __ cmpq(rsp, r11);
     __ j(below, &stack_overflow);
 
     // If ok, push undefined as the initial value for all register file entries.
@@ -2072,6 +2072,7 @@ void Builtins::Generate_BaselineOutOfLinePrologue(MacroAssembler* masm) {
     __ Move(kScratchRegister, rsp);
     DCHECK_NE(frame_size, new_target);
     __ subq(kScratchRegister, frame_size);
+    __ j(carry, &call_stack_guard);
     __ cmpq(kScratchRegister,
             __ StackLimitAsOperand(StackLimitKind::kInterruptStackLimit));
     __ j(below, &call_stack_guard);
@@ -4239,16 +4240,12 @@ void JSToWasmWrapperHelper(MacroAssembler* masm, wasm::Promise mode) {
       __ andq(total_space, Immediate(-2 * kSystemPointerSize));
     }
 
-    // Compare rsp - total_space with the real stack limit.
-    // Note: rsp - total_space will not underflow because rsp is a valid stack
-    // pointer (far above 0) and total_space is bounded by Wasm limits (~tens of
-    // KiB). Thus, the unsigned comparison (below) against the real stack limit
-    // is safe.
-    Register hypothetical_rsp = kScratchRegister;
-    __ movq(hypothetical_rsp, rsp);
-    __ subq(hypothetical_rsp, total_space);
-    __ cmpq(hypothetical_rsp,
+    // Compare rsp against real_stack_limit + total_space, checking for
+    // unsigned overflow.
+    __ addq(total_space,
             __ StackLimitAsOperand(StackLimitKind::kRealStackLimit));
+    __ j(carry, &stack_overflow);
+    __ cmpq(rsp, total_space);
     __ j(below, &stack_overflow);
   }
 

@@ -1259,15 +1259,20 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
 
       Register lhs_register = sp;
       uint32_t offset;
+      const bool has_offset = ShouldApplyOffsetToStackCheck(instr, &offset);
 
-      if (ShouldApplyOffsetToStackCheck(instr, &offset)) {
+      if (has_offset) {
         lhs_register = i.TempRegister(0);
-        __ Sub(lhs_register, sp, offset);
+        __ Subs(lhs_register, sp, offset);
       }
 
       constexpr size_t kValueIndex = 0;
       DCHECK(instr->InputAt(kValueIndex)->IsRegister());
-      __ Cmp(lhs_register, i.InputRegister(kValueIndex));
+      if (has_offset) {
+        __ Ccmp(lhs_register, i.InputRegister(kValueIndex), NoFlag, hs);
+      } else {
+        __ Cmp(lhs_register, i.InputRegister(kValueIndex));
+      }
       break;
     }
     case kArchStackCheckOffset:
@@ -4454,16 +4459,20 @@ void CodeGenerator::AssembleConstructFrame() {
     // exhaustion.
     Label done;
     // If the frame is bigger than the stack, we throw the stack overflow
-    // exception unconditionally. Thereby we can avoid the integer overflow
-    // check in the condition code.
+    // exception unconditionally.
     if (stack_space < static_cast<size_t>(v8_flags.stack_size) * KB) {
       UseScratchRegisterScope temps(masm());
-      Register stack_limit = temps.AcquireX();
-      __ LoadStackLimit(stack_limit, StackLimitKind::kRealStackLimit);
       if (stack_space > 0) {
-        __ Add(stack_limit, stack_limit, stack_space);
+        Register sp_minus_space = temps.AcquireX();
+        __ Subs(sp_minus_space, sp, stack_space);
+        Register stack_limit = temps.AcquireX();
+        __ LoadStackLimit(stack_limit, StackLimitKind::kRealStackLimit);
+        __ Ccmp(sp_minus_space, stack_limit, NoFlag, hs);
+      } else {
+        Register stack_limit = temps.AcquireX();
+        __ LoadStackLimit(stack_limit, StackLimitKind::kRealStackLimit);
+        __ Cmp(sp, stack_limit);
       }
-      __ Cmp(sp, stack_limit);
       __ B(hs, &done);
     }
 

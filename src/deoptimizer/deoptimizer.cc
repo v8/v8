@@ -121,6 +121,26 @@ Tagged<Code> DeoptimizableCodeIterator::Next() {
   }
 }
 
+// The following invariant is fairly tricky to guarantee, since the size of
+// an optimized frame and its deoptimized counterparts usually differs. We
+// thus need to consider the case in which deoptimized frames are larger than
+// the optimized frame in stack checks in optimized code. We do this by
+// applying an offset to stack checks (see kArchStackPointerGreaterThan in the
+// code generator).
+// Note that we explicitly allow deopts to exceed the limit by a certain
+// number of slack bytes.
+// GE and not GT because the runtime stack check allows SP == stack limit.
+void CheckOutputFrameStackLimit(Address caller_frame_top,
+                                size_t total_output_frame_size,
+                                uintptr_t real_jslimit) {
+  constexpr uintptr_t kDeoptSlack = kStackLimitSlackForDeoptimizationInBytes;
+  const uintptr_t caller_top = static_cast<uintptr_t>(caller_frame_top);
+  const uintptr_t min_sp =
+      real_jslimit > kDeoptSlack ? real_jslimit - kDeoptSlack : 0;
+  CHECK_GE(caller_top, total_output_frame_size);
+  CHECK_GE(caller_top - total_output_frame_size, min_sp);
+}
+
 }  // namespace
 
 // {FrameWriter} offers a stack writer abstraction for writing
@@ -1579,18 +1599,8 @@ void Deoptimizer::DoComputeOutputFramesWasmImpl() {
     TraceDeoptEnd(timer.Elapsed().InMillisecondsF());
   }
 
-  // The following invariant is fairly tricky to guarantee, since the size of
-  // an optimized frame and its deoptimized counterparts usually differs. We
-  // thus need to consider the case in which deoptimized frames are larger than
-  // the optimized frame in stack checks in optimized code. We do this by
-  // applying an offset to stack checks (see kArchStackPointerGreaterThan in the
-  // code generator).
-  // Note that we explicitly allow deopts to exceed the limit by a certain
-  // number of slack bytes.
-  // GE and not GT because the runtime stack check allows SP == stack limit.
-  CHECK_GE(
-      static_cast<uintptr_t>(caller_frame_top_) - total_output_frame_size,
-      stack_guard->real_jslimit() - kStackLimitSlackForDeoptimizationInBytes);
+  CheckOutputFrameStackLimit(caller_frame_top_, total_output_frame_size,
+                             stack_guard->real_jslimit());
 }
 
 void Deoptimizer::GetWasmStackSlotsCounts(const wasm::FunctionSig* sig,
@@ -1978,18 +1988,8 @@ void Deoptimizer::DoComputeOutputFrames() {
     TraceDeoptEnd(timer.Elapsed().InMillisecondsF());
   }
 
-  // The following invariant is fairly tricky to guarantee, since the size of
-  // an optimized frame and its deoptimized counterparts usually differs. We
-  // thus need to consider the case in which deoptimized frames are larger than
-  // the optimized frame in stack checks in optimized code. We do this by
-  // applying an offset to stack checks (see kArchStackPointerGreaterThan in the
-  // code generator).
-  // Note that we explicitly allow deopts to exceed the limit by a certain
-  // number of slack bytes.
-  // GE and not GT because the runtime stack check allows SP == stack limit.
-  CHECK_GE(
-      static_cast<uintptr_t>(caller_frame_top_) - total_output_frame_size,
-      stack_guard->real_jslimit() - kStackLimitSlackForDeoptimizationInBytes);
+  CheckOutputFrameStackLimit(caller_frame_top_, total_output_frame_size,
+                             stack_guard->real_jslimit());
 }
 
 // static

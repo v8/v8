@@ -1014,10 +1014,17 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
       // the contained unoptimized frames.
       Register lhs_register = esp;
       uint32_t offset;
+      Label underflow;
+      const bool has_offset = ShouldApplyOffsetToStackCheck(instr, &offset);
 
-      if (ShouldApplyOffsetToStackCheck(instr, &offset)) {
+      if (has_offset) {
+        DCHECK(is_int32(offset));
         lhs_register = i.TempRegister(0);
-        __ lea(lhs_register, Operand(esp, -1 * static_cast<int32_t>(offset)));
+        __ mov(lhs_register, esp);
+        __ sub(lhs_register, Immediate(static_cast<int32_t>(offset)));
+        // If esp < offset (CF == 1, ZF == 0), skip cmp so CF remains 1; both
+        // `above` (false) and `below_equal` (true) evaluate accurately.
+        __ j(carry, &underflow, Label::kNear);
       }
 
       constexpr size_t kValueIndex = 0;
@@ -1025,6 +1032,9 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
         __ cmp(lhs_register, i.MemoryOperand(kValueIndex));
       } else {
         __ cmp(lhs_register, i.InputRegister(kValueIndex));
+      }
+      if (has_offset) {
+        __ bind(&underflow);
       }
       break;
     }

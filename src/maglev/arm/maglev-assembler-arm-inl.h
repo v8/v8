@@ -1475,13 +1475,15 @@ inline Condition MaglevAssembler::FunctionEntryStackCheck(
     int stack_check_offset) {
   TemporaryRegisterScope temps(this);
   Register stack_cmp_reg = sp;
-  if (stack_check_offset > kStackLimitSlackForDeoptimizationInBytes) {
+  const bool has_offset =
+      stack_check_offset > kStackLimitSlackForDeoptimizationInBytes;
+  if (has_offset) {
     stack_cmp_reg = temps.AcquireScratch();
-    sub(stack_cmp_reg, sp, Operand(stack_check_offset));
+    sub(stack_cmp_reg, sp, Operand(stack_check_offset), SetCC);
   }
   Register interrupt_stack_limit = temps.AcquireScratch();
   LoadStackLimit(interrupt_stack_limit, StackLimitKind::kInterruptStackLimit);
-  cmp(stack_cmp_reg, interrupt_stack_limit);
+  cmp(stack_cmp_reg, interrupt_stack_limit, has_offset ? hs : al);
   return kUnsignedGreaterThanEqual;
 }
 
