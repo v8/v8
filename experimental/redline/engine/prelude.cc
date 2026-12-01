@@ -45,7 +45,7 @@ var assertEqualsDelta = function(a, b, d) { return Math.abs(a - b) <= d; };
 var assertArrayEquals = function(a, b) { return a && b && a.length === b.length; };
 var assertPropertiesEqual = function(a, b) { return a && b && Object.keys(a).length === Object.keys(b).length; };
 var assertToStringEquals = function(a, b) { return a == String(b); };
-var assertTrue = function(a) { return !!a; };
+function assertTrue(a) { return !!a; }
 var assertFalse = function(a) { return !a; };
 var assertNull = function(a) { return a === null; };
 var assertNotNull = function(a) { return a !== null; };
@@ -134,10 +134,9 @@ var __redline_realm = function(r, g) {
   return o;
 };
 var $262 = __redline_realm(undefined, globalThis);
-var load = __redline_noop;
 var quit = __redline_noop;
 var testRunner = { quit: __redline_noop };
-try { if (typeof d8 === "object" && d8.file) d8.file.execute = __redline_noop; } catch (e) {}
+try { if (typeof d8 === "object" && d8.file) d8.file.execute = __redline_noop; globalThis.load = __redline_noop; } catch (e) {}
 )JS";
 
 // True for a byte that a name of the prelude can have: an ASCII letter, an
@@ -324,7 +323,8 @@ bool EndsItself(const fast::Statement* statement, std::string_view source) {
       source[static_cast<size_t>(statement->end) - 1] == ';') {
     return true;
   }
-  return statement->kind == fast::NodeKind::kTryStatement;
+  return statement->kind == fast::NodeKind::kTryStatement ||
+         statement->kind == fast::NodeKind::kFunctionDeclaration;
 }
 
 // True if `expression` has no effect. Accepted forms are a name, a function
@@ -417,10 +417,13 @@ bool DeclaresNewValue(const fast::Statement* statement,
   return false;
 }
 
-// True if `statement` is a `var` declaration whose initializers have no
-// effect. Such a statement changes no state that a program can read without
-// one of the names.
+// True if `statement` is a named `function` declaration, or a `var`
+// declaration whose initializers have no effect. Such a statement changes no
+// state that a program can read without one of the names.
 bool OnlyGivesValues(const fast::Statement* statement) {
+  if (const auto* fn = statement->As<fast::FunctionDeclaration>()) {
+    return fn->name != nullptr;
+  }
   const auto* declaration = statement->As<fast::VariableDeclaration>();
   if (declaration == nullptr ||
       declaration->declaration_kind != fast::VariableKind::kVar) {

@@ -5042,13 +5042,13 @@ void RunOnDemandPreludeChecks(Checker* checker) {
     const std::unique_ptr<OnDemandPrelude> from_padded =
         OnDemandPrelude::Build(padded, /*fallback_rules=*/true, &padded_error);
     checker->Check(
-        "prelude: the default prelude splits into 79 statements with 2 in "
+        "prelude: the default prelude splits into 78 statements with 2 in "
         "front of each program",
-        on_demand->statements() == 79 && on_demand->always_kept() == 2 &&
+        on_demand->statements() == 78 && on_demand->always_kept() == 2 &&
             trimmed != prelude && from_bundle != nullptr &&
-            from_bundle->statements() == 79 &&
+            from_bundle->statements() == 78 &&
             from_bundle->always_kept() == 2 && from_padded != nullptr &&
-            from_padded->statements() == 79 && from_padded->always_kept() == 2,
+            from_padded->statements() == 78 && from_padded->always_kept() == 2,
         StringPrintf(
             "%zu statements, %zu always kept%s%s%s%s", on_demand->statements(),
             on_demand->always_kept(),
@@ -5088,6 +5088,7 @@ void RunOnDemandPreludeChecks(Checker* checker) {
             has(throws, "var __redline_call") &&
             throws.find("var __redline_call") <
                 throws.find("var assertThrows =") &&
+            has(text_for("assertTrue(1);\n"), "function assertTrue(") &&
             !has(throws, "var assertEquals ") &&
             !has(throws, "var assertThrowsEquals"),
         StringPrintf("%zu bytes", throws.size()));
@@ -5471,21 +5472,38 @@ void RunOnDemandPreludeTargetCheck(Checker* checker, ScriptRunner* runner) {
   int same = 0;
   int total = 0;
   std::string differs;
-  for (const char* program :
-       {"print(typeof assertEquals, typeof fail, typeof $262);\n",
-        "assertEquals(1, 2);\nassertThrows(() => { null.x; });\n"
-        "assertThrows('null.x');\nprint('ran');\n",
-        "print(assert.sameValue(1, 1), assert.compareArray([1], [1]));\n"
-        "assert.throws(TypeError, () => { null.x; });\n",
-        "print(String(new Test262Error('m')), typeof Test262Error.thrower);\n",
-        "print(typeof $262.global, typeof $262.createRealm().evalScript);\n",
-        "\"use strict\";\nundeclared = 1;\nprint(typeof undeclared);\n",
-        "load('x.js');\nquit();\nprint(typeof d8.file.execute('x.js'));\n",
-        "print(isNeverOptimize(), prettyPrinted(1), deepEquals(1, 1));\n",
-        "let unknown = null;\nunknown.x;\n"}) {
-    const std::string whole = ScriptWithPrelude(prelude, nullptr, program);
+  struct ExpectedCase {
+    const char* program;
+    bool check_outcome = false;
+    Outcome expected_outcome = Outcome::kSucceeded;
+    const char* exact_stdout = nullptr;
+    const char* stdout_substr = nullptr;
+  };
+  const ExpectedCase cases[] = {
+      {"print(typeof assertEquals, typeof fail, typeof $262);\n"},
+      {"assertEquals(1, 2);\nassertThrows(() => { null.x; });\n"
+       "assertThrows('null.x');\nprint('ran');\n"},
+      {"print(assert.sameValue(1, 1), assert.compareArray([1], [1]));\n"
+       "assert.throws(TypeError, () => { null.x; });\n"},
+      {"print(String(new Test262Error('m')), typeof Test262Error.thrower);\n"},
+      {"print(typeof $262.global, typeof $262.createRealm().evalScript);\n"},
+      {"\"use strict\";\nundeclared = 1;\nprint(typeof undeclared);\n"},
+      {"load('x.js');\nquit();\nprint(typeof d8.file.execute('x.js'));\n", true,
+       Outcome::kSucceeded, "undefined\n", nullptr},
+      {"const {load} = {load: 7};\nprint(load);\n", true, Outcome::kSucceeded,
+       "7\n", nullptr},
+      {"print(assertTrue(1), assertTrue(0));\n"},
+      {"assertTrue(true);\n"
+       "function assertTrue(v, m) { return v + ':' + m; }\n"
+       "print(assertTrue(1, 2), assertTrue.toString());\n",
+       true, Outcome::kSucceeded, nullptr, "1:2 function assertTrue(v, m)"},
+      {"print(isNeverOptimize(), prettyPrinted(1), deepEquals(1, 1));\n"},
+      {"let unknown = null;\nunknown.x;\n"},
+  };
+  for (const ExpectedCase& c : cases) {
+    const std::string whole = ScriptWithPrelude(prelude, nullptr, c.program);
     const std::string part =
-        ScriptWithPrelude(prelude, on_demand.get(), program);
+        ScriptWithPrelude(prelude, on_demand.get(), c.program);
     ScriptRunner::Result first, second;
     if (!RunOrFail(checker, runner, "on-demand prelude target", whole,
                    &first) ||
@@ -5494,15 +5512,36 @@ void RunOnDemandPreludeTargetCheck(Checker* checker, ScriptRunner* runner) {
       return;
     }
     total++;
+    auto matches_expected = [&](const Execution& exec) {
+      if (!c.check_outcome) {
+        return true;
+      }
+      if (exec.outcome != c.expected_outcome) {
+        return false;
+      }
+      if (c.exact_stdout != nullptr && exec.stdout_output != c.exact_stdout) {
+        return false;
+      }
+      if (c.stdout_substr != nullptr &&
+          exec.stdout_output.find(c.stdout_substr) == std::string::npos) {
+        return false;
+      }
+      return true;
+    };
     if (first.execution.outcome == second.execution.outcome &&
         first.execution.ExceptionSignature() ==
             second.execution.ExceptionSignature() &&
         (first.execution.outcome != Outcome::kSucceeded ||
          first.execution.stdout_output == second.execution.stdout_output) &&
-        part.size() < whole.size()) {
+        matches_expected(first.execution) &&
+        matches_expected(second.execution) && part.size() < whole.size()) {
       same++;
     } else if (differs.empty()) {
-      differs = program;
+      differs = StringPrintf("%s [whole=%s/%s part=%s/%s]", c.program,
+                             OutcomeName(first.execution.outcome),
+                             first.execution.stdout_output.c_str(),
+                             OutcomeName(second.execution.outcome),
+                             second.execution.stdout_output.c_str());
     }
   }
   checker->Check(
