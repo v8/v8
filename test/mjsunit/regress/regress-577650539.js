@@ -44,10 +44,22 @@
   for (let i = 0; i < 60; i++) {
     deepWf = bindInRealm(deepWf.bind(null));
   }
+  // Preallocate receivers before exhausting the stack so unwinding does not
+  // execute CreateObjectLiteral's DeepWalk stack check before entering the
+  // builtin (in unoptimized full-debug builds, DeepWalk overflows across dozens
+  // of unwound JS frames).
+  const receiverWithDeepWf = {constructor: deepWf};
   assertThrows(
-      () => RegExp.prototype.exec.call({constructor: deepWf}),
+      () => RegExp.prototype.exec.call(receiverWithDeepWf),
       TypeError,
       /#<bound /);
+
+  const errorWithDeepWfProto = new Error('msg');
+  Object.setPrototypeOf(errorWithDeepWfProto, deepWf);
+  assertThrows(
+      () => RegExp.prototype.exec.call(errorWithDeepWfProto),
+      TypeError,
+      /(?:bound )+innerFn: msg/);
 
   const throwWithProto = sr.evaluate(`
     (proto) => {
@@ -59,6 +71,9 @@
 
   const protoErrors = [];
   const ctorErrors = [];
+  const errorProtoErrors = [];
+  const kMinUnwindFrames = 25;
+  const kMaxUnwindFrames = 200;
   let unwindFrames = 0;
   function exhaustStackAndTest() {
     try {
@@ -66,7 +81,13 @@
     } catch (e) {
       if (!(e instanceof RangeError)) throw e;
     }
-    if (++unwindFrames > 25) return;
+    if (++unwindFrames > kMinUnwindFrames &&
+        protoErrors.length > 0 &&
+        ctorErrors.length > 0 &&
+        errorProtoErrors.length > 0) {
+      return;
+    }
+    if (unwindFrames > kMaxUnwindFrames) return;
     try {
       throwWithProto(wf);
       protoErrors.push('did not throw');
@@ -76,11 +97,19 @@
       }
     }
     try {
-      RegExp.prototype.exec.call({constructor: deepWf});
+      RegExp.prototype.exec.call(receiverWithDeepWf);
       ctorErrors.push('did not throw');
     } catch (err) {
       if (!(err instanceof RangeError)) {
         ctorErrors.push(err);
+      }
+    }
+    try {
+      RegExp.prototype.exec.call(errorWithDeepWfProto);
+      errorProtoErrors.push('did not throw');
+    } catch (err) {
+      if (!(err instanceof RangeError)) {
+        errorProtoErrors.push(err);
       }
     }
   }
@@ -99,6 +128,16 @@
     // to "[object Object]", whereas simulator/sanitizer builds keep separate or
     // larger C++ stack headroom and format "#<bound ...>".
     assertMatches(/#<(?:bound )+innerFn>|\[object Object\]/, err.message);
+  }
+  assertTrue(errorProtoErrors.length > 0);
+  for (const err of errorProtoErrors) {
+    assertInstanceof(err, TypeError);
+    // Native builds suppress the internal RangeError thrown by
+    // JSWrappedFunction::GetName(..., kThrowOnError) inside GetDataProperty and
+    // format just "msg", whereas simulator/sanitizer builds format the full
+    // "<name>: msg".
+    assertMatches(
+        /incompatible receiver (?:(?:bound )+innerFn: )?msg$/, err.message);
   }
 })();
 
