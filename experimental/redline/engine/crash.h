@@ -25,6 +25,9 @@ namespace redline {
 //    any. Signature: "fatal foo.cc:123 <check>".
 //  - Sanitizer reports: "ERROR: AddressSanitizer: heap-use-after-free ..."
 //    plus the function of the first frame. Signature: "asan <kind> <fn>".
+//    ThreadSanitizer reports use `tsan <kind> <fn>` from
+//    `WARNING: ThreadSanitizer:` and `SUMMARY: ThreadSanitizer:`. When
+//    `SUMMARY:` names no usable frame, the signature uses the first frame.
 //  - Signals: "Received signal 11 SEGV_MAPERR ..." plus the first three
 //    frames of the C stack trace that name a function (frames without a
 //    symbol, the stack-trace machinery itself and libc are skipped).

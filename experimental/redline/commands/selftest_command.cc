@@ -750,6 +750,104 @@ void RunCrashSignatureChecks(Checker* checker) {
       "crash signature: a failed CSA_DCHECK names its builtin and message",
       d.text == "csa regexp-test-tq-csa.cc:174 Torque assert 'Is<A>(o)' failed",
       d.text);
+
+  // Recorded ThreadSanitizer report texts.
+  const CrashSignature tsan_race = CrashSignature::FromOutput(
+      0, 66,
+      "==================\n"
+      "WARNING: ThreadSanitizer: data race (pid=24781)\n"
+      "  Write of size 8 at 0x7e9b00080008 by main thread (mutexes: write "
+      "M0):\n"
+      "    #0 operator|= src/base/flags.h:47:11 (d8+0xa03eff)\n"
+      "    #1 v8::internal::PagedSpaceBase::SetLinearAllocationArea("
+      "unsigned long, unsigned long) src/heap/paged-spaces.cc:435:13 "
+      "(d8+0xa03eff)\n"
+      "SUMMARY: ThreadSanitizer: data race src/base/flags.h:47:11 in "
+      "operator|=\n"
+      "==================\n");
+  checker->Check("crash signature: TSan report reads kind and SUMMARY function",
+                 tsan_race.text == "tsan data race operator|=", tsan_race.text);
+
+  const CrashSignature tsan_cf = CrashSignature::FromOutput(
+      0, 66,
+      "WARNING: ThreadSanitizer: data race (pid=3187405)\n"
+      "  Read of size 8 at 0x7ea200056b80 by thread T1:\n"
+      "    #0 0x55ad577064dc in "
+      "v8::internal::compiler::JSObjectRef::GetOwnConstantElementFromHeap("
+      "v8::internal::FixedArrayBase, v8::internal::ElementsKind, unsigned int) "
+      "const src/base/memory.h:34:3\n"
+      "SUMMARY: ThreadSanitizer: data race src/base/memory.h:34:3 in "
+      "v8::internal::compiler::JSObjectRef::GetOwnConstantElementFromHeap("
+      "v8::internal::FixedArrayBase, v8::internal::ElementsKind, unsigned int) "
+      "const\n");
+  checker->Check(
+      "crash signature: TSan report strips parameters and const qualifiers",
+      tsan_cf.text ==
+          "tsan data race "
+          "v8::internal::compiler::JSObjectRef::GetOwnConstantElementFromHeap",
+      tsan_cf.text);
+
+  const CrashSignature tsan_mutex = CrashSignature::FromOutput(
+      0, 66,
+      "WARNING: ThreadSanitizer: use of an invalid mutex "
+      "(e.g. uninitialized or destroyed) (pid=5297)\n"
+      "    #0 pthread_mutex_lock "
+      "sanitizer_common/sanitizer_common_interceptors.inc:4481:3 "
+      "(d8+0x536ceb)\n"
+      "    #1 LockNativeHandle src/base/platform/mutex.cc:128:16 "
+      "(d8+0x1fbfa49)\n"
+      "SUMMARY: ThreadSanitizer: use of an invalid mutex "
+      "(e.g. uninitialized or destroyed) src/base/platform/mutex.cc:128:16 in "
+      "LockNativeHandle\n");
+  checker->Check(
+      "crash signature: TSan report keeps multi-word kind before pid",
+      tsan_mutex.text ==
+          "tsan use of an invalid mutex (e.g. uninitialized or destroyed) "
+          "LockNativeHandle",
+      tsan_mutex.text);
+
+  const CrashSignature tsan_fallback = CrashSignature::FromOutput(
+      6, 0,
+      "WARNING: ThreadSanitizer: data race (pid=900)\n"
+      "    #0 __tsan_memcpy tsan_rtl.cpp:10:1 (d8+0x100)\n"
+      "    #1 void v8::internal::Foo(int) src/foo.cc:12:3 (d8+0x200)\n"
+      "SUMMARY: ThreadSanitizer: data race tsan_rtl.cpp:10:1 in "
+      "__tsan_memcpy\n"
+      "Received signal 6\n"
+      "==== C stack trace ===============================\n"
+      "./d8(___interceptor_backtrace+0x10)[0x10]\n"
+      "./d8(__interceptor_abort+0x20)[0x20]\n");
+  checker->Check(
+      "crash signature: TSan skips __tsan and interceptor noise frames",
+      tsan_fallback.text == "tsan data race v8::internal::Foo",
+      tsan_fallback.text);
+
+  const CrashSignature tsan_unsym = CrashSignature::FromOutput(
+      6, 0,
+      "WARNING: ThreadSanitizer: data race (pid=3915204)\n"
+      "    #0 <null> <null> (race_js.so+0x1342)\n"
+      "SUMMARY: ThreadSanitizer: data race (/tmp/race_js.so+0x1342)\n"
+      "Received signal 6\n"
+      "==== C stack trace ===============================\n"
+      "./d8(___interceptor_backtrace+0x102) [0x564e36bc9762]\n"
+      "./d8(__interceptor_abort+0x86) [0x564e36baaa46]\n");
+  checker->Check("crash signature: unsymbolized TSan abort beats sig6",
+                 tsan_unsym.text == "tsan data race", tsan_unsym.text);
+
+  const CrashSignature sig_noise = CrashSignature::FromOutput(
+      11, 0,
+      "Received signal 11 SEGV_ACCERR 000041414141\n"
+      "==== C stack trace ===============================\n"
+      "./d8(___interceptor_backtrace+0x102) [0x5555]\n"
+      "./d8(_ZN2v84base5debug10StackTraceC1Ev+0x46) [0x5556]\n"
+      "./d8(_ZN2v88internal16RedlineExtension7RedlineERKN2v820FunctionCallback"
+      "InfoINS2_5ValueEEE+0x10) [0x5557]\n");
+  checker->Check(
+      "crash signature: signal stack trace skips ___interceptor frames",
+      sig_noise.text ==
+          "sig11 SEGV_ACCERR v8::internal::RedlineExtension::Redline",
+      sig_noise.text);
+
   auto accerr_trace = [&](const char* top, int depth) {
     std::string text = trace(top, depth);
     const size_t at = text.find("SEGV_MAPERR");
@@ -773,6 +871,27 @@ void RunCrashSignatureChecks(Checker* checker) {
           !CrashSignature::TextsMatch("sig11 SEGV_MAPERR", bare_acc.text) &&
           !bare_map.Matches(bare_acc),
       c.text + " vs " + c_acc.text + " / " + other_acc.text);
+
+  const CrashSignature non_frame = CrashSignature::FromOutput(
+      11, 0,
+      "Received signal 11 SEGV_MAPERR 0000\n"
+      "#0 unrelated line before stack\n"
+      "#0 0x5555 in v8::internal::RealFn() src/foo.cc:1:2\n");
+  const CrashSignature op_div_tsan = CrashSignature::FromOutput(
+      11, 0,
+      "Received signal 11 SEGV_MAPERR 0000\n"
+      "#0 void v8::internal::Foo::operator/(int) (d8+0x1234)\n");
+  const CrashSignature op_div_asan = CrashSignature::FromOutput(
+      11, 0,
+      "Received signal 11 SEGV_MAPERR 0000\n"
+      "#0 0x5555 in void v8::internal::Foo::operator/(int) src/foo.cc:12:3\n");
+  checker->Check(
+      "crash signature: ignores non-frame `#0` lines and keeps `operator/`",
+      non_frame.text == "sig11 SEGV_MAPERR v8::internal::RealFn" &&
+          op_div_tsan.text ==
+              "sig11 SEGV_MAPERR v8::internal::Foo::operator/" &&
+          op_div_asan.text == "sig11 SEGV_MAPERR v8::internal::Foo::operator/",
+      non_frame.text + " | " + op_div_tsan.text + " | " + op_div_asan.text);
 }
 
 // Offline: the d8 bundle of a state-dependent crash (MakeReprlBundle).
