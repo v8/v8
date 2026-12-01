@@ -18,6 +18,9 @@ This policy covers production V8 engine code shipped to embedders (`src/` and `i
 Subcomponents may provide their own security guidance, which takes precedence for their directories:
 
 *   `src/inspector/`: [V8 Inspector Security](src/inspector/SECURITY.md)
+*   `src/debug/`: [V8 Debugger Security](src/debug/SECURITY.md)
+*   `src/profiler/`: [V8 Profiler Security](src/profiler/SECURITY.md)
+*   `third_party/inspector_protocol/`: [V8 Inspector Protocol Security](third_party/inspector_protocol/SECURITY.md)
 
 Non-production code is out of scope.
 This includes tests, samples, experiments, and build, developer, or fuzzing tools (e.g., `test/`, `testing/`, `tools/`, `samples/`, `experimental/`, and the `d8` shell in `src/d8/`).
