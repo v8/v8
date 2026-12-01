@@ -60,6 +60,7 @@ using wasm_drive::WasmProgramStats;
 using wasm_js_drive::BindExportedFunctions;
 using wasm_js_drive::BoundFuncExport;
 using wasm_js_drive::BuildHasD8PropExpr;
+using wasm_js_drive::BuildInspectWasmExceptionStmt;
 using wasm_js_drive::BuildRuntimeImports;
 using wasm_js_drive::CaptureExportedRefGlobals;
 using wasm_js_drive::CollectExportedFunctions;
@@ -174,7 +175,9 @@ bool EmitExceptionsAndStacksMode(DriveState& ds, const TargetBinding& binding,
   }
   std::string_view ia_name = ds.b.FreshName("wia");
   std::string_view ib_name = ds.b.FreshName("wib");
+  std::string_view tag_inst_var = ds.b.FreshName("wtgi");
   out->push_back(mk::Let(t, ib_name, mk::Null(t)));
+  out->push_back(mk::Let(t, tag_inst_var, mk::Null(t)));
   out->push_back(GuardedTry(
       ds.b,
       {mk::ExprStmt(
@@ -221,7 +224,9 @@ bool EmitExceptionsAndStacksMode(DriveState& ds, const TargetBinding& binding,
         out->push_back(mk::If(
             t, mk::Id(t, et_var),
             mk::Block(t, {mk::ExprStmt(t, mk::Assign(t, mk::Id(t, tag_var),
-                                                     mk::Id(t, et_var)))})));
+                                                     mk::Id(t, et_var))),
+                          mk::ExprStmt(t, mk::Assign(t, mk::Id(t, tag_inst_var),
+                                                     mk::Id(t, ib_name)))})));
         break;
       }
     }
@@ -361,23 +366,7 @@ bool EmitExceptionsAndStacksMode(DriveState& ds, const TargetBinding& binding,
              mk::ExprStmt(t, mk::Call(t, mk::Id(t, target_a->var_name),
                                       ds.MakeArgsForSig(target_a->sig)))},
             we_var,
-            {mk::If(
-                t,
-                mk::Binary(
-                    t, BinaryOp::kInstanceof, mk::Id(t, we_var),
-                    mk::Member(t, mk::Id(t, "WebAssembly"), "Exception")),
-                mk::Block(
-                    t,
-                    {mk::ExprStmt(t, mk::Member(t, mk::Id(t, we_var), "stack")),
-                     GuardedTry(
-                         ds.b,
-                         {mk::ExprStmt(
-                              t, mk::CallMethod(t, mk::Id(t, we_var), "is",
-                                                {mk::Id(t, tag_var)})),
-                          mk::ExprStmt(
-                              t, mk::CallMethod(t, mk::Id(t, we_var), "getArg",
-                                                {mk::Id(t, tag_var),
-                                                 mk::Num(t, 0)}))})}))},
+            {BuildInspectWasmExceptionStmt(ds, we_var, tag_var, tag_inst_var)},
             &reset4)}));
   }
 

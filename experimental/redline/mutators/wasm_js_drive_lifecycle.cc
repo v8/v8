@@ -74,6 +74,7 @@ using wasm_js_drive::MakeCallFnStmt;
 using wasm_js_drive::MaxExports;
 using wasm_js_drive::MaxProgramModules;
 using wasm_js_drive::MaxResources;
+using wasm_js_drive::MaybeEmitJsApiProbes;
 using wasm_js_drive::PickPreferredCallable;
 
 // Worker thread tunables.
@@ -751,6 +752,8 @@ bool EmitMemoryLifecycleMode(DriveState& ds, const TargetBinding& binding,
                               mk::Prop(t, "maximum", MakeU64BigInt(t, 8)),
                               mk::Prop(t, "address", mk::Str(t, "i64"))})}),
       /*is_table64=*/true, fn_a_var, sig_a, fn_b_var, out);
+
+  MaybeEmitJsApiProbes(ds, {}, out);
 
   // Call exported functions after table and memory mutations.
   if (sig_a != nullptr && !fn_a_var.empty()) {

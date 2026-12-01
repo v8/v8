@@ -933,6 +933,198 @@ void CheckAllModesAndSeeds(Checker* checker) {
                      def_ok ? 1 : 0, cp_ok ? 1 : 0, cp_nonat_ok ? 1 : 0,
                      td_ok ? 1 : 0, td_nonat_ok ? 1 : 0, jspi_ok ? 1 : 0,
                      err.c_str()));
+
+    // Check GC API probes, exception natives, extended WKI, and js-prototypes.
+    std::string ext_err;
+    const std::vector<uint8_t> ext_mod = wasm::BuildExtWellKnownImportsModule();
+    const bool ext_mod_ok = wasm::AnalyzeModule(ext_mod, &ext_err) != nullptr;
+    std::string proto_err;
+    const std::vector<uint8_t> proto_mod = wasm::BuildJsPrototypesModule();
+    const bool proto_mod_ok =
+        wasm::AnalyzeModule(proto_mod, &proto_err) != nullptr;
+
+    TunableRegistry::Instance().Reset();
+    bool api_def_zero = true;
+    for (const char* k : {"mutators.WasmJsDrive.api_probes_chance",
+                          "mutators.WasmJsDrive.exception_natives_chance",
+                          "mutators.WasmJsDrive.js_inline_ext_wki_chance",
+                          "mutators.WasmJsDrive.js_inline_proto_chance"}) {
+      const Tunable* tun = TunableRegistry::Instance().Find(k);
+      if (tun == nullptr || (*tun)() != 0.0) {
+        api_def_zero = false;
+      }
+    }
+
+    std::string mi_src;
+    const bool mi_ok =
+        seed != nullptr &&
+        mutate_with("mutators.WasmJsDrive.multi_instance_weight",
+                    {{"mutators.WasmJsDrive.api_probes_chance", 1.0},
+                     {"mutators.WasmJsDrive.exception_natives_chance", 1.0}},
+                    true, 102, &mi_src) &&
+        mi_src.find("i31ref") != std::string::npos &&
+        mi_src.find("arrayref") != std::string::npos &&
+        mi_src.find("v128") != std::string::npos &&
+        mi_src.find("traceStack") != std::string::npos &&
+        mi_src.find("WebAssembly.Tag") != std::string::npos &&
+        mi_src.find("%GetWasmExceptionValues") != std::string::npos &&
+        mi_src.find("%GetWasmExceptionTagId") != std::string::npos;
+
+    std::string mi_nonat;
+    const bool mi_nonat_ok =
+        seed != nullptr &&
+        mutate_with("mutators.WasmJsDrive.multi_instance_weight",
+                    {{"mutators.WasmJsDrive.api_probes_chance", 1.0},
+                     {"mutators.WasmJsDrive.exception_natives_chance", 1.0}},
+                    false, 102, &mi_nonat) &&
+        mi_nonat.find("i31ref") != std::string::npos &&
+        mi_nonat.find('%') == std::string::npos;
+
+    std::string ew_src;
+    const bool ew_ok =
+        seed != nullptr &&
+        mutate_with("mutators.WasmJsDrive.js_inline_weight",
+                    {{"mutators.WasmJsDrive.js_inline_append_chance", 0.0},
+                     {"mutators.WasmJsDrive.js_inline_wki_chance", 0.0},
+                     {"mutators.WasmJsDrive.js_inline_ext_wki_chance", 1.0}},
+                    true, 103, &ew_src) &&
+        ew_src.find("js-string") != std::string::npos &&
+        ew_src.find("js-prototypes") == std::string::npos &&
+        ew_src.find("Math.acos") != std::string::npos &&
+        ew_src.find("setBigInt64") != std::string::npos &&
+        ew_src.find("run_ext_wki") != std::string::npos;
+
+    std::string ew_nonat;
+    const bool ew_nonat_ok =
+        seed != nullptr &&
+        mutate_with("mutators.WasmJsDrive.js_inline_weight",
+                    {{"mutators.WasmJsDrive.js_inline_append_chance", 0.0},
+                     {"mutators.WasmJsDrive.js_inline_wki_chance", 0.0},
+                     {"mutators.WasmJsDrive.js_inline_ext_wki_chance", 1.0}},
+                    false, 103, &ew_nonat) &&
+        ew_nonat.find("run_ext_wki") != std::string::npos &&
+        ew_nonat.find('%') == std::string::npos;
+
+    std::string pr_src;
+    const bool pr_ok =
+        seed != nullptr &&
+        mutate_with("mutators.WasmJsDrive.js_inline_weight",
+                    {{"mutators.WasmJsDrive.js_inline_append_chance", 0.0},
+                     {"mutators.WasmJsDrive.js_inline_wki_chance", 0.0},
+                     {"mutators.WasmJsDrive.js_inline_proto_chance", 1.0}},
+                    true, 104, &pr_src) &&
+        pr_src.find("js-prototypes") != std::string::npos &&
+        pr_src.find("setup") != std::string::npos &&
+        pr_src.find("P0") != std::string::npos &&
+        pr_src.find("stat") != std::string::npos;
+
+    std::string pr_nonat;
+    const bool pr_nonat_ok =
+        seed != nullptr &&
+        mutate_with("mutators.WasmJsDrive.js_inline_weight",
+                    {{"mutators.WasmJsDrive.js_inline_append_chance", 0.0},
+                     {"mutators.WasmJsDrive.js_inline_wki_chance", 0.0},
+                     {"mutators.WasmJsDrive.js_inline_proto_chance", 1.0}},
+                    false, 104, &pr_nonat) &&
+        pr_nonat.find("js-prototypes") != std::string::npos &&
+        pr_nonat.find('%') == std::string::npos;
+
+    TunableRegistry::Instance().Reset();
+    checker->Check(
+        "wasm js drive: GC API probes, extended WKI, and js-prototypes",
+        ext_mod_ok && proto_mod_ok && api_def_zero && mi_ok && mi_nonat_ok &&
+            ew_ok && ew_nonat_ok && pr_ok && pr_nonat_ok,
+        StringPrintf("ext=%d(%s) proto=%d(%s) def0=%d mi=%d mi_nn=%d ew=%d "
+                     "ew_nn=%d pr=%d pr_nn=%d err=%s",
+                     ext_mod_ok ? 1 : 0, ext_err.c_str(), proto_mod_ok ? 1 : 0,
+                     proto_err.c_str(), api_def_zero ? 1 : 0, mi_ok ? 1 : 0,
+                     mi_nonat_ok ? 1 : 0, ew_ok ? 1 : 0, ew_nonat_ok ? 1 : 0,
+                     pr_ok ? 1 : 0, pr_nonat_ok ? 1 : 0, err.c_str()));
+  }
+
+  // Weight-0 well_known_conflict_chance and streaming_negative_chance stay 0
+  // by default and emit valid JS when enabled.
+  {
+    TunableRegistry& reg = TunableRegistry::Instance();
+    reg.Reset();
+    const Tunable* t_wki =
+        reg.Find("mutators.WasmJsDrive.well_known_conflict_chance");
+    const Tunable* t_str =
+        reg.Find("mutators.WasmJsDrive.streaming_negative_chance");
+    bool ok = t_wki != nullptr && t_str != nullptr &&
+              t_wki->default_value() == 0.0 && t_str->default_value() == 0.0;
+    std::string detail_err;
+
+    SetSingleMode("mutators.WasmJsDrive.multi_instance_weight");
+    ok = ok && reg.Set("mutators.WasmJsDrive.well_known_conflict_chance", 1.0,
+                       &detail_err);
+    const std::string bytes_arr = FormatBytesArray(BuildInterfaceTestModule());
+    ProgramPtr seed = ParseSeed(
+        "const b0 = new Uint8Array(" + bytes_arr + ");\n", &detail_err);
+    Random r_wki(901);
+    auto m_wki = seed != nullptr
+                     ? ApplyMutation(*mut, *seed, nullptr, r_wki, env,
+                                     *generators, 1, &detail_err)
+                     : nullptr;
+    const std::string p_wki =
+        m_wki != nullptr ? fast::Print(m_wki->root()) : "";
+    bool has_wki_alt = !p_wki.empty() && syntax.Accepts(p_wki, &detail_err) &&
+                       p_wki.find("Object.assign") != std::string::npos;
+
+    // Compile-time imports (`wasm:js-string`) are skipped when building the
+    // conflicting runtime import object.
+    const std::vector<uint8_t> js_str_and_rt = {
+        0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+        // type 0: (externref) -> (i32), type 1: () -> ()
+        0x01, 0x09, 0x02, 0x60, 0x01, 0x6f, 0x01, 0x7f, 0x60, 0x00, 0x00,
+        // import 0: "wasm:js-string"."length" func 0
+        // import 1: "mod"."fn" func 1
+        0x02, 0x22, 0x02, 0x0e, 'w', 'a', 's', 'm', ':', 'j', 's', '-', 's',
+        't', 'r', 'i', 'n', 'g', 0x06, 'l', 'e', 'n', 'g', 't', 'h', 0x00, 0x00,
+        0x03, 'm', 'o', 'd', 0x02, 'f', 'n', 0x00, 0x01,
+        // func 2 -> type 1, code -> end
+        0x03, 0x02, 0x01, 0x01, 0x0a, 0x04, 0x01, 0x02, 0x00, 0x0b};
+    ProgramPtr js_str_seed = ParseSeed(
+        "const b0 = new Uint8Array(" + FormatBytesArray(js_str_and_rt) + ");\n",
+        &detail_err);
+    Random r_wki2(903);
+    std::string mut_detail;
+    auto m_wki2 = js_str_seed != nullptr
+                      ? ApplyMutation(*mut, *js_str_seed, nullptr, r_wki2, env,
+                                      *generators, 1, &mut_detail)
+                      : nullptr;
+    const std::string p_wki2 =
+        m_wki2 != nullptr ? fast::Print(m_wki2->root()) : "";
+    has_wki_alt = has_wki_alt && !p_wki2.empty() &&
+                  syntax.Accepts(p_wki2, &detail_err) &&
+                  p_wki2.find("Object.assign") != std::string::npos &&
+                  p_wki2.find("[\"wasm:js-string\"] =") == std::string::npos;
+
+    SetSingleMode("mutators.WasmJsDrive.compile_paths_weight");
+    ok = ok &&
+         reg.Set("mutators.WasmJsDrive.streaming_negative_chance", 1.0,
+                 &detail_err) &&
+         reg.Set("mutators.WasmJsDrive.streaming_chance", 1.0, &detail_err);
+    Random r_str(902);
+    auto m_str = seed != nullptr
+                     ? ApplyMutation(*mut, *seed, nullptr, r_str, env,
+                                     *generators, 1, &mut_detail)
+                     : nullptr;
+    const std::string p_str =
+        m_str != nullptr ? fast::Print(m_str->root()) : "";
+    const bool has_str_neg =
+        !p_str.empty() && syntax.Accepts(p_str, &detail_err) &&
+        p_str.find("subarray(0, 7)") != std::string::npos &&
+        p_str.find("instantiateStreaming(Promise.resolve(null))") !=
+            std::string::npos;
+    reg.Reset();
+
+    checker->Check(
+        "wasm js drive: weight-0 WKI conflict and streaming error probes work",
+        ok && has_wki_alt && has_str_neg,
+        detail_err.empty() ? StringPrintf("wki=%d str=%d", has_wki_alt ? 1 : 0,
+                                          has_str_neg ? 1 : 0)
+                           : detail_err);
   }
 }
 
@@ -941,9 +1133,13 @@ void CheckInlineEditGuards(Checker* checker) {
   // unchanged on failure.
   auto wki = wasm::BuildWellKnownImportsModule();
   auto sr_wki = wasm::BuildStringRefWkiModule();
+  auto ext_wki = wasm::BuildExtWellKnownImportsModule();
+  auto jsp = wasm::BuildJsPrototypesModule();
   std::string aerr;
   bool mods_ok = wasm::AnalyzeModule(wki, &aerr) != nullptr &&
-                 wasm::AnalyzeModule(sr_wki, &aerr) != nullptr;
+                 wasm::AnalyzeModule(sr_wki, &aerr) != nullptr &&
+                 wasm::AnalyzeModule(ext_wki, &aerr) != nullptr &&
+                 wasm::AnalyzeModule(jsp, &aerr) != nullptr;
 
   const std::vector<uint8_t> base_mod = BuildInterfaceTestModule();
   auto base_a = wasm::AnalyzeModule(base_mod, &aerr);
@@ -1297,6 +1493,13 @@ void CheckDriveModeGuards(Checker* checker) {
     unique_nodes_ok = seed != nullptr;
     for (size_t mi = 0; mi < 11; ++mi) {
       SetSingleMode(kAllModes[mi]);
+      if (std::string_view(kAllModes[mi]) ==
+          "mutators.WasmJsDrive.js_inline_weight") {
+        TunableRegistry::Instance().Set(
+            "mutators.WasmJsDrive.js_inline_ext_wki_chance", 1.0, &unique_err);
+        TunableRegistry::Instance().Set(
+            "mutators.WasmJsDrive.js_inline_proto_chance", 1.0, &unique_err);
+      }
       Random mrng(static_cast<uint64_t>(700 + mi));
       std::string merr;
       auto mutated =

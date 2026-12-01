@@ -230,6 +230,7 @@ enum class BuiltinCollection {
   kJsString,
   kTextEncoder,
   kTextDecoder,
+  kJsPrototypes,
 };
 
 BuiltinCollection CollectionForKind(wasm::BuiltinImportKind kind) {
@@ -256,7 +257,7 @@ BuiltinCollection CollectionForKind(wasm::BuiltinImportKind kind) {
     case K::kTextDecodeStringFromUtf8Array:
       return BuiltinCollection::kTextDecoder;
     case K::kJsPrototypesConfigureAll:
-      return BuiltinCollection::kNone;
+      return BuiltinCollection::kJsPrototypes;
     case K::kNone:
       return BuiltinCollection::kNone;
   }
@@ -302,6 +303,10 @@ BuiltinCollection ReservedBuiltinCollection(const wasm::ImportInfo& imp) {
     if (imp.field_name == "decodeStringFromUTF8Array") {
       return BuiltinCollection::kTextDecoder;
     }
+  } else if (imp.module_name == "wasm:js-prototypes") {
+    if (imp.field_name == "configureAll") {
+      return BuiltinCollection::kJsPrototypes;
+    }
   }
   return BuiltinCollection::kNone;
 }
@@ -337,6 +342,8 @@ bool CompileOptionsInfo::IsCompileTimeImport(
         return needs_text_encoder;
       case BuiltinCollection::kTextDecoder:
         return needs_text_decoder;
+      case BuiltinCollection::kJsPrototypes:
+        return needs_js_prototypes;
       case BuiltinCollection::kNone:
         break;
     }
@@ -546,6 +553,8 @@ CompileOptionsInfo DetectCompileOptions(const wasm::ModuleAnalysis& analysis) {
   bool conflict_text_encoder = false;
   bool valid_text_decoder = false;
   bool conflict_text_decoder = false;
+  bool valid_js_prototypes = false;
+  bool conflict_js_prototypes = false;
 
   for (const wasm::ImportInfo& imp : analysis.imports) {
     if (imp.kind != wasm::ImportExportKind::kFunction) {
@@ -558,6 +567,8 @@ CompileOptionsInfo DetectCompileOptions(const wasm::ModuleAnalysis& analysis) {
       valid_text_encoder = true;
     } else if (col == BuiltinCollection::kTextDecoder) {
       valid_text_decoder = true;
+    } else if (col == BuiltinCollection::kJsPrototypes) {
+      valid_js_prototypes = true;
     } else {
       const BuiltinCollection bad = ReservedBuiltinCollection(imp);
       if (bad == BuiltinCollection::kJsString) {
@@ -566,12 +577,15 @@ CompileOptionsInfo DetectCompileOptions(const wasm::ModuleAnalysis& analysis) {
         conflict_text_encoder = true;
       } else if (bad == BuiltinCollection::kTextDecoder) {
         conflict_text_decoder = true;
+      } else if (bad == BuiltinCollection::kJsPrototypes) {
+        conflict_js_prototypes = true;
       }
     }
   }
   info.needs_js_string = valid_js_string && !conflict_js_string;
   info.needs_text_encoder = valid_text_encoder && !conflict_text_encoder;
   info.needs_text_decoder = valid_text_decoder && !conflict_text_decoder;
+  info.needs_js_prototypes = valid_js_prototypes && !conflict_js_prototypes;
   info.string_constants_module = std::string(analysis.StringConstantsModule());
   return info;
 }
@@ -579,7 +593,8 @@ CompileOptionsInfo DetectCompileOptions(const wasm::ModuleAnalysis& analysis) {
 Expression* BuildCompileOptionsExpr(Tree* t, const CompileOptionsInfo& opts,
                                     bool force_extra_builtins) {
   const bool add_builtins = opts.needs_js_string || opts.needs_text_decoder ||
-                            opts.needs_text_encoder || force_extra_builtins;
+                            opts.needs_text_encoder ||
+                            opts.needs_js_prototypes || force_extra_builtins;
   const bool add_str_const = !opts.string_constants_module.empty();
   if (!add_builtins && !add_str_const) {
     return nullptr;
@@ -595,6 +610,9 @@ Expression* BuildCompileOptionsExpr(Tree* t, const CompileOptionsInfo& opts,
     }
     if (opts.needs_text_encoder || force_extra_builtins) {
       names.push_back(mk::Str(t, "text-encoder"));
+    }
+    if (opts.needs_js_prototypes) {
+      names.push_back(mk::Str(t, "js-prototypes"));
     }
     props.push_back(mk::Prop(t, "builtins", mk::Array(t, std::move(names))));
   }
@@ -1011,12 +1029,22 @@ Expression* MaybeBuildWellKnownImportExpr(Tree* t, Random& r,
   }
   if (sig.params.size() == 3 && sig.results.size() == 1 &&
       is_extern(sig.params[0]) && sig.params[1].kind == K::kI32 &&
-      sig.params[2].kind == K::kI32 && sig.results[0].kind == K::kI32) {
-    const char* name =
-        r.Pick({"getInt32", "getUint32", "getInt16", "getUint16"});
-    return BindPrototypeCall(
-        t,
-        mk::Member(t, mk::Member(t, mk::Id(t, "DataView"), "prototype"), name));
+      sig.params[2].kind == K::kI32) {
+    const char* name = nullptr;
+    if (sig.results[0].kind == K::kI32) {
+      name = r.Pick({"getInt32", "getUint32", "getInt16", "getUint16"});
+    } else if (sig.results[0].kind == K::kF32) {
+      name = "getFloat32";
+    } else if (sig.results[0].kind == K::kF64) {
+      name = "getFloat64";
+    } else if (sig.results[0].kind == K::kI64) {
+      name = r.Coin() ? "getBigInt64" : "getBigUint64";
+    }
+    if (name != nullptr) {
+      return BindPrototypeCall(
+          t, mk::Member(t, mk::Member(t, mk::Id(t, "DataView"), "prototype"),
+                        name));
+    }
   }
   if (sig.params.size() == 2 && sig.results.size() == 1 &&
       is_extern(sig.params[0]) && sig.params[1].kind == K::kI32 &&
@@ -1025,12 +1053,31 @@ Expression* MaybeBuildWellKnownImportExpr(Tree* t, Random& r,
         t, mk::Member(t, mk::Member(t, mk::Id(t, "DataView"), "prototype"),
                       r.Coin() ? "getInt8" : "getUint8"));
   }
-  if (sig.params.size() == 4 && sig.results.empty() &&
+  if (sig.params.size() == 3 && sig.results.empty() &&
       is_extern(sig.params[0]) && sig.params[1].kind == K::kI32 &&
-      sig.params[2].kind == K::kI32 && sig.params[3].kind == K::kI32) {
+      sig.params[2].kind == K::kI32) {
     return BindPrototypeCall(
         t, mk::Member(t, mk::Member(t, mk::Id(t, "DataView"), "prototype"),
-                      r.Pick({"setInt32", "setUint32", "setInt16"})));
+                      r.Coin() ? "setInt8" : "setUint8"));
+  }
+  if (sig.params.size() == 4 && sig.results.empty() &&
+      is_extern(sig.params[0]) && sig.params[1].kind == K::kI32 &&
+      sig.params[3].kind == K::kI32) {
+    const char* name = nullptr;
+    if (sig.params[2].kind == K::kI32) {
+      name = r.Pick({"setInt32", "setUint32", "setInt16", "setUint16"});
+    } else if (sig.params[2].kind == K::kF32) {
+      name = "setFloat32";
+    } else if (sig.params[2].kind == K::kF64) {
+      name = "setFloat64";
+    } else if (sig.params[2].kind == K::kI64) {
+      name = r.Coin() ? "setBigInt64" : "setBigUint64";
+    }
+    if (name != nullptr) {
+      return BindPrototypeCall(
+          t, mk::Member(t, mk::Member(t, mk::Id(t, "DataView"), "prototype"),
+                        name));
+    }
   }
   if (sig.params.size() == 1 && sig.results.size() == 1 &&
       is_extern(sig.params[0]) && sig.results[0].kind == K::kF64) {

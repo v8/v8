@@ -92,6 +92,13 @@ std::vector<uint8_t> BuildWellKnownImportsModule();
 // `String.prototype.toLowerCase` for V8 runs with stringref enabled.
 std::vector<uint8_t> BuildStringRefWkiModule();
 
+// Builds a module that exercises `fromCharCodeArray`, `array.new_elem`, extra
+// `Math`, and `DataView` WKIs under standard staging flags.
+std::vector<uint8_t> BuildExtWellKnownImportsModule();
+
+// Builds a module that exercises `wasm:js-prototypes` (`configureAll`).
+std::vector<uint8_t> BuildJsPrototypesModule();
+
 }  // namespace wasm
 }  // namespace redline
 

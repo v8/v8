@@ -122,6 +122,14 @@ fast::Expression* BuildHasD8PropExpr(fast::Tree* t, std::string_view prop);
 
 void MaybeEmitCodeLogging(DriveState& ds, std::vector<fast::Statement*>* out);
 
+void MaybeEmitJsApiProbes(DriveState& ds, std::string_view tag_var,
+                          std::vector<fast::Statement*>* out);
+
+fast::Statement* BuildInspectWasmExceptionStmt(DriveState& ds,
+                                               std::string_view ex_var,
+                                               std::string_view tag_var,
+                                               std::string_view tag_inst_var);
+
 // Mode entry points implemented in per-mode translation units.
 bool EmitOptCallerMode(DriveState& ds, const wasm_drive::TargetBinding& binding,
                        const wasm_drive::CompileOptionsInfo& compile_opts,

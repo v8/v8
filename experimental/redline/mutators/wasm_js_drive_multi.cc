@@ -60,6 +60,7 @@ using wasm_drive::WasmProgramStats;
 using wasm_js_drive::BindExportedFunctions;
 using wasm_js_drive::BoundFuncExport;
 using wasm_js_drive::BuildHasD8PropExpr;
+using wasm_js_drive::BuildInspectWasmExceptionStmt;
 using wasm_js_drive::BuildRuntimeImports;
 using wasm_js_drive::CaptureExportedRefGlobals;
 using wasm_js_drive::CollectExportedFunctions;
@@ -75,6 +76,7 @@ using wasm_js_drive::MaxExports;
 using wasm_js_drive::MaxProgramModules;
 using wasm_js_drive::MaxResources;
 using wasm_js_drive::MaybeEmitCodeLogging;
+using wasm_js_drive::MaybeEmitJsApiProbes;
 using wasm_js_drive::PickPreferredCallable;
 
 REDLINE_TUNABLE(kMaxCustomSections, "mutators.WasmJsDrive.max_custom_sections",
@@ -107,6 +109,15 @@ REDLINE_TUNABLE(
     kDeserializeMismatchChance,
     "mutators.WasmJsDrive.deserialize_mismatch_chance", 0.0, 0.0, 1.0,
     "probability to call d8.wasm.deserializeModule with mismatched bytes");
+REDLINE_TUNABLE(kWellKnownConflictChance,
+                "mutators.WasmJsDrive.well_known_conflict_chance", 0.0, 0.0,
+                1.0,
+                "probability of instantiating a second conflicting import "
+                "object");
+REDLINE_TUNABLE(kStreamingNegativeChance,
+                "mutators.WasmJsDrive.streaming_negative_chance", 0.0, 0.0, 1.0,
+                "probability of calling streaming APIs with truncated or bad "
+                "bytes");
 
 // JSPI tunables.
 REDLINE_TUNABLE(kJspiMaxExports, "mutators.WasmJsDrive.max_jspi_exports", 2, 1,
@@ -175,6 +186,7 @@ bool EmitMultiInstanceMode(DriveState& ds, const TargetBinding& binding,
   }
   std::string_view inst_a = ds.b.FreshName("winstA");
   std::string_view inst_b = ds.b.FreshName("winstB");
+  out->push_back(mk::Let(t, inst_a, mk::Null(t)));
   out->push_back(GuardedTry(
       ds.b,
       {mk::ExprStmt(
@@ -188,10 +200,12 @@ bool EmitMultiInstanceMode(DriveState& ds, const TargetBinding& binding,
        mk::ExprStmt(t, mk::CallMethod(
                            t, mk::Member(t, mk::Id(t, "WebAssembly"), "Module"),
                            "imports", {mk::Id(t, mod_var)})),
-       mk::Const(
-           t, inst_a,
-           mk::New(t, mk::Member(t, mk::Id(t, "WebAssembly"), "Instance"),
-                   {mk::Id(t, mod_var), mk::Id(t, built.import_obj_var)})),
+       mk::ExprStmt(
+           t,
+           mk::Assign(
+               t, mk::Id(t, inst_a),
+               mk::New(t, mk::Member(t, mk::Id(t, "WebAssembly"), "Instance"),
+                       {mk::Id(t, mod_var), mk::Id(t, built.import_obj_var)}))),
        mk::Const(
            t, inst_b,
            mk::New(t, mk::Member(t, mk::Id(t, "WebAssembly"), "Instance"),
@@ -201,6 +215,50 @@ bool EmitMultiInstanceMode(DriveState& ds, const TargetBinding& binding,
        mk::ExprStmt(t,
                     mk::Assign(t, mk::Id(t, exp_b),
                                mk::Member(t, mk::Id(t, inst_b), "exports")))}));
+
+  if (has_runtime_func_imports && r.Chance(kWellKnownConflictChance())) {
+    std::string_view alt_imp = ds.b.FreshName("walt");
+    std::vector<Statement*> conflict_stmts = {
+        mk::Const(t, alt_imp, MakeNullProtoObject(t)),
+    };
+    std::vector<std::string_view> done_mods;
+    for (const wasm::ImportInfo& imp : ds.analysis.imports) {
+      if (compile_opts.IsCompileTimeImport(imp, ds.analysis)) {
+        continue;
+      }
+      if (std::ranges::find(done_mods, imp.module_name) == done_mods.end()) {
+        done_mods.push_back(imp.module_name);
+        Expression* orig_mod =
+            OwnPropAccess(t, built.import_obj_var, imp.module_name);
+        Expression* cloned_mod =
+            mk::CallMethod(t, mk::Id(t, "Object"), "assign",
+                           {MakeNullProtoObject(t), orig_mod});
+        std::string_view sub_var = ds.b.FreshName("wmodalt");
+        conflict_stmts.push_back(mk::Const(t, sub_var, cloned_mod));
+        conflict_stmts.push_back(
+            mk::ExprStmt(t, mk::Assign(t,
+                                       mk::Index(t, mk::Id(t, alt_imp),
+                                                 mk::Str(t, imp.module_name)),
+                                       mk::Id(t, sub_var))));
+      }
+      if (imp.kind == wasm::ImportExportKind::kFunction) {
+        Expression* slot = mk::Index(
+            t, mk::Index(t, mk::Id(t, alt_imp), mk::Str(t, imp.module_name)),
+            mk::Str(t, imp.field_name));
+        Expression* conflict_fn =
+            r.Coin()
+                ? static_cast<Expression*>(mk::ArrowExpr(t, {}, mk::Num(t, 0)))
+                : static_cast<Expression*>(
+                      mk::Member(t, mk::Id(t, "Math"), "cos"));
+        conflict_stmts.push_back(
+            mk::ExprStmt(t, mk::Assign(t, slot, conflict_fn)));
+      }
+    }
+    conflict_stmts.push_back(mk::ExprStmt(
+        t, mk::New(t, mk::Member(t, mk::Id(t, "WebAssembly"), "Instance"),
+                   {mk::Id(t, mod_var), mk::Id(t, alt_imp)})));
+    out->push_back(GuardedTry(ds.b, std::move(conflict_stmts)));
+  }
 
   CaptureExportedRefGlobals(ds, exp_a, out);
 
@@ -522,34 +580,9 @@ bool EmitMultiInstanceMode(DriveState& ds, const TargetBinding& binding,
       }
       if (!first_tag_var.empty()) {
         std::string_view ex = ds.b.FreshName("ex");
-        Expression* is_wex =
-            mk::Binary(t, BinaryOp::kInstanceof, mk::Id(t, ex),
-                       mk::Member(t, mk::Id(t, "WebAssembly"), "Exception"));
-        Statement* inspect = mk::If(
-            t, is_wex,
-            mk::Block(
-                t,
-                {mk::ExprStmt(t, mk::Member(t, mk::Id(t, ex), "stack")),
-                 mk::If(
-                     t,
-                     mk::Binary(t, BinaryOp::kInstanceof,
-                                mk::Id(t, first_tag_var),
-                                mk::Member(t, mk::Id(t, "WebAssembly"), "Tag")),
-                     mk::Block(
-                         t,
-                         {GuardedTry(
-                             ds.b,
-                             {mk::If(
-                                 t,
-                                 mk::CallMethod(t, mk::Id(t, ex), "is",
-                                                {mk::Id(t, first_tag_var)}),
-                                 mk::Block(
-                                     t, {mk::ExprStmt(
-                                            t, mk::CallMethod(
-                                                   t, mk::Id(t, ex), "getArg",
-                                                   {mk::Id(t, first_tag_var),
-                                                    mk::Num(t, 0)}))}))})}))}));
-        return mk::Try(t, std::move(try_body), ex, {inspect});
+        return mk::Try(
+            t, std::move(try_body), ex,
+            {BuildInspectWasmExceptionStmt(ds, ex, first_tag_var, inst_a)});
       }
       return GuardedTry(ds.b, std::move(try_body));
     };
@@ -566,6 +599,7 @@ bool EmitMultiInstanceMode(DriveState& ds, const TargetBinding& binding,
   if (r.Chance(kGcOpsChance())) {
     EmitGcObjectJsOps(ds, out);
   }
+  MaybeEmitJsApiProbes(ds, first_tag_var, out);
   if (r.Chance(GcChance())) {
     out->push_back(MaybeGcStmt(ds.b));
   }
@@ -902,6 +936,35 @@ bool EmitCompilePathsMode(DriveState& ds, const TargetBinding& binding,
         "catch", {mk::Arrow(t, {}, {})});
     out->push_back(
         GuardedTry(ds.b, {mk::ExprStmt(t, cs_p), mk::ExprStmt(t, is_p)}));
+
+    if (r.Chance(kStreamingNegativeChance())) {
+      auto caught_stream = [&](Expression* val_expr,
+                               bool use_inst) -> Statement* {
+        Expression* resolved =
+            mk::CallMethod(t, mk::Id(t, "Promise"), "resolve", {val_expr});
+        const char* method =
+            use_inst ? "instantiateStreaming" : "compileStreaming";
+        Expression* call =
+            mk::CallMethod(t, mk::Id(t, "WebAssembly"), method, {resolved});
+        return mk::ExprStmt(
+            t, mk::CallMethod(t, call, "catch", {mk::Arrow(t, {}, {})}));
+      };
+      Expression* empty_buf =
+          mk::New(t, mk::Id(t, "Uint8Array"), {mk::Num(t, 0)});
+      Expression* trunc_hdr =
+          mk::CallMethod(t, mk::Id(t, binding.bytes_var), "subarray",
+                         {mk::Num(t, 0), mk::Num(t, 7)});
+      Expression* len_minus1 = mk::Binary(
+          t, BinaryOp::kSub,
+          mk::Member(t, mk::Id(t, binding.bytes_var), "length"), mk::Num(t, 1));
+      Expression* trunc_sec =
+          mk::CallMethod(t, mk::Id(t, binding.bytes_var), "subarray",
+                         {mk::Num(t, 0), len_minus1});
+      out->push_back(GuardedTry(
+          ds.b,
+          {caught_stream(empty_buf, false), caught_stream(trunc_hdr, false),
+           caught_stream(trunc_sec, false), caught_stream(mk::Null(t), true)}));
+    }
   }
 
   if (r.Chance(GcChance())) {

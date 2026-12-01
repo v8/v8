@@ -144,6 +144,12 @@ REDLINE_TUNABLE(kJsInlineMinSuiteRoom,
 REDLINE_TUNABLE(kJsInlineArrayProducerMinRoom,
                 "mutators.WasmJsDrive.js_inline_array_producer_min_room", 5, 2,
                 16, "minimum slot budget before adding an array GC producer");
+REDLINE_TUNABLE(kJsInlineExtWkiChance,
+                "mutators.WasmJsDrive.js_inline_ext_wki_chance", 0.0, 0.0, 1.0,
+                "probability to drive an extended WKI and array companion");
+REDLINE_TUNABLE(kJsInlineProtoChance,
+                "mutators.WasmJsDrive.js_inline_proto_chance", 0.0, 0.0, 1.0,
+                "probability to drive a js-prototypes companion");
 
 struct InlineArgContext {
   std::string_view struct_gc_var;
@@ -526,6 +532,157 @@ void EmitWkiCompanionDriver(DriveState& ds, std::vector<Statement*>* out) {
       ds.b,
       {mk::ExprStmt(t, mk::Call(t, mk::Id(t, fn_sr), {mk::Str(t, "12.25")}))}));
   out->push_back(IfFunctionGuard(t, fn_sr, std::move(sr_calls)));
+}
+
+std::string_view EmitCompanionInstantiate(DriveState& ds,
+                                          const std::vector<uint8_t>& bytes,
+                                          Expression* imports,
+                                          Expression* compile_opts,
+                                          std::vector<Statement*>* out) {
+  Tree* t = ds.tree();
+  std::string_view b_var = ds.b.FreshName("wcb");
+  std::string_view e_var = ds.b.FreshName("wce");
+  std::string_view m_var = ds.b.FreshName("wcm");
+  std::string_view i_var = ds.b.FreshName("wci");
+  out->push_back(mk::Const(
+      t, b_var,
+      mk::New(t, mk::Id(t, "Uint8Array"), {mk::WasmBytes(t, bytes)})));
+  out->push_back(mk::Let(t, e_var, MakeNullProtoObject(t)));
+  out->push_back(GuardedTry(
+      ds.b,
+      {mk::Const(t, m_var,
+                 mk::New(t, mk::Member(t, mk::Id(t, "WebAssembly"), "Module"),
+                         {mk::Id(t, b_var), compile_opts})),
+       mk::Const(t, i_var,
+                 mk::New(t, mk::Member(t, mk::Id(t, "WebAssembly"), "Instance"),
+                         {mk::Id(t, m_var), imports})),
+       mk::ExprStmt(t,
+                    mk::Assign(t, mk::Id(t, e_var),
+                               mk::Member(t, mk::Id(t, i_var), "exports")))}));
+  return e_var;
+}
+
+void EmitExtWkiCompanionDriver(DriveState& ds, std::vector<Statement*>* out) {
+  Tree* t = ds.tree();
+  std::string_view dv = ds.b.FreshName("wedv");
+  out->push_back(mk::Const(
+      t, dv,
+      mk::New(t, mk::Id(t, "DataView"),
+              {mk::New(t, mk::Id(t, "ArrayBuffer"), {mk::Num(t, 16)})})));
+
+  auto make_math = [&]() { return mk::Id(t, "Math"); };
+  auto make_dv_proto = [&]() {
+    return mk::Member(t, mk::Id(t, "DataView"), "prototype");
+  };
+  std::vector<Node*> mprops = {
+      mk::Prop(t, "acos", mk::Member(t, make_math(), "acos")),
+      mk::Prop(t, "asin", mk::Member(t, make_math(), "asin")),
+      mk::Prop(t, "atan", mk::Member(t, make_math(), "atan")),
+      mk::Prop(t, "tan", mk::Member(t, make_math(), "tan")),
+      mk::Prop(t, "exp", mk::Member(t, make_math(), "exp")),
+      mk::Prop(
+          t, "dvGetUint16",
+          BindPrototypeCall(t, mk::Member(t, make_dv_proto(), "getUint16"))),
+      mk::Prop(
+          t, "dvSetUint8",
+          BindPrototypeCall(t, mk::Member(t, make_dv_proto(), "setUint8"))),
+      mk::Prop(
+          t, "dvGetFloat32",
+          BindPrototypeCall(t, mk::Member(t, make_dv_proto(), "getFloat32"))),
+      mk::Prop(
+          t, "dvSetFloat32",
+          BindPrototypeCall(t, mk::Member(t, make_dv_proto(), "setFloat32"))),
+      mk::Prop(
+          t, "dvSetFloat64",
+          BindPrototypeCall(t, mk::Member(t, make_dv_proto(), "setFloat64"))),
+      mk::Prop(
+          t, "dvGetBigInt64",
+          BindPrototypeCall(t, mk::Member(t, make_dv_proto(), "getBigInt64"))),
+      mk::Prop(
+          t, "dvSetBigInt64",
+          BindPrototypeCall(t, mk::Member(t, make_dv_proto(), "setBigInt64"))),
+  };
+  Expression* imp =
+      mk::Object(t, {mk::Prop(t, "m", mk::Object(t, std::move(mprops)))});
+  Expression* opts = mk::Object(
+      t, {mk::Prop(t, "builtins", mk::Array(t, {mk::Str(t, "js-string")}))});
+  std::string_view e_exp = EmitCompanionInstantiate(
+      ds, wasm::BuildExtWellKnownImportsModule(), imp, opts, out);
+
+  std::string_view fn_ext = ds.b.FreshName("wex");
+  out->push_back(mk::Const(t, fn_ext, OwnPropAccess(t, e_exp, "run_ext_wki")));
+
+  std::string_view drv = ds.b.FreshName("wexdrv");
+  std::string_view x_arg = ds.b.FreshName("x");
+  std::vector<Statement*> drv_stmts = {
+      mk::Const(t, drv,
+                mk::Function(
+                    t, "", {x_arg},
+                    {mk::Return(t, mk::Call(t, mk::Id(t, fn_ext),
+                                            {mk::Id(t, dv), mk::Str(t, "abcd"),
+                                             mk::Id(t, x_arg)}))})),
+  };
+  if (ds.natives) {
+    drv_stmts.push_back(mk::ExprStmt(
+        t, mk::Native(t, "PrepareFunctionForOptimization", {mk::Id(t, drv)})));
+  }
+  const int warm = kJsInlineWkiWarmupCalls.AsInt();
+  for (int w = 0; w < warm; ++w) {
+    drv_stmts.push_back(GuardedTry(
+        ds.b, {mk::ExprStmt(t, mk::Call(t, mk::Id(t, drv),
+                                        {mk::Num(t, 0.1 * (w + 1))}))}));
+  }
+  if (ds.natives) {
+    drv_stmts.push_back(mk::ExprStmt(
+        t, mk::Native(t, "WasmTierUpFunction", {mk::Id(t, fn_ext)})));
+    drv_stmts.push_back(mk::ExprStmt(
+        t, mk::Native(t, "OptimizeFunctionOnNextCall", {mk::Id(t, drv)})));
+  }
+  drv_stmts.push_back(GuardedTry(
+      ds.b,
+      {mk::ExprStmt(t, mk::Call(t, mk::Id(t, drv), {mk::Num(t, 0.25)}))}));
+  out->push_back(IfFunctionGuard(t, fn_ext, std::move(drv_stmts)));
+}
+
+void EmitJsPrototypesCompanionDriver(DriveState& ds,
+                                     std::vector<Statement*>* out) {
+  Tree* t = ds.tree();
+  std::string_view p0 = ds.b.FreshName("wp0");
+  std::string_view p1 = ds.b.FreshName("wp1");
+  std::string_view cons = ds.b.FreshName("wpcons");
+  out->push_back(mk::Const(t, p0, mk::Object(t, {})));
+  out->push_back(mk::Const(t, p1, mk::Object(t, {})));
+  out->push_back(mk::Const(t, cons, mk::Object(t, {})));
+
+  Expression* imp = mk::Object(
+      t, {mk::Prop(t, "p",
+                   mk::Object(t, {mk::Prop(t, "p0", mk::Id(t, p0)),
+                                  mk::Prop(t, "p1", mk::Id(t, p1))}))});
+  Expression* opts = mk::Object(
+      t,
+      {mk::Prop(t, "builtins", mk::Array(t, {mk::Str(t, "js-prototypes")}))});
+  std::string_view p_exp = EmitCompanionInstantiate(
+      ds, wasm::BuildJsPrototypesModule(), imp, opts, out);
+
+  std::string_view fn_setup = ds.b.FreshName("wps");
+  out->push_back(mk::Const(t, fn_setup, OwnPropAccess(t, p_exp, "setup")));
+
+  std::string_view inst_var = ds.b.FreshName("wpo");
+  std::vector<Statement*> proto_steps = {
+      mk::ExprStmt(t, mk::Call(t, mk::Id(t, fn_setup), {mk::Id(t, cons)})),
+      mk::Const(t, inst_var,
+                mk::New(t, mk::Member(t, mk::Id(t, cons), "P0"), {})),
+      mk::ExprStmt(t, mk::CallMethod(t, mk::Member(t, mk::Id(t, cons), "P0"),
+                                     "stat", {})),
+      mk::ExprStmt(t, mk::CallMethod(t, mk::Id(t, inst_var), "m", {})),
+      mk::ExprStmt(t, mk::Assign(t, mk::Member(t, mk::Id(t, inst_var), "acc"),
+                                 mk::Id(t, inst_var))),
+      mk::ExprStmt(t, mk::Member(t, mk::Id(t, inst_var), "acc")),
+      mk::ExprStmt(t, mk::CallMethod(t, mk::Id(t, p1), "sub", {})),
+      mk::ExprStmt(t, mk::CallMethod(t, mk::Id(t, p1), "x", {})),
+  };
+  out->push_back(
+      IfFunctionGuard(t, fn_setup, {GuardedTry(ds.b, std::move(proto_steps))}));
 }
 
 void EmitPolymorphicAndMultiCallers(DriveState& ds, const BoundFuncExport& bfA,
@@ -1037,16 +1194,30 @@ bool EmitJsInlineMode(DriveState& ds, TargetBinding& binding,
     EmitWkiCompanionDriver(lds, out);
     mod_count += 2;
   }
-  if (funcsA.empty() && !did_wki) {
+  const bool did_ext_wki = kJsInlineExtWkiChance() > 0.0 &&
+                           mod_count + 1 <= max_mods &&
+                           r.Chance(kJsInlineExtWkiChance());
+  if (did_ext_wki) {
+    EmitExtWkiCompanionDriver(lds, out);
+    mod_count += 1;
+  }
+  const bool did_proto = kJsInlineProtoChance() > 0.0 &&
+                         mod_count + 1 <= max_mods &&
+                         r.Chance(kJsInlineProtoChance());
+  if (did_proto) {
+    EmitJsPrototypesCompanionDriver(lds, out);
+  }
+  if (funcsA.empty() && !did_wki && !did_ext_wki && !did_proto) {
     return false;
   }
 
   if (r.Chance(GcChance())) {
     out->push_back(MaybeGcStmt(lds.b));
   }
-  *detail = StringPrintf("WasmJsDrive js-inline (%s%s%s)",
-                         appended ? "suite" : "orig",
-                         expB.empty() ? "" : "+multi", did_wki ? "+wki" : "");
+  *detail = StringPrintf(
+      "WasmJsDrive js-inline (%s%s%s%s%s)", appended ? "suite" : "orig",
+      expB.empty() ? "" : "+multi", did_wki ? "+wki" : "",
+      did_ext_wki ? "+ext_wki" : "", did_proto ? "+proto" : "");
   return true;
 }
 

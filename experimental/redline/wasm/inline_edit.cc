@@ -1356,5 +1356,419 @@ std::vector<uint8_t> BuildStringRefWkiModule() {
   return mod;
 }
 
+std::vector<uint8_t> BuildExtWellKnownImportsModule() {
+  const ValueType externref = ValueType::AbstractRef(ValueTypeKind::kExternRef);
+  const ValueType nn_externref =
+      ValueType::AbstractRef(ValueTypeKind::kExternRef, false);
+  const ValueType i32 = ValueType::I32();
+  const ValueType i64 = ValueType::I64();
+  const ValueType f32 = ValueType::F32();
+  const ValueType f64 = ValueType::F64();
+
+  enum TypeIdx : uint32_t {
+    kTypeA16 = 0,
+    kTypeAp = 1,
+    kTypeFromCharCodeArray = 2,
+    kTypeIntoCharCodeArray = 3,
+    kTypeLength = 4,
+    kTypeF64F64 = 5,
+    kTypeDvGetI32 = 6,
+    kTypeDvSet8 = 7,
+    kTypeDvGetF32 = 8,
+    kTypeDvSetF32 = 9,
+    kTypeDvSetF64 = 10,
+    kTypeDvGetI64 = 11,
+    kTypeDvSetI64 = 12,
+    kTypeRunExtWki = 13,
+  };
+
+  std::vector<uint8_t> mod = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00};
+
+  // Type section: 2 array types plus 12 function signatures.
+  std::vector<uint8_t> types;
+  EncodeU32Leb(14, &types);
+  AppendBytes(std::array<uint8_t, 3>{kTypeCodeArray, 0x77, 0x01}, &types);
+  AppendBytes(std::array<uint8_t, 3>{kTypeCodeArray, 0x6f, 0x01}, &types);
+  const ValueType ref_a16 = ValueType::IndexedRef(kTypeA16, true);
+  const ValueType ref_ap = ValueType::IndexedRef(kTypeAp, true);
+  EncodeFuncSig(std::array<ValueType, 3>{ref_a16, i32, i32},
+                std::array<ValueType, 1>{nn_externref}, &types);  // T2
+  EncodeFuncSig(std::array<ValueType, 3>{externref, ref_a16, i32},
+                std::array<ValueType, 1>{i32}, &types);  // T3
+  EncodeFuncSig(std::array<ValueType, 1>{externref},
+                std::array<ValueType, 1>{i32}, &types);  // T4
+  EncodeFuncSig(std::array<ValueType, 1>{f64}, std::array<ValueType, 1>{f64},
+                &types);  // T5
+  EncodeFuncSig(std::array<ValueType, 3>{externref, i32, i32},
+                std::array<ValueType, 1>{i32}, &types);  // T6
+  EncodeFuncSig(std::array<ValueType, 3>{externref, i32, i32}, {},
+                &types);  // T7
+  EncodeFuncSig(std::array<ValueType, 3>{externref, i32, i32},
+                std::array<ValueType, 1>{f32}, &types);  // T8
+  EncodeFuncSig(std::array<ValueType, 4>{externref, i32, f32, i32}, {},
+                &types);  // T9
+  EncodeFuncSig(std::array<ValueType, 4>{externref, i32, f64, i32}, {},
+                &types);  // T10
+  EncodeFuncSig(std::array<ValueType, 3>{externref, i32, i32},
+                std::array<ValueType, 1>{i64}, &types);  // T11
+  EncodeFuncSig(std::array<ValueType, 4>{externref, i32, i64, i32}, {},
+                &types);  // T12
+  EncodeFuncSig(std::array<ValueType, 3>{externref, externref, f64},
+                std::array<ValueType, 1>{f64}, &types);  // T13
+  AppendSection(kSectionType, types, &mod);
+
+  // Import section: 15 WKI and js-string functions (#0..#14).
+  std::vector<uint8_t> imports;
+  EncodeU32Leb(15, &imports);
+  EncodeFuncImport("wasm:js-string", "fromCharCodeArray",
+                   kTypeFromCharCodeArray, &imports);  // f0
+  EncodeFuncImport("wasm:js-string", "intoCharCodeArray",
+                   kTypeIntoCharCodeArray, &imports);                   // f1
+  EncodeFuncImport("wasm:js-string", "length", kTypeLength, &imports);  // f2
+  EncodeFuncImport("m", "acos", kTypeF64F64, &imports);                 // f3
+  EncodeFuncImport("m", "asin", kTypeF64F64, &imports);                 // f4
+  EncodeFuncImport("m", "atan", kTypeF64F64, &imports);                 // f5
+  EncodeFuncImport("m", "tan", kTypeF64F64, &imports);                  // f6
+  EncodeFuncImport("m", "exp", kTypeF64F64, &imports);                  // f7
+  EncodeFuncImport("m", "dvGetUint16", kTypeDvGetI32, &imports);        // f8
+  EncodeFuncImport("m", "dvSetUint8", kTypeDvSet8, &imports);           // f9
+  EncodeFuncImport("m", "dvGetFloat32", kTypeDvGetF32, &imports);       // f10
+  EncodeFuncImport("m", "dvSetFloat32", kTypeDvSetF32, &imports);       // f11
+  EncodeFuncImport("m", "dvSetFloat64", kTypeDvSetF64, &imports);       // f12
+  EncodeFuncImport("m", "dvGetBigInt64", kTypeDvGetI64, &imports);      // f13
+  EncodeFuncImport("m", "dvSetBigInt64", kTypeDvSetI64, &imports);      // f14
+  AppendSection(kSectionImport, imports, &mod);
+
+  // Function section: f15 `run_ext_wki`.
+  std::vector<uint8_t> funcs;
+  EncodeU32Leb(1, &funcs);
+  EncodeU32Leb(kTypeRunExtWki, &funcs);
+  AppendSection(kSectionFunction, funcs, &mod);
+
+  // Export section.
+  std::vector<uint8_t> exports;
+  EncodeU32Leb(1, &exports);
+  EncodeExportEntry("run_ext_wki", kExternalFunction, 15, &exports);
+  AppendSection(kSectionExport, exports, &mod);
+
+  // Element section: passive externref segment for array.new_elem/init_elem.
+  std::vector<uint8_t> elems;
+  EncodeU32Leb(1, &elems);
+  elems.push_back(0x05);  // passive segment with init expressions
+  elems.push_back(0x6f);  // externref
+  EncodeU32Leb(2, &elems);
+  for (int i = 0; i < 2; ++i) {
+    AppendOp(kOpRefNull, &elems);
+    elems.push_back(0x6f);
+    AppendEnd(&elems);
+  }
+  AppendSection(kSectionElement, elems, &mod);
+
+  // Code section: f15 `run_ext_wki(dv, s, x) -> f64`.
+  std::vector<uint8_t> codes;
+  EncodeU32Leb(1, &codes);
+  {
+    std::vector<uint8_t> c;
+    AppendF64Const(0.5, &c);
+    AppendCall(3, &c);  // acos
+    AppendF64Const(0.5, &c);
+    AppendCall(4, &c);  // asin
+    AppendOp(kOpF64Add, &c);
+    AppendLocalGet(2, &c);
+    AppendCall(5, &c);  // atan
+    AppendOp(kOpF64Add, &c);
+    AppendF64Const(0.5, &c);
+    AppendCall(6, &c);  // tan
+    AppendOp(kOpF64Add, &c);
+    AppendF64Const(0.5, &c);
+    AppendCall(7, &c);  // exp
+    AppendOp(kOpF64Add, &c);
+
+    // DataView WKIs on a 16-byte buffer.
+    AppendLocalGet(0, &c);
+    AppendI32Const(0, &c);
+    AppendI32Const(42, &c);
+    AppendCall(9, &c);  // dvSetUint8
+    AppendLocalGet(0, &c);
+    AppendI32Const(0, &c);
+    AppendI32Const(1, &c);
+    AppendCall(8, &c);  // dvGetUint16
+    AppendOp(kOpF64SConvertI32, &c);
+    AppendOp(kOpF64Add, &c);
+    AppendLocalGet(0, &c);
+    AppendI32Const(4, &c);
+    AppendF32Const(1.5f, &c);
+    AppendI32Const(1, &c);
+    AppendCall(11, &c);  // dvSetFloat32
+    AppendLocalGet(0, &c);
+    AppendI32Const(4, &c);
+    AppendI32Const(1, &c);
+    AppendCall(10, &c);  // dvGetFloat32
+    AppendOp(kOpF64ConvertF32, &c);
+    AppendOp(kOpF64Add, &c);
+    AppendLocalGet(0, &c);
+    AppendI32Const(8, &c);
+    AppendLocalGet(2, &c);
+    AppendI32Const(1, &c);
+    AppendCall(12, &c);  // dvSetFloat64
+    AppendLocalGet(0, &c);
+    AppendI32Const(8, &c);
+    AppendI64Const(9, &c);
+    AppendI32Const(1, &c);
+    AppendCall(14, &c);  // dvSetBigInt64
+    AppendLocalGet(0, &c);
+    AppendI32Const(8, &c);
+    AppendI32Const(1, &c);
+    AppendCall(13, &c);  // dvGetBigInt64
+    AppendOp(kOpF64SConvertI64, &c);
+    AppendOp(kOpF64Add, &c);
+
+    // js-string intoCharCodeArray + fromCharCodeArray.
+    AppendI32Const(8, &c);
+    AppendOp(kOpArrayNewDefault, &c);
+    EncodeU32Leb(kTypeA16, &c);
+    AppendOp(kOpLocalSet, &c);
+    EncodeU32Leb(3, &c);
+    AppendLocalGet(1, &c);
+    AppendLocalGet(3, &c);
+    AppendI32Const(0, &c);
+    AppendCall(1, &c);  // intoCharCodeArray
+    AppendOp(kOpDrop, &c);
+    AppendLocalGet(3, &c);
+    AppendI32Const(0, &c);
+    AppendI32Const(4, &c);
+    AppendCall(0, &c);  // fromCharCodeArray
+    AppendCall(2, &c);  // length
+    AppendOp(kOpF64SConvertI32, &c);
+    AppendOp(kOpF64Add, &c);
+
+    // Reference array.new_elem + array.init_elem.
+    AppendI32Const(0, &c);
+    AppendI32Const(2, &c);
+    AppendOp(kOpArrayNewElem, &c);
+    EncodeU32Leb(kTypeAp, &c);
+    EncodeU32Leb(0, &c);
+    AppendOp(kOpLocalTee, &c);
+    EncodeU32Leb(4, &c);
+    AppendI32Const(0, &c);
+    AppendI32Const(0, &c);
+    AppendI32Const(2, &c);
+    AppendOp(kOpArrayInitElem, &c);
+    EncodeU32Leb(kTypeAp, &c);
+    EncodeU32Leb(0, &c);
+    AppendLocalGet(4, &c);
+    AppendOp(kOpArrayLen, &c);
+    AppendOp(kOpF64SConvertI32, &c);
+    AppendOp(kOpF64Add, &c);
+    AppendEnd(&c);
+    EncodeCodeEntry(std::array<ValueType, 2>{ref_a16, ref_ap}, c, &codes);
+  }
+  AppendSection(kSectionCode, codes, &mod);
+
+  return mod;
+}
+
+std::vector<uint8_t> BuildJsPrototypesModule() {
+  const ValueType externref = ValueType::AbstractRef(ValueTypeKind::kExternRef);
+
+  enum TypeIdx : uint32_t {
+    kTypeAp = 0,
+    kTypeAf = 1,
+    kTypeAd = 2,
+    kTypeConfigureAll = 3,
+    kTypeExtToExt = 4,
+    kTypeVoidToExt = 5,
+    kTypeExtExtToVoid = 6,
+  };
+
+  std::vector<uint8_t> mod = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00};
+
+  // Type section: 3 array types plus 4 function signatures.
+  std::vector<uint8_t> types;
+  EncodeU32Leb(7, &types);
+  AppendBytes(std::array<uint8_t, 3>{kTypeCodeArray, 0x6f, 0x01}, &types);
+  AppendBytes(std::array<uint8_t, 3>{kTypeCodeArray, 0x70, 0x01}, &types);
+  AppendBytes(std::array<uint8_t, 3>{kTypeCodeArray, 0x78, 0x01}, &types);
+  const ValueType ref_ap = ValueType::IndexedRef(kTypeAp, true);
+  const ValueType ref_af = ValueType::IndexedRef(kTypeAf, true);
+  const ValueType ref_ad = ValueType::IndexedRef(kTypeAd, true);
+  EncodeFuncSig(std::array<ValueType, 4>{ref_ap, ref_af, ref_ad, externref}, {},
+                &types);  // T3
+  EncodeFuncSig(std::array<ValueType, 1>{externref},
+                std::array<ValueType, 1>{externref}, &types);      // T4
+  EncodeFuncSig({}, std::array<ValueType, 1>{externref}, &types);  // T5
+  EncodeFuncSig(std::array<ValueType, 2>{externref, externref}, {},
+                &types);  // T6
+  AppendSection(kSectionType, types, &mod);
+
+  // Import section: configureAll (#0) plus 2 prototype globals (#0..#1).
+  std::vector<uint8_t> imports;
+  EncodeU32Leb(3, &imports);
+  EncodeFuncImport("wasm:js-prototypes", "configureAll", kTypeConfigureAll,
+                   &imports);                                 // f0
+  EncodeGlobalImport("p", "p0", externref, false, &imports);  // g0
+  EncodeGlobalImport("p", "p1", externref, false, &imports);  // g1
+  AppendSection(kSectionImport, imports, &mod);
+
+  // Function section: f1..f6 callbacks, f7 `setup`.
+  std::vector<uint8_t> funcs;
+  EncodeU32Leb(7, &funcs);
+  EncodeU32Leb(kTypeExtToExt, &funcs);      // f1: ctor
+  EncodeU32Leb(kTypeVoidToExt, &funcs);     // f2: stat
+  EncodeU32Leb(kTypeExtToExt, &funcs);      // f3: meth
+  EncodeU32Leb(kTypeExtToExt, &funcs);      // f4: getter
+  EncodeU32Leb(kTypeExtExtToVoid, &funcs);  // f5: setter
+  EncodeU32Leb(kTypeExtToExt, &funcs);      // f6: sub
+  EncodeU32Leb(kTypeExtToExt, &funcs);      // f7: setup
+  AppendSection(kSectionFunction, funcs, &mod);
+
+  // Export section.
+  std::vector<uint8_t> exports;
+  EncodeU32Leb(1, &exports);
+  EncodeExportEntry("setup", kExternalFunction, 7, &exports);
+  AppendSection(kSectionExport, exports, &mod);
+
+  // Element section: passive externref prototypes seg 0 + funcref seg 1.
+  std::vector<uint8_t> elems;
+  EncodeU32Leb(2, &elems);
+  elems.push_back(0x05);  // passive segment with init expressions
+  elems.push_back(0x6f);  // externref
+  EncodeU32Leb(2, &elems);
+  AppendOp(kOpGlobalGet, &elems);
+  EncodeU32Leb(0, &elems);
+  AppendEnd(&elems);
+  AppendOp(kOpGlobalGet, &elems);
+  EncodeU32Leb(1, &elems);
+  AppendEnd(&elems);
+  elems.push_back(0x01);  // passive segment with function indices
+  elems.push_back(0x00);
+  EncodeU32Leb(6, &elems);
+  for (uint32_t fi = 1; fi < 7; ++fi) {
+    EncodeU32Leb(fi, &elems);
+  }
+  AppendSection(kSectionElement, elems, &mod);
+
+  // DataCount section precedes Code section when passive data segments exist.
+  std::vector<uint8_t> dc;
+  EncodeU32Leb(1, &dc);
+  AppendSection(kSectionDataCount, dc, &mod);
+
+  // Prototypes descriptor for section-based configureAll (f7 first call).
+  std::vector<uint8_t> proto_desc;
+  EncodeU32Leb(2, &proto_desc);  // 2 prototypes: p0, p1
+  // Prototype 0: parent -1, constructor "P0", static "stat", methods m/acc.
+  EncodeI32Leb(-1, &proto_desc);
+  EncodeU32Leb(1, &proto_desc);
+  EncodeUtf8Name("P0", &proto_desc);
+  EncodeU32Leb(1, &proto_desc);
+  proto_desc.push_back(0x00);  // static method
+  EncodeUtf8Name("stat", &proto_desc);
+  EncodeU32Leb(3, &proto_desc);
+  proto_desc.push_back(0x00);  // method
+  EncodeUtf8Name("m", &proto_desc);
+  proto_desc.push_back(0x01);  // getter
+  EncodeUtf8Name("acc", &proto_desc);
+  proto_desc.push_back(0x02);  // setter (updates AccessorPair in place)
+  EncodeUtf8Name("acc", &proto_desc);
+  // Prototype 1: parent 0 (p0), no constructor, method "sub".
+  EncodeI32Leb(0, &proto_desc);
+  EncodeU32Leb(0, &proto_desc);
+  EncodeU32Leb(1, &proto_desc);
+  proto_desc.push_back(0x00);
+  EncodeUtf8Name("sub", &proto_desc);
+
+  // Code section.
+  std::vector<uint8_t> codes;
+  EncodeU32Leb(7, &codes);
+  // f1, f3, f4, f6: return arg 0.
+  auto encode_identity_ext = [&]() {
+    std::vector<uint8_t> c;
+    AppendLocalGet(0, &c);
+    AppendEnd(&c);
+    EncodeCodeEntry({}, c, &codes);
+  };
+  // f1 (ctor).
+  encode_identity_ext();
+  // f2 (stat).
+  {
+    std::vector<uint8_t> c;
+    AppendOp(kOpRefNull, &c);
+    c.push_back(0x6f);
+    AppendEnd(&c);
+    EncodeCodeEntry({}, c, &codes);
+  }
+  // f3 (meth), f4 (getter).
+  encode_identity_ext();
+  encode_identity_ext();
+  // f5 (setter).
+  {
+    std::vector<uint8_t> c;
+    AppendEnd(&c);
+    EncodeCodeEntry({}, c, &codes);
+  }
+  // f6 (sub).
+  encode_identity_ext();
+
+  // f7: setup(cons) invokes both section-based and array-based configureAll.
+  {
+    std::vector<uint8_t> c;
+    AppendI32Const(0, &c);
+    AppendI32Const(2, &c);
+    AppendOp(kOpArrayNewElem, &c);
+    EncodeU32Leb(kTypeAp, &c);
+    EncodeU32Leb(0, &c);
+    AppendI32Const(0, &c);
+    AppendI32Const(6, &c);
+    AppendOp(kOpArrayNewElem, &c);
+    EncodeU32Leb(kTypeAf, &c);
+    EncodeU32Leb(1, &c);
+    AppendI32Const(0, &c);
+    AppendI32Const(static_cast<int32_t>(proto_desc.size()), &c);
+    AppendOp(kOpArrayNewData, &c);
+    EncodeU32Leb(kTypeAd, &c);
+    EncodeU32Leb(0, &c);
+    AppendLocalGet(0, &c);
+    AppendCall(0, &c);
+
+    // Second call uses array.new_fixed to exercise non-section setup.
+    static constexpr std::array<uint8_t, 7> kExtraDesc = {
+        0x01, 0x7f, 0x00, 0x01, 0x00, 0x01, 0x78,
+    };
+    AppendOp(kOpGlobalGet, &c);
+    EncodeU32Leb(1, &c);
+    AppendOp(kOpArrayNewFixed, &c);
+    EncodeU32Leb(kTypeAp, &c);
+    EncodeU32Leb(1, &c);
+    AppendOp(kOpRefFunc, &c);
+    EncodeU32Leb(3, &c);
+    AppendOp(kOpArrayNewFixed, &c);
+    EncodeU32Leb(kTypeAf, &c);
+    EncodeU32Leb(1, &c);
+    for (uint8_t b : kExtraDesc) {
+      AppendI32Const(b, &c);
+    }
+    AppendOp(kOpArrayNewFixed, &c);
+    EncodeU32Leb(kTypeAd, &c);
+    EncodeU32Leb(static_cast<uint32_t>(kExtraDesc.size()), &c);
+    AppendLocalGet(0, &c);
+    AppendCall(0, &c);
+
+    AppendLocalGet(0, &c);
+    AppendEnd(&c);
+    EncodeCodeEntry({}, c, &codes);
+  }
+  AppendSection(kSectionCode, codes, &mod);
+
+  // Passive data section with prototype descriptor bytes.
+  std::vector<uint8_t> data_sec;
+  EncodeU32Leb(1, &data_sec);
+  data_sec.push_back(0x01);  // passive
+  EncodeU32Leb(static_cast<uint32_t>(proto_desc.size()), &data_sec);
+  AppendBytes(proto_desc, &data_sec);
+  AppendSection(kSectionData, data_sec, &mod);
+
+  return mod;
+}
+
 }  // namespace wasm
 }  // namespace redline

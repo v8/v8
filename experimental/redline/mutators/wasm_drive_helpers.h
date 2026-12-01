@@ -27,11 +27,12 @@ struct CompileOptionsInfo {
   bool needs_js_string = false;
   bool needs_text_decoder = false;
   bool needs_text_encoder = false;
+  bool needs_js_prototypes = false;
   std::string string_constants_module;
 
   bool AnyRequired() const {
     return needs_js_string || needs_text_decoder || needs_text_encoder ||
-           !string_constants_module.empty();
+           needs_js_prototypes || !string_constants_module.empty();
   }
 
   bool IsCompileTimeImport(const wasm::ImportInfo& imp,

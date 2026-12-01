@@ -128,6 +128,13 @@ REDLINE_TUNABLE(kGrowDelta, "mutators.WasmJsDrive.grow_delta", 1, 1, 4,
 REDLINE_TUNABLE(kCodeLoggingChance, "mutators.WasmJsDrive.code_logging_chance",
                 0.0, 0.0, 1.0,
                 "probability to turn on Wasm code logging via native call");
+REDLINE_TUNABLE(
+    kApiProbesChance, "mutators.WasmJsDrive.api_probes_chance", 0.0, 0.0, 1.0,
+    "probability to probe GC WebAssembly Table, Global, and Exception APIs");
+REDLINE_TUNABLE(
+    kExceptionNativesChance, "mutators.WasmJsDrive.exception_natives_chance",
+    0.0, 0.0, 1.0,
+    "probability to call Wasm exception test natives on caught exceptions");
 
 enum class DriveMode : uint8_t {
   kOptCaller = 0,
@@ -582,6 +589,213 @@ void MaybeEmitCodeLogging(DriveState& ds, std::vector<Statement*>* out) {
   Tree* t = ds.tree();
   out->push_back(
       mk::ExprStmt(t, mk::Native(t, "EnableCodeLoggingForTesting", {})));
+}
+
+void MaybeEmitJsApiProbes(DriveState& ds, std::string_view tag_var,
+                          std::vector<Statement*>* out) {
+  if (kApiProbesChance() <= 0.0 || !ds.rng().Chance(kApiProbesChance())) {
+    return;
+  }
+  Tree* t = ds.tree();
+  static constexpr std::array<const char*, 7> kTableKinds = {
+      "anyref", "eqref",     "structref", "arrayref",
+      "i31ref", "stringref", "externref",
+  };
+  for (const char* elem : kTableKinds) {
+    std::string_view tv = ds.b.FreshName("wgt");
+    Expression* desc = mk::Object(t, {mk::Prop(t, "element", mk::Str(t, elem)),
+                                      mk::Prop(t, "initial", mk::Num(t, 1)),
+                                      mk::Prop(t, "maximum", mk::Num(t, 3))});
+    out->push_back(GuardedTry(
+        ds.b,
+        {mk::Const(t, tv,
+                   mk::New(t, mk::Member(t, mk::Id(t, "WebAssembly"), "Table"),
+                           {desc, mk::Null(t)})),
+         mk::ExprStmt(t,
+                      mk::CallMethod(t, mk::Id(t, tv), "get", {mk::Num(t, 0)})),
+         GuardedTry(
+             ds.b,
+             {mk::ExprStmt(t, mk::CallMethod(t, mk::Id(t, tv), "set",
+                                             {mk::Num(t, 0), mk::Num(t, 7)}))}),
+         GuardedTry(ds.b,
+                    {mk::ExprStmt(
+                        t, mk::CallMethod(t, mk::Id(t, tv), "grow",
+                                          {mk::Num(t, 1), mk::Null(t)}))})}));
+  }
+  // Probe invalid Table descriptor and bounds errors.
+  out->push_back(GuardedTry(
+      ds.b,
+      {mk::ExprStmt(
+          t,
+          mk::New(t, mk::Member(t, mk::Id(t, "WebAssembly"), "Table"),
+                  {mk::Object(t, {mk::Prop(t, "element", mk::Str(t, "badref")),
+                                  mk::Prop(t, "initial", mk::Num(t, 1))})}))}));
+  out->push_back(GuardedTry(
+      ds.b,
+      {mk::ExprStmt(
+          t, mk::New(t, mk::Member(t, mk::Id(t, "WebAssembly"), "Table"),
+                     {mk::Object(
+                         t, {mk::Prop(t, "element", mk::Str(t, "externref")),
+                             mk::Prop(t, "initial", mk::Num(t, 4)),
+                             mk::Prop(t, "maximum", mk::Num(t, 1))})}))}));
+
+  // Probe GC, exnref, v128, and error Global paths.
+  static constexpr std::array<const char*, 8> kGlobalKinds = {
+      "anyref", "eqref",  "structref", "arrayref",
+      "i31ref", "exnref", "v128",      "badval",
+  };
+  for (const char* kind : kGlobalKinds) {
+    std::string_view gv = ds.b.FreshName("wgg");
+    Expression* init_val = std::string_view(kind) == "i31ref"
+                               ? static_cast<Expression*>(mk::Num(t, 5))
+                               : mk::Null(t);
+    out->push_back(GuardedTry(
+        ds.b,
+        {mk::Const(t, gv,
+                   mk::New(t, mk::Member(t, mk::Id(t, "WebAssembly"), "Global"),
+                           {mk::Object(
+                                t, {mk::Prop(t, "value", mk::Str(t, kind)),
+                                    mk::Prop(t, "mutable", mk::Bool(t, true))}),
+                            init_val})),
+         mk::ExprStmt(t, mk::Member(t, mk::Id(t, gv), "value")),
+         GuardedTry(ds.b,
+                    {mk::ExprStmt(
+                        t, mk::Assign(t, mk::Member(t, mk::Id(t, gv), "value"),
+                                      mk::Object(t, {})))})}));
+  }
+  out->push_back(GuardedTry(
+      ds.b,
+      {mk::ExprStmt(
+          t,
+          mk::Assign(
+              t,
+              mk::Member(
+                  t,
+                  mk::New(t, mk::Member(t, mk::Id(t, "WebAssembly"), "Global"),
+                          {mk::Object(
+                               t, {mk::Prop(t, "value", mk::Str(t, "i32")),
+                                   mk::Prop(t, "mutable", mk::Bool(t, false))}),
+                           mk::Num(t, 1)}),
+                  "value"),
+              mk::Num(t, 2)))}));
+
+  // Probe Exception traceStack, getArg, is, and invalid argument paths.
+  std::string_view own_tag = ds.b.FreshName("wet1");
+  std::string_view alt_tag = ds.b.FreshName("wet2");
+  std::string_view ex_obj = ds.b.FreshName("weo");
+  std::vector<Statement*> ex_stmts = {
+      mk::Const(
+          t, own_tag,
+          mk::New(t, mk::Member(t, mk::Id(t, "WebAssembly"), "Tag"),
+                  {mk::Object(
+                      t, {mk::Prop(t, "parameters",
+                                   mk::Array(t, {mk::Str(t, "i32"),
+                                                 mk::Str(t, "anyref")}))})})),
+      mk::Const(
+          t, alt_tag,
+          mk::New(
+              t, mk::Member(t, mk::Id(t, "WebAssembly"), "Tag"),
+              {mk::Object(t, {mk::Prop(t, "parameters",
+                                       mk::Array(t, {mk::Str(t, "i32")}))})})),
+      mk::Const(
+          t, ex_obj,
+          mk::New(
+              t, mk::Member(t, mk::Id(t, "WebAssembly"), "Exception"),
+              {mk::Id(t, own_tag), mk::Array(t, {mk::Num(t, 42), mk::Null(t)}),
+               mk::Object(t, {mk::Prop(t, "traceStack", mk::Bool(t, true))})})),
+      mk::ExprStmt(t, mk::Member(t, mk::Id(t, ex_obj), "stack")),
+      mk::ExprStmt(
+          t, mk::CallMethod(t, mk::Id(t, ex_obj), "is", {mk::Id(t, own_tag)})),
+      mk::ExprStmt(
+          t, mk::CallMethod(t, mk::Id(t, ex_obj), "is", {mk::Id(t, alt_tag)})),
+      mk::ExprStmt(t, mk::CallMethod(t, mk::Id(t, ex_obj), "getArg",
+                                     {mk::Id(t, own_tag), mk::Num(t, 0)})),
+      GuardedTry(ds.b,
+                 {mk::ExprStmt(
+                     t, mk::CallMethod(t, mk::Id(t, ex_obj), "getArg",
+                                       {mk::Id(t, own_tag), mk::Num(t, 99)}))}),
+      GuardedTry(ds.b,
+                 {mk::ExprStmt(
+                     t, mk::CallMethod(t, mk::Id(t, ex_obj), "getArg",
+                                       {mk::Id(t, alt_tag), mk::Num(t, 0)}))}),
+      GuardedTry(
+          ds.b,
+          {mk::ExprStmt(
+              t,
+              mk::New(t, mk::Member(t, mk::Id(t, "WebAssembly"), "Exception"),
+                      {mk::Id(t, own_tag), mk::Array(t, {})}))}),
+      GuardedTry(
+          ds.b,
+          {mk::ExprStmt(
+              t,
+              mk::New(t, mk::Member(t, mk::Id(t, "WebAssembly"), "Exception"),
+                      {mk::Id(t, own_tag),
+                       mk::Array(t, {mk::Num(t, 1), mk::Null(t)}),
+                       mk::Num(t, 1)}))}),
+  };
+  if (ds.natives && kExceptionNativesChance() > 0.0 &&
+      ds.rng().Chance(kExceptionNativesChance())) {
+    ex_stmts.push_back(GuardedTry(
+        ds.b, {mk::ExprStmt(t, mk::Native(t, "GetWasmExceptionValues",
+                                          {mk::Id(t, ex_obj)}))}));
+  }
+  if (!tag_var.empty()) {
+    ex_stmts.push_back(GuardedTry(
+        ds.b, {mk::ExprStmt(t, mk::CallMethod(t, mk::Id(t, ex_obj), "is",
+                                              {mk::Id(t, tag_var)}))}));
+  }
+  out->push_back(GuardedTry(ds.b, std::move(ex_stmts)));
+}
+
+Statement* BuildInspectWasmExceptionStmt(DriveState& ds,
+                                         std::string_view ex_var,
+                                         std::string_view tag_var,
+                                         std::string_view tag_inst_var) {
+  Tree* t = ds.tree();
+  auto make_ex_matches_tag = [&]() {
+    return mk::Logical(
+        t, fast::LogicalOp::kAnd,
+        mk::Binary(t, BinaryOp::kInstanceof, mk::Id(t, tag_var),
+                   mk::Member(t, mk::Id(t, "WebAssembly"), "Tag")),
+        mk::CallMethod(t, mk::Id(t, ex_var), "is", {mk::Id(t, tag_var)}));
+  };
+  std::vector<Statement*> body = {
+      GuardedTry(ds.b,
+                 {mk::ExprStmt(t, mk::Member(t, mk::Id(t, ex_var), "stack"))}),
+      GuardedTry(
+          ds.b,
+          {mk::If(
+              t, make_ex_matches_tag(),
+              mk::Block(t, {mk::ExprStmt(
+                               t, mk::CallMethod(t, mk::Id(t, ex_var), "getArg",
+                                                 {mk::Id(t, tag_var),
+                                                  mk::Num(t, 0)}))}))}),
+  };
+  if (ds.natives && kExceptionNativesChance() > 0.0 &&
+      ds.rng().Chance(kExceptionNativesChance())) {
+    body.push_back(GuardedTry(
+        ds.b, {mk::ExprStmt(t, mk::Native(t, "GetWasmExceptionValues",
+                                          {mk::Id(t, ex_var)}))}));
+    if (!tag_inst_var.empty()) {
+      Expression* inst_valid =
+          mk::Binary(t, BinaryOp::kInstanceof, mk::Id(t, tag_inst_var),
+                     mk::Member(t, mk::Id(t, "WebAssembly"), "Instance"));
+      Expression* match_cond = mk::Logical(t, fast::LogicalOp::kAnd, inst_valid,
+                                           make_ex_matches_tag());
+      body.push_back(GuardedTry(
+          ds.b,
+          {mk::If(
+              t, match_cond,
+              mk::Block(t, {mk::ExprStmt(
+                               t, mk::Native(t, "GetWasmExceptionTagId",
+                                             {mk::Id(t, ex_var),
+                                              mk::Id(t, tag_inst_var)}))}))}));
+    }
+  }
+  Expression* is_wex =
+      mk::Binary(t, BinaryOp::kInstanceof, mk::Id(t, ex_var),
+                 mk::Member(t, mk::Id(t, "WebAssembly"), "Exception"));
+  return mk::If(t, is_wex, mk::Block(t, std::move(body)));
 }
 
 }  // namespace wasm_js_drive
