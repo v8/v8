@@ -98,3 +98,8 @@ WasmByteFlip	1	3c1110bad16d326d		noop
 WasmByteFlip	2	3c1110bad16d326d		noop
 WasmByteFlip	3	3c1110bad16d326d		noop
 WasmByteFlip	4	3c1110bad16d326d		noop
+WasmInsert	0	3c1110bad16d326d		noop
+WasmInsert	1	3c1110bad16d326d		noop
+WasmInsert	2	3c1110bad16d326d		noop
+WasmInsert	3	3c1110bad16d326d		noop
+WasmInsert	4	3c1110bad16d326d		noop

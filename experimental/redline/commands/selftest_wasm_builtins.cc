@@ -21,6 +21,8 @@
 #include "experimental/redline/core/tunable.h"
 #include "experimental/redline/exec/runner.h"
 #include "experimental/redline/fast/ast.h"
+#include "experimental/redline/mutators/mutator.h"
+#include "experimental/redline/mutators/wasm_insert.h"
 #include "experimental/redline/wasm/body_edit.h"
 #include "experimental/redline/wasm/opcodes.h"
 #include "experimental/redline/wasm/synth.h"
@@ -472,8 +474,24 @@ void RunWasmBuiltinsChecks(Checker* checker) {
         StringPrintf("ok=%d false_hits=%d", imm_ok ? 1 : 0, false_imm_hits));
 
     const bool default_inert = !wasm::AreBuiltinCallsEnabled();
+    std::vector<WasmWrapSpanSite> wrap_spans;
+    CollectWasmWrapSpansForFunction(*analysis, full_mod, 0, 8, {}, &wrap_spans);
+    bool no_wrap_across_call = true;
+    for (const WasmWrapSpanSite& span : wrap_spans) {
+      // Instruction 1 in def 0 is `call 2 (fromCharCode)`, instruction 2 is
+      // `call 6 (length)`. Neither may be marked loop-wrappable by default.
+      if (!span.contains_loop_or_call) {
+        for (size_t inst_idx = span.start_inst; inst_idx <= span.end_inst;
+             ++inst_idx) {
+          if (analysis->functions[0].instructions[inst_idx].opcode ==
+              wasm::kOpCall) {
+            no_wrap_across_call = false;
+          }
+        }
+      }
+    }
     checker->Check("wasm builtins: weight 0 defaults stay inert",
-                   default_inert);
+                   default_inert && no_wrap_across_call);
   }
 
   // 3. Enabled tunables synthesize valid typed calls to all 17 builtins, both
@@ -593,6 +611,26 @@ void RunWasmBuiltinsChecks(Checker* checker) {
         "wasm builtins: pure builtins placed inside synthesized loops",
         loop_calls_total > 0, StringPrintf("loop_calls=%d", loop_calls_total));
 
+    // Exercise `WasmInsert` wrap-spans allowing bounded loops over builtin
+    // calls.
+    std::vector<WasmWrapSpanSite> enabled_spans;
+    CollectWasmWrapSpansForFunction(*analysis, full_mod, 0, 8, {},
+                                    &enabled_spans);
+    bool found_unblocked_builtin_span = false;
+    for (const WasmWrapSpanSite& span : enabled_spans) {
+      if (!span.contains_loop_or_call) {
+        for (size_t inst_idx = span.start_inst; inst_idx <= span.end_inst;
+             ++inst_idx) {
+          if (def0.instructions[inst_idx].opcode == wasm::kOpCall) {
+            found_unblocked_builtin_span = true;
+          }
+        }
+      }
+    }
+    checker->Check(
+        "wasm builtins: CollectWasmWrapSpansForFunction wraps builtin calls",
+        found_unblocked_builtin_span);
+
     // Exercise `EmitVoidReturnCall` and `EmitInnerCallRef` /
     // `EmitInnerCallIndirect`.
     {
@@ -634,6 +672,28 @@ void RunWasmBuiltinsChecks(Checker* checker) {
       checker->Check(
           "wasm builtins: EmitInnerCallIndirect validates with pure builtins",
           ci_emitted && ci_res.applied(), ci_res.error);
+    }
+
+    // Exercise full `WasmInsertMutator::Mutate` end-to-end.
+    {
+      std::shared_ptr<Program> prog = WrapWasmProgram(full_mod, false);
+      std::unique_ptr<fast::Tree> mut_tree =
+          prog != nullptr ? prog->CopyTree() : nullptr;
+      WasmInsertMutator mutator;
+      int mutated = 0;
+      for (int i = 0; i < 6 && mut_tree != nullptr; ++i) {
+        Builder b(mut_tree.get(), &rng);
+        MutationContext mctx;
+        if (mutator.Mutate(b, mctx)) {
+          ++mutated;
+        }
+      }
+      const fast::WasmBytesLiteral* lit =
+          mut_tree != nullptr ? FindFirstWasmLiteral(mut_tree.get()) : nullptr;
+      const auto post_a = lit != nullptr ? mgr.Analyze(lit->bytes) : nullptr;
+      checker->Check(
+          "wasm builtins: WasmInsertMutator validates chained mutations",
+          mutated == 6 && post_a != nullptr);
     }
 
     // Exercise rollback safety when `builtin_trap_chance` rejects a string arg

@@ -19,10 +19,16 @@
 #include "experimental/redline/base/v8_runtime.h"
 #include "experimental/redline/commands/selftest_wasm_helpers.h"
 #include "experimental/redline/core/environment.h"
+#include "experimental/redline/core/program.h"
 #include "experimental/redline/core/random.h"
 #include "experimental/redline/core/tunable.h"
 #include "experimental/redline/engine/config.h"
 #include "experimental/redline/exec/runner.h"
+#include "experimental/redline/fast/ast.h"
+#include "experimental/redline/generators/generator.h"
+#include "experimental/redline/generators/wasm_module.h"
+#include "experimental/redline/mutators/mutator.h"
+#include "experimental/redline/mutators/wasm_insert.h"
 #include "experimental/redline/wasm/body_edit.h"
 #include "experimental/redline/wasm/opcodes.h"
 #include "experimental/redline/wasm/synth.h"
@@ -690,12 +696,325 @@ void CheckDirectControlSynth(Checker* checker) {
 }
 
 void CheckControlMutateAndSeeds(Checker* checker) {
+  std::unique_ptr<MutatorSet> mutators = MutatorSet::CreateDefault();
+  std::unique_ptr<GeneratorSet> generators = GeneratorSet::CreateDefault();
   const Environment& env = Environment::Default();
+  Mutator* wasm_ins =
+      mutators != nullptr ? mutators->Find("WasmInsert") : nullptr;
+  if (wasm_ins == nullptr) {
+    checker->Check("wasm control: WasmInsert is registered", false);
+    return;
+  }
+
+  // 1. `WasmInsert` on the hand-crafted control module: 100% valid, all 4
+  // kinds fire, loop local addition occurs, and mutations are deterministic.
+  {
+    const std::vector<uint8_t> mod = BuildControlTestModule();
+    auto prog = WrapWasmBytesProgram(mod);
+    auto a0 = wasm::AnalyzeModule(mod);
+    int accepted = 0;
+    int valid_after = 0;
+    int wraps = 0;
+    int added_local_edits = 0;
+    std::string first_error;
+    for (int i = 0; i < 120 && prog != nullptr; ++i) {
+      Random r(static_cast<uint64_t>(4000 + i));
+      std::string detail;
+      auto out = ApplyMutation(*wasm_ins, *prog, nullptr, r, env, *generators,
+                               1, &detail);
+      if (out == nullptr) {
+        continue;
+      }
+      accepted++;
+      if (detail.find(": wrap-span ") != std::string::npos) {
+        wraps++;
+      }
+      const fast::WasmBytesLiteral* lit = FindFirstWasmLiteral(out.get());
+      std::string aerr;
+      auto a1 =
+          lit != nullptr ? wasm::AnalyzeModule(lit->bytes, &aerr) : nullptr;
+      if (a1 != nullptr) {
+        valid_after++;
+        if (a0 != nullptr && a1->functions.size() == a0->functions.size()) {
+          for (size_t fi = 0; fi < a1->functions.size(); ++fi) {
+            if (a1->functions[fi].NumLocals() > a0->functions[fi].NumLocals()) {
+              added_local_edits++;
+              break;
+            }
+          }
+        }
+      } else if (first_error.empty()) {
+        first_error = StringPrintf("step %d (%s) invalid: %s", i,
+                                   detail.c_str(), aerr.c_str());
+      }
+    }
+    bool det_ok = prog != nullptr;
+    for (int i = 0; i < 20 && det_ok; ++i) {
+      const uint64_t seed = 55000 + static_cast<uint64_t>(i) * 37;
+      Random r1(seed);
+      Random r2(seed);
+      std::string d1;
+      std::string d2;
+      auto o1 = ApplyMutation(*wasm_ins, *prog, nullptr, r1, env, *generators,
+                              1, &d1);
+      auto o2 = ApplyMutation(*wasm_ins, *prog, nullptr, r2, env, *generators,
+                              1, &d2);
+      if ((o1 == nullptr) != (o2 == nullptr) || d1 != d2) {
+        det_ok = false;
+        break;
+      }
+      if (o1 != nullptr) {
+        const fast::WasmBytesLiteral* l1 = FindFirstWasmLiteral(o1.get());
+        const fast::WasmBytesLiteral* l2 = FindFirstWasmLiteral(o2.get());
+        if (l1 == nullptr || l2 == nullptr || l1->bytes != l2->bytes) {
+          det_ok = false;
+          break;
+        }
+      }
+    }
+    checker->Check(
+        "wasm control: WasmInsert wraps spans, adds loop locals and stays "
+        "deterministic with 100% valid outputs",
+        first_error.empty() && accepted > 0 && valid_after == accepted &&
+            wraps > 0 && added_local_edits > 0 && det_ok,
+        first_error.empty()
+            ? StringPrintf("%d/%d valid, %d wraps, %d loop-local edits, det=%d",
+                           valid_after, accepted, wraps, added_local_edits,
+                           det_ok ? 1 : 0)
+            : first_error);
+  }
+
+  // 2. `WasmInsert` on `V8WasmModule` seeds: 100% valid and `wrap-span` fires.
+  if (wasm::HasV8RandomModuleGenerator()) {
+    int seeds = 0;
+    int accepted = 0;
+    int valid_after = 0;
+    int wraps = 0;
+    std::string first_error;
+    for (int s = 1; s <= 60 && seeds < 30; ++s) {
+      Random seed_rng(static_cast<uint64_t>(9000 + s));
+      std::vector<uint8_t> raw(256);
+      for (uint8_t& b : raw) {
+        b = static_cast<uint8_t>(seed_rng.Index(256));
+      }
+      wasm::V8GenRequest req;
+      req.entry_point = wasm::V8GenEntryPoint::kRandom;
+      req.options = wasm::V8GenOptions::kWasmGc;
+      req.data = raw;
+      wasm::V8GenModule gen;
+      if (!wasm::GenerateV8WasmModule(req, &gen) || gen.bytes.empty()) {
+        continue;
+      }
+      auto a0 = wasm::AnalyzeModule(gen.bytes);
+      if (a0 == nullptr || a0->functions.empty()) {
+        continue;
+      }
+      seeds++;
+      auto prog = WrapWasmBytesProgram(gen.bytes);
+      if (prog == nullptr) {
+        continue;
+      }
+      for (int k = 0; k < 10; ++k) {
+        Random mut_rng(static_cast<uint64_t>(s) * 4099 +
+                       static_cast<uint64_t>(k) * 7919);
+        std::string detail;
+        auto out = ApplyMutation(*wasm_ins, *prog, nullptr, mut_rng, env,
+                                 *generators, 1, &detail);
+        if (out == nullptr) {
+          continue;
+        }
+        accepted++;
+        if (detail.find(": wrap-span ") != std::string::npos) {
+          wraps++;
+        }
+        const fast::WasmBytesLiteral* lit = FindFirstWasmLiteral(out.get());
+        std::string aerr;
+        if (lit != nullptr &&
+            wasm::AnalyzeModule(lit->bytes, &aerr) != nullptr) {
+          valid_after++;
+        } else if (first_error.empty()) {
+          first_error = StringPrintf("v8 seed %d sample %d (%s) invalid: %s", s,
+                                     k, detail.c_str(), aerr.c_str());
+        }
+      }
+    }
+    checker->Check(
+        "wasm control: WasmInsert wraps spans on V8WasmModule seeds with 100% "
+        "valid outputs",
+        first_error.empty() && accepted > 0 && valid_after == accepted &&
+            wraps > 0,
+        first_error.empty()
+            ? StringPrintf("%d/%d valid across %d seeds (%d wraps)",
+                           valid_after, accepted, seeds, wraps)
+            : first_error);
+  }
+  // 3. Unit tests for `CollectWasmWrapSpansForFunction` filtering: forbidden
+  // opcodes (`br`, `br_if`, `try_table`, WasmFX `suspend`/`resume`),
+  // non-defaultable local writes, unbalanced frames, unreachable gaps, and
+  // `contains_loop_or_call`.
+  {
+    // (a) WasmFX `suspend` and `resume` must never appear in any wrap span.
+    const std::vector<uint8_t> wasmfx_mod = {
+        0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+        // Type section: type 0 `func ()->()`, type 1 `cont 0`,
+        // type 2 `func ()->((ref null 1))`.
+        0x01, 0x0b, 0x03, 0x60, 0x00, 0x00, 0x5d, 0x00, 0x60, 0x00, 0x01, 0x63,
+        0x01,
+        // Function section: func 0 (type 0), func 1 (type 0).
+        0x03, 0x03, 0x02, 0x00, 0x00,
+        // Tag section: tag 0 (type 0).
+        0x0d, 0x03, 0x01, 0x00, 0x00,
+        // Declarative elem for func 0.
+        0x09, 0x05, 0x01, 0x03, 0x00, 0x01, 0x00,
+        // Code: func 0 does `suspend 0`. Func 1 does `block (type 2) ref.func 0
+        // cont.new 1 resume 1 (on 0 0) ref.null 1 end drop`.
+        0x0a, 0x19, 0x02, 0x04, 0x00, 0xe2, 0x00, 0x0b, 0x12, 0x00, 0x02, 0x02,
+        0xd2, 0x00, 0xe0, 0x01, 0xe3, 0x01, 0x01, 0x00, 0x00, 0x00, 0xd0, 0x01,
+        0x0b, 0x1a, 0x0b};
+    auto fx_a = wasm::AnalyzeModule(wasmfx_mod);
+    bool fx_ok = fx_a != nullptr && fx_a->functions.size() == 2;
+    constexpr uint32_t kOpContNew = 0xe0;
+    constexpr uint32_t kOpSuspend = 0xe2;
+    constexpr uint32_t kOpResume = 0xe3;
+    constexpr uint32_t kOpResumeThrow = 0xe4;
+    constexpr uint32_t kOpSwitch = 0xe5;
+    constexpr uint32_t kOpContBind = 0xe6;
+    if (fx_ok) {
+      const bool has_suspend = std::ranges::any_of(
+          fx_a->functions[0].instructions,
+          [](const auto& inst) { return inst.opcode == kOpSuspend; });
+      const bool has_resume = std::ranges::any_of(
+          fx_a->functions[1].instructions,
+          [](const auto& inst) { return inst.opcode == kOpResume; });
+      fx_ok = has_suspend && has_resume;
+      for (size_t fi = 0; fi < 2 && fx_ok; ++fi) {
+        std::vector<WasmWrapSpanSite> spans;
+        CollectWasmWrapSpansForFunction(*fx_a, wasmfx_mod, fi, 8, {}, &spans);
+        for (const WasmWrapSpanSite& sp : spans) {
+          for (size_t ii = sp.start_inst; ii <= sp.end_inst; ++ii) {
+            const uint32_t op = fx_a->functions[fi].instructions[ii].opcode;
+            if (op == kOpSuspend || op == kOpResume || op == kOpContNew ||
+                op == kOpResumeThrow || op == kOpSwitch || op == kOpContBind) {
+              fx_ok = false;
+            }
+          }
+        }
+      }
+    }
+
+    // (b) Forbidden `br`/`try_table`, non-defaultable local write, unbalanced
+    // `if`/`else`/`end`, unreachable gap, and `contains_loop_or_call` flag.
+    std::vector<uint8_t> span_mod = BuildWasmModuleHeader();
+    AppendWasmSection(&span_mod, 1, {0x01, 0x60, 0x00, 0x00});
+    AppendWasmSection(&span_mod, 3, {0x02, 0x00, 0x00});
+    AppendWasmSection(&span_mod, 13, {0x01, 0x00, 0x00});
+    AppendWasmSection(&span_mod, 9, {0x01, 0x03, 0x00, 0x01, 0x00});
+    // func 0: nop, end.
+    // func 1: 1 non-defaultable local `(ref 0)` with non-defaultable write,
+    // call, unreachable gap after `br 0`, `try_table` and `if`/`else`.
+    std::vector<uint8_t> f1_body = {
+        0x01, 0x01, 0x64, 0x00,              // 1 local of `(ref 0)`
+        0xd2, 0x00, 0x21, 0x00,              // ref.func 0, local.set 0
+        0x10, 0x00,                          // call 0
+        0x02, 0x40, 0x0c, 0x00, 0x01, 0x0b,  // block br 0 nop end
+        0x02, 0x40, 0x1f, 0x40, 0x01, 0x02, 0x00, 0x01, 0x0b, 0x0b,
+        0x41, 0x01, 0x04, 0x40, 0x01, 0x05, 0x01, 0x0b,  // if nop else nop end
+        0x0b,
+    };
+    std::vector<uint8_t> span_code = {0x02, 0x03, 0x00, 0x01, 0x0b};
+    AppendWasmCodeBody(&span_code, f1_body);
+    AppendWasmSection(&span_mod, 10, span_code);
+    auto sp_a = wasm::AnalyzeModule(span_mod);
+    bool span_filter_ok = sp_a != nullptr && sp_a->functions.size() == 2 &&
+                          !sp_a->functions[1].unreachable_gaps.empty();
+    bool saw_call_flag = false;
+    bool saw_plain_nop = false;
+    if (span_filter_ok) {
+      const auto& fn1 = sp_a->functions[1];
+      auto fn1_has = [&](uint32_t target_op) {
+        return std::ranges::any_of(fn1.instructions, [&](const auto& inst) {
+          return inst.opcode == target_op;
+        });
+      };
+      if (!fn1_has(wasm::kOpBr) || !fn1_has(wasm::kOpTryTable) ||
+          !fn1_has(wasm::kOpLocalSet) || !fn1_has(wasm::kOpIf) ||
+          !fn1_has(wasm::kOpElse)) {
+        span_filter_ok = false;
+      }
+      std::vector<WasmWrapSpanSite> spans;
+      CollectWasmWrapSpansForFunction(*sp_a, span_mod, 1, 8, {}, &spans);
+      for (const WasmWrapSpanSite& sp : spans) {
+        const uint32_t start_off = fn1.instructions[sp.start_inst].offset;
+        const uint32_t end_off = fn1.instructions[sp.end_inst].offset +
+                                 fn1.instructions[sp.end_inst].length;
+        for (const auto& gap : fn1.unreachable_gaps) {
+          if (gap.offset >= start_off && gap.offset < end_off) {
+            span_filter_ok = false;
+          }
+        }
+        bool has_call = false;
+        for (size_t ii = sp.start_inst; ii <= sp.end_inst; ++ii) {
+          const uint32_t op = fn1.instructions[ii].opcode;
+          if (op == wasm::kOpBr || op == wasm::kOpTryTable ||
+              op == wasm::kOpLocalSet ||
+              (ii == sp.start_inst &&
+               (op == wasm::kOpElse || op == wasm::kOpEnd))) {
+            span_filter_ok = false;
+          }
+          if (op == wasm::kOpCall) {
+            has_call = true;
+          }
+        }
+        if (has_call) {
+          if (!sp.contains_loop_or_call) {
+            span_filter_ok = false;
+          }
+          saw_call_flag = true;
+        }
+        if (sp.start_inst == sp.end_inst &&
+            fn1.instructions[sp.start_inst].opcode == wasm::kOpNop &&
+            !sp.contains_loop_or_call) {
+          saw_plain_nop = true;
+        }
+      }
+      if (spans.empty() || !saw_call_flag || !saw_plain_nop) {
+        span_filter_ok = false;
+      }
+      // Check invalid arguments (`max_span == 0`, out-of-range `fi`, `out ==
+      // nullptr`) return safely without underflow or out-of-bounds access.
+      std::vector<WasmWrapSpanSite> empty_spans;
+      CollectWasmWrapSpansForFunction(*sp_a, span_mod, 1, /*max_span=*/0, {},
+                                      &empty_spans);
+      CollectWasmWrapSpansForFunction(*sp_a, span_mod, sp_a->functions.size(),
+                                      8, {}, &empty_spans);
+      CollectWasmWrapSpansForFunction(*sp_a, span_mod, 1, 8, {}, nullptr);
+      if (!empty_spans.empty()) {
+        span_filter_ok = false;
+      }
+      // `SIZE_MAX` `max_span` must not overflow `start + max_span - 1`.
+      std::vector<WasmWrapSpanSite> max_spans;
+      CollectWasmWrapSpansForFunction(*sp_a, span_mod, 1,
+                                      std::numeric_limits<size_t>::max(), {},
+                                      &max_spans);
+      if (max_spans.size() < spans.size()) {
+        span_filter_ok = false;
+      }
+    }
+
+    checker->Check(
+        "wasm control: CollectWasmWrapSpansForFunction rejects forbidden "
+        "opcodes, WasmFX, non-defaultable writes and gaps",
+        fx_ok && span_filter_ok,
+        StringPrintf("wasmfx=%d filter=%d call_flag=%d nop=%d", fx_ok ? 1 : 0,
+                     span_filter_ok ? 1 : 0, saw_call_flag ? 1 : 0,
+                     saw_plain_nop ? 1 : 0));
+  }
 
   // 4. Loop-control protection, static call graph, canonical `call_ref`
   // subtyping and mutable-table rejection.
   {
-    // (a) Countdown loop in func #1. Only `call 0` is unprotected.
+    // (a) Countdown loop in func #1. Only `call 0` is unprotected, so
+    // `CollectWasmWrapSpansForFunction` returns only that span.
     std::vector<uint8_t> loop_mod = BuildWasmModuleHeader();
     AppendWasmSection(&loop_mod, 1, {0x01, 0x60, 0x00, 0x00});
     AppendWasmSection(&loop_mod, 3, {0x02, 0x00, 0x00});
@@ -721,6 +1040,12 @@ void CheckControlMutateAndSeeds(Checker* checker) {
           !f1.instructions[6].protected_loop_control ||
           !f1.instructions[7].protected_loop_control ||
           !f1.instructions[8].protected_loop_control) {
+        loop_prot_ok = false;
+      }
+      std::vector<WasmWrapSpanSite> spans;
+      CollectWasmWrapSpansForFunction(*la, loop_mod, 1, 8, {}, &spans);
+      if (spans.size() != 1 || spans[0].start_inst != 3 ||
+          spans[0].end_inst != 3) {
         loop_prot_ok = false;
       }
     }
@@ -963,6 +1288,27 @@ void CheckControlMutateAndSeeds(Checker* checker) {
                   na->functions[0].instructions[4].opcode == wasm::kOpNop &&
                   na->functions[0].instructions[4].top_feeds_loop_control &&
                   na->functions[0].instructions[4].frame_feeds_loop_control;
+    if (nop_ok) {
+      std::vector<WasmWrapSpanSite> spans;
+      CollectWasmWrapSpansForFunction(*na, nop_mod, 0, 8, {}, &spans);
+      for (const WasmWrapSpanSite& sp : spans) {
+        if (sp.start_inst == 4 && !sp.zero_params) {
+          nop_ok = false;
+        }
+      }
+      auto nop_prog = WrapWasmBytesProgram(nop_mod);
+      nop_ok = nop_ok && nop_prog != nullptr;
+      for (int i = 0; i < 30 && nop_ok; ++i) {
+        Random nrng(static_cast<uint64_t>(2000 + i));
+        std::string detail;
+        auto out = ApplyMutation(*wasm_ins, *nop_prog, nullptr, nrng, env,
+                                 *generators, 1, &detail);
+        if (out != nullptr &&
+            detail.find(": insert-top ") != std::string::npos) {
+          nop_ok = false;
+        }
+      }
+    }
 
     // (c) Loop-invariant step local with pre-loop guarding `if`, plus
     // post-loop and cross-function writes to a protected loop-control global.

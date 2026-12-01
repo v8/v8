@@ -27,6 +27,7 @@
 #include "experimental/redline/mutators/jit_compound.h"
 #include "experimental/redline/mutators/mutator.h"
 #include "experimental/redline/mutators/probing.h"
+#include "experimental/redline/mutators/wasm_insert.h"
 
 namespace redline {
 
@@ -4711,6 +4712,7 @@ std::unique_ptr<MutatorSet> MutatorSet::CreateDefault() {
   add(std::make_unique<JitCompoundMutator>());
   add(std::make_unique<CallSiteStressMutator>());
   add(std::make_unique<WasmByteFlipMutator>());
+  add(std::make_unique<WasmInsertMutator>());
   std::string error;
   if (!set->SetSelector(
           std::make_unique<WeightedSelector<Mutator>>(

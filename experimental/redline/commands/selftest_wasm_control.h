@@ -3,7 +3,7 @@
 // found in the LICENSE file.
 
 // Offline selftests for WebAssembly control flow, reference branches, calls,
-// exceptions and span wrapping in synthesis.
+// exceptions and span wrapping in synthesis and `WasmInsert`.
 
 #ifndef V8_EXPERIMENTAL_REDLINE_COMMANDS_SELFTEST_WASM_CONTROL_H_
 #define V8_EXPERIMENTAL_REDLINE_COMMANDS_SELFTEST_WASM_CONTROL_H_

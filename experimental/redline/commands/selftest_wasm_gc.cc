@@ -17,19 +17,53 @@
 #include "experimental/redline/base/v8_runtime.h"
 #include "experimental/redline/commands/selftest_wasm_helpers.h"
 #include "experimental/redline/core/environment.h"
+#include "experimental/redline/core/program.h"
 #include "experimental/redline/core/random.h"
 #include "experimental/redline/core/tunable.h"
 #include "experimental/redline/engine/config.h"
+#include "experimental/redline/fast/ast.h"
+#include "experimental/redline/generators/generator.h"
+#include "experimental/redline/generators/wasm_module.h"
+#include "experimental/redline/mutators/mutator.h"
 #include "experimental/redline/wasm/body_edit.h"
 #include "experimental/redline/wasm/opcodes.h"
 #include "experimental/redline/wasm/synth.h"
 #include "experimental/redline/wasm/synth_internal.h"
 #include "experimental/redline/wasm/typing.h"
+#include "experimental/redline/wasm/v8_random_module.h"
 #include "experimental/redline/wasm/wire_edit.h"
 
 namespace redline {
 
 namespace {
+
+void RecordOpcodesFromDetail(const std::string& detail,
+                             std::unordered_set<std::string>* seen) {
+  const size_t open = detail.find('[');
+  const size_t close = detail.rfind(']');
+  if (open == std::string::npos || close == std::string::npos ||
+      close <= open + 1) {
+    return;
+  }
+  size_t pos = open + 1;
+  while (pos < close) {
+    while (pos < close && detail[pos] == ' ') {
+      pos++;
+    }
+    size_t comma = detail.find(',', pos);
+    if (comma == std::string::npos || comma > close) {
+      comma = close;
+    }
+    size_t end = comma;
+    while (end > pos && detail[end - 1] == ' ') {
+      end--;
+    }
+    if (end > pos) {
+      seen->insert(detail.substr(pos, end - pos));
+    }
+    pos = comma + 1;
+  }
+}
 
 std::vector<uint32_t> RequiredGcOpcodes() {
   return {
@@ -49,6 +83,21 @@ std::vector<uint32_t> RequiredGcOpcodes() {
       wasm::kOpRefTestNull,      wasm::kOpRefEq,
       wasm::kOpRefIsNull,
   };
+}
+
+std::string FormatMissingNames(const std::vector<uint32_t>& required,
+                               const std::unordered_set<std::string>& seen) {
+  std::string missing;
+  for (uint32_t op : required) {
+    const char* name = wasm::OpcodeName(op);
+    if (seen.count(name) == 0) {
+      if (!missing.empty()) {
+        missing += ", ";
+      }
+      missing += name;
+    }
+  }
+  return missing;
 }
 
 std::vector<uint8_t> BuildGcTestModule() {
@@ -355,6 +404,179 @@ void CheckDirectGcSynth(Checker* checker) {
           : (detail.empty() ? "missing: " + missing : detail));
 }
 
+void CheckGcMutateSeeds(Checker* checker) {
+  std::unique_ptr<MutatorSet> mutators = MutatorSet::CreateDefault();
+  std::unique_ptr<GeneratorSet> generators = GeneratorSet::CreateDefault();
+  const Environment& env = Environment::Default();
+  Mutator* wasm_ins =
+      mutators != nullptr ? mutators->Find("WasmInsert") : nullptr;
+  if (wasm_ins == nullptr) {
+    checker->Check("wasm gc: WasmInsert mutator is registered", false);
+    return;
+  }
+  const std::vector<uint32_t> required = RequiredGcOpcodes();
+
+  // 1. `RandomWasmModule` GC seeds: 100% valid outputs and all GC opcodes hit.
+  {
+    int gc_seeds = 0;
+    int accepted = 0;
+    int valid_after = 0;
+    std::unordered_set<std::string> seen_names;
+    std::string first_error;
+
+    for (int s = 1; s <= 120 && gc_seeds < 60; ++s) {
+      Random mod_rng(static_cast<uint64_t>(s));
+      WasmModule mod = RandomWasmModule(mod_rng);
+      if (!mod.has_gc) {
+        continue;
+      }
+      gc_seeds++;
+      auto prog = WrapWasmBytesProgram(mod.bytes);
+      if (prog == nullptr) {
+        first_error = StringPrintf("seed %d failed to wrap", s);
+        break;
+      }
+      for (int k = 0; k < 20; ++k) {
+        Random mut_rng(static_cast<uint64_t>(s) * 2027 +
+                       static_cast<uint64_t>(k) * 7919);
+        std::string detail;
+        auto out = ApplyMutation(*wasm_ins, *prog, nullptr, mut_rng, env,
+                                 *generators, 1, &detail);
+        if (out == nullptr) {
+          continue;
+        }
+        accepted++;
+        RecordOpcodesFromDetail(detail, &seen_names);
+        const fast::WasmBytesLiteral* lit = FindFirstWasmLiteral(out.get());
+        std::string aerr;
+        if (lit != nullptr &&
+            wasm::AnalyzeModule(lit->bytes, &aerr) != nullptr) {
+          valid_after++;
+        } else if (first_error.empty()) {
+          first_error = StringPrintf("seed %d sample %d (%s) invalid: %s", s, k,
+                                     detail.c_str(), aerr.c_str());
+        }
+      }
+    }
+    const std::string missing = FormatMissingNames(required, seen_names);
+    const bool ok = first_error.empty() && accepted > 0 &&
+                    valid_after == accepted && missing.empty();
+    checker->Check(
+        "wasm gc: WasmInsert emits every GC instruction on RandomWasmModule GC "
+        "seeds with 100% valid outputs",
+        ok,
+        ok ? StringPrintf("%d/%d valid across %d GC seeds", valid_after,
+                          accepted, gc_seeds)
+           : (first_error.empty() ? "missing: " + missing : first_error));
+  }
+
+  // 2. `V8WasmModule` GC seeds (when `V8_WASM_RANDOM_FUZZERS` is built).
+  if (wasm::HasV8RandomModuleGenerator()) {
+    int v8_seeds = 0;
+    int accepted = 0;
+    int valid_after = 0;
+    std::unordered_set<std::string> seen_names;
+    std::string first_error;
+
+    for (int s = 1; s <= 120 && v8_seeds < 60; ++s) {
+      Random seed_rng(static_cast<uint64_t>(5000 + s));
+      std::vector<uint8_t> raw(256);
+      for (uint8_t& b : raw) {
+        b = static_cast<uint8_t>(seed_rng.Index(256));
+      }
+      wasm::V8GenRequest req;
+      req.entry_point = wasm::V8GenEntryPoint::kRandom;
+      req.options = wasm::V8GenOptions::kWasmGc;
+      req.data = raw;
+      wasm::V8GenModule gen;
+      if (!wasm::GenerateV8WasmModule(req, &gen) || gen.bytes.empty()) {
+        continue;
+      }
+      auto a0 = wasm::AnalyzeModule(gen.bytes);
+      if (a0 == nullptr || a0->functions.empty()) {
+        continue;
+      }
+      v8_seeds++;
+      auto prog = WrapWasmBytesProgram(gen.bytes);
+      if (prog == nullptr) {
+        first_error = StringPrintf("v8 seed %d failed to wrap", s);
+        break;
+      }
+      for (int k = 0; k < 20; ++k) {
+        Random mut_rng(static_cast<uint64_t>(s) * 3037 +
+                       static_cast<uint64_t>(k) * 7919);
+        std::string detail;
+        auto out = ApplyMutation(*wasm_ins, *prog, nullptr, mut_rng, env,
+                                 *generators, 1, &detail);
+        if (out == nullptr) {
+          continue;
+        }
+        accepted++;
+        RecordOpcodesFromDetail(detail, &seen_names);
+        const fast::WasmBytesLiteral* lit = FindFirstWasmLiteral(out.get());
+        std::string aerr;
+        if (lit != nullptr &&
+            wasm::AnalyzeModule(lit->bytes, &aerr) != nullptr) {
+          valid_after++;
+        } else if (first_error.empty()) {
+          first_error = StringPrintf("v8 seed %d sample %d (%s) invalid: %s", s,
+                                     k, detail.c_str(), aerr.c_str());
+        }
+      }
+    }
+    const std::string missing = FormatMissingNames(required, seen_names);
+    const bool ok = first_error.empty() && accepted > 0 &&
+                    valid_after == accepted && missing.empty();
+    checker->Check(
+        "wasm gc: WasmInsert emits every GC instruction on V8WasmModule GC "
+        "seeds with 100% valid outputs",
+        ok,
+        ok ? StringPrintf("%d/%d valid across %d V8 GC seeds", valid_after,
+                          accepted, v8_seeds)
+           : (first_error.empty() ? "missing: " + missing : first_error));
+  }
+
+  // 3. Determinism on GC modules.
+  {
+    const std::vector<uint8_t> mod = BuildGcTestModule();
+    auto prog = WrapWasmBytesProgram(mod);
+    bool det_ok = prog != nullptr;
+    int matched = 0;
+    std::string det_detail;
+    for (int i = 0; i < 20 && det_ok; ++i) {
+      const uint64_t seed = 31000 + static_cast<uint64_t>(i) * 53;
+      Random r1(seed);
+      Random r2(seed);
+      std::string d1;
+      std::string d2;
+      auto out1 = ApplyMutation(*wasm_ins, *prog, nullptr, r1, env, *generators,
+                                1, &d1);
+      auto out2 = ApplyMutation(*wasm_ins, *prog, nullptr, r2, env, *generators,
+                                1, &d2);
+      if ((out1 == nullptr) != (out2 == nullptr) || d1 != d2) {
+        det_ok = false;
+        det_detail = StringPrintf("step %d diverged (%s vs %s)", i, d1.c_str(),
+                                  d2.c_str());
+        break;
+      }
+      if (out1 != nullptr) {
+        const fast::WasmBytesLiteral* l1 = FindFirstWasmLiteral(out1.get());
+        const fast::WasmBytesLiteral* l2 = FindFirstWasmLiteral(out2.get());
+        if (l1 == nullptr || l2 == nullptr || l1->bytes != l2->bytes) {
+          det_ok = false;
+          det_detail = StringPrintf("step %d bytes diverged", i);
+          break;
+        }
+        matched++;
+      }
+    }
+    checker->Check(
+        "wasm gc: WasmInsert is deterministic on GC modules",
+        det_ok && matched > 0,
+        det_ok ? StringPrintf("%d/20 matched", matched) : det_detail);
+  }
+}
+
 void CheckLoopControlProtectionAndSingleResultRef(Checker* checker) {
   static constexpr std::array<double, 4> numbers = {0.0, 1.0, 65.0, -1.0};
   std::string err;
@@ -536,6 +758,7 @@ void RunWasmGcChecks(Checker* checker) {
   }
   CheckModuleTypeMetadata(checker);
   CheckDirectGcSynth(checker);
+  CheckGcMutateSeeds(checker);
   CheckLoopControlProtectionAndSingleResultRef(checker);
 }
 

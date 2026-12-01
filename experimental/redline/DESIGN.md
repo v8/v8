@@ -133,7 +133,7 @@ The analysis turns on all WebAssembly features (`WasmEnabledFeatures::All()`), s
 - `wasm/module_edit.h` rewrites and appends module sections in canonical order and keeps `DataCount` aligned with `Data`.
   It also parses and encodes `Type`, `Global`, `Table` and `Memory` sections and edits non-parameter local declarations in `Code`.
 - `wasm/body_edit.h` builds, checks (with one re-analysis on stale epochs) and applies one function-body byte edit.
-- `wasm/values.h` holds shared numeric encoding and interesting-value pickers for WebAssembly helpers and synthesis.
+- `wasm/values.h` holds shared numeric encoding and interesting-value pickers for WebAssembly mutators and synthesis.
 - `wasm/opcodes.h` groups zero-immediate opcodes by signature from V8's opcode table (`WasmOpcodes::Signature()` and `OpcodeLength`), and exports synthesis tables.
   It also decodes and encodes typed immediates, value types, block types and constant expressions.
 - `wasm/synth.h` synthesizes typed WebAssembly instruction sequences from V8's opcode table with masked memory addresses and guarded integer divisors.
@@ -232,9 +232,12 @@ A new function gets parameter types that enough visible variables have, as in Fu
 `JitOptimize`, `JitBaseline` and `HotLoop` can also compile a method, a getter, a setter or a class constructor of a visible variable.
 The calls then use the receiver (`o.m()`, `get.call(o)`, `new C()`). Thus `this` and the home object have their usual values in the compiled code.
 
-A **mutator** changes a program. Mutators insert generated code (`CodeGen`, `JitStress`) or change code in place (`Input`, `Operation`, `Expression`, `PropertyAccessor`, `Call`, `CallSiteStress`, `WasmByteFlip`).
+A **mutator** changes a program. Mutators insert generated code (`CodeGen`, `JitStress`, `WasmInsert`) or change code in place (`Input`, `Operation`, `Expression`, `PropertyAccessor`, `Call`, `CallSiteStress`, `WasmByteFlip`).
 Other mutators copy code from a partner (`Splice`, `Combine`), change the structure (`Remove`, `Wrap`, `Duplicate`, `Reorder`), or ask the target (`Explore`, `Probing`, `Fixup`).
 `WasmByteFlip` has weight 0 by default and makes blind byte changes to one `WasmBytesLiteral` after the 8-byte header.
+`WasmInsert` has weight 0 by default and inserts typed instruction sequences into reachable points of one `WasmBytesLiteral` function body.
+It inserts void sequences, transforms the stack top, replaces leaf values or wraps a contiguous instruction span in a control block.
+Each candidate edit goes through `CheckFunctionBody` before `WasmInsert` accepts it.
 `redline mutate --list` shows the mutators and generators with their weights. A weight of 0 disables a mutator or a generator.
 
 One link of the chain works like this:
@@ -826,9 +829,9 @@ A worker owns its target, its coverage map, its random generator, its isolate fo
 
 **Type canonicalizer limit and epochs.** V8 stores decoded recursion groups in a process-global `TypeCanonicalizer` under `wasm.typing.type_limit`. On a cache miss, if types reach `type_limit`, `TypingManager` tries a reset under an exclusive `epoch_mutex` lock (ordered before `cache_mutex`). Modules above the small-module type bound take an exclusive `epoch_mutex` lock and cap added-type estimates with `kV8MaxWasmTypes`. If that sum reaches `TypeCanonicalizer` capacity, they refuse early. A reset runs only when `wasm.typing.allow_reset` holds and `NativeModuleCount()` equals zero. It clears the cache, resets `TypeCanonicalizer`, and increments `epoch`. Concurrent readers hold a shared `epoch_mutex` lock during small-module analysis and body checks, so `CheckFunctionBody` reports `kStale` after a reset.
 
-**Bytecode and section edits.** Section and body utilities rewrite modules along separate paths:
+**Bytecode and section edits.** Valid-module mutators and reducers rewrite modules along separate paths:
 
-- **Function-body edits.** `wasm/wire_edit.cc` builds a candidate body, prepends new RLE local declarations when needed, and updates the LEB128 body length. `wasm/body_edit.cc` (`CheckAndApplyBodyEdit`) rejects bodies larger than `max_body_bytes` and calls `wasm::CheckFunctionBody`. `CheckFunctionBody` runs V8's `ValidateFunctionBody` under `CheckFeaturesForModule(detected)` (excluding un-detected experimental and pre-staged features). On `kStale`, `CheckAndApplyBodyEdit` re-analyzes the module once and retries. Once valid, `ReplaceFunctionBodyRange` splices the body and rebuilds the code section framing.
+- **Function-body edits.** `WasmInsert` updates single function bodies. `wasm/wire_edit.cc` builds a candidate body, prepends new RLE local declarations when needed, and updates the LEB128 body length. `wasm/body_edit.cc` (`CheckAndApplyBodyEdit`) rejects bodies larger than `max_body_bytes` and calls `wasm::CheckFunctionBody`. `CheckFunctionBody` runs V8's `ValidateFunctionBody` under `CheckFeaturesForModule(detected)` (excluding un-detected experimental and pre-staged features). On `kStale`, `CheckAndApplyBodyEdit` re-analyzes the module once and retries. Once valid, `ReplaceFunctionBodyRange` splices the body and rebuilds the code section framing.
 - **Whole-module edits.** `ApplyModuleSectionEdits` (`wasm/module_edit.cc`) builds section replacements and updates `DataCount` in canonical order, checking candidates with `wasm::AnalyzeModule`.
 
 ### 14.2 Where V8 decides and where Redline parses twice
@@ -851,11 +854,11 @@ Every Wasm edit from these secondary parsers still passes V8 checking (`CheckFun
 
 ### 14.3 Termination rules and known limits
 
-**Protected loop control and wait timeouts (`wasm/typing_control.cc`).** `AnalyzeModuleLoopControl` marks loop branches, exit branches, enclosing control headers, and full bodies of unconditional no-exit loops as `protected_loop_control`. A module-wide backward slice protects operand producers, local reads and writes (`protected_locals`), and global reads and writes (`is_protected_loop_control`). It also flags live frame producers (`top_feeds_loop_control`, `frame_feeds_loop_control`) and `i32.atomic.wait` or `i64.atomic.wait` timeout producers.
+**Protected loop control and wait timeouts (`wasm/typing_control.cc`).** `AnalyzeModuleLoopControl` marks loop branches, exit branches, enclosing control headers, and full bodies of unconditional no-exit loops as `protected_loop_control`. A module-wide backward slice protects operand producers, local reads and writes (`protected_locals`), and global reads and writes (`is_protected_loop_control`). It also flags live frame producers (`top_feeds_loop_control`, `frame_feeds_loop_control`) and `i32.atomic.wait` or `i64.atomic.wait` timeout producers. `WasmInsert` skips protected instructions, protected local writes, and live control slices.
 
 **Call-graph and indirect-call acyclicity (`wasm/typing_call_graph.cc`).** `AnalyzeCallGraphAndTableWrites` tracks direct calls, tail calls, `ref.func` edges, and table writes (`table.set`, `table.fill`, `table.grow`, `table.copy`, `table.init`). Indirect calls, stack switches (`resume`, `resume_throw`, `resume_throw_ref`, `switch`), and callers reaching them set `func_reaches_untrusted`, so `CanFunctionReach` assumes they reach every function. Direct call and `return_call` synthesis reject callees whose call graph reaches the caller (`CanFunctionReach`). Pure builtins (`wasm:js-string`, `wasm:text-encoder`, `wasm:text-decoder`) cannot call back into user code, so `CanFunctionReach` allows them inside loops when enabled. Other imports count as untrusted. `call_indirect` and `return_call_indirect` require unshared, non-truncated, immutable tables (`slots_immutable()`, not imported, exported, mutated, or non-null initialized) with acyclic slots. `call_ref` and `return_call_ref` forbid signatures whose canonical subtypes can reach the caller (`IsCallRefSigAcyclicCached`). Tail calls and calls inside loops additionally reject `has_external_funcref_source`, function parameters, and imported or exported globals.
 
-**Loop bounds and size caps (`wasm/synth_control.cc`).** Bounded loop synthesis (`CanSynthBoundedLoop`) runs only at `site_loop_depth == 0` when local counts stay below `wasm.synth.max_locals_for_loop`. Loops allocate a fresh `i32` counter and exit via `i32.lt_u` or `i32.ge_u` under small caps (`max_loop_iters`, `max_wrap_loop_iters`). Span wrapping skips loop wrappers whenever the span contains a loop or call.
+**Loop bounds and size caps (`wasm/synth_control.cc`).** Bounded loop synthesis (`CanSynthBoundedLoop`) runs only at `site_loop_depth == 0` when local counts stay below `wasm.synth.max_locals_for_loop`. Loops allocate a fresh `i32` counter and exit via `i32.lt_u` or `i32.ge_u` under small caps (`max_loop_iters`, `max_wrap_loop_iters`). Span wrapping skips loop wrappers whenever the span contains a loop or call. `WasmInsert` throttles inside loops (`loop_edit_chance`), and mutators cap body and module bytes (`max_body_bytes`, `max_module_bytes`).
 
 **Known limits.** Termination guarantees have explicit boundaries:
 
@@ -864,15 +867,18 @@ Every Wasm edit from these secondary parsers still passes V8 checking (`CheckFun
 
 ### 14.4 State that can survive a program and avoidance by mutators
 
-**In-process Redline state.** In-process decoding shares V8's `TypeCanonicalizer` across worker threads. `TypingManager` resets it under exclusive `epoch_mutex` only when reaching `type_limit` with `allow_reset` nonzero and zero native modules. Wasm components consume only their passed `Random` stream and traverse candidates deterministically so global type state never changes generated outputs.
+**In-process Redline state.** In-process decoding shares V8's `TypeCanonicalizer` across worker threads. `TypingManager` resets it under exclusive `epoch_mutex` only when reaching `type_limit` with `allow_reset` nonzero and zero native modules. Wasm generators and mutators consume only their passed `Random` stream and sort or traverse candidates deterministically so global type state never changes generated outputs.
 
 **How each WebAssembly component avoids leaking state:**
 
 - **`WasmModule` and `V8WasmModule`.** Instantiate modules into fresh local bindings per program without installing persistent global hooks, listeners, or host debuggers.
+- **`WasmInsert`.** Edits only static module wire bytes while keeping loop bounds, protected globals, and immutable tables intact.
 
 ### 14.6 Edit selection, synthesis families, and tunable naming
 
-**Registration and applicability.** All Wasm mutators (`WasmByteFlip`) construct with weight `0` (`mutators/mutator.h`). `WasmModule` and `V8WasmModule` also register at weight `0`. `presets/wasm.json` enables `WasmModule` alongside JS and JIT generators (`JitOptimize`, `OsrLoop`, `TypedArrayOps`) under `fuzzilli-wasm`. Callers activate Wasm mutators via presets, `--mutator`, `--mutator-weights`, or `--tunable`.
+**Registration and applicability.** All Wasm mutators (`WasmByteFlip`, `WasmInsert`) construct with weight `0` (`mutators/mutator.h`). `WasmModule` and `V8WasmModule` also register at weight `0`. `presets/wasm.json` enables `WasmModule` alongside JS and JIT generators (`JitOptimize`, `OsrLoop`, `TypedArrayOps`) under `fuzzilli-wasm`. Callers activate Wasm mutators via presets, `--mutator`, `--mutator-weights`, or `--tunable`.
+
+**Bucket-filtered weighted selection.** `WasmInsert` defines one `*_weight` tunable per edit kind. Each collects eligible sites per bucket, filtering protected code, `unreachable_gaps`, loop throttling (`loop_edit_chance`), and missing features. It then zeroes empty buckets and draws an active kind with `rng.Weighted(...)`. In `WasmInsert` (`wasm/synth*.cc`), `RollbackGuard` restores bytes on construction failure. Retries continue up to `max_attempts`.
 
 **Synthesis families (`wasm/synth*.cc`).** Expression and statement synthesis uses weight and chance tunables across these entrypoints:
 

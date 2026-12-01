@@ -68,7 +68,7 @@ clang-tidy -p out/redline experimental/redline/generators/generators.cc
 |---|---|---|---|---|
 | Init | an init strategy | `engine/config.cc` | `ReadInitConfig` | `init` |
 | Pick | a seed or partner strategy (`Selector<const Program>`) | `corpus/corpus.cc` | `RegisterBuiltinSelectors<const Program>` | `selection.seeds`, `selection.partners` |
-| Mutate | a mutator (`Mutator`) | `mutators/mutators.cc` | `MutatorSet::CreateDefault` | `selection.mutators` |
+| Mutate | a mutator (`Mutator`) | `mutators/mutators.cc`, or a per-area file (`mutators/jit_compound.cc`, `mutators/wasm_*.cc`) | `MutatorSet::CreateDefault` | `selection.mutators` |
 | Mutate | a generator | `generators/generators.cc`, or the file of its area (`shapes_generators.cc`, `template_generators.cc`, `wasm_module.cc`, `v8_wasm_generator.cc`) | `GeneratorSet::CreateDefault`, or the list of the area file (`ShapesGenerators`, `TemplateGenerators`) | `selection.generators` |
 | Mutate | a mutator or generator strategy | `mutators/mutators.cc`, `generators/generators.cc` | `RegisterBuiltinSelectors<Mutator>`, `RegisterBuiltinSelectors<Generator>` | `selection.mutators`, `selection.generators` |
 | Accept | a criterion | `engine/config.cc`, `engine/fuzzer.cc` | `ReadAcceptConfig`, `Worker::Commit` | `accept`, `stages.check` |
@@ -410,7 +410,7 @@ Expression* call = cg.CallMethod(view, m.name, cg.Arguments(m));  // m: the Buil
 
 ### 3.11 Add a Wasm synthesizer family
 
-`wasm/synth.cc` builds typed WebAssembly sequences for the Wasm components. Split families live in separate `wasm/synth_<family>.cc` files and share helpers through `wasm/synth_internal.h`.
+`wasm/synth.cc` builds typed WebAssembly sequences for `WasmInsert` and the Wasm generators. Split families live in separate `wasm/synth_<family>.cc` files and share helpers through `wasm/synth_internal.h`.
 
 1. Write the family entry points in `wasm/synth_<family>.cc` and declare them in `wasm/synth_internal.h`. Add the `.cc` file to `experimental/redline/BUILD.gn`.
 2. Wrap speculative bytes with `wasm::detail::RollbackGuard` so failed emissions leave `*out` and `ctx.emitted_opcodes` unchanged.

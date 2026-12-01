@@ -17,6 +17,7 @@
 #include "experimental/redline/base/log.h"
 #include "experimental/redline/base/v8_runtime.h"
 #include "experimental/redline/commands/selftest_wasm_helpers.h"
+#include "experimental/redline/core/environment.h"
 #include "experimental/redline/core/program.h"
 #include "experimental/redline/core/random.h"
 #include "experimental/redline/core/tunable.h"
@@ -25,7 +26,9 @@
 #include "experimental/redline/fast/ast_visit.h"
 #include "experimental/redline/fast/parser.h"
 #include "experimental/redline/fast/tree.h"
+#include "experimental/redline/generators/generator.h"
 #include "experimental/redline/generators/wasm_module.h"
+#include "experimental/redline/mutators/mutator.h"
 #include "experimental/redline/wasm/module_edit.h"
 #include "experimental/redline/wasm/typing.h"
 #include "experimental/redline/wasm/typing_internal.h"
@@ -1235,35 +1238,53 @@ void CheckRecGroupMismatchFailsWithoutFatal(Checker* checker) {
   wasm::TypingManager& mgr = wasm::TypingManager::Instance();
   mgr.ClearCache();
   const std::vector<uint8_t> mod = BuildHandcraftedModule();
+  std::shared_ptr<Program> prog = WrapWasmBytesProgram(mod);
+  std::unique_ptr<MutatorSet> mutators = MutatorSet::CreateDefault();
+  std::unique_ptr<GeneratorSet> generators = GeneratorSet::CreateDefault();
+  const Environment& env = Environment::Default();
 
   const uint64_t fails_before = mgr.Stats().failures;
   const size_t cache_before = mgr.Stats().cache_size;
   std::string mismatch_err;
+  bool mutators_skipped = true;
   std::shared_ptr<const wasm::ModuleAnalysis> failed_analysis;
   {
     wasm::detail::ScopedForceRecGroupMismatchForTest force_mismatch;
     failed_analysis = wasm::AnalyzeModule(mod, &mismatch_err);
+    for (const char* name : {"WasmInsert"}) {
+      Mutator* mut = mutators != nullptr ? mutators->Find(name) : nullptr;
+      if (mut == nullptr || prog == nullptr) {
+        mutators_skipped = false;
+        break;
+      }
+      Random rng(777);
+      std::string detail;
+      if (ApplyMutation(*mut, *prog, nullptr, rng, env, *generators, 1,
+                        &detail) != nullptr) {
+        mutators_skipped = false;
+      }
+    }
   }
   const uint64_t fails_after = mgr.Stats().failures;
   const size_t cache_after = mgr.Stats().cache_size;
 
   std::string ok_err;
   auto recovered = wasm::AnalyzeModule(mod, &ok_err);
-  const bool ok = failed_analysis == nullptr &&
+  const bool ok = prog != nullptr && failed_analysis == nullptr &&
                   mismatch_err.find("type section analysis unsupported") !=
                       std::string::npos &&
-                  fails_after == fails_before + 1 &&
-                  cache_after == cache_before && recovered != nullptr &&
-                  ok_err.empty();
+                  fails_after == fails_before + 2 &&
+                  cache_after == cache_before && mutators_skipped &&
+                  recovered != nullptr && ok_err.empty();
   checker->Check(
       "wasm typing: Type section scan mismatch counts failure without Fatal",
       ok,
       ok ? mismatch_err
          : StringPrintf(
-               "failed=%d err=%s dfail=%llu rec=%d",
+               "failed=%d err=%s dfail=%llu mut_skip=%d rec=%d",
                failed_analysis == nullptr ? 1 : 0, mismatch_err.c_str(),
                static_cast<unsigned long long>(fails_after - fails_before),
-               recovered != nullptr ? 1 : 0));
+               mutators_skipped ? 1 : 0, recovered != nullptr ? 1 : 0));
 }
 
 void CheckStackPoolBudget(Checker* checker) {

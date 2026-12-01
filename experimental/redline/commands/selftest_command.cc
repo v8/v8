@@ -45,6 +45,7 @@
 #include "experimental/redline/commands/selftest_wasm_builtins.h"
 #include "experimental/redline/commands/selftest_wasm_control.h"
 #include "experimental/redline/commands/selftest_wasm_gc.h"
+#include "experimental/redline/commands/selftest_wasm_insert.h"
 #include "experimental/redline/commands/selftest_wasm_typing.h"
 #include "experimental/redline/commands/selftest_wasm_wire.h"
 #include "experimental/redline/core/environment.h"
@@ -7039,6 +7040,7 @@ int RunSelftest(const Flags& flags) {
   RunWasmTypingChecks(&checker);
   RunWasmWireChecks(&checker);
   RunV8WasmGenChecks(&checker);
+  RunWasmInsertChecks(&checker);
   RunWasmGcChecks(&checker);
   RunWasmControlChecks(&checker);
   RunWasmBuiltinsChecks(&checker);
