@@ -878,10 +878,13 @@ static Tagged<Object> CompileGlobalEval(
 
   // Check if native context allows code generation from
   // strings. Throw an exception if it doesn't.
-  MaybeDirectHandle<String> source;
-  bool unknown_object;
-  std::tie(source, unknown_object) = Compiler::ValidateDynamicCompilationSource(
-      isolate, native_context, source_object);
+  std::pair<MaybeDirectHandle<String>, bool> validated;
+  if (!Compiler::ValidateDynamicCompilationSource(isolate, native_context,
+                                                  source_object)
+           .To(&validated)) {
+    return ReadOnlyRoots(isolate).exception();
+  }
+  auto [source, unknown_object] = validated;
   // If the argument is an unhandled string time, bounce to GlobalEval.
   if (unknown_object) {
     return native_context->global_eval_fun();

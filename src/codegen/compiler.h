@@ -188,9 +188,16 @@ class V8_EXPORT_PRIVATE Compiler : public AllStatic {
                         Handle<i::Object> source, int parameters_end_pos,
                         bool is_code_like);
 
+  // Runs the embedder's ModifyCodeGenerationFromStrings callback on {source}.
+  // Returns whether code generation is allowed. When allowed, {source} holds
+  // the source to use.
+  V8_WARN_UNUSED_RESULT static Maybe<bool> ModifyCodeGenerationFromStrings(
+      Isolate* isolate, DirectHandle<NativeContext> context,
+      Handle<i::Object>* source, bool is_code_like);
+
   // Decompose GetFunctionFromString into two functions, to allow callers to
   // deal separately with a case of object not handled by the embedder.
-  V8_WARN_UNUSED_RESULT static std::pair<MaybeDirectHandle<String>, bool>
+  V8_WARN_UNUSED_RESULT static Maybe<std::pair<MaybeDirectHandle<String>, bool>>
   ValidateDynamicCompilationSource(Isolate* isolate,
                                    DirectHandle<NativeContext> context,
                                    Handle<i::Object> source_object,

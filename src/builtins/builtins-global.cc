@@ -94,11 +94,13 @@ BUILTIN(GlobalEval) {
   // Run embedder pre-checks before executing eval. If the argument is a
   // non-String (or other object the embedder doesn't know to handle), then
   // return it directly.
-  MaybeDirectHandle<String> source;
-  bool unhandled_object;
-  std::tie(source, unhandled_object) =
-      Compiler::ValidateDynamicCompilationSource(
-          isolate, direct_handle(target->native_context(), isolate), x);
+  std::pair<MaybeDirectHandle<String>, bool> validated;
+  if (!Compiler::ValidateDynamicCompilationSource(
+           isolate, direct_handle(target->native_context(), isolate), x)
+           .To(&validated)) {
+    return ReadOnlyRoots(isolate).exception();
+  }
+  auto [source, unhandled_object] = validated;
   if (unhandled_object) return *x;
 
   DirectHandle<JSFunction> function;

@@ -2,14 +2,12 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#include "src/api/api-inl.h"
 #include "src/builtins/builtins-utils-inl.h"
 #include "src/builtins/builtins.h"
 #include "src/codegen/code-factory.h"
 #include "src/codegen/compiler.h"
 #include "src/handles/handle-scope-implementer-inl.h"
 #include "src/logging/counters.h"
-#include "src/logging/runtime-call-stats-scope.h"
 #include "src/numbers/conversions.h"
 #include "src/objects/api-callbacks.h"
 #include "src/objects/lookup.h"
@@ -28,25 +26,25 @@ namespace {
 // validation belong in HostEnsureCanCompileStrings.
 MaybeDirectHandle<String> GetDynamicFunctionArgumentString(
     Isolate* isolate, DirectHandle<JSFunction> target, DirectHandle<Object> arg,
-    bool is_code_like,
-    v8::ModifyCodeGenerationFromStringsCallback2 modify_callback,
-    v8::Local<v8::Context> v8_context) {
-  if (IsJSReceiver(*arg) && modify_callback) {
-    v8::Local<v8::Value> v8_arg = Utils::ToLocal(arg);
-    RCS_SCOPE(isolate,
-              RuntimeCallCounterId::kCodeGenerationFromStringsCallbacks);
-    auto result = modify_callback(v8_context, v8_arg, is_code_like);
-    if (isolate->has_exception()) return {};
-    if (!result.codegen_allowed) {
+    bool is_code_like) {
+  if (IsJSReceiver(*arg) && isolate->modify_code_gen_callback()) {
+    Handle<Object> source = indirect_handle(arg, isolate);
+    bool codegen_allowed;
+    if (!Compiler::ModifyCodeGenerationFromStrings(
+             isolate, direct_handle(target->native_context(), isolate), &source,
+             is_code_like)
+             .To(&codegen_allowed)) {
+      return {};
+    }
+    if (!codegen_allowed) {
       Handle<Object> error_message =
           target->native_context()->ErrorMessageForCodeGenerationFromStrings();
       THROW_NEW_ERROR(
           isolate,
           NewEvalError(MessageTemplate::kCodeGenFromStrings, error_message));
     }
-    if (!result.modified_source.IsEmpty()) {
-      return Utils::OpenDirectHandle(*result.modified_source.ToLocalChecked());
-    }
+    // The callback returned a modified source string.
+    if (IsString(*source)) return Cast<String>(source);
   }
 
   return Object::ToString(isolate, arg);
@@ -73,12 +71,6 @@ MaybeDirectHandle<Object> CreateDynamicFunction(Isolate* isolate,
     THROW_NEW_ERROR(isolate, NewTypeError(MessageTemplate::kNoAccess));
   }
 
-  // Whether the overall constructed function should be treated as
-  // code-like, for use by Compiler::GetFunctionFromString below.
-  auto modify_callback = isolate->modify_code_gen_callback();
-  v8::Local<v8::Context> v8_context =
-      Utils::ToLocal(direct_handle(target->native_context(), isolate));
-
   // Use an embedder-provided source string when available; otherwise, fall
   // back to ToString().
   DirectHandleSmallVector<String, 8> parameter_strings(isolate);
@@ -94,10 +86,10 @@ MaybeDirectHandle<Object> CreateDynamicFunction(Isolate* isolate,
     is_code_like &= argument_is_code_like;
 
     DirectHandle<String> argument_string;
-    ASSIGN_RETURN_ON_EXCEPTION(isolate, argument_string,
-                               GetDynamicFunctionArgumentString(
-                                   isolate, target, arg, argument_is_code_like,
-                                   modify_callback, v8_context));
+    ASSIGN_RETURN_ON_EXCEPTION(
+        isolate, argument_string,
+        GetDynamicFunctionArgumentString(isolate, target, arg,
+                                         argument_is_code_like));
     if (i < argc) {
       parameter_strings.push_back(argument_string);
     } else {

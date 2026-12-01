@@ -113,11 +113,13 @@ BUILTIN(ShadowRealmPrototypeEvaluate) {
   // https://tc39.es/proposal-shadowrealm/#sec-performshadowrealmeval
   // 1. Perform ? HostEnsureCanCompileStrings(callerRealm, evalRealm).
   // Run embedder pre-checks before executing the source code.
-  MaybeDirectHandle<String> validated_source;
-  bool unhandled_object;
-  std::tie(validated_source, unhandled_object) =
-      Compiler::ValidateDynamicCompilationSource(isolate, eval_context,
-                                                 source_text);
+  std::pair<MaybeDirectHandle<String>, bool> validated;
+  if (!Compiler::ValidateDynamicCompilationSource(isolate, eval_context,
+                                                  source_text)
+           .To(&validated)) {
+    return ReadOnlyRoots(isolate).exception();
+  }
+  auto [validated_source, unhandled_object] = validated;
   if (unhandled_object) {
     THROW_NEW_ERROR_RETURN_FAILURE(
         isolate,

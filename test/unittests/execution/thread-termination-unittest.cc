@@ -1096,4 +1096,150 @@ TEST_F(ThreadTerminationTest, AtomicsWaitAsyncTasksWhileTerminating) {
   }
 }
 
+// The result the code generation callbacks below return.
+bool codegen_callback_allows = false;
+
+ModifyCodeGenerationFromStringsResult TerminateWithJSInCodeGenCallback(
+    Local<Context> context, Local<Value> source, bool is_code_like) {
+  Isolate::GetCurrent()->TerminateExecution();
+  CHECK(CompileRun(context, "1").IsEmpty());
+  return {codegen_callback_allows, {}};
+}
+
+ModifyCodeGenerationFromStringsResult
+TerminateWithJSInCodeGenCallbackWithTryCatch(Local<Context> context,
+                                             Local<Value> source,
+                                             bool is_code_like) {
+  Isolate* isolate = Isolate::GetCurrent();
+  TryCatch try_catch(isolate);
+  isolate->TerminateExecution();
+  CHECK(CompileRun(context, "1").IsEmpty());
+  CHECK(try_catch.HasTerminated());
+  return {codegen_callback_allows, {}};
+}
+
+ModifyCodeGenerationFromStringsResult TerminateWithoutJSInCodeGenCallback(
+    Local<Context> context, Local<Value> source, bool is_code_like) {
+  Isolate::GetCurrent()->TerminateExecution();
+  return {codegen_callback_allows, {}};
+}
+
+ModifyCodeGenerationFromStringsResult ThrowInCodeGenCallback(
+    Local<Context> context, Local<Value> source, bool is_code_like) {
+  Isolate* isolate = Isolate::GetCurrent();
+  isolate->ThrowException(String::NewFromUtf8Literal(isolate, "boom"));
+  return {codegen_callback_allows, {}};
+}
+
+ModifyCodeGenerationFromStringsResult ThrowAndTerminateInCodeGenCallback(
+    Local<Context> context, Local<Value> source, bool is_code_like) {
+  Isolate* isolate = Isolate::GetCurrent();
+  isolate->ThrowException(String::NewFromUtf8Literal(isolate, "boom"));
+  isolate->TerminateExecution();
+  return {codegen_callback_allows, {}};
+}
+
+// Each source sets globalThis.ran only if the callback lets execution go on.
+const char* const kCodeGenSources[] = {
+    "eval('globalThis.ran = true')",
+    "(0, eval)('globalThis.ran = true')",
+    "new Function('globalThis.ran = true')()",
+    "new Function({toString() { return 'globalThis.ran = true'; }})()",
+    "eval(42); globalThis.ran = true",
+};
+
+// Regression test for https://github.com/nodejs/node/issues/67682.
+class CodeGenCallbackTest : public ThreadTerminationTest {
+ protected:
+  void SetUp() override {
+    // Without this flag, Debug builds replace a builtin's result with the
+    // termination exception, which hides a termination that V8 ignored.
+    i::v8_flags.strict_termination_checks.Set(true);
+  }
+
+  // Runs each source in a microtask with no TryCatch around the checkpoint,
+  // and checks that the termination from the callback stops it.
+  void TestTerminationInMicrotask(
+      ModifyCodeGenerationFromStringsCallback2 callback) {
+    isolate()->SetMicrotasksPolicy(MicrotasksPolicy::kExplicit);
+    isolate()->SetModifyCodeGenerationFromStringsCallback(callback);
+    for (bool allows : {false, true}) {
+      codegen_callback_allows = allows;
+      for (const char* source : kCodeGenSources) {
+        SCOPED_TRACE(source);
+        HandleScope scope(isolate());
+        Local<Context> context = Context::New(isolate());
+        // V8 calls the callback only for contexts that disallow code
+        // generation.
+        context->AllowCodeGenerationFromStrings(false);
+        Context::Scope context_scope(context);
+        std::string script =
+            std::string("Promise.resolve().then(() => { try { ") + source +
+            " } catch { globalThis.caught = true; } })";
+        RunJS(script.c_str());
+        isolate()->PerformMicrotaskCheckpoint();
+        CHECK(isolate()->IsExecutionTerminating());
+        isolate()->CancelTerminateExecution();
+        CHECK(RunJS("globalThis.ran")->IsUndefined());
+        CHECK(RunJS("globalThis.caught")->IsUndefined());
+      }
+    }
+  }
+};
+
+TEST_F(CodeGenCallbackTest, TerminateWithJS) {
+  TestTerminationInMicrotask(TerminateWithJSInCodeGenCallback);
+}
+
+TEST_F(CodeGenCallbackTest, TerminateWithJSWithTryCatch) {
+  TestTerminationInMicrotask(TerminateWithJSInCodeGenCallbackWithTryCatch);
+}
+
+TEST_F(CodeGenCallbackTest, TerminateWithoutJS) {
+  TestTerminationInMicrotask(TerminateWithoutJSInCodeGenCallback);
+}
+
+TEST_F(CodeGenCallbackTest, ThrowAndTerminate) {
+  isolate()->SetModifyCodeGenerationFromStringsCallback(
+      ThrowAndTerminateInCodeGenCallback);
+  for (bool allows : {false, true}) {
+    codegen_callback_allows = allows;
+    for (const char* source : kCodeGenSources) {
+      SCOPED_TRACE(source);
+      HandleScope scope(isolate());
+      Local<Context> context = Context::New(isolate());
+      context->AllowCodeGenerationFromStrings(false);
+      Context::Scope context_scope(context);
+      // The termination request must survive the exception the callback
+      // throws alongside it, and interrupt the for-loop.
+      std::string script =
+          std::string("try { ") + source + " } catch {} for (;;) {}";
+      TryCatch try_catch(isolate());
+      CHECK(TryRunJS(script.c_str()).IsEmpty());
+      CHECK(try_catch.HasTerminated());
+      isolate()->CancelTerminateExecution();
+      CHECK(RunJS("globalThis.ran")->IsUndefined());
+    }
+  }
+}
+
+TEST_F(CodeGenCallbackTest, Throw) {
+  isolate()->SetModifyCodeGenerationFromStringsCallback(ThrowInCodeGenCallback);
+  for (bool allows : {false, true}) {
+    codegen_callback_allows = allows;
+    for (const char* source : kCodeGenSources) {
+      SCOPED_TRACE(source);
+      HandleScope scope(isolate());
+      Local<Context> context = Context::New(isolate());
+      context->AllowCodeGenerationFromStrings(false);
+      Context::Scope context_scope(context);
+      std::string script = std::string("try { ") + source +
+                           " } catch (e) { globalThis.caught = e; }";
+      RunJS(script.c_str());
+      CHECK(RunJS("globalThis.ran")->IsUndefined());
+      CHECK(RunJS("globalThis.caught === 'boom'")->IsTrue());
+    }
+  }
+}
+
 }  // namespace v8
