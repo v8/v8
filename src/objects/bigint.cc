@@ -1605,6 +1605,27 @@ void MutableBigInt_AbsoluteSubAndCanonicalize(Address result_addr,
   MutableBigInt::Canonicalize(result, R.len(), top_digit);
 }
 
+namespace {
+
+// Out of line, with the digits passed by value: {Processor::MultiplyLarge}
+// takes them by reference, which would force them onto the stack in the
+// caller's fast path as well.
+V8_NOINLINE int32_t MultiplyLargeAndCanonicalize(Isolate* isolate,
+                                                 Tagged<MutableBigInt> result,
+                                                 bigint::RWDigits Z,
+                                                 bigint::Digits X,
+                                                 bigint::Digits Y) {
+  bigint::Status status = isolate->bigint_processor()->MultiplyLarge(Z, X, Y);
+  if (status == bigint::Status::kInterrupted) {
+    return 1;
+  }
+
+  MutableBigInt::Canonicalize(result, Z.len(), Z.msd());
+  return 0;
+}
+
+}  // namespace
+
 // Returns 0 if it succeeded to obtain the result of multiplication.
 // Returns 1 if the computation is interrupted.
 int32_t MutableBigInt_AbsoluteMulAndCanonicalize(Address result_addr,
@@ -1626,14 +1647,7 @@ int32_t MutableBigInt_AbsoluteMulAndCanonicalize(Address result_addr,
   }
 
   Isolate* isolate = reinterpret_cast<Isolate*>(isolate_addr);
-
-  bigint::Status status = isolate->bigint_processor()->MultiplyLarge(Z, X, Y);
-  if (status == bigint::Status::kInterrupted) {
-    return 1;
-  }
-
-  MutableBigInt::Canonicalize(result, Z.len(), Z.msd());
-  return 0;
+  return MultiplyLargeAndCanonicalize(isolate, result, Z, X, Y);
 }
 
 int32_t MutableBigInt_AbsoluteDivAndCanonicalize(Address result_addr,
