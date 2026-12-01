@@ -2492,6 +2492,18 @@ ReduceResult MaglevGraphBuilder::VisitCompareOperation() {
       if (TryConstantFoldUint32ComparedToZero(left, right)) {
         return ReduceResult::Done();
       }
+      if (left->is_uint32() && right->is_uint32()) {
+        if (TryConstantFoldEqual(left, right)) return ReduceResult::Done();
+        if (auto folded = reducer_.TryFoldUint32CompareOperation(kOperation,
+                                                                 left, right)) {
+          SetAccumulator(GetBooleanConstant(*folded));
+          return ReduceResult::Done();
+        }
+        SortCommute(left, right);
+        SetAccumulator(AddNewNodeNoInputConversion<Uint32Compare>({left, right},
+                                                                  kOperation));
+        return ReduceResult::Done();
+      }
       auto assumed_input_type = GetAssumedInputType(hint);
       GET_VALUE_OR_ABORT(left, GetFloat64ForToNumber(left, assumed_input_type));
       GET_VALUE_OR_ABORT(right,
@@ -15166,16 +15178,24 @@ MaglevGraphBuilder::BranchResult MaglevGraphBuilder::BuildBranchIfRootConstant(
       return BuildBranchIfReferenceEqual(
           builder, node->Cast<TaggedNotEqual>()->LeftInput().node(),
           node->Cast<TaggedNotEqual>()->RightInput().node());
-    case Opcode::kInt32Compare:
+    case Opcode::kInt32Compare: {
+      auto* compare = node->Cast<Int32Compare>();
       return builder.template Build<BranchIfInt32Compare>(
-          {node->Cast<Int32Compare>()->LeftInput().node(),
-           node->Cast<Int32Compare>()->RightInput().node()},
-          node->Cast<Int32Compare>()->operation());
-    case Opcode::kFloat64Compare:
+          {compare->LeftInput().node(), compare->RightInput().node()},
+          compare->operation());
+    }
+    case Opcode::kUint32Compare: {
+      auto* compare = node->Cast<Uint32Compare>();
+      return BuildBranchIfUint32Compare(builder, compare->operation(),
+                                        compare->LeftInput().node(),
+                                        compare->RightInput().node());
+    }
+    case Opcode::kFloat64Compare: {
+      auto* compare = node->Cast<Float64Compare>();
       return builder.template Build<BranchIfFloat64Compare>(
-          {node->Cast<Float64Compare>()->LeftInput().node(),
-           node->Cast<Float64Compare>()->RightInput().node()},
-          node->Cast<Float64Compare>()->operation());
+          {compare->LeftInput().node(), compare->RightInput().node()},
+          compare->operation());
+    }
     case Opcode::kInt32ToBoolean:
       if (node->Cast<Int32ToBoolean>()->flip()) {
         builder.SwapTargets();

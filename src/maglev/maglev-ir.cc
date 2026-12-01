@@ -3229,19 +3229,11 @@ void UseRegisterOrImmediate(Input left, Input right) {
   }
 }
 
-}  // namespace
-
-void Int32Compare::SetValueLocationConstraints() {
-  UseRegisterOrImmediate(LeftInput(), RightInput());
-  DefineAsRegister(this);
-}
-
-void Int32Compare::GenerateCode(MaglevAssembler* masm,
-                                const ProcessingState& state) {
-  Register result = ToRegister(this->result());
+void GenerateWord32Compare(MaglevAssembler* masm, Input left, Input right,
+                           Condition condition, Register result) {
   Label is_true, end;
-  __ CompareInt32AndJumpIf(LeftInput(), RightInput(), ConditionFor(operation()),
-                           &is_true, Label::Distance::kNear);
+  __ CompareInt32AndJumpIf(left, right, condition, &is_true,
+                           Label::Distance::kNear);
   // TODO(leszeks): Investigate loading existing materialisations of roots here,
   // if available.
   __ LoadRoot(result, RootIndex::kFalseValue);
@@ -3251,6 +3243,31 @@ void Int32Compare::GenerateCode(MaglevAssembler* masm,
     __ LoadRoot(result, RootIndex::kTrueValue);
   }
   __ bind(&end);
+}
+
+}  // namespace
+
+void Int32Compare::SetValueLocationConstraints() {
+  UseRegisterOrImmediate(LeftInput(), RightInput());
+  DefineAsRegister(this);
+}
+
+void Int32Compare::GenerateCode(MaglevAssembler* masm,
+                                const ProcessingState& state) {
+  GenerateWord32Compare(masm, LeftInput(), RightInput(),
+                        ConditionFor(operation()), ToRegister(result()));
+}
+
+void Uint32Compare::SetValueLocationConstraints() {
+  UseRegisterOrImmediate(LeftInput(), RightInput());
+  DefineAsRegister(this);
+}
+
+void Uint32Compare::GenerateCode(MaglevAssembler* masm,
+                                 const ProcessingState& state) {
+  GenerateWord32Compare(masm, LeftInput(), RightInput(),
+                        UnsignedConditionFor(operation()),
+                        ToRegister(result()));
 }
 
 void Int32ToBoolean::SetValueLocationConstraints() {

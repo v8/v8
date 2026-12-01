@@ -3438,6 +3438,15 @@ ProcessResult MaglevGraphOptimizer::VisitInt32ToBoolean(
   return ProcessResult::kContinue;
 }
 
+ProcessResult MaglevGraphOptimizer::VisitUint32Compare(
+    Uint32Compare* node, const ProcessingState& state) {
+  if (auto result = reducer_.TryFoldUint32CompareOperation(
+          node->operation(), node->input_node(0), node->input_node(1))) {
+    return ReplaceWith(reducer_.GetBooleanConstant(*result));
+  }
+  return ProcessResult::kContinue;
+}
+
 ProcessResult MaglevGraphOptimizer::VisitFloat64Abs(
     Float64Abs* node, const ProcessingState& state) {
   if (auto cst = reducer_.TryGetFloat64Constant(node->input_node(0),

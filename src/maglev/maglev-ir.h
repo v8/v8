@@ -426,6 +426,7 @@ class ExceptionHandlerInfo;
   CONSTANT_VALUE_NODE_LIST(V)                 \
   CONVERSION_NODE_LIST(V)                     \
   INT32_OPERATIONS_NODE_LIST(V)               \
+  V(Uint32Compare)                            \
   FLOAT64_OPERATIONS_NODE_LIST(V)             \
   SMI_OPERATIONS_NODE_LIST(V)                 \
   GENERIC_OPERATIONS_NODE_LIST(V)             \
@@ -3594,6 +3595,27 @@ class Int32Compare : public FixedInputValueNodeT<2, Int32Compare> {
       : Base(OperationBitField::update(bitfield, operation)) {}
 
   DECLARE_BINOP(Int32, Int32)
+
+  constexpr Operation operation() const {
+    return OperationBitField::decode(bitfield());
+  }
+
+  void SetValueLocationConstraints();
+  void GenerateCode(MaglevAssembler*, const ProcessingState&);
+
+  auto options() const { return std::tuple{operation()}; }
+  NodeType type() const { return NodeType::kBoolean; }
+
+ private:
+  using OperationBitField = NextBitField<Operation, kOperationBits>;
+};
+
+class Uint32Compare : public FixedInputValueNodeT<2, Uint32Compare> {
+ public:
+  explicit Uint32Compare(uint64_t bitfield, Operation operation)
+      : Base(OperationBitField::update(bitfield, operation)) {}
+
+  DECLARE_BINOP(Uint32, Uint32)
 
   constexpr Operation operation() const {
     return OperationBitField::decode(bitfield());

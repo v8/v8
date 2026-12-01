@@ -4162,6 +4162,14 @@ class GraphBuildingNodeProcessor {
     SetMap(node, ConvertWord32ToJSBool(bool_res));
     return maglev::ProcessResult::kContinue;
   }
+  maglev::ProcessResult Process(maglev::Uint32Compare* node,
+                                const maglev::ProcessingState& state) {
+    V<Word32> bool_res =
+        ConvertCompare<Word32>(node->LeftInput(), node->RightInput(),
+                               node->operation(), Sign::kUnsigned);
+    SetMap(node, ConvertWord32ToJSBool(bool_res));
+    return maglev::ProcessResult::kContinue;
+  }
   maglev::ProcessResult Process(maglev::Float64Compare* node,
                                 const maglev::ProcessingState& state) {
     V<Word32> bool_res =
