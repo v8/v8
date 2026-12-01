@@ -5357,10 +5357,15 @@ class HeapConstant : public FixedInputValueNodeT<0, HeapConstant> {
  public:
   using OutputRegister = Register;
 
-  explicit HeapConstant(uint64_t bitfield, compiler::HeapObjectRef object)
-      : Base(bitfield), object_(object) {
+  explicit HeapConstant(uint64_t bitfield, compiler::HeapObjectRef object,
+                        compiler::JSHeapBroker* broker);
+
+  explicit HeapConstant(uint64_t bitfield, compiler::HeapObjectRef object,
+                        NodeType type)
+      : Base(bitfield), type_(type), object_(object) {
     DCHECK(!object_.IsAnyHole());
     DCHECK(!object_.IsUndefined());
+    DCHECK(!IsEmptyNodeType(type_));
   }
 
   bool ToBoolean(LocalIsolate* local_isolate) const {
@@ -5378,12 +5383,11 @@ class HeapConstant : public FixedInputValueNodeT<0, HeapConstant> {
 
   compiler::HeapObjectRef ref() const { return object_; }
 
-  NodeType type(compiler::JSHeapBroker* broker) {
-    compiler::HeapObjectRef ref = TryGetConstant(broker).value();
-    return StaticTypeForConstant(broker, ref);
-  }
+  NodeType type() const { return type_; }
 
  private:
+  // Snapshotted because strings can be internalized concurrently in place.
+  const NodeType type_;
   const compiler::HeapObjectRef object_;
 };
 
@@ -5412,20 +5416,7 @@ class RootConstant : public FixedInputValueNodeT<0, RootConstant> {
 
   RootIndex index() const { return index_; }
 
-  NodeType type(compiler::JSHeapBroker* broker) {
-    switch (index()) {
-      case RootIndex::kTrueValue:
-      case RootIndex::kFalseValue:
-        return NodeType::kBoolean;
-      case RootIndex::kUndefinedValue:
-        return NodeType::kUndefined;
-      case RootIndex::kNullValue:
-        return NodeType::kNull;
-      default:
-        compiler::HeapObjectRef ref = TryGetConstant(broker).value();
-        return StaticTypeForConstant(broker, ref);
-    }
-  }
+  NodeType type(compiler::JSHeapBroker* broker);
 
   void SetValueLocationConstraints();
   void GenerateCode(MaglevAssembler*, const ProcessingState&);

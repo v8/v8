@@ -4,6 +4,8 @@
 
 #ifdef V8_ENABLE_MAGLEV
 
+#include "src/maglev/maglev-ir-inl.h"
+#include "src/maglev/maglev-ir.h"
 #include "src/maglev/maglev-node-type.h"
 #include "test/unittests/maglev/maglev-test.h"
 
@@ -62,14 +64,16 @@ TEST_F(MaglevTest, NodeTypeMissingEntriesExist) {
 #define SKIP_INACCESSIBLE (void)0
 #endif
 
-// Ensure StaticTypeForConstant is consistent with actual objects.
+// Ensure constant node static types are consistent with actual objects.
 TEST_F(MaglevTest, ConstantNodeTypeApproximationIsConsistent) {
-  for (auto idx = RootIndex::kFirstRoot; idx <= RootIndex::kLastRoot; ++idx) {
+  for (auto idx = RootIndex::kFirstImmortalImmovableRoot;
+       idx <= RootIndex::kLastImmortalImmovableRoot; ++idx) {
     SKIP_INACCESSIBLE;
     Tagged<Object> obj = isolate()->roots_table().slot(idx).load(isolate());
     if (obj.ptr() == kNullAddress || !obj.IsHeapObject()) continue;
     compiler::HeapObjectRef ref = MakeRef(broker(), Cast<HeapObject>(obj));
-    NodeType t = StaticTypeForConstant(broker(), ref);
+    NodeType t =
+        NodeBase::New<RootConstant>(zone(), 0, idx)->GetStaticType(broker());
     CHECK(!IsEmptyNodeType(t));
     for (NodeType a : kAllNodeTypes) {
       if (NodeTypeIsNeverStandalone(a)) continue;

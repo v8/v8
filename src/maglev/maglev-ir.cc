@@ -769,7 +769,8 @@ compiler::OptionalHeapObjectRef ValueNode::TryGetConstant(
     return c->object();
   }
   if (RootConstant* c = TryCast<RootConstant>()) {
-    return MakeRef(broker, broker->local_isolate()->root_handle(c->index()))
+    return MakeRef(broker,
+                   broker->local_isolate_or_isolate()->root_handle(c->index()))
         .AsHeapObject();
   }
   return {};
@@ -1212,12 +1213,45 @@ DirectHandle<Object> HoleyFloat64Constant::DoReify(
   UNREACHABLE();
 }
 
+namespace {
+
+NodeType StaticTypeForConstant(compiler::JSHeapBroker* broker,
+                               compiler::HeapObjectRef ref) {
+  if (ref.HoleType() != compiler::HoleType::kNone) {
+    return NodeType::kOtherHeapObject;
+  }
+  NodeType type = StaticTypeForMap(ref.map(broker), broker);
+  DCHECK(!IsEmptyNodeType(type));
+  return type;
+}
+
+}  // namespace
+
+HeapConstant::HeapConstant(uint64_t bitfield, compiler::HeapObjectRef object,
+                           compiler::JSHeapBroker* broker)
+    : HeapConstant(bitfield, object, StaticTypeForConstant(broker, object)) {}
+
 DirectHandle<Object> HeapConstant::DoReify(LocalIsolate* isolate) const {
   return object_.object();
 }
 
 DirectHandle<Object> TrustedConstant::DoReify(LocalIsolate* isolate) const {
   return object_.object();
+}
+
+NodeType RootConstant::type(compiler::JSHeapBroker* broker) {
+  switch (index()) {
+    case RootIndex::kTrueValue:
+    case RootIndex::kFalseValue:
+      return NodeType::kBoolean;
+    case RootIndex::kUndefinedValue:
+      return NodeType::kUndefined;
+    case RootIndex::kNullValue:
+      return NodeType::kNull;
+    default:
+      compiler::HeapObjectRef ref = TryGetConstant(broker).value();
+      return StaticTypeForConstant(broker, ref);
+  }
 }
 
 Handle<Object> RootConstant::DoReify(LocalIsolate* isolate) const {

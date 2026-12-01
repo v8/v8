@@ -167,9 +167,6 @@ static_assert(!NodeTypeCanBe(NodeType::kJSPrimitive, NodeType::kJSReceiver));
 V8_EXPORT_PRIVATE NodeType StaticTypeForMap(compiler::MapRef map,
                                             compiler::JSHeapBroker* broker);
 
-V8_EXPORT_PRIVATE NodeType StaticTypeForConstant(compiler::JSHeapBroker* broker,
-                                                 compiler::ObjectRef ref);
-
 V8_EXPORT_PRIVATE bool IsInstanceOfLeafNodeType(compiler::MapRef map,
                                                 NodeType type,
                                                 compiler::JSHeapBroker* broker);

@@ -1885,7 +1885,7 @@ class MaglevReducer {
   }
 
   void SetKnownValue(ValueNode* node, compiler::ObjectRef constant,
-                     NodeType new_node_type);
+                     std::optional<NodeType> new_node_type = std::nullopt);
 
   Zone* zone() const { return zone_; }
   Graph* graph() const { return graph_; }

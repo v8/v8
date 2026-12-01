@@ -2487,15 +2487,15 @@ ReduceResult MaglevReducer<BaseT>::BuildCheckValueByReference(
     return EmitUnconditionalDeopt(reason);
   }
   RETURN_IF_ABORT(AddNewNode<CheckValue>({node}, ref, reason));
-  SetKnownValue(node, ref, StaticTypeForConstant(broker(), ref));
+  SetKnownValue(node, ref);
 
   return ReduceResult::Done();
 }
 
 template <typename BaseT>
-void MaglevReducer<BaseT>::SetKnownValue(ValueNode* node,
-                                         compiler::ObjectRef ref,
-                                         NodeType new_node_type) {
+void MaglevReducer<BaseT>::SetKnownValue(
+    ValueNode* node, compiler::ObjectRef ref,
+    std::optional<NodeType> new_node_type) {
   DCHECK(!node->Is<HeapConstant>());
   DCHECK(!node->Is<RootConstant>());
   DCHECK(!ref.IsString() || ref.IsInternalizedString());
@@ -2504,16 +2504,19 @@ void MaglevReducer<BaseT>::SetKnownValue(ValueNode* node,
   // checks would otherwise overwrite checked_value).
   if (IsConstantNode(node->Unwrap()->opcode())) return;
   NodeInfo* known_info = GetOrCreateInfoFor(node);
+  ValueNode* constant = GetConstant(ref);
+  NodeType constant_type = constant->GetStaticType(broker());
+  NodeType type = new_node_type.value_or(constant_type);
   // ref type should be compatible with type.
-  DCHECK(NodeTypeIs(StaticTypeForConstant(broker(), ref), new_node_type));
+  DCHECK(NodeTypeIs(constant_type, type));
   if (ref.IsHeapObject()) {
     DCHECK(IsInstanceOfNodeType(ref.AsHeapObject().map(broker()),
                                 known_info->type(), broker()));
   } else {
     DCHECK(NodeTypeCanBe(known_info->type(), NodeType::kSmi));
   }
-  known_info->IntersectType(new_node_type);
-  known_info->alternative().set_checked_value(GetConstant(ref));
+  known_info->IntersectType(type);
+  known_info->alternative().set_checked_value(constant);
 }
 
 template <typename BaseT>

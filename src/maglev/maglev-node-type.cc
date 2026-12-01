@@ -48,17 +48,6 @@ NodeType StaticTypeForMap(compiler::MapRef map,
   return NodeType::kOtherHeapObject;
 }
 
-NodeType StaticTypeForConstant(compiler::JSHeapBroker* broker,
-                               compiler::ObjectRef ref) {
-  if (ref.IsSmi()) return NodeType::kSmi;
-  if (ref.HoleType() != compiler::HoleType::kNone) {
-    return NodeType::kOtherHeapObject;
-  }
-  NodeType type = StaticTypeForMap(ref.AsHeapObject().map(broker), broker);
-  DCHECK(!IsEmptyNodeType(type));
-  return type;
-}
-
 bool IsInstanceOfLeafNodeType(compiler::MapRef map, NodeType type,
                               compiler::JSHeapBroker* broker) {
   switch (type) {

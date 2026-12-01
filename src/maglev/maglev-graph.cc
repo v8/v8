@@ -47,7 +47,8 @@ HeapConstant* Graph::GetHeapNumberConstant(double constant) {
             ->NewHeapNumberFromBits<AllocationType::kOld>(bits);
     compiler::HeapNumberRef number_ref =
         MakeRef(broker(), broker()->CanonicalPersistentHandle(number));
-    HeapConstant* node = CreateNewConstantNode<HeapConstant>(0, number_ref);
+    HeapConstant* node = CreateNewConstantNode<HeapConstant>(
+        0, number_ref, NodeType::kHeapNumber);
     heap_number_constants_.emplace(bits, node);
     return node;
   }
@@ -157,7 +158,7 @@ ValueNode* Graph::GetConstant(compiler::ObjectRef ref) {
     }
   }
 
-  return GetOrAddNewConstantNode(heap_constants_, constant);
+  return GetOrAddNewConstantNode(heap_constants_, constant, broker());
 }
 
 #ifdef DEBUG

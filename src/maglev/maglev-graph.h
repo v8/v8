@@ -456,11 +456,13 @@ class Graph final : public ZoneObject {
     return node;
   }
 
-  template <typename NodeT, typename T>
-  NodeT* GetOrAddNewConstantNode(ZoneMap<T, NodeT*>& container, T constant) {
+  template <typename NodeT, typename T, typename... Args>
+  NodeT* GetOrAddNewConstantNode(ZoneMap<T, NodeT*>& container, T constant,
+                                 Args&&... args) {
     auto it = container.find(constant);
     if (it == container.end()) {
-      NodeT* node = CreateNewConstantNode<NodeT>(0, constant);
+      NodeT* node = CreateNewConstantNode<NodeT>(0, constant,
+                                                 std::forward<Args>(args)...);
       container.emplace(constant, node);
       return node;
     }
