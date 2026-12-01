@@ -562,6 +562,10 @@ struct ModuleAnalysis {
   // Uses the same approximation as `IsSubtypeOf`.
   bool SameRefHierarchy(ValueType a, ValueType b) const;
 
+  // Returns the first non-builtin import module whose imports are all
+  // immutable non-shared `externref` globals.
+  std::string_view StringConstantsModule() const;
+
   // Returns true when `t` is a non-shared, non-exact reference type valid as a
   // target of `ref.test` and `ref.cast`.
   bool IsClassifiableRef(ValueType t) const;

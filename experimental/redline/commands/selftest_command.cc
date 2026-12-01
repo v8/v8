@@ -42,6 +42,9 @@
 #include "experimental/redline/commands/selftest_checker.h"
 #include "experimental/redline/commands/selftest_selection.h"
 #include "experimental/redline/commands/selftest_v8_wasm_gen.h"
+#include "experimental/redline/commands/selftest_wasm_builtins.h"
+#include "experimental/redline/commands/selftest_wasm_control.h"
+#include "experimental/redline/commands/selftest_wasm_gc.h"
 #include "experimental/redline/commands/selftest_wasm_typing.h"
 #include "experimental/redline/commands/selftest_wasm_wire.h"
 #include "experimental/redline/core/environment.h"
@@ -7036,6 +7039,9 @@ int RunSelftest(const Flags& flags) {
   RunWasmTypingChecks(&checker);
   RunWasmWireChecks(&checker);
   RunV8WasmGenChecks(&checker);
+  RunWasmGcChecks(&checker);
+  RunWasmControlChecks(&checker);
+  RunWasmBuiltinsChecks(&checker);
   std::string testdata = flags.GetString("testdata", DefaultTestdataDir());
   if (testdata.empty()) {
     checker.Check("selection: locate experimental/redline/testdata", false,
@@ -7480,6 +7486,8 @@ int RunSelftest(const Flags& flags) {
 
   // The session of this check has a worker 0. The coverage map of worker 0
   // has the same name as the map of `runner`, so stop `runner` first.
+  RunWasmBuiltinsExecutionChecks(&checker, runner.get());
+  RunWasmControlExecutionChecks(&checker, runner.get());
   runner.reset();
   RunCrashReproCheck(&checker, target, fuzzilli_target);
   RunCrashOnDemandCheck(&checker, target, fuzzilli_target);

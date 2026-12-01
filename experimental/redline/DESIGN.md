@@ -66,7 +66,7 @@ It is C++ code in the V8 tree, so that the V8 team can own and change it. It bui
 | `corpus/` | The shared corpus and the seed and partner strategies. |
 | `minimizer/` | The minimizer and its reducers. |
 | `engine/` | The configuration, the stages, the fuzzer and its workers, the shared coverage, the crash signatures, the amplify step, the importer, exception salvage and the prelude. |
-| `wasm/` | WebAssembly typing analysis, section and wire editing, opcode tables, cache and canonicalizer guard. |
+| `wasm/` | WebAssembly typing analysis, section and wire editing, opcode tables, typed synthesis, cache and canonicalizer guard. |
 | `presets/`, `testdata/` | The presets, and the golden traces of the offline selftest. |
 
 ### 4.2 The fuzzing loop
@@ -133,9 +133,13 @@ The analysis turns on all WebAssembly features (`WasmEnabledFeatures::All()`), s
 - `wasm/module_edit.h` rewrites and appends module sections in canonical order and keeps `DataCount` aligned with `Data`.
   It also parses and encodes `Type`, `Global`, `Table` and `Memory` sections and edits non-parameter local declarations in `Code`.
 - `wasm/body_edit.h` builds, checks (with one re-analysis on stale epochs) and applies one function-body byte edit.
-- `wasm/values.h` holds shared numeric encoding and interesting-value pickers for WebAssembly helpers.
-- `wasm/opcodes.h` groups zero-immediate opcodes by signature from V8's opcode table (`WasmOpcodes::Signature()` and `OpcodeLength`), and exports tables.
+- `wasm/values.h` holds shared numeric encoding and interesting-value pickers for WebAssembly helpers and synthesis.
+- `wasm/opcodes.h` groups zero-immediate opcodes by signature from V8's opcode table (`WasmOpcodes::Signature()` and `OpcodeLength`), and exports synthesis tables.
   It also decodes and encodes typed immediates, value types, block types and constant expressions.
+- `wasm/synth.h` synthesizes typed WebAssembly instruction sequences from V8's opcode table with masked memory addresses and guarded integer divisors.
+  It encodes supported single-result block types directly as value types via `EncodeSingleResultBlockType`.
+  It also synthesizes GC operations, structured control flow with bounded loops, reference branches, acyclic calls, `try_table` handlers, and span wrappers.
+  `wasm/synth_builtins.cc` adds typed calls to pure compile-time builtins (weight `0` by default), which stay safe inside loops and obey `SynthContext::allow_pure_builtins` and `allow_imported_string_constants`.
 
 **Type canonicalizer limit and reset.** `DecodeWasmModule` registers new type groups in V8's process-global `TypeCanonicalizer`, which has a hard type limit.
 The process-wide `TypingManager` reads the type count before each uncached analysis and guards the table with a shared/exclusive lock.
@@ -849,12 +853,14 @@ Every Wasm edit from these secondary parsers still passes V8 checking (`CheckFun
 
 **Protected loop control and wait timeouts (`wasm/typing_control.cc`).** `AnalyzeModuleLoopControl` marks loop branches, exit branches, enclosing control headers, and full bodies of unconditional no-exit loops as `protected_loop_control`. A module-wide backward slice protects operand producers, local reads and writes (`protected_locals`), and global reads and writes (`is_protected_loop_control`). It also flags live frame producers (`top_feeds_loop_control`, `frame_feeds_loop_control`) and `i32.atomic.wait` or `i64.atomic.wait` timeout producers.
 
-**Call-graph and indirect-call acyclicity (`wasm/typing_call_graph.cc`).** `AnalyzeCallGraphAndTableWrites` tracks direct calls, tail calls, `ref.func` edges, and table writes (`table.set`, `table.fill`, `table.grow`, `table.copy`, `table.init`). Indirect calls, stack switches (`resume`, `resume_throw`, `resume_throw_ref`, `switch`), and callers reaching them set `func_reaches_untrusted`, so `CanFunctionReach` assumes they reach every function. Pure builtins (`wasm:js-string`, `wasm:text-encoder`, `wasm:text-decoder`) cannot call back into user code, so `CanFunctionReach` treats them as safe inside loops. Other imports count as untrusted. Tables used by `call_indirect` must be unshared, non-truncated, and immutable (`slots_immutable()`), with acyclic slots.
+**Call-graph and indirect-call acyclicity (`wasm/typing_call_graph.cc`).** `AnalyzeCallGraphAndTableWrites` tracks direct calls, tail calls, `ref.func` edges, and table writes (`table.set`, `table.fill`, `table.grow`, `table.copy`, `table.init`). Indirect calls, stack switches (`resume`, `resume_throw`, `resume_throw_ref`, `switch`), and callers reaching them set `func_reaches_untrusted`, so `CanFunctionReach` assumes they reach every function. Direct call and `return_call` synthesis reject callees whose call graph reaches the caller (`CanFunctionReach`). Pure builtins (`wasm:js-string`, `wasm:text-encoder`, `wasm:text-decoder`) cannot call back into user code, so `CanFunctionReach` allows them inside loops when enabled. Other imports count as untrusted. `call_indirect` and `return_call_indirect` require unshared, non-truncated, immutable tables (`slots_immutable()`, not imported, exported, mutated, or non-null initialized) with acyclic slots. `call_ref` and `return_call_ref` forbid signatures whose canonical subtypes can reach the caller (`IsCallRefSigAcyclicCached`). Tail calls and calls inside loops additionally reject `has_external_funcref_source`, function parameters, and imported or exported globals.
+
+**Loop bounds and size caps (`wasm/synth_control.cc`).** Bounded loop synthesis (`CanSynthBoundedLoop`) runs only at `site_loop_depth == 0` when local counts stay below `wasm.synth.max_locals_for_loop`. Loops allocate a fresh `i32` counter and exit via `i32.lt_u` or `i32.ge_u` under small caps (`max_loop_iters`, `max_wrap_loop_iters`). Span wrapping skips loop wrappers whenever the span contains a loop or call.
 
 **Known limits.** Termination guarantees have explicit boundaries:
 
 - **Heap and indirect data flow.** `AnalyzeModuleLoopControl` traces Wasm locals and globals. It does not track loop counters in linear memory, GC structs or arrays, tables, or JavaScript host objects.
-- **Pre-existing and cross-boundary callbacks.** Pre-existing `atomic.wait` sites in input seeds can block until notified.
+- **Pre-existing and cross-boundary callbacks.** Outside loops, non-tail `call_ref` relies on module-internal subtype acyclicity (`IsCallRefSigAcyclicCached`) even when `has_external_funcref_source` holds. Pre-existing `atomic.wait` sites in input seeds can also block until notified.
 
 ### 14.4 State that can survive a program and avoidance by mutators
 
@@ -864,15 +870,22 @@ Every Wasm edit from these secondary parsers still passes V8 checking (`CheckFun
 
 - **`WasmModule` and `V8WasmModule`.** Instantiate modules into fresh local bindings per program without installing persistent global hooks, listeners, or host debuggers.
 
-### 14.6 Edit selection and tunable naming
+### 14.6 Edit selection, synthesis families, and tunable naming
 
 **Registration and applicability.** All Wasm mutators (`WasmByteFlip`) construct with weight `0` (`mutators/mutator.h`). `WasmModule` and `V8WasmModule` also register at weight `0`. `presets/wasm.json` enables `WasmModule` alongside JS and JIT generators (`JitOptimize`, `OsrLoop`, `TypedArrayOps`) under `fuzzilli-wasm`. Callers activate Wasm mutators via presets, `--mutator`, `--mutator-weights`, or `--tunable`.
+
+**Synthesis families (`wasm/synth*.cc`).** Expression and statement synthesis uses weight and chance tunables across these entrypoints:
+
+- **Leaf values (`EmitValue` at depth `0` or under `wasm.synth.leaf_chance`).** Constants, `local.get`, `global.get`, `ref.null`, `ref.func`, and GC default constructors.
+- **Inner expressions (`EmitValue`).** At positive depth, value synthesis emits fixed opcodes, loads, calls, `select`, `block`, `if`, bounded `loop`, branches, and `try_table`. Separate helpers generate ref branches, `call_ref`, `call_indirect`, GC ops, and builtins.
+- **Void sequences (`EmitVoidSequence`).** Drops, `local.set`, `global.set`, stores, calls, control blocks, branches, returns, ref branches, indirect calls, tail calls, and `try_table` drive side effects. Void emitters also generate GC writes and builtins.
+- **Transforms and wrappers (`EmitTopTransform`, `EmitWrapSpan`).** Transforms apply unary, binary, `local.tee`, and GC ops over a stack value. Span wrappers add `block`, `if`, bounded `loop`, or `try_table` around stack-balanced ranges.
 
 **Tunable naming rule.** Every tunable follows `<scope>.<component>.<snake_case_setting>`:
 
 - `generators.WasmModule.{<setting>_probability,max_*}` and `generators.V8WasmModule.{<setting>_{weight,chance},max_*,min_input_bytes,loop_min_iterations,arg_range}`
 - `mutators.<Mutator>.<setting>_{weight,chance}` and `{max,min}_*`
-- `wasm.typing.<setting>`
+- `wasm.typing.<setting>`, `wasm.synth.<setting>_{weight,chance}`, `wasm.synth.trap_<kind>_chance`, and `wasm.synth.{max,min}_*`
 
 ### 14.7 Defaults turned off and why
 
@@ -880,3 +893,5 @@ Every Wasm edit from these secondary parsers still passes V8 checking (`CheckFun
 |---|---|---|
 | JS baseline isolation | `WasmModule`, `V8WasmModule`, and all Wasm mutators (`weight = 0`) | Keeps default JavaScript runs and Fuzzilli JS comparisons free of Wasm overhead until a preset or flag enables them. |
 | Alternate generator | `V8WasmModule` in `presets/wasm.json` | Keeps default Wasm generation on `WasmModule` (`RandomWasmModule`) unless V8's random module generator (`V8_WASM_RANDOM_FUZZERS`) runs explicitly. |
+| Trivial OOB traps | `wasm.synth.unmasked_mem_chance = 0.0` | Masks memory addresses into bounds so execution reaches deeper ops instead of trapping on most loads and stores. |
+| Pure builtin calls | `wasm.synth.{builtin_call,void_builtin_call}_weight = 0` | Avoids zero-candidate draws in modules without imported `wasm:js-string`, `text-encoder`, or `text-decoder` signatures. |

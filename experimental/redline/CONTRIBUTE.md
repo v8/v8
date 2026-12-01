@@ -77,7 +77,7 @@ clang-tidy -p out/redline experimental/redline/generators/generators.cc
 | any | a number (tunable) | next to its use | `REDLINE_TUNABLE` | `tunables` |
 
 Execute and Publish are fixed code in `engine/fuzzer.cc` and `exec/`. Crash triage is in `engine/crash.cc`, `engine/fuzzer.cc` and `engine/amplifier.cc`.
-WebAssembly analysis, section and wire editing, opcode tables, cache, canonicalizer guard and V8 generator wrapper live in `wasm/`.
+WebAssembly analysis, section and wire editing, opcode tables, synthesis, cache, canonicalizer guard and V8 generator wrapper live in `wasm/`.
 Generators of one area can also be in a file of their own. For example, `generators/typing_generators.cc` has the generators for typed functions, destructuring and scopes. `RegisterTypingGenerators()` adds them in `GeneratorSet::CreateDefault`.
 File names in the text and the tables are relative to `experimental/redline/`. The commands run in the root of the V8 checkout.
 
@@ -123,7 +123,8 @@ const int calls = 1 + r.SmallCount(kAtomicsOpsMaxCalls.AsInt() - 1);
 Rules:
 
 - Every probability, count and limit in a component is a tunable. Do not write a number in the code.
-- The name starts with the owner: `generators.<Generator>.`, `mutators.<Mutator>.`, `codegen.<helper>.`, `minimizer.<reducer>.`, `salvage.`, `prelude.`, `explore.`, `wasm.typing.` or `flags.` (the random d8 flags of `maglev` and `turbolev`). The `fuzzilli` profile keeps the fixed numbers of Fuzzilli.
+- The name starts with the owner: `generators.<Generator>.`, `mutators.<Mutator>.`, `codegen.<helper>.`, `minimizer.<reducer>.`, `salvage.`, `prelude.`, `explore.`, `wasm.typing.`, `wasm.synth.` or `flags.` (the random d8 flags of `maglev` and `turbolev`). The `fuzzilli` profile keeps the fixed numbers of Fuzzilli.
+- New WebAssembly tunables follow one naming rule: probabilities use `*_chance`, weights use `*_weight` and upper bounds use `max_*`.
 - When you replace a number in existing code, the default is the old number. Then the behavior does not change.
 - `redline fuzz --help-tunables` lists all tunables. The flag `--tunable=NAME=VALUE` and the `tunables` block set them. The flag also works with `mutate` and `audit`.
 
@@ -406,6 +407,16 @@ Expression* call = cg.CallMethod(view, m.name, cg.Arguments(m));  // m: the Buil
 - `cg.ArgumentFor(spec)` uses a visible variable of the kind (probability `codegen.argument.reuse_chance` for objects), or it makes a new value. `cg.Instance(type)` makes an object of a builtin type with its typed constructor or a static factory.
 - Keep the ranges valid. A call that always throws spends an execution and finds nothing. The tunables `codegen.argument.range_edge_chance` and `codegen.argument.enum_invalid_chance` already add a few values outside the ranges.
 - The `DiscoveredApi` generator uses the same signatures for the paths that the target reports (`Environment::DiscoveredSignature`). Add a path outside the model with `discovered(...)`.
+
+### 3.11 Add a Wasm synthesizer family
+
+`wasm/synth.cc` builds typed WebAssembly sequences for the Wasm components. Split families live in separate `wasm/synth_<family>.cc` files and share helpers through `wasm/synth_internal.h`.
+
+1. Write the family entry points in `wasm/synth_<family>.cc` and declare them in `wasm/synth_internal.h`. Add the `.cc` file to `experimental/redline/BUILD.gn`.
+2. Wrap speculative bytes with `wasm::detail::RollbackGuard` so failed emissions leave `*out` and `ctx.emitted_opcodes` unchanged.
+3. Declare weights, chances and bounds with `REDLINE_TUNABLE` under `wasm.synth.*`. Follow the naming rule (`*_chance`, `*_weight`, `max_*`). Set the default weight of new optional families to `0`.
+4. Dispatch from `EmitValue`, `EmitVoidSequence` or `EmitTopTransform` in `wasm/synth.cc`. Guard traps with address masks, non-zero divisors and `ctx.site_loop_depth` bounds.
+5. Add unit checks in `commands/selftest_wasm_*.cc`, and run `redline selftest --offline`.
 
 ---
 

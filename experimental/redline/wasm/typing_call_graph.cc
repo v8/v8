@@ -363,5 +363,47 @@ bool ModuleAnalysis::CanFunctionReach(uint32_t from_func, uint32_t to_func,
   return false;
 }
 
+std::string_view ModuleAnalysis::StringConstantsModule() const {
+  // V8 checks that every import from `importedStringConstants` is an
+  // immutable non-shared `externref` global (and skips `wasm:*` namespaces).
+  for (size_t i = 0; i < imports.size(); ++i) {
+    const std::string& mod = imports[i].module_name;
+    if (mod.empty() || mod == "wasm:js-string" || mod == "wasm:text-decoder" ||
+        mod == "wasm:text-encoder" || mod == "wasm:js-prototypes") {
+      continue;
+    }
+    bool seen = false;
+    for (size_t prev = 0; prev < i; ++prev) {
+      if (imports[prev].module_name == mod) {
+        seen = true;
+        break;
+      }
+    }
+    if (seen) {
+      continue;
+    }
+    bool all_str_const = true;
+    for (const ImportInfo& other : imports) {
+      if (other.module_name != mod) {
+        continue;
+      }
+      if (other.kind != ImportExportKind::kGlobal ||
+          other.index >= globals.size()) {
+        all_str_const = false;
+        break;
+      }
+      const GlobalInfo& g = globals[other.index];
+      if (g.mut || g.type.kind != ValueTypeKind::kExternRef || g.type.shared) {
+        all_str_const = false;
+        break;
+      }
+    }
+    if (all_str_const) {
+      return mod;
+    }
+  }
+  return {};
+}
+
 }  // namespace wasm
 }  // namespace redline
