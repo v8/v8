@@ -1328,8 +1328,8 @@ Maybe<bool> KeyAccumulator::CollectOwnJSProxyKeys(
   DirectHandle<Object> trap;
   ASSIGN_RETURN_ON_EXCEPTION(
       isolate_, trap,
-      Object::GetMethod(isolate_, Cast<JSReceiver>(handler),
-                        isolate_->factory()->ownKeys_string()));
+      JSReceiver::GetMethod(isolate_, Cast<JSReceiver>(handler),
+                            isolate_->factory()->ownKeys_string()));
   // 6. If trap is undefined, then
   if (IsUndefined(*trap)) {
     // 6a. Return target.[[OwnPropertyKeys]]().

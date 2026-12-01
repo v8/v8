@@ -2425,8 +2425,8 @@ typename HandleType<Object>::MaybeType JSReceiver::ToPrimitive(
   DirectHandle<Object> exotic_to_prim;
   ASSIGN_RETURN_ON_EXCEPTION(
       isolate, exotic_to_prim,
-      Object::GetMethod(isolate, receiver,
-                        isolate->factory()->to_primitive_symbol()));
+      JSReceiver::GetMethod(isolate, receiver,
+                            isolate->factory()->to_primitive_symbol()));
   if (!IsUndefined(*exotic_to_prim)) {
     DirectHandle<Object> hint_string =
         isolate->factory()->ToPrimitiveHintString(hint);

@@ -316,8 +316,7 @@ class Object : public AllStatic {
 
   // ES6 section 7.3.9 GetMethod
   V8_WARN_UNUSED_RESULT static MaybeDirectHandle<Object> GetMethod(
-      Isolate* isolate, DirectHandle<JSReceiver> receiver,
-      DirectHandle<Name> name);
+      Isolate* isolate, DirectHandle<JSAny> receiver, DirectHandle<Name> name);
 
   // ES6 section 7.3.17 CreateListFromArrayLike
   V8_WARN_UNUSED_RESULT static MaybeDirectHandle<FixedArray>

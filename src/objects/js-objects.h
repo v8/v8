@@ -177,6 +177,11 @@ V8_OBJECT class JSReceiver : public HeapObject {
   V8_WARN_UNUSED_RESULT static inline MaybeHandle<Object> GetElement(
       Isolate* isolate, DirectHandle<JSReceiver> receiver, uint32_t index);
 
+  // ES6 section 7.3.9 GetMethod
+  V8_WARN_UNUSED_RESULT static MaybeDirectHandle<Object> GetMethod(
+      Isolate* isolate, DirectHandle<JSReceiver> receiver,
+      DirectHandle<Name> name);
+
   // Implementation of ES6 [[Delete]]
   V8_EXPORT_PRIVATE V8_WARN_UNUSED_RESULT static Maybe<bool>
   DeletePropertyOrElement(Isolate* isolate, DirectHandle<JSReceiver> object,

@@ -28,6 +28,7 @@
 #include "src/execution/isolate-inl.h"
 #include "src/execution/isolate-utils-inl.h"
 #include "src/execution/isolate-utils.h"
+#include "src/execution/messages.h"
 #include "src/execution/microtask-queue.h"
 #include "src/execution/protectors-inl.h"
 #include "src/heap/factory-inl.h"
@@ -1118,8 +1119,8 @@ MaybeHandle<Object> Object::InstanceOf(Isolate* isolate,
   DirectHandle<Object> inst_of_handler;
   ASSIGN_RETURN_ON_EXCEPTION(
       isolate, inst_of_handler,
-      Object::GetMethod(isolate, Cast<JSReceiver>(callable),
-                        isolate->factory()->has_instance_symbol()));
+      JSReceiver::GetMethod(isolate, Cast<JSReceiver>(callable),
+                            isolate->factory()->has_instance_symbol()));
   if (!IsUndefined(*inst_of_handler)) {
     // Call the {inst_of_handler} on the {callable}.
     DirectHandle<Object> result;
@@ -1144,13 +1145,15 @@ MaybeHandle<Object> Object::InstanceOf(Isolate* isolate,
   return result;
 }
 
-// static
-MaybeDirectHandle<Object> Object::GetMethod(Isolate* isolate,
-                                            DirectHandle<JSReceiver> receiver,
-                                            DirectHandle<Name> name) {
-  Handle<Object> func;
+namespace {
+
+MaybeDirectHandle<Object> GetMethodImpl(Isolate* isolate,
+                                        DirectHandle<JSAny> receiver,
+                                        DirectHandle<Name> name) {
+  DCHECK(!IsNullOrUndefined(*receiver));
+  DirectHandle<Object> func;
   ASSIGN_RETURN_ON_EXCEPTION(isolate, func,
-                             JSReceiver::GetProperty(isolate, receiver, name));
+                             Object::GetProperty(isolate, receiver, name));
   if (IsNullOrUndefined(*func)) {
     return isolate->factory()->undefined_value();
   }
@@ -1159,6 +1162,28 @@ MaybeDirectHandle<Object> Object::GetMethod(Isolate* isolate,
                                           func, name, receiver));
   }
   return func;
+}
+
+}  // namespace
+
+// static
+MaybeDirectHandle<Object> Object::GetMethod(Isolate* isolate,
+                                            DirectHandle<JSAny> receiver,
+                                            DirectHandle<Name> name) {
+  if (IsNullOrUndefined(*receiver)) {
+    // Object::GetProperty aborts in LookupIterator::GetRootForNonJSReceiver()
+    // on null/undefined instead of throwing.
+    ErrorUtils::ThrowLoadFromNullOrUndefined(isolate, receiver, name);
+    return MaybeDirectHandle<Object>();
+  }
+  return GetMethodImpl(isolate, receiver, name);
+}
+
+// static
+MaybeDirectHandle<Object> JSReceiver::GetMethod(
+    Isolate* isolate, DirectHandle<JSReceiver> receiver,
+    DirectHandle<Name> name) {
+  return GetMethodImpl(isolate, receiver, name);
 }
 
 namespace {
@@ -1430,7 +1455,7 @@ MaybeHandle<JSAny> JSProxy::GetProperty(Isolate* isolate,
   DirectHandle<Object> trap;
   ASSIGN_RETURN_ON_EXCEPTION(
       isolate, trap,
-      Object::GetMethod(isolate, Cast<JSReceiver>(handler), trap_name));
+      JSReceiver::GetMethod(isolate, Cast<JSReceiver>(handler), trap_name));
   // 7. If trap is undefined, then
   if (IsUndefined(*trap)) {
     // 7.a Return target.[[Get]](P, Receiver).
@@ -1555,8 +1580,8 @@ MaybeDirectHandle<JSPrototype> JSProxy::GetPrototype(
 
   // 5. Let trap be ? GetMethod(handler, "getPrototypeOf").
   DirectHandle<Object> trap;
-  ASSIGN_RETURN_ON_EXCEPTION(isolate, trap,
-                             Object::GetMethod(isolate, handler, trap_name));
+  ASSIGN_RETURN_ON_EXCEPTION(
+      isolate, trap, JSReceiver::GetMethod(isolate, handler, trap_name));
   // 6. If trap is undefined, then return target.[[GetPrototypeOf]]().
   if (IsUndefined(*trap)) {
     return JSReceiver::GetPrototype(isolate, target);
@@ -3095,8 +3120,8 @@ Maybe<bool> JSProxy::HasProperty(Isolate* isolate, DirectHandle<JSProxy> proxy,
   DirectHandle<Object> trap;
   ASSIGN_RETURN_ON_EXCEPTION(
       isolate, trap,
-      Object::GetMethod(isolate, Cast<JSReceiver>(handler),
-                        isolate->factory()->has_string()));
+      JSReceiver::GetMethod(isolate, Cast<JSReceiver>(handler),
+                            isolate->factory()->has_string()));
   // 7. If trap is undefined, then
   if (IsUndefined(*trap)) {
     // 7a. Return target.[[HasProperty]](P).
@@ -3166,8 +3191,8 @@ Maybe<bool> JSProxy::SetProperty(DirectHandle<JSProxy> proxy,
   DirectHandle<JSReceiver> handler(Cast<JSReceiver>(proxy->handler()), isolate);
 
   DirectHandle<Object> trap;
-  ASSIGN_RETURN_ON_EXCEPTION(isolate, trap,
-                             Object::GetMethod(isolate, handler, trap_name));
+  ASSIGN_RETURN_ON_EXCEPTION(
+      isolate, trap, JSReceiver::GetMethod(isolate, handler, trap_name));
   if (IsUndefined(*trap)) {
     PropertyKey key(isolate, name);
     LookupIterator it(isolate, receiver, key, target);
@@ -3216,8 +3241,8 @@ Maybe<bool> JSProxy::DeletePropertyOrElement(DirectHandle<JSProxy> proxy,
   DirectHandle<JSReceiver> handler(Cast<JSReceiver>(proxy->handler()), isolate);
 
   DirectHandle<Object> trap;
-  ASSIGN_RETURN_ON_EXCEPTION(isolate, trap,
-                             Object::GetMethod(isolate, handler, trap_name));
+  ASSIGN_RETURN_ON_EXCEPTION(
+      isolate, trap, JSReceiver::GetMethod(isolate, handler, trap_name));
   if (IsUndefined(*trap)) {
     return JSReceiver::DeletePropertyOrElement(isolate, target, name,
                                                language_mode);
@@ -3530,7 +3555,7 @@ Maybe<bool> JSProxy::DefineOwnProperty(Isolate* isolate,
   DirectHandle<Object> trap;
   ASSIGN_RETURN_ON_EXCEPTION(
       isolate, trap,
-      Object::GetMethod(isolate, Cast<JSReceiver>(handler), trap_name));
+      JSReceiver::GetMethod(isolate, Cast<JSReceiver>(handler), trap_name));
   // 7. If trap is undefined, then:
   if (IsUndefined(*trap)) {
     // 7a. Return target.[[DefineOwnProperty]](P, Desc).
@@ -3699,7 +3724,7 @@ Maybe<bool> JSProxy::GetOwnPropertyDescriptor(Isolate* isolate,
   DirectHandle<Object> trap;
   ASSIGN_RETURN_ON_EXCEPTION(
       isolate, trap,
-      Object::GetMethod(isolate, Cast<JSReceiver>(handler), trap_name));
+      JSReceiver::GetMethod(isolate, Cast<JSReceiver>(handler), trap_name));
   // 7. If trap is undefined, then
   if (IsUndefined(*trap)) {
     // 7a. Return target.[[GetOwnProperty]](P).
@@ -3814,8 +3839,8 @@ Maybe<bool> JSProxy::PreventExtensions(DirectHandle<JSProxy> proxy,
   DirectHandle<JSReceiver> handler(Cast<JSReceiver>(proxy->handler()), isolate);
 
   DirectHandle<Object> trap;
-  ASSIGN_RETURN_ON_EXCEPTION(isolate, trap,
-                             Object::GetMethod(isolate, handler, trap_name));
+  ASSIGN_RETURN_ON_EXCEPTION(
+      isolate, trap, JSReceiver::GetMethod(isolate, handler, trap_name));
   if (IsUndefined(*trap)) {
     return JSReceiver::PreventExtensions(isolate, target, should_throw);
   }
@@ -3857,8 +3882,8 @@ Maybe<bool> JSProxy::IsExtensible(DirectHandle<JSProxy> proxy) {
   DirectHandle<JSReceiver> handler(Cast<JSReceiver>(proxy->handler()), isolate);
 
   DirectHandle<Object> trap;
-  ASSIGN_RETURN_ON_EXCEPTION(isolate, trap,
-                             Object::GetMethod(isolate, handler, trap_name));
+  ASSIGN_RETURN_ON_EXCEPTION(
+      isolate, trap, JSReceiver::GetMethod(isolate, handler, trap_name));
   if (IsUndefined(*trap)) {
     return JSReceiver::IsExtensible(isolate, target);
   }
@@ -4614,7 +4639,7 @@ Maybe<bool> JSProxy::SetPrototype(Isolate* isolate, DirectHandle<JSProxy> proxy,
   DirectHandle<Object> trap;
   ASSIGN_RETURN_ON_EXCEPTION(
       isolate, trap,
-      Object::GetMethod(isolate, Cast<JSReceiver>(handler), trap_name));
+      JSReceiver::GetMethod(isolate, Cast<JSReceiver>(handler), trap_name));
   // 7. If trap is undefined, then return target.[[SetPrototypeOf]]().
   if (IsUndefined(*trap)) {
     return JSReceiver::SetPrototype(isolate, target, value, from_javascript,
