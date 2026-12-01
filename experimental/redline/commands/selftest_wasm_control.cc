@@ -366,10 +366,13 @@ void CheckMetadataBlockTypesAndExtraLocals(Checker* checker) {
         const auto& old_f = a_tail->functions[fi];
         const auto& new_f = a_after0->functions[fi];
         if (old_f.body_size != new_f.body_size ||
-            !std::equal(
-                mod_with_tail.begin() + old_f.body_offset,
-                mod_with_tail.begin() + old_f.body_offset + old_f.body_size,
-                edit0.new_module.begin() + new_f.body_offset)) {
+            !std::equal(mod_with_tail.begin() +
+                            static_cast<ptrdiff_t>(old_f.body_offset),
+                        mod_with_tail.begin() +
+                            static_cast<ptrdiff_t>(old_f.body_offset) +
+                            static_cast<ptrdiff_t>(old_f.body_size),
+                        edit0.new_module.begin() +
+                            static_cast<ptrdiff_t>(new_f.body_offset))) {
           local_ok = false;
         }
       }
