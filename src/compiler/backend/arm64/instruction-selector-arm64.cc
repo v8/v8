@@ -757,21 +757,61 @@ bool TryMatchAnyExtend(Arm64OperandGenerator* g, InstructionSelector* selector,
   return false;
 }
 
-bool TryMatchLoadStoreShift(Arm64OperandGenerator* g,
-                            InstructionSelector* selector,
-                            MemoryRepresentation rep, OpIndex node,
-                            OpIndex index, InstructionOperand* index_op,
-                            InstructionOperand* shift_immediate_op) {
-  if (!selector->CanCover(node, index)) return false;
-  const ShiftOp* shift = selector->Get(index).TryCast<Opmask::kShiftLeft>();
-  if (shift == nullptr || shift->rep != RegisterRepresentation::WordPtr()) {
-    return false;
+// Matches the address base + index of a load or store whose index is x << k
+// or (x << k) + c, for k the shift of a scaled register offset. The offset c
+// is added to the base instead, so that the access scales x itself:
+//   add tmp, base, #c
+//   ldr dst, [tmp, x, lsl #k]
+// A zero-extended 32-bit x is extended by the access. Returns the addressing
+// mode, or kMode_None if nothing matches.
+AddressingMode TryMatchLoadStoreShift(Arm64OperandGenerator* g,
+                                      InstructionSelector* selector,
+                                      MemoryRepresentation rep, OpIndex node,
+                                      OpIndex base, OpIndex index,
+                                      InstructionOperand* base_op,
+                                      InstructionOperand* index_op,
+                                      InstructionOperand* shift_immediate_op) {
+  if (!selector->CanCover(node, index)) return kMode_None;
+  OpIndex shifted = index;
+  int64_t offset = 0;
+  // Match index = (x << k) + c, with c an add or sub immediate.
+  if (const WordBinopOp* add =
+          selector->Get(index).TryCast<Opmask::kWord64Add>()) {
+    if (!selector->MatchSignedIntegralConstant(add->right(), &offset) ||
+        !is_int32(offset) ||
+        !(g->CanBeImmediate(offset, kArithmeticImm) ||
+          g->CanBeImmediate(-offset, kArithmeticImm)) ||
+        !selector->CanCover(index, add->left())) {
+      return kMode_None;
+    }
+    shifted = add->left();
   }
+  // Match x << k, with k the log2 of the access size.
+  const ShiftOp* shift = selector->Get(shifted).TryCast<Opmask::kShiftLeft>();
+  if (shift == nullptr || shift->rep != RegisterRepresentation::WordPtr()) {
+    return kMode_None;
+  }
+  if (!g->CanBeLoadStoreShiftImmediate(shift->right(), rep)) return kMode_None;
 
-  if (!g->CanBeLoadStoreShiftImmediate(shift->right(), rep)) return false;
-  *index_op = g->UseRegister(shift->left());
+  if (offset == 0) {
+    *base_op = g->UseRegister(base);
+  } else {
+    // Emit add/sub tmp, base, #|c| and use tmp as the base.
+    *base_op = g->TempRegister();
+    selector->Emit(
+        offset > 0 ? kArm64Add : kArm64Sub, *base_op, g->UseRegister(base),
+        g->TempImmediate(static_cast<int32_t>(offset > 0 ? offset : -offset)));
+  }
   *shift_immediate_op = g->UseImmediate(shift->right());
-  return true;
+  // x = ChangeUint32ToUint64(w): access [base, w, uxtw #k].
+  if (const ChangeOp* change = selector->Get(shift->left())
+                                   .TryCast<Opmask::kChangeUint32ToUint64>()) {
+    *index_op = g->UseRegister(change->input());
+    return kMode_Operand2_R_UXTW_I;
+  }
+  // Otherwise access [base, x, lsl #k].
+  *index_op = g->UseRegister(shift->left());
+  return kMode_Operand2_R_LSL_I;
 }
 
 // Bitfields describing binary operator properties:
@@ -1233,9 +1273,8 @@ void EmitLoad(InstructionSelector* selector, OpIndex node,
     return;
   }
 
-  inputs[0] = g.UseRegister(base);
-
   if (is_index_constant) {
+    inputs[0] = g.UseRegister(base);
     if (g.CanBeImmediate(index_constant, immediate_mode)) {
       input_count = 2;
       inputs[1] = g.UseImmediate64(index_constant);
@@ -1246,12 +1285,15 @@ void EmitLoad(InstructionSelector* selector, OpIndex node,
       opcode |= AddressingModeField::encode(kMode_MRR);
     }
   } else {
-    if (TryMatchLoadStoreShift(&g, selector, rep, node, index, &inputs[1],
-                               &inputs[2])) {
+    AddressingMode mode =
+        TryMatchLoadStoreShift(&g, selector, rep, node, base, index, &inputs[0],
+                               &inputs[1], &inputs[2]);
+    if (mode != kMode_None) {
       input_count = 3;
-      opcode |= AddressingModeField::encode(kMode_Operand2_R_LSL_I);
+      opcode |= AddressingModeField::encode(mode);
     } else {
       input_count = 2;
+      inputs[0] = g.UseRegister(base);
       inputs[1] = g.UseRegister(index);
       opcode |= AddressingModeField::encode(kMode_MRR);
     }
@@ -1654,17 +1696,18 @@ void InstructionSelector::VisitStore(OpIndex node) {
     return;
   }
 
-  inputs[input_count++] = g.UseRegister(base);
-
   if (g.CanBeImmediate(index, immediate_mode)) {
+    inputs[input_count++] = g.UseRegister(base);
     inputs[input_count++] = g.UseImmediate(index);
     opcode |= AddressingModeField::encode(kMode_MRI);
-  } else if (TryMatchLoadStoreShift(&g, this, store_rep, node, index,
-                                    &inputs[input_count],
-                                    &inputs[input_count + 1])) {
-    input_count += 2;
-    opcode |= AddressingModeField::encode(kMode_Operand2_R_LSL_I);
+  } else if (AddressingMode mode = TryMatchLoadStoreShift(
+                 &g, this, store_rep, node, base, index, &inputs[input_count],
+                 &inputs[input_count + 1], &inputs[input_count + 2]);
+             mode != kMode_None) {
+    input_count += 3;
+    opcode |= AddressingModeField::encode(mode);
   } else {
+    inputs[input_count++] = g.UseRegister(base);
     inputs[input_count++] = g.UseRegister(index);
     opcode |= AddressingModeField::encode(kMode_MRR);
   }
