@@ -38,6 +38,10 @@ namespace redline {
 REDLINE_TUNABLE(kExploreTimeoutFactor, "explore.timeout_factor", 4, 1, 16,
                 "timeout of the instrumented run of a runtime-assisted "
                 "mutator, as a multiple of the target timeout");
+REDLINE_TUNABLE(kRespawnAfterIsolateMutation,
+                "target.respawn_after_isolate_mutation", 0, 0, 1,
+                "respawn the d8 child after a program calls an "
+                "isolate-mutating native (0: off, 1: on)");
 
 namespace {
 
@@ -45,6 +49,26 @@ constexpr char kLog[] = "fuzz";
 constexpr size_t kMaxSavedOutput = static_cast<size_t>(64) * 1024;
 // Retries of a round of a mutation chain whose mutator could not apply.
 constexpr int kMaxNoopRetries = 3;
+
+// V8 runtime natives that change isolate-wide settings or codegen state for
+// later scripts in the same `d8` process.
+constexpr std::string_view kIsolateMutatingNatives[] = {
+    "DisallowWasmCodegen",        "SetWasmCompileControls",
+    "SetWasmInstantiateControls", "WasmEnterDebugging",
+    "FreezeWasmLazyCompilation",  "DisallowCodegenFromStrings",
+    "SetAllowAtomicsWait",        "EnableCodeLoggingForTesting",
+    "SetBatterySaverMode",        "SetPriorityBestEffort",
+    "SetPriorityUserVisible",     "SetPriorityUserBlocking",
+};
+
+constexpr std::string_view kImportOomMarkers[] = {
+    "WebAssembly.Memory(): could not allocate memory",
+    "Cannot allocate Wasm memory",
+    "Cannot allocate Wasm interpreter stack",
+    "Array buffer allocation failed",
+    "Out of memory: wasm",
+    "Wasm code commit",
+};
 
 // Keeps the random d8 flags of a target while it lives: a new target
 // process gets the flags of the last one. The reruns, the minimization and
@@ -152,6 +176,51 @@ bool FiltersCrashProbes(const std::vector<std::string>& args) {
     return name == "--hole-fuzzing" || name == "--sandbox-fuzzing" ||
            name == "--sandbox-trap-fuzzing" || name == "--sandbox-testing";
   });
+}
+
+bool CallsIsolateMutatingNative(std::string_view source) {
+  auto is_ident = [](unsigned char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') || c == '_';
+  };
+  auto is_ws = [](char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+  };
+  size_t pos = 0;
+  while ((pos = source.find('%', pos)) != std::string_view::npos) {
+    pos++;
+    const size_t start = pos;
+    while (pos < source.size() &&
+           is_ident(static_cast<unsigned char>(source[pos]))) {
+      pos++;
+    }
+    if (pos == start) {
+      continue;
+    }
+    const std::string_view name = source.substr(start, pos - start);
+    size_t after = pos;
+    while (after < source.size() && is_ws(source[after])) {
+      after++;
+    }
+    if (after >= source.size() || source[after] != '(') {
+      continue;
+    }
+    for (std::string_view native : kIsolateMutatingNatives) {
+      if (name == native) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool IsImportOomError(std::string_view output) {
+  for (std::string_view marker : kImportOomMarkers) {
+    if (output.find(marker) != std::string_view::npos) {
+      return true;
+    }
+  }
+  return false;
 }
 
 bool ExceedsMutantNodeLimit(const fast::Tree& tree, size_t max_nodes) {
@@ -404,7 +473,9 @@ class Worker {
         flags_rng_((fuzzer->config().seed * 0x9E3779B97F4A7C15ull +
                     static_cast<uint64_t>(id) + 1) ^
                    kFlagsSeedSalt),
-        prelude_lines_(PreludeLineCount(fuzzer->config().prelude)) {}
+        prelude_lines_(PreludeLineCount(fuzzer->config().prelude)),
+        prelude_mutates_isolate_(
+            CallsIsolateMutatingNative(fuzzer->config().prelude)) {}
 
   int id() const { return id_; }
 
@@ -576,11 +647,15 @@ class Worker {
   // bookkeeping. Returns false on an infrastructure failure.
   bool Execute(const std::string& source, Execution* execution,
                uint64_t timeout_us = 0) {
+    const bool may_mutate_isolate =
+        kRespawnAfterIsolateMutation() != 0 &&
+        (prelude_mutates_isolate_ || CallsIsolateMutatingNative(source));
     OnDemandPrelude::Selection selection;
     const bool ok =
         config().prelude.empty()
-            ? RunScript(source, execution, timeout_us)
-            : RunScript(ScriptFor(source, &selection), execution, timeout_us);
+            ? RunScript(source, execution, timeout_us, may_mutate_isolate)
+            : RunScript(ScriptFor(source, &selection), execution, timeout_us,
+                        may_mutate_isolate);
     if (ok) {
       RememberExecution(source);
       if (fuzzer_->on_demand_prelude_ != nullptr) {
@@ -597,7 +672,10 @@ class Worker {
   // programs for Execute(), so it starts again after the script.
   bool ExecuteScript(const std::string& script, Execution* execution,
                      uint64_t timeout_us = 0) {
-    const bool ok = RunScript(script, execution, timeout_us);
+    const bool may_mutate_isolate = kRespawnAfterIsolateMutation() != 0 &&
+                                    CallsIsolateMutatingNative(script);
+    const bool ok =
+        RunScript(script, execution, timeout_us, may_mutate_isolate);
     if (ok) {
       ForgetHistory();
     }
@@ -607,7 +685,7 @@ class Worker {
   // Runs `script` in the target and counts the execution. Returns false on
   // an infrastructure failure.
   bool RunScript(const std::string& script, Execution* execution,
-                 uint64_t timeout_us) {
+                 uint64_t timeout_us, bool may_mutate_isolate) {
     if (timeout_us == 0) {
       timeout_us = config().target.timeout_us;
     }
@@ -631,6 +709,10 @@ class Worker {
     stats().exec_time_us += execution->exec_time_us;
     if (execution->succeeded()) {
       ObserveTargetCoverage();
+    }
+    if (may_mutate_isolate && !execution->crashed() &&
+        !execution->timed_out()) {
+      runner_->child().Kill();
     }
     return true;
   }
@@ -922,6 +1004,11 @@ class Worker {
       return;
     }
     if (!execution.succeeded()) {
+      if (!execution.timed_out() &&
+          (IsImportOomError(execution.stderr_output) ||
+           IsImportOomError(execution.stdout_output))) {
+        runner_->child().Kill();
+      }
       stats().imports_failed++;
       event.Add("result", execution.timed_out() ? "timed_out" : "failed");
       event.Add("stderr", FirstLines(execution.stderr_output.empty()
@@ -3734,6 +3821,7 @@ class Worker {
   Random rng_;
   Random flags_rng_;  // random d8 flags (randomize_d8_flags)
   int prelude_lines_ = 0;
+  bool prelude_mutates_isolate_ = false;
   std::unique_ptr<ScriptRunner> runner_;
   std::unique_ptr<SyntaxChecker> checker_;
   std::thread thread_;

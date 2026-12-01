@@ -162,6 +162,14 @@ std::string EscapeCommentLine(std::string_view text);
 // d8 flags of the program after kRedlineFlagsPrefix (engine/importer.h).
 std::string CorpusFileHeader(const Program& program);
 
+// True if `source` calls a runtime native that changes isolate state across
+// scripts (`target.respawn_after_isolate_mutation`).
+bool CallsIsolateMutatingNative(std::string_view source);
+
+// True if `output` reports a memory or trap-handler exhaustion error during
+// import.
+bool IsImportOomError(std::string_view output);
+
 // The candidates of the swarm mask draw (core/swarm.h): the weights of the
 // strategies, the core generators and the structural mutators. Returns false
 // if a name of SwarmCoreGenerators() or SwarmStructuralMutators() does not

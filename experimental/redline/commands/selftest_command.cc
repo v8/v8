@@ -3867,6 +3867,324 @@ void RunImportAllCheck(Checker* checker, const TargetOptions& target) {
   }
 }
 
+void RunIsolateRespawnOfflineChecks(Checker* checker) {
+  const bool native_hits =
+      CallsIsolateMutatingNative("%DisallowWasmCodegen(true);\n") &&
+      CallsIsolateMutatingNative(
+          "let a = 1; %SetWasmCompileControls (0, 1);") &&
+      CallsIsolateMutatingNative("%SetWasmInstantiateControls();\n") &&
+      CallsIsolateMutatingNative("%WasmEnterDebugging();\n") &&
+      CallsIsolateMutatingNative("%FreezeWasmLazyCompilation(m);\n") &&
+      CallsIsolateMutatingNative("%DisallowCodegenFromStrings(true);\n") &&
+      CallsIsolateMutatingNative("%SetAllowAtomicsWait(false);\n") &&
+      CallsIsolateMutatingNative("%EnableCodeLoggingForTesting();\n") &&
+      CallsIsolateMutatingNative("%SetBatterySaverMode(true);\n") &&
+      CallsIsolateMutatingNative("%SetPriorityBestEffort();\n") &&
+      CallsIsolateMutatingNative("%SetPriorityUserVisible();\n") &&
+      CallsIsolateMutatingNative("%SetPriorityUserBlocking();\n");
+  const bool native_misses =
+      !CallsIsolateMutatingNative("let a = 10 % b;\n") &&
+      !CallsIsolateMutatingNative("%OptimizeFunctionOnNextCall(f);\n") &&
+      !CallsIsolateMutatingNative("let s = '%DisallowWasmCodegen';\n") &&
+      !CallsIsolateMutatingNative("%DisallowWasmCodegenExtra();\n") &&
+      !CallsIsolateMutatingNative("%SetForceSlowPath(true);\n") &&
+      !CallsIsolateMutatingNative("%SetAllocationTimeout(1, 2);\n") &&
+      !CallsIsolateMutatingNative("%SetDispatchTableGCInterval(1);\n");
+  const bool oom_hits =
+      IsImportOomError(
+          "RangeError: WebAssembly.Memory(): could not allocate memory") &&
+      IsImportOomError(
+          "RangeError: Out of memory: Cannot allocate Wasm memory for new "
+          "instance") &&
+      IsImportOomError("RangeError: Array buffer allocation failed") &&
+      !IsImportOomError("ReferenceError: x is not defined");
+  TunableRegistry& registry = TunableRegistry::Instance();
+  const Tunable* tunable =
+      registry.Find("target.respawn_after_isolate_mutation");
+  std::string err;
+  const bool tunable_ok =
+      tunable != nullptr && tunable->is_default() && (*tunable)() == 0 &&
+      !registry.Set("target.respawn_after_isolate_mutation", -1, &err) &&
+      !registry.Set("target.respawn_after_isolate_mutation", 2, &err) &&
+      registry.Set("target.respawn_after_isolate_mutation", 1, &err) &&
+      (*tunable)() == 1;
+  registry.Reset();
+
+  const std::string preset_dir = RedlineDataDir("presets");
+  int presets_checked = 0;
+  int presets_on = 0;
+  for (const std::string& path : ListFiles(preset_dir, ".json")) {
+    presets_checked++;
+    const std::string arg = "--preset=" + path;
+    const char* argv[] = {"redline", "fuzz", arg.c_str()};
+    Flags flags = Flags::Parse(3, argv, 2);
+    FuzzConfig cfg;
+    std::string cfg_err;
+    if (FuzzConfig::Load(flags, &cfg, &cfg_err, /*for_run=*/false) &&
+        tunable != nullptr && (*tunable)() == 1) {
+      presets_on++;
+    }
+    registry.Reset();
+  }
+  checker->Check(
+      "isolate respawn: table, OOM matcher, tunable default 0 across "
+      "presets",
+      native_hits && native_misses && oom_hits && tunable_ok &&
+          presets_checked > 0 && presets_on == 0,
+      StringPrintf("hits=%d misses=%d oom=%d tunable=%d presets=%d/%d",
+                   native_hits, native_misses, oom_hits, tunable_ok, presets_on,
+                   presets_checked));
+}
+
+void RunIsolateRespawnTargetChecks(Checker* checker,
+                                   const TargetOptions& target) {
+  struct ImportCounts {
+    int added = 0;
+    int failed = 0;
+    int timed_out = 0;
+    bool first_failed = false;
+    bool second_added = false;
+    bool first_before_second = false;
+  };
+  auto count_imported = [](const CrashSession& session, ImportCounts* counts) {
+    *counts = ImportCounts{};
+    std::string events, error = session.error;
+    if (!error.empty() ||
+        !ReadFileToString(session.dir + "/out/events.jsonl", &events, &error)) {
+      return false;
+    }
+    size_t start = 0;
+    while (start < events.size()) {
+      size_t end = events.find('\n', start);
+      if (end == std::string::npos) {
+        end = events.size();
+      }
+      JsonValue event;
+      std::string parse_err;
+      if (JsonValue::Parse(std::string_view(events).substr(start, end - start),
+                           &event, &parse_err) &&
+          event.is_object() && event.Get("event").as_string() == "import") {
+        const std::string& res = event.Get("result").as_string();
+        const std::string& file = event.Get("file").as_string();
+        const bool is_first =
+            file.ends_with("/00.js") || file.ends_with("\\00.js");
+        const bool is_second =
+            file.ends_with("/01.js") || file.ends_with("\\01.js");
+        if (res == "added") {
+          counts->added++;
+          if (is_second) {
+            counts->second_added = true;
+            counts->first_before_second = counts->first_failed;
+          }
+        } else if (res == "timed_out") {
+          counts->timed_out++;
+        } else if (res == "failed" || res == "flaky") {
+          counts->failed++;
+          if (is_first) {
+            counts->first_failed = true;
+          }
+        }
+      }
+      start = end + 1;
+    }
+    return true;
+  };
+
+  // 1. Import phase: tunable 0 leaks DisallowWasmCodegen across files, and
+  // tunable 1 respawns cleanly so both files import.
+  const std::vector<std::string> import_pair = {
+      "%DisallowWasmCodegen(true);\n",
+      "new WebAssembly.Module(new Uint8Array([0, 97, 115, 109, 1, 0, 0, "
+      "0]));\n",
+  };
+  const CrashSession off_session =
+      RunCrashSession(target,
+                      {"--import-all", "--prelude=none", "--timeout-ms=5000",
+                       "--tunable=target.respawn_after_isolate_mutation=0"},
+                      import_pair);
+  TunableRegistry::Instance().Reset();
+  ImportCounts off_counts;
+  const bool off_ok = count_imported(off_session, &off_counts);
+  if (!off_session.dir.empty()) {
+    RemoveTree(off_session.dir);
+  }
+  const CrashSession on_session =
+      RunCrashSession(target,
+                      {"--import-all", "--prelude=none", "--timeout-ms=5000",
+                       "--tunable=target.respawn_after_isolate_mutation=1"},
+                      import_pair);
+  TunableRegistry::Instance().Reset();
+  ImportCounts on_counts;
+  const bool on_ok = count_imported(on_session, &on_counts);
+  if (!on_session.dir.empty()) {
+    RemoveTree(on_session.dir);
+  }
+  checker->Check(
+      "isolate respawn: import respawns after isolate-mutating native when "
+      "tunable is 1",
+      off_ok && on_ok && off_counts.added == 1 && off_counts.failed == 1 &&
+          off_counts.timed_out == 0 && on_counts.added == 2 &&
+          on_counts.failed == 0 && on_counts.timed_out == 0,
+      StringPrintf("off %d/%d%s%s on %d/%d%s%s", off_counts.added,
+                   off_counts.failed, off_session.error.empty() ? "" : ": ",
+                   off_session.error.c_str(), on_counts.added, on_counts.failed,
+                   on_session.error.empty() ? "" : ": ",
+                   on_session.error.c_str()));
+
+  // 2. Import phase OOM: `%SetPriorityBestEffort` sets isolate state that
+  // REPRL context resets keep, and tunable 0 stops native respawn. Then the
+  // second file passes only when the OOM error respawned `d8`. Reserve 1
+  // initial page with a 65536-page maximum so OOM hits before the time limit.
+  const std::vector<std::string> oom_pair = {
+      "%SetPriorityBestEffort();\n"
+      "const mems = [];\n"
+      "for (let i = 0; i < 20000; i++) {\n"
+      "  mems.push(new WebAssembly.Memory({initial: 1, maximum: 65536}));\n"
+      "}\n"
+      "throw new Error('OOM_NOT_TRIGGERED');\n",
+      "if (%IsEfficiencyModeEnabled()) {\n"
+      "  throw new Error('OOM_NOT_RESPAWNED');\n"
+      "}\n",
+  };
+  const CrashSession oom_session =
+      RunCrashSession(target,
+                      {"--import-all", "--timeout-ms=10000",
+                       "--tunable=target.respawn_after_isolate_mutation=0"},
+                      oom_pair);
+  TunableRegistry::Instance().Reset();
+  ImportCounts oom_counts;
+  const bool oom_ok = count_imported(oom_session, &oom_counts);
+  if (!oom_session.dir.empty()) {
+    RemoveTree(oom_session.dir);
+  }
+  checker->Check(
+      "isolate respawn: import respawns after WebAssembly.Memory OOM",
+      oom_ok && oom_counts.added == 1 && oom_counts.failed == 1 &&
+          oom_counts.timed_out == 0 && oom_counts.first_failed &&
+          oom_counts.second_added && oom_counts.first_before_second,
+      StringPrintf("added %d failed %d timed_out %d order %d%d%d",
+                   oom_counts.added, oom_counts.failed, oom_counts.timed_out,
+                   oom_counts.first_failed ? 1 : 0,
+                   oom_counts.second_added ? 1 : 0,
+                   oom_counts.first_before_second ? 1 : 0));
+
+  // 3. Fuzz phase: mutants that call SetPriorityBestEffort leak isolate state
+  // across REPRL executions when tunable is 0 and respawn cleanly when it is 1.
+  auto run_fuzz_respawn = [&](int tunable_val, uint64_t* imp_out,
+                              uint64_t* fuzz_out, uint64_t* fail_out,
+                              std::string* out_detail) {
+    char fuzz_dir_tmpl[] = "/tmp/redline-respawn-fuzz.XXXXXX";
+    bool ran = false;
+    if (mkdtemp(fuzz_dir_tmpl) != nullptr) {
+      const std::string dir = fuzz_dir_tmpl;
+      const std::string imp_dir = dir + "/import";
+      std::string err;
+      if (MakeDirectories(imp_dir, &err) &&
+          WriteStringToFile(imp_dir + "/00.js",
+                            "if (%IsEfficiencyModeEnabled()) {\n"
+                            "  throw new Error('FUZZ_NOT_RESPAWNED');\n"
+                            "}\n"
+                            "const f = () => (%SetPriorityBestEffort(), 1);\n",
+                            &err)) {
+        std::string args;
+        for (const std::string& arg : target.args) {
+          args += (args.empty() ? "" : " ") + arg;
+        }
+        const std::string d8_flag = "--d8=" + target.executable;
+        const std::string kind_flag =
+            std::string("--target-kind=") + TargetKindName(target.kind);
+        const std::string args_flag = "--d8-args=" + args;
+        const std::string imp_flag = "--import=" + imp_dir;
+        const std::string out_flag = "--out=" + dir + "/out";
+        const std::string tunable_flag = StringPrintf(
+            "--tunable=salvage.chance=0,target.respawn_after_isolate_mutation=%"
+            "d",
+            tunable_val);
+        std::vector<std::string> storage = {
+            "redline",
+            "fuzz",
+            "--jobs=1",
+            "--seed=1",
+            "--no-introspect",
+            "--quiet",
+            "--no-save-corpus",
+            "--no-component-stats",
+            "--allow-no-dcheck",
+            "--prelude=none",
+            "--timeout-ms=5000",
+            d8_flag,
+            kind_flag,
+            args_flag,
+            imp_flag,
+            out_flag,
+            "--import-all",
+            "--import-reruns=1",
+            "--min-reruns=1",
+            "--initial-programs=0",
+            "--no-minimize",
+            "--no-value-prefix",
+            "--no-prefix-from-scratch",
+            "--mutator-weights=CodeGen=1000000",
+            "--generator-weights=FunctionCall=1000000",
+            "--max-execs=30",
+            tunable_flag,
+        };
+        std::vector<const char*> argv;
+        for (const std::string& s : storage) {
+          argv.push_back(s.c_str());
+        }
+        Flags flags =
+            Flags::Parse(static_cast<int>(argv.size()), argv.data(), 2);
+        FuzzConfig cfg;
+        if (FuzzConfig::Load(flags, &cfg, &err)) {
+          const LogLevel saved = GetLogLevel();
+          SetLogLevel(LogLevel::kError);
+          Fuzzer fuzzer(std::move(cfg));
+          if (fuzzer.Initialize(&err) && fuzzer.Run() == 0) {
+            *imp_out = fuzzer.stats().imports_added.load();
+            *fuzz_out = fuzzer.stats().fuzz_executions.load();
+            *fail_out = fuzzer.stats().failed.load();
+            ran = true;
+          } else {
+            *out_detail = err.empty() ? "run failed" : err;
+          }
+          SetLogLevel(saved);
+        } else {
+          *out_detail = err;
+        }
+      } else {
+        *out_detail = err;
+      }
+      TunableRegistry::Instance().Reset();
+      RemoveTree(dir);
+    }
+    return ran;
+  };
+  uint64_t off_imp = 0, off_fuzz = 0, off_fail = 0;
+  uint64_t on_imp = 0, on_fuzz = 0, on_fail = 0;
+  std::string off_detail, on_detail;
+  const bool off_ran =
+      run_fuzz_respawn(0, &off_imp, &off_fuzz, &off_fail, &off_detail);
+  const bool on_ran =
+      run_fuzz_respawn(1, &on_imp, &on_fuzz, &on_fail, &on_detail);
+  const bool fuzz_ok = off_ran && on_ran && off_imp == 1 && off_fuzz >= 1 &&
+                       off_fail > 0 && on_imp == 1 && on_fuzz >= 1 &&
+                       on_fail == 0;
+  const std::string fuzz_detail =
+      (!off_detail.empty() || !on_detail.empty())
+          ? off_detail + " " + on_detail
+          : StringPrintf("off %llu/%llu/%llu on %llu/%llu/%llu",
+                         static_cast<unsigned long long>(off_imp),
+                         static_cast<unsigned long long>(off_fuzz),
+                         static_cast<unsigned long long>(off_fail),
+                         static_cast<unsigned long long>(on_imp),
+                         static_cast<unsigned long long>(on_fuzz),
+                         static_cast<unsigned long long>(on_fail));
+  checker->Check(
+      "isolate respawn: fuzz phase respawns after isolate-mutating native",
+      fuzz_ok, fuzz_detail);
+}
+
 // Offline: exception line extraction, AST statement salvage and local type
 // propagation.
 void RunSalvageChecks(Checker* checker) {
@@ -6062,6 +6380,7 @@ int RunSelftest(const Flags& flags) {
   RunSalvageChecks(&checker);
   RunOnDemandPreludeChecks(&checker);
   RunTestFlagChecks(&checker);
+  RunIsolateRespawnOfflineChecks(&checker);
   RunMaterialChecks(&checker);
   RunAmplifiedTestChecks(&checker);
   RunBundleStepChecks(&checker);
@@ -6518,6 +6837,7 @@ int RunSelftest(const Flags& flags) {
   RunCrashAmplifiedCheck(&checker, target, fuzzilli_target);
   RunCrashBundleCheck(&checker, target, fuzzilli_target);
   RunImportAllCheck(&checker, target);
+  RunIsolateRespawnTargetChecks(&checker, target);
 
   printf("selftest: %d passed, %d failed\n", checker.passed(),
          checker.failed());

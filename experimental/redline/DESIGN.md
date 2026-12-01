@@ -144,6 +144,7 @@ The chain uses only the `CodeGen` mutator until 3 of its results run without an 
 The importer replaces top-level `load()` and `d8.file.execute()` calls with the statements of the loaded file, so that each program is self-contained.
 It removes the loads of `mjsunit.js`, because the prelude supplies their functions. It also removes the loads that it cannot resolve.
 The V8 parser in the Redline process checks each imported file before the file runs in a target.
+If an import execution fails with an OOM or Wasm trap-handler error (`IsImportOomError` in `engine/fuzzer.h`), Redline replaces the target process. Later imports then run in a clean process.
 
 ### 5.2 Pick
 
@@ -270,6 +271,7 @@ For each execution, Redline writes the script, sends a command and waits for a s
 | `timed_out` | The script ran longer than the timeout. Redline kills the target. |
 
 - Redline replaces the target after a timeout, after a crash and after `max_execs_before_respawn` executions. This limits the state in one process.
+- With tunable `target.respawn_after_isolate_mutation` (default `0`), Redline also replaces the target when a completed execution calls an isolate-mutating runtime native (`CallsIsolateMutatingNative` in `engine/fuzzer.h`).
 - With `randomize_d8_flags`, each new target process gets a random set of extra d8 flags, for example `--maglev-assert` or `--maglev-non-eager-inlining` (`engine/d8_flags.h`).
   `d8_flag_profile` selects the flag list: `maglev` (the default), `turbolev`, `runtime`, `fuzzilli` or `fuzzilli-wasm`. The `turbolev` list has Turbolev, Turboshaft, Turbofan verifier and inlining-limit flags.
   The `fuzzilli` list draws the non-Wasm flags of the V8 profile of Fuzzilli with the same probabilities, ranges and conditions. The `fuzzilli-wasm` list also draws the Wasm flags of that profile.
