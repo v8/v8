@@ -139,7 +139,9 @@ The analysis turns on all WebAssembly features (`WasmEnabledFeatures::All()`), s
 - `wasm/synth.h` synthesizes typed WebAssembly instruction sequences from V8's opcode table with masked memory addresses and guarded integer divisors.
   It encodes supported single-result block types directly as value types via `EncodeSingleResultBlockType`.
   It also synthesizes GC operations, structured control flow with bounded loops, reference branches, acyclic calls, `try_table` handlers, and span wrappers.
+  Additional family files synthesize atomic operations, bulk memory and table instructions, wide arithmetic, array segments and SIMD lanes.
   `wasm/synth_builtins.cc` adds typed calls to pure compile-time builtins (weight `0` by default), which stay safe inside loops and obey `SynthContext::allow_pure_builtins` and `allow_imported_string_constants`.
+  Dedicated family files also synthesize custom descriptors, legacy exception handling, and, when enabled by the module, `stringref` instructions.
 
 **Type canonicalizer limit and reset.** `DecodeWasmModule` registers new type groups in V8's process-global `TypeCanonicalizer`, which has a hard type limit.
 The process-wide `TypingManager` reads the type count before each uncached analysis and guards the table with a shared/exclusive lock.
@@ -831,7 +833,7 @@ A worker owns its target, its coverage map, its random generator, its isolate fo
 
 **Bytecode and section edits.** Valid-module mutators and reducers rewrite modules along separate paths:
 
-- **Function-body edits.** `WasmInsert` updates single function bodies. `wasm/wire_edit.cc` builds a candidate body, prepends new RLE local declarations when needed, and updates the LEB128 body length. `wasm/body_edit.cc` (`CheckAndApplyBodyEdit`) rejects bodies larger than `max_body_bytes` and calls `wasm::CheckFunctionBody`. `CheckFunctionBody` runs V8's `ValidateFunctionBody` under `CheckFeaturesForModule(detected)` (excluding un-detected experimental and pre-staged features). On `kStale`, `CheckAndApplyBodyEdit` re-analyzes the module once and retries. Once valid, `ReplaceFunctionBodyRange` splices the body and rebuilds the code section framing.
+- **Function-body edits.** `WasmInsert` updates single function bodies. `wasm/wire_edit.cc` builds a candidate body, prepends new RLE local declarations when needed, and updates the LEB128 body length. `wasm/body_edit.cc` (`CheckAndApplyBodyEdit`) rejects bodies larger than `max_body_bytes` and calls `wasm::CheckFunctionBody`. `CheckFunctionBody` runs V8's `ValidateFunctionBody` under `CheckFeaturesForModule(detected)` (excluding un-detected experimental and pre-staged features). Those check features cover shipped, staged, and detected features, plus `stringref` when `stringref_literals` or any `stringref`-family type appears. On `kStale`, `CheckAndApplyBodyEdit` re-analyzes the module once and retries. Once valid, `ReplaceFunctionBodyRange` splices the body and rebuilds the code section framing.
 - **Whole-module edits.** `ApplyModuleSectionEdits` (`wasm/module_edit.cc`) builds section replacements and updates `DataCount` in canonical order, checking candidates with `wasm::AnalyzeModule`.
 
 ### 14.2 Where V8 decides and where Redline parses twice
@@ -854,7 +856,7 @@ Every Wasm edit from these secondary parsers still passes V8 checking (`CheckFun
 
 ### 14.3 Termination rules and known limits
 
-**Protected loop control and wait timeouts (`wasm/typing_control.cc`).** `AnalyzeModuleLoopControl` marks loop branches, exit branches, enclosing control headers, and full bodies of unconditional no-exit loops as `protected_loop_control`. A module-wide backward slice protects operand producers, local reads and writes (`protected_locals`), and global reads and writes (`is_protected_loop_control`). It also flags live frame producers (`top_feeds_loop_control`, `frame_feeds_loop_control`) and `i32.atomic.wait` or `i64.atomic.wait` timeout producers. `WasmInsert` skips protected instructions, protected local writes, and live control slices.
+**Protected loop control and wait timeouts (`wasm/typing_control.cc`).** `AnalyzeModuleLoopControl` marks loop branches, exit branches, enclosing control headers, and full bodies of unconditional no-exit loops as `protected_loop_control`. A module-wide backward slice protects operand producers, local reads and writes (`protected_locals`), and global reads and writes (`is_protected_loop_control`). It also flags live frame producers (`top_feeds_loop_control`, `frame_feeds_loop_control`) and `i32.atomic.wait` or `i64.atomic.wait` timeout producers. Synthesized waits push `(0 & 0)` (`wasm/synth_atomics.cc`) so single constant flips cannot create negative blocking timeouts. `WasmInsert` skips protected instructions, protected local writes, and live control slices.
 
 **Call-graph and indirect-call acyclicity (`wasm/typing_call_graph.cc`).** `AnalyzeCallGraphAndTableWrites` tracks direct calls, tail calls, `ref.func` edges, and table writes (`table.set`, `table.fill`, `table.grow`, `table.copy`, `table.init`). Indirect calls, stack switches (`resume`, `resume_throw`, `resume_throw_ref`, `switch`), and callers reaching them set `func_reaches_untrusted`, so `CanFunctionReach` assumes they reach every function. Direct call and `return_call` synthesis reject callees whose call graph reaches the caller (`CanFunctionReach`). Pure builtins (`wasm:js-string`, `wasm:text-encoder`, `wasm:text-decoder`) cannot call back into user code, so `CanFunctionReach` allows them inside loops when enabled. Other imports count as untrusted. `call_indirect` and `return_call_indirect` require unshared, non-truncated, immutable tables (`slots_immutable()`, not imported, exported, mutated, or non-null initialized) with acyclic slots. `call_ref` and `return_call_ref` forbid signatures whose canonical subtypes can reach the caller (`IsCallRefSigAcyclicCached`). Tail calls and calls inside loops additionally reject `has_external_funcref_source`, function parameters, and imported or exported globals.
 
@@ -872,7 +874,7 @@ Every Wasm edit from these secondary parsers still passes V8 checking (`CheckFun
 **How each WebAssembly component avoids leaking state:**
 
 - **`WasmModule` and `V8WasmModule`.** Instantiate modules into fresh local bindings per program without installing persistent global hooks, listeners, or host debuggers.
-- **`WasmInsert`.** Edits only static module wire bytes while keeping loop bounds, protected globals, and immutable tables intact.
+- **`WasmInsert`.** Edits only static module wire bytes while keeping `(0 & 0)` wait timeouts, loop bounds, protected globals, and immutable tables intact.
 
 ### 14.6 Edit selection, synthesis families, and tunable naming
 
@@ -882,10 +884,10 @@ Every Wasm edit from these secondary parsers still passes V8 checking (`CheckFun
 
 **Synthesis families (`wasm/synth*.cc`).** Expression and statement synthesis uses weight and chance tunables across these entrypoints:
 
-- **Leaf values (`EmitValue` at depth `0` or under `wasm.synth.leaf_chance`).** Constants, `local.get`, `global.get`, `ref.null`, `ref.func`, and GC default constructors.
-- **Inner expressions (`EmitValue`).** At positive depth, value synthesis emits fixed opcodes, loads, calls, `select`, `block`, `if`, bounded `loop`, branches, and `try_table`. Separate helpers generate ref branches, `call_ref`, `call_indirect`, GC ops, and builtins.
-- **Void sequences (`EmitVoidSequence`).** Drops, `local.set`, `global.set`, stores, calls, control blocks, branches, returns, ref branches, indirect calls, tail calls, and `try_table` drive side effects. Void emitters also generate GC writes and builtins.
-- **Transforms and wrappers (`EmitTopTransform`, `EmitWrapSpan`).** Transforms apply unary, binary, `local.tee`, and GC ops over a stack value. Span wrappers add `block`, `if`, bounded `loop`, or `try_table` around stack-balanced ranges.
+- **Leaf values (`EmitValue` at depth `0` or under `wasm.synth.leaf_chance`).** Constants, `local.get`, `global.get`, `ref.null`, `ref.func`, GC default constructors, and `string.const`.
+- **Inner expressions (`EmitValue`).** At positive depth, value synthesis emits fixed opcodes, loads, calls, `select`, `block`, `if`, bounded `loop`, branches, and `try_table`. Separate helpers generate ref branches, `call_ref`, `call_indirect`, GC ops, atomics, memory, tables, wide math, and SIMD lanes. Additional builders add descriptors, legacy EH, `stringref`, and builtins.
+- **Void sequences (`EmitVoidSequence`).** Drops, `local.set`, `global.set`, stores, calls, control blocks, branches, returns, ref branches, indirect calls, tail calls, and `try_table` drive side effects. Void emitters also generate GC writes, atomics, bulk memory, table edits, wide math, and array segments. Separate void builders cover `unreachable`, `nop`, `throw_ref`, descriptors, legacy EH, `stringref`, and builtins.
+- **Transforms and wrappers (`EmitTopTransform`, `EmitWrapSpan`).** Transforms apply unary, binary, wide, SIMD-lane, `local.tee`, and GC ops over a stack value. Span wrappers add `block`, `if`, bounded `loop`, or `try_table` around stack-balanced ranges.
 
 **Tunable naming rule.** Every tunable follows `<scope>.<component>.<snake_case_setting>`:
 

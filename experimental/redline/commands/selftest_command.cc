@@ -46,6 +46,7 @@
 #include "experimental/redline/commands/selftest_wasm_control.h"
 #include "experimental/redline/commands/selftest_wasm_gc.h"
 #include "experimental/redline/commands/selftest_wasm_insert.h"
+#include "experimental/redline/commands/selftest_wasm_opcov.h"
 #include "experimental/redline/commands/selftest_wasm_typing.h"
 #include "experimental/redline/commands/selftest_wasm_wire.h"
 #include "experimental/redline/core/environment.h"
@@ -7044,6 +7045,7 @@ int RunSelftest(const Flags& flags) {
   RunWasmGcChecks(&checker);
   RunWasmControlChecks(&checker);
   RunWasmBuiltinsChecks(&checker);
+  RunWasmOpcodeCoverageChecks(&checker);
   std::string testdata = flags.GetString("testdata", DefaultTestdataDir());
   if (testdata.empty()) {
     checker.Check("selection: locate experimental/redline/testdata", false,

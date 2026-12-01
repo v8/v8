@@ -23,6 +23,13 @@ namespace detail {
 struct SynthCache;
 }  // namespace detail
 
+// Active exception-handling flavor within one top-level synthesis call.
+enum class EhFlavor : uint8_t {
+  kNone = 0,
+  kLegacy = 1,
+  kExnRef = 2,
+};
+
 // Inputs and optional opcode log for one synthesis call.
 struct SynthContext {
   const ModuleAnalysis& analysis;
@@ -37,6 +44,9 @@ struct SynthContext {
   // `fn.NumLocals() + k` for bounded synthesized loops. When null, loop
   // synthesis is skipped.
   uint32_t* extra_i32_locals = nullptr;
+  // Internal EH tracking shared across one top-level synthesis invocation.
+  EhFlavor eh_flavor = EhFlavor::kNone;
+  uint32_t eh_scope_depth = 0;
   // Allows calls to pure compile-time builtins (`wasm:js-string`,
   // `wasm:text-encoder`, `wasm:text-decoder`). Set to false when the
   // embedder compiles the module without `builtins`.

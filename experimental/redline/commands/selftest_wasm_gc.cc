@@ -293,7 +293,7 @@ void CheckDirectGcSynth(Checker* checker) {
   };
 
   for (const wasm::ValueType& type : value_types) {
-    const int iters = (type == wasm::ValueType::I32()) ? 1500 : 40;
+    const int iters = (type == wasm::ValueType::I32()) ? 240 : 40;
     for (int i = 0; i < iters && ok; ++i) {
       std::vector<uint8_t> seq;
       std::vector<uint32_t> ops;

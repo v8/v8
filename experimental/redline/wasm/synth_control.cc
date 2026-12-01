@@ -1401,17 +1401,18 @@ bool EmitVoidReturnCall(SynthContext& ctx, int depth,
   return false;
 }
 
-bool HasExceptionSupport(const ModuleAnalysis& analysis) {
-  return !analysis.has_legacy_eh && !ValidExceptionTags(analysis).empty();
+bool HasExceptionSupport(const SynthContext& ctx) {
+  return CanUseExnRef(ctx) && !ValidExceptionTags(ctx.analysis).empty();
 }
 
 bool HasExceptionSupportCached(const SynthContext& ctx) {
-  return !ctx.analysis.has_legacy_eh && !ValidExceptionTagsCached(ctx).empty();
+  return CanUseExnRef(ctx) && !ValidExceptionTagsCached(ctx).empty();
 }
 
 bool EmitInnerTryTable(SynthContext& ctx, ValueType type, int depth,
                        std::vector<uint8_t>* out) {
-  if (ctx.analysis.has_legacy_eh) {
+  TopLevelEhScope eh_root(ctx);
+  if (!CanUseExnRef(ctx)) {
     return false;
   }
   const std::vector<uint32_t>& valid_tags = ValidExceptionTagsCached(ctx);
@@ -1432,6 +1433,7 @@ bool EmitInnerTryTable(SynthContext& ctx, ValueType type, int depth,
           ? plan.tag_idx
           : ctx.rng.Pick(valid_tags);
   RollbackGuard guard(ctx, out);
+  ctx.eh_flavor = EhFlavor::kExnRef;
 
   // `block (result T) { block <catch_bt> { try_table (result T) (<catch> 0)
   //   <cond throw>; <val T> end; br 1 } <drops>; <val T> }`
@@ -1469,7 +1471,8 @@ bool EmitInnerTryTable(SynthContext& ctx, ValueType type, int depth,
 }
 
 bool EmitVoidTryTable(SynthContext& ctx, int depth, std::vector<uint8_t>* out) {
-  if (ctx.analysis.has_legacy_eh) {
+  TopLevelEhScope eh_root(ctx);
+  if (!CanUseExnRef(ctx)) {
     return false;
   }
   const std::vector<uint32_t>& valid_tags = ValidExceptionTagsCached(ctx);
@@ -1481,6 +1484,7 @@ bool EmitVoidTryTable(SynthContext& ctx, int depth, std::vector<uint8_t>* out) {
   // Rare uncaught conditional `throw`.
   if (ctx.rng.Chance(kSynthTrapThrowChance())) {
     RollbackGuard guard(ctx, out);
+    ctx.eh_flavor = EhFlavor::kExnRef;
     const uint32_t tag_idx = ctx.rng.Pick(valid_tags);
     if (!EmitValue(ctx, ValueType::I32(), sub_depth, out)) {
       return false;
@@ -1507,6 +1511,7 @@ bool EmitVoidTryTable(SynthContext& ctx, int depth, std::vector<uint8_t>* out) {
   std::vector<uint8_t> void_bt;
   EmitVoidBlockType(&void_bt);
   RollbackGuard guard(ctx, out);
+  ctx.eh_flavor = EhFlavor::kExnRef;
 
   auto emit_body = [&]() -> bool {
     if (ctx.rng.Chance(kSynthTryTableThrowChance())) {
@@ -1561,6 +1566,7 @@ bool EmitWrapSpan(SynthContext& ctx, std::span<const uint8_t> span_bytes,
                   std::span<const ValueType> results,
                   bool span_contains_loop_or_call, int depth,
                   std::vector<uint8_t>* out) {
+  detail::TopLevelEhScope eh_root(ctx);
   if (span_bytes.empty()) {
     return false;
   }
@@ -1589,7 +1595,7 @@ bool EmitWrapSpan(SynthContext& ctx, std::span<const uint8_t> span_bytes,
       detail::CanSynthBoundedLoop(ctx)) {
     add(WrapKind::kLoop, detail::kSynthWrapLoopWeight());
   }
-  if (params.empty() && !ctx.analysis.has_legacy_eh) {
+  if (params.empty() && detail::CanUseExnRef(ctx)) {
     add(WrapKind::kTryTable, detail::kSynthWrapTryTableWeight());
   }
 
@@ -1706,6 +1712,7 @@ bool EmitWrapSpan(SynthContext& ctx, std::span<const uint8_t> span_bytes,
         break;
       }
       case WrapKind::kTryTable: {
+        ctx.eh_flavor = EhFlavor::kExnRef;
         const std::vector<uint32_t>& valid_tags =
             detail::ValidExceptionTagsCached(ctx);
         detail::CatchPlan plan;

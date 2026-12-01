@@ -36,48 +36,83 @@ using detail::EmitCallTo;
 using detail::EmitConst;
 using detail::EmitI32Const;
 using detail::EmitI64Const;
+using detail::EmitInnerAtomic;
 using detail::EmitInnerBranch;
 using detail::EmitInnerBuiltin;
 using detail::EmitInnerCallIndirect;
 using detail::EmitInnerCallRef;
+using detail::EmitInnerCustomDesc;
 using detail::EmitInnerGcAlloc;
+using detail::EmitInnerGcArraySegAlloc;
 using detail::EmitInnerGcCast;
 using detail::EmitInnerGcConvert;
 using detail::EmitInnerGcGet;
 using detail::EmitInnerGcI31;
 using detail::EmitInnerGcNonNull;
 using detail::EmitInnerGcTest;
+using detail::EmitInnerLegacyTry;
 using detail::EmitInnerLoop;
+using detail::EmitInnerMemory;
 using detail::EmitInnerRefBranch;
+using detail::EmitInnerSimdLane;
+using detail::EmitInnerStringRef;
+using detail::EmitInnerTable;
 using detail::EmitInnerTryTable;
+using detail::EmitInnerWideArithmetic;
 using detail::EmitLeaf;
 using detail::EmitMaskedAddress;
+using detail::EmitStringRefLeaf;
+using detail::EmitTransformSimdReplaceLane;
+using detail::EmitTransformWideArithmetic;
+using detail::EmitVoidAtomic;
 using detail::EmitVoidBranch;
 using detail::EmitVoidBuiltin;
+using detail::EmitVoidBulkMemory;
 using detail::EmitVoidCallIndirect;
 using detail::EmitVoidCallRef;
+using detail::EmitVoidCustomDesc;
 using detail::EmitVoidGcArrayBulk;
+using detail::EmitVoidGcArraySegInit;
 using detail::EmitVoidGcSet;
+using detail::EmitVoidLegacyTry;
 using detail::EmitVoidLoop;
 using detail::EmitVoidMultiValueBlock;
 using detail::EmitVoidRefBranch;
 using detail::EmitVoidReturn;
 using detail::EmitVoidReturnCall;
+using detail::EmitVoidStringRef;
+using detail::EmitVoidTable;
+using detail::EmitVoidThrowRef;
 using detail::EmitVoidTryTable;
+using detail::EmitVoidUnreachable;
+using detail::EmitVoidWideArithmetic;
 using detail::EmitZeroDepthGcLeaf;
 using detail::EncodeSingleResultBlockType;
 using detail::EnsureSynthCache;
 using detail::ExactLocals;
 using detail::HasAnyGcGet;
+using detail::HasAtomicLoadOrRmw;
 using detail::HasBuiltinValue;
 using detail::HasBuiltinVoid;
+using detail::HasBulkMemory;
+using detail::HasCustomDescriptorValue;
+using detail::HasCustomDescriptorVoid;
 using detail::HasExceptionSupportCached;
+using detail::HasGcArraySegAlloc;
+using detail::HasGcArraySegInit;
+using detail::HasMemorySizeOrGrow;
 using detail::HasMultiValueBlockTypeCached;
 using detail::HasMutableArrayCached;
 using detail::HasMutableStructField;
 using detail::HasSafeCallIndirect;
 using detail::HasSafeCallRef;
 using detail::HasSafeReturnCall;
+using detail::HasSimdLaneOp;
+using detail::HasStringRefInner;
+using detail::HasStringRefLeaf;
+using detail::HasStringRefVoid;
+using detail::HasTableValue;
+using detail::HasTableVoid;
 using detail::HasZeroDepthGcLeaf;
 using detail::IsBottomRef;
 using detail::MatchingCallees;
@@ -120,6 +155,9 @@ REDLINE_TUNABLE(kSynthLeafRefFuncWeight, "wasm.synth.leaf_ref_func_weight", 2,
                 0, 100, "weight of ref.func leaves in EmitValue");
 REDLINE_TUNABLE(kSynthLeafGcDefaultWeight, "wasm.synth.leaf_gc_default_weight",
                 2, 0, 100, "weight of zero-depth GC leaves in EmitValue");
+REDLINE_TUNABLE(kSynthLeafStringRefWeight, "wasm.synth.leaf_stringref_weight",
+                2, 0, 100,
+                "weight of zero-depth stringref leaves in EmitValue");
 
 REDLINE_TUNABLE(kSynthInnerOpcodeWeight, "wasm.synth.inner_opcode_weight", 5, 0,
                 100, "weight of opcode nodes in EmitValue");
@@ -170,6 +208,29 @@ REDLINE_TUNABLE(kSynthInnerGcGetWeight, "wasm.synth.inner_gc_get_weight", 2, 0,
 REDLINE_TUNABLE(kSynthInnerGcTestWeight, "wasm.synth.inner_gc_test_weight", 2,
                 0, 100,
                 "weight of ref.test, ref.eq and ref.is_null in EmitValue");
+REDLINE_TUNABLE(kSynthInnerAtomicWeight, "wasm.synth.inner_atomic_weight", 2, 0,
+                100,
+                "weight of atomic load, RMW, notify and wait in EmitValue");
+REDLINE_TUNABLE(kSynthInnerMemoryWeight, "wasm.synth.inner_memory_weight", 1, 0,
+                100, "weight of memory.size and memory.grow in EmitValue");
+REDLINE_TUNABLE(kSynthInnerTableWeight, "wasm.synth.inner_table_weight", 2, 0,
+                100,
+                "weight of table.get, table.size and table.grow in EmitValue");
+REDLINE_TUNABLE(kSynthInnerWideWeight, "wasm.synth.inner_wide_weight", 1, 0,
+                100, "weight of wide-arithmetic nodes in EmitValue");
+REDLINE_TUNABLE(kSynthInnerGcArraySegWeight,
+                "wasm.synth.inner_gc_array_seg_weight", 2, 0, 100,
+                "weight of array.new_data and array.new_elem in EmitValue");
+REDLINE_TUNABLE(kSynthInnerSimdLaneWeight, "wasm.synth.inner_simd_lane_weight",
+                2, 0, 100, "weight of SIMD lane extract and replace nodes");
+REDLINE_TUNABLE(kSynthInnerCustomDescWeight,
+                "wasm.synth.inner_custom_desc_weight", 2, 0, 100,
+                "weight of valued custom-descriptors nodes in EmitValue");
+REDLINE_TUNABLE(kSynthInnerLegacyTryWeight,
+                "wasm.synth.inner_legacy_try_weight", 1, 0, 100,
+                "weight of valued legacy try blocks in EmitValue");
+REDLINE_TUNABLE(kSynthInnerStringRefWeight, "wasm.synth.inner_stringref_weight",
+                3, 0, 100, "weight of valued stringref nodes in EmitValue");
 REDLINE_TUNABLE(kSynthBlockStmtChance, "wasm.synth.block_stmt_chance", 0.5, 0,
                 1, "probability that a valued block prepends a void sequence");
 
@@ -215,8 +276,36 @@ REDLINE_TUNABLE(kSynthVoidGcSetWeight, "wasm.synth.void_gc_set_weight", 2, 0,
 REDLINE_TUNABLE(kSynthVoidGcArrayBulkWeight,
                 "wasm.synth.void_gc_array_bulk_weight", 2, 0, 100,
                 "weight of array.fill and array.copy in EmitVoidSequence");
+REDLINE_TUNABLE(kSynthVoidAtomicWeight, "wasm.synth.void_atomic_weight", 2, 0,
+                100, "weight of atomic ops and fence in EmitVoidSequence");
+REDLINE_TUNABLE(kSynthVoidBulkMemoryWeight,
+                "wasm.synth.void_bulk_memory_weight", 2, 0, 100,
+                "weight of bulk memory instructions in EmitVoidSequence");
+REDLINE_TUNABLE(kSynthVoidTableWeight, "wasm.synth.void_table_weight", 2, 0,
+                100,
+                "weight of table and elem instructions in EmitVoidSequence");
+REDLINE_TUNABLE(kSynthVoidWideWeight, "wasm.synth.void_wide_weight", 1, 0, 100,
+                "weight of wide-arithmetic plus drops in EmitVoidSequence");
+REDLINE_TUNABLE(kSynthVoidGcArraySegWeight,
+                "wasm.synth.void_gc_array_seg_weight", 2, 0, 100,
+                "weight of array.init_data and array.init_elem in "
+                "EmitVoidSequence");
+REDLINE_TUNABLE(kSynthVoidUnreachableWeight,
+                "wasm.synth.void_unreachable_weight", 0.5, 0, 100,
+                "weight of guarded unreachable in EmitVoidSequence");
 REDLINE_TUNABLE(kSynthVoidNopWeight, "wasm.synth.void_nop_weight", 0.5, 0, 100,
                 "weight of nop in EmitVoidSequence");
+REDLINE_TUNABLE(kSynthVoidThrowRefWeight, "wasm.synth.void_throw_ref_weight", 1,
+                0, 100, "weight of caught throw_ref in EmitVoidSequence");
+REDLINE_TUNABLE(kSynthVoidCustomDescWeight,
+                "wasm.synth.void_custom_desc_weight", 2, 0, 100,
+                "weight of void custom-descriptors nodes in EmitVoidSequence");
+REDLINE_TUNABLE(kSynthVoidLegacyTryWeight, "wasm.synth.void_legacy_try_weight",
+                1, 0, 100,
+                "weight of void legacy try blocks in EmitVoidSequence");
+REDLINE_TUNABLE(kSynthVoidStringRefWeight, "wasm.synth.void_stringref_weight",
+                3, 0, 100,
+                "weight of void stringref nodes in EmitVoidSequence");
 REDLINE_TUNABLE(kSynthVoidIfElseChance, "wasm.synth.void_if_else_chance", 0.5,
                 0, 1, "probability that a void if includes an else branch");
 
@@ -225,6 +314,11 @@ REDLINE_TUNABLE(kSynthTransformUnaryWeight, "wasm.synth.transform_unary_weight",
 REDLINE_TUNABLE(kSynthTransformBinaryWeight,
                 "wasm.synth.transform_binary_weight", 4, 0, 100,
                 "weight of binary opcodes in EmitTopTransform");
+REDLINE_TUNABLE(kSynthTransformWideWeight, "wasm.synth.transform_wide_weight",
+                1, 0, 100, "weight of wide arithmetic in EmitTopTransform");
+REDLINE_TUNABLE(kSynthTransformSimdLaneWeight,
+                "wasm.synth.transform_simd_lane_weight", 2, 0, 100,
+                "weight of SIMD replace_lane in EmitTopTransform");
 REDLINE_TUNABLE(kSynthTransformTeeWeight, "wasm.synth.transform_tee_weight", 2,
                 0, 100, "weight of local.tee in EmitTopTransform");
 REDLINE_TUNABLE(kSynthTransformGcCastWeight,
@@ -625,6 +719,7 @@ bool EmitLeaf(SynthContext& ctx, ValueType type, std::vector<uint8_t>* out) {
     kRefNull,
     kRefFunc,
     kGcDefault,
+    kStringRef,
   };
 
   const std::vector<uint32_t> locals =
@@ -662,6 +757,9 @@ bool EmitLeaf(SynthContext& ctx, ValueType type, std::vector<uint8_t>* out) {
   if (HasZeroDepthGcLeaf(ctx.analysis, type)) {
     add(LeafKind::kGcDefault, kSynthLeafGcDefaultWeight());
   }
+  if (HasStringRefLeaf(ctx.analysis, type)) {
+    add(LeafKind::kStringRef, kSynthLeafStringRefWeight());
+  }
   if (kinds.empty()) {
     return false;
   }
@@ -695,6 +793,8 @@ bool EmitLeaf(SynthContext& ctx, ValueType type, std::vector<uint8_t>* out) {
     }
     case LeafKind::kGcDefault:
       return EmitZeroDepthGcLeaf(ctx, type, out);
+    case LeafKind::kStringRef:
+      return EmitStringRefLeaf(ctx, type, out);
   }
   return false;
 }
@@ -964,6 +1064,15 @@ bool EmitInner(SynthContext& ctx, ValueType type, int depth,
     kGcNonNull,
     kGcGet,
     kGcTest,
+    kAtomic,
+    kMemory,
+    kTable,
+    kWide,
+    kGcArraySeg,
+    kSimdLane,
+    kCustomDesc,
+    kLegacyTry,
+    kStringRef,
   };
 
   std::vector<InnerKind> kinds;
@@ -1030,8 +1139,9 @@ bool EmitInner(SynthContext& ctx, ValueType type, int depth,
                                              kSynthInnerRefBranchWeight();
   const double w_loop = kSynthInnerLoopWeight();
   const double w_try_table = kSynthInnerTryTableWeight();
+  const double w_legacy_try = kSynthInnerLegacyTryWeight();
   if (w_block > 0.0 || w_if > 0.0 || w_branch > 0.0 || ref_br_w > 0.0 ||
-      w_loop > 0.0 || w_try_table > 0.0) {
+      w_loop > 0.0 || w_try_table > 0.0 || w_legacy_try > 0.0) {
     scratch.clear();
     if (EncodeSingleResultBlockType(ctx.analysis, type, &scratch)) {
       add(InnerKind::kBlock, w_block);
@@ -1044,7 +1154,18 @@ bool EmitInner(SynthContext& ctx, ValueType type, int depth,
       if (w_try_table > 0.0 && HasExceptionSupportCached(ctx)) {
         add(InnerKind::kTryTable, w_try_table);
       }
+      if (w_legacy_try > 0.0 && detail::CanUseLegacyEh(ctx) &&
+          !ValidExceptionTagsCached(ctx).empty()) {
+        add(InnerKind::kLegacyTry, w_legacy_try);
+      }
     }
+  }
+  if (kSynthInnerCustomDescWeight() > 0.0 &&
+      HasCustomDescriptorValue(ctx.analysis, type)) {
+    add(InnerKind::kCustomDesc, kSynthInnerCustomDescWeight());
+  }
+  if (kSynthInnerStringRefWeight() > 0.0 && HasStringRefInner(ctx, type)) {
+    add(InnerKind::kStringRef, kSynthInnerStringRefWeight());
   }
 
   if (type.IsRef() && !type.shared && !type.exact) {
@@ -1087,6 +1208,26 @@ bool EmitInner(SynthContext& ctx, ValueType type, int depth,
   }
   if (type == ValueType::I32()) {
     add(InnerKind::kGcTest, kSynthInnerGcTestWeight());
+  }
+  if (kSynthInnerAtomicWeight() > 0.0 && HasAtomicLoadOrRmw(ctx, type)) {
+    add(InnerKind::kAtomic, kSynthInnerAtomicWeight());
+  }
+  if (kSynthInnerMemoryWeight() > 0.0 &&
+      HasMemorySizeOrGrow(ctx.analysis, type)) {
+    add(InnerKind::kMemory, kSynthInnerMemoryWeight());
+  }
+  if (kSynthInnerTableWeight() > 0.0 && HasTableValue(ctx.analysis, type)) {
+    add(InnerKind::kTable, kSynthInnerTableWeight());
+  }
+  if (type == ValueType::I64()) {
+    add(InnerKind::kWide, kSynthInnerWideWeight());
+  }
+  if (kSynthInnerGcArraySegWeight() > 0.0 &&
+      HasGcArraySegAlloc(ctx.analysis, type)) {
+    add(InnerKind::kGcArraySeg, kSynthInnerGcArraySegWeight());
+  }
+  if (kSynthInnerSimdLaneWeight() > 0.0 && HasSimdLaneOp(ctx, type)) {
+    add(InnerKind::kSimdLane, kSynthInnerSimdLaneWeight());
   }
 
   while (!kinds.empty()) {
@@ -1153,6 +1294,33 @@ bool EmitInner(SynthContext& ctx, ValueType type, int depth,
         break;
       case InnerKind::kGcTest:
         ok = EmitInnerGcTest(ctx, depth, out);
+        break;
+      case InnerKind::kAtomic:
+        ok = EmitInnerAtomic(ctx, type, depth, out);
+        break;
+      case InnerKind::kMemory:
+        ok = EmitInnerMemory(ctx, type, depth, out);
+        break;
+      case InnerKind::kTable:
+        ok = EmitInnerTable(ctx, type, depth, out);
+        break;
+      case InnerKind::kWide:
+        ok = EmitInnerWideArithmetic(ctx, depth, out);
+        break;
+      case InnerKind::kGcArraySeg:
+        ok = EmitInnerGcArraySegAlloc(ctx, type, depth, out);
+        break;
+      case InnerKind::kSimdLane:
+        ok = EmitInnerSimdLane(ctx, type, depth, out);
+        break;
+      case InnerKind::kCustomDesc:
+        ok = EmitInnerCustomDesc(ctx, type, depth, out);
+        break;
+      case InnerKind::kLegacyTry:
+        ok = EmitInnerLegacyTry(ctx, type, depth, out);
+        break;
+      case InnerKind::kStringRef:
+        ok = EmitInnerStringRef(ctx, type, depth, out);
         break;
     }
     if (ok) {
@@ -1259,6 +1427,7 @@ bool EmitVoidStore(SynthContext& ctx, int depth, std::vector<uint8_t>* out) {
 
 bool EmitValue(SynthContext& ctx, ValueType type, int depth,
                std::vector<uint8_t>* out) {
+  detail::TopLevelEhScope eh_root(ctx);
   if (type.kind == ValueTypeKind::kVoid || type.kind == ValueTypeKind::kTop ||
       type.kind == ValueTypeKind::kBottom) {
     return false;
@@ -1277,6 +1446,7 @@ bool EmitValue(SynthContext& ctx, ValueType type, int depth,
 }
 
 bool EmitVoidSequence(SynthContext& ctx, int depth, std::vector<uint8_t>* out) {
+  detail::TopLevelEhScope eh_root(ctx);
   enum class VoidKind : uint8_t {
     kDrop,
     kLocalSet,
@@ -1297,7 +1467,17 @@ bool EmitVoidSequence(SynthContext& ctx, int depth, std::vector<uint8_t>* out) {
     kTryTable,
     kGcSet,
     kGcArrayBulk,
+    kAtomic,
+    kBulkMemory,
+    kTable,
+    kWide,
+    kGcArraySegInit,
+    kUnreachable,
     kNop,
+    kThrowRef,
+    kCustomDesc,
+    kLegacyTry,
+    kStringRef,
   };
 
   const ValueType kVoidType{ValueTypeKind::kVoid};
@@ -1351,7 +1531,22 @@ bool EmitVoidSequence(SynthContext& ctx, int depth, std::vector<uint8_t>* out) {
   if (kSynthVoidGcArrayBulkWeight() > 0.0 && HasMutableArrayCached(ctx)) {
     add(VoidKind::kGcArrayBulk, kSynthVoidGcArrayBulkWeight());
   }
+  add(VoidKind::kAtomic, kSynthVoidAtomicWeight());
+  if (kSynthVoidBulkMemoryWeight() > 0.0 && HasBulkMemory(ctx.analysis)) {
+    add(VoidKind::kBulkMemory, kSynthVoidBulkMemoryWeight());
+  }
+  if (kSynthVoidTableWeight() > 0.0 && HasTableVoid(ctx.analysis)) {
+    add(VoidKind::kTable, kSynthVoidTableWeight());
+  }
+  add(VoidKind::kWide, kSynthVoidWideWeight());
+  if (kSynthVoidGcArraySegWeight() > 0.0 && HasGcArraySegInit(ctx.analysis)) {
+    add(VoidKind::kGcArraySegInit, kSynthVoidGcArraySegWeight());
+  }
+  add(VoidKind::kUnreachable, kSynthVoidUnreachableWeight());
   add(VoidKind::kNop, kSynthVoidNopWeight());
+  if (detail::CanUseExnRef(ctx)) {
+    add(VoidKind::kThrowRef, kSynthVoidThrowRefWeight());
+  }
   if (depth > 0) {
     add(VoidKind::kIf, kSynthVoidIfWeight());
     add(VoidKind::kBlock, kSynthVoidBlockWeight());
@@ -1368,6 +1563,17 @@ bool EmitVoidSequence(SynthContext& ctx, int depth, std::vector<uint8_t>* out) {
     if (kSynthVoidTryTableWeight() > 0.0 && HasExceptionSupportCached(ctx)) {
       add(VoidKind::kTryTable, kSynthVoidTryTableWeight());
     }
+    if (kSynthVoidLegacyTryWeight() > 0.0 && detail::CanUseLegacyEh(ctx) &&
+        !ValidExceptionTagsCached(ctx).empty()) {
+      add(VoidKind::kLegacyTry, kSynthVoidLegacyTryWeight());
+    }
+  }
+  if (kSynthVoidCustomDescWeight() > 0.0 &&
+      HasCustomDescriptorVoid(ctx.analysis)) {
+    add(VoidKind::kCustomDesc, kSynthVoidCustomDescWeight());
+  }
+  if (kSynthVoidStringRefWeight() > 0.0 && HasStringRefVoid(ctx.analysis)) {
+    add(VoidKind::kStringRef, kSynthVoidStringRefWeight());
   }
 
   const int sub_depth = std::max(0, depth - 1);
@@ -1434,9 +1640,30 @@ bool EmitVoidSequence(SynthContext& ctx, int depth, std::vector<uint8_t>* out) {
       case VoidKind::kGcArrayBulk:
         ok = EmitVoidGcArrayBulk(ctx, depth, out);
         break;
+      case VoidKind::kAtomic:
+        ok = EmitVoidAtomic(ctx, depth, out);
+        break;
+      case VoidKind::kBulkMemory:
+        ok = EmitVoidBulkMemory(ctx, depth, out);
+        break;
+      case VoidKind::kTable:
+        ok = EmitVoidTable(ctx, depth, out);
+        break;
+      case VoidKind::kWide:
+        ok = EmitVoidWideArithmetic(ctx, depth, out);
+        break;
+      case VoidKind::kGcArraySegInit:
+        ok = EmitVoidGcArraySegInit(ctx, depth, out);
+        break;
+      case VoidKind::kUnreachable:
+        ok = EmitVoidUnreachable(ctx, depth, out);
+        break;
       case VoidKind::kNop:
         AppendOpcode(ctx, kOpNop, out);
         ok = true;
+        break;
+      case VoidKind::kThrowRef:
+        ok = EmitVoidThrowRef(ctx, depth, out);
         break;
       case VoidKind::kLoop:
         ok = EmitVoidLoop(ctx, depth, out);
@@ -1455,6 +1682,15 @@ bool EmitVoidSequence(SynthContext& ctx, int depth, std::vector<uint8_t>* out) {
         break;
       case VoidKind::kTryTable:
         ok = EmitVoidTryTable(ctx, depth, out);
+        break;
+      case VoidKind::kCustomDesc:
+        ok = EmitVoidCustomDesc(ctx, depth, out);
+        break;
+      case VoidKind::kLegacyTry:
+        ok = EmitVoidLegacyTry(ctx, depth, out);
+        break;
+      case VoidKind::kStringRef:
+        ok = EmitVoidStringRef(ctx, depth, out);
         break;
       case VoidKind::kIf: {
         std::vector<uint8_t> void_bt;
@@ -1505,6 +1741,7 @@ bool EmitVoidSequence(SynthContext& ctx, int depth, std::vector<uint8_t>* out) {
 
 bool EmitTopTransform(SynthContext& ctx, ValueType top_type, int depth,
                       std::vector<uint8_t>* out) {
+  detail::TopLevelEhScope eh_root(ctx);
   if (top_type.kind == ValueTypeKind::kVoid ||
       top_type.kind == ValueTypeKind::kTop ||
       top_type.kind == ValueTypeKind::kBottom) {
@@ -1513,6 +1750,8 @@ bool EmitTopTransform(SynthContext& ctx, ValueType top_type, int depth,
   enum class TransformKind : uint8_t {
     kUnary,
     kBinary,
+    kWide,
+    kSimdLane,
     kLocalTee,
     kGcCast,
     kGcAsNonNull,
@@ -1560,6 +1799,12 @@ bool EmitTopTransform(SynthContext& ctx, ValueType top_type, int depth,
   if (!binary_ops.empty()) {
     add(TransformKind::kBinary, kSynthTransformBinaryWeight());
   }
+  if (top_type == ValueType::I64()) {
+    add(TransformKind::kWide, kSynthTransformWideWeight());
+  }
+  if (top_type == ValueType::V128()) {
+    add(TransformKind::kSimdLane, kSynthTransformSimdLaneWeight());
+  }
   if (!locals.empty()) {
     add(TransformKind::kLocalTee, kSynthTransformTeeWeight());
   }
@@ -1605,6 +1850,12 @@ bool EmitTopTransform(SynthContext& ctx, ValueType top_type, int depth,
         ok = true;
         break;
       }
+      case TransformKind::kWide:
+        ok = EmitTransformWideArithmetic(ctx, depth, out);
+        break;
+      case TransformKind::kSimdLane:
+        ok = EmitTransformSimdReplaceLane(ctx, depth, out);
+        break;
       case TransformKind::kGcCast: {
         const uint32_t cast_op =
             top_type.nullable ? kOpRefCastNull : kOpRefCast;

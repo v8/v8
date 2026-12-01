@@ -834,7 +834,9 @@ void RunWasmBuiltinsExecutionChecks(Checker* checker, ScriptRunner* runner) {
       !restore.Set("wasm.synth.void_builtin_call_weight", 80.0) ||
       !restore.Set("wasm.synth.builtin_trap_chance", 0.0) ||
       !restore.Set("wasm.synth.trap_call_null_chance", 0.0) ||
-      !restore.Set("wasm.synth.trap_throw_chance", 0.0)) {
+      !restore.Set("wasm.synth.trap_throw_chance", 0.0) ||
+      !restore.Set("wasm.synth.void_unreachable_weight", 0.0) ||
+      !restore.Set("wasm.synth.string_trap_codepoint_chance", 0.0)) {
     checker->Check("wasm builtins d8: configure non-trapping tunables", false);
     return;
   }

@@ -28,18 +28,22 @@ struct RollbackGuard {
   std::vector<uint8_t>* out;
   std::vector<uint32_t>* ops;
   uint32_t* extra_i32_locals;
+  EhFlavor* eh_flavor;
   size_t saved_out;
   size_t saved_ops;
   uint32_t saved_locals;
+  EhFlavor saved_eh_flavor;
   bool committed = false;
 
   RollbackGuard(SynthContext& ctx, std::vector<uint8_t>* buf)
       : out(buf),
         ops(ctx.emitted_opcodes),
         extra_i32_locals(ctx.extra_i32_locals),
+        eh_flavor(&ctx.eh_flavor),
         saved_out(buf->size()),
         saved_ops(ops != nullptr ? ops->size() : 0),
-        saved_locals(extra_i32_locals != nullptr ? *extra_i32_locals : 0) {}
+        saved_locals(extra_i32_locals != nullptr ? *extra_i32_locals : 0),
+        saved_eh_flavor(ctx.eh_flavor) {}
 
   RollbackGuard(const RollbackGuard&) = delete;
   RollbackGuard& operator=(const RollbackGuard&) = delete;
@@ -53,11 +57,42 @@ struct RollbackGuard {
       if (extra_i32_locals != nullptr) {
         *extra_i32_locals = saved_locals;
       }
+      *eh_flavor = saved_eh_flavor;
     }
   }
 
   void Commit() { committed = true; }
 };
+
+// Resets `ctx.eh_flavor` when the outermost synthesis call exits.
+struct TopLevelEhScope {
+  SynthContext& ctx;
+  EhFlavor entry_flavor;
+  bool is_root;
+
+  explicit TopLevelEhScope(SynthContext& c)
+      : ctx(c), entry_flavor(c.eh_flavor), is_root(c.eh_scope_depth == 0) {
+    ++ctx.eh_scope_depth;
+  }
+
+  TopLevelEhScope(const TopLevelEhScope&) = delete;
+  TopLevelEhScope& operator=(const TopLevelEhScope&) = delete;
+
+  ~TopLevelEhScope() {
+    --ctx.eh_scope_depth;
+    if (is_root) {
+      ctx.eh_flavor = entry_flavor;
+    }
+  }
+};
+
+inline bool CanUseLegacyEh(const SynthContext& ctx) {
+  return !ctx.analysis.has_exnref && ctx.eh_flavor != EhFlavor::kExnRef;
+}
+
+inline bool CanUseExnRef(const SynthContext& ctx) {
+  return !ctx.analysis.has_legacy_eh && ctx.eh_flavor != EhFlavor::kLegacy;
+}
 
 // Core synthesis primitives defined in `synth.cc`.
 void RecordOpcode(SynthContext& ctx, uint32_t opcode);
@@ -84,6 +119,55 @@ const std::vector<uint32_t>& MatchingCallees(const SynthContext& ctx,
                                              ValueType result_type);
 bool EmitCallTo(SynthContext& ctx, uint32_t callee, int depth,
                 std::vector<uint8_t>* out, bool drop_results = false);
+
+// Atomic synthesis primitives defined in `synth_atomics.cc`.
+bool HasAtomicLoadOrRmw(const SynthContext& ctx, ValueType type);
+bool EmitInnerAtomic(SynthContext& ctx, ValueType type, int depth,
+                     std::vector<uint8_t>* out);
+bool EmitVoidAtomic(SynthContext& ctx, int depth, std::vector<uint8_t>* out);
+
+// Memory misc and bulk-memory primitives defined in `synth_memory.cc`.
+bool HasMemorySizeOrGrow(const ModuleAnalysis& analysis, ValueType type);
+bool EmitInnerMemory(SynthContext& ctx, ValueType type, int depth,
+                     std::vector<uint8_t>* out);
+bool HasBulkMemory(const ModuleAnalysis& analysis);
+bool EmitVoidBulkMemory(SynthContext& ctx, int depth,
+                        std::vector<uint8_t>* out);
+
+// Table and element-segment primitives defined in `synth_table.cc`.
+bool HasTableValue(const ModuleAnalysis& analysis, ValueType type);
+bool EmitInnerTable(SynthContext& ctx, ValueType type, int depth,
+                    std::vector<uint8_t>* out);
+bool HasTableVoid(const ModuleAnalysis& analysis);
+bool EmitVoidTable(SynthContext& ctx, int depth, std::vector<uint8_t>* out);
+
+// Wide-arithmetic primitives defined in `synth_wide.cc`.
+bool EmitInnerWideArithmetic(SynthContext& ctx, int depth,
+                             std::vector<uint8_t>* out);
+bool EmitVoidWideArithmetic(SynthContext& ctx, int depth,
+                            std::vector<uint8_t>* out);
+bool EmitTransformWideArithmetic(SynthContext& ctx, int depth,
+                                 std::vector<uint8_t>* out);
+
+// GC array-segment primitives defined in `synth_gc_seg.cc`.
+bool HasGcArraySegAlloc(const ModuleAnalysis& analysis, ValueType type);
+bool EmitInnerGcArraySegAlloc(SynthContext& ctx, ValueType type, int depth,
+                              std::vector<uint8_t>* out);
+bool HasGcArraySegInit(const ModuleAnalysis& analysis);
+bool EmitVoidGcArraySegInit(SynthContext& ctx, int depth,
+                            std::vector<uint8_t>* out);
+
+// SIMD 1-operand lane primitives defined in `synth_simd.cc`.
+bool HasSimdLaneOp(const SynthContext& ctx, ValueType type);
+bool EmitInnerSimdLane(SynthContext& ctx, ValueType type, int depth,
+                       std::vector<uint8_t>* out);
+bool EmitTransformSimdReplaceLane(SynthContext& ctx, int depth,
+                                  std::vector<uint8_t>* out);
+
+// Misc control primitives defined in `synth_misc.cc`.
+bool EmitVoidUnreachable(SynthContext& ctx, int depth,
+                         std::vector<uint8_t>* out);
+bool EmitVoidThrowRef(SynthContext& ctx, int depth, std::vector<uint8_t>* out);
 
 // GC synthesis primitives defined in `synth_gc.cc`.
 struct RefSource {
@@ -289,7 +373,7 @@ bool EmitVoidCallIndirect(SynthContext& ctx, int depth,
 bool HasSafeReturnCall(const SynthContext& ctx);
 bool EmitVoidReturnCall(SynthContext& ctx, int depth,
                         std::vector<uint8_t>* out);
-bool HasExceptionSupport(const ModuleAnalysis& analysis);
+bool HasExceptionSupport(const SynthContext& ctx);
 bool HasExceptionSupportCached(const SynthContext& ctx);
 bool EmitInnerTryTable(SynthContext& ctx, ValueType type, int depth,
                        std::vector<uint8_t>* out);
@@ -299,6 +383,29 @@ std::vector<uint32_t> ValidExceptionTags(const ModuleAnalysis& analysis);
 const std::vector<uint32_t>& ValidExceptionTagsCached(const SynthContext& ctx);
 bool EmitTagThrow(SynthContext& ctx, uint32_t tag_idx, int depth,
                   std::vector<uint8_t>* out);
+
+// Custom-descriptors primitives defined in `synth_custom_desc.cc`.
+bool HasCustomDescriptorValue(const ModuleAnalysis& analysis, ValueType type);
+bool EmitInnerCustomDesc(SynthContext& ctx, ValueType type, int depth,
+                         std::vector<uint8_t>* out);
+bool HasCustomDescriptorVoid(const ModuleAnalysis& analysis);
+bool EmitVoidCustomDesc(SynthContext& ctx, int depth,
+                        std::vector<uint8_t>* out);
+
+// Legacy exception-handling primitives defined in `synth_legacy_eh.cc`.
+bool EmitInnerLegacyTry(SynthContext& ctx, ValueType type, int depth,
+                        std::vector<uint8_t>* out);
+bool EmitVoidLegacyTry(SynthContext& ctx, int depth, std::vector<uint8_t>* out);
+
+// Stringref primitives defined in `synth_stringref.cc`.
+bool HasStringRefLeaf(const ModuleAnalysis& analysis, ValueType type);
+bool EmitStringRefLeaf(SynthContext& ctx, ValueType type,
+                       std::vector<uint8_t>* out);
+bool HasStringRefInner(const SynthContext& ctx, ValueType type);
+bool EmitInnerStringRef(SynthContext& ctx, ValueType type, int depth,
+                        std::vector<uint8_t>* out);
+bool HasStringRefVoid(const ModuleAnalysis& analysis);
+bool EmitVoidStringRef(SynthContext& ctx, int depth, std::vector<uint8_t>* out);
 
 // Compile-time builtin synthesis defined in `synth_builtins.cc`.
 double BuiltinCallWeight();
