@@ -10,6 +10,7 @@
 
 #include "src/base/compiler-specific.h"
 #include "src/base/doubly-threaded-list.h"
+#include "src/base/intrusive-set.h"
 #include "src/compiler/turboshaft/analyzer-iterator.h"
 #include "src/compiler/turboshaft/assembler.h"
 #include "src/compiler/turboshaft/graph.h"
@@ -92,12 +93,13 @@ namespace v8::internal::compiler::turboshaft {
 //       + otherwise, the result of the Load becomes the known value at the load
 //         address.
 //
-//   - We keep track (using a SparseOpIndexSnapshotTable) of some objects that
-//     are known to not alias with anything: freshly allocated objects, until
-//     they are passed to a function call, stored in an object, or flow in a
-//     Phi. When storing in a fresh object, we only need to invalidate things in
-//     the same object, leaving the rest of the state untouched. When storing in
-//     a non-fresh object, we don't invalidate the state for fresh objects.
+//   - We keep track (using a ChangeTrackingSparseOpIndexSnapshotTable) of some
+//     objects that are known to not alias with anything: freshly allocated
+//     objects, until they are passed to a function call, stored in an object,
+//     or flow in a Phi. When storing in a fresh object, we only need to
+//     invalidate things in the same object, leaving the rest of the state
+//     untouched. When storing in a non-fresh object, we don't invalidate the
+//     state for fresh objects.
 //
 //   - We keep track (using a SparseOpIndexSnapshotTable) of the maps of some
 //     objects (which we get from AssumeMap operations, which are inserted when
@@ -126,12 +128,14 @@ namespace v8::internal::compiler::turboshaft {
 // MemoryRepresentation}) to Keys, and from these Keys, we have constant-time
 // lookup in the SnapshotTable.
 // To have 3. efficiently, we maintain a Map from offsets to lists of every
-// MemoryAddress with a mutable value at this offset (`offset_keys_`).
+// maybe-aliasing MemoryAddress with a mutable value at this offset
+// (`offset_keys_`), and a list of maybe-aliasing indexed keys (`index_keys_`).
 // To have 4. efficiently, we have a similar map from bases to lists of every
 // MemoryAddress with a mutable value at this base (`base_keys_`).
-// For 5., we can use either `offset_keys_` or `base_keys_`. In practice, we use
-// the latter because it allows us to efficiently skip bases that are known to
-// have no aliases.
+// For 5., we partition bases that currently have at least one mutable value
+// into disjoint intrusive sets (`maybe_aliasing_bases_` and
+// `non_aliasing_bases_`), so `InvalidateMaybeAliasing` only visits non-empty
+// maybe-aliasing bases and `InvalidateEverything` only visits non-empty bases.
 
 // MapMask and related functions are an attempt to avoid having to store sets of
 // maps for each AssumeMap that we encounter by compressing all of the maps into
@@ -314,9 +318,15 @@ static_assert(!MemorySlotValue{}.valid());
 // memory on large merges.
 static_assert(sizeof(MemorySlotValue) == 4);
 
+struct BaseData;
+class MemoryContentTable;
+
 struct KeyData {
   using Key = SnapshotTableKey<MemorySlotValue, KeyData>;
   MemoryAddress mem;
+  // Cached pointer to the BaseData for `mem.base` (populated for mutable keys
+  // on first insertion into `base_keys_`).
+  BaseData* base_data = nullptr;
   // Pointers to the previous and the next Keys at the same base.
   Key* prev_same_base = nullptr;
   Key next_same_base = {};
@@ -341,10 +351,50 @@ struct BaseListTraits {
 
 struct BaseData {
   using Key = SnapshotTable<MemorySlotValue, KeyData>::Key;
+  explicit BaseData(OpIndex base) : base(base) {}
   // List of every value at this base that has an offset rather than an index.
   v8::base::DoublyThreadedList<Key, BaseListTraits> with_offsets;
   // List of every value at this base that has a valid index.
   v8::base::DoublyThreadedList<Key, BaseListTraits> with_indices;
+  OpIndex base;
+  base::IntrusiveSetIndex maybe_aliasing_index = {};
+  base::IntrusiveSetIndex non_aliasing_index = {};
+
+  bool empty() const { return with_offsets.empty() && with_indices.empty(); }
+};
+static_assert(std::is_trivially_destructible_v<BaseData>);
+
+struct GetMaybeAliasingBaseIndex {
+  base::IntrusiveSetIndex& operator()(BaseData* base_data) const {
+    return base_data->maybe_aliasing_index;
+  }
+};
+
+struct GetNonAliasingBaseIndex {
+  base::IntrusiveSetIndex& operator()(BaseData* base_data) const {
+    return base_data->non_aliasing_index;
+  }
+};
+
+class NonAliasingObjectsTable
+    : public ChangeTrackingSparseOpIndexSnapshotTable<NonAliasingObjectsTable,
+                                                      bool, OpIndex> {
+ public:
+  explicit NonAliasingObjectsTable(Zone* zone)
+      : ChangeTrackingSparseOpIndexSnapshotTable(zone) {}
+
+  void SetMemoryTable(MemoryContentTable* memory) {
+    DCHECK_NULL(memory_);
+    DCHECK_NOT_NULL(memory);
+    memory_ = memory;
+  }
+
+  void OnNewKey(Key key, bool value) { DCHECK(!value); }
+
+  void OnValueChange(Key key, bool old_value, bool new_value);
+
+ private:
+  MemoryContentTable* memory_ = nullptr;
 };
 
 class LoadEliminationReplacement {
@@ -415,7 +465,7 @@ class MemoryContentTable
  public:
   using Replacement = LoadEliminationReplacement;
   explicit MemoryContentTable(
-      Zone* zone, SparseOpIndexSnapshotTable<bool>& non_aliasing_objects,
+      Zone* zone, NonAliasingObjectsTable& non_aliasing_objects,
       SparseOpIndexSnapshotTable<MapMaskAndOr>& object_maps,
       FixedOpIndexSidetable<Replacement>& replacements)
       : ChangeTrackingSnapshotTable(zone),
@@ -424,7 +474,11 @@ class MemoryContentTable
         replacements_(replacements),
         all_keys_(zone),
         base_keys_(zone),
-        offset_keys_(zone) {}
+        offset_keys_(zone),
+        maybe_aliasing_bases_(zone),
+        non_aliasing_bases_(zone) {
+    non_aliasing_objects_.SetMemoryTable(this);
+  }
 
   void OnNewKey(Key key, MemorySlotValue value) {
     if (value.has_mutable_value()) {
@@ -461,14 +515,15 @@ class MemoryContentTable
       // this base.
       auto base_keys = base_keys_.find(base);
       if (base_keys == base_keys_.end()) return;
-      for (auto it = base_keys->second.with_offsets.begin();
-           it != base_keys->second.with_offsets.end();) {
+      BaseData* base_data = base_keys->second;
+      for (auto it = base_data->with_offsets.begin();
+           it != base_data->with_offsets.end();) {
         Key key = *it;
         DCHECK_EQ(key.data().mem.base, base);
         DCHECK(!key.data().mem.index.valid());
         if (index.valid() || offset == key.data().mem.offset) {
           // Overwrites {key}.
-          it = base_keys->second.with_offsets.RemoveAt(it);
+          it = base_data->with_offsets.RemoveAt(it);
           TRACE(">>> invalidating " << key.data().mem);
           InvalidateMutable(key);
         } else {
@@ -476,11 +531,11 @@ class MemoryContentTable
         }
       }
       // Invalidating all of the value with valid Index at base {base}.
-      for (auto it = base_keys->second.with_indices.begin();
-           it != base_keys->second.with_indices.end();) {
+      for (auto it = base_data->with_indices.begin();
+           it != base_data->with_indices.end();) {
         Key key = *it;
         DCHECK(key.data().mem.index.valid());
-        it = base_keys->second.with_indices.RemoveAt(it);
+        it = base_data->with_indices.RemoveAt(it);
         InvalidateMutable(key);
       }
     } else {
@@ -492,18 +547,10 @@ class MemoryContentTable
         return InvalidateMaybeAliasing(base);
       }
 
-      // Invalidating all of the values with valid Index.
-      // TODO(dmercadier): we could keep keys that don't alias here, but that
-      // would require doing a map lookup on the base of each key. A better
-      // alternative would probably be to have 2 {non_alias_index_keys_} and
-      // {maybe_alias_index_keys_} tables instead of just {index_keys_}. This
-      // has the downside that when a base stops being non-alias, all of its
-      // indexed memory cells have to be moved. This could be worked around by
-      // having these 2 tables contain BaseData.with_indices values instead of
-      // Keys, so that a whole BaseData.with_indices can be removed in a single
-      // operation from the global {non_alias_index_keys_}.
+      // Invalidating all maybe-aliasing values with valid Index.
       for (auto it = index_keys_.begin(); it != index_keys_.end();) {
         Key key = *it;
+        DCHECK(!non_aliasing_objects_.Get(key.data().mem.base));
         it = index_keys_.RemoveAt(it);
         TRACE(">>> Invalidating indexed memory " << key.data().mem);
         InvalidateMutable(key);
@@ -518,19 +565,16 @@ class MemoryContentTable
   void InvalidateMaybeAliasing(
       OptionalOpIndex base = OptionalOpIndex::Nullopt()) {
     TRACE(">> InvalidateMaybeAliasing");
+    DCHECK_IMPLIES(base.has_value(),
+                   !non_aliasing_objects_.Get(ResolveBase(base.value())));
+    if (maybe_aliasing_bases_.empty()) return;
     MapMaskAndOr base_maps =
         base.has_value() ? object_maps_.Get(base.value()) : MapMaskAndOr{};
-    // We find current active keys through {base_keys_} so that we can bail out
-    // for whole buckets non-aliasing bases (if we had gone through
-    // {offset_keys_} instead, then for each key we would've had to check
-    // whether it was non-aliasing or not).
-    for (auto& base_keys : base_keys_) {
-      OpIndex other_base = base_keys.first;
-      if (non_aliasing_objects_.Get(other_base)) {
-        TRACE(">>> Not invalidating at base " << other_base
-                                              << " because it's non-aliasing");
-        continue;
-      }
+    for (BaseData* base_data : maybe_aliasing_bases_) {
+      OpIndex other_base = base_data->base;
+      DCHECK(!base_data->empty());
+      DCHECK(!non_aliasing_bases_.Contains(base_data));
+      DCHECK(!non_aliasing_objects_.Get(other_base));
       if (base.has_value() &&
           !BasesCouldAlias(base.value(), base_maps, other_base)) {
         TRACE(">>> Not invalidating at base "
@@ -538,46 +582,22 @@ class MemoryContentTable
               << " (based on its map)");
         continue;
       }
-      for (auto it = base_keys.second.with_offsets.begin();
-           it != base_keys.second.with_offsets.end();) {
-        Key key = *it;
-        // It's important to remove with RemoveAt before invalidating the key,
-        // otherwise OnValueChange will remove {key} from {base_keys}, which
-        // will invalidate {it}.
-        it = base_keys.second.with_offsets.RemoveAt(it);
-        TRACE(">>> Invalidating " << key.data().mem);
-        InvalidateMutable(key);
-      }
-      for (auto it = base_keys.second.with_indices.begin();
-           it != base_keys.second.with_indices.end();) {
-        Key key = *it;
-        it = base_keys.second.with_indices.RemoveAt(it);
-        TRACE(">>> Invalidating " << key.data().mem);
-        InvalidateMutable(key);
-      }
+      InvalidateBase(base_data);
+      DCHECK(!maybe_aliasing_bases_.Contains(base_data));
     }
   }
 
   void InvalidateEverything() {
-    for (auto& base_keys : base_keys_) {
-      for (auto it = base_keys.second.with_offsets.begin();
-           it != base_keys.second.with_offsets.end();) {
-        Key key = *it;
-        // It's important to remove with RemoveAt before invalidating the key,
-        // otherwise OnValueChange will remove {key} from {base_keys}, which
-        // will invalidate {it}.
-        it = base_keys.second.with_offsets.RemoveAt(it);
-        TRACE(">>> Invalidating " << key.data().mem);
-        InvalidateMutable(key);
-      }
-      for (auto it = base_keys.second.with_indices.begin();
-           it != base_keys.second.with_indices.end();) {
-        Key key = *it;
-        it = base_keys.second.with_indices.RemoveAt(it);
-        TRACE(">>> Invalidating " << key.data().mem);
-        InvalidateMutable(key);
-      }
+    InvalidateMaybeAliasing();
+    for (BaseData* base_data : non_aliasing_bases_) {
+      DCHECK(!base_data->empty());
+      DCHECK(!maybe_aliasing_bases_.Contains(base_data));
+      DCHECK(non_aliasing_objects_.Get(base_data->base));
+      InvalidateBase(base_data);
+      DCHECK(!non_aliasing_bases_.Contains(base_data));
     }
+    DCHECK(maybe_aliasing_bases_.empty());
+    DCHECK(non_aliasing_bases_.empty());
   }
 
   MemorySlotValue Find(const LoadOp& load) {
@@ -654,22 +674,33 @@ class MemoryContentTable
 #endif
 
   void InvalidatePotentialLoadedStringMaps() {
-    constexpr int kMapOffset = offsetof(HeapObject, map_);
-    auto offset_keys = offset_keys_.find(kMapOffset);
-    if (offset_keys == offset_keys_.end()) return;
-    for (auto it = offset_keys->second.begin();
-         it != offset_keys->second.end();) {
-      Key key = *it;
-      DCHECK_EQ(kMapOffset, key.data().mem.offset);
-      DCHECK(!key.data().mem.index.valid());
-      if (!object_maps_.Get(key.data().mem.base).could_be_string()) {
-        ++it;
-        continue;
-      }
-      it = offset_keys->second.RemoveAt(it);
-      TRACE(">>>> InvalidateAtOffset: invalidating " << key.data().mem);
-      InvalidateMutable(key);
+    // TODO(dmercadier): Maintain a separate list of keys whose base could be a
+    // string (once `object_maps_` is change-tracking) so we don't iterate over
+    // map keys that can't be strings.
+    auto invalidate_list =
+        [&](v8::base::DoublyThreadedList<Key, OffsetListTraits>& list,
+            bool expected_non_aliasing) {
+          for (auto it = list.begin(); it != list.end();) {
+            Key key = *it;
+            DCHECK_EQ(kMapOffset, key.data().mem.offset);
+            DCHECK(!key.data().mem.index.valid());
+            DCHECK_EQ(non_aliasing_objects_.Get(key.data().mem.base),
+                      expected_non_aliasing);
+            if (!object_maps_.Get(key.data().mem.base).could_be_string()) {
+              ++it;
+              continue;
+            }
+            it = list.RemoveAt(it);
+            TRACE(">>>> InvalidatePotentialLoadedStringMaps: invalidating "
+                  << key.data().mem);
+            InvalidateMutable(key);
+          }
+        };
+    if (auto offset_keys = offset_keys_.find(kMapOffset);
+        offset_keys != offset_keys_.end()) {
+      invalidate_list(offset_keys->second, /*expected_non_aliasing=*/false);
     }
+    invalidate_list(non_aliasing_map_keys_, /*expected_non_aliasing=*/true);
   }
 
   OpIndex ResolveBase(OpIndex base) {
@@ -680,6 +711,10 @@ class MemoryContentTable
   }
 
  private:
+  friend class NonAliasingObjectsTable;
+
+  static constexpr int kMapOffset = offsetof(HeapObject, map_);
+
   // To avoid pathological execution times, we cap the maximum number of
   // keys we track. This is safe, because *not* tracking objects (even
   // though we could) only makes us miss out on possible optimizations.
@@ -687,6 +722,70 @@ class MemoryContentTable
   // execution time in check. One example of a test case can be found in
   // crbug.com/v8/14370.
   static constexpr size_t kMaxKeys = 10000;
+
+  // `offset_keys_` and `index_keys_` only hold potentially-aliasing keys (while
+  // `non_aliasing_map_keys_` holds non-aliasing keys at `kMapOffset`), so keys
+  // must be moved when a base's aliasing status changes.
+  void OnAliasingChange(OpIndex base, bool became_non_aliasing) {
+    auto it = base_keys_.find(base);
+    if (it == base_keys_.end()) return;
+    BaseData* base_data = it->second;
+    if (base_data->empty()) return;
+
+    if (became_non_aliasing) {
+      // Transitioned from maybe-aliasing to non-aliasing (via snapshot
+      // rollback/replay).
+      DCHECK(maybe_aliasing_bases_.Contains(base_data));
+      DCHECK(!non_aliasing_bases_.Contains(base_data));
+      maybe_aliasing_bases_.Remove(base_data);
+      non_aliasing_bases_.Add(base_data);
+      for (Key key : base_data->with_offsets) {
+        v8::base::DoublyThreadedList<Key, OffsetListTraits>::Remove(key);
+        if (key.data().mem.offset == kMapOffset) {
+          non_aliasing_map_keys_.PushFront(key);
+        }
+      }
+      for (Key key : base_data->with_indices) {
+        v8::base::DoublyThreadedList<Key, OffsetListTraits>::Remove(key);
+      }
+    } else {
+      // Transitioned from non-aliasing to maybe-aliasing (escaped or merged).
+      DCHECK(non_aliasing_bases_.Contains(base_data));
+      DCHECK(!maybe_aliasing_bases_.Contains(base_data));
+      non_aliasing_bases_.Remove(base_data);
+      maybe_aliasing_bases_.Add(base_data);
+      for (Key key : base_data->with_offsets) {
+        if (key.data().mem.offset == kMapOffset) {
+          v8::base::DoublyThreadedList<Key, OffsetListTraits>::Remove(key);
+        }
+        offset_keys_[key.data().mem.offset].PushFront(key);
+      }
+      for (Key key : base_data->with_indices) {
+        index_keys_.PushFront(key);
+      }
+    }
+  }
+
+  void InvalidateBase(BaseData* base_data) {
+    DCHECK(!base_data->empty());
+    for (auto it = base_data->with_offsets.begin();
+         it != base_data->with_offsets.end();) {
+      Key key = *it;
+      // It's important to remove with RemoveAt before invalidating the key,
+      // otherwise OnValueChange will remove {key} from {base_data}, which
+      // will invalidate {it}.
+      it = base_data->with_offsets.RemoveAt(it);
+      TRACE(">>> Invalidating " << key.data().mem);
+      InvalidateMutable(key);
+    }
+    for (auto it = base_data->with_indices.begin();
+         it != base_data->with_indices.end();) {
+      Key key = *it;
+      it = base_data->with_indices.RemoveAt(it);
+      TRACE(">>> Invalidating " << key.data().mem);
+      InvalidateMutable(key);
+    }
+  }
 
   void InvalidateMutable(Key key) {
     DCHECK(Get(key).has_mutable_value());
@@ -745,12 +844,7 @@ class MemoryContentTable
          it != offset_keys->second.end();) {
       Key key = *it;
       DCHECK_EQ(offset, key.data().mem.offset);
-      // It can overwrite previous stores to any base (except non-aliasing
-      // ones).
-      if (non_aliasing_objects_.Get(key.data().mem.base)) {
-        ++it;
-        continue;
-      }
+      DCHECK(!non_aliasing_objects_.Get(key.data().mem.base));
       if (!BasesCouldAlias(base, base_maps, key)) {
         TRACE(">>>> InvalidateAtOffset: not invalidating thanks for maps: "
               << key.data().mem);
@@ -780,66 +874,112 @@ class MemoryContentTable
   void AddKeyInBaseOffsetMaps(Key key) {
     // Inserting in {base_keys_}.
     OpIndex base = key.data().mem.base;
-    auto base_keys = base_keys_.find(base);
-    if (base_keys != base_keys_.end()) {
-      if (key.data().mem.index.valid()) {
-        base_keys->second.with_indices.PushFront(key);
-      } else {
-        base_keys->second.with_offsets.PushFront(key);
+    BaseData* base_data = key.data().base_data;
+    if (base_data == nullptr) {
+      auto [it, inserted] = base_keys_.try_emplace(base, nullptr);
+      if (inserted) {
+        it->second = zone()->New<BaseData>(base);
       }
+      base_data = it->second;
+      key.data().base_data = base_data;
+    }
+    bool was_empty = base_data->empty();
+    if (key.data().mem.index.valid()) {
+      base_data->with_indices.PushFront(key);
     } else {
-      BaseData data;
-      if (key.data().mem.index.valid()) {
-        data.with_indices.PushFront(key);
-      } else {
-        data.with_offsets.PushFront(key);
-      }
-      base_keys_.insert({base, std::move(data)});
+      base_data->with_offsets.PushFront(key);
     }
 
-    if (key.data().mem.index.valid()) {
-      // Inserting in {index_keys_}.
-      index_keys_.PushFront(key);
-    } else {
-      // Inserting in {offset_keys_}.
-      int offset = key.data().mem.offset;
-      auto offset_keys = offset_keys_.find(offset);
-      if (offset_keys != offset_keys_.end()) {
-        offset_keys->second.PushFront(key);
+    bool is_maybe_aliasing;
+    if (was_empty) {
+      is_maybe_aliasing = !non_aliasing_objects_.Get(base);
+      if (is_maybe_aliasing) {
+        DCHECK(!maybe_aliasing_bases_.Contains(base_data));
+        maybe_aliasing_bases_.Add(base_data);
       } else {
-        v8::base::DoublyThreadedList<Key, OffsetListTraits> list;
-        list.PushFront(key);
-        offset_keys_.insert({offset, std::move(list)});
+        DCHECK(!non_aliasing_bases_.Contains(base_data));
+        non_aliasing_bases_.Add(base_data);
       }
+    } else {
+      is_maybe_aliasing = maybe_aliasing_bases_.Contains(base_data);
+      DCHECK_EQ(is_maybe_aliasing, !non_aliasing_objects_.Get(base));
+      DCHECK_NE(is_maybe_aliasing, non_aliasing_bases_.Contains(base_data));
+    }
+
+    if (is_maybe_aliasing) {
+      if (key.data().mem.index.valid()) {
+        // Inserting in {index_keys_}.
+        index_keys_.PushFront(key);
+      } else {
+        // Inserting in {offset_keys_}.
+        offset_keys_[key.data().mem.offset].PushFront(key);
+      }
+    } else if (!key.data().mem.index.valid() &&
+               key.data().mem.offset == kMapOffset) {
+      non_aliasing_map_keys_.PushFront(key);
     }
   }
 
   void RemoveKeyFromBaseOffsetMaps(Key key) {
-    // Removing from {base_keys_}.
+    // Removing from {base_keys_} and
+    // {offset_keys_}/{index_keys_}/{non_aliasing_map_keys_}.
     v8::base::DoublyThreadedList<Key, BaseListTraits>::Remove(key);
     v8::base::DoublyThreadedList<Key, OffsetListTraits>::Remove(key);
+    BaseData* base_data = key.data().base_data;
+    DCHECK_NOT_NULL(base_data);
+    if (base_data->empty()) {
+      bool is_maybe_aliasing = maybe_aliasing_bases_.Contains(base_data);
+      DCHECK_EQ(is_maybe_aliasing,
+                !non_aliasing_objects_.Get(key.data().mem.base));
+      DCHECK_NE(is_maybe_aliasing, non_aliasing_bases_.Contains(base_data));
+      if (is_maybe_aliasing) {
+        maybe_aliasing_bases_.Remove(base_data);
+      } else {
+        non_aliasing_bases_.Remove(base_data);
+      }
+    }
   }
 
-  SparseOpIndexSnapshotTable<bool>& non_aliasing_objects_;
+  NonAliasingObjectsTable& non_aliasing_objects_;
   SparseOpIndexSnapshotTable<MapMaskAndOr>& object_maps_;
   FixedOpIndexSidetable<Replacement>& replacements_;
 
   // A map containing all of the keys, for fast lookup of a specific
   // MemoryAddress.
   ZoneAbslFlatHashMap<MemoryAddress, Key> all_keys_;
-  // Map from base OpIndex to mutable keys associated with this base.
-  ZoneAbslFlatHashMap<OpIndex, BaseData> base_keys_;
-  // Map from offsets to mutable keys associated with this offset.
+  // Map from base OpIndex to Zone-allocated BaseData tracking mutable keys at
+  // this base. Zone allocation provides pointer stability across `base_keys_`
+  // rehashes (for `KeyData::base_data` and the intrusive sets) and keeps
+  // removed entries alive during `ZoneIntrusiveSet` iteration.
+  ZoneAbslFlatHashMap<OpIndex, BaseData*> base_keys_;
+  // Map from offsets to active mutable maybe-aliasing keys at this offset.
   ZoneAbslFlatHashMap<int, v8::base::DoublyThreadedList<Key, OffsetListTraits>>
       offset_keys_;
 
-  // List of all mutable keys that have a valid index.
+  // List of all active mutable maybe-aliasing keys that have a valid index.
   v8::base::DoublyThreadedList<Key, OffsetListTraits> index_keys_;
+  // List of active mutable non-aliasing keys at `HeapObject::map_` offset
+  // (reusing the `OffsetListTraits` links, which are otherwise unused for
+  // non-aliasing keys). Scavenger can shortcut young non-aliasing ConsStrings
+  // in-place on `can_allocate` ops, so `InvalidatePotentialLoadedStringMaps`
+  // must check these alongside `offset_keys_[kMapOffset]`.
+  v8::base::DoublyThreadedList<Key, OffsetListTraits> non_aliasing_map_keys_;
+  // Disjoint sets of maybe-aliasing and non-aliasing bases that currently have
+  // at least one active mutable key.
+  ZoneIntrusiveSet<BaseData*, GetMaybeAliasingBaseIndex> maybe_aliasing_bases_;
+  ZoneIntrusiveSet<BaseData*, GetNonAliasingBaseIndex> non_aliasing_bases_;
 };
+
+inline void NonAliasingObjectsTable::OnValueChange(Key key, bool old_value,
+                                                   bool new_value) {
+  DCHECK_NE(old_value, new_value);
+  DCHECK_NOT_NULL(memory_);
+  memory_->OnAliasingChange(key.data(), new_value);
+}
 
 class V8_EXPORT_PRIVATE LateLoadEliminationAnalyzer {
  public:
-  using AliasTable = SparseOpIndexSnapshotTable<bool>;
+  using AliasTable = NonAliasingObjectsTable;
   using AliasKey = AliasTable::Key;
   using AliasSnapshot = AliasTable::Snapshot;
 

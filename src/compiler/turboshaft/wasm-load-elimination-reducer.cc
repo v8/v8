@@ -667,21 +667,11 @@ bool WasmLoadEliminationAnalyzer::BeginBlock(const Block* block) {
   constexpr int kForwardEdgeOffset = 1;
 
   bool loop_needs_revisit = false;
-  // Start a new snapshot for this block by merging information from
-  // predecessors.
-  auto merge_aliases = [&](AliasKey key,
-                           base::Vector<const bool> predecessors) -> bool {
-    if (for_loop_revisit && predecessors[kForwardEdgeOffset] &&
-        !predecessors[kBackedgeOffset]) {
-      // The backedge doesn't think that {key} is no-alias, but the loop
-      // header previously thought it was --> need to revisit.
-      loop_needs_revisit = true;
-    }
-    return base::all_of(predecessors);
-  };
-  non_aliasing_objects_.StartNewSnapshot(
-      base::VectorOf(predecessor_alias_snapshots_), merge_aliases);
-
+  // Switch {memory_} before {non_aliasing_objects_} so rolling back
+  // branch-/loop-local allocations clears their keys before their aliasing
+  // bit reverts to false (avoiding transient `offset_keys_` insertions in
+  // `OnAliasingChange`).
+  //
   // Merging for {memory_} means setting values to Invalid unless all
   // predecessors have the same value.
   // TODO(dmercadier): we could insert of Phis during the pass to merge existing
@@ -701,6 +691,19 @@ bool WasmLoadEliminationAnalyzer::BeginBlock(const Block* block) {
   };
   memory_.StartNewSnapshot(base::VectorOf(predecessor_memory_snapshots_),
                            merge_memory);
+
+  auto merge_aliases = [&](AliasKey key,
+                           base::Vector<const bool> predecessors) -> bool {
+    if (for_loop_revisit && predecessors[kForwardEdgeOffset] &&
+        !predecessors[kBackedgeOffset]) {
+      // The backedge doesn't think that {key} is no-alias, but the loop
+      // header previously thought it was --> need to revisit.
+      loop_needs_revisit = true;
+    }
+    return base::all_of(predecessors);
+  };
+  non_aliasing_objects_.StartNewSnapshot(
+      base::VectorOf(predecessor_alias_snapshots_), merge_aliases);
 
   if constexpr (for_loop_revisit) {
     phi_replacements_backups_.clear();

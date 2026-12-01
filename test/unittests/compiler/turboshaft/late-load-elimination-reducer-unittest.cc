@@ -912,6 +912,295 @@ TEST_F(LateLoadEliminationReducerTest,
   }
 }
 
+TEST_F(LateLoadEliminationReducerTest, NonAliasingObjectEscapesAcrossBranches) {
+  auto test = CreateFromGraph(
+      base::VectorOf({RegisterRepresentation::Tagged(),
+                      RegisterRepresentation::Word32(),
+                      RegisterRepresentation::Word32()}),
+      [](auto& Asm) {
+        V<HeapObject> other = Asm.template GetParameter<HeapObject>(0);
+        V<Word32> val = Asm.template GetParameter<Word32>(1);
+        V<Word32> cond = Asm.template GetParameter<Word32>(2);
+
+        constexpr auto kInt32 = MemoryRepresentation::Int32();
+        constexpr auto kTagged = MemoryRepresentation::AnyTagged();
+        constexpr auto kLoadKind = LoadOp::Kind::TaggedBase();
+        constexpr auto kStoreKind = StoreOp::Kind::TaggedBase();
+
+        auto alloc = __ template Allocate<HeapObject>(
+            24, AllocationType::kYoung, AllocationAlignment::kTaggedAligned);
+        V<HeapObject> fresh = __ FinishInitialization(std::move(alloc));
+        __ Store(fresh, val, kStoreKind, kInt32,
+                 WriteBarrierKind::kNoWriteBarrier, 8);
+        // Second field stays live across the offset-8 invalidation below so
+        // `fresh`'s `BaseData` is never emptied and `WritingCall` directly
+        // tests `OnAliasingChange(fresh, false)` adding `fresh` to
+        // `maybe_aliasing_bases_` at the merge.
+        __ Store(fresh, val, kStoreKind, kInt32,
+                 WriteBarrierKind::kNoWriteBarrier, 12);
+
+        auto WritingCall = [&]() {
+          __ template CallBuiltin<builtin::FindOrderedHashMapEntry>(
+              Asm.context(), {.table = other, .key = other});
+        };
+
+        V<Word32> if_after_store, else_after_store_and_call;
+        IF (cond) {
+          // Branch-local allocation whose keys are cleared before its aliasing
+          // bit reverts when switching to `ELSE`.
+          auto local_alloc = __ template Allocate<HeapObject>(
+              16, AllocationType::kYoung, AllocationAlignment::kTaggedAligned);
+          V<HeapObject> local = __ FinishInitialization(std::move(local_alloc));
+          __ Store(local, val, kStoreKind, kInt32,
+                   WriteBarrierKind::kNoWriteBarrier, 8);
+
+          // Escape `fresh` into `other` so `fresh` becomes maybe-aliasing.
+          __ Store(other, fresh, kStoreKind, kTagged,
+                   WriteBarrierKind::kFullWriteBarrier, 16);
+          __ Store(other, __ Word32Constant(20), kStoreKind, kInt32,
+                   WriteBarrierKind::kNoWriteBarrier, 8);
+          C(if_after_store) = __ Load(fresh, kLoadKind, kInt32, 8);
+          // Re-store `val` so both branches agree on `fresh@8` at the merge.
+          __ Store(fresh, val, kStoreKind, kInt32,
+                   WriteBarrierKind::kNoWriteBarrier, 8);
+        } ELSE {
+          // Rollback must restore `fresh` to non-aliasing, keeping `fresh@8`
+          // valid across both maybe-aliasing stores and calls.
+          __ Store(other, __ Word32Constant(30), kStoreKind, kInt32,
+                   WriteBarrierKind::kNoWriteBarrier, 8);
+          WritingCall();
+          C(else_after_store_and_call) = __ Load(fresh, kLoadKind, kInt32, 8);
+        }
+        V<Word32> branch_phi =
+            __ Phi(base::VectorOf({if_after_store, else_after_store_and_call}),
+                   RegisterRepresentation::Word32());
+
+        // At the merge, `fresh@8 == val` and `fresh@12 == val`, while `fresh`
+        // is now maybe-aliasing.
+        V<Word32> C(merged_before_store) = __ Load(fresh, kLoadKind, kInt32, 8);
+        __ Store(other, __ Word32Constant(40), kStoreKind, kInt32,
+                 WriteBarrierKind::kNoWriteBarrier, 8);
+        V<Word32> C(merged_after_store) = __ Load(fresh, kLoadKind, kInt32, 8);
+
+        // `fresh@12` is still active from before `IF (cond)`; `WritingCall`
+        // must invalidate it via `maybe_aliasing_bases_`.
+        WritingCall();
+        V<Word32> C(merged_after_call) = __ Load(fresh, kLoadKind, kInt32, 12);
+
+        __ Return(
+            __ Word32Constant(0),
+            base::VectorOf<OpIndex>({branch_phi, merged_before_store,
+                                     merged_after_store, merged_after_call}));
+      });
+
+  test.Run<LateLoadEliminationReducer>();
+
+  EXPECT_NE(test.GetCapturedAs<LoadOp>("if_after_store"), nullptr);
+  EXPECT_NE(test.GetCapturedAs<LoadOp>("merged_after_store"), nullptr);
+  EXPECT_NE(test.GetCapturedAs<LoadOp>("merged_after_call"), nullptr);
+  if (!LATE_LOAD_ELIM_VERIFY) {
+    EXPECT_TRUE(test.GetCapture("else_after_store_and_call").IsEmpty());
+    EXPECT_TRUE(test.GetCapture("merged_before_store").IsEmpty());
+  }
+}
+
+TEST_F(LateLoadEliminationReducerTest,
+       NonAliasingIndexedStoreSurvivesMaybeAliasingOffsetStore) {
+  auto test = CreateFromGraph(
+      base::VectorOf(
+          {RegisterRepresentation::Tagged(), RegisterRepresentation::WordPtr(),
+           RegisterRepresentation::Word32(), RegisterRepresentation::Word32()}),
+      [](auto& Asm) {
+        V<HeapObject> other = Asm.template GetParameter<HeapObject>(0);
+        V<WordPtr> index = Asm.template GetParameter<WordPtr>(1);
+        V<Word32> val = Asm.template GetParameter<Word32>(2);
+        V<Word32> cond = Asm.template GetParameter<Word32>(3);
+
+        constexpr auto kInt32 = MemoryRepresentation::Int32();
+        constexpr auto kTagged = MemoryRepresentation::AnyTagged();
+        constexpr auto kLoadKind = LoadOp::Kind::TaggedBase();
+        constexpr auto kStoreKind = StoreOp::Kind::TaggedBase();
+
+        auto alloc = __ template Allocate<HeapObject>(
+            32, AllocationType::kYoung, AllocationAlignment::kTaggedAligned);
+        V<HeapObject> fresh = __ FinishInitialization(std::move(alloc));
+
+        __ Store(fresh, index, val, kStoreKind, kInt32,
+                 WriteBarrierKind::kNoWriteBarrier, 8,
+                 kInt32.SizeInBytesLog2());
+
+        V<Word32> if_after_escape, else_before_escape;
+        IF (cond) {
+          // Once `fresh` escapes, a maybe-aliasing constant-offset store must
+          // invalidate its indexed entry via `index_keys_`.
+          __ Store(other, fresh, kStoreKind, kTagged,
+                   WriteBarrierKind::kFullWriteBarrier, 16);
+          __ Store(other, __ Word32Constant(20), kStoreKind, kInt32,
+                   WriteBarrierKind::kNoWriteBarrier, 8);
+          C(if_after_escape) = __ Load(fresh, index, kLoadKind, kInt32,
+                                       RegisterRepresentation::Word32(), 8,
+                                       kInt32.SizeInBytesLog2());
+          // Re-store `val` so both branches agree at the merge.
+          __ Store(fresh, index, val, kStoreKind, kInt32,
+                   WriteBarrierKind::kNoWriteBarrier, 8,
+                   kInt32.SizeInBytesLog2());
+        } ELSE {
+          // Rollback removes `fresh[index]` from `index_keys_`, so a
+          // maybe-aliasing constant-offset store must not invalidate it.
+          __ Store(other, __ Word32Constant(30), kStoreKind, kInt32,
+                   WriteBarrierKind::kNoWriteBarrier, 8);
+          C(else_before_escape) = __ Load(fresh, index, kLoadKind, kInt32,
+                                          RegisterRepresentation::Word32(), 8,
+                                          kInt32.SizeInBytesLog2());
+        }
+        V<Word32> branch_phi =
+            __ Phi(base::VectorOf({if_after_escape, else_before_escape}),
+                   RegisterRepresentation::Word32());
+
+        // At the merge, `fresh` is maybe-aliasing again, so `fresh[index]` is
+        // back in `index_keys_` and must be invalidated by an offset store.
+        V<Word32> C(merged_before_store) = __ Load(
+            fresh, index, kLoadKind, kInt32, RegisterRepresentation::Word32(),
+            8, kInt32.SizeInBytesLog2());
+        __ Store(other, __ Word32Constant(40), kStoreKind, kInt32,
+                 WriteBarrierKind::kNoWriteBarrier, 8);
+        V<Word32> C(merged_after_store) = __ Load(
+            fresh, index, kLoadKind, kInt32, RegisterRepresentation::Word32(),
+            8, kInt32.SizeInBytesLog2());
+
+        __ Return(__ Word32Constant(0),
+                  base::VectorOf<OpIndex>(
+                      {branch_phi, merged_before_store, merged_after_store}));
+      });
+
+  test.Run<LateLoadEliminationReducer>();
+
+  EXPECT_NE(test.GetCapturedAs<LoadOp>("if_after_escape"), nullptr);
+  EXPECT_NE(test.GetCapturedAs<LoadOp>("merged_after_store"), nullptr);
+  if (!LATE_LOAD_ELIM_VERIFY) {
+    EXPECT_TRUE(test.GetCapture("else_before_escape").IsEmpty());
+    EXPECT_TRUE(test.GetCapture("merged_before_store").IsEmpty());
+  }
+}
+
+TEST_F(LateLoadEliminationReducerTest,
+       NonAliasingStringMapInvalidatedOnCanAllocate) {
+  JSHeapBrokerTestBase broker_base(isolate(), zone());
+  MapRef str_map =
+      MakeRef(broker_base.broker(),
+              broker_base.CanonicalHandle(
+                  isolate()->factory()->cons_one_byte_string_map()));
+  MapRef num_map = MakeRef(
+      broker_base.broker(),
+      broker_base.CanonicalHandle(isolate()->factory()->heap_number_map()));
+  ZoneRefSet<Map> str_maps(str_map);
+  ZoneRefSet<Map> num_maps(num_map);
+
+  auto test = CreateFromGraph(
+      base::VectorOf(
+          {RegisterRepresentation::Tagged(), RegisterRepresentation::Word32()}),
+      [&](auto& Asm) {
+        V<HeapObject> other = Asm.template GetParameter<HeapObject>(0);
+        V<Word32> cond = Asm.template GetParameter<Word32>(1);
+        constexpr int kMapOffset = offsetof(HeapObject, map_);
+        constexpr auto kMapRep = MemoryRepresentation::TaggedPointer();
+        constexpr auto kLoadKind = LoadOp::Kind::TaggedBase();
+        constexpr auto kStoreKind = StoreOp::Kind::TaggedBase();
+
+        auto str_alloc = __ template Allocate<ConsString>(
+            sizeof(ConsString), AllocationType::kYoung,
+            AllocationAlignment::kTaggedAligned);
+        V<ConsString> fresh_str = __ FinishInitialization(std::move(str_alloc));
+        auto num_alloc = __ template Allocate<HeapNumber>(
+            sizeof(HeapNumber), AllocationType::kYoung,
+            AllocationAlignment::kTaggedAligned);
+        V<HeapNumber> fresh_num = __ FinishInitialization(std::move(num_alloc));
+
+        // Store both maps after both allocations so both entries are live in
+        // `non_aliasing_map_keys_` when `dummy_alloc` triggers invalidation.
+        __ Store(fresh_str, __ HeapConstant(str_map.object()), kStoreKind,
+                 kMapRep, WriteBarrierKind::kNoWriteBarrier, kMapOffset);
+        __ AssumeMap(fresh_str, str_maps);
+        __ Store(fresh_num, __ HeapConstant(num_map.object()), kStoreKind,
+                 kMapRep, WriteBarrierKind::kNoWriteBarrier, kMapOffset);
+        __ AssumeMap(fresh_num, num_maps);
+
+        // An intervening allocation (`can_allocate`) can trigger Scavenger,
+        // which may shortcut a young non-aliasing ConsString in-place.
+        auto dummy_alloc = __ template Allocate<HeapObject>(
+            16, AllocationType::kYoung, AllocationAlignment::kTaggedAligned);
+        V<HeapObject> dummy = __ FinishInitialization(std::move(dummy_alloc));
+
+        V<Map> C(str_map_after_alloc) =
+            __ Load(fresh_str, kLoadKind, kMapRep, kMapOffset);
+        V<Map> C(num_map_after_alloc) =
+            __ Load(fresh_num, kLoadKind, kMapRep, kMapOffset);
+
+        // Also test `non_aliasing_map_keys_` across escape + rollback.
+        auto str_alloc2 = __ template Allocate<ConsString>(
+            sizeof(ConsString), AllocationType::kYoung,
+            AllocationAlignment::kTaggedAligned);
+        V<ConsString> fresh_str2 =
+            __ FinishInitialization(std::move(str_alloc2));
+        __ Store(fresh_str2, __ HeapConstant(str_map.object()), kStoreKind,
+                 kMapRep, WriteBarrierKind::kNoWriteBarrier, kMapOffset);
+
+        V<Map> if_map, if_map_after_store, else_map_after_store, else_map;
+        V<HeapObject> if_dummy, else_dummy;
+        IF (cond) {
+          // Escape moves `fresh_str2@kMapOffset` to `offset_keys_`.
+          __ Store(other, fresh_str2, kStoreKind,
+                   MemoryRepresentation::AnyTagged(),
+                   WriteBarrierKind::kFullWriteBarrier, 16);
+          C(if_map) = __ Load(fresh_str2, kLoadKind, kMapRep, kMapOffset);
+          // A maybe-aliasing map store must invalidate `fresh_str2@kMapOffset`
+          // via `offset_keys_[kMapOffset]`.
+          __ Store(other, __ HeapConstant(num_map.object()), kStoreKind,
+                   kMapRep, WriteBarrierKind::kNoWriteBarrier, kMapOffset);
+          C(if_map_after_store) =
+              __ Load(fresh_str2, kLoadKind, kMapRep, kMapOffset);
+          if_dummy = dummy;
+        } ELSE {
+          // Rollback moves `fresh_str2@kMapOffset` back out of
+          // `offset_keys_[kMapOffset]` and into `non_aliasing_map_keys_`: a
+          // maybe-aliasing map store must NOT invalidate it, while an
+          // allocation MUST still invalidate it.
+          __ Store(other, __ HeapConstant(num_map.object()), kStoreKind,
+                   kMapRep, WriteBarrierKind::kNoWriteBarrier, kMapOffset);
+          C(else_map_after_store) =
+              __ Load(fresh_str2, kLoadKind, kMapRep, kMapOffset);
+          auto dummy_alloc2 = __ template Allocate<HeapObject>(
+              16, AllocationType::kYoung, AllocationAlignment::kTaggedAligned);
+          else_dummy = __ FinishInitialization(std::move(dummy_alloc2));
+          C(else_map) = __ Load(fresh_str2, kLoadKind, kMapRep, kMapOffset);
+        }
+        V<Map> branch_phi1 =
+            __ Phi(base::VectorOf({if_map, else_map_after_store}),
+                   RegisterRepresentation::Tagged());
+        V<Map> branch_phi2 =
+            __ Phi(base::VectorOf({if_map_after_store, else_map}),
+                   RegisterRepresentation::Tagged());
+        V<HeapObject> dummy_phi = __ Phi(base::VectorOf({if_dummy, else_dummy}),
+                                         RegisterRepresentation::Tagged());
+
+        __ Return(__ Word32Constant(0),
+                  base::VectorOf<OpIndex>(
+                      {dummy, dummy_phi, str_map_after_alloc,
+                       num_map_after_alloc, branch_phi1, branch_phi2}));
+      });
+
+  test.Run<LateLoadEliminationReducer>();
+
+  EXPECT_NE(test.GetCapturedAs<LoadOp>("str_map_after_alloc"), nullptr);
+  EXPECT_NE(test.GetCapturedAs<LoadOp>("if_map_after_store"), nullptr);
+  EXPECT_NE(test.GetCapturedAs<LoadOp>("else_map"), nullptr);
+  if (!LATE_LOAD_ELIM_VERIFY) {
+    EXPECT_TRUE(test.GetCapture("num_map_after_alloc").IsEmpty());
+    EXPECT_TRUE(test.GetCapture("if_map").IsEmpty());
+    EXPECT_TRUE(test.GetCapture("else_map_after_store").IsEmpty());
+  }
+}
+
 #if V8_ENABLE_WEBASSEMBLY
 
 class WasmLateLoadEliminationReducerTest
@@ -1189,6 +1478,39 @@ TEST_F(WasmLateLoadEliminationReducerTest, WasmInterveningAtomicStore) {
 
   // No load elimination if there exists an intervening atomic store.
   ASSERT_NE(load1, nullptr);
+}
+
+TEST_F(WasmLateLoadEliminationReducerTest,
+       WasmInterveningAtomicStoreInvalidatesFreshObject) {
+  auto test = CreateFromGraph(
+      1,
+      [](auto& Asm) {
+        V<HeapObject> fresh = __ FinishInitialization(
+            __ Allocate(16, AllocationType::kSharedOld,
+                        AllocationAlignment::kTaggedAligned));
+
+        __ Store(fresh, {}, __ Word32Constant(42), StoreOp::Kind::TaggedBase(),
+                 MemoryRepresentation::Int32(),
+                 WriteBarrierKind::kNoWriteBarrier, 4);
+
+        // Atomic store triggers `InvalidateEverything()`, which must also
+        // invalidate active entries in `non_aliasing_bases_`.
+        __ Store(Asm.GetParameter(0), {}, __ Word32Constant(1),
+                 StoreOp::Kind::TaggedBase().Atomic(AtomicMemoryOrder::kSeqCst),
+                 MemoryRepresentation::Int32(),
+                 WriteBarrierKind::kNoWriteBarrier, 8);
+
+        V<Word32> C(load_fresh) = __ Load(fresh, {}, LoadOp::Kind::TaggedBase(),
+                                          MemoryRepresentation::Int32(),
+                                          RegisterRepresentation::Word32(), 4);
+
+        __ Return(__ Word32Constant(0), base::VectorOf<OpIndex>({load_fresh}));
+      },
+      /* is_wasm */ true);
+
+  test.Run<LateLoadEliminationReducer>();
+
+  ASSERT_NE(test.GetCapturedAs<LoadOp>("load_fresh"), nullptr);
 }
 
 TEST_F(WasmLateLoadEliminationReducerTest, WasmInterveningAtomicLoad) {
@@ -1801,6 +2123,215 @@ TEST_F(WasmLoadEliminationReducerTest,
   // Non-shared struct loads can still be eliminated across a memory barrier.
   if (!LATE_LOAD_ELIM_VERIFY) {
     ASSERT_TRUE(test.GetCapture("get1").IsEmpty());
+  }
+}
+
+TEST_F(WasmLoadEliminationReducerTest,
+       WasmNonAliasingStructEscapesAcrossBranches) {
+  wasm::StructType* struct_type = SetupModule(SharedFlag{false});
+  wasm::WasmGlobal global{
+      .type = wasm::ValueType::RefNull({0}, SharedFlag{false},
+                                       wasm::RefTypeKind::kStruct),
+      .mutability = true,
+      .index_in_buffer = 0};
+  const TSCallDescriptor* writing_call_desc = TSCallDescriptor::Create(
+      Linkage::GetStubCallDescriptor(zone(), VoidDescriptor{}, 0,
+                                     CallDescriptor::kNoFlags,
+                                     Operator::kNoProperties),
+      CanThrow{false}, LazyDeoptOnThrow{false}, zone());
+
+  auto test = CreateFromGraph(
+      base::VectorOf(
+          {RegisterRepresentation::Tagged(), RegisterRepresentation::Word32()}),
+      [struct_type, &global, writing_call_desc](auto& Asm) {
+        V<WasmStructNullable> other =
+            Asm.template GetParameter<WasmStructNullable>(0);
+        V<Word32> cond = Asm.template GetParameter<Word32>(1);
+        V<Word32> val = __ Word32Constant(10);
+
+        V<WasmStruct> fresh = __ WasmAllocateStruct(
+            Asm.template GetParameter<Map>(0), struct_type, {0});
+        __ StructSet(fresh, val, struct_type, {0}, 0,
+                     CheckForNull::kWithoutNullCheck, {},
+                     WriteBarrierKind::kNoWriteBarrier,
+                     StructSetOp::Kind::kInitialize);
+        // Field 1 stays live across the field-0 invalidation below so
+        // `fresh`'s `BaseData` is never emptied and `WritingCall` directly
+        // tests `OnAliasingChange(fresh, false)` adding `fresh` to
+        // `maybe_aliasing_bases_` at the merge.
+        __ StructSet(fresh, val, struct_type, {0}, 1,
+                     CheckForNull::kWithoutNullCheck, {},
+                     WriteBarrierKind::kNoWriteBarrier,
+                     StructSetOp::Kind::kInitialize);
+
+        auto WritingCall = [&]() {
+          __ Call(Asm.template GetParameter<Code>(0),
+                  OptionalV<LazyFrameState>::Nullopt(), {}, writing_call_desc,
+                  OpEffects().CanCallAnything());
+        };
+
+        V<Word32> if_after_set, else_after_set_and_call;
+        IF (cond) {
+          // Branch-local allocation whose keys are cleared before its aliasing
+          // bit reverts when switching to `ELSE`.
+          V<WasmStruct> local = __ WasmAllocateStruct(
+              Asm.template GetParameter<Map>(0), struct_type, {0});
+          __ StructSet(local, val, struct_type, {0}, 0,
+                       CheckForNull::kWithoutNullCheck, {},
+                       WriteBarrierKind::kNoWriteBarrier,
+                       StructSetOp::Kind::kInitialize);
+
+          // Escape `fresh` via `GlobalSet`.
+          __ GlobalSet(Asm.template GetParameter<WasmTrustedInstanceData>(0),
+                       fresh, &global);
+          __ StructSet(other, __ Word32Constant(20), struct_type, {0}, 0,
+                       CheckForNull::kWithNullCheck, {},
+                       WriteBarrierKind::kNoWriteBarrier,
+                       StructSetOp::Kind::kAssign);
+          C(if_after_set) = V<Word32>::Cast(
+              __ StructGet(fresh, struct_type, {0}, 0, true,
+                           CheckForNull::kWithoutNullCheck, {}));
+          // Re-store `val` so both branches agree on `fresh.0` at the merge.
+          __ StructSet(fresh, val, struct_type, {0}, 0,
+                       CheckForNull::kWithoutNullCheck, {},
+                       WriteBarrierKind::kNoWriteBarrier,
+                       StructSetOp::Kind::kAssign);
+        } ELSE {
+          // Rollback must restore `fresh` to non-aliasing, keeping `fresh.0`
+          // valid across both maybe-aliasing stores and calls.
+          __ StructSet(other, __ Word32Constant(30), struct_type, {0}, 0,
+                       CheckForNull::kWithNullCheck, {},
+                       WriteBarrierKind::kNoWriteBarrier,
+                       StructSetOp::Kind::kAssign);
+          WritingCall();
+          C(else_after_set_and_call) = V<Word32>::Cast(
+              __ StructGet(fresh, struct_type, {0}, 0, true,
+                           CheckForNull::kWithoutNullCheck, {}));
+        }
+        V<Word32> branch_phi =
+            __ Phi(base::VectorOf({if_after_set, else_after_set_and_call}),
+                   RegisterRepresentation::Word32());
+
+        // At the merge, `fresh.0 == val` and `fresh.1 == val`, while `fresh`
+        // is now maybe-aliasing.
+        V<Any> C(merged_before_set) =
+            __ StructGet(fresh, struct_type, {0}, 0, true,
+                         CheckForNull::kWithoutNullCheck, {});
+        __ StructSet(other, __ Word32Constant(40), struct_type, {0}, 0,
+                     CheckForNull::kWithNullCheck, {},
+                     WriteBarrierKind::kNoWriteBarrier,
+                     StructSetOp::Kind::kAssign);
+        V<Any> C(merged_after_set) =
+            __ StructGet(fresh, struct_type, {0}, 0, true,
+                         CheckForNull::kWithoutNullCheck, {});
+
+        // `fresh.1` is still active from before `IF (cond)`; `WritingCall`
+        // must invalidate it via `maybe_aliasing_bases_`.
+        WritingCall();
+        V<Any> C(merged_after_call) =
+            __ StructGet(fresh, struct_type, {0}, 1, true,
+                         CheckForNull::kWithoutNullCheck, {});
+
+        __ Return(
+            __ Word32Constant(0),
+            base::VectorOf<OpIndex>({branch_phi, merged_before_set,
+                                     merged_after_set, merged_after_call}));
+      },
+      module_.get(),
+      wasm::FunctionSig::Build(
+          zone(),
+          {wasm::kWasmI32, wasm::kWasmI32, wasm::kWasmI32, wasm::kWasmI32},
+          {wasm::ValueType::Ref({0}, SharedFlag{false},
+                                wasm::RefTypeKind::kStruct),
+           wasm::kWasmI32}));
+
+  test.Run<WasmLoadEliminationReducer>();
+
+  EXPECT_NE(test.GetCapturedAs<StructGetOp>("if_after_set"), nullptr);
+  EXPECT_NE(test.GetCapturedAs<StructGetOp>("merged_after_set"), nullptr);
+  EXPECT_NE(test.GetCapturedAs<StructGetOp>("merged_after_call"), nullptr);
+  if (!LATE_LOAD_ELIM_VERIFY) {
+    EXPECT_TRUE(test.GetCapture("else_after_set_and_call").IsEmpty());
+    EXPECT_TRUE(test.GetCapture("merged_before_set").IsEmpty());
+  }
+}
+
+TEST_F(WasmLoadEliminationReducerTest,
+       WasmSharedStructInvalidationAcrossBranches) {
+  wasm::StructType* struct_type = SetupModule(SharedFlag{true});
+  auto test = CreateFromGraph(
+      base::VectorOf({RegisterRepresentation::Tagged(),
+                      RegisterRepresentation::Tagged(),
+                      RegisterRepresentation::WordPtr(),
+                      RegisterRepresentation::Word32()}),
+      [struct_type](auto& Asm) {
+        V<WasmStructNullable> param =
+            Asm.template GetParameter<WasmStructNullable>(0);
+        V<WasmStructNullable> other =
+            Asm.template GetParameter<WasmStructNullable>(1);
+        V<WordPtr> raw_addr = Asm.template GetParameter<WordPtr>(2);
+        V<Word32> cond = Asm.template GetParameter<Word32>(3);
+
+        // Load both field 0 and field 1 so `mutable_shared_key_count == 2`.
+        V<Word32> get0 = V<Word32>::Cast(MakeStructGet(Asm, struct_type));
+        V<Word32> get1 =
+            V<Word32>::Cast(__ StructGet(param, struct_type, {0}, 1, true,
+                                         CheckForNull::kWithNullCheck, {}));
+
+        auto AtomicStore = [&]() {
+          __ Store(
+              raw_addr, {}, __ Word32Constant(1),
+              StoreOp::Kind::RawAligned().Atomic(AtomicMemoryOrder::kSeqCst),
+              MemoryRepresentation::Int32(), WriteBarrierKind::kNoWriteBarrier,
+              8);
+        };
+
+        V<Word32> if_get, else_before_atomic, else_after_atomic;
+        IF (cond) {
+          AtomicStore();
+          C(if_get) = V<Word32>::Cast(MakeStructGet(Asm, struct_type));
+        } ELSE {
+          // Rollback restores both shared fields (`mutable_shared_key_count`
+          // == 2). Store field 0 on a separate maybe-aliasing struct `other`
+          // so `param`'s field 0 is invalidated (`2 -> 1`) without being
+          // re-inserted on `param`; `param` must stay in
+          // `mutable_shared_bases_` so `AtomicStore` still invalidates field 1.
+          __ StructSet(other, __ Word32Constant(42), struct_type, {0}, 0,
+                       CheckForNull::kWithNullCheck, {},
+                       WriteBarrierKind::kNoWriteBarrier,
+                       StructSetOp::Kind::kAssign);
+          C(else_before_atomic) =
+              V<Word32>::Cast(__ StructGet(param, struct_type, {0}, 1, true,
+                                           CheckForNull::kWithNullCheck, {}));
+          AtomicStore();
+          C(else_after_atomic) =
+              V<Word32>::Cast(__ StructGet(param, struct_type, {0}, 1, true,
+                                           CheckForNull::kWithNullCheck, {}));
+        }
+        V<Word32> phi1 = __ Phi(base::VectorOf({if_get, else_before_atomic}),
+                                RegisterRepresentation::Word32());
+        V<Word32> phi2 = __ Phi(base::VectorOf({if_get, else_after_atomic}),
+                                RegisterRepresentation::Word32());
+
+        __ Return(__ Word32Constant(0),
+                  base::VectorOf<OpIndex>({get0, get1, phi1, phi2}));
+      },
+      module_.get(),
+      wasm::FunctionSig::Build(
+          zone(),
+          {wasm::kWasmI32, wasm::kWasmI32, wasm::kWasmI32, wasm::kWasmI32},
+          {wasm::ValueType::Ref({0}, SharedFlag{true},
+                                wasm::RefTypeKind::kStruct),
+           wasm::ValueType::Ref({0}, SharedFlag{true},
+                                wasm::RefTypeKind::kStruct),
+           wasm::kWasmI64, wasm::kWasmI32}));
+
+  test.Run<WasmLoadEliminationReducer>();
+
+  EXPECT_NE(test.GetCapturedAs<StructGetOp>("if_get"), nullptr);
+  EXPECT_NE(test.GetCapturedAs<StructGetOp>("else_after_atomic"), nullptr);
+  if (!LATE_LOAD_ELIM_VERIFY) {
+    EXPECT_TRUE(test.GetCapture("else_before_atomic").IsEmpty());
   }
 }
 

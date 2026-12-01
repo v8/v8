@@ -849,8 +849,40 @@ bool LateLoadEliminationAnalyzer::BeginBlock(const Block* block) {
   constexpr int kForwardEdgeOffset = 1;
 
   bool loop_needs_revisit = false;
-  // Start a new snapshot for this block by merging information from
-  // predecessors.
+  // Switch {memory_} before {non_aliasing_objects_} so rolling back
+  // branch-/loop-local allocations clears their keys before their aliasing
+  // bit reverts to false (avoiding transient `offset_keys_`/`index_keys_`
+  // insertions in `OnAliasingChange`).
+  //
+  // Merging for {memory_} means setting values to Invalid unless all
+  // predecessors have the same value, and keeping {is_immutable} only when all
+  // predecessors agree that the slot is immutable.
+  // TODO(dmercadier): we could insert of Phis during the pass to merge existing
+  // information. This is a bit hard, because we are currently in an analyzer
+  // rather than a reducer. Still, we could "prepare" the insertion now and then
+  // really insert them during the Reduce phase of the CopyingPhase.
+  auto merge_memory =
+      [&](MemoryKey key,
+          base::Vector<const MemorySlotValue> predecessors) -> MemorySlotValue {
+    DCHECK(!predecessors.empty());
+    MemorySlotValue merged = predecessors[0];
+    if (merged.valid()) {
+      for (MemorySlotValue pred : predecessors.SubVectorFrom(1)) {
+        merged = merged.Intersect(pred);
+        if (!merged.valid()) break;
+      }
+    }
+    if (for_loop_revisit && merged != predecessors[kForwardEdgeOffset]) {
+      // {key} had a value in the loop header, but the backedge and the forward
+      // edge don't agree on its value, which means that the loop invalidated
+      // some memory data, and thus needs to be revisited.
+      loop_needs_revisit = true;
+    }
+    return merged;
+  };
+  memory_.StartNewSnapshot(base::VectorOf(predecessor_memory_snapshots_),
+                           merge_memory);
+
   auto merge_aliases = [&](AliasKey key,
                            base::Vector<const bool> predecessors) -> bool {
     if (for_loop_revisit && predecessors[kForwardEdgeOffset] &&
@@ -884,35 +916,6 @@ bool LateLoadEliminationAnalyzer::BeginBlock(const Block* block) {
   };
   object_maps_.StartNewSnapshot(base::VectorOf(predecessor_maps_snapshots_),
                                 merge_maps);
-
-  // Merging for {memory_} means setting values to Invalid unless all
-  // predecessors have the same value, and keeping {is_immutable} only when all
-  // predecessors agree that the slot is immutable.
-  // TODO(dmercadier): we could insert of Phis during the pass to merge existing
-  // information. This is a bit hard, because we are currently in an analyzer
-  // rather than a reducer. Still, we could "prepare" the insertion now and then
-  // really insert them during the Reduce phase of the CopyingPhase.
-  auto merge_memory =
-      [&](MemoryKey key,
-          base::Vector<const MemorySlotValue> predecessors) -> MemorySlotValue {
-    DCHECK(!predecessors.empty());
-    MemorySlotValue merged = predecessors[0];
-    if (merged.valid()) {
-      for (MemorySlotValue pred : predecessors.SubVectorFrom(1)) {
-        merged = merged.Intersect(pred);
-        if (!merged.valid()) break;
-      }
-    }
-    if (for_loop_revisit && merged != predecessors[kForwardEdgeOffset]) {
-      // {key} had a value in the loop header, but the backedge and the forward
-      // edge don't agree on its value, which means that the loop invalidated
-      // some memory data, and thus needs to be revisited.
-      loop_needs_revisit = true;
-    }
-    return merged;
-  };
-  memory_.StartNewSnapshot(base::VectorOf(predecessor_memory_snapshots_),
-                           merge_memory);
 
   if (block->IsLoop()) return loop_needs_revisit;
   return false;
