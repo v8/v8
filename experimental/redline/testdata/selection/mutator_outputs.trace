@@ -108,3 +108,13 @@ WasmJsDrive	1	3c1110bad16d326d		noop
 WasmJsDrive	2	3c1110bad16d326d		noop
 WasmJsDrive	3	3c1110bad16d326d		noop
 WasmJsDrive	4	3c1110bad16d326d		noop
+WasmModuleEdit	0	3c1110bad16d326d		noop
+WasmModuleEdit	1	3c1110bad16d326d		noop
+WasmModuleEdit	2	3c1110bad16d326d		noop
+WasmModuleEdit	3	3c1110bad16d326d		noop
+WasmModuleEdit	4	3c1110bad16d326d		noop
+WasmInvalid	0	3c1110bad16d326d		noop
+WasmInvalid	1	3c1110bad16d326d		noop
+WasmInvalid	2	3c1110bad16d326d		noop
+WasmInvalid	3	3c1110bad16d326d		noop
+WasmInvalid	4	3c1110bad16d326d		noop

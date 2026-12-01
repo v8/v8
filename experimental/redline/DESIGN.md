@@ -66,7 +66,7 @@ It is C++ code in the V8 tree, so that the V8 team can own and change it. It bui
 | `corpus/` | The shared corpus and the seed and partner strategies. |
 | `minimizer/` | The minimizer and its reducers. |
 | `engine/` | The configuration, the stages, the fuzzer and its workers, the shared coverage, the crash signatures, the amplify step, the importer, exception salvage and the prelude. |
-| `wasm/` | WebAssembly typing analysis, section and wire editing, opcode tables, typed synthesis, cache and canonicalizer guard. |
+| `wasm/` | WebAssembly typing analysis, section, wire and invalid editing, opcode tables, typed synthesis, cache and canonicalizer guard. |
 | `presets/`, `testdata/` | The presets, and the golden traces of the offline selftest. |
 
 ### 4.2 The fuzzing loop
@@ -237,6 +237,7 @@ The calls then use the receiver (`o.m()`, `get.call(o)`, `new C()`). Thus `this`
 A **mutator** changes a program. Mutators insert generated code (`CodeGen`, `JitStress`, `WasmInsert`, `WasmJsDrive`) or change code in place (`Input`, `Operation`, `Expression`, `PropertyAccessor`, `Call`, `CallSiteStress`, `WasmByteFlip`).
 Other mutators copy code from a partner (`Splice`, `Combine`), change the structure (`Remove`, `Wrap`, `Duplicate`, `Reorder`), or ask the target (`Explore`, `Probing`, `Fixup`).
 `WasmByteFlip` has weight 0 by default and makes blind byte changes to one `WasmBytesLiteral` after the 8-byte header.
+`WasmInvalid` has weight 0 by default and writes a typed invalid `WasmBytesLiteral` inside a guarded try block (`wasm/invalid_edit.h`).
 `WasmInsert` has weight 0 by default and inserts typed instruction sequences into reachable points of one `WasmBytesLiteral` function body.
 It inserts void sequences, transforms the stack top, replaces leaf values or wraps a contiguous instruction span in a control block.
 Each candidate edit goes through `CheckFunctionBody` before `WasmInsert` accepts it.
@@ -253,6 +254,8 @@ REPRL resets also do not remove the isolate listener added by `%EnableCodeLoggin
 The `js-inline` mode (`js_inline_weight` defaults to 0) exercises JS-to-Wasm and Wasm-to-JS inlining, OSR callers, eager deopts, GC roundtrips and well-known imports.
 `WasmJsDrive` stops early when existing modules, Wasm bytes or driver blocks exceed the `max_program_*` tunables.
 REPRL resets also leave `d8.test.FastCAPI` call counters unchanged, so drivers do not read those counters.
+`WasmModuleEdit` has weight 0 by default and applies custom metadata, `stringref`, and subtyping gap edits to one `WasmBytesLiteral` module.
+Each candidate passes full `AnalyzeModule` validation.
 `redline mutate --list` shows the mutators and generators with their weights. A weight of 0 disables a mutator or a generator.
 
 One link of the chain works like this:
@@ -847,7 +850,7 @@ A worker owns its target, its coverage map, its random generator, its isolate fo
 **Bytecode and section edits.** Valid-module mutators and reducers rewrite modules along separate paths:
 
 - **Function-body edits.** `WasmInsert` updates single function bodies. `wasm/wire_edit.cc` builds a candidate body, prepends new RLE local declarations when needed, and updates the LEB128 body length. `wasm/body_edit.cc` (`CheckAndApplyBodyEdit`) rejects bodies larger than `max_body_bytes` and calls `wasm::CheckFunctionBody`. `CheckFunctionBody` runs V8's `ValidateFunctionBody` under `CheckFeaturesForModule(detected)` (excluding un-detected experimental and pre-staged features). Those check features cover shipped, staged, and detected features, plus `stringref` when `stringref_literals` or any `stringref`-family type appears. On `kStale`, `CheckAndApplyBodyEdit` re-analyzes the module once and retries. Once valid, `ReplaceFunctionBodyRange` splices the body and rebuilds the code section framing.
-- **Whole-module edits.** `ApplyModuleSectionEdits` (`wasm/module_edit.cc`) builds section replacements and updates `DataCount` in canonical order, checking candidates with `wasm::AnalyzeModule`.
+- **Whole-module edits.** `WasmModuleEdit` calls `ApplyModuleSectionEdits` (`wasm/module_edit.cc`). It builds replacements, appends, `stringref` additions, `DataCount` updates, and custom sections in canonical order. Each candidate runs through full `wasm::AnalyzeModule` checking before writing back to `WasmBytesLiteral`. (`WasmInvalid` builds intentionally invalid modules via `wasm/invalid_edit.cc` inside guarded JavaScript `try` blocks.)
 
 **JavaScript drivers.** `WasmJsDrive` (`mutators/wasm_js_drive*.cc`) scans the FAST tree for `WasmBytesLiteral` nodes outside `Worker(...)` calls, shuffles them, and runs `wasm::AnalyzeModule`. `ResolveTargetBinding` (`mutators/wasm_drive_helpers.cc`) reuses existing `Uint8Array` or array bindings, hoists inline arrays above enclosing `try` blocks, or clones literals up to `max_inline_clone_bytes`. In `js-inline` mode, `AppendInlineCandidateSuite` (`wasm/inline_edit.h`) appends small inlineable exports and re-analyzes the module before generating caller code.
 
@@ -868,7 +871,7 @@ A worker owns its target, its coverage map, its random generator, its isolate fo
 - **Instruction immediates and `MemArg` flags (`wasm/opcodes.cc`, `wasm/typing_control.cc`).** `RecordingInterface` reports opcodes, offsets, and stack types without decoded immediates. Redline decodes `MemArgInstruction` flags, alignment, memory index, memory order, offset, and lane bytes (`DecodeMemArgInstruction`, `EncodeMemArgInstruction`). It also decodes branch depths and index immediates for slices and rewrites.
 - **FAST JavaScript driver inspection (`mutators/wasm_drive_helpers.cc`).** `ResolveTargetBinding` and `CollectWasmProgramStats` walk FAST instead of executing JS in V8. FAST preserves un-lowered variable declarations, `new WebAssembly.Instance(mod, imp)` sites, `try` blocks, and statement slots for in-place patching.
 
-Every Wasm edit from these secondary parsers still passes V8 checking (`CheckFunctionBody` or `AnalyzeModule`).
+Every Wasm edit from these secondary parsers still passes V8 checking (`CheckFunctionBody` or `AnalyzeModule`), except `WasmInvalid` which injects intentional faults.
 
 ### 14.3 Termination rules and known limits
 
@@ -893,13 +896,14 @@ Every Wasm edit from these secondary parsers still passes V8 checking (`CheckFun
 
 - **`WasmModule` and `V8WasmModule`.** Instantiate modules into fresh local bindings per program without installing persistent global hooks, listeners, or host debuggers.
 - **`WasmInsert`.** Edits only static module wire bytes while keeping `(0 & 0)` wait timeouts, loop bounds, protected globals, and immutable tables intact.
+- **`WasmModuleEdit` and `WasmInvalid`.** `WasmModuleEdit` caps byte growth (`max_module_bytes`). `WasmInvalid` places fault probes inside guarded `try` blocks with `WebAssembly.validate` and guarded `.then` rejection handlers, skipping oversized programs.
 - **`WasmJsDrive`.** Name helpers store fallback bags in null-prototype objects (`MakeNullProtoObject`) and escape UTF-8 names (`OwnPropAccess`, `PropAccess`, `SafeProp`). `GuardedTry`, `IfFunctionGuard`, and async `.catch(() => {})` isolate exceptions. `tier_debug_chance` and `code_logging_chance` default to `0`. `debugger_profiler_weight` (default `0`) binds `setOnProfileEndListener` in one sequence expression with `prof_ready` so `Remove` cannot leak `v8.prof` files. `%RuntimeEvaluateREPL` catches async errors. Workers under `worker_threads_weight` (default `0`) coordinate via bounded `Atomics.wait`, `finally { postMessage(...) }`, and `terminate`/`terminateAndWait`, and `WasmJsDrive` avoids mutating inside `Worker(...)` ASTs. Drivers ignore persistent `d8.test.FastCAPI` counters.
 
 ### 14.6 Edit selection, synthesis families, and tunable naming
 
-**Registration and applicability.** All Wasm mutators (`WasmByteFlip`, `WasmInsert`, `WasmJsDrive`) construct with weight `0` (`mutators/mutator.h`). `WasmModule` and `V8WasmModule` also register at weight `0`. `presets/wasm.json` enables `WasmModule` alongside JS and JIT generators (`JitOptimize`, `OsrLoop`, `TypedArrayOps`) under `fuzzilli-wasm`. Callers activate Wasm mutators via presets, `--mutator`, `--mutator-weights`, or `--tunable`.
+**Registration and applicability.** All Wasm mutators (`WasmByteFlip`, `WasmInsert`, `WasmModuleEdit`, `WasmJsDrive`, `WasmInvalid`) construct with weight `0` (`mutators/mutator.h`). `WasmModule` and `V8WasmModule` also register at weight `0`. `presets/wasm.json` enables `WasmModule` alongside JS and JIT generators (`JitOptimize`, `OsrLoop`, `TypedArrayOps`) under `fuzzilli-wasm`. Callers activate Wasm mutators via presets, `--mutator`, `--mutator-weights`, or `--tunable`.
 
-**Bucket-filtered weighted selection.** `WasmInsert` defines one `*_weight` tunable per edit kind. Each collects eligible sites per bucket, filtering protected code, `unreachable_gaps`, loop throttling (`loop_edit_chance`), and missing features. It then zeroes empty buckets and draws an active kind with `rng.Weighted(...)`. In `WasmInsert` (`wasm/synth*.cc`), `RollbackGuard` restores bytes on construction failure. Retries continue up to `max_attempts`. `WasmJsDrive` similarly selects eligible mode weights (`*_weight`) via `rng.Weighted(...)` after checking `max_program_*` limits.
+**Bucket-filtered weighted selection.** `WasmInsert` and `WasmModuleEdit` define one `*_weight` tunable per edit kind. Each collects eligible sites per bucket, filtering protected code, `unreachable_gaps`, loop throttling (`loop_edit_chance`), and missing features. It then zeroes empty buckets and draws an active kind with `rng.Weighted(...)`. In `WasmInsert` (`wasm/synth*.cc`), `RollbackGuard` restores bytes on construction failure, while section and body mutators discard temporary plans or buffers. Retries continue up to `max_attempts`. `WasmJsDrive` similarly selects eligible mode weights (`*_weight`) via `rng.Weighted(...)` after checking `max_program_*` limits.
 
 **Synthesis families (`wasm/synth*.cc`).** Expression and statement synthesis uses weight and chance tunables across these entrypoints:
 
@@ -922,4 +926,5 @@ Every Wasm edit from these secondary parsers still passes V8 checking (`CheckFun
 | Alternate generator | `V8WasmModule` in `presets/wasm.json` | Keeps default Wasm generation on `WasmModule` (`RandomWasmModule`) unless V8's random module generator (`V8_WASM_RANDOM_FUZZERS`) runs explicitly. |
 | Trivial OOB traps | `wasm.synth.unmasked_mem_chance = 0.0` | Masks memory addresses into bounds so execution reaches deeper ops instead of trapping on most loads and stores. |
 | Pure builtin calls | `wasm.synth.{builtin_call,void_builtin_call}_weight = 0` | Avoids zero-candidate draws in modules without imported `wasm:js-string`, `text-encoder`, or `text-decoder` signatures. |
+| Specialized module edits | `mutators.WasmModuleEdit.{custom_section,stringref,subtype_gap}_weight = 0` | Prevents custom metadata, `kSectionStringRef`, or deep subtype gaps from skewing baseline module edits. |
 | Persistent or noisy `WasmJsDrive` modes | `tier_debug_chance`, `code_logging_chance`, `debugger_profiler_weight`, `worker_threads_weight`, `memory_lifecycle_weight`, `exceptions_stacks_weight`, `js_inline_weight`, and optional `*_chance` probes (`0`) | Avoids persistent isolate state across REPRL executions, worker or profiler timing noise, and shifts to `origin/main` defaults (`module_lifecycle_weight` stays active). |

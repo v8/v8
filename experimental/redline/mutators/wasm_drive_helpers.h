@@ -152,6 +152,7 @@ fast::Expression* BuildCompileOptionsExpr(fast::Tree* t,
                                           const CompileOptionsInfo& opts,
                                           bool force_extra_builtins);
 
+bool IsTerminatorStatement(const fast::Statement* s);
 bool IsInsideWorkerCallback(Builder& b, fast::Node* node);
 size_t SafeAppendIndex(const std::vector<fast::Statement*>& list,
                        size_t after_index);

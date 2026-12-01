@@ -946,7 +946,7 @@ out/redline/redline mutate --generate --generator=WasmModule --n=3 --seed=1 --ou
 Test WebAssembly mutators directly on generated programs:
 
 ```shell
-out/redline/redline mutate --mutator=WasmInsert,WasmJsDrive \
+out/redline/redline mutate --mutator=WasmInsert,WasmModuleEdit,WasmJsDrive \
   --n=1 --run --d8=out/fuzzbuild/d8 \
   --timeout-ms=500 /tmp/wasm-tutorial/*.js
 ```

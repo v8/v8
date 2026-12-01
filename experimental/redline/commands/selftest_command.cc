@@ -46,7 +46,9 @@
 #include "experimental/redline/commands/selftest_wasm_control.h"
 #include "experimental/redline/commands/selftest_wasm_gc.h"
 #include "experimental/redline/commands/selftest_wasm_insert.h"
+#include "experimental/redline/commands/selftest_wasm_invalid.h"
 #include "experimental/redline/commands/selftest_wasm_js_drive.h"
+#include "experimental/redline/commands/selftest_wasm_module_edit.h"
 #include "experimental/redline/commands/selftest_wasm_opcov.h"
 #include "experimental/redline/commands/selftest_wasm_typing.h"
 #include "experimental/redline/commands/selftest_wasm_wire.h"
@@ -7187,6 +7189,8 @@ int RunSelftest(const Flags& flags) {
   RunWasmControlChecks(&checker);
   RunWasmBuiltinsChecks(&checker);
   RunWasmJsDriveChecks(&checker);
+  RunWasmModuleEditChecks(&checker);
+  RunWasmInvalidChecks(&checker);
   RunWasmOpcodeCoverageChecks(&checker);
   std::string testdata = flags.GetString("testdata", DefaultTestdataDir());
   if (testdata.empty()) {
