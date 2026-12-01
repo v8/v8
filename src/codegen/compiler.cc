@@ -1476,7 +1476,7 @@ void FinalizeUnoptimizedCompilation(
 
   bool need_source_positions = v8_flags.stress_lazy_source_positions ||
                                (!flags.collect_source_positions() &&
-                                isolate->NeedsSourcePositionsAndLineEnds());
+                                isolate->NeedsSourcePositionTables());
 
   for (const auto& finalize_data : finalize_unoptimized_compilation_data_list) {
     DirectHandle<SharedFunctionInfo> shared_info =
@@ -2881,8 +2881,10 @@ Handle<SharedFunctionInfo> BackgroundMergeTask::CompleteMergeInForeground(
 
   state_ = kDone;
 
-  if (isolate->NeedsSourcePositionsAndLineEnds()) {
-    Script::InitLineEnds(isolate, old_script);
+  if (isolate->NeedsSourcePositionTables()) {
+    if (isolate->NeedsSourcePositionsAndLineEnds()) {
+      Script::InitLineEnds(isolate, old_script);
+    }
     SharedFunctionInfo::EnsureSourcePositionsAvailable(isolate, result);
   }
 

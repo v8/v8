@@ -322,8 +322,10 @@ void DeserializeTest::RunDuringOffThreadDeserialize(const Action& action) {
   if (!i_isolate->NeedsSourcePositionsAndLineEnds() &&
       !i_isolate->IsLoggingCodeCreation()) {
     CHECK(!i::Cast<i::Script>(foo->shared()->script())->has_line_ends());
-    if (i::v8_flags.enable_lazy_source_positions &&
-        !i::v8_flags.stress_lazy_source_positions) {
+    if (i_isolate->NeedsSourcePositionTables()) {
+      CHECK(foo->shared()->AreSourcePositionsAvailable(i_isolate));
+    } else if (i::v8_flags.enable_lazy_source_positions &&
+               !i::v8_flags.stress_lazy_source_positions) {
       CHECK(!foo->shared()->AreSourcePositionsAvailable(i_isolate));
     }
   }
@@ -348,6 +350,75 @@ TEST_F(DeserializeTest, OffThreadDeserializeWithCpuProfiler) {
         reinterpret_cast<i::Isolate*>(isolate)));
     profiler->Dispose();
   });
+}
+
+TEST_F(DeserializeTest, OffThreadDeserializeWithDetailedSourcePositions) {
+  RunDuringOffThreadDeserialize([this](Isolate* isolate) {
+    v8::CpuProfiler::UseDetailedSourcePositionsForProfiling(isolate);
+    CHECK(GetGlobalJSFunction("bar")->shared()->AreSourcePositionsAvailable(
+        reinterpret_cast<i::Isolate*>(isolate)));
+  });
+}
+
+TEST_F(DeserializeTest, BackgroundStreamingWithDetailedSourcePositions) {
+  class SingleChunkStream : public ScriptCompiler::ExternalSourceStream {
+   public:
+    explicit SingleChunkStream(std::string_view source) : source_(source) {}
+    size_t GetMoreData(const uint8_t** src) override {
+      if (done_) return 0;
+      done_ = true;
+      uint8_t* copy = new uint8_t[source_.size()];
+      memcpy(copy, source_.data(), source_.size());
+      *src = copy;
+      return source_.size();
+    }
+
+   private:
+    std::string_view source_;
+    bool done_ = false;
+  };
+
+  class StreamingThread : public base::Thread {
+   public:
+    explicit StreamingThread(ScriptCompiler::ScriptStreamingTask* task)
+        : Thread(base::Thread::Options("StreamingThread")), task_(task) {}
+    void Run() override { task_->Run(); }
+
+   private:
+    std::unique_ptr<ScriptCompiler::ScriptStreamingTask> task_;
+  };
+
+  static constexpr std::string_view kSource = "function foo() { return 42; }";
+
+  IsolateAndContextScope scope(this);
+  ScriptCompiler::StreamedSource streamed_source(
+      std::make_unique<SingleChunkStream>(kSource),
+      ScriptCompiler::StreamedSource::ONE_BYTE);
+  std::unique_ptr<ScriptCompiler::ScriptStreamingTask> task(
+      ScriptCompiler::StartStreaming(isolate(), &streamed_source,
+                                     ScriptType::kClassic,
+                                     ScriptCompiler::kEagerCompile));
+  if (!task) GTEST_SKIP();
+
+  StreamingThread streaming_thread(task.release());
+  CHECK(streaming_thread.Start());
+  i::Isolate* i_isolate = reinterpret_cast<i::Isolate*>(isolate());
+  i_isolate->main_thread_local_heap()->ExecuteWhileParked(
+      [&]() { streaming_thread.Join(); });
+
+  // Enable detailed source positions after background compilation finishes,
+  // before main-thread finalization.
+  v8::CpuProfiler::UseDetailedSourcePositionsForProfiling(isolate());
+
+  ScriptOrigin origin(NewString("streamed.js"));
+  Local<Script> script =
+      ScriptCompiler::Compile(context(), &streamed_source,
+                              NewString(kSource.data()), origin)
+          .ToLocalChecked();
+  CHECK(!script->Run(context()).IsEmpty());
+  CHECK_EQ(RunGlobalFunc("foo"), v8::Integer::New(isolate(), 42));
+  CHECK(GetGlobalJSFunction("foo")->shared()->AreSourcePositionsAvailable(
+      i_isolate));
 }
 
 TEST_F(DeserializeTest, OffThreadDeserializeWithJitCodeEventHandler) {
