@@ -291,6 +291,7 @@
   'regress/regress-1320641': [PASS, HEAVY],
   'regress/regress-1447343': [PASS, HEAVY],
   'regress/regress-571944332': [PASS, HEAVY],
+  'regress/regress-591311439': [PASS, HEAVY, NO_VARIANTS, ['not sandbox', SKIP], ['isolates', SKIP], ['lower_limits_mode', SKIP]],
   'regress/wasm/regress-523591366': [PASS, HEAVY],
   'wasm/grow-huge-memory': [PASS, HEAVY],
   'wasm/grow-huge-memory-resizable-buffer': [PASS, HEAVY],
