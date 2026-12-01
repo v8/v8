@@ -793,7 +793,7 @@ repro_rate_note: the bar is 5 of 5
   If the value is `no`, the `.js` file has the original program, and the report says `minimized: no`.
   But `signatures.txt` counts the crash as minimized, because its `.repro.js` file has the minimized script.
 - `repro_flags` gives the d8 flags of the `run:` line: the flags of the target that the crash needs.
-  `--single-threaded`, `--random-seed` and `--stress-runs` stay if the target has them.
+  `--single-threaded`, `--random-seed`, `--stress-runs` and `--fuzzing` stay if the target has them.
   Redline finds them with fresh plain d8 processes (`crash_flag_runs`, `crash_flag_processes` and `crash_flag_budget_sec` set the search).
   For an amplified crash, the search uses the test of the amplified crash instead of `crash_flag_runs`.
   If the script does not crash in plain d8 processes with all flags, `repro_flags` has all flags, and `repro_flags_note` tells why.

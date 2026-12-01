@@ -2458,6 +2458,17 @@ void RunFlagMinimizerChecks(Checker* checker) {
           !KeepReproFlag("--allow-natives-syntax", false) &&
           !KeepReproFlag("--jit-fuzzing", true),
       "");
+  const FlagMinimization fuzzing_kept = MinimizeFlags(
+      {"--fuzzing", "--jit-fuzzing"},
+      [](const std::string& flag) { return KeepReproFlag(flag, false); },
+      [](const std::vector<std::string>&) { return true; },
+      [] { return false; });
+  checker->Check(
+      "crash flags: the search always keeps --fuzzing",
+      KeepReproFlag("--fuzzing", false) && KeepReproFlag("--fuzzing", true) &&
+          !KeepReproFlag("--no-fuzzing", true) &&
+          fuzzing_kept.flags == std::vector<std::string>{"--fuzzing"},
+      "");
 
   // Fake `/bin/bash` runner checks for `PlainCrashRunner`: a transient timeout
   // retries, a persistent hang or clean miss still fails, and `SEGV_ACCERR`
@@ -3137,14 +3148,20 @@ void RunCrashFlagsCheck(Checker* checker, const TargetOptions& target,
   // Crash kind 7 crashes only with --hole-fuzzing.
   const char* crash_call =
       fuzzilli_target ? "fuzzilli('FUZZILLI_CRASH'" : "redline('REDLINE_CRASH'";
+  TargetOptions session_target = target;
+  if (std::none_of(
+          session_target.args.begin(), session_target.args.end(),
+          [](const std::string& arg) { return IsFlag(arg, "fuzzing"); })) {
+    session_target.args.push_back("--fuzzing");
+  }
   const CrashSession session =
-      RunCrashSession(target,
+      RunCrashSession(session_target,
                       {"--d8-extra-args=--hole-fuzzing", "--timeout-ms=5000",
                        R"(--config={"crash_flag_budget_sec": 1000})"},
                       {StringPrintf("%s, 7);\n", crash_call)});
   // The flags that the search keeps, in the order of the target.
   std::vector<std::string> expected;
-  for (const std::string& arg : target.args) {
+  for (const std::string& arg : session_target.args) {
     if (KeepReproFlag(arg, /*natives=*/false)) {
       expected.push_back(arg);
     }
@@ -3157,17 +3174,22 @@ void RunCrashFlagsCheck(Checker* checker, const TargetOptions& target,
   const std::string flags = ReportValue(session.report, "repro_flags");
   const std::vector<std::string> words = RunLineWords(session.repro);
   const std::string plain =
-      words.empty() ? "" : RunReproLine(session.repro, target);
+      words.empty() ? "" : RunReproLine(session.repro, session_target);
   const size_t temporary =
       ListFiles(session.dir + "/out/crashes", ".tmp").size();
   RemoveTree(session.dir);
   const std::string signature = ReportValue(session.report, "signature");
   const std::string note = ReportValue(session.report, "repro_flags_note");
   const std::string rate = ReportValue(session.report, "repro_rate");
+  const bool kept_fuzzing =
+      words.size() >= 3 && std::any_of(words.begin() + 1, words.end() - 1,
+                                       [](const std::string& word) {
+                                         return IsFlag(word, "fuzzing");
+                                       });
   const bool ok =
       flags == expected_text && words.size() == expected.size() + 2 &&
       std::equal(expected.begin(), expected.end(), words.begin() + 1) &&
-      note.find(", budget used up") == std::string::npos &&
+      kept_fuzzing && note.find(", budget used up") == std::string::npos &&
       note.find(", the session stopped") == std::string::npos &&
       rate == "5/5" && temporary == 0 &&
       PlainMatchesSignature(plain, signature);
@@ -3181,6 +3203,8 @@ void RunCrashFlagsCheck(Checker* checker, const TargetOptions& target,
                    ReportValue(session.report, "repro_rate_note").c_str(),
                    temporary, words.size(), plain.c_str(), signature.c_str(),
                    session.error.empty() ? "" : ", ", session.error.c_str()));
+  checker->Check("crash flags: repro_flags keeps --fuzzing", kept_fuzzing,
+                 StringPrintf("repro_flags \"%s\"", flags.c_str()));
 }
 
 // A program that advances a 2-bit isolate state across runs. Both state bits

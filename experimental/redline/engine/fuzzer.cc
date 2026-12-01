@@ -2922,10 +2922,10 @@ class Worker {
                     "crashed with the signature, %d needed",
                     runner.last_hits(), runner.last_runs(), test.needed);
     } else {
-      // KeepReproFlag keeps --allow-natives-syntax for a % call, the flags
-      // that make the run more deterministic, and --stress-runs. Other
-      // flags that the script needs to parse stay too, because the script
-      // cannot crash without them.
+      // KeepReproFlag keeps `--allow-natives-syntax` for a `%` call, the flags
+      // that make the run more deterministic, `--stress-runs`, and
+      // `--fuzzing`. Other flags that the script needs to parse stay too,
+      // because the script cannot crash without them.
       const bool natives = HasNativeCall(info->repro);
       const uint64_t budget_us =
           static_cast<uint64_t>(config().crash_flag_budget_sec * 1e6);

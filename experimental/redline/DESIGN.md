@@ -474,7 +474,7 @@ With one test, `dataflow` can remove a group of prelude statements that the prog
 - Then Redline removes the d8 flags that `NAME.repro.js` does not need. It removes chunks of halving size from the flags of the target, down to single flags.
   A list of flags passes if the script crashes with the signature in each of `crash_flag_runs` fresh plain d8 processes.
   `--allow-natives-syntax` stays if the script calls a runtime function with `%`. A flag that the script needs to parse stays, because the script cannot crash without it.
-  `--single-threaded` and `--random-seed` always stay, because they make a plain d8 run more deterministic. `--stress-runs` also always stays.
+  `--single-threaded` and `--random-seed` always stay, because they make a plain d8 run more deterministic. `--stress-runs` and `--fuzzing` also always stay.
   The search stops after `crash_flag_processes` processes or `crash_flag_budget_sec`, and 0 for one of them turns it off.
   The report gives the result in `repro_flags`, and the d8 command of `NAME.repro.js` uses it.
   The search does not run if a flag has its value in a separate word.

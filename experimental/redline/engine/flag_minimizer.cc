@@ -219,7 +219,7 @@ bool HasNativeCall(std::string_view script) {
 bool KeepReproFlag(std::string_view flag, bool natives) {
   return (natives && IsFlag(flag, "allow-natives-syntax")) ||
          IsFlag(flag, "single-threaded") || IsFlag(flag, "random-seed") ||
-         IsFlag(flag, "stress-runs");
+         IsFlag(flag, "stress-runs") || IsFlag(flag, "fuzzing");
 }
 
 }  // namespace redline
