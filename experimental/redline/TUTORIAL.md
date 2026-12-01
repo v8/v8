@@ -40,7 +40,8 @@ Contents:
 5. [Try the components](#5-try-the-components)
 6. [Presets and configuration layers](#6-presets-and-configuration-layers)
 7. [Fuzz your area](#7-fuzz-your-area)
-8. [Next steps](#8-next-steps)
+8. [Fuzz WebAssembly](#8-fuzz-webassembly)
+9. [Next steps](#9-next-steps)
 
 ## 1. Build the fuzzing d8
 
@@ -928,7 +929,18 @@ out/redline/redline fuzz --d8=out/fuzzbuild/d8 --preset=typedarray --jobs=4 --ou
 A preset is the second layer. Thus, a `--config` file and the flags can still change it.
 If you want to share your preset with other V8 developers, read [CONTRIBUTE.md](CONTRIBUTE.md) before you upload it.
 
-## 8. Next steps
+## 8. Fuzz WebAssembly
+
+### 8.1 Generate WebAssembly modules
+
+Generate sample programs from `WasmModule` or `V8WasmModule`:
+
+```shell
+mkdir -p /tmp/wasm-tutorial
+out/redline/redline mutate --generate --generator=WasmModule --n=3 --seed=1 --out-dir=/tmp/wasm-tutorial
+```
+
+## 9. Next steps
 
 - [CONTRIBUTE.md](CONTRIBUTE.md): add your own generator, mutator or reducer, if your area needs code that no component writes.
 - [DESIGN.md](DESIGN.md): the architecture of Redline, the stages of a session and the strategies.

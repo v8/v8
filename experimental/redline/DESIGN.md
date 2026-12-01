@@ -698,6 +698,9 @@ Each preset selects `rarity`, `rarity-partner` and `adaptive`. Without a preset,
 The `WasmModule` generator builds WebAssembly modules that are valid by construction.
 It stores the bytes of each module in one `WasmBytesLiteral` leaf node, so generic mutators and reducers do not change single bytes.
 Its default weight is 0, so a session without the `wasm` preset generates no WebAssembly modules.
+When V8 builds with `V8_WASM_RANDOM_FUZZERS`, the `V8WasmModule` generator calls V8's in-process random module generator (`wasm/v8_random_module.h`).
+Its default weight is 0 in every preset, and it wraps the bytes in one `WasmBytesLiteral` node.
+`InitializeV8` passes `--wasm-allow-mixed-eh-for-testing` and `--wasm-staging` to the in-process V8 so decoding and generation match `d8`.
 The `maglev` and `turbolev` presets set `stages.mutate.focus_chain` to 0.3.
 A preset must not raise the weight of a generator that resembles one known bug (section 10 tells why).
 
@@ -831,6 +834,7 @@ A worker owns its target, its coverage map, its random generator, its isolate fo
 - `wasm/opcodes.cc` derives opcode tables, names, fixed signatures, and proposal tags from V8's `WasmOpcodes` tables.
 - `ModuleAnalysis::IsSubtypeOf` (`wasm/typing_types.cc`) checks heap and value subtyping using V8's canonical type IDs and supertype chains.
 - WebAssembly checking accepts edits only after V8 accepts them in `CheckFunctionBody` or `AnalyzeModule`.
+- `wasm/v8_random_module.cc` wraps V8's random module generator when built with `V8_WASM_RANDOM_FUZZERS`.
 
 **Where Redline keeps a second parser and why.** Redline runs secondary parsers when V8 exposes runtime descriptors instead of editable wire, AST, or control structures:
 
@@ -858,15 +862,15 @@ Every Wasm edit from these secondary parsers still passes V8 checking (`CheckFun
 
 **How each WebAssembly component avoids leaking state:**
 
-- **`WasmModule`.** Instantiates modules into fresh local bindings per program without installing persistent global hooks, listeners, or host debuggers.
+- **`WasmModule` and `V8WasmModule`.** Instantiate modules into fresh local bindings per program without installing persistent global hooks, listeners, or host debuggers.
 
 ### 14.6 Edit selection and tunable naming
 
-**Registration and applicability.** All Wasm mutators (`WasmByteFlip`) construct with weight `0` (`mutators/mutator.h`). `WasmModule` also registers at weight `0`. `presets/wasm.json` enables `WasmModule` alongside JS and JIT generators (`JitOptimize`, `OsrLoop`, `TypedArrayOps`) under `fuzzilli-wasm`. Callers activate Wasm mutators via presets, `--mutator`, `--mutator-weights`, or `--tunable`.
+**Registration and applicability.** All Wasm mutators (`WasmByteFlip`) construct with weight `0` (`mutators/mutator.h`). `WasmModule` and `V8WasmModule` also register at weight `0`. `presets/wasm.json` enables `WasmModule` alongside JS and JIT generators (`JitOptimize`, `OsrLoop`, `TypedArrayOps`) under `fuzzilli-wasm`. Callers activate Wasm mutators via presets, `--mutator`, `--mutator-weights`, or `--tunable`.
 
 **Tunable naming rule.** Every tunable follows `<scope>.<component>.<snake_case_setting>`:
 
-- `generators.WasmModule.{<setting>_probability,max_*}`
+- `generators.WasmModule.{<setting>_probability,max_*}` and `generators.V8WasmModule.{<setting>_{weight,chance},max_*,min_input_bytes,loop_min_iterations,arg_range}`
 - `mutators.<Mutator>.<setting>_{weight,chance}` and `{max,min}_*`
 - `wasm.typing.<setting>`
 
@@ -874,4 +878,5 @@ Every Wasm edit from these secondary parsers still passes V8 checking (`CheckFun
 
 | Area | Weight-0 or disabled default | Why it stays off by default |
 |---|---|---|
-| JS baseline isolation | `WasmModule` and all Wasm mutators (`weight = 0`) | Keeps default JavaScript runs and Fuzzilli JS comparisons free of Wasm overhead until a preset or flag enables them. |
+| JS baseline isolation | `WasmModule`, `V8WasmModule`, and all Wasm mutators (`weight = 0`) | Keeps default JavaScript runs and Fuzzilli JS comparisons free of Wasm overhead until a preset or flag enables them. |
+| Alternate generator | `V8WasmModule` in `presets/wasm.json` | Keeps default Wasm generation on `WasmModule` (`RandomWasmModule`) unless V8's random module generator (`V8_WASM_RANDOM_FUZZERS`) runs explicitly. |

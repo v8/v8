@@ -12,6 +12,7 @@ include_rules = [
   "+src/wasm/decoder.h",
   "+src/wasm/function-body-decoder.h",
   "+src/wasm/function-body-decoder-impl.h",
+  "+src/wasm/fuzzing/random-module-generation.h",
   "+src/wasm/module-decoder.h",
   "+src/wasm/struct-types.h",
   "+src/wasm/value-type.h",

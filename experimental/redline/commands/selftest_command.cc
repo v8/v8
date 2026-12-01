@@ -41,6 +41,7 @@
 #include "experimental/redline/commands/flags_command.h"
 #include "experimental/redline/commands/selftest_checker.h"
 #include "experimental/redline/commands/selftest_selection.h"
+#include "experimental/redline/commands/selftest_v8_wasm_gen.h"
 #include "experimental/redline/commands/selftest_wasm_typing.h"
 #include "experimental/redline/commands/selftest_wasm_wire.h"
 #include "experimental/redline/core/environment.h"
@@ -7034,6 +7035,7 @@ int RunSelftest(const Flags& flags) {
   // and leaves live native modules in V8.
   RunWasmTypingChecks(&checker);
   RunWasmWireChecks(&checker);
+  RunV8WasmGenChecks(&checker);
   std::string testdata = flags.GetString("testdata", DefaultTestdataDir());
   if (testdata.empty()) {
     checker.Check("selection: locate experimental/redline/testdata", false,

@@ -247,11 +247,29 @@ std::unique_ptr<fast::Tree> GenerateSample(Generator* g, int i,
   return nullptr;
 }
 
+// Generators omitted from `generator_outputs.trace` because their bytes come
+// from V8 internals and change when V8 changes.
+constexpr std::string_view kUnpinnedGenerators[] = {
+    "V8WasmModule",
+};
+
+bool IsUnpinnedGenerator(std::string_view name) {
+  for (std::string_view skipped : kUnpinnedGenerators) {
+    if (skipped == name) {
+      return true;
+    }
+  }
+  return false;
+}
+
 std::string TraceGeneratorOutputs(const GeneratorSet& generators,
                                   const Environment& env) {
   std::shared_ptr<Program> program = ParseOrDie(kProgram, "selftest");
   std::string trace;
   for (Generator* g : generators.candidates()) {
+    if (IsUnpinnedGenerator(g->name())) {
+      continue;
+    }
     for (int i = 0; i < kOutputsPerComponent; i++) {
       std::vector<fast::Statement*> out;
       std::unique_ptr<fast::Tree> tree =
