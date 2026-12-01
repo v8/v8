@@ -913,7 +913,7 @@ struct GraphBuilderPhase {
     JSHeapBroker* broker = data->broker();
     UnparkedScopeIfNeeded scope(broker);
     SharedFunctionInfoRef sfi_ref =
-        MakeRef(broker, data->info()->closure()->shared());
+        MakeRef(broker, data->info()->shared_info());
     FeedbackCellRef feedback_cell_ref =
         MakeRef(broker, data->info()->closure()->raw_feedback_cell());
     BytecodeArrayRef bytecode = MakeRef(broker, data->info()->bytecode_array());
