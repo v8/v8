@@ -581,6 +581,12 @@ class LiftoffAssembler : public MacroAssembler {
 
   void Spill(VarState* slot);
   void SpillLocals();
+  // Spill all locals except loop-read register locals (bits == 1 in
+  // {keep_locals_mask}), ensuring unique register ownership and preserving at
+  // least {min_free_gp}/{min_free_fp}/{min_free_simd} free registers for the
+  // loop body.
+  void SpillLocalsForLoop(uint32_t keep_locals_mask, int min_free_gp,
+                          int min_free_fp, int min_free_simd);
   void SpillAllRegisters();
   inline void LoadSpillAddress(Register dst, int offset, ValueKind kind);
 
@@ -1714,6 +1720,41 @@ class LiftoffAssembler : public MacroAssembler {
 
   inline void bailout(LiftoffBailoutReason reason, const char* detail);
 
+#ifdef DEBUG
+  // Guards against emitting an unexpected `SpillAllRegisters` inside a loop
+  // that `FunctionBodyHints` marked as call-free.
+  void set_disallow_spill_all_registers(bool disallow) {
+    disallow_spill_all_registers_ = disallow;
+  }
+#endif
+
+  // Temporarily allows `SpillAllRegisters` inside a call-free loop for rare
+  // paths intentionally not tracked by `FunctionBodyHints` (tracing helpers and
+  // architecture/CPU-feature-dependent C-call fallbacks).
+  class V8_NODISCARD AllowSpillAllRegistersScope final {
+   public:
+#ifdef DEBUG
+    explicit AllowSpillAllRegistersScope(LiftoffAssembler& assm)
+        : assm_(assm), prev_(assm.disallow_spill_all_registers_) {
+      assm_.disallow_spill_all_registers_ = false;
+    }
+    ~AllowSpillAllRegistersScope() {
+      assm_.disallow_spill_all_registers_ = prev_;
+    }
+#else
+    explicit AllowSpillAllRegistersScope(LiftoffAssembler&) {}
+#endif
+    AllowSpillAllRegistersScope(const AllowSpillAllRegistersScope&) = delete;
+    AllowSpillAllRegistersScope& operator=(const AllowSpillAllRegistersScope&) =
+        delete;
+
+#ifdef DEBUG
+   private:
+    LiftoffAssembler& assm_;
+    bool prev_;
+#endif
+  };
+
  private:
   LiftoffRegister LoadI64HalfIntoRegister(VarState slot, RegPairHalf half,
                                           LiftoffRegList pinned);
@@ -1752,6 +1793,9 @@ class LiftoffAssembler : public MacroAssembler {
   int max_pushed_argument_slots_ = 0;
   LiftoffBailoutReason bailout_reason_ = kNoReason;
   const char* bailout_detail_ = nullptr;
+#ifdef DEBUG
+  bool disallow_spill_all_registers_ = false;
+#endif
 };
 
 #if DEBUG

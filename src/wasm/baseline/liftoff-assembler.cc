@@ -7,6 +7,7 @@
 #include <optional>
 #include <sstream>
 
+#include "src/base/bits.h"
 #include "src/base/platform/memory.h"
 #include "src/codegen/assembler-inl.h"
 #include "src/codegen/macro-assembler-inl.h"
@@ -677,7 +678,98 @@ void LiftoffAssembler::SpillLocals() {
   }
 }
 
+void LiftoffAssembler::SpillLocalsForLoop(uint32_t keep_locals_mask,
+                                          int min_free_gp, int min_free_fp,
+                                          int min_free_simd) {
+  VarState* locals = cache_state_.stack_state.data();
+  uint32_t candidate_mask = 0;
+  for (uint32_t local_index = 0; local_index < num_locals_; ++local_index) {
+    VarState& slot = locals[local_index];
+    if (slot.is_stack()) continue;
+    bool can_keep =
+        local_index < 32 && ((keep_locals_mask >> local_index) & 1u) != 0;
+    if (!can_keep || !slot.is_reg()) {
+      Spill(&slot);
+      continue;
+    }
+    candidate_mask |= uint32_t{1} << local_index;
+  }
+
+  if (candidate_mask == 0) return;
+
+  // Pass 1 (high-to-low): Spill any candidate local whose register is aliased
+  // (`get_use_count > 1`) with another local or an operand stack slot.
+  // Iterating high-to-low keeps lower-indexed locals (parameters first) when
+  // two candidate locals share a register.
+  uint32_t remaining = candidate_mask;
+  while (remaining != 0) {
+    uint32_t local_index = 31u - base::bits::CountLeadingZeros32(remaining);
+    uint32_t bit = uint32_t{1} << local_index;
+    remaining &= ~bit;
+    VarState& slot = locals[local_index];
+    DCHECK(slot.is_reg());
+    if (cache_state_.get_use_count(slot.reg()) > 1) {
+      Spill(&slot);
+      candidate_mask &= ~bit;
+    }
+  }
+
+  if (candidate_mask == 0) return;
+
+  // Pass 2 (high-to-low): Leave enough free registers per class for the loop
+  // body so keeping loop-read register locals does not cause extra spilling
+  // inside the loop.
+  int free_gp = static_cast<int>(
+      kGpCacheRegList.MaskOut(cache_state_.used_registers).GetNumRegsSet());
+  int free_fp = static_cast<int>(
+      kFpCacheRegList.MaskOut(cache_state_.used_registers).GetNumRegsSet());
+  int free_simd =
+      kHasIndependentSimd128Regs
+          ? static_cast<int>(
+                kSimd128CacheRegList.MaskOut(cache_state_.used_registers)
+                    .GetNumRegsSet())
+          : 0;
+
+  auto budgets_met = [&]() {
+    return free_gp >= min_free_gp && free_fp >= min_free_fp &&
+           (!kHasIndependentSimd128Regs || free_simd >= min_free_simd);
+  };
+  if (budgets_met()) return;
+
+  remaining = candidate_mask;
+  while (remaining != 0) {
+    uint32_t local_index = 31u - base::bits::CountLeadingZeros32(remaining);
+    remaining &= ~(uint32_t{1} << local_index);
+    VarState& slot = locals[local_index];
+    DCHECK(slot.is_reg());
+    LiftoffRegister reg = slot.reg();
+    DCHECK_EQ(1u, cache_state_.get_use_count(reg));
+    if (reg.is_gp() || (kNeedI64RegPair && reg.is_gp_pair())) {
+      if (free_gp < min_free_gp) {
+        Spill(&slot);
+        free_gp += 1 + static_cast<int>(kNeedI64RegPair && reg.is_gp_pair());
+        if (budgets_met()) break;
+      }
+    } else if (kHasIndependentSimd128Regs && reg.is_simd128()) {
+      if (free_simd < min_free_simd) {
+        Spill(&slot);
+        ++free_simd;
+        if (budgets_met()) break;
+      }
+    } else {
+      if (free_fp < min_free_fp) {
+        Spill(&slot);
+        free_fp += 1 + static_cast<int>(kNeedS128RegPair && reg.is_fp_pair());
+        if (budgets_met()) break;
+      }
+    }
+  }
+}
+
 void LiftoffAssembler::SpillAllRegisters() {
+#ifdef DEBUG
+  DCHECK(!disallow_spill_all_registers_);
+#endif
   cache_state_.ClearAllCacheRegisters();
   if (cache_state_.used_registers.is_empty()) return;
   // Iterate backwards, spilling register slots until all registers are free.

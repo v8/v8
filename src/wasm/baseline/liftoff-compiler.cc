@@ -887,6 +887,23 @@ class LiftoffCompiler {
     }
   };
 
+  static FunctionBodyHints LoadBodyHints(const CompilationEnv* env,
+                                         int func_index) {
+    DCHECK_NOT_NULL(env);
+    DCHECK_NOT_NULL(env->module);
+    DCHECK_GE(func_index, 0);
+    DCHECK_LT(static_cast<uint32_t>(func_index), env->module->functions.size());
+    return env->module->functions[func_index].hints();
+  }
+
+  static bool ComputeUseLoopHints(ForDebugging for_debugging,
+                                  FunctionBodyHints hints) {
+    // Disable loop hints for debugging builds so DebugSideTable and debug OSR
+    // layouts remain uniform, and skip functions with calls in any loop since
+    // an in-loop call would spill pinned locals and force back-edge reloads.
+    return !for_debugging && hints.is_valid() && !hints.has_calls_in_loop();
+  }
+
   LiftoffCompiler(compiler::CallDescriptor* call_descriptor,
                   CompilationEnv* env, Zone* zone,
                   std::unique_ptr<AssemblerBuffer> buffer,
@@ -900,6 +917,8 @@ class LiftoffCompiler {
         debug_sidetable_builder_(debug_sidetable_builder),
         for_debugging_(options.for_debugging),
         func_index_(options.func_index),
+        hints_(LoadBodyHints(env, options.func_index)),
+        use_loop_hints_(ComputeUseLoopHints(options.for_debugging, hints_)),
         out_of_line_code_(zone),
         out_of_line_code_without_safepoints_(zone),
         source_position_table_builder_(zone),
@@ -1576,6 +1595,9 @@ class LiftoffCompiler {
     if (DidAssemblerBailout(decoder)) return;
 
     DCHECK_EQ(decoder->control_depth(), 0);
+#ifdef DEBUG
+    DCHECK_EQ(debug_loop_depth_, 0u);
+#endif
     bool has_returns = !return_label_.is_unused();
     if (falls_through_to_implicit_return_ && has_returns) {
       uint32_t num_returns =
@@ -1890,21 +1912,41 @@ class LiftoffCompiler {
   void Block(FullDecoder* decoder, Control* block) { PushControl(block); }
 
   void Loop(FullDecoder* decoder, Control* loop) {
-    // Before entering a loop, spill all locals to the stack, in order to free
-    // the cache registers, and to avoid unnecessarily reloading stack values
-    // into registers at branches.
-    //
-    // Note: We experimented with implementing better strategies here, involving
-    // pre-analysis of the function, to eliminate redundant per-iteration
-    // reloads of loop-invariant locals. But the added complexity did not
-    // significantly improve performance; the current strategy works well enough
-    // and a pre-pass is not worth it.
-    __ SpillLocals();
-
+    // Spill loop inputs first so any register shared between a loop argument
+    // and a loop-read register local drops back to single ownership.
     __ SpillLoopArgs(loop->start_merge.arity);
+
+    // Before entering a loop, spill non-loop-read locals to the stack so
+    // back-edges merge cleanly without extra reloading, while keeping
+    // loop-read register locals (function-wide union identified during upfront
+    // validation) pinned in registers when no loop in the function contains
+    // calls. See docs/wasm/liftoff.md.
+    uint32_t keep_locals_mask =
+        use_loop_hints_ ? hints_.loop_read_locals_mask() : 0;
+    if (keep_locals_mask == 0) {
+      __ SpillLocals();
+    } else {
+      // Reserve 60% of the GP cache register pool (at least 3 regs on 5-reg
+      // ia32; 6 of 10 on x64, capping pinned GP locals at 4) and half of the
+      // FP/SIMD pools for temporaries inside the loop body so pinning locals
+      // avoids extra in-loop spills.
+      constexpr int kMinFreeGpRegs = std::max<int>(
+          3, static_cast<int>(kLiftoffAssemblerGpCacheRegs.Count()) * 3 / 5);
+      constexpr int kMinFreeFpRegs = kLiftoffAssemblerFpCacheRegs.Count() / 2;
+      constexpr int kMinFreeSimdRegs =
+          kLiftoffAssemblerSimd128CacheRegs.Count() / 2;
+      __ SpillLocalsForLoop(keep_locals_mask, kMinFreeGpRegs, kMinFreeFpRegs,
+                            kMinFreeSimdRegs);
+    }
 
     // Loop labels bind at the beginning of the block.
     __ bind(loop->label.get());
+
+#ifdef DEBUG
+    if (++debug_loop_depth_ == 1 && use_loop_hints_) {
+      __ set_disallow_spill_all_registers(true);
+    }
+#endif
 
     // Save the current cache state for the merge when jumping to this loop.
     loop->label_state.Split(*__ cache_state());
@@ -2537,7 +2579,15 @@ class LiftoffCompiler {
   }
 
   void PopControl(FullDecoder* decoder, Control* c) {
-    if (c->is_loop()) return;  // A loop just falls through.
+    if (c->is_loop()) {
+#ifdef DEBUG
+      DCHECK_GT(debug_loop_depth_, 0u);
+      if (--debug_loop_depth_ == 0) {
+        __ set_disallow_spill_all_registers(false);
+      }
+#endif
+      return;  // A loop just falls through.
+    }
     if (c->is_onearmed_if()) {
       // Special handling for one-armed ifs.
       FinishOneArmedIf(decoder, c);
@@ -2584,7 +2634,10 @@ class LiftoffCompiler {
         ExternalReferenceTable::NameOfIsolateIndependentAddress(
             ext_ref.address(), IsolateGroup::current()->external_ref_table()));
 
-    // Before making a call, spill all cache registers.
+    // Before making a call, spill all cache registers. Stack-buffer C calls
+    // back rare architecture/CPU-feature/FP16 fallbacks intentionally not
+    // mirrored in `FunctionBodyHints`.
+    LiftoffAssembler::AllowSpillAllRegistersScope allow_spill(asm_);
     __ SpillAllRegisters();
 
     // Store arguments on our stack, then align the stack for calling to C.
@@ -2849,6 +2902,7 @@ class LiftoffCompiler {
         return EmitUnOp<kI32, kI32>(
             [this](LiftoffRegister dst, LiftoffRegister src) {
               if (__ emit_i32_popcnt(dst.gp(), src.gp())) return;
+              LiftoffAssembler::AllowSpillAllRegistersScope allow_spill(asm_);
               LiftoffRegister result =
                   GenerateCCall(kI32, {VarState{kI32, src, 0}},
                                 ExternalReference::wasm_word32_popcnt());
@@ -2858,6 +2912,7 @@ class LiftoffCompiler {
         return EmitUnOp<kI64, kI64>(
             [this](LiftoffRegister dst, LiftoffRegister src) {
               if (__ emit_i64_popcnt(dst, src)) return;
+              LiftoffAssembler::AllowSpillAllRegistersScope allow_spill(asm_);
               // The c function returns i32. We will zero-extend later.
               LiftoffRegister result =
                   GenerateCCall(kI32, {VarState{kI64, src, 0}},
@@ -3672,6 +3727,11 @@ class LiftoffCompiler {
 
   void LocalGet(FullDecoder* decoder, Value* result,
                 const IndexImmediate& imm) {
+#ifdef DEBUG
+    DCHECK_IMPLIES(debug_loop_depth_ > 0 && hints_.is_valid() &&
+                       imm.index < FunctionBodyHints::kMaxTrackedLoopLocals,
+                   (hints_.loop_read_locals_mask() & (1u << imm.index)) != 0);
+#endif
     VarState local_slot = __ cache_state()->stack_state[imm.index];
     // Copying an existing local preserves its kind, so {has_ref_values_} was
     // already updated when the local was initialized.
@@ -4392,6 +4452,7 @@ class LiftoffCompiler {
 
   void TraceGlobalOperation(uint32_t global_index, bool is_store,
                             WasmCodePosition position) {
+    LiftoffAssembler::AllowSpillAllRegistersScope allow_spill(asm_);
     __ SpillAllRegisters();
 
     LiftoffRegList pinned;
@@ -4430,6 +4491,7 @@ class LiftoffCompiler {
     DCHECK(v8_flags.trace_wasm_memory);
     SCOPED_CODE_COMMENT("TraceMemoryOperation");
     // Before making the runtime call, spill all cache registers.
+    LiftoffAssembler::AllowSpillAllRegistersScope allow_spill(asm_);
     __ SpillAllRegisters();
 
     LiftoffRegList pinned;
@@ -11540,6 +11602,11 @@ class LiftoffCompiler {
   const ForDebugging for_debugging_;
   LiftoffBailoutReason bailout_reason_ = kNoReason;
   const int func_index_;
+  const FunctionBodyHints hints_;
+  const bool use_loop_hints_;
+#ifdef DEBUG
+  uint32_t debug_loop_depth_ = 0;
+#endif
   // For both OOL code lists, the OutOfLineCode objects themselves are placed
   // in the zone directly, to prevent them from moving, so that pointers to
   // their contained Labels are stable.
