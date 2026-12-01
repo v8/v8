@@ -6666,15 +6666,18 @@ void ConsStringMap::GenerateCode(MaglevAssembler* masm,
   MaglevAssembler::TemporaryRegisterScope temps(masm);
   Register scratch = temps.AcquireScratch();
   static_assert(kTwoByteStringTag == 0);
+  constexpr int kInstanceTypeEncodingByteOffset =
+      offsetof(Map, instance_type_) + (V8_TARGET_BIG_ENDIAN_BOOL ? 1 : 0);
   if (left_contains_one_byte_res_map) {
-    __ LoadByte(scratch, FieldMemOperand(right, offsetof(Map, instance_type_)));
+    __ LoadByte(scratch,
+                FieldMemOperand(right, kInstanceTypeEncodingByteOffset));
     __ TestInt32AndJumpIfAllClear(scratch, kStringEncodingMask, &two_byte,
                                   Label::kNear);
   } else {
-    __ LoadByte(left, FieldMemOperand(left, offsetof(Map, instance_type_)));
+    __ LoadByte(left, FieldMemOperand(left, kInstanceTypeEncodingByteOffset));
     if (left != right) {
       __ LoadByte(scratch,
-                  FieldMemOperand(right, offsetof(Map, instance_type_)));
+                  FieldMemOperand(right, kInstanceTypeEncodingByteOffset));
       __ AndInt32(scratch, left);
       __ TestInt32AndJumpIfAllClear(scratch, kStringEncodingMask, &two_byte,
                                     Label::kNear);
