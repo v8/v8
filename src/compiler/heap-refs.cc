@@ -1575,7 +1575,7 @@ HeapObjectRef FeedbackVectorRef::GetClosureFeedbackCellArrayRef(
 
 OptionalObjectRef JSObjectRef::raw_properties_or_hash(
     JSHeapBroker* broker) const {
-  return TryMakeRef(broker, object()->raw_properties_or_hash());
+  return TryMakeRef(broker, object()->raw_properties_or_hash(kRelaxedLoad));
 }
 
 OptionalObjectRef JSObjectRef::RawInobjectPropertyAt(JSHeapBroker* broker,

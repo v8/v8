@@ -10,6 +10,7 @@
 #include "src/codegen/compiler.h"
 #include "src/codegen/optimized-compilation-info.h"
 #include "src/codegen/tick-counter.h"
+#include "src/compiler/access-info.h"
 #include "src/compiler/common-operator.h"
 #include "src/compiler/compilation-dependencies.h"
 #include "src/compiler/constant-folding-reducer.h"
@@ -32,6 +33,8 @@
 #include "src/objects/feedback-vector-inl.h"
 #include "src/objects/field-index-inl.h"
 #include "src/objects/js-objects-inl.h"
+#include "src/objects/property-array-inl.h"
+#include "src/objects/swiss-name-dictionary-inl.h"
 #include "src/objects/templates-inl.h"
 #include "test/unittests/heap/heap-utils.h"
 
@@ -39,7 +42,53 @@ namespace v8::internal::compiler {
 
 using HeapRefsTest = TestWithHeapInternalsAndContext;
 
+class AccessInfoFactoryTester {
+ public:
+  static bool ObjectMayHaveOwnProperties(JSHeapBroker* broker, Zone* zone,
+                                         JSObjectRef obj, MapRef map) {
+    AccessInfoFactory factory(broker, zone);
+    return factory.ObjectMayHaveOwnProperties(obj, map);
+  }
+};
+
 namespace {
+
+class ObjectMayHaveOwnPropertiesReader final : public v8::base::Thread {
+ public:
+  ObjectMayHaveOwnPropertiesReader(Isolate* isolate, JSHeapBroker* broker,
+                                   OptimizedCompilationInfo* info, Zone* zone,
+                                   JSObjectRef obj, MapRef map)
+      : v8::base::Thread(Options("ObjectMayHaveOwnPropertiesReader")),
+        isolate_(isolate),
+        broker_(broker),
+        info_(info),
+        zone_(zone),
+        obj_(obj),
+        map_(map) {}
+
+  void Run() override {
+    LocalIsolate local_isolate(isolate_, ThreadKind::kBackground);
+    broker_->AttachLocalIsolate(info_, &local_isolate);
+    {
+      UnparkedScope unparked_scope(local_isolate.heap());
+      CurrentHeapBrokerScope current_broker(broker_);
+      result_ = AccessInfoFactoryTester::ObjectMayHaveOwnProperties(
+          broker_, zone_, obj_, map_);
+    }
+    broker_->DetachLocalIsolate(info_);
+  }
+
+  bool result() const { return result_; }
+
+ private:
+  Isolate* const isolate_;
+  JSHeapBroker* const broker_;
+  OptimizedCompilationInfo* const info_;
+  Zone* const zone_;
+  const JSObjectRef obj_;
+  const MapRef map_;
+  bool result_ = false;
+};
 
 class ConstantDataPropertyReader final : public v8::base::Thread {
  public:
@@ -320,6 +369,205 @@ TEST_F(HeapRefsTest, NeverSerializedRefCachesInstanceType) {
     EXPECT_EQ(INTERNALIZED_ONE_BYTE_STRING_TYPE,
               string_ref.GetHeapObjectType(&broker).instance_type());
     non_internalized->set_map_after_allocation(isolate, *orig_map);
+  }
+}
+
+// A background thread reading a dictionary-mode object's properties in
+// ObjectMayHaveOwnProperties must not introspect an uninitialized pending
+// allocation.
+TEST_F(HeapRefsTest, ObjectMayHaveOwnPropertiesOfPendingAllocation) {
+  Isolate* isolate = i_isolate();
+  HandleScope handle_scope(isolate);
+  Zone zone(isolate->allocator(), ZONE_NAME);
+
+  DirectHandle<JSObject> obj = Cast<JSObject>(
+      RunJS("let o = {a: 1}; delete o.a; Object.preventExtensions(o); o"));
+  CHECK(!obj->HasFastProperties());
+  CHECK(!obj->map()->is_extensible());
+
+  OptimizedCompilationInfo info("test", &zone, CodeKind::TURBOFAN_JS);
+  JSHeapBroker broker(isolate, &zone);
+  JSHeapBrokerScopeForTesting broker_scope(&broker, isolate, &zone);
+  CurrentHeapBrokerScope current_broker(&broker);
+
+  std::optional<JSObjectRef> obj_ref;
+  std::optional<MapRef> map_ref;
+  {
+    CompilationHandleScope compilation_scope(isolate, &info);
+    heap()->PublishMainThreadPendingAllocations();
+    broker.InitializeAndStartSerializing(isolate->native_context());
+    obj_ref = MakeRef(&broker, *obj);
+    map_ref = obj_ref->map(&broker);
+    broker.StopSerializing();
+  }
+  heap()->PublishMainThreadPendingAllocations();
+
+  // Baseline: empty non-extensible dictionary object has no own properties.
+  {
+    ObjectMayHaveOwnPropertiesReader reader(isolate, &broker, &info, &zone,
+                                            *obj_ref, *map_ref);
+    CHECK(reader.Start());
+    reader.Join();
+    EXPECT_FALSE(reader.result());
+  }
+
+  // Replace raw_properties_or_hash with an allocated but uninitialized object.
+  // Fill with 0xcc so dereferencing the map word fails in debug builds, and
+  // zero slot 0 so an unguarded NameDictionary::NumberOfElements() read in
+  // release builds would falsely return 0.
+  {
+    AlwaysAllocateScopeForTesting always_allocate(heap());
+    const int size = FixedArray::SizeFor(1);
+    Tagged<HeapObject> pending =
+        AllocateRawForTest(size, AllocationType::kYoung).ToObjectChecked();
+    CHECK(heap()->IsPendingAllocation(pending));
+    memset(reinterpret_cast<void*>(pending.address()), 0xcc, size);
+    TaggedField<Object>::Relaxed_Store(
+        pending, FixedArray::OffsetOfElementAt(0), Smi::zero());
+    Tagged<Object> old_properties = TaggedField<Object>::Relaxed_Load(
+        *obj, offsetof(JSReceiver, properties_or_hash_));
+    TaggedField<Object>::Relaxed_Store(
+        *obj, offsetof(JSReceiver, properties_or_hash_), pending);
+
+    ObjectMayHaveOwnPropertiesReader reader(isolate, &broker, &info, &zone,
+                                            *obj_ref, *map_ref);
+    CHECK(reader.Start());
+    reader.Join();
+    EXPECT_TRUE(reader.result());
+
+    TaggedField<Object>::Relaxed_Store(
+        *obj, offsetof(JSReceiver, properties_or_hash_), old_properties);
+    heap()->CreateFillerObjectAt(pending.address(), size);
+  }
+
+#ifdef V8_ENABLE_SWISS_NAME_DICTIONARY
+  // Also verify that an uninitialized SwissNameDictionary::meta_table is not
+  // dereferenced on a background thread.
+  {
+    AlwaysAllocateScopeForTesting always_allocate(heap());
+    Tagged<SwissNameDictionary> dict = obj->property_dictionary_swiss();
+    CHECK_GT(dict->Capacity(), 0u);
+    const int size = ByteArray::SizeFor(SwissNameDictionary::MetaTableSizeFor(
+        SwissNameDictionary::kInitialCapacity));
+    Tagged<HeapObject> pending =
+        AllocateRawForTest(size, AllocationType::kYoung).ToObjectChecked();
+    CHECK(heap()->IsPendingAllocation(pending));
+    memset(reinterpret_cast<void*>(pending.address()), 0xcc, size);
+    memset(reinterpret_cast<void*>(pending.address() +
+                                   OFFSET_OF_DATA_START(ByteArray)),
+           0, size - OFFSET_OF_DATA_START(ByteArray));
+    Tagged<Object> old_meta_table = TaggedField<Object>::Relaxed_Load(
+        dict, SwissNameDictionary::MetaTablePointerOffset());
+    TaggedField<Object>::Relaxed_Store(
+        dict, SwissNameDictionary::MetaTablePointerOffset(), pending);
+
+    ObjectMayHaveOwnPropertiesReader reader(isolate, &broker, &info, &zone,
+                                            *obj_ref, *map_ref);
+    CHECK(reader.Start());
+    reader.Join();
+    EXPECT_TRUE(reader.result());
+
+    TaggedField<Object>::Relaxed_Store(
+        dict, SwissNameDictionary::MetaTablePointerOffset(), old_meta_table);
+    heap()->CreateFillerObjectAt(pending.address(), size);
+  }
+#endif
+}
+
+// A background thread with a cached dictionary MapRef must handle concurrent
+// MigrateSlowToFast (where raw_properties_or_hash becomes empty_fixed_array,
+// a PropertyArray, or a Smi identity hash) without crashing, reading
+// out-of-bounds, or misinterpreting the new backing store as a dictionary.
+TEST_F(HeapRefsTest, ObjectMayHaveOwnPropertiesAfterMigrateSlowToFast) {
+  Isolate* isolate = i_isolate();
+  HandleScope handle_scope(isolate);
+  Zone zone(isolate->allocator(), ZONE_NAME);
+
+  DirectHandle<JSObject> empty_obj = Cast<JSObject>(
+      RunJS("let e = {a: 1}; delete e.a; Object.preventExtensions(e); e"));
+  CHECK(!empty_obj->HasFastProperties());
+  CHECK(!empty_obj->map()->is_extensible());
+
+  DirectHandle<JSObject> nonempty_obj = Cast<JSObject>(
+      RunJS("let n = {}; for (let i = 0; i < 8; i++) n['z' + i] = 0; n.p = 42;"
+            "delete n.z0; Object.preventExtensions(n); n"));
+  CHECK(!nonempty_obj->HasFastProperties());
+  CHECK(!nonempty_obj->map()->is_extensible());
+
+  DirectHandle<JSObject> hashed_obj =
+      Cast<JSObject>(RunJS("let h = {a: 1}; Object.preventExtensions(h); h"));
+  hashed_obj->GetOrCreateIdentityHash(isolate);
+  JSObject::NormalizeProperties(isolate, hashed_obj, KEEP_INOBJECT_PROPERTIES,
+                                0, "test");
+  CHECK(!hashed_obj->HasFastProperties());
+  CHECK(!hashed_obj->map()->is_extensible());
+
+  OptimizedCompilationInfo info("test", &zone, CodeKind::TURBOFAN_JS);
+  JSHeapBroker broker(isolate, &zone);
+  JSHeapBrokerScopeForTesting broker_scope(&broker, isolate, &zone);
+  CurrentHeapBrokerScope current_broker(&broker);
+
+  std::optional<JSObjectRef> empty_ref;
+  std::optional<MapRef> empty_map_ref;
+  std::optional<JSObjectRef> nonempty_ref;
+  std::optional<MapRef> nonempty_map_ref;
+  std::optional<JSObjectRef> hashed_ref;
+  std::optional<MapRef> hashed_map_ref;
+  {
+    CompilationHandleScope compilation_scope(isolate, &info);
+    heap()->PublishMainThreadPendingAllocations();
+    broker.InitializeAndStartSerializing(isolate->native_context());
+    empty_ref = MakeRef(&broker, *empty_obj);
+    empty_map_ref = empty_ref->map(&broker);
+    nonempty_ref = MakeRef(&broker, *nonempty_obj);
+    nonempty_map_ref = nonempty_ref->map(&broker);
+    hashed_ref = MakeRef(&broker, *hashed_obj);
+    hashed_map_ref = hashed_ref->map(&broker);
+    broker.StopSerializing();
+  }
+
+  // Concurrently migrate all three objects to fast properties on the main
+  // thread, exercising empty_fixed_array, PropertyArray (with slot 0 == 0),
+  // and Smi identity hash (all properties in-object).
+  JSObject::MigrateSlowToFast(empty_obj, 0, "test");
+  CHECK(empty_obj->HasFastProperties());
+  CHECK_EQ(empty_obj->raw_properties_or_hash(),
+           ReadOnlyRoots(isolate).empty_fixed_array());
+
+  JSObject::MigrateSlowToFast(nonempty_obj, 0, "test");
+  CHECK(nonempty_obj->HasFastProperties());
+  CHECK(IsPropertyArray(nonempty_obj->raw_properties_or_hash()));
+  CHECK_EQ(Cast<PropertyArray>(nonempty_obj->raw_properties_or_hash())->get(0),
+           Smi::zero());
+
+  JSObject::MigrateSlowToFast(hashed_obj, 0, "test");
+  CHECK(hashed_obj->HasFastProperties());
+  CHECK(IsSmi(hashed_obj->raw_properties_or_hash()));
+
+  // Publish allocations so the tests exercise the !IsPropertyDictionary path
+  // independently of ObjectMayBeUninitialized.
+  heap()->PublishMainThreadPendingAllocations();
+
+  {
+    ObjectMayHaveOwnPropertiesReader reader(isolate, &broker, &info, &zone,
+                                            *empty_ref, *empty_map_ref);
+    CHECK(reader.Start());
+    reader.Join();
+    EXPECT_TRUE(reader.result());
+  }
+  {
+    ObjectMayHaveOwnPropertiesReader reader(isolate, &broker, &info, &zone,
+                                            *nonempty_ref, *nonempty_map_ref);
+    CHECK(reader.Start());
+    reader.Join();
+    EXPECT_TRUE(reader.result());
+  }
+  {
+    ObjectMayHaveOwnPropertiesReader reader(isolate, &broker, &info, &zone,
+                                            *hashed_ref, *hashed_map_ref);
+    CHECK(reader.Start());
+    reader.Join();
+    EXPECT_TRUE(reader.result());
   }
 }
 

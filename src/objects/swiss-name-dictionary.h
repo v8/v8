@@ -119,7 +119,11 @@ V8_OBJECT class V8_EXPORT_PRIVATE SwissNameDictionary : public HeapObject {
   inline void DetailsAtPut(InternalIndex entry, PropertyDetails value);
 
   inline uint32_t NumberOfElements();
+  inline uint32_t NumberOfElements(Tagged<ByteArray> meta_table);
   inline uint32_t NumberOfDeletedElements();
+
+  DECL_GETTER(meta_table, Tagged<ByteArray>)
+  DECL_RELAXED_GETTER(meta_table, Tagged<ByteArray>)
 
   inline uint32_t Capacity();
   inline uint32_t UsedCapacity();
@@ -349,9 +353,11 @@ V8_OBJECT class V8_EXPORT_PRIVATE SwissNameDictionary : public HeapObject {
   inline void SetEntryForEnumerationIndex(uint32_t enumeration_index,
                                           uint32_t entry);
 
-  DECL_ACCESSORS(meta_table, Tagged<ByteArray>)
+  DECL_SETTER(meta_table, Tagged<ByteArray>)
   inline void SetMetaTableField(uint32_t field_index, uint32_t value);
   inline uint32_t GetMetaTableField(uint32_t field_index);
+  inline uint32_t GetMetaTableField(Tagged<ByteArray> meta_table,
+                                    uint32_t field_index);
 
   template <typename T>
   inline static void SetMetaTableField(Tagged<ByteArray> meta_table,

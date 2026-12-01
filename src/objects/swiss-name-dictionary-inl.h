@@ -8,6 +8,7 @@
 #include "src/objects/swiss-name-dictionary.h"
 // Include the non-inl header before the rest of the headers.
 
+#include <atomic>
 #include <bit>
 #include <optional>
 
@@ -48,6 +49,10 @@ void SwissNameDictionary::SetCapacity(uint32_t capacity) {
 
 uint32_t SwissNameDictionary::NumberOfElements() {
   return GetMetaTableField(kMetaTableElementCountFieldIndex);
+}
+
+uint32_t SwissNameDictionary::NumberOfElements(Tagged<ByteArray> meta_table) {
+  return GetMetaTableField(meta_table, kMetaTableElementCountFieldIndex);
 }
 
 uint32_t SwissNameDictionary::NumberOfDeletedElements() {
@@ -411,11 +416,15 @@ void SwissNameDictionary::SetMetaTableField(uint32_t field_index,
 }
 
 uint32_t SwissNameDictionary::GetMetaTableField(uint32_t field_index) {
+  return GetMetaTableField(this->meta_table(), field_index);
+}
+
+uint32_t SwissNameDictionary::GetMetaTableField(Tagged<ByteArray> meta_table,
+                                                uint32_t field_index) {
   // See the STATIC_ASSERTs on |kMax1ByteMetaTableCapacity| and
   // |kMax2ByteMetaTableCapacity| in the .cc file for an explanation of these
   // constants.
   uint32_t capacity = Capacity();
-  Tagged<ByteArray> meta_table = this->meta_table();
   if (capacity <= kMax1ByteMetaTableCapacity) {
     return GetMetaTableField<uint8_t>(meta_table, field_index);
   } else if (capacity <= kMax2ByteMetaTableCapacity) {
@@ -435,7 +444,10 @@ void SwissNameDictionary::SetMetaTableField(Tagged<ByteArray> meta_table,
   DCHECK_LE(value, std::numeric_limits<T>::max());
   DCHECK_LT(meta_table->begin() + field_index * sizeof(T), meta_table->end());
   T* raw_data = reinterpret_cast<T*>(meta_table->begin());
-  raw_data[field_index] = value;
+  // Use relaxed atomics because background compiler threads may concurrently
+  // read meta-table fields (e.g. NumberOfElements()).
+  std::atomic_ref<T>(raw_data[field_index])
+      .store(static_cast<T>(value), std::memory_order_relaxed);
 }
 
 // static
@@ -446,7 +458,10 @@ uint32_t SwissNameDictionary::GetMetaTableField(Tagged<ByteArray> meta_table,
                 (std::is_same_v<T, uint32_t>));
   DCHECK_LT(meta_table->begin() + field_index * sizeof(T), meta_table->end());
   T* raw_data = reinterpret_cast<T*>(meta_table->begin());
-  return raw_data[field_index];
+  // Use relaxed atomics to pair with concurrent main-thread writes in
+  // SetMetaTableField().
+  return std::atomic_ref<T>(raw_data[field_index])
+      .load(std::memory_order_relaxed);
 }
 
 constexpr uint32_t SwissNameDictionary::MetaTableSizePerEntryFor(
@@ -756,6 +771,10 @@ SwissNameDictionary::probe(uint32_t hash, uint32_t capacity) {
 
 Tagged<ByteArray> SwissNameDictionary::meta_table() const {
   return meta_table_.load();
+}
+
+Tagged<ByteArray> SwissNameDictionary::meta_table(RelaxedLoadTag) const {
+  return meta_table_.Relaxed_Load();
 }
 
 void SwissNameDictionary::set_meta_table(Tagged<ByteArray> value,

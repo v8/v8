@@ -28,7 +28,7 @@
 #include "src/objects/objects-inl.h"
 #include "src/objects/property-details.h"
 #include "src/objects/struct-inl.h"
-#include "src/objects/swiss-name-dictionary.h"
+#include "src/objects/swiss-name-dictionary-inl.h"
 #include "src/objects/templates.h"
 
 #if V8_ENABLE_WEBASSEMBLY
@@ -453,12 +453,25 @@ bool AccessInfoFactory::ObjectMayHaveOwnProperties(JSObjectRef obj,
   // When the map is not extensible (as we just checked), an empty property
   // backing store will always remain empty.
   if (map.is_dictionary_map()) {
-    if (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-      Tagged<SwissNameDictionary> dict =
-          obj.object()->property_dictionary_swiss();
-      return dict->NumberOfElements() > 0;
+    // Concurrently with background compilation, the main thread may replace
+    // the dictionary backing store (e.g., on property deletion) or migrate the
+    // object to fast properties (e.g., via OptimizeAsPrototype).
+    OptionalObjectRef backing_store = obj.raw_properties_or_hash(broker());
+    if (!backing_store.has_value()) return true;
+    DisallowGarbageCollection no_gc;
+    if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
+      Tagged<SwissNameDictionary> dict;
+      if (!TryCast<SwissNameDictionary>(*backing_store->object(), &dict)) {
+        return true;
+      }
+      Tagged<ByteArray> meta_table = dict->meta_table(kRelaxedLoad);
+      if (broker()->ObjectMayBeUninitialized(meta_table)) return true;
+      return dict->NumberOfElements(meta_table) > 0;
     } else {
-      Tagged<NameDictionary> dict = obj.object()->property_dictionary();
+      Tagged<NameDictionary> dict;
+      if (!TryCast<NameDictionary>(*backing_store->object(), &dict)) {
+        return true;
+      }
       return dict->NumberOfElements() > 0;
     }
   } else {
