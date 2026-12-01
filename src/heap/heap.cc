@@ -4787,7 +4787,7 @@ size_t Heap::HeapSizeToSemiSpaceRatio(uint64_t physical_memory) {
 }
 
 void Heap::ConfigureHeap(const v8::ResourceConstraints& constraints,
-                         v8::CppHeap& cpp_heap) {
+                         std::unique_ptr<v8::CppHeap> cpp_heap) {
   CHECK(!configured_);
   physical_memory_ = constraints.physical_memory_size_in_bytes();
 
@@ -4980,9 +4980,13 @@ void Heap::ConfigureHeap(const v8::ResourceConstraints& constraints,
 
   heap_profiler_ = std::make_unique<HeapProfiler>(this);
 
-  AttachCppHeap(&cpp_heap);
-  owning_cpp_heap_.reset(CppHeap::From(&cpp_heap));
-  auto stack_start_marker = CppHeap::From(&cpp_heap)->stack_start_marker();
+  if (!cpp_heap) {
+    cpp_heap = v8::CppHeap::Create(i::V8::GetCurrentPlatform(),
+                                   CppHeapCreateParams{{}});
+  }
+  AttachCppHeap(cpp_heap.get());
+  owning_cpp_heap_.reset(CppHeap::From(cpp_heap.release()));
+  auto stack_start_marker = owning_cpp_heap_->stack_start_marker();
   if (stack_start_marker) {
     stack_start_marker_ = stack_start_marker->stack_start();
   }
@@ -5016,11 +5020,7 @@ void Heap::GetFromRingBuffer(char* buffer) {
 
 void Heap::ConfigureHeapDefault() {
   v8::ResourceConstraints constraints;
-  v8::CppHeap* cpp_heap =
-      v8::CppHeap::Create(i::V8::GetCurrentPlatform(), CppHeapCreateParams{{}})
-          .release();
-
-  ConfigureHeap(constraints, *cpp_heap);
+  ConfigureHeap(constraints, nullptr);
 }
 
 namespace {

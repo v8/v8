@@ -949,13 +949,8 @@ SnapshotCreatorImpl::SnapshotCreatorImpl(
     isolate_->set_array_buffer_allocator(params.array_buffer_allocator);
   }
   isolate_->set_api_external_references(params.external_references);
-  v8::CppHeap* cpp_heap = params.cpp_heap;
-  if (!cpp_heap) {
-    cpp_heap = v8::CppHeap::Create(i::V8::GetCurrentPlatform(),
-                                   CppHeapCreateParams{{}})
-                   .release();
-  }
-  isolate_->heap()->ConfigureHeap(params.constraints, *cpp_heap);
+  isolate_->heap()->ConfigureHeap(
+      params.constraints, std::unique_ptr<v8::CppHeap>(params.cpp_heap));
 
   InitInternal(params.snapshot_blob ? params.snapshot_blob
                                     : Snapshot::DefaultSnapshotBlob());

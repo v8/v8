@@ -10250,14 +10250,8 @@ void Isolate::Initialize(Isolate* v8_isolate,
   i_isolate->set_api_external_references(params.external_references);
   i_isolate->set_allow_atomics_wait(params.allow_atomics_wait);
 
-  CppHeap* cpp_heap = params.cpp_heap;
-  if (!cpp_heap) {
-    cpp_heap =
-        CppHeap::Create(i::V8::GetCurrentPlatform(), CppHeapCreateParams{{}})
-            .release();
-  }
-
-  i_isolate->heap()->ConfigureHeap(params.constraints, *cpp_heap);
+  i_isolate->heap()->ConfigureHeap(params.constraints,
+                                   std::unique_ptr<CppHeap>(params.cpp_heap));
   if (params.constraints.stack_limit() != nullptr) {
     uintptr_t limit =
         reinterpret_cast<uintptr_t>(params.constraints.stack_limit());
