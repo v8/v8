@@ -808,40 +808,43 @@ template <typename SinkCharT>
 SinkCharT* WriteNonConsToFlat2(Tagged<String> src, StringShape shape,
                                SinkCharT* dst, uint32_t src_index,
                                uint32_t length,
-                               const SharedStringAccessGuardIfNeeded& aguard,
                                const DisallowGarbageCollection& no_gc) {
   DCHECK(!shape.IsCons());
   DCHECK_LE(src_index + length, src->length());
   return shape.DispatchToSpecificType(
-      src, absl::Overload{
-               [&](Tagged<SeqOneByteString> s) {
-                 CopyChars(dst, s->GetChars(no_gc, aguard) + src_index, length);
-                 return dst + length;
-               },
-               [&](Tagged<SeqTwoByteString> s) {
-                 CopyChars(dst, s->GetChars(no_gc, aguard) + src_index, length);
-                 return dst + length;
-               },
-               [&](Tagged<ExternalOneByteString> s) {
-                 CopyChars(dst, s->GetChars() + src_index, length);
-                 return dst + length;
-               },
-               [&](Tagged<ExternalTwoByteString> s) {
-                 CopyChars(dst, s->GetChars() + src_index, length);
-                 return dst + length;
-               },
-               [&](Tagged<SlicedString> s) {
-                 Tagged<String> parent = s->parent();
-                 return WriteNonConsToFlat2(parent, StringShape{parent}, dst,
-                                            src_index + s->offset(), length,
-                                            aguard, no_gc);
-               },
-               [&](Tagged<ThinString> s) {
-                 Tagged<String> actual = Cast<ThinString>(src)->actual();
-                 return WriteNonConsToFlat2(actual, StringShape{actual}, dst,
-                                            src_index, length, aguard, no_gc);
-               },
-               [&](Tagged<ConsString>) -> SinkCharT* { UNREACHABLE(); }});
+      src,
+      absl::Overload{[&](Tagged<SeqOneByteString> s) {
+                       CopyChars(dst, s->GetChars(no_gc) + src_index, length);
+                       return dst + length;
+                     },
+                     [&](Tagged<SeqTwoByteString> s) {
+                       CopyChars(dst, s->GetChars(no_gc) + src_index, length);
+                       return dst + length;
+                     },
+                     [&](Tagged<ExternalOneByteString> s) {
+                       CopyChars(dst, s->GetChars() + src_index, length);
+                       return dst + length;
+                     },
+                     [&](Tagged<ExternalTwoByteString> s) {
+                       CopyChars(dst, s->GetChars() + src_index, length);
+                       return dst + length;
+                     },
+                     [&](Tagged<SlicedString> s) {
+                       Tagged<String> parent = s->parent();
+                       return WriteNonConsToFlat2(
+                           parent, StringShape{parent, kRelaxedLoad}, dst,
+                           src_index + s->offset(), length, no_gc);
+                     },
+                     [&](Tagged<ThinString> s) {
+                       // `actual` is already internalized: its map is immutable
+                       // if shared, and only this thread can externalize it if
+                       // local.
+                       Tagged<String> actual = Cast<ThinString>(src)->actual();
+                       return WriteNonConsToFlat2(
+                           actual, StringShape{actual, kRelaxedLoad}, dst,
+                           src_index, length, no_gc);
+                     },
+                     [&](Tagged<ConsString>) -> SinkCharT* { UNREACHABLE(); }});
 }
 
 enum WriteToFlatImplVariant {
@@ -923,11 +926,10 @@ template <WriteToFlatImplVariant kVariant, typename SinkCharT>
 V8_INLINE void WriteToFlat2Impl(SinkCharT*& rdst, wtf_stack_top_t& top,
                                 wtf_stack_t& stack,
                                 WriteToFlat_RepeatOptimizer<SinkCharT>& ropt,
-                                const SharedStringAccessGuardIfNeeded& aguard,
                                 const DisallowGarbageCollection& no_gc) {
   Tagged<String> s;
   while (V8_LIKELY(wtf_try_pop(top, stack, &s))) {
-    StringShape shape{s};
+    StringShape shape{s, kRelaxedLoad};
 
     if constexpr (kVariant == kWTFGeneric) {
       if (V8_UNLIKELY(ropt.TryApply(s, &rdst))) continue;
@@ -948,7 +950,7 @@ V8_INLINE void WriteToFlat2Impl(SinkCharT*& rdst, wtf_stack_top_t& top,
       if (V8_UNLIKELY(s == first)) {
         ropt.RecordFirstOccurrence(s, rdst);
       }
-      shape = StringShape{s};
+      shape = StringShape{s, kRelaxedLoad};
     }
 
     if constexpr (kVariant == kWTFSeqOneByte) {
@@ -958,7 +960,7 @@ V8_INLINE void WriteToFlat2Impl(SinkCharT*& rdst, wtf_stack_top_t& top,
         wtf_push(top, stack, s);
         return;
       }
-      uint8_t* chars = Cast<SeqOneByteString>(s)->GetChars(no_gc, aguard);
+      uint8_t* chars = Cast<SeqOneByteString>(s)->GetChars(no_gc);
       uint32_t length = s->length();
       rdst -= length;
       CopyChars(rdst, chars, length);
@@ -966,7 +968,7 @@ V8_INLINE void WriteToFlat2Impl(SinkCharT*& rdst, wtf_stack_top_t& top,
       static_assert(kVariant == kWTFGeneric);
       uint32_t length = s->length();
       rdst -= length;
-      WriteNonConsToFlat2(s, shape, rdst, 0, length, aguard, no_gc);
+      WriteNonConsToFlat2(s, shape, rdst, 0, length, no_gc);
     }
   }
 }
@@ -977,8 +979,9 @@ V8_INLINE void WriteToFlat2Impl(SinkCharT*& rdst, wtf_stack_top_t& top,
 template <typename SinkCharT>
 void String::WriteToFlat2(SinkCharT* dst, Tagged<ConsString> src,
                           uint32_t src_index, uint32_t length,
-                          const SharedStringAccessGuardIfNeeded& aguard,
                           const DisallowGarbageCollection& no_gc) {
+  // See the main-thread precondition on the declaration.
+  DCHECK(LocalHeap::Current()->is_main_thread());
   DCHECK_NE(length, 0);
   DCHECK(!src->IsFlat());
   DCHECK_LE(src_index + length, src->length());
@@ -1014,8 +1017,8 @@ void String::WriteToFlat2(SinkCharT* dst, Tagged<ConsString> src,
   wtf_stack_top_t top = src->second();
   WriteToFlat_RepeatOptimizer<SinkCharT> ropt;
 
-  WriteToFlat2Impl<kWTFSeqOneByte>(rdst, top, stack, ropt, aguard, no_gc);
-  WriteToFlat2Impl<kWTFGeneric>(rdst, top, stack, ropt, aguard, no_gc);
+  WriteToFlat2Impl<kWTFSeqOneByte>(rdst, top, stack, ropt, no_gc);
+  WriteToFlat2Impl<kWTFGeneric>(rdst, top, stack, ropt, no_gc);
 }
 
 // static
@@ -2336,10 +2339,10 @@ template EXPORT_TEMPLATE_DEFINE(V8_EXPORT_PRIVATE) void String::WriteToFlat(
     const SharedStringAccessGuardIfNeeded&);
 template EXPORT_TEMPLATE_DEFINE(V8_EXPORT_PRIVATE) void String::WriteToFlat2(
     uint8_t*, Tagged<ConsString>, uint32_t, uint32_t,
-    const SharedStringAccessGuardIfNeeded&, const DisallowGarbageCollection&);
+    const DisallowGarbageCollection&);
 template EXPORT_TEMPLATE_DEFINE(V8_EXPORT_PRIVATE) void String::WriteToFlat2(
     uint16_t*, Tagged<ConsString>, uint32_t, uint32_t,
-    const SharedStringAccessGuardIfNeeded&, const DisallowGarbageCollection&);
+    const DisallowGarbageCollection&);
 
 namespace {
 // Check that the constants defined in src/objects/instance-type.h coincides

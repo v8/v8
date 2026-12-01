@@ -66,8 +66,13 @@ enum InstanceType : uint16_t;
 // concrete performance benefit at that particular point in the code.
 class StringShape {
  public:
+  // This ctor uses acquire loads, and the relaxed-tagged variant is below.
   V8_INLINE explicit StringShape(const Tagged<String> s);
   V8_INLINE explicit StringShape(Tagged<Map> s);
+  // Relaxed map load, only safe on the main thread while reading the string's
+  // representation/encoding, including shared strings, because no other thread
+  // can perform a layout-changing transition.
+  V8_INLINE explicit StringShape(const Tagged<String> s, RelaxedLoadTag);
   V8_INLINE bool IsOneByte() const;
   V8_INLINE bool IsTwoByte() const;
   V8_INLINE bool IsSequential() const;
@@ -574,6 +579,10 @@ V8_OBJECT class String : public Name {
   // string builder pattern. Unlike the more generic WriteToFlat, it supports
   // only full string serialization (and *not* substring extraction).
   //
+  // And it must be called on the main thread; the only current caller is
+  // `String::SlowFlatten`. This is what allows the relaxed map loads in the
+  // implementation.
+  //
   // TODO(jgruber): Rename this and helper functions. Change the signature to
   // remove src_index and length arguments, which are required to be 0 and
   // src->length() due to the implementation.
@@ -585,7 +594,6 @@ V8_OBJECT class String : public Name {
   EXPORT_TEMPLATE_DECLARE(V8_EXPORT_PRIVATE)
   static void WriteToFlat2(SinkCharT* dst, Tagged<ConsString> src,
                            uint32_t src_index, uint32_t length,
-                           const SharedStringAccessGuardIfNeeded& aguard,
                            const DisallowGarbageCollection& no_gc);
 
   // Computes the number of bytes required for the Utf8 encoding of the string.

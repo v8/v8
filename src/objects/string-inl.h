@@ -161,6 +161,11 @@ static_assert(kTaggedCanConvertToRawObjects);
 StringShape::StringShape(const Tagged<String> str)
     : StringShape(str->map(kAcquireLoad)) {}
 
+StringShape::StringShape(const Tagged<String> str, RelaxedLoadTag)
+    : StringShape(str->map()) {
+  DCHECK(LocalHeap::Current()->is_main_thread());
+}
+
 #if V8_STATIC_ROOTS_BOOL
 StringShape::StringShape(Tagged<Map> map) : map_(map) {
   set_valid();
@@ -912,8 +917,7 @@ V8_EXPORT_PRIVATE HandleType<String> String::SlowFlatten(
             .ToHandleChecked();
     DisallowGarbageCollection no_gc;
     Tagged<ConsString> raw_cons = *cons;
-    WriteToFlat2(flat->GetChars(no_gc), raw_cons, 0, length,
-                 SharedStringAccessGuardIfNeeded::NotNeeded(), no_gc);
+    WriteToFlat2(flat->GetChars(no_gc), raw_cons, 0, length, no_gc);
     raw_cons->set_first(*flat);
     raw_cons->set_second(ReadOnlyRoots(isolate).empty_string());
     result = flat;
@@ -924,8 +928,7 @@ V8_EXPORT_PRIVATE HandleType<String> String::SlowFlatten(
             .ToHandleChecked();
     DisallowGarbageCollection no_gc;
     Tagged<ConsString> raw_cons = *cons;
-    WriteToFlat2(flat->GetChars(no_gc), raw_cons, 0, length,
-                 SharedStringAccessGuardIfNeeded::NotNeeded(), no_gc);
+    WriteToFlat2(flat->GetChars(no_gc), raw_cons, 0, length, no_gc);
     raw_cons->set_first(*flat);
     raw_cons->set_second(ReadOnlyRoots(isolate).empty_string());
     result = flat;
