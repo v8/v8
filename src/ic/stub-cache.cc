@@ -12,6 +12,7 @@
 #include "src/ic/ic-inl.h"
 #include "src/logging/counters.h"
 #include "src/objects/tagged-value-inl.h"
+#include "src/sandbox/sandbox-malloc.h"
 
 namespace v8 {
 namespace internal {
@@ -126,6 +127,32 @@ Tagged<MaybeObject> StubCache::Get(Tagged<Name> name, Tagged<Map> map) {
 void StubCache::Clear() {
   std::ranges::fill(primary_, Entry{});
   std::ranges::fill(secondary_, Entry{});
+}
+
+// static
+PrototypeHasCache* PrototypeHasCache::New() {
+#ifdef V8_ENABLE_SANDBOX_HARDWARE_SUPPORT
+  // KeyedHasIC_Megamorphic writes directly to this table from sandboxed
+  // builtin code, so allocate it inside the sandbox when hardware sandbox
+  // support is enabled. Any future C++ reader must treat entries as untrusted.
+  uint8_t* raw = SandboxAllocArray<uint8_t>(sizeof(PrototypeHasCache));
+  DCHECK(IsAligned(reinterpret_cast<Address>(raw), alignof(PrototypeHasCache)));
+  return new (raw) PrototypeHasCache();
+#else
+  return new PrototypeHasCache();
+#endif  // V8_ENABLE_SANDBOX_HARDWARE_SUPPORT
+}
+
+// static
+void PrototypeHasCache::Delete(PrototypeHasCache* cache) {
+#ifdef V8_ENABLE_SANDBOX_HARDWARE_SUPPORT
+  if (cache != nullptr) {
+    cache->~PrototypeHasCache();
+    SandboxFree(cache);
+  }
+#else
+  delete cache;
+#endif  // V8_ENABLE_SANDBOX_HARDWARE_SUPPORT
 }
 
 }  // namespace internal

@@ -6,6 +6,7 @@
 #define V8_IC_STUB_CACHE_H_
 
 #include <algorithm>
+#include <type_traits>
 
 #include "include/v8-callbacks.h"
 #include "src/objects/name.h"
@@ -153,7 +154,7 @@ class V8_EXPORT_PRIVATE StubCache {
 // entries need no explicit invalidation and are shared across receiver maps
 // with the same prototype. Like StubCache, the table holds weak references to
 // old or read-only space objects and is cleared on every full GC.
-class PrototypeHasCache {
+class V8_EXPORT_PRIVATE PrototypeHasCache {
  public:
   // An empty entry stores Smi zero in every field, while a populated entry
   // holds a unique name, a validity cell, and a boolean result.
@@ -167,11 +168,15 @@ class PrototypeHasCache {
   // the Entry stride, so Entry alignment must match StubCache.
   static constexpr int kTableBits = 9;
   static constexpr int kTableSize = 1 << kTableBits;
+  static_assert(sizeof(Entry) == 3 * kTaggedSize);
   static_assert(sizeof(Entry) % (1 << StubCache::kCacheIndexShift) == 0);
 
   PrototypeHasCache() = default;
   PrototypeHasCache(const PrototypeHasCache&) = delete;
   PrototypeHasCache& operator=(const PrototypeHasCache&) = delete;
+
+  static PrototypeHasCache* New();
+  static void Delete(PrototypeHasCache* cache);
 
   void Clear() { std::ranges::fill(entries_, Entry{}); }
 
@@ -182,6 +187,7 @@ class PrototypeHasCache {
  private:
   Entry entries_[kTableSize] = {};
 };
+static_assert(std::is_trivially_destructible_v<PrototypeHasCache>);
 
 }  // namespace internal
 }  // namespace v8
