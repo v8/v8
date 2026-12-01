@@ -6099,22 +6099,103 @@ bool MlaHelper(InstructionSelector* selector, OpIndex node,
   return true;
 }
 
-template <Simd128BinopOp::Kind kind>
-bool SmlalHelper(InstructionSelector* selector, OpIndex node,
-                 LaneSize lane_size, InstructionCode smlal_code) {
-  Arm64OperandGenerator g(selector);
-  SimdBinopMatcherTurboshaft m(selector, node);
-  using OpmaskT = Opmask::Simd128BinopMask::For<kind>;
-  if (!m.InputMatches<OpmaskT>() ||
-      !selector->CanCover(node, m.matched_input()))
-    return false;
+// Returns the multiply-accumulate opcode for an extended multiplication that
+// produces lanes of the given size.
+std::optional<ArchOpcode> TryGetMlalOpcode(Simd128BinopOp::Kind kind,
+                                           LaneSize lane_size) {
+  using Kind = Simd128BinopOp::Kind;
+  switch (lane_size) {
+    case LaneSize::kL16:
+      switch (kind) {
+        case Kind::kI16x8ExtMulLowI8x16S:
+          return kArm64Smlal;
+        case Kind::kI16x8ExtMulHighI8x16S:
+          return kArm64Smlal2;
+        case Kind::kI16x8ExtMulLowI8x16U:
+          return kArm64Umlal;
+        case Kind::kI16x8ExtMulHighI8x16U:
+          return kArm64Umlal2;
+        default:
+          return {};
+      }
+    case LaneSize::kL32:
+      switch (kind) {
+        case Kind::kI32x4ExtMulLowI16x8S:
+          return kArm64Smlal;
+        case Kind::kI32x4ExtMulHighI16x8S:
+          return kArm64Smlal2;
+        case Kind::kI32x4ExtMulLowI16x8U:
+          return kArm64Umlal;
+        case Kind::kI32x4ExtMulHighI16x8U:
+          return kArm64Umlal2;
+        default:
+          return {};
+      }
+    case LaneSize::kL64:
+      switch (kind) {
+        case Kind::kI64x2ExtMulLowI32x4S:
+          return kArm64Smlal;
+        case Kind::kI64x2ExtMulHighI32x4S:
+          return kArm64Smlal2;
+        case Kind::kI64x2ExtMulLowI32x4U:
+          return kArm64Umlal;
+        case Kind::kI64x2ExtMulHighI32x4U:
+          return kArm64Umlal2;
+        default:
+          return {};
+      }
+    default:
+      return {};
+  }
+}
 
-  const Operation& matched = selector->Get(m.matched_input());
-  selector->Emit(smlal_code | LaneSizeField::encode(lane_size),
-                 g.DefineSameAsFirst(node), g.UseRegister(m.other_input()),
-                 g.UseRegister(matched.input(0)),
-                 g.UseRegister(matched.input(1)));
-  return true;
+// Selects S/Umlal(2)(acc, x, y) for Add(acc, ExtMul(x, y)), and two of them
+// for Add(acc, Shl(ExtMul(x, y), 1)).
+bool TryEmitWideningMulAdd(InstructionSelector* selector, OpIndex node,
+                           LaneSize lane_size, Simd128ShiftOp::Kind shl_kind) {
+  Arm64OperandGenerator g(selector);
+  const Simd128BinopOp& add = selector->Cast<Simd128BinopOp>(node);
+  // A self-addition keeps the addend live as the accumulator.
+  if (add.left() == add.right()) return false;
+  for (int i = 0; i < 2; ++i) {
+    OpIndex addend = add.input(i);
+    OpIndex mul_index = addend;
+    bool is_doubled = false;
+    if (const Simd128ShiftOp* shl =
+            selector->Get(addend).TryCast<Simd128ShiftOp>()) {
+      int64_t shift;
+      if (shl->kind != shl_kind ||
+          !selector->MatchSignedIntegralConstant(shl->shift(), &shift) ||
+          (shift & (LaneSizeBits(lane_size) - 1)) != 1) {
+        continue;
+      }
+      mul_index = shl->input();
+      is_doubled = true;
+    }
+
+    const Simd128BinopOp* mul =
+        selector->Get(mul_index).TryCast<Simd128BinopOp>();
+    if (mul == nullptr) continue;
+    std::optional<ArchOpcode> opcode = TryGetMlalOpcode(mul->kind, lane_size);
+    if (!opcode.has_value() || !selector->CanCover(node, addend) ||
+        (is_doubled && !selector->CanCover(addend, mul_index))) {
+      continue;
+    }
+
+    InstructionCode code = *opcode | LaneSizeField::encode(lane_size);
+    InstructionOperand acc = g.UseRegister(add.input(1 - i));
+    if (is_doubled) {
+      int vreg =
+          UnallocatedOperand::cast(g.TempSimd128Register()).virtual_register();
+      selector->Emit(code, g.DefineSameAsFirstForVreg(vreg), acc,
+                     g.UseRegister(mul->left()), g.UseRegister(mul->right()));
+      acc = g.UseRegisterForVreg(vreg);
+    }
+    selector->Emit(code, g.DefineSameAsFirst(node), acc,
+                   g.UseRegister(mul->left()), g.UseRegister(mul->right()));
+    return true;
+  }
+  return false;
 }
 
 template <typename OpmaskT>
@@ -6456,6 +6537,9 @@ void InstructionSelector::VisitI64x2Add(OpIndex node) {
   } else if (TryEmitAdd<Simd128UnaryOp::Kind::kI64x2SConvertI32x4High>(
                  this, node, LaneSize::kL64)) {
     return;
+  } else if (TryEmitWideningMulAdd(this, node, LaneSize::kL64,
+                                   Simd128ShiftOp::Kind::kI64x2Shl)) {
+    return;
   } else {
     VisitRRR(this, kArm64IAdd | LaneSizeField::encode(LaneSize::kL64), node);
   }
@@ -6491,20 +6575,9 @@ void InstructionSelector::VisitI8x16Add(OpIndex node) {
                                                  kArm64Usra, kArm64IAdd)) {   \
       return;                                                                 \
     }                                                                         \
-    /* Select Smlal/Umlal(x, y, z) for Add(x, ExtMulLow(y, z)) and            \
-     * Smlal2/Umlal2(x, y, z) for Add(x, ExtMulHigh(y, z)). */                \
-    if (SmlalHelper<                                                          \
-            Simd128BinopOp::Kind::k##Type##ExtMulLow##PairwiseType##S>(       \
-            this, node, LaneSize, kArm64Smlal) ||                             \
-        SmlalHelper<                                                          \
-            Simd128BinopOp::Kind::k##Type##ExtMulHigh##PairwiseType##S>(      \
-            this, node, LaneSize, kArm64Smlal2) ||                            \
-        SmlalHelper<                                                          \
-            Simd128BinopOp::Kind::k##Type##ExtMulLow##PairwiseType##U>(       \
-            this, node, LaneSize, kArm64Umlal) ||                             \
-        SmlalHelper<                                                          \
-            Simd128BinopOp::Kind::k##Type##ExtMulHigh##PairwiseType##U>(      \
-            this, node, LaneSize, kArm64Umlal2)) {                            \
+    /* Select S/Umlal(2) for widening multiply-accumulate. */                 \
+    if (TryEmitWideningMulAdd(this, node, LaneSize,                           \
+                              Simd128ShiftOp::Kind::k##Type##Shl)) {          \
       return;                                                                 \
     }                                                                         \
     VisitRRR(this, kArm64IAdd | LaneSizeField::encode(LaneSize), node);       \

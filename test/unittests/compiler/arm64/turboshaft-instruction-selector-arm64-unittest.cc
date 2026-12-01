@@ -4290,6 +4290,7 @@ struct SIMDAddExtMulInst {
   const char* mul_constructor_name;
   TSBinop mul_operator;
   TSBinop add_operator;
+  Simd128ShiftOp::Kind shl_operator;
   ArchOpcode multiply_add_arch_opcode;
   MachineType machine_type;
   int lane_size;
@@ -4298,21 +4299,35 @@ struct SIMDAddExtMulInst {
 
 static const SIMDAddExtMulInst kSimdAddExtMulInstructions[] = {
     {"I16x8ExtMulLowI8x16S", TSBinop::kI16x8ExtMulLowI8x16S, TSBinop::kI16x8Add,
-     kArm64Smlal, MachineType::Simd128(), 16},
+     Simd128ShiftOp::Kind::kI16x8Shl, kArm64Smlal, MachineType::Simd128(), 16},
     {"I16x8ExtMulHighI8x16S", TSBinop::kI16x8ExtMulHighI8x16S,
-     TSBinop::kI16x8Add, kArm64Smlal2, MachineType::Simd128(), 16},
+     TSBinop::kI16x8Add, Simd128ShiftOp::Kind::kI16x8Shl, kArm64Smlal2,
+     MachineType::Simd128(), 16},
     {"I16x8ExtMulLowI8x16U", TSBinop::kI16x8ExtMulLowI8x16U, TSBinop::kI16x8Add,
-     kArm64Umlal, MachineType::Simd128(), 16},
+     Simd128ShiftOp::Kind::kI16x8Shl, kArm64Umlal, MachineType::Simd128(), 16},
     {"I16x8ExtMulHighI8x16U", TSBinop::kI16x8ExtMulHighI8x16U,
-     TSBinop::kI16x8Add, kArm64Umlal2, MachineType::Simd128(), 16},
+     TSBinop::kI16x8Add, Simd128ShiftOp::Kind::kI16x8Shl, kArm64Umlal2,
+     MachineType::Simd128(), 16},
     {"I32x4ExtMulLowI16x8S", TSBinop::kI32x4ExtMulLowI16x8S, TSBinop::kI32x4Add,
-     kArm64Smlal, MachineType::Simd128(), 32},
+     Simd128ShiftOp::Kind::kI32x4Shl, kArm64Smlal, MachineType::Simd128(), 32},
     {"I32x4ExtMulHighI16x8S", TSBinop::kI32x4ExtMulHighI16x8S,
-     TSBinop::kI32x4Add, kArm64Smlal2, MachineType::Simd128(), 32},
+     TSBinop::kI32x4Add, Simd128ShiftOp::Kind::kI32x4Shl, kArm64Smlal2,
+     MachineType::Simd128(), 32},
     {"I32x4ExtMulLowI16x8U", TSBinop::kI32x4ExtMulLowI16x8U, TSBinop::kI32x4Add,
-     kArm64Umlal, MachineType::Simd128(), 32},
+     Simd128ShiftOp::Kind::kI32x4Shl, kArm64Umlal, MachineType::Simd128(), 32},
     {"I32x4ExtMulHighI16x8U", TSBinop::kI32x4ExtMulHighI16x8U,
-     TSBinop::kI32x4Add, kArm64Umlal2, MachineType::Simd128(), 32}};
+     TSBinop::kI32x4Add, Simd128ShiftOp::Kind::kI32x4Shl, kArm64Umlal2,
+     MachineType::Simd128(), 32},
+    {"I64x2ExtMulLowI32x4S", TSBinop::kI64x2ExtMulLowI32x4S, TSBinop::kI64x2Add,
+     Simd128ShiftOp::Kind::kI64x2Shl, kArm64Smlal, MachineType::Simd128(), 64},
+    {"I64x2ExtMulHighI32x4S", TSBinop::kI64x2ExtMulHighI32x4S,
+     TSBinop::kI64x2Add, Simd128ShiftOp::Kind::kI64x2Shl, kArm64Smlal2,
+     MachineType::Simd128(), 64},
+    {"I64x2ExtMulLowI32x4U", TSBinop::kI64x2ExtMulLowI32x4U, TSBinop::kI64x2Add,
+     Simd128ShiftOp::Kind::kI64x2Shl, kArm64Umlal, MachineType::Simd128(), 64},
+    {"I64x2ExtMulHighI32x4U", TSBinop::kI64x2ExtMulHighI32x4U,
+     TSBinop::kI64x2Add, Simd128ShiftOp::Kind::kI64x2Shl, kArm64Umlal2,
+     MachineType::Simd128(), 64}};
 
 using TurboshaftInstructionSelectorSIMDAddExtMulTest =
     TurboshaftInstructionSelectorTestWithParam<SIMDAddExtMulInst>;
@@ -4348,11 +4363,101 @@ TEST_P(TurboshaftInstructionSelectorSIMDAddExtMulTest, AddExtMul) {
     EXPECT_EQ(3U, s[0]->InputCount());
     EXPECT_EQ(1U, s[0]->OutputCount());
   }
+  {
+    // Test Add(acc, Shl(ExtMul(y, z), 1)) -> 2x mlal.
+    StreamBuilder m(this, type, type, type, type);
+    V<Simd128> mul = m.Emit(mdpi.mul_operator, m.Parameter(1), m.Parameter(2));
+    V<Simd128> doubled =
+        m.Simd128Shift(mul, m.Int32Constant(1), mdpi.shl_operator);
+    m.Return(m.Emit(mdpi.add_operator, m.Parameter(0), doubled));
+    Stream s = m.Build();
+    ASSERT_EQ(2U, s.size());
+    EXPECT_EQ(mdpi.multiply_add_arch_opcode, s[0]->arch_opcode());
+    EXPECT_EQ(mdpi.multiply_add_arch_opcode, s[1]->arch_opcode());
+    EXPECT_EQ(mdpi.lane_size,
+              LaneSizeBits(LaneSizeField::decode(s[0]->opcode())));
+    EXPECT_EQ(mdpi.lane_size,
+              LaneSizeBits(LaneSizeField::decode(s[1]->opcode())));
+  }
+  {
+    // Test commutative Add(Shl(ExtMul(y, z), 1 + lane_size), acc) -> 2x mlal.
+    StreamBuilder m(this, type, type, type, type);
+    V<Simd128> mul = m.Emit(mdpi.mul_operator, m.Parameter(1), m.Parameter(2));
+    V<Simd128> doubled = m.Simd128Shift(
+        mul, m.Int32Constant(1 + mdpi.lane_size), mdpi.shl_operator);
+    m.Return(m.Emit(mdpi.add_operator, doubled, m.Parameter(0)));
+    Stream s = m.Build();
+    ASSERT_EQ(2U, s.size());
+    EXPECT_EQ(mdpi.multiply_add_arch_opcode, s[0]->arch_opcode());
+    EXPECT_EQ(mdpi.multiply_add_arch_opcode, s[1]->arch_opcode());
+  }
+  {
+    // Test Add(acc, Shl(ExtMul(y, z), 2)) must NOT fuse to 2x mlal.
+    StreamBuilder m(this, type, type, type, type);
+    V<Simd128> mul = m.Emit(mdpi.mul_operator, m.Parameter(1), m.Parameter(2));
+    V<Simd128> shifted =
+        m.Simd128Shift(mul, m.Int32Constant(2), mdpi.shl_operator);
+    m.Return(m.Emit(mdpi.add_operator, m.Parameter(0), shifted));
+    Stream s = m.Build();
+    ASSERT_EQ(3U, s.size());
+    EXPECT_EQ(kArm64IShl, s[1]->arch_opcode());
+    EXPECT_EQ(kArm64IAdd, s[2]->arch_opcode());
+  }
+  {
+    // Test multi-use ExtMul is NOT fused into Shl(ExtMul, 1) + Add.
+    StreamBuilder m(this, type, type, type, type);
+    V<Simd128> mul = m.Emit(mdpi.mul_operator, m.Parameter(1), m.Parameter(2));
+    V<Simd128> doubled =
+        m.Simd128Shift(mul, m.Int32Constant(1), mdpi.shl_operator);
+    V<Simd128> sum = m.Emit(mdpi.add_operator, m.Parameter(0), doubled);
+    m.Return(m.S128Xor(sum, mul));
+    Stream s = m.Build();
+    // The shift by one is selected as an addition.
+    ASSERT_EQ(4U, s.size());
+    EXPECT_EQ(kArm64IAdd, s[1]->arch_opcode());
+    EXPECT_EQ(kArm64IAdd, s[2]->arch_opcode());
+  }
+  {
+    // Test Add(ExtMul(y, z), ExtMul(y, z)) is NOT fused.
+    StreamBuilder m(this, type, type, type, type);
+    V<Simd128> mul = m.Emit(mdpi.mul_operator, m.Parameter(1), m.Parameter(2));
+    m.Return(m.Emit(mdpi.add_operator, mul, mul));
+    Stream s = m.Build();
+    ASSERT_EQ(2U, s.size());
+    EXPECT_EQ(kArm64IAdd, s[1]->arch_opcode());
+  }
+  {
+    // Test Add(Shl(ExtMul(y, z), 1), Shl(ExtMul(y, z), 1)) is NOT fused.
+    StreamBuilder m(this, type, type, type, type);
+    V<Simd128> mul = m.Emit(mdpi.mul_operator, m.Parameter(1), m.Parameter(2));
+    V<Simd128> doubled =
+        m.Simd128Shift(mul, m.Int32Constant(1), mdpi.shl_operator);
+    m.Return(m.Emit(mdpi.add_operator, doubled, doubled));
+    Stream s = m.Build();
+    ASSERT_EQ(3U, s.size());
+    EXPECT_EQ(kArm64IAdd, s[1]->arch_opcode());
+    EXPECT_EQ(kArm64IAdd, s[2]->arch_opcode());
+  }
 }
 
 INSTANTIATE_TEST_SUITE_P(TurboshaftInstructionSelectorTest,
                          TurboshaftInstructionSelectorSIMDAddExtMulTest,
                          ::testing::ValuesIn(kSimdAddExtMulInstructions));
+
+TEST_F(TurboshaftInstructionSelectorTest, AddShlExtMulWithOtherLaneSize) {
+  // The shift has to double the lanes that the addition accumulates.
+  const MachineType type = MachineType::Simd128();
+  StreamBuilder m(this, type, type, type, type);
+  V<Simd128> mul =
+      m.Emit(TSBinop::kI64x2ExtMulLowI32x4U, m.Parameter(1), m.Parameter(2));
+  V<Simd128> shifted =
+      m.Simd128Shift(mul, m.Int32Constant(1), Simd128ShiftOp::Kind::kI32x4Shl);
+  m.Return(m.Emit(TSBinop::kI64x2Add, m.Parameter(0), shifted));
+  Stream s = m.Build();
+  ASSERT_EQ(3U, s.size());
+  EXPECT_EQ(kArm64IAdd, s[1]->arch_opcode());
+  EXPECT_EQ(kArm64IAdd, s[2]->arch_opcode());
+}
 
 struct SIMDMulDupInst {
   const uint8_t shuffle[16];
