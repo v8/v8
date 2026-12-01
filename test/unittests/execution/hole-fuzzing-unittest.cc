@@ -94,7 +94,7 @@ char* LastPayloadByte(Isolate* isolate, RootIndex index) {
 constexpr int kFilteredExitStatus = 255;
 constexpr char kHoleTrapRegex[] =
     "Caught harmless memory access violation \\(Hole trap\\)";
-constexpr char kSigtrapRegex[] = "Caught harmless signal \\(SIGTRAP\\)";
+constexpr char kSigtrapRegex[] = "Caught harmless signal \\(SIG(TRAP|ILL)\\)";
 
 // Skip core dumps in intentionally-crashing children to avoid slow timeouts
 // under systemd-coredump (kept child-only so parent LSan/ptrace still works).

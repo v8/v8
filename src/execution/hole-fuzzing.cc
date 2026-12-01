@@ -65,6 +65,21 @@ class SpinLock {
 SpinLock g_hole_regions_lock;
 using SpinLockGuard = base::LockGuard<SpinLock>;
 
+#if V8_HOST_ARCH_S390X
+// On s390x, V8 emits its traps only as the 0x0001 breakpoint instruction, an
+// illegal opcode that the kernel reports as SIGILL rather than SIGTRAP.
+// This also filters out SIGILLs from genuinely invalid machine code, which
+// are real issues, so it must not be reused on platforms where traps arrive
+// as SIGTRAP.
+constexpr int kTrapSignal = SIGILL;
+constexpr char kTrapMessage[] =
+    "\nCaught harmless signal (SIGILL). Exiting process...\n";
+#else
+constexpr int kTrapSignal = SIGTRAP;
+constexpr char kTrapMessage[] =
+    "\nCaught harmless signal (SIGTRAP). Exiting process...\n";
+#endif
+
 bool g_filter_enabled = false;
 struct sigaction g_old_segv_handler;
 struct sigaction g_old_trap_handler;
@@ -99,8 +114,8 @@ bool IsHoleAccess(Address addr) {
 
 // Must be async-signal safe: no malloc, no stdio.
 void HoleFuzzingCrashFilter(int signal, siginfo_t* info, void* /*context*/) {
-  if (signal == SIGTRAP) {
-    FilterCrash("\nCaught harmless signal (SIGTRAP). Exiting process...\n");
+  if (signal == kTrapSignal) {
+    FilterCrash(kTrapMessage);
   }
   // si_addr is only populated for kernel-generated faults (si_code > 0).
   if (info->si_code > 0 &&
@@ -115,7 +130,7 @@ void HoleFuzzingCrashFilter(int signal, siginfo_t* info, void* /*context*/) {
   // Hardware faults re-trigger on return; software signals (si_code <= 0)
   // must be re-raised.
   sigaction(SIGSEGV, &g_old_segv_handler, /*oldact=*/nullptr);
-  sigaction(SIGTRAP, &g_old_trap_handler, /*oldact=*/nullptr);
+  sigaction(kTrapSignal, &g_old_trap_handler, /*oldact=*/nullptr);
   if (info->si_code <= 0) raise(SIGSEGV);
 }
 
@@ -143,14 +158,14 @@ void HoleFuzzing::InstallCrashFilter() {
   action.sa_sigaction = &HoleFuzzingCrashFilter;
   sigemptyset(&action.sa_mask);
   sigaddset(&action.sa_mask, SIGSEGV);
-  sigaddset(&action.sa_mask, SIGTRAP);
+  sigaddset(&action.sa_mask, kTrapSignal);
 
   // Query both old handlers before installing the filter so a concurrent fault
   // cannot observe an uninitialized g_old_*_handler.
   CHECK_EQ(sigaction(SIGSEGV, nullptr, &g_old_segv_handler), 0);
-  CHECK_EQ(sigaction(SIGTRAP, nullptr, &g_old_trap_handler), 0);
+  CHECK_EQ(sigaction(kTrapSignal, nullptr, &g_old_trap_handler), 0);
   CHECK_EQ(sigaction(SIGSEGV, &action, nullptr), 0);
-  CHECK_EQ(sigaction(SIGTRAP, &action, nullptr), 0);
+  CHECK_EQ(sigaction(kTrapSignal, &action, nullptr), 0);
   g_filter_enabled = true;
 }
 

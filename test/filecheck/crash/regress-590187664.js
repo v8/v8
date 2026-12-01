@@ -4,7 +4,7 @@
 
 // Flags: --allow-natives-syntax --hole-fuzzing
 
-// CHECK: Caught harmless signal (SIGTRAP)
+// CHECK: Caught harmless signal (SIG{{(TRAP|ILL)}})
 
 const hole = %LeakHole();
 const zipped = Iterator.zip([[1], [1, 2]], {

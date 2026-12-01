@@ -5,7 +5,7 @@
 // Flags: --allow-natives-syntax --hole-fuzzing --turbofan --turbolev
 // Flags: --no-optimize-on-next-call-optimizes-to-maglev
 
-// CHECK: Caught harmless signal (SIGTRAP)
+// CHECK: Caught harmless signal (SIG{{(TRAP|ILL)}})
 
 const { getExtrasBindingObject } = d8;
 const { getContinuationPreservedEmbedderData, setContinuationPreservedEmbedderData } = getExtrasBindingObject();
