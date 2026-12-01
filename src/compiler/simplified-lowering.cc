@@ -3767,9 +3767,8 @@ class RepresentationSelector {
         VisitUnop<T>(node, UseInfo::Word64(kIdentifyZeros),
                      MachineRepresentation::kWord64);
         if (lower<T>()) {
-          DeferReplacement(
-              node, InsertTypeOverrideForVerifier(NodeProperties::GetType(node),
-                                                  node->InputAt(0)));
+          DeferReplacement(node, InsertTypeOverrideForVerifier(
+                                     TypeOf(node), node->InputAt(0)));
         }
         return;
       }
