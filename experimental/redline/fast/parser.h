@@ -176,6 +176,7 @@ class Parser {
   Expression* ParsePrimary();
   Expression* ParseParenthesized();
   Expression* ParseArrayLiteral();
+  WasmBytesLiteral* TryParseWasmBytesLiteral(int32_t start);
   Expression* ParseObjectLiteral();
   Node* ParseObjectProperty();
   Expression* ParseTemplateLiteral(bool tagged);

@@ -761,6 +761,7 @@ class ScopeBuilder {
       case NodeKind::kBigIntLiteral:
       case NodeKind::kStringLiteral:
       case NodeKind::kRegExpLiteral:
+      case NodeKind::kWasmBytesLiteral:
       case NodeKind::kThisExpression:
       case NodeKind::kSuper:
       case NodeKind::kMetaProperty:

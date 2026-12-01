@@ -237,6 +237,10 @@ void DumpTree(fast::Node* node, int depth, int* count) {
     case fast::NodeKind::kRegExpLiteral:
       detail = Snippet(node, 40);
       break;
+    case fast::NodeKind::kWasmBytesLiteral:
+      detail = StringPrintf("%zu bytes",
+                            node->Cast<fast::WasmBytesLiteral>()->bytes.size());
+      break;
     default:
       if (depth > 0 && (node->IsStatement() || node->IsExpression())) {
         detail = Snippet(node);

@@ -53,6 +53,12 @@ RegExpLiteral* RegExp(Tree* t, std::string_view pattern,
   return r;
 }
 
+WasmBytesLiteral* WasmBytes(Tree* t, std::vector<uint8_t> bytes) {
+  WasmBytesLiteral* w = t->New<WasmBytesLiteral>();
+  w->bytes = std::move(bytes);
+  return w;
+}
+
 ThisExpression* This(Tree* t) { return t->New<ThisExpression>(); }
 
 MetaProperty* NewTarget(Tree* t) {

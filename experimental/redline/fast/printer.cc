@@ -64,6 +64,9 @@ class Printer {
   std::string Finish() { return std::move(out_); }
 
   void PrintNode(const Node* node) {
+    if (node->kind == NodeKind::kProgram && out_.capacity() < 1024) {
+      out_.reserve(1024);
+    }
     if (node->IsExpression()) {
       PrintExpression(node->Cast<Expression>(), kPrecSequence);
     } else if (node->IsStatement()) {
@@ -139,10 +142,16 @@ class Printer {
       Emit(' ');
       return;
     }
-    Emit('\n');
-    for (int i = 0; i < indent_; i++) {
-      Emit("  ");
+    static constexpr char kNewlineSpaces[] =
+        "\n                                                                ";
+    const size_t spaces =
+        indent_ > 0 ? static_cast<size_t>(indent_) * 2 : size_t{0};
+    if (spaces + 1 < sizeof(kNewlineSpaces)) {
+      out_.append(kNewlineSpaces, 1 + spaces);
+      return;
     }
+    Emit('\n');
+    out_.append(spaces, ' ');
   }
 
   // With PrintOptions::node_ids, simple statements get a trailing
@@ -1087,6 +1096,42 @@ class Printer {
         Emit(r->regexp_flags);
         break;
       }
+      case NodeKind::kWasmBytesLiteral: {
+        auto* w = e->Cast<WasmBytesLiteral>();
+        const std::vector<uint8_t>& bytes = w->bytes;
+        if (bytes.empty()) {
+          Emit("[]");
+          break;
+        }
+        out_.reserve(out_.size() + 2 + bytes.size() * 5);
+        char buf[4096];
+        size_t pos = 0;
+        buf[pos++] = '[';
+        for (size_t i = 0; i < bytes.size(); i++) {
+          if (pos + 6 > sizeof(buf)) {
+            out_.append(buf, pos);
+            pos = 0;
+          }
+          if (i > 0) {
+            buf[pos++] = ',';
+            buf[pos++] = ' ';
+          }
+          const uint8_t b = bytes[i];
+          if (b >= 100) {
+            buf[pos++] = static_cast<char>('0' + b / 100);
+            buf[pos++] = static_cast<char>('0' + (b / 10) % 10);
+            buf[pos++] = static_cast<char>('0' + b % 10);
+          } else if (b >= 10) {
+            buf[pos++] = static_cast<char>('0' + b / 10);
+            buf[pos++] = static_cast<char>('0' + b % 10);
+          } else {
+            buf[pos++] = static_cast<char>('0' + b);
+          }
+        }
+        buf[pos++] = ']';
+        out_.append(buf, pos);
+        break;
+      }
       case NodeKind::kThisExpression:
         Emit("this");
         break;
@@ -1486,7 +1531,11 @@ std::string QuoteJsString(std::string_view value) {
         out += "\\v";
         break;
       case 0:
-        out += "\\0";
+        if (pos < value.size() && value[pos] >= '0' && value[pos] <= '9') {
+          out += "\\x00";
+        } else {
+          out += "\\0";
+        }
         break;
       case 0x2028:
         out += "\\u2028";

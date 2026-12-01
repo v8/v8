@@ -4543,6 +4543,105 @@ class CallSiteStressMutator final : public Mutator {
   bool natives_ = true;
 };
 
+// --- WasmByteFlip mutator ---------------------------------------------------
+
+REDLINE_TUNABLE(kWasmByteFlipMaxEdits, "mutators.WasmByteFlip.max_edits", 4, 1,
+                64, "most byte edits that WasmByteFlip applies in one call");
+REDLINE_TUNABLE(kWasmByteFlipContinueChance,
+                "mutators.WasmByteFlip.continue_chance", 0.5, 0, 1,
+                "probability that WasmByteFlip applies one more byte edit");
+REDLINE_TUNABLE(kWasmByteFlipChangeWeight,
+                "mutators.WasmByteFlip.change_weight", 3, 0, 100,
+                "weight of a byte change in WasmByteFlip");
+REDLINE_TUNABLE(kWasmByteFlipInsertWeight,
+                "mutators.WasmByteFlip.insert_weight", 1, 0, 100,
+                "weight of a byte insertion in WasmByteFlip");
+REDLINE_TUNABLE(kWasmByteFlipRemoveWeight,
+                "mutators.WasmByteFlip.remove_weight", 1, 0, 100,
+                "weight of a byte removal in WasmByteFlip");
+REDLINE_TUNABLE(kWasmByteFlipBitFlipChance,
+                "mutators.WasmByteFlip.bit_flip_chance", 0.5, 0, 1,
+                "probability that a byte change flips one bit");
+REDLINE_TUNABLE(kWasmByteFlipMaxBytes, "mutators.WasmByteFlip.max_bytes", 65536,
+                16, 1048576,
+                "most bytes that WasmByteFlip keeps in one WasmBytesLiteral");
+
+// Control mutator for blind byte edits to one `WasmBytesLiteral`.
+// Keeps the first 8 bytes (magic and version) unchanged.
+class WasmByteFlipMutator final : public Mutator {
+ public:
+  WasmByteFlipMutator()
+      : Mutator("WasmByteFlip",
+                "changes, inserts or removes bytes in one WasmBytesLiteral", 0,
+                false) {}
+
+  bool requires_wasm() const override { return true; }
+
+  bool Mutate(Builder& b, MutationContext& ctx) override {
+    constexpr size_t kHeaderSize = 8;
+    std::vector<Node*> candidates = b.Collect([](Node* n) {
+      return n->Is<WasmBytesLiteral>() &&
+             n->Cast<WasmBytesLiteral>()->bytes.size() >= kHeaderSize;
+    });
+    if (candidates.empty()) {
+      return false;
+    }
+    Random& r = b.rng();
+    auto* target =
+        candidates[r.Index(candidates.size())]->Cast<WasmBytesLiteral>();
+    std::vector<uint8_t> bytes = target->bytes;
+    const size_t max_bytes = static_cast<size_t>(kWasmByteFlipMaxBytes.AsInt());
+    const int edits = 1 + r.SmallCount(kWasmByteFlipMaxEdits.AsInt() - 1,
+                                       kWasmByteFlipContinueChance());
+    int changes = 0;
+    int inserts = 0;
+    int removes = 0;
+    for (int i = 0; i < edits; i++) {
+      const double change_w =
+          bytes.size() > kHeaderSize ? kWasmByteFlipChangeWeight() : 0.0;
+      const double insert_w =
+          bytes.size() < max_bytes ? kWasmByteFlipInsertWeight() : 0.0;
+      const double remove_w =
+          bytes.size() > kHeaderSize ? kWasmByteFlipRemoveWeight() : 0.0;
+      const double total = change_w + insert_w + remove_w;
+      if (total <= 0.0) {
+        break;
+      }
+      const double pick = r.Double() * total;
+      if (change_w > 0.0 &&
+          (pick < change_w || (insert_w <= 0.0 && remove_w <= 0.0))) {
+        const size_t index = kHeaderSize + r.Index(bytes.size() - kHeaderSize);
+        if (r.Chance(kWasmByteFlipBitFlipChance())) {
+          bytes[index] ^= static_cast<uint8_t>(1u << r.Index(8));
+        } else {
+          const uint8_t delta = static_cast<uint8_t>(1 + r.Index(255));
+          bytes[index] = static_cast<uint8_t>(bytes[index] + delta);
+        }
+        changes++;
+      } else if (insert_w > 0.0 &&
+                 (pick < change_w + insert_w || remove_w <= 0.0)) {
+        const size_t pos =
+            kHeaderSize + r.Index(bytes.size() - kHeaderSize + 1);
+        bytes.insert(bytes.begin() + static_cast<std::ptrdiff_t>(pos),
+                     static_cast<uint8_t>(r.Index(256)));
+        inserts++;
+      } else {
+        const size_t index = kHeaderSize + r.Index(bytes.size() - kHeaderSize);
+        bytes.erase(bytes.begin() + static_cast<std::ptrdiff_t>(index));
+        removes++;
+      }
+    }
+    if (bytes == target->bytes) {
+      return false;
+    }
+    target->bytes = std::move(bytes);
+    ctx.detail =
+        StringPrintf("wasm bytes (%d change, %d insert, %d remove, %zu bytes)",
+                     changes, inserts, removes, target->bytes.size());
+    return true;
+  }
+};
+
 }  // namespace
 
 // --- MutatorSet
@@ -4611,6 +4710,7 @@ std::unique_ptr<MutatorSet> MutatorSet::CreateDefault() {
       true));
   add(std::make_unique<JitCompoundMutator>());
   add(std::make_unique<CallSiteStressMutator>());
+  add(std::make_unique<WasmByteFlipMutator>());
   std::string error;
   if (!set->SetSelector(
           std::make_unique<WeightedSelector<Mutator>>(
@@ -5015,6 +5115,17 @@ std::unique_ptr<fast::Tree> ApplyMutation(
     Random& rng, const Environment& env, const GeneratorSet& generators,
     int rounds, std::string* detail, std::vector<ExploreProbe>* probes,
     std::optional<uint32_t> focus_node_id) {
+  // Runtime-assisted mutators instrument once. The worker completes their
+  // probes.
+  if (mutator.runtime_assisted()) {
+    rounds = 1;
+  }
+  if (mutator.requires_wasm() && !parent.has_wasm_bytes()) {
+    if (rounds > 0) {
+      mutator.stats().invocations += static_cast<uint64_t>(rounds);
+    }
+    return nullptr;
+  }
   std::unique_ptr<Tree> tree = parent.CopyTree();
   Builder builder(tree.get(), &rng, &env);
   Node* focus_node =
@@ -5028,11 +5139,6 @@ std::unique_ptr<fast::Tree> ApplyMutation(
   ctx.generators = &generators;
   int applied = 0;
   std::string all;
-  // Runtime-assisted mutators instrument once; their probes are completed
-  // by the worker.
-  if (mutator.runtime_assisted()) {
-    rounds = 1;
-  }
   auto run_rounds = [&](bool count_invocations) {
     for (int i = 0; i < rounds; i++) {
       ctx.detail.clear();

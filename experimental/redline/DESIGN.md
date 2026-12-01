@@ -190,8 +190,9 @@ A new function gets parameter types that enough visible variables have, as in Fu
 `JitOptimize`, `JitBaseline` and `HotLoop` can also compile a method, a getter, a setter or a class constructor of a visible variable.
 The calls then use the receiver (`o.m()`, `get.call(o)`, `new C()`). Thus `this` and the home object have their usual values in the compiled code.
 
-A **mutator** changes a program. Mutators insert generated code (`CodeGen`, `JitStress`) or change code in place (`Input`, `Operation`, `Expression`, `PropertyAccessor`, `Call`, `CallSiteStress`).
+A **mutator** changes a program. Mutators insert generated code (`CodeGen`, `JitStress`) or change code in place (`Input`, `Operation`, `Expression`, `PropertyAccessor`, `Call`, `CallSiteStress`, `WasmByteFlip`).
 Other mutators copy code from a partner (`Splice`, `Combine`), change the structure (`Remove`, `Wrap`, `Duplicate`, `Reorder`), or ask the target (`Explore`, `Probing`, `Fixup`).
+`WasmByteFlip` has weight 0 by default and makes blind byte changes to one `WasmBytesLiteral` after the 8-byte header.
 `redline mutate --list` shows the mutators and generators with their weights. A weight of 0 disables a mutator or a generator.
 
 One link of the chain works like this:
@@ -657,6 +658,7 @@ Each preset selects `rarity`, `rarity-partner` and `adaptive`. Without a preset,
 | `wasm` | random flags from the `fuzzilli-wasm` profile | `WasmModule`, and JIT, OSR and typed-array generators |
 
 The `WasmModule` generator builds WebAssembly modules that are valid by construction.
+It stores the bytes of each module in one `WasmBytesLiteral` leaf node, so generic mutators and reducers do not change single bytes.
 Its default weight is 0, so a session without the `wasm` preset generates no WebAssembly modules.
 The `maglev` and `turbolev` presets set `stages.mutate.focus_chain` to 0.3.
 A preset must not raise the weight of a generator that resembles one known bug (section 10 tells why).
@@ -670,7 +672,10 @@ Also, the AST of V8 lives in a Zone that belongs to an Isolate.
 ### 9.1 The tree and node ids
 
 - The tree has the shape of ESTree, the AST format of tools such as acorn and esprima.
-  Each literal type has its own node kind, and so do `%Name(...)` runtime calls. The printer derives the parentheses from precedence.
+  Each literal type has its own node kind, and so do `%Name(...)` runtime calls.
+  A byte array that starts with the 8-byte WebAssembly header parses as one `WasmBytesLiteral` leaf node.
+  It prints as a numeric array, and generic mutators do not edit its bytes.
+  The printer derives the parentheses from precedence.
 - One X-macro list in `fast/ast.h` defines all node kinds. `ForEachChildSlot` (`fast/ast_visit.h`) has no default case, so the compiler reports a new kind that it does not handle.
 - Nodes are plain structs in an arena that belongs to one program. The arena owns all nodes, so a mutator can detach a subtree and forget it.
 - Each node has an id that is unique in its tree. `Tree::Copy` keeps the ids, so an id that the shell shows stays valid in the next mutation step.
@@ -764,3 +769,24 @@ A worker owns its target, its coverage map, its random generator, its isolate fo
 | Run all workers in one process, with one corpus and one coverage map. | The workers need no protocol to exchange programs. |
 | Keep the pipeline fixed, and make the decisions pluggable. | The loop stays easy to read, and a decision can change without a change to the loop. |
 | Build the target with `v8_redline=true`, and also accept `v8_fuzzilli=true`. | Redline can change its coverage runtime and its builtin without changes to Fuzzilli. It can also run the same d8 binary as Fuzzilli and older V8 revisions. |
+
+## 14. WebAssembly fuzzing
+
+### 14.1 Data flow
+
+**Module literal parsing.** `fast/lexer.cc` (`TryScanFastWasmBytes`) fast-scans unparenthesized decimal arrays starting with `[0, 97, 115, 109, 1, 0, 0, 0]`. When it falls back, `fast/parser.cc` (`TryParseWasmBytesLiteral`) matches any integer-literal array in `0..255` without sparse holes or legacy octals. The parser stores matching arrays as one `WasmBytesLiteral` leaf node (`fast/ast.h`). Standard mutators and type guesses treat `WasmBytesLiteral` as an opaque array leaf (`fast/ast_visit.h`, `core/builder.cc`).
+
+### 14.6 Edit selection and tunable naming
+
+**Registration and applicability.** All Wasm mutators (`WasmByteFlip`) construct with weight `0` (`mutators/mutator.h`). `WasmModule` also registers at weight `0`. `presets/wasm.json` enables `WasmModule` alongside JS and JIT generators (`JitOptimize`, `OsrLoop`, `TypedArrayOps`) under `fuzzilli-wasm`. Callers activate Wasm mutators via presets, `--mutator`, `--mutator-weights`, or `--tunable`.
+
+**Tunable naming rule.** Every tunable follows `<scope>.<component>.<snake_case_setting>`:
+
+- `generators.WasmModule.{<setting>_probability,max_*}`
+- `mutators.<Mutator>.<setting>_{weight,chance}` and `{max,min}_*`
+
+### 14.7 Defaults turned off and why
+
+| Area | Weight-0 or disabled default | Why it stays off by default |
+|---|---|---|
+| JS baseline isolation | `WasmModule` and all Wasm mutators (`weight = 0`) | Keeps default JavaScript runs and Fuzzilli JS comparisons free of Wasm overhead until a preset or flag enables them. |

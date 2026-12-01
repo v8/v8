@@ -8,6 +8,8 @@
 // babel, esprima, ...) so that dumps are comparable with those tools and so
 // that the literature on AST mutation applies directly. Differences:
 //   * literals are split into one node kind per literal type,
+//   * a byte array with the WebAssembly magic header parses as one
+//     `WasmBytesLiteral` leaf node,
 //   * `%RuntimeFunction(...)` calls (--allow-natives-syntax) are their own
 //     kind,
 //   * parentheses are not represented; the printer re-derives them from
@@ -66,6 +68,7 @@ namespace fast {
   V(BigIntLiteral)                   \
   V(StringLiteral)                   \
   V(RegExpLiteral)                   \
+  V(WasmBytesLiteral)                \
   V(ThisExpression)                  \
   V(Super)                           \
   V(ArrayExpression)                 \
@@ -493,6 +496,12 @@ struct RegExpLiteral : Expression {
   std::string_view regexp_flags;
 };
 
+// Holds the bytes of a WebAssembly module as one leaf node.
+struct WasmBytesLiteral : Expression {
+  NODE_BOILERPLATE(WasmBytesLiteral, Expression)
+  std::vector<uint8_t> bytes;
+};
+
 struct ThisExpression : Expression {
   NODE_BOILERPLATE(ThisExpression, Expression)
 };
@@ -762,6 +771,9 @@ void Walk(Node* node, F&& f) {
 size_t CountNodes(const Node* node);
 // Counts the AST nodes of `node` and stops after `limit + 1` nodes.
 size_t CountNodesUpTo(const Node* node, size_t limit);
+// Counts AST nodes and detects any `WasmBytesLiteral` in one preorder walk.
+void CollectNodeStats(const Node* node, size_t* node_count,
+                      bool* has_wasm_bytes);
 
 }  // namespace fast
 }  // namespace redline

@@ -23,6 +23,7 @@
 #include "experimental/redline/base/log.h"
 #include "experimental/redline/base/v8_runtime.h"
 #include "experimental/redline/core/adaptive_selector.h"
+#include "experimental/redline/core/ast_builder.h"
 #include "experimental/redline/core/builder.h"
 #include "experimental/redline/core/environment.h"
 #include "experimental/redline/core/program.h"
@@ -35,12 +36,14 @@
 #include "experimental/redline/engine/fuzzer.h"
 #include "experimental/redline/engine/prelude.h"
 #include "experimental/redline/engine/stages.h"
+#include "experimental/redline/fast/lexer.h"
 #include "experimental/redline/fast/parser.h"
 #include "experimental/redline/fast/printer.h"
 #include "experimental/redline/generators/codegen.h"
 #include "experimental/redline/generators/generator.h"
 #include "experimental/redline/generators/values_generators.h"
 #include "experimental/redline/generators/wasm_module.h"
+#include "experimental/redline/minimizer/minimizer.h"
 #include "experimental/redline/mutators/explore.h"
 #include "experimental/redline/mutators/fixup.h"
 #include "experimental/redline/mutators/jit_compound.h"
@@ -5741,6 +5744,535 @@ void CheckBoundedCallArguments(Checker* checker) {
   }
 }
 
+std::vector<std::vector<uint8_t>> CollectWasmBytes(fast::Node* root) {
+  std::vector<std::vector<uint8_t>> out;
+  fast::Walk(root, [&](fast::Node* n) {
+    if (auto* w = n->As<fast::WasmBytesLiteral>()) {
+      out.push_back(w->bytes);
+    }
+    return true;
+  });
+  return out;
+}
+
+// Checks the parser rule, printer round trip, generator output, generic
+// mutator invariance and `WasmByteFlip` for `WasmBytesLiteral`.
+void CheckWasmBytesLiteral(Checker* checker) {
+  TunableRegistry::Instance().Reset();
+  const std::vector<uint8_t> header = {0, 97, 115, 109, 1, 0, 0, 0};
+
+  auto parse_script = [](const std::string& src, fast::ParseError* err) {
+    fast::ParseOptions opts;
+    opts.allow_natives_syntax = true;
+    return fast::Parser::ParseScript(src, opts, err);
+  };
+
+  // 1. Parser rule: positive cases produce `WasmBytesLiteral`.
+  {
+    struct PositiveCase {
+      const char* src;
+      std::vector<uint8_t> expected;
+    };
+    const PositiveCase cases[] = {
+        {"let x = [0, 97, 115, 109, 1, 0, 0, 0];", header},
+        {"let x = [0, 97, 115, 109, 1, 0, 0, 0, 0, 255,];",
+         {0, 97, 115, 109, 1, 0, 0, 0, 0, 255}},
+        {"let x = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0xff];",
+         {0, 97, 115, 109, 1, 0, 0, 0, 255}},
+        {"let x = [(0), 97, 115, 109, 1, 0, 0, 0, (42)];",
+         {0, 97, 115, 109, 1, 0, 0, 0, 42}},
+        {"let [a = [0, 97, 115, 109, 1, 0, 0, 0]] = [];", header},
+    };
+    bool ok = true;
+    std::string detail;
+    for (const PositiveCase& c : cases) {
+      fast::ParseError err;
+      std::unique_ptr<fast::Tree> tree = parse_script(c.src, &err);
+      if (tree == nullptr) {
+        ok = false;
+        detail = StringPrintf("parse failed for `%s`: %s", c.src,
+                              err.ToString().c_str());
+        break;
+      }
+      auto found = CollectWasmBytes(tree->root());
+      if (found.size() != 1 || found[0] != c.expected) {
+        ok = false;
+        detail = StringPrintf("wrong bytes for `%s` (found %zu)", c.src,
+                              found.size());
+        break;
+      }
+    }
+    if (ok) {
+      // Check that the Builder guesses `JsType::kArray` for the leaf.
+      fast::ParseError err;
+      std::unique_ptr<fast::Tree> tree = parse_script(cases[0].src, &err);
+      Random rng(kSeed);
+      Builder b(tree.get(), &rng);
+      auto* decl = tree->root()->body[0]->Cast<fast::VariableDeclaration>();
+      const JsType guessed = b.GuessType(decl->declarations[0]->init);
+      if (guessed != JsType::kArray) {
+        ok = false;
+        detail = "Builder did not guess JsType::kArray";
+      }
+    }
+    checker->Check(
+        "WasmBytesLiteral: parser accepts positive cases as one leaf", ok,
+        detail);
+  }
+
+  // 2. Parser rule: negative cases stay `ArrayExpression`.
+  {
+    const char* negative_cases[] = {
+        "let x = [0, 97, 115, 109, 1, 0, 0];",
+        "let x = [0, 97, 115, 109, 1, 0, 0, 0, , 1];",
+        "let x = [0, 97, 115, 109, 1, 0, 0, 0,,];",
+        "let x = [0, 97, 115, 109, 1, 0, 0, 0, ...a];",
+        "let x = [0, 97, 115, 109, 1, 0, 0, 0, 256];",
+        "let x = [0, 97, 115, 109, 1, 0, 0, 0, -1];",
+        "let x = [0, 97, 115, 109, 1, 0, 0, 0, 1.5];",
+        "let x = [0, 97, 115, 110, 1, 0, 0, 0];",
+        "let x = [0, 97, 115, 109, 2, 0, 0, 0];",
+        "let x = [0, 97, 115, 109, 1, 0, 0, 0, \"0\"];",
+        "let x = [0, 97, 115, 109, 1, 0, 0, 0, 0n];",
+        "let x = [0, 97, 115, 109, 1, 0, 0, 0, y];",
+        "let x = [0, 97, 115, 109, 1, 0, 0, 0, 1 + 2];",
+        "let x = [(0), 97, 115, 109, 1, 0, 0, 0, (010)];",
+        "let x = [(00), 97, 115, 109, 1, 0, 0, 0];",
+    };
+    bool ok = true;
+    std::string detail;
+    for (const char* src : negative_cases) {
+      fast::ParseError err;
+      std::unique_ptr<fast::Tree> tree = parse_script(src, &err);
+      if (tree == nullptr) {
+        ok = false;
+        detail = StringPrintf("parse failed for `%s`: %s", src,
+                              err.ToString().c_str());
+        break;
+      }
+      auto* decl = tree->root()->body[0]->Cast<fast::VariableDeclaration>();
+      const bool is_array =
+          decl->declarations[0]->init->Is<fast::ArrayExpression>();
+      const bool no_wasm = CollectWasmBytes(tree->root()).empty();
+      if (!is_array || !no_wasm) {
+        ok = false;
+        detail = StringPrintf("did not stay ArrayExpression for `%s`", src);
+        break;
+      }
+    }
+    // Legacy octal bytes must stay `ArrayExpression` and keep their raw text.
+    const char* legacy_octal_arrays[] = {
+        "[0, 97, 115, 109, 1, 0, 0, 0, 010]",
+        "[00, 97, 115, 109, 1, 0, 0, 0]",
+    };
+    for (const char* arr_src : legacy_octal_arrays) {
+      if (!ok) {
+        break;
+      }
+      fast::ParseError err;
+      std::unique_ptr<fast::Tree> tree =
+          parse_script(std::string("let x = ") + arr_src + ";", &err);
+      if (tree == nullptr) {
+        ok = false;
+        detail = StringPrintf("parse failed for `%s`: %s", arr_src,
+                              err.ToString().c_str());
+        break;
+      }
+      auto* decl = tree->root()->body[0]->Cast<fast::VariableDeclaration>();
+      fast::Expression* init = decl->declarations[0]->init;
+      const std::string printed = fast::Print(init);
+      if (!init->Is<fast::ArrayExpression>() ||
+          !CollectWasmBytes(tree->root()).empty() || printed != arr_src) {
+        ok = false;
+        detail = StringPrintf("legacy octal mismatch: got `%s`, expected `%s`",
+                              printed.c_str(), arr_src);
+        break;
+      }
+    }
+    checker->Check("WasmBytesLiteral: negative cases stay ArrayExpression", ok,
+                   detail);
+  }
+
+  // 3. Destructuring pattern sites reject `WasmBytesLiteral`.
+  {
+    const char* bad_patterns[] = {
+        "[0, 97, 115, 109, 1, 0, 0, 0] = x;",
+        "for ([0, 97, 115, 109, 1, 0, 0, 0] of x) {}",
+        "for ([0, 97, 115, 109, 1, 0, 0, 0] in x) {}",
+        "([0, 97, 115, 109, 1, 0, 0, 0]) => {};",
+        "[[0, 97, 115, 109, 1, 0, 0, 0]] = x;",
+        "({a: [0, 97, 115, 109, 1, 0, 0, 0]} = x);",
+        "let [0, 97, 115, 109, 1, 0, 0, 0] = x;",
+    };
+    bool ok = true;
+    std::string detail;
+    for (const char* src : bad_patterns) {
+      fast::ParseError err;
+      if (parse_script(src, &err) != nullptr) {
+        ok = false;
+        detail = StringPrintf("unexpectedly accepted `%s`", src);
+        break;
+      }
+    }
+    fast::ParseError good_err;
+    if (ok && parse_script("[a, b] = x;", &good_err) == nullptr) {
+      ok = false;
+      detail = "rejected valid array pattern: " + good_err.ToString();
+    }
+    checker->Check(
+        "WasmBytesLiteral: destructuring pattern sites reject byte arrays", ok,
+        detail);
+  }
+
+  // 4. Print and parse round trip, parity with `ArrayExpression`, and copy.
+  {
+    const std::vector<uint8_t> sample = {0, 97, 115, 109, 1, 0, 0,  0,
+                                         1, 4,  1,   96,  0, 0, 255};
+    fast::Tree wasm_tree;
+    wasm_tree.set_root(wasm_tree.New<fast::Program>());
+    fast::WasmBytesLiteral* wasm_lit = mk::WasmBytes(&wasm_tree, sample);
+    wasm_tree.root()->body.push_back(mk::ExprStmt(&wasm_tree, wasm_lit));
+
+    fast::Tree arr_tree;
+    arr_tree.set_root(arr_tree.New<fast::Program>());
+    std::vector<fast::Expression*> nums;
+    for (uint8_t b : sample) {
+      nums.push_back(mk::Num(&arr_tree, b));
+    }
+    arr_tree.root()->body.push_back(
+        mk::ExprStmt(&arr_tree, mk::Array(&arr_tree, std::move(nums))));
+
+    const std::string printed_wasm = fast::Print(wasm_tree.root());
+    const std::string printed_arr = fast::Print(arr_tree.root());
+    fast::ParseError err;
+    std::unique_ptr<fast::Tree> reparsed = parse_script(printed_wasm, &err);
+    const auto reparsed_bytes = reparsed != nullptr
+                                    ? CollectWasmBytes(reparsed->root())
+                                    : std::vector<std::vector<uint8_t>>{};
+    const std::string reprinted =
+        reparsed != nullptr ? fast::Print(reparsed->root()) : "";
+
+    std::unique_ptr<fast::Tree> hex_tree = parse_script(
+        "[0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x0a, 0xff];", &err);
+    const std::string hex_printed =
+        hex_tree != nullptr ? fast::Print(hex_tree->root()) : "";
+    std::unique_ptr<fast::Tree> hex_reparsed = parse_script(hex_printed, &err);
+    const bool hex_ok =
+        hex_printed == "[0, 97, 115, 109, 1, 0, 0, 0, 10, 255];\n" &&
+        hex_reparsed != nullptr &&
+        CollectWasmBytes(hex_reparsed->root()) ==
+            std::vector<std::vector<uint8_t>>{
+                {0, 97, 115, 109, 1, 0, 0, 0, 10, 255}} &&
+        fast::Print(hex_reparsed->root()) == hex_printed;
+
+    // `Tree::Copy` makes an independent copy of `bytes`.
+    std::unique_ptr<fast::Tree> copied = wasm_tree.Copy();
+    auto* copied_stmt =
+        copied->root()->body[0]->Cast<fast::ExpressionStatement>();
+    copied_stmt->expression->Cast<fast::WasmBytesLiteral>()->bytes.push_back(7);
+    const bool copy_ok = wasm_lit->bytes == sample;
+
+    const bool ok = printed_wasm == printed_arr && reparsed_bytes.size() == 1 &&
+                    reparsed_bytes[0] == sample && reprinted == printed_wasm &&
+                    hex_ok && copy_ok;
+    checker->Check(
+        "WasmBytesLiteral: print and parse round trip matches ArrayExpression",
+        ok, ok ? "" : printed_wasm);
+  }
+
+  // 4b. `TryScanFastWasmBytes` clears `*out` and preserves state on failure,
+  // and `QuoteJsString` uses `\x00` before ASCII digits.
+  {
+    auto check_scan_fail = [](const char* src) {
+      fast::Lexer lex(src);
+      if (lex.Next().type != fast::Tok::kLeftBracket ||
+          lex.Next().type != fast::Tok::kNumber) {
+        return false;
+      }
+      const fast::Lexer::State saved = lex.Save();
+      std::vector<uint8_t> out = {1, 2, 3};
+      if (lex.TryScanFastWasmBytes(&out) || !out.empty()) {
+        return false;
+      }
+      const fast::Token& cur = lex.current();
+      return cur.type == saved.token.type && cur.start == saved.token.start &&
+             cur.end == saved.token.end && lex.Next().type == fast::Tok::kComma;
+    };
+    const bool scan_clean =
+        check_scan_fail("[0, 97, 115, 109, 1, 0, 0, 0, 999]") &&
+        check_scan_fail("[0, 97, 115, 109, 1, 0, 0, 0, ");
+
+    const std::string nul_a = std::string({'\0', 'a'});
+    const std::string nul_5 = std::string({'\0', '5'});
+    const std::string nul_0 = std::string({'\0', '0'});
+    const std::string nul_7b = std::string({'\0', '7', 'b'});
+    const std::string quoted_7b = fast::QuoteJsString(nul_7b);
+    fast::ParseError perr;
+    std::unique_ptr<fast::Tree> qtree = parse_script(quoted_7b + ";", &perr);
+    std::string rt_val;
+    if (qtree != nullptr && !qtree->root()->body.empty()) {
+      if (auto* es = qtree->root()->body[0]->As<fast::ExpressionStatement>()) {
+        if (auto* lit = es->expression->As<fast::StringLiteral>()) {
+          rt_val = lit->value;
+        }
+      }
+    }
+    const bool quote_ok = fast::QuoteJsString(nul_a) == "\"\\0a\"" &&
+                          fast::QuoteJsString(nul_5) == "\"\\x005\"" &&
+                          fast::QuoteJsString(nul_0) == "\"\\x000\"" &&
+                          quoted_7b == "\"\\x007b\"" && rt_val == nul_7b;
+    checker->Check(
+        "WasmBytesLiteral: fast scan cleanup and QuoteJsString NUL+digit "
+        "escape",
+        scan_clean && quote_ok,
+        StringPrintf("scan=%d quote=%d", scan_clean, quote_ok));
+  }
+
+  // 5. `WasmModule` generator emits `WasmBytesLiteral` matching module bytes.
+  std::unique_ptr<GeneratorSet> generators = GeneratorSet::CreateDefault();
+  std::unique_ptr<MutatorSet> mutators = MutatorSet::CreateDefault();
+  const Environment& env = Environment::Default();
+  Generator* wasm_gen = generators->Find("WasmModule");
+  ProgramPtr base_program = ParseOrDie(kProgram, "selftest");
+  std::vector<ProgramPtr> module_programs;
+  {
+    bool ok = wasm_gen != nullptr;
+    std::string detail;
+    for (int i = 0; ok && i < 10; i++) {
+      const uint64_t seed = kSeed + 12000 + static_cast<uint64_t>(i);
+      Random ref_rng(seed);
+      WasmModule expected = RandomWasmModule(ref_rng);
+
+      std::unique_ptr<fast::Tree> tree = base_program->CopyTree();
+      Random gen_rng(seed);
+      Builder b(tree.get(), &gen_rng);
+      Builder::Slot slot{&tree->root()->body, tree->root()->body.size(),
+                         tree->root()};
+      GenContext ctx = MakeGenContext(b, slot, *generators, env);
+      std::vector<fast::Statement*> out;
+      ctx.out = &out;
+      if (!wasm_gen->Generate(ctx, &out) || out.empty()) {
+        ok = false;
+        detail = "WasmModule generated nothing";
+        break;
+      }
+      b.InsertAll(slot, out);
+      const auto found = CollectWasmBytes(tree->root());
+      if (found.size() != 1 || found[0] != expected.bytes) {
+        ok = false;
+        detail = StringPrintf("seed %d: node bytes differ (found %zu)", i,
+                              found.size());
+        break;
+      }
+      const std::string printed = fast::Print(tree->root());
+      std::string expected_arr = "[";
+      for (size_t k = 0; k < expected.bytes.size(); k++) {
+        if (k > 0) {
+          expected_arr += ", ";
+        }
+        expected_arr += std::to_string(expected.bytes[k]);
+      }
+      expected_arr += "]";
+      if (printed.find(expected_arr) == std::string::npos) {
+        ok = false;
+        detail = StringPrintf("seed %d: printed text lacks expected bytes", i);
+        break;
+      }
+      fast::ParseError perr;
+      std::unique_ptr<fast::Tree> reparsed = parse_script(printed, &perr);
+      const std::string reprinted =
+          reparsed != nullptr ? fast::Print(reparsed->root()) : "";
+      std::unique_ptr<fast::Tree> reparsed2 =
+          reparsed != nullptr ? parse_script(reprinted, &perr) : nullptr;
+      if (reparsed == nullptr || reparsed2 == nullptr ||
+          CollectWasmBytes(reparsed->root()) != found ||
+          CollectWasmBytes(reparsed2->root()) != found ||
+          fast::Print(reparsed2->root()) != reprinted ||
+          reprinted.find(expected_arr) == std::string::npos) {
+        ok = false;
+        detail = StringPrintf("seed %d: round trip failed (%s)", i,
+                              perr.ToString().c_str());
+        break;
+      }
+      if (module_programs.size() < 4) {
+        module_programs.push_back(ParseOrDie(printed, "selftest"));
+      }
+    }
+    checker->Check(
+        "WasmBytesLiteral: WasmModule emits one leaf equal to module bytes", ok,
+        detail);
+  }
+
+  // 6. Property test: default mutators with weight > 0 and `lists` reducer
+  // keep `WasmBytesLiteral` bytes unchanged.
+  {
+    std::set<std::vector<uint8_t>> allowed;
+    for (const ProgramPtr& p : module_programs) {
+      std::unique_ptr<fast::Tree> copy = p->CopyTree();
+      for (auto& bytes : CollectWasmBytes(copy->root())) {
+        allowed.insert(std::move(bytes));
+      }
+    }
+    bool ok = module_programs.size() >= 2 && !allowed.empty();
+    std::string detail;
+    int produced = 0;
+    int checked_nodes = 0;
+    for (Mutator* m : mutators->candidates()) {
+      if (!ok || mutators->WeightOf(m) <= 0.0) {
+        continue;
+      }
+      for (int i = 0; i < 40 && ok; i++) {
+        const ProgramPtr& parent =
+            module_programs[static_cast<size_t>(i) % module_programs.size()];
+        const ProgramPtr& partner =
+            module_programs[(static_cast<size_t>(i) + 1) %
+                            module_programs.size()];
+        Random rng(kSeed + 13000 + static_cast<uint64_t>(i) * 97 +
+                   Program::HashSource(m->name()));
+        std::unique_ptr<fast::Tree> mutated = ApplyMutation(
+            *m, *parent, partner, rng, env, *generators, /*rounds=*/2, nullptr);
+        if (mutated == nullptr) {
+          continue;
+        }
+        produced++;
+        for (const auto& bytes : CollectWasmBytes(mutated->root())) {
+          checked_nodes++;
+          if (allowed.count(bytes) == 0) {
+            ok = false;
+            detail = StringPrintf("mutator %s changed WasmBytesLiteral bytes",
+                                  m->name().c_str());
+            break;
+          }
+        }
+      }
+    }
+    // Check that the `lists` reducer does not trim `WasmBytesLiteral`.
+    if (ok) {
+      const std::string list_src =
+          "const b = [0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0];\n";
+      fast::ParseError perr;
+      std::unique_ptr<fast::Tree> list_tree = parse_script(list_src, &perr);
+      const auto before = list_tree != nullptr
+                              ? CollectWasmBytes(list_tree->root())
+                              : std::vector<std::vector<uint8_t>>{};
+      Minimizer minimizer;
+      Reducer* lists = minimizer.Find("lists");
+      if (list_tree == nullptr || lists == nullptr) {
+        ok = false;
+        detail = "missing lists reducer";
+      } else {
+        minimizer.MinimizeWith(
+            {lists}, list_tree.get(), [](const std::string&) { return true; },
+            nullptr);
+        if (CollectWasmBytes(list_tree->root()) != before) {
+          ok = false;
+          detail = "lists reducer trimmed WasmBytesLiteral";
+        }
+      }
+    }
+    checker->Check(
+        "WasmBytesLiteral: default mutators and lists reducer keep bytes "
+        "unchanged",
+        ok && produced > 0 && checked_nodes > 0,
+        ok ? StringPrintf("%d mutations, %d nodes checked", produced,
+                          checked_nodes)
+           : detail);
+  }
+
+  // 7. `WasmByteFlip`: default weight 0, no-op without node, keeps header,
+  // exercises change/insert/remove, and makes parseable programs.
+  {
+    std::string v8_err;
+    const bool v8_ok = InitializeV8(FuzzConfig().v8_flags, &v8_err);
+    std::unique_ptr<SyntaxChecker> syntax;
+    if (v8_ok) {
+      syntax = std::make_unique<SyntaxChecker>();
+    }
+    Mutator* byte_flip = mutators->Find("WasmByteFlip");
+    bool ok =
+        byte_flip != nullptr && v8_ok && mutators->WeightOf(byte_flip) == 0.0;
+    std::string detail = v8_err;
+    if (ok) {
+      // No `WasmBytesLiteral`: returns false and leaves tree unchanged.
+      std::unique_ptr<fast::Tree> plain_tree = base_program->CopyTree();
+      const std::string before = fast::Print(plain_tree->root());
+      Random rng(kSeed + 14000);
+      Builder b(plain_tree.get(), &rng, &env);
+      MutationContext ctx;
+      ctx.env = &env;
+      ctx.generators = generators.get();
+      if (byte_flip->Mutate(b, ctx) ||
+          fast::Print(plain_tree->root()) != before) {
+        ok = false;
+        detail = "WasmByteFlip changed a program without WasmBytesLiteral";
+      }
+    }
+    bool saw_change = false;
+    bool saw_insert = false;
+    bool saw_remove = false;
+    int produced = 0;
+    for (int i = 0; ok && i < 60; i++) {
+      const ProgramPtr& parent =
+          module_programs[static_cast<size_t>(i) % module_programs.size()];
+      Random rng(kSeed + 14100 + static_cast<uint64_t>(i));
+      std::string mut_detail;
+      std::unique_ptr<fast::Tree> mutated =
+          ApplyMutation(*byte_flip, *parent, nullptr, rng, env, *generators,
+                        /*rounds=*/1, &mut_detail);
+      if (mutated == nullptr) {
+        continue;
+      }
+      produced++;
+      if (mut_detail.find("0 change") == std::string::npos) {
+        saw_change = true;
+      }
+      if (mut_detail.find("0 insert") == std::string::npos) {
+        saw_insert = true;
+      }
+      if (mut_detail.find("0 remove") == std::string::npos) {
+        saw_remove = true;
+      }
+      const auto bytes_list = CollectWasmBytes(mutated->root());
+      const std::string printed = fast::Print(mutated->root());
+      fast::ParseError perr;
+      std::unique_ptr<fast::Tree> reparsed = parse_script(printed, &perr);
+      std::string verr;
+      if (bytes_list.empty() || bytes_list[0].size() < header.size() ||
+          !std::equal(header.begin(), header.end(), bytes_list[0].begin()) ||
+          reparsed == nullptr ||
+          CollectWasmBytes(reparsed->root()) != bytes_list ||
+          !syntax->Accepts(printed, &verr)) {
+        ok = false;
+        detail = !verr.empty() ? verr : perr.ToString();
+        break;
+      }
+    }
+    // Check an 8-byte header alone: only insert applies, header stays intact.
+    if (ok) {
+      ProgramPtr minimal =
+          ParseOrDie("const b = [0, 97, 115, 109, 1, 0, 0, 0];\n", "selftest");
+      Random rng(kSeed + 14200);
+      std::unique_ptr<fast::Tree> mutated =
+          ApplyMutation(*byte_flip, *minimal, nullptr, rng, env, *generators,
+                        /*rounds=*/1, nullptr);
+      const auto bytes_list = mutated != nullptr
+                                  ? CollectWasmBytes(mutated->root())
+                                  : std::vector<std::vector<uint8_t>>{};
+      if (bytes_list.size() != 1 || bytes_list[0].size() <= header.size() ||
+          !std::equal(header.begin(), header.end(), bytes_list[0].begin())) {
+        ok = false;
+        detail = "WasmByteFlip failed on minimal 8-byte header";
+      }
+    }
+    checker->Check(
+        "WasmByteFlip: default weight 0, keeps header, makes parseable output",
+        ok && produced > 0 && saw_change && saw_insert && saw_remove,
+        ok ? StringPrintf("%d mutations (change=%d insert=%d remove=%d)",
+                          produced, saw_change, saw_insert, saw_remove)
+           : detail);
+  }
+}
+
 }  // namespace
 
 void RunSelectionChecks(Checker* checker, const std::string& testdata_dir,
@@ -5809,6 +6341,7 @@ void RunSelectionChecks(Checker* checker, const std::string& testdata_dir,
   CheckBuiltinsAndWorkers(checker);
   CheckEnvTyper(checker);
   CheckWasmModule(checker);
+  CheckWasmBytesLiteral(checker);
   CheckEs2025Closures(checker);
   CheckBoundedCallArguments(checker);
 }

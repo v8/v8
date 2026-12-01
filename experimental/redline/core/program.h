@@ -57,6 +57,7 @@ class Program {
   const std::string& source() const { return source_; }
   uint64_t hash() const { return hash_; }
   size_t node_count() const { return node_count_; }
+  bool has_wasm_bytes() const { return has_wasm_bytes_; }
   const Lineage& lineage() const { return lineage_; }
   // Lazily computed scope analysis of the (immutable) tree.
   const fast::ScopeAnalysis& scopes() const;
@@ -115,6 +116,7 @@ class Program {
   std::string source_;
   uint64_t hash_ = 0;
   size_t node_count_ = 0;
+  bool has_wasm_bytes_ = false;
   Lineage lineage_;
   mutable std::unique_ptr<fast::ScopeAnalysis> scopes_;
   mutable std::atomic<const fast::ScopeAnalysis*> scopes_ptr_{nullptr};

@@ -460,12 +460,7 @@ GEN(WasmModule) {
   WasmModule m = RandomWasmModule(r);
 
   // Build `Uint8Array` with the WebAssembly module bytes.
-  std::vector<Expression*> byte_exprs;
-  byte_exprs.reserve(m.bytes.size());
-  for (uint8_t b : m.bytes) {
-    byte_exprs.push_back(mk::Num(t, b));
-  }
-  Expression* arr = mk::Array(t, std::move(byte_exprs));
+  Expression* arr = mk::WasmBytes(t, std::move(m.bytes));
   Expression* typed_arr = mk::New(t, mk::Id(t, "Uint8Array"), {arr});
 
   std::string_view bytes_name = ctx.builder.FreshName("bytes");

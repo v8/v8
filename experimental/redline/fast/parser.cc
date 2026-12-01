@@ -5,6 +5,7 @@
 #include "experimental/redline/fast/parser.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 #include "experimental/redline/base/log.h"
@@ -15,6 +16,49 @@ namespace fast {
 namespace {
 
 constexpr int kMaxDepth = 1200;
+
+constexpr uint8_t kWasmMagicHeader[8] = {0, 97, 115, 109, 1, 0, 0, 0};
+
+// Returns true when `raw` starts with `0` and a digit (legacy octal or
+// leading-zero decimal).
+bool IsLegacyOctalRaw(std::string_view raw) {
+  return raw.size() >= 2 && raw[0] == '0' && raw[1] >= '0' && raw[1] <= '9';
+}
+
+// Returns true when `value` is an integer from 0 to 255 and writes it to `out`.
+bool IsByteNumber(double value, uint8_t* out) {
+  if (!std::isfinite(value) || value < 0.0 || value > 255.0 ||
+      std::trunc(value) != value) {
+    return false;
+  }
+  *out = static_cast<uint8_t>(value);
+  return true;
+}
+
+// Extracts the bytes of `array` when it matches the `WasmBytesLiteral` rule.
+bool ExtractWasmBytes(const ArrayExpression* array, std::vector<uint8_t>* out) {
+  if (array->elements.size() < sizeof(kWasmMagicHeader)) {
+    return false;
+  }
+  out->clear();
+  out->reserve(array->elements.size());
+  for (size_t i = 0; i < array->elements.size(); i++) {
+    const Expression* element = array->elements[i];
+    if (element == nullptr || !element->Is<NumericLiteral>()) {
+      return false;
+    }
+    const auto* number = element->Cast<NumericLiteral>();
+    uint8_t byte = 0;
+    if (IsLegacyOctalRaw(number->raw) || !IsByteNumber(number->value, &byte)) {
+      return false;
+    }
+    if (i < sizeof(kWasmMagicHeader) && byte != kWasmMagicHeader[i]) {
+      return false;
+    }
+    out->push_back(byte);
+  }
+  return true;
+}
 
 struct DepthGuard {
   explicit DepthGuard(int* depth) : depth_(depth) { (*depth_)++; }
@@ -2538,9 +2582,81 @@ Expression* Parser::ParseParenthesized() {
   return sequence;
 }
 
+WasmBytesLiteral* Parser::TryParseWasmBytesLiteral(int32_t start) {
+  uint8_t first_byte = 0;
+  if (!Check(Tok::kNumber) || cur().legacy_octal ||
+      !IsByteNumber(cur().number_value, &first_byte) ||
+      first_byte != kWasmMagicHeader[0]) {
+    return nullptr;
+  }
+  std::vector<uint8_t> bytes;
+  if (lexer_.TryScanFastWasmBytes(&bytes)) {
+    Advance();  // ]
+    WasmBytesLiteral* literal = New<WasmBytesLiteral>(start);
+    literal->bytes = std::move(bytes);
+    return Finish(literal);
+  }
+  bytes.clear();
+  Lexer::State saved_lexer = lexer_.Save();
+  int32_t saved_prev_end = prev_token_end_;
+  while (!Check(Tok::kRightBracket)) {
+    uint8_t byte = 0;
+    if (!Check(Tok::kNumber) || cur().legacy_octal ||
+        !IsByteNumber(cur().number_value, &byte)) {
+      lexer_.Restore(saved_lexer);
+      prev_token_end_ = saved_prev_end;
+      return nullptr;
+    }
+    if (bytes.size() < sizeof(kWasmMagicHeader) &&
+        byte != kWasmMagicHeader[bytes.size()]) {
+      lexer_.Restore(saved_lexer);
+      prev_token_end_ = saved_prev_end;
+      return nullptr;
+    }
+    bytes.push_back(byte);
+    Advance();
+    if (has_error()) {
+      return nullptr;
+    }
+    if (Check(Tok::kComma)) {
+      Advance();
+      if (has_error()) {
+        return nullptr;
+      }
+      if (Check(Tok::kComma)) {
+        lexer_.Restore(saved_lexer);
+        prev_token_end_ = saved_prev_end;
+        return nullptr;
+      }
+      continue;
+    }
+    if (!Check(Tok::kRightBracket)) {
+      lexer_.Restore(saved_lexer);
+      prev_token_end_ = saved_prev_end;
+      return nullptr;
+    }
+  }
+  if (bytes.size() < sizeof(kWasmMagicHeader)) {
+    lexer_.Restore(saved_lexer);
+    prev_token_end_ = saved_prev_end;
+    return nullptr;
+  }
+  Advance();  // ]
+  WasmBytesLiteral* literal = New<WasmBytesLiteral>(start);
+  literal->bytes = std::move(bytes);
+  return Finish(literal);
+}
+
 Expression* Parser::ParseArrayLiteral() {
-  ArrayExpression* array = New<ArrayExpression>(start_pos());
+  int32_t start = start_pos();
   Advance();  // [
+  if (WasmBytesLiteral* wasm = TryParseWasmBytesLiteral(start)) {
+    return wasm;
+  }
+  if (has_error()) {
+    return nullptr;
+  }
+  ArrayExpression* array = New<ArrayExpression>(start);
   while (!Check(Tok::kRightBracket)) {
     if (has_error()) {
       return nullptr;
@@ -2560,7 +2676,15 @@ Expression* Parser::ParseArrayLiteral() {
     }
   }
   Advance();  // ]
-  return Finish(array);
+  Finish(array);
+  std::vector<uint8_t> wasm_bytes;
+  if (ExtractWasmBytes(array, &wasm_bytes)) {
+    WasmBytesLiteral* literal = New<WasmBytesLiteral>(start);
+    literal->end = array->end;
+    literal->bytes = std::move(wasm_bytes);
+    return literal;
+  }
+  return array;
 }
 
 Expression* Parser::ParseObjectLiteral() {
@@ -2878,6 +3002,9 @@ Expression* Parser::ToPattern(Expression* expression, bool binding) {
       pattern->right = assignment->right;
       return pattern;
     }
+    case NodeKind::kWasmBytesLiteral:
+      // Every element is a numeric literal, so this node is not a pattern.
+      break;
     default:
       break;
   }

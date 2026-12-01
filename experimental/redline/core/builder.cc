@@ -1018,6 +1018,7 @@ JsType Builder::GuessExpression(Builder* builder, const Environment* env,
     case NodeKind::kRegExpLiteral:
       return JsType::kRegExp;
     case NodeKind::kArrayExpression:
+    case NodeKind::kWasmBytesLiteral:
       return JsType::kArray;
     case NodeKind::kObjectExpression:
       return JsType::kObject;

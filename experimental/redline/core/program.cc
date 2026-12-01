@@ -38,7 +38,8 @@ std::shared_ptr<Program> Program::FromTree(std::unique_ptr<fast::Tree> tree,
   program->tree_ptr_.store(program->tree_.get(), std::memory_order_release);
   program->source_ = std::move(source);
   program->hash_ = HashSource(program->source_);
-  program->node_count_ = fast::CountNodes(program->tree_->root());
+  fast::CollectNodeStats(program->tree_->root(), &program->node_count_,
+                         &program->has_wasm_bytes_);
   program->lineage_ = std::move(lineage);
   return program;
 }

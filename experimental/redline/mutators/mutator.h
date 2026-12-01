@@ -73,6 +73,9 @@ class Mutator : public Component {
   // True if Mutate() only instruments the program and the worker must run
   // it and apply the target's answers to obtain the real mutation.
   virtual bool runtime_assisted() const { return false; }
+  // True if Mutate() requires at least one `WasmBytesLiteral` node in the
+  // parent program, allowing ApplyMutation to skip plain JS trees cleanly.
+  virtual bool requires_wasm() const { return false; }
   // For mutators that insert generated code: how many generator outputs
   // one application inserts (min_count plus 0..extra_count). Others
   // return false.

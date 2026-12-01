@@ -5,6 +5,7 @@
 #ifndef V8_EXPERIMENTAL_REDLINE_CORE_AST_BUILDER_H_
 #define V8_EXPERIMENTAL_REDLINE_CORE_AST_BUILDER_H_
 
+#include <cstdint>
 #include <initializer_list>
 #include <string_view>
 #include <vector>
@@ -83,6 +84,7 @@ using fast::UpdateExpression;
 using fast::UpdateOp;
 using fast::VariableDeclaration;
 using fast::VariableKind;
+using fast::WasmBytesLiteral;
 using fast::WhileStatement;
 using fast::YieldExpression;
 
@@ -95,6 +97,7 @@ Identifier* Undefined(Tree* t);
 BigIntLiteral* BigInt(Tree* t, std::string_view digits);  // without 'n'
 RegExpLiteral* RegExp(Tree* t, std::string_view pattern,
                       std::string_view flags);
+WasmBytesLiteral* WasmBytes(Tree* t, std::vector<uint8_t> bytes);
 ThisExpression* This(Tree* t);
 MetaProperty* NewTarget(Tree* t);
 TemplateLiteral* Template(Tree* t, std::vector<std::string_view> strings,

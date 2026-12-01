@@ -178,6 +178,7 @@ void ForEachChildSlot(Node* node, F&& f) {
     case NodeKind::kBigIntLiteral:
     case NodeKind::kStringLiteral:
     case NodeKind::kRegExpLiteral:
+    case NodeKind::kWasmBytesLiteral:
     case NodeKind::kThisExpression:
     case NodeKind::kSuper:
     case NodeKind::kMetaProperty:
@@ -328,6 +329,33 @@ void ForEachChildSlot(Node* node, F&& f) {
       VisitList(node->Cast<StaticBlock>()->body, f);
       return;
   }
+}
+
+namespace detail {
+
+inline void CollectWasmBytesLiteralsImpl(Node* node,
+                                         std::vector<WasmBytesLiteral*>* out) {
+  if (node == nullptr) {
+    return;
+  }
+  if (node->kind == NodeKind::kWasmBytesLiteral) {
+    out->push_back(node->Cast<WasmBytesLiteral>());
+    return;
+  }
+  ForEachChildSlot(node, [out](Node** slot) {
+    if (*slot != nullptr) {
+      CollectWasmBytesLiteralsImpl(*slot, out);
+    }
+  });
+}
+
+}  // namespace detail
+
+// Collects all `WasmBytesLiteral` nodes in preorder under `root`.
+inline std::vector<WasmBytesLiteral*> CollectWasmBytesLiterals(Node* root) {
+  std::vector<WasmBytesLiteral*> out;
+  detail::CollectWasmBytesLiteralsImpl(root, &out);
+  return out;
 }
 
 }  // namespace fast

@@ -210,5 +210,24 @@ size_t CountNodesUpTo(const Node* node, size_t limit) {
   return count;
 }
 
+void CollectNodeStats(const Node* node, size_t* node_count,
+                      bool* has_wasm_bytes) {
+  size_t count = 0;
+  bool has_wasm = false;
+  Walk(const_cast<Node*>(node), [&](Node* visited) {
+    count++;
+    if (visited->kind == NodeKind::kWasmBytesLiteral) {
+      has_wasm = true;
+    }
+    return true;
+  });
+  if (node_count != nullptr) {
+    *node_count = count;
+  }
+  if (has_wasm_bytes != nullptr) {
+    *has_wasm_bytes = has_wasm;
+  }
+}
+
 }  // namespace fast
 }  // namespace redline
