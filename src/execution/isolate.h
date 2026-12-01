@@ -2128,19 +2128,6 @@ class V8_EXPORT_PRIVATE Isolate final : private HiddenFactory {
       DirectHandle<JSArray> sites);
   bool HasPrepareStackTraceCallback() const;
 
-  v8::CrashKey AllocateCrashKeyString(const char key[], CrashKeySize size);
-  v8::CrashKey AddCrashKeyString(const char key[], CrashKeySize size,
-                                 std::string_view value);
-  void SetCrashKeyString(CrashKey crash_key, std::string_view value);
-
-  // Deprecated - to be deleted once embedders migrate to
-  // v8::V8::SetCrashKeyCallbacks.
-  void SetCrashKeyStringCallbacks(
-      AllocateCrashKeyStringCallback allocate_callback,
-      SetCrashKeyStringCallback set_callback);
-
-  bool HasCrashKeyStringCallbacks();
-
 #if defined(V8_ENABLE_ETW_STACK_WALKING)
   // Specifies the callback called when an ETW tracing session starts.
 
@@ -3033,9 +3020,6 @@ class V8_EXPORT_PRIVATE Isolate final : private HiddenFactory {
   wasm::StackPool stack_pool_;
   std::unique_ptr<wasm::LiftoffCompilationContext> wasm_liftoff_context_;
 #endif  // V8_ENABLE_WEBASSEMBLY
-
-  AllocateCrashKeyStringCallback allocate_crash_key_string_callback_;
-  SetCrashKeyStringCallback set_crash_key_string_callback_;
 
 #ifdef V8_ENABLE_WASM_SIMD256_REVEC
   compiler::turboshaft::WasmRevecVerifier* wasm_revec_verifier_for_test_ =

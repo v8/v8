@@ -637,7 +637,8 @@ class Heap final {
 #endif  // DEBUG
 
   void RecordStats(HeapStats* stats);
-  V8_EXPORT_PRIVATE void ReportStatsAsCrashKeys(const HeapStats& heap_stats);
+  V8_EXPORT_PRIVATE static void ReportStatsAsCrashKeys(
+      const HeapStats& heap_stats);
 
   bool MeasureMemory(std::unique_ptr<v8::MeasureMemoryDelegate> delegate,
                      v8::MeasureMemoryExecution execution);

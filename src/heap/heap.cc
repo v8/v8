@@ -5134,14 +5134,14 @@ consteval std::array<char, kCrashKeyPrefixLen + N> BuildCrashKeyName(
 }
 }  // anonymous namespace
 
+// static
 void Heap::ReportStatsAsCrashKeys(const HeapStats& heap_stats) {
-  if (!isolate()->HasCrashKeyStringCallbacks()) {
+  if (!V8::HasCrashKeyCallbacks()) {
     return;
   }
 
-  Isolate* isolate = this->isolate();
   auto add_crash_key = absl::Overload(
-      [isolate](const char* name, const ByteSize& value) {
+      [](const char* name, const ByteSize& value) {
         constexpr size_t kBufferSize = 32;
         char buffer[kBufferSize];
         const size_t bytes = value.value();
@@ -5155,34 +5155,32 @@ void Heap::ReportStatsAsCrashKeys(const HeapStats& heap_stats) {
         } else {
           len = std::snprintf(buffer, kBufferSize, "%zuB", bytes);
         }
-        isolate->AddCrashKeyString(name, CrashKeySize::Size32,
-                                   std::string_view(buffer, len));
+        V8::AddCrashKey(name, CrashKeySize::Size32,
+                        std::string_view(buffer, len));
       },
-      [isolate](const char* name, const size_t& value) {
+      [](const char* name, const size_t& value) {
         constexpr size_t kBufferSize = 32;
         char buffer[kBufferSize];
         size_t len = std::snprintf(buffer, kBufferSize, "%zu", value);
-        isolate->AddCrashKeyString(name, CrashKeySize::Size32,
-                                   std::string_view(buffer, len));
+        V8::AddCrashKey(name, CrashKeySize::Size32,
+                        std::string_view(buffer, len));
       },
-      [isolate](const char* name, const HexAddress& value) {
+      [](const char* name, const HexAddress& value) {
         constexpr size_t kBufferSize = 32;
         char buffer[kBufferSize];
         size_t len = std::snprintf(buffer, kBufferSize, "0x%zx", *value);
-        isolate->AddCrashKeyString(name, CrashKeySize::Size32,
-                                   std::string_view(buffer, len));
+        V8::AddCrashKey(name, CrashKeySize::Size32,
+                        std::string_view(buffer, len));
       },
-      [isolate](const char* name, const TraceRingBuffer& value) {
+      [](const char* name, const TraceRingBuffer& value) {
         std::string_view value_view(value, std::strlen(value));
-        isolate->AddCrashKeyString(name, CrashKeySize::Size1024, value_view);
+        V8::AddCrashKey(name, CrashKeySize::Size1024, value_view);
       },
-      [isolate](const char* name, bool value) {
-        isolate->AddCrashKeyString(name, CrashKeySize::Size32,
-                                   value ? "true" : "false");
+      [](const char* name, bool value) {
+        V8::AddCrashKey(name, CrashKeySize::Size32, value ? "true" : "false");
       },
-      [isolate](const char* name,
-                base::BoundedPageAllocator::AllocationStatus value) {
-        isolate->AddCrashKeyString(name, CrashKeySize::Size64, ToString(value));
+      [](const char* name, base::BoundedPageAllocator::AllocationStatus value) {
+        V8::AddCrashKey(name, CrashKeySize::Size64, ToString(value));
       },
       []<typename T>(const char*, const T&) {
         static_assert(std::is_void_v<T>);

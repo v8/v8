@@ -20,6 +20,7 @@
 #include "src/compiler/wasm-compiler.h"
 #include "src/debug/debug.h"
 #include "src/handles/global-handles-inl.h"
+#include "src/init/v8.h"
 #include "src/logging/counters.h"
 #include "src/logging/metrics.h"
 #include "src/objects/managed.h"
@@ -2802,15 +2803,15 @@ void AsyncCompileJob::Failed(std::string_view failure_reason) && {
   }
 
   DCHECK(!failure_reason.empty());
-  if (isolate->HasCrashKeyStringCallbacks()) {
+  if (V8::HasCrashKeyCallbacks()) {
     // Crash keys allocated via the embedder callback are process-wide and never
     // freed, while mutating a single CrashKey across threads requires external
     // synchronization (e.g. Crashpad's StringAnnotation::Set).
     static base::LazyMutex crash_key_mutex = LAZY_MUTEX_INITIALIZER;
     base::MutexGuard guard(crash_key_mutex.Pointer());
-    static v8::CrashKey crash_key = isolate->AllocateCrashKeyString(
+    static v8::CrashKey crash_key = V8::AllocateCrashKey(
         "v8-wasm-streaming-error", v8::CrashKeySize::Size1024);
-    isolate->SetCrashKeyString(crash_key, failure_reason);
+    V8::SetCrashKey(crash_key, failure_reason);
   }
 
   // Revalidate the whole module to produce a deterministic error message.

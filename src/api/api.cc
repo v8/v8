@@ -271,7 +271,7 @@ void i::V8::FatalProcessOutOfMemory(i::Isolate* i_isolate, const char* location,
 
   if (i_isolate->heap()->HasBeenSetUp()) {
     i_isolate->heap()->RecordStats(&heap_stats);
-    i_isolate->heap()->ReportStatsAsCrashKeys(heap_stats);
+    Heap::ReportStatsAsCrashKeys(heap_stats);
 
     if (i_isolate->thread_id() == base::ThreadId::Current()) {
       i_isolate->ReportStackAsCrashKey();
@@ -4175,11 +4175,6 @@ MaybeLocal<Uint32> Value::ToUint32(Local<Context> context) const {
   i::Isolate* i_isolate = api_scope.i_isolate();
   return api_scope.EscapeMaybe(
       Utils::ToMaybeLocal(i::Object::ToUint32(i_isolate, obj)).As<Uint32>());
-}
-
-// Note: This method is deprecated.
-i::Isolate* i::IsolateFromNeverReadOnlySpaceObject(i::Address obj) {
-  return i::Isolate::Current();
 }
 
 bool i::ShouldThrowOnError(i::Isolate* i_isolate) {
@@ -10811,16 +10806,6 @@ void Isolate::SetMetricsRecorder(
   i::Isolate* i_isolate = reinterpret_cast<i::Isolate*>(this);
   i_isolate->metrics_recorder()->SetEmbedderRecorder(i_isolate,
                                                      metrics_recorder);
-}
-
-void Isolate::SetAddCrashKeyCallback(AddCrashKeyCallback) {
-  // Deprecated no-op.
-}
-
-void Isolate::SetCrashKeyStringCallbacks(AllocateCrashKeyStringCallback alloc,
-                                         SetCrashKeyStringCallback set) {
-  i::Isolate* i_isolate = reinterpret_cast<i::Isolate*>(this);
-  i_isolate->SetCrashKeyStringCallbacks(alloc, set);
 }
 
 void Isolate::LowMemoryNotification() {

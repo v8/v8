@@ -254,20 +254,24 @@ using LogEventCallback = void (*)(const char* name,
                                   int /* LogEventStatus */ status);
 
 // --- Crashkeys Callback ---
-// Deprecated: use V8::SetCrashKeyCallbacks instead.
-enum class CrashKeyId {
-  kIsolateAddress,
-  kReadonlySpaceFirstPageAddress,
-  kMapSpaceFirstPageAddress V8_ENUM_DEPRECATE_SOON("Map space got removed"),
-  kOldSpaceFirstPageAddress,
-  kCodeRangeBaseAddress,
-  kCodeSpaceFirstPageAddress,
-  kDumpType,
-  kSnapshotChecksumCalculated,
-  kSnapshotChecksumExpected,
-};
+enum class V8_DEPRECATE_SOON("Use V8::SetCrashKeyCallbacks instead")
+    CrashKeyId {
+      kIsolateAddress,
+      kReadonlySpaceFirstPageAddress,
+      kMapSpaceFirstPageAddress V8_ENUM_DEPRECATE_SOON("Map space got removed"),
+      kOldSpaceFirstPageAddress,
+      kCodeRangeBaseAddress,
+      kCodeSpaceFirstPageAddress,
+      kDumpType,
+      kSnapshotChecksumCalculated,
+      kSnapshotChecksumExpected,
+    };
 
-using AddCrashKeyCallback = void (*)(CrashKeyId id, const std::string& value);
+START_ALLOW_USE_DEPRECATED()
+using AddCrashKeyCallback V8_DEPRECATE_SOON(
+    "Use V8::SetCrashKeyCallbacks instead") =
+    void (*)(CrashKeyId id, const std::string& value);
+END_ALLOW_USE_DEPRECATED()
 
 // --- CrashKey Callbacks ---
 using CrashKey = void*;
@@ -281,11 +285,11 @@ using AllocateCrashKeyCallback = CrashKey (*)(const char key[],
                                               CrashKeySize size);
 using SetCrashKeyCallback = void (*)(CrashKey key, std::string_view value);
 
-// Deprecated: use AllocateCrashKeyCallback / SetCrashKeyCallback with
-// V8::SetCrashKeyCallbacks instead.
-using AllocateCrashKeyStringCallback =
+using AllocateCrashKeyStringCallback V8_DEPRECATE_SOON(
+    "Use AllocateCrashKeyCallback with V8::SetCrashKeyCallbacks instead") =
     std::function<CrashKey(const char key[], CrashKeySize size)>;
-using SetCrashKeyStringCallback =
+using SetCrashKeyStringCallback V8_DEPRECATE_SOON(
+    "Use SetCrashKeyCallback with V8::SetCrashKeyCallbacks instead") =
     std::function<void(CrashKey key, const std::string_view value)>;
 
 // --- Enter/Leave Script Callback ---
@@ -331,7 +335,7 @@ using FailedAccessCheckCallback = void (*)(Local<Object> target,
                                            AccessType type, Local<Value> data);
 
 // --- WebAssembly compilation callbacks ---
-using ExtensionCallback V8_DEPRECATE_SOON(
+using ExtensionCallback V8_DEPRECATED(
     "Use WasmModuleCallback or WasmInstanceCallback instead") =
     bool (*)(const FunctionCallbackInfo<Value>&);
 using WasmModuleCallback = bool (*)(Isolate* isolate, Local<Value> source);

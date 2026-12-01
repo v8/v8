@@ -1599,7 +1599,7 @@ TEST_F(HeapTest, ReportStatsAsCrashKeys) {
                sizeof(stats.last_few_messages) - 1);
   stats.last_few_messages[sizeof(stats.last_few_messages) - 1] = '\0';
 
-  heap()->ReportStatsAsCrashKeys(stats);
+  Heap::ReportStatsAsCrashKeys(stats);
   auto remaining_keys = crash_key_store.KeyNames();
 
   auto formatted_size = [](ByteSize size) {

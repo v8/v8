@@ -13,6 +13,7 @@
 #include "src/execution/isolate.h"
 #include "src/execution/protectors-inl.h"
 #include "src/handles/global-handles-inl.h"
+#include "src/init/v8.h"
 #include "src/logging/counters.h"
 #include "src/objects/contexts.h"
 #include "src/objects/elements-inl.h"
@@ -430,12 +431,12 @@ BUILTIN(ArrayPrototypeFill) {
   static constexpr uint64_t kSuspiciousLength = uint64_t{kMaxUInt32};
   if (V8_UNLIKELY(length == kSuspiciousLength) && IsJSArray(*receiver) &&
       start_index == 0 && end_index == length) {
-    if (isolate->HasCrashKeyStringCallbacks()) {
+    if (V8::HasCrashKeyCallbacks()) {
       static base::LazyMutex crash_key_mutex = LAZY_MUTEX_INITIALIZER;
       base::MutexGuard guard(crash_key_mutex.Pointer());
-      static v8::CrashKey crash_key = isolate->AllocateCrashKeyString(
+      static v8::CrashKey crash_key = V8::AllocateCrashKey(
           "v8-oom-looks-intentional", CrashKeySize::Size32);
-      isolate->SetCrashKeyString(crash_key, "true");
+      V8::SetCrashKey(crash_key, "true");
     }
   }
 

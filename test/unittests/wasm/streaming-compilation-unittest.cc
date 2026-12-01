@@ -2208,7 +2208,6 @@ STREAM_TEST(StreamingErrorCrashKeyReused) {
   v8::V8::SetCrashKeyCallbacks(nullptr, nullptr);
   state = nullptr;
   CHECK(!i::V8::HasCrashKeyCallbacks());
-  CHECK(!reinterpret_cast<i::Isolate*>(isolate)->HasCrashKeyStringCallbacks());
 }
 
 STREAM_TEST(TestCompilationHintsInliningDuringStreaming) {

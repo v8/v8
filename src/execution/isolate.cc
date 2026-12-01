@@ -2420,13 +2420,13 @@ void Isolate::PrintMinimalStack(FILE* out) {
 }
 
 void Isolate::ReportStackAsCrashKey() {
-  if (!HasCrashKeyStringCallbacks()) {
+  if (!V8::HasCrashKeyCallbacks()) {
     return;
   }
 
   constexpr size_t kMaximumStackLengthBytes = 1024;
   std::string stack = BuildMinimalStack(kMaximumStackLengthBytes);
-  AddCrashKeyString("v8-oom-stack", CrashKeySize::Size1024, stack);
+  V8::AddCrashKey("v8-oom-stack", CrashKeySize::Size1024, stack);
 }
 
 void Isolate::SetFailedAccessCheckCallback(
@@ -7696,52 +7696,6 @@ FilterETWSessionByURLResult Isolate::RunFilterETWSessionByURLCallback(
 }
 
 #endif  // V8_ENABLE_ETW_STACK_WALKING
-
-void Isolate::SetCrashKeyStringCallbacks(
-    AllocateCrashKeyStringCallback allocate_callback,
-    SetCrashKeyStringCallback set_callback) {
-  allocate_crash_key_string_callback_ = allocate_callback;
-  set_crash_key_string_callback_ = set_callback;
-}
-
-bool Isolate::HasCrashKeyStringCallbacks() {
-  if (V8::HasCrashKeyCallbacks()) return true;
-  DCHECK_EQ(static_cast<bool>(allocate_crash_key_string_callback_),
-            static_cast<bool>(set_crash_key_string_callback_));
-  return static_cast<bool>(allocate_crash_key_string_callback_);
-}
-
-CrashKey Isolate::AllocateCrashKeyString(const char key[], CrashKeySize size) {
-  if (V8::HasCrashKeyCallbacks()) {
-    return V8::AllocateCrashKey(key, size);
-  }
-  CHECK(HasCrashKeyStringCallbacks());
-#if DEBUG
-  // Keys are limited in their length, see
-  // crash_reporter::internal::kCrashKeyStorageKeySize in
-  // components/crash/core/common/crash_key.h.
-  static constexpr size_t kCrashKeyStorageKeySize = 40;
-  DCHECK_LT(strlen(key), kCrashKeyStorageKeySize);
-#endif  // DEBUG
-  return allocate_crash_key_string_callback_(key, size);
-}
-
-CrashKey Isolate::AddCrashKeyString(const char key[], CrashKeySize size,
-                                    std::string_view value) {
-  CrashKey crash_key = AllocateCrashKeyString(key, size);
-  SetCrashKeyString(crash_key, value);
-  return crash_key;
-}
-
-void Isolate::SetCrashKeyString(CrashKey key, std::string_view value) {
-  if (!key) return;
-  if (V8::HasCrashKeyCallbacks()) {
-    V8::SetCrashKey(key, value);
-    return;
-  }
-  if (!set_crash_key_string_callback_) return;
-  set_crash_key_string_callback_(key, value);
-}
 
 void Isolate::SetReleaseCppHeapCallback(
     v8::Isolate::ReleaseCppHeapCallback callback) {

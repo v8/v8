@@ -1515,22 +1515,6 @@ class V8_EXPORT Isolate {
       const std::shared_ptr<metrics::Recorder>& metrics_recorder);
 
   /**
-   * Enables the host application to provide a mechanism for recording a
-   * predefined set of data as crash keys to be used in postmortem debugging in
-   * case of a crash.
-   */
-  V8_DEPRECATED("Use V8::SetCrashKeyCallbacks instead")
-  void SetAddCrashKeyCallback(AddCrashKeyCallback);
-
-  /**
-   * Enables the host application to provide a mechanism for allocating a new
-   * crash key and setting/updating values for them.
-   */
-  V8_DEPRECATED("Use V8::SetCrashKeyCallbacks instead")
-  void SetCrashKeyStringCallbacks(AllocateCrashKeyStringCallback,
-                                  SetCrashKeyStringCallback);
-
-  /**
    * Optional notification that the system is running low on memory.
    * V8 uses these notifications to attempt to free memory.
    */
