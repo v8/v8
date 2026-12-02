@@ -98,7 +98,7 @@ void CppHeapPointerTable::Verify(Isolate* isolate, Space* space) {
       return;
     }
 
-    Address pointer = payload.DecodePointer(tag);
+    Address pointer = payload.Untag(tag);
     if (pointer == kNullAddress) return;
 
     // We don't know the C++ type of the referenced object, so we cannot do
@@ -135,7 +135,6 @@ void CppHeapPointerTableEntryPrinter::PrintIfInUse(
   const auto payload = entry.GetRawPayload();
   const CppHeapPointerTag tag = payload.ExtractTag();
   if (tag == CppHeapPointerTag::kFreeEntryTag ||
-      tag == CppHeapPointerTag::kEvacuationEntryTag ||
       tag == CppHeapPointerTag::kZappedEntryTag) {
     return;
   }
@@ -143,7 +142,7 @@ void CppHeapPointerTableEntryPrinter::PrintIfInUse(
     return;
   }
 
-  Address address = payload.DecodePointer(tag);
+  Address address = payload.Untag(tag);
   PrintF(stderr, "| %10" PRIu32 " | %5" PRIu16 " | 0x%016" PRIxPTR " |\n",
          handle, tag, address);
 }

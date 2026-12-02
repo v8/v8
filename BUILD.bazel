@@ -282,10 +282,9 @@ v8_flag(
     default = False,
 )
 
-# Requires cppgc_enable_caged_heap, which is not supported in Bazel yet.
 v8_flag(
     name = "v8_support_la57",
-    default = False,
+    default = True,
 )
 
 v8_flag(

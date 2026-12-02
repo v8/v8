@@ -441,9 +441,6 @@ constexpr uint64_t kCppHeapPointerTagMask =
     << kCppHeapPointerTagShift;
 
 #ifdef V8_COMPRESS_POINTERS
-#if V8_TARGET_ARCH_X64 && V8_SUPPORT_LA57
-#define V8_COMPRESS_CPPHEAP_POINTERS 1
-#endif  // V8_TARGET_ARCH_X64 && V8_SUPPORT_LA57
 // CppHeapPointers use a dedicated pointer table. These constants control the
 // size and layout of the table. See the corresponding constants for the
 // external pointer table for further details.
@@ -1076,15 +1073,13 @@ class Internals {
 #ifdef V8_COMPRESS_POINTERS
   static const int kIsolateExternalPointerTableOffset =
       kIsolateEmbedderDataOffset + kNumIsolateDataSlots * kApiSystemPointerSize;
-  static const int kIsolateCppHeapCageBaseOffset =
+  static const int kIsolateSharedExternalPointerTableAddressOffset =
       kIsolateExternalPointerTableOffset + kExternalEntityTableSize;
   static const int kIsolateCppHeapPointerTableOffset =
-      kIsolateCppHeapCageBaseOffset + kApiSystemPointerSize;
-  static const int kIsolateSharedExternalPointerTableAddressOffset =
-      kIsolateCppHeapPointerTableOffset + kExternalEntityTableSize;
+      kIsolateSharedExternalPointerTableAddressOffset + kApiSystemPointerSize;
 #ifdef V8_ENABLE_SANDBOX
   static const int kIsolateTrustedCageBaseOffset =
-      kIsolateSharedExternalPointerTableAddressOffset + kApiSystemPointerSize;
+      kIsolateCppHeapPointerTableOffset + kExternalEntityTableSize;
   static const int kIsolateTrustedPointerTableOffset =
       kIsolateTrustedCageBaseOffset + kApiSystemPointerSize;
   static const int kIsolateSharedTrustedPointerTableAddressOffset =
@@ -1095,7 +1090,7 @@ class Internals {
       kIsolateTrustedPointerPublishingScopeOffset + kApiSystemPointerSize;
 #else
   static const int kIsolateJSDispatchTableOffset =
-      kIsolateSharedExternalPointerTableAddressOffset + kApiSystemPointerSize;
+      kIsolateCppHeapPointerTableOffset + kExternalEntityTableSize;
 #endif  // V8_ENABLE_SANDBOX
 #else
   static const int kIsolateJSDispatchTableOffset =
@@ -1391,12 +1386,6 @@ class Internals {
   }
 
 #ifdef V8_COMPRESS_POINTERS
-  V8_INLINE static Address GetCppHeapCageBase(v8::Isolate* isolate) {
-    Address addr =
-        reinterpret_cast<Address>(isolate) + kIsolateCppHeapCageBaseOffset;
-    return *reinterpret_cast<Address*>(addr);
-  }
-
   V8_INLINE static Address* GetExternalPointerTableBase(v8::Isolate* isolate) {
     Address addr = reinterpret_cast<Address>(isolate) +
                    kIsolateExternalPointerTableOffset +
