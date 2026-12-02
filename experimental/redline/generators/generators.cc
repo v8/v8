@@ -62,6 +62,10 @@ bool Generator::Applicable(const GenContext& ctx) const {
   if ((requirements_ & kNeedsPrivate) && s.private_names.empty()) {
     return false;
   }
+  if ((requirements_ & kNeedsV8WasmRandomFuzzer) &&
+      !wasm::HasV8RandomModuleGenerator()) {
+    return false;
+  }
   // Member generators run only at a member slot of their kind, and only
   // they run at member slots.
   const bool class_slot =
@@ -7163,10 +7167,8 @@ std::unique_ptr<GeneratorSet> GeneratorSet::CreateDefault() {
   add("WasmModule",
       "WebAssembly module from building blocks, instantiated and called", 0,
       kNoRequirement, GenWasmModule);
-  if (wasm::HasV8RandomModuleGenerator()) {
-    add("V8WasmModule", "WebAssembly module from V8's random module generator",
-        0, kNoRequirement, GenV8WasmModule);
-  }
+  add("V8WasmModule", "WebAssembly module from V8's random module generator", 0,
+      kNeedsV8WasmRandomFuzzer, GenV8WasmModule);
   add("Iteration", "Array.from / [...x] / Object.keys", 1, kNoRequirement,
       GenIteration);
   add("DiscoveredApi", "new X()/X.m()/ns.f() for builtins the target reported",

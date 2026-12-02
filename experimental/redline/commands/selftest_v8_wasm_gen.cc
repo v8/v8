@@ -239,10 +239,20 @@ void RunV8WasmGenChecks(Checker* checker) {
     const uint8_t bytes[4] = {1, 2, 3, 4};
     req.data = bytes;
     wasm::V8GenModule mod;
-    const bool ok = gen == nullptr && !wasm::GenerateV8WasmModule(req, &mod);
+    Random rng(kSeedBase);
+    fast::Tree tree;
+    tree.set_root(tree.New<fast::Program>());
+    const Environment& env = Environment::Default();
+    Builder builder(&tree, &rng, &env);
+    GenContext ctx(builder, *generators, env);
+    GeneratedProgram prog;
+    const bool ok =
+        gen != nullptr && gen->weight() == 0.0 && !gen->Applicable(ctx) &&
+        !GenerateOne(gen, *generators, env, kSeedBase, true, &prog) &&
+        !wasm::GenerateV8WasmModule(req, &mod);
     checker->Check(
-        "V8WasmModule: absent when V8_WASM_RANDOM_FUZZERS is undefined", ok,
-        ok ? "not registered" : "unexpectedly registered or generated");
+        "V8WasmModule: inapplicable when V8_WASM_RANDOM_FUZZERS is undefined",
+        ok, ok ? "registered at weight 0, inapplicable" : "unexpected state");
     return;
   }
 

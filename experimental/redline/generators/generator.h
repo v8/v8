@@ -70,7 +70,7 @@ struct GenContext {
   GenContext Inner(bool in_loop, bool in_switch) const;
 };
 
-// Requirements a generator has on the syntactic context.
+// Requirements a generator has on the syntactic context or build flags.
 enum GenRequirement : uint32_t {
   kNoRequirement = 0,
   kNeedsFunction = 1u << 0,   // emits `return`
@@ -86,6 +86,7 @@ enum GenRequirement : uint32_t {
   kNeedsPrivate = 1u << 10,   // uses a private name of an enclosing class
   kClassSlot = 1u << 11,      // makes a member of an existing class body
   kLiteralSlot = 1u << 12,    // makes a member of an existing object literal
+  kNeedsV8WasmRandomFuzzer = 1u << 13,  // needs V8_WASM_RANDOM_FUZZERS
 };
 
 class Generator : public Component {
