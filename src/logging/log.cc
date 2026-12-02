@@ -895,6 +895,11 @@ void JitLogger::LogRecordedBuffer(const wasm::WasmCode* code, const char* name,
   event.name.len = length;
   event.isolate = reinterpret_cast<v8::Isolate*>(isolate_);
 
+  // Keep the source info and its backing storage alive through the callback.
+  std::vector<v8::JitCodeEvent::line_info_t> mapping_info;
+  std::string filename;
+  JitCodeEvent::wasm_source_info_t wasm_source_info;
+
   if (!code->IsAnonymous()) {  // Skip for WasmCode::Kind::kWasmToJsWrapper.
     wasm::WasmModuleSourceMap* source_map =
         code->native_module()->GetWasmSourceMap();
@@ -902,10 +907,6 @@ void JitLogger::LogRecordedBuffer(const wasm::WasmCode* code, const char* name,
         code->native_module()->module()->functions[code->index()].code;
     uint32_t code_offset = code_ref.offset();
     uint32_t code_end_offset = code_ref.end_offset();
-
-    std::vector<v8::JitCodeEvent::line_info_t> mapping_info;
-    std::string filename;
-    std::unique_ptr<JitCodeEvent::wasm_source_info_t> wasm_source_info;
 
     if (source_map && source_map->IsValid() &&
         source_map->HasSource(code_offset, code_end_offset)) {
@@ -924,13 +925,11 @@ void JitLogger::LogRecordedBuffer(const wasm::WasmCode* code, const char* name,
         last_line_number = source_map->GetSourceLine(offset) + 1;
       }
 
-      wasm_source_info = std::make_unique<JitCodeEvent::wasm_source_info_t>();
-      wasm_source_info->filename = filename.c_str();
-      wasm_source_info->filename_size = filename.size();
-      wasm_source_info->line_number_table_size = mapping_info.size();
-      wasm_source_info->line_number_table = mapping_info.data();
-
-      event.wasm_source_info = wasm_source_info.get();
+      wasm_source_info = {.filename = filename.c_str(),
+                          .filename_size = filename.size(),
+                          .line_number_table = mapping_info.data(),
+                          .line_number_table_size = mapping_info.size()};
+      event.wasm_source_info = &wasm_source_info;
     }
   }
   code_event_handler_(&event);

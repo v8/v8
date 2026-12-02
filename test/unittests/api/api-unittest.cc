@@ -101,6 +101,7 @@
 
 #if V8_ENABLE_WEBASSEMBLY
 #include "src/wasm/wasm-engine.h"
+#include "src/wasm/wasm-module-sourcemap.h"
 #include "test/common/wasm/test-signatures.h"
 #include "test/common/wasm/wasm-macro-gen.h"
 #include "test/unittests/wasm/wasm-runner.h"
@@ -14539,6 +14540,7 @@ static void wasm_event_handler(const v8::JitCodeEvent* event) {
     case v8::JitCodeEvent::CODE_ADDED: {
       if (FunctionNameIs("main-0-turbofan", event)) {
         saw_wasm_main = true;
+        CHECK_NULL(event->wasm_source_info);
         // Make sure main function has line info.
         auto* entry = jitcode_line_info->Lookup(
             event->code_start, i::ComputePointerHash(event->code_start));
@@ -14605,6 +14607,58 @@ TEST_F(ApiTest, WasmSetJitCodeEventHandler) {
   jitcode_line_info = nullptr;
   instruction_stream_map = nullptr;
 }
+
+#ifdef V8_ENABLE_TURBOFAN
+TEST_F(ApiTest, WasmJitCodeEventSourceInfo) {
+  if (v8_flags.jitless || v8_flags.wasm_jitless) {
+    GTEST_SKIP() << "Requires Wasm JIT code";
+  }
+
+  v8::Isolate* isolate = v8_isolate();
+  LocalContext env(isolate);
+  WasmRunner<int32_t, int32_t, int32_t> r(env.i_isolate(),
+                                          TestExecutionTier::kTurbofan);
+  // The test function body follows the leading byte and the name "main".
+  // KAAA maps generated offset 5 to the start of the source file.
+  auto map_json = v8::String::NewFromUtf8Literal(
+      isolate,
+      R"({"version":3,"sources":["wasm-source.cc"],"mappings":"KAAA"})");
+  auto source_map = std::make_unique<WasmModuleSourceMap>(isolate, map_json);
+  ASSERT_TRUE(source_map->IsValid());
+  r.builder().trusted_instance_data()->native_module()->SetWasmSourceMapIfUnset(
+      std::move(source_map));
+
+  bool saw_source_info = false;
+  isolate->SetData(0, &saw_source_info);
+  isolate->SetJitCodeEventHandler(
+      v8::kJitCodeEventDefault, [](const v8::JitCodeEvent* event) {
+        if (event->type != v8::JitCodeEvent::CODE_ADDED ||
+            event->code_type != v8::JitCodeEvent::WASM_CODE ||
+            !FunctionNameIs("main-0-turbofan", event)) {
+          return;
+        }
+        const auto* info = event->wasm_source_info;
+        ASSERT_NE(info, nullptr);
+        ASSERT_NE(info->filename, nullptr);
+        EXPECT_EQ("wasm-source.cc",
+                  std::string_view(info->filename, info->filename_size));
+        ASSERT_GT(info->line_number_table_size, 0u);
+        ASSERT_NE(info->line_number_table, nullptr);
+        EXPECT_LT(info->line_number_table[0].offset, event->code_len);
+        EXPECT_EQ(v8::JitCodeEvent::POSITION,
+                  info->line_number_table[0].position_type);
+        *static_cast<bool*>(event->isolate->GetData(0)) = true;
+      });
+  // An untaken recursive call keeps a source position in the compiled code.
+  r.Build({WASM_IF(WASM_I32_EQZ(WASM_LOCAL_GET(0)),
+                   WASM_LOCAL_SET(0, WASM_CALL_FUNCTION(0, WASM_I32V(1),
+                                                        WASM_LOCAL_GET(1)))),
+           WASM_I32_ADD(WASM_LOCAL_GET(0), WASM_LOCAL_GET(1))});
+  isolate->SetJitCodeEventHandler(v8::kJitCodeEventDefault, nullptr);
+  isolate->SetData(0, nullptr);
+  EXPECT_TRUE(saw_source_info);
+}
+#endif  // V8_ENABLE_TURBOFAN
 }  // namespace internal::wasm
 namespace api_unittest {
 #endif  // V8_ENABLE_WEBASSEMBLY
