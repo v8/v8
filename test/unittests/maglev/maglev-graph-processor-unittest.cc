@@ -14,6 +14,7 @@
 #include "src/maglev/maglev-ir-inl.h"
 #include "src/maglev/maglev-ir.h"
 #include "src/maglev/maglev-reducer-inl.h"
+#include "test/common/flag-utils.h"
 #include "test/unittests/maglev/maglev-test.h"
 
 namespace v8 {
@@ -466,6 +467,39 @@ TEST_F(MaglevGraphProcessorTest, KnownNodeAspectsContextAliasNormalization) {
     // the entry deterministically regardless of pointer order.
     EXPECT_EQ(kna_dead->TryGetContextCachedValue(t.ctx, 12, kMaybeAssigned),
               nullptr);
+  });
+}
+
+TEST_F(MaglevGraphProcessorTest, AlternativeNodesAndCseAliasNormalization) {
+  RunAliasTest([&](AliasTestContext& t) {
+    ValueNode* val1 = t.reducer.GetSmiConstant(1);
+    ValueNode* val2 = t.reducer.GetSmiConstant(2);
+
+    Phi* phi_obj =
+        Node::New<Phi>(zone(), 1, t.non_loop_merge, interpreter::Register(0));
+    phi_obj->set_input(0, t.obj);
+    ASSERT_TRUE(phi_obj->IsAlias());
+
+    NodeInfo::AlternativeNodes alts_lhs;
+    NodeInfo::AlternativeNodes alts_rhs;
+    alts_lhs.set_tagged(phi_obj);
+    alts_rhs.set_tagged(t.obj);
+    alts_lhs.MergeWith(alts_rhs);
+    EXPECT_EQ(alts_lhs.tagged(), t.obj);
+
+    NodeInfo::AlternativeNodes alts_mismatch_lhs;
+    NodeInfo::AlternativeNodes alts_mismatch_rhs;
+    alts_mismatch_lhs.set_tagged(val1);
+    alts_mismatch_rhs.set_tagged(val2);
+    alts_mismatch_lhs.MergeWith(alts_mismatch_rhs);
+    EXPECT_EQ(alts_mismatch_lhs.tagged(), nullptr);
+
+    FlagScope<bool> cse_scope(&v8_flags.maglev_cse, true);
+    auto* eq1 =
+        t.reducer.AddNewNodeNoInputConversion<TaggedEqual>({t.obj, val1});
+    auto* eq2 =
+        t.reducer.AddNewNodeNoInputConversion<TaggedEqual>({phi_obj, val1});
+    EXPECT_EQ(eq1, eq2);
   });
 }
 

@@ -98,6 +98,7 @@ class NodeInfo {
                                            ValueNode* new_alt) {
 #ifdef DEBUG
       if (old_alt == nullptr) return;
+      new_alt = new_alt->UnwrapAliases();
 
       if (kind == Kind::kCheckedValue) {
         // For checked_value, we only allow:
@@ -153,6 +154,7 @@ class NodeInfo {
     return store_[Kind::k##Name]->UnwrapAliases();                        \
   }                                                                       \
   ValueNode* set_##name(ValueNode* val) {                                 \
+    DCHECK_NOT_NULL(val);                                                 \
     DCHECK_EQ(val->value_representation(), ValueRepresentation::k##repr); \
     DCheckAlternativeOverwrite(Kind::k##Name, name(), val);               \
     return store_[Kind::k##Name] = val;                                   \
@@ -197,7 +199,12 @@ class NodeInfo {
 
     void MergeWith(const AlternativeNodes& other) {
       for (size_t i = 0; i < Kind::kNumberOfAlternatives; ++i) {
-        if (store_[i] && store_[i] != other.store_[i]) {
+        if (store_[i] == other.store_[i]) continue;
+        if (store_[i] && other.store_[i]) {
+          ValueNode* lhs = store_[i]->UnwrapAliases();
+          ValueNode* rhs = other.store_[i]->UnwrapAliases();
+          store_[i] = (lhs == rhs) ? lhs : nullptr;
+        } else {
           store_[i] = nullptr;
         }
       }

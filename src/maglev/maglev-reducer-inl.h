@@ -274,6 +274,9 @@ ReduceResult MaglevReducer<BaseT>::AddNewNodeOrGetEquivalent(
             NodeT::kInputRepresentations[i]));
         inputs[i] = raw_input;
       }
+      // Unwrap so the hash matches cse::HashNode()/TryCSE, which hash unwrapped
+      // inputs.
+      inputs[i] = inputs[i]->UnwrapAliases();
       i++;
     }
   }
