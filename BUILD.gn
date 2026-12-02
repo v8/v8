@@ -968,6 +968,11 @@ assert(!cppgc_enable_young_generation || cppgc_enable_caged_heap,
 assert(!cppgc_enable_pointer_compression || cppgc_enable_caged_heap,
        "Pointer compression in CppGC requires caged heap")
 
+assert(
+    !v8_enable_pointer_compression || v8_current_cpu != "x64" ||
+        !v8_support_la57 || cppgc_enable_caged_heap,
+    "Pointer compression on x64 requires the CppGC caged heap to support LA57")
+
 if (v8_enable_single_generation == true) {
   assert(
       v8_enable_unconditional_write_barriers || v8_disable_write_barriers,
@@ -1164,6 +1169,7 @@ external_v8_defines = [
   "V8_TARGET_OS_MACOS",
   "V8_TARGET_OS_WIN",
   "V8_TARGET_OS_CHROMEOS",
+  "V8_TARGET_ARCH_X64",
   "V8_TARGET_ARCH_ARM64",
   "V8_TARGET_ARCH_PPC64",
   "V8_TARGET_ARCH_MIPS64",
@@ -1265,7 +1271,9 @@ if (target_os == "android") {
 # msan builds.
 # TODO(ishell): support all target archs and add V8_HAVE_TARGET_ARCH similar
 # to V8_TARGET_OS_* and V8_HAVE_TARGET_OS defines.
-if (v8_current_cpu == "arm64") {
+if (v8_current_cpu == "x64") {
+  enabled_external_v8_defines += [ "V8_TARGET_ARCH_X64" ]
+} else if (v8_current_cpu == "arm64") {
   enabled_external_v8_defines += [ "V8_TARGET_ARCH_ARM64" ]
 } else if (v8_current_cpu == "ppc64") {
   enabled_external_v8_defines += [ "V8_TARGET_ARCH_PPC64" ]

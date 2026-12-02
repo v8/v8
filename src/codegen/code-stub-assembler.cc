@@ -2130,8 +2130,29 @@ TNode<RawPtrT> CodeStubAssembler::LoadCppHeapPointerFromObject(
 
   // 6. Extract the pointer.
   // pointer = entry >> kCppHeapPointerPayloadShift
-  return ReinterpretCast<RawPtrT>(
-      WordShr(entry, IntPtrConstant(kCppHeapPointerPayloadShift)));
+  TNode<IntPtrT> payload =
+      Signed(WordShr(entry, IntPtrConstant(kCppHeapPointerPayloadShift)));
+#ifdef V8_COMPRESS_CPPHEAP_POINTERS
+  constexpr bool kDecompressCppHeapPointer = true;
+#else
+  constexpr bool kDecompressCppHeapPointer = false;
+#endif  // V8_COMPRESS_CPPHEAP_POINTERS
+  TVARIABLE(IntPtrT, payload_var, payload);
+  Label done(this);
+  // Use UniqueInt32Constant instead of BoolConstant here in order to ensure
+  // that the graph structure does not depend on the value of the predicate
+  // (BoolConstant uses cached nodes).
+  GotoIfNot(UniqueInt32Constant(kDecompressCppHeapPointer), &done);
+  GotoIf(WordEqual(payload, IntPtrConstant(0)), &done, GotoHint::kFallthrough);
+  {
+    TNode<IntPtrT> cage_base =
+        Load<IntPtrT>(IsolateField(IsolateFieldId::kCppHeapCageBase));
+    payload_var = IntPtrAdd(cage_base, payload);
+    Goto(&done);
+  }
+  BIND(&done);
+  payload = payload_var.value();
+  return ReinterpretCast<RawPtrT>(payload);
 #else
   return LoadObjectField<RawPtrT>(object, offset);
 #endif  // V8_COMPRESS_POINTERS

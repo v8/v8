@@ -103,12 +103,13 @@ static constexpr int kFastCCallAlignmentPaddingCount = 1;
   ISOLATE_DATA_FIELDS_TIERING(V)
 
 #ifdef V8_COMPRESS_POINTERS
-#define ISOLATE_DATA_FIELDS_POINTER_COMPRESSION(V)      \
-  V(ExternalPointerTable, sizeof(ExternalPointerTable), \
-    external_pointer_table)                             \
-  V(SharedExternalPointerTable, kSystemPointerSize,     \
-    shared_external_pointer_table)                      \
-  V(CppHeapPointerTable, sizeof(CppHeapPointerTable), cpp_heap_pointer_table)
+#define ISOLATE_DATA_FIELDS_POINTER_COMPRESSION(V)                            \
+  V(ExternalPointerTable, sizeof(ExternalPointerTable),                       \
+    external_pointer_table)                                                   \
+  V(CppHeapCageBase, kSystemPointerSize, cpp_heap_cage_base)                  \
+  V(CppHeapPointerTable, sizeof(CppHeapPointerTable), cpp_heap_pointer_table) \
+  V(SharedExternalPointerTable, kSystemPointerSize,                           \
+    shared_external_pointer_table)
 #else
 #define ISOLATE_DATA_FIELDS_POINTER_COMPRESSION(V)
 #endif  // V8_COMPRESS_POINTERS

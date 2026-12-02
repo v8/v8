@@ -5,7 +5,9 @@
 #include <array>
 #include <deque>
 #include <thread>
+#include <vector>
 
+#include "include/cppgc/persistent.h"
 #include "include/v8-embedder-heap.h"
 #include "include/v8-function.h"
 #include "include/v8-traced-handle.h"
@@ -38,6 +40,15 @@ class V8_NODISCARD TemporaryEmbedderRootsHandleScope final {
   v8::Isolate* const isolate_;
 };
 
+// cppgc wrappable holding a back pointer to the handle of its JS wrapper.
+struct WrappableTracedReference
+    : public cppgc::GarbageCollected<WrappableTracedReference> {
+  explicit WrappableTracedReference(v8::TracedReference<v8::Object>* h)
+      : handle(h) {}
+  v8::TracedReference<v8::Object>* handle;
+  void Trace(cppgc::Visitor*) const {}
+};
+
 // EmbedderRootsHandler that can optimize Scavenger handling when used with
 // TracedReference.
 class ClearingEmbedderRootsHandler final : public v8::EmbedderRootsHandler {
@@ -46,13 +57,13 @@ class ClearingEmbedderRootsHandler final : public v8::EmbedderRootsHandler {
       : EmbedderRootsHandler(), isolate_(isolate) {}
 
   void ResetRoot(const v8::TracedReference<v8::Value>& handle) final {
-    // Convention for test: Objects that are optimized have use a back pointer
-    // in the wrappable field.
-    BasicTracedReference<v8::Value>* original_handle =
-        reinterpret_cast<BasicTracedReference<v8::Value>*>(
-            v8::Object::Unwrap<kTagForTesting>(isolate_,
-                                               handle.As<v8::Object>()));
-    original_handle->Reset();
+    // Convention for test: Droppable objects are wrapped with a
+    // WrappableTracedReference that points back to the original handle.
+    auto* wrappable =
+        v8::Object::Unwrap<kTagForTesting, WrappableTracedReference>(
+            isolate_, handle.As<v8::Object>());
+    CHECK_NOT_NULL(wrappable);
+    wrappable->handle->Reset();
   }
 
  private:
@@ -83,7 +94,11 @@ void ConstructDroppableJSApiObject(v8::Isolate* isolate,
                                    v8::Local<v8::Context> context,
                                    v8::TracedReference<v8::Object>* handle) {
   v8::HandleScope scope(isolate);
-  v8::Local<v8::Object> object = WrapperHelper::CreateWrapper(context, handle);
+  cppgc::Persistent<WrappableTracedReference> wrappable =
+      cppgc::MakeGarbageCollected<WrappableTracedReference>(
+          isolate->GetCppHeap()->GetAllocationHandle(), handle);
+  v8::Local<v8::Object> object =
+      WrapperHelper::CreateWrapper(context, wrappable.Get());
   EXPECT_FALSE(object.IsEmpty());
   *handle = v8::TracedReference<v8::Object>(
       isolate, object, typename v8::TracedReference<v8::Object>::IsDroppable{});
@@ -109,12 +124,6 @@ void TracedReferenceTest(v8::Isolate* isolate,
   v8::HandleScope scope(isolate);
   auto* traced_handles = i_isolate->traced_handles();
   const size_t initial_count = traced_handles->used_node_count();
-  // Store v8::TracedReference on the stack here on purpose. On Android storing
-  // it on the heap is problematic. This is because the native memory allocator
-  // on Android sets the top-byte of allocations for verification. However, in
-  // same tests we store the address of the v8::TracedReference in the
-  // CppHeapPointerTable to simulate a cppgc wrapper object. The table expectes
-  // the hightest 16-bit to be 0 for all entries.
   v8::TracedReference<v8::Object> handle;
   construct_function(isolate, isolate->GetCurrentContext(), &handle);
   ASSERT_TRUE(IsNewObjectInCorrectGeneration(isolate, handle));
@@ -217,7 +226,8 @@ namespace {
 // - `secondary_wrappers_` represents isolated-world wrappers stored in a
 //   per-world `DOMDataStore::wrapper_map_`.
 // Both the main-world and isolated-world JS wrapper objects for item `i`
-// unwrap via `v8::Object::Unwrap` to the same `&inline_wrappers_[i]` address.
+// unwrap via `v8::Object::Unwrap` to the same WrappableTracedReference, which
+// points back to `inline_wrappers_[i]`.
 class SharedWrappableEmbedderRootsHandler final
     : public v8::EmbedderRootsHandler {
  public:
@@ -234,8 +244,10 @@ class SharedWrappableEmbedderRootsHandler final
       return;
     }
     const v8::TracedReference<v8::Object>& traced = handle.As<v8::Object>();
-    auto* inline_wrapper = reinterpret_cast<v8::TracedReference<v8::Object>*>(
-        v8::Object::Unwrap<kTagForTesting>(isolate_, traced));
+    auto* inline_wrapper =
+        v8::Object::Unwrap<kTagForTesting, WrappableTracedReference>(isolate_,
+                                                                     traced)
+            ->handle;
     const size_t index = static_cast<size_t>(inline_wrapper - inline_wrappers_);
     if (secondary_wrappers_[index] == traced) {
       secondary_wrappers_[index].Reset();
@@ -244,8 +256,10 @@ class SharedWrappableEmbedderRootsHandler final
 
   bool TryResetRoot(const v8::TracedReference<v8::Value>& handle) final {
     const v8::TracedReference<v8::Object>& traced = handle.As<v8::Object>();
-    auto* inline_wrapper = reinterpret_cast<v8::TracedReference<v8::Object>*>(
-        v8::Object::Unwrap<kTagForTesting>(isolate_, traced));
+    auto* inline_wrapper =
+        v8::Object::Unwrap<kTagForTesting, WrappableTracedReference>(isolate_,
+                                                                     traced)
+            ->handle;
     if (*inline_wrapper == traced) {
       inline_wrapper->Reset();
       return true;
@@ -283,6 +297,14 @@ TEST_F(EmbedderRootsHandlerTest,
   std::array<v8::TracedReference<v8::Object>, kNumWrappables> inline_wrappers;
   std::array<v8::TracedReference<v8::Object>, kNumWrappables>
       secondary_wrappers;
+  std::vector<cppgc::Persistent<WrappableTracedReference>> wrappables;
+  wrappables.reserve(kNumWrappables);
+  for (size_t i = 0; i < kNumWrappables; ++i) {
+    wrappables.emplace_back(
+        cppgc::MakeGarbageCollected<WrappableTracedReference>(
+            v8_isolate()->GetCppHeap()->GetAllocationHandle(),
+            &inline_wrappers[i]));
+  }
 
   SharedWrappableEmbedderRootsHandler handler(
       v8_isolate(), inline_wrappers.data(), secondary_wrappers.data());
@@ -303,7 +325,7 @@ TEST_F(EmbedderRootsHandlerTest,
       for (size_t i = base; i < base + kBatchSize; ++i) {
         v8::Local<v8::Object> obj = ctor->NewInstance(context).ToLocalChecked();
         WrapperHelper::SetWrappableConnection(v8_isolate(), obj,
-                                              &inline_wrappers[i]);
+                                              wrappables[i].Get());
         inline_wrappers[i].Reset(
             v8_isolate(), obj,
             typename v8::TracedReference<v8::Object>::IsDroppable{});
@@ -311,7 +333,7 @@ TEST_F(EmbedderRootsHandlerTest,
       for (size_t i = base; i < base + kBatchSize; ++i) {
         v8::Local<v8::Object> obj = ctor->NewInstance(context).ToLocalChecked();
         WrapperHelper::SetWrappableConnection(v8_isolate(), obj,
-                                              &inline_wrappers[i]);
+                                              wrappables[i].Get());
         secondary_wrappers[i].Reset(
             v8_isolate(), obj,
             typename v8::TracedReference<v8::Object>::IsDroppable{});
@@ -339,9 +361,11 @@ TEST_F(EmbedderRootsHandlerTest,
   auto* traced_handles = i_isolate()->traced_handles();
   const size_t initial_count = traced_handles->used_node_count();
 
-  // Store the two wrapper handles on the stack (see Android MTE note above).
   v8::TracedReference<v8::Object> inline_wrapper;
   v8::TracedReference<v8::Object> secondary_wrapper;
+  cppgc::Persistent<WrappableTracedReference> wrappable =
+      cppgc::MakeGarbageCollected<WrappableTracedReference>(
+          v8_isolate()->GetCppHeap()->GetAllocationHandle(), &inline_wrapper);
   v8::Global<v8::Object> strong_ref;
   std::deque<v8::TracedReference<v8::Object>> dummy_refs;
 
@@ -388,7 +412,7 @@ TEST_F(EmbedderRootsHandlerTest,
     v8::Local<v8::Object> surviving_obj =
         ctor->NewInstance(context).ToLocalChecked();
     WrapperHelper::SetWrappableConnection(v8_isolate(), surviving_obj,
-                                          &inline_wrapper);
+                                          wrappable.Get());
     inline_wrapper.Reset(
         v8_isolate(), surviving_obj,
         typename v8::TracedReference<v8::Object>::IsDroppable{});
@@ -402,7 +426,7 @@ TEST_F(EmbedderRootsHandlerTest,
     v8::Local<v8::Object> dying_obj =
         ctor->NewInstance(context).ToLocalChecked();
     WrapperHelper::SetWrappableConnection(v8_isolate(), dying_obj,
-                                          &inline_wrapper);
+                                          wrappable.Get());
     secondary_wrapper.Reset(
         v8_isolate(), dying_obj,
         typename v8::TracedReference<v8::Object>::IsDroppable{});
