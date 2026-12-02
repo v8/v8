@@ -573,6 +573,7 @@ compiler::JSHeapBroker* MaglevGraphOptimizer::broker() const {
 
 std::optional<Range> MaglevGraphOptimizer::GetRange(ValueNode* node) {
   if (!ranges_) return {};
+  node = node->UnwrapAliases();
   Range range = ranges_->Get(reducer_.current_block(), node);
   auto it = block_range_refinements_.find(node);
   if (it == block_range_refinements_.end()) return range;
@@ -584,6 +585,7 @@ void MaglevGraphOptimizer::RecordBoundsCheckRefinement(
     AssertCondition condition, ValueNode* index, ValueNode* length) {
   if (condition != AssertCondition::kUnsignedLessThan) return;
   if (!ranges_) return;
+  index = index->UnwrapAliases();
   if (IsConstantNode(index->opcode())) return;
   Range length_range = ranges_->Get(reducer_.current_block(), length);
   if (!length_range.IsInt32()) return;

@@ -503,6 +503,39 @@ TEST_F(MaglevGraphProcessorTest, AlternativeNodesAndCseAliasNormalization) {
   });
 }
 
+TEST_F(MaglevGraphProcessorTest, NodeRangesAliasNormalization) {
+  RunAliasTest([&](AliasTestContext& t) {
+    NodeRanges ranges(t.graph);
+    ranges.ProcessGraph();
+
+    Phi* phi_int =
+        Node::New<Phi>(zone(), 1, t.non_loop_merge, interpreter::Register(0));
+    phi_int->set_input(0, t.int_node);
+    ASSERT_TRUE(phi_int->IsAlias());
+
+    Range int_range = ranges.Get(t.int_block, t.int_node);
+    EXPECT_EQ(int_range, Range(0, 7));
+    EXPECT_EQ(ranges.Get(t.int_block, phi_int), int_range);
+
+    Phi* phi_obj =
+        Node::New<Phi>(zone(), 1, t.non_loop_merge, interpreter::Register(1));
+    phi_obj->set_input(0, t.obj);
+    ASSERT_TRUE(phi_obj->IsAlias());
+
+    ranges.AddLessEqualConstraint(t.int_block, t.int_node, t.obj);
+    EXPECT_TRUE(ranges.IsLessEqualConstraint(t.int_block, phi_int, phi_obj));
+
+    Phi* loop_int =
+        Node::New<Phi>(zone(), 1, t.loop_merge, interpreter::Register(2));
+    loop_int->set_input(0, t.int_node);
+    ASSERT_FALSE(loop_int->IsAlias());
+    ranges.AddLessEqualConstraint(t.entry_block, loop_int, t.obj);
+    t.loop_merge->clear_is_loop();
+    ASSERT_TRUE(loop_int->IsAlias());
+    EXPECT_TRUE(ranges.IsLessEqualConstraint(t.entry_block, t.int_node, t.obj));
+  });
+}
+
 }  // namespace maglev
 }  // namespace internal
 }  // namespace v8

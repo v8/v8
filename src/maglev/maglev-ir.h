@@ -10504,7 +10504,7 @@ class Phi : public ValueNodeT<Phi> {
   using Node::set_input;
 
   bool is_exception_phi() const { return input_count() == 0; }
-  bool is_loop_phi() const;
+  V8_EXPORT_PRIVATE bool is_loop_phi() const;
   V8_EXPORT_PRIVATE bool is_unwrappable_single_input() const;
 
   bool is_backedge_offset(int i) const {

@@ -32,9 +32,16 @@ namespace v8::internal::maglev {
 class LessEqualConstraint {
  public:
   LessEqualConstraint(ValueNode* lhs, ValueNode* rhs)
-      : lhs_(lhs), rhs_(rhs), next_(nullptr) {}
+      : lhs_(lhs->UnwrapAliases()),
+        rhs_(rhs->UnwrapAliases()),
+        next_(nullptr) {}
 
-  bool is(ValueNode* lhs, ValueNode* rhs) { return lhs_ == lhs && rhs_ == rhs; }
+  bool is(ValueNode* lhs, ValueNode* rhs) {
+    DCHECK(!lhs->IsAlias());
+    DCHECK(!rhs->IsAlias());
+    return (lhs_ == lhs || lhs_->UnwrapAliases() == lhs) &&
+           (rhs_ == rhs || rhs_->UnwrapAliases() == rhs);
+  }
 
   using List = base::ThreadedList<LessEqualConstraint>;
 
@@ -61,6 +68,7 @@ class NodeRanges {
         blocks_(graph->zone()->NewVector<BlockState>(graph->max_block_id())) {}
 
   Range Get(BasicBlock* block, ValueNode* node) const {
+    node = node->UnwrapAliases();
     if (!IsBlockTracked(block)) return node->GetStaticRange();
     DCHECK(IsInitialized(block));
     return Lookup(blocks_[block->id()].overrides, node);
@@ -69,6 +77,7 @@ class NodeRanges {
   // Returns the range of `node` at the current position in `block` while the
   // block is being processed, and at its exit afterwards.
   Range GetExit(BasicBlock* block, ValueNode* node) const {
+    node = node->UnwrapAliases();
     if (!IsBlockTracked(block)) return node->GetStaticRange();
     DCHECK(IsProcessed(block));
     return Lookup(blocks_[block->id()].exit_overrides, node);
@@ -81,6 +90,7 @@ class NodeRanges {
 
   void InitializeRangeIfMissing(BasicBlock* block, ValueNode* node,
                                 Range range) {
+    DCHECK(!node->IsAlias());
     DCHECK(IsInitialized(block));
     if (global_.try_emplace(node, range).second) {
       DCHECK(is_first_pass_);
@@ -91,6 +101,7 @@ class NodeRanges {
   }
 
   void UnionUpdate(BasicBlock* block, ValueNode* node, Range range) {
+    DCHECK(!node->IsAlias());
     DCHECK(IsInitialized(block));
     DCHECK(!IsConstantNode(node->opcode()));
     DCHECK_NULL(blocks_[block->id()].overrides.find(node));
@@ -222,6 +233,8 @@ class NodeRanges {
   bool IsLessEqualConstraint(BasicBlock* block, ValueNode* lhs,
                              ValueNode* rhs) {
     if (!IsBlockTracked(block)) return false;
+    lhs = lhs->UnwrapAliases();
+    rhs = rhs->UnwrapAliases();
     for (LessEqualConstraint* constraint : blocks_[block->id()].less_equals) {
       if (constraint->is(lhs, rhs)) return true;
     }
@@ -252,6 +265,8 @@ class NodeRanges {
   };
 
   // Holds one flow insensitive range per value and persists across passes.
+  // Keys are normalized on insertion only; nodes demoted to aliases later are
+  // resolved to their input on Get(), so stale entries only lose precision.
   ZoneAbslFlatHashMap<ValueNode*, Range> global_;
 
   // Holds per block state indexed by block id, including branch narrowings in
@@ -282,6 +297,7 @@ class NodeRanges {
 
   void Narrow(BasicBlock* block, RangeMap* overrides, ValueNode* node,
               Range narrowed_range) {
+    node = node->UnwrapAliases();
     if (IsConstantNode(node->opcode())) {
       // Don't narrow update constants.
       return;
@@ -770,6 +786,9 @@ class RangeProcessor {
     int pred_count = block->is_loop() ? block->predecessor_count() - 1
                                       : block->predecessor_count();
     for (Phi* phi : *block->phis()) {
+      // Alias phis have no entry of their own; Get() resolves them to their
+      // input.
+      if (phi->IsAlias()) continue;
       // Union all inputs first, so the phi is inserted only once.
       std::optional<Range> phi_range;
       for (int i = 0; i < pred_count; ++i) {
