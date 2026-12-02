@@ -3949,7 +3949,7 @@ ProcessResult MaglevGraphOptimizer::VisitBranchIfRootConstant(
     if (auto* is_nan = input->TryCast<Float64IsNan>()) {
       bool swap =
           (node->root_index() == RootIndex::kFalseValue) != is_nan->flip();
-      node->change_input(0, is_nan->ValueInput().node()->Unwrap());
+      node->change_input(0, is_nan->ValueInput().node()->UnwrapAliases());
       node->OverwriteWith<BranchIfFloat64IsNan>();
       if (swap) node->SwapTargets();
       return ProcessResult::kRevisit;
