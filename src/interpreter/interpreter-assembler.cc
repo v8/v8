@@ -1813,11 +1813,8 @@ void InterpreterAssembler::ToNumberOrNumeric(Object::Conversion mode) {
   BIND(&if_done);
 
   // Record the type feedback collected for {object}.
-  TNode<UintPtrT> slot_index = BytecodeOperandFeedbackSlot(0);
-  TNode<HeapObject> maybe_feedback_vector = LoadFeedbackVector();
-
-  MaybeUpdateFeedback(var_type_feedback.value(), maybe_feedback_vector,
-                      slot_index);
+  UpdateEmbeddedFeedback<BinaryOperationFeedback>(
+      var_type_feedback.value(), kUnaryEmbeddedFeedbackOperandIndex);
 
   SetAccumulator(var_result.value());
   Dispatch();

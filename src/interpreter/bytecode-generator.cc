@@ -4773,7 +4773,7 @@ void BytecodeGenerator::BuildFillArrayWithIterator(
       .StoreInArrayLiteral(array, index, feedback_index(element_slot))
       // index++
       .LoadAccumulatorWithRegister(index)
-      .UnaryOperation(Token::kInc, kFeedbackIsEmbedded)
+      .UnaryOperation(Token::kInc)
       .StoreAccumulatorInRegister(index);
   loop_builder.BindContinueTarget();
 }
@@ -4923,7 +4923,7 @@ void BytecodeGenerator::BuildCreateArrayLiteral(
       // Only increase the index if we are not the last element.
       if (current + 1 != end) {
         builder()
-            ->UnaryOperation(Token::kInc, kFeedbackIsEmbedded)
+            ->UnaryOperation(Token::kInc)
             .StoreAccumulatorInRegister(index);
       }
     } else {
@@ -4932,7 +4932,7 @@ void BytecodeGenerator::BuildCreateArrayLiteral(
       auto length = ast_string_constants()->length_string();
       builder()
           ->LoadAccumulatorWithRegister(index)
-          .UnaryOperation(Token::kInc, kFeedbackIsEmbedded)
+          .UnaryOperation(Token::kInc)
           .StoreAccumulatorInRegister(index)
           .SetNamedProperty(array, length, feedback_index(length_slot.Get()),
                             LanguageMode::kStrict);
@@ -7823,16 +7823,11 @@ void BytecodeGenerator::VisitUnaryOperation(UnaryOperation* expr) {
       VisitDelete(expr);
       break;
     case Token::kAdd:
-      VisitForAccumulatorValue(expr->expression());
-      builder()->SetExpressionPosition(expr);
-      builder()->UnaryOperation(
-          expr->op(), feedback_index(feedback_spec()->AddBinaryOpICSlot()));
-      break;
     case Token::kSub:
     case Token::kBitNot:
       VisitForAccumulatorValue(expr->expression());
       builder()->SetExpressionPosition(expr);
-      builder()->UnaryOperation(expr->op(), kFeedbackIsEmbedded);
+      builder()->UnaryOperation(expr->op());
       break;
     default:
       UNREACHABLE();
@@ -8048,18 +8043,15 @@ void BytecodeGenerator::VisitCountOperation(CountOperation* expr) {
 
   if (is_postfix) {
     // Save result for postfix expressions.
-    FeedbackSlot count_slot = feedback_spec()->AddBinaryOpICSlot();
     old_value = register_allocator()->NewRegister();
     // Convert old value into a number before saving it.
     // TODO(ignition): Think about adding proper PostInc/PostDec bytecodes
     // instead of this ToNumeric + Inc/Dec dance.
-    builder()
-        ->ToNumeric(feedback_index(count_slot))
-        .StoreAccumulatorInRegister(old_value);
+    builder()->ToNumeric().StoreAccumulatorInRegister(old_value);
   }
 
   // Perform +1/-1 operation.
-  builder()->UnaryOperation(expr->op(), kFeedbackIsEmbedded);
+  builder()->UnaryOperation(expr->op());
 
   // Store the value.
   builder()->SetExpressionPosition(expr);

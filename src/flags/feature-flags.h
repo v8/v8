@@ -74,9 +74,9 @@
                                                                                \
   JS_FEATURE(js_source_phase_imports, "source phase imports")                  \
                                                                                \
-  IF_SPARKPLUG_PLUS_ENABLED(INTERNAL_FEATURE, sparkplug_inline_smi,            \
-                            "inline the Smi fast path of embedded feedback "   \
-                            "operations into JS baseline code")                \
+  INTERNAL_FEATURE(sparkplug_inline_smi,                                       \
+                   "inline the Smi fast path of embedded feedback "            \
+                   "operations into JS baseline code")                         \
                                                                                \
   /* Instruction Tracing tool convention (early prototype, might change) */    \
   /* Tool convention: https://github.com/WebAssembly/tool-conventions */       \

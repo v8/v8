@@ -192,6 +192,9 @@ class BaselineCompiler {
   template <Builtin kGenericBuiltin, typename LhsArg, typename RhsArg>
   void BuildExponentiate(LhsArg lhs, RhsArg rhs);
 
+  template <Builtin kBuiltin>
+  void BuildToNumberOrNumeric();
+
 #ifdef V8_TRACE_UNOPTIMIZED
   void TraceBytecode(Runtime::FunctionId function_id);
 #endif

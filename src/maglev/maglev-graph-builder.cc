@@ -13617,9 +13617,7 @@ ReduceResult MaglevGraphBuilder::BuildToNumberOrToNumeric(
       UNREACHABLE();
   }
 
-  FeedbackSlot slot = GetSlotOperand(0);
-  switch (broker()->GetFeedbackForBinaryOperation(
-      compiler::FeedbackSource(feedback(), slot))) {
+  switch (iterator_.GetEmbeddedOperationHint<BinaryOperationFeedback>()) {
     case BinaryOperationHint::kSignedSmall:
       RETURN_IF_ABORT(BuildCheckSmi(value));
       break;

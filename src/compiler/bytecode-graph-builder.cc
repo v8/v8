@@ -263,6 +263,7 @@ class BytecodeGraphBuilder {
   void BuildBinarySmiOpWithEmbeddedFeedback(const Operator* op);
   void BuildDelete(LanguageMode language_mode);
   void BuildCastOperator(const Operator* op);
+  void BuildToNumberOrToNumeric(Object::Conversion mode);
   void BuildHoleCheckAndThrow(Node* condition, Runtime::FunctionId runtime_id,
                               Node* name = nullptr);
 
@@ -283,7 +284,7 @@ class BytecodeGraphBuilder {
   JSTypeHintLowering::LoweringResult TryBuildSimplifiedForInPrepare(
       Node* receiver, FeedbackSlot slot);
   JSTypeHintLowering::LoweringResult TryBuildSimplifiedToNumber(
-      Node* input, FeedbackSlot slot);
+      Node* input, BinaryOperationHint hint);
   JSTypeHintLowering::LoweringResult TryBuildSimplifiedConstruct(
       const Operator* op, Node* const* args, int arg_count, FeedbackSlot slot);
   JSTypeHintLowering::LoweringResult TryBuildSimplifiedGetIterator(
@@ -3770,44 +3771,36 @@ void BytecodeGraphBuilder::VisitToBoolean() {
   environment()->BindAccumulator(value, Environment::kAttachFrameState);
 }
 
-void BytecodeGraphBuilder::VisitToNumber() {
+void BytecodeGraphBuilder::BuildToNumberOrToNumeric(Object::Conversion mode) {
   PrepareEagerCheckpoint();
   Node* object = environment()->LookupAccumulator();
 
-  FeedbackSlot slot = bytecode_iterator().GetSlotOperand(0);
+  BinaryOperationHint hint =
+      bytecode_iterator()
+          .GetEmbeddedOperationHint<v8::internal::BinaryOperationFeedback>();
   JSTypeHintLowering::LoweringResult lowering =
-      TryBuildSimplifiedToNumber(object, slot);
+      TryBuildSimplifiedToNumber(object, hint);
 
   Node* node = nullptr;
   if (lowering.IsSideEffectFree()) {
     node = lowering.value();
   } else {
     DCHECK(!lowering.Changed());
-    node = NewNode(javascript()->ToNumber(), object);
+    node = NewNode(mode == Object::Conversion::kToNumber
+                       ? javascript()->ToNumber()
+                       : javascript()->ToNumeric(),
+                   object);
   }
 
   environment()->BindAccumulator(node, Environment::kAttachFrameState);
 }
 
+void BytecodeGraphBuilder::VisitToNumber() {
+  BuildToNumberOrToNumeric(Object::Conversion::kToNumber);
+}
+
 void BytecodeGraphBuilder::VisitToNumeric() {
-  PrepareEagerCheckpoint();
-  Node* object = environment()->LookupAccumulator();
-
-  // If we have some kind of Number feedback, we do the same lowering as for
-  // ToNumber.
-  FeedbackSlot slot = bytecode_iterator().GetSlotOperand(0);
-  JSTypeHintLowering::LoweringResult lowering =
-      TryBuildSimplifiedToNumber(object, slot);
-
-  Node* node = nullptr;
-  if (lowering.IsSideEffectFree()) {
-    node = lowering.value();
-  } else {
-    DCHECK(!lowering.Changed());
-    node = NewNode(javascript()->ToNumeric(), object);
-  }
-
-  environment()->BindAccumulator(node, Environment::kAttachFrameState);
+  BuildToNumberOrToNumeric(Object::Conversion::kToNumeric);
 }
 
 void BytecodeGraphBuilder::VisitJump() { BuildJump(); }
@@ -4538,12 +4531,12 @@ BytecodeGraphBuilder::TryBuildSimplifiedForInPrepare(Node* enumerator,
 
 JSTypeHintLowering::LoweringResult
 BytecodeGraphBuilder::TryBuildSimplifiedToNumber(Node* value,
-                                                 FeedbackSlot slot) {
+                                                 BinaryOperationHint hint) {
   Node* effect = environment()->GetEffectDependency();
   Node* control = environment()->GetControlDependency();
   JSTypeHintLowering::LoweringResult result =
       type_hint_lowering().ReduceToNumberOperation(value, effect, control,
-                                                   slot);
+                                                   hint);
   ApplyEarlyReduction(result);
   return result;
 }

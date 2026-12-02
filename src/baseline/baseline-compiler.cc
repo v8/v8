@@ -2454,14 +2454,38 @@ void BaselineCompiler::VisitToName() {
   CallBuiltin<Builtin::kToName>(kInterpreterAccumulatorRegister);
 }
 
+template <Builtin kBuiltin>
+void BaselineCompiler::BuildToNumberOrNumeric() {
+  int feedback_offset =
+      iterator().GetEmbeddedFeedbackOffset(kUnaryEmbeddedFeedbackOperandIndex);
+  Label done;
+  if (v8_flags.sparkplug_inline_smi) {
+    BinaryOperationFeedback::Type feedback_type =
+        BinaryOperationFeedback::DecodeTypeIndex(
+            static_cast<BinaryOperationFeedback::TypeIndex>(
+                EmbeddedFeedback(kUnaryEmbeddedFeedbackOperandIndex)));
+    // ToNumber and ToNumeric return Smi and HeapNumber inputs unchanged.
+    if (feedback_type == BinaryOperationFeedback::kSignedSmall ||
+        feedback_type == BinaryOperationFeedback::kNumber) {
+      ASM_CODE_COMMENT_STRING(&masm_, "inlined Number fast path");
+      __ JumpIfSmi(kInterpreterAccumulatorRegister, &done);
+      if (feedback_type == BinaryOperationFeedback::kNumber) {
+        __ JumpIfObjectTypeFast(kEqual, kInterpreterAccumulatorRegister,
+                                HEAP_NUMBER_TYPE, &done);
+      }
+    }
+  }
+  CallBuiltin<kBuiltin>(kInterpreterAccumulatorRegister, feedback_offset);
+  __ Bind(&done);
+  return;
+}
+
 void BaselineCompiler::VisitToNumber() {
-  CallBuiltin<Builtin::kToNumber_Baseline>(kInterpreterAccumulatorRegister,
-                                           FeedbackSlot(0));
+  BuildToNumberOrNumeric<Builtin::kToNumber_Baseline>();
 }
 
 void BaselineCompiler::VisitToNumeric() {
-  CallBuiltin<Builtin::kToNumeric_Baseline>(kInterpreterAccumulatorRegister,
-                                            FeedbackSlot(0));
+  BuildToNumberOrNumeric<Builtin::kToNumeric_Baseline>();
 }
 
 void BaselineCompiler::VisitToObject() {

@@ -156,7 +156,6 @@ namespace internal {
   V(StringSubstring)                                            \
   V(SuspendGeneratorBaseline)                                   \
   V(TypeConversion)                                             \
-  V(TypeConversion_Baseline)                                    \
   V(TypeConversionNoContext)                                    \
   V(Typeof)                                                     \
   V(UnaryOp_Baseline)                                           \
@@ -1787,16 +1786,6 @@ class TypeConversionNoContextDescriptor final
   DECLARE_DESCRIPTOR(TypeConversionNoContextDescriptor)
 
   static constexpr auto registers();
-};
-
-class TypeConversion_BaselineDescriptor final
-    : public StaticCallInterfaceDescriptor<TypeConversion_BaselineDescriptor> {
- public:
-  INTERNAL_DESCRIPTOR()
-  SANDBOXING_MODE(kSandboxed)
-  DEFINE_PARAMETERS_NO_CONTEXT(kArgument, kSlot)
-  DEFINE_PARAMETER_TYPES(MachineType::AnyTagged(), MachineType::UintPtr())
-  DECLARE_DESCRIPTOR(TypeConversion_BaselineDescriptor)
 };
 
 class SingleParameterOnStackDescriptor final

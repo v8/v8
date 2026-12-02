@@ -413,8 +413,8 @@ class V8_EXPORT_PRIVATE BytecodeArrayBuilder final {
                                                   int feedback_slot);
 
   // Unary and Count Operators (value stored in accumulator).
-  // Type feedback will be recorded in the |feedback_slot|
-  BytecodeArrayBuilder& UnaryOperation(Token::Value op, int feedback_slot);
+  // Type feedback will be recorded in the embedded feedback.
+  BytecodeArrayBuilder& UnaryOperation(Token::Value op);
 
   enum class ToBooleanMode {
     kConvertToBoolean,  // Perform ToBoolean conversion on accumulator.
@@ -458,8 +458,8 @@ class V8_EXPORT_PRIVATE BytecodeArrayBuilder final {
   BytecodeArrayBuilder& ToName();
   BytecodeArrayBuilder& ToString();
   BytecodeArrayBuilder& ToBoolean(ToBooleanMode mode);
-  BytecodeArrayBuilder& ToNumber(int feedback_slot);
-  BytecodeArrayBuilder& ToNumeric(int feedback_slot);
+  BytecodeArrayBuilder& ToNumber();
+  BytecodeArrayBuilder& ToNumeric();
 
   // Exception handling.
   BytecodeArrayBuilder& MarkHandler(int handler_id,

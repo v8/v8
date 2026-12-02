@@ -366,11 +366,11 @@ TEST_F(BytecodeArrayBuilderTest, AllBytecodesGenerated) {
                                  kFeedbackIsEmbedded);
 
   // Emit unary and count operator invocations.
-  builder.UnaryOperation(Token::kInc, kFeedbackIsEmbedded)
-      .UnaryOperation(Token::kDec, kFeedbackIsEmbedded)
-      .UnaryOperation(Token::kAdd, 1)
-      .UnaryOperation(Token::kSub, kFeedbackIsEmbedded)
-      .UnaryOperation(Token::kBitNot, kFeedbackIsEmbedded);
+  builder.UnaryOperation(Token::kInc)
+      .UnaryOperation(Token::kDec)
+      .UnaryOperation(Token::kAdd)
+      .UnaryOperation(Token::kSub)
+      .UnaryOperation(Token::kBitNot);
 
   // Emit unary operator invocations.
   builder.LogicalNot(ToBooleanMode::kConvertToBoolean)
@@ -401,7 +401,7 @@ TEST_F(BytecodeArrayBuilderTest, AllBytecodesGenerated) {
       .CompareNull();
 
   // Emit conversion operator invocations.
-  builder.ToNumber(1).ToNumeric(1).ToObject(reg).ToName().ToString().ToBoolean(
+  builder.ToNumber().ToNumeric().ToObject(reg).ToName().ToString().ToBoolean(
       ToBooleanMode::kConvertToBoolean);
 
   // Emit GetSuperConstructor.

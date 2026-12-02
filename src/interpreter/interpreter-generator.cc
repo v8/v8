@@ -1376,14 +1376,14 @@ IGNITION_HANDLER(ToName, InterpreterAssembler) {
   Dispatch();
 }
 
-// ToNumber <slot>
+// ToNumber <feedback_index>
 //
 // Convert the object referenced by the accumulator to a number.
 IGNITION_HANDLER(ToNumber, InterpreterAssembler) {
   ToNumberOrNumeric(Object::Conversion::kToNumber);
 }
 
-// ToNumeric <slot>
+// ToNumeric <feedback_index>
 //
 // Convert the object referenced by the accumulator to a numeric.
 IGNITION_HANDLER(ToNumeric, InterpreterAssembler) {

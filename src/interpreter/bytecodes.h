@@ -355,9 +355,9 @@ namespace interpreter {
   /* Cast operators */                                                         \
   V(ToName, ImplicitRegisterUse::kReadWriteAccumulator)                        \
   V(ToNumber, ImplicitRegisterUse::kReadWriteAccumulator,                      \
-    OperandType::kFeedbackSlot)                                                \
+    OperandType::kEmbeddedFeedback)                                            \
   V(ToNumeric, ImplicitRegisterUse::kReadWriteAccumulator,                     \
-    OperandType::kFeedbackSlot)                                                \
+    OperandType::kEmbeddedFeedback)                                            \
   V(ToObject, ImplicitRegisterUse::kReadAccumulator, OperandType::kRegOut)     \
   V(ToString, ImplicitRegisterUse::kReadWriteAccumulator)                      \
   V(ToBoolean, ImplicitRegisterUse::kReadWriteAccumulator)                     \
@@ -965,6 +965,8 @@ class V8_EXPORT_PRIVATE Bytecodes final : public AllStatic {
       case Bytecode::kDec:
       case Bytecode::kNegate:
       case Bytecode::kBitwiseNot:
+      case Bytecode::kToNumber:
+      case Bytecode::kToNumeric:
         return true;
       default:
         return false;

@@ -791,41 +791,64 @@ TEST_F(InterpreterTest, InterpreterBinaryOpSmiTypeFeedback) {
 }
 
 TEST_F(InterpreterTest, InterpreterUnaryOpFeedback) {
-  Handle<Smi> smi_one = Handle<Smi>(Smi::FromInt(1), i_isolate());
-  Handle<Smi> smi_max = Handle<Smi>(Smi::FromInt(Smi::kMaxValue), i_isolate());
-  Handle<Smi> smi_min = Handle<Smi>(Smi::FromInt(Smi::kMinValue), i_isolate());
-  Handle<HeapNumber> number = i_isolate()->factory()->NewHeapNumber(2.1);
-  Handle<BigInt> bigint =
+  Handle<Object> smi_one = Handle<Smi>(Smi::FromInt(1), i_isolate());
+  Handle<Object> smi_max =
+      Handle<Smi>(Smi::FromInt(Smi::kMaxValue), i_isolate());
+  Handle<Object> smi_min =
+      Handle<Smi>(Smi::FromInt(Smi::kMinValue), i_isolate());
+  Handle<Object> number = i_isolate()->factory()->NewHeapNumber(2.1);
+  Handle<Object> bigint =
       BigInt::FromNumber(i_isolate(), smi_max).ToHandleChecked();
-  Handle<String> str = i_isolate()->factory()->NewStringFromAsciiChecked("42");
+  Handle<Object> str = i_isolate()->factory()->NewStringFromAsciiChecked("42");
+  Handle<Object> oddball = i_isolate()->factory()->true_value();
 
+  constexpr int kNumInputs = 5;
   struct TestCase {
     Token::Value op;
-    Handle<Smi> smi_feedback_value;
-    Handle<Smi> smi_to_number_feedback_value;
-    Handle<HeapNumber> number_feedback_value;
-    Handle<BigInt> bigint_feedback_value;
-    Handle<Object> any_feedback_value;
+    // ToNumeric has no corresponding token; emit it directly instead of
+    // UnaryOperation(op).
+    bool is_to_numeric;
+    Handle<Object> inputs[kNumInputs];
+    BinaryOperationFeedback::Type feedback[kNumInputs];
   };
+  using F = BinaryOperationFeedback;
   TestCase const kTestCases[] = {
-      // Testing ADD and BIT_NOT would require generalizing the test setup.
-      {Token::kSub, smi_one, smi_min, number, bigint, str},
-      {Token::kInc, smi_one, smi_max, number, bigint, str},
-      {Token::kDec, smi_one, smi_min, number, bigint, str}};
+      // Testing BIT_NOT would require generalizing the test setup.
+      // Smi::kMinValue/kMaxValue overflow for Negate/Inc/Dec.
+      {Token::kSub,
+       false,
+       {smi_one, smi_min, number, bigint, str},
+       {F::kSignedSmall, F::kNumber, F::kNumber, F::kBigInt, F::kAny}},
+      {Token::kInc,
+       false,
+       {smi_one, smi_max, number, bigint, str},
+       {F::kSignedSmall, F::kNumber, F::kNumber, F::kBigInt, F::kAny}},
+      {Token::kDec,
+       false,
+       {smi_one, smi_min, number, bigint, str},
+       {F::kSignedSmall, F::kNumber, F::kNumber, F::kBigInt, F::kAny}},
+      // ToNumber and ToNumeric return Smis unchanged, so Smi::kMinValue stays
+      // SignedSmall. ToNumber throws on BigInts, so test an oddball instead.
+      {Token::kAdd,
+       false,
+       {smi_one, smi_min, number, oddball, str},
+       {F::kSignedSmall, F::kSignedSmall, F::kNumber, F::kAny, F::kAny}},
+      {Token::kAdd,
+       true,
+       {smi_one, smi_min, number, bigint, str},
+       {F::kSignedSmall, F::kSignedSmall, F::kNumber, F::kBigInt, F::kAny}}};
   for (TestCase const& test_case : kTestCases) {
-    BytecodeArrayBuilder builder(zone(), 6, 0);
+    BytecodeArrayBuilder builder(zone(), kNumInputs + 1, 0);
 
-    builder.LoadAccumulatorWithRegister(builder.Parameter(0))
-        .UnaryOperation(test_case.op, kFeedbackIsEmbedded)
-        .LoadAccumulatorWithRegister(builder.Parameter(1))
-        .UnaryOperation(test_case.op, kFeedbackIsEmbedded)
-        .LoadAccumulatorWithRegister(builder.Parameter(2))
-        .UnaryOperation(test_case.op, kFeedbackIsEmbedded)
-        .LoadAccumulatorWithRegister(builder.Parameter(3))
-        .UnaryOperation(test_case.op, kFeedbackIsEmbedded)
-        .LoadAccumulatorWithRegister(builder.Parameter(4))
-        .UnaryOperation(test_case.op, kFeedbackIsEmbedded)
-        .Return();
+    for (int i = 0; i < kNumInputs; i++) {
+      builder.LoadAccumulatorWithRegister(builder.Parameter(i));
+      if (test_case.is_to_numeric) {
+        builder.ToNumeric();
+      } else {
+        builder.UnaryOperation(test_case.op);
+      }
+    }
+    builder.Return();
 
     Handle<BytecodeArray> bytecode_array = builder.ToBytecodeArray(i_isolate());
 
@@ -833,46 +856,33 @@ TEST_F(InterpreterTest, InterpreterUnaryOpFeedback) {
     // the register optimizer may defer Ldar emissions so
     // `current_bytecode_size()` at build time doesn't always match the final
     // layout.
-    size_t unary_bytecode_offsets[5];
+    size_t unary_bytecode_offsets[kNumInputs];
     int unary_bytecode_count = 0;
     for (BytecodeArrayIterator it(bytecode_array); !it.done(); it.Advance()) {
       if (Bytecodes::IsUnaryOpWithEmbeddedFeedback(it.current_bytecode())) {
-        CHECK_LT(unary_bytecode_count, 5);
+        CHECK_LT(unary_bytecode_count, kNumInputs);
         unary_bytecode_offsets[unary_bytecode_count++] = it.current_offset();
       }
     }
-    CHECK_EQ(unary_bytecode_count, 5);
+    CHECK_EQ(unary_bytecode_count, kNumInputs);
 
     InterpreterTester tester(i_isolate(), bytecode_array);
     using H = Handle<Object>;
     auto callable = tester.GetCallable<H, H, H, H, H>();
 
     Handle<Object> return_val =
-        callable(test_case.smi_feedback_value,
-                 test_case.smi_to_number_feedback_value,
-                 test_case.number_feedback_value,
-                 test_case.bigint_feedback_value, test_case.any_feedback_value)
+        callable(test_case.inputs[0], test_case.inputs[1], test_case.inputs[2],
+                 test_case.inputs[3], test_case.inputs[4])
             .ToHandleChecked();
     USE(return_val);
-    auto feedback0 = tester.GetEmbeddedFeedback<BinaryOperationFeedback>(
-        test_case.op, unary_bytecode_offsets[0], /*feedback_value_offset=*/1);
-    CHECK_EQ(BinaryOperationFeedback::kSignedSmall, feedback0);
-
-    auto feedback1 = tester.GetEmbeddedFeedback<BinaryOperationFeedback>(
-        test_case.op, unary_bytecode_offsets[1], /*feedback_value_offset=*/1);
-    CHECK_EQ(BinaryOperationFeedback::kNumber, feedback1);
-
-    auto feedback2 = tester.GetEmbeddedFeedback<BinaryOperationFeedback>(
-        test_case.op, unary_bytecode_offsets[2], /*feedback_value_offset=*/1);
-    CHECK_EQ(BinaryOperationFeedback::kNumber, feedback2);
-
-    auto feedback3 = tester.GetEmbeddedFeedback<BinaryOperationFeedback>(
-        test_case.op, unary_bytecode_offsets[3], /*feedback_value_offset=*/1);
-    CHECK_EQ(BinaryOperationFeedback::kBigInt, feedback3);
-
-    auto feedback4 = tester.GetEmbeddedFeedback<BinaryOperationFeedback>(
-        test_case.op, unary_bytecode_offsets[4], /*feedback_value_offset=*/1);
-    CHECK_EQ(BinaryOperationFeedback::kAny, feedback4);
+    for (int i = 0; i < kNumInputs; i++) {
+      // The token is only used to check that the bytecode has embedded
+      // BinaryOperationFeedback, so kAdd also works for ToNumeric.
+      CHECK_EQ(test_case.feedback[i],
+               tester.GetEmbeddedFeedback<BinaryOperationFeedback>(
+                   test_case.op, unary_bytecode_offsets[i],
+                   /*feedback_value_offset=*/1));
+    }
   }
 }
 
