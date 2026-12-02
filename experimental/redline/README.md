@@ -79,7 +79,8 @@ out/redline/redline fuzz --d8=out/fuzzbuild/d8 --preset=maglev --jobs=4 --durati
 ```
 
 - `--preset=maglev` loads `experimental/redline/presets/maglev.json`.
-  This preset adds the d8 flags `--maglev`, `--no-turbofan` and `--jit-fuzzing`, and it gives higher weights to some generators.
+  This preset adds the d8 flags `--maglev`, `--no-turbofan`, `--jit-fuzzing` and `--optimize-on-next-call-optimizes-to-maglev`.
+  It focuses a share of chains on one function body, and gives higher weights to JIT components.
   It also gives each d8 process some random JIT and garbage collection flags (`randomize_d8_flags`).
 - `--jobs=4` starts four workers. Each worker runs its own d8.
 - Without seed files, the session starts from generated programs. `--import=DIR` adds the `.js` files of a directory as seed files.
@@ -100,7 +101,7 @@ out/redline/redline fuzz --d8=out/fuzzbuild/d8 --preset=maglev --jobs=4 --durati
 | `base/` | Flags, logging, JSON, files, time, subprocesses, and the in-process V8 parser that checks the syntax. |
 | `commands/` | One file for each command, for example `fuzz`, `shell` and `selftest`. `main.cc` selects the command. |
 | `core/` | Programs, the `Builder`, the `Environment`, components, random numbers, tunables, AST helpers, and the selection interface. |
-| `corpus/` | The shared corpus, and the seed and partner strategies. |
+| `corpus/` | The shared corpus, the unexecuted donor AST bank (`MaterialBank`), and the seed and partner strategies. |
 | `d8/` | The code that d8 links for Redline (`v8_redline=true`): the REPRL file descriptors, the `redline()` builtin and the coverage runtime. It started as a copy of `src/fuzzilli`. |
 | `engine/` | The configuration, the fuzzer and its workers, the stages, the shared coverage, the crash signatures, the amplify step, the importer and the prelude. |
 | `exec/` | The REPRL client, the coverage map, the script runner, the target options, and the plain d8 runs of the amplify step. |

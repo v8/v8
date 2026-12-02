@@ -451,11 +451,12 @@ cat experimental/redline/presets/maglev.json
 
 ```json
 {
-  "d8_extra_args": ["--maglev", "--no-turbofan", "--jit-fuzzing"],
+  "d8_extra_args": ["--maglev", "--no-turbofan", "--jit-fuzzing", "--optimize-on-next-call-optimizes-to-maglev"],
   "randomize_d8_flags": true,
-  "selection": {"seeds": {"strategy": "rarity"}, "partners": {"strategy": "rarity-partner"}, "mutators": {"strategy": "adaptive"},
+  "stages": {"mutate": {"focus_chain": 0.3}},
+  "selection": {"seeds": {"strategy": "rarity"}, "partners": {"strategy": "rarity-partner"}, "mutators": {"strategy": "adaptive", "params": {"weights": {"JitCompound": 0.5}}},
     "generators": {"strategy": "adaptive", "params": {"weights": {
-      "JitOptimize": 8, "Deopt": 3, "OsrLoop": 3, "ElementsKind": 4, "ShapeChange": 3}}}}
+      "JitOptimize": 8, "JitTricky": 4, "Deopt": 3, "LazyDeopt": 3, "OsrLoop": 3, "ElementsKind": 4, "ShapeChange": 3}}}}
 }
 ```
 
@@ -464,7 +465,8 @@ cat experimental/redline/presets/maglev.json
   `d8_flag_profile` selects the list of random flags: `maglev` (the default), `turbolev`, `runtime`, `fuzzilli` (`presets/fuzzilli.json`) or `fuzzilli-wasm` (`presets/wasm.json`).
   The `flags.*` tunables set the probabilities of `maglev`, `turbolev` and `runtime`. The `fuzzilli` and `fuzzilli-wasm` profiles use the fixed probabilities of Fuzzilli.
   `d8_trials` (`--d8-trials=PATH`) also draws the d8 trials of a trials file of ClusterFuzz, for example `tools/clusterfuzz/trials/clusterfuzz_trials_config.json`.
-- `selection` sets the strategies. `weights` sets the base weight of the named generators. The other generators keep their default weights.
+- `stages.mutate.focus_chain` focuses that share of mutation chains on one function body.
+- `selection` sets the strategies. `weights` sets the base weight of the named mutators and generators. The other components keep their default weights.
 
 `--preset=maglev` loads `presets/maglev.json`. `--preset=FILE.json` loads any file.
 
@@ -674,6 +676,7 @@ Each corpus file starts with a lineage line, for example:
 - The last part tells what the mutator changed.
 
 `events.jsonl` has these event kinds: `start`, `import`, `import_done`, `corpus_add`, `flaky`, `crash`, `stats` and `end`.
+With `--material`, `--swarm` or `--stage-log`, it also writes `material_loaded`, `swarm` or per-stage events.
 The `start` event records the effective configuration, so you can repeat a session.
 
 To continue a session, import its corpus into a new session:
@@ -896,7 +899,7 @@ out/redline/redline fuzz --d8=out/rl_counters/d8 --preset=maglev \
     --targets=/tmp/targets.json --jobs=16 --out=/tmp/change_session
 ```
 
-The status line shows `focus found/total`, `target found/total`, `opt` and `buckets`.
+The status line shows `focus found/total`, `target found/total (line found/total)`, `opt` and `buckets`.
 The target total counts only the edges that can run without a failed check.
 The focus is the code of the directories of the changed files (`src/maglev/` for a Maglev change).
 Redline keeps a new program only if it does something new in the focus.

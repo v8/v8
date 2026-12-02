@@ -78,7 +78,7 @@ clang-tidy -p out/redline experimental/redline/generators/generators.cc
 
 Execute and Publish are fixed code in `engine/fuzzer.cc` and `exec/`. Crash triage is in `engine/crash.cc`, `engine/fuzzer.cc` and `engine/amplifier.cc`.
 WebAssembly analysis, section and wire editing, opcode tables, synthesis, cache, canonicalizer guard and V8 generator wrapper live in `wasm/`.
-Generators of one area can also be in a file of their own. For example, `generators/typing_generators.cc` has the generators for typed functions, destructuring and scopes. `RegisterTypingGenerators()` adds them in `GeneratorSet::CreateDefault`.
+Generators of one area can also be in a file of their own. For example, `generators/typing_generators.cc` has the generators for typed functions, destructuring and scopes, and `generators/values_generators.cc` and `generators/api_generators.cc` hold value and API generators. `RegisterTypingGenerators()` adds the typing generators in `GeneratorSet::CreateDefault`.
 File names in the text and the tables are relative to `experimental/redline/`. The commands run in the root of the V8 checkout.
 
 ### 2.2 Programs, FAST and the Builder
@@ -123,7 +123,7 @@ const int calls = 1 + r.SmallCount(kAtomicsOpsMaxCalls.AsInt() - 1);
 Rules:
 
 - Every probability, count and limit in a component is a tunable. Do not write a number in the code.
-- The name starts with the owner: `generators.<Generator>.`, `mutators.<Mutator>.`, `codegen.<helper>.`, `minimizer.<reducer>.`, `salvage.`, `prelude.`, `explore.`, `wasm.typing.`, `wasm.synth.` or `flags.` (the random d8 flags of `maglev` and `turbolev`). The `fuzzilli` profile keeps the fixed numbers of Fuzzilli.
+- The name starts with the owner: `generators.<Generator>.`, `mutators.<Mutator>.`, `codegen.<helper>.`, `minimizer.<reducer>.`, `material.`, `selection.swarm.`, `salvage.`, `prelude.`, `explore.`, `target.`, `wasm.typing.`, `wasm.synth.` or `flags.` (d8 flags). The `flags.` tunables set probabilities for `maglev`, `turbolev` and `runtime`. The `fuzzilli` profile keeps the fixed numbers of Fuzzilli.
 - New WebAssembly tunables follow one naming rule: probabilities use `*_chance`, weights use `*_weight` and upper bounds use `max_*`.
 - When you replace a number in existing code, the default is the old number. Then the behavior does not change.
 - `redline fuzz --help-tunables` lists all tunables. The flag `--tunable=NAME=VALUE` and the `tunables` block set them. The flag also works with `mutate` and `audit`.
@@ -845,18 +845,20 @@ A preset is a JSON configuration for one area of V8, in `experimental/redline/pr
 ```
 $ cat experimental/redline/presets/maglev.json
 {
-  "d8_extra_args": ["--maglev", "--no-turbofan", "--jit-fuzzing"],
+  "d8_extra_args": ["--maglev", "--no-turbofan", "--jit-fuzzing", "--optimize-on-next-call-optimizes-to-maglev"],
   "randomize_d8_flags": true,
-  "selection": {"seeds": {"strategy": "rarity"}, "partners": {"strategy": "rarity-partner"}, "mutators": {"strategy": "adaptive"},
+  "stages": {"mutate": {"focus_chain": 0.3}},
+  "selection": {"seeds": {"strategy": "rarity"}, "partners": {"strategy": "rarity-partner"}, "mutators": {"strategy": "adaptive", "params": {"weights": {"JitCompound": 0.5}}},
     "generators": {"strategy": "adaptive", "params": {"weights": {
-      "JitOptimize": 8, "Deopt": 3, "OsrLoop": 3, "ElementsKind": 4, "ShapeChange": 3}}}}
+      "JitOptimize": 8, "JitTricky": 4, "Deopt": 3, "LazyDeopt": 3, "OsrLoop": 3, "ElementsKind": 4, "ShapeChange": 3}}}}
 }
 ```
 
 - `d8_extra_args` is appended to the d8 flags, like `--d8-extra-args`.
-- `randomize_d8_flags` gives each new d8 process random extra flags (DESIGN.md section 5.4). The `flags.*` tunables set their probabilities in the `maglev` and `turbolev` profiles. The `fuzzilli` profile uses the fixed probabilities of Fuzzilli.
+- `randomize_d8_flags` gives each new d8 process random extra flags (DESIGN.md section 5.4). The `flags.*` tunables set their probabilities in the `maglev`, `turbolev` and `runtime` profiles. The `fuzzilli` profile uses the fixed probabilities of Fuzzilli.
+- `stages.mutate.focus_chain` focuses that share of mutation chains on one function body.
 - `selection` sets the strategies. All presets use the strategies of the latest A/B experiment: `rarity`, `rarity-partner` and `adaptive`.
-- `weights` replaces the base weight of the named generators. The others keep their built-in weight.
+- `weights` replaces the base weight of the named mutators and generators. The other components keep their built-in weight.
 
 ### 8.2 Make your own preset
 

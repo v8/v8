@@ -234,7 +234,7 @@ A new function gets parameter types that enough visible variables have, as in Fu
 `JitOptimize`, `JitBaseline` and `HotLoop` can also compile a method, a getter, a setter or a class constructor of a visible variable.
 The calls then use the receiver (`o.m()`, `get.call(o)`, `new C()`). Thus `this` and the home object have their usual values in the compiled code.
 
-A **mutator** changes a program. Mutators insert generated code (`CodeGen`, `JitStress`, `WasmInsert`, `WasmJsDrive`) or change code in place (`Input`, `Operation`, `Expression`, `PropertyAccessor`, `Call`, `CallSiteStress`, `WasmByteFlip`).
+A **mutator** changes a program. Mutators insert generated code (`CodeGen`, `JitStress`, `JitCompound`, `WasmInsert`, `WasmJsDrive`) or change code in place (`Input`, `Operation`, `Expression`, `PropertyAccessor`, `Call`, `CallSiteStress`, `WasmByteFlip`).
 Other mutators copy code from a partner (`Splice`, `Combine`), change the structure (`Remove`, `Wrap`, `Duplicate`, `Reorder`), or ask the target (`Explore`, `Probing`, `Fixup`).
 `WasmByteFlip` has weight 0 by default and makes blind byte changes to one `WasmBytesLiteral` after the 8-byte header.
 `WasmInvalid` has weight 0 by default and writes a typed invalid `WasmBytesLiteral` inside a guarded try block (`wasm/invalid_edit.h`).
@@ -260,9 +260,14 @@ Each candidate passes full `AnalyzeModule` validation.
 `DynamicImport` (`generators/module_generators.h`) has weight 0 by default and generates dynamic `import()` calls with optional import attributes.
 `redline mutate --list` shows the mutators and generators with their weights. A weight of 0 disables a mutator or a generator.
 
+**Donor material bank.** With `--material=PATH`, Redline parses donor `.js` files into `MaterialBank` (`corpus/material.h`) without executing them, and feeds their `// Flags:` into the imported flag pool.
+`Splice` and `Combine` can pick partners from `MaterialBank` (`material.partner_chance`).
+A chain can also start from a `Fuse` root (`material.fuse_chance`).
+`Fuse` compacts and merges 2 or 3 donors with renamed bindings, `try/catch` guards and cross-donor glue statements.
+
 One link of the chain works like this:
 
-1. The mutator strategy picks a mutator. A mutator that needs a partner is eligible only when the corpus has at least two programs.
+1. The mutator strategy picks a mutator. A mutator that needs a partner is eligible when the corpus has at least two programs or the session has a `MaterialBank`.
 2. `ApplyMutation` copies the tree of the parent. The mutator edits the copy through a `Builder` (9.3).
    It makes from one change up to its own maximum, or exactly `stages.mutate.rounds` changes if that value is above 0.
 3. If the mutator finds nothing to do, the link costs no execution. Like Fuzzilli's `MutationEngine`, the worker then picks a mutator again for the same link, at most 3 times (`noop_retries`).
@@ -448,7 +453,7 @@ Without a focus, `--focus-optimized=false` (the default) still excludes non-targ
 The other new features of the program stay claimed, but they do not make a candidate.
 Thus the corpus grows only with programs that do new things in the changed component, and the minimizer works only for them.
 The focus factor is 1 in the focus and `unfocused` (default 0.1) outside it.
-The status line shows `focus found/total` and `target found/total`.
+The status line shows `focus found/total` and `target found/total (line found/total)`.
 
 ### 5.5 Accept
 
@@ -714,8 +719,8 @@ Each preset selects `rarity`, `rarity-partner` and `adaptive`. Without a preset,
 | Preset | d8 flags added | Higher weights |
 |---|---|---|
 | `default` | none | none |
-| `maglev` | `--maglev --no-turbofan --jit-fuzzing`, and random Maglev flags | JIT, deoptimization, OSR, elements-kind and shape generators |
-| `turbolev` | `--turbolev --turbolev-future --jit-fuzzing`, and random Turbolev flags | the same generators as `maglev` |
+| `maglev` | `--maglev --no-turbofan --jit-fuzzing --optimize-on-next-call-optimizes-to-maglev`, and random Maglev flags | `JitCompound`, and JIT, deoptimization, OSR, elements-kind and shape generators |
+| `turbolev` | `--turbolev --turbolev-future --jit-fuzzing`, and random Turbolev flags | `JitCompound`, and the same generators as `maglev` |
 | `fuzzilli` | random flags from the `fuzzilli` profile (including tier flags) | the same generators as `turbolev` |
 | `runtime` | `--no-turbofan --no-maglev --no-sparkplug`, and random flags from the `runtime` profile | property, prototype, proxy, freeze and shape generators. The JIT generators are off. |
 | `parser` | none | class, destructuring, arrow, template, label, `using`, `eval` and `with` generators, and `Splice` and `Combine` |
