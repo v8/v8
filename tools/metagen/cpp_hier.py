@@ -55,11 +55,6 @@ _V8_IT_NO_AUTO_DISPATCH = "V8_IT_NO_AUTO_DISPATCH"
 _V8_IT_FIXED_VALUE_RE = re.compile(r"^V8_IT_FIXED_VALUE\((.+)\)$")
 _V8_IT_FLAG_BITS_RE = re.compile(r"^V8_IT_FLAG_BITS\((.+)\)$")
 _V8_IT_ORDER_RE = re.compile(r"^V8_IT_ORDER\((FIRST|LAST)\)$")
-# Anchored, because the V8_OBJECTS_<NAME>_H_ include guards share a
-# prefix with V8_OBJECT and would otherwise match.
-_MARKER_MACRO_RE = re.compile(
-    r"^(V8_IT_[A-Z_]+|V8_TQ_[A-Z_]+|V8_ABSTRACT_OBJECT"
-    r"|V8_OBJECT(_END|_PUSH|_POP|_INNER_CLASS(_END)?)?)$")
 
 
 @dataclasses.dataclass
@@ -67,19 +62,22 @@ class ParsedTU:
   """The parsed translation unit and its indexes.
 
   Instance-type and layout extraction share these indexes. `tu` keeps
-  every cursor alive. Each consumer adds the declarations it reads to
-  `visited`; visited_files() collects their paths for the depfile.
+  every cursor alive; included_files() collects its checkout headers
+  for the depfile.
   """
   tu: cindex.TranslationUnit
   templates_idx: dict[str, list[cindex.Cursor]]
   # Every v8::internal class-like definition that reaches HeapObject,
   # keyed by unqualified name (ambiguity is fatal during the scan).
   heap_classes: dict[str, cindex.Cursor]
-  # Namespace-scope type aliases keyed by unqualified name, first one
-  # wins. Class-scope aliases are left out so that a member such as
-  # Internals::Tagged_t cannot shadow the namespace alias.
+  # Direct v8::internal:: type aliases keyed by unqualified name, first
+  # one wins. Aliases in other namespaces (std::, v8::,
+  # v8::internal::detail::) and class-scope aliases are left out so they
+  # cannot shadow v8::internal:: names.
   aliases: dict[str, cindex.Cursor]
-  visited: set[cindex.Cursor]
+  # Explicit full specializations of v8::internal::detail::normalize_type<T>
+  # (e.g. Object, FieldType). Partial specializations are excluded.
+  normalize_types: list[cindex.Cursor]
 
 
 @dataclasses.dataclass
@@ -88,21 +86,30 @@ class ScanResult:
   parsed: ParsedTU
 
 
-def visited_files(visited: set[cindex.Cursor], v8_root: str) -> list[str]:
-  """Absolute paths of the checkout files holding a visited declaration:
-  the classes, the bases and templates resolved through, field types,
-  and the marker definitions. Derived from the walk, not filtered from
-  the include list, so it stays correct when a declaration moves."""
+def included_files(
+    tu: cindex.TranslationUnit,
+    v8_root: str,
+    parse_cwd: str | None = None,
+) -> list[str]:
+  """Absolute paths of checkout files included by the parsed translation unit.
+
+  Derived from libclang's include graph rather than a declaration walk so
+  adding a class or tagged type to any included header (even one that
+  previously contributed no declarations) invalidates the depfile.
+  """
   files: set[str] = set()
   # Prefix test rather than os.path.commonpath, which raises across
-  # drives on Windows -- and `visited` reaches the toolchain and sysroot
-  # declarations, which need not share the checkout's drive.
+  # drives on Windows -- and includes can reach the toolchain and sysroot
+  # outside the checkout's drive.
   root = os.path.abspath(v8_root) + os.sep
-  for cursor in visited:
-    loc = cursor.location
-    if loc is None or loc.file is None:
+  for inclusion in tu.get_includes():
+    name = inclusion.include.name
+    if not name:
       continue
-    path = os.path.abspath(loc.file.name)
+    if parse_cwd and not os.path.isabs(name):
+      path = os.path.abspath(os.path.join(parse_cwd, name))
+    else:
+      path = os.path.abspath(name)
     if path.startswith(root):
       files.add(path)
   return sorted(files)
@@ -354,15 +361,21 @@ def _harvest_classes(tu, v8_root: str) -> ScanResult:
   templates_idx: dict[str, list[cindex.Cursor]] = {}
   raw_candidates: dict[str, cindex.Cursor] = {}
   aliases: dict[str, cindex.Cursor] = {}
+  normalize_types: list[cindex.Cursor] = []
   # Cursors that lost an unqualified-name collision, for the check below.
   shadowed: dict[str, list[cindex.Cursor]] = {}
 
   def _walk(cur, parent_kind):
     k = cur.kind
     if k in _ALIAS_KINDS and parent_kind in _NAMESPACE_KINDS:
-      aliases.setdefault(cur.spelling, cur)
+      if extract.qualified_name(cur) == f"v8::internal::{cur.spelling}":
+        aliases.setdefault(cur.spelling, cur)
     if k in _TEMPLATE_KINDS and cur.is_definition():
       templates_idx.setdefault(cur.spelling, []).append(cur)
+    if (k in (cindex.CursorKind.CLASS_DECL, cindex.CursorKind.STRUCT_DECL) and
+        cur.is_definition() and cur.spelling == "normalize_type" and
+        extract.qualified_name(cur) == "v8::internal::detail::normalize_type"):
+      normalize_types.append(cur)
     if k in _HARVEST_KINDS and cur.is_definition():
       # The driver reaches include/ API headers, and `raw_candidates` is keyed
       # by unqualified name. Avoid cross-namespace collisions.
@@ -418,17 +431,11 @@ def _harvest_classes(tu, v8_root: str) -> ScanResult:
   # transitively reach HeapObject. `resolve_logical_base` with an
   # empty target set returns HEAP_OBJECT_ROOT iff a chain exists.
   # HeapObject itself has no base spec, so handle that explicitly.
-  #
-  # Collects every declaration the walks consult, including ones that
-  # ruled a candidate out: a header that keeps a class out of the
-  # harvest decides the output too.
-  visited: set[cindex.Cursor] = set()
   heap_classes: dict[str, cindex.Cursor] = {
       name: cur
       for name, cur in raw_candidates.items()
       if name == extract.HEAP_OBJECT_ROOT or extract.resolve_logical_base(
-          cur, frozenset(), templates=templates_idx, visited=visited)
-      is not None
+          cur, frozenset(), templates=templates_idx) is not None
   }
 
   # Layout extraction includes classes excluded from generated checkers because
@@ -450,7 +457,7 @@ def _harvest_classes(tu, v8_root: str) -> ScanResult:
   non_leaves: set[str] = set()
   for cur in candidates.values():
     p = extract.resolve_logical_base(
-        cur, candidate_names, templates=templates_idx, visited=visited)
+        cur, candidate_names, templates=templates_idx)
     if p is not None and p != extract.HEAP_OBJECT_ROOT:
       non_leaves.add(p)
 
@@ -476,19 +483,9 @@ def _harvest_classes(tu, v8_root: str) -> ScanResult:
           cur,
           v8_root=v8_root,
           base=extract.resolve_logical_base(
-              cur,
-              participating_names,
-              templates=templates_idx,
-              visited=visited),
+              cur, participating_names, templates=templates_idx),
       ) for cur in participating.values()
   ]
-
-  # The V8_IT_* / V8_OBJECT markers are read from class declarations, so the
-  # header defining them decides what every annotation means.
-  for cursor in tu.cursor.get_children():
-    if (cursor.kind == cindex.CursorKind.MACRO_DEFINITION and
-        _MARKER_MACRO_RE.match(cursor.spelling)):
-      visited.add(cursor)
 
   return ScanResult(
       classes=classes,
@@ -497,4 +494,4 @@ def _harvest_classes(tu, v8_root: str) -> ScanResult:
           templates_idx=templates_idx,
           heap_classes=heap_classes,
           aliases=aliases,
-          visited=visited))
+          normalize_types=normalize_types))

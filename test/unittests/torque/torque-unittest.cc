@@ -1212,13 +1212,13 @@ void ExpectFailingLayoutCompilation(const std::string& source,
 }  // namespace
 
 TEST(TorqueLayoutLoader, VerifierAcceptsMatchingRecord) {
-  ExpectSuccessfulLayoutCompilation(kTestLayoutClass, TestLayoutJson(1),
+  ExpectSuccessfulLayoutCompilation(kTestLayoutClass, TestLayoutJson(2),
                                     /*use_cpp_layouts=*/false);
 }
 
 TEST(TorqueLayoutLoader, VerifierRejectsOffsetMismatch) {
   ExpectFailingLayoutCompilation(kTestLayoutClass,
-                                 TestLayoutJson(1, /*offset_b_delta=*/4),
+                                 TestLayoutJson(2, /*offset_b_delta=*/4),
                                  /*use_cpp_layouts=*/false, "offset is");
 }
 
@@ -1233,7 +1233,7 @@ TEST(TorqueLayoutLoader, RejectsAMismatchedBuildConfiguration) {
   // this Torque run does not target. While the .tq field blocks exist a
   // mismatch also shows up as a field mismatch; once they are gone this
   // check is all that catches a stale layout JSON.
-  std::string layout_json = TestLayoutJson(1);
+  std::string layout_json = TestLayoutJson(2);
   std::string tagged = R"("tagged_size": )" + std::to_string(kTaggedSize);
   size_t pos = layout_json.find(tagged);
   ASSERT_NE(pos, std::string::npos);
@@ -1245,7 +1245,7 @@ TEST(TorqueLayoutLoader, RejectsAMismatchedBuildConfiguration) {
 }
 
 TEST(TorqueLayoutLoader, RejectsALayoutJsonWithoutAConfig) {
-  std::string layout_json = TestLayoutJson(1);
+  std::string layout_json = TestLayoutJson(2);
   size_t start = layout_json.find(R"("config": {)");
   size_t end = layout_json.find(R"("classes")");
   ASSERT_NE(start, std::string::npos);
@@ -1258,26 +1258,26 @@ TEST(TorqueLayoutLoader, RejectsALayoutJsonWithoutAConfig) {
 
 TEST(TorqueLayoutLoader, RecordsWithoutConsumerAreSkipped) {
   // No TestLayout class in the source at all; the record is unconsumed.
-  ExpectSuccessfulLayoutCompilation("", TestLayoutJson(1),
+  ExpectSuccessfulLayoutCompilation("", TestLayoutJson(2),
                                     /*use_cpp_layouts=*/false);
 }
 
 TEST(TorqueLayoutLoader, ImporterImportsBodyLessClass) {
   // Import builds the fields from the record; the verifier then
   // cross-checks the computed layout against the same record.
-  ExpectSuccessfulLayoutCompilation(kTestLayoutBodyLessClass, TestLayoutJson(1),
+  ExpectSuccessfulLayoutCompilation(kTestLayoutBodyLessClass, TestLayoutJson(2),
                                     /*use_cpp_layouts=*/true);
 }
 
 TEST(TorqueLayoutLoader, ImporterRequiresRecordForBodyLessClass) {
   ExpectFailingLayoutCompilation(
       kTestLayoutBodyLessClass,
-      (R"({"schema_version": 1, )" + TestConfig() + R"("classes": []})"),
+      (R"({"schema_version": 2, )" + TestConfig() + R"("classes": []})"),
       /*use_cpp_layouts=*/true, "has no layout record");
 }
 
 TEST(TorqueLayoutLoader, ImporterReplacesMatchingTqFieldBlock) {
-  ExpectSuccessfulLayoutCompilation(kTestLayoutClass, TestLayoutJson(1),
+  ExpectSuccessfulLayoutCompilation(kTestLayoutClass, TestLayoutJson(2),
                                     /*use_cpp_layouts=*/true);
 }
 
@@ -1293,7 +1293,7 @@ TEST(TorqueLayoutLoader, ClassTemplateArgumentIsTypedByItsBase) {
     }
   )";
   ExpectSuccessfulLayoutCompilation(
-      kSource, TestLayoutJson(1, 0, /*type_b=*/"CppGCManaged"),
+      kSource, TestLayoutJson(2, 0, /*type_b=*/"CppGCManaged"),
       /*use_cpp_layouts=*/true);
 }
 
@@ -1301,7 +1301,7 @@ TEST(TorqueLayoutLoader, ImporterRejectsMismatchedTqFieldBlock) {
   // The record has b: Smi, the .tq field block b: Map. The strict
   // comparison must fail rather than silently replace the block.
   ExpectFailingLayoutCompilation(
-      kTestLayoutClass, TestLayoutJson(1, 0, /*type_b=*/"Smi"),
+      kTestLayoutClass, TestLayoutJson(2, 0, /*type_b=*/"Smi"),
       /*use_cpp_layouts=*/true, "differs from C++ field");
 }
 
@@ -1310,7 +1310,7 @@ TEST(TorqueLayoutLoader, ImporterReportsEveryMismatchedField) {
   // stopping at the first.
   TorqueCompilerResult result = TestCompileTorqueWithLayout(
       kTestLayoutClass,
-      TestLayoutJson(1, /*offset_b_delta=*/0, /*type_b=*/"Smi",
+      TestLayoutJson(2, /*offset_b_delta=*/0, /*type_b=*/"Smi",
                      /*type_a=*/"HeapObject"),
       /*use_cpp_layouts=*/true);
   std::vector<std::string> mismatches;
@@ -1347,7 +1347,7 @@ std::string TestTailJson(const char* length_field = "length",
                          bool no_tail = false) {
   size_t t = kTaggedSize;
   std::stringstream s;
-  s << R"({"schema_version": 1, )" << TestConfig() << R"("classes": [{)"
+  s << R"({"schema_version": 2, )" << TestConfig() << R"("classes": [{)"
     << R"("cpp_name": "v8::internal::TestBlob", )"
     << R"("base": "v8::internal::HeapObject", )"
     << R"("base_size": )" << t << R"(, "size": )" << 2 * t
@@ -1387,7 +1387,7 @@ constexpr const char* kTestLayoutNamedExtentClass = R"(
 std::string TestNamedExtentJson() {
   size_t t = kTaggedSize;
   std::stringstream s;
-  s << R"({"schema_version": 1, )" << TestConfig() << R"("classes": [{)"
+  s << R"({"schema_version": 2, )" << TestConfig() << R"("classes": [{)"
     << R"("cpp_name": "v8::internal::TestExtent", )"
     << R"("base": "v8::internal::HeapObject", )"
     << R"("base_size": )" << t << R"(, "size": )" << 3 * t
@@ -1427,7 +1427,7 @@ std::string TestScalarJson(const std::string& storage, size_t size,
                            const char* annotations = nullptr) {
   size_t t = kTaggedSize;
   std::stringstream s;
-  s << R"({"schema_version": 1, )" << TestConfig() << R"("classes": [{)"
+  s << R"({"schema_version": 2, )" << TestConfig() << R"("classes": [{)"
     << R"("cpp_name": "v8::internal::TestScalar", )"
     << R"("base": "v8::internal::HeapObject", )"
     << R"("base_size": )" << t << R"(, "size": )" << t + size
@@ -1452,7 +1452,7 @@ std::string TestBitFieldStorage(
 }
 
 // The positions JSON for kTestLayoutClass and its variants.
-constexpr const char* kTestLayoutPositions = R"({"schema_version": 1,
+constexpr const char* kTestLayoutPositions = R"({"schema_version": 2,
   "classes": [{"cpp_name": "v8::internal::TestLayout",
     "position": "src/objects/test-layout.h:10:1",
     "members": {"a_": "src/objects/test-layout.h:11:3",
@@ -1562,7 +1562,7 @@ TEST(TorqueLayoutLoader, ImporterAppliesTypeOverride) {
   // V8_TQ_TYPE override makes the strict comparison pass.
   ExpectSuccessfulLayoutCompilation(
       kTestLayoutOverrideClass,
-      TestLayoutJson(1, 0, "Map", "Smi",
+      TestLayoutJson(2, 0, "Map", "Smi",
                      /*type_override_a=*/"SmiTagged<uint31>"),
       /*use_cpp_layouts=*/true);
 }
@@ -1572,7 +1572,7 @@ TEST(TorqueLayoutLoader, ImporterRejectsMalformedTypeOverride) {
   // JSON the error points at the annotation's C++ header.
   TorqueCompilerResult result = TestCompileTorqueWithLayout(
       kTestLayoutOverrideClass,
-      TestLayoutJson(1, 0, "Map", "Smi", /*type_override_a=*/"Smi |"),
+      TestLayoutJson(2, 0, "Map", "Smi", /*type_override_a=*/"Smi |"),
       /*use_cpp_layouts=*/true, kTestLayoutPositions);
   ASSERT_FALSE(result.messages.empty());
   const TorqueMessage& message = result.messages.front();
@@ -1588,7 +1588,7 @@ TEST(TorqueLayoutLoader, ImporterFallsBackToClassPosition) {
   // declaration.
   TorqueCompilerResult result = TestCompileTorqueWithLayout(
       kTestLayoutOverrideClass,
-      TestLayoutJson(1, 0, "Map", "Smi", /*type_override_a=*/"Smi |"),
+      TestLayoutJson(2, 0, "Map", "Smi", /*type_override_a=*/"Smi |"),
       /*use_cpp_layouts=*/true);
   ASSERT_FALSE(result.messages.empty());
   const TorqueMessage& message = result.messages.front();
@@ -1798,7 +1798,7 @@ TEST(TorqueLayoutLoader, ImporterDeclaresBitFieldStructFromCppOnlyBase) {
   // including the bitfield struct used by value_.
   size_t t = kTaggedSize;
   std::stringstream json;
-  json << R"({"schema_version": 1, )" << TestConfig() << R"("classes": [)"
+  json << R"({"schema_version": 2, )" << TestConfig() << R"("classes": [)"
        << R"({"cpp_name": "v8::internal::TestBase", )"
        << R"("base": "v8::internal::HeapObject", "base_size": )" << t
        << R"(, "size": )" << t + 1 << R"(, "alignment": )" << t

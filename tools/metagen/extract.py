@@ -125,7 +125,6 @@ def resolve_logical_base(
     templates: dict[str, list[cindex.Cursor]] | None = None,
     args_map: dict[str, cindex.Type] | None = None,
     seen: set | None = None,
-    visited: set[cindex.Cursor] | None = None,
 ) -> str | None:
   """Walk inheritance through templates; return the name of the closest
   ancestor that is in `participating` (the set of classes the harvest
@@ -136,10 +135,6 @@ def resolve_logical_base(
   result is HEAP_OBJECT_ROOT (chain exists) or None (no chain), which
   is exactly the "transitively inherits HeapObject" test that
   participation filtering uses.
-
-  `visited`, when given, collects every declaration the walk consults.
-  The caller turns those into the depfile: the answer depends on each
-  of them, including on the ones that ended the walk without a hit.
 
   Algorithm sketch:
     1. Walk each CXX_BASE_SPECIFIER of `cursor`.
@@ -157,11 +152,6 @@ def resolve_logical_base(
   if args_map is None:
     args_map = {}
 
-  def mark_visited(c: cindex.Cursor | None) -> None:
-    if visited is not None and c is not None:
-      visited.add(c)
-
-  mark_visited(cursor)
   name = cursor.spelling
   sig = (name, frozenset((k, v.spelling) for k, v in args_map.items() if v))
   if sig in seen:
@@ -173,7 +163,6 @@ def resolve_logical_base(
       continue
     bt = child.type
     base_decl = bt.get_declaration()
-    mark_visited(base_decl)
     base_decl_name = base_decl.spelling
     if not base_decl_name and bt.kind == cindex.TypeKind.UNEXPOSED:
       base_decl_name = bt.spelling
@@ -189,10 +178,9 @@ def resolve_logical_base(
       if sub_name in participating:
         return sub_name
       sub_def = sub.get_declaration().get_definition() or sub.get_declaration()
-      mark_visited(sub_def)
       if sub_def.kind in _CLASS_LIKE:
         result = resolve_logical_base(sub_def, participating, templates, {},
-                                      seen, visited)
+                                      seen)
         if result is not None:
           return result
       continue
@@ -218,18 +206,14 @@ def resolve_logical_base(
     candidates: list[cindex.Cursor] = []
     if nargs > 0:
       candidates.extend(templates.get(base_decl_name, []))
-      for _t in candidates:
-        mark_visited(_t)
     base_def = base_decl.get_definition() or base_decl
-    mark_visited(base_def)
     if base_def.kind in _CLASS_LIKE:
       candidates.append(base_def)
     for cand in candidates:
       params = _template_params(cand)
       sub = dict(zip(params, template_args)) if params and template_args \
             else {}
-      result = resolve_logical_base(cand, participating, templates, sub, seen,
-                                    visited)
+      result = resolve_logical_base(cand, participating, templates, sub, seen)
       if result is not None:
         return result
 

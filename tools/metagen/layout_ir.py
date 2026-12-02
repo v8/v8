@@ -22,7 +22,7 @@ from __future__ import annotations
 import dataclasses
 import json
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 # Keep this set closed so unknown storage wrappers fail during extraction.
 STORAGE_KINDS = frozenset({
@@ -218,6 +218,9 @@ class CppType:
       _check(
           all(m.kind == "name" for m in self.members),
           "cpp union members must be named types")
+      _check(
+          len(self.members) == len(set(self.members)),
+          "cpp union with duplicate members")
     else:
       raise LayoutError(f"unknown cpp type kind: {self.kind!r}")
 
@@ -614,6 +617,51 @@ def _check_keys(d: dict, required: set, optional: set, what: str) -> None:
   _check(not unknown, f"{what}: unknown keys {sorted(unknown)}")
 
 
+@dataclasses.dataclass(frozen=True)
+class TaggedType:
+  """One exported C++ tagged type definition (union or alias).
+
+  Covers direct v8::internal:: tagged type aliases (Union/UnionOf/MaybeWeak
+  and single-type aliases such as Zero, NaN, BuiltinPtr) as well as explicit
+  detail::normalize_type<T> specializations (Object, FieldType). `type` is
+  fully resolved to atomic C++ types (flattened unions, Weak<T>, Smi,
+  TaggedIndex, or concrete HeapObject classes).
+  """
+
+  cpp_name: str  # fully qualified, e.g. "v8::internal::JSAny"
+  type: CppType
+
+  def __post_init__(self) -> None:
+    _check("::" in self.cpp_name, f"{self.cpp_name}: cpp_name not qualified")
+    _check_class_scoped_name(self.cpp_name, "tagged type cpp_name")
+    _check(
+        isinstance(self.type, CppType),
+        f"{self.cpp_name}: type is not a CppType")
+
+  def to_json(self):
+    return {
+        "cpp_name": self.cpp_name,
+        "type": self.type.to_json(),
+    }
+
+  @staticmethod
+  def from_json(d) -> "TaggedType":
+    _check(isinstance(d, dict), f"tagged type: expected object, got {d!r}")
+    _check_keys(d, {"cpp_name", "type"}, set(), "tagged type")
+    return TaggedType(cpp_name=d["cpp_name"], type=CppType.from_json(d["type"]))
+
+
+def canonical_tagged_type_order(
+    tagged_types: list[TaggedType] | tuple[TaggedType, ...],
+) -> list[TaggedType]:
+  """Sort tagged types by fully-qualified C++ name and reject duplicates."""
+  names = [t.cpp_name for t in tagged_types]
+  if len(names) != len(set(names)):
+    dupes = sorted({n for n in names if names.count(n) > 1})
+    raise LayoutError("duplicate tagged types: " + ", ".join(dupes))
+  return sorted(tagged_types, key=lambda t: t.cpp_name)
+
+
 def canonical_order(classes: list[ClassLayout]) -> list[ClassLayout]:
   """The canonical emission order: a pre-order walk of the inheritance
   forest, siblings and roots by fully-qualified C++ name.
@@ -648,16 +696,26 @@ def canonical_order(classes: list[ClassLayout]) -> list[ClassLayout]:
   return ordered
 
 
-def serialize_document(config: Config, classes: list[ClassLayout]) -> str:
-  """Deterministic JSON for a set of class layouts.
+def serialize_document(
+    config: Config,
+    classes: list[ClassLayout],
+    tagged_types: list[TaggedType] | tuple[TaggedType, ...],
+) -> str:
+  """Deterministic JSON for a set of class layouts and tagged types.
 
-  Classes emit in canonical_order; key order is the fixed to_json order.
+  Classes emit in canonical_order, tagged types in
+  canonical_tagged_type_order, and key order is the fixed to_json order.
   """
   _check(isinstance(config, Config), "document: config is not a Config")
   doc = {
-      "schema_version": SCHEMA_VERSION,
-      "config": config.to_json(),
+      "schema_version":
+          SCHEMA_VERSION,
+      "config":
+          config.to_json(),
       "classes": [c.to_json() for c in canonical_order(classes)],
+      "tagged_types": [
+          t.to_json() for t in canonical_tagged_type_order(tagged_types)
+      ],
   }
   return json.dumps(doc, indent=1) + "\n"
 
@@ -691,7 +749,8 @@ def serialize_positions(classes: list[ClassLayout]) -> str:
   return json.dumps(doc, indent=1) + "\n"
 
 
-def parse_document(text: str) -> tuple[Config, list[ClassLayout]]:
+def parse_document(
+    text: str) -> tuple[Config, list[ClassLayout], list[TaggedType]]:
   """Parse and validate a serialized document.
 
   Torque's C++ loader reads the document independently; this parser
@@ -703,14 +762,20 @@ def parse_document(text: str) -> tuple[Config, list[ClassLayout]]:
   except json.JSONDecodeError as e:
     raise LayoutError(f"not valid JSON: {e}") from e
   _check(isinstance(doc, dict), "document: expected object")
-  _check_keys(doc, {"schema_version", "config", "classes"}, set(), "document")
+  _check_keys(doc, {"schema_version", "config", "classes", "tagged_types"},
+              set(), "document")
   version = doc["schema_version"]
   _check(version == SCHEMA_VERSION,
          f"schema version {version!r} != supported {SCHEMA_VERSION}")
   config = Config.from_json(doc["config"])
+  _check(isinstance(doc["classes"], list), "document: classes is not a list")
+  _check(
+      isinstance(doc["tagged_types"], list),
+      "document: tagged_types is not a list")
   classes = [ClassLayout.from_json(c) for c in doc["classes"]]
+  tagged_types = [TaggedType.from_json(t) for t in doc["tagged_types"]]
   # Reject documents that are valid but not canonical.
   _check(
-      serialize_document(config, classes) == text,
+      serialize_document(config, classes, tagged_types) == text,
       "document is not in canonical serialized form")
-  return config, classes
+  return config, classes, tagged_types

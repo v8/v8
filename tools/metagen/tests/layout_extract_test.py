@@ -228,8 +228,8 @@ class SimpleClassTest(unittest.TestCase):
             pointer_size=8,
             external_pointer_size=4,
             cpp_heap_pointer_size=4,
-            trusted_pointer_size=4), list(layouts.values()))
-    self.assertIn('"schema_version": 1', text)
+            trusted_pointer_size=4), list(layouts.values()), [])
+    self.assertIn('"schema_version": 2', text)
     self.assertIn('"cpp_type": "TaggedMember<MaybeObject>"', text)
     self.assertNotIn('"position"', text)
     positions = serialize_positions(list(layouts.values()))
@@ -1149,6 +1149,209 @@ class FailureModeTest(unittest.TestCase):
           V8_TQ_NAME(a) V8_TQ_NAME(b) uint32_t x_;
         };
       """)
+
+
+def extract_tagged_types(body: str, extra_headers=None, *, extra_args=()):
+  h = parse(body, extra_headers, extra_args=extra_args)
+  return {
+      t.cpp_name.rsplit("::", 1)[-1]: t.type
+      for t in layout_extract.extract_tagged_types(h)
+  }
+
+
+class TaggedTypeExtractionTest(unittest.TestCase):
+
+  def test_unions_weak_maybe_weak_and_single_aliases(self):
+    tagged = extract_tagged_types("""
+      class HeapNumber : public HeapObject {};
+      class JSObject : public HeapObject {};
+      class JSProxy : public HeapObject {};
+      class JSFunction : public JSObject {};
+      class JSGeneratorObject : public JSObject {};
+
+      using Zero = Smi;
+      using NaN = HeapNumber;
+      using Number = Union<Smi, HeapNumber>;
+      using JSCallable = Union<JSFunction, JSObject, JSProxy>;
+      using HeapObjectReference = MaybeWeak<HeapObject>;
+      using WeakMap = Weak<Map>;
+      // Nested UnionOf flattens JSCallable into atomic members.
+      using PromiseReactionHandler =
+          UnionOf<Undefined, JSGeneratorObject, JSCallable>;
+      // Alias to a concrete HeapObject subclass.
+      using PropertyDictionary = JSObject;
+
+      // Non-tagged and non-v8::internal aliases must be skipped.
+      struct PlainStruct { int x; };
+      using PlainAlias = PlainStruct;
+      using IntAlias = uint32_t;
+      template <typename T, typename Base>
+      class FixedIntegerArrayBase : public Base {};
+      using FixedInt8Array = FixedIntegerArrayBase<uint8_t, HeapObject>;
+      namespace detail {
+      using HiddenUnion = Union<Smi, HeapNumber>;
+      }
+      namespace {
+      using AnonUnion = Union<Smi, HeapNumber>;
+      }
+      class Holder : public HeapObject {
+       public:
+        using ClassScopedUnion = Union<Smi, HeapNumber>;
+      };
+    """)
+    self.assertEqual(tagged["Zero"], named_type("Smi"))
+    self.assertEqual(tagged["NaN"], named_type("HeapNumber"))
+    self.assertEqual(tagged["PropertyDictionary"], named_type("JSObject"))
+    self.assertEqual(
+        tagged["Number"],
+        layout_ir.union_type(named_type("Smi"), named_type("HeapNumber")))
+    self.assertEqual(
+        tagged["JSCallable"],
+        layout_ir.union_type(
+            named_type("JSFunction"), named_type("JSObject"),
+            named_type("JSProxy")))
+    self.assertEqual(
+        tagged["HeapObjectReference"],
+        layout_ir.union_type(
+            named_type("HeapObject"),
+            named_type("Weak", named_type("HeapObject"))))
+    self.assertEqual(tagged["WeakMap"], named_type("Weak", named_type("Map")))
+    self.assertEqual(
+        tagged["PromiseReactionHandler"],
+        layout_ir.union_type(
+            named_type("Undefined"), named_type("JSGeneratorObject"),
+            named_type("JSFunction"), named_type("JSObject"),
+            named_type("JSProxy")))
+    for skipped in ("PlainAlias", "IntAlias", "FixedInt8Array", "HiddenUnion",
+                    "AnonUnion", "ClassScopedUnion"):
+      self.assertNotIn(skipped, tagged)
+
+  def test_readonly_alias_fails_closed(self):
+    # ReadOnly<T> is rejected in field types, so a tagged alias wrapping it
+    # fails closed through the shared _cpp_type_of resolver.
+    with self.assertRaisesRegex(LayoutError, "unsupported class template"):
+      extract_tagged_types("""
+        template <typename T>
+        class ReadOnly {};
+        using ReadOnlyString = ReadOnly<String>;
+      """)
+
+  def test_normalize_type_specializations_and_expansion(self):
+    tagged = extract_tagged_types("""
+      class Object {};
+      class FieldType {};
+      class Module : public HeapObject {
+       public:
+        enum Status { kA, kB };
+        template <typename T, Status... kStates>
+        class InState {};
+      };
+      namespace detail {
+      template <typename T>
+      struct normalize_type {
+        using type = T;
+      };
+      template <>
+      struct normalize_type<Object> {
+        using type = Union<Smi, HeapObject>;
+      };
+      template <>
+      struct normalize_type<FieldType> {
+        using type = Union<Smi, Map>;
+      };
+      // Partial specialization must be skipped.
+      template <typename ModuleT, Module::Status kS1, Module::Status kS2>
+      struct normalize_type<Module::InState<ModuleT, kS1, kS2>> {
+        using type = Union<Module::InState<ModuleT, kS1>,
+                           Module::InState<ModuleT, kS2>>;
+      };
+      }  // namespace detail
+
+      // UnionOf<Object, MaybeObject> keeps Object in C++'s canonical Union<...>
+      // because Object is a class; extraction must expand Object via
+      // normalize_type and deduplicate.
+      using AnyTaggedT = UnionOf<Object, Smi, HeapObject, Weak<HeapObject>>;
+      using ObjectAlias = Object;
+    """)
+    self.assertEqual(
+        tagged["Object"],
+        layout_ir.union_type(named_type("Smi"), named_type("HeapObject")))
+    self.assertEqual(tagged["FieldType"],
+                     layout_ir.union_type(named_type("Smi"), named_type("Map")))
+    self.assertEqual(
+        tagged["AnyTaggedT"],
+        layout_ir.union_type(
+            named_type("Smi"), named_type("HeapObject"),
+            named_type("Weak", named_type("HeapObject"))))
+    self.assertEqual(tagged["ObjectAlias"], tagged["Object"])
+
+  def test_included_files_cover_all_tu_headers(self):
+    # Even a header that currently contributes no classes or tagged types
+    # (like maybe-object.h) must appear in the depfile so adding a declaration
+    # to it later invalidates layouts.json.
+    h = parse(
+        "",
+        extra_headers={
+            "src/common/alias-a.h":
+                "using JSPrototype = Union<HeapObject, Undefined>;",
+            "src/objects/norm-b.h":
+                "class FieldType;\n"
+                "namespace detail {\n"
+                "template <typename T> struct normalize_type { using type = T; };\n"
+                "template <> struct normalize_type<FieldType> {\n"
+                "  using type = Union<Smi, Map>;\n"
+                "};\n"
+                "}\n",
+            "src/objects/empty-c.h":
+                "// No extracted declarations yet.\n",
+        })
+    tagged = {
+        t.cpp_name.rsplit("::", 1)[-1]: t.type
+        for t in layout_extract.extract_tagged_types(h)
+    }
+    self.assertIn("JSPrototype", tagged)
+    self.assertIn("FieldType", tagged)
+    files = cpp_hier.included_files(h.tu, _V8_ROOT)
+    self.assertIn(f"{_V8_ROOT}/src/common/alias-a.h", files)
+    self.assertIn(f"{_V8_ROOT}/src/objects/norm-b.h", files)
+    self.assertIn(f"{_V8_ROOT}/src/objects/empty-c.h", files)
+
+  def test_weak_wrapping_normalized_union_is_fatal(self):
+    with self.assertRaisesRegex(LayoutError, "wraps a non-atomic union type"):
+      extract_tagged_types("""
+        class Object {};
+        namespace detail {
+        template <typename T> struct normalize_type { using type = T; };
+        template <> struct normalize_type<Object> {
+          using type = Union<Smi, HeapObject>;
+        };
+        }
+        using BadWeak = Weak<Object>;
+      """)
+
+  def test_normalize_type_referencing_normalized_is_fatal(self):
+    for body in (
+        """
+          class A {};
+          class B {};
+          namespace detail {
+          template <typename T> struct normalize_type { using type = T; };
+          template <> struct normalize_type<A> { using type = B; };
+          template <> struct normalize_type<B> { using type = A; };
+          }
+        """,
+        """
+          class A {};
+          namespace detail {
+          template <typename T> struct normalize_type { using type = T; };
+          template <> struct normalize_type<A> { using type = A; };
+          }
+        """,
+    ):
+      with self.subTest(body=body):
+        with self.assertRaisesRegex(LayoutError,
+                                    "names a type that is itself normalized"):
+          extract_tagged_types(body)
 
 
 def _find_class(h, name):

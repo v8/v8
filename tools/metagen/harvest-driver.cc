@@ -12,3 +12,7 @@
 // language from the extension, and a .h is a C header.
 
 #include "src/objects/all-objects.h"
+
+// Include tnode.h so metagen also parses the tagged type aliases defined there
+// (AnyTaggedT, ContextOrEmptyContext, BuiltinPtr).
+#include "src/codegen/tnode.h"

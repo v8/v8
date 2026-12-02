@@ -122,10 +122,9 @@ def main() -> int:
   p.add_argument(
       "--depfile",
       default=None,
-      help="Path to write a ninja depfile recording the files the "
-      "harvest read a class declaration, base or marker definition out "
-      "of. Only the driver is a declared build input, so without this "
-      "an edit to one of them leaves the output stale.")
+      help="Path to write a ninja depfile recording the checkout headers "
+      "included by the parse. Only the driver is a declared build input, so "
+      "without this an edit to an included header leaves the output stale.")
   # TODO(jgruber): Remove --check once metagen is the sole IT source and the
   # Torque reference path (v8_use_metagen=false) is gone.
   p.add_argument(
@@ -366,28 +365,30 @@ def main() -> int:
 
   cpp_res = cpp_hier.scan_cpp(v8_root, driver_path, flags, parse_cwd=parse_cwd)
 
-  # Layout extraction adds the declarations it reads to the visited set.
-  # The depfile includes their source files.
   try:
     layout_config = layout_extract.extract_config(cpp_res.parsed)
     layouts = layout_extract.extract_layouts(cpp_res.parsed, v8_root)
-    layout_json = layout_ir.serialize_document(layout_config, layouts)
+    tagged_types = layout_extract.extract_tagged_types(cpp_res.parsed)
+    layout_json = layout_ir.serialize_document(layout_config, layouts,
+                                               tagged_types)
     if args.enable_layout_positions:
       layout_positions_json = layout_ir.serialize_positions(layouts)
   except layout_ir.LayoutError as e:
     print(f"[metagen] layout extraction failed: {e}", file=sys.stderr)
     return 1
-  verbose_print(f"  extracted {len(layouts)} layouts")
+  verbose_print(
+      f"  extracted {len(layouts)} layouts, {len(tagged_types)} tagged types")
 
-  visited_files = cpp_hier.visited_files(cpp_res.parsed.visited, v8_root)
+  included_files = cpp_hier.included_files(
+      cpp_res.parsed.tu, v8_root, parse_cwd=parse_cwd)
   verbose_print(f"  {len(cpp_res.classes)} classes, "
-                f"{len(visited_files)} visited files (from C++)")
+                f"{len(included_files)} included files (from C++)")
   classes = cpp_res.classes
 
-  # Write the depfile with the files containing visited declarations.
+  # Write the depfile with the checkout headers included by the parse.
   # --check writes no output, so no depfile needed there.
   if args.depfile and not args.check:
-    deps = visited_files
+    deps = included_files
     if flags_dependency:
       deps = deps + [flags_dependency]
     _write_depfile(args.depfile, path, deps)

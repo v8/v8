@@ -15,8 +15,9 @@ sys.path.insert(
 
 from metagen.layout_ir import (Annotation, BitFieldEntry, ClassLayout, Config,
                                Field, LayoutError, CppType, StorageType, Tail,
-                               named_type, parse_document, serialize_document,
-                               serialize_positions, union_type)
+                               TaggedType, named_type, parse_document,
+                               serialize_document, serialize_positions,
+                               union_type)
 
 # The configuration the fixtures describe: compressed tagged values on a
 # 64-bit target with the sandbox on.
@@ -28,8 +29,8 @@ CONFIG = Config(
     trusted_pointer_size=4)
 
 
-def document(classes):
-  return serialize_document(CONFIG, classes)
+def document(classes, tagged_types=()):
+  return serialize_document(CONFIG, classes, tagged_types)
 
 
 def tagged(name, *args):
@@ -93,6 +94,10 @@ class CppTypeTest(unittest.TestCase):
   def test_union_needs_two_members(self):
     with self.assertRaises(LayoutError):
       union_type(named_type("String"))
+
+  def test_union_rejects_duplicate_members(self):
+    with self.assertRaises(LayoutError):
+      union_type(named_type("Smi"), named_type("Smi"))
 
   def test_rejects_non_identifier_name(self):
     with self.assertRaises(LayoutError):
@@ -396,7 +401,7 @@ class CppTypeSpellingTest(unittest.TestCase):
     text = document(
         [cell_layout(fields=(field("a_", 4, 4, cpp_type=spelling),))])
     self.assertIn(spelling, text)
-    _, classes = parse_document(text)
+    _, classes, _ = parse_document(text)
     self.assertEqual(classes[0].fields[0].cpp_type, spelling)
 
   def test_empty_cpp_type_is_fatal(self):
@@ -465,10 +470,17 @@ class DocumentTest(unittest.TestCase):
       document([cell_layout(), cell_layout()])
 
   def test_roundtrip(self):
-    text = document([cell_layout()])
-    config, classes = parse_document(text)
+    tagged_types = [
+        TaggedType(
+            cpp_name="v8::internal::JSAny",
+            type=union_type(named_type("Smi"), named_type("JSReceiver"))),
+        TaggedType(cpp_name="v8::internal::Zero", type=named_type("Smi")),
+    ]
+    text = document([cell_layout()], tagged_types)
+    config, classes, parsed_tagged = parse_document(text)
     self.assertEqual(config, CONFIG)
-    self.assertEqual(serialize_document(config, classes), text)
+    self.assertEqual(parsed_tagged, tagged_types)
+    self.assertEqual(serialize_document(config, classes, parsed_tagged), text)
 
   def test_torque_names_are_not_serialized(self):
     text = document([cell_layout()])
@@ -510,7 +522,7 @@ class DocumentTest(unittest.TestCase):
     self.assertTrue(document([]).endswith("}\n"))
 
   def test_version_mismatch_fatal(self):
-    text = document([]).replace('"schema_version": 1', '"schema_version": 99')
+    text = document([]).replace('"schema_version": 2', '"schema_version": 99')
     with self.assertRaises(LayoutError) as ctx:
       parse_document(text)
     self.assertIn("schema version", str(ctx.exception))
@@ -529,6 +541,46 @@ class DocumentTest(unittest.TestCase):
     doc["extras"] = []
     with self.assertRaises(LayoutError):
       parse_document(json.dumps(doc, indent=1) + "\n")
+
+  def test_missing_tagged_types_key_fatal(self):
+    doc = json.loads(document([]))
+    del doc["tagged_types"]
+    with self.assertRaises(LayoutError):
+      parse_document(json.dumps(doc, indent=1) + "\n")
+
+
+class TaggedTypeTest(unittest.TestCase):
+
+  def test_sorted_by_cpp_name_and_roundtrips(self):
+    a = TaggedType(
+        cpp_name="v8::internal::HeapObjectReference",
+        type=union_type(
+            named_type("HeapObject"),
+            named_type("Weak", named_type("HeapObject"))))
+    b = TaggedType(cpp_name="v8::internal::Zero", type=named_type("Smi"))
+    self.assertEqual(document([], [a, b]), document([], [b, a]))
+    _, _, parsed = parse_document(document([], [b, a]))
+    self.assertEqual(parsed, [a, b])
+
+  def test_unqualified_cpp_name_fatal(self):
+    with self.assertRaises(LayoutError):
+      TaggedType(cpp_name="JSAny", type=named_type("Smi"))
+
+  def test_duplicate_tagged_type_fatal(self):
+    a = TaggedType(cpp_name="v8::internal::Zero", type=named_type("Smi"))
+    with self.assertRaises(LayoutError):
+      document([], [a, a])
+
+  def test_unknown_tagged_type_key_fatal(self):
+    with self.assertRaises(LayoutError):
+      TaggedType.from_json({
+          "cpp_name": "v8::internal::Zero",
+          "type": {
+              "kind": "name",
+              "name": "Smi"
+          },
+          "extra": True,
+      })
 
 
 if __name__ == "__main__":

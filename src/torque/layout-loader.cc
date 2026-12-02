@@ -26,7 +26,7 @@ namespace v8::internal::torque {
 
 namespace {
 
-constexpr int kSupportedSchemaVersion = 1;
+constexpr int kSupportedSchemaVersion = 2;
 
 using ls::JsonArray;
 using ls::JsonObject;
