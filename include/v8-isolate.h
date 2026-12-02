@@ -1730,6 +1730,8 @@ class V8_EXPORT Isolate {
    * given threshold percentage of the initial heap limit.
    * The threshold percentage is a number in (0.0, 1.0) range.
    */
+  V8_DEPRECATE_SOON(
+      "Use RemoveNearHeapLimitCallback with an explicit heap_limit instead.")
   void AutomaticallyRestoreInitialHeapLimit(double threshold_percent = 0.5);
 
   /**
