@@ -41,8 +41,7 @@ static constexpr int kArrayLengthFieldIndex = -1;
 static constexpr int kStringPrepareForGetCodeunitIndex = -2;
 static constexpr int kStringAsWtf16Index = -3;
 static constexpr int kAnyConvertExternIndex = -4;
-static constexpr int kAssertNotNullIndex = -5;
-static constexpr int kGetDescIndex = -6;
+static constexpr int kGetDescIndex = -5;
 
 // All "load-like" special cases use the same fake size and type. The specific
 // values we use don't matter; for accurate alias analysis, the type should
@@ -148,17 +147,15 @@ class WasmMemoryContentTable
     : public ChangeTrackingSnapshotTable<WasmMemoryContentTable, OpIndex,
                                          KeyData> {
  public:
-  using MemoryAddress = WasmMemoryAddress;
-
-  explicit WasmMemoryContentTable(PipelineData* data, Zone* zone,
+  explicit WasmMemoryContentTable(const wasm::WasmModule* module, Zone* zone,
                                   AliasTable& non_aliasing_objects,
                                   FixedOpIndexSidetable<OpIndex>& replacements,
                                   Graph& graph)
       : ChangeTrackingSnapshotTable(zone),
         non_aliasing_objects_(non_aliasing_objects),
         replacements_(replacements),
-        data_(data),
         graph_(graph),
+        module_(module),
         all_keys_(zone),
         base_keys_(zone),
         offset_keys_(zone),
@@ -329,15 +326,6 @@ class WasmMemoryContentTable
                     kLoadLikeSize, LoadLikeMutability(offset_sentinel));
   }
 
-  OpIndex FindImpl(OpIndex object, int offset, wasm::ModuleTypeIndex type_index,
-                   uint8_t size, bool mutability,
-                   OptionalOpIndex index = OptionalOpIndex::Nullopt()) {
-    WasmMemoryAddress mem{object, offset, type_index, size, mutability};
-    auto key = all_keys_.find(mem);
-    if (key == all_keys_.end()) return OpIndex::Invalid();
-    return Get(key->second);
-  }
-
   void Insert(const StructSetOp& set) {
     OpIndex base = ResolveBase(set.object());
     int32_t offset = WasmStruct::FieldOffset(set.type, set.field_index);
@@ -364,6 +352,30 @@ class WasmMemoryContentTable
     OpIndex base = ResolveBase(base_idx);
     Insert(base, offset_sentinel, kLoadLikeType, kLoadLikeSize,
            LoadLikeMutability(offset_sentinel), value_idx);
+  }
+
+  OpIndex ResolveBase(OpIndex base) {
+    while (true) {
+      if (replacements_[base] != OpIndex::Invalid()) {
+        base = replacements_[base];
+        continue;
+      }
+      Operation& op = graph_.Get(base);
+      if (AssertNotNullOp* check = op.TryCast<AssertNotNullOp>()) {
+        base = check->object();
+        continue;
+      }
+      if (WasmTypeCastOp* cast = op.TryCast<WasmTypeCastOp>()) {
+        base = cast->object();
+        continue;
+      }
+      if (WasmTypeAnnotationOp* annot = op.TryCast<WasmTypeAnnotationOp>()) {
+        base = annot->value();
+        continue;
+      }
+      break;  // Terminate if nothing happened.
+    }
+    return base;
   }
 
 #ifdef DEBUG
@@ -413,6 +425,14 @@ class WasmMemoryContentTable
     return type_index != kLoadLikeType && module_->type(type_index).is_shared;
   }
 
+  OpIndex FindImpl(OpIndex object, int offset, wasm::ModuleTypeIndex type_index,
+                   uint8_t size, bool mutability) {
+    WasmMemoryAddress mem{object, offset, type_index, size, mutability};
+    auto key = all_keys_.find(mem);
+    if (key == all_keys_.end()) return OpIndex::Invalid();
+    return Get(key->second);
+  }
+
   void Insert(OpIndex base, int32_t offset, wasm::ModuleTypeIndex type_index,
               uint8_t size, bool mutability, OpIndex value) {
     DCHECK_EQ(base, ResolveBase(base));
@@ -428,31 +448,6 @@ class WasmMemoryContentTable
     Key key = NewKey({mem});
     all_keys_.insert({mem, key});
     Set(key, value);
-  }
-
- public:
-  OpIndex ResolveBase(OpIndex base) {
-    while (true) {
-      if (replacements_[base] != OpIndex::Invalid()) {
-        base = replacements_[base];
-        continue;
-      }
-      Operation& op = graph_.Get(base);
-      if (AssertNotNullOp* check = op.TryCast<AssertNotNullOp>()) {
-        base = check->object();
-        continue;
-      }
-      if (WasmTypeCastOp* cast = op.TryCast<WasmTypeCastOp>()) {
-        base = cast->object();
-        continue;
-      }
-      if (WasmTypeAnnotationOp* annot = op.TryCast<WasmTypeAnnotationOp>()) {
-        base = annot->value();
-        continue;
-      }
-      break;  // Terminate if nothing happened.
-    }
-    return base;
   }
 
   void AddKeyInBaseOffsetMaps(Key key) {
@@ -520,13 +515,12 @@ class WasmMemoryContentTable
   AliasTable& non_aliasing_objects_;
   FixedOpIndexSidetable<OpIndex>& replacements_;
 
-  PipelineData* data_;
   Graph& graph_;
 
-  const wasm::WasmModule* module_ = data_->wasm_module();
+  const wasm::WasmModule* module_;
 
   // A map containing all of the keys, for fast lookup of a specific
-  // MemoryAddress.
+  // WasmMemoryAddress.
   ZoneAbslFlatHashMap<WasmMemoryAddress, Key> all_keys_;
   // Map from base OpIndex to Zone-allocated BaseData tracking mutable keys at
   // this base. Zone allocation provides pointer stability across `base_keys_`
@@ -563,11 +557,13 @@ class V8_EXPORT_PRIVATE WasmLoadEliminationAnalyzer {
 
   WasmLoadEliminationAnalyzer(PipelineData* data, Graph& graph,
                               Zone* phase_zone)
-      : graph_(graph),
+      : pipeline_kind_(data->pipeline_kind()),
+        graph_(graph),
         phase_zone_(phase_zone),
         replacements_(graph.op_id_count(), phase_zone, &graph),
         non_aliasing_objects_(phase_zone),
-        memory_(data, phase_zone, non_aliasing_objects_, replacements_, graph_),
+        memory_(data->wasm_module(), phase_zone, non_aliasing_objects_,
+                replacements_, graph_),
         block_to_snapshot_mapping_(graph.block_count(), phase_zone),
         predecessor_alias_snapshots_(phase_zone),
         predecessor_memory_snapshots_(phase_zone),
@@ -582,26 +578,21 @@ class V8_EXPORT_PRIVATE WasmLoadEliminationAnalyzer {
   void ProcessStructGet(OpIndex op_idx, const StructGetOp& op);
   void ProcessStructSet(OpIndex op_idx, const StructSetOp& op);
   void ProcessArrayLength(OpIndex op_idx, const ArrayLengthOp& op);
-  void ProcessArrayGet(OpIndex op_idx, const ArrayGetOp& op);
-  void ProcessArraySet(OpIndex op_idx, const ArraySetOp& op);
+  void ProcessArrayGet(const ArrayGetOp& op);
+  void ProcessArraySet(const ArraySetOp& op);
   void ProcessWasmAllocateArray(OpIndex op_idx, const WasmAllocateArrayOp& op);
-  void ProcessWasmAllocateStruct(OpIndex op_idx,
-                                 const WasmAllocateStructOp& op);
-  void ProcessStringAsWtf16(OpIndex op_idx, const StringAsWtf16Op& op);
-  void ProcessStringPrepareForGetCodeUnit(
-      OpIndex op_idx, const StringPrepareForGetCodeUnitOp& op);
-  void ProcessAnyConvertExtern(OpIndex op_idx, const AnyConvertExternOp& op);
-  void ProcessAssertNotNull(OpIndex op_idx, const AssertNotNullOp& op);
-  void ProcessCall(OpIndex op_idx, const CallOp& op);
+  void ProcessWasmAllocateStruct(OpIndex op_idx);
+  void ProcessLoadLike(OpIndex op_idx, OpIndex object, int offset_sentinel);
+  void ProcessCall(const CallOp& op);
   void ProcessPhi(OpIndex op_idx, const PhiOp& op);
   OpIndex MaybeReplacePhi(const PhiOp& phi);
 
-  void ProcessStructAtomicRMW(OpIndex op_idx, const StructAtomicRMWOp& op);
-  void ProcessArrayAtomicRMW(OpIndex op_idx, const ArrayAtomicRMWOp& op);
-  void ProcessLoad(OpIndex op_idx, const LoadOp& op);
-  void ProcessStore(OpIndex op_idx, const StoreOp& op);
+  void ProcessStructAtomicRMW(const StructAtomicRMWOp& op);
+  void ProcessArrayAtomicRMW(const ArrayAtomicRMWOp& op);
+  void ProcessLoad(const LoadOp& op);
+  void ProcessStore(const StoreOp& op);
 
-  void DcheckWordBinop(OpIndex op_idx, const WordBinopOp& binop);
+  void DcheckWordBinop(const WordBinopOp& binop);
 
   // BeginBlock initializes the various SnapshotTables for {block}, and returns
   // true if {block} is a loop that should be revisited.
@@ -623,6 +614,7 @@ class V8_EXPORT_PRIVATE WasmLoadEliminationAnalyzer {
   void InvalidateAllNonAliasingInputs(const Operation& op);
   void InvalidateIfAlias(OpIndex op_idx);
 
+  TurboshaftPipelineKind pipeline_kind_;
   Graph& graph_;
   Zone* phase_zone_;
 
@@ -637,9 +629,9 @@ class V8_EXPORT_PRIVATE WasmLoadEliminationAnalyzer {
   };
   FixedBlockSidetable<std::optional<Snapshot>> block_to_snapshot_mapping_;
 
-  // {predecessor_alias_napshots_}, {predecessor_maps_snapshots_} and
-  // {predecessor_memory_snapshots_} are used as temporary vectors when starting
-  // to process a block. We store them as members to avoid reallocation.
+  // {predecessor_alias_snapshots_} and {predecessor_memory_snapshots_} are used
+  // as temporary vectors when starting to process a block. We store them as
+  // members to avoid reallocation.
   ZoneVector<AliasSnapshot> predecessor_alias_snapshots_;
   ZoneVector<MemorySnapshot> predecessor_memory_snapshots_;
 
