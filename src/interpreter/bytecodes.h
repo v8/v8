@@ -657,6 +657,13 @@ class V8_EXPORT_PRIVATE Bytecodes final : public AllStatic {
       static_cast<int>(Bytecode::kLastShortStar) -
       static_cast<int>(Bytecode::kFirstShortStar) + 1;
 
+  // Invariant: every resumable function with at least one suspend point begins
+  // its original BytecodeArray (at offset 0) with SwitchOnGeneratorState, whose
+  // jump table maps each suspend id (JSGeneratorObject::continuation()) to the
+  // ResumeGenerator bytecode immediately following the corresponding
+  // SuspendGenerator bytecode.
+  static constexpr bool kSwitchOnGeneratorStateIsFirstBytecode = true;
+
   // Returns string representation of |bytecode|.
   static const char* ToString(Bytecode bytecode);
 
