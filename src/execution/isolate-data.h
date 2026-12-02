@@ -173,6 +173,12 @@ class IsolateData final {
   // The value of kPointerCageBaseRegister.
   Address cage_base() const { return cage_base_; }
   StackGuard* stack_guard() { return &stack_guard_; }
+  bool has_debug_resume_generator_check() const {
+    return has_debug_resume_generator_check_ != 0;
+  }
+  void set_has_debug_resume_generator_check(bool value) {
+    has_debug_resume_generator_check_ = value ? 1 : 0;
+  }
   int32_t* regexp_static_result_offsets_vector() const {
     return regexp_static_result_offsets_vector_;
   }
@@ -343,7 +349,9 @@ class IsolateData final {
 
   // These flags are regularly checked by write barriers.
   IsolateMarkingFlags is_marking_flag_ = IsolateMarkingFlag::kNoMarking;
-  uint8_t is_marking_flag_padding_ = 0;
+  // Set when ResumeGeneratorTrampoline must check debug stepping hooks
+  // (Debug::hook_on_function_call() || Debug::has_suspended_generator()).
+  uint8_t has_debug_resume_generator_check_ = 0;
   uint8_t is_shared_space_isolate_flag_ = false;
   uint8_t uses_shared_heap_flag_ = false;
 

@@ -856,22 +856,19 @@ void Builtins::Generate_ResumeGeneratorTrampoline(MacroAssembler* masm) {
                      FieldOperand(rdx, offsetof(JSGeneratorObject, function_)));
   __ LoadTaggedField(rsi, FieldOperand(rdi, offsetof(JSFunction, context_)));
 
-  // Flood function if we are stepping.
-  Label prepare_step_in_if_stepping, prepare_step_in_suspended_generator;
-  Label stepping_prepared;
   ExternalReference debug_hook =
       ExternalReference::debug_hook_on_function_call_address(masm->isolate());
-  Operand debug_hook_operand = masm->ExternalReferenceAsOperand(debug_hook);
-  __ cmpb(debug_hook_operand, Immediate(0));
-  __ j(not_equal, &prepare_step_in_if_stepping);
-
-  // Flood function if we need to continue stepping in the suspended generator.
   ExternalReference debug_suspended_generator =
       ExternalReference::debug_suspended_generator_address(masm->isolate());
-  Operand debug_suspended_generator_operand =
-      masm->ExternalReferenceAsOperand(debug_suspended_generator);
-  __ cmpq(rdx, debug_suspended_generator_operand);
-  __ j(equal, &prepare_step_in_suspended_generator);
+
+  // Fast path: check a single IsolateData byte covering both
+  // debug_hook_on_function_call and debug_suspended_generator.
+  Label check_debug_stepping, prepare_step_in_if_stepping,
+      prepare_step_in_suspended_generator, stepping_prepared;
+  __ cmpb(Operand(kRootRegister,
+                  IsolateData::has_debug_resume_generator_check_offset()),
+          Immediate(0));
+  __ j(not_equal, &check_debug_stepping);
   __ bind(&stepping_prepared);
 
   // ----------- S t a t e -------------
@@ -886,64 +883,47 @@ void Builtins::Generate_ResumeGeneratorTrampoline(MacroAssembler* masm) {
   Register return_address = r11;
   Register params_array = rbx;
 
-  // Compute actual arguments count value as a formal parameter count without
-  // receiver, loaded from the dispatch table entry or shared function info.
+  // Compute actual arguments count value as a formal parameter count including
+  // receiver, loaded from the dispatch table entry.
   static_assert(kJavaScriptCallCodeStartRegister == rcx, "ABI mismatch");
   static_assert(kJavaScriptCallDispatchHandleRegister == r15, "ABI mismatch");
   __ movl(r15, FieldOperand(rdi, offsetof(JSFunction, dispatch_handle_)));
   __ LoadEntrypointAndParameterCountFromJSDispatchTable(rcx, argc, r15);
 
-  Label stack_overflow;
-  __ StackOverflowCheck(argc, &stack_overflow, Label::kFar);
+  // Up to this many formal parameters are pushed by unrolled code without a
+  // StackOverflowCheck; the resumed function's prologue performs the stack
+  // check.
+  static constexpr int kMaxUnrolledParameters = 3;
 
-  __ PopReturnAddressTo(return_address);
-
-  // Сopy the function arguments from the generator object's register file.
-  {
-    Label push_arguments, done_loop, loop;
-
-    // In case the formal parameter count is kDontAdaptArgumentsSentinel the
-    // actual arguments count should be set accordingly.
-    static_assert(kDontAdaptArgumentsSentinel < JSParameterCount(0));
-    __ cmpl(argc, Immediate(JSParameterCount(0)));
-    __ j(kGreaterThan, &push_arguments, Label::kNear);
-    __ movl(argc, Immediate(JSParameterCount(0)));
-    // 16-byte stack alignment: only the receiver is pushed, so pad it.
-    if constexpr (ShouldPadArguments(JSParameterCount(0))) {
-      __ PushTaggedStackPadding();
+  // Pushes stack alignment padding (if needed) and formal parameters n-1..0.
+  auto push_parameters = [&](int n) {
+    if (ShouldPadArguments(JSParameterCount(n))) __ PushTaggedStackPadding();
+    for (int i = n - 1; i >= 0; i--) {
+      __ PushTaggedField(
+          FieldOperand(params_array,
+                       OFFSET_OF_DATA_START(FixedArray) + i * kTaggedSize),
+          decompr_scratch1);
     }
-    __ jmp(&done_loop, Label::kNear);
+  };
 
-    __ bind(&push_arguments);
-    // 16-byte stack alignment: the parameters plus the receiver are {argc}
-    // slots in total, so pad them to an even number of slots.
-    PushArgumentPaddingForArgc(masm, argc);
-    __ LoadTaggedField(params_array,
-                       FieldOperand(rdx, offsetof(JSGeneratorObject,
-                                                  parameters_and_registers_)));
-
-    // Exclude receiver.
-    __ leal(index, Operand(argc, -1));
-
-    __ bind(&loop);
-    __ decl(index);
-    __ j(kLessThan, &done_loop, Label::kNear);
-    __ PushTaggedField(FieldOperand(params_array, index, times_tagged_size,
-                                    OFFSET_OF_DATA_START(FixedArray)),
-                       decompr_scratch1);
-    __ jmp(&loop);
-    __ bind(&done_loop);
-
-    // Push the receiver.
-    __ PushTaggedField(
-        FieldOperand(rdx, offsetof(JSGeneratorObject, receiver_)),
-        decompr_scratch1);
-  }
+  // Push formal parameters, then the receiver.
+  Label push_arguments, args_pushed, stack_overflow;
+  static_assert(kDontAdaptArgumentsSentinel < JSParameterCount(0));
+  static_assert(JSParameterCount(0) == 1);
+  __ PopReturnAddressTo(return_address);
+  __ cmpl(argc, Immediate(JSParameterCount(0)));
+  __ j(kGreaterThan, &push_arguments);
+  __ movl(argc, Immediate(JSParameterCount(0)));
+  push_parameters(0);
+  __ bind(&args_pushed);
+  __ PushTaggedField(FieldOperand(rdx, offsetof(JSGeneratorObject, receiver_)),
+                     decompr_scratch1);
+  __ PushReturnAddressFrom(return_address);
 
   // Underlying function needs to have bytecode available.
   if (v8_flags.debug_code) {
     Label is_baseline, is_unavailable, ok;
-    Register scratch = ReassignRegister(params_array);
+    Register scratch = params_array;
     __ LoadTaggedField(
         scratch,
         FieldOperand(rdi, offsetof(JSFunction, shared_function_info_)));
@@ -964,13 +944,74 @@ void Builtins::Generate_ResumeGeneratorTrampoline(MacroAssembler* masm) {
 
   // Resume (Ignition/TurboFan) generator object.
   {
-    __ PushReturnAddressFrom(return_address);
     // We abuse new.target both to indicate that this is a resume call and to
     // pass in the generator object.  In ordinary calls, new.target is always
     // undefined because generator functions are non-constructable.
     static_assert(kJavaScriptCallCodeStartRegister == rcx, "ABI mismatch");
     // Actual arguments count and code start are already initialized above.
     __ jmp(rcx);
+  }
+
+  __ bind(&push_arguments);
+  {
+    Label two_or_three_params, three_params, many_params;
+    __ cmpl(argc, Immediate(JSParameterCount(kMaxUnrolledParameters)));
+    __ j(kGreaterThan, &many_params);
+
+    __ LoadTaggedField(params_array,
+                       FieldOperand(rdx, offsetof(JSGeneratorObject,
+                                                  parameters_and_registers_)));
+
+    static_assert(kMaxUnrolledParameters == 3);
+    __ cmpl(argc, Immediate(JSParameterCount(1)));
+    __ j(kGreaterThan, &two_or_three_params, Label::kNear);
+    push_parameters(1);
+    __ jmp(&args_pushed);
+
+    __ bind(&two_or_three_params);
+    __ cmpl(argc, Immediate(JSParameterCount(2)));
+    __ j(kGreaterThan, &three_params, Label::kNear);
+    push_parameters(2);
+    __ jmp(&args_pushed);
+
+    __ bind(&three_params);
+    push_parameters(3);
+    __ jmp(&args_pushed);
+
+    __ bind(&many_params);
+    __ StackOverflowCheck(argc, &stack_overflow, Label::kFar);
+    // 16-byte stack alignment: the parameters plus the receiver are {argc}
+    // slots in total, so pad them to an even number of slots.
+    PushArgumentPaddingForArgc(masm, argc);
+    __ LoadTaggedField(params_array,
+                       FieldOperand(rdx, offsetof(JSGeneratorObject,
+                                                  parameters_and_registers_)));
+    // Exclude receiver.
+    __ leal(index, Operand(argc, -1));
+    Label loop;
+    __ bind(&loop);
+    __ decl(index);
+    __ j(kLessThan, &args_pushed);
+    __ PushTaggedField(FieldOperand(params_array, index, times_tagged_size,
+                                    OFFSET_OF_DATA_START(FixedArray)),
+                       decompr_scratch1);
+    __ jmp(&loop);
+  }
+
+  __ bind(&check_debug_stepping);
+  {
+    // Flood function if we are stepping.
+    Operand debug_hook_operand = masm->ExternalReferenceAsOperand(debug_hook);
+    __ cmpb(debug_hook_operand, Immediate(0));
+    __ j(not_equal, &prepare_step_in_if_stepping);
+
+    // Flood function if we need to continue stepping in the suspended
+    // generator.
+    Operand debug_suspended_generator_operand =
+        masm->ExternalReferenceAsOperand(debug_suspended_generator);
+    __ cmpq(rdx, debug_suspended_generator_operand);
+    __ j(equal, &prepare_step_in_suspended_generator);
+    __ jmp(&stepping_prepared);
   }
 
   __ bind(&prepare_step_in_if_stepping);
@@ -1006,6 +1047,7 @@ void Builtins::Generate_ResumeGeneratorTrampoline(MacroAssembler* masm) {
   __ jmp(&stepping_prepared);
 
   __ bind(&stack_overflow);
+  __ PushReturnAddressFrom(return_address);
   {
     FrameScope scope(masm, StackFrame::INTERNAL);
     __ CallRuntime(Runtime::kThrowStackOverflow);

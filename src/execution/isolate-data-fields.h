@@ -35,7 +35,8 @@ static constexpr int kFastCCallAlignmentPaddingCount = 1;
   V(CageBase, kSystemPointerSize, cage_base)                                   \
   V(StackGuard, StackGuard::kSizeInBytes, stack_guard)                         \
   V(IsMarkingFlag, kUInt8Size, is_marking_flag)                                \
-  V(IsMarkingFlagPadding, kUInt8Size, is_marking_flag_padding)                 \
+  V(HasDebugResumeGeneratorCheck, kUInt8Size,                                  \
+    has_debug_resume_generator_check)                                          \
   V(IsSharedSpaceIsolateFlag, kUInt8Size, is_shared_space_isolate_flag)        \
   V(UsesSharedHeapFlag, kUInt8Size, uses_shared_heap_flag)                     \
   V(ExecutionMode, kUInt8Size, execution_mode)                                 \

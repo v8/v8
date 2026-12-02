@@ -658,6 +658,8 @@ char* Debug::RestoreDebug(char* storage) {
     PrepareStep(thread_local_.last_step_action_);
   }
 
+  UpdateHookOnFunctionCall();
+
   return storage + ArchiveSpacePerThread();
 }
 
@@ -758,6 +760,7 @@ void Debug::Unload() {
   RCS_SCOPE(isolate_, RuntimeCallCounterId::kDebugger);
   ClearAllBreakPoints();
   ClearStepping();
+  clear_suspended_generator();
   RemoveAllCoverageInfos();
   ClearAllDebuggerHints();
   ClearScriptScopeInfos();
@@ -782,6 +785,7 @@ Debug::OnInstrumentationBreak() {
 void Debug::Break(JavaScriptFrame* frame,
                   DirectHandle<JSFunction> break_target) {
   RCS_SCOPE(isolate_, RuntimeCallCounterId::kDebugger);
+  DCHECK(IsResumeGeneratorCheckFlagConsistent());
   // Just continue if breaks are disabled or debugger cannot be loaded.
   if (break_disabled() || IsRestartFrameScheduled()) return;
 
@@ -932,8 +936,8 @@ void Debug::Break(JavaScriptFrame* frame,
         ClearStepping();
         if (!IsGeneratorFunction(shared->kind()) ||
             location.generator_suspend_id() > 0) {
-          thread_local_.suspended_generator_ =
-              location.GetGeneratorObjectForSuspendedFrame(frame);
+          set_suspended_generator(
+              location.GetGeneratorObjectForSuspendedFrame(frame));
         } else {
           PrepareStep(StepOut);
         }
@@ -1531,6 +1535,7 @@ void Debug::PrepareStepIn(DirectHandle<JSFunction> function) {
 
 void Debug::PrepareStepInSuspendedGenerator() {
   RCS_SCOPE(isolate_, RuntimeCallCounterId::kDebugger);
+  DCHECK(IsResumeGeneratorCheckFlagConsistent());
   CHECK(has_suspended_generator());
   if (ignore_events()) return;
   if (in_debug_scope()) return;
@@ -1797,7 +1802,7 @@ void Debug::PrepareStep(StepAction step_action) {
                     isolate_);
                 if (IsJSGeneratorObject(*awaited_by)) {
                   DCHECK(!has_suspended_generator());
-                  thread_local_.suspended_generator_ = *awaited_by;
+                  set_suspended_generator(Cast<JSGeneratorObject>(*awaited_by));
                   ClearStepping();
                   return;
                 }
@@ -3266,6 +3271,27 @@ void Debug::UpdateHookOnFunctionCall() {
       step_over_enters_functions() ||
       isolate_->debug_execution_mode() == DebugInfo::kSideEffects ||
       thread_local_.break_on_next_function_call_;
+  UpdateResumeGeneratorCheckFlag();
+}
+
+void Debug::UpdateResumeGeneratorCheckFlag() {
+  isolate_->isolate_data()->set_has_debug_resume_generator_check(
+      hook_on_function_call_ || has_suspended_generator());
+}
+
+bool Debug::IsResumeGeneratorCheckFlagConsistent() const {
+  return isolate_->isolate_data()->has_debug_resume_generator_check() ==
+         (hook_on_function_call_ || has_suspended_generator());
+}
+
+void Debug::set_suspended_generator(Tagged<JSGeneratorObject> generator) {
+  thread_local_.suspended_generator_ = generator;
+  UpdateResumeGeneratorCheckFlag();
+}
+
+void Debug::clear_suspended_generator() {
+  thread_local_.suspended_generator_ = Smi::zero();
+  UpdateResumeGeneratorCheckFlag();
 }
 
 bool Debug::HandleDebugBreak(IgnoreBreakMode ignore_break_mode,

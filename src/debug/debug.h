@@ -446,6 +446,7 @@ class V8_EXPORT_PRIVATE Debug {
   inline bool needs_check_on_function_call() const {
     return hook_on_function_call_;
   }
+  bool IsResumeGeneratorCheckFlagConsistent() const;
 
   void set_break_points_active(bool v) { break_points_active_ = v; }
   bool break_points_active() const { return break_points_active_; }
@@ -554,6 +555,7 @@ class V8_EXPORT_PRIVATE Debug {
   void UpdateDebugInfosForExecutionMode();
   void UpdateState();
   void UpdateHookOnFunctionCall();
+  void UpdateResumeGeneratorCheckFlag();
   void Unload();
 
   // Return the number of virtual frames below debugger entry.
@@ -564,9 +566,8 @@ class V8_EXPORT_PRIVATE Debug {
            isolate_->debug_execution_mode() == DebugInfo::kSideEffects;
   }
 
-  void clear_suspended_generator() {
-    thread_local_.suspended_generator_ = Smi::zero();
-  }
+  void set_suspended_generator(Tagged<JSGeneratorObject> generator);
+  void clear_suspended_generator();
 
   bool has_suspended_generator() const {
     return thread_local_.suspended_generator_ != Smi::zero();
