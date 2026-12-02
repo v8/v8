@@ -1028,6 +1028,7 @@ TEST_F(ModuleTest, TerminateExecutionTopLevelAwaitSync) {
   CHECK(try_catch.HasTerminated());
   CHECK_EQ(module->GetStatus(), Module::kErrored);
   CHECK_EQ(module->GetException(), v8::Null(isolate()));
+  isolate()->CancelTerminateExecution();
 }
 
 TEST_F(ModuleTest, TerminateExecutionTopLevelAwaitAsync) {
@@ -1078,6 +1079,7 @@ TEST_F(ModuleTest, TerminateExecutionTopLevelAwaitAsync) {
   // The termination exception doesn't trigger the module's
   // catch handler, so the module isn't transitioned to kErrored.
   CHECK_EQ(module->GetStatus(), Module::kEvaluated);
+  isolate()->CancelTerminateExecution();
 }
 
 static v8::Global<Module> async_leaf_module_global;

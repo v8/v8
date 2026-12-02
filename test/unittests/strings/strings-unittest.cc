@@ -2229,6 +2229,7 @@ TEST_F(StringsUninitializedTest,
             "Array.from(iter)\n");
         CHECK(result.IsEmpty());
         CHECK(try_catch.HasTerminated());
+        isolate->CancelTerminateExecution();
       }
       isolate->Dispose();
     }

@@ -1005,6 +1005,7 @@ TEST_F(ApiWasmTest, WasmStreamingAbortsWhenExecutionTerminating) {
       EXPECT_FALSE(isolate()->HasPendingBackgroundTasks());
       EXPECT_TRUE(i_isolate()->is_execution_terminating());
       EXPECT_TRUE(try_catch.HasTerminated());
+      isolate()->CancelTerminateExecution();
     }
     EXPECT_FALSE(i_isolate()->has_exception());
   }
@@ -1032,6 +1033,7 @@ TEST_F(ApiWasmTest, WasmStreamingAbortsWhenExecutionTerminating) {
       EXPECT_FALSE(isolate()->HasPendingBackgroundTasks());
       EXPECT_TRUE(i_isolate()->is_execution_terminating());
       EXPECT_TRUE(try_catch.HasTerminated());
+      isolate()->CancelTerminateExecution();
     }
     EXPECT_FALSE(i_isolate()->has_exception());
   }
@@ -1073,6 +1075,7 @@ TEST_F(ApiWasmTest, WasmStreamingAbortsWhenExecutionTerminating) {
       EXPECT_EQ(v8::Promise::kPending, promise->State());
       EXPECT_TRUE(i_isolate()->is_execution_terminating());
       EXPECT_TRUE(try_catch.HasTerminated());
+      isolate()->CancelTerminateExecution();
     }
     EXPECT_FALSE(i_isolate()->has_exception());
   }
@@ -1110,6 +1113,7 @@ TEST_F(ApiWasmTest, WasmStreamingAbortsWhenExecutionTerminating) {
       EXPECT_EQ(v8::Promise::kPending, promise->State());
       EXPECT_TRUE(i_isolate()->is_execution_terminating());
       EXPECT_TRUE(try_catch.HasTerminated());
+      isolate()->CancelTerminateExecution();
     }
     EXPECT_FALSE(i_isolate()->has_exception());
     // Compiling the same wire bytes afterwards must succeed (proving
@@ -1152,6 +1156,7 @@ TEST_F(ApiWasmTest, WasmStreamingAbortsWhenExecutionTerminating) {
         EXPECT_FALSE(isolate()->HasPendingBackgroundTasks());
         EXPECT_TRUE(i_isolate()->is_execution_terminating());
         EXPECT_TRUE(try_catch.HasTerminated());
+        isolate()->CancelTerminateExecution();
       }
       EXPECT_FALSE(i_isolate()->has_exception());
     }
@@ -1174,6 +1179,7 @@ TEST_F(ApiWasmTest, WasmStreamingAbortsWhenExecutionTerminating) {
         EXPECT_FALSE(isolate()->HasPendingBackgroundTasks());
         EXPECT_TRUE(i_isolate()->is_execution_terminating());
         EXPECT_TRUE(try_catch.HasTerminated());
+        isolate()->CancelTerminateExecution();
       }
       EXPECT_FALSE(i_isolate()->has_exception());
     }
@@ -1199,6 +1205,7 @@ TEST_F(ApiWasmTest, WasmStreamingAbortsWhenExecutionTerminating) {
       EXPECT_FALSE(isolate()->HasPendingBackgroundTasks());
       EXPECT_TRUE(i_isolate()->is_execution_terminating());
       EXPECT_TRUE(try_catch.HasTerminated());
+      isolate()->CancelTerminateExecution();
     }
     EXPECT_FALSE(i_isolate()->has_exception());
   }
@@ -1230,6 +1237,7 @@ TEST_F(ApiWasmTest, WasmStreamingAbortsWhenExecutionTerminating) {
       EXPECT_FALSE(isolate()->HasPendingBackgroundTasks());
       EXPECT_TRUE(i_isolate()->is_execution_terminating());
       EXPECT_TRUE(try_catch.HasTerminated());
+      isolate()->CancelTerminateExecution();
     }
     EXPECT_FALSE(i_isolate()->has_exception());
   }
@@ -1330,6 +1338,7 @@ TEST_F(ApiWasmTest, WasmStreamingDeserializeAbortsWhenExecutionTerminating) {
       EXPECT_FALSE(isolate()->HasPendingBackgroundTasks());
       EXPECT_TRUE(i_isolate()->is_execution_terminating());
       EXPECT_TRUE(try_catch.HasTerminated());
+      isolate()->CancelTerminateExecution();
     }
     EXPECT_FALSE(i_isolate()->has_exception());
   }

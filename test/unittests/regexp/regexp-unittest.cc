@@ -3218,6 +3218,7 @@ class InterruptTest {
     CHECK(try_catch.HasTerminated());
     CHECK(ran_test_body_.load());
     CHECK(ran_to_completion_.load());
+    isolate_->CancelTerminateExecution();
   }
 
   class InterruptThread : public base::Thread {

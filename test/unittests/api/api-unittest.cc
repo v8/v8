@@ -25810,6 +25810,7 @@ TEST_F(ApiTest, ModuleEvaluateTerminateExecution) {
   CHECK_EQ(module->GetStatus(), Module::kErrored);
   CHECK(try_catch.HasCaught());
   CHECK(try_catch.HasTerminated());
+  isolate->CancelTerminateExecution();
 }
 
 TEST_F(ApiTest, ModuleEvaluateImportTerminateExecution) {
@@ -25857,6 +25858,7 @@ TEST_F(ApiTest, ModuleEvaluateImportTerminateExecution) {
   CHECK_EQ(module->GetStatus(), Module::kErrored);
   CHECK(try_catch.HasCaught());
   CHECK(try_catch.HasTerminated());
+  isolate->CancelTerminateExecution();
 }
 
 // Tests that the code cache does not confuse the same source code compiled as a
@@ -26865,6 +26867,7 @@ TEST_F(ApiTest, FutexInterruption) {
       "Atomics.wait(i32a, 0, 0);");
   CHECK(try_catch.HasTerminated());
   timeout_thread.Join();
+  isolate->CancelTerminateExecution();
 }
 
 TEST_F(ApiTest, StackCheckTermination) {
@@ -26886,6 +26889,7 @@ TEST_F(ApiTest, StackCheckTermination) {
   if (i_isolate->has_exception()) i_isolate->ReportPendingMessages();
   CHECK(try_catch.HasTerminated());
   timeout_thread.Join();
+  isolate->CancelTerminateExecution();
 }
 
 static int nb_uncaught_exception_callback_calls = 0;

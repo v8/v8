@@ -336,10 +336,10 @@ TEST_F(ThreadTerminationTest, TerminateGetBigIntDescription) {
     MaybeLocal<Value> res = TryRunJS("1 + 1");
     CHECK(res.IsEmpty());
     CHECK(try_catch.HasTerminated());
+    // Cancel termination for cleanup and value verification.
+    isolate()->CancelTerminateExecution();
   }
 
-  // Cancel termination for cleanup and value verification.
-  isolate()->CancelTerminateExecution();
   CHECK(!isolate()->IsExecutionTerminating());
   CHECK(!i_isolate()->has_exception());
 
@@ -382,7 +382,6 @@ TEST_F(ThreadTerminationTest, TerminateGetBigIntDescription) {
     MaybeLocal<Value> res = TryRunJS("1 + 1");
     CHECK(res.IsEmpty());
     CHECK(try_catch.HasTerminated());
-    try_catch.Reset();
     isolate()->CancelTerminateExecution();
   }
 }
@@ -411,10 +410,10 @@ TEST_F(ThreadTerminationTest, TerminateGetBigIntStringValue) {
     MaybeLocal<Value> res = TryRunJS("1 + 1");
     CHECK(res.IsEmpty());
     CHECK(try_catch.HasTerminated());
+    // Cancel termination for cleanup and value verification.
+    isolate()->CancelTerminateExecution();
   }
 
-  // Cancel termination for cleanup and value verification.
-  isolate()->CancelTerminateExecution();
   CHECK(!isolate()->IsExecutionTerminating());
   CHECK(!i_isolate()->has_exception());
 
@@ -652,6 +651,7 @@ TEST_F(ThreadTerminationTest, PostponeTerminateException) {
   TryRunJS("for (var i = 0; i < 10000; i++);");
   CHECK(try_catch.HasTerminated());
   CHECK_EQ(2, callback_counter);
+  isolate()->CancelTerminateExecution();
 }
 
 static void AssertFinishedCodeRun(Isolate* isolate) {
@@ -710,8 +710,9 @@ TEST_F(ThreadTerminationTest, TerminationInInnerTryCall) {
     CHECK(try_catch.HasTerminated());
     // Any further exectutions in this TryCatch scope would fail.
     CHECK(isolate()->IsExecutionTerminating());
+    isolate()->CancelTerminateExecution();
   }
-  // Leaving the TryCatch cleared the termination exception.
+  // Canceling termination cleared the termination exception.
   Maybe<int32_t> result =
       RunJS("2 + 2")->Int32Value(isolate()->GetCurrentContext());
   CHECK_EQ(4, result.FromJust());
@@ -743,8 +744,9 @@ TEST_F(ThreadTerminationTest, TerminateAndTryCall) {
     CHECK(!isolate()->IsExecutionTerminating());
     CHECK(TryRunJS("1 + 1").IsEmpty());
     CHECK(isolate()->IsExecutionTerminating());
+    isolate()->CancelTerminateExecution();
   }
-  // Leaving the TryCatch cleared the termination exception.
+  // Canceling termination cleared the termination exception.
   Maybe<int32_t> result =
       RunJS("2 + 2")->Int32Value(isolate()->GetCurrentContext());
   CHECK_EQ(4, result.FromJust());
@@ -791,6 +793,7 @@ TEST_F(ThreadTerminationTest, TerminateConsole) {
   CHECK(TryRunJS("terminate(); console.log(); fail();").IsEmpty());
   CHECK(try_catch.HasCaught());
   CHECK(isolate()->IsExecutionTerminating());
+  isolate()->CancelTerminateExecution();
 }
 
 TEST_F(ThreadTerminationTest, TerminationClearArrayJoinStack) {
@@ -814,6 +817,7 @@ TEST_F(ThreadTerminationTest, TerminationClearArrayJoinStack) {
           "Join();");
       CHECK(try_catch.HasTerminated());
       CHECK(isolate()->IsExecutionTerminating());
+      isolate()->CancelTerminateExecution();
     }
     EXPECT_THAT(RunJS("a[0] = 1; Join();"), testing::IsString("1"));
   }
@@ -828,6 +832,7 @@ TEST_F(ThreadTerminationTest, TerminationClearArrayJoinStack) {
           "Join();");
       CHECK(try_catch.HasTerminated());
       CHECK(isolate()->IsExecutionTerminating());
+      isolate()->CancelTerminateExecution();
     }
     EXPECT_THAT(RunJS("a[0] = 1; Join();"), testing::IsString("1"));
   }
@@ -858,6 +863,7 @@ TEST_F(ThreadTerminationTest, TerminationClearArrayJoinStack) {
                 .IsEmpty());
       CHECK(try_catch.HasCaught());
       CHECK(isolate()->IsExecutionTerminating());
+      isolate()->CancelTerminateExecution();
     }
     EXPECT_THAT(RunJS("a[0] = 1; Join();"), testing::IsString("1"));
   }
@@ -904,6 +910,7 @@ TEST_F(ThreadTerminationTest, TerminateRegExp) {
             .IsEmpty());
   CHECK(try_catch.HasCaught());
   CHECK(isolate()->IsExecutionTerminating());
+  isolate()->CancelTerminateExecution();
 }
 
 TEST_F(ThreadTerminationTest, TerminateInMicrotask) {
@@ -937,6 +944,7 @@ TEST_F(ThreadTerminationTest, TerminateInMicrotask) {
       // Any further exectutions in this TryCatch scope would fail.
       CHECK(isolate()->IsExecutionTerminating());
       CHECK(!i_isolate()->stack_guard()->CheckTerminateExecution());
+      isolate()->CancelTerminateExecution();
     }
   }
   CHECK(!i_isolate()->stack_guard()->CheckTerminateExecution());
@@ -981,6 +989,7 @@ TEST_F(ThreadTerminationTest, TerminateInApiMicrotask) {
     CHECK(try_catch.HasCaught());
     CHECK(try_catch.HasTerminated());
     CHECK(isolate()->IsExecutionTerminating());
+    isolate()->CancelTerminateExecution();
   }
   CHECK(!isolate()->IsExecutionTerminating());
 }
@@ -1043,6 +1052,7 @@ TEST_F(ThreadTerminationTest, AtomicsWaitAsyncTasksWhileTerminating) {
       EXPECT_EQ(Promise::kPending, promise->State());
       EXPECT_TRUE(i_isolate()->is_execution_terminating());
       EXPECT_TRUE(try_catch.HasTerminated());
+      isolate()->CancelTerminateExecution();
     }
     EXPECT_FALSE(i_isolate()->has_exception());
   }
@@ -1091,6 +1101,7 @@ TEST_F(ThreadTerminationTest, AtomicsWaitAsyncTasksWhileTerminating) {
       EXPECT_EQ(Promise::kPending, promise->State());
       EXPECT_TRUE(i_isolate()->is_execution_terminating());
       EXPECT_TRUE(try_catch.HasTerminated());
+      isolate()->CancelTerminateExecution();
     }
     EXPECT_FALSE(i_isolate()->has_exception());
   }
