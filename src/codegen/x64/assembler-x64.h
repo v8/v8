@@ -1449,6 +1449,9 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
   // Call near absolute indirect, address in register
   V8_REG_CLOBBERS_CALLER_SAVED void call(Register adr);
 
+  // Call near indirect
+  V8_REG_CLOBBERS_CALLER_SAVED void call(Operand operand);
+
   // Jumps
   // Jump short or near relative.
   // Use a 32-bit signed displacement.
@@ -3218,10 +3221,6 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
 #if defined(V8_OS_WIN_X64)
   win64_unwindinfo::BuiltinUnwindInfo GetUnwindInfo() const;
 #endif
-
- protected:
-  // Call near indirect
-  V8_REG_CLOBBERS_CALLER_SAVED void call(Operand operand);
 
  private:
   Address addr_at(int pos) {
