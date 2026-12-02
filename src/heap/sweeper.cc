@@ -36,6 +36,7 @@
 #include "src/heap/remembered-set.h"
 #include "src/heap/slot-set.h"
 #include "src/heap/zapping.h"
+#include "src/objects/free-space-inl.h"
 #include "src/objects/hash-table.h"
 #include "src/objects/heap-object-set-map-inl.h"
 #include "src/objects/instance-type.h"
@@ -680,7 +681,7 @@ void ZapDeadObjectsInRange(Heap* heap, Address dead_start, Address dead_end,
     }
     WritableFreeSpace free_space =
         WritableFreeSpace::ForNonExecutableMemory(dead_start, free_size);
-    heap->CreateFillerObjectAtBackground(free_space);
+    FreeSpace::InitializeFiller(heap, free_space);
   }
 }
 

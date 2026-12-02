@@ -546,7 +546,8 @@ class ReadOnlyPromotionImpl final : public AllStatic {
     // verifier would fail on this now-dead object.
     for (auto [src, dst] : moves) {
       CHECK(!HeapLayout::InReadOnlySpace(src));
-      isolate->heap()->CreateFillerObjectAt(src.address(), src->Size());
+      isolate->heap()->CreateFillerObjectAt(src.address(), src->Size(),
+                                            Executability::NOT_EXECUTABLE);
     }
   }
 

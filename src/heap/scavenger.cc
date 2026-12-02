@@ -42,6 +42,7 @@
 #include "src/heap/zapping.h"
 #include "src/objects/casting-inl.h"
 #include "src/objects/data-handler-inl.h"
+#include "src/objects/free-space-inl.h"
 #include "src/objects/heap-object-set-map-inl.h"
 #include "src/objects/js-array-buffer-inl.h"
 #include "src/objects/js-weak-refs.h"
@@ -1355,7 +1356,8 @@ void ScavengerCollector::QuarantinedPageSweeper::JobTask::
   if (should_zap) {
     heap::ZapBlock(address, size, heap::ZapValue());
   }
-  heap->CreateFillerObjectAt(address, static_cast<int>(size));
+  FreeSpace::InitializeFiller(
+      heap, WritableFreeSpace::ForNonExecutableMemory(address, size));
 }
 
 // static

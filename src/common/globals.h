@@ -1891,6 +1891,16 @@ enum class CompactionSpaceKind {
 
 enum Executability { NOT_EXECUTABLE, EXECUTABLE };
 
+constexpr Executability GetExecutability(AllocationSpace space) {
+  return IsAnyCodeSpace(space) ? Executability::EXECUTABLE
+                               : Executability::NOT_EXECUTABLE;
+}
+
+constexpr Executability GetExecutability(AllocationType type) {
+  return type == AllocationType::kCode ? Executability::EXECUTABLE
+                                       : Executability::NOT_EXECUTABLE;
+}
+
 enum class PageSize { kRegular, kLarge };
 
 enum class CodeFlushMode {

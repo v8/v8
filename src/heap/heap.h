@@ -47,6 +47,7 @@
 #include "src/objects/fixed-array-base.h"
 #include "src/objects/fixed-array.h"
 #include "src/objects/fixed-primitive-array.h"
+#include "src/objects/free-space.h"
 #include "src/objects/hash-table.h"
 #include "src/objects/heap-object.h"
 #include "src/objects/js-array-buffer.h"
@@ -162,9 +163,6 @@ using InvalidateRecordedSlots =
 
 using InvalidateExternalPointerSlots =
     base::StrongAlias<struct InvalidateExternalPointerSlotsTag, bool>;
-
-using ClearFreedMemoryMode =
-    base::StrongAlias<struct ClearFreedMemoryModeTag, bool>;
 
 enum class SkipRoot {
   kExternalStringTable,
@@ -482,16 +480,15 @@ class Heap final {
 
   // Initialize a filler object to keep the ability to iterate over the heap
   // when introducing gaps within pages. This method will verify that no slots
-  // are recorded in this free memory.
+  // are recorded in this free memory, which makes it unsafe to call from
+  // background threads on spaces with remembered sets (background callers
+  // should use `FreeSpace::InitializeFiller` instead). If `executability` is
+  // not provided, it is inferred from the page metadata for `addr`, which
+  // requires a metadata pointer table lookup and sandbox checks. Hot paths
+  // should pass `executability` explicitly when known.
   V8_EXPORT_PRIVATE void CreateFillerObjectAt(
-      Address addr, int size,
-      ClearFreedMemoryMode clear_memory_mode = ClearFreedMemoryMode{false},
-      std::optional<AllocationType> allocation_type = {});
-
-  // Initialize a filler object at a specific address. Unlike
-  // `CreateFillerObjectAt` this method will not perform slot verification since
-  // this would race on background threads.
-  void CreateFillerObjectAtBackground(const WritableFreeSpace& free_space);
+      Address addr, int size, std::optional<Executability> executability = {},
+      ClearFreedMemoryMode clear_memory_mode = ClearFreedMemoryMode{false});
 
   bool CanMoveObjectStart(Tagged<HeapObject> object);
 
@@ -1533,20 +1530,7 @@ class Heap final {
 
   // Creates a filler object and returns a heap object immediately after it.
   V8_EXPORT_PRIVATE Tagged<HeapObject> PrecedeWithFiller(
-      Tagged<HeapObject> object, int filler_size);
-
-  // Creates a filler object and returns a heap object immediately after it.
-  // Unlike `PrecedeWithFiller` this method will not perform slot verification
-  // since this would race on background threads.
-  V8_EXPORT_PRIVATE Tagged<HeapObject> PrecedeWithFillerBackground(
-      Tagged<HeapObject> object, int filler_size);
-
-  // Creates a filler object if needed for alignment and returns a heap object
-  // immediately after it. If any space is left after the returned object,
-  // another filler object is created so the over allocated memory is iterable.
-  V8_WARN_UNUSED_RESULT Tagged<HeapObject> AlignWithFillerBackground(
-      Tagged<HeapObject> object, int object_size, int allocation_size,
-      AllocationAlignment alignment);
+      Tagged<HeapObject> object, int filler_size, Executability executability);
 
   // Allocate an external backing store with the given allocation callback.
   // If the callback fails (indicated by a nullptr result) then this function
@@ -1853,7 +1837,7 @@ class Heap final {
       base::StrongAlias<struct VerifyNoSlotsRecordedTag, bool>;
 
   // Creates a filler object in the specified memory area. This method is the
-  // internal method used by all CreateFillerObjectAtXXX-methods.
+  // internal method used by CreateFillerObjectAt.
   void CreateFillerObjectAtRaw(const WritableFreeSpace& free_space,
                                ClearFreedMemoryMode clear_memory_mode,
                                ClearRecordedSlots clear_slots_mode,

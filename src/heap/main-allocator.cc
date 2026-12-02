@@ -67,7 +67,8 @@ Address MainAllocator::AlignTopForTesting(AllocationAlignment alignment,
   int filler_size = GetFillToAlign(top(), alignment);
 
   if (filler_size + offset) {
-    space_heap()->CreateFillerObjectAt(top(), filler_size + offset);
+    space_heap()->CreateFillerObjectAt(top(), filler_size + offset,
+                                       GetExecutability(identity()));
     allocation_info().IncrementTop(filler_size + offset);
   }
 
@@ -165,7 +166,8 @@ void MainAllocator::InvokeAllocationObservers(Address soon_object,
 
     // Ensure that there is a valid object
     space_heap()->CreateFillerObjectAt(soon_object,
-                                       static_cast<int>(size_in_bytes));
+                                       static_cast<int>(size_in_bytes),
+                                       GetExecutability(identity()));
 
 #if DEBUG
     // Ensure that allocation_info_ isn't modified during one of the
@@ -222,7 +224,8 @@ void MainAllocator::MakeLinearAllocationAreaIterable() {
   Address current_limit = limit();
   if (current_top != current_limit) {
     space_heap()->CreateFillerObjectAt(
-        current_top, static_cast<int>(current_limit - current_top));
+        current_top, static_cast<int>(current_limit - current_top),
+        GetExecutability(identity()));
   }
 }
 
@@ -426,8 +429,6 @@ int MainAllocator::GetMaximumFillToAlign(AllocationAlignment alignment) {
       UNREACHABLE();
   }
 }
-
-AllocationSpace MainAllocator::identity() const { return space_->identity(); }
 
 bool MainAllocator::is_main_thread() const {
   return !in_gc() && local_heap()->is_main_thread();
@@ -879,7 +880,9 @@ bool PagedSpaceAllocatorPolicy::TryAllocationFromFreeList(
       end = limit;
     } else {
       DCHECK(allocator_->is_main_thread());
-      space_heap()->CreateFillerObjectAt(limit, static_cast<int>(end - limit));
+      DCHECK_EQ(NEW_SPACE, allocator_->identity());
+      space_heap()->CreateFillerObjectAt(limit, static_cast<int>(end - limit),
+                                         Executability::NOT_EXECUTABLE);
     }
   }
   SetLinearAllocationArea(start, limit, end);
@@ -902,12 +905,13 @@ bool PagedSpaceAllocatorPolicy::TryExtendLAB(int size_in_bytes) {
       allocator_->ComputeLimit(current_top, max_limit, size_in_bytes);
   allocator_->ExtendLAB(new_limit);
   DCHECK(allocator_->is_main_thread());
+  DCHECK_EQ(NEW_SPACE, allocator_->identity());
   space_heap()->CreateFillerObjectAt(new_limit,
-                                     static_cast<int>(max_limit - new_limit));
+                                     static_cast<int>(max_limit - new_limit),
+                                     Executability::NOT_EXECUTABLE);
   NormalPage* page = NormalPage::FromAddress(current_top);
   // No need to create a black allocation area since new space doesn't use
   // black allocation.
-  DCHECK_EQ(NEW_SPACE, allocator_->identity());
   space_->AddRangeToActiveSystemPages(page, current_limit, new_limit);
   return true;
 }

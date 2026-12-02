@@ -57,9 +57,11 @@ void EvacuationAllocator::FreeLast(AllocationSpace space,
 void EvacuationAllocator::FreeLastInMainAllocator(MainAllocator* allocator,
                                                   Tagged<HeapObject> object,
                                                   int object_size) {
+  DCHECK_NE(allocator, code_space_allocator());
   if (!allocator->TryFreeLast(object.address(), object_size)) {
     // We couldn't free the last object so we have to write a proper filler.
-    heap_->CreateFillerObjectAt(object.address(), object_size);
+    heap_->CreateFillerObjectAt(object.address(), object_size,
+                                Executability::NOT_EXECUTABLE);
   }
 }
 

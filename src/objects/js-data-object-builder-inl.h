@@ -69,7 +69,8 @@ class FoldedMutableHeapNumberAllocator {
     if (mutable_double_address_ < raw_bytes_end) {
       isolate_->heap()->CreateFillerObjectAt(
           mutable_double_address_,
-          base::checked_cast<int>(raw_bytes_end - mutable_double_address_));
+          base::checked_cast<int>(raw_bytes_end - mutable_double_address_),
+          Executability::NOT_EXECUTABLE);
     } else {
       DCHECK_EQ(mutable_double_address_, raw_bytes_end);
     }

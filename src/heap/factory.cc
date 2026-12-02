@@ -333,7 +333,7 @@ DirectHandle<HeapObject> Factory::NewFillerObject(int size,
       allocator()->AllocateRawWith<HeapAllocator::kRetryOrFail>(
           size, allocation, origin, alignment);
   heap->CreateFillerObjectAt(result.address(), size,
-                             ClearFreedMemoryMode{false}, allocation);
+                             GetExecutability(allocation));
   SharedObjectConditionalSafePublishGuard publish_guard(result, allocation);
   return DirectHandle<HeapObject>(result, isolate());
 }

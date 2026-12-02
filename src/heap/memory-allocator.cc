@@ -114,8 +114,7 @@ Address MemoryAllocator::AllocateAlignedMemory(
     size_t chunk_size, size_t area_size, size_t alignment,
     AllocationSpace space, Executability executable, void* address_hint,
     VirtualMemory* controller, PageSize page_size, AllocationHint hint) {
-  DCHECK_EQ(space == CODE_SPACE || space == CODE_LO_SPACE,
-            executable == EXECUTABLE);
+  DCHECK_EQ(GetExecutability(space), executable);
   v8::PageAllocator* page_allocator = this->page_allocator(space);
   DCHECK_LT(area_size, chunk_size);
 

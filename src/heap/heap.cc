@@ -2706,35 +2706,10 @@ size_t Heap::GetCodeRangeReservedAreaSize() {
 }
 
 Tagged<HeapObject> Heap::PrecedeWithFiller(Tagged<HeapObject> object,
-                                           int filler_size) {
-  CreateFillerObjectAt(object.address(), filler_size);
+                                           int filler_size,
+                                           Executability executability) {
+  CreateFillerObjectAt(object.address(), filler_size, executability);
   return HeapObject::FromAddress(object.address() + filler_size);
-}
-
-Tagged<HeapObject> Heap::PrecedeWithFillerBackground(Tagged<HeapObject> object,
-                                                     int filler_size) {
-  CreateFillerObjectAtBackground(
-      WritableFreeSpace::ForNonExecutableMemory(object.address(), filler_size));
-  return HeapObject::FromAddress(object.address() + filler_size);
-}
-
-Tagged<HeapObject> Heap::AlignWithFillerBackground(
-    Tagged<HeapObject> object, int object_size, int allocation_size,
-    AllocationAlignment alignment) {
-  const int filler_size = allocation_size - object_size;
-  DCHECK_LT(0, filler_size);
-  const int pre_filler =
-      MainAllocator::GetFillToAlign(object.address(), alignment);
-  if (pre_filler) {
-    object = PrecedeWithFillerBackground(object, pre_filler);
-  }
-  DCHECK_LE(0, filler_size - pre_filler);
-  const int post_filler = filler_size - pre_filler;
-  if (post_filler) {
-    CreateFillerObjectAtBackground(WritableFreeSpace::ForNonExecutableMemory(
-        object.address() + object_size, post_filler));
-  }
-  return object;
 }
 
 void* Heap::AllocateExternalBackingStore(
@@ -2824,47 +2799,6 @@ void Heap::EnsureMinimumRemainingAllocationLimit(size_t at_least_remaining) {
 
 namespace {
 
-void CreateFillerObjectAtImpl(const WritableFreeSpace& free_space, Heap* heap,
-                              ClearFreedMemoryMode clear_memory_mode) {
-  int size = free_space.Size();
-  if (size == 0) return;
-  DCHECK_IMPLIES(V8_COMPRESS_POINTERS_8GB_BOOL,
-                 IsAligned(free_space.Address(), kObjectAlignment8GbHeap));
-  DCHECK_IMPLIES(V8_COMPRESS_POINTERS_8GB_BOOL,
-                 IsAligned(size, kObjectAlignment8GbHeap));
-
-  // TODO(v8:13070): Filler sizes are irrelevant for 8GB+ heaps. Adding them
-  // should be avoided in this mode.
-  ReadOnlyRoots roots(heap);
-  if (size == kTaggedSize) {
-    HeapObject::SetFillerMap(free_space,
-                             roots.unchecked_one_pointer_filler_map());
-    // Ensure the filler map is properly initialized.
-    DCHECK(IsMap(HeapObject::FromAddress(free_space.Address())->map()));
-  } else if (size == 2 * kTaggedSize) {
-    HeapObject::SetFillerMap(free_space,
-                             roots.unchecked_two_pointer_filler_map());
-    if (clear_memory_mode) {
-      free_space.ClearTagged<kTaggedSize>((size / kTaggedSize) - 1);
-    }
-    // Ensure the filler map is properly initialized.
-    DCHECK(IsMap(HeapObject::FromAddress(free_space.Address())->map()));
-  } else {
-    DCHECK_GT(size, 2 * kTaggedSize);
-    HeapObject::SetFillerMap(free_space, roots.unchecked_free_space_map());
-    FreeSpace::SetSize(free_space, size, kRelaxedStore);
-    if (clear_memory_mode) {
-      free_space.ClearTagged<2 * kTaggedSize>((size / kTaggedSize) - 2);
-    }
-
-    // During bootstrapping we need to create a free space object before its
-    // map is initialized. In this case we cannot access the map yet, as it
-    // might be null, or not set up properly yet.
-    DCHECK_IMPLIES(roots.is_initialized(RootIndex::kFreeSpaceMap),
-                   IsMap(HeapObject::FromAddress(free_space.Address())->map()));
-  }
-}
-
 #ifdef DEBUG
 void VerifyNoNeedToClearSlots(Address start, Address end) {
   MemoryChunk* chunk = MemoryChunk::FromAddress(start);
@@ -2880,26 +2814,23 @@ void VerifyNoNeedToClearSlots(Address start, Address end) {}
 
 }  // namespace
 
-void Heap::CreateFillerObjectAtBackground(const WritableFreeSpace& free_space) {
-  // TODO(leszeks): Verify that no slots need to be recorded.
-  // Do not verify whether slots are cleared here: the concurrent thread is not
-  // allowed to access the main thread's remembered set.
-  CreateFillerObjectAtRaw(free_space, ClearFreedMemoryMode{false},
-                          ClearRecordedSlots{false},
-                          VerifyNoSlotsRecorded{false});
-}
-
 void Heap::CreateFillerObjectAt(Address addr, int size,
-                                ClearFreedMemoryMode clear_memory_mode,
-                                std::optional<AllocationType> allocation_type) {
+                                std::optional<Executability> executability,
+                                ClearFreedMemoryMode clear_memory_mode) {
   if (size == 0) {
     return;
   }
-  const bool non_code_space =
-      (allocation_type.has_value() &&
-       allocation_type.value() != AllocationType::kCode) ||
-      !MemoryChunk::FromAddress(addr)->Metadata(isolate())->is_executable();
-  if (V8_LIKELY(non_code_space)) {
+  const bool is_executable =
+      executability.has_value()
+          ? executability.value() == Executability::EXECUTABLE
+          : MemoryChunk::FromAddress(addr)
+                ->Metadata(isolate())
+                ->is_executable();
+  DCHECK_IMPLIES(
+      executability.has_value(),
+      is_executable ==
+          MemoryChunk::FromAddress(addr)->Metadata(isolate())->is_executable());
+  if (!is_executable) [[likely]] {
     WritableFreeSpace free_space =
         WritableFreeSpace::ForNonExecutableMemory(addr, size);
     CreateFillerObjectAtRaw(free_space, clear_memory_mode,
@@ -2923,7 +2854,7 @@ void Heap::CreateFillerObjectAtRaw(
   // see, e.g., Factory::NewFillerObject and in many tests.
   size_t size = free_space.Size();
   if (size == 0) return;
-  CreateFillerObjectAtImpl(free_space, this, clear_memory_mode);
+  FreeSpace::InitializeFiller(this, free_space, clear_memory_mode);
   Address addr = free_space.Address();
   if (clear_slots_mode) {
     ClearRecordedSlotRange(addr, addr + size);
@@ -4108,9 +4039,8 @@ bool Heap::MustBeInSharedOldSpace(Tagged<HeapObject> value) {
 }
 
 bool Heap::InSpace(Tagged<HeapObject> value, AllocationSpace space) const {
-  if (memory_allocator()->IsOutsideAllocatedSpace(
-          value.address(),
-          IsAnyCodeSpace(space) ? EXECUTABLE : NOT_EXECUTABLE)) {
+  if (memory_allocator()->IsOutsideAllocatedSpace(value.address(),
+                                                  GetExecutability(space))) {
     return false;
   }
   if (!HasBeenSetUp()) return false;
@@ -4147,8 +4077,8 @@ bool Heap::InSpace(Tagged<HeapObject> value, AllocationSpace space) const {
 }
 
 bool Heap::InSpaceSlow(Address addr, AllocationSpace space) const {
-  if (memory_allocator()->IsOutsideAllocatedSpace(
-          addr, IsAnyCodeSpace(space) ? EXECUTABLE : NOT_EXECUTABLE)) {
+  if (memory_allocator()->IsOutsideAllocatedSpace(addr,
+                                                  GetExecutability(space))) {
     return false;
   }
   if (!HasBeenSetUp()) return false;
@@ -5700,9 +5630,9 @@ class StressConcurrentAllocationTask : public CancelableTask {
           kSmallObjectSize, AllocationType::kOld, AllocationOrigin::kRuntime,
           AllocationAlignment::kTaggedAligned);
       if (!result.IsFailure()) {
-        heap->CreateFillerObjectAtBackground(
-            WritableFreeSpace::ForNonExecutableMemory(result.ToAddress(),
-                                                      kSmallObjectSize));
+        FreeSpace::InitializeFiller(
+            heap, WritableFreeSpace::ForNonExecutableMemory(result.ToAddress(),
+                                                            kSmallObjectSize));
       } else {
         heap->TriggerAndWaitForGCFromBackgroundThread(&local_heap,
                                                       RequestedGCKind::kMajor);
@@ -5712,9 +5642,9 @@ class StressConcurrentAllocationTask : public CancelableTask {
                                       AllocationOrigin::kRuntime,
                                       AllocationAlignment::kTaggedAligned);
       if (!result.IsFailure()) {
-        heap->CreateFillerObjectAtBackground(
-            WritableFreeSpace::ForNonExecutableMemory(result.ToAddress(),
-                                                      kMediumObjectSize));
+        FreeSpace::InitializeFiller(
+            heap, WritableFreeSpace::ForNonExecutableMemory(result.ToAddress(),
+                                                            kMediumObjectSize));
       } else {
         heap->TriggerAndWaitForGCFromBackgroundThread(&local_heap,
                                                       RequestedGCKind::kMajor);
@@ -5724,9 +5654,9 @@ class StressConcurrentAllocationTask : public CancelableTask {
                                       AllocationOrigin::kRuntime,
                                       AllocationAlignment::kTaggedAligned);
       if (!result.IsFailure()) {
-        heap->CreateFillerObjectAtBackground(
-            WritableFreeSpace::ForNonExecutableMemory(result.ToAddress(),
-                                                      kLargeObjectSize));
+        FreeSpace::InitializeFiller(
+            heap, WritableFreeSpace::ForNonExecutableMemory(result.ToAddress(),
+                                                            kLargeObjectSize));
       } else {
         heap->TriggerAndWaitForGCFromBackgroundThread(&local_heap,
                                                       RequestedGCKind::kMajor);

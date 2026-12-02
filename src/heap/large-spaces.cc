@@ -77,7 +77,8 @@ void LargeObjectSpace::AdvanceAndInvokeAllocationObservers(Address soon_object,
 
   if (object_size >= allocation_counter_.NextBytes()) {
     // Ensure that there is a valid object
-    heap_->CreateFillerObjectAt(soon_object, static_cast<int>(object_size));
+    heap_->CreateFillerObjectAt(soon_object, static_cast<int>(object_size),
+                                GetExecutability(identity()));
 
     allocation_counter_.InvokeAllocationObservers(soon_object, object_size,
                                                   object_size);

@@ -285,7 +285,7 @@ class MainAllocator {
 
   int ObjectAlignment() const;
 
-  AllocationSpace identity() const;
+  inline AllocationSpace identity() const;
 
   bool SupportsAllocationObserver() const {
     return allocation_counter_.has_value();

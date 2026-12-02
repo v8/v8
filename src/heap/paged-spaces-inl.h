@@ -14,6 +14,7 @@
 #include "src/heap/base-page-inl.h"
 #include "src/heap/incremental-marking.h"
 #include "src/heap/normal-page-inl.h"
+#include "src/objects/free-space-inl.h"
 #include "src/objects/heap-object-inl.h"
 #include "src/objects/objects.h"
 
@@ -107,14 +108,14 @@ size_t PagedSpaceBase::FreeInternal(Address start, size_t size_in_bytes) {
   if (executable_) {
     WritableJitPage jit_page(start, size_in_bytes);
     WritableFreeSpace free_space = jit_page.FreeRange(start, size_in_bytes);
-    heap()->CreateFillerObjectAtBackground(free_space);
+    FreeSpace::InitializeFiller(heap(), free_space);
     wasted =
         free_list_->Free(Isolate::FromHeap(heap()), free_space,
                          during_sweep ? kDoNotLinkCategory : kLinkCategory);
   } else {
     WritableFreeSpace free_space =
         WritableFreeSpace::ForNonExecutableMemory(start, size_in_bytes);
-    heap()->CreateFillerObjectAtBackground(free_space);
+    FreeSpace::InitializeFiller(heap(), free_space);
     wasted =
         free_list_->Free(Isolate::FromHeap(heap()), free_space,
                          during_sweep ? kDoNotLinkCategory : kLinkCategory);

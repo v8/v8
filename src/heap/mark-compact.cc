@@ -3365,7 +3365,8 @@ void MarkCompactCollector::FlushBytecodeFromSFI(
     const int aligned_filler_offset = ALIGN_TO_ALLOCATION_ALIGNMENT(
         sizeof(UncompiledDataWithoutPreparseData));
     heap_->CreateFillerObjectAt(compiled_data.address() + aligned_filler_offset,
-                                compiled_data_size - aligned_filler_offset);
+                                compiled_data_size - aligned_filler_offset,
+                                Executability::NOT_EXECUTABLE);
   }
 
   // Initialize the uncompiled data.
@@ -3756,7 +3757,8 @@ void RightTrimDescriptorArray(Heap* heap, Tagged<DescriptorArray> array,
   const Address aligned_end = ALIGN_TO_ALLOCATION_ALIGNMENT(end);
   if (aligned_start < aligned_end) {
     heap->CreateFillerObjectAt(aligned_start,
-                               static_cast<int>(aligned_end - aligned_start));
+                               static_cast<int>(aligned_end - aligned_start),
+                               Executability::NOT_EXECUTABLE);
   }
   if (heap::ShouldZapGarbage()) {
     heap::ZapBlock(start, aligned_start - start, kZapValue);
