@@ -125,7 +125,57 @@ class WasmDetectedFeatures
   }
   FOREACH_WASM_FEATURE(DECL_FEATURE_GETTER)
 #undef DECL_FEATURE_GETTER
+
+  // The fixed set of features that are permitted to be used together with
+  // legacy exception handling (`legacy_eh`): `legacy_eh` itself and the
+  // already-shipped legacy-compatible features. `exnref` and all experimental,
+  // pre-staged, staged, and future shipped features are disallowed alongside
+  // `legacy_eh` (do not add newly shipped features here when removing their
+  // flag).
+  static constexpr WasmDetectedFeatures LegacyEHCompatibleFeatures() {
+    return WasmDetectedFeatures({
+        WasmDetectedFeature::legacy_eh,
+        WasmDetectedFeature::shared_memory,
+        WasmDetectedFeature::reftypes,
+        WasmDetectedFeature::simd,
+        WasmDetectedFeature::threads,
+        WasmDetectedFeature::return_call,
+        WasmDetectedFeature::extended_const,
+        WasmDetectedFeature::relaxed_simd,
+        WasmDetectedFeature::gc,
+        WasmDetectedFeature::imported_strings,
+        WasmDetectedFeature::typed_funcref,
+        WasmDetectedFeature::multi_memory,
+        WasmDetectedFeature::multi_value,
+        WasmDetectedFeature::memory64,
+        WasmDetectedFeature::bulk_memory,
+        WasmDetectedFeature::mutable_globals,
+        WasmDetectedFeature::non_trapping_float_to_int,
+        WasmDetectedFeature::sign_extension_ops,
+        WasmDetectedFeature::jspi,
+        WasmDetectedFeature::branch_hinting,
+        WasmDetectedFeature::gc_allocation,
+    });
+  }
+
+  // Returns the subset of features in {this} that are incompatible with
+  // `legacy_eh`. Empty if `legacy_eh` is not detected or all detected features
+  // are compatible with `legacy_eh`.
+  constexpr WasmDetectedFeatures LegacyEHIncompatibleFeatures() const {
+    if (!has_legacy_eh()) return {};
+    return *this - LegacyEHCompatibleFeatures();
+  }
 };
+
+// Verify that `exnref` and all flag-gated Wasm features (except `legacy_eh`)
+// are disallowed with `legacy_eh`.
+static_assert(!WasmDetectedFeatures::LegacyEHCompatibleFeatures().has_exnref());
+#define ASSERT_NOT_LEGACY_EH_COMPATIBLE(feat, ...)                   \
+  static_assert(                                                     \
+      WasmDetectedFeature::feat == WasmDetectedFeature::legacy_eh || \
+      !WasmDetectedFeatures::LegacyEHCompatibleFeatures().has_##feat());
+FOREACH_WASM_FEATURE_FLAG(ASSERT_NOT_LEGACY_EH_COMPATIBLE)
+#undef ASSERT_NOT_LEGACY_EH_COMPATIBLE
 
 inline constexpr const char* name(WasmEnabledFeature feature) {
   switch (feature) {

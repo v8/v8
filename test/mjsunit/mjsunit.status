@@ -1006,6 +1006,7 @@
   'wasm/gc-casts-exnref': [SKIP],
   'wasm/gc-casts-invalid': [SKIP],
   'wasm/js-wrapper-typechecks': [SKIP],
+  'wasm/legacy-eh-new-features-invalid': [SKIP],
   'wasm/mixed-eh-invalid': [SKIP],
   'wasm/turboshaft/regress-crbug-533179188': [SKIP],
   'wasm/wasm-inlining-catch-unreachable': [SKIP],

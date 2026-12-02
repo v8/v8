@@ -2297,6 +2297,9 @@ class ModuleDecoderImpl : public Decoder {
               ValidateFunctions(module_.get(), enabled_features_, wire_bytes,
                                 detected_features_)) {
         result = ModuleResult{validation_error};
+      } else if (WasmError feature_error =
+                     ValidateDetectedFeatures(*detected_features_)) {
+        result = ModuleResult{feature_error};
       }
     }
 

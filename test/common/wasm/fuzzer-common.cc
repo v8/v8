@@ -1348,9 +1348,8 @@ int WasmExecutionFuzzer::FuzzWasmModule(base::Vector<const uint8_t> data,
   // the flag by itself.
   EnableExperimentalWasmFeatures(isolate);
 
-  // Allow mixed old and new EH instructions in the same module for fuzzing, to
-  // help us test the interaction between the two EH proposals without requiring
-  // multiple modules.
+  // Allow mixing legacy EH with new EH and other new Wasm features in the same
+  // module for fuzzing.
   v8_flags.wasm_allow_mixed_eh_for_testing.Set(true);
 
   AccountingAllocator allocator;

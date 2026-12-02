@@ -638,14 +638,14 @@ bool WasmEngine::SyncValidate(Isolate* isolate, WasmEnabledFeatures enabled,
   TRACE_EVENT("v8.wasm", "wasm.SyncValidate");
   if (bytes.empty()) return false;
 
-  WasmDetectedFeatures unused_detected_features;
-  auto result =
-      DecodeWasmModule(isolate, enabled, bytes, true, DecodingMethod::kSync,
-                       &unused_detected_features);
+  WasmDetectedFeatures detected_features;
+  auto result = DecodeWasmModule(isolate, enabled, bytes, true,
+                                 DecodingMethod::kSync, &detected_features);
   if (result.failed()) return false;
   WasmError error = ValidateAndSetBuiltinImports(
-      result.value().get(), bytes, compile_imports, &unused_detected_features);
-  return !error.has_error();
+      result.value().get(), bytes, compile_imports, &detected_features);
+  if (error.has_error()) return false;
+  return !ValidateDetectedFeatures(detected_features).has_error();
 }
 
 MaybeDirectHandle<WasmModuleObject> WasmEngine::SyncCompile(
@@ -678,6 +678,10 @@ MaybeDirectHandle<WasmModuleObject> WasmEngine::SyncCompile(
             ValidateAndSetBuiltinImports(module.get(), bytes.as_span(),
                                          compile_imports, &detected_features)) {
       thrower->CompileError("%s @+%u", error.message().c_str(), error.offset());
+      return {};
+    }
+    if (WasmError error = ValidateDetectedFeatures(detected_features)) {
+      thrower->CompileFailed(error);
       return {};
     }
   }

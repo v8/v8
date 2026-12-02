@@ -2450,11 +2450,11 @@ DEFINE_BOOL_READONLY(drumbrake_exnref, false, "")
 #endif  // V8_ENABLE_DRUMBRAKE
 
 DEFINE_BOOL(wasm_allow_mixed_eh_for_testing, false,
-            "Allow mixed legacy and new exception handling instructions in the "
-            "same wasm module")
-// %WasmGenerateRandomModule() can generate modules with a mix of old and new EH
-// instructions, and crashes if the module does not compile.
-// So always allow mixing old and new EH for fuzzing.
+            "Allow legacy exception handling instructions to be used with new "
+            "exception handling or other new wasm features in the same module")
+// %WasmGenerateRandomModule() can generate modules mixing legacy EH with new
+// EH or other new features, and crashes if the module does not compile.
+// So always allow mixing legacy EH for fuzzing.
 DEFINE_IMPLICATION(fuzzing, wasm_allow_mixed_eh_for_testing)
 
 #if V8_TARGET_ARCH_ARM || V8_TARGET_ARCH_ARM64 || V8_TARGET_ARCH_X64 ||   \

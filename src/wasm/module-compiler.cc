@@ -2514,14 +2514,16 @@ class ValidateFunctionsStreamingJob final : public JobTask {
     WasmDetectedFeatures detected_features;
     while (Unit unit = data_->GetUnit()) {
       validation_zone.Reset();
+      WasmDetectedFeatures per_function_detected_features;
       DecodeResult result = ValidateSingleFunction(
           &validation_zone, module_, unit.func_index, unit.code,
-          enabled_features_, &detected_features);
+          enabled_features_, &per_function_detected_features);
 
       if (result.failed()) {
         data_->found_error.store(true, std::memory_order_relaxed);
         break;
       }
+      detected_features |= per_function_detected_features;
       // After validating one function, check if we should yield.
       if (delegate->ShouldYield()) break;
     }
@@ -2816,22 +2818,28 @@ void AsyncCompileJob::Failed(std::string_view failure_reason) && {
 
   // Revalidate the whole module to produce a deterministic error message.
   constexpr bool kValidate = true;
-  WasmDetectedFeatures unused_detected_features;
+  WasmDetectedFeatures detected_features;
   ModuleResult result =
       DecodeWasmModule(enabled_features_, wire_bytes_.module_bytes(), kValidate,
-                       &unused_detected_features);
+                       &detected_features);
   ErrorThrower thrower(isolate, api_method_name_);
   if (result.failed()) {
     thrower.CompileFailed(std::move(result).error());
   } else {
     // The only possible reason why {result} might be okay is if the failure
-    // was due to compile-time imports checking.
+    // was due to compile-time imports checking (or feature incompatibilities
+    // introduced by compile-time imports).
     CHECK(!job->compile_imports_.empty());
     WasmError error = ValidateAndSetBuiltinImports(
         result.value().get(), wire_bytes_.module_bytes(), job->compile_imports_,
-        &unused_detected_features);
-    CHECK(error.has_error());
-    thrower.CompileError("%s", error.message().c_str());
+        &detected_features);
+    if (error.has_error()) {
+      thrower.CompileError("%s", error.message().c_str());
+    } else {
+      error = ValidateDetectedFeatures(detected_features);
+      CHECK(error.has_error());
+      thrower.CompileFailed(error);
+    }
   }
 
   v8::metrics::WasmModuleCompiled compile_event{
@@ -2875,12 +2883,30 @@ class AsyncCompileJob::CompilationStateCallback
           job_->compilation_finished_time_ = base::TimeTicks::Now();
         }
         if (job_->DecrementAndCheckFinisherCount()) {
-          // Install the native module in the cache, or reuse a conflicting one.
-          std::shared_ptr<NativeModule> final_native_module =
-              GetWasmEngine()->UpdateNativeModuleCache(
-                  false, job_->new_native_module_,
-                  job_->isolate_specific_info_.isolate_);
-          job_->DoSync<FinishCompilation>(std::move(final_native_module));
+          // For streaming compilation, if the stream ended before eager
+          // compilation finished, this is the first point where all detected
+          // features (from module decoding, lazy validation, and eager
+          // compilation) are known. Validate before caching the module.
+          WasmDetectedFeatures detected_features =
+              job_->detected_features_ |
+              job_->new_native_module_->compilation_state()
+                  ->detected_features();
+          if (WasmError feature_error =
+                  ValidateDetectedFeatures(detected_features)) {
+            GetWasmEngine()->UpdateNativeModuleCache(
+                true, job_->new_native_module_,
+                job_->isolate_specific_info_.isolate_);
+            job_->DoSync<Fail>("CompilationStateCallback: " +
+                               feature_error.message());
+          } else {
+            // Install the native module in the cache, or reuse a conflicting
+            // one.
+            std::shared_ptr<NativeModule> final_native_module =
+                GetWasmEngine()->UpdateNativeModuleCache(
+                    false, job_->new_native_module_,
+                    job_->isolate_specific_info_.isolate_);
+            job_->DoSync<FinishCompilation>(std::move(final_native_module));
+          }
         }
         break;
       case CompilationEvent::kFinishedCompilationChunk:
@@ -2984,6 +3010,9 @@ class AsyncCompileJob::DecodeModule : public AsyncCompileJob::CompileStep {
               module, job->wire_bytes_.module_bytes(), job->compile_imports_,
               &job->detected_features_)) {
         result = ModuleResult{std::move(error)};
+      } else if (WasmError feature_error =
+                     ValidateDetectedFeatures(job->detected_features_)) {
+        result = ModuleResult{std::move(feature_error)};
       }
     }
     if (result.failed()) {
@@ -3053,6 +3082,13 @@ class AsyncCompileJob::PrepareNativeModule : public CompileStep {
         // Fail compilation synchronously.
         job->DoSync<Fail>("PrepareNativeModule ValidateFunctions: " +
                           error.message());
+        return;
+      }
+      if (WasmError feature_error = ValidateDetectedFeatures(
+              job->detected_features_ |
+              final_native_module->compilation_state()->detected_features())) {
+        job->DoSync<Fail>("PrepareNativeModule ValidateDetectedFeatures: " +
+                          feature_error.message());
         return;
       }
     }
@@ -3377,6 +3413,10 @@ void AsyncStreamingProcessor::OnFinishedStream(
       failure_reason = "ValidateBuiltinImports: " + error.message();
     } else {
       job_->detected_features_ |= detected_imports_features;
+      if (WasmError feature_error =
+              ValidateDetectedFeatures(job_->detected_features_)) {
+        failure_reason = "ValidateDetectedFeatures: " + feature_error.message();
+      }
     }
   }
 
@@ -3481,12 +3521,22 @@ void AsyncStreamingProcessor::OnFinishedStream(
   // native module needs to be ready to use when the last finisher is done.
   const bool needs_finish = job_->DecrementAndCheckFinisherCount();
   if (!cache_hit && needs_finish) {
-    const bool failed = job_->new_native_module_->compilation_state()->failed();
+    bool failed = job_->new_native_module_->compilation_state()->failed();
+    std::string failure_msg;
+    if (failed) {
+      failure_msg = "CompilationState failed";
+    } else if (WasmError feature_error = ValidateDetectedFeatures(
+                   job_->detected_features_ |
+                   job_->new_native_module_->compilation_state()
+                       ->detected_features())) {
+      failed = true;
+      failure_msg = "OnFinishedStream: " + feature_error.message();
+    }
     final_native_module = GetWasmEngine()->UpdateNativeModuleCache(
         failed, job_->new_native_module_, isolate);
     owns_cache_entry_ = false;
     if (failed) {
-      job_->DoSync<AsyncCompileJob::Fail>("CompilationState failed");
+      job_->DoSync<AsyncCompileJob::Fail>(std::move(failure_msg));
       return;
     }
   }
