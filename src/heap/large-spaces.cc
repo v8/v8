@@ -125,8 +125,7 @@ AllocationResult OldLargeObjectSpace::AllocateRaw(LocalHeap* local_heap,
   LargePage* page = AllocateLargePage(object_size_in_bytes, executable, hint);
   if (page == nullptr) return AllocationResult::Failure();
   Tagged<HeapObject> object = page->GetObject();
-  if (v8_flags.sticky_mark_bits ||
-      heap()->incremental_marking()->black_allocation()) {
+  if (heap()->incremental_marking()->black_allocation()) {
     heap()->marking_state()->TryMarkAndAccountLiveBytes(object, object_size);
   }
   DCHECK_IMPLIES(heap()->incremental_marking()->black_allocation(),

@@ -99,8 +99,7 @@ void PagedSpaceBase::TearDown() {
     const auto mode = (id_ == NEW_SPACE || id_ == OLD_SPACE)
                           ? MemoryAllocator::FreeMode::kPool
                           : MemoryAllocator::FreeMode::kImmediately;
-    if (mode == MemoryAllocator::FreeMode::kPool &&
-        (is_marking || V8_ENABLE_STICKY_MARK_BITS_BOOL)) {
+    if (mode == MemoryAllocator::FreeMode::kPool && is_marking) {
       chunk->ClearLiveness();
     }
     heap()->memory_allocator()->Free(mode, chunk);
@@ -206,12 +205,8 @@ void PagedSpaceBase::RefineAllocatedBytesAfterSweeping(NormalPage* page) {
     if (identity() == NEW_SPACE) size_at_last_gc_ -= counter_diff;
     DecreaseAllocatedBytes(counter_diff, page);
     DCHECK_EQ(new_counter, accounting_stats_.AllocatedOnPage(page));
-    AdjustDifferenceInAllocatedBytes(counter_diff);
   }
-  if (!v8_flags.sticky_mark_bits) {
-    // With sticky mark-bits the counter is reset on unmarking.
-    page->SetLiveBytes(0);
-  }
+  page->SetLiveBytes(0);
 }
 
 NormalPage* PagedSpaceBase::RemovePageSafe(int size_in_bytes) {
@@ -226,10 +221,8 @@ void PagedSpaceBase::AddPageImpl(NormalPage* page) {
   DCHECK_NOT_NULL(page);
   CHECK(page->SweepingDone());
   page->set_owner(this);
-#ifndef V8_ENABLE_STICKY_MARK_BITS_BOOL
   DCHECK_IMPLIES(identity() == NEW_SPACE, page->Chunk()->IsToPage());
   DCHECK_IMPLIES(identity() != NEW_SPACE, !page->Chunk()->IsToPage());
-#endif
   memory_chunk_list_.PushBack(page);
   AccountCommitted(page->size());
   IncreaseCapacity(page->area_size());
@@ -244,9 +237,7 @@ size_t PagedSpaceBase::AddPage(NormalPage* page) {
 
 void PagedSpaceBase::RemovePage(NormalPage* page) {
   CHECK(page->SweepingDone());
-#ifndef V8_ENABLE_STICKY_MARK_BITS_BOOL
   DCHECK_IMPLIES(identity() == NEW_SPACE, page->Chunk()->IsToPage());
-#endif
   memory_chunk_list_.Remove(page);
   UnlinkFreeListCategories(page);
   // Pages are only removed from new space when they are promoted to old space
@@ -598,14 +589,6 @@ void OldSpace::RelinkQuarantinedPageFreeList(NormalPage* page,
             MemoryChunkLayout::AllocatableMemoryInMemoryChunk(OLD_SPACE));
   DecreaseAllocatedBytes(filler_size_on_page, page);
   RelinkFreeListCategories(page);
-}
-
-// -----------------------------------------------------------------------------
-// StickySpace implementation
-
-void StickySpace::AdjustDifferenceInAllocatedBytes(size_t diff) {
-  DCHECK_GE(allocated_old_size_, diff);
-  allocated_old_size_ -= diff;
 }
 
 }  // namespace internal

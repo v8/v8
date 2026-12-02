@@ -1735,9 +1735,6 @@ TNode<HeapObject> CodeStubAssembler::AllocateRaw(TNode<IntPtrT> size_in_bytes,
   }
 
   BIND(&out);
-  if (v8_flags.sticky_mark_bits && (flags & AllocationFlag::kOld)) {
-    CSA_DCHECK(this, IsMarked(result.value()));
-  }
   if (v8_flags.verify_write_barriers) {
     TNode<ExternalReference> last_young_allocation_address =
         IsolateField(IsolateFieldId::kLastYoungAllocation);
@@ -1797,13 +1794,8 @@ TNode<HeapObject> CodeStubAssembler::Allocate(TNode<IntPtrT> size_in_bytes,
   if (v8_flags.single_generation) flags |= AllocationFlag::kOld;
   bool const new_space = !(flags & AllocationFlag::kOld);
   if (!(flags & AllocationFlag::kDoubleAlignment)) {
-    TNode<HeapObject> heap_object =
-        OptimizedAllocate(size_in_bytes, new_space ? AllocationType::kYoung
-                                                   : AllocationType::kOld);
-    if (v8_flags.sticky_mark_bits && !new_space) {
-      CSA_DCHECK(this, IsMarked(heap_object));
-    }
-    return heap_object;
+    return OptimizedAllocate(size_in_bytes, new_space ? AllocationType::kYoung
+                                                      : AllocationType::kOld);
   }
   TNode<ExternalReference> top_address =
       IsolateField(new_space ? IsolateFieldId::kNewAllocationInfoTop
@@ -6203,7 +6195,7 @@ TNode<FixedArray> CodeStubAssembler::ExtractToFixedArray(
         to_kind, capacity, allocation_flags, var_target_map.value());
     var_result = to_elements;
 
-#if !defined(V8_ENABLE_SINGLE_GENERATION) && !V8_ENABLE_STICKY_MARK_BITS_BOOL
+#ifndef V8_ENABLE_SINGLE_GENERATION
 #ifdef DEBUG
     TNode<IntPtrT> object_word = BitcastTaggedToWord(to_elements);
     TNode<IntPtrT> object_page_header = MemoryChunkFromAddress(object_word);
@@ -6669,8 +6661,6 @@ void CodeStubAssembler::TrySkipWriteBarrier(TNode<Object> object,
   TNode<BoolT> may_need_write_barrier =
       IsPageFlagSet(BitcastTaggedToWord(object),
                     MemoryChunk::kPointersFromHereAreInterestingMask);
-  // TODO(olivf): Also skip the WB with V8_ENABLE_STICKY_MARK_BITS if the mark
-  // bit is set.
   GotoIf(may_need_write_barrier, if_needs_write_barrier);
 }
 
@@ -21935,45 +21925,6 @@ void CodeStubAssembler::StoreMathRandomState(
       state, offset + offsetof(MathRandom::State, s0), value.s0);
   StoreObjectFieldNoWriteBarrier<Uint64T>(
       state, offset + offsetof(MathRandom::State, s1), value.s1);
-}
-
-TNode<BoolT> CodeStubAssembler::IsMarked(TNode<Object> object) {
-  TNode<IntPtrT> cell;
-  TNode<IntPtrT> mask;
-  GetMarkBit(BitcastTaggedToWordForTagAndSmiBits(object), &cell, &mask);
-  // Marked only requires checking a single bit here.
-  return WordNotEqual(WordAnd(Load<IntPtrT>(cell), mask), IntPtrConstant(0));
-}
-
-void CodeStubAssembler::GetMarkBit(TNode<IntPtrT> object, TNode<IntPtrT>* cell,
-                                   TNode<IntPtrT>* mask) {
-  TNode<IntPtrT> page = BasePageFromAddress(object);
-  TNode<IntPtrT> bitmap =
-      IntPtrAdd(page, IntPtrConstant(MutablePage::MarkingBitmapOffset()));
-
-  {
-    // Temp variable to calculate cell offset in bitmap.
-    TNode<WordT> r0;
-    int shift = MarkingBitmap::kBitsPerCellLog2 + kTaggedSizeLog2 -
-                MarkingBitmap::kBytesPerCellLog2;
-    r0 = WordShr(object, IntPtrConstant(shift));
-    r0 = WordAnd(
-        r0,
-        IntPtrConstant((MemoryChunk::GetAlignmentMaskForAssembler() >> shift) &
-                       ~(MarkingBitmap::kBytesPerCell - 1)));
-    *cell = IntPtrAdd(bitmap, Signed(r0));
-  }
-  {
-    // Temp variable to calculate bit offset in cell.
-    TNode<WordT> r1;
-    r1 = WordShr(object, IntPtrConstant(kTaggedSizeLog2));
-    r1 =
-        WordAnd(r1, IntPtrConstant((1 << MarkingBitmap::kBitsPerCellLog2) - 1));
-    // It seems that LSB(e.g. cl) is automatically used, so no manual masking
-    // is needed. Uncomment the following line otherwise.
-    // WordAnd(r1, IntPtrConstant((1 << kBitsPerByte) - 1)));
-    *mask = WordShl(IntPtrConstant(1), r1);
-  }
 }
 
 // Word-to-Word32:

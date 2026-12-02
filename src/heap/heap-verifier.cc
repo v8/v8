@@ -151,10 +151,8 @@ void VerifyPointersVisitor::VerifyHeapObjectImpl(
   CHECK(IsValidHeapObject(heap_, heap_object));
   if (IsInaccessible(heap_object)) return;
   CHECK(IsMap(heap_object->map()));
-  // Heap::InToPage() is not available with sticky mark-bits.
-  CHECK_IMPLIES(
-      !v8_flags.sticky_mark_bits && HeapLayout::InYoungGeneration(heap_object),
-      Heap::InToPage(heap_object));
+  CHECK_IMPLIES(HeapLayout::InYoungGeneration(heap_object),
+                Heap::InToPage(heap_object));
 }
 
 void VerifyPointersVisitor::VerifyCodeObjectImpl(
@@ -482,9 +480,7 @@ void HeapVerification::VerifyPage(const BasePage* chunk_metadata) {
   const MemoryChunk* chunk = chunk_metadata->Chunk();
 
   CHECK(!current_chunk_.has_value());
-#ifndef V8_ENABLE_STICKY_MARK_BITS_BOOL
   CHECK(!chunk->IsFromPage());
-#endif
   CHECK(!chunk_metadata->will_be_promoted());
   CHECK(!chunk_metadata->is_quarantined());
   CHECK_EQ(chunk_metadata->is_evacuation_candidate(),
@@ -714,10 +710,9 @@ class OldToNewSlotVerifyingVisitor : public SlotVerifyingVisitor {
 
   bool ShouldHaveBeenRecorded(Tagged<HeapObject> host,
                               Tagged<MaybeObject> target) override {
-    // Heap::InToPage() is not available with sticky mark-bits.
-    CHECK_IMPLIES(!v8_flags.sticky_mark_bits && target.IsStrongOrWeak() &&
-                      HeapLayout::InYoungGeneration(target),
-                  Heap::InToPage(target));
+    CHECK_IMPLIES(
+        target.IsStrongOrWeak() && HeapLayout::InYoungGeneration(target),
+        Heap::InToPage(target));
     return target.IsStrongOrWeak() && HeapLayout::InYoungGeneration(target) &&
            !HeapLayout::InYoungGeneration(host);
   }
@@ -895,7 +890,7 @@ void HeapVerification::VerifyRememberedSetFor(Tagged<HeapObject> object) {
     CHECK_NULL(chunk->typed_slot_set<OLD_TO_NEW_BACKGROUND>());
   }
 
-  if (!v8_flags.sticky_mark_bits && HeapLayout::InYoungGeneration(object)) {
+  if (HeapLayout::InYoungGeneration(object)) {
     CHECK_NULL(chunk->slot_set<OLD_TO_NEW>());
     CHECK_NULL(chunk->typed_slot_set<OLD_TO_NEW>());
 

@@ -9,12 +9,6 @@
 #include "src/base/hashing.h"
 #include "src/init/isolate-group.h"
 
-#if V8_ENABLE_STICKY_MARK_BITS_BOOL
-#define UNREACHABLE_WITH_STICKY_MARK_BITS() UNREACHABLE()
-#else
-#define UNREACHABLE_WITH_STICKY_MARK_BITS()
-#endif
-
 namespace v8 {
 namespace internal {
 
@@ -93,16 +87,6 @@ class V8_EXPORT_PRIVATE MemoryChunk final {
     // space identity for these chunks.
     READ_ONLY_HEAP = 1u << 9,
 #endif  // !CONTIGUOUS_COMPRESSED_READ_ONLY_SPACE_BOOL
-
-#if V8_ENABLE_STICKY_MARK_BITS_BOOL
-    // Sticky markbits only: Used to mark chunks belonging to spaces that do not
-    // support young generation objects.
-    STICKY_MARK_BIT_CONTAINS_ONLY_OLD = 1u << 10,
-
-    // Sticky markbits only: Used in young generation checks. When sticky
-    // mark-bits are enabled and major GC in progress, treat all objects as old.
-    STICKY_MARK_BIT_IS_MAJOR_GC_IN_PROGRESS = 1u << 11,
-#endif
   };
 
   using MainThreadFlags = base::Flags<Flag, uintptr_t>;
@@ -131,12 +115,6 @@ class V8_EXPORT_PRIVATE MemoryChunk final {
       MainThreadFlags(READ_ONLY_HEAP) |
       MainThreadFlags(IN_WRITABLE_SHARED_SPACE);
 #endif  // !CONTIGUOUS_COMPRESSED_READ_ONLY_SPACE_BOOL
-
-#if V8_ENABLE_STICKY_MARK_BITS_BOOL
-  static constexpr MainThreadFlags kIsOnlyOldOrMajorGCInProgressMask =
-      MainThreadFlags(STICKY_MARK_BIT_CONTAINS_ONLY_OLD) |
-      MainThreadFlags(STICKY_MARK_BIT_IS_MAJOR_GC_IN_PROGRESS);
-#endif  // V8_ENABLE_STICKY_MARK_BITS_BOOL
 
   static constexpr Address BaseAddress(Address a) {
     // LINT.IfChange
@@ -206,17 +184,7 @@ class V8_EXPORT_PRIVATE MemoryChunk final {
     return GetFlags() & kIsBlackAllocatedOrWriteableSharedMask;
   }
 
-  V8_INLINE bool ContainsOnlyOldObjects() const {
-#if V8_ENABLE_STICKY_MARK_BITS_BOOL
-    DCHECK(v8_flags.sticky_mark_bits);
-    return IsFlagSet(STICKY_MARK_BIT_CONTAINS_ONLY_OLD);
-#else
-    UNREACHABLE();
-#endif
-  }
-
   V8_INLINE bool InYoungGeneration() const {
-    UNREACHABLE_WITH_STICKY_MARK_BITS();
     constexpr uintptr_t kYoungGenerationMask = FROM_PAGE | TO_PAGE;
     return GetFlags() & kYoungGenerationMask;
   }
@@ -240,14 +208,8 @@ class V8_EXPORT_PRIVATE MemoryChunk final {
     return ((GetFlags() & kSkipEvacuationSlotsRecordingMask) != 0);
   }
 
-  bool IsFromPage() const {
-    UNREACHABLE_WITH_STICKY_MARK_BITS();
-    return IsFlagSet(FROM_PAGE);
-  }
-  bool IsToPage() const {
-    UNREACHABLE_WITH_STICKY_MARK_BITS();
-    return IsFlagSet(TO_PAGE);
-  }
+  bool IsFromPage() const { return IsFlagSet(FROM_PAGE); }
+  bool IsToPage() const { return IsFlagSet(TO_PAGE); }
   bool IsLargePage() const { return IsFlagSet(LARGE_PAGE); }
   bool InNewSpace() const { return InYoungGeneration() && !IsLargePage(); }
   bool InNewSpaceBelowAgeMark() const {
@@ -255,14 +217,6 @@ class V8_EXPORT_PRIVATE MemoryChunk final {
   }
   bool InNewLargeObjectSpace() const {
     return InYoungGeneration() && IsLargePage();
-  }
-  bool IsOnlyOldOrMajorMarkingOn() const {
-#if V8_ENABLE_STICKY_MARK_BITS_BOOL
-    DCHECK(v8_flags.sticky_mark_bits);
-    return GetFlags() & kIsOnlyOldOrMajorGCInProgressMask;
-#else
-    UNREACHABLE();
-#endif
   }
   bool PointersToHereAreInteresting() const {
     return IsFlagSet(POINTERS_TO_HERE_ARE_INTERESTING);
@@ -369,6 +323,7 @@ class V8_EXPORT_PRIVATE MemoryChunk final {
   // For kMetadataPointerTableSizeMask, FlagsOffset(), MetadataIndexOffset(),
   // MetadataOffset().
   friend class CodeStubAssembler;
+  // For FlagsOffset().
   friend class MacroAssembler;
   template <typename Next>
   friend class compiler::turboshaft::AssemblerOpInterface;
@@ -408,7 +363,5 @@ struct hash<i::MemoryChunk*> {
 }  // namespace base
 
 }  // namespace v8
-
-#undef UNREACHABLE_WITH_STICKY_MARK_BITS
 
 #endif  // V8_HEAP_MEMORY_CHUNK_H_

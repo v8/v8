@@ -238,22 +238,9 @@ void MarkingVisitorBase<ConcreteVisitor>::VisitExternalPointer(
     space = shared_external_pointer_space_;
   } else {
     table = external_pointer_table_;
-    if constexpr (v8_flags.sticky_mark_bits.value()) {
-      // Everything is considered old during major GC.
-      DCHECK(!HeapLayout::InYoungGeneration(host));
-      if (handle == kNullExternalPointerHandle) return;
-      // The object may either be in young or old EPT.
-      if (table->Contains(heap_->young_external_pointer_space(), handle)) {
-        space = heap_->young_external_pointer_space();
-      } else {
-        DCHECK(table->Contains(heap_->old_external_pointer_space(), handle));
-        space = heap_->old_external_pointer_space();
-      }
-    } else {
-      space = HeapLayout::InYoungGeneration(host)
-                  ? heap_->young_external_pointer_space()
-                  : heap_->old_external_pointer_space();
-    }
+    space = HeapLayout::InYoungGeneration(host)
+                ? heap_->young_external_pointer_space()
+                : heap_->old_external_pointer_space();
   }
   table->Mark(space, handle, slot.address(), slot.tag_range());
   if (slot.tag_range() != kArrayBufferExtensionTag) {

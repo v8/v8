@@ -90,9 +90,7 @@ size_t YoungGenerationMarkingVisitor<marking_mode>::VisitEphemeronHashTable(
 template <YoungGenerationMarkingVisitationMode marking_mode>
 void YoungGenerationMarkingVisitor<marking_mode>::VisitExternalPointer(
     Tagged<HeapObject> host, ExternalPointerSlot slot) {
-  // With sticky mark-bits the host object was already marked (old).
-  DCHECK_IMPLIES(!v8_flags.sticky_mark_bits,
-                 HeapLayout::InYoungGeneration(host));
+  DCHECK(HeapLayout::InYoungGeneration(host));
   DCHECK(!slot.tag_range().IsEmpty());
   DCHECK(!IsSharedExternalPointerType(slot.tag_range()));
   Address maybe_extension = kNullAddress;

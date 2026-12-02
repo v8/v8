@@ -74,7 +74,7 @@ void MarkCompactCollector::RecordSlot(MemoryChunk* host_chunk,
   const MemoryChunk* value_chunk = MemoryChunk::FromHeapObject(value);
   if (!value_chunk->IsEvacuationCandidate() &&
       (!static_cast<bool>(kRecordYoung) ||
-       !HeapLayout::InYoungGeneration(value_chunk, value))) {
+       !HeapLayout::InYoungGeneration(value_chunk))) {
     return;
   }
 
@@ -84,7 +84,7 @@ void MarkCompactCollector::RecordSlot(MemoryChunk* host_chunk,
       SbxCast<const MutablePage>(value_chunk->Metadata(isolate));
 
   if (static_cast<bool>(kRecordYoung) &&
-      HeapLayout::InYoungGeneration(value_chunk, value)) {
+      HeapLayout::InYoungGeneration(value_chunk)) {
     RememberedSet<OLD_TO_NEW_BACKGROUND>::Insert<AccessMode::ATOMIC>(
         host_page, host_chunk->Offset(slot.address()));
   } else if (value_page->is_executable()) {

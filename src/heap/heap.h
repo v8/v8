@@ -145,7 +145,6 @@ class SharedSpace;
 class SharedTrustedLargeObjectSpace;
 class SharedTrustedSpace;
 class Space;
-class StickySpace;
 class StressScavengeObserver;
 class TimedHistogram;
 class TrustedLargeObjectSpace;
@@ -771,7 +770,6 @@ class Heap final {
   inline PagedNewSpace* paged_new_space() const;
   inline SemiSpaceNewSpace* semi_space_new_space() const;
   OldSpace* old_space() const { return old_space_; }
-  inline StickySpace* sticky_space() const;
   CodeSpace* code_space() const { return code_space_; }
   SharedSpace* shared_space() const { return shared_space_; }
   OldLargeObjectSpace* lo_space() const { return lo_space_; }
@@ -1688,9 +1686,6 @@ class Heap final {
   // over all objects.
   V8_EXPORT_PRIVATE void MakeHeapIterable(CompleteSweepingReason reason);
 
-  V8_EXPORT_PRIVATE void Unmark();
-  V8_EXPORT_PRIVATE void DeactivateMajorGCInProgressFlag();
-
   // Free all LABs in the heap.
   V8_EXPORT_PRIVATE void FreeLinearAllocationAreas();
 
@@ -1738,11 +1733,6 @@ class Heap final {
 
   HeapAllocator* allocator() { return heap_allocator_; }
   const HeapAllocator* allocator() const { return heap_allocator_; }
-
-  bool use_new_space() const {
-    DCHECK_IMPLIES(new_space(), !v8_flags.sticky_mark_bits);
-    return new_space() || v8_flags.sticky_mark_bits;
-  }
 
   bool IsNewSpaceAllowedToGrowAboveTargetCapacity() const;
 

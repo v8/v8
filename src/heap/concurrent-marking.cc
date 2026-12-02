@@ -555,7 +555,7 @@ V8_INLINE size_t ConcurrentMarking::RunMinorImpl(JobDelegate* delegate) {
 }
 
 void ConcurrentMarking::RunMinor(JobDelegate* delegate) {
-  DCHECK(heap_->use_new_space());
+  DCHECK_NOT_NULL(heap_->new_space());
   DCHECK_NOT_NULL(heap_->new_lo_space());
   uint8_t task_id = delegate->GetTaskId() + 1;
   DCHECK_LT(task_id, task_state_.size());

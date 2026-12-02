@@ -3885,11 +3885,6 @@ DEFINE_BOOL_READONLY(
     black_allocated_pages, V8_ENABLE_BLACK_ALLOCATED_PAGES_BOOL,
     "allocate non-young objects during incremental marking on separate pages")
 
-#define V8_ENABLE_STICKY_MARK_BITS_BOOL false
-DEFINE_BOOL_READONLY(
-    sticky_mark_bits, false,
-    "DEPRECATED. use sticky mark bits for separation of generations")
-
 #ifndef DEBUG
 #define V8_MINOR_MS_CONCURRENT_MARKING_MIN_CAPACITY_DEFAULT 8
 #else

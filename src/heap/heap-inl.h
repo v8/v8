@@ -234,15 +234,12 @@ void Heap::RegisterExternalString(Tagged<String> string) {
 }
 
 Address Heap::NewSpaceTop() {
-  return new_space_ || v8_flags.sticky_mark_bits
-             ? allocator()->new_space_allocator()->top()
-             : kNullAddress;
+  return new_space_ ? allocator()->new_space_allocator()->top() : kNullAddress;
 }
 
 Address Heap::NewSpaceLimit() {
-  return new_space_ || v8_flags.sticky_mark_bits
-             ? allocator()->new_space_allocator()->limit()
-             : kNullAddress;
+  return new_space_ ? allocator()->new_space_allocator()->limit()
+                    : kNullAddress;
 }
 
 // static
@@ -280,8 +277,7 @@ bool Heap::InToPage(Tagged<HeapObject> heap_object) {
 }
 
 bool Heap::InOldSpace(Tagged<Object> object) {
-  return old_space_->Contains(object) &&
-         (!v8_flags.sticky_mark_bits || !HeapLayout::InYoungGeneration(object));
+  return old_space_->Contains(object);
 }
 
 // static
@@ -381,11 +377,6 @@ PagedNewSpace* Heap::paged_new_space() const {
 
 SemiSpaceNewSpace* Heap::semi_space_new_space() const {
   return SemiSpaceNewSpace::From(new_space());
-}
-
-StickySpace* Heap::sticky_space() const {
-  DCHECK(v8_flags.sticky_mark_bits);
-  return StickySpace::From(old_space());
 }
 
 IgnoreLocalGCRequests::IgnoreLocalGCRequests(Heap* heap) : heap_(heap) {

@@ -11,7 +11,7 @@ V8 exploits the **generational hypothesis** (most allocated objects die shortly 
 | Collector | Target Space(s) | Primary Strategy | Trigger |
 | :--- | :--- | :--- | :--- |
 | **Scavenger** (Default Minor GC) | `SemiSpaceNewSpace` (`NEW_SPACE`), `NewLargeObjectSpace` | Parallel semi-space copying (`From-Space` to `To-Space` or promotion to `OldSpace`). | `NewSpace` allocation failure. |
-| **Minor Mark-Sweep (`MinorMS`)** | `PagedNewSpace` (`--minor-ms`) or `StickySpace` (`--sticky-mark-bits`) | Concurrent/parallel marking + non-copying page sweeping (with on-demand evacuation). | Young generation allocation limit. |
+| **Minor Mark-Sweep (`MinorMS`)** | `PagedNewSpace` (`--minor-ms`) | Concurrent/parallel marking + non-copying page sweeping (with on-demand evacuation). | Young generation allocation limit. |
 | **Major Mark-Sweep-Compact (`MarkCompactCollector`)** | Entire Isolate Heap (`NewSpace`, `OldSpace`, `CodeSpace`, `TrustedSpace`, `LargeObjectSpace`s, `CppHeap`) | Incremental/concurrent tri-color marking + parallel sweeping + selective page evacuation. | Old generation allocation limit, external memory pressure, idle tasks, or last-resort OOM recovery. |
 | **Shared Space GC** | `SharedSpace`, `SharedTrustedSpace`, `SharedLargeObjectSpace`, `SharedTrustedLargeObjectSpace` | Stop-the-world `GlobalSafepoint` across all client `Isolate`s in the `IsolateGroup` + Mark-Sweep-Compact. | `Heap::CollectGarbageShared` (`CollectSharedGarbage`) on shared allocation limit. |
 
@@ -31,7 +31,7 @@ The default young-generation collector uses Cheney-style copying collection para
    * **Young Large Objects (`NewLargeObjectSpace`)**: Never copied; surviving `LargePage`s are promoted in-place to `OldLargeObjectSpace`.
 
 ### 2. Minor Mark-Sweep (`MinorMS`, `src/heap/minor-mark-sweep.h`)
-When `--minor-ms` is enabled, `NewSpace` uses `PagedNewSpace` (or `StickySpace` under `--sticky-mark-bits`) instead of two copying semi-spaces:
+When `--minor-ms` is enabled, `NewSpace` uses `PagedNewSpace` instead of two copying semi-spaces:
 * **Marking**: Marks live young objects (concurrently and in parallel) starting from roots and `OLD_TO_NEW` remembered sets. Also records young objects holding `ExternalPointerTable` entries in the `SURVIVOR_TO_EXTERNAL_POINTER` remembered set.
 * **Page Promotion & Sweeping**: Pages with high live byte counts are promoted in-place to `OldSpace` by relinking their `NormalPage` metadata (and evacuating their `SURVIVOR_TO_EXTERNAL_POINTER` entries from the young EPT space to the old EPT space). Remaining young pages are swept in the background to rebuild free lists.
 

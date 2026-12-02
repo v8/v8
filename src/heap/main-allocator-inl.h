@@ -48,9 +48,6 @@ AllocationResult MainAllocator::AllocateFastUnaligned(
 
   MSAN_ALLOCATED_UNINITIALIZED_MEMORY(obj.address(), size_in_bytes.value());
 
-  DCHECK_IMPLIES(black_allocation_ == BlackAllocation::kAlwaysEnabled,
-                 space_heap()->marking_state()->IsMarked(obj));
-
   return AllocationResult::FromObject(obj);
 }
 
@@ -77,9 +74,6 @@ AllocationResult MainAllocator::AllocateFastAligned(
   }
 
   MSAN_ALLOCATED_UNINITIALIZED_MEMORY(obj.address(), size_in_bytes.value());
-
-  DCHECK_IMPLIES(black_allocation_ == BlackAllocation::kAlwaysEnabled,
-                 space_heap()->marking_state()->IsMarked(obj));
 
   return AllocationResult::FromObject(obj);
 }

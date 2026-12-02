@@ -73,7 +73,6 @@ V8 partitions the heap into specialized spaces (`AllocationSpace` enum in `src/c
 | :--- | :--- | :--- | :--- |
 | **`SemiSpaceNewSpace`** | `NEW_SPACE` | In-Sandbox (`MainCage`) | Default copying nursery for the [Scavenger](garbage-collection.md), split into two `SemiSpace`s (`to_space_` and `from_space_`). |
 | **`PagedNewSpace`** | `NEW_SPACE` | In-Sandbox (`MainCage`) | Non-copying paged nursery (`PagedSpaceForNewSpace`) used when Minor Mark-Sweep (`--minor-ms`) is enabled. |
-| **`StickySpace`** | `OLD_SPACE` | In-Sandbox (`MainCage`) | Unified young+old paged space (`StickySpace : public OldSpace`) used when `v8_flags.sticky_mark_bits` is enabled. Retains markbits after GC to distinguish old objects (marked) from newly allocated young objects (unmarked). |
 | **`OldSpace`** | `OLD_SPACE` | In-Sandbox (`MainCage`) | Tenured objects that survived young generation GC or were pretenured (`AllocationType::kOld`). Managed by Mark-Sweep-Compact (`MarkCompactCollector`). |
 | **`CodeSpace`** | `CODE_SPACE` | Outside Sandbox (`CodeRange`) | Executable `InstructionStream` objects (`W^X` protected via `RwxMemoryWriteScope`). Note that `Code` metadata objects live in `TrustedSpace`. |
 | **`TrustedSpace`** | `TRUSTED_SPACE` | Outside Sandbox (`TrustedCage`) | Security-sensitive `TrustedObject`s (`BytecodeArray`, `Code`, `ProtectedFixedArray`, `TrustedFixedArray`, `WasmTrustedInstanceData`, etc.). |

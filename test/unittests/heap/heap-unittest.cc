@@ -7734,7 +7734,7 @@ TEST_F(HeapTest, ScavengerShortcutFlatConsToThinString) {
   // Identical pre-GC references must always relocate to the same HeapObject.
   EXPECT_EQ(slots->get(0), slots->get(2));
 
-  if (!v8_flags.minor_ms && !v8_flags.sticky_mark_bits &&
+  if (!v8_flags.minor_ms &&
       !v8_flags.stress_scavenger_conservative_object_pinning) {
     for (int i = 0; i < 3; ++i) {
       EXPECT_EQ(slots->get(i), *canonical);

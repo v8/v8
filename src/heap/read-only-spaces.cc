@@ -160,11 +160,6 @@ MemoryChunk::MainThreadFlags ReadOnlyPage::InitialFlags() const {
 #if !CONTIGUOUS_COMPRESSED_READ_ONLY_SPACE_BOOL
   flags |= MemoryChunk::READ_ONLY_HEAP;
 #endif  // !CONTIGUOUS_COMPRESSED_READ_ONLY_SPACE_BOOL
-#if V8_ENABLE_STICKY_MARK_BITS_BOOL
-  if constexpr (v8_flags.sticky_mark_bits.value()) {
-    flags |= MemoryChunk::STICKY_MARK_BIT_CONTAINS_ONLY_OLD;
-  }
-#endif  // V8_ENABLE_STICKY_MARK_BITS_BOOL
   return flags;
 }
 

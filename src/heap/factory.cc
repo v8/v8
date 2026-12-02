@@ -1707,17 +1707,6 @@ DirectHandle<Context> Factory::NewFunctionContext(
   return direct_handle(context, isolate());
 }
 
-#if V8_SINGLE_GENERATION_BOOL
-#define DCHECK_NEWLY_ALLOCATED_OBJECT_IS_YOUNG(isolate, object)
-#elif V8_ENABLE_STICKY_MARK_BITS_BOOL
-#define DCHECK_NEWLY_ALLOCATED_OBJECT_IS_YOUNG(isolate, object)             \
-  DCHECK_IMPLIES(!isolate->heap()->incremental_marking()->IsMajorMarking(), \
-                 HeapLayout::InYoungGeneration(object))
-#else
-#define DCHECK_NEWLY_ALLOCATED_OBJECT_IS_YOUNG(isolate, object) \
-  DCHECK(HeapLayout::InYoungGeneration(object))
-#endif
-
 DirectHandle<Context> Factory::NewCatchContext(
     DirectHandle<Context> previous, DirectHandle<ScopeInfo> scope_info,
     DirectHandle<Object> thrown_object) {
@@ -1729,7 +1718,8 @@ DirectHandle<Context> Factory::NewCatchContext(
       isolate()->catch_context_map(), Context::SizeFor(variadic_part_length),
       variadic_part_length, AllocationType::kYoung);
   DisallowGarbageCollection no_gc;
-  DCHECK_NEWLY_ALLOCATED_OBJECT_IS_YOUNG(isolate(), context);
+  DCHECK_IMPLIES(!v8_flags.single_generation,
+                 HeapLayout::InYoungGeneration(context));
   context->set_scope_info(*scope_info, SKIP_WRITE_BARRIER);
   context->set_previous(*previous, SKIP_WRITE_BARRIER);
   context->SetNoCell(Context::THROWN_OBJECT_INDEX, *thrown_object,
@@ -1751,7 +1741,8 @@ Handle<Context> Factory::NewDebugEvaluateContext(
                     Context::SizeFor(variadic_part_length),
                     variadic_part_length, AllocationType::kYoung);
   DisallowGarbageCollection no_gc;
-  DCHECK_NEWLY_ALLOCATED_OBJECT_IS_YOUNG(isolate(), context);
+  DCHECK_IMPLIES(!v8_flags.single_generation,
+                 HeapLayout::InYoungGeneration(context));
   context->set_scope_info(*scope_info, SKIP_WRITE_BARRIER);
   context->set_previous(*previous, SKIP_WRITE_BARRIER);
   context->set_extension(*ext, SKIP_WRITE_BARRIER);
@@ -1772,7 +1763,8 @@ Handle<Context> Factory::NewWithContext(DirectHandle<Context> previous,
       isolate()->with_context_map(), Context::SizeFor(variadic_part_length),
       variadic_part_length, AllocationType::kYoung);
   DisallowGarbageCollection no_gc;
-  DCHECK_NEWLY_ALLOCATED_OBJECT_IS_YOUNG(isolate(), context);
+  DCHECK_IMPLIES(!v8_flags.single_generation,
+                 HeapLayout::InYoungGeneration(context));
   context->set_scope_info(*scope_info, SKIP_WRITE_BARRIER);
   context->set_previous(*previous, SKIP_WRITE_BARRIER);
   context->set_extension(*extension, SKIP_WRITE_BARRIER);
@@ -1788,7 +1780,8 @@ DirectHandle<Context> Factory::NewBlockContext(
       isolate()->block_context_map(), Context::SizeFor(variadic_part_length),
       variadic_part_length, AllocationType::kYoung);
   DisallowGarbageCollection no_gc;
-  DCHECK_NEWLY_ALLOCATED_OBJECT_IS_YOUNG(isolate(), context);
+  DCHECK_IMPLIES(!v8_flags.single_generation,
+                 HeapLayout::InYoungGeneration(context));
   context->set_scope_info(*scope_info, SKIP_WRITE_BARRIER);
   context->set_previous(*previous, SKIP_WRITE_BARRIER);
   return direct_handle(context, isolate());
@@ -1801,7 +1794,8 @@ DirectHandle<Context> Factory::NewBuiltinContext(
       isolate()->function_context_map(), Context::SizeFor(variadic_part_length),
       variadic_part_length, AllocationType::kYoung);
   DisallowGarbageCollection no_gc;
-  DCHECK_NEWLY_ALLOCATED_OBJECT_IS_YOUNG(isolate(), context);
+  DCHECK_IMPLIES(!v8_flags.single_generation,
+                 HeapLayout::InYoungGeneration(context));
   context->set_scope_info(read_only_roots().empty_scope_info(),
                           SKIP_WRITE_BARRIER);
   context->set_previous(*native_context, SKIP_WRITE_BARRIER);
@@ -2862,7 +2856,8 @@ Handle<JSObject> Factory::CopyJSObjectWithAllocationSite(
       allocator()->AllocateRawWith<HeapAllocator::kRetryOrFail>(
           object_size, AllocationType::kYoung);
 
-  DCHECK_NEWLY_ALLOCATED_OBJECT_IS_YOUNG(isolate(), raw_clone);
+  DCHECK_IMPLIES(!v8_flags.single_generation,
+                 HeapLayout::InYoungGeneration(raw_clone));
 
   Heap::CopyBlock(raw_clone.address(), source->address(),
                   SafeHeapObjectSize(static_cast<uint32_t>(object_size)));

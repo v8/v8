@@ -282,18 +282,11 @@ class V8_EXPORT_PRIVATE WriteBarrier final {
                                                   HeapObjectSlot slot,
                                                   Tagged<HeapObject> value,
                                                   WriteBarrierMode mode);
-  static inline void CombinedWriteBarrierInternalForStickyMarkbits(
-      Tagged<HeapObject> host, HeapObjectSlot slot, Tagged<HeapObject> value,
-      WriteBarrierMode mode);
   // Either marking is on, or we are dealing with an old (non-shared) to
   // young/shared write.
   V8_NOINLINE V8_PRESERVE_MOST static void CombinedWriteBarrierInternalSlow(
       Tagged<HeapObject> host, MemoryChunk* host_chunk, HeapObjectSlot slot,
       Tagged<HeapObject> value, MemoryChunk* value_chunk);
-  V8_NOINLINE V8_PRESERVE_MOST static void
-  CombinedGenerationalAndSharedBarrierSlow(Tagged<HeapObject> object,
-                                           Address slot,
-                                           Tagged<HeapObject> value);
   V8_NOINLINE V8_PRESERVE_MOST static void
   CombinedGenerationalAndSharedBarrierSlow(const LocalHeap* local_heap,
                                            Tagged<HeapObject> object,

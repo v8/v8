@@ -959,7 +959,6 @@ class YoungGenerationConservativeStackVisitor
     DCHECK_NE(isolate->heap()->ConservativeStackScanningModeForMinorGC(),
               Heap::StackScanMode::kNone);
     DCHECK(!v8_flags.minor_ms);
-    DCHECK(!v8_flags.sticky_mark_bits);
     DCHECK(std::all_of(
         isolate_->heap()->semi_space_new_space()->to_space().begin(),
         isolate_->heap()->semi_space_new_space()->to_space().end(),

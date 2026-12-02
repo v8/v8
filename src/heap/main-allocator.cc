@@ -7,7 +7,6 @@
 #include <optional>
 
 #include "src/base/logging.h"
-#include "src/base/strong-alias.h"
 #include "src/common/globals.h"
 #include "src/execution/vm-state-inl.h"
 #include "src/execution/vm-state.h"
@@ -27,20 +26,7 @@
 namespace v8 {
 namespace internal {
 
-constexpr MainAllocator::BlackAllocation MainAllocator::ComputeBlackAllocation(
-    MainAllocator::IsNewGeneration is_new_generation) {
-  if (is_new_generation == kNewGeneration) {
-    return BlackAllocation::kAlwaysDisabled;
-  }
-  if (v8_flags.sticky_mark_bits) {
-    // Allocate black on all non-young spaces.
-    return BlackAllocation::kAlwaysEnabled;
-  }
-  return BlackAllocation::kEnabledOnMarking;
-}
-
 MainAllocator::MainAllocator(LocalHeap* local_heap, SpaceWithLinearArea* space,
-                             IsNewGeneration is_new_generation,
                              LinearAllocationArea* allocation_info)
     : local_heap_(local_heap),
       isolate_heap_(local_heap->heap()),
@@ -49,7 +35,6 @@ MainAllocator::MainAllocator(LocalHeap* local_heap, SpaceWithLinearArea* space,
                                                   : &owned_allocation_info_),
       allocator_policy_(space->CreateAllocatorPolicy(this)),
       supports_extending_lab_(allocator_policy_->SupportsExtendingLAB()),
-      black_allocation_(ComputeBlackAllocation(is_new_generation)),
       young_pending_allocations_(
           space->identity() == NEW_SPACE
               ? isolate_heap_->young_pending_allocations()
@@ -70,7 +55,6 @@ MainAllocator::MainAllocator(Heap* heap, SpaceWithLinearArea* space, InGCTag)
       allocation_info_(&owned_allocation_info_),
       allocator_policy_(space->CreateAllocatorPolicy(this)),
       supports_extending_lab_(false),
-      black_allocation_(BlackAllocation::kAlwaysDisabled),
       young_pending_allocations_(nullptr) {
   DCHECK(!allocation_counter_.has_value());
   DCHECK(!linear_area_original_data_.has_value());
@@ -104,10 +88,10 @@ AllocationResult MainAllocator::AllocateRawForceAlignmentForTesting(
 }
 
 bool MainAllocator::IsBlackAllocationEnabled() const {
-  if (black_allocation_ == BlackAllocation::kAlwaysDisabled) return false;
-  if (black_allocation_ == BlackAllocation::kAlwaysEnabled) return true;
-  DCHECK_EQ(black_allocation_, BlackAllocation::kEnabledOnMarking);
-  return space_heap()->incremental_marking()->black_allocation();
+  // Use the space heap to check whether black allocation is enabled. For shared
+  // space this might be different from the LocalHeap's heap.
+  return identity() != NEW_SPACE && !in_gc() &&
+         space_heap()->incremental_marking()->black_allocation();
 }
 
 void MainAllocator::AddAllocationObserver(AllocationObserver* observer) {

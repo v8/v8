@@ -1255,26 +1255,6 @@ void MacroAssembler::RecordWrite(Register object, Register slot_address,
     // The indirect pointer write barrier is only enabled during marking.
     JumpIfNotMarking(&done);
   } else {
-#if V8_ENABLE_STICKY_MARK_BITS_BOOL
-    DCHECK(!AreAliased(kScratchRegister, object, slot_address, value));
-    Label stub_call;
-
-    JumpIfMarking(&stub_call);
-
-    // Save the slot_address in the xmm scratch register.
-    movq(kScratchDoubleReg, slot_address);
-    Register scratch0 = slot_address;
-    CheckMarkBit(object, kScratchRegister, scratch0, carry, &done);
-#if CONTIGUOUS_COMPRESSED_READ_ONLY_SPACE_BOOL
-    JumpIfUnsignedLessThan(value, kContiguousReadOnlyReservationSize, &done);
-#else   // !CONTIGUOUS_COMPRESSED_READ_ONLY_SPACE_BOOL
-    CheckPageFlag(value, kScratchRegister, MemoryChunk::kIsInReadOnlyHeapMask,
-                  not_zero, &done, Label::kFar);
-#endif  // !CONTIGUOUS_COMPRESSED_READ_ONLY_SPACE_BOOL
-    CheckMarkBit(value, kScratchRegister, scratch0, carry, &done);
-    movq(slot_address, kScratchDoubleReg);
-    bind(&stub_call);
-#else   // !V8_ENABLE_STICKY_MARK_BITS_BOOL
     CheckPageFlag(value,
                   value,  // Used as scratch.
                   MemoryChunk::kPointersToHereAreInterestingMask, zero, &done,
@@ -1284,7 +1264,6 @@ void MacroAssembler::RecordWrite(Register object, Register slot_address,
                   value,  // Used as scratch.
                   MemoryChunk::kPointersFromHereAreInterestingMask, zero, &done,
                   Label::kFar);
-#endif  // !V8_ENABLE_STICKY_MARK_BITS_BOOL
   }
 
   if (slot.contains_direct_pointer()) {
@@ -5334,55 +5313,6 @@ void MacroAssembler::PreCheckSkippedWriteBarrier(Register object,
 
   // Slow path: Potentially check more cases in C++.
   bind(&not_ok);
-}
-
-void MacroAssembler::CheckMarkBit(Register object, Register scratch0,
-                                  Register scratch1, Condition cc,
-                                  Label* condition_met,
-                                  Label::Distance condition_met_distance) {
-  ASM_CODE_COMMENT(this);
-  DCHECK(cc == carry || cc == not_carry);
-  DCHECK(!AreAliased(object, scratch0, scratch1));
-
-  // Computing cell.
-  MemoryChunkHeaderFromObject(object, scratch0);
-#ifdef V8_ENABLE_SANDBOX
-  movl(scratch0, Operand(scratch0, MemoryChunk::MetadataIndexOffset()));
-  andl(scratch0,
-       Immediate(MemoryChunkConstants::kMetadataPointerTableSizeMask));
-  shll(scratch0, Immediate(kSystemPointerSizeLog2));
-  LoadAddress(scratch1,
-              ExternalReference::memory_chunk_metadata_table_address());
-  movq(scratch0, Operand(scratch1, scratch0, times_1, 0));
-#else   // !V8_ENABLE_SANDBOX
-  movq(scratch0, Operand(scratch0, MemoryChunk::MetadataOffset()));
-#endif  // !V8_ENABLE_SANDBOX
-  if (v8_flags.slow_debug_code) {
-    Push(object);
-    movq(scratch1, Operand(scratch0, BasePage::AreaStartOffset()));
-    MemoryChunkHeaderFromObject(scratch1, scratch1);
-    MemoryChunkHeaderFromObject(object, object);
-    cmpq(object, scratch1);
-    Check(equal, AbortReason::kMetadataAreaStartDoesNotMatch);
-    Pop(object);
-  }
-  addq(scratch0, Immediate(MutablePage::MarkingBitmapOffset()));
-
-  movq(scratch1, object);
-  andq(scratch1, Immediate(MemoryChunk::GetAlignmentMaskForAssembler()));
-  // It's important not to fold the next two shifts.
-  shrq(scratch1, Immediate(kTaggedSizeLog2 + MarkingBitmap::kBitsPerCellLog2));
-  shlq(scratch1, Immediate(kBitsPerByteLog2));
-  addq(scratch0, scratch1);
-
-  // Computing mask.
-  movq(scratch1, object);
-  andq(scratch1, Immediate(MemoryChunk::GetAlignmentMaskForAssembler()));
-  shrq(scratch1, Immediate(kTaggedSizeLog2));
-  andq(scratch1, Immediate(MarkingBitmap::kBitIndexMask));
-  btq(Operand(scratch0, 0), scratch1);
-
-  j(cc, condition_met, condition_met_distance);
 }
 
 void MacroAssembler::ComputeCodeStartAddress(Register dst) {

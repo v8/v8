@@ -251,8 +251,6 @@ struct MarkingHelper final : public AllStatic {
 
   // Returns whether an object should be marked and if so also returns the
   // worklist that must be used to do so.
-  //
-  //  Can be used with full GC and young GC using sticky markbits.
   static V8_INLINE std::optional<WorklistTarget> ShouldMarkObject(
       Heap* heap, Tagged<HeapObject> object);
 
@@ -275,8 +273,6 @@ struct MarkingHelper final : public AllStatic {
       Tagged<HeapObject> object);
 
   // Convenience helper around marking and pushing an object.
-  //
-  //  Can be used with full GC and young GC using sticky markbits.
   template <typename MarkingState>
   static V8_INLINE bool TryMarkAndPush(
       Heap* heap, MarkingWorklists::Local* marking_worklist,

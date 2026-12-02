@@ -459,10 +459,6 @@ class OutOfLineRecordWrite final : public OutOfLineCode {
     DCHECK(!AreAliased(value, scratch0, scratch1));
   }
 
-#if V8_ENABLE_STICKY_MARK_BITS_BOOL
-  Label* stub_call() { return &stub_call_; }
-#endif  // V8_ENABLE_STICKY_MARK_BITS_BOOL
-
   void Generate() final {
     // When storing an indirect pointer, the value will always be a
     // full/decompressed pointer.
@@ -474,31 +470,9 @@ class OutOfLineRecordWrite final : public OutOfLineCode {
     // No need to check value page flags with the indirect pointer write barrier
     // because the value is always an ExposedTrustedObject.
     if (mode_ != RecordWriteMode::kValueIsTrustedPointer) {
-#if V8_ENABLE_STICKY_MARK_BITS_BOOL
-      // TODO(333906585): Optimize this path.
-      Label stub_call_with_decompressed_value;
-#if CONTIGUOUS_COMPRESSED_READ_ONLY_SPACE_BOOL
-      __ JumpIfUnsignedLessThan(value_, kContiguousReadOnlyReservationSize,
-                                exit());
-#else   // !CONTIGUOUS_COMPRESSED_READ_ONLY_SPACE_BOOL
-      __ CheckPageFlag(value_, scratch0_, MemoryChunk::kIsInReadOnlyHeapMask,
-                       not_zero, exit());
-#endif  // !CONTIGUOUS_COMPRESSED_READ_ONLY_SPACE_BOOL
-      __ CheckMarkBit(value_, scratch0_, scratch1_, carry, exit());
-      __ jmp(&stub_call_with_decompressed_value);
-
-      __ bind(&stub_call_);
-      if (COMPRESS_POINTERS_BOOL &&
-          mode_ != RecordWriteMode::kValueIsTrustedPointer) {
-        __ DecompressTagged(value_, value_);
-      }
-
-      __ bind(&stub_call_with_decompressed_value);
-#else   // !V8_ENABLE_STICKY_MARK_BITS_BOOL
       __ CheckPageFlag(value_, scratch0_,
                        MemoryChunk::kPointersToHereAreInterestingMask, zero,
                        exit());
-#endif  // !V8_ENABLE_STICKY_MARK_BITS_BOOL
     }
 
     __ leaq(scratch1_, operand_);
@@ -545,9 +519,6 @@ class OutOfLineRecordWrite final : public OutOfLineCode {
   Zone* zone_;
   TrustedPointerTag trusted_pointer_tag_;
   const bool needs_stack_padding_;
-#if V8_ENABLE_STICKY_MARK_BITS_BOOL
-  Label stub_call_;
-#endif  // V8_ENABLE_STICKY_MARK_BITS_BOOL
 };
 
 class OutOfLineVerifySkippedWriteBarrier final : public OutOfLineCode {
@@ -2300,10 +2271,6 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
       if (mode > RecordWriteMode::kValueIsPointer) {
         __ JumpIfSmi(value, ool->exit());
       }
-#if V8_ENABLE_STICKY_MARK_BITS_BOOL
-      __ JumpIfMarking(ool->stub_call());
-      __ CheckMarkBit(object, scratch0, scratch1, carry, ool->entry());
-#else   // !V8_ENABLE_STICKY_MARK_BITS_BOOL
       static_assert(WriteBarrier::kUninterestingPagesCanBeSkipped);
       if (mode == RecordWriteMode::kValueIsMap) {
         // Maps are never allocated in the young generation, so storing a map
@@ -2317,7 +2284,6 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
                          MemoryChunk::kPointersFromHereAreInterestingMask,
                          not_zero, ool->entry());
       }
-#endif  // !V8_ENABLE_STICKY_MARK_BITS_BOOL
       __ bind(ool->exit());
       break;
     }
@@ -7676,15 +7642,10 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
           this, object, i.MemoryOperand(1), written_value, scratch0, scratch1,
           RecordWriteMode::kValueIsAny, DetermineStubCallMode());
       __ JumpIfSmi(written_value, ool->exit());
-#if V8_ENABLE_STICKY_MARK_BITS_BOOL
-      __ JumpIfMarking(ool->stub_call());
-      __ CheckMarkBit(object, scratch0, scratch1, carry, ool->entry());
-#else   // !V8_ENABLE_STICKY_MARK_BITS_BOOL
       static_assert(WriteBarrier::kUninterestingPagesCanBeSkipped);
       __ CheckPageFlag(object, scratch0,
                        MemoryChunk::kPointersFromHereAreInterestingMask,
                        not_zero, ool->entry());
-#endif  // !V8_ENABLE_STICKY_MARK_BITS_BOOL
       __ bind(ool->exit());
       break;
     }
@@ -7771,15 +7732,10 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
             RecordWriteMode::kValueIsAny, DetermineStubCallMode());
         __ j(not_equal, ool->exit());
         __ JumpIfSmi(written_value, ool->exit());
-#if V8_ENABLE_STICKY_MARK_BITS_BOOL
-        __ JumpIfMarking(ool->stub_call());
-        __ CheckMarkBit(object, scratch0, scratch1, carry, ool->entry());
-#else   // !V8_ENABLE_STICKY_MARK_BITS_BOOL
         static_assert(WriteBarrier::kUninterestingPagesCanBeSkipped);
         __ CheckPageFlag(object, scratch0,
                          MemoryChunk::kPointersFromHereAreInterestingMask,
                          not_zero, ool->entry());
-#endif  // !V8_ENABLE_STICKY_MARK_BITS_BOOL
         __ bind(ool->exit());
       }
 

@@ -37,17 +37,12 @@ void HeapAllocator::Setup() {
     spaces_[i] = heap_->space(i);
   }
 
-  if ((heap_->new_space() || v8_flags.sticky_mark_bits) &&
-      local_heap_->is_main_thread()) {
+  if (heap_->new_space() && local_heap_->is_main_thread()) {
     LinearAllocationArea* const new_allocation_info =
         &heap_->isolate()->isolate_data()->new_allocation_info();
     young_pending_allocations_ = heap_->young_pending_allocations();
-    new_space_allocator_.emplace(
-        local_heap_,
-        v8_flags.sticky_mark_bits
-            ? static_cast<SpaceWithLinearArea*>(heap_->sticky_space())
-            : static_cast<SpaceWithLinearArea*>(heap_->new_space()),
-        MainAllocator::kNewGeneration, new_allocation_info);
+    new_space_allocator_.emplace(local_heap_, heap_->new_space(),
+                                 new_allocation_info);
   }
 
   if (local_heap_->is_main_thread()) {
@@ -63,23 +58,18 @@ void HeapAllocator::Setup() {
           ? &heap_->isolate()->isolate_data()->old_allocation_info()
           : nullptr;
   old_space_allocator_.emplace(local_heap_, heap_->old_space(),
-                               MainAllocator::kOldGeneration,
                                old_allocation_info);
 
-  trusted_space_allocator_.emplace(local_heap_, heap_->trusted_space(),
-                                   MainAllocator::kOldGeneration);
-  code_space_allocator_.emplace(local_heap_, heap_->code_space(),
-                                MainAllocator::kOldGeneration);
+  trusted_space_allocator_.emplace(local_heap_, heap_->trusted_space());
+  code_space_allocator_.emplace(local_heap_, heap_->code_space());
 
   if (heap_->isolate()->has_shared_space()) {
     shared_space_allocator_.emplace(local_heap_,
-                                    heap_->shared_allocation_space(),
-                                    MainAllocator::kOldGeneration);
+                                    heap_->shared_allocation_space());
     shared_lo_space_ = heap_->shared_lo_allocation_space();
 
     shared_trusted_space_allocator_.emplace(
-        local_heap_, heap_->shared_trusted_allocation_space(),
-        MainAllocator::kOldGeneration);
+        local_heap_, heap_->shared_trusted_allocation_space());
     shared_trusted_lo_space_ = heap_->shared_trusted_lo_allocation_space();
   }
 }

@@ -170,13 +170,6 @@ void VerifyRememberedSetsAfterEvacuation(Heap* heap,
     // No support for trusted-to-shared-trusted typed slots.
     DCHECK_NULL((chunk->typed_slot_set<TRUSTED_TO_SHARED_TRUSTED>()));
   }
-
-  if (v8_flags.sticky_mark_bits) {
-    OldGenerationMemoryChunkIterator::ForAll(heap, [](MutablePage* chunk) {
-      DCHECK(!chunk->ContainsSlots<OLD_TO_NEW>());
-      DCHECK(!chunk->ContainsSlots<OLD_TO_NEW_BACKGROUND>());
-    });
-  }
 }
 #endif  // DEBUG
 

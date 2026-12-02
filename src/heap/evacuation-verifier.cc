@@ -108,9 +108,8 @@ void EvacuationVerifier::VerifyEvacuation(PagedSpaceBase* space) {
 
 void EvacuationVerifier::VerifyHeapObjectImpl(Tagged<HeapObject> heap_object) {
   if (!ShouldVerifyObject(heap_object)) return;
-  CHECK_IMPLIES(
-      !v8_flags.sticky_mark_bits && HeapLayout::InYoungGeneration(heap_object),
-      Heap::InToPage(heap_object));
+  CHECK_IMPLIES(HeapLayout::InYoungGeneration(heap_object),
+                Heap::InToPage(heap_object));
   CHECK(!MarkCompactCollector::IsOnEvacuationCandidate(heap_object));
 }
 

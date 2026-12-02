@@ -138,7 +138,6 @@ void String::MakeThin(IsolateT* isolate,
   DCHECK_IMPLIES(initial_shape.IsShared(), isolate->has_active_deserializer());
 
   bool may_contain_recorded_slots = initial_shape.IsIndirect();
-#if !V8_ENABLE_STICKY_MARK_BITS_BOOL
   // Recorded slots never live on young-generation pages, so for a young string
   // there is nothing to remove. Checking that here lets
   // Heap::NotifyObjectSizeChange() skip its call to
@@ -149,7 +148,6 @@ void String::MakeThin(IsolateT* isolate,
       HeapLayout::InYoungGeneration(Tagged(this))) {
     may_contain_recorded_slots = false;
   }
-#endif
   int old_size = SizeFromMap(initial_map);
   ReadOnlyRoots roots(isolate);
   Tagged<Map> target_map = internalized->IsOneByteRepresentation()

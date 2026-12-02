@@ -29,8 +29,7 @@ class HeapLayout final : public AllStatic {
   static V8_INLINE bool InYoungGeneration(Tagged<HeapObject> object);
   static V8_INLINE bool InYoungGeneration(Tagged<MaybeObject> object);
   static V8_INLINE bool InYoungGeneration(const HeapObject* object);
-  static V8_INLINE bool InYoungGeneration(const MemoryChunk* chunk,
-                                          Tagged<HeapObject> object);
+  static V8_INLINE bool InYoungGeneration(const MemoryChunk* chunk);
 
   // Returns whether `object` is in a writable shared space. The is agnostic to
   // how the shared space itself is managed.
@@ -52,9 +51,6 @@ class HeapLayout final : public AllStatic {
                                                      Tagged<HeapObject> dest);
 
  private:
-  V8_EXPORT_PRIVATE static bool InYoungGenerationForStickyMarkbits(
-      const MemoryChunk* chunk, Tagged<HeapObject> object);
-
   V8_EXPORT_PRIVATE static void CheckYoungGenerationConsistency(
       const MemoryChunk* chunk);
 };
@@ -88,10 +84,6 @@ class TrustedHeapLayout final : public AllStatic {
   static V8_INLINE bool InWritableSharedSpace(Tagged<HeapObject> object);
   static V8_INLINE bool InWritableSharedSpace(const Isolate* isolate,
                                               Tagged<HeapObject> object);
-
- private:
-  V8_EXPORT_PRIVATE static bool InYoungGenerationForStickyMarkbits(
-      Tagged<HeapObject> object);
 };
 
 }  // namespace v8::internal

@@ -28,13 +28,9 @@ bool CastTraits<ReadOnly<T>>::AllowFrom(Tagged<HeapObject> value) {
 }
 
 // static
-bool HeapLayout::InYoungGeneration(const MemoryChunk* chunk,
-                                   Tagged<HeapObject> object) {
+bool HeapLayout::InYoungGeneration(const MemoryChunk* chunk) {
   if constexpr (v8_flags.single_generation.value()) {
     return false;
-  }
-  if constexpr (v8_flags.sticky_mark_bits.value()) {
-    return InYoungGenerationForStickyMarkbits(chunk, object);
   }
   const bool in_young_generation = chunk->InYoungGeneration();
 #ifdef DEBUG
@@ -61,7 +57,7 @@ bool HeapLayout::InYoungGeneration(Tagged<MaybeObject> object) {
 
 // static
 bool HeapLayout::InYoungGeneration(Tagged<HeapObject> object) {
-  return InYoungGeneration(MemoryChunk::FromHeapObject(object), object);
+  return InYoungGeneration(MemoryChunk::FromHeapObject(object));
 }
 
 // static
@@ -116,9 +112,6 @@ bool TrustedHeapLayout::InYoungGeneration(Tagged<HeapObject> object) {
 #ifdef V8_ENABLE_SANDBOX
   if constexpr (v8_flags.single_generation.value()) {
     return false;
-  }
-  if constexpr (v8_flags.sticky_mark_bits.value()) {
-    return InYoungGenerationForStickyMarkbits(object);
   }
   const AllocationSpace owner_identity =
       BasePage::FromHeapObject(object)->owner_identity();

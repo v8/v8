@@ -8492,8 +8492,7 @@ static void ResetWeakHandle(bool global_gc) {
     i::DisableConservativeStackScanningScopeForTesting no_stack_scanning(
         i::Isolate::Current()->heap());
 
-    if (global_gc || i::v8_flags.single_generation ||
-        i::v8_flags.sticky_mark_bits) {
+    if (global_gc || i::v8_flags.single_generation) {
       i::InvokeAtomicMajorGC(i::Isolate::Current());
     } else {
       i::InvokeMinorGC(i::Isolate::Current());

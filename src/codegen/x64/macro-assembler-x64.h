@@ -157,10 +157,6 @@ class V8_EXPORT_PRIVATE MacroAssembler
   void CheckPageFlag(V8_REG_IN Register object, V8_REG_SCRATCH Register scratch,
                      int mask, Condition cc, V8_ASM_BRANCH Label* condition_met,
                      Label::Distance condition_met_distance = Label::kFar);
-  void CheckMarkBit(V8_REG_IN Register object, V8_REG_SCRATCH Register scratch0,
-                    V8_REG_SCRATCH Register scratch1, Condition cc,
-                    V8_ASM_BRANCH Label* condition_met,
-                    Label::Distance condition_met_distance = Label::kFar);
   void JumpIfMarking(V8_ASM_BRANCH Label* is_marking,
                      Label::Distance condition_met_distance = Label::kFar);
   void JumpIfNotMarking(V8_ASM_BRANCH Label* not_marking,

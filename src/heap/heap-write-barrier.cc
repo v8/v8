@@ -362,15 +362,13 @@ int WriteBarrier::SharedFromCode(Isolate* isolate, Address raw_host,
 
 // static
 bool WriteBarrier::PageFlagsAreConsistent(Tagged<HeapObject> object) {
-  if (!v8_flags.sticky_mark_bits) {
-    BasePage* metadata = BasePage::FromHeapObject(Isolate::Current(), object);
-    MemoryChunk* chunk = MemoryChunk::FromHeapObject(object);
-    AllocationSpace identity = metadata->owner()->identity();
+  BasePage* metadata = BasePage::FromHeapObject(Isolate::Current(), object);
+  MemoryChunk* chunk = MemoryChunk::FromHeapObject(object);
+  AllocationSpace identity = metadata->owner()->identity();
 
-    // Generation consistency.
-    CHECK_EQ(identity == NEW_SPACE || identity == NEW_LO_SPACE,
-             chunk->InYoungGeneration());
-  }
+  // Generation consistency.
+  CHECK_EQ(identity == NEW_SPACE || identity == NEW_LO_SPACE,
+           chunk->InYoungGeneration());
   return true;
 }
 
@@ -411,13 +409,6 @@ void WriteBarrier::CombinedGenerationalAndSharedEphemeronBarrierSlow(
     DCHECK(!HeapLayout::InWritableSharedSpace(table));
     SharedHeapBarrierSlow(isolate, table, slot);
   }
-}
-
-// static
-void WriteBarrier::CombinedGenerationalAndSharedBarrierSlow(
-    Tagged<HeapObject> object, Address slot, Tagged<HeapObject> value) {
-  CombinedGenerationalAndSharedBarrierSlow(LocalHeap::Current(), object, slot,
-                                           value);
 }
 
 // static

@@ -379,8 +379,6 @@ class V8_EXPORT_PRIVATE ExternalPointerTable
   uint32_t SweepAndCompact(Space* space, Counters* counters);
   uint32_t Sweep(Space* space, Counters* counters);
 
-  inline bool Contains(Space* space, ExternalPointerHandle handle) const;
-
   // Verifies that all entries in the given space are valid.
   //
   // In practice, this means that every active entry must point to a valid
