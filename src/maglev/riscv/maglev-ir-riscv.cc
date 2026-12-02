@@ -106,7 +106,7 @@ void Int32IncrementWithOverflow::GenerateCode(MaglevAssembler* masm,
   Label* fail = __ GetDeoptLabel(this, DeoptimizeReason::kOverflow);
   __ RecordComment("-- Jump to eager deopt");
   __ MacroAssembler::Branch(fail, less, scratch, Operand(value));
-  __ Mv(out, scratch);
+  __ Move(out, scratch);
 
   // Output register must not be a register input into the eager deopt info.
   DCHECK_REGLIST_EMPTY(RegList{out} &
@@ -131,7 +131,7 @@ void Int32DecrementWithOverflow::GenerateCode(MaglevAssembler* masm,
   Label* fail = __ GetDeoptLabel(this, DeoptimizeReason::kOverflow);
   __ RecordComment("-- Jump to eager deopt");
   __ MacroAssembler::Branch(fail, greater, scratch, Operand(value));
-  __ Mv(out, scratch);
+  __ Move(out, scratch);
 
   // Output register must not be a register input into the eager deopt info.
   DCHECK_REGLIST_EMPTY(RegList{out} &
@@ -211,7 +211,7 @@ void RestLength::GenerateCode(MaglevAssembler* masm,
   __ Sub64(length, length, Operand(formal_parameter_count() + 1));
   __ MacroAssembler::Branch(&done, greater_equal, length, Operand(zero_reg),
                             Label::Distance::kNear);
-  __ Mv(length, zero_reg);
+  __ Move(length, zero_reg);
   __ bind(&done);
   __ UncheckedSmiTagInt32(length);
 }
@@ -460,7 +460,7 @@ void Int32Divide::GenerateCode(MaglevAssembler* masm,
   __ Div32(out, left, right);
   __ Jump(&done);
   __ bind(&is_zero);
-  __ mv(out, zero_reg);
+  __ Move(out, zero_reg);
   __ bind(&done);
 }
 

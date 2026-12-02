@@ -151,7 +151,7 @@ TEST_F(MacroAssemblerTest, BranchAndLinkLongBackwardJalBoundary) {
     masm.Ret();
     masm.bind(&entry);
     masm.li(a0, 1);
-    masm.Mv(t0, ra);
+    masm.Move(t0, ra);
 
     const int padding = kJalBackwardRange - (masm.pc_offset() - target.pos());
     CHECK_GE(padding, 0);
@@ -162,7 +162,7 @@ TEST_F(MacroAssemblerTest, BranchAndLinkLongBackwardJalBoundary) {
     CHECK_EQ(target.pos() + kJalBackwardRange, masm.pc_offset());
 
     masm.Call(&target);
-    masm.Mv(ra, t0);
+    masm.Move(ra, t0);
     masm.li(a0, 42);
     masm.Ret();
   });

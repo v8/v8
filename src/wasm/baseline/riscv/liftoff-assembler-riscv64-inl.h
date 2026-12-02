@@ -535,7 +535,7 @@ inline void AtomicBinop(LiftoffAssembler* lasm, Register dst_addr,
     word = pinned.set(lasm->GetUnusedRegister(kGpReg, pinned)).gp();
     shift = pinned.set(lasm->GetUnusedRegister(kGpReg, pinned)).gp();
     Register addr = pinned.set(lasm->GetUnusedRegister(kGpReg, pinned)).gp();
-    __ mv(addr, actual_addr);
+    __ MacroAssembler::Move(addr, actual_addr);
     if (offset_reg != no_reg || offset_imm != 0) {
       temps.Include(actual_addr);
     }
@@ -707,7 +707,7 @@ inline void AtomicBinop(LiftoffAssembler* lasm, Register dst_addr,
         __ xor_(temp, result_reg, value.gp());
         break;
       case Binop::kExchange:
-        __ mv(temp, value.gp());
+        __ MacroAssembler::Move(temp, value.gp());
         break;
     }
     switch (type.value()) {
@@ -736,7 +736,7 @@ inline void AtomicBinop(LiftoffAssembler* lasm, Register dst_addr,
     __ bnez(store_result, &retry);
   }
   if (result_reg != result.gp()) {
-    __ mv(result.gp(), result_reg);
+    __ MacroAssembler::Move(result.gp(), result_reg);
   }
 
   DCHECK_IMPLIES(trapping_load_pc != nullptr,
@@ -753,7 +753,7 @@ inline void AtomicBinop(LiftoffAssembler* lasm, Register dst_addr,
     if (trapping_load_pc) *trapping_load_pc = __ pc_offset();        \
     __ load_linked(result, MemOperand(temp0, 0));                    \
     __ BranchShort(&exit, ne, expected, Operand(result));            \
-    __ mv(temp2, new_value);                                         \
+    __ MacroAssembler::Move(temp2, new_value);                       \
     __ store_conditional(temp2, MemOperand(temp0, 0));               \
     __ BranchShort(&compare_exchange, ne, temp2, Operand(zero_reg)); \
     __ bind(&exit);                                                  \
@@ -2272,7 +2272,7 @@ void LiftoffAssembler::CallCWithStackBuffer(
   // Pass a pointer to the buffer with the arguments to the C function.
   // On RISC-V, the first argument is passed in {a0}.
   constexpr Register kFirstArgReg = a0;
-  mv(kFirstArgReg, sp);
+  MacroAssembler::Move(kFirstArgReg, sp);
 
   // Now call the C function.
   constexpr int kNumCCallArgs = 1;

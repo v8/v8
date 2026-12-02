@@ -1304,7 +1304,7 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
       }
       break;
     case kArchRootPointer:
-      __ mv(i.OutputRegister(), kRootRegister);
+      __ Move(i.OutputRegister(), kRootRegister);
       break;
     case kArchTruncateDoubleToI:
       __ TruncateDoubleToI(isolate(), zone(), i.OutputRegister(),
@@ -5100,7 +5100,7 @@ void CodeGenerator::AssembleArchBoolean(Instruction* instr,
         if (condition == kNotOverflow) {
           __ li(result, 1);
         } else {
-          __ mv(result, zero_reg);
+          __ Move(result, zero_reg);
         }
       }
       return;
@@ -6124,7 +6124,7 @@ void CodeGenerator::AssembleSwap(InstructionOperand* source,
       if (source->IsRegister()) {
         Register temp = kScratchReg;
         Register src = g.ToRegister(source);
-        __ mv(temp, src);
+        __ Move(temp, src);
         // Like AssembleMove, never load a 32-bit stack slot into a Word32
         // register with a 64-bit load: the register must keep the riscv64
         // sign-extension invariant even if the slot's upper half is dirty.

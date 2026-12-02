@@ -182,7 +182,7 @@ inline void push(LiftoffAssembler* assm, LiftoffRegister reg, ValueKind kind) {
   }
 }
 
-inline Register EnsureNoAlias(Assembler* assm, Register reg,
+inline Register EnsureNoAlias(MacroAssembler* assm, Register reg,
                               LiftoffRegister must_not_alias,
                               UseScratchRegisterScope* temps) {
   if (reg != must_not_alias.low_gp() && reg != must_not_alias.high_gp())
@@ -190,7 +190,7 @@ inline Register EnsureNoAlias(Assembler* assm, Register reg,
   Register tmp = temps->Acquire();
   DCHECK_NE(must_not_alias.low_gp(), tmp);
   DCHECK_NE(must_not_alias.high_gp(), tmp);
-  assm->mv(tmp, reg);
+  assm->Move(tmp, reg);
   return tmp;
 }
 }  // namespace liftoff
@@ -331,7 +331,7 @@ void LiftoffAssembler::Load(LiftoffRegister dst, Register src_addr,
       break;
     case LoadType::kI64Load8U:
       Lbu(dst.low_gp(), src_op);
-      mv(dst.high_gp(), zero_reg);
+      MacroAssembler::Move(dst.high_gp(), zero_reg);
       break;
     case LoadType::kI32Load8S:
       Lb(dst.gp(), src_op);
@@ -345,7 +345,7 @@ void LiftoffAssembler::Load(LiftoffRegister dst, Register src_addr,
       break;
     case LoadType::kI64Load16U:
       Lhu(dst.low_gp(), src_op);
-      mv(dst.high_gp(), zero_reg);
+      MacroAssembler::Move(dst.high_gp(), zero_reg);
       break;
     case LoadType::kI32Load16S:
       Lh(dst.gp(), src_op);
@@ -356,7 +356,7 @@ void LiftoffAssembler::Load(LiftoffRegister dst, Register src_addr,
       break;
     case LoadType::kI64Load32U:
       Lw(dst.low_gp(), src_op);
-      mv(dst.high_gp(), zero_reg);
+      MacroAssembler::Move(dst.high_gp(), zero_reg);
       break;
     case LoadType::kI64Load32S:
       Lw(dst.low_gp(), src_op);
@@ -457,7 +457,7 @@ inline Register CalculateActualAddress(LiftoffAssembler* lasm,
                                        Register result_reg = no_reg) {
   if (offset_reg == no_reg && offset_imm == 0) {
     if (result_reg == addr_reg || result_reg == no_reg) return addr_reg;
-    lasm->mv(result_reg, addr_reg);
+    lasm->MacroAssembler::Move(result_reg, addr_reg);
     return result_reg;
   }
   if (result_reg == no_reg) result_reg = temps.Acquire();
@@ -486,9 +486,9 @@ inline void AtomicBinop64(LiftoffAssembler* lasm, Register dst_addr,
   UseScratchRegisterScope temps(lasm);
   liftoff::CalculateActualAddress(lasm, temps, dst_addr, offset_reg, offset_imm,
                                   kScratchReg);
-  __ Mv(kCArgRegs[1], value.low_gp());
-  __ Mv(kCArgRegs[2], value.high_gp());
-  __ Mv(kCArgRegs[0], kScratchReg);
+  __ MacroAssembler::Move(kCArgRegs[1], value.low_gp());
+  __ MacroAssembler::Move(kCArgRegs[2], value.high_gp());
+  __ MacroAssembler::Move(kCArgRegs[0], kScratchReg);
   __ MultiPush(kJSCallerSaved - c_params - result_list);
   __ PrepareCallCFunction(3, 0, kScratchReg);
   ExternalReference extern_func_ref;
@@ -516,8 +516,8 @@ inline void AtomicBinop64(LiftoffAssembler* lasm, Register dst_addr,
   }
   __ CallCFunction(extern_func_ref, 3, 0);
   __ MultiPop(kJSCallerSaved - c_params - result_list);
-  __ Mv(result.low_gp(), kReturnRegister0);
-  __ Mv(result.high_gp(), kReturnRegister1);
+  __ MacroAssembler::Move(result.low_gp(), kReturnRegister0);
+  __ MacroAssembler::Move(result.high_gp(), kReturnRegister1);
   __ MultiPop(c_params - result_list);
   return;
 }
@@ -603,7 +603,7 @@ inline void AtomicBinop(LiftoffAssembler* lasm, Register dst_addr,
       __ xor_(temp, result_reg, value_reg);
       break;
     case Binop::kExchange:
-      __ mv(temp, value_reg);
+      __ MacroAssembler::Move(temp, value_reg);
       break;
   }
   switch (type.value()) {
@@ -612,14 +612,14 @@ inline void AtomicBinop(LiftoffAssembler* lasm, Register dst_addr,
       __ sync();
       __ sb(temp, actual_addr, 0);
       __ sync();
-      __ mv(store_result, zero_reg);
+      __ MacroAssembler::Move(store_result, zero_reg);
       break;
     case StoreType::kI64Store16:
     case StoreType::kI32Store16:
       __ sync();
       __ sh(temp, actual_addr, 0);
       __ sync();
-      __ mv(store_result, zero_reg);
+      __ MacroAssembler::Move(store_result, zero_reg);
       break;
     case StoreType::kI64Store32:
     case StoreType::kI32Store:
@@ -635,12 +635,12 @@ inline void AtomicBinop(LiftoffAssembler* lasm, Register dst_addr,
       case StoreType::kI64Store8:
       case StoreType::kI64Store16:
       case StoreType::kI64Store32:
-        __ mv(result.low_gp(), result_reg);
+        __ MacroAssembler::Move(result.low_gp(), result_reg);
         break;
       case StoreType::kI32Store8:
       case StoreType::kI32Store16:
       case StoreType::kI32Store:
-        __ mv(result.gp(), result_reg);
+        __ MacroAssembler::Move(result.gp(), result_reg);
         break;
       default:
         UNREACHABLE();
@@ -789,7 +789,8 @@ void LiftoffAssembler::AtomicAdd(Register dst_addr, Register offset_reg,
     Register actual_addr = liftoff::CalculateActualAddress(
         this, temps, dst_addr, offset_reg, offset_imm);
     if (type.value() == StoreType::kI64Store32) {
-      mv(result.high_gp(), zero_reg);  // High word of result is always 0.
+      MacroAssembler::Move(result.high_gp(),
+                           zero_reg);  // High word of result is always 0.
       result = result.low();
       value = value.low();
     }
@@ -819,7 +820,7 @@ void LiftoffAssembler::AtomicSub(Register dst_addr, Register offset_reg,
     Register actual_addr = liftoff::CalculateActualAddress(
         this, temps, dst_addr, offset_reg, offset_imm);
     if (type.value() == StoreType::kI64Store32) {
-      mv(result.high_gp(), zero_reg);
+      MacroAssembler::Move(result.high_gp(), zero_reg);
       result = result.low();
       value = value.low();
     }
@@ -849,7 +850,7 @@ void LiftoffAssembler::AtomicAnd(Register dst_addr, Register offset_reg,
     Register actual_addr = liftoff::CalculateActualAddress(
         this, temps, dst_addr, offset_reg, offset_imm);
     if (type.value() == StoreType::kI64Store32) {
-      mv(result.high_gp(), zero_reg);
+      MacroAssembler::Move(result.high_gp(), zero_reg);
       result = result.low();
       value = value.low();
     }
@@ -877,7 +878,7 @@ void LiftoffAssembler::AtomicOr(Register dst_addr, Register offset_reg,
     Register actual_addr = liftoff::CalculateActualAddress(
         this, temps, dst_addr, offset_reg, offset_imm);
     if (type.value() == StoreType::kI64Store32) {
-      mv(result.high_gp(), zero_reg);
+      MacroAssembler::Move(result.high_gp(), zero_reg);
       result = result.low();
       value = value.low();
     }
@@ -906,7 +907,7 @@ void LiftoffAssembler::AtomicXor(Register dst_addr, Register offset_reg,
     Register actual_addr = liftoff::CalculateActualAddress(
         this, temps, dst_addr, offset_reg, offset_imm);
     if (type.value() == StoreType::kI64Store32) {
-      mv(result.high_gp(), zero_reg);
+      MacroAssembler::Move(result.high_gp(), zero_reg);
       result = result.low();
       value = value.low();
     }
@@ -936,7 +937,7 @@ void LiftoffAssembler::AtomicExchange(Register dst_addr, Register offset_reg,
     Register actual_addr = liftoff::CalculateActualAddress(
         this, temps, dst_addr, offset_reg, offset_imm);
     if (type.value() == StoreType::kI64Store32) {
-      mv(result.high_gp(), zero_reg);
+      MacroAssembler::Move(result.high_gp(), zero_reg);
       result = result.low();
       value = value.low();
     }
@@ -1010,20 +1011,20 @@ void LiftoffAssembler::AtomicCompareExchange(
     RegList result_list = {result.low_gp(), result.high_gp()};
     MultiPush(c_params - result_list);
 
-    Mv(a1, expected.low_gp());
-    Mv(a2, expected.high_gp());
-    Mv(a3, new_value.low_gp());
-    Mv(a4, new_value.high_gp());
-    Mv(a0, actual_addr);
+    MacroAssembler::Move(a1, expected.low_gp());
+    MacroAssembler::Move(a2, expected.high_gp());
+    MacroAssembler::Move(a3, new_value.low_gp());
+    MacroAssembler::Move(a4, new_value.high_gp());
+    MacroAssembler::Move(a0, actual_addr);
 
     MultiPush(kJSCallerSaved - c_params - result_list);
     PrepareCallCFunction(5, 0, kScratchReg);
     CallCFunction(ExternalReference::atomic_pair_compare_exchange_function(), 5,
                   0);
     MultiPop(kJSCallerSaved - c_params - result_list);
-    Mv(kScratchReg, kReturnRegister1);
-    Mv(result.low_gp(), kReturnRegister0);
-    Mv(result.high_gp(), kScratchReg);
+    MacroAssembler::Move(kScratchReg, kReturnRegister1);
+    MacroAssembler::Move(result.low_gp(), kReturnRegister0);
+    MacroAssembler::Move(result.high_gp(), kScratchReg);
     MultiPop(c_params - result_list);
     return;
   }
@@ -1379,7 +1380,8 @@ void LiftoffAssembler::emit_i64_clz(LiftoffRegister dst, LiftoffRegister src) {
   AddWord(dst.low_gp(), dst.low_gp(), Operand(32));
 
   bind(&done);
-  mv(dst.high_gp(), zero_reg);  // High word of result is always 0.
+  MacroAssembler::Move(dst.high_gp(),
+                       zero_reg);  // High word of result is always 0.
 }
 
 void LiftoffAssembler::emit_i64_ctz(LiftoffRegister dst, LiftoffRegister src) {
@@ -1396,7 +1398,8 @@ void LiftoffAssembler::emit_i64_ctz(LiftoffRegister dst, LiftoffRegister src) {
   AddWord(dst.low_gp(), dst.low_gp(), Operand(32));
 
   bind(&done);
-  mv(dst.high_gp(), zero_reg);  // High word of result is always 0.
+  MacroAssembler::Move(dst.high_gp(),
+                       zero_reg);  // High word of result is always 0.
 }
 
 bool LiftoffAssembler::emit_i64_popcnt(LiftoffRegister dst,
@@ -1408,7 +1411,7 @@ bool LiftoffAssembler::emit_i64_popcnt(LiftoffRegister dst,
   MacroAssembler::Popcnt32(dst.high_gp(), src2, kScratchReg);
   // Now add the two into the lower dst reg and clear the higher dst reg.
   AddWord(dst.low_gp(), dst.low_gp(), dst.high_gp());
-  mv(dst.high_gp(), zero_reg);
+  MacroAssembler::Move(dst.high_gp(), zero_reg);
   return true;
 }
 
@@ -1873,7 +1876,7 @@ void LiftoffAssembler::emit_i64_signextend_i16(LiftoffRegister dst,
 
 void LiftoffAssembler::emit_i64_signextend_i32(LiftoffRegister dst,
                                                LiftoffRegister src) {
-  mv(dst.low_gp(), src.low_gp());
+  MacroAssembler::Move(dst.low_gp(), src.low_gp());
   srai(dst.high_gp(), src.low_gp(), 31);
 }
 
@@ -1961,22 +1964,22 @@ void LiftoffAssembler::emit_i64_set_cond(Condition cond, Register dst,
   Branch(&low, eq, lhs.high_gp(), Operand(rhs.high_gp()));
 
   Branch(&cont, cond, lhs.high_gp(), Operand(rhs.high_gp()));
-  mv(tmp, zero_reg);
+  MacroAssembler::Move(tmp, zero_reg);
   Branch(&cont);
 
   bind(&low);
   if (unsigned_cond == cond) {
     Branch(&cont, cond, lhs.low_gp(), Operand(rhs.low_gp()));
-    mv(tmp, zero_reg);
+    MacroAssembler::Move(tmp, zero_reg);
   } else {
     Label lt_zero;
     Branch(&lt_zero, lt, lhs.high_gp(), Operand(zero_reg));
     Branch(&cont, unsigned_cond, lhs.low_gp(), Operand(rhs.low_gp()));
-    mv(tmp, zero_reg);
+    MacroAssembler::Move(tmp, zero_reg);
     Branch(&cont);
     bind(&lt_zero);
     Branch(&cont, unsigned_cond, rhs.low_gp(), Operand(lhs.low_gp()));
-    mv(tmp, zero_reg);
+    MacroAssembler::Move(tmp, zero_reg);
     Branch(&cont);
   }
   bind(&cont);
@@ -2311,7 +2314,7 @@ void LiftoffAssembler::CallCWithStackBuffer(
   // Pass a pointer to the buffer with the arguments to the C function.
   // On RISC-V, the first argument is passed in {a0}.
   constexpr Register kFirstArgReg = a0;
-  mv(kFirstArgReg, sp);
+  MacroAssembler::Move(kFirstArgReg, sp);
 
   // Now call the C function.
   constexpr int kNumCCallArgs = 1;

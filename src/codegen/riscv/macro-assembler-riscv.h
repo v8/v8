@@ -662,7 +662,6 @@ class V8_EXPORT_PRIVATE MacroAssembler : public MacroAssemblerBase {
   DEFINE_INSTRUCTION(Ror)
 
   DEFINE_INSTRUCTION3(Li)
-  DEFINE_INSTRUCTION2(Mv)
 
 #undef DEFINE_INSTRUCTION
 #undef DEFINE_INSTRUCTION2
@@ -818,7 +817,12 @@ class V8_EXPORT_PRIVATE MacroAssembler : public MacroAssemblerBase {
 
 #if V8_TARGET_ARCH_RISCV64
   void SignExtendWord(Register rd, Register rs) {
-    if (rd == rs && IsRvcReg(rs) && CpuFeatures::IsSupported(ZCB)) {
+    // c_sext_w is c.addiw rd, 0 (base C), which sign-extends the low 32 bits
+    // of any register except x0. Unlike the ZCB c.zext.w form it is not
+    // limited to the RVC register subset (x8-x15), so gate on RVC and rd != x0
+    // rather than IsRvcReg + ZCB. rd == rs is required because c.addiw is
+    // destructive (rd = rd + imm); sext.w rd, rs with rd != rs stays 4 bytes.
+    if (rd == rs && rd != zero_reg && CpuFeatures::IsSupported(RVC)) {
       c_sext_w(rd);
     } else {
       sext_w(rd, rs);
@@ -1056,7 +1060,13 @@ class V8_EXPORT_PRIVATE MacroAssembler : public MacroAssemblerBase {
   inline void Move(Register dst, Tagged<Smi> smi) { li(dst, Operand(smi)); }
 
   inline void Move(Register dst, Register src) {
-    if (dst != src) {
+    if (dst == src) return;
+    // Compress a register-to-register move to c.mv when RVC is available and
+    // neither register is x0; otherwise emit the 4-byte mv (addi). c.mv is
+    // base C, so this works on both RV32 and RV64.
+    if (CpuFeatures::IsSupported(RVC) && dst != zero_reg && src != zero_reg) {
+      c_mv(dst, src);
+    } else {
       mv(dst, src);
     }
   }

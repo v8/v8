@@ -233,7 +233,7 @@ void RegExpMacroAssemblerRISCV::CallIsCharacterInRangeArray(
   static const int kNumArguments = 3;
   __ PrepareCallCFunction(kNumArguments, a0);
 
-  __ mv(a0, current_character());
+  __ Move(a0, current_character());
   __ li(a1, Operand(GetOrAddRangeArray(ranges)));
   __ li(a2, Operand(ExternalReference::isolate_address(isolate())));
 
@@ -360,9 +360,9 @@ void RegExpMacroAssemblerRISCV::CheckNotBackReferenceIgnoreCase(
     // Address of start of capture.
     __ AddWord(a0, a0, Operand(end_of_input_address()));
     // Length of capture.
-    __ mv(a2, a1);
+    __ Move(a2, a1);
     // Save length in callee-save register for use on return.
-    __ mv(s3, a1);
+    __ Move(s3, a1);
     // Address of current input position.
     __ AddWord(a1, current_input_offset(), Operand(end_of_input_address()));
     if (read_backward) {
@@ -835,7 +835,7 @@ DirectHandle<HeapObject> RegExpMacroAssemblerRISCV::GetCode(
   __ MultiPush(argument_registers);
   static_assert(kSuccessfulCapturesOffset ==
                 kInputStringOffset - kSystemPointerSize);
-  __ mv(a0, zero_reg);
+  __ Move(a0, zero_reg);
   __ push(a0);  // Make room for success counter and initialize it to 0.
   static_assert(kStringStartMinusOneOffset ==
                 kSuccessfulCapturesOffset - kSystemPointerSize);
@@ -1015,7 +1015,7 @@ DirectHandle<HeapObject> RegExpMacroAssemblerRISCV::GetCode(
         __ LoadWord(a3, register_location(i + 1));
         if (i == 0 && global_with_zero_length_check()) {
           // Keep capture start in a4 for the zero-length check later.
-          __ mv(s3, a2);
+          __ Move(s3, a2);
         }
         if (mode() == UC16) {
           __ srai(a2, a2, 1);
@@ -1101,7 +1101,7 @@ DirectHandle<HeapObject> RegExpMacroAssemblerRISCV::GetCode(
     PopRegExpBasePointer(backtrack_stackpointer(), a2);
   }
   // Skip sp past regexp registers and local variables..
-  __ mv(sp, frame_pointer());
+  __ Move(sp, frame_pointer());
 
   // Restore registers fp..s11 and return (restoring ra to pc).
   __ MultiPop(registers_to_retain | ra);
@@ -1162,7 +1162,7 @@ DirectHandle<HeapObject> RegExpMacroAssemblerRISCV::GetCode(
     // with a stack-overflow exception.
     __ BranchShort(&exit_with_exception, eq, a0, Operand(zero_reg));
     // Otherwise use return value as new stack pointer.
-    __ mv(backtrack_stackpointer(), a0);
+    __ Move(backtrack_stackpointer(), a0);
     // Restore saved registers and continue.
     SafeReturn();
   }
@@ -1333,14 +1333,14 @@ void RegExpMacroAssemblerRISCV::CallCheckStackGuardState(Register scratch,
   int stack_alignment = base::OS::ActivationFrameAlignment();
 
   // Align the stack pointer and save the original sp value on the stack.
-  __ mv(scratch, sp);
+  __ Move(scratch, sp);
   __ SubWord(sp, sp, Operand(kSystemPointerSize));
   DCHECK(base::bits::IsPowerOfTwo(stack_alignment));
   __ And(sp, sp, Operand(-stack_alignment));
   __ StoreWord(scratch, MemOperand(sp));
 
   __ li(a3, extra_space);
-  __ mv(a2, frame_pointer());
+  __ Move(a2, frame_pointer());
   // InstructionStream of self.
   __ li(a1, Operand(masm_->CodeObject()), CONSTANT_SIZE);
 
@@ -1359,7 +1359,7 @@ void RegExpMacroAssemblerRISCV::CallCheckStackGuardState(Register scratch,
   // [sp + 0] - first word reserved for return value.
 
   // a0 will point to the return address, placed by DirectCEntry.
-  __ mv(a0, sp);
+  __ Move(a0, sp);
 
   ExternalReference stack_guard_check =
       ExternalReference::re_check_stack_guard_state();

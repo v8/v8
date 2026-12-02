@@ -918,7 +918,7 @@ static void Generate_JSEntryTrampolineHelper(MacroAssembler* masm,
     __ Push(a2);
 
     // Check if we have enough stack space to push all arguments.
-    __ mv(a6, a4);
+    __ Move(a6, a4);
     Generate_CheckStackOverflow(masm, a6, a0, s2);
 
     // Copy arguments to the stack.
@@ -1795,7 +1795,7 @@ void NewImplicitReceiver(MacroAssembler* masm) {
   __ Push(a0, a1, a3);
   __ CallBuiltin(Builtin::kFastNewObject);
   // Save result.
-  __ mv(implicit_receiver, a0);
+  __ Move(implicit_receiver, a0);
   __ Pop(a0, a1, a3);
   __ SmiUntag(a0);
 
@@ -2167,7 +2167,13 @@ namespace {
 
 void Generate_OSREntry(MacroAssembler* masm, Register entry_address,
                        Operand offset = Operand(0)) {
-  __ AddWord(ra, entry_address, offset);
+  if (offset.IsImmediate() && offset.rmode() == RelocInfo::NO_INFO &&
+      offset.immediate() == 0) {
+    // A zero offset is just a register move; let Move compress it to c.mv.
+    __ Move(ra, entry_address);
+  } else {
+    __ AddWord(ra, entry_address, offset);
+  }
   // And "return" to the OSR entry point of the function.
   __ Ret();
 }
@@ -2663,14 +2669,14 @@ void Generate_AllocateSpaceAndShiftExistingArguments(
                      scratch2));
   Register old_sp = scratch1;
   Register new_space = scratch2;
-  __ mv(old_sp, sp);
+  __ Move(old_sp, sp);
   __ slli(new_space, count, kSystemPointerSizeLog2);
   __ SubWord(sp, sp, Operand(new_space));
 
   Register end = scratch2;
   Register value = scratch3;
   Register dest = pointer_to_new_space_out;
-  __ mv(dest, sp);
+  __ Move(dest, sp);
   __ CalcScaledAddress(end, old_sp, argc_in_out, kSystemPointerSizeLog2);
   Label loop, done;
   __ Branch(&done, ge, old_sp, Operand(end));
@@ -3316,7 +3322,7 @@ void Builtins::Generate_WasmLiftoffFrameSetup(MacroAssembler* masm) {
   __ Push(kWasmImplicitArgRegister, func_index, zero_reg);
   __ Move(cp, Smi::zero());
   __ CallRuntime(Runtime::kWasmAllocateFeedbackVector, 3);
-  __ mv(vector, kReturnRegister0);
+  __ Move(vector, kReturnRegister0);
 
   // Restore registers and frame type.
   __ Pop(ra);
@@ -3464,8 +3470,8 @@ void SwitchToTheCentralStackIfNeeded(MacroAssembler* masm, Register argc_input,
                                      Register argv_input) {
   using ER = ExternalReference;
 
-  __ mv(kSwitchFlagRegister, zero_reg);
-  __ mv(kOldSPRegister, sp);
+  __ Move(kSwitchFlagRegister, zero_reg);
+  __ Move(kOldSPRegister, sp);
 
   // Using x2-x4 as temporary registers, because they will be rewritten
   // before exiting to native code anyway.
@@ -3484,10 +3490,10 @@ void SwitchToTheCentralStackIfNeeded(MacroAssembler* masm, Register argc_input,
     __ Push(argc_input, target_input, argv_input);
     __ PrepareCallCFunction(2, argc_input);
     __ li(kCArgRegs[0], ER::isolate_address(masm->isolate()));
-    __ mv(kCArgRegs[1], kOldSPRegister);
+    __ Move(kCArgRegs[1], kOldSPRegister);
     __ CallCFunction(ER::wasm_switch_to_the_central_stack(), 2,
                      SetIsolateDataSlots::kNo);
-    __ mv(central_stack_sp, kReturnRegister0);
+    __ Move(central_stack_sp, kReturnRegister0);
     __ Pop(argc_input, target_input, argv_input);
   }
 
@@ -3529,7 +3535,7 @@ void SwitchFromTheCentralStackIfNeeded(MacroAssembler* masm) {
 
   SwitchSimulatorStackLimit(masm);
 
-  __ mv(sp, kOldSPRegister);
+  __ Move(sp, kOldSPRegister);
 
   __ bind(&no_stack_change);
 }
@@ -3691,11 +3697,11 @@ void Builtins::Generate_WasmHandleStackOverflow(MacroAssembler* masm) {
   {
     DCHECK_NE(kCArgRegs[1], frame_base);
     DCHECK_NE(kCArgRegs[3], frame_base);
-    __ mv(kCArgRegs[5], parameter_slots_size);
-    __ mv(kCArgRegs[3], gap);
-    __ mv(kCArgRegs[1], sp);
+    __ Move(kCArgRegs[5], parameter_slots_size);
+    __ Move(kCArgRegs[3], gap);
+    __ Move(kCArgRegs[1], sp);
     __ SubWord(kCArgRegs[2], frame_base, kCArgRegs[1]);
-    __ mv(kCArgRegs[4], fp);
+    __ Move(kCArgRegs[4], fp);
     FrameScope scope(masm, StackFrame::INTERNAL);
     __ Push(kCArgRegs[3]);
     __ li(kCArgRegs[0], ER::isolate_address());
@@ -3713,10 +3719,10 @@ void Builtins::Generate_WasmHandleStackOverflow(MacroAssembler* masm) {
     // Calculate old FP - SP offset to adjust FP accordingly to new SP.
     __ SubWord(new_fp, fp, sp);
     __ AddWord(new_fp, kReturnRegister0, new_fp);
-    __ mv(fp, new_fp);
+    __ Move(fp, new_fp);
   }
   SwitchSimulatorStackLimit(masm);
-  __ mv(sp, kReturnRegister0);
+  __ Move(sp, kReturnRegister0);
   __ Ret();
 
   __ bind(&call_runtime);
@@ -3762,7 +3768,7 @@ void Builtins::Generate_WasmReturnFromSegment(MacroAssembler* masm) {
     __ PrepareCallCFunction(2, kScratchReg);
     __ CallCFunction(ExternalReference::wasm_shrink_stack(), 2);
   }
-  __ mv(fp, kReturnRegister0);
+  __ Move(fp, kReturnRegister0);
 
   __ PopAll(fp_saves);
   __ RestoreVectorRegisters(simd_saves);
@@ -3966,7 +3972,7 @@ void SwitchStackPointerAndSimulatorStackLimit(MacroAssembler* masm,
     __ LoadWord(tmp, MemOperand(stack, wasm::kStackSpOffset));
     __ LoadWord(kSimulatorBreakArgument,
                 MemOperand(stack, wasm::kStackLimitOffset));
-    __ mv(sp, tmp);
+    __ Move(sp, tmp);
     __ break_(kExceptionIsSwitchStackLimit, false);
   } else {
     __ LoadWord(sp, MemOperand(stack, wasm::kStackSpOffset));
@@ -4008,14 +4014,14 @@ void SwitchStacks(MacroAssembler* masm, ExternalReference fn,
     int num_args = is_return ? 2 : 5;
     if (maybe_suspender.is_valid()) {
       num_args++;
-      __ mv(kCArgRegs[num_args - 1], maybe_suspender);
+      __ Move(kCArgRegs[num_args - 1], maybe_suspender);
       DCHECK_NE(kCArgRegs[num_args - 1], old_stack);
     }
     // Move {old_stack} first in case it aliases kCArgRegs[0].
-    __ mv(kCArgRegs[1], old_stack);
+    __ Move(kCArgRegs[1], old_stack);
     if (!is_return) {
-      __ mv(kCArgRegs[2], sp);
-      __ mv(kCArgRegs[3], fp);
+      __ Move(kCArgRegs[2], sp);
+      __ Move(kCArgRegs[3], fp);
       __ LoadAddress(kCArgRegs[4], saved_pc);
     }
     __ li(kCArgRegs[0], ExternalReference::isolate_address());
@@ -4250,7 +4256,7 @@ void Builtins::Generate_WasmFXResume(MacroAssembler* masm) {
   __ Trap();
   __ bind(&return_);
   // Return the arg buffer.
-  __ mv(kReturnRegister0, WasmFXReturnDescriptor::GetRegisterParameter(0));
+  __ Move(kReturnRegister0, WasmFXReturnDescriptor::GetRegisterParameter(0));
   __ LeaveFrame(StackFrame::WASM_STACK_EXIT);
   __ Ret();
 }
@@ -4337,7 +4343,7 @@ void Builtins::Generate_WasmFXResumeThrowRef(MacroAssembler* masm) {
     FrameScope scope(masm, StackFrame::MANUAL);
     __ PrepareCallCFunction(2, scratch);
     __ li(kCArgRegs[0], ExternalReference::isolate_address());
-    __ mv(kCArgRegs[1], target_stack);
+    __ Move(kCArgRegs[1], target_stack);
     __ CallCFunction(ExternalReference::wasm_retire_stack(), 2);
   }
   __ bind(&throw_);
@@ -4349,7 +4355,7 @@ void Builtins::Generate_WasmFXResumeThrowRef(MacroAssembler* masm) {
   __ Trap();
   __ bind(&return_);
   // Return the arg buffer.
-  __ mv(kReturnRegister0, WasmFXReturnDescriptor::GetRegisterParameter(0));
+  __ Move(kReturnRegister0, WasmFXReturnDescriptor::GetRegisterParameter(0));
   __ LeaveFrame(StackFrame::WASM_STACK_EXIT);
   __ Ret();
 }
@@ -4407,7 +4413,7 @@ void Builtins::Generate_WasmFXSwitch(MacroAssembler* masm) {
   LoadJumpBuffer(masm, target_stack, true, scratch);
   __ Trap();
   __ bind(&resume);
-  __ mv(kReturnRegister0, WasmFXResumeDescriptor::GetRegisterParameter(1));
+  __ Move(kReturnRegister0, WasmFXResumeDescriptor::GetRegisterParameter(1));
   __ LeaveFrame(StackFrame::WASM_STACK_EXIT);
   __ Drop(WasmFXSwitchDescriptor::GetStackParameterCount());
   __ Ret();
@@ -4453,7 +4459,7 @@ void Builtins::Generate_WasmFXSuspend(MacroAssembler* masm) {
   LoadJumpBuffer(masm, target_stack, true, scratch);
   __ Trap();
   __ bind(&resume);
-  __ mv(kReturnRegister0, WasmFXResumeDescriptor::GetRegisterParameter(1));
+  __ Move(kReturnRegister0, WasmFXResumeDescriptor::GetRegisterParameter(1));
   __ LeaveFrame(StackFrame::WASM_STACK_EXIT);
   static_assert(WasmFXSuspendDescriptor::GetStackParameterCount() == 0);
   __ Ret();
@@ -4498,7 +4504,7 @@ void SwitchToAllocatedStack(MacroAssembler* masm, RegisterAllocator& regs,
   // Save the old stack's fp in t4, and use it to access the parameters in
   // the parent frame.
   regs.Pinned(t4, &original_fp);
-  __ mv(original_fp, fp);
+  __ Move(original_fp, fp);
   DEFINE_REG(target_stack);
   __ LoadRootRelative(target_stack, IsolateData::active_stack_offset());
   LoadTargetJumpBuffer(masm, target_stack, scratch);
@@ -4519,7 +4525,7 @@ void SwitchToAllocatedStack(MacroAssembler* masm, RegisterAllocator& regs,
 
   ASSIGN_REG(new_wrapper_buffer)
 
-  __ mv(new_wrapper_buffer, sp);
+  __ Move(new_wrapper_buffer, sp);
   // Copy data needed for return handling from old wrapper buffer to new one.
   // kWrapperBufferRefReturnCount will be copied too, because 8 bytes are copied
   // at the same time.
@@ -4625,7 +4631,7 @@ void GenerateExceptionHandlingLandingPad(MacroAssembler* masm,
   int catch_handler = __ pc_offset();
   // The exception becomes the parameter of the RejectPromise builtin, and the
   // promise is the return value of this wrapper.
-  __ mv(reason, kReturnRegister0);
+  __ Move(reason, kReturnRegister0);
   __ LoadRootRelative(promise, IsolateData::active_suspender_offset());
   __ LoadTaggedField(
       promise,
@@ -5162,7 +5168,7 @@ void Builtins::Generate_CallApiAccessorImpl(MacroAssembler* masm,
 #else
   // name_arg = Local<Name>(&name), which is &args_array[kPropertyKeyIndex].
   static_assert(PCA::kPropertyKeyIndex == 0);
-  __ mv(name_arg, property_callback_info_arg);
+  __ Move(name_arg, property_callback_info_arg);
   if (for_setter) {
     // value_arg = Local<Value>(&value), which is &args_[kValueIndex].
     static_assert(PCA::kValueIndex != 0);

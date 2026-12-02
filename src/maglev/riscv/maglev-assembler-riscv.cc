@@ -342,7 +342,7 @@ void MaglevAssembler::IsObjectType(Register object, Register scratch1,
                  // so no harm if they are aliased.
   Jump(&Done, Label::kNear);
   bind(&ConditionMet);
-  Mv(flags, zero_reg);  // Condition is met
+  Move(flags, zero_reg);  // Condition is met
   bind(&Done);
 }
 

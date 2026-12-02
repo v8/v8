@@ -240,7 +240,7 @@ void MacroAssembler::PushCommonFrame(Register marker_reg) {
     AddWord(fp, sp, Operand(kSystemPointerSize));
   } else {
     Push(ra, fp);
-    Mv(fp, sp);
+    Move(fp, sp);
   }
 }
 
@@ -378,7 +378,7 @@ void MacroAssembler::LoadTrustedUnknownPointerField(
   Branch(&done);
 
   bind(&zero_and_fallthrough);
-  mv(destination, zero_reg);
+  Move(destination, zero_reg);
   bind(&done);
 }
 
@@ -427,7 +427,7 @@ void MacroAssembler::ResolveTrustedPointerHandle(
     // Csel(destination, destination, xzr, ls);
     Label done;
     Branch(&done, ule, tag_reg, Operand(tag_range.last - tag_range.first));
-    mv(destination, zero_reg);
+    Move(destination, zero_reg);
     bind(&done);
   }
   And(destination, destination, Operand(kTrustedPointerTablePayloadMask));
@@ -580,7 +580,7 @@ void MacroAssembler::MoveObjectAndSlot(Register dst_object, Register dst_slot,
   // overwrite it.
   if (dst_slot != object) {
     AddWord(dst_slot, object, offset);
-    Mv(dst_object, object);
+    Move(dst_object, object);
     return;
   }
 
@@ -589,7 +589,7 @@ void MacroAssembler::MoveObjectAndSlot(Register dst_object, Register dst_slot,
   // If the destination object register does not overlap with the offset
   // register, we can overwrite it.
   if (offset.IsImmediate() || (offset.rm() != dst_object)) {
-    Mv(dst_object, dst_slot);
+    Move(dst_object, dst_slot);
     AddWord(dst_slot, dst_slot, offset);
     return;
   }
@@ -668,12 +668,12 @@ void MacroAssembler::CallVerifySkippedWriteBarrierStub(Register object,
   // TODO(kasperl@rivosinc.com): Consider introducing a MovePair helper for
   // this like on other platforms.
   if (value == kCArgRegs[0]) {
-    mv(kScratchReg, value);
-    mv(kCArgRegs[0], object);
-    mv(kCArgRegs[1], kScratchReg);
+    Move(kScratchReg, value);
+    Move(kCArgRegs[0], object);
+    Move(kCArgRegs[1], kScratchReg);
   } else {
-    mv(kCArgRegs[0], object);
-    mv(kCArgRegs[1], value);
+    Move(kCArgRegs[0], object);
+    Move(kCArgRegs[1], value);
   }
   CallCFunction(ExternalReference::verify_skipped_write_barrier(), 2,
                 SetIsolateDataSlots::kNo);
@@ -1662,7 +1662,7 @@ void MacroAssembler::Ror(Register rd, Register rs, const Operand& rt) {
   } else {
     int64_t ror_value = rt.immediate() % 32;
     if (ror_value == 0) {
-      Mv(rd, rs);
+      Move(rd, rs);
       return;
     } else if (ror_value < 0) {
       ror_value += 32;
@@ -1698,7 +1698,7 @@ void MacroAssembler::Dror(Register rd, Register rs, const Operand& rt) {
   } else {
     int64_t dror_value = rt.immediate() % 64;
     if (dror_value == 0) {
-      Mv(rd, rs);
+      Move(rd, rs);
       return;
     } else if (dror_value < 0) {
       dror_value += 64;
@@ -1772,7 +1772,7 @@ void MacroAssembler::Ror(Register rd, Register rs, const Operand& rt) {
   } else {
     int32_t ror_value = rt.immediate() % 32;
     if (ror_value == 0) {
-      Mv(rd, rs);
+      Move(rd, rs);
       return;
     } else if (ror_value < 0) {
       ror_value += 32;
@@ -1789,15 +1789,6 @@ void MacroAssembler::Li(Register rd, intptr_t imm) {
     c_li(rd, imm);
   } else {
     RV_li(rd, imm);
-  }
-}
-
-void MacroAssembler::Mv(Register rd, const Operand& rt) {
-  if (CpuFeatures::IsSupported(RVC) && (rd != zero_reg) &&
-      (rt.rm() != zero_reg)) {
-    c_mv(rd, rt.rm());
-  } else {
-    mv(rd, rt.rm());
   }
 }
 
@@ -2931,7 +2922,7 @@ void MacroAssembler::MulPair(Register dst_low, Register dst_high,
   Register scratch3 = temps.Acquire();
   BlockPoolsScope block_pools(this);
   if (dst_low == right_low) {
-    Mv(scratch1, right_low);
+    Move(scratch1, right_low);
   }
   Mul(scratch3, left_low, right_high);
   // NOTE: do not move these around, recommended sequence is MULH-MUL
@@ -2960,7 +2951,7 @@ void MacroAssembler::ShlPair(Register dst_low, Register dst_high,
   Register scratch3 = no_reg;
   if (dst_low == src_low) {
     scratch3 = temps.Acquire();
-    Mv(scratch3, src_low);
+    Move(scratch3, src_low);
   }
   And(scratch1, shift, 0x1F);
   // LOW32 << shamt
@@ -3030,7 +3021,7 @@ void MacroAssembler::ShrPair(Register dst_low, Register dst_high,
   Register scratch3 = no_reg;
   if (dst_high == src_high) {
     scratch3 = temps.Acquire();
-    Mv(scratch3, src_high);
+    Move(scratch3, src_high);
   }
   And(scratch1, shift, 0x1F);
   // HIGH32 >> shamt
@@ -3072,7 +3063,7 @@ void MacroAssembler::ShrPair(Register dst_low, Register dst_high,
   DCHECK_NE(dst_high, src_high);
   shift &= 0x3F;
   if (shift == 32) {
-    Mv(dst_low, src_high);
+    Move(dst_low, src_high);
     li(dst_high, Operand(0));
   } else if (shift > 32) {
     shift &= 0x1F;
@@ -3099,7 +3090,7 @@ void MacroAssembler::SarPair(Register dst_low, Register dst_high,
   Register scratch3 = no_reg;
   if (dst_high == src_high) {
     scratch3 = temps.Acquire();
-    Mv(scratch3, src_high);
+    Move(scratch3, src_high);
   }
   And(scratch1, shift, 0x1F);
   // HIGH32 >> shamt (arithmetic)
@@ -3140,8 +3131,8 @@ void MacroAssembler::SarPair(Register dst_low, Register dst_high,
   DCHECK_NE(dst_high, src_high);
   shift = shift & 0x3F;
   if (shift == 0) {
-    Mv(dst_low, src_low);
-    Mv(dst_high, src_high);
+    Move(dst_low, src_low);
+    Move(dst_high, src_high);
   } else if (shift < 32) {
     SrlWord(dst_low, src_low, shift);
     SraWord(dst_high, src_high, shift);
@@ -3149,7 +3140,7 @@ void MacroAssembler::SarPair(Register dst_low, Register dst_high,
     Or(dst_low, dst_low, scratch1);
   } else if (shift == 32) {
     SraWord(dst_high, src_high, 31);
-    Mv(dst_low, src_high);
+    Move(dst_low, src_high);
   } else {
     SraWord(dst_high, src_high, 31);
     SraWord(dst_low, src_high, shift - 32);
@@ -3302,8 +3293,8 @@ void MacroAssembler::Trunc_w_d(Register rd, FPURegister fs, Register result) {
     j(&done);
     bind(&bad);
     // scratch still holds proper max/min value
-    Mv(rd, scratch);
-    mv(result, zero_reg);
+    Move(rd, scratch);
+    Move(result, zero_reg);
     // set result to 1 if normal, otherwise set result to 0 for abnormal
     bind(&done);
   } else {
@@ -4657,7 +4648,17 @@ void MacroAssembler::BranchShortHelper(int32_t offset, Label* L) {
   DCHECK(L == nullptr || offset == 0);
   BlockPoolsScope block_pools(this);
   offset = GetOffset(offset, L, OffsetSize::kOffset21);
-  j(offset);
+  // A target whose position is already known and within c.j's 12-bit reach
+  // needs only two bytes. An unbound label's offset is a link-chain placeholder
+  // rather than a distance: bind_to() patches the use site through
+  // target_at_put(), and the trampoline and far-jump accounting it does on the
+  // way is written for a 4-byte jal, so those jumps stay full width.
+  if (CpuFeatures::IsSupported(RVC) && (L == nullptr || L->is_bound()) &&
+      is_intn(offset, Assembler::kCJalOffsetBits) && (offset & 1) == 0) {
+    c_j(static_cast<int16_t>(offset));
+  } else {
+    j(offset);
+  }
 }
 
 void MacroAssembler::BranchShort(int32_t offset) {
@@ -5468,7 +5469,7 @@ void MacroAssembler::StoreReturnAddressAndCall(Register target) {
   StoreWord(ra, MemOperand(sp));      // Reserved in EnterExitFrame.
 
   // Call the C routine.
-  Mv(t6, target);  // Function pointer in 't6' to conform to ABI for PIC.
+  Move(t6, target);  // Function pointer in 't6' to conform to ABI for PIC.
   jalr(t6);
 
   // The 'ra' value we stored on the stack matches the value of 'ra' during the
@@ -5568,9 +5569,9 @@ void MacroAssembler::Swap(Register reg1, Register reg2, Register scratch) {
     Xor(reg2, reg2, Operand(reg1));
     Xor(reg1, reg1, Operand(reg2));
   } else {
-    Mv(scratch, reg1);
-    Mv(reg1, reg2);
-    Mv(reg2, scratch);
+    Move(scratch, reg1);
+    Move(reg1, reg2);
+    Move(reg2, scratch);
   }
 }
 
@@ -5632,7 +5633,7 @@ void MacroAssembler::PushArray(Register array, Register size,
   Register scratch2 = temps.Acquire();
   Label loop, entry;
   if (order == PushArrayOrder::kReverse) {
-    Mv(scratch, zero_reg);
+    Move(scratch, zero_reg);
     jmp(&entry);
     bind(&loop);
     CalcScaledAddress(scratch2, array, scratch, kSystemPointerSizeLog2);
@@ -5642,7 +5643,7 @@ void MacroAssembler::PushArray(Register array, Register size,
     bind(&entry);
     Branch(&loop, less, scratch, Operand(size));
   } else {
-    Mv(scratch, size);
+    Move(scratch, size);
     jmp(&entry);
     bind(&loop);
     CalcScaledAddress(scratch2, array, scratch, kSystemPointerSizeLog2);
@@ -6294,7 +6295,7 @@ void MacroAssembler::AddOverflowWord(Register dst, Register left,
     Xor(scratch, scratch2, right_reg);
     Xor(overflow, scratch2, left);
     And(overflow, overflow, scratch);
-    Mv(dst, scratch2);
+    Move(dst, scratch2);
   } else {
     AddWord(dst, left, right_reg);
     Xor(scratch, dst, right_reg);
@@ -6328,7 +6329,7 @@ void MacroAssembler::SubOverflowWord(Register dst, Register left,
     Xor(scratch, left, right_reg);
     Xor(overflow, left, scratch2);
     And(overflow, overflow, scratch);
-    Mv(dst, scratch2);
+    Move(dst, scratch2);
   } else {
     SubWord(dst, left, right_reg);
     Xor(scratch, left, right_reg);
@@ -6361,7 +6362,7 @@ void MacroAssembler::AddOverflow32(Register dst, Register left,
     Xor(overflow, scratch2, left);
     And(overflow, overflow, scratch);
     sext_w(overflow, overflow);
-    Mv(dst, scratch2);
+    Move(dst, scratch2);
   } else {
     Add32(dst, left, right_reg);
     Xor(scratch, dst, right_reg);
@@ -6397,7 +6398,7 @@ void MacroAssembler::SubOverflow32(Register dst, Register left,
     Xor(overflow, left, scratch2);
     And(overflow, overflow, scratch);
     sext_w(overflow, overflow);
-    Mv(dst, scratch2);
+    Move(dst, scratch2);
   } else {
     Sub32(dst, left, right_reg);
     Xor(scratch, left, right_reg);
@@ -6960,7 +6961,7 @@ void MacroAssembler::LeaveExitFrame(Register scratch) {
   StoreWord(zero_reg, AsMemOperand(IsolateFieldId::kCEntryFP));
 
   // Pop the arguments, restore registers, and return.
-  Mv(sp, fp);  // Respect ABI stack constraint.
+  Move(sp, fp);  // Respect ABI stack constraint.
   LoadWord(fp, MemOperand(sp, ExitFrameConstants::kCallerFPOffset));
   LoadWord(ra, MemOperand(sp, ExitFrameConstants::kCallerPCOffset));
 #ifdef V8_ENABLE_RISCV_SHADOW_STACK
@@ -7419,7 +7420,7 @@ void MacroAssembler::PrepareCallCFunction(int num_reg_arguments,
   if (frame_alignment > kSystemPointerSize) {
     // Make stack end at alignment and make room for stack arguments and the
     // original value of sp.
-    Mv(scratch, sp);
+    Move(scratch, sp);
     SubWord(sp, sp, Operand((stack_passed_arguments + 1) * kSystemPointerSize));
     DCHECK(base::bits::IsPowerOfTwo(frame_alignment));
     And(sp, sp, Operand(-frame_alignment));
@@ -7508,7 +7509,7 @@ int MacroAssembler::CallCFunctionHelper(
   {
     if (set_isolate_data_slots == SetIsolateDataSlots::kYes) {
       if (function != t6) {
-        Mv(t6, function);
+        Move(t6, function);
         function = t6;
       }
 
