@@ -184,6 +184,34 @@ uint32_t InstructionGetters<T>::MopNumber() {
 
 template <class T>
 bool InstructionGetters<T>::IsLoad() {
+  if (this->IsShortInstruction()) {
+    uint32_t bits = this->InstructionBits();
+    switch (bits & kRvcOpcodeMask) {
+      case RO_C_LW:
+      case RO_C_LWSP:
+      case RO_C_FLD:
+      case RO_C_FLDSP:
+#ifdef V8_TARGET_ARCH_RISCV32
+      case RO_C_FLW:
+      case RO_C_FLWSP:
+#endif
+#ifdef V8_TARGET_ARCH_RISCV64
+      case RO_C_LD:
+      case RO_C_LDSP:
+#endif
+        return true;
+      case RO_C_LBU:
+        if ((bits & kRvcFunct6Mask) == RO_C_LBU ||
+            (bits & (kRvcFunct6Mask | (1 << 6))) == RO_C_LHU ||
+            (bits & (kRvcFunct6Mask | (1 << 6))) == RO_C_LH) {
+          return true;
+        }
+        break;
+      default:
+        break;
+    }
+    return false;
+  }
   switch (OperandFunct3()) {
     case RO_LB:
     case RO_LBU:
@@ -195,13 +223,6 @@ bool InstructionGetters<T>::IsLoad() {
     case RO_LWU:
 #endif
       return true;
-    case RO_C_LW:
-    case RO_C_LWSP:
-#ifdef V8_TARGET_ARCH_RISCV64
-    case RO_C_LD:
-    case RO_C_LDSP:
-#endif
-      return this->IsShortInstruction();
     default:
       break;
   }
@@ -238,6 +259,35 @@ bool InstructionGetters<T>::IsLoad() {
 
 template <class T>
 bool InstructionGetters<T>::IsStore() {
+  if (this->IsShortInstruction()) {
+    uint32_t bits = this->InstructionBits();
+    switch (bits & kRvcOpcodeMask) {
+      case RO_C_SW:
+      case RO_C_SWSP:
+      case RO_C_FSD:
+      case RO_C_FSDSP:
+#ifdef V8_TARGET_ARCH_RISCV32
+      case RO_C_FSW:
+      case RO_C_FSWSP:
+#endif
+#ifdef V8_TARGET_ARCH_RISCV64
+      case RO_C_SD:
+      case RO_C_SDSP:
+#endif
+        return true;
+      case RO_C_LBU:
+        // RO_C_SB/RO_C_SH differ from RO_C_LBU in bits [12:10], which
+        // kRvcOpcodeMask drops, so c.sb/c.sh land here and funct6 splits them.
+        if ((bits & kRvcFunct6Mask) == RO_C_SB ||
+            (bits & (kRvcFunct6Mask | (1 << 6))) == RO_C_SH) {
+          return true;
+        }
+        break;
+      default:
+        break;
+    }
+    return false;
+  }
   switch (OperandFunct3()) {
     case RO_SB:
     case RO_SH:
@@ -246,13 +296,6 @@ bool InstructionGetters<T>::IsStore() {
     case RO_SD:
 #endif
       return true;
-    case RO_C_SW:
-    case RO_C_SWSP:
-#ifdef V8_TARGET_ARCH_RISCV64
-    case RO_C_SD:
-    case RO_C_SDSP:
-#endif
-      return this->IsShortInstruction();
     default:
       break;
   }
