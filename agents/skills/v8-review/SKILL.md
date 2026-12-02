@@ -194,13 +194,14 @@ Run all selected reviewers concurrently, passing each reviewer only its own
 
 5. `architecture-api`:
 
-   - **Minimal design fix & maintainability**: Check whether the change is the
-     smallest, simplest design fix for the underlying root cause rather than
-     patching symptoms across multiple call sites. Question fixes that plumb new
-     state, parameters, flags, or special-case branches across layers, or
-     introduce unnecessary abstractions/helpers, when a smaller, more local fix
-     at a single choke point or an existing invariant/helper would be cleaner
-     and more maintainable long-term.
+   - **Minimal design fix & maintainability**: Trace the problem past the
+     modified files to the underlying callee, producer, or invariant where it
+     originates, and check whether the change is the smallest, most elegant fix
+     at the right layer. Question fixes that guard or patch multiple call sites,
+     plumb new state/parameters/flags/branches across layers, add unnecessary
+     helpers, or write convoluted local logic when a few-line fix at a single
+     (possibly unmodified) choke point or existing helper would be cleaner and
+     more maintainable long-term.
    - **Encapsulation & invariant consistency**: Encapsulate coupled state
      mutations and invariants on the owning class or helper. Flag changes that
      simplify one surface at the cost of implicit caller preconditions or
@@ -211,8 +212,10 @@ Run all selected reviewers concurrently, passing each reviewer only its own
      ports like `riscv`, `loong64`, `ppc64`, `s390x`, `mips64` unless targeted
      by the CL), execution tiers (Ignition, Sparkplug, Maglev, Turboshaft,
      Liftoff), and all affected opcodes/builtins. For bug fixes, perform variant
-     analysis to check if the same bug pattern exists in sibling opcodes,
-     builtins, reducers, or tiers.
+     analysis across sibling opcodes, builtins, reducers, callers, or tiers; if
+     multiple sites need the same guard or sibling callers are missed, first
+     check whether a shared choke point can fix all of them in one place rather
+     than duplicating call-site logic.
    - **Optimization preservation & code hygiene**: Fix specific invariant flaws
      rather than disabling fast paths wholesale; reuse existing helpers/passes;
      keep headers lean (`.cc` definitions for non-hot methods, `namespace {}` in
@@ -322,10 +325,10 @@ Instructions for every subagent:
   `git --no-pager grep`/`show`/`log` commands are allowed).
 - Comment ONLY on modified or directly impacted lines (never flag unrelated
   pre-existing issues in untouched code; if the change newly exposes, triggers,
-  or relies on a pre-existing bug, misses a bug variant in adjacent code, or
-  invalidates existing documentation in `docs/`, flag it anchored on the
-  relevant modified line; if an issue exists in moved code, note that it is
-  pre-existing).
+  or relies on a pre-existing bug, misses a bug variant in adjacent code, could
+  be replaced by a much simpler fix in an unmodified choke point, or invalidates
+  existing documentation in `docs/`, flag it anchored on the relevant modified
+  line; if an issue exists in moved code, note that it is pre-existing).
 - Treat each test case (`TEST`, `TEST_F`, `TEST_P`) in `test/unittests/` and
   `test/mjsunit/` as running in its own isolated OS process
   (`tools/run-tests.py` runs one test per process/fork); only flag static,
@@ -338,9 +341,10 @@ Instructions for every subagent:
 
 1. **Verify**: Check every candidate comment against the source files; drop
    false positives, speculative issues without a concrete mechanism, and
-   comments on unmodified lines (unless flagging a newly exposed bug or missed
-   variant anchored to the diff). If any reviewer errored in Step 2, cover its
-   checklist directly (or re-run it) before finalizing.
+   comments on unmodified lines (unless flagging a newly exposed bug, missed
+   variant, invalidated doc, or simpler choke-point fix anchored to the diff).
+   If any reviewer errored in Step 2, cover its checklist directly (or re-run
+   it) before finalizing.
 2. **Commit Message** (if reviewing a commit/CL): Verify factual accuracy
    against the diff. Check `[subsystem] Imperative subject` (\<= 72 chars,
    aiming for < 50, no period), concise body (\<= 10 lines when needed, wrapped
