@@ -1492,8 +1492,11 @@ bool InstructionSelector::IsSourcePositionUsed(OpIndex node) {
     return true;
   }
   const Operation& operation = this->Get(node);
-  // DidntThrow is where the actual call is generated.
-  if (operation.Is<DidntThrowOp>()) return true;
+  // DidntThrow (or CheckException when there is an exception or effect
+  // handler) is where the actual call is generated.
+  if (operation.Is<DidntThrowOp>() || operation.Is<CheckExceptionOp>()) {
+    return true;
+  }
   if (const LoadOp* load = operation.TryCast<LoadOp>()) {
     return load->kind.with_trap_handler;
   }
