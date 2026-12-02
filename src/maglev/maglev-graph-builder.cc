@@ -15211,6 +15211,12 @@ MaglevGraphBuilder::BranchResult MaglevGraphBuilder::BuildBranchIfRootConstant(
       }
       return builder.template Build<BranchIfIntPtrToBooleanTrue>(
           {node->Cast<IntPtrToBoolean>()->ValueInput().node()});
+    case Opcode::kFloat64IsNan:
+      if (node->Cast<Float64IsNan>()->flip()) {
+        builder.SwapTargets();
+      }
+      return builder.template Build<BranchIfFloat64IsNan>(
+          {node->Cast<Float64IsNan>()->ValueInput().node()});
     case Opcode::kFloat64ToBoolean:
       if (node->Cast<Float64ToBoolean>()->flip()) {
         builder.SwapTargets();

@@ -3382,6 +3382,25 @@ void Float64SameValue::GenerateCode(MaglevAssembler* masm,
   __ bind(&end);
 }
 
+void Float64IsNan::SetValueLocationConstraints() {
+  UseRegister(ValueInput());
+  DefineAsRegister(this);
+}
+void Float64IsNan::GenerateCode(MaglevAssembler* masm,
+                                const ProcessingState& state) {
+  Register result = ToRegister(this->result());
+  Label is_nan, end;
+  __ JumpIfNan(ToDoubleRegister(ValueInput()), &is_nan, Label::Distance::kNear);
+  __ LoadRoot(result, flip() ? RootIndex::kTrueValue : RootIndex::kFalseValue);
+  __ Jump(&end, Label::Distance::kNear);
+  {
+    __ bind(&is_nan);
+    __ LoadRoot(result,
+                flip() ? RootIndex::kFalseValue : RootIndex::kTrueValue);
+  }
+  __ bind(&end);
+}
+
 void Float64ToBoolean::SetValueLocationConstraints() {
   UseRegister(ValueInput());
   set_double_temporaries_needed(1);
@@ -9023,6 +9042,30 @@ void HoleyFloat64IsHole::GenerateCode(MaglevAssembler* masm,
 
 #endif  // V8_ENABLE_UNDEFINED_DOUBLE
 
+void BranchIfFloat64IsNan::SetValueLocationConstraints() {
+  UseRegister(ConditionInput());
+}
+void BranchIfFloat64IsNan::GenerateCode(MaglevAssembler* masm,
+                                        const ProcessingState& state) {
+  DoubleRegister input = ToDoubleRegister(ConditionInput());
+  // See MaglevAssembler::Branch.
+  bool fallthrough_when_true = if_true() == state.next_block();
+  bool fallthrough_when_false = if_false() == state.next_block();
+  if (fallthrough_when_false) {
+    if (fallthrough_when_true) {
+      // If both paths are a fallthrough, do nothing.
+      DCHECK_EQ(if_true(), if_false());
+      return;
+    }
+    __ JumpIfNan(input, if_true()->label(), Label::kFar);
+  } else {
+    __ JumpIfNotNan(input, if_false()->label(), Label::kFar);
+    if (!fallthrough_when_true) {
+      __ Jump(if_true()->label(), Label::kFar);
+    }
+  }
+}
+
 void BranchIfFloat64Compare::SetValueLocationConstraints() {
   UseRegister(LeftInput());
   UseRegister(RightInput());
@@ -9669,6 +9712,12 @@ void ConstantGapMove::PrintParams(std::ostream& os) const {
   os << "(";
   GetCurrentGraphLabeller()->PrintNodeLabel(os, node_, false);
   os << " → " << target() << ")";
+}
+
+void Float64IsNan::PrintParams(std::ostream& os) const {
+  if (flip()) {
+    os << "(flipped)";
+  }
 }
 
 void Float64ToBoolean::PrintParams(std::ostream& os) const {

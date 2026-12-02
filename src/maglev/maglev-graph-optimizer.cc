@@ -3557,6 +3557,17 @@ ProcessResult MaglevGraphOptimizer::VisitFloat64SameValue(
       Object::SameNumberValue(left->get_scalar(), right->get_scalar())));
 }
 
+ProcessResult MaglevGraphOptimizer::VisitFloat64IsNan(
+    Float64IsNan* node, const ProcessingState& state) {
+  if (auto cst = reducer_.TryGetFloat64Constant(node->ValueInput().node(),
+                                                NodeType::kNumber)) {
+    bool is_nan = cst->is_nan();
+    return ReplaceWith(
+        reducer_.GetBooleanConstant(node->flip() ? !is_nan : is_nan));
+  }
+  return ProcessResult::kContinue;
+}
+
 ProcessResult MaglevGraphOptimizer::VisitFloat64ToBoolean(
     Float64ToBoolean* node, const ProcessingState& state) {
   if (auto cst = reducer_.TryGetFloat64Constant(node->input_node(0),
@@ -3937,6 +3948,17 @@ ProcessResult MaglevGraphOptimizer::VisitBranchIfRootConstant(
     FoldBranch(state.block(), node, match);
     return ProcessResult::kRevisit;
   }
+  if (node->root_index() == RootIndex::kTrueValue ||
+      node->root_index() == RootIndex::kFalseValue) {
+    if (auto* is_nan = input->TryCast<Float64IsNan>()) {
+      bool swap =
+          (node->root_index() == RootIndex::kFalseValue) != is_nan->flip();
+      node->change_input(0, is_nan->ValueInput().node()->Unwrap());
+      node->OverwriteWith<BranchIfFloat64IsNan>();
+      if (swap) node->SwapTargets();
+      return ProcessResult::kRevisit;
+    }
+  }
   return ProcessResult::kContinue;
 }
 
@@ -4130,6 +4152,16 @@ ProcessResult MaglevGraphOptimizer::VisitBranchIfFloat64IsHole(
   if (auto cst = reducer_.TryGetHoleyFloat64Constant(
           node->input_node(0), NodeType::kNumberOrOddball)) {
     FoldBranch(state.block(), node, cst.value().is_undefined_or_hole_nan());
+    return ProcessResult::kRevisit;
+  }
+  return ProcessResult::kContinue;
+}
+
+ProcessResult MaglevGraphOptimizer::VisitBranchIfFloat64IsNan(
+    BranchIfFloat64IsNan* node, const ProcessingState& state) {
+  if (auto cst = reducer_.TryGetFloat64Constant(node->ConditionInput().node(),
+                                                NodeType::kNumber)) {
+    FoldBranch(state.block(), node, cst->is_nan());
     return ProcessResult::kRevisit;
   }
   return ProcessResult::kContinue;

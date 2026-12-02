@@ -1334,6 +1334,8 @@ class MaglevReducer {
   V(DatePrototypeGetSeconds)                   \
   V(DatePrototypeGetTime)                      \
   V(FunctionPrototypeHasInstance)              \
+  V(GlobalIsFinite)                            \
+  V(GlobalIsNaN)                               \
   V(MapPrototypeEntries)                       \
   V(MapPrototypeHas)                           \
   V(MapPrototypeKeys)                          \
@@ -1350,7 +1352,9 @@ class MaglevReducer {
   V(MathSign)                                  \
   V(MathSqrt)                                  \
   V(MathTrunc)                                 \
+  V(NumberIsFinite)                            \
   V(NumberIsInteger)                           \
+  V(NumberIsNaN)                               \
   V(ObjectIs)                                  \
   V(ObjectPrototypeIsPrototypeOf)              \
   V(PromisePrototypeCatch)                     \
@@ -1448,6 +1452,20 @@ class MaglevReducer {
   MaybeReduceResult TryReduceMathMinMax(CallArguments& args,
                                         Int32Binop&& int32_case,
                                         Float64Binop&& float64_case);
+  ReduceResult BuildFloat64IsNan(ValueNode* value, bool flip);
+  ReduceResult BuildFloat64IsFinite(ValueNode* value);
+  ReduceResult BuildTaggedNumberPredicate(
+      ValueNode* arg, NodeType arg_type, bool smi_result,
+      base::FunctionRef<ReduceResult(ValueNode*)> heap_number_predicate);
+  MaybeReduceResult TryReduceNumberPredicate(
+      CallArguments& args, bool int_result,
+      base::FunctionRef<bool(Float64)> fold_constant,
+      base::FunctionRef<ReduceResult(ValueNode*)> float64_predicate,
+      base::FunctionRef<ReduceResult(ValueNode*)> holey_float64_predicate);
+  MaybeReduceResult TryReduceGlobalNumberPredicate(
+      CallArguments& args, bool finite_result,
+      base::FunctionRef<bool(Float64)> fold_constant,
+      base::FunctionRef<ReduceResult(ValueNode*)> float64_predicate);
   MaybeReduceResult TryReduceBuiltin(
       Builtin builtin_id, ValueNode* context, compiler::JSFunctionRef target,
       CallArguments& args, const compiler::FeedbackSource& feedback_source);

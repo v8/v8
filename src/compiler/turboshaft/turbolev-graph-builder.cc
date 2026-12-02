@@ -4465,6 +4465,13 @@ class GraphBuildingNodeProcessor {
     __ Branch(condition, Map(node->if_true()), Map(node->if_false()));
     return maglev::ProcessResult::kContinue;
   }
+  maglev::ProcessResult Process(maglev::BranchIfFloat64IsNan* node,
+                                const maglev::ProcessingState& state) {
+    V<Float64> value = Map(node->ConditionInput());
+    V<Word32> is_not_nan = __ Float64Equal(value, value);
+    __ Branch(is_not_nan, Map(node->if_false()), Map(node->if_true()));
+    return maglev::ProcessResult::kContinue;
+  }
 #ifdef V8_ENABLE_UNDEFINED_DOUBLE
   maglev::ProcessResult Process(maglev::BranchIfFloat64IsUndefinedOrHole* node,
                                 const maglev::ProcessingState& state) {
@@ -5206,6 +5213,14 @@ class GraphBuildingNodeProcessor {
   maglev::ProcessResult Process(maglev::IntPtrToBoolean* node,
                                 const maglev::ProcessingState& state) {
     SetMap(node, ConvertWordPtrToJSBool(Map(node->ValueInput()), node->flip()));
+    return maglev::ProcessResult::kContinue;
+  }
+
+  maglev::ProcessResult Process(maglev::Float64IsNan* node,
+                                const maglev::ProcessingState& state) {
+    V<Float64> value = Map(node->ValueInput());
+    V<Word32> is_not_nan = __ Float64Equal(value, value);
+    SetMap(node, ConvertWord32ToJSBool(is_not_nan, /*flip=*/!node->flip()));
     return maglev::ProcessResult::kContinue;
   }
 

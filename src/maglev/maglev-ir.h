@@ -182,6 +182,7 @@ class ExceptionHandlerInfo;
   V(Float64Round)                       \
   V(Float64Compare)                     \
   V(Float64SameValue)                   \
+  V(Float64IsNan)                       \
   V(Float64ToBoolean)                   \
   V(Float64Ieee754Unary)                \
   V(Float64Ieee754Binary)               \
@@ -535,6 +536,7 @@ class ExceptionHandlerInfo;
   V(BranchIfHoleyFloat64ToBooleanTrue)       \
   V(BranchIfFloat64IsHole)                   \
   IF_UD(V, BranchIfFloat64IsUndefinedOrHole) \
+  V(BranchIfFloat64IsNan)                    \
   V(BranchIfReferenceEqual)                  \
   V(BranchIfInt32Compare)                    \
   V(BranchIfUint32Compare)                   \
@@ -3817,6 +3819,26 @@ class Float64SameValue : public FixedInputValueNodeT<2, Float64SameValue> {
   void GenerateCode(MaglevAssembler*, const ProcessingState&);
 
   NodeType type() const { return NodeType::kBoolean; }
+};
+
+class Float64IsNan : public FixedInputValueNodeT<1, Float64IsNan> {
+ public:
+  explicit Float64IsNan(uint64_t bitfield, bool flip)
+      : Base(FlipBitField::update(bitfield, flip)) {}
+
+  DECLARE_UNOP(Float64)
+
+  constexpr bool flip() const { return FlipBitField::decode(bitfield()); }
+
+  void SetValueLocationConstraints();
+  void GenerateCode(MaglevAssembler*, const ProcessingState&);
+  void PrintParams(std::ostream&) const;
+
+  auto options() const { return std::tuple{flip()}; }
+  NodeType type() const { return NodeType::kBoolean; }
+
+ private:
+  using FlipBitField = NextBitField<bool, 1>;
 };
 
 class Float64ToBoolean : public FixedInputValueNodeT<1, Float64ToBoolean> {
@@ -12363,6 +12385,20 @@ class BranchIfFloat64IsHole
 
   DECLARE_INPUTS(Condition)
   DECLARE_INPUT_TYPES(HoleyFloat64)
+
+  void SetValueLocationConstraints();
+  void GenerateCode(MaglevAssembler*, const ProcessingState&);
+};
+
+class BranchIfFloat64IsNan
+    : public BranchControlNodeT<1, BranchIfFloat64IsNan> {
+ public:
+  explicit BranchIfFloat64IsNan(uint64_t bitfield, BasicBlockRef* if_true_refs,
+                                BasicBlockRef* if_false_refs)
+      : Base(bitfield, if_true_refs, if_false_refs) {}
+
+  DECLARE_INPUTS(Condition)
+  DECLARE_INPUT_TYPES(Float64)
 
   void SetValueLocationConstraints();
   void GenerateCode(MaglevAssembler*, const ProcessingState&);
