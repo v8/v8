@@ -184,7 +184,6 @@ luci.cq_group(
         ),
         luci.cq_tryjob_verifier(
             builder = "web Linux x64 Try",
-            experiment_percentage = 100,
         ),
     ],
 )
