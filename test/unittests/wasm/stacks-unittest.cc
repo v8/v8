@@ -14,9 +14,14 @@
 #include <vector>
 
 #include "include/v8-array-buffer.h"
+#include "include/v8-external.h"
+#include "include/v8-function.h"
+#include "include/v8-template.h"
 #include "src/base/platform/mutex.h"
 #include "src/base/platform/platform.h"
 #include "src/execution/isolate.h"
+#include "src/execution/simulator.h"
+#include "src/execution/stack-guard.h"
 #include "src/flags/flags.h"
 #include "src/utils/allocation.h"
 #include "src/wasm/wasm-module-builder.h"
@@ -24,6 +29,7 @@
 #include "src/zone/accounting-allocator.h"
 #include "src/zone/zone.h"
 #include "test/common/flag-utils.h"
+#include "test/common/wasm/test-signatures.h"
 #include "test/unittests/test-utils.h"
 
 namespace v8::internal::wasm {
@@ -500,5 +506,160 @@ TEST_F(WasmStackCheckWraparoundTest, GrowableLowAddressOverflow) {
                   /*max_stack_size_kb=*/360, /*expect_overflow=*/true);
 }
 #endif  // V8_TARGET_ARCH_IA32 || V8_TARGET_ARCH_ARM
+
+using CentralStackTest = TestWithIsolate;
+
+TEST_F(CentralStackTest, CentralStackJsLimitMatchesStackGuard) {
+  StackMemory* central_stack = i_isolate()->isolate_data()->active_stack();
+  EXPECT_TRUE(central_stack->IsCentral());
+  EXPECT_EQ(reinterpret_cast<uintptr_t>(central_stack->jslimit()),
+            i_isolate()->stack_guard()->real_jslimit());
+}
+
+using CentralStackWasmTest = TestWithContext;
+
+// Regression test for https://crbug.com/589824932: Runtime_WasmStackGuard on
+// the central stack must check the central stack limit (via StackGuard) rather
+// than treating the central stack as a secondary Wasm stack. On simulators,
+// StackMemory::jslimit() previously used V8_STACK_LIMIT_MARGIN_KB instead of
+// SimulatorStack::JSStackLimitMargin(), causing spurious stack overflows when
+// an interrupt triggered WasmStackGuard near real_jslimit.
+TEST_F(CentralStackWasmTest, WasmStackGuardWithPendingInterruptNearLimit) {
+  if (v8_flags.jitless) return;
+
+  // Build a Wasm module where `main(idx)` calls imported JS `requestInterrupt`
+  // and then invokes `callee(0)` via `call_indirect` (preventing inlining).
+  // `callee` is non-leaf (contains a conditional call) so neither Liftoff nor
+  // Turboshaft eliminates its function-entry stack check, guaranteeing that
+  // `callee` enters Runtime_WasmStackGuard directly with the pending interrupt.
+  Zone zone(i_isolate()->allocator(), ZONE_NAME);
+  TestSignatures sigs;
+  WasmModuleBuilder builder(&zone);
+  uint32_t req_import = builder.AddImport("req", sigs.v_v(), "env");
+  ModuleTypeIndex sig_i_i = builder.AddSignature(sigs.i_i(), true);
+
+  WasmFunctionBuilder* callee = builder.AddFunction(sig_i_i);
+  callee->EmitCode({kExprLocalGet, 0, kExprIf, kVoidCode, kExprCallFunction,
+                    static_cast<uint8_t>(req_import), kExprEnd, kExprI32Const,
+                    42, kExprEnd});
+
+  uint32_t table_index = builder.AddTable(kWasmFuncRef, 1, 1);
+  uint32_t callee_index = builder.NumImportedFunctions() + callee->func_index();
+  builder.SetIndirectFunction(table_index, 0, callee_index);
+
+  WasmFunctionBuilder* main_fn = builder.AddFunction(sig_i_i);
+  main_fn->EmitCode({kExprCallFunction, static_cast<uint8_t>(req_import),
+                     kExprI32Const, 0, kExprLocalGet, 0, kExprCallIndirect,
+                     static_cast<uint8_t>(sig_i_i.index),
+                     static_cast<uint8_t>(table_index), kExprEnd});
+  builder.AddExport("main", main_fn);
+
+  ZoneBuffer wire_bytes(&zone);
+  builder.WriteTo(&wire_bytes);
+
+  v8::Local<v8::ArrayBuffer> ab =
+      v8::ArrayBuffer::New(v8_isolate(), wire_bytes.size());
+  memcpy(ab->GetBackingStore()->Data(), wire_bytes.begin(), wire_bytes.size());
+  CHECK(context()
+            ->Global()
+            ->Set(context(), NewString("wasmBytes"), ab)
+            .FromJust());
+
+  bool should_request_interrupt = false;
+  bool interrupted = false;
+  struct CallbackState {
+    bool* should_request;
+    bool* interrupted;
+  };
+  CallbackState cb_state{&should_request_interrupt, &interrupted};
+
+  v8::Local<v8::FunctionTemplate> req_interrupt = v8::FunctionTemplate::New(
+      v8_isolate(),
+      [](const v8::FunctionCallbackInfo<v8::Value>& info) {
+        CallbackState* state =
+            static_cast<CallbackState*>(info.Data().As<v8::External>()->Value(
+                v8::kExternalPointerTypeTagDefault));
+        if (!*state->should_request) return;
+        info.GetIsolate()->RequestInterrupt(
+            [](v8::Isolate*, void* data) { *static_cast<bool*>(data) = true; },
+            state->interrupted);
+      },
+      v8::External::New(v8_isolate(), &cb_state,
+                        v8::kExternalPointerTypeTagDefault));
+  CHECK(context()
+            ->Global()
+            ->Set(context(), NewString("requestInterrupt"),
+                  req_interrupt->GetFunction(context()).ToLocalChecked())
+            .FromJust());
+  v8::Local<v8::FunctionTemplate> enable_interrupt = v8::FunctionTemplate::New(
+      v8_isolate(),
+      [](const v8::FunctionCallbackInfo<v8::Value>& info) {
+        bool* flag = static_cast<bool*>(info.Data().As<v8::External>()->Value(
+            v8::kExternalPointerTypeTagDefault));
+        *flag = true;
+      },
+      v8::External::New(v8_isolate(), &should_request_interrupt,
+                        v8::kExternalPointerTypeTagDefault));
+  CHECK(context()
+            ->Global()
+            ->Set(context(), NewString("enableInterrupt"),
+                  enable_interrupt->GetFunction(context()).ToLocalChecked())
+            .FromJust());
+
+  v8::Local<v8::FunctionTemplate> headroom_bytes = v8::FunctionTemplate::New(
+      v8_isolate(), [](const v8::FunctionCallbackInfo<v8::Value>& info) {
+        Isolate* isolate = reinterpret_cast<Isolate*>(info.GetIsolate());
+        uintptr_t current_sp =
+            SimulatorStack::RegisterJSStackComparableAddress(isolate);
+        SimulatorStack::UnregisterJSStackComparableAddress(isolate);
+        uintptr_t real_jslimit = isolate->stack_guard()->real_jslimit();
+        double headroom = current_sp > real_jslimit
+                              ? static_cast<double>(current_sp - real_jslimit)
+                              : 0.0;
+        info.GetReturnValue().Set(headroom);
+      });
+  CHECK(context()
+            ->Global()
+            ->Set(context(), NewString("headroomBytes"),
+                  headroom_bytes->GetFunction(context()).ToLocalChecked())
+            .FromJust());
+
+  v8::TryCatch try_catch(v8_isolate());
+  v8::MaybeLocal<v8::Value> maybe_result = TryRunJS(R"(
+    const instance = new WebAssembly.Instance(
+        new WebAssembly.Module(wasmBytes), {env: {req: requestInterrupt}});
+    const main = instance.exports.main;
+    main(0);  // Warm up wrappers and Wasm code before descending the stack.
+
+    // Recurse until stack headroom above real_jslimit is <= 12 KB: safely above
+    // native/ASan Runtime_WasmStackGuard stack usage, while well below the
+    // >= 20 KB simulator limit mismatch that triggered the bug.
+    const kTargetHeadroom = 12 * 1024;
+    const kFineCheckThreshold = 48 * 1024;
+    let lastHeadroom = headroomBytes();
+    let depth = 0;
+    function recurse(a, b, c, d, e, f) {
+      depth++;
+      if ((depth & 31) === 0 || lastHeadroom < kFineCheckThreshold) {
+        lastHeadroom = headroomBytes();
+        if (lastHeadroom <= kTargetHeadroom) {
+          if (lastHeadroom <= 0) {
+            throw new Error('overshot real_jslimit before calling main');
+          }
+          enableInterrupt();
+          return main(0);
+        }
+      }
+      return recurse(a + 1, b + 1, c + 1, d + 1, e + 1, f + 1);
+    }
+    recurse(0, 0, 0, 0, 0, 0);
+  )");
+
+  ASSERT_FALSE(try_catch.HasCaught())
+      << *v8::String::Utf8Value(v8_isolate(), try_catch.Exception());
+  EXPECT_TRUE(interrupted);
+  EXPECT_EQ(42,
+            maybe_result.ToLocalChecked()->Int32Value(context()).FromJust());
+}
 
 }  // namespace v8::internal::wasm

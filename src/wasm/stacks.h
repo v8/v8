@@ -124,6 +124,7 @@ class V8_EXPORT_PRIVATE StackMemory
   }
   int id() { return id_; }
   bool IsActive() { return jmpbuf_.state == JumpBuffer::Active; }
+  bool IsCentral() const { return !owned_; }
   void set_index(size_t index) { index_ = index; }
   size_t index() { return index_; }
   size_t allocated_size() {

@@ -8279,41 +8279,28 @@ bool StackLimitCheck::JsHasOverflowed(uintptr_t gap) const {
 
 #if V8_ENABLE_WEBASSEMBLY
 bool StackLimitCheck::WasmHasOverflowed(uintptr_t gap) const {
-  StackGuard* stack_guard = isolate_->stack_guard();
   wasm::StackMemory* active_stack = isolate_->isolate_data()->active_stack();
-  uintptr_t sp = 0;
-  uintptr_t limit = 0;
-  auto fp = isolate_->thread_local_top()->c_entry_fp_;
+  Address fp = isolate_->thread_local_top()->c_entry_fp_;
   // This must be called from a runtime function, so we must be on the central
   // stack and the CEntry FP must be set.
   DCHECK(isolate_->IsOnCentralStack());
   DCHECK_NE(fp, 0);
-  if (active_stack->Contains(fp)) {
+  if (!active_stack->IsCentral() && active_stack->Contains(fp)) {
     // If wasm was running on a secondary stack, we had to switch to the central
     // stack to perform this check, and the current SP is not relevant in this
     // case. Check whether the wasm SP overflowed the wasm stack limit instead.
-    sp = fp + ExitFrameConstants::kCallerSPDisplacement;
-    limit = reinterpret_cast<uintptr_t>(active_stack->jslimit());
-  } else {
-#ifdef USE_SIMULATOR
-    // The simulator uses a separate JS stack.
-    // Use it if code is executed on the central stack.
-    Address jssp_address = Simulator::current(isolate_)->get_sp();
-    uintptr_t jssp = static_cast<uintptr_t>(jssp_address);
-    if (StackBelowLimitWithGap(jssp, gap, stack_guard->real_jslimit())) {
-      return true;
-    }
-#endif  // USE_SIMULATOR
-    sp = GetCurrentStackPosition();
-    limit = stack_guard->real_climit();
+    uintptr_t sp = fp + ExitFrameConstants::kCallerSPDisplacement;
+    uintptr_t limit = reinterpret_cast<uintptr_t>(active_stack->jslimit());
+    return StackBelowLimitWithGap(sp, gap, limit);
   }
-  return StackBelowLimitWithGap(sp, gap, limit);
+  return JsHasOverflowed(gap);
 }
 
 bool StackLimitCheck::WasmGrowableStackHasOverflowed(uintptr_t gap) const {
   // Initial stack overflow check for growable stacks.
   // Called from a fast C call, check the current SP directly.
   wasm::StackMemory* active_stack = isolate_->isolate_data()->active_stack();
+  DCHECK(!active_stack->IsCentral());
 #ifdef USE_SIMULATOR
   uintptr_t sp = Simulator::current(isolate_)->get_sp();
 #else
