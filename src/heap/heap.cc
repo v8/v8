@@ -5775,8 +5775,7 @@ void Heap::SetUpSpaces() {
   memory_measurement_.reset(new MemoryMeasurement(isolate()));
   if (v8_flags.memory_reducer) memory_reducer_ = MemoryReducer::Create(this);
   if (V8_UNLIKELY(TracingFlags::is_gc_stats_enabled())) {
-    live_object_stats_.reset(new ObjectStats(this));
-    dead_object_stats_.reset(new ObjectStats(this));
+    CreateObjectStats();
   }
   if (Heap::AllocationTrackerForDebugging::IsNeeded()) {
     allocation_tracker_for_debugging_ =
@@ -7141,7 +7140,10 @@ uint64_t Heap::ExternalAllocationCounter() const {
 }
 
 void Heap::CreateObjectStats() {
-  if (V8_LIKELY(!TracingFlags::is_gc_stats_enabled())) return;
+  // Callers are expected to check `TracingFlags::is_gc_stats_enabled()` before
+  // calling this method. We intentionally do not re-check (or DCHECK) it here
+  // to avoid double-fetching the flag, which can be toggled concurrently from
+  // another thread.
   if (!live_object_stats_) {
     live_object_stats_.reset(new ObjectStats(this));
   }
