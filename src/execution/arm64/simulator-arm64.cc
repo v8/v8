@@ -134,15 +134,10 @@ Simulator* Simulator::current(Isolate* isolate) {
 
   Simulator* sim = isolate_data->simulator();
   if (sim == nullptr) {
-    sim = New(isolate).release();
+    sim = new Simulator(isolate);
     isolate_data->set_simulator(sim);
   }
   return sim;
-}
-
-std::unique_ptr<Simulator> Simulator::New(Isolate* isolate, FILE* stream) {
-  // ExecuteInstruction relies on the simulator being a Decoder<Simulator>.
-  return std::make_unique<Decoder<Simulator>>(isolate, stream);
 }
 
 void Simulator::CallImpl(Address entry, CallArgument* args) {
@@ -408,11 +403,6 @@ void Simulator::Init(FILE* stream) {
   stream_ = stream;
   print_disasm_ = new PrintDisassembler(stream_);
 
-  // The debugger needs to disassemble code without the simulator executing an
-  // instruction, so we create a dedicated decoder.
-  disassembler_decoder_ = new Decoder<DispatchingDecoderVisitor>();
-  disassembler_decoder_->AppendVisitor(print_disasm_);
-
   global_monitor_ = GlobalMonitor::Get();
   global_monitor_->PrependProcessor(&global_monitor_processor_);
 
@@ -447,7 +437,6 @@ void Simulator::ResetState() {
 Simulator::~Simulator() {
   global_monitor_->RemoveProcessor(&global_monitor_processor_);
   delete[] reinterpret_cast<uint8_t*>(stack_);
-  delete disassembler_decoder_;
   delete print_disasm_;
 }
 
@@ -475,11 +464,11 @@ V8_INLINE void Simulator::ExecuteInstruction() {
   }
   if (V8_UNLIKELY(break_on_next_)) CheckBreakNext();
   if (V8_UNLIKELY(log_parameters_ & LOG_DISASM)) {
-    disassembler_decoder_->Decode(pc_);
+    Decoder<PrintDisassembler>::Decode(print_disasm_, pc_);
   }
-  // New creates every simulator that runs code as a Decoder<Simulator>, which
-  // calls the visitors directly.
-  V8_INLINE_STATEMENT static_cast<Decoder<Simulator>*>(this)->Decode(pc_);
+  // Simulator is not a DecoderVisitor, so the decoder calls its visitor
+  // functions directly.
+  V8_INLINE_STATEMENT Decoder<Simulator>::Decode(this, pc_);
   last_instr_ = pc_;
   increment_pc();
   LogAllWrittenRegisters();
@@ -1652,7 +1641,7 @@ void Simulator::CheckBreakNext() {
 void Simulator::PrintInstructionsAt(Instruction* start, uint64_t count) {
   Instruction* end = start->InstructionAtOffset(count * kInstrSize);
   for (Instruction* pc = start; pc < end; pc = pc->following()) {
-    disassembler_decoder_->Decode(pc);
+    Decoder<PrintDisassembler>::Decode(print_disasm_, pc);
   }
 }
 

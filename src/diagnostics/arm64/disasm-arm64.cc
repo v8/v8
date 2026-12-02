@@ -4836,9 +4836,8 @@ class BufferDisassembler : public v8::internal::DisassemblingDecoder {
 int Disassembler::InstructionDecode(v8::base::Vector<char> buffer,
                                     uint8_t* instr) {
   USE(converter_);  // avoid unused field warning
-  v8::internal::Decoder<v8::internal::DispatchingDecoderVisitor> decoder;
   BufferDisassembler disasm(buffer);
-  decoder.AppendVisitor(&disasm);
+  v8::internal::Decoder<v8::internal::DisassemblingDecoder> decoder(&disasm);
 
   decoder.Decode(reinterpret_cast<v8::internal::Instruction*>(instr));
   return v8::internal::kInstrSize;
@@ -4851,9 +4850,8 @@ int Disassembler::ConstantPoolSizeAt(uint8_t* instr) {
 
 void Disassembler::Disassemble(FILE* file, uint8_t* start, uint8_t* end,
                                UnimplementedOpcodeAction) {
-  v8::internal::Decoder<v8::internal::DispatchingDecoderVisitor> decoder;
   v8::internal::PrintDisassembler disasm(file);
-  decoder.AppendVisitor(&disasm);
+  v8::internal::Decoder<v8::internal::DisassemblingDecoder> decoder(&disasm);
 
   for (uint8_t* pc = start; pc < end; pc += v8::internal::kInstrSize) {
     decoder.Decode(reinterpret_cast<v8::internal::Instruction*>(pc));

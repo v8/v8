@@ -54,7 +54,8 @@ TEST_F(FuzzArm64Test, FUZZ_decoder) {
   seed48(seed);
 #endif
 
-  Decoder<DispatchingDecoderVisitor> decoder;
+  DispatchingDecoderVisitor visitor;
+  Decoder<DispatchingDecoderVisitor> decoder(&visitor);
   Instruction buffer[kInstrSize];
 
   for (int i = 0; i < instruction_count; i++) {
@@ -76,11 +77,10 @@ TEST_F(FuzzArm64Test, FUZZ_disasm) {
   seed48(seed);
 #endif
 
-  Decoder<DispatchingDecoderVisitor> decoder;
   DisassemblingDecoder disasm;
+  Decoder<DisassemblingDecoder> decoder(&disasm);
   Instruction buffer[kInstrSize];
 
-  decoder.AppendVisitor(&disasm);
   for (int i = 0; i < instruction_count; i++) {
     uint32_t instr = static_cast<uint32_t>(RANDGEN());
     buffer->SetInstructionBits(instr);

@@ -126,8 +126,7 @@ namespace internal {
       AllocateAssemblerBuffer(buf_size, nullptr, JitPermission::kNoJit);      \
   MacroAssembler masm(isolate, v8::internal::CodeObjectRequired{true},        \
                       ExternalAssemblerBuffer(owned_buf->start(), buf_size)); \
-  std::unique_ptr<Simulator> owned_simulator = Simulator::New();              \
-  [[maybe_unused]] Simulator& simulator = *owned_simulator;                   \
+  Simulator simulator;                                                        \
   RegisterDump core;                                                          \
   HandleScope handle_scope(isolate);                                          \
   Handle<Code> code;

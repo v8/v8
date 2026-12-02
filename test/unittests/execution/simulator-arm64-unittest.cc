@@ -19,7 +19,7 @@ class SimulatorForTest : public Simulator {
   using Simulator::MemoryRead;
   using Simulator::MemoryWrite;
   using Simulator::ProbeMemory;
-  explicit SimulatorForTest(Isolate* isolate) : Simulator(isolate) {}
+  using Simulator::Simulator;
 };
 }  // namespace
 

@@ -13,7 +13,6 @@
 #include <stdarg.h>
 
 #include <atomic>
-#include <memory>
 #include <vector>
 
 #include "src/base/compiler-specific.h"
@@ -702,9 +701,7 @@ class LogicVRegister {
   bool round_[kQRegSize];
 };
 
-// Using multiple inheritance here is permitted because {DecoderVisitor} is a
-// pure interface class with only pure virtual methods.
-class Simulator : public DecoderVisitor, public SimulatorBase {
+class Simulator : public SimulatorBase {
  public:
   static void SetRedirectInstruction(Instruction* instruction);
   static bool ICacheMatch(void* one, void* two) { return false; }
@@ -716,8 +713,8 @@ class Simulator : public DecoderVisitor, public SimulatorBase {
   }
 
   // Creates a simulator that writes its traces and disassembly to stream.
-  V8_EXPORT_PRIVATE static std::unique_ptr<Simulator> New(
-      Isolate* isolate = nullptr, FILE* stream = stderr);
+  V8_EXPORT_PRIVATE explicit Simulator(Isolate* isolate = nullptr,
+                                       FILE* stream = stderr);
   V8_EXPORT_PRIVATE ~Simulator();
 
   // System functions.
@@ -1530,11 +1527,6 @@ class Simulator : public DecoderVisitor, public SimulatorBase {
   V8_EXPORT_PRIVATE static uint64_t StripPAC(uint64_t ptr, PointerType type);
 
  protected:
-  // ExecuteInstruction relies on every simulator that runs code being a
-  // Decoder<Simulator>, so create one with New or current instead.
-  V8_EXPORT_PRIVATE explicit Simulator(Isolate* isolate = nullptr,
-                                       FILE* stream = stderr);
-
   // Simulation helpers ------------------------------------
   bool ConditionPassed(Condition cond) {
     SimSystemRegister& flags = nzcv();
@@ -2482,8 +2474,6 @@ class Simulator : public DecoderVisitor, public SimulatorBase {
   uintptr_t stack_limit_;
   // Added in Simulator::StackLimit()
   static const int kAdditionalStackMargin = 20 * KB;
-
-  Decoder<DispatchingDecoderVisitor>* disassembler_decoder_;
 
   // Indicates if the pc has been modified by the instruction and should not be
   // automatically incremented.

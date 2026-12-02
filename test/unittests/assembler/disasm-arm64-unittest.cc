@@ -54,10 +54,9 @@ using DisasmArm64Test = TestWithIsolate;
   MacroAssembler* assm =                                                      \
       new MacroAssembler((isolate()), v8::internal::CodeObjectRequired{true}, \
                          ExternalAssemblerBuffer(buf, INSTR_SIZE));           \
-  Decoder<DispatchingDecoderVisitor>* decoder =                               \
-      new Decoder<DispatchingDecoderVisitor>();                               \
   DisassemblingDecoder* disasm = new DisassemblingDecoder();                  \
-  decoder->AppendVisitor(disasm)
+  Decoder<DisassemblingDecoder>* decoder =                                    \
+      new Decoder<DisassemblingDecoder>(disasm)
 
 #define SET_UP_ASM()                                                          \
   HandleScope scope(isolate());                                               \
@@ -65,10 +64,9 @@ using DisasmArm64Test = TestWithIsolate;
   uint32_t encoding = 0;                                                      \
   Assembler* assm = new Assembler(isolate()->allocator(), AssemblerOptions{}, \
                                   ExternalAssemblerBuffer(buf, INSTR_SIZE));  \
-  Decoder<DispatchingDecoderVisitor>* decoder =                               \
-      new Decoder<DispatchingDecoderVisitor>();                               \
   DisassemblingDecoder* disasm = new DisassemblingDecoder();                  \
-  decoder->AppendVisitor(disasm)
+  Decoder<DisassemblingDecoder>* decoder =                                    \
+      new Decoder<DisassemblingDecoder>(disasm)
 
 #define COMPARE(ASM, EXP)                                                \
   assm->Reset();                                                         \
@@ -2060,10 +2058,9 @@ TEST_F(DisasmArm64Test, debug) {
 #endif
     Assembler* assm = new Assembler(i_isolate()->allocator(), options,
                                     ExternalAssemblerBuffer(buf, INSTR_SIZE));
-    Decoder<DispatchingDecoderVisitor>* decoder =
-        new Decoder<DispatchingDecoderVisitor>();
     DisassemblingDecoder* disasm = new DisassemblingDecoder();
-    decoder->AppendVisitor(disasm);
+    Decoder<DisassemblingDecoder>* decoder =
+        new Decoder<DisassemblingDecoder>(disasm);
 
     CHECK_EQ(kImmExceptionIsDebug, 0xdeb0);
 
