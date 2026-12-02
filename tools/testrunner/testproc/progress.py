@@ -36,7 +36,8 @@ class ResultsTracker(base.TestProcObserver):
     # Count failures - treat flakes as failures, too.
     if result.has_unexpected_output or result.is_rerun:
       self.failed += 1
-      if self.max_failures and self.failed >= self.max_failures:
+      if (self.max_failures and self.failed >= self.max_failures and
+          not self.is_stopped):
         print('>>> Too many failures, exiting...')
         self.stop()
 

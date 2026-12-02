@@ -31,6 +31,10 @@ class LoadProc(base.TestProc):
         'Nothing can be connected to the LoadProc' # pragma: no cover
 
   def result_for(self, test, result):
+    if self.is_stopped:
+      # No test can be loaded anymore. Results might still arrive though, e.g.
+      # for tests whose rerun didn't finish.
+      return
     for t in self.tests:
       if self._send_test(t):
         break

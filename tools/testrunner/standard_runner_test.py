@@ -18,9 +18,11 @@ with different test suite extensions and build configurations.
 # TODO(majeski): Add some tests for the fuzzers.
 
 from collections import deque
+from contextlib import contextmanager
 from pathlib import Path
 
 import re
+import signal
 import sys
 import unittest
 from mock import patch
@@ -28,11 +30,13 @@ from mock import patch
 TOOLS_ROOT = Path(__file__).resolve().parent.parent
 sys.path.append(str(TOOLS_ROOT))
 
+from testrunner import base_runner
 from testrunner import standard_runner
 from testrunner import num_fuzzer
 from testrunner.testproc import base
 from testrunner.testproc import fuzzer
 from testrunner.testproc import resultdb
+from testrunner.testproc.rerun import RerunProc
 from testrunner.testproc.resultdb_server_mock import RDBMockServer
 from testrunner.utils.test_utils import (
     temp_base,
@@ -40,6 +44,62 @@ from testrunner.utils.test_utils import (
     with_json_output,
     FakeOSContext,
 )
+
+
+@contextmanager
+def stop_during_rerun(stop):
+  """Makes test runs call `stop` right after the first rerun of a failing test
+  was scheduled, i.e. while this rerun is ongoing.
+
+  Args:
+    stop: Function called with the rerun processor and the signal processor
+        of the pipeline.
+  """
+  signal_procs = []
+  create_signal_proc = base_runner.BaseTestRunner._create_signal_proc
+
+  def capture_signal_proc(runner):
+    signal_procs.append(create_signal_proc(runner))
+    return signal_procs[-1]
+
+  class StoppingRerunProc(RerunProc):
+
+    def _result_for(self, test, subtest, result):
+      super()._result_for(test, subtest, result)
+      # This is called for each result. But as stopping drops the ongoing
+      # rerun, the result of the first attempt is the only one arriving.
+      stop(self, signal_procs[-1])
+
+  def create_rerun_proc(options):
+    return StoppingRerunProc(options.rerun_failures_count,
+                             options.rerun_failures_max)
+
+  with patch('testrunner.base_runner.BaseTestRunner._create_signal_proc',
+             capture_signal_proc), \
+       patch('testrunner.testproc.rerun.RerunProc.create', create_rerun_proc):
+    yield
+
+
+def stop_pipeline(rerun_proc, signal_proc):
+  """Stops the run regularly, e.g. like on reaching the total timeout."""
+  rerun_proc.stop()
+
+
+def _call_signal_handler(handler, signum):
+  # Signal handlers are disabled in tests, hence we call them directly. Dumping
+  # the traceback doesn't work with the captured stderr.
+  with patch('testrunner.testproc.sigproc.faulthandler.dump_traceback'):
+    handler(signum, None)
+
+
+def send_sigterm(rerun_proc, signal_proc):
+  """Aborts the run like on SIGTERM."""
+  _call_signal_handler(signal_proc._on_sigterm, signal.SIGTERM)
+
+
+def send_sigint(rerun_proc, signal_proc):
+  """Aborts the run like on SIGINT (Ctrl-C)."""
+  _call_signal_handler(signal_proc._on_ctrlc, signal.SIGINT)
 
 
 class StandardRunnerTest(TestRunnerTest):
@@ -599,6 +659,68 @@ class StandardRunnerTest(TestRunnerTest):
     result.stdout_includes('3 tests ran')
     result.has_returncode(1)
 
+  def _run_failing_test_with_reruns(self, *args):
+    """Runs a failing test with two reruns, sending results to a fake
+    ResultDB.
+
+    Returns: Tuple (test result, records sent to ResultDB).
+    """
+    with self.with_fake_rdb() as records:
+      result = self.run_tests(
+          '--progress=verbose',
+          '--variants=default',
+          '--rerun-failures-count=2',
+          '--json-test-results',
+          with_json_output,
+          '-j1',
+          'sweet/strawberries',
+          *args,
+          infra_staging=False,
+      )
+    return result, records
+
+  def _check_first_attempt_reported(self, result, records):
+    """Checks that only the first of three attempts was reported."""
+    result.stdout_includes('sweet/strawberries default: FAIL\n')
+    result.stdout_includes('=== sweet/strawberries ===')
+    result.stdout_includes('1 tests failed')
+    result.stdout_includes('1 tests ran')
+    self.assertEqual(
+        [('sweet/strawberries', 1, 'FAIL')],
+        [(r['name'], r['run'], r['result']) for r in result.json['results']])
+    self.assertEqual([('sweet/strawberries//default', False)],
+                     [(r['testId'], r['expected']) for r in records])
+
+  def testAbortDuringRerun(self):
+    """Test that a failing test is reported if the run gets aborted before the
+    rerun of the test finished, e.g. on SIGTERM due to an outer timeout.
+    """
+    for stop, exit_code in ((send_sigterm, 4), (send_sigint, 3)):
+      with self.subTest(stop.__name__), stop_during_rerun(stop):
+        result, records = self._run_failing_test_with_reruns()
+        self._check_first_attempt_reported(result, records)
+        result.has_returncode(exit_code)
+
+  def testStopDuringRerun(self):
+    """Test that a failing test is also reported if the run stops regularly
+    before the rerun of the test finished, e.g. on reaching the total timeout.
+    """
+    with stop_during_rerun(stop_pipeline):
+      result, records = self._run_failing_test_with_reruns()
+    self._check_first_attempt_reported(result, records)
+    result.has_returncode(1)
+
+  def testNoTooManyFailuresAfterStop(self):
+    """Test that results reported after the run stopped don't claim to stop
+    the run because of too many failures.
+    """
+    with stop_during_rerun(send_sigterm):
+      result, records = self._run_failing_test_with_reruns(
+          '--exit-after-n-failures=1')
+    self._check_first_attempt_reported(result, records)
+    result.stdout_excludes('Too many failures')
+    result.has_returncode(4)
+
   def testHeavySequence(self):
     """Test a configuration with 2 heavy tests.
     One heavy test will get buffered before being run.
@@ -710,6 +832,49 @@ class NumFuzzerTest(TestRunnerTest):
             result.has_returncode(0)
             result.stdout_includes('>>> Statusfile variables:')
             result.stdout_includes('11 tests ran')
+
+  def _run_failing_test_with_reruns(self):
+    """Runs a test, which fails with the default flags of the fuzzer, with two
+    reruns.
+    """
+    return self.run_tests(
+        '--outdir',
+        'out/build',
+        '--variants=default',
+        '--fuzzer-random-seed=12345',
+        '--total-timeout-sec=60',
+        '--allocation-offset=1',
+        '--progress=verbose',
+        '--rerun-failures-count=2',
+        '-j1',
+        'sweet/apples',
+        baseroot='testroot7')
+
+  def testSigtermDuringRerun(self):
+    """Test that a failing test is reported if the run gets aborted before the
+    rerun of the test finished, e.g. on SIGTERM due to an outer timeout.
+    """
+    with stop_during_rerun(send_sigterm):
+      result = self._run_failing_test_with_reruns()
+    result.stdout_includes('sweet/apples default: FAIL\n')
+    result.stdout_includes('=== sweet/apples ===')
+    result.stdout_includes('1 tests failed')
+    # The fuzzer lets failures take precedence over the exit code for SIGTERM.
+    result.has_returncode(1)
+
+  def testTotalTimeoutDuringRerun(self):
+    """Test that a failing test is not reported if the run reaches the total
+    timeout before the rerun of the test finished.
+
+    This is the regular end of each fuzzer run, which samples tests endlessly
+    until then. Dropping the unfinished reruns loses little, while reporting
+    them would regularly turn flaky tests into failures.
+    """
+    with stop_during_rerun(stop_pipeline):
+      result = self._run_failing_test_with_reruns()
+    result.stdout_excludes('sweet/apples')
+    result.stdout_includes('All tests succeeded')
+    result.has_returncode(0)
 
   def _run_test_with_random_skip(self, prob):
     """Run a test root that marks sweet/apples as RARE and pass a probability
