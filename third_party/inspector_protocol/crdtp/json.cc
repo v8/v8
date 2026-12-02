@@ -472,7 +472,9 @@ class JsonParser {
                               const Char** token_end,
                               const char* token) {
     // |token| is \0 terminated, it's one of the constants at top of the file.
-    while (start < end && *token != '\0' && *start++ == *token++) {
+    while (start < end && *token != '\0' && *start == *token) {
+      ++start;
+      ++token;
     }
     if (*token != '\0')
       return false;
