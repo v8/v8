@@ -32,6 +32,12 @@ namespace v8::internal::maglev {
 // for any Phi nodes that are used as inputs.
 class RecomputePhiUseHintsProcessor {
  public:
+  // Lowerings in MaglevGraphOptimizer buffer newly created nodes (often
+  // replacing and removing the original node). Visit them in program order so
+  // Phi use representation hints stay accurate (and loop-phi tracking matches
+  // before JumpLoop clears live_loop_phis_).
+  static constexpr bool kVisitInsertedNodes = true;
+
 #define TRACE_PHI_USE_HINTS(x)                                \
   do {                                                        \
     if (V8_UNLIKELY(v8_flags.trace_maglev_phi_untagging)) {   \

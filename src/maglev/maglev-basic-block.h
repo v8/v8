@@ -82,7 +82,7 @@ class BasicBlock {
 
   // Moves all nodes after |node| to the resulting ZoneVector, while keeping all
   // nodes before |node| (inclusive) in the basic block.
-  ZoneVector<Node*> Split(Node* node, Zone* zone);
+  V8_EXPORT_PRIVATE ZoneVector<Node*> Split(Node* node, Zone* zone);
 
   // Truncates the basic block to end just before |node|, dropping |node| and
   // all subsequent nodes.

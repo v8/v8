@@ -6,6 +6,8 @@
 #define V8_MAGLEV_MAGLEV_GRAPH_PROCESSOR_H_
 
 #include <algorithm>
+#include <concepts>
+#include <type_traits>
 
 #include "src/base/logging.h"
 #include "src/base/macros.h"
@@ -598,7 +600,32 @@ class NodeMultiProcessor<> {
     return ProcessResult::kContinue;
   }
   void PostPhiProcessing() {}
+
+ protected:
+  template <typename... Args>
+  V8_INLINE void ProcessInserted(NodeBase* node, const Args&... args) {}
 };
+
+namespace detail {
+
+template <typename P>
+concept SupportsInsertedNodes = requires(P& p) {
+  p.new_nodes_at();
+  p.new_nodes_at_end();
+};
+
+// Downstream processors opt in to seeing buffered nodes inserted by an earlier
+// processor (default false). Intended for accounting/observer passes (e.g. phi
+// use hints, liveness) that return kContinue; optimizing/KNA-sharing passes are
+// already handled inline by MaglevReducer.
+template <typename P>
+concept VisitsInsertedNodes = requires {
+  {
+    std::remove_reference_t<P>::kVisitInsertedNodes
+  } -> std::convertible_to<bool>;
+} && std::remove_reference_t<P>::kVisitInsertedNodes;
+
+}  // namespace detail
 
 template <typename Processor, typename... Processors>
 class NodeMultiProcessor<Processor, Processors...>
@@ -621,15 +648,16 @@ class NodeMultiProcessor<Processor, Processors...>
   // whereas backward processors receive only (NodeBase* node).
   template <typename... Args>
   ProcessResult Process(NodeBase* node, const Args&... args) {
-#ifdef DEBUG
-    const Opcode initial_opcode = node->opcode();
-#endif
-    ProcessResult res = detail::DispatchNodeBase(processor_, node, args...);
-    if constexpr (sizeof...(Processors) > 0) {
-      // If there are subsequent processors in the chain, mutating the node in
-      // place and returning kContinue would pass a stale node to them.
-      DCHECK_IMPLIES(res == ProcessResult::kContinue,
-                     node->opcode() == initial_opcode);
+    ProcessResult res;
+    if constexpr (kTrackInsertedNodes) {
+      size_t prev_at = processor_.new_nodes_at().size();
+      size_t prev_at_end = processor_.new_nodes_at_end().size();
+      res = DispatchOne(node, args...);
+      if (res != ProcessResult::kAbort) {
+        MaybeForwardInsertedNodes(prev_at, prev_at_end, args...);
+      }
+    } else {
+      res = DispatchOne(node, args...);
     }
     switch (res) {
       [[likely]] case ProcessResult::kContinue:
@@ -668,6 +696,10 @@ class NodeMultiProcessor<Processor, Processors...>
   }
   BlockProcessResult PreProcessBasicBlock(BasicBlock* block) {
     BlockProcessResult res = processor_.PreProcessBasicBlock(block);
+    if constexpr (kTrackInsertedNodes) {
+      DCHECK(processor_.new_nodes_at().empty());
+      DCHECK(processor_.new_nodes_at_end().empty());
+    }
     switch (res) {
       [[likely]] case BlockProcessResult::kContinue:
         return Base::PreProcessBasicBlock(block);
@@ -700,7 +732,83 @@ class NodeMultiProcessor<Processor, Processors...>
     Base::PostPhiProcessing();
   }
 
+ protected:
+  template <typename... Args>
+  void ProcessInserted(NodeBase* node, const Args&... args) {
+    static_assert(!detail::SupportsInsertedNodes<Processor>);
+    if constexpr (detail::VisitsInsertedNodes<Processor>) {
+      ProcessResult res = DispatchOne(node, args...);
+      CHECK_EQ(res, ProcessResult::kContinue);
+    }
+    Base::ProcessInserted(node, args...);
+  }
+
  private:
+  static_assert(
+      !(detail::SupportsInsertedNodes<Processor> &&
+        (detail::SupportsInsertedNodes<Processors> || ...)),
+      "GraphMultiProcessor supports at most one node-inserting processor");
+
+  static constexpr bool kTrackInsertedNodes =
+      sizeof...(Processors) > 0 && detail::SupportsInsertedNodes<Processor> &&
+      (detail::VisitsInsertedNodes<Processors> || ...);
+
+  template <typename... Args>
+  V8_INLINE ProcessResult DispatchOne(NodeBase* node, const Args&... args) {
+#ifdef DEBUG
+    const Opcode initial_opcode = node->opcode();
+#endif
+    ProcessResult res = detail::DispatchNodeBase(processor_, node, args...);
+    if constexpr (sizeof...(Processors) > 0) {
+      // If there are subsequent processors in the chain, mutating the node in
+      // place and returning kContinue would pass a stale node to them.
+      DCHECK_IMPLIES(res == ProcessResult::kContinue,
+                     node->opcode() == initial_opcode);
+    }
+    return res;
+  }
+
+  template <typename... Args>
+  V8_INLINE void MaybeForwardInsertedNodes(size_t prev_at, size_t prev_at_end,
+                                           const Args&... args) {
+    auto& at = processor_.new_nodes_at();
+    auto& at_end = processor_.new_nodes_at_end();
+    DCHECK_GE(at.size(), prev_at);
+    DCHECK_GE(at_end.size(), prev_at_end);
+    if (V8_UNLIKELY(at.size() != prev_at || at_end.size() != prev_at_end)) {
+      ForwardInsertedNodes(prev_at, prev_at_end, args...);
+    }
+  }
+
+  template <typename Buffer, typename GetNode, typename... Args>
+  void ForwardInsertedSlice(Buffer& buf, size_t begin, GetNode get_node,
+                            const Args&... args) {
+    size_t end = buf.size();
+    for (size_t i = begin; i < end; ++i) {
+      Base::ProcessInserted(get_node(buf[i]), args...);
+      // Downstream processors must not emit into the producer's buffer.
+      CHECK_EQ(buf.size(), end);
+    }
+  }
+
+  template <typename... Args>
+  void ForwardInsertedNodes(size_t prev_at, size_t prev_at_end,
+                            const Args&... args) {
+    auto& at = processor_.new_nodes_at();
+    auto& at_end = processor_.new_nodes_at_end();
+    // A single visit emits into either At(index) or End(), preserving order.
+    CHECK(at.size() == prev_at || at_end.size() == prev_at_end);
+    if (at.size() != prev_at) {
+      ForwardInsertedSlice(
+          at, prev_at, [](const auto& entry) { return entry.second; }, args...);
+      CHECK_EQ(at_end.size(), prev_at_end);
+    } else {
+      ForwardInsertedSlice(
+          at_end, prev_at_end, [](Node* n) { return n; }, args...);
+      CHECK_EQ(at.size(), prev_at);
+    }
+  }
+
   Processor processor_;
 };
 

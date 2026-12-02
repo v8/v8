@@ -113,6 +113,9 @@ class V8_EXPORT_PRIVATE MaglevGraphOptimizer {
   bool HasPendingSplice() const { return reducer_.HasPendingSplice(); }
   auto TakePendingSplice() { return reducer_.TakePendingSplice(); }
 
+  auto& new_nodes_at() { return reducer_.new_nodes_at(); }
+  auto& new_nodes_at_end() { return reducer_.new_nodes_at_end(); }
+
   Graph* graph() const { return reducer_.graph(); }
 
  private:

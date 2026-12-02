@@ -1639,6 +1639,9 @@ class MaglevReducer {
   }
   void FlushNodesToBlock();
 
+  ZoneVector<std::pair<int, Node*>>& new_nodes_at() { return new_nodes_at_; }
+  ZoneVector<Node*>& new_nodes_at_end() { return new_nodes_at_end_; }
+
   void SetNewNodePosition(BasicBlockPosition position) {
     current_block_position_ = position;
   }

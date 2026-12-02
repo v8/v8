@@ -214,6 +214,137 @@ class SecondBackwardProcessor {
   EventRecorder* recorder_;
 };
 
+struct TestInserter {
+  MaglevReducer<MaglevGraphOptimizer>& reducer;
+  Node* trigger;
+  Node* splice_trigger;
+  ControlNode* control_trigger;
+  ValueNode* one;
+  ValueNode* two;
+  ValueNode* three;
+  ValueNode* four;
+  int trigger_visits = 0;
+  Node* batch1 = nullptr;
+  Node* batch2 = nullptr;
+  Node* pre_splice = nullptr;
+  Node* in_splice = nullptr;
+  Node* in_splice_2 = nullptr;
+  Node* ctrl_inserted = nullptr;
+  BasicBlock* exit_block = nullptr;
+
+  void PreProcessGraph(Graph*) {}
+  void PostProcessGraph(Graph*) {}
+  BlockProcessResult PreProcessBasicBlock(BasicBlock* b) {
+    reducer.set_current_block(b);
+    return BlockProcessResult::kContinue;
+  }
+  BlockProcessResult PostProcessBasicBlock(BasicBlock*) {
+    reducer.FlushNodesToBlock();
+    return BlockProcessResult::kContinue;
+  }
+  void PostPhiProcessing() {}
+  auto& new_nodes_at() { return reducer.new_nodes_at(); }
+  auto& new_nodes_at_end() { return reducer.new_nodes_at_end(); }
+  bool HasPendingSplice() const { return reducer.HasPendingSplice(); }
+  auto TakePendingSplice() { return reducer.TakePendingSplice(); }
+
+  ProcessResult Process(NodeBase* node, const ProcessingState& state) {
+    if (node == trigger) {
+      reducer.SetNewNodePosition(BasicBlockPosition::At(state.node_index()));
+      if (trigger_visits++ == 0) {
+        batch1 = reducer.AddNewNodeNoInputConversion<Float64Add>({one, one});
+        return ProcessResult::kRevisit;
+      }
+      batch2 = reducer.AddNewNodeNoInputConversion<Float64Add>({one, three});
+      return ProcessResult::kContinue;
+    }
+    if (node == splice_trigger) {
+      if (pre_splice != nullptr) {
+        // BasicBlock::Split places the rewritten Identity at the start of the
+        // tail moved to splice.exit; remove it there just like the optimizer.
+        return ProcessResult::kRemove;
+      }
+      reducer.SetNewNodePosition(BasicBlockPosition::At(state.node_index()));
+      pre_splice =
+          reducer.AddNewNodeNoInputConversion<Float64Add>({three, three});
+      {
+        Subgraph<MaglevGraphOptimizer> sg(&reducer, 0);
+        in_splice =
+            reducer.AddNewNodeNoInputConversion<Float64Add>({four, four});
+      }
+      {
+        // Sequential sibling Subgraph while pre-splice `new_nodes_at_` is still
+        // buffered and un-flushed.
+        Subgraph<MaglevGraphOptimizer> sg2(&reducer, 0);
+        in_splice_2 =
+            reducer.AddNewNodeNoInputConversion<Float64Add>({two, four});
+      }
+      splice_trigger->Cast<ValueNode>()->OverwriteWithIdentityTo(one);
+      return ProcessResult::kRemove;
+    }
+    if (node == control_trigger) {
+      exit_block = state.block();
+      reducer.SetNewNodePosition(BasicBlockPosition::End());
+      ctrl_inserted =
+          reducer.AddNewNodeNoInputConversion<Float64Add>({three, four});
+      return ProcessResult::kContinue;
+    }
+    return ProcessResult::kContinue;
+  }
+};
+
+struct TestDefaultObserver {
+  std::vector<NodeBase*> seen{};
+  void PreProcessGraph(Graph*) {}
+  void PostProcessGraph(Graph*) {}
+  BlockProcessResult PreProcessBasicBlock(BasicBlock*) {
+    return BlockProcessResult::kContinue;
+  }
+  BlockProcessResult PostProcessBasicBlock(BasicBlock*) {
+    return BlockProcessResult::kContinue;
+  }
+  void PostPhiProcessing() {}
+  ProcessResult Process(NodeBase* node, const ProcessingState&) {
+    seen.push_back(node);
+    return ProcessResult::kContinue;
+  }
+};
+
+struct TestInsertedObserver : TestDefaultObserver {
+  static constexpr bool kVisitInsertedNodes = true;
+};
+
+struct TestTruncateInserter {
+  MaglevReducer<MaglevGraphOptimizer>& reducer;
+  Node* truncate_trigger;
+  ValueNode* one;
+  Node* pre_truncate = nullptr;
+
+  void PreProcessGraph(Graph*) {}
+  void PostProcessGraph(Graph*) {}
+  BlockProcessResult PreProcessBasicBlock(BasicBlock* b) {
+    reducer.set_current_block(b);
+    return BlockProcessResult::kContinue;
+  }
+  BlockProcessResult PostProcessBasicBlock(BasicBlock*) {
+    reducer.FlushNodesToBlock();
+    return BlockProcessResult::kContinue;
+  }
+  void PostPhiProcessing() {}
+  auto& new_nodes_at() { return reducer.new_nodes_at(); }
+  auto& new_nodes_at_end() { return reducer.new_nodes_at_end(); }
+
+  ProcessResult Process(NodeBase* node, const ProcessingState& state) {
+    if (node == truncate_trigger) {
+      reducer.SetNewNodePosition(BasicBlockPosition::At(state.node_index()));
+      pre_truncate =
+          reducer.AddNewNodeNoInputConversion<Float64Add>({one, one});
+      return ProcessResult::kTruncateBlock;
+    }
+    return ProcessResult::kContinue;
+  }
+};
+
 }  // namespace
 
 TEST_F(MaglevGraphProcessorTest, GraphBackwardMultiProcessorOrder) {
@@ -345,13 +476,153 @@ TEST_F(MaglevGraphProcessorTest, SubgraphEmptyTopLevelWithNestedNonEmpty) {
           }
         }
 
-        // Destruction of top_sg restored outer node buffer and flushed it
-        // during splice creation.
-        EXPECT_EQ(original_nodes_size + 1, block->nodes().size());
+        // Destruction of top_sg restores the outer node buffer without flushing
+        // yet so NodeMultiProcessor can forward unvisited pre-splice nodes
+        // before PostProcessBasicBlock flushes them after splitting.
+        EXPECT_EQ(original_nodes_size, block->nodes().size());
+        EXPECT_EQ(1u, reducer.new_nodes_at().size() +
+                          reducer.new_nodes_at_end().size());
         EXPECT_TRUE(reducer.HasPendingSplice());
 
         reducer.FlushNodesToBlock();
+        EXPECT_EQ(original_nodes_size + 1, block->nodes().size());
+        EXPECT_TRUE(reducer.new_nodes_at().empty());
+        EXPECT_TRUE(reducer.new_nodes_at_end().empty());
       });
+}
+
+TEST_F(MaglevGraphProcessorTest, GraphMultiProcessorForwardsInsertedNodes) {
+  RunSubgraphTest([&](MaglevReducer<MaglevGraphOptimizer>& reducer,
+                      BasicBlock* block) {
+    Graph* graph = reducer.graph();
+    ValueNode* one = reducer.GetFloat64Constant(1.0);
+    ValueNode* two = reducer.GetFloat64Constant(2.0);
+    ValueNode* three = reducer.GetFloat64Constant(3.0);
+    ValueNode* four = reducer.GetFloat64Constant(4.0);
+    size_t prefix_size = block->nodes().size();
+    auto* trigger = reducer.AddNewNodeNoInputConversion<Float64Add>({one, two});
+    auto* splice_trigger =
+        reducer.AddNewNodeNoInputConversion<Float64Add>({two, two});
+    reducer.FlushNodesToBlock();
+    ControlNode* control_trigger = block->control_node();
+
+    TestInserter inserter{reducer, trigger, splice_trigger, control_trigger,
+                          one,     two,     three,          four};
+    TestDefaultObserver skipped;
+    TestInsertedObserver observed;
+    GraphMultiProcessor<TestInserter&, TestDefaultObserver&,
+                        TestInsertedObserver&>
+        processor(inserter, skipped, observed);
+    processor.ProcessGraph(graph);
+
+    ASSERT_NE(inserter.batch1, nullptr);
+    ASSERT_NE(inserter.batch2, nullptr);
+    ASSERT_NE(inserter.pre_splice, nullptr);
+    ASSERT_NE(inserter.in_splice, nullptr);
+    ASSERT_NE(inserter.in_splice_2, nullptr);
+    ASSERT_NE(inserter.ctrl_inserted, nullptr);
+    ASSERT_NE(inserter.exit_block, nullptr);
+    EXPECT_NE(inserter.exit_block, block);
+
+    auto pos = [&](const std::vector<NodeBase*>& v, NodeBase* n) {
+      return std::find(v.begin(), v.end(), n);
+    };
+
+    // Opted-in observer sees both revisit batches in order before `trigger`,
+    // followed by pre-splice insert, sequential sibling splices, control
+    // insert, and the control.
+    std::vector<NodeBase*> expected_order = {
+        inserter.batch1,        inserter.batch2,    trigger,
+        inserter.pre_splice,    inserter.in_splice, inserter.in_splice_2,
+        inserter.ctrl_inserted, control_trigger,
+    };
+    for (NodeBase* n : expected_order) {
+      EXPECT_EQ(std::count(observed.seen.begin(), observed.seen.end(), n), 1);
+    }
+    for (size_t i = 1; i < expected_order.size(); ++i) {
+      EXPECT_LT(pos(observed.seen, expected_order[i - 1]),
+                pos(observed.seen, expected_order[i]));
+    }
+    EXPECT_EQ(pos(observed.seen, splice_trigger), observed.seen.end());
+
+    // Exact final placement in `block` (pre-splice appended by
+    // PostProcessBasicBlock via FlushNodesToBlock).
+    std::vector<Node*> block_tail;
+    for (size_t i = prefix_size; i < block->nodes().size(); ++i) {
+      if (block->nodes()[i] != nullptr) block_tail.push_back(block->nodes()[i]);
+    }
+    EXPECT_EQ(block_tail, (std::vector<Node*>{inserter.batch1, inserter.batch2,
+                                              trigger, inserter.pre_splice}));
+
+    // Second sibling splice's node and control-node insert live in `exit_block`
+    // in order, with `splice_trigger` removed.
+    std::vector<Node*> exit_nodes;
+    for (Node* n : inserter.exit_block->nodes()) {
+      if (n != nullptr) exit_nodes.push_back(n);
+    }
+    EXPECT_EQ(exit_nodes, (std::vector<Node*>{inserter.in_splice_2,
+                                              inserter.ctrl_inserted}));
+
+    // Default (no kVisitInsertedNodes) skips all buffered inserts (At and End),
+    // while still visiting regular nodes, spliced nodes, and controls.
+    for (NodeBase* buffered : {
+             static_cast<NodeBase*>(inserter.batch1),
+             static_cast<NodeBase*>(inserter.batch2),
+             static_cast<NodeBase*>(inserter.pre_splice),
+             static_cast<NodeBase*>(inserter.ctrl_inserted),
+         }) {
+      EXPECT_EQ(pos(skipped.seen, buffered), skipped.seen.end());
+    }
+    EXPECT_NE(pos(skipped.seen, trigger), skipped.seen.end());
+    EXPECT_EQ(std::count(skipped.seen.begin(), skipped.seen.end(),
+                         inserter.in_splice),
+              1);
+    EXPECT_EQ(std::count(skipped.seen.begin(), skipped.seen.end(),
+                         inserter.in_splice_2),
+              1);
+    EXPECT_EQ(
+        std::count(skipped.seen.begin(), skipped.seen.end(), control_trigger),
+        1);
+  });
+}
+
+TEST_F(MaglevGraphProcessorTest,
+       GraphMultiProcessorForwardsInsertedNodesOnTruncate) {
+  RunSubgraphTest([&](MaglevReducer<MaglevGraphOptimizer>& reducer,
+                      BasicBlock* block) {
+    Graph* graph = reducer.graph();
+    ValueNode* one = reducer.GetFloat64Constant(1.0);
+    ValueNode* two = reducer.GetFloat64Constant(2.0);
+    size_t prefix_size = block->nodes().size();
+    auto* truncate_trigger =
+        reducer.AddNewNodeNoInputConversion<Float64Add>({one, two});
+    auto* dead_tail =
+        reducer.AddNewNodeNoInputConversion<Float64Add>({two, two});
+    reducer.FlushNodesToBlock();
+
+    TestTruncateInserter inserter{reducer, truncate_trigger, one};
+    TestInsertedObserver downstream;
+    GraphMultiProcessor<TestTruncateInserter&, TestInsertedObserver&> processor(
+        inserter, downstream);
+    processor.ProcessGraph(graph);
+
+    ASSERT_NE(inserter.pre_truncate, nullptr);
+    EXPECT_EQ(std::count(downstream.seen.begin(), downstream.seen.end(),
+                         inserter.pre_truncate),
+              1);
+    EXPECT_EQ(std::find(downstream.seen.begin(), downstream.seen.end(),
+                        truncate_trigger),
+              downstream.seen.end());
+    EXPECT_EQ(
+        std::find(downstream.seen.begin(), downstream.seen.end(), dead_tail),
+        downstream.seen.end());
+
+    std::vector<Node*> block_tail;
+    for (size_t i = prefix_size; i < block->nodes().size(); ++i) {
+      if (block->nodes()[i] != nullptr) block_tail.push_back(block->nodes()[i]);
+    }
+    EXPECT_EQ(block_tail, (std::vector<Node*>{inserter.pre_truncate}));
+  });
 }
 
 TEST_F(MaglevGraphProcessorTest, SubgraphAbruptExit) {

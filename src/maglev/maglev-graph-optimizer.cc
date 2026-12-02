@@ -261,9 +261,6 @@ Subgraph<MaglevGraphOptimizer>::Subgraph(
       stashed_nodes_at_end_(zone_) {
   reducer_->active_subgraph_ = this;
   if (parent_ == nullptr) {
-    DCHECK_IMPLIES(
-        reducer_->HasPendingSplice(),
-        reducer_->new_nodes_at_.empty() && reducer_->new_nodes_at_end_.empty());
     std::swap(stashed_nodes_at_, reducer_->new_nodes_at_);
     std::swap(stashed_nodes_at_end_, reducer_->new_nodes_at_end_);
   } else {
@@ -357,9 +354,8 @@ Subgraph<MaglevGraphOptimizer>::~Subgraph() {
     DCHECK(reducer_->new_nodes_at_end_.empty());
     std::swap(stashed_nodes_at_, reducer_->new_nodes_at_);
     std::swap(stashed_nodes_at_end_, reducer_->new_nodes_at_end_);
-    if (!is_empty) {
-      reducer_->FlushNodesToBlock();
-    }
+    // Defer flushing to PostProcessBasicBlock so NodeMultiProcessor can forward
+    // pre-splice nodes first.
   }
 }
 
