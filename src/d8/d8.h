@@ -596,6 +596,8 @@ class ShellOptions {
   int post_filtering_cwd_index = -1;
   DisallowReassignment<bool> fuzzilli_coverage_statistics = {
       "fuzzilli-coverage-statistics", false};
+  DisallowReassignment<bool> print_fuzzing_natives = {"print-fuzzing-natives",
+                                                      false};
   DisallowReassignment<bool> fuzzilli_enable_builtins_coverage = {
       "fuzzilli-enable-builtins-coverage",
 #ifdef V8_ENABLE_BUILTINS_PROFILING

@@ -4,8 +4,12 @@
 
 #include "src/runtime/runtime.h"
 
+#include <algorithm>
+#include <cstring>
 #include <limits>
+#include <ostream>
 #include <type_traits>
+#include <vector>
 
 #include "src/base/hashmap.h"
 #include "src/execution/isolate.h"
@@ -215,9 +219,9 @@ bool Runtime::MayAllocate(FunctionId id) {
   }
 }
 
-bool Runtime::IsEnabledForFuzzing(FunctionId id) {
-  CHECK(v8_flags.fuzzing);
+namespace {
 
+bool IsEnabledForFuzzingImpl(Runtime::FunctionId id) {
   // In general, all runtime functions meant for testing should also be exposed
   // to the fuzzers. That way, the fuzzers are able to import and mutate
   // regression tests that use those functions. Internal runtime functions
@@ -357,10 +361,10 @@ bool Runtime::IsEnabledForFuzzing(FunctionId id) {
     // Functions used in testing and outside
     case Runtime::kArrayBufferDetach:
     case Runtime::kArrayBufferSetDetachKey:
-#define F(name, nargs, ressize, ...) case k##name:
+#define F(name, nargs, ressize, ...) case Runtime::k##name:
 #define I(name, nargs, ressize, ...) \
-  case k##name:                      \
-  case kInline##name:
+  case Runtime::k##name:             \
+  case Runtime::kInline##name:
       FOR_EACH_INTRINSIC_TEST(F, I)
       IF_WASM(FOR_EACH_INTRINSIC_WASM_TEST, F, I)
 #undef I
@@ -369,6 +373,31 @@ bool Runtime::IsEnabledForFuzzing(FunctionId id) {
     default:
       return false;
   }
+}
+
+}  // namespace
+
+bool Runtime::IsEnabledForFuzzing(FunctionId id) {
+  CHECK(v8_flags.fuzzing);
+  return IsEnabledForFuzzingImpl(id);
+}
+
+void Runtime::PrintFuzzingNatives(std::ostream& os) {
+  std::vector<const Function*> enabled;
+  for (const Function& function : kIntrinsicFunctions) {
+    if (IsEnabledForFuzzingImpl(function.function_id())) {
+      enabled.push_back(&function);
+    }
+  }
+  std::sort(enabled.begin(), enabled.end(),
+            [](const Function* a, const Function* b) {
+              return std::strcmp(a->name(), b->name()) < 0;
+            });
+  for (const Function* function : enabled) {
+    os << '%' << function->name() << '(' << static_cast<int>(function->nargs)
+       << ")\n";
+  }
+  os.flush();
 }
 
 Runtime::FunctionId Runtime::Function::function_id() const {

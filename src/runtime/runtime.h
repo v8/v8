@@ -5,6 +5,7 @@
 #ifndef V8_RUNTIME_RUNTIME_H_
 #define V8_RUNTIME_RUNTIME_H_
 
+#include <iosfwd>
 #include <memory>
 
 #include "include/v8-maybe.h"
@@ -1041,6 +1042,10 @@ class Runtime : public AllStatic {
 
   // Check if a runtime function with the given {id} is enabled for fuzzing.
   static bool IsEnabledForFuzzing(FunctionId id);
+
+  // Print all runtime functions enabled for fuzzing under the current flag
+  // configuration, one "%<name>(<nargs>)" per line (sorted by name).
+  V8_EXPORT_PRIVATE static void PrintFuzzingNatives(std::ostream& os);
 
   // Get the intrinsic function with the given name.
   static const Function* FunctionForName(const unsigned char* name, int length);
