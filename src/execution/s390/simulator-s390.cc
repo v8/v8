@@ -9080,20 +9080,23 @@ EVALUATE(CHLR) {
 
 EVALUATE(POPCNT_Z) {
   DCHECK_OPCODE(POPCNT_Z);
-  DECODE_RRE_INSTRUCTION(r1, r2);
+  DECODE_RRF_C_INSTRUCTION(r1, r2, m3);
+
   int64_t r2_val = get_register(r2);
   int64_t r1_val = 0;
 
-  uint8_t* r2_val_ptr = reinterpret_cast<uint8_t*>(&r2_val);
-  uint8_t* r1_val_ptr = reinterpret_cast<uint8_t*>(&r1_val);
-  for (int i = 0; i < 8; i++) {
-    uint32_t x = static_cast<uint32_t>(r2_val_ptr[i]);
-#if defined(__GNUC__)
-    r1_val_ptr[i] = __builtin_popcount(x);
-#else
-#error unsupport __builtin_popcount
-#endif
+  if (m3 == 8) {
+    uint64_t x = static_cast<uint64_t>(r2_val);
+    r1_val = base::bits::CountPopulation(x);
+  } else {
+    uint8_t* r2_val_ptr = reinterpret_cast<uint8_t*>(&r2_val);
+    uint8_t* r1_val_ptr = reinterpret_cast<uint8_t*>(&r1_val);
+    for (int i = 0; i < 8; i++) {
+      uint32_t x = static_cast<uint32_t>(r2_val_ptr[i]);
+      r1_val_ptr[i] = base::bits::CountPopulation(x);
+    }
   }
+
   set_register(r1, static_cast<uint64_t>(r1_val));
   return length;
 }
