@@ -569,9 +569,7 @@ void Assembler::bind_to(Label* L, int pos) {
   bool is_internal = false;
   if (L->is_linked() && !trampoline_emitted_) {
     unbound_labels_count_--;
-    if (!is_internal_reference(L)) {
-      next_buffer_check_ += kTrampolineSlotsSize;
-    }
+    next_buffer_check_ += kTrampolineSlotsSize;
   }
 
   while (L->is_linked()) {
@@ -1099,7 +1097,7 @@ int32_t Assembler::branch_offset_helper(Label* L, OffsetSize bits) {
   }
 
   int32_t offset = target_pos - pc_offset();
-  DCHECK(is_intn(offset, bits + 2));
+  CHECK(is_intn(offset, bits + 2));
   DCHECK_EQ(offset & 3, 0);
 
   return offset;
@@ -5680,8 +5678,11 @@ void Assembler::dd(Label* label) {
   if (label->is_bound()) {
     data = reinterpret_cast<uint64_t>(buffer_start_ + label->pos());
   } else {
+    if (!label->is_linked() && !trampoline_emitted_) {
+      unbound_labels_count_++;
+      next_buffer_check_ -= kTrampolineSlotsSize;
+    }
     data = jump_address(label);
-    unbound_labels_count_++;
     internal_reference_positions_.insert(label->pos());
   }
   RecordRelocInfo(RelocInfo::INTERNAL_REFERENCE);
