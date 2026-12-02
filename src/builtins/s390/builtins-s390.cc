@@ -1356,6 +1356,7 @@ void Builtins::Generate_BaselineOutOfLinePrologue(MacroAssembler* masm) {
     Register sp_minus_frame_size = r1;
     Register interrupt_limit = r0;
     __ SubS64(sp_minus_frame_size, sp, frame_size);
+    __ blt(&call_stack_guard);
     __ LoadStackLimit(interrupt_limit, StackLimitKind::kInterruptStackLimit);
     __ CmpU64(sp_minus_frame_size, interrupt_limit);
     __ blt(&call_stack_guard);
@@ -1531,6 +1532,7 @@ void Builtins::Generate_InterpreterEntryTrampoline(
 
     // Do a stack check to ensure we don't go over the limit.
     __ SubS64(r8, sp, r8);
+    __ blt(&stack_overflow);
     __ CmpU64(r8, __ StackLimitAsMemOperand(StackLimitKind::kRealStackLimit));
     __ blt(&stack_overflow);
 
@@ -4173,13 +4175,11 @@ void JSToWasmWrapperHelper(MacroAssembler* masm, wasm::Promise mode) {
       __ SubS64(total_space, total_space, Operand(stack_params_offset));
       __ AddS64(total_space, total_space, return_space);
 
-      // Compare sp - total_space with the real stack limit.
-      // Note: sp - total_space will not underflow because sp is a valid stack
-      // pointer (far above 0) and total_space is bounded by Wasm limits (~tens
-      // of KiB). Thus, the unsigned comparison (lo) against the real stack
-      // limit is safe.
+      // Compare sp - total_space with the real stack limit, checking for
+      // unsigned underflow.
       Register hypothetical_sp = total_space;
       __ SubS64(hypothetical_sp, sp, total_space);
+      __ blt(&stack_overflow);
 
       DEFINE_SCOPED(stack_limit);
       __ LoadStackLimit(stack_limit, StackLimitKind::kRealStackLimit);

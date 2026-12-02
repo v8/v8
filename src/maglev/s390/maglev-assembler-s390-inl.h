@@ -1584,11 +1584,18 @@ inline Condition MaglevAssembler::FunctionEntryStackCheck(
   LoadStackLimit(interrupt_stack_limit, StackLimitKind::kInterruptStackLimit);
 
   Register stack_cmp_reg = sp;
-  if (stack_check_offset > kStackLimitSlackForDeoptimizationInBytes) {
+  Label underflow;
+  const bool has_offset =
+      stack_check_offset > kStackLimitSlackForDeoptimizationInBytes;
+  if (has_offset) {
     stack_cmp_reg = r0;
-    AddS64(stack_cmp_reg, sp, Operand(-stack_check_offset));
+    SubS64(stack_cmp_reg, sp, Operand(stack_check_offset));
+    blt(&underflow);
   }
   CmpU64(stack_cmp_reg, interrupt_stack_limit);
+  if (has_offset) {
+    bind(&underflow);
+  }
   return ge;
 }
 
