@@ -300,7 +300,8 @@ void SemiSpace::VerifyPages() const {
   for (const NormalPage* page : *this) {
     const MemoryChunk* chunk = page->Chunk();
     CHECK_EQ(page->owner(), this);
-    CHECK(chunk->InNewSpace());
+    CHECK(chunk->InYoungGeneration());
+    CHECK(!page->is_large());
     CHECK_IMPLIES(is_from_space, chunk->IsFromPage());
     CHECK_IMPLIES(!is_from_space, chunk->IsToPage());
     CHECK(chunk->PointersToHereAreInteresting());

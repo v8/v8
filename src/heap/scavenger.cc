@@ -79,15 +79,20 @@ bool HeapObjectWillBeOld(const Heap* heap, Tagged<HeapObject> object) {
   if (!HeapLayout::InYoungGeneration(object)) {
     return true;
   }
-  if (HeapLayout::InAnyLargeSpace(object)) {
+  // During scavenging, young large pages are flipped to FROM_PAGE (and
+  // surviving ones are promoted to old space) and pinned pages stay in
+  // FROM_PAGE until quarantining, so a TO_PAGE object is always a regular
+  // young survivor.
+  if (Heap::InToPage(object)) {
+    DCHECK(!TrustedHeapLayout::InAnyLargeSpace(heap->isolate(), object));
+    return false;
+  }
+  DCHECK(Heap::InFromPage(object));
+  const BasePage* page = BasePage::FromHeapObject(heap->isolate(), object);
+  if (page->is_large()) {
     return true;
   }
-  if (HeapLayout::IsSelfForwarded(object) &&
-      BasePage::FromHeapObject(heap->isolate(), object)->will_be_promoted()) {
-    DCHECK(Heap::InFromPage(object));
-    return true;
-  }
-  return false;
+  return HeapLayout::IsSelfForwarded(object) && page->will_be_promoted();
 }
 
 V8_INLINE bool IsUnscavengedHeapObject(Tagged<Object> object) {
@@ -926,7 +931,7 @@ class GlobalHandlesWeakRootsUpdatingVisitor final : public RootVisitor {
     CHECK(first_word.IsForwardingAddress());
     Tagged<HeapObject> dest = first_word.ToForwardingAddress(heap_object);
     if (heap_object == dest) {
-      DCHECK(HeapLayout::InAnyLargeSpace(heap_object) ||
+      DCHECK(TrustedHeapLayout::InAnyLargeSpace(heap_object) ||
              BasePage::FromHeapObject(Isolate::Current(), heap_object)
                  ->is_quarantined());
       return;
@@ -941,7 +946,7 @@ class GlobalHandlesWeakRootsUpdatingVisitor final : public RootVisitor {
         HeapLayout::InYoungGeneration(dest),
         Heap::InToPage(dest) ||
             (Heap::InFromPage(dest) && HeapLayout::IsSelfForwarded(dest) &&
-             (HeapLayout::InAnyLargeSpace(dest) ||
+             (TrustedHeapLayout::InAnyLargeSpace(dest) ||
               BasePage::FromHeapObject(Isolate::Current(), dest)
                   ->is_quarantined())));
   }
@@ -2053,15 +2058,14 @@ bool Scavenger::HandleLargeObject(Tagged<Map> map, Tagged<HeapObject> object,
     return false;
   }
 
-  // Most objects are already filtered out. Use page flags to filter out regular
-  // objects at the beginning of a page.
-  if (!MemoryChunk::FromHeapObject(object)->InNewLargeObjectSpace()) {
+  // Most objects are already filtered out. Use trusted page metadata to filter
+  // out regular objects at the beginning of a page.
+  const BasePage* page = BasePage::FromHeapObject(heap_->isolate(), object);
+  if (page->owner_identity() != NEW_LO_SPACE) {
     return false;
   }
 
-  DCHECK_EQ(
-      NEW_LO_SPACE,
-      MutablePage::FromHeapObject(heap_->isolate(), object)->owner_identity());
+  DCHECK(page->is_large());
   if (object->relaxed_compare_and_swap_map_word_forwarded(MapWord::FromMap(map),
                                                           object)) {
     local_surviving_new_large_objects_.insert({object, map});
@@ -2091,7 +2095,7 @@ SlotCallbackResult RememberedSetEntryNeeded(Heap* heap, THeapObjectSlot slot) {
   bool is_heap_object = (*slot).GetHeapObject(&heap_object);
   USE(is_heap_object);
   DCHECK(is_heap_object);
-  DCHECK(!HeapLayout::InAnyLargeSpace(heap_object));
+  DCHECK(!TrustedHeapLayout::InAnyLargeSpace(heap->isolate(), heap_object));
   const bool should_keep_slot =
       Heap::InToPage(heap_object) ||
       (Heap::InFromPage(heap_object) &&
@@ -2280,8 +2284,16 @@ SlotCallbackResult Scavenger::ScavengeObject(THeapObjectSlot p,
     // This load forces us to have memory ordering for the map load above. We
     // need to have the page header properly initialized.
     MemoryChunk* chunk = MemoryChunk::FromHeapObject(dest);
-    return !chunk->InYoungGeneration() || chunk->IsLargePage() ? REMOVE_SLOT
-                                                               : KEEP_SLOT;
+    if (!chunk->IsFromPage()) [[likely]] {
+      // During scavenge, young large pages are flipped to FROM_PAGE, so a
+      // TO_PAGE is never a large page.
+      return chunk->IsToPage() ? KEEP_SLOT : REMOVE_SLOT;
+    }
+    // Rare case: shortcutted ConsString pointing to a NEW_LO_SPACE string or a
+    // pinned object on a quarantined page.
+    return BasePage::FromHeapObject(heap()->isolate(), dest)->is_large()
+               ? REMOVE_SLOT
+               : KEEP_SLOT;
   }
 
   Tagged<Map> map = first_word.ToMap();
@@ -2306,8 +2318,8 @@ SlotCallbackResult Scavenger::CheckAndScavengeObject(Heap* heap, TSlot slot) {
     DCHECK_IMPLIES(
         result == REMOVE_SLOT,
         !HeapLayout::InYoungGeneration((*slot).GetHeapObject()) ||
-            MemoryChunk::FromHeapObject((*slot).GetHeapObject())
-                ->IsLargePage() ||
+            BasePage::FromHeapObject(heap->isolate(), (*slot).GetHeapObject())
+                ->is_large() ||
             BasePage::FromHeapObject(heap->isolate(), (*slot).GetHeapObject())
                 ->will_be_promoted());
     return result;

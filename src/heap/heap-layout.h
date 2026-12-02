@@ -37,10 +37,6 @@ class HeapLayout final : public AllStatic {
   // Returns whether `object` is in a shared space.
   static V8_INLINE bool InAnySharedSpace(Tagged<HeapObject> object);
 
-  // Returns whether `object` is allocated in a large space which could be
-  // either young or old generation large space.
-  static V8_INLINE bool InAnyLargeSpace(Tagged<HeapObject> object);
-
   // Returns whether the map word of `object` is a self forwarding address.
   // This represents pinned objects and live large objects in Scavenger.
   V8_EXPORT_PRIVATE static bool IsSelfForwarded(Tagged<HeapObject> object);
@@ -84,6 +80,12 @@ class TrustedHeapLayout final : public AllStatic {
   static V8_INLINE bool InWritableSharedSpace(Tagged<HeapObject> object);
   static V8_INLINE bool InWritableSharedSpace(const Isolate* isolate,
                                               Tagged<HeapObject> object);
+
+  // Returns whether `object` is allocated in a large space which could be
+  // either young or old generation large space.
+  static V8_INLINE bool InAnyLargeSpace(Tagged<HeapObject> object);
+  static V8_INLINE bool InAnyLargeSpace(const Isolate* isolate,
+                                        Tagged<HeapObject> object);
 };
 
 }  // namespace v8::internal

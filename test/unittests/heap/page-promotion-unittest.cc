@@ -21,10 +21,11 @@ class PagePromotionTest : public TestWithHeapInternalsAndContext {};
 NormalPage* FindPageInNewSpace(const std::vector<Handle<FixedArray>>& handles) {
   for (Handle<FixedArray> handle : base::Reversed(handles)) {
     // One deref gets the Handle, the second deref gets the FixedArray.
-    NormalPage* candidate = NormalPage::FromHeapObject(*handle);
-    if (candidate->Chunk()->InNewSpace() &&
-        candidate->heap()->new_space()->IsPromotionCandidate(candidate)) {
-      return candidate;
+    NormalPage* candidate_page = NormalPage::FromHeapObject(*handle);
+    if (candidate_page->owner_identity() == NEW_SPACE &&
+        candidate_page->heap()->new_space()->IsPromotionCandidate(
+            candidate_page)) {
+      return candidate_page;
     }
   }
   return nullptr;

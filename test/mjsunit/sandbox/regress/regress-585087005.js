@@ -5,7 +5,8 @@
 // Flags: --expose-memory-corruption-api --expose-gc
 
 const kChunkMask = ~0x3ffff;
-const kBlackAllocatedMask = 1 << 6;
+const kBlackAllocatedMask =
+    Sandbox.getMetadata().memoryChunkFlags.BLACK_ALLOCATED;
 
 const mem = new DataView(new Sandbox.MemoryView(0, 0x100000000));
 

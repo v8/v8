@@ -1119,7 +1119,7 @@ TEST_F(UninitializedSerializeTest,
       i::DirectHandle<i::String> obj_handle = Utils::OpenDirectHandle(
           *CompileRun(isolate1, "lo_onebyte_string").As<v8::String>());
       Tagged<String> obj = *obj_handle;
-      CHECK(HeapLayout::InAnyLargeSpace(obj));
+      CHECK(TrustedHeapLayout::InAnyLargeSpace(obj));
     }
     {
       i::DirectHandle<i::String> obj_handle = Utils::OpenDirectHandle(
@@ -1133,7 +1133,7 @@ TEST_F(UninitializedSerializeTest,
           *CompileRun(isolate1, "lo_twobyte_string").As<v8::String>());
       Tagged<String> obj = *obj_handle;
       CHECK(StringShape{obj}.IsTwoByte());
-      CHECK(HeapLayout::InAnyLargeSpace(obj));
+      CHECK(TrustedHeapLayout::InAnyLargeSpace(obj));
     }
   }
   isolate1->Dispose();

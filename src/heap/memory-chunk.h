@@ -68,16 +68,13 @@ class V8_EXPORT_PRIVATE MemoryChunk final {
     // objects.
     BLACK_ALLOCATED = 1u << 5,
 
-    // The chunk represents a large chunk of non-uniform size.
-    LARGE_PAGE = 1u << 6,
-
     // The chunk was selected as evacuation candidate, meaning that objects on
     // this chunk are being relocated.
-    EVACUATION_CANDIDATE = 1u << 7,
+    EVACUATION_CANDIDATE = 1u << 6,
 
     // The chunk is in the new space of the young generation and already
     // survived at least one garbage collection cycle.
-    NEW_SPACE_BELOW_AGE_MARK = 1u << 8,
+    NEW_SPACE_BELOW_AGE_MARK = 1u << 7,
 
 #if !CONTIGUOUS_COMPRESSED_READ_ONLY_SPACE_BOOL
     // Chunk belongs to the read-only heap and does not participate in garbage
@@ -85,7 +82,7 @@ class V8_EXPORT_PRIVATE MemoryChunk final {
     //
     // Note that read-only chunks have no owner so this is required for checking
     // space identity for these chunks.
-    READ_ONLY_HEAP = 1u << 9,
+    READ_ONLY_HEAP = 1u << 8,
 #endif  // !CONTIGUOUS_COMPRESSED_READ_ONLY_SPACE_BOOL
   };
 
@@ -100,7 +97,6 @@ class V8_EXPORT_PRIVATE MemoryChunk final {
       EVACUATION_CANDIDATE;
   static constexpr MainThreadFlags kIsInYoungGenerationMask =
       MainThreadFlags(FROM_PAGE) | MainThreadFlags(TO_PAGE);
-  static constexpr MainThreadFlags kIsLargePageMask = LARGE_PAGE;
   static constexpr MainThreadFlags kInSharedHeap = IN_WRITABLE_SHARED_SPACE;
   static constexpr MainThreadFlags kSkipEvacuationSlotsRecordingMask =
       MainThreadFlags(kEvacuationCandidateMask) |
@@ -210,13 +206,8 @@ class V8_EXPORT_PRIVATE MemoryChunk final {
 
   bool IsFromPage() const { return IsFlagSet(FROM_PAGE); }
   bool IsToPage() const { return IsFlagSet(TO_PAGE); }
-  bool IsLargePage() const { return IsFlagSet(LARGE_PAGE); }
-  bool InNewSpace() const { return InYoungGeneration() && !IsLargePage(); }
   bool InNewSpaceBelowAgeMark() const {
     return IsFlagSet(NEW_SPACE_BELOW_AGE_MARK);
-  }
-  bool InNewLargeObjectSpace() const {
-    return InYoungGeneration() && IsLargePage();
   }
   bool PointersToHereAreInteresting() const {
     return IsFlagSet(POINTERS_TO_HERE_ARE_INTERESTING);

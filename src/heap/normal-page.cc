@@ -44,7 +44,9 @@ void NormalPage::ReleaseFreeListCategories() {
 NormalPage* NormalPage::ConvertNewToOld(NormalPage* old_page,
                                         FreeMode free_mode) {
   DCHECK(old_page);
-  DCHECK(old_page->Chunk()->InNewSpace());
+  DCHECK_EQ(old_page->owner_identity(), NEW_SPACE);
+  DCHECK(!old_page->is_large());
+  DCHECK(old_page->Chunk()->InYoungGeneration());
   old_page->ResetAgeInNewSpace();
   OldSpace* old_space = old_page->heap()->old_space();
   old_page->set_owner(old_space);

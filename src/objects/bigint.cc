@@ -324,14 +324,16 @@ void MutableBigInt::CanonicalizeSlow(Tagged<MutableBigInt> result,
   }
   uint32_t to_trim = old_length - new_length;
   if (to_trim != 0) {
-    Heap* heap = Isolate::Current()->heap();
-    if (!HeapLayout::InAnyLargeSpace(result)) {
-      uint32_t old_size =
-          ALIGN_TO_ALLOCATION_ALIGNMENT(BigInt::SizeFor(old_length));
+    uint32_t old_size =
+        ALIGN_TO_ALLOCATION_ALIGNMENT(BigInt::SizeFor(old_length));
+    // Freshly allocated (never trimmed before), so size determines space.
+    DCHECK_EQ(old_size <= static_cast<uint32_t>(kMaxRegularHeapObjectSize),
+              !TrustedHeapLayout::InAnyLargeSpace(Isolate::Current(), result));
+    if (old_size <= static_cast<uint32_t>(kMaxRegularHeapObjectSize)) {
       uint32_t new_size =
           ALIGN_TO_ALLOCATION_ALIGNMENT(BigInt::SizeFor(new_length));
-      heap->NotifyObjectSizeChange(result, old_size, new_size,
-                                   ClearRecordedSlots{false});
+      Isolate::Current()->heap()->NotifyObjectSizeChange(
+          result, old_size, new_size, ClearRecordedSlots{false});
     }
     result->set_length(new_length, kReleaseStore);
 
@@ -889,7 +891,10 @@ void RightTrimString(Isolate* isolate, DirectHandle<SeqOneByteString> string,
       ALIGN_TO_ALLOCATION_ALIGNMENT(SeqOneByteString::SizeFor(chars_allocated));
   int needed_size =
       ALIGN_TO_ALLOCATION_ALIGNMENT(SeqOneByteString::SizeFor(chars_written));
-  if (needed_size < string_size && !HeapLayout::InAnyLargeSpace(*string)) {
+  // Freshly allocated (never trimmed before), so size determines space.
+  DCHECK_EQ(string_size <= kMaxRegularHeapObjectSize,
+            !TrustedHeapLayout::InAnyLargeSpace(isolate, *string));
+  if (needed_size < string_size && string_size <= kMaxRegularHeapObjectSize) {
     isolate->heap()->NotifyObjectSizeChange(*string, string_size, needed_size,
                                             ClearRecordedSlots{false});
   }

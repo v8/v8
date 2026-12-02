@@ -2879,10 +2879,6 @@ bool Heap::CanMoveObjectStart(Tagged<HeapObject> object) {
   }
 #endif  // V8_ENABLE_HARDWARE_WATCHPOINT_SUPPORT
 
-  if (HeapLayout::InAnyLargeSpace(object)) {
-    return false;
-  }
-
   // Compilation jobs may have references to the object.
   if (isolate()->concurrent_recompilation_enabled() &&
       isolate()->optimizing_compile_dispatcher()->HasJobs()) {
@@ -2891,16 +2887,14 @@ bool Heap::CanMoveObjectStart(Tagged<HeapObject> object) {
 
   // Concurrent marking does not support moving object starts without snapshot
   // protocol.
-  //
-  // TODO(v8:13726): This can be improved via concurrently reading the contents
-  // in the marker at the cost of some complexity.
   if (incremental_marking()->IsMarking()) {
     return false;
   }
 
-  // Concurrent sweeper does not support moving object starts. It assumes that
-  // markbits (black regions) and object starts are matching up.
-  if (!MutablePage::FromHeapObject(isolate(), object)->SweepingDone()) {
+  // Large objects cannot move their start address, and the concurrent sweeper
+  // assumes markbits (black regions) and object starts match up.
+  const MutablePage* page = MutablePage::FromHeapObject(isolate(), object);
+  if (page->is_large() || !page->SweepingDone()) {
     return false;
   }
 
@@ -3007,7 +3001,7 @@ Tagged<FixedArrayBase> Heap::LeftTrimFixedArray(Tagged<FixedArrayBase> object,
   // For now this trick is only applied to fixed arrays which may be in new
   // space or old space. In a large object space the object's start must
   // coincide with chunk and thus the trick is just not applicable.
-  DCHECK(!HeapLayout::InAnyLargeSpace(object));
+  DCHECK(!TrustedHeapLayout::InAnyLargeSpace(isolate(), object));
   DCHECK(object->map() != ReadOnlyRoots(this).fixed_cow_array_map());
 
   static_assert(offsetof(FixedArrayBase, map_) == 0);
@@ -3131,7 +3125,7 @@ void Heap::RightTrimArray(Tagged<Array> object, uint32_t new_capacity_raw,
   // Technically in new space this write might be omitted (except for debug
   // mode which iterates through the heap), but to play safer we still do it.
   // We do not create a filler for objects in a large object space.
-  if (!HeapLayout::InAnyLargeSpace(object)) {
+  if (!TrustedHeapLayout::InAnyLargeSpace(isolate(), object)) {
     NotifyObjectSizeChange(
         object, old_size, old_size - bytes_to_trim,
         clear_slots ? ClearRecordedSlots{true} : ClearRecordedSlots{false});
@@ -3710,7 +3704,7 @@ void Heap::NotifyObjectSizeChange(Tagged<HeapObject> object, int old_size,
   old_size = ALIGN_TO_ALLOCATION_ALIGNMENT(old_size);
   new_size = ALIGN_TO_ALLOCATION_ALIGNMENT(new_size);
   DCHECK_LE(new_size, old_size);
-  DCHECK(!HeapLayout::InAnyLargeSpace(object));
+  DCHECK(!TrustedHeapLayout::InAnyLargeSpace(isolate(), object));
   if (new_size == old_size) return;
 
   const LocalHeap* current = LocalHeap::TryGetCurrent();
@@ -6414,7 +6408,7 @@ void Heap::ClearRecordedSlotRange(Address start, Address end,
                                   SlotClearingMode mode) {
 #ifndef V8_DISABLE_WRITE_BARRIERS
   MemoryChunk* chunk = MemoryChunk::FromAddress(start);
-  DCHECK(!chunk->IsLargePage());
+  DCHECK(!BasePage::FromAddress(isolate(), start)->is_large());
   if (!chunk->InYoungGeneration()) {
     NormalPage* page = SbxCast<NormalPage>(chunk->Metadata());
     // This method will be invoked on objects in shared space for

@@ -18,6 +18,7 @@
 #include "src/execution/isolate-inl.h"
 #include "src/heap/factory.h"
 #include "src/heap/heap.h"
+#include "src/heap/memory-chunk.h"
 #include "src/heap/read-only-spaces.h"
 #include "src/objects/backing-store.h"
 #include "src/objects/contexts.h"
@@ -896,6 +897,24 @@ void SandboxGetMetadata(const v8::FunctionCallbackInfo<v8::Value>& info) {
       i_isolate, metadata,
       factory->NewStringFromAsciiChecked("trustedPointerHandleShift"),
       factory->NewNumberFromUint(kTrustedPointerHandleShift), NONE);
+
+  Handle<JSObject> memory_chunk_flags =
+      factory->NewJSObject(i_isolate->object_function());
+  auto add_memory_chunk_flag = [&](const char* name, MemoryChunk::Flag flag) {
+    uint32_t value = static_cast<uint32_t>(flag);
+    DCHECK_EQ(value, flag);
+    JSObject::AddProperty(i_isolate, memory_chunk_flags,
+                          factory->NewStringFromAsciiChecked(name),
+                          factory->NewNumberFromUint(value), NONE);
+  };
+  add_memory_chunk_flag("FROM_PAGE", MemoryChunk::FROM_PAGE);
+  add_memory_chunk_flag("TO_PAGE", MemoryChunk::TO_PAGE);
+  add_memory_chunk_flag("BLACK_ALLOCATED", MemoryChunk::BLACK_ALLOCATED);
+  add_memory_chunk_flag("EVACUATION_CANDIDATE",
+                        MemoryChunk::EVACUATION_CANDIDATE);
+  JSObject::AddProperty(i_isolate, metadata,
+                        factory->NewStringFromAsciiChecked("memoryChunkFlags"),
+                        memory_chunk_flags, NONE);
 
   info.GetReturnValue().Set(Utils::ToLocal(metadata));
 }

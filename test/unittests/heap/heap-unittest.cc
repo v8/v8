@@ -7314,7 +7314,7 @@ TEST_F(HeapTest, CodeLargeObjectSpace) {
     heap->CreateFillerObjectAt(obj.address(), size_in_bytes);
   }
 
-  EXPECT_TRUE(HeapLayout::InAnyLargeSpace(obj));
+  EXPECT_TRUE(TrustedHeapLayout::InAnyLargeSpace(obj));
   heap->RemoveHeapObjectAllocationTracker(&allocation_tracker);
 }
 
@@ -7352,7 +7352,7 @@ TEST_F(TestWithPlatform, CodeLargeObjectSpace64k) {
       heap->CreateFillerObjectAt(obj.address(), size_in_bytes);
     }
 
-    EXPECT_FALSE(HeapLayout::InAnyLargeSpace(obj));
+    EXPECT_FALSE(TrustedHeapLayout::InAnyLargeSpace(obj));
     heap->RemoveHeapObjectAllocationTracker(&allocation_tracker);
   }
 
@@ -7376,7 +7376,7 @@ TEST_F(TestWithPlatform, CodeLargeObjectSpace64k) {
       heap->CreateFillerObjectAt(obj.address(), size_in_bytes);
     }
 
-    EXPECT_TRUE(HeapLayout::InAnyLargeSpace(obj));
+    EXPECT_TRUE(TrustedHeapLayout::InAnyLargeSpace(obj));
     heap->RemoveHeapObjectAllocationTracker(&allocation_tracker);
   }
 

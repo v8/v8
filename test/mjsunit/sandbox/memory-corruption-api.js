@@ -8,7 +8,12 @@ const kHeapObjectTag = 0x1;
 
 assertSame(typeof Sandbox.base, 'number');
 assertSame(typeof Sandbox.byteLength, 'number');
-assertSame(typeof Sandbox.getMetadata().trustedPointerHandleShift, 'number');
+const metadata = Sandbox.getMetadata();
+assertSame(typeof metadata.trustedPointerHandleShift, 'number');
+assertSame(typeof metadata.memoryChunkFlags.FROM_PAGE, 'number');
+assertSame(typeof metadata.memoryChunkFlags.TO_PAGE, 'number');
+assertSame(typeof metadata.memoryChunkFlags.BLACK_ALLOCATED, 'number');
+assertSame(typeof metadata.memoryChunkFlags.EVACUATION_CANDIDATE, 'number');
 
 function getBuiltinId(name) {
   return Sandbox.getBuiltinNames().indexOf(name);

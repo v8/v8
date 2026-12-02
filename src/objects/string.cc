@@ -175,7 +175,7 @@ void String::MakeThin(IsolateT* isolate,
   DCHECK_GE(old_size, sizeof(ThinString));
   int size_delta = old_size - sizeof(ThinString);
   if (size_delta != 0) {
-    if (!HeapLayout::InAnyLargeSpace(thin)) {
+    if (!TrustedHeapLayout::InAnyLargeSpace(thin)) {
       isolate->heap()->NotifyObjectSizeChange(
           thin, old_size, sizeof(ThinString),
           may_contain_recorded_slots ? ClearRecordedSlots{true}
@@ -310,7 +310,7 @@ bool String::MakeExternalWithWrapper(
         InvalidateExternalPointerSlots{false}, new_size);
   }
 
-  if (!HeapLayout::InAnyLargeSpace(this)) {
+  if (!TrustedHeapLayout::InAnyLargeSpace(isolate, this)) {
     isolate->heap()->NotifyObjectSizeChange(
         this, size, new_size,
         has_pointers ? ClearRecordedSlots{true} : ClearRecordedSlots{false});
@@ -395,7 +395,7 @@ bool String::MakeExternalWithWrapper(
   Tagged<Map> new_map =
       ComputeExternalStringMap<is_one_byte>(isolate, this, size);
 
-  if (!HeapLayout::InAnyLargeSpace(this)) {
+  if (!TrustedHeapLayout::InAnyLargeSpace(isolate, this)) {
     // Byte size of the external String object.
     int new_size = this->SizeFromMap(new_map);
 
@@ -1975,7 +1975,7 @@ Handle<String> SeqString::Truncate(Isolate* isolate, Handle<SeqString> string,
 #endif
 
   Heap* heap = isolate->heap();
-  if (!HeapLayout::InAnyLargeSpace(*string)) {
+  if (!TrustedHeapLayout::InAnyLargeSpace(isolate, *string)) {
     // Sizes are pointer size aligned, so that we can use filler objects
     // that are a multiple of pointer size.
     // No slot invalidation needed since sequential strings hold no recorded

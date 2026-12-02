@@ -38,8 +38,6 @@ constexpr MemoryChunk::MainThreadFlags MemoryChunk::kEvacuationCandidateMask;
 // static
 constexpr MemoryChunk::MainThreadFlags MemoryChunk::kIsInYoungGenerationMask;
 // static
-constexpr MemoryChunk::MainThreadFlags MemoryChunk::kIsLargePageMask;
-// static
 constexpr MemoryChunk::MainThreadFlags
     MemoryChunk::kSkipEvacuationSlotsRecordingMask;
 

@@ -3330,27 +3330,27 @@ void MarkCompactCollector::FlushBytecodeFromSFI(
   Tagged<HeapObject> compiled_data = bytecode_array;
   Address compiled_data_start = compiled_data.address();
   int compiled_data_size = ALIGN_TO_ALLOCATION_ALIGNMENT(compiled_data->Size());
-  MutablePage* chunk =
+  MutablePage* page =
       MutablePage::FromAddress(heap_->isolate(), compiled_data_start);
 
   // Clear any recorded slots for the compiled data as being invalid.
   RememberedSet<OLD_TO_NEW>::RemoveRange(
-      chunk, compiled_data_start, compiled_data_start + compiled_data_size,
+      page, compiled_data_start, compiled_data_start + compiled_data_size,
       SlotSet::FREE_EMPTY_BUCKETS);
   RememberedSet<OLD_TO_NEW_BACKGROUND>::RemoveRange(
-      chunk, compiled_data_start, compiled_data_start + compiled_data_size,
+      page, compiled_data_start, compiled_data_start + compiled_data_size,
       SlotSet::FREE_EMPTY_BUCKETS);
   RememberedSet<OLD_TO_SHARED>::RemoveRange(
-      chunk, compiled_data_start, compiled_data_start + compiled_data_size,
+      page, compiled_data_start, compiled_data_start + compiled_data_size,
       SlotSet::FREE_EMPTY_BUCKETS);
   RememberedSet<OLD_TO_OLD>::RemoveRange(
-      chunk, compiled_data_start, compiled_data_start + compiled_data_size,
+      page, compiled_data_start, compiled_data_start + compiled_data_size,
       SlotSet::FREE_EMPTY_BUCKETS);
   RememberedSet<TRUSTED_TO_TRUSTED>::RemoveRange(
-      chunk, compiled_data_start, compiled_data_start + compiled_data_size,
+      page, compiled_data_start, compiled_data_start + compiled_data_size,
       SlotSet::FREE_EMPTY_BUCKETS);
   RememberedSet<TRUSTED_TO_SHARED_TRUSTED>::RemoveRange(
-      chunk, compiled_data_start, compiled_data_start + compiled_data_size,
+      page, compiled_data_start, compiled_data_start + compiled_data_size,
       SlotSet::FREE_EMPTY_BUCKETS);
 
   // Swap the map, using set_map_after_allocation to avoid verify heap checks
@@ -3361,7 +3361,7 @@ void MarkCompactCollector::FlushBytecodeFromSFI(
       SKIP_WRITE_BARRIER);
 
   // Create a filler object for any left over space in the bytecode array.
-  if (!HeapLayout::InAnyLargeSpace(compiled_data)) {
+  if (!page->is_large()) {
     const int aligned_filler_offset = ALIGN_TO_ALLOCATION_ALIGNMENT(
         sizeof(UncompiledDataWithoutPreparseData));
     heap_->CreateFillerObjectAt(compiled_data.address() + aligned_filler_offset,
@@ -4530,15 +4530,14 @@ void Evacuator::EvacuatePage(MutablePage* page) {
   }
   ReportCompactionProgress(evacuation_time, saved_live_bytes);
   if (v8_flags.trace_evacuation) {
-    MemoryChunk* chunk = page->Chunk();
+    const bool in_new_space = page->owner_identity() == NEW_SPACE;
     PrintIsolate(heap_->isolate(),
                  "evacuation[%p]: page=%p new_space=%d "
                  "page_evacuation=%d executable=%d can_promote=%d "
                  "live_bytes=%" V8PRIdPTR " time=%f success=%d\n",
                  static_cast<void*>(this), static_cast<void*>(page),
-                 chunk->InNewSpace(), page->will_be_promoted(),
-                 page->is_executable(),
-                 (heap_->new_space() && chunk->InNewSpace())
+                 in_new_space, page->will_be_promoted(), page->is_executable(),
+                 (heap_->new_space() && in_new_space)
                      ? heap_->new_space()->IsPromotionCandidate(page)
                      : false,
                  saved_live_bytes, evacuation_time, success);
@@ -5227,10 +5226,10 @@ class RememberedSetUpdatingItem : public UpdatingItem {
     if (!HeapLayout::InYoungGeneration(heap_object)) return;
 
     DCHECK_IMPLIES(
-        v8_flags.minor_ms && !HeapLayout::InAnyLargeSpace(heap_object),
+        v8_flags.minor_ms && !TrustedHeapLayout::InAnyLargeSpace(heap_object),
         Heap::InToPage(heap_object));
     DCHECK_IMPLIES(
-        !v8_flags.minor_ms || HeapLayout::InAnyLargeSpace(heap_object),
+        !v8_flags.minor_ms || TrustedHeapLayout::InAnyLargeSpace(heap_object),
         Heap::InFromPage(heap_object));
 
     // OLD_TO_NEW slots are recorded in dead memory, so they might point to
