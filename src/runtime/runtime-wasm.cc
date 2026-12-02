@@ -2275,14 +2275,12 @@ RUNTIME_FUNCTION(Runtime_WasmConfigureAllPrototypesOpt) {
     DirectHandle<Object> result;                                               \
     if (!(call).ToHandle(&result)) {                                           \
       DCHECK(isolate->has_exception());                                        \
-      /* Mark any exception as uncatchable by Wasm. */                         \
-      DirectHandle<JSObject> exception(Cast<JSObject>(isolate->exception()),   \
-                                       isolate);                               \
-      DirectHandle<Name> uncatchable =                                         \
-          isolate->factory()->wasm_uncatchable_symbol();                       \
-      LookupIterator it(isolate, exception, uncatchable, LookupIterator::OWN); \
-      if (!JSReceiver::HasProperty(&it).FromJust()) {                          \
-        JSObject::AddProperty(isolate, exception, uncatchable,                 \
+      /* Mark any catchable exception as uncatchable by Wasm. */               \
+      if (isolate->is_catchable_by_wasm(isolate->exception())) {               \
+        DirectHandle<JSObject> exception(Cast<JSObject>(isolate->exception()), \
+                                         isolate);                             \
+        JSObject::AddProperty(isolate, exception,                              \
+                              isolate->factory()->wasm_uncatchable_symbol(),   \
                               isolate->factory()->true_value(), NONE);         \
       }                                                                        \
       return ReadOnlyRoots(isolate).exception();                               \
