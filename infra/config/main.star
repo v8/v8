@@ -311,7 +311,7 @@ bucket(
 bucket(name = "try.triggered", acls = tryserver_acls)
 [bucket(name = "ci." + v, acls = waterfall_acls) for v in ACTIVE_BRANCHES]
 
-bucket(name = "crossbench.try", acls = tryserver_acls, led_config = led_config([V8_TRY_ACCOUNT], groups = ["project-v8-tryjob-access"] + LED_GROUPS))
+bucket(name = "crossbench.try", acls = tryserver_acls, led_config = led_config([V8_TRY_ACCOUNT], pools = ["luci.v8.try"], groups = ["project-v8-tryjob-access"] + LED_GROUPS))
 
 exec("//lib/recipes.star")
 
