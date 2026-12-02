@@ -405,8 +405,8 @@ class KnownNodeAspects {
   // invalidated in the loop body, and similarly stable maps will have
   // dependencies installed. Unstable maps however might be invalidated by
   // calls, and we don't know about these until it's too late.
-  Ptr CloneForLoopHeader(bool optimistic_initial_state,
-                         LoopEffects* loop_effects) const;
+  V8_EXPORT_PRIVATE Ptr CloneForLoopHeader(bool optimistic_initial_state,
+                                           LoopEffects* loop_effects) const;
 
   void ClearUnstableNodeAspectsForStoreMap(StoreMap* node,
                                            bool is_tracing_enabled);
@@ -711,17 +711,18 @@ class KnownNodeAspects {
     SmallZoneVector<LoadedContextSlotsKey, 8> aliased_slots;
   };
 
-  void UpdateMayHaveAliasingContexts(compiler::JSHeapBroker* broker,
-                                     LocalIsolate* local_isolate,
-                                     ValueNode* context);
+  V8_EXPORT_PRIVATE void UpdateMayHaveAliasingContexts(
+      compiler::JSHeapBroker* broker, LocalIsolate* local_isolate,
+      ValueNode* context);
 
-  ContextStoreResult RecordContextSlotStore(Graph* graph, ValueNode* context,
-                                            int offset, ValueNode* value,
-                                            MaybeAssignedFlag assigned);
+  V8_EXPORT_PRIVATE ContextStoreResult
+  RecordContextSlotStore(Graph* graph, ValueNode* context, int offset,
+                         ValueNode* value, MaybeAssignedFlag assigned);
 
   // Returns the value in the cache if exists without adding a new cache entry.
   ValueNode* TryGetContextCachedValue(ValueNode* context, int offset,
                                       MaybeAssignedFlag assigned) {
+    context = context->UnwrapAliases();
     auto& map = (assigned == kMaybeAssigned) ? loaded_context_slots_
                                              : loaded_context_constants_;
     auto it = std::as_const(map).find({context, offset});
@@ -741,6 +742,7 @@ class KnownNodeAspects {
   // insertions, erasures, merges, or `Clone()` on the context cache map.
   ValueNode*& GetContextCachedValue(ValueNode* context, int offset,
                                     MaybeAssignedFlag assigned) {
+    context = context->UnwrapAliases();
     ValueNode*& cached_value =
         (assigned == kMaybeAssigned)
             ? loaded_context_slots_[{context, offset}]
@@ -752,6 +754,7 @@ class KnownNodeAspects {
   }
   bool HasContextCacheValue(ValueNode* context, int offset,
                             MaybeAssignedFlag assigned) const {
+    context = context->UnwrapAliases();
     return (assigned == kMaybeAssigned)
                ? loaded_context_slots_.contains({context, offset})
                : loaded_context_constants_.contains({context, offset});
@@ -944,14 +947,16 @@ class KnownNodeAspects {
   }
 
   KNAPool* pool_;
-  // Keys and values in the property caches are unwrapped with UnwrapAliases()
-  // on insert and lookup. Only RecordKnownProperty strips conversions too
-  // (Unwrap()); other writes keep conversions to preserve type checks (e.g.
-  // Smi vs. HeapNumber).
+  // Keys and values in the property and context caches are unwrapped with
+  // UnwrapAliases() on insert and lookup. Only RecordKnownProperty strips
+  // conversions too (Unwrap()); other writes keep conversions to preserve type
+  // checks (e.g. Smi vs. HeapNumber).
   //
   // A key can still turn into an alias later (e.g. when MergeDeadLoop
   // collapses a loop Phi). Lookups just miss that old entry until
-  // UnwrapAliasesInKeys() re-keys the maps.
+  // UnwrapAliasesInKeys() re-keys the maps; for context slots, stale entries
+  // are also cleared on store and filtered at loop headers so they cannot
+  // expose outdated values.
   //
   // Valid across side-effecting calls, as long as we install a dependency.
   LoadedPropertyMap loaded_constant_properties_;

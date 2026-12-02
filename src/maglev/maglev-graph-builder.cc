@@ -2911,6 +2911,9 @@ MaybeReduceResult MaglevGraphBuilder::TrySpecializeStoreContextCell(
 ReduceResult MaglevGraphBuilder::StoreAndCacheContextSlot(
     ValueNode* context, int index, ValueNode* value, ContextMode context_mode,
     compiler::ScopeInfoRef scope_info) {
+  // Normalize aliases so stores and LoopEffects::context_slot_written stay
+  // keyed on the underlying context.
+  context = context->UnwrapAliases();
   DCHECK_IMPLIES(context_mode == ContextMode::kHasContextCells,
                  scope_info.HasContextCells());
   VariableMode mode;

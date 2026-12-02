@@ -414,6 +414,61 @@ TEST_F(MaglevGraphProcessorTest, KnownNodeAspectsPropertyAliasNormalization) {
   });
 }
 
+TEST_F(MaglevGraphProcessorTest, KnownNodeAspectsContextAliasNormalization) {
+  RunAliasTest([&](AliasTestContext& t) {
+    ValueNode* val1 = t.reducer.GetSmiConstant(1);
+    ValueNode* val2 = t.reducer.GetSmiConstant(2);
+
+    Phi* phi_ctx =
+        Node::New<Phi>(zone(), 1, t.non_loop_merge, interpreter::Register(0));
+    phi_ctx->set_input(0, t.ctx);
+    ASSERT_TRUE(phi_ctx->IsAlias());
+
+    KnownNodeAspects::Ptr kna = KnownNodeAspects::New(t.graph->kna_pool());
+    kna->RecordContextSlotStore(t.graph, phi_ctx, 8, val1, kMaybeAssigned);
+    EXPECT_NE(kna->may_have_aliasing_contexts(),
+              KnownNodeAspects::ContextSlotLoadsAlias::kAlways);
+    EXPECT_EQ(kna->TryGetContextCachedValue(t.ctx, 8, kMaybeAssigned), val1);
+    EXPECT_EQ(kna->TryGetContextCachedValue(phi_ctx, 8, kMaybeAssigned), val1);
+    kna->UpdateMayHaveAliasingContexts(t.broker, isolate()->AsLocalIsolate(),
+                                       phi_ctx);
+    EXPECT_NE(kna->may_have_aliasing_contexts(),
+              KnownNodeAspects::ContextSlotLoadsAlias::kAlways);
+
+    Phi* loop_ctx =
+        Node::New<Phi>(zone(), 1, t.loop_merge, interpreter::Register(1));
+    loop_ctx->set_input(0, t.ctx);
+    ASSERT_FALSE(loop_ctx->IsAlias());
+
+    KnownNodeAspects::Ptr kna_dead = KnownNodeAspects::New(t.graph->kna_pool());
+    kna_dead->RecordContextSlotStore(t.graph, loop_ctx, 12, val1,
+                                     kMaybeAssigned);
+    kna_dead->RecordContextSlotStore(t.graph, loop_ctx, 16, val1,
+                                     kMaybeAssigned);
+
+    t.loop_merge->clear_is_loop();
+    ASSERT_TRUE(loop_ctx->IsAlias());
+
+    LoopEffects loop_effects(0, zone());
+    loop_effects.context_slot_written.insert({t.ctx, 16});
+    KnownNodeAspects::Ptr header_kna = kna_dead->CloneForLoopHeader(
+        /*optimistic_initial_state=*/true, &loop_effects);
+    header_kna->UnwrapAliasesInKeys();
+    EXPECT_EQ(header_kna->TryGetContextCachedValue(t.ctx, 16, kMaybeAssigned),
+              nullptr);
+
+    kna_dead->RecordContextSlotStore(t.graph, loop_ctx, 12, val2,
+                                     kMaybeAssigned);
+    EXPECT_EQ(kna_dead->TryGetContextCachedValue(t.ctx, 12, kMaybeAssigned),
+              val2);
+    kna_dead->UnwrapAliasesInKeys();
+    // Stale `loop_ctx` was cleared to nullptr, so colliding with `val2` drops
+    // the entry deterministically regardless of pointer order.
+    EXPECT_EQ(kna_dead->TryGetContextCachedValue(t.ctx, 12, kMaybeAssigned),
+              nullptr);
+  });
+}
+
 }  // namespace maglev
 }  // namespace internal
 }  // namespace v8

@@ -161,8 +161,9 @@ In addition to `node_infos_`, `KnownNodeAspects` maintains five path-sensitive c
 * `available_expressions_`: Hash table mapping `(hash -> {NodeBase*, effect_epoch})` for on-the-fly Common Subexpression Elimination (CSE) (`FindExpression` / `AddExpression`). Pure instructions use `kEffectEpochForPureInstructions` (`UINT32_MAX`), while effect-sensitive instructions check `effect_epoch_ <= it->second.effect_epoch`.
 
 **Key/value normalization**:
-* Property keys (`object`, `elements`, `index`) and optimizer-recorded property values strip aliases only (`UnwrapAliases()`: `Identity` and single-input non-loop `Phi`s left by `MergeDeadLoop`), preserving Smi/`HeapNumber` types on `LoadTaggedField` replacement.
+* Node-valued keys (`object`, `elements`, `index`, `context`), context-slot values, and optimizer-recorded property values strip aliases only (`UnwrapAliases()`: `Identity` and single-input non-loop `Phi`s left by `MergeDeadLoop`), preserving Smi/`HeapNumber` types on `LoadTaggedField` replacement.
 * Builder-recorded property values (`RecordKnownProperty`) additionally strip conversions (`Unwrap()`).
+* Context-slot keys demoted to aliases after insertion (e.g. a resumable loop context `Phi` after `MergeDeadLoop`) are invalidated on store (`ClearAliasedContextSlotsFor`) or filtered against `context_slot_written` at loop headers (`CloneForLoopHeader`).
 
 ### 4. Side-Effect Invalidation (`MarkPossibleSideEffect`) & `LoopEffects`
 Whenever a node `node` is added to the graph, `KnownNodeAspects::MarkPossibleSideEffect(node, broker, ...)` checks `NodeT::kProperties.can_write()`:

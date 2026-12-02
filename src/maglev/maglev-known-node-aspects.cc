@@ -411,6 +411,9 @@ void KnownNodeAspects::MergeForLoop(const KnownNodeAspects& backedge,
   }
   auto context_slot_invariant = [&](const LoadedContextSlotsKey& key) {
     if (!slot_written.has_value()) return false;
+    // `backedge` keys were normalized by UnwrapAliasesInKeys() before
+    // merging, and DestructivelyIntersect only visits keys in both maps.
+    DCHECK(!std::get<ValueNode*>(key)->IsAlias());
     if (slot_written->Contains(key)) return false;
     if (context_stores_may_alias &&
         loop_effects->WritesContextSlotOffset(std::get<int>(key))) {
@@ -451,9 +454,14 @@ void KnownNodeAspects::RemapPropertyAndContextNodes(RemapFn&& remap) {
   }
 
   auto remap_context_slots = [&](LoadedContextSlots& m) {
-    m.RemapKeys([&](const LoadedContextSlotsKey& key) {
-      return LoadedContextSlotsKey{remap(std::get<0>(key)), std::get<1>(key)};
-    });
+    m.RemapKeys(
+        [&](const LoadedContextSlotsKey& key) {
+          return LoadedContextSlotsKey{remap(std::get<0>(key)),
+                                       std::get<1>(key)};
+        },
+        [](ValueNode*& dst, ValueNode* src) {
+          if (dst != src) dst = nullptr;
+        });
     if constexpr (kRemapValues) m.MutateValues(remap_value);
   };
   remap_context_slots(loaded_context_constants_);
@@ -499,6 +507,7 @@ void KnownNodeAspects::UpdateMayHaveAliasingContexts(
     compiler::JSHeapBroker* broker, LocalIsolate* local_isolate,
     ValueNode* context) {
   if (may_have_aliasing_contexts_ == ContextSlotLoadsAlias::kAlways) return;
+  context = context->UnwrapAliases();
 
   switch (context->opcode()) {
     case Opcode::kLoadContextSlotNoCells:
@@ -507,7 +516,7 @@ void KnownNodeAspects::UpdateMayHaveAliasingContexts(
             context->Cast<LoadContextSlotNoCells>();
         DCHECK_EQ(load_prev_ctxt->offset(),
                   Context::OffsetOfElementAt(Context::PREVIOUS_INDEX));
-        context = load_prev_ctxt->input(0).node();
+        context = load_prev_ctxt->input(0).node()->UnwrapAliases();
       } while (context->Is<LoadContextSlotNoCells>());
       // Walking PREVIOUS_INDEX loads is only non-aliasing if rooted at the
       // incoming context InitialValue, since any other root (such as an
@@ -732,7 +741,16 @@ KnownNodeAspects::KnownNodeAspects(const KnownNodeAspects& other,
       for (auto loaded : other.loaded_context_slots_) {
         if (!loaded.second) continue;
         loaded.second = loaded.second->UnwrapAliases();
-        if (!slot_written.Contains(loaded.first)) {
+        ValueNode* raw_ctx = std::get<ValueNode*>(loaded.first);
+        int offset = std::get<int>(loaded.first);
+        ValueNode* unwrapped_ctx = raw_ctx->UnwrapAliases();
+        // Keep `slot_written.Contains(...)` monotonic on `loaded.first`; also
+        // filter entries whose pre-alias context key was demoted after
+        // insertion and whose unwrapped context was written by the loop.
+        bool written = slot_written.Contains(loaded.first);
+        if (!written && !(unwrapped_ctx != raw_ctx &&
+                          loop_effects->context_slot_written.count(
+                              {unwrapped_ctx, offset}))) {
           loaded_context_slots_.emplace(loaded);
         }
       }
@@ -862,16 +880,25 @@ bool KnownNodeAspects::IsCompatibleWithLoopHeader(
 SmallZoneVector<KnownNodeAspects::LoadedContextSlotsKey, 8>
 KnownNodeAspects::ClearAliasedContextSlotsFor(Graph* graph, ValueNode* context,
                                               int offset, ValueNode* value) {
+  DCHECK(!context->IsAlias());
+  DCHECK(!value->IsAlias());
   SmallZoneVector<LoadedContextSlotsKey, 8> aliased_slots_(graph->zone());
   UpdateMayHaveAliasingContexts(graph->broker(),
                                 graph->broker()->local_isolate(), context);
+  // Phi-keyed entries always force kAlways on insertion, so demoted loop-phi
+  // keys are guaranteed to reach this branch.
   if (may_have_aliasing_contexts() == ContextSlotLoadsAlias::kAlways) {
     loaded_context_slots_.MutateValues([&](const LoadedContextSlotsKey& key,
                                            ValueNode*& cached_val) {
       int cached_offset = std::get<int>(key);
       ValueNode* cached_context = std::get<ValueNode*>(key);
+      // Compare raw `cached_context` against normalized `context`: a stale
+      // pre-alias key (e.g. a demoted loop phi) is not overwritten by
+      // SetContextCachedValue, so treat it as aliasing and clear it here.
       if (cached_offset == offset && cached_context != context &&
-          cached_val != value && graph->ContextMayAlias(cached_context, {})) {
+          cached_val != value &&
+          (graph->ContextMayAlias(cached_context, {}) ||
+           cached_context->UnwrapAliases() == context)) {
         if (V8_UNLIKELY(v8_flags.trace_maglev_kna)) {
           std::cout << kRed << "[KNA] Clear context slot: "
                     << PrintNodeLabel(cached_context) << "[" << offset
@@ -888,7 +915,8 @@ KnownNodeAspects::ClearAliasedContextSlotsFor(Graph* graph, ValueNode* context,
 bool KnownNodeAspects::SetContextCachedValue(ValueNode* context, int offset,
                                              ValueNode* value,
                                              MaybeAssignedFlag assigned) {
-  value = value->UnwrapAliases();
+  DCHECK(!context->IsAlias());
+  DCHECK(!value->IsAlias());
   if (assigned == kNotAssigned) {
     if (auto* root_const = value->TryCast<RootConstant>()) {
 #ifdef V8_ENABLE_TDZ_HOLE
@@ -916,6 +944,8 @@ bool KnownNodeAspects::SetContextCachedValue(ValueNode* context, int offset,
 KnownNodeAspects::ContextStoreResult KnownNodeAspects::RecordContextSlotStore(
     Graph* graph, ValueNode* context, int offset, ValueNode* value,
     MaybeAssignedFlag assigned) {
+  context = context->UnwrapAliases();
+  value = value->UnwrapAliases();
   SmallZoneVector<LoadedContextSlotsKey, 8> aliased_slots =
       ClearAliasedContextSlotsFor(graph, context, offset, value);
 
