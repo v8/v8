@@ -1588,7 +1588,7 @@ void Heap::CollectGarbage(
       }
       if (OldGenerationSizeOfObjects() <
           initial_max_old_generation_size_threshold_) {
-        limits()->MaybeResetMaximumSizes(physical_memory());
+        limits()->MaybeResetMaximumSize();
       }
     }
 
@@ -2120,9 +2120,8 @@ bool Heap::CollectionRequested() {
 void Heap::RestoreHeapLimit(size_t heap_limit) {
   // Do not set the limit lower than the live size + some slack.
   size_t min_limit = SizeOfObjects() + SizeOfObjects() / 4;
-  limits()->SetMaximumSizes(std::min(limits()->max_old_generation_size(),
-                                     std::max(heap_limit, min_limit)),
-                            physical_memory());
+  limits()->SetMaximumSize(std::min(limits()->max_old_generation_size(),
+                                    std::max(heap_limit, min_limit)));
 }
 
 void Heap::CollectGarbageWithRetry(LocalHeap* local_heap, AllocationSpace space,
@@ -4075,9 +4074,8 @@ bool Heap::InvokeNearHeapLimitCallback() {
     size_t heap_limit = callback(data, limits()->max_old_generation_size(),
                                  limits()->initial_max_old_generation_size());
     if (heap_limit > limits()->max_old_generation_size()) {
-      limits()->SetMaximumSizes(
-          std::min(heap_limit, kAllocatorLimitOnMaxOldGenerationSize),
-          physical_memory());
+      limits()->SetMaximumSize(
+          std::min(heap_limit, kAllocatorLimitOnMaxOldGenerationSize));
       return true;
     }
   }
@@ -4959,14 +4957,9 @@ void Heap::ConfigureHeap(const v8::ResourceConstraints& constraints,
     DCHECK_LE(min_old_generation_size, initial_old_generation_size);
     DCHECK_LE(initial_old_generation_size, max_old_generation_size);
 
-    limits_.reset(new HeapLimits(this, constraints, max_old_generation_size,
+    limits_.reset(new HeapLimits(this, min_old_generation_size,
+                                 max_old_generation_size,
                                  initial_old_generation_size));
-    if (min_old_generation_size > 0) {
-      // If the minimum old generation size is explicitly configured via
-      // --min-old-space-size, allow V8 to skip full GCs below that threshold.
-      limits()->SetMinimumSizes(min_old_generation_size,
-                                constraints.physical_memory_size_in_bytes());
-    }
   }
 
   // We rely on being able to allocate new arrays in paged spaces.

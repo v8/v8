@@ -48,7 +48,7 @@ TEST_F(HeapAllocatorTest, BackgroundLightRetryAtHeapLimit) {
 
   const size_t initial_max_old_generation_size =
       heap->limits()->max_old_generation_size();
-  heap->limits()->SetMaximumSizes(0, 0);
+  heap->limits()->SetMaximumSize(0);
   CHECK(!heap->CanExpandOldGeneration(0));
 
   i_isolate->main_thread_local_isolate()->ExecuteMainThreadWhileParked(
@@ -56,7 +56,7 @@ TEST_F(HeapAllocatorTest, BackgroundLightRetryAtHeapLimit) {
         LightRetryBackgroundThread thread(heap);
         CHECK(thread.Start());
         thread.Join();
-        heap->limits()->SetMaximumSizes(initial_max_old_generation_size, 0);
+        heap->limits()->SetMaximumSize(initial_max_old_generation_size);
       });
 }
 

@@ -228,13 +228,17 @@ HeapLimitBounds HeapLimits::AtMostCurrentLimits() const {
           .maximum_global_allocation_limit = global_allocation_limit()};
 }
 
-HeapLimits::HeapLimits(Heap* heap, const ResourceConstraints& constraints,
+HeapLimits::HeapLimits(Heap* heap, size_t min_old_generation_size,
                        size_t max_old_generation_size,
                        size_t initial_old_generation_size)
-    : heap_(heap) {
-  initial_max_old_generation_size_ = max_old_generation_size;
-  SetMaximumSizes(max_old_generation_size,
-                  constraints.physical_memory_size_in_bytes());
+    : heap_(heap),
+      initial_max_old_generation_size_(max_old_generation_size),
+      min_old_generation_size_(min_old_generation_size),
+      min_global_memory_size_(
+          GlobalMemorySizeFromV8Size(min_old_generation_size)) {
+  DCHECK_LE(min_old_generation_size, initial_old_generation_size);
+  DCHECK_LE(initial_old_generation_size, max_old_generation_size);
+  SetMaximumSize(max_old_generation_size);
   SetAllocationLimit(initial_old_generation_size,
                      GlobalMemorySizeFromV8Size(initial_old_generation_size));
 }
@@ -411,8 +415,7 @@ void HeapLimits::SetAllocationLimit(size_t new_old_generation_allocation_limit,
                                  std::memory_order_relaxed);
 }
 
-void HeapLimits::SetMaximumSizes(size_t max_old_generation_size,
-                                 size_t physical_memory) {
+void HeapLimits::SetMaximumSize(size_t max_old_generation_size) {
   max_old_generation_size_.store(max_old_generation_size,
                                  std::memory_order_relaxed);
   max_global_memory_size_.store(
@@ -422,17 +425,10 @@ void HeapLimits::SetMaximumSizes(size_t max_old_generation_size,
       std::memory_order_relaxed);
 }
 
-void HeapLimits::MaybeResetMaximumSizes(size_t physical_memory) {
+void HeapLimits::MaybeResetMaximumSize() {
   if (initial_max_old_generation_size_ < max_old_generation_size()) {
-    SetMaximumSizes(initial_max_old_generation_size_, physical_memory);
+    SetMaximumSize(initial_max_old_generation_size_);
   }
-}
-
-void HeapLimits::SetMinimumSizes(size_t min_old_generation_size,
-                                 size_t physical_memory) {
-  min_old_generation_size_ = min_old_generation_size;
-  min_global_memory_size_ =
-      GlobalMemorySizeFromV8Size(min_old_generation_size_);
 }
 
 void HeapLimits::UpdateConsumedAfterGC() {
