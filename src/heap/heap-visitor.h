@@ -194,6 +194,7 @@ class MaybeObjectSize final {
   V(Symbol)                                               \
   V(ThinString)                                           \
   V(TransitionArray)                                      \
+  V(UninitializedHeapNumber)                              \
   V(WeakArrayList)                                        \
   V(WeakFixedArray)
 

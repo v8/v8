@@ -9,6 +9,7 @@
 // Include the non-inl header before the rest of the headers.
 
 #include <optional>
+#include <type_traits>
 
 #include "src/base/logging.h"
 #include "src/execution/local-isolate.h"
@@ -18,6 +19,7 @@
 #include "src/objects/arguments.h"
 #include "src/objects/data-handler-inl.h"
 #include "src/objects/free-space-inl.h"
+#include "src/objects/heap-number.h"
 #include "src/objects/js-array-buffer-inl.h"
 #include "src/objects/js-objects.h"
 #include "src/objects/js-weak-refs-inl.h"
@@ -449,6 +451,26 @@ SAFE_STRING_TRANSITION_SOURCES(UNCHECKED_CAST)
 // HeapVisitor.
 UNSAFE_STRING_TRANSITION_SOURCES(UNCHECKED_CAST)
 #undef UNCHECKED_CAST
+
+template <>
+V8_INLINE Tagged<UninitializedHeapNumber>
+ConcurrentVisitorCastHelper<UninitializedHeapNumber>::Cast(
+    Tagged<HeapObject> object) {
+  // UninitializedHeapNumber can concurrently transition in-place to HeapNumber
+  // on the main thread when a double field is initialized. Both have identical
+  // fixed size and data-only body descriptors.
+  static_assert(sizeof(UninitializedHeapNumber) == sizeof(HeapNumber));
+  static_assert(std::is_base_of_v<DataOnlyBodyDescriptor,
+                                  UninitializedHeapNumber::BodyDescriptor>);
+  static_assert(
+      std::is_base_of_v<DataOnlyBodyDescriptor, HeapNumber::BodyDescriptor>);
+  DCHECK([object] {
+    Tagged<Map> map = object->map();
+    return InstanceTypeChecker::IsUninitializedHeapNumber(map) ||
+           InstanceTypeChecker::IsHeapNumber(map);
+  }());
+  return UncheckedCast<UninitializedHeapNumber>(object);
+}
 
 template <typename ConcreteVisitor>
 template <typename T>
