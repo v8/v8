@@ -47,6 +47,8 @@
   then(feature_name, description)
 #else
 #define IF_REVEC_ENABLED(then, feature_name, description)
+// If the build flag is not defined, we add a read-only flag in
+// flag-definitions.h instead.
 #endif  // V8_ENABLE_WASM_SIMD256_REVEC
 
 #ifdef V8_ENABLE_SPARKPLUG_PLUS
@@ -182,8 +184,10 @@
   WASM_FEATURE(custom_descriptors, "custom descriptors")                       \
                                                                                \
   /* Wasm Re-vectorization (no proposal, engine optimization only). */         \
+  /* https://crbug.com/42202660 */                                             \
   /* V8 side owner: jkummerow */                                               \
-  /* Staged in 15.4 */                                                         \
+  /* Staged in 15.5 */                                                         \
+  /* Finch trial: V8WasmRevectorize (x64 Desktop, Canary/Dev, 2026-12) */      \
   IF_REVEC_ENABLED(INTERNAL_FEATURE, wasm_revectorize,                         \
                    "128 to 256 bit SIMD re-vectorization for Wasm")            \
                                                                                \

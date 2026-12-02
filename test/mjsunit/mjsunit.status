@@ -3869,4 +3869,25 @@
   'regress/regress-499721612': [SKIP],
 }],  # 'tsan and mode == debug and variant in (jitless, nooptimization)'
 
+##############################################################################
+['arch != x64 or simulator_run', {
+  # --wasm-revectorize is a read-only false flag when
+  # V8_ENABLE_WASM_SIMD256_REVEC is not defined.
+  'regress/wasm/regress-simd-458024245': [SKIP],
+  'regress/wasm/regress-simd-518058891': [SKIP],
+  'regress/wasm/regress-simd-526303929': [SKIP],
+  'regress/wasm/regress-simd-528884838': [SKIP],
+  'regress/wasm/regress-simd-555760230': [SKIP],
+  'regress/wasm/regress-simd-555806042': [SKIP],
+  'regress/wasm/regress-simd-555806042-2': [SKIP],
+  'regress/wasm/regress-simd-557106111': [SKIP],
+  'regress/wasm/regress-simd-557107091': [SKIP],
+  'regress/wasm/regress-simd-557107349': [SKIP],
+  'regress/wasm/regress-simd-570497964': [SKIP],
+  'regress/wasm/regress-simd-573671130': [SKIP],
+  'regress/wasm/regress-simd-573671231': [SKIP],
+  'regress/wasm/regress-simd-587772968': [SKIP],
+  'wasm/generate-random-module-revec': [SKIP],
+  'wasm/simd-revec-f16-qfma-extract': [SKIP],
+}],  # arch != x64 or simulator_run
 ]

@@ -2333,6 +2333,11 @@ DEFINE_DEBUG_BOOL(trace_wasm_instances, false,
 // Flags for WASM SIMD256 revectorize
 #ifdef V8_ENABLE_WASM_SIMD256_REVEC
 DEFINE_DEVELOPER_FLAG(trace_wasm_revectorize, "trace wasm revectorize")
+#else
+// If the revectorization build flag is enabled, we define the flag in
+// feature-flags.h instead of here to follow the regular launch process format.
+DEFINE_BOOL_READONLY(wasm_revectorize, false,
+                     "enable 128 to 256 bit SIMD re-vectorization for Wasm")
 #endif  // V8_ENABLE_WASM_SIMD256_REVEC
 
 #if V8_TARGET_ARCH_ARM64 || V8_TARGET_ARCH_X64 || V8_TARGET_ARCH_RISCV64 || \
