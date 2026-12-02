@@ -79,7 +79,6 @@ inline Range RefinedInputRange(ValueNode* node) {
 }
 
 inline int64_t GetMaxExactValueOfRange(Range range) {
-  if (range.is_empty()) return kMaxSaturatedValue;
   std::optional<int64_t> min = range.min();
   std::optional<int64_t> max = range.max();
   if (!min.has_value() || !max.has_value()) {

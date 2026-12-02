@@ -3237,10 +3237,8 @@ ProcessResult MaglevGraphOptimizer::VisitInt32Min(
   if (IsRangeLessEqual(rhs, lhs)) return ReplaceWith(rhs);
   if (auto lhs_range = GetRange(lhs)) {
     if (auto rhs_range = GetRange(rhs)) {
-      if (!lhs_range->is_empty() && !rhs_range->is_empty()) {
-        if (*lhs_range <= *rhs_range) return ReplaceWith(lhs);
-        if (*rhs_range <= *lhs_range) return ReplaceWith(rhs);
-      }
+      if (*lhs_range <= *rhs_range) return ReplaceWith(lhs);
+      if (*rhs_range <= *lhs_range) return ReplaceWith(rhs);
     }
   }
   return ProcessResult::kContinue;
@@ -3255,10 +3253,8 @@ ProcessResult MaglevGraphOptimizer::VisitInt32Max(
   if (IsRangeLessEqual(rhs, lhs)) return ReplaceWith(lhs);
   if (auto lhs_range = GetRange(lhs)) {
     if (auto rhs_range = GetRange(rhs)) {
-      if (!lhs_range->is_empty() && !rhs_range->is_empty()) {
-        if (*lhs_range <= *rhs_range) return ReplaceWith(rhs);
-        if (*rhs_range <= *lhs_range) return ReplaceWith(lhs);
-      }
+      if (*lhs_range <= *rhs_range) return ReplaceWith(rhs);
+      if (*rhs_range <= *lhs_range) return ReplaceWith(lhs);
     }
   }
   return ProcessResult::kContinue;

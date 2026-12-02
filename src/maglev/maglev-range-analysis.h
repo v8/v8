@@ -304,8 +304,7 @@ class NodeRanges {
     }
     if (narrowed_range.is_empty()) {
       // An empty narrowing means the guarded edge is unreachable or the check
-      // always deopts. Keep the wider range, since consumers would treat an
-      // empty one as below every bound.
+      // always deopts; keep the wider range.
       TRACE_RANGE("Failed narrowing update in Block b"
                   << block->id() << ": " << PrintNodeBrief(node)
                   << ", to: " << narrowed_range);
