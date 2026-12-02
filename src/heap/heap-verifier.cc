@@ -277,8 +277,12 @@ class VerifySharedHeapObjectVisitor : public VerifyPointersVisitor {
 
 class HeapVerification final : public SpaceVerificationVisitor {
  public:
-  explicit HeapVerification(Heap* heap)
-      : heap_(heap), isolate_(heap->isolate()), cage_base_(isolate_) {}
+  explicit HeapVerification(
+      Heap* heap, HeapVerifier::Mode mode = HeapVerifier::Mode::kDefault)
+      : heap_(heap),
+        isolate_(heap->isolate()),
+        cage_base_(isolate_),
+        mode_(mode) {}
 
   void Verify();
   void VerifyReadOnlyHeap();
@@ -332,6 +336,7 @@ class HeapVerification final : public SpaceVerificationVisitor {
   Heap* const heap_;
   Isolate* const isolate_;
   const PtrComprCageBase cage_base_;
+  const HeapVerifier::Mode mode_;
   std::optional<AllocationSpace> current_space_identity_;
   std::optional<const BasePage*> current_chunk_;
   absl::flat_hash_set<Tagged<HeapObject>, Object::Hasher, Object::KeyEqualSafe>
@@ -409,6 +414,10 @@ void HeapVerification::Verify() {
   VerifySmisVisitor smis_visitor;
   heap()->IterateSmiRoots(&smis_visitor);
 
+  if (mode_ == HeapVerifier::Mode::kAfterFullGC) {
+    CHECK(heap_->old_to_new_pages_.empty());
+  }
+
   VerifySpace(new_space());
 
   VerifySpace(old_space());
@@ -485,6 +494,14 @@ void HeapVerification::VerifyPage(const BasePage* chunk_metadata) {
   } else {
     CHECK_EQ(chunk_metadata->heap(), heap());
     CHECK_EQ(chunk_metadata->owner()->identity(), current_space_identity());
+    if (mode_ == HeapVerifier::Mode::kAfterFullGC) {
+      const MutablePage* mutable_page =
+          SbxCast<const MutablePage>(chunk_metadata);
+      CHECK(!mutable_page->is_in_old_to_new_pages());
+      CHECK_NULL(mutable_page->slot_set<OLD_TO_NEW>());
+      CHECK_NULL(mutable_page->typed_slot_set<OLD_TO_NEW>());
+      CHECK_NULL(mutable_page->slot_set<OLD_TO_NEW_BACKGROUND>());
+    }
   }
   current_chunk_ = chunk_metadata;
 }
@@ -897,9 +914,9 @@ void HeapVerification::VerifyRememberedSetFor(Tagged<HeapObject> object) {
 }
 
 // static
-void HeapVerifier::VerifyHeap(Heap* heap) {
+void HeapVerifier::VerifyHeap(Heap* heap, Mode mode) {
   TRACE_EVENT(TRACE_DISABLED_BY_DEFAULT("v8.gc"), "V8.HeapVerification");
-  HeapVerification verifier(heap);
+  HeapVerification verifier(heap, mode);
   verifier.Verify();
 }
 

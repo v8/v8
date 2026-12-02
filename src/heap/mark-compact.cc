@@ -549,6 +549,11 @@ void MarkCompactCollector::CollectGarbage() {
 
   heap_->memory_measurement()->FinishProcessing(native_context_stats_);
 
+  // Full GCs promote all surviving young objects and clear all old-to-new
+  // remembered sets. Clear the tracked page list before Sweep()/Evacuate()
+  // can free any pages, while mutators and background threads are stopped.
+  heap_->ClearPagesWithOldToNewSlots();
+
   Sweep();
   Evacuate();
   Finish();
@@ -938,6 +943,8 @@ void MarkCompactCollector::Finish() {
   local_weak_objects_->next_ephemerons_local.Publish();
   local_weak_objects_.reset();
   weak_objects_.next_ephemerons.Clear();
+
+  DCHECK(heap_->old_to_new_pages_.empty());
 
   sweeper_->StartMajorSweeperTasks();
 
@@ -5066,6 +5073,12 @@ void MarkCompactCollector::Evacuate() {
   }
 
   UpdatePointersAfterEvacuation();
+
+  // Evacuation (RecordMigratedSlot) may have temporarily recorded OLD_TO_NEW
+  // slots on compaction target pages, which UpdatePointersAfterEvacuation()
+  // just released. Clear the tracked list again before EvacuateEpilogue()
+  // releases evacuated pages.
+  heap_->ClearPagesWithOldToNewSlots();
 
   {
     TRACE_GC(heap_->tracer(), GCTracer::Scope::MC_EVACUATE_EPILOGUE);

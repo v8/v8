@@ -2354,7 +2354,7 @@ void Heap::PerformGarbageCollection(GarbageCollector collector,
     ClearStubCaches(isolate());
   }
 
-  PerformHeapVerification();
+  PerformHeapVerification(collector);
 
   GarbageCollectionEpilogueInSafepoint(collector);
 
@@ -2364,8 +2364,11 @@ void Heap::PerformGarbageCollection(GarbageCollector collector,
   ResumeConcurrentThreadsInClients(std::move(paused_clients));
 }
 
-void Heap::PerformHeapVerification() {
-  HeapVerifier::VerifyHeapIfEnabled(this);
+void Heap::PerformHeapVerification(std::optional<GarbageCollector> after_gc) {
+  HeapVerifier::VerifyHeapIfEnabled(this,
+                                    after_gc == GarbageCollector::MARK_COMPACTOR
+                                        ? HeapVerifier::Mode::kAfterFullGC
+                                        : HeapVerifier::Mode::kDefault);
 
   if (isolate()->is_shared_space_isolate()) {
     // Allow handle creation for client isolates even if they are parked. This
@@ -6880,6 +6883,68 @@ void Heap::ExternalStringTable::CleanUp() {
   if (v8_flags.verify_heap) {
     Verify();
   }
+}
+
+void Heap::RegisterPageWithOldToNewSlots(MutablePage* page) {
+  if (page->is_in_old_to_new_pages()) {
+    return;
+  }
+  auto is_valid_space = [this, page]() {
+    switch (page->owner_identity()) {
+      case OLD_SPACE:
+      case CODE_SPACE:
+      case TRUSTED_SPACE:
+      case LO_SPACE:
+      case CODE_LO_SPACE:
+      case TRUSTED_LO_SPACE:
+        return true;
+      case NEW_SPACE:
+        return page->will_be_promoted() || page->evacuation_was_aborted();
+      case NEW_LO_SPACE:
+        return gc_state() == SCAVENGE;
+      case RO_SPACE:
+      case SHARED_SPACE:
+      case SHARED_TRUSTED_SPACE:
+      case SHARED_LO_SPACE:
+      case SHARED_TRUSTED_LO_SPACE:
+        return false;
+    }
+  };
+  SBXCHECK(is_valid_space());
+  DCHECK_EQ(page->heap(), this);
+  if (!page->TrySetInOldToNewPages()) {
+    return;
+  }
+  base::MutexGuard guard(&old_to_new_pages_mutex_);
+  old_to_new_pages_.push_back(page);
+}
+
+void Heap::ClearPagesWithOldToNewSlots() {
+  DCHECK_EQ(gc_state(), MARK_COMPACT);
+  safepoint()->AssertActive();
+  for (MutablePage* page : old_to_new_pages_) {
+    DCHECK(page->is_in_old_to_new_pages());
+    page->set_is_in_old_to_new_pages(false);
+  }
+  old_to_new_pages_.clear();
+}
+
+const std::vector<MutablePage*>& Heap::CollectPagesWithOldToNewSlots() {
+  DCHECK_EQ(gc_state(), SCAVENGE);
+  safepoint()->AssertActive();
+  DCHECK(concurrent_marking()->IsStopped());
+  size_t kept = 0;
+  for (MutablePage* page : old_to_new_pages_) {
+    if (page->slot_set<OLD_TO_NEW>() || page->typed_slot_set<OLD_TO_NEW>() ||
+        page->slot_set<OLD_TO_NEW_BACKGROUND>()) {
+      old_to_new_pages_[kept++] = page;
+    } else {
+      // The slot sets were released in the meantime.
+      page->set_is_in_old_to_new_pages(false);
+    }
+  }
+  old_to_new_pages_.resize(kept);
+  return old_to_new_pages_;
 }
 
 void Heap::RememberUnmappedPage(Address page, bool compacted) {

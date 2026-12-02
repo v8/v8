@@ -663,6 +663,11 @@ class Heap final {
   // For post mortem debugging.
   void RememberUnmappedPage(Address page, bool compacted);
 
+  // Tracks pages that may contain old-to-new slots.
+  V8_EXPORT_PRIVATE void RegisterPageWithOldToNewSlots(MutablePage* page);
+  void ClearPagesWithOldToNewSlots();
+  const std::vector<MutablePage*>& CollectPagesWithOldToNewSlots();
+
   V8_EXPORT_PRIVATE uint64_t external_memory_hard_limit();
 
   V8_INLINE uint64_t external_memory() const;
@@ -1835,7 +1840,8 @@ class Heap final {
                                 GarbageCollectionReason gc_reason,
                                 const char* collector_reason);
 
-  void PerformHeapVerification();
+  void PerformHeapVerification(
+      std::optional<GarbageCollector> after_gc = std::nullopt);
   void VerifyEmptySharedHeap();
   std::vector<Isolate*> PauseConcurrentThreadsInClients(
       GarbageCollector collector);
@@ -2323,6 +2329,9 @@ class Heap final {
 
   base::Mutex heap_expansion_mutex_;
 
+  base::Mutex old_to_new_pages_mutex_;
+  std::vector<MutablePage*> old_to_new_pages_;
+
   bool need_to_remove_stress_concurrent_allocation_observer_ = false;
 
   // This counter is increased before each GC and never reset.
@@ -2467,6 +2476,7 @@ class Heap final {
   friend class HeapLimits;
   friend struct HeapLimitBounds;
   friend class HeapObjectIterator;
+  friend class HeapVerification;
   friend class HeapVerifier;
   friend class IgnoreLocalGCRequests;
   friend class IncrementalMarking;

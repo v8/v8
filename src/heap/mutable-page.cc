@@ -12,6 +12,7 @@
 #include "src/common/code-memory-access-inl.h"
 #include "src/common/globals.h"
 #include "src/heap/base-page.h"
+#include "src/heap/heap.h"
 #include "src/heap/incremental-marking.h"
 #include "src/heap/marking-state-inl.h"
 #include "src/heap/memory-allocator.h"
@@ -19,6 +20,7 @@
 #include "src/heap/mutable-page-inl.h"
 #include "src/heap/spaces.h"
 #include "src/objects/heap-object.h"
+#include "src/sandbox/check.h"
 
 namespace v8::internal {
 
@@ -187,6 +189,11 @@ void MutablePage::ReleaseAllocatedMemoryNeededForWritableChunk() {
   ReleaseTypedSlotSet(OLD_TO_NEW);
   ReleaseTypedSlotSet(OLD_TO_OLD);
   ReleaseTypedSlotSet(OLD_TO_SHARED);
+  if (heap()->gc_state() == Heap::TEAR_DOWN) {
+    set_is_in_old_to_new_pages(false);
+  } else {
+    SBXCHECK(!is_in_old_to_new_pages());
+  }
 
   if (!is_large()) {
     NormalPage* page = static_cast<NormalPage*>(this);

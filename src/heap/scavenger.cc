@@ -1683,14 +1683,28 @@ void ScavengerCollector::CollectGarbage() {
     // hides them from the iteration.
     TRACE_GC(heap_->tracer(),
              GCTracer::Scope::SCAVENGER_SCAVENGE_COLLECT_OLD_TO_NEW_PAGES);
+    // The heap tracks pages that may contain old-to-new slots. This avoids
+    // iterating all pages of the old generation here.
+    for (MutablePage* chunk : heap_->CollectPagesWithOldToNewSlots()) {
+      old_to_new_chunks.emplace_back(ParallelWorkItem{}, chunk);
+    }
+#ifdef DEBUG
+    // Check that the tracked pages are exactly the pages with old-to-new
+    // slots in the old generation.
+    absl::flat_hash_set<MutablePage*> expected_chunks;
     OldGenerationMemoryChunkIterator::ForAll(
-        heap_, [&old_to_new_chunks](MutablePage* chunk) {
+        heap_, [&expected_chunks](MutablePage* chunk) {
           if (chunk->slot_set<OLD_TO_NEW>() ||
               chunk->typed_slot_set<OLD_TO_NEW>() ||
               chunk->slot_set<OLD_TO_NEW_BACKGROUND>()) {
-            old_to_new_chunks.emplace_back(ParallelWorkItem{}, chunk);
+            expected_chunks.insert(chunk);
           }
         });
+    DCHECK_EQ(expected_chunks.size(), old_to_new_chunks.size());
+    for (const auto& entry : old_to_new_chunks) {
+      DCHECK(expected_chunks.contains(entry.second));
+    }
+#endif  // DEBUG
   }
 
   // Pinning objects must be the first step and must happen before
