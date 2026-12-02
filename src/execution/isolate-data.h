@@ -7,7 +7,6 @@
 
 #include <type_traits>
 
-#include "include/cppgc/internal/caged-heap.h"
 #include "include/cppgc/macros.h"
 #include "src/builtins/builtins.h"
 #include "src/codegen/constants-arch.h"
@@ -101,25 +100,11 @@ class IsolateData final {
 #endif
         stack_guard_(isolate),
         handle_scope_implementer_()
-#ifdef V8_COMPRESS_POINTERS
-        ,
-#ifdef CPPGC_CAGED_HEAP
-        cpp_heap_cage_base_(cppgc::internal::CagedHeapBase::GetBase())
-#else
-        cpp_heap_cage_base_(kNullAddress)
-#endif
-#endif  // V8_COMPRESS_POINTERS
 #ifdef V8_ENABLE_SANDBOX
         ,
         trusted_cage_base_(group->GetTrustedPtrComprCageBase())
-#endif  // V8_ENABLE_SANDBOX
-  {
-#ifdef V8_COMPRESS_CPPHEAP_POINTERS
-#if !defined(CPPGC_CAGED_HEAP)
-#error "V8_COMPRESS_CPPHEAP_POINTERS requires CPPGC_CAGED_HEAP"
 #endif
-    CHECK_NE(cpp_heap_cage_base_, kNullAddress);
-#endif  // V8_COMPRESS_CPPHEAP_POINTERS
+  {
   }
 
   IsolateData(const IsolateData&) = delete;
@@ -437,9 +422,8 @@ class IsolateData final {
   // Tables containing pointers to objects outside of the V8 sandbox.
 #ifdef V8_COMPRESS_POINTERS
   ExternalPointerTable external_pointer_table_;
-  const Address cpp_heap_cage_base_;
-  CppHeapPointerTable cpp_heap_pointer_table_;
   ExternalPointerTable* shared_external_pointer_table_ = nullptr;
+  CppHeapPointerTable cpp_heap_pointer_table_;
 #endif  // V8_COMPRESS_POINTERS
 
 #ifdef V8_ENABLE_SANDBOX
