@@ -9346,7 +9346,11 @@ class TurboshaftGraphBuildingInterface
         {static_cast<int>(func_index), is_tail_call, call_position});
     inlinee_decoder.interface().set_inlining_id(
         static_cast<uint8_t>(inlining_positions_->size() - 1));
-    inlinee_decoder.interface().set_parent_position(call_position);
+    // Mirror `parent_frame_state_`: an inlined tail call inherits the nearest
+    // non-tail caller's call position so any non-inlined tail call inside it
+    // reports that caller (skipping intermediate tail-called frames).
+    inlinee_decoder.interface().set_parent_position(
+        is_tail_call ? parent_position_ : call_position);
     // Explicitly disable deopts if it has already been disabled for this
     // function.
     if (!deopts_enabled()) {
@@ -9606,7 +9610,8 @@ class TurboshaftGraphBuildingInterface
   // The block where exceptions from this function are caught (passed by the
   // caller).
   TSBlock* return_catch_block_ = nullptr;
-  // The position of the call that is being inlined.
+  // The position of the nearest non-tail call that is being inlined (or
+  // Unknown if in a tail-call chain from the root function).
   SourcePosition parent_position_;
   bool is_inlined_tail_call_ = false;
 
