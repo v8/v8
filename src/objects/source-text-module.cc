@@ -1809,8 +1809,12 @@ void SourceTextModule::InnerGetStalledTopLevelAwaitModule(
   const uint32_t length = requested->length().value();
   for (uint32_t i = 0; i < length; ++i) {
     Tagged<ModuleRequest> request = Cast<ModuleRequest>(requests->get(i));
-    if (request->phase() != ModuleImportPhase::kEvaluation) {
-      continue;
+    switch (request->phase()) {
+      case ModuleImportPhase::kSource:
+        continue;
+      case ModuleImportPhase::kDefer:
+      case ModuleImportPhase::kEvaluation:
+        break;
     }
     Tagged<Module> requested_module = Cast<Module>(requested->get(i));
     if (IsSourceTextModule(requested_module) &&
