@@ -364,8 +364,7 @@ void RunD8FlagProfileChecks(Checker* checker) {
   for (const char* flag :
        {"--turbo-verify", "--turbo-verify-allocation", "--efficiency-mode",
         "--battery-saver-mode", "--no-short-builtin-calls",
-        "--maglev-assert-stack-size", "--stress-background-compile",
-        "--lazy-new-space-shrinking"}) {
+        "--maglev-assert-stack-size", "--stress-background-compile"}) {
     if (draws_any(D8FlagProfile::kTurbolev, {flag}).empty()) {
       missing_new += std::string(" turbolev:") + flag;
     }

@@ -1334,14 +1334,6 @@ DEFINE_IMPLICATION(shared_strings, shared_heap)
 DEFINE_BOOL_READONLY(shared_string_table, false,
                      "DEPRECATED. internalize strings into shared table")
 
-DEFINE_SIZE_T(initial_shared_heap_size, 0,
-              "initial size of the shared heap (in Mbytes); "
-              "other heap size flags (e.g. initial_heap_size) take precedence")
-DEFINE_SIZE_T(
-    max_shared_heap_size, 0,
-    "max size of the shared heap (in Mbytes); "
-    "other heap size flags (e.g. max_shared_heap_size) take precedence")
-
 DEFINE_BOOL(concurrent_builtin_generation, false,
             "generate builtins concurrently on separate threads in mksnapshot")
 
@@ -2536,8 +2528,6 @@ DEFINE_INT(stress_sampling_allocation_profiler, 0,
            "Enables sampling allocation profiler with X as a sample interval")
 
 // Garbage collections flags.
-DEFINE_BOOL(lazy_new_space_shrinking, false,
-            "Enables the lazy new space shrinking strategy")
 DEFINE_SIZE_T(min_semi_space_size, 0,
               "min size of a semi-space (in MBytes), the new space consists of "
               "two semi-spaces")

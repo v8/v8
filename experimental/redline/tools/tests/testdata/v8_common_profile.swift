@@ -428,7 +428,6 @@ public func v8ProcessArgs(config: ProcessArgsConfig, forSandbox: Bool) -> [Strin
     //
     if probability(0.05) {
         if probability(0.5) { args.append("--stress-gc-during-compilation") }
-        if probability(0.5) { args.append("--lazy-new-space-shrinking") }
         if probability(0.5) { args.append("--stress-wasm-memory-moving") }
         if probability(0.5) { args.append("--stress-background-compile") }
 

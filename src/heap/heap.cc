@@ -4896,10 +4896,6 @@ void Heap::ConfigureHeap(const v8::ResourceConstraints& constraints,
   DCHECK_LE(min_semi_space_size_, initial_semispace_size_);
   DCHECK_LE(initial_semispace_size_, max_semi_space_size_);
 
-  if (v8_flags.lazy_new_space_shrinking) {
-    initial_semispace_size_ = max_semi_space_size_;
-  }
-
   // Initialize max_old_generation_size_ and max_global_memory_.
   {
     size_t max_old_generation_size = 700ul * (kSystemPointerSize / 4) * MB;

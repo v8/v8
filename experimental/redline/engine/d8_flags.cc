@@ -307,8 +307,6 @@ REDLINE_TUNABLE(kFlagsNoShortBuiltinCalls, "flags.no_short_builtin_calls", 0.1,
 REDLINE_TUNABLE(kFlagsStressBackgroundCompile,
                 "flags.stress_background_compile", 0.025, 0, 1,
                 "probability of --stress-background-compile");
-REDLINE_TUNABLE(kFlagsLazyNewSpaceShrinking, "flags.lazy_new_space_shrinking",
-                0.025, 0, 1, "probability of --lazy-new-space-shrinking");
 REDLINE_TUNABLE(kFlagsMaglevAssertStackSize, "flags.maglev_assert_stack_size",
                 0.05, 0, 1,
                 "Maglev and Turbolev profiles: probability of "
@@ -699,8 +697,6 @@ constexpr FuzzilliFlagEntry kFuzzilliFlagTable[] = {
     {FuzzilliCond::kExotic, FuzzilliDrawKind::kFlag, 0.5,
      "--stress-gc-during-compilation", 0, 0},
     {FuzzilliCond::kExotic, FuzzilliDrawKind::kFlag, 0.5,
-     "--lazy-new-space-shrinking", 0, 0},
-    {FuzzilliCond::kExotic, FuzzilliDrawKind::kFlag, 0.5,
      "--stress-wasm-memory-moving", 0, 0, true},
     {FuzzilliCond::kExotic, FuzzilliDrawKind::kFlag, 0.5,
      "--stress-background-compile", 0, 0},
@@ -1014,8 +1010,6 @@ constexpr std::string_view kResourceLimitFlags[] = {
     "--initial-heap-size",
     "--initial-old-space-size",
     "--preconfigured-old-space-size",
-    "--initial-shared-heap-size",
-    "--max-shared-heap-size",
     "--max-large-page-pool-size",
     "--external-memory-max-reasonable-size",
     "--compaction-max-evacuated-bytes-mb",
@@ -1849,7 +1843,6 @@ std::vector<std::string> RandomD8Flags(
   maybe(kFlagsBatterySaverMode, "--battery-saver-mode");
   maybe(kFlagsNoShortBuiltinCalls, "--no-short-builtin-calls");
   maybe(kFlagsStressBackgroundCompile, "--stress-background-compile");
-  maybe(kFlagsLazyNewSpaceShrinking, "--lazy-new-space-shrinking");
   SanitizeD8Flags(&flags, fixed_args);
   return flags;
 }
