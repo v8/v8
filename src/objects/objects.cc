@@ -34,6 +34,7 @@
 #include "src/heap/heap-inl.h"
 #include "src/heap/local-factory-inl.h"
 #include "src/heap/read-only-heap.h"
+#include "src/interpreter/bytecode-array-iterator.h"
 #include "src/logging/counters.h"
 #include "src/logging/log.h"
 #include "src/objects/allocation-site-inl.h"
@@ -6492,27 +6493,21 @@ bool PropertyCell::CanTransitionTo(PropertyDetails new_details,
 }
 #endif  // DEBUG
 
-int JSGeneratorObject::code_offset() const {
-  DCHECK(IsSmi(input_or_debug_pos()));
-  int code_offset = Smi::ToInt(input_or_debug_pos());
-
-  // The stored bytecode offset is relative to a different base than what
-  // is used in the source position table, hence the subtraction.
-  code_offset -= BytecodeArray::kHeaderSize - kHeapObjectTag;
-  return code_offset;
+int JSGeneratorObject::code_offset(Tagged<BytecodeArray> bytecode) const {
+  int suspend_id = continuation();
+  // Checks is_suspended() without loading continuation() a second time.
+  CHECK_GE(suspend_id, 0);
+  return interpreter::BytecodeArrayIterator::GetGeneratorResumeOffset(
+      bytecode, suspend_id);
 }
 
-int JSGeneratorObject::source_position() const {
-  CHECK(is_suspended());
-  DCHECK(function()->shared()->HasBytecodeArray());
-  Isolate* isolate = Isolate::Current();
-  DCHECK(function()
-             ->shared()
-             ->GetBytecodeArray(isolate)
-             ->HasSourcePositionTable());
-  Tagged<BytecodeArray> bytecode =
-      function()->shared()->GetBytecodeArray(isolate);
-  return bytecode->SourcePosition(code_offset());
+int JSGeneratorObject::source_position(Isolate* isolate) const {
+  DisallowGarbageCollection no_gc;
+  Tagged<SharedFunctionInfo> shared = function()->shared();
+  DCHECK(shared->HasBytecodeArray());
+  Tagged<BytecodeArray> bytecode = shared->GetBytecodeArray(isolate);
+  DCHECK(bytecode->HasSourcePositionTable());
+  return bytecode->SourcePosition(code_offset(bytecode));
 }
 
 // static

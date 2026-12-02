@@ -1782,7 +1782,8 @@ SourceTextModule::GetStalledTopLevelAwaitMessages(Isolate* isolate) {
                                         isolate);
       Handle<Object> script(shared->script(), isolate);
       MessageLocation location =
-          MessageLocation(Cast<Script>(script), shared, code->code_offset());
+          MessageLocation(Cast<Script>(script), shared,
+                          code->code_offset(shared->GetBytecodeArray(isolate)));
       DirectHandle<JSMessageObject> message = MessageHandler::MakeMessageObject(
           isolate, MessageTemplate::kTopLevelAwaitStalled, &location, {});
       messages.push_back(message);

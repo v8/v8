@@ -1288,7 +1288,7 @@ Location GeneratorObject::SuspendedLocation() {
   i::Script::PositionInfo info;
   i::SharedFunctionInfo::EnsureSourcePositionsAvailable(
       isolate, i::direct_handle(obj->function()->shared(), isolate));
-  i::Script::GetPositionInfo(script, obj->source_position(), &info);
+  i::Script::GetPositionInfo(script, obj->source_position(isolate), &info);
   return Location(info.line, info.column);
 }
 

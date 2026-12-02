@@ -762,7 +762,7 @@ int ScopeIterator::GetSourcePosition() const {
     DCHECK(!generator_.is_null());
     SharedFunctionInfo::EnsureSourcePositionsAvailable(
         isolate_, direct_handle(generator_->function()->shared(), isolate_));
-    return generator_->source_position();
+    return generator_->source_position(isolate_);
   }
 }
 

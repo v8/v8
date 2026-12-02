@@ -998,29 +998,35 @@ void JSGeneratorObject::JSGeneratorObjectPrint(std::ostream& os) {
   if (is_suspended()) {
     DisallowGarbageCollection no_gc;
     Tagged<SharedFunctionInfo> fun_info = function()->shared();
-    if (fun_info->HasSourceCode()) {
-      Tagged<Script> script = Cast<Script>(fun_info->script());
-      Tagged<String> script_name = IsString(script->name())
-                                       ? Cast<String>(script->name())
-                                       : GetReadOnlyRoots().empty_string();
-
-      os << "\n - source position: ";
-      // Can't collect source positions here if not available as that would
-      // allocate memory.
-      Isolate* isolate = Isolate::Current();
-      if (fun_info->HasBytecodeArray() &&
-          fun_info->GetBytecodeArray(isolate)->HasSourcePositionTable()) {
-        os << source_position();
-        os << " (";
-        script_name->PrintUC16(os);
-        Script::PositionInfo info;
-        script->GetPositionInfo(source_position(), &info);
-        os << ", line " << info.line + 1;
-        os << ", column " << info.column + 1;
-      } else {
-        os << kUnavailableString;
+    Isolate* isolate = Isolate::Current();
+    if (fun_info->HasBytecodeArray()) {
+      Tagged<BytecodeArray> bytecode = fun_info->GetBytecodeArray(isolate);
+      int offset = code_offset(bytecode);
+      os << "\n - code offset: " << offset;
+      if (fun_info->HasSourceCode()) {
+        Tagged<Script> script = Cast<Script>(fun_info->script());
+        Tagged<String> script_name = IsString(script->name())
+                                         ? Cast<String>(script->name())
+                                         : GetReadOnlyRoots().empty_string();
+        // Can't collect source positions here if not available as that would
+        // allocate memory.
+        os << "\n - source position: ";
+        if (bytecode->HasSourcePositionTable()) {
+          int pos = bytecode->SourcePosition(offset);
+          os << pos;
+          os << " (";
+          script_name->PrintUC16(os);
+          Script::PositionInfo info;
+          script->GetPositionInfo(pos, &info);
+          os << ", line " << info.line + 1;
+          os << ", column " << info.column + 1;
+          os << ")";
+        } else {
+          os << kUnavailableString;
+        }
       }
-      os << ")";
+    } else if (fun_info->HasSourceCode()) {
+      os << "\n - source position: " << kUnavailableString;
     }
   }
   os << "\n - register file: " << Brief(parameters_and_registers());

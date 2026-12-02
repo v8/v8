@@ -973,14 +973,6 @@ MaybeDirectHandle<WasmSuspenderObject> TryGetWasmSuspender(
 }
 #endif  // V8_ENABLE_WEBASSEMBLY
 
-int GetGeneratorBytecodeOffset(
-    DirectHandle<JSGeneratorObject> generator_object) {
-  // The stored bytecode offset is relative to a different base than what
-  // is used in the source position table, hence the subtraction.
-  return Smi::ToInt(generator_object->input_or_debug_pos()) -
-         (BytecodeArray::kHeaderSize - kHeapObjectTag);
-}
-
 class CallSiteBuilder {
  public:
   CallSiteBuilder(Isolate* isolate, FrameSkipMode mode, uint32_t limit,
@@ -1056,7 +1048,7 @@ class CallSiteBuilder {
     DirectHandle<JSAny> receiver(generator_object->receiver(), isolate_);
     DirectHandle<BytecodeArray> code(
         function->shared()->GetBytecodeArray(isolate_), isolate_);
-    int offset = GetGeneratorBytecodeOffset(generator_object);
+    int offset = generator_object->code_offset(*code);
 
     AppendFrame(receiver, function, code, offset, flags);
   }
@@ -3499,9 +3491,10 @@ HandlerTable::CatchPrediction PredictException(const FrameSummary& summary,
 
 HandlerTable::CatchPrediction PredictExceptionFromGenerator(
     DirectHandle<JSGeneratorObject> generator, Isolate* isolate) {
-  return PredictExceptionFromBytecode(
-      generator->function()->shared()->GetBytecodeArray(isolate),
-      GetGeneratorBytecodeOffset(generator));
+  Tagged<BytecodeArray> bytecode =
+      generator->function()->shared()->GetBytecodeArray(isolate);
+  return PredictExceptionFromBytecode(bytecode,
+                                      generator->code_offset(bytecode));
 }
 
 Isolate::CatchType ToCatchType(HandlerTable::CatchPrediction prediction) {

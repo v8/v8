@@ -64,8 +64,13 @@ V8_OBJECT class JSGeneratorObject : public JSObject {
 
   // For suspended generators: the source position at which the generator
   // is suspended.
-  int source_position() const;
-  int code_offset() const;
+  int source_position(Isolate* isolate) const;
+  // For suspended generators: the bytecode offset of the ResumeGenerator
+  // bytecode corresponding to the current suspend point, derived from
+  // SwitchOnGeneratorState's jump table via continuation(). |bytecode| must be
+  // the uninstrumented original bytecode
+  // (SharedFunctionInfo::GetBytecodeArray), not DebugBytecodeArray.
+  int code_offset(Tagged<BytecodeArray> bytecode) const;
 
   // Dispatched behavior.
   DECL_PRINTER(JSGeneratorObject)

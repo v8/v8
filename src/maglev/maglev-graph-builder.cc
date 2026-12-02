@@ -15789,6 +15789,7 @@ ReduceResult MaglevGraphBuilder::VisitThrowIfNotSuperConstructor() {
 ReduceResult MaglevGraphBuilder::VisitSwitchOnGeneratorState() {
   // SwitchOnGeneratorState <generator> <table_start> <table_length>
   // It should be the first bytecode in the bytecode array.
+  static_assert(interpreter::Bytecodes::kSwitchOnGeneratorStateIsFirstBytecode);
   DCHECK_EQ(iterator_.current_offset(), 0);
   int generator_prologue_block_offset = 1;
   DCHECK_LT(generator_prologue_block_offset, next_offset());
