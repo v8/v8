@@ -1939,6 +1939,32 @@ class LiftoffCompiler {
                             kMinFreeSimdRegs);
     }
 
+    // Hoist memory 0 base pointer (and instance data if needed) before loops in
+    // single-memory functions whose loops are call-free and access linear
+    // memory, eliminating per-iteration `[instance + kMemory0StartOffset]`
+    // reloads. `use_loop_hints_` is a function-wide profitability heuristic;
+    // soundness against any unpredicted spill or `memory.grow` is always
+    // preserved by `SpillAllRegisters` clearing cache registers and back-edge
+    // `MergeStackWith(kBackwardJump)` reloading them. See docs/wasm/liftoff.md.
+    if (use_loop_hints_ && hints_.has_mem_access_in_loop() &&
+        env_->module->memories.size() == 1 &&
+        __ cache_state()->cached_mem_index != 0) {
+      DCHECK_EQ(no_reg, __ cache_state()->cached_mem_start);
+      LiftoffRegList free_gp =
+          kGpCacheRegList.MaskOut(__ cache_state()->used_registers);
+      // Reserve enough free GP registers after hoisting for address/index
+      // calculations inside the loop body (at least 3 on 5-reg ia32; 4 on
+      // 10-reg x64, so hoisting can still take 1-2 regs from `kMinFreeGpRegs`).
+      constexpr int kMinFreeGpAfterHoist = std::max<int>(
+          3, static_cast<int>(kLiftoffAssemblerGpCacheRegs.Count()) / 2 - 1);
+      int needed =
+          1 + (__ cache_state()->cached_instance_data == no_reg ? 1 : 0);
+      if (static_cast<int>(free_gp.GetNumRegsSet()) >=
+          kMinFreeGpAfterHoist + needed) {
+        GetMemoryStart_Slow(0, {});
+      }
+    }
+
     // Loop labels bind at the beginning of the block.
     __ bind(loop->label.get());
 
@@ -4599,6 +4625,11 @@ class LiftoffCompiler {
   }
 
   V8_INLINE Register GetMemoryStart(int memory_index, LiftoffRegList pinned) {
+#ifdef DEBUG
+    DCHECK_IMPLIES(debug_loop_depth_ > 0 && hints_.is_valid() &&
+                       !hints_.has_calls_in_loop(),
+                   hints_.has_mem_access_in_loop());
+#endif
     if (memory_index == __ cache_state()->cached_mem_index) {
       Register memory_start = __ cache_state()->cached_mem_start;
       DCHECK_NE(no_reg, memory_start);
