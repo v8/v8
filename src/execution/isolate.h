@@ -2432,14 +2432,6 @@ class V8_EXPORT_PRIVATE Isolate final : private HiddenFactory {
     return wasm_stacks_;
   }
 
-  // Centralizes all the shared logic for switching stacks: saving the register
-  // state, updating the active stack, the stack pointer, the stack limit, the
-  // central stack info, ...
-  template <wasm::JumpBuffer::StackState new_state_of_old_stack,
-            wasm::JumpBuffer::StackState expected_target_state>
-  void SwitchStacks(wasm::StackMemory* from, wasm::StackMemory* to, Address sp,
-                    Address fp, Address pc);
-
   // Retires {stack}, to be called when returning or throwing from this
   // stack.
   // This updates the {StackMemory} state, removes it from the global

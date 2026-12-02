@@ -155,7 +155,7 @@
 #include "src/debug/debug-wasm-objects.h"
 #include "src/trap-handler/trap-handler.h"
 #include "src/wasm/baseline/liftoff-compiler.h"
-#include "src/wasm/stacks.h"
+#include "src/wasm/stacks-inl.h"
 #include "src/wasm/wasm-code-manager.h"
 #include "src/wasm/wasm-code-pointer-table-inl.h"
 #include "src/wasm/wasm-engine.h"
@@ -2952,8 +2952,10 @@ Tagged<Object> Isolate::UnwindAndFindHandler() {
           PrintF("Switch from stack %d to %d (throw)\n", active_stack->id(),
                  parent->id());
         }
-        SwitchStacks<wasm::JumpBuffer::Retired, wasm::JumpBuffer::Inactive>(
-            active_stack, parent, kNullAddress, kNullAddress, kNullAddress);
+        wasm::SwitchStacks<wasm::JumpBuffer::Retired,
+                           wasm::JumpBuffer::Inactive>(
+            this, active_stack, parent, kNullAddress, kNullAddress,
+            kNullAddress);
         if (suspender->has_parent() && parent == suspender->parent()->stack()) {
           // Exception escapes the current suspender, unwind to the parent.
           DCHECK_NULL(suspender->stack());
@@ -4638,107 +4640,6 @@ void Isolate::AddSharedWasmMemory(
       this, shared_wasm_memories, MaybeObjectDirectHandle::Weak(memory_object));
   heap()->set_shared_wasm_memories(*shared_wasm_memories);
 }
-
-template <wasm::JumpBuffer::StackState new_state_of_old_stack,
-          wasm::JumpBuffer::StackState expected_target_state>
-void Isolate::SwitchStacks(wasm::StackMemory* from, wasm::StackMemory* to,
-                           Address sp, Address fp, Address pc) {
-  SBXCHECK_EQ(from->jmpbuf()->state, wasm::JumpBuffer::Active);
-  DCHECK_EQ(from, isolate_data()->active_stack());
-  constexpr bool is_resume =
-      expected_target_state == wasm::JumpBuffer::Suspended;
-#if DEBUG
-  constexpr bool is_return =
-      new_state_of_old_stack == wasm::JumpBuffer::Retired;
-  constexpr bool is_suspend =
-      new_state_of_old_stack == wasm::JumpBuffer::Suspended;
-#endif
-
-  from->jmpbuf()->state = new_state_of_old_stack;
-  if constexpr (new_state_of_old_stack != wasm::JumpBuffer::Retired) {
-    from->jmpbuf()->sp = sp;
-    from->jmpbuf()->fp = fp;
-    from->jmpbuf()->pc = pc;
-    from->jmpbuf()->stack_limit =
-        reinterpret_cast<void*>(stack_guard()->real_jslimit());
-
-    from->jmpbuf()->is_on_central_stack =
-        thread_local_top()->is_on_central_stack_flag_;
-    from->set_contains_only_old_pointers(false);
-  }
-  SBXCHECK_EQ(to->jmpbuf()->state, expected_target_state);
-  to->jmpbuf()->state = wasm::JumpBuffer::Active;
-  isolate_data()->set_active_stack(to);
-  DisallowGarbageCollection no_gc;
-  if constexpr (is_resume) {
-    // To resume multiple stacks at once, we have to update the parent of the
-    // tail of the list:
-    wasm::StackMemory* tail = to;
-    while (tail->jmpbuf()->parent != nullptr) {
-      tail = tail->jmpbuf()->parent;
-    }
-    tail->jmpbuf()->parent = from;
-  } else {
-    // Return or suspend.
-    static_assert(expected_target_state == wasm::JumpBuffer::Inactive);
-    wasm::StackMemory* prev = from;
-    wasm::StackMemory* skipped = from->jmpbuf()->parent;
-    while (skipped != to) {
-      // Should have been checked already.
-      DCHECK(!skipped->jmpbuf()->is_on_central_stack);
-      prev = skipped;
-      skipped = skipped->jmpbuf()->parent;
-    }
-    // Clear the parent to mark the end of the suspended stack chain.
-    prev->jmpbuf()->parent = nullptr;
-  }
-  uintptr_t limit = reinterpret_cast<uintptr_t>(to->jmpbuf()->stack_limit);
-  // Synchronize the stack limit with the active continuation for
-  // stack-switching. This can be done before or after changing the stack
-  // pointer itself, as long as we update both before the next stack check.
-  // {StackGuard::SetStackLimitForStackSwitching} doesn't update the value of
-  // the jslimit if it contains a sentinel value, and it is also thread-safe. So
-  // if an interrupt is requested before, during or after this call, it will be
-  // preserved and handled at the next stack check.
-  stack_guard()->SetStackLimitForStackSwitching(limit);
-
-  // Update the central stack info.
-  if (to->jmpbuf()->is_on_central_stack) {
-    DCHECK(is_suspend || is_return);
-    DCHECK_EQ(expected_target_state, wasm::JumpBuffer::Inactive);
-    thread_local_top()->is_on_central_stack_flag_ = true;
-    thread_local_top()->central_stack_sp_ = to->central_stack_sp();
-#if DEBUG
-    from->set_central_stack_sp(kNullAddress);
-#endif
-    thread_local_top()->central_stack_limit_ =
-        reinterpret_cast<Address>(to->jmpbuf()->stack_limit);
-  } else if (thread_local_top()->is_on_central_stack_flag_) {
-    thread_local_top()->is_on_central_stack_flag_ = false;
-    if (is_resume) {
-      // Record the current central stack SP, we will switch back to it for
-      // non-wasm calls. Save the previous value to restore it when we return to
-      // this stack.
-      from->set_central_stack_sp(thread_local_top()->central_stack_sp_);
-      thread_local_top()->central_stack_sp_ = from->jmpbuf()->sp;
-      thread_local_top()->central_stack_limit_ =
-          reinterpret_cast<Address>(from->jmpbuf()->stack_limit);
-    }
-  }
-}
-
-template void
-Isolate::SwitchStacks<wasm::JumpBuffer::Suspended, wasm::JumpBuffer::Inactive>(
-    wasm::StackMemory* from, wasm::StackMemory* to, Address sp, Address fp,
-    Address pc);
-template void
-Isolate::SwitchStacks<wasm::JumpBuffer::Inactive, wasm::JumpBuffer::Suspended>(
-    wasm::StackMemory* from, wasm::StackMemory* to, Address sp, Address fp,
-    Address pc);
-template void
-Isolate::SwitchStacks<wasm::JumpBuffer::Retired, wasm::JumpBuffer::Inactive>(
-    wasm::StackMemory* from, wasm::StackMemory* to, Address sp, Address fp,
-    Address pc);
 
 void Isolate::RetireWasmStack(wasm::StackMemory* stack) {
   // Clear the owning {WasmStackObject}'s external pointer to prevent a UAF.

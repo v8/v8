@@ -1408,7 +1408,7 @@ RUNTIME_FUNCTION(Runtime_WasmAllocateSuspender) {
   active_suspender->set_stack(isolate->isolate_data()->active_stack());
   suspender->set_parent(active_suspender);
   suspender->set_stack(target_stack.get());
-  // The active stack is updated in {Isolate::SwitchStacks}.
+  // The active stack is updated in {wasm::SwitchStacks}.
   isolate->isolate_data()->set_active_suspender(*suspender);
 
   target_stack->set_index(isolate->wasm_stacks().size());

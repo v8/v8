@@ -14,7 +14,7 @@ Unlike JS `async` functions and generators (where Ignition copies a single bytec
 | **Boundary frames** | `StackFrame::WASM_JSPI` at parent exit and child base/suspend boundaries. | `StackFrame::WASM_STACK_ENTRY` at child base and `StackFrame::WASM_STACK_EXIT` at switch sites. |
 | **Resumption linearity** | Resumed once when the awaited `JSPromise` settles (`WasmResume` / `WasmReject`). | **Spec-mandated one-shot affine**: each `cont.new`, `cont.bind`, `suspend`, and `switch` mints a fresh token and invalidates prior tokens via `StackMemory::current_cont_`. |
 
-## 1. Off-Heap Stack Infrastructure (`src/wasm/stacks.h`, `src/wasm/stacks.cc`)
+## 1. Off-Heap Stack Infrastructure (`src/wasm/stacks.{h,-inl.h,cc}`)
 
 ### `StackMemory`, Guard Pages, and `StackPool`
 `Isolate::wasm_stacks()` tracks all live stacks: index `0` is a non-owning view of the main OS (or simulator) stack, and owned secondary stacks store their vector index (`index_`) for `O(1)` swap-and-pop removal in `Isolate::RetireWasmStack`. Each owned `StackMemory` is a doubly linked list of page-aligned `StackSegment`s (whose writable payload `[limit_, limit_ + size_)` is registered as sandbox extension memory under `V8_ENABLE_SANDBOX_HARDWARE_SUPPORT`) flanked by `kNoAccess` guard pages:
@@ -43,15 +43,15 @@ Lower Virtual Addresses
 - **Return trampoline and segment retention**: Returning from the segment's root frame enters `Builtin::kWasmReturnFromSegment` -> `wasm::shrink_stack`, copying stack return slots back to the parent segment and restoring `sp`, `fp`, and the stack limit (avoiding a dedicated segment-start frame type; stack walking resolves the trampoline via `TypedFrame::UnwindWasmReturnFromSegment`, and unwinding drops segments via `StackMemory::ShrinkTo`). `Shrink()` rewinds `active_segment_` while retaining `next_segment_` for reuse on subsequent `Grow()` calls (dropping a cached segment only if too small for the next evicted frame).
 
 ### `JumpBuffer` and Sandbox `StackState` Machine
-Each `StackMemory` embeds a `JumpBuffer` (`sp`, `fp`, `pc`, `stack_limit`, `parent`, `is_on_central_stack`, `state`). All live transitions flow through `Isolate::SwitchStacks` (`src/execution/isolate.cc`):
+Each `StackMemory` embeds a `JumpBuffer` (`sp`, `fp`, `pc`, `stack_limit`, `parent`, `is_on_central_stack`, `state`). All live transitions flow through `wasm::SwitchStacks` (and the fused `wasm::SwitchStacksForWasmFXSwitch` for WasmFX `switch`, both inlined in `src/wasm/stacks-inl.h`):
 
 ```mermaid
 stateDiagram-v2
     [*] --> Active: Isolate Init (central stack)
     [*] --> Suspended: AllocateSuspender or cont.new (or pool reuse)
-    Suspended --> Active: ResumeStack (target was Suspended)
+    Suspended --> Active: ResumeStack or WasmFX switch (target was Suspended)
     Active --> Inactive: ResumeStack (caller becomes parent)
-    Active --> Suspended: SuspendStack (target was Inactive)
+    Active --> Suspended: SuspendStack or WasmFX switch
     Inactive --> Active: SuspendStack, ReturnStack, or Throw unwind
     Active --> Retired: ReturnStack or Throw unwind
     Retired --> [*]: RetireWasmStack to StackPool
@@ -59,7 +59,7 @@ stateDiagram-v2
 ```
 
 - **Parent-chain splicing**: Resuming splices the tail of the target's `parent` chain onto the caller so multi-stack continuations resume as a unit; suspending or returning severs `parent = nullptr` so the detached chain stays self-contained.
-- **Sandbox enforcement (`SBXCHECK_EQ`)**: `Isolate::SwitchStacks` checks both outgoing (`Active`) and expected target `StackState` before `LoadJumpBuffer` pivots hardware stack registers. Corrupted or aliased in-sandbox handles cannot resume an `Active`, `Inactive`, or `Retired` stack; keeping `Suspended` distinct from `Inactive` is free and hardens against calling-convention changes.
+- **Sandbox enforcement (`SBXCHECK_EQ`)**: `wasm::SwitchStacks` and `wasm::SwitchStacksForWasmFXSwitch` check outgoing (`Active`) and expected target `StackState` before `LoadJumpBuffer` pivots hardware stack registers. Corrupted or aliased in-sandbox handles cannot resume an `Active`, `Inactive`, or `Retired` stack; keeping `Suspended` distinct from `Inactive` is free and hardens against calling-convention changes.
 
 ## 2. Central-Stack Switching & Platform Microarchitecture
 
@@ -120,12 +120,12 @@ Active stacks form a `JumpBuffer::parent` chain rooted at the central stack (`wa
 - **`cont.bind`**: Validates via `CheckContAndGetStack`, inline-allocates a new `WasmContinuationObject` sharing `stack_obj_` (even for zero args, preserving one-shot affinity), lazily populates `param_types_` from `signature_id_` on the first non-zero bind (avoiding a `TypeCanonicalizer` lookup on every `suspend`/`switch`, since `param_types_` is only needed by `IterateWasmFXRoots` for bound references), updates off-heap `num_bound_args_`, `signature_id_`, and `current_cont_`, and stores the bound prefix into `arg_buffer_`.
 - **`resume*` & `WasmCode::effect_handlers()`**: Validates the target, caches `active_stack->wasm_code_`, attaches compact handler metadata to `WasmCode::effect_handlers()` (translated between canonical and module-relative IDs in `src/wasm/wasm-serialization.cc`), and `__ Retain`s `cont_ref` across the call to ensure the external stack pointer is not freed prematurely. First resumption enters `WasmStackEntryWrapper` and retires the stack on return; `resume_throw*` on an unstarted stack (`fp == kNullAddress`) retires it immediately and throws on the caller stack.
 - **`suspend`**: Traps if on the central stack, inline-allocates a fresh token, packs tag args into a stack buffer, and searches via `find_wasmfx_handler_stack`. On match, V8 redirects the handler stack's `JumpBuffer` directly to the handler block (bypassing its `WASM_STACK_EXIT` frame), records suspended metadata on `from`, and suspends to the handler.
-- **Peer-to-peer `switch`**: Transfers directly to a target continuation under an enclosing `(on $tag switch)` prompt without bouncing through the prompt frame. After validating the target and packing payload args plus the newly minted return continuation into `target_stack->arg_buffer_`, `switch_wasmfx_stack` locates the prompt `parent` (leaving `parent->jmpbuf()` unchanged) and runs `SuspendStack(from -> parent)` followed immediately by `ResumeStack(parent -> target_stack)`.
+- **Peer-to-peer `switch`**: Transfers directly to a target continuation under an enclosing `(on $tag switch)` prompt without bouncing through the prompt frame. After validating the target and packing payload args plus the newly minted return continuation into `target_stack->arg_buffer_`, `switch_wasmfx_stack` locates the prompt `parent` and its immediate child `handler_child` (leaving `parent->jmpbuf()` unchanged) and calls `wasm::SwitchStacksForWasmFXSwitch` to detach `from`'s chain and activate `target_stack` directly under `parent` in one step -- avoiding a redundant `StackGuard` update and central-stack state toggle.
 
 ## 6. GC, Unwinding, and Sampling Profiler Invariants
 
 - **Heap roots & Wasm Code GC**: `Isolate::Iterate` visits `active_suspender_` and all stacks in `wasm_stacks()`, using `FirstStackOnly{}` on the active stack to avoid double-visiting `Inactive` parents; `IterateWasmFXRoots` visits `current_cont_`, `func_ref_`, `stack_obj_`, and bound reference slots in `arg_buffer_` (cleared on resume/switch). `WasmEngine::ReportLiveCodeFromStackForGC` walks `wasm_stacks()` identically and retains `WasmStackEntryWrapper` for unstarted WasmFX stacks via `jmpbuf()->pc`.
-- **Minor-GC skip (`contains_only_old_pointers_`)**: To avoid rescanning immutable suspended stacks on every minor GC, `StackMemory` skips clean stacks in `O(1)` during young-generation GCs (checked by `VerifyNoYoungPointersVisitor` in `DEBUG`). Non-young visitors set this flag **only** during `Heap::MARK_COMPACT` (after which young space is empty), preventing non-evacuating walks like `Heap::Verify` from falsely marking stacks clean while young pointers remain. Dirtied on switch-out, `set_current_continuation`, `cont_bind`, and `Reset()`.
+- **Minor-GC skip (`contains_only_old_pointers_`)**: To avoid rescanning immutable suspended stacks on every minor GC, `StackMemory` skips clean stacks in `O(1)` during young-generation GCs (checked by `VerifyNoYoungPointersVisitor` in `DEBUG`). Non-young visitors set this flag **only** during `Heap::MARK_COMPACT` (after which young space is empty), preventing non-evacuating walks like `Heap::Verify` from falsely marking stacks clean while young pointers remain. Dirtied on switch-out (leaving the untouched handler `parent` clean on fused `switch`), `set_current_continuation`, `cont_bind`, and `Reset()`.
 - **Cross-stack exception unwinding (`Isolate::UnwindAndFindHandler`)**: A JS-catchable exception reaching `WASM_JSPI` (except under `--stress-wasm-stack-switching`) lands at the JSPI prompt handler to reject `suspender->promise()`. Intermediate stacks are retired only in `FoundHandler` *after* locating the handler so `ThreadLocalTop` stays consistent during iteration; handlers on a secondary stack call `ShrinkTo`, clear `is_on_central_stack_flag_` and `stack_switch_info()`, and restore stack-limit and Windows TEB bounds.
 - **Signal-safe sampling profiler**: During `SIGPROF` (`TickSample::GetStackSample` and `StackFrameIteratorForProfiler`; see [Stack Walking and Frame Layouts](../runtime/stack-walking.md)), V8 sets `js_entry_sp = stack->base()` when on a secondary stack (`parent != nullptr`). `StackFrameIteratorForProfiler` enforces monotonic bounds within the active segment and stops at the segment base without chasing off-heap `JumpBuffer::parent` links asynchronously.
 
@@ -133,10 +133,10 @@ Active stacks form a `JumpBuffer::parent` chain rooted at the central stack (`wa
 
 | File | Role |
 |---|---|
-| `src/wasm/stacks.{h,cc}` | `StackMemory`, `StackSegment`, `StackPool`, `JumpBuffer`, `IterateWasmFXArgBuffer`, TEB bounds, and GC root/minor-GC tracking. |
+| `src/wasm/stacks.{h,-inl.h,cc}` | `StackMemory`, `StackSegment`, `StackPool`, `JumpBuffer`, inlined `wasm::SwitchStacks` / `wasm::SwitchStacksForWasmFXSwitch`, `IterateWasmFXArgBuffer`, TEB bounds, and GC root/minor-GC tracking. |
 | `src/wasm/wasm-objects.{tq,h,cc}` | `WasmSuspenderObject`, `WasmResumeData`, `WasmSuspendingObject`, `WasmContinuationObject`, and `WasmStackObject`. |
 | `src/wasm/turboshaft-graph-interface.{h,-inl.h,cc}` | Turboshaft lowering for WasmFX opcodes, `CheckContAndGetStack`, and central-stack switches. |
 | `src/compiler/turboshaft/wasm-wrappers.{h,-inl.h,cc}` | JSPI `BuildSuspend`, `WasmToJSWrapper` central-stack checks, and `BuildWasmStackEntryWrapper`. |
 | `src/wasm/wasm-external-refs.cc`, `src/runtime/runtime-wasm.cc` | C++ stack-switching helpers (`find_wasmfx_handler_stack`, `grow_stack`/`shrink_stack`, `Runtime_WasmAllocate*`). |
-| `src/execution/isolate.cc`, `src/execution/stack-guard.cc` | `Isolate::SwitchStacks`, `RetireWasmStack`, cross-stack `UnwindAndFindHandler`, and lock-free `SetStackLimitForStackSwitching`. |
+| `src/execution/isolate.cc`, `src/execution/stack-guard.cc` | `RetireWasmStack`, cross-stack `UnwindAndFindHandler`, and lock-free `SetStackLimitForStackSwitching`. |
 | `src/execution/frames.{h,cc}`, `src/builtins/builtins.h`, `src/profiler/tick-sample.cc` | Boundary frame types, cross-stack/profiler iteration, segment-return unwinding, and RSB bypass predicate. |

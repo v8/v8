@@ -3335,6 +3335,7 @@ filegroup(
             "src/wasm/signature-hashing.h",
             "src/wasm/stacks.cc",
             "src/wasm/stacks.h",
+            "src/wasm/stacks-inl.h",
             "src/wasm/std-object-sizes.h",
             "src/wasm/streaming-decoder.cc",
             "src/wasm/streaming-decoder.h",

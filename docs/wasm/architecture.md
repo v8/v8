@@ -175,5 +175,5 @@ On 64-bit platforms (`x64`, `arm64`, `riscv64`), V8 eliminates explicit bounds-c
 | `src/wasm/wasm-code-pointer-table.{h,cc}` | Write-protected `WasmCodePointerTable` enforcing forward-edge CFI for indirect Wasm calls. |
 | `src/compiler/turboshaft/wasm-wrappers.{h,-inl.h,cc}` | Turboshaft `JSToWasmWrapper`, `WasmToJSWrapper`, and `WasmStackEntryWrapper` compilers. |
 | `src/compiler/turboshaft/wasm-in-js-inlining-phase.{h,cc}` | `WasmInJSInliningPhase` inlining Wasm function bodies directly into JS callers (`--wasm-in-js-inlining-body`). |
-| `src/wasm/stacks.{h,cc}` | `StackMemory`, `StackSegment`, `StackPool`, and `JumpBuffer` for JSPI and WasmFX stack switching (see [stack-switching.md](stack-switching.md)). |
+| `src/wasm/stacks.{h,-inl.h,cc}` | `StackMemory`, `StackSegment`, `StackPool`, and `JumpBuffer` for JSPI and WasmFX stack switching (see [stack-switching.md](stack-switching.md)). |
 | `src/trap-handler/trap-handler.h` | Hardware bounds-check and implicit-null-check trap handler (`RegisterHandlerData`, `RegisterCoveredMemory`, `SetLandingPad`). |
