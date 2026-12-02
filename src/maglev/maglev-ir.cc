@@ -801,6 +801,8 @@ template <typename NodeT>
 Range GetStaticRangeFor(const NodeT* node) {
   if constexpr (ValueNodeWithRange<NodeT>) {
     return node->range();
+  } else if constexpr (NodeT::kProperties.is_conversion()) {
+    return node->input_node(0)->GetStaticRange();
   } else if constexpr (NodeT::kProperties.value_representation() ==
                        ValueRepresentation::kInt32) {
     // TODO(victorgomes): we could be more precise for Int32 operations.
@@ -869,8 +871,20 @@ NodeType ValueNode::GetStaticType(compiler::JSHeapBroker* broker) {
   UNREACHABLE();
 }
 
+Range Int32ShiftRightLogical::range() const {
+  if (std::optional<int32_t> shift = TryGetInt32ConstantInput(kRightIndex)) {
+    int32_t s = *shift & 0x1f;
+    return Range(0, int64_t{UINT32_MAX} >> s);
+  }
+  return Range::Uint32();
+}
+
+Range UnsafeInt32ToUint32::range() const {
+  Range r = input_node(0)->GetStaticRange();
+  return r.IsUint32() ? r : Range::Uint32();
+}
+
 Range ValueNode::GetStaticRange() const {
-  if (is_conversion()) return input_node(0)->GetStaticRange();
   switch (opcode()) {
 #define CASE(Node)      \
   case Opcode::k##Node: \
@@ -9893,8 +9907,8 @@ void CreateFastArrayElements::PrintParams(std::ostream& os) const {
   os << "(" << allocation_type() << ")";
 }
 
-std::optional<int32_t> NodeBase::TryGetInt32ConstantInput(int index) {
-  Node* node = input(index).node();
+std::optional<int32_t> NodeBase::TryGetInt32ConstantInput(int index) const {
+  const ValueNode* node = input_node(index);
   if (auto smi = node->TryCast<SmiConstant>()) {
     return smi->value().value();
   }

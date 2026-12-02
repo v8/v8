@@ -27,6 +27,16 @@ namespace v8 {
 namespace internal {
 namespace maglev {
 
+namespace {
+
+// Uint32 values in [0, INT32_MAX] truncate to Int32 losslessly.
+bool IsInt32BoundedUint32(const ValueNode* node) {
+  return node->is_uint32() &&
+         Range(0, INT32_MAX).contains(node->GetStaticRange());
+}
+
+}  // namespace
+
 #define TRACE_UNTAGGING(...)                               \
   do {                                                     \
     if (V8_UNLIKELY(v8_flags.trace_maglev_phi_untagging && \
@@ -196,8 +206,11 @@ MaglevPhiRepresentationSelector::ProcessPhi(Phi* node) {
       // If we want to untag {node}, then we'll drop the conversion and use its
       // input instead.
       ValueNode* unwrapped_conv_input = input->input(0).node()->UnwrapAliases();
-      input_reprs.Add(
-          unwrapped_conv_input->properties().value_representation());
+      ValueRepresentation input_repr =
+          IsInt32BoundedUint32(unwrapped_conv_input)
+              ? ValueRepresentation::kInt32
+              : unwrapped_conv_input->properties().value_representation();
+      input_reprs.Add(input_repr);
       untagging_kinds[i] = UntaggingKind::kConversion;
     } else {
       if (Phi* input_phi = input->TryCast<Phi>()) {
@@ -376,8 +389,10 @@ MaglevPhiRepresentationSelector::ProcessPhi(Phi* node) {
       UseRepresentationSet());
 
   // The rules for untagging are that we can only widen input representations,
-  // i.e. promote Int32 -> Float64 -> HoleyFloat64. We cannot convert from Int32
-  // to Uint32 and vise versa, but both can be converted to Float64.
+  // i.e. promote Int32 -> Float64 -> HoleyFloat64. Unbounded Uint32 inputs
+  // cannot convert losslessly to Int32 (bounded Uint32 inputs whose static
+  // range fits in Int32 were already classified as Int32 above), but both
+  // Int32 and Uint32 can be converted to Float64.
   //
   // Inputs can always be used as more generic uses, and tighter uses always
   // block more generic inputs. So, we can find the minimum generic use and
@@ -809,7 +824,9 @@ void MaglevPhiRepresentationSelector::UntagConversionInput(
     TRACE_UNTAGGING(TRACE_INPUT_LABEL << ": Bypassing conversion");
     new_input = bypassed_input;
   } else {
-    Opcode conv_opcode = GetOpcodeForConversion(from_repr, repr, truncating);
+    bool is_truncating = truncating || (repr == ValueRepresentation::kInt32 &&
+                                        IsInt32BoundedUint32(bypassed_input));
+    Opcode conv_opcode = GetOpcodeForConversion(from_repr, repr, is_truncating);
     switch (conv_opcode) {
       case Opcode::kChangeInt32ToFloat64: {
         new_input = GetReplacementForPhiInputConversion<ChangeInt32ToFloat64>(

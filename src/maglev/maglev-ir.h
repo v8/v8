@@ -2237,7 +2237,7 @@ class NodeBase : public ZoneObject {
   Input input(int index) { return Input(this, index); }
   ConstInput input(int index) const { return ConstInput(this, index); }
 
-  std::optional<int32_t> TryGetInt32ConstantInput(int index);
+  std::optional<int32_t> TryGetInt32ConstantInput(int index) const;
 
   // Input iterators, use like:
   //
@@ -3587,6 +3587,7 @@ class Int32ShiftRightLogical
   static constexpr OpProperties kProperties = OpProperties::Uint32();
   DECLARE_BINOP(Int32, Int32)
 
+  V8_EXPORT_PRIVATE Range range() const;
   void SetValueLocationConstraints();
   void GenerateCode(MaglevAssembler*, const ProcessingState&);
 };
@@ -4363,7 +4364,6 @@ class Float64Round : public FixedInputValueNodeT<1, Float64Round> {
     NodeType type() { return NodeType::k##node_type; }                 \
     __VA_ARGS__                                                        \
                                                                        \
-    Range range() const { return input_node(0)->GetStaticRange(); }    \
     int MaxCallStackArgs() const { return 0; }                         \
     void SetValueLocationConstraints();                                \
     void GenerateCode(MaglevAssembler*, const ProcessingState&);       \
@@ -4394,7 +4394,6 @@ std::ostream& operator<<(std::ostream& os, NumberConversionMode mode);
       return ConversionModeBitField::decode(bitfield());                  \
     }                                                                     \
                                                                           \
-    Range range() const { return input_node(0)->GetStaticRange(); }       \
     int MaxCallStackArgs() const { return 0; }                            \
     void SetValueLocationConstraints();                                   \
     void GenerateCode(MaglevAssembler*, const ProcessingState&);          \
@@ -4435,7 +4434,9 @@ DEFINE_PURE_CONV(ChangeUint32ToHoleyFloat64, Uint32, HoleyFloat64, Number)
 DEFINE_PURE_CONV(ChangeFloat64ToHoleyFloat64, Float64, HoleyFloat64, Number)
 DEFINE_PURE_CONV(UnsafeFloat64ToInt32, Float64, Int32, Number)
 DEFINE_PURE_CONV(UnsafeHoleyFloat64ToInt32, HoleyFloat64, Int32, Number)
-DEFINE_PURE_CONV(UnsafeInt32ToUint32, Int32, Uint32, Number)
+// May wrap negative Int32 inputs to [0x80000000, 0xffffffff].
+DEFINE_PURE_CONV(UnsafeInt32ToUint32, Int32, Uint32, Number,
+                 Range range() const;)
 DEFINE_PURE_CONV(UnsafeSmiTagInt32, Int32, TaggedValue, Smi)
 DEFINE_PURE_CONV(UnsafeSmiTagFloat64, Float64, TaggedValue, Smi)
 DEFINE_PURE_CONV(UnsafeSmiTagHoleyFloat64, HoleyFloat64, TaggedValue, Smi)
@@ -9223,6 +9224,29 @@ class LoadDoubleDataViewElement
   using ExternalArrayTypeField = NextBitField<ExternalArrayType, 4>;
 };
 
+namespace detail {
+template <ValueRepresentation kRepr>
+inline Range TypedArrayElementRange(ElementsKind kind) {
+  if constexpr (kRepr == ValueRepresentation::kInt32) {
+    return Range::Int32();
+  } else if constexpr (kRepr == ValueRepresentation::kUint32) {
+    switch (kind) {
+      case UINT8_ELEMENTS:
+      case UINT8_CLAMPED_ELEMENTS:
+        return Range(0, kMaxUInt8);
+      case UINT16_ELEMENTS:
+        return Range(0, kMaxUInt16);
+      case UINT32_ELEMENTS:
+        return Range::Uint32();
+      default:
+        UNREACHABLE();
+    }
+  } else {
+    return Range::All();
+  }
+}
+}  // namespace detail
+
 #define LOAD_TYPED_ARRAY(name, properties, ...)                        \
   class name : public FixedInputValueNodeT<2, name> {                  \
    public:                                                             \
@@ -9237,6 +9261,10 @@ class LoadDoubleDataViewElement
     DECLARE_INPUTS(Object, Index)                                      \
     DECLARE_INPUT_TYPES(Tagged, Int32)                                 \
                                                                        \
+    Range range() const {                                              \
+      return detail::TypedArrayElementRange<                           \
+          kProperties.value_representation()>(elements_kind_);         \
+    }                                                                  \
     void SetValueLocationConstraints();                                \
     void GenerateCode(MaglevAssembler*, const ProcessingState&);       \
                                                                        \
@@ -9277,6 +9305,10 @@ LOAD_TYPED_ARRAY(LoadDoubleTypedArrayElement, OpProperties::Float64(),
     DECLARE_INPUTS(Index)                                                     \
     DECLARE_INPUT_TYPES(Int32)                                                \
                                                                               \
+    Range range() const {                                                     \
+      return detail::TypedArrayElementRange<                                  \
+          kProperties.value_representation()>(elements_kind_);                \
+    }                                                                         \
     void SetValueLocationConstraints();                                       \
     void GenerateCode(MaglevAssembler*, const ProcessingState&);              \
                                                                               \

@@ -538,8 +538,14 @@ class RangeProcessor {
     return ProcessResult::kContinue;
   }
   ProcessResult Process(Int32ShiftRightLogical* node, const ProcessingState&) {
-    UnionUpdateUint32(node, Range::ShiftRightLogical(Get(node->input_node(0)),
-                                                     Get(node->input_node(1))));
+    Range r = Range::ShiftRightLogical(Get(node->input_node(0)),
+                                       Get(node->input_node(1)));
+    UnionUpdateUint32(node, Range::Intersect(r, node->range()));
+    return ProcessResult::kContinue;
+  }
+  ProcessResult Process(TruncateUint32ToInt32* node, const ProcessingState&) {
+    Range r = Get(node->input_node(0));
+    UnionUpdate(node, Range(0, INT32_MAX).contains(r) ? r : Range::Int32());
     return ProcessResult::kContinue;
   }
   ProcessResult Process(BuiltinStringPrototypeCharCodeOrCodePointAt* node,
@@ -553,14 +559,12 @@ class RangeProcessor {
   }
   ProcessResult Process(LoadUnsignedIntTypedArrayElement* node,
                         const ProcessingState&) {
-    UnionUpdateUint32(node,
-                      UnsignedTypedArrayElementRange(node->elements_kind()));
+    UnionUpdateUint32(node, node->range());
     return ProcessResult::kContinue;
   }
   ProcessResult Process(LoadUnsignedIntConstantTypedArrayElement* node,
                         const ProcessingState&) {
-    UnionUpdateUint32(node,
-                      UnsignedTypedArrayElementRange(node->elements_kind()));
+    UnionUpdateUint32(node, node->range());
     return ProcessResult::kContinue;
   }
   ProcessResult Process(LoadTaggedField* node, const ProcessingState&) {
@@ -760,18 +764,6 @@ class RangeProcessor {
     DCHECK_NOT_NULL(current_block_);
     ranges_.UnionUpdate(current_block_, node,
                         range.IsInt32() ? range : Range::Int32());
-  }
-
-  static Range UnsignedTypedArrayElementRange(ElementsKind kind) {
-    switch (kind) {
-      case UINT8_ELEMENTS:
-      case UINT8_CLAMPED_ELEMENTS:
-        return Range(0, kMaxUInt8);
-      case UINT16_ELEMENTS:
-        return Range(0, kMaxUInt16);
-      default:
-        return Range::Uint32();
-    }
   }
 
   void UnionUpdateUint32(ValueNode* node, Range range) {

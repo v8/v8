@@ -58,12 +58,6 @@ inline Range RefinedInputRange(ValueNode* node) {
         refined = Range(int64_t{INT32_MIN} >> s, int64_t{INT32_MAX} >> s);
       }
       break;
-    case Opcode::kInt32ShiftRightLogical:
-      if (auto shift = node->TryGetInt32ConstantInput(1)) {
-        int32_t s = *shift & 0x1f;
-        refined = Range(0, int64_t{UINT32_MAX} >> s);
-      }
-      break;
     case Opcode::kInt32Min:
       for (int i = 0; i < 2; ++i) {
         if (auto bound = node->TryGetInt32ConstantInput(i)) {
