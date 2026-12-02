@@ -250,7 +250,7 @@ PropertyCallbackArguments::~PropertyCallbackArguments() {
 
 Maybe<InterceptorResult> PropertyCallbackArguments::GetBooleanReturnValue(
     Isolate* isolate, v8::Intercepted intercepted,
-    const char* callback_kind_for_error_message, bool ignore_return_value) {
+    const char* callback_kind_for_error_message) {
   if (isolate->has_exception()) {
     // TODO(ishell, 328490288): fix Node.js which has Setter/Definer
     // interceptor callbacks not returning v8::Intercepted::kYes on exceptions.
@@ -270,8 +270,6 @@ Maybe<InterceptorResult> PropertyCallbackArguments::GetBooleanReturnValue(
   }
   DCHECK_EQ(intercepted, v8::Intercepted::kYes);
   AcceptSideEffects();
-
-  if (ignore_return_value) return Just(InterceptorResult::kTrue);
 
   bool result = IsTrue(*GetReturnValue<Boolean>());
   return Just(result ? InterceptorResult::kTrue : InterceptorResult::kFalse);

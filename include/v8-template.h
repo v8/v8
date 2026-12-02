@@ -221,7 +221,7 @@ using NamedPropertySetterCallback =
                     const PropertyCallbackInfo<Boolean>& info);
 // TODO(https://crbug.com/348660658): deprecate and remove.
 using NamedPropertySetterCallbackV2  //
-    V8_DEPRECATE_SOON("Use NamedPropertySetterCallback instead.") =
+    V8_DEPRECATED("Use NamedPropertySetterCallback instead.") =
         NamedPropertySetterCallback;
 
 /**
@@ -320,7 +320,7 @@ using NamedPropertyDefinerCallback =
                     const PropertyCallbackInfo<Boolean>& info);
 // TODO(https://crbug.com/348660658): deprecate and remove.
 using NamedPropertyDefinerCallbackV2  //
-    V8_DEPRECATE_SOON("Use NamedPropertyDefinerCallback instead.") =
+    V8_DEPRECATED("Use NamedPropertyDefinerCallback instead.") =
         NamedPropertyDefinerCallback;
 
 /**

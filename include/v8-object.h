@@ -206,7 +206,7 @@ using AccessorNameSetterCallback =
              const PropertyCallbackInfo<Boolean>& info);
 // TODO(https://crbug.com/348660658): deprecate and remove.
 using AccessorNameSetterCallbackV2  //
-    V8_DEPRECATE_SOON("Use AccessorNameSetterCallback instead.") =
+    V8_DEPRECATED("Use AccessorNameSetterCallback instead.") =
         AccessorNameSetterCallback;
 
 /**
