@@ -1608,7 +1608,11 @@ ReduceResult MaglevReducer<BaseT>::GetInt32(ValueNode* value,
       return alternative.set_int32(untagged);
     }
     case ValueRepresentation::kUint32: {
-      if (!IsEmptyNodeType(GetType(value)) && node_info->is_smi()) {
+      // Uint32 values statically bounded to [0, INT32_MAX] truncate to Int32
+      // losslessly without a runtime range check.
+      if (!IsEmptyNodeType(GetType(value)) &&
+          (node_info->is_smi() ||
+           Range(0, INT32_MAX).contains(value->GetStaticRange()))) {
         return alternative.set_int32(
             AddNewNodeNoInputConversion<TruncateUint32ToInt32>({value}));
       }
