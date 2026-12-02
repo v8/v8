@@ -1393,7 +1393,10 @@ class WasmImportData::BodyDescriptor final : public BodyDescriptorBase {
   static inline void IterateBody(Tagged<Map> map, Tagged<HeapObject> obj,
                                  int object_size, ObjectVisitor* v) {
     IterateProtectedPointer(
-        obj, offsetof(WasmImportData, protected_importing_instance_data_), v);
+        obj,
+        offsetof(WasmImportData,
+                 protected_importing_instance_data_or_wrapper_handle_),
+        v);
     IteratePointer(obj, offsetof(WasmImportData, native_context_), v);
     IteratePointer(obj, offsetof(WasmImportData, callable_), v);
     IteratePointer(obj, offsetof(WasmImportData, wrapper_budget_), v);

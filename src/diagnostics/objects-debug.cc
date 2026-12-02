@@ -3416,12 +3416,29 @@ void WasmExceptionTag::WasmExceptionTagVerify(Isolate* isolate) {
 
 void WasmFuncRef::WasmFuncRefVerify(Isolate* isolate) {
   CHECK(Is<WasmFuncRef>(this));
+  CHECK(IsWasmTypeInfo(map()->constructor_or_back_pointer()));
+  // If Wasm instantiation fails, trusted objects are unpublished.
+  // Orphaned WasmFuncRef objects might still point to them though.
+  if (trusted_internal_.is_unpublished(isolate)) return;
+  Tagged<WasmInternalFunction> internal_func = internal(isolate);
+  Object::VerifyPointer(isolate, internal_func);
+  CHECK_EQ(map()->wasm_type_info()->type_index(),
+           internal_func->sig()->index());
 }
 
 void WasmNull::WasmNullVerify(Isolate* isolate) { CHECK(Is<WasmNull>(this)); }
 
 void WasmImportData::WasmImportDataVerify(Isolate* isolate) {
+  TrustedObjectVerify(isolate);
   CHECK(Is<WasmImportData>(this));
+  Tagged<UnionOf<WasmTrustedInstanceData, TrustedForeign>>
+      instance_data_or_wrapper =
+          protected_importing_instance_data_or_wrapper_handle_.load();
+  if (!instance_data_or_wrapper.is_null()) {
+    Object::VerifyPointer(isolate, instance_data_or_wrapper);
+    CHECK(IsWasmTrustedInstanceData(instance_data_or_wrapper) ||
+          IsTrustedForeign(instance_data_or_wrapper));
+  }
   Object::VerifyPointer(isolate, native_context_.load());
   CHECK(IsNativeContext(native_context_.load()));
   Object::VerifyPointer(isolate, callable_.load());
@@ -3486,6 +3503,7 @@ void WasmCapiFunctionData::WasmCapiFunctionDataVerify(Isolate* isolate) {
   WasmFunctionDataVerify(isolate);
   Object::VerifyPointer(isolate, embedder_data_.load());
   CHECK(Is<CppGCManagedBase>(embedder_data_.load()));
+  CHECK_NE(callback(), kNullAddress);
 }
 
 void WasmSuspenderObject::WasmSuspenderObjectVerify(Isolate* isolate) {

@@ -291,8 +291,7 @@ struct StaticReadOnlyRoot {
       kWasmCapiFunctionDataMap + 40;
   static constexpr Tagged_t kWasmInternalFunctionMap =
       kWasmExportedFunctionDataMap + 40;
-  static constexpr Tagged_t kWasmFuncRefMap = kWasmInternalFunctionMap + 40;
-  static constexpr Tagged_t kWasmResumeDataMap = kWasmFuncRefMap + 40;
+  static constexpr Tagged_t kWasmResumeDataMap = kWasmInternalFunctionMap + 40;
   static constexpr Tagged_t kWasmSuspenderObjectMap = kWasmResumeDataMap + 40;
   static constexpr Tagged_t kWasmContinuationObjectMap =
       kWasmSuspenderObjectMap + 40;
@@ -1073,7 +1072,7 @@ struct StaticReadOnlyRoot {
   static constexpr Tagged_t kLastAllocatedRoot = 0x1b00f5;
 };
 
-static constexpr std::array<Tagged_t, 883> StaticReadOnlyRootsPointerTable = {
+static constexpr std::array<Tagged_t, 882> StaticReadOnlyRootsPointerTable = {
     StaticReadOnlyRoot::kUndefinedValue,
     StaticReadOnlyRoot::kTheHoleValue,
     StaticReadOnlyRoot::kNullValue,
@@ -1167,7 +1166,6 @@ static constexpr std::array<Tagged_t, 883> StaticReadOnlyRootsPointerTable = {
     StaticReadOnlyRoot::kSourceTextModuleMap,
     StaticReadOnlyRoot::kSwissNameDictionaryMap,
     StaticReadOnlyRoot::kSyntheticModuleMap,
-    StaticReadOnlyRoot::kWasmFuncRefMap,
     StaticReadOnlyRoot::kWasmNullMap,
     StaticReadOnlyRoot::kWasmResumeDataMap,
     StaticReadOnlyRoot::kWasmContinuationObjectMap,

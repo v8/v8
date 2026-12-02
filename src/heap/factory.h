@@ -874,8 +874,10 @@ class V8_EXPORT_PRIVATE Factory : public FactoryBase<Factory> {
       DirectHandle<WasmInternalFunction> internal_function,
       DirectHandle<Map> rtt);
   DirectHandle<WasmCapiFunctionData> NewWasmCapiFunctionData(
-      Address call_target, DirectHandle<CppGCManagedBase> embedder_data,
-      DirectHandle<Map> rtt, const wasm::CanonicalSig* sig);
+      Address callback,
+      MaybeDirectHandle<TrustedManaged<wasm::WasmWrapperHandle>> wrapper_handle,
+      DirectHandle<CppGCManagedBase> embedder_data, DirectHandle<Map> rtt,
+      const wasm::CanonicalSig* sig);
   DirectHandle<WasmExportedFunctionData> NewWasmExportedFunctionData(
       DirectHandle<WasmTrustedInstanceData> instance_data,
       DirectHandle<WasmFuncRef> func_ref,

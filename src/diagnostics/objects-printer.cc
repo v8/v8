@@ -3570,11 +3570,12 @@ void WasmImportData::WasmImportDataPrint(std::ostream& os) {
   PrintHeader(os, "WasmImportData");
   os << "\n - native_context: " << Brief(native_context());
   os << "\n - callable: " << Brief(callable());
-  os << "\n - importing_instance_data: ";
   if (has_importing_instance_data()) {
-    os << Brief(importing_instance_data());
+    os << "\n - importing_instance_data: " << Brief(importing_instance_data());
+  } else if (has_wrapper_handle()) {
+    os << "\n - wrapper_handle: " << Brief(wrapper_handle());
   } else {
-    os << "<empty>";
+    os << "\n - importing_instance_data: <empty>";
   }
   os << "\n - suspend: " << static_cast<int>(suspend());
   os << "\n - wrapper_budget: " << wrapper_budget()->value();
@@ -3612,6 +3613,7 @@ void WasmCapiFunctionData::WasmCapiFunctionDataPrint(std::ostream& os) {
   PrintHeader(os, "WasmCapiFunctionData");
   WasmFunctionDataPrint(os);
   os << "\n - embedder_data: " << Brief(embedder_data());
+  os << "\n - callback: " << AsHex::Address(callback());
   os << "\n";
 }
 

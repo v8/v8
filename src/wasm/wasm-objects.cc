@@ -46,6 +46,7 @@
 #include "src/wasm/wasm-code-pointer-table-inl.h"
 #include "src/wasm/wasm-engine.h"
 #include "src/wasm/wasm-export-wrapper-cache.h"
+#include "src/wasm/wasm-import-wrapper-cache.h"
 #include "src/wasm/wasm-limits.h"
 #include "src/wasm/wasm-module.h"
 #include "src/wasm/wasm-objects-inl.h"
@@ -205,6 +206,10 @@ base::Vector<const uint8_t> WasmModuleObject::GetRawFunctionName(
 }
 
 namespace {
+void UpdateDispatchTableForCapiFunction(
+    Isolate* isolate, DirectHandle<WasmDispatchTable> dispatch_table,
+    int start_index, int count, DirectHandle<WasmInternalFunction> internal);
+
 void UpdateDispatchTableMultiple(Isolate* isolate,
                                  DirectHandle<WasmDispatchTable> dispatch_table,
                                  int start_index, int count,
@@ -228,12 +233,8 @@ void UpdateDispatchTableMultiple(Isolate* isolate,
     }
   } else {
     DCHECK_EQ(-1, func_index);
-    DirectHandle<WasmCapiFunction> capi_function(
-        Cast<WasmCapiFunction>(internal->external()), isolate);
-    for (int i = 0; i < count; ++i) {
-      WasmTableObject::UpdateDispatchTable(isolate, dispatch_table,
-                                           start_index + i, capi_function);
-    }
+    UpdateDispatchTableForCapiFunction(isolate, dispatch_table, start_index,
+                                       count, internal);
   }
 }
 }  // namespace
@@ -598,41 +599,37 @@ void WasmTableObject::UpdateDispatchTable(
   }
 }
 
-// static
-void WasmTableObject::UpdateDispatchTable(
+namespace {
+void UpdateDispatchTableForCapiFunction(
     Isolate* isolate, DirectHandle<WasmDispatchTable> dispatch_table,
-    int entry_index, DirectHandle<WasmCapiFunction> capi_function) {
-  DirectHandle<WasmCapiFunctionData> func_data(
-      capi_function->shared()->wasm_capi_function_data(), isolate);
-  const wasm::CanonicalSig* sig = func_data->internal()->sig();
+    int start_index, int count, DirectHandle<WasmInternalFunction> internal) {
+  const wasm::CanonicalSig* sig = internal->sig();
   DCHECK(wasm::GetTypeCanonicalizer()->Contains(sig));
 
-  wasm::WasmImportWrapperCache* cache = wasm::GetWasmImportWrapperCache();
-  auto kind = wasm::ImportCallKind::kWasmToCapi;
-  uint16_t param_count = static_cast<uint16_t>(sig->parameter_count());
-
-  std::shared_ptr<wasm::WasmWrapperHandle> wrapper_handle =
-      cache->GetCompiled(isolate, {kind, sig, param_count, wasm::kNoSuspend});
-
   Tagged<WasmImportData> implicit_arg =
-      TrustedCast<WasmImportData>(func_data->internal()->implicit_arg());
+      TrustedCast<WasmImportData>(internal->implicit_arg());
+  std::shared_ptr<wasm::WasmWrapperHandle> wrapper_handle;
+  if (!v8_flags.wasm_jitless) {
+    wrapper_handle = implicit_arg->wrapper_handle()->get();
+    DCHECK_EQ(wrapper_handle->code_pointer(), internal->call_target());
+  }
 
   SBXCHECK(FunctionSigMatchesTable(sig->index(), dispatch_table->table_type()));
-  dispatch_table->SetForWrapper(entry_index, implicit_arg, wrapper_handle,
-                                sig->index(),
+  for (int i = 0; i < count; ++i) {
+    dispatch_table->SetForWrapper(start_index + i, implicit_arg, wrapper_handle,
+                                  sig->index(),
 #if V8_ENABLE_DRUMBRAKE
-                                WasmDispatchTable::kInvalidFunctionIndex,
+                                  WasmDispatchTable::kInvalidFunctionIndex,
 #endif  // V8_ENABLE_DRUMBRAKE
-                                WasmDispatchTable::kExistingEntry);
+                                  WasmDispatchTable::kExistingEntry);
+  }
 #if V8_ENABLE_DRUMBRAKE
-  // The WasmCapiFunction path requires compiled import wrappers (wasm JIT),
-  // which are unavailable when the interpreter is active. If the interpreter
-  // is ever made to work independently of --jitless, cache invalidation for
-  // dependent interpreter instances must happen here.
+  // Invalidate cached indirect call targets in dependent interpreter instances
+  // after updating the dispatch table entries.
   InvalidateInterpreterIndirectCallCaches(isolate, dispatch_table);
 #endif  // V8_ENABLE_DRUMBRAKE
-  DCHECK(!v8_flags.wasm_jitless);
 }
+}  // namespace
 
 // static
 void WasmTableObject::SetFunctionTablePlaceholder(
@@ -2878,7 +2875,7 @@ bool WasmCapiFunction::IsWasmCapiFunction(Tagged<Object> object) {
 }
 
 DirectHandle<WasmCapiFunction> WasmCapiFunction::New(
-    Isolate* isolate, Address call_target,
+    Isolate* isolate, Address callback,
     DirectHandle<CppGCManagedBase> embedder_data,
     const wasm::CanonicalSig* sig) {
   // TODO(jkummerow): Install a JavaScript wrapper. For now, calling
@@ -2886,13 +2883,55 @@ DirectHandle<WasmCapiFunction> WasmCapiFunction::New(
   // from Wasm code.
 
   // To support simulator builds, we potentially have to redirect the
-  // call target (which is an address pointing into the C++ binary).
-  call_target = ExternalReference::Create(call_target).address();
+  // callback (which is an address pointing into the C++ binary).
+  callback = ExternalReference::Create(callback).address();
 
-  DirectHandle<Map> rtt = isolate->factory()->wasm_func_ref_map();
+  DCHECK(wasm::GetTypeCanonicalizer()->Contains(sig));
+  wasm::CanonicalTypeIndex sig_index = sig->index();
+  DCHECK(!wasm::GetTypeCanonicalizer()->IsShared(sig_index));
+  DCHECK_EQ(0, wasm::GetTypeCanonicalizer()->GetSubtypingDepth_Slow(sig_index));
+
+  wasm::TypeCanonicalizer::PrepareForCanonicalTypeId(isolate, sig_index,
+                                                     SharedFlag{false});
+  Tagged<MaybeObject> maybe_canonical_map =
+      isolate->heap()->wasm_canonical_rtts()->get(sig_index.index);
+  DirectHandle<Map> rtt;
+  if (!maybe_canonical_map.IsCleared()) {
+    rtt = direct_handle(
+        Cast<Map>(maybe_canonical_map.GetHeapObjectAssumeWeak()), isolate);
+  } else {
+    rtt = CreateFuncRefMap(isolate, sig_index, DirectHandle<Map>(), 0);
+    isolate->heap()->wasm_canonical_rtts()->set(sig_index.index,
+                                                MakeWeak(*rtt));
+  }
+
+  MaybeDirectHandle<TrustedManaged<wasm::WasmWrapperHandle>> wrapper_handle;
+  if (!v8_flags.wasm_jitless) {
+    std::shared_ptr<wasm::WasmWrapperHandle> handle;
+    if (sig->parameter_count() <= wasm::kV8MaxWasmFunctionParams &&
+        sig->return_count() <= wasm::kV8MaxWasmFunctionReturns) {
+      static_assert(wasm::kV8MaxWasmFunctionParams <= kMaxUInt16);
+      uint16_t param_count = static_cast<uint16_t>(sig->parameter_count());
+      wasm::WasmImportWrapperCache* cache = wasm::GetWasmImportWrapperCache();
+      handle =
+          cache->GetCompiled(isolate, {wasm::ImportCallKind::kWasmToCapi, sig,
+                                       param_count, wasm::kNoSuspend});
+      cache->PublishCounterUpdates(isolate);
+    } else {
+      // Signatures exceeding Wasm parameter or return limits cannot be declared
+      // or called from valid Wasm modules; allocate an uncallable sentinel
+      // handle so direct C-API invocation still works without compiling a
+      // wrapper.
+      handle = std::make_shared<wasm::WasmWrapperHandle>(
+          kNullAddress, kInvalidWasmSignatureHash);
+    }
+    wrapper_handle = TrustedManaged<wasm::WasmWrapperHandle>::From(
+        isolate, sizeof(wasm::WasmWrapperHandle), std::move(handle));
+  }
+
   DirectHandle<WasmCapiFunctionData> fun_data =
-      isolate->factory()->NewWasmCapiFunctionData(call_target, embedder_data,
-                                                  rtt, sig);
+      isolate->factory()->NewWasmCapiFunctionData(callback, wrapper_handle,
+                                                  embedder_data, rtt, sig);
   DirectHandle<SharedFunctionInfo> shared =
       isolate->factory()->NewSharedFunctionInfoForWasmCapiFunction(fun_data);
   DirectHandle<JSFunction> result =
@@ -2900,6 +2939,8 @@ DirectHandle<WasmCapiFunction> WasmCapiFunction::New(
           .set_code(BUILTIN_CODE(isolate, Illegal))
           .Build();
   fun_data->internal()->set_external(*result);
+  TrustedCast<WasmImportData>(fun_data->internal()->implicit_arg())
+      ->set_callable(*result);
   return Cast<WasmCapiFunction>(result);
 }
 
@@ -3109,9 +3150,6 @@ DirectHandle<Map> CreateFuncRefMap(Isolate* isolate,
       heaptype, no_array_element, opt_rtt_parent, num_supertypes,
       SharedFlag{false});
   constexpr int kInstanceSize = WasmFuncRef::kSize;
-  DCHECK_EQ(
-      kInstanceSize,
-      Cast<Map>(isolate->root(RootIndex::kWasmFuncRefMap))->instance_size());
   DirectHandle<Map> map = isolate->factory()->NewContextlessMap(
       instance_type, kInstanceSize, elements_kind, inobject_properties,
       AllocationType::kMap);

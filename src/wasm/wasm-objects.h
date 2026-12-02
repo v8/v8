@@ -319,9 +319,6 @@ V8_OBJECT class WasmTableObject : public JSObject {
       int target_func_index
 #endif  // V8_ENABLE_DRUMBRAKE
   );
-  static void UpdateDispatchTable(
-      Isolate* isolate, DirectHandle<WasmDispatchTable> dispatch_table,
-      int entry_index, DirectHandle<WasmCapiFunction> capi_function);
 
   V8_EXPORT_PRIVATE static void SetFunctionTablePlaceholder(
       Isolate* isolate, DirectHandle<WasmTableObject> table, int entry_index,
@@ -1281,8 +1278,10 @@ class WasmCapiFunction : public JSFunction {
  public:
   static bool IsWasmCapiFunction(Tagged<Object> object);
 
+  // Creates a new C-API function wrapping the C++ host {callback}. {sig} must
+  // be a canonical, non-shared function signature with no supertypes.
   static DirectHandle<WasmCapiFunction> New(
-      Isolate* isolate, Address call_target,
+      Isolate* isolate, Address callback,
       DirectHandle<CppGCManagedBase> embedder_data,
       const wasm::CanonicalSig* sig);
 
@@ -1394,11 +1393,17 @@ V8_OBJECT class WasmImportData : public TrustedObject {
   DECL_PRINTER(WasmImportData)
   DECL_VERIFIER(WasmImportData)
 
-  // The instance data of the importing module. It is used to load memory
-  // start/size for fast API calls, and for tier-up of wasm-to-js wrappers.
-  // This field is null for C-API functions (WasmCapiFunctionData).
+  // The instance data of the importing module, or a
+  // {TrustedManaged<wasm::WasmWrapperHandle>} keeping the compiled wrapper
+  // alive in trusted space for C-API functions ({WasmCapiFunctionData}, null
+  // in wasm_jitless mode). For regular imports, the instance data is used to
+  // load memory start/size for fast API calls, and for tier-up of wasm-to-js
+  // wrappers. {importing_instance_data} and {wrapper_handle} are mutually
+  // exclusive.
   DECL_PROTECTED_POINTER_ACCESSORS(importing_instance_data,
                                    WasmTrustedInstanceData)
+  DECL_PROTECTED_POINTER_ACCESSORS(wrapper_handle,
+                                   TrustedManaged<wasm::WasmWrapperHandle>)
 
   inline Tagged<NativeContext> native_context() const;
   inline void set_native_context(Tagged<NativeContext> value,
@@ -1432,8 +1437,8 @@ V8_OBJECT class WasmImportData : public TrustedObject {
   static const int kSize;
 
  public:
-  ProtectedTaggedMember<WasmTrustedInstanceData>
-      protected_importing_instance_data_;
+  ProtectedTaggedMember<UnionOf<WasmTrustedInstanceData, TrustedForeign>>
+      protected_importing_instance_data_or_wrapper_handle_;
   TaggedMember<NativeContext> native_context_;
   TaggedMember<UnionOf<JSReceiver, Undefined>> callable_;
   TaggedMember<Cell> wrapper_budget_;
@@ -1478,6 +1483,7 @@ V8_OBJECT class WasmInternalFunction : public ExposedTrustedObject {
   // Returns the instance data associated with the implicit_arg.
   // If the implicit_arg is a WasmTrustedInstanceData, it is returned directly.
   // If it is a WasmImportData, its importing_instance_data is returned.
+  // Must only be called when function_index() >= 0 (not for WasmCapiFunctions).
   inline Tagged<WasmTrustedInstanceData> instance_data() const;
 
   inline Tagged<UnionOf<JSFunction, Undefined>> external() const;
@@ -1552,6 +1558,9 @@ V8_OBJECT class WasmCapiFunctionData : public WasmFunctionData {
   inline void set_embedder_data(Tagged<CppGCManagedBase> value,
                                 WriteBarrierMode mode = UPDATE_WRITE_BARRIER);
 
+  inline Address callback() const;
+  inline void set_callback(Address value);
+
   DECL_PRINTER(WasmCapiFunctionData)
   DECL_VERIFIER(WasmCapiFunctionData)
 
@@ -1562,6 +1571,7 @@ V8_OBJECT class WasmCapiFunctionData : public WasmFunctionData {
 
  public:
   TaggedMember<CppGCManagedBase> embedder_data_;
+  UnalignedValueMember<Address> callback_;
 } V8_OBJECT_END;
 
 inline constexpr int WasmCapiFunctionData::kHeaderSize =

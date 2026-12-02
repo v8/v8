@@ -708,6 +708,7 @@ void WasmWrapperTSGraphBuilder<Assembler>::BuildCapiCallWrapper() {
   __ Bind(__ NewBlock());
   V<WasmImportData> import_data = __ template Parameter<WasmImportData>(0);
   // Wasm parameters.
+  DCHECK_LE(sig_->parameter_count(), wasm::kV8MaxWasmFunctionParams);
   base::SmallVector<OpIndex, 8> wasm_params;
   for (int i = 0; i < static_cast<int>(sig_->parameter_count()); ++i) {
     wasm_params.push_back(
@@ -738,6 +739,9 @@ void WasmWrapperTSGraphBuilder<Assembler>::BuildCapiCallWrapper() {
   V<Object> function_node =
       __ LoadTaggedField(import_data, offsetof(WasmImportData, callable_));
   V<HeapObject> shared = LoadSharedFunctionInfo(function_node);
+  // This loads WasmCapiFunctionData through the in-sandbox callable->shared
+  // chain without checking that its signature matches import_data->sig() /
+  // sig_, which is fine because it is only used by standalone C-API (wee8).
   V<WasmCapiFunctionData> function_data =
       __ template LoadTrustedPointer<kWasmCapiFunctionDataTrustedPointerTag>(
           shared, LoadOp::Kind::TaggedBase(),
@@ -750,15 +754,20 @@ void WasmWrapperTSGraphBuilder<Assembler>::BuildCapiCallWrapper() {
   __ Store(c_entry_fp, fp_value, StoreOp::Kind::RawAligned(),
            MemoryRepresentation::UintPtr(), compiler::kNoWriteBarrier);
 
-  V<WordPtr> call_target =
-      BuildLoadCallTargetFromCapiFunctionData(function_data);
+  LoadOp::Kind callback_load_kind = LoadOp::Kind::TaggedBase().Immutable();
+  callback_load_kind.maybe_unaligned =
+      !SupportedOperations::IsUnalignedLoadSupported(
+          MemoryRepresentation::UintPtr());
+  V<WordPtr> callback = __ Load(function_data, callback_load_kind,
+                                MemoryRepresentation::UintPtr(),
+                                offsetof(WasmCapiFunctionData, callback_));
 
   // Parameters: Address host_data_foreign, Address arguments.
   auto host_sig =
       FixedSizeSignature<MachineType>::Returns(MachineType::Pointer())
           .Params(MachineType::AnyTagged(), MachineType::Pointer());
   OpIndex return_value =
-      __ CallC(&host_sig, call_target, {host_data_foreign, values});
+      __ CallC(&host_sig, callback, {host_data_foreign, values});
 
   IF_NOT (__ WordPtrEqual(return_value, 0)) {
     WasmRethrowExplicitContextDescriptor interface_descriptor;
@@ -779,7 +788,7 @@ void WasmWrapperTSGraphBuilder<Assembler>::BuildCapiCallWrapper() {
     __ Unreachable();
   }
 
-  DCHECK_LT(sig_->return_count(), wasm::kV8MaxWasmFunctionReturns);
+  DCHECK_LE(sig_->return_count(), wasm::kV8MaxWasmFunctionReturns);
   size_t return_count = sig_->return_count();
   if (return_count == 0) {
     __ Return(__ Word32Constant(0));

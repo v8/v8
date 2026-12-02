@@ -96,7 +96,6 @@
 #include "src/strings/unicode-inl.h"
 #if V8_ENABLE_WEBASSEMBLY
 #include "src/wasm/module-instantiate.h"
-#include "src/wasm/wasm-code-pointer-table-inl.h"
 #include "src/wasm/wasm-import-wrapper-cache.h"
 #include "src/wasm/wasm-opcodes-inl.h"
 #include "src/wasm/wasm-result.h"
@@ -2237,16 +2236,22 @@ DirectHandle<WasmExportedFunctionData> Factory::NewWasmExportedFunctionData(
 }
 
 DirectHandle<WasmCapiFunctionData> Factory::NewWasmCapiFunctionData(
-    Address call_target, DirectHandle<CppGCManagedBase> embedder_data,
-    DirectHandle<Map> rtt, const wasm::CanonicalSig* sig) {
+    Address callback,
+    MaybeDirectHandle<TrustedManaged<wasm::WasmWrapperHandle>> wrapper_handle,
+    DirectHandle<CppGCManagedBase> embedder_data, DirectHandle<Map> rtt,
+    const wasm::CanonicalSig* sig) {
   DirectHandle<WasmImportData> import_data =
       NewWasmImportData(undefined_value(), wasm::kNoSuspend,
                         DirectHandle<WasmTrustedInstanceData>(), sig);
-  DirectHandle<WasmInternalFunction> internal = NewWasmInternalFunction(
-      import_data, -1,
-      wasm::GetProcessWideWasmCodePointerTable()
-          ->GetOrCreateHandleForNativeFunction(call_target),
-      sig);
+  WasmCodePointer call_target = wasm::kInvalidWasmCodePointer;
+  if (DirectHandle<TrustedManaged<wasm::WasmWrapperHandle>> handle;
+      wrapper_handle.ToHandle(&handle)) {
+    import_data->set_wrapper_handle(*handle);
+    DisallowGarbageCollection no_gc;
+    call_target = handle->raw(no_gc)->code_pointer();
+  }
+  DirectHandle<WasmInternalFunction> internal =
+      NewWasmInternalFunction(import_data, -1, call_target, sig);
   DirectHandle<WasmFuncRef> func_ref = NewWasmFuncRef(internal, rtt);
   // We have no generic wrappers for C-API functions, so we don't need to
   // set any call origin on {import_data}.
@@ -2258,6 +2263,7 @@ DirectHandle<WasmCapiFunctionData> Factory::NewWasmCapiFunctionData(
   result->set_func_ref(*func_ref);
   result->set_internal(*internal);
   result->set_embedder_data(*embedder_data);
+  result->set_callback(callback);
   result->set_js_promise_flags(
       WasmFunctionData::SuspendField::encode(wasm::kNoSuspend) |
       WasmFunctionData::PromiseField::encode(wasm::kNoPromise));

@@ -905,26 +905,6 @@ class WasmWrapperTSGraphBuilder : public wasm::WasmGraphBuilderBase<Assembler> {
     __ Store(base, value, store_kind, rep, compiler::kNoWriteBarrier, offset);
   }
 
-  V<WordPtr> BuildLoadCallTargetFromCapiFunctionData(
-      V<WasmCapiFunctionData> function_data) {
-    // TODO(sroettger): this code should do a signature check, but it's only
-    // used for CAPI.
-    V<WasmInternalFunction> internal =
-        V<WasmInternalFunction>::Cast(__ LoadProtectedPointerField(
-            function_data, LoadOp::Kind::TaggedBase().Immutable(),
-            offsetof(WasmFunctionData, protected_internal_)));
-    V<Word32> code_pointer =
-        __ Load(internal, LoadOp::Kind::TaggedBase().Immutable(),
-                MemoryRepresentation::Uint32(),
-                offsetof(WasmInternalFunction, call_target_));
-    constexpr size_t entry_size_log2 =
-        std::bit_width(sizeof(wasm::WasmCodePointerTableEntry)) - 1;
-    return __ Load(
-        __ ExternalConstant(ExternalReference::wasm_code_pointer_table()),
-        __ ChangeUint32ToUintPtr(code_pointer), LoadOp::Kind::RawAligned(),
-        MemoryRepresentation::UintPtr(), 0, entry_size_log2);
-  }
-
   const OpIndex SafeLoad(OpIndex base, int offset, CanonicalValueType type) {
     int alignment = offset % type.value_kind_full_size();
     auto rep = MemoryRepresentation::FromMachineRepresentation(

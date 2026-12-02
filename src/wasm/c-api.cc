@@ -1612,9 +1612,6 @@ auto make_func(Store* store_abs, std::shared_ptr<FuncData> data) -> own<Func> {
   i::DirectHandle<i::WasmCapiFunction> function = i::WasmCapiFunction::New(
       isolate, reinterpret_cast<i::Address>(&FuncData::v8_callback),
       embedder_data, sig);
-  i::TrustedCast<i::WasmImportData>(
-      function->shared()->wasm_capi_function_data()->internal()->implicit_arg())
-      ->set_callable(*function);
   auto func = implement<Func>::type::make(store, function);
   return func;
 }

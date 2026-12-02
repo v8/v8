@@ -690,19 +690,43 @@ struct CastTraits<WasmExportedFunction> {
 Tagged<WasmTrustedInstanceData> WasmImportData::importing_instance_data()
     const {
   DCHECK(has_importing_instance_data());
-  return protected_importing_instance_data_.load();
+  return TrustedCast<WasmTrustedInstanceData>(
+      protected_importing_instance_data_or_wrapper_handle_.load());
 }
 void WasmImportData::set_importing_instance_data(
     Tagged<WasmTrustedInstanceData> value, WriteBarrierMode mode) {
-  protected_importing_instance_data_.store(this, value, mode);
+  protected_importing_instance_data_or_wrapper_handle_.store(this, value, mode);
 }
 bool WasmImportData::has_importing_instance_data() const {
-  return !protected_importing_instance_data_.load().is_null();
+  Tagged<UnionOf<WasmTrustedInstanceData, TrustedForeign>> value =
+      protected_importing_instance_data_or_wrapper_handle_.load();
+  return !value.is_null() && IsWasmTrustedInstanceData(value);
 }
 void WasmImportData::clear_importing_instance_data() {
-  protected_importing_instance_data_.store(this, {}, SKIP_WRITE_BARRIER);
+  protected_importing_instance_data_or_wrapper_handle_.store(
+      this, {}, SKIP_WRITE_BARRIER);
 }
 
+Tagged<TrustedManaged<wasm::WasmWrapperHandle>> WasmImportData::wrapper_handle()
+    const {
+  DCHECK(has_wrapper_handle());
+  return TrustedCast<TrustedManaged<wasm::WasmWrapperHandle>>(
+      protected_importing_instance_data_or_wrapper_handle_.load());
+}
+void WasmImportData::set_wrapper_handle(
+    Tagged<TrustedManaged<wasm::WasmWrapperHandle>> value,
+    WriteBarrierMode mode) {
+  protected_importing_instance_data_or_wrapper_handle_.store(this, value, mode);
+}
+bool WasmImportData::has_wrapper_handle() const {
+  Tagged<UnionOf<WasmTrustedInstanceData, TrustedForeign>> value =
+      protected_importing_instance_data_or_wrapper_handle_.load();
+  return !value.is_null() && IsTrustedForeign(value);
+}
+void WasmImportData::clear_wrapper_handle() {
+  protected_importing_instance_data_or_wrapper_handle_.store(
+      this, {}, SKIP_WRITE_BARRIER);
+}
 
 Tagged<NativeContext> WasmImportData::native_context() const {
   return native_context_.load();
@@ -809,6 +833,8 @@ WasmFuncRef::WasmFuncRef(const AllocationWitness& witness,
     : HeapObject(witness, rtt), trusted_internal_(witness, internal) {
   DCHECK_EQ(WASM_FUNC_REF_TYPE, rtt->instance_type());
   DCHECK_EQ(WasmFuncRef::kSize, rtt->instance_size());
+  DCHECK(IsWasmTypeInfo(rtt->constructor_or_back_pointer()));
+  DCHECK_EQ(rtt->wasm_type_info()->type_index(), internal->sig()->index());
 }
 
 Tagged<WasmInternalFunction> WasmFuncRef::internal(
@@ -900,6 +926,10 @@ Tagged<CppGCManagedBase> WasmCapiFunctionData::embedder_data() const {
 void WasmCapiFunctionData::set_embedder_data(Tagged<CppGCManagedBase> value,
                                              WriteBarrierMode mode) {
   embedder_data_.store(this, value, mode);
+}
+Address WasmCapiFunctionData::callback() const { return callback_.value(); }
+void WasmCapiFunctionData::set_callback(Address value) {
+  callback_.set_value(value);
 }
 
 // WasmCapiFunction
