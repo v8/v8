@@ -388,7 +388,21 @@ bool LiftoffAssembler::emit_select(LiftoffRegister dst, Register condition,
                                    LiftoffRegister true_value,
                                    LiftoffRegister false_value,
                                    ValueKind kind) {
-  return false;
+  if ((kind != kI32 && kind != kI64) || !CpuFeatures::IsSupported(ZICOND)) {
+    return false;
+  }
+
+  Register dst_reg = dst.gp();
+  UseScratchRegisterScope temps(this);
+  if (dst_reg == condition || !temps.CanAcquire()) {
+    return false;
+  }
+
+  Register scratch = temps.Acquire();
+  czero_nez(scratch, false_value.gp(), condition);
+  czero_eqz(dst_reg, true_value.gp(), condition);
+  or_(dst_reg, dst_reg, scratch);
+  return true;
 }
 
 void LiftoffAssembler::emit_smi_check(Register obj, Label* target,
