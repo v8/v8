@@ -20,7 +20,7 @@ class Heap;
 class LocalHeap;
 class MainAllocator;
 class NewSpace;
-class PagedSpaceBase;
+class PagedSpace;
 class SpaceWithLinearArea;
 class YoungPendingAllocations;
 
@@ -65,7 +65,7 @@ class NewSpaceAllocatorPolicy final : public AllocatorPolicy {
 
 class PagedSpaceAllocatorPolicy final : public AllocatorPolicy {
  public:
-  PagedSpaceAllocatorPolicy(PagedSpaceBase* space, MainAllocator* allocator)
+  PagedSpaceAllocatorPolicy(PagedSpace* space, MainAllocator* allocator)
       : AllocatorPolicy(allocator), space_(space) {}
 
   bool EnsureAllocation(int size_in_bytes, AllocationAlignment alignment,
@@ -87,7 +87,7 @@ class PagedSpaceAllocatorPolicy final : public AllocatorPolicy {
 
   void FreeLinearAllocationAreaUnsynchronized();
 
-  PagedSpaceBase* const space_;
+  PagedSpace* const space_;
 };
 
 class LinearAreaOriginalData {

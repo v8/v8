@@ -152,9 +152,6 @@ class FreeListCategory {
 //   256 to 2048 bytes for them.
 class V8_EXPORT_PRIVATE FreeList {
  public:
-  // Creates a Freelist of the default class.
-  static std::unique_ptr<FreeList> CreateFreeList();
-
   FreeList();
 
   // Adds a node on the free list. The block of size {size_in_bytes} starting
@@ -182,7 +179,7 @@ class V8_EXPORT_PRIVATE FreeList {
   void ResetForNonBlackAllocatedPages(const Isolate* isolate);
 
   // Return the number of bytes available on the free list.
-  size_t Available() {
+  size_t Available() const {
     VerifyAvailable();
     return available_;
   }
@@ -212,7 +209,8 @@ class V8_EXPORT_PRIVATE FreeList {
   static constexpr FreeListCategoryType kLastCategory = kNumberOfCategories - 1;
 
   template <typename Callback>
-  void ForAllFreeListCategories(FreeListCategoryType type, Callback callback) {
+  void ForAllFreeListCategories(FreeListCategoryType type,
+                                Callback callback) const {
     FreeListCategory* current = categories_[type];
     while (current != nullptr) {
       FreeListCategory* next = current->next();
@@ -222,7 +220,7 @@ class V8_EXPORT_PRIVATE FreeList {
   }
 
   template <typename Callback>
-  void ForAllFreeListCategories(Callback callback) {
+  void ForAllFreeListCategories(Callback callback) const {
     for (int i = kFirstCategory; i < kNumberOfCategories; i++) {
       ForAllFreeListCategories(static_cast<FreeListCategoryType>(i), callback);
     }
@@ -235,7 +233,8 @@ class V8_EXPORT_PRIVATE FreeList {
  private:
   class FreeListCategoryIterator final {
    public:
-    FreeListCategoryIterator(FreeList* free_list, FreeListCategoryType type)
+    FreeListCategoryIterator(const FreeList* free_list,
+                             FreeListCategoryType type)
         : current_(free_list->categories_[type]) {}
 
     bool HasNext() const { return current_ != nullptr; }
@@ -285,11 +284,11 @@ class V8_EXPORT_PRIVATE FreeList {
                 kTinyObjectMaxSize * 2);
 
 #ifdef DEBUG
-  size_t SumFreeLists();
-  bool IsVeryLong();
+  size_t SumFreeLists() const;
+  bool IsVeryLong() const;
 #endif
 
-  void VerifyAvailable() {
+  void VerifyAvailable() const {
     DCHECK(IsVeryLong() || available_ == SumFreeLists());
   }
 

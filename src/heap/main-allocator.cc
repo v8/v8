@@ -248,7 +248,7 @@ void MainAllocator::UnmarkLinearAllocationArea() {
 
 void MainAllocator::FreeLinearAllocationAreaAndResetFreeList() {
   FreeLinearAllocationArea();
-  PagedSpaceBase* main_space = space_heap()->paged_space(identity());
+  PagedSpace* main_space = space_heap()->paged_space(identity());
   main_space->ResetFreeList();
 }
 
@@ -605,8 +605,7 @@ bool PagedSpaceAllocatorPolicy::RefillLab(int size_in_bytes,
   if (!incremental_marking_with_black_allocated_pages_is_running &&
       space_->is_compaction_space()) {
     DCHECK_NE(NEW_SPACE, allocator_->identity());
-    PagedSpaceBase* main_space =
-        space_heap()->paged_space(allocator_->identity());
+    PagedSpace* main_space = space_heap()->paged_space(allocator_->identity());
     NormalPage* page = main_space->RemovePageSafe(size_in_bytes);
     if (page != nullptr) {
       // Make sure we don't evacuate into a black allocated page.
@@ -719,7 +718,7 @@ bool PagedSpaceAllocatorPolicy::TryAllocationFromFreeList(
             size_in_bytes);
 
   size_t new_node_size = 0;
-  Tagged<FreeSpace> new_node = space_->free_list_->Allocate(
+  Tagged<FreeSpace> new_node = space_->free_list_.Allocate(
       space_->heap(), size_in_bytes, &new_node_size, origin);
   if (new_node.is_null()) return false;
   DCHECK_GE(new_node_size, size_in_bytes);

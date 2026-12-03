@@ -94,7 +94,7 @@ void EvacuationVerifier::VerifyEvacuation(NewSpace* space) {
   }
 }
 
-void EvacuationVerifier::VerifyEvacuation(PagedSpaceBase* space) {
+void EvacuationVerifier::VerifyEvacuation(PagedSpace* space) {
   for (NormalPage* p : *space) {
     if (p->is_evacuation_candidate()) continue;
     VerifyEvacuationOnPage(p->area_start(), p->area_end());

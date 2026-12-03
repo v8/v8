@@ -81,44 +81,42 @@ Tagged<HeapObject> PagedSpaceObjectIterator::Next() {
   return Tagged<HeapObject>();
 }
 
-bool PagedSpaceBase::Contains(Address addr) const {
+bool PagedSpace::Contains(Address addr) const {
   return BasePage::FromAddress(Isolate::FromHeap(heap()), addr)->owner() ==
          this;
 }
 
-bool PagedSpaceBase::Contains(Tagged<Object> o) const {
+bool PagedSpace::Contains(Tagged<Object> o) const {
   if (!IsHeapObject(o)) return false;
   return BasePage::FromAddress(Isolate::FromHeap(heap()), o.ptr())->owner() ==
          this;
 }
 
-void PagedSpaceBase::ClearAllocatorState() {
+void PagedSpace::ClearAllocatorState() {
   accounting_stats_.ClearSize();
   if (v8_flags.black_allocated_pages) {
-    free_list_->ResetForNonBlackAllocatedPages(Isolate::FromHeap(heap()));
+    free_list_.ResetForNonBlackAllocatedPages(Isolate::FromHeap(heap()));
   } else {
-    free_list_->Reset();
+    free_list_.Reset();
   }
 }
 
 template <bool during_sweep>
-size_t PagedSpaceBase::FreeInternal(Address start, size_t size_in_bytes) {
+size_t PagedSpace::FreeInternal(Address start, size_t size_in_bytes) {
   if (size_in_bytes == 0) return 0;
   size_t wasted;
   if (executable_) {
     WritableJitPage jit_page(start, size_in_bytes);
     WritableFreeSpace free_space = jit_page.FreeRange(start, size_in_bytes);
     FreeSpace::InitializeFiller(heap(), free_space);
-    wasted =
-        free_list_->Free(Isolate::FromHeap(heap()), free_space,
-                         during_sweep ? kDoNotLinkCategory : kLinkCategory);
+    wasted = free_list_.Free(Isolate::FromHeap(heap()), free_space,
+                             during_sweep ? kDoNotLinkCategory : kLinkCategory);
   } else {
     WritableFreeSpace free_space =
         WritableFreeSpace::ForNonExecutableMemory(start, size_in_bytes);
     FreeSpace::InitializeFiller(heap(), free_space);
-    wasted =
-        free_list_->Free(Isolate::FromHeap(heap()), free_space,
-                         during_sweep ? kDoNotLinkCategory : kLinkCategory);
+    wasted = free_list_.Free(Isolate::FromHeap(heap()), free_space,
+                             during_sweep ? kDoNotLinkCategory : kLinkCategory);
   }
 
   if constexpr (!during_sweep) {
@@ -131,11 +129,11 @@ size_t PagedSpaceBase::FreeInternal(Address start, size_t size_in_bytes) {
   return size_in_bytes - wasted;
 }
 
-size_t PagedSpaceBase::Free(Address start, size_t size_in_bytes) {
+size_t PagedSpace::Free(Address start, size_t size_in_bytes) {
   return FreeInternal</*during_sweep=*/false>(start, size_in_bytes);
 }
 
-size_t PagedSpaceBase::FreeDuringSweep(Address start, size_t size_in_bytes) {
+size_t PagedSpace::FreeDuringSweep(Address start, size_t size_in_bytes) {
   return FreeInternal</*during_sweep=*/true>(start, size_in_bytes);
 }
 

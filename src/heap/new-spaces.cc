@@ -54,7 +54,7 @@ NormalPage* SemiSpace::InitializePage(MutablePage* mutable_page) {
 }
 
 SemiSpace::SemiSpace(Heap* heap, SemiSpaceId semispace)
-    : Space(heap, NEW_SPACE, nullptr), id_(semispace) {}
+    : Space(heap, NEW_SPACE), id_(semispace) {}
 
 SemiSpace::~SemiSpace() {
   const bool is_marking = heap_->isolate()->isolate_data()->is_marking();
@@ -378,7 +378,7 @@ void SemiSpace::MoveQuarantinedPage(NormalPage* metadata) {
 
 NewSpace::NewSpace(Heap* heap, size_t initial_semispace_capacity,
                    size_t min_semispace_capacity, size_t max_semispace_capacity)
-    : SpaceWithLinearArea(heap, NEW_SPACE, nullptr),
+    : SpaceWithLinearArea(heap, NEW_SPACE),
       to_space_(heap, kToSpace),
       from_space_(heap, kFromSpace),
       minimum_capacity_(min_semispace_capacity),

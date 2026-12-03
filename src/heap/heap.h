@@ -2439,7 +2439,7 @@ class Heap final {
   friend class NormalPage;
   friend class ObjectStatsCollector;
   friend class PagedSpaceAllocatorPolicy;
-  friend class PagedSpaceBase;
+  friend class PagedSpace;
   friend class PauseAllocationObserversScope;
   friend class ReadOnlyRoots;
   friend class DisableConservativeStackScanningScopeForTesting;

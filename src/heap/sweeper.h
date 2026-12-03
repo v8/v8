@@ -28,7 +28,7 @@ class MutablePage;
 class NonAtomicMarkingState;
 class NormalPage;
 class LargePage;
-class PagedSpaceBase;
+class PagedSpace;
 class Space;
 
 enum class FreeSpaceTreatmentMode { kIgnoreFreeSpace, kZapFreeSpace };
@@ -74,8 +74,8 @@ class Sweeper {
 
   bool UsingSweeperTasks() const;
 
-  NormalPage* GetSweptPageSafe(PagedSpaceBase* space);
-  SweptList GetAllSweptPagesSafe(PagedSpaceBase* space);
+  NormalPage* GetSweptPageSafe(PagedSpace* space);
+  SweptList GetAllSweptPagesSafe(PagedSpace* space);
 
   bool IsSweepingDoneForSpace(AllocationSpace space) const;
 

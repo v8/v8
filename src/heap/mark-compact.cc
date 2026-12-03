@@ -246,7 +246,7 @@ class MarkingVerifier final : public ObjectVisitorWithCageBases,
     }
   }
 
-  void VerifyMarking(PagedSpaceBase* space) {
+  void VerifyMarking(PagedSpace* space) {
     for (NormalPage* p : *space) {
       VerifyMarkingOnPage(p, p->area_start(), p->area_end());
     }
@@ -691,7 +691,7 @@ void MarkCompactCollector::CollectGarbage() {
 
 #ifdef VERIFY_HEAP
 
-void MarkCompactCollector::VerifyMarkbitsAreClean(PagedSpaceBase* space) {
+void MarkCompactCollector::VerifyMarkbitsAreClean(PagedSpace* space) {
   for (NormalPage* p : *space) {
     CHECK(p->marking_bitmap()->IsClean());
     CHECK_EQ(0, p->live_bytes());

@@ -143,10 +143,6 @@ constexpr unsigned int FreeList::categories_min[kNumberOfCategories];
 
 FreeList::FreeList() { Reset(); }
 
-std::unique_ptr<FreeList> FreeList::CreateFreeList() {
-  return std::make_unique<FreeList>();
-}
-
 Tagged<FreeSpace> FreeList::TryFindNodeIn(FreeListCategoryType type,
                                           size_t minimum_size,
                                           size_t* node_size) {
@@ -451,7 +447,7 @@ int FreeListCategory::FreeListLength() {
 }
 
 #ifdef DEBUG
-bool FreeList::IsVeryLong() {
+bool FreeList::IsVeryLong() const {
   int len = 0;
   for (int i = kFirstCategory; i < kNumberOfCategories; i++) {
     FreeListCategoryIterator it(this, static_cast<FreeListCategoryType>(i));
@@ -466,7 +462,7 @@ bool FreeList::IsVeryLong() {
 // This can take a very long time because it is linear in the number of entries
 // on the free list, so it should not be called if FreeListLength returns
 // kVeryLongFreeList.
-size_t FreeList::SumFreeLists() {
+size_t FreeList::SumFreeLists() const {
   size_t sum = 0;
   ForAllFreeListCategories(
       [&sum](FreeListCategory* category) { sum += category->SumFreeList(); });

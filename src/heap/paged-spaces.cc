@@ -43,7 +43,7 @@ namespace internal {
 // PagedSpaceObjectIterator
 
 PagedSpaceObjectIterator::PagedSpaceObjectIterator(Heap* heap,
-                                                   const PagedSpaceBase* space)
+                                                   const PagedSpace* space)
     : space_(space),
       page_range_(space->first_page(), nullptr),
       current_page_(page_range_.begin()) {
@@ -63,20 +63,19 @@ bool PagedSpaceObjectIterator::AdvanceToNextPage() {
 }
 
 // ----------------------------------------------------------------------------
-// PagedSpaceBase implementation
+// PagedSpace implementation
 
-PagedSpaceBase::PagedSpaceBase(Heap* heap, AllocationSpace space,
-                               Executability executable,
-                               std::unique_ptr<FreeList> free_list,
-                               CompactionSpaceKind compaction_space_kind)
-    : SpaceWithLinearArea(heap, space, std::move(free_list)),
+PagedSpace::PagedSpace(Heap* heap, AllocationSpace space,
+                       Executability executable,
+                       CompactionSpaceKind compaction_space_kind)
+    : SpaceWithLinearArea(heap, space),
       executable_(executable),
       compaction_space_kind_(compaction_space_kind) {
   area_size_ = MemoryChunkLayout::AllocatableMemoryInMemoryChunk(space);
   accounting_stats_.Clear();
 }
 
-NormalPage* PagedSpaceBase::InitializePage(MutablePage* mutable_page_metadata) {
+NormalPage* PagedSpace::InitializePage(MutablePage* mutable_page_metadata) {
   MemoryChunk* chunk = mutable_page_metadata->Chunk();
   NormalPage* page = SbxCast<NormalPage>(mutable_page_metadata);
   DCHECK_EQ(
@@ -91,7 +90,7 @@ NormalPage* PagedSpaceBase::InitializePage(MutablePage* mutable_page_metadata) {
   return page;
 }
 
-void PagedSpaceBase::TearDown() {
+void PagedSpace::TearDown() {
   const bool is_marking = heap_->isolate()->isolate_data()->is_marking();
   while (!memory_chunk_list_.Empty()) {
     MutablePage* chunk = memory_chunk_list_.front();
@@ -107,7 +106,7 @@ void PagedSpaceBase::TearDown() {
   accounting_stats_.Clear();
 }
 
-void PagedSpaceBase::MergeCompactionSpace(CompactionSpace* other) {
+void PagedSpace::MergeCompactionSpace(CompactionSpace* other) {
   base::MutexGuard guard(mutex());
 
   DCHECK_NE(NEW_SPACE, identity());
@@ -147,7 +146,7 @@ void PagedSpaceBase::MergeCompactionSpace(CompactionSpace* other) {
   DCHECK_EQ(0u, other->Capacity());
 }
 
-size_t PagedSpaceBase::CommittedPhysicalMemory() const {
+size_t PagedSpace::CommittedPhysicalMemory() const {
   if (!base::OS::HasLazyCommits()) {
     DCHECK_EQ(0, committed_physical_memory());
     return CommittedMemory();
@@ -155,7 +154,7 @@ size_t PagedSpaceBase::CommittedPhysicalMemory() const {
   return committed_physical_memory();
 }
 
-void PagedSpaceBase::IncrementCommittedPhysicalMemory(size_t increment_value) {
+void PagedSpace::IncrementCommittedPhysicalMemory(size_t increment_value) {
   if (!base::OS::HasLazyCommits() || increment_value == 0) return;
   size_t old_value = committed_physical_memory_.fetch_add(
       increment_value, std::memory_order_relaxed);
@@ -163,7 +162,7 @@ void PagedSpaceBase::IncrementCommittedPhysicalMemory(size_t increment_value) {
   DCHECK_LT(old_value, old_value + increment_value);
 }
 
-void PagedSpaceBase::DecrementCommittedPhysicalMemory(size_t decrement_value) {
+void PagedSpace::DecrementCommittedPhysicalMemory(size_t decrement_value) {
   if (!base::OS::HasLazyCommits() || decrement_value == 0) return;
   size_t old_value = committed_physical_memory_.fetch_sub(
       decrement_value, std::memory_order_relaxed);
@@ -172,7 +171,7 @@ void PagedSpaceBase::DecrementCommittedPhysicalMemory(size_t decrement_value) {
 }
 
 #if DEBUG
-void PagedSpaceBase::VerifyCommittedPhysicalMemory() const {
+void PagedSpace::VerifyCommittedPhysicalMemory() const {
   heap()->safepoint()->AssertActive();
   size_t size = 0;
   for (const NormalPage* page : *this) {
@@ -184,7 +183,7 @@ void PagedSpaceBase::VerifyCommittedPhysicalMemory() const {
 }
 #endif  // DEBUG
 
-bool PagedSpaceBase::ContainsSlow(Address addr) const {
+bool PagedSpace::ContainsSlow(Address addr) const {
   MemoryChunk* chunk = MemoryChunk::FromAddress(addr);
   for (const NormalPage* page : *this) {
     if (page->Chunk() == chunk) return true;
@@ -192,7 +191,7 @@ bool PagedSpaceBase::ContainsSlow(Address addr) const {
   return false;
 }
 
-void PagedSpaceBase::RefineAllocatedBytesAfterSweeping(NormalPage* page) {
+void PagedSpace::RefineAllocatedBytesAfterSweeping(NormalPage* page) {
   CHECK(page->SweepingDone());
   // The live_byte on the page was accounted in the space allocated
   // bytes counter. After sweeping allocated_bytes() contains the
@@ -208,7 +207,7 @@ void PagedSpaceBase::RefineAllocatedBytesAfterSweeping(NormalPage* page) {
   page->SetLiveBytes(0);
 }
 
-NormalPage* PagedSpaceBase::RemovePageSafe(int size_in_bytes) {
+NormalPage* PagedSpace::RemovePageSafe(int size_in_bytes) {
   base::MutexGuard guard(mutex());
   NormalPage* page = free_list()->GetPageForSize(size_in_bytes);
   if (!page) return nullptr;
@@ -216,7 +215,7 @@ NormalPage* PagedSpaceBase::RemovePageSafe(int size_in_bytes) {
   return page;
 }
 
-void PagedSpaceBase::AddPageImpl(NormalPage* page) {
+void PagedSpace::AddPageImpl(NormalPage* page) {
   DCHECK_NOT_NULL(page);
   CHECK(page->SweepingDone());
   page->set_owner(this);
@@ -228,12 +227,12 @@ void PagedSpaceBase::AddPageImpl(NormalPage* page) {
   IncrementCommittedPhysicalMemory(page->CommittedPhysicalMemory());
 }
 
-size_t PagedSpaceBase::AddPage(NormalPage* page) {
+size_t PagedSpace::AddPage(NormalPage* page) {
   AddPageImpl(page);
   return RelinkFreeListCategories(page);
 }
 
-void PagedSpaceBase::RemovePage(NormalPage* page) {
+void PagedSpace::RemovePage(NormalPage* page) {
   CHECK(page->SweepingDone());
   DCHECK(!page->Chunk()->IsToPage());
   memory_chunk_list_.Remove(page);
@@ -245,15 +244,15 @@ void PagedSpaceBase::RemovePage(NormalPage* page) {
   DecrementCommittedPhysicalMemory(page->CommittedPhysicalMemory());
 }
 
-void PagedSpaceBase::ResetFreeList() {
+void PagedSpace::ResetFreeList() {
   for (NormalPage* page : *this) {
-    free_list_->EvictFreeListItems(page);
+    free_list_.EvictFreeListItems(page);
   }
-  DCHECK(free_list_->IsEmpty());
-  DCHECK_EQ(0, free_list_->Available());
+  DCHECK(free_list_.IsEmpty());
+  DCHECK_EQ(0, free_list_.Available());
 }
 
-bool PagedSpaceBase::TryExpand(LocalHeap* local_heap, AllocationOrigin origin) {
+bool PagedSpace::TryExpand(LocalHeap* local_heap, AllocationOrigin origin) {
   DCHECK_EQ(!local_heap, origin == AllocationOrigin::kGC);
   const size_t accounted_size =
       MemoryChunkLayout::AllocatableMemoryInMemoryChunk(identity());
@@ -282,20 +281,18 @@ bool PagedSpaceBase::TryExpand(LocalHeap* local_heap, AllocationOrigin origin) {
   return true;
 }
 
-int PagedSpaceBase::CountTotalPages() const {
+int PagedSpace::CountTotalPages() const {
   return base::checked_cast<int>(std::distance(begin(), end()));
 }
 
-size_t PagedSpaceBase::Available() const {
+size_t PagedSpace::Available() const {
   ConcurrentAllocationMutex guard(this);
-  return free_list_->Available();
+  return free_list_.Available();
 }
 
-size_t PagedSpaceBase::Waste() const {
-  return free_list_->wasted_bytes();
-}
+size_t PagedSpace::Waste() const { return free_list_.wasted_bytes(); }
 
-void PagedSpaceBase::RemovePageFromSpace(NormalPage* page) {
+void PagedSpace::RemovePageFromSpace(NormalPage* page) {
   DCHECK(page->SweepingDone());
   DCHECK_EQ(0, page->live_bytes());
   DCHECK_EQ(page->owner(), this);
@@ -303,7 +300,7 @@ void PagedSpaceBase::RemovePageFromSpace(NormalPage* page) {
 
   memory_chunk_list_.Remove(page);
 
-  free_list_->EvictFreeListItems(page);
+  free_list_.EvictFreeListItems(page);
 
   if (identity() == CODE_SPACE) {
     heap()->isolate()->RemoveCodeMemoryChunk(page);
@@ -314,18 +311,18 @@ void PagedSpaceBase::RemovePageFromSpace(NormalPage* page) {
   accounting_stats_.DecreaseCapacity(page->area_size());
 }
 
-std::unique_ptr<ObjectIterator> PagedSpaceBase::GetObjectIterator(Heap* heap) {
+std::unique_ptr<ObjectIterator> PagedSpace::GetObjectIterator(Heap* heap) {
   return std::unique_ptr<ObjectIterator>(
       new PagedSpaceObjectIterator(heap, this));
 }
 
 #ifdef DEBUG
-void PagedSpaceBase::Print() {}
+void PagedSpace::Print() {}
 #endif
 
 #ifdef VERIFY_HEAP
-void PagedSpaceBase::Verify(Isolate* isolate,
-                            SpaceVerificationVisitor* visitor) const {
+void PagedSpace::Verify(Isolate* isolate,
+                        SpaceVerificationVisitor* visitor) const {
   for (const NormalPage* page : *this) {
     CHECK_EQ(page->owner(), this);
     visitor->VerifyPage(page);
@@ -354,7 +351,7 @@ void PagedSpaceBase::Verify(Isolate* isolate,
 #endif
 }
 
-void PagedSpaceBase::VerifyLiveBytes() const {
+void PagedSpace::VerifyLiveBytes() const {
   MarkingState* marking_state = heap()->marking_state();
   for (const NormalPage* page : *this) {
     CHECK(page->SweepingDone());
@@ -371,7 +368,7 @@ void PagedSpaceBase::VerifyLiveBytes() const {
 #endif  // VERIFY_HEAP
 
 #ifdef DEBUG
-void PagedSpaceBase::VerifyCountersAfterSweeping(Heap* heap) const {
+void PagedSpace::VerifyCountersAfterSweeping(Heap* heap) const {
   size_t total_capacity = 0;
   size_t total_allocated = 0;
   for (const NormalPage* page : *this) {
@@ -393,7 +390,7 @@ void PagedSpaceBase::VerifyCountersAfterSweeping(Heap* heap) const {
   DCHECK_EQ(total_allocated, accounting_stats_.Size());
 }
 
-void PagedSpaceBase::VerifyCountersBeforeConcurrentSweeping() const {
+void PagedSpace::VerifyCountersBeforeConcurrentSweeping() const {
   size_t total_capacity = 0;
   size_t total_allocated = 0;
   for (const NormalPage* page : *this) {
@@ -408,8 +405,8 @@ void PagedSpaceBase::VerifyCountersBeforeConcurrentSweeping() const {
 }
 #endif
 
-void PagedSpaceBase::AddRangeToActiveSystemPages(NormalPage* page,
-                                                 Address start, Address end) {
+void PagedSpace::AddRangeToActiveSystemPages(NormalPage* page, Address start,
+                                             Address end) {
   MemoryChunk* chunk = page->Chunk();
   DCHECK_LE(chunk->address(), start);
   DCHECK_LT(start, end);
@@ -423,7 +420,7 @@ void PagedSpaceBase::AddRangeToActiveSystemPages(NormalPage* page,
                                    MemoryAllocator::GetCommitPageSize());
 }
 
-void PagedSpaceBase::ReduceActiveSystemPages(
+void PagedSpace::ReduceActiveSystemPages(
     NormalPage* page, ActiveSystemPages active_system_pages) {
   const size_t reduced_pages =
       page->active_system_pages()->Reduce(active_system_pages);
@@ -431,14 +428,14 @@ void PagedSpaceBase::ReduceActiveSystemPages(
                                    MemoryAllocator::GetCommitPageSize());
 }
 
-void PagedSpaceBase::UnlinkFreeListCategories(NormalPage* page) {
+void PagedSpace::UnlinkFreeListCategories(NormalPage* page) {
   DCHECK_EQ(this, page->owner());
   page->ForAllFreeListCategories([this](FreeListCategory* category) {
     free_list()->RemoveCategory(category);
   });
 }
 
-size_t PagedSpaceBase::RelinkFreeListCategories(NormalPage* page) {
+size_t PagedSpace::RelinkFreeListCategories(NormalPage* page) {
   DCHECK_EQ(this, page->owner());
   size_t added = 0;
   page->ForAllFreeListCategories([this, &added](FreeListCategory* category) {
@@ -453,7 +450,7 @@ size_t PagedSpaceBase::RelinkFreeListCategories(NormalPage* page) {
   return added;
 }
 
-void PagedSpaceBase::RefillFreeList() {
+void PagedSpace::RefillFreeList() {
   // Any PagedSpace might invoke RefillFreeList.
   DCHECK(identity() == OLD_SPACE || identity() == CODE_SPACE ||
          identity() == SHARED_SPACE || identity() == TRUSTED_SPACE ||
@@ -464,7 +461,7 @@ void PagedSpaceBase::RefillFreeList() {
     // We regularly sweep NEVER_ALLOCATE_ON_PAGE pages. We drop the freelist
     // entries here to make them unavailable for allocations.
     if (p->never_allocate_on_chunk()) {
-      free_list_->EvictFreeListItems(p);
+      free_list_.EvictFreeListItems(p);
     }
 
     ConcurrentAllocationMutex guard(this);

@@ -329,7 +329,7 @@ void Sweeper::StartSweeping() {
 
 void Sweeper::StartSweeperTasks() { sweeping_state_.StartConcurrentSweeping(); }
 
-NormalPage* Sweeper::GetSweptPageSafe(PagedSpaceBase* space) {
+NormalPage* Sweeper::GetSweptPageSafe(PagedSpace* space) {
   base::MutexGuard guard(&mutex_);
   SweptList& list = swept_list_[GetSweepSpaceIndex(space->identity())];
   NormalPage* page = nullptr;
@@ -344,7 +344,7 @@ NormalPage* Sweeper::GetSweptPageSafe(PagedSpaceBase* space) {
   return page;
 }
 
-Sweeper::SweptList Sweeper::GetAllSweptPagesSafe(PagedSpaceBase* space) {
+Sweeper::SweptList Sweeper::GetAllSweptPagesSafe(PagedSpace* space) {
   base::MutexGuard guard(&mutex_);
   SweptList list;
   list.swap(swept_list_[GetSweepSpaceIndex(space->identity())]);
@@ -425,8 +425,8 @@ V8_INLINE size_t Sweeper::FreeAndProcessFreedMemory(
     CodePageMemoryModificationScopeForDebugging memory_modification_scope(page);
     AtomicZapBlock(free_start, size);
   }
-  freed_bytes = reinterpret_cast<PagedSpaceBase*>(space)->FreeDuringSweep(
-      free_start, size);
+  freed_bytes =
+      reinterpret_cast<PagedSpace*>(space)->FreeDuringSweep(free_start, size);
   if (should_reduce_memory) {
     ZeroOrDiscardUnusedMemory(page, free_start, size);
   }
@@ -669,7 +669,7 @@ void Sweeper::RawSweep(NormalPage* p,
 
   if (active_system_pages_after_sweeping) {
     // Decrement accounted memory for discarded memory.
-    PagedSpaceBase* paged_space = static_cast<PagedSpaceBase*>(p->owner());
+    PagedSpace* paged_space = static_cast<PagedSpace*>(p->owner());
     paged_space->ReduceActiveSystemPages(p,
                                          *active_system_pages_after_sweeping);
   }
@@ -762,23 +762,24 @@ void Sweeper::AddPage(AllocationSpace space, NormalPage* page) {
 }
 
 namespace {
-void VerifyPreparedPage(NormalPage* page) {
+void VerifyPreparedPage(PagedSpace* space, NormalPage* page) {
 #ifdef DEBUG
+  DCHECK_EQ(space, page->owner());
   DCHECK_GE(page->area_size(), static_cast<size_t>(page->live_bytes()));
   DCHECK_EQ(NormalPage::ConcurrentSweepingState::kDone,
             page->concurrent_sweeping_state());
-  page->ForAllFreeListCategories([page](FreeListCategory* category) {
-    DCHECK(!category->is_linked(page->owner()->free_list()));
+  page->ForAllFreeListCategories([space](FreeListCategory* category) {
+    DCHECK(!category->is_linked(space->free_list()));
   });
 #endif  // DEBUG
 }
 }  // namespace
 
 void Sweeper::PrepareToBeSweptPage(AllocationSpace space, NormalPage* page) {
-  VerifyPreparedPage(page);
+  PagedSpace* paged_space = heap_->paged_space(space);
+  VerifyPreparedPage(paged_space, page);
   page->set_concurrent_sweeping_state(
       NormalPage::ConcurrentSweepingState::kPendingSweeping);
-  PagedSpaceBase* paged_space = heap_->paged_space(space);
   paged_space->IncreaseAllocatedBytes(page->live_bytes(), page);
 
   // Set the allocated_bytes_ counter to area_size and clear the wasted_memory_

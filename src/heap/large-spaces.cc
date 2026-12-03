@@ -51,7 +51,7 @@ Tagged<HeapObject> LargeObjectSpaceObjectIterator::Next() {
 // OldLargeObjectSpace
 
 LargeObjectSpace::LargeObjectSpace(Heap* heap, AllocationSpace id)
-    : Space(heap, id, nullptr), size_(0), page_count_(0), objects_size_(0) {}
+    : Space(heap, id), size_(0), page_count_(0), objects_size_(0) {}
 
 size_t LargeObjectSpace::Available() const {
   // We return zero here since we cannot take advantage of already allocated
