@@ -134,19 +134,22 @@ void StringBuiltinsAssembler::GenerateStringEqual(TNode<String> left,
   TVARIABLE(String, var_left, left);
   TVARIABLE(String, var_right, right);
   Label if_equal(this), if_notequal(this), if_indirect(this, Label::kDeferred),
-      start(this, {&var_left, &var_right});
-
-  // Callers must handle the case where {lhs} and {rhs} refer to the same
-  // String object.
-  CSA_DCHECK(this, TaggedNotEqual(left, right));
+      restart(this, {&var_left, &var_right});
 
   CSA_DCHECK(this, IntPtrEqual(LoadStringLengthAsWord(left), length));
   CSA_DCHECK(this, IntPtrEqual(LoadStringLengthAsWord(right), length));
 
-  Goto(&start);
-  BIND(&start);
+  Goto(&restart);
+  BIND(&restart);
+
   TNode<String> lhs = var_left.value();
   TNode<String> rhs = var_right.value();
+
+  // {lhs} and {rhs} can be the same object even if the caller compared them
+  // before the call: a GC in between can shortcut a ThinString to its
+  // internalized target. After an indirect-string deref they can also become
+  // the same object.
+  GotoIf(TaggedEqual(lhs, rhs), &if_equal, GotoHint::kFallthrough);
 
   TNode<Uint16T> lhs_instance_type = LoadInstanceType(lhs);
   TNode<Uint16T> rhs_instance_type = LoadInstanceType(rhs);
@@ -156,16 +159,11 @@ void StringBuiltinsAssembler::GenerateStringEqual(TNode<String> left,
 
   BIND(&if_indirect);
   {
-    Label restart(this, {&var_left, &var_right});
     // Try to unwrap indirect strings, restart the above attempt on success.
     MaybeDerefIndirectStrings(&var_left, lhs_instance_type, &var_right,
                               rhs_instance_type, &restart);
 
     TailCallRuntime(Runtime::kStringEqual, NoContextConstant(), lhs, rhs);
-
-    BIND(&restart);
-    GotoIf(TaggedEqual(var_left.value(), var_right.value()), &if_equal);
-    Goto(&start);
   }
 
   BIND(&if_equal);
@@ -962,9 +960,6 @@ TF_BUILTIN(StringEqual, StringBuiltinsAssembler) {
   auto left = Parameter<String>(Descriptor::kLeft);
   auto right = Parameter<String>(Descriptor::kRight);
   auto length = UncheckedParameter<IntPtrT>(Descriptor::kLength);
-  // Callers must handle the case where {lhs} and {rhs} refer to the same
-  // String object.
-  CSA_DCHECK(this, TaggedNotEqual(left, right));
   GenerateStringEqual(left, right, length);
 }
 
@@ -1011,9 +1006,6 @@ TF_BUILTIN(WasmJSStringEqual, StringBuiltinsAssembler) {
   auto left = Parameter<String>(Descriptor::kLeft);
   auto right = Parameter<String>(Descriptor::kRight);
   auto length = UncheckedParameter<IntPtrT>(Descriptor::kLength);
-  // Callers must handle the case where {lhs} and {rhs} refer to the same
-  // String object.
-  CSA_DCHECK(this, TaggedNotEqual(left, right));
 #ifdef V8_IS_TSAN
   CallRuntime(Runtime::kTsanAcquireForInitializationFence, NoContextConstant(),
               right);

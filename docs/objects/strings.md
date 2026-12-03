@@ -104,6 +104,7 @@ When an existing heap string (for example, a dynamically computed string stored 
 - Because other pointers on the heap still point to the original `String` address, V8 cannot simply free or move the original object outside a GC pause.
 - Instead, V8 overwrites the original `String`'s `Map` to `thin_one_byte_string_map` or `thin_two_byte_string_map` (`kThinStringTag`) and stores a pointer to the canonical `InternalizedString` in `ThinString::actual_`.
 - Just like flattened `ConsString`s, the GC updates pointers to `ThinString`s directly to `thin->actual()` during collection so the `ThinString` wrapper is reclaimed.
+- **Pointer identity is not stable across GC**: Because of this shortcutting, two string pointers that differ can become identical after a GC (never the other way around). A pointer comparison of strings computed before an operation that can trigger GC may therefore be stale, so string-equality fast paths that compare pointers first (e.g. compiled code before calling the `StringEqual` builtin) must not let the callee assume the strings are different objects; `StringBuiltinsAssembler::GenerateStringEqual` re-checks identity itself.
 
 ---
 
