@@ -22,6 +22,7 @@
 #include "src/objects/code-inl.h"
 #include "src/objects/contexts.h"
 #include "src/objects/string-set-inl.h"
+#include "src/sandbox/check.h"
 
 #if V8_ENABLE_WEBASSEMBLY
 #include "src/debug/debug-wasm-objects.h"
@@ -87,6 +88,7 @@ MaybeDirectHandle<Object> DebugEvaluate::Local(
 
   // Get the frame where the debugging is performed.
   DebuggableStackFrameIterator it(isolate, frame_id);
+  SBXCHECK(!it.done());
 #if V8_ENABLE_WEBASSEMBLY
   if (it.is_wasm()) {
 #if V8_ENABLE_DRUMBRAKE

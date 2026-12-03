@@ -799,6 +799,9 @@ void Debug::Break(JavaScriptFrame* frame,
 
   if (!debug_info->CanBreakAtEntry()) {
     SBXCHECK(frame->is_unoptimized_js());
+    // Ensure DebugScope's DebuggableStackFrameIterator selected the breaking
+    // frame so breakpoint conditions cannot evaluate against a caller frame.
+    SBXCHECK_EQ(break_frame_id(), frame->id());
     Tagged<BytecodeArray> active_bytecode =
         debug_info->HasInstrumentedBytecodeArray()
             ? debug_info->DebugBytecodeArray(isolate_)
@@ -2606,6 +2609,9 @@ MaybeHandle<DebugInfo> Debug::EnsureBreakInfo(
       (shared->native() || shared->IsApiFunction())) {
     return {};
   }
+  if (!shared->IsSubjectToDebugging() && !CanBreakAtEntry(shared)) {
+    return {};
+  }
   // Return if we already have the break info for shared.
   Handle<DebugInfo> debug_info_handle;
   if (std::optional<Tagged<DebugInfo>> maybe_debug_info =
@@ -2615,9 +2621,6 @@ MaybeHandle<DebugInfo> Debug::EnsureBreakInfo(
       DCHECK(shared->is_compiled());
       return debug_info_handle;
     }
-  }
-  if (!shared->IsSubjectToDebugging() && !CanBreakAtEntry(shared)) {
-    return {};
   }
   IsCompiledScope is_compiled_scope = shared->is_compiled_scope(isolate_);
   if (!is_compiled_scope.is_compiled() &&

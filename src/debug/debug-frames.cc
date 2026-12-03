@@ -4,6 +4,8 @@
 
 #include "src/debug/debug-frames.h"
 
+#include <algorithm>
+
 #include "src/builtins/accessors.h"
 #include "src/deoptimizer/deoptimizer.h"
 #include "src/execution/frames-inl.h"
@@ -73,12 +75,25 @@ JavaScriptFrame* FrameInspector::javascript_frame() {
 Handle<Object> FrameInspector::GetParameter(int index) {
   if (is_optimized_) return deoptimized_frame_->GetParameter(index);
   DCHECK(IsJavaScript());
-  return handle(javascript_frame()->GetParameter(index), isolate_);
+  JavaScriptFrame* frame = javascript_frame();
+  SBXCHECK_GE(index, 0);
+  SBXCHECK_LT(static_cast<uint32_t>(index),
+              std::max(frame->GetActualArgumentCount(),
+                       frame->ComputeParametersCount()));
+  return handle(frame->GetParameter(index), isolate_);
 }
 
 Handle<Object> FrameInspector::GetExpression(int index) {
-  return is_optimized_ ? deoptimized_frame_->GetExpression(index)
-                       : handle(frame_->GetExpression(index), isolate_);
+  if (is_optimized_) return deoptimized_frame_->GetExpression(index);
+  SBXCHECK(frame_->is_unoptimized_js());
+  UnoptimizedJSFrame* frame = UnoptimizedJSFrame::cast(frame_);
+  // Bound by the BytecodeArray's trusted register_count() in addition to
+  // ComputeExpressionsCount(), because ComputeExpressionsCount() spans down to
+  // sp() and includes alignment padding and outgoing call/API frame slots.
+  SBXCHECK_GE(index, 0);
+  SBXCHECK_LT(index, frame->GetBytecodeArray()->register_count());
+  SBXCHECK_LT(index, frame->ComputeExpressionsCount());
+  return handle(frame->GetExpression(index), isolate_);
 }
 
 Handle<Object> FrameInspector::GetContext() {

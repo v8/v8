@@ -4,7 +4,6 @@
 
 #include "src/debug/debug-scopes.h"
 
-#include <algorithm>
 #include <optional>
 
 #include "src/ast/modules.h"
@@ -15,6 +14,7 @@
 #include "src/objects/js-generator-inl.h"
 #include "src/objects/source-text-module.h"
 #include "src/objects/string-set.h"
+#include "src/sandbox/check.h"
 #include "src/utils/ostreams.h"
 
 namespace v8 {
@@ -941,13 +941,6 @@ bool ScopeIterator::VisitLocals(const Visitor& visitor, Mode mode,
         } else if (var.is_receiver) {
           value = frame_inspector_->GetReceiver();
         } else {
-          JavaScriptFrame* frame = GetFrame();
-          if (frame->is_unoptimized()) {
-            CHECK_GE(index, 0);
-            CHECK_LT(static_cast<uint32_t>(index),
-                     std::max(frame->GetActualArgumentCount(),
-                              frame->ComputeParametersCount()));
-          }
           value = frame_inspector_->GetParameter(index);
         }
         break;
@@ -974,11 +967,6 @@ bool ScopeIterator::VisitLocals(const Visitor& visitor, Mode mode,
             value = isolate_->factory()->tdz_hole_value();
           }
         } else {
-          JavaScriptFrame* frame = GetFrame();
-          if (frame->is_unoptimized()) {
-            CHECK_GE(index, 0);
-            CHECK_LT(index, frame->ComputeExpressionsCount());
-          }
           value = frame_inspector_->GetExpression(index);
           if (IsStaleRegister(*value)) {
             value = isolate_->factory()->optimized_out();
@@ -1084,10 +1072,6 @@ void ScopeIterator::VisitLocalScope(const Visitor& visitor, Mode mode,
         JavaScriptFrame* frame = GetFrame();
         if (!arguments_optimized_out &&
             args_alloc == VariableAllocationInfo::STACK) {
-          if (frame->is_unoptimized()) {
-            CHECK_GE(args_index, 0);
-            CHECK_LT(args_index, frame->ComputeExpressionsCount());
-          }
           Tagged<Object> arguments_value =
               *frame_inspector_->GetExpression(args_index);
           arguments_optimized_out = IsOptimizedOut(arguments_value) ||
@@ -1171,6 +1155,7 @@ bool ScopeIterator::SetLocalVariableValue(DirectHandle<String> variable_name,
             JavaScriptFrame* frame = GetFrame();
             if (!frame->is_unoptimized()) return false;
 
+            SBXCHECK_GE(index, 0);
             frame->SetParameterValue(index, *new_value);
           }
           return true;
@@ -1230,8 +1215,16 @@ bool ScopeIterator::SetLocalVariableValue(DirectHandle<String> variable_name,
             JavaScriptFrame* frame = GetFrame();
             if (!frame->is_unoptimized()) return false;
 
-            CHECK_GE(index, 0);
-            CHECK_LT(index, frame->ComputeExpressionsCount());
+            UnoptimizedJSFrame* unoptimized_frame =
+                UnoptimizedJSFrame::cast(frame);
+            // Bound by the BytecodeArray's trusted register_count() in addition
+            // to ComputeExpressionsCount(), because ComputeExpressionsCount()
+            // spans down to sp() and includes alignment padding and outgoing
+            // call/API frame slots.
+            SBXCHECK_GE(index, 0);
+            SBXCHECK_LT(
+                index, unoptimized_frame->GetBytecodeArray()->register_count());
+            SBXCHECK_LT(index, unoptimized_frame->ComputeExpressionsCount());
             DirectHandle<Object> current_val =
                 frame_inspector_->GetExpression(index);
             if (IsOptimizedOut(*current_val) || IsStaleRegister(*current_val)) {
@@ -1242,7 +1235,7 @@ bool ScopeIterator::SetLocalVariableValue(DirectHandle<String> variable_name,
             if (IsTheHole(*current_val) || IsTdzHole(*current_val)) {
               return false;
             }
-            frame->SetExpression(index, *new_value);
+            unoptimized_frame->SetExpression(index, *new_value);
           }
           return true;
 
