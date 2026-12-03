@@ -25,6 +25,7 @@
 #include "experimental/redline/mutators/explore.h"
 #include "experimental/redline/mutators/fixup.h"
 #include "experimental/redline/mutators/jit_compound.h"
+#include "experimental/redline/mutators/module_mutators.h"
 #include "experimental/redline/mutators/mutator.h"
 #include "experimental/redline/mutators/probing.h"
 #include "experimental/redline/mutators/wasm_insert.h"
@@ -91,6 +92,12 @@ bool Compatible(const Requirements& req, const Builder::Context& ctx) {
       !(ctx.has_arguments || ctx.in_class_field || ctx.in_static_block)) {
     return false;
   }
+  if (req.needs_module && !ctx.in_module) {
+    return false;
+  }
+  if (req.needs_module_top_level && !ctx.in_module_top_level) {
+    return false;
+  }
   return true;
 }
 
@@ -114,6 +121,18 @@ bool IsLexicalDeclaration(const Statement* s) {
     return v->declaration_kind != VariableKind::kVar;
   }
   return s->Is<ClassDeclaration>();
+}
+
+bool IsModuleDeclaration(const Statement* s) {
+  return s != nullptr &&
+         (s->Is<ImportDeclaration>() || s->Is<ExportNamedDeclaration>() ||
+          s->Is<ExportDefaultDeclaration>() || s->Is<ExportAllDeclaration>());
+}
+
+bool IsExportDeclaration(const Statement* s) {
+  return s != nullptr &&
+         (s->Is<ExportNamedDeclaration>() ||
+          s->Is<ExportDefaultDeclaration>() || s->Is<ExportAllDeclaration>());
 }
 
 bool IsDirective(const Statement* s) {
@@ -1662,7 +1681,7 @@ class RemoveMutator final : public Mutator {
          attempt < kRemoveMaxAttempts.AsInt() && !slots.empty(); attempt++) {
       const Builder::Slot& slot = slots[r.Index(slots.size())];
       Statement* s = slot.statement();
-      if (s == nullptr || IsDirective(s)) {
+      if (s == nullptr || IsDirective(s) || IsExportDeclaration(s)) {
         continue;
       }
       // Removing a declaration that later code still uses only produces a
@@ -1797,10 +1816,23 @@ class InsertMutator final : public Mutator {
     }
     if (at_top_) {
       std::vector<Builder::Slot> slots = b.InsertionSlots();
-      for (const Builder::Slot& s : slots) {
-        if (s.owner == b.root()) {
-          slot = s;
-          break;
+      if (b.root()->is_bundle()) {
+        std::vector<Builder::Slot> top_slots;
+        absl::flat_hash_set<const Node*> seen;
+        for (const Builder::Slot& s : slots) {
+          if (s.owner->Is<BundleModule>() && seen.insert(s.owner).second) {
+            top_slots.push_back(s);
+          }
+        }
+        if (!top_slots.empty()) {
+          slot = top_slots[r.Index(top_slots.size())];
+        }
+      } else {
+        for (const Builder::Slot& s : slots) {
+          if (s.owner == b.root()) {
+            slot = s;
+            break;
+          }
         }
       }
       if (!slot.valid()) {
@@ -2465,10 +2497,13 @@ class WrapMutator final : public Mutator {
       Requirements req;
       for (size_t i = 0; i < count; i++) {
         Statement* s = (*slot.list)[slot.index + i];
-        if (IsDirective(s)) {
+        if (IsDirective(s) || IsModuleDeclaration(s)) {
           break;
         }
         Requirements sr = AnalyzeRequirements(s);
+        if (sr.needs_module_top_level) {
+          break;
+        }
         req.needs_function |= sr.needs_function;
         req.needs_async |= sr.needs_async;
         req.needs_generator |= sr.needs_generator;
@@ -2478,6 +2513,8 @@ class WrapMutator final : public Mutator {
         req.needs_arguments |= sr.needs_arguments;
         req.needs_super |= sr.needs_super;
         req.needs_new_target |= sr.needs_new_target;
+        req.needs_module |= sr.needs_module;
+        req.needs_module_top_level |= sr.needs_module_top_level;
         req.has_external_label |= sr.has_external_label;
         run.push_back(s);
       }
@@ -2580,7 +2617,8 @@ class DuplicateMutator final : public Mutator {
          attempt < kDuplicateMaxAttempts.AsInt() && !slots.empty(); attempt++) {
       Builder::Slot slot = slots[r.Index(slots.size())];
       Statement* s = slot.statement();
-      if (s == nullptr || IsDirective(s) || IsLexicalDeclaration(s)) {
+      if (s == nullptr || IsDirective(s) || IsLexicalDeclaration(s) ||
+          IsModuleDeclaration(s)) {
         continue;
       }
       if (s->Is<FunctionDeclaration>()) {
@@ -2876,9 +2914,10 @@ class SpliceMutator final : public Mutator {
           return false;
         }
         auto* s = n->Cast<Statement>();
-        if (IsDirective(s) || s->Is<EmptyStatement>() ||
-            s->Is<BreakStatement>() || s->Is<ContinueStatement>() ||
-            s->Is<ReturnStatement>() || s->Is<DebuggerStatement>()) {
+        if (IsDirective(s) || IsModuleDeclaration(s) ||
+            s->Is<EmptyStatement>() || s->Is<BreakStatement>() ||
+            s->Is<ContinueStatement>() || s->Is<ReturnStatement>() ||
+            s->Is<DebuggerStatement>()) {
           return false;
         }
         // Loop heads (`for (const e of ...)`) are declarations without
@@ -2981,9 +3020,10 @@ class SpliceMutator final : public Mutator {
             break;
           }
           Statement* prev = (*donor_slot.list)[--idx];
-          if (IsDirective(prev) || prev->Is<EmptyStatement>() ||
-              prev->Is<BreakStatement>() || prev->Is<ContinueStatement>() ||
-              prev->Is<ReturnStatement>() || prev->Is<DebuggerStatement>()) {
+          if (IsDirective(prev) || IsModuleDeclaration(prev) ||
+              prev->Is<EmptyStatement>() || prev->Is<BreakStatement>() ||
+              prev->Is<ContinueStatement>() || prev->Is<ReturnStatement>() ||
+              prev->Is<DebuggerStatement>()) {
             continue;
           }
           if (auto* vd = prev->As<VariableDeclaration>()) {
@@ -3194,7 +3234,8 @@ class CombineMutator final : public Mutator {
     std::unique_ptr<Tree> donor_tree = ctx.partner->CopyTree();
     Random donor_rng = r.Fork();
     const size_t max_combine_nodes = MaterialMaxCombineNodes();
-    if (ctx.partner->node_count() > max_combine_nodes) {
+    if (!donor_tree->root()->is_bundle() &&
+        ctx.partner->node_count() > max_combine_nodes) {
       UnwrapTopLevelIIFEs(donor_tree.get());
       if (CountNodes(donor_tree->root()) > max_combine_nodes &&
           !ExtractCompactWindow(donor_tree.get(), max_combine_nodes,
@@ -3204,26 +3245,112 @@ class CombineMutator final : public Mutator {
     }
     Builder donor(donor_tree.get(), &donor_rng, ctx.env);
     fast::Program* donor_root = donor.root();
-    if (donor_root->body.empty()) {
+    std::vector<Statement*> donor_stmts;
+    Scope* donor_scope = nullptr;
+    if (donor_root->is_bundle()) {
+      std::vector<BundleModule*> non_empty;
+      for (BundleModule* mod : donor_root->modules) {
+        if (mod->part_kind != BundlePartKind::kRawModule &&
+            !mod->body.empty()) {
+          non_empty.push_back(mod);
+        }
+      }
+      if (non_empty.empty()) {
+        return false;
+      }
+      BundleModule* chosen = non_empty[r.Index(non_empty.size())];
+      donor_scope = donor.scopes().ScopeOf(chosen);
+      size_t total_nodes = 0;
+      for (Statement* s : chosen->body) {
+        if (IsDirective(s) || s->Is<ImportDeclaration>() ||
+            s->Is<ExportAllDeclaration>() ||
+            s->Is<ExportDefaultDeclaration>()) {
+          continue;
+        }
+        Statement* stmt = s;
+        if (auto* exp = s->As<ExportNamedDeclaration>()) {
+          if (exp->declaration == nullptr) {
+            continue;
+          }
+          stmt = exp->declaration;
+        }
+        size_t n = CountNodes(stmt);
+        if (!donor_stmts.empty() && total_nodes + n > max_combine_nodes) {
+          break;
+        }
+        donor_stmts.push_back(stmt);
+        total_nodes += n;
+      }
+    } else {
+      donor_scope = donor.scopes().root();
+      for (Statement* s : donor_root->body) {
+        if (!IsDirective(s)) {
+          donor_stmts.push_back(s);
+        }
+      }
+    }
+    if (donor_stmts.empty() || donor_scope == nullptr) {
       return false;
     }
-    Requirements req = AnalyzeRequirements(donor_root);
+    Requirements req;
+    for (Statement* s : donor_stmts) {
+      Requirements sr = AnalyzeRequirements(s);
+      req.needs_function |= sr.needs_function;
+      req.needs_async |= sr.needs_async;
+      req.needs_generator |= sr.needs_generator;
+      req.needs_break |= sr.needs_break;
+      req.needs_continue |= sr.needs_continue;
+      req.needs_sloppy |= sr.needs_sloppy;
+      req.needs_arguments |= sr.needs_arguments;
+      req.needs_super |= sr.needs_super;
+      req.needs_new_target |= sr.needs_new_target;
+      req.needs_module |= sr.needs_module;
+      req.needs_module_top_level |= sr.needs_module_top_level;
+      req.has_external_label |= sr.has_external_label;
+    }
+
+    std::vector<Statement*>* dest_list = nullptr;
+    Node* dest_owner = nullptr;
+    bool dest_strict = false;
+    bool dest_in_module = false;
+    if (b.root()->is_bundle()) {
+      std::vector<BundleModule*> js_mods;
+      for (BundleModule* mod : b.root()->modules) {
+        if (mod->part_kind != BundlePartKind::kRawModule) {
+          js_mods.push_back(mod);
+        }
+      }
+      if (js_mods.empty()) {
+        return false;
+      }
+      BundleModule* target_mod = js_mods[r.Index(js_mods.size())];
+      dest_list = &target_mod->body;
+      dest_owner = target_mod;
+      dest_strict = target_mod->strict;
+      dest_in_module = target_mod->part_kind != BundlePartKind::kScript;
+    } else {
+      dest_list = &b.root()->body;
+      dest_owner = b.root();
+      dest_strict = b.root()->strict;
+    }
+
     Tree* t = b.tree();
-    if (b.focus_subtree() != nullptr || r.Chance(kCombineIifeChance())) {
+    if (!req.needs_module_top_level &&
+        (b.focus_subtree() != nullptr || r.Chance(kCombineIifeChance()))) {
       // IIFE: `(function() { <donor> })();` at a random insertion slot.
       Builder::Slot slot;
       bool found = false;
       for (int i = 0; i < kCombineSlotAttempts.AsInt(); i++) {
         slot = (b.focus_subtree() == nullptr &&
                 r.Chance(kCombineIifeAtEndChance()))
-                   ? Builder::Slot{&b.root()->body, b.root()->body.size(),
-                                   b.root()}
+                   ? Builder::Slot{dest_list, dest_list->size(), dest_owner}
                    : b.RandomInsertionSlot();
         if (!slot.valid()) {
           return false;
         }
         Builder::Context c = b.ContextAtSlot(slot);
-        if (!req.needs_sloppy || !c.strict) {
+        if ((!req.needs_sloppy || !c.strict) &&
+            (!req.needs_module || c.in_module)) {
           found = true;
           break;
         }
@@ -3232,18 +3359,21 @@ class CombineMutator final : public Mutator {
         return false;
       }
       std::vector<Statement*> body;
-      body.reserve(donor_root->body.size());
-      for (Statement* s : donor_root->body) {
+      body.reserve(donor_stmts.size());
+      for (Statement* s : donor_stmts) {
         body.push_back(t->Clone(s));
       }
-      Expression* fn = mk::Function(t, "", {}, std::move(body));
+      Expression* fn = mk::Function(t, "", {}, std::move(body),
+                                    /*is_async=*/req.needs_async);
       b.Insert(slot, mk::ExprStmt(t, mk::Call(t, fn, {})));
-      ctx.detail = StringPrintf("combined as IIFE (%zu statements)",
-                                donor_root->body.size());
+      ctx.detail =
+          StringPrintf("combined as IIFE (%zu statements)", donor_stmts.size());
       return true;
     }
     // Flat merge into the top level, renaming clashing top-level bindings.
-    if (req.needs_sloppy && b.root()->strict) {
+    if ((req.needs_sloppy && dest_strict) ||
+        (req.needs_module && !dest_in_module) ||
+        (req.needs_async && !dest_in_module) || req.needs_module_top_level) {
       return false;
     }
     ScopeAnalysis& donor_scopes = donor.scopes();
@@ -3252,8 +3382,9 @@ class CombineMutator final : public Mutator {
         b.scopes().all_names();
     int renamed = 0;
     std::vector<Binding*> clashing;
-    for (Binding* binding : donor_scopes.root()->bindings) {
-      if (dest_names.count(binding->name)) {
+    for (Binding* binding : donor_scope->bindings) {
+      if (binding->kind != BindingKind::kImport &&
+          dest_names.count(binding->name)) {
         clashing.push_back(binding);
       }
     }
@@ -3262,26 +3393,23 @@ class CombineMutator final : public Mutator {
       renamed++;
     }
     std::vector<Statement*> statements;
-    for (Statement* s : donor_root->body) {
-      if (IsDirective(s)) {
-        continue;
-      }
+    statements.reserve(donor_stmts.size());
+    for (Statement* s : donor_stmts) {
       statements.push_back(t->Clone(s));
     }
     if (statements.empty()) {
       return false;
     }
-    std::vector<Statement*>& dest = b.root()->body;
     size_t first = 0;
-    while (first < dest.size() && IsDirective(dest[first])) {
+    while (first < dest_list->size() && IsDirective((*dest_list)[first])) {
       first++;
     }
-    size_t index =
-        r.Chance(kCombineFlatAtEndChance())
-            ? dest.size()
-            : static_cast<size_t>(r.Range(static_cast<int64_t>(first),
-                                          static_cast<int64_t>(dest.size())));
-    Builder::Slot slot{&dest, index, b.root()};
+    size_t index = r.Chance(kCombineFlatAtEndChance())
+                       ? dest_list->size()
+                       : static_cast<size_t>(
+                             r.Range(static_cast<int64_t>(first),
+                                     static_cast<int64_t>(dest_list->size())));
+    Builder::Slot slot{dest_list, index, dest_owner};
     b.InsertAll(slot, statements);
     ctx.detail = StringPrintf("combined flat (%zu statements, %d renamed)",
                               statements.size(), renamed);
@@ -4427,13 +4555,18 @@ class CallSiteStressMutator final : public Mutator {
       }
       push(Pattern::kDeoptRetier, kCallSiteStressDeoptRetierWeight());
     }
-    const bool focus_allows_helper = b.focus_subtree() == nullptr ||
-                                     b.focus_subtree() == b.root() ||
-                                     HasTopLevelNearStackHelper(b);
-    if (focus_allows_helper && !b.root()->body.empty() &&
-        b.scopes().root()->Lookup("RangeError") == nullptr &&
-        !IsInsideWorkerCallback(b, site.call) && CanRunInSyncArrow(site.call)) {
-      push(Pattern::kStackLimit, kCallSiteStressStackLimitWeight());
+    if (b.root()->is_bundle()) {
+      // Top-level near-stack helper checks and insertion assume Program::body.
+    } else {
+      const bool focus_allows_helper = b.focus_subtree() == nullptr ||
+                                       b.focus_subtree() == b.root() ||
+                                       HasTopLevelNearStackHelper(b);
+      if (focus_allows_helper && !b.root()->body.empty() &&
+          b.scopes().root()->Lookup("RangeError") == nullptr &&
+          !IsInsideWorkerCallback(b, site.call) &&
+          CanRunInSyncArrow(site.call)) {
+        push(Pattern::kStackLimit, kCallSiteStressStackLimitWeight());
+      }
     }
     if (has_object_target) {
       push(Pattern::kReentrant, kCallSiteStressReentrantWeight());
@@ -4719,6 +4852,7 @@ std::unique_ptr<MutatorSet> MutatorSet::CreateDefault() {
   add(std::make_unique<WasmJsDriveMutator>());
   add(std::make_unique<WasmModuleEditMutator>());
   add(std::make_unique<WasmInvalidMutator>());
+  add(std::make_unique<ModuleGraphMutator>());
   std::string error;
   if (!set->SetSelector(
           std::make_unique<WeightedSelector<Mutator>>(
@@ -5026,9 +5160,33 @@ std::unique_ptr<fast::Tree> ApplyFocusTierUp(const redline::Program& parent,
   std::unique_ptr<Tree> tree = parent.CopyTree();
   Builder builder(tree.get(), &rng, &env);
   Tree* t = builder.tree();
+  Builder::Slot default_end_slot;
+  if (t->root()->is_bundle()) {
+    Node* target_node = t->FindNode(target.body_id);
+    for (Node* n = target_node; n != nullptr; n = builder.ParentOf(n)) {
+      if (auto* mod = n->As<BundleModule>()) {
+        if (mod->part_kind != BundlePartKind::kRawModule) {
+          default_end_slot = {&mod->body, mod->body.size(), mod};
+        }
+        break;
+      }
+    }
+    if (!default_end_slot.valid()) {
+      for (auto it = t->root()->modules.rbegin();
+           it != t->root()->modules.rend(); ++it) {
+        if ((*it)->part_kind != BundlePartKind::kRawModule) {
+          default_end_slot = {&(*it)->body, (*it)->body.size(), *it};
+          break;
+        }
+      }
+    }
+  } else {
+    default_end_slot = {&t->root()->body, t->root()->body.size(), t->root()};
+  }
   // Append warm-up and optimization calls for a top-level function declaration.
-  if (target.is_top_level_decl && !target.name.empty()) {
-    Builder::Slot end_slot{&t->root()->body, t->root()->body.size(), t->root()};
+  if (target.is_top_level_decl && !target.name.empty() &&
+      default_end_slot.valid()) {
+    Builder::Slot end_slot = default_end_slot;
     GenContext gen = MakeGenContext(builder, end_slot, generators, env);
     bool visible_as_fn = false;
     for (const Variable& v : gen.visible) {
@@ -5097,7 +5255,10 @@ std::unique_ptr<fast::Tree> ApplyFocusTierUp(const redline::Program& parent,
     }
   }
   if (!slot.valid()) {
-    slot = Builder::Slot{&t->root()->body, t->root()->body.size(), t->root()};
+    slot = default_end_slot;
+  }
+  if (!slot.valid()) {
+    return nullptr;
   }
   GenContext gen = MakeGenContext(builder, slot, generators, env);
   if (!jit_opt->Applicable(gen)) {

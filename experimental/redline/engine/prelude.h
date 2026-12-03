@@ -161,6 +161,10 @@ class OnDemandPrelude {
 // same text.
 std::unique_ptr<OnDemandPrelude> MakeOnDemandPrelude(std::string_view prelude);
 
+// Prepends `prelude` (plus a newline) in front of `program`, wrapping
+// `prelude` in a `// JS_BUNDLE_SCRIPT` section when `program` is a `--bundle`.
+std::string PrependPrelude(std::string_view prelude, std::string_view program);
+
 // The script that the target runs for `program`. Without a prelude, it is
 // the program. Else it is the prelude, a new line and the program. With
 // `on_demand` (can be nullptr), it has only the part of the prelude for the
@@ -206,6 +210,7 @@ class ScriptTree {
   }
 
   std::unique_ptr<fast::Tree> tree_;
+  bool is_bundle_ = false;
   size_t prelude_statements_ = 0;
   // The parser gives the ids in the order of the source text, and the root
   // has id 0. The nodes of the prelude have lower ids than this id. The

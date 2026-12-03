@@ -195,8 +195,17 @@ void Builder::ForEachStatementList(Node* start, F&& f) {
   Walk(start, [&](Node* node) {
     switch (node->kind) {
       case NodeKind::kProgram:
-        f(&node->Cast<Program>()->body, node);
+        if (!node->Cast<Program>()->is_bundle()) {
+          f(&node->Cast<Program>()->body, node);
+        }
         break;
+      case NodeKind::kBundleModule: {
+        auto* mod = node->Cast<BundleModule>();
+        if (mod->part_kind != BundlePartKind::kRawModule) {
+          f(&mod->body, mod);
+        }
+        break;
+      }
       case NodeKind::kBlockStatement:
         f(&node->Cast<BlockStatement>()->body, node);
         break;
@@ -241,6 +250,14 @@ Builder::Slot Builder::RandomInsertionSlot() {
   std::vector<Slot> slots = InsertionSlots();
   if (slots.empty()) {
     if (focus_root_ != nullptr) {
+      return Slot{};
+    }
+    if (tree_->root()->is_bundle()) {
+      for (BundleModule* mod : tree_->root()->modules) {
+        if (mod->part_kind != BundlePartKind::kRawModule) {
+          return Slot{&mod->body, 0, mod};
+        }
+      }
       return Slot{};
     }
     return Slot{&tree_->root()->body, 0, tree_->root()};
@@ -527,7 +544,16 @@ ExpressionRole Builder::RoleOf(Node* node) {
     case NodeKind::kBreakStatement:
     case NodeKind::kContinueStatement:
     case NodeKind::kCatchClause:  // the parameter
+    case NodeKind::kImportDeclaration:
+    case NodeKind::kImportSpecifier:
+    case NodeKind::kImportAttribute:
+    case NodeKind::kExportNamedDeclaration:
+    case NodeKind::kExportSpecifier:
+    case NodeKind::kExportAllDeclaration:
       return ExpressionRole::kNotReplaceable;
+    case NodeKind::kExportDefaultDeclaration:
+      return node->IsExpression() ? ExpressionRole::kValue
+                                  : ExpressionRole::kNotReplaceable;
     case NodeKind::kTaggedTemplateExpression:
       if (parent->Cast<TaggedTemplateExpression>()->quasi == node) {
         return ExpressionRole::kNotReplaceable;
@@ -658,6 +684,22 @@ Builder::Context Builder::ContextAt(Node* node) {
           c.strict = c.strict || n->Cast<Program>()->strict;
         }
         break;
+      case NodeKind::kBundleModule: {
+        auto* mod = n->Cast<BundleModule>();
+        if (mod->part_kind != BundlePartKind::kScript) {
+          c.in_module = true;
+          c.strict = true;
+          if (!code_boundary) {
+            c.in_async = true;
+            if (child == node && ParentOf(node) == mod) {
+              c.in_module_top_level = true;
+            }
+          }
+        } else if (!code_boundary) {
+          c.strict = c.strict || mod->strict;
+        }
+        break;
+      }
       case NodeKind::kForStatement:
       case NodeKind::kWhileStatement:
       case NodeKind::kDoWhileStatement:
@@ -773,6 +815,13 @@ Builder::Context Builder::ContextAtSlot(const Slot& slot) {
   // inside that loop/switch, and ContextAt() deliberately ignores the
   // node's own loop markers.
   Context c = ContextAt(slot.owner);
+  if (slot.owner->kind == NodeKind::kBundleModule &&
+      slot.owner->Cast<BundleModule>()->part_kind != BundlePartKind::kScript) {
+    c.in_module = true;
+    c.in_module_top_level = true;
+    c.in_async = true;
+    c.strict = true;
+  }
   if (slot.owner->kind == NodeKind::kSwitchCase) {
     c.in_switch = true;
   }
@@ -1444,6 +1493,15 @@ JsType Builder::GuessBindingType(const Binding* binding, int depth) {
       return JsType::kError;
     case BindingKind::kImplicit:
       return JsType::kObject;  // arguments
+    case BindingKind::kImport:
+      if (binding->declaration != nullptr) {
+        if (auto* spec = binding->declaration->As<ImportSpecifier>()) {
+          if (spec->spec_kind == ImportSpecifierKind::kNamespace) {
+            return JsType::kObject;
+          }
+        }
+      }
+      return JsType::kUnknown;
     case BindingKind::kParameter: {
       if (binding->identifier != nullptr) {
         Node* id_parent = ParentOf(binding->identifier);

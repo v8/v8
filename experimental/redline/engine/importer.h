@@ -25,6 +25,9 @@ struct ImportOptions {
   std::string root;
   // Nesting limit for inlined files that load other files.
   int max_depth = 4;
+  // Allow `--bundle` inputs, `.mjs` files (recursively bundled into
+  // `BundleModule`s), and Test262 `flags: [module]` tests.
+  bool allow_modules = false;
 };
 
 struct ImportInfo {

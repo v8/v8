@@ -27,6 +27,8 @@ struct Requirements {
   bool needs_new_target = false;
   bool has_external_label = false;
   bool has_lexical_declaration = false;
+  bool needs_module_top_level = false;
+  bool needs_module = false;
   // Lists labels declared by `node` outside nested functions.
   std::vector<std::string_view> declared_labels;
 };

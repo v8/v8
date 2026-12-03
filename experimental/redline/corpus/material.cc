@@ -1428,6 +1428,7 @@ bool UnwrapTopLevelIIFEs(fast::Tree* tree) {
     if (req.needs_function || req.needs_async || req.needs_generator ||
         req.needs_break || req.needs_continue || req.needs_this ||
         req.needs_arguments || req.needs_super || req.needs_new_target ||
+        req.needs_module || req.needs_module_top_level ||
         req.has_external_label || (req.needs_sloppy && tree->root()->strict)) {
       new_body.push_back(stmt);
       continue;

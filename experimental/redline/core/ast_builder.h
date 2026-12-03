@@ -31,6 +31,8 @@ using fast::BinaryOp;
 using fast::BlockStatement;
 using fast::BooleanLiteral;
 using fast::BreakStatement;
+using fast::BundleModule;
+using fast::BundlePartKind;
 using fast::CallExpression;
 using fast::ChainExpression;
 using fast::ClassDeclaration;
@@ -39,6 +41,10 @@ using fast::ConditionalExpression;
 using fast::ContinueStatement;
 using fast::DoWhileStatement;
 using fast::EmptyStatement;
+using fast::ExportAllDeclaration;
+using fast::ExportDefaultDeclaration;
+using fast::ExportNamedDeclaration;
+using fast::ExportSpecifier;
 using fast::Expression;
 using fast::ExpressionStatement;
 using fast::ForInStatement;
@@ -48,6 +54,12 @@ using fast::FunctionDeclaration;
 using fast::FunctionExpression;
 using fast::Identifier;
 using fast::IfStatement;
+using fast::ImportAttribute;
+using fast::ImportDeclaration;
+using fast::ImportExpression;
+using fast::ImportPhase;
+using fast::ImportSpecifier;
+using fast::ImportSpecifierKind;
 using fast::LabeledStatement;
 using fast::LogicalExpression;
 using fast::LogicalOp;
@@ -100,6 +112,10 @@ RegExpLiteral* RegExp(Tree* t, std::string_view pattern,
 WasmBytesLiteral* WasmBytes(Tree* t, std::vector<uint8_t> bytes);
 ThisExpression* This(Tree* t);
 MetaProperty* NewTarget(Tree* t);
+MetaProperty* ImportMeta(Tree* t);
+ImportExpression* DynImport(Tree* t, Expression* source,
+                            Expression* options = nullptr,
+                            bool is_defer = false, bool is_source = false);
 TemplateLiteral* Template(Tree* t, std::vector<std::string_view> strings,
                           std::vector<Expression*> expressions);
 
@@ -216,6 +232,31 @@ BreakStatement* Break(Tree* t, std::string_view label = {});
 ContinueStatement* Continue(Tree* t, std::string_view label = {});
 LabeledStatement* Labeled(Tree* t, std::string_view label, Statement* body);
 EmptyStatement* Empty(Tree* t);
+
+// Modules.
+BundleModule* BundleMod(Tree* t, BundlePartKind kind, std::string_view name,
+                        std::vector<Statement*> body, bool strict = true);
+BundleModule* RawBundleMod(Tree* t, std::string_view name,
+                           std::string_view raw_text);
+ImportAttribute* ImportAttr(Tree* t, std::string_view key,
+                            std::string_view value);
+ImportSpecifier* ImportSpec(Tree* t, ImportSpecifierKind kind,
+                            std::string_view local,
+                            std::string_view imported = {});
+ExportSpecifier* ExportSpec(Tree* t, std::string_view local,
+                            std::string_view exported = {});
+ImportDeclaration* ImportDecl(Tree* t, std::vector<ImportSpecifier*> specifiers,
+                              std::string_view source,
+                              ImportPhase phase = ImportPhase::kEvaluation,
+                              std::vector<ImportAttribute*> attributes = {});
+ExportNamedDeclaration* ExportNamed(
+    Tree* t, Statement* declaration,
+    std::vector<ExportSpecifier*> specifiers = {}, std::string_view source = {},
+    std::vector<ImportAttribute*> attributes = {});
+ExportDefaultDeclaration* ExportDefault(Tree* t, Node* declaration);
+ExportAllDeclaration* ExportAll(Tree* t, std::string_view exported,
+                                std::string_view source,
+                                std::vector<ImportAttribute*> attributes = {});
 
 // Sets the source position of every node in `node`'s subtree to
 // [anchor, anchor] so that textual-order based analyses (TDZ

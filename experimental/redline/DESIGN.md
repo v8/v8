@@ -256,6 +256,8 @@ The `js-inline` mode (`js_inline_weight` defaults to 0) exercises JS-to-Wasm and
 REPRL resets also leave `d8.test.FastCAPI` call counters unchanged, so drivers do not read those counters.
 `WasmModuleEdit` has weight 0 by default and applies custom metadata, `stringref`, and subtyping gap edits to one `WasmBytesLiteral` module.
 Each candidate passes full `AnalyzeModule` validation.
+`ModuleGraph` (`mutators/module_mutators.h`) has weight 0 by default and mutates multi-part `d8 --bundle` ES module graphs.
+`DynamicImport` (`generators/module_generators.h`) has weight 0 by default and generates dynamic `import()` calls with optional import attributes.
 `redline mutate --list` shows the mutators and generators with their weights. A weight of 0 disables a mutator or a generator.
 
 One link of the chain works like this:
@@ -537,7 +539,7 @@ With one test, `dataflow` can remove a group of prelude statements that the prog
 - The minimized script goes to `NAME.repro.js`, after two comment lines: the signature and the d8 command. The d8 command has absolute paths. d8 runs this file without the prelude.
 - Then Redline removes the d8 flags that `NAME.repro.js` does not need. It removes chunks of halving size from the flags of the target, down to single flags.
   A list of flags passes if the script crashes with the signature in each of `crash_flag_runs` fresh plain d8 processes.
-  `--allow-natives-syntax` stays if the script calls a runtime function with `%`. A flag that the script needs to parse stays, because the script cannot crash without it.
+  `--allow-natives-syntax` stays if the script calls a runtime function with `%`. `--bundle` stays if the script uses `d8 --bundle` markers. A flag that the script needs to parse stays, because the script cannot crash without it.
   `--single-threaded` and `--random-seed` always stay, because they make a plain d8 run more deterministic. `--stress-runs` and `--fuzzing` also always stay.
   The search stops after `crash_flag_processes` processes or `crash_flag_budget_sec`, and 0 for one of them turns it off.
   The report gives the result in `repro_flags`, and the d8 command of `NAME.repro.js` uses it.
@@ -719,6 +721,7 @@ Each preset selects `rarity`, `rarity-partner` and `adaptive`. Without a preset,
 | `parser` | none | class, destructuring, arrow, template, label, `using`, `eval` and `with` generators, and `Splice` and `Combine` |
 | `builtins` | random flags from the `runtime` profile | discovered-API, builtin-call, method-call, string, typed-array, collection and worker generators |
 | `wasm` | random flags from the `fuzzilli-wasm` profile | `WasmModule`, `V8WasmModule`, JIT, OSR, and typed-array generators, plus `WasmInsert`, `WasmJsDrive`, `WasmModuleEdit`, and `WasmInvalid` |
+| `modules` | `--bundle --js-defer-import-eval --js-import-bytes --future`, and random flags from the `fuzzilli` profile | `ModuleGraph`, `DynamicImport`, async, promise, JIT, object, class and closure generators |
 
 The `WasmModule` generator builds WebAssembly modules that are valid by construction.
 It stores the bytes of each module in one `WasmBytesLiteral` leaf node, so generic mutators and reducers do not change single bytes.
@@ -750,11 +753,11 @@ Also, the AST of V8 lives in a Zone that belongs to an Isolate.
 
 ### 9.2 Parser, printer and syntax oracle
 
-- The parser (`fast/parser.cc`) is a recursive-descent parser for scripts: ES2024, plus the V8 extensions that tests use. It does not parse modules.
+- The parser (`fast/parser.cc`) is a recursive-descent parser for scripts, ES modules and `d8 --bundle` multi-part bundles: ES2024, plus the V8 extensions that tests use.
 - The parser does not report early errors that keep the tree shape, for example duplicate declarations. V8 is the validity oracle instead.
   The parser must reject what FAST cannot represent, and it must never make a tree that prints to a program with a different meaning.
 - The printer (`fast/printer.cc`) always writes semicolons. Its output parses back to a tree that prints to the same text.
-- The syntax oracle (`SyntaxChecker` in `base/v8_runtime.h`) compiles a script but never runs it. The target executes each program.
+- The syntax oracle (`SyntaxChecker` in `base/v8_runtime.h`) compiles a script, an ES module or each part of a `d8 --bundle` program, and never runs it. The target executes each program.
 
 ### 9.3 Scope analysis and the Builder
 

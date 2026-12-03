@@ -35,8 +35,14 @@ class SyntaxChecker {
 
   // Compiles `source` as a classic script (no execution). Returns true if V8
   // accepts it; otherwise `message` receives V8's SyntaxError message with
-  // line and column.
+  // line and column. If `source` starts with a `--bundle` marker line, checks
+  // each script, module, and raw module part in the bundle.
   bool Accepts(std::string_view source, std::string* message);
+
+  // Compiles `source` as an ES module (no execution). Returns true if V8
+  // accepts it. Otherwise `message` gets V8's SyntaxError message with line
+  // and column.
+  bool AcceptsModule(std::string_view source, std::string* message);
 
   // Checks WebAssembly module bytes with V8. Writes the error text to
   // `message` when the check fails. Set `js_string_builtins` to pass the

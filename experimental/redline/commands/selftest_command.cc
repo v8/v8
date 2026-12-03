@@ -40,6 +40,7 @@
 #include "experimental/redline/commands/command.h"
 #include "experimental/redline/commands/flags_command.h"
 #include "experimental/redline/commands/selftest_checker.h"
+#include "experimental/redline/commands/selftest_modules.h"
 #include "experimental/redline/commands/selftest_selection.h"
 #include "experimental/redline/commands/selftest_v8_wasm_gen.h"
 #include "experimental/redline/commands/selftest_wasm_builtins.h"
@@ -7178,6 +7179,7 @@ int RunSelftest(const Flags& flags) {
   RunBundleStepChecks(&checker);
   RunNodeKindChecks(&checker);
   RunPresetChecks(&checker);
+  RunModulesOfflineChecks(&checker);
   // Run before `RunSelectionChecks`, which compiles Wasm via the public API
   // and leaves live native modules in V8.
   RunWasmTypingChecks(&checker);
@@ -7648,6 +7650,7 @@ int RunSelftest(const Flags& flags) {
   RunImportAllCheck(&checker, target);
   RunIsolateRespawnTargetChecks(&checker, target);
   RunImportTimeoutTargetCheck(&checker, target);
+  RunModulesExecutionChecks(&checker, target);
 
   printf("selftest: %d passed, %d failed\n", checker.passed(),
          checker.failed());

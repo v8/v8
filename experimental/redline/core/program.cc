@@ -44,12 +44,23 @@ std::shared_ptr<Program> Program::FromTree(std::unique_ptr<fast::Tree> tree,
   return program;
 }
 
+namespace {
+
+std::unique_ptr<fast::Tree> ParseProgramSource(std::string_view source,
+                                               fast::ParseError* error) {
+  if (fast::StartsWithBundleMarker(source)) {
+    return fast::Parser::ParseBundle(source, fast::ParseOptions(), error);
+  }
+  return fast::Parser::ParseScript(source, fast::ParseOptions(), error);
+}
+
+}  // namespace
+
 // static
 std::shared_ptr<Program> Program::Parse(std::string_view source,
                                         Lineage lineage, std::string* error) {
   fast::ParseError parse_error;
-  std::unique_ptr<fast::Tree> tree =
-      fast::Parser::ParseScript(source, fast::ParseOptions(), &parse_error);
+  std::unique_ptr<fast::Tree> tree = ParseProgramSource(source, &parse_error);
   if (tree == nullptr) {
     if (error != nullptr) {
       *error = parse_error.message;
@@ -63,8 +74,7 @@ const fast::Tree& Program::EnsureTree() const {
   std::scoped_lock<std::mutex> lock(tree_mutex_);
   if (tree_ == nullptr) {
     fast::ParseError parse_error;
-    tree_ =
-        fast::Parser::ParseScript(source_, fast::ParseOptions(), &parse_error);
+    tree_ = ParseProgramSource(source_, &parse_error);
     if (tree_ == nullptr) {
       Fatal("Program::EnsureTree: failed to parse stored source: %s",
             parse_error.message.c_str());
@@ -91,8 +101,7 @@ const fast::ScopeAnalysis& Program::scopes() const {
   std::scoped_lock<std::mutex> lock(tree_mutex_);
   if (tree_ == nullptr) {
     fast::ParseError parse_error;
-    tree_ =
-        fast::Parser::ParseScript(source_, fast::ParseOptions(), &parse_error);
+    tree_ = ParseProgramSource(source_, &parse_error);
     if (tree_ == nullptr) {
       Fatal("Program::scopes: failed to parse stored source: %s",
             parse_error.message.c_str());

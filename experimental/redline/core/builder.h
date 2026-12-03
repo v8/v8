@@ -228,6 +228,8 @@ class Builder {
     bool has_super_class = false;
     bool in_static_block = false;
     bool in_class_field = false;
+    bool in_module = false;            // inside an ES module
+    bool in_module_top_level = false;  // direct child of a module root
     bool has_this = true;        // `this` meaningful (always syntactically ok)
     bool has_arguments = false;  // inside a non-arrow function
     std::vector<std::string_view> labels;  // enclosing labels

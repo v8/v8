@@ -118,3 +118,8 @@ WasmInvalid	1	3c1110bad16d326d		noop
 WasmInvalid	2	3c1110bad16d326d		noop
 WasmInvalid	3	3c1110bad16d326d		noop
 WasmInvalid	4	3c1110bad16d326d		noop
+ModuleGraph	0	cb4a4b4f0d225b57	synthesized 2-module bundle	// JS_BUNDLE_MODULE:m0.mjs export let m_val = 23; export function m_fn
+ModuleGraph	1	507c48d513416519	synthesized 2-module bundle	// JS_BUNDLE_MODULE:m0.mjs try {   let m = new Map([[1, 'a']]); } catc
+ModuleGraph	2	15aeface13cd4355	synthesized 2-module bundle	// JS_BUNDLE_MODULE:m0.mjs export let m_val = 38; export function m_fn
+ModuleGraph	3	70b59d3b44a09e2e	synthesized 2-module bundle	// JS_BUNDLE_MODULE:m0.mjs export let m_val = 26; export function m_fn
+ModuleGraph	4	c405b34df8df97f4	synthesized 2-module bundle	// JS_BUNDLE_MODULE:m0.mjs export let m_val = 6; export function m_fn(

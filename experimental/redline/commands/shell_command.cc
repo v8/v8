@@ -781,7 +781,7 @@ class Shell {
 
   bool Exec(const std::string& source, Execution* execution,
             uint64_t timeout_us = 0) {
-    std::string script = prelude_.empty() ? source : prelude_ + "\n" + source;
+    std::string script = PrependPrelude(prelude_, source);
     std::string error;
     if (timeout_us == 0) {
       timeout_us = runner_->options().timeout_us;

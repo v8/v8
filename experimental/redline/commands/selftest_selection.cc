@@ -1504,13 +1504,33 @@ struct UngeneratedKind {
 };
 const UngeneratedKind kUngeneratedKinds[] = {
     {"Program", "the root of every tree, never inside generated code"},
+    {"BundleModule",
+     "container node inside --bundle programs, synthesized by ModuleGraph"},
+    {"ImportAttribute",
+     "static import attribute clause (`with { ... }`) on module declarations, "
+     "synthesized by ModuleGraph"},
+    {"ImportDeclaration",
+     "static module import declaration at module top level, synthesized by "
+     "ModuleGraph"},
+    {"ImportSpecifier",
+     "binding specifier inside an ImportDeclaration, synthesized by "
+     "ModuleGraph"},
+    {"ExportNamedDeclaration",
+     "static named export declaration at module top level, synthesized by "
+     "ModuleGraph"},
+    {"ExportSpecifier",
+     "binding specifier inside an ExportNamedDeclaration, synthesized by "
+     "ModuleGraph"},
+    {"ExportDefaultDeclaration",
+     "static default export declaration at module top level, synthesized by "
+     "ModuleGraph"},
+    {"ExportAllDeclaration",
+     "static re-export namespace declaration at module top level, synthesized "
+     "by ModuleGraph"},
     {"EmptyStatement", "`;` has no behaviour to test"},
     {"DebuggerStatement",
      "`debugger;` does nothing without an attached debugger, and d8 runs "
      "without one"},
-    {"ImportExpression",
-     "import() loads module files, and a fuzzed program is one script without "
-     "modules"},
 };
 
 // Which node kinds appear in the code of any generator.

@@ -76,6 +76,9 @@ class Printer {
         case NodeKind::kProgram:
           PrintProgram(node->Cast<Program>());
           break;
+        case NodeKind::kBundleModule:
+          PrintBundleModule(node->Cast<BundleModule>());
+          break;
         case NodeKind::kVariableDeclarator:
           PrintDeclarator(node->Cast<VariableDeclarator>());
           break;
@@ -98,6 +101,15 @@ class Printer {
           break;
         case NodeKind::kTemplateElement:
           Emit(node->Cast<TemplateElement>()->raw);
+          break;
+        case NodeKind::kImportAttribute:
+          PrintImportAttribute(node->Cast<ImportAttribute>());
+          break;
+        case NodeKind::kImportSpecifier:
+          PrintImportSpecifier(node->Cast<ImportSpecifier>());
+          break;
+        case NodeKind::kExportSpecifier:
+          PrintExportSpecifier(node->Cast<ExportSpecifier>());
           break;
         default:
           Emit("/* ? */");
@@ -167,6 +179,8 @@ class Printer {
       case NodeKind::kContinueStatement:
       case NodeKind::kEmptyStatement:
       case NodeKind::kDebuggerStatement:
+      case NodeKind::kImportDeclaration:
+      case NodeKind::kExportAllDeclaration:
         return true;
       default:
         return false;
@@ -185,8 +199,54 @@ class Printer {
 
   // --- program & statements ---
 
+  void PrintBundleModule(const BundleModule* mod) {
+    SpanScope span(this, mod);
+    switch (mod->part_kind) {
+      case BundlePartKind::kScript:
+        Emit("// JS_BUNDLE_SCRIPT\n");
+        break;
+      case BundlePartKind::kModule:
+        Emit("// JS_BUNDLE_MODULE:");
+        Emit(mod->name);
+        Emit('\n');
+        break;
+      case BundlePartKind::kEntrypoint:
+        Emit("// JS_BUNDLE_MODULE_ENTRYPOINT");
+        if (!mod->name.empty()) {
+          Emit(':');
+          Emit(mod->name);
+        }
+        Emit('\n');
+        break;
+      case BundlePartKind::kRawModule:
+        Emit("// JS_BUNDLE_MODULE:");
+        Emit(mod->name);
+        Emit('\n');
+        Emit(mod->raw_text);
+        if (!mod->raw_text.empty() && mod->raw_text.back() != '\n') {
+          Emit('\n');
+        }
+        return;
+    }
+    for (size_t i = 0; i < mod->body.size(); i++) {
+      if (i > 0) {
+        Newline();
+      }
+      PrintStatement(mod->body[i]);
+    }
+    if (!mod->body.empty()) {
+      Emit('\n');
+    }
+  }
+
   void PrintProgram(const Program* program) {
     SpanScope span(this, program);
+    if (program->is_bundle()) {
+      for (const BundleModule* mod : program->modules) {
+        PrintBundleModule(mod);
+      }
+      return;
+    }
     for (size_t i = 0; i < program->body.size(); i++) {
       if (i > 0) {
         Newline();
@@ -505,11 +565,193 @@ class Printer {
       case NodeKind::kClassDeclaration:
         PrintClass(statement->Cast<ClassDeclaration>(), statement);
         break;
+      case NodeKind::kImportDeclaration:
+        PrintImportDeclaration(statement->Cast<ImportDeclaration>());
+        break;
+      case NodeKind::kExportNamedDeclaration:
+        PrintExportNamedDeclaration(statement->Cast<ExportNamedDeclaration>());
+        break;
+      case NodeKind::kExportDefaultDeclaration:
+        PrintExportDefaultDeclaration(
+            statement->Cast<ExportDefaultDeclaration>());
+        break;
+      case NodeKind::kExportAllDeclaration:
+        PrintExportAllDeclaration(statement->Cast<ExportAllDeclaration>());
+        break;
       default:
         Emit("/* unknown statement */;");
         break;
     }
     EmitTrailingNodeId(statement);
+  }
+
+  void PrintModuleExportName(const Expression* name) {
+    if (name->Is<StringLiteral>()) {
+      PrintStringLiteral(name->Cast<StringLiteral>());
+    } else {
+      Emit(name->Cast<Identifier>()->name);
+    }
+  }
+
+  void PrintImportAttribute(const ImportAttribute* attr) {
+    SpanScope span(this, attr);
+    PrintModuleExportName(attr->key);
+    Emit(": ");
+    PrintStringLiteral(attr->value);
+  }
+
+  void PrintImportAttributes(const std::vector<ImportAttribute*>& attrs) {
+    if (attrs.empty()) {
+      return;
+    }
+    Emit(" with { ");
+    for (size_t i = 0; i < attrs.size(); i++) {
+      if (i > 0) {
+        Emit(", ");
+      }
+      PrintImportAttribute(attrs[i]);
+    }
+    Emit(" }");
+  }
+
+  void PrintImportSpecifier(const ImportSpecifier* spec) {
+    SpanScope span(this, spec);
+    switch (spec->spec_kind) {
+      case ImportSpecifierKind::kDefault:
+        Emit(spec->local->name);
+        break;
+      case ImportSpecifierKind::kNamespace:
+        Emit("* as ");
+        Emit(spec->local->name);
+        break;
+      case ImportSpecifierKind::kNamed:
+        if (spec->imported != nullptr) {
+          PrintModuleExportName(spec->imported);
+          bool same_name =
+              spec->imported->Is<Identifier>() &&
+              spec->imported->Cast<Identifier>()->name == spec->local->name;
+          if (!same_name) {
+            Emit(" as ");
+            Emit(spec->local->name);
+          }
+        } else {
+          Emit(spec->local->name);
+        }
+        break;
+    }
+  }
+
+  void PrintExportSpecifier(const ExportSpecifier* spec) {
+    SpanScope span(this, spec);
+    PrintModuleExportName(spec->local);
+    if (spec->exported == nullptr) {
+      return;
+    }
+    bool same_id = spec->local->Is<Identifier>() &&
+                   spec->exported->Is<Identifier>() &&
+                   spec->local->Cast<Identifier>()->name ==
+                       spec->exported->Cast<Identifier>()->name;
+    if (!same_id) {
+      Emit(" as ");
+      PrintModuleExportName(spec->exported);
+    }
+  }
+
+  void PrintImportDeclaration(const ImportDeclaration* decl) {
+    Emit("import ");
+    if (decl->phase == ImportPhase::kDefer) {
+      Emit("defer ");
+    } else if (decl->phase == ImportPhase::kSource) {
+      Emit("source ");
+    }
+    if (!decl->specifiers.empty()) {
+      size_t idx = 0;
+      if (decl->specifiers[idx]->spec_kind == ImportSpecifierKind::kDefault) {
+        {
+          SpanScope spec_span(this, decl->specifiers[idx]);
+          Emit(decl->specifiers[idx]->local->name);
+        }
+        idx++;
+        if (idx < decl->specifiers.size()) {
+          Emit(", ");
+        }
+      }
+      if (idx < decl->specifiers.size() &&
+          decl->specifiers[idx]->spec_kind == ImportSpecifierKind::kNamespace) {
+        PrintImportSpecifier(decl->specifiers[idx]);
+      } else if (idx < decl->specifiers.size()) {
+        Emit("{ ");
+        for (size_t i = idx; i < decl->specifiers.size(); i++) {
+          if (i > idx) {
+            Emit(", ");
+          }
+          PrintImportSpecifier(decl->specifiers[i]);
+        }
+        Emit(" }");
+      }
+      Emit(" from ");
+    }
+    PrintStringLiteral(decl->source);
+    PrintImportAttributes(decl->attributes);
+    Emit(';');
+  }
+
+  void PrintExportNamedDeclaration(const ExportNamedDeclaration* decl) {
+    Emit("export ");
+    if (decl->declaration != nullptr) {
+      PrintStatement(decl->declaration);
+      return;
+    }
+    if (decl->specifiers.empty()) {
+      Emit("{}");
+    } else {
+      Emit("{ ");
+      for (size_t i = 0; i < decl->specifiers.size(); i++) {
+        if (i > 0) {
+          Emit(", ");
+        }
+        PrintExportSpecifier(decl->specifiers[i]);
+      }
+      Emit(" }");
+    }
+    if (decl->source != nullptr) {
+      Emit(" from ");
+      PrintStringLiteral(decl->source);
+      PrintImportAttributes(decl->attributes);
+    }
+    Emit(';');
+  }
+
+  void PrintExportDefaultDeclaration(const ExportDefaultDeclaration* decl) {
+    Emit("export default ");
+    Node* d = decl->declaration;
+    if (d->Is<FunctionDeclaration>()) {
+      PrintFunction(d->Cast<FunctionDeclaration>(), d);
+    } else if (d->Is<ClassDeclaration>()) {
+      PrintClass(d->Cast<ClassDeclaration>(), d);
+    } else {
+      auto* expr = d->Cast<Expression>();
+      if (StartsWithExportDefaultForbiddenToken(expr)) {
+        PrintParenthesized(expr);
+      } else {
+        AllowIn allow_in(this);
+        PrintExpression(expr, kPrecAssign);
+      }
+      Emit(';');
+    }
+  }
+
+  void PrintExportAllDeclaration(const ExportAllDeclaration* decl) {
+    Emit("export * ");
+    if (decl->exported != nullptr) {
+      Emit("as ");
+      PrintModuleExportName(decl->exported);
+      Emit(' ');
+    }
+    Emit("from ");
+    PrintStringLiteral(decl->source);
+    PrintImportAttributes(decl->attributes);
+    Emit(';');
   }
 
   void PrintForEachLeft(const Node* left, bool for_of) {
@@ -922,21 +1164,11 @@ class Printer {
     }
   }
 
-  // Expression statements may not start with `{`, `function`, `class`,
-  // `async function` or `let [`.
-  static bool StartsWithForbiddenToken(const Expression* e) {
+  static const Expression* LeftmostExpression(
+      const Expression* e, const Expression** out_parent = nullptr) {
     const Expression* parent = nullptr;
     while (true) {
       switch (e->kind) {
-        case NodeKind::kObjectExpression:
-        case NodeKind::kObjectPattern:
-        case NodeKind::kFunctionExpression:
-        case NodeKind::kClassExpression:
-          return true;
-        case NodeKind::kIdentifier:
-          return e->Cast<Identifier>()->name == "let" && parent != nullptr &&
-                 parent->Is<MemberExpression>() &&
-                 parent->Cast<MemberExpression>()->computed;
         case NodeKind::kSequenceExpression:
           parent = e;
           e = e->Cast<SequenceExpression>()->expressions.front();
@@ -975,60 +1207,53 @@ class Printer {
           break;
         case NodeKind::kUpdateExpression:
           if (e->Cast<UpdateExpression>()->prefix) {
-            return false;
+            if (out_parent != nullptr) {
+              *out_parent = parent;
+            }
+            return e;
           }
           parent = e;
           e = e->Cast<UpdateExpression>()->argument;
           break;
         default:
-          return false;
+          if (out_parent != nullptr) {
+            *out_parent = parent;
+          }
+          return e;
       }
     }
   }
 
-  static bool StartsWithObjectLiteral(const Expression* e) {
-    while (true) {
-      switch (e->kind) {
-        case NodeKind::kObjectExpression:
-        case NodeKind::kObjectPattern:
-          return true;
-        case NodeKind::kSequenceExpression:
-          e = e->Cast<SequenceExpression>()->expressions.front();
-          break;
-        case NodeKind::kAssignmentExpression:
-          e = e->Cast<AssignmentExpression>()->left;
-          break;
-        case NodeKind::kConditionalExpression:
-          e = e->Cast<ConditionalExpression>()->test;
-          break;
-        case NodeKind::kBinaryExpression:
-          e = e->Cast<BinaryExpression>()->left;
-          break;
-        case NodeKind::kLogicalExpression:
-          e = e->Cast<LogicalExpression>()->left;
-          break;
-        case NodeKind::kCallExpression:
-          e = e->Cast<CallExpression>()->callee;
-          break;
-        case NodeKind::kMemberExpression:
-          e = e->Cast<MemberExpression>()->object;
-          break;
-        case NodeKind::kTaggedTemplateExpression:
-          e = e->Cast<TaggedTemplateExpression>()->tag;
-          break;
-        case NodeKind::kChainExpression:
-          e = e->Cast<ChainExpression>()->expression;
-          break;
-        case NodeKind::kUpdateExpression:
-          if (e->Cast<UpdateExpression>()->prefix) {
-            return false;
-          }
-          e = e->Cast<UpdateExpression>()->argument;
-          break;
-        default:
-          return false;
-      }
+  // Expression statements may not start with `{`, `function`, `class`,
+  // `async function` or `let [`.
+  static bool StartsWithForbiddenToken(const Expression* e) {
+    const Expression* parent = nullptr;
+    const Expression* left = LeftmostExpression(e, &parent);
+    switch (left->kind) {
+      case NodeKind::kObjectExpression:
+      case NodeKind::kObjectPattern:
+      case NodeKind::kFunctionExpression:
+      case NodeKind::kClassExpression:
+        return true;
+      case NodeKind::kIdentifier:
+        return left->Cast<Identifier>()->name == "let" && parent != nullptr &&
+               parent->Is<MemberExpression>() &&
+               parent->Cast<MemberExpression>()->computed;
+      default:
+        return false;
     }
+  }
+
+  // `export default` may not start unparenthesized with `function`,
+  // `async function`, or `class`.
+  static bool StartsWithExportDefaultForbiddenToken(const Expression* e) {
+    const Expression* left = LeftmostExpression(e);
+    return left->Is<FunctionExpression>() || left->Is<ClassExpression>();
+  }
+
+  static bool StartsWithObjectLiteral(const Expression* e) {
+    const Expression* left = LeftmostExpression(e);
+    return left->Is<ObjectExpression>() || left->Is<ObjectPattern>();
   }
 
   // True if the member/call spine of a `new` callee contains a call, which
@@ -1387,7 +1612,13 @@ class Printer {
       case NodeKind::kImportExpression: {
         auto* i = e->Cast<ImportExpression>();
         AllowIn allow_in(this);
-        Emit(i->is_defer ? "import.defer(" : "import(");
+        if (i->is_source) {
+          Emit("import.source(");
+        } else if (i->is_defer) {
+          Emit("import.defer(");
+        } else {
+          Emit("import(");
+        }
         PrintExpression(i->source, kPrecAssign);
         if (i->options != nullptr) {
           Emit(", ");

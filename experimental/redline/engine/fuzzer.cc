@@ -46,6 +46,11 @@ REDLINE_TUNABLE(kRespawnAfterIsolateMutation,
 namespace {
 
 constexpr char kLog[] = "fuzz";
+
+bool HasBundleArg(const std::vector<std::string>& args) {
+  return std::any_of(args.begin(), args.end(),
+                     [](const std::string& arg) { return arg == "--bundle"; });
+}
 constexpr size_t kMaxSavedOutput = static_cast<size_t>(64) * 1024;
 // Retries of a round of a mutation chain whose mutator could not apply.
 constexpr int kMaxNoopRetries = 3;
@@ -923,6 +928,7 @@ class Worker {
     fuzzer_->workers_importing_++;
     ImportOptions options;
     options.root = config().import_root;
+    options.allow_modules = HasBundleArg(config().target.args);
     while (!stopping()) {
       size_t index = fuzzer_->next_import_.fetch_add(1);
       if (index >= fuzzer_->import_files_.size()) {
@@ -1833,7 +1839,7 @@ class Worker {
     }
     auto& mutator = static_cast<RuntimeAssistedMutator&>(base);
     std::string instrumented =
-        std::string(mutator.runtime()) + fast::Print(tree->root());
+        PrependPrelude(mutator.runtime(), fast::Print(tree->root()));
     if (ScriptSize(instrumented) > ReprlChild::kMaxDataSize) {
       REDLINE_WARN(kLog,
                    "worker %d: dropped oversized runtime-assisted script "
@@ -2927,12 +2933,13 @@ class Worker {
       // `--fuzzing`. Other flags that the script needs to parse stay too,
       // because the script cannot crash without them.
       const bool natives = HasNativeCall(info->repro);
+      const bool bundle = fast::StartsWithBundleMarker(info->repro);
       const uint64_t budget_us =
           static_cast<uint64_t>(config().crash_flag_budget_sec * 1e6);
       const FlagMinimization result = MinimizeFlags(
           test.flags,
-          [natives](const std::string& flag) {
-            return KeepReproFlag(flag, natives);
+          [natives, bundle](const std::string& flag) {
+            return KeepReproFlag(flag, natives, bundle);
           },
           crashes,
           [&] {
@@ -4396,12 +4403,25 @@ void Fuzzer::AddCoverageStats(JsonObject* event) const {
 }
 
 void Fuzzer::CollectImports() {
+  const bool allow_modules = HasBundleArg(config_.target.args);
   for (const std::string& path : config_.imports) {
     std::vector<std::string> files = ListFiles(path, ".js");
-    if (files.empty()) {
-      REDLINE_WARN(kLog, "--import=%s: no .js files found", path.c_str());
+    if (allow_modules) {
+      const bool dir_scan = IsDirectory(path);
+      for (std::string& file : ListFiles(path, ".mjs")) {
+        if (dir_scan && BaseName(file).starts_with("modules-skip-")) {
+          continue;
+        }
+        files.push_back(std::move(file));
+      }
     }
-    import_files_.insert(import_files_.end(), files.begin(), files.end());
+    if (files.empty()) {
+      REDLINE_WARN(kLog, "--import=%s: no %s files found", path.c_str(),
+                   allow_modules ? ".js/.mjs" : ".js");
+    }
+    import_files_.insert(import_files_.end(),
+                         std::make_move_iterator(files.begin()),
+                         std::make_move_iterator(files.end()));
   }
   // Spread big directories over the workers in a reproducible order that
   // does not put all the slow tests of one directory on one worker.

@@ -65,8 +65,17 @@ void ForEachStatementList(Node* root, F&& f) {
   Walk(root, [&](Node* node) {
     switch (node->kind) {
       case NodeKind::kProgram:
-        f(&node->Cast<Program>()->body, node);
+        if (!node->Cast<Program>()->is_bundle()) {
+          f(&node->Cast<Program>()->body, node);
+        }
         break;
+      case NodeKind::kBundleModule: {
+        auto* mod = node->Cast<BundleModule>();
+        if (mod->part_kind != BundlePartKind::kRawModule) {
+          f(&mod->body, mod);
+        }
+        break;
+      }
       case NodeKind::kBlockStatement:
         f(&node->Cast<BlockStatement>()->body, node);
         break;
@@ -83,6 +92,10 @@ void ForEachStatementList(Node* root, F&& f) {
   });
 }
 
+bool IsTopLevelOwner(const Program* root, const Node* owner) {
+  return root->is_bundle() ? owner->Is<BundleModule>() : owner == root;
+}
+
 // True when wrapping `stmt` directly in `try/catch` is unsafe or unnecessary.
 bool IsUnsalvageableStatement(const Statement* stmt) {
   if (stmt == nullptr) {
@@ -93,6 +106,10 @@ bool IsUnsalvageableStatement(const Statement* stmt) {
       return stmt->Cast<ExpressionStatement>()->is_directive;
     case NodeKind::kFunctionDeclaration:
     case NodeKind::kClassDeclaration:
+    case NodeKind::kImportDeclaration:
+    case NodeKind::kExportNamedDeclaration:
+    case NodeKind::kExportDefaultDeclaration:
+    case NodeKind::kExportAllDeclaration:
     case NodeKind::kTryStatement:
     case NodeKind::kBreakStatement:
     case NodeKind::kContinueStatement:
@@ -182,6 +199,20 @@ StatementLocation FindCoveringStatement(Tree* tree, std::string_view source,
     return false;
   };
   if (top_level) {
+    if (tree->root()->is_bundle()) {
+      for (BundleModule* mod : tree->root()->modules) {
+        if (mod->part_kind == BundlePartKind::kRawModule) {
+          continue;
+        }
+        for (size_t i = 0; i < mod->body.size(); i++) {
+          int32_t length = 0;
+          if (covers(mod->body[i], &length)) {
+            return {&mod->body, i, mod};
+          }
+        }
+      }
+      return {};
+    }
     std::vector<Statement*>& body = tree->root()->body;
     for (size_t i = 0; i < body.size(); i++) {
       int32_t length = 0;
@@ -263,7 +294,7 @@ bool SalvageException(Tree* tree, const ExceptionLines& lines,
     if (!loc.valid()) {
       return false;
     }
-    if (require_nested && loc.owner == tree->root()) {
+    if (require_nested && IsTopLevelOwner(tree->root(), loc.owner)) {
       return false;
     }
     return WrapStatementForSalvage(tree, loc);
@@ -297,8 +328,14 @@ bool ThrowsInLastTopLevelStatement(Tree* tree, const ExceptionLines& lines) {
   // have statements after it.
   const StatementLocation inner = FindCoveringStatement(
       tree, source, spans, lines.innermost, /*top_level=*/false);
-  if (!inner.valid() || inner.owner != tree->root() ||
-      inner.index + 1 != inner.list->size()) {
+  if (!inner.valid()) {
+    return false;
+  }
+  const bool is_last_owner = tree->root()->is_bundle()
+                                 ? (!tree->root()->modules.empty() &&
+                                    inner.owner == tree->root()->modules.back())
+                                 : (inner.owner == tree->root());
+  if (!is_last_owner || inner.index + 1 != inner.list->size()) {
     return false;
   }
   if (lines.outermost <= 0 || lines.outermost == lines.innermost) {

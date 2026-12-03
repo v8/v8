@@ -683,3 +683,8 @@ JsonRoundTrip	1	46741d364819d4c9	let n = 42; let s = "text"; let json0; try {   
 JsonRoundTrip	2	f965a48745b5bfb0	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 JsonRoundTrip	3	c21c5b73d3847651	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 JsonRoundTrip	4	120afa9e0b0766c1	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+DynamicImport	0	b474519d792d6170	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+DynamicImport	1	0c313b9ef42917b9	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+DynamicImport	2	8c3d21a61806243c	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+DynamicImport	3	47e562e90e3be133	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+DynamicImport	4	8c934d68ad3cd870	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"

@@ -33,6 +33,18 @@ class RequirementsAnalyzer {
       req_.has_lexical_declaration = k != VariableKind::kVar;
     } else if (root->Is<ClassDeclaration>()) {
       req_.has_lexical_declaration = true;
+    } else if (auto* exp = root->As<ExportNamedDeclaration>();
+               exp != nullptr && exp->declaration != nullptr) {
+      if (auto* vd = exp->declaration->As<VariableDeclaration>()) {
+        req_.has_lexical_declaration =
+            vd->declaration_kind != VariableKind::kVar;
+      } else if (exp->declaration->Is<ClassDeclaration>()) {
+        req_.has_lexical_declaration = true;
+      }
+    } else if (auto* def = root->As<ExportDefaultDeclaration>();
+               def != nullptr && def->declaration != nullptr &&
+               def->declaration->Is<ClassDeclaration>()) {
+      req_.has_lexical_declaration = true;
     }
     Visit(root, 0, 0, 0, 0);
     return req_;
@@ -118,11 +130,21 @@ class RequirementsAnalyzer {
           req_.needs_super = true;
         }
         return;
+      case NodeKind::kImportDeclaration:
+      case NodeKind::kExportNamedDeclaration:
+      case NodeKind::kExportDefaultDeclaration:
+      case NodeKind::kExportAllDeclaration:
+        req_.needs_module_top_level = true;
+        req_.needs_module = true;
+        break;
       case NodeKind::kMetaProperty:
         if (node->Cast<MetaProperty>()->meta_kind ==
                 MetaPropertyKind::kNewTarget &&
             this_fn_depth == 0) {
           req_.needs_new_target = true;
+        } else if (node->Cast<MetaProperty>()->meta_kind ==
+                   MetaPropertyKind::kImportMeta) {
+          req_.needs_module = true;
         }
         return;
       case NodeKind::kFunctionDeclaration:

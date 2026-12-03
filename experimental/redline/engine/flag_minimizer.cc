@@ -202,7 +202,9 @@ bool IsFlag(std::string_view flag, std::string_view name) {
 
 bool HasNativeCall(std::string_view script) {
   std::unique_ptr<fast::Tree> tree =
-      fast::Parser::ParseScript(script, fast::ParseOptions(), nullptr);
+      fast::StartsWithBundleMarker(script)
+          ? fast::Parser::ParseBundle(script, fast::ParseOptions(), nullptr)
+          : fast::Parser::ParseScript(script, fast::ParseOptions(), nullptr);
   if (tree == nullptr) {
     return true;
   }
@@ -216,8 +218,9 @@ bool HasNativeCall(std::string_view script) {
   return found;
 }
 
-bool KeepReproFlag(std::string_view flag, bool natives) {
+bool KeepReproFlag(std::string_view flag, bool natives, bool bundle) {
   return (natives && IsFlag(flag, "allow-natives-syntax")) ||
+         (bundle && IsFlag(flag, "bundle")) ||
          IsFlag(flag, "single-threaded") || IsFlag(flag, "random-seed") ||
          IsFlag(flag, "stress-runs") || IsFlag(flag, "fuzzing");
 }

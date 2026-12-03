@@ -154,7 +154,14 @@ void Walk(Node* node, F& f) {
 StatementList* StatementListOf(Node* node) {
   switch (node->kind) {
     case NodeKind::kProgram:
-      return &node->Cast<fast::Program>()->body;
+      return node->Cast<fast::Program>()->is_bundle()
+                 ? nullptr
+                 : &node->Cast<fast::Program>()->body;
+    case NodeKind::kBundleModule: {
+      auto* mod = node->Cast<fast::BundleModule>();
+      return mod->part_kind == fast::BundlePartKind::kRawModule ? nullptr
+                                                                : &mod->body;
+    }
     case NodeKind::kBlockStatement:
       return &node->Cast<fast::BlockStatement>()->body;
     case NodeKind::kSwitchCase:
@@ -607,6 +614,30 @@ class StatementRemover : public Reducer {
       }
       done.insert(list);
       accepted += TrimStatements(*list, list != root_body, helper);
+    }
+    if (helper.tree()->root()->is_bundle()) {
+      auto& mods = helper.tree()->root()->modules;
+      for (size_t i = mods.size();
+           i > 0 && mods.size() > 1 && !helper.BudgetExhausted(); i--) {
+        fast::BundleModule* mod = mods[i - 1];
+        bool has_js_left = false;
+        for (size_t j = 0; j < mods.size(); j++) {
+          if (j != i - 1 &&
+              mods[j]->part_kind != fast::BundlePartKind::kRawModule) {
+            has_js_left = true;
+            break;
+          }
+        }
+        if (!has_js_left) {
+          continue;
+        }
+        mods.erase(mods.begin() + static_cast<ptrdiff_t>(i - 1));
+        if (helper.Test()) {
+          accepted++;
+        } else {
+          mods.insert(mods.begin() + static_cast<ptrdiff_t>(i - 1), mod);
+        }
+      }
     }
     return accepted;
   }
