@@ -2,9 +2,13 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <atomic>
 #include <memory>
+#include <thread>  // NOLINT(build/c++11)
+#include <vector>
 
 #include "include/cppgc/allocation.h"
+#include "include/cppgc/cross-thread-persistent.h"
 #include "include/cppgc/explicit-management.h"
 #include "include/cppgc/garbage-collected.h"
 #include "include/cppgc/heap-consistency.h"
@@ -19,6 +23,7 @@
 #include "include/v8-object.h"
 #include "include/v8-traced-handle.h"
 #include "src/api/api-inl.h"
+#include "src/base/platform/semaphore.h"
 #include "src/common/globals.h"
 #include "src/flags/flags.h"
 #include "src/heap/cppgc-internal/heap-object-header.h"
@@ -954,6 +959,32 @@ TEST_F(UnifiedHeapTest, TriggerGCWithNoIncrementalMarking) {
   EXPECT_GT(heap()->ms_count(), initial_gc_count)
       << "GC should have been triggered when allocation limits are reached "
          "even without incremental marking";
+}
+
+TEST_F(UnifiedHeapTest,
+       CollectAllAvailableGarbageWithConcurrentCrossThreadPersistents) {
+  auto* wrappable = cppgc::MakeGarbageCollected<Wrappable>(allocation_handle());
+  cppgc::subtle::CrossThreadPersistent<Wrappable> seed(wrappable);
+
+  v8::base::Semaphore started(0);
+  std::atomic<bool> stop{false};
+  std::thread mutator([&seed, &started, &stop] {
+    constexpr size_t kBatchSize = 512;
+    std::vector<cppgc::subtle::CrossThreadPersistent<Wrappable>> batch;
+    batch.reserve(kBatchSize);
+    started.Signal();
+    while (!stop.load(std::memory_order_relaxed)) {
+      batch.assign(kBatchSize, seed);
+      batch.clear();
+    }
+  });
+
+  started.Wait();
+  for (int i = 0; i < 5; ++i) {
+    InvokeMemoryReducingMajorGCs();
+  }
+  stop.store(true, std::memory_order_relaxed);
+  mutator.join();
 }
 
 }  // namespace v8::internal
