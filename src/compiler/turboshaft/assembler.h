@@ -2296,7 +2296,7 @@ class AssemblerOpInterface : public Next {
     return V<Number>::Cast(ConvertUntaggedToJSPrimitive(
         input, ConvertUntaggedToJSPrimitiveOp::JSPrimitiveKind::kNumber,
         RegisterRepresentation::Float64(),
-        ConvertUntaggedToJSPrimitiveOp::InputInterpretation::kSigned,
+        ConvertUntaggedToJSPrimitiveOp::InputInterpretation::kDouble,
         minus_zero_mode));
   }
 

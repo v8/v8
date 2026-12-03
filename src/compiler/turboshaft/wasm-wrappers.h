@@ -97,6 +97,7 @@ class WasmWrapperTSGraphBuilder : public wasm::WasmGraphBuilderBase<Assembler> {
   }
 
   V<Number> BuildChangeInt32ToNumber(V<Word32> value);
+  V<Number> BuildChangeFloat64ToNumber(V<Float64> value);
 
   V<Object> ToJS(OpIndex ret, CanonicalValueType type, V<Context> context);
   V<Object> BuildToJSFunctionRef(V<WasmFuncRef> ret, V<Context> context);

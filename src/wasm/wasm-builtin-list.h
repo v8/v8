@@ -31,7 +31,6 @@ namespace v8::internal::wasm {
   V(WasmIntToString)                                                           \
   V(WasmTaggedNonSmiToInt32)                                                   \
   V(WasmFloat32ToNumber)                                                       \
-  V(WasmFloat64ToNumber)                                                       \
   V(WasmTaggedToFloat64)                                                       \
   V(WasmAllocateJSArray)                                                       \
   V(WasmI32AtomicWait)                                                         \
@@ -190,6 +189,7 @@ namespace v8::internal::wasm {
   V(WasmAllocateInYoungGeneration)               \
   V(WasmAllocateInOldGeneration)                 \
   V(WasmAllocateInSharedHeap)                    \
+  V(WasmFloat64ToNumber)                         \
   V(WasmJSStringEqual)                           \
   V(WasmToJsWrapperInvalidSig)                   \
   V(WasmTrap)

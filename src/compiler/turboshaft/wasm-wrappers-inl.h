@@ -65,6 +65,50 @@ auto WasmWrapperTSGraphBuilder<Assembler>::BuildChangeInt32ToNumber(
 }
 
 template <typename Assembler>
+auto WasmWrapperTSGraphBuilder<Assembler>::BuildChangeFloat64ToNumber(
+    compiler::turboshaft::V<Float64> value) -> V<Number> {
+  if (is_inlining_into_js_) {
+    return __ ConvertFloat64ToNumber(value,
+                                     CheckForMinusZeroMode::kCheckForMinusZero);
+  }
+
+  Label<Number> done(&Asm());
+  Label<> outside_smi_range(&Asm());
+
+  V<Word32> v32 = __ TruncateFloat64ToInt32OverflowUndefined(value);
+  GOTO_IF_NOT(__ Float64Equal(value, __ ChangeInt32ToFloat64(v32)),
+              outside_smi_range);
+
+  // Preserve -0.0 as a HeapNumber rather than +0 Smi.
+  IF (__ Word32Equal(v32, 0)) {
+    GOTO_IF(__ Int32LessThan(__ Float64ExtractHighWord32(value), 0),
+            outside_smi_range);
+    GOTO(done, __ SmiConstant(Smi::zero()));
+  }
+
+  if constexpr (SmiValuesAre32Bits()) {
+    GOTO(done, __ TagSmi(v32));
+  } else {
+    DCHECK(SmiValuesAre31Bits());
+    V<Tuple<Word32, Word32>> add = __ Int32AddCheckOverflow(v32, v32);
+    V<Word32> ovf = __ template Projection<1>(add);
+    GOTO_IF(UNLIKELY(ovf), outside_smi_range);
+    GOTO(done, __ BitcastWord32ToSmi(__ template Projection<0>(add)));
+  }
+
+  BIND(outside_smi_range);
+  auto hn = __ template Allocate<HeapNumber>(
+      sizeof(HeapNumber), AllocationType::kYoung, kTaggedAligned);
+  __ InitializeField(hn, compiler::AccessBuilder::ForMap(),
+                     __ template LoadRoot<RootIndex::kHeapNumberMap>());
+  __ InitializeField(hn, compiler::AccessBuilder::ForHeapNumberValue(), value);
+  GOTO(done, __ FinishInitialization(std::move(hn)));
+
+  BIND(done, result);
+  return result;
+}
+
+template <typename Assembler>
 auto WasmWrapperTSGraphBuilder<Assembler>::BuildToJSFunctionRef(
     V<WasmFuncRef> ret, V<Context> context) -> V<Object> {
   V<WasmInternalFunction> internal = this->LoadInternalFunctionFromFuncRef(
@@ -100,8 +144,7 @@ auto WasmWrapperTSGraphBuilder<Assembler>::ToJS(OpIndex ret,
         return CallBuiltin<WasmFloat32ToNumberDescriptor>(
             Builtin::kWasmFloat32ToNumber, Operator::kNoProperties, ret);
       case NumericKind::kF64:
-        return CallBuiltin<WasmFloat64ToTaggedDescriptor>(
-            Builtin::kWasmFloat64ToNumber, Operator::kNoProperties, ret);
+        return BuildChangeFloat64ToNumber(ret);
       case NumericKind::kS128:
       case NumericKind::kI8:
       case NumericKind::kI16:
