@@ -28,6 +28,8 @@
 #include <stdlib.h>
 
 #include <array>
+#include <string>
+#include <vector>
 
 #include "src/base/vector.h"
 #include "src/codegen/code-factory.h"
@@ -130,6 +132,92 @@ TEST_F(DisasmX64Test, EVEXVectorW) {
   EXPECT_EQ(len, 6);
   EXPECT_STREQ(out_buffer.data(),
                "62f1fe082ac0         vcvtqsi2ss xmm0,xmm0,rax");
+}
+
+// REX2 is decoded in every build, not just with V8_ENABLE_APX_F, so these raw
+// encodings are covered by the default configuration too.
+TEST_F(DisasmX64Test, REX2ExtendedGPRs) {
+  struct {
+    std::vector<uint8_t> bytes;
+    const char* expected;
+  } cases[] = {
+      // push/pop: REX2.W selects the PPX hint.
+      {{0xd5, 0x10, 0x50}, "pushq r16"},
+      {{0xd5, 0x19, 0x57}, "pushpq r31"},
+      {{0xd5, 0x11, 0x58}, "popq r24"},
+      // Register-direct mov, R4/R3/B4/B3 combinations.
+      {{0xd5, 0x49, 0x8b, 0xc0}, "movq r16,r8"},
+      {{0xd5, 0x55, 0x8b, 0xf8}, "movl r31,r24"},
+      {{0xd5, 0x10, 0x8b, 0xc0}, "movl rax,r16"},
+      // 0x66 selects a 16-bit operand size.
+      {{0x66, 0xd5, 0x40, 0x8b, 0xc8}, "movw r17,rax"},
+      // Memory operands: B4 extends the base, X4 the index. r20 is a valid
+      // index even though it shares rsp's encoding.
+      {{0xd5, 0x78, 0x8b, 0x44, 0xa1, 0x08}, "movq r16,[r17+r20*4+0x8]"},
+      {{0xd5, 0x5d, 0x89, 0x38}, "movq [r24],r31"},
+      // Other map 0 opcodes go through the legacy decoder.
+      {{0xd5, 0x58, 0x03, 0xc1}, "addq r16,r17"},
+      // Opcodes that encode the register in their low bits.
+      {{0xd5, 0x18, 0x90}, "xchgq rax,r16"},
+      {{0xd5, 0x10, 0xb0, 0x05}, "movb r16l,5"},
+      // Map 1: REX2.M0 replaces the 0x0F escape byte.
+      {{0xd5, 0xd0, 0xb6, 0xc1}, "movzxbl r16,r17"},
+      {{0xd5, 0x98, 0xc8}, "bswapq r16"},
+      {{0xd5, 0x90, 0x94, 0xc0}, "setzl r16l"},
+      // R4/B4 only extend GPRs; legacy SSE xmm operands ignore them.
+      {{0x66, 0xd5, 0xc0, 0x6f, 0xc1}, "movdqa xmm0,xmm1"},
+      {{0xd5, 0x90, 0x28, 0xc1}, "movaps xmm0,xmm1"},
+      // R4 is ignored where ModRM.reg is an opcode extension.
+      {{0xd5, 0x40, 0x8f, 0x00}, "pop [rax]"},
+      {{0x66, 0xd5, 0xc0, 0x71, 0xd0, 0x05}, "psrlw xmm0,5"},
+      {{0xd5, 0x48, 0xf7, 0xd0}, "notq rax"},
+      {{0xd5, 0x48, 0x83, 0xc0, 0x05}, "addq rax,0x5"},
+      {{0xd5, 0x40, 0xff, 0xc0}, "incl rax"},
+      {{0xd5, 0x40, 0xfe, 0xc8}, "decb al"},
+      {{0xd5, 0xc8, 0xba, 0xe8, 0x05}, "bts rax,5"},
+      // Memory-operand setcc consumes the whole operand.
+      {{0xd5, 0x80, 0x94, 0x05, 0x11, 0x22, 0x33, 0x44},
+       "setzl [rip+0x44332211]"},
+      // JMPABS ignores all REX2 payload bits but M0 and W.
+      {{0xd5, 0x10, 0xa1, 0xf0, 0xde, 0xbc, 0x9a, 0x78, 0x56, 0x34, 0x12},
+       "jmpabs 0x123456789abcdef0"},
+  };
+
+  disasm::NameConverter converter;
+  disasm::Disassembler disassembler(converter);
+  std::array<char, 128> out_buffer;
+  for (auto& c : cases) {
+    int len = disassembler.InstructionDecode(out_buffer, c.bytes.data());
+    EXPECT_EQ(len, static_cast<int>(c.bytes.size())) << c.expected;
+    std::string actual(out_buffer.data());
+    // Skip the hex dump and its padding; it is longer than the usual 20
+    // characters for instructions over 10 bytes (e.g. jmpabs).
+    size_t text = actual.find_first_not_of(' ', actual.find(' '));
+    EXPECT_EQ(actual.substr(text), c.expected);
+  }
+  // Opcodes that are #UD with REX2 are reported as unimplemented.
+  std::vector<uint8_t> undefined[] = {
+      {0xd5, 0x00, 0x0f, 0x38, 0x00, 0xc0},        // map 0 0x0F escape
+      {0xd5, 0x00, 0x40},                          // map 0 row 4
+      {0xd5, 0x00, 0x74, 0x00},                    // map 0 row 7 (jcc rel8)
+      {0xd5, 0x80, 0x84, 0x00, 0x00, 0x00, 0x00},  // map 1 row 8 (jcc rel32)
+      {0xd5, 0x80, 0x38, 0x00, 0xc0},              // map 1 row 3
+      {0xd5, 0x00, 0x66, 0x90},                    // prefix after REX2
+      {0xd5, 0x00, 0xc5, 0xf8, 0x77},              // VEX after REX2
+      {0xd5, 0x00, 0xd5, 0x00, 0x90},              // REX2 after REX2
+      // JMPABS with W=1, or with a 66/67/F2/F3 prefix.
+      {0xd5, 0x08, 0xa1, 0, 0, 0, 0, 0, 0, 0, 0},
+      {0x66, 0xd5, 0x00, 0xa1, 0, 0, 0, 0, 0, 0, 0, 0},
+      {0xf3, 0xd5, 0x00, 0xa1, 0, 0, 0, 0, 0, 0, 0, 0},
+      // F7 /1 is undefined; must not print a null mnemonic.
+      {0xf7, 0xc8, 0x00, 0x00, 0x00, 0x00},
+  };
+  for (std::vector<uint8_t>& bytes : undefined) {
+    disasm::Disassembler d(
+        converter, disasm::Disassembler::kContinueOnUnimplementedOpcode);
+    d.InstructionDecode(out_buffer, bytes.data());
+    EXPECT_TRUE(d.hit_unimplemented_opcode()) << out_buffer.data();
+  }
 }
 
 TEST_F(DisasmX64Test, DisasmX64) {
@@ -1724,6 +1812,32 @@ TEST_F(DisasmX64Test, DisasmX64CheckOutputAPX) {
   COMPARE_INSTR("pushpq rbx", pushpq(rbx));
   COMPARE_INSTR("poppq rax", poppq(rax));
   COMPARE_INSTR("poppq rcx", poppq(rcx));
+
+  // pushq/popq of EGPRs use REX2 with W=0 (no PPX hint).
+  COMPARE("d51050               pushq r16", pushq(r16));
+  COMPARE("d51150               pushq r24", pushq(r24));
+  COMPARE("d51058               popq r16", popq(r16));
+  COMPARE("d5115f               popq r31", popq(r31));
+  COMPARE("d51850               pushpq r16", pushpq(r16));
+  COMPARE("d5195f               poppq r31", poppq(r31));
+
+  // mov between base GPRs and EGPRs (register-direct form)
+  COMPARE("d5498bc0             movq r16,r8", movq(r16, r8));
+  COMPARE("d5488bc0             movq r16,rax", movq(r16, rax));
+  COMPARE("d5188bd0             movq rdx,r16", movq(rdx, r16));
+  COMPARE("d55d8bfc             movq r31,r28", movq(r31, r28));
+  COMPARE("d5408bc8             movl r17,rax", movl(r17, rax));
+  COMPARE("d5108bc0             movl rax,r16", movl(rax, r16));
+  COMPARE("d5558bf8             movl r31,r24", movl(r31, r24));
+
+  // mov with EGPRs in memory operands
+  COMPARE("d5788b44a108         movq r16,[r17+r20*4+0x8]",
+          movq(r16, Operand(r17, r20, times_4, 8)));
+  COMPARE("d55d8938             movq [r24],r31", movq(Operand(r24, 0), r31));
+
+  // Map 1 opcodes with EGPRs
+  COMPARE("d598c8               bswapq r16", bswapq(r16));
+  COMPARE("d59094c0             setzl r16l", setcc(equal, r16));
 
   // jmpabs (11 bytes, exceeds kHexOffset, use COMPARE with hex)
   COMPARE("d500a1f0debc9a78563412 jmpabs 0x123456789abcdef0",

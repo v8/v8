@@ -10,23 +10,51 @@
 namespace v8 {
 namespace internal {
 
-#define GENERAL_REGISTERS(V) \
-  V(rax)                     \
-  V(rcx)                     \
-  V(rdx)                     \
-  V(rbx)                     \
-  V(rsp)                     \
-  V(rbp)                     \
-  V(rsi)                     \
-  V(rdi)                     \
-  V(r8)                      \
-  V(r9)                      \
-  V(r10)                     \
-  V(r11)                     \
-  V(r12)                     \
-  V(r13)                     \
-  V(r14)                     \
+#define BASE_GENERAL_REGISTERS(V) \
+  V(rax)                          \
+  V(rcx)                          \
+  V(rdx)                          \
+  V(rbx)                          \
+  V(rsp)                          \
+  V(rbp)                          \
+  V(rsi)                          \
+  V(rdi)                          \
+  V(r8)                           \
+  V(r9)                           \
+  V(r10)                          \
+  V(r11)                          \
+  V(r12)                          \
+  V(r13)                          \
+  V(r14)                          \
   V(r15)
+
+#define EXTENDED_GENERAL_REGISTERS(V) \
+  V(r16)                              \
+  V(r17)                              \
+  V(r18)                              \
+  V(r19)                              \
+  V(r20)                              \
+  V(r21)                              \
+  V(r22)                              \
+  V(r23)                              \
+  V(r24)                              \
+  V(r25)                              \
+  V(r26)                              \
+  V(r27)                              \
+  V(r28)                              \
+  V(r29)                              \
+  V(r30)                              \
+  V(r31)
+
+#define GENERAL_REGISTERS_APX(V) \
+  BASE_GENERAL_REGISTERS(V)      \
+  EXTENDED_GENERAL_REGISTERS(V)
+
+#ifdef V8_ENABLE_APX_F
+#define GENERAL_REGISTERS(V) GENERAL_REGISTERS_APX(V)
+#else
+#define GENERAL_REGISTERS(V) BASE_GENERAL_REGISTERS(V)
+#endif  // V8_ENABLE_APX_F
 
 // The register allocator breaks ties in this order. R12 comes last because
 // a memory operand with R12 as its base and no index needs a SIB byte (R12
@@ -112,7 +140,12 @@ GENERAL_REGISTERS(DECLARE_REGISTER)
 #undef DECLARE_REGISTER
 constexpr Register no_reg = Register::no_reg();
 
-constexpr int kNumRegs = 16;
+// Number of base general purpose registers, rax..r15. With APX_F
+// the Register code space grows to 32 (r16..r31), but code that must run on
+// non-APX CPUs (e.g. the deoptimizer entry builtins in the snapshot) only
+// saves/restores these base registers.
+constexpr int kNumBaseRegs = 16;
+static_assert(kNumBaseRegs <= Register::kNumRegisters);
 
 #ifdef V8_TARGET_OS_WIN
 // Windows calling convention

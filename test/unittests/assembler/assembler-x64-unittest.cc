@@ -649,6 +649,69 @@ TEST_F(AssemblerX64Test, OperandRegisterDependency) {
   }
 }
 
+#ifdef V8_ENABLE_APX_F
+TEST_F(AssemblerX64Test, APXRegisterCodes) {
+  CHECK_EQ(32, Register::kNumRegisters);
+  CHECK_EQ(16, r16.code());
+  CHECK_EQ(31, r31.code());
+  CHECK_EQ(1, r16.bit4());  // bit 4 set
+  CHECK_EQ(0, r15.bit4());
+  CHECK_EQ(0, r16.high_bit());               // bit 3 clear for code 16
+  CHECK_EQ(1, r24.high_bit());               // bit 3 set for code 24
+  CHECK_EQ(rsp.low_bits(), r20.low_bits());  // r20 shares rsp's low bits
+
+  RegList list = {r16, r31};
+  CHECK(list.has(r16));
+  CHECK(list.has(r31));
+  CHECK(!list.has(rax));
+  CHECK(!list.has(r15));
+  CHECK_EQ(2u, list.Count());
+  CHECK_EQ(r16, list.first());
+  CHECK_EQ(r31, list.last());
+  CHECK_EQ((uint64_t{1} << 16) | (uint64_t{1} << 31), uint64_t{list.bits()});
+}
+
+TEST_F(AssemblerX64Test, OperandRegisterDependencyAPX) {
+  int offsets[4] = {0, 1, 0xFED, 0xBEEFCAD};
+  for (int i = 0; i < 4; i++) {
+    int offset = offsets[i];
+    // r26 aliases r10 (kScratchRegister) in its low four bits.
+    CHECK(Operand(r26, offset).AddressUsesRegister(r26));
+    CHECK(!Operand(r26, offset).AddressUsesRegister(r10));
+    CHECK(!Operand(r10, offset).AddressUsesRegister(r26));
+
+    // r16 aliases rax, r24 aliases r8.
+    CHECK(Operand(r16, r24, times_1, offset).AddressUsesRegister(r16));
+    CHECK(Operand(r16, r24, times_1, offset).AddressUsesRegister(r24));
+    CHECK(!Operand(r16, r24, times_1, offset).AddressUsesRegister(rax));
+    CHECK(!Operand(r16, r24, times_1, offset).AddressUsesRegister(r8));
+    CHECK(Operand(rax, r8, times_1, offset).AddressUsesRegister(rax));
+    CHECK(!Operand(rax, r8, times_1, offset).AddressUsesRegister(r16));
+    CHECK(!Operand(rax, r8, times_1, offset).AddressUsesRegister(r24));
+
+    // r20 has rsp's index encoding but, unlike rsp, is a valid index.
+    CHECK(Operand(rax, r20, times_1, offset).AddressUsesRegister(r20));
+    CHECK(Operand(rax, r20, times_1, offset).AddressUsesRegister(rax));
+    CHECK(!Operand(rax, r20, times_1, offset).AddressUsesRegister(rsp));
+    CHECK(!Operand(rax, r20, times_1, offset).AddressUsesRegister(r12));
+
+    // r20 and r28 bases need a SIB byte, like rsp and r12.
+    CHECK(Operand(r20, offset).AddressUsesRegister(r20));
+    CHECK(!Operand(r20, offset).AddressUsesRegister(rsp));
+    CHECK(!Operand(r20, offset).AddressUsesRegister(r28));
+    CHECK(Operand(r28, offset).AddressUsesRegister(r28));
+    CHECK(!Operand(r28, offset).AddressUsesRegister(r12));
+
+    // r21 and r29 bases share rbp's and r13's low bits.
+    CHECK(Operand(r21, offset).AddressUsesRegister(r21));
+    CHECK(!Operand(r21, offset).AddressUsesRegister(rbp));
+    CHECK(Operand(r29, rcx, times_1, offset).AddressUsesRegister(r29));
+    CHECK(Operand(r29, rcx, times_1, offset).AddressUsesRegister(rcx));
+    CHECK(!Operand(r29, rcx, times_1, offset).AddressUsesRegister(r13));
+  }
+}
+#endif  // V8_ENABLE_APX_F
+
 TEST_F(AssemblerX64Test, AssemblerX64LabelChaining) {
   // Test chaining of label usages within instructions (issue 1644).
 

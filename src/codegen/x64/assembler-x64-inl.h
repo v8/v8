@@ -24,14 +24,18 @@ bool CpuFeatures::SupportsOptimizer() { return true; }
 // Implementation of Assembler
 
 void Assembler::emit_rex_64(Register reg, Register rm_reg) {
+  DCheckNotExtendedGpr(reg);
+  DCheckNotExtendedGpr(rm_reg);
   emit(0x48 | reg.high_bit() << 2 | rm_reg.high_bit());
 }
 
 void Assembler::emit_rex_64(XMMRegister reg, Register rm_reg) {
+  DCheckNotExtendedGpr(rm_reg);
   emit(0x48 | (reg.code() & 0x8) >> 1 | rm_reg.code() >> 3);
 }
 
 void Assembler::emit_rex_64(Register reg, XMMRegister rm_reg) {
+  DCheckNotExtendedGpr(reg);
   emit(0x48 | (reg.code() & 0x8) >> 1 | rm_reg.code() >> 3);
 }
 
@@ -40,43 +44,64 @@ void Assembler::emit_rex_64(XMMRegister reg, XMMRegister rm_reg) {
 }
 
 void Assembler::emit_rex_64(Register reg, Operand op) {
+  DCheckNotExtendedGpr(reg);
+  DCheckNotExtendedGpr(op);
   emit(0x48 | reg.high_bit() << 2 | op.rex());
 }
 
 void Assembler::emit_rex_64(XMMRegister reg, Operand op) {
+  DCheckNotExtendedGpr(op);
   emit(0x48 | (reg.code() & 0x8) >> 1 | op.rex());
 }
 
 void Assembler::emit_rex_64(Register rm_reg) {
-  DCHECK_EQ(rm_reg.code() & 0xf, rm_reg.code());
+  DCheckNotExtendedGpr(rm_reg);
   emit(0x48 | rm_reg.high_bit());
 }
 
-void Assembler::emit_rex_64(Operand op) { emit(0x48 | op.rex()); }
+void Assembler::emit_rex_64(Operand op) {
+  DCheckNotExtendedGpr(op);
+  emit(0x48 | op.rex());
+}
 
 void Assembler::emit_rex_32(Register reg, Register rm_reg) {
+  DCheckNotExtendedGpr(reg);
+  DCheckNotExtendedGpr(rm_reg);
   emit(0x40 | reg.high_bit() << 2 | rm_reg.high_bit());
 }
 
 void Assembler::emit_rex_32(Register reg, Operand op) {
+  DCheckNotExtendedGpr(reg);
+  DCheckNotExtendedGpr(op);
   emit(0x40 | reg.high_bit() << 2 | op.rex());
 }
 
-void Assembler::emit_rex_32(Register rm_reg) { emit(0x40 | rm_reg.high_bit()); }
+void Assembler::emit_rex_32(Register rm_reg) {
+  DCheckNotExtendedGpr(rm_reg);
+  emit(0x40 | rm_reg.high_bit());
+}
 
-void Assembler::emit_rex_32(Operand op) { emit(0x40 | op.rex()); }
+void Assembler::emit_rex_32(Operand op) {
+  DCheckNotExtendedGpr(op);
+  emit(0x40 | op.rex());
+}
 
 void Assembler::emit_optional_rex_32(Register reg, Register rm_reg) {
+  DCheckNotExtendedGpr(reg);
+  DCheckNotExtendedGpr(rm_reg);
   uint8_t rex_bits = reg.high_bit() << 2 | rm_reg.high_bit();
   if (rex_bits != 0) emit(0x40 | rex_bits);
 }
 
 void Assembler::emit_optional_rex_32(Register reg, Operand op) {
+  DCheckNotExtendedGpr(reg);
+  DCheckNotExtendedGpr(op);
   uint8_t rex_bits = reg.high_bit() << 2 | op.rex();
   if (rex_bits != 0) emit(0x40 | rex_bits);
 }
 
 void Assembler::emit_optional_rex_32(XMMRegister reg, Operand op) {
+  DCheckNotExtendedGpr(op);
   uint8_t rex_bits = (reg.code() & 0x8) >> 1 | op.rex();
   if (rex_bits != 0) emit(0x40 | rex_bits);
 }
@@ -87,16 +112,19 @@ void Assembler::emit_optional_rex_32(XMMRegister reg, XMMRegister base) {
 }
 
 void Assembler::emit_optional_rex_32(XMMRegister reg, Register base) {
+  DCheckNotExtendedGpr(base);
   uint8_t rex_bits = (reg.code() & 0x8) >> 1 | (base.code() & 0x8) >> 3;
   if (rex_bits != 0) emit(0x40 | rex_bits);
 }
 
 void Assembler::emit_optional_rex_32(Register reg, XMMRegister base) {
+  DCheckNotExtendedGpr(reg);
   uint8_t rex_bits = (reg.code() & 0x8) >> 1 | (base.code() & 0x8) >> 3;
   if (rex_bits != 0) emit(0x40 | rex_bits);
 }
 
 void Assembler::emit_optional_rex_32(Register rm_reg) {
+  DCheckNotExtendedGpr(rm_reg);
   if (rm_reg.high_bit()) emit(0x41);
 }
 
@@ -105,10 +133,12 @@ void Assembler::emit_optional_rex_32(XMMRegister rm_reg) {
 }
 
 void Assembler::emit_optional_rex_32(Operand op) {
+  DCheckNotExtendedGpr(op);
   if (op.rex() != 0) emit(0x40 | op.rex());
 }
 
 void Assembler::emit_optional_rex_8(Register reg) {
+  DCheckNotExtendedGpr(reg);
   if (!reg.is_byte_register()) {
     // Register is not one of al, bl, cl, dl.  Its encoding needs REX.
     emit_rex_32(reg);
@@ -116,6 +146,8 @@ void Assembler::emit_optional_rex_8(Register reg) {
 }
 
 void Assembler::emit_optional_rex_8(Register reg, Operand op) {
+  DCheckNotExtendedGpr(reg);
+  DCheckNotExtendedGpr(op);
   if (!reg.is_byte_register()) {
     // Register is not one of al, bl, cl, dl.  Its encoding needs REX.
     emit_rex_32(reg, op);
@@ -304,6 +336,12 @@ void Assembler::emit_vex3_byte2(VexW w, XMMRegister v, VectorLength l,
 void Assembler::emit_vex_prefix(XMMRegister reg, XMMRegister vreg,
                                 XMMRegister rm, VectorLength l, SIMDPrefix pp,
                                 LeadingOpcode mm, VexW w) {
+  // VEX can only encode registers 0-15. Instructions with a GPR operand
+  // convert it to an XMMRegister and come here directly, so this also catches
+  // r16-r31 (and xmm16-31, which need EVEX).
+  DCHECK(!reg.bit4());
+  DCHECK(!vreg.bit4());
+  DCHECK(!rm.bit4());
   if (rm.high_bit() || mm != k0F || w != kW0) {
     emit_vex3_byte0();
     emit_vex3_byte1(reg, rm, mm);
@@ -317,6 +355,9 @@ void Assembler::emit_vex_prefix(XMMRegister reg, XMMRegister vreg,
 void Assembler::emit_vex_prefix(Register reg, Register vreg, Register rm,
                                 VectorLength l, SIMDPrefix pp, LeadingOpcode mm,
                                 VexW w) {
+  DCheckNotExtendedGpr(reg);
+  DCheckNotExtendedGpr(vreg);
+  DCheckNotExtendedGpr(rm);
   XMMRegister ireg = XMMRegister::from_code(reg.code());
   XMMRegister ivreg = XMMRegister::from_code(vreg.code());
   XMMRegister irm = XMMRegister::from_code(rm.code());
@@ -326,6 +367,12 @@ void Assembler::emit_vex_prefix(Register reg, Register vreg, Register rm,
 void Assembler::emit_vex_prefix(XMMRegister reg, XMMRegister vreg, Operand rm,
                                 VectorLength l, SIMDPrefix pp, LeadingOpcode mm,
                                 VexW w) {
+  // See the register-only overload above.
+  DCHECK(!reg.bit4());
+  DCHECK(!vreg.bit4());
+  // Operand::rex() drops REX2.B4/X4, so an EGPR base or index would silently
+  // be encoded as rax..r15.
+  DCheckNotExtendedGpr(rm);
   if (rm.rex() || mm != k0F || w != kW0) {
     emit_vex3_byte0();
     emit_vex3_byte1(reg, rm, mm);
@@ -339,6 +386,8 @@ void Assembler::emit_vex_prefix(XMMRegister reg, XMMRegister vreg, Operand rm,
 void Assembler::emit_vex_prefix(Register reg, Register vreg, Operand rm,
                                 VectorLength l, SIMDPrefix pp, LeadingOpcode mm,
                                 VexW w) {
+  DCheckNotExtendedGpr(reg);
+  DCheckNotExtendedGpr(vreg);
   XMMRegister ireg = XMMRegister::from_code(reg.code());
   XMMRegister ivreg = XMMRegister::from_code(vreg.code());
   emit_vex_prefix(ireg, ivreg, rm, l, pp, mm, w);

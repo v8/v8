@@ -368,15 +368,19 @@ bool Operand::AddressUsesRegister(Register reg) const {
   // Start with only low three bits of base register. Initial decoding
   // doesn't distinguish on the REX.B bit.
   int base_code = memory_.buf[0] & 0x07;
+  // With APX_F, memory_.rex additionally carries REX2.B4 (0x10) and REX2.X4
+  // (0x20), which select r16..r31.
   if (base_code == rsp.code()) {
     // SIB byte present in buf_[1].
-    // Check the index register from the SIB byte + REX.X prefix.
-    int index_code =
-        ((memory_.buf[1] >> 3) & 0x07) | ((memory_.rex & 0x02) << 2);
-    // Index code (including REX.X) of 0x04 (rsp) means no index register.
+    // Check the index register from the SIB byte + REX.X (+ REX2.X4) prefix.
+    int index_code = ((memory_.buf[1] >> 3) & 0x07) |
+                     ((memory_.rex & 0x02) << 2) | ((memory_.rex & 0x20) >> 1);
+    // Index code (including REX.X and REX2.X4) of 0x04 (rsp) means no index
+    // register. r20 shares rsp's low bits but is a valid index.
     if (index_code != rsp.code() && index_code == code) return true;
-    // Add REX.B to get the full base register code.
-    base_code = (memory_.buf[1] & 0x07) | ((memory_.rex & 0x01) << 3);
+    // Add REX.B (+ REX2.B4) to get the full base register code.
+    base_code = (memory_.buf[1] & 0x07) | ((memory_.rex & 0x01) << 3) |
+                (memory_.rex & 0x10);
     // A base register of 0x05 (rbp) with mod = 0 means no base register.
     if (base_code == rbp.code() && ((memory_.buf[0] & 0xC0) == 0)) return false;
     return code == base_code;
@@ -384,7 +388,7 @@ bool Operand::AddressUsesRegister(Register reg) const {
     // A base register with low bits of 0x05 (rbp or r13) and mod = 0 means
     // no base register.
     if (base_code == rbp.code() && ((memory_.buf[0] & 0xC0) == 0)) return false;
-    base_code |= ((memory_.rex & 0x01) << 3);
+    base_code |= ((memory_.rex & 0x01) << 3) | (memory_.rex & 0x10);
     return code == base_code;
   }
 }

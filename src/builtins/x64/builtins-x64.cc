@@ -3544,8 +3544,10 @@ void Generate_RestoreFrameDescriptionRegisters(MacroAssembler* masm,
     __ movdqu(xmm_reg, Operand(frame_description, src_offset));
   }
 
-  // Restore the non-xmm registers from the stack.
-  for (int i = Register::kNumRegisters - 1; i >= 0; i--) {
+  // Restore the non-xmm registers from the stack. Only the base registers
+  // (rax..r15) are saved by Generate_DeoptimizationEntry, see the comment
+  // there.
+  for (int i = kNumBaseRegs - 1; i >= 0; i--) {
     Register r = Register::from_code(i);
     // Do not restore rsp and kScratchRegister.
     if (r == rsp || r == kScratchRegister) continue;
@@ -5760,8 +5762,17 @@ void Generate_DeoptimizationEntry(MacroAssembler* masm,
   }
 
   // Save all general purpose registers, they will later be copied to the
-  // deoptimizer's FrameDescription.
-  static constexpr int kNumberOfRegisters = Register::kNumRegisters;
+  // deoptimizer's FrameDescription. This builtin is in the snapshot and must
+  // run on CPUs without APX_F, so only the base registers are saved: pushing
+  // r16..r31 needs a REX2 prefix, which would #UD there. The register
+  // allocator never hands out r16..r31, so they hold no deopt state.
+  static_assert(
+      (uint64_t{kAllocatableGeneralRegisters.bits()} >> kNumBaseRegs) == 0);
+#if V8_ENABLE_WEBASSEMBLY
+  static_assert((uint64_t{wasm::kLiftoffAssemblerGpCacheRegs.bits()} >>
+                 kNumBaseRegs) == 0);
+#endif  // V8_ENABLE_WEBASSEMBLY
+  static constexpr int kNumberOfRegisters = kNumBaseRegs;
   for (int i = 0; i < kNumberOfRegisters; i++) {
     __ pushq(Register::from_code(i));
   }
@@ -6004,7 +6015,8 @@ void Builtins::Generate_DumpFrame(MacroAssembler* masm) {
     __ movdqu(Operand(rsp, offset), xmm_reg);
   }
 
-  constexpr int kNumberOfRegisters = Register::kNumRegisters;
+  // Base registers only, see Generate_DeoptimizationEntry.
+  constexpr int kNumberOfRegisters = kNumBaseRegs;
   for (int i = 0; i < kNumberOfRegisters; i++) {
     __ pushq(Register::from_code(i));
   }

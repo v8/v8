@@ -3478,6 +3478,19 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
   }
 #endif  // V8_ENABLE_APX_F
 
+  // The REX and VEX emitters can only encode the base registers rax..r15, and
+  // memory operands built from them; r16..r31 need a REX2 or EVEX prefix.
+  static void DCheckNotExtendedGpr(Register reg) {
+    USE(reg);
+    DCHECK(!reg.bit4());
+  }
+  static void DCheckNotExtendedGpr(const Operand& op) {
+    USE(op);
+#ifdef V8_ENABLE_APX_F
+    DCHECK_EQ(op.rex2(), 0);
+#endif  // V8_ENABLE_APX_F
+  }
+
   // Emits the 0x0F escape byte if the opcode lives in legacy map 1. Only a
   // legacy REX prefix needs this: a REX2 prefix carries the map in its M0 bit
   // and must be the last byte before the opcode.
