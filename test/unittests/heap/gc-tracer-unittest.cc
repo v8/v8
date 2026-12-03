@@ -80,7 +80,6 @@ void StopTracing(Heap* heap, GarbageCollector collector,
   tracer->StopObservablePause(collector, time.value_or(base::TimeTicks::Now()));
   switch (collector) {
     case GarbageCollector::SCAVENGER:
-    case GarbageCollector::MINOR_MARK_SWEEPER:
       tracer->NotifyYoungSweepingCompletedAndStopCycleIfFinished();
       break;
     case GarbageCollector::MARK_COMPACTOR: {

@@ -993,26 +993,6 @@
   F(MC_PROLOGUE)         \
   F(MC_SWEEP)
 
-#define TOP_MINOR_MS_SCOPES(F) \
-  F(MINOR_MS_CLEAR)            \
-  F(MINOR_MS_FINISH)           \
-  F(MINOR_MS_SWEEP)
-
-#define MINOR_MS_MAIN_THREAD_SCOPES(F)      \
-  F(MINOR_MARK_SWEEPER)                     \
-  F(MINOR_MS)                               \
-  TOP_MINOR_MS_SCOPES(F)                    \
-  F(MINOR_MS_CLEAR_STRING_TABLE)            \
-  F(MINOR_MS_CLEAR_WEAK_GLOBAL_HANDLES)     \
-  F(MINOR_MS_COMPLETE_SWEEP_ARRAY_BUFFERS)  \
-  F(MINOR_MS_COMPLETE_SWEEPING)             \
-  F(MINOR_MS_SWEEP_NEW)                     \
-  F(MINOR_MS_SWEEP_NEW_LO)                  \
-  F(MINOR_MS_SWEEP_UPDATE_STRING_TABLE)     \
-  F(MINOR_MS_SWEEP_START_JOBS)              \
-  F(MINOR_MS_FINISH_SWEEP_ARRAY_BUFFERS)    \
-  F(MINOR_MS_FINISH_ENSURE_CAPACITY)
-
 #define SCAVENGER_MAIN_THREAD_SCOPES(F)                 \
   F(SCAVENGER)                                          \
   F(SCAVENGER_COMPLETE_SWEEP_ARRAY_BUFFERS)             \
@@ -1092,7 +1072,6 @@
   F(MC_SWEEP_CODE_LO)                           \
   F(MC_SWEEP_LO)                                \
   F(MC_SWEEP_MAP)                               \
-  F(MC_SWEEP_NEW)                               \
   F(MC_SWEEP_NEW_LO)                            \
   F(MC_SWEEP_OLD)                               \
   F(MC_SWEEP_SHARED)                            \
@@ -1116,7 +1095,6 @@
   F(HEAP_PROLOGUE)                       \
   F(HEAP_PROLOGUE_SAFEPOINT)             \
   MC_MAIN_THREAD_SCOPES(F)               \
-  MINOR_MS_MAIN_THREAD_SCOPES(F)         \
   F(SAFEPOINT)                           \
   SCAVENGER_MAIN_THREAD_SCOPES(F)        \
   F(TIME_TO_GLOBAL_SAFEPOINT)            \
@@ -1138,7 +1116,6 @@
   F(MC_BACKGROUND_MARKING)                              \
   F(MC_BACKGROUND_SWEEPING)                             \
   F(MC_CLEAR_STRING_TABLE)                              \
-  F(MINOR_MS_BACKGROUND_SWEEPING)                       \
   F(SCAVENGER_BACKGROUND_SCAVENGE_PARALLEL)             \
   F(SCAVENGER_BACKGROUND_QUARANTINED_PAGE_SWEEPING)     \
   F(SCAVENGER_BACKGROUND_TRACED_HANDLES_RESET_PARALLEL) \
@@ -1148,8 +1125,6 @@
 #define TRACER_YOUNG_EPOCH_SCOPES(F)                    \
   F(YOUNG_ARRAY_BUFFER_SWEEP)                           \
   F(BACKGROUND_YOUNG_ARRAY_BUFFER_SWEEP)                \
-  MINOR_MS_MAIN_THREAD_SCOPES(F)                        \
-  F(MINOR_MS_BACKGROUND_SWEEPING)                       \
   SCAVENGER_MAIN_THREAD_SCOPES(F)                       \
   F(SCAVENGER_BACKGROUND_SCAVENGE_PARALLEL)             \
   F(SCAVENGER_BACKGROUND_QUARANTINED_PAGE_SWEEPING)     \

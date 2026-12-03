@@ -49,8 +49,6 @@ class MutablePage : public BasePage {
     kDone,
     // This page is ready for parallel sweeping.
     kPendingSweeping,
-    // This page is ready for parallel promoted page.
-    kPendingIteration,
     // This page is currently swept by a sweeper thread.
     kInProgress,
   };

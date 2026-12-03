@@ -551,9 +551,7 @@ bool PagedNewSpaceAllocatorPolicy::EnsureAllocation(
   if (!paged_space_allocator_policy_->EnsureAllocation(size_in_bytes, alignment,
                                                        origin)) {
     if (!TryAllocatePage(size_in_bytes, origin)) {
-      if (!WaitForSweepingForAllocation(size_in_bytes, origin)) {
-        return false;
-      }
+      return false;
     }
   }
 
@@ -564,42 +562,6 @@ bool PagedNewSpaceAllocatorPolicy::EnsureAllocation(
       allocator_->limit() - allocator_->top());
 
   return true;
-}
-
-bool PagedNewSpaceAllocatorPolicy::WaitForSweepingForAllocation(
-    int size_in_bytes, AllocationOrigin origin) {
-  // This method should be called only when there are no more pages for main
-  // thread to sweep.
-  DCHECK(space_heap()->sweeper()->IsSweepingDoneForSpace(NEW_SPACE));
-  if (!v8_flags.concurrent_sweeping || !space_heap()->sweeping_in_progress()) {
-    return false;
-  }
-  Sweeper* sweeper = space_heap()->sweeper();
-  if (!sweeper->AreMinorSweeperTasksRunning() &&
-      !sweeper->ShouldRefillFreelistForSpace(NEW_SPACE)) {
-#if DEBUG
-    for (NormalPage* p : *space_) {
-      DCHECK(p->SweepingDone());
-      p->ForAllFreeListCategories(
-          [space = space_->paged_space()](FreeListCategory* category) {
-            DCHECK_IMPLIES(!category->is_empty(),
-                           category->is_linked(space->free_list()));
-          });
-    }
-#endif  // DEBUG
-    // All pages are already swept and relinked to the free list
-    return false;
-  }
-  // When getting here we know that any unswept new space page is currently
-  // being handled by a concurrent sweeping thread. Rather than try to cancel
-  // tasks and restart them, we wait "per page". This should be faster.
-  for (NormalPage* p : *space_) {
-    if (!p->SweepingDone()) sweeper->WaitForPageToBeSwept(p);
-  }
-  space_->paged_space()->RefillFreeList();
-  DCHECK(!sweeper->ShouldRefillFreelistForSpace(NEW_SPACE));
-  return paged_space_allocator_policy_->TryAllocationFromFreeList(
-      static_cast<size_t>(size_in_bytes), origin);
 }
 
 namespace {
@@ -775,7 +737,7 @@ bool PagedSpaceAllocatorPolicy::TryExpandAndAllocate(size_t size_in_bytes,
 }
 
 bool PagedSpaceAllocatorPolicy::ContributeToSweeping(uint32_t max_pages) {
-  if (!space_heap()->sweeping_in_progress_for_space(allocator_->identity())) {
+  if (!space_heap()->sweeping_in_progress()) {
     return false;
   }
   if (space_heap()->sweeper()->IsSweepingDoneForSpace(allocator_->identity())) {
@@ -787,14 +749,13 @@ bool PagedSpaceAllocatorPolicy::ContributeToSweeping(uint32_t max_pages) {
       (allocator_->in_gc() && isolate_heap()->IsMainThread());
   const auto sweeping_scope_kind =
       is_main_thread ? ThreadKind::kMain : ThreadKind::kBackground;
-  const auto sweeping_scope_id = space_heap()->sweeper()->GetTracingScope(
-      allocator_->identity(), is_main_thread);
+  const auto sweeping_scope_id =
+      space_heap()->sweeper()->GetTracingScope(is_main_thread);
 
   TRACE_GC_EPOCH_WITH_FLOW(
       isolate_heap()->tracer(), sweeping_scope_id, sweeping_scope_kind,
       perfetto::Flow::ProcessScoped(
-          isolate_heap()->sweeper()->GetTraceIdForFlowEvent(
-              sweeping_scope_id)));
+          isolate_heap()->sweeper()->GetTraceIdForFlowEvent()));
   // Cleanup invalidated old-to-new refs for compaction space in the
   // final atomic pause.
   Sweeper::SweepingMode sweeping_mode =

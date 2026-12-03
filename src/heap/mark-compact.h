@@ -374,7 +374,6 @@ class MarkCompactCollector final {
 
   int NumberOfParallelEphemeronVisitingTasks(size_t elements);
 
-  void StartSweepNewSpace();
   void SweepLargeSpace(LargeObjectSpace* space);
 
   void ResetAndRelinkBlackAllocatedPage(PagedSpace*, NormalPage*);
@@ -448,8 +447,6 @@ class MarkCompactCollector final {
   // code_flush_mode_ to remain the same through out a GC, we record this at
   // the start of each GC.
   base::EnumSet<CodeFlushMode> code_flush_mode_;
-
-  std::vector<NormalPage*> empty_new_space_pages_to_be_swept_;
 
   bool use_background_threads_in_cycle_ = false;
 

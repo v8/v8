@@ -1301,9 +1301,6 @@ RUNTIME_FUNCTION(Runtime_SimulateNewspaceFull) {
   heap->FreeMainThreadLinearAllocationAreas();
   AlwaysAllocateScopeForTesting always_allocate(heap);
   if (v8_flags.minor_ms) {
-    if (heap->minor_sweeping_in_progress()) {
-      heap->EnsureYoungSweepingCompleted();
-    }
     auto* space = heap->paged_new_space()->paged_space();
     space->AllocatePageUpToCapacityForTesting();
     space->ResetFreeList();

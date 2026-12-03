@@ -609,8 +609,6 @@ bool Heap::CanShortcutStringsDuringGC(GarbageCollector collector) const {
   if (!v8_flags.shortcut_strings_with_stack && IsGCWithStack()) return false;
 
   switch (collector) {
-    case GarbageCollector::MINOR_MARK_SWEEPER:
-      UNREACHABLE();
     case GarbageCollector::SCAVENGER:
       // Scavenger cannot short cut strings during incremental marking.
       DCHECK(!incremental_marking()->IsMarking());
@@ -647,11 +645,9 @@ void Heap::PrintShortHeapStatistics() {
                read_only_space_->CommittedMemory() / KB);
   PrintIsolate(isolate_,
                "New space,                  used: %6zu KB"
-               ", available:%c %7zu KB"
+               ", available:  %7zu KB"
                ", committed: %6zu KB\n",
-               NewSpaceSize() / KB,
-               (v8_flags.minor_ms && minor_sweeping_in_progress()) ? '*' : ' ',
-               new_space_->Available() / KB,
+               NewSpaceSize() / KB, new_space_->Available() / KB,
                new_space_->CommittedMemory() / KB);
   PrintIsolate(isolate_,
                "New large object space,     used: %6zu KB"
@@ -665,17 +661,15 @@ void Heap::PrintShortHeapStatistics() {
                ", available:%c %7zu KB"
                ", committed: %6zu KB\n",
                old_space_->SizeOfObjects() / KB,
-               major_sweeping_in_progress() ? '*' : ' ',
-               old_space_->Available() / KB,
+               sweeping_in_progress() ? '*' : ' ', old_space_->Available() / KB,
                old_space_->CommittedMemory() / KB);
-  PrintIsolate(isolate_,
-               "Code space,                 used: %6zu KB"
-               ", available:%c %7zu KB"
-               ", committed: %6zu KB\n",
-               code_space_->SizeOfObjects() / KB,
-               major_sweeping_in_progress() ? '*' : ' ',
-               code_space_->Available() / KB,
-               code_space_->CommittedMemory() / KB);
+  PrintIsolate(
+      isolate_,
+      "Code space,                 used: %6zu KB"
+      ", available:%c %7zu KB"
+      ", committed: %6zu KB\n",
+      code_space_->SizeOfObjects() / KB, sweeping_in_progress() ? '*' : ' ',
+      code_space_->Available() / KB, code_space_->CommittedMemory() / KB);
   PrintIsolate(isolate_,
                "Large object space,         used: %6zu KB"
                ", available:  %7zu KB"
@@ -689,14 +683,13 @@ void Heap::PrintShortHeapStatistics() {
                code_lo_space_->SizeOfObjects() / KB,
                code_lo_space_->Available() / KB,
                code_lo_space_->CommittedMemory() / KB);
-  PrintIsolate(isolate_,
-               "Trusted space,              used: %6zu KB"
-               ", available:%c %7zu KB"
-               ", committed: %6zu KB\n",
-               trusted_space_->SizeOfObjects() / KB,
-               major_sweeping_in_progress() ? '*' : ' ',
-               trusted_space_->Available() / KB,
-               trusted_space_->CommittedMemory() / KB);
+  PrintIsolate(
+      isolate_,
+      "Trusted space,              used: %6zu KB"
+      ", available:%c %7zu KB"
+      ", committed: %6zu KB\n",
+      trusted_space_->SizeOfObjects() / KB, sweeping_in_progress() ? '*' : ' ',
+      trusted_space_->Available() / KB, trusted_space_->CommittedMemory() / KB);
   PrintIsolate(isolate_,
                "Trusted large object space, used: %6zu KB"
                ", available:  %7zu KB"
@@ -1008,8 +1001,6 @@ static GCType GetGCTypeFromGarbageCollector(GarbageCollector collector) {
       return kGCTypeMarkSweepCompact;
     case GarbageCollector::SCAVENGER:
       return kGCTypeScavenge;
-    case GarbageCollector::MINOR_MARK_SWEEPER:
-      return kGCTypeMinorMarkSweep;
     default:
       UNREACHABLE();
   }
@@ -1469,12 +1460,8 @@ void Heap::CollectGarbage(
       is_current_gc_forced_ = false;
       is_current_gc_for_heap_profiler_ = false;
 
-      if (collector == GarbageCollector::MARK_COMPACTOR ||
-          collector == GarbageCollector::SCAVENGER) {
-        tracer()->RecordGCPhasesHistograms(record_gc_phases_info.mode());
-      }
-      if (collector == GarbageCollector::MARK_COMPACTOR ||
-          collector == GarbageCollector::MINOR_MARK_SWEEPER) {
+      tracer()->RecordGCPhasesHistograms(record_gc_phases_info.mode());
+      if (collector == GarbageCollector::MARK_COMPACTOR) {
         cpp_heap()->FinishAtomicSweepingIfRunning();
       }
     }
@@ -1774,8 +1761,7 @@ void Heap::StartIncrementalMarking(GCFlags gc_flags,
   VerifyCountersAfterSweeping();
 #endif
 
-  std::vector<Isolate*> paused_clients =
-      PauseConcurrentThreadsInClients(GarbageCollector::MARK_COMPACTOR);
+  std::vector<Isolate*> paused_clients = PauseConcurrentThreadsInClients();
 
   // Now that sweeping is completed, we can start the next full GC cycle.
   tracer()->StartCycle(GarbageCollector::MARK_COMPACTOR, gc_reason, nullptr,
@@ -1805,14 +1791,12 @@ void Heap::CompleteArrayBufferSweeping() {
     GCTracer::Scope::ScopeId scope_id;
 
     switch (tracer()->GetCurrentCollector()) {
-      case GarbageCollector::MINOR_MARK_SWEEPER:
-        scope_id = GCTracer::Scope::MINOR_MS_COMPLETE_SWEEP_ARRAY_BUFFERS;
-        break;
       case GarbageCollector::SCAVENGER:
         scope_id = GCTracer::Scope::SCAVENGER_COMPLETE_SWEEP_ARRAY_BUFFERS;
         break;
       case GarbageCollector::MARK_COMPACTOR:
         scope_id = GCTracer::Scope::MC_COMPLETE_SWEEP_ARRAY_BUFFERS;
+        break;
     }
 
     TRACE_GC_EPOCH_WITH_FLOW(
@@ -1900,12 +1884,8 @@ void CopyOrMoveRangeImpl(Heap* heap, Tagged<HeapObject> dst_object,
   const TSlot dst_end(dst_slot + len);
   // Falling through here means either old generation object or marking being
   // on.
-  DCHECK_IMPLIES(heap->sweeper()->IsIteratingPromotedPages(),
-                 v8_flags.minor_ms);
   if (v8_flags.concurrent_marking &&
       WriteBarrier::IsMarking(heap->isolate(), dst_object)) {
-    atomic_op(dst_slot, dst_end, src_slot, len);
-  } else if (v8_flags.minor_ms && heap->sweeper()->IsIteratingPromotedPages()) {
     atomic_op(dst_slot, dst_end, src_slot, len);
   } else {
     non_atomic_op(dst_slot, src_slot, len);
@@ -2097,8 +2077,6 @@ GCTracer::Scope::ScopeId CollectorScopeId(GarbageCollector collector) {
   switch (collector) {
     case GarbageCollector::MARK_COMPACTOR:
       return GCTracer::Scope::ScopeId::MARK_COMPACTOR;
-    case GarbageCollector::MINOR_MARK_SWEEPER:
-      return GCTracer::Scope::ScopeId::MINOR_MARK_SWEEPER;
     case GarbageCollector::SCAVENGER:
       return GCTracer::Scope::ScopeId::SCAVENGER;
   }
@@ -2163,8 +2141,7 @@ void Heap::PerformGarbageCollection(GarbageCollector collector,
 
   collection_barrier_->StopTimeToCollectionTimer(RequestedGCKind::kMajor);
 
-  std::vector<Isolate*> paused_clients =
-      PauseConcurrentThreadsInClients(collector);
+  std::vector<Isolate*> paused_clients = PauseConcurrentThreadsInClients();
 
   if (v8_flags.empty_shared_heap) {
     VerifyEmptySharedHeap();
@@ -2191,8 +2168,6 @@ void Heap::PerformGarbageCollection(GarbageCollector collector,
 
   if (collector == GarbageCollector::MARK_COMPACTOR) {
     MarkCompact();
-  } else if (collector == GarbageCollector::MINOR_MARK_SWEEPER) {
-    UNREACHABLE();
   } else {
     DCHECK_EQ(GarbageCollector::SCAVENGER, collector);
     Scavenge();
@@ -2219,8 +2194,7 @@ void Heap::PerformGarbageCollection(GarbageCollector collector,
   // nested GCs.
   isolate_->global_handles()->InvokeFirstPassWeakCallbacks();
 
-  if (collector == GarbageCollector::MARK_COMPACTOR ||
-      collector == GarbageCollector::MINOR_MARK_SWEEPER) {
+  if (collector == GarbageCollector::MARK_COMPACTOR) {
     // TraceEpilogue may trigger operations that invalidate global handles. It
     // has to be called *after* all other operations that potentially touch
     // and reset global handles. It is also still part of the main garbage
@@ -2270,23 +2244,17 @@ void Heap::VerifyEmptySharedHeap() {
   }
 }
 
-std::vector<Isolate*> Heap::PauseConcurrentThreadsInClients(
-    GarbageCollector collector) {
+std::vector<Isolate*> Heap::PauseConcurrentThreadsInClients() {
   std::vector<Isolate*> paused_clients;
 
   if (isolate()->is_shared_space_isolate()) {
     isolate()->global_safepoint()->IterateClientIsolates(
-        [collector, &paused_clients](Isolate* client) {
+        [&paused_clients](Isolate* client) {
           CHECK(client->heap()->deserialization_complete());
 
           if (v8_flags.concurrent_marking &&
               client->heap()->concurrent_marking()->Pause()) {
             paused_clients.push_back(client);
-          }
-
-          if (collector == GarbageCollector::MARK_COMPACTOR) {
-            Sweeper* const client_sweeper = client->heap()->sweeper();
-            client_sweeper->ContributeAndWaitForPromotedPagesIteration();
           }
         });
   }
@@ -2356,7 +2324,8 @@ void Heap::CompleteSweepingYoung(CompleteSweepingReason reason) {
   // generation GC.
   FinishSweepingIfOutOfWork(reason);
 
-  EnsureYoungSweepingCompleted();
+  CompleteArrayBufferSweeping();
+  EnsureQuarantinedPagesSweepingCompleted();
 
 #if defined(CPPGC_YOUNG_GENERATION)
   // Always complete sweeping if young generation is enabled.
@@ -4034,13 +4003,12 @@ void Heap::VerifyCountersAfterSweeping() {
   }
 }
 
-void Heap::VerifyCountersBeforeConcurrentSweeping(GarbageCollector collector) {
+void Heap::VerifyCountersBeforeConcurrentSweeping() {
   if (v8_flags.minor_ms && new_space()) {
     PagedSpaceBase* space = paged_new_space()->paged_space();
     space->RefillFreeList();
     space->VerifyCountersBeforeConcurrentSweeping();
   }
-  if (collector != GarbageCollector::MARK_COMPACTOR) return;
   PagedSpaceIterator spaces(this);
   for (PagedSpace* space = spaces.Next(); space != nullptr;
        space = spaces.Next()) {
@@ -7216,14 +7184,13 @@ void Heap::ResetAllocationTimeouts() {
 #endif  // V8_ENABLE_ALLOCATION_TIMEOUT
 
 void Heap::FinishSweepingIfOutOfWork(CompleteSweepingReason reason) {
-  if (sweeper()->major_sweeping_in_progress() &&
-      sweeper()->UsingMajorSweeperTasks() &&
-      !sweeper()->AreMajorSweeperTasksRunning()) {
+  if (sweeper()->sweeping_in_progress() && sweeper()->UsingSweeperTasks() &&
+      !sweeper()->AreSweeperTasksRunning()) {
     // At this point we know that all concurrent sweeping tasks have run
     // out of work and quit: all pages are swept. The main thread still needs
     // to complete sweeping though.
     DCHECK_IMPLIES(!delay_sweeper_tasks_for_testing_,
-                   !sweeper()->HasUnsweptPagesForMajorSweeping());
+                   !sweeper()->HasUnsweptPages());
     EnsureSweepingCompleted(SweepingForcedFinalizationMode::kV8Only, reason);
     // Ensure that we don't update limits when starting incremental marking.
     // Shrinking limits there could lead to finalizing incremental marking
@@ -7258,29 +7225,16 @@ void Heap::EnsureSweepingCompleted(SweepingForcedFinalizationMode mode,
   EnsureQuarantinedPagesSweepingCompleted();
 
   if (sweeper()->sweeping_in_progress()) {
-    bool was_minor_sweeping_in_progress = minor_sweeping_in_progress();
-    bool was_major_sweeping_in_progress = major_sweeping_in_progress();
-    sweeper()->EnsureMajorCompleted();
+    sweeper()->EnsureCompleted();
 
-    if (was_major_sweeping_in_progress) {
-      old_space()->RefillFreeList();
-      code_space()->RefillFreeList();
-      if (shared_space()) {
-        shared_space()->RefillFreeList();
-        shared_trusted_space()->RefillFreeList();
-      }
-
-      trusted_space()->RefillFreeList();
+    old_space()->RefillFreeList();
+    code_space()->RefillFreeList();
+    if (shared_space()) {
+      shared_space()->RefillFreeList();
+      shared_trusted_space()->RefillFreeList();
     }
 
-    if (v8_flags.minor_ms && new_space() && was_minor_sweeping_in_progress) {
-      TRACE_GC_EPOCH_WITH_FLOW(
-          tracer(), GCTracer::Scope::MINOR_MS_COMPLETE_SWEEPING,
-          ThreadKind::kMain,
-          perfetto::Flow::ProcessScoped(sweeper_->GetTraceIdForFlowEvent(
-              GCTracer::Scope::MINOR_MS_COMPLETE_SWEEPING)));
-      paged_new_space()->paged_space()->RefillFreeList();
-    }
+    trusted_space()->RefillFreeList();
 
     tracer()->NotifyFullSweepingCompletedAndStopCycleIfFinished();
 
@@ -7307,24 +7261,6 @@ void Heap::EnsureQuarantinedPagesSweepingCompleted() {
     return;
   }
   scavenger_collector_->CompleteSweepingQuarantinedPagesIfNeeded();
-}
-
-void Heap::EnsureYoungSweepingCompleted() {
-  CompleteArrayBufferSweeping();
-
-  EnsureQuarantinedPagesSweepingCompleted();
-
-  if (!sweeper()->minor_sweeping_in_progress()) return;
-
-  TRACE_GC_EPOCH_WITH_FLOW(
-      tracer(), GCTracer::Scope::MINOR_MS_COMPLETE_SWEEPING, ThreadKind::kMain,
-      perfetto::TerminatingFlow::ProcessScoped(sweeper_->GetTraceIdForFlowEvent(
-          GCTracer::Scope::MINOR_MS_COMPLETE_SWEEPING)));
-
-  sweeper()->EnsureMinorCompleted();
-  paged_new_space()->paged_space()->RefillFreeList();
-
-  tracer()->NotifyYoungSweepingCompletedAndStopCycleIfFinished();
 }
 
 void Heap::NotifyLoadingStarted() { loading_state_.NotifyStarted(this); }

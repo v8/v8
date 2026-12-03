@@ -630,28 +630,17 @@ void ArrayBufferExtension::Mark() {
 void ArrayBufferExtension::YoungMark() {
   SBXCHECK_EQ(ArrayBufferExtension::Age::kYoung, age());
   GcState old_state = set_young_gc_state(GcState::Copied);
-  if (v8_flags.minor_ms) {
-    SBXCHECK_NE(old_state, GcState::Promoted);
-  } else {
-    SBXCHECK_EQ(old_state, GcState::Dead);
-  }
+  SBXCHECK_EQ(old_state, GcState::Dead);
   // Safe since minor and major GCs are not interleaved.
   Mark();
 }
 
 void ArrayBufferExtension::YoungMarkPromoted() {
-  // When iterating promoted pages the extension object is already set as
-  // being promoted which happens before the page iteration. This may even run
-  // racefully between AB sweeping and page iteration.
   GcState old_state = set_young_gc_state(GcState::Promoted);
-  if (v8_flags.minor_ms) {
-    SBXCHECK_NE(old_state, GcState::Promoted);
-  } else {
-    SBXCHECK_EQ(ArrayBufferExtension::Age::kYoung, age());
-    SBXCHECK_EQ(old_state, GcState::Dead);
-    // Safe since minor and major GCs are not interleaved.
-    Mark();
-  }
+  SBXCHECK_EQ(ArrayBufferExtension::Age::kYoung, age());
+  SBXCHECK_EQ(old_state, GcState::Dead);
+  // Safe since minor and major GCs are not interleaved.
+  Mark();
 }
 
 }  // namespace internal

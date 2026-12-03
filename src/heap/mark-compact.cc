@@ -876,32 +876,18 @@ void MarkCompactCollector::Finish() {
   {
     TRACE_GC_EPOCH_WITH_FLOW(
         heap_->tracer(), GCTracer::Scope::MC_SWEEP, ThreadKind::kMain,
-        perfetto::Flow::ProcessScoped(
-            sweeper_->GetTraceIdForFlowEvent(GCTracer::Scope::MC_SWEEP)));
+        perfetto::Flow::ProcessScoped(sweeper_->GetTraceIdForFlowEvent()));
 
-    // Delay releasing empty new space pages and dead new large object pages
-    // until after pointer updating is done because dead old space objects may
-    // have slots pointing to these pages and will need to be updated.
-    DCHECK_IMPLIES(!v8_flags.minor_ms,
-                   empty_new_space_pages_to_be_swept_.empty());
-    if (!empty_new_space_pages_to_be_swept_.empty()) {
-      GCTracer::Scope sweep_scope(
-          heap_->tracer(), GCTracer::Scope::MC_SWEEP_NEW, ThreadKind::kMain);
-      for (NormalPage* p : empty_new_space_pages_to_be_swept_) {
-        // Sweeping empty pages already relinks them to the freelist.
-        sweeper_->SweepEmptyNewSpacePage(p);
-      }
-      empty_new_space_pages_to_be_swept_.clear();
-    }
-
+    // Delay releasing dead new large object pages until after pointer updating
+    // is done because dead old space objects may have slots pointing to these
+    // pages and will need to be updated.
     if (heap_->new_lo_space()) {
       TRACE_GC(heap_->tracer(), GCTracer::Scope::MC_SWEEP_NEW_LO);
       SweepLargeSpace(heap_->new_lo_space());
     }
 
 #ifdef DEBUG
-    heap_->VerifyCountersBeforeConcurrentSweeping(
-        GarbageCollector::MARK_COMPACTOR);
+    heap_->VerifyCountersBeforeConcurrentSweeping();
 #endif  // DEBUG
   }
 
@@ -936,7 +922,7 @@ void MarkCompactCollector::Finish() {
 
   DCHECK(heap_->old_to_new_pages_.empty());
 
-  sweeper_->StartMajorSweeperTasks();
+  sweeper_->StartSweeperTasks();
 
   // Release delayed pages now that the pointer-update phase is done.
   heap_->memory_allocator()->ReleaseDelayedPages();
@@ -1983,10 +1969,8 @@ void MarkCompactCollector::MarkObjectsFromClientHeap(Isolate* client) {
   // Finish sweeping quarantined pages for Scavenger's new space in order to
   // iterate objects in it.
   client_heap->EnsureQuarantinedPagesSweepingCompleted();
-  // Finish sweeping for new space in order to iterate objects in it.
-  client_heap->sweeper()->FinishMinorJobs();
   // Finish sweeping for old generation in order to iterate OLD_TO_SHARED.
-  client_heap->sweeper()->FinishMajorJobs();
+  client_heap->sweeper()->FinishJobs();
 
   if (auto* new_space = client_heap->new_space()) {
     DCHECK(!client_heap->allocator()->new_space_allocator()->IsLabValid());
@@ -4379,17 +4363,6 @@ void MarkCompactCollector::EvacuateEpilogue() {
       p->set_will_be_promoted(false);
       DCHECK_EQ(OLD_SPACE, p->owner_identity());
       sweeper_->AddPage(OLD_SPACE, p);
-    } else if (v8_flags.minor_ms) {
-      // Sweep non-promoted pages to add them back to the free list.
-      DCHECK_EQ(NEW_SPACE, p->owner_identity());
-      DCHECK_EQ(0, p->live_bytes());
-      DCHECK(p->SweepingDone());
-      PagedNewSpace* space = heap_->paged_new_space();
-      if (space->ShouldReleaseEmptyPage()) {
-        ReleasePage(space->paged_space(), p);
-      } else {
-        sweeper_->SweepEmptyNewSpacePage(p);
-      }
     }
   }
   new_space_evacuation_pages_.clear();
@@ -5865,31 +5838,6 @@ void MarkCompactCollector::ReleasePage(PagedSpaceBase* space,
   }
 }
 
-void MarkCompactCollector::StartSweepNewSpace() {
-  PagedSpaceForNewSpace* paged_space = heap_->paged_new_space()->paged_space();
-  paged_space->ClearAllocatorState();
-
-  heap_->StartResizeNewSpace();
-
-  DCHECK(empty_new_space_pages_to_be_swept_.empty());
-  for (auto it = paged_space->begin(); it != paged_space->end();) {
-    NormalPage* p = *(it++);
-    DCHECK(p->SweepingDone());
-    DCHECK(!p->is_black_allocated());
-
-    if (p->live_bytes() > 0) {
-      // Non-empty pages will be evacuated/promoted.
-      continue;
-    }
-
-    if (paged_space->ShouldReleaseEmptyPage()) {
-      ReleasePage(paged_space, p);
-    } else {
-      empty_new_space_pages_to_be_swept_.push_back(p);
-    }
-  }
-}
-
 void MarkCompactCollector::ResetAndRelinkBlackAllocatedPage(PagedSpace* space,
                                                             NormalPage* page) {
   DCHECK(page->is_black_allocated());
@@ -5997,12 +5945,11 @@ void MarkCompactCollector::SweepLargeSpace(LargeObjectSpace* space) {
 void MarkCompactCollector::Sweep() {
   DCHECK(!sweeper_->sweeping_in_progress());
 
-  sweeper_->InitializeMajorSweeping();
+  sweeper_->InitializeSweeping();
 
   TRACE_GC_EPOCH_WITH_FLOW(
       heap_->tracer(), GCTracer::Scope::MC_SWEEP, ThreadKind::kMain,
-      perfetto::Flow::ProcessScoped(
-          sweeper_->GetTraceIdForFlowEvent(GCTracer::Scope::MC_SWEEP)));
+      perfetto::Flow::ProcessScoped(sweeper_->GetTraceIdForFlowEvent()));
 #ifdef DEBUG
   state_ = SWEEP_SPACES;
 #endif
@@ -6060,13 +6007,8 @@ void MarkCompactCollector::Sweep() {
                                 ThreadKind::kMain);
     SweepLargeSpace(heap_->shared_trusted_lo_space());
   }
-  if (v8_flags.minor_ms && heap_->new_space()) {
-    GCTracer::Scope sweep_scope(heap_->tracer(), GCTracer::Scope::MC_SWEEP_NEW,
-                                ThreadKind::kMain);
-    StartSweepNewSpace();
-  }
 
-  sweeper_->StartMajorSweeping();
+  sweeper_->StartSweeping();
 }
 
 RootMarkingVisitor::RootMarkingVisitor(MarkCompactCollector* collector)

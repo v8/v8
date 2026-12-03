@@ -110,7 +110,6 @@ class PagedNewSpaceAllocatorPolicy final : public AllocatorPolicy {
 
  private:
   bool TryAllocatePage(int size_in_bytes, AllocationOrigin origin);
-  bool WaitForSweepingForAllocation(int size_in_bytes, AllocationOrigin origin);
 
   PagedNewSpace* const space_;
   std::unique_ptr<PagedSpaceAllocatorPolicy> paged_space_allocator_policy_;

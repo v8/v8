@@ -172,8 +172,7 @@ class V8_EXPORT_PRIVATE GCTracer {
       SCAVENGER = 0,
       MARK_COMPACTOR = 1,
       INCREMENTAL_MARK_COMPACTOR = 2,
-      MINOR_MARK_SWEEPER = 3,
-      START = 4,
+      START = 3,
     };
 
     // Returns true if the event corresponds to a young generation GC.
@@ -665,7 +664,6 @@ class V8_EXPORT_PRIVATE GCTracer {
 
   FRIEND_TEST(GCTracerTest, AllocationThroughput);
   FRIEND_TEST(GCTracerTest, BackgroundScavengerScope);
-  FRIEND_TEST(GCTracerTest, BackgroundMinorMSScope);
   FRIEND_TEST(GCTracerTest, BackgroundMajorMCScope);
   FRIEND_TEST(GCTracerTest, CyclePriorities);
   FRIEND_TEST(GCTracerTest, EmbedderAllocationThroughput);

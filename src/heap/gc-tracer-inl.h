@@ -107,7 +107,7 @@ constexpr int GCTracer::Scope::IncrementalOffset(ScopeId id) {
 
 constexpr bool GCTracer::Event::IsYoungGenerationEvent(Type type) {
   DCHECK_NE(Type::START, type);
-  return type == Type::SCAVENGER || type == Type::MINOR_MARK_SWEEPER;
+  return type == Type::SCAVENGER;
 }
 
 CollectionEpoch GCTracer::CurrentEpoch() const { return epoch_; }

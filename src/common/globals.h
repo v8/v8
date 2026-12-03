@@ -1541,7 +1541,7 @@ static constexpr bool SlotHoldsTrustedPointerV =
 enum AllocationSpace {
   RO_SPACE,       // Immortal, immovable and immutable objects,
   NEW_SPACE,      // Young generation space for regular objects collected
-                  // with Scavenger/MinorMS.
+                  // with Scavenger.
   OLD_SPACE,      // Old generation regular object space.
   CODE_SPACE,     // Old generation code object space, marked executable.
   SHARED_SPACE,   // Space shared between multiple isolates. Optional.
@@ -1562,7 +1562,7 @@ enum AllocationSpace {
   LAST_MUTABLE_SPACE = TRUSTED_LO_SPACE,
   FIRST_GROWABLE_PAGED_SPACE = OLD_SPACE,
   LAST_GROWABLE_PAGED_SPACE = SHARED_TRUSTED_SPACE,
-  FIRST_SWEEPABLE_SPACE = NEW_SPACE,
+  FIRST_SWEEPABLE_SPACE = OLD_SPACE,
   LAST_SWEEPABLE_SPACE = SHARED_TRUSTED_SPACE
 };
 constexpr int kSpaceTagSize = 4;
@@ -1860,7 +1860,7 @@ enum MinimumCapacity {
   USE_CUSTOM_MINIMUM_CAPACITY
 };
 
-enum class GarbageCollector { SCAVENGER, MARK_COMPACTOR, MINOR_MARK_SWEEPER };
+enum class GarbageCollector { SCAVENGER, MARK_COMPACTOR };
 
 constexpr const char* ToString(GarbageCollector collector) {
   switch (collector) {
@@ -1868,8 +1868,6 @@ constexpr const char* ToString(GarbageCollector collector) {
       return "Scavenger";
     case GarbageCollector::MARK_COMPACTOR:
       return "Mark-Sweep-Compact";
-    case GarbageCollector::MINOR_MARK_SWEEPER:
-      return "Minor Mark-Sweep";
   }
   UNREACHABLE();
 }
@@ -2841,7 +2839,6 @@ class CompareOperationFeedback : public AllStatic {
 };
 
 class TypeOfFeedback {
-
  public:
   enum Result {
     kNone = 0,

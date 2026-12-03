@@ -371,15 +371,13 @@ class Heap final {
   }
 
   static inline bool IsYoungGenerationCollector(GarbageCollector collector) {
-    return collector == GarbageCollector::SCAVENGER ||
-           collector == GarbageCollector::MINOR_MARK_SWEEPER;
+    return collector == GarbageCollector::SCAVENGER;
   }
 
   V8_EXPORT_PRIVATE bool IsFreeSpaceValid(const FreeSpace* object) const;
 
   static inline GarbageCollector YoungGenerationCollector() {
-    return (v8_flags.minor_ms) ? GarbageCollector::MINOR_MARK_SWEEPER
-                               : GarbageCollector::SCAVENGER;
+    return GarbageCollector::SCAVENGER;
   }
 
   // Copy block of memory from src to dst. Size of block should be aligned
@@ -1604,15 +1602,6 @@ class Heap final {
   // ===========================================================================
 
   bool sweeping_in_progress() const { return sweeper_->sweeping_in_progress(); }
-  bool sweeping_in_progress_for_space(AllocationSpace space) const {
-    return sweeper_->sweeping_in_progress_for_space(space);
-  }
-  bool minor_sweeping_in_progress() const {
-    return sweeper_->minor_sweeping_in_progress();
-  }
-  bool major_sweeping_in_progress() const {
-    return sweeper_->major_sweeping_in_progress();
-  }
 
   // Used on Minor GCs to finish sweeping for Major GCs if the sweeper tasks
   // have run out of work. Finishes sweeping using EnsureSweepingCompleted() -
@@ -1627,7 +1616,6 @@ class Heap final {
   // Note: Can only be called safely from main thread.
   V8_EXPORT_PRIVATE void EnsureSweepingCompleted(
       SweepingForcedFinalizationMode mode, CompleteSweepingReason reason);
-  void EnsureYoungSweepingCompleted();
   void EnsureQuarantinedPagesSweepingCompleted();
 
   // =============================================================================
@@ -1638,7 +1626,7 @@ class Heap final {
 
 #ifdef DEBUG
   void VerifyCountersAfterSweeping();
-  void VerifyCountersBeforeConcurrentSweeping(GarbageCollector collector);
+  void VerifyCountersBeforeConcurrentSweeping();
   void VerifyCommittedPhysicalMemory();
 
   void Print();
@@ -1816,8 +1804,7 @@ class Heap final {
   void PerformHeapVerification(
       std::optional<GarbageCollector> after_gc = std::nullopt);
   void VerifyEmptySharedHeap();
-  std::vector<Isolate*> PauseConcurrentThreadsInClients(
-      GarbageCollector collector);
+  std::vector<Isolate*> PauseConcurrentThreadsInClients();
   void ResumeConcurrentThreadsInClients(std::vector<Isolate*> paused_clients);
 
   // For static-roots builds, pads the object to the required size.
