@@ -8,6 +8,7 @@
 #include "src/maglev/maglev-ir.h"
 // Include the non-inl header before the rest of the headers.
 
+#include "src/base/bits.h"
 #include "src/interpreter/bytecode-register.h"
 #include "src/maglev/maglev-deopt-frame-visitor.h"
 #include "src/sandbox/js-dispatch-table-inl.h"
@@ -34,6 +35,25 @@ inline RegList GetGeneralRegistersUsedAsInputs(
 // Helper macro for checking that a reglist is empty which prints the contents
 // when non-empty.
 #define DCHECK_REGLIST_EMPTY(...) DCHECK_EQ((__VA_ARGS__), RegList{})
+
+// ---
+// Int32 multiplication helpers.
+// ---
+
+inline bool IsInt32MultiplyByOne(int32_t constant) { return constant == 1; }
+
+inline std::optional<int> TryGetInt32MultiplyPowerOfTwoShift(int32_t constant) {
+  if (constant > 1 &&
+      base::bits::IsPowerOfTwo(static_cast<uint32_t>(constant))) {
+    return base::bits::WhichPowerOfTwo(static_cast<uint32_t>(constant));
+  }
+  return {};
+}
+
+inline std::optional<int> TryGetInt32MultiplyPlusOneShift(int32_t constant) {
+  return constant >= 3 ? TryGetInt32MultiplyPowerOfTwoShift(constant - 1)
+                       : std::nullopt;
+}
 
 // ---
 // Value location constraint setting helpers.

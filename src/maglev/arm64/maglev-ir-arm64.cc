@@ -314,16 +314,44 @@ void Int32Subtract::GenerateCode(MaglevAssembler* masm,
 
 void Int32Multiply::SetValueLocationConstraints() {
   UseRegister(LeftInput());
+  if (std::optional<int32_t> constant = TryGetInt32ConstantInput(kRightIndex)) {
+    if (IsInt32MultiplyByOne(*constant)) {
+      UseAny(RightInput());
+      DefineSameAsFirst(this);
+      return;
+    }
+    if (TryGetInt32MultiplyPowerOfTwoShift(*constant) ||
+        TryGetInt32MultiplyPlusOneShift(*constant)) {
+      UseAny(RightInput());
+      DefineAsRegister(this);
+      return;
+    }
+  }
   UseRegister(RightInput());
   DefineAsRegister(this);
 }
 void Int32Multiply::GenerateCode(MaglevAssembler* masm,
                                  const ProcessingState& state) {
   Register left = ToRegister(LeftInput()).W();
-  Register right = ToRegister(RightInput()).W();
   Register out = ToRegister(result()).X();
-
-  // TODO(leszeks): peephole optimise multiplication by a constant.
+  if (std::optional<int32_t> constant = TryGetInt32ConstantInput(kRightIndex)) {
+    if (IsInt32MultiplyByOne(*constant)) {
+      DCHECK(out.W().Aliases(left));
+      return;
+    }
+    if (std::optional<int> shift =
+            TryGetInt32MultiplyPowerOfTwoShift(*constant)) {
+      DCHECK_GT(*shift, 0);
+      __ Lsl(out.W(), left, *shift);
+      return;
+    }
+    if (std::optional<int> shift = TryGetInt32MultiplyPlusOneShift(*constant)) {
+      DCHECK_GT(*shift, 0);
+      __ Add(out.W(), left, Operand(left, LSL, *shift));
+      return;
+    }
+  }
+  Register right = ToRegister(RightInput()).W();
   __ Smull(out, left, right);
 
   // Making sure that the 32-bit output is zero-extended.
@@ -339,10 +367,13 @@ void Int32MultiplyOverflownBits::SetValueLocationConstraints() {
 void Int32MultiplyOverflownBits::GenerateCode(MaglevAssembler* masm,
                                               const ProcessingState& state) {
   Register left = ToRegister(LeftInput()).W();
-  Register right = ToRegister(RightInput()).W();
   Register out = ToRegister(result()).X();
-
-  // TODO(leszeks): peephole optimise multiplication by a constant.
+  Register right = ToRegister(RightInput()).W();
+#ifdef DEBUG
+  std::optional<int32_t> constant = TryGetInt32ConstantInput(kRightIndex);
+  DCHECK(!constant.has_value() ||
+         !TryGetInt32MultiplyPowerOfTwoShift(*constant).has_value());
+#endif
   __ Smull(out, left, right);
 
   // Note: this has to be a Lsr rather than a Asr to ensure that the 32-bit
@@ -480,16 +511,44 @@ void Int32SubtractWithOverflow::GenerateCode(MaglevAssembler* masm,
 
 void Int32MultiplyWithOverflow::SetValueLocationConstraints() {
   UseRegister(LeftInput());
-  UseRegister(RightInput());
+  std::optional<int32_t> constant = TryGetInt32ConstantInput(kRightIndex);
+  if (constant.has_value() && TryGetInt32MultiplyPowerOfTwoShift(*constant)) {
+    UseAny(RightInput());
+  } else {
+    UseRegister(RightInput());
+  }
   DefineAsRegister(this);
 }
 void Int32MultiplyWithOverflow::GenerateCode(MaglevAssembler* masm,
                                              const ProcessingState& state) {
   Register left = ToRegister(LeftInput()).W();
-  Register right = ToRegister(RightInput()).W();
   Register out = ToRegister(result()).W();
+  std::optional<int32_t> constant = TryGetInt32ConstantInput(kRightIndex);
 
-  // TODO(leszeks): peephole optimise multiplication by a constant.
+  if (std::optional<int> shift =
+          constant.has_value() ? TryGetInt32MultiplyPowerOfTwoShift(*constant)
+                               : std::nullopt) {
+    MaglevAssembler::TemporaryRegisterScope temps(masm);
+    bool out_alias_input = out == left;
+    Register res = out;
+    if (out_alias_input) {
+      res = temps.AcquireScratch().W();
+    }
+
+    DCHECK_GT(*shift, 0);
+    __ Lsl(res, left, *shift);
+    __ Cmp(left, Operand(res, ASR, *shift));
+    DCHECK_REGLIST_EMPTY(RegList{res} &
+                         GetGeneralRegistersUsedAsInputs(eager_deopt_info()));
+    __ EmitEagerDeoptIf(ne, DeoptimizeReason::kOverflow, this);
+
+    if (out_alias_input) {
+      __ Mov(out, res);
+    }
+    return;
+  }
+
+  Register right = ToRegister(RightInput()).W();
 
   MaglevAssembler::TemporaryRegisterScope temps(masm);
   bool out_alias_input = out == left || out == right;

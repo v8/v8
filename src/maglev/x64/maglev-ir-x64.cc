@@ -26,6 +26,20 @@ namespace maglev {
 
 #define __ masm->
 
+namespace {
+
+std::optional<ScaleFactor> TryGetInt32MultiplyPlusOneScale(int32_t constant) {
+  if (std::optional<int> shift = TryGetInt32MultiplyPlusOneShift(constant)) {
+    DCHECK_GT(*shift, 0);
+    if (*shift <= static_cast<int>(times_8)) {
+      return static_cast<ScaleFactor>(*shift);
+    }
+  }
+  return {};
+}
+
+}  // namespace
+
 // ---
 // Nodes
 // ---
@@ -244,32 +258,61 @@ void Int32Subtract::GenerateCode(MaglevAssembler* masm,
 
 void Int32Multiply::SetValueLocationConstraints() {
   UseRegister(LeftInput());
-  if (TryGetInt32ConstantInput(kRightIndex)) {
+  if (std::optional<int32_t> constant = TryGetInt32ConstantInput(kRightIndex)) {
     UseAny(RightInput());
+    if (IsInt32MultiplyByOne(*constant)) {
+      DefineSameAsFirst(this);
+      return;
+    }
+    std::optional<int> shift = TryGetInt32MultiplyPowerOfTwoShift(*constant);
+    if (shift.has_value() && *shift != 1) {
+      DefineSameAsFirst(this);
+      return;
+    }
     DefineAsRegister(this);
-  } else {
-    UseRegister(RightInput());
-    DefineSameAsFirst(this);
+    return;
   }
+  UseRegister(RightInput());
+  DefineSameAsFirst(this);
 }
 
 void Int32Multiply::GenerateCode(MaglevAssembler* masm,
                                  const ProcessingState& state) {
   Register left = ToRegister(LeftInput());
   Register result = ToRegister(this->result());
-  if (auto right_const = TryGetInt32ConstantInput(kRightIndex)) {
-    __ imull(result, left, Immediate(*right_const));
-  } else {
-    Register right = ToRegister(RightInput());
-    DCHECK_EQ(result, left);
-    __ imull(left, right);
+  if (std::optional<int32_t> constant = TryGetInt32ConstantInput(kRightIndex)) {
+    if (IsInt32MultiplyByOne(*constant)) {
+      DCHECK_EQ(result, left);
+      return;
+    }
+    if (std::optional<int> shift =
+            TryGetInt32MultiplyPowerOfTwoShift(*constant)) {
+      DCHECK_GT(*shift, 0);
+      if (*shift == 1 && result != left) {
+        __ leal(result, Operand(left, left, times_1, 0));
+      } else {
+        DCHECK_EQ(result, left);
+        __ shll(result, Immediate(*shift));
+      }
+      return;
+    }
+    if (std::optional<ScaleFactor> scale =
+            TryGetInt32MultiplyPlusOneScale(*constant)) {
+      __ leal(result, Operand(left, left, *scale, 0));
+      return;
+    }
+    __ imull(result, left, Immediate(*constant));
+    return;
   }
+  Register right = ToRegister(RightInput());
+  DCHECK_EQ(result, left);
+  __ imull(left, right);
 }
 
 void Int32MultiplyOverflownBits::SetValueLocationConstraints() {
   UseRegister(LeftInput());
-  // TODO(victorgomes): Ideally we would like to have UseFixedAndClobber(rax),
-  // but we don't support that yet.
+  // TODO(victorgomes): Ideally we would like to have
+  // UseFixedAndClobber(rax), but we don't support that yet.
   if (TryGetInt32ConstantInput(kRightIndex)) {
     UseAny(RightInput());
   } else {
@@ -283,7 +326,10 @@ void Int32MultiplyOverflownBits::GenerateCode(MaglevAssembler* masm,
                                               const ProcessingState& state) {
   Register left = ToRegister(LeftInput());
   DCHECK_EQ(ToRegister(result()), rdx);
-  if (auto right_const = TryGetInt32ConstantInput(kRightIndex)) {
+  std::optional<int32_t> right_const = TryGetInt32ConstantInput(kRightIndex);
+  DCHECK(!right_const.has_value() ||
+         !TryGetInt32MultiplyPowerOfTwoShift(*right_const).has_value());
+  if (right_const.has_value()) {
     __ movl(rax, Immediate(*right_const));
   } else {
     __ movl(rax, ToRegister(RightInput()));
