@@ -20,9 +20,7 @@ const kSfiOffset = fieldOffset('JS_FUNCTION_TYPE', 'shared_function_info');
 const kTrustedDataOffset =
     fieldOffset('SHARED_FUNCTION_INFO_TYPE', 'trusted_function_data');
 const kScriptOffset = fieldOffset('SHARED_FUNCTION_INFO_TYPE', 'script');
-const kSourceOffset = fieldOffset('SCRIPT_TYPE', 'source');
-// Script::line_ends sits at a fixed offset after Script::source.
-const kLineEndsOffset = kSourceOffset + 20;
+const kLineEndsOffset = fieldOffset('SCRIPT_TYPE', 'line_ends');
 
 const line =
     'x=(x+a)+(x+b)+(x+c)+(x+d)+(x+e)+(x+f)+(x+g)+(x+h)+' +

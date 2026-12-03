@@ -8,8 +8,13 @@ const heap = new DataView(new Sandbox.MemoryView(0, 0x100000000));
 const addr = value => Sandbox.getAddressOf(value);
 const u32 = p => heap.getUint32(p, true);
 const w32 = (p, value) => heap.setUint32(p, value >>> 0, true);
+const kMapDescriptorsOffset = Sandbox.getFieldOffset(
+    Sandbox.getInstanceTypeIdFor('MAP_TYPE'), 'instance_descriptors');
+const kDescriptorEntriesOffset = Sandbox.getFieldOffset(
+    Sandbox.getInstanceTypeIdFor('DESCRIPTOR_ARRAY_TYPE'), 'entries');
 const mapOf = value => u32(addr(value)) & ~1;
-const descriptor = (map, i) => (u32(map + 24) & ~1) + 16 + 12 * i;
+const descriptor = (map, i) =>
+    (u32(map + kMapDescriptorsOffset) & ~1) + kDescriptorEntriesOffset + 12 * i;
 
 const seed = new TypeError('baseline');
 assertEquals('string', typeof seed.stack);
