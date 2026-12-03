@@ -1403,8 +1403,7 @@ void Assembler::lfence() {
 
 void Assembler::stmxcsr(Operand dst) {
   EnsureSpace ensure_space(this);
-  emit_optional_rex_32(dst);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, kRex2Map1);
   emit(0xAE);
   emit_operand(3, dst);
 }
@@ -2883,8 +2882,7 @@ void Assembler::movd(XMMRegister dst, Register src) {
   DCHECK(!IsEnabled(AVX));
   EnsureSpace ensure_space(this);
   emit(0x66);
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0x6E);
   emit_sse_operand(dst, src);
 }
@@ -2893,8 +2891,7 @@ void Assembler::movd(XMMRegister dst, Operand src) {
   DCHECK(!IsEnabled(AVX));
   EnsureSpace ensure_space(this);
   emit(0x66);
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0x6E);
   emit_sse_operand(dst, src);
 }
@@ -2903,8 +2900,7 @@ void Assembler::movd(Register dst, XMMRegister src) {
   DCHECK(!IsEnabled(AVX));
   EnsureSpace ensure_space(this);
   emit(0x66);
-  emit_optional_rex_32(src, dst);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(src, dst, kRex2Map1);
   emit(0x7E);
   emit_sse_operand(src, dst);
 }
@@ -2914,8 +2910,7 @@ void Assembler::movq(XMMRegister dst, Register src) {
   DCHECK(!IsEnabled(AVX));
   EnsureSpace ensure_space(this);
   emit(0x66);
-  emit_rex_64(dst, src);
-  emit(0x0F);
+  emit_rex2_or_rex_64(dst, src, kRex2Map1);
   emit(0x6E);
   emit_sse_operand(dst, src);
 }
@@ -2925,8 +2920,7 @@ void Assembler::movq(XMMRegister dst, Operand src) {
   DCHECK(!IsEnabled(AVX));
   EnsureSpace ensure_space(this);
   emit(0x66);
-  emit_rex_64(dst, src);
-  emit(0x0F);
+  emit_rex2_or_rex_64(dst, src, kRex2Map1);
   emit(0x6E);
   emit_sse_operand(dst, src);
 }
@@ -2936,8 +2930,7 @@ void Assembler::movq(Register dst, XMMRegister src) {
   DCHECK(!IsEnabled(AVX));
   EnsureSpace ensure_space(this);
   emit(0x66);
-  emit_rex_64(src, dst);
-  emit(0x0F);
+  emit_rex2_or_rex_64(src, dst, kRex2Map1);
   emit(0x7E);
   emit_sse_operand(src, dst);
 }
@@ -2956,8 +2949,7 @@ void Assembler::movq(XMMRegister dst, XMMRegister src) {
 void Assembler::movdqa(Operand dst, XMMRegister src) {
   EnsureSpace ensure_space(this);
   emit(0x66);
-  emit_optional_rex_32(src, dst);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(src, dst, kRex2Map1);
   emit(0x7F);
   emit_sse_operand(src, dst);
 }
@@ -2965,8 +2957,7 @@ void Assembler::movdqa(Operand dst, XMMRegister src) {
 void Assembler::movdqa(XMMRegister dst, Operand src) {
   EnsureSpace ensure_space(this);
   emit(0x66);
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0x6F);
   emit_sse_operand(dst, src);
 }
@@ -2983,8 +2974,7 @@ void Assembler::movdqa(XMMRegister dst, XMMRegister src) {
 void Assembler::movdqu(Operand dst, XMMRegister src) {
   EnsureSpace ensure_space(this);
   emit(0xF3);
-  emit_optional_rex_32(src, dst);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(src, dst, kRex2Map1);
   emit(0x7F);
   emit_sse_operand(src, dst);
 }
@@ -2992,8 +2982,7 @@ void Assembler::movdqu(Operand dst, XMMRegister src) {
 void Assembler::movdqu(XMMRegister dst, Operand src) {
   EnsureSpace ensure_space(this);
   emit(0xF3);
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0x6F);
   emit_sse_operand(dst, src);
 }
@@ -3010,8 +2999,7 @@ void Assembler::movdqu(XMMRegister dst, XMMRegister src) {
 void Assembler::pinsrw(XMMRegister dst, Register src, uint8_t imm8) {
   EnsureSpace ensure_space(this);
   emit(0x66);
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0xC4);
   emit_sse_operand(dst, src);
   emit(imm8);
@@ -3020,8 +3008,7 @@ void Assembler::pinsrw(XMMRegister dst, Register src, uint8_t imm8) {
 void Assembler::pinsrw(XMMRegister dst, Operand src, uint8_t imm8) {
   EnsureSpace ensure_space(this);
   emit(0x66);
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0xC4);
   emit_sse_operand(dst, src);
   emit(imm8);
@@ -3031,6 +3018,7 @@ void Assembler::pextrq(Register dst, XMMRegister src, int8_t imm8) {
   DCHECK(IsEnabled(SSE4_1));
   EnsureSpace ensure_space(this);
   emit(0x66);
+  // 0F3A map: not encodable with REX2.
   emit_rex_64(src, dst);
   emit(0x0F);
   emit(0x3A);
@@ -3043,6 +3031,7 @@ void Assembler::pinsrq(XMMRegister dst, Register src, uint8_t imm8) {
   DCHECK(IsEnabled(SSE4_1));
   EnsureSpace ensure_space(this);
   emit(0x66);
+  // 0F3A map: not encodable with REX2.
   emit_rex_64(dst, src);
   emit(0x0F);
   emit(0x3A);
@@ -3055,6 +3044,7 @@ void Assembler::pinsrq(XMMRegister dst, Operand src, uint8_t imm8) {
   DCHECK(IsEnabled(SSE4_1));
   EnsureSpace ensure_space(this);
   emit(0x66);
+  // 0F3A map: not encodable with REX2.
   emit_rex_64(dst, src);
   emit(0x0F);
   emit(0x3A);
@@ -3097,8 +3087,7 @@ void Assembler::movsd(Operand dst, XMMRegister src) {
   DCHECK(!IsEnabled(AVX));
   EnsureSpace ensure_space(this);
   emit(0xF2);  // double
-  emit_optional_rex_32(src, dst);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(src, dst, kRex2Map1);
   emit(0x11);  // store
   emit_sse_operand(src, dst);
 }
@@ -3117,8 +3106,7 @@ void Assembler::movsd(XMMRegister dst, Operand src) {
   DCHECK(!IsEnabled(AVX));
   EnsureSpace ensure_space(this);
   emit(0xF2);  // double
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0x10);  // load
   emit_sse_operand(dst, src);
 }
@@ -3135,8 +3123,7 @@ void Assembler::movaps(XMMRegister dst, XMMRegister src) {
 void Assembler::movaps(XMMRegister dst, Operand src) {
   DCHECK(!IsEnabled(AVX));
   EnsureSpace ensure_space(this);
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0x28);
   emit_sse_operand(dst, src);
 }
@@ -3175,8 +3162,7 @@ void Assembler::movapd(XMMRegister dst, XMMRegister src) {
 void Assembler::movupd(XMMRegister dst, Operand src) {
   EnsureSpace ensure_space(this);
   emit(0x66);
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0x10);
   emit_sse_operand(dst, src);
 }
@@ -3184,8 +3170,7 @@ void Assembler::movupd(XMMRegister dst, Operand src) {
 void Assembler::movupd(Operand dst, XMMRegister src) {
   EnsureSpace ensure_space(this);
   emit(0x66);
-  emit_optional_rex_32(src, dst);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(src, dst, kRex2Map1);
   emit(0x11);
   emit_sse_operand(src, dst);
 }
@@ -3202,8 +3187,7 @@ void Assembler::ucomiss(XMMRegister dst, XMMRegister src) {
 void Assembler::ucomiss(XMMRegister dst, Operand src) {
   DCHECK(!IsEnabled(AVX));
   EnsureSpace ensure_space(this);
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0x2E);
   emit_sse_operand(dst, src);
 }
@@ -3222,8 +3206,7 @@ void Assembler::movss(XMMRegister dst, Operand src) {
   DCHECK(!IsEnabled(AVX));
   EnsureSpace ensure_space(this);
   emit(0xF3);  // single
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0x10);  // load
   emit_sse_operand(dst, src);
 }
@@ -3232,8 +3215,7 @@ void Assembler::movss(Operand src, XMMRegister dst) {
   DCHECK(!IsEnabled(AVX));
   EnsureSpace ensure_space(this);
   emit(0xF3);  // single
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0x11);  // store
   emit_sse_operand(dst, src);
 }
@@ -3241,8 +3223,7 @@ void Assembler::movss(Operand src, XMMRegister dst) {
 void Assembler::movlps(XMMRegister dst, Operand src) {
   DCHECK(!IsEnabled(AVX));
   EnsureSpace ensure_space(this);
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0x12);
   emit_sse_operand(dst, src);
 }
@@ -3250,8 +3231,7 @@ void Assembler::movlps(XMMRegister dst, Operand src) {
 void Assembler::movlps(Operand src, XMMRegister dst) {
   DCHECK(!IsEnabled(AVX));
   EnsureSpace ensure_space(this);
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0x13);
   emit_sse_operand(dst, src);
 }
@@ -3259,8 +3239,7 @@ void Assembler::movlps(Operand src, XMMRegister dst) {
 void Assembler::movhps(XMMRegister dst, Operand src) {
   DCHECK(!IsEnabled(AVX));
   EnsureSpace ensure_space(this);
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0x16);
   emit_sse_operand(dst, src);
 }
@@ -3268,8 +3247,7 @@ void Assembler::movhps(XMMRegister dst, Operand src) {
 void Assembler::movhps(Operand src, XMMRegister dst) {
   DCHECK(!IsEnabled(AVX));
   EnsureSpace ensure_space(this);
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0x17);
   emit_sse_operand(dst, src);
 }
@@ -3285,8 +3263,7 @@ void Assembler::cmpps(XMMRegister dst, XMMRegister src, int8_t cmp) {
 
 void Assembler::cmpps(XMMRegister dst, Operand src, int8_t cmp) {
   EnsureSpace ensure_space(this);
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0xC2);
   emit_sse_operand(dst, src);
   emit(cmp);
@@ -3305,8 +3282,7 @@ void Assembler::cmppd(XMMRegister dst, XMMRegister src, int8_t cmp) {
 void Assembler::cmppd(XMMRegister dst, Operand src, int8_t cmp) {
   EnsureSpace ensure_space(this);
   emit(0x66);
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0xC2);
   emit_sse_operand(dst, src);
   emit(cmp);
@@ -3320,8 +3296,7 @@ void Assembler::cvttss2si(Register dst, Operand src) {
   DCHECK(!IsEnabled(AVX));
   EnsureSpace ensure_space(this);
   emit(0xF3);
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0x2C);
   emit_operand(dst, src);
 }
@@ -3330,8 +3305,7 @@ void Assembler::cvttss2si(Register dst, XMMRegister src) {
   DCHECK(!IsEnabled(AVX));
   EnsureSpace ensure_space(this);
   emit(0xF3);
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0x2C);
   emit_sse_operand(dst, src);
 }
@@ -3340,8 +3314,7 @@ void Assembler::cvttsd2si(Register dst, Operand src) {
   DCHECK(!IsEnabled(AVX));
   EnsureSpace ensure_space(this);
   emit(0xF2);
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0x2C);
   emit_operand(dst, src);
 }
@@ -3350,8 +3323,7 @@ void Assembler::cvttsd2si(Register dst, XMMRegister src) {
   DCHECK(!IsEnabled(AVX));
   EnsureSpace ensure_space(this);
   emit(0xF2);
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0x2C);
   emit_sse_operand(dst, src);
 }
@@ -3360,8 +3332,7 @@ void Assembler::cvttss2siq(Register dst, XMMRegister src) {
   DCHECK(!IsEnabled(AVX));
   EnsureSpace ensure_space(this);
   emit(0xF3);
-  emit_rex_64(dst, src);
-  emit(0x0F);
+  emit_rex2_or_rex_64(dst, src, kRex2Map1);
   emit(0x2C);
   emit_sse_operand(dst, src);
 }
@@ -3370,8 +3341,7 @@ void Assembler::cvttss2siq(Register dst, Operand src) {
   DCHECK(!IsEnabled(AVX));
   EnsureSpace ensure_space(this);
   emit(0xF3);
-  emit_rex_64(dst, src);
-  emit(0x0F);
+  emit_rex2_or_rex_64(dst, src, kRex2Map1);
   emit(0x2C);
   emit_sse_operand(dst, src);
 }
@@ -3380,8 +3350,7 @@ void Assembler::cvttsd2siq(Register dst, XMMRegister src) {
   DCHECK(!IsEnabled(AVX));
   EnsureSpace ensure_space(this);
   emit(0xF2);
-  emit_rex_64(dst, src);
-  emit(0x0F);
+  emit_rex2_or_rex_64(dst, src, kRex2Map1);
   emit(0x2C);
   emit_sse_operand(dst, src);
 }
@@ -3390,8 +3359,7 @@ void Assembler::cvttsd2siq(Register dst, Operand src) {
   DCHECK(!IsEnabled(AVX));
   EnsureSpace ensure_space(this);
   emit(0xF2);
-  emit_rex_64(dst, src);
-  emit(0x0F);
+  emit_rex2_or_rex_64(dst, src, kRex2Map1);
   emit(0x2C);
   emit_sse_operand(dst, src);
 }
@@ -3399,8 +3367,7 @@ void Assembler::cvttsd2siq(Register dst, Operand src) {
 void Assembler::cvttps2dq(XMMRegister dst, Operand src) {
   EnsureSpace ensure_space(this);
   emit(0xF3);
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0x5B);
   emit_sse_operand(dst, src);
 }
@@ -3418,8 +3385,7 @@ void Assembler::cvtlsi2sd(XMMRegister dst, Operand src) {
   DCHECK(!IsEnabled(AVX));
   EnsureSpace ensure_space(this);
   emit(0xF2);
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0x2A);
   emit_sse_operand(dst, src);
 }
@@ -3428,8 +3394,7 @@ void Assembler::cvtlsi2sd(XMMRegister dst, Register src) {
   DCHECK(!IsEnabled(AVX));
   EnsureSpace ensure_space(this);
   emit(0xF2);
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0x2A);
   emit_sse_operand(dst, src);
 }
@@ -3438,8 +3403,7 @@ void Assembler::cvtlsi2ss(XMMRegister dst, Operand src) {
   DCHECK(!IsEnabled(AVX));
   EnsureSpace ensure_space(this);
   emit(0xF3);
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0x2A);
   emit_sse_operand(dst, src);
 }
@@ -3447,8 +3411,7 @@ void Assembler::cvtlsi2ss(XMMRegister dst, Operand src) {
 void Assembler::cvtlsi2ss(XMMRegister dst, Register src) {
   EnsureSpace ensure_space(this);
   emit(0xF3);
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0x2A);
   emit_sse_operand(dst, src);
 }
@@ -3457,8 +3420,7 @@ void Assembler::cvtqsi2ss(XMMRegister dst, Operand src) {
   DCHECK(!IsEnabled(AVX));
   EnsureSpace ensure_space(this);
   emit(0xF3);
-  emit_rex_64(dst, src);
-  emit(0x0F);
+  emit_rex2_or_rex_64(dst, src, kRex2Map1);
   emit(0x2A);
   emit_sse_operand(dst, src);
 }
@@ -3467,8 +3429,7 @@ void Assembler::cvtqsi2ss(XMMRegister dst, Register src) {
   DCHECK(!IsEnabled(AVX));
   EnsureSpace ensure_space(this);
   emit(0xF3);
-  emit_rex_64(dst, src);
-  emit(0x0F);
+  emit_rex2_or_rex_64(dst, src, kRex2Map1);
   emit(0x2A);
   emit_sse_operand(dst, src);
 }
@@ -3477,8 +3438,7 @@ void Assembler::cvtqsi2sd(XMMRegister dst, Operand src) {
   DCHECK(!IsEnabled(AVX));
   EnsureSpace ensure_space(this);
   emit(0xF2);
-  emit_rex_64(dst, src);
-  emit(0x0F);
+  emit_rex2_or_rex_64(dst, src, kRex2Map1);
   emit(0x2A);
   emit_sse_operand(dst, src);
 }
@@ -3487,8 +3447,7 @@ void Assembler::cvtqsi2sd(XMMRegister dst, Register src) {
   DCHECK(!IsEnabled(AVX));
   EnsureSpace ensure_space(this);
   emit(0xF2);
-  emit_rex_64(dst, src);
-  emit(0x0F);
+  emit_rex2_or_rex_64(dst, src, kRex2Map1);
   emit(0x2A);
   emit_sse_operand(dst, src);
 }
@@ -3497,8 +3456,7 @@ void Assembler::cvtsd2si(Register dst, XMMRegister src) {
   DCHECK(!IsEnabled(AVX));
   EnsureSpace ensure_space(this);
   emit(0xF2);
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0x2D);
   emit_sse_operand(dst, src);
 }
@@ -3507,8 +3465,7 @@ void Assembler::cvtsd2siq(Register dst, XMMRegister src) {
   DCHECK(!IsEnabled(AVX));
   EnsureSpace ensure_space(this);
   emit(0xF2);
-  emit_rex_64(dst, src);
-  emit(0x0F);
+  emit_rex2_or_rex_64(dst, src, kRex2Map1);
   emit(0x2D);
   emit_sse_operand(dst, src);
 }
@@ -3527,8 +3484,7 @@ void Assembler::haddps(XMMRegister dst, Operand src) {
   DCHECK(IsEnabled(SSE3));
   EnsureSpace ensure_space(this);
   emit(0xF2);
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0x7C);
   emit_sse_operand(dst, src);
 }
@@ -3610,16 +3566,14 @@ void Assembler::roundpd(XMMRegister dst, XMMRegister src, RoundingMode mode) {
 void Assembler::movmskpd(Register dst, XMMRegister src) {
   EnsureSpace ensure_space(this);
   emit(0x66);
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0x50);
   emit_sse_operand(dst, src);
 }
 
 void Assembler::movmskps(Register dst, XMMRegister src) {
   EnsureSpace ensure_space(this);
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0x50);
   emit_sse_operand(dst, src);
 }
@@ -3627,8 +3581,7 @@ void Assembler::movmskps(Register dst, XMMRegister src) {
 void Assembler::pmovmskb(Register dst, XMMRegister src) {
   EnsureSpace ensure_space(this);
   emit(0x66);
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0xD7);
   emit_sse_operand(dst, src);
 }
@@ -4344,16 +4297,14 @@ void Assembler::movups(XMMRegister dst, XMMRegister src) {
 
 void Assembler::movups(XMMRegister dst, Operand src) {
   EnsureSpace ensure_space(this);
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0x10);
   emit_sse_operand(dst, src);
 }
 
 void Assembler::movups(Operand dst, XMMRegister src) {
   EnsureSpace ensure_space(this);
-  emit_optional_rex_32(src, dst);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(src, dst, kRex2Map1);
   emit(0x11);
   emit_sse_operand(src, dst);
 }
@@ -4370,8 +4321,8 @@ void Assembler::sse_instr(XMMRegister dst, XMMRegister src, uint8_t escape,
 void Assembler::sse_instr(XMMRegister dst, Operand src, uint8_t escape,
                           uint8_t opcode) {
   EnsureSpace ensure_space(this);
-  emit_optional_rex_32(dst, src);
-  emit(escape);
+  DCHECK_EQ(escape, 0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(opcode);
   emit_sse_operand(dst, src);
 }
@@ -4390,8 +4341,8 @@ void Assembler::sse2_instr(XMMRegister dst, Operand src, uint8_t prefix,
                            uint8_t escape, uint8_t opcode) {
   EnsureSpace ensure_space(this);
   emit(prefix);
-  emit_optional_rex_32(dst, src);
-  emit(escape);
+  DCHECK_EQ(escape, 0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(opcode);
   emit_sse_operand(dst, src);
 }
@@ -4401,6 +4352,7 @@ void Assembler::ssse3_instr(XMMRegister dst, XMMRegister src, uint8_t prefix,
   DCHECK(IsEnabled(SSSE3));
   EnsureSpace ensure_space(this);
   emit(prefix);
+  // 0F38/0F3A map: not encodable with REX2.
   emit_optional_rex_32(dst, src);
   emit(escape1);
   emit(escape2);
@@ -4413,6 +4365,7 @@ void Assembler::ssse3_instr(XMMRegister dst, Operand src, uint8_t prefix,
   DCHECK(IsEnabled(SSSE3));
   EnsureSpace ensure_space(this);
   emit(prefix);
+  // 0F38/0F3A map: not encodable with REX2.
   emit_optional_rex_32(dst, src);
   emit(escape1);
   emit(escape2);
@@ -4427,6 +4380,7 @@ void Assembler::sse4_instr(XMMRegister dst, Register src, uint8_t prefix,
   DCHECK(IsEnabled(SSE4_1));
   EnsureSpace ensure_space(this);
   emit(prefix);
+  // 0F38/0F3A map: not encodable with REX2.
   emit_optional_rex_32(dst, src);
   emit(escape1);
   emit(escape2);
@@ -4440,6 +4394,7 @@ void Assembler::sse4_instr(XMMRegister dst, XMMRegister src, uint8_t prefix,
   DCHECK(IsEnabled(SSE4_1));
   EnsureSpace ensure_space(this);
   emit(prefix);
+  // 0F38/0F3A map: not encodable with REX2.
   emit_optional_rex_32(dst, src);
   emit(escape1);
   emit(escape2);
@@ -4452,6 +4407,7 @@ void Assembler::sse4_instr(XMMRegister dst, Operand src, uint8_t prefix,
   DCHECK(IsEnabled(SSE4_1));
   EnsureSpace ensure_space(this);
   emit(prefix);
+  // 0F38/0F3A map: not encodable with REX2.
   emit_optional_rex_32(dst, src);
   emit(escape1);
   emit(escape2);
@@ -4466,6 +4422,7 @@ void Assembler::sse4_instr(Register dst, XMMRegister src, uint8_t prefix,
   DCHECK(IsEnabled(SSE4_1));
   EnsureSpace ensure_space(this);
   emit(prefix);
+  // 0F38/0F3A map: not encodable with REX2.
   emit_optional_rex_32(src, dst);
   emit(escape1);
   emit(escape2);
@@ -4481,6 +4438,7 @@ void Assembler::sse4_instr(Operand dst, XMMRegister src, uint8_t prefix,
   DCHECK(IsEnabled(SSE4_1));
   EnsureSpace ensure_space(this);
   emit(prefix);
+  // 0F38/0F3A map: not encodable with REX2.
   emit_optional_rex_32(src, dst);
   emit(escape1);
   emit(escape2);
@@ -4494,6 +4452,7 @@ void Assembler::sse4_2_instr(XMMRegister dst, XMMRegister src, uint8_t prefix,
   DCHECK(IsEnabled(SSE4_2));
   EnsureSpace ensure_space(this);
   emit(prefix);
+  // 0F38/0F3A map: not encodable with REX2.
   emit_optional_rex_32(dst, src);
   emit(escape1);
   emit(escape2);
@@ -4506,6 +4465,7 @@ void Assembler::sse4_2_instr(XMMRegister dst, Operand src, uint8_t prefix,
   DCHECK(IsEnabled(SSE4_2));
   EnsureSpace ensure_space(this);
   emit(prefix);
+  // 0F38/0F3A map: not encodable with REX2.
   emit_optional_rex_32(dst, src);
   emit(escape1);
   emit(escape2);
@@ -4517,8 +4477,7 @@ void Assembler::lddqu(XMMRegister dst, Operand src) {
   DCHECK(IsEnabled(SSE3));
   EnsureSpace ensure_space(this);
   emit(0xF2);
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0xF0);
   emit_sse_operand(dst, src);
 }
@@ -4537,8 +4496,7 @@ void Assembler::movddup(XMMRegister dst, Operand src) {
   DCHECK(IsEnabled(SSE3));
   EnsureSpace ensure_space(this);
   emit(0xF2);
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0x12);
   emit_sse_operand(dst, src);
 }
@@ -4576,8 +4534,7 @@ void Assembler::pshufhw(XMMRegister dst, XMMRegister src, uint8_t shuffle) {
 void Assembler::pshufhw(XMMRegister dst, Operand src, uint8_t shuffle) {
   EnsureSpace ensure_space(this);
   emit(0xF3);
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0x70);
   emit_sse_operand(dst, src);
   emit(shuffle);
@@ -4596,8 +4553,7 @@ void Assembler::pshuflw(XMMRegister dst, XMMRegister src, uint8_t shuffle) {
 void Assembler::pshuflw(XMMRegister dst, Operand src, uint8_t shuffle) {
   EnsureSpace ensure_space(this);
   emit(0xF2);
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0x70);
   emit_sse_operand(dst, src);
   emit(shuffle);
@@ -4616,8 +4572,7 @@ void Assembler::pshufd(XMMRegister dst, XMMRegister src, uint8_t shuffle) {
 void Assembler::pshufd(XMMRegister dst, Operand src, uint8_t shuffle) {
   EnsureSpace ensure_space(this);
   emit(0x66);
-  emit_optional_rex_32(dst, src);
-  emit(0x0F);
+  emit_optional_rex2_or_rex_32(dst, src, kRex2Map1);
   emit(0x70);
   emit_sse_operand(dst, src);
   emit(shuffle);

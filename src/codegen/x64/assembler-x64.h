@@ -3379,6 +3379,21 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
   inline void emit_rex2_32(Register reg, Rex2MapID m);
   inline void emit_rex2_32(Operand op, Rex2MapID m);
 
+  // XMM variants of the REX2 emitters, for legacy SSE instructions that mix
+  // XMM registers with GPRs or memory operands. xmm0-xmm15 never set R4/B4.
+  inline void emit_rex2_prefix(XMMRegister reg, Register rm_reg, Rex2MapID m,
+                               Rex2W w);
+  inline void emit_rex2_prefix(Register reg, XMMRegister rm_reg, Rex2MapID m,
+                               Rex2W w);
+  inline void emit_rex2_prefix(XMMRegister reg, Operand op, Rex2MapID m,
+                               Rex2W w);
+  inline void emit_rex2_64(XMMRegister reg, Register rm_reg, Rex2MapID m);
+  inline void emit_rex2_64(Register reg, XMMRegister rm_reg, Rex2MapID m);
+  inline void emit_rex2_64(XMMRegister reg, Operand op, Rex2MapID m);
+  inline void emit_rex2_32(XMMRegister reg, Register rm_reg, Rex2MapID m);
+  inline void emit_rex2_32(Register reg, XMMRegister rm_reg, Rex2MapID m);
+  inline void emit_rex2_32(XMMRegister reg, Operand op, Rex2MapID m);
+
   // Legacy extended EVEX prefix (APX): the 4-byte EVEX encoding (starting with
   // 0x62) repurposed for scalar integer instructions to support new data
   // destination (NDD) and no-flags-update (NF) semantics.
@@ -3465,18 +3480,23 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
     }
   }
 
-#ifdef V8_ENABLE_APX_F
   // True if the operand can only be encoded with a REX2 prefix, i.e. if it
   // references one of the extended GPRs r16-r31 -- directly, or as the base or
-  // index register of a memory operand.
+  // index register of a memory operand. XMM registers used by legacy SSE
+  // encodings are never extended.
+#ifdef V8_ENABLE_APX_F
   inline bool needs_rex2_prefix(Register reg) { return reg.bit4(); }
   inline bool needs_rex2_prefix(Operand op) { return op.rex2(); }
+#else
+  inline bool needs_rex2_prefix(Register reg) { return false; }
+  inline bool needs_rex2_prefix(Operand op) { return false; }
+#endif  // V8_ENABLE_APX_F
+  inline bool needs_rex2_prefix(XMMRegister reg) { return false; }
 
   template <class P1, class P2>
   bool needs_rex2_prefix(P1 p1, P2 p2) {
     return needs_rex2_prefix(p1) || needs_rex2_prefix(p2);
   }
-#endif  // V8_ENABLE_APX_F
 
   // The REX and VEX emitters can only encode the base registers rax..r15, and
   // memory operands built from them; r16..r31 need a REX2 or EVEX prefix.
@@ -3514,8 +3534,8 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
   // cannot use these helpers at all -- they need a VEX or EVEX encoding to
   // reach the extended GPRs.
   //
-  // Unlike the emit_rex_* helpers these do not accept an XMMRegister yet: the
-  // underlying emit_rex2_* emitters only take a GPR in the reg field.
+  // XMM operands (xmm0-xmm15, legacy SSE encodings) are accepted too; they only
+  // contribute their high bit to the REX2 prefix.
   void emit_rex2_or_rex(int size, Rex2MapID m = kRex2Map0) {
     // Without operands there is no EGPR to encode, so REX2 is never needed.
     emit_rex(size);
