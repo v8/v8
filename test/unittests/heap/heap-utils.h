@@ -42,6 +42,7 @@ class HeapInternalsBase {
   void SetForceGCOnNextAllocation(Heap* heap, bool value);
   void SetDelaySweeperTasksForTesting(Heap* heap, bool value);
   int MemoryReducerStateId(Heap* heap);
+  MinorGCJob* minor_gc_job(Heap* heap);
   std::vector<Handle<FixedArray>> CreatePadding(
       Heap* heap, int padding_size, AllocationType allocation,
       int object_size = kMaxRegularHeapObjectSize);
@@ -183,6 +184,7 @@ class WithHeapInternals : public TMixin, HeapInternalsBase {
   int MemoryReducerStateId() {
     return HeapInternalsBase::MemoryReducerStateId(heap());
   }
+  MinorGCJob* minor_gc_job() { return HeapInternalsBase::minor_gc_job(heap()); }
 
   void GrowNewSpaceToMaximumCapacity() {
     IsolateSafepointScope scope(heap());

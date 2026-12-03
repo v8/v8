@@ -432,6 +432,7 @@ v8_cluster_source_set("v8_unittests_sources") {
     "heap/memory-measurement-unittest.cc",
     "heap/memory-reducer-unittest.cc",
     "heap/minimal-stack-unittest.cc",
+    "heap/minor-gc-job-unittest.cc",
     "heap/object-stats-unittest.cc",
     "heap/page-casting-unittest.cc",
     "heap/page-promotion-unittest.cc",

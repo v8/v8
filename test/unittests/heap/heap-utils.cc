@@ -43,6 +43,10 @@ int HeapInternalsBase::MemoryReducerStateId(Heap* heap) {
   return reinterpret_cast<MemoryReducer*>(heap->memory_reducer())->state_.id();
 }
 
+MinorGCJob* HeapInternalsBase::minor_gc_job(Heap* heap) {
+  return heap->minor_gc_job();
+}
+
 size_t HeapInternalsBase::OldGenerationSpaceAvailable(Heap* heap) {
   return heap->OldGenerationSpaceAvailable();
 }

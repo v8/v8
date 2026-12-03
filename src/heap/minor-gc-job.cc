@@ -169,8 +169,9 @@ void MinorGCJob::Task::RunInternal() {
     return;
   }
 
+  // Pass kTask here to signal that this is without a stack.
   heap->CollectGarbageWithRetry(heap->main_thread_local_heap(), NEW_SPACE,
-                                GarbageCollectionReason::kAllocationFailure);
+                                GarbageCollectionReason::kTask);
 }
 
 }  // namespace v8::internal
