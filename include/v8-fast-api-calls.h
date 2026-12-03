@@ -477,7 +477,7 @@ struct FastApiCallbackOptions {
   /**
    * The `data` passed to the FunctionTemplate constructor as `v8::Data`.
    */
-  V8_DEPRECATE_SOON("Use data instead")
+  V8_DEPRECATED("Use data instead")
   V8_INLINE v8::Local<v8::Data> DataV2() const { return data; }
 };
 
