@@ -231,6 +231,20 @@ class PropagateTruncationProcessor {
     return ProcessResult::kContinue;
   }
 
+  ProcessResult Process(StoreIntTypedArrayElement* node) {
+    return ProcessIntStore(node,
+                           node->elements_kind() == UINT8_CLAMPED_ELEMENTS);
+  }
+  ProcessResult Process(StoreIntConstantTypedArrayElement* node) {
+    return ProcessIntStore(node,
+                           node->elements_kind() == UINT8_CLAMPED_ELEMENTS);
+  }
+  ProcessResult Process(StoreInt32DataViewElement* node) {
+    return ProcessIntStore(node,
+                           node->external_array_type() ==
+                               ExternalArrayType::kExternalUint8ClampedArray);
+  }
+
   void PostProcessGraph(Graph* graph) {}
 
  private:
@@ -370,6 +384,23 @@ class PropagateTruncationProcessor {
       DCHECK(!input.node()->can_truncate_to_int32());
     }
 #endif  // DEBUG
+  }
+
+  // An integer store keeps only the low bits of its value, which commutes with
+  // truncation. A clamped store saturates instead.
+  template <typename NodeT>
+  ProcessResult ProcessIntStore(NodeT* node, bool is_clamped) {
+    // Index is the only truncatable input besides Value.
+    static_assert(std::is_same_v<NodeT, StoreIntTypedArrayElement> ||
+                  std::is_same_v<NodeT, StoreIntConstantTypedArrayElement> ||
+                  std::is_same_v<NodeT, StoreInt32DataViewElement>);
+    static_assert(!NodeT::kProperties.has_eager_deopt_info());
+    static_assert(!NodeT::kProperties.can_lazy_deopt());
+    node->IndexInput().node()->set_can_truncate_to_int32(false);
+    if (is_clamped) {
+      node->ValueInput().node()->set_can_truncate_to_int32(false);
+    }
+    return ProcessResult::kContinue;
   }
 
   ProcessResult ProcessSingleInputSpecialNode(ValueNode* node) {

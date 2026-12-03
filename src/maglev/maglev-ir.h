@@ -791,6 +791,9 @@ constexpr bool CanTriggerTruncationPass(Opcode opcode) {
     case Opcode::kCheckedHoleyFloat64ToInt32:
     case Opcode::kUnsafeFloat64ToInt32:
     case Opcode::kUnsafeHoleyFloat64ToInt32:
+    case Opcode::kStoreIntTypedArrayElement:
+    case Opcode::kStoreIntConstantTypedArrayElement:
+    case Opcode::kStoreInt32DataViewElement:
       return true;
     default:
       return false;
