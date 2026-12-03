@@ -990,6 +990,47 @@ class MaglevGraphBuilder {
       BuildKindSpecificFunc&& build_kind_specific,
       bool make_smi_fallthrough_to_object = false);
 
+  // Helpers for TryReduceArrayPrototypePush and
+  // BuildJSArrayBuiltinMapSwitchOnElementsKind.
+  struct MapTransition {
+    compiler::MapRef source;
+    compiler::MapRef target;
+  };
+  struct ArrayPushContext {
+    ValueNode* receiver;
+    ValueNode* elements_array;
+    ValueNode* elements_array_length;
+    ValueNode* old_array_length;
+    ValueNode* new_array_length;
+    ValueNode* last_index;
+    base::Vector<ValueNode* const> pretagged_args;
+  };
+
+  // Updates known PossibleMaps for a JSArray receiver (marking side-effect
+  // invalidation if any map is unstable), aborting as unreachable if the
+  // intersection is empty.
+  ReduceResult SetJSArrayPossibleMaps(ValueNode* receiver,
+                                      const PossibleMaps& maps,
+                                      bool any_map_is_unstable);
+  // Emits TransitionElementsKind for each transition, registers stable map
+  // dependencies, and updates |receiver|'s known maps.
+  ReduceResult EmitArrayPushSmiToObjectTransitions(
+      ValueNode* receiver, ValueNode* receiver_map,
+      base::Vector<const MapTransition> transitions);
+  // Prepares a Smi JSArray receiver to share the Object push path: transitions
+  // in place for non-Numbers (deopting on HeapNumbers), or falls back to
+  // BuildCheckSmi when |transitions| is empty.
+  ReduceResult BuildArrayPushCheckOrTransitionSmi(
+      MaglevSubGraphBuilder& sub_graph, ValueNode* receiver,
+      ValueNode* receiver_map, CallArguments& args,
+      base::Vector<ValueNode* const> pretagged_args,
+      base::Vector<const MapTransition> transitions);
+  // Implements Array.prototype.push for a single |kind|: converts |args|,
+  // grows backing store if needed, updates array length, and stores elements.
+  ReduceResult BuildArrayPushImpl(ElementsKind kind,
+                                  const ArrayPushContext& ctx,
+                                  CallArguments& args);
+
   template <typename CallNode, typename... Args>
   ReduceResult AddNewCallNode(const CallArguments& args, Args&&... extra_args);
 
