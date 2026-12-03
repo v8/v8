@@ -514,6 +514,11 @@ bool LiveRange::ShouldBeAllocatedBefore(const LiveRange* other) const {
     if (controlflow_hint() > other->controlflow_hint()) {
       return false;
     }
+    // There is a one to one correspondence between TopLevelLiveRange and vregs,
+    // and since LiveRanges belonging to the same vreg are disjunct partitions,
+    // they cannot have the same start if from the same vreg.
+    DCHECK_IMPLIES(this != other,
+                   TopLevel()->vreg() != other->TopLevel()->vreg());
     // Both have the same hint or no hint at all. Use first use position.
     // To make the order total, handle the case where both positions are null.
     if (positions_span_.empty() && other->positions_span_.empty()) {
@@ -2660,17 +2665,21 @@ LifetimePosition RegisterAllocator::GetSplitPositionForInstruction(
   return ret;
 }
 
-void RegisterAllocator::SplitAndSpillRangesDefinedByMemoryOperand() {
+size_t RegisterAllocator::SplitAndSpillRangesDefinedByMemoryOperand() {
   size_t initial_range_count = data()->live_ranges().size();
+  size_t unspilled_range_count = 0;
   for (size_t i = 0; i < initial_range_count; ++i) {
     CHECK_EQ(initial_range_count,
              data()->live_ranges().size());  // TODO(neis): crbug.com/831822
     TopLevelLiveRange* range = data()->live_ranges()[i];
     if (!CanProcessRange(range)) continue;
+    DCHECK(!range->spilled());
+    DCHECK_NULL(range->next());
     // Only assume defined by memory operand if we are guaranteed to spill it or
     // it has a spill operand.
     if (range->HasNoSpillType() ||
         (range->HasSpillRange() && !range->has_non_deferred_slot_use())) {
+      ++unspilled_range_count;
       continue;
     }
     LifetimePosition start = range->Start();
@@ -2686,21 +2695,25 @@ void RegisterAllocator::SplitAndSpillRangesDefinedByMemoryOperand() {
     // register immediately, split it and spill the first part of the range.
     if (pos == nullptr) {
       Spill(range);
-    } else if (pos->pos() > range->Start().NextStart()) {
-      // Do not spill live range eagerly if use position that can benefit from
-      // the register is too close to the start of live range.
-      LifetimePosition split_pos = GetSplitPositionForInstruction(
-          range, pos->pos().ToInstructionIndex());
-      // There is no place to split, so we can't split and spill.
-      if (!split_pos.IsValid()) continue;
+    } else {
+      ++unspilled_range_count;
+      if (pos->pos() > range->Start().NextStart()) {
+        // Do not spill live range eagerly if use position that can benefit from
+        // the register is too close to the start of live range.
+        LifetimePosition split_pos = GetSplitPositionForInstruction(
+            range, pos->pos().ToInstructionIndex());
+        // There is no place to split, so we can't split and spill.
+        if (!split_pos.IsValid()) continue;
 
-      split_pos =
-          FindOptimalSplitPos(range->Start().NextFullStart(), split_pos);
+        split_pos =
+            FindOptimalSplitPos(range->Start().NextFullStart(), split_pos);
 
-      SplitRangeAt(range, split_pos);
-      Spill(range);
+        SplitRangeAt(range, split_pos);
+        Spill(range);
+      }
     }
   }
+  return unspilled_range_count;
 }
 
 LiveRange* RegisterAllocator::SplitRangeAt(LiveRange* range,
@@ -2861,6 +2874,41 @@ const char* RegisterAllocator::RegisterName(int register_code,
                                             MachineRepresentation rep) const {
   return RegisterName(register_code, RegisterKindFor(rep));
 }
+
+size_t LinearScanAllocator::UnhandledLiveRangeQueue::erase(LiveRange* range) {
+  size_t idx = FindIndexInHeap(0, range);
+  if (idx < buffer_.size()) {
+    // Overwrite `idx` with its parent, that with its parent, etc. Each slot
+    // receives a higher-priority element, so this stays a heap with the root
+    // duplicated in one child, and `pop()` removes the extra root.
+    while (idx > 0) {
+      size_t parent = (idx - 1) / 2;
+      buffer_[idx] = buffer_[parent];
+      idx = parent;
+    }
+    pop();
+    SLOW_DCHECK(std::is_heap(buffer_.begin(), buffer_.end(), compare_));
+    return 1;
+  }
+  return 0;
+}
+
+size_t LinearScanAllocator::UnhandledLiveRangeQueue::FindIndexInHeap(
+    size_t i, LiveRange* target) const {
+  if (i >= buffer_.size()) return buffer_.size();
+
+  if (buffer_[i] == target) return i;
+
+  // If target should be allocated before buffer_[i] (i.e. target->start_ <
+  // buffer_[i]->start_), then target cannot be buffer_[i] or any of its
+  // descendants in this heap.
+  if (compare_(buffer_[i], target)) return buffer_.size();
+
+  size_t left = FindIndexInHeap(2 * i + 1, target);
+  if (left < buffer_.size()) return left;
+  return FindIndexInHeap(2 * i + 2, target);
+}
+
 LinearScanAllocator::LinearScanAllocator(RegisterAllocationData* data,
                                          RegisterKind kind, Zone* local_zone)
     : RegisterAllocator(data, kind),
@@ -3481,13 +3529,21 @@ void LinearScanAllocator::AllocateRegisters() {
     DCHECK(inactive_live_ranges(reg).empty());
   }
 
-  SplitAndSpillRangesDefinedByMemoryOperand();
+  size_t initial_unhandled_count = SplitAndSpillRangesDefinedByMemoryOperand();
   data()->ResetSpillState();
 
   if (v8_flags.trace_turbo_alloc) {
     PrintRangeOverview();
   }
 
+  if (initial_unhandled_count > 0) {
+    // Reserve space for the initial unhandled ranges plus headroom for active
+    // ranges split back into the unhandled queue (up to one per allocatable
+    // register), avoiding ZoneVector doubling while keeping FP/SIMD queues
+    // tightly sized.
+    unhandled_live_ranges().reserve(initial_unhandled_count +
+                                    num_allocatable_registers());
+  }
   const size_t live_ranges_size = data()->live_ranges().size();
   for (TopLevelLiveRange* range : data()->live_ranges()) {
     CHECK_EQ(live_ranges_size,
@@ -3500,6 +3556,7 @@ void LinearScanAllocator::AllocateRegisters() {
       }
     }
   }
+  DCHECK_EQ(unhandled_live_ranges().size(), initial_unhandled_count);
 
   if (mode() == RegisterKind::kGeneral) {
     for (TopLevelLiveRange* current : data()->fixed_live_ranges()) {
@@ -3561,7 +3618,7 @@ void LinearScanAllocator::AllocateRegisters() {
     data()->tick_counter()->TickAndMaybeEnterSafepoint();
     LiveRange* current = unhandled_live_ranges().empty()
                              ? nullptr
-                             : *unhandled_live_ranges().begin();
+                             : unhandled_live_ranges().top();
     LifetimePosition position =
         current ? current->Start() : next_block_boundary;
 #ifdef DEBUG
@@ -3724,8 +3781,8 @@ void LinearScanAllocator::AllocateRegisters() {
     TRACE("Processing interval %d:%d start=%d\n", current->TopLevel()->vreg(),
           current->relative_id(), position.value());
 
-    // Now we can erase current, as we are sure to process it.
-    unhandled_live_ranges().erase(unhandled_live_ranges().begin());
+    // Now we can pop current, as we are sure to process it.
+    unhandled_live_ranges().pop();
 
     if (current->IsTopLevel() && TryReuseSpillForPhi(current->TopLevel())) {
       continue;

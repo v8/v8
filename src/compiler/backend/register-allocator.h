@@ -5,6 +5,8 @@
 #ifndef V8_COMPILER_BACKEND_REGISTER_ALLOCATOR_H_
 #define V8_COMPILER_BACKEND_REGISTER_ALLOCATOR_H_
 
+#include <algorithm>
+
 #include "src/base/bits.h"
 #include "src/base/compiler-specific.h"
 #include "src/codegen/machine-type.h"
@@ -1369,8 +1371,9 @@ class RegisterAllocator : public ZoneObject {
   Zone* allocation_zone() const { return data()->allocation_zone(); }
 
   // Find the optimal split for ranges defined by a memory operand, e.g.
-  // constants or function parameters passed on the stack.
-  void SplitAndSpillRangesDefinedByMemoryOperand();
+  // constants or function parameters passed on the stack. Returns the number
+  // of unspilled live ranges remaining for `mode()`.
+  size_t SplitAndSpillRangesDefinedByMemoryOperand();
 
   // Split the given range at the given position.
   // If range starts at or after the given position then the
@@ -1446,10 +1449,39 @@ class LinearScanAllocator final : public RegisterAllocator {
   void UpdateDeferredFixedRanges(InstructionBlock* block);
   bool HasNonDeferredPredecessor(InstructionBlock* block);
 
-  struct UnhandledLiveRangeOrdering {
-    bool operator()(const LiveRange* a, const LiveRange* b) const {
-      return a->ShouldBeAllocatedBefore(b);
+  class UnhandledLiveRangeQueue {
+    struct UnhandledLiveRangeCompare {
+      bool operator()(const LiveRange* a, const LiveRange* b) const {
+        return b->ShouldBeAllocatedBefore(a);
+      }
+    };
+
+   public:
+    explicit UnhandledLiveRangeQueue(Zone* zone) : buffer_(zone) {}
+
+    void reserve(size_t capacity) { buffer_.reserve(capacity); }
+    bool empty() const { return buffer_.empty(); }
+    size_t size() const { return buffer_.size(); }
+    LiveRange* top() const {
+      DCHECK(!empty());
+      return buffer_[0];
     }
+    void pop() {
+      DCHECK(!empty());
+      std::pop_heap(buffer_.begin(), buffer_.end(), compare_);
+      buffer_.pop_back();
+    }
+    void insert(LiveRange* range) {
+      buffer_.push_back(range);
+      std::push_heap(buffer_.begin(), buffer_.end(), compare_);
+    }
+    size_t erase(LiveRange* range);
+
+   private:
+    size_t FindIndexInHeap(size_t i, LiveRange* target) const;
+
+    UnhandledLiveRangeCompare compare_;
+    ZoneVector<LiveRange*> buffer_;
   };
 
   struct InactiveLiveRangeOrdering {
@@ -1458,12 +1490,6 @@ class LinearScanAllocator final : public RegisterAllocator {
     }
   };
 
-  // NOTE: We also tried a sorted ZoneVector instead of a `ZoneMultiset`
-  // (like for `InactiveLiveRangeQueue`), but it does not improve performance
-  // or max memory usage.
-  // TODO(dlehmann): Try `std::priority_queue`/`std::make_heap` instead.
-  using UnhandledLiveRangeQueue =
-      ZoneMultiset<LiveRange*, UnhandledLiveRangeOrdering>;
   // Sorted by `InactiveLiveRangeOrdering`.
   // TODO(dlehmann): Try `std::priority_queue`/`std::make_heap` instead.
   using InactiveLiveRangeQueue = ZoneVector<LiveRange*>;
