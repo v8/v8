@@ -887,6 +887,10 @@ inline void MaglevAssembler::ToUint8Clamped(Register result,
   fcmpu(value, value);
   // Set to 0 if NaN.
   bunordered(min);
+  // Set to 0 if value <= 0.
+  MacroAssembler::LoadDoubleLiteral(scratch, base::Double(0.0));
+  fcmpu(value, scratch);
+  JumpIf(le, min);
   MacroAssembler::LoadDoubleLiteral(scratch, base::Double(255.0));
   fcmpu(value, scratch);
   JumpIf(ge, max);
