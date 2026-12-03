@@ -217,7 +217,7 @@ void StackMemory::Iterate(v8::internal::RootVisitor* v, Isolate* isolate,
     }
     IterateWasmFXRoots(v);
   } else {
-    if (Heap::IsYoungGenerationCollector(v->collector())) {
+    if (v->collector() == GarbageCollector::SCAVENGER) {
       if (contains_only_old_pointers_) {
 #ifdef DEBUG
         VerifyNoYoungPointersVisitor verifier;

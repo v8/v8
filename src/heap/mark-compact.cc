@@ -1434,7 +1434,7 @@ class RecordMigratedSlotVisitor
     if (HeapLayout::InYoungGeneration(value)) {
       MutablePage* host_page = SbxCast<MutablePage>(host_chunk->Metadata());
       DCHECK_IMPLIES(value_chunk->IsToPage(),
-                     v8_flags.minor_ms || value_chunk->Metadata()->is_large());
+                     value_chunk->Metadata()->is_large());
       DCHECK(host_page->SweepingDone());
       RememberedSet<OLD_TO_NEW>::Insert<AccessMode::NON_ATOMIC>(
           host_page, host_chunk->Offset(slot));
@@ -1781,9 +1781,8 @@ class EvacuateNewToOldSpacePageVisitor final : public HeapObjectVisitor {
 
   static void Move(NormalPage* page) {
     page->set_will_be_promoted(true);
-    page->heap()->new_space()->PromotePageToOldSpace(
-        page, v8_flags.minor_ms ? FreeMode::kDoNotLinkCategory
-                                : FreeMode::kLinkCategory);
+    page->heap()->new_space()->PromotePageToOldSpace(page,
+                                                     FreeMode::kLinkCategory);
     // The flag is cleared on promoting the page but we need it to be set
     // throughout the cycle.
     page->set_will_be_promoted(true);
@@ -4094,7 +4093,7 @@ static inline void UpdateSlot(PtrComprCageBase cage_base, TSlot slot,
   if (HeapLayout::InReadOnlySpace(heap_obj)) return;
   MapWord map_word = heap_obj->map_word(kRelaxedLoad);
   if (!map_word.IsForwardingAddress()) return;
-  DCHECK_IMPLIES((!v8_flags.minor_ms && !Heap::InFromPage(heap_obj)),
+  DCHECK_IMPLIES(!Heap::InFromPage(heap_obj),
                  MarkCompactCollector::IsOnEvacuationCandidate(heap_obj) ||
                      MemoryChunk::FromHeapObject(heap_obj)
                          ->Metadata()
@@ -4823,7 +4822,7 @@ class PrecisePagePinningVisitor final : public RootVisitor {
     if (page->owner_identity() == NEW_SPACE) {
       // Young gen pages are not considered evacuation candidates. Pinning is
       // done by marking them as quarantined and promoting the page as is.
-      DCHECK(v8_flags.minor_ms ? chunk->IsToPage() : chunk->IsFromPage());
+      DCHECK(chunk->IsFromPage());
       if (page->is_quarantined()) {
         return;
       }
@@ -5180,12 +5179,7 @@ class RememberedSetUpdatingItem : public UpdatingItem {
     if (!(*slot).GetHeapObject(&heap_object)) return;
     if (!HeapLayout::InYoungGeneration(heap_object)) return;
 
-    DCHECK_IMPLIES(
-        v8_flags.minor_ms && !TrustedHeapLayout::InAnyLargeSpace(heap_object),
-        Heap::InToPage(heap_object));
-    DCHECK_IMPLIES(
-        !v8_flags.minor_ms || TrustedHeapLayout::InAnyLargeSpace(heap_object),
-        Heap::InFromPage(heap_object));
+    DCHECK(Heap::InFromPage(heap_object));
 
     // OLD_TO_NEW slots are recorded in dead memory, so they might point to
     // dead objects. They can also point to live objects on new space pages

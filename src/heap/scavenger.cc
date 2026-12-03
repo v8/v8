@@ -978,7 +978,6 @@ class YoungGenerationConservativeStackVisitor
       : ConservativeStackVisitorBase(isolate, root_visitor), isolate_(isolate) {
     DCHECK_NE(isolate->heap()->ConservativeStackScanningModeForMinorGC(),
               Heap::StackScanMode::kNone);
-    DCHECK(!v8_flags.minor_ms);
     DCHECK(std::all_of(isolate_->heap()->new_space()->to_space().begin(),
                        isolate_->heap()->new_space()->to_space().end(),
                        [](const NormalPage* page) {

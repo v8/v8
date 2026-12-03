@@ -356,9 +356,6 @@ AllocationResult NewLargeObjectSpace::AllocateRaw(LocalHeap* local_heap,
   Tagged<HeapObject> result = page->GetObject();
   MemoryChunk* chunk = page->Chunk();
   page->SetFlagNonExecutable(MemoryChunk::TO_PAGE);
-  if (v8_flags.minor_ms) {
-    page->ClearLiveness();
-  }
   chunk->InitializationMemoryFence();
   DCHECK(page->is_large());
   DCHECK_EQ(page->owner_identity(), NEW_LO_SPACE);

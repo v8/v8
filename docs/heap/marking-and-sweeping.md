@@ -1,6 +1,6 @@
 # Marking and Sweeping in V8
 
-Major garbage collection in V8 (`MarkCompactCollector` in `src/heap/mark-compact.h`) and Minor Mark-Sweep (`MinorMarkSweepCollector` in `src/heap/minor-mark-sweep.h`) rely on **tri-color incremental and concurrent marking** followed by **concurrent page sweeping**.
+Major garbage collection in V8 (`MarkCompactCollector` in `src/heap/mark-compact.h`) relies on **tri-color incremental and concurrent marking** followed by **concurrent page sweeping**.
 
 ---
 

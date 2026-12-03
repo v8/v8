@@ -175,9 +175,6 @@ class V8_EXPORT_PRIVATE GCTracer {
       START = 3,
     };
 
-    // Returns true if the event corresponds to a young generation GC.
-    V8_INLINE static constexpr bool IsYoungGenerationEvent(Type type);
-
     // The state diagram for a GC cycle:
     //   (NOT_RUNNING) -----(StartCycle)----->
     //   MARKING       --(StartAtomicPause)-->

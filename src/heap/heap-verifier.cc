@@ -718,7 +718,6 @@ class OldToNewSlotVerifyingVisitor : public SlotVerifyingVisitor {
   void VisitEphemeron(Tagged<HeapObject> host, int index, ObjectSlot key_slot,
                       ObjectSlot target) override {
     VisitPointer(host, target);
-    if (v8_flags.minor_ms) return;
     Tagged<EphemeronHashTable> table = i::Cast<EphemeronHashTable>(host);
     if (!heap_->incremental_marking()->IsMarking()) {
       // Keys are handled separately and should never appear in this set.

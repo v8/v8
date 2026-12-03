@@ -28,12 +28,6 @@ MutablePage* MutablePage::FromHeapObject(const Isolate* i,
   return SbxCast<MutablePage>(BasePage::FromHeapObject(i, o));
 }
 
-template <AccessMode mode>
-void MutablePage::ClearLiveness() {
-  marking_bitmap()->Clear<mode>();
-  SetLiveBytes(0);
-}
-
 void MutablePage::ClearFlagsNonExecutable(MemoryChunk::MainThreadFlags flags) {
   return ClearFlagsUnlocked(flags);
 }

@@ -730,7 +730,7 @@ def _build_questions(
   else:
     questions.append(
         'Does this change require any off-by-default V8 flag (for example, '
-        '`--future`, `--turbolev`, `--maglev-future`, or `--minor-ms`)?')
+        '`--future`, `--turbolev`, or `--maglev-future`)?')
 
   if has_arm64_cpp:
     questions.append(

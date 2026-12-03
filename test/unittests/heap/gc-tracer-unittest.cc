@@ -47,7 +47,7 @@ void StartTracing(GCTracer* tracer, GarbageCollector collector,
                   StartTracingMode mode,
                   std::optional<base::TimeTicks> time = {}) {
   DCHECK_IMPLIES(mode != StartTracingMode::kAtomic,
-                 !Heap::IsYoungGenerationCollector(collector));
+                 collector != GarbageCollector::SCAVENGER);
   // Start the cycle for incremental marking.
   if (mode == StartTracingMode::kIncremental ||
       mode == StartTracingMode::kIncrementalStart) {

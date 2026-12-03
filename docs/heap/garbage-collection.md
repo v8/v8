@@ -10,18 +10,16 @@ V8 exploits the **generational hypothesis** (most allocated objects die shortly 
 
 | Collector | Target Space(s) | Primary Strategy | Trigger |
 | :--- | :--- | :--- | :--- |
-| **Scavenger** (Default Minor GC) | `SemiSpaceNewSpace` (`NEW_SPACE`), `NewLargeObjectSpace` | Parallel semi-space copying (`From-Space` to `To-Space` or promotion to `OldSpace`). | `NewSpace` allocation failure. |
-| **Minor Mark-Sweep (`MinorMS`)** | `PagedNewSpace` (`--minor-ms`) | Concurrent/parallel marking + non-copying page sweeping (with on-demand evacuation). | Young generation allocation limit. |
+| **Scavenger** (Minor GC) | `NewSpace` (`NEW_SPACE`), `NewLargeObjectSpace` | Parallel semi-space copying (`From-Space` to `To-Space` or promotion to `OldSpace`). | `NewSpace` allocation failure. |
 | **Major Mark-Sweep-Compact (`MarkCompactCollector`)** | Entire Isolate Heap (`NewSpace`, `OldSpace`, `CodeSpace`, `TrustedSpace`, `LargeObjectSpace`s, `CppHeap`) | Incremental/concurrent tri-color marking + parallel sweeping + selective page evacuation. | Old generation allocation limit, external memory pressure, idle tasks, or last-resort OOM recovery. |
 | **Shared Space GC** | `SharedSpace`, `SharedTrustedSpace`, `SharedLargeObjectSpace`, `SharedTrustedLargeObjectSpace` | Stop-the-world `GlobalSafepoint` across all client `Isolate`s in the `IsolateGroup` + Mark-Sweep-Compact. | `Heap::CollectGarbageShared` (`CollectSharedGarbage`) on shared allocation limit. |
 
 ---
 
-## 2. Young Generation Collection: Scavenger vs. MinorMS
+## 2. Young Generation Collection: Scavenger (`src/heap/scavenger.h`)
 
-### 1. Scavenger (`src/heap/scavenger.h`)
-The default young-generation collector uses Cheney-style copying collection parallelized across worker threads (`ScavengerCollector`):
-1. **Semi-Space Flip**: `SemiSpaceNewSpace` swaps `To-Space` and `From-Space`. All live objects currently reside in `From-Space`.
+The young-generation collector uses Cheney-style copying collection parallelized across worker threads (`ScavengerCollector`):
+1. **Semi-Space Flip**: `NewSpace` swaps `To-Space` and `From-Space`. All live objects currently reside in `From-Space`.
 2. **Root and Remembered-Set Scanning**: Parallel `Scavenger` tasks scan stack roots (via Conservative Stack Scanning if active), handles, global handles, and the `OLD_TO_NEW` / `OLD_TO_NEW_BACKGROUND` remembered sets recorded on `MutablePage`s in `OldSpace`.
 3. **Evacuation & Promotion**:
    * **First Survival**: An object in `From-Space` that has not yet crossed the semi-space `age_mark_` is copied to `To-Space`.
@@ -29,11 +27,6 @@ The default young-generation collector uses Cheney-style copying collection para
    * **Forwarding**: The original object's `MapWord` in `From-Space` is atomically CAS-updated (`relaxed_compare_and_swap_map_word_forwarded`) to a forwarding pointer (`kForwardingTag = 0` in the low 2 bits). If another worker thread races to copy the same object, the loser abandons its copy and uses the winner's forwarding address.
    * **Quarantined Pages (Conservative Stack Scanning)**: When a `From-Space` page contains an object directly pointed to from the C++ stack (`Pinning`), that object cannot move. Rather than copying individual pinned objects, the entire 256KB `NormalPage` is **quarantined** (relinked in-place into `To-Space` or promoted to `OldSpace` when `WillBePromoted` is set).
    * **Young Large Objects (`NewLargeObjectSpace`)**: Never copied; surviving `LargePage`s are promoted in-place to `OldLargeObjectSpace`.
-
-### 2. Minor Mark-Sweep (`MinorMS`, `src/heap/minor-mark-sweep.h`)
-When `--minor-ms` is enabled, `NewSpace` uses `PagedNewSpace` instead of two copying semi-spaces:
-* **Marking**: Marks live young objects (concurrently and in parallel) starting from roots and `OLD_TO_NEW` remembered sets. Also records young objects holding `ExternalPointerTable` entries in the `SURVIVOR_TO_EXTERNAL_POINTER` remembered set.
-* **Page Promotion & Sweeping**: Pages with high live byte counts are promoted in-place to `OldSpace` by relinking their `NormalPage` metadata (and evacuating their `SURVIVOR_TO_EXTERNAL_POINTER` entries from the young EPT space to the old EPT space). Remaining young pages are swept in the background to rebuild free lists.
 
 ---
 
@@ -93,18 +86,17 @@ Because V8 segregates pointers across sandboxes, indirect pointer tables, and Cp
 
 ## 4. Remembered Sets (`RememberedSetType`, `SlotSet`, `TypedSlotSet`)
 
-Each `MutablePage` (`src/heap/mutable-page.h`) maintains arrays of `SlotSet*` and `TypedSlotSet*` indexed by **`RememberedSetType`** (`NUMBER_OF_REMEMBERED_SET_TYPES = 8`):
+Each `MutablePage` (`src/heap/mutable-page.h`) maintains arrays of `SlotSet*` and `TypedSlotSet*` indexed by **`RememberedSetType`** (`NUMBER_OF_REMEMBERED_SET_TYPES = 7`):
 
 | `RememberedSetType` | Recorded Direction | Purpose |
 | :--- | :--- | :--- |
-| **`OLD_TO_NEW`** | Old/Trusted/Shared -> Young (`NEW_SPACE` / `NEW_LO_SPACE`) | Recorded by main-thread write barriers (`RecordWrite`). Scanned as roots during Minor GC (Scavenger / MinorMS). |
+| **`OLD_TO_NEW`** | Old/Trusted/Shared -> Young (`NEW_SPACE` / `NEW_LO_SPACE`) | Recorded by main-thread write barriers (`RecordWrite`). Scanned as roots during Minor GC (Scavenger). |
 | **`OLD_TO_NEW_BACKGROUND`** | Old -> Young (from background threads) | Recorded by background threads (e.g., background compilation/deserialization) to avoid atomic contention with the main-thread `OLD_TO_NEW` fast path. |
 | **`OLD_TO_OLD`** | Any space -> `EVACUATION_CANDIDATE` page in `OldSpace` / `CodeSpace` | Populated during Major GC marking so `MarkCompactCollector` can update all pointers to evacuated objects. |
 | **`OLD_TO_SHARED`** | Client Isolate space -> `SHARED_SPACE` / `SHARED_LO_SPACE` | Populated by client isolates; scanned during Shared Space GC to find live shared objects and update moved pointers. |
 | **`TRUSTED_TO_CODE`** | `TRUSTED_SPACE` (`Code`) -> `CODE_SPACE` (`InstructionStream`) | Tracks references from trusted `Code` metadata objects to executable `InstructionStream` pages selected for evacuation. |
 | **`TRUSTED_TO_TRUSTED`** | `TRUSTED_SPACE` -> `EVACUATION_CANDIDATE` in `TRUSTED_SPACE` | Tracks protected pointers (`ProtectedTaggedMember`) between trusted objects for `TrustedSpace` compaction. |
 | **`TRUSTED_TO_SHARED_TRUSTED`** | Per-Isolate `TRUSTED_SPACE` -> `SHARED_TRUSTED_SPACE` | Tracks protected pointers from client isolate trusted objects into shared trusted space. |
-| **`SURVIVOR_TO_EXTERNAL_POINTER`** | Surviving young page -> Young `ExternalPointerTable` space | Populated during MinorMS marking for young objects owning external pointers; used when a page is promoted in-place to `OldSpace` to migrate its EPT entries to `old_space`. |
 
 ### `SlotSet` vs. `TypedSlotSet` (`src/heap/slot-set.h`)
 * **`SlotSet` (`BasicSlotSet<kTaggedSize>`)**: Used for normal `kTaggedSize`-aligned object fields on a 256KB `NormalPage` (or chunked on a `LargePage`). Organized as a two-level sparse bitmap: an array of `Bucket*` pointers, where each allocated `Bucket` holds `32`-bit atomic cells (`1 bit = 1 slot` on the page), paired with a `PossiblyEmptyBuckets` bitmap so empty buckets can be quickly freed after sweeping/updating.

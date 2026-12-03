@@ -14,6 +14,7 @@
 #include "src/heap/base-page.h"
 #include "src/heap/heap.h"
 #include "src/heap/incremental-marking.h"
+#include "src/heap/marking-inl.h"
 #include "src/heap/marking-state-inl.h"
 #include "src/heap/memory-allocator.h"
 #include "src/heap/memory-chunk-layout.h"
@@ -243,6 +244,11 @@ int MutablePage::ComputeFreeListsLength() {
     length += categories_[cat].FreeListLength();
   }
   return length;
+}
+
+void MutablePage::ClearLiveness() {
+  marking_bitmap()->Clear<AccessMode::NON_ATOMIC>();
+  SetLiveBytes(0);
 }
 
 bool MutablePage::IsLivenessClear() const {

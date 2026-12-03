@@ -324,11 +324,15 @@ Heap::Heap()
 
 Heap::~Heap() = default;
 
+namespace {
+constexpr size_t kNumOfSemiSpaces = 2;
+}  // namespace
+
 size_t Heap::MaxReserved() const {
   const size_t kMaxNewLargeObjectSpaceSize = max_semi_space_size_;
-  return static_cast<size_t>(
-      (v8_flags.minor_ms ? 1 : 2) * max_semi_space_size_ +
-      kMaxNewLargeObjectSpaceSize + limits()->max_old_generation_size());
+  return static_cast<size_t>(kNumOfSemiSpaces * max_semi_space_size_ +
+                             kMaxNewLargeObjectSpaceSize +
+                             limits()->max_old_generation_size());
 }
 
 // static
@@ -399,19 +403,15 @@ size_t Heap::MaxOldGenerationSize() {
   return limits()->max_old_generation_size();
 }
 
-namespace {
-int NumberOfSemiSpaces() { return v8_flags.minor_ms ? 1 : 2; }
-}  // namespace
-
 size_t Heap::YoungGenerationSizeFromSemiSpaceSize(size_t semi_space_size) {
   return semi_space_size *
-         (NumberOfSemiSpaces() + kNewLargeObjectSpaceToSemiSpaceRatio);
+         (kNumOfSemiSpaces + kNewLargeObjectSpaceToSemiSpaceRatio);
 }
 
 size_t Heap::SemiSpaceSizeFromYoungGenerationSize(
     size_t young_generation_size) {
   return young_generation_size /
-         (NumberOfSemiSpaces() + kNewLargeObjectSpaceToSemiSpaceRatio);
+         (kNumOfSemiSpaces + kNewLargeObjectSpaceToSemiSpaceRatio);
 }
 
 size_t Heap::Capacity() {
@@ -588,7 +588,7 @@ GarbageCollector Heap::SelectGarbageCollector(AllocationSpace space,
   DCHECK(!v8_flags.gc_global);
   // Default
   *reason = nullptr;
-  return YoungGenerationCollector();
+  return GarbageCollector::SCAVENGER;
 }
 
 void Heap::SetGCState(HeapState state) {
@@ -919,7 +919,6 @@ void Heap::GarbageCollectionPrologue(
   nodes_copied_in_new_space_ = 0;
   nodes_promoted_ = 0;
 
-
   DCHECK(!AllowGarbageCollection::IsAllowed());
   DCHECK_EQ(gc_state(), NOT_IN_GC);
 }
@@ -1073,7 +1072,8 @@ void Heap::GarbageCollectionEpilogueInSafepoint(GarbageCollector collector) {
 
   // Young generation GCs only run with  memory reducing flags during
   // interleaved GCs.
-  DCHECK_IMPLIES(IsYoungGenerationCollector(collector), !ShouldReduceMemory());
+  DCHECK_IMPLIES(collector == GarbageCollector::SCAVENGER,
+                 !ShouldReduceMemory());
   if (collector == GarbageCollector::MARK_COMPACTOR) {
     memory_pressure_level_.store(MemoryPressureLevel::kNone,
                                  std::memory_order_relaxed);
@@ -1108,7 +1108,6 @@ void Heap::GarbageCollectionEpilogueInSafepoint(GarbageCollector collector) {
 void Heap::GarbageCollectionEpilogue(GarbageCollector collector) {
   TRACE_GC(tracer(), GCTracer::Scope::HEAP_EPILOGUE);
   AllowGarbageCollection for_the_rest_of_the_epilogue;
-
 
   isolate_->counters()->alive_after_last_gc()->Set(
       static_cast<int>(SizeOfObjects()));
@@ -1389,8 +1388,6 @@ void Heap::CollectGarbage(
   const GarbageCollector collector =
       SelectGarbageCollector(space, gc_reason, &collector_reason);
   current_or_last_garbage_collector_ = collector;
-  DCHECK_IMPLIES(v8_flags.minor_ms && IsYoungGenerationCollector(collector),
-                 !ShouldReduceMemory());
 
   const GCType gc_type = GetGCTypeFromGarbageCollector(collector);
 
@@ -1427,7 +1424,7 @@ void Heap::CollectGarbage(
     tracer()->StartObservablePause(base::TimeTicks::Now());
     VMState<GC> state(isolate());
     DevToolsTraceEventScope devtools_trace_event_scope(
-        this, IsYoungGenerationCollector(collector) ? "MinorGC" : "MajorGC",
+        this, collector == GarbageCollector::SCAVENGER ? "MinorGC" : "MajorGC",
         ToString(gc_reason));
 
     GarbageCollectionPrologue(gc_reason, gc_callback_flags);
@@ -1484,7 +1481,7 @@ void Heap::CollectGarbage(
     // StopObservablePause, and StopCycle are called in this
     // order; the latter may replace the current event with that of an
     // interrupted full cycle.
-    if (IsYoungGenerationCollector(collector)) {
+    if (collector == GarbageCollector::SCAVENGER) {
       tracer()->StopYoungCycleIfFinished();
     } else {
       tracer()->StopFullCycleIfFinished();
@@ -2096,7 +2093,7 @@ void ClearStubCaches(Isolate* isolate) {
 void Heap::PerformGarbageCollection(GarbageCollector collector,
                                     GarbageCollectionReason gc_reason,
                                     const char* collector_reason) {
-  if (IsYoungGenerationCollector(collector)) {
+  if (collector == GarbageCollector::SCAVENGER) {
     CompleteSweepingYoung(CompleteSweepingReason::kMinorGC);
     if (v8_flags.verify_heap) {
       // If heap verification is enabled, we want to ensure that sweeping is
@@ -2352,7 +2349,7 @@ void Heap::RecomputeLimits(GarbageCollector collector) {
     limits()->UpdateAllocationLimits(CurrentHeapGrowingMode(), {},
                                      "RecomputeLimitsAfterMajorGC");
   } else if (v8_flags.scavenger_updates_allocation_limit &&
-             IsYoungGenerationCollector(collector) &&
+             collector == GarbageCollector::SCAVENGER &&
              HasLowYoungGenerationAllocationRate() &&
              !limits()->using_initial_limit()) {
     limits()->UpdateAllocationLimits(CurrentHeapGrowingMode(),
@@ -3076,7 +3073,6 @@ void Heap::MarkSharedLinearAllocationAreasBlack() {
     local_heap->MarkSharedLinearAllocationAreasBlack();
   });
 }
-
 
 void Heap::FreeSharedLinearAllocationAreasAndResetFreeLists() {
   DCHECK(v8_flags.black_allocated_pages);
@@ -4068,28 +4064,28 @@ bool ClearStaleLeftTrimmedPointerVisitor::IsLeftTrimmed(FullObjectSlot p) {
   MapWord map_word = current->map_word(kRelaxedLoad);
   if (!IsInterestingObjectStart(map_word)) {
 #ifdef DEBUG
-      // We need to find a FixedArrayBase map after walking the fillers.
-      while (!IsInterestingObjectStart(map_word)) {
-        Address next = current.ptr();
-        Tagged<Map> map = map_word.ToMap();
-        if (map == ReadOnlyRoots(heap_).one_pointer_filler_map()) {
-          next += kTaggedSize;
-        } else if (map == ReadOnlyRoots(heap_).two_pointer_filler_map()) {
-          next += 2 * kTaggedSize;
-        } else {
-          next += current->SizeFromMap(map);
-        }
-        current = Cast<HeapObject>(Tagged<Object>(next));
-        map_word = current->map_word(kRelaxedLoad);
+    // We need to find a FixedArrayBase map after walking the fillers.
+    while (!IsInterestingObjectStart(map_word)) {
+      Address next = current.ptr();
+      Tagged<Map> map = map_word.ToMap();
+      if (map == ReadOnlyRoots(heap_).one_pointer_filler_map()) {
+        next += kTaggedSize;
+      } else if (map == ReadOnlyRoots(heap_).two_pointer_filler_map()) {
+        next += 2 * kTaggedSize;
+      } else {
+        next += current->SizeFromMap(map);
       }
-      // Scavenge tasks may run concurrently to this function and therefore
-      // could introduce forwarding pointers at any moment. This is the reason
-      // why we pass the Map from the MapWord to
-      // InstanceTypeChecker::IsFreeSpaceOrFiller.
-      DCHECK(map_word.IsForwardingAddress() ||
-             InstanceTypeChecker::IsFixedArrayBase(map_word.ToMap()));
+      current = Cast<HeapObject>(Tagged<Object>(next));
+      map_word = current->map_word(kRelaxedLoad);
+    }
+    // Scavenge tasks may run concurrently to this function and therefore
+    // could introduce forwarding pointers at any moment. This is the reason
+    // why we pass the Map from the MapWord to
+    // InstanceTypeChecker::IsFreeSpaceOrFiller.
+    DCHECK(map_word.IsForwardingAddress() ||
+           InstanceTypeChecker::IsFixedArrayBase(map_word.ToMap()));
 #endif  // DEBUG
-      return true;
+    return true;
   } else {
     return false;
   }
@@ -4390,11 +4386,6 @@ size_t Heap::DefaultMinSemiSpaceSize() {
 
 // static
 size_t Heap::DefaultMaxSemiSpaceSize(uint64_t physical_memory) {
-  if (v8_flags.minor_ms) {
-    static constexpr size_t kMinorMsMaxCapacity = 72 * MB;
-    return RoundUp(kMinorMsMaxCapacity, NormalPage::kPageSize);
-  }
-
   // Compute default max semi space size for Scavenger.
   static constexpr size_t kScavengerDefaultMaxCapacity = 32 * MB;
   size_t max_semi_space_size = kScavengerDefaultMaxCapacity;
@@ -4414,9 +4405,6 @@ size_t Heap::HeapSizeToSemiSpaceRatio(uint64_t physical_memory) {
   // The ratio is determined so that we hit DefaultMaxSemiSpaceSize()
   // at about `heap_size = 256MB`, which corresponds to
   // `physical_memory = 1GB`.
-  if (v8_flags.minor_ms) {
-    return 4;  // DefaultMaxSemiSpaceSize() = 72MB would give a ratio of 3.55
-  }
 #if defined(ANDROID)
   if (!IsHighEndAndroid(physical_memory)) {
     return 128;  // DefaultMaxSemiSpaceSize() = 8MB
@@ -4458,11 +4446,9 @@ void Heap::ConfigureHeap(const v8::ResourceConstraints& constraints,
       max_semi_space_size_ =
           SemiSpaceSizeFromYoungGenerationSize(young_generation_size);
     }
-    if (!v8_flags.minor_ms) {
-      // TODO(dinfuehr): Rounding to a power of 2 is technically no longer
-      // needed but yields best performance on Pixel2.
-      max_semi_space_size_ = std::bit_ceil(max_semi_space_size_);
-    }
+    // TODO(dinfuehr): Rounding to a power of 2 is technically no longer
+    // needed but yields best performance on Pixel2.
+    max_semi_space_size_ = std::bit_ceil(max_semi_space_size_);
     max_semi_space_size_ =
         std::max(max_semi_space_size_, DefaultMinSemiSpaceSize());
     max_semi_space_size_ =
@@ -4474,10 +4460,10 @@ void Heap::ConfigureHeap(const v8::ResourceConstraints& constraints,
         std::numeric_limits<Tagged_t>::max();
 #endif  // !V8_COMPRESS_POINTERS
     // Check that the semi space size doesn't exceed the max possible size of
-    // the heap. In Scavenger, 2 semi space are needed so semi space should not
+    // the heap. In Scavenger, 2 semi spaces are needed so semi space should not
     // exceed half the max heap size.
     const size_t max_possible_semi_space_size =
-        max_possible_heap_size / (v8_flags.minor_ms ? 1 : 2);
+        max_possible_heap_size / kNumOfSemiSpaces;
     max_semi_space_size_ =
         std::min(max_semi_space_size_, max_possible_semi_space_size);
   }
@@ -5826,7 +5812,6 @@ void Heap::TearDown() {
 
   // It's too late for Heap::Verify() here, as parts of the Isolate are
   // already gone by the time this is called.
-
 
   if (v8_flags.fuzzer_gc_analysis) {
     if (v8_flags.stress_marking > 0) {
@@ -7195,9 +7180,6 @@ void Heap::EnsureSweepingCompleted(SweepingForcedFinalizationMode mode,
 }
 
 void Heap::EnsureQuarantinedPagesSweepingCompleted() {
-  if (v8_flags.minor_ms) {
-    return;
-  }
   scavenger_collector_->CompleteSweepingQuarantinedPagesIfNeeded();
 }
 

@@ -208,9 +208,6 @@ class V8_EXPORT_PRIVATE NewSpace final : public SpaceWithLinearArea {
   bool ContainsSlow(Address a) const;
 
   // Promotes a young generation page to the old generation.
-  //
-  // Does not clear `will_be_promoted()` to allow for different collector
-  // handling.
   void PromotePageToOldSpace(NormalPage* page, FreeMode free_mode);
 
   // Grow the capacity of the semispaces.  Assumes that they are not at

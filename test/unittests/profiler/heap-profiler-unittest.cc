@@ -4728,8 +4728,8 @@ TEST_F(HeapProfilerTest, SamplingHeapProfilerSampleContextMinorGC) {
         heap());
     InvokeMinorGC();
   }
-  CHECK(i::Heap::IsYoungGenerationCollector(
-      heap()->current_or_last_garbage_collector()));
+  CHECK_EQ(i::GarbageCollector::SCAVENGER,
+           heap()->current_or_last_garbage_collector());
 
   std::unique_ptr<v8::AllocationProfile> profile(
       heap_profiler->GetAllocationProfile());

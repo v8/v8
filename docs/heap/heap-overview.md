@@ -71,8 +71,7 @@ V8 partitions the heap into specialized spaces (`AllocationSpace` enum in `src/c
 
 | Space Class | `AllocationSpace` | Location | Description |
 | :--- | :--- | :--- | :--- |
-| **`SemiSpaceNewSpace`** | `NEW_SPACE` | In-Sandbox (`MainCage`) | Default copying nursery for the [Scavenger](garbage-collection.md), split into two `SemiSpace`s (`to_space_` and `from_space_`). |
-| **`PagedNewSpace`** | `NEW_SPACE` | In-Sandbox (`MainCage`) | Non-copying paged nursery (`PagedSpaceForNewSpace`) used when Minor Mark-Sweep (`--minor-ms`) is enabled. |
+| **`NewSpace`** | `NEW_SPACE` | In-Sandbox (`MainCage`) | Copying nursery for the [Scavenger](garbage-collection.md), split into two `SemiSpace`s (`to_space_` and `from_space_`). |
 | **`OldSpace`** | `OLD_SPACE` | In-Sandbox (`MainCage`) | Tenured objects that survived young generation GC or were pretenured (`AllocationType::kOld`). Managed by Mark-Sweep-Compact (`MarkCompactCollector`). |
 | **`CodeSpace`** | `CODE_SPACE` | Outside Sandbox (`CodeRange`) | Executable `InstructionStream` objects (`W^X` protected via `RwxMemoryWriteScope`). Note that `Code` metadata objects live in `TrustedSpace`. |
 | **`TrustedSpace`** | `TRUSTED_SPACE` | Outside Sandbox (`TrustedCage`) | Security-sensitive `TrustedObject`s (`BytecodeArray`, `Code`, `ProtectedFixedArray`, `TrustedFixedArray`, `WasmTrustedInstanceData`, etc.). |
@@ -109,9 +108,8 @@ NormalPage Object Area
 
 ### `MainAllocator` and `AllocatorPolicy`
 When `top_ + size > limit_`, `MainAllocator::AllocateRawSlow` invokes its space-specific **`AllocatorPolicy`**:
-1. **`SemiSpaceNewSpaceAllocatorPolicy`**: Retires the current LAB and advances to the next 256KB `NormalPage` in `to_space_` (or triggers a minor GC if `to_space_` is full).
+1. **`NewSpaceAllocatorPolicy`**: Retires the current LAB and advances to the next 256KB `NormalPage` in `to_space_` (or triggers a minor GC if `to_space_` is full).
 2. **`PagedSpaceAllocatorPolicy`** (used by `OldSpace`, `CodeSpace`, `TrustedSpace`, `SharedSpace`): Searches the space's size-segregated **`FreeList`** (`FreeListManyCached` with 24 size categories from 24 bytes up to 128KB) to find a free block, sets `[start_, top_, limit_]` to that block, and returns the excess to the free list when the LAB is retired. If the free list cannot satisfy the request, it sweeps an unswept page via `Sweeper`, expands the space with a new `NormalPage`, or triggers a GC.
-3. **`PagedNewSpaceAllocatorPolicy`** (used by MinorMS `PagedNewSpace`): Combines paged free-list allocation with young-generation capacity limits.
 
 ### Key LAB Operations
 * **Making the Heap Iterable (`MakeLinearAllocationAreaIterable()`)**: The unused region `[top_, limit_)` inside an active LAB contains uninitialized memory. Before any heap walk, root scan, or GC, `MainAllocator::MakeLinearAllocationAreaIterable()` writes a valid V8 **`Filler`** object (`OnePointerFillerMap`, `TwoPointerFillerMap`, or `FreeSpace` with its size) into `[top_, limit_)` so object iterators can step across the gap safely.

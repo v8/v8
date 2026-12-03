@@ -3834,12 +3834,6 @@ DEFINE_BOOL(text_is_readable, true,
             "Whether the .text section of binary can be read")
 DEFINE_NEG_NEG_IMPLICATION(text_is_readable, partial_constant_pool)
 
-//
-// Minor mark sweep collector flags.
-//
-DEFINE_BOOL_READONLY(minor_ms, false,
-                     "DEPRECATED. perform young generation mark sweep GCs")
-
 #ifdef V8_ENABLE_BLACK_ALLOCATED_PAGES
 #define V8_ENABLE_BLACK_ALLOCATED_PAGES_BOOL true
 #else

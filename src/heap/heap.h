@@ -368,15 +368,7 @@ class Heap final {
     return {static_cast<AllocationSpace>(index)};
   }
 
-  static inline bool IsYoungGenerationCollector(GarbageCollector collector) {
-    return collector == GarbageCollector::SCAVENGER;
-  }
-
   V8_EXPORT_PRIVATE bool IsFreeSpaceValid(const FreeSpace* object) const;
-
-  static inline GarbageCollector YoungGenerationCollector() {
-    return GarbageCollector::SCAVENGER;
-  }
 
   // Copy block of memory from src to dst. Size of block should be aligned
   // by tagged size.
@@ -2425,7 +2417,6 @@ class Heap final {
   friend class MarkingVisitorBase;
   friend class MarkCompactCollector;
   friend class MinorGCJob;
-  friend class MinorGCTaskObserver;
   friend class NewLargeObjectSpace;
   friend class NewSpace;
   friend class NewSpaceAllocatorPolicy;

@@ -123,7 +123,7 @@ const char* ToString(GCTracer::Event::Type type, bool short_name) {
 
 GCTracer::RecordGCPhasesInfo::RecordGCPhasesInfo(
     Heap* heap, GarbageCollector collector, GarbageCollectionReason reason) {
-  if (Heap::IsYoungGenerationCollector(collector)) {
+  if (collector == GarbageCollector::SCAVENGER) {
     type_timer_ = nullptr;
     type_priority_timer_ = nullptr;
     mode_ = Mode::Scavenger;
@@ -294,9 +294,10 @@ void GCTracer::StartCycle(GarbageCollector collector,
   }
 
   DCHECK_IMPLIES(young_gc_during_full_gc_sweeping_,
-                 Heap::IsYoungGenerationCollector(collector));
+                 collector == GarbageCollector::SCAVENGER);
   DCHECK_IMPLIES(young_gc_during_full_gc_sweeping_,
-                 !Event::IsYoungGenerationEvent(current_.type));
+                 current_.type != Event::Type::SCAVENGER &&
+                     current_.type != Event::Type::START);
 
   Event::Type type;
   switch (collector) {
@@ -429,7 +430,7 @@ void GCTracer::StopObservablePause(GarbageCollector collector,
 
   const base::TimeDelta duration = current_.end_time - current_.start_time;
   auto* long_task_stats = heap_->isolate()->GetCurrentLongTaskStats();
-  const bool is_young = Heap::IsYoungGenerationCollector(collector);
+  const bool is_young = collector == GarbageCollector::SCAVENGER;
   if (is_young) {
     recorded_minor_gc_atomic_pause_.Push(
         BytesAndDuration(current_.survived_young_object_size, duration));
@@ -530,7 +531,7 @@ void GCTracer::StopCycle(GarbageCollector collector) {
 
   FetchBackgroundCounters();
 
-  if (Heap::IsYoungGenerationCollector(collector)) {
+  if (collector == GarbageCollector::SCAVENGER) {
     ReportYoungCycleToRecorder();
 
     const v8::base::TimeDelta per_thread_wall_time =
@@ -575,7 +576,7 @@ void GCTracer::StopFullCycleIfFinished() {
 }
 
 void GCTracer::StopYoungCycleIfFinished() {
-  DCHECK(Event::IsYoungGenerationEvent(current_.type));
+  DCHECK_EQ(Event::Type::SCAVENGER, current_.type);
   if (current_.state != Event::State::SWEEPING) return;
   if (!notified_young_sweeping_completed_) return;
   // Check if young cppgc was scheduled but hasn't completed yet.
@@ -602,7 +603,8 @@ void GCTracer::NotifyFullSweepingCompletedAndStopCycleIfFinished() {
       notified_full_sweeping_completed_,
       !notified_full_cppgc_completed_ || full_cppgc_completed_during_minor_gc_);
 
-  if (Event::IsYoungGenerationEvent(current_.type)) {
+  DCHECK_NE(Event::Type::START, current_.type);
+  if (current_.type == Event::Type::SCAVENGER) {
     bool was_young_gc_during_full_gc_sweeping =
         young_gc_during_full_gc_sweeping_;
     bool was_full_sweeping_notified = notified_full_sweeping_completed_;
@@ -615,7 +617,8 @@ void GCTracer::NotifyFullSweepingCompletedAndStopCycleIfFinished() {
     }
   }
 
-  DCHECK(!Event::IsYoungGenerationEvent(current_.type));
+  DCHECK_NE(Event::Type::SCAVENGER, current_.type);
+  DCHECK_NE(Event::Type::START, current_.type);
   // Sweeping finalization can also be triggered from inside a full GC cycle's
   // atomic pause.
   DCHECK(current_.state == Event::State::SWEEPING ||
@@ -646,7 +649,8 @@ void GCTracer::NotifyYoungSweepingCompleted() {
 }
 
 void GCTracer::NotifyYoungSweepingCompletedAndStopCycleIfFinished() {
-  if (!Event::IsYoungGenerationEvent(current_.type)) return;
+  DCHECK_NE(Event::Type::START, current_.type);
+  if (current_.type != Event::Type::SCAVENGER) return;
   NotifyYoungSweepingCompleted();
   StopYoungCycleIfFinished();
 }
@@ -661,7 +665,8 @@ void GCTracer::NotifyFullCppGCCompleted() {
   notified_full_cppgc_completed_ = true;
   // Cppgc sweeping may finalize during a nested minor GC. In that case, delay
   // stopping the cycle until the nested minor GC cycle is stopped.
-  if (Event::IsYoungGenerationEvent(current_.type)) {
+  DCHECK_NE(Event::Type::START, current_.type);
+  if (current_.type == Event::Type::SCAVENGER) {
     DCHECK(young_gc_during_full_gc_sweeping_);
     full_cppgc_completed_during_minor_gc_ = true;
     return;
@@ -860,7 +865,7 @@ void GCTracer::Print() const {
   // Avoid PrintF as Output also appends the string to the tracing ring buffer
   // that gets printed on OOM failures.
   DCHECK_IMPLIES(young_gc_during_full_gc_sweeping_,
-                 Event::IsYoungGenerationEvent(current_.type));
+                 current_.type == Event::Type::SCAVENGER);
   Output(
       "[%d:%p] "
       "%8.0f ms: "
@@ -1134,7 +1139,8 @@ void GCTracer::PrintNVP() const {
 
 void GCTracer::RecordIncrementalMarkingSpeed(size_t bytes,
                                              base::TimeDelta duration) {
-  DCHECK(!Event::IsYoungGenerationEvent(current_.type));
+  DCHECK_NE(Event::Type::SCAVENGER, current_.type);
+  DCHECK_NE(Event::Type::START, current_.type);
   if (duration.IsZero() || bytes == 0) return;
   double current_speed =
       static_cast<double>(bytes) / duration.InMillisecondsF();
@@ -1492,7 +1498,8 @@ void FlushBatchedEvents(
 }  // namespace
 
 void GCTracer::ReportFullCycleToRecorder() {
-  DCHECK(!Event::IsYoungGenerationEvent(current_.type));
+  DCHECK_NE(Event::Type::SCAVENGER, current_.type);
+  DCHECK_NE(Event::Type::START, current_.type);
   DCHECK_EQ(Event::State::NOT_RUNNING, current_.state);
   auto* cpp_heap = heap_->cpp_heap();
   DCHECK(cpp_heap->GetMetricRecorder()->FullGCMetricsReportPending());
@@ -1757,7 +1764,7 @@ void GCTracer::ReportIncrementalSweepingStepToRecorder(double v8_duration) {
 }
 
 void GCTracer::ReportYoungCycleToRecorder() {
-  DCHECK(Event::IsYoungGenerationEvent(current_.type));
+  DCHECK_EQ(Event::Type::SCAVENGER, current_.type);
   DCHECK_EQ(Event::State::NOT_RUNNING, current_.state);
   const std::shared_ptr<metrics::Recorder>& recorder =
       heap_->isolate()->metrics_recorder();
