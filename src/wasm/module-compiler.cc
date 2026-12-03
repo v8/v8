@@ -6,11 +6,14 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstring>
 #include <memory>
 #include <queue>
+#include <sstream>
 #include <string_view>
 
 #include "src/api/api-inl.h"
+#include "src/base/bits.h"
 #include "src/base/enum-set.h"
 #include "src/base/platform/mutex.h"
 #include "src/base/platform/semaphore.h"
@@ -2492,10 +2495,24 @@ struct ValidateFunctionsStreamingJobData {
     }
   }
 
+  // TODO(https://crbug.com/455046584): Replace with a simple atomic bool again
+  // once the unexpected streaming validation failures are diagnosed.
+  void SetError(Unit unit, WasmError error) {
+    DCHECK(error.has_error());
+    base::MutexGuard guard(&error_mutex);
+    if (first_error.has_error() && first_error.offset() <= error.offset()) {
+      return;
+    }
+    failed_unit = unit;
+    first_error = std::move(error);
+  }
+
   base::UniqueArray<Unit> units;
   std::atomic<Unit*> next_available_unit;
   std::atomic<Unit*> end_of_available_units;
-  std::atomic<bool> found_error{false};
+  base::Mutex error_mutex;
+  Unit failed_unit;
+  WasmError first_error;
   std::atomic<WasmDetectedFeatures> detected_features;
 };
 
@@ -2520,7 +2537,7 @@ class ValidateFunctionsStreamingJob final : public JobTask {
           enabled_features_, &per_function_detected_features);
 
       if (result.failed()) {
-        data_->found_error.store(true, std::memory_order_relaxed);
+        data_->SetError(unit, std::move(result).error());
         break;
       }
       detected_features |= per_function_detected_features;
@@ -3392,8 +3409,46 @@ void AsyncStreamingProcessor::OnFinishedStream(
     // instead.
     validate_functions_job_handle_->Join();
     validate_functions_job_handle_.reset();
-    if (validate_functions_job_data_.found_error && failure_reason.empty()) {
-      failure_reason = "FunctionValidation failed";
+    if (validate_functions_job_data_.first_error.has_error() &&
+        failure_reason.empty()) {
+      // TODO(https://crbug.com/455046584): Remove the extra validation
+      // diagnostics once the root cause of unexpected streaming validation
+      // failures is identified.
+      const ValidateFunctionsStreamingJobData::Unit& unit =
+          validate_functions_job_data_.failed_unit;
+      const WasmError& error = validate_functions_job_data_.first_error;
+      std::ostringstream oss;
+      oss << "FunctionValidation: " << error.message();
+      const WasmModule* module = module_result.value().get();
+      WireBytesRef code_ref = module->functions[unit.func_index].code;
+      if (code_ref.end_offset() > bytes.size() ||
+          unit.code.size() != code_ref.length()) {
+        oss << " [section buffer bounds mismatch]";
+      } else if (std::memcmp(unit.code.begin(),
+                             bytes.begin() + code_ref.offset(),
+                             unit.code.size()) != 0) {
+        size_t diff_bytes = 0;
+        size_t diff_bits = 0;
+        const uint8_t* full_code = bytes.begin() + code_ref.offset();
+        for (size_t i = 0; i < unit.code.size(); ++i) {
+          uint8_t diff = unit.code[i] ^ full_code[i];
+          if (diff != 0) {
+            ++diff_bytes;
+            diff_bits += base::bits::CountPopulation(diff);
+          }
+        }
+        oss << " [section buffer mismatch: " << diff_bytes
+            << (diff_bytes == 1 ? " byte, " : " bytes, ") << diff_bits
+            << (diff_bits == 1 ? " bit]" : " bits]");
+      } else {
+        Zone validation_zone{GetWasmEngine()->allocator(), ZONE_NAME};
+        WasmDetectedFeatures unused_features;
+        DecodeResult reval = ValidateSingleFunction(
+            &validation_zone, module, unit.func_index, unit.code,
+            job_->enabled_features_, &unused_features);
+        oss << (reval.ok() ? " [revalidation ok]" : " [revalidation failed]");
+      }
+      failure_reason = std::move(oss).str();
     }
     job_->detected_features_ |=
         validate_functions_job_data_.detected_features.load(

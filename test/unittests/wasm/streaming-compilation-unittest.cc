@@ -2205,6 +2205,25 @@ STREAM_TEST(StreamingErrorCrashKeyReused) {
     CHECK_EQ(expected_reason, local_state.last_value);
   }
 
+  // Lazy validation failing during streaming (via ValidateFunctionsStreamingJob
+  // -> OnFinishedStream).
+  {
+    i::FlagScope<bool> lazy_compile(&i::v8_flags.wasm_lazy_compilation, true);
+    StreamTester tester(isolate);
+    ZoneBuffer buffer(tester.zone());
+    WasmModuleBuilder builder(tester.zone());
+    builder.AddFunction(TestSignatures::v_v())->Emit(kExprI32Add);
+    builder.WriteTo(&buffer);
+    tester.OnBytesReceived(buffer.begin(), buffer.size());
+    tester.FinishStream();
+    tester.RunCompilerTasks();
+    CHECK(tester.IsPromiseRejected());
+    CHECK_EQ(1, local_state.alloc_count);
+    CHECK_EQ(i::v8_flags.wasm_jitless ? 4 : 5, local_state.set_count);
+    CHECK(local_state.last_value.starts_with("FunctionValidation: "));
+    CHECK(local_state.last_value.ends_with(" [revalidation failed]"));
+  }
+
   v8::V8::SetCrashKeyCallbacks(nullptr, nullptr);
   state = nullptr;
   CHECK(!i::V8::HasCrashKeyCallbacks());
