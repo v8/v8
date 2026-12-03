@@ -114,9 +114,9 @@ Backend instruction selectors (x64, arm64, ia32, arm) frequently fold a producer
 
 Folding `node` into `user` means `node` will be evaluated at `user`'s position rather than at `node`'s original position. **`InstructionSelector::CanCover(OpIndex user, OpIndex node)`** (`src/compiler/backend/instruction-selector.cc`) enforces four safety conditions before allowing this fold:
 1. **Same Basic Block (`InCurrentBlock(node)`)**: Both `user` and `node` must belong to `current_block_`.
-2. **Pure No-Produce Fast Path**: If `op.Effects().produces.bits() == 0` (the operation produces no side effects or state dependencies that later operations depend on), it skips the effect-level check and only checks `is_exclusive_user_of(schedule(), user, node)`.
-3. **Matching Effect Level (`GetEffectLevel(node) == current_effect_level_`)**: If `node` produces effects or reads mutable state, its `effect_level_` must equal `user`'s `current_effect_level_`, proving that no interfering store or call occurred between `node` and `user`.
-4. **Exclusive Use (`is_exclusive_user_of(schedule(), user, node)`)**: Checks `value_op.saturated_use_count`: all uses of `node` in the entire graph must belong to `user` (or, in the implicit-truncation special case `value -> TruncateWord64ToWord32 -> user`, both `value` and the intermediate truncation must have `saturated_use_count.Is(1)`). This guarantees that folding `node` into `user` will not duplicate computation for another consumer.
+2. **Single Static Use & Not Already Materialized (`saturated_use_count.Is(1) && !IsReallyUsed(node)`)**: `node` must have exactly one static use edge in the graph (preventing multi-input ops like `Select(load, a, load)` from folding one use while materializing the other) and must not already be marked as used by a previously selected instruction (for example, an x64 LEA address match peering through an intermediate `Word64Add`). This applies to pure nodes too, because covering a pure node can transitively cover an effectful input.
+3. **Matching Effect Level (`GetEffectLevel(node) == current_effect_level_`)**: If `op.Effects().produces.bits() != 0`, `node`'s `effect_level_` must equal `user`'s `current_effect_level_`, proving that no interfering store or call occurred between `node` and `user`.
+4. **Direct or 1-Hop Ownership**: `user` must hold that single use edge directly in `user_op.inputs()`, or through a single intermediate input (such as an implicitly elided `TruncateWord64ToWord32` or bitwise `And`) for which `CanCover(user, input)` also holds.
 
 ---
 
