@@ -1593,7 +1593,21 @@ void Assembler::ldr(const CPURegister& rt, const Operand& operand) {
   }
 }
 
+namespace {
+
+// Relocation modes whose values are 32 bits wide and are loaded into a W
+// register, so they only need a 32-bit constant pool entry.
+constexpr bool UsesInt32PoolEntry(RelocInfo::Mode rmode) {
+  return rmode == RelocInfo::COMPRESSED_EMBEDDED_OBJECT ||
+         rmode == RelocInfo::JS_DISPATCH_HANDLE ||
+         rmode == RelocInfo::WASM_CANONICAL_SIG_ID ||
+         rmode == RelocInfo::WASM_CODE_POINTER_TABLE_ENTRY;
+}
+
+}  // namespace
+
 void Assembler::ldr(const CPURegister& rt, const Immediate& imm) {
+  DCHECK_IMPLIES(UsesInt32PoolEntry(imm.rmode()), rt.IsW());
   BlockPoolsScope no_pool_before_ldr_pcrel_instr(this);
   RecordRelocInfo(imm.rmode(), imm.value());
   // The load will be patched when the constpool is emitted, patching code
@@ -4841,8 +4855,7 @@ void Assembler::RecordRelocInfo(RelocInfo::Mode rmode, intptr_t data,
       Handle<HeapObject> handle(reinterpret_cast<Address*>(data));
       data = AddEmbeddedObject(handle);
     }
-    if (rmode == RelocInfo::COMPRESSED_EMBEDDED_OBJECT ||
-        rmode == RelocInfo::JS_DISPATCH_HANDLE) {
+    if (UsesInt32PoolEntry(rmode)) {
       if (constpool_.RecordEntry(static_cast<uint32_t>(data), rmode) ==
           RelocInfoStatus::kMustOmitForDuplicate) {
         return;
