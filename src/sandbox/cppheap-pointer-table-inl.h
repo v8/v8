@@ -168,12 +168,10 @@ bool CppHeapPointerTableEntry::HasEvacuationEntry() const {
   return payload.ContainsEvacuationEntry();
 }
 
-void CppHeapPointerTableEntry::Evacuate(CppHeapPointerTableEntry& dest,
-                                        EvacuateMarkMode mode) {
+void CppHeapPointerTableEntry::Evacuate(CppHeapPointerTableEntry& dest) {
   auto payload = payload_.load(std::memory_order_relaxed);
   // We expect to only evacuate entries containing external pointers.
   DCHECK(payload.ContainsPointer());
-  DCHECK_EQ(mode, EvacuateMarkMode::kLeaveUnmarked);
   DCHECK(!payload.HasMarkBitSet());
 
   dest.payload_.store(payload, std::memory_order_relaxed);

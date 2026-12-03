@@ -533,11 +533,9 @@ class ScavengerObjectVisitorBase : public NewSpaceVisitor<ConcreteVisitor> {
       // When promoting, we evacuate the entry from new to old space.
       // Entries in the young EPT space are allocated unmarked and Scavenger
       // never runs during incremental marking, so the entry must be unmarked.
-      handle = table.Evacuate(
-          heap->young_external_pointer_space(),
-          heap->old_external_pointer_space(), handle, slot.address(),
-          ExternalPointerTable::EvacuateMarkMode::kLeaveUnmarked,
-          slot.tag_range());
+      handle = table.Evacuate(heap->young_external_pointer_space(),
+                              heap->old_external_pointer_space(), handle,
+                              slot.address(), slot.tag_range());
     }
 
     ArrayBufferExtension* array_buffer_extension =

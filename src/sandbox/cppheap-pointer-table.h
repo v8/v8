@@ -82,10 +82,9 @@ struct CppHeapPointerTableEntry {
   // Returns true if this entry contains an evacuation entry.
   inline bool HasEvacuationEntry() const;
 
-  // Move the content of this entry into the provided entry, possibly clearing
-  // the marking bit. Used during table compaction and during promotion.
-  // Invalidates the source entry.
-  inline void Evacuate(CppHeapPointerTableEntry& dest, EvacuateMarkMode mode);
+  // Move the content of this entry into the provided entry. Used during table
+  // compaction and during promotion. Invalidates the source entry.
+  inline void Evacuate(CppHeapPointerTableEntry& dest);
 
   // Mark this entry as alive during table garbage collection. Returns true if
   // the entry transitioned from un-marked to marked, and false otherwise.

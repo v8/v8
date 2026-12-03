@@ -90,10 +90,9 @@ struct ExternalPointerTableEntry {
   // Returns true if this entry contains an evacuation entry.
   inline bool HasEvacuationEntry() const;
 
-  // Move the content of this entry into the provided entry, possibly clearing
-  // the marking bit. Used during table compaction and during promotion.
-  // Invalidates the source entry.
-  inline void Evacuate(ExternalPointerTableEntry& dest, EvacuateMarkMode mode);
+  // Move the content of this entry into the provided entry. Used during table
+  // compaction and during promotion. Invalidates the source entry.
+  inline void Evacuate(ExternalPointerTableEntry& dest);
 
   // Copy the content of the given entry into this entry.
   // The source entry remains valid.
@@ -240,14 +239,8 @@ struct ExternalEntityTableCompactionTraits<ExternalPointerTableEntry> {
  * -----------------------------------
  * Young-generation objects with external pointer slots allocate their
  * ExternalPointerTable entries in a spatially partitioned young external
- * pointer space.  There are two different mechanisms:
- *  - When using the semi-space nursery, promoting an object evacuates its EPT
- *    entries to the old external pointer space.
- *  - For the in-place MinorMS nursery, possibly-concurrent marking populates
- *    the SURVIVOR_TO_EXTERNAL_POINTER remembered sets.  In the pause, promoted
- *    objects use this remembered set to evacuate their EPT entries to the old
- *    external pointer space.  Survivors have their EPT entries are left in
- *    place.
+ * pointer space. When using the semi-space nursery, promoting an object
+ * evacuates its EPT entries to the old external pointer space.
  * In a full collection, segments from the young EPT space are eagerly promoted
  * during the pause, leaving the young generation empty.
  *
@@ -355,7 +348,6 @@ class V8_EXPORT_PRIVATE ExternalPointerTable
   inline ExternalPointerHandle Evacuate(Space* from_space, Space* to_space,
                                         ExternalPointerHandle handle,
                                         Address handle_location,
-                                        EvacuateMarkMode mode,
                                         ExternalPointerTagRange tag_range);
 
   // Evacuate all segments from from_space to to_space, leaving from_space empty
