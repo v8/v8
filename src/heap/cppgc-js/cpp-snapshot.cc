@@ -322,7 +322,8 @@ class GraphBuildingVisitor final : public JSVisitor {
     }
 
     // Regular path where both key and value are GarbageCollected objects.
-    auto& value_header = HeapObjectHeader::FromObject(value);
+    auto& value_header =
+        HeapObjectHeader::FromObject(value_desc.base_object_payload);
 
     graph_builder_.AddEphemeronEdge(parent_scope_, key_scope, value_header);
   }
