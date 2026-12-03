@@ -2700,8 +2700,6 @@ class MachineLoweringReducer : public StringMapChecksReducer<Next> {
         }
 
         if (BIND(external_string)) {
-          // We need to bailout to the runtime for uncached external
-          // strings.
 #if V8_STATIC_ROOTS_BOOL
           V<Word32> is_uncached_external_string = __ IsMapInRange(
               map_bits, StringTypeRange::kUncachedExternalString);
@@ -2710,10 +2708,6 @@ class MachineLoweringReducer : public StringMapChecksReducer<Next> {
               __ Word32BitwiseAnd(instance_type, kUncachedExternalStringMask),
               kUncachedExternalStringTag);
 #endif
-          GOTO_IF(UNLIKELY(is_uncached_external_string), runtime);
-
-          OpIndex data = __ LoadField(
-              receiver, AccessBuilder::ForExternalStringResourceData());
 #if V8_STATIC_ROOTS_BOOL
           V<Word32> is_two_byte = __ Word32Equal(
               __ Word32BitwiseAnd(map_bits,
@@ -2724,6 +2718,27 @@ class MachineLoweringReducer : public StringMapChecksReducer<Next> {
               __ Word32BitwiseAnd(instance_type, kStringEncodingMask),
               kTwoByteStringTag);
 #endif
+          ScopedVar<WordPtr> var_data(this);
+          IF (UNLIKELY(is_uncached_external_string)) {
+            // An uncached external string has no data pointer to load, so
+            // ask the resource.
+            auto sig =
+                FixedSizeSignature<MachineType>::Returns(MachineType::Pointer())
+                    .Params(MachineType::TaggedPointer());
+            IF (is_two_byte) {
+              var_data = __ template CallC<WordPtr>(
+                  &sig, ExternalReference::external_two_byte_string_get_chars(),
+                  receiver);
+            } ELSE {
+              var_data = __ template CallC<WordPtr>(
+                  &sig, ExternalReference::external_one_byte_string_get_chars(),
+                  receiver);
+            }
+          } ELSE {
+            var_data = __ template LoadField<WordPtr>(
+                receiver, AccessBuilder::ForExternalStringResourceData());
+          }
+          V<WordPtr> data = var_data;
           IF (is_two_byte) {
             constexpr uint8_t twobyte_size_log2 = 1;
             V<Word32> value =

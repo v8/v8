@@ -9614,7 +9614,7 @@ TNode<Uint16T> CodeStubAssembler::StringCharCodeAt(TNode<String> string,
   const TNode<UintPtrT> offset =
       UintPtrAdd(index, Unsigned(to_direct.offset()));
   const TNode<BoolT> is_one_byte = to_direct.IsOneByte();
-  const TNode<RawPtrT> string_data = to_direct.PointerToData(&if_runtime);
+  const TNode<RawPtrT> string_data = to_direct.PointerToData();
 
   // Check if the {string} is a TwoByteSeqString or a OneByteSeqString.
   Branch(is_one_byte, &if_stringisonebyte, &if_stringistwobyte);
@@ -9913,12 +9913,14 @@ TNode<BoolT> ToDirectStringAssembler::IsOneByte() {
 #endif
 }
 
-TNode<RawPtrT> ToDirectStringAssembler::TryToSequential(
-    StringPointerKind ptr_kind, Label* if_bailout) {
+TNode<RawPtrT> ToDirectStringAssembler::ToSequential(
+    StringPointerKind ptr_kind) {
   CHECK(ptr_kind == PTR_TO_DATA || ptr_kind == PTR_TO_STRING);
 
   TVARIABLE(RawPtrT, var_result);
-  Label out(this), if_issequential(this), if_isexternal(this, Label::kDeferred);
+  Label out(this), if_issequential(this), if_isexternal(this, Label::kDeferred),
+      if_isuncached(this, Label::kDeferred), have_data(this);
+  TVARIABLE(RawPtrT, var_data);
   Branch(is_external(), &if_isexternal, &if_issequential);
 
   BIND(&if_issequential);
@@ -9939,14 +9941,33 @@ TNode<RawPtrT> ToDirectStringAssembler::TryToSequential(
   BIND(&if_isexternal);
   {
 #if V8_STATIC_ROOTS_BOOL
-    GotoIf(IsUncachedExternalStringMap(var_map_.value()), if_bailout);
+    GotoIf(IsUncachedExternalStringMap(var_map_.value()), &if_isuncached);
 #else
     GotoIf(IsUncachedExternalStringInstanceType(var_instance_type_.value()),
-           if_bailout);
+           &if_isuncached);
 #endif
+    var_data = LoadExternalStringResourceDataPtr(CAST(var_string_.value()));
+    Goto(&have_data);
 
-    TNode<String> string = var_string_.value();
-    TNode<RawPtrT> result = LoadExternalStringResourceDataPtr(CAST(string));
+    // An uncached external string has no data pointer to load, so ask the
+    // resource. The result is only stable until the end of the current
+    // top-level task, see ExternalStringResourceBase::IsCacheable.
+    BIND(&if_isuncached);
+    {
+      Label if_isonebyte(this), if_istwobyte(this);
+      Branch(IsOneByte(), &if_isonebyte, &if_istwobyte);
+      BIND(&if_isonebyte);
+      var_data = ReinterpretCast<RawPtrT>(
+          ExternalOneByteStringGetChars(CAST(var_string_.value())));
+      Goto(&have_data);
+      BIND(&if_istwobyte);
+      var_data = ReinterpretCast<RawPtrT>(
+          ExternalTwoByteStringGetChars(CAST(var_string_.value())));
+      Goto(&have_data);
+    }
+
+    BIND(&have_data);
+    TNode<RawPtrT> result = var_data.value();
     if (ptr_kind == PTR_TO_STRING) {
       result = RawPtrSub(result,
                          IntPtrConstant(OFFSET_OF_DATA_START(SeqOneByteString) -
@@ -20931,14 +20952,6 @@ TNode<Smi> CodeStubAssembler::InitializeAndMaybeRefillMathRandom(
   return CAST(CallCFunction(initialize_and_maybe_refill_math_random,
                             type_tagged, std::make_pair(type_ptr, isolate_ptr),
                             std::make_pair(type_tagged, native_context)));
-}
-
-TNode<String> CodeStubAssembler::TaggedToDirectString(TNode<Object> value,
-                                                      Label* fail) {
-  ToDirectStringAssembler to_direct(state(), CAST(value));
-  to_direct.TryToDirect(fail);
-  to_direct.PointerToData(fail);
-  return CAST(value);
 }
 
 PrototypeCheckAssembler::PrototypeCheckAssembler(

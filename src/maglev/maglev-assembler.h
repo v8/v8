@@ -384,6 +384,8 @@ class V8_EXPORT_PRIVATE MaglevAssembler : public MacroAssembler {
   // {result} is allowed to alias with either {string} or {index}, but not with
   // the scratch registers.
   // {result} is an int32.
+  // TODO(jgruber): External strings call the runtime. Read their characters
+  // with a C call instead, as CSA and Turboshaft do.
   void StringCharCodeOrCodePointAt(
       BuiltinStringPrototypeCharCodeOrCodePointAt::Mode mode,
       RegisterSnapshot& register_snapshot, Register result, Register string,

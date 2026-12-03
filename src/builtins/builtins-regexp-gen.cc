@@ -805,7 +805,7 @@ TNode<UintPtrT> RegExpBuiltinsAssembler::RegExpExecInternal(
   // TODO(jgruber): Consider changing ToDirectStringAssembler behavior here
   // since this aspect is surprising. The result of `ToDirect` could always
   // equal the input in length and contents. SlicedString unpacking could
-  // happen in `TryToSequential`.
+  // happen in `ToSequential`.
   to_direct.ToDirect();
 
   // Dispatch on the type of the RegExp.
@@ -833,6 +833,9 @@ TNode<UintPtrT> RegExpBuiltinsAssembler::RegExpExecInternal(
     BIND(&next);
   }
 
+  // Taken once, since for an uncached external string this calls into C++.
+  const TNode<RawPtrT> direct_string_data = to_direct.PointerToData();
+
   // Throw out attempts that cannot match without entering the engine, using
   // two filters built during compilation: (chars & mask) == value over the
   // next four characters, and a bitset of what a match can start with.  A
@@ -853,7 +856,6 @@ TNode<UintPtrT> RegExpBuiltinsAssembler::RegExpExecInternal(
 
     TNode<IntPtrT> actual_index = IntPtrAdd(int_last_index, to_direct.offset());
     TNode<IntPtrT> remaining = IntPtrSub(int_string_length, int_last_index);
-    TNode<RawPtrT> string_data = to_direct.PointerToData(&proceed);
 
     // Mask first.
     {
@@ -869,7 +871,8 @@ TNode<UintPtrT> RegExpBuiltinsAssembler::RegExpExecInternal(
       TNode<Uint32T> expected = LoadObjectField<Uint32T>(
           data, offsetof(RegExpData, quick_check_value_));
 
-      TNode<Uint32T> loaded_word = Load<Uint32T>(string_data, actual_index);
+      TNode<Uint32T> loaded_word =
+          Load<Uint32T>(direct_string_data, actual_index);
 
       TNode<Word32T> masked_chars = Word32And(loaded_word, mask);
       Branch(Word32Equal(masked_chars, expected), &try_bitset, &out);
@@ -882,7 +885,7 @@ TNode<UintPtrT> RegExpBuiltinsAssembler::RegExpExecInternal(
     {
       GotoIf(IntPtrEqual(remaining, IntPtrConstant(0)), &proceed);
 
-      TNode<Uint32T> c = Load<Uint8T>(string_data, actual_index);
+      TNode<Uint32T> c = Load<Uint8T>(direct_string_data, actual_index);
 
       // RegExpData::QuickCheckBitsetBit open-coded, since CSA cannot call it:
       // 'a' (97) is word 3, bit 1, so load at byte offset 12 and test 1 << 1.
@@ -933,8 +936,6 @@ TNode<UintPtrT> RegExpBuiltinsAssembler::RegExpExecInternal(
   TVARIABLE(Object, var_bytecode);
 
   {
-    TNode<RawPtrT> direct_string_data = to_direct.PointerToData(&runtime);
-
     Label next(this), if_isonebyte(this), if_istwobyte(this, Label::kDeferred);
     Branch(to_direct.IsOneByte(), &if_isonebyte, &if_istwobyte);
 

@@ -1593,8 +1593,7 @@ TNode<JSArray> StringBuiltinsAssembler::StringToArray(
     to_direct.BailIfTransitioned(&fill_thehole_and_call_runtime);
 
     // Don't allocate anything while {string_data} is live!
-    TNode<RawPtrT> string_data =
-        to_direct.PointerToData(&fill_thehole_and_call_runtime);
+    TNode<RawPtrT> string_data = to_direct.PointerToData();
     TNode<IntPtrT> string_data_offset = to_direct.offset();
 
     BuildFastLoop<IntPtrT>(
@@ -1603,8 +1602,7 @@ TNode<JSArray> StringBuiltinsAssembler::StringToArray(
           // TODO(jkummerow): Implement a CSA version of
           // DisallowGarbageCollection and use that to guard
           // ToDirectStringAssembler.PointerToData().
-          CSA_DCHECK(this, WordEqual(to_direct.PointerToData(&call_runtime),
-                                     string_data));
+          CSA_DCHECK(this, WordEqual(to_direct.PointerToData(), string_data));
           TNode<Uint8T> char_code =
               Load<Uint8T>(string_data, IntPtrAdd(index, string_data_offset));
           TNode<String> entry = StringFromSingleCharCode(char_code);
@@ -2300,8 +2298,7 @@ TNode<String> StringBuiltinsAssembler::SubString(TNode<String> string,
   // Handle external string.
   BIND(&external_string);
   {
-    const TNode<RawPtrT> fake_sequential_string =
-        to_direct.PointerToString(&runtime);
+    const TNode<RawPtrT> fake_sequential_string = to_direct.PointerToString();
 
     var_result = AllocAndCopyStringCharacters(fake_sequential_string,
                                               direct_string, is_one_byte,

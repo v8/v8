@@ -34,6 +34,7 @@ const char* ExternalizeStringExtension::BuildSource(char* buf, size_t size) {
                  "native function externalizeString();"
                  "native function createExternalizableString();"
                  "native function createExternalizableTwoByteString();"
+                 "native function createUncachedExternalString();"
                  "native function isOneByteString();"
                  "let kExternalStringMinOneByteLength = %d;"
                  "let kExternalStringMinTwoByteLength = %d;"
@@ -61,6 +62,12 @@ ExternalizeStringExtension::GetNativeFunctionTemplate(
                     "createExternalizableTwoByteString") == 0) {
     return v8::FunctionTemplate::New(
         isolate, ExternalizeStringExtension::CreateExternalizableTwoByteString,
+        v8::Local<v8::Value>(), v8::Local<v8::Signature>(), 0,
+        v8::ConstructorBehavior::kThrow);
+  } else if (strcmp(*v8::String::Utf8Value(isolate, str),
+                    "createUncachedExternalString") == 0) {
+    return v8::FunctionTemplate::New(
+        isolate, ExternalizeStringExtension::CreateUncachedExternalString,
         v8::Local<v8::Value>(), v8::Local<v8::Signature>(), 0,
         v8::ConstructorBehavior::kThrow);
   } else {
@@ -244,6 +251,49 @@ void ExternalizeStringExtension::CreateExternalizableTwoByteString(
   } else {
     DCHECK(isolate->HasPendingException());
   }
+}
+
+namespace {
+
+// Like Blink's ParkableString resources, whose characters can be discarded and
+// recreated between accesses.
+template <typename Base>
+class UncacheableResource final : public Base {
+ public:
+  using Base::Base;
+  bool IsCacheable() const override { return false; }
+};
+
+}  // namespace
+
+void ExternalizeStringExtension::CreateUncachedExternalString(
+    const v8::FunctionCallbackInfo<v8::Value>& info) {
+  DCHECK(ValidateCallbackInfo(info));
+  if (info.Length() < 1 || !info[0]->IsString() ||
+      info[0].As<v8::String>()->Length() == 0) {
+    info.GetIsolate()->ThrowError(
+        "First parameter to createUncachedExternalString() must be a "
+        "non-empty string.");
+    return;
+  }
+  Isolate* isolate = reinterpret_cast<Isolate*>(info.GetIsolate());
+  DirectHandle<String> string =
+      Utils::OpenDirectHandle(*info[0].As<v8::String>());
+  // This creates a new string rather than externalizing the argument: the
+  // uncached map is only chosen for a new external string, based on
+  // IsCacheable().
+  Factory* factory = isolate->factory();
+  DirectHandle<String> result;
+  if (string->IsOneByteRepresentation()) {
+    auto* resource =
+        new UncacheableResource<OwningExternalOneByteStringResource>(*string);
+    result = factory->NewExternalStringFromOneByte(resource).ToHandleChecked();
+  } else {
+    auto* resource =
+        new UncacheableResource<OwningExternalStringResource>(*string);
+    result = factory->NewExternalStringFromTwoByte(resource).ToHandleChecked();
+  }
+  info.GetReturnValue().Set(Utils::ToLocal(result));
 }
 
 void ExternalizeStringExtension::IsOneByte(
