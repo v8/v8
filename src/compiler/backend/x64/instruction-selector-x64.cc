@@ -4752,10 +4752,12 @@ VISIT_ATOMIC_BINOP(Xor)
 
 #define SIMD_F16x8_BINOP_LIST(V) \
   V(F16x8Min, FMin)              \
-  V(F16x8Max, FMax)              \
-  V(F16x8Eq, FEq)                \
-  V(F16x8Ne, FNe)                \
-  V(F16x8Lt, FLt)                \
+  V(F16x8Max, FMax)
+
+#define SIMD_F16x8_CMP_LIST(V) \
+  V(F16x8Eq, FEq)              \
+  V(F16x8Ne, FNe)              \
+  V(F16x8Lt, FLt)              \
   V(F16x8Le, FLe)
 
 #define SIMD_BINOP_LANE_SIZE_VECTOR_LENGTH_LIST(V)        \
@@ -5329,7 +5331,30 @@ SIMD_F16x8_BINOP_LIST(VISIT_SIMD_F16x8_BINOP)
 #undef VISIT_SIMD_F16x8_BINOP
 #undef SIMD_F16x8_BINOP_LIST
 
-    void InstructionSelector::VisitV128AnyTrue(OpIndex node) {
+#define VISIT_SIMD_F16x8_CMP(Name, Opcode)                                   \
+  void InstructionSelector::Visit##Name(OpIndex node) {                      \
+    X64OperandGenerator g(this);                                             \
+    const Operation& op = Get(node);                                         \
+    DCHECK_EQ(op.input_count, 2);                                            \
+    InstructionCode code = kX64##Opcode |                                    \
+                           LaneSizeField::encode(LaneSize::kL16) |           \
+                           VectorLengthField::encode(VectorLength::kV128);   \
+    if (UseAvx10_1()) {                                                      \
+      Emit(code, g.DefineAsRegister(node), g.UseRegister(op.input(0)),       \
+           g.UseRegister(op.input(1)));                                      \
+    } else {                                                                 \
+      InstructionOperand temps[] = {g.TempSimd256Register(),                 \
+                                    g.TempSimd256Register()};                \
+      Emit(code, g.DefineAsRegister(node), g.UseUniqueRegister(op.input(0)), \
+           g.UseUniqueRegister(op.input(1)), arraysize(temps), temps);       \
+    }                                                                        \
+  }
+
+    SIMD_F16x8_CMP_LIST(VISIT_SIMD_F16x8_CMP)
+#undef VISIT_SIMD_F16x8_CMP
+#undef SIMD_F16x8_CMP_LIST
+
+        void InstructionSelector::VisitV128AnyTrue(OpIndex node) {
   X64OperandGenerator g(this);
   const Simd128TestOp& op = Cast<Simd128TestOp>(node);
   DCHECK_EQ(op.input_count, 1);

@@ -4863,9 +4863,16 @@ bool LiftoffAssembler::emit_f16x8_nearest_int(LiftoffRegister dst,
   return true;
 }
 
-template <void (Assembler::*avx_op)(YMMRegister, YMMRegister, YMMRegister)>
-bool F16x8CmpOpViaF32(LiftoffAssembler* assm, LiftoffRegister dst,
-                      LiftoffRegister lhs, LiftoffRegister rhs) {
+template <void (Assembler::*avx_op)(YMMRegister, YMMRegister, YMMRegister),
+          uint8_t avx10_imm>
+bool F16x8CmpOp(LiftoffAssembler* assm, LiftoffRegister dst,
+                LiftoffRegister lhs, LiftoffRegister rhs) {
+  if (UseAvx10_1()) {
+    CpuFeatureScope avx10_1_scope(assm, AVX10_1);
+    assm->vcmpph(KRegister::k1, lhs.fp(), rhs.fp(), avx10_imm);
+    assm->vpmovm2w(dst.fp(), KRegister::k1);
+    return true;
+  }
   if (!CpuFeatures::IsSupported(F16C)) return false;
   CpuFeatureScope f16c_scope(assm, F16C);
   CpuFeatureScope avx_scope(assm, AVX);
@@ -4881,22 +4888,22 @@ bool F16x8CmpOpViaF32(LiftoffAssembler* assm, LiftoffRegister dst,
 
 bool LiftoffAssembler::emit_f16x8_eq(LiftoffRegister dst, LiftoffRegister lhs,
                                      LiftoffRegister rhs) {
-  return F16x8CmpOpViaF32<&Assembler::vcmpeqps>(this, dst, lhs, rhs);
+  return F16x8CmpOp<&Assembler::vcmpeqps, 0x00>(this, dst, lhs, rhs);
 }
 
 bool LiftoffAssembler::emit_f16x8_ne(LiftoffRegister dst, LiftoffRegister lhs,
                                      LiftoffRegister rhs) {
-  return F16x8CmpOpViaF32<&Assembler::vcmpneqps>(this, dst, lhs, rhs);
+  return F16x8CmpOp<&Assembler::vcmpneqps, 0x04>(this, dst, lhs, rhs);
 }
 
 bool LiftoffAssembler::emit_f16x8_lt(LiftoffRegister dst, LiftoffRegister lhs,
                                      LiftoffRegister rhs) {
-  return F16x8CmpOpViaF32<&Assembler::vcmpltps>(this, dst, lhs, rhs);
+  return F16x8CmpOp<&Assembler::vcmpltps, 0x01>(this, dst, lhs, rhs);
 }
 
 bool LiftoffAssembler::emit_f16x8_le(LiftoffRegister dst, LiftoffRegister lhs,
                                      LiftoffRegister rhs) {
-  return F16x8CmpOpViaF32<&Assembler::vcmpleps>(this, dst, lhs, rhs);
+  return F16x8CmpOp<&Assembler::vcmpleps, 0x02>(this, dst, lhs, rhs);
 }
 
 template <void (Assembler::*avx_op)(YMMRegister, YMMRegister, YMMRegister)>

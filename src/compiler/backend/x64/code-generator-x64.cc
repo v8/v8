@@ -1458,17 +1458,24 @@ void EmitTSANRelaxedLoadOOLIfNeeded(
     __ vcvtps2ph(i.OutputSimd128Register(), tmp2, 0); \
   } while (false)
 
-#define ASSEMBLE_SIMD_F16x8_RELOP(instr)                 \
-  do {                                                   \
-    CpuFeatureScope f16c_scope(masm(), F16C);            \
-    CpuFeatureScope avx_scope(masm(), AVX);              \
-    YMMRegister tmp1 = i.TempSimd256Register(0);         \
-    YMMRegister tmp2 = i.TempSimd256Register(1);         \
-    __ vcvtph2ps(tmp1, i.InputSimd128Register(0));       \
-    __ vcvtph2ps(tmp2, i.InputSimd128Register(1));       \
-    __ instr(tmp2, tmp1, tmp2);                          \
-    __ vextractf128(tmp1, tmp2, 1);                      \
-    __ vpackssdw(i.OutputSimd128Register(), tmp2, tmp1); \
+#define ASSEMBLE_SIMD_F16x8_RELOP(instr, avx10_imm)          \
+  do {                                                       \
+    if (UseAvx10_1()) {                                      \
+      CpuFeatureScope avx10_1_scope(masm(), AVX10_1);        \
+      __ vcmpph(KRegister::k1, i.InputSimd128Register(0),    \
+                i.InputSimd128Register(1), avx10_imm);       \
+      __ vpmovm2w(i.OutputSimd128Register(), KRegister::k1); \
+    } else {                                                 \
+      CpuFeatureScope f16c_scope(masm(), F16C);              \
+      CpuFeatureScope avx_scope(masm(), AVX);                \
+      YMMRegister tmp1 = i.TempSimd256Register(0);           \
+      YMMRegister tmp2 = i.TempSimd256Register(1);           \
+      __ vcvtph2ps(tmp1, i.InputSimd128Register(0));         \
+      __ vcvtph2ps(tmp2, i.InputSimd128Register(1));         \
+      __ instr(tmp2, tmp1, tmp2);                            \
+      __ vextractf128(tmp1, tmp2, 1);                        \
+      __ vpackssdw(i.OutputSimd128Register(), tmp2, tmp1);   \
+    }                                                        \
   } while (false)
 
 #define ASSEMBLE_SIMD256_BINOP(asm_instr, cpu_feature)                      \
@@ -4587,7 +4594,7 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
         switch (lane_size) {
           case LaneSize::kL16: {
             // F16x8Eq
-            ASSEMBLE_SIMD_F16x8_RELOP(vcmpeqps);
+            ASSEMBLE_SIMD_F16x8_RELOP(vcmpeqps, 0x00);
             break;
           }
           case LaneSize::kL32: {
@@ -4630,7 +4637,7 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
         switch (lane_size) {
           case LaneSize::kL16: {
             // F16x8Ne
-            ASSEMBLE_SIMD_F16x8_RELOP(vcmpneqps);
+            ASSEMBLE_SIMD_F16x8_RELOP(vcmpneqps, 0x04);
             break;
           }
           case LaneSize::kL32: {
@@ -4673,7 +4680,7 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
         switch (lane_size) {
           case LaneSize::kL16: {
             // F16x8Lt
-            ASSEMBLE_SIMD_F16x8_RELOP(vcmpltps);
+            ASSEMBLE_SIMD_F16x8_RELOP(vcmpltps, 0x01);
             break;
           }
           case LaneSize::kL32: {
@@ -4716,7 +4723,7 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
         switch (lane_size) {
           case LaneSize::kL16: {
             // F16x8Le
-            ASSEMBLE_SIMD_F16x8_RELOP(vcmpleps);
+            ASSEMBLE_SIMD_F16x8_RELOP(vcmpleps, 0x02);
             break;
           }
           case LaneSize::kL32: {
