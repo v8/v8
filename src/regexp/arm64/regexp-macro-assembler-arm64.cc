@@ -112,7 +112,7 @@ RegExpMacroAssemblerARM64::RegExpMacroAssemblerARM64(Isolate* isolate,
                                                      int registers_to_save)
     : NativeRegExpMacroAssembler(isolate, zone, mode),
       masm_(std::make_unique<MacroAssembler>(
-          isolate, zone, CodeObjectRequired{true},
+          isolate, zone, CodeObjectRequired{false},
           NewAssemblerBuffer(kInitialBufferSize))),
       no_root_array_scope_(masm_.get()),
       num_registers_(registers_to_save),
@@ -642,8 +642,6 @@ void RegExpMacroAssemblerARM64::CallIsCharacterInRangeArray(
     CallCFunctionFromIrregexpCode(
         ExternalReference::re_is_character_in_range_array(), kNumArguments);
   }
-
-  __ Mov(code_pointer(), Operand(masm_->CodeObject()));
 }
 
 bool RegExpMacroAssemblerARM64::CheckCharacterInRangeArray(
@@ -1644,8 +1642,10 @@ DirectHandle<HeapObject> RegExpMacroAssemblerARM64::GetCode(
   __ Orr(twice_non_position_value(), string_start_minus_one().X(),
          Operand(string_start_minus_one().X(), LSL, kWRegSizeInBits));
 
-  // Initialize code pointer register.
-  __ Mov(code_pointer(), Operand(masm_->CodeObject()));
+  // Initialize code pointer register. Only backtracking reads it.
+  if (backtrack_stack_used()) {
+    LoadCodeObject(code_pointer());
+  }
 
   Label load_char_start_regexp;
   {
@@ -1887,6 +1887,8 @@ DirectHandle<HeapObject> RegExpMacroAssemblerARM64::GetCode(
     // Returning from the regexp code restores the stack (sp <- fp)
     // so we don't need to drop the link register from it before exiting.
     __ Cbnz(w0, &return_w0);
+    // The code may have moved.
+    LoadCodeObject(code_pointer());
     // Reset the cached registers.
     PopCachedRegisters();
 
@@ -1938,7 +1940,6 @@ DirectHandle<HeapObject> RegExpMacroAssemblerARM64::GetCode(
   masm_->GetCode(isolate(), &code_desc);
   Handle<Code> code =
       Factory::CodeBuilder(isolate(), code_desc, CodeKind::REGEXP)
-          .set_self_reference(masm_->CodeObject())
           .set_empty_source_position_table()
           .Build();
   LogCode(masm_->isolate(), code, re_data, flags);
@@ -2234,7 +2235,7 @@ void RegExpMacroAssemblerARM64::CallCheckStackGuardState(Register scratch,
   // RegExp code frame pointer.
   __ Mov(x2, frame_pointer());
   // InstructionStream of self.
-  __ Mov(x1, Operand(masm_->CodeObject()));
+  LoadCodeObject(x1);
 
   // We need to pass a pointer to the return address as first argument.
   // DirectCEntry will place the return address on the stack before calling so
@@ -2253,9 +2254,6 @@ void RegExpMacroAssemblerARM64::CallCheckStackGuardState(Register scratch,
   __ Peek(input_end(), 2 * kSystemPointerSize);
 
   __ Drop(xreg_to_claim);
-
-  // Reload the InstructionStream pointer.
-  __ Mov(code_pointer(), Operand(masm_->CodeObject()));
 }
 
 void RegExpMacroAssemblerARM64::BranchOrBacktrack(Condition condition,
@@ -2447,13 +2445,28 @@ void RegExpMacroAssemblerARM64::CallIf(Label* to, Condition condition) {
 void RegExpMacroAssemblerARM64::RestoreLinkRegister() {
   // TODO(v8:10026): Remove when we stop compacting for code objects that are
   // active on the call stack.
+  DCHECK(backtrack_stack_used());
   __ Pop<MacroAssembler::kAuthLR>(padreg, lr);
-  __ Add(lr, lr, Operand(masm_->CodeObject()));
+  __ Add(lr, lr, code_pointer());
 }
 
 void RegExpMacroAssemblerARM64::SaveLinkRegister() {
-  __ Sub(lr, lr, Operand(masm_->CodeObject()));
+  DCHECK(backtrack_stack_used());
+  __ Sub(lr, lr, code_pointer());
   __ Push<MacroAssembler::kSignLR>(lr, padreg);
+}
+
+void RegExpMacroAssemblerARM64::LoadCodeObject(Register dst) {
+  // The InstructionStream header directly precedes the instructions.
+  int offset =
+      -(masm_->pc_offset() + InstructionStream::kHeaderSize - kHeapObjectTag);
+  if (Instruction::IsValidPCRelOffset(offset)) {
+    __ adr(dst, offset);
+  } else {
+    int min_adr_offset = -(1 << (Instruction::ImmPCRelRangeBitwidth - 1));
+    __ adr(dst, min_adr_offset);
+    __ Add(dst, dst, offset - min_adr_offset);
+  }
 }
 
 MemOperand RegExpMacroAssemblerARM64::register_location(int register_index) {

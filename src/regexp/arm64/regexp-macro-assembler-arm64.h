@@ -293,6 +293,9 @@ class V8_EXPORT_PRIVATE RegExpMacroAssemblerARM64
 
   inline void CallIf(Label* to, Condition condition);
 
+  // Sets dst to this code's InstructionStream object.
+  void LoadCodeObject(Register dst);
+
   // Save and restore the link register on the stack in a way that
   // is GC-safe.
   inline void SaveLinkRegister();
