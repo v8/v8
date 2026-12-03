@@ -62,9 +62,13 @@
 #include "src/objects/objects-inl.h"
 #include "src/profiler/profiler-listener.h"
 #include "src/profiler/symbolizer.h"
+#include "src/profiler/tick-sample.h"
 #include "src/sandbox/sandboxable-thread.h"
 #include "src/snapshot/embedded/embedded-data-inl.h"
 #include "src/utils/utils.h"
+#if V8_ENABLE_WEBASSEMBLY
+#include "src/wasm/stacks.h"
+#endif  // V8_ENABLE_WEBASSEMBLY
 #include "test/common/fast-api-test-helpers.h"
 #include "test/common/flag-utils.h"
 #include "test/unittests/api/api-test-utils.h"
@@ -5417,6 +5421,524 @@ TEST_F(CpuProfilerTest, UnalignedFramePointer) {
     CHECK(it.done());
   }
 }
+
+TEST_F(CpuProfilerTest, InvalidEntryAndExitFramesInStackWalk) {
+  LocalContext env;
+  Isolate* isolate = i_isolate();
+
+  constexpr size_t kStackSize = 2048;
+  alignas(Address) std::array<uint8_t, kStackSize> stack{};
+  const Address stack_base = reinterpret_cast<Address>(stack.data());
+  const Address sp = stack_base + 384;
+  const Address fp = stack_base + 896;
+  const Address caller_fp = stack_base + 1408;
+  const Address js_entry_sp = stack_base + kStackSize - kSystemPointerSize;
+  const Address pc =
+      isolate->builtins()->code(Builtin::kJSEntry)->instruction_start() + 16;
+
+  // Case 1: EntryFrame and ConstructEntryFrame with valid aligned
+  // next_fast_c_call_fp and null next_fast_c_call_pc (e.g. interrupted
+  // mid-prologue or misclassified frame).
+  for (StackFrame::Type entry_type :
+       {StackFrame::ENTRY, StackFrame::CONSTRUCT_ENTRY}) {
+    stack.fill(0);
+    const Address exit_sp = caller_fp - 64;
+    base::Memory<Address>(fp +
+                          CommonFrameConstants::kContextOrFrameTypeOffset) =
+        StackFrame::TypeToMarker(entry_type);
+    base::Memory<Address>(
+        fp + EntryFrameConstants::kNextFastCallFrameFPOffset) = caller_fp;
+    base::Memory<Address>(
+        fp + EntryFrameConstants::kNextFastCallFramePCOffset) = kNullAddress;
+    base::Memory<Address>(caller_fp + ExitFrameConstants::kFrameTypeOffset) =
+        StackFrame::TypeToMarker(StackFrame::EXIT);
+    base::Memory<Address>(caller_fp + ExitFrameConstants::kSPOffset) = exit_sp;
+    base::Memory<Address>(exit_sp - kPCOnStackSize) = pc;
+
+    StackFrameIteratorForProfilerForTesting it(isolate, pc, fp, sp,
+                                               kNullAddress, js_entry_sp);
+    EXPECT_TRUE(it.done());
+  }
+
+  // Case 2: EntryFrame interrupted before fast-C-call or exit-frame FP slots
+  // are pushed below FP (sp lies above those slots), with a valid ExitFrame
+  // populated at kNextExitFrameFPOffset.
+  {
+    stack.fill(0);
+    const Address partial_sp = fp + StandardFrameConstants::kFunctionOffset;
+    const Address exit_fp = caller_fp;
+    const Address exit_sp = exit_fp - 64;
+    base::Memory<Address>(fp +
+                          CommonFrameConstants::kContextOrFrameTypeOffset) =
+        StackFrame::TypeToMarker(StackFrame::ENTRY);
+    base::Memory<Address>(
+        fp + EntryFrameConstants::kNextFastCallFrameFPOffset) = kNullAddress;
+    base::Memory<Address>(fp + EntryFrameConstants::kNextExitFrameFPOffset) =
+        exit_fp;
+    base::Memory<Address>(exit_fp + ExitFrameConstants::kFrameTypeOffset) =
+        StackFrame::TypeToMarker(StackFrame::EXIT);
+    base::Memory<Address>(exit_fp + ExitFrameConstants::kSPOffset) = exit_sp;
+    base::Memory<Address>(exit_sp - kPCOnStackSize) = pc;
+    base::Memory<Address>(exit_fp + ExitFrameConstants::kCallerFPOffset) =
+        kNullAddress;
+
+    StackFrameIteratorForProfilerForTesting it(isolate, pc, fp, partial_sp,
+                                               kNullAddress, js_entry_sp);
+    EXPECT_TRUE(it.done());
+  }
+
+  // Case 3: EntryFrame whose next_fast_c_call_fp equals sp so reading
+  // kFunctionOffset from next_fast_c_call_fp would fall below low_bound_.
+  {
+    stack.fill(0);
+    base::Memory<Address>(fp +
+                          CommonFrameConstants::kContextOrFrameTypeOffset) =
+        StackFrame::TypeToMarker(StackFrame::ENTRY);
+    base::Memory<Address>(fp +
+                          EntryFrameConstants::kNextFastCallFrameFPOffset) = sp;
+    base::Memory<Address>(fp +
+                          EntryFrameConstants::kNextFastCallFramePCOffset) = pc;
+
+    StackFrameIteratorForProfilerForTesting it(isolate, pc, fp, sp,
+                                               kNullAddress, js_entry_sp);
+    EXPECT_TRUE(it.done());
+  }
+
+  // Case 4: IsolateData::fast_c_call_caller_fp is set while
+  // fast_c_call_caller_pc is still null.
+  {
+    struct ScopedFastCCallState {
+      IsolateData* data;
+      Address saved_fp;
+      Address saved_pc;
+      ~ScopedFastCCallState() {
+        base::Memory<Address>(data->fast_c_call_caller_fp_address()) = saved_fp;
+        base::Memory<Address>(data->fast_c_call_caller_pc_address()) = saved_pc;
+      }
+    } restore{isolate->isolate_data(),
+              isolate->isolate_data()->fast_c_call_caller_fp(),
+              isolate->isolate_data()->fast_c_call_caller_pc()};
+
+    base::Memory<Address>(
+        isolate->isolate_data()->fast_c_call_caller_pc_address()) =
+        kNullAddress;
+    base::Memory<Address>(
+        isolate->isolate_data()->fast_c_call_caller_fp_address()) = fp;
+
+    StackFrameIteratorForProfilerForTesting it(isolate, pc, fp, sp,
+                                               kNullAddress, js_entry_sp);
+    EXPECT_TRUE(it.done());
+  }
+
+  // Case 5: EntryFrame with ExitFrame whose PC slot lies below sp or is null.
+  {
+    stack.fill(0);
+    const Address exit_fp = caller_fp;
+    base::Memory<Address>(fp +
+                          CommonFrameConstants::kContextOrFrameTypeOffset) =
+        StackFrame::TypeToMarker(StackFrame::ENTRY);
+    base::Memory<Address>(
+        fp + EntryFrameConstants::kNextFastCallFrameFPOffset) = kNullAddress;
+    base::Memory<Address>(fp + EntryFrameConstants::kNextExitFrameFPOffset) =
+        exit_fp;
+    base::Memory<Address>(exit_fp + ExitFrameConstants::kFrameTypeOffset) =
+        StackFrame::TypeToMarker(StackFrame::EXIT);
+    base::Memory<Address>(exit_fp + ExitFrameConstants::kSPOffset) = sp;
+    base::Memory<Address>(sp - kPCOnStackSize) = pc;
+
+    StackFrameIteratorForProfilerForTesting it(isolate, pc, fp, sp,
+                                               kNullAddress, js_entry_sp);
+    EXPECT_TRUE(it.done());
+  }
+  {
+    stack.fill(0);
+    const Address exit_fp = caller_fp;
+    const Address exit_sp = exit_fp - 64;
+    base::Memory<Address>(fp +
+                          CommonFrameConstants::kContextOrFrameTypeOffset) =
+        StackFrame::TypeToMarker(StackFrame::CONSTRUCT_ENTRY);
+    base::Memory<Address>(
+        fp + EntryFrameConstants::kNextFastCallFrameFPOffset) = kNullAddress;
+    base::Memory<Address>(fp + EntryFrameConstants::kNextExitFrameFPOffset) =
+        exit_fp;
+    base::Memory<Address>(exit_fp + ExitFrameConstants::kFrameTypeOffset) =
+        StackFrame::TypeToMarker(StackFrame::EXIT);
+    base::Memory<Address>(exit_fp + ExitFrameConstants::kSPOffset) = exit_sp;
+    base::Memory<Address>(exit_sp - kPCOnStackSize) = kNullAddress;
+
+    StackFrameIteratorForProfilerForTesting it(isolate, pc, fp, sp,
+                                               kNullAddress, js_entry_sp);
+    EXPECT_TRUE(it.done());
+  }
+
+  // Case 6: Non-entry frame at high_bound_ where kCallerPCOffset exceeds
+  // high_bound_ (both as top frame and when reached via AdvanceOneFrame).
+  {
+    stack.fill(0);
+    base::Memory<Address>(js_entry_sp +
+                          CommonFrameConstants::kContextOrFrameTypeOffset) =
+        StackFrame::TypeToMarker(StackFrame::INTERNAL);
+    StackFrameIteratorForProfilerForTesting it_top(
+        isolate, pc, js_entry_sp, js_entry_sp - 4 * kSystemPointerSize,
+        kNullAddress, js_entry_sp);
+    EXPECT_TRUE(it_top.done());
+
+    stack.fill(0);
+    base::Memory<Address>(fp +
+                          CommonFrameConstants::kContextOrFrameTypeOffset) =
+        StackFrame::TypeToMarker(StackFrame::INTERNAL);
+    base::Memory<Address>(fp + CommonFrameConstants::kCallerFPOffset) =
+        js_entry_sp;
+    base::Memory<Address>(fp + CommonFrameConstants::kCallerPCOffset) = pc;
+    base::Memory<Address>(js_entry_sp +
+                          CommonFrameConstants::kContextOrFrameTypeOffset) =
+        StackFrame::TypeToMarker(StackFrame::INTERNAL);
+    StackFrameIteratorForProfilerForTesting it_caller(
+        isolate, pc, fp, sp, kNullAddress, js_entry_sp);
+    EXPECT_TRUE(it_caller.done());
+  }
+
+#if V8_ENABLE_WEBASSEMBLY
+  // Case 7: EntryFrame pointing to a WASM_EXIT frame whose CallingPC slot is
+  // null even though ExitFrameConstants::kSPOffset points to a non-null PC, and
+  // truncated WasmLiftoffSetupFrame whose kCallingPCOffset slot lies below sp.
+  {
+    stack.fill(0);
+    const Address exit_fp = caller_fp;
+    const Address decoy_sp = exit_fp - 64;
+    base::Memory<Address>(fp +
+                          CommonFrameConstants::kContextOrFrameTypeOffset) =
+        StackFrame::TypeToMarker(StackFrame::ENTRY);
+    base::Memory<Address>(
+        fp + EntryFrameConstants::kNextFastCallFrameFPOffset) = kNullAddress;
+    base::Memory<Address>(fp + EntryFrameConstants::kNextExitFrameFPOffset) =
+        exit_fp;
+    base::Memory<Address>(exit_fp + ExitFrameConstants::kFrameTypeOffset) =
+        StackFrame::TypeToMarker(StackFrame::WASM_EXIT);
+    base::Memory<Address>(exit_fp + ExitFrameConstants::kSPOffset) = decoy_sp;
+    base::Memory<Address>(decoy_sp - kPCOnStackSize) = pc;
+    base::Memory<Address>(exit_fp + WasmExitFrameConstants::kCallingPCOffset) =
+        kNullAddress;
+
+    StackFrameIteratorForProfilerForTesting it(isolate, pc, fp, sp,
+                                               kNullAddress, js_entry_sp);
+    EXPECT_TRUE(it.done());
+  }
+  {
+    stack.fill(0);
+    const Address liftoff_sp =
+        fp + WasmLiftoffSetupFrameConstants::kCallingPCOffset +
+        kSystemPointerSize;
+    base::Memory<Address>(fp +
+                          CommonFrameConstants::kContextOrFrameTypeOffset) =
+        StackFrame::TypeToMarker(StackFrame::WASM_LIFTOFF_SETUP);
+    base::Memory<Address>(fp + CommonFrameConstants::kCallerFPOffset) =
+        caller_fp;
+    base::Memory<Address>(fp + CommonFrameConstants::kCallerPCOffset) = pc;
+    if constexpr (WasmLiftoffSetupFrameConstants::kCallingPCOffset <
+                  StandardFrameConstants::kFunctionOffset) {
+      base::Memory<Address>(caller_fp +
+                            CommonFrameConstants::kContextOrFrameTypeOffset) =
+          StackFrame::TypeToMarker(StackFrame::WASM);
+      base::Memory<Address>(caller_fp + CommonFrameConstants::kCallerPCOffset) =
+          pc;
+    }
+    StackFrameIteratorForProfilerForTesting liftoff_it(
+        isolate, pc, fp, liftoff_sp, kNullAddress, js_entry_sp);
+    EXPECT_TRUE(liftoff_it.done());
+  }
+#endif  // V8_ENABLE_WEBASSEMBLY
+
+  // Case 8 (Positive guard): Valid EntryFrame unwinding to a valid ExitFrame.
+  {
+    stack.fill(0);
+    const Address exit_fp = caller_fp;
+    const Address exit_sp = exit_fp - 64;
+    base::Memory<Address>(fp +
+                          CommonFrameConstants::kContextOrFrameTypeOffset) =
+        StackFrame::TypeToMarker(StackFrame::ENTRY);
+    base::Memory<Address>(
+        fp + EntryFrameConstants::kNextFastCallFrameFPOffset) = kNullAddress;
+    base::Memory<Address>(fp + EntryFrameConstants::kNextExitFrameFPOffset) =
+        exit_fp;
+    base::Memory<Address>(exit_fp + ExitFrameConstants::kFrameTypeOffset) =
+        StackFrame::TypeToMarker(StackFrame::EXIT);
+    base::Memory<Address>(exit_fp + ExitFrameConstants::kSPOffset) = exit_sp;
+    base::Memory<Address>(exit_sp - kPCOnStackSize) = pc;
+    base::Memory<Address>(exit_fp + ExitFrameConstants::kCallerFPOffset) =
+        kNullAddress;
+    base::Memory<Address>(exit_fp + ExitFrameConstants::kCallerPCOffset) =
+        kNullAddress;
+
+    StackFrameIteratorForProfilerForTesting it(isolate, pc, fp, sp,
+                                               kNullAddress, js_entry_sp);
+    ASSERT_FALSE(it.done());
+    EXPECT_TRUE(it.frame()->is_exit());
+    it.Advance();
+    EXPECT_TRUE(it.done());
+  }
+}
+
+#if V8_ENABLE_WEBASSEMBLY
+TEST_F(CpuProfilerTest, WasmSecondaryStackSampleBounds) {
+  FlagScope<bool> enable_growable_stacks(&v8_flags.wasm_growable_stacks, true);
+  LocalContext env;
+  Isolate* isolate = i_isolate();
+
+  std::unique_ptr<wasm::StackMemory> stack_a = wasm::StackMemory::New();
+  std::unique_ptr<wasm::StackMemory> stack_b = wasm::StackMemory::New();
+  wasm::StackMemory* low_stack =
+      stack_a->limit() < stack_b->limit() ? stack_a.get() : stack_b.get();
+  wasm::StackMemory* high_stack =
+      stack_a->limit() < stack_b->limit() ? stack_b.get() : stack_a.get();
+  ASSERT_LT(low_stack->base(), high_stack->limit());
+
+  alignas(Address) std::array<uint8_t, 1024> central_stack{};
+  const Address central_base = reinterpret_cast<Address>(central_stack.data()) +
+                               central_stack.size() - kSystemPointerSize;
+
+  std::unique_ptr<wasm::StackMemory> fallback_parent;
+  wasm::StackMemory* parent_stack = isolate->isolate_data()->active_stack();
+  if (parent_stack == nullptr) {
+    fallback_parent = wasm::StackMemory::New();
+    parent_stack = fallback_parent.get();
+  }
+
+  struct ScopedStackStateRestore {
+    Isolate* isolate;
+    wasm::StackMemory* saved_active_stack;
+    Address saved_js_entry_sp;
+    uint8_t saved_central_flag;
+    ~ScopedStackStateRestore() {
+      isolate->thread_local_top()->is_on_central_stack_flag_ =
+          saved_central_flag;
+      *isolate->js_entry_sp_address() = saved_js_entry_sp;
+      isolate->isolate_data()->set_active_stack(saved_active_stack);
+    }
+  } restore{isolate, isolate->isolate_data()->active_stack(),
+            *isolate->js_entry_sp_address(),
+            isolate->thread_local_top()->is_on_central_stack_flag_};
+
+  high_stack->jmpbuf()->parent = parent_stack;
+  high_stack->jmpbuf()->state = wasm::JumpBuffer::Active;
+  isolate->isolate_data()->set_active_stack(high_stack);
+  *isolate->js_entry_sp_address() = central_base;
+
+  const Address pc =
+      isolate->builtins()->code(Builtin::kJSEntry)->instruction_start() + 16;
+  const Address trampoline_pc =
+      Builtins::EntryOf(Builtin::kWasmReturnFromSegment, isolate);
+  std::array<void*, 16> frames{};
+  v8::SampleInfo sample_info;
+
+  // 1. Mid-segment-shrink state: active_stack is high_stack (parent segment),
+  // while sp is still on low_stack (child segment) and fp points to a relocated
+  // linkage slot on high_stack whose parameter slot happens to match ENTRY.
+  {
+    isolate->thread_local_top()->is_on_central_stack_flag_ = 0;
+    const Address child_sp = low_stack->base() - 128;
+    const Address relocated_fp = high_stack->base() - 320;
+    base::Memory<Address>(relocated_fp +
+                          CommonFrameConstants::kContextOrFrameTypeOffset) =
+        StackFrame::TypeToMarker(StackFrame::ENTRY);
+    base::Memory<Address>(relocated_fp +
+                          EntryFrameConstants::kNextFastCallFrameFPOffset) =
+        high_stack->base() - 64;
+    base::Memory<Address>(relocated_fp +
+                          EntryFrameConstants::kNextFastCallFramePCOffset) =
+        kNullAddress;
+
+    v8::RegisterState regs{};
+    regs.pc = reinterpret_cast<void*>(trampoline_pc);
+    regs.sp = reinterpret_cast<void*>(child_sp);
+    regs.fp = reinterpret_cast<void*>(relocated_fp);
+
+    EXPECT_FALSE(TickSample::GetStackSample(
+        isolate, &regs, TickSample::kSkipCEntryFrame, frames.data(),
+        frames.size(), &sample_info, nullptr,
+        /*use_simulator_reg_state=*/false));
+    EXPECT_EQ(0u, sample_info.frames_count);
+  }
+
+  // 2. Trailing kNoAccess guard-page boundary: sp at high_stack->base() or
+  // below high_stack->limit() is rejected, and fp at
+  // high_stack->base() - kSystemPointerSize does not read into the guard page.
+  for (Address bad_sp :
+       {high_stack->limit() - kSystemPointerSize, high_stack->base()}) {
+    isolate->thread_local_top()->is_on_central_stack_flag_ = 0;
+    v8::RegisterState regs{};
+    regs.pc = reinterpret_cast<void*>(pc);
+    regs.sp = reinterpret_cast<void*>(bad_sp);
+    regs.fp = reinterpret_cast<void*>(high_stack->base() - 32);
+
+    EXPECT_FALSE(TickSample::GetStackSample(
+        isolate, &regs, TickSample::kSkipCEntryFrame, frames.data(),
+        frames.size(), &sample_info, nullptr,
+        /*use_simulator_reg_state=*/false));
+  }
+  {
+    isolate->thread_local_top()->is_on_central_stack_flag_ = 0;
+    v8::RegisterState regs{};
+    regs.pc = reinterpret_cast<void*>(pc);
+    regs.sp = reinterpret_cast<void*>(high_stack->base() - 128);
+    regs.fp = reinterpret_cast<void*>(high_stack->base() - kSystemPointerSize);
+
+    EXPECT_TRUE(TickSample::GetStackSample(
+        isolate, &regs, TickSample::kSkipCEntryFrame, frames.data(),
+        frames.size(), &sample_info, nullptr,
+        /*use_simulator_reg_state=*/false));
+    EXPECT_EQ(0u, sample_info.frames_count);
+  }
+
+  // 3. Positive guard on active secondary stack: WasmJspiFrame at the base of
+  // high_stack (fp = base() - 2 * kSystemPointerSize) and Wasm frames unwind
+  // cleanly without reading past usable_base.
+  {
+    isolate->thread_local_top()->is_on_central_stack_flag_ = 0;
+    const Address jspi_fp = high_stack->base() - 2 * kSystemPointerSize;
+    const Address caller_wasm_fp = high_stack->base() - 128;
+    const Address wasm_fp = high_stack->base() - 256;
+    const Address wasm_sp = wasm_fp - 64;
+    base::Memory<Address>(jspi_fp +
+                          CommonFrameConstants::kContextOrFrameTypeOffset) =
+        StackFrame::TypeToMarker(StackFrame::WASM_JSPI);
+    base::Memory<Address>(jspi_fp + CommonFrameConstants::kCallerFPOffset) =
+        kNullAddress;
+    base::Memory<Address>(jspi_fp + CommonFrameConstants::kCallerPCOffset) =
+        kNullAddress;
+    base::Memory<Address>(caller_wasm_fp +
+                          CommonFrameConstants::kContextOrFrameTypeOffset) =
+        StackFrame::TypeToMarker(StackFrame::WASM);
+    base::Memory<Address>(caller_wasm_fp +
+                          CommonFrameConstants::kCallerFPOffset) = jspi_fp;
+    base::Memory<Address>(caller_wasm_fp +
+                          CommonFrameConstants::kCallerPCOffset) = pc;
+    base::Memory<Address>(wasm_fp +
+                          CommonFrameConstants::kContextOrFrameTypeOffset) =
+        StackFrame::TypeToMarker(StackFrame::WASM);
+    base::Memory<Address>(wasm_fp + CommonFrameConstants::kCallerFPOffset) =
+        caller_wasm_fp;
+    base::Memory<Address>(wasm_fp + CommonFrameConstants::kCallerPCOffset) = pc;
+
+    v8::RegisterState regs{};
+    regs.pc = reinterpret_cast<void*>(pc);
+    regs.sp = reinterpret_cast<void*>(wasm_sp);
+    regs.fp = reinterpret_cast<void*>(wasm_fp);
+
+    EXPECT_TRUE(TickSample::GetStackSample(
+        isolate, &regs, TickSample::kSkipCEntryFrame, frames.data(),
+        frames.size(), &sample_info, nullptr,
+        /*use_simulator_reg_state=*/false));
+    EXPECT_EQ(1u, sample_info.frames_count);
+  }
+
+  // 4. Mid-switch to central stack: is_on_central_stack_flag_ is set while
+  // active_stack is still high_stack and sp is inside high_stack.
+  {
+    isolate->thread_local_top()->is_on_central_stack_flag_ = 1;
+    v8::RegisterState regs{};
+    regs.pc = reinterpret_cast<void*>(pc);
+    regs.sp = reinterpret_cast<void*>(high_stack->base() - 128);
+    regs.fp = reinterpret_cast<void*>(high_stack->base() - 64);
+
+    EXPECT_FALSE(TickSample::GetStackSample(
+        isolate, &regs, TickSample::kSkipCEntryFrame, frames.data(),
+        frames.size(), &sample_info, nullptr,
+        /*use_simulator_reg_state=*/false));
+    EXPECT_EQ(0u, sample_info.frames_count);
+  }
+
+  // 4b. Partial InterpretedFrame at low_stack->limit() whose
+  // kBytecodeOffsetFromFp slot lies in the leading kNoAccess guard page must
+  // fall back to the frame PC without faulting.
+  {
+    isolate->isolate_data()->set_active_stack(low_stack);
+    low_stack->jmpbuf()->parent = parent_stack;
+    low_stack->jmpbuf()->state = wasm::JumpBuffer::Active;
+    isolate->thread_local_top()->is_on_central_stack_flag_ = 0;
+
+    const EmbeddedData embedded_data = EmbeddedData::FromBlob(isolate);
+    const Address bytecode_handler_pc =
+        embedded_data.InstructionStartOfBytecodeHandlers() + 16;
+    const Address interp_entry_pc =
+        embedded_data.InstructionStartOf(Builtin::kInterpreterEntryTrampoline);
+    const Address partial_sp = low_stack->limit();
+    const Address interp_fp =
+        partial_sp + 3 * kSystemPointerSize + CommonFrameConstants::kCPSlotSize;
+    base::Memory<Address>(interp_fp +
+                          CommonFrameConstants::kContextOrFrameTypeOffset) =
+        kHeapObjectTag;
+    base::Memory<Address>(interp_fp + StandardFrameConstants::kFunctionOffset) =
+        kHeapObjectTag;
+    base::Memory<Address>(interp_fp + CommonFrameConstants::kCallerFPOffset) =
+        kNullAddress;
+    base::Memory<Address>(interp_fp + CommonFrameConstants::kCallerPCOffset) =
+        pc;
+
+    v8::RegisterState regs{};
+    regs.pc = reinterpret_cast<void*>(bytecode_handler_pc);
+    regs.sp = reinterpret_cast<void*>(partial_sp);
+    regs.fp = reinterpret_cast<void*>(interp_fp);
+    regs.lr = reinterpret_cast<void*>(interp_entry_pc);
+
+    EXPECT_TRUE(TickSample::GetStackSample(
+        isolate, &regs, TickSample::kSkipCEntryFrame, frames.data(),
+        frames.size(), &sample_info, nullptr,
+        /*use_simulator_reg_state=*/false));
+    EXPECT_EQ(1u, sample_info.frames_count);
+    EXPECT_EQ(reinterpret_cast<void*>(interp_entry_pc), frames[0]);
+
+    isolate->isolate_data()->set_active_stack(high_stack);
+  }
+
+  // 5. Positive guard after switching back to central stack: sp, fp, and
+  // caller_fp are on the central stack below js_entry_sp.
+  {
+    isolate->thread_local_top()->is_on_central_stack_flag_ = 1;
+    const Address caller_central_fp = central_base - 128;
+    const Address central_fp = central_base - 256;
+    const Address central_sp = central_fp - 64;
+    base::Memory<Address>(central_fp +
+                          CommonFrameConstants::kContextOrFrameTypeOffset) =
+        StackFrame::TypeToMarker(StackFrame::WASM_TO_JS);
+    base::Memory<Address>(central_fp + CommonFrameConstants::kCallerFPOffset) =
+        caller_central_fp;
+    base::Memory<Address>(central_fp + CommonFrameConstants::kCallerPCOffset) =
+        pc;
+    base::Memory<Address>(caller_central_fp +
+                          CommonFrameConstants::kContextOrFrameTypeOffset) =
+        StackFrame::TypeToMarker(StackFrame::WASM_TO_JS);
+    base::Memory<Address>(caller_central_fp +
+                          CommonFrameConstants::kCallerFPOffset) = kNullAddress;
+    base::Memory<Address>(caller_central_fp +
+                          CommonFrameConstants::kCallerPCOffset) = pc;
+
+    v8::RegisterState regs{};
+    regs.pc = reinterpret_cast<void*>(pc);
+    regs.sp = reinterpret_cast<void*>(central_sp);
+    regs.fp = reinterpret_cast<void*>(central_fp);
+
+    EXPECT_TRUE(TickSample::GetStackSample(
+        isolate, &regs, TickSample::kSkipCEntryFrame, frames.data(),
+        frames.size(), &sample_info, nullptr,
+        /*use_simulator_reg_state=*/false));
+    EXPECT_EQ(1u, sample_info.frames_count);
+
+    // When C++ runtime code is entered from high_stack via
+    // SwitchToTheCentralStackIfNeeded (c_entry_fp on high_stack, sp/fp on
+    // central_stack), GetStackSample must not walk native C++ frames on the
+    // central stack as V8 frames.
+    const Address saved_c_entry_fp = *isolate->c_entry_fp_address();
+    *isolate->c_entry_fp_address() = high_stack->base() - 64;
+    EXPECT_TRUE(TickSample::GetStackSample(
+        isolate, &regs, TickSample::kSkipCEntryFrame, frames.data(),
+        frames.size(), &sample_info, nullptr,
+        /*use_simulator_reg_state=*/false));
+    *isolate->c_entry_fp_address() = saved_c_entry_fp;
+    EXPECT_EQ(0u, sample_info.frames_count);
+  }
+}
+#endif  // V8_ENABLE_WEBASSEMBLY
 
 }  // namespace
 }  // namespace cpu_profiler_unittest

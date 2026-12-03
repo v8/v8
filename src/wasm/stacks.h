@@ -78,7 +78,10 @@ class V8_EXPORT_PRIVATE StackMemory
   StackMemory(const StackMemory&) = delete;
   StackMemory& operator=(const StackMemory&) = delete;
   ~StackMemory();
-  Address limit() const;
+  V8_INLINE Address limit() const {
+    return reinterpret_cast<Address>(active_segment_ ? active_segment_->limit_
+                                                     : limit_);
+  }
   void* jslimit() const;
   void UpdateCentralStackLimit(Isolate* isolate);
 #ifdef USE_SIMULATOR
@@ -93,7 +96,7 @@ class V8_EXPORT_PRIVATE StackMemory
   static constexpr int kStackBaseSafetyOffset = 0;
 #endif
 
-  Address base() const {
+  V8_INLINE Address base() const {
     Address memory_limit = active_segment_
                                ? active_segment_->base()
                                : reinterpret_cast<Address>(limit_ + size_);
@@ -108,8 +111,8 @@ class V8_EXPORT_PRIVATE StackMemory
     contains_only_old_pointers_ = false;
   }
   Tagged<WasmStackObject> stack_obj() { return stack_obj_; }
-  JumpBuffer* jmpbuf() { return &jmpbuf_; }
-  bool Contains(Address addr) const {
+  V8_INLINE JumpBuffer* jmpbuf() { return &jmpbuf_; }
+  V8_INLINE bool Contains(Address addr) const {
     if (!owned_) {
       return reinterpret_cast<Address>(limit_) <= addr && addr <= base();
     }

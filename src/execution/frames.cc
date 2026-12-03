@@ -485,6 +485,9 @@ std::optional<bool> IsInterpreterFramePc(Isolate* isolate, Address pc,
        builtin == Builtin::kInterpreterEnterAtNextBytecode)) {
     return true;
   } else if (isolate->interpreted_frames_native_stack()) {
+    MSAN_MEMORY_IS_INITIALIZED(
+        state->fp + CommonFrameConstants::kContextOrFrameTypeOffset,
+        kSystemPointerSize);
     intptr_t marker = Memory<intptr_t>(
         state->fp + CommonFrameConstants::kContextOrFrameTypeOffset);
     MSAN_MEMORY_IS_INITIALIZED(
@@ -580,7 +583,10 @@ StackFrameIteratorForProfiler::StackFrameIteratorForProfiler(
     // of the fast C call on the isolate. This is guaranteed to be the topmost
     // JS frame, because fast C calls cannot call back into JS. We start
     // iterating the stack from this topmost JS frame.
-    DCHECK_NE(kNullAddress, isolate->isolate_data()->fast_c_call_caller_pc());
+    if (isolate->isolate_data()->fast_c_call_caller_pc() == kNullAddress) {
+      DCHECK(done());
+      return;
+    }
     state.fp = fast_c_fp;
     state.sp = sp;
     state.pc_address = reinterpret_cast<Address*>(
@@ -611,9 +617,22 @@ StackFrameIteratorForProfiler::StackFrameIteratorForProfiler(
     DCHECK_NE(fp, kNullAddress);
     state.fp = fp;
     state.sp = sp;
-    state.pc_address =
-        StackFrame::ResolveReturnAddressLocation(reinterpret_cast<Address*>(
-            fp + StandardFrameConstants::kCallerPCOffset));
+    Address caller_pc_slot = fp + StandardFrameConstants::kCallerPCOffset;
+    if (IsValidStackAddress(caller_pc_slot)) {
+      MSAN_MEMORY_IS_INITIALIZED(caller_pc_slot, kPCOnStackSize);
+      state.pc_address = StackFrame::ResolveReturnAddressLocation(
+          reinterpret_cast<Address*>(caller_pc_slot));
+    } else {
+      state.pc_address = nullptr;
+    }
+
+    // ComputeStackFrameType and IsInterpreterFramePc read both kContextOffset
+    // and kFunctionOffset; check that kFunctionOffset is within the stack
+    // bounds and verify at compile time that kContextOffset is pushed before
+    // kFunctionOffset.
+    static_assert(StandardFrameConstants::kFunctionOffset <
+                  StandardFrameConstants::kContextOffset);
+    Address function_slot = fp + StandardFrameConstants::kFunctionOffset;
 
     bool can_lookup_frame_type =
         // Ensure frame structure is not broken, otherwise it doesn't make
@@ -628,7 +647,8 @@ StackFrameIteratorForProfiler::StackFrameIteratorForProfiler(
     // in a bytecode handler with elided frame. In that case, set the PC
     // properly and make sure we do not drop the frame.
     bool is_no_frame_bytecode_handler = false;
-    if (can_lookup_frame_type && IsNoFrameBytecodeHandlerPc(isolate, pc, fp)) {
+    if (can_lookup_frame_type && IsValidStackAddress(function_slot) &&
+        IsNoFrameBytecodeHandlerPc(isolate, pc, fp)) {
       Address* top_location = nullptr;
       if (top_link_register_) {
         top_location = &top_link_register_;
@@ -652,21 +672,15 @@ StackFrameIteratorForProfiler::StackFrameIteratorForProfiler(
       }
     }
 
-    // ComputeStackFrameType will read both kContextOffset and
-    // kFunctionOffset, we check only that kFunctionOffset is within the stack
-    // bounds and do a compile time check that kContextOffset slot is pushed on
-    // the stack before kFunctionOffset.
-    static_assert(StandardFrameConstants::kFunctionOffset <
-                  StandardFrameConstants::kContextOffset);
-    Address function_slot = fp + StandardFrameConstants::kFunctionOffset;
     if (!can_lookup_frame_type) {
       type = StackFrame::NO_FRAME_TYPE;
-    } else if (IsValidStackAddress(function_slot)) {
-      if (is_no_frame_bytecode_handler) {
-        type = StackFrame::INTERPRETED;
-      } else {
-        type = ComputeStackFrameType(&state);
-      }
+    } else if (is_no_frame_bytecode_handler &&
+               IsValidStackAddress(function_slot)) {
+      type = StackFrame::INTERPRETED;
+      top_frame_type_ = type;
+    } else if (IsValidStackAddress(function_slot) &&
+               IsValidStackAddress(caller_pc_slot)) {
+      type = ComputeStackFrameType(&state);
       top_frame_type_ = type;
     } else {
       // Cannot determine the actual type; the frame will be skipped below.
@@ -700,24 +714,40 @@ void StackFrameIteratorForProfiler::AdvanceOneFrame() {
     frame_ = nullptr;
     return;
   }
+  if (!last_frame->is_entry() && !last_frame->is_construct_entry()) {
+    if (!IsValidStackAddress(last_fp + CommonFrameConstants::kCallerPCOffset)) {
+      frame_ = nullptr;
+      return;
+    }
+    MSAN_MEMORY_IS_INITIALIZED(last_fp + CommonFrameConstants::kCallerFPOffset,
+                               CommonFrameConstants::kFixedFrameSizeAboveFp);
+    MSAN_MEMORY_IS_INITIALIZED(last_frame->pc_address(), kSystemPointerSize);
+  }
+#if V8_ENABLE_WEBASSEMBLY
+  if (last_frame->is_wasm_liftoff_setup()) {
+    Address calling_pc_address =
+        last_fp + WasmLiftoffSetupFrameConstants::kCallingPCOffset;
+    if (!IsValidStackAddress(calling_pc_address)) {
+      frame_ = nullptr;
+      return;
+    }
+    MSAN_MEMORY_IS_INITIALIZED(calling_pc_address, kSystemPointerSize);
+  }
+#endif  // V8_ENABLE_WEBASSEMBLY
 
   // Advance to the previous frame, and perform pointer validity tests there
-  // too.
+  // too. Check that we have actually moved to the previous frame in the stack
+  // before inspecting the caller frame's slots.
   StackFrame::State state;
+  state.is_profiler_entry_frame = true;
   last_frame->ComputeCallerState(&state);
-  if (!IsValidState(state)) {
+  if (!IsValidState(state) || state.sp <= last_sp || state.fp <= last_fp) {
     frame_ = nullptr;
     return;
   }
 
   StackFrame::Type type = ComputeStackFrameType(&state);
   SetNewFrame(type, &state);
-  if (!frame_) return;
-
-  // Check that we have actually moved to the previous frame in the stack.
-  if (frame_->sp() <= last_sp || frame_->fp() <= last_fp) {
-    frame_ = nullptr;
-  }
 }
 
 bool StackFrameIteratorForProfiler::IsValidFramePointer(Address fp) const {
@@ -735,19 +765,31 @@ bool StackFrameIteratorForProfiler::HasValidExitIfEntryFrame(
 
   // See EntryFrame::GetCallerState. It checks the fast C call caller FP
   // and if it's not null, it uses it. We need to be sure that caller FP
-  // address is valid to avoid an unaligned read in
-  // GetStateForFastCCallCallerFP.
+  // and PC addresses are valid to avoid an unaligned/out-of-bounds read
+  // or null PC in GetStateForFastCCallCallerFP.
   Address next_fast_c_call_fp_address =
       frame->fp() + EntryFrameConstants::kNextFastCallFrameFPOffset;
+  if (!IsValidStackAddress(next_fast_c_call_fp_address)) {
+    return false;
+  }
   MSAN_MEMORY_IS_INITIALIZED(next_fast_c_call_fp_address, kSystemPointerSize);
   Address next_fast_c_call_fp = Memory<Address>(next_fast_c_call_fp_address);
   if (next_fast_c_call_fp != kNullAddress) {
-    if (!IsValidFramePointer(next_fast_c_call_fp)) {
+    static_assert(StandardFrameConstants::kFunctionOffset <
+                  StandardFrameConstants::kContextOffset);
+    Address next_fast_c_call_pc_address =
+        frame->fp() + EntryFrameConstants::kNextFastCallFramePCOffset;
+    if (!IsValidFramePointer(next_fast_c_call_fp) ||
+        !IsValidStackAddress(next_fast_c_call_fp +
+                             StandardFrameConstants::kFunctionOffset) ||
+        !IsValidStackAddress(next_fast_c_call_pc_address)) {
       return false;
     }
+    MSAN_MEMORY_IS_INITIALIZED(next_fast_c_call_pc_address, kSystemPointerSize);
     // EntryFrame::GetCallerState will use this FP and won't read the
     // next_exit_frame_fp, so we don't need to validate it.
-    return true;
+    return StackFrame::unauthenticated_pc(reinterpret_cast<Address*>(
+               next_fast_c_call_pc_address)) != kNullAddress;
   }
 
   // See EntryFrame::GetCallerState. It computes the caller FP address
@@ -755,6 +797,9 @@ bool StackFrameIteratorForProfiler::HasValidExitIfEntryFrame(
   // sure that caller FP address is valid.
   Address next_exit_frame_fp_address =
       frame->fp() + EntryFrameConstants::kNextExitFrameFPOffset;
+  if (!IsValidStackAddress(next_exit_frame_fp_address)) {
+    return false;
+  }
   // Profiling tick might be triggered in the middle of JSEntry builtin
   // before the next_exit_frame_fp value is initialized. IsValidExitFrame()
   // is able to deal with such a case, so just suppress the MSan warning.
@@ -765,13 +810,31 @@ bool StackFrameIteratorForProfiler::HasValidExitIfEntryFrame(
 
 bool StackFrameIteratorForProfiler::IsValidExitFrame(Address fp) const {
   if (!IsValidFramePointer(fp)) return false;
-  Address sp = ExitFrame::ComputeStackPointer(fp);
-  if (!IsAligned(sp, kSystemPointerSize) || !IsValidStackAddress(sp)) {
+  if (!IsValidStackAddress(fp + ExitFrameConstants::kFrameTypeOffset)) {
     return false;
   }
+  MSAN_MEMORY_IS_INITIALIZED(fp + ExitFrameConstants::kFrameTypeOffset,
+                             kSystemPointerSize);
+#if V8_ENABLE_WEBASSEMBLY
+  Address sp;
+  if (ExitFrame::ComputeFrameType(fp) == StackFrame::WASM_EXIT) {
+    sp = WasmExitFrame::ComputeStackPointer(fp);
+  } else {
+    if (!IsValidStackAddress(fp + ExitFrameConstants::kSPOffset)) return false;
+    sp = ExitFrame::ComputeStackPointer(fp);
+  }
+#else
+  if (!IsValidStackAddress(fp + ExitFrameConstants::kSPOffset)) return false;
+  Address sp = ExitFrame::ComputeStackPointer(fp);
+#endif  // V8_ENABLE_WEBASSEMBLY
+  if (!IsAligned(sp, kSystemPointerSize) || !IsValidStackAddress(sp) ||
+      !IsValidStackAddress(sp - 1 * kPCOnStackSize)) {
+    return false;
+  }
+  MSAN_MEMORY_IS_INITIALIZED(sp - 1 * kPCOnStackSize, kPCOnStackSize);
   StackFrame::State state;
   ExitFrame::FillState(fp, sp, &state);
-  MSAN_MEMORY_IS_INITIALIZED(state.pc_address, sizeof(state.pc_address));
+  MSAN_MEMORY_IS_INITIALIZED(state.pc_address, sizeof(*state.pc_address));
   return *state.pc_address != kNullAddress;
 }
 
@@ -1113,6 +1176,7 @@ StackFrame::Type StackFrameIteratorForProfiler::ComputeStackFrameType(
 
   // We use unauthenticated_pc because it may come from
   // fast_c_call_caller_pc_address, for which authentication does not work.
+  MSAN_MEMORY_IS_INITIALIZED(state->pc_address, sizeof(*state->pc_address));
   const Address pc = StackFrame::unauthenticated_pc(state->pc_address);
 #if V8_ENABLE_WEBASSEMBLY
   if (IsWasmToJsWrapperCSA(pc)) {
@@ -1120,19 +1184,25 @@ StackFrame::Type StackFrameIteratorForProfiler::ComputeStackFrameType(
   }
 #endif  // V8_ENABLE_WEBASSEMBLY
 
-  MSAN_MEMORY_IS_INITIALIZED(
-      state->fp + CommonFrameConstants::kContextOrFrameTypeOffset,
-      kSystemPointerSize);
-  const intptr_t marker = Memory<intptr_t>(
-      state->fp + CommonFrameConstants::kContextOrFrameTypeOffset);
+  Address marker_address =
+      state->fp + CommonFrameConstants::kContextOrFrameTypeOffset;
+  if (!IsValidStackAddress(marker_address)) {
+    return StackFrame::NO_FRAME_TYPE;
+  }
+  MSAN_MEMORY_IS_INITIALIZED(marker_address, kSystemPointerSize);
+  const intptr_t marker = Memory<intptr_t>(marker_address);
   if (StackFrame::IsTypeMarker(marker)) {
     return SafeStackFrameType(StackFrame::MarkerToType(marker));
   }
 
-  MSAN_MEMORY_IS_INITIALIZED(
-      state->fp + StandardFrameConstants::kFunctionOffset, kSystemPointerSize);
-  Tagged<Object> maybe_function = Tagged<Object>(
-      Memory<Address>(state->fp + StandardFrameConstants::kFunctionOffset));
+  Address function_address =
+      state->fp + StandardFrameConstants::kFunctionOffset;
+  if (!IsValidStackAddress(function_address)) {
+    return StackFrame::NO_FRAME_TYPE;
+  }
+  MSAN_MEMORY_IS_INITIALIZED(function_address, kSystemPointerSize);
+  Tagged<Object> maybe_function =
+      Tagged<Object>(Memory<Address>(function_address));
   if (IsSmi(maybe_function)) {
     return StackFrame::NATIVE;
   }

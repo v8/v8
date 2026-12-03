@@ -651,6 +651,7 @@
   'compiler/inlining-exponential': [SKIP],
   # Profiler test is flaky on simulators.
   'regress/wasm/regress-574704749': [SKIP],
+  'regress/wasm/regress-588705201': [SKIP],
   'wasm/log-wasm-to-js-wrapper-callref': [SKIP],
   'wasm/log-wasm-to-js-wrapper-indirect': [SKIP],
   'es6/big-weakmap': [SKIP],
@@ -1030,6 +1031,7 @@
   'regress/wasm/regress-421055121': [SKIP],
   'regress/wasm/regress-513250424': [SKIP],
   'regress/wasm/regress-520777574': [SKIP],
+  'regress/wasm/regress-588705201': [SKIP],
 
   # --wasm-wasmfx
   'regress/wasm/regress-455832038': [SKIP],
@@ -2116,6 +2118,7 @@
   # The test enables the global profiler, and there can only exist one profiler
   # at a time.
   'regress/wasm/regress-574704749': [SKIP],
+  'regress/wasm/regress-588705201': [SKIP],
   'wasm/log-code-after-post-message': [SKIP],
 
   # These test cases assert on the exact amount of deopts happening between two
@@ -2423,6 +2426,7 @@
   'regress/regress-590419631': [SKIP],
   'regress/wasm/regress-crbug-1502180': [SKIP],
   'regress/wasm/regress-574704749': [SKIP],
+  'regress/wasm/regress-588705201': [SKIP],
   'wasm/log-wasm-to-js-wrapper-callref': [SKIP],
   'wasm/log-wasm-to-js-wrapper-indirect': [SKIP],
 
@@ -3132,6 +3136,7 @@
   'regress/wasm/regress-421055121': [SKIP],
   'regress/wasm/regress-513250424': [SKIP],
   'regress/wasm/regress-520777574': [SKIP],
+  'regress/wasm/regress-588705201': [SKIP],
 }],  # (arch != arm64 and arch != x64 and arch != arm and arch != ia32 and arch != riscv64)
 
 ##############################################################################
@@ -3310,6 +3315,7 @@
 ['variant == stress_wasm_stack_switching', {
   # TODO(thibaudm): Fix profiler.
   'regress/wasm/regress-574704749': [SKIP],
+  'regress/wasm/regress-588705201': [SKIP],
   'wasm/log-wasm-to-js-wrapper-callref': [SKIP],
   'wasm/log-wasm-to-js-wrapper-indirect': [SKIP],
 }],
@@ -3336,7 +3342,8 @@
   'regress/wasm/regress-364667545': [SKIP],
   'regress/wasm/regress-361123483': [SKIP],
   'regress/wasm/regress-361717714': [SKIP],
-  'regress/wasm/regress-578382734': [SKIP]
+  'regress/wasm/regress-578382734': [SKIP],
+  'regress/wasm/regress-588705201': [SKIP],
 }],  # cet_shadow_stack
 
 ##############################################################################
@@ -3453,6 +3460,7 @@
   'regress/wasm/regress-562455563': [SKIP],
   'regress/wasm/regress-573446890': [SKIP],
   'regress/wasm/regress-574704749': [SKIP],
+  'regress/wasm/regress-588705201': [SKIP],
   'wasm/interrupt-worker-with-perf': [SKIP],
   'wasm/liftoff-trap-handler': [SKIP],
   'wasm/log-code-after-post-message': [SKIP],
