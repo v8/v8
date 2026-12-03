@@ -100,7 +100,7 @@ void MarkingBarrier::MarkValueLocal(Tagged<HeapObject> value) {
   // push to the right target worklist immediately.
   const auto target_worklist = MarkingHelper::ShouldMarkObject(heap_, value);
   if (!target_worklist) return;
-  MarkingHelper::TryMarkAndPush(heap_, current_worklists_.get(), &marking_state,
+  MarkingHelper::TryMarkAndPush(heap_, &worklists_.value(), &marking_state,
                                 target_worklist.value(), value);
 }
 

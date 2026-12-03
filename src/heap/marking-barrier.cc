@@ -189,80 +189,40 @@ void SetGenerationPageFlags(Space* space, bool is_marking) {
   }
 }
 
-template <typename Space>
-void ActivateSpace(Space* space) {
-  SetGenerationPageFlags(space, /*is_marking=*/true);
-}
-
-template <typename Space>
-void DeactivateSpace(Space* space) {
-  SetGenerationPageFlags(space, /*is_marking=*/false);
-}
-
-void ActivateSpaces(Heap* heap) {
-  ActivateSpace(heap->old_space());
-  ActivateSpace(heap->lo_space());
+void SetSpacesMarkingFlag(Heap* heap, bool is_marking) {
+  SetGenerationPageFlags(heap->old_space(), is_marking);
+  SetGenerationPageFlags(heap->lo_space(), is_marking);
   if (heap->new_space()) {
-    ActivateSpace(heap->new_space());
+    SetGenerationPageFlags(heap->new_space(), is_marking);
   }
-  ActivateSpace(heap->new_lo_space());
+  SetGenerationPageFlags(heap->new_lo_space(), is_marking);
   {
     RwxMemoryWriteScope scope("For writing flags.");
-    ActivateSpace(heap->code_space());
-    ActivateSpace(heap->code_lo_space());
+    SetGenerationPageFlags(heap->code_space(), is_marking);
+    SetGenerationPageFlags(heap->code_lo_space(), is_marking);
   }
 
   if (heap->shared_space()) {
-    ActivateSpace(heap->shared_space());
+    SetGenerationPageFlags(heap->shared_space(), is_marking);
   }
   if (heap->shared_lo_space()) {
-    ActivateSpace(heap->shared_lo_space());
+    SetGenerationPageFlags(heap->shared_lo_space(), is_marking);
   }
   if (heap->shared_trusted_space()) {
-    ActivateSpace(heap->shared_trusted_space());
+    SetGenerationPageFlags(heap->shared_trusted_space(), is_marking);
   }
   if (heap->shared_trusted_lo_space()) {
-    ActivateSpace(heap->shared_trusted_lo_space());
+    SetGenerationPageFlags(heap->shared_trusted_lo_space(), is_marking);
   }
 
-  ActivateSpace(heap->trusted_space());
-  ActivateSpace(heap->trusted_lo_space());
-}
-
-void DeactivateSpaces(Heap* heap) {
-  DeactivateSpace(heap->old_space());
-  DeactivateSpace(heap->lo_space());
-  if (heap->new_space()) {
-    DeactivateSpace(heap->new_space());
-  }
-  DeactivateSpace(heap->new_lo_space());
-  {
-    RwxMemoryWriteScope scope("For writing flags.");
-    DeactivateSpace(heap->code_space());
-    DeactivateSpace(heap->code_lo_space());
-  }
-
-  if (heap->shared_space()) {
-    DeactivateSpace(heap->shared_space());
-  }
-  if (heap->shared_lo_space()) {
-    DeactivateSpace(heap->shared_lo_space());
-  }
-  if (heap->shared_trusted_space()) {
-    DeactivateSpace(heap->shared_trusted_space());
-  }
-  if (heap->shared_trusted_lo_space()) {
-    DeactivateSpace(heap->shared_trusted_lo_space());
-  }
-
-  DeactivateSpace(heap->trusted_space());
-  DeactivateSpace(heap->trusted_lo_space());
+  SetGenerationPageFlags(heap->trusted_space(), is_marking);
+  SetGenerationPageFlags(heap->trusted_lo_space(), is_marking);
 }
 }  // namespace
 
 // static
 void MarkingBarrier::ActivateAll(Heap* heap, bool is_compacting) {
-  ActivateSpaces(heap);
+  SetSpacesMarkingFlag(heap, /*is_marking=*/true);
 
   heap->safepoint()->IterateLocalHeaps([is_compacting](LocalHeap* local_heap) {
     local_heap->marking_barrier()->Activate(is_compacting);
@@ -286,8 +246,7 @@ void MarkingBarrier::ActivateAll(Heap* heap, bool is_compacting) {
 void MarkingBarrier::Activate(bool is_compacting) {
   DCHECK(!is_activated());
   is_compacting_ = is_compacting;
-  current_worklists_ = std::make_unique<MarkingWorklists::Local>(
-      heap_->mark_compact_collector()->marking_worklists());
+  worklists_.emplace(heap_->mark_compact_collector()->marking_worklists());
 }
 
 void MarkingBarrier::ActivateShared() {
@@ -299,7 +258,7 @@ void MarkingBarrier::ActivateShared() {
 
 // static
 void MarkingBarrier::DeactivateAll(Heap* heap) {
-  DeactivateSpaces(heap);
+  SetSpacesMarkingFlag(heap, /*is_marking=*/false);
 
   heap->safepoint()->IterateLocalHeaps([](LocalHeap* local_heap) {
     local_heap->marking_barrier()->Deactivate();
@@ -322,8 +281,8 @@ void MarkingBarrier::Deactivate() {
   DCHECK(is_activated());
   is_compacting_ = false;
   DCHECK(typed_slots_map_.empty());
-  DCHECK(current_worklists_->IsEmpty());
-  current_worklists_.reset();
+  DCHECK(worklists_->IsEmpty());
+  worklists_.reset();
 }
 
 void MarkingBarrier::DeactivateShared() {
@@ -350,7 +309,7 @@ void MarkingBarrier::PublishAll(Heap* heap) {
 
 void MarkingBarrier::PublishIfNeeded() {
   if (is_activated()) {
-    current_worklists_->Publish();
+    worklists_->Publish();
     for (auto& it : typed_slots_map_) {
       MutablePage* memory_chunk = it.first;
       // Access to TypeSlots need to be protected, since LocalHeaps might

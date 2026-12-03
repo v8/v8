@@ -20,8 +20,6 @@ namespace internal {
 
 class Heap;
 class LocalHeap;
-class PagedSpace;
-class NewSpace;
 
 class MarkingBarrier {
  public:
@@ -53,7 +51,7 @@ class MarkingBarrier {
 
   inline void MarkValue(Tagged<HeapObject> host, Tagged<HeapObject> value);
 
-  bool is_activated() const { return current_worklists_ != nullptr; }
+  bool is_activated() const { return worklists_.has_value(); }
 
   // True for client isolates iff incremental marking is enabled on the main
   // isolate.
@@ -87,7 +85,7 @@ class MarkingBarrier {
   Isolate* isolate() const;
 
   Heap* heap_;
-  std::unique_ptr<MarkingWorklists::Local> current_worklists_;
+  std::optional<MarkingWorklists::Local> worklists_;
   std::optional<MarkingWorklists::Local> shared_heap_worklists_;
   std::unordered_map<MutablePage*, std::unique_ptr<TypedSlots>,
                      base::hash<MutablePage*>>

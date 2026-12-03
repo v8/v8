@@ -43,7 +43,7 @@ class Sweeper {
   explicit Sweeper(Heap* heap);
   ~Sweeper();
 
-  bool sweeping_in_progress() const { return sweeping_state_.in_progress(); }
+  bool sweeping_in_progress() const { return sweeping_in_progress_; }
 
   void TearDown();
 
@@ -166,43 +166,6 @@ class Sweeper {
 
   void AddSweptPage(NormalPage* page, AllocationSpace identity);
 
-  class SweepingState {
-   public:
-    explicit SweepingState(Sweeper* sweeper);
-    ~SweepingState();
-
-    void InitializeSweeping();
-    void StartSweeping();
-    void StartConcurrentSweeping();
-    void StopConcurrentSweeping();
-    void FinishSweeping();
-    void JoinSweeping();
-
-    bool HasValidJob() const;
-    bool HasActiveJob() const;
-
-    bool in_progress() const { return in_progress_; }
-    bool should_reduce_memory() const { return should_reduce_memory_; }
-    std::vector<ConcurrentSweeper>& concurrent_sweepers() {
-      return concurrent_sweepers_;
-    }
-
-    uint64_t trace_id() const { return trace_id_; }
-    uint64_t background_trace_id() const { return background_trace_id_; }
-
-   private:
-    Sweeper* sweeper_;
-    // Main thread can finalize sweeping, while background threads allocation
-    // slow path checks this flag to see whether it could support concurrent
-    // sweeping.
-    std::atomic<bool> in_progress_{false};
-    std::unique_ptr<JobHandle> job_handle_;
-    std::vector<ConcurrentSweeper> concurrent_sweepers_;
-    uint64_t trace_id_ = 0;
-    uint64_t background_trace_id_ = 0;
-    bool should_reduce_memory_ = false;
-  };
-
   Heap* const heap_;
   NonAtomicMarkingState* const marking_state_;
   base::Mutex mutex_;
@@ -211,7 +174,15 @@ class Sweeper {
   SweepingList sweeping_list_[kNumberOfSweepingSpaces];
   std::atomic<bool> has_sweeping_work_[kNumberOfSweepingSpaces]{false};
   std::atomic<bool> has_swept_pages_[kNumberOfSweepingSpaces]{false};
-  SweepingState sweeping_state_{this};
+  // Main thread can finalize sweeping, while background threads allocation
+  // slow path checks this flag to see whether it could support concurrent
+  // sweeping.
+  std::atomic<bool> sweeping_in_progress_{false};
+  std::unique_ptr<JobHandle> job_handle_;
+  std::vector<ConcurrentSweeper> concurrent_sweepers_;
+  uint64_t trace_id_ = 0;
+  uint64_t background_trace_id_ = 0;
+  bool should_reduce_memory_ = false;
 };
 
 }  // namespace internal

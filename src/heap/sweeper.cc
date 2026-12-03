@@ -67,7 +67,6 @@ class Sweeper::ConcurrentSweeper final {
   bool ConcurrentSweepSpace(AllocationSpace identity, JobDelegate* delegate,
                             bool is_main_thread) {
     DCHECK(IsValidSweepingSpace(identity));
-    DCHECK_NE(NEW_SPACE, identity);
     while (!delegate->ShouldYield()) {
       NormalPage* page = sweeper_->GetSweepingPageSafe(identity);
       if (page == nullptr) {
@@ -91,9 +90,9 @@ class Sweeper::SweeperJob final : public JobTask {
 
   SweeperJob(Isolate* isolate, Sweeper* sweeper)
       : sweeper_(sweeper),
-        concurrent_sweepers(sweeper_->sweeping_state_.concurrent_sweepers()),
+        concurrent_sweepers(sweeper_->concurrent_sweepers_),
         tracer_(isolate->heap()->tracer()),
-        trace_id_(sweeper_->sweeping_state_.background_trace_id()) {
+        trace_id_(sweeper_->background_trace_id_) {
     DCHECK_LE(concurrent_sweepers.size(), kMaxTasks);
   }
 
@@ -145,7 +144,6 @@ class Sweeper::SweeperJob final : public JobTask {
           FIRST_SWEEPABLE_SPACE + ((offset + i) % kNumberOfSweepingSpaces));
       DCHECK_LE(FIRST_SWEEPABLE_SPACE, space_id);
       DCHECK_LE(space_id, LAST_SWEEPABLE_SPACE);
-      DCHECK_NE(NEW_SPACE, space_id);
       if (!concurrent_sweeper.ConcurrentSweepSpace(space_id, delegate,
                                                    is_main_thread)) {
         return;
@@ -156,86 +154,8 @@ class Sweeper::SweeperJob final : public JobTask {
   Sweeper* const sweeper_;
   std::vector<ConcurrentSweeper>& concurrent_sweepers;
   GCTracer* const tracer_;
-  const uint64_t trace_id_;
+  [[maybe_unused]] const uint64_t trace_id_;
 };
-
-Sweeper::SweepingState::SweepingState(Sweeper* sweeper) : sweeper_(sweeper) {}
-
-Sweeper::SweepingState::~SweepingState() {
-  DCHECK(!in_progress_);
-  DCHECK(concurrent_sweepers_.empty());
-  DCHECK(!HasValidJob());
-}
-
-bool Sweeper::SweepingState::HasValidJob() const {
-  return job_handle_ && job_handle_->IsValid();
-}
-
-bool Sweeper::SweepingState::HasActiveJob() const {
-  return HasValidJob() && job_handle_->IsActive();
-}
-
-void Sweeper::SweepingState::StopConcurrentSweeping() {
-  if (HasValidJob()) job_handle_->Cancel();
-}
-
-void Sweeper::SweepingState::InitializeSweeping() {
-  DCHECK(!HasValidJob());
-  DCHECK(!in_progress_);
-  DCHECK(concurrent_sweepers_.empty());
-  should_reduce_memory_ = sweeper_->heap_->ShouldReduceMemory();
-  trace_id_ = (reinterpret_cast<uint64_t>(sweeper_) ^
-               sweeper_->heap_->tracer()->CurrentEpoch())
-              << 1;
-  background_trace_id_ = trace_id_ + 1;
-}
-
-void Sweeper::SweepingState::StartSweeping() {
-  DCHECK(!HasValidJob());
-  DCHECK(!in_progress_);
-  DCHECK(concurrent_sweepers_.empty());
-  DCHECK_NE(0, trace_id_);
-  DCHECK_NE(0, background_trace_id_);
-  in_progress_ = true;
-}
-
-void Sweeper::SweepingState::StartConcurrentSweeping() {
-  DCHECK(!HasValidJob());
-  DCHECK(in_progress_);
-  if (v8_flags.concurrent_sweeping &&
-      !sweeper_->heap_->delay_sweeper_tasks_for_testing_) {
-    auto job =
-        std::make_unique<SweeperJob>(sweeper_->heap_->isolate(), sweeper_);
-    TRACE_GC_WITH_FLOW(sweeper_->heap_->tracer(),
-                       GCTracer::Scope::MC_SWEEP_START_JOBS,
-                       perfetto::Flow::ProcessScoped(background_trace_id()));
-    DCHECK(concurrent_sweepers_.empty());
-    int max_concurrent_sweeper_count =
-        std::min(SweeperJob::kMaxTasks,
-                 V8::GetCurrentPlatform()->NumberOfWorkerThreads() + 1);
-    DCHECK(concurrent_sweepers_.empty());
-    for (int i = 0; i < max_concurrent_sweeper_count; ++i) {
-      concurrent_sweepers_.emplace_back(sweeper_);
-    }
-    DCHECK_EQ(max_concurrent_sweeper_count, concurrent_sweepers_.size());
-    job_handle_ = V8::GetCurrentPlatform()->PostJob(TaskPriority::kUserVisible,
-                                                    std::move(job));
-  }
-}
-
-void Sweeper::SweepingState::JoinSweeping() {
-  DCHECK(in_progress_);
-  if (HasValidJob()) job_handle_->Join();
-}
-
-void Sweeper::SweepingState::FinishSweeping() {
-  DCHECK(in_progress_);
-  // Sweeping jobs were already joined.
-  DCHECK(!HasValidJob());
-
-  concurrent_sweepers_.clear();
-  in_progress_ = false;
-}
 
 bool Sweeper::ParallelSweepSpace(AllocationSpace identity,
                                  SweepingMode sweeping_mode,
@@ -281,7 +201,7 @@ void Sweeper::ParallelSweepPage(NormalPage* page, AllocationSpace identity,
         heap::ShouldZapGarbage() ? FreeSpaceTreatmentMode::kZapFreeSpace
                                  : FreeSpaceTreatmentMode::kIgnoreFreeSpace;
     RawSweep(page, free_space_treatment_mode, sweeping_mode,
-             sweeping_state_.should_reduce_memory(), is_main_thread);
+             should_reduce_memory_, is_main_thread);
     AddSweptPage(page, identity);
     DCHECK(page->SweepingDone());
   }
@@ -290,11 +210,25 @@ void Sweeper::ParallelSweepPage(NormalPage* page, AllocationSpace identity,
 Sweeper::Sweeper(Heap* heap)
     : heap_(heap), marking_state_(heap_->non_atomic_marking_state()) {}
 
-Sweeper::~Sweeper() = default;
+Sweeper::~Sweeper() {
+  DCHECK(!sweeping_in_progress_);
+  DCHECK(concurrent_sweepers_.empty());
+  DCHECK(!UsingSweeperTasks());
+}
 
-void Sweeper::TearDown() { sweeping_state_.StopConcurrentSweeping(); }
+void Sweeper::TearDown() {
+  if (UsingSweeperTasks()) job_handle_->Cancel();
+}
 
-void Sweeper::InitializeSweeping() { sweeping_state_.InitializeSweeping(); }
+void Sweeper::InitializeSweeping() {
+  DCHECK(!UsingSweeperTasks());
+  DCHECK(!sweeping_in_progress_);
+  DCHECK(concurrent_sweepers_.empty());
+  should_reduce_memory_ = heap_->ShouldReduceMemory();
+  trace_id_ =
+      (reinterpret_cast<uint64_t>(this) ^ heap_->tracer()->CurrentEpoch()) << 1;
+  background_trace_id_ = trace_id_ + 1;
+}
 
 namespace {
 V8_INLINE bool ComparePagesForSweepingOrder(const NormalPage* a,
@@ -314,7 +248,12 @@ V8_INLINE bool ComparePagesForSweepingOrder(const NormalPage* a,
 void Sweeper::StartSweeping() {
   DCHECK_EQ(GarbageCollector::MARK_COMPACTOR,
             heap_->tracer()->GetCurrentCollector());
-  sweeping_state_.StartSweeping();
+  DCHECK(!UsingSweeperTasks());
+  DCHECK(!sweeping_in_progress_);
+  DCHECK(concurrent_sweepers_.empty());
+  DCHECK_NE(0, trace_id_);
+  DCHECK_NE(0, background_trace_id_);
+  sweeping_in_progress_ = true;
   ForAllSweepingSpaces([this](AllocationSpace space) {
     // Sorting is done in order to make compaction more efficient: by sweeping
     // pages with the most free bytes first, we make it more likely that when
@@ -327,7 +266,26 @@ void Sweeper::StartSweeping() {
   });
 }
 
-void Sweeper::StartSweeperTasks() { sweeping_state_.StartConcurrentSweeping(); }
+void Sweeper::StartSweeperTasks() {
+  DCHECK(!UsingSweeperTasks());
+  DCHECK(sweeping_in_progress_);
+  if (v8_flags.concurrent_sweeping &&
+      !heap_->delay_sweeper_tasks_for_testing_) {
+    auto job = std::make_unique<SweeperJob>(heap_->isolate(), this);
+    TRACE_GC_WITH_FLOW(heap_->tracer(), GCTracer::Scope::MC_SWEEP_START_JOBS,
+                       perfetto::Flow::ProcessScoped(background_trace_id_));
+    DCHECK(concurrent_sweepers_.empty());
+    int max_concurrent_sweeper_count =
+        std::min(SweeperJob::kMaxTasks,
+                 V8::GetCurrentPlatform()->NumberOfWorkerThreads() + 1);
+    for (int i = 0; i < max_concurrent_sweeper_count; ++i) {
+      concurrent_sweepers_.emplace_back(this);
+    }
+    DCHECK_EQ(max_concurrent_sweeper_count, concurrent_sweepers_.size());
+    job_handle_ = V8::GetCurrentPlatform()->PostJob(TaskPriority::kUserVisible,
+                                                    std::move(job));
+  }
+}
 
 NormalPage* Sweeper::GetSweptPageSafe(PagedSpace* space) {
   base::MutexGuard guard(&mutex_);
@@ -366,7 +324,7 @@ void Sweeper::FinishJobs() {
         is_main_thread ? GCTracer::Scope::MC_SWEEP
                        : GCTracer::Scope::MC_BACKGROUND_SWEEPING,
         is_main_thread ? ThreadKind::kMain : ThreadKind::kBackground,
-        perfetto::Flow::ProcessScoped(sweeping_state_.trace_id()));
+        perfetto::Flow::ProcessScoped(trace_id_));
     ForAllSweepingSpaces([this, is_main_thread](AllocationSpace space) {
       ParallelSweepSpace(space, SweepingMode::kLazyOrConcurrent,
                          is_main_thread);
@@ -374,7 +332,7 @@ void Sweeper::FinishJobs() {
   }
 
   // Join all concurrent tasks.
-  sweeping_state_.JoinSweeping();
+  if (UsingSweeperTasks()) job_handle_->Join();
   // All jobs are done but we still remain in sweeping state here.
   DCHECK(sweeping_in_progress());
 
@@ -395,23 +353,26 @@ void Sweeper::EnsureCompleted() {
         ThreadKind::kMain,
         perfetto::Flow::ProcessScoped(GetTraceIdForFlowEvent()));
     // Discard all pooled pages on memory-reducing GCs.
-    if (sweeping_state_.should_reduce_memory()) {
+    if (should_reduce_memory_) {
       heap_->memory_allocator()->ReleasePooledChunksImmediately();
     }
     FinishJobs();
-    sweeping_state_.FinishSweeping();
+    // Sweeping jobs were already joined.
+    DCHECK(!UsingSweeperTasks());
+    concurrent_sweepers_.clear();
+    sweeping_in_progress_ = false;
     // Sweeping should not add pages to the pool.
-    DCHECK_IMPLIES(sweeping_state_.should_reduce_memory(),
+    DCHECK_IMPLIES(should_reduce_memory_,
                    heap_->memory_allocator()->GetPooledChunksCount() == 0);
   }
 }
 
 bool Sweeper::AreSweeperTasksRunning() const {
-  return sweeping_state_.HasActiveJob();
+  return UsingSweeperTasks() && job_handle_->IsActive();
 }
 
 bool Sweeper::UsingSweeperTasks() const {
-  return sweeping_state_.HasValidJob();
+  return job_handle_ && job_handle_->IsValid();
 }
 
 V8_INLINE size_t Sweeper::FreeAndProcessFreedMemory(
@@ -747,12 +708,11 @@ bool Sweeper::TryRemoveSweepingPageSafe(AllocationSpace space,
 }
 
 void Sweeper::AddPage(AllocationSpace space, NormalPage* page) {
-  DCHECK_NE(NEW_SPACE, space);
   DCHECK(heap_->IsMainThread());
   DCHECK(page->SweepingDone());
   DCHECK(!page->is_black_allocated());
   DCHECK(IsValidSweepingSpace(space));
-  DCHECK_IMPLIES(v8_flags.concurrent_sweeping, !sweeping_state_.HasValidJob());
+  DCHECK_IMPLIES(v8_flags.concurrent_sweeping, !UsingSweeperTasks());
   PrepareToBeSweptPage(space, page);
   DCHECK_EQ(NormalPage::ConcurrentSweepingState::kPendingSweeping,
             page->concurrent_sweeping_state());
@@ -830,9 +790,7 @@ bool Sweeper::ShouldRefillFreelistForSpace(AllocationSpace space) const {
       std::memory_order_acquire);
 }
 
-uint64_t Sweeper::GetTraceIdForFlowEvent() const {
-  return sweeping_state_.trace_id();
-}
+uint64_t Sweeper::GetTraceIdForFlowEvent() const { return trace_id_; }
 
 #if DEBUG
 bool Sweeper::HasUnsweptPages() const {
