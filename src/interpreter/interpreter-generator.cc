@@ -3608,6 +3608,18 @@ IGNITION_HANDLER(SwitchOnGeneratorState, InterpreterAssembler) {
 // Imports the register file stored in the generator, loads the resume input
 // into the accumulator, and clears the generator's input slot to undefined.
 IGNITION_HANDLER(ResumeGenerator, InterpreterAssembler) {
+#ifndef V8_JITLESS
+  // Every resume runs this exactly once, right after the prologue counted it
+  // as an invocation. The prologue doesn't count anything without a feedback
+  // vector, so neither is there anything to undo then.
+  Label no_feedback_vector(this);
+  TNode<HeapObject> maybe_feedback_vector = LoadFeedbackVector();
+  GotoIf(IsUndefined(maybe_feedback_vector), &no_feedback_vector);
+  UndoInvocationCountForResume(CAST(maybe_feedback_vector));
+  Goto(&no_feedback_vector);
+  BIND(&no_feedback_vector);
+#endif  // !V8_JITLESS
+
   TNode<JSGeneratorObject> generator = CAST(LoadRegisterAtOperandIndex(0));
   RegListNodePair registers = GetRegisterListAtOperandIndex(1);
 

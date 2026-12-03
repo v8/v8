@@ -2481,6 +2481,12 @@ class V8_EXPORT_PRIVATE CodeStubAssembler
   void IncrementCallCount(TNode<FeedbackVector> feedback_vector,
                           TNode<UintPtrT> slot_id);
 
+  // Resuming a generator reenters its function through the unoptimized
+  // prologue, which counts the resume as another invocation. This undoes
+  // that, so that call frequencies inside resumable functions are relative
+  // to actual calls.
+  void UndoInvocationCountForResume(TNode<FeedbackVector> feedback_vector);
+
   // Specify DestroySource{true} if {from_array} is being supplanted by
   // {to_array}. This offers a slight performance benefit by simply copying the
   // array word by word. The source may be destroyed at the end of this macro.

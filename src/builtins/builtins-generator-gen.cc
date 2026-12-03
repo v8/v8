@@ -248,6 +248,10 @@ TF_BUILTIN(SuspendGeneratorBaseline, GeneratorBuiltinsAssembler) {
 
 // TODO(cbruni): Merge with corresponding bytecode handler.
 TF_BUILTIN(ResumeGeneratorBaseline, GeneratorBuiltinsAssembler) {
+  // Like the ResumeGenerator bytecode handler, except that baseline code
+  // always has a feedback vector.
+  UndoInvocationCountForResume(LoadFeedbackVectorFromBaseline());
+
   auto generator = Parameter<JSGeneratorObject>(Descriptor::kGeneratorObject);
   auto parameter_count = LoadParameterCountWithoutReceiverFromBaseline();
 

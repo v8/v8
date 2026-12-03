@@ -214,6 +214,23 @@ void CodeStubAssembler::IncrementCallCount(
                           SKIP_WRITE_BARRIER, kTaggedSize);
 }
 
+void CodeStubAssembler::UndoInvocationCountForResume(
+    TNode<FeedbackVector> feedback_vector) {
+  Comment("undo invocation count for resume");
+  constexpr int kOffset = offsetof(FeedbackVector, invocation_count_);
+  TNode<Uint32T> count = LoadObjectField<Uint32T>(feedback_vector, kOffset);
+  // Never go below one, since the prologue might not have counted this
+  // resume, for example after the count was reset or when entering through
+  // optimized code that deopted before the resume. The prologue increment
+  // wraps, so compare unsigned like debug coverage reads it.
+  Label done(this);
+  GotoIfNot(Uint32GreaterThan(count, Uint32Constant(1)), &done);
+  StoreObjectFieldNoWriteBarrier(feedback_vector, kOffset,
+                                 Uint32Sub(count, Uint32Constant(1)));
+  Goto(&done);
+  BIND(&done);
+}
+
 void CodeStubAssembler::FastCheck(TNode<BoolT> condition) {
   Label ok(this), not_ok(this, Label::kDeferred);
   Branch(condition, &ok, &not_ok);
