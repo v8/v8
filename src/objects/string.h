@@ -731,7 +731,6 @@ V8_OBJECT class String : public Name {
   friend class CodeStubAssembler;
   friend class StringTableInsertionKey;
   friend class SharedStringTableInsertionKey;
-  friend class SandboxTesting;
   friend class InternalizedStringKey;
 
   friend struct OffsetsForDebug;
@@ -975,7 +974,6 @@ V8_OBJECT class SeqOneByteString : public SeqString {
   friend class IntlBuiltinsAssembler;
   friend class StringBuiltinsAssembler;
   friend class StringFromCharCodeAssembler;
-  friend class SandboxTesting;
   friend class maglev::MaglevAssembler;
   friend class compiler::AccessBuilder;
   friend class TorqueGeneratedSeqOneByteStringAsserts;
@@ -1123,7 +1121,6 @@ V8_OBJECT class ConsString : public String {
   friend class CodeStubAssembler;
   friend class ToDirectStringAssembler;
   friend class StringBuiltinsAssembler;
-  friend class SandboxTesting;
   friend class maglev::MaglevAssembler;
   friend class maglev::MaglevGraphBuilder;
   template <typename BaseT>
@@ -1180,7 +1177,6 @@ V8_OBJECT class ThinString : public String {
   friend class maglev::MaglevAssembler;
   friend class maglev::CheckedInternalizedString;
   friend class compiler::AccessBuilder;
-  friend class SandboxTesting;
   friend class TorqueGeneratedThinStringAsserts;
 
   friend Tagged<String> String::GetUnderlying() const;
@@ -1230,7 +1226,6 @@ V8_OBJECT class SlicedString : public String {
   friend struct OffsetsForDebug;
   friend class V8HeapExplorer;
   friend class CodeStubAssembler;
-  friend class SandboxTesting;
   friend class ToDirectStringAssembler;
   friend class maglev::MaglevAssembler;
   friend class compiler::AccessBuilder;
@@ -1290,8 +1285,6 @@ V8_OBJECT class UncachedExternalString : public String {
  protected:
   CppHeapPointerMember resource_;
 
-  // To get the offset of the protected resource_ field.
-  friend class SandboxTesting;
   friend class CppHeapObjectWrapper;
 } V8_OBJECT_END;
 
@@ -1345,8 +1338,6 @@ V8_OBJECT class ExternalString : public UncachedExternalString {
   friend class CodeStubAssembler;
   friend class compiler::AccessBuilder;
   friend class TorqueGeneratedExternalStringAsserts;
-  // To get the offset of the protected resource_data_ field.
-  friend class SandboxTesting;
 
   // Update the pointer cache to the external character array.
   // The cached pointer is always valid, as the external character array does

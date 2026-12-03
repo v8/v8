@@ -11,9 +11,9 @@ const kPointersFromHereAreInteresting = 1 << 2;
 const kInterestingPointersMask =
     kPointersToHereAreInteresting | kPointersFromHereAreInteresting;
 const kBufferOffset = Sandbox.getFieldOffset(
-    Sandbox.getInstanceTypeIdFor('JS_TYPED_ARRAY_TYPE'), 'byte_offset') - 8;
+    Sandbox.getInstanceTypeIdFor('JS_TYPED_ARRAY_TYPE'), 'buffer');
 const kBackingStoreOffset = Sandbox.getFieldOffset(
-    Sandbox.getInstanceTypeIdFor('JS_ARRAY_BUFFER_TYPE'), 'extension') - 8;
+    Sandbox.getInstanceTypeIdFor('JS_ARRAY_BUFFER_TYPE'), 'backing_store');
 
 const mem = new DataView(new Sandbox.MemoryView(0, 0x100000000));
 

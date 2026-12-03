@@ -131,12 +131,13 @@ class Config:
 class Annotation:
   """One V8_TQ_* annotation as written on a C++ declaration.
 
-  Metagen does not interpret annotations: it splits the name from the
-  parenthesized argument and passes both through. What an annotation means,
-  which declarations it may appear on and whether it takes an argument
-  is defined by the consumer (for Torque, kAnnotations in layout-loader.cc),
-  so an annotation can be added or changed without touching metagen or this
-  schema.
+  The layout IR extractor does not interpret annotations: it splits the name
+  from the parenthesized argument and passes both through. What an annotation
+  means, which declarations it may appear on and whether it takes an argument
+  is defined by consumers (for Torque, `kAnnotations` in `layout-loader.cc`;
+  `tools/metagen/sandbox_offsets.py` also honors `V8_TQ_NAME` to derive
+  JS-facing field names), so new Torque annotations can be added or changed
+  without touching the extractor or this schema.
   """
 
   name: str

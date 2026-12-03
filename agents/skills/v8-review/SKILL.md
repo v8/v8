@@ -285,8 +285,12 @@ Run all selected reviewers concurrently, passing each reviewer only its own
      test variants unless testing tier-up/OSR (`assertOptimized()` requires
      `--maglev`/`--turbolev`/`--turbofan`); `--allow-natives-syntax` with no
      space after `%` (`%Foo()`); `--stack-size=100` on stack-exhaustion tests;
-     no CPU-burning warmup loops or fuzzer boilerplate (`__f_0`, `__v_0`,
-     `__wrapTC`, swallowed `catch (e) {}`).
+     sandbox tests (`--sandbox-testing` / `Sandbox.`) resolve in-sandbox field
+     offsets and instance type IDs dynamically where possible via
+     `Sandbox.getFieldOffset` / `Sandbox.getInstanceTypeIdFor` or named-field
+     helpers rather than hardcoded numeric offsets; no CPU-burning warmup loops
+     or fuzzer boilerplate (`__f_0`, `__v_0`, `__wrapTC`, swallowed
+     `catch (e) {}`).
 
 8. `style-comments`:
 

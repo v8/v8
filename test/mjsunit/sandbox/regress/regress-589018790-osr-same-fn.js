@@ -15,7 +15,8 @@
   const kFeedbackCellValueOffset = Sandbox.getFieldOffset(
       Sandbox.getInstanceTypeIdFor('FEEDBACK_CELL_TYPE'), 'value');
   const kFeedbackVectorDataOffset = Sandbox.getFieldOffset(
-      Sandbox.getInstanceTypeIdFor('FEEDBACK_VECTOR_TYPE'), 'data');
+      Sandbox.getInstanceTypeIdFor('FEEDBACK_VECTOR_TYPE'),
+      'raw_feedback_slots');
   const kFeedbackVectorLengthOffset = Sandbox.getFieldOffset(
       Sandbox.getInstanceTypeIdFor('FEEDBACK_VECTOR_TYPE'), 'length');
   const memory = new DataView(new Sandbox.MemoryView(0, 0x100000000));

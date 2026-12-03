@@ -16,7 +16,7 @@ const kExtensionOffset =
     Sandbox.getFieldOffset(kJSArrayBufferType, 'extension');
 const kJSTypedArrayType = Sandbox.getInstanceTypeIdFor('JS_TYPED_ARRAY_TYPE');
 const kTypedArrayBufferOffset =
-    Sandbox.getFieldOffset(kJSTypedArrayType, 'byte_offset') - 8;
+    Sandbox.getFieldOffset(kJSTypedArrayType, 'buffer');
 
 // TO_PAGE
 const kIsInYoungGenerationMask = 1 << 4;

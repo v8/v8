@@ -932,6 +932,9 @@ assert(!v8_enable_sandbox || use_safe_libcxx,
 assert(!v8_enable_memory_corruption_api || v8_enable_sandbox,
        "The Memory Corruption API requires the sandbox")
 
+assert(!v8_enable_memory_corruption_api || v8_use_metagen,
+       "The Memory Corruption API requires metagen")
+
 assert(
     !v8_enable_memory_corruption_api || !is_lsan,
     "The Memory Corruption API cannot be enabled together with LSan as both attach to the d8 process via ptrace")
@@ -2623,6 +2626,7 @@ if (v8_use_metagen) {
                "tools/metagen/layout_extract.py",
                "tools/metagen/layout_ir.py",
                "tools/metagen/metagen.py",
+               "tools/metagen/sandbox_offsets.py",
                _metagen_driver_file,
 
                # The driver's aggregate header. It includes every header that
@@ -2646,6 +2650,9 @@ if (v8_use_metagen) {
       "$_metagen_out_dir/instance-types.h",
       "$_metagen_out_dir/layouts.json",
     ]
+    if (v8_enable_memory_corruption_api) {
+      outputs += [ "$_metagen_out_dir/sandbox-field-offsets.cc" ]
+    }
 
     # Metagen generates its own depfile.
     # TODO(jgruber): Could be renamed to run-metagen.d.
@@ -2716,6 +2723,10 @@ if (v8_use_metagen) {
       ]
     }
 
+    if (v8_enable_memory_corruption_api) {
+      args += [ "--emit-sandbox-field-offsets" ]
+    }
+
     if (is_win) {
       # The SDK/UCRT include dirs never show up in `gn desc`: the toolchain
       # interpolates them into its tool command template instead of into
@@ -2726,6 +2737,23 @@ if (v8_use_metagen) {
       foreach(flag, current_win_toolchain_data.include_flags_imsvc_list) {
         args += [ "--extra-flag=$flag" ]
       }
+    }
+  }
+
+  if (v8_enable_memory_corruption_api) {
+    v8_source_set("sandbox_field_offsets") {
+      visibility = [ ":*" ]  # Only targets in this file can depend on this.
+
+      deps = [
+        ":generated_headers",
+        ":run_metagen",
+        ":v8_internal_headers",
+        ":v8_libbase",
+      ]
+
+      sources = [ "$_metagen_out_dir/sandbox-field-offsets.cc" ]
+
+      configs = [ ":internal_config" ]
     }
   }
 }
@@ -7449,6 +7477,9 @@ v8_cluster_source_set("v8_base_without_compiler") {
   # A dependency here would make every compile wait for run_torque.
   if (!v8_use_checked_in_generated_headers) {
     deps += [ ":torque_generated_definitions" ]
+    if (v8_enable_memory_corruption_api) {
+      deps += [ ":sandbox_field_offsets" ]
+    }
   }
 
   if (v8_enable_generated_code_validator) {
@@ -7566,6 +7597,9 @@ group("v8_base") {
   # Keep generator dependencies out of v8_base_without_compiler's compiles.
   if (v8_use_checked_in_generated_headers) {
     public_deps += [ ":torque_generated_definitions" ]
+    if (v8_enable_memory_corruption_api) {
+      public_deps += [ ":sandbox_field_offsets" ]
+    }
     deps = [ ":verify_checked_in_generated_headers" ]
   }
   if (v8_enable_i18n_support) {
@@ -8643,6 +8677,10 @@ if (current_toolchain == v8_snapshot_toolchain) {
       # mksnapshot runs during the build and does not go through :v8_base;
       # see verify_checked_in_generated_headers.
       deps += [ ":verify_checked_in_generated_headers" ]
+    }
+
+    if (v8_enable_memory_corruption_api) {
+      deps += [ ":sandbox_field_offsets" ]
     }
     if (v8_enable_i18n_support) {
       deps += [ ":regexp_special_case" ]

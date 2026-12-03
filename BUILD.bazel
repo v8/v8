@@ -4623,6 +4623,7 @@ filegroup(
         "tools/metagen/layout_extract.py",
         "tools/metagen/layout_ir.py",
         "tools/metagen/metagen.py",
+        "tools/metagen/sandbox_offsets.py",
     ],
 )
 
@@ -4711,6 +4712,7 @@ py_binary(
         "tools/metagen/layout_extract.py",
         "tools/metagen/layout_ir.py",
         "tools/metagen/metagen.py",
+        "tools/metagen/sandbox_offsets.py",
     ],
     # tools/metagen/ is a Python package, so the scripts import each
     # other as `from metagen import ...`, which needs the package's

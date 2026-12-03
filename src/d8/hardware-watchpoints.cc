@@ -950,7 +950,7 @@ void SetHardwareWatchpointCallback(
       instance_type = object->map()->instance_type();
     }
     if (std::optional<int> offset_from_name = i::SandboxTesting::GetFieldOffset(
-            isolate, instance_type, **field_name)) {
+            isolate, instance_type, field_name->as_view())) {
       offset = offset_from_name.value();
     } else {
       DCHECK(isolate->HasPendingException());

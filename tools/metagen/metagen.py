@@ -5,7 +5,8 @@
 """Entry point for metagen metadata generation.
 
 Drives a libclang harvest of V8_OBJECT / V8_IT_-annotated C++ class
-declarations and emits `instance-types.h` and `layouts.json` for Torque.
+declarations and emits `instance-types.h` and `layouts.json` for Torque, plus
+(optionally) `sandbox-field-offsets.cc` for SandboxTesting.
 One invocation per build dir; ninja calls us from `BUILD.gn`.
 """
 
@@ -29,6 +30,7 @@ if __name__ == "__main__":
 from metagen import compile_flags  # noqa: E402
 from metagen import instance_types as it  # noqa: E402
 from metagen import layout_ir  # noqa: E402
+from metagen import sandbox_offsets  # noqa: E402
 
 
 def _write_depfile(depfile: str, output: str, deps: list[str]) -> None:
@@ -112,13 +114,19 @@ def main() -> int:
       "--out",
       required=True,
       help="Directory to write instance-types.h and layouts.json into; "
-      "--enable-layout-positions also adds layout-positions.json.")
+      "--enable-layout-positions adds layout-positions.json and "
+      "--emit-sandbox-field-offsets adds sandbox-field-offsets.cc.")
   p.add_argument(
       "--enable-layout-positions",
       action="store_true",
       help="Also write per-member C++ source positions to "
       "layout-positions.json. This is separate so "
       "position-only changes need not invalidate layout consumers.")
+  p.add_argument(
+      "--emit-sandbox-field-offsets",
+      action="store_true",
+      help="Also write sandbox-field-offsets.cc with in-sandbox instance types "
+      "and field offsets for SandboxTesting.")
   p.add_argument(
       "--depfile",
       default=None,
@@ -476,6 +484,15 @@ def main() -> int:
   if args.enable_layout_positions:
     _write_if_changed(
         os.path.join(out_dir, "layout-positions.json"), layout_positions_json,
+        verbose_print)
+  if args.emit_sandbox_field_offsets:
+    try:
+      sandbox_cc = sandbox_offsets.emit_sandbox_field_offsets(tree, layouts)
+    except ValueError as e:
+      print(f"[metagen] sandbox field offsets failed: {e}", file=sys.stderr)
+      return 1
+    _write_if_changed(
+        os.path.join(out_dir, "sandbox-field-offsets.cc"), sandbox_cc,
         verbose_print)
   return 0
 

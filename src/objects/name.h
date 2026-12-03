@@ -266,7 +266,6 @@ V8_OBJECT class Name : public PrimitiveHeapObject {
   friend class Serializer;
   friend class CodeStubAssembler;
   friend class StringBuiltinsAssembler;
-  friend class SandboxTesting;
   friend class maglev::MaglevGraphBuilder;
   template <typename BaseT>
   friend class maglev::MaglevReducer;

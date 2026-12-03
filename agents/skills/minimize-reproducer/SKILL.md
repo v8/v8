@@ -85,6 +85,15 @@ minimizing the logic.
 
 ### 5. Special API Handling (e.g., Sandbox API)
 
+- **Dynamic Field Offsets:** Follow `agents/rules/sandbox-testing.md`: where
+  possible, replace hardcoded numeric in-sandbox field offsets and instance type
+  IDs from external PoCs with `Sandbox.getInstanceTypeIdFor('<TYPE>')` /
+  `Sandbox.getInstanceTypeIdOf(obj)` +
+  `Sandbox.getFieldOffset(typeId, '<field>')`, or named-field helpers
+  (`Sandbox.readObjectField`, `Sandbox.corruptObjectField`,
+  `Sandbox.dereferenceTaggedPointerField`, `Sandbox.markForCorruptionOnAccess`).
+  Verify which C++ field a PoC's numeric offset targeted at the commit it
+  reproduced on before migrating it.
 - **Offset Alignment:** Some APIs (like `Sandbox.markForCorruptionOnAccess`)
   require specific alignments (e.g., tagged-size-aligned offsets like 8, 12, or
   16).
