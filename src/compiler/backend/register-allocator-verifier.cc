@@ -362,13 +362,13 @@ void BlockAssessments::DropRegisters() {
   }
 }
 
-void BlockAssessments::CheckReferenceMap(const ReferenceMap* reference_map) {
+void BlockAssessments::CheckTaggedSlots(const GrowableBitVector* tagged_slots) {
   // First mark all existing reference stack spill slots as stale.
   for (auto pair : map()) {
     InstructionOperand op = pair.first;
     if (op.IsStackSlot()) {
       const LocationOperand* loc_op = LocationOperand::cast(&op);
-      // Only mark arguments that are spill slots as stale, the reference map
+      // Only mark arguments that are spill slots as stale; `tagged_slots`
       // doesn't track arguments or fixed stack slots, which are implicitly
       // tracked by the GC.
       if (CanBeTaggedOrCompressedPointer(loc_op->representation()) &&
@@ -378,14 +378,16 @@ void BlockAssessments::CheckReferenceMap(const ReferenceMap* reference_map) {
     }
   }
 
-  // Now remove any stack spill slots in the reference map from the list of
+  if (tagged_slots == nullptr) return;
+
+  // Now remove any stack spill slots recorded on the call from the list of
   // stale slots.
-  for (auto ref_map_operand : reference_map->reference_operands()) {
-    if (ref_map_operand.IsStackSlot()) {
-      auto pair = map().find(ref_map_operand);
-      CHECK(pair != map().end());
-      stale_ref_stack_slots().erase(pair->first);
-    }
+  for (int slot : *tagged_slots) {
+    AllocatedOperand op(LocationOperand::STACK_SLOT,
+                        MachineRepresentation::kTagged, slot);
+    auto pair = map().find(op);
+    CHECK(pair != map().end());
+    stale_ref_stack_slots().erase(pair->first);
   }
 }
 
@@ -625,9 +627,7 @@ void RegisterAllocatorVerifier::VerifyGapMoves() {
       }
       if (instr->IsCall()) {
         block_assessments->DropRegisters();
-      }
-      if (instr->HasReferenceMap()) {
-        block_assessments->CheckReferenceMap(instr->reference_map());
+        block_assessments->CheckTaggedSlots(instr->tagged_slots());
       }
       for (size_t i = 0; i < instr->OutputCount(); ++i, ++count) {
         int virtual_register = op_constraints[count].virtual_register_;

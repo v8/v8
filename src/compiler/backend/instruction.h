@@ -21,6 +21,7 @@
 #include "src/compiler/feedback-source.h"
 #include "src/compiler/frame.h"
 #include "src/compiler/opcodes.h"
+#include "src/utils/bit-vector.h"
 #include "src/zone/zone-allocator.h"
 
 namespace v8 {
@@ -990,36 +991,6 @@ class V8_EXPORT_PRIVATE ParallelMove final
 
 std::ostream& operator<<(std::ostream&, const ParallelMove&);
 
-// TODOC(dmercadier): what is a ReferenceMap exactly, what does it contain,
-// when is it created, and what is it used for?
-class ReferenceMap final : public ZoneObject {
- public:
-  explicit ReferenceMap(Zone* zone)
-      : reference_operands_(zone), instruction_position_(-1) {}
-
-  const ZoneVector<InstructionOperand>& reference_operands() const {
-    return reference_operands_;
-  }
-  int instruction_position() const { return instruction_position_; }
-
-  void set_instruction_position(int pos) {
-#ifndef BUILTIN_BLOCK_POSITION
-    DCHECK_EQ(-1, instruction_position_);
-#endif
-    instruction_position_ = pos;
-  }
-
-  void RecordReference(const AllocatedOperand& op);
-
- private:
-  friend std::ostream& operator<<(std::ostream&, const ReferenceMap&);
-
-  ZoneVector<InstructionOperand> reference_operands_;
-  int instruction_position_;
-};
-
-std::ostream& operator<<(std::ostream&, const ReferenceMap&);
-
 class InstructionBlock;
 
 class V8_EXPORT_PRIVATE Instruction final {
@@ -1109,24 +1080,31 @@ class V8_EXPORT_PRIVATE Instruction final {
     return this;
   }
   bool IsCall() const { return IsCallField::decode(bit_field_); }
-  bool NeedsReferenceMap() const { return IsCall(); }
-  bool HasReferenceMap() const { return reference_map_ != nullptr; }
 
   bool ClobbersRegisters() const { return IsCall(); }
   bool ClobbersTemps() const { return IsCall(); }
   bool ClobbersDoubleRegisters() const { return IsCall(); }
-  ReferenceMap* reference_map() const { return reference_map_; }
 
-  void set_reference_map(ReferenceMap* map) {
-    DCHECK(NeedsReferenceMap());
-    DCHECK(!reference_map_);
-    reference_map_ = map;
+  // Spill-slot indices (`>= Frame::GetFixedSlotCount()`) holding live tagged or
+  // compressed references across this call's safepoint, or `nullptr` if none.
+  const GrowableBitVector* tagged_slots() const {
+    DCHECK(IsCall());
+    return tagged_slots_;
+  }
+
+  void RecordTaggedSlot(int slot_index, Zone* zone) {
+    DCHECK(IsCall());
+    DCHECK_GE(slot_index, 0);
+    if (tagged_slots_ == nullptr) {
+      tagged_slots_ = zone->New<GrowableBitVector>();
+    }
+    tagged_slots_->Add(slot_index, zone);
   }
 
   void OverwriteWithNop() {
     opcode_ = ArchOpcodeField::encode(kArchNop);
     bit_field_ = 0;
-    reference_map_ = nullptr;
+    tagged_slots_ = nullptr;
   }
 
   bool IsNop() const { return arch_opcode() == kArchNop; }
@@ -1266,7 +1244,7 @@ class V8_EXPORT_PRIVATE Instruction final {
   InstructionCode opcode_;
   uint32_t bit_field_;
   ParallelMove* parallel_moves_[2];
-  ReferenceMap* reference_map_;
+  GrowableBitVector* tagged_slots_;
   InstructionBlock* block_;
   InstructionOperand operands_[1];
 };
@@ -1944,7 +1922,6 @@ std::ostream& operator<<(std::ostream&, const PrintableInstructionBlock&);
 
 using ConstantMap = ZoneUnorderedMap</* virtual register */ int, Constant>;
 using Instructions = ZoneVector<Instruction*>;
-using ReferenceMaps = ZoneVector<ReferenceMap*>;
 using InstructionBlocks = ZoneVector<InstructionBlock*>;
 
 // Represents architecture-specific generated code before, during, and after
@@ -2037,7 +2014,6 @@ class V8_EXPORT_PRIVATE InstructionSequence final
   }
 
   Isolate* isolate() const { return isolate_; }
-  const ReferenceMaps* reference_maps() const { return &reference_maps_; }
   Zone* zone() const { return zone_; }
 
   // Used by the instruction selector while adding instructions.
@@ -2199,10 +2175,6 @@ class V8_EXPORT_PRIVATE InstructionSequence final
         CHECK(instr);
         CHECK(cur_end < static_cast<int>(instructions_.size()));
         instructions_.at(cur_end) = instr;
-        ReferenceMap* ref_map = instr->reference_map();
-        if (ref_map) {
-          ref_map->set_instruction_position(cur_end);
-        }
       }
       cur_block->set_code_start(cur_start);
       cur_block->set_code_end(cur_end);
@@ -2279,7 +2251,6 @@ class V8_EXPORT_PRIVATE InstructionSequence final
   Instructions instruction_permutation_;
 #endif
   int next_virtual_register_;
-  ReferenceMaps reference_maps_;
   ZoneVector<MachineRepresentation> representations_;
   int representation_mask_;
   DeoptimizationVector deoptimization_entries_;

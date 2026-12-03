@@ -629,30 +629,21 @@ bool CodeGenerator::IsNextInAssemblyOrder(RpoNumber block) const {
       .IsNext(instructions()->InstructionBlockAt(block)->ao_number());
 }
 
-void CodeGenerator::RecordSafepoint(ReferenceMap* references, int pc_offset) {
-  if (frame()->tagged_slots().IsEmpty() &&
-      references->reference_operands().empty()) {
+void CodeGenerator::RecordSafepoint(const Instruction* instr, int pc_offset) {
+  DCHECK(instr->IsCall());
+  const GrowableBitVector* tagged_slots = instr->tagged_slots();
+  if (frame()->tagged_slots().IsEmpty() && tagged_slots == nullptr) {
     safepoints()->DefineEmptySafepoint(masm(), pc_offset);
     return;
   }
 
   auto safepoint = safepoints()->DefineSafepoint(masm(), pc_offset);
-
+  // Both calls union into `safepoint` (whole-frame StackSlots + call spills).
   safepoint.DefineTaggedStackSlots(frame()->tagged_slots());
-
-  int frame_header_offset = frame()->GetFixedSlotCount();
-  for (const InstructionOperand& operand : references->reference_operands()) {
-    if (operand.IsStackSlot()) {
-      int index = LocationOperand::cast(operand).index();
-      DCHECK_LE(0, index);
-      // We might index values in the fixed part of the frame (i.e. the
-      // closure pointer or the context pointer); these are not spill slots
-      // and therefore don't work with the SafepointTable currently, but
-      // we also don't need to worry about them, since the GC has special
-      // knowledge about those fields anyway.
-      if (index < frame_header_offset) continue;
-      safepoint.DefineTaggedStackSlot(index);
-    }
+  if (tagged_slots != nullptr) {
+    // `PopulateReferenceMaps` already skips fixed and incoming-argument slots.
+    DCHECK_GE(*tagged_slots->begin(), frame()->GetFixedSlotCount());
+    safepoint.DefineTaggedStackSlots(*tagged_slots);
   }
 }
 
@@ -1305,7 +1296,7 @@ void CodeGenerator::AssemblePlaceHolderForLazyDeopt(Instruction* instr) {
 void CodeGenerator::RecordCallPosition(Instruction* instr) {
   const bool needs_frame_state =
       instr->HasCallDescriptorFlag(CallDescriptor::kNeedsFrameState);
-  RecordSafepoint(instr->reference_map());
+  RecordSafepoint(instr);
 
   InstructionOperandConverter i(this, instr);
   int index = static_cast<int>(instr->InputCount()) - 1;

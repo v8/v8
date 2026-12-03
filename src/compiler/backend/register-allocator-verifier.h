@@ -190,7 +190,7 @@ class V8_EXPORT_PRIVATE BlockAssessments
   void UpdateMaxStackSlotWidth(int width) {
     max_stack_slot_width_ = std::max(max_stack_slot_width_, width);
   }
-  void CheckReferenceMap(const ReferenceMap* reference_map);
+  void CheckTaggedSlots(const GrowableBitVector* tagged_slots);
   bool IsStaleReferenceStackSlot(InstructionOperand op,
                                  std::optional<int> vreg = std::nullopt);
 

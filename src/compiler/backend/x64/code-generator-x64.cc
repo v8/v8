@@ -2056,7 +2056,7 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
             &return_location, CodeSandboxingMode::kSandboxed);
       }
 
-      RecordSafepoint(instr->reference_map(), pc_offset);
+      RecordSafepoint(instr, pc_offset);
 
       if (instr->HasCallDescriptorFlag(CallDescriptor::kHasExceptionHandler)) {
         handlers_.push_back({nullptr, pc_offset});

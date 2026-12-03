@@ -234,11 +234,6 @@ class RegisterAllocationData final : public ZoneObject {
   };
   using PhiMap = ZoneMap<int, PhiMapValue*>;
 
-  struct DelayedReference {
-    ReferenceMap* map;
-    InstructionOperand* operand;
-  };
-  using DelayedReferences = ZoneVector<DelayedReference>;
   using RangesWithPreassignedSlots =
       ZoneVector<std::pair<TopLevelLiveRange*, int>>;
 
@@ -270,7 +265,6 @@ class RegisterAllocationData final : public ZoneObject {
   }
   ZoneVector<SparseBitVector*>& live_in_sets() { return live_in_sets_; }
   ZoneVector<SparseBitVector*>& live_out_sets() { return live_out_sets_; }
-  DelayedReferences& delayed_references() { return delayed_references_; }
   InstructionSequence* code() const { return code_; }
   // This zone is for data structures only needed during register allocation
   // phases.
@@ -344,7 +338,6 @@ class RegisterAllocationData final : public ZoneObject {
   ZoneVector<TopLevelLiveRange*> fixed_float_live_ranges_;
   ZoneVector<TopLevelLiveRange*> fixed_double_live_ranges_;
   ZoneVector<TopLevelLiveRange*> fixed_simd128_live_ranges_;
-  DelayedReferences delayed_references_;
   BitVector* assigned_registers_;
   BitVector* assigned_double_registers_;
   BitVector* fixed_register_use_;
@@ -1248,8 +1241,8 @@ class ConstraintBuilder final : public ZoneObject {
   InstructionSequence* code() const { return data()->code(); }
   Zone* allocation_zone() const { return data()->allocation_zone(); }
 
-  void AllocateFixed(UnallocatedOperand* operand, int pos, bool is_tagged,
-                     bool is_input, bool is_output);
+  void AllocateFixed(UnallocatedOperand* operand, bool is_input,
+                     bool is_output);
   void MeetRegisterConstraints(const InstructionBlock* block);
   void MeetConstraintsBefore(int index);
   void MeetConstraintsAfter(int index);
@@ -1604,13 +1597,11 @@ class ReferenceMapPopulator final : public ZoneObject {
   ReferenceMapPopulator(const ReferenceMapPopulator&) = delete;
   ReferenceMapPopulator& operator=(const ReferenceMapPopulator&) = delete;
 
-  // Phase 9: compute values for pointer maps.
+  // Phase 9: compute tagged spill slots for call safepoints.
   void PopulateReferenceMaps();
 
  private:
   RegisterAllocationData* data() const { return data_; }
-
-  bool SafePointsAreInOrder() const;
 
   RegisterAllocationData* const data_;
 };
