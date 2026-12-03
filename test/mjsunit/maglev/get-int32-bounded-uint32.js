@@ -26,7 +26,7 @@ kConstU32[2] = 0x80000000;
 kConstU32[3] = 0xffffffff;
 
 // 1. Bounded unsigned TypedArray loads (Uint8, Uint8Clamped, Uint16) convert to
-// Int32 via TruncateUint32ToInt32 in MaglevReducer::GetInt32.
+// Int32 via UnsafeUint32ToInt32 in MaglevReducer::GetInt32.
 (function TestBoundedTypedArrayLoads() {
   function incConst(i) {
     return (kConstU8[i] + 1) + (kConstU8C[i] + 1) + (kConstU16[i] + 1);
@@ -53,7 +53,7 @@ kConstU32[3] = 0xffffffff;
 })();
 
 // 2. Constant non-zero logical right shifts (including masked shift > 31) fit
-// in [0, INT32_MAX] and use TruncateUint32ToInt32, including at 0x7fffffff.
+// in [0, INT32_MAX] and use UnsafeUint32ToInt32, including at 0x7fffffff.
 (function TestBoundedShiftRightLogical() {
   function subOneShift1(x) {
     return (x >>> 1) - 1;

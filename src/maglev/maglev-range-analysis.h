@@ -542,7 +542,12 @@ class RangeProcessor {
     UnionUpdateUint32(node, Range::Intersect(r, node->range()));
     return ProcessResult::kContinue;
   }
-  ProcessResult Process(TruncateUint32ToInt32* node, const ProcessingState&) {
+  ProcessResult Process(UnsafeUint32ToInt32* node, const ProcessingState&) {
+    UnionUpdate(
+        node, Range::Intersect(Get(node->input_node(0)), Range(0, INT32_MAX)));
+    return ProcessResult::kContinue;
+  }
+  ProcessResult Process(BitcastUint32ToInt32* node, const ProcessingState&) {
     Range r = Get(node->input_node(0));
     UnionUpdate(node, Range(0, INT32_MAX).contains(r) ? r : Range::Int32());
     return ProcessResult::kContinue;

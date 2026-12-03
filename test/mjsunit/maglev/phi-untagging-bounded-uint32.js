@@ -29,7 +29,7 @@ kConstU32[2] = 0x80000000;
 kConstU32[3] = 0xffffffff;
 
 // 1. Bounded Uint32 loop Phi via Int32ShiftRightLogical (shift > 0) untags to
-// Int32 via TruncateUint32ToInt32 instead of widening to Float64 or staying
+// Int32 via UnsafeUint32ToInt32 instead of widening to Float64 or staying
 // tagged, including at the INT32_MAX (0x7fffffff) boundary.
 (function TestBoundedShiftRightLogicalLoopPhi() {
   function popcountShiftLoop(x) {
@@ -222,7 +222,7 @@ kConstU32[3] = 0xffffffff;
 // 4. Int32ShiftRightLogical::range() shift-amount masking and non-constant
 // shift fallback. Combining a bitwise use (`v & 1`) with an exact arithmetic
 // use (`+ v`) drives MaglevPhiRepresentationSelector to untag bounded Uint32
-// Phis to Int32 (TruncateUint32ToInt32) while keeping unbounded ones Float64.
+// Phis to Int32 (UnsafeUint32ToInt32) while keeping unbounded ones Float64.
 (function TestShiftRightLogicalRangeEdgeCases() {
   // shift & 0x1f == 0 (32 and -32) must stay unbounded Range::Uint32().
   function maskedZeroShifts(x, cond) {

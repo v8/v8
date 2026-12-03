@@ -2547,8 +2547,17 @@ ProcessResult MaglevGraphOptimizer::VisitCheckedUint32ToInt32(
   // A uint32 value that provably fits in int32 converts without deopting.
   if (auto range = GetRange(node->input_node(0))) {
     if (range->IsInt32()) {
-      return ReplaceWith<TruncateUint32ToInt32>({node->input_node(0)});
+      return ReplaceWith<UnsafeUint32ToInt32>({node->input_node(0)});
     }
+  }
+  return ProcessResult::kContinue;
+}
+
+ProcessResult MaglevGraphOptimizer::VisitUnsafeUint32ToInt32(
+    UnsafeUint32ToInt32* node, const ProcessingState& state) {
+  if (auto constant = reducer_.TryGetUint32Constant(node->input_node(0))) {
+    return ReplaceWith(
+        reducer_.GetInt32Constant(static_cast<int32_t>(*constant)));
   }
   return ProcessResult::kContinue;
 }
@@ -2645,9 +2654,12 @@ ProcessResult MaglevGraphOptimizer::VisitCheckedHoleyFloat64ToSmiSizedInt32(
   return ProcessResult::kContinue;
 }
 
-ProcessResult MaglevGraphOptimizer::VisitTruncateUint32ToInt32(
-    TruncateUint32ToInt32* node, const ProcessingState& state) {
-  // TODO(b/424157317): Optimize.
+ProcessResult MaglevGraphOptimizer::VisitBitcastUint32ToInt32(
+    BitcastUint32ToInt32* node, const ProcessingState& state) {
+  if (auto constant = reducer_.TryGetUint32Constant(node->input_node(0))) {
+    return ReplaceWith(
+        reducer_.GetInt32Constant(static_cast<int32_t>(*constant)));
+  }
   return ProcessResult::kContinue;
 }
 
@@ -3980,7 +3992,7 @@ ProcessResult MaglevGraphOptimizer::VisitBranchIfToBooleanTrue(
   switch (value->value_representation()) {
     case ValueRepresentation::kUint32:
       value =
-          reducer_.AddNewNodeNoInputConversion<TruncateUint32ToInt32>({value});
+          reducer_.AddNewNodeNoInputConversion<BitcastUint32ToInt32>({value});
       [[fallthrough]];
     case ValueRepresentation::kInt32:
       node->change_input(0, value);

@@ -423,6 +423,7 @@ class RecomputeKnownNodeAspectsProcessor {
                       truncated_int32_to_number, NumberOrOddball)
   PROCESS_UNSAFE_CONV(UnsafeFloat64ToInt32, int32, Number)
   PROCESS_UNSAFE_CONV(UnsafeHoleyFloat64ToInt32, int32, Number)
+  PROCESS_UNSAFE_CONV(UnsafeUint32ToInt32, int32, Number)
   PROCESS_UNSAFE_CONV(ChangeIntPtrToFloat64, float64, Number)
   PROCESS_UNSAFE_CONV(UnsafeNumberToFloat64, float64, Number)
   // Note: NumberOrOddball->Float64 conversions (such as

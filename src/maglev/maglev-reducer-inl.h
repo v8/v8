@@ -1608,13 +1608,13 @@ ReduceResult MaglevReducer<BaseT>::GetInt32(ValueNode* value,
       return alternative.set_int32(untagged);
     }
     case ValueRepresentation::kUint32: {
-      // Uint32 values statically bounded to [0, INT32_MAX] truncate to Int32
+      // Uint32 values statically bounded to [0, INT32_MAX] convert to Int32
       // losslessly without a runtime range check.
       if (!IsEmptyNodeType(GetType(value)) &&
           (node_info->is_smi() ||
            Range(0, INT32_MAX).contains(value->GetStaticRange()))) {
         return alternative.set_int32(
-            AddNewNodeNoInputConversion<TruncateUint32ToInt32>({value}));
+            AddNewNodeNoInputConversion<UnsafeUint32ToInt32>({value}));
       }
       return alternative.set_int32(
           AddNewNodeNoInputConversion<CheckedUint32ToInt32>({value}));
@@ -1827,7 +1827,7 @@ ReduceResult MaglevReducer<BaseT>::GetTruncatedInt32ForToNumber(
   if (representation == ValueRepresentation::kInt32) return value;
   if (representation == ValueRepresentation::kUint32) {
     // This node is cheap (no code gen, just a bitcast), so don't cache it.
-    return AddNewNodeNoInputConversion<TruncateUint32ToInt32>({value});
+    return AddNewNodeNoInputConversion<BitcastUint32ToInt32>({value});
   }
 
   // Process constants first to avoid allocating NodeInfo for them.
@@ -2603,7 +2603,7 @@ MaybeReduceResult MaglevReducer<BaseT>::TryFoldToBoolean(ValueNode* value) {
       return AddNewNodeNoInputConversion<Float64ToBoolean>({value}, flip);
 
     case ValueRepresentation::kUint32:
-      value = AddNewNodeNoInputConversion<TruncateUint32ToInt32>({value});
+      value = AddNewNodeNoInputConversion<BitcastUint32ToInt32>({value});
       [[fallthrough]];
     case ValueRepresentation::kInt32:
       return AddNewNodeNoInputConversion<Int32ToBoolean>({value}, flip);

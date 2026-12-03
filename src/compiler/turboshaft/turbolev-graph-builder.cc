@@ -5391,7 +5391,7 @@ class GraphBuildingNodeProcessor {
                    kNumberOrOddball));
     return maglev::ProcessResult::kContinue;
   }
-  maglev::ProcessResult Process(maglev::TruncateUint32ToInt32* node,
+  maglev::ProcessResult Process(maglev::BitcastUint32ToInt32* node,
                                 const maglev::ProcessingState& state) {
     // This doesn't matter in Turboshaft: both Uint32 and Int32 are Word32.
     SetMap(node, Map(node->ValueInput()));
@@ -5452,6 +5452,17 @@ class GraphBuildingNodeProcessor {
   }
 
   maglev::ProcessResult Process(maglev::UnsafeInt32ToUint32* node,
+                                const maglev::ProcessingState& state) {
+    V<Word32> value = Map<Word32>(node->ValueInput());
+#ifdef DEBUG
+    if (v8_flags.debug_code) {
+      __ Assert(__ Int32LessThanOrEqual(0, value));
+    }
+#endif
+    SetMap(node, value);
+    return maglev::ProcessResult::kContinue;
+  }
+  maglev::ProcessResult Process(maglev::UnsafeUint32ToInt32* node,
                                 const maglev::ProcessingState& state) {
     V<Word32> value = Map<Word32>(node->ValueInput());
 #ifdef DEBUG

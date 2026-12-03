@@ -15532,7 +15532,7 @@ MaglevGraphBuilder::BranchResult MaglevGraphBuilder::BuildBranchIfToBooleanTrue(
     case ValueRepresentation::kUint32:
       // Uint32 has the same logic as Int32 when converting ToBoolean, namely
       // comparison against zero, so we can cast it and ignore the signedness.
-      node = AddNewNodeNoInputConversion<TruncateUint32ToInt32>({node});
+      node = AddNewNodeNoInputConversion<BitcastUint32ToInt32>({node});
       [[fallthrough]];
     case ValueRepresentation::kInt32:
       return reducer_.BuildBranchIfInt32ToBooleanTrue(builder, node);
