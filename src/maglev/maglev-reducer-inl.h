@@ -471,7 +471,6 @@ void MaglevReducer<BaseT>::AttachDeoptCheckpoint(NodeT* node) {
   if constexpr (NodeT::kProperties.is_deopt_checkpoint()) {
     static_assert(ReducerBaseWithEagerDeopt<BaseT>);
     DeoptFrame* top_frame = base_->GetDeoptFrameForEagerDeopt();
-    graph_->AddEagerTopFrame(top_frame);
     node->SetEagerDeoptInfo(zone(), top_frame);
   }
 }
@@ -482,7 +481,6 @@ void MaglevReducer<BaseT>::AttachEagerDeoptInfo(NodeT* node) {
   if constexpr (NodeT::kProperties.can_eager_deopt()) {
     static_assert(ReducerBaseWithEagerDeopt<BaseT>);
     DeoptFrame* top_frame = base_->GetDeoptFrameForEagerDeopt();
-    graph_->AddEagerTopFrame(top_frame);
     node->SetEagerDeoptInfo(zone(), top_frame, current_speculation_feedback_);
   }
 }
@@ -494,7 +492,6 @@ void MaglevReducer<BaseT>::AttachLazyDeoptInfo(NodeT* node) {
     static_assert(ReducerBaseWithLazyDeopt<BaseT>);
     auto [top_frame, result_location, result_size] =
         base_->GetDeoptFrameForLazyDeopt(NodeT::kProperties.can_throw());
-    graph_->AddLazyTopFrame(top_frame, result_location, result_size);
     new (node->lazy_deopt_info())
         LazyDeoptInfo(zone(), top_frame, result_location, result_size,
                       current_speculation_feedback_);

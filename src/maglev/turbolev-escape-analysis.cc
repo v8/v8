@@ -2032,19 +2032,6 @@ class FieldValuesRestorer {
 void EscapeAnalysis::ElideCandidates() {
   TRACE("\n\nEscapeAnalysis::ElideCandidates");
 
-  // This phase will update some deopt frames, thus rendering the recorded deopt
-  // frames in the graph stale. We thus clear them now.
-  // Note that we don't repopulate eager_deopt_top_frames_ and
-  // lazy_deopt_top_frames_ in the graph since the Turbolev pipeline with this
-  // escape analysis will never read this again. In particular,
-  // UnwrapDeoptFrames (which is the main place where those frames are read)
-  // doesn't handle recursive (and mutually recursive) objects, and adding
-  // support for this would add a significant cost with no obvious benefits, so
-  // we just avoid calling UnwrapDeoptFrames.
-  // TODO(dmercadier): handle recursive VirtualObjects in UnwrapDeoptFrames and
-  // start recording DeoptFrames when we create them.
-  data_.graph->ClearRecordedFrames();
-
   // The order of the processors in the following GraphMultiProcessor is
   // important:
   //

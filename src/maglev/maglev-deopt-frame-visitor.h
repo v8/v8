@@ -7,6 +7,7 @@
 
 #include <type_traits>
 
+#include "absl/container/flat_hash_set.h"
 #include "src/maglev/maglev-interpreter-frame-state.h"
 #include "src/maglev/maglev-ir.h"
 
@@ -68,6 +69,22 @@ class DeoptInfoVisitor {
     VisitSingleFrame(deopt_info->top_frame(), f);
   }
 
+  // Like ForEager/ForLazy, but deduplicates shared DeoptFrame chains (e.g.
+  // caller parent frames shared across many deopt sites inside inlined callees)
+  // for idempotent callbacks. Top-level frames without a parent skip the hash
+  // set completely so uninlined functions pay zero hash-table overhead.
+  template <typename Function>
+  static void VisitDeduplicated(
+      DeoptInfoT* deopt_info,
+      absl::flat_hash_set<const DeoptFrame*>& visited_frames, Function&& f) {
+    DeoptFrameT& top_frame = deopt_info->top_frame();
+    if (top_frame.parent() == nullptr) {
+      VisitSingleFrame(top_frame, f);
+      return;
+    }
+    VisitChainDeduplicated(top_frame, visited_frames, f);
+  }
+
  private:
   using DeoptFrameT = std::conditional_t<std::is_const_v<DeoptInfoT>,
                                          const DeoptFrame, DeoptFrame>;
@@ -80,6 +97,17 @@ class DeoptInfoVisitor {
   static void Visit(DeoptFrameT& frame, Function&& f) {
     if (frame.parent()) {
       Visit(*frame.parent(), f);
+    }
+    VisitSingleFrame(frame, f);
+  }
+
+  template <typename Function>
+  static void VisitChainDeduplicated(
+      DeoptFrameT& frame,
+      absl::flat_hash_set<const DeoptFrame*>& visited_frames, Function&& f) {
+    if (!visited_frames.insert(&frame).second) return;
+    if (frame.parent()) {
+      VisitChainDeduplicated(*frame.parent(), visited_frames, f);
     }
     VisitSingleFrame(frame, f);
   }
@@ -120,16 +148,6 @@ void LazyDeoptInfo::ForEachInput(Function&& f) {
 template <typename Function>
 void LazyDeoptInfo::ForEachInput(Function&& f) const {
   DeoptInfoVisitor<const LazyDeoptInfo>::ForLazy(this, f);
-}
-
-inline void EagerDeoptInfo::Unwrap() {
-  // The visitor automatically unwrap conversion, identities and ReturnedValues.
-  ForEachInput([&](ValueNode*) {});
-}
-
-inline void LazyDeoptInfo::Unwrap() {
-  // The visitor automatically unwrap conversion, identities and ReturnedValues.
-  ForEachInput([](ValueNode*) {});
 }
 
 }  // namespace maglev

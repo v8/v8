@@ -7,6 +7,7 @@
 
 #include <type_traits>
 
+#include "absl/container/flat_hash_set.h"
 #include "src/compiler/heap-refs.h"
 #include "src/maglev/maglev-compilation-info.h"
 #include "src/maglev/maglev-cse.h"
@@ -48,67 +49,7 @@ class RecomputePhiUseHintsProcessor {
   explicit RecomputePhiUseHintsProcessor(Zone* zone) : live_loop_phis_(zone) {}
 
   void PreProcessGraph(Graph* graph) {}
-  void PostProcessGraph(Graph* graph) {
-#ifdef DEBUG
-    // The recording below trusts the graph's top-frame sets to be exhaustive:
-    // a top frame referencing a Phi that isn't registered would be skipped,
-    // silently letting the Phi be truncated. Enforce the invariant that any
-    // unregistered top frame is Phi-free (e.g. the FunctionEntryStackCheck
-    // frame, which is never registered but has no Phis at function entry).
-    // TODO(victorgomes): Move this check to the Maglev verifier and make frame
-    // registration a global invariant (kept live across escape analysis), so it
-    // can run at every pipeline point instead of only here.
-    auto references_phi = [](const auto* deopt_info) {
-      bool found = false;
-      deopt_info->ForEachInput([&](ValueNode* input) {
-        if (input->Is<Phi>()) found = true;
-      });
-      return found;
-    };
-    for (BasicBlock* block : graph->blocks()) {
-      if (block->is_dead()) continue;
-      block->ForEachNodeAndControl([&](NodeBase* node) {
-        if (node->properties().has_eager_deopt_info()) {
-          const EagerDeoptInfo* info = node->eager_deopt_info();
-          DCHECK_IMPLIES(
-              !graph->eager_deopt_top_frames().contains(&info->top_frame()),
-              !references_phi(info));
-        }
-        if (node->properties().can_lazy_deopt()) {
-          const LazyDeoptInfo* info = node->lazy_deopt_info();
-          DCHECK_IMPLIES(
-              !graph->lazy_deopt_top_frames().contains(&info->top_frame()),
-              !references_phi(info));
-        }
-      });
-    }
-#endif  // DEBUG
-    // Record kNonTruncated for Phis referenced by deopt frames, walking the
-    // graph's deduplicated top-frame sets instead of every node's frame. This
-    // uses the non-const ForEachInput, which also unwraps the frames and moves
-    // their deopt uses onto the unwrapped nodes, which UnwrapDeoptFrames relies
-    // on. Relies on every live top frame being registered there (the loop
-    // peeler registers its cloned frames).
-    auto record_deopt_use = [](ValueNode* input) {
-      Phi* phi = input->TryCast<Phi>();
-      if (!phi) return;
-      phi->RecordUseReprHint(
-          UseRepresentationSet{UseRepresentation::kNonTruncated},
-          /*force_same_loop=*/false);
-      TRACE_PHI_USE_HINTS("updating deopt-frame use hints for "
-                          << PrintNodeLabel(phi)
-                          << ": use_reprs=" << phi->use_repr_hints());
-    };
-    for (DeoptFrame* top_frame : graph->eager_deopt_top_frames()) {
-      EagerDeoptInfo info(graph->zone(), top_frame, {});
-      info.ForEachInput(record_deopt_use);
-    }
-    for (auto [top_frame, result_location] : graph->lazy_deopt_top_frames()) {
-      LazyDeoptInfo info(graph->zone(), top_frame, result_location.first,
-                         result_location.second, {});
-      info.ForEachInput(record_deopt_use);
-    }
-  }
+  void PostProcessGraph(Graph* graph) {}
   BlockProcessResult PostProcessBasicBlock(BasicBlock* block) {
     return BlockProcessResult::kContinue;
   }
@@ -134,23 +75,25 @@ class RecomputePhiUseHintsProcessor {
   ProcessResult Process(JumpLoop* node, const ProcessingState& state) {
     BasicBlock* loop_header = node->target();
     DCHECK(loop_header->is_loop());
-    if (!loop_header->has_phi()) return ProcessResult::kContinue;
-    Phi::List& phis = *loop_header->phis();
-    for (auto it = phis.begin(); it != phis.end(); ++it) {
-      for (Input input : it->inputs()) {
-        if (!input.node()) continue;
-        if (Phi* input_phi = input.node()->TryCast<Phi>()) {
-          input_phi->RecordUseReprHint((*it)->use_repr_hints());
-          TRACE_PHI_USE_HINTS("updating use hints for "
-                              << PrintNodeLabel(input_phi)
-                              << ": use_reprs=" << input_phi->use_repr_hints()
-                              << " and same_loop_use_reprs="
-                              << input_phi->same_loop_use_repr_hints());
+    if (loop_header->has_phi()) {
+      Phi::List& phis = *loop_header->phis();
+      for (auto it = phis.begin(); it != phis.end(); ++it) {
+        for (Input input : it->inputs()) {
+          if (!input.node()) continue;
+          if (Phi* input_phi = input.node()->TryCast<Phi>()) {
+            input_phi->RecordUseReprHint((*it)->use_repr_hints());
+            TRACE_PHI_USE_HINTS("updating use hints for "
+                                << PrintNodeLabel(input_phi)
+                                << ": use_reprs=" << input_phi->use_repr_hints()
+                                << " and same_loop_use_reprs="
+                                << input_phi->same_loop_use_repr_hints());
+          }
         }
+        DCHECK(live_loop_phis_.contains(*it));
+        live_loop_phis_.erase(*it);
       }
-      DCHECK(live_loop_phis_.contains(*it));
-      live_loop_phis_.erase(*it);
     }
+    RecordDeoptUses(node);
     return ProcessResult::kContinue;
   }
 
@@ -159,6 +102,7 @@ class RecomputePhiUseHintsProcessor {
   }
 
   ProcessResult Process(CheckSmi* node, const ProcessingState& state) {
+    RecordDeoptUses(node);
     return ProcessResult::kContinue;
   }
 
@@ -176,7 +120,11 @@ class RecomputePhiUseHintsProcessor {
     }
     for (Input input : node->inputs()) {
       if (!input.node()) continue;
-      if (Phi* phi = input.node()->TryCast<Phi>()) {
+      // Follow aliases (Identity chains and single-input Phis) left by in-place
+      // overwrites (e.g. forwarded optimizer-inserted nodes that bypassed
+      // MaglevGraphOptimizer's UnwrapInputs, or CheckedSmiSizedInt32
+      // overwritten by BoundsCheckEliminationProcessor).
+      if (Phi* phi = input.node()->UnwrapAliases()->TryCast<Phi>()) {
         UseRepresentation use_repr = UseRepresentation::kTagged;
         if (node->Is<ReturnedValue>()) {
           use_repr = UseRepresentationFromValue(phi->value_representation());
@@ -206,12 +154,42 @@ class RecomputePhiUseHintsProcessor {
             << " after visiting input " << PrintNode(node));
       }
     }
-    // Deopt-frame uses are recorded in PostProcessGraph.
+    RecordDeoptUses(node);
     return ProcessResult::kContinue;
   }
 
  private:
+  void RecordDeoptInputHint(ValueNode* input) {
+    Phi* phi = input->TryCast<Phi>();
+    if (!phi) return;
+    phi->RecordUseReprHint(
+        UseRepresentationSet{UseRepresentation::kNonTruncated},
+        /*force_same_loop=*/false);
+    TRACE_PHI_USE_HINTS("updating deopt-frame use hints for "
+                        << PrintNodeLabel(phi)
+                        << ": use_reprs=" << phi->use_repr_hints());
+  }
+
+  void RecordDeoptUses(NodeBase* node) {
+    if (node->properties().has_eager_deopt_info()) {
+      EagerDeoptInfo* deopt_info = node->eager_deopt_info();
+      if (&deopt_info->top_frame() != last_eager_top_frame_) {
+        last_eager_top_frame_ = &deopt_info->top_frame();
+        DeoptInfoVisitor<EagerDeoptInfo>::VisitDeduplicated(
+            deopt_info, visited_deopt_frames_,
+            [&](ValueNode* input) { RecordDeoptInputHint(input); });
+      }
+    }
+    if (node->properties().can_lazy_deopt()) {
+      DeoptInfoVisitor<LazyDeoptInfo>::VisitDeduplicated(
+          node->lazy_deopt_info(), visited_deopt_frames_,
+          [&](ValueNode* input) { RecordDeoptInputHint(input); });
+    }
+  }
+
   ZoneAbslFlatHashSet<Phi*> live_loop_phis_;
+  absl::flat_hash_set<const DeoptFrame*> visited_deopt_frames_;
+  DeoptFrame* last_eager_top_frame_ = nullptr;
 
   constexpr UseRepresentation UseRepresentationFromValue(
       ValueRepresentation repr) {

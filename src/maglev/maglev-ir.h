@@ -1878,8 +1878,6 @@ class EagerDeoptInfo : public DeoptInfo {
   template <typename Function>
   void ForEachInput(Function&& f) const;
 
-  inline void Unwrap();
-
  private:
   DeoptimizeReason reason_ = DeoptimizeReason::kUnknown;
 };
@@ -1934,8 +1932,6 @@ class LazyDeoptInfo : public DeoptInfo {
   void ForEachInput(Function&& f);
   template <typename Function>
   void ForEachInput(Function&& f) const;
-
-  inline void Unwrap();
 
   std::tuple<DeoptFrame*, interpreter::Register, int> GetFrameForCloning() {
     return {&top_frame(), result_location_,

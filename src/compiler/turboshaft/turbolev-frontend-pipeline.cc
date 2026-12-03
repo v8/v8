@@ -343,11 +343,11 @@ struct PrePhiUntaggingPhase {
     maglev::GraphMultiProcessor<maglev::MaglevGraphOptimizer&,
                                 maglev::ReachableExceptionHandlerTracker&,
                                 maglev::RecomputeKnownNodeAspectsProcessor&,
-                                maglev::RecomputePhiUseHintsProcessor,
-                                maglev::BoundsCheckEliminationProcessor>
+                                maglev::BoundsCheckEliminationProcessor,
+                                maglev::RecomputePhiUseHintsProcessor>
         optimization_pass(optimizer, exception_handler_tracker, kna_processor,
-                          maglev::RecomputePhiUseHintsProcessor{graph->zone()},
-                          maglev::BoundsCheckEliminationProcessor{graph});
+                          maglev::BoundsCheckEliminationProcessor{graph},
+                          maglev::RecomputePhiUseHintsProcessor{graph->zone()});
     optimization_pass.ProcessGraph(graph);
 
     // Remove unreachable blocks if we have any.

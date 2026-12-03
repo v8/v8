@@ -75,8 +75,6 @@ class Graph final : public ZoneObject {
         holey_float64_constants_(zone()),
         heap_number_constants_(zone()),
         parameters_(zone()),
-        eager_deopt_top_frames_(zone()),
-        lazy_deopt_top_frames_(zone()),
         inlineable_calls_(zone()),
         peelable_loops_(zone()),
         allocations_escape_map_(zone()),
@@ -209,31 +207,6 @@ class Graph final : public ZoneObject {
   MaglevCallSiteCandidates& inlineable_calls() { return inlineable_calls_; }
 
   MaglevPeelableLoops& peelable_loops() { return peelable_loops_; }
-
-  const ZoneAbslFlatHashSet<DeoptFrame*>& eager_deopt_top_frames() const {
-    return eager_deopt_top_frames_;
-  }
-  void AddEagerTopFrame(DeoptFrame* frame) {
-    eager_deopt_top_frames_.insert(frame);
-  }
-
-  const ZoneAbslFlatHashMap<DeoptFrame*, std::pair<interpreter::Register, int>>&
-  lazy_deopt_top_frames() const {
-    return lazy_deopt_top_frames_;
-  }
-  void AddLazyTopFrame(DeoptFrame* frame, interpreter::Register result_location,
-                       int result_size) {
-    auto it = lazy_deopt_top_frames_.find(frame);
-    if (it == lazy_deopt_top_frames_.end()) {
-      lazy_deopt_top_frames_.emplace(
-          frame, std::make_pair(result_location, result_size));
-    }
-  }
-
-  void ClearRecordedFrames() {
-    eager_deopt_top_frames_.clear();
-    lazy_deopt_top_frames_.clear();
-  }
 
   void UnwrapDeoptFrames();
 
@@ -412,9 +385,6 @@ class Graph final : public ZoneObject {
   ZoneMap<uint64_t, HoleyFloat64Constant*> holey_float64_constants_;
   ZoneMap<uint64_t, HeapConstant*> heap_number_constants_;
   ZoneVector<ValueNode*> parameters_;
-  ZoneAbslFlatHashSet<DeoptFrame*> eager_deopt_top_frames_;
-  ZoneAbslFlatHashMap<DeoptFrame*, std::pair<interpreter::Register, int>>
-      lazy_deopt_top_frames_;
   MaglevCallSiteCandidates inlineable_calls_;
   MaglevPeelableLoops peelable_loops_;
   ZoneMap<InlinedAllocation*, SmallAllocationVector> allocations_escape_map_;
