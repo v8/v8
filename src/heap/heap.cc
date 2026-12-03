@@ -1346,8 +1346,8 @@ void Heap::CollectAllAvailableGarbage(GarbageCollectionReason gc_reason) {
   CompleteArrayBufferSweeping();
 
   if (gc_reason == GarbageCollectionReason::kLastResort &&
-      v8_flags.heap_snapshot_on_oom && !isolate()->has_active_deserializer()) {
-    heap_profiler()->WriteSnapshotToDiskAfterGC();
+      v8_flags.heap_snapshot_on_oom) {
+    WriteSnapshotToDiskAfterGC();
   }
 
   collection_barrier_->ResumeThreadsAwaitingCollection(
@@ -1608,9 +1608,8 @@ void Heap::CollectGarbage(
     if (v8_flags.heap_snapshot_on_gc >= 0) [[unlikely]] {
       const size_t gc_counter_filter =
           static_cast<size_t>(v8_flags.heap_snapshot_on_gc);
-      if (!isolate()->has_active_deserializer() &&
-          (gc_counter_filter == 0 || gc_counter_filter == ms_count_)) {
-        heap_profiler()->WriteSnapshotToDiskAfterGC();
+      if (gc_counter_filter == 0 || gc_counter_filter == ms_count_) {
+        WriteSnapshotToDiskAfterGC();
       }
     }
   } else {
@@ -1655,9 +1654,8 @@ void Heap::CheckHeapLimitReached() {
   if (ReachedHeapLimit()) {
     InvokeNearHeapLimitCallback();
     if (ReachedHeapLimit()) {
-      if (v8_flags.heap_snapshot_on_oom &&
-          !isolate()->has_active_deserializer()) {
-        heap_profiler()->WriteSnapshotToDiskAfterGC();
+      if (v8_flags.heap_snapshot_on_oom) {
+        WriteSnapshotToDiskAfterGC();
       }
       FatalProcessOutOfMemory("Reached heap limit");
     }
@@ -3341,9 +3339,8 @@ void Heap::CheckIneffectiveMarkCompact(size_t old_generation_size,
       consecutive_ineffective_mark_compacts_ = 0;
       return;
     }
-    if (v8_flags.heap_snapshot_on_oom &&
-        !isolate()->has_active_deserializer()) {
-      heap_profiler()->WriteSnapshotToDiskAfterGC();
+    if (v8_flags.heap_snapshot_on_oom) {
+      WriteSnapshotToDiskAfterGC();
     }
     FatalProcessOutOfMemory("Ineffective mark-compacts near heap limit");
   }
@@ -7696,6 +7693,42 @@ bool Heap::IsPendingAllocationSlow(Tagged<HeapObject> object,
   }
 
   UNREACHABLE();
+}
+
+bool Heap::HasPartiallyInitializedObjects() {
+  auto has_pending_in_isolate = [](Isolate* isolate) {
+    if (isolate->has_active_deserializer()) return true;
+    bool has_pending = false;
+    isolate->heap()->safepoint()->IterateLocalHeaps(
+        [&has_pending](LocalHeap* local_heap) {
+          if (local_heap->has_pending_object_initializations()) {
+            has_pending = true;
+          }
+        });
+    return has_pending;
+  };
+  if (has_pending_in_isolate(isolate())) return true;
+  if (isolate()->is_shared_space_isolate()) {
+    bool has_pending = false;
+    isolate()->global_safepoint()->IterateClientIsolates([&](Isolate* client) {
+      if (!has_pending && has_pending_in_isolate(client)) {
+        has_pending = true;
+      }
+    });
+    if (has_pending) return true;
+  }
+  return false;
+}
+
+void Heap::WriteSnapshotToDiskAfterGC() {
+  // Check has_active_deserializer() before entering a safepoint: this method
+  // can also be called directly from CppHeap's FatalOutOfMemoryHandlerImpl
+  // without a preceding GC, where DisallowGarbageCollection may be active
+  // during deserialization.
+  if (isolate()->has_active_deserializer()) return;
+  SafepointScope scope(isolate(), kGlobalSafepointForSharedSpaceIsolate);
+  if (HasPartiallyInitializedObjects()) return;
+  heap_profiler()->WriteSnapshotToDiskAfterGC();
 }
 
 #include "src/objects/object-macros-undef.h"

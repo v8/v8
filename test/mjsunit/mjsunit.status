@@ -2711,6 +2711,7 @@
   'regress/wasm/regress-493307331': [SKIP],
 
   # Test writes snapshot to /dev/null
+  'compiler/regress-591331365': [SKIP],
   'regress/regress-494583765' : [SKIP],
 }],
 

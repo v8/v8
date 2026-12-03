@@ -19,8 +19,8 @@
 #include "src/diagnostics/disasm.h"
 #include "src/execution/frames.h"
 #include "src/execution/isolate.h"
-#include "src/heap/heap-verifier.h"
 #include "src/heap/heap.h"
+#include "src/heap/local-heap.h"
 #include "src/numbers/conversions.h"
 #include "src/objects/arguments.h"
 #include "src/objects/bytecode-array-inl.h"
@@ -710,8 +710,9 @@ Handle<Object> TranslatedValue::GetValue() {
     //    and size (and GC-safe initial values), plus all leaf values.
     // 2. Populate the fields of all allocated objects without any further GC
     //    or layout transitions.
-    PendingObjectVerifyScope pending_verify_objects;
-    container_->EnsureObjectAllocatedAt(this, &pending_verify_objects);
+    PendingObjectInitializationScope pending_objects(
+        isolate()->main_thread_local_heap());
+    container_->EnsureObjectAllocatedAt(this, &pending_objects);
     return container_->InitializeObjectAt(this);
   }
 
@@ -2265,7 +2266,7 @@ void TranslatedState::InitializeCapturedObjectAt(
 }
 
 void TranslatedState::EnsureObjectAllocatedAt(
-    TranslatedValue* slot, PendingObjectVerifyScope* pending_verify_objects) {
+    TranslatedValue* slot, PendingObjectInitializationScope* pending_objects) {
   slot = ResolveCapturedObject(slot);
 
   if (slot->kind() == TranslatedValue::kCapturedStringConcat) {
@@ -2281,7 +2282,7 @@ void TranslatedState::EnsureObjectAllocatedAt(
     while (!worklist.empty()) {
       int index = worklist.top();
       worklist.pop();
-      EnsureCapturedObjectAllocatedAt(index, &worklist, pending_verify_objects);
+      EnsureCapturedObjectAllocatedAt(index, &worklist, pending_objects);
     }
   }
 }
@@ -2353,7 +2354,7 @@ void TranslatedState::SkipSlots(int slots_to_skip, TranslatedFrame* frame,
 
 void TranslatedState::EnsureCapturedObjectAllocatedAt(
     int object_index, std::stack<int>* worklist,
-    PendingObjectVerifyScope* pending_verify_objects) {
+    PendingObjectInitializationScope* pending_objects) {
   CHECK_LT(static_cast<size_t>(object_index), object_positions_.size());
   TranslatedState::ObjectPosition pos = object_positions_[object_index];
   int value_index = pos.value_index_;
@@ -2414,7 +2415,7 @@ void TranslatedState::EnsureCapturedObjectAllocatedAt(
                      map, instance_size, context_length, AllocationType::kOld),
                  isolate());
       slot->set_storage(storage);
-      pending_verify_objects->Add(storage);
+      pending_objects->Add(storage);
 
       // Make sure all the remaining children (after the map) are allocated.
       return EnsureChildrenAllocated(slot->GetChildrenCount() - 1, frame,
@@ -2445,7 +2446,7 @@ void TranslatedState::EnsureCapturedObjectAllocatedAt(
         Handle<HeapObject> storage = isolate()->factory()->NewFixedArrayWithMap(
             map, array_length, AllocationType::kOld);
         slot->set_storage(storage);
-        pending_verify_objects->Add(storage);
+        pending_objects->Add(storage);
       }
 
       // Make sure all the remaining children (after the map) are allocated.
@@ -2466,7 +2467,7 @@ void TranslatedState::EnsureCapturedObjectAllocatedAt(
                               args_length, {}, {}, AllocationType::kOld),
                           isolate());
       slot->set_storage(storage);
-      pending_verify_objects->Add(storage);
+      pending_objects->Add(storage);
 
       // Make sure all the remaining children (after the map) are allocated.
       return EnsureChildrenAllocated(slot->GetChildrenCount() - 1, frame,
@@ -2491,7 +2492,7 @@ void TranslatedState::EnsureCapturedObjectAllocatedAt(
         array->SetHash(PropertyArray::HashField::decode(length_or_hash));
         Handle<HeapObject> storage = indirect_handle(array, isolate());
         slot->set_storage(storage);
-        pending_verify_objects->Add(storage);
+        pending_objects->Add(storage);
       }
 
       // Make sure all the remaining children (after the map) are allocated.
@@ -2500,7 +2501,7 @@ void TranslatedState::EnsureCapturedObjectAllocatedAt(
     }
 
     default: {
-      EnsureJSObjectAllocated(slot, map, pending_verify_objects);
+      EnsureJSObjectAllocated(slot, map, pending_objects);
 
       TranslatedValue* properties_slot = frame->ValueAt(value_index);
       if (properties_slot->kind() == TranslatedValue::kCapturedObject) {
@@ -2589,7 +2590,7 @@ void TranslatedState::EnsureChildrenAllocated(int count, TranslatedFrame* frame,
 
 void TranslatedState::EnsureJSObjectAllocated(
     TranslatedValue* slot, DirectHandle<Map> map,
-    PendingObjectVerifyScope* pending_verify_objects) {
+    PendingObjectInitializationScope* pending_objects) {
   CHECK(IsJSObjectMap(*map));
   int children_count = slot->GetChildrenCount();
   CHECK_EQ(map->instance_size(), children_count * kTaggedSize);
@@ -2597,7 +2598,7 @@ void TranslatedState::EnsureJSObjectAllocated(
   Handle<JSObject> object_storage =
       isolate()->factory()->NewJSObjectForDeopt(map, AllocationType::kOld);
   slot->set_storage(object_storage);
-  pending_verify_objects->Add(object_storage);
+  pending_objects->Add(object_storage);
 }
 
 TranslatedValue* TranslatedState::GetResolvedSlot(TranslatedFrame* frame,

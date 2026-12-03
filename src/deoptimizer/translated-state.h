@@ -29,7 +29,7 @@ namespace v8 {
 namespace internal {
 
 class DeoptimizationLiteral;
-class PendingObjectVerifyScope;
+class PendingObjectInitializationScope;
 class RegisterValues;
 class TranslatedState;
 
@@ -578,18 +578,18 @@ class TranslatedState {
                                           TranslatedValue* slot);
 
   void EnsureObjectAllocatedAt(
-      TranslatedValue* slot, PendingObjectVerifyScope* pending_verify_objects);
+      TranslatedValue* slot, PendingObjectInitializationScope* pending_objects);
 
   void SkipSlots(int slots_to_skip, TranslatedFrame* frame, int* value_index);
 
   void EnsureJSObjectAllocated(
       TranslatedValue* slot, DirectHandle<Map> map,
-      PendingObjectVerifyScope* pending_verify_objects);
+      PendingObjectInitializationScope* pending_objects);
   void EnsureChildrenAllocated(int count, TranslatedFrame* frame,
                                int* value_index, std::stack<int>* worklist);
   void EnsureCapturedObjectAllocatedAt(
       int object_index, std::stack<int>* worklist,
-      PendingObjectVerifyScope* pending_verify_objects);
+      PendingObjectInitializationScope* pending_objects);
   Handle<HeapObject> InitializeObjectAt(TranslatedValue* slot);
   void InitializeCapturedObjectAt(int object_index, std::stack<int>* worklist,
                                   const DisallowGarbageCollection& no_gc);

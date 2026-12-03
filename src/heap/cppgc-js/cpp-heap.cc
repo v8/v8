@@ -244,10 +244,10 @@ void FatalOutOfMemoryHandlerImpl(const std::string& reason, SourceLocation,
   auto* cpp_heap = static_cast<v8::internal::CppHeap*>(heap);
   auto* isolate = cpp_heap->isolate();
   DCHECK_NOT_NULL(isolate);
-  if (v8_flags.heap_snapshot_on_oom && !isolate->has_active_deserializer()) {
+  if (v8_flags.heap_snapshot_on_oom) {
     cppgc::internal::ClassNameAsHeapObjectNameScope names_scope(
         cpp_heap->AsBase());
-    isolate->heap()->heap_profiler()->WriteSnapshotToDiskAfterGC();
+    isolate->heap()->WriteSnapshotToDiskAfterGC();
   }
   V8::FatalProcessOutOfMemory(isolate, reason.c_str());
 }

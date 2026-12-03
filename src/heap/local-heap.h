@@ -36,7 +36,7 @@ class HeapVerification;
 class LocalHandles;
 class MarkingBarrier;
 class MutablePage;
-class PendingObjectVerifyScope;
+class PendingObjectInitializationScope;
 class Safepoint;
 
 // Do not use this variable directly, use LocalHeap::Current() instead.
@@ -236,6 +236,10 @@ class V8_EXPORT_PRIVATE LocalHeap {
   void NotifyObjectSizeChange(Tagged<HeapObject> object, int old_size,
                               int new_size,
                               ClearRecordedSlots clear_recorded_slots);
+
+  bool has_pending_object_initializations() const {
+    return pending_object_initializations_ > 0;
+  }
 
   bool is_main_thread() const { return is_main_thread_; }
   bool is_main_thread_for(Heap* heap) const {
@@ -465,10 +469,13 @@ class V8_EXPORT_PRIVATE LocalHeap {
   Address write_barrier_mode_for_object_ = kNullAddress;
 #endif  // V8_VERIFY_WRITE_BARRIERS
 
+  int pending_object_initializations_ = 0;
+
 #ifdef VERIFY_HEAP
   CPPGC_STACK_ALLOCATED_IGNORE(
       "Registry of active scopes, pushed/popped by their ctor/dtor")
-  std::vector<PendingObjectVerifyScope*> pending_object_verify_scopes_;
+  std::vector<PendingObjectInitializationScope*>
+      pending_object_initialization_scopes_;
 #endif  // VERIFY_HEAP
 
   friend class CollectionBarrier;
@@ -479,7 +486,7 @@ class V8_EXPORT_PRIVATE LocalHeap {
   friend class IsolateSafepoint;
   friend class IsolateSafepointScope;
   friend class ParkedScope;
-  friend class PendingObjectVerifyScope;
+  friend class PendingObjectInitializationScope;
   friend class UnparkedScope;
   friend class GCRootsProviderScope;
   friend class WriteBarrierModeScope;
@@ -493,6 +500,41 @@ class V8_NODISCARD SetCurrentLocalHeapScope final {
 
  private:
   LocalHeap* saved_local_heap_;
+};
+
+// Scope for code that allocates objects directly with their final Map and
+// GC-safe placeholder slots and finishes populating their fields later
+// (e.g. deoptimizer Pass-1/Pass-2 materialization).
+//
+// While active, LocalHeap::has_pending_object_initializations() is true so
+// heap walkers requiring full object invariants (such as heap snapshot
+// generation and ObjectStatsCollector) skip walking the heap. Under
+// VERIFY_HEAP with --verify-heap, objects added via Add() have
+// Object::ObjectVerify deferred until the scope exits.
+class V8_NODISCARD V8_EXPORT_PRIVATE PendingObjectInitializationScope final {
+  V8_STACK_ALLOCATED();
+
+ public:
+  explicit PendingObjectInitializationScope(LocalHeap* local_heap);
+  ~PendingObjectInitializationScope();
+  PendingObjectInitializationScope(const PendingObjectInitializationScope&) =
+      delete;
+  PendingObjectInitializationScope& operator=(
+      const PendingObjectInitializationScope&) = delete;
+
+#ifdef VERIFY_HEAP
+  void Add(Handle<HeapObject> object);
+#else
+  void Add(Handle<HeapObject>) {}
+#endif  // VERIFY_HEAP
+
+ private:
+  LocalHeap* local_heap_;
+#ifdef VERIFY_HEAP
+  friend class HeapVerification;
+  bool verify_heap_ = false;
+  std::vector<Handle<HeapObject>> objects_;
+#endif  // VERIFY_HEAP
 };
 
 }  // namespace internal

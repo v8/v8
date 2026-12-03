@@ -884,6 +884,18 @@ class Heap final {
 
   LocalHeap* main_thread_local_heap() { return main_thread_local_heap_; }
 
+  // Must be called inside a safepoint (or global safepoint for the shared space
+  // isolate). Returns true if the heap may currently contain partially
+  // initialized objects (from deserialization or pending object initialization
+  // scopes on any LocalHeap). Heap walkers that rely on full object invariants
+  // (such as post-GC heap snapshots or ObjectStatsCollector) must not run while
+  // this is true.
+  V8_EXPORT_PRIVATE bool HasPartiallyInitializedObjects();
+
+  // Writes a heap snapshot to disk after GC unless partially initialized
+  // objects exist on the heap.
+  void WriteSnapshotToDiskAfterGC();
+
   Heap* AsHeap() { return this; }
 
   YoungPendingAllocations* young_pending_allocations() const {

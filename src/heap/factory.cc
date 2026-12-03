@@ -3575,6 +3575,9 @@ Handle<JSObject> Factory::NewSlowJSObjectFromMap(DirectHandle<Map> map) {
 
 Handle<JSObject> Factory::NewJSObjectForDeopt(DirectHandle<Map> map,
                                               AllocationType allocation) {
+  DCHECK(isolate()
+             ->main_thread_local_heap()
+             ->has_pending_object_initializations());
   DCHECK(IsJSObjectMap(*map));
   int instance_size = map->instance_size();
   DCHECK_GE(instance_size, JSObject::kHeaderSize);

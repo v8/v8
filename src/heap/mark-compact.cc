@@ -2446,10 +2446,10 @@ void MarkCompactCollector::ProcessTopOptimizedFrame(ObjectVisitor* visitor,
 
 void MarkCompactCollector::RecordObjectStats() {
   if (V8_LIKELY(!TracingFlags::is_gc_stats_enabled())) return;
-  // Cannot run during bootstrapping or deserialization due to incomplete
-  // objects.
+  // Cannot run during bootstrapping or while partially initialized objects
+  // exist on the heap (e.g. during deserialization or deoptimization).
   if (heap_->isolate()->bootstrapper()->IsActive() ||
-      heap_->isolate()->has_active_deserializer()) {
+      heap_->HasPartiallyInitializedObjects()) {
     return;
   }
   TRACE_EVENT(TRACE_GC_CATEGORIES, "V8.GC_OBJECT_DUMP_STATISTICS");

@@ -128,8 +128,9 @@ LocalHeap::~LocalHeap() {
   }
 
   DCHECK(gc_epilogue_callbacks_.IsEmpty());
+  DCHECK_EQ(pending_object_initializations_, 0);
 #ifdef VERIFY_HEAP
-  DCHECK(pending_object_verify_scopes_.empty());
+  DCHECK(pending_object_initialization_scopes_.empty());
 #endif  // VERIFY_HEAP
 }
 
@@ -528,6 +529,42 @@ void LocalHeap::NotifyObjectSizeChange(
   heap()->NotifyObjectSizeChange(object, old_size, new_size,
                                  clear_recorded_slots);
 }
+
+PendingObjectInitializationScope::PendingObjectInitializationScope(
+    LocalHeap* local_heap)
+    : local_heap_(local_heap) {
+  DCHECK_EQ(local_heap_, LocalHeap::Current());
+  ++local_heap_->pending_object_initializations_;
+#ifdef VERIFY_HEAP
+  if (v8_flags.verify_heap) {
+    verify_heap_ = true;
+    local_heap_->pending_object_initialization_scopes_.push_back(this);
+  }
+#endif  // VERIFY_HEAP
+}
+
+PendingObjectInitializationScope::~PendingObjectInitializationScope() {
+  DCHECK_EQ(local_heap_, LocalHeap::Current());
+#ifdef VERIFY_HEAP
+  if (verify_heap_) {
+    DCHECK_EQ(local_heap_->pending_object_initialization_scopes_.back(), this);
+    local_heap_->pending_object_initialization_scopes_.pop_back();
+    Isolate* isolate = local_heap_->heap()->isolate();
+    for (Handle<HeapObject> object : objects_) {
+      Object::ObjectVerify(*object, isolate);
+    }
+  }
+#endif  // VERIFY_HEAP
+  CHECK_GE(--local_heap_->pending_object_initializations_, 0);
+}
+
+#ifdef VERIFY_HEAP
+void PendingObjectInitializationScope::Add(Handle<HeapObject> object) {
+  if (verify_heap_) {
+    objects_.push_back(object);
+  }
+}
+#endif  // VERIFY_HEAP
 
 }  // namespace internal
 }  // namespace v8

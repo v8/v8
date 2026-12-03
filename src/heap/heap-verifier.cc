@@ -356,9 +356,9 @@ void HeapVerification::Verify() {
   {
     AllowHandleUsageOnAllThreads allow_all_handle_derefs;
     auto collect_pending_verify_objects = [this](LocalHeap* local_heap) {
-      for (PendingObjectVerifyScope* verify_scope :
-           local_heap->pending_object_verify_scopes_) {
-        for (Handle<HeapObject> object : verify_scope->objects_) {
+      for (PendingObjectInitializationScope* pending_scope :
+           local_heap->pending_object_initialization_scopes_) {
+        for (Handle<HeapObject> object : pending_scope->objects_) {
           pending_verify_objects_.insert(*object);
         }
       }
@@ -513,9 +513,10 @@ void HeapVerification::VerifyObject(Tagged<HeapObject> object) {
   // Verify object map.
   VerifyObjectMap(object);
 
-  // Partially initialized objects registered in PendingObjectVerifyScope
-  // (e.g. during deoptimizer Pass-1 materialization) have valid maps and
-  // outgoing pointers, while ObjectVerify is deferred until the scope exits.
+  // Partially initialized objects registered in
+  // PendingObjectInitializationScope (e.g. during deoptimizer Pass-1
+  // materialization) have valid maps and outgoing pointers, while ObjectVerify
+  // is deferred until the scope exits.
   if (V8_LIKELY(pending_verify_objects_.empty()) ||
       !pending_verify_objects_.contains(object)) {
     // The object itself should look OK.
@@ -1023,29 +1024,6 @@ void HeapVerifier::VerifySafeMapTransition(Heap* heap,
     CHECK_EQ(new_visitor.code_slot(i), old_visitor.code_slot(i));
   }
 #endif  // V8_EXTERNAL_CODE_SPACE
-}
-
-PendingObjectVerifyScope::PendingObjectVerifyScope() {
-  if (v8_flags.verify_heap) {
-    local_heap_ = LocalHeap::Current();
-    local_heap_->pending_object_verify_scopes_.push_back(this);
-  }
-}
-
-PendingObjectVerifyScope::~PendingObjectVerifyScope() {
-  if (!v8_flags.verify_heap) return;
-  DCHECK_EQ(local_heap_->pending_object_verify_scopes_.back(), this);
-  local_heap_->pending_object_verify_scopes_.pop_back();
-  Isolate* isolate = local_heap_->heap()->isolate();
-  for (Handle<HeapObject> object : objects_) {
-    Object::ObjectVerify(*object, isolate);
-  }
-}
-
-void PendingObjectVerifyScope::Add(Handle<HeapObject> object) {
-  if (v8_flags.verify_heap) {
-    objects_.push_back(object);
-  }
 }
 
 }  // namespace internal
