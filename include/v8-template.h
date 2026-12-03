@@ -33,6 +33,7 @@ class Signature;
   F(ArrayPrototype, initial_array_prototype)                  \
   F(AsyncIteratorPrototype, initial_async_iterator_prototype) \
   F(ErrorPrototype, initial_error_prototype)                  \
+  F(GlobalQueueMicrotask, global_queue_microtask_fun)         \
   F(IteratorPrototype, initial_iterator_prototype)            \
   F(MapIteratorPrototype, initial_map_iterator_prototype)     \
   F(ObjProto_valueOf, object_value_of_function)               \

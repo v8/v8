@@ -27304,6 +27304,64 @@ TEST_F(ApiTest, ObjectTemplatePerContextIntrinsics) {
   }
 }
 
+TEST_F(ApiTest, GlobalQueueMicrotaskIntrinsic) {
+  v8::Isolate* isolate = v8_isolate();
+  v8::HandleScope scope(isolate);
+
+  {
+    LocalContext default_env;
+    ExpectTrue("typeof queueMicrotask === 'undefined'");
+  }
+
+  Local<ObjectTemplate> global_template = v8::ObjectTemplate::New(isolate);
+  global_template->SetIntrinsicDataProperty(
+      v8_str("queueMicrotask"), v8::kGlobalQueueMicrotask, v8::None);
+
+  Local<FunctionTemplate> proto_holder_template =
+      v8::FunctionTemplate::New(isolate);
+  proto_holder_template->PrototypeTemplate()->SetIntrinsicDataProperty(
+      v8_str("queueMicrotask"), v8::kGlobalQueueMicrotask, v8::None);
+  global_template->Set(v8_str("ProtoHolder"), proto_holder_template);
+
+  LocalContext env1(nullptr, global_template);
+  ExpectTrue("typeof queueMicrotask === 'function'");
+  ExpectTrue("queueMicrotask.name === 'queueMicrotask'");
+  ExpectTrue("queueMicrotask.length === 1");
+  ExpectTrue(
+      "Object.getOwnPropertyDescriptor(globalThis, 'queueMicrotask')"
+      ".enumerable === true");
+  ExpectTrue(
+      "Object.getOwnPropertyDescriptor(globalThis, 'queueMicrotask')"
+      ".writable === true");
+  ExpectTrue(
+      "Object.getOwnPropertyDescriptor(globalThis, 'queueMicrotask')"
+      ".configurable === true");
+  ExpectTrue("queueMicrotask === ProtoHolder.prototype.queueMicrotask");
+  ExpectTrue(
+      "(() => { try { new queueMicrotask(() => {}); return false; } "
+      "catch (e) { return e instanceof TypeError; } })()");
+
+  isolate->SetMicrotasksPolicy(v8::MicrotasksPolicy::kExplicit);
+  CompileRun("globalThis.ran = false; queueMicrotask(() => { ran = true; });");
+  ExpectFalse("ran");
+  isolate->PerformMicrotaskCheckpoint();
+  ExpectTrue("ran");
+
+  Local<Value> qm1 = env1->Global()
+                         ->Get(env1.local(), v8_str("queueMicrotask"))
+                         .ToLocalChecked();
+  {
+    LocalContext env2(nullptr, global_template);
+    Local<Value> qm2 = env2->Global()
+                           ->Get(env2.local(), v8_str("queueMicrotask"))
+                           .ToLocalChecked();
+    CHECK_NE(*qm1, *qm2);
+    auto fn2 = i::Cast<i::JSFunction>(v8::Utils::OpenHandle(*qm2));
+    auto ctx2 = v8::Utils::OpenHandle(*env2.local());
+    CHECK_EQ(fn2->GetCreationContext().value(), *ctx2);
+  }
+}
+
 TEST_F(ApiTest, Proxy) {
   LocalContext context;
   v8::Isolate* isolate = v8_isolate();

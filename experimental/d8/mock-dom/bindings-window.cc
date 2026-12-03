@@ -17,7 +17,6 @@
 #include "experimental/d8/mock-dom/objects.h"
 #include "include/v8-container.h"
 #include "include/v8-exception.h"
-#include "include/v8-microtask-queue.h"
 #include "include/v8-primitive.h"
 #include "include/v8-promise.h"
 #include "include/v8-typed-array.h"
@@ -925,16 +924,6 @@ CALLBACK(WindowMatchMedia) {
                    EvaluateMediaQuery(query.ToUtf8(), CurrentWindow(info))));
 }
 
-CALLBACK(WindowQueueMicrotask) {
-  Isolate* isolate = info.GetIsolate();
-  if (info.Length() < 1 || !info[0]->IsFunction()) {
-    ThrowTypeError(isolate, "parameter 1 is not of type 'Function'.");
-    return;
-  }
-  isolate->GetCurrentContext()->GetMicrotaskQueue()->EnqueueMicrotask(
-      isolate, info[0].As<Function>());
-}
-
 CALLBACK(WindowReportError) {
   Isolate* isolate = info.GetIsolate();
   Local<Value> error = info.Length() ? info[0] : Undefined(isolate).As<Value>();
@@ -1226,7 +1215,7 @@ void InstallWindowMembers(Isolate* isolate) {
 
   DefineGlobalMethod(isolate, "getComputedStyle", WindowGetComputedStyle, 1);
   DefineGlobalMethod(isolate, "matchMedia", WindowMatchMedia, 1);
-  DefineGlobalMethod(isolate, "queueMicrotask", WindowQueueMicrotask, 1);
+  // queueMicrotask is installed by d8 via v8::kGlobalQueueMicrotask.
   DefineGlobalMethod(isolate, "reportError", WindowReportError, 1);
   DefineGlobalMethod(isolate, "postMessage", WindowPostMessage, 1);
   DefineGlobalMethod(isolate, "requestIdleCallback", WindowRequestIdleCallback,

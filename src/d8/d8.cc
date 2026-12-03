@@ -5191,6 +5191,9 @@ Local<ObjectTemplate> Shell::CreateGlobalTemplate(Isolate* isolate) {
                        FunctionTemplate::New(isolate, RequestAnimationFrame));
   global_template->Set(isolate, "cancelAnimationFrame",
                        FunctionTemplate::New(isolate, ClearTimeout));
+  global_template->SetIntrinsicDataProperty(
+      String::NewFromUtf8Literal(isolate, "queueMicrotask"),
+      v8::kGlobalQueueMicrotask, v8::None);
 
   // Some Emscripten-generated code tries to call 'quit', which in turn would
   // call C's exit(). This would lead to memory leaks, because there is no way

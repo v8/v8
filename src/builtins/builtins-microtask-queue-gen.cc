@@ -830,17 +830,82 @@ TF_BUILTIN(GlobalQueueMicrotask, MicrotaskQueueBuiltinsAssembler) {
 
   Label callback_is_not_callable(this, Label::kDeferred);
   GotoIf(TaggedIsSmi(callback), &callback_is_not_callable);
-  GotoIfNot(IsCallable(CAST(callback)), &callback_is_not_callable);
+  TNode<Map> callback_map = LoadMap(CAST(callback));
+  GotoIfNot(IsCallableMap(callback_map), &callback_is_not_callable);
 
-  // Use the callback's context as the microtask context, per
-  // https://webidl.spec.whatwg.org/#js-invoking-callback-functions
-  // specifically, getting the "associated realm" of the callback. Per-spec,
-  // this is underspecified for non-platform objects, but for function objects
-  // we're expected to use the [[Realm]] slot (which is the creation context),
-  // and we can do the same for other incoming callbacks.
-  Label callback_has_no_context(this, Label::kDeferred);
-  TNode<NativeContext> callback_context =
-      GetCreationContext(CAST(callback), &callback_has_no_context);
+  // Use the callback's realm as the microtask context, per
+  // https://webidl.spec.whatwg.org/#js-invoking-callback-functions.
+  // Fast path for JSFunctions; defer unwrapping proxies, bound functions, and
+  // other callable receivers.
+  TVARIABLE(NativeContext, var_callback_context);
+  Label slow_realm(this, Label::kDeferred);
+  Label use_current_context(this, Label::kDeferred);
+  Label got_context(this);
+
+  TNode<Uint16T> callback_instance_type = LoadMapInstanceType(callback_map);
+  GotoIfNot(IsJSFunctionInstanceType(callback_instance_type), &slow_realm);
+  var_callback_context =
+      GetCreationContextFromMap(callback_map, &use_current_context);
+  Goto(&got_context);
+
+  BIND(&slow_realm);
+  {
+    TVARIABLE(JSReceiver, var_current, CAST(callback));
+    Label loop(this, &var_current);
+    Label if_proxy(this), if_bound_function(this);
+    Goto(&loop);
+
+    BIND(&loop);
+    {
+      TNode<Map> current_map = LoadMap(var_current.value());
+      // Bail out if unwrapping reached a non-callable object (e.g. a detached
+      // callable JSGlobalProxy or corrupted proxy target).
+      GotoIfNot(IsCallableMap(current_map), &use_current_context);
+      TNode<Uint16T> instance_type = LoadMapInstanceType(current_map);
+      GotoIf(InstanceTypeEqual(instance_type, JS_PROXY_TYPE), &if_proxy);
+      GotoIf(InstanceTypeEqual(instance_type, JS_BOUND_FUNCTION_TYPE),
+             &if_bound_function);
+      // For JSFunction, JSWrappedFunction, and callable API objects, use the
+      // object's own creation context (do not unwrap JSWrappedFunction across
+      // ShadowRealm boundaries). Contextless maps (e.g. remote/detached
+      // objects) fall back to the current context.
+      var_callback_context =
+          GetCreationContextFromMap(current_map, &use_current_context);
+      Goto(&got_context);
+    }
+
+    BIND(&if_proxy);
+    {
+      TNode<JSProxy> proxy = CAST(var_current.value());
+      TNode<HeapObject> handler =
+          CAST(LoadObjectField(proxy, offsetof(JSProxy, handler_)));
+      // Revoked proxy: fall back to the current native context; invoking it
+      // during the microtask checkpoint will throw a TypeError.
+      GotoIfNot(IsJSReceiver(handler), &use_current_context);
+      TNode<HeapObject> target =
+          CAST(LoadObjectField(proxy, offsetof(JSProxy, target_)));
+      GotoIfNot(IsJSReceiver(target), &use_current_context);
+      var_current = CAST(target);
+      Goto(&loop);
+    }
+
+    BIND(&if_bound_function);
+    {
+      TNode<JSBoundFunction> bound = CAST(var_current.value());
+      var_current = CAST(LoadObjectField(
+          bound, offsetof(JSBoundFunction, bound_target_function_)));
+      Goto(&loop);
+    }
+  }
+
+  BIND(&use_current_context);
+  {
+    var_callback_context = LoadNativeContext(context);
+    Goto(&got_context);
+  }
+
+  BIND(&got_context);
+  TNode<NativeContext> callback_context = var_callback_context.value();
 
   TNode<CallableTask> microtask = TNode<CallableTask>::UncheckedCast(
       AllocateInNewSpace(sizeof(CallableTask)));
@@ -860,10 +925,6 @@ TF_BUILTIN(GlobalQueueMicrotask, MicrotaskQueueBuiltinsAssembler) {
 
   BIND(&callback_is_not_callable);
   ThrowTypeError(context, MessageTemplate::kNotCallable, callback);
-
-  BIND(&callback_has_no_context);
-  // Callables should always have a creation context.
-  Unreachable();
 }
 
 TF_BUILTIN(RunMicrotasks, MicrotaskQueueBuiltinsAssembler) {
