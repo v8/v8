@@ -901,7 +901,8 @@ Type JSWasmCallNode::TypeForWasmReturnKind(wasm::ValueKind kind) {
   V(StoreMessage, Operator::kNoRead | Operator::kNoThrow, 1, 0)          \
   V(GeneratorRestoreContinuation, Operator::kNoThrow, 1, 1)              \
   V(GeneratorRestoreContextNoCell, Operator::kNoThrow, 1, 1)             \
-  V(GeneratorRestoreInputOrDebugPos, Operator::kNoThrow, 1, 1)           \
+  /* Clears input_ to undefined; must NOT have kNoWrite. */              \
+  V(GeneratorRestoreInput, Operator::kNoThrow, 1, 1)                     \
   V(Debugger, Operator::kNoProperties, 0, 0)                             \
   V(FulfillPromise, Operator::kNoDeopt | Operator::kNoThrow, 2, 1)       \
   V(PerformPromiseThen, Operator::kNoDeopt | Operator::kNoThrow, 4, 1)   \
@@ -1280,7 +1281,7 @@ const Operator* JSOperatorBuilder::GeneratorStore(int register_count) {
   return zone()->New<Operator1<int>>(                   // --
       IrOpcode::kJSGeneratorStore, Operator::kNoThrow,  // opcode
       "JSGeneratorStore",                               // name
-      3 + register_count, 1, 1, 0, 1, 0,                // counts
+      2 + register_count, 1, 1, 0, 1, 0,                // counts
       register_count);                                  // parameter
 }
 

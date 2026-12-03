@@ -8,7 +8,7 @@
 // GeneratorPrototypeNext into direct calls to ResumeGeneratorTrampoline,
 // bypassing the builtin's prologue interrupt check. If execution is
 // terminated before SwitchOnGeneratorState runs, the generator remains
-// suspended with input_or_debug_pos_ overwritten by the resume value.
+// suspended with input_ overwritten by the resume value.
 // Inspecting the suspended generator's scopes exercises
 // JSGeneratorObject::source_position() -> code_offset().
 

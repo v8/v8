@@ -2527,7 +2527,6 @@ Reduction JSTypedLowering::ReduceJSGeneratorStore(Node* node) {
   DCHECK_EQ(IrOpcode::kJSGeneratorStore, node->opcode());
   Node* generator = NodeProperties::GetValueInput(node, 0);
   Node* continuation = NodeProperties::GetValueInput(node, 1);
-  Node* offset = NodeProperties::GetValueInput(node, 2);
   Node* context = NodeProperties::GetContextInput(node);
   Node* effect = NodeProperties::GetEffectInput(node);
   Node* control = NodeProperties::GetControlInput(node);
@@ -2538,14 +2537,12 @@ Reduction JSTypedLowering::ReduceJSGeneratorStore(Node* node) {
   FieldAccess context_field = AccessBuilder::ForJSGeneratorObjectContext();
   FieldAccess continuation_field =
       AccessBuilder::ForJSGeneratorObjectContinuation();
-  FieldAccess input_or_debug_pos_field =
-      AccessBuilder::ForJSGeneratorObjectInputOrDebugPos();
 
   Node* array = effect = graph()->NewNode(simplified()->LoadField(array_field),
                                           generator, effect, control);
 
   for (int i = 0; i < value_count; ++i) {
-    Node* value = NodeProperties::GetValueInput(node, 3 + i);
+    Node* value = NodeProperties::GetValueInput(node, 2 + i);
     if (value != jsgraph()->OptimizedOutConstant()) {
       effect = graph()->NewNode(
           simplified()->StoreField(AccessBuilder::ForFixedArraySlot(i)), array,
@@ -2557,8 +2554,6 @@ Reduction JSTypedLowering::ReduceJSGeneratorStore(Node* node) {
                             context, effect, control);
   effect = graph()->NewNode(simplified()->StoreField(continuation_field),
                             generator, continuation, effect, control);
-  effect = graph()->NewNode(simplified()->StoreField(input_or_debug_pos_field),
-                            generator, offset, effect, control);
 
   ReplaceWithValue(node, effect, effect, control);
   return Changed(effect);
@@ -2622,20 +2617,23 @@ Reduction JSTypedLowering::ReduceJSGeneratorRestoreRegister(Node* node) {
   return Changed(element);
 }
 
-Reduction JSTypedLowering::ReduceJSGeneratorRestoreInputOrDebugPos(Node* node) {
-  DCHECK_EQ(IrOpcode::kJSGeneratorRestoreInputOrDebugPos, node->opcode());
+Reduction JSTypedLowering::ReduceJSGeneratorRestoreInput(Node* node) {
+  DCHECK_EQ(IrOpcode::kJSGeneratorRestoreInput, node->opcode());
+  Node* generator = NodeProperties::GetValueInput(node, 0);
+  Node* effect = NodeProperties::GetEffectInput(node);
+  Node* control = NodeProperties::GetControlInput(node);
 
-  FieldAccess input_or_debug_pos_field =
-      AccessBuilder::ForJSGeneratorObjectInputOrDebugPos();
-  const Operator* new_op = simplified()->LoadField(input_or_debug_pos_field);
+  // All callers of ResumeGeneratorTrampoline pass JS values (and this clear
+  // stores undefined), so ForJSGeneratorObjectInput()'s Type::NonInternal()
+  // holds. SimplifiedLowering elides the write barrier for UndefinedConstant.
+  FieldAccess input_field = AccessBuilder::ForJSGeneratorObjectInput();
+  Node* input = effect = graph()->NewNode(simplified()->LoadField(input_field),
+                                          generator, effect, control);
+  effect = graph()->NewNode(simplified()->StoreField(input_field), generator,
+                            jsgraph()->UndefinedConstant(), effect, control);
 
-  // Mutate the node in-place.
-  DCHECK(OperatorProperties::HasContextInput(node->op()));
-  DCHECK(!OperatorProperties::HasContextInput(new_op));
-  node->RemoveInput(NodeProperties::FirstContextIndex(node));
-
-  NodeProperties::ChangeOp(node, new_op);
-  return Changed(node);
+  ReplaceWithValue(node, input, effect, control);
+  return Changed(input);
 }
 
 Reduction JSTypedLowering::ReduceObjectIsArray(Node* node) {
@@ -3128,8 +3126,8 @@ Reduction JSTypedLowering::Reduce(Node* node) {
       return ReduceJSGeneratorRestoreContextNoCell(node);
     case IrOpcode::kJSGeneratorRestoreRegister:
       return ReduceJSGeneratorRestoreRegister(node);
-    case IrOpcode::kJSGeneratorRestoreInputOrDebugPos:
-      return ReduceJSGeneratorRestoreInputOrDebugPos(node);
+    case IrOpcode::kJSGeneratorRestoreInput:
+      return ReduceJSGeneratorRestoreInput(node);
     case IrOpcode::kJSObjectIsArray:
       return ReduceObjectIsArray(node);
     case IrOpcode::kJSParseInt:

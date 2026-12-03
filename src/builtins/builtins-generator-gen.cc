@@ -202,14 +202,6 @@ TF_BUILTIN(SuspendGeneratorBaseline, GeneratorBuiltinsAssembler) {
   auto parameter_count = LoadParameterCountWithoutReceiverFromBaseline();
   auto suspend_id = SmiTag(UncheckedParameter<IntPtrT>(Descriptor::kSuspendId));
   StoreJSGeneratorObjectContinuation(generator, suspend_id);
-  // Store the bytecode offset in the [input_or_debug_pos] field, to be used by
-  // the inspector.
-  auto bytecode_offset =
-      SmiTag(UncheckedParameter<IntPtrT>(Descriptor::kBytecodeOffset));
-  // Avoid the write barrier by using the generic helper.
-  StoreObjectFieldNoWriteBarrier(
-      generator, offsetof(JSGeneratorObject, input_or_debug_pos_),
-      bytecode_offset);
 
   TNode<FixedArray> parameters_and_registers =
       LoadJSGeneratorObjectParametersAndRegisters(generator);
@@ -286,7 +278,10 @@ TF_BUILTIN(ResumeGeneratorBaseline, GeneratorBuiltinsAssembler) {
       },
       1, kNoLoopUnrolling, IndexAdvanceMode::kPost);
 
-  Return(LoadJSGeneratorObjectInputOrDebugPos(generator));
+  TNode<JSAny> input = LoadJSGeneratorObjectInput(generator);
+  StoreObjectFieldRoot(generator, offsetof(JSGeneratorObject, input_),
+                       RootIndex::kUndefinedValue);
+  Return(input);
 }
 
 TF_BUILTIN(ResumeGeneratorTrampoline_WithCatch, GeneratorBuiltinsAssembler) {

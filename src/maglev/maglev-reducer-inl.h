@@ -6924,7 +6924,7 @@ VirtualObject* MaglevReducer<BaseT>::CreateJSGeneratorObject(
   vobj->set(offsetof(JSGeneratorObject, context_), context);
   vobj->set(offsetof(JSGeneratorObject, function_), closure);
   vobj->set(offsetof(JSGeneratorObject, receiver_), receiver);
-  vobj->set(offsetof(JSGeneratorObject, input_or_debug_pos_),
+  vobj->set(offsetof(JSGeneratorObject, input_),
             GetRootConstant(RootIndex::kUndefinedValue));
   vobj->set(offsetof(JSGeneratorObject, resume_mode_),
             GetInt32Constant(JSGeneratorObject::kNext));
@@ -6965,7 +6965,7 @@ VirtualObject* MaglevReducer<BaseT>::CreateJSAsyncFunctionObject(
   vobj->set(offsetof(JSAsyncFunctionObject, context_), context);
   vobj->set(offsetof(JSAsyncFunctionObject, function_), closure);
   vobj->set(offsetof(JSAsyncFunctionObject, receiver_), receiver);
-  vobj->set(offsetof(JSAsyncFunctionObject, input_or_debug_pos_),
+  vobj->set(offsetof(JSAsyncFunctionObject, input_),
             GetRootConstant(RootIndex::kUndefinedValue));
   vobj->set(offsetof(JSAsyncFunctionObject, resume_mode_),
             GetInt32Constant(JSGeneratorObject::kNext));

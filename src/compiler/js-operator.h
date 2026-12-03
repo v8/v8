@@ -1214,7 +1214,7 @@ class V8_EXPORT_PRIVATE JSOperatorBuilder final
 
   // Used to implement Ignition's ResumeGenerator bytecode.
   const Operator* GeneratorRestoreRegister(int index);
-  const Operator* GeneratorRestoreInputOrDebugPos();
+  const Operator* GeneratorRestoreInput();
 
   const Operator* StackCheck(StackCheckKind kind);
   const Operator* Debugger();

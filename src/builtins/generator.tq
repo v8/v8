@@ -102,11 +102,9 @@ CallResumeGeneratorTrampolineAndCatchImpl<T : type extends JSGeneratorObject>(
     @if(DEBUG) {
       AssertIsStackOverflowError(context, e);
     }
-    // Close the generator before rejecting so that input_or_debug_pos_ (which
-    // ResumeGeneratorTrampoline already overwrote with the resume value) is
-    // not left holding a non-Smi value while the generator appears suspended,
-    // and so subsequent requests in an async generator queue see a closed
-    // generator.
+    // Close the generator before rejecting so that it is not left appearing
+    // suspended, and so subsequent requests in an async generator queue see a
+    // closed generator.
     generator.continuation = SmiConstant(kGeneratorClosed);
     RejectAsyncResumeException<T>(context, generator, e);
   }

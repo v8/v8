@@ -1182,7 +1182,7 @@ void JSGenericLowering::LowerJSGeneratorRestoreContextNoCell(Node* node) {
   UNREACHABLE();  // Eliminated in typed lowering.
 }
 
-void JSGenericLowering::LowerJSGeneratorRestoreInputOrDebugPos(Node* node) {
+void JSGenericLowering::LowerJSGeneratorRestoreInput(Node* node) {
   UNREACHABLE();  // Eliminated in typed lowering.
 }
 

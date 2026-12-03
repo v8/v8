@@ -3413,12 +3413,9 @@ void BaselineCompiler::VisitSuspendGenerator() {
   {
     SaveAccumulatorScope accumulator_scope(this, &basm_);
 
-    int bytecode_offset =
-        BytecodeArray::kHeaderSize + iterator().current_offset();
     CallBuiltin<Builtin::kSuspendGeneratorBaseline>(
         generator_object,
-        static_cast<int>(Uint(3)),  // suspend_id
-        bytecode_offset,
+        static_cast<int>(Uint(3)),            // suspend_id
         static_cast<int>(RegisterCount(2)));  // register_count
   }
   int parameter_count = bytecode_->parameter_count();

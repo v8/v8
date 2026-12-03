@@ -5938,9 +5938,6 @@ void GeneratorStore::GenerateCode(MaglevAssembler* masm,
   __ StoreTaggedSignedField(generator,
                             offsetof(JSGeneratorObject, continuation_),
                             Smi::FromInt(suspend_id()));
-  __ StoreTaggedSignedField(generator,
-                            offsetof(JSGeneratorObject, input_or_debug_pos_),
-                            Smi::FromInt(bytecode_offset()));
 
   if (store_context()) {
     // Use WriteBarrierDescriptor::SlotAddressRegister() as the scratch

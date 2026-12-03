@@ -836,16 +836,16 @@ void Builtins::Generate_ResumeGeneratorTrampoline(MacroAssembler* masm) {
   // -----------------------------------
 
   // Store input value into generator object.
-  __ StoreTaggedField(
-      FieldOperand(rdx, offsetof(JSGeneratorObject, input_or_debug_pos_)), rax);
+  __ StoreTaggedField(FieldOperand(rdx, offsetof(JSGeneratorObject, input_)),
+                      rax);
   Register object = WriteBarrierDescriptor::ObjectRegister();
   __ Move(object, rdx);
   // 16-byte stack alignment: this builtin is frameless and callers call it with
   // an aligned rsp, so the single return address slot leaves rsp at 8 mod 16.
   // Pad it for the RecordWrite builtin call.
   if constexpr (ShouldPadArguments(1)) __ PushTaggedStackPadding();
-  __ RecordWriteField(object, offsetof(JSGeneratorObject, input_or_debug_pos_),
-                      rax, WriteBarrierDescriptor::SlotAddressRegister(),
+  __ RecordWriteField(object, offsetof(JSGeneratorObject, input_), rax,
+                      WriteBarrierDescriptor::SlotAddressRegister(),
                       SaveFPRegsMode::kIgnore);
   if constexpr (ShouldPadArguments(1)) __ DropStackPadding();
   // Check that rdx is still valid, RecordWrite might have clobbered it.

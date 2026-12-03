@@ -16148,9 +16148,6 @@ ReduceResult MaglevGraphBuilder::VisitSuspendGenerator() {
     return reducer_.BuildAbort(AbortReason::kUnreachable);
   }
 
-  int debug_pos_offset = iterator_.current_offset() +
-                         (BytecodeArray::kHeaderSize - kHeapObjectTag);
-
   // Slot layout is all parameters followed by all registers. Unassigned
   // parameters and dead registers already hold the right value in the
   // generator object, so they are passed as optimized out.
@@ -16194,7 +16191,7 @@ ReduceResult MaglevGraphBuilder::VisitSuspendGenerator() {
         }
         return ReduceResult::Done();
       },
-      context, generator, suspend_id, debug_pos_offset));
+      context, generator, suspend_id));
 
   if (is_inline()) {
     // All inlined function returns instead jump to one past the end of the
@@ -16312,8 +16309,18 @@ ReduceResult MaglevGraphBuilder::VisitResumeGenerator() {
       }
     }
   }
-  return SetAccumulator(BuildLoadTaggedField(
-      generator, offsetof(JSGeneratorObject, input_or_debug_pos_)));
+  // Destructively load and clear input_ so it is not kept alive artificially.
+  // Sound because BuildStoreTaggedFieldNoWriteBarrier invalidates the cached
+  // checkpointed frame and nothing remaining in VisitResumeGenerator can deopt.
+  ValueNode* input;
+  GET_VALUE_OR_ABORT(
+      input,
+      BuildLoadTaggedField(generator, offsetof(JSGeneratorObject, input_)));
+  RETURN_IF_ABORT(BuildStoreTaggedFieldNoWriteBarrier(
+      generator, GetRootConstant(RootIndex::kUndefinedValue),
+      offsetof(JSGeneratorObject, input_), StoreTaggedMode::kDefault));
+  SetAccumulator(input);
+  return ReduceResult::Done();
 }
 
 MaybeReduceResult MaglevGraphBuilder::TryReduceGetIterator(

@@ -959,12 +959,7 @@ void JSGeneratorObject::JSGeneratorObjectPrint(std::ostream& os) {
   os << "\n - function: " << Brief(function());
   os << "\n - context: " << Brief(context());
   os << "\n - receiver: " << Brief(receiver());
-  if (is_executing() || is_closed()) {
-    os << "\n - input: " << Brief(input_or_debug_pos());
-  } else {
-    DCHECK(is_suspended());
-    os << "\n - debug pos: " << Brief(input_or_debug_pos());
-  }
+  os << "\n - input: " << Brief(input());
   const char* mode = "(invalid)";
   switch (static_cast<ResumeMode>(resume_mode())) {
     case kNext:

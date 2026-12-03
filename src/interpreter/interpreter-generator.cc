@@ -3538,9 +3538,8 @@ IGNITION_HANDLER(Illegal, InterpreterAssembler) { AbortWithSandboxViolation(); }
 // <suspend_id>
 //
 // Stores the parameters and the register file in the generator. Also stores
-// the current context, |suspend_id|, and the current bytecode offset
-// (for debugging purposes) into the generator. Then, returns the value
-// in the accumulator.
+// the current context and |suspend_id| into the generator. Then, returns the
+// value in the accumulator.
 IGNITION_HANDLER(SuspendGenerator, InterpreterAssembler) {
   TNode<JSGeneratorObject> generator = CAST(LoadRegisterAtOperandIndex(0));
   TNode<FixedArray> array = CAST(LoadObjectField(
@@ -3553,12 +3552,6 @@ IGNITION_HANDLER(SuspendGenerator, InterpreterAssembler) {
   StoreObjectField(generator, offsetof(JSGeneratorObject, context_), context);
   StoreObjectField(generator, offsetof(JSGeneratorObject, continuation_),
                    suspend_id);
-
-  // Store the bytecode offset in the [input_or_debug_pos] field, to be used by
-  // the inspector.
-  TNode<Smi> offset = SmiTag(BytecodeOffset());
-  StoreObjectField(generator, offsetof(JSGeneratorObject, input_or_debug_pos_),
-                   offset);
 
   Return(GetAccumulator());
 }
@@ -3612,8 +3605,8 @@ IGNITION_HANDLER(SwitchOnGeneratorState, InterpreterAssembler) {
 
 // ResumeGenerator <generator> <first output register> <register count>
 //
-// Imports the register file stored in the generator and marks the generator
-// state as executing.
+// Imports the register file stored in the generator, loads the resume input
+// into the accumulator, and clears the generator's input slot to undefined.
 IGNITION_HANDLER(ResumeGenerator, InterpreterAssembler) {
   TNode<JSGeneratorObject> generator = CAST(LoadRegisterAtOperandIndex(0));
   RegListNodePair registers = GetRegisterListAtOperandIndex(1);
@@ -3623,9 +3616,13 @@ IGNITION_HANDLER(ResumeGenerator, InterpreterAssembler) {
           generator, offsetof(JSGeneratorObject, parameters_and_registers_))),
       registers);
 
-  // Return the generator's input_or_debug_pos in the accumulator.
-  SetAccumulator(LoadObjectField(
-      generator, offsetof(JSGeneratorObject, input_or_debug_pos_)));
+  // Return the generator's input in the accumulator and clear it so it is not
+  // kept alive artificially.
+  TNode<Object> input =
+      LoadObjectField(generator, offsetof(JSGeneratorObject, input_));
+  StoreObjectFieldRoot(generator, offsetof(JSGeneratorObject, input_),
+                       RootIndex::kUndefinedValue);
+  SetAccumulator(input);
 
   Dispatch();
 }

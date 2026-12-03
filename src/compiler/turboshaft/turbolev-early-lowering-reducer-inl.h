@@ -448,7 +448,7 @@ class TurbolevEarlyLoweringReducer : public StringMapChecksReducer<Next> {
 
   void GeneratorStore(V<Context> context, V<JSGeneratorObject> generator,
                       base::SmallVector<OpIndex, 32> parameters_and_registers,
-                      int suspend_id, int bytecode_offset) {
+                      int suspend_id) {
     V<FixedArray> array = __ template LoadTaggedField<FixedArray>(
         generator, offsetof(JSGeneratorObject, parameters_and_registers_));
     for (int i = 0; static_cast<size_t>(i) < parameters_and_registers.size();
@@ -466,10 +466,6 @@ class TurbolevEarlyLoweringReducer : public StringMapChecksReducer<Next> {
              StoreOp::Kind::TaggedBase(), MemoryRepresentation::TaggedSigned(),
              WriteBarrierKind::kNoWriteBarrier,
              offsetof(JSGeneratorObject, continuation_));
-    __ Store(generator, __ SmiConstant(Smi::FromInt(bytecode_offset)),
-             StoreOp::Kind::TaggedBase(), MemoryRepresentation::TaggedSigned(),
-             WriteBarrierKind::kNoWriteBarrier,
-             offsetof(JSGeneratorObject, input_or_debug_pos_));
 
     // An optimized out context is known to already be in the generator.
     if (!__ matcher().MatchRootConstant(context, RootIndex::kOptimizedOut,

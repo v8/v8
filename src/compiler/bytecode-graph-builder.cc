@@ -4064,12 +4064,6 @@ void BytecodeGraphBuilder::VisitSuspendGenerator() {
   Node* suspend_id = jsgraph()->SmiConstant(
       bytecode_iterator().GetUnsignedImmediateOperand(3));
 
-  // The offsets used by the bytecode iterator are relative to a different base
-  // than what is used in the interpreter, hence the addition.
-  Node* offset =
-      jsgraph()->ConstantNoHole(bytecode_iterator().current_offset() +
-                                (BytecodeArray::kHeaderSize - kHeapObjectTag));
-
   const BytecodeLivenessState* liveness = bytecode_analysis().GetInLivenessFor(
       bytecode_iterator().current_offset());
 
@@ -4077,17 +4071,16 @@ void BytecodeGraphBuilder::VisitSuspendGenerator() {
   // are live.
   // TODO(leszeks): We could get this count from liveness rather than the
   // register list.
-  int value_input_count = 3 + parameter_count_without_receiver + register_count;
+  int value_input_count = 2 + parameter_count_without_receiver + register_count;
 
   Node** value_inputs = local_zone()->AllocateArray<Node*>(value_input_count);
   value_inputs[0] = generator;
   value_inputs[1] = suspend_id;
-  value_inputs[2] = offset;
 
   int count_written = 0;
   // Store the parameters.
   for (int i = 0; i < parameter_count_without_receiver; i++) {
-    value_inputs[3 + count_written++] =
+    value_inputs[2 + count_written++] =
         environment()->LookupRegister(bytecode_iterator().GetParameter(i));
   }
 
@@ -4097,9 +4090,9 @@ void BytecodeGraphBuilder::VisitSuspendGenerator() {
       int index_in_parameters_and_registers =
           parameter_count_without_receiver + i;
       while (count_written < index_in_parameters_and_registers) {
-        value_inputs[3 + count_written++] = jsgraph()->OptimizedOutConstant();
+        value_inputs[2 + count_written++] = jsgraph()->OptimizedOutConstant();
       }
-      value_inputs[3 + count_written++] =
+      value_inputs[2 + count_written++] =
           environment()->LookupRegister(interpreter::Register(i));
       DCHECK_EQ(count_written, index_in_parameters_and_registers + 1);
     }
@@ -4107,7 +4100,7 @@ void BytecodeGraphBuilder::VisitSuspendGenerator() {
 
   // Use the actual written count rather than the register count to create the
   // node.
-  MakeNode(javascript()->GeneratorStore(count_written), 3 + count_written,
+  MakeNode(javascript()->GeneratorStore(count_written), 2 + count_written,
            value_inputs, false);
 
   // TODO(leszeks): This over-approximates the liveness at exit, only the
@@ -4211,10 +4204,9 @@ void BytecodeGraphBuilder::VisitResumeGenerator() {
     }
   }
 
-  // Update the accumulator with the generator's input_or_debug_pos.
-  Node* input_or_debug_pos =
-      NewNode(javascript()->GeneratorRestoreInputOrDebugPos(), generator);
-  environment()->BindAccumulator(input_or_debug_pos);
+  // Update the accumulator with the generator's input.
+  Node* input = NewNode(javascript()->GeneratorRestoreInput(), generator);
+  environment()->BindAccumulator(input);
 }
 
 void BytecodeGraphBuilder::VisitWide() {

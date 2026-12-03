@@ -6459,7 +6459,7 @@ void BytecodeGenerator::BuildSuspendPoint(int position) {
   builder()->Bind(generator_jump_table_, suspend_id);
 
   // Clobbers all registers and sets the accumulator to the
-  // [[input_or_debug_pos]] slot of the generator object.
+  // [[input]] slot of the generator object.
   builder()->ResumeGenerator(generator_object(), registers);
 }
 

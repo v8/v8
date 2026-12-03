@@ -445,9 +445,9 @@ void Builtins::Generate_ResumeGeneratorTrampoline(MacroAssembler* masm) {
   // -----------------------------------
 
   // Store input value into generator object.
-  __ StoreTaggedField(x0, FieldMemOperand(x1, offsetof(JSGeneratorObject,
-                                                       input_or_debug_pos_)));
-  __ RecordWriteField(x1, offsetof(JSGeneratorObject, input_or_debug_pos_), x0,
+  __ StoreTaggedField(x0,
+                      FieldMemOperand(x1, offsetof(JSGeneratorObject, input_)));
+  __ RecordWriteField(x1, offsetof(JSGeneratorObject, input_), x0,
                       kLRHasNotBeenSaved, SaveFPRegsMode::kIgnore);
   // Check that x1 is still valid, RecordWrite might have clobbered it.
   __ AssertGeneratorObject(x1);

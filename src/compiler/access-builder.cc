@@ -410,12 +410,12 @@ FieldAccess AccessBuilder::ForJSGeneratorObjectContinuation() {
 }
 
 // static
-FieldAccess AccessBuilder::ForJSGeneratorObjectInputOrDebugPos() {
+FieldAccess AccessBuilder::ForJSGeneratorObjectInput() {
   FieldAccess access = {
-      kTaggedBase,         offsetof(JSGeneratorObject, input_or_debug_pos_),
+      kTaggedBase,         offsetof(JSGeneratorObject, input_),
       Handle<Name>(),      OptionalMapRef(),
       Type::NonInternal(), MachineType::AnyTagged(),
-      kFullWriteBarrier,   "JSGeneratorObjectInputOrDebugPos"};
+      kFullWriteBarrier,   "JSGeneratorObjectInput"};
   return access;
 }
 

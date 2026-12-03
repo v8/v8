@@ -2231,7 +2231,7 @@ Type Typer::Visitor::TypeJSGeneratorRestoreRegister(Node* node) {
   return Type::Any();
 }
 
-Type Typer::Visitor::TypeJSGeneratorRestoreInputOrDebugPos(Node* node) {
+Type Typer::Visitor::TypeJSGeneratorRestoreInput(Node* node) {
   return Type::Any();
 }
 

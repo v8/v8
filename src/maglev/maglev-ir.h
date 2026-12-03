@@ -5087,10 +5087,8 @@ class GeneratorStore : public VarargsNodeT<2, GeneratorStore> {
   // This ctor is used when for variable input counts.
   // Inputs must be initialized manually.
   GeneratorStore(uint64_t bitfield, ValueNode* context, ValueNode* generator,
-                 int suspend_id, int bytecode_offset)
-      : Base(bitfield),
-        suspend_id_(suspend_id),
-        bytecode_offset_(bytecode_offset) {
+                 int suspend_id)
+      : Base(bitfield), suspend_id_(suspend_id) {
     set_input(kContextIndex, context);
     set_input(kGeneratorIndex, generator);
   }
@@ -5101,7 +5099,6 @@ class GeneratorStore : public VarargsNodeT<2, GeneratorStore> {
   DECLARE_INPUTS(Context, Generator)
 
   int suspend_id() const { return suspend_id_; }
-  int bytecode_offset() const { return bytecode_offset_; }
   // False if the context input is optimized out, which means the context is
   // known to already be in the generator's context_ field.
   bool store_context() const;
@@ -5126,7 +5123,6 @@ class GeneratorStore : public VarargsNodeT<2, GeneratorStore> {
 
  private:
   const int suspend_id_;
-  const int bytecode_offset_;
 };
 
 class ForInPrepare : public FixedInputValueNodeT<2, ForInPrepare> {
@@ -6267,8 +6263,7 @@ struct VirtualJSGeneratorObjectShape : VirtualJSObjectShape {
   V(function, offsetof(T, function_), vobj::FieldType::kTagged)         \
   V(context, offsetof(T, context_), vobj::FieldType::kTagged)           \
   V(receiver, offsetof(T, receiver_), vobj::FieldType::kTagged)         \
-  V(input_or_debug_pos, offsetof(T, input_or_debug_pos_),               \
-    vobj::FieldType::kTagged)                                           \
+  V(input, offsetof(T, input_), vobj::FieldType::kTagged)               \
   V(resume_mode, offsetof(T, resume_mode_), vobj::FieldType::kTagged)   \
   V(continuation, offsetof(T, continuation_), vobj::FieldType::kTagged) \
   V(parameters_and_registers, offsetof(T, parameters_and_registers_),   \
@@ -6294,8 +6289,7 @@ struct VirtualJSAsyncFunctionObjectShape : VirtualJSObjectShape {
   V(function, offsetof(T, function_), vobj::FieldType::kTagged)         \
   V(context, offsetof(T, context_), vobj::FieldType::kTagged)           \
   V(receiver, offsetof(T, receiver_), vobj::FieldType::kTagged)         \
-  V(input_or_debug_pos, offsetof(T, input_or_debug_pos_),               \
-    vobj::FieldType::kTagged)                                           \
+  V(input, offsetof(T, input_), vobj::FieldType::kTagged)               \
   V(resume_mode, offsetof(T, resume_mode_), vobj::FieldType::kTagged)   \
   V(continuation, offsetof(T, continuation_), vobj::FieldType::kTagged) \
   V(parameters_and_registers, offsetof(T, parameters_and_registers_),   \

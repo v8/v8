@@ -5869,8 +5869,7 @@ class GraphBuildingNodeProcessor {
           Map(node->parameters_and_registers(i)));
     }
     __ GeneratorStore(Map(node->ContextInput()), Map(node->GeneratorInput()),
-                      parameters_and_registers, node->suspend_id(),
-                      node->bytecode_offset());
+                      parameters_and_registers, node->suspend_id());
     return maglev::ProcessResult::kContinue;
   }
   maglev::ProcessResult Process(maglev::GeneratorRestoreRegister* node,
