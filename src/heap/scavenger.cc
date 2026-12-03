@@ -474,18 +474,27 @@ class ScavengerObjectVisitorBase : public NewSpaceVisitor<ConcreteVisitor> {
   V8_INLINE static constexpr bool UsePrecomputedObjectSize() { return true; }
 
   V8_INLINE void VisitPointers(Tagged<HeapObject> host, ObjectSlot start,
-                               ObjectSlot end) override {
+                               ObjectSlot end) final {
     return VisitPointersImpl(host, start, end);
   }
 
   V8_INLINE void VisitPointers(Tagged<HeapObject> host, MaybeObjectSlot start,
-                               MaybeObjectSlot end) override {
+                               MaybeObjectSlot end) final {
     return VisitPointersImpl(host, start, end);
+  }
+
+  V8_INLINE void VisitPointer(Tagged<HeapObject> host, ObjectSlot p) final {
+    VisitPointersImpl(host, p, p + 1);
+  }
+
+  V8_INLINE void VisitPointer(Tagged<HeapObject> host,
+                              MaybeObjectSlot p) final {
+    VisitPointersImpl(host, p, p + 1);
   }
 
   V8_INLINE void VisitCustomWeakPointers(Tagged<HeapObject> host,
                                          ObjectSlot start,
-                                         ObjectSlot end) override {
+                                         ObjectSlot end) final {
     if (scavenger_->ShouldHandleWeakObjectsWeakly()) {
       DCHECK(IsJSWeakRef(host) || IsWeakCell(host) ||
              IsJSFinalizationRegistry(host));
@@ -495,8 +504,13 @@ class ScavengerObjectVisitorBase : public NewSpaceVisitor<ConcreteVisitor> {
     VisitPointersImpl(host, start, end);
   }
 
+  V8_INLINE void VisitCustomWeakPointer(Tagged<HeapObject> host,
+                                        ObjectSlot p) final {
+    VisitCustomWeakPointers(host, p, p + 1);
+  }
+
   V8_INLINE void VisitExternalPointer(Tagged<HeapObject> host,
-                                      ExternalPointerSlot slot) override {
+                                      ExternalPointerSlot slot) final {
 #ifdef V8_COMPRESS_POINTERS
     DCHECK(!slot.tag_range().IsEmpty());
     DCHECK(!IsSharedExternalPointerType(slot.tag_range()));

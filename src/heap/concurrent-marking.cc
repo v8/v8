@@ -10,6 +10,7 @@
 #include <unordered_map>
 
 #include "include/v8config.h"
+#include "src/base/hashing.h"
 #include "src/base/logging.h"
 #include "src/base/synchronization-point-support.h"
 #include "src/common/globals.h"
@@ -84,7 +85,7 @@ class MemoryChunkLiveBytesMap {
   static constexpr size_t kTableSize = 32;
 
   Entry& lookup_entry(MutablePage* page) {
-    size_t hash = std::hash<MutablePage*>{}(page);
+    size_t hash = base::hash<MutablePage*>()(page);
     static_assert(base::bits::IsPowerOfTwo(kTableSize));
     return map_[hash % kTableSize];
   }

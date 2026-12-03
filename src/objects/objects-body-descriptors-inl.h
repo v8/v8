@@ -1770,6 +1770,7 @@ class Map::BodyDescriptor final : public BodyDescriptorBase {
 
 class WasmCustomMap::BodyDescriptor final : public BodyDescriptorBase {
  public:
+  template <typename ObjectVisitor>
   static inline void IterateBody(Tagged<Map> map, Tagged<HeapObject> obj,
                                  int object_size, ObjectVisitor* v) {
     static_assert(Map::kSize == offsetof(WasmCustomMap, js_wrapper_));
