@@ -161,13 +161,14 @@ constexpr AllocationSpace AllocationTypeToGCSpace(AllocationType type) {
 }  // namespace
 
 void HeapAllocator::CollectGarbage(AllocationType allocation,
-                                   GarbageCollectionReason gc_reason) {
+                                   GarbageCollectionReason gc_reason,
+                                   GCCallbackFlags gc_callback_flags) {
   if (IsSharedAllocationType(allocation)) {
     auto* isolate = heap_->isolate();
     if (isolate->shared_space_isolate() == isolate &&
         local_heap_->is_main_thread()) {
       AllocationSpace space_to_gc = AllocationTypeToGCSpace(allocation);
-      heap_->CollectGarbage(space_to_gc, gc_reason, kNoGCCallbackFlags,
+      heap_->CollectGarbage(space_to_gc, gc_reason, gc_callback_flags,
                             PerformHeapLimitCheck{false});
     } else {
       isolate->shared_space_isolate()
@@ -178,7 +179,7 @@ void HeapAllocator::CollectGarbage(AllocationType allocation,
   } else if (local_heap_->is_main_thread()) {
     // On the main thread we can directly start the GC.
     AllocationSpace space_to_gc = AllocationTypeToGCSpace(allocation);
-    heap_->CollectGarbage(space_to_gc, gc_reason, kNoGCCallbackFlags,
+    heap_->CollectGarbage(space_to_gc, gc_reason, gc_callback_flags,
                           PerformHeapLimitCheck{false});
   } else {
     // Request GC from main thread.
@@ -498,8 +499,10 @@ Heap* HeapAllocator::heap_for_allocation(AllocationType allocation) {
 
 bool HeapAllocator::RetryCustomAllocate(CustomAllocationFunction allocate,
                                         AllocationType allocation,
-                                        GarbageCollectionReason gc_reason) {
-  if (CollectGarbageAndRetryAllocation(allocate, allocation, gc_reason)) {
+                                        GarbageCollectionReason gc_reason,
+                                        GCCallbackFlags gc_callback_flags) {
+  if (CollectGarbageAndRetryAllocation(allocate, allocation, gc_reason,
+                                       gc_callback_flags)) {
     return true;
   }
 
@@ -507,7 +510,7 @@ bool HeapAllocator::RetryCustomAllocate(CustomAllocationFunction allocate,
   // full GCs before performing the last-resort GCs.
   if (allocation == AllocationType::kYoung) {
     if (CollectGarbageAndRetryAllocation(allocate, AllocationType::kOld,
-                                         gc_reason)) {
+                                         gc_reason, gc_callback_flags)) {
       return true;
     }
   }
@@ -521,19 +524,21 @@ bool HeapAllocator::RetryCustomAllocate(CustomAllocationFunction allocate,
 
 void HeapAllocator::RetryCustomAllocateOrFail(
     CustomAllocationFunction allocate, AllocationType allocation,
-    GarbageCollectionReason gc_reason) {
-  if (RetryCustomAllocate(allocate, allocation, gc_reason)) return;
+    GarbageCollectionReason gc_reason, GCCallbackFlags gc_callback_flags) {
+  if (RetryCustomAllocate(allocate, allocation, gc_reason, gc_callback_flags)) {
+    return;
+  }
   V8::FatalProcessOutOfMemory(heap_->isolate(), "CALL_AND_RETRY_LAST",
                               V8::kHeapOOM);
 }
 
 bool HeapAllocator::RetryCustomAllocateLight(
     CustomAllocationFunction allocate, AllocationType allocation,
-    GarbageCollectionReason gc_reason) {
+    GarbageCollectionReason gc_reason, GCCallbackFlags gc_callback_flags) {
   DCHECK_NE(AllocationType::kYoung, allocation);
 
-  if (auto result =
-          CollectGarbageAndRetryAllocation(allocate, allocation, gc_reason)) {
+  if (auto result = CollectGarbageAndRetryAllocation(
+          allocate, allocation, gc_reason, gc_callback_flags)) {
     return result;
   }
 
@@ -547,7 +552,7 @@ bool HeapAllocator::RetryCustomAllocateLight(
 
 bool HeapAllocator::CollectGarbageAndRetryAllocation(
     CustomAllocationFunction allocate, AllocationType allocation,
-    GarbageCollectionReason gc_reason) {
+    GarbageCollectionReason gc_reason, GCCallbackFlags gc_callback_flags) {
   for (int i = 0; i < 2; i++) {
     if (allocation != AllocationType::kYoung &&
         heap_for_allocation(allocation)
@@ -557,7 +562,7 @@ bool HeapAllocator::CollectGarbageAndRetryAllocation(
 
     // Skip the heap limit check in the GC. The heap limit needs to be enforced
     // by the caller.
-    CollectGarbage(allocation, gc_reason);
+    CollectGarbage(allocation, gc_reason, gc_callback_flags);
 
     // As long as we are at or above the heap limit, we definitely need another
     // GC.

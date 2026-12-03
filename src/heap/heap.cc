@@ -2095,8 +2095,10 @@ void Heap::RestoreHeapLimit(size_t heap_limit) {
                                     std::max(heap_limit, min_limit)));
 }
 
-void Heap::CollectGarbageWithRetry(LocalHeap* local_heap, AllocationSpace space,
-                                   GarbageCollectionReason gc_reason) {
+void Heap::CollectGarbageWithRetry(
+    LocalHeap* local_heap, AllocationSpace space,
+    GarbageCollectionReason gc_reason,
+    const v8::GCCallbackFlags gc_callback_flags) {
   AllocationType allocation_type;
 
   switch (space) {
@@ -2117,7 +2119,7 @@ void Heap::CollectGarbageWithRetry(LocalHeap* local_heap, AllocationSpace space,
         // the allocate function.
         return true;
       },
-      allocation_type, gc_reason);
+      allocation_type, gc_reason, gc_callback_flags);
 }
 
 void Heap::PerformRequestedGC(LocalHeap* local_heap) {

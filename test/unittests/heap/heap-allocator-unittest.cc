@@ -2,6 +2,9 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <vector>
+
+#include "include/v8-callbacks.h"
 #include "include/v8-isolate.h"
 #include "src/common/assert-scope.h"
 #include "src/common/globals.h"
@@ -90,6 +93,37 @@ TEST_F(HeapAllocatorTest, TryResizeLargeObject) {
   CHECK_EQ(roots.undefined_value(), array->get(kResizedElements - 1));
 
   InvokeMajorGC();
+}
+
+TEST_F(HeapAllocatorTest, CollectGarbageWithRetryForwardsGCCallbackFlags) {
+  Isolate* i_isolate = this->i_isolate();
+  Heap* heap = i_isolate->heap();
+  v8::Isolate* isolate = this->v8_isolate();
+  v8::Isolate::Scope isolate_scope(isolate);
+
+  std::vector<v8::GCCallbackFlags> prologue_flags;
+  std::vector<v8::GCCallbackFlags> epilogue_flags;
+  auto record_flags = [](v8::Isolate*, v8::GCType, v8::GCCallbackFlags flags,
+                         void* data) {
+    static_cast<std::vector<v8::GCCallbackFlags>*>(data)->push_back(flags);
+  };
+  isolate->AddGCPrologueCallback(record_flags, &prologue_flags);
+  isolate->AddGCEpilogueCallback(record_flags, &epilogue_flags);
+
+  const GCCallbackFlags expected_flags = static_cast<GCCallbackFlags>(
+      kGCCallbackFlagSynchronousPhantomCallbackProcessing |
+      kGCCallbackFlagCollectAllExternalMemory);
+  heap->CollectGarbageWithRetry(heap->main_thread_local_heap(), OLD_SPACE,
+                                GarbageCollectionReason::kTesting,
+                                expected_flags);
+
+  isolate->RemoveGCPrologueCallback(record_flags, &prologue_flags);
+  isolate->RemoveGCEpilogueCallback(record_flags, &epilogue_flags);
+
+  ASSERT_EQ(1u, prologue_flags.size());
+  EXPECT_EQ(expected_flags, prologue_flags[0]);
+  ASSERT_EQ(1u, epilogue_flags.size());
+  EXPECT_EQ(expected_flags, epilogue_flags[0]);
 }
 
 }  // namespace internal
