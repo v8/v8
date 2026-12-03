@@ -1655,53 +1655,90 @@ TF_BUILTIN(StringPrototypeSplit, StringBuiltinsAssembler) {
 
   TNode<Smi> smi_zero = SmiConstant(0);
 
-  RequireObjectCoercible(context, receiver, "String.prototype.split");
+  Label return_empty_array(this), return_subject_as_array(this);
+  Label slow_conversions(this), split_strings(this);
 
-  // Redirect to splitter method if {separator} is an Object and
-  // {separator[@@split]} is not undefined.
+  TVARIABLE(String, var_subject_string);
+  TVARIABLE(String, var_separator_string);
+  TVARIABLE(Number, var_limit_number);
+
+  // Fast path when both receiver and separator are already Strings (no
+  // RequireObjectCoercible, MaybeCallFunctionAtSymbol, or ToString needed).
+  GotoIf(TaggedIsSmi(receiver), &slow_conversions);
+  GotoIfNot(IsString(CAST(receiver)), &slow_conversions);
+  GotoIf(TaggedIsSmi(separator), &slow_conversions);
+  GotoIfNot(IsString(CAST(separator)), &slow_conversions);
   {
-    Label next(this);
+    var_subject_string = CAST(receiver);
+    var_separator_string = CAST(separator);
+    Label limit_is_undefined(this);
+    GotoIf(IsUndefined(limit), &limit_is_undefined);
+    // Other limits take the slow path, where only ToUint32(limit) is
+    // observable since receiver and separator are Strings.
+    GotoIfNot(TaggedIsPositiveSmi(limit), &slow_conversions);
+    var_limit_number = CAST(limit);
+    GotoIf(TaggedEqual(limit, smi_zero), &return_empty_array);
+    Goto(&split_strings);
 
-    auto if_regexp_call = [&] {
-      args.PopAndReturn(CallBuiltin<JSAny>(Builtin::kRegExpSplit, context,
-                                           separator, receiver, limit));
-    };
-    auto if_generic_call = [&](TNode<Object> fn) {
-      args.PopAndReturn(Call(context, fn, separator, receiver, limit));
-    };
-    MaybeCallFunctionAtSymbol(
-        context, separator, receiver, isolate()->factory()->split_symbol(),
-        DescriptorIndexNameValue{JSRegExp::kSymbolSplitFunctionDescriptorIndex,
-                                 RootIndex::ksplit_symbol,
-                                 Context::REGEXP_SPLIT_FUNCTION_INDEX},
-        if_regexp_call, if_generic_call);
-    Goto(&next);
-
-    BIND(&next);
+    BIND(&limit_is_undefined);
+    var_limit_number = NumberConstant(kMaxUInt32);
+    Goto(&split_strings);
   }
 
-  // String and integer conversions.
+  BIND(&slow_conversions);
+  {
+    RequireObjectCoercible(context, receiver, "String.prototype.split");
 
-  TNode<String> subject_string = ToString_Inline(context, receiver);
-  TNode<Number> limit_number = Select<Number>(
-      IsUndefined(limit), [=, this] { return NumberConstant(kMaxUInt32); },
-      [=, this] { return ToUint32(context, limit); });
-  const TNode<String> separator_string = ToString_Inline(context, separator);
+    // Redirect to splitter method if {separator} is an Object and
+    // {separator[@@split]} is not undefined.
+    {
+      Label next(this);
 
-  Label return_empty_array(this), return_subject_as_array(this);
+      auto if_regexp_call = [&] {
+        args.PopAndReturn(CallBuiltin<JSAny>(Builtin::kRegExpSplit, context,
+                                             separator, receiver, limit));
+      };
+      auto if_generic_call = [&](TNode<Object> fn) {
+        args.PopAndReturn(Call(context, fn, separator, receiver, limit));
+      };
+      MaybeCallFunctionAtSymbol(
+          context, separator, receiver, isolate()->factory()->split_symbol(),
+          DescriptorIndexNameValue{
+              JSRegExp::kSymbolSplitFunctionDescriptorIndex,
+              RootIndex::ksplit_symbol, Context::REGEXP_SPLIT_FUNCTION_INDEX},
+          if_regexp_call, if_generic_call);
+      Goto(&next);
 
-  // Shortcut for {limit} == 0.
-  GotoIf(TaggedEqual(limit_number, smi_zero), &return_empty_array);
+      BIND(&next);
+    }
 
-  // ECMA-262 says that if {separator} is undefined, the result should
-  // be an array of size 1 containing the entire string.
-  GotoIf(IsUndefined(separator), &return_subject_as_array);
+    // String and integer conversions.
+    var_subject_string = ToString_Inline(context, receiver);
+    var_limit_number = Select<Number>(
+        IsUndefined(limit), [=, this] { return NumberConstant(kMaxUInt32); },
+        [=, this] { return ToUint32(context, limit); });
+    var_separator_string = ToString_Inline(context, separator);
+
+    // Shortcut for {limit} == 0.
+    GotoIf(TaggedEqual(var_limit_number.value(), smi_zero),
+           &return_empty_array);
+
+    // ECMA-262 says that if {separator} is undefined, the result should
+    // be an array of size 1 containing the entire string.
+    GotoIf(IsUndefined(separator), &return_subject_as_array);
+    Goto(&split_strings);
+  }
+
+  BIND(&split_strings);
+  const TNode<String> subject_string = var_subject_string.value();
+  const TNode<String> separator_string = var_separator_string.value();
+  const TNode<Number> limit_number = var_limit_number.value();
+  const TNode<Smi> separator_length = LoadStringLengthAsSmi(separator_string);
 
   // If the separator string is empty then return the elements in the subject.
   {
     Label next(this);
-    GotoIfNot(SmiEqual(LoadStringLengthAsSmi(separator_string), smi_zero),
-              &next);
+    GotoIfNot(SmiEqual(separator_length, smi_zero), &next);
 
     TNode<Smi> subject_length = LoadStringLengthAsSmi(subject_string);
     GotoIf(SmiEqual(subject_length, smi_zero), &return_empty_array);
@@ -1712,20 +1749,81 @@ TF_BUILTIN(StringPrototypeSplit, StringBuiltinsAssembler) {
     BIND(&next);
   }
 
+  TVARIABLE(Smi, var_first_index);
+  Label next_split(this), call_index_of(this);
+
+  // Fast path for a single-char separator on short direct one-byte strings
+  // (SeqOneByteString or cached ExternalOneByteString). Avoids the
+  // StringIndexOf builtin call and C memchr transition.
+  {
+    GotoIfNot(SmiEqual(separator_length, SmiConstant(1)), &call_index_of);
+
+    TNode<IntPtrT> subject_length = LoadStringLengthAsWord(subject_string);
+    constexpr intptr_t kMaxInlineSearchLength = 32;
+    GotoIf(UintPtrGreaterThan(Unsigned(subject_length),
+                              UintPtrConstant(kMaxInlineSearchLength)),
+           &call_index_of);
+
+    TNode<Uint16T> subject_instance_type = LoadInstanceType(subject_string);
+    TNode<Uint16T> sep_instance_type = LoadInstanceType(separator_string);
+    constexpr int kSeparatorTypeShift = 8;
+    constexpr uint32_t kDirectOneByteMask = kIsIndirectStringMask |
+                                            kUncachedExternalStringMask |
+                                            kStringEncodingMask;
+    static_assert(LAST_STRING_TYPE < (1 << kSeparatorTypeShift));
+    static_assert(kDirectOneByteMask < (1 << kSeparatorTypeShift));
+    TNode<Word32T> both_instance_types = Word32Or(
+        subject_instance_type,
+        Word32Shl(sep_instance_type, Int32Constant(kSeparatorTypeShift)));
+    constexpr uint32_t kBothDirectOneByteMask =
+        kDirectOneByteMask | (kDirectOneByteMask << kSeparatorTypeShift);
+    constexpr uint32_t kBothDirectOneByteTag =
+        kOneByteStringTag | (kOneByteStringTag << kSeparatorTypeShift);
+    GotoIfNot(Word32Equal(Word32And(both_instance_types,
+                                    Int32Constant(kBothDirectOneByteMask)),
+                          Int32Constant(kBothDirectOneByteTag)),
+              &call_index_of);
+
+    TNode<RawPtrT> subject_data =
+        DirectStringData(subject_string, subject_instance_type);
+    TNode<RawPtrT> sep_data =
+        DirectStringData(separator_string, sep_instance_type);
+    TNode<Uint8T> sep_char = Load<Uint8T>(sep_data);
+
+    Label found(this);
+    TVARIABLE(IntPtrT, var_match_index);
+    BuildFastLoop<IntPtrT>(
+        IntPtrConstant(0), subject_length,
+        [&](TNode<IntPtrT> index) {
+          TNode<Uint8T> c = Load<Uint8T>(subject_data, index);
+          Label next_char(this);
+          GotoIfNot(Word32Equal(c, sep_char), &next_char);
+          var_match_index = index;
+          Goto(&found);
+          BIND(&next_char);
+        },
+        1, kNoLoopUnrolling, IndexAdvanceMode::kPost);
+    Goto(&return_subject_as_array);
+
+    BIND(&found);
+    var_first_index = SmiTag(var_match_index.value());
+    Goto(&next_split);
+  }
+
+  BIND(&call_index_of);
   // Fast path for a separator that does not occur in the subject string.
-  const TNode<Smi> first_index =
+  var_first_index =
       CAST(CallBuiltin(Builtin::kStringIndexOf, context, subject_string,
                        separator_string, smi_zero));
-  Label next_split(this);
-  Branch(SmiEqual(first_index, SmiConstant(-1)), &return_subject_as_array,
-         &next_split);
+  Branch(SmiEqual(var_first_index.value(), SmiConstant(-1)),
+         &return_subject_as_array, &next_split);
 
   BIND(&next_split);
 
   {
-    const TNode<JSAny> result =
-        CallRuntime<JSAny>(Runtime::kStringSplit, context, subject_string,
-                           separator_string, limit_number, first_index);
+    const TNode<JSAny> result = CallRuntime<JSAny>(
+        Runtime::kStringSplit, context, subject_string, separator_string,
+        limit_number, var_first_index.value());
     args.PopAndReturn(result);
   }
 
@@ -1753,7 +1851,7 @@ TF_BUILTIN(StringPrototypeSplit, StringBuiltinsAssembler) {
     TNode<JSArray> result = AllocateJSArray(kind, array_map, capacity, length);
 
     TNode<FixedArray> fixed_array = CAST(LoadElements(result));
-    StoreFixedArrayElement(fixed_array, 0, subject_string);
+    StoreFixedArrayElement(fixed_array, 0, var_subject_string.value());
 
     args.PopAndReturn(result);
   }
