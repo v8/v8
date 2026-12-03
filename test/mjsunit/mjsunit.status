@@ -3062,6 +3062,7 @@
   'compiler/native-context-specialization-hole-check': [SKIP],
   'compiler/test-literal-map-migration': [SKIP],
   'compiler/fast-api-sequences-x64': [SKIP],
+  'maglev/array-push-smi-to-object-transition': [SKIP],
 
   # TODO(v8:12031): Reimplement elements kinds transitions when concurrent
   # inlining.

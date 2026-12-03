@@ -8346,9 +8346,9 @@ namespace {
 template <typename NodeT>
 void GenerateTransitionElementsKind(
     MaglevAssembler* masm, NodeT* node, Register object, Register map,
-    base::Vector<const compiler::MapRef> transition_sources,
+    Register scratch, base::Vector<const compiler::MapRef> transition_sources,
     const compiler::MapRef transition_target, ZoneLabelRef done,
-    std::optional<Register> result_opt) {
+    std::optional<Register> result_opt, bool decompress_result = false) {
   DCHECK(!compiler::AnyMapIsHeapNumber(transition_sources));
   DCHECK(!IsHeapNumberMap(*transition_target.object()));
 
@@ -8361,15 +8361,16 @@ void GenerateTransitionElementsKind(
     __ CompareTaggedAndJumpIf(
         map, transition_source.object(), kEqual,
         __ MakeDeferredCode(
-            [](MaglevAssembler* masm, Register object, Register map,
+            [](MaglevAssembler* masm, Register object, Register scratch,
                RegisterSnapshot register_snapshot,
                compiler::MapRef transition_target, bool is_simple,
-               ZoneLabelRef done, std::optional<Register> result_opt) {
+               ZoneLabelRef done, std::optional<Register> result_opt,
+               bool decompress_result) {
               if (is_simple) {
-                __ MoveTagged(map, transition_target.object());
+                __ MoveTagged(scratch, transition_target.object());
                 __ StoreTaggedFieldWithWriteBarrier(
-                    object, offsetof(HeapObject, map_), map, register_snapshot,
-                    MaglevAssembler::kValueIsCompressed,
+                    object, offsetof(HeapObject, map_), scratch,
+                    register_snapshot, MaglevAssembler::kValueIsCompressed,
                     MaglevAssembler::kValueCannotBeSmi);
               } else {
                 SaveRegisterStateForCall save_state(masm, register_snapshot);
@@ -8379,12 +8380,16 @@ void GenerateTransitionElementsKind(
                 save_state.DefineSafepoint();
               }
               if (result_opt) {
-                __ MoveTagged(*result_opt, transition_target.object());
+                if (decompress_result) {
+                  __ Move(*result_opt, transition_target.object());
+                } else {
+                  __ MoveTagged(*result_opt, transition_target.object());
+                }
               }
               __ Jump(*done);
             },
-            object, map, node->register_snapshot(), transition_target,
-            is_simple, done, result_opt));
+            object, scratch, node->register_snapshot(), transition_target,
+            is_simple, done, result_opt, decompress_result));
   }
 }
 
@@ -8398,6 +8403,7 @@ void TransitionElementsKind::SetValueLocationConstraints() {
   UseRegister(ObjectInput());
   UseRegister(MapInput());
   DefineAsRegister(this);
+  set_temporaries_needed(1);
 }
 
 void TransitionElementsKind::GenerateCode(MaglevAssembler* masm,
@@ -8405,13 +8411,15 @@ void TransitionElementsKind::GenerateCode(MaglevAssembler* masm,
   Register object = ToRegister(ObjectInput());
   Register map = ToRegister(MapInput());
   Register result_register = ToRegister(result());
+  MaglevAssembler::TemporaryRegisterScope temps(masm);
+  Register scratch = temps.Acquire();
 
   ZoneLabelRef done(masm);
 
   __ AssertNotSmi(object);
-  GenerateTransitionElementsKind(masm, this, object, map,
-                                 base::VectorOf(transition_sources_),
-                                 transition_target_, done, result_register);
+  GenerateTransitionElementsKind(
+      masm, this, object, map, scratch, base::VectorOf(transition_sources_),
+      transition_target_, done, result_register, decompresses_tagged_result());
   // No transition happened, return the original map.
   __ Move(result_register, map);
   __ Jump(*done);
@@ -8425,18 +8433,21 @@ int TransitionElementsKindOrCheckMap::MaxCallStackArgs() const {
 void TransitionElementsKindOrCheckMap::SetValueLocationConstraints() {
   UseRegister(ObjectInput());
   UseRegister(MapInput());
+  set_temporaries_needed(1);
 }
 
 void TransitionElementsKindOrCheckMap::GenerateCode(
     MaglevAssembler* masm, const ProcessingState& state) {
   Register object = ToRegister(ObjectInput());
   Register map = ToRegister(MapInput());
+  MaglevAssembler::TemporaryRegisterScope temps(masm);
+  Register scratch = temps.Acquire();
 
   ZoneLabelRef done(masm);
 
   __ CompareTaggedAndJumpIf(map, transition_target_.object(), kEqual, *done);
 
-  GenerateTransitionElementsKind(masm, this, object, map,
+  GenerateTransitionElementsKind(masm, this, object, map, scratch,
                                  base::VectorOf(transition_sources_),
                                  transition_target_, done, {});
   // If we didn't jump to 'done' yet, the transition failed.
