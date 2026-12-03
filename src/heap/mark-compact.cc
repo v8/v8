@@ -45,7 +45,6 @@
 #include "src/heap/large-spaces.h"
 #include "src/heap/live-object-range-inl.h"
 #include "src/heap/mark-compact-inl.h"
-#include "src/heap/mark-sweep-utilities.h"
 #include "src/heap/marking-barrier.h"
 #include "src/heap/marking-inl.h"
 #include "src/heap/marking-state-inl.h"
@@ -68,6 +67,7 @@
 #include "src/heap/spaces-inl.h"
 #include "src/heap/sweeper.h"
 #include "src/heap/traced-handles-marking-visitor.h"
+#include "src/heap/visit-object.h"
 #include "src/heap/weak-object-worklists.h"
 #include "src/heap/zapping.h"
 #include "src/init/v8.h"
@@ -85,6 +85,7 @@
 #include "src/objects/slots-inl.h"
 #include "src/objects/smi.h"
 #include "src/objects/transitions-inl.h"
+#include "src/objects/visitors-inl.h"
 #include "src/objects/visitors.h"
 #include "src/sandbox/trusted-pointer-table.h"
 #include "src/sandbox/trusted-pointer-tag.h"
@@ -100,6 +101,10 @@
 namespace v8 {
 namespace internal {
 
+// The following has to hold in order for {MarkingState::MarkBitFrom} to not
+// produce invalid {kImpossibleBitPattern} in the marking bitmap by overlapping.
+static_assert(Heap::kMinObjectSizeInTaggedWords >= 2);
+
 // =============================================================================
 // Verifiers
 // =============================================================================
@@ -107,13 +112,15 @@ namespace internal {
 #ifdef VERIFY_HEAP
 namespace {
 
-class FullMarkingVerifier : public MarkingVerifierBase {
+class MarkingVerifier final : public ObjectVisitorWithCageBases,
+                              public RootVisitor {
  public:
-  explicit FullMarkingVerifier(Heap* heap)
-      : MarkingVerifierBase(heap),
+  explicit MarkingVerifier(Heap* heap)
+      : ObjectVisitorWithCageBases(heap),
+        heap_(heap),
         marking_state_(heap->non_atomic_marking_state()) {}
 
-  void Run() override {
+  void Run() {
     VerifyRoots();
     VerifyMarking(heap_->new_space());
     VerifyMarking(heap_->new_lo_space());
@@ -133,26 +140,19 @@ class FullMarkingVerifier : public MarkingVerifierBase {
     }
   }
 
- protected:
-  const MarkingBitmap* bitmap(const MutablePage* page) override {
-    return page->marking_bitmap();
-  }
-
-  bool IsMarked(Tagged<HeapObject> object) override {
-    return marking_state_->IsMarked(object);
-  }
-
-  void VerifyMap(Tagged<Map> map) override { VerifyHeapObjectImpl(map); }
-
-  void VerifyPointers(ObjectSlot start, ObjectSlot end) override {
+ private:
+  void VisitPointers(Tagged<HeapObject> host, ObjectSlot start,
+                     ObjectSlot end) override {
     VerifyPointersImpl(start, end);
   }
 
-  void VerifyPointers(MaybeObjectSlot start, MaybeObjectSlot end) override {
+  void VisitPointers(Tagged<HeapObject> host, MaybeObjectSlot start,
+                     MaybeObjectSlot end) override {
     VerifyPointersImpl(start, end);
   }
 
-  void VerifyCodePointer(InstructionStreamSlot slot) override {
+  void VisitInstructionStreamPointer(Tagged<Code> host,
+                                     InstructionStreamSlot slot) override {
     Tagged<Object> maybe_code = slot.load(code_cage_base());
     Tagged<HeapObject> code;
     // The slot might contain smi during Code creation, so skip it.
@@ -161,8 +161,13 @@ class FullMarkingVerifier : public MarkingVerifierBase {
     }
   }
 
-  void VerifyRootPointers(FullObjectSlot start, FullObjectSlot end) override {
+  void VisitRootPointers(Root root, const char* description,
+                         FullObjectSlot start, FullObjectSlot end) override {
     VerifyPointersImpl(start, end);
+  }
+
+  void VisitMapPointer(Tagged<HeapObject> object) override {
+    VerifyHeapObjectImpl(object->map());
   }
 
   void VisitCodeTarget(Tagged<InstructionStream> host,
@@ -185,8 +190,8 @@ class FullMarkingVerifier : public MarkingVerifierBase {
   void VisitEphemeron(Tagged<HeapObject> host, int index, ObjectSlot key_slot,
                       ObjectSlot value_slot) override {
     // First verify that both key and value are marked.
-    VerifyPointers(key_slot, key_slot + 1);
-    VerifyPointers(value_slot, value_slot + 1);
+    VerifyPointersImpl(key_slot, key_slot + 1);
+    VerifyPointersImpl(value_slot, value_slot + 1);
 
     // Also verify that the ephemeron key was recorded in OLD_TO_NEW by the
     // markers/write barrier.
@@ -202,7 +207,61 @@ class FullMarkingVerifier : public MarkingVerifierBase {
     }
   }
 
- private:
+  void VerifyRoots() {
+    heap_->IterateRootsIncludingClients(
+        this, base::EnumSet<SkipRoot>{SkipRoot::kWeak});
+  }
+
+  void VerifyMarkingOnPage(const NormalPage* page, Address start, Address end) {
+    Address next_object_must_be_here_or_later = start;
+
+    for (auto [object, size] :
+         LiveObjectRange<ConcurrencyMode::kSynchronous>(page)) {
+      Address current = object.address();
+      if (current < start) continue;
+      if (current >= end) break;
+      CHECK(marking_state_->IsMarked(object));
+      CHECK(current >= next_object_must_be_here_or_later);
+      VisitObject(heap_->isolate(), object, this);
+      next_object_must_be_here_or_later = current + size.value();
+      // The object is either part of a black area of black allocation or a
+      // regular black object.
+      const MarkingBitmap* bitmap = page->marking_bitmap();
+      CHECK(bitmap->AllBitsSetInRange(MarkingBitmap::AddressToIndex(current),
+                                      MarkingBitmap::LimitAddressToIndex(
+                                          next_object_must_be_here_or_later)) ||
+            bitmap->AllBitsClearInRange(
+                MarkingBitmap::AddressToIndex(current) + 1,
+                MarkingBitmap::LimitAddressToIndex(
+                    next_object_must_be_here_or_later)));
+      current = next_object_must_be_here_or_later;
+    }
+  }
+
+  void VerifyMarking(NewSpace* space) {
+    if (!space) return;
+
+    for (NormalPage* page : *space) {
+      VerifyMarkingOnPage(page, page->area_start(), page->area_end());
+    }
+  }
+
+  void VerifyMarking(PagedSpaceBase* space) {
+    for (NormalPage* p : *space) {
+      VerifyMarkingOnPage(p, p->area_start(), p->area_end());
+    }
+  }
+
+  void VerifyMarking(LargeObjectSpace* lo_space) {
+    if (!lo_space) return;
+    LargeObjectSpaceObjectIterator it(lo_space);
+    for (Tagged<HeapObject> obj = it.Next(); !obj.is_null(); obj = it.Next()) {
+      if (marking_state_->IsMarked(obj)) {
+        VisitObject(heap_->isolate(), obj, this);
+      }
+    }
+  }
+
   V8_INLINE void VerifyHeapObjectImpl(Tagged<HeapObject> heap_object) {
     if (!ShouldVerifyObject(heap_object)) return;
 
@@ -237,6 +296,7 @@ class FullMarkingVerifier : public MarkingVerifierBase {
     }
   }
 
+  Heap* const heap_;
   NonAtomicMarkingState* const marking_state_;
 };
 
@@ -248,6 +308,82 @@ class FullMarkingVerifier : public MarkingVerifierBase {
 // ==================================================================
 
 namespace {
+
+class ExternalStringTableCleanerVisitor final : public RootVisitor {
+ public:
+  explicit ExternalStringTableCleanerVisitor(Heap* heap) : heap_(heap) {}
+
+  void VisitRootPointers(Root root, const char* description,
+                         FullObjectSlot start, FullObjectSlot end) final {
+    // Visit all HeapObject pointers in [start, end).
+    DCHECK_EQ(static_cast<int>(root),
+              static_cast<int>(Root::kExternalStringsTable));
+    NonAtomicMarkingState* marking_state = heap_->non_atomic_marking_state();
+    Tagged<Object> the_hole = ReadOnlyRoots(heap_).the_hole_value();
+    for (FullObjectSlot p = start; p < end; ++p) {
+      Tagged<Object> o = *p;
+      if (!IsHeapObject(o)) continue;
+      Tagged<HeapObject> heap_object = Cast<HeapObject>(o);
+      if (MarkingHelper::IsMarkedOrAlwaysLive(heap_, marking_state,
+                                              heap_object)) {
+        continue;
+      }
+      // The original external string may have been internalized.
+      DCHECK(IsExternalString(o) || IsThinString(o));
+      // Set the entry to the_hole_value (as deleted). The resource is disposed
+      // by the ExternalStringResourceWrapper destructor.
+      p.store(the_hole);
+    }
+  }
+
+ private:
+  Heap* heap_;
+};
+
+bool IsCppHeapMarkingFinished(
+    Heap* heap, MarkingWorklists::Local* local_marking_worklists) {
+  const auto* cpp_heap = heap->cpp_heap();
+  return cpp_heap->IsMarkingDone() && local_marking_worklists->IsWrapperEmpty();
+}
+
+#if DEBUG
+void VerifyRememberedSetsAfterEvacuation(Heap* heap) {
+  DCHECK(!heap->new_space() || heap->new_space()->Size() == 0);
+
+  MemoryChunkIterator chunk_iterator(heap);
+
+  while (chunk_iterator.HasNext()) {
+    MutablePage* chunk = chunk_iterator.Next();
+
+    // Old-to-old slot sets must be empty after evacuation.
+    DCHECK_NULL((chunk->slot_set<OLD_TO_OLD, AccessMode::ATOMIC>()));
+    DCHECK_NULL((chunk->slot_set<TRUSTED_TO_TRUSTED, AccessMode::ATOMIC>()));
+    DCHECK_NULL((chunk->typed_slot_set<OLD_TO_OLD, AccessMode::ATOMIC>()));
+    DCHECK_NULL(
+        (chunk->typed_slot_set<TRUSTED_TO_TRUSTED, AccessMode::ATOMIC>()));
+
+    // Old-to-new slot sets must be empty after evacuation.
+    DCHECK_NULL((chunk->slot_set<OLD_TO_NEW, AccessMode::ATOMIC>()));
+    DCHECK_NULL((chunk->typed_slot_set<OLD_TO_NEW, AccessMode::ATOMIC>()));
+    DCHECK_NULL((chunk->slot_set<OLD_TO_NEW_BACKGROUND, AccessMode::ATOMIC>()));
+    DCHECK_NULL(
+        (chunk->typed_slot_set<OLD_TO_NEW_BACKGROUND, AccessMode::ATOMIC>()));
+
+    // Old-to-shared slots may survive GC but there should never be any slots in
+    // new or shared spaces.
+    AllocationSpace id = chunk->owner_identity();
+    if (IsAnyWritableSharedSpace(id) || IsAnyNewSpace(id)) {
+      DCHECK_NULL((chunk->slot_set<OLD_TO_SHARED, AccessMode::ATOMIC>()));
+      DCHECK_NULL((chunk->typed_slot_set<OLD_TO_SHARED, AccessMode::ATOMIC>()));
+      DCHECK_NULL(
+          (chunk->slot_set<TRUSTED_TO_SHARED_TRUSTED, AccessMode::ATOMIC>()));
+    }
+
+    // No support for trusted-to-shared-trusted typed slots.
+    DCHECK_NULL((chunk->typed_slot_set<TRUSTED_TO_SHARED_TRUSTED>()));
+  }
+}
+#endif  // DEBUG
 
 int NumberOfAvailableCores() {
   static int num_cores = V8::GetCurrentPlatform()->NumberOfWorkerThreads() + 1;
@@ -836,7 +972,7 @@ void MarkCompactCollector::VerifyMarking() {
 #ifdef VERIFY_HEAP
   if (v8_flags.verify_heap) {
     TRACE_GC(heap_->tracer(), GCTracer::Scope::MC_MARK_VERIFY);
-    FullMarkingVerifier verifier(heap_);
+    MarkingVerifier verifier(heap_);
     verifier.Run();
     heap_->old_space()->VerifyLiveBytes();
     heap_->code_space()->VerifyLiveBytes();
@@ -3579,35 +3715,35 @@ void MarkCompactCollector::ClearFullMapTransitions() {
   while (local_weak_objects()->transition_arrays_local.Pop(&array)) {
     int num_transitions = array->number_of_transitions();
     if (num_transitions > 0) {
-        Tagged<Map> map;
-        // The array might contain "undefined" elements because it's not yet
-        // filled. Allow it.
-        if (array->GetTargetIfExists(0, isolate, &map)) {
-          DCHECK(!map.is_null());  // Weak pointers aren't cleared yet.
-          Tagged<Object> constructor_or_back_pointer =
-              map->constructor_or_back_pointer();
-          if (IsSmi(constructor_or_back_pointer)) {
-            // This map is still being deserialized. Skip transition clearing to
-            // prevent premature descriptor array trimming during
-            // deserialization.
-            DCHECK(isolate->has_active_deserializer());
-            DCHECK_EQ(constructor_or_back_pointer,
-                      Smi::uninitialized_deserialization_value());
-            continue;
-          }
-          Tagged<Map> parent = Cast<Map>(map->constructor_or_back_pointer());
-          const bool parent_is_alive = MarkingHelper::IsMarkedOrAlwaysLive(
-              heap_, non_atomic_marking_state_, parent);
-          Tagged<DescriptorArray> descriptors =
-              parent_is_alive ? parent->instance_descriptors()
-                              : Tagged<DescriptorArray>();
-          bool descriptors_owner_died =
-              CompactTransitionArray(parent, array, descriptors);
-          if (descriptors_owner_died) {
-            TrimDescriptorArray(parent, descriptors);
-          }
+      Tagged<Map> map;
+      // The array might contain "undefined" elements because it's not yet
+      // filled. Allow it.
+      if (array->GetTargetIfExists(0, isolate, &map)) {
+        DCHECK(!map.is_null());  // Weak pointers aren't cleared yet.
+        Tagged<Object> constructor_or_back_pointer =
+            map->constructor_or_back_pointer();
+        if (IsSmi(constructor_or_back_pointer)) {
+          // This map is still being deserialized. Skip transition clearing to
+          // prevent premature descriptor array trimming during
+          // deserialization.
+          DCHECK(isolate->has_active_deserializer());
+          DCHECK_EQ(constructor_or_back_pointer,
+                    Smi::uninitialized_deserialization_value());
+          continue;
+        }
+        Tagged<Map> parent = Cast<Map>(map->constructor_or_back_pointer());
+        const bool parent_is_alive = MarkingHelper::IsMarkedOrAlwaysLive(
+            heap_, non_atomic_marking_state_, parent);
+        Tagged<DescriptorArray> descriptors =
+            parent_is_alive ? parent->instance_descriptors()
+                            : Tagged<DescriptorArray>();
+        bool descriptors_owner_died =
+            CompactTransitionArray(parent, array, descriptors);
+        if (descriptors_owner_died) {
+          TrimDescriptorArray(parent, descriptors);
         }
       }
+    }
   }
 }
 
@@ -4396,7 +4532,7 @@ void MarkCompactCollector::EvacuateEpilogue() {
   compacting_ = false;
 
 #ifdef DEBUG
-  VerifyRememberedSetsAfterEvacuation(heap_, GarbageCollector::MARK_COMPACTOR);
+  VerifyRememberedSetsAfterEvacuation(heap_);
 #endif  // DEBUG
 }
 
