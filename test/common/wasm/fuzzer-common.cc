@@ -1294,7 +1294,7 @@ void EnableExperimentalWasmFeatures(v8::Isolate* isolate) {
 
 #if V8_TARGET_ARCH_ARM64
       // Fuzz the Wasm SIMD optimizations in Turboshaft for aarch64.
-      v8_flags.future_wasm_simd_opt.Set(true);
+      v8_flags.wasm_deep_shuffle_opt.Set(true);
       v8_flags.wasm_deinterleave_loads.Set(true);
 #endif  // V8_TARGET_ARCH_ARM64
 

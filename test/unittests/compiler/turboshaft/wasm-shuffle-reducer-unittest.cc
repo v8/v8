@@ -230,7 +230,7 @@ TEST_F(ReducerTest, BinaryExtLowShuffle) {
 }
 
 TEST_F(ReducerTest, BinaryPassThruShuffleWidensToLaneBoundary) {
-  FLAG_SCOPE(future_wasm_simd_opt);
+  FLAG_SCOPE(wasm_deep_shuffle_opt);
   auto test = CreateFromGraph(1, [&](auto& Asm) {
     auto ShuffleKind = Simd128ShuffleOp::Kind::kI8x16;
     auto zero =
@@ -307,7 +307,7 @@ TEST_F(ReducerTest, BinaryPassThruShuffleWidensToLaneBoundary) {
 }
 
 TEST_F(ReducerTest, PassThruDepthLimit) {
-  FLAG_SCOPE(future_wasm_simd_opt);
+  FLAG_SCOPE(wasm_deep_shuffle_opt);
   constexpr uint8_t kLimit = DemandedByteAnalysis::kMaxPassThruDepth;
   auto test_depth = std::to_array<uint8_t>({kLimit, kLimit + 1});
 
@@ -346,7 +346,7 @@ TEST_F(ReducerTest, PassThruDepthLimit) {
 }
 
 TEST_F(ReducerTest, LowHalfOpsDoNotConsumePassThruDepth) {
-  FLAG_SCOPE(future_wasm_simd_opt);
+  FLAG_SCOPE(wasm_deep_shuffle_opt);
   constexpr uint8_t kLimit = DemandedByteAnalysis::kMaxPassThruDepth;
 
   auto test = CreateFromGraph(1, [](auto& Asm) {
@@ -825,7 +825,7 @@ TEST_F(ReducerTest, ShuffleOfShuffleRepeatedIndexUpdatesAllDemandedBytes) {
   const Simd128ShuffleOp* reduced_inner =
       test.GetCapture("inner").GetAs<Simd128ShuffleOp>();
   ASSERT_TRUE(reduced_inner);
-  if (v8_flags.future_wasm_simd_opt) {
+  if (v8_flags.wasm_deep_shuffle_opt) {
     EXPECT_EQ(reduced_inner->kind, Simd128ShuffleOp::Kind::kI8x1);
   } else {
     EXPECT_EQ(reduced_inner->kind, Simd128ShuffleOp::Kind::kI8x16);
@@ -930,7 +930,7 @@ TEST_F(ReducerTest, ShuffleOfShuffleShiftsOnce) {
       test.GetCapture("z1").GetAs<Simd128ShuffleOp>();
   ASSERT_TRUE(reduced_z1);
 
-  if (v8_flags.future_wasm_simd_opt) {
+  if (v8_flags.wasm_deep_shuffle_opt) {
     // z0 only needs bytes {31, 31, 28, 4} from x0/y0. Since byte 28 comes from
     // x0, x0 can be shifted once to expose that byte as its byte zero.
     EXPECT_EQ(reduced_x0->kind, Simd128ShuffleOp::Kind::kI8x1);
@@ -1162,38 +1162,38 @@ TEST_F(ReducerTest, ShuffleTwoShuffles) {
        15},
       {{0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 20, 19, 18, 17},
        DemandedBytes::Low(4),
-       v8_flags.future_wasm_simd_opt ? DemandedBytes::Low(4)
-                                     : DemandedBytes::Low(8),
+       v8_flags.wasm_deep_shuffle_opt ? DemandedBytes::Low(4)
+                                      : DemandedBytes::Low(8),
        15},
       {{17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2},
        DemandedBytes::Low(16),
        DemandedBytes::Low(2),
        15},
       {{19, 18, 17, 16, 2, 3, 2, 3, 2, 3, 2, 3, 20, 21, 22, 23},
-       v8_flags.future_wasm_simd_opt ? DemandedBytes::Low(2)
-                                     : DemandedBytes::Low(4),
+       v8_flags.wasm_deep_shuffle_opt ? DemandedBytes::Low(2)
+                                      : DemandedBytes::Low(4),
        DemandedBytes::Low(8),
        15},
       {{19, 18, 17, 16, 2, 3, 2, 3, 2, 3, 2, 3, 20, 21, 22, 23},
-       v8_flags.future_wasm_simd_opt ? DemandedBytes::Low(2)
-                                     : DemandedBytes::Low(4),
+       v8_flags.wasm_deep_shuffle_opt ? DemandedBytes::Low(2)
+                                      : DemandedBytes::Low(4),
        DemandedBytes::Low(4),
        7},
       {{31, 30, 29, 28, 1, 2, 3, 3, 2, 3, 2, 3, 20, 21, 22, 23},
        DemandedBytes::Low(4),
-       v8_flags.future_wasm_simd_opt ? DemandedBytes::Low(4)
-                                     : DemandedBytes::Low(16),
+       v8_flags.wasm_deep_shuffle_opt ? DemandedBytes::Low(4)
+                                      : DemandedBytes::Low(16),
        7},
       {{1, 1, 17, 17, 0, 16, 0, 16, 0, 16, 0, 16, 0, 16, 0, 16},
-       v8_flags.future_wasm_simd_opt ? DemandedBytes::Low(1)
-                                     : DemandedBytes::Low(2),
-       v8_flags.future_wasm_simd_opt ? DemandedBytes::Low(1)
-                                     : DemandedBytes::Low(2),
+       v8_flags.wasm_deep_shuffle_opt ? DemandedBytes::Low(1)
+                                      : DemandedBytes::Low(2),
+       v8_flags.wasm_deep_shuffle_opt ? DemandedBytes::Low(1)
+                                      : DemandedBytes::Low(2),
        3},
       {{0, 1, 2, 3, 20, 21, 22, 23, 24, 21, 22, 23, 24, 25, 26, 27},
        DemandedBytes::Low(4),
-       v8_flags.future_wasm_simd_opt ? DemandedBytes::Low(4)
-                                     : DemandedBytes::Low(8),
+       v8_flags.wasm_deep_shuffle_opt ? DemandedBytes::Low(4)
+                                      : DemandedBytes::Low(8),
        4},
   });
 

@@ -1752,17 +1752,19 @@ DEFINE_EXPERIMENTAL_FEATURE(turboshaft_typed_optimizations,
                             "performs optimizations based on type information")
 #if V8_TARGET_ARCH_ARM64
 DEFINE_BOOL(wasm_simd_opt, true, "enable optimizations for Webassembly SIMD")
-DEFINE_EXPERIMENTAL_FEATURE(future_wasm_simd_opt,
-                            "enable extra optimizations for Webassembly SIMD")
+DEFINE_BOOL(wasm_deep_shuffle_opt, false,
+            "enable WebAssembly SIMD shuffle-of-shuffle and pass-thru opts")
 DEFINE_EXPERIMENTAL_FEATURE(wasm_deinterleave_loads,
                             "enable deinterleaving loads for Webassembly SIMD")
-DEFINE_IMPLICATION(future_wasm_simd_opt, wasm_simd_opt)
-DEFINE_IMPLICATION(wasm_deinterleave_loads, wasm_simd_opt)
+DEFINE_NEG_NEG_IMPLICATION(wasm_simd_opt, wasm_deep_shuffle_opt)
+DEFINE_NEG_NEG_IMPLICATION(wasm_simd_opt, wasm_deinterleave_loads)
+DEFINE_WEAK_IMPLICATION(future, wasm_deep_shuffle_opt)
 #else
 DEFINE_BOOL_READONLY(wasm_simd_opt, false,
                      "enable optimizations for Webassembly SIMD")
-DEFINE_BOOL_READONLY(future_wasm_simd_opt, false,
-                     "enable extra optimizations for Webassembly SIMD")
+DEFINE_BOOL_READONLY(
+    wasm_deep_shuffle_opt, false,
+    "enable WebAssembly SIMD shuffle-of-shuffle and pass-thru opts")
 DEFINE_BOOL_READONLY(wasm_deinterleave_loads, false,
                      "enable deinterleaving loads for Webassembly SIMD")
 #endif  // V8_TARGET_ARCH_ARM64

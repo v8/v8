@@ -201,16 +201,16 @@ class DemandedByteAnalysis {
                      kind) != binary_low_half_ops.end();
   }
   static bool IsUnaryPassThruOp(Simd128UnaryOp::Kind kind) {
-    return v8_flags.future_wasm_simd_opt && Simd128UnaryOp::IsLaneWise(kind);
+    return v8_flags.wasm_deep_shuffle_opt && Simd128UnaryOp::IsLaneWise(kind);
   }
   static bool IsBinaryPassThruOp(Simd128BinopOp::Kind kind) {
-    return v8_flags.future_wasm_simd_opt && Simd128BinopOp::IsLaneWise(kind);
+    return v8_flags.wasm_deep_shuffle_opt && Simd128BinopOp::IsLaneWise(kind);
   }
   static bool IsShiftPassThruOp(Simd128ShiftOp::Kind kind) {
-    return v8_flags.future_wasm_simd_opt && Simd128ShiftOp::IsLaneWise(kind);
+    return v8_flags.wasm_deep_shuffle_opt && Simd128ShiftOp::IsLaneWise(kind);
   }
   static bool IsTernaryPassThruOp(Simd128TernaryOp::Kind kind) {
-    return v8_flags.future_wasm_simd_opt && Simd128TernaryOp::IsLaneWise(kind);
+    return v8_flags.wasm_deep_shuffle_opt && Simd128TernaryOp::IsLaneWise(kind);
   }
 
   using DemandedByteMap =
