@@ -1134,6 +1134,10 @@ _MAX_COMMIT_LINE_LENGTH = 72
 
 _PRIORITY_PREFIX_RE = re.compile(r'^\[P([0-4])\]\s*')
 
+_AUTO_TITLE_PREFIX_RE = re.compile(
+    r'^(?:\[M\d+(?:-[A-Za-z0-9]+)?\]\s*|Merged:\s+|(?:Revert|Reland)\s+"?)+'
+    r'[^\s"]')
+
 _COMMIT_FOOTER_RE = re.compile(
     r'^(?:[A-Z][A-Za-z0-9]*-[A-Za-z0-9-]+:|(?:Bug|Fixed|Test):|[A-Z][A-Z0-9_]*=\S+$)'
 )
@@ -1317,20 +1321,20 @@ def _CheckAgentDescription(input_api, output_api):
   _, title = lines[0]
   if _IsPriorityPrefixEnabled(input_api):
     title = _PRIORITY_PREFIX_RE.sub('', title, count=1)
-  if not input_api.re.match(r'^(?:\[[^\[\]]+\])+\s+\S', title):
-    errors.append(
-        f'Commit title must follow "[component] Title" format: "{title}"')
-  if len(title) > _MAX_COMMIT_LINE_LENGTH:
-    errors.append(
-        f'Commit title is {len(title)} chars (max {_MAX_COMMIT_LINE_LENGTH}): '
-        f'"{title}"')
+  if not _AUTO_TITLE_PREFIX_RE.match(title):
+    if not input_api.re.match(r'^(?:\[[^\[\]]+\])+\s+\S', title):
+      errors.append(
+          f'Commit title must follow "[component] Title" format: "{title}"')
+    if len(title) > _MAX_COMMIT_LINE_LENGTH:
+      errors.append(f'Commit title is {len(title)} chars '
+                    f'(max {_MAX_COMMIT_LINE_LENGTH}): "{title}"')
   if len(lines) > 1 and lines[1][1].strip():
     errors.append('Second line of commit description must be blank.')
 
   long_lines = []
   for line_num, line in lines[1:]:
     stripped = line.strip()
-    if not stripped:
+    if not stripped or stripped.startswith('>'):
       continue
 
     is_url = any(u in line for u in ('://', 'go/', 'goto.google.com/'))

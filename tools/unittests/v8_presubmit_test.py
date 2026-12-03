@@ -312,6 +312,49 @@ class AgentPresubmitChecksTest(unittest.TestCase):
         _FakeInputApi(description=desc_long_title), self.output_api)
     self.assertTrue(any('Commit title is' in e.message for e in errors))
 
+  def testAgentDescriptionAllowsMergeRevertRelandAndQuotedLines(self):
+    merge_title = (
+        '[M158] [interpreter] Initialize receiver on optional-chain call '
+        'short-circuit')
+    self.assertGreater(len(merge_title), 72)
+    merge_desc = (
+        f'{merge_title}\n\n'
+        "Original change's description:\n"
+        '> [interpreter] Initialize receiver on optional-chain call short-circuit\n'
+        '>\n'
+        '> ' + ('word ' * 15).strip() + '\n'
+        '> BUG=12345\n\n'
+        'Change-Id: I1111111111111111111111111111111111111111\n')
+    self.assertEqual(
+        PRESUBMIT._CheckAgentDescription(
+            _FakeInputApi(description=merge_desc), self.output_api), [])
+
+    for auto_title in (
+        'Revert "[interpreter] Initialize receiver on optional-chain call short-circuit"',
+        'Reland "[interpreter] Initialize receiver on optional-chain call short-circuit"',
+        'Revert "Reland "[compiler] ' + ('a' * 55) + '""',
+        '[M150-LTS] Reland "[compiler] ' + ('a' * 55) + '"',
+        '[M154][parser] ' + ('a' * 65),
+        'Merged: [compiler] ' + ('a' * 60),
+        'Revert "Human commit without component prefix and exceeding 72 chars '
+        + ('a' * 20) + '"',
+    ):
+      self.assertGreater(len(auto_title), 72)
+      desc = f'{auto_title}\n\nReason for change.\n'
+      self.assertEqual(
+          PRESUBMIT._CheckAgentDescription(
+              _FakeInputApi(description=desc), self.output_api), [],
+          msg=f'Unexpected errors for title: {auto_title}')
+
+    # Prefix with no subject still fails.
+    for empty_auto_title in ('[M158]', 'Revert ""'):
+      errors = PRESUBMIT._CheckAgentDescription(
+          _FakeInputApi(description=f'{empty_auto_title}\n\nBody.\n'),
+          self.output_api)
+      self.assertTrue(
+          any('[component] Title' in e.message for e in errors),
+          msg=f'Expected error for title: {empty_auto_title}')
+
   def testAgentDescriptionRejectsNonBlankSecondLineAndLongBodyLine(self):
     desc = ('[compiler] Fix bug\n'
             'Non-blank second line.\n' + ('word ' * 16).strip() + '\n\n'
