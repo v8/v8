@@ -1319,6 +1319,8 @@ DEFINE_STRING(sparkplug_filter, "*", "filter for Sparkplug baseline compiler")
 DEFINE_BOOL(sparkplug_needs_short_builtins, false,
             "only enable Sparkplug baseline compiler when "
             "--short-builtin-calls are also enabled")
+DEFINE_BOOL(sparkplug_reg_cache, false,
+            "cache bytecode registers in machine registers in Sparkplug code")
 DEFINE_INT(baseline_batch_compilation_threshold, 4 * KB,
            "the estimated instruction size of a batch to trigger compilation")
 DEFINE_DEVELOPER_FLAG(trace_baseline, "trace baseline compilation")

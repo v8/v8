@@ -107,6 +107,12 @@ ALL_VARIANT_FLAGS = {
     ],
     "concurrent_sparkplug": ["--concurrent-sparkplug", "--sparkplug"],
     "always_sparkplug": ["--always-sparkplug", "--sparkplug"],
+    # Sparkplug bytecode-register cache (x64/ARM64; inert elsewhere).
+    "sparkplug_reg_cache": [
+        "--sparkplug",
+        "--always-sparkplug",
+        "--sparkplug-reg-cache",
+    ],
     # This combines two orthogonal variants always_sparkplug and
     # stress_regexp_jit to use bot resources more effectively.
     "always_sparkplug_and_stress_regexp_jit": [
@@ -281,6 +287,7 @@ INCOMPATIBLE_FLAGS_PER_VARIANT = {
     "stress_turbolev_future": ["--jitless", "--no-turbolev"],
     "always_sparkplug": ["--jitless"],
     "always_sparkplug_and_stress_regexp_jit": ["--jitless"],
+    "sparkplug_reg_cache": ["--jitless"],
     "code_serializer": [
         "--cache=after-execute", "--cache=full-code-cache", "--cache=none"
     ],

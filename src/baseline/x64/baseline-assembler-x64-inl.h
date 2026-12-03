@@ -24,6 +24,24 @@ namespace detail {
 // this scope and will conflict.
 static constexpr Register kScratchRegisters[] = {r8, r9, r11, r12, r15};
 static constexpr int kNumScratchRegisters = arraysize(kScratchRegisters);
+static constexpr int kMaxRegCacheScratchRegisters = 1;
+static constexpr int kMinHandlerScratchRegisters =
+    kNumScratchRegisters - kMaxRegCacheScratchRegisters;
+static_assert(kMinHandlerScratchRegisters == 4);
+
+static_assert(kMaxRegCacheScratchRegisters <=
+              BaselineAssembler::kMaxRegCacheRegs);
+
+inline BaselineAssembler::RegCachePoolChoice ChooseRegCachePool() {
+  BaselineAssembler::RegCachePoolChoice choice;
+  // The scratch registers past the handlers' budget.
+  for (int i = kMinHandlerScratchRegisters; i < kNumScratchRegisters; ++i) {
+    choice.regs[choice.size++] = kScratchRegisters[i];
+  }
+  // TODO(yihan): Append r16 after the legacy entries when
+  // CpuFeatures::IsSupported(APX_F), once the EGPRs are defined.
+  return choice;
+}
 
 }  // namespace detail
 
@@ -40,7 +58,13 @@ class BaselineAssembler::ScratchRegisterScope {
 
   Register AcquireScratch() {
     DCHECK_LT(registers_used_, detail::kNumScratchRegisters);
-    return detail::kScratchRegisters[registers_used_++];
+    int index = registers_used_++;
+    Register scratch = detail::kScratchRegisters[index];
+    // Handlers may use at most four scratch registers when the cache is on.
+    if (V8_UNLIKELY(index >= detail::kMinHandlerScratchRegisters)) {
+      CHECK(!assembler_->RegCacheUses(scratch));
+    }
+    return scratch;
   }
 
  private:
@@ -65,6 +89,7 @@ MemOperand BaselineAssembler::RegisterFrameOperand(
     interpreter::Register interpreter_register) {
   return MemOperand(rbp, interpreter_register.ToOperand() * kSystemPointerSize);
 }
+
 void BaselineAssembler::RegisterFrameAddress(
     interpreter::Register interpreter_register, Register rscratch) {
   return __ leaq(rscratch, MemOperand(rbp, interpreter_register.ToOperand() *
@@ -77,7 +102,10 @@ MemOperand BaselineAssembler::FeedbackCellOperand() {
   return MemOperand(rbp, BaselineFrameConstants::kFeedbackCellFromFp);
 }
 
-void BaselineAssembler::Bind(Label* label) { __ bind(label); }
+void BaselineAssembler::Bind(Label* label) {
+  InvalidateRegCache();
+  __ bind(label);
+}
 
 void BaselineAssembler::JumpTarget() {
   __ endbr64();
@@ -379,9 +407,6 @@ void BaselineAssembler::JumpIfByte(Condition cc, Register value, int32_t byte,
   __ j(cc, target, distance);
 }
 
-void BaselineAssembler::Move(interpreter::Register output, Register source) {
-  return __ movq(RegisterFrameOperand(output), source);
-}
 void BaselineAssembler::Move(Register output, Tagged<TaggedIndex> value) {
   __ Move(output, value);
 }
@@ -424,8 +449,11 @@ inline void PushSingle(MacroAssembler* masm, int32_t immediate) {
 inline void PushSingle(MacroAssembler* masm, MemOperand operand) {
   masm->Push(operand);
 }
-inline void PushSingle(MacroAssembler* masm, interpreter::Register source) {
-  return PushSingle(masm, BaselineAssembler::RegisterFrameOperand(source));
+// Cache-aware, like Move(Register, interpreter::Register).
+inline void PushSingle(BaselineAssembler* basm, interpreter::Register source) {
+  Register cached = basm->RegCacheLookup(source);
+  if (cached.is_valid()) return PushSingle(basm->masm(), cached);
+  PushSingle(basm->masm(), BaselineAssembler::RegisterFrameOperand(source));
 }
 
 template <typename Arg>
@@ -440,10 +468,21 @@ struct PushHelper {
 };
 
 template <>
+struct PushHelper<interpreter::Register> {
+  static int Push(BaselineAssembler* basm, interpreter::Register reg) {
+    PushSingle(basm, reg);
+    return 1;
+  }
+  static int PushReverse(BaselineAssembler* basm, interpreter::Register reg) {
+    return Push(basm, reg);
+  }
+};
+
+template <>
 struct PushHelper<interpreter::RegisterList> {
   static int Push(BaselineAssembler* basm, interpreter::RegisterList list) {
     for (int reg_index = 0; reg_index < list.register_count(); ++reg_index) {
-      PushSingle(basm->masm(), list[reg_index]);
+      PushSingle(basm, list[reg_index]);
     }
     return list.register_count();
   }
@@ -451,7 +490,7 @@ struct PushHelper<interpreter::RegisterList> {
                          interpreter::RegisterList list) {
     for (int reg_index = list.register_count() - 1; reg_index >= 0;
          --reg_index) {
-      PushSingle(basm->masm(), list[reg_index]);
+      PushSingle(basm, list[reg_index]);
     }
     return list.register_count();
   }
@@ -577,6 +616,8 @@ void BaselineAssembler::StoreTaggedFieldWithWriteBarrier(Register target,
   DCHECK(!AreAliased(target, value, scratch));
   __ StoreTaggedField(FieldOperand(target, offset), value);
   __ RecordWriteField(target, offset, value, scratch, SaveFPRegsMode::kIgnore);
+  // The RecordWrite slow path does not preserve the pool.
+  InvalidateRegCache();
 }
 void BaselineAssembler::StoreTaggedFieldNoWriteBarrier(Register target,
                                                        int offset,

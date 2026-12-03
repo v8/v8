@@ -296,9 +296,9 @@
 }], # stress_js_bg_compile_wasm_code_gc
 
 ##############################################################################
-['variant == always_sparkplug or variant == always_sparkplug_and_stress_regexp_jit', {
+['variant == always_sparkplug or variant == always_sparkplug_and_stress_regexp_jit or variant == sparkplug_reg_cache', {
   'debugger/regress-532099983': [SKIP],
-}],  # variant == always_sparkplug or variant == always_sparkplug_and_stress_regexp_jit
+}],  # variant == always_sparkplug or variant == always_sparkplug_and_stress_regexp_jit or variant == sparkplug_reg_cache
 
 ##############################################################################
 ['variant == stress_concurrent_allocation', {

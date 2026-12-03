@@ -855,7 +855,7 @@
 }],  # variant == no_wasm_traps
 
 ################################################################################
-['variant == always_sparkplug or variant == always_sparkplug_and_stress_regexp_jit', {
+['variant == always_sparkplug or variant == always_sparkplug_and_stress_regexp_jit or variant == sparkplug_reg_cache', {
   # %ObserveNode tests rely on TurboFan.
   'CallsWithArrayLikeOrSpreadTest.*': [SKIP],
 }],

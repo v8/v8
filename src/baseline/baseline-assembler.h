@@ -5,9 +5,17 @@
 #ifndef V8_BASELINE_BASELINE_ASSEMBLER_H_
 #define V8_BASELINE_BASELINE_ASSEMBLER_H_
 
+#include <array>
+
+#include "src/base/template-utils.h"
 #include "src/codegen/macro-assembler.h"
 #include "src/interpreter/bytecode-register.h"
 #include "src/objects/tagged-index.h"
+
+// Architectures implementing the Sparkplug bytecode-register cache.
+#if defined(V8_ENABLE_SPARKPLUG) && (V8_TARGET_ARCH_X64 || V8_TARGET_ARCH_ARM64)
+#define V8_ENABLE_SPARKPLUG_REG_CACHE 1
+#endif
 
 namespace v8 {
 namespace internal {
@@ -348,9 +356,108 @@ class BaselineAssembler {
 
   MacroAssembler* masm() { return masm_; }
 
+  // Bytecode-register cache: write-through copies of stack slots in machine
+  // registers, dropped at every Bind and call.
+#ifdef V8_ENABLE_SPARKPLUG_REG_CACHE
+  // Upper bound on the pool size; each port static_asserts that its pool fits.
+#if V8_TARGET_ARCH_X64
+  static constexpr int kMaxRegCacheRegs = 2;  // r15, plus r16 with APX.
+#else
+  static constexpr int kMaxRegCacheRegs = 1;  // ARM64: x22.
+#endif
+
+  // One bit per pool entry.
+  using RegCacheMask = uint8_t;
+  static_assert(kMaxRegCacheRegs <= kBitsPerByte * sizeof(RegCacheMask));
+
+  struct RegCachePoolChoice {
+    std::array<Register, kMaxRegCacheRegs> regs =
+        base::make_array<kMaxRegCacheRegs>([](size_t) { return no_reg; });
+    int size = 0;
+  };
+
+  // Installs the physical pool, once per function.
+  inline void ConfigureRegCachePool(const RegCachePoolChoice& pool);
+
+  // Points pool entry `index` at `reg`; the old occupant must be dead. Any
+  // other entry still mapping `reg` is dropped, so entries never alias.
+  void RemapRegCacheSlot(int index, interpreter::Register reg) {
+    DCHECK_LT(index, reg_cache_count_);
+    if (reg_cache_slot_[index] == reg) return;
+    for (int i = 0; i < reg_cache_count_; ++i) {
+      if (i != index && reg_cache_slot_[i] == reg) {
+        clear_reg_cache_valid(i);
+        reg_cache_slot_[i] = interpreter::Register::invalid_value();
+      }
+    }
+    clear_reg_cache_valid(index);
+    reg_cache_slot_[index] = reg;
+  }
+
+  // Pool entry caching `reg`, or -1.
+  int RegCacheIndex(interpreter::Register reg) const {
+    for (int i = 0; i < reg_cache_count_; ++i) {
+      if (reg_cache_slot_[i] == reg) return i;
+    }
+    return -1;
+  }
+  // Machine register holding a valid copy of `reg`, or no_reg.
+  Register RegCacheLookup(interpreter::Register reg) const {
+    int idx = RegCacheIndex(reg);
+    return idx >= 0 && reg_cache_valid(idx) ? reg_cache_reg_[idx] : no_reg;
+  }
+  bool reg_cache_valid(int index) const {
+    return (reg_cache_valid_mask_ & (1u << index)) != 0;
+  }
+  void set_reg_cache_valid(int index) {
+    reg_cache_valid_mask_ |= (1u << index);
+  }
+  void clear_reg_cache_valid(int index) {
+    reg_cache_valid_mask_ &= ~(1u << index);
+  }
+  void InvalidateRegCache() {
+    reg_cache_valid_mask_ = 0;
+#ifdef DEBUG
+    ++reg_cache_invalidations_;
+#endif
+  }
+#ifdef DEBUG
+  // Lets callers assert that a code sequence kept the cache alive.
+  uint32_t reg_cache_invalidations() const { return reg_cache_invalidations_; }
+#endif
+
+  // Pool entries the current bytecode may mirror stores into.
+  void set_reg_cache_reuse_mask(RegCacheMask mask) {
+    reg_cache_reuse_mask_ = mask;
+  }
+  bool reg_should_cache(int index) const {
+    return (reg_cache_reuse_mask_ & (1u << index)) != 0;
+  }
+  bool RegCacheUses(Register reg) const {
+    for (int i = 0; i < reg_cache_count_; ++i) {
+      if (reg_cache_reg_[i] == reg) return true;
+    }
+    return false;
+  }
+#else
+  void InvalidateRegCache() {}
+#endif  // V8_ENABLE_SPARKPLUG_REG_CACHE
+
  private:
   MacroAssembler* masm_;
   ScratchRegisterScope* scratch_register_scope_ = nullptr;
+
+#ifdef V8_ENABLE_SPARKPLUG_REG_CACHE
+  int reg_cache_count_ = 0;
+  RegCacheMask reg_cache_valid_mask_ = 0;
+  RegCacheMask reg_cache_reuse_mask_ = 0;
+  interpreter::Register reg_cache_slot_[kMaxRegCacheRegs];
+  std::array<Register, kMaxRegCacheRegs> reg_cache_reg_ =
+      base::make_array<kMaxRegCacheRegs>([](size_t) { return no_reg; });
+#ifdef DEBUG
+  uint32_t reg_cache_invalidations_ = 0;
+#endif
+#endif  // V8_ENABLE_SPARKPLUG_REG_CACHE
 };
 
 class EnsureAccumulatorPreservedScope final {

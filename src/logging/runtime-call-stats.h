@@ -359,11 +359,13 @@ namespace v8::internal {
   V(CompileBackgroundBaseline)                 \
   V(CompileBackgroundBaselineBuild)            \
   V(CompileBackgroundBaselinePreVisit)         \
+  V(CompileBackgroundBaselineSelectRegCache)   \
   V(CompileBackgroundBaselineVisit)            \
   V(CompileBaseline)                           \
   V(CompileBaselineBuild)                      \
   V(CompileBaselineFinalization)               \
   V(CompileBaselinePreVisit)                   \
+  V(CompileBaselineSelectRegCache)             \
   V(CompileBaselineVisit)                      \
   V(CompileCollectSourcePositions)             \
   V(CompileDeserialize)                        \

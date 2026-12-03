@@ -3235,12 +3235,12 @@
 }],  # 'not js_shared_memory'
 
 ##############################################################################
-['variant == always_sparkplug or variant == always_sparkplug_and_stress_regexp_jit', {
+['variant == always_sparkplug or variant == always_sparkplug_and_stress_regexp_jit or variant == sparkplug_reg_cache', {
   # Tests that rely on turbofan
   'wasm/bigint-opt': [SKIP],
   # BUG(501108091): Sparkplug code is not correctly merged.
   'regress/regress-1497251': [SKIP],
-}], # variant == always_sparkplug or variant == always_sparkplug_and_stress_regexp_jit
+}], # variant == always_sparkplug or variant == always_sparkplug_and_stress_regexp_jit or variant == sparkplug_reg_cache
 
 ##############################################################################
 ['variant == stress_regexp_jit or variant == always_sparkplug_and_stress_regexp_jit', {
@@ -3390,8 +3390,9 @@
 }],  # variant in [jit_fuzzing, jit_fuzzing_maglev]
 
 ##############################################################################
-['variant in [no_lfa, always_sparkplug_and_stress_regexp_jit, stress_concurrent_inlining]', {
+['variant in [no_lfa, always_sparkplug_and_stress_regexp_jit, stress_concurrent_inlining, sparkplug_reg_cache]', {
   # https://crbug.com/453967876
+  # The register-cache variants use --always-sparkplug.
   'osr-elements-kind': [FAIL],
 }],
 

@@ -41,6 +41,19 @@ class BaselineAssembler::ScratchRegisterScope {
 
 namespace detail {
 
+constexpr Register kRegCacheRegisters[] = {x22};
+static_assert(arraysize(kRegCacheRegisters) <=
+              BaselineAssembler::kMaxRegCacheRegs);
+
+inline BaselineAssembler::RegCachePoolChoice ChooseRegCachePool() {
+  BaselineAssembler::RegCachePoolChoice choice;
+  for (Register reg : kRegCacheRegisters) {
+    DCHECK(!MacroAssembler::DefaultTmpList().IncludesAliasOf(reg));
+    choice.regs[choice.size++] = reg;
+  }
+  return choice;
+}
+
 #ifdef DEBUG
 inline bool Clobbers(Register target, MemOperand op) {
   return op.base() == target || op.regoffset() == target;
@@ -55,6 +68,7 @@ MemOperand BaselineAssembler::RegisterFrameOperand(
     interpreter::Register interpreter_register) {
   return MemOperand(fp, interpreter_register.ToOperand() * kSystemPointerSize);
 }
+
 void BaselineAssembler::RegisterFrameAddress(
     interpreter::Register interpreter_register, Register rscratch) {
   return __ Add(rscratch, fp,
@@ -67,7 +81,10 @@ MemOperand BaselineAssembler::FeedbackCellOperand() {
   return MemOperand(fp, BaselineFrameConstants::kFeedbackCellFromFp);
 }
 
-void BaselineAssembler::Bind(Label* label) { __ Bind(label); }
+void BaselineAssembler::Bind(Label* label) {
+  InvalidateRegCache();
+  __ Bind(label);
+}
 
 void BaselineAssembler::JumpTarget() { __ JumpTarget(); }
 
@@ -358,9 +375,6 @@ void BaselineAssembler::JumpIfByte(Condition cc, Register value, int32_t byte,
   JumpIf(cc, value, Immediate(byte), target);
 }
 
-void BaselineAssembler::Move(interpreter::Register output, Register source) {
-  Move(RegisterFrameOperand(output), source);
-}
 void BaselineAssembler::Move(Register output, Tagged<TaggedIndex> value) {
   __ Mov(output, Immediate(value.ptr()));
 }
@@ -593,6 +607,8 @@ void BaselineAssembler::StoreTaggedFieldWithWriteBarrier(Register target,
   __ StoreTaggedField(value, FieldMemOperand(target, offset));
   __ RecordWriteField(target, offset, value, kLRHasBeenSaved,
                       SaveFPRegsMode::kIgnore);
+  // The RecordWrite slow path does not preserve the pool.
+  InvalidateRegCache();
 }
 
 void BaselineAssembler::StoreTaggedFieldNoWriteBarrier(Register target,
