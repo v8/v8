@@ -7752,15 +7752,14 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceStringPrototypeCharAt(
       SpeculationMode::kDisallowBoundsCheckSpeculation) {
     return Select(
         [&](BranchBuilder& builder) {
-          // Do unsafe conversions of length and index into uint32, to do an
-          // unsigned comparison. The index might actually be a negative signed
-          // value, but this "unsafe" cast will still work, converting it into a
-          // large unsigned value which compares greater than the length.
+          // Reinterpret index as uint32 (wrapping negative values above length)
+          // and convert non-negative length to uint32 for a single unsigned
+          // bounds comparison.
           return BuildBranchIfUint32Compare(
               builder, Operation::kLessThan,
               // 'index' and 'length' are both int32, so no input conversion is
               // needed.
-              AddNewNodeNoInputConversion<UnsafeInt32ToUint32>({index}),
+              AddNewNodeNoInputConversion<BitcastInt32ToUint32>({index}),
               AddNewNodeNoInputConversion<UnsafeInt32ToUint32>({length}));
         },
         [&]() -> ReduceResult { return GetCharAt(); },
@@ -7809,15 +7808,14 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceStringPrototypeCharCodeAt(
       SpeculationMode::kDisallowBoundsCheckSpeculation) {
     return Select(
         [&](BranchBuilder& builder) {
-          // Do unsafe conversions of length and index into uint32, to do an
-          // unsigned comparison. The index might actually be a negative signed
-          // value, but this "unsafe" cast will still work, converting it into a
-          // large unsigned value which compares greater than the length.
+          // Reinterpret index as uint32 (wrapping negative values above length)
+          // and convert non-negative length to uint32 for a single unsigned
+          // bounds comparison.
           return BuildBranchIfUint32Compare(
               builder, Operation::kLessThan,
               // 'index' and 'length' are both int32, so no input conversion is
               // needed.
-              AddNewNodeNoInputConversion<UnsafeInt32ToUint32>({index}),
+              AddNewNodeNoInputConversion<BitcastInt32ToUint32>({index}),
               AddNewNodeNoInputConversion<UnsafeInt32ToUint32>({length}));
         },
         [&]() -> ReduceResult { return BuildGetCharCodeAt(receiver, index); },
@@ -7859,15 +7857,14 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceStringPrototypeCodePointAt(
       SpeculationMode::kDisallowBoundsCheckSpeculation) {
     return Select(
         [&](BranchBuilder& builder) {
-          // Do unsafe conversions of length and index into uint32, to do an
-          // unsigned comparison. The index might actually be a negative signed
-          // value, but this "unsafe" cast will still work, converting it into a
-          // large unsigned value which compares greater than the length.
+          // Reinterpret index as uint32 (wrapping negative values above length)
+          // and convert non-negative length to uint32 for a single unsigned
+          // bounds comparison.
           return BuildBranchIfUint32Compare(
               builder, Operation::kLessThan,
               // 'index' and 'length' are both int32, so no input conversion is
               // needed.
-              AddNewNodeNoInputConversion<UnsafeInt32ToUint32>({index}),
+              AddNewNodeNoInputConversion<BitcastInt32ToUint32>({index}),
               AddNewNodeNoInputConversion<UnsafeInt32ToUint32>({length}));
         },
         [&]() -> ReduceResult { return GetCodePointAt(); },

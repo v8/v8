@@ -5397,6 +5397,12 @@ class GraphBuildingNodeProcessor {
     SetMap(node, Map(node->ValueInput()));
     return maglev::ProcessResult::kContinue;
   }
+  maglev::ProcessResult Process(maglev::BitcastInt32ToUint32* node,
+                                const maglev::ProcessingState& state) {
+    // This doesn't matter in Turboshaft: both Int32 and Uint32 are Word32.
+    SetMap(node, Map(node->ValueInput()));
+    return maglev::ProcessResult::kContinue;
+  }
   maglev::ProcessResult Process(maglev::CheckedInt32ToUint32* node,
                                 const maglev::ProcessingState& state) {
     GET_FRAME_STATE_MAYBE_ABORT(frame_state, node->eager_deopt_info());
@@ -5447,7 +5453,13 @@ class GraphBuildingNodeProcessor {
 
   maglev::ProcessResult Process(maglev::UnsafeInt32ToUint32* node,
                                 const maglev::ProcessingState& state) {
-    SetMap(node, Map(node->ValueInput()));
+    V<Word32> value = Map<Word32>(node->ValueInput());
+#ifdef DEBUG
+    if (v8_flags.debug_code) {
+      __ Assert(__ Int32LessThanOrEqual(0, value));
+    }
+#endif
+    SetMap(node, value);
     return maglev::ProcessResult::kContinue;
   }
   maglev::ProcessResult Process(maglev::CheckedObjectToIndex* node,

@@ -864,6 +864,12 @@ Range Int32ShiftRightLogical::range() const {
 }
 
 Range UnsafeInt32ToUint32::range() const {
+  Range r =
+      Range::Intersect(input_node(0)->GetStaticRange(), Range(0, INT32_MAX));
+  return r.is_empty() ? Range(0, INT32_MAX) : r;
+}
+
+Range BitcastInt32ToUint32::range() const {
   Range r = input_node(0)->GetStaticRange();
   return r.IsUint32() ? r : Range::Uint32();
 }
@@ -2085,6 +2091,10 @@ void UnsafeInt32ToUint32::GenerateCode(MaglevAssembler* masm,
                                        const ProcessingState& state) {
   Register value = ToRegister(ValueInput());
   DCHECK_EQ(value, ToRegister(result()));
+  if (v8_flags.debug_code) {
+    __ CompareInt32AndAssert(value, 0, kGreaterThanEqual,
+                             AbortReason::kUnexpectedNegativeValue);
+  }
   if constexpr (IsZeroExtendedRepresentation(ValueRepresentation::kUint32) !=
                 IsZeroExtendedRepresentation(ValueRepresentation::kInt32)) {
     // The int32 input and the uint32 result carry different extensions, so
@@ -7197,6 +7207,22 @@ void TruncateUint32ToInt32::GenerateCode(MaglevAssembler* masm,
     // The uint32 input and the int32 result carry different extensions, so
     // explicitly re-establish the sign extension of the result.
     __ SignExtend32To64Bits(value, value);
+  }
+}
+
+void BitcastInt32ToUint32::SetValueLocationConstraints() {
+  UseRegister(ValueInput());
+  DefineSameAsFirst(this);
+}
+void BitcastInt32ToUint32::GenerateCode(MaglevAssembler* masm,
+                                        const ProcessingState& state) {
+  Register value = ToRegister(ValueInput());
+  DCHECK_EQ(value, ToRegister(result()));
+  if constexpr (IsZeroExtendedRepresentation(ValueRepresentation::kUint32) !=
+                IsZeroExtendedRepresentation(ValueRepresentation::kInt32)) {
+    // The int32 input and the uint32 result carry different extensions, so
+    // explicitly re-establish the zero extension of the result.
+    __ ZeroExtend32To64Bits(value, value);
   }
 }
 

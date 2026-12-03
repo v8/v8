@@ -366,33 +366,49 @@ kConstU32[3] = 0xffffffff;
   assertOptimized(mergeInlinedUnboundedUint32);
 })();
 
-// 6. UnsafeInt32ToUint32::range() must not forward negative Int32 ranges
+// 6. BitcastInt32ToUint32::range() must not forward negative Int32 ranges
 // (negative indices wrap to [0x80000000, 0xffffffff] in unsigned bounds checks)
-// and must preserve non-negative ranges like StringLength.
-(function TestUnsafeInt32ToUint32RangeGuard() {
-  function charAtNoSpec(s, i) {
-    return s.charAt(i | 0);
+// while UnsafeInt32ToUint32 handles non-negative ranges like StringLength.
+(function TestBitcastInt32ToUint32BoundsCheck() {
+  function testStringAtNoSpec(fn, inBoundsExpected, oobExpected) {
+    %PrepareFunctionForOptimization(fn);
+    assertEquals(inBoundsExpected, fn('abc', 0));
+    assertEquals(inBoundsExpected, fn('abc', 0.5));
+    %OptimizeFunctionOnNextCall(fn);
+    // Trigger OOB deopt so re-optimization disables bounds-check speculation
+    // and emits BranchIfUint32Compare over BitcastInt32ToUint32(index) and
+    // UnsafeInt32ToUint32(length).
+    assertEquals(oobExpected, fn('abc', 5));
+    %OptimizeFunctionOnNextCall(fn);
+    assertEquals(inBoundsExpected, fn('abc', 0));
+    assertEquals(oobExpected, fn('abc', 3));
+    assertEquals(oobExpected, fn('abc', -1));
+    assertOptimized(fn);
+    // TurboFan may deopt once on INT32_MIN (-0x80000000) before keeping it opt.
+    assertEquals(oobExpected, fn('abc', -0x80000000));
+    %OptimizeFunctionOnNextCall(fn);
+    assertEquals(inBoundsExpected, fn('abc', 0));
+    assertEquals(oobExpected, fn('abc', 3));
+    assertEquals(oobExpected, fn('abc', -1));
+    assertEquals(oobExpected, fn('abc', -0x80000000));
+    assertOptimized(fn);
   }
-  %PrepareFunctionForOptimization(charAtNoSpec);
-  assertEquals('a', charAtNoSpec('abc', 0));
-  assertEquals('a', charAtNoSpec('abc', 0.5));
-  %OptimizeFunctionOnNextCall(charAtNoSpec);
-  // Trigger OOB deopt so re-optimization disables bounds-check speculation and
-  // emits BranchIfUint32Compare over UnsafeInt32ToUint32(index, length).
-  assertEquals('', charAtNoSpec('abc', 5));
-  %OptimizeFunctionOnNextCall(charAtNoSpec);
-  assertEquals('a', charAtNoSpec('abc', 0));
-  assertEquals('', charAtNoSpec('abc', 3));
-  assertEquals('', charAtNoSpec('abc', -1));
-  assertOptimized(charAtNoSpec);
-  // TurboFan may deopt once on INT32_MIN (-0x80000000) before keeping it opt.
-  assertEquals('', charAtNoSpec('abc', -0x80000000));
-  %OptimizeFunctionOnNextCall(charAtNoSpec);
-  assertEquals('a', charAtNoSpec('abc', 0));
-  assertEquals('', charAtNoSpec('abc', 3));
-  assertEquals('', charAtNoSpec('abc', -1));
-  assertEquals('', charAtNoSpec('abc', -0x80000000));
-  assertOptimized(charAtNoSpec);
+  testStringAtNoSpec((s, i) => s.charAt(i | 0), 'a', '');
+  testStringAtNoSpec((s, i) => s.charCodeAt(i | 0), 97, NaN);
+  testStringAtNoSpec((s, i) => s.codePointAt(i | 0), 97, undefined);
+
+  function testStringAtNegConst(fn, oobExpected) {
+    %PrepareFunctionForOptimization(fn);
+    assertEquals(oobExpected, fn('abc'));
+    %OptimizeFunctionOnNextCall(fn);
+    assertEquals(oobExpected, fn('abc'));
+    %OptimizeFunctionOnNextCall(fn);
+    assertEquals(oobExpected, fn('abc'));
+    assertOptimized(fn);
+  }
+  testStringAtNegConst(s => s.charAt(-1), '');
+  testStringAtNegConst(s => s.charCodeAt(-1), NaN);
+  testStringAtNegConst(s => s.codePointAt(-1), undefined);
 
   function keyedStringLoad(s, i) {
     return s[i | 0];

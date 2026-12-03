@@ -373,6 +373,7 @@ class ExceptionHandlerInfo;
   V(TruncateFloat64ToInt32)                   \
   V(TruncateHoleyFloat64ToInt32)              \
   V(TruncateUint32ToInt32)                    \
+  V(BitcastInt32ToUint32)                     \
   V(Int32ToUint8Clamped)                      \
   V(Uint32ToUint8Clamped)                     \
   V(Float64ToUint8Clamped)                    \
@@ -676,6 +677,7 @@ constexpr bool IsCommutativeNode(Opcode opcode) {
 constexpr bool IsZeroCostNode(Opcode opcode) {
   switch (opcode) {
     case Opcode::kTruncateUint32ToInt32:
+    case Opcode::kBitcastInt32ToUint32:
     case Opcode::kUnsafeFloat64ToHoleyFloat64:
     case Opcode::kUnsafeHoleyFloat64ToFloat64:
     case Opcode::kIdentity:
@@ -4422,7 +4424,6 @@ DEFINE_PURE_CONV(ChangeUint32ToHoleyFloat64, Uint32, HoleyFloat64, Number)
 DEFINE_PURE_CONV(ChangeFloat64ToHoleyFloat64, Float64, HoleyFloat64, Number)
 DEFINE_PURE_CONV(UnsafeFloat64ToInt32, Float64, Int32, Number)
 DEFINE_PURE_CONV(UnsafeHoleyFloat64ToInt32, HoleyFloat64, Int32, Number)
-// May wrap negative Int32 inputs to [0x80000000, 0xffffffff].
 DEFINE_PURE_CONV(UnsafeInt32ToUint32, Int32, Uint32, Number,
                  Range range() const;)
 DEFINE_PURE_CONV(UnsafeSmiTagInt32, Int32, TaggedValue, Smi)
@@ -4495,6 +4496,21 @@ DEFINE_TRUNCATE_NODE(TruncateFloat64ToInt32, Float64, OpProperties::Int32())
 DEFINE_TRUNCATE_NODE(TruncateHoleyFloat64ToInt32, HoleyFloat64,
                      OpProperties::Int32())
 #undef DEFINE_TRUNCATE_NODE
+
+// Not a conversion node: reinterprets negative Int32 inputs as Uint32.
+class BitcastInt32ToUint32
+    : public FixedInputValueNodeT<1, BitcastInt32ToUint32> {
+ public:
+  explicit BitcastInt32ToUint32(uint64_t bitfield) : Base(bitfield) {}
+
+  static constexpr OpProperties kProperties = OpProperties::Uint32();
+  static_assert(!kProperties.is_conversion());
+  DECLARE_UNOP(Int32)
+
+  Range range() const;
+  void SetValueLocationConstraints();
+  void GenerateCode(MaglevAssembler*, const ProcessingState&);
+};
 
 class CheckedNumberOrOddballToFloat64
     : public FixedInputValueNodeT<1, CheckedNumberOrOddballToFloat64> {

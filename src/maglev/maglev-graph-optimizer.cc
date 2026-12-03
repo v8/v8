@@ -2651,6 +2651,15 @@ ProcessResult MaglevGraphOptimizer::VisitTruncateUint32ToInt32(
   return ProcessResult::kContinue;
 }
 
+ProcessResult MaglevGraphOptimizer::VisitBitcastInt32ToUint32(
+    BitcastInt32ToUint32* node, const ProcessingState& state) {
+  if (auto constant = reducer_.TryGetInt32Constant(node->input_node(0))) {
+    return ReplaceWith(
+        reducer_.GetUint32Constant(static_cast<uint32_t>(*constant)));
+  }
+  return ProcessResult::kContinue;
+}
+
 ProcessResult MaglevGraphOptimizer::VisitTruncateFloat64ToInt32(
     TruncateFloat64ToInt32* node, const ProcessingState& state) {
   if (ValueNode* int32_input = reducer_.TryGetInt32(node->input_node(0))) {
