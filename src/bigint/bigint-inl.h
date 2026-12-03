@@ -770,6 +770,43 @@ inline digit_t MultiplySingle(RWDigits Z, Digits X, digit_t y) {
   return top;
 }
 
+// Z := X * Y for operands of {n} digits each, computed row by row. {Z} must
+// have 2 * n digits and must not overlap {X} or {Y}. Returns the top digit.
+// {n} is a parameter so that callers can pass a constant.
+ALWAYS_INLINE digit_t MultiplySchoolbookRows(RWDigits Z, Digits X, Digits Y,
+                                             uint32_t n) {
+  DCHECK(n >= 1);
+  DCHECK(X.len() == n);
+  DCHECK(Y.len() == n);
+  DCHECK(Z.len() == 2 * n);
+
+  digit_t carry = 0;
+  for (uint32_t i = 0; i < n; i++) {
+    digit_t high;
+    digit_t low = digit_mul(X[i], Y[0], &high);
+    digit_t carrybit;
+    Z[i] = digit_add2(low, carry, &carrybit);
+    carry = high + carrybit;
+  }
+  Z[n] = carry;
+  for (uint32_t j = 1; j < n; j++) {
+    digit_t y = Y[j];
+    carry = 0;
+    for (uint32_t i = 0; i < n; i++) {
+      // For digit base D, the sum is at most (D - 1)^2 + 2 * (D - 1), which
+      // is D^2 - 1, so the new {carry} fits in one digit.
+      digit_t high;
+      digit_t low = digit_mul(X[i], y, &high);
+      digit_t carrybit1, carrybit2;
+      low = digit_add2(low, Z[i + j], &carrybit1);
+      Z[i + j] = digit_add2(low, carry, &carrybit2);
+      carry = high + carrybit1 + carrybit2;
+    }
+    Z[n + j] = carry;
+  }
+  return carry;
+}
+
 #define BODY(min, max)                              \
   for (uint32_t j = min; j <= max; j++) {           \
     digit_t high;                                   \
@@ -790,6 +827,16 @@ inline digit_t MultiplySchoolbook(RWDigits Z, Digits X, Digits Y) {
   if (X.len() == 0 || Y.len() == 0) {
     Z.Clear();
     return 0;
+  }
+  // With a constant length, the compiler unrolls all loops.
+  constexpr uint32_t kCommonLength = 256 / kDigitBits;
+  if (X.len() == kCommonLength && Y.len() == kCommonLength) {
+    digit_t top = MultiplySchoolbookRows(RWDigits(Z, 0, 2 * kCommonLength), X,
+                                         Y, kCommonLength);
+    for (uint32_t i = 2 * kCommonLength; i < Z.len(); i++) [[unlikely]] {
+      Z[i] = top = 0;
+    }
+    return top;
   }
   digit_t next, next_carry = 0, carry = 0;
   // Unrolled first iteration: it's trivial.

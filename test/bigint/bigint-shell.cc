@@ -41,6 +41,7 @@ int PrintHelp(char** argv) {
   V(FromStringBase2, "fromstring2") \
   V(Interrupts, "interrupts")       \
   V(Karatsuba, "karatsuba")         \
+  V(Schoolbook, "schoolbook")       \
   V(Toom, "toom")                   \
   V(ToString, "tostring")
 
@@ -788,6 +789,34 @@ class Runner {
         if (error_) return;
         (*count)++;
       }
+    }
+  }
+
+  void TestSchoolbook(int* count) {
+    // Operands of equal length, around the length that {MultiplySchoolbook}
+    // special-cases. The expected result is the sum of {MultiplySingle} rows.
+    constexpr uint32_t kMax = 2 * (256 / kDigitBits);
+    for (uint32_t size = 2; size <= kMax; size++) {
+      ScratchDigits A(size, platform_);
+      ScratchDigits B(size, platform_);
+      ScratchDigits result(2 * size, platform_);
+      ScratchDigits expected(2 * size, platform_);
+      ScratchDigits row(size + 1, platform_);
+      GenerateRandom(A);
+      GenerateRandom(B);
+      MultiplySchoolbook(result, A, B);
+      expected.Clear();
+      for (uint32_t j = 0; j < size; j++) {
+        if (B[j] == 0) continue;
+        MultiplySingle(row, A, B[j]);
+        // The partial sum fits in the digits covered by {row}.
+        RWDigits partial(expected, j, size + 1);
+        digit_t carry = AddAndReturnCarry(partial, partial, row);
+        CHECK(carry == 0);
+      }
+      AssertEquals(A, B, expected, result);
+      if (error_) return;
+      (*count)++;
     }
   }
 
