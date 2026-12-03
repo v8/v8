@@ -76,6 +76,11 @@ When proposing a fix, ensure the code adheres to V8 standards:
   non-hot method definitions in the corresponding `.cc` file rather than inline
   in `.h`, and place file-local helpers that do not need `this` in an anonymous
   `namespace {}` in the `.cc` file rather than as private class methods.
+- **Strong Types Over Raw `bool` Parameters**: Prefer `base::StrongAlias`
+  (`src/base/strong-alias.h`), `enum class`, or `base::Flags`
+  (`src/base/flags.h`) over raw `bool` function parameters when the meaning is
+  not obvious at call sites (avoiding `/*param=*/false` comments); obvious
+  single-argument setters like `set_foo(bool)` are fine as `bool`.
 - **Pre-Upload Diff Self-Review**: Inspect `git diff` before uploading to ensure
   minimal diff noise, tight local variable scopes (declaring variables at first
   use), clean regression tests, brief "why" comments on local trade-offs, and
