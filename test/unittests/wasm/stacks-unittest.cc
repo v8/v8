@@ -249,6 +249,70 @@ TEST_F(WasmStackMemoryReleaseTest, PoolDestruction) {
   EXPECT_EQ(1u, tracker_.FreeCount(reservation2));
 }
 
+TEST_F(WasmStackMemoryReleaseTest, PoolGetOrAllocateMinUsableSize) {
+  FlagScope<bool> growable(&v8_flags.wasm_growable_stacks, true);
+  FlagScope<int> switching_size(&v8_flags.wasm_stack_switching_stack_size, 1);
+  FlagScope<int> max_stack_size(&v8_flags.stack_size, 256);
+
+  StackPool pool;
+  std::unique_ptr<StackMemory> small_stack = pool.GetOrAllocate();
+  ASSERT_NE(nullptr, small_stack);
+  size_t small_size = small_stack->allocated_size();
+  Address small_reservation = ActiveSegmentReservation(*small_stack);
+  pool.Add(std::move(small_stack));
+
+  // Requesting more usable space than the pooled small stack holds allocates a
+  // larger initial segment while keeping the small stack in the default pool.
+  constexpr size_t kLargeUsable = 128 * KB;
+  std::unique_ptr<StackMemory> large_stack = pool.GetOrAllocate(kLargeUsable);
+  ASSERT_NE(nullptr, large_stack);
+  EXPECT_GT(large_stack->allocated_size(), small_size);
+  EXPECT_GE(large_stack->base(),
+            reinterpret_cast<Address>(large_stack->jslimit()) + kLargeUsable);
+  Address large_reservation = ActiveSegmentReservation(*large_stack);
+
+  // Returning an oversized stack defers its destruction (not freed immediately
+  // in Add()) and does not pool it for reuse; the next GetOrAllocate() frees
+  // it and still reuses the default-sized stack from freelist_.
+  pool.Add(std::move(large_stack));
+  EXPECT_EQ(0u, tracker_.FreeCount(large_reservation));
+  std::unique_ptr<StackMemory> reused_small = pool.GetOrAllocate();
+  ASSERT_NE(nullptr, reused_small);
+  EXPECT_EQ(small_reservation, ActiveSegmentReservation(*reused_small));
+  EXPECT_EQ(1u, tracker_.FreeCount(large_reservation));
+  EXPECT_EQ(0u, pool.Size());
+
+  // ReleaseFinishedStacks() also frees deferred oversized stacks.
+  std::unique_ptr<StackMemory> large_stack2 = pool.GetOrAllocate(kLargeUsable);
+  ASSERT_NE(nullptr, large_stack2);
+  Address large_reservation2 = ActiveSegmentReservation(*large_stack2);
+  size_t frees_before = tracker_.FreeCount(large_reservation2);
+  pool.Add(std::move(large_stack2));
+  EXPECT_EQ(frees_before, tracker_.FreeCount(large_reservation2));
+  pool.ReleaseFinishedStacks();
+  EXPECT_EQ(frees_before + 1, tracker_.FreeCount(large_reservation2));
+  EXPECT_EQ(0u, pool.Size());
+
+  // Requesting more usable space than v8_flags.stack_size allows returns
+  // nullptr.
+  EXPECT_EQ(nullptr, pool.GetOrAllocate(256 * KB));
+
+  // Without --wasm-growable-stacks, max_size is capped at the default initial
+  // size rather than v8_flags.stack_size.
+  {
+    FlagScope<bool> non_growable(&v8_flags.wasm_growable_stacks, false);
+    FlagScope<int> fixed_switching(&v8_flags.wasm_stack_switching_stack_size,
+                                   128);
+    FlagScope<int> larger_limit(&v8_flags.stack_size, 512);
+    StackPool fixed_pool;
+    std::unique_ptr<StackMemory> fits = fixed_pool.GetOrAllocate(96 * KB);
+    ASSERT_NE(nullptr, fits);
+    EXPECT_GE(fits->base(),
+              reinterpret_cast<Address>(fits->jslimit()) + 96 * KB);
+    EXPECT_EQ(nullptr, fixed_pool.GetOrAllocate(256 * KB));
+  }
+}
+
 #if !USE_SIMULATOR
 using CentralStackBoundsTest = TestWithIsolate;
 

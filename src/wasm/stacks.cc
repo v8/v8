@@ -4,6 +4,8 @@
 
 #include "src/wasm/stacks.h"
 
+#include <algorithm>
+
 #include "src/base/platform/platform.h"
 #include "src/execution/frames.h"
 #include "src/execution/simulator.h"
@@ -99,22 +101,34 @@ void* StackMemory::jslimit() const {
                  : SimulatorStack::JSStackLimitMargin());
 }
 
-StackMemory::StackMemory() : owned_(true) {
-  static std::atomic<int> next_id(1);
-  id_ = next_id.fetch_add(1);
+namespace {
+size_t DefaultInitialStackSize(size_t page_size) {
   size_t kJsStackSizeKB = v8_flags.wasm_stack_switching_stack_size;
   // v8_flags.stack_size is a size of the central stack and maximum
   // size of a secondary stack to grow.
   const size_t size_limit = v8_flags.stack_size;
-  PageAllocator* allocator = GetPlatformPageAllocator();
-  auto page_size = allocator->AllocatePageSize();
   size_t initial_size =
       std::min<size_t>(
           size_limit,
           kJsStackSizeKB + StackMemory::JSGrowableStackLimitMarginKB()) *
       KB;
-  first_segment_ =
-      new StackSegment(RoundUp(initial_size, page_size) / page_size);
+  DCHECK_GT(initial_size, 0);
+  return RoundUp(initial_size, page_size);
+}
+}  // namespace
+
+StackMemory::StackMemory()
+    : StackMemory(DefaultInitialStackSize(
+          GetPlatformPageAllocator()->AllocatePageSize())) {}
+
+StackMemory::StackMemory(size_t initial_size) : owned_(true) {
+  static std::atomic<int> next_id(1);
+  id_ = next_id.fetch_add(1);
+  PageAllocator* allocator = GetPlatformPageAllocator();
+  auto page_size = allocator->AllocatePageSize();
+  DCHECK_GE(initial_size, page_size);
+  DCHECK_EQ(initial_size % page_size, 0);
+  first_segment_ = new StackSegment(initial_size / page_size);
   active_segment_ = first_segment_;
   size_ = first_segment_->size_;
   limit_ = first_segment_->limit_;
@@ -375,20 +389,43 @@ void StackMemory::Reset() {
   contains_only_old_pointers_ = false;
 }
 
-std::unique_ptr<StackMemory> StackPool::GetOrAllocate() {
+std::unique_ptr<StackMemory> StackPool::GetOrAllocate(size_t min_usable_size) {
+  for (auto& stack : deferred_free_) {
+    size_ -= stack->allocated_size();
+  }
+  deferred_free_.clear();
   while (v8_flags.wasm_stack_pool_capacity_mb >= 0 &&
          size_ >
              static_cast<size_t>(v8_flags.wasm_stack_pool_capacity_mb) * MB) {
     size_ -= freelist_.back()->allocated_size();
     freelist_.pop_back();
   }
+  size_t page_size = GetPlatformPageAllocator()->AllocatePageSize();
+  size_t default_size = DefaultInitialStackSize(page_size);
+  size_t max_size =
+      v8_flags.wasm_growable_stacks
+          ? RoundUp(static_cast<size_t>(v8_flags.stack_size) * KB, page_size)
+          : default_size;
+  size_t required_size = default_size;
+  if (min_usable_size > 0) {
+    size_t overhead =
+        StackMemory::kStackBaseSafetyOffset +
+        static_cast<size_t>(StackMemory::JSGrowableStackLimitMarginKB()) * KB;
+    if (min_usable_size > max_size || overhead > max_size - min_usable_size) {
+      return nullptr;
+    }
+    required_size =
+        std::max(default_size, RoundUp(min_usable_size + overhead, page_size));
+  }
   std::unique_ptr<StackMemory> stack;
-  if (freelist_.empty()) {
-    stack = StackMemory::New();
-  } else {
+  if (required_size == default_size && !freelist_.empty()) {
     stack = std::move(freelist_.back());
     freelist_.pop_back();
     size_ -= stack->allocated_size();
+    DCHECK_GE(stack->first_segment_->size(), required_size);
+    DCHECK_LE(stack->first_segment_->size(), max_size);
+  } else {
+    stack = std::unique_ptr<StackMemory>(new StackMemory(required_size));
   }
 #if DEBUG
   constexpr uint8_t kZapValue = 0xab;
@@ -400,19 +437,29 @@ std::unique_ptr<StackMemory> StackPool::GetOrAllocate() {
 void StackPool::Add(std::unique_ptr<StackMemory> stack) {
   // Add the stack to the pool regardless of kMaxSize, because the stack might
   // still be in use by the unwinder.
-  // Shrink the freelist lazily when we get the next stack instead.
+  // Shrink the freelist and free deferred oversized stacks lazily when we get
+  // the next stack instead.
   size_ += stack->allocated_size();
   stack->Reset();
-  freelist_.push_back(std::move(stack));
+  size_t default_size =
+      DefaultInitialStackSize(GetPlatformPageAllocator()->AllocatePageSize());
+  if (stack->first_segment_->size() > default_size) {
+    deferred_free_.push_back(std::move(stack));
+  } else {
+    freelist_.push_back(std::move(stack));
+  }
 }
 
 void StackPool::ReleaseFinishedStacks() {
   size_ = 0;
   freelist_.clear();
+  deferred_free_.clear();
 }
 
 size_t StackPool::Size() const {
-  return freelist_.size() * sizeof(decltype(freelist_)::value_type) + size_;
+  return (freelist_.size() + deferred_free_.size()) *
+             sizeof(decltype(freelist_)::value_type) +
+         size_;
 }
 
 Address StackMemory::GetParentSegmentOldFP(Address child_fp) const {

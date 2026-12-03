@@ -2960,10 +2960,6 @@ RUNTIME_FUNCTION(Runtime_WasmAllocateContinuation) {
       TrustedCast<WasmTrustedInstanceData>(args[0]), isolate);
   DirectHandle<WasmFuncRef> func_ref(Cast<WasmFuncRef>(args[1]), isolate);
   wasm::CanonicalTypeIndex sig_id{static_cast<uint32_t>(args.smi_value_at(2))};
-  std::unique_ptr<wasm::StackMemory> stack =
-      isolate->stack_pool().GetOrAllocate();
-  DirectHandle<WasmStackObject> stack_obj =
-      isolate->factory()->NewWasmStackObject(stack.get());
   const wasm::CanonicalSig* sig =
       wasm::GetTypeCanonicalizer()->LookupFunctionSignature(sig_id);
   auto [arg_buffer_size, alignment] =
@@ -2972,6 +2968,47 @@ RUNTIME_FUNCTION(Runtime_WasmAllocateContinuation) {
   // For stack alignment.
   alignment = RoundUp(alignment, 2 * kSystemPointerSize);
 #endif
+  wasm::StackEntryWrapperCacheKey key{sig};
+  std::shared_ptr<wasm::WasmWrapperHandle> wrapper =
+      wasm::GetWasmStackEntryWrapperCache()->GetCompiled(isolate, key);
+  const wasm::WasmCode* wrapper_code = wrapper->code();
+
+  // Ensure the initial stack segment has enough space above jslimit() for
+  // arg_buffer, its alignment padding, the initial return-address slot (on
+  // x64/ia32), the WasmStackEntryWrapper frame (including result_buffer and
+  // return slots), and outgoing stack parameters for the target call.
+#if V8_TARGET_ARCH_X64 || V8_TARGET_ARCH_IA32
+  constexpr size_t kReturnAddressSlotSize = kSystemPointerSize;
+#else
+  constexpr size_t kReturnAddressSlotSize = 0;
+#endif
+  size_t wrapper_frame_bytes =
+      static_cast<size_t>(wrapper_code->stack_slots()) * kSystemPointerSize;
+  // Over-approximate outgoing stack parameters (ignoring register params);
+  // kSimd128Size covers worst-case slot-alignment and call-padding overhead.
+  size_t outgoing_param_bytes = 0;
+  for (wasm::CanonicalValueType param : sig->parameters()) {
+    outgoing_param_bytes +=
+        RoundUp<kSystemPointerSize>(param.value_kind_full_size());
+  }
+  if (outgoing_param_bytes > 0) outgoing_param_bytes += kSimd128Size;
+  size_t min_usable_size = static_cast<size_t>(arg_buffer_size) + alignment +
+                           kReturnAddressSlotSize + wrapper_frame_bytes +
+                           outgoing_param_bytes;
+  std::unique_ptr<wasm::StackMemory> stack =
+      isolate->stack_pool().GetOrAllocate(min_usable_size);
+  if (!stack) {
+    if (isolate->context().is_null()) {
+      isolate->set_context(trusted_instance_data->native_context());
+    }
+    return isolate->StackOverflow();
+  }
+
+  trusted_instance_data->native_module()->RegisterStackEntryWrapper(
+      std::move(wrapper));
+
+  DirectHandle<WasmStackObject> stack_obj =
+      isolate->factory()->NewWasmStackObject(stack.get());
   stack->jmpbuf()->fp = kNullAddress;
   Address arg_buffer = RoundDown(stack->base() - arg_buffer_size, alignment);
   stack->set_arg_buffer(arg_buffer);
@@ -2980,21 +3017,20 @@ RUNTIME_FUNCTION(Runtime_WasmAllocateContinuation) {
   // Return address slot. The wrapper returns by switching to the parent
   // jump buffer and does not actually use this slot, but it is read by the
   // profiler.
-  stack->jmpbuf()->sp -= kSystemPointerSize;
+  stack->jmpbuf()->sp -= kReturnAddressSlotSize;
   base::Memory<Address>(stack->jmpbuf()->sp) = kNullAddress;
 #endif
+  DCHECK(stack->Contains(stack->jmpbuf()->sp));
+  DCHECK_GE(stack->jmpbuf()->sp, reinterpret_cast<Address>(stack->jslimit()) +
+                                     wrapper_frame_bytes +
+                                     outgoing_param_bytes);
   stack->jmpbuf()->state = wasm::JumpBuffer::Suspended;
   stack->jmpbuf()->stack_limit = stack->jslimit();
   stack->jmpbuf()->is_on_central_stack = false;
   stack->jmpbuf()->parent = nullptr;
   stack->set_index(isolate->wasm_stacks().size());
   // TODO(thibaudm): Store the WasmCodePointer instead.
-  wasm::StackEntryWrapperCacheKey key{sig};
-  std::shared_ptr<wasm::WasmWrapperHandle> wrapper =
-      wasm::GetWasmStackEntryWrapperCache()->GetCompiled(isolate, key);
-  stack->jmpbuf()->pc = wrapper->code()->instruction_start();
-  trusted_instance_data->native_module()->RegisterStackEntryWrapper(
-      std::move(wrapper));
+  stack->jmpbuf()->pc = wrapper_code->instruction_start();
   stack->set_param_types(sig->parameters());
   stack->set_signature_id(sig->index());
   DirectHandle<WasmContinuationObject> cont =
