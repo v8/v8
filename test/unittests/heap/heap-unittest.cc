@@ -892,7 +892,7 @@ TEST_F(HeapTest, Regress978156) {
   heap->marking_state()->TryMarkAndAccountLiveBytes(filler);
 }
 
-TEST_F(HeapTest, SemiSpaceNewSpaceGrowsDuringFullGCIncrementalMarking) {
+TEST_F(HeapTest, NewSpaceGrowsDuringFullGCIncrementalMarking) {
   if (!v8_flags.incremental_marking) return;
   if (v8_flags.single_generation) return;
   ManualGCScope manual_gc_scope(isolate());

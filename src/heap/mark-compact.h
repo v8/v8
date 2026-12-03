@@ -192,8 +192,6 @@ class MarkCompactCollector final {
   ~MarkCompactCollector();
 
  private:
-  using ResizeNewSpaceMode = Heap::ResizeNewSpaceMode;
-
   void ComputeEvacuationHeuristics(size_t area_size,
                                    int* target_fragmentation_percent,
                                    size_t* max_evacuated_bytes);
@@ -361,7 +359,7 @@ class MarkCompactCollector final {
   void EvacuatePagesInParallel();
   void UpdatePointersAfterEvacuation();
 
-  void ReleasePage(PagedSpaceBase* space, NormalPage* page);
+  void ReleasePage(PagedSpace* space, NormalPage* page);
 
   // Returns number of aborted pages.
   size_t PostProcessAbortedEvacuationCandidates();

@@ -525,9 +525,7 @@ bool Heap::CanPromoteYoungAndExpandOldGeneration(size_t size) const {
   }
   size_t new_space_capacity =
       new_space()->Capacity() + new_lo_space()->Size() +
-      (v8_flags.minor_ms ? 0
-                         : semi_space_new_space()->QuarantinedPageCount() *
-                               NormalPage::kPageSize);
+      new_space()->QuarantinedPageCount() * NormalPage::kPageSize;
 
   // Over-estimate the new space size using capacity to allow some slack.
   return CanExpandOldGeneration(size + new_space_capacity);
@@ -1350,7 +1348,6 @@ void Heap::CollectGarbage(
   // but some APIs require it - they should at least be short lived.
   SealHandleScope scope(isolate_);
   DCHECK_EQ(Isolate::TryGetCurrent(), isolate_);
-  DCHECK_EQ(resize_new_space_mode_, ResizeNewSpaceMode::kNone);
 
   if (V8_UNLIKELY(!deserialization_complete_)) {
     // During isolate initialization heap always grows. GC is only requested
@@ -3304,24 +3301,8 @@ size_t ComputeReducedNewSpaceSize(NewSpace* new_space) {
 }
 }  // anonymous namespace
 
-void Heap::StartResizeNewSpace() {
-  DCHECK_EQ(ResizeNewSpaceMode::kNone, resize_new_space_mode_);
-  DCHECK(v8_flags.minor_ms);
-  resize_new_space_mode_ = ShouldResizeNewSpace();
-  if (resize_new_space_mode_ == ResizeNewSpaceMode::kShrink) {
-    size_t reduced_capacity = ComputeReducedNewSpaceSize(new_space());
-    paged_new_space()->StartShrinking(reduced_capacity);
-  }
-}
-
 void Heap::ResizeNewSpace() {
-  DCHECK_IMPLIES(!v8_flags.minor_ms,
-                 resize_new_space_mode_ == ResizeNewSpaceMode::kNone);
-  const ResizeNewSpaceMode mode =
-      v8_flags.minor_ms ? resize_new_space_mode_ : ShouldResizeNewSpace();
-  resize_new_space_mode_ = ResizeNewSpaceMode::kNone;
-
-  switch (mode) {
+  switch (ShouldResizeNewSpace()) {
     case ResizeNewSpaceMode::kShrink:
       ReduceNewSpaceSize();
       break;
@@ -3358,13 +3339,8 @@ void Heap::ReduceNewSpaceSize() {
   // Shrinking indicates a low allocation rate or memory reduction. The
   // survival rate of earlier scavenges is not indicative anymore.
   high_young_generation_survival_rate_ = false;
-  if (!v8_flags.minor_ms) {
-    const size_t reduced_capacity = ComputeReducedNewSpaceSize(new_space());
-    semi_space_new_space()->Shrink(reduced_capacity);
-  } else {
-    // MinorMS starts shrinking new space as part of sweeping.
-    paged_new_space()->FinishShrinking();
-  }
+  const size_t reduced_capacity = ComputeReducedNewSpaceSize(new_space());
+  new_space()->Shrink(reduced_capacity);
   new_lo_space_->SetCapacity(new_space()->TotalCapacity());
 }
 
@@ -3990,11 +3966,6 @@ void Heap::VerifyCountersAfterSweeping() {
 }
 
 void Heap::VerifyCountersBeforeConcurrentSweeping() {
-  if (v8_flags.minor_ms && new_space()) {
-    PagedSpaceBase* space = paged_new_space()->paged_space();
-    space->RefillFreeList();
-    space->VerifyCountersBeforeConcurrentSweeping();
-  }
   PagedSpaceIterator spaces(this);
   for (PagedSpace* space = spaces.Next(); space != nullptr;
        space = spaces.Next()) {
@@ -4011,9 +3982,6 @@ void Heap::VerifyCommittedPhysicalMemory() {
   for (PagedSpace* space = spaces.Next(); space != nullptr;
        space = spaces.Next()) {
     space->VerifyCommittedPhysicalMemory();
-  }
-  if (v8_flags.minor_ms && new_space()) {
-    paged_new_space()->paged_space()->VerifyCommittedPhysicalMemory();
   }
 }
 #endif  // DEBUG
@@ -4884,27 +4852,17 @@ size_t Heap::YoungGenerationSizeOfObjects() const {
   return new_space()->SizeOfObjects() + new_lo_space()->SizeOfObjects();
 }
 
-size_t Heap::YoungGenerationWastedBytes() const {
-  DCHECK_NOT_NULL(new_space());
-  DCHECK(v8_flags.minor_ms);
-  return paged_new_space()->paged_space()->Waste();
-}
-
 size_t Heap::YoungGenerationConsumedBytes() const {
   if (!new_space()) {
     return 0;
   }
   DCHECK_NOT_NULL(new_lo_space());
-  if (v8_flags.minor_ms) {
-    return YoungGenerationSizeOfObjects() + YoungGenerationWastedBytes();
-  }
   // When using Scavenger, memory is compacted. Thus wasted space is always 0.
   // The diff between `new_space()->SizeOfObjects()` and
   // `new_space()->CurrentCapacitySafe()` is less than one page. Using capacity
   // here is also easier for concurrency since this method is reachable from
   // background old allocations.
-  return semi_space_new_space()->CurrentCapacitySafe() +
-         new_lo_space()->SizeOfObjects();
+  return new_space()->CurrentCapacitySafe() + new_lo_space()->SizeOfObjects();
 }
 
 size_t Heap::EmbedderSizeOfObjects() const { return cpp_heap_->used_size(); }
@@ -5551,15 +5509,9 @@ void Heap::SetUpSpaces() {
   old_space_ = static_cast<OldSpace*>(space_[OLD_SPACE].get());
 
   if (!v8_flags.single_generation) {
-    if (v8_flags.minor_ms) {
-      space_[NEW_SPACE] = std::make_unique<PagedNewSpace>(
-          this, initial_semispace_size_, min_semi_space_size_,
-          max_semi_space_size_);
-    } else {
-      space_[NEW_SPACE] = std::make_unique<SemiSpaceNewSpace>(
-          this, initial_semispace_size_, min_semi_space_size_,
-          max_semi_space_size_);
-    }
+    space_[NEW_SPACE] =
+        std::make_unique<NewSpace>(this, initial_semispace_size_,
+                                   min_semi_space_size_, max_semi_space_size_);
     new_space_ = static_cast<NewSpace*>(space_[NEW_SPACE].get());
 
     space_[NEW_LO_SPACE] =

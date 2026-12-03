@@ -1082,11 +1082,6 @@ DEFINE_BOOL(
 DEFINE_INT(page_promotion_threshold, 70,
            "min percentage of live bytes on a page to enable fast evacuation "
            "in full GCs")
-DEFINE_INT(minor_ms_page_promotion_max_lab_threshold, 30,
-           "max percentage of labs out of a page to still be considered for "
-           "page promotion")
-DEFINE_UINT(minor_ms_max_page_age, 4,
-            "max age for a page after which it is force promoted to old space")
 
 DEFINE_DEVELOPER_FLAG(trace_page_promotions, "trace page promotion decisions")
 DEFINE_DEVELOPER_FLAG(trace_resize_large_object,
@@ -3849,10 +3844,6 @@ DEFINE_BOOL_READONLY(minor_ms, false,
 DEFINE_BOOL_READONLY(
     black_allocated_pages, V8_ENABLE_BLACK_ALLOCATED_PAGES_BOOL,
     "allocate non-young objects during incremental marking on separate pages")
-
-DEFINE_SIZE_T(minor_ms_min_lab_size_kb, 0,
-              "override for the minimum lab size in KB to be used for new "
-              "space allocations with minor ms. ")
 
 DEFINE_BOOL(
     handle_weak_ref_weakly_in_minor_gc, true,

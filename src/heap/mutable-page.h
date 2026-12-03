@@ -203,29 +203,6 @@ class MutablePage : public BasePage {
   // read-only space chunks.
   void ReleaseAllocatedMemoryNeededForWritableChunk();
 
-  void IncreaseAllocatedLabSize(size_t bytes) { allocated_lab_size_ += bytes; }
-  void DecreaseAllocatedLabSize(size_t bytes) {
-    DCHECK_GE(allocated_lab_size_, bytes);
-    allocated_lab_size_ -= bytes;
-  }
-  size_t AllocatedLabSize() const { return allocated_lab_size_; }
-
-  void IncrementAgeInNewSpace() { age_in_new_space_++; }
-  void ResetAgeInNewSpace() { age_in_new_space_ = 0; }
-  size_t AgeInNewSpace() const { return age_in_new_space_; }
-
-  void ResetAllocationStatistics() {
-    BasePage::ResetAllocationStatistics();
-    allocated_lab_size_ = 0;
-  }
-
-  void ResetAllocationStatisticsForPromotedPage() {
-    DCHECK_NE(0, live_bytes());
-    allocated_bytes_ = live_bytes();
-    wasted_memory_ = area_size() - allocated_bytes_;
-    allocated_lab_size_ = 0;
-  }
-
   MarkingBitmap* marking_bitmap() {
     DCHECK(!IsReadOnlyPage());
     return &marking_bitmap_;
@@ -319,14 +296,6 @@ class MutablePage : public BasePage {
 
   // This also serves as indicator for whether a page is large. See constructor.
   std::unique_ptr<ActiveSystemPages> active_system_pages_;
-
-  // Counts overall allocated LAB size on the page since the last GC. Used
-  // only for new space pages.
-  size_t allocated_lab_size_ = 0;
-
-  // Counts the number of young gen GCs that a page survived in new space. This
-  // counter is reset to 0 whenever the page is empty.
-  size_t age_in_new_space_ = 0;
 
   MemoryChunk::MainThreadFlags trusted_main_thread_flags_ =
       MemoryChunk::Flag::NO_FLAGS;

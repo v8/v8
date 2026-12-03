@@ -371,14 +371,6 @@ AlwaysAllocateScope::~AlwaysAllocateScope() {
 AlwaysAllocateScopeForTesting::AlwaysAllocateScopeForTesting(Heap* heap)
     : scope_(heap) {}
 
-PagedNewSpace* Heap::paged_new_space() const {
-  return PagedNewSpace::From(new_space());
-}
-
-SemiSpaceNewSpace* Heap::semi_space_new_space() const {
-  return SemiSpaceNewSpace::From(new_space());
-}
-
 IgnoreLocalGCRequests::IgnoreLocalGCRequests(Heap* heap) : heap_(heap) {
   heap_->ignore_local_gc_requests_depth_++;
 }

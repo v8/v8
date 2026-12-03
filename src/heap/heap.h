@@ -131,14 +131,12 @@ class NormalPage;
 class ObjectIterator;
 class ObjectStats;
 class PagedSpace;
-class PagedNewSpace;
 class ReadOnlyHeap;
 class RootVisitor;
 class RwxMemoryWriteScope;
 class SafepointScope;
 class Scavenger;
 class ScavengerCollector;
-class SemiSpaceNewSpace;
 class SharedLargeObjectSpace;
 class SharedReadOnlySpace;
 class SharedSpace;
@@ -752,8 +750,6 @@ class Heap final {
   V8_INLINE Address NewSpaceLimit();
 
   NewSpace* new_space() const { return new_space_; }
-  inline PagedNewSpace* paged_new_space() const;
-  inline SemiSpaceNewSpace* semi_space_new_space() const;
   OldSpace* old_space() const { return old_space_; }
   CodeSpace* code_space() const { return code_space_; }
   SharedSpace* shared_space() const { return shared_space_; }
@@ -1459,9 +1455,6 @@ class Heap final {
   // Excludes external memory held by those objects.
   V8_EXPORT_PRIVATE size_t YoungGenerationSizeOfObjects() const;
 
-  // Returns the amount of wasted bytes in new spaces.
-  V8_EXPORT_PRIVATE size_t YoungGenerationWastedBytes() const;
-
   // Returns the amount of bytes in new space not available for allocation,
   // including bytes allocated and wasted.
   V8_EXPORT_PRIVATE size_t YoungGenerationConsumedBytes() const;
@@ -1850,7 +1843,6 @@ class Heap final {
   // usual because of a high survival rate (see --scavenger-fast-growth).
   bool ShouldGrowYoungGenerationFast();
 
-  void StartResizeNewSpace();
   void ResizeNewSpace();
   void ExpandNewSpaceSize();
   void ReduceNewSpaceSize();
@@ -2354,9 +2346,6 @@ class Heap final {
   MarkingState marking_state_;
   NonAtomicMarkingState non_atomic_marking_state_;
 
-  // This field is used only when not running with MinorMS.
-  ResizeNewSpaceMode resize_new_space_mode_ = ResizeNewSpaceMode::kNone;
-
   class GCHintState {
    public:
     GCHintState(const double max_time_ms, const char* track_name,
@@ -2439,12 +2428,11 @@ class Heap final {
   friend class MinorGCTaskObserver;
   friend class NewLargeObjectSpace;
   friend class NewSpace;
+  friend class NewSpaceAllocatorPolicy;
   friend class NormalPage;
   friend class ObjectStatsCollector;
-  friend class PagedNewSpaceAllocatorPolicy;
   friend class PagedSpaceAllocatorPolicy;
   friend class PagedSpaceBase;
-  friend class PagedSpaceForNewSpace;
   friend class PauseAllocationObserversScope;
   friend class ReadOnlyRoots;
   friend class DisableConservativeStackScanningScopeForTesting;
@@ -2452,8 +2440,6 @@ class Heap final {
   friend class ScavengerCollector;
   friend class ScavengerWeakObjectsProcessor;
   friend class ScheduleMinorGCTaskObserver;
-  friend class SemiSpaceNewSpace;
-  friend class SemiSpaceNewSpaceAllocatorPolicy;
   friend class StressConcurrentAllocationObserver;
   friend class Space;
   friend class SpaceWithLinearArea;

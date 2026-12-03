@@ -194,12 +194,12 @@ class V8_EXPORT_PRIVATE PagedSpaceBase
 
   NormalPage* InitializePage(MutablePage* chunk) override;
 
-  virtual void RemovePageFromSpace(NormalPage* page);
+  void RemovePageFromSpace(NormalPage* page);
 
   // Adds the page to this space and returns the number of bytes added to the
   // free list of the space.
-  virtual size_t AddPage(NormalPage* page);
-  virtual void RemovePage(NormalPage* page);
+  size_t AddPage(NormalPage* page);
+  void RemovePage(NormalPage* page);
   // Remove a page if it has at least |size_in_bytes| bytes available that can
   // be used for allocation.
   NormalPage* RemovePageSafe(int size_in_bytes);
@@ -302,8 +302,6 @@ class V8_EXPORT_PRIVATE PagedSpaceBase
     return committed_physical_memory_.load(std::memory_order_relaxed);
   }
 
-  void RemovePageFromSpaceImpl(NormalPage* page);
-
   void AddPageImpl(NormalPage* page);
 
   Executability executable_;
@@ -320,9 +318,6 @@ class V8_EXPORT_PRIVATE PagedSpaceBase
 
   std::atomic<size_t> committed_physical_memory_{0};
 
-  // Used for tracking bytes allocated since last gc in new space.
-  size_t size_at_last_gc_ = 0;
-
  private:
   template <bool during_sweep>
   V8_INLINE size_t FreeInternal(Address start, size_t size_in_bytes);
@@ -338,9 +333,7 @@ class V8_EXPORT_PRIVATE PagedSpaceBase
     std::optional<base::MutexGuard> guard_;
   };
 
-  bool SupportsConcurrentAllocation() const {
-    return !is_compaction_space() && (identity() != NEW_SPACE);
-  }
+  bool SupportsConcurrentAllocation() const { return !is_compaction_space(); }
 
   friend class IncrementalMarking;
   friend class MarkCompactCollector;

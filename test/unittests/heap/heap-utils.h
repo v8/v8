@@ -16,7 +16,6 @@ namespace internal {
 
 class NormalPage;
 void ForceEvacuationCandidate(NormalPage* page);
-class SemiSpaceNewSpace;
 
 class HeapInternalsBase {
  protected:
@@ -28,7 +27,7 @@ class HeapInternalsBase {
   void FillCurrentPage(NewSpace* space,
                        std::vector<Handle<FixedArray>>* out_handles = nullptr);
   void FillCurrentPageButNBytes(
-      SemiSpaceNewSpace* space, int extra_bytes,
+      NewSpace* space, int extra_bytes,
       std::vector<Handle<FixedArray>>* out_handles = nullptr);
   static AllocationResult AllocateRawForTest(
       Heap* heap, int size_in_bytes, AllocationType type,
@@ -146,7 +145,7 @@ class WithHeapInternals : public TMixin, HeapInternalsBase {
   }
 
   void FillCurrentPageButNBytes(
-      SemiSpaceNewSpace* space, int extra_bytes,
+      NewSpace* space, int extra_bytes,
       std::vector<Handle<FixedArray>>* out_handles = nullptr) {
     return HeapInternalsBase::FillCurrentPageButNBytes(space, extra_bytes,
                                                        out_handles);

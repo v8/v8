@@ -797,7 +797,7 @@ TEST_F(SpacesTest, ComputeDiscardMemoryAreas) {
   CHECK_EQ(discard_area->size(), page_size * 2);
 }
 
-TEST_F(SpacesTest, SemiSpaceNewSpace) {
+TEST_F(SpacesTest, NewSpace) {
   if (v8_flags.single_generation) return;
   Isolate* isolate = i_isolate();
   Heap* heap = isolate->heap();
@@ -805,7 +805,7 @@ TEST_F(SpacesTest, SemiSpaceNewSpace) {
   MemoryAllocator* memory_allocator = test_allocator_scope.allocator();
   LinearAllocationArea allocation_info;
 
-  auto new_space = std::make_unique<SemiSpaceNewSpace>(
+  auto new_space = std::make_unique<NewSpace>(
       heap, heap->InitialSemiSpaceSize(), heap->InitialSemiSpaceSize(),
       heap->InitialSemiSpaceSize());
   MainAllocator allocator(heap->main_thread_local_heap(), new_space.get(),
@@ -983,8 +983,7 @@ TEST_F(SpacesTest, Regress777177) {
     Tagged<HeapObject> obj = result.ToObjectChecked();
     // Simulate allocation folding moving the top pointer back.
     old_space_allocator->ResetLab(
-        obj.address(), heap->allocator()->old_space_allocator()->limit(),
-        heap->allocator()->old_space_allocator()->limit());
+        obj.address(), heap->allocator()->old_space_allocator()->limit());
   }
 
   {

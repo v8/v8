@@ -995,10 +995,8 @@ void GCTracer::PrintNVP() const {
              YoungGenerationSpeedInBytesPerMillisecond(
                  YoungGenerationSpeedMode::kOnlyAtomicPause)
                  .value_or(0.0))
-          .p("quarantined_size",
-             heap_->semi_space_new_space()->QuarantinedSize())
-          .p("quarantined_pages",
-             heap_->semi_space_new_space()->QuarantinedPageCount());
+          .p("quarantined_size", heap_->new_space()->QuarantinedSize())
+          .p("quarantined_pages", heap_->new_space()->QuarantinedPageCount());
       break;
     case Event::Type::MARK_COMPACTOR:
     case Event::Type::INCREMENTAL_MARK_COMPACTOR:

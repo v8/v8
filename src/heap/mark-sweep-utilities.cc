@@ -66,11 +66,6 @@ void MarkingVerifierBase::VerifyMarkingOnPage(const NormalPage* page,
 void MarkingVerifierBase::VerifyMarking(NewSpace* space) {
   if (!space) return;
 
-  if (v8_flags.minor_ms) {
-    VerifyMarking(PagedNewSpace::From(space)->paged_space());
-    return;
-  }
-
   for (NormalPage* page : *space) {
     VerifyMarkingOnPage(page, page->area_start(), page->area_end());
   }

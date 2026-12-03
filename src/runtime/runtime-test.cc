@@ -1267,8 +1267,7 @@ int FixedArrayLenFromSize(int size) {
                    FixedArray::kMaxRegularLength});
 }
 
-void FillUpOneNewSpacePage(Isolate* isolate, Heap* heap,
-                           SemiSpaceNewSpace* space) {
+void FillUpOneNewSpacePage(Isolate* isolate, Heap* heap, NewSpace* space) {
   heap->FreeMainThreadLinearAllocationAreas();
   PauseAllocationObserversScope pause_observers(heap);
   while (space->GetSpaceRemainingOnCurrentPageForTesting() > 0) {
@@ -1300,16 +1299,10 @@ RUNTIME_FUNCTION(Runtime_SimulateNewspaceFull) {
   Heap* heap = isolate->heap();
   heap->FreeMainThreadLinearAllocationAreas();
   AlwaysAllocateScopeForTesting always_allocate(heap);
-  if (v8_flags.minor_ms) {
-    auto* space = heap->paged_new_space()->paged_space();
-    space->AllocatePageUpToCapacityForTesting();
-    space->ResetFreeList();
-  } else {
-    SemiSpaceNewSpace* space = heap->semi_space_new_space();
-    do {
-      FillUpOneNewSpacePage(isolate, heap, space);
-    } while (space->AddFreshPage());
-  }
+  NewSpace* space = heap->new_space();
+  do {
+    FillUpOneNewSpacePage(isolate, heap, space);
+  } while (space->AddFreshPage());
   return ReadOnlyRoots(isolate).undefined_value();
 }
 

@@ -34,7 +34,6 @@ MainAllocator::MainAllocator(LocalHeap* local_heap, SpaceWithLinearArea* space,
       allocation_info_(allocation_info != nullptr ? allocation_info
                                                   : &owned_allocation_info_),
       allocator_policy_(space->CreateAllocatorPolicy(this)),
-      supports_extending_lab_(allocator_policy_->SupportsExtendingLAB()),
       young_pending_allocations_(
           space->identity() == NEW_SPACE
               ? isolate_heap_->young_pending_allocations()
@@ -54,7 +53,6 @@ MainAllocator::MainAllocator(Heap* heap, SpaceWithLinearArea* space, InGCTag)
       space_(space),
       allocation_info_(&owned_allocation_info_),
       allocator_policy_(space->CreateAllocatorPolicy(this)),
-      supports_extending_lab_(false),
       young_pending_allocations_(nullptr) {
   DCHECK(!allocation_counter_.has_value());
   DCHECK(!linear_area_original_data_.has_value());
@@ -256,17 +254,15 @@ void MainAllocator::FreeLinearAllocationAreaAndResetFreeList() {
 
 void MainAllocator::MoveOriginalTopForward() {
   if (SupportsPendingAllocation()) {
-    linear_area_original_data().SetTopAndLimit(top(), extended_limit());
+    linear_area_original_data().SetTopAndLimit(top(), limit());
   }
   if (young_pending_allocations_) {
-    young_pending_allocations_->UpdateLab(top(), extended_limit());
+    young_pending_allocations_->UpdateLab(top(), limit());
   }
 }
 
-void MainAllocator::ResetLab(Address start, Address end, Address extended_end) {
+void MainAllocator::ResetLab(Address start, Address end) {
   DCHECK_LE(start, end);
-  DCHECK_LE(end, extended_end);
-  DCHECK_IMPLIES(!supports_extending_lab(), end == extended_end);
 
   if (IsLabValid()) {
     BasePage::UpdateHighWaterMark(top());
@@ -279,14 +275,13 @@ void MainAllocator::ResetLab(Address start, Address end, Address extended_end) {
     local_heap_->heap()->AddTotalAllocatedBytes(end - start);
   }
   allocation_info().Reset(start, end);
-  extended_limit_ = extended_end;
 
   if (SupportsPendingAllocation()) {
-    linear_area_original_data().SetTopAndLimit(start, extended_end);
+    linear_area_original_data().SetTopAndLimit(start, end);
   }
   if (young_pending_allocations_) {
     DCHECK(!SupportsPendingAllocation());
-    young_pending_allocations_->UpdateLab(start, extended_end);
+    young_pending_allocations_->UpdateLab(start, end);
   }
 }
 
@@ -328,12 +323,6 @@ void MainAllocator::FreeLinearAllocationArea() {
   if (young_pending_allocations_) {
     young_pending_allocations_->RemoveLab();
   }
-}
-
-void MainAllocator::ExtendLAB(Address limit) {
-  DCHECK(supports_extending_lab());
-  DCHECK_LE(limit, extended_limit());
-  allocation_info().SetLimit(limit);
 }
 
 Address MainAllocator::ComputeLimit(Address start, Address end,
@@ -449,8 +438,9 @@ Heap* AllocatorPolicy::isolate_heap() const {
   return allocator_->isolate_heap();
 }
 
-bool SemiSpaceNewSpaceAllocatorPolicy::EnsureAllocation(
-    int size_in_bytes, AllocationAlignment alignment, AllocationOrigin origin) {
+bool NewSpaceAllocatorPolicy::EnsureAllocation(int size_in_bytes,
+                                               AllocationAlignment alignment,
+                                               AllocationOrigin origin) {
   std::optional<base::MutexGuard> guard;
   if (allocator_->in_gc()) guard.emplace(space_->mutex());
 
@@ -498,14 +488,14 @@ bool SemiSpaceNewSpaceAllocatorPolicy::EnsureAllocation(
     space_->Free(limit, end);
   }
 
-  allocator_->ResetLab(start, limit, limit);
+  allocator_->ResetLab(start, limit);
 
   space_->to_space().AddRangeToActiveSystemPages(allocator_->top(),
                                                  allocator_->limit());
   return true;
 }
 
-void SemiSpaceNewSpaceAllocatorPolicy::FreeLinearAllocationArea() {
+void NewSpaceAllocatorPolicy::FreeLinearAllocationArea() {
   if (!allocator_->IsLabValid()) return;
 
 #if DEBUG
@@ -518,88 +508,23 @@ void SemiSpaceNewSpaceAllocatorPolicy::FreeLinearAllocationArea() {
   FreeLinearAllocationAreaUnsynchronized();
 }
 
-void SemiSpaceNewSpaceAllocatorPolicy::
-    FreeLinearAllocationAreaUnsynchronized() {
+void NewSpaceAllocatorPolicy::FreeLinearAllocationAreaUnsynchronized() {
   if (!allocator_->IsLabValid()) return;
 
   Address current_top = allocator_->top();
   Address current_limit = allocator_->limit();
 
   allocator_->AdvanceAllocationObservers();
-  allocator_->ResetLab(kNullAddress, kNullAddress, kNullAddress);
+  allocator_->ResetLab(kNullAddress, kNullAddress);
 
   space_->Free(current_top, current_limit);
-}
-
-PagedNewSpaceAllocatorPolicy::PagedNewSpaceAllocatorPolicy(
-    PagedNewSpace* space, MainAllocator* allocator)
-    : AllocatorPolicy(allocator),
-      space_(space),
-      paged_space_allocator_policy_(
-          new PagedSpaceAllocatorPolicy(space->paged_space(), allocator)) {}
-
-bool PagedNewSpaceAllocatorPolicy::EnsureAllocation(
-    int size_in_bytes, AllocationAlignment alignment, AllocationOrigin origin) {
-  if (space_->paged_space()->last_lab_page_) {
-    space_->paged_space()->last_lab_page_->DecreaseAllocatedLabSize(
-        allocator_->limit() - allocator_->top());
-    allocator_->ExtendLAB(allocator_->top());
-    // No need to write a filler to the remaining lab because it will either be
-    // reallocated if the lab can be extended or freed otherwise.
-  }
-
-  if (!paged_space_allocator_policy_->EnsureAllocation(size_in_bytes, alignment,
-                                                       origin)) {
-    if (!TryAllocatePage(size_in_bytes, origin)) {
-      return false;
-    }
-  }
-
-  space_->paged_space()->last_lab_page_ =
-      NormalPage::FromAllocationAreaAddress(allocator_->top());
-  DCHECK_NOT_NULL(space_->paged_space()->last_lab_page_);
-  space_->paged_space()->last_lab_page_->IncreaseAllocatedLabSize(
-      allocator_->limit() - allocator_->top());
-
-  return true;
-}
-
-namespace {
-bool IsPagedNewSpaceAtFullCapacity(const PagedNewSpace* space) {
-  const auto* paged_space = space->paged_space();
-  if ((paged_space->UsableCapacity() < paged_space->TotalCapacity()) &&
-      (paged_space->TotalCapacity() - paged_space->UsableCapacity() >=
-       NormalPage::kPageSize)) {
-    // Adding another page would exceed the target capacity of the space.
-    return false;
-  }
-  return true;
-}
-}  // namespace
-
-bool PagedNewSpaceAllocatorPolicy::TryAllocatePage(int size_in_bytes,
-                                                   AllocationOrigin origin) {
-  if (IsPagedNewSpaceAtFullCapacity(space_) &&
-      !space_->heap()->ShouldExpandYoungGenerationOnSlowAllocation(
-          NormalPage::kPageSize)) {
-    return false;
-  }
-  if (!space_->paged_space()->AllocatePage()) return false;
-  return paged_space_allocator_policy_->TryAllocationFromFreeList(size_in_bytes,
-                                                                  origin);
-}
-
-void PagedNewSpaceAllocatorPolicy::FreeLinearAllocationArea() {
-  if (!allocator_->IsLabValid()) return;
-  NormalPage::FromAllocationAreaAddress(allocator_->top())
-      ->DecreaseAllocatedLabSize(allocator_->limit() - allocator_->top());
-  paged_space_allocator_policy_->FreeLinearAllocationAreaUnsynchronized();
 }
 
 bool PagedSpaceAllocatorPolicy::EnsureAllocation(int size_in_bytes,
                                                  AllocationAlignment alignment,
                                                  AllocationOrigin origin) {
-  if ((allocator_->identity() != NEW_SPACE) && !allocator_->in_gc()) {
+  DCHECK_NE(allocator_->identity(), NEW_SPACE);
+  if (!allocator_->in_gc()) {
     // Start incremental marking before the actual allocation, this allows the
     // allocation function to mark the object black when incremental marking is
     // running.
@@ -622,8 +547,6 @@ bool PagedSpaceAllocatorPolicy::RefillLab(int size_in_bytes,
                                           AllocationOrigin origin) {
   // Allocation in this space has failed.
   DCHECK_GE(size_in_bytes, 0);
-
-  if (TryExtendLAB(size_in_bytes)) return true;
 
   if (TryAllocationFromFreeList(size_in_bytes, origin)) return true;
 
@@ -697,8 +620,7 @@ bool PagedSpaceAllocatorPolicy::RefillLab(int size_in_bytes,
     }
   }
 
-  if (allocator_->identity() != NEW_SPACE &&
-      space_heap()->ShouldExpandOldGenerationOnSlowAllocation(
+  if (space_heap()->ShouldExpandOldGenerationOnSlowAllocation(
           allocator_->local_heap(), origin) &&
       space_heap()->CanExpandOldGeneration(space_->AreaSize())) {
     if (TryExpandAndAllocate(static_cast<size_t>(size_in_bytes), origin)) {
@@ -713,8 +635,7 @@ bool PagedSpaceAllocatorPolicy::RefillLab(int size_in_bytes,
     }
   }
 
-  if (allocator_->identity() != NEW_SPACE && allocator_->in_gc() &&
-      !space_heap()->force_oom()) {
+  if (allocator_->in_gc() && !space_heap()->force_oom()) {
     // Avoid OOM crash in the GC in order to invoke NearHeapLimitCallback after
     // GC and give it a chance to increase the heap limit.
     if (TryExpandAndAllocate(size_in_bytes, origin)) {
@@ -771,9 +692,8 @@ bool PagedSpaceAllocatorPolicy::ContributeToSweeping(uint32_t max_pages) {
 }
 
 void PagedSpaceAllocatorPolicy::SetLinearAllocationArea(Address top,
-                                                        Address limit,
-                                                        Address end) {
-  allocator_->ResetLab(top, limit, end);
+                                                        Address limit) {
+  allocator_->ResetLab(top, limit);
   if (v8_flags.black_allocated_pages) return;
   if (top != kNullAddress && top != limit) {
     NormalPage* page = NormalPage::FromAllocationAreaAddress(top);
@@ -827,44 +747,11 @@ bool PagedSpaceAllocatorPolicy::TryAllocationFromFreeList(
   DCHECK_LE(limit, end);
   DCHECK_LE(size_in_bytes, limit - start);
   if (limit != end) {
-    if (!allocator_->supports_extending_lab()) {
-      space_->Free(limit, end - limit);
-      end = limit;
-    } else {
-      DCHECK(allocator_->is_main_thread());
-      DCHECK_EQ(NEW_SPACE, allocator_->identity());
-      space_heap()->CreateFillerObjectAt(limit, static_cast<int>(end - limit),
-                                         Executability::NOT_EXECUTABLE);
-    }
+    space_->Free(limit, end - limit);
   }
-  SetLinearAllocationArea(start, limit, end);
+  SetLinearAllocationArea(start, limit);
   space_->AddRangeToActiveSystemPages(page, start, limit);
 
-  return true;
-}
-
-bool PagedSpaceAllocatorPolicy::TryExtendLAB(int size_in_bytes) {
-  if (!allocator_->supports_extending_lab()) return false;
-  Address current_top = allocator_->top();
-  if (current_top == kNullAddress) return false;
-  Address current_limit = allocator_->limit();
-  Address max_limit = allocator_->extended_limit();
-  if (current_top + size_in_bytes > max_limit) {
-    return false;
-  }
-  allocator_->AdvanceAllocationObservers();
-  Address new_limit =
-      allocator_->ComputeLimit(current_top, max_limit, size_in_bytes);
-  allocator_->ExtendLAB(new_limit);
-  DCHECK(allocator_->is_main_thread());
-  DCHECK_EQ(NEW_SPACE, allocator_->identity());
-  space_heap()->CreateFillerObjectAt(new_limit,
-                                     static_cast<int>(max_limit - new_limit),
-                                     Executability::NOT_EXECUTABLE);
-  NormalPage* page = NormalPage::FromAddress(current_top);
-  // No need to create a black allocation area since new space doesn't use
-  // black allocation.
-  space_->AddRangeToActiveSystemPages(page, current_limit, new_limit);
   return true;
 }
 
@@ -885,10 +772,6 @@ void PagedSpaceAllocatorPolicy::FreeLinearAllocationAreaUnsynchronized() {
   Address current_top = allocator_->top();
   Address current_limit = allocator_->limit();
 
-  Address current_max_limit = allocator_->extended_limit();
-  DCHECK_IMPLIES(!allocator_->supports_extending_lab(),
-                 current_max_limit == current_limit);
-
   allocator_->AdvanceAllocationObservers();
 
   if (!v8_flags.black_allocated_pages) {
@@ -899,13 +782,13 @@ void PagedSpaceAllocatorPolicy::FreeLinearAllocationAreaUnsynchronized() {
     }
   }
 
-  allocator_->ResetLab(kNullAddress, kNullAddress, kNullAddress);
+  allocator_->ResetLab(kNullAddress, kNullAddress);
   DCHECK_GE(current_limit, current_top);
 
   DCHECK_IMPLIES(current_limit - current_top >= 2 * kTaggedSize,
                  space_heap()->marking_state()->IsUnmarked(
                      HeapObject::FromAddress(current_top)));
-  space_->Free(current_top, current_max_limit - current_top);
+  space_->Free(current_top, current_limit - current_top);
 }
 
 std::pair<Address, Address> LinearAreaOriginalData::GetTopAndLimit() const {

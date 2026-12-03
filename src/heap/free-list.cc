@@ -141,23 +141,10 @@ void FreeListCategory::Relink(FreeList* owner) {
 
 constexpr unsigned int FreeList::categories_min[kNumberOfCategories];
 
-FreeList::FreeList(SmallBlocksMode small_blocks_mode)
-    : min_block_size_(kMinBlockSize), small_blocks_mode_(small_blocks_mode) {
-  if (small_blocks_mode_ == SmallBlocksMode::kProhibit) {
-    min_block_size_ =
-        (v8_flags.minor_ms && (v8_flags.minor_ms_min_lab_size_kb > 0))
-            ? (v8_flags.minor_ms_min_lab_size_kb * KB)
-            : kFastPathStart;
-  }
-  Reset();
-}
+FreeList::FreeList() { Reset(); }
 
 std::unique_ptr<FreeList> FreeList::CreateFreeList() {
-  return std::make_unique<FreeList>(SmallBlocksMode::kAllow);
-}
-
-std::unique_ptr<FreeList> FreeList::CreateFreeListForNewSpace() {
-  return std::make_unique<FreeList>(SmallBlocksMode::kProhibit);
+  return std::make_unique<FreeList>();
 }
 
 Tagged<FreeSpace> FreeList::TryFindNodeIn(FreeListCategoryType type,
@@ -205,7 +192,7 @@ size_t FreeList::Free(const Isolate* isolate,
   page->DecreaseAllocatedBytes(size_in_bytes);
 
   // Blocks have to be a minimum size to hold free list items.
-  if (size_in_bytes < min_block_size_) {
+  if (size_in_bytes < kMinBlockSize) {
     page->add_wasted_memory(size_in_bytes);
     return size_in_bytes;
   }
@@ -247,8 +234,6 @@ Tagged<FreeSpace> FreeList::Allocate(const Heap* heap, size_t size_in_bytes,
                                      size_t* node_size,
                                      AllocationOrigin origin) {
   DCHECK_GE(kMaxBlockSize, size_in_bytes);
-  DCHECK_IMPLIES(small_blocks_mode_ == SmallBlocksMode::kProhibit,
-                 origin != AllocationOrigin::kGC);
   Tagged<FreeSpace> node;
   FreeListCategoryType type;
 
@@ -277,18 +262,16 @@ Tagged<FreeSpace> FreeList::Allocate(const Heap* heap, size_t size_in_bytes,
     }
 
     // Fast path part 2: searching the medium categories for tiny objects
-    if (small_blocks_mode_ == SmallBlocksMode::kAllow) {
-      if (node.is_null()) {
-        if (size_in_bytes <= kTinyObjectMaxSize) {
-          DCHECK_EQ(kFastPathFirstCategory, first_category);
-          for (type = next_nonempty_category[kFastPathFallBackTiny];
-               type < kFastPathFirstCategory;
-               type = next_nonempty_category[type + 1]) {
-            node = TryFindNodeIn(type, size_in_bytes, node_size);
-            if (!node.is_null()) break;
-          }
-          first_category = kFastPathFallBackTiny;
+    if (node.is_null()) {
+      if (size_in_bytes <= kTinyObjectMaxSize) {
+        DCHECK_EQ(kFastPathFirstCategory, first_category);
+        for (type = next_nonempty_category[kFastPathFallBackTiny];
+             type < kFastPathFirstCategory;
+             type = next_nonempty_category[type + 1]) {
+          node = TryFindNodeIn(type, size_in_bytes, node_size);
+          if (!node.is_null()) break;
         }
+        first_category = kFastPathFallBackTiny;
       }
     }
 

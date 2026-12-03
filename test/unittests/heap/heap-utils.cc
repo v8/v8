@@ -98,7 +98,7 @@ void HeapInternalsBase::SimulateFullSpace(
   new_space->heap()->EnsureSweepingCompleted(
       Heap::SweepingForcedFinalizationMode::kUnifiedHeap,
       CompleteSweepingReason::kTesting);
-  SemiSpaceNewSpace* space = SemiSpaceNewSpace::From(heap->new_space());
+  NewSpace* space = heap->new_space();
   do {
     FillCurrentPage(space, out_handles);
   } while (space->AddFreshPage());
@@ -171,7 +171,7 @@ std::vector<Handle<FixedArray>> CreatePadding(
 }
 
 void FillCurrentSemiSpacePageButNBytes(
-    SemiSpaceNewSpace* space, int extra_bytes,
+    NewSpace* space, int extra_bytes,
     std::vector<Handle<FixedArray>>* out_handles = nullptr) {
   // We cannot rely on `space->limit()` to point to the end of the current page
   // in the case where inline allocations are disabled, it actually points to
@@ -191,7 +191,7 @@ void FillCurrentSemiSpacePageButNBytes(
   }
 }
 
-void FillCurrentSemiSpacePage(SemiSpaceNewSpace* space,
+void FillCurrentSemiSpacePage(NewSpace* space,
                               std::vector<Handle<FixedArray>>* out_handles) {
   FillCurrentSemiSpacePageButNBytes(space, 0, out_handles);
 }
@@ -207,12 +207,12 @@ void HeapInternalsBase::FillCurrentPage(
     NewSpace* space, std::vector<Handle<FixedArray>>* out_handles) {
   space->heap()->FreeMainThreadLinearAllocationAreas();
   PauseAllocationObserversScope pause_observers(space->heap());
-  FillCurrentSemiSpacePage(SemiSpaceNewSpace::From(space), out_handles);
+  FillCurrentSemiSpacePage(space, out_handles);
   space->heap()->FreeMainThreadLinearAllocationAreas();
 }
 
 void HeapInternalsBase::FillCurrentPageButNBytes(
-    SemiSpaceNewSpace* space, int extra_bytes,
+    NewSpace* space, int extra_bytes,
     std::vector<Handle<FixedArray>>* out_handles) {
   space->heap()->FreeMainThreadLinearAllocationAreas();
   PauseAllocationObserversScope pause_observers(space->heap());

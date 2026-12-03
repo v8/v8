@@ -89,11 +89,6 @@ void EvacuationVerifier::VerifyEvacuationOnPage(Address start, Address end) {
 void EvacuationVerifier::VerifyEvacuation(NewSpace* space) {
   if (!space) return;
 
-  if (v8_flags.minor_ms) {
-    VerifyEvacuation(PagedNewSpace::From(space)->paged_space());
-    return;
-  }
-
   for (NormalPage* p : *space) {
     VerifyEvacuationOnPage(p->area_start(), p->area_end());
   }

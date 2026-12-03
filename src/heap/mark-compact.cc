@@ -564,10 +564,6 @@ void MarkCompactCollector::VerifyMarkbitsAreClean(PagedSpaceBase* space) {
 
 void MarkCompactCollector::VerifyMarkbitsAreClean(NewSpace* space) {
   if (!space) return;
-  if (v8_flags.minor_ms) {
-    VerifyMarkbitsAreClean(PagedNewSpace::From(space)->paged_space());
-    return;
-  }
   for (NormalPage* p : *space) {
     CHECK(p->marking_bitmap()->IsClean());
     CHECK_EQ(0, p->live_bytes());
@@ -848,9 +844,6 @@ void MarkCompactCollector::VerifyMarking() {
     heap_->trusted_space()->VerifyLiveBytes();
     if (heap_->shared_trusted_space()) {
       heap_->shared_trusted_space()->VerifyLiveBytes();
-    }
-    if (v8_flags.minor_ms && heap_->paged_new_space()) {
-      heap_->paged_new_space()->paged_space()->VerifyLiveBytes();
     }
   }
 #endif  // VERIFY_HEAP
@@ -4317,9 +4310,7 @@ void MarkCompactCollector::EvacuatePrologue() {
     std::copy_if(new_space->begin(), new_space->end(),
                  std::back_inserter(new_space_evacuation_pages_),
                  [](NormalPage* p) { return p->live_bytes() > 0; });
-    if (!v8_flags.minor_ms) {
-      SemiSpaceNewSpace::From(new_space)->SwapSemiSpaces();
-    }
+    new_space->SwapSemiSpaces();
   }
 
   // Large new space.
@@ -4759,10 +4750,9 @@ bool ShouldMovePage(NormalPage* p, intptr_t live_bytes,
     PrintIsolate(heap->isolate(),
                  "[Page Promotion] %p: collector=mc, move: %d"
                  ", live bytes = %zu, promotion threshold = %zu"
-                 ", allocated labs size = %zu, quarantined=%d\n",
+                 ", quarantined=%d\n",
                  p, should_move_page, live_bytes,
-                 NewSpacePageEvacuationThreshold(), p->AllocatedLabSize(),
-                 p->is_quarantined());
+                 NewSpacePageEvacuationThreshold(), p->is_quarantined());
   }
   return should_move_page;
 }
@@ -5811,8 +5801,7 @@ size_t MarkCompactCollector::PostProcessAbortedEvacuationCandidates() {
   return aborted_pages;
 }
 
-void MarkCompactCollector::ReleasePage(PagedSpaceBase* space,
-                                       NormalPage* page) {
+void MarkCompactCollector::ReleasePage(PagedSpace* space, NormalPage* page) {
   space->RemovePageFromSpace(page);
 
   switch (space->identity()) {
@@ -5825,8 +5814,7 @@ void MarkCompactCollector::ReleasePage(PagedSpaceBase* space,
           MemoryAllocator::FreeMode::kDelayThenRelease, page);
       break;
     }
-    case OLD_SPACE:
-    case NEW_SPACE: {
+    case OLD_SPACE: {
       heap()->memory_allocator()->Free(
           MemoryAllocator::FreeMode::kDelayThenPool, page);
       break;
