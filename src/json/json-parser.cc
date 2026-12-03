@@ -20,6 +20,7 @@
 #include "src/debug/debug.h"
 #include "src/execution/frames-inl.h"
 #include "src/heap/factory.h"
+#include "src/json/json-common-inl.h"
 #include "src/numbers/conversions.h"
 #include "src/numbers/hash-seed-inl.h"
 #include "src/objects/elements-kind.h"
@@ -1263,37 +1264,6 @@ bool JsonParser<Char>::ParseFastJsonPropertyValue(LocalCursor<Char>& cursor,
   return true;
 }
 
-namespace {
-
-const uint8_t* GetFastKeyChars(
-    Isolate* isolate, Tagged<String> key, Tagged<Map> map,
-    const DisallowGarbageCollection& no_gc V8_LIFETIME_BOUND) {
-  DCHECK(InstanceTypeChecker::IsOneByteString(map));
-#if V8_STATIC_ROOTS_BOOL
-  ReadOnlyRoots roots(isolate);
-  if (map == roots.internalized_one_byte_string_map()) {
-    return Cast<SeqOneByteString>(key)->GetChars(no_gc);
-  } else {
-    DCHECK(map == roots.external_internalized_one_byte_string_map() ||
-           map == roots.uncached_external_internalized_one_byte_string_map());
-    return Cast<ExternalOneByteString>(key)->GetChars();
-  }
-#else
-  InstanceType instance_type = map->instance_type();
-  switch (instance_type) {
-    case INTERNALIZED_ONE_BYTE_STRING_TYPE:
-      return Cast<SeqOneByteString>(key)->GetChars(no_gc);
-    case EXTERNAL_INTERNALIZED_ONE_BYTE_STRING_TYPE:
-    case UNCACHED_EXTERNAL_INTERNALIZED_ONE_BYTE_STRING_TYPE:
-      return Cast<ExternalOneByteString>(key)->GetChars();
-    default:
-      UNREACHABLE();
-  }
-#endif
-}
-
-}  // namespace
-
 template <typename Char>
 bool JsonParser<Char>::ParseFastJsonObjectProperties(
     JsonContinuation* cont, MessageTemplate first_token_msg,
@@ -1315,10 +1285,9 @@ bool JsonParser<Char>::ParseFastJsonObjectProperties(
       DisallowGarbageCollection no_gc;
       DCHECK_LT(idx, descriptors_end);
       Tagged<String> expected_key = Cast<String>(descriptors->GetKey(idx));
-      Tagged<Map> key_map = expected_key->map();
-      // Fast iterable keys are guaranteed to be 1-byte.
+      // Fast iterable keys are guaranteed to be direct 1-byte strings.
       const uint8_t* expected_chars =
-          GetFastKeyChars(isolate_, expected_key, key_map, no_gc);
+          json::GetOneByteKeyChars(expected_key, no_gc);
       key_length = expected_key->length();
       key_match = FastKeyMatch(expected_chars, key_length, cursor);
     }
@@ -1422,10 +1391,14 @@ bool JsonParser<Char>::ParseUnknownJsonObjectProperties(
         // Two-byte keys are slow.
         is_slow = true;
       } else {
-        const uint8_t* expected_chars =
-            GetFastKeyChars(isolate_, expected_key, key_map, no_gc);
         const uint32_t key_length = expected_key->length();
+        const uint8_t* expected_chars =
+            json::GetOneByteKeyChars(expected_key, key_map, no_gc);
         key_match = FastKeyMatch(expected_chars, key_length, key);
+        // Any matched key came from `source_` (length <= String::kMaxLength)
+        // plus surrounding JSON syntax, so it cannot exceed
+        // `kMaxFastJsonKeyLength`.
+        DCHECK_IMPLIES(key_match, key_length <= json::kMaxFastJsonKeyLength);
       }
     }
 

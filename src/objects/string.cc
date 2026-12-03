@@ -1062,7 +1062,7 @@ bool String::DoesNotContainEscapeCharacters(Tagged<String> string) {
   }
   return !requires_escape;
 }
-// LINT.ThenChange(/src/json/json-stringifier.cc:StringDoesNotContainEscapeCharacters)
+// LINT.ThenChange(/src/json/json-common-inl.h:StringDoesNotContainEscapeCharacters)
 
 template <typename SourceChar>
 static void CalculateLineEndsImpl(String::LineEndsVector* line_ends,

@@ -14,6 +14,7 @@
 #include "src/common/globals.h"
 #include "src/common/message-template.h"
 #include "src/execution/protectors-inl.h"
+#include "src/json/json-common-inl.h"
 #include "src/numbers/conversions.h"
 #include "src/objects/elements-kind.h"
 #include "src/objects/heap-number-inl.h"
@@ -489,106 +490,6 @@ constexpr const char* const JsonEscapeTable =
     "T\0      U\0      V\0      W\0      "
     "X\0      Y\0      Z\0      [\0      "
     "\\\\\0     ]\0      ^\0      _\0      ";
-
-// LINT.IfChange(StringDoesNotContainEscapeCharacters)
-constexpr bool JsonDoNotEscapeFlagTable[] = {
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1,
-    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-};
-
-template <typename Char>
-constexpr bool DoNotEscape(Char c);
-
-template <>
-constexpr bool DoNotEscape(uint8_t c) {
-  // https://tc39.es/ecma262/#table-json-single-character-escapes
-  return JsonDoNotEscapeFlagTable[c];
-}
-
-template <>
-constexpr bool DoNotEscape(uint16_t c) {
-  // https://tc39.es/ecma262/#table-json-single-character-escapes
-  return (c >= 0x20 && c <= 0x21) ||
-         (c >= 0x23 && c != 0x5C && (c < 0xD800 || c > 0xDFFF));
-}
-
-// Checks if characters need escaping in a packed input.
-template <typename SrcChar, typename PackedT>
-constexpr bool NeedsEscape(PackedT input) {
-  static_assert(sizeof(PackedT) == sizeof(SrcChar) * 4);
-  constexpr PackedT mask_0x01 =
-      std::numeric_limits<PackedT>::max() / std::numeric_limits<SrcChar>::max();
-  constexpr PackedT mask_0x20 = mask_0x01 * 0x20;
-  constexpr PackedT mask_0x22 = mask_0x01 * 0x22;
-  constexpr PackedT mask_0x5c = mask_0x01 * 0x5c;
-  constexpr PackedT mask_msb = mask_0x01
-                               << (sizeof(SrcChar) * kBitsPerByte - 1);
-  // Escape control characters (< 0x20).
-  const PackedT has_lt_0x20 = input - mask_0x20;
-  // Escape double quotation mark (0x22).
-  const PackedT has_0x22 = (input ^ mask_0x22) - mask_0x01;
-  // Escape backslash (0x5C).
-  const PackedT has_0x5c = (input ^ mask_0x5c) - mask_0x01;
-  // Chars with MSB set don't match ASCII escape characters.
-  const PackedT result_mask = ~input & mask_msb;
-  PackedT result = (has_lt_0x20 | has_0x22 | has_0x5c) & result_mask;
-  if constexpr (sizeof(SrcChar) == sizeof(base::uc16)) {
-    // Escape UTF-16 surrogates (0xD800 <= c <= 0xDFFF).
-    constexpr PackedT mask_0xd800 = mask_0x01 * 0xd800;
-    constexpr PackedT mask_0xf800 = mask_0x01 * 0xf800;
-    const PackedT has_surrogate =
-        (((input & mask_0xf800) ^ mask_0xd800) - mask_0x01) & input & mask_msb;
-    result |= has_surrogate;
-  }
-  return result != 0;
-}
-// LINT.ThenChange(/src/objects/string.cc:StringDoesNotContainEscapeCharacters)
-
-template <typename SrcChar>
-  requires(sizeof(SrcChar) == sizeof(uint8_t))
-bool DoNotEscape(const SrcChar* chars, size_t length,
-                 const DisallowGarbageCollection& no_gc) {
-  bool no_escape = true;
-  using PackedT = uint32_t;
-  static constexpr size_t stride = sizeof(PackedT);
-  size_t i = 0;
-  for (; i + (stride - 1) < length; i += stride) {
-    PackedT packed =
-        base::ReadUnalignedValue<PackedT>(reinterpret_cast<Address>(chars + i));
-    if (V8_UNLIKELY(NeedsEscape<SrcChar>(packed))) break;
-  }
-  for (; i < length; i++) {
-    no_escape = no_escape && DoNotEscape(chars[i]);
-  }
-  return no_escape;
-}
-
-bool IsFastKey(Tagged<String> key, const DisallowGarbageCollection& no_gc) {
-  uint32_t length = key->length();
-  constexpr int kExtraLength = 4; /* optional comma + 2x double quote + colon */
-  if (V8_UNLIKELY(length + kExtraLength > String::kMaxLength)) {
-    return false;
-  };
-  return key->DispatchToSpecificType(
-      absl::Overload{[&](Tagged<SeqOneByteString> str) {
-                       const uint8_t* chars = str->GetChars(no_gc);
-                       return DoNotEscape(chars, length, no_gc);
-                     },
-                     [&](Tagged<ExternalOneByteString> str) {
-                       const uint8_t* chars = str->GetChars();
-                       return DoNotEscape(chars, length, no_gc);
-                     },
-                     [&](Tagged<String> str) { return false; }});
-}
 
 bool CanFastSerializeJSArray(Isolate* isolate, Tagged<JSArray> object) {
   // If the no elements protector is intact, Array.prototype and
@@ -1575,7 +1476,7 @@ bool JsonStringifier::SerializeStringUnchecked_(
   size_t uncopied_src_index = 0;  // Index of first char not copied yet.
   for (size_t i = 0; i < src.size(); i++) {
     SrcChar c = src[i];
-    if (raw_json || DoNotEscape(c)) {
+    if (raw_json || json::DoNotEscape(c)) {
       continue;
     } else if (sizeof(SrcChar) != 1 &&
                base::IsInRange(c, static_cast<SrcChar>(0xD800),
@@ -1659,7 +1560,7 @@ bool JsonStringifier::SerializeString_(Tagged<String> string,
     size_t uncopied_src_index = 0;  // Index of first char not copied yet.
     for (size_t i = 0; i < vector.size(); i++) {
       SrcChar c = vector.at(i);
-      if (raw_json || DoNotEscape(c)) {
+      if (raw_json || json::DoNotEscape(c)) {
         continue;
       } else if (sizeof(SrcChar) != 1 &&
                  base::IsInRange(c, static_cast<SrcChar>(0xD800),
@@ -1762,7 +1663,7 @@ bool JsonStringifier::TrySerializeSimplePropertyKey(
             key.address() + key->Size());
 #if DEBUG
   for (size_t i = 0; i < length; ++i) {
-    DCHECK(DoNotEscape(chars[i]));
+    DCHECK(json::DoNotEscape(chars[i]));
   }
 #endif  // DEBUG
   no_extend.AppendChars(chars, length);
@@ -2563,7 +2464,7 @@ FastJsonStringifier<Char>::SerializeObjectKey(
     } else {
       max_length = MaxEscapedStringLength(length);
     }
-    max_length += 4 /* optional comma + 2x double quote + colon */;
+    max_length += json::kJsonFastKeyExtraChars;
     if (V8_UNLIKELY(!EnsureCapacity(max_length))) {
       return FastJsonStringifierObjectKeyResult::kSlowPath;
     }
@@ -2571,13 +2472,13 @@ FastJsonStringifier<Char>::SerializeObjectKey(
     AppendCharacterUnchecked('"');
     FastJsonStringifierObjectKeyResult result;
     if constexpr (no_escaping) {
-      DCHECK(IsFastKey(obj, no_gc));
+      DCHECK(json::IsFastKey(obj, no_gc));
       SLOW_DCHECK(String::DoesNotContainEscapeCharacters(obj));
       AppendStringNoEscapes(chars, length, no_gc);
       result = FastJsonStringifierObjectKeyResult::kSuccess;
     } else {
       bool needs_escaping = AppendString(chars, length, no_gc);
-      DCHECK_IMPLIES(needs_escaping, !IsFastKey(obj, no_gc));
+      DCHECK_IMPLIES(needs_escaping, !json::IsFastKey(obj, no_gc));
       SLOW_DCHECK(needs_escaping !=
                   String::DoesNotContainEscapeCharacters(obj));
       result = sizeof(StringChar) == 1 && !needs_escaping
@@ -2942,7 +2843,7 @@ FastJsonStringifierResult FastJsonStringifier<Char>::ResumeJSObject(
       if constexpr (fast_iterable_state == FastIterableState::kUnknown) {
         // Even if we don't serialize the key, check if it is fast iterable to
         // avoid false positives in DescriptorArray::fast_iterable.
-        if (!IsFastKey(key_name, no_gc)) {
+        if (!json::IsFastKey(key_name, no_gc)) {
           descriptors->set_fast_iterable(FastIterableState::kJsonSlow);
         }
       }
@@ -3505,7 +3406,7 @@ bool FastJsonStringifier<Char>::AppendStringScalar(
     size_t uncopied_src_index, const DisallowGarbageCollection& no_gc) {
   bool needs_escaping = false;
   for (size_t i = start; i < length;) {
-    if (V8_LIKELY(DoNotEscape(chars[i]))) {
+    if (V8_LIKELY(json::DoNotEscape(chars[i]))) {
       i++;
       continue;
     }
@@ -3532,7 +3433,7 @@ bool FastJsonStringifier<Char>::AppendStringSWAR(
   for (; i + (stride - 1) < length; i += stride) {
     PackedT packed =
         base::ReadUnalignedValue<PackedT>(reinterpret_cast<Address>(chars + i));
-    if (V8_UNLIKELY(NeedsEscape<SrcChar>(packed))) {
+    if (V8_UNLIKELY(json::NeedsEscape<SrcChar>(packed))) {
       return AppendStringScalar(chars, length, i, uncopied_src_index, no_gc);
     }
   }
@@ -3540,12 +3441,12 @@ bool FastJsonStringifier<Char>::AppendStringSWAR(
     if (length - uncopied_src_index >= stride) {
       PackedT tail = base::ReadUnalignedValue<PackedT>(
           reinterpret_cast<Address>(chars + length - stride));
-      if (V8_UNLIKELY(NeedsEscape<SrcChar>(tail))) {
+      if (V8_UNLIKELY(json::NeedsEscape<SrcChar>(tail))) {
         return AppendStringScalar(chars, length, i, uncopied_src_index, no_gc);
       }
     } else {
       for (; i < length; i++) {
-        if (V8_UNLIKELY(!DoNotEscape(chars[i]))) {
+        if (V8_UNLIKELY(!json::DoNotEscape(chars[i]))) {
           return AppendStringScalar(chars, length, i, uncopied_src_index,
                                     no_gc);
         }

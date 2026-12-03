@@ -2193,6 +2193,7 @@ filegroup(
         "src/interpreter/interpreter-intrinsics.h",
         "src/interpreter/prototype-assignment-sequence-builder.cc",
         "src/interpreter/prototype-assignment-sequence-builder.h",
+        "src/json/json-common-inl.h",
         "src/json/json-parser.cc",
         "src/json/json-parser.h",
         "src/json/json-stringifier.cc",
