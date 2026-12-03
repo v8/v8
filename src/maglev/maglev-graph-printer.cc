@@ -281,8 +281,17 @@ class LineCountingStream : public std::ostream, private std::streambuf {
 
 MaglevPrintingVisitor::MaglevPrintingVisitor(std::ostream& os, Graph* graph,
                                              MaglevPhase phase)
+    : MaglevPrintingVisitor(os, nullptr, graph, phase) {}
+
+MaglevPrintingVisitor::MaglevPrintingVisitor(LineCountingStream& os,
+                                             Graph* graph, MaglevPhase phase)
+    : MaglevPrintingVisitor(os, &os, graph, phase) {}
+
+MaglevPrintingVisitor::MaglevPrintingVisitor(
+    std::ostream& os, LineCountingStream* counting_stream, Graph* graph,
+    MaglevPhase phase)
     : os_(os),
-      counting_stream_(static_cast<LineCountingStream*>(&os)),
+      counting_stream_(counting_stream),
       os_for_additional_info_(new MaglevPrintingVisitorOstream(os_, &targets_)),
       phase_(phase),
       is_maglev_(!graph->compilation_info()->is_turbolev()) {}
