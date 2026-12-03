@@ -987,6 +987,12 @@ class V8_EXPORT_PRIVATE InstructionSelector final
   }
 #endif  // V8_ENABLE_SIMD128
 
+#if V8_TARGET_ARCH_64_BIT
+  // Whether {node} leaves the upper 32 bits of its 64-bit register zero.
+  bool ZeroExtendsWord32ToWord64(turboshaft::OpIndex node,
+                                 int recursion_depth = 0);
+#endif  // V8_TARGET_ARCH_64_BIT
+
  private:
   friend OperandGenerator;
 
@@ -1543,8 +1549,6 @@ class V8_EXPORT_PRIVATE InstructionSelector final
                                         ArchOpcode uint64_op);
 
 #if V8_TARGET_ARCH_64_BIT
-  bool ZeroExtendsWord32ToWord64(turboshaft::OpIndex node,
-                                 int recursion_depth = 0);
   void MarkNodeAsNotZeroExtended(turboshaft::OpIndex node);
   bool ZeroExtendsWord32ToWord64NoPhis(turboshaft::OpIndex node);
 

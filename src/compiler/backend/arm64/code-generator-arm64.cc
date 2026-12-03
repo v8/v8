@@ -167,6 +167,7 @@ class Arm64OperandConverter final : public InstructionOperandConverter {
         return Operand(InputRegister32(index), SXTH);
       case kMode_Operand2_R_SXTW:
         return Operand(InputRegister32(index), SXTW);
+      case kMode_Operand2_R_UXTW:
       case kMode_Operand2_R_UXTW_I:
       case kMode_MRI:
       case kMode_MRR:
@@ -198,6 +199,8 @@ class Arm64OperandConverter final : public InstructionOperandConverter {
         return Operand(InputRegister64(index), SXTH);
       case kMode_Operand2_R_SXTW:
         return Operand(InputRegister64(index), SXTW);
+      case kMode_Operand2_R_UXTW:
+        return Operand(InputRegister64(index), UXTW);
       case kMode_Operand2_R_UXTW_I:
       case kMode_MRI:
       case kMode_MRR:
@@ -218,6 +221,7 @@ class Arm64OperandConverter final : public InstructionOperandConverter {
       case kMode_Operand2_R_SXTB:
       case kMode_Operand2_R_SXTH:
       case kMode_Operand2_R_SXTW:
+      case kMode_Operand2_R_UXTW:
         break;
       case kMode_Root:
         return MemOperand(kRootRegister, InputInt64(index));

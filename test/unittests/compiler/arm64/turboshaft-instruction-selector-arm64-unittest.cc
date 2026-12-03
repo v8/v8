@@ -639,6 +639,41 @@ TEST_P(TurboshaftInstructionSelectorAddSubTest, SignedExtendWord) {
   ASSERT_EQ(1U, s[0]->OutputCount());
 }
 
+TEST_P(TurboshaftInstructionSelectorAddSubTest, UnsignedExtendWord) {
+  const AddSub dpi = GetParam();
+  const MachineType type = dpi.mi.machine_type;
+  if (type != MachineType::Int64()) return;
+  StreamBuilder m(this, type, type, MachineType::Uint32());
+  OpIndex index = m.Parameter(1);
+  m.Return(m.Emit(dpi.mi.op, m.Parameter(0), m.ChangeUint32ToUint64(index)));
+  Stream s = m.Build();
+  ASSERT_EQ(1U, s.size());
+  EXPECT_EQ(dpi.mi.arch_opcode, s[0]->arch_opcode());
+  EXPECT_EQ(kMode_Operand2_R_UXTW, s[0]->addressing_mode());
+  ASSERT_EQ(2U, s[0]->InputCount());
+  EXPECT_EQ(s.ToVreg(index), s.ToVreg(s[0]->InputAt(1)));
+  ASSERT_EQ(1U, s[0]->OutputCount());
+}
+
+TEST_P(TurboshaftInstructionSelectorAddSubTest,
+       UnsignedExtendWordOfZeroExtendedValue) {
+  const AddSub dpi = GetParam();
+  const MachineType type = dpi.mi.machine_type;
+  if (type != MachineType::Int64()) return;
+  StreamBuilder m(this, type, type, MachineType::Uint32(),
+                  MachineType::Uint32());
+  // A 32-bit add clears the upper half of its result, so the extension emits
+  // no code and there is nothing to fold.
+  m.Return(m.Emit(
+      dpi.mi.op, m.Parameter(0),
+      m.ChangeUint32ToUint64(m.Word32Add(m.Parameter(1), m.Parameter(2)))));
+  Stream s = m.Build();
+  ASSERT_EQ(2U, s.size());
+  EXPECT_EQ(kArm64Add32, s[0]->arch_opcode());
+  EXPECT_EQ(dpi.mi.arch_opcode, s[1]->arch_opcode());
+  EXPECT_EQ(kMode_None, s[1]->addressing_mode());
+}
+
 INSTANTIATE_TEST_SUITE_P(TurboshaftInstructionSelectorTest,
                          TurboshaftInstructionSelectorAddSubTest,
                          ::testing::ValuesIn(kAddSubInstructions));

@@ -720,7 +720,8 @@ bool TryMatchSignExtendShift(InstructionSelector* selector, OpIndex op,
 bool TryMatchAnyExtend(Arm64OperandGenerator* g, InstructionSelector* selector,
                        OpIndex node, OpIndex left_node, OpIndex right_node,
                        InstructionOperand* left_op,
-                       InstructionOperand* right_op, InstructionCode* opcode) {
+                       InstructionOperand* right_op, InstructionCode* opcode,
+                       RegisterRepresentation rep) {
   if (!selector->CanCover(node, right_node)) return false;
 
   const Operation& right = selector->Get(right_node);
@@ -750,6 +751,18 @@ bool TryMatchAnyExtend(Arm64OperandGenerator* g, InstructionSelector* selector,
           right.TryCast<Opmask::kChangeInt32ToInt64>()) {
     // Use extended register form.
     *opcode |= AddressingModeField::encode(kMode_Operand2_R_SXTW);
+    *left_op = g->UseRegister(left_node);
+    *right_op = g->UseRegister(change_op->input());
+    return true;
+  }
+
+  if (const ChangeOp* change_op =
+          right.TryCast<Opmask::kChangeUint32ToUint64>();
+      change_op && rep == RegisterRepresentation::Word64()) {
+    // If the input is already zero-extended, the change emits no code and the
+    // plain register form is at least as fast.
+    if (selector->ZeroExtendsWord32ToWord64(change_op->input())) return false;
+    *opcode |= AddressingModeField::encode(kMode_Operand2_R_UXTW);
     *left_op = g->UseRegister(left_node);
     *right_op = g->UseRegister(change_op->input());
     return true;
@@ -915,11 +928,11 @@ void VisitBinopImpl(InstructionSelector* selector, OpIndex binop_idx,
     inputs[input_count++] = g.UseImmediate(left_node);
   } else if (is_add_sub &&
              TryMatchAnyExtend(&g, selector, binop_idx, left_node, right_node,
-                               &inputs[0], &inputs[1], &opcode)) {
+                               &inputs[0], &inputs[1], &opcode, rep)) {
     input_count += 2;
   } else if (is_add_sub && can_commute &&
              TryMatchAnyExtend(&g, selector, binop_idx, right_node, left_node,
-                               &inputs[0], &inputs[1], &opcode)) {
+                               &inputs[0], &inputs[1], &opcode, rep)) {
     if (must_commute_cond) cont->Commute();
     input_count += 2;
   } else if (TryMatchAnyShift(selector, binop_idx, right_node, &opcode,

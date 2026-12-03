@@ -431,6 +431,7 @@ namespace compiler {
   V(Operand2_R_SXTB)   /* %r0 SXTB (signed extend byte) */       \
   V(Operand2_R_SXTH)   /* %r0 SXTH (signed extend halfword) */   \
   V(Operand2_R_SXTW)   /* %r0 SXTW (signed extend word) */       \
+  V(Operand2_R_UXTW)   /* %r0 UXTW (unsigned extend word) */     \
   V(Operand2_R_UXTW_I) /* %r0 UXTW K (memory operands only) */   \
   V(Root)              /* [%rr + K] */
 
