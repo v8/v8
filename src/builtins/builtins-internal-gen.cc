@@ -338,7 +338,7 @@ class WriteBarrierCodeStubAssembler : public CodeStubAssembler {
     // or shared barrier slow path.
     Label generational_barrier(this), shared_barrier(this);
 
-    TNode<IntPtrT> value = BitcastTaggedToWord(Load<HeapObject>(slot));
+    TNode<IntPtrT> value = LoadHeapObjectValue(slot, next);
 
     InYoungGeneration(value, &generational_barrier, &shared_barrier);
 
@@ -404,7 +404,7 @@ class WriteBarrierCodeStubAssembler : public CodeStubAssembler {
 
     BIND(&generational_barrier_check);
 
-    TNode<IntPtrT> value = BitcastTaggedToWord(Load<HeapObject>(slot));
+    TNode<IntPtrT> value = LoadHeapObjectValue(slot, next);
 
     InYoungGeneration(value, &generational_barrier_slow, &shared_barrier_check);
 
@@ -441,6 +441,56 @@ class WriteBarrierCodeStubAssembler : public CodeStubAssembler {
         IsPageFlagSet(object, MemoryChunk::kInSharedHeap);
 
     Branch(object_is_shared, true_label, false_label);
+  }
+
+  TNode<BoolT> InReadOnlySpace(TNode<IntPtrT> object) {
+#if CONTIGUOUS_COMPRESSED_READ_ONLY_SPACE_BOOL
+    static_assert(kContiguousReadOnlySpaceMask <= kMaxUInt32);
+    static_assert(
+        (kClearedWeakHeapObjectLower32 & kContiguousReadOnlySpaceMask) == 0);
+    return IsClearWord32(TruncateIntPtrToInt32(object),
+                         static_cast<uint32_t>(kContiguousReadOnlySpaceMask));
+#else   // !CONTIGUOUS_COMPRESSED_READ_ONLY_SPACE_BOOL
+    return IsPageFlagSet(object, MemoryChunk::kIsInReadOnlyHeapMask);
+#endif  // !CONTIGUOUS_COMPRESSED_READ_ONLY_SPACE_BOOL
+  }
+
+  TNode<IntPtrT> LoadHeapObjectValue(TNode<IntPtrT> slot, Label* bailout) {
+    // Although generated code filters out Smis and read-only objects before
+    // calling the write barrier, *slot may have been concurrently overwritten
+    // on shared objects.
+    TNode<MaybeObject> maybe_value = Load<MaybeObject>(slot);
+#ifdef V8_MAP_PACKING
+    {
+      TVARIABLE(MaybeObject, var_maybe_value, maybe_value);
+      Label done_unpack(this);
+      TNode<IntPtrT> object = BitcastTaggedToWord(
+          UncheckedParameter<Object>(WriteBarrierDescriptor::kObject));
+      GotoIfNot(
+          WordEqual(slot, IntPtrSub(object, IntPtrConstant(kHeapObjectTag))),
+          &done_unpack);
+      TNode<IntPtrT> raw_word = BitcastMaybeObjectToWord(maybe_value);
+      GotoIfNot(WordEqual(WordAnd(raw_word,
+                                  IntPtrConstant(Internals::kMapWordXorMask)),
+                          IntPtrConstant(Internals::kMapWordSignature)),
+                &done_unpack);
+      TNode<IntPtrT> unpacked = WordOr(
+          WordAnd(raw_word, IntPtrConstant(~Internals::kMapWordMetadataMask &
+                                           ~Internals::kMapWordXorMask)),
+          IntPtrConstant(kHeapObjectTag));
+      var_maybe_value = BitcastWordToTagged(unpacked);
+      Goto(&done_unpack);
+      BIND(&done_unpack);
+      maybe_value = var_maybe_value.value();
+    }
+#endif  // V8_MAP_PACKING
+    GotoIf(TaggedIsSmi(maybe_value), bailout);
+#if !CONTIGUOUS_COMPRESSED_READ_ONLY_SPACE_BOOL
+    GotoIf(IsCleared(maybe_value), bailout);
+#endif  // !CONTIGUOUS_COMPRESSED_READ_ONLY_SPACE_BOOL
+    TNode<IntPtrT> value = BitcastMaybeObjectToWord(maybe_value);
+    GotoIf(InReadOnlySpace(value), bailout);
+    return value;
   }
 
   void IncrementalWriteBarrierMinor(TNode<IntPtrT> slot, TNode<IntPtrT> value,
@@ -521,7 +571,7 @@ class WriteBarrierCodeStubAssembler : public CodeStubAssembler {
 
     TNode<IntPtrT> object = BitcastTaggedToWord(
         UncheckedParameter<Object>(WriteBarrierDescriptor::kObject));
-    TNode<IntPtrT> value = BitcastTaggedToWord(Load<HeapObject>(slot));
+    TNode<IntPtrT> value = LoadHeapObjectValue(slot, &next);
 
     // Without a shared heap, all objects are local. This is the fast path
     // always used when no shared heap exists.
@@ -648,6 +698,11 @@ class WriteBarrierCodeStubAssembler : public CodeStubAssembler {
   void GetMarkBit(TNode<IntPtrT> object, TNode<IntPtrT>* cell,
                   TNode<IntPtrT>* mask) {
     TNode<IntPtrT> page = BasePageFromAddress(object);
+    CSA_DCHECK(this,
+               IsClearWord32(UncheckedCast<Uint32T>(
+                                 Load(MachineType::Uint32(), page,
+                                      IntPtrConstant(BasePage::FlagsOffset()))),
+                             BasePage::IsReadOnlyPageField::kMask));
     TNode<IntPtrT> bitmap =
         IntPtrAdd(page, IntPtrConstant(MutablePage::MarkingBitmapOffset()));
 
