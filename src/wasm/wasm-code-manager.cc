@@ -1344,7 +1344,7 @@ std::unique_ptr<WasmCode> NativeModule::AddCodeWithCodeSpace(
     ExecutionTier tier, ForDebugging for_debugging,
     base::Vector<const EffectHandlerEntry> effect_handlers,
     bool frame_has_feedback_slot, base::Vector<uint8_t> dst_code_bytes,
-    const JumpTablesRef& jump_tables) {
+    const JumpTablesRef& jump_tables, bool register_jit_allocation) {
   base::Vector<const uint8_t> reloc_info{
       desc.buffer + desc.buffer_size - desc.reloc_size,
       static_cast<size_t>(desc.reloc_size)};
@@ -1365,10 +1365,15 @@ std::unique_ptr<WasmCode> NativeModule::AddCodeWithCodeSpace(
       static_cast<WasmCode*>(operator new(sizeof(WasmCode)));
 
   {
-    WritableJitAllocation jit_allocation = ThreadIsolation::LookupJitAllocation(
-        reinterpret_cast<Address>(dst_code_bytes.begin()),
-        dst_code_bytes.size(), ThreadIsolation::JitAllocationType::kWasmCode,
-        true);
+    Address code_addr = reinterpret_cast<Address>(dst_code_bytes.begin());
+    WritableJitAllocation jit_allocation =
+        register_jit_allocation
+            ? ThreadIsolation::RegisterJitAllocation(
+                  code_addr, dst_code_bytes.size(),
+                  ThreadIsolation::JitAllocationType::kWasmCode, true)
+            : ThreadIsolation::LookupJitAllocation(
+                  code_addr, dst_code_bytes.size(),
+                  ThreadIsolation::JitAllocationType::kWasmCode, true);
     jit_allocation.CopyCode(0, desc.buffer, desc.instr_size);
 
     ApplyRelocations(jit_allocation, dst_code_bytes, reloc_info, desc,
@@ -1417,15 +1422,16 @@ std::unique_ptr<WasmCode> NativeModule::AddCodeWithCodeSpace(
 }
 
 WasmCode* NativeModule::PublishCode(UnpublishedWasmCode unpublished_code) {
-  std::vector<WasmCode*> published_code = PublishCode({&unpublished_code, 1});
+  base::SmallVector<WasmCode*, 1> published_code =
+      PublishCode({&unpublished_code, 1});
   return published_code.empty() ? nullptr : published_code[0];
 }
 
-std::vector<WasmCode*> NativeModule::PublishCode(
+base::SmallVector<WasmCode*, 1> NativeModule::PublishCode(
     base::Vector<UnpublishedWasmCode> unpublished_codes) {
   TRACE_EVENT(TRACE_DISABLED_BY_DEFAULT("v8.wasm.detailed"), "wasm.PublishCode",
               "number", unpublished_codes.size());
-  std::vector<WasmCode*> published_code;
+  base::SmallVector<WasmCode*, 1> published_code;
   published_code.reserve(unpublished_codes.size());
   base::SmallVector<uint32_t, 4> allow_another_top_tier_job;
   {
@@ -2716,17 +2722,19 @@ void NativeModule::SampleCodeSize(Counters* counters) const {
 
 UnpublishedWasmCode NativeModule::AddCompiledCode(
     WasmCompilationResult& result) {
-  std::vector<UnpublishedWasmCode> code = AddCompiledCode({&result, 1});
+  base::SmallVector<UnpublishedWasmCode, 1> code =
+      AddCompiledCode({&result, 1});
   return std::move(code[0]);
 }
 
-std::vector<UnpublishedWasmCode> NativeModule::AddCompiledCode(
+base::SmallVector<UnpublishedWasmCode, 1> NativeModule::AddCompiledCode(
     base::Vector<WasmCompilationResult> results) {
   TRACE_EVENT(TRACE_DISABLED_BY_DEFAULT("v8.wasm.detailed"),
               "wasm.AddCompiledCode", "num", results.size());
   DCHECK(!results.empty());
-  std::vector<UnpublishedWasmCode> generated_code;
-  generated_code.reserve(results.size());
+  const size_t expected_size = results.size();
+  base::SmallVector<UnpublishedWasmCode, 1> generated_code;
+  generated_code.reserve(expected_size);
 
   // First, allocate code space for all the results.
   // Never add more than half of a code space at once. This leaves some space
@@ -2764,10 +2772,11 @@ std::vector<UnpublishedWasmCode> NativeModule::AddCompiledCode(
               "size");
         }
       }
-      auto first_results = AddCompiledCode(results.SubVector(0, split_point));
-      generated_code.insert(generated_code.end(),
-                            std::make_move_iterator(first_results.begin()),
-                            std::make_move_iterator(first_results.end()));
+      base::SmallVector<UnpublishedWasmCode, 1> first_results =
+          AddCompiledCode(results.SubVector(0, split_point));
+      for (UnpublishedWasmCode& code : first_results) {
+        generated_code.push_back(std::move(code));
+      }
       // Continue processing the rest of the vector. This change to the
       // {results} vector does not invalidate iterators (which are just
       // pointers). In particular, the end pointer stays the same.
@@ -2791,13 +2800,20 @@ std::vector<UnpublishedWasmCode> NativeModule::AddCompiledCode(
   // {results} vector in smaller chunks).
   CHECK(jump_tables.is_valid());
 
-  std::vector<size_t> sizes;
-  for (const auto& result : results) {
-    sizes.emplace_back(RoundUp<kCodeAlignment>(result.code_desc.instr_size));
+  // For single-function (e.g. lazy) compilation, register the JIT allocation
+  // directly in {AddCodeWithCodeSpace} to avoid a redundant {ThreadIsolation}
+  // lookup.
+  const bool register_individually = results.size() == 1;
+  if (!register_individually) {
+    base::SmallVector<size_t, 16> sizes;
+    sizes.reserve(results.size());
+    for (const WasmCompilationResult& result : results) {
+      sizes.emplace_back(RoundUp<kCodeAlignment>(result.code_desc.instr_size));
+    }
+    ThreadIsolation::RegisterJitAllocations(
+        reinterpret_cast<Address>(code_space.begin()), base::VectorOf(sizes),
+        ThreadIsolation::JitAllocationType::kWasmCode);
   }
-  ThreadIsolation::RegisterJitAllocations(
-      reinterpret_cast<Address>(code_space.begin()), sizes,
-      ThreadIsolation::JitAllocationType::kWasmCode);
 
   // Now copy the generated code into the code space and relocate it.
   for (auto& result : results) {
@@ -2819,14 +2835,14 @@ std::vector<UnpublishedWasmCode> NativeModule::AddCompiledCode(
             result.inlining_positions.as_span(), result.deopt_data.as_span(),
             GetCodeKind(result), result.result_tier, result.for_debugging,
             result.effect_handlers.as_span(), result.frame_has_feedback_slot,
-            this_code_space, jump_tables),
+            this_code_space, jump_tables, register_individually),
         std::move(result.assumptions));
   }
   DCHECK_EQ(0, code_space.size());
 
   // Check that we added the expected amount of code objects, even if we split
   // the {results} vector.
-  DCHECK_EQ(generated_code.capacity(), generated_code.size());
+  DCHECK_EQ(expected_size, generated_code.size());
 
   return generated_code;
 }

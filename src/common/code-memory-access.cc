@@ -597,21 +597,20 @@ WritableJitAllocation ThreadIsolation::LookupJitAllocation(
 
 // static
 void ThreadIsolation::RegisterJitAllocations(Address start,
-                                             const std::vector<size_t>& sizes,
+                                             base::Vector<const size_t> sizes,
                                              JitAllocationType type) {
   CFIMetadataWriteScope write_scope("Register bulk allocations.");
 
   size_t total_size = 0;
-  for (auto size : sizes) {
+  for (size_t size : sizes) {
     total_size += size;
   }
 
-  constexpr size_t kSplitThreshold = 0x40000;
-  JitPageReference page_ref = total_size >= kSplitThreshold
+  JitPageReference page_ref = total_size >= kJitPageSplitThreshold
                                   ? SplitJitPage(start, total_size)
                                   : LookupJitPage(start, total_size);
 
-  for (auto size : sizes) {
+  for (size_t size : sizes) {
     page_ref.RegisterAllocation(start, size, type);
     start += size;
   }
