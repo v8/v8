@@ -320,6 +320,23 @@ int CallAlignmentPaddingSlots(FrameAccessState* state, int extra_slots = 0) {
   return unaligned_slots & 1;
 }
 
+#ifdef DEBUG
+bool IsSimd128StackSlotAligned(FrameAccessState* state,
+                               InstructionOperand* op) {
+  DCHECK(op->CanBeSimd128StackSlot());
+  FrameOffset offset =
+      state->GetFrameOffset(AllocatedOperand::cast(op)->index());
+  if (offset.from_frame_pointer()) {
+    return (offset.offset() % kSimd128Size) == 0;
+  }
+  int sp_misaligned_bytes =
+      ((state->has_frame() ? 0 : kReturnAddressStackSlotCount) +
+       state->sp_delta()) *
+      kSystemPointerSize;
+  return ((offset.offset() - sp_misaligned_bytes) % kSimd128Size) == 0;
+}
+#endif  // DEBUG
+
 // If {needs_padding} is true, emits code to reserve a stack padding slot on
 // construction and reclaim it on destruction.
 class V8_NODISCARD AlignStackForOutOfLineCallScope {
@@ -1338,16 +1355,29 @@ void EmitTSANRelaxedLoadOOLIfNeeded(
 // Handles both SSE and AVX codegen. For SSE we use DefineSameAsFirst, so the
 // dst and first src will be the same. For AVX we don't restrict it that way, so
 // we will omit unnecessary moves.
-#define ASSEMBLE_SIMD_BINOP(opcode)                                      \
-  do {                                                                   \
-    if (CpuFeatures::IsSupported(AVX)) {                                 \
-      CpuFeatureScope avx_scope(masm(), AVX);                            \
-      __ v##opcode(i.OutputSimd128Register(), i.InputSimd128Register(0), \
-                   i.InputSimd128Register(1));                           \
-    } else {                                                             \
-      DCHECK_EQ(i.OutputSimd128Register(), i.InputSimd128Register(0));   \
-      __ opcode(i.OutputSimd128Register(), i.InputSimd128Register(1));   \
-    }                                                                    \
+#define ASSEMBLE_SIMD_BINOP(asm_instr)                                        \
+  do {                                                                        \
+    if (CpuFeatures::IsSupported(AVX)) {                                      \
+      CpuFeatureScope avx_scope(masm(), AVX);                                 \
+      if (instr->InputAt(1)->CanBeSimd128Register()) {                        \
+        __ v##asm_instr(i.OutputSimd128Register(), i.InputSimd128Register(0), \
+                        i.InputSimd128Register(1));                           \
+      } else {                                                                \
+        DCHECK(instr->InputAt(1)->CanBeSimd128StackSlot());                   \
+        __ v##asm_instr(i.OutputSimd128Register(), i.InputSimd128Register(0), \
+                        i.InputOperand(1));                                   \
+      }                                                                       \
+    } else {                                                                  \
+      DCHECK_EQ(i.OutputSimd128Register(), i.InputSimd128Register(0));        \
+      if (instr->InputAt(1)->CanBeSimd128Register()) {                        \
+        __ asm_instr(i.OutputSimd128Register(), i.InputSimd128Register(1));   \
+      } else {                                                                \
+        DCHECK(instr->InputAt(1)->CanBeSimd128StackSlot());                   \
+        DCHECK(IsSimd128StackSlotAligned(frame_access_state(),                \
+                                         instr->InputAt(1)));                 \
+        __ asm_instr(i.OutputSimd128Register(), i.InputOperand(1));           \
+      }                                                                       \
+    }                                                                         \
   } while (false)
 
 #define ASSEMBLE_SIMD_F16x8_BINOP(instr)              \
@@ -1375,11 +1405,17 @@ void EmitTSANRelaxedLoadOOLIfNeeded(
     __ vpackssdw(i.OutputSimd128Register(), tmp2, tmp1); \
   } while (false)
 
-#define ASSEMBLE_SIMD256_BINOP(opcode, cpu_feature)                    \
-  do {                                                                 \
-    CpuFeatureScope avx_scope(masm(), cpu_feature);                    \
-    __ v##opcode(i.OutputSimd256Register(), i.InputSimd256Register(0), \
-                 i.InputSimd256Register(1));                           \
+#define ASSEMBLE_SIMD256_BINOP(asm_instr, cpu_feature)                      \
+  do {                                                                      \
+    CpuFeatureScope avx_scope(masm(), cpu_feature);                         \
+    if (instr->InputAt(1)->IsSimd256Register()) {                           \
+      __ v##asm_instr(i.OutputSimd256Register(), i.InputSimd256Register(0), \
+                      i.InputSimd256Register(1));                           \
+    } else {                                                                \
+      DCHECK(instr->InputAt(1)->IsSimd256StackSlot());                      \
+      __ v##asm_instr(i.OutputSimd256Register(), i.InputSimd256Register(0), \
+                      i.InputOperand(1));                                   \
+    }                                                                       \
   } while (false)
 
 #define ASSEMBLE_SIMD_INSTR(opcode, dst_operand, index)      \
@@ -4910,27 +4946,19 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
       break;
     }
     case kX64F32x8Pmin: {
-      YMMRegister dst = i.OutputSimd256Register();
-      CpuFeatureScope avx_scope(masm(), AVX);
-      __ vminps(dst, i.InputSimd256Register(0), i.InputSimd256Register(1));
+      ASSEMBLE_SIMD256_BINOP(minps, AVX);
       break;
     }
     case kX64F32x8Pmax: {
-      YMMRegister dst = i.OutputSimd256Register();
-      CpuFeatureScope avx_scope(masm(), AVX);
-      __ vmaxps(dst, i.InputSimd256Register(0), i.InputSimd256Register(1));
+      ASSEMBLE_SIMD256_BINOP(maxps, AVX);
       break;
     }
     case kX64F64x4Pmin: {
-      YMMRegister dst = i.OutputSimd256Register();
-      CpuFeatureScope avx_scope(masm(), AVX);
-      __ vminpd(dst, i.InputSimd256Register(0), i.InputSimd256Register(1));
+      ASSEMBLE_SIMD256_BINOP(minpd, AVX);
       break;
     }
     case kX64F64x4Pmax: {
-      YMMRegister dst = i.OutputSimd256Register();
-      CpuFeatureScope avx_scope(masm(), AVX);
-      __ vmaxpd(dst, i.InputSimd256Register(0), i.InputSimd256Register(1));
+      ASSEMBLE_SIMD256_BINOP(maxpd, AVX);
       break;
     }
     case kX64F32x4Round: {
@@ -7860,27 +7888,19 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
       break;
     }
     case kX64I16x16SConvertI32x8: {
-      CpuFeatureScope avx_scope(masm(), AVX2);
-      YMMRegister dst = i.OutputSimd256Register();
-      __ vpackssdw(dst, i.InputSimd256Register(0), i.InputSimd256Register(1));
+      ASSEMBLE_SIMD256_BINOP(packssdw, AVX2);
       break;
     }
     case kX64I16x16UConvertI32x8: {
-      CpuFeatureScope avx_scope(masm(), AVX2);
-      YMMRegister dst = i.OutputSimd256Register();
-      __ vpackusdw(dst, i.InputSimd256Register(0), i.InputSimd256Register(1));
+      ASSEMBLE_SIMD256_BINOP(packusdw, AVX2);
       break;
     }
     case kX64I8x32SConvertI16x16: {
-      CpuFeatureScope avx_scope(masm(), AVX2);
-      YMMRegister dst = i.OutputSimd256Register();
-      __ vpacksswb(dst, i.InputSimd256Register(0), i.InputSimd256Register(1));
+      ASSEMBLE_SIMD256_BINOP(packsswb, AVX2);
       break;
     }
     case kX64I8x32UConvertI16x16: {
-      CpuFeatureScope avx_scope(masm(), AVX2);
-      YMMRegister dst = i.OutputSimd256Register();
-      __ vpackuswb(dst, i.InputSimd256Register(0), i.InputSimd256Register(1));
+      ASSEMBLE_SIMD256_BINOP(packuswb, AVX2);
       break;
     }
     case kX64I64x4ExtMulI32x4S: {

@@ -3935,6 +3935,107 @@ TEST_F(TurboshaftInstructionSelectorTest, S256SelectAVX10_1) {
 #endif  // V8_ENABLE_SIMD256
 #endif  // V8_ENABLE_AVX10_1
 
+TEST_F(TurboshaftInstructionSelectorTest, SimdBinopStackSlotOperand) {
+  auto check = [&]<typename SimdType>(MachineType machine_type,
+                                      ArchOpcode expected_opcode, bool flipped,
+                                      bool use_avx, auto emit_binop) {
+    // Distinct inputs: RHS may be allocated to a stack slot (with NONE policy
+    // so registers remain preferred) under AVX, or under Legacy SSE when
+    // 16-byte stack alignment is enabled.
+    {
+      StreamBuilder m(this, machine_type, machine_type, machine_type);
+      V<SimdType> lhs = m.Parameter<SimdType>(0);
+      V<SimdType> rhs = m.Parameter<SimdType>(1);
+      m.Return(emit_binop(m, lhs, rhs));
+      Stream s = use_avx ? m.Build(AVX) : m.Build();
+      ASSERT_EQ(1U, s.size());
+      EXPECT_EQ(expected_opcode, s[0]->arch_opcode());
+      ASSERT_EQ(2U, s[0]->InputCount());
+      const auto* output = UnallocatedOperand::cast(s[0]->Output());
+      if (use_avx) {
+        EXPECT_TRUE(output->HasRegisterPolicy());
+      } else {
+        EXPECT_TRUE(output->HasSameAsInputPolicy());
+        EXPECT_EQ(0, output->input_index());
+      }
+      const auto* in0 = UnallocatedOperand::cast(s[0]->InputAt(0));
+      const auto* in1 = UnallocatedOperand::cast(s[0]->InputAt(1));
+      EXPECT_TRUE(in0->HasRegisterPolicy());
+      const bool allow_slot = use_avx || V8_X64_16BYTE_STACK_ALIGNMENT_BOOL;
+      EXPECT_EQ(!allow_slot, in1->HasRegisterPolicy());
+      if (allow_slot) {
+        EXPECT_EQ(UnallocatedOperand::NONE, in1->extended_policy());
+        EXPECT_TRUE(in1->IsUsedAtStart());
+      }
+      EXPECT_EQ(s.ToVreg(flipped ? rhs : lhs), s.ToVreg(in0));
+      EXPECT_EQ(s.ToVreg(flipped ? lhs : rhs), s.ToVreg(in1));
+    }
+    // Repeated input stays in a single register.
+    {
+      StreamBuilder m(this, machine_type, machine_type);
+      V<SimdType> x = m.Parameter<SimdType>(0);
+      m.Return(emit_binop(m, x, x));
+      Stream s = use_avx ? m.Build(AVX) : m.Build();
+      ASSERT_EQ(1U, s.size());
+      EXPECT_EQ(expected_opcode, s[0]->arch_opcode());
+      ASSERT_EQ(2U, s[0]->InputCount());
+      EXPECT_TRUE(
+          UnallocatedOperand::cast(s[0]->InputAt(0))->HasRegisterPolicy());
+      EXPECT_TRUE(
+          UnallocatedOperand::cast(s[0]->InputAt(1))->HasRegisterPolicy());
+      EXPECT_EQ(s.ToVreg(s[0]->InputAt(0)), s.ToVreg(s[0]->InputAt(1)));
+    }
+  };
+
+  const struct {
+    Simd128BinopOp::Kind kind;
+    ArchOpcode expected_opcode;
+    bool flipped;
+  } kSimd128Cases[] = {
+      {Simd128BinopOp::Kind::kI32x4Add, kX64IAdd, false},
+      {Simd128BinopOp::Kind::kF32x4Add, kX64FAdd, false},
+      {Simd128BinopOp::Kind::kS128AndNot, kX64SAndNot, true},
+      {Simd128BinopOp::Kind::kF32x4Pmin, kX64Minps, true},
+      {Simd128BinopOp::Kind::kF32x4RelaxedMin, kX64Minps, false},
+      {Simd128BinopOp::Kind::kI32x4DotI16x8S, kX64I32x4DotI16x8S, false},
+      {Simd128BinopOp::Kind::kI16x8SConvertI32x4, kX64I16x8SConvertI32x4,
+       false},
+  };
+  for (const auto& tc : kSimd128Cases) {
+    for (bool use_avx : {false, true}) {
+      check.operator()<Simd128>(
+          MachineType::Simd128(), tc.expected_opcode, tc.flipped, use_avx,
+          [&](StreamBuilder& m, V<Simd128> lhs, V<Simd128> rhs) {
+            return m.Simd128Binop(lhs, rhs, tc.kind);
+          });
+    }
+  }
+
+#ifdef V8_ENABLE_SIMD256
+  const struct {
+    Simd256BinopOp::Kind kind;
+    ArchOpcode expected_opcode;
+    bool flipped;
+  } kSimd256Cases[] = {
+      {Simd256BinopOp::Kind::kI32x8Add, kX64IAdd, false},
+      {Simd256BinopOp::Kind::kF32x8Add, kX64FAdd, false},
+      {Simd256BinopOp::Kind::kS256AndNot, kX64SAndNot, true},
+      {Simd256BinopOp::Kind::kF32x8Pmin, kX64F32x8Pmin, true},
+      {Simd256BinopOp::Kind::kI32x8DotI16x16S, kX64I32x8DotI16x16S, false},
+      {Simd256BinopOp::Kind::kI16x16SConvertI32x8, kX64I16x16SConvertI32x8,
+       false},
+  };
+  for (const auto& tc : kSimd256Cases) {
+    check.operator()<Simd256>(
+        MachineType::Simd256(), tc.expected_opcode, tc.flipped,
+        /*use_avx=*/true,
+        [&](StreamBuilder& m, V<Simd256> lhs, V<Simd256> rhs) {
+          return m.Simd256Binop(lhs, rhs, tc.kind);
+        });
+  }
+#endif  // V8_ENABLE_SIMD256
+}
+
 TEST_F(TurboshaftInstructionSelectorTest,
        WasmIsolateFieldUsesRootRelativeAddressing) {
   wasm::ValueType kTypes[] = {wasm::kWasmI64};

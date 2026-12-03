@@ -1548,7 +1548,7 @@ void ConstraintBuilder::MeetRegisterConstraintsForLastInstructionInBlock(
     if (output->HasFixedPolicy()) {
       AllocateFixed(output, false, true);
       // This value is produced on the stack, we never need to spill it.
-      if (output->IsStackSlot()) {
+      if (output->IsAnyStackSlot()) {
         DCHECK(LocationOperand::cast(output)->index() <
                data()->frame()->GetSpillSlotCount());
         range->SetSpillOperand(LocationOperand::cast(output));
@@ -1615,7 +1615,7 @@ void ConstraintBuilder::MeetConstraintsAfter(int instr_index) {
       AllocateFixed(first_output, false, true);
 
       // This value is produced on the stack, we never need to spill it.
-      if (first_output->IsStackSlot()) {
+      if (first_output->IsAnyStackSlot()) {
         DCHECK(LocationOperand::cast(first_output)->index() <
                data()->frame()->GetTotalFrameSlotCount());
         // InitializeCallBuffer keeps stack returns off the call's outputs;
