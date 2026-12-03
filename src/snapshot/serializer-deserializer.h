@@ -5,8 +5,7 @@
 #ifndef V8_SNAPSHOT_SERIALIZER_DESERIALIZER_H_
 #define V8_SNAPSHOT_SERIALIZER_DESERIALIZER_H_
 
-#include <type_traits>
-
+#include "src/base/bit-field.h"
 #include "src/base/discriminated-union.h"
 #include "src/codegen/external-reference-encoder.h"
 #include "src/objects/visitors.h"
@@ -345,36 +344,33 @@ class SerializerDeserializer : public RootVisitor {
     kCppHeapPointer,
     kJSDispatch,
   };
-  // An EncodedExternalReference should take at most 8 bytes and have no
-  // padding, so each entry is packed into exactly 7 bytes besides the uint8_t
-  // kind.
-  static constexpr size_t kEncodedExternalReferenceSize = 8;
-  static constexpr size_t kEncodedEntrySize =
-      kEncodedExternalReferenceSize - sizeof(ExternalReferenceKind);
-  struct __attribute__((packed)) EncodedExternalPointer {
+  using ExternalRefKindBits = base::BitField8<ExternalReferenceKind, 0, 2>;
+  using ExternalRefIsApiBits = ExternalRefKindBits::Next<bool, 1>;
+  using JSDispatchKindBits = base::BitField16<ExternalReferenceKind, 0, 2>;
+  static_assert(ExternalRefKindBits::kShift == JSDispatchKindBits::kShift &&
+                ExternalRefKindBits::kSize == JSDispatchKindBits::kSize);
+  using JSDispatchParamCountBits = JSDispatchKindBits::Next<uint16_t, 2>;
+  using JSDispatchBuiltinBits = JSDispatchParamCountBits::Next<uint16_t, 12>;
+  static constexpr uint16_t kJSDispatchParamEscape =
+      JSDispatchParamCountBits::kMax;
+
+  struct EncodedExternalPointer {
     uint32_t index;
     ExternalPointerTag tag;
     bool is_api_reference;
   };
-  struct __attribute__((packed)) EncodedCppHeapPointer {
+  struct EncodedCppHeapPointer {
     uint32_t index;
     CppHeapPointerTag tag;
     bool is_api_reference;
   };
-  struct __attribute__((packed)) EncodedJSDispatchEntry {
+  struct EncodedJSDispatchEntry {
     uint16_t builtin;
     uint16_t parameter_count;
-    uint8_t padding[3] = {};
   };
-  static_assert(sizeof(EncodedExternalPointer) == kEncodedEntrySize);
-  static_assert(sizeof(EncodedCppHeapPointer) == kEncodedEntrySize);
-  static_assert(sizeof(EncodedJSDispatchEntry) == kEncodedEntrySize);
   using EncodedExternalReference =
       base::DiscriminatedUnion<ExternalReferenceKind, EncodedExternalPointer,
                                EncodedCppHeapPointer, EncodedJSDispatchEntry>;
-  static_assert(sizeof(EncodedExternalReference) ==
-                kEncodedExternalReferenceSize);
-  static_assert(std::is_trivially_copyable_v<EncodedExternalReference>);
 };
 
 struct SerializeEmbedderFieldsCallback {

@@ -6,8 +6,6 @@
 
 #include <inttypes.h>
 
-#include <span>
-
 #include "src/base/logging.h"
 #include "src/base/strong-alias.h"
 #include "src/codegen/assembler-inl.h"
@@ -447,13 +445,42 @@ void Deserializer<IsolateT>::DeserializeFixedTrustedSection() {
   // section refers to by index.
   SnapshotByteSource table(trusted_payload_);
   uint32_t count = table.GetUint30();
+  external_references_.reserve(count);
+  for (uint32_t i = 0; i < count; ++i) {
+    uint8_t header = table.Get();
+    switch (ExternalRefKindBits::decode(header)) {
+      case ExternalReferenceKind::kExternalPointer: {
+        bool is_api = ExternalRefIsApiBits::decode(header);
+        ExternalPointerTag tag = static_cast<ExternalPointerTag>(table.Get());
+        uint32_t index = table.GetUint30();
+        external_references_.emplace_back(EncodedExternalPointer{
+            .index = index, .tag = tag, .is_api_reference = is_api});
+        continue;
+      }
+      case ExternalReferenceKind::kCppHeapPointer: {
+        bool is_api = ExternalRefIsApiBits::decode(header);
+        CppHeapPointerTag tag = static_cast<CppHeapPointerTag>(
+            base::checked_cast<uint16_t>(table.GetUint30()));
+        uint32_t index = table.GetUint30();
+        external_references_.emplace_back(EncodedCppHeapPointer{
+            .index = index, .tag = tag, .is_api_reference = is_api});
+        continue;
+      }
+      case ExternalReferenceKind::kJSDispatch: {
+        uint16_t packed = header | (static_cast<uint16_t>(table.Get()) << 8);
+        uint16_t param_count = JSDispatchParamCountBits::decode(packed);
+        if (param_count == kJSDispatchParamEscape) {
+          param_count = base::checked_cast<uint16_t>(table.GetUint30());
+        }
+        uint16_t builtin = JSDispatchBuiltinBits::decode(packed);
+        external_references_.emplace_back(EncodedJSDispatchEntry{
+            .builtin = builtin, .parameter_count = param_count});
+        continue;
+      }
+    }
+    UNREACHABLE();
+  }
   trusted_payload_ += table.position();
-  std::span<const EncodedExternalReference> entries(
-      reinterpret_cast<const EncodedExternalReference*>(
-          trusted_payload_.begin()),
-      count);
-  trusted_payload_ += entries.size_bytes();
-  external_references_.assign(entries.begin(), entries.end());
   trusted_dispatch_handles_.resize(count, kNullJSDispatchHandle);
 }
 

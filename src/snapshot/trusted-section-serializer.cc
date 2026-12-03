@@ -4,7 +4,10 @@
 
 #include "src/snapshot/trusted-section-serializer.h"
 
+#include <algorithm>
+
 #include "src/base/numerics/safe_conversions.h"
+#include "src/builtins/builtins.h"
 #include "src/handles/global-handles-inl.h"
 #include "src/objects/objects-inl.h"
 #include "src/sandbox/check.h"
@@ -91,10 +94,58 @@ void TrustedSectionSerializer::FinishSection(
   external_references_sink_.PutUint30(
       base::checked_cast<uint32_t>(external_references_.size()),
       "ExternalReferenceCount");
-  external_references_sink_.PutRaw(
-      reinterpret_cast<const uint8_t*>(external_references_.data()),
-      external_references_.size() * sizeof(EncodedExternalReference),
-      "ExternalReferences");
+  for (const EncodedExternalReference& entry : external_references_) {
+    switch (entry.tag()) {
+      case ExternalReferenceKind::kExternalPointer: {
+        const EncodedExternalPointer& pointer =
+            entry.get<ExternalReferenceKind::kExternalPointer>();
+        static_assert(kLastExternalPointerTag <= kMaxUInt8);
+        uint8_t header = ExternalRefKindBits::encode(
+                             ExternalReferenceKind::kExternalPointer) |
+                         ExternalRefIsApiBits::encode(pointer.is_api_reference);
+        external_references_sink_.Put(header, "ExternalPointerHeader");
+        external_references_sink_.Put(base::checked_cast<uint8_t>(pointer.tag),
+                                      "ExternalPointerTag");
+        external_references_sink_.PutUint30(pointer.index,
+                                            "ExternalPointerIndex");
+        break;
+      }
+      case ExternalReferenceKind::kCppHeapPointer: {
+        const EncodedCppHeapPointer& pointer =
+            entry.get<ExternalReferenceKind::kCppHeapPointer>();
+        uint8_t header = ExternalRefKindBits::encode(
+                             ExternalReferenceKind::kCppHeapPointer) |
+                         ExternalRefIsApiBits::encode(pointer.is_api_reference);
+        external_references_sink_.Put(header, "CppHeapPointerHeader");
+        external_references_sink_.PutUint30(static_cast<uint32_t>(pointer.tag),
+                                            "CppHeapPointerTag");
+        external_references_sink_.PutUint30(pointer.index,
+                                            "CppHeapPointerIndex");
+        break;
+      }
+      case ExternalReferenceKind::kJSDispatch: {
+        const EncodedJSDispatchEntry& dispatch =
+            entry.get<ExternalReferenceKind::kJSDispatch>();
+        static_assert(Builtins::kBuiltinCount <=
+                      JSDispatchBuiltinBits::kMax + 1);
+        uint16_t inline_params =
+            std::min(dispatch.parameter_count, kJSDispatchParamEscape);
+        uint16_t packed =
+            JSDispatchKindBits::encode(ExternalReferenceKind::kJSDispatch) |
+            JSDispatchParamCountBits::encode(inline_params) |
+            JSDispatchBuiltinBits::encode(dispatch.builtin);
+        external_references_sink_.Put(static_cast<uint8_t>(packed & 0xFF),
+                                      "JSDispatchLo");
+        external_references_sink_.Put(static_cast<uint8_t>(packed >> 8),
+                                      "JSDispatchHi");
+        if (inline_params == kJSDispatchParamEscape) {
+          external_references_sink_.PutUint30(dispatch.parameter_count,
+                                              "JSDispatchParamCount");
+        }
+        break;
+      }
+    }
+  }
   Pad(base::checked_cast<int>(external_references_sink_.Position()));
 }
 
