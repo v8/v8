@@ -19,7 +19,6 @@
 #include "src/heap/marking-barrier-inl.h"
 #include "src/heap/marking-worklist-inl.h"
 #include "src/heap/marking-worklist.h"
-#include "src/heap/minor-mark-sweep.h"
 #include "src/heap/mutable-page.h"
 #include "src/heap/safepoint.h"
 #include "src/objects/descriptor-array.h"
@@ -311,9 +310,9 @@ void MarkingBarrier::Activate(bool is_compacting, MarkingMode marking_mode) {
   DCHECK_NE(marking_mode, MarkingMode::kNoMarking);
   is_compacting_ = is_compacting;
   marking_mode_ = marking_mode;
+  CHECK(!is_minor());
   current_worklists_ = std::make_unique<MarkingWorklists::Local>(
-      is_minor() ? heap_->minor_mark_sweep_collector()->marking_worklists()
-                 : heap_->mark_compact_collector()->marking_worklists());
+      heap_->mark_compact_collector()->marking_worklists());
 }
 
 void MarkingBarrier::ActivateShared() {

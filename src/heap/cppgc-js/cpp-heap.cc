@@ -52,7 +52,6 @@
 #include "src/heap/heap.h"
 #include "src/heap/incremental-marking.h"
 #include "src/heap/marking-worklist.h"
-#include "src/heap/minor-mark-sweep.h"
 #include "src/heap/traced-handles-marking-visitor.h"
 #include "src/init/v8.h"
 #include "src/profiler/heap-profiler.h"
@@ -907,12 +906,8 @@ void CppHeap::InitializeMarking(
 namespace {
 MarkingWorklists::Local* GetV8MarkingWorklists(
     Isolate* isolate, cppgc::internal::CollectionType collection_type) {
-  auto* heap = isolate->heap();
-  if (collection_type == cppgc::internal::CollectionType::kMajor) {
-    return heap->mark_compact_collector()->local_marking_worklists();
-  } else {
-    return heap->minor_mark_sweep_collector()->local_marking_worklists();
-  }
+  DCHECK_EQ(cppgc::internal::CollectionType::kMajor, collection_type);
+  return isolate->heap()->mark_compact_collector()->local_marking_worklists();
 }
 }  // namespace
 
@@ -1183,7 +1178,7 @@ void CppHeap::ReportBufferedAllocationSizeIfPossible() {
             heap->main_thread_local_heap(),
             heap->GCFlagsForIncrementalMarking(),
             kGCCallbackScheduleIdleGarbageCollection);
-        if (heap->incremental_marking()->IsMajorMarking()) {
+        if (heap->incremental_marking()->IsMarking()) {
           if (heap->AllocationLimitOvershotByLargeMargin()) {
             heap->FinalizeIncrementalMarkingAtomically(
                 i::GarbageCollectionReason::kExternalFinalize);

@@ -1721,13 +1721,13 @@ enum class GarbageCollectionReason : int {
   kGlobalAllocationLimit = 23,
   kMeasureMemory = 24,
   kBackgroundAllocationFailure = 25,
-  kFinalizeConcurrentMinorMS = 26,
+  // 26 was kFinalizeConcurrentMinorMS (deprecated, do not reuse).
   kCppHeapAllocationFailure = 27,
   kFrozen = 28,
   kIdleContextDisposal = 29,
-  kFinalizeMinorMSForMajorGC = 30,
+  // 30 was kFinalizeMinorMSForMajorGC (deprecated, do not reuse).
 
-  NUM_REASONS,
+  NUM_REASONS = 31,
 };
 
 static_assert(kGarbageCollectionReasonMaxValue ==
@@ -1788,10 +1788,6 @@ constexpr const char* ToString(GarbageCollectionReason reason) {
       return "unknown";
     case GarbageCollectionReason::kBackgroundAllocationFailure:
       return "background allocation failure";
-    case GarbageCollectionReason::kFinalizeConcurrentMinorMS:
-      return "finalize concurrent MinorMS";
-    case GarbageCollectionReason::kFinalizeMinorMSForMajorGC:
-      return "finalize MinorMS for major GC";
     case GarbageCollectionReason::kCppHeapAllocationFailure:
       return "CppHeap allocation failure";
     case GarbageCollectionReason::kFrozen:
@@ -1886,7 +1882,6 @@ enum class CompactionSpaceKind {
   kNone,
   kCompactionSpaceForScavenge,
   kCompactionSpaceForMarkCompact,
-  kCompactionSpaceForMinorMarkSweep,
 };
 
 enum Executability { NOT_EXECUTABLE, EXECUTABLE };

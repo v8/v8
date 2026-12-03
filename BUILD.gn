@@ -518,8 +518,6 @@ declare_args() {
   v8_enable_builtin_jump_table_switch =
       v8_current_cpu == "x64" || v8_current_cpu == "arm64"
 
-  v8_shortcut_strings_in_minor_ms = false
-
   # Whether custom embedder snapshots may extend (= allocate new objects in)
   # ReadOnlySpace.
   v8_enable_extensible_ro_snapshot = true
@@ -1162,7 +1160,6 @@ external_v8_defines = [
   "V8_MAP_PACKING",
   "V8_IS_TSAN",
   "V8_ENABLE_DIRECT_HANDLE",
-  "V8_MINORMS_STRING_SHORTCUTTING",
   "V8_SUPPORT_LA57",
   "V8_HAVE_TARGET_OS",
   "V8_TARGET_OS_ANDROID",
@@ -1233,9 +1230,6 @@ if (is_tsan) {
 }
 if (v8_enable_direct_handle) {
   enabled_external_v8_defines += [ "V8_ENABLE_DIRECT_HANDLE" ]
-}
-if (v8_shortcut_strings_in_minor_ms) {
-  enabled_external_v8_defines += [ "V8_MINORMS_STRING_SHORTCUTTING" ]
 }
 if (v8_support_la57) {
   enabled_external_v8_defines += [ "V8_SUPPORT_LA57" ]
@@ -4774,8 +4768,6 @@ v8_header_set("v8_internal_headers") {
     "src/heap/memory-pool.h",
     "src/heap/memory-reducer.h",
     "src/heap/minor-gc-job.h",
-    "src/heap/minor-mark-sweep-inl.h",
-    "src/heap/minor-mark-sweep.h",
     "src/heap/mutable-page-inl.h",
     "src/heap/mutable-page.h",
     "src/heap/new-spaces-inl.h",
@@ -4807,8 +4799,6 @@ v8_header_set("v8_internal_headers") {
     "src/heap/trusted-range.h",
     "src/heap/visit-object.h",
     "src/heap/weak-object-worklists.h",
-    "src/heap/young-generation-marking-visitor-inl.h",
-    "src/heap/young-generation-marking-visitor.h",
     "src/heap/zapping.h",
     "src/ic/call-optimization.h",
     "src/ic/handler-configuration-inl.h",
@@ -6690,7 +6680,6 @@ v8_cluster_source_set("v8_base_without_compiler") {
     "src/heap/memory-pool.cc",
     "src/heap/memory-reducer.cc",
     "src/heap/minor-gc-job.cc",
-    "src/heap/minor-mark-sweep.cc",
     "src/heap/mutable-page.cc",
     "src/heap/new-spaces.cc",
     "src/heap/normal-page.cc",

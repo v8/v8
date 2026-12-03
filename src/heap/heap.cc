@@ -89,7 +89,6 @@
 #include "src/heap/memory-pool.h"
 #include "src/heap/memory-reducer.h"
 #include "src/heap/minor-gc-job.h"
-#include "src/heap/minor-mark-sweep.h"
 #include "src/heap/mutable-page-inl.h"
 #include "src/heap/new-spaces.h"
 #include "src/heap/object-lock.h"
@@ -561,19 +560,6 @@ bool Heap::ShouldOptimizeForBattery() const {
 GarbageCollector Heap::SelectGarbageCollector(AllocationSpace space,
                                               GarbageCollectionReason gc_reason,
                                               const char** reason) const {
-  if (gc_reason == GarbageCollectionReason::kFinalizeMinorMSForMajorGC) {
-    DCHECK_NOT_NULL(new_space());
-    DCHECK(!ShouldReduceMemory());
-    *reason = "MinorMS finalization for starting major GC";
-    return GarbageCollector::MINOR_MARK_SWEEPER;
-  }
-
-  if (gc_reason == GarbageCollectionReason::kFinalizeConcurrentMinorMS) {
-    DCHECK_NOT_NULL(new_space());
-    DCHECK(!ShouldReduceMemory());
-    *reason = "Concurrent MinorMS needs finalization";
-    return GarbageCollector::MINOR_MARK_SWEEPER;
-  }
   // Is global GC requested?
   if (space != NEW_SPACE && space != NEW_LO_SPACE) {
     isolate_->counters()->gc_compactor_caused_by_request()->Increment();
@@ -624,17 +610,7 @@ bool Heap::CanShortcutStringsDuringGC(GarbageCollector collector) const {
 
   switch (collector) {
     case GarbageCollector::MINOR_MARK_SWEEPER:
-      if (!v8_flags.minor_ms_shortcut_strings) return false;
-
-      DCHECK(!incremental_marking()->IsMajorMarking());
-
-      // Minor MS cannot short cut strings during concurrent marking.
-      if (incremental_marking()->IsMinorMarking()) return false;
-
-      // Minor MS uses static roots to check for strings to shortcut.
-      if (!V8_STATIC_ROOTS_BOOL) return false;
-
-      break;
+      UNREACHABLE();
     case GarbageCollector::SCAVENGER:
       // Scavenger cannot short cut strings during incremental marking.
       DCHECK(!incremental_marking()->IsMajorMarking());
@@ -1193,37 +1169,6 @@ void Heap::HandleGCRequest() {
     CollectAllGarbage(current_gc_flags_,
                       GarbageCollectionReason::kFinalizeMarkingViaStackGuard,
                       current_gc_callback_flags_);
-  } else if (minor_mark_sweep_collector()->gc_finalization_requsted()) {
-    CollectGarbage(NEW_SPACE,
-                   GarbageCollectionReason::kFinalizeConcurrentMinorMS);
-  }
-}
-
-namespace {
-size_t MinorMSConcurrentMarkingTrigger(Heap* heap) {
-  return heap->new_space()->TotalCapacity() *
-         v8_flags.minor_ms_concurrent_marking_trigger / 100;
-}
-}  // namespace
-
-void Heap::StartMinorMSConcurrentMarkingIfNeeded() {
-  if (incremental_marking()->IsMarking()) return;
-  if (v8_flags.concurrent_minor_ms_marking && !IsTearingDown() &&
-      incremental_marking()->CanAndShouldBeStarted() &&
-      V8_LIKELY(!v8_flags.gc_global)) {
-    size_t usable_capacity = paged_new_space()->paged_space()->UsableCapacity();
-    size_t new_space_size = new_space()->Size();
-    if ((usable_capacity >=
-         v8_flags.minor_ms_min_new_space_capacity_for_concurrent_marking_mb *
-             MB) &&
-        (new_space_size >= MinorMSConcurrentMarkingTrigger(this)) &&
-        ShouldUseBackgroundThreads()) {
-      StartIncrementalMarking(GCFlag::kNoFlags, GarbageCollectionReason::kTask,
-                              kNoGCCallbackFlags,
-                              GarbageCollector::MINOR_MARK_SWEEPER);
-      // Schedule a task for finalizing the GC if needed.
-      minor_gc_job()->TryScheduleTask();
-    }
   }
 }
 
@@ -1465,16 +1410,6 @@ void Heap::CollectGarbage(
   DCHECK_IMPLIES(v8_flags.minor_ms && IsYoungGenerationCollector(collector),
                  !ShouldReduceMemory());
 
-  if (collector == GarbageCollector::MARK_COMPACTOR &&
-      incremental_marking()->IsMinorMarking()) {
-    const GCFlags gc_flags = current_gc_flags_;
-    // Minor GCs should not be memory reducing.
-    current_gc_flags_ &= ~GCFlag::kReduceMemoryFootprint;
-    CollectGarbage(NEW_SPACE,
-                   GarbageCollectionReason::kFinalizeMinorMSForMajorGC);
-    current_gc_flags_ = gc_flags;
-  }
-
   const GCType gc_type = GetGCTypeFromGarbageCollector(collector);
 
   // Prologue callbacks. These callbacks may trigger GC themselves and thus
@@ -1618,10 +1553,6 @@ void Heap::CollectGarbage(
     StartIncrementalMarkingIfAllocationLimitIsReached(
         main_thread_local_heap(), GCFlagsForIncrementalMarking(),
         kGCCallbackScheduleIdleGarbageCollection);
-    if (v8_flags.minor_ms &&
-        (gc_reason != GarbageCollectionReason::kFinalizeMinorMSForMajorGC)) {
-      StartMinorMSConcurrentMarkingIfNeeded();
-    }
   }
 
   if (perform_heap_limit_check) {
@@ -2278,7 +2209,7 @@ void Heap::PerformGarbageCollection(GarbageCollector collector,
   if (collector == GarbageCollector::MARK_COMPACTOR) {
     MarkCompact();
   } else if (collector == GarbageCollector::MINOR_MARK_SWEEPER) {
-    MinorMarkSweep();
+    UNREACHABLE();
   } else {
     DCHECK_EQ(GarbageCollector::SCAVENGER, collector);
     Scavenge();
@@ -2543,19 +2474,6 @@ void Heap::MarkCompact() {
       static_cast<size_t>(promoted_objects_size_);
   external_allocation_counter_at_last_gc_ += external_memory_before_gc;
   limits()->UpdateConsumedAfterGC();
-}
-
-void Heap::MinorMarkSweep() {
-  DCHECK(v8_flags.minor_ms);
-  CHECK_EQ(NOT_IN_GC, gc_state());
-  DCHECK_NOT_NULL(new_space());
-  DCHECK(!incremental_marking()->IsMajorMarking());
-
-  TRACE_GC(tracer(), GCTracer::Scope::MINOR_MS);
-
-  SetGCState(MINOR_MARK_SWEEP);
-  minor_mark_sweep_collector_->CollectGarbage();
-  SetGCState(NOT_IN_GC);
 }
 
 void Heap::MarkCompactEpilogue() {
@@ -5544,7 +5462,6 @@ void Heap::SetUp(LocalHeap* main_thread_local_heap) {
   mark_compact_collector_.reset(new MarkCompactCollector(this));
 
   scavenger_collector_.reset(new ScavengerCollector(this));
-  minor_mark_sweep_collector_.reset(new MinorMarkSweepCollector(this));
   ephemeron_remembered_set_.reset(new EphemeronRememberedSet());
 
   incremental_marking_.reset(
@@ -5561,8 +5478,7 @@ void Heap::SetUp(LocalHeap* main_thread_local_heap) {
   if (V8_UNLIKELY(v8_flags.trace_gc_heap_layout)) {
     v8::GCType gc_type = kGCTypeMarkSweepCompact;
     if (V8_UNLIKELY(!v8_flags.trace_gc_heap_layout_ignore_minor_gc)) {
-      gc_type = static_cast<v8::GCType>(gc_type | kGCTypeScavenge |
-                                        kGCTypeMinorMarkSweep);
+      gc_type = static_cast<v8::GCType>(gc_type | kGCTypeScavenge);
     }
     AddGCPrologueCallback(HeapLayoutTracer::GCProloguePrintHeapLayout, gc_type,
                           nullptr);
@@ -6056,11 +5972,6 @@ void Heap::TearDown() {
   if (mark_compact_collector_) {
     mark_compact_collector_->TearDown();
     mark_compact_collector_.reset();
-  }
-
-  if (minor_mark_sweep_collector_) {
-    minor_mark_sweep_collector_->TearDown();
-    minor_mark_sweep_collector_.reset();
   }
 
   sweeper_->TearDown();

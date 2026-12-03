@@ -1082,9 +1082,6 @@ DEFINE_BOOL(
 DEFINE_INT(page_promotion_threshold, 70,
            "min percentage of live bytes on a page to enable fast evacuation "
            "in full GCs")
-DEFINE_INT(minor_ms_page_promotion_threshold, 50,
-           "min percentage of live bytes on a page to enable fast evacuation "
-           "in MinorMS")
 DEFINE_INT(minor_ms_page_promotion_max_lab_threshold, 30,
            "max percentage of labs out of a page to still be considered for "
            "page promotion")
@@ -1108,16 +1105,6 @@ DEFINE_BOOL(high_end_android, false,
 DEFINE_UINT(high_end_android_physical_memory_threshold, 8,
             "Enables high-end mode for devices with more than X GB of physical "
             "memory (if X greater than 0).")
-
-#ifdef V8_MINORMS_STRING_SHORTCUTTING
-DEFINE_BOOL(minor_ms_shortcut_strings, false,
-            "short cut strings during marking")
-// String shortcutting currently doesn't work with concurrent marking.
-DEFINE_NEG_IMPLICATION(minor_ms_shortcut_strings, concurrent_minor_ms_marking)
-#else
-DEFINE_BOOL_READONLY(minor_ms_shortcut_strings, false,
-                     "short cut strings during marking")
-#endif
 
 // TODO(jkummerow): This currently adds too much load on the stub cache.
 DEFINE_BOOL_READONLY(internalize_on_the_fly, true,
@@ -2604,8 +2591,6 @@ DEFINE_INT(trace_allocation_stack_interval, -1,
 DEFINE_DEVELOPER_FLAG(trace_fragmentation, "report fragmentation for old space")
 DEFINE_DEVELOPER_FLAG(trace_fragmentation_verbose,
                       "report fragmentation for old space (detailed)")
-DEFINE_DEVELOPER_FLAG(minor_ms_trace_fragmentation,
-                      "trace fragmentation after marking")
 DEFINE_DEVELOPER_FLAG(trace_evacuation, "report evacuation statistics")
 DEFINE_DEVELOPER_FLAG(trace_mutator_utilization,
                       "print mutator utilization, allocation speed, gc speed")
@@ -3875,21 +3860,6 @@ DEFINE_NEG_NEG_IMPLICATION(concurrent_marking, concurrent_minor_ms_marking)
 DEFINE_BOOL_READONLY(
     black_allocated_pages, V8_ENABLE_BLACK_ALLOCATED_PAGES_BOOL,
     "allocate non-young objects during incremental marking on separate pages")
-
-#ifndef DEBUG
-#define V8_MINOR_MS_CONCURRENT_MARKING_MIN_CAPACITY_DEFAULT 8
-#else
-#define V8_MINOR_MS_CONCURRENT_MARKING_MIN_CAPACITY_DEFAULT 0
-#endif
-
-DEFINE_UINT(minor_ms_min_new_space_capacity_for_concurrent_marking_mb,
-            V8_MINOR_MS_CONCURRENT_MARKING_MIN_CAPACITY_DEFAULT,
-            "min new space capacity in MBs for using young generation "
-            "concurrent marking.")
-
-DEFINE_UINT(minor_ms_concurrent_marking_trigger, 90,
-            "minor ms concurrent marking trigger in percent of the current new "
-            "space capacity")
 
 DEFINE_SIZE_T(minor_ms_min_lab_size_kb, 0,
               "override for the minimum lab size in KB to be used for new "

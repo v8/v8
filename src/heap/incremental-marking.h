@@ -176,7 +176,6 @@ class V8_EXPORT_PRIVATE IncrementalMarking final {
 
   Heap* const heap_;
   MarkCompactCollector* const major_collector_;
-  MinorMarkSweepCollector* const minor_collector_;
   WeakObjects* weak_objects_;
   MarkingWorklists::Local* current_local_marking_worklists_ = nullptr;
   MarkingState* const marking_state_;

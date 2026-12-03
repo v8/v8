@@ -33,7 +33,6 @@
 #include "src/heap/marking-visitor-inl.h"
 #include "src/heap/marking-visitor.h"
 #include "src/heap/memory-chunk-layout.h"
-#include "src/heap/minor-mark-sweep.h"
 #include "src/heap/mutable-page.h"
 #include "src/heap/pending-allocations.h"
 #include "src/heap/safepoint.h"
@@ -99,7 +98,6 @@ void IncrementalMarking::Observer::Step(int, Address, size_t) {
 IncrementalMarking::IncrementalMarking(Heap* heap, WeakObjects* weak_objects)
     : heap_(heap),
       major_collector_(heap->mark_compact_collector()),
-      minor_collector_(heap->minor_mark_sweep_collector()),
       weak_objects_(weak_objects),
       marking_state_(heap->marking_state()),
       incremental_marking_job_(
@@ -227,18 +225,7 @@ void IncrementalMarking::MarkRoots() {
                                 SkipRoot::kTracedHandles, SkipRoot::kWeak,
                                 SkipRoot::kReadOnlyBuiltins});
   } else {
-    DCHECK(IsMinorMarking());
-    YoungGenerationRootMarkingVisitor root_visitor(
-        heap_->minor_mark_sweep_collector());
-    heap_->IterateRoots(
-        &root_visitor,
-        base::EnumSet<SkipRoot>{
-            SkipRoot::kStack, SkipRoot::kMainThreadHandles, SkipRoot::kWeak,
-            SkipRoot::kExternalStringTable, SkipRoot::kGlobalHandles,
-            SkipRoot::kTracedHandles, SkipRoot::kOldGeneration,
-            SkipRoot::kReadOnlyBuiltins});
-    isolate()->global_handles()->IterateYoungStrongAndDependentRoots(
-        &root_visitor);
+    UNREACHABLE();
   }
 }
 
@@ -323,51 +310,7 @@ void IncrementalMarking::StartMarkingMajor() {
   }
 }
 
-void IncrementalMarking::StartMarkingMinor() {
-  // Removed serializer_enabled() check because we don't do black allocation.
-
-  if (v8_flags.trace_incremental_marking) {
-    isolate()->PrintWithTimestamp(
-        "[IncrementalMarking] (MinorMS) Start marking\n");
-  }
-
-  heap_->FreeLinearAllocationAreas();
-  heap_->young_pending_allocations()->ResetVersion();
-
-  // We only reach this code if Heap::ShouldUseBackgroundThreads() returned
-  // true. So we can force the use of background threads here.
-  minor_collector_->StartMarking(true);
-  current_local_marking_worklists_ =
-      minor_collector_->local_marking_worklists();
-
-  marking_mode_ = MarkingMode::kMinorMarking;
-  heap_->SetIsMinorMarkingFlag(true);
-
-  {
-    Sweeper::PauseMajorSweepingScope pause_sweeping_scope(heap_->sweeper());
-    MarkingBarrier::ActivateYoung(heap());
-  }
-
-  {
-    TRACE_GC(heap()->tracer(), GCTracer::Scope::MINOR_MS_MARK_INCREMENTAL_SEED);
-    MarkRoots();
-  }
-
-  if (v8_flags.concurrent_minor_ms_marking && !heap_->IsTearingDown()) {
-    local_marking_worklists()->PublishWork();
-    heap_->concurrent_marking()->TryScheduleJob(
-        GarbageCollector::MINOR_MARK_SWEEPER);
-  }
-
-  if (v8_flags.trace_incremental_marking) {
-    isolate()->PrintWithTimestamp("[IncrementalMarking] (MinorMS) Running\n");
-  }
-
-  DCHECK(!is_compacting_);
-
-  // Allocation observers are not currently used by MinorMS because we don't
-  // do incremental marking.
-}
+void IncrementalMarking::StartMarkingMinor() { UNREACHABLE(); }
 
 void IncrementalMarking::StartBlackAllocation() {
   DCHECK(!black_allocation_);

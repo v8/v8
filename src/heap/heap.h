@@ -125,7 +125,6 @@ class MemoryAllocator;
 class MutablePage;
 class MemoryMeasurement;
 class MemoryReducer;
-class MinorMarkSweepCollector;
 class NativeContext;
 class NopRwxMemoryWriteScope;
 class NormalPage;
@@ -287,13 +286,7 @@ class Heap final {
  public:
   using HeapGrowingMode = ::v8::internal::HeapGrowingMode;
 
-  enum HeapState {
-    NOT_IN_GC,
-    SCAVENGE,
-    MARK_COMPACT,
-    MINOR_MARK_SWEEP,
-    TEAR_DOWN
-  };
+  enum HeapState { NOT_IN_GC, SCAVENGE, MARK_COMPACT, TEAR_DOWN };
 
 #ifdef V8_ENABLE_ALLOCATION_TIMEOUT
   int increment_dispatch_table_allocations() {
@@ -855,10 +848,6 @@ class Heap final {
 
   MarkCompactCollector* mark_compact_collector() {
     return mark_compact_collector_.get();
-  }
-
-  MinorMarkSweepCollector* minor_mark_sweep_collector() {
-    return minor_mark_sweep_collector_.get();
   }
 
   Sweeper* sweeper() { return sweeper_.get(); }
@@ -1927,9 +1916,6 @@ class Heap final {
   // Performs a major collection in the whole heap.
   void MarkCompact();
 
-  // Performs a minor collection of just the young generation.
-  void MinorMarkSweep();
-
   // Code to be run before and after mark-compact.
   void MarkCompactPrologue();
   void MarkCompactEpilogue();
@@ -2014,9 +2000,6 @@ class Heap final {
   // ===========================================================================
   // GC Tasks. =================================================================
   // ===========================================================================
-
-  V8_EXPORT_PRIVATE void StartMinorMSConcurrentMarkingIfNeeded();
-  bool MinorMSSizeTaskTriggerReached() const;
 
   MinorGCJob* minor_gc_job() { return minor_gc_job_.get(); }
 
@@ -2262,7 +2245,6 @@ class Heap final {
   std::unique_ptr<GCTracer> tracer_;
   std::unique_ptr<Sweeper> sweeper_;
   std::unique_ptr<MarkCompactCollector> mark_compact_collector_;
-  std::unique_ptr<MinorMarkSweepCollector> minor_mark_sweep_collector_;
   std::unique_ptr<ScavengerCollector> scavenger_collector_;
   std::unique_ptr<ArrayBufferSweeper> array_buffer_sweeper_;
 
@@ -2474,8 +2456,6 @@ class Heap final {
   friend class MarkCompactCollector;
   friend class MinorGCJob;
   friend class MinorGCTaskObserver;
-  friend class MinorMarkSweepCollector;
-  friend class MinorMSIncrementalMarkingTaskObserver;
   friend class NewLargeObjectSpace;
   friend class NewSpace;
   friend class NormalPage;

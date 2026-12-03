@@ -9,7 +9,6 @@
 #include "src/heap/cppgc-js/unified-heap-marking-state-inl.h"
 #include "src/heap/heap.h"
 #include "src/heap/mark-compact.h"
-#include "src/heap/minor-mark-sweep.h"
 
 namespace v8 {
 namespace internal {
@@ -18,11 +17,9 @@ namespace {
 std::unique_ptr<MarkingWorklists::Local> GetV8MarkingWorklists(
     Heap* heap, cppgc::internal::CollectionType collection_type) {
   if (!heap) return {};
-  auto* worklist =
-      (collection_type == cppgc::internal::CollectionType::kMajor)
-          ? heap->mark_compact_collector()->marking_worklists()
-          : heap->minor_mark_sweep_collector()->marking_worklists();
-  return std::make_unique<MarkingWorklists::Local>(worklist);
+  DCHECK_EQ(cppgc::internal::CollectionType::kMajor, collection_type);
+  return std::make_unique<MarkingWorklists::Local>(
+      heap->mark_compact_collector()->marking_worklists());
 }
 }  // namespace
 
