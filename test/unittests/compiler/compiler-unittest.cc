@@ -1000,6 +1000,169 @@ TEST_F(CompilerTest, FailedConcurrentCompileReleasesZones) {
 
 namespace {
 
+class V8_NODISCARD DrainConcurrentOptimizationJobsScope {
+ public:
+  explicit DrainConcurrentOptimizationJobsScope(Isolate* isolate)
+      : isolate_(isolate) {}
+  ~DrainConcurrentOptimizationJobsScope() {
+    isolate_->WaitForConcurrentOptimizationJobs();
+  }
+
+ private:
+  Isolate* isolate_;
+};
+
+void RunExtendPropertiesBackingStoreIgnoresUnownedDescriptors(
+    CompilerTest* test, bool turbolev) {
+  v8::Isolate* isolate = test->isolate();
+  Isolate* i_isolate = test->i_isolate();
+  if (!v8_flags.turbofan || !i_isolate->use_optimizer() || !v8_flags.use_ic) {
+    return;
+  }
+
+  FlagScope<bool> allow_natives(&v8_flags.allow_natives_syntax, true);
+  FlagScope<bool> turbolev_scope(&v8_flags.turbolev, turbolev);
+  FlagScope<const char*> turbo_filter(&v8_flags.turbo_filter, "*");
+  ManualGCScope manual_gc_scope(i_isolate);
+  // Drain any concurrent compilation jobs (e.g. from
+  // --stress-concurrent-inlining or tier-up) before ManualGCScope and
+  // FlagScopes restore v8_flags on teardown (including on early ASSERT_*
+  // returns).
+  DrainConcurrentOptimizationJobsScope drain_jobs(i_isolate);
+  v8::HandleScope scope(isolate);
+
+  // 1. Extending from 0 out-of-object properties (pre-fix crash reproducer):
+  // 8 in-object properties so adding a getter transition allocates >= 2 slack
+  // slots (SlackForArraySize), leaving a trailing undefined slot. Simulate a
+  // concurrent DescriptorArray::Append that incremented number_of_descriptors
+  // before Set() initialized the new slot's details Smi.
+  DirectHandle<JSObject> base =
+      Cast<JSObject>(Utils::OpenDirectHandle(*test->RunJS(
+          "var make_empty_ooo = function() {"
+          "  return { p0: 1, p1: 2, p2: 3, p3: 4, p4: 5, p5: 6, p6: 7, p7: 8 };"
+          "};"
+          "var store_first_ooo = function(o) { o.extra = 9; };"
+          "var holder = make_empty_ooo();"
+          "Object.defineProperty(holder, 'g0', { get() { return 1; } });"
+          "%PrepareFunctionForOptimization(store_first_ooo);"
+          "var transitioned1 = make_empty_ooo();"
+          "store_first_ooo(transitioned1);"
+          "make_empty_ooo();")));
+
+  DirectHandle<JSFunction> store_first_ooo =
+      Cast<JSFunction>(GetGlobalProperty("store_first_ooo"));
+  ASSERT_FALSE(store_first_ooo->HasAttachedOptimizedCode(i_isolate));
+
+  DirectHandle<Map> map(base->map(), i_isolate);
+  DirectHandle<DescriptorArray> descriptors(map->instance_descriptors(),
+                                            i_isolate);
+  const int old_nof = descriptors->number_of_descriptors();
+  ASSERT_EQ(map->UnusedPropertyFields(), 0);
+  ASSERT_LT(map->NumberOfOwnDescriptors(), old_nof);
+  ASSERT_GT(descriptors->number_of_all_descriptors(), old_nof);
+  ASSERT_TRUE(IsUndefined(*(descriptors->GetDescriptorSlot(old_nof) +
+                            DescriptorArray::kEntryDetailsIndex)));
+
+  descriptors->set_number_of_descriptors(old_nof + 1);
+  Compiler::CompileOptimized(i_isolate, store_first_ooo,
+                             ConcurrencyMode::kSynchronous,
+                             CodeKind::TURBOFAN_JS);
+  descriptors->set_number_of_descriptors(old_nof);
+
+  EXPECT_TRUE(store_first_ooo->HasAttachedOptimizedCode(i_isolate));
+  v8::Local<v8::Value> res = test->RunJS(
+      "var r = make_empty_ooo(); store_first_ooo(r); r.p0 + r.p7 + r.extra;");
+  EXPECT_EQ(18.0, res.As<v8::Number>()->Value());
+
+  // 2. Extending from > 0 out-of-object properties: exercises the merged loop
+  // with an accessor before the last in-object field (hitting both
+  // is_in_object() and non-field skip paths), interleaved accessors, mixed
+  // field representations (Smi, Double, HeapObject), unowned trailing
+  // descriptors, and FieldRepresentationDependency registration.
+  DirectHandle<JSObject> full_ooo =
+      Cast<JSObject>(Utils::OpenDirectHandle(*test->RunJS(
+          "var acc_inobj_get = function() { return 1; };"
+          "var acc0_get = function() { return 10; };"
+          "var acc1_get = function() { return 20; };"
+          "function FullOoo() {"
+          "  this.p0 = 1;"
+          "  Object.defineProperty(this, 'acc_inobj', { get: acc_inobj_get });"
+          "  this.p1 = 2; this.p2 = 3; this.p3 = 4; this.p4 = 5;"
+          "}"
+          "var full_ooo_keep;"
+          "for (var i = 0; i < 10; i++) full_ooo_keep = new FullOoo();"
+          "var make_full_ooo = function() {"
+          "  var o = new FullOoo();"
+          "  Object.defineProperty(o, 'acc0', { get: acc0_get });"
+          "  o.c = 3;"
+          "  Object.defineProperty(o, 'acc1', { get: acc1_get });"
+          "  o.d = 1.5;"
+          "  o.e = { v: 4 };"
+          "  return o;"
+          "};"
+          "var store_next_ooo = function(o) { o.extra = 5; };"
+          "var holder2 = make_full_ooo();"
+          "Object.defineProperty(holder2, 'g1', { get() { return 1; } });"
+          "Object.defineProperty(holder2, 'g2', { get() { return 2; } });"
+          "%PrepareFunctionForOptimization(store_next_ooo);"
+          "var transitioned2 = make_full_ooo();"
+          "store_next_ooo(transitioned2);"
+          "make_full_ooo();")));
+
+  DirectHandle<JSFunction> store_next_ooo =
+      Cast<JSFunction>(GetGlobalProperty("store_next_ooo"));
+  ASSERT_FALSE(store_next_ooo->HasAttachedOptimizedCode(i_isolate));
+
+  DirectHandle<Map> map2(full_ooo->map(), i_isolate);
+  DirectHandle<DescriptorArray> descriptors2(map2->instance_descriptors(),
+                                             i_isolate);
+  const int old_nof2 = descriptors2->number_of_descriptors();
+  ASSERT_EQ(map2->UnusedPropertyFields(), 0);
+  ASSERT_LT(map2->NumberOfOwnDescriptors(), old_nof2);
+  ASSERT_GT(descriptors2->number_of_all_descriptors(), old_nof2);
+  PropertyDetails in_obj_details =
+      descriptors2->GetDetails(InternalIndex(map2->GetInObjectProperties()));
+  ASSERT_EQ(in_obj_details.location(), PropertyLocation::kField);
+  ASSERT_TRUE(in_obj_details.is_in_object());
+  ASSERT_TRUE(IsUndefined(*(descriptors2->GetDescriptorSlot(old_nof2) +
+                            DescriptorArray::kEntryDetailsIndex)));
+
+  descriptors2->set_number_of_descriptors(old_nof2 + 1);
+  Compiler::CompileOptimized(i_isolate, store_next_ooo,
+                             ConcurrencyMode::kSynchronous,
+                             CodeKind::TURBOFAN_JS);
+  descriptors2->set_number_of_descriptors(old_nof2);
+
+  EXPECT_TRUE(store_next_ooo->HasAttachedOptimizedCode(i_isolate));
+  v8::Local<v8::Value> res2 = test->RunJS(
+      "var r2 = make_full_ooo(); store_next_ooo(r2);"
+      "r2.p0 + r2.p4 + r2.c + r2.d + r2.e.v + r2.extra;");
+  EXPECT_EQ(19.5, res2.As<v8::Number>()->Value());
+
+  // Generalizing a copied out-of-object field's representation after an
+  // interleaved accessor (d is at property index 1, after acc1) must
+  // invalidate the compiled code, verifying FieldRepresentationDependency
+  // registration on the post-accessor descriptor index.
+  test->RunJS("make_full_ooo().d = {};");
+  EXPECT_FALSE(store_next_ooo->HasAttachedOptimizedCode(i_isolate));
+}
+
+}  // namespace
+
+TEST_F(CompilerTest,
+       ExtendPropertiesBackingStoreIgnoresUnownedDescriptorsTurbofan) {
+  RunExtendPropertiesBackingStoreIgnoresUnownedDescriptors(this, false);
+}
+
+#ifdef V8_ENABLE_MAGLEV
+TEST_F(CompilerTest,
+       ExtendPropertiesBackingStoreIgnoresUnownedDescriptorsTurbolev) {
+  RunExtendPropertiesBackingStoreIgnoresUnownedDescriptors(this, true);
+}
+#endif
+
+namespace {
+
 // Dummy external source stream which returns the whole source in one go.
 class DummySourceStream : public v8::ScriptCompiler::ExternalSourceStream {
  public:

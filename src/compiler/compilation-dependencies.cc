@@ -19,6 +19,7 @@
 #include "src/objects/js-function-inl.h"
 #include "src/objects/objects-inl.h"
 #include "src/objects/property-cell-inl.h"
+#include "src/sandbox/check.h"
 
 namespace v8 {
 namespace internal {
@@ -1646,6 +1647,48 @@ void CompilationDependencies::DependOnFieldRepresentation(
     Representation representation) {
   RecordDependency(zone_->New<FieldRepresentationDependency>(
       map, owner, descriptor, representation));
+}
+
+void CompilationDependencies::DependOnOutOfObjectFieldRepresentations(
+    MapRef map, int out_of_object_length,
+    base::FunctionRef<void(int, Representation)> callback) {
+  DCHECK(!map.is_dictionary_map());
+  DCHECK_GE(out_of_object_length, 0);
+  if (out_of_object_length == 0) return;
+
+  // Acquire-load NumberOfOwnDescriptors() before instance_descriptors() to pair
+  // with Map::SetInstanceDescriptors()'s reverse-order release stores
+  // (set_instance_descriptors then SetNumberOfOwnDescriptors). Only descriptors
+  // within NumberOfOwnDescriptors() are guaranteed to be published for
+  // concurrent background reads.
+  int number_of_own_descriptors = map.NumberOfOwnDescriptors();
+  DescriptorArrayRef descs = map.instance_descriptors(broker_);
+  DCHECK_LE(number_of_own_descriptors, descs.object()->number_of_descriptors());
+  int in_object_properties = map.GetInObjectProperties();
+  SBXCHECK_GE(in_object_properties, 0);
+
+  // All {in_object_properties} in-object fields (1 word each) precede the first
+  // out-of-object field, so the first out-of-object field is at index >=
+  // {in_object_properties} (strictly greater if non-field descriptors such as
+  // accessors precede the last in-object field).
+  InternalIndex descriptor(in_object_properties);
+  for (int i = 0; i < out_of_object_length; ++i, ++descriptor) {
+    PropertyDetails details = PropertyDetails::Empty();
+    while (true) {
+      SBXCHECK_LT(descriptor.as_int(), number_of_own_descriptors);
+      details = descs.GetPropertyDetails(descriptor);
+      if (details.location() == PropertyLocation::kField) {
+        if (!details.is_in_object()) break;
+        DCHECK_EQ(i, 0);
+      }
+      ++descriptor;
+    }
+    DCHECK_EQ(i, PropertyArray::OffsetInWordsToIndex(details.field_offset()));
+    Representation repr = details.representation();
+    MapRef field_owner_map = map.FindFieldOwner(broker_, descriptor);
+    DependOnFieldRepresentation(map, field_owner_map, descriptor, repr);
+    callback(i, repr);
+  }
 }
 
 #ifdef DEBUG

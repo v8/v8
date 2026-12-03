@@ -7,6 +7,7 @@
 
 #include <optional>
 
+#include "src/compiler/compilation-dependencies.h"
 #include "src/compiler/feedback-source.h"
 #include "src/compiler/globals.h"
 #include "src/compiler/turboshaft/assembler.h"
@@ -16,7 +17,6 @@
 #include "src/deoptimizer/deoptimize-reason.h"
 #include "src/maglev/maglev-ir.h"
 #include "src/objects/contexts.h"
-#include "src/objects/descriptor-array-inl.h"
 #include "src/objects/instance-type-inl.h"
 #include "src/objects/instance-type.h"
 #include "src/objects/js-regexp.h"
@@ -342,28 +342,7 @@ class TurbolevEarlyLoweringReducer : public StringMapChecksReducer<Next> {
       V<PropertyArray> old_property_array, V<JSObject> object,
       const compiler::MapRef& old_map, int old_length,
       V<EagerFrameState> frame_state, const FeedbackSource& feedback) {
-    int in_object_length = old_map.GetInObjectProperties();
-
-    // Find the descriptor index corresponding to the first out-of-object
-    // property.
-    DescriptorArrayRef descs = old_map.instance_descriptors(broker_);
-    InternalIndex first_out_of_object_descriptor(in_object_length);
-    InternalIndex number_of_descriptors(
-        descs.object()->number_of_descriptors());
-    for (InternalIndex i(in_object_length); i < number_of_descriptors; ++i) {
-      PropertyDetails details = descs.GetPropertyDetails(i);
-      // Skip over non-field properties.
-      if (details.location() != PropertyLocation::kField) {
-        continue;
-      }
-      // Skip over in-object fields.
-      // TODO(leszeks): We could make this smarter, like a binary search.
-      if (details.is_in_object()) {
-        continue;
-      }
-      first_out_of_object_descriptor = i;
-      break;
-    }
+    DCHECK_GE(old_length, 0);
 
     // Allocate new PropertyArray.
     int new_length = old_length + JSObject::kFieldsAdded;
@@ -375,28 +354,15 @@ class TurbolevEarlyLoweringReducer : public StringMapChecksReducer<Next> {
                        __ HeapConstant(factory_->property_array_map()));
 
     // Copy existing properties over.
-    InternalIndex descriptor = first_out_of_object_descriptor;
-    for (int i = 0; i < old_length; ++i, ++descriptor) {
-      PropertyDetails details = descs.GetPropertyDetails(descriptor);
-      while (details.location() != PropertyLocation::kField) {
-        ++descriptor;
-        details = descs.GetPropertyDetails(descriptor);
-      }
-      DCHECK(!details.is_in_object());
-      DCHECK_EQ(i, PropertyArray::OffsetInWordsToIndex(details.field_offset()));
-      Representation repr = details.representation();
-
-      MapRef field_owner_map = old_map.FindFieldOwner(broker_, descriptor);
-      broker_->dependencies()->DependOnFieldRepresentation(
-          old_map, field_owner_map, descriptor, repr);
-
-      V<Object> old_value = __ template LoadField<Object>(
-          old_property_array,
-          AccessBuilder::ForPropertyArraySlot(i, repr, true));
-      __ InitializeField(new_property_array,
-                         AccessBuilder::ForPropertyArraySlot(i, repr, true),
-                         old_value);
-    }
+    broker_->dependencies()->DependOnOutOfObjectFieldRepresentations(
+        old_map, old_length, [&](int i, Representation repr) {
+          V<Object> old_value = __ template LoadField<Object>(
+              old_property_array,
+              AccessBuilder::ForPropertyArraySlot(i, repr, true));
+          __ InitializeField(new_property_array,
+                             AccessBuilder::ForPropertyArraySlot(i, repr, true),
+                             old_value);
+        });
 
     // Initialize new properties to undefined.
     V<Undefined> undefined = __ HeapConstant(factory_->undefined_value());

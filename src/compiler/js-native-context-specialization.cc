@@ -4383,52 +4383,18 @@ Node* JSNativeContextSpecialization::BuildExtendPropertiesBackingStore(
   SBXCHECK_GE(length, 0);
   int new_length = length + JSObject::kFieldsAdded;
 
-  // Find the descriptor index corresponding to the first out-of-object
-  // property.
-  DescriptorArrayRef descs = map.instance_descriptors(broker());
-  InternalIndex first_out_of_object_descriptor(map.GetInObjectProperties());
-  InternalIndex number_of_descriptors(descs.object()->number_of_descriptors());
-  for (InternalIndex i = first_out_of_object_descriptor;
-       i < number_of_descriptors; ++i) {
-    PropertyDetails details = descs.GetPropertyDetails(i);
-    // Skip over non-field properties.
-    if (details.location() != PropertyLocation::kField) {
-      continue;
-    }
-    // Skip over in-object fields.
-    // TODO(leszeks): We could make this smarter, like a binary search.
-    if (details.is_in_object()) {
-      continue;
-    }
-    first_out_of_object_descriptor = i;
-    break;
-  }
-
   // Collect the field values from the {properties}.
   ZoneVector<std::pair<Node*, Representation>> values(zone());
   values.reserve(new_length);
 
-  // Walk the property descriptors alongside the property values, to make
-  // sure to get and store them with the right machine type.
-  InternalIndex descriptor = first_out_of_object_descriptor;
-  for (int i = 0; i < length; ++i, ++descriptor) {
-    PropertyDetails details = descs.GetPropertyDetails(descriptor);
-    while (details.location() != PropertyLocation::kField) {
-      ++descriptor;
-      details = descs.GetPropertyDetails(descriptor);
-    }
-    DCHECK(!details.is_in_object());
-    DCHECK_EQ(i, PropertyArray::OffsetInWordsToIndex(details.field_offset()));
-    Representation repr = details.representation();
-    MapRef field_owner_map = map.FindFieldOwner(broker(), descriptor);
-    dependencies()->DependOnFieldRepresentation(map, field_owner_map,
-                                                descriptor, repr);
-    Node* value = effect = graph()->NewNode(
-        simplified()->LoadField(
-            AccessBuilder::ForPropertyArraySlot(i, repr, false)),
-        properties, effect, control);
-    values.push_back({value, repr});
-  }
+  dependencies()->DependOnOutOfObjectFieldRepresentations(
+      map, length, [&](int i, Representation repr) {
+        Node* value = effect = graph()->NewNode(
+            simplified()->LoadField(
+                AccessBuilder::ForPropertyArraySlot(i, repr, false)),
+            properties, effect, control);
+        values.push_back({value, repr});
+      });
   // Initialize the new fields to undefined.
   for (int i = 0; i < JSObject::kFieldsAdded; ++i) {
     values.push_back(
