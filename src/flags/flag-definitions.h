@@ -2546,6 +2546,8 @@ DEFINE_SIZE_T(
     "max size of the heap (in Mbytes) "
     "both max_semi_space_size and max_old_space_size take precedence. "
     "All three flags cannot be specified at the same time.")
+DEFINE_REQUIREMENT(max_heap_size == 0 || max_semi_space_size == 0 ||
+                   max_old_space_size == 0)
 DEFINE_SIZE_T(initial_heap_size, 0, "initial size of the heap (in Mbytes)")
 DEFINE_SIZE_T(initial_old_space_size, 0,
               "initial size of the old space (in Mbytes)")

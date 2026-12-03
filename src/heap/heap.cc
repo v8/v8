@@ -4636,10 +4636,6 @@ void Heap::ConfigureHeap(const v8::ResourceConstraints& constraints,
       max_semi_space_size_ =
           SemiSpaceSizeFromYoungGenerationSize(young_generation_size);
     }
-    if (v8_flags.stress_compaction) {
-      // This will cause more frequent GCs when stressing.
-      max_semi_space_size_ = MB;
-    }
     if (!v8_flags.minor_ms) {
       // TODO(dinfuehr): Rounding to a power of 2 is technically no longer
       // needed but yields best performance on Pixel2.
@@ -4663,10 +4659,6 @@ void Heap::ConfigureHeap(const v8::ResourceConstraints& constraints,
     max_semi_space_size_ =
         std::min(max_semi_space_size_, max_possible_semi_space_size);
   }
-
-  CHECK_NO_SECURITY_IMPACT(v8_flags.max_heap_size == 0 ||
-                           v8_flags.max_semi_space_size == 0 ||
-                           v8_flags.max_old_space_size == 0);
 
   // Initialize min_semispace_size_.
   {
