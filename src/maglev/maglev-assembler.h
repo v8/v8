@@ -105,19 +105,6 @@ class V8_EXPORT_PRIVATE MaglevAssembler : public MacroAssembler {
       : MacroAssembler(isolate, zone, CodeObjectRequired{false}),
         code_gen_state_(code_gen_state) {}
 
-  static constexpr RegList GetAllocatableRegisters() {
-#if defined(V8_TARGET_ARCH_ARM)
-    return kAllocatableGeneralRegisters - kMaglevExtraScratchRegister;
-#elif defined(V8_TARGET_ARCH_RISCV64)
-    return kAllocatableGeneralRegisters - kMaglevExtraScratchRegister -
-           kMaglevFlagsRegister;
-#elif defined(V8_TARGET_ARCH_LOONG64)
-    return kAllocatableGeneralRegisters - kMaglevFlagsRegister;
-#else
-    return kAllocatableGeneralRegisters;
-#endif
-  }
-
 #if defined(V8_TARGET_ARCH_RISCV64) || defined(V8_TARGET_ARCH_LOONG64)
   static constexpr Register GetFlagsRegister() { return kMaglevFlagsRegister; }
 #endif  // V8_TARGET_ARCH_RISCV64 || V8_TARGET_ARCH_LOONG64
@@ -141,10 +128,6 @@ class V8_EXPORT_PRIVATE MaglevAssembler : public MacroAssembler {
 #else
     UNREACHABLE();
 #endif
-  }
-
-  static constexpr DoubleRegList GetAllocatableDoubleRegisters() {
-    return kAllocatableDoubleRegisters;
   }
 
   inline MemOperand GetStackSlot(const compiler::AllocatedOperand& operand);

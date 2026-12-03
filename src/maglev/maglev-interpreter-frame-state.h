@@ -258,7 +258,7 @@ class MergePointRegisterState {
   template <typename Function>
   void ForEachGeneralRegister(Function&& f) {
     RegisterState* current_value = &values_[0];
-    for (Register reg : MaglevAssembler::GetAllocatableRegisters()) {
+    for (Register reg : AllocatableRegisters<Register>::kRegisters) {
       f(reg, *current_value);
       ++current_value;
     }
@@ -268,7 +268,7 @@ class MergePointRegisterState {
   void ForEachDoubleRegister(Function&& f) {
     RegisterState* current_value = &double_values_[0];
     for (DoubleRegister reg :
-         MaglevAssembler::GetAllocatableDoubleRegisters()) {
+         AllocatableRegisters<DoubleRegister>::kRegisters) {
       f(reg, *current_value);
       ++current_value;
     }

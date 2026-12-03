@@ -47,6 +47,7 @@
 #include "src/maglev/maglev-assembler-inl.h"
 #include "src/maglev/maglev-assembler.h"
 #include "src/maglev/maglev-code-gen-state.h"
+#include "src/maglev/maglev-regalloc-data.h"
 #endif
 #include "src/maglev/maglev-compilation-unit.h"
 #include "src/maglev/maglev-graph-builder.h"
@@ -7737,7 +7738,7 @@ void CallKnownJSFunction::GenerateCode(MaglevAssembler* masm,
   // helper methods below wants to use a temp and one of these is in the temp
   // list (in particular, this can happen on arm64 where cp is a temp register
   // by default).
-  temps.SetAvailable(MaglevAssembler::GetAllocatableRegisters() -
+  temps.SetAvailable(AllocatableRegisters<Register>::kRegisters -
                      RegList{kContextRegister, kJavaScriptCallCodeStartRegister,
                              kJavaScriptCallTargetRegister,
                              kJavaScriptCallNewTargetRegister,
@@ -7786,7 +7787,7 @@ void CallKnownBuiltin::GenerateCode(MaglevAssembler* masm,
   } else {
     __ PushReverse(ReceiverInput(), args());
   }
-  temps.SetAvailable(MaglevAssembler::GetAllocatableRegisters() -
+  temps.SetAvailable(AllocatableRegisters<Register>::kRegisters -
                      RegList{kContextRegister, kJavaScriptCallCodeStartRegister,
                              kJavaScriptCallTargetRegister,
                              kJavaScriptCallNewTargetRegister,

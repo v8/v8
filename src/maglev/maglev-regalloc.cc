@@ -2167,9 +2167,9 @@ void StraightForwardRegisterAllocator::ClearRegisterValues() {
 
   // All registers should be free by now.
   DCHECK_EQ(general_registers_.unblocked_free(),
-            MaglevAssembler::GetAllocatableRegisters());
+            AllocatableRegisters<Register>::kRegisters);
   DCHECK_EQ(double_registers_.unblocked_free(),
-            MaglevAssembler::GetAllocatableDoubleRegisters());
+            AllocatableRegisters<DoubleRegister>::kRegisters);
 }
 
 void StraightForwardRegisterAllocator::InitializeRegisterValues(

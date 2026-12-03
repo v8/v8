@@ -52,19 +52,6 @@ namespace maglev {
 
 namespace {
 
-template <typename RegisterT>
-struct RegisterTHelper;
-template <>
-struct RegisterTHelper<Register> {
-  static constexpr RegList kAllocatableRegisters =
-      MaglevAssembler::GetAllocatableRegisters();
-};
-template <>
-struct RegisterTHelper<DoubleRegister> {
-  static constexpr DoubleRegList kAllocatableRegisters =
-      MaglevAssembler::GetAllocatableDoubleRegisters();
-};
-
 enum NeedsDecompression { kDoesNotNeedDecompression, kNeedsDecompression };
 
 // The ParallelMoveResolver is used to resolve multiple moves between registers
@@ -102,7 +89,7 @@ enum NeedsDecompression { kDoesNotNeedDecompression, kNeedsDecompression };
 template <typename RegisterT, bool DecompressIfNeeded>
 class ParallelMoveResolver {
   static constexpr auto kAllocatableRegistersT =
-      RegisterTHelper<RegisterT>::kAllocatableRegisters;
+      AllocatableRegisters<RegisterT>::kRegisters;
   static_assert(!DecompressIfNeeded || std::is_same_v<Register, RegisterT>);
   static_assert(!DecompressIfNeeded || COMPRESS_POINTERS_BOOL);
 
