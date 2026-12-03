@@ -634,10 +634,10 @@ TEST_F(InnerPointerResolutionHeapTest, UnusedRegularYoungPages) {
     auto obj2 = *h2;
     page1 = MemoryChunk::FromHeapObject(obj1);
     EXPECT_TRUE(!page1->Metadata()->is_large());
-    EXPECT_TRUE(v8_flags.minor_ms || page1->IsToPage());
+    EXPECT_TRUE(page1->IsToPage());
     page2 = MemoryChunk::FromHeapObject(obj2);
     EXPECT_TRUE(!page2->Metadata()->is_large());
-    EXPECT_TRUE(v8_flags.minor_ms || page2->IsToPage());
+    EXPECT_TRUE(page2->IsToPage());
     EXPECT_NE(page1, page2);
 
     // Allocate one more object, small enough that it fits in either page1 or
@@ -711,8 +711,8 @@ TEST_F(InnerPointerResolutionHeapTest, UnusedRegularYoungPages) {
             SbxCast<MutablePage>(page1->Metadata())->owner_identity());
   EXPECT_EQ(AllocationSpace::NEW_SPACE,
             SbxCast<MutablePage>(page2->Metadata())->owner_identity());
-  EXPECT_TRUE(v8_flags.minor_ms || page1->IsFromPage());
-  EXPECT_TRUE(v8_flags.minor_ms || page2->IsFromPage());
+  EXPECT_TRUE(page1->IsFromPage());
+  EXPECT_TRUE(page2->IsFromPage());
 
   // Inner pointer resolution should work with pointers to unused young
   // generation pages (in case of the scavenger, the two pages are now in the
@@ -732,8 +732,8 @@ TEST_F(InnerPointerResolutionHeapTest, UnusedRegularYoungPages) {
   // The two pages should still be around, in the new space.
   EXPECT_EQ(page1, allocator->LookupChunkContainingAddress(inner_ptr1));
   EXPECT_EQ(page2, allocator->LookupChunkContainingAddress(inner_ptr2));
-  EXPECT_TRUE(v8_flags.minor_ms || page1->IsToPage());
-  EXPECT_TRUE(v8_flags.minor_ms || page2->IsToPage());
+  EXPECT_TRUE(page1->IsToPage());
+  EXPECT_TRUE(page2->IsToPage());
 
   // Inner pointer resolution should work with pointers to unused young
   // generation pages (in case of the scavenger, the two pages are now in the
@@ -770,7 +770,7 @@ TEST_F(InnerPointerResolutionHeapTest, UnusedLargeYoungPage) {
     EXPECT_TRUE(page->Metadata()->is_large());
     EXPECT_EQ(AllocationSpace::NEW_LO_SPACE,
               SbxCast<MutablePage>(page->Metadata())->owner_identity());
-    EXPECT_TRUE(v8_flags.minor_ms || page->IsToPage());
+    EXPECT_TRUE(page->IsToPage());
 
     // Keep inner pointer.
     inner_ptr = obj.address() + 17 * kTaggedSize;

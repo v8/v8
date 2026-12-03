@@ -428,22 +428,6 @@ TEST_F(GCTracerTest, BackgroundScavengerScope) {
           .scopes[GCTracer::Scope::SCAVENGER_BACKGROUND_SCAVENGE_PARALLEL]);
 }
 
-TEST_F(GCTracerTest, BackgroundMinorMSScope) {
-  if (v8_flags.stress_incremental_marking) return;
-  GCTracer* tracer = i_isolate()->heap()->tracer();
-  tracer->ResetForTesting();
-  StartTracing(tracer, GarbageCollector::MINOR_MARK_SWEEPER,
-               StartTracingMode::kAtomic);
-  tracer->AddScopeSample(GCTracer::Scope::MINOR_MS_BACKGROUND_MARKING,
-                         base::TimeDelta::FromMilliseconds(10));
-  tracer->AddScopeSample(GCTracer::Scope::MINOR_MS_BACKGROUND_MARKING,
-                         base::TimeDelta::FromMilliseconds(1));
-  StopTracing(i_isolate()->heap(), GarbageCollector::MINOR_MARK_SWEEPER);
-  EXPECT_EQ(
-      base::TimeDelta::FromMilliseconds(11),
-      tracer->current_.scopes[GCTracer::Scope::MINOR_MS_BACKGROUND_MARKING]);
-}
-
 TEST_F(GCTracerTest, BackgroundMajorMCScope) {
   if (v8_flags.stress_incremental_marking) return;
   GCTracer* tracer = i_isolate()->heap()->tracer();
