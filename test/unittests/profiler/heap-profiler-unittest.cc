@@ -2659,52 +2659,51 @@ TEST_F(HeapProfilerTest, GetConstructor) {
       "var Constructor2 = function() {};\n"
       "var obj2 = new Constructor2();\n"
       "var obj3 = {};\n"
-      "obj3.__proto__ = { constructor: function Constructor3() {} };\n"
+      "var ctor3 = function Constructor3() {};\n"
+      "obj3.__proto__ = { constructor: ctor3 };\n"
       "var obj4 = {};\n"
       "// Slow properties\n"
       "for (var i=0; i<2000; ++i) obj4[\"p\" + i] = i;\n"
-      "obj4.__proto__ = { constructor: function Constructor4() {} };\n"
+      "var ctor4 = function Constructor4() {};\n"
+      "obj4.__proto__ = { constructor: ctor4 };\n"
       "var obj5 = {};\n"
       "var obj6 = {};\n"
-      "obj6.constructor = 6;");
+      "obj6.constructor = 6;\n"
+      "// Regression test for DevTools heap snapshots: class prototypes must\n"
+      "// classify under their prototype chain rather than the class itself.\n"
+      "class Class1 {}\n"
+      "class Class2 extends Class1 {}\n"
+      "var class1_ctor = Class1;\n"
+      "var class1_proto = Class1.prototype;\n"
+      "var class2_proto = Class2.prototype;");
   v8::Local<v8::Object> js_global =
       GetHiddenPrototype(env.isolate(), env->Global());
-  v8::Local<v8::Object> obj1 = js_global->Get(env.local(), v8_str("obj1"))
-                                   .ToLocalChecked()
-                                   .As<v8::Object>();
-  i::DirectHandle<i::JSObject> js_obj1 =
-      i::Cast<i::JSObject>(v8::Utils::OpenDirectHandle(*obj1));
-  CHECK(!i::V8HeapExplorer::GetConstructor(i_isolate, *js_obj1).is_null());
-  v8::Local<v8::Object> obj2 = js_global->Get(env.local(), v8_str("obj2"))
-                                   .ToLocalChecked()
-                                   .As<v8::Object>();
-  i::DirectHandle<i::JSObject> js_obj2 =
-      i::Cast<i::JSObject>(v8::Utils::OpenDirectHandle(*obj2));
-  CHECK(!i::V8HeapExplorer::GetConstructor(i_isolate, *js_obj2).is_null());
-  v8::Local<v8::Object> obj3 = js_global->Get(env.local(), v8_str("obj3"))
-                                   .ToLocalChecked()
-                                   .As<v8::Object>();
-  i::DirectHandle<i::JSObject> js_obj3 =
-      i::Cast<i::JSObject>(v8::Utils::OpenDirectHandle(*obj3));
-  CHECK(!i::V8HeapExplorer::GetConstructor(i_isolate, *js_obj3).is_null());
-  v8::Local<v8::Object> obj4 = js_global->Get(env.local(), v8_str("obj4"))
-                                   .ToLocalChecked()
-                                   .As<v8::Object>();
-  i::DirectHandle<i::JSObject> js_obj4 =
-      i::Cast<i::JSObject>(v8::Utils::OpenDirectHandle(*obj4));
-  CHECK(!i::V8HeapExplorer::GetConstructor(i_isolate, *js_obj4).is_null());
-  v8::Local<v8::Object> obj5 = js_global->Get(env.local(), v8_str("obj5"))
-                                   .ToLocalChecked()
-                                   .As<v8::Object>();
-  i::DirectHandle<i::JSObject> js_obj5 =
-      i::Cast<i::JSObject>(v8::Utils::OpenDirectHandle(*obj5));
-  CHECK(i::V8HeapExplorer::GetConstructor(i_isolate, *js_obj5).is_null());
-  v8::Local<v8::Object> obj6 = js_global->Get(env.local(), v8_str("obj6"))
-                                   .ToLocalChecked()
-                                   .As<v8::Object>();
-  i::DirectHandle<i::JSObject> js_obj6 =
-      i::Cast<i::JSObject>(v8::Utils::OpenDirectHandle(*obj6));
-  CHECK(i::V8HeapExplorer::GetConstructor(i_isolate, *js_obj6).is_null());
+  auto get_obj = [&](const char* name) {
+    v8::Local<v8::Object> obj = js_global->Get(env.local(), v8_str(name))
+                                    .ToLocalChecked()
+                                    .As<v8::Object>();
+    return i::Cast<i::JSObject>(v8::Utils::OpenDirectHandle(*obj));
+  };
+  auto check_ctor = [&](const char* obj_name, const char* ctor_name) {
+    i::DirectHandle<i::JSObject> obj = get_obj(obj_name);
+    if (ctor_name == nullptr) {
+      i::DisallowGarbageCollection no_gc;
+      CHECK(i::V8HeapExplorer::GetConstructor(i_isolate, *obj).is_null());
+    } else {
+      i::DirectHandle<i::JSFunction> ctor =
+          i::Cast<i::JSFunction>(get_obj(ctor_name));
+      i::DisallowGarbageCollection no_gc;
+      CHECK_EQ(i::V8HeapExplorer::GetConstructor(i_isolate, *obj), *ctor);
+    }
+  };
+  check_ctor("obj1", "Constructor1");
+  check_ctor("obj2", "Constructor2");
+  check_ctor("obj3", "ctor3");
+  check_ctor("obj4", "ctor4");
+  check_ctor("obj5", nullptr);
+  check_ctor("obj6", nullptr);
+  check_ctor("class1_proto", nullptr);
+  check_ctor("class2_proto", "class1_ctor");
 }
 
 TEST_F(HeapProfilerTest, GetConstructorName) {
@@ -2725,51 +2724,35 @@ TEST_F(HeapProfilerTest, GetConstructorName) {
       "obj4.__proto__ = { constructor: function Constructor4() {} };\n"
       "var obj5 = {};\n"
       "var obj6 = {};\n"
-      "obj6.constructor = 6;");
+      "obj6.constructor = 6;\n"
+      "// Regression test for DevTools heap snapshots: class prototypes must\n"
+      "// classify under their prototype chain rather than the class itself.\n"
+      "class Class1 {}\n"
+      "class Class2 extends Class1 {}\n"
+      "var class1_proto = Class1.prototype;\n"
+      "var class2_proto = Class2.prototype;");
   v8::Local<v8::Object> js_global =
       GetHiddenPrototype(env.isolate(), env->Global());
-  v8::Local<v8::Object> obj1 = js_global->Get(env.local(), v8_str("obj1"))
-                                   .ToLocalChecked()
-                                   .As<v8::Object>();
-  i::DirectHandle<i::JSObject> js_obj1 =
-      i::Cast<i::JSObject>(v8::Utils::OpenDirectHandle(*obj1));
-  CHECK_EQ(0, StringCmp("Constructor1", i::V8HeapExplorer::GetConstructorName(
-                                            i_isolate, *js_obj1)));
-  v8::Local<v8::Object> obj2 = js_global->Get(env.local(), v8_str("obj2"))
-                                   .ToLocalChecked()
-                                   .As<v8::Object>();
-  i::DirectHandle<i::JSObject> js_obj2 =
-      i::Cast<i::JSObject>(v8::Utils::OpenDirectHandle(*obj2));
-  CHECK_EQ(0, StringCmp("Constructor2", i::V8HeapExplorer::GetConstructorName(
-                                            i_isolate, *js_obj2)));
-  v8::Local<v8::Object> obj3 = js_global->Get(env.local(), v8_str("obj3"))
-                                   .ToLocalChecked()
-                                   .As<v8::Object>();
-  i::DirectHandle<i::JSObject> js_obj3 =
-      i::Cast<i::JSObject>(v8::Utils::OpenDirectHandle(*obj3));
-  CHECK_EQ(0, StringCmp("Constructor3", i::V8HeapExplorer::GetConstructorName(
-                                            i_isolate, *js_obj3)));
-  v8::Local<v8::Object> obj4 = js_global->Get(env.local(), v8_str("obj4"))
-                                   .ToLocalChecked()
-                                   .As<v8::Object>();
-  i::DirectHandle<i::JSObject> js_obj4 =
-      i::Cast<i::JSObject>(v8::Utils::OpenDirectHandle(*obj4));
-  CHECK_EQ(0, StringCmp("Constructor4", i::V8HeapExplorer::GetConstructorName(
-                                            i_isolate, *js_obj4)));
-  v8::Local<v8::Object> obj5 = js_global->Get(env.local(), v8_str("obj5"))
-                                   .ToLocalChecked()
-                                   .As<v8::Object>();
-  i::DirectHandle<i::JSObject> js_obj5 =
-      i::Cast<i::JSObject>(v8::Utils::OpenDirectHandle(*obj5));
-  CHECK_EQ(0, StringCmp("Object", i::V8HeapExplorer::GetConstructorName(
-                                      i_isolate, *js_obj5)));
-  v8::Local<v8::Object> obj6 = js_global->Get(env.local(), v8_str("obj6"))
-                                   .ToLocalChecked()
-                                   .As<v8::Object>();
-  i::DirectHandle<i::JSObject> js_obj6 =
-      i::Cast<i::JSObject>(v8::Utils::OpenDirectHandle(*obj6));
-  CHECK_EQ(0, StringCmp("Object", i::V8HeapExplorer::GetConstructorName(
-                                      i_isolate, *js_obj6)));
+  auto get_obj = [&](const char* name) {
+    v8::Local<v8::Object> obj = js_global->Get(env.local(), v8_str(name))
+                                    .ToLocalChecked()
+                                    .As<v8::Object>();
+    return i::Cast<i::JSObject>(v8::Utils::OpenDirectHandle(*obj));
+  };
+  auto check_ctor_name = [&](const char* obj_name, const char* expected_name) {
+    i::DirectHandle<i::JSObject> obj = get_obj(obj_name);
+    i::DisallowGarbageCollection no_gc;
+    CHECK_EQ(0, StringCmp(expected_name, i::V8HeapExplorer::GetConstructorName(
+                                             i_isolate, *obj)));
+  };
+  check_ctor_name("obj1", "Constructor1");
+  check_ctor_name("obj2", "Constructor2");
+  check_ctor_name("obj3", "Constructor3");
+  check_ctor_name("obj4", "Constructor4");
+  check_ctor_name("obj5", "Object");
+  check_ctor_name("obj6", "Object");
+  check_ctor_name("class1_proto", "Object");
+  check_ctor_name("class2_proto", "Class1");
 }
 
 TEST_F(HeapProfilerTest, FastCaseAccessors) {

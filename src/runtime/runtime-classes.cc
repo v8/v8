@@ -511,7 +511,9 @@ bool InitClassPrototype(Isolate* isolate,
   Map::SetPrototype(isolate, map, prototype_parent);
   isolate->UpdateProtectorsOnSetPrototype(prototype, prototype_parent);
   constructor->set_prototype_or_initial_map(*prototype, kReleaseStore);
-  map->SetConstructor(*constructor);
+  // Leave the prototype map's constructor as Object (matching
+  // JSObject::OptimizeAsPrototype and Factory::NewFunctionPrototype).
+  DCHECK_EQ(map->GetConstructor(), *isolate->object_function());
   DirectHandle<FixedArray> computed_properties(
       class_boilerplate->instance_computed_properties(), isolate);
   DirectHandle<NumberDictionary> elements_dictionary_template(

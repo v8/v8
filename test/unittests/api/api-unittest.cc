@@ -13524,12 +13524,17 @@ THREADED_TEST(ApiTest, SubclassGetConstructorName) {
       "class Parent {}"
       "class Child extends Parent {}"
       "var p = new Parent();"
-      "var c = new Child();")
+      "var c = new Child();"
+      "var parent_proto = Parent.prototype;"
+      "var child_proto = Child.prototype;")
       ->Run(context.local())
       .ToLocalChecked();
 
   CheckGetConstructorNameOfVar(context, "p", "Parent");
   CheckGetConstructorNameOfVar(context, "c", "Child");
+  // Class prototypes classify by prototype chain (for DevTools snapshots).
+  CheckGetConstructorNameOfVar(context, "parent_proto", "Object");
+  CheckGetConstructorNameOfVar(context, "child_proto", "Parent");
 }
 
 static v8::Isolate::CreateParams CreateTestParams() {

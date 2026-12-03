@@ -31,6 +31,12 @@ assertThrows(() => { childGlobal.foo; }, TypeError, /no access/);
                /starting at object with constructor 'Object'/);
 })();
 
+function getStackTrace(receiver) {
+  return (function f() {
+    return new Error().stack;
+  }).call(receiver);
+}
+
 (function TestCallSiteGetTypeName() {
   const o = {};
   Object.setPrototypeOf(o, childGlobal);
@@ -38,10 +44,16 @@ assertThrows(() => { childGlobal.foo; }, TypeError, /no access/);
   const saved = Error.prepareStackTrace;
   Error.prepareStackTrace = (_, frames) => frames[0].getTypeName();
   try {
-    assertEquals("Object", (function f() { return new Error().stack; }).call(o));
+    assertEquals("Object", getStackTrace(o));
     const o2 = Object.create(childGlobal);
-    assertEquals("Object",
-                 (function f() { return new Error().stack; }).call(o2));
+    assertEquals("Object", getStackTrace(o2));
+
+    // Class prototypes must classify via their prototype chain (required by
+    // DevTools heap snapshots).
+    class Base {}
+    class Derived extends Base {}
+    assertEquals("Object", getStackTrace(Base.prototype));
+    assertEquals("Base", getStackTrace(Derived.prototype));
   } finally {
     Error.prepareStackTrace = saved;
   }

@@ -761,60 +761,66 @@ Tagged<String> JSReceiver::class_name() {
 }
 
 namespace {
+
+bool IsValidConstructorName(Isolate* isolate, DirectHandle<String> name) {
+  return name->length() != 0 &&
+         !name->Equals(ReadOnlyRoots(isolate).Object_string());
+}
+
+MaybeDirectHandle<String> GetTemplateClassName(
+    Isolate* isolate, Tagged<Object> maybe_constructor) {
+  if (!IsFunctionTemplateInfo(maybe_constructor)) return {};
+  Tagged<Object> class_name =
+      Cast<FunctionTemplateInfo>(maybe_constructor)->class_name();
+  if (IsUndefined(class_name)) return {};
+  return handle(Cast<String>(class_name), isolate);
+}
+
 std::pair<MaybeDirectHandle<JSFunction>, DirectHandle<String>>
 GetConstructorHelper(Isolate* isolate, DirectHandle<JSReceiver> receiver) {
   DisallowGarbageCollection no_gc;
-  std::optional<bool> has_receiver_access;
-  auto check_receiver_access = [&]() -> bool {
-    if (!has_receiver_access.has_value()) {
-      has_receiver_access = isolate->context().is_null() ||
-                            !IsAccessCheckNeeded(*receiver) ||
-                            isolate->MayAccess(isolate->native_context(),
-                                               Cast<JSObject>(receiver));
-    }
-    return *has_receiver_access;
-  };
+  const bool allow_access =
+      isolate->context().is_null() || !IsAccessCheckNeeded(*receiver) ||
+      isolate->MayAccess(isolate->native_context(), Cast<JSObject>(receiver));
+
   // If the object was instantiated simply with base == new.target, the
-  // constructor on the map provides the most accurate name. Prototypes whose
-  // constructors were replaced by Object in OptimizeAsPrototype are filtered
-  // out below so they fall back to Symbol.toStringTag or the prototype chain.
+  // constructor on the map provides the most accurate name.
   if (!IsJSProxy(*receiver) && receiver->map()->new_target_is_base()) {
-    DirectHandle<Object> maybe_constructor(receiver->map()->GetConstructor(),
-                                           isolate);
-    if (IsJSFunction(*maybe_constructor)) {
-      DirectHandle<JSFunction> constructor =
-          Cast<JSFunction>(maybe_constructor);
-      // Do not query JS-modifiable properties (such as a redefined
-      // constructor.name) on access-checked receivers without access; fall back
-      // to the static API template name when available.
-      DirectHandle<String> name;
-      bool allow_access = check_receiver_access();
-      if (allow_access) {
-        name = JSFunction::GetDebugName(isolate, constructor,
+    Tagged<Object> maybe_constructor = receiver->map()->GetConstructor();
+    DirectHandle<String> name;
+    if (GetTemplateClassName(isolate, maybe_constructor).ToHandle(&name)) {
+      return std::make_pair(MaybeHandle<JSFunction>(), name);
+    }
+    if (IsJSFunction(maybe_constructor)) {
+      Tagged<JSFunction> constructor = Cast<JSFunction>(maybe_constructor);
+      if (!allow_access) {
+        // Do not query JS-modifiable properties on inaccessible receivers;
+        // fall back to the static API template name when available.
+        Tagged<SharedFunctionInfo> shared = constructor->shared();
+        if (shared->IsApiFunction()) {
+          name = SharedFunctionInfo::DebugName(
+              isolate, direct_handle(shared, isolate), AllowAllocation{false});
+          if (IsValidConstructorName(isolate, name)) {
+            return std::make_pair(MaybeHandle<JSFunction>(), name);
+          }
+        }
+      } else if (!receiver->map()->is_prototype_map()) {
+        // Skip prototype maps so prototypes resolve via Symbol.toStringTag
+        // and the prototype chain rather than classifying as instances of
+        // their own constructor: non-API prototype maps already use Object
+        // (via OptimizeAsPrototype, InitClassPrototype, or
+        // NewFunctionPrototype), while API prototype maps retain their
+        // IsApiFunction() constructor in OptimizeAsPrototype.
+        DirectHandle<JSFunction> constructor_handle(constructor, isolate);
+        name = JSFunction::GetDebugName(isolate, constructor_handle,
                                         AllowAllocation{false});
-      } else if (constructor->shared()->IsApiFunction()) {
-        name = SharedFunctionInfo::DebugName(
-            isolate, direct_handle(constructor->shared(), isolate),
-            AllowAllocation{false});
-      }
-      if (!name.is_null() && name->length() != 0 &&
-          !name->Equals(ReadOnlyRoots(isolate).Object_string())) {
-        return std::make_pair(allow_access
-                                  ? indirect_handle(constructor, isolate)
-                                  : MaybeHandle<JSFunction>(),
-                              name);
-      }
-    } else if (IsFunctionTemplateInfo(*maybe_constructor)) {
-      DirectHandle<FunctionTemplateInfo> function_template =
-          Cast<FunctionTemplateInfo>(maybe_constructor);
-      if (!IsUndefined(function_template->class_name())) {
-        return std::make_pair(
-            MaybeHandle<JSFunction>(),
-            handle(Cast<String>(function_template->class_name()), isolate));
+        if (IsValidConstructorName(isolate, name)) {
+          return std::make_pair(constructor_handle, name);
+        }
       }
     }
   }
-  if (!check_receiver_access()) {
+  if (!allow_access) {
     return std::make_pair(MaybeHandle<JSFunction>(),
                           handle(receiver->class_name(), isolate));
   }
@@ -844,16 +850,10 @@ GetConstructorHelper(Isolate* isolate, DirectHandle<JSReceiver> receiver) {
     // If current object is a hidden prototype then the most accurate name
     // is the class name of its constructor's template.
     if (is_hidden_prototype) {
-      DirectHandle<Object> maybe_constructor(current->map()->GetConstructor(),
-                                             isolate);
-      if (IsFunctionTemplateInfo(*maybe_constructor)) {
-        DirectHandle<FunctionTemplateInfo> function_template =
-            Cast<FunctionTemplateInfo>(maybe_constructor);
-        if (!IsUndefined(function_template->class_name())) {
-          return std::make_pair(
-              MaybeHandle<JSFunction>(),
-              handle(Cast<String>(function_template->class_name()), isolate));
-        }
+      DirectHandle<String> name;
+      if (GetTemplateClassName(isolate, current->map()->GetConstructor())
+              .ToHandle(&name)) {
+        return std::make_pair(MaybeHandle<JSFunction>(), name);
       }
     }
 
@@ -879,8 +879,7 @@ GetConstructorHelper(Isolate* isolate, DirectHandle<JSReceiver> receiver) {
             isolate, direct_handle(constructor->shared(), isolate),
             AllowAllocation{false});
 
-        if (name->length() != 0 &&
-            !name->Equals(ReadOnlyRoots(isolate).Object_string())) {
+        if (IsValidConstructorName(isolate, name)) {
           return std::make_pair(constructor, name);
         }
       }
