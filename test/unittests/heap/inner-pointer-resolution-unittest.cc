@@ -691,8 +691,7 @@ TEST_F(InnerPointerResolutionHeapTest, UnusedRegularYoungPages) {
       heap()->tracer()->StartCycle(
           GarbageCollector::MARK_COMPACTOR, GarbageCollectionReason::kTesting,
           "unit test", GCTracer::MarkingType::kIncremental);
-      marking->Start(GarbageCollector::MARK_COMPACTOR,
-                     i::GarbageCollectionReason::kTesting, "testing");
+      marking->Start(i::GarbageCollectionReason::kTesting, "testing");
     }
     MarkingState* marking_state = heap()->marking_state();
     marking_state->TryMarkAndAccountLiveBytes(obj3);

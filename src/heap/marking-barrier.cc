@@ -43,7 +43,6 @@ void MarkingBarrier::Write(Isolate* isolate, Tagged<HeapObject> host,
   DCHECK_EQ(isolate, this->isolate());
   DCHECK(IsCurrentMarkingBarrier());
   DCHECK(is_activated() || is_shared());
-  DCHECK_IMPLIES(is_not_major(), is_shared());
 
   // An indirect pointer slot can only contain a Smi if it is uninitialized (in
   // which case the vaue will be Smi::zero()). However, at this point the slot
@@ -78,11 +77,11 @@ void MarkingBarrier::Write(Isolate* isolate, Tagged<HeapObject> host,
         MarkValueShared(value);
       }
     } else {
-      if (is_not_major()) return;
+      DCHECK(is_activated());
       MarkValueLocal(value);
     }
   } else {
-    if (is_not_major()) return;
+    DCHECK(is_activated());
     MarkValueLocal(value);
   }
 
@@ -121,7 +120,7 @@ void MarkingBarrier::Write(Tagged<InstructionStream> host,
   MarkValue(host, value);
 
   if (is_compacting_) {
-    DCHECK(is_major());
+    DCHECK(is_activated());
     if (is_main_thread_barrier_) {
       // An optimization to avoid allocating additional typed slots for the
       // main thread.
@@ -138,14 +137,7 @@ void MarkingBarrier::Write(Tagged<JSArrayBuffer> host,
   DCHECK(!HeapLayout::InWritableSharedSpace(host));
   DCHECK(is_activated());
 
-  if (is_minor()) {
-    if (extension->age() == ArrayBufferExtension::Age::kYoung) {
-      DCHECK(HeapLayout::InYoungGeneration(host));
-      extension->YoungMark();
-    }
-  } else {
-    extension->Mark();
-  }
+  extension->Mark();
 }
 
 void MarkingBarrier::RecordRelocSlot(Tagged<InstructionStream> host,
@@ -166,14 +158,14 @@ void MarkingBarrier::RecordRelocSlot(Tagged<InstructionStream> host,
 
 namespace {
 template <typename Space>
-void SetGenerationPageFlags(Space* space, MarkingMode marking_mode) {
+void SetGenerationPageFlags(Space* space, bool is_marking) {
   if constexpr (std::is_same_v<Space, OldSpace> ||
                 std::is_same_v<Space, SharedSpace> ||
                 std::is_same_v<Space, SharedTrustedSpace> ||
                 std::is_same_v<Space, TrustedSpace> ||
                 std::is_same_v<Space, CodeSpace>) {
     for (auto* p : *space) {
-      p->SetOldGenerationPageFlags(marking_mode);
+      p->SetOldGenerationPageFlags(is_marking);
     }
   } else if constexpr (std::is_same_v<Space, OldLargeObjectSpace> ||
                        std::is_same_v<Space, SharedLargeObjectSpace> ||
@@ -182,64 +174,62 @@ void SetGenerationPageFlags(Space* space, MarkingMode marking_mode) {
                        std::is_same_v<Space, CodeLargeObjectSpace>) {
     for (auto* p : *space) {
       DCHECK(p->is_large());
-      p->SetOldGenerationPageFlags(marking_mode);
+      p->SetOldGenerationPageFlags(is_marking);
     }
   } else if constexpr (std::is_same_v<Space, NewSpace>) {
     for (auto* p : *space) {
-      p->SetYoungGenerationPageFlags(marking_mode);
+      p->SetYoungGenerationPageFlags(is_marking);
     }
   } else {
     static_assert(std::is_same_v<Space, NewLargeObjectSpace>);
     for (auto* p : *space) {
       DCHECK(p->is_large());
-      p->SetYoungGenerationPageFlags(marking_mode);
+      p->SetYoungGenerationPageFlags(is_marking);
     }
   }
 }
 
 template <typename Space>
-void ActivateSpace(Space* space, MarkingMode marking_mode) {
-  SetGenerationPageFlags(space, marking_mode);
+void ActivateSpace(Space* space) {
+  SetGenerationPageFlags(space, /*is_marking=*/true);
 }
 
 template <typename Space>
 void DeactivateSpace(Space* space) {
-  SetGenerationPageFlags(space, MarkingMode::kNoMarking);
+  SetGenerationPageFlags(space, /*is_marking=*/false);
 }
 
-void ActivateSpaces(Heap* heap, MarkingMode marking_mode) {
-  ActivateSpace(heap->old_space(), marking_mode);
-  ActivateSpace(heap->lo_space(), marking_mode);
+void ActivateSpaces(Heap* heap) {
+  ActivateSpace(heap->old_space());
+  ActivateSpace(heap->lo_space());
   if (heap->new_space()) {
-    ActivateSpace(heap->new_space(), marking_mode);
+    ActivateSpace(heap->new_space());
   }
-  ActivateSpace(heap->new_lo_space(), marking_mode);
+  ActivateSpace(heap->new_lo_space());
   {
     RwxMemoryWriteScope scope("For writing flags.");
-    ActivateSpace(heap->code_space(), marking_mode);
-    ActivateSpace(heap->code_lo_space(), marking_mode);
+    ActivateSpace(heap->code_space());
+    ActivateSpace(heap->code_lo_space());
   }
 
-  if (marking_mode == MarkingMode::kMajorMarking) {
-    if (heap->shared_space()) {
-      ActivateSpace(heap->shared_space(), marking_mode);
-    }
-    if (heap->shared_lo_space()) {
-      ActivateSpace(heap->shared_lo_space(), marking_mode);
-    }
-    if (heap->shared_trusted_space()) {
-      ActivateSpace(heap->shared_trusted_space(), marking_mode);
-    }
-    if (heap->shared_trusted_lo_space()) {
-      ActivateSpace(heap->shared_trusted_lo_space(), marking_mode);
-    }
+  if (heap->shared_space()) {
+    ActivateSpace(heap->shared_space());
+  }
+  if (heap->shared_lo_space()) {
+    ActivateSpace(heap->shared_lo_space());
+  }
+  if (heap->shared_trusted_space()) {
+    ActivateSpace(heap->shared_trusted_space());
+  }
+  if (heap->shared_trusted_lo_space()) {
+    ActivateSpace(heap->shared_trusted_lo_space());
   }
 
-  ActivateSpace(heap->trusted_space(), marking_mode);
-  ActivateSpace(heap->trusted_lo_space(), marking_mode);
+  ActivateSpace(heap->trusted_space());
+  ActivateSpace(heap->trusted_lo_space());
 }
 
-void DeactivateSpaces(Heap* heap, MarkingMode marking_mode) {
+void DeactivateSpaces(Heap* heap) {
   DeactivateSpace(heap->old_space());
   DeactivateSpace(heap->lo_space());
   if (heap->new_space()) {
@@ -252,19 +242,17 @@ void DeactivateSpaces(Heap* heap, MarkingMode marking_mode) {
     DeactivateSpace(heap->code_lo_space());
   }
 
-  if (marking_mode == MarkingMode::kMajorMarking) {
-    if (heap->shared_space()) {
-      DeactivateSpace(heap->shared_space());
-    }
-    if (heap->shared_lo_space()) {
-      DeactivateSpace(heap->shared_lo_space());
-    }
-    if (heap->shared_trusted_space()) {
-      DeactivateSpace(heap->shared_trusted_space());
-    }
-    if (heap->shared_trusted_lo_space()) {
-      DeactivateSpace(heap->shared_trusted_lo_space());
-    }
+  if (heap->shared_space()) {
+    DeactivateSpace(heap->shared_space());
+  }
+  if (heap->shared_lo_space()) {
+    DeactivateSpace(heap->shared_lo_space());
+  }
+  if (heap->shared_trusted_space()) {
+    DeactivateSpace(heap->shared_trusted_space());
+  }
+  if (heap->shared_trusted_lo_space()) {
+    DeactivateSpace(heap->shared_trusted_lo_space());
   }
 
   DeactivateSpace(heap->trusted_space());
@@ -274,11 +262,10 @@ void DeactivateSpaces(Heap* heap, MarkingMode marking_mode) {
 
 // static
 void MarkingBarrier::ActivateAll(Heap* heap, bool is_compacting) {
-  ActivateSpaces(heap, MarkingMode::kMajorMarking);
+  ActivateSpaces(heap);
 
   heap->safepoint()->IterateLocalHeaps([is_compacting](LocalHeap* local_heap) {
-    local_heap->marking_barrier()->Activate(is_compacting,
-                                            MarkingMode::kMajorMarking);
+    local_heap->marking_barrier()->Activate(is_compacting);
   });
 
   if (heap->isolate()->is_shared_space_isolate()) {
@@ -296,21 +283,9 @@ void MarkingBarrier::ActivateAll(Heap* heap, bool is_compacting) {
   }
 }
 
-// static
-void MarkingBarrier::ActivateYoung(Heap* heap) {
-  ActivateSpaces(heap, MarkingMode::kMinorMarking);
-
-  heap->safepoint()->IterateLocalHeaps([](LocalHeap* local_heap) {
-    local_heap->marking_barrier()->Activate(false, MarkingMode::kMinorMarking);
-  });
-}
-
-void MarkingBarrier::Activate(bool is_compacting, MarkingMode marking_mode) {
+void MarkingBarrier::Activate(bool is_compacting) {
   DCHECK(!is_activated());
-  DCHECK_NE(marking_mode, MarkingMode::kNoMarking);
   is_compacting_ = is_compacting;
-  marking_mode_ = marking_mode;
-  CHECK(!is_minor());
   current_worklists_ = std::make_unique<MarkingWorklists::Local>(
       heap_->mark_compact_collector()->marking_worklists());
 }
@@ -324,7 +299,7 @@ void MarkingBarrier::ActivateShared() {
 
 // static
 void MarkingBarrier::DeactivateAll(Heap* heap) {
-  DeactivateSpaces(heap, MarkingMode::kMajorMarking);
+  DeactivateSpaces(heap);
 
   heap->safepoint()->IterateLocalHeaps([](LocalHeap* local_heap) {
     local_heap->marking_barrier()->Deactivate();
@@ -343,19 +318,9 @@ void MarkingBarrier::DeactivateAll(Heap* heap) {
   }
 }
 
-// static
-void MarkingBarrier::DeactivateYoung(Heap* heap) {
-  DeactivateSpaces(heap, MarkingMode::kMinorMarking);
-
-  heap->safepoint()->IterateLocalHeaps([](LocalHeap* local_heap) {
-    local_heap->marking_barrier()->Deactivate();
-  });
-}
-
 void MarkingBarrier::Deactivate() {
   DCHECK(is_activated());
   is_compacting_ = false;
-  marking_mode_ = MarkingMode::kNoMarking;
   DCHECK(typed_slots_map_.empty());
   DCHECK(current_worklists_->IsEmpty());
   current_worklists_.reset();
@@ -381,13 +346,6 @@ void MarkingBarrier::PublishAll(Heap* heap) {
               });
         });
   }
-}
-
-// static
-void MarkingBarrier::PublishYoung(Heap* heap) {
-  heap->safepoint()->IterateLocalHeaps([](LocalHeap* local_heap) {
-    local_heap->marking_barrier()->PublishIfNeeded();
-  });
 }
 
 void MarkingBarrier::PublishIfNeeded() {

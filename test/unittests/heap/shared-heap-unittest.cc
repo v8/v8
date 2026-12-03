@@ -1209,7 +1209,7 @@ class SharedUntrustedToSharedTrustedBarrierOnClientThread final
               i_client_isolate->factory()->NewFixedArray(
                   2, AllocationType::kSharedOld);
 
-          // Start local major incremental marking on the client isolate while
+          // Start local incremental marking on the client isolate while
           // the shared space isolate is not marking.
           client_heap->StartIncrementalMarking(
               GCFlag::kNoFlags, GarbageCollectionReason::kTesting);
@@ -1252,7 +1252,7 @@ TEST_F(SharedHeapTest,
   isolate->heap()->StartIncrementalMarking(GCFlag::kNoFlags,
                                            GarbageCollectionReason::kTesting);
 
-  // Setup client isolate (without local major marking) and run the
+  // Setup client isolate (without local marking) and run the
   // TrustedPointerSlot write barrier.
   SetupClientIsolateAndRunCallback(
       [raw_host = *shared_host, raw_trusted = *trusted_handle](
@@ -1321,7 +1321,7 @@ TEST_F(SharedHeapTest, ClientIsolateSharedMarkingFlagDuringSetup) {
 
   isolate->heap()->StartIncrementalMarking(GCFlag::kNoFlags,
                                            GarbageCollectionReason::kTesting);
-  ASSERT_TRUE(isolate->heap()->incremental_marking()->IsMajorMarking());
+  ASSERT_TRUE(isolate->heap()->incremental_marking()->IsMarking());
   ASSERT_TRUE(isolate->isolate_data()->is_shared_marking());
 
   SetupClientIsolateAndRunCallback([](v8::Isolate* client_isolate,

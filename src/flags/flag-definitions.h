@@ -3848,10 +3848,6 @@ DEFINE_NEG_NEG_IMPLICATION(text_is_readable, partial_constant_pool)
 DEFINE_BOOL_READONLY(minor_ms, false,
                      "DEPRECATED. perform young generation mark sweep GCs")
 
-DEFINE_BOOL(concurrent_minor_ms_marking, true,
-            "perform young generation marking concurrently")
-DEFINE_NEG_NEG_IMPLICATION(concurrent_marking, concurrent_minor_ms_marking)
-
 #ifdef V8_ENABLE_BLACK_ALLOCATED_PAGES
 #define V8_ENABLE_BLACK_ALLOCATED_PAGES_BOOL true
 #else

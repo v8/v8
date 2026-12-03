@@ -144,7 +144,7 @@ void MinorGCJob::CancelTaskIfScheduled() {
   if (!IsScheduled()) {
     return;
   }
-  // The task may have ran and bailed out already if major incremental marking
+  // The task may have ran and bailed out already if incremental marking
   // was running, in which `TryAbort` will return `kTaskRemoved`.
   heap_->isolate()->cancelable_task_manager()->TryAbort(current_task_id_);
   current_task_id_ = CancelableTaskManager::kInvalidTaskId;
@@ -164,8 +164,8 @@ void MinorGCJob::Task::RunInternal() {
 
   Heap* heap = isolate()->heap();
 
-  if (heap->incremental_marking()->IsMajorMarking()) {
-    // Don't trigger a minor GC while major incremental marking is active.
+  if (heap->incremental_marking()->IsMarking()) {
+    // Don't trigger a minor GC while incremental marking is active.
     return;
   }
 

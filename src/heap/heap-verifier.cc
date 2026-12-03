@@ -527,10 +527,7 @@ void HeapVerification::VerifyObject(Tagged<HeapObject> object) {
   VerifyOutgoingPointers(object);
 
   // Verify remembered set.
-  if (!heap_->incremental_marking()->IsMinorMarking()) {
-    // Minor incremental marking "steals" the remembered sets from pages.
-    VerifyRememberedSetFor(object);
-  }
+  VerifyRememberedSetFor(object);
 }
 
 void HeapVerification::VerifyOutgoingPointers(Tagged<HeapObject> object) {
@@ -723,7 +720,7 @@ class OldToNewSlotVerifyingVisitor : public SlotVerifyingVisitor {
     VisitPointer(host, target);
     if (v8_flags.minor_ms) return;
     Tagged<EphemeronHashTable> table = i::Cast<EphemeronHashTable>(host);
-    if (!heap_->incremental_marking()->IsMajorMarking()) {
+    if (!heap_->incremental_marking()->IsMarking()) {
       // Keys are handled separately and should never appear in this set.
       CHECK(!InUntypedSet(key_slot));
       Tagged<Object> k = *key_slot;

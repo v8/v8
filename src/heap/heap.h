@@ -240,8 +240,7 @@ DEFINE_OPERATORS_FOR_FLAGS(GCFlags)
 enum class CompleteSweepingReason {
   kCollectCodeStatistics,
   kHeapObjectIterator,
-  kStartMinorMarking,
-  kStartMajorMarking,
+  kStartMarking,
   kMinorGC,
   kMajorGC,
   kHeapSnapshot,
@@ -257,10 +256,8 @@ constexpr const char* ToString(CompleteSweepingReason reason) {
       return "collect code statistics";
     case CompleteSweepingReason::kHeapObjectIterator:
       return "heap object iterator";
-    case CompleteSweepingReason::kStartMajorMarking:
-      return "start major marking";
-    case CompleteSweepingReason::kStartMinorMarking:
-      return "start minor marking";
+    case CompleteSweepingReason::kStartMarking:
+      return "start marking";
     case CompleteSweepingReason::kMinorGC:
       return "minor gc";
     case CompleteSweepingReason::kMajorGC:
@@ -1108,7 +1105,6 @@ class Heap final {
   V8_EXPORT_PRIVATE void StartIncrementalMarking(
       GCFlags gc_flags, GarbageCollectionReason gc_reason,
       GCCallbackFlags gc_callback_flags = GCCallbackFlags::kNoGCCallbackFlags,
-      GarbageCollector collector = GarbageCollector::MARK_COMPACTOR,
       const char* reason = "missing reason");
 
   V8_EXPORT_PRIVATE void StartIncrementalMarkingOnInterrupt();
@@ -2074,7 +2070,6 @@ class Heap final {
 
   void SetMarkingFlag(IsolateMarkingFlag flag, bool value);
   void SetIsMarkingFlag(bool value);
-  V8_EXPORT_PRIVATE void SetIsMinorMarkingFlag(bool value);
   void SetIsSharedMarkingFlag(bool value);
 
   V8_EXPORT_PRIVATE size_t PromotedSinceLastGC();

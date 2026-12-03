@@ -6321,9 +6321,7 @@ bool Isolate::Init(SnapshotData* startup_snapshot_data,
   // The main thread's marking barrier is now set up and installed, so write
   // barriers may observe shared marking from here on.
   if (use_shared_space_isolate && !is_shared_space_isolate() &&
-      use_shared_space_isolate->heap()
-          ->incremental_marking()
-          ->IsMajorMarking()) {
+      use_shared_space_isolate->heap()->incremental_marking()->IsMarking()) {
     DCHECK(!isolate_data_.is_shared_marking());
     heap_.SetIsSharedMarkingFlag(true);
   }

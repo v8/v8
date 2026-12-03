@@ -317,7 +317,7 @@ MarkCompactCollector::MarkCompactCollector(Heap* heap)
 MarkCompactCollector::~MarkCompactCollector() = default;
 
 void MarkCompactCollector::TearDown() {
-  if (heap_->incremental_marking()->IsMajorMarking()) {
+  if (heap_->incremental_marking()->IsMarking()) {
     local_marking_worklists_->Publish();
     heap_->main_thread_local_heap_->marking_barrier()->PublishIfNeeded();
     // Marking barriers of LocalHeaps will be published in their destructors.
@@ -515,8 +515,7 @@ void MarkCompactCollector::MaybeEnableBackgroundThreadsInCycle(
         force_background_threads || heap()->ShouldUseBackgroundThreads();
 
     if (use_background_threads_in_cycle_) {
-      heap_->concurrent_marking()->RescheduleJobIfNeeded(
-          GarbageCollector::MARK_COMPACTOR);
+      heap_->concurrent_marking()->RescheduleJobIfNeeded();
 
       heap_->cpp_heap()->ReEnableConcurrentMarking();
     }
@@ -809,8 +808,6 @@ void MarkCompactCollector::Prepare() {
 
   DCHECK(!sweeper_->sweeping_in_progress());
 
-  DCHECK_IMPLIES(heap_->incremental_marking()->IsMarking(),
-                 heap_->incremental_marking()->IsMajorMarking());
   if (!heap_->incremental_marking()->IsMarking()) {
     StartCompaction(StartCompactionMode::kAtomic);
     StartMarking();
@@ -829,8 +826,6 @@ void MarkCompactCollector::Prepare() {
 void MarkCompactCollector::FinishConcurrentMarking() {
   // FinishConcurrentMarking is called for both, concurrent and parallel,
   // marking. It is safe to call this function when tasks are already finished.
-  DCHECK_EQ(heap_->concurrent_marking()->garbage_collector(),
-            GarbageCollector::MARK_COMPACTOR);
   if (v8_flags.parallel_marking || v8_flags.concurrent_marking) {
     heap_->concurrent_marking()->Join();
     heap_->concurrent_marking()->FlushMemoryChunkData();
@@ -1753,10 +1748,7 @@ class EvacuateNewSpaceVisitor final : public EvacuateVisitorBase {
         promoted_size_(0),
         is_incremental_marking_(heap->incremental_marking()->IsMarking()),
         shortcut_strings_(!heap_->IsGCWithStack() ||
-                          v8_flags.shortcut_strings_with_stack) {
-    DCHECK_IMPLIES(is_incremental_marking_,
-                   heap->incremental_marking()->IsMajorMarking());
-  }
+                          v8_flags.shortcut_strings_with_stack) {}
 
   inline bool Visit(Tagged<HeapObject> object,
                     SafeHeapObjectSize size) override {
@@ -2179,7 +2171,7 @@ bool MarkCompactCollector::MarkTransitiveClosureFixpoint() {
 
   do {
     heap_->concurrent_marking()->RescheduleJobIfNeeded(
-        GarbageCollector::MARK_COMPACTOR, TaskPriority::kUserBlocking);
+        TaskPriority::kUserBlocking);
 
     // Drain marking worklist and process ephemerons in a loop until either a
     // fixpoint or the maximum number of iterations is reached.
@@ -2285,7 +2277,7 @@ std::pair<size_t, size_t> MarkCompactCollector::ProcessMarkingWorklist(
 
   if (parallel_marking_ && UseBackgroundThreadsInCycle()) {
     heap_->concurrent_marking()->RescheduleJobIfNeeded(
-        GarbageCollector::MARK_COMPACTOR, TaskPriority::kUserBlocking);
+        TaskPriority::kUserBlocking);
   }
 
   while (local_marking_worklists_->Pop(&object) ||
@@ -2547,7 +2539,7 @@ void MarkCompactCollector::MarkLiveObjects() {
                        GCTracer::Scope::MC_MARK_FINISH_INCREMENTAL,
                        perfetto::TerminatingFlow::ProcessScoped(
                            incremental_marking->current_trace_id()));
-    DCHECK(incremental_marking->IsMajorMarking());
+    DCHECK(incremental_marking->IsMarking());
     incremental_marking->Stop();
     MarkingBarrier::PublishAll(heap_);
 

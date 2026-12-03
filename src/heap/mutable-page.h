@@ -27,8 +27,6 @@ class Space;
 
 using ActiveSystemPages = ::heap::base::ActiveSystemPages;
 
-enum class MarkingMode { kNoMarking, kMinorMarking, kMajorMarking };
-
 enum RememberedSetType {
   OLD_TO_NEW,
   OLD_TO_NEW_BACKGROUND,
@@ -73,12 +71,11 @@ class MutablePage : public BasePage {
                                                Tagged<HeapObject> o);
 
   static MemoryChunk::MainThreadFlags OldGenerationPageFlags(
-      MarkingMode marking_mode, AllocationSpace space);
-  static MemoryChunk::MainThreadFlags YoungGenerationPageFlags(
-      MarkingMode marking_mode);
+      bool is_marking, AllocationSpace space);
+  static MemoryChunk::MainThreadFlags YoungGenerationPageFlags(bool is_marking);
 
-  void SetOldGenerationPageFlags(MarkingMode marking_mode);
-  void SetYoungGenerationPageFlags(MarkingMode marking_mode);
+  void SetOldGenerationPageFlags(bool is_marking);
+  void SetYoungGenerationPageFlags(bool is_marking);
   V8_INLINE void ClearFlagsNonExecutable(MemoryChunk::MainThreadFlags flags);
   V8_INLINE void SetFlagsNonExecutable(
       MemoryChunk::MainThreadFlags flags,

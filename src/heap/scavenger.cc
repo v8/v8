@@ -1827,7 +1827,7 @@ void ScavengerCollector::CollectGarbage() {
 #ifdef V8_COMPRESS_POINTERS
     // Sweep the external pointer table.
     DCHECK(heap_->concurrent_marking()->IsStopped());
-    DCHECK(!heap_->incremental_marking()->IsMajorMarking());
+    DCHECK(!heap_->incremental_marking()->IsMarking());
     isolate->external_pointer_table().Sweep(
         heap_->young_external_pointer_space(), isolate->counters());
 #endif  // V8_COMPRESS_POINTERS

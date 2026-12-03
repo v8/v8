@@ -68,14 +68,14 @@ void HeapInternalsBase::SimulateIncrementalMarking(Heap* heap,
     heap->StartIncrementalMarking(GCFlag::kNoFlags,
                                   GarbageCollectionReason::kTesting);
   }
-  CHECK(marking->IsMajorMarking());
+  CHECK(marking->IsMarking());
   if (!force_completion) return;
 
   SafepointScope scope(heap->isolate(), kGlobalSafepointForSharedSpaceIsolate);
   MarkingBarrier::PublishAll(heap);
   marking->MarkRootsForTesting();
 
-  while (!marking->IsMajorMarkingComplete()) {
+  while (!marking->IsMarkingComplete()) {
     marking->AdvanceForTesting(kStepSize);
   }
 }

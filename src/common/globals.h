@@ -2948,9 +2948,8 @@ enum class IsolateExecutionModeFlag : uint8_t {
 
 enum class IsolateMarkingFlag : uint8_t {
   kNoMarking = 0,
-  kLocalMajorMarking = 1 << 0,
-  kLocalMinorMarking = 1 << 1,
-  kSharedMarking = 1 << 2,
+  kLocalMarking = 1 << 0,
+  kSharedMarking = 1 << 1,
 };
 using IsolateMarkingFlags = base::Flags<IsolateMarkingFlag>;
 DEFINE_OPERATORS_FOR_FLAGS(IsolateMarkingFlags)

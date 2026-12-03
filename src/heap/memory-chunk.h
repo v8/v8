@@ -64,7 +64,7 @@ class V8_EXPORT_PRIVATE MemoryChunk final {
     // Chunk in the to-space or a young large page that was scavenged.
     TO_PAGE = 1u << 4,
 
-    // Chunk was allocated during major incremental marking. Only contains old
+    // Chunk was allocated during incremental marking. Only contains old
     // objects.
     BLACK_ALLOCATED = 1u << 5,
 

@@ -157,10 +157,9 @@ void SemiSpace::RewindPages(int num_pages) {
 }
 
 void SemiSpace::FixPagesFlags() {
-  const auto to_space_flags =
-      MutablePage::YoungGenerationPageFlags(
-          heap()->incremental_marking()->marking_mode()) |
-      MemoryChunk::TO_PAGE;
+  const auto to_space_flags = MutablePage::YoungGenerationPageFlags(
+                                  heap()->incremental_marking()->IsMarking()) |
+                              MemoryChunk::TO_PAGE;
   for (NormalPage* page : *this) {
     page->set_owner(this);
     if (id_ == kToSpace) {
@@ -310,7 +309,6 @@ void SemiSpace::VerifyPages() const {
       // The pointers-from-here-are-interesting flag isn't updated dynamically
       // on from-space pages, so it might be out of sync with the marking state.
       if (page->heap()->incremental_marking()->IsMarking()) {
-        CHECK(page->heap()->incremental_marking()->IsMajorMarking());
         CHECK(chunk->PointersFromHereAreInteresting());
       } else {
         CHECK(!chunk->PointersFromHereAreInteresting());

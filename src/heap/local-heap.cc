@@ -75,8 +75,7 @@ LocalHeap::LocalHeap(Heap* heap, ThreadKind kind,
     if (!is_main_thread()) {
       if (heap_->incremental_marking()->IsMarking()) {
         marking_barrier_->Activate(
-            heap_->incremental_marking()->IsCompacting(),
-            heap_->incremental_marking()->marking_mode());
+            heap_->incremental_marking()->IsCompacting());
       }
 
       SetUpSharedMarking();
@@ -186,7 +185,7 @@ void LocalHeap::SetUpSharedMarking() {
     if (isolate->shared_space_isolate()
             ->heap()
             ->incremental_marking()
-            ->IsMajorMarking()) {
+            ->IsMarking()) {
       marking_barrier_->ActivateShared();
       // For the main thread, Isolate::Init() sets the isolate-level shared
       // marking flag right after SetUpSpaces(). For background threads, it must
@@ -480,13 +479,11 @@ void LocalHeap::MarkLinearAllocationAreasBlack() {
   heap_allocator_.MarkLinearAllocationAreasBlack();
 }
 
-
 void LocalHeap::MarkSharedLinearAllocationAreasBlack() {
   if (heap_allocator_.shared_space_allocator()) {
     heap_allocator_.shared_space_allocator()->MarkLinearAllocationAreaBlack();
   }
 }
-
 
 void LocalHeap::FreeLinearAllocationAreasAndResetFreeLists() {
   heap_allocator_.FreeLinearAllocationAreasAndResetFreeLists();

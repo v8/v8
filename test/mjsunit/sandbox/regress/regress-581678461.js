@@ -18,7 +18,7 @@ const kDoubleLengthOffset = Sandbox.getFieldOffset(
     Sandbox.getInstanceTypeIdFor('FIXED_DOUBLE_ARRAY_TYPE'), 'length');
 
 function workerCode() {
-  const kSyncPoint = 'ConcurrentMarkerMajorBgThread';
+  const kSyncPoint = 'ConcurrentMarkerBgThread';
   const kEvacuationCandidateFlag =
       Sandbox.getMetadata().memoryChunkFlags.EVACUATION_CANDIDATE;
 

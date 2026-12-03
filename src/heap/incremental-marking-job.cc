@@ -104,10 +104,9 @@ void IncrementalMarkingJob::Task::RunInternal() {
   if (incremental_marking->IsStopped()) {
     auto [limit, reason] = heap->IncrementalMarkingLimitReached();
     if (limit != Heap::IncrementalMarkingLimit::kNoLimit) {
-      heap->StartIncrementalMarking(heap->GCFlagsForIncrementalMarking(),
-                                    GarbageCollectionReason::kTask,
-                                    kGCCallbackScheduleIdleGarbageCollection,
-                                    GarbageCollector::MARK_COMPACTOR, reason);
+      heap->StartIncrementalMarking(
+          heap->GCFlagsForIncrementalMarking(), GarbageCollectionReason::kTask,
+          kGCCallbackScheduleIdleGarbageCollection, reason);
     }
   }
 
@@ -122,9 +121,9 @@ void IncrementalMarkingJob::Task::RunInternal() {
     job_->pending_task_ = false;
   }
 
-  if (incremental_marking->IsMajorMarking()) {
+  if (incremental_marking->IsMarking()) {
     heap->incremental_marking()->AdvanceAndFinalizeIfComplete();
-    if (incremental_marking->IsMajorMarking()) {
+    if (incremental_marking->IsMarking()) {
       if (V8_UNLIKELY(v8_flags.trace_incremental_marking)) {
         isolate()->PrintWithTimestamp(
             "[IncrementalMarking] Using regular task based on flags\n");

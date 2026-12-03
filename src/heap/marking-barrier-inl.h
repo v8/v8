@@ -92,27 +92,13 @@ void MarkingBarrier::MarkValueShared(Tagged<HeapObject> value) {
 void MarkingBarrier::MarkValueLocal(Tagged<HeapObject> value) {
   DCHECK(!HeapLayout::InReadOnlySpace(value));
   MarkingState marking_state(heap_->isolate());
-  if (is_minor()) {
-    // We do not need to insert into RememberedSet<OLD_TO_NEW> here because the
-    // C++ marking barrier already does this for us.
-    // TODO(v8:13012): Consider updating C++ barriers to respect
-    // POINTERS_TO_HERE_ARE_INTERESTING and POINTERS_FROM_HERE_ARE_INTERESTING
-    // page flags and make the following branch a DCHECK.
-    if (HeapLayout::InYoungGeneration(value)) {
-      MarkingHelper::TryMarkAndPush(
-          heap_, current_worklists_.get(), &marking_state,
-          MarkingHelper::WorklistTarget::kRegular, value);
-    }
-  } else {
-    // At this point `ShouldMarkObject()` should always succeed here because
-    // value has gone through all the necessary filters. However, we do want to
-    // push to the right target worklist immediately.
-    const auto target_worklist = MarkingHelper::ShouldMarkObject(heap_, value);
-    if (!target_worklist) return;
-    MarkingHelper::TryMarkAndPush(heap_, current_worklists_.get(),
-                                  &marking_state, target_worklist.value(),
-                                  value);
-  }
+  // At this point `ShouldMarkObject()` should always succeed here because
+  // value has gone through all the necessary filters. However, we do want to
+  // push to the right target worklist immediately.
+  const auto target_worklist = MarkingHelper::ShouldMarkObject(heap_, value);
+  if (!target_worklist) return;
+  MarkingHelper::TryMarkAndPush(heap_, current_worklists_.get(), &marking_state,
+                                target_worklist.value(), value);
 }
 
 template <typename TSlot>
@@ -138,7 +124,7 @@ inline void MarkingBarrier::MarkRange(Tagged<HeapObject> host, TSlot start,
 
 bool MarkingBarrier::IsCompacting(Tagged<HeapObject> object) const {
   if (is_compacting_) {
-    DCHECK(is_major());
+    DCHECK(is_activated());
     return true;
   }
 

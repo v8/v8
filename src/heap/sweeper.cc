@@ -1200,10 +1200,8 @@ void Sweeper::RawSweep(NormalPage* p,
   DCHECK(!p->is_evacuation_candidate());
   DCHECK(!p->SweepingDone());
   DCHECK(!p->is_black_allocated());
-  DCHECK_IMPLIES(space->identity() == NEW_SPACE,
-                 !heap_->incremental_marking()->IsMinorMarking());
   DCHECK_IMPLIES(space->identity() != NEW_SPACE,
-                 !heap_->incremental_marking()->IsMajorMarking());
+                 !heap_->incremental_marking()->IsMarking());
 
   // Phase 1: Prepare the page for sweeping.
 

@@ -563,11 +563,6 @@ bool PagedNewSpaceAllocatorPolicy::EnsureAllocation(
   space_->paged_space()->last_lab_page_->IncreaseAllocatedLabSize(
       allocator_->limit() - allocator_->top());
 
-  if (space_heap()->incremental_marking()->IsMinorMarking()) {
-    space_heap()->concurrent_marking()->RescheduleJobIfNeeded(
-        GarbageCollector::MINOR_MARK_SWEEPER);
-  }
-
   return true;
 }
 
@@ -721,7 +716,7 @@ bool PagedSpaceAllocatorPolicy::RefillLab(int size_in_bytes,
   // page will cause the marker to miss the object.
   const bool incremental_marking_with_black_allocated_pages_is_running =
       v8_flags.black_allocated_pages &&
-      space_heap()->incremental_marking()->IsMajorMarking();
+      space_heap()->incremental_marking()->IsMarking();
   if (!incremental_marking_with_black_allocated_pages_is_running &&
       space_->is_compaction_space()) {
     DCHECK_NE(NEW_SPACE, allocator_->identity());

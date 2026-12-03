@@ -235,8 +235,8 @@ TEST_F(MarkCompactTest, IncrementalMarkingUsingTasks) {
 
   heap()->StartIncrementalMarking(GCFlag::kNoFlags,
                                   GarbageCollectionReason::kTesting);
-  EXPECT_TRUE(marking->IsMajorMarking());
-  while (marking->IsMajorMarking()) {
+  EXPECT_TRUE(marking->IsMarking());
+  while (marking->IsMarking()) {
     ASSERT_TRUE(
         v8::platform::PumpMessageLoop(V8::GetCurrentPlatform(), v8_isolate()));
   }

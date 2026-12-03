@@ -58,10 +58,10 @@ MutablePage::MutablePage(Heap* heap, BaseSpace* space, size_t chunk_size,
 
 // static
 MemoryChunk::MainThreadFlags MutablePage::OldGenerationPageFlags(
-    MarkingMode marking_mode, AllocationSpace space) {
+    bool is_marking, AllocationSpace space) {
   MemoryChunk::MainThreadFlags flags_to_set = MemoryChunk::NO_FLAGS;
 
-  if (marking_mode == MarkingMode::kMajorMarking) {
+  if (is_marking) {
     flags_to_set |= MemoryChunk::POINTERS_TO_HERE_ARE_INTERESTING |
                     MemoryChunk::POINTERS_FROM_HERE_ARE_INTERESTING;
   } else if (IsAnyWritableSharedSpace(space)) {
@@ -76,10 +76,10 @@ MemoryChunk::MainThreadFlags MutablePage::OldGenerationPageFlags(
 
 // static
 MemoryChunk::MainThreadFlags MutablePage::YoungGenerationPageFlags(
-    MarkingMode marking_mode) {
+    bool is_marking) {
   MemoryChunk::MainThreadFlags flags =
       MemoryChunk::POINTERS_TO_HERE_ARE_INTERESTING;
-  if (marking_mode != MarkingMode::kNoMarking) {
+  if (is_marking) {
     flags |= MemoryChunk::POINTERS_FROM_HERE_ARE_INTERESTING;
   }
   return flags;
@@ -88,14 +88,13 @@ MemoryChunk::MainThreadFlags MutablePage::YoungGenerationPageFlags(
 MemoryChunk::MainThreadFlags MutablePage::ComputeInitialFlags(
     Executability executable) const {
   const AllocationSpace space = owner()->identity();
+  const bool is_marking = heap()->incremental_marking()->IsMarking();
   MemoryChunk::MainThreadFlags flags = MemoryChunk::NO_FLAGS;
 
   if (IsAnyNewSpace(space)) {
-    flags |=
-        YoungGenerationPageFlags(heap()->incremental_marking()->marking_mode());
+    flags |= YoungGenerationPageFlags(is_marking);
   } else {
-    flags |= OldGenerationPageFlags(
-        heap()->incremental_marking()->marking_mode(), space);
+    flags |= OldGenerationPageFlags(is_marking, space);
     if (!IsAnyLargeSpace(space) &&
         heap()->incremental_marking()->black_allocation() &&
         v8_flags.black_allocated_pages) {
@@ -120,13 +119,13 @@ MemoryChunk::MainThreadFlags MutablePage::ComputeInitialFlags(
   return flags;
 }
 
-void MutablePage::SetOldGenerationPageFlags(MarkingMode marking_mode) {
+void MutablePage::SetOldGenerationPageFlags(bool is_marking) {
   const auto owner = owner_identity();
   MemoryChunk::MainThreadFlags flags_to_set =
-      OldGenerationPageFlags(marking_mode, owner);
+      OldGenerationPageFlags(is_marking, owner);
   MemoryChunk::MainThreadFlags flags_to_clear = MemoryChunk::NO_FLAGS;
 
-  if (marking_mode != MarkingMode::kMajorMarking) {
+  if (!is_marking) {
     if (IsAnyWritableSharedSpace(owner)) {
       // No need to track OLD_TO_NEW or OLD_TO_SHARED within the shared space.
       flags_to_clear |= MemoryChunk::POINTERS_FROM_HERE_ARE_INTERESTING;
@@ -139,11 +138,11 @@ void MutablePage::SetOldGenerationPageFlags(MarkingMode marking_mode) {
   ClearFlagsNonExecutable(flags_to_clear);
 }
 
-void MutablePage::SetYoungGenerationPageFlags(MarkingMode marking_mode) {
+void MutablePage::SetYoungGenerationPageFlags(bool is_marking) {
   const MemoryChunk::MainThreadFlags flags_to_set =
-      YoungGenerationPageFlags(marking_mode);
+      YoungGenerationPageFlags(is_marking);
   MemoryChunk::MainThreadFlags flags_to_clear = MemoryChunk::NO_FLAGS;
-  if (marking_mode == MarkingMode::kNoMarking) {
+  if (!is_marking) {
     flags_to_clear |= MemoryChunk::POINTERS_FROM_HERE_ARE_INTERESTING;
   }
 

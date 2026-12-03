@@ -310,8 +310,7 @@ void LimitBasedMemoryReducer::TimerTask::RunInternal() {
                                    heap->OldGenerationAllocationCounter(),
                                    heap->EmbedderAllocationCounter(),
                                    heap->ExternalAllocationCounter());
-  if (!heap->incremental_marking()->CanAndShouldBeStarted() ||
-      heap->incremental_marking()->IsMinorMarking()) {
+  if (!heap->incremental_marking()->CanAndShouldBeStarted()) {
     memory_reducer_->NotifyPossibleGarbage();
     return;
   }
@@ -334,10 +333,9 @@ void LimitBasedMemoryReducer::TimerTask::RunInternal() {
     should_start_marking = limit != Heap::IncrementalMarkingLimit::kNoLimit;
   }
   if (should_start_marking) {
-    heap->StartIncrementalMarking(GCFlag::kReduceMemoryFootprint,
-                                  GarbageCollectionReason::kMemoryReducer,
-                                  kGCCallbackFlagCollectAllExternalMemory,
-                                  GarbageCollector::MARK_COMPACTOR, reason);
+    heap->StartIncrementalMarking(
+        GCFlag::kReduceMemoryFootprint, GarbageCollectionReason::kMemoryReducer,
+        kGCCallbackFlagCollectAllExternalMemory, reason);
   }
 }
 

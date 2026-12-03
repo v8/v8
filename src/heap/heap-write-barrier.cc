@@ -172,7 +172,7 @@ void WriteBarrier::MarkingSlow(Isolate* isolate, Tagged<HeapObject> host,
         !HeapLayout::InWritableSharedSpace(host)) {
       return;
     }
-    if (!IsMajorOrSharedMarking(isolate)) {
+    if (!IsAnyMarking(isolate)) {
       return;
     }
   } else if (!IsLocalMarking(isolate)) {
@@ -187,20 +187,6 @@ void WriteBarrier::MarkingSlow(Isolate* isolate, Tagged<HeapObject> host,
                                                               host.address());
   DCHECK(!space->is_internal_read_only_space());
 
-  if (!is_shared_external_pointer && IsMinorMarking(isolate)) {
-    // MinorMS only sweeps young_external_pointer_space, so avoid leaving stale
-    // mark bits in old_external_pointer_space. Rely on `space` (derived from
-    // trusted page metadata) rather than untrusted chunk flags.
-    if (space != isolate->heap()->young_external_pointer_space()) {
-      return;
-    }
-    table.Mark(space, handle, slot.address(), slot.tag_range());
-    MutablePage* host_page = MutablePage::FromHeapObject(isolate, host);
-    RememberedSet<SURVIVOR_TO_EXTERNAL_POINTER>::Insert<AccessMode::ATOMIC>(
-        host_page, host_page->Offset(slot.address()));
-    return;
-  }
-
   table.Mark(space, handle, slot.address(), slot.tag_range());
 #else
   UNREACHABLE();
@@ -213,13 +199,13 @@ void WriteBarrier::MarkingSlow(Isolate* isolate, Tagged<HeapObject> host,
     if (!IsSharedMarking(isolate)) {
       return;
     }
-  } else if (!IsMajorMarking(isolate)) {
+  } else if (!IsLocalMarking(isolate)) {
     return;
   }
 
   MarkingBarrier* marking_barrier = LocalHeap::Current()->marking_barrier();
   DCHECK_EQ(isolate, marking_barrier->heap()->isolate());
-  DCHECK(!marking_barrier->is_not_major() || marking_barrier->is_shared());
+  DCHECK(marking_barrier->is_activated() || marking_barrier->is_shared());
   marking_barrier->Write(isolate, host, slot);
 }
 
@@ -230,7 +216,7 @@ void WriteBarrier::MarkingSlow(Isolate* isolate, Tagged<TrustedObject> host,
     if (!IsSharedMarking(isolate)) {
       return;
     }
-  } else if (!IsMajorMarking(isolate)) {
+  } else if (!IsLocalMarking(isolate)) {
     return;
   }
 
@@ -243,7 +229,7 @@ void WriteBarrier::MarkingSlow(Isolate* isolate, Tagged<HeapObject> host,
                                JSDispatchHandle handle) {
   MarkingBarrier* marking_barrier = LocalHeap::Current()->marking_barrier();
   DCHECK_EQ(isolate, marking_barrier->heap()->isolate());
-  DCHECK(!marking_barrier->is_not_major());
+  DCHECK(marking_barrier->is_activated());
 
   // Mark both the table entry and its content.
   JSDispatchTable& jdt = isolate->js_dispatch_table();
@@ -307,7 +293,7 @@ int WriteBarrier::TrustedPointerMarkingFromCode(Isolate* isolate,
 
 #if DEBUG
   DCHECK(!HeapLayout::InWritableSharedSpace(host));
-  DCHECK(IsMajorMarking(isolate));
+  DCHECK(IsLocalMarking(isolate));
   DCHECK_EQ(isolate->main_thread_local_heap()->marking_barrier(),
             LocalHeap::Current()->marking_barrier());
   DCHECK(IsExposedTrustedObject(slot.load(isolate)));
@@ -344,7 +330,7 @@ int WriteBarrier::SharedMarkingFromCode(Isolate* isolate, Address raw_host,
   // The host lives in the shared space, so it belongs to the heap of the shared
   // space isolate and not to the heap of `isolate`.
   Heap* shared_heap = isolate->shared_space_isolate()->heap();
-  DCHECK(shared_heap->incremental_marking()->IsMajorMarking());
+  DCHECK(shared_heap->incremental_marking()->IsMarking());
 
   MarkingBarrier* barrier =
       isolate->main_thread_local_heap()->marking_barrier();

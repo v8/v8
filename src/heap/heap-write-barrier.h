@@ -206,13 +206,7 @@ class V8_EXPORT_PRIVATE WriteBarrier final {
   template <typename IsolateT>
   static inline bool IsLocalMarking(IsolateT* isolate);
   template <typename IsolateT>
-  static inline bool IsMajorMarking(IsolateT* isolate);
-  template <typename IsolateT>
-  static inline bool IsMinorMarking(IsolateT* isolate);
-  template <typename IsolateT>
   static inline bool IsSharedMarking(IsolateT* isolate);
-  template <typename IsolateT>
-  static inline bool IsMajorOrSharedMarking(IsolateT* isolate);
   template <typename IsolateT>
   static inline bool IsAnyMarking(IsolateT* isolate);
 

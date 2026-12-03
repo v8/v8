@@ -885,8 +885,7 @@ TEST_F(HeapTest, Regress978156) {
     heap->tracer()->StartCycle(
         GarbageCollector::MARK_COMPACTOR, GarbageCollectionReason::kTesting,
         "collector unittest", GCTracer::MarkingType::kIncremental);
-    marking->Start(GarbageCollector::MARK_COMPACTOR,
-                   GarbageCollectionReason::kTesting, "testing");
+    marking->Start(GarbageCollectionReason::kTesting, "testing");
   }
   // 6. Mark the filler black to access its two markbits. This triggers
   // an out-of-bounds access of the marking bitmap in a bad case.
@@ -919,8 +918,7 @@ TEST_F(HeapTest, SemiSpaceNewSpaceGrowsDuringFullGCIncrementalMarking) {
     heap->tracer()->StartCycle(GarbageCollector::MARK_COMPACTOR,
                                GarbageCollectionReason::kTesting, "tesing",
                                GCTracer::MarkingType::kIncremental);
-    marking->Start(GarbageCollector::MARK_COMPACTOR,
-                   GarbageCollectionReason::kTesting, "testing");
+    marking->Start(GarbageCollectionReason::kTesting, "testing");
   }
   // 4. Allocate in new space.
   AllocationResult allocation = heap->allocator()->AllocateRaw(
@@ -1022,9 +1020,9 @@ TEST_F(HeapTest, BlackAllocatedPages) {
   auto* page = NormalPage::FromAddress(next);
   const size_t wasted_before_incremental_marking_start = page->wasted_memory();
 
-  heap->StartIncrementalMarking(
-      GCFlag::kNoFlags, GarbageCollectionReason::kTesting,
-      GCCallbackFlags::kNoGCCallbackFlags, GarbageCollector::MARK_COMPACTOR);
+  heap->StartIncrementalMarking(GCFlag::kNoFlags,
+                                GarbageCollectionReason::kTesting,
+                                GCCallbackFlags::kNoGCCallbackFlags);
 
   // Expect the free-space object is created.
   auto freed = HeapObject::FromAddress(next);
@@ -3806,8 +3804,7 @@ TEST_F(HeapTest, Regress670675) {
     heap->tracer()->StartCycle(
         GarbageCollector::MARK_COMPACTOR, GarbageCollectionReason::kTesting,
         "collector unittest", GCTracer::MarkingType::kIncremental);
-    marking->Start(GarbageCollector::MARK_COMPACTOR,
-                   GarbageCollectionReason::kTesting, "testing");
+    marking->Start(GarbageCollectionReason::kTesting, "testing");
   }
   size_t array_length = 128 * KB;
   size_t n = OldGenerationSpaceAvailable() / array_length;
@@ -4063,7 +4060,7 @@ TEST_F(HeapTest, IncrementalMarkingStepMakesBigProgressWithLargeObjects) {
                                     GarbageCollectionReason::kTesting);
   }
   SimulateIncrementalMarking();
-  EXPECT_TRUE(marking->IsMajorMarkingComplete());
+  EXPECT_TRUE(marking->IsMarkingComplete());
 }
 
 TEST_F(HeapTest, DisableInlineAllocation) {
@@ -6106,7 +6103,7 @@ TEST_F(HeapTest, Regress598319) {
   static constexpr auto kSmallStepSize =
       v8::base::TimeDelta::FromMillisecondsD(0.1);
   static constexpr size_t kSmallMaxBytesToMark = 100;
-  while (!marking->IsMajorMarkingComplete()) {
+  while (!marking->IsMarkingComplete()) {
     marking->AdvanceForTesting(kSmallStepSize, kSmallMaxBytesToMark);
     MarkingProgressTracker& progress_tracker = page->marking_progress_tracker();
     if (progress_tracker.IsEnabled() &&
@@ -6133,10 +6130,10 @@ TEST_F(HeapTest, Regress598319) {
   // Finish marking with bigger steps to speed up test.
   static constexpr auto kLargeStepSize =
       v8::base::TimeDelta::FromMilliseconds(1000);
-  while (!marking->IsMajorMarkingComplete()) {
+  while (!marking->IsMarkingComplete()) {
     marking->AdvanceForTesting(kLargeStepSize);
   }
-  EXPECT_TRUE(marking->IsMajorMarkingComplete());
+  EXPECT_TRUE(marking->IsMarkingComplete());
 
   // All objects need to be black after marking. If a white object crossed the
   // progress bar, we would fail here.
@@ -6221,10 +6218,10 @@ TEST_F(HeapTest, Regress615489) {
     isolate->factory()->NewFixedArray(500, AllocationType::kOld)->Size();
   }
   static constexpr auto kStepSize = v8::base::TimeDelta::FromMilliseconds(100);
-  while (!marking->IsMajorMarkingComplete()) {
+  while (!marking->IsMarkingComplete()) {
     marking->AdvanceForTesting(kStepSize);
   }
-  EXPECT_TRUE(marking->IsMajorMarkingComplete());
+  EXPECT_TRUE(marking->IsMarkingComplete());
   size_t size_before = heap->SizeOfObjects();
   InvokeMajorGC();
   size_t size_after = heap->SizeOfObjects();
@@ -6265,7 +6262,7 @@ TEST_F(HeapTest, Regress631969) {
   // Finish incremental marking.
   static constexpr auto kStepSize = v8::base::TimeDelta::FromMilliseconds(100);
   IncrementalMarking* marking = heap->incremental_marking();
-  while (!marking->IsMajorMarkingComplete()) {
+  while (!marking->IsMarkingComplete()) {
     marking->AdvanceForTesting(kStepSize);
   }
 

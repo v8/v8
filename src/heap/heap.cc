@@ -573,7 +573,7 @@ GarbageCollector Heap::SelectGarbageCollector(AllocationSpace space,
     return GarbageCollector::MARK_COMPACTOR;
   }
 
-  if (incremental_marking()->IsMajorMarking()) {
+  if (incremental_marking()->IsMarking()) {
     *reason = "Incremental marking forced finalization";
     return GarbageCollector::MARK_COMPACTOR;
   }
@@ -613,7 +613,7 @@ bool Heap::CanShortcutStringsDuringGC(GarbageCollector collector) const {
       UNREACHABLE();
     case GarbageCollector::SCAVENGER:
       // Scavenger cannot short cut strings during incremental marking.
-      DCHECK(!incremental_marking()->IsMajorMarking());
+      DCHECK(!incremental_marking()->IsMarking());
 
       if (isolate()->has_shared_space() &&
           !isolate()->is_shared_space_isolate() &&
@@ -622,11 +622,6 @@ bool Heap::CanShortcutStringsDuringGC(GarbageCollector collector) const {
               ->heap()
               ->incremental_marking()
               ->IsMarking()) {
-        DCHECK(isolate()
-                   ->shared_space_isolate()
-                   ->heap()
-                   ->incremental_marking()
-                   ->IsMajorMarking());
         return false;
       }
       break;
@@ -1165,7 +1160,7 @@ void Heap::HandleGCRequest() {
     CheckMemoryPressure();
   } else if (CollectionRequested()) {
     PerformRequestedGC(main_thread_local_heap_);
-  } else if (incremental_marking()->MajorCollectionRequested()) {
+  } else if (incremental_marking()->CollectionRequested()) {
     CollectAllGarbage(current_gc_flags_,
                       GarbageCollectionReason::kFinalizeMarkingViaStackGuard,
                       current_gc_callback_flags_);
@@ -1725,7 +1720,6 @@ int Heap::NotifyContextDisposed(bool has_dependent_context) {
 void Heap::StartIncrementalMarking(GCFlags gc_flags,
                                    GarbageCollectionReason gc_reason,
                                    GCCallbackFlags gc_callback_flags,
-                                   GarbageCollector collector,
                                    const char* reason) {
   DCHECK(incremental_marking()->IsStopped());
   DCHECK_EQ(isolate(), Isolate::TryGetCurrent());
@@ -1747,11 +1741,8 @@ void Heap::StartIncrementalMarking(GCFlags gc_flags,
   DisallowJSObjectModification no_js_object_modification(isolate());
 
   TRACE_EVENT(
-      "v8",
-      perfetto::StaticString(IsYoungGenerationCollector(collector)
-                                 ? "V8.GCMinorIncrementalMarkingStart"
-                                 : "V8.GCIncrementalMarkingStart"),
-      "value", [this, reason, gc_reason](perfetto::TracedValue ctx) {
+      "v8", "V8.GCIncrementalMarkingStart", "value",
+      [this, reason, gc_reason](perfetto::TracedValue ctx) {
         auto dict = std::move(ctx).WriteDictionary();
         // Do not emit an epoch on purpose here because finishing sweeping and
         // starting the next marking cycle (which are both within this scope)
@@ -1768,13 +1759,9 @@ void Heap::StartIncrementalMarking(GCFlags gc_flags,
         dict.Add("global_space_available", GlobalSpaceAvailable());
       });
 
-  if (IsYoungGenerationCollector(collector)) {
-    CompleteSweepingYoung(CompleteSweepingReason::kStartMinorMarking);
-  } else {
-    // Sweeping needs to be completed such that markbits are all cleared before
-    // starting marking again.
-    CompleteSweepingFull(CompleteSweepingReason::kStartMajorMarking);
-  }
+  // Sweeping needs to be completed such that markbits are all cleared before
+  // starting marking again.
+  CompleteSweepingFull(CompleteSweepingReason::kStartMarking);
 
   std::optional<SafepointScope> safepoint_scope;
 
@@ -1788,23 +1775,21 @@ void Heap::StartIncrementalMarking(GCFlags gc_flags,
 #endif
 
   std::vector<Isolate*> paused_clients =
-      PauseConcurrentThreadsInClients(collector);
+      PauseConcurrentThreadsInClients(GarbageCollector::MARK_COMPACTOR);
 
   // Now that sweeping is completed, we can start the next full GC cycle.
-  tracer()->StartCycle(collector, gc_reason, nullptr,
+  tracer()->StartCycle(GarbageCollector::MARK_COMPACTOR, gc_reason, nullptr,
                        GCTracer::MarkingType::kIncremental);
 
   current_gc_flags_ = gc_flags;
   current_gc_callback_flags_ = gc_callback_flags;
 
-  incremental_marking()->Start(collector, gc_reason, reason);
+  incremental_marking()->Start(gc_reason, reason);
 
-  if (collector == GarbageCollector::MARK_COMPACTOR) {
-    // During loading we might overshoot the limit by a large amount. Ensure
-    // allocation limits are at least at or above current sizes to not finalize
-    // incremental marking prematurely.
-    EnsureMinimumRemainingAllocationLimit(0);
-  }
+  // During loading we might overshoot the limit by a large amount. Ensure
+  // allocation limits are at least at or above current sizes to not finalize
+  // incremental marking prematurely.
+  EnsureMinimumRemainingAllocationLimit(0);
 
   if (isolate()->is_shared_space_isolate()) {
     for (Isolate* client : paused_clients) {
@@ -1866,7 +1851,7 @@ void Heap::StartIncrementalMarkingIfAllocationLimitIsReached(
               OldGenerationSpaceAvailable() <= NewSpaceTargetCapacity()
                   ? GarbageCollectionReason::kAllocationLimit
                   : GarbageCollectionReason::kGlobalAllocationLimit,
-              gc_callback_flags, GarbageCollector::MARK_COMPACTOR, reason);
+              gc_callback_flags, reason);
         } else {
           ExecutionAccess access(isolate());
           isolate()->stack_guard()->RequestStartIncrementalMarking();
@@ -2150,7 +2135,7 @@ void Heap::PerformGarbageCollection(GarbageCollector collector,
       // full GC cycle.
       CompleteSweepingFull(CompleteSweepingReason::kTesting);
     }
-  } else if (!incremental_marking()->IsMajorMarking()) {
+  } else if (!incremental_marking()->IsMarking()) {
     DCHECK_EQ(GarbageCollector::MARK_COMPACTOR, collector);
     CompleteSweepingFull(CompleteSweepingReason::kMajorGC);
   }
@@ -2168,10 +2153,8 @@ void Heap::PerformGarbageCollection(GarbageCollector collector,
   }
 
   tracer()->StartAtomicPause();
-  if ((!Heap::IsYoungGenerationCollector(collector) || v8_flags.minor_ms) &&
+  if (collector == GarbageCollector::MARK_COMPACTOR &&
       incremental_marking_->IsMarking()) {
-    DCHECK_IMPLIES(Heap::IsYoungGenerationCollector(collector),
-                   incremental_marking_->IsMinorMarking());
     tracer()->UpdateCurrentEvent(gc_reason, collector_reason);
   }
 
@@ -2639,7 +2622,7 @@ void* Heap::AllocateExternalBackingStore(
   }
   if (!always_allocate() && new_space()) {
     size_t new_space_backing_store_bytes = YoungExternalMemoryBytes();
-    if ((!incremental_marking()->IsMajorMarking()) &&
+    if ((!incremental_marking()->IsMarking()) &&
         new_space_backing_store_bytes >=
             2 * DefaultMaxSemiSpaceSize(physical_memory()) &&
         new_space_backing_store_bytes >= byte_length) {
@@ -5005,7 +4988,7 @@ uint64_t Heap::AllocatedExternalMemorySinceMarkCompact() const {
 
 bool Heap::AllocationLimitOvershotByLargeMargin() const {
   uint64_t old_generation_consumed = OldGenerationConsumedBytes();
-  if (incremental_marking()->IsMajorMarking()) {
+  if (incremental_marking()->IsMarking()) {
     // No interleaved GCs, so we count young gen as part of old gen.
     old_generation_consumed += YoungGenerationConsumedBytes();
   }
@@ -5047,7 +5030,7 @@ uint64_t GetFixedMarginForInputHandlingBytes() {
 bool Heap::AllocationLimitOvershotByFixedMargin(
     const uint64_t overshoot_margin) const {
   uint64_t old_generation_size = OldGenerationConsumedBytes();
-  if (incremental_marking()->IsMajorMarking()) {
+  if (incremental_marking()->IsMarking()) {
     // No interleaved GCs, so we count young gen as part of old gen.
     old_generation_size += YoungGenerationConsumedBytes();
   }
@@ -5147,7 +5130,7 @@ bool Heap::ShouldExpandOldGenerationOnSlowAllocation(LocalHeap* local_heap,
 
   if (ShouldOptimizeForInputHandlingResponsiveness()) return true;
 
-  if (incremental_marking()->IsMajorMarking() &&
+  if (incremental_marking()->IsMarking() &&
       AllocationLimitOvershotByLargeMargin()) {
     return false;
   }
@@ -5180,7 +5163,7 @@ bool Heap::ShouldExpandYoungGenerationOnSlowAllocation(size_t allocation_size) {
     return false;
   }
 
-  if (incremental_marking()->IsMajorMarking() &&
+  if (incremental_marking()->IsMarking() &&
       !AllocationLimitOvershotByLargeMargin()) {
     // Allocate a new page during full GC incremental marking to avoid
     // prematurely finalizing the incremental GC. Once the full GC is over, new
@@ -6698,7 +6681,7 @@ uint64_t Heap::UpdateExternalMemory(int64_t delta) {
     StartIncrementalMarkingIfAllocationLimitIsReached(
         local_heap, GCFlagsForIncrementalMarking(),
         kGCCallbackFlagsForExternalMemory);
-    if (incremental_marking()->IsMajorMarking() &&
+    if (incremental_marking()->IsMarking() &&
         AllocationLimitOvershotByLargeMargin()) {
       CollectGarbageWithRetry(local_heap, space,
                               GarbageCollectionReason::kExternalMemoryPressure);
@@ -7158,16 +7141,12 @@ void Heap::SetMarkingFlag(IsolateMarkingFlag flag, bool value) {
 }
 
 void Heap::SetIsMarkingFlag(bool value) {
-  SetMarkingFlag(IsolateMarkingFlag::kLocalMajorMarking, value);
+  SetMarkingFlag(IsolateMarkingFlag::kLocalMarking, value);
 }
 
 uint8_t* Heap::IsMarkingFlagAddress() {
   return reinterpret_cast<uint8_t*>(
       &isolate()->isolate_data()->is_marking_flag_);
-}
-
-void Heap::SetIsMinorMarkingFlag(bool value) {
-  SetMarkingFlag(IsolateMarkingFlag::kLocalMinorMarking, value);
 }
 
 void Heap::SetIsSharedMarkingFlag(bool value) {
@@ -7249,7 +7228,7 @@ void Heap::FinishSweepingIfOutOfWork(CompleteSweepingReason reason) {
     // Ensure that we don't update limits when starting incremental marking.
     // Shrinking limits there could lead to finalizing incremental marking
     // prematurely.
-    DCHECK_NE(reason, CompleteSweepingReason::kStartMajorMarking);
+    DCHECK_NE(reason, CompleteSweepingReason::kStartMarking);
     DCHECK_NE(reason, CompleteSweepingReason::kMajorGC);
     // Make sure we don't increase heap limits here.
     HeapLimitBounds bounds = limits()->AtMostCurrentLimits();

@@ -462,8 +462,8 @@ TEST_F(LimitBasedMemoryReducerTest, LimitBasedMemoryReducerTriggersGC) {
   CHECK(platform.PendingTask());
   CHECK(!memory_reducer->is_scheduled());
 
-  CHECK(marking->IsMajorMarking());
-  while (marking->IsMajorMarking()) {
+  CHECK(marking->IsMarking());
+  while (marking->IsMarking()) {
     platform.PerformTask();
   }
   CHECK(marking->IsStopped());
@@ -588,21 +588,20 @@ TEST_F(LimitBasedMemoryReducerTest, LimitBasedMemoryReducerOvershoot) {
   CHECK(!memory_reducer->is_scheduled());
   CHECK(!platform.PendingTask());
 
-  // Allocate 4MB in old space after the GC and start major incremental marking.
+  // Allocate 4MB in old space after the GC and start incremental marking.
   for (int i = 0; i < 4; i++) {
     isolate->factory()->NewFixedArray(1024 * 1024 / kTaggedSize,
                                       AllocationType::kOld);
   }
   heap->StartIncrementalMarking(GCFlag::kNoFlags,
                                 GarbageCollectionReason::kTesting);
-  CHECK(marking->IsMajorMarking());
+  CHECK(marking->IsMarking());
 
   size_t limit_before = heap->limits()->old_generation_allocation_limit();
   size_t consumed = heap->OldGenerationConsumedBytes();
   CHECK_GE(limit_before, consumed);
 
-  // Send to background while major marking is running, which schedules
-  // MemoryReducer.
+  // Send to background while marking is running, which schedules MemoryReducer.
   isolate->SetPriority(v8::Isolate::Priority::kBestEffort);
   CHECK(!memory_reducer->is_scheduled());
   CHECK(platform.PendingTask());
@@ -612,11 +611,11 @@ TEST_F(LimitBasedMemoryReducerTest, LimitBasedMemoryReducerOvershoot) {
   CHECK(memory_reducer->is_scheduled());
   CHECK(platform.PendingTask());
 
-  // Run LimitBasedMemoryReducer::TimerTask while major marking is running.
+  // Run LimitBasedMemoryReducer::TimerTask while marking is running.
   platform.PerformTask();
   CHECK(!memory_reducer->is_scheduled());
 
-  // Limits must not be shrunk while major incremental marking is running.
+  // Limits must not be shrunk while incremental marking is running.
   CHECK_EQ(limit_before, heap->limits()->old_generation_allocation_limit());
   CHECK_GE(heap->limits()->old_generation_allocation_limit(), consumed);
 }

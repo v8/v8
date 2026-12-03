@@ -28,26 +28,8 @@ namespace v8::internal {
 template <typename IsolateT>
 bool WriteBarrier::IsLocalMarking(IsolateT* isolate) {
   DCHECK_NOT_NULL(isolate);
-  return (isolate->isolate_data()->is_marking_flag() &
-          (IsolateMarkingFlag::kLocalMajorMarking |
-           IsolateMarkingFlag::kLocalMinorMarking)) !=
-         IsolateMarkingFlag::kNoMarking;
-}
-
-// static
-template <typename IsolateT>
-bool WriteBarrier::IsMajorMarking(IsolateT* isolate) {
-  DCHECK_NOT_NULL(isolate);
   return isolate->isolate_data()->is_marking_flag().contains(
-      IsolateMarkingFlag::kLocalMajorMarking);
-}
-
-// static
-template <typename IsolateT>
-bool WriteBarrier::IsMinorMarking(IsolateT* isolate) {
-  DCHECK_NOT_NULL(isolate);
-  return isolate->isolate_data()->is_marking_flag().contains(
-      IsolateMarkingFlag::kLocalMinorMarking);
+      IsolateMarkingFlag::kLocalMarking);
 }
 
 // static
@@ -56,16 +38,6 @@ bool WriteBarrier::IsSharedMarking(IsolateT* isolate) {
   DCHECK_NOT_NULL(isolate);
   return isolate->isolate_data()->is_marking_flag().contains(
       IsolateMarkingFlag::kSharedMarking);
-}
-
-// static
-template <typename IsolateT>
-bool WriteBarrier::IsMajorOrSharedMarking(IsolateT* isolate) {
-  DCHECK_NOT_NULL(isolate);
-  return (isolate->isolate_data()->is_marking_flag() &
-          (IsolateMarkingFlag::kLocalMajorMarking |
-           IsolateMarkingFlag::kSharedMarking)) !=
-         IsolateMarkingFlag::kNoMarking;
 }
 
 // static
@@ -86,9 +58,7 @@ bool WriteBarrier::IsMarking(IsolateT* isolate, Tagged<HeapObject> object) {
   }
   return TrustedHeapLayout::InWritableSharedSpace(isolate, object)
              ? flags.contains(IsolateMarkingFlag::kSharedMarking)
-             : (flags & (IsolateMarkingFlag::kLocalMajorMarking |
-                         IsolateMarkingFlag::kLocalMinorMarking)) !=
-                   IsolateMarkingFlag::kNoMarking;
+             : flags.contains(IsolateMarkingFlag::kLocalMarking);
 }
 
 // static
@@ -468,7 +438,7 @@ void WriteBarrier::Marking(IsolateT isolate, Tagged<HeapObject> host,
 
 void WriteBarrier::Marking(Tagged<HeapObject> host, TrustedPointerSlot slot) {
   Isolate* isolate = Isolate::Current();
-  if (!IsMajorOrSharedMarking(isolate)) [[likely]] {
+  if (!IsAnyMarking(isolate)) [[likely]] {
     return;
   }
   MarkingSlow(isolate, host, slot);
@@ -478,7 +448,7 @@ void WriteBarrier::Marking(Tagged<TrustedObject> host,
                            ProtectedPointerSlot slot,
                            Tagged<TrustedObject> value) {
   Isolate* isolate = Isolate::Current();
-  if (!IsMajorOrSharedMarking(isolate)) [[likely]] {
+  if (!IsAnyMarking(isolate)) [[likely]] {
     return;
   }
   MarkingSlow(isolate, host, slot, value);
@@ -486,7 +456,7 @@ void WriteBarrier::Marking(Tagged<TrustedObject> host,
 
 void WriteBarrier::Marking(Tagged<HeapObject> host, JSDispatchHandle handle) {
   Isolate* isolate = Isolate::Current();
-  if (!IsMajorMarking(isolate)) [[likely]] {
+  if (!IsLocalMarking(isolate)) [[likely]] {
     return;
   }
   MarkingSlow(isolate, host, handle);
@@ -517,7 +487,7 @@ void WriteBarrier::ForCppHeapPointer(Tagged<CppHeapPointerWrapperObjectT> host,
   Isolate* isolate = Isolate::Current();
 
   // The global check is probabilistic and we need an exact check here.
-  if (!IsMajorMarking(isolate)) [[likely]] {
+  if (!IsLocalMarking(isolate)) [[likely]] {
 #if defined(CPPGC_YOUNG_GENERATION)
     // There is no young-gen CppHeapPointerTable space so we should not mark
     // the table entry in this case.
