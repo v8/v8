@@ -128,72 +128,55 @@ void VirtualObject::AddDeoptUse() {
 
 void NodeBase::CheckCanOverwriteWith(Opcode new_opcode,
                                      OpProperties new_properties) {
-  if (new_opcode == Opcode::kDead) return;
-
   DCHECK_LE(SizeOfNodeForOpcode(new_opcode), SizeOfNodeForOpcode(opcode()));
 
   // Memory layout before a Node (cf. NodeBase::Allocate):
-  // +---------------------------------------------+
-  // [ ExceptionHandlerInfo (if needed)            ]
-  // [ RegisterSnapshot (if needed)                ]
-  // [ DeoptInfo (if needed, either eager or lazy) ]
-  // [ Inputs                                      ]
-  // +---------------------------------------------+
+  // +---------------------------------------------------+
+  // [ ExceptionHandlerInfo (if can_throw)               ]
+  // [ RegisterSnapshot     (if needs_register_snapshot) ]
+  // [ EagerDeoptInfo       (if has_eager_deopt_info)    ]
+  // [ LazyDeoptInfo        (if can_lazy_deopt)          ]
+  // [ Inputs                                            ]
+  // +---------------------------------------------------+
+  // No new prefix section may be added, and if a section shrinks or is removed,
+  // no section further from `this` may be retained because its negative offset
+  // would shift.
 
+  DCHECK_EQ(IsControlNode(new_opcode), IsControlNode(opcode()));
+  DCHECK_IMPLIES(IsValueNode(new_opcode), IsValueNode(opcode()));
+  DCHECK_IMPLIES(IsValueNode(opcode()) && !IsValueNode(new_opcode),
+                 !Cast<ValueNode>()->is_used());
+
+  OpProperties old_properties = properties();
   int old_input_count = input_count();
   int new_input_count = StaticInputCountForOpcode(new_opcode);
-  if (old_input_count != new_input_count) {
-    // Do not reuse DeoptInfo, RegisterSnapshot and ExceptionHandlerInfo, since
-    // their locations are no longer valid.
-    // TODO(victorgomes): support moving them.
-    DCHECK_LT(new_input_count, old_input_count);
-    DCHECK(!new_properties.can_eager_deopt());
-    DCHECK(!new_properties.can_lazy_deopt());
-    DCHECK(!new_properties.needs_register_snapshot());
-    DCHECK(!new_properties.can_throw());
-    return;
-  }
-  if ((properties().can_eager_deopt() && !new_properties.can_eager_deopt()) ||
-      (properties().can_lazy_deopt() && !new_properties.can_lazy_deopt())) {
-    // Do not reuse RegisterSnapshot and ExceptionHandlerInfo, since their
-    // locations are no longer valid.
-    DCHECK(!new_properties.needs_register_snapshot());
-    DCHECK(!new_properties.can_throw());
-    return;
-  }
-  if (properties().needs_register_snapshot() &&
-      !new_properties.needs_register_snapshot()) {
-    // Do not reuse ExceptionHandlerInfo, since its location is no longer valid.
-    DCHECK(!new_properties.can_throw());
-    return;
-  }
-  DCHECK_IMPLIES(new_properties.can_eager_deopt(),
-                 properties().can_eager_deopt());
+
+  DCHECK_LE(new_input_count, old_input_count);
   DCHECK_IMPLIES(new_properties.can_lazy_deopt(),
-                 properties().can_lazy_deopt());
+                 old_properties.can_lazy_deopt());
+  DCHECK_IMPLIES(new_properties.has_eager_deopt_info(),
+                 old_properties.has_eager_deopt_info());
   DCHECK_IMPLIES(new_properties.needs_register_snapshot(),
-                 properties().needs_register_snapshot());
-  DCHECK_IMPLIES(new_properties.can_throw(), properties().can_throw());
+                 old_properties.needs_register_snapshot());
+  DCHECK_IMPLIES(new_properties.can_throw(), old_properties.can_throw());
 
-  size_t old_sizeof = -1;
-  switch (opcode()) {
-#define CASE(op)             \
-  case Opcode::k##op:        \
-    old_sizeof = sizeof(op); \
-    break;
-    NODE_BASE_LIST(CASE);
-#undef CASE
-  }
-
-  switch (new_opcode) {
-#define CASE(op)                                        \
-  case Opcode::k##op: {                                 \
-    DCHECK_LE(StaticInputCount<op>(), old_input_count); \
-    DCHECK_LE(sizeof(op), old_sizeof);                  \
-    break;                                              \
-  }
-    NODE_BASE_LIST(CASE)
-#undef CASE
+  if (old_input_count != new_input_count) {
+    DCHECK(!new_properties.can_lazy_deopt());
+    DCHECK(!new_properties.has_eager_deopt_info());
+    DCHECK(!new_properties.needs_register_snapshot());
+    DCHECK(!new_properties.can_throw());
+  } else if (old_properties.can_lazy_deopt() !=
+             new_properties.can_lazy_deopt()) {
+    DCHECK(!new_properties.has_eager_deopt_info());
+    DCHECK(!new_properties.needs_register_snapshot());
+    DCHECK(!new_properties.can_throw());
+  } else if (old_properties.has_eager_deopt_info() !=
+             new_properties.has_eager_deopt_info()) {
+    DCHECK(!new_properties.needs_register_snapshot());
+    DCHECK(!new_properties.can_throw());
+  } else if (old_properties.needs_register_snapshot() !=
+             new_properties.needs_register_snapshot()) {
+    DCHECK(!new_properties.can_throw());
   }
 }
 

@@ -155,19 +155,38 @@ template <typename NodeT, typename... Args>
 NodeT* NodeBase::OverwriteWith(Args&&... args) {
 #ifdef DEBUG
   CheckCanOverwriteWith(opcode_of<NodeT>, NodeT::kProperties);
+  DCHECK(state_ == kNull || state_ == kOwner);
+  State saved_state = state_;
 #endif
+  // Placement-new re-initializes base subobjects; preserve owner/state and
+  // (for ValueNodes) existing use_count_ so downstream users stay tracked.
+  // ValueNode bitfield flags (can_truncate_to_int32,
+  // decompresses_tagged_result) are intentionally reset: false is conservative
+  // for truncation, and decompression marking only runs after regalloc info
+  // allocation (disallowed by the state_ DCHECK above).
+  BasicBlock* saved_owner = owner_;
+  [[maybe_unused]] int saved_use_count = 0;
+  if constexpr (std::is_base_of_v<ValueNode, NodeT>) {
+    saved_use_count = Cast<ValueNode>()->use_count_;
+  }
   uint64_t bitfield = OpcodeField::encode(opcode_of<NodeT>) |
                       OpPropertiesField::encode(NodeT::kProperties) |
                       InputCountField::encode(NodeT::kInputCount);
-  return new (this) NodeT(bitfield, std::forward<Args>(args)...);
+  NodeT* new_node = new (this) NodeT(bitfield, std::forward<Args>(args)...);
+  static_cast<NodeBase*>(new_node)->owner_ = saved_owner;
+#ifdef DEBUG
+  static_cast<NodeBase*>(new_node)->state_ = saved_state;
+#endif
+  if constexpr (std::is_base_of_v<ValueNode, NodeT>) {
+    static_cast<ValueNode*>(new_node)->use_count_ = saved_use_count;
+  }
+  return new_node;
 }
 
 void NodeBase::OverwriteWithIdentityTo(ValueNode* node) {
-  // OverwriteWith() checks if the node we're overwriting to has the same
-  // input count and the same properties. Here we don't need to do that, since
-  // overwriting with a node with property pure, we only need to check if
-  // there is at least 1 input. Since the first input is always the one
-  // closest to the input_base().
+  // Identity is pure and has 1 input (slot 0 is closest to input_base()), so
+  // overwriting only requires at least 1 existing input and no prefix
+  // preservation.
   DCHECK_GE(input_count(), 1);
   // Remove use of all inputs first.
   ClearInputs();

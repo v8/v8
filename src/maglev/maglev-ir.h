@@ -2130,21 +2130,7 @@ class NodeBase : public ZoneObject {
   template <class Derived>
   static Derived* CloneRaw(Derived* src, Zone* zone) {
     static_assert(NodeBase::opcode_of<Derived> != Opcode::kPhi);
-    // TODO(victorgomes): this prefix-size computation is duplicated with
-    // Allocate(); hoist it into a shared helper so the two can't drift apart.
-    constexpr size_t size_before_inputs =
-        ExceptionHandlerInfoSize(Derived::kProperties) +
-        RegisterSnapshotSize(Derived::kProperties) +
-        EagerDeoptInfoSize(Derived::kProperties) +
-        LazyDeoptInfoSize(Derived::kProperties);
-    size_t input_bytes = src->input_count() * sizeof(ValueNode*);
-    size_t size_before_node;
-    if constexpr (Is64()) {
-      size_before_node = size_before_inputs + input_bytes;
-    } else {
-      size_before_node =
-          RoundUp<alignof(Derived)>(size_before_inputs + input_bytes);
-    }
+    const size_t size_before_node = PrefixSize<Derived>(src->input_count());
     const size_t total = size_before_node + sizeof(Derived);
     intptr_t raw =
         reinterpret_cast<intptr_t>(zone->Allocate<NodeWithInlineInputs>(total));
@@ -2516,25 +2502,28 @@ class NodeBase : public ZoneObject {
     return reinterpret_cast<Address>(input_ptr(input_count() - 1));
   }
 
-  template <class Derived, typename... Args>
-  static Derived* Allocate(Zone* zone, size_t input_count, Args&&... args) {
+  template <class Derived>
+  static size_t PrefixSize(size_t input_count) {
     constexpr size_t size_before_inputs =
         ExceptionHandlerInfoSize(Derived::kProperties) +
         RegisterSnapshotSize(Derived::kProperties) +
         EagerDeoptInfoSize(Derived::kProperties) +
         LazyDeoptInfoSize(Derived::kProperties);
-
-    SBXCHECK_LE(input_count, kMaxInputs);
-
     static_assert(IsAligned(size_before_inputs, alignof(ValueNode*)));
     size_t size_before_node =
         size_before_inputs + input_count * sizeof(ValueNode*);
-
     if constexpr (Is64()) {
       DCHECK(IsAligned(size_before_node, alignof(Derived)));
     } else {
       size_before_node = RoundUp<alignof(Derived)>(size_before_node);
     }
+    return size_before_node;
+  }
+
+  template <class Derived, typename... Args>
+  static Derived* Allocate(Zone* zone, size_t input_count, Args&&... args) {
+    SBXCHECK_LE(input_count, kMaxInputs);
+    const size_t size_before_node = PrefixSize<Derived>(input_count);
     const size_t size = size_before_node + sizeof(Derived);
     intptr_t raw_buffer =
         reinterpret_cast<intptr_t>(zone->Allocate<NodeWithInlineInputs>(size));
@@ -2867,6 +2856,8 @@ class ValueNode : public Node {
   int use_count_;
 
  private:
+  friend class NodeBase;  // Preserve `use_count_` in placement-new
+                          // OverwriteWith.
   V8_EXPORT_PRIVATE ValueNode* UnwrapAliasesSlow();
   V8_EXPORT_PRIVATE ValueNode* UnwrapSlow();
 };
@@ -3642,9 +3633,6 @@ class Int32ToBoolean : public FixedInputValueNodeT<1, Int32ToBoolean> {
   DECLARE_UNOP(Int32)
 
   constexpr bool flip() const { return FlipBitField::decode(bitfield()); }
-  void set_flip(bool value) {
-    set_bitfield(FlipBitField::update(bitfield(), value));
-  }
 
   void SetValueLocationConstraints();
   void GenerateCode(MaglevAssembler*, const ProcessingState&);
@@ -3850,9 +3838,6 @@ class Float64ToBoolean : public FixedInputValueNodeT<1, Float64ToBoolean> {
   DECLARE_UNOP(Float64)
 
   constexpr bool flip() const { return FlipBitField::decode(bitfield()); }
-  void set_flip(bool value) {
-    set_bitfield(FlipBitField::update(bitfield(), value));
-  }
 
   void SetValueLocationConstraints();
   void GenerateCode(MaglevAssembler*, const ProcessingState&);

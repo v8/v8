@@ -1531,11 +1531,11 @@ ProcessResult MaglevPhiRepresentationSelector::UpdateNodePhiInputForToBoolean(
   DCHECK_EQ(input_index, 0);
   switch (phi->value_representation()) {
     case ValueRepresentation::kInt32:
-      node->template OverwriteWith<Int32ToBoolean>()->set_flip(flip);
+      node->template OverwriteWith<Int32ToBoolean>(flip);
       return ProcessResult::kContinue;
 
     case ValueRepresentation::kFloat64:
-      node->template OverwriteWith<Float64ToBoolean>()->set_flip(flip);
+      node->template OverwriteWith<Float64ToBoolean>(flip);
       return ProcessResult::kContinue;
 
     case ValueRepresentation::kHoleyFloat64: {
@@ -1545,8 +1545,9 @@ ProcessResult MaglevPhiRepresentationSelector::UpdateNodePhiInputForToBoolean(
       ValueNode* input =
           AddNewNodeNoInputConversion<UnsafeHoleyFloat64ToFloat64>(
               reducer_.current_block(), BasicBlockPosition::Start(), {phi});
-      node->template OverwriteWith<Float64ToBoolean>()->set_flip(flip);
-      node->change_input(0, input);
+      Float64ToBoolean* new_node =
+          node->template OverwriteWith<Float64ToBoolean>(flip);
+      new_node->change_input(0, input);
       return ProcessResult::kContinue;
     }
 
