@@ -255,16 +255,7 @@ class CTypeInfo {
 
   enum class Flags : uint8_t {
     kNone = 0,
-    kAllowSharedBit V8_DEPRECATED(
-        "ArrayBuffers and TypedArrays are not supported directly anymore.") =
-        1 << 0,  // Must be an ArrayBuffer or TypedArray
-    kEnforceRangeBit V8_DEPRECATED(
-        "Range checks should be done by the API function.") =
-        1 << 1,          // T must be integral
     kClampBit = 1 << 2,  // T must be integral
-    kIsRestrictedBit V8_DEPRECATED(
-        "Restricted float checks should be done by the API function.") =
-        1 << 3,  // T must be float or double
   };
 
   explicit constexpr CTypeInfo(Type type, Flags flags = Flags::kNone)
@@ -613,29 +604,19 @@ class V8_EXPORT CTypeInfoBuilder {
  public:
   using BaseType = T;
 
-  START_ALLOW_USE_DEPRECATED()
   static constexpr CTypeInfo Build() {
     constexpr CTypeInfo::Flags kFlags =
         MergeFlags(internal::TypeInfoHelper<T>::Flags(), Flags...);
     constexpr CTypeInfo::Type kType = internal::TypeInfoHelper<T>::Type();
 
     STATIC_ASSERT_IMPLIES(
-        uint8_t(kFlags) & uint8_t(CTypeInfo::Flags::kEnforceRangeBit),
-        CTypeInfo::IsIntegralType(kType),
-        "kEnforceRangeBit is only allowed for integral types.");
-    STATIC_ASSERT_IMPLIES(
         uint8_t(kFlags) & uint8_t(CTypeInfo::Flags::kClampBit),
         CTypeInfo::IsIntegralType(kType),
         "kClampBit is only allowed for integral types.");
-    STATIC_ASSERT_IMPLIES(
-        uint8_t(kFlags) & uint8_t(CTypeInfo::Flags::kIsRestrictedBit),
-        CTypeInfo::IsFloatingPointType(kType),
-        "kIsRestrictedBit is only allowed for floating point types.");
 
     // Return the same type with the merged flags.
     return CTypeInfo(internal::TypeInfoHelper<T>::Type(), kFlags);
   }
-  END_ALLOW_USE_DEPRECATED()
 
  private:
   template <typename... Rest>

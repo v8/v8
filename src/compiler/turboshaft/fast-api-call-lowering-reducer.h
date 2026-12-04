@@ -51,19 +51,17 @@ class FastApiCallLoweringReducer : public Next {
     base::SmallVector<OpIndex, 16> args;
     for (int i = 0; i < c_arg_count; ++i) {
       CTypeInfo type = c_signature->ArgumentInfo(i);
-      args.push_back(AdaptFastCallArgument(arguments[i], type, handle_error,
-                                           eager_frame_state,
-                                           parameters->feedback));
+      args.push_back(AdaptFastCallArgument(
+          arguments[i], type, eager_frame_state, parameters->feedback));
       if (__ generating_unreachable_operations()) {
-        // AdaptFastCallArgument unconditionally jumped to {handle_error} or
-        // deopted.
+        // AdaptFastCallArgument unconditionally deopted.
         break;
       }
     }
 
     // While adapting the arguments, we might have noticed an inconsistency that
-    // led to unconditionally jumping to {handle_error} or deoptimizing. If this
-    // happens, then we don't emit the call.
+    // led to unconditionally deoptimizing. If this happens, then we don't emit
+    // the call.
     if (V8_LIKELY(!__ generating_unreachable_operations())) {
       MachineSignature::Builder builder(
           __ graph_zone(), 1,
@@ -163,44 +161,11 @@ class FastApiCallLoweringReducer : public Next {
   }
 
  private:
-  template <typename T>
-  V<T> Checked(V<Tuple<T, Word32>> result, Label<>& otherwise) {
-    V<Word32> result_state = __ template Projection<1>(result);
-    GOTO_IF_NOT(__ Word32Equal(result_state, TryChangeOp::kSuccessValue),
-                otherwise);
-    return __ template Projection<0>(result);
-  }
-
   OpIndex AdaptFastCallArgument(OpIndex argument, CTypeInfo arg_type,
-                                Label<>& handle_error,
                                 OptionalV<EagerFrameState> eager_frame_state,
                                 FeedbackSource feedback) {
     uint8_t flags = static_cast<uint8_t>(arg_type.GetFlags());
-    START_ALLOW_USE_DEPRECATED()
-    if (flags & static_cast<uint8_t>(CTypeInfo::Flags::kEnforceRangeBit)) {
-      switch (arg_type.GetType()) {
-        case CTypeInfo::Type::kInt32: {
-          auto result = __ TryTruncateFloat64ToInt32(argument);
-          return Checked(result, handle_error);
-        }
-        case CTypeInfo::Type::kUint32: {
-          auto result = __ TryTruncateFloat64ToUint32(argument);
-          return Checked(result, handle_error);
-        }
-        case CTypeInfo::Type::kInt64: {
-          auto result = __ TryTruncateFloat64ToInt64(argument);
-          return Checked(result, handle_error);
-        }
-        case CTypeInfo::Type::kUint64: {
-          auto result = __ TryTruncateFloat64ToUint64(argument);
-          return Checked(result, handle_error);
-        }
-        default: {
-          GOTO(handle_error);
-          return argument;
-        }
-      }
-    } else if (flags & static_cast<uint8_t>(CTypeInfo::Flags::kClampBit)) {
+    if (flags & static_cast<uint8_t>(CTypeInfo::Flags::kClampBit)) {
       return ClampFastCallArgument(argument, arg_type.GetType());
     } else {
       switch (arg_type.GetType()) {
@@ -212,27 +177,13 @@ class FastApiCallLoweringReducer : public Next {
           // Only JavaScript needs a truncation here.
           if (__ Get(argument).outputs_rep()[0] ==
               RegisterRepresentation::Float32()) {
-            if (flags &
-                static_cast<uint8_t>(CTypeInfo::Flags::kIsRestrictedBit)) {
-              GOTO_IF_NOT(__ Float32IsFinite(argument), handle_error);
-            }
             return argument;
           }
-          V<Float32> result = __ TruncateFloat64ToFloat32(argument);
-          if (flags &
-              static_cast<uint8_t>(CTypeInfo::Flags::kIsRestrictedBit)) {
-            GOTO_IF_NOT(__ Float32IsFinite(result), handle_error);
-          }
-          return result;
+          return __ TruncateFloat64ToFloat32(argument);
         }
         case CTypeInfo::Type::kFloat64: {
-          if (flags &
-              static_cast<uint8_t>(CTypeInfo::Flags::kIsRestrictedBit)) {
-            GOTO_IF_NOT(__ Float64IsFinite(argument), handle_error);
-          }
           return argument;
         }
-          END_ALLOW_USE_DEPRECATED()
         case CTypeInfo::Type::kPointer: {
           DCHECK(eager_frame_state.valid());
           DCHECK(feedback.IsValid());

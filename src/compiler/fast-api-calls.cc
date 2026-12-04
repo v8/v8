@@ -397,21 +397,6 @@ FastApiCallFunction GetFastApiCallTarget(
         fast_api_call::CanOptimizeFastSignature(c_signature);
 
     if (optimize_to_fast_call) {
-      // TODO(nicohartmann@): {Flags::kEnforceRangeBit} is currently only
-      // supported on 64 bit architectures. We should support this on 32 bit
-      // architectures.
-#if defined(V8_TARGET_ARCH_32_BIT)
-      for (unsigned int j = 0; j < c_signature->ArgumentCount(); ++j) {
-        const uint8_t flags =
-            static_cast<uint8_t>(c_signature->ArgumentInfo(j).GetFlags());
-        START_ALLOW_USE_DEPRECATED()
-        if (flags & static_cast<uint8_t>(CTypeInfo::Flags::kEnforceRangeBit)) {
-          // Bailout
-          return {0, nullptr};
-        }
-        END_ALLOW_USE_DEPRECATED()
-      }
-#endif
       return {overloads[i].address, c_signature};
     }
   }

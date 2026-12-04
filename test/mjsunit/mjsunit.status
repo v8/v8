@@ -485,7 +485,6 @@
   'regress/regress-1049982-1': [SKIP],
   'regress/regress-1049982-2': [SKIP],
   # Maglev doesn't support fast API calls.
-  'compiler/fast-api-annotations': [SKIP],
   'compiler/fast-api-attributes': [SKIP],
   'compiler/fast-api-calls': [SKIP],
   'compiler/fast-api-calls-8args': [SKIP],
@@ -2327,9 +2326,6 @@
   'wasm/log-code-after-post-message': [SKIP],
   'regress/regress-1394663': [SKIP],
 
-  # Skipped because it has contradictory flags.
-  'compiler/regress-crbug-1399490': [SKIP],
-
   # BUG(v8:13470) Skipped until we have a solution.
   'compiler/js-create-arguments': [SKIP],
   'compiler/js-create': [SKIP],
@@ -3168,7 +3164,6 @@
 ['arch != x64 and arch != arm64 and arch != loong64 and arch != mips64 and arch != riscv64', {
   # Tests that include types only supported on x64/arm64.
   'compiler/fast-api-sequences-x64': [SKIP],
-  'compiler/fast-api-annotations': [SKIP],
   'regress/regress-505551322': [SKIP],
   'regress/regress-508672637': [SKIP],
   'regress/regress-fast-api-uint64-negative': [SKIP],
