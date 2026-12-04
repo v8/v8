@@ -4733,7 +4733,7 @@ MaybeReduceResult MaglevGraphBuilder::TryBuildNamedAccess(
         case compiler::AccessMode::kHas:
           return BuildCallBuiltinWithTaggedInputs<
               Builtin::kKeyedHasIC_Megamorphic>(
-              {receiver, GetConstant(feedback.name())}, feedback_source);
+              {receiver, GetConstant(feedback.name())});
         case compiler::AccessMode::kDefine:
         case compiler::AccessMode::kStoreInLiteral:
           return {};
@@ -10881,8 +10881,8 @@ MaybeReduceResult MaglevGraphBuilder::TryReduceReflectHas(
         return BuildBranchIfJSReceiver(builder, target);
       },
       [&]() -> ReduceResult {
-        return BuildCallBuiltinWithTaggedInputs<Builtin::kHasProperty>(
-            {target, key});
+        return BuildCallBuiltinWithTaggedInputs<
+            Builtin::kKeyedHasIC_Megamorphic>({target, key});
       },
       [&]() -> ReduceResult {
         ValueNode* message_id = GetSmiConstant(
@@ -13734,7 +13734,7 @@ ReduceResult MaglevGraphBuilder::VisitTestIn() {
       if (processed_feedback.AsElementAccess().transition_groups().empty()) {
         return SetAccumulator(
             BuildCallBuiltinWithTaggedInputs<Builtin::kKeyedHasIC_Megamorphic>(
-                {object, name}, feedback_source));
+                {object, name}));
       }
       break;
 

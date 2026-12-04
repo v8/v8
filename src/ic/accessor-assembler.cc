@@ -3947,10 +3947,13 @@ void AccessorAssembler::KeyedLoadIC(const LoadICParameters* p,
   BIND(&generic);
   {
     // TODO(jkummerow): Inline this? Or some of it?
-    TailCallBuiltin(
-        access_mode == LoadAccessMode::kLoad ? Builtin::kKeyedLoadIC_Megamorphic
-                                             : Builtin::kKeyedHasIC_Megamorphic,
-        p->context(), p->receiver(), p->name(), p->slot(), p->vector());
+    if (access_mode == LoadAccessMode::kLoad) {
+      TailCallBuiltin(Builtin::kKeyedLoadIC_Megamorphic, p->context(),
+                      p->receiver(), p->name(), p->slot(), p->vector());
+    } else {
+      TailCallBuiltin(Builtin::kKeyedHasIC_Megamorphic, p->context(),
+                      p->receiver(), p->name());
+    }
   }
 
   BIND(&try_uninitialized);
@@ -5928,10 +5931,10 @@ void AccessorAssembler::GenerateKeyedHasICBaseline() {
 }
 
 void AccessorAssembler::GenerateKeyedHasIC_Megamorphic() {
-  using Descriptor = KeyedHasICWithVectorDescriptor;
+  using Descriptor = HasPropertyDescriptor;
 
-  auto receiver = Parameter<JSAny>(Descriptor::kReceiver);
-  auto key = Parameter<Object>(Descriptor::kName);
+  auto receiver = Parameter<JSAny>(Descriptor::kObject);
+  auto key = Parameter<Object>(Descriptor::kKey);
   auto context = Parameter<Context>(Descriptor::kContext);
 
   // Own properties are looked up inline, while prototype chain results are

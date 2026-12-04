@@ -932,7 +932,7 @@ constexpr int kGearboxGenericBuiltinIdOffset = -2;
   TFH(CloneObjectIC_Slow, CloneObjectWithVector)                               \
   TFH(KeyedHasIC, KeyedHasICWithVector)                                        \
   TFH(KeyedHasICBaseline, KeyedHasICBaseline)                                  \
-  TFH(KeyedHasIC_Megamorphic, KeyedHasICWithVector)                            \
+  TFH(KeyedHasIC_Megamorphic, HasProperty)                                     \
   TFH(AddLhsIsStringConstantInternalizeWithVector,                             \
       AddStringConstantInternalizeWithVector)                                  \
   TFH(AddLhsIsStringConstantInternalizeTrampoline,                             \
