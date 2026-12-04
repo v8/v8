@@ -247,8 +247,7 @@ MergePointInterpreterFrameState::MergePointInterpreterFrameState(
     : unit_(&info),
       predecessor_count_(predecessor_count),
       predecessors_so_far_(predecessors_so_far),
-      bitfield_(kBasicBlockTypeBits::encode(type) |
-                kIsInline::encode(info.is_inline())),
+      bitfield_(kBasicBlockTypeBits::encode(type)),
       merge_offset_(merge_offset),
       predecessors_(predecessors),
       frame_state_(info, liveness),
