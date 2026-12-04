@@ -1822,7 +1822,7 @@ bool ParseArrayIndex(Isolate* isolate, Local<Value> prop, uint32_t* out) {
 AdoptedStyleSheets* AdoptedFromTrapData(const CallbackInfo& info) {
   Node* scope = static_cast<Node*>(static_cast<ScriptWrappable*>(
       Object::Unwrap<kWrapperTag, Object::Wrappable>(
-          info.GetIsolate(), info.Data().As<Object>())));
+          info.GetIsolate(), info.Data().As<Value>().As<Object>())));
   return AdoptedOf(scope);
 }
 
