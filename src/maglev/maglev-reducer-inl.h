@@ -5578,6 +5578,33 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceNumberIsInteger(
 }
 
 template <typename BaseT>
+MaybeReduceResult MaglevReducer<BaseT>::TryReduceNumberIsSafeInteger(
+    ValueNode* context, compiler::JSFunctionRef target, CallArguments& args) {
+  if (args.count() == 0) {
+    return GetBooleanConstant(false);
+  }
+
+  ValueNode* arg = args[0];
+  if (arg->is_int32() || arg->is_uint32()) {
+    return GetBooleanConstant(true);
+  }
+  if (arg->is_tagged()) {
+    NodeType arg_type = NodeType::kUnknown;
+    if (CheckType(arg, NodeType::kSmi, &arg_type)) {
+      return GetBooleanConstant(true);
+    }
+    if (!NodeTypeCanBe(arg_type, NodeType::kNumber)) {
+      return GetBooleanConstant(false);
+    }
+    if (known_node_aspects().TryGetAlternativeFor(arg,
+                                                  UseRepresentation::kInt32)) {
+      return GetBooleanConstant(true);
+    }
+  }
+  return {};
+}
+
+template <typename BaseT>
 MaybeReduceResult MaglevReducer<BaseT>::TryReduceMathClz32(
     ValueNode* context, compiler::JSFunctionRef target, CallArguments& args) {
   if (args.count() < 1) {

@@ -1355,6 +1355,7 @@ class MaglevReducer {
   V(NumberIsFinite)                            \
   V(NumberIsInteger)                           \
   V(NumberIsNaN)                               \
+  V(NumberIsSafeInteger)                       \
   V(ObjectIs)                                  \
   V(ObjectPrototypeIsPrototypeOf)              \
   V(PromisePrototypeCatch)                     \
