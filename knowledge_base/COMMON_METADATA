@@ -8,5 +8,6 @@ agentic_review {
     path_expression: "src/.*\\.(?:cc|h)"
     path_expression_exclusion: "src/base/.*"
     rules: "knowledge_base/rules/general/avoid-sandbox-toctou.md"
+    rules: "knowledge_base/rules/general/prefer-try-cast.md"
   }
 }
