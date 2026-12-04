@@ -285,24 +285,31 @@ void Debug::RecordScriptContext(DirectHandle<Script> script) {
 
 namespace {
 
-bool FrameHasExceptionHandler(JavaScriptFrame* frame) {
-  if (frame->LookupExceptionHandlerInTable(nullptr, nullptr) > 0) return true;
-  FrameSummaries summaries = frame->Summarize();
-  for (const FrameSummary& summary : summaries.frames) {
-    if (!summary.IsJavaScript()) continue;
-    DirectHandle<AbstractCode> code = summary.AsJavaScript().abstract_code();
-    if (code->kind() == CodeKind::BUILTIN) {
-      Builtin builtin_id = code->GetCode()->builtin_id();
-      switch (builtin_id) {
+bool SummaryHasExceptionHandler(const FrameSummary& summary) {
+  if (!summary.IsJavaScript()) return false;
+  DirectHandle<AbstractCode> code = summary.AsJavaScript().abstract_code();
+  if (code->kind() == CodeKind::BUILTIN) {
+    Builtin builtin_id = code->GetCode()->builtin_id();
+    switch (builtin_id) {
 #define CASE(Name)       \
   case Builtin::k##Name: \
     return true;
-        BUILTIN_PROMISE_REJECTION_PREDICTION_LIST(CASE)
+      BUILTIN_PROMISE_REJECTION_PREDICTION_LIST(CASE)
 #undef CASE
-        default:
-          break;
-      }
+      default:
+        return false;
     }
+  }
+  CHECK_EQ(CodeKind::INTERPRETED_FUNCTION, code->kind());
+  HandlerTable table(code->GetBytecodeArray());
+  return table.LookupHandlerIndexForRange(summary.code_offset()) !=
+         HandlerTable::kNoHandlerFound;
+}
+
+bool FrameHasExceptionHandler(JavaScriptFrame* frame) {
+  FrameSummaries summaries = frame->Summarize();
+  for (const FrameSummary& summary : summaries.frames) {
+    if (SummaryHasExceptionHandler(summary)) return true;
   }
   return false;
 }
@@ -919,16 +926,13 @@ void Debug::Break(JavaScriptFrame* frame,
       return;
     case StepOut:
       // StepOut should not break in a deeper frame than target frame.
-      if (current_frame_count > target_frame_count) return;
+      if (!IsTargetStepFrame(current_frame_count, shared)) return;
       step_break = true;
       break;
     case StepOver:
       // StepOver should not break in a deeper frame than target frame, unless
       // the function was entered (see PrepareStepIn).
-      if (current_frame_count > target_frame_count &&
-          !(step_over_enters_functions() && ShouldEnterFunction(shared))) {
-        return;
-      }
+      if (!IsTargetStepFrame(current_frame_count, shared)) return;
       [[fallthrough]];
     case StepInto: {
       // StepInto and StepOver should enter "generator stepping" mode, except
@@ -1561,35 +1565,34 @@ void Debug::PrepareStepOnThrow() {
 
   ClearOneShot();
 
-  int current_frame_count = CurrentFrameCount();
-
-  // Iterate through the stack looking for handlers.
-  // To keep current_frame_count consistent with CurrentFrameCount() and
-  // target_frame_count_, iterate with DebuggableStackFrameIterator and
-  // decrement by it.FrameFunctionCount() for every frame visited (including
-  // Wasm frames, which cannot contain JS catch handlers).
-  DebuggableStackFrameIterator it(isolate_);
-  while (!it.done()) {
-    if (it.is_javascript()) {
-      JavaScriptFrame* frame = it.javascript_frame();
-      if (FrameHasExceptionHandler(frame)) break;
-    }
-    current_frame_count -= it.FrameFunctionCount();
-    it.Advance();
+  // If StepOut was requested at a non-return position, fast_forward_to_return_
+  // armed return/suspend locations in the current frame with
+  // target_frame_count_ set to the current frame's depth. Since we are about to
+  // flood the catching frame (including non-return locations), reset
+  // fast_forward_to_return_ and target the caller frame depth instead.
+  if (thread_local_.fast_forward_to_return_) {
+    thread_local_.fast_forward_to_return_ = false;
+    thread_local_.target_frame_count_--;
   }
 
-  // No handler found. Nothing to instrument.
-  if (it.done()) return;
-
+  int current_frame_count = CurrentFrameCount();
   bool found_handler = false;
-  // Iterate frames, including inlined frames. First, find the handler frame.
-  // Then skip to the frame we want to break in, then instrument for stepping.
-  for (; !it.done(); it.Advance()) {
+
+  // Iterate frames, including inlined frames. First, locate a frame with an
+  // exception handler without deoptimizing (to keep current_frame_count in sync
+  // with CurrentFrameCount() and target_frame_count_, decrement by
+  // it.FrameFunctionCount() for every skipped frame). Once a handler is found,
+  // skip to the target frame to break in and instrument it for stepping.
+  for (DebuggableStackFrameIterator it(isolate_); !it.done(); it.Advance()) {
     if (!it.is_javascript()) {
       current_frame_count -= it.FrameFunctionCount();
       continue;
     }
     JavaScriptFrame* frame = it.javascript_frame();
+    if (!found_handler && !FrameHasExceptionHandler(frame)) {
+      current_frame_count -= it.FrameFunctionCount();
+      continue;
+    }
     if (last_step_action() == StepInto || step_over_enters_functions()) {
       // Deoptimize frame to ensure calls are checked for step-in.
       Deoptimizer::DeoptimizeFunction(frame->function(),
@@ -1602,45 +1605,16 @@ void Debug::PrepareStepOnThrow() {
       if (!summary.IsJavaScript()) continue;
       const int summary_frame_count = current_frame_count--;
       if (!found_handler) {
-        // We have yet to find the handler. If the frame inlines multiple
-        // functions, we have to check each one for the handler.
-        // If it only contains one function, we already found the handler.
-        if (summaries.size() > 1) {
-          DirectHandle<AbstractCode> code =
-              summary.AsJavaScript().abstract_code();
-          if (code->kind() == CodeKind::BUILTIN) {
-            Builtin builtin_id = code->GetCode()->builtin_id();
-            switch (builtin_id) {
-#define CASE(Name)        \
-  case Builtin::k##Name:  \
-    found_handler = true; \
-    break;
-              BUILTIN_PROMISE_REJECTION_PREDICTION_LIST(CASE)
-#undef CASE
-              default:
-                break;
-            }
-            continue;
-          }
-          CHECK_EQ(CodeKind::INTERPRETED_FUNCTION, code->kind());
-          HandlerTable table(code->GetBytecodeArray());
-          int code_offset = summary.code_offset();
-          found_handler = table.LookupHandlerIndexForRange(code_offset) !=
-                          HandlerTable::kNoHandlerFound;
-        } else {
-          found_handler = true;
-        }
+        found_handler = SummaryHasExceptionHandler(summary);
       }
-
       if (found_handler) {
-        // We found the handler. If we are stepping next or out, we need to
-        // iterate until we found the suitable target frame to break in.
-        if ((last_step_action() == StepOver || last_step_action() == StepOut) &&
-            summary_frame_count > thread_local_.target_frame_count_) {
+        if (summary.AsJavaScript().abstract_code()->kind() ==
+            CodeKind::BUILTIN) {
           continue;
         }
         Handle<SharedFunctionInfo> info(
             summary.AsJavaScript().function()->shared(), isolate_);
+        if (!IsTargetStepFrame(summary_frame_count, info)) continue;
         if (!info->IsSubjectToDebugging()) continue;
         if (IsBlackboxed(info)) continue;
         if (frame->is_optimized()) {
@@ -3108,6 +3082,21 @@ bool Debug::ShouldEnterFunction(DirectHandle<SharedFunctionInfo> shared) {
       ToApiHandle<debug::Script>(script),
       GetDebugLocation(script, shared->StartPosition()),
       GetDebugLocation(script, shared->EndPosition()));
+}
+
+bool Debug::IsTargetStepFrame(int frame_count,
+                              DirectHandle<SharedFunctionInfo> shared) {
+  switch (last_step_action()) {
+    case StepNone:
+      return false;
+    case StepInto:
+      return true;
+    case StepOut:
+      return frame_count <= thread_local_.target_frame_count_;
+    case StepOver:
+      return frame_count <= thread_local_.target_frame_count_ ||
+             (step_over_enters_functions() && ShouldEnterFunction(shared));
+  }
 }
 
 bool Debug::IsBlackboxed(DirectHandle<SharedFunctionInfo> shared) {

@@ -358,6 +358,8 @@ class V8_EXPORT_PRIVATE Debug {
   bool IsBlackboxed(DirectHandle<SharedFunctionInfo> shared);
   bool ShouldBeSkipped();
   bool ShouldEnterFunction(DirectHandle<SharedFunctionInfo> shared);
+  bool IsTargetStepFrame(int frame_count,
+                         DirectHandle<SharedFunctionInfo> shared);
 
   bool CanBreakAtEntry(DirectHandle<SharedFunctionInfo> shared);
 

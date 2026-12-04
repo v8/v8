@@ -7708,6 +7708,38 @@ TEST_F(DebugTest, StepOverEnterFunctionsGenerator) {
            RunStepOverEnterFunctionsGenerator());
 }
 
+std::string RunStepOverEnterFunctionsGeneratorThrow() {
+  LocalContext env;
+  v8::Isolate* isolate = env.isolate();
+  v8::HandleScope scope(isolate);
+  StepOverEnterFunctionsDelegate delegate(isolate, true);
+  v8::debug::SetDebugDelegate(isolate, &delegate);
+  CompileRun(
+      "function* T() {\n"    // 0: Entered.
+      "  try {\n"            // 1
+      "    yield 1;\n"       // 2
+      "  } catch (e) {\n"    // 3
+      "    return e;\n"      // 4
+      "  }\n"                // 5
+      "}\n"                  // 6
+      "function F() {\n"     // 7
+      "  var g = T();\n"     // 8
+      "  g.next();\n"        // 9
+      "  debugger;\n"        // 10
+      "  g.throw('err');\n"  // 11
+      "  return 0;\n"        // 12
+      "}\n");                // 13
+  CompileRun("F()");
+  v8::debug::SetDebugDelegate(isolate, nullptr);
+  CheckDebuggerUnloaded();
+  return delegate.pauses();
+}
+
+TEST_F(DebugTest, StepOverEnterFunctionsGeneratorThrow) {
+  CHECK_EQ("F:10:2 F:11:4 T:4:4 T:4:13 F:12:2 F:12:11 :0:3 ",
+           RunStepOverEnterFunctionsGeneratorThrow());
+}
+
 }  // namespace
 
 }  // namespace debug_unittest
