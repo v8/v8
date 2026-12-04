@@ -311,6 +311,18 @@ declare_args() {
   # Enable more (costly) verification features that help to detect bugs.
   v8_enable_verification_features = v8_enable_debugging_features
 
+  # Enable ICU4X-based String.prototype.normalize (ECMA-262, sets
+  # -DV8_ENABLE_ICU4X_NORMALIZER). Separate from v8_enable_ecma402_icu4x below:
+  # ICU4X's normalizer is already in the Chromium binary, whereas ECMA-402
+  # ICU4X implementations are experimental and disabled by default to avoid
+  # binary size regressions. Enabling this adds a dependency on
+  # //third_party/rust/icu_capi, so it follows v8_enable_temporal_support by
+  # default (disabled in Node builds, see
+  # https://github.com/nodejs/node/issues/58730, and in non-Rust GN configs
+  # that disable Temporal). Controlled at runtime by --use-icu4x-normalizer.
+  v8_enable_icu4x_normalizer =
+      v8_enable_i18n_support && v8_enable_temporal_support
+
   # Enable ICU4X implementations for ECMA-402 (Intl) features. Enabling this
   # feature will add a dependency on the icu_capi Rust library.
   # Functionality is still controlled by runtime flags (e.g.
@@ -331,6 +343,8 @@ declare_args() {
 
 assert(!v8_enable_debugging_features || v8_enable_verification_features,
        "Debugging features require verification features.")
+assert(!v8_enable_icu4x_normalizer || v8_enable_i18n_support,
+       "ICU4X normalizer requires i18n support.")
 
 if (v8_use_external_startup_data == "") {
   # If not specified as a gn arg, use external startup data by default if

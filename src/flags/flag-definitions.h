@@ -421,7 +421,11 @@ DEFINE_STRING(icu_datetime_compat_lang, "*",
 DEFINE_BOOL(
     intl_date_time_pattern_generator_cache_eviction, true,
     "enable 9-entry cache eviction in DateTimePatternGeneratorCache")
+#ifdef V8_ENABLE_ICU4X_NORMALIZER
 DEFINE_BOOL(use_icu4x_normalizer, false, "use ICU4X normalizer")
+#else
+DEFINE_BOOL_READONLY(use_icu4x_normalizer, false, "use ICU4X normalizer")
+#endif  // V8_ENABLE_ICU4X_NORMALIZER
 #ifdef V8_ENABLE_ECMA402_ICU4X
 DEFINE_BOOL(ecma402_icu4x_plural_rules, false, "use ICU4X for Intl.PluralRules")
 #endif  // V8_ENABLE_ECMA402_ICU4X

@@ -113,6 +113,8 @@
 ['variant == google3', {
   # Needs temporal:
   'date-format/temporal-cjk-format': [SKIP],
+  # Needs icu4x_normalizer:
+  'string/normalization-icu4x': [SKIP],
 }],  # variant == google3
 
 ################################################################################
@@ -120,5 +122,11 @@
   # Needs temporal:
   'date-format/temporal-cjk-format': [SKIP],
 }],  # 'not temporal'
+
+################################################################################
+['not icu4x_normalizer', {
+  # Needs icu4x_normalizer:
+  'string/normalization-icu4x': [SKIP],
+}],  # 'not icu4x_normalizer'
 
 ]

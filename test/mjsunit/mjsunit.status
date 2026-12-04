@@ -1516,6 +1516,7 @@
   'tzoffset-fractional-los-angeles': [PASS,FAIL],
 
   # i18n is required for Intl
+  'lower_limits_mode/string-normalize-icu4x-invalid-length': [SKIP],
   'regress/regress-crbug-1052647': [PASS,FAIL],
   'regress/regress-1409058': [SKIP],
   'regress/regress-1447383': [SKIP],
@@ -3675,6 +3676,12 @@
   'regress/regress-572400584': [SKIP],
   'regress/regress-temporal-zoneinfo': [SKIP],
 }],
+
+##############################################################################
+['not icu4x_normalizer', {
+  # Needs icu4x_normalizer:
+  'lower_limits_mode/string-normalize-icu4x-invalid-length': [SKIP],
+}],  # 'not icu4x_normalizer'
 
 ##############################################################################
 ['not test_only_sync_points', {

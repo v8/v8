@@ -288,6 +288,11 @@ v8_flag(
 )
 
 v8_flag(
+    name = "v8_enable_icu4x_normalizer",
+    default = False,
+)
+
+v8_flag(
     name = "v8_enable_ecma402_icu4x",
     default = False,
 )
@@ -650,6 +655,7 @@ v8_config(
         "v8_use_host_cpu_arm_features": "V8_USE_HOST_CPU_ARM_FEATURES",
         "v8_x64_16byte_stack_alignment": "V8_X64_16BYTE_STACK_ALIGNMENT",
         "v8_support_la57": "V8_SUPPORT_LA57",
+        "v8_enable_icu4x_normalizer": "V8_ENABLE_ICU4X_NORMALIZER",
         "v8_enable_ecma402_icu4x": "V8_ENABLE_ECMA402_ICU4X",
         "v8_add_descriptor_array_lookup_table": "V8_ADD_DESCRIPTOR_ARRAY_LOOKUP_TABLE",
         "v8_enable_descriptor_array_lookup_table": "V8_ENABLE_DESCRIPTOR_ARRAY_LOOKUP_TABLE",

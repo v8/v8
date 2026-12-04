@@ -31,7 +31,8 @@ if (is_win && v8_use_metagen) {
   import("//build/toolchain/win/win_toolchain_data.gni")
 }
 
-if (v8_enable_temporal_support || v8_enable_ecma402_icu4x) {
+if (v8_enable_temporal_support || v8_enable_ecma402_icu4x ||
+    (v8_enable_i18n_support && v8_enable_icu4x_normalizer)) {
   import("//build/config/rust.gni")
 }
 
@@ -1496,6 +1497,9 @@ config("features") {
   }
   if (v8_enable_i18n_support) {
     defines += [ "V8_INTL_SUPPORT" ]
+    if (v8_enable_icu4x_normalizer) {
+      defines += [ "V8_ENABLE_ICU4X_NORMALIZER" ]
+    }
   }
   if (v8_enable_temporal_support) {
     defines += [ "V8_TEMPORAL_SUPPORT" ]
@@ -2940,6 +2944,9 @@ if (v8_verify_torque_generation_invariance) {
 group("v8_maybe_icu") {
   if (v8_enable_i18n_support) {
     public_deps = [ v8_icu_path ]
+    if (v8_enable_icu4x_normalizer) {
+      public_deps += [ "//third_party/rust/icu_capi" ]
+    }
   }
 }
 
@@ -3665,6 +3672,7 @@ action("v8_dump_build_config") {
     "has_webassembly=$v8_enable_webassembly",
     "has_wasm_interpreter=$v8_enable_drumbrake",
     "i18n=$v8_enable_i18n_support",
+    "icu4x_normalizer=$v8_enable_icu4x_normalizer",
     "temporal=$v8_enable_temporal_support",
     "ecma402_icu4x=$v8_enable_ecma402_icu4x",
     "is_android=$is_android",
@@ -3730,6 +3738,7 @@ generated_file("v8_generate_features_json") {
     v8_enable_gdbjit = v8_enable_gdbjit
     v8_enable_hugepage = v8_enable_hugepage
     v8_enable_i18n_support = v8_enable_i18n_support
+    v8_enable_icu4x_normalizer = v8_enable_icu4x_normalizer
     v8_enable_temporal_support = v8_enable_temporal_support
     v8_enable_temporal_systemicu = v8_enable_temporal_systemicu
     v8_enable_ecma402_icu4x = v8_enable_ecma402_icu4x

@@ -5,6 +5,7 @@
 #include "src/objects/intl-objects.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -19,6 +20,9 @@
 #include "src/base/lazy-instance.h"
 #include "src/base/logging.h"
 #include "src/base/platform/mutex.h"
+#ifdef V8_ENABLE_ICU4X_NORMALIZER
+#include "src/base/small-vector.h"
+#endif  // V8_ENABLE_ICU4X_NORMALIZER
 #include "src/base/strings.h"
 #include "src/common/globals.h"
 #include "src/date/date.h"
@@ -66,6 +70,11 @@
 #include "unicode/uvernum.h"  // U_ICU_VERSION_MAJOR_NUM
 #pragma GCC diagnostic pop
 
+#ifdef V8_ENABLE_ICU4X_NORMALIZER
+#include "icu4x/ComposingNormalizer.hpp"
+#include "icu4x/DecomposingNormalizer.hpp"
+#endif  // V8_ENABLE_ICU4X_NORMALIZER
+
 #ifndef V8_INTL_SUPPORT
 #error Internationalization is expected to be enabled.
 #endif  // V8_INTL_SUPPORT
@@ -77,6 +86,73 @@ static_assert(
     "v8 is required to build with ICU " XSTR(V8_MINIMUM_ICU_VERSION) " and up");
 #undef STR
 #undef XSTR
+
+#ifdef V8_ENABLE_ICU4X_NORMALIZER
+namespace {
+
+constexpr size_t kIcu4xNormalizeInlineCapacity = 64;
+static_assert(size_t{v8::internal::String::kMaxLength} * sizeof(uint16_t) <=
+              static_cast<size_t>(std::numeric_limits<std::ptrdiff_t>::max()));
+
+struct Icu4xNormalizeBuffer {
+  v8::base::SmallVector<uint16_t, kIcu4xNormalizeInlineCapacity> data;
+  bool grow_failed = false;
+};
+
+}  // namespace
+
+extern "C" {
+
+static void FlushIcu4xNormalizeBuffer(icu4x::diplomat::capi::DiplomatWrite* w) {
+  auto* buf = reinterpret_cast<Icu4xNormalizeBuffer*>(w->context);
+  DCHECK_EQ(w->len % sizeof(uint16_t), size_t{0});
+  buf->grow_failed = w->grow_failed;
+  buf->data.resize_no_init(w->len / sizeof(uint16_t));
+}
+
+static bool GrowIcu4xNormalizeBuffer(icu4x::diplomat::capi::DiplomatWrite* w,
+                                     size_t requested) {
+  auto* buf = reinterpret_cast<Icu4xNormalizeBuffer*>(w->context);
+  DCHECK_EQ(w->len % sizeof(uint16_t), size_t{0});
+  size_t requested_elements =
+      requested / sizeof(uint16_t) +
+      (requested % sizeof(uint16_t) != 0 ? size_t{1} : size_t{0});
+  if (requested_elements > size_t{v8::internal::String::kMaxLength}) {
+    return false;
+  }
+  // Update size() to include code units already written by ICU4X before
+  // reallocating so SmallVector::Grow preserves them.
+  buf->data.resize_no_init(w->len / sizeof(uint16_t));
+  buf->data.reserve(requested_elements);
+  w->cap =
+      std::min(buf->data.capacity(), size_t{v8::internal::String::kMaxLength}) *
+      sizeof(uint16_t);
+  w->buf = reinterpret_cast<char*>(buf->data.data());
+  return true;
+}
+
+}  // extern "C"
+
+namespace icu4x::diplomat {
+template <>
+struct WriteTrait<Icu4xNormalizeBuffer> {
+  static inline capi::DiplomatWrite Construct(Icu4xNormalizeBuffer& buf) {
+    DCHECK_LE(buf.data.size(), size_t{v8::internal::String::kMaxLength});
+    capi::DiplomatWrite w;
+    w.context = &buf;
+    w.buf = reinterpret_cast<char*>(buf.data.data());
+    w.len = buf.data.size() * sizeof(uint16_t);
+    w.cap = std::min(buf.data.capacity(),
+                     size_t{v8::internal::String::kMaxLength}) *
+            sizeof(uint16_t);
+    w.grow_failed = false;
+    w.flush = FlushIcu4xNormalizeBuffer;
+    w.grow = GrowIcu4xNormalizeBuffer;
+    return w;
+  }
+};
+}  // namespace icu4x::diplomat
+#endif  // V8_ENABLE_ICU4X_NORMALIZER
 
 START_PROHIBIT_SIGN_CONVERSION()
 
@@ -2709,14 +2785,132 @@ Maybe<Intl::ResolvedLocale> Intl::ResolveLocale(
       Intl::ResolvedLocale{canonicalized_locale, icu_locale, extensions});
 }
 
+namespace {
+
+enum class NormalizationForm { kNFC, kNFD, kNFKC, kNFKD };
+
+#ifdef V8_ENABLE_ICU4X_NORMALIZER
+const icu4x::ComposingNormalizer* GetIcu4xNfcNormalizer() {
+  static base::LeakyObject<std::unique_ptr<icu4x::ComposingNormalizer>>
+      normalizer(icu4x::ComposingNormalizer::create_nfc());
+  return normalizer.get()->get();
+}
+
+const icu4x::ComposingNormalizer* GetIcu4xNfkcNormalizer() {
+  static base::LeakyObject<std::unique_ptr<icu4x::ComposingNormalizer>>
+      normalizer(icu4x::ComposingNormalizer::create_nfkc());
+  return normalizer.get()->get();
+}
+
+const icu4x::DecomposingNormalizer* GetIcu4xNfdNormalizer() {
+  static base::LeakyObject<std::unique_ptr<icu4x::DecomposingNormalizer>>
+      normalizer(icu4x::DecomposingNormalizer::create_nfd());
+  return normalizer.get()->get();
+}
+
+const icu4x::DecomposingNormalizer* GetIcu4xNfkdNormalizer() {
+  static base::LeakyObject<std::unique_ptr<icu4x::DecomposingNormalizer>>
+      normalizer(icu4x::DecomposingNormalizer::create_nfkd());
+  return normalizer.get()->get();
+}
+
+template <typename Icu4xNormalizerT>
+bool NormalizeUtf16WithIcu4x(const Icu4xNormalizerT* normalizer,
+                             std::u16string_view input,
+                             Icu4xNormalizeBuffer& out) {
+  CHECK_NOT_NULL(normalizer);
+  size_t normalized_prefix_len = normalizer->is_normalized16_up_to(input);
+  if (normalized_prefix_len == input.size()) return false;
+
+  out.data.reserve(input.size());
+  if (normalized_prefix_len > 0) {
+    out.data.resize_no_init(normalized_prefix_len);
+    base::MemCopy(out.data.data(), input.data(),
+                  normalized_prefix_len * sizeof(uint16_t));
+  }
+  normalizer->normalize16_write(input.substr(normalized_prefix_len), out);
+  return true;
+}
+
+bool NormalizeUtf16WithIcu4x(NormalizationForm form, std::u16string_view input,
+                             Icu4xNormalizeBuffer& out) {
+  switch (form) {
+    case NormalizationForm::kNFC:
+      return NormalizeUtf16WithIcu4x(GetIcu4xNfcNormalizer(), input, out);
+    case NormalizationForm::kNFD:
+      return NormalizeUtf16WithIcu4x(GetIcu4xNfdNormalizer(), input, out);
+    case NormalizationForm::kNFKC:
+      return NormalizeUtf16WithIcu4x(GetIcu4xNfkcNormalizer(), input, out);
+    case NormalizationForm::kNFKD:
+      return NormalizeUtf16WithIcu4x(GetIcu4xNfkdNormalizer(), input, out);
+  }
+  UNREACHABLE();
+}
+
+// Fast-path check for inputs that are trivially already normalized. Returning
+// false does not guarantee normalization will change the string.
+bool IsAlreadyNormalized(const String::FlatContent& flat,
+                         NormalizationForm form) {
+  DCHECK(flat.IsFlat());
+  if (flat.length() == 0) return true;
+  if (!flat.IsOneByte()) return false;
+  // Every Latin-1 (U+0000..=U+00FF) string is already in NFC.
+  if (form == NormalizationForm::kNFC) return true;
+  // ASCII is invariant under all normalization forms.
+  base::Vector<const uint8_t> chars = flat.ToOneByteVector();
+  return String::IsAscii(chars.begin(), flat.length());
+}
+
+MaybeDirectHandle<String> Icu4xNormalize(Isolate* isolate,
+                                         DirectHandle<String> input,
+                                         NormalizationForm form) {
+  DCHECK(input->IsFlat());
+  static_assert(sizeof(base::uc16) == sizeof(char16_t));
+  Icu4xNormalizeBuffer normalized;
+  bool changed = false;
+  {
+    DisallowGarbageCollection no_gc;
+    String::FlatContent flat = input->GetFlatContent(no_gc);
+    if (IsAlreadyNormalized(flat, form)) return input;
+    if (flat.IsOneByte()) {
+      base::Vector<const uint8_t> chars = flat.ToOneByteVector();
+      base::SmallVector<char16_t, kIcu4xNormalizeInlineCapacity> utf16_input;
+      utf16_input.resize_no_init(chars.size());
+      CopyChars(utf16_input.data(), chars.begin(), chars.size());
+      changed = NormalizeUtf16WithIcu4x(
+          form, std::u16string_view(utf16_input.data(), utf16_input.size()),
+          normalized);
+    } else {
+      base::Vector<const base::uc16> chars = flat.ToUC16Vector();
+      changed = NormalizeUtf16WithIcu4x(
+          form,
+          std::u16string_view(reinterpret_cast<const char16_t*>(chars.begin()),
+                              chars.size()),
+          normalized);
+    }
+  }
+  if (normalized.grow_failed) {
+    THROW_NEW_ERROR(isolate, NewInvalidStringLengthError());
+  }
+  if (!changed) return input;
+  return isolate->factory()->NewStringFromTwoByte(
+      base::Vector<const base::uc16>(normalized.data.data(),
+                                     normalized.data.size()));
+}
+#endif  // V8_ENABLE_ICU4X_NORMALIZER
+
+}  // namespace
+
 // https://tc39.es/ecma262/#sec-string.prototype.normalize
 MaybeDirectHandle<String> Intl::Normalize(Isolate* isolate,
                                           DirectHandle<String> string,
                                           DirectHandle<Object> form_input) {
+  NormalizationForm normalization_form;
   const char* form_name;
   UNormalization2Mode form_mode;
   if (IsUndefined(*form_input)) {
     // default is FNC
+    normalization_form = NormalizationForm::kNFC;
     form_name = "nfc";
     form_mode = UNORM2_COMPOSE;
   } else {
@@ -2725,18 +2919,22 @@ MaybeDirectHandle<String> Intl::Normalize(Isolate* isolate,
                                Object::ToString(isolate, form_input));
 
     if (String::Equals(isolate, form, isolate->factory()->NFC_string())) {
+      normalization_form = NormalizationForm::kNFC;
       form_name = "nfc";
       form_mode = UNORM2_COMPOSE;
     } else if (String::Equals(isolate, form,
                               isolate->factory()->NFD_string())) {
+      normalization_form = NormalizationForm::kNFD;
       form_name = "nfc";
       form_mode = UNORM2_DECOMPOSE;
     } else if (String::Equals(isolate, form,
                               isolate->factory()->NFKC_string())) {
+      normalization_form = NormalizationForm::kNFKC;
       form_name = "nfkc";
       form_mode = UNORM2_COMPOSE;
     } else if (String::Equals(isolate, form,
                               isolate->factory()->NFKD_string())) {
+      normalization_form = NormalizationForm::kNFKD;
       form_name = "nfkc";
       form_mode = UNORM2_DECOMPOSE;
     } else {
@@ -2750,6 +2948,15 @@ MaybeDirectHandle<String> Intl::Normalize(Isolate* isolate,
 
   int32_t length = to_icu_length(string->length());
   string = String::Flatten(isolate, string);
+
+#ifdef V8_ENABLE_ICU4X_NORMALIZER
+  if (v8_flags.use_icu4x_normalizer) {
+    return Icu4xNormalize(isolate, string, normalization_form);
+  }
+#else
+  USE(normalization_form);
+#endif  // V8_ENABLE_ICU4X_NORMALIZER
+
   icu::UnicodeString result;
   std::unique_ptr<base::uc16[]> sap;
   UErrorCode status = U_ZERO_ERROR;
