@@ -1100,10 +1100,10 @@ class V8_EXPORT_PRIVATE MacroAssembler : public MacroAssemblerBase {
   void SmiUntag(Register dst, Register src) {
     if (SmiValuesAre31Bits()) {
       ShiftRightS32(dst, src, Operand(kSmiShift));
+      lgfr(dst, dst);
     } else {
       ShiftRightS64(dst, src, Operand(kSmiShift));
     }
-    lgfr(dst, dst);
   }
   void SmiToInt32(Register smi) {
     if (v8_flags.enable_slow_asserts) {
