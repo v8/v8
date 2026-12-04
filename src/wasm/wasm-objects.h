@@ -1669,8 +1669,8 @@ class WasmScript : public AllStatic {
   // Return an empty handle if no breakpoint is hit at that location, or a
   // FixedArray with all hit breakpoint objects.
   static MaybeDirectHandle<FixedArray> CheckBreakPoints(
-      Isolate*, DirectHandle<Script>, int position,
-      StackFrameId stack_frame_id);
+      Isolate*, DirectHandle<Script>, int position, StackFrameId stack_frame_id,
+      bool* has_break_points = nullptr);
 
  private:
   // Helper functions that update the breakpoint info list.

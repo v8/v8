@@ -1090,11 +1090,13 @@ bool ExecuteWasmDebugBreaks(
   }
 
   // Check whether we hit a breakpoint or have a scheduled/break-on-next pause.
+  isolate->debug()->ClearMutedLocation();
+  bool has_break_points = false;
   DirectHandle<FixedArray> breakpoints;
   const bool hit_breakpoints =
       isolate->debug()->break_points_active() &&
       WasmScript::CheckBreakPoints(isolate, script, frame->position(),
-                                   frame->id())
+                                   frame->id(), &has_break_points)
           .ToHandle(&breakpoints);
   if (!isolate->debug()->is_active()) return false;
   const v8::debug::BreakReasons scheduled_break_reasons =
@@ -1127,6 +1129,9 @@ bool ExecuteWasmDebugBreaks(
     isolate->debug()->OnDebugBreak(
         hit_breakpoints ? breakpoints : isolate->factory()->empty_fixed_array(),
         step_action, break_reasons);
+    if (!hit_breakpoints && has_break_points) {
+      isolate->debug()->SetMutedWasmLocation(script, frame->position());
+    }
     return true;
   }
 
@@ -1135,12 +1140,21 @@ bool ExecuteWasmDebugBreaks(
     StepAction step_action = isolate->debug()->last_step_action();
     v8::debug::BreakReasons break_reasons = scheduled_break_reasons;
     isolate->debug()->ClearStepping();
+    if (has_break_points) {
+      isolate->debug()->SetMutedWasmLocation(script, frame->position());
+    }
     if (isolate->debug()->ContinueSteppingIfSkipped(step_action)) return true;
     isolate->debug()->OnDebugBreak(isolate->factory()->empty_fixed_array(),
                                    step_action, break_reasons);
+    if (has_break_points) {
+      isolate->debug()->SetMutedWasmLocation(script, frame->position());
+    }
     return true;
   }
 
+  if (has_break_points) {
+    isolate->debug()->SetMutedWasmLocation(script, frame->position());
+  }
   return paused_on_instrumentation;
 }
 }  // namespace
