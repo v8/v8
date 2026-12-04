@@ -8244,15 +8244,26 @@ bool StackLimitCheck::HandleStackOverflowAndTerminationRequest() {
   return false;
 }
 
+namespace {
+// Guard {sp - gap} against unsigned underflow when a 32-bit stack sits below
+// {gap} (e.g. a low-placed secondary Wasm stack).
+bool StackBelowLimitWithGap(uintptr_t sp, uintptr_t gap, uintptr_t limit) {
+  return sp < gap || sp - gap < limit;
+}
+}  // namespace
+
 bool StackLimitCheck::JsHasOverflowed(uintptr_t gap) const {
   StackGuard* stack_guard = isolate_->stack_guard();
 #ifdef USE_SIMULATOR
   // The simulator uses a separate JS stack.
   Address jssp_address = Simulator::current(isolate_)->get_sp();
   uintptr_t jssp = static_cast<uintptr_t>(jssp_address);
-  if (jssp - gap < stack_guard->real_jslimit()) return true;
+  if (StackBelowLimitWithGap(jssp, gap, stack_guard->real_jslimit())) {
+    return true;
+  }
 #endif  // USE_SIMULATOR
-  return GetCurrentStackPosition() - gap < stack_guard->real_climit();
+  return StackBelowLimitWithGap(GetCurrentStackPosition(), gap,
+                                stack_guard->real_climit());
 }
 
 #if V8_ENABLE_WEBASSEMBLY
@@ -8278,12 +8289,14 @@ bool StackLimitCheck::WasmHasOverflowed(uintptr_t gap) const {
     // Use it if code is executed on the central stack.
     Address jssp_address = Simulator::current(isolate_)->get_sp();
     uintptr_t jssp = static_cast<uintptr_t>(jssp_address);
-    if (jssp - gap < stack_guard->real_jslimit()) return true;
+    if (StackBelowLimitWithGap(jssp, gap, stack_guard->real_jslimit())) {
+      return true;
+    }
 #endif  // USE_SIMULATOR
     sp = GetCurrentStackPosition();
     limit = stack_guard->real_climit();
   }
-  return sp - gap < limit;
+  return StackBelowLimitWithGap(sp, gap, limit);
 }
 
 bool StackLimitCheck::WasmGrowableStackHasOverflowed(uintptr_t gap) const {
@@ -8297,7 +8310,7 @@ bool StackLimitCheck::WasmGrowableStackHasOverflowed(uintptr_t gap) const {
 #endif
   DCHECK(active_stack->Contains(sp));
   uintptr_t limit = reinterpret_cast<uintptr_t>(active_stack->jslimit());
-  return sp - gap < limit;
+  return StackBelowLimitWithGap(sp, gap, limit);
 }
 #endif
 
