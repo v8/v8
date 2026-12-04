@@ -16170,7 +16170,7 @@ ReduceResult MaglevGraphBuilder::VisitSuspendGenerator() {
     // The generator register holds the generator itself, which the initial
     // yield stored and which is never reassigned.
     // LINT.IfChange(SkipGeneratorRegisterStore)
-    if (suspend_id != 0 && can_skip_generator_register_ &&
+    if (suspend_id != 0 && can_skip_generator_object_store_ &&
         reg == iterator_.GetRegisterOperand(0)) {
       return GetRootConstant(RootIndex::kOptimizedOut);
     }
@@ -16233,6 +16233,20 @@ ReduceResult MaglevGraphBuilder::VisitSuspendGenerator() {
 // to their initial yield, which stores everything anyway. OSR code is entered
 // from an interpreted frame whose parameters the debugger may have changed
 // without updating the generator object.
+//
+// Generator object register (can_skip_generator_object_store_,
+// can_skip_generator_object_restore_): the register holding the
+// JSGeneratorObject is never reassigned, and resuming does not have to clear
+// its slot: a generator object referencing itself keeps nothing else alive.
+// The slot is live at every suspend, so each suspend in any tier stores it,
+// and the first suspend a generator executes is its initial yield. Later
+// suspends can then skip the store, with the same exceptions as above: plain
+// async functions have no initial yield, and OSR code may be entered after the
+// interpreter cleared the slot on resume. Non-async generators can also skip
+// reloading the register on resume; async functions and async generators
+// reload from the slot without clearing it so the incoming generator register
+// is not kept live across their builtin calls (which causes an entry spill and
+// reload).
 void MaglevGraphBuilder::AnalyzeResumableFunction() {
   compiler::SharedFunctionInfoRef shared =
       compilation_unit_->shared_function_info();
@@ -16244,11 +16258,18 @@ void MaglevGraphBuilder::AnalyzeResumableFunction() {
       IsGeneratorFunction(shared.kind()) && !is_inline() &&
       !compilation_unit_->is_osr() && !scope_info.SloppyEvalCanExtendVars() &&
       !scope_info.HasContextExtensionSlot();
-  can_skip_generator_register_ = can_skip_unassigned_param_stores_ &&
-                                 !IsAsyncGeneratorFunction(shared.kind());
+  can_skip_generator_object_store_ = IsGeneratorFunction(shared.kind()) &&
+                                     !is_inline() &&
+                                     !compilation_unit_->is_osr();
+  can_skip_generator_object_restore_ = can_skip_generator_object_store_ &&
+                                       !IsAsyncGeneratorFunction(shared.kind());
 }
 
 ReduceResult MaglevGraphBuilder::VisitResumeGenerator() {
+  // OSR code is entered after the generator state switch, and inlined
+  // generators only run up to their first suspend.
+  DCHECK(!compilation_unit_->is_osr());
+  DCHECK(!is_inline());
   // ResumeGenerator <generator> <first output register> <register count>
   ValueNode* generator = LoadRegister(0);
   if (resumable_context_may_change_) {
@@ -16281,17 +16302,25 @@ ReduceResult MaglevGraphBuilder::VisitResumeGenerator() {
   const compiler::BytecodeLivenessState* liveness =
       GetOutLivenessFor(next_offset());
   RootConstant* stale = GetRootConstant(RootIndex::kStaleRegister);
-  // The generator register already holds the generator object.
   const interpreter::Register generator_register =
       iterator_.GetRegisterOperand(0);
   for (int i = 0; i < registers.register_count(); ++i) {
     interpreter::Register reg = registers[i];
-    // Mirrors the store skipped in VisitSuspendGenerator. Async functions and
-    // async generators still restore it because keeping the incoming generator
-    // register live across their builtin calls causes an entry spill and
-    // reload.
     // LINT.IfChange(SkipGeneratorRegisterRestore)
-    if (reg == generator_register && can_skip_generator_register_) {
+    if (reg == generator_register) {
+      // The generator register already holds the generator object.
+      if (can_skip_generator_object_restore_) continue;
+      // Restore the generator object register without clearing its slot.
+      // Async functions and async generators still reload from the slot
+      // because keeping the incoming generator register live across their
+      // builtin calls causes an entry spill and reload.
+      if (liveness->RegisterIsLive(reg.index())) {
+        int array_index = parameter_count_without_receiver() + i;
+        ValueNode* value;
+        GET_VALUE_OR_ABORT(value,
+                           BuildLoadFixedArrayElement(array, array_index));
+        StoreRegister(reg, value);
+      }
       continue;
     }
     // LINT.ThenChange(:SkipGeneratorRegisterStore)

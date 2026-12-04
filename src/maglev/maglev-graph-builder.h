@@ -2116,9 +2116,12 @@ class MaglevGraphBuilder {
   // True if suspends after the initial yield of a generator may skip storing
   // parameters that are never assigned.
   bool can_skip_unassigned_param_stores_ = false;
-  // True if non-async generators may skip saving and restoring the generator
-  // register across suspends and resumes.
-  bool can_skip_generator_register_ = false;
+  // True if suspends after the initial yield of a generator may skip storing
+  // the generator object register.
+  bool can_skip_generator_object_store_ = false;
+  // True if non-async generators may also skip reloading the generator object
+  // register on resume.
+  bool can_skip_generator_object_restore_ = false;
   void AnalyzeResumableFunction();
 
   // When set, inline only small functions.
