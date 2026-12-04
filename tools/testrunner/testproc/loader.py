@@ -23,7 +23,7 @@ class LoadProc(base.TestProc):
     for t in self.tests:
       if self._send_test(t):
         to_load -= 1
-      if not to_load:
+      if not to_load or self.is_stopped:
         break
 
   def next_test(self, test):
@@ -36,5 +36,6 @@ class LoadProc(base.TestProc):
       # for tests whose rerun didn't finish.
       return
     for t in self.tests:
-      if self._send_test(t):
+      # The pipeline might also stop while sending a test.
+      if self._send_test(t) or self.is_stopped:
         break

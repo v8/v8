@@ -221,7 +221,9 @@ class NumFuzzer(base_runner.BaseTestRunner):
 
     progress.finished()
 
-    print('>>> %d tests ran' % results.total)
+    # Don't count tests without results, e.g. tests that were still running
+    # when the total timeout was reached.
+    print('>>> %d tests ran' % (results.total - results.remaining))
     if results.failed:
       return utils.EXIT_CODE_FAILURES
 
