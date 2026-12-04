@@ -3235,7 +3235,13 @@ void WasmExceptionTag::WasmExceptionTagPrint(std::ostream& os) {
 void WasmTypeInfo::WasmTypeInfoPrint(std::ostream& os) {
   PrintHeader(os, "WasmTypeInfo");
   os << "\n - canonical type: " << type().name();
-  os << "\n - element type: " << element_type().name();
+  DCHECK(type().is_ref());
+  if (type().ref_type_kind() == wasm::RefTypeKind::kArray) {
+    os << "\n - element type: " << element_type().name();
+  } else if (type().ref_type_kind() == wasm::RefTypeKind::kStruct) {
+    os << "\n - tagged field mask: 0x" << std::hex << struct_tagged_field_mask()
+       << std::dec;
+  }
   os << "\n - supertypes: ";
   for (int i = 0; i < supertypes_length(); i++) {
     os << "\n  - " << Brief(supertypes(i));

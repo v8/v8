@@ -965,11 +965,11 @@ void WasmTypeInfo::set_canonical_type(uint32_t value) {
   canonical_type_ = value;
 }
 
-uint32_t WasmTypeInfo::canonical_element_type() const {
-  return canonical_element_type_;
+uint32_t WasmTypeInfo::element_type_or_tagged_field_mask() const {
+  return element_type_or_tagged_field_mask_;
 }
-void WasmTypeInfo::set_canonical_element_type(uint32_t value) {
-  canonical_element_type_ = value;
+void WasmTypeInfo::set_element_type_or_tagged_field_mask(uint32_t value) {
+  element_type_or_tagged_field_mask_ = value;
 }
 
 int WasmTypeInfo::supertypes_length() const {
@@ -1002,7 +1002,14 @@ wasm::CanonicalTypeIndex WasmTypeInfo::type_index() const {
 }
 
 wasm::CanonicalValueType WasmTypeInfo::element_type() const {
-  return wasm::CanonicalValueType::FromRawBitField(canonical_element_type());
+  DCHECK_EQ(type().ref_type_kind(), wasm::RefTypeKind::kArray);
+  return wasm::CanonicalValueType::FromRawBitField(
+      element_type_or_tagged_field_mask());
+}
+
+uint32_t WasmTypeInfo::struct_tagged_field_mask() const {
+  DCHECK_EQ(type().ref_type_kind(), wasm::RefTypeKind::kStruct);
+  return element_type_or_tagged_field_mask();
 }
 
 // WasmContinuationObject
@@ -1319,6 +1326,20 @@ int WasmStruct::DecodeInstanceSizeFromMap(Tagged<Map> map) {
 
 int WasmStruct::GcSafeSize(Tagged<Map> map) {
   return DecodeInstanceSizeFromMap(map);
+}
+
+Tagged<WasmTypeInfo> WasmStruct::GcSafeTypeInfo(Tagged<Map> map) {
+  DCHECK(map->instance_type() == WASM_STRUCT_TYPE ||
+         map->instance_type() == WASM_CUSTOM_MAP_TYPE);
+  Tagged<HeapObject> raw = Cast<HeapObject>(map->constructor_or_back_pointer());
+  // The {WasmTypeInfo} might be in the middle of being moved, which is why we
+  // can't read its map for a checked cast. But we can rely on its primitive
+  // fields being intact in the old location.
+  return UncheckedCast<WasmTypeInfo>(raw);
+}
+
+uint32_t WasmStruct::GcSafeTaggedFieldMask(Tagged<Map> map) {
+  return GcSafeTypeInfo(map)->struct_tagged_field_mask();
 }
 
 Address WasmStruct::RawFieldAddress(int raw_offset) {

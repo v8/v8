@@ -52,6 +52,7 @@
 #include "src/objects/turboshaft-types-inl.h"
 
 #if V8_ENABLE_WEBASSEMBLY
+#include "src/base/bits.h"
 #include "src/wasm/wasm-objects-inl.h"
 #endif  // V8_ENABLE_WEBASSEMBLY
 
@@ -1625,10 +1626,53 @@ class WasmArray::BodyDescriptor final : public BodyDescriptorBase {
 
 class WasmStruct::BodyDescriptor final : public BodyDescriptorBase {
  public:
+  template <typename StructT, typename ObjectVisitor>
+  static inline bool TryIterateFastBody(Tagged<Map> map,
+                                        Tagged<StructT> wasm_struct,
+                                        int object_size, ObjectVisitor* v) {
+    uint32_t mask = WasmStruct::GcSafeTaggedFieldMask(map);
+    static_assert(WasmTypeInfo::kMaxFastStructTaggedSlots == 31);
+    static_assert(WasmTypeInfo::kStructTaggedFieldMaskOverflow ==
+                  (uint32_t{1} << 31));
+    if (V8_UNLIKELY((mask & WasmTypeInfo::kStructTaggedFieldMaskOverflow) !=
+                    0)) {
+      return false;
+    }
+    if (mask == 0) return true;
+    // Batch contiguous runs of tagged fields into VisitPointers calls.
+    // Bit 31 is 0 (checked above), so `mask + low_bit` carries into
+    // `end <= 31` without overflowing `uint32_t`.
+    do {
+      uint32_t low_bit = mask & (~mask + 1);
+      uint32_t after_run = mask + low_bit;
+      int start = base::bits::CountTrailingZerosNonZero(mask);
+      int end = base::bits::CountTrailingZerosNonZero(after_run);
+      DCHECK_LE(StructT::kHeaderSize + end * kTaggedSize, object_size);
+      v->VisitPointers(wasm_struct, wasm_struct->RawField(start * kTaggedSize),
+                       wasm_struct->RawField(end * kTaggedSize));
+      mask &= after_run;
+    } while (mask != 0);
+    return true;
+  }
+
   template <typename ObjectVisitor>
   static inline void IterateBody(Tagged<Map> map, Tagged<HeapObject> obj,
                                  int object_size, ObjectVisitor* v) {
     Tagged<WasmStruct> wasm_struct = UncheckedCast<WasmStruct>(obj);
+    if (V8_UNLIKELY(!TryIterateFastBody(map, wasm_struct, object_size, v))) {
+      IterateBodySlow(map, wasm_struct, v);
+    }
+  }
+
+  static inline int SizeOf(Tagged<Map> map, Tagged<HeapObject> object) {
+    return WasmStruct::GcSafeSize(map);
+  }
+
+ private:
+  template <typename ObjectVisitor>
+  static V8_NOINLINE void IterateBodySlow(Tagged<Map> map,
+                                          Tagged<WasmStruct> wasm_struct,
+                                          ObjectVisitor* v) {
     const wasm::CanonicalStructType* type = WasmStruct::GcSafeType(map);
     if (type->is_descriptor()) {
       DCHECK(!v8_flags.wasm_merged_descriptors);
@@ -1642,10 +1686,6 @@ class WasmStruct::BodyDescriptor final : public BodyDescriptorBase {
         v->VisitPointer(wasm_struct, wasm_struct->RawField(offset));
       }
     }
-  }
-
-  static inline int SizeOf(Tagged<Map> map, Tagged<HeapObject> object) {
-    return WasmStruct::GcSafeSize(map);
   }
 };
 
@@ -1780,6 +1820,22 @@ class WasmCustomMap::BodyDescriptor final : public BodyDescriptorBase {
 
     Tagged<WasmCustomMap> wasm_struct = UncheckedCast<WasmCustomMap>(obj);
     // Not a typo: WasmCustomMap reuses some WasmStruct infrastructure.
+    if (V8_UNLIKELY(!WasmStruct::BodyDescriptor::TryIterateFastBody(
+            map, wasm_struct, object_size, v))) {
+      IterateBodySlow(map, wasm_struct, v);
+    }
+  }
+
+  static inline int SizeOf(Tagged<Map> map, Tagged<HeapObject> obj) {
+    // Not a typo: WasmCustomMap reuses some WasmStruct infrastructure.
+    return WasmStruct::GcSafeSize(map);
+  }
+
+ private:
+  template <typename ObjectVisitor>
+  static V8_NOINLINE void IterateBodySlow(Tagged<Map> map,
+                                          Tagged<WasmCustomMap> wasm_struct,
+                                          ObjectVisitor* v) {
     const wasm::CanonicalStructType* type = WasmStruct::GcSafeType(map);
     DCHECK(type->is_descriptor());
     for (uint32_t i = 0; i < type->field_count(); i++) {
@@ -1787,11 +1843,6 @@ class WasmCustomMap::BodyDescriptor final : public BodyDescriptorBase {
       int offset = static_cast<int>(type->field_offset(i));
       v->VisitPointer(wasm_struct, wasm_struct->RawField(offset));
     }
-  }
-
-  static inline int SizeOf(Tagged<Map> map, Tagged<HeapObject> obj) {
-    // Not a typo: WasmCustomMap reuses some WasmStruct infrastructure.
-    return WasmStruct::GcSafeSize(map);
   }
 };
 

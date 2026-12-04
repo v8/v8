@@ -2037,6 +2037,22 @@ Factory::NewWasmDispatchTableForImports(int length) {
 DirectHandle<WasmTypeInfo> Factory::NewWasmTypeInfo(
     wasm::CanonicalValueType type, wasm::CanonicalValueType element_type,
     DirectHandle<Map> opt_parent, int num_supertypes, SharedFlag shared) {
+  DCHECK_NE(type.ref_type_kind(), wasm::RefTypeKind::kStruct);
+  return NewWasmTypeInfoImpl(type, element_type.raw_bit_field(), opt_parent,
+                             num_supertypes, shared);
+}
+
+DirectHandle<WasmTypeInfo> Factory::NewWasmStructTypeInfo(
+    wasm::CanonicalValueType type, uint32_t tagged_field_mask,
+    DirectHandle<Map> opt_parent, int num_supertypes, SharedFlag shared) {
+  DCHECK_EQ(type.ref_type_kind(), wasm::RefTypeKind::kStruct);
+  return NewWasmTypeInfoImpl(type, tagged_field_mask, opt_parent,
+                             num_supertypes, shared);
+}
+
+DirectHandle<WasmTypeInfo> Factory::NewWasmTypeInfoImpl(
+    wasm::CanonicalValueType type, uint32_t element_type_or_mask,
+    DirectHandle<Map> opt_parent, int num_supertypes, SharedFlag shared) {
   // We allocate WasmTypeInfo objects in old space for two reasons:
   // (1) They are referenced by Maps, which are assumed to be long-lived,
   //     so allocating the WTI in old space is a bit more efficient.
@@ -2071,7 +2087,7 @@ DirectHandle<WasmTypeInfo> Factory::NewWasmTypeInfo(
     result->set_supertypes(i, *undefined_value());
   }
   result->set_canonical_type(type.raw_bit_field());
-  result->set_canonical_element_type(element_type.raw_bit_field());
+  result->set_element_type_or_tagged_field_mask(element_type_or_mask);
   return direct_handle(result, isolate());
 }
 
@@ -2407,12 +2423,17 @@ Handle<WasmCustomMap> Factory::NewWasmCustomMapUninitialized(
     int num_supertypes, DirectHandle<Map> map) {
   const SharedFlag shared = descriptor->is_shared();
 
-  const wasm::CanonicalValueType no_array_element = wasm::kWasmBottom;
+  // For a WasmCustomMap, the rtt_parent is not the supertype but the canonical
+  // RTT for the same type.
+  DCHECK_EQ(rtt_parent->instance_type(), described_instance_type);
+  DCHECK_EQ(rtt_parent->wasm_type_info()->type_index(), described_index);
+  const uint32_t tagged_field_mask =
+      rtt_parent->wasm_type_info()->struct_tagged_field_mask();
   // If we had a CanonicalHeapType, we could use that here.
   wasm::CanonicalValueType heaptype = wasm::CanonicalValueType::Ref(
       described_index, shared, wasm::RefTypeKind::kStruct);
-  DirectHandle<WasmTypeInfo> type_info = NewWasmTypeInfo(
-      heaptype, no_array_element, rtt_parent, num_supertypes, shared);
+  DirectHandle<WasmTypeInfo> type_info = NewWasmStructTypeInfo(
+      heaptype, tagged_field_mask, rtt_parent, num_supertypes, shared);
 
   // Allocate in old space because we expect descriptors to be long-lived.
   AllocationType allocation =

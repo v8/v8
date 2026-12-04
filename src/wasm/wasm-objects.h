@@ -1707,8 +1707,8 @@ V8_OBJECT class WasmTypeInfo : public HeapObject {
   inline uint32_t canonical_type() const;
   inline void set_canonical_type(uint32_t value);
 
-  inline uint32_t canonical_element_type() const;
-  inline void set_canonical_element_type(uint32_t value);
+  inline uint32_t element_type_or_tagged_field_mask() const;
+  inline void set_element_type_or_tagged_field_mask(uint32_t value);
 
   inline int supertypes_length() const;
   inline void set_supertypes_length(int value);
@@ -1720,6 +1720,16 @@ V8_OBJECT class WasmTypeInfo : public HeapObject {
   inline wasm::CanonicalValueType type() const;
   inline wasm::CanonicalTypeIndex type_index() const;
   inline wasm::CanonicalValueType element_type() const;  // Only for WasmArrays.
+  // Only for WasmStruct / WasmCustomMap.
+  inline uint32_t struct_tagged_field_mask() const;
+
+  // For WasmStruct / WasmCustomMap maps, {element_type_or_tagged_field_mask_}
+  // encodes a 31-bit bitmask of tagged-sized payload slots (offset = slot *
+  // kTaggedSize after kHeaderSize) holding references so GC scanning avoids
+  // off-heap TypeCanonicalizer::LookupStruct. Bit 31 marks overflow (a tagged
+  // field at slot >= 31).
+  static constexpr uint32_t kMaxFastStructTaggedSlots = 31;
+  static constexpr uint32_t kStructTaggedFieldMaskOverflow = 1u << 31;
 
   DECL_PRINTER(WasmTypeInfo)
   DECL_VERIFIER(WasmTypeInfo)
@@ -1733,7 +1743,7 @@ V8_OBJECT class WasmTypeInfo : public HeapObject {
   static const int kHeaderSize;
 
   uint32_t canonical_type_;
-  uint32_t canonical_element_type_;
+  uint32_t element_type_or_tagged_field_mask_;
   V8_TQ_CONST TaggedMember<Smi> supertypes_length_;
   V8_TQ_TAIL_LENGTH(supertypes_length);
   FLEXIBLE_ARRAY_MEMBER(TaggedMember<Object>, supertypes);
@@ -1772,6 +1782,10 @@ V8_OBJECT class WasmStruct : public WasmObject {
 
  public:
   static const wasm::CanonicalStructType* GcSafeType(Tagged<Map> map);
+  static inline Tagged<WasmTypeInfo> GcSafeTypeInfo(Tagged<Map> map);
+  static inline uint32_t GcSafeTaggedFieldMask(Tagged<Map> map);
+  static uint32_t ComputeTaggedFieldMask(const wasm::CanonicalStructType* type,
+                                         InstanceType instance_type);
   static inline int Size(const wasm::StructType* type);
   static inline int Size(const wasm::CanonicalStructType* type);
   static inline int GcSafeSize(Tagged<Map> map);

@@ -291,7 +291,10 @@ type WasmExportedFunction extends JSFunction;
 @cppObjectLayoutDefinition
 extern class WasmTypeInfo extends HeapObject {
   canonical_type: uint32;
-  canonical_element_type: uint32;  // Only for WasmArrays.
+  // For WasmArrays: canonical element ValueType bitfield.
+  // For WasmStructs/WasmCustomMaps: 31-bit tagged-field slot mask (bit 31 =
+  // overflow fallback to TypeCanonicalizer::LookupStruct).
+  element_type_or_tagged_field_mask: uint32;
   const supertypes_length: Smi;
   supertypes[supertypes_length]: Object;
 }

@@ -854,6 +854,12 @@ void Map::MapVerify(Isolate* isolate) {
       CHECK_EQ(immediate_supertype_map(),
                wasm_type_info()->supertypes(subtyping_depth));
     }
+    if (instance_type() == WASM_STRUCT_TYPE ||
+        instance_type() == WASM_CUSTOM_MAP_TYPE) {
+      CHECK_EQ(WasmStruct::GcSafeTaggedFieldMask(this),
+               WasmStruct::ComputeTaggedFieldMask(WasmStruct::GcSafeType(this),
+                                                  instance_type()));
+    }
     // For the time being, installing prototypes requires the "js interop" flag,
     // not just "custom descriptors".
     CHECK_IMPLIES(!IsNull(prototype()), v8_flags.wasm_js_interop);
