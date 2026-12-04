@@ -173,6 +173,9 @@ TEST_F(WasmRegisterTest, LiftoffVarStatePacking) {
   dst.MakeStack();
   EXPECT_TRUE(dst.is_stack());
   EXPECT_EQ(64, dst.offset());
+  // MakeStack must clear payload_ so IsIdenticalTo matches a fresh stack slot.
+  EXPECT_TRUE(dst.IsIdenticalTo(LiftoffVarState(kI32, 64)));
+  EXPECT_FALSE(dst.IsIdenticalTo(LiftoffVarState(kI32, 68)));
 
   dst.Copy(fp_state);
   EXPECT_TRUE(dst.is_reg());

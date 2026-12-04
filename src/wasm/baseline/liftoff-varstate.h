@@ -5,6 +5,8 @@
 #ifndef V8_WASM_BASELINE_LIFTOFF_VARSTATE_H_
 #define V8_WASM_BASELINE_LIFTOFF_VARSTATE_H_
 
+#include <type_traits>
+
 #include "src/base/bit-field.h"
 #include "src/wasm/baseline/liftoff-register.h"
 #include "src/wasm/wasm-value.h"
@@ -29,8 +31,7 @@ class alignas(8) LiftoffVarState {
   //   payload_ (uint32_t):
   //     kRegister: LiftoffRegister::liftoff_code() (zero-extended)
   //     kIntConst: static_cast<uint32_t>(constant value)
-  //     kStack:    unspecified (0 on construction, may be stale after
-  //                MakeStack)
+  //     kStack:    always 0 (so IsIdenticalTo matches identical stack slots)
   using IsStackBit = base::BitField<bool, 0, 1>;
   using IsConstBit = IsStackBit::Next<bool, 1>;
   using LocationField = base::BitField<Location, 0, 2>;
@@ -135,11 +136,27 @@ class alignas(8) LiftoffVarState {
   }
   RegClass reg_class() const { return reg().reg_class(); }
 
-  void MakeStack() { meta_ = LocationField::update(meta_, kStack); }
+  void MakeStack() {
+    // Reconstruct the slot so payload_ is zeroed (for IsIdenticalTo) in a
+    // single 64-bit store.
+    *this = LiftoffVarState(kind(), offset());
+  }
 
   void MakeRegister(LiftoffRegister r) {
     meta_ = LocationField::update(meta_, kRegister);
     payload_ = static_cast<uint32_t>(r.liftoff_code());
+  }
+
+  // Returns whether {other} has the exact same representation, i.e. the same
+  // kind and spill offset, and is in the same location (the same register, or
+  // the same constant, or both are stack slots). This is a single 64-bit
+  // comparison.
+  bool IsIdenticalTo(LiftoffVarState other) const {
+    static_assert(sizeof(LiftoffVarState) == sizeof(uint64_t));
+    static_assert(std::has_unique_object_representations_v<LiftoffVarState>);
+    DCHECK_IMPLIES(is_stack(), payload_ == 0);
+    DCHECK_IMPLIES(other.is_stack(), other.payload_ == 0);
+    return base::bit_cast<uint64_t>(*this) == base::bit_cast<uint64_t>(other);
   }
 
   // Copy src to this, except for offset, since src and this could have been
