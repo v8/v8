@@ -35,8 +35,8 @@ class SerializerDeserializer : public RootVisitor {
 
   // clang-format off
 #define UNUSED_SERIALIZER_BYTE_CODES(V)                           \
-  /* Free range 0x2a..0x2f */                                     \
-  V(0x2a) V(0x2b) V(0x2c) V(0x2d) V(0x2e) V(0x2f)
+  /* Free range 0x2c..0x2f */                                     \
+  V(0x2c) V(0x2d) V(0x2e) V(0x2f)
   // clang-format on
 
   // The static assert below will trigger when the number of preallocated spaces
@@ -57,7 +57,7 @@ class SerializerDeserializer : public RootVisitor {
 
   enum Bytecode : uint8_t {
     //
-    // ---------- byte code range 0x00..0x29 ----------
+    // ---------- byte code range 0x00..0x2b ----------
     //
 
     // 0x00..0x03  Allocate new object, in specified space.
@@ -167,6 +167,12 @@ class SerializerDeserializer : public RootVisitor {
     // Reference to the next sequential external reference in the trusted
     // section.
     kNextTrustedExternalRef,
+    // Reference to the next sequential top-level object in the untrusted
+    // section.
+    kNextUntrustedRoot,
+    // Marks that deferred objects (terminated by kSynchronize) follow the
+    // preceding top-level object in an untrusted section.
+    kDeferredObjects,
 
     //
     // ---------- byte code range 0x30..0x7f ----------
@@ -215,6 +221,7 @@ class SerializerDeserializer : public RootVisitor {
       case kSharedHeapObjectCache:
       case kNop:
       case kSynchronize:
+      case kDeferredObjects:
       case kVariableRepeatRoot:
       case kOffHeapBackingStore:
       case kOffHeapResizableBackingStore:
@@ -231,6 +238,7 @@ class SerializerDeserializer : public RootVisitor {
       case kExtendedMapBitFieldEx:
       case kTrustedExportRef:
       case kUntrustedRef:
+      case kNextUntrustedRoot:
       case kTrustedExternalRef:
       case kNextTrustedExternalRef:
       case kRegisterFixedBackref:

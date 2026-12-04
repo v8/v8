@@ -152,13 +152,22 @@ void TrustedSectionSerializer::FinishSection(
 bool TrustedSectionSerializer::SerializeUntrustedReference(
     Handle<HeapObject> obj) {
   if (V8_ENABLE_SANDBOX_BOOL && OutsideSandbox(obj->address())) return false;
-  if (!untrusted_serializer_->ReferenceMapContains(obj)) {
-    untrusted_serializer_->SerializeObject(obj, SlotType::kAnySlot);
-    untrusted_serializer_->SerializeDeferredObjects();
-  }
   const SerializerReference* reference =
       untrusted_serializer_->reference_map()->LookupReference(*obj);
-  DCHECK_NOT_NULL(reference);
+  if (reference == nullptr) {
+    untrusted_serializer_->SerializeObject(obj, SlotType::kAnySlot);
+    if (!untrusted_serializer_->deferred_objects_empty()) {
+      untrusted_serializer_->sink_.Put(kDeferredObjects, "DeferredObjects");
+      untrusted_serializer_->SerializeDeferredObjects();
+    }
+    if (v8_flags.trace_serializer) {
+      PrintF(" Encoding next untrusted root: ");
+      ShortPrint(*obj);
+      PrintF("\n");
+    }
+    sink_.Put(kNextUntrustedRoot, "NextUntrustedRoot");
+    return true;
+  }
   if (v8_flags.trace_serializer) {
     PrintF(" Encoding untrusted reference to: ");
     ShortPrint(*obj);

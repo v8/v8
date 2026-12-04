@@ -343,6 +343,7 @@ Deserializer<IsolateT>::Deserializer(
       new_exposed_trusted_objects_(isolate),
       trusted_payload_(trusted_payload),
       payload_length_(untrusted_payload.size() + trusted_payload.size()),
+      untrusted_roots_(isolate),
       // Without the sandbox, trusted objects are part of the untrusted section.
       section_(V8_ENABLE_SANDBOX_BOOL && HasUntrustedSection(trust_level)
                    ? Section::kUntrusted
@@ -494,8 +495,11 @@ DirectHandle<HeapObject> Deserializer<IsolateT>::DeserializeUntrustedSection() {
 template <typename IsolateT>
 void Deserializer<IsolateT>::SwitchToTrustedSection() {
   while (source_.Peek() != kSynchronize) {
-    ReadObject();
-    DeserializeDeferredObjects();
+    untrusted_roots_.push_back(ReadObject());
+    if (source_.Peek() == kDeferredObjects) {
+      source_.Get();
+      DeserializeDeferredObjects();
+    }
   }
 #ifdef DEBUG
   DCHECK_EQ(kSynchronize, source_.Get());
@@ -1153,6 +1157,7 @@ int Deserializer<IsolateT>::ReadSingleBytecodeData(uint8_t data,
     case kResolvePendingForwardRef:
       return ReadResolvePendingForwardRef(data, slot_accessor);
     case kSynchronize:
+    case kDeferredObjects:
       //  If we get here then that indicates that you have a mismatch between
       //  the number of GC roots when serializing and deserializing.
       UNREACHABLE();
@@ -1185,6 +1190,7 @@ int Deserializer<IsolateT>::ReadSingleBytecodeData(uint8_t data,
     case kTrustedExportRef:
       return ReadTrustedExportRef(data, slot_accessor);
     case kUntrustedRef:
+    case kNextUntrustedRoot:
       return ReadUntrustedRef(data, slot_accessor);
     case kTrustedExternalRef:
     case kNextTrustedExternalRef:
@@ -1791,12 +1797,22 @@ template <typename IsolateT>
 template <typename SlotAccessor>
 int Deserializer<IsolateT>::ReadUntrustedRef(uint8_t data,
                                              SlotAccessor slot_accessor) {
-  uint32_t index = source_.GetUint30();
-  if (v8_flags.trace_deserialization) {
-    PrintF("%*sUntrustedRef [%u]\n", depth_, "", index);
+  DirectHandle<HeapObject> heap_object;
+  if (data == kNextUntrustedRoot) {
+    DCHECK(InTrustedSection());
+    uint32_t index = next_untrusted_root_++;
+    if (v8_flags.trace_deserialization) {
+      PrintF("%*sNextUntrustedRoot [%u]\n", depth_, "", index);
+    }
+    heap_object = untrusted_roots_[index];
+  } else {
+    uint32_t index = source_.GetUint30();
+    if (v8_flags.trace_deserialization) {
+      PrintF("%*sUntrustedRef [%u]\n", depth_, "", index);
+    }
+    heap_object = GetUntrustedBackReferencedObject(index);
   }
-  return WriteHeapPointer(slot_accessor,
-                          *GetUntrustedBackReferencedObject(index),
+  return WriteHeapPointer(slot_accessor, *heap_object,
                           GetAndResetNextReferenceDescriptor());
 }
 

@@ -440,7 +440,6 @@ TEST_F(CodeCacheUntrustedSectionTest, OffThreadRehashJSMap) {
       reinterpret_cast<const uint8_t*>(sync_string->address() + kTaggedSize),
       kStringPayloadSlots * kTaggedSize, "");
   untrusted.Put(Bytecodes::kSynchronize, "");
-  untrusted.Put(Bytecodes::kSynchronize, "");
 
   std::vector<uint8_t> cache = ProduceCodeCache();
   cache.resize(SerializedCodeData::kHeaderSize);

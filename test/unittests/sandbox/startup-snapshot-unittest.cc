@@ -163,7 +163,6 @@ TEST_F(StartupSnapshotUntrustedSectionTest, PendingWeakPrefix) {
   untrusted.Put(SnapshotBytecodes::kWeakPrefix, "");
   untrusted.Put(SnapshotBytecodes::FixedRawDataWithSize::Encode(1), "");
   untrusted.PutRaw(reinterpret_cast<const uint8_t*>(&element), kTaggedSize, "");
-  untrusted.Put(SnapshotBytecodes::kSynchronize, "EndOfDeferredObjects");
   untrusted.Put(SnapshotBytecodes::kSynchronize, "EndOfUntrustedSection");
 
   // The trusted section then starts deserializing the roots, keeping the Smi
@@ -188,6 +187,27 @@ TEST_F(StartupSnapshotUntrustedSectionTest, PendingWeakPrefix) {
 
   ASSERT_DEATH_IF_SUPPORTED(Deserialize(&untrusted, roots),
                             EXPECTED_CHECK_WITH_MSG("unreachable code"));
+}
+
+TEST_F(StartupSnapshotUntrustedSectionTest, NextUntrustedRootOutOfBounds) {
+  SnapshotByteSink untrusted;
+  untrusted.Put(SnapshotBytecodes::kSynchronize, "EndOfUntrustedSection");
+
+  SnapshotByteSink roots;
+  roots.PutUint30(ExternalReferenceTable::kSizeIsolateIndependent, "");
+  for (size_t i = static_cast<size_t>(RootIndex::kFirstSmiRoot);
+       i <= static_cast<size_t>(RootIndex::kLastSmiRoot); ++i) {
+    Address smi = i_isolate()->root(static_cast<RootIndex>(i)).ptr();
+    roots.Put(SnapshotBytecodes::FixedRawDataWithSize::Encode(
+                  kSystemPointerSize / kTaggedSize),
+              "");
+    roots.PutRaw(reinterpret_cast<const uint8_t*>(&smi), kSystemPointerSize,
+                 "");
+  }
+  roots.Put(SnapshotBytecodes::kSynchronize, "EndOfSmiRoots");
+  roots.Put(SnapshotBytecodes::kNextUntrustedRoot, "");
+
+  ASSERT_DEATH_IF_SUPPORTED(Deserialize(&untrusted, roots), "");
 }
 
 }  // namespace v8::internal
