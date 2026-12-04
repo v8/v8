@@ -4725,18 +4725,35 @@ TEST_F(InterpreterTest, InterpreterGetBytecodeHandler) {
   CHECK_EQ(add_wide_handler->builtin_id(), Builtin::kAddWideHandler);
 }
 
+namespace {
+
+// Returns the function that |source| evaluates to, compiled lazily, i.e. not
+// together with the top-level code.
+DirectHandle<JSFunction> CompileLazyFunction(Isolate* isolate,
+                                             const char* source) {
+  DirectHandle<JSFunction> function =
+      Cast<JSFunction>(v8::Utils::OpenDirectHandle(
+          *v8::Local<v8::Function>::Cast(CompileRun(source))));
+  CHECK(!function->shared()->is_compiled());
+  IsCompiledScope is_compiled_scope;
+  CHECK(Compiler::Compile(isolate, function, Compiler::CLEAR_EXCEPTION,
+                          &is_compiled_scope));
+  return function;
+}
+
+}  // namespace
+
 TEST_F(InterpreterTest, InterpreterCollectSourcePositions) {
   v8_flags.enable_lazy_source_positions.Set(true);
   v8_flags.stress_lazy_source_positions.Set(false);
 
   const char* source =
-      "(function () {\n"
+      "function f() {\n"
       "  return 1;\n"
-      "})";
+      "}\n"
+      "f";
 
-  DirectHandle<JSFunction> function =
-      Cast<JSFunction>(v8::Utils::OpenDirectHandle(
-          *v8::Local<v8::Function>::Cast(CompileRun(source))));
+  DirectHandle<JSFunction> function = CompileLazyFunction(i_isolate(), source);
 
   DirectHandle<SharedFunctionInfo> sfi(function->shared(), i_isolate());
   DirectHandle<BytecodeArray> bytecode_array(sfi->GetBytecodeArray(i_isolate()),
@@ -4756,13 +4773,12 @@ TEST_F(InterpreterTest, InterpreterCollectSourcePositions_StackOverflow) {
   v8_flags.stress_lazy_source_positions.Set(false);
 
   const char* source =
-      "(function () {\n"
+      "function f() {\n"
       "  return 1;\n"
-      "})";
+      "}\n"
+      "f";
 
-  DirectHandle<JSFunction> function =
-      Cast<JSFunction>(v8::Utils::OpenDirectHandle(
-          *v8::Local<v8::Function>::Cast(CompileRun(source))));
+  DirectHandle<JSFunction> function = CompileLazyFunction(i_isolate(), source);
 
   DirectHandle<SharedFunctionInfo> sfi(function->shared(), i_isolate());
   DirectHandle<BytecodeArray> bytecode_array(sfi->GetBytecodeArray(i_isolate()),
@@ -4794,16 +4810,15 @@ TEST_F(InterpreterTest, InterpreterCollectSourcePositions_ThrowFrom1stFrame) {
 
   const char* source =
       R"javascript(
-      (function () {
+      function f() {
         throw new Error();
-      });
+      }
+      f;
       )javascript";
 
-  DirectHandle<JSFunction> function = Cast<JSFunction>(v8::Utils::OpenHandle(
-      *v8::Local<v8::Function>::Cast(CompileRun(source))));
+  DirectHandle<JSFunction> function = CompileLazyFunction(i_isolate(), source);
 
   DirectHandle<SharedFunctionInfo> sfi(function->shared(), i_isolate());
-  // This is the bytecode for the top-level iife.
   DirectHandle<BytecodeArray> bytecode_array(sfi->GetBytecodeArray(i_isolate()),
                                              i_isolate());
   CHECK(!bytecode_array->HasSourcePositionTable());
@@ -4827,18 +4842,17 @@ TEST_F(InterpreterTest, InterpreterCollectSourcePositions_ThrowFrom2ndFrame) {
 
   const char* source =
       R"javascript(
-      (function () {
+      function f() {
         (function () {
           throw new Error();
         })();
-      });
+      }
+      f;
       )javascript";
 
-  DirectHandle<JSFunction> function = Cast<JSFunction>(v8::Utils::OpenHandle(
-      *v8::Local<v8::Function>::Cast(CompileRun(source))));
+  DirectHandle<JSFunction> function = CompileLazyFunction(i_isolate(), source);
 
   DirectHandle<SharedFunctionInfo> sfi(function->shared(), i_isolate());
-  // This is the bytecode for the top-level iife.
   DirectHandle<BytecodeArray> bytecode_array(sfi->GetBytecodeArray(i_isolate()),
                                              i_isolate());
   CHECK(!bytecode_array->HasSourcePositionTable());
@@ -4854,6 +4868,43 @@ TEST_F(InterpreterTest, InterpreterCollectSourcePositions_ThrowFrom2ndFrame) {
   // The exception was caught but source positions were not retrieved from it so
   // there should be no source position table.
   CHECK(!bytecode_array->HasSourcePositionTable());
+}
+
+TEST_F(InterpreterTest, InterpreterEagerSourcePositionsForRunOnceCode) {
+  v8_flags.enable_lazy_source_positions.Set(true);
+  v8_flags.stress_lazy_source_positions.Set(false);
+
+  // Top-level code.
+  {
+    v8::Local<v8::Script> script =
+        v8::Script::Compile(context(), NewString("function f() {} f();"))
+            .ToLocalChecked();
+    DirectHandle<JSFunction> toplevel =
+        Cast<JSFunction>(v8::Utils::OpenDirectHandle(*script));
+    CHECK(toplevel->shared()
+              ->GetBytecodeArray(i_isolate())
+              ->HasSourcePositionTable());
+  }
+
+  // A function compiled together with the top-level code.
+  {
+    DirectHandle<JSFunction> function = Cast<JSFunction>(
+        v8::Utils::OpenDirectHandle(*v8::Local<v8::Function>::Cast(
+            CompileRun("(function () { return 1; })"))));
+    CHECK(function->shared()->is_compiled());
+    CHECK(function->shared()
+              ->GetBytecodeArray(i_isolate())
+              ->HasSourcePositionTable());
+  }
+
+  // A function compiled on its own.
+  {
+    DirectHandle<JSFunction> function =
+        CompileLazyFunction(i_isolate(), "function g() { return 1; } g");
+    CHECK(!function->shared()
+               ->GetBytecodeArray(i_isolate())
+               ->HasSourcePositionTable());
+  }
 }
 
 namespace {
@@ -4881,17 +4932,17 @@ TEST_F(InterpreterTest, InterpreterCollectSourcePositions_GenerateStackTrace) {
 
   const char* source =
       R"javascript(
-      (function () {
+      function f() {
         try {
           throw new Error();
         } catch (e) {
           return e.stack;
         }
-      });
+      }
+      f;
       )javascript";
 
-  DirectHandle<JSFunction> function = Cast<JSFunction>(v8::Utils::OpenHandle(
-      *v8::Local<v8::Function>::Cast(CompileRun(source))));
+  DirectHandle<JSFunction> function = CompileLazyFunction(i_isolate(), source);
 
   DirectHandle<SharedFunctionInfo> sfi(function->shared(), i_isolate());
   DirectHandle<BytecodeArray> bytecode_array(sfi->GetBytecodeArray(i_isolate()),
@@ -4903,7 +4954,7 @@ TEST_F(InterpreterTest, InterpreterCollectSourcePositions_GenerateStackTrace) {
         Execution::Call(i_isolate(), function,
                         i_isolate()->factory()->undefined_value(), {})
             .ToHandleChecked();
-    CheckStringEqual("Error\n    at <anonymous>:4:17", result);
+    CheckStringEqual("Error\n    at f (<anonymous>:4:17)", result);
   }
 
   CHECK(bytecode_array->HasSourcePositionTable());

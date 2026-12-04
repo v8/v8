@@ -205,7 +205,7 @@ TEST_F(IsolateTest, DebugTraceMinimal) {
       "f3 in test.js\n"
       "f2 in =\n"
       "f1 in =\n"
-      "<none> in =\n"
+      "<none> in =:4:1\n"
       "$\n";
   EXPECT_EQ(output, expected_output);
 }

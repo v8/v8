@@ -93,7 +93,7 @@ TEST_F(MinimalStackTest, MinimalStackInTurbofanAllocate) {
   std::string output = crash_key_store.ValueForKey("v8-oom-stack");
   const char* expected_output =
       "run in test_part1.js\n"
-      "<none> in test_part2.js\n"
+      "<none> in test_part2.js:1:1\n"
       "$\n";
   EXPECT_EQ(output, expected_output);
 }
@@ -204,7 +204,7 @@ TEST_F(MinimalStackTest, MinimalStackInDeoptMaterialize) {
   std::string output = crash_key_store.ValueForKey("v8-oom-stack");
   const char* expected_output =
       "run in test_part1.js\n"
-      "<none> in test_part2.js\n"
+      "<none> in test_part2.js:1:1\n"
       "$\n";
   EXPECT_EQ(output, expected_output);
 }

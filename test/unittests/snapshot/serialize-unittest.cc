@@ -2298,6 +2298,18 @@ static DirectHandle<SharedFunctionInfo> CompileScriptAndProduceCache(
   return sfi;
 }
 
+namespace {
+
+Handle<SharedFunctionInfo> FirstInnerFunction(
+    Isolate* isolate, DirectHandle<SharedFunctionInfo> toplevel) {
+  SharedFunctionInfo::ScriptIterator it(isolate,
+                                        Cast<Script>(toplevel->script()));
+  CHECK_EQ(it.Next(), *toplevel);
+  return handle(it.Next(), isolate);
+}
+
+}  // namespace
+
 TEST_F(SerializeTest, CodeSerializerWithProfiler) {
   FlagScope<bool> enable_lazy_source_positions(
       &v8_flags.enable_lazy_source_positions, true);
@@ -2310,7 +2322,7 @@ TEST_F(SerializeTest, CodeSerializerWithProfiler) {
 
   v8::HandleScope scope(v8_isolate());
 
-  const char* source = "1 + 1";
+  const char* source = "function f() { return 1; }";
 
   Handle<String> orig_source =
       isolate->factory()->NewStringFromUtf8(source).ToHandleChecked();
@@ -2319,29 +2331,44 @@ TEST_F(SerializeTest, CodeSerializerWithProfiler) {
   CHECK(!orig_source.is_identical_to(copy_source));
   CHECK(orig_source->Equals(*copy_source));
 
-  AlignedCachedData* cache = nullptr;
-
   ScriptDetails default_script_details;
-  DirectHandle<SharedFunctionInfo> orig = CompileScriptAndProduceCache(
-      isolate, orig_source, default_script_details, &cache,
-      v8::ScriptCompiler::kNoCompileOptions);
+  ScriptCompiler::CompilationDetails compilation_details;
+  DirectHandle<SharedFunctionInfo> orig =
+      Compiler::GetSharedFunctionInfoForScript(
+          isolate, orig_source, default_script_details,
+          v8::ScriptCompiler::kNoCompileOptions,
+          ScriptCompiler::kNoCacheNoReason, NOT_NATIVES_CODE,
+          &compilation_details)
+          .ToHandleChecked();
 
-  CHECK(!orig->GetBytecodeArray(isolate)->HasSourcePositionTable());
+  // Unlike top-level code, f is compiled on its own and therefore has no
+  // source positions until they are collected.
+  Handle<SharedFunctionInfo> orig_f = FirstInnerFunction(isolate, orig);
+  CHECK(!orig_f->is_compiled());
+  IsCompiledScope is_compiled_scope;
+  CHECK(Compiler::Compile(isolate, orig_f, Compiler::CLEAR_EXCEPTION,
+                          &is_compiled_scope));
+  CHECK(!orig_f->GetBytecodeArray(isolate)->HasSourcePositionTable());
+
+  std::unique_ptr<ScriptCompiler::CachedData> cached_data(
+      ScriptCompiler::CreateCodeCache(ToApiHandle<UnboundScript>(orig)));
+  AlignedCachedData cache(cached_data->data, cached_data->length);
 
   isolate->SetIsProfiling(true);
 
   // This does not assert that no compilation can happen as source position
   // collection could trigger it.
   DirectHandle<SharedFunctionInfo> copy =
-      CompileScript(isolate, copy_source, default_script_details, cache,
+      CompileScript(isolate, copy_source, default_script_details, &cache,
                     v8::ScriptCompiler::kConsumeCodeCache);
 
   // Since the profiler is now enabled, source positions should be collected
   // after deserialization.
-  CHECK(copy->GetBytecodeArray(isolate)->HasSourcePositionTable());
+  DirectHandle<SharedFunctionInfo> copy_f = FirstInnerFunction(isolate, copy);
+  CHECK(copy_f->is_compiled());
+  CHECK(copy_f->GetBytecodeArray(isolate)->HasSourcePositionTable());
 
   isolate->SetIsProfiling(false);
-  delete cache;
 }
 
 TEST_F(SerializeTest, CodeSerializerSkipsScriptCachedFields) {
