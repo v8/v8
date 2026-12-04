@@ -11,6 +11,7 @@
 #include "src/handles/handles-inl.h"
 #include "src/logging/local-logger.h"
 #include "src/logging/runtime-call-stats-scope.h"
+#include "src/sandbox/check.h"
 
 namespace v8 {
 namespace internal {
@@ -57,6 +58,12 @@ bool LocalIsolate::has_active_deserializer() const {
 }
 
 int LocalIsolate::GetNextScriptId() { return isolate_->GetNextScriptId(); }
+
+Isolate* LocalIsolate::AsIsolate() {
+  SBXCHECK(is_main_thread());
+  DCHECK_EQ(ThreadId::Current(), isolate_->thread_id());
+  return isolate_;
+}
 
 class LocalBigIntPlatform final : public bigint::Platform {
  public:
