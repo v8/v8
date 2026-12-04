@@ -84,4 +84,35 @@ InspectorTest.runAsyncTestSuite([
     await Protocol.Debugger.disable();
     await Protocol.Runtime.disable();
   },
+
+  async function testPauseOnNextCallSkipsBlackboxedWasm() {
+    const builder = new WasmModuleBuilder();
+    const imp = builder.addImport('env', 'jsTarget', kSig_v_v);
+    builder.addFunction('callJs', kSig_v_v)
+        .addBody([kExprCallFunction, imp])
+        .exportFunc();
+
+    contextGroup.addScript(
+        'function jsTarget() { return 1; }\n//# sourceURL=target.js');
+
+    await Protocol.Runtime.enable();
+    await Protocol.Debugger.enable();
+    await Protocol.Debugger.setBlackboxPatterns({patterns: ['wasm://']});
+
+    await WasmInspectorTest.instantiate(
+        builder.toArray(), 'bbInstance', '{env: {jsTarget}}');
+
+    const evalPromise = Protocol.Runtime.evaluate({
+      expression:
+          'inspector.callWithScheduledBreak(bbInstance.exports.callJs, "break", "")',
+    });
+    const paused = await Protocol.Debugger.oncePaused();
+    InspectorTest.log(
+        'Paused in function: ' + paused.params.callFrames[0].functionName);
+    await Protocol.Debugger.resume();
+    await evalPromise;
+
+    await Protocol.Debugger.disable();
+    await Protocol.Runtime.disable();
+  },
 ]);

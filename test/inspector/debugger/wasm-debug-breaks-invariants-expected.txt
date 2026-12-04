@@ -8,3 +8,6 @@ Paused reasons after normal eval: ["instrumentation"]
 
 Running test: testPauseAfterInstrumentation
 Paused reasons: ["instrumentation","other"]
+
+Running test: testPauseOnNextCallSkipsBlackboxedWasm
+Paused in function: jsTarget

@@ -1889,7 +1889,9 @@ void Debug::ClearStepping() {
   ClearMutedLocation();
 
 #if V8_ENABLE_WEBASSEMBLY
-  if (thread_local_.last_step_action_ != StepNone) {
+  if (thread_local_.last_step_action_ != StepNone ||
+      thread_local_.break_on_next_function_call_ ||
+      scheduled_break_on_function_call()) {
     StackFrameIterator it(isolate_);
     for (; !it.done(); it.Advance()) {
       if (it.frame()->is_wasm()) {
@@ -3384,6 +3386,8 @@ bool Debug::HandleDebugBreak(IgnoreBreakMode ignore_break_mode,
         // frame.
         if (!wasm_frame->wasm_code()->is_liftoff()) {
           if (ignore_events()) return false;
+          const bool is_oom_break =
+              break_reasons.contains(v8::debug::BreakReason::kOOM);
           thread_local_.scheduled_break_on_next_function_call_.Add(
               break_reasons);
           SetBreakOnNextFunctionCall();
@@ -3396,7 +3400,9 @@ bool Debug::HandleDebugBreak(IgnoreBreakMode ignore_break_mode,
               if (!caller_wasm->wasm_code()->is_inspectable()) continue;
               wasm::DebugInfo* debug_info =
                   caller_wasm->native_module()->GetDebugInfo();
-              if (debug_info->IsFrameBlackboxed(caller_wasm)) continue;
+              if (!is_oom_break && debug_info->IsFrameBlackboxed(caller_wasm)) {
+                continue;
+              }
               debug_info->PrepareStepOutTo(caller_wasm);
               break;
             }
@@ -3412,8 +3418,9 @@ bool Debug::HandleDebugBreak(IgnoreBreakMode ignore_break_mode,
             bool flooded = false;
             for (; !infos.empty(); infos.pop_back()) {
               Handle<SharedFunctionInfo> info = infos.back();
-              if (IsBlackboxed(info)) continue;
-              FloodWithOneShot(info);
+              if (!info->IsSubjectToDebugging()) continue;
+              if (!is_oom_break && IsBlackboxed(info)) continue;
+              FloodWithOneShotIncludingBlackboxed(info);
               flooded = true;
               break;
             }

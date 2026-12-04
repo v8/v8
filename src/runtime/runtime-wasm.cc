@@ -1089,7 +1089,7 @@ bool ExecuteWasmDebugBreaks(
     }
   }
 
-  // Check whether we hit a breakpoint.
+  // Check whether we hit a breakpoint or have a scheduled/break-on-next pause.
   DirectHandle<FixedArray> breakpoints;
   const bool hit_breakpoints =
       isolate->debug()->break_points_active() &&
@@ -1097,28 +1097,43 @@ bool ExecuteWasmDebugBreaks(
                                    frame->id())
           .ToHandle(&breakpoints);
   if (!isolate->debug()->is_active()) return false;
-  if (hit_breakpoints || should_pause_after_instrumentation) {
+  const v8::debug::BreakReasons scheduled_break_reasons =
+      isolate->debug()->scheduled_break_on_next_function_call();
+  const bool is_oom_break =
+      scheduled_break_reasons.contains(v8::debug::BreakReason::kOOM);
+  const bool needs_blackbox_check =
+      (!hit_breakpoints && !is_oom_break &&
+       !should_pause_after_instrumentation &&
+       (isolate->debug()->scheduled_break_on_function_call() ||
+        isolate->debug()->break_on_next_function_call())) ||
+      debug_info->IsStepping(frame);
+  const bool is_blackboxed =
+      needs_blackbox_check && debug_info->IsFrameBlackboxed(frame);
+  const bool scheduled_break =
+      is_oom_break || should_pause_after_instrumentation ||
+      (!is_blackboxed &&
+       (isolate->debug()->scheduled_break_on_function_call() ||
+        isolate->debug()->break_on_next_function_call()));
+  if (hit_breakpoints || scheduled_break) {
     debug_info->ClearStepping(isolate);
     StepAction step_action = isolate->debug()->last_step_action();
-    v8::debug::BreakReasons break_reasons =
-        isolate->debug()->scheduled_break_on_next_function_call();
+    v8::debug::BreakReasons break_reasons = scheduled_break_reasons;
     if (should_pause_after_instrumentation) {
       break_reasons.Add(v8::debug::BreakReason::kScheduled);
     }
     isolate->debug()->ClearStepping();
-    // We hit one or several breakpoints, or an instrumentation pause. Notify
-    // the debug listeners.
+    // We hit one or several breakpoints, or a scheduled pause. Notify the
+    // debug listeners.
     isolate->debug()->OnDebugBreak(
         hit_breakpoints ? breakpoints : isolate->factory()->empty_fixed_array(),
         step_action, break_reasons);
     return true;
   }
 
-  if (debug_info->IsStepping(frame) && !debug_info->IsFrameBlackboxed(frame)) {
+  if (debug_info->IsStepping(frame) && !is_blackboxed) {
     debug_info->ClearStepping(isolate);
     StepAction step_action = isolate->debug()->last_step_action();
-    v8::debug::BreakReasons break_reasons =
-        isolate->debug()->scheduled_break_on_next_function_call();
+    v8::debug::BreakReasons break_reasons = scheduled_break_reasons;
     isolate->debug()->ClearStepping();
     if (isolate->debug()->ContinueSteppingIfSkipped(step_action)) return true;
     isolate->debug()->OnDebugBreak(isolate->factory()->empty_fixed_array(),
