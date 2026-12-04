@@ -4371,6 +4371,16 @@ MaybeReduceResult MaglevReducer<BaseT>::TryFoldFloat64Max(ValueNode* lhs,
   V(Tanh, base::ieee754::tanh)
 
 template <typename BaseT>
+MaybeReduceResult MaglevReducer<BaseT>::TryFoldFloat64RoundToFloat32(
+    ValueNode* input) {
+  if (input->Is<Float64RoundToFloat32>()) return input;
+  if (auto cst = TryGetFloat64Constant(input, NodeType::kNumberOrOddball)) {
+    return GetFloat64Constant(DoubleToFloat32_NoInline(cst->get_scalar()));
+  }
+  return {};
+}
+
+template <typename BaseT>
 MaybeReduceResult MaglevReducer<BaseT>::TryFoldFloat64Ieee754Unary(
     Float64Ieee754Unary::Ieee754Function ieee_function, ValueNode* input) {
   if (auto cst = TryGetFloat64Constant(input, NodeType::kNumberOrOddball)) {
@@ -5693,6 +5703,7 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceMathFround(
   ValueNode* value;
   GET_VALUE_OR_ABORT(
       value, GetFloat64ForToNumber(args[0], NodeType::kNumberOrOddball));
+  RETURN_IF_DONE(TryFoldFloat64RoundToFloat32(value));
   return AddNewNode<Float64RoundToFloat32>({value});
 }
 

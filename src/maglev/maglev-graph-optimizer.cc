@@ -3520,11 +3520,8 @@ ProcessResult MaglevGraphOptimizer::VisitFloat64Negate(
 
 ProcessResult MaglevGraphOptimizer::VisitFloat64RoundToFloat32(
     Float64RoundToFloat32* node, const ProcessingState& state) {
-  if (auto cst = reducer_.TryGetFloat64Constant(node->ValueInput().node(),
-                                                NodeType::kNumberOrOddball)) {
-    float value = static_cast<float>(cst.value().get_scalar());
-    return ReplaceWith(reducer_.GetFloat64Constant(static_cast<double>(value)));
-  }
+  REPLACE_AND_RETURN_IF_DONE(
+      reducer_.TryFoldFloat64RoundToFloat32(node->ValueInput().node()));
   return ProcessResult::kContinue;
 }
 

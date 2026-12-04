@@ -1795,6 +1795,7 @@ class MaglevReducer {
   MaybeReduceResult TryFoldFloat64Min(ValueNode* left, ValueNode* right);
   MaybeReduceResult TryFoldFloat64Max(ValueNode* left, ValueNode* right);
 
+  MaybeReduceResult TryFoldFloat64RoundToFloat32(ValueNode* input);
   MaybeReduceResult TryFoldFloat64Ieee754Unary(
       Float64Ieee754Unary::Ieee754Function ieee_function, ValueNode* input);
   MaybeReduceResult TryFoldFloat64Ieee754Binary(
