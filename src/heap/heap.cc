@@ -6560,23 +6560,25 @@ uint64_t Heap::UpdateExternalMemory(int64_t delta) {
 
   const AllocationSpace space =
       this == local_heap->heap() ? OLD_SPACE : SHARED_SPACE;
+  const GCCallbackFlags kGCCallbackFlagsForExternalMemory =
+      static_cast<GCCallbackFlags>(
+          kGCCallbackFlagSynchronousPhantomCallbackProcessing |
+          kGCCallbackFlagCollectAllExternalMemory);
 
   if (ReachedHeapLimit()) {
     CollectGarbageWithRetry(local_heap, space,
-                            GarbageCollectionReason::kExternalMemoryPressure);
+                            GarbageCollectionReason::kExternalMemoryPressure,
+                            kGCCallbackFlagsForExternalMemory);
   } else if (total_after > external_memory_limit_for_interrupt()) {
     limits()->UpdateExternalMemoryLimitForInterrupt(external_memory());
-    const GCCallbackFlags kGCCallbackFlagsForExternalMemory =
-        static_cast<GCCallbackFlags>(
-            kGCCallbackFlagSynchronousPhantomCallbackProcessing |
-            kGCCallbackFlagCollectAllExternalMemory);
     StartIncrementalMarkingIfAllocationLimitIsReached(
         local_heap, GCFlagsForIncrementalMarking(),
         kGCCallbackFlagsForExternalMemory);
     if (incremental_marking()->IsMarking() &&
         AllocationLimitOvershotByLargeMargin()) {
       CollectGarbageWithRetry(local_heap, space,
-                              GarbageCollectionReason::kExternalMemoryPressure);
+                              GarbageCollectionReason::kExternalMemoryPressure,
+                              kGCCallbackFlagsForExternalMemory);
     }
   }
   return total_after;
