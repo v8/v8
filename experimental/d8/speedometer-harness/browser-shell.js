@@ -434,7 +434,7 @@ const shell = (() => {
   // is removed.
   function install({root, viewport = {width: 800, height: 600},
                     url = ORIGIN + '/index.html', verbose = false}) {
-    state.root = root.endsWith('/') ? root : root + '/';
+    state.root = !root || root.endsWith('/') ? root : root + '/';
     state.viewport = viewport;
     state.verbose = verbose;
     d8.mockDom.setURL(globalThis, url);

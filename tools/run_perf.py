@@ -34,7 +34,7 @@ The suite json format is expected to be:
       <other suite properties>
     }, ...
   ]
-  "main": <main js perf runner file>,
+  "main": <main js perf runner file (supports ${v8_root} placeholder)>,
   "results_regexp": <optional regexp>,
   "results_default": <optional result default value>,
   "results_processor": <optional python results processor script>,
@@ -199,6 +199,7 @@ GENERIC_RESULTS_RE = re.compile(r'^RESULT ([^:]+): ([^=]+)= ([^ ]+) ([^ ]*)$')
 RESULT_STDDEV_RE = re.compile(r'^\{([^\}]+)\}$')
 RESULT_LIST_RE = re.compile(r'^\[([^\]]+)\]$')
 TOOLS_BASE = os.path.abspath(os.path.dirname(__file__))
+V8_BASE = os.path.dirname(TOOLS_BASE)
 INFRA_FAILURE_RETCODE = 87
 MIN_RUNS_FOR_CONFIDENCE = 10
 
@@ -435,6 +436,8 @@ class GraphConfig(Node):
 
     # Only used by child classes
     self.main = suite.get('main', parent.main)
+    if self.main and '${v8_root}' in self.main:
+      self.main = os.path.normpath(self.main.replace('${v8_root}', V8_BASE))
     # Keep parent for easier debugging
     self.parent = parent
 

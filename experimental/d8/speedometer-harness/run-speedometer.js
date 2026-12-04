@@ -6,8 +6,8 @@
 //
 //   out/x64.release/d8 --experimental-mock-dom \
 //       experimental/d8/speedometer-harness/run-speedometer.js \
-//       -- [--version=2.1|3.1|main] [--iterations=N] [--tags=default]
-//          [--verbose] [--fingerprint] [SuiteName...]
+//       -- [--version=2.1|3.1|main] [--root=DIR] [--iterations=N]
+//          [--tags=default] [--verbose] [--fingerprint] [SuiteName...]
 //
 // This drives the unmodified Speedometer runner and suite definitions: the
 // same steps, the same requestAnimationFrame-based measurement, a fresh page
@@ -25,9 +25,29 @@
 // Speedometer main, for one, reports the last step of a suite as the suite's
 // total.
 
-load('experimental/d8/speedometer-harness/browser-shell.js');
+function currentScriptDir() {
+  const prev = Error.prepareStackTrace;
+  Error.prepareStackTrace = (_, stack) => stack[0].getFileName();
+  const file = new Error().stack;
+  Error.prepareStackTrace = prev;
+  const slash = Math.max(file.lastIndexOf('/'), file.lastIndexOf('\\'));
+  return slash >= 0 ? file.slice(0, slash + 1) : '';
+}
 
-const HARNESS_DIR = 'experimental/d8/speedometer-harness/';
+function normalizeDir(dir) {
+  if (!dir || dir === '.' || dir === './') return '';
+  return dir.endsWith('/') || dir.endsWith('\\') ? dir : dir + '/';
+}
+
+// Dynamic import() resolves relative specifiers against the calling script's
+// directory, whereas load() and read() resolve against cwd. Evaluating the
+// import via Realm.eval makes relative specifiers resolve against cwd too.
+function importFromCwd(path) {
+  return Realm.eval(Realm.current(), `import(${JSON.stringify(path)})`);
+}
+
+const HARNESS_DIR = currentScriptDir();
+load(`${HARNESS_DIR}browser-shell.js`);
 
 // Observable Plot names its stylesheet class after
 // Math.random().toString(16), whose length varies, and repeats that name in
@@ -60,10 +80,10 @@ const VERSIONS = {
     search: () => '',
     tolerances: {},
     ignoredErrors: [],
-    async load(options) {
+    async load(options, root) {
       // Classic scripts that define BenchmarkRunner and Suites as globals.
-      load(this.root + 'resources/benchmark-runner.js');
-      load(this.root + 'resources/tests.js');
+      load(root + 'resources/benchmark-runner.js');
+      load(root + 'resources/tests.js');
       const {BenchmarkRunner, Suites} = globalThis;
       if (options.suites.length > 0) {
         selectByName(Suites, options.suites,
@@ -84,10 +104,11 @@ const VERSIONS = {
     tolerances: plotTolerances(['Stacked by 6', 'Stacked by 20', 'Dotted']),
     ignoredErrors: [],
     todoMVCChecks: true,
-    async load(options) {
-      const base = '../../../test/benchmarks/Speedometer3/resources/';
-      const {BenchmarkRunner} = await import(base + 'benchmark-runner.mjs');
-      const {Suites} = await import(base + 'tests.mjs');
+    async load(options, root) {
+      const base = `${root}resources/`;
+      const {BenchmarkRunner} =
+          await importFromCwd(base + 'benchmark-runner.mjs');
+      const {Suites} = await importFromCwd(base + 'tests.mjs');
       // Suites that upstream marks `disabled` are not in the default set.
       if (options.suites.length > 0) {
         selectByName(Suites, options.suites,
@@ -116,11 +137,12 @@ const VERSIONS = {
     // Speedometer's own parameter parser logs this for the IndexedDB
     // workloads' storageType parameter, in a browser too.
     ignoredErrors: ['Got unused search params storageType'],
-    async load(options) {
-      const base = '../../../test/benchmarks/SpeedometerMain/resources/';
-      const {BenchmarkRunner} = await import(base + 'benchmark-runner.mjs');
+    async load(options, root) {
+      const base = `${root}resources/`;
+      const {BenchmarkRunner} =
+          await importFromCwd(base + 'benchmark-runner.mjs');
       const {benchmarkConfigurator} =
-          await import(base + 'benchmark-configurator.mjs');
+          await importFromCwd(base + 'benchmark-configurator.mjs');
       const Suites = benchmarkConfigurator.suites;
       if (options.suites.length > 0) {
         selectByName(Suites, options.suites, () => {});
@@ -140,14 +162,17 @@ const VERSIONS = {
 };
 
 function parseArguments(argv) {
-  const options = {version: '3.1', iterations: 10, tags: ['default'],
-                   suites: [], verbose: false, fingerprint: false};
+  const options = {version: '3.1', root: null, iterations: 10,
+                   tags: ['default'], suites: [], verbose: false,
+                   fingerprint: false};
   for (const arg of argv) {
     if (arg.startsWith('--version=')) {
       options.version = arg.slice('--version='.length);
       if (!VERSIONS[options.version]) {
         throw new Error(`Unknown version ${options.version}`);
       }
+    } else if (arg.startsWith('--root=')) {
+      options.root = arg.slice('--root='.length);
     } else if (arg.startsWith('--iterations=')) {
       options.iterations = parseInt(arg.slice('--iterations='.length));
     } else if (arg.startsWith('--tags=')) {
@@ -245,15 +270,17 @@ const commandLine =
 async function main() {
   const options = parseArguments(commandLine);
   const version = VERSIONS[options.version];
+  const root = normalizeDir(options.root ?? version.root);
   const expectedDom = JSON.parse(
       read(`${HARNESS_DIR}expected-dom-${options.version}.json`)).steps;
 
   shell.install({
-    root: version.root,
+    root,
     url: `${shell.ORIGIN}/index.html${version.search(options)}`,
     verbose: options.verbose,
   });
-  const {BenchmarkRunner, runnerSuites, suites} = await version.load(options);
+  const {BenchmarkRunner, runnerSuites, suites} =
+      await version.load(options, root);
 
   const failures = [];
   let runner;

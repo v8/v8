@@ -67,6 +67,7 @@ group("v8_perf") {
   ]
 
   data = [
+    "../experimental/d8/speedometer-harness/",
     "../tools/run_perf.py",
 
     # This is often used to trigger performance bots. We include it in the

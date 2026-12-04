@@ -577,6 +577,18 @@ class PerfTest(unittest.TestCase):
     self._VerifyMock(os.path.join(
       'out', 'x64.release', 'd7'), '--flag', 'run.js', '--', '2', 'test_name')
 
+  def testOneRunWithV8RootMain(self):
+    test_input = dict(V8_JSON)
+    test_input['main'] = '${v8_root}/experimental/d8/run.js'
+    self._WriteTestInput(test_input)
+    self._MockCommand(['.'], ['Richards: 1.234\nDeltaBlue: 10657567'])
+    self.assertEqual(0, self._CallMain())
+    self._VerifyErrors([])
+    expected_main = os.path.normpath(
+        os.path.join(run_perf.V8_BASE, 'experimental/d8/run.js'))
+    self._VerifyMock(
+        os.path.join('out', 'x64.release', 'd7'), '--flag', expected_main)
+
   def testOneRunVariantsWithTestFlags(self):
     config = dict(V8_VARIANTS_JSON)
     config['test_flags'] = ['2', 'test_name']
