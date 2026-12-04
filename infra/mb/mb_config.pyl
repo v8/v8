@@ -67,7 +67,7 @@
       # Linux64.
       'V8 Linux64 - builder': 'release_x64_gcmole_redline',
       'V8 Linux64 - official - builder': 'official_x64',
-      'V8 Linux64 - debug builder': 'debug_x64_redline',
+      'V8 Linux64 - debug builder': 'debug_x64_mock_dom_redline',
       'V8 Linux64 - no shared cage - debug builder': 'debug_x64_no_shared_cage',
       'V8 Linux64 - custom snapshot - debug builder': 'debug_x64_custom',
       'V8 Linux64 - internal snapshot - builder': 'release_x64_internal',
@@ -278,7 +278,7 @@
       'v8_linux64_asan_centipede_compile_rel': 'release_x64_asan_centipede',
       'v8_linux64_asan_undefined_double_compile_dbg': 'debug_x64_asan_undefined_double',
       'v8_linux64_cppgc_non_default_compile_dbg': 'debug_x64_non_default_cppgc',
-      'v8_linux64_compile_dbg': 'debug_x64_trybot',
+      'v8_linux64_compile_dbg': 'debug_x64_mock_dom_trybot',
       'v8_linux64_no_shared_cage_compile_dbg': 'debug_x64_no_shared_cage',
       'v8_linux64_coverage_dbg': 'debug_x64_coverage',
       'v8_linux64_coverage_rel': 'release_x64_coverage',
@@ -300,7 +300,7 @@
       'v8_linux64_no_metagen_compile_dbg':
           'debug_x64_no_metagen',
       'v8_linux64_no_pointer_compression_compile_rel': 'release_x64_no_pointer_compression',
-      'v8_linux64_compile_rel': 'release_x64_test_features_gcmole_redline_trybot',
+      'v8_linux64_compile_rel': 'release_x64_test_features_gcmole_mock_dom_redline_trybot',
       'v8_linux64_no_sandbox_compile_rel': 'release_x64_no_sandbox',
       'v8_linux64_official_compile_rel': 'official_x64',
       'v8_linux64_predictable_compile_rel': 'release_x64_predictable',
@@ -573,16 +573,18 @@
       'builtins_optimization'],
     'official_android_arm64': [
       'release_bot', 'arm64', 'android', 'minimal_symbols',
-      'android_strip_outputs', 'official', 'disable_chrome_pgo'],
+      'android_strip_outputs', 'official', 'disable_chrome_pgo',
+      'v8_enable_experimental_mock_dom'],
     'official_android_arm64_pgo': [
       'release_bot', 'arm64', 'android', 'minimal_symbols',
       'android_strip_outputs', 'official', 'disable_chrome_pgo',
-      'builtins_optimization'],
+      'builtins_optimization', 'v8_enable_experimental_mock_dom'],
     'official_mac_arm64': [
-      'release_bot', 'arm64', 'official', 'disable_chrome_pgo'],
+      'release_bot', 'arm64', 'official', 'disable_chrome_pgo',
+      'v8_enable_experimental_mock_dom'],
     'official_mac_arm64_pgo': [
       'release_bot', 'arm64', 'official', 'disable_chrome_pgo',
-      'builtins_optimization'],
+      'builtins_optimization', 'v8_enable_experimental_mock_dom'],
 
     # Release configs for x64.
     'release_x64': [
@@ -665,9 +667,9 @@
       'release_trybot', 'x64', 'shared'],
     'release_x64_trybot': [
       'release_trybot', 'x64'],
-    'release_x64_test_features_gcmole_redline_trybot': [
+    'release_x64_test_features_gcmole_mock_dom_redline_trybot': [
       'release_trybot', 'x64', 'v8_enable_test_features', 'gcmole',
-      'v8_build_redline'],
+      'v8_build_redline', 'v8_enable_experimental_mock_dom'],
     'release_x64_test_features_trybot': [
       'release_trybot', 'x64', 'v8_enable_test_features'],
     'release_x64_tsan': [
@@ -698,10 +700,11 @@
 
     # Official configs for x64.
     'official_x64': [
-      'release_bot', 'x64', 'official', 'disable_chrome_pgo'],
+      'release_bot', 'x64', 'official', 'disable_chrome_pgo',
+      'v8_enable_experimental_mock_dom'],
     'official_x64_pgo': [
       'release_bot', 'x64', 'official', 'disable_chrome_pgo',
-      'builtins_optimization'],
+      'builtins_optimization', 'v8_enable_experimental_mock_dom'],
 
     # Debug configs for x64.
     'debug_x64': [
@@ -739,8 +742,11 @@
       'debug_bot', 'x64', 'non_default_cppgc'],
     'debug_x64_perfetto': [
       'debug_bot', 'x64', 'perfetto'],
-    'debug_x64_redline': [
-      'debug_bot', 'x64', 'v8_build_redline'],
+    'debug_x64_mock_dom_redline': [
+      'debug_bot', 'x64', 'v8_build_redline',
+      'v8_enable_experimental_mock_dom'],
+    'debug_x64_mock_dom_trybot': [
+      'debug_trybot', 'x64', 'v8_enable_experimental_mock_dom'],
     'debug_x64_no_metagen': [
       'debug_bot', 'x64', 'v8_disable_metagen'],
     'debug_x64_no_sandbox': [
@@ -1101,6 +1107,10 @@
 
     'v8_enable_ecma402_icu4x': {
       'gn_args': 'v8_enable_ecma402_icu4x=true',
+    },
+
+    'v8_enable_experimental_mock_dom': {
+      'gn_args': 'v8_enable_experimental_mock_dom=true',
     },
 
     'v8_enable_fuzzilli': {

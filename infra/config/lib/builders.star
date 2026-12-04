@@ -14,7 +14,9 @@ NO_BUILD_PATHS = [
     "agents/.+",
     "docs/.+",
     "experimental/[^/]+",
-    "experimental/(d8|dataflow|merge_concurrency_model_checker|regmole)/.+",
+    "experimental/(dataflow|merge_concurrency_model_checker|regmole)/.+",
+    "experimental/d8/[^/]+",
+    "experimental/d8/speedometer-harness/.+",
     "tools/(bigsleep|dev|jj|profiling|release|turbolizer)/.+",
     "tools/debug_helper/plugins/.+",
     # Sources of the gcmole plugin. Bots use the prebuilt plugin pinned in
@@ -27,6 +29,13 @@ NO_BUILD_PATHS = [
 # compile-only builder verifies changes touching only Redline.
 REDLINE_PATHS = ["experimental/redline/.+"]
 
+# The experimental mock DOM is compiled into d8 on the official x64/arm64
+# builders, V8 Linux64 - debug builder, and v8_linux64_compile_{rel,dbg}
+# (v8_enable_experimental_mock_dom in infra/mb/mb_config.pyl), but not tested
+# on CQ. Only those compile-only builders verify changes touching only the mock
+# DOM.
+MOCK_DOM_PATHS = ["experimental/d8/mock-dom/.+"]
+
 def _exclude(path_regexps):
     return [
         cq.location_filter(path_regexp = p, exclude = True)
@@ -38,7 +47,7 @@ def _infra_paths():
 
 def default_excluded_paths():
     """Paths skipped by default CQ builders and by the filtered CI poller."""
-    return _infra_paths() + NO_BUILD_PATHS + REDLINE_PATHS
+    return _infra_paths() + NO_BUILD_PATHS + REDLINE_PATHS + MOCK_DOM_PATHS
 
 def infra_location_filters():
     return _exclude(_infra_paths())
