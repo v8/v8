@@ -597,6 +597,9 @@ void RecordTrapInfoIfNeeded(Zone* zone, CodeGenerator* codegen,
     __ PopCallerSaved(SaveFPRegsMode::kIgnore, a0, a1);    \
   } while (0)
 
+// The spec guarantees that an LR/SC loop eventually succeeds only if it is at
+// most 16 instructions long, so the sub-word loops below compute everything
+// that does not depend on the loaded word ahead of the load.
 #define ASSEMBLE_ATOMIC_BINOP_EXT(load_linked, store_conditional, sign_extend, \
                                   size, bin_instr, representation)             \
   do {                                                                         \
@@ -611,6 +614,9 @@ void RecordTrapInfoIfNeeded(Zone* zone, CodeGenerator* codegen,
     __ SubWord(i.TempRegister(0), i.TempRegister(0),                           \
                Operand(i.TempRegister(3)));                                    \
     __ Sll32(i.TempRegister(3), i.TempRegister(3), 3);                         \
+    UseScratchRegisterScope temps(masm());                                     \
+    Register mask = temps.Acquire();                                           \
+    __ InsertBitsMask(mask, i.TempRegister(3), size);                          \
     __ sync();                                                                 \
     __ bind(&binop);                                                           \
     __ load_linked(i.TempRegister(1), MemOperand(i.TempRegister(0), 0),        \
@@ -619,8 +625,12 @@ void RecordTrapInfoIfNeeded(Zone* zone, CodeGenerator* codegen,
                    size, sign_extend);                                         \
     __ bin_instr(i.TempRegister(2), i.OutputRegister(0),                       \
                  Operand(i.InputRegister(2)));                                 \
-    __ InsertBits(i.TempRegister(1), i.TempRegister(2), i.TempRegister(3),     \
-                  size);                                                       \
+    /* Merge the result into the word: the word where mask is set, the */      \
+    /* shifted result elsewhere. */                                            \
+    __ SllWord(i.TempRegister(2), i.TempRegister(2), i.TempRegister(3));       \
+    __ Xor(i.TempRegister(1), i.TempRegister(1), i.TempRegister(2));           \
+    __ And(i.TempRegister(1), i.TempRegister(1), mask);                        \
+    __ Xor(i.TempRegister(1), i.TempRegister(1), i.TempRegister(2));           \
     __ store_conditional(i.TempRegister(1), MemOperand(i.TempRegister(0), 0)); \
     __ BranchShort(&binop, ne, i.TempRegister(1), Operand(zero_reg));          \
     __ sync();                                                                 \
@@ -654,14 +664,19 @@ void RecordTrapInfoIfNeeded(Zone* zone, CodeGenerator* codegen,
     __ SubWord(i.TempRegister(0), i.TempRegister(0),                           \
                Operand(i.TempRegister(1)));                                    \
     __ Sll32(i.TempRegister(1), i.TempRegister(1), 3);                         \
+    UseScratchRegisterScope temps(masm());                                     \
+    Register mask = temps.Acquire();                                           \
+    Register value = temps.Acquire();                                          \
+    __ PrepareInsertBits(mask, value, i.InputRegister(2), i.TempRegister(1),   \
+                         size);                                                \
     __ sync();                                                                 \
     __ bind(&exchange);                                                        \
     __ load_linked(i.TempRegister(2), MemOperand(i.TempRegister(0), 0),        \
                    trapper);                                                   \
     __ ExtractBits(i.OutputRegister(0), i.TempRegister(2), i.TempRegister(1),  \
                    size, sign_extend);                                         \
-    __ InsertBits(i.TempRegister(2), i.InputRegister(2), i.TempRegister(1),    \
-                  size);                                                       \
+    __ And(i.TempRegister(2), i.TempRegister(2), mask);                        \
+    __ Or(i.TempRegister(2), i.TempRegister(2), value);                        \
     __ store_conditional(i.TempRegister(2), MemOperand(i.TempRegister(0), 0)); \
     __ BranchShort(&exchange, ne, i.TempRegister(2), Operand(zero_reg));       \
     __ sync();                                                                 \
@@ -708,19 +723,24 @@ void RecordTrapInfoIfNeeded(Zone* zone, CodeGenerator* codegen,
     __ SubWord(i.TempRegister(0), i.TempRegister(0),                           \
                Operand(i.TempRegister(1)));                                    \
     __ Sll32(i.TempRegister(1), i.TempRegister(1), 3);                         \
+    __ ExtractBits(i.TempRegister(3), i.InputRegister(2), 0, size,             \
+                   sign_extend);                                               \
+    UseScratchRegisterScope temps(masm());                                     \
+    Register mask = temps.Acquire();                                           \
+    Register value = temps.Acquire();                                          \
+    __ PrepareInsertBits(mask, value, i.InputRegister(3), i.TempRegister(1),   \
+                         size);                                                \
     __ sync();                                                                 \
     __ bind(&compareExchange);                                                 \
     __ load_linked(i.TempRegister(2), MemOperand(i.TempRegister(0), 0),        \
                    trapper);                                                   \
     __ ExtractBits(i.OutputRegister(0), i.TempRegister(2), i.TempRegister(1),  \
                    size, sign_extend);                                         \
-    __ ExtractBits(i.TempRegister(3), i.InputRegister(2), 0, size,             \
-                   sign_extend);                                               \
     DCHECK_NE(i.TempRegister(3), i.OutputRegister(0));                         \
     __ BranchShort(&exit, ne, i.TempRegister(3),                               \
                    Operand(i.OutputRegister(0)));                              \
-    __ InsertBits(i.TempRegister(2), i.InputRegister(3), i.TempRegister(1),    \
-                  size);                                                       \
+    __ And(i.TempRegister(2), i.TempRegister(2), mask);                        \
+    __ Or(i.TempRegister(2), i.TempRegister(2), value);                        \
     __ store_conditional(i.TempRegister(2), MemOperand(i.TempRegister(0), 0)); \
     __ BranchShort(&compareExchange, ne, i.TempRegister(2),                    \
                    Operand(zero_reg));                                         \

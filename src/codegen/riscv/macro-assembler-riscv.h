@@ -901,6 +901,13 @@ class V8_EXPORT_PRIVATE MacroAssembler : public MacroAssemblerBase {
 
   // Insert bits [0, size) of source to bits [pos, pos+size) of dest
   void InsertBits(Register dest, Register source, Register pos, int size);
+  // The parts of InsertBits that do not depend on dest, for hoisting out of
+  // a loop. mask gets zeros in the size bits at pos and ones elsewhere.
+  void InsertBitsMask(Register mask, Register pos, int size);
+  // Also sets value to the low size bits of source shifted to pos, so that
+  // `And(dest, dest, mask); Or(dest, dest, value)` completes the insertion.
+  void PrepareInsertBits(Register mask, Register value, Register source,
+                         Register pos, int size);
 
   void Neg_s(FPURegister fd, FPURegister fs);
   void Neg_d(FPURegister fd, FPURegister fs);

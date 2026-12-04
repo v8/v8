@@ -3178,19 +3178,38 @@ void MacroAssembler::InsertBits(Register dest, Register source, Register pos,
   Register mask = temps.Acquire();
   BlockPoolsScope block_pools(this);
   Register source_ = temps.Acquire();
-  // Create a mask of the length=size.
-  li(mask, 1);
-  SllWord(mask, mask, size);
-  AddWord(mask, mask, -1);
-  And(source_, mask, source);
-  SllWord(source_, source_, pos);
-  // Make a mask containing 0's. 0's start at "pos" with length=size.
-  SllWord(mask, mask, pos);
-  not_(mask, mask);
+  PrepareInsertBits(mask, source_, source, pos, size);
   // cut area for insertion of source.
   And(dest, mask, dest);
   // insert source
   Or(dest, dest, source_);
+}
+
+void MacroAssembler::InsertBitsMask(Register mask, Register pos, int size) {
+  DCHECK_NE(mask, pos);
+  // Create a mask of the length=size.
+  li(mask, 1);
+  SllWord(mask, mask, size);
+  AddWord(mask, mask, -1);
+  // Make a mask containing 0's. 0's start at "pos" with length=size.
+  SllWord(mask, mask, pos);
+  not_(mask, mask);
+}
+
+void MacroAssembler::PrepareInsertBits(Register mask, Register value,
+                                       Register source, Register pos,
+                                       int size) {
+  DCHECK(!AreAliased(mask, value, pos));
+  DCHECK_NE(mask, source);
+  // Create a mask of the length=size.
+  li(mask, 1);
+  SllWord(mask, mask, size);
+  AddWord(mask, mask, -1);
+  And(value, mask, source);
+  SllWord(value, value, pos);
+  // Make a mask containing 0's. 0's start at "pos" with length=size.
+  SllWord(mask, mask, pos);
+  not_(mask, mask);
 }
 
 void MacroAssembler::Neg_s(FPURegister fd, FPURegister fs) { fneg_s(fd, fs); }
