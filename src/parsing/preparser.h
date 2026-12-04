@@ -1494,6 +1494,52 @@ class PreParser : public ParserBase<PreParser> {
 
   PreParserIdentifier GetIdentifier() const;
 
+  // Returns the current non-private class property name without internalizing
+  // it. Only the names that CheckClassMethodName and CheckClassFieldName
+  // compare against are identified; all others are returned as the default
+  // identifier.
+  // LINT.IfChange(ClassPropertyNameChecks)
+  V8_INLINE PreParserIdentifier GetClassPropertyName() const {
+    Token::Value token = scanner()->current_token();
+    // Keywords and numbers cannot spell any of the names below.
+    if (V8_LIKELY(token == Token::kIdentifier || token == Token::kString)) {
+      if (V8_UNLIKELY(scanner()->CurrentLiteralEquals("constructor"))) {
+        PreParserIdentifier result = PreParserIdentifier::Constructor();
+        result.string_ = ast_value_factory()->constructor_string();
+        return result;
+      }
+      if (V8_UNLIKELY(scanner()->CurrentLiteralEquals("prototype"))) {
+        PreParserIdentifier result = PreParserIdentifier::Default();
+        result.string_ = ast_value_factory()->prototype_string();
+        return result;
+      }
+      // The checks do not distinguish the string literal "#constructor" from
+      // the private name #constructor.
+      // TODO(jgruber): Spec bug: the string literal '#constructor' is valid.
+      if (V8_UNLIKELY(token == Token::kString &&
+                      scanner()->CurrentLiteralEquals("#constructor"))) {
+        PreParserIdentifier result = PreParserIdentifier::Default();
+        result.string_ = ast_value_factory()->private_constructor_string();
+        return result;
+      }
+    }
+    return PreParserIdentifier::Default();
+  }
+  // LINT.ThenChange(/src/parsing/parser-base.h:ClassPropertyNameChecks)
+
+  // Returns the current property name, internalized only if it may be an
+  // identifier reference.
+  V8_INLINE PreParserIdentifier
+  GetPropertyName(const ParsePropertyInfo* prop_info) const {
+    if (prop_info->position == PropertyPosition::kClassLiteral) {
+      return GetClassPropertyName();
+    }
+    if (prop_info->NeedsIdentifier()) {
+      return GetIdentifier();
+    }
+    return GetSymbol();
+  }
+
   V8_INLINE PreParserIdentifier GetNextSymbol() const {
     return PreParserIdentifier::Default();
   }

@@ -1205,5 +1205,99 @@ TEST_F(PreParserTest, DefaultExpressionIsNotThis) {
   CHECK(PreParserExpression::ThisPrivateReference().IsThisProperty());
 }
 
+TEST_F(PreParserTest, SkipPropertyNameInternalization) {
+  if (!v8_flags.lazy) return;
+  i::Isolate* isolate = i_isolate();
+  i::Factory* factory = isolate->factory();
+
+  const char* script_source =
+      "function lazy_container() {\n"
+      "  class C {\n"
+      "    preparse_unique_class_method_xyz() {}\n"
+      "    static preparse_unique_static_method_xyz() {}\n"
+      "    get preparse_unique_class_getter_xyz() { return 1; }\n"
+      "    set preparse_unique_class_setter_xyz(v) {}\n"
+      "    preparse_unique_class_field_xyz = 1;\n"
+      "    'preparse_unique_string_method_xyz'() {}\n"
+      "    #preparse_unique_private_field_xyz = 2;\n"
+      "  }\n"
+      "  const obj = {\n"
+      "    preparse_unique_obj_method_xyz() {},\n"
+      "    get preparse_unique_obj_getter_xyz() { return 1; },\n"
+      "    set preparse_unique_obj_setter_xyz(v) {},\n"
+      "    preparse_unique_obj_value_xyz: 1,\n"
+      "    'preparse_unique_obj_str_method_xyz'() {},\n"
+      "  };\n"
+      "  return [C, obj];\n"
+      "}\n"
+      "lazy_container;";
+  RunJS<JSFunction>(script_source);
+
+  const char* not_internalized[] = {
+      "preparse_unique_class_method_xyz",   "preparse_unique_static_method_xyz",
+      "preparse_unique_class_getter_xyz",   "preparse_unique_class_setter_xyz",
+      "preparse_unique_class_field_xyz",    "preparse_unique_string_method_xyz",
+      "preparse_unique_obj_method_xyz",     "preparse_unique_obj_getter_xyz",
+      "preparse_unique_obj_setter_xyz",     "preparse_unique_obj_value_xyz",
+      "preparse_unique_obj_str_method_xyz",
+  };
+  for (const char* name : not_internalized) {
+    DirectHandle<String> str = factory->NewStringFromAsciiChecked(name);
+    EXPECT_FALSE(isolate->string_table()->HasString(isolate, str))
+        << "Expected " << name << " not to be internalized during preparsing";
+  }
+
+  // Verify early class property syntax errors are still caught by PreParser.
+  const char* invalid_classes[] = {
+      "function f() { class C { constructor() {} constructor() {} } }",
+      "function f() { class C { constructor() {} 'constructor'() {} } }",
+      "function f() { class C { constructor() {} c\\u006fnstructor() {} } }",
+      "function f() { class C { async constructor() {} } }",
+      "function f() { class C { *constructor() {} } }",
+      "function f() { class C { get constructor() {} } }",
+      "function f() { class C { set constructor(x) {} } }",
+      "function f() { class C { constructor = 1; } }",
+      "function f() { class C { 'constructor' = 1; } }",
+      "function f() { class C { #constructor() {} } }",
+      // TODO(jgruber): Spec bug: the string literal '#constructor' is valid.
+      "function f() { class C { '#constructor'() {} } }",
+      "function f() { class C { #constructor = 1; } }",
+      // TODO(jgruber): Spec bug: the string literal '#constructor' is valid.
+      "function f() { class C { '#constructor' = 1; } }",
+      "function f() { class C { static prototype() {} } }",
+      "function f() { class C { static 'prototype'() {} } }",
+      "function f() { class C { static p\\u0072ototype() {} } }",
+      "function f() { class C { static prototype = 1; } }",
+      "function f() { class C { static 'prototype' = 1; } }",
+      "function f() { class C { #dup = 1; #dup = 2; } }",
+  };
+  for (const char* source : invalid_classes) {
+    v8::TryCatch try_catch(v8_isolate());
+    v8::Local<v8::String> v8_source = NewString(source);
+    v8::MaybeLocal<v8::Script> script =
+        v8::Script::Compile(context(), v8_source);
+    EXPECT_TRUE(script.IsEmpty()) << "Expected SyntaxError for: " << source;
+    EXPECT_TRUE(try_catch.HasCaught())
+        << "Expected SyntaxError for: " << source;
+  }
+
+  // Verify object shorthand & keyword property names still resolve variables
+  // properly across lazy boundaries.
+  DirectHandle<Smi> result = RunJS<Smi>(
+      "function test_shorthand() {\n"
+      "  let async = 10, get = 20, set = 30, captured = 40;\n"
+      "  function inner() {\n"
+      "    class C { async() { return 1; } get() { return 2; } "
+      "              set() { return 3; } static() { return 4; } }\n"
+      "    let o = { async, get, set, captured, m() { return 5; } };\n"
+      "    return o.async + o.get + o.set + o.captured + o.m() + "
+      "           new C().static();\n"
+      "  }\n"
+      "  return inner();\n"
+      "}\n"
+      "test_shorthand();");
+  CHECK_EQ(109, Smi::ToInt(*result));
+}
+
 }  // namespace internal
 }  // namespace v8

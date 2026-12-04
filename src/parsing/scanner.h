@@ -465,7 +465,7 @@ class V8_EXPORT_PRIVATE Scanner {
   }
 
   template <size_t N>
-  bool CurrentLiteralEquals(const char (&s)[N]) {
+  bool CurrentLiteralEquals(const char (&s)[N]) const {
     DCHECK(current().CanAccessLiteral());
     if (!is_literal_one_byte()) return false;
 

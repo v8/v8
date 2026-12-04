@@ -792,6 +792,15 @@ class V8_EXPORT_PRIVATE Parser : public NON_EXPORTED_BASE(ParserBase<Parser>) {
 
   V8_INLINE const AstRawString* GetIdentifier() const { return GetSymbol(); }
 
+  V8_INLINE const AstRawString* GetClassPropertyName() const {
+    return GetSymbol();
+  }
+
+  V8_INLINE const AstRawString* GetPropertyName(
+      const ParsePropertyInfo* prop_info) const {
+    return GetSymbol();
+  }
+
   V8_INLINE const AstRawString* GetNextSymbol() const {
     return scanner()->NextSymbol(ast_value_factory());
   }

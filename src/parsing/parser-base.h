@@ -192,9 +192,9 @@ enum class ParsePropertyKind : uint8_t {
   kValue,
   kShorthand,
   kAssign,
+  kShorthandOrClassField,
   kMethod,
   kClassField,
-  kShorthandOrClassField,
   kSpread,
   kNotSet
 };
@@ -733,6 +733,20 @@ class ParserBase {
           break;
       }
       return false;
+    }
+
+    // Returns true iff this property name may be used as an identifier
+    // reference (object literal shorthand / cover-initialized name) and thus
+    // needs a full AstRawString even in PreParser.
+    V8_INLINE bool NeedsIdentifier() const {
+      static_assert(static_cast<int>(ParsePropertyKind::kShorthand) + 1 ==
+                    static_cast<int>(ParsePropertyKind::kAssign));
+      static_assert(
+          static_cast<int>(ParsePropertyKind::kAssign) + 1 ==
+          static_cast<int>(ParsePropertyKind::kShorthandOrClassField));
+      return position == PropertyPosition::kObjectLiteral &&
+             base::IsInRange(kind, ParsePropertyKind::kShorthand,
+                             ParsePropertyKind::kShorthandOrClassField);
     }
 
     AccumulationScope* accumulation_scope;
@@ -1307,6 +1321,9 @@ class ParserBase {
   // This method should be used to ambiguously parse property names that can
   // become destructuring identifiers.
   V8_INLINE IdentifierT ParsePropertyName();
+  // As above, for object and class literal properties. Sets the property kind
+  // from the token following the name, if not yet set.
+  V8_INLINE IdentifierT ParsePropertyName(ParsePropertyInfo* prop_info);
 
   ExpressionT ParsePropertyOrPrivatePropertyName(
       bool is_property_access = true);
@@ -1954,6 +1971,22 @@ typename ParserBase<Impl>::IdentifierT ParserBase<Impl>::ParsePropertyName() {
 }
 
 template <typename Impl>
+typename ParserBase<Impl>::IdentifierT ParserBase<Impl>::ParsePropertyName(
+    ParsePropertyInfo* prop_info) {
+  Token::Value next = Next();
+  if (V8_UNLIKELY(!Token::IsPropertyName(next))) {
+    ReportUnexpectedToken(next);
+    return impl()->EmptyIdentifierString();
+  }
+  // Only shorthand properties and class property names need the name itself;
+  // determine the kind first so that the PreParser can skip all others.
+  if (prop_info->kind == ParsePropertyKind::kNotSet) {
+    prop_info->ParsePropertyKindFromToken(peek());
+  }
+  return impl()->GetPropertyName(prop_info);
+}
+
+template <typename Impl>
 bool ParserBase<Impl>::IsExtraordinaryPrivateNameAccessAllowed() const {
   if (flags().parsing_while_debugging() != ParsingWhileDebugging::kYes &&
       !flags().is_repl_mode()) {
@@ -2499,7 +2532,7 @@ typename ParserBase<Impl>::ExpressionT ParserBase<Impl>::ParseProperty(
     if ((token != Token::kMul &&
          prop_info->ParsePropertyKindFromToken(token)) ||
         scanner()->HasLineTerminatorBeforeNext()) {
-      prop_info->name = impl()->GetIdentifier();
+      prop_info->name = impl()->GetPropertyName(prop_info);
       impl()->PushLiteralName(prop_info->name);
       return factory()->NewStringLiteral(prop_info->name, position());
     }
@@ -2516,7 +2549,7 @@ typename ParserBase<Impl>::ExpressionT ParserBase<Impl>::ParseProperty(
       base::IsInRange(peek(), Token::kGet, Token::kSet)) {
     Token::Value token = Next();
     if (prop_info->ParsePropertyKindFromToken(peek())) {
-      prop_info->name = impl()->GetIdentifier();
+      prop_info->name = impl()->GetPropertyName(prop_info);
       impl()->PushLiteralName(prop_info->name);
       return factory()->NewStringLiteral(prop_info->name, position());
     }
@@ -2559,8 +2592,11 @@ typename ParserBase<Impl>::ExpressionT ParserBase<Impl>::ParseProperty(
 
     case Token::kString:
       Consume(Token::kString);
-      prop_info->name = peek() == Token::kColon ? impl()->GetSymbol()
-                                                : impl()->GetIdentifier();
+      // A string literal cannot be a shorthand property, so only class
+      // literals (e.g. "constructor"() {}) need the name itself.
+      prop_info->name = prop_info->position == PropertyPosition::kClassLiteral
+                            ? impl()->GetClassPropertyName()
+                            : impl()->GetSymbol();
       is_array_index = impl()->IsArrayIndex(prop_info->name, &index);
       break;
 
@@ -2649,7 +2685,7 @@ typename ParserBase<Impl>::ExpressionT ParserBase<Impl>::ParseProperty(
       [[fallthrough]];
 
     default:
-      prop_info->name = ParsePropertyName();
+      prop_info->name = ParsePropertyName(prop_info);
       is_array_index = false;
       break;
   }
@@ -2687,14 +2723,16 @@ bool ParserBase<Impl>::VerifyCanHaveAutoAccessorOrThrow(
 template <typename Impl>
 bool ParserBase<Impl>::ParseCurrentSymbolAsClassFieldOrMethod(
     ParsePropertyInfo* prop_info, ExpressionT* name_expression) {
+  // The name is the keyword just consumed (static or accessor), which is not
+  // subject to any class property name checks.
   if (peek() == Token::kLeftParen) {
     prop_info->kind = ParsePropertyKind::kMethod;
-    prop_info->name = impl()->GetIdentifier();
+    prop_info->name = impl()->GetSymbol();
     *name_expression = factory()->NewStringLiteral(prop_info->name, position());
     return true;
   }
   if (peek() == Token::kAssign || Token::IsAutoSemicolon(peek())) {
-    prop_info->name = impl()->GetIdentifier();
+    prop_info->name = impl()->GetSymbol();
     *name_expression = factory()->NewStringLiteral(prop_info->name, position());
     return true;
   }
@@ -2717,7 +2755,7 @@ bool ParserBase<Impl>::ParseAccessorPropertyOrAutoAccessors(
   if (scanner()->HasLineTerminatorBeforeNext() ||
       V8_UNLIKELY(scanner()->literal_contains_escapes())) {
     prop_info->kind = ParsePropertyKind::kClassField;
-    prop_info->name = impl()->GetIdentifier();
+    prop_info->name = impl()->GetSymbol();
     *name_expression = factory()->NewStringLiteral(prop_info->name, position());
     return true;
   }
@@ -7196,6 +7234,7 @@ typename ParserBase<Impl>::StatementT ParserBase<Impl>::ParseForAwaitStatement(
   return loop;
 }
 
+// LINT.IfChange(ClassPropertyNameChecks)
 template <typename Impl>
 void ParserBase<Impl>::CheckClassMethodName(IdentifierT name,
                                             ParsePropertyKind type,
@@ -7206,6 +7245,7 @@ void ParserBase<Impl>::CheckClassMethodName(IdentifierT name,
 
   AstValueFactory* avf = ast_value_factory();
 
+  // TODO(jgruber): Spec bug: the string literal '#constructor' is valid.
   if (impl()->IdentifierEquals(name, avf->private_constructor_string())) {
     ReportMessage(MessageTemplate::kConstructorIsPrivate);
     return;
@@ -7241,12 +7281,14 @@ void ParserBase<Impl>::CheckClassFieldName(IdentifierT name, bool is_static) {
     return;
   }
 
+  // TODO(jgruber): Spec bug: the string literal '#constructor' is valid.
   if (impl()->IdentifierEquals(name, avf->constructor_string()) ||
       impl()->IdentifierEquals(name, avf->private_constructor_string())) {
     ReportMessage(MessageTemplate::kConstructorClassField);
     return;
   }
 }
+// LINT.ThenChange(/src/parsing/preparser.h:ClassPropertyNameChecks)
 
 #undef RETURN_IF_PARSE_ERROR
 
