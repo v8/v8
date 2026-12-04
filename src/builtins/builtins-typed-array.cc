@@ -515,14 +515,35 @@ simdutf::result DecodeBase64Chunk(
     simdutf::base64_options alphabet,
     simdutf::last_chunk_handling_options last_chunk_handling,
     SharedFlag is_shared) {
+  const size_t output_capacity = output_length;
+  simdutf::result r;
   if (is_shared) {
-    return simdutf::atomic_base64_to_binary_safe(
+    r = simdutf::atomic_base64_to_binary_safe(
+        input.data(), input.size(), output, output_length, alphabet,
+        last_chunk_handling, /*decode_up_to_bad_char*/ true);
+  } else {
+    r = simdutf::base64_to_binary_safe(
         input.data(), input.size(), output, output_length, alphabet,
         last_chunk_handling, /*decode_up_to_bad_char*/ true);
   }
-  return simdutf::base64_to_binary_safe(
-      input.data(), input.size(), output, output_length, alphabet,
-      last_chunk_handling, /*decode_up_to_bad_char*/ true);
+  if (r.error == simdutf::error_code::SUCCESS && r.count < input.size() &&
+      output_length < output_capacity &&
+      last_chunk_handling !=
+          simdutf::last_chunk_handling_options::only_full_chunks) {
+    // ECMA-262 FromBase64 counts trailing ASCII whitespace at EOF in `read`
+    // while output capacity remains, whereas simdutf's SIMD loop returns
+    // `srclen` (excluding trailing whitespace) when the non-whitespace length
+    // is an exact multiple of 64.
+    size_t end = r.count;
+    while (end < input.size() &&
+           simdutf::base64_ignorable(input[end], alphabet)) {
+      ++end;
+    }
+    if (end == input.size()) {
+      r.count = input.size();
+    }
+  }
+  return r;
 }
 
 template <typename CharT>
@@ -562,34 +583,17 @@ simdutf::result DecodeBase64Streaming(
                           chunk_handling, is_shared);
     total_written += chunk_written;
 
-    if (is_last && r.error == simdutf::error_code::SUCCESS) {
-      // ECMA-262 FromBase64 counts trailing ASCII whitespace at EOF in `read`,
-      // whereas simdutf's SIMD loop returns `srclen` (excluding trailing
-      // whitespace) when the final chunk's non-whitespace length is an exact
-      // multiple of 64.
-      size_t end = r.count;
-      while (end < chunk_len &&
-             simdutf::base64_ignorable(chunk[end], alphabet)) {
-        ++end;
+    size_t consumed = r.count;
+    if (!is_last) {
+      // Defer committing trailing whitespace until the next chunk confirms it
+      // does not precede an unconsumed tail.
+      while (consumed > carry_len &&
+             simdutf::base64_ignorable(chunk[consumed - 1], alphabet)) {
+        --consumed;
       }
-      if (end == chunk_len) {
-        total_read = input_length;
-      } else if (r.count > carry_len) {
-        total_read = chunk_input_start + (r.count - carry_len);
-      }
-    } else {
-      size_t consumed = r.count;
-      if (!is_last) {
-        // Defer committing trailing whitespace until the next chunk confirms it
-        // does not precede an unconsumed tail.
-        while (consumed > carry_len &&
-               simdutf::base64_ignorable(chunk[consumed - 1], alphabet)) {
-          --consumed;
-        }
-      }
-      if (consumed > carry_len) {
-        total_read = chunk_input_start + (consumed - carry_len);
-      }
+    }
+    if (consumed > carry_len) {
+      total_read = chunk_input_start + (consumed - carry_len);
     }
 
     if (r.error != simdutf::error_code::SUCCESS || is_last) {
@@ -638,6 +642,8 @@ simdutf::result DecodeBase64SandboxSafe(
     simdutf::base64_options alphabet,
     simdutf::last_chunk_handling_options last_chunk_handling,
     SharedFlag is_shared) {
+  DCHECK_NE(last_chunk_handling,
+            simdutf::last_chunk_handling_options::only_full_chunks);
   if constexpr (!V8_ENABLE_SANDBOX_BOOL) {
     return DecodeBase64Chunk(input, output, output_length, alphabet,
                              last_chunk_handling, is_shared);
