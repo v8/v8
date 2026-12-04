@@ -169,6 +169,11 @@ void MinorGCJob::Task::RunInternal() {
     return;
   }
 
+  // MinorGCJob only posts non-nestable tasks, so there is no stack.
+  EmbedderStackStateScope scope(heap,
+                                EmbedderStackStateOrigin::kImplicitThroughTask,
+                                StackState::kNoHeapPointers);
+
   // Pass kTask here to signal that this is without a stack.
   heap->CollectGarbageWithRetry(heap->main_thread_local_heap(), NEW_SPACE,
                                 GarbageCollectionReason::kTask);
