@@ -101,7 +101,7 @@ vars = {
   'chromium_speedometer_git': 'https://chromium.googlesource.com/external/github.com/WebKit/Speedometer.git',
 
   # GN CIPD package version.
-  'gn_version': 'git_revision:8ef21ed093fb0e0d589233e887dc6e14f28a8d36',
+  'gn_version': 'git_revision:7a47910abe409c182157155f733ce531710787b0',
 
   # ninja CIPD package version
   # https://chrome-infra-packages.appspot.com/p/infra/3pp/tools/ninja
@@ -118,7 +118,7 @@ vars = {
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling partition_alloc_version
   # and whatever else without interference from each other.
-  'partition_alloc_version': '3faf23bce8c1d7b5184250f78369bed0d6a89085',
+  'partition_alloc_version': '8a31bee1f727076df5ff1217675ef2e2cf708942',
 
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling android_sdk_build-tools_version
@@ -189,7 +189,7 @@ deps = {
     'condition': 'checkout_agents_internal',
   },
   'build':
-    Var('chromium_url') + '/chromium/src/build.git' + '@' + '404a7eb37fe865c1894d254a0b62b648a849b45f',
+    Var('chromium_url') + '/chromium/src/build.git' + '@' + '204248ddb8c2f61bdbb02f271023ce359459e029',
   'buildtools':
     Var('chromium_url') + '/chromium/src/buildtools.git' + '@' + '4afc162a958b2ecf31399846a5acc2d76110bd22',
   'buildtools/linux64': {
@@ -310,7 +310,7 @@ deps = {
     'condition': 'checkout_android',
   },
   'third_party/depot_tools':
-    Var('chromium_url') + '/chromium/tools/depot_tools.git' + '@' + '71c20129dc562aa6169b2e5499b67568cb762cf6',
+    Var('chromium_url') + '/chromium/tools/depot_tools.git' + '@' + '2eb244887ed0a8863c7fa5ac2f118cb767c78dc4',
   'third_party/dragonbox/src':
     Var('chromium_url') + '/external/github.com/jk-jeon/dragonbox.git' + '@' + 'beeeef91cf6fef89a4d4ba5e95d47ca64ccb3a44',
   'third_party/fp16/src':
@@ -563,7 +563,7 @@ deps = {
     'condition': 'not build_with_chromium',
   },
   'third_party/perfetto':
-    Var('chromium_url') + '/external/github.com/google/perfetto.git' + '@' + '51270f2c77bfc85b08a25fe451336bcd222fddfd',
+    Var('chromium_url') + '/external/github.com/google/perfetto.git' + '@' + '883a90e3070286dc51e94ddf43ec06afb63accea',
   'third_party/protobuf':
     Var('chromium_url') + '/chromium/src/third_party/protobuf.git' + '@' + '5b338923e53c901224ff0a646aaff5f2e1cc4a25',
   'third_party/re2/src':
