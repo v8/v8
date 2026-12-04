@@ -24,6 +24,7 @@
 #include <cstring>
 #include <iomanip>
 #include <iostream>
+#include <type_traits>
 
 #include "include/libplatform/libplatform.h"
 #include "include/v8-initialization.h"
@@ -610,7 +611,7 @@ ValTypeImpl* valtype_f64 = new ValTypeImpl(ValKind::F64);
 ValTypeImpl* valtype_externref = new ValTypeImpl(ValKind::EXTERNREF);
 ValTypeImpl* valtype_funcref = new ValTypeImpl(ValKind::FUNCREF);
 
-WASM_EXPORT void ValType::destroy() { this->~ValType(); }
+WASM_EXPORT void ValType::destroy() {}
 
 WASM_EXPORT own<ValType> ValType::make(ValKind k) {
   ValTypeImpl* valtype;
@@ -748,34 +749,34 @@ struct implement<GlobalType> {
   using type = GlobalTypeImpl;
 };
 
-void GlobalType::destroy() { delete impl(this); }
+WASM_EXPORT void GlobalType::destroy() { delete impl(this); }
 
-auto GlobalType::make(own<ValType>&& content, Mutability mutability)
+WASM_EXPORT auto GlobalType::make(own<ValType>&& content, Mutability mutability)
     -> own<GlobalType> {
   return content ? own<GlobalType>(seal<GlobalType>(
                        new (std::nothrow) GlobalTypeImpl(content, mutability)))
                  : own<GlobalType>();
 }
 
-auto GlobalType::copy() const -> own<GlobalType> {
+WASM_EXPORT auto GlobalType::copy() const -> own<GlobalType> {
   return make(content()->copy(), mutability());
 }
 
-auto GlobalType::content() const -> const ValType* {
+WASM_EXPORT auto GlobalType::content() const -> const ValType* {
   return impl(this)->content.get();
 }
 
-auto GlobalType::mutability() const -> Mutability {
+WASM_EXPORT auto GlobalType::mutability() const -> Mutability {
   return impl(this)->mutability;
 }
 
-auto ExternType::global() -> GlobalType* {
+WASM_EXPORT auto ExternType::global() -> GlobalType* {
   return kind() == ExternKind::GLOBAL
              ? seal<GlobalType>(static_cast<GlobalTypeImpl*>(impl(this)))
              : nullptr;
 }
 
-auto ExternType::global() const -> const GlobalType* {
+WASM_EXPORT auto ExternType::global() const -> const GlobalType* {
   return kind() == ExternKind::GLOBAL
              ? seal<GlobalType>(static_cast<const GlobalTypeImpl*>(impl(this)))
              : nullptr;
@@ -854,7 +855,7 @@ WASM_EXPORT auto MemoryType::make(Limits limits) -> own<MemoryType> {
       seal<MemoryType>(new (std::nothrow) MemoryTypeImpl(limits)));
 }
 
-void MemoryType::destroy() { delete impl(this); }
+WASM_EXPORT void MemoryType::destroy() { delete impl(this); }
 
 WASM_EXPORT auto MemoryType::copy() const -> own<MemoryType> {
   return MemoryType::make(limits());
@@ -1164,7 +1165,7 @@ own<Frame> CreateFrameFromInternal(i::DirectHandle<i::FixedArray> frames,
 
 }  // namespace
 
-own<Frame> Trap::origin() const {
+WASM_EXPORT own<Frame> Trap::origin() const {
   i::Isolate* isolate = impl(this)->isolate();
   PtrComprCageAccessScope ptr_compr_cage_access_scope(impl(this)->isolate());
   v8::Isolate::Scope isolate_scope(reinterpret_cast<v8::Isolate*>(isolate));
@@ -1178,7 +1179,7 @@ own<Frame> Trap::origin() const {
   return CreateFrameFromInternal(frames, 0, isolate, impl(this)->store());
 }
 
-ownvec<Frame> Trap::trace() const {
+WASM_EXPORT ownvec<Frame> Trap::trace() const {
   i::Isolate* isolate = impl(this)->isolate();
   PtrComprCageAccessScope ptr_compr_cage_access_scope(isolate);
   v8::Isolate::Scope isolate_scope(reinterpret_cast<v8::Isolate*>(isolate));
@@ -2540,38 +2541,42 @@ struct borrowed_vec {
 
 }  // extern "C++"
 
-#define WASM_DEFINE_OWN(name, Name)                                            \
-  struct wasm_##name##_t : Name {};                                            \
-                                                                               \
-  void wasm_##name##_delete(wasm_##name##_t* x) { delete x; }                  \
-                                                                               \
-  extern "C++" inline auto hide_##name(Name* x)->wasm_##name##_t* {            \
-    return static_cast<wasm_##name##_t*>(x);                                   \
-  }                                                                            \
-  extern "C++" inline auto hide_##name(const Name* x)                          \
-      ->const wasm_##name##_t* {                                               \
-    return static_cast<const wasm_##name##_t*>(x);                             \
-  }                                                                            \
-  extern "C++" inline auto reveal_##name(wasm_##name##_t* x)->Name* {          \
-    return x;                                                                  \
-  }                                                                            \
-  extern "C++" inline auto reveal_##name(const wasm_##name##_t* x)             \
-      ->const Name* {                                                          \
-    return x;                                                                  \
-  }                                                                            \
-  extern "C++" inline auto get_##name(wasm::own<Name>& x)->wasm_##name##_t* {  \
-    return hide_##name(x.get());                                               \
-  }                                                                            \
-  extern "C++" inline auto get_##name(const wasm::own<Name>& x)                \
-      ->const wasm_##name##_t* {                                               \
-    return hide_##name(x.get());                                               \
-  }                                                                            \
-  extern "C++" inline auto release_##name(wasm::own<Name>&& x)                 \
-      ->wasm_##name##_t* {                                                     \
-    return hide_##name(x.release());                                           \
-  }                                                                            \
-  extern "C++" inline auto adopt_##name(wasm_##name##_t* x)->wasm::own<Name> { \
-    return make_own(x);                                                        \
+#define WASM_DEFINE_OWN(name, Name)                                     \
+  struct wasm_##name##_t : Name {};                                     \
+                                                                        \
+  void wasm_##name##_delete(wasm_##name##_t* x) {                       \
+    if (x) wasm::destroyer{}(static_cast<Name*>(x));                    \
+  }                                                                     \
+                                                                        \
+  extern "C++" inline auto hide_##name(Name* x) -> wasm_##name##_t* {   \
+    return static_cast<wasm_##name##_t*>(x);                            \
+  }                                                                     \
+  extern "C++" inline auto hide_##name(const Name* x)                   \
+      -> const wasm_##name##_t* {                                       \
+    return static_cast<const wasm_##name##_t*>(x);                      \
+  }                                                                     \
+  extern "C++" inline auto reveal_##name(wasm_##name##_t* x) -> Name* { \
+    return x;                                                           \
+  }                                                                     \
+  extern "C++" inline auto reveal_##name(const wasm_##name##_t* x)      \
+      -> const Name* {                                                  \
+    return x;                                                           \
+  }                                                                     \
+  extern "C++" inline auto get_##name(wasm::own<Name>& x)               \
+      -> wasm_##name##_t* {                                             \
+    return hide_##name(x.get());                                        \
+  }                                                                     \
+  extern "C++" inline auto get_##name(const wasm::own<Name>& x)         \
+      -> const wasm_##name##_t* {                                       \
+    return hide_##name(x.get());                                        \
+  }                                                                     \
+  extern "C++" inline auto release_##name(wasm::own<Name>&& x)          \
+      -> wasm_##name##_t* {                                             \
+    return hide_##name(x.release());                                    \
+  }                                                                     \
+  extern "C++" inline auto adopt_##name(wasm_##name##_t* x)             \
+      -> wasm::own<Name> {                                              \
+    return make_own(x);                                                 \
   }
 
 // Vectors
@@ -2636,15 +2641,6 @@ struct borrowed_vec {
       ->vec<Name> {                                                            \
     return vec<Name>::adopt(v->size, reveal_##name##_vec(v->data));            \
   }                                                                            \
-  extern "C++" inline auto adopt_##name##_vec(const wasm_##name##_vec_t* v)    \
-      ->const vec<Name> {                                                      \
-    return vec<Name>::adopt(v->size, reveal_##name##_vec(v->data));            \
-  }                                                                            \
-  extern "C++" inline auto borrow_##name##_vec(const wasm_##name##_vec_t* v)   \
-      ->borrowed_vec<vec<Name>::elem_type> {                                   \
-    return borrowed_vec<vec<Name>::elem_type>(                                 \
-        vec<Name>::adopt(v->size, reveal_##name##_vec(v->data)));              \
-  }                                                                            \
                                                                                \
   void wasm_##name##_vec_new_uninitialized(wasm_##name##_vec_t* out,           \
                                            size_t size) {                      \
@@ -2663,6 +2659,15 @@ struct borrowed_vec {
   WASM_DEFINE_VEC_BASE(name, Name,                                            \
                        wasm::vec, ) /* NOLINT(whitespace/parens) */           \
                                                                               \
+  extern "C++" inline auto borrow_##name##_vec(const wasm_##name##_vec_t* v)  \
+      -> borrowed_vec<wasm::vec<Name>::elem_type> {                           \
+    static_assert(std::is_trivially_destructible_v<Name>,                     \
+                  "borrow_*_vec requires trivially destructible elements to " \
+                  "avoid std::unique_ptr<T[]> array-cookie reads");           \
+    return borrowed_vec<wasm::vec<Name>::elem_type>(                          \
+        wasm::vec<Name>::adopt(v->size, reveal_##name##_vec(v->data)));       \
+  }                                                                           \
+                                                                              \
   void wasm_##name##_vec_new(wasm_##name##_vec_t* out, size_t size,           \
                              const wasm_##name##_t data[]) {                  \
     auto v2 = wasm::vec<Name>::make_uninitialized(size);                      \
@@ -2672,31 +2677,31 @@ struct borrowed_vec {
     *out = release_##name##_vec(std::move(v2));                               \
   }                                                                           \
                                                                               \
-  WASM_API_EXTERN void wasm_##name##_vec_copy(wasm_##name##_vec_t* out,       \
-                                              const wasm_##name##_vec_t* v) { \
+  void wasm_##name##_vec_copy(wasm_##name##_vec_t* out,                       \
+                              const wasm_##name##_vec_t* v) {                 \
     wasm_##name##_vec_new(out, v->size, v->data);                             \
   }
 
 // Vectors that own their elements
-#define WASM_DEFINE_VEC_OWN(name, Name)                                       \
-  WASM_DEFINE_VEC_BASE(name, Name, wasm::ownvec, *)                           \
-                                                                              \
-  void wasm_##name##_vec_new(wasm_##name##_vec_t* out, size_t size,           \
-                             wasm_##name##_t* const data[]) {                 \
-    auto v2 = wasm::ownvec<Name>::make_uninitialized(size);                   \
-    for (size_t i = 0; i < v2.size(); ++i) {                                  \
-      v2[i] = adopt_##name(data[i]);                                          \
-    }                                                                         \
-    *out = release_##name##_vec(std::move(v2));                               \
-  }                                                                           \
-                                                                              \
-  WASM_API_EXTERN void wasm_##name##_vec_copy(wasm_##name##_vec_t* out,       \
-                                              const wasm_##name##_vec_t* v) { \
-    auto v2 = wasm::ownvec<Name>::make_uninitialized(v->size);                \
-    for (size_t i = 0; i < v2.size(); ++i) {                                  \
-      v2[i] = adopt_##name(wasm_##name##_copy(v->data[i]));                   \
-    }                                                                         \
-    *out = release_##name##_vec(std::move(v2));                               \
+#define WASM_DEFINE_VEC_OWN(name, Name)                             \
+  WASM_DEFINE_VEC_BASE(name, Name, wasm::ownvec, *)                 \
+                                                                    \
+  void wasm_##name##_vec_new(wasm_##name##_vec_t* out, size_t size, \
+                             wasm_##name##_t* const data[]) {       \
+    auto v2 = wasm::ownvec<Name>::make_uninitialized(size);         \
+    for (size_t i = 0; i < v2.size(); ++i) {                        \
+      v2[i] = adopt_##name(data[i]);                                \
+    }                                                               \
+    *out = release_##name##_vec(std::move(v2));                     \
+  }                                                                 \
+                                                                    \
+  void wasm_##name##_vec_copy(wasm_##name##_vec_t* out,             \
+                              const wasm_##name##_vec_t* v) {       \
+    auto v2 = wasm::ownvec<Name>::make_uninitialized(v->size);      \
+    for (size_t i = 0; i < v2.size(); ++i) {                        \
+      v2[i] = adopt_##name(wasm_##name##_copy(v->data[i]));         \
+    }                                                               \
+    *out = release_##name##_vec(std::move(v2));                     \
   }
 
 extern "C++" {
@@ -2785,13 +2790,12 @@ extern "C++" inline auto reveal_externkind(wasm_externkind_t kind)
 
 // Generic
 
-#define WASM_DEFINE_TYPE(name, Name)                   \
-  WASM_DEFINE_OWN(name, Name)                          \
-  WASM_DEFINE_VEC_OWN(name, Name)                      \
-                                                       \
-  WASM_API_EXTERN wasm_##name##_t* wasm_##name##_copy( \
-      const wasm_##name##_t* t) {                      \
-    return release_##name(t->copy());                  \
+#define WASM_DEFINE_TYPE(name, Name)                              \
+  WASM_DEFINE_OWN(name, Name)                                     \
+  WASM_DEFINE_VEC_OWN(name, Name)                                 \
+                                                                  \
+  wasm_##name##_t* wasm_##name##_copy(const wasm_##name##_t* t) { \
+    return release_##name(t->copy());                             \
   }
 
 // Value Types
@@ -3165,6 +3169,29 @@ inline auto borrow_val(const wasm_val_t* v) -> borrowed_val {
   return borrowed_val(std::move(v2));
 }
 
+// Copies a caller-borrowed wasm_val_vec_t into a new[]-allocated
+// wasm::vec<wasm::Val> without taking ownership of any Ref elements. Wrapping
+// a caller-owned C array (such as WASM_ARRAY_VEC on the stack) directly in
+// wasm::vec<wasm::Val>'s std::unique_ptr<wasm::Val[]> is invalid because
+// wasm::Val has a non-trivial destructor, so libc++ hardened operator[] reads
+// a nonexistent Itanium ABI array cookie before the array.
+struct borrowed_val_vec {
+  wasm::vec<wasm::Val> it;
+  explicit borrowed_val_vec(const wasm_val_vec_t* v)
+      : it(wasm::vec<wasm::Val>::make_uninitialized(v->size)) {
+    for (size_t i = 0; i < it.size(); ++i) {
+      it[i] = adopt_val(v->data[i]);
+    }
+  }
+  borrowed_val_vec(const borrowed_val_vec&) = delete;
+  borrowed_val_vec& operator=(const borrowed_val_vec&) = delete;
+  ~borrowed_val_vec() {
+    for (size_t i = 0; i < it.size(); ++i) {
+      if (it[i].is_ref()) it[i].release_ref().release();
+    }
+  }
+};
+
 }  // extern "C++"
 
 WASM_DEFINE_VEC_BASE(val, wasm::Val, wasm::vec, )
@@ -3182,7 +3209,7 @@ void wasm_val_vec_copy(wasm_val_vec_t* out, const wasm_val_vec_t* v) {
   auto v2 = wasm::vec<wasm::Val>::make_uninitialized(v->size);
   for (size_t i = 0; i < v2.size(); ++i) {
     wasm_val_t val;
-    wasm_val_copy(&v->data[i], &val);
+    wasm_val_copy(&val, &v->data[i]);
     v2[i] = adopt_val(val);
   }
   *out = release_val_vec(std::move(v2));
@@ -3362,14 +3389,17 @@ size_t wasm_func_result_arity(const wasm_func_t* func) {
   return func->result_arity();
 }
 
-WASM_API_EXTERN wasm_trap_t* wasm_func_call(const wasm_func_t* func,
-                                            const wasm_val_vec_t* args,
-                                            wasm_val_vec_t* results) {
-  auto v8_results = adopt_val_vec(results);
-  auto ret = release_trap(func->call(adopt_val_vec(args), v8_results));
-  *results = release_val_vec(std::move(v8_results));
-
-  return ret;
+wasm_trap_t* wasm_func_call(const wasm_func_t* func, const wasm_val_vec_t* args,
+                            wasm_val_vec_t* results) {
+  borrowed_val_vec v8_args(args);
+  auto v8_results = wasm::vec<wasm::Val>::make_uninitialized(results->size);
+  wasm_trap_t* trap = release_trap(func->call(v8_args.it, v8_results));
+  if (!trap) {
+    for (size_t i = 0; i < v8_results.size(); ++i) {
+      results->data[i] = release_val(std::move(v8_results[i]));
+    }
+  }
+  return trap;
 }
 
 // Global Instances
@@ -3524,9 +3554,10 @@ const wasm_memory_t* wasm_extern_as_memory_const(
 
 WASM_DEFINE_REF(instance, wasm::Instance)
 
-WASM_API_EXTERN wasm_instance_t* wasm_instance_new(
-    wasm_store_t* store, const wasm_module_t* module,
-    const wasm_extern_vec_t* imports, wasm_trap_t** trap) {
+wasm_instance_t* wasm_instance_new(wasm_store_t* store,
+                                   const wasm_module_t* module,
+                                   const wasm_extern_vec_t* imports,
+                                   wasm_trap_t** trap) {
   wasm::own<wasm::Trap> error;
 
   size_t size = 0;
