@@ -87,23 +87,34 @@ void StackGuard::SetStackLimitForStackSwitching(uintptr_t limit) {
 }
 
 #ifdef USE_SIMULATOR
-void StackGuard::AdjustStackLimitForSimulator() {
-  ExecutionAccess access(isolate_);
-  uintptr_t climit = thread_local_.real_climit_;
-  // If the current limits are special (e.g. due to a pending interrupt) then
-  // leave them alone.
-  uintptr_t jslimit = SimulatorStack::JsLimitFromCLimit(isolate_, climit);
-  if (thread_local_.jslimit() == thread_local_.real_jslimit_) {
-    thread_local_.set_jslimit(jslimit);
+bool StackGuard::AdjustStackLimitForSimulator() {
+  if (V8_LIKELY(base::Stack::GetCurrentStackPosition() >=
+                thread_local_.real_climit_)) {
+    return false;
   }
+  ExecutionAccess access(isolate_);
+  // If the current limit is already special (e.g. due to a pending interrupt or
+  // an enclosing simulator call) then leave it alone.
+  if (thread_local_.jslimit() == thread_local_.real_jslimit_) {
+    // Use kInterruptLimit rather than the simulator stack pointer to preserve
+    // the invariant that jslimit_ is always either real_jslimit_ or
+    // kInterruptLimit (assumed by lock-free CAS updates during Wasm stack
+    // switching).
+    thread_local_.set_jslimit(kInterruptLimit);
+    return true;
+  }
+  DCHECK_EQ(thread_local_.jslimit(), kInterruptLimit);
+  return false;
 }
 
 void StackGuard::ResetStackLimitForSimulator() {
   ExecutionAccess access(isolate_);
   // If the current limits are special due to a pending interrupt then
   // leave them alone.
-  if (thread_local_.jslimit() != kInterruptLimit) {
+  if (!has_pending_interrupts(access)) {
     thread_local_.set_jslimit(thread_local_.real_jslimit_);
+  } else {
+    DCHECK_EQ(thread_local_.jslimit(), kInterruptLimit);
   }
 }
 #endif

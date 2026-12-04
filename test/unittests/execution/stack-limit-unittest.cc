@@ -112,6 +112,82 @@ TEST_F(StackLimitTest, StackLimitCheckGapUnderflow) {
   EXPECT_TRUE(check.JsHasOverflowed(kMaxPtr));
 }
 
+#ifdef USE_SIMULATOR
+namespace {
+
+V8_NOINLINE void RunBelowCLimit(StackGuard* stack_guard,
+                                uintptr_t expected_real_jslimit,
+                                uintptr_t secondary_limit, int depth) {
+  volatile uintptr_t sp = GetCurrentStackPosition();
+  if (sp >= stack_guard->real_climit()) {
+    ASSERT_LT(depth, 1024);
+    RunBelowCLimit(stack_guard, expected_real_jslimit, secondary_limit,
+                   depth + 1);
+    // Prevent tail-call optimization so C stack frames accumulate.
+    sp = GetCurrentStackPosition();
+    USE(sp);
+    return;
+  }
+
+  ASSERT_EQ(stack_guard->jslimit(), expected_real_jslimit);
+
+  {
+    StackGuard::AdjustStackLimitForSimulatorScope outer_scope(stack_guard);
+    EXPECT_NE(stack_guard->jslimit(), expected_real_jslimit);
+    EXPECT_EQ(stack_guard->real_jslimit(), expected_real_jslimit);
+
+    // Exiting a nested simulator scope must not clear the adjustment while
+    // the enclosing scope is still active.
+    {
+      StackGuard::AdjustStackLimitForSimulatorScope inner_scope(stack_guard);
+      EXPECT_NE(stack_guard->jslimit(), expected_real_jslimit);
+    }
+    EXPECT_NE(stack_guard->jslimit(), expected_real_jslimit);
+
+    // Wasm stack switching while inside the adjusted scope must update
+    // real_jslimit_ and leave jslimit_ at kInterruptLimit without tripping
+    // the DCHECK.
+    stack_guard->SetStackLimitForStackSwitching(secondary_limit);
+    EXPECT_EQ(stack_guard->real_jslimit(), secondary_limit);
+    EXPECT_NE(stack_guard->jslimit(), secondary_limit);
+
+    stack_guard->SetStackLimitForStackSwitching(expected_real_jslimit);
+    EXPECT_EQ(stack_guard->real_jslimit(), expected_real_jslimit);
+  }
+
+  // Exiting the outer scope without pending interrupts restores jslimit_.
+  EXPECT_EQ(stack_guard->jslimit(), expected_real_jslimit);
+
+  // A real interrupt requested inside the scope must remain active after exit.
+  {
+    StackGuard::AdjustStackLimitForSimulatorScope scope(stack_guard);
+    stack_guard->RequestApiInterrupt();
+  }
+  EXPECT_NE(stack_guard->jslimit(), expected_real_jslimit);
+  stack_guard->ClearApiInterrupt();
+  EXPECT_EQ(stack_guard->jslimit(), expected_real_jslimit);
+}
+
+}  // namespace
+
+TEST_F(StackLimitTest, AdjustStackLimitForSimulatorScope) {
+  Isolate* isolate = i_isolate();
+  ScopedStackLimit stack_limit(isolate);
+  StackGuard* stack_guard = isolate->stack_guard();
+
+  const uintptr_t sp = GetCurrentStackPosition();
+  ASSERT_GT(sp, static_cast<uintptr_t>(4 * KB));
+  const uintptr_t tight_climit =
+      std::max(stack_guard->real_climit(), sp - 2 * KB);
+  ASSERT_GT(sp, tight_climit);
+  stack_limit.SetLimit(tight_climit);
+
+  const uintptr_t original_jslimit = stack_guard->real_jslimit();
+  const uintptr_t fake_secondary_limit = original_jslimit + 4 * KB;
+  RunBelowCLimit(stack_guard, original_jslimit, fake_secondary_limit, 0);
+}
+#endif  // USE_SIMULATOR
+
 #ifdef V8_TEST_LOW_STACK_UNDERFLOW
 
 namespace {

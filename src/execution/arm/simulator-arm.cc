@@ -6351,7 +6351,8 @@ void Simulator::Execute() {
 
 void Simulator::CallInternal(Address entry) {
   // Adjust JS-based stack limit to C-based stack limit.
-  isolate_->stack_guard()->AdjustStackLimitForSimulator();
+  StackGuard::AdjustStackLimitForSimulatorScope adjust_stack_limit(
+      isolate_->stack_guard());
 
   // Prepare to execute the code at entry
   set_register(pc, static_cast<int32_t>(entry));

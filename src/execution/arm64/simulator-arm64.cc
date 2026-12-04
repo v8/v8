@@ -200,7 +200,8 @@ int PopLowestIndexAsCode(CPURegList* list) {
 
 void Simulator::CheckPCSComplianceAndRun() {
   // Adjust JS-based stack limit to C-based stack limit.
-  isolate_->stack_guard()->AdjustStackLimitForSimulator();
+  StackGuard::AdjustStackLimitForSimulatorScope adjust_stack_limit(
+      isolate_->stack_guard());
 
 #ifdef DEBUG
   DCHECK_EQ(kNumberOfCalleeSavedRegisters, kCalleeSaved.Count());
