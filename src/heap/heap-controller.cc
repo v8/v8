@@ -15,12 +15,6 @@ namespace v8 {
 namespace internal {
 namespace {
 
-size_t MaximumGlobalMemorySizeFromV8Size(size_t v8_limit) {
-  return base::saturated_cast<size_t>(
-      static_cast<uint64_t>(v8_limit) *
-      v8_flags.maximum_global_heap_limit_factor);
-}
-
 double SqrtAllocationLimitFactorFromGrowingMode(
     Heap::HeapGrowingMode growing_mode) {
   switch (growing_mode) {
@@ -419,9 +413,7 @@ void HeapLimits::SetMaximumSize(size_t max_old_generation_size) {
   max_old_generation_size_.store(max_old_generation_size,
                                  std::memory_order_relaxed);
   max_global_memory_size_.store(
-      v8_flags.enforce_global_heap_limit
-          ? MaximumGlobalMemorySizeFromV8Size(max_old_generation_size)
-          : GlobalMemorySizeFromV8Size(max_old_generation_size),
+      GlobalMemorySizeFromV8Size(max_old_generation_size),
       std::memory_order_relaxed);
 }
 

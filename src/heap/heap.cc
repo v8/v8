@@ -1271,7 +1271,6 @@ void Heap::CollectAllAvailableGarbage(GarbageCollectionReason gc_reason) {
 
   CheckHeapLimitReached();
   CheckIneffectiveMarkCompact(OldGenerationConsumedBytes(),
-                              GlobalConsumedBytes(),
                               tracer()->AverageMarkCompactMutatorUtilization());
 
   CompleteArrayBufferSweeping();
@@ -1544,18 +1543,14 @@ void Heap::CollectGarbage(
   if (collector == GarbageCollector::MARK_COMPACTOR) {
     if (check_ineffective_mark_compact) {
       CheckIneffectiveMarkCompact(
-          OldGenerationConsumedBytes(), GlobalConsumedBytes(),
+          OldGenerationConsumedBytes(),
           tracer()->AverageMarkCompactMutatorUtilization());
     }
     current_gc_flags_ = GCFlag::kNoFlags;
   }
 }
 
-bool Heap::ReachedHeapLimit() {
-  return !CanExpandOldGeneration(0) ||
-         (v8_flags.enforce_global_heap_limit &&
-          GlobalConsumedBytes() >= limits()->max_global_memory_size());
-}
+bool Heap::ReachedHeapLimit() { return !CanExpandOldGeneration(0); }
 
 bool Heap::HasConsecutiveIneffectiveMarkCompact() const {
   return consecutive_ineffective_mark_compacts_.load(
@@ -3177,16 +3172,9 @@ size_t Heap::GlobalSpaceAvailable() {
 }
 
 bool Heap::IsIneffectiveMarkCompact(size_t old_generation_size,
-                                    size_t global_size,
                                     double mutator_utilization) {
-  bool high_heap_ratio =
-      (old_generation_size >= v8_flags.ineffective_gc_size_threshold *
-                                  limits()->max_old_generation_size());
-  if (v8_flags.enforce_global_heap_limit) {
-    high_heap_ratio |= (global_size >= v8_flags.ineffective_gc_size_threshold *
-                                           limits()->max_global_memory_size());
-  }
-  return high_heap_ratio &&
+  return old_generation_size >= v8_flags.ineffective_gc_size_threshold *
+                                    limits()->max_old_generation_size() &&
          mutator_utilization <
              v8_flags.ineffective_gc_mutator_utilization_threshold;
 }
@@ -3196,11 +3184,9 @@ static constexpr int kMaxConsecutiveIneffectiveMarkCompacts = 4;
 }
 
 void Heap::CheckIneffectiveMarkCompact(size_t old_generation_size,
-                                       size_t global_size,
                                        double mutator_utilization) {
   if (!v8_flags.detect_ineffective_gcs_near_heap_limit) return;
-  if (!IsIneffectiveMarkCompact(old_generation_size, global_size,
-                                mutator_utilization)) {
+  if (!IsIneffectiveMarkCompact(old_generation_size, mutator_utilization)) {
     consecutive_ineffective_mark_compacts_ = 0;
     return;
   }

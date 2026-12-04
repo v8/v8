@@ -2650,13 +2650,6 @@ DEFINE_BOOL(parallel_gc_clearing, true,
             "use parallel threads to clear weak refs in the atomic pause.")
 DEFINE_BOOL(detect_ineffective_gcs_near_heap_limit, true,
             "trigger out-of-memory failure to avoid GC storm near heap limit")
-DEFINE_BOOL(
-    enforce_global_heap_limit, false,
-    "Enforce global size by causing an out-of-memory failure above heap limit")
-// Since the maximum v8_limit is 4Gb, this aligns with
-// ArrayBuffer::kMaxByteLength.
-DEFINE_INT(maximum_global_heap_limit_factor, 8,
-           "Ratio from v8 to global maximum heap size")
 DEFINE_FLOAT(
     ineffective_gc_size_threshold, 0.95,
     "Threshold on heap size to trigger out-of-memory failure near heap limit.")
