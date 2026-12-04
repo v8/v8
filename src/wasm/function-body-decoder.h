@@ -68,8 +68,7 @@ V8_EXPORT_PRIVATE bool ValidateAndDecodeLocalDeclsForTesting(
     Zone* zone);
 
 V8_EXPORT_PRIVATE BitVector* AnalyzeLoopAssignmentForTesting(
-    Zone* zone, uint32_t num_locals, const uint8_t* start, const uint8_t* end,
-    bool* loop_is_innermost);
+    Zone* zone, uint32_t num_locals, const uint8_t* start, const uint8_t* end);
 
 // Computes the length of the opcode at the given address.
 V8_EXPORT_PRIVATE unsigned OpcodeLength(const uint8_t* pc, const uint8_t* end);

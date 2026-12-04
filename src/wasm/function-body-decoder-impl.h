@@ -2026,29 +2026,21 @@ class WasmDecoder : public Decoder {
     wasm::DecodeError<ValidationTag>(this, std::forward<Args>(args)...);
   }
 
-  // Returns a BitVector of length {locals_count + 1} representing the set of
-  // variables that are assigned in the loop starting at {pc}. The additional
-  // position at the end of the vector represents possible assignments to
-  // the instance cache.
+  // Returns a BitVector of length {locals_count} representing the set of
+  // locals that are assigned in the loop starting at {pc}.
   static BitVector* AnalyzeLoopAssignment(WasmDecoder* decoder,
                                           const uint8_t* pc,
-                                          uint32_t locals_count, Zone* zone,
-                                          bool* loop_is_innermost = nullptr) {
+                                          uint32_t locals_count, Zone* zone) {
     if (pc >= decoder->end()) return nullptr;
     if (*pc != kExprLoop) return nullptr;
-    // The number of locals_count is augmented by 1 so that the 'locals_count'
-    // index can be used to track the instance cache.
-    BitVector* assigned = zone->New<BitVector>(locals_count + 1, zone);
+    BitVector* assigned = zone->New<BitVector>(locals_count, zone);
     int depth = -1;  // We will increment the depth to 0 when we decode the
                      // starting 'loop' opcode.
-    if (loop_is_innermost) *loop_is_innermost = true;
     // Iteratively process all AST nodes nested inside the loop.
     while (pc < decoder->end() && VALIDATE(decoder->ok())) {
       WasmOpcode opcode = static_cast<WasmOpcode>(*pc);
       switch (opcode) {
         case kExprLoop:
-          if (loop_is_innermost && depth >= 0) *loop_is_innermost = false;
-          [[fallthrough]];
         case kExprIf:
         case kExprBlock:
         case kExprTry:
@@ -2062,13 +2054,6 @@ class WasmDecoder : public Decoder {
           if (imm.index < locals_count) assigned->Add(imm.index);
           break;
         }
-        case kExprMemoryGrow:
-        case kExprCallFunction:
-        case kExprCallIndirect:
-        case kExprCallRef:
-          // Add instance cache to the assigned set.
-          assigned->Add(locals_count);
-          break;
         case kExprEnd:
           depth--;
           break;

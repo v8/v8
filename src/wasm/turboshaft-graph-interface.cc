@@ -528,14 +528,11 @@ class TurboshaftGraphBuildingInterface
     __ Goto(loop);
     __ Bind(loop);
 
-    bool can_be_innermost = false;  // unused
     BitVector* assigned = WasmDecoder<ValidationTag>::AnalyzeLoopAssignment(
-        decoder, decoder->pc(), decoder->num_locals(), decoder->zone(),
-        &can_be_innermost);
+        decoder, decoder->pc(), decoder->num_locals(), decoder->zone());
     block->assigned = assigned;
 
-    for (uint32_t i = 0; i < decoder->num_locals(); i++) {
-      if (!assigned->Contains(i)) continue;
+    for (int i : *assigned) {
       OpIndex phi = __ PendingLoopPhi(
           ssa_env_[i], RepresentationFor(decoder->local_type(i)));
       ssa_env_[i] = phi;
@@ -858,8 +855,6 @@ class TurboshaftGraphBuildingInterface
           }
           for (auto it = block->assigned->begin(); it != block->assigned->end();
                ++it, ++to) {
-            // The last bit represents the instance cache.
-            if (*it == static_cast<int>(ssa_env_.size())) break;
             PendingLoopPhiOp& pending_phi = to->Cast<PendingLoopPhiOp>();
             OpIndex replaced = __ output_graph().Index(*to);
             __ output_graph().Replace<compiler::turboshaft::PhiOp>(

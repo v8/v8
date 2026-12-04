@@ -548,8 +548,7 @@ bool CheckHardwareSupportsSimd() { return CpuFeatures::SupportsSimd128(); }
 
 BitVector* AnalyzeLoopAssignmentForTesting(Zone* zone, uint32_t num_locals,
                                            const uint8_t* start,
-                                           const uint8_t* end,
-                                           bool* loop_is_innermost) {
+                                           const uint8_t* end) {
   WasmEnabledFeatures no_features = WasmEnabledFeatures::None();
   WasmDetectedFeatures unused_detected_features;
   // TODO(14616): Extend this to shared functions.
@@ -557,7 +556,7 @@ BitVector* AnalyzeLoopAssignmentForTesting(Zone* zone, uint32_t num_locals,
                                                   &unused_detected_features,
                                                   nullptr, start, end, 0);
   return WasmDecoder<Decoder::FullValidationTag>::AnalyzeLoopAssignment(
-      &decoder, start, num_locals, zone, loop_is_innermost);
+      &decoder, start, num_locals, zone);
 }
 
 }  // namespace wasm
