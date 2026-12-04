@@ -2122,19 +2122,30 @@ ProcessResult MaglevGraphOptimizer::VisitLoadTaggedField(
       }
     }
   }
+  auto record_and_replace = [&](ValueNode* replacement) {
+    // Keep the field's known type and map when dropping the load, or abort if
+    // this unreachable path contradicts what we already know.
+    if (reducer_
+            .RecordTypeAndStableMap(replacement, node->type(),
+                                    node->stable_field_map())
+            .IsDoneWithAbort()) {
+      return ProcessResult::kTruncateBlock;
+    }
+    return ReplaceWith(replacement);
+  };
   if (node->offset() == offsetof(JSFunction, feedback_cell_)) {
     // TODO(victorgomes): Fold loads of immutable VirtualObject fields.
     if (auto* alloc = node->input_node(0)->TryCast<InlinedAllocation>();
         alloc != nullptr &&
         alloc->object()->object_type() == vobj::ObjectType::kJSFunction) {
-      return ReplaceWith(
+      return record_and_replace(
           alloc->object()->get(offsetof(JSFunction, feedback_cell_)));
     }
     if (auto input = node->input_node(0)->TryCast<FastCreateClosure>()) {
-      return ReplaceWith(reducer_.GetConstant(input->feedback_cell()));
+      return record_and_replace(reducer_.GetConstant(input->feedback_cell()));
     }
     if (auto input = node->input_node(0)->TryCast<CreateClosure>()) {
-      return ReplaceWith(reducer_.GetConstant(input->feedback_cell()));
+      return record_and_replace(reducer_.GetConstant(input->feedback_cell()));
     }
   }
   if (node->offset() == offsetof(JSFunction, context_)) {
@@ -2146,29 +2157,22 @@ ProcessResult MaglevGraphOptimizer::VisitLoadTaggedField(
         if (auto* ctx_alloc = ctx->TryCast<InlinedAllocation>();
             ctx_alloc == nullptr || !ctx_alloc->HasBeenAnalysed() ||
             !ctx_alloc->HasBeenElided()) {
-          return ReplaceWith(ctx);
+          return record_and_replace(ctx);
         }
       }
     }
     if (auto input = node->input_node(0)->TryCast<FastCreateClosure>()) {
-      return ReplaceWith(input->ContextInput().node());
+      return record_and_replace(input->ContextInput().node());
     }
     if (auto input = node->input_node(0)->TryCast<CreateClosure>()) {
-      return ReplaceWith(input->ContextInput().node());
+      return record_and_replace(input->ContextInput().node());
     }
   }
   if (!node->property_key().is_none()) {
     if (ValueNode* cached = known_node_aspects().TryFindLoadedProperty(
             node->ValueInput().node(), node->property_key(),
             node->constness())) {
-      // Preserve the static field type from `node` on `cached` (or abort on
-      // contradiction in dead code) before dropping the load.
-      if (node->type() != NodeType::kUnknown) {
-        if (reducer_.RecordType(cached, node->type()).IsDoneWithAbort()) {
-          return ProcessResult::kTruncateBlock;
-        }
-      }
-      return ReplaceWith(cached);
+      return record_and_replace(cached);
     }
   }
   return ProcessResult::kContinue;

@@ -606,19 +606,70 @@ std::optional<ValueNode*> MaglevReducer<BaseT>::TryGetConstantAlternative(
 }
 
 template <typename BaseT>
+ReduceResult MaglevReducer<BaseT>::RecordTypeAndStableMap(
+    ValueNode* value, NodeType type,
+    compiler::OptionalMapRef stable_field_map) {
+  DCHECK(!value->Is<VirtualObject>());
+  DCHECK_IMPLIES(stable_field_map.has_value(),
+                 stable_field_map.value().IsJSReceiverMap());
+  DCHECK_IMPLIES(stable_field_map.has_value(),
+                 stable_field_map.value().is_stable());
+  DCHECK_IMPLIES(stable_field_map.has_value(),
+                 type == StaticTypeForMap(stable_field_map.value(), broker()));
+  if (stable_field_map.has_value()) {
+    compiler::ZoneRefSet<Map> maps(stable_field_map.value());
+    KnownMapsMerger<compiler::ZoneRefSet<Map>> merger(broker(), zone(), maps);
+    merger.IntersectWithKnownNodeAspects(value, known_node_aspects());
+    if (merger.intersect_set().is_empty() ||
+        !merger.UpdateKnownNodeAspects(value, known_node_aspects())) {
+      return BuildAbort(AbortReason::kUnreachable);
+    }
+    if (is_turbolev() && !merger.known_maps_are_subset_of_requested_maps()) {
+      RETURN_IF_ABORT(AddNewNode<AssumeMap>({value}, maps));
+    }
+    broker()->dependencies()->DependOnStableMap(stable_field_map.value());
+  } else if (type != NodeType::kUnknown) {
+    RETURN_IF_ABORT(RecordType(value, type));
+  }
+  return ReduceResult::Done();
+}
+
+template <typename BaseT>
 ReduceResult MaglevReducer<BaseT>::BuildLoadTaggedField(
     ValueNode* object, uint32_t offset, NodeType type,
     PropertyConstness constness, PropertyKey key, IsArrayLength is_array_length,
     compiler::OptionalMapRef stable_field_map) {
+  DCHECK_IMPLIES(stable_field_map.has_value(),
+                 stable_field_map.value().IsJSReceiverMap());
+  DCHECK_IMPLIES(stable_field_map.has_value(),
+                 stable_field_map.value().is_stable());
+  DCHECK_IMPLIES(stable_field_map.has_value(),
+                 type == StaticTypeForMap(stable_field_map.value(), broker()));
   if constexpr (ReducerBaseWithAllocationTracking<BaseT>) {
     if (std::optional<ValueNode*> val =
             base_->TryBuildLoadTaggedFieldFromAllocation(object, offset)) {
       DCHECK(!(*val)->is_conversion());
+      // Keep the field's known type and map before folding the load away. If an
+      // unstable allocation map was cleared, an unreachable check for a
+      // different map can read a kConstAfterInit header slot at the same
+      // offset, so `*val` may not match `type` or `stable_field_map`.
+      RETURN_IF_ABORT(RecordTypeAndStableMap(*val, type, stable_field_map));
       return *val;
     }
   }
-  return AddNewNode<LoadTaggedField>({object}, offset, type, constness, key,
-                                     is_array_length, stable_field_map);
+  ValueNode* load;
+  GET_VALUE_OR_ABORT(
+      load, AddNewNode<LoadTaggedField>({object}, offset, type, constness, key,
+                                        is_array_length, stable_field_map));
+  if (stable_field_map.has_value()) {
+    if (!GetOrCreateInfoFor(load)->SetPossibleMaps(
+            PossibleMaps{stable_field_map.value()}, false, type, broker(),
+            known_node_aspects())) {
+      return BuildAbort(AbortReason::kUnreachable);
+    }
+    broker()->dependencies()->DependOnStableMap(stable_field_map.value());
+  }
+  return load;
 }
 
 template <typename BaseT>
@@ -6624,7 +6675,7 @@ VirtualObject* MaglevReducer<BaseT>::CreateJSArrayIterator(
   vobj->set(offsetof(JSArrayIterator, iterated_object_), iterated_object);
   vobj->set(offsetof(JSArrayIterator, next_index_), GetInt32Constant(0));
   vobj->set(offsetof(JSArrayIterator, kind_),
-            GetInt32Constant(static_cast<int>(kind)));
+            GetSmiConstant(static_cast<int>(kind)));
   return vobj;
 }
 

@@ -1866,6 +1866,12 @@ class MaglevReducer {
     CHECK(result.IsDoneWithoutAbort());
   }
 
+  // Records `type` and an optional stable JSReceiver map on `value` (emitting
+  // AssumeType/AssumeMap for Turbolev), or aborts on a contradiction.
+  ReduceResult RecordTypeAndStableMap(
+      ValueNode* value, NodeType type,
+      compiler::OptionalMapRef stable_field_map);
+
   bool IsEmptyNodeType(NodeType type) {
     return v8::internal::maglev::IsEmptyNodeType(type);
   }

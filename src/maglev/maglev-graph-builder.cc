@@ -4277,21 +4277,8 @@ ReduceResult MaglevGraphBuilder::BuildLoadField(
                                   AccessInfoGuaranteedConst(access_info), name,
                                   IsArrayLength::kNo, stable_field_map));
 
-  // Insert the static field information: the type for every access, and the
-  // map identity when the field has a stable map.
-  if (stable_field_map.has_value()) {
-    DCHECK(stable_field_map.value().IsJSReceiverMap());
-    NodeInfo* known_info = GetOrCreateInfoFor(value);
-    if (!known_info->SetPossibleMaps(PossibleMaps{stable_field_map.value()},
-                                     false, node_type, broker(),
-                                     known_node_aspects())) {
-      return reducer_.BuildAbort(AbortReason::kUnreachable);
-    }
-    broker()->dependencies()->DependOnStableMap(stable_field_map.value());
-  } else if (known_node_aspects().EnsureType(broker(), value, node_type) ==
-             EnsureTypeResult::kContradiction) {
-    return reducer_.BuildAbort(AbortReason::kUnreachable);
-  }
+  ABORT_IF_EMPTY_TYPE(value);
+  DCHECK(NodeTypeIs(GetType(value), node_type));
   return value;
 }
 
@@ -8749,12 +8736,13 @@ MaybeReduceResult MaglevGraphBuilder::TryReduceArrayIteratorPrototypeNext(
         ValueNode* int32_index;
         GET_VALUE_OR_ABORT(int32_index, GetInt32(uint32_index));
         subgraph.set(is_done, GetBooleanConstant(false));
-        DCHECK(iterator->get(offsetof(JSArrayIterator, kind_))
-                   ->Is<Int32Constant>());
+        DCHECK(
+            iterator->get(offsetof(JSArrayIterator, kind_))->Is<SmiConstant>());
         IterationKind iteration_kind = static_cast<IterationKind>(
             iterator->get(offsetof(JSArrayIterator, kind_))
-                ->Cast<Int32Constant>()
-                ->value());
+                ->Cast<SmiConstant>()
+                ->value()
+                .value());
         if (iteration_kind == IterationKind::kKeys) {
           subgraph.set(ret_value, index);
         } else {
