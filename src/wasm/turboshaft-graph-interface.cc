@@ -3829,12 +3829,11 @@ class TurboshaftGraphBuildingInterface
     V<FixedArray> values_array = EncodeExceptionArray(decoder, imm, arg_values);
 
     // TODO(14616): Support shared tags.
-    V<TrustedFixedArray> instance_tags =
-        LOAD_IMMUTABLE_PROTECTED_INSTANCE_FIELD(
-            instance_cache_.trusted_instance_data(), TagsTable,
-            TrustedFixedArray);
+    V<FixedArray> instance_tags = LOAD_IMMUTABLE_INSTANCE_FIELD(
+        instance_cache_.trusted_instance_data(), TagsTable,
+        MemoryRepresentation::TaggedPointer());
     auto tag = V<WasmExceptionTag>::Cast(
-        __ LoadTrustedFixedArrayElement(instance_tags, imm.index));
+        __ LoadFixedArrayElement(instance_tags, imm.index));
 
     CallBuiltinThroughJumptable<BuiltinCallDescriptor::WasmThrow>(
         decoder, {tag, values_array, instance_cache_.trusted_instance_data()},
@@ -3868,12 +3867,11 @@ class TurboshaftGraphBuildingInterface
         CallBuiltinThroughJumptable<BuiltinCallDescriptor::WasmGetOwnProperty>(
             decoder, {block->exception, tag_symbol}));
     // TODO(14616): Support shared tags.
-    V<TrustedFixedArray> instance_tags =
-        LOAD_IMMUTABLE_PROTECTED_INSTANCE_FIELD(
-            instance_cache_.trusted_instance_data(), TagsTable,
-            TrustedFixedArray);
+    V<FixedArray> instance_tags = LOAD_IMMUTABLE_INSTANCE_FIELD(
+        instance_cache_.trusted_instance_data(), TagsTable,
+        MemoryRepresentation::TaggedPointer());
     auto expected_tag = V<WasmExceptionTag>::Cast(
-        __ LoadTrustedFixedArrayElement(instance_tags, imm.index));
+        __ LoadFixedArrayElement(instance_tags, imm.index));
     TSBlock* if_no_catch = NewBlockWithPhis(decoder, nullptr);
     SetupControlFlowEdge(decoder, if_no_catch);
 
@@ -4004,13 +4002,11 @@ class TurboshaftGraphBuildingInterface
         CallBuiltinThroughJumptable<BuiltinCallDescriptor::WasmGetOwnProperty>(
             decoder, {block->exception, tag_symbol}));
     // TODO(14616): Support shared tags.
-    V<TrustedFixedArray> instance_tags =
-        LOAD_IMMUTABLE_PROTECTED_INSTANCE_FIELD(
-            instance_cache_.trusted_instance_data(), TagsTable,
-            TrustedFixedArray);
-    auto expected_tag =
-        V<WasmExceptionTag>::Cast(__ LoadTrustedFixedArrayElement(
-            instance_tags, catch_case.maybe_tag.tag_imm.index));
+    V<FixedArray> instance_tags = LOAD_IMMUTABLE_INSTANCE_FIELD(
+        instance_cache_.trusted_instance_data(), TagsTable,
+        MemoryRepresentation::TaggedPointer());
+    auto expected_tag = V<WasmExceptionTag>::Cast(__ LoadFixedArrayElement(
+        instance_tags, catch_case.maybe_tag.tag_imm.index));
     TSBlock* if_no_catch = NewBlockWithPhis(decoder, nullptr);
     SetupControlFlowEdge(decoder, if_no_catch);
 
@@ -4328,12 +4324,11 @@ class TurboshaftGraphBuildingInterface
     auto [stack, asm_handlers] =
         PrepareResume(decoder, handlers, cont_ref, cont_imm);
     V<FixedArray> array = EncodeExceptionArray(decoder, exc_imm, args);
-    V<TrustedFixedArray> instance_tags =
-        LOAD_IMMUTABLE_PROTECTED_INSTANCE_FIELD(
-            instance_cache_.trusted_instance_data(), TagsTable,
-            TrustedFixedArray);
+    V<FixedArray> instance_tags = LOAD_IMMUTABLE_INSTANCE_FIELD(
+        instance_cache_.trusted_instance_data(), TagsTable,
+        MemoryRepresentation::TaggedPointer());
     V<WasmExceptionTag> tag = V<WasmExceptionTag>::Cast(
-        __ LoadTrustedFixedArrayElement(instance_tags, exc_imm.index));
+        __ LoadFixedArrayElement(instance_tags, exc_imm.index));
     current_resume_handlers_ = asm_handlers;
     asm_.set_effect_handlers_for_next_call(asm_handlers);
     V<WordPtr> result_buffer =

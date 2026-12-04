@@ -1214,7 +1214,7 @@ HandlerStackResult find_wasmfx_handler_stack(wasm::StackMemory* from,
       Tagged<WasmTrustedInstanceData> target_trusted_data =
           TrustedCast<WasmTrustedInstanceData>(trusted_instance_data_obj);
       const bool same_instance = target_trusted_data == caller_trusted_data;
-      std::optional<Tagged<TrustedFixedArray>> tags_table;
+      std::optional<Tagged<FixedArray>> tags_table;
       for (const wasm::EffectHandlerEntry& entry : effect_handlers) {
         if (entry.pc_offset != target_pc_offset) continue;
         if (entry.tag_and_kind.is_switch() != is_switch) continue;
@@ -1225,7 +1225,7 @@ HandlerStackResult find_wasmfx_handler_stack(wasm::StackMemory* from,
         } else {
           if (!wanted_tag.has_value()) {
             wanted_tag = caller_trusted_data->tags_table()->get(
-                static_cast<int>(tag_index));
+                static_cast<uint32_t>(tag_index));
           }
           if (!tags_table.has_value()) {
             tags_table = target_trusted_data->tags_table();
@@ -1236,10 +1236,10 @@ HandlerStackResult find_wasmfx_handler_stack(wasm::StackMemory* from,
               wasm_code->native_module()->module();
           DCHECK_EQ(target_module, target_trusted_data->module());
           // Verify that the suspender's and handler's canonical tag signatures
-          // match. WasmTagObject::canonical_type_index and WasmTagObject::tag_
-          // live in the sandbox and could be corrupted at import time to
-          // install the same tag identity under conflicting signatures, causing
-          // type confusion or OOB access on the raw off-heap arg_buffer.
+          // match. WasmTagObject::canonical_type_index, WasmTagObject::tag_,
+          // and tags_table live in the sandbox and could be corrupted to match
+          // a tag identity across conflicting signatures, causing type
+          // confusion or OOB access on the raw off-heap arg_buffer.
           SBXCHECK_EQ(caller_module->canonical_sig_id(
                           caller_module->tags[tag_index].sig_index),
                       target_module->canonical_sig_id(

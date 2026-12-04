@@ -1264,8 +1264,8 @@ Maybe<bool> InstanceBuilder::Build_Phase1(
   //--------------------------------------------------------------------------
   int tags_count = static_cast<int>(module_->tags.size());
   if (tags_count > 0) {
-    DirectHandle<TrustedFixedArray> tag_table =
-        isolate_->factory()->NewTrustedFixedArray(tags_count);
+    DirectHandle<FixedArray> tag_table =
+        isolate_->factory()->NewFixedArray(tags_count, AllocationType::kOld);
     trusted_data_->set_tags_table(*tag_table);
     tags_wrappers_.resize(tags_count);
   }
@@ -2232,7 +2232,7 @@ bool InstanceBuilder::ProcessImports() {
           return false;
         }
         Tagged<Object> tag = imported_tag->tag();
-        DCHECK_EQ(trusted_data_->tags_table()->get(import.index), Smi::zero());
+        DCHECK(IsUndefined(trusted_data_->tags_table()->get(import.index)));
         trusted_data_->tags_table()->set(import.index, tag);
         tags_wrappers_[import.index] = imported_tag;
         break;
@@ -2869,11 +2869,10 @@ void InstanceBuilder::LoadTableSegments() {
 }
 
 void InstanceBuilder::InitializeTags() {
-  DirectHandle<TrustedFixedArray> tags_table(trusted_data_->tags_table(),
-                                             isolate_);
+  DirectHandle<FixedArray> tags_table(trusted_data_->tags_table(), isolate_);
   const uint32_t tags_table_len = tags_table->length().value();
   for (uint32_t index = 0; index < tags_table_len; ++index) {
-    if (tags_table->get(index) != Smi::zero()) continue;
+    if (!IsUndefined(tags_table->get(index))) continue;
     DirectHandle<WasmExceptionTag> tag = WasmExceptionTag::New(isolate_, index);
     tags_table->set(index, *tag);
   }
