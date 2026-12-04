@@ -3815,6 +3815,9 @@ void Shell::ResetIsolateStateForReprl(Isolate* isolate) {
 
   ResetOnProfileEndListener(isolate);
   v8::debug::SetDebugDelegate(isolate, nullptr);
+#if V8_ENABLE_WEBASSEMBLY
+  v8::debug::LeaveDebuggingForIsolate(isolate);
+#endif  // V8_ENABLE_WEBASSEMBLY
 #ifdef V8_ENABLE_SPARKPLUG
   i_isolate->baseline_batch_compiler()->FlushForTesting();
 #endif  // V8_ENABLE_SPARKPLUG
