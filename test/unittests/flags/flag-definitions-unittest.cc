@@ -667,6 +667,33 @@ TEST_F(FlagDefinitionsTest, CodeCommentsIsDeveloperOnly) {
 }
 #endif  // V8_CODE_COMMENTS
 
+#ifdef ENABLE_GDB_JIT_INTERFACE
+TEST_F(FlagDefinitionsTest, GdbJitFlagsAreDeveloperOnly) {
+  {
+    SaveFlags save_flags;
+    v8_flags.gdbjit.Set(true);
+    FlagList::EnforceFlagImplications();
+    CHECK(v8_flags.gdbjit);
+    CHECK(v8_flags.developer_only_features);
+  }
+  {
+    SaveFlags save_flags;
+    const char* str =
+        "--fuzzing --disallow-developer-only-features --gdbjit --gdbjit-full "
+        "--gdbjit-dump --maglev-gdbjit --torque-dwarf";
+    CHECK_EQ(0, FlagList::SetFlagsFromString(str, strlen(str)));
+    FlagList::ResolveContradictionsWhenFuzzing();
+    FlagList::EnforceFlagImplications();
+    CHECK(v8_flags.disallow_developer_only_features);
+    CHECK(!v8_flags.gdbjit);
+    CHECK(!v8_flags.gdbjit_full);
+    CHECK(!v8_flags.gdbjit_dump);
+    CHECK(!v8_flags.maglev_gdbjit);
+    CHECK(!v8_flags.torque_dwarf);
+  }
+}
+#endif  // ENABLE_GDB_JIT_INTERFACE
+
 TEST_F(FlagDefinitionsTest, HeapSizeFlagsIgnoredInHash) {
   SaveFlags save_flags;
   const uint32_t base_hash = FlagList::Hash();

@@ -3889,13 +3889,14 @@ DEFINE_UNSAFE_FLAG(multi_mapped_mock_allocator,
 #define FLAG FLAG_READONLY
 #endif
 
-DEFINE_BOOL(gdbjit, false, "enable GDBJIT interface")
-DEFINE_BOOL(gdbjit_full, false, "enable GDBJIT interface for all code objects")
-DEFINE_BOOL(gdbjit_dump, false, "dump elf objects with debug info to disk")
+DEFINE_DEVELOPER_FLAG(gdbjit, "enable GDBJIT interface")
+DEFINE_DEVELOPER_FLAG(gdbjit_full,
+                      "enable GDBJIT interface for all code objects")
+DEFINE_DEVELOPER_FLAG(gdbjit_dump, "dump elf objects with debug info to disk")
 #ifdef ENABLE_GDB_JIT_INTERFACE
-DEFINE_BOOL(maglev_gdbjit, false, "enable GDBJIT line info for Maglev graph")
+DEFINE_DEVELOPER_FLAG(maglev_gdbjit, "enable GDBJIT line info for Maglev graph")
 #endif
-DEFINE_BOOL(torque_dwarf, false, "enable DWARF line info for Torque files")
+DEFINE_DEVELOPER_FLAG(torque_dwarf, "enable DWARF line info for Torque files")
 DEFINE_STRING(gdbjit_dump_filter, "",
               "dump only objects containing this substring")
 
