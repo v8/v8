@@ -8621,51 +8621,31 @@ MaybeReduceResult MaglevGraphBuilder::TryReduceArrayIteratorPrototypeNext(
     MAGLEV_FAIL("iterator is not a JS array iterator object");
   }
 
-  std::optional<MapInference> map_inference;
   ValueNode* iterated_object =
       iterator->get(offsetof(JSArrayIterator, iterated_object_));
+
+  MapInference map_inference(this, iterated_object);
+  auto possible_maps = map_inference.TryGetPossibleMaps();
+  if (!possible_maps) {
+    MAGLEV_FAIL("iterated object is unknown");
+  }
+  DCHECK(!possible_maps->is_empty());
 
   SmallZoneVector<compiler::MapRef, DEFAULT_MAX_POLYMORPHIC_MAP_COUNT>
       double_maps(zone());
   SmallZoneVector<compiler::MapRef, DEFAULT_MAX_POLYMORPHIC_MAP_COUNT>
       tagged_maps(zone());
-  SmallZoneVector<compiler::MapRef, DEFAULT_MAX_POLYMORPHIC_MAP_COUNT> all_maps(
-      zone());
-
-  auto process_map = [&](compiler::MapRef map) -> bool {
+  for (compiler::MapRef map : *possible_maps) {
     if (!map.supports_fast_array_iteration(broker())) {
-      return false;
+      return {};
     }
     if (IsTypedArrayElementsKind(map.elements_kind())) {
-      return false;
+      return {};
     }
     if (IsDoubleElementsKind(map.elements_kind())) {
       double_maps.push_back(map);
     } else {
       tagged_maps.push_back(map);
-    }
-    all_maps.push_back(map);
-    return true;
-  };
-
-  if (iterated_object->Is<InlinedAllocation>()) {
-    VirtualObject* array = iterated_object->Cast<InlinedAllocation>()->object();
-    if (!array->map()) {
-      MAGLEV_FAIL("iterated object has no static map");
-    }
-    if (!process_map(*array->map())) {
-      return {};
-    }
-  } else {
-    map_inference.emplace(this, iterated_object);
-    auto possible_maps = map_inference->TryGetPossibleMaps();
-    if (!possible_maps) {
-      MAGLEV_FAIL("iterated object is unknown");
-    }
-    for (compiler::MapRef map : *possible_maps) {
-      if (!process_map(map)) {
-        return {};
-      }
     }
   }
 
@@ -8700,11 +8680,7 @@ MaybeReduceResult MaglevGraphBuilder::TryReduceArrayIteratorPrototypeNext(
     MAGLEV_FAIL("no elements protector");
   }
 
-  if (map_inference.has_value()) {
-    RETURN_IF_ABORT(map_inference->InsertMapChecks(zone()));
-  } else {
-    RETURN_IF_ABORT(BuildCheckMaps(iterated_object, base::VectorOf(all_maps)));
-  }
+  RETURN_IF_ABORT(map_inference.InsertMapChecks(zone()));
 
   // Load the [[NextIndex]] from the {iterator}.
   // We can assume index and length fit in Uint32.
@@ -8750,11 +8726,12 @@ MaybeReduceResult MaglevGraphBuilder::TryReduceArrayIteratorPrototypeNext(
           if (double_maps.empty() || tagged_maps.empty()) {
             ValueNode* value;
             GET_VALUE_OR_ABORT(
-                value,
-                BuildElementLoadOnJSArrayOrJSObject(
-                    iterated_object, int32_index, base::VectorOf(all_maps),
-                    double_maps.empty() ? *tagged_kind : *double_kind,
-                    KeyedAccessLoadMode::kHandleOOBAndHoles));
+                value, BuildElementLoadOnJSArrayOrJSObject(
+                           iterated_object, int32_index,
+                           base::VectorOf(double_maps.empty() ? tagged_maps
+                                                              : double_maps),
+                           double_maps.empty() ? *tagged_kind : *double_kind,
+                           KeyedAccessLoadMode::kHandleOOBAndHoles));
             subgraph.set(ret_value, value);
           } else {
             RETURN_IF_ABORT(subgraph.WithFallback(
