@@ -505,7 +505,8 @@ void MacroAssembler::Move(DoubleRegister dst, DoubleRegister src) {
 }
 
 void MacroAssembler::Move(Register dst, const MemOperand& src) {
-  LoadU64(dst, src);
+  // TODO: Use a scratch register scope here once ported to s390x.
+  LoadU64(dst, src, r1);
 }
 
 // Wrapper around Assembler::mvc (SS-a format)

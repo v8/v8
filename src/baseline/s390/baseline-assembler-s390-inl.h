@@ -263,7 +263,8 @@ void BaselineAssembler::Move(Register output, Tagged<TaggedIndex> value) {
 
 void BaselineAssembler::Move(MemOperand output, Register source) {
   ASM_CODE_COMMENT(masm_);
-  __ StoreU64(source, output);
+  // TODO: Use a scratch register scope here once ported to s390x.
+  __ StoreU64(source, output, r1);
 }
 
 void BaselineAssembler::Move(Register output, ExternalReference reference) {
