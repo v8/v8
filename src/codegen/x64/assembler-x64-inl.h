@@ -393,6 +393,9 @@ void Assembler::emit_vex2_byte1(XMMRegister reg, XMMRegister v, VectorLength l,
                                 SIMDPrefix pp) {
   // The 2-byte VEX prefix encodes can only address xmm0-15.
   DCHECK_EQ(v.code() & 0xf, v.code());
+#ifdef DEBUG
+  if (l == kL256) emitted_ymm_instruction_ = true;
+#endif
   uint8_t rv = static_cast<uint8_t>(~((reg.high_bit() << 4) | v.code())) << 3;
   emit(rv | l | pp);
 }
@@ -400,6 +403,9 @@ void Assembler::emit_vex2_byte1(XMMRegister reg, XMMRegister v, VectorLength l,
 // byte 2 of 3-byte VEX
 void Assembler::emit_vex3_byte2(VexW w, XMMRegister v, VectorLength l,
                                 SIMDPrefix pp) {
+#ifdef DEBUG
+  if (l == kL256) emitted_ymm_instruction_ = true;
+#endif
   emit(w | ((~v.code() & 0xf) << 3) | l | pp);
 }
 
@@ -509,6 +515,9 @@ void Assembler::emit_evex_byte3(VectorLength l, XMMRegister v, KRegister aaa,
                                 MaskingType z) {
   // Zeroing-masking with k0 (no mask) is an invalid encoding and raises #UD.
   DCHECK_IMPLIES(z == kZeroing, aaa != KRegister::k0);
+#ifdef DEBUG
+  if (l == kL256) emitted_ymm_instruction_ = true;
+#endif
   uint8_t v1 = v.bit4() ? 0 : 0x8;
   emit(z | (l << 3) | v1 | aaa.code());
 }

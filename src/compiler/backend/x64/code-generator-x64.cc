@@ -712,8 +712,7 @@ int EmitStore<std::memory_order_relaxed>(MacroAssembler* masm, Operand operand,
 // transition penalties in embedded builtins and C++ callers/callees.
 void MaybeEmitVZeroUpper(MacroAssembler* masm,
                          const InstructionSequence* instructions) {
-  if (instructions->HasSimd256VirtualRegisters() &&
-      CpuFeatures::IsSupported(AVX)) {
+  if (instructions->UsesSimd256Registers() && CpuFeatures::IsSupported(AVX)) {
     CpuFeatureScope avx_scope(masm, AVX);
     masm->vzeroupper();
   }
@@ -8959,7 +8958,13 @@ void CodeGenerator::AssembleReturn(InstructionOperand* additional_pop_count) {
   }
 }
 
-void CodeGenerator::FinishCode() { masm()->PatchConstPool(); }
+void CodeGenerator::FinishCode() {
+#ifdef DEBUG
+  DCHECK_IMPLIES(masm()->emitted_ymm_instruction(),
+                 instructions()->UsesSimd256Registers());
+#endif
+  masm()->PatchConstPool();
+}
 
 void CodeGenerator::PrepareForDeoptimizationExits(
     ZoneDeque<DeoptimizationExit*>* exits) {}

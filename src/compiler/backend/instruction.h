@@ -2003,6 +2003,14 @@ class V8_EXPORT_PRIVATE InstructionSequence final
     return (representation_mask() & kSimd256RepMask) != 0;
   }
 
+  // Records 256-bit YMM register usage for instructions that touch scratch YMM
+  // registers without allocating a kSimd256 virtual register (e.g. emulated
+  // x64 F16x8 ops).
+  void MarkUsesSimd256Registers() { uses_simd256_registers_ = true; }
+  bool UsesSimd256Registers() const {
+    return HasSimd256VirtualRegisters() || uses_simd256_registers_;
+  }
+
   Instruction* GetBlockStart(RpoNumber rpo) const;
 
   using const_iterator = Instructions::const_iterator;
@@ -2259,6 +2267,7 @@ class V8_EXPORT_PRIVATE InstructionSequence final
   int next_virtual_register_;
   ZoneVector<MachineRepresentation> representations_;
   int representation_mask_;
+  bool uses_simd256_registers_ = false;
   DeoptimizationVector deoptimization_entries_;
 
   // Used at construction time

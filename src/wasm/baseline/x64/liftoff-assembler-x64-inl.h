@@ -4777,6 +4777,9 @@ bool LiftoffAssembler::emit_f16x8_sqrt(LiftoffRegister dst,
   vcvtph2ps(ydst, src.fp());
   vsqrtps(ydst, ydst);
   vcvtps2ph(dst.fp(), ydst, 0);
+  // Liftoff does not hold 256-bit values across opcodes, so clear upper YMM
+  // state immediately to avoid AVX-256 <-> legacy-SSE transition penalties.
+  vzeroupper();
   return true;
 }
 
@@ -4796,6 +4799,7 @@ bool LiftoffAssembler::emit_f16x8_ceil(LiftoffRegister dst,
   vcvtph2ps(ydst, src.fp());
   vroundps(ydst, ydst, kRoundUp);
   vcvtps2ph(dst.fp(), ydst, 0);
+  vzeroupper();
   return true;
 }
 
@@ -4815,6 +4819,7 @@ bool LiftoffAssembler::emit_f16x8_floor(LiftoffRegister dst,
   vcvtph2ps(ydst, src.fp());
   vroundps(ydst, ydst, kRoundDown);
   vcvtps2ph(dst.fp(), ydst, 0);
+  vzeroupper();
   return true;
 }
 
@@ -4834,6 +4839,7 @@ bool LiftoffAssembler::emit_f16x8_trunc(LiftoffRegister dst,
   vcvtph2ps(ydst, src.fp());
   vroundps(ydst, ydst, kRoundToZero);
   vcvtps2ph(dst.fp(), ydst, 0);
+  vzeroupper();
   return true;
 }
 
@@ -4853,6 +4859,7 @@ bool LiftoffAssembler::emit_f16x8_nearest_int(LiftoffRegister dst,
   vcvtph2ps(ydst, src.fp());
   vroundps(ydst, ydst, kRoundToNearest);
   vcvtps2ph(dst.fp(), ydst, 0);
+  vzeroupper();
   return true;
 }
 
@@ -4868,6 +4875,7 @@ bool F16x8CmpOpViaF32(LiftoffAssembler* assm, LiftoffRegister dst,
   (assm->*avx_op)(ydst, ydst, kScratchSimd256Reg);
   assm->vextractf128(kScratchDoubleReg, ydst, 1);
   assm->vpackssdw(dst.fp(), dst.fp(), kScratchDoubleReg);
+  assm->vzeroupper();
   return true;
 }
 
@@ -4909,6 +4917,7 @@ bool F16x8BinOpViaF32(LiftoffAssembler* assm, LiftoffRegister dst,
   assm->vcvtph2ps(kScratchSimd256Reg, rhs.fp());
   (assm->*avx_op)(ydst, ytmp, kScratchSimd256Reg);
   assm->vcvtps2ph(dst.fp(), ydst, 0);
+  assm->vzeroupper();
   return true;
 }
 
@@ -4961,6 +4970,10 @@ bool LiftoffAssembler::emit_f16x8_min(LiftoffRegister dst, LiftoffRegister lhs,
   YMMRegister ytmp = YMMRegister::from_code(tmp.fp().code());
   YMMRegister ydst = YMMRegister::from_code(dst.fp().code());
   F16x8Min(ydst, lhs.fp(), rhs.fp(), kScratchSimd256Reg, ytmp);
+  if (!UseAvx10_1()) {
+    CpuFeatureScope avx_scope(this, AVX);
+    vzeroupper();
+  }
   return true;
 }
 
@@ -4973,6 +4986,10 @@ bool LiftoffAssembler::emit_f16x8_max(LiftoffRegister dst, LiftoffRegister lhs,
   YMMRegister ytmp = YMMRegister::from_code(tmp.fp().code());
   YMMRegister ydst = YMMRegister::from_code(dst.fp().code());
   F16x8Max(ydst, lhs.fp(), rhs.fp(), kScratchSimd256Reg, ytmp);
+  if (!UseAvx10_1()) {
+    CpuFeatureScope avx_scope(this, AVX);
+    vzeroupper();
+  }
   return true;
 }
 
@@ -5004,6 +5021,8 @@ bool LiftoffAssembler::emit_i16x8_sconvert_f16x8(LiftoffRegister dst,
 
   YMMRegister ydst = YMMRegister::from_code(dst.fp().code());
   I16x8SConvertF16x8(ydst, src.fp(), kScratchSimd256Reg, kScratchRegister);
+  CpuFeatureScope avx_scope(this, AVX);
+  vzeroupper();
   return true;
 }
 
@@ -5013,6 +5032,8 @@ bool LiftoffAssembler::emit_i16x8_uconvert_f16x8(LiftoffRegister dst,
 
   YMMRegister ydst = YMMRegister::from_code(dst.fp().code());
   I16x8TruncF16x8U(ydst, src.fp(), kScratchSimd256Reg);
+  CpuFeatureScope avx_scope(this, AVX);
+  vzeroupper();
   return true;
 }
 
@@ -5021,6 +5042,8 @@ bool LiftoffAssembler::emit_f16x8_sconvert_i16x8(LiftoffRegister dst,
   if (!CpuFeatures::IsSupported(F16C)) return false;
 
   F16x8SConvertI16x8(dst.fp(), src.fp(), kScratchSimd256Reg);
+  CpuFeatureScope avx_scope(this, AVX);
+  vzeroupper();
   return true;
 }
 
@@ -5029,6 +5052,8 @@ bool LiftoffAssembler::emit_f16x8_uconvert_i16x8(LiftoffRegister dst,
   if (!CpuFeatures::IsSupported(F16C)) return false;
 
   F16x8UConvertI16x8(dst.fp(), src.fp(), kScratchSimd256Reg);
+  CpuFeatureScope avx_scope(this, AVX);
+  vzeroupper();
   return true;
 }
 
@@ -5115,6 +5140,8 @@ bool LiftoffAssembler::emit_f16x8_qfma(LiftoffRegister dst,
   YMMRegister tmp = YMMRegister::from_code(kScratchDoubleReg.code());
   YMMRegister tmp2 = YMMRegister::from_code(liftoff::kScratchDoubleReg2.code());
   F16x8Qfma(ydst, src1.fp(), src2.fp(), src3.fp(), tmp, tmp2);
+  CpuFeatureScope avx_scope(this, AVX);
+  vzeroupper();
   return true;
 }
 
@@ -5132,6 +5159,8 @@ bool LiftoffAssembler::emit_f16x8_qfms(LiftoffRegister dst,
   YMMRegister tmp = YMMRegister::from_code(kScratchDoubleReg.code());
   YMMRegister tmp2 = YMMRegister::from_code(liftoff::kScratchDoubleReg2.code());
   F16x8Qfms(ydst, src1.fp(), src2.fp(), src3.fp(), tmp, tmp2);
+  CpuFeatureScope avx_scope(this, AVX);
+  vzeroupper();
   return true;
 }
 
