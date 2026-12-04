@@ -1434,6 +1434,7 @@ TEST_F(DisasmX64Test, DisasmX64CheckOutputAVX) {
   COMPARE("c5fe7f848b10270000   vmovdqu [rbx+rcx*4+0x2710],ymm0",
           vmovdqu(Operand(rbx, rcx, times_4, 10000), ymm0));
   COMPARE("c5fe7fec             vmovdqu ymm4,ymm5", vmovdqu(ymm4, ymm5));
+  COMPARE("c5f877               vzeroupper", vzeroupper());
   COMPARE("c5e012cd             vmovhlps xmm1,xmm3,xmm5",
           vmovhlps(xmm1, xmm3, xmm5));
   COMPARE("c53012848b10270000   vmovlps xmm8,xmm9,[rbx+rcx*4+0x2710]",

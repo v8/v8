@@ -3668,6 +3668,14 @@ void Assembler::vextractf128(XMMRegister dst, YMMRegister src, uint8_t imm8) {
   emit(imm8);
 }
 
+void Assembler::vzeroupper() {
+  DCHECK(IsEnabled(AVX));
+  EnsureSpace ensure_space(this);
+  emit_vex2_byte0();
+  emit_vex2_byte1(xmm0, xmm0, kL128, kNoPrefix);
+  emit(0x77);
+}
+
 template <typename Reg1, typename Reg2, typename Op>
 void Assembler::fma_instr(uint8_t op, Reg1 dst, Reg2 src1, Op src2,
                           VectorLength l, SIMDPrefix pp, LeadingOpcode m,

@@ -1723,6 +1723,12 @@ int DisassemblerX64::AVXVectorInstruction(uint8_t* data) {
         UnimplementedInstruction();
     }
   } else if (simd_prefix_none() && leading_0f()) {
+    // vzeroall/vzeroupper have no ModRM byte, so handle them before reading
+    // *current in get_modrm().
+    if (!is_evex() && opcode == 0x77) {
+      AppendToBuffer(vex_256() ? "vzeroall" : "vzeroupper");
+      return static_cast<int>(current - data);
+    }
     int mod, regop, rm, vvvv = get_vreg();
     get_modrm(*current, &mod, &regop, &rm);
     switch (opcode) {

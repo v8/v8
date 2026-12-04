@@ -60,6 +60,22 @@ enum class ArgumentsElementType {
   kHandle  // Dereference arguments before pushing.
 };
 
+// Emit vzeroupper when AVX is supported on the host CPU. Used at cold
+// transitions from JIT code (such as deoptimization and hardware trap handler
+// entry) into embedded legacy-SSE builtins without clobbering any GPR or
+// lower-128-bit XMM register.
+void EmitVZeroUpperIfSupported(MacroAssembler* masm) {
+  static_assert(AVX < 32);
+  Label skip_vzeroupper;
+  __ testl(__ AsMemOperand(IsolateFieldId::kCpuFeatures), Immediate(1 << AVX));
+  __ j(zero, &skip_vzeroupper, Label::kNear);
+  {
+    CpuFeatureScope avx_scope(masm, AVX, CpuFeatureScope::kDontCheckSupported);
+    __ vzeroupper();
+  }
+  __ bind(&skip_vzeroupper);
+}
+
 // Pushes one padding slot if {argc} (the number of stack argument slots about
 // to be pushed, e.g. JS arguments including the receiver) is odd. Must be
 // called *before* the first argument is pushed so the padding lands above the
@@ -3824,6 +3840,7 @@ enum class DebugBreakKind {
 
 void Generate_WasmDebugBreakOrTrap(MacroAssembler* masm, DebugBreakKind kind) {
   HardAbortScope hard_abort(masm);  // Avoid calls to Abort.
+  EmitVZeroUpperIfSupported(masm);
   {
     FrameScope scope(masm, StackFrame::WASM_DEBUG_BREAK);
 
@@ -5748,6 +5765,7 @@ void Generate_DeoptimizationEntry(MacroAssembler* masm,
   __ ExitSandbox();
   // This builtins transitions out of sandboxed execution mode.
   __ SetSandboxingModeForCurrentBuiltin(CodeSandboxingMode::kUnsandboxed);
+  EmitVZeroUpperIfSupported(masm);
 
   // Save all xmm (simd / double) registers, they will later be copied to the
   // deoptimizer's FrameDescription.

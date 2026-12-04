@@ -314,6 +314,11 @@ template <typename S, typename T>
 void RunIntToIntNarrowingRevecTest(WasmOpcode opcode);
 #endif  // V8_ENABLE_WASM_SIMD256_REVEC
 
+#ifdef V8_TARGET_ARCH_X64
+class WasmCode;
+int CountVZeroUpper(const WasmCode* code);
+#endif  // V8_TARGET_ARCH_X64
+
 }  // namespace wasm
 }  // namespace internal
 }  // namespace v8

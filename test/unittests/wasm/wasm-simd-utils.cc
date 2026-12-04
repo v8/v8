@@ -4,14 +4,19 @@
 
 #include "test/unittests/wasm/wasm-simd-utils.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <string_view>
 #include <type_traits>
 
 #include "src/base/logging.h"
 #include "src/base/memory.h"
+#include "src/base/vector.h"
 #include "src/common/globals.h"
 #include "src/wasm/compilation-environment.h"
 #include "src/wasm/value-type.h"
+#include "src/wasm/wasm-code-manager.h"
 #include "src/wasm/wasm-opcodes-inl.h"
 #include "src/wasm/wasm-opcodes.h"
 #include "test/common/c-signature.h"
@@ -19,6 +24,10 @@
 #include "test/common/wasm/wasm-macro-gen.h"
 #include "test/unittests/wasm/wasm-runner.h"
 #include "third_party/fp16/src/include/fp16.h"
+
+#ifdef V8_TARGET_ARCH_X64
+#include "src/diagnostics/disasm.h"
+#endif  // V8_TARGET_ARCH_X64
 
 namespace v8 {
 namespace internal {
@@ -2041,6 +2050,41 @@ template void RunIntToIntNarrowingRevecTest<int32_t, uint16_t>(WasmOpcode);
 template void RunIntToIntNarrowingRevecTest<int16_t, int8_t>(WasmOpcode);
 template void RunIntToIntNarrowingRevecTest<int16_t, uint8_t>(WasmOpcode);
 #endif  // V8_ENABLE_WASM_SIMD256_REVEC
+
+#ifdef V8_TARGET_ARCH_X64
+int CountVZeroUpper(const WasmCode* code) {
+  int instruction_size = code->unpadded_binary_size();
+  instruction_size = std::min(instruction_size, code->constant_pool_offset());
+  if (code->safepoint_table_offset() > 0) {
+    instruction_size =
+        std::min(instruction_size, code->safepoint_table_offset());
+  }
+  instruction_size = std::min(instruction_size, code->handler_table_offset());
+  instruction_size = std::min(instruction_size, code->code_comments_offset());
+  DCHECK_GT(instruction_size, 0);
+
+  disasm::NameConverter converter;
+  disasm::Disassembler disassembler(converter);
+  std::array<char, 128> buffer;
+  uint8_t* pc = code->instructions().begin();
+  uint8_t* end = pc + instruction_size;
+  int count = 0;
+  while (pc < end) {
+    int size = disassembler.InstructionDecode(base::VectorOf(buffer), pc);
+    CHECK_GT(size, 0);
+    std::string_view line(buffer.data());
+    size_t space = line.find(' ');
+    size_t text = space == std::string_view::npos
+                      ? std::string_view::npos
+                      : line.find_first_not_of(' ', space);
+    if (text != std::string_view::npos && line.substr(text) == "vzeroupper") {
+      ++count;
+    }
+    pc += size;
+  }
+  return count;
+}
+#endif  // V8_TARGET_ARCH_X64
 
 }  // namespace wasm
 }  // namespace internal

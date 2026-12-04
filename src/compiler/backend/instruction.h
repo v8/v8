@@ -1997,6 +1997,12 @@ class V8_EXPORT_PRIVATE InstructionSequence final
     return (representation_mask() & kSimd128RepMask) != 0;
   }
 
+  bool HasSimd256VirtualRegisters() const {
+    constexpr int kSimd256RepMask =
+        RepresentationBit(MachineRepresentation::kSimd256);
+    return (representation_mask() & kSimd256RepMask) != 0;
+  }
+
   Instruction* GetBlockStart(RpoNumber rpo) const;
 
   using const_iterator = Instructions::const_iterator;

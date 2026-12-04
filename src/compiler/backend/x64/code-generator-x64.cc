@@ -707,6 +707,18 @@ int EmitStore<std::memory_order_relaxed>(MacroAssembler* masm, Operand operand,
   return store_instr_offset;
 }
 
+// Emit vzeroupper before leaving a function that uses 256-bit YMM registers
+// (via return, call, tail call, or trap) to avoid AVX-256 <-> legacy-SSE
+// transition penalties in embedded builtins and C++ callers/callees.
+void MaybeEmitVZeroUpper(MacroAssembler* masm,
+                         const InstructionSequence* instructions) {
+  if (instructions->HasSimd256VirtualRegisters() &&
+      CpuFeatures::IsSupported(AVX)) {
+    CpuFeatureScope avx_scope(masm, AVX);
+    masm->vzeroupper();
+  }
+}
+
 #if V8_ENABLE_WEBASSEMBLY
 class WasmOutOfLineTrap : public OutOfLineCode {
  public:
@@ -728,6 +740,7 @@ class WasmOutOfLineTrap : public OutOfLineCode {
  private:
   void GenerateCallToTrap(TrapId trap_id) {
     gen_->AssembleSourcePosition(instr_);
+    MaybeEmitVZeroUpper(masm(), gen_->instructions());
     // A direct call to a wasm runtime stub defined in this module.
     // Just encode the stub index. This will be patched when the code
     // is added to the native module and copied into wasm code space.
@@ -1824,6 +1837,9 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
       Register reg = i.OutputRegister(instr->OutputCount() - 1);
       __ xorl(reg, reg);
     }
+  }
+  if (instr->IsCall() || instr->IsTailCall()) {
+    MaybeEmitVZeroUpper(masm(), instructions());
   }
   switch (arch_opcode) {
     case kX64TraceInstruction: {
@@ -8858,6 +8874,7 @@ void CodeGenerator::AssembleReturn(InstructionOperand* additional_pop_count) {
                            frame_access_state()->has_frame() &&
                            call_descriptor->IsJSFunctionCall();
   if (call_descriptor->IsCFunctionCall()) {
+    MaybeEmitVZeroUpper(masm(), instructions());
     AssembleDeconstructFrame();
   } else if (frame_access_state()->has_frame()) {
     if (additional_pop_count->IsImmediate() &&
@@ -8880,7 +8897,13 @@ void CodeGenerator::AssembleReturn(InstructionOperand* additional_pop_count) {
       DCHECK(!call_descriptor->CalleeSavedRegisters().has(argc_reg));
       __ movq(argc_reg, Operand(rbp, StandardFrameConstants::kArgCOffset));
     }
+    // Emit vzeroupper before AssembleDeconstructFrame() to preserve the
+    // canonical Windows x64 epilogue (mov rsp, rbp; pop rbp; ret) expected by
+    // RtlVirtualUnwind.
+    MaybeEmitVZeroUpper(masm(), instructions());
     AssembleDeconstructFrame();
+  } else {
+    MaybeEmitVZeroUpper(masm(), instructions());
   }
 
   if (drop_jsargs) {

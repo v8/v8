@@ -11327,6 +11327,148 @@ TEST_F(RunWasmSimdTest, RunWasmTurbofan_I32x8DotI16x16S) {
   }
 }
 
+#ifdef V8_TARGET_ARCH_X64
+TEST_F(RunWasmSimdTest, RunWasmTurbofan_VZeroUpper) {
+  EXPERIMENTAL_FLAG_SCOPE(revectorize);
+  FLAG_VALUE_SCOPE(wasm_inlining, false);
+#ifdef V8_ENABLE_DEBUG_CODE
+  // Disable debug_code so leaf and tail-call functions do not emit prologue
+  // abort/stack-guard calls that would mask missing return/tail-call checks.
+  FLAG_VALUE_SCOPE(debug_code, false);
+#endif
+  if (!CpuFeatures::IsSupported(AVX) || !CpuFeatures::IsSupported(AVX2)) return;
+
+  // Non-Simd256 function must not emit vzeroupper.
+  {
+    WasmRunner<int32_t> r(TestExecutionTier::kTurbofan);
+    r.builder().AddMemoryElems<float>(12);
+    {
+      TSSimd256VerifyScope ts_scope(
+          r.zone(), TSSimd256VerifyScope::VerifyHaveAnySimd256Op,
+          ExpectedResult::kFail);
+      r.Build({WASM_SIMD_STORE_MEM_OFFSET(
+                   32, WASM_ZERO,
+                   WASM_SIMD_BINOP(kExprF32x4Add, WASM_SIMD_LOAD_MEM(WASM_ZERO),
+                                   WASM_SIMD_LOAD_MEM_OFFSET(16, WASM_ZERO))),
+               WASM_ONE});
+    }
+    CHECK_EQ(1, r.Call());
+    CHECK_EQ(0,
+             CountVZeroUpper(r.builder().GetFunctionCode(r.function_index())));
+  }
+
+  // Revectorized leaf function emits vzeroupper before return.
+  int return_only_count = 0;
+  {
+    WasmRunner<int32_t> r(TestExecutionTier::kTurbofan);
+    r.builder().AddMemoryElems<float>(24);
+    uint8_t t0 = r.AllocateLocal(kWasmS128);
+    uint8_t t1 = r.AllocateLocal(kWasmS128);
+    {
+      TSSimd256VerifyScope ts_scope(r.zone());
+      r.Build(
+          {WASM_LOCAL_SET(
+               t0, WASM_SIMD_BINOP(kExprF32x4Add, WASM_SIMD_LOAD_MEM(WASM_ZERO),
+                                   WASM_SIMD_LOAD_MEM_OFFSET(32, WASM_ZERO))),
+           WASM_LOCAL_SET(
+               t1, WASM_SIMD_BINOP(kExprF32x4Add,
+                                   WASM_SIMD_LOAD_MEM_OFFSET(16, WASM_ZERO),
+                                   WASM_SIMD_LOAD_MEM_OFFSET(48, WASM_ZERO))),
+           WASM_SIMD_STORE_MEM_OFFSET(80, WASM_ZERO, WASM_LOCAL_GET(t1)),
+           WASM_SIMD_STORE_MEM_OFFSET(64, WASM_ZERO, WASM_LOCAL_GET(t0)),
+           WASM_ONE});
+    }
+    CHECK_EQ(1, r.Call());
+    return_only_count =
+        CountVZeroUpper(r.builder().GetFunctionCode(r.function_index()));
+    CHECK_EQ(1, return_only_count);
+  }
+
+  // Revectorized function with a direct call emits vzeroupper before the call
+  // as well as before return.
+  {
+    WasmRunner<int32_t> r(TestExecutionTier::kTurbofan);
+    r.builder().AddMemoryElems<float>(24);
+    uint8_t t0 = r.AllocateLocal(kWasmS128);
+    uint8_t t1 = r.AllocateLocal(kWasmS128);
+    WasmFunctionCompiler& callee = r.NewFunction<int32_t, int32_t>();
+    callee.Build({WASM_LOCAL_GET(0)});
+    {
+      TSSimd256VerifyScope ts_scope(r.zone());
+      r.Build(
+          {WASM_LOCAL_SET(
+               t0, WASM_SIMD_BINOP(kExprF32x4Add, WASM_SIMD_LOAD_MEM(WASM_ZERO),
+                                   WASM_SIMD_LOAD_MEM_OFFSET(32, WASM_ZERO))),
+           WASM_LOCAL_SET(
+               t1, WASM_SIMD_BINOP(kExprF32x4Add,
+                                   WASM_SIMD_LOAD_MEM_OFFSET(16, WASM_ZERO),
+                                   WASM_SIMD_LOAD_MEM_OFFSET(48, WASM_ZERO))),
+           WASM_SIMD_STORE_MEM_OFFSET(80, WASM_ZERO, WASM_LOCAL_GET(t1)),
+           WASM_SIMD_STORE_MEM_OFFSET(64, WASM_ZERO, WASM_LOCAL_GET(t0)),
+           WASM_CALL_FUNCTION(callee.function_index(), WASM_ONE)});
+    }
+    CHECK_EQ(1, r.Call());
+    CHECK_GT(CountVZeroUpper(r.builder().GetFunctionCode(r.function_index())),
+             return_only_count);
+  }
+
+  // Revectorized function exiting via tail call emits vzeroupper before the
+  // tail call (there is no return instruction).
+  {
+    WasmRunner<int32_t> r(TestExecutionTier::kTurbofan);
+    r.builder().AddMemoryElems<float>(24);
+    uint8_t t0 = r.AllocateLocal(kWasmS128);
+    uint8_t t1 = r.AllocateLocal(kWasmS128);
+    WasmFunctionCompiler& callee = r.NewFunction<int32_t, int32_t>();
+    callee.Build({WASM_LOCAL_GET(0)});
+    {
+      TSSimd256VerifyScope ts_scope(r.zone());
+      r.Build(
+          {WASM_LOCAL_SET(
+               t0, WASM_SIMD_BINOP(kExprF32x4Add, WASM_SIMD_LOAD_MEM(WASM_ZERO),
+                                   WASM_SIMD_LOAD_MEM_OFFSET(32, WASM_ZERO))),
+           WASM_LOCAL_SET(
+               t1, WASM_SIMD_BINOP(kExprF32x4Add,
+                                   WASM_SIMD_LOAD_MEM_OFFSET(16, WASM_ZERO),
+                                   WASM_SIMD_LOAD_MEM_OFFSET(48, WASM_ZERO))),
+           WASM_SIMD_STORE_MEM_OFFSET(80, WASM_ZERO, WASM_LOCAL_GET(t1)),
+           WASM_SIMD_STORE_MEM_OFFSET(64, WASM_ZERO, WASM_LOCAL_GET(t0)),
+           WASM_RETURN_CALL_FUNCTION(callee.function_index(), WASM_ONE)});
+    }
+    CHECK_EQ(1, r.Call());
+    CHECK_EQ(1,
+             CountVZeroUpper(r.builder().GetFunctionCode(r.function_index())));
+  }
+
+  // Revectorized function with a conditional trap emits vzeroupper on the
+  // out-of-line trap path in addition to return.
+  {
+    WasmRunner<int32_t, int32_t> r(TestExecutionTier::kTurbofan);
+    r.builder().AddMemoryElems<float>(24);
+    uint8_t t0 = r.AllocateLocal(kWasmS128);
+    uint8_t t1 = r.AllocateLocal(kWasmS128);
+    {
+      TSSimd256VerifyScope ts_scope(r.zone());
+      r.Build(
+          {WASM_LOCAL_SET(
+               t0, WASM_SIMD_BINOP(kExprF32x4Add, WASM_SIMD_LOAD_MEM(WASM_ZERO),
+                                   WASM_SIMD_LOAD_MEM_OFFSET(32, WASM_ZERO))),
+           WASM_LOCAL_SET(
+               t1, WASM_SIMD_BINOP(kExprF32x4Add,
+                                   WASM_SIMD_LOAD_MEM_OFFSET(16, WASM_ZERO),
+                                   WASM_SIMD_LOAD_MEM_OFFSET(48, WASM_ZERO))),
+           WASM_SIMD_STORE_MEM_OFFSET(80, WASM_ZERO, WASM_LOCAL_GET(t1)),
+           WASM_SIMD_STORE_MEM_OFFSET(64, WASM_ZERO, WASM_LOCAL_GET(t0)),
+           WASM_IF(WASM_LOCAL_GET(0), WASM_UNREACHABLE), WASM_ONE});
+    }
+    CHECK_EQ(1, r.Call(0));
+    CHECK_TRAP(r.Call(1));
+    CHECK_GT(CountVZeroUpper(r.builder().GetFunctionCode(r.function_index())),
+             return_only_count);
+  }
+}
+#endif  // V8_TARGET_ARCH_X64
+
 #endif  // V8_ENABLE_WASM_SIMD256_REVEC
 
 #undef WASM_SIMD_CHECK_LANE_S
