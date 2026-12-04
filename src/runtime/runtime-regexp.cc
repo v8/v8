@@ -87,31 +87,185 @@ int LookupNamedCapture(Matcher name_matches,
 
 }  // namespace
 
+class ReplaceSpan {
+ public:
+  enum class Type { kSubject, kReplacement };
+
+  static ReplaceSpan Subject(int32_t from, int32_t length) {
+    DCHECK_GE(from, 0);
+    return ReplaceSpan(from, length);
+  }
+  static ReplaceSpan Replacement(int32_t from, int32_t length) {
+    DCHECK_GE(from, 0);
+    return ReplaceSpan(~from, length);
+  }
+
+  Type type() const {
+    return encoded_from_ >= 0 ? Type::kSubject : Type::kReplacement;
+  }
+  int32_t from() const {
+    return encoded_from_ >= 0 ? encoded_from_ : ~encoded_from_;
+  }
+  uint32_t length() const { return static_cast<uint32_t>(length_); }
+
+ private:
+  ReplaceSpan(int32_t encoded_from, int32_t length)
+      : encoded_from_(encoded_from), length_(length) {
+    DCHECK_GT(length, 0);
+  }
+
+  // >= 0: subject[encoded_from_ .. encoded_from_ + length_)
+  // <  0: replacement[(~encoded_from_) .. (~encoded_from_) + length_)
+  int32_t encoded_from_;
+  int32_t length_;
+};
+
+// Accumulates non-empty slices from the flat `subject` and `replacement`
+// strings in StringReplaceGlobalRegExpWithString (covering literal replacement
+// segments, unmatched gaps, and $$, $&, $`, $', and capture substitutions),
+// then allocates and populates the output SeqString in a single copy pass.
+class ReplaceSpanBuilder {
+ public:
+  V8_INLINE void AppendSubjectSlice(int32_t from, int32_t len) {
+    AppendSpan(ReplaceSpan::Subject(from, len), &max_subject_end_);
+  }
+
+  V8_INLINE void AppendReplacementSlice(int32_t from, int32_t len) {
+    AppendSpan(ReplaceSpan::Replacement(from, len), &max_replacement_end_);
+  }
+
+  MaybeDirectHandle<String> ToString(Isolate* isolate,
+                                     DirectHandle<String> subject,
+                                     DirectHandle<String> replacement) const {
+    if (total_len_ == 0) {
+      return isolate->factory()->empty_string();
+    }
+    if (V8_UNLIKELY(total_len_ > String::kMaxLength)) {
+      THROW_NEW_ERROR(isolate, NewInvalidStringLengthError());
+    }
+    const uint32_t out_len = static_cast<uint32_t>(total_len_);
+    const bool is_one_byte =
+        (max_subject_end_ == 0 ||
+         String::IsOneByteRepresentationUnderneath(*subject)) &&
+        (max_replacement_end_ == 0 ||
+         String::IsOneByteRepresentationUnderneath(*replacement));
+    if (V8_LIKELY(is_one_byte)) {
+      DirectHandle<SeqOneByteString> answer;
+      ASSIGN_RETURN_ON_EXCEPTION(
+          isolate, answer, isolate->factory()->NewRawOneByteString(out_len));
+      DisallowGarbageCollection no_gc;
+      CopyTo(answer->GetChars(no_gc), subject->GetFlatContent(no_gc),
+             replacement->GetFlatContent(no_gc));
+      return answer;
+    }
+    DirectHandle<SeqTwoByteString> answer;
+    ASSIGN_RETURN_ON_EXCEPTION(
+        isolate, answer, isolate->factory()->NewRawTwoByteString(out_len));
+    DisallowGarbageCollection no_gc;
+    CopyTo(answer->GetChars(no_gc), subject->GetFlatContent(no_gc),
+           replacement->GetFlatContent(no_gc));
+    return answer;
+  }
+
+ private:
+  V8_INLINE void AppendSpan(ReplaceSpan span, uint64_t* max_end) {
+    const uint64_t end = static_cast<uint64_t>(span.from()) + span.length();
+    DCHECK_LE(end, String::kMaxLength);
+    if (V8_LIKELY(total_len_ <= String::kMaxLength)) {
+      total_len_ += span.length();
+      if (end > *max_end) *max_end = end;
+      spans_.push_back(span);
+    }
+  }
+
+  // Copies spans when subject, replacement, and destination share the same
+  // character width. Either source pointer may be null if no spans read it.
+  template <typename Char>
+  void CopyUniformSpans(Char* dst, const Char* subj_chars,
+                        const Char* rep_chars) const {
+    Char* out = dst;
+    for (const ReplaceSpan& span : spans_) {
+      const Char* src =
+          span.type() == ReplaceSpan::Type::kSubject ? subj_chars : rep_chars;
+      CopyChars(out, src + span.from(), span.length());
+      out += span.length();
+    }
+    DCHECK_EQ(static_cast<uint64_t>(out - dst), total_len_);
+  }
+
+  // Copies spans into a two-byte destination when subject and replacement have
+  // differing character widths.
+  template <typename SubjChar, typename RepChar>
+  void CopyMixedSpans(base::uc16* dst, const SubjChar* subj_chars,
+                      const RepChar* rep_chars) const {
+    static_assert(!std::is_same_v<SubjChar, RepChar>);
+    base::uc16* out = dst;
+    for (const ReplaceSpan& span : spans_) {
+      if (span.type() == ReplaceSpan::Type::kSubject) {
+        CopyChars(out, subj_chars + span.from(), span.length());
+      } else {
+        CopyChars(out, rep_chars + span.from(), span.length());
+      }
+      out += span.length();
+    }
+    DCHECK_EQ(static_cast<uint64_t>(out - dst), total_len_);
+  }
+
+  void CopyTo(uint8_t* dst, const String::FlatContent& subj_flat,
+              const String::FlatContent& rep_flat) const {
+    DCHECK(subj_flat.IsFlat());
+    DCHECK(rep_flat.IsFlat());
+    DCHECK_LE(max_subject_end_, static_cast<uint64_t>(subj_flat.length()));
+    DCHECK_LE(max_replacement_end_, static_cast<uint64_t>(rep_flat.length()));
+    const uint8_t* subj_chars =
+        max_subject_end_ > 0 ? subj_flat.ToOneByteVector().begin() : nullptr;
+    const uint8_t* rep_chars =
+        max_replacement_end_ > 0 ? rep_flat.ToOneByteVector().begin() : nullptr;
+    CopyUniformSpans(dst, subj_chars, rep_chars);
+  }
+
+  void CopyTo(base::uc16* dst, const String::FlatContent& subj_flat,
+              const String::FlatContent& rep_flat) const {
+    DCHECK(subj_flat.IsFlat());
+    DCHECK(rep_flat.IsFlat());
+    DCHECK_LE(max_subject_end_, static_cast<uint64_t>(subj_flat.length()));
+    DCHECK_LE(max_replacement_end_, static_cast<uint64_t>(rep_flat.length()));
+    if (subj_flat.IsOneByte()) {
+      CopyMixedSpans(dst, subj_flat.ToOneByteVector().begin(),
+                     rep_flat.ToUC16Vector().begin());
+    } else if (rep_flat.IsOneByte()) {
+      CopyMixedSpans(dst, subj_flat.ToUC16Vector().begin(),
+                     rep_flat.ToOneByteVector().begin());
+    } else {
+      CopyUniformSpans(dst, subj_flat.ToUC16Vector().begin(),
+                       rep_flat.ToUC16Vector().begin());
+    }
+  }
+
+  base::SmallVector<ReplaceSpan, 32> spans_;
+  uint64_t total_len_ = 0;
+  uint64_t max_subject_end_ = 0;
+  uint64_t max_replacement_end_ = 0;
+};
+
 class CompiledReplacement {
  public:
-  explicit CompiledReplacement(Isolate* isolate)
-      : replacement_substrings_(isolate) {}
+  CompiledReplacement() = default;
 
   // Return whether the replacement is simple.
-  bool Compile(Isolate* isolate, DirectHandle<JSRegExp> regexp,
-               DirectHandle<RegExpData> regexp_data,
+  bool Compile(DirectHandle<RegExpData> regexp_data,
                DirectHandle<String> replacement, int capture_count,
                int subject_length);
 
   // Use Apply only if Compile returned false.
-  void Apply(ReplacementStringBuilder* builder, int match_from, int match_to,
-             int32_t* match);
-
-  // Number of distinct parts of the replacement pattern.
-  uint32_t parts() { return static_cast<uint32_t>(parts_.size()); }
+  void Apply(ReplaceSpanBuilder* builder, int match_from, int match_to,
+             int32_t* match) const;
 
  private:
   enum PartType {
     SUBJECT_PREFIX = 1,
     SUBJECT_SUFFIX,
     SUBJECT_CAPTURE,
-    REPLACEMENT_SUBSTRING,
-    REPLACEMENT_STRING,
     EMPTY_REPLACEMENT,
     NUMBER_OF_PART_TYPES
   };
@@ -128,9 +282,6 @@ class CompiledReplacement {
     }
     static inline ReplacementPart SubjectSuffix(int subject_length) {
       return ReplacementPart(SUBJECT_SUFFIX, subject_length);
-    }
-    static inline ReplacementPart ReplacementString() {
-      return ReplacementPart(REPLACEMENT_STRING, 0);
     }
     static inline ReplacementPart EmptyReplacement() {
       return ReplacementPart(EMPTY_REPLACEMENT, 0);
@@ -151,17 +302,11 @@ class CompiledReplacement {
     // the negation of an index into the replacement string.
     int tag;
     // The data value's interpretation depends on the value of tag:
-    // tag == SUBJECT_PREFIX ||
-    // tag == SUBJECT_SUFFIX:  data is unused.
+    // tag == SUBJECT_PREFIX:  data is unused.
+    // tag == SUBJECT_SUFFIX:  data is subject_length.
     // tag == SUBJECT_CAPTURE: data is the number of the capture.
-    // tag == REPLACEMENT_SUBSTRING ||
-    // tag == REPLACEMENT_STRING:    data is index into array of substrings
-    //                               of the replacement string.
     // tag == EMPTY_REPLACEMENT: data is unused.
-    // tag <= 0: Temporary representation of the substring of the replacement
-    //           string ranging over -tag .. data.
-    //           Is replaced by REPLACEMENT_{SUB,}STRING when we create the
-    //           substring objects.
+    // tag <= 0: Replacement substring slice spanning [-tag, data).
     int data;
   };
 
@@ -343,92 +488,67 @@ class CompiledReplacement {
   }
 
   base::SmallVector<ReplacementPart, kStaticVectorSlots> parts_;
-  DirectHandleSmallVector<String, kStaticVectorSlots> replacement_substrings_;
 };
 
-bool CompiledReplacement::Compile(Isolate* isolate,
-                                  DirectHandle<JSRegExp> regexp,
-                                  DirectHandle<RegExpData> regexp_data,
+bool CompiledReplacement::Compile(DirectHandle<RegExpData> regexp_data,
                                   DirectHandle<String> replacement,
                                   int capture_count, int subject_length) {
-  {
-    DisallowGarbageCollection no_gc;
-    String::FlatContent content = replacement->GetFlatContent(no_gc);
-    DCHECK(content.IsFlat());
+  DisallowGarbageCollection no_gc;
+  String::FlatContent content = replacement->GetFlatContent(no_gc);
+  DCHECK(content.IsFlat());
 
-    Tagged<TrustedFixedArray> capture_name_map;
-    if (capture_count > 0) {
-      // capture_count > 0 implies IrRegExpData. Since capture_count is in
-      // trusted space, this is not a SBXCHECK.
-      Tagged<IrRegExpData> re_data = TrustedCast<IrRegExpData>(*regexp_data);
-      if (re_data->has_capture_name_map()) {
-        capture_name_map = re_data->capture_name_map();
-      }
-    }
-
-    bool simple;
-    if (content.IsOneByte()) {
-      simple =
-          ParseReplacementPattern(content.ToOneByteVector(), capture_name_map,
-                                  capture_count, subject_length);
-    } else {
-      DCHECK(content.IsTwoByte());
-      simple = ParseReplacementPattern(content.ToUC16Vector(), capture_name_map,
-                                       capture_count, subject_length);
-    }
-    if (simple) return true;
-  }
-
-  // Find substrings of replacement string and create them as String objects.
-  replacement_substrings_.reserve(parts());
-  int substring_index = 0;
-  for (ReplacementPart& part : parts_) {
-    int tag = part.tag;
-    if (tag <= 0) {  // A replacement string slice.
-      int from = -tag;
-      int to = part.data;
-      replacement_substrings_.emplace_back(
-          isolate->factory()->NewSubString(replacement, from, to));
-      part.tag = REPLACEMENT_SUBSTRING;
-      part.data = substring_index;
-      substring_index++;
-    } else if (tag == REPLACEMENT_STRING) {
-      replacement_substrings_.emplace_back(replacement);
-      part.data = substring_index;
-      substring_index++;
+  Tagged<TrustedFixedArray> capture_name_map;
+  if (capture_count > 0) {
+    // capture_count > 0 implies IrRegExpData. Since capture_count is in
+    // trusted space, this is not a SBXCHECK.
+    Tagged<IrRegExpData> re_data = TrustedCast<IrRegExpData>(*regexp_data);
+    if (re_data->has_capture_name_map()) {
+      capture_name_map = re_data->capture_name_map();
     }
   }
-  return false;
+
+  if (content.IsOneByte()) {
+    return ParseReplacementPattern(content.ToOneByteVector(), capture_name_map,
+                                   capture_count, subject_length);
+  } else {
+    DCHECK(content.IsTwoByte());
+    return ParseReplacementPattern(content.ToUC16Vector(), capture_name_map,
+                                   capture_count, subject_length);
+  }
 }
 
-void CompiledReplacement::Apply(ReplacementStringBuilder* builder,
-                                int match_from, int match_to, int32_t* match) {
+void CompiledReplacement::Apply(ReplaceSpanBuilder* builder, int match_from,
+                                int match_to, int32_t* match) const {
   DCHECK_LT(0, parts_.size());
-  for (ReplacementPart& part : parts_) {
+  for (const ReplacementPart& part : parts_) {
+    if (part.tag <= 0) {
+      const int32_t from = -part.tag;
+      const int32_t to = part.data;
+      builder->AppendReplacementSlice(from, to - from);
+      continue;
+    }
     switch (part.tag) {
       case SUBJECT_PREFIX:
-        if (match_from > 0) builder->AddSubjectSlice(0, match_from);
+        if (match_from > 0) {
+          builder->AppendSubjectSlice(0, match_from);
+        }
         break;
       case SUBJECT_SUFFIX: {
-        int subject_length = part.data;
+        const int32_t subject_length = part.data;
         if (match_to < subject_length) {
-          builder->AddSubjectSlice(match_to, subject_length);
+          builder->AppendSubjectSlice(match_to, subject_length - match_to);
         }
         break;
       }
       case SUBJECT_CAPTURE: {
-        int capture = part.data;
-        int from = match[capture * 2];
-        int to = match[capture * 2 + 1];
+        const int capture = part.data;
+        const int32_t from = match[capture * 2];
+        const int32_t to = match[capture * 2 + 1];
         if (from >= 0 && to > from) {
-          builder->AddSubjectSlice(from, to);
+          builder->AppendSubjectSlice(from, to - from);
         }
         break;
       }
-      case REPLACEMENT_SUBSTRING:
-      case REPLACEMENT_STRING:
-        builder->AddString(replacement_substrings_[part.data]);
-        break;
       case EMPTY_REPLACEMENT:
         break;
       default:
@@ -677,9 +797,9 @@ StringReplaceGlobalRegExpWithString(
     return ReadOnlyRoots(isolate).exception();
   }
 
-  CompiledReplacement compiled_replacement(isolate);
+  CompiledReplacement compiled_replacement;
   const bool simple_replace = compiled_replacement.Compile(
-      isolate, regexp, regexp_data, replacement, capture_count, subject_length);
+      regexp_data, replacement, capture_count, subject_length);
 
   // Shortcut for simple non-regexp global replacements.
   if (regexp_data->type_tag() == RegExpData::Type::ATOM && simple_replace) {
@@ -705,26 +825,23 @@ StringReplaceGlobalRegExpWithString(
     return *subject;
   }
 
-  // Guessing the number of parts that the final result string is built
-  // from. Global regexps can match any number of times, so we guess
-  // conservatively.
-  uint32_t expected_parts = (compiled_replacement.parts() + 1) * 4 + 1;
-  // TODO(v8:12843): improve the situation where the expected_parts exceeds
-  // the maximum size of the backing store.
-  ReplacementStringBuilder builder(isolate->heap(), subject, expected_parts);
-
-  int prev = 0;
+  ReplaceSpanBuilder builder;
+  const int32_t replacement_length =
+      static_cast<int32_t>(replacement->length());
+  int32_t prev = 0;
 
   do {
-    int start = current_match[0];
-    int end = current_match[1];
+    const int32_t start = current_match[0];
+    const int32_t end = current_match[1];
 
     if (prev < start) {
-      builder.AddSubjectSlice(prev, start);
+      builder.AppendSubjectSlice(prev, start - prev);
     }
 
     if (simple_replace) {
-      builder.AddString(replacement);
+      if (replacement_length > 0) {
+        builder.AppendReplacementSlice(0, replacement_length);
+      }
     } else {
       compiled_replacement.Apply(&builder, start, end, current_match);
     }
@@ -736,13 +853,14 @@ StringReplaceGlobalRegExpWithString(
   if (runner.HasException()) return ReadOnlyRoots(isolate).exception();
 
   if (prev < subject_length) {
-    builder.AddSubjectSlice(prev, subject_length);
+    builder.AppendSubjectSlice(prev, subject_length - prev);
   }
 
   RegExp::SetLastMatchInfo(isolate, last_match_info, subject, capture_count,
                            runner.LastSuccessfulMatch());
 
-  RETURN_RESULT_OR_FAILURE(isolate, builder.ToString());
+  RETURN_RESULT_OR_FAILURE(isolate,
+                           builder.ToString(isolate, subject, replacement));
 }
 
 template <typename ResultSeqString>
@@ -1397,8 +1515,7 @@ static Tagged<UnionOf<ExceptionHole, Null, FixedArray>> SearchRegExpMultiple(
     match_start = current_match[0];
     builder.EnsureCapacity(isolate, kMaxBuilderEntriesPerRegExpMatch);
     if (match_end < match_start) {
-      ReplacementStringBuilder::AddSubjectSlice(&builder, match_end,
-                                                match_start);
+      StringBuilderAddSubjectSlice(&builder, match_end, match_start);
     }
     match_end = current_match[1];
     {
@@ -1465,8 +1582,7 @@ static Tagged<UnionOf<ExceptionHole, Null, FixedArray>> SearchRegExpMultiple(
   if (match_start >= 0) {
     // Finished matching, with at least one match.
     if (match_end < subject_length) {
-      ReplacementStringBuilder::AddSubjectSlice(&builder, match_end,
-                                                subject_length);
+      StringBuilderAddSubjectSlice(&builder, match_end, subject_length);
     }
 
     RegExp::SetLastMatchInfo(isolate, last_match_array, subject, capture_count,
@@ -2097,7 +2213,8 @@ RUNTIME_FUNCTION(Runtime_RegExpReplaceRT) {
     }
   }
 
-  // TODO(jgruber): Look into ReplacementStringBuilder instead.
+  // TODO(jgruber): Look into FixedArrayBuilder + StringBuilderConcatHelper
+  // instead.
   IncrementalStringBuilder builder(isolate);
   uint32_t next_source_position = 0;
 
