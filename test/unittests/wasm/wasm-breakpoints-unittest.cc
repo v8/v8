@@ -2,6 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include "include/v8-function.h"
 #include "src/codegen/assembler-inl.h"
 #include "src/debug/debug-interface.h"
 #include "src/execution/frames-inl.h"
@@ -716,6 +717,95 @@ WASM_COMPILED_EXEC_TEST(WasmSteppingWithSkipListHitsBreakpoint) {
   std::vector<int> expected_bp_ids = {bp1->id(), bp2->id()};
   CHECK_EQ(expected_offsets, hit_offsets);
   CHECK_EQ(expected_bp_ids, hit_breakpoint_ids);
+}
+
+TEST_F(WasmBreakpointsTest, WasmDebugBreaksIgnoredWhenBreakDisabledOrRestart) {
+  WasmRunner<void> runner(TestExecutionTier::kLiftoff);
+  runner.Build({WASM_NOP});
+  SetBreakpoint(&runner, runner.function_index(), 1, 1);
+
+  Isolate* isolate = runner.isolate();
+  v8::Isolate* v8_isolate = reinterpret_cast<v8::Isolate*>(isolate);
+  DirectHandle<JSFunction> nop_fn =
+      runner.builder().WrapCode(runner.function_index());
+
+  struct State {
+    Isolate* isolate;
+    DirectHandle<JSFunction> nop_fn;
+    int target_runs = 0;
+    int pause_count = 0;
+  } state{isolate, nop_fn};
+
+  class RestartFrameDelegate : public debug::DebugDelegate {
+   public:
+    explicit RestartFrameDelegate(State* state) : state_(state) {
+      v8::debug::SetDebugDelegate(
+          reinterpret_cast<v8::Isolate*>(state_->isolate), this);
+    }
+    ~RestartFrameDelegate() override {
+      v8::debug::SetDebugDelegate(
+          reinterpret_cast<v8::Isolate*>(state_->isolate), nullptr);
+    }
+
+    void BreakProgramRequested(v8::Local<v8::Context>, const std::vector<int>&,
+                               v8::debug::BreakReasons) override {
+      if (++state_->pause_count == 1) {
+        DebuggableStackFrameIterator it(state_->isolate);
+        while (!it.done() && !it.is_javascript()) it.Advance();
+        CHECK(!it.done());
+        DirectHandle<Object> global(state_->isolate->context()->global_object(),
+                                    state_->isolate);
+        // DisableBreak is active inside OnDebugBreak: calling nop_fn (which has
+        // a breakpoint) must not pause.
+        CHECK(!Execution::Call(state_->isolate, state_->nop_fn, global, {})
+                   .is_null());
+        CHECK_EQ(1, state_->pause_count);
+        // Schedule restartFrame, then call nop_fn: must not clear
+        // restart_frame_id_ or pause.
+        state_->isolate->debug()->PrepareRestartFrame(it.javascript_frame(), 0);
+        USE(Execution::Call(state_->isolate, state_->nop_fn, global, {}));
+        CHECK(state_->isolate->debug()->has_scheduled_restart_frame());
+        CHECK_EQ(1, state_->pause_count);
+      }
+    }
+
+   private:
+    State* state_;
+  };
+
+  RestartFrameDelegate delegate(&state);
+  v8::debug::EnterDebuggingForIsolate(v8_isolate);
+
+  v8::Local<v8::Context> context = v8_isolate->GetCurrentContext();
+  v8::Local<v8::Function> target_fn =
+      CompileRun(
+          "(function target(state_fn) { "
+          "  if (state_fn()) { debugger; return 1; } return 2; "
+          "})")
+          .As<v8::Function>();
+  v8::Local<v8::Function> should_pause_fn =
+      v8::FunctionTemplate::New(
+          v8_isolate,
+          [](const v8::FunctionCallbackInfo<v8::Value>& info) {
+            auto* st =
+                static_cast<State*>(info.Data().As<v8::External>()->Value(
+                    v8::kExternalPointerTypeTagDefault));
+            info.GetReturnValue().Set(++st->target_runs == 1);
+          },
+          v8::External::New(v8_isolate, &state,
+                            v8::kExternalPointerTypeTagDefault))
+          ->GetFunction(context)
+          .ToLocalChecked();
+
+  v8::Local<v8::Value> argv[] = {should_pause_fn};
+  v8::Local<v8::Value> res =
+      target_fn->Call(context, context->Global(), 1, argv).ToLocalChecked();
+  CHECK_EQ(2, res->Int32Value(context).FromJust());
+  CHECK_EQ(2, state.target_runs);
+  // 1st pause: debugger statement; 2nd pause: entry of restarted target().
+  CHECK_EQ(2, state.pause_count);
+
+  v8::debug::LeaveDebuggingForIsolate(v8_isolate);
 }
 
 #undef WASM_EXEC_TEST_SUITE

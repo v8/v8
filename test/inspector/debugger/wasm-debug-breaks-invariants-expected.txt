@@ -1,0 +1,10 @@
+Tests ExecuteWasmDebugBreaks invariants.
+
+Running test: testDisableBreaksInEvaluate
+Evaluating Wasm with disableBreaks: true
+Paused reasons after disableBreaks: []
+Evaluating Wasm normally (break_on_entry preserved)
+Paused reasons after normal eval: ["instrumentation"]
+
+Running test: testPauseAfterInstrumentation
+Paused reasons: ["instrumentation","other"]

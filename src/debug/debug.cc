@@ -3060,6 +3060,7 @@ debug::Location GetDebugLocation(DirectHandle<Script> script,
 
 bool Debug::IsFunctionBlackboxed(DirectHandle<Script> script, const int start,
                                  const int end) {
+  if (!debug_delegate_) return false;
   debug::Location start_location = GetDebugLocation(script, start);
   debug::Location end_location = GetDebugLocation(script, end);
   return debug_delegate_->IsFunctionBlackboxed(

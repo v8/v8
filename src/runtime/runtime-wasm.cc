@@ -1033,16 +1033,24 @@ bool ExecuteWasmDebugBreaks(
     Isolate* isolate,
     DirectHandle<WasmTrustedInstanceData> trusted_instance_data,
     WasmFrame* frame) {
+  // Just continue if breaks are disabled or a restart frame is scheduled.
+  if (isolate->debug()->break_disabled() ||
+      isolate->debug()->IsRestartFrameScheduled()) {
+    return false;
+  }
+
   DirectHandle<Script> script{trusted_instance_data->module_object()->script(),
                               isolate};
   auto* debug_info = trusted_instance_data->native_module()->GetDebugInfo();
 
   // Enter the debugger.
   DebugScope debug_scope(isolate->debug());
+  DisableBreak no_recursive_break(isolate->debug());
 
   // Check for instrumentation breakpoints first, but still execute regular
   // breakpoints afterwards.
   bool paused_on_instrumentation = false;
+  bool should_pause_after_instrumentation = false;
   DCHECK_EQ(script->break_on_entry(), trusted_instance_data->break_on_entry());
   if (script->break_on_entry()) {
     MaybeDirectHandle<FixedArray> maybe_on_entry_breakpoints =
@@ -1062,25 +1070,47 @@ bool ExecuteWasmDebugBreaks(
     }
     DCHECK(!trusted_instance_data->break_on_entry());
     if (!maybe_on_entry_breakpoints.is_null()) {
-      isolate->debug()->OnInstrumentationBreak();
+      debug::DebugDelegate::ActionAfterInstrumentation action =
+          isolate->debug()->OnInstrumentationBreak();
+      if (!isolate->debug()->is_active()) return false;
       if (isolate->debug()->has_scheduled_restart_frame()) return true;
+      switch (action) {
+        case debug::DebugDelegate::ActionAfterInstrumentation::kPause:
+          should_pause_after_instrumentation = true;
+          break;
+        case debug::DebugDelegate::ActionAfterInstrumentation::
+            kPauseIfBreakpointsHit:
+          should_pause_after_instrumentation = false;
+          break;
+        case debug::DebugDelegate::ActionAfterInstrumentation::kContinue:
+          return false;
+      }
       paused_on_instrumentation = true;
     }
   }
 
   // Check whether we hit a breakpoint.
   DirectHandle<FixedArray> breakpoints;
-  if (isolate->debug()->break_points_active() &&
+  const bool hit_breakpoints =
+      isolate->debug()->break_points_active() &&
       WasmScript::CheckBreakPoints(isolate, script, frame->position(),
                                    frame->id())
-          .ToHandle(&breakpoints)) {
+          .ToHandle(&breakpoints);
+  if (!isolate->debug()->is_active()) return false;
+  if (hit_breakpoints || should_pause_after_instrumentation) {
     debug_info->ClearStepping(isolate);
     StepAction step_action = isolate->debug()->last_step_action();
     v8::debug::BreakReasons break_reasons =
         isolate->debug()->scheduled_break_on_next_function_call();
+    if (should_pause_after_instrumentation) {
+      break_reasons.Add(v8::debug::BreakReason::kScheduled);
+    }
     isolate->debug()->ClearStepping();
-    // We hit one or several breakpoints. Notify the debug listeners.
-    isolate->debug()->OnDebugBreak(breakpoints, step_action, break_reasons);
+    // We hit one or several breakpoints, or an instrumentation pause. Notify
+    // the debug listeners.
+    isolate->debug()->OnDebugBreak(
+        hit_breakpoints ? breakpoints : isolate->factory()->empty_fixed_array(),
+        step_action, break_reasons);
     return true;
   }
 
@@ -1103,6 +1133,9 @@ bool ExecuteWasmDebugBreaks(
 RUNTIME_FUNCTION(Runtime_WasmDebugBreak) {
   HandleScope scope(isolate);
   DCHECK_EQ(0, args.length());
+  if (isolate->debug()->IsRestartFrameScheduled()) {
+    return isolate->TerminateExecution();
+  }
   FrameFinder<WasmFrame> frame_finder(
       isolate, {StackFrame::EXIT, StackFrame::WASM_DEBUG_BREAK});
   WasmFrame* frame = frame_finder.frame();
@@ -1110,7 +1143,8 @@ RUNTIME_FUNCTION(Runtime_WasmDebugBreak) {
       frame->trusted_instance_data(), isolate};
   isolate->set_context(trusted_data->native_context());
 
-  if (!ExecuteWasmDebugBreaks(isolate, trusted_data, frame)) {
+  if (!isolate->debug()->break_disabled() &&
+      !ExecuteWasmDebugBreaks(isolate, trusted_data, frame)) {
     // We did not hit a breakpoint. If we are in stepping code, but the user did
     // not request stepping, clear this (to save further calls into this runtime
     // function).
