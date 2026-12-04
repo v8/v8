@@ -813,7 +813,9 @@ JSWasmCallParameters::JSWasmCallParameters(
       shared_fct_info_(shared_fct_info),
       feedback_(feedback),
       has_break_on_entry_(has_break_on_entry),
-      internal_function_(internal_function) {}
+      internal_function_(internal_function) {
+  DCHECK(!internal_function_.is_null());
+}
 
 JSWasmCallParameters const& JSWasmCallParametersOf(const Operator* op) {
   DCHECK_EQ(IrOpcode::kJSWasmCall, op->opcode());
@@ -830,7 +832,8 @@ size_t hash_value(JSWasmCallParameters const& p) {
   return base::hash_combine(p.native_module(), p.function_index(),
                             p.shared_fct_info().object().location(),
                             FeedbackSource::Hash()(p.feedback()),
-                            p.has_break_on_entry());
+                            p.has_break_on_entry(),
+                            p.internal_function().location());
 }
 
 bool operator==(JSWasmCallParameters const& lhs,
@@ -840,7 +843,9 @@ bool operator==(JSWasmCallParameters const& lhs,
          lhs.shared_fct_info().object().location() ==
              rhs.shared_fct_info().object().location() &&
          lhs.feedback() == rhs.feedback() &&
-         lhs.has_break_on_entry() == rhs.has_break_on_entry();
+         lhs.has_break_on_entry() == rhs.has_break_on_entry() &&
+         lhs.internal_function().location() ==
+             rhs.internal_function().location();
 }
 
 int JSWasmCallParameters::arity_without_implicit_args() const {
@@ -1118,10 +1123,11 @@ const Operator* JSOperatorBuilder::CallRuntime(
 const Operator* JSOperatorBuilder::CallWasm(
     wasm::NativeModule* native_module, int wasm_function_index,
     SharedFunctionInfoRef shared_fct_info, FeedbackSource const& feedback,
-    bool has_break_on_entry) {
+    bool has_break_on_entry,
+    IndirectHandle<WasmInternalFunction> internal_function) {
   JSWasmCallParameters parameters(native_module, wasm_function_index,
-                                  shared_fct_info, feedback,
-                                  has_break_on_entry);
+                                  shared_fct_info, feedback, has_break_on_entry,
+                                  internal_function);
   return zone()->New<Operator1<JSWasmCallParameters>>(
       IrOpcode::kJSWasmCall, Operator::kNoProperties,  // opcode
       "JSWasmCall",                                    // name

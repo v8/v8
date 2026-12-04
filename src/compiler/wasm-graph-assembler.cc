@@ -6,7 +6,6 @@
 
 #include "src/common/globals.h"
 #include "src/compiler/wasm-compiler-definitions.h"
-#include "src/sandbox/trusted-pointer-tag.h"
 #include "src/wasm/wasm-objects.h"
 
 namespace v8::internal::compiler {
@@ -81,14 +80,6 @@ Node* WasmGraphAssembler::LoadFromObject(MachineType type, Node* base,
   return AddNode(graph()->NewNode(
       simplified_.LoadFromObject(ObjectAccess(type, kNoWriteBarrier)), base,
       offset, effect(), control()));
-}
-
-Node* WasmGraphAssembler::LoadImmutableProtectedPointerFromObject(
-    Node* object, Node* offset) {
-  return LoadImmutableFromObject(V8_ENABLE_SANDBOX_BOOL
-                                     ? MachineType::ProtectedPointer()
-                                     : MachineType::AnyTagged(),
-                                 object, offset);
 }
 
 Node* WasmGraphAssembler::LoadImmutableFromObject(MachineType type, Node* base,
@@ -180,17 +171,6 @@ Node* WasmGraphAssembler::BuildLoadExternalPointerFromObject(
 #endif  // V8_COMPRESS_POINTERS
 }
 
-Node* WasmGraphAssembler::LoadTrustedPointerFromObject(
-    Node* object, int field_offset, TrustedPointerTagRange tag) {
-#ifdef V8_ENABLE_SANDBOX
-  return AddNode(graph()->NewNode(common_.LoadTrustedPointer(field_offset, tag),
-                                  object, effect(), control()));
-#else
-  Node* offset = IntPtrConstant(field_offset);
-  return LoadFromObject(MachineType::TaggedPointer(), object, offset);
-#endif
-}
-
 Node* WasmGraphAssembler::IsSmi(Node* object) {
   if (COMPRESS_POINTERS_BOOL) {
     return Word32Equal(Word32And(object, Int32Constant(kSmiTagMask)),
@@ -222,22 +202,6 @@ Node* WasmGraphAssembler::LoadWasmTypeInfo(Node* map) {
   int offset = offsetof(Map, constructor_or_back_pointer_or_native_context_);
   return LoadImmutableFromObject(MachineType::TaggedPointer(), map,
                                  offset - kHeapObjectTag);
-}
-
-// Functions, SharedFunctionInfos, FunctionData.
-
-Node* WasmGraphAssembler::LoadSharedFunctionInfo(Node* js_function) {
-  return LoadImmutableFromObject(
-      MachineType::TaggedPointer(), js_function,
-      offsetof(JSFunction, shared_function_info_) - kHeapObjectTag);
-}
-
-Node* WasmGraphAssembler::LoadFunctionDataFromJSFunction(Node* js_function) {
-  Node* shared = LoadSharedFunctionInfo(js_function);
-  return LoadTrustedPointerFromObject(
-      shared,
-      offsetof(SharedFunctionInfo, trusted_function_data_) - kHeapObjectTag,
-      kWasmExportedFunctionDataTrustedPointerTag);
 }
 
 // WasmGC objects.
