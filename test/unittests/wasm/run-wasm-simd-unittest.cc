@@ -4272,16 +4272,113 @@ void RunSimd256ConstTest(const std::array<uint8_t, kSimd128Size>& expected) {
     TSSimd256VerifyScope ts_scope(
         r.zone(), TSSimd256VerifyScope::VerifyHaveOpcode<
                       compiler::turboshaft::Opcode::kSimd256Constant>);
-    r.Build({WASM_SIMD_STORE_MEM(WASM_LOCAL_GET(param1),
-                                 WASM_SIMD_CONSTANT(expected)),
-             WASM_SIMD_STORE_MEM_OFFSET(offset, WASM_LOCAL_GET(param1),
+    // Store in descending offset order so revectorization replaces both
+    // 128-bit stores with a single 256-bit store (ascending order emits an
+    // extra lower 128-bit store for OOB trap consistency and is not profitable
+    // for standalone constant stores).
+    r.Build({WASM_SIMD_STORE_MEM_OFFSET(offset, WASM_LOCAL_GET(param1),
                                         WASM_SIMD_CONSTANT(expected)),
+             WASM_SIMD_STORE_MEM(WASM_LOCAL_GET(param1),
+                                 WASM_SIMD_CONSTANT(expected)),
              WASM_ONE});
   }
   CHECK_EQ(1, r.Call(0));
   for (size_t i = 0; i < expected.size(); i++) {
     CHECK_EQ(memory[i], expected[i]);
     CHECK_EQ(memory[i + 16], expected[i]);
+  }
+}
+
+void RunSimd256ConstAscendingNotRevectorized(
+    const std::array<uint8_t, kSimd128Size>& lo,
+    const std::array<uint8_t, kSimd128Size>& hi) {
+  EXPERIMENTAL_FLAG_SCOPE(revectorize);
+  if (!CpuFeatures::IsSupported(AVX) || !CpuFeatures::IsSupported(AVX2)) return;
+  WasmRunner<int32_t, int32_t> r(TestExecutionTier::kTurbofan);
+  uint8_t* memory = r.builder().AddMemoryElems<uint8_t>(32);
+  uint8_t param1 = 0;
+  constexpr uint8_t offset = 16;
+  {
+    TSSimd256VerifyScope ts_scope(r.zone(),
+                                  TSSimd256VerifyScope::VerifyHaveAnySimd256Op,
+                                  ExpectedResult::kFail);
+    r.Build(
+        {WASM_SIMD_STORE_MEM(WASM_LOCAL_GET(param1), WASM_SIMD_CONSTANT(lo)),
+         WASM_SIMD_STORE_MEM_OFFSET(offset, WASM_LOCAL_GET(param1),
+                                    WASM_SIMD_CONSTANT(hi)),
+         WASM_ONE});
+  }
+  CHECK_EQ(1, r.Call(0));
+  for (size_t i = 0; i < kSimd128Size; i++) {
+    CHECK_EQ(memory[i], lo[i]);
+    CHECK_EQ(memory[i + 16], hi[i]);
+  }
+}
+
+TEST_F(RunWasmSimdTest, RunWasmTurbofan_S256ConstAscendingNotRevectorized) {
+  std::array<uint8_t, kSimd128Size> zero = {0};
+  RunSimd256ConstAscendingNotRevectorized(zero, zero);
+
+  std::array<uint8_t, kSimd128Size> lo;
+  std::array<uint8_t, kSimd128Size> hi;
+  for (size_t i = 0; i < kSimd128Size; i++) {
+    lo[i] = static_cast<uint8_t>(i);
+    hi[i] = static_cast<uint8_t>(i + 16);
+  }
+  RunSimd256ConstAscendingNotRevectorized(lo, hi);
+
+  // Combining a descending constant store pair (save = 1) with an ascending
+  // constant store pair (save = 0, cost = 1 from lane-0 extract for the first
+  // store) yields save == cost and must not revectorize. This pins down
+  // excluding Simd128Constant from save++, checking lane 0 on x64, and
+  // counting ascending first-store extracts in DecideVectorize().
+  EXPERIMENTAL_FLAG_SCOPE(revectorize);
+  if (!CpuFeatures::IsSupported(AVX) || !CpuFeatures::IsSupported(AVX2)) return;
+  WasmRunner<int32_t, int32_t> r(TestExecutionTier::kTurbofan);
+  uint8_t* memory = r.builder().AddMemoryElems<uint8_t>(64);
+  uint8_t param1 = 0;
+  {
+    TSSimd256VerifyScope ts_scope(r.zone(),
+                                  TSSimd256VerifyScope::VerifyHaveAnySimd256Op,
+                                  ExpectedResult::kFail);
+    r.Build(
+        {WASM_SIMD_STORE_MEM_OFFSET(48, WASM_LOCAL_GET(param1),
+                                    WASM_SIMD_CONSTANT(hi)),
+         WASM_SIMD_STORE_MEM_OFFSET(32, WASM_LOCAL_GET(param1),
+                                    WASM_SIMD_CONSTANT(lo)),
+         WASM_SIMD_STORE_MEM(WASM_LOCAL_GET(param1), WASM_SIMD_CONSTANT(lo)),
+         WASM_SIMD_STORE_MEM_OFFSET(16, WASM_LOCAL_GET(param1),
+                                    WASM_SIMD_CONSTANT(hi)),
+         WASM_ONE});
+  }
+  CHECK_EQ(1, r.Call(0));
+  for (size_t i = 0; i < kSimd128Size; i++) {
+    CHECK_EQ(memory[i], lo[i]);
+    CHECK_EQ(memory[i + 16], hi[i]);
+    CHECK_EQ(memory[i + 32], lo[i]);
+    CHECK_EQ(memory[i + 48], hi[i]);
+  }
+}
+
+TEST_F(RunWasmSimdTest, RunWasmTurbofan_S256SplatAscendingNotRevectorized) {
+  EXPERIMENTAL_FLAG_SCOPE(revectorize);
+  if (!CpuFeatures::IsSupported(AVX) || !CpuFeatures::IsSupported(AVX2)) return;
+  WasmRunner<int32_t, int32_t> r(TestExecutionTier::kTurbofan);
+  int32_t* memory = r.builder().AddMemoryElems<int32_t>(8);
+  uint8_t param1 = 0;
+  {
+    TSSimd256VerifyScope ts_scope(r.zone(),
+                                  TSSimd256VerifyScope::VerifyHaveAnySimd256Op,
+                                  ExpectedResult::kFail);
+    r.Build({WASM_SIMD_STORE_MEM(WASM_ZERO,
+                                 WASM_SIMD_I32x4_SPLAT(WASM_LOCAL_GET(param1))),
+             WASM_SIMD_STORE_MEM_OFFSET(
+                 16, WASM_ZERO, WASM_SIMD_I32x4_SPLAT(WASM_LOCAL_GET(param1))),
+             WASM_ONE});
+  }
+  CHECK_EQ(1, r.Call(42));
+  for (int i = 0; i < 8; ++i) {
+    CHECK_EQ(42, r.builder().ReadMemory(&memory[i]));
   }
 }
 
@@ -7097,10 +7194,10 @@ TEST_F(RunWasmSimdTest, RunWasmTurbofan_I8x32Splat) {
         r.zone(), TSSimd256VerifyScope::VerifyHaveOpWithKind<
                       compiler::turboshaft::Simd256SplatOp,
                       compiler::turboshaft::Simd256SplatOp::Kind::kI8x32>);
-    r.Build({WASM_SIMD_STORE_MEM(WASM_ZERO,
-                                 WASM_SIMD_I8x16_SPLAT(WASM_LOCAL_GET(param1))),
-             WASM_SIMD_STORE_MEM_OFFSET(
+    r.Build({WASM_SIMD_STORE_MEM_OFFSET(
                  16, WASM_ZERO, WASM_SIMD_I8x16_SPLAT(WASM_LOCAL_GET(param1))),
+             WASM_SIMD_STORE_MEM(WASM_ZERO,
+                                 WASM_SIMD_I8x16_SPLAT(WASM_LOCAL_GET(param1))),
              WASM_ONE});
   }
   FOR_INT8_INPUTS(x) {
@@ -7122,10 +7219,10 @@ TEST_F(RunWasmSimdTest, RunWasmTurbofan_I16x16Splat) {
         r.zone(), TSSimd256VerifyScope::VerifyHaveOpWithKind<
                       compiler::turboshaft::Simd256SplatOp,
                       compiler::turboshaft::Simd256SplatOp::Kind::kI16x16>);
-    r.Build({WASM_SIMD_STORE_MEM(WASM_ZERO,
-                                 WASM_SIMD_I16x8_SPLAT(WASM_LOCAL_GET(param1))),
-             WASM_SIMD_STORE_MEM_OFFSET(
+    r.Build({WASM_SIMD_STORE_MEM_OFFSET(
                  16, WASM_ZERO, WASM_SIMD_I16x8_SPLAT(WASM_LOCAL_GET(param1))),
+             WASM_SIMD_STORE_MEM(WASM_ZERO,
+                                 WASM_SIMD_I16x8_SPLAT(WASM_LOCAL_GET(param1))),
              WASM_ONE});
   }
   FOR_INT16_INPUTS(x) {
@@ -7148,10 +7245,10 @@ TEST_F(RunWasmSimdTest, RunWasmTurbofan_I32x8Splat) {
         r.zone(), TSSimd256VerifyScope::VerifyHaveOpWithKind<
                       compiler::turboshaft::Simd256SplatOp,
                       compiler::turboshaft::Simd256SplatOp::Kind::kI32x8>);
-    r.Build({WASM_SIMD_STORE_MEM(WASM_ZERO,
-                                 WASM_SIMD_I32x4_SPLAT(WASM_LOCAL_GET(param1))),
-             WASM_SIMD_STORE_MEM_OFFSET(
+    r.Build({WASM_SIMD_STORE_MEM_OFFSET(
                  16, WASM_ZERO, WASM_SIMD_I32x4_SPLAT(WASM_LOCAL_GET(param1))),
+             WASM_SIMD_STORE_MEM(WASM_ZERO,
+                                 WASM_SIMD_I32x4_SPLAT(WASM_LOCAL_GET(param1))),
              WASM_ONE});
   }
 
@@ -7176,9 +7273,9 @@ TEST_F(RunWasmSimdTest, RunWasmTurbofan_I32x8SplatConst) {
                       compiler::turboshaft::Simd256SplatOp,
                       compiler::turboshaft::Simd256SplatOp::Kind::kI32x8>);
     r.Build(
-        {WASM_SIMD_STORE_MEM(WASM_ZERO, WASM_SIMD_I32x4_SPLAT(WASM_I32V(x))),
-         WASM_SIMD_STORE_MEM_OFFSET(16, WASM_ZERO,
+        {WASM_SIMD_STORE_MEM_OFFSET(16, WASM_ZERO,
                                     WASM_SIMD_I32x4_SPLAT(WASM_I32V(x))),
+         WASM_SIMD_STORE_MEM(WASM_ZERO, WASM_SIMD_I32x4_SPLAT(WASM_I32V(x))),
          WASM_ONE});
   }
 
@@ -7244,10 +7341,10 @@ TEST_F(RunWasmSimdTest, RunWasmTurbofan_I64x4Splat) {
         r.zone(), TSSimd256VerifyScope::VerifyHaveOpWithKind<
                       compiler::turboshaft::Simd256SplatOp,
                       compiler::turboshaft::Simd256SplatOp::Kind::kI64x4>);
-    r.Build({WASM_SIMD_STORE_MEM(WASM_ZERO,
-                                 WASM_SIMD_I64x2_SPLAT(WASM_LOCAL_GET(param1))),
-             WASM_SIMD_STORE_MEM_OFFSET(
+    r.Build({WASM_SIMD_STORE_MEM_OFFSET(
                  16, WASM_ZERO, WASM_SIMD_I64x2_SPLAT(WASM_LOCAL_GET(param1))),
+             WASM_SIMD_STORE_MEM(WASM_ZERO,
+                                 WASM_SIMD_I64x2_SPLAT(WASM_LOCAL_GET(param1))),
              WASM_ONE});
   }
 
@@ -7273,10 +7370,10 @@ TEST_F(RunWasmSimdTest, RunWasmTurbofan_F16x16Splat) {
         r.zone(), TSSimd256VerifyScope::VerifyHaveOpWithKind<
                       compiler::turboshaft::Simd256SplatOp,
                       compiler::turboshaft::Simd256SplatOp::Kind::kF16x16>);
-    r.Build({WASM_SIMD_STORE_MEM(WASM_ZERO,
-                                 WASM_SIMD_F16x8_SPLAT(WASM_LOCAL_GET(param1))),
-             WASM_SIMD_STORE_MEM_OFFSET(
+    r.Build({WASM_SIMD_STORE_MEM_OFFSET(
                  16, WASM_ZERO, WASM_SIMD_F16x8_SPLAT(WASM_LOCAL_GET(param1))),
+             WASM_SIMD_STORE_MEM(WASM_ZERO,
+                                 WASM_SIMD_F16x8_SPLAT(WASM_LOCAL_GET(param1))),
              WASM_ONE});
   }
 
@@ -7304,10 +7401,10 @@ TEST_F(RunWasmSimdTest, RunWasmTurbofan_F32x8Splat) {
         r.zone(), TSSimd256VerifyScope::VerifyHaveOpWithKind<
                       compiler::turboshaft::Simd256SplatOp,
                       compiler::turboshaft::Simd256SplatOp::Kind::kF32x8>);
-    r.Build({WASM_SIMD_STORE_MEM(WASM_ZERO,
-                                 WASM_SIMD_F32x4_SPLAT(WASM_LOCAL_GET(param1))),
-             WASM_SIMD_STORE_MEM_OFFSET(
+    r.Build({WASM_SIMD_STORE_MEM_OFFSET(
                  16, WASM_ZERO, WASM_SIMD_F32x4_SPLAT(WASM_LOCAL_GET(param1))),
+             WASM_SIMD_STORE_MEM(WASM_ZERO,
+                                 WASM_SIMD_F32x4_SPLAT(WASM_LOCAL_GET(param1))),
              WASM_ONE});
   }
 
@@ -7334,10 +7431,10 @@ TEST_F(RunWasmSimdTest, RunWasmTurbofan_F64x4Splat) {
         r.zone(), TSSimd256VerifyScope::VerifyHaveOpWithKind<
                       compiler::turboshaft::Simd256SplatOp,
                       compiler::turboshaft::Simd256SplatOp::Kind::kF64x4>);
-    r.Build({WASM_SIMD_STORE_MEM(WASM_ZERO,
-                                 WASM_SIMD_F64x2_SPLAT(WASM_LOCAL_GET(param1))),
-             WASM_SIMD_STORE_MEM_OFFSET(
+    r.Build({WASM_SIMD_STORE_MEM_OFFSET(
                  16, WASM_ZERO, WASM_SIMD_F64x2_SPLAT(WASM_LOCAL_GET(param1))),
+             WASM_SIMD_STORE_MEM(WASM_ZERO,
+                                 WASM_SIMD_F64x2_SPLAT(WASM_LOCAL_GET(param1))),
              WASM_ONE});
   }
 
@@ -10730,11 +10827,11 @@ TEST_F(RunWasmSimdTest, RunWasmTurbofan_ChangeIndexFromI32ToI64ExpectFail) {
     TSSimd256VerifyScope ts_scope(r.zone(),
                                   TSSimd256VerifyScope::VerifyHaveAnySimd256Op,
                                   ExpectedResult::kFail);
-    r.Build({WASM_SIMD_STORE_MEM(WASM_ZERO64,
-                                 WASM_SIMD_I32x4_SPLAT(WASM_LOCAL_GET(param1))),
-             WASM_SIMD_STORE_MEM_OFFSET(
+    r.Build({WASM_SIMD_STORE_MEM_OFFSET(
                  offset, WASM_I64_SCONVERT_I32(WASM_ZERO),
                  WASM_SIMD_I32x4_SPLAT(WASM_LOCAL_GET(param1))),
+             WASM_SIMD_STORE_MEM(WASM_ZERO64,
+                                 WASM_SIMD_I32x4_SPLAT(WASM_LOCAL_GET(param1))),
              WASM_ONE});
   }
 
@@ -10765,9 +10862,9 @@ TEST_F(RunWasmSimdTest, RunWasmTurbofan_ConstSplatRevec) {
           expect);
 
       r.Build(
-          {WASM_SIMD_STORE_MEM(WASM_ZERO, WASM_SIMD_I32x4_SPLAT(WASM_I32V(x))),
-           WASM_SIMD_STORE_MEM_OFFSET(offset, WASM_ZERO,
+          {WASM_SIMD_STORE_MEM_OFFSET(offset, WASM_ZERO,
                                       WASM_SIMD_I32x4_SPLAT(WASM_I32V(y))),
+           WASM_SIMD_STORE_MEM(WASM_ZERO, WASM_SIMD_I32x4_SPLAT(WASM_I32V(x))),
            WASM_ONE});
     }
     r.Call();
@@ -10813,10 +10910,10 @@ TEST_F(RunWasmSimdTest, RunWasmTurbofan_I32x4SplatRevecExpectFail) {
             compiler::turboshaft::Simd256SplatOp::Kind::kI32x8>,
         ExpectedResult::kFail);
 
-    r.Build({WASM_SIMD_STORE_MEM(WASM_ZERO,
-                                 WASM_SIMD_I32x4_SPLAT(WASM_LOCAL_GET(param1))),
-             WASM_SIMD_STORE_MEM_OFFSET(
+    r.Build({WASM_SIMD_STORE_MEM_OFFSET(
                  16, WASM_ZERO, WASM_SIMD_I32x4_SPLAT(WASM_LOCAL_GET(param2))),
+             WASM_SIMD_STORE_MEM(WASM_ZERO,
+                                 WASM_SIMD_I32x4_SPLAT(WASM_LOCAL_GET(param1))),
              WASM_ONE});
   }
 
@@ -10848,9 +10945,9 @@ TEST_F(RunWasmSimdTest, RunWasmTurbofan_DifferentOpcodeRevecExpectFail) {
     TSSimd256VerifyScope ts_scope(r.zone(),
                                   TSSimd256VerifyScope::VerifyHaveAnySimd256Op,
                                   ExpectedResult::kFail);
-    r.Build({WASM_SIMD_STORE_MEM(WASM_ZERO, WASM_SIMD_CONSTANT(expected)),
-             WASM_SIMD_STORE_MEM_OFFSET(
+    r.Build({WASM_SIMD_STORE_MEM_OFFSET(
                  16, WASM_ZERO, WASM_SIMD_I8x16_SPLAT(WASM_LOCAL_GET(param1))),
+             WASM_SIMD_STORE_MEM(WASM_ZERO, WASM_SIMD_CONSTANT(expected)),
              WASM_ONE});
   }
   FOR_INT8_INPUTS(x) {

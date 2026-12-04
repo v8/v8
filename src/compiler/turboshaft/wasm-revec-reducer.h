@@ -688,6 +688,11 @@ class WasmRevecAnalyzer {
     return use_map_->uses(node);
   }
 
+  // Returns true if {use} requires a Simd128 input extracted from a packed
+  // Simd256 operand (because {use} is not packed, is force-packed, is a packed
+  // extension op, or is the first store of an ascending packed store).
+  bool UseNeedsExtract(OpIndex use);
+
   bool HasReorderInput(OpIndex node) { return reorder_inputs_.contains(node); }
 
   ZoneUnorderedSet<OpIndex>& GetSharedOpIndexSet() { return shared_set_; }
@@ -745,25 +750,9 @@ class WasmRevecReducer : public UniformReducerAdapter<WasmRevecReducer, Next> {
     DCHECK(!pnode->is_force_packing());
 
     for (OpIndex use : analyzer_.uses(ig_index)) {
-      PackNode* use_pnode = analyzer_.GetPackNode(use);
-      if (use_pnode != nullptr && !use_pnode->is_force_packing()) {
-        DCHECK_GE(use_pnode->nodes().size(), 2);
-        const Operation& use_op = __ input_graph().Get(use);
-
-        // Extract128 is needed for the additional Simd128 store before
-        // Simd256 store in case of OOB trap at the higher 128-bit address.
-        bool is_first_store = use_op.opcode == Opcode::kStore &&
-                              use_pnode->nodes()[0] == use &&
-                              use_pnode->nodes()[0] < use_pnode->nodes()[1];
-
-        // Packed extension unary/binary ops still use SIMD128 inputs
-        // and need an Extract128 node.
-        if (!IsExtensionOp(use_op) && !is_first_store) {
-          continue;
-        }
+      if (analyzer_.UseNeedsExtract(use)) {
+        return __ Simd256Extract128Lane(og_index, lane);
       }
-
-      return __ Simd256Extract128Lane(og_index, lane);
     }
 
     // We return Invalid() to indicate that this node can be dropped, because
