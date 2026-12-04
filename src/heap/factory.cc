@@ -3201,10 +3201,12 @@ DirectHandle<JSObject> Factory::NewFunctionPrototype(
   DirectHandle<NativeContext> native_context(function->native_context(),
                                              isolate());
   DirectHandle<Map> new_map;
-  if (V8_UNLIKELY(IsAsyncGeneratorFunction(function->shared()->kind()))) {
+  const FunctionKind kind = function->shared()->kind();
+  const bool is_resumable = IsResumableFunction(kind);
+  if (V8_UNLIKELY(IsAsyncGeneratorFunction(kind))) {
     new_map = direct_handle(
         native_context->async_generator_object_prototype_map(), isolate());
-  } else if (IsResumableFunction(function->shared()->kind())) {
+  } else if (is_resumable) {
     // Generator and async function prototypes can share maps since they
     // don't have "constructor" properties.
     new_map = direct_handle(native_context->generator_object_prototype_map(),
@@ -3219,9 +3221,12 @@ DirectHandle<JSObject> Factory::NewFunctionPrototype(
   }
 
   DCHECK(!new_map->is_prototype_map());
-  DirectHandle<JSObject> prototype = NewJSObjectFromMap(new_map);
+  // Pretenure generator prototypes directly into old space to avoid an
+  // old-to-new remembered-set entry from the old-space initial map.
+  DirectHandle<JSObject> prototype = NewJSObjectFromMap(
+      new_map, is_resumable ? AllocationType::kOld : AllocationType::kYoung);
 
-  if (!IsResumableFunction(function->shared()->kind())) {
+  if (!is_resumable) {
     JSObject::AddProperty(isolate(), prototype, constructor_string(), function,
                           DONT_ENUM);
   }

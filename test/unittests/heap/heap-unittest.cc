@@ -5643,6 +5643,127 @@ TEST_F(HeapTest, RetainedMapsCleanup) {
             native_context->retained_maps());
 }
 
+TEST_F(HeapTest, GeneratorMapRetaining) {
+  if (!v8_flags.incremental_marking) return;
+  ManualGCScope manual_gc_scope(i_isolate());
+  FlagScope<int> retain_maps(&v8_flags.retain_maps_for_n_gc, 4);
+  v8::HandleScope scope(v8_isolate());
+
+  v8::Local<v8::Context> ctx = v8::Context::New(v8_isolate());
+  IndirectHandle<Context> context = v8::Utils::OpenIndirectHandle(*ctx);
+  EXPECT_TRUE(IsNativeContext(*context));
+  IndirectHandle<NativeContext> native_context = Cast<NativeContext>(context);
+  v8::Global<v8::Context> global_ctxt(v8_isolate(), ctx);
+  ctx->Enter();
+
+  auto register_dead_generator_maps = [&](const char* source,
+                                          InstanceType expected_type) {
+    HandleScope inner_scope(i_isolate());
+    v8::Local<v8::Context> v8_ctx = global_ctxt.Get(v8_isolate());
+    v8::Local<v8::Value> result =
+        v8::Script::Compile(
+            v8_ctx,
+            v8::String::NewFromUtf8(v8_isolate(), source).ToLocalChecked())
+            .ToLocalChecked()
+            ->Run(v8_ctx)
+            .ToLocalChecked();
+    DirectHandle<JSObject> obj =
+        Cast<JSObject>(v8::Utils::OpenDirectHandle(*result.As<v8::Object>()));
+    IndirectHandle<Map> transitioned_map(obj->map(), i_isolate());
+    IndirectHandle<Map> root_map(transitioned_map->FindRootMap(), i_isolate());
+    DirectHandle<HeapObject> proto(Cast<HeapObject>(root_map->prototype()),
+                                   i_isolate());
+    EXPECT_NE(*transitioned_map, *root_map);
+    EXPECT_EQ(root_map->instance_type(), expected_type);
+
+    IndirectHandle<Map> maps[] = {root_map, transitioned_map};
+    i_isolate()->heap()->AddRetainedMaps(native_context, base::VectorOf(maps));
+
+    Handle<WeakFixedArray> weak = i_isolate()->factory()->NewWeakFixedArray(3);
+    weak->set(0, MakeWeak(*root_map));
+    weak->set(1, MakeWeak(*transitioned_map));
+    weak->set(2, MakeWeak(*proto));
+    return inner_scope.CloseAndEscape(weak);
+  };
+
+  IndirectHandle<WeakFixedArray> dead_sync = register_dead_generator_maps(
+      "(function() { function* g() {} const o = g(); o.extra = 1; return o; "
+      "})()",
+      JS_GENERATOR_OBJECT_TYPE);
+  IndirectHandle<WeakFixedArray> dead_async = register_dead_generator_maps(
+      "(function() { async function* g() {} const o = g(); o.extra = 1; "
+      "return o; })()",
+      JS_ASYNC_GENERATOR_OBJECT_TYPE);
+
+  // Dead generator root maps, transitioned maps, and prototypes must be
+  // reclaimed on the first major GC instead of being retained via the
+  // placeholder empty_function constructor.
+  SimulateIncrementalMarking();
+  {
+    DisableConservativeStackScanningScopeForTesting no_stack_scanning(heap());
+    InvokeMajorGC();
+  }
+  for (int i = 0; i < 3; i++) {
+    EXPECT_TRUE(dead_sync->get(i).IsCleared());
+    EXPECT_TRUE(dead_async->get(i).IsCleared());
+  }
+
+  // While the generator closure remains alive, its unmarked transitioned map
+  // is still retained for retain_maps_for_n_gc major GCs.
+  {
+    v8::HandleScope v8_inner_scope(v8_isolate());
+    v8::Local<v8::Context> v8_ctx = global_ctxt.Get(v8_isolate());
+    v8::Script::Compile(
+        v8_ctx,
+        v8::String::NewFromUtf8Literal(
+            v8_isolate(),
+            "var live_gen; (function() { function* g() {} live_gen = g; })();"))
+        .ToLocalChecked()
+        ->Run(v8_ctx)
+        .ToLocalChecked();
+  }
+
+  IndirectHandle<WeakFixedArray> live_weak = [&]() {
+    HandleScope inner_scope(i_isolate());
+    v8::Local<v8::Context> v8_ctx = global_ctxt.Get(v8_isolate());
+    v8::Local<v8::Value> result =
+        v8::Script::Compile(
+            v8_ctx,
+            v8::String::NewFromUtf8Literal(
+                v8_isolate(),
+                "(function() { const o = live_gen(); o.extra = 1; return o; "
+                "})()"))
+            .ToLocalChecked()
+            ->Run(v8_ctx)
+            .ToLocalChecked();
+    DirectHandle<JSObject> obj =
+        Cast<JSObject>(v8::Utils::OpenDirectHandle(*result.As<v8::Object>()));
+    IndirectHandle<Map> transitioned_map(obj->map(), i_isolate());
+    EXPECT_NE(transitioned_map->FindRootMap(), *transitioned_map);
+
+    i_isolate()->heap()->AddRetainedMaps(native_context,
+                                         base::VectorOf(&transitioned_map, 1));
+    Handle<WeakFixedArray> weak = i_isolate()->factory()->NewWeakFixedArray(1);
+    weak->set(0, MakeWeak(*transitioned_map));
+    return inner_scope.CloseAndEscape(weak);
+  }();
+
+  for (int i = 0; i < v8_flags.retain_maps_for_n_gc; i++) {
+    SimulateIncrementalMarking();
+    DisableConservativeStackScanningScopeForTesting no_stack_scanning(heap());
+    InvokeMajorGC();
+  }
+  EXPECT_TRUE(live_weak->get(0).IsWeak());
+  {
+    SimulateIncrementalMarking();
+    DisableConservativeStackScanningScopeForTesting no_stack_scanning(heap());
+    InvokeMajorGC();
+  }
+  EXPECT_TRUE(live_weak->get(0).IsCleared());
+
+  global_ctxt.Get(v8_isolate())->Exit();
+}
+
 TEST_F(HeapTest, TrimDescriptorArrayClearsSlackDescriptors) {
   FlagScope<bool> no_stress_trimming(&v8_flags.stress_descriptor_array_trimming,
                                      false);

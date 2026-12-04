@@ -2675,7 +2675,19 @@ TEST_F(HeapProfilerTest, GetConstructor) {
       "class Class2 extends Class1 {}\n"
       "var class1_ctor = Class1;\n"
       "var class1_proto = Class1.prototype;\n"
-      "var class2_proto = Class2.prototype;");
+      "var class2_proto = Class2.prototype;\n"
+      "var inner_gen_ctor;\n"
+      "var inner_gen = (function() {\n"
+      "  function* InnerGen() {}\n"
+      "  inner_gen_ctor = InnerGen;\n"
+      "  return InnerGen();\n"
+      "})();\n"
+      "var inner_async_gen_ctor;\n"
+      "var inner_async_gen = (function() {\n"
+      "  async function* InnerAsyncGen() {}\n"
+      "  inner_async_gen_ctor = InnerAsyncGen;\n"
+      "  return InnerAsyncGen();\n"
+      "})();");
   v8::Local<v8::Object> js_global =
       GetHiddenPrototype(env.isolate(), env->Global());
   auto get_obj = [&](const char* name) {
@@ -2704,6 +2716,8 @@ TEST_F(HeapProfilerTest, GetConstructor) {
   check_ctor("obj6", nullptr);
   check_ctor("class1_proto", nullptr);
   check_ctor("class2_proto", "class1_ctor");
+  check_ctor("inner_gen", "inner_gen_ctor");
+  check_ctor("inner_async_gen", "inner_async_gen_ctor");
 }
 
 TEST_F(HeapProfilerTest, GetConstructorName) {
@@ -2730,7 +2744,15 @@ TEST_F(HeapProfilerTest, GetConstructorName) {
       "class Class1 {}\n"
       "class Class2 extends Class1 {}\n"
       "var class1_proto = Class1.prototype;\n"
-      "var class2_proto = Class2.prototype;");
+      "var class2_proto = Class2.prototype;\n"
+      "var inner_gen = (function() {\n"
+      "  function* InnerGen() {}\n"
+      "  return InnerGen();\n"
+      "})();\n"
+      "var inner_async_gen = (function() {\n"
+      "  async function* InnerAsyncGen() {}\n"
+      "  return InnerAsyncGen();\n"
+      "})();");
   v8::Local<v8::Object> js_global =
       GetHiddenPrototype(env.isolate(), env->Global());
   auto get_obj = [&](const char* name) {
@@ -2753,6 +2775,8 @@ TEST_F(HeapProfilerTest, GetConstructorName) {
   check_ctor_name("obj6", "Object");
   check_ctor_name("class1_proto", "Object");
   check_ctor_name("class2_proto", "Class1");
+  check_ctor_name("inner_gen", "InnerGen");
+  check_ctor_name("inner_async_gen", "InnerAsyncGen");
 }
 
 TEST_F(HeapProfilerTest, FastCaseAccessors) {

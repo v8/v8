@@ -7425,6 +7425,7 @@ ReduceResult MaglevGraphBuilder::VisitGetSuperConstructor() {
 bool MaglevGraphBuilder::HasValidInitialMap(
     compiler::JSFunctionRef new_target, compiler::JSFunctionRef constructor) {
   if (!new_target.IsJSFunctionWithPrototype()) return false;
+  if (!new_target.map(broker()).is_constructor()) return false;
   if (!new_target.has_initial_map(broker())) return false;
   compiler::MapRef initial_map = new_target.initial_map(broker());
   compiler::OptionalObjectRef ctor = initial_map.GetConstructor(broker());
@@ -13231,6 +13232,7 @@ compiler::OptionalMapRef TryGetDerivedMap(compiler::JSHeapBroker* broker,
                                           compiler::JSFunctionRef target,
                                           compiler::JSFunctionRef new_target) {
   if (!new_target.IsJSFunctionWithPrototype() ||
+      !new_target.map(broker).is_constructor() ||
       !new_target.has_initial_map(broker)) {
     return {};
   }
@@ -13240,7 +13242,6 @@ compiler::OptionalMapRef TryGetDerivedMap(compiler::JSHeapBroker* broker,
     return {};
   }
   DCHECK(target.map(broker).is_constructor());
-  DCHECK(new_target.map(broker).is_constructor());
   return initial_map;
 }
 

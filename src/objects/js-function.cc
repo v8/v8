@@ -932,7 +932,16 @@ void JSFunction::SetInitialMap(Isolate* isolate,
                                DirectHandle<JSFunction> function,
                                DirectHandle<Map> initial_map,
                                DirectHandle<JSPrototype> prototype) {
-  SetInitialMap(isolate, function, initial_map, prototype, function);
+  // Generator functions are not constructors and every JSGeneratorObject
+  // already holds its closure directly. Substitute the realm's non-constructor
+  // empty function rather than null so TurboFan and Maglev generator next
+  // inlining can still check the constructor's native context without pinning
+  // closures across minor GC.
+  DirectHandle<JSFunction> constructor =
+      IsResumableFunction(function->shared()->kind())
+          ? direct_handle(function->native_context()->empty_function(), isolate)
+          : function;
+  SetInitialMap(isolate, function, initial_map, prototype, constructor);
 }
 
 void JSFunction::SetInitialMap(Isolate* isolate,
@@ -940,6 +949,8 @@ void JSFunction::SetInitialMap(Isolate* isolate,
                                DirectHandle<Map> initial_map,
                                DirectHandle<JSPrototype> prototype,
                                DirectHandle<JSFunction> constructor) {
+  DCHECK_IMPLIES(IsResumableFunction(function->shared()->kind()),
+                 *constructor == function->native_context()->empty_function());
   if (initial_map->prototype() != *prototype) {
     Map::SetPrototype(isolate, initial_map, prototype);
   }
@@ -1238,6 +1249,7 @@ bool FastInitializeDerivedMap(Isolate* isolate,
 MaybeHandle<Map> JSFunction::GetDerivedMap(
     Isolate* isolate, DirectHandle<JSFunction> constructor,
     DirectHandle<JSReceiver> new_target) {
+  DCHECK(IsConstructor(*new_target));
   EnsureHasInitialMap(isolate, constructor);
 
   DirectHandle<Map> constructor_initial_map(constructor->initial_map(),

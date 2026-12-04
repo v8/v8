@@ -2491,6 +2491,16 @@ bool ShouldRetainMap(Heap* heap, MarkingState* marking_state, Tagged<Map> map,
     // The map has aged. Do not retain this map.
     return false;
   }
+  const auto instance_type = map->instance_type();
+  if (instance_type == JS_GENERATOR_OBJECT_TYPE ||
+      instance_type == JS_ASYNC_GENERATOR_OBJECT_TYPE) {
+    // Generator initial maps use the realm's empty function as constructor so
+    // they do not pin closures across minor GC. Check the root map instead so
+    // dead generator maps are not retained while live transition trees still
+    // are.
+    return !MarkingHelper::IsUnmarkedAndNotAlwaysLive(heap, marking_state,
+                                                      map->FindRootMap());
+  }
   Tagged<Object> constructor = map->GetConstructor();
   if (!IsHeapObject(constructor) ||
       MarkingHelper::IsUnmarkedAndNotAlwaysLive(

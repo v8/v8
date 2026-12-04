@@ -341,6 +341,7 @@ TNode<JSObject> ConstructorBuiltinsAssembler::FastNewObject(
 TNode<JSObject> ConstructorBuiltinsAssembler::FastNewObject(
     TNode<Context> context, TNode<JSFunction> target,
     TNode<JSReceiver> new_target, Label* call_runtime) {
+  CSA_DCHECK(this, IsConstructor(new_target));
   // Verify that the new target is a JSFunction.
   Label end(this);
   GotoIfNot(IsJSFunctionWithPrototype(new_target), call_runtime);

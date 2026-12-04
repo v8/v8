@@ -805,7 +805,16 @@ GetConstructorHelper(Isolate* isolate, DirectHandle<JSReceiver> receiver) {
   // If the object was instantiated simply with base == new.target, the
   // constructor on the map provides the most accurate name.
   if (!IsJSProxy(*receiver) && receiver->map()->new_target_is_base()) {
-    Tagged<Object> maybe_constructor = receiver->map()->GetConstructor();
+    Tagged<Object> maybe_constructor;
+    if (Tagged<JSGeneratorObject> generator;
+        TryCast<JSGeneratorObject>(*receiver, &generator) &&
+        !IsJSAsyncFunctionObject(generator)) {
+      // Generator initial maps store the realm's empty function as constructor.
+      maybe_constructor = generator->function();
+    } else {
+      maybe_constructor = receiver->map()->GetConstructor();
+    }
+
     DirectHandle<String> name;
     if (GetTemplateClassName(isolate, maybe_constructor).ToHandle(&name)) {
       return std::make_pair(MaybeHandle<JSFunction>(), name);
