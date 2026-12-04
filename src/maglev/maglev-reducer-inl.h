@@ -454,9 +454,9 @@ NodeT* MaglevReducer<BaseT>::AttachExtraInfoAndAddToGraph(NodeT* node) {
   AttachDeoptCheckpoint(node);
   AttachEagerDeoptInfo(node);
   AttachLazyDeoptInfo(node);
+  MarkPossibleSideEffect(node);
   AttachExceptionHandlerInfo(node);
   AddInitializedNodeToGraph(node);
-  MarkPossibleSideEffect(node);
   // MarkPossibleSideEffects coming from the base class.
   if constexpr (ReducerBaseWithEffectTracking<NodeT, BaseT>) {
     base_->template MarkPossibleSideEffect<NodeT>(node);

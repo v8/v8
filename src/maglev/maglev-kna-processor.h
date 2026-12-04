@@ -212,10 +212,10 @@ class RecomputeKnownNodeAspectsProcessor {
   template <IsNodeT NodeT>
   ProcessResult Process(NodeT* node, const ProcessingState& state) {
     current_node_ = node;
+    MarkPossibleSideEffect(node);
     if constexpr (NodeT::kProperties.can_throw()) {
       ProcessThrowingNode(node);
     }
-    MarkPossibleSideEffect(node);
     return ProcessNode(node);
   }
 

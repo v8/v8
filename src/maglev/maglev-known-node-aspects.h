@@ -296,9 +296,9 @@ class NodeInfo {
     return possible_maps_;
   }
 
-  static void TraceSetPossibleMaps(const KnownNodeAspects& known_node_aspects,
-                                   const NodeInfo* node_info,
-                                   const PossibleMaps& possible_maps);
+  V8_EXPORT_PRIVATE static void TraceSetPossibleMaps(
+      const KnownNodeAspects& known_node_aspects, const NodeInfo* node_info,
+      const PossibleMaps& possible_maps);
 
   V8_NODISCARD bool SetPossibleMaps(
       const PossibleMaps& possible_maps, bool any_map_is_unstable,
@@ -422,7 +422,7 @@ class KnownNodeAspects {
   void ClearUnstableNodeAspectsForElementsTransition(
       const ZoneVector<compiler::MapRef>& transition_sources,
       bool is_tracing_enabled);
-  void ClearUnstableNodeAspects(bool is_tracing_enabled);
+  V8_EXPORT_PRIVATE void ClearUnstableNodeAspects(bool is_tracing_enabled);
 
   // Returns the node info for `object` if its possible maps are known and not
   // stale, otherwise nullptr. Cached [Elements] facts survive an elements-kind
@@ -575,7 +575,7 @@ class KnownNodeAspects {
                             UpdateTypeOnContradiction{false});
   }
 
-  void Merge(const KnownNodeAspects& other, Zone* zone);
+  V8_EXPORT_PRIVATE void Merge(const KnownNodeAspects& other, Zone* zone);
   V8_EXPORT_PRIVATE void MergeForLoop(const KnownNodeAspects& backedge,
                                       Zone* zone,
                                       const LoopEffects* loop_effects,

@@ -807,6 +807,123 @@ TEST_F(MaglevGraphProcessorTest, NodeRangesAliasNormalization) {
   });
 }
 
+TEST_F(MaglevGraphProcessorTest, ThrowingSideEffectInvalidatesCatchKna) {
+  FlagScope<bool> allow_natives(&v8_flags.allow_natives_syntax, true);
+  HandleScope scope(isolate());
+  const char* script = R"(
+    function thrower(a) {
+      a[0] = 1.5;
+      throw 1;
+    }
+    %NeverOptimizeFunction(thrower);
+    function f() {
+      let a = [1, 2];
+      try {
+        thrower(a);
+      } catch (e) {
+        return a[0];
+      }
+    }
+    %PrepareFunctionForOptimization(f);
+    f();
+    f();
+    (f)
+  )";
+  Handle<JSFunction> function = RunJS<JSFunction>(script);
+  auto info =
+      MaglevCompilationInfo::New(isolate(), function, BytecodeOffset::None());
+  Graph* graph = Graph::New(info.get());
+  compiler::CurrentHeapBrokerScope current_broker(info->broker());
+  PersistentHandlesScope persistent_scope(isolate());
+  MaglevGraphBuilder graph_builder(isolate()->AsLocalIsolate(),
+                                   info->toplevel_compilation_unit(), graph);
+  ASSERT_TRUE(graph_builder.Build());
+
+  InlinedAllocation* array_alloc = nullptr;
+  CallKnownJSFunction* throwing_call = nullptr;
+  BasicBlock* catch_block = nullptr;
+  for (BasicBlock* block : graph->blocks()) {
+    if (block->is_exception_handler_block()) {
+      catch_block = block;
+    }
+    for (Node* node : block->nodes()) {
+      if (auto* alloc = node->TryCast<InlinedAllocation>();
+          alloc && alloc->object()->map() &&
+          alloc->object()->map()->IsJSArrayMap()) {
+        array_alloc = alloc;
+      } else if (auto* call = node->TryCast<CallKnownJSFunction>()) {
+        throwing_call = call;
+      }
+    }
+  }
+  ASSERT_NE(array_alloc, nullptr);
+  ASSERT_NE(throwing_call, nullptr);
+  ASSERT_NE(catch_block, nullptr);
+
+  compiler::MapRef array_map = *array_alloc->object()->map();
+  ASSERT_FALSE(array_map.is_stable());
+  auto init_fresh_map = [&](KnownNodeAspects& kna) {
+    NodeInfo* entry_info = kna.GetOrCreateInfoFor(info->broker(), array_alloc);
+    ASSERT_TRUE(entry_info->SetPossibleMaps(
+        PossibleMaps{array_map}, /*any_map_is_unstable=*/true,
+        NodeType::kJSArray, info->broker(), kna));
+    kna.MarkSideEffectsRequireInvalidation();
+    ASSERT_FALSE(entry_info->maps_are_stale());
+  };
+
+  // 1. RecomputeKnownNodeAspectsProcessor must invalidate unstable maps before
+  // merging KNA into the catch block (prior to any SetPendingMessage inside
+  // it).
+  ReachableExceptionHandlerTracker tracker(graph);
+  RecomputeKnownNodeAspectsProcessor kna_processor(graph, tracker);
+  kna_processor.PreProcessGraph(graph);
+  init_fresh_map(kna_processor.known_node_aspects());
+  ProcessingState state(graph, 0);
+  kna_processor.Process(throwing_call, state);
+  KnownNodeAspects::Ptr catch_kna =
+      catch_block->state()->CloneKnownNodeAspects();
+  const NodeInfo* catch_info = catch_kna->TryGetInfoFor(array_alloc);
+  ASSERT_NE(catch_info, nullptr);
+  EXPECT_TRUE(catch_info->maps_are_stale());
+
+  // 2. MaglevReducer::AttachExtraInfoAndAddToGraph must invalidate unstable
+  // maps before invoking AttachExceptionHandlerInfo.
+  struct RecordingBase {
+    KnownNodeAspects::Ptr kna;
+    DeoptFrame* lazy_frame;
+    ValueNode* tracked;
+    bool stale_at_attach = false;
+    bool attached = false;
+
+    KnownNodeAspects& known_node_aspects() { return *kna; }
+    std::tuple<DeoptFrame*, interpreter::Register, int>
+    GetDeoptFrameForLazyDeopt(bool) {
+      return {lazy_frame, interpreter::Register::virtual_accumulator(), 1};
+    }
+    void AttachExceptionHandlerInfo(NodeBase* node) {
+      new (node->exception_handler_info()) ExceptionHandlerInfo();
+      const NodeInfo* info = kna->TryGetInfoFor(tracked);
+      stale_at_attach = info != nullptr && info->maps_are_stale();
+      attached = true;
+    }
+  };
+  RecordingBase base{KnownNodeAspects::New(graph->kna_pool()),
+                     &throwing_call->lazy_deopt_info()->top_frame(),
+                     array_alloc};
+  init_fresh_map(*base.kna);
+
+  MaglevReducer<RecordingBase> reducer(&base, graph,
+                                       info->toplevel_compilation_unit());
+  reducer.set_current_block(graph->blocks()[0]);
+  ValueNode* ctx = throwing_call->ContextInput().node();
+  reducer.AddNewNodeNoInputConversion<ToName>({ctx, array_alloc});
+  reducer.FlushNodesToBlock();
+  EXPECT_TRUE(base.attached);
+  EXPECT_TRUE(base.stale_at_attach);
+
+  persistent_scope.Detach();
+}
+
 }  // namespace maglev
 }  // namespace internal
 }  // namespace v8
