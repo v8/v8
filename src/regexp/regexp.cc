@@ -12,6 +12,7 @@
 #include "src/handles/global-handles-inl.h"
 #include "src/heap/heap-inl.h"
 #include "src/objects/js-regexp-inl.h"
+#include "src/objects/simd.h"
 #include "src/regexp/experimental/experimental.h"
 #include "src/regexp/regexp-ast-printer.h"
 #include "src/regexp/regexp-bytecode-generator.h"
@@ -580,27 +581,6 @@ MaybeDirectHandle<Object> RegExp::Exec_Single(
                                   capture_count, result_vector_scope.value());
 }
 
-// static
-intptr_t RegExp::AtomExecRaw(Isolate* isolate,
-                             Address /* AtomRegExpData */ data_address,
-                             Address /* String */ subject_address,
-                             int32_t index, int32_t* result_offsets_vector,
-                             int32_t result_offsets_vector_length) {
-  DisallowGarbageCollection no_gc;
-
-  auto data = SbxCast<AtomRegExpData>(
-      TrustedCast<TrustedObject>(Tagged<Object>(data_address)));
-  auto subject = Cast<String>(Tagged<Object>(subject_address));
-
-  Tagged<String> pattern = data->pattern();
-  regexp::Flags flags = JSRegExp::AsRegExpFlags(data->flags());
-  String::FlatContent pattern_content = pattern->GetFlatContent(no_gc);
-  String::FlatContent subject_content = subject->GetFlatContent(no_gc);
-  return regexp::RegExpImpl::AtomExecRaw(
-      isolate, pattern_content, subject_content, index, flags,
-      result_offsets_vector, result_offsets_vector_length, no_gc);
-}
-
 namespace {
 
 struct CaptureIndexLess {
@@ -700,14 +680,182 @@ bool RegExp::CompileForTesting(Isolate* isolate, Zone* zone,
 
 namespace {
 
+static_assert(MatchOffsetsWriter::kOffsetsPerMatch ==
+              JSRegExp::kAtomRegisterCount);
+
+// Short inputs are searched with a plain loop. The call overhead of memchr
+// and of the SIMD search dominates for them.
+constexpr int kAtomMinLengthForMemchr = 16;
+constexpr int kAtomMinLengthForCharBatch = 32;
+#ifdef V8_SIMD_ONE_BYTE_SEARCH
+constexpr int kAtomMinCandidatesForBatch = 16;
+#endif  // V8_SIMD_ONE_BYTE_SEARCH
+
+enum class AtomSearchStrategy { kDefault, kBoyerMooreHorspool };
+
+V8_NOINLINE int AtomExecRawOneByteStringSearch(
+    Isolate* isolate, base::Vector<const uint8_t> subject,
+    base::Vector<const uint8_t> pattern, int index, int32_t* output,
+    int output_size, AtomSearchStrategy strategy) {
+  const int pattern_length = pattern.length();
+  const int max_index = subject.length() - pattern_length;
+  StringSearch<uint8_t, uint8_t> search(isolate, pattern);
+  if (strategy == AtomSearchStrategy::kBoyerMooreHorspool) {
+    search.UseBoyerMooreHorspool();
+  }
+  MatchOffsetsWriter writer(output, output_size);
+  while (index <= max_index && !writer.is_full()) {
+    index = search.Search(subject, index);
+    if (index == -1) break;
+    writer.Add(index, index + pattern_length);
+    index += pattern_length;
+  }
+  return writer.match_count();
+}
+
+V8_INLINE int AtomExecRawOneByteChar(base::Vector<const uint8_t> subject,
+                                     base::Vector<const uint8_t> pattern,
+                                     int index, int32_t* output,
+                                     int output_size, bool single_match) {
+  DCHECK_EQ(pattern.length(), 1);
+  const uint8_t needle = pattern[0];
+  const uint8_t* s = subject.data();
+  const int subject_length = subject.length();
+  const int remaining = subject_length - index;
+
+  if (single_match) {
+    if (remaining < kAtomMinLengthForMemchr) {
+      for (int i = index; i < subject_length; ++i) {
+        if (s[i] == needle) {
+          output[0] = i;
+          output[1] = i + 1;
+          return 1;
+        }
+      }
+      return 0;
+    }
+    const void* hit = memchr(s + index, needle, remaining);
+    if (hit == nullptr) return 0;
+    const int pos = static_cast<int>(static_cast<const uint8_t*>(hit) - s);
+    output[0] = pos;
+    output[1] = pos + 1;
+    return 1;
+  }
+
+  MatchOffsetsWriter writer(output, output_size);
+  if (remaining < kAtomMinLengthForCharBatch) {
+    for (int i = index; i < subject_length; ++i) {
+      if (s[i] == needle) {
+        writer.Add(i, i + 1);
+        if (writer.is_full()) break;
+      }
+    }
+    return writer.match_count();
+  }
+
+#ifdef V8_SIMD_ONE_BYTE_SEARCH
+  int unused_resume_index;
+  return SimdSearchOneByteBatch(subject, pattern, index, output, output_size,
+                                false, &unused_resume_index);
+#else
+  int pos = index;
+  while (pos < subject_length && !writer.is_full()) {
+    const void* hit = memchr(s + pos, needle, subject_length - pos);
+    if (hit == nullptr) break;
+    pos = static_cast<int>(static_cast<const uint8_t*>(hit) - s);
+    writer.Add(pos, pos + 1);
+    ++pos;
+  }
+  return writer.match_count();
+#endif  // V8_SIMD_ONE_BYTE_SEARCH
+}
+
+V8_INLINE int AtomExecRawOneByteMultiChar(Isolate* isolate,
+                                          base::Vector<const uint8_t> subject,
+                                          base::Vector<const uint8_t> pattern,
+                                          int index, int32_t* output,
+                                          int output_size, bool single_match) {
+#ifdef V8_SIMD_ONE_BYTE_SEARCH
+  if (!single_match) {
+    const int pattern_length = pattern.length();
+    const int max_index = subject.length() - pattern_length;
+    if (max_index - index < kAtomMinCandidatesForBatch) {
+      const uint8_t* s = subject.data();
+      const uint8_t* p = pattern.data();
+      const int last_offset = pattern_length - 1;
+      const uint8_t first = p[0];
+      const uint8_t last = p[last_offset];
+      MatchOffsetsWriter writer(output, output_size);
+      for (int pos = index; pos <= max_index;) {
+        if (s[pos] == first && s[pos + last_offset] == last &&
+            (pattern_length == 2 ||
+             memcmp(s + pos + 1, p + 1, pattern_length - 2) == 0)) {
+          writer.Add(pos, pos + pattern_length);
+          if (writer.is_full()) break;
+          pos += pattern_length;
+        } else {
+          ++pos;
+        }
+      }
+      return writer.match_count();
+    }
+
+    const bool allow_bailout =
+        pattern_length >= StringSearchBase::kBMMinPatternLength;
+    int resume_index;
+    const int matches =
+        SimdSearchOneByteBatch(subject, pattern, index, output, output_size,
+                               allow_bailout, &resume_index);
+    if (V8_LIKELY(resume_index == -1)) return matches;
+
+    // Too many false positives. Boyer-Moore-Horspool finds the rest.
+    const int written = matches * JSRegExp::kAtomRegisterCount;
+    return matches + AtomExecRawOneByteStringSearch(
+                         isolate, subject, pattern, resume_index,
+                         output + written, output_size - written,
+                         AtomSearchStrategy::kBoyerMooreHorspool);
+  }
+#endif  // V8_SIMD_ONE_BYTE_SEARCH
+
+  return AtomExecRawOneByteStringSearch(isolate, subject, pattern, index,
+                                        output, output_size,
+                                        AtomSearchStrategy::kDefault);
+}
+
+V8_INLINE int AtomExecRawOneByte(Isolate* isolate,
+                                 base::Vector<const uint8_t> subject,
+                                 base::Vector<const uint8_t> pattern, int index,
+                                 int32_t* output, int output_size) {
+  const int pattern_length = pattern.length();
+  SBXCHECK_GT(pattern_length, 0);
+  SBXCHECK_GE(index, 0);
+  CHECK_GE(output_size, 0);
+  const int max_index = subject.length() - pattern_length;
+  static_assert(RegExp::RE_FAILURE == 0);
+  if (index > max_index || output_size == 0) return 0;
+
+  // The output has room for exactly one match.
+  const bool single_match = output_size == JSRegExp::kAtomRegisterCount;
+  if (pattern_length == 1) {
+    return AtomExecRawOneByteChar(subject, pattern, index, output, output_size,
+                                  single_match);
+  }
+  return AtomExecRawOneByteMultiChar(isolate, subject, pattern, index, output,
+                                     output_size, single_match);
+}
+
 template <typename SChar, typename PChar>
-int AtomExecRawImpl(Isolate* isolate, base::Vector<const SChar> subject,
-                    base::Vector<const PChar> pattern, int index,
-                    regexp::Flags flags, int32_t* output, int output_size,
-                    const DisallowGarbageCollection& no_gc) {
+V8_NOINLINE int AtomExecRawImpl(Isolate* isolate,
+                                base::Vector<const SChar> subject,
+                                base::Vector<const PChar> pattern, int index,
+                                regexp::Flags flags, int32_t* output,
+                                int output_size,
+                                const DisallowGarbageCollection& no_gc) {
   const int subject_length = subject.length();
   const int pattern_length = pattern.length();
-  DCHECK_GT(pattern_length, 0);
+  SBXCHECK_GT(pattern_length, 0);
+  SBXCHECK_GE(index, 0);
+  CHECK_GE(output_size, 0);
   const int max_index = subject_length - pattern_length;
 
   StringSearch<PChar, SChar> search(isolate, pattern);
@@ -787,16 +935,17 @@ int RegExpImpl::AtomExecRaw(Isolate* isolate,
   DCHECK(pattern.IsFlat());
   DCHECK(subject.IsFlat());
 
+  if (V8_LIKELY(pattern.IsOneByte() && subject.IsOneByte())) {
+    return AtomExecRawOneByte(
+        isolate, subject.ToOneByteVector(), pattern.ToOneByteVector(), index,
+        result_offsets_vector, result_offsets_vector_length);
+  }
+
   return pattern.IsOneByte()
-             ? (subject.IsOneByte()
-                    ? AtomExecRawImpl(isolate, subject.ToOneByteVector(),
-                                      pattern.ToOneByteVector(), index, flags,
-                                      result_offsets_vector,
-                                      result_offsets_vector_length, no_gc)
-                    : AtomExecRawImpl(isolate, subject.ToUC16Vector(),
-                                      pattern.ToOneByteVector(), index, flags,
-                                      result_offsets_vector,
-                                      result_offsets_vector_length, no_gc))
+             ? AtomExecRawImpl(isolate, subject.ToUC16Vector(),
+                               pattern.ToOneByteVector(), index, flags,
+                               result_offsets_vector,
+                               result_offsets_vector_length, no_gc)
              : (subject.IsOneByte()
                     ? AtomExecRawImpl(isolate, subject.ToOneByteVector(),
                                       pattern.ToUC16Vector(), index, flags,
@@ -819,6 +968,40 @@ int RegExpImpl::AtomExec(Isolate* isolate, DirectHandle<AtomRegExpData> re_data,
   DCHECK(res == RegExp::RE_FAILURE || res == RegExp::RE_SUCCESS);
   return res;
 }
+
+}  // namespace regexp
+
+// static
+intptr_t RegExp::AtomExecRaw(Isolate* isolate,
+                             Address /* AtomRegExpData */ data_address,
+                             Address /* String */ subject_address,
+                             int32_t index, int32_t* result_offsets_vector,
+                             int32_t result_offsets_vector_length) {
+  DisallowGarbageCollection no_gc;
+
+  auto data = SbxCast<AtomRegExpData>(
+      TrustedCast<TrustedObject>(Tagged<Object>(data_address)));
+  auto subject = Cast<String>(Tagged<Object>(subject_address));
+
+  Tagged<String> pattern = data->pattern();
+  String::FlatContent pattern_content = pattern->GetFlatContent(no_gc);
+  String::FlatContent subject_content = subject->GetFlatContent(no_gc);
+  if (V8_LIKELY(pattern_content.IsOneByte() && subject_content.IsOneByte())) {
+    DCHECK_GE(index, 0);
+    DCHECK_LE(index, subject_content.length());
+    CHECK_EQ(result_offsets_vector_length % JSRegExp::kAtomRegisterCount, 0);
+    return AtomExecRawOneByte(isolate, subject_content.ToOneByteVector(),
+                              pattern_content.ToOneByteVector(), index,
+                              result_offsets_vector,
+                              result_offsets_vector_length);
+  }
+  regexp::Flags flags = JSRegExp::AsRegExpFlags(data->flags());
+  return regexp::RegExpImpl::AtomExecRaw(
+      isolate, pattern_content, subject_content, index, flags,
+      result_offsets_vector, result_offsets_vector_length, no_gc);
+}
+
+namespace regexp {
 
 // Irregexp implementation.
 

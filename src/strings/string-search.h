@@ -21,6 +21,12 @@ namespace internal {
 // Class holding constants and methods that apply to all string search variants,
 // independently of subject and pattern char size.
 class StringSearchBase {
+ public:
+  // Bad-char shift table stored in the state. It's length is the alphabet size.
+  // For patterns below this length, the skip length of Boyer-Moore is too short
+  // to compensate for the algorithmic overhead compared to simple brute force.
+  static const int kBMMinPatternLength = 7;
+
  protected:
   // Cap on the maximal shift in the Boyer-Moore implementation. By setting a
   // limit, we can fix the size of tables. For a needle longer than this limit,
@@ -37,11 +43,6 @@ class StringSearchBase {
   // there is no search speed degradation.
   static const int kLatin1AlphabetSize = 256;
   static const int kUC16AlphabetSize = Isolate::kUC16AlphabetSize;
-
-  // Bad-char shift table stored in the state. It's length is the alphabet size.
-  // For patterns below this length, the skip length of Boyer-Moore is too short
-  // to compensate for the algorithmic overhead compared to simple brute force.
-  static const int kBMMinPatternLength = 7;
 
   static inline bool IsOneByteString(base::Vector<const uint8_t> string) {
     return true;
@@ -94,6 +95,14 @@ class StringSearch : private StringSearchBase {
 
   int Search(base::Vector<const SubjectChar> subject, int index) {
     return strategy_(this, subject, index);
+  }
+
+  void UseBoyerMooreHorspool()
+    requires(sizeof(PatternChar) == 1 && sizeof(SubjectChar) == 1)
+  {
+    DCHECK_GE(pattern_.length(), kBMMinPatternLength);
+    PopulateBoyerMooreHorspoolTable();
+    strategy_ = &BoyerMooreHorspoolSearch;
   }
 
   static inline int AlphabetSize() {
@@ -222,6 +231,19 @@ inline int FindFirstCharacter(base::Vector<const PatternChar> pattern,
                               int index) {
   const PatternChar pattern_first_char = pattern[0];
   const int max_n = (subject.length() - pattern.length() + 1);
+
+  if constexpr (sizeof(SubjectChar) == 1) {
+    if constexpr (sizeof(PatternChar) == 2) {
+      DCHECK_LE(pattern_first_char, String::kMaxOneByteCharCodeU);
+    }
+    DCHECK_GE(max_n - index, 0);
+    const void* char_pos =
+        memchr(subject.begin() + index,
+               static_cast<uint8_t>(pattern_first_char), max_n - index);
+    if (char_pos == nullptr) return -1;
+    return static_cast<int>(static_cast<const SubjectChar*>(char_pos) -
+                            subject.begin());
+  }
 
   if (sizeof(SubjectChar) == 2 && pattern_first_char == 0) {
     // Special-case looking for the 0 char in other than one-byte strings.

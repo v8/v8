@@ -51,7 +51,7 @@ When a regular expression is initialized (`RegExp::Compile` in `src/regexp/regex
   - Not case-insensitive (`!IsIgnoreCase(flags)`),
   - Not sticky (`!IsSticky(flags)`), and
   - `!HasFewDifferentCharacters(atom_string)` (if a pattern of length `> 2` has 3x as many characters as distinct characters, e.g. `/aaaaaaa/`, Irregexp's lookahead tables outperform generic substring search).
-- **Execution (`RegExpImpl::AtomExecRaw` in `src/regexp/regexp.cc` and CSA fast paths)**: Uses `StringSearch<PChar, SChar>` (`src/strings/string-search.h`), which dispatches between single-character `memchr`, linear search for very short patterns, and **Boyer-Moore-Horspool** / full **Boyer-Moore** string search without any regex state machine overhead.
+- **Execution (`RegExpImpl::AtomExecRaw` in `src/regexp/regexp.cc` and CSA fast paths)**: Uses `StringSearch<PChar, SChar>` (`src/strings/string-search.h`), which dispatches between single-character `memchr`, linear search for very short patterns, and **Boyer-Moore-Horspool** / full **Boyer-Moore** string search without any regex state machine overhead. On x64 and arm64, calls that can return several matches (global regexps) instead use `SimdSearchOneByteBatch` (`src/objects/simd.h`) for one-byte patterns and subjects.
 
 ### 2. `EXPERIMENTAL` (`RegExpData::Type::EXPERIMENTAL` in `src/regexp/experimental/`)
 - **Design**: A **linear-time $O(n)$ non-backtracking engine** based on Thompson NFA simulation over a dedicated bytecode (`RegExpInstruction` in `src/regexp/experimental/experimental-bytecode.h`).
