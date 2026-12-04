@@ -230,6 +230,13 @@ TEST_F(CodeCacheUntrustedSectionTest, ExternalReferenceIndexOutOfBounds) {
   ASSERT_DEATH_IF_SUPPORTED(Consume(cache), "");
 }
 
+TEST_F(CodeCacheUntrustedSectionTest, NextExternalReferenceOutOfBounds) {
+  SnapshotByteSink untrusted;
+  untrusted.Put(Bytecodes::kNextTrustedExternalRef, "");
+  std::vector<uint8_t> cache = MakeCodeCache(untrusted);
+  ASSERT_DEATH_IF_SUPPORTED(Consume(cache), "");
+}
+
 TEST_F(CodeCacheUntrustedSectionTest, BackingStoreLongerThanSection) {
   SnapshotByteSink untrusted;
   untrusted.Put(Bytecodes::kOffHeapBackingStore, "");

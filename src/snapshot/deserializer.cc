@@ -1187,6 +1187,7 @@ int Deserializer<IsolateT>::ReadSingleBytecodeData(uint8_t data,
     case kUntrustedRef:
       return ReadUntrustedRef(data, slot_accessor);
     case kTrustedExternalRef:
+    case kNextTrustedExternalRef:
       return ReadTrustedExternalRef(data, slot_accessor);
     case kRegisterFixedBackref:
       return ReadRegisterFixedBackref(data, slot_accessor);
@@ -1804,7 +1805,9 @@ template <typename SlotAccessor>
 int Deserializer<IsolateT>::ReadTrustedExternalRef(uint8_t data,
                                                    SlotAccessor slot_accessor) {
   DCHECK(InUntrustedSection());
-  uint32_t index = source_.GetUint30();
+  uint32_t index = data == kNextTrustedExternalRef
+                       ? next_trusted_external_ref_++
+                       : source_.GetUint30();
   EncodedExternalReference entry = external_references_[index];
   switch (entry.tag()) {
     case ExternalReferenceKind::kExternalPointer: {

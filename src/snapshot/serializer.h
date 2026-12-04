@@ -387,6 +387,8 @@ class Serializer : public SerializerDeserializer {
   friend class SnapshotData;
   friend class TrustedSectionSerializer;
 
+  void PutTrustedExternalRef(uint32_t index);
+
   struct BackrefLocation {
     size_t position;
     uint32_t index;
@@ -411,6 +413,7 @@ class Serializer : public SerializerDeserializer {
 
   // Used to provide deterministic IDs to the serialized dispatch handles.
   std::unordered_map<JSDispatchHandle, uint32_t> dispatch_handle_map_;
+  uint32_t next_trusted_external_ref_ = 0;
 
   // Objects which have started being serialized, but haven't yet been allocated
   // with the allocator, are considered "pending". References to them don't have

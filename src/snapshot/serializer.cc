@@ -420,15 +420,24 @@ ExternalReferenceEncoder::Value Serializer::EncodeExternalReference(
   return result.FromJust();
 }
 
+void Serializer::PutTrustedExternalRef(uint32_t index) {
+  if (index == next_trusted_external_ref_) {
+    ++next_trusted_external_ref_;
+    sink_.Put(kNextTrustedExternalRef, "NextTrustedExternalRef");
+  } else {
+    DCHECK_LT(index, next_trusted_external_ref_);
+    sink_.Put(kTrustedExternalRef, "TrustedExternalRef");
+    sink_.PutUint30(index, "TrustedExternalRefIndex");
+  }
+}
+
 // The untrusted section must not contain external pointers or their tags, so
 // it refers to them by index into a table in the trusted section.
 bool Serializer::SerializeTrustedExternalReference(
     ExternalReferenceEncoder::Value reference, ExternalPointerTag tag) {
   TrustedSectionSerializer* trusted = trusted_serializer();
   if (!V8_ENABLE_SANDBOX_BOOL || trusted == nullptr) return false;
-  sink_.Put(kTrustedExternalRef, "TrustedExternalRef");
-  sink_.PutUint30(trusted->AddExternalReference(reference, tag),
-                  "TrustedExternalRefIndex");
+  PutTrustedExternalRef(trusted->AddExternalReference(reference, tag));
   return true;
 }
 
@@ -436,10 +445,8 @@ bool Serializer::SerializeTrustedExternalStringResource(
     ExternalReferenceEncoder::Value reference) {
   TrustedSectionSerializer* trusted = trusted_serializer();
   if (!V8_ENABLE_SANDBOX_BOOL || trusted == nullptr) return false;
-  sink_.Put(kTrustedExternalRef, "TrustedExternalRef");
-  sink_.PutUint30(
-      trusted->AddCppHeapPointer(reference, kExternalStringResourceTag),
-      "TrustedExternalRefIndex");
+  PutTrustedExternalRef(
+      trusted->AddCppHeapPointer(reference, kExternalStringResourceTag));
   return true;
 }
 
@@ -465,9 +472,7 @@ bool Serializer::SerializeTrustedExport(Tagged<HeapObject> obj) {
 bool Serializer::SerializeTrustedJSDispatchEntry(JSDispatchHandle handle) {
   TrustedSectionSerializer* trusted = trusted_serializer();
   if (!V8_ENABLE_SANDBOX_BOOL || trusted == nullptr) return false;
-  sink_.Put(kTrustedExternalRef, "TrustedExternalRef");
-  sink_.PutUint30(trusted->AddJSDispatchEntry(handle),
-                  "TrustedExternalRefIndex");
+  PutTrustedExternalRef(trusted->AddJSDispatchEntry(handle));
   return true;
 }
 
