@@ -2,6 +2,8 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <algorithm>
+
 #include "include/libplatform/libplatform.h"
 #include "include/v8-initialization.h"
 #include "include/v8-profiler.h"
@@ -106,6 +108,12 @@ class MockPlatform final : public v8::Platform {
 
   void ExecuteTasks() { task_runner_->ExecuteTasks(); }
   void ExecuteNestedTasks() { task_runner_->ExecuteNestedTasks(); }
+
+  size_t NumValidJobHandles() const {
+    return std::count_if(
+        job_handles_.begin(), job_handles_.end(),
+        [](MockJobHandle* handle) { return handle->IsValid(); });
+  }
 
  private:
   class MockTaskRunner final : public TaskRunner {
@@ -2537,6 +2545,70 @@ STREAM_TEST(TestDestroyDuringDeserializationFinish) {
         compilation.reset();
       });
   CHECK(resolved);
+}
+
+STREAM_TEST(Regress591224147) {
+  FLAG_VALUE_SCOPE(wasm_native_module_cache, true);
+
+  // Module without a code section: OnFinishedStream looks it up directly in the
+  // NativeModuleCache rather than going through ProcessCodeSectionHeader.
+  const uint8_t bytes[] = {WASM_MODULE_HEADER};
+
+  // First compile with wasm_num_compilation_tasks > 0 so the cached
+  // NativeModule retains valid blocking compile job handles.
+  StreamTester tester1(isolate);
+  {
+    FLAG_VALUE_SCOPE(wasm_num_compilation_tasks, 1);
+    tester1.OnBytesReceived(bytes, arraysize(bytes));
+    size_t valid_handles_before = platform->NumValidJobHandles();
+    tester1.FinishStream();
+    CHECK_GT(platform->NumValidJobHandles(), valid_handles_before);
+    tester1.RunCompilerTasks();
+    CHECK(tester1.IsPromiseFulfilled());
+  }
+
+  // Subsequent streaming compilations with wasm_num_compilation_tasks == 0
+  // that hit the NativeModuleCache must not join the cached module's compile
+  // jobs, since JobHandle::Join() is not thread-safe across concurrent cache
+  // hits. Bracket FinishStream() directly (before RunCompilerTasks()
+  // allocates on the heap) so unrelated GC jobs do not affect
+  // NumValidJobHandles().
+  {
+    FLAG_VALUE_SCOPE(wasm_num_compilation_tasks, 0);
+    StreamTester tester2(isolate);
+    tester2.OnBytesReceived(bytes, arraysize(bytes));
+    size_t valid_handles_before = platform->NumValidJobHandles();
+    CHECK_GT(valid_handles_before, 0u);
+    tester2.FinishStream();
+    CHECK_EQ(valid_handles_before, platform->NumValidJobHandles());
+    tester2.RunCompilerTasks();
+    CHECK(tester2.IsPromiseFulfilled());
+    CHECK_EQ(tester1.native_module().raw(), tester2.native_module().raw());
+  }
+
+  // Also test a cache hit when the cached module's blocking compile jobs have
+  // already been joined (via SyncCompile).
+  const uint8_t bytes2[] = {WASM_MODULE_HEADER, SECTION(Unknown, 0)};
+  {
+    FLAG_VALUE_SCOPE(wasm_num_compilation_tasks, 0);
+    Isolate* i_isolate = reinterpret_cast<i::Isolate*>(isolate);
+    ErrorThrower thrower(i_isolate, "Regress591224147");
+    DirectHandle<WasmModuleObject> sync_module =
+        GetWasmEngine()
+            ->SyncCompile(i_isolate,
+                          WasmEnabledFeatures::FromIsolate(i_isolate),
+                          CompileTimeImports{}, &thrower,
+                          base::UniqueCopyOf(base::VectorOf(bytes2)))
+            .ToHandleChecked();
+    CHECK(!thrower.error());
+
+    StreamTester tester3(isolate);
+    tester3.OnBytesReceived(bytes2, arraysize(bytes2));
+    tester3.FinishStream();
+    tester3.RunCompilerTasks();
+    CHECK(tester3.IsPromiseFulfilled());
+    CHECK_EQ(sync_module->native_module().raw(), tester3.native_module().raw());
+  }
 }
 
 #undef STREAM_TEST

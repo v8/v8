@@ -3541,13 +3541,13 @@ void AsyncStreamingProcessor::OnFinishedStream(
     // serializing it.
     USE(Impl(final_native_module->compilation_state())
             ->UpdateDetectedFeatures(job_->detected_features_));
-  }
-
-  if (v8_flags.wasm_num_compilation_tasks == 0 || v8_flags.wasm_jitless) {
-    // In single-threaded mode there are no worker tasks that will do the
-    // compilation. We call {WaitForBlockingCompileJob} here so that the current
-    // thread participates and finishes the compilation.
-    Impl(final_native_module->compilation_state())->WaitForBlockingCompileJob();
+    if (v8_flags.wasm_num_compilation_tasks == 0 || v8_flags.wasm_jitless) {
+      // In single-threaded mode there are no worker tasks that will do the
+      // compilation. We call {WaitForBlockingCompileJob} here so that the
+      // current thread participates and finishes the compilation.
+      Impl(final_native_module->compilation_state())
+          ->WaitForBlockingCompileJob();
+    }
   }
 
   // Only decrement the finisher count *after* setting the wire bytes. The
@@ -4495,11 +4495,13 @@ void CompilationStateImpl::SetError() {
 }
 
 void CompilationStateImpl::WaitForBlockingCompileJob() {
+  // Blocking compile jobs must be joined at most once by the compilation that
+  // created the NativeModule (never on a cache hit), since JobHandle::Join()
+  // is not thread-safe and invalidates the handle.
   for (CompilationPhase phase : {CompilationPhase::kBlockingLiftoff,
                                  CompilationPhase::kBlockingTurbofan}) {
-    if (compile_jobs_[phase]->IsValid()) {
-      compile_jobs_[phase]->Join();
-    }
+    DCHECK(compile_jobs_[phase]->IsValid());
+    compile_jobs_[phase]->Join();
   }
 #ifdef DEBUG
   base::EnumSet<CompilationEvent> events{
