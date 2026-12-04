@@ -1189,8 +1189,9 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
 
       if (has_offset) {
         lhs_register = i.TempRegister(0);
-        __ SubS64(lhs_register, sp, Operand(offset), LeaveOE, SetRC);
-        __ blt(&underflow);
+        __ CmpU64(sp, Operand(offset), cr0);
+        __ blt(&underflow, cr0);
+        __ SubS64(lhs_register, sp, Operand(offset));
       }
 
       constexpr size_t kValueIndex = 0;
@@ -3301,18 +3302,26 @@ void CodeGenerator::AssembleConstructFrame() {
     Label done;
 
     // If the frame is bigger than the stack, we throw the stack overflow
-    // exception unconditionally. Thereby we can avoid the integer overflow
-    // check in the condition code.
+    // exception unconditionally.
     if (stack_space < static_cast<size_t>(v8_flags.stack_size) * KB) {
       UseScratchRegisterScope temps(masm());
-      Register stack_limit = temps.Acquire();
-      __ LoadStackLimit(stack_limit, StackLimitKind::kRealStackLimit);
       if (stack_space > 0) {
-        __ AddS64(stack_limit, stack_limit,
-                  Operand(static_cast<int32_t>(stack_space)));
+        Register scratch = temps.Acquire();
+        Label overflow;
+        __ CmpU64(sp, Operand(static_cast<int32_t>(stack_space)));
+        __ blt(&overflow);
+        __ SubS64(scratch, sp, Operand(static_cast<int32_t>(stack_space)));
+        Register stack_limit = temps.Acquire();
+        __ LoadStackLimit(stack_limit, StackLimitKind::kRealStackLimit);
+        __ CmpU64(scratch, stack_limit);
+        __ bge(&done);
+        __ bind(&overflow);
+      } else {
+        Register stack_limit = temps.Acquire();
+        __ LoadStackLimit(stack_limit, StackLimitKind::kRealStackLimit);
+        __ CmpU64(sp, stack_limit);
+        __ bge(&done);
       }
-      __ CmpU64(sp, stack_limit);
-      __ bge(&done);
     }
 
     if (is_js_to_wasm) {

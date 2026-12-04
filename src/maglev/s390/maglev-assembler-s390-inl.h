@@ -1589,8 +1589,9 @@ inline Condition MaglevAssembler::FunctionEntryStackCheck(
       stack_check_offset > kStackLimitSlackForDeoptimizationInBytes;
   if (has_offset) {
     stack_cmp_reg = r0;
-    SubS64(stack_cmp_reg, sp, Operand(stack_check_offset));
+    CmpU64(sp, Operand(stack_check_offset));
     blt(&underflow);
+    SubS64(stack_cmp_reg, sp, Operand(stack_check_offset));
   }
   CmpU64(stack_cmp_reg, interrupt_stack_limit);
   if (has_offset) {

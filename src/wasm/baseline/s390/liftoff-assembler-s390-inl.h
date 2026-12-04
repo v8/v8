@@ -195,16 +195,19 @@ void LiftoffAssembler::PatchPrepareStackFrame(
   patching_assembler.branchOnCond(al, jump_offset, true, true);
 
   // If the frame is bigger than the stack, we throw the stack overflow
-  // exception unconditionally. Thereby we can avoid the integer overflow
-  // check in the condition code.
+  // exception unconditionally.
   RecordComment("OOL: stack check for large frame");
   Label continuation;
   if (max_stack_space < v8_flags.stack_size * 1024) {
+    Label overflow;
+    CmpU64(sp, Operand(max_stack_space));
+    blt(&overflow);
+    SubS64(r0, sp, Operand(max_stack_space));
     Register stack_limit = ip;
     LoadStackLimit(stack_limit, StackLimitKind::kRealStackLimit);
-    AddU64(stack_limit, Operand(max_stack_space));
-    CmpU64(sp, stack_limit);
+    CmpU64(r0, stack_limit);
     bge(&continuation);
+    bind(&overflow);
   }
 
   if (v8_flags.wasm_growable_stacks) {

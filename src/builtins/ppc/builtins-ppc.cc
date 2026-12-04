@@ -1310,8 +1310,9 @@ void Builtins::Generate_BaselineOutOfLinePrologue(MacroAssembler* masm) {
     UseScratchRegisterScope inner_temps(masm);
     Register sp_minus_frame_size = inner_temps.Acquire();
     Register interrupt_limit = inner_temps.Acquire();
-    __ SubS64(sp_minus_frame_size, sp, frame_size, LeaveOE, SetRC);
+    __ CmpU64(sp, frame_size);
     __ blt(&call_stack_guard);
+    __ SubS64(sp_minus_frame_size, sp, frame_size);
     __ LoadStackLimit(interrupt_limit, StackLimitKind::kInterruptStackLimit);
     __ CmpU64(sp_minus_frame_size, interrupt_limit);
     __ blt(&call_stack_guard);
@@ -1486,8 +1487,9 @@ void Builtins::Generate_InterpreterEntryTrampoline(
     __ AddS64(r8, r5, r8);
 
     // Do a stack check to ensure we don't go over the limit.
-    __ sub(r8, sp, r8, LeaveOE, SetRC);
+    __ CmpU64(sp, r8);
     __ blt(&stack_overflow);
+    __ sub(r8, sp, r8);
     __ LoadStackLimit(scratch, StackLimitKind::kRealStackLimit);
     __ CmpU64(r8, scratch);
     __ blt(&stack_overflow);
@@ -4215,8 +4217,9 @@ void JSToWasmWrapperHelper(MacroAssembler* masm, wasm::Promise mode) {
       // Compare sp - total_space with the real stack limit, checking for
       // unsigned underflow.
       Register hypothetical_sp = total_space;
-      __ SubS64(hypothetical_sp, sp, total_space, LeaveOE, SetRC);
+      __ CmpU64(sp, total_space);
       __ blt(&stack_overflow);
+      __ SubS64(hypothetical_sp, sp, total_space);
 
       DEFINE_SCOPED(stack_limit);
       __ LoadStackLimit(stack_limit, StackLimitKind::kRealStackLimit);
