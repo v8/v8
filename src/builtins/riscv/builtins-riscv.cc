@@ -1209,6 +1209,9 @@ void Builtins::Generate_BaselineOutOfLinePrologue(MacroAssembler* masm) {
     // building the frame we can quickly precheck both at once.
     UseScratchRegisterScope temps(masm);
     Register sp_minus_frame_size = temps.Acquire();
+    // Check for unsigned underflow: if sp <u frame_size, sp - frame_size
+    // wraps past zero and would wrongly pass the check below.
+    __ Branch(&call_stack_guard, Uless, sp, Operand(frame_size));
     __ SubWord(sp_minus_frame_size, sp, frame_size);
     Register interrupt_limit = temps.Acquire();
     __ LoadStackLimit(interrupt_limit, StackLimitKind::kInterruptStackLimit);
@@ -1435,6 +1438,9 @@ void Builtins::Generate_InterpreterEntryTrampoline(
                            offsetof(BytecodeArray, max_arguments_)));
     __ CalcScaledAddress(stack_addr, scratch, stack_addr,
                          kSystemPointerSizeLog2);
+    // Check for unsigned underflow: if sp <u the total frame size,
+    // sp - size wraps past zero and would wrongly pass the check below.
+    __ Branch(&stack_overflow, Uless, sp, Operand(stack_addr));
     __ SubWord(stack_addr, sp, Operand(stack_addr));
     DEFINE_REG(stack_limit);
     __ LoadStackLimit(stack_limit, StackLimitKind::kRealStackLimit);
@@ -4755,11 +4761,10 @@ void JSToWasmWrapperHelper(MacroAssembler* masm, wasm::Promise mode) {
       __ SubWord(total_space, total_space, stack_params_offset);
       __ AddWord(total_space, total_space, return_space);
 
-      // Compare sp - total_space with the real stack limit.
-      // Note: sp - total_space will not underflow because sp is a valid stack
-      // pointer (far above 0) and total_space is bounded by Wasm limits (~tens
-      // of KiB). Thus, the unsigned comparison against the real stack limit is
-      // safe.
+      // Compare sp - total_space with the real stack limit, checking for
+      // unsigned underflow: if sp <u total_space, the subtraction wraps
+      // past zero and would wrongly pass the check below.
+      __ Branch(&stack_overflow, Uless, sp, Operand(total_space));
       Register hypothetical_sp = total_space;
       __ SubWord(hypothetical_sp, sp, total_space);
 

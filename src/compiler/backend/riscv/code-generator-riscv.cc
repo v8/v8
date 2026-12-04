@@ -4976,10 +4976,17 @@ void AssembleBranchToLabels(CodeGenerator* gen, MacroAssembler* masm,
     Register lhs_register = sp;
     uint32_t offset;
     if (gen->ShouldApplyOffsetToStackCheck(instr, &offset)) {
+      Label underflow;
       lhs_register = i.TempRegister(0);
+      // Check for unsigned underflow: if sp <u offset, sp - offset wraps
+      // past zero and must not pass the stack check.
+      __ Branch(&underflow, Uless, sp, Operand(offset));
       __ SubWord(lhs_register, sp, offset);
+      __ Branch(tlabel, cc, lhs_register, Operand(i.InputRegister(0)));
+      __ bind(&underflow);
+    } else {
+      __ Branch(tlabel, cc, lhs_register, Operand(i.InputRegister(0)));
     }
-    __ Branch(tlabel, cc, lhs_register, Operand(i.InputRegister(0)));
   } else if (instr->arch_opcode() == kRiscvCmpS ||
              instr->arch_opcode() == kRiscvCmpD) {
     bool predicate;
@@ -5556,17 +5563,28 @@ void CodeGenerator::AssembleConstructFrame() {
     Label done;
 
     // If the frame is bigger than the stack, we throw the stack overflow
-    // exception unconditionally. Thereby we can avoid the integer overflow
-    // check in the condition code.
+    // exception unconditionally.
     if (stack_space < static_cast<size_t>(v8_flags.stack_size) * KB) {
-      UseScratchRegisterScope temps(masm());
-      Register stack_limit = temps.Acquire();
-      __ LoadStackLimit(stack_limit, StackLimitKind::kRealStackLimit);
       if (stack_space > 0) {
-        __ AddWord(stack_limit, stack_limit,
+        UseScratchRegisterScope temps(masm());
+        Label underflow;
+        Register sp_minus_space = temps.Acquire();
+        // Check for unsigned underflow: if sp <u stack_space,
+        // sp - stack_space wraps past zero and must not pass the check.
+        __ Branch(&underflow, Uless, sp,
+                  Operand(static_cast<int32_t>(stack_space)));
+        __ SubWord(sp_minus_space, sp,
                    Operand(static_cast<int32_t>(stack_space)));
+        Register stack_limit = temps.Acquire();
+        __ LoadStackLimit(stack_limit, StackLimitKind::kRealStackLimit);
+        __ Branch(&done, uge, sp_minus_space, Operand(stack_limit));
+        __ bind(&underflow);
+      } else {
+        UseScratchRegisterScope temps(masm());
+        Register stack_limit = temps.Acquire();
+        __ LoadStackLimit(stack_limit, StackLimitKind::kRealStackLimit);
+        __ Branch(&done, uge, sp, Operand(stack_limit));
       }
-      __ Branch(&done, uge, sp, Operand(stack_limit));
     }
 
     if (is_js_to_wasm) {
