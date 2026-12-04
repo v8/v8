@@ -714,7 +714,7 @@ struct LoopEffects {
   bool WritesContextSlotOffset(int offset) const {
     return std::any_of(
         context_slot_written.begin(), context_slot_written.end(),
-        [offset](const auto& key) { return std::get<int>(key) == offset; });
+        [offset](const auto& key) { return key.offset == offset; });
   }
   void Merge(const LoopEffects* other) {
     if (!unstable_aspects_cleared) {

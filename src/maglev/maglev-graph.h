@@ -337,7 +337,7 @@ class Graph final : public ZoneObject {
     return dead_value;
   }
 
-  ValueNode* GetConstant(compiler::ObjectRef ref);
+  V8_EXPORT_PRIVATE ValueNode* GetConstant(compiler::ObjectRef ref);
 
   ValueNode* GetTrustedConstant(compiler::HeapObjectRef ref,
                                 TrustedPointerTag tag);

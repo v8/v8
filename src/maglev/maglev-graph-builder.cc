@@ -2955,7 +2955,8 @@ ReduceResult MaglevGraphBuilder::StoreAndCacheContextSlot(
       result.type == KnownNodeAspects::ContextStoreResult::kSetNewValue;
 
   // Update loop effect state.
-  KnownNodeAspects::LoadedContextSlotsKey key{context, offset};
+  KnownNodeAspects::LoadedContextSlotsKey key =
+      KnownNodeAspects::CanonicalizeContextSlotKey(context, offset);
   if (is_loop_effect_tracking()) {
     for (auto slot : aliased_slots) {
       loop_effects_->context_slot_written.insert(slot);

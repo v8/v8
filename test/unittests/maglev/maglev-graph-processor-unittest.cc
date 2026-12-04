@@ -722,7 +722,7 @@ TEST_F(MaglevGraphProcessorTest, KnownNodeAspectsContextAliasNormalization) {
     ASSERT_TRUE(loop_ctx->IsAlias());
 
     LoopEffects loop_effects(0, zone());
-    loop_effects.context_slot_written.insert({t.ctx, 16});
+    loop_effects.context_slot_written.insert({t.ctx, 0, 16});
     KnownNodeAspects::Ptr header_kna = kna_dead->CloneForLoopHeader(
         /*optimistic_initial_state=*/true, &loop_effects);
     header_kna->UnwrapAliasesInKeys();
@@ -738,6 +738,142 @@ TEST_F(MaglevGraphProcessorTest, KnownNodeAspectsContextAliasNormalization) {
     // the entry deterministically regardless of pointer order.
     EXPECT_EQ(kna_dead->TryGetContextCachedValue(t.ctx, 12, kMaybeAssigned),
               nullptr);
+  });
+}
+
+TEST_F(MaglevGraphProcessorTest, KnownNodeAspectsContextKeyCanonicalization) {
+  RunAliasTest([&](AliasTestContext& t) {
+    constexpr int kPrevOffset =
+        Context::OffsetOfElementAt(Context::PREVIOUS_INDEX);
+    constexpr int kSlotOffset =
+        Context::OffsetOfElementAt(Context::MIN_CONTEXT_SLOTS);
+    ValueNode* val1 = t.reducer.GetSmiConstant(1);
+    ValueNode* val2 = t.reducer.GetSmiConstant(2);
+
+    Phi* loop_ctx =
+        Node::New<Phi>(zone(), 1, t.loop_merge, interpreter::Register(0));
+    loop_ctx->set_input(0, t.ctx);
+    ASSERT_FALSE(loop_ctx->IsAlias());
+
+    ValueNode* prev1 =
+        t.reducer.AddNewNodeNoInputConversion<LoadContextSlotNoCells>(
+            {loop_ctx}, kPrevOffset, kNotAssigned);
+    ValueNode* prev2 =
+        t.reducer.AddNewNodeNoInputConversion<LoadContextSlotNoCells>(
+            {t.ctx}, kPrevOffset, kNotAssigned);
+    ASSERT_NE(prev1, prev2);
+
+    Phi* loop_prev =
+        Node::New<Phi>(zone(), 1, t.loop_merge, interpreter::Register(1));
+    loop_prev->set_input(0, prev2);
+    ASSERT_FALSE(loop_prev->IsAlias());
+
+    // Entries inserted while `loop_ctx` and `loop_prev` are still loop Phis are
+    // keyed on those Phis and force kAlways.
+    KnownNodeAspects::Ptr kna_stale =
+        KnownNodeAspects::New(t.graph->kna_pool());
+    kna_stale->RecordContextSlotStore(t.graph, prev1, kSlotOffset, val1,
+                                      kMaybeAssigned);
+    kna_stale->RecordContextSlotStore(t.graph, loop_prev, kSlotOffset, val1,
+                                      kMaybeAssigned);
+    EXPECT_EQ(kna_stale->may_have_aliasing_contexts(),
+              KnownNodeAspects::ContextSlotLoadsAlias::kAlways);
+
+    KnownNodeAspects::Ptr kna_const =
+        KnownNodeAspects::New(t.graph->kna_pool());
+    kna_const->GetContextCachedValue(loop_ctx, kPrevOffset, kNotAssigned) =
+        prev1;
+
+    t.loop_merge->clear_is_loop();
+    ASSERT_TRUE(loop_ctx->IsAlias());
+    ASSERT_TRUE(loop_prev->IsAlias());
+
+    // CloneForLoopHeader filters stale pre-alias keys (including a demoted phi
+    // that now resolves to a PREVIOUS_INDEX load at depth 1).
+    LoopEffects loop_effects(0, zone());
+    loop_effects.context_slot_written.insert({t.ctx, 1, kSlotOffset});
+    KnownNodeAspects::Ptr header_kna = kna_stale->CloneForLoopHeader(
+        /*optimistic_initial_state=*/true, &loop_effects);
+    header_kna->UnwrapAliasesInKeys();
+    EXPECT_EQ(header_kna->TryGetContextCachedValue(prev2, kSlotOffset,
+                                                   kMaybeAssigned),
+              nullptr);
+
+    // UnwrapAliasesInKeys re-canonicalizes `loop_prev` -> {t.ctx, 1, offset}
+    // and keeps the entry when colliding values agree.
+    KnownNodeAspects::Ptr kna_remap = kna_stale->Clone();
+    kna_remap->UnwrapAliasesInKeys();
+    EXPECT_EQ(
+        kna_remap->TryGetContextCachedValue(prev2, kSlotOffset, kMaybeAssigned),
+        val1);
+
+    // Distinct PREVIOUS_INDEX loads from the same root share (root, depth,
+    // offset) without relying on loaded_context_constants_, while different
+    // depths remain distinct.
+    KnownNodeAspects::Ptr kna = KnownNodeAspects::New(t.graph->kna_pool());
+    kna->RecordContextSlotStore(t.graph, prev1, kSlotOffset, val1,
+                                kMaybeAssigned);
+    EXPECT_EQ(kna->may_have_aliasing_contexts(),
+              KnownNodeAspects::ContextSlotLoadsAlias::
+                  kOnlyLoadsRelativeToCurrentContext);
+    EXPECT_EQ(kna->TryGetContextCachedValue(prev2, kSlotOffset, kMaybeAssigned),
+              val1);
+    EXPECT_EQ(kna->TryGetContextCachedValue(t.ctx, kSlotOffset, kMaybeAssigned),
+              nullptr);
+
+    kna->RecordContextSlotStore(t.graph, prev2, kSlotOffset, val2,
+                                kMaybeAssigned);
+    EXPECT_EQ(kna->TryGetContextCachedValue(prev1, kSlotOffset, kMaybeAssigned),
+              val2);
+
+    // Depth-2 chains through distinct depth-1 loads also map to the same key.
+    ValueNode* prev_outer1 =
+        t.reducer.AddNewNodeNoInputConversion<LoadContextSlotNoCells>(
+            {prev1}, kPrevOffset, kNotAssigned);
+    ValueNode* prev_outer2 =
+        t.reducer.AddNewNodeNoInputConversion<LoadContextSlotNoCells>(
+            {prev2}, kPrevOffset, kNotAssigned);
+    ASSERT_NE(prev_outer1, prev_outer2);
+    kna->RecordContextSlotStore(t.graph, prev_outer1, kSlotOffset, val1,
+                                kMaybeAssigned);
+    EXPECT_EQ(
+        kna->TryGetContextCachedValue(prev_outer2, kSlotOffset, kMaybeAssigned),
+        val1);
+    EXPECT_EQ(kna->TryGetContextCachedValue(prev1, kSlotOffset, kMaybeAssigned),
+              val2);
+    EXPECT_EQ(kna->may_have_aliasing_contexts(),
+              KnownNodeAspects::ContextSlotLoadsAlias::
+                  kOnlyLoadsRelativeToCurrentContext);
+
+    // A non-InitialValue root at depth > 0 forces kAlways even though the root
+    // itself is kOnlyLoadsRelativeToConstant at depth 0.
+    ValueNode* const_ctx =
+        t.graph->GetConstant(t.broker->target_native_context());
+    ValueNode* const_prev =
+        t.reducer.AddNewNodeNoInputConversion<LoadContextSlotNoCells>(
+            {const_ctx}, kPrevOffset, kNotAssigned);
+    KnownNodeAspects::Ptr kna_const_root =
+        KnownNodeAspects::New(t.graph->kna_pool());
+    kna_const_root->UpdateMayHaveAliasingContexts(
+        t.broker, isolate()->AsLocalIsolate(), const_ctx);
+    EXPECT_EQ(
+        kna_const_root->may_have_aliasing_contexts(),
+        KnownNodeAspects::ContextSlotLoadsAlias::kOnlyLoadsRelativeToConstant);
+    KnownNodeAspects::Ptr kna_const_prev =
+        KnownNodeAspects::New(t.graph->kna_pool());
+    kna_const_prev->UpdateMayHaveAliasingContexts(
+        t.broker, isolate()->AsLocalIsolate(), const_prev);
+    EXPECT_EQ(kna_const_prev->may_have_aliasing_contexts(),
+              KnownNodeAspects::ContextSlotLoadsAlias::kAlways);
+
+    // Alias-equivalent collision during UnwrapAliasesInKeys preserves the
+    // cached constant.
+    kna_const->GetContextCachedValue(t.ctx, kPrevOffset, kNotAssigned) = prev2;
+    prev2->OverwriteWithIdentityTo(prev1);
+    kna_const->UnwrapAliasesInKeys();
+    EXPECT_EQ(
+        kna_const->TryGetContextCachedValue(t.ctx, kPrevOffset, kNotAssigned),
+        prev1);
   });
 }
 
