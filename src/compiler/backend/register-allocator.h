@@ -6,6 +6,8 @@
 #define V8_COMPILER_BACKEND_REGISTER_ALLOCATOR_H_
 
 #include <algorithm>
+#include <limits>
+#include <type_traits>
 
 #include "src/base/bits.h"
 #include "src/base/compiler-specific.h"
@@ -807,6 +809,7 @@ class V8_EXPORT_PRIVATE LiveRange : public NON_EXPORTED_BASE(ZoneObject) {
 
   void SetRecombine() { bits_ = RecombineField::update(bits_, true); }
   void set_controlflow_hint(int reg) {
+    DCHECK(!IsInUnhandledQueue());
     bits_ = ControlFlowRegisterHint::update(bits_, reg);
   }
   int controlflow_hint() const {
@@ -876,13 +879,28 @@ class V8_EXPORT_PRIVATE LiveRange : public NON_EXPORTED_BASE(ZoneObject) {
     return end_;
   }
 
+  static constexpr uint32_t kNotInUnhandledQueue =
+      std::numeric_limits<uint32_t>::max();
+
   bool ShouldBeAllocatedBefore(const LiveRange* other) const;
   bool CanCover(LifetimePosition position) const;
   bool Covers(LifetimePosition position);
   LifetimePosition NextStartAfter(LifetimePosition position);
   LifetimePosition NextEndAfter(LifetimePosition position);
   LifetimePosition FirstIntersection(LiveRange* other);
-  LifetimePosition NextStart() const { return next_start_; }
+  LifetimePosition NextStart() const {
+    DCHECK(HasRegisterAssigned());
+    return next_start_;
+  }
+
+  uint32_t unhandled_queue_index() const {
+    DCHECK(!HasRegisterAssigned());
+    return unhandled_queue_index_;
+  }
+  bool IsInUnhandledQueue() const {
+    return !HasRegisterAssigned() &&
+           unhandled_queue_index_ != kNotInUnhandledQueue;
+  }
 
 #ifdef DEBUG
   void VerifyChildStructure() const {
@@ -902,11 +920,17 @@ class V8_EXPORT_PRIVATE LiveRange : public NON_EXPORTED_BASE(ZoneObject) {
   void UpdateBundleRegister(int reg) const;
 
  private:
+  friend class LinearScanAllocator;
   friend class TopLevelLiveRange;
   friend Zone;
 
   explicit LiveRange(int relative_id, MachineRepresentation rep,
                      TopLevelLiveRange* top_level);
+
+  void set_unhandled_queue_index(uint32_t index) {
+    DCHECK(!HasRegisterAssigned());
+    unhandled_queue_index_ = index;
+  }
 
   void set_spilled(bool value) { bits_ = SpilledField::update(bits_, value); }
 
@@ -963,8 +987,23 @@ class V8_EXPORT_PRIVATE LiveRange : public NON_EXPORTED_BASE(ZoneObject) {
   // allocation.
   size_t current_hint_position_index_ = 0;
 
-  // Next interval start, relative to the current linear scan position.
-  LifetimePosition next_start_;
+  // `HasRegisterAssigned()` is the active-member discriminant for this union:
+  // `next_start_` is active while `HasRegisterAssigned()` (used in
+  // `inactive_live_ranges_`), and `unhandled_queue_index_` is active while
+  // `!HasRegisterAssigned()` (used in `unhandled_live_ranges_`). Transitions
+  // happen in `set_assigned_register()` and `Spill()`. Sharing storage avoids
+  // growing `LiveRange` and `TopLevelLiveRange`.
+  static_assert(sizeof(LifetimePosition) == sizeof(uint32_t));
+  static_assert(alignof(LifetimePosition) == alignof(uint32_t));
+  static_assert(std::is_trivially_copyable_v<LifetimePosition>);
+  static_assert(std::is_trivially_destructible_v<LifetimePosition>);
+  union {
+    // Next interval start, relative to the current linear scan position.
+    LifetimePosition next_start_;
+    // Index in `LinearScanAllocator::UnhandledLiveRangeQueue`, or
+    // `kNotInUnhandledQueue` when not in the queue.
+    uint32_t unhandled_queue_index_;
+  };
 
   // Just a cache for `Start()` and `End()` that improves locality
   // (i.e., one less pointer indirection).
@@ -1449,15 +1488,17 @@ class LinearScanAllocator final : public RegisterAllocator {
   void UpdateDeferredFixedRanges(InstructionBlock* block);
   bool HasNonDeferredPredecessor(InstructionBlock* block);
 
-  class UnhandledLiveRangeQueue {
-    struct UnhandledLiveRangeCompare {
-      bool operator()(const LiveRange* a, const LiveRange* b) const {
-        return b->ShouldBeAllocatedBefore(a);
-      }
-    };
+  friend class UnhandledLiveRangeQueueTest;
 
+  // Intrusive binary min-heap indexing each queued `LiveRange` via
+  // `LiveRange::unhandled_queue_index_`. `AllocateRegisters()` drains the
+  // queue completely before returning; callers must not reuse queued ranges
+  // after destroying a non-empty queue.
+  class V8_EXPORT_PRIVATE UnhandledLiveRangeQueue {
    public:
     explicit UnhandledLiveRangeQueue(Zone* zone) : buffer_(zone) {}
+    UnhandledLiveRangeQueue(const UnhandledLiveRangeQueue&) = delete;
+    UnhandledLiveRangeQueue& operator=(const UnhandledLiveRangeQueue&) = delete;
 
     void reserve(size_t capacity) { buffer_.reserve(capacity); }
     bool empty() const { return buffer_.empty(); }
@@ -1466,21 +1507,16 @@ class LinearScanAllocator final : public RegisterAllocator {
       DCHECK(!empty());
       return buffer_[0];
     }
-    void pop() {
-      DCHECK(!empty());
-      std::pop_heap(buffer_.begin(), buffer_.end(), compare_);
-      buffer_.pop_back();
-    }
-    void insert(LiveRange* range) {
-      buffer_.push_back(range);
-      std::push_heap(buffer_.begin(), buffer_.end(), compare_);
-    }
-    size_t erase(LiveRange* range);
+    void pop();
+    void insert(LiveRange* range);
+    void erase(LiveRange* range);
 
    private:
-    size_t FindIndexInHeap(size_t i, LiveRange* target) const;
+    friend class UnhandledLiveRangeQueueTest;
 
-    UnhandledLiveRangeCompare compare_;
+    void SiftUp(size_t hole, LiveRange* value, size_t root = 0);
+    void SiftDown(size_t root, LiveRange* value);
+
     ZoneVector<LiveRange*> buffer_;
   };
 

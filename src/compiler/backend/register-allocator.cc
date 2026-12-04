@@ -169,7 +169,8 @@ LiveRange::LiveRange(int relative_id, MachineRepresentation rep,
       positions_span_(),
       top_level_(top_level),
       next_(nullptr),
-      current_interval_(intervals_.begin()) {
+      current_interval_(intervals_.begin()),
+      unhandled_queue_index_(kNotInUnhandledQueue) {
   DCHECK(AllocatedOperand::IsSupportedRepresentation(rep));
   bits_ = AssignedRegisterField::encode(kUnassignedRegister) |
           RepresentationField::encode(rep) |
@@ -213,11 +214,16 @@ void LiveRange::VerifyIntervals() const {
 
 void LiveRange::set_assigned_register(int reg) {
   DCHECK(!HasRegisterAssigned() && !spilled());
+  DCHECK_NE(reg, kUnassignedRegister);
+  DCHECK(!IsInUnhandledQueue());
   bits_ = AssignedRegisterField::update(bits_, reg);
+  next_start_ = LifetimePosition::Invalid();
 }
 
 void LiveRange::AttachToNext(Zone* zone) {
   DCHECK_NOT_NULL(next_);
+  DCHECK(!IsInUnhandledQueue());
+  DCHECK(!next_->IsInUnhandledQueue());
 
   // Update cache for `TopLevelLiveRange::GetChildCovers()`.
   auto& children = TopLevel()->children_;
@@ -243,15 +249,18 @@ void LiveRange::AttachToNext(Zone* zone) {
 
 void LiveRange::Unspill() {
   DCHECK(spilled());
+  DCHECK(!HasRegisterAssigned());
+  DCHECK(!IsInUnhandledQueue());
   set_spilled(false);
-  bits_ = AssignedRegisterField::update(bits_, kUnassignedRegister);
 }
 
 void LiveRange::Spill() {
   DCHECK(!spilled());
   DCHECK(!TopLevel()->HasNoSpillType());
+  DCHECK(!IsInUnhandledQueue());
   set_spilled(true);
   bits_ = AssignedRegisterField::update(bits_, kUnassignedRegister);
+  unhandled_queue_index_ = kNotInUnhandledQueue;
 }
 
 RegisterKind LiveRange::kind() const {
@@ -391,6 +400,7 @@ void LiveRange::AdvanceLastProcessedMarker(
 LiveRange* LiveRange::SplitAt(LifetimePosition position, Zone* zone) {
   CHECK_LT(Start(), position);
   CHECK_GT(End(), position);
+  DCHECK(!IsInUnhandledQueue());
 
   int new_id = TopLevel()->GetNextChildId();
   LiveRange* result =
@@ -593,6 +603,7 @@ LifetimePosition LiveRange::NextEndAfter(LifetimePosition position) {
 }
 
 LifetimePosition LiveRange::NextStartAfter(LifetimePosition position) {
+  DCHECK(HasRegisterAssigned());
   // NOTE: A binary search was measured to be slower, e.g., on the binary from
   // https://crbug.com/v8/9529.
   UseIntervalVector::iterator interval =
@@ -2875,38 +2886,96 @@ const char* RegisterAllocator::RegisterName(int register_code,
   return RegisterName(register_code, RegisterKindFor(rep));
 }
 
-size_t LinearScanAllocator::UnhandledLiveRangeQueue::erase(LiveRange* range) {
-  size_t idx = FindIndexInHeap(0, range);
-  if (idx < buffer_.size()) {
-    // Overwrite `idx` with its parent, that with its parent, etc. Each slot
-    // receives a higher-priority element, so this stays a heap with the root
-    // duplicated in one child, and `pop()` removes the extra root.
-    while (idx > 0) {
-      size_t parent = (idx - 1) / 2;
-      buffer_[idx] = buffer_[parent];
-      idx = parent;
-    }
-    pop();
-    SLOW_DCHECK(std::is_heap(buffer_.begin(), buffer_.end(), compare_));
-    return 1;
+void LinearScanAllocator::UnhandledLiveRangeQueue::SiftUp(size_t hole,
+                                                          LiveRange* value,
+                                                          size_t root) {
+  DCHECK_LT(hole, buffer_.size());
+  LiveRange** data = buffer_.data();
+  while (hole > root) {
+    size_t parent = (hole - 1) / 2;
+    DCHECK_GE(parent, root);
+    LiveRange* parent_range = data[parent];
+    if (!value->ShouldBeAllocatedBefore(parent_range)) break;
+    data[hole] = parent_range;
+    parent_range->set_unhandled_queue_index(static_cast<uint32_t>(hole));
+    hole = parent;
   }
-  return 0;
+  data[hole] = value;
+  value->set_unhandled_queue_index(static_cast<uint32_t>(hole));
+  DCHECK_IMPLIES(hole > 0,
+                 !value->ShouldBeAllocatedBefore(data[(hole - 1) / 2]));
+  DCHECK_IMPLIES(2 * hole + 1 < buffer_.size(),
+                 !data[2 * hole + 1]->ShouldBeAllocatedBefore(value));
+  DCHECK_IMPLIES(2 * hole + 2 < buffer_.size(),
+                 !data[2 * hole + 2]->ShouldBeAllocatedBefore(value));
 }
 
-size_t LinearScanAllocator::UnhandledLiveRangeQueue::FindIndexInHeap(
-    size_t i, LiveRange* target) const {
-  if (i >= buffer_.size()) return buffer_.size();
+void LinearScanAllocator::UnhandledLiveRangeQueue::SiftDown(size_t root,
+                                                            LiveRange* value) {
+  LiveRange** data = buffer_.data();
+  size_t size = buffer_.size();
+  size_t hole = root;
+  // Floyd's bottom-up sift-down: sift the hole to a leaf using 1 comparison
+  // per level, then sift `value` back up.
+  while (true) {
+    size_t right = 2 * hole + 2;
+    if (right >= size) break;
+    size_t child = right - 1;
+    LiveRange* child_range = data[child];
+    LiveRange* right_range = data[right];
+    if (right_range->ShouldBeAllocatedBefore(child_range)) {
+      child = right;
+      child_range = right_range;
+    }
+    data[hole] = child_range;
+    child_range->set_unhandled_queue_index(static_cast<uint32_t>(hole));
+    hole = child;
+  }
+  size_t left = 2 * hole + 1;
+  if (left < size) {
+    LiveRange* left_range = data[left];
+    data[hole] = left_range;
+    left_range->set_unhandled_queue_index(static_cast<uint32_t>(hole));
+    hole = left;
+  }
+  SiftUp(hole, value, root);
+}
 
-  if (buffer_[i] == target) return i;
+void LinearScanAllocator::UnhandledLiveRangeQueue::insert(LiveRange* range) {
+  DCHECK(!range->HasRegisterAssigned());
+  DCHECK(!range->spilled());
+  DCHECK(!range->IsInUnhandledQueue());
+  size_t idx = buffer_.size();
+  CHECK_LT(idx, LiveRange::kNotInUnhandledQueue);
+  buffer_.push_back(range);
+  SiftUp(idx, range);
+}
 
-  // If target should be allocated before buffer_[i] (i.e. target->start_ <
-  // buffer_[i]->start_), then target cannot be buffer_[i] or any of its
-  // descendants in this heap.
-  if (compare_(buffer_[i], target)) return buffer_.size();
+void LinearScanAllocator::UnhandledLiveRangeQueue::pop() {
+  DCHECK(!empty());
+  DCHECK_EQ(buffer_[0]->unhandled_queue_index(), 0u);
+  buffer_[0]->set_unhandled_queue_index(LiveRange::kNotInUnhandledQueue);
+  LiveRange* last = buffer_.back();
+  buffer_.pop_back();
+  if (!buffer_.empty()) {
+    SiftDown(0, last);
+  }
+}
 
-  size_t left = FindIndexInHeap(2 * i + 1, target);
-  if (left < buffer_.size()) return left;
-  return FindIndexInHeap(2 * i + 2, target);
+void LinearScanAllocator::UnhandledLiveRangeQueue::erase(LiveRange* range) {
+  uint32_t idx = range->unhandled_queue_index();
+  CHECK_LT(idx, buffer_.size());
+  CHECK_EQ(buffer_[idx], range);
+  range->set_unhandled_queue_index(LiveRange::kNotInUnhandledQueue);
+  LiveRange* last = buffer_.back();
+  buffer_.pop_back();
+  if (idx < buffer_.size()) {
+    if (idx > 0 && last->ShouldBeAllocatedBefore(buffer_[(idx - 1) / 2])) {
+      SiftUp(idx, last);
+    } else {
+      SiftDown(idx, last);
+    }
+  }
 }
 
 LinearScanAllocator::LinearScanAllocator(RegisterAllocationData* data,
@@ -2951,9 +3020,7 @@ void LinearScanAllocator::MaybeUndoPreviousSplit(LiveRange* range) {
 
     // Remove the range from unhandled, as attaching it will change its
     // state and hence ordering in the unhandled set.
-    auto removed_cnt = unhandled_live_ranges().erase(to_remove);
-    DCHECK_EQ(removed_cnt, 1);
-    USE(removed_cnt);
+    unhandled_live_ranges().erase(to_remove);
 
     range->AttachToNext(allocation_zone());
   } else if (range->next() != nullptr) {
@@ -3131,9 +3198,7 @@ void LinearScanAllocator::ReloadLiveRanges(
           // Assign the preassigned register if we know. Otherwise, nothing to
           // do as already in unhandeled.
           if (reg != kUnassignedRegister) {
-            auto erased_cnt = unhandled_live_ranges().erase(to_resurrect);
-            DCHECK_EQ(erased_cnt, 1);
-            USE(erased_cnt);
+            unhandled_live_ranges().erase(to_resurrect);
             // We know that there is no conflict with active ranges, so just
             // assign the register to the range.
             to_resurrect = AssignRegisterOnReload(to_resurrect, reg);
