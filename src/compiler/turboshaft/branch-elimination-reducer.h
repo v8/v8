@@ -470,7 +470,9 @@ class BranchEliminationReducer : public Next {
           if (__ input_graph().Get(branch->condition()).template Is<PhiOp>()) {
             __ CloneBlockAndGoto(destination_origin);
             return {};
-          } else if (!IsUnlikelyBranchTarget(__ current_block()) &&
+          } else if (destination_origin->PredecessorCount() <=
+                         kMaxPredecessorsForConstantFoldCloning &&
+                     !IsUnlikelyBranchTarget(__ current_block()) &&
                      CanBeConstantFolded(branch->condition(),
                                          destination_origin)) {
             // If the {cond} only uses constant Phis that come from the current
@@ -782,11 +784,13 @@ class BranchEliminationReducer : public Next {
     return true;
   }
 
-  // Limit cloning to small merges to avoid duplicating too much code (even when
-  // all paths clone) and because bypassing larger merges from only a few
-  // predecessors leaves the merge alive and can cause the register allocator to
-  // duplicate spills on the other paths.
-  static constexpr int kMaxPredecessorsForCloning = 5;
+  static constexpr int kMaxPredecessorsForCloning = 8;
+  // Limit constant-fold cloning to smaller merges because bypassing larger
+  // merges from only a few predecessors leaves the merge alive and can cause
+  // the register allocator to duplicate spills on the other paths.
+  // TODO(victorgomes): Consider unifying this with `kMaxPredecessorsForCloning`
+  // once we have a cleaner design to avoid spill duplication on partial merges.
+  static constexpr int kMaxPredecessorsForConstantFoldCloning = 5;
   static constexpr int kMaxDestinationPredecessorsForCloning = 32;
 
   bool DestinationHasTooManyPredecessors(const Block* destination) {
