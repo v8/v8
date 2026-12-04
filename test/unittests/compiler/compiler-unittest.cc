@@ -30,6 +30,7 @@
 #include "src/objects/allocation-site-inl.h"
 #include "src/objects/object-conversions-inl.h"
 #include "src/objects/objects-inl.h"
+#include "src/objects/script-inl.h"
 #include "src/objects/shared-function-info.h"
 #include "test/common/flag-utils.h"
 #include "test/unittests/heap/heap-utils.h"  // For ManualGCScope.
@@ -1401,6 +1402,71 @@ TEST_F(BackgroundMergeTest, MergeWithEval) {
   streamed_source.task->RunOnMainThread(isolate());
   streamed_source.task->FinalizeScript(isolate(), source_string,
                                        ScriptDetails(), old_script);
+}
+
+TEST_F(TestWithNativeContext, PartialScriptCacheRecompileInitializesLineEnds) {
+  FlagScope<bool> flush_bytecode(&v8_flags.flush_bytecode, true);
+  FlagScope<bool> flush_baseline(&v8_flags.flush_baseline_code, true);
+  HandleScope handle_scope(isolate());
+  Handle<String> source_string =
+      isolate()->factory()->NewStringFromAsciiChecked(
+          "globalThis.keep = function() {};\n");
+
+  IndirectHandle<JSFunction> keep;
+  ([&]() V8_NOINLINE {
+    HandleScope scope(isolate());
+    ScriptCompiler::CompilationDetails details;
+    DirectHandle<SharedFunctionInfo> top_level_sfi =
+        Compiler::GetSharedFunctionInfoForScript(
+            isolate(), source_string, ScriptDetails(),
+            v8::ScriptCompiler::kNoCompileOptions,
+            ScriptCompiler::kNoCacheNoReason, NOT_NATIVES_CODE, &details)
+            .ToHandleChecked();
+
+    DirectHandle<JSFunction> top_level =
+        Factory::JSFunctionBuilder{isolate(), top_level_sfi,
+                                   isolate()->native_context()}
+            .Build();
+    DirectHandle<JSObject> global(isolate()->context()->global_object(),
+                                  isolate());
+    Execution::CallScript(isolate(), top_level, global,
+                          isolate()->factory()->empty_fixed_array())
+        .Check();
+    SharedFunctionInfo::EnsureOldForTesting(*top_level_sfi);
+
+    DirectHandle<JSFunction> keep_fn = Cast<JSFunction>(
+        JSObject::GetProperty(isolate(), global, "keep").ToHandleChecked());
+    keep = scope.CloseAndEscape(handle(*keep_fn, isolate()));
+  })();
+
+  IndirectHandle<Script> script(Cast<Script>(keep->shared()->script()),
+                                isolate());
+  if (!isolate()->NeedsSourcePositionsAndLineEnds() &&
+      !isolate()->IsLoggingCodeCreation()) {
+    CHECK(!script->has_line_ends());
+  }
+
+  for (int i = 0; i < 3; ++i) {
+    DisableConservativeStackScanningScopeForTesting no_stack_scanning(
+        isolate()->heap());
+    InvokeMajorGC();
+  }
+  CHECK(script->infos()->get(0).IsCleared());
+
+  FlagScope<bool> trace_deopt(&v8_flags.trace_deopt, true);
+  CHECK(isolate()->NeedsSourcePositionsAndLineEnds());
+
+  ScriptCompiler::CompilationDetails details;
+  DirectHandle<SharedFunctionInfo> recompiled_sfi =
+      Compiler::GetSharedFunctionInfoForScript(
+          isolate(), source_string, ScriptDetails(),
+          v8::ScriptCompiler::kNoCompileOptions,
+          ScriptCompiler::kNoCacheNoReason, NOT_NATIVES_CODE, &details)
+          .ToHandleChecked();
+  CHECK_EQ(details.in_memory_cache_result,
+           ScriptCompiler::InMemoryCacheResult::kPartial);
+  CHECK_EQ(recompiled_sfi->script(), *script);
+  CHECK(script->has_line_ends());
 }
 
 }  // namespace internal

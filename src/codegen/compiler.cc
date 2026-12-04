@@ -4099,6 +4099,10 @@ MaybeDirectHandle<SharedFunctionInfo> CompileScriptOnMainThread(
   Handle<Script> script;
   if (!maybe_script.ToHandle(&script)) {
     script = NewScript(isolate, &parse_info, source, script_details, natives);
+  } else if (isolate->NeedsSourcePositionsAndLineEnds()) {
+    // The cached Script may have been created before source positions and line
+    // ends were needed.
+    Script::InitLineEnds(isolate, script);
   }
   DCHECK_EQ(parse_info.flags().is_repl_mode(), script->is_repl_mode());
 
