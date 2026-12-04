@@ -2010,7 +2010,7 @@ TEST_F(CodeGeneratorTest, GapMoveCycleMixedRep) {
     codegen.AssembleCode();
     DirectHandle<Code> code = codegen.FinalizeCode().ToHandleChecked();
     auto fn = GeneratedCode<intptr_t>::FromCode(isolate, *code);
-    CHECK_EQ(expected_val, fn.Call());
+    CHECK_EQ(expected_val, fn.CallSandboxed());
   };
 
   auto RunCycleTest = [&](MachineRepresentation src_rep,
@@ -2181,7 +2181,7 @@ void RunMoveOptimizerFPLoadTest(Isolate* isolate, const char* debug_name,
   codegen.AssembleCode();
   DirectHandle<Code> code = codegen.FinalizeCode().ToHandleChecked();
   auto fn = GeneratedCode<intptr_t>::FromCode(isolate, *code);
-  CHECK_EQ(kPayloadBase + word_to_check, fn.Call());
+  CHECK_EQ(kPayloadBase + word_to_check, fn.CallSandboxed());
 }
 
 }  // namespace
@@ -2450,7 +2450,7 @@ TEST_F(CodeGeneratorTest, GapMoveCycleMixedGpRep) {
     codegen.AssembleCode();
     DirectHandle<Code> code = codegen.FinalizeCode().ToHandleChecked();
     auto fn = GeneratedCode<uint64_t>::FromCode(isolate, *code);
-    CHECK_EQ(payload, fn.Call());
+    CHECK_EQ(payload, fn.CallSandboxed());
   };
 
   static constexpr uint64_t kFull64Payload = 0x7123456789ABCDEFULL;
@@ -2647,7 +2647,7 @@ TEST_F(CodeGeneratorTest, MoveOptimizerWideSourceToNarrowGpLoad) {
     codegen.AssembleCode();
     DirectHandle<Code> code = codegen.FinalizeCode().ToHandleChecked();
     auto fn = GeneratedCode<uint64_t>::FromCode(isolate, *code);
-    CHECK_EQ(expected, fn.Call());
+    CHECK_EQ(expected, fn.CallSandboxed());
   };
 
   RunCheck(Case::kSame64BitSlot);
@@ -2811,7 +2811,7 @@ struct GapMoveTempSlotHarness {
     codegen.AssembleCode();
     DirectHandle<Code> code = codegen.FinalizeCode().ToHandleChecked();
     auto fn = GeneratedCode<intptr_t>::FromCode(isolate, *code);
-    CHECK_EQ(expected, fn.Call());
+    CHECK_EQ(expected, fn.CallSandboxed());
   }
 };
 
