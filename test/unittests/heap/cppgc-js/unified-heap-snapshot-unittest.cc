@@ -19,7 +19,9 @@
 #include "include/v8-profiler.h"
 #include "src/api/api-inl.h"
 #include "src/base/macros.h"
+#include "src/heap/cppgc-internal/globals.h"
 #include "src/heap/cppgc-internal/heap-object-header.h"
+#include "src/heap/cppgc-internal/heap-page.h"
 #include "src/heap/cppgc-internal/object-allocator.h"
 #include "src/heap/cppgc-js/cpp-heap.h"
 #include "src/objects/heap-object.h"
@@ -1573,6 +1575,70 @@ TEST_F(UnifiedHeapSnapshotTest, InConstructionNameProviderOnStack) {
                         InConstructionNameProvider::kExpectedName}));
   EXPECT_STREQ(object->GetHumanReadableName(),
                InConstructionNameProvider::kExpectedName);
+}
+
+TEST_F(UnifiedHeapSnapshotTest, LargeObjectSize) {
+  constexpr size_t kAdditionalBytes = cppgc::internal::kPageSize;
+
+  cppgc::Persistent<GCed> large_object = cppgc::MakeGarbageCollected<GCed>(
+      allocation_handle(), cppgc::AdditionalBytes(kAdditionalBytes));
+  const auto& header =
+      cppgc::internal::HeapObjectHeader::FromObject(large_object.Get());
+  ASSERT_TRUE(header.IsLargeObject());
+  const size_t expected_size =
+      cppgc::internal::LargePage::From(
+          cppgc::internal::BasePage::FromPayload(&header))
+          ->PayloadSize();
+  ASSERT_GE(expected_size, kAdditionalBytes);
+
+  const v8::HeapSnapshot* snapshot =
+      TakeHeapSnapshot(cppgc::EmbedderStackState::kNoHeapPointers);
+  EXPECT_TRUE(IsValidSnapshot(snapshot));
+
+  HeapSnapshot* heap_snapshot =
+      reinterpret_cast<HeapSnapshot*>(const_cast<v8::HeapSnapshot*>(snapshot));
+
+  const HeapEntry* entry =
+      GetEntryFor(isolate(), heap_snapshot, large_object.Get());
+  ASSERT_NE(nullptr, entry);
+  EXPECT_EQ(expected_size, entry->self_size());
+}
+
+TEST_F(UnifiedHeapSnapshotTest, MergedLargeObjectSize) {
+  constexpr size_t kAdditionalBytes = cppgc::internal::kPageSize;
+
+  cppgc::Persistent<ExternalDataWithJSRef> large_object =
+      cppgc::MakeGarbageCollected<ExternalDataWithJSRef>(
+          allocation_handle(), cppgc::AdditionalBytes(kAdditionalBytes));
+  const auto& header =
+      cppgc::internal::HeapObjectHeader::FromObject(large_object.Get());
+  ASSERT_TRUE(header.IsLargeObject());
+  const size_t expected_cpp_size =
+      cppgc::internal::LargePage::From(
+          cppgc::internal::BasePage::FromPayload(&header))
+          ->PayloadSize();
+  ASSERT_GE(expected_cpp_size, kAdditionalBytes);
+
+  v8::Global<v8::Object> wrapper(
+      v8_isolate(),
+      WrapperHelper::CreateWrapper(v8_context(), large_object.Get(),
+                                   "MergedLargeJSApiWrapper"));
+  large_object->SetWrapper(v8_isolate(), wrapper.Get(v8_isolate()));
+  const size_t js_size =
+      v8::Utils::OpenDirectHandle(*wrapper.Get(v8_isolate()))->Size();
+
+  const v8::HeapSnapshot* snapshot =
+      TakeHeapSnapshot(cppgc::EmbedderStackState::kNoHeapPointers);
+  EXPECT_TRUE(IsValidSnapshot(snapshot));
+
+  HeapSnapshot* heap_snapshot =
+      reinterpret_cast<HeapSnapshot*>(const_cast<v8::HeapSnapshot*>(snapshot));
+
+  const HeapEntry* entry =
+      GetEntryFor(isolate(), heap_snapshot,
+                  *v8::Utils::OpenDirectHandle(*wrapper.Get(v8_isolate())));
+  ASSERT_NE(nullptr, entry);
+  EXPECT_EQ(expected_cpp_size + js_size, entry->self_size());
 }
 
 }  // namespace internal

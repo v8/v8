@@ -23,6 +23,7 @@
 #include "src/handles/traced-handles.h"
 #include "src/heap/cppgc-internal/heap-object-header.h"
 #include "src/heap/cppgc-internal/heap-visitor.h"
+#include "src/heap/cppgc-internal/object-view.h"
 #include "src/heap/cppgc-internal/visitor.h"
 #include "src/heap/cppgc-js/cpp-heap.h"
 #include "src/heap/marking-worklist-inl.h"
@@ -37,6 +38,7 @@ namespace internal {
 
 class CppGraphBuilderImpl;
 using cppgc::internal::HeapObjectHeader;
+using cppgc::internal::ObjectView;
 
 constexpr std::string_view kEphemeronEdgeName =
     "part of key -> value pair in ephemeron table";
@@ -129,7 +131,7 @@ class CppGraphBuilderImpl final {
 
   HeapEntry* AddNode(const HeapObjectHeader& header) {
     DCHECK(pre_pass_done_);
-    size_t size = header.AllocatedSize();
+    size_t size = ObjectView<>(header).Size() + sizeof(HeapObjectHeader);
     Address lookup_address = reinterpret_cast<Address>(&header);
     SnapshotObjectId id = heap_object_map_->FindOrAddEntry(
         lookup_address, 0, HeapObjectsMap::MarkEntryAccessed::kYes,
@@ -155,7 +157,8 @@ class CppGraphBuilderImpl final {
       entry->set_name(
           HeapSnapshotGenerator::MergeNames(names_, cpp_name, entry->name()));
       entry->set_type(HeapEntry::kNative);
-      entry->add_self_size(header.AllocatedSize());
+      entry->add_self_size(ObjectView<>(header).Size() +
+                           sizeof(HeapObjectHeader));
       entry->set_detachedness(w_it->second.detachedness);
       heap_object_map_->AddMergedNativeEntry(
           reinterpret_cast<NativeObject>(
