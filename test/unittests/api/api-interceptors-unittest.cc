@@ -7169,6 +7169,68 @@ THREADED_TEST(ApiInterceptorsTest,
 
 namespace {
 
+struct DefiningGetterData {
+  int calls = 0;
+  v8::PropertyAttribute attributes = v8::None;
+};
+
+v8::Intercepted DefiningNamedGetter(
+    Local<Name> name, const v8::PropertyCallbackInfo<Value>& info) {
+  auto* data = GetWrappedObject<DefiningGetterData>(info.Data());
+  if (data->calls > 0) {
+    data->calls--;
+    auto context = info.GetIsolate()->GetCurrentContext();
+    info.Holder()
+        ->DefineOwnProperty(context, name, v8_num(1), data->attributes)
+        .FromJust();
+  }
+  return v8::Intercepted::kNo;
+}
+
+}  // namespace
+
+TEST_F(ApiInterceptorsTest, NonMaskingInterceptorGetterDefinesProperty) {
+  LocalContext context;
+  auto isolate = context.isolate();
+  v8::HandleScope handle_scope(isolate);
+
+  DefiningGetterData data;
+  auto templ = v8::ObjectTemplate::New(isolate);
+  v8::NamedPropertyHandlerConfiguration conf(DefiningNamedGetter);
+  conf.flags = v8::PropertyHandlerFlags::kNonMasking;
+  conf.data = BuildWrappedObject<DefiningGetterData>(isolate, &data);
+  templ->SetHandler(conf);
+  auto obj = templ->NewInstance(context.local()).ToLocalChecked();
+  context->Global()->Set(context.local(), v8_str("obj"), obj).FromJust();
+
+  data.calls = 1;
+  data.attributes = v8::None;
+  CHECK(v8_run_bool("Object.hasOwn(obj, 'p');"));
+  CHECK_EQ(data.calls, 0);
+  ExpectInt32("obj.p", 1);
+
+  i::FlagScope<bool> allow_natives_syntax(&i::v8_flags.allow_natives_syntax,
+                                          true);
+  data.calls = 1;
+  data.attributes = v8::None;
+  CompileRun("%CreateDataProperty(obj, 'q', 2);");
+  CHECK_EQ(data.calls, 0);
+  ExpectInt32("Object.keys(obj).length", 2);
+  ExpectInt32("obj.q", 2);
+
+  data.calls = 1;
+  data.attributes = v8::DontDelete;
+  v8::TryCatch try_catch(isolate);
+  CHECK(CompileRun(context.local(), "%CreateDataProperty(obj, 'r', 2);")
+            .IsEmpty());
+  CHECK(try_catch.HasCaught());
+  CHECK_EQ(data.calls, 0);
+  ExpectInt32("Object.keys(obj).length", 3);
+  ExpectInt32("obj.r", 1);
+}
+
+namespace {
+
 v8::Intercepted ConcatNamedPropertyGetter(
     Local<Name> name, const v8::PropertyCallbackInfo<v8::Value>& info) {
   info.GetReturnValue().Set(
