@@ -337,6 +337,204 @@ int ReflectedImportCount(Isolate* isolate, Local<WasmModuleObject> module) {
 }
 }  // namespace
 
+TEST_F(ApiWasmTest, WasmDeserializeToWasmModuleObject) {
+  using namespace internal::wasm;  // NOLINT(build/namespaces)
+  Isolate::Scope iscope(isolate());
+  HandleScope scope(isolate());
+  Local<Context> context = Context::New(isolate());
+  Context::Scope context_scope(context);
+  TryCatch try_catch(isolate());
+
+  // Empty or invalid serialized bytes are rejected cleanly without throwing.
+  {
+    const uint8_t kInvalidSerialized[] = {0, 1, 2, 3};
+    EXPECT_TRUE(
+        WasmModuleObject::Deserialize(isolate(), kMinimalWasmModuleBytes, {})
+            .IsEmpty());
+    EXPECT_TRUE(WasmModuleObject::Deserialize(
+                    isolate(), kMinimalWasmModuleBytes, kInvalidSerialized)
+                    .IsEmpty());
+    EXPECT_FALSE(try_catch.HasCaught());
+  }
+
+  if (!V8_ENABLE_TURBOFAN_BOOL || i::v8_flags.jitless ||
+      i::v8_flags.wasm_jitless || i::v8_flags.liftoff_only ||
+      !i::v8_flags.wasm_tier_up) {
+    return;
+  }
+
+  i::FlagScope<bool> no_liftoff(&i::v8_flags.liftoff, false);
+  i::FlagScope<bool> no_lazy_compilation(&i::v8_flags.wasm_lazy_compilation,
+                                         false);
+
+  // Module importing `wasm:js-string.charCodeAt` and string constant `"foo"`,
+  // exporting `f() -> i32` which returns `charCodeAt("foo", 0)` == 'f' (102).
+  const uint8_t kModuleBytes[] = {
+      WASM_MODULE_HEADER,
+      SECTION(Type, ENTRY_COUNT(2),
+              SIG_ENTRY_x_xx(kI32Code, kExternRefCode, kI32Code),
+              SIG_ENTRY_x(kI32Code)),
+      SECTION(Import, ENTRY_COUNT(2), 14, 'w', 'a', 's', 'm', ':', 'j', 's',
+              '-', 's', 't', 'r', 'i', 'n', 'g', 10, 'c', 'h', 'a', 'r', 'C',
+              'o', 'd', 'e', 'A', 't', kExternalFunction, 0, 7, 's', 't', 'r',
+              'i', 'n', 'g', 's', 3, 'f', 'o', 'o', kExternalGlobal,
+              kExternRefCode, 0),
+      SECTION(Function, ENTRY_COUNT(1), SIG_INDEX(1)),
+      SECTION(Export, ENTRY_COUNT(1), ADD_COUNT('f'), kExternalFunction, 1),
+      SECTION(Code, ENTRY_COUNT(1),
+              ADD_COUNT(WASM_NO_LOCALS, WASM_GLOBAL_GET(0), WASM_I32V_1(0),
+                        WASM_CALL_FUNCTION0(0), WASM_END))};
+
+  const WasmModuleObject::CompileOptions compile_options{
+      .builtins = WasmModuleObject::CompileOptions::Builtins::kJsString,
+      .imported_string_constants_module = "strings",
+      .source_url = "file:///test/original.wasm"};
+
+  OwnedBuffer serialized_module;
+  {
+    i::FlagScope<bool> no_cache(&i::v8_flags.wasm_native_module_cache, false);
+    Local<WasmModuleObject> compiled =
+        WasmModuleObject::Compile(isolate(), kModuleBytes, compile_options)
+            .ToLocalChecked();
+    serialized_module = compiled->GetCompiledModule().Serialize();
+    ASSERT_FALSE(serialized_module.empty());
+  }
+
+  // Fresh deserialization bypassing the in-memory NativeModuleCache, verifying
+  // that V8 takes its own copy of `wire_bytes`.
+  {
+    i::FlagScope<bool> no_cache(&i::v8_flags.wasm_native_module_cache, false);
+    constexpr std::string_view kDeserializedUrl =
+        "file:///test/deserialized.wasm";
+    WasmModuleObject::CompileOptions deserialize_options = compile_options;
+    deserialize_options.source_url = kDeserializedUrl;
+
+    Local<WasmModuleObject> deserialized;
+    {
+      std::vector<uint8_t> temp_wire_bytes(std::begin(kModuleBytes),
+                                           std::end(kModuleBytes));
+      deserialized = WasmModuleObject::Deserialize(isolate(), temp_wire_bytes,
+                                                   serialized_module.as_span(),
+                                                   deserialize_options)
+                         .ToLocalChecked();
+      // Mutate and drop caller buffer to ensure V8 copied the wire bytes.
+      std::fill(temp_wire_bytes.begin(), temp_wire_bytes.end(), 0);
+    }
+    EXPECT_FALSE(try_catch.HasCaught());
+    EXPECT_EQ(0, ReflectedImportCount(isolate(), deserialized));
+    EXPECT_EQ(kDeserializedUrl, deserialized->GetCompiledModule().source_url());
+    EXPECT_TRUE(std::ranges::equal(
+        kModuleBytes, deserialized->GetCompiledModule().GetWireBytesRef()));
+
+    CHECK(context->Global()
+              ->Set(context, String::NewFromUtf8Literal(isolate(), "mod"),
+                    deserialized)
+              .FromJust());
+    Local<Value> result = RunJS("new WebAssembly.Instance(mod).exports.f()");
+    EXPECT_EQ(static_cast<int>('f'), result->Int32Value(context).FromJust());
+  }
+
+  // Rejection on mismatched compile options, corrupted header, or disallowed
+  // Wasm code generation (without throwing an exception).
+  {
+    i::FlagScope<bool> no_cache(&i::v8_flags.wasm_native_module_cache, false);
+    EXPECT_TRUE(WasmModuleObject::Deserialize(isolate(), kModuleBytes,
+                                              serialized_module.as_span())
+                    .IsEmpty());
+    EXPECT_TRUE(
+        WasmModuleObject::Deserialize(
+            isolate(), kModuleBytes, serialized_module.as_span(),
+            {.builtins = WasmModuleObject::CompileOptions::Builtins::kJsString})
+            .IsEmpty());
+    EXPECT_TRUE(
+        WasmModuleObject::Deserialize(
+            isolate(), kModuleBytes, serialized_module.as_span(),
+            {.builtins = WasmModuleObject::CompileOptions::Builtins::kJsString,
+             .imported_string_constants_module = "other"})
+            .IsEmpty());
+
+    std::vector<uint8_t> corrupted(serialized_module.as_span().begin(),
+                                   serialized_module.as_span().end());
+    corrupted[0] ^= 0xff;
+    EXPECT_TRUE(WasmModuleObject::Deserialize(isolate(), kModuleBytes,
+                                              corrupted, compile_options)
+                    .IsEmpty());
+
+    isolate()->SetAllowWasmCodeGenerationCallback(
+        [](Local<Context>, Local<String>) { return false; });
+    EXPECT_TRUE(WasmModuleObject::Deserialize(isolate(), kModuleBytes,
+                                              serialized_module.as_span(),
+                                              compile_options)
+                    .IsEmpty());
+    isolate()->SetAllowWasmCodeGenerationCallback(nullptr);
+    EXPECT_FALSE(try_catch.HasCaught());
+  }
+
+  // Default options (3-arg call), cache-enabled miss followed by cache hit
+  // with a distinct source_url (verifying NativeModule reuse and owned key).
+  {
+    const uint8_t kSimpleModuleBytes[] = {
+        WASM_MODULE_HEADER,
+        SECTION(Type, ENTRY_COUNT(1), SIG_ENTRY_x(kI32Code)),
+        SECTION(Function, ENTRY_COUNT(1), SIG_INDEX(0)),
+        SECTION(Export, ENTRY_COUNT(1), ADD_COUNT('g'), kExternalFunction, 0),
+        SECTION(Code, ENTRY_COUNT(1),
+                ADD_COUNT(WASM_NO_LOCALS, WASM_I32V_1(42), WASM_END))};
+    OwnedBuffer serialized_simple;
+    {
+      // Compile in an inner HandleScope and collect it afterwards so the
+      // NativeModuleCache entry is evicted while keeping FlagList::Hash()
+      // unchanged; the first Deserialize below then exercises the
+      // cache-enabled miss path.
+      HandleScope inner_scope(isolate());
+      Local<WasmModuleObject> compiled =
+          WasmModuleObject::Compile(isolate(), kSimpleModuleBytes)
+              .ToLocalChecked();
+      serialized_simple = compiled->GetCompiledModule().Serialize();
+      ASSERT_FALSE(serialized_simple.empty());
+    }
+    {
+      i::DisableConservativeStackScanningScopeForTesting no_stack_scanning(
+          i_isolate()->heap());
+      i::InvokeMemoryReducingMajorGCs(i_isolate());
+    }
+
+    Local<WasmModuleObject> deserialized_default;
+    {
+      std::vector<uint8_t> temp_wire_bytes(std::begin(kSimpleModuleBytes),
+                                           std::end(kSimpleModuleBytes));
+      deserialized_default =
+          WasmModuleObject::Deserialize(isolate(), temp_wire_bytes,
+                                        serialized_simple.as_span())
+              .ToLocalChecked();
+      EXPECT_NE(
+          temp_wire_bytes.data(),
+          deserialized_default->GetCompiledModule().GetWireBytesRef().data());
+      std::fill(temp_wire_bytes.begin(), temp_wire_bytes.end(), 0);
+    }
+    EXPECT_EQ(0u, deserialized_default->GetCompiledModule().source_url().find(
+                      "wasm://wasm/"));
+    EXPECT_TRUE(std::ranges::equal(
+        kSimpleModuleBytes,
+        deserialized_default->GetCompiledModule().GetWireBytesRef()));
+
+    constexpr std::string_view kCachedUrl = "file:///test/cached.wasm";
+    Local<WasmModuleObject> deserialized_cached =
+        WasmModuleObject::Deserialize(isolate(), kSimpleModuleBytes,
+                                      serialized_simple.as_span(),
+                                      {.source_url = kCachedUrl})
+            .ToLocalChecked();
+    EXPECT_EQ(kCachedUrl,
+              deserialized_cached->GetCompiledModule().source_url());
+    if (i::v8_flags.wasm_native_module_cache) {
+      EXPECT_EQ(
+          deserialized_default->GetCompiledModule().GetWireBytesRef().data(),
+          deserialized_cached->GetCompiledModule().GetWireBytesRef().data());
+    }
+    EXPECT_FALSE(try_catch.HasCaught());
+  }
+}
+
 TEST_F(ApiWasmTest, WasmCompileWithJsStringBuiltins) {
   using namespace internal::wasm;  // NOLINT(build/namespaces)
   Local<Context> context = Context::New(isolate());

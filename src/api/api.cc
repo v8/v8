@@ -9228,6 +9228,38 @@ MaybeLocal<WasmModuleObject> WasmModuleObject::Compile(
 #endif  // V8_ENABLE_WEBASSEMBLY
 }
 
+MaybeLocal<WasmModuleObject> WasmModuleObject::Deserialize(
+    Isolate* v8_isolate, std::span<const uint8_t> wire_bytes,
+    std::span<const uint8_t> serialized_bytes) {
+  return Deserialize(v8_isolate, wire_bytes, serialized_bytes,
+                     CompileOptions{});
+}
+
+MaybeLocal<WasmModuleObject> WasmModuleObject::Deserialize(
+    Isolate* v8_isolate, std::span<const uint8_t> wire_bytes,
+    std::span<const uint8_t> serialized_bytes, const CompileOptions& options) {
+#if V8_ENABLE_WEBASSEMBLY
+  TRACE_EVENT0("v8.wasm", "wasm.DeserializeModule");
+  i::Isolate* i_isolate = reinterpret_cast<i::Isolate*>(v8_isolate);
+  i::wasm::CompileTimeImports compile_imports =
+      i::wasm::CompileTimeImportsFromOptions(options);
+  i::wasm::WasmEnabledFeatures enabled_features =
+      i::wasm::WasmEnabledFeatures::FromIsolate(i_isolate);
+  base::UniqueArray<const uint8_t> wire_bytes_copy =
+      base::UniqueCopyOf(wire_bytes);
+  i::MaybeDirectHandle<i::WasmModuleObject> maybe_module =
+      i::wasm::DeserializeNativeModule(
+          i_isolate, enabled_features, base::VectorOf(serialized_bytes),
+          wire_bytes_copy, compile_imports, options.source_url);
+  if (maybe_module.is_null()) return {};
+  return Utils::ToLocal(maybe_module.ToHandleChecked());
+#else
+  Utils::ApiCheck(false, "WasmModuleObject::Deserialize",
+                  "WebAssembly support is not enabled");
+  UNREACHABLE();
+#endif  // V8_ENABLE_WEBASSEMBLY
+}
+
 // static
 Local<WasmMemoryMapDescriptor> WasmMemoryMapDescriptor::New(
     v8::Isolate* v8_isolate, WasmMemoryMapDescriptor::WasmFileDescriptor fd) {

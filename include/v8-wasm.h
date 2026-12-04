@@ -177,6 +177,34 @@ class V8_EXPORT WasmModuleObject : public Object {
       Isolate* isolate, std::span<const uint8_t> wire_bytes,
       const CompileOptions& options);
 
+  /**
+   * Deserialize a Wasm module from previously serialized bytes (produced by
+   * `CompiledWasmModule::Serialize()`) and the matching uncompiled wire bytes.
+   * Both `wire_bytes` and `serialized_bytes` must come from trusted,
+   * integrity-verified storage where the embedder guarantees `serialized_bytes`
+   * was produced by `Serialize()` for the exact same `wire_bytes` (mismatched
+   * or corrupted payloads are not safely rejected and will crash or cause
+   * undefined behavior). Both spans must remain valid and unmodified for the
+   * duration of the call (must not point into concurrently mutable or untrusted
+   * in-sandbox memory such as a JS `ArrayBuffer` or `SharedArrayBuffer`).
+   * Returns an empty `MaybeLocal` without throwing an exception if the
+   * serialized header is rejected (e.g. due to a V8 version, flag, or compile
+   * options mismatch) or if Wasm code generation is disallowed, in which case
+   * the caller should fall back to compiling the wire bytes.
+   */
+  static MaybeLocal<WasmModuleObject> Deserialize(
+      Isolate* isolate, std::span<const uint8_t> wire_bytes,
+      std::span<const uint8_t> serialized_bytes);
+
+  /**
+   * Deserialize a Wasm module from previously serialized bytes and the matching
+   * uncompiled wire bytes, applying the given compile options. See the 3-arg
+   * overload for trust, lifetime, and rejection semantics.
+   */
+  static MaybeLocal<WasmModuleObject> Deserialize(
+      Isolate* isolate, std::span<const uint8_t> wire_bytes,
+      std::span<const uint8_t> serialized_bytes, const CompileOptions& options);
+
   V8_INLINE static WasmModuleObject* Cast(Value* value) {
 #ifdef V8_ENABLE_CHECKS
     CheckCast(value);
