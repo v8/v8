@@ -1356,7 +1356,18 @@ void EmitClassRanges(Compiler* compiler, RegExpMacroAssembler* macro_assembler,
 
   // Now that all processing (like case-insensitivity) is done, clamp the
   // ranges to the set of ranges that may actually occur in the subject string.
-  if (one_byte) CharacterRange::ClampToOneByte(ranges);
+  if (one_byte) {
+    CharacterRange::ClampToOneByte(ranges);
+  } else {
+    // In unicode mode, negated classes matching only non-surrogate BMP code
+    // points skip desugaring, so their stored ranges can include a trailing
+    // non-BMP range. Drop any range starting above U+FFFF since it cannot match
+    // a UTF-16 code unit; the last remaining range may still end at 0x10ffff.
+    while (!ranges->is_empty() &&
+           ranges->last().from() > String::kMaxUtf16CodeUnitU) {
+      ranges->RemoveLast();
+    }
+  }
 
   const int ranges_length = ranges->length();
   if (ranges_length == 0) {

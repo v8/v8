@@ -2005,7 +2005,7 @@ void CharacterRange::Negate(const ZoneList<CharacterRange>* ranges,
     from = range.to() + 1;
     i++;
   }
-  if (from < kMaxCodePoint) {
+  if (from <= kMaxCodePoint) {
     negated_ranges->Add(CharacterRange::Range(from, kMaxCodePoint), zone);
   }
 }
