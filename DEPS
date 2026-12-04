@@ -118,7 +118,7 @@ vars = {
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling partition_alloc_version
   # and whatever else without interference from each other.
-  'partition_alloc_version': 'e625d45d996d17471e66e93ad873cf8dc8f5e782',
+  'partition_alloc_version': '3faf23bce8c1d7b5184250f78369bed0d6a89085',
 
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling android_sdk_build-tools_version
@@ -189,9 +189,9 @@ deps = {
     'condition': 'checkout_agents_internal',
   },
   'build':
-    Var('chromium_url') + '/chromium/src/build.git' + '@' + '370f1e389459368ab1bec7fc69feacbb113b9bc7',
+    Var('chromium_url') + '/chromium/src/build.git' + '@' + '404a7eb37fe865c1894d254a0b62b648a849b45f',
   'buildtools':
-    Var('chromium_url') + '/chromium/src/buildtools.git' + '@' + 'f486e8be2afce763bc42607b5e6aa70cf4b858df',
+    Var('chromium_url') + '/chromium/src/buildtools.git' + '@' + '4afc162a958b2ecf31399846a5acc2d76110bd22',
   'buildtools/linux64': {
     'packages': [
       {
@@ -292,7 +292,7 @@ deps = {
     'dep_type': 'cipd',
   },
   'third_party/catapult': {
-    'url': Var('chromium_url') + '/catapult.git' + '@' + '2ee4002fb13834d1a03562f1e0e44cd01504ae0c',
+    'url': Var('chromium_url') + '/catapult.git' + '@' + 'defd765185e07d3bd55d7024d2f6d6a1b1b7964f',
     'condition': 'checkout_android',
   },
   'third_party/clang-format/script':
@@ -310,7 +310,7 @@ deps = {
     'condition': 'checkout_android',
   },
   'third_party/depot_tools':
-    Var('chromium_url') + '/chromium/tools/depot_tools.git' + '@' + 'c035a1885b8ccce5ed5aaea1469e6ca1e91b610f',
+    Var('chromium_url') + '/chromium/tools/depot_tools.git' + '@' + '71c20129dc562aa6169b2e5499b67568cb762cf6',
   'third_party/dragonbox/src':
     Var('chromium_url') + '/external/github.com/jk-jeon/dragonbox.git' + '@' + 'beeeef91cf6fef89a4d4ba5e95d47ca64ccb3a44',
   'third_party/fp16/src':
@@ -366,9 +366,9 @@ deps = {
   'third_party/jsoncpp/src':
     Var('chromium_url') + '/external/github.com/open-source-parsers/jsoncpp.git'+ '@' + '93acc7b155048f1a66c43235cc205519f1e7a6ea',
   'third_party/libc++/src':
-    Var('chromium_url') + '/external/github.com/llvm/llvm-project/libcxx.git' + '@' + 'be22c1a02b6dc6c2e5a3f1dcd0fa9518e756441d',
+    Var('chromium_url') + '/external/github.com/llvm/llvm-project/libcxx.git' + '@' + '0b2639570f95c55377a156b4787549316352296e',
   'third_party/libc++abi/src':
-    Var('chromium_url') + '/external/github.com/llvm/llvm-project/libcxxabi.git' + '@' + '4b474d52053408f357455d6665ee07b24dbc3296',
+    Var('chromium_url') + '/external/github.com/llvm/llvm-project/libcxxabi.git' + '@' + '2013ab71edbfc3789eec693ce90283fbc49cd71d',
   'third_party/libpfm4':
     Var('chromium_url') + '/chromium/src/third_party/libpfm4.git' + '@' + 'e02968592ac424c7f45441249e7175d4549a5e3a',
   'third_party/libpfm4/src':
@@ -376,7 +376,7 @@ deps = {
   'third_party/libunwind/src':
     Var('chromium_url') + '/external/github.com/llvm/llvm-project/libunwind.git' + '@' + '9e44ea2ff4f53a60c2a3d2b6f511d7bab9ab12f0',
   'third_party/llvm-libc/src':
-    Var('chromium_url') + '/external/github.com/llvm/llvm-project/libc.git' + '@' + '4aec4f6adf6161275765d6391a4816b3c5632be1',
+    Var('chromium_url') + '/external/github.com/llvm/llvm-project/libc.git' + '@' + '2ec50d6df2bbdec8f2834878804e799f96a571f6',
   'third_party/llvm-build/Release+Asserts': {
     'dep_type': 'gcs',
     'bucket': 'chromium-browser-clang',
@@ -563,7 +563,7 @@ deps = {
     'condition': 'not build_with_chromium',
   },
   'third_party/perfetto':
-    Var('chromium_url') + '/external/github.com/google/perfetto.git' + '@' + 'd7937499a4255a12a8c2c1359562e6e4898a5eba',
+    Var('chromium_url') + '/external/github.com/google/perfetto.git' + '@' + '51270f2c77bfc85b08a25fe451336bcd222fddfd',
   'third_party/protobuf':
     Var('chromium_url') + '/chromium/src/third_party/protobuf.git' + '@' + '5b338923e53c901224ff0a646aaff5f2e1cc4a25',
   'third_party/re2/src':
@@ -577,7 +577,7 @@ deps = {
   'tools/win':
     Var('chromium_url') + '/chromium/src/tools/win' + '@' + '3e4f38b01ed7dc8380cf62a69edfba4754f07789',
   'third_party/rust':
-    Var('chromium_url') + '/chromium/src/third_party/rust' + '@' + '82436606e069113afdfae43d09bd1d06b5eae34b',
+    Var('chromium_url') + '/chromium/src/third_party/rust' + '@' + '553bc02904df8f13774b218e6ef052014a9e728a',
   'third_party/rust-toolchain': {
     'dep_type': 'gcs',
     'bucket': 'chromium-browser-clang',
@@ -702,7 +702,7 @@ deps = {
     'condition': 'not build_with_chromium',
   },
   'third_party/boringssl/src': {
-    'url': Var('boringssl_url') + '/boringssl.git' + '@' + 'c22d9ea073e623b6232a25fa51aa468f733e81fe',
+    'url': Var('boringssl_url') + '/boringssl.git' + '@' + '1008a51a02ec2201d94231580b76781de5dd4eed',
     'condition': 'checkout_boringssl and not build_with_chromium',
   },
   'third_party/nasm': {
