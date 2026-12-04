@@ -4731,8 +4731,9 @@ MaybeReduceResult MaglevGraphBuilder::TryBuildNamedAccess(
               {receiver, GetConstant(feedback.name()), GetAccumulator()},
               feedback_source);
         case compiler::AccessMode::kHas:
-          return BuildCallBuiltinWithTaggedInputs<Builtin::kHasProperty>(
-              {receiver, GetConstant(feedback.name())});
+          return BuildCallBuiltinWithTaggedInputs<
+              Builtin::kKeyedHasIC_Megamorphic>(
+              {receiver, GetConstant(feedback.name())}, feedback_source);
         case compiler::AccessMode::kDefine:
         case compiler::AccessMode::kStoreInLiteral:
           return {};
@@ -13751,6 +13752,14 @@ ReduceResult MaglevGraphBuilder::VisitTestIn() {
       PROCESS_AND_RETURN_IF_DONE(result, SetAccumulator);
       break;
     }
+
+    case compiler::ProcessedFeedback::kElementAccess:
+      if (processed_feedback.AsElementAccess().transition_groups().empty()) {
+        return SetAccumulator(
+            BuildCallBuiltinWithTaggedInputs<Builtin::kKeyedHasIC_Megamorphic>(
+                {object, name}, feedback_source));
+      }
+      break;
 
     default:
       break;

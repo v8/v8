@@ -168,7 +168,16 @@ assertFalse(hasRefinedConstantName());
 assertUnoptimized(hasRefinedConstantName);
 delete Object.prototype.absent;
 
-// Megamorphic feedback without known maps calls the generic builtin.
+// Warm a missing named load so the prototype chain gets a validity cell and
+// KeyedHasIC_Megamorphic actually populates and hits PrototypeHasCache.
+function ensureValidityCell(o) {
+  const load = new Function('o', 'return o.__no_such_property__;');
+  %PrepareFunctionForOptimization(load);
+  load(o);
+  load(o);
+}
+
+// Megamorphic feedback without known maps calls KeyedHasIC_Megamorphic.
 function hasMegamorphicNamed(o) {
   return 'x' in o;
 }
@@ -187,7 +196,34 @@ for (const target of megamorphicNamedTargets) {
 optimizeOnNextCall(hasMegamorphicNamed);
 assertTrue(hasMegamorphicNamed({ f: 1, x: 1 }));
 assertFalse(hasMegamorphicNamed({ g: 1 }));
-assertTrue(hasMegamorphicNamed(Object.create({ x: 1 })));
+const megaProto = { x: 1 };
+const megaChild = Object.create(megaProto);
+ensureValidityCell(megaChild);
+assertTrue(hasMegamorphicNamed(megaChild));
+assertTrue(hasMegamorphicNamed(megaChild));
+delete megaProto.x;
+assertFalse(hasMegamorphicNamed(megaChild));
+assertFalse(hasMegamorphicNamed(megaChild));
 assertTrue(hasMegamorphicNamed(new Proxy({}, { has: () => true })));
 assertThrows(() => hasMegamorphicNamed(42), TypeError);
+assertThrows(() => hasMegamorphicNamed('str'), TypeError);
+assertThrows(() => hasMegamorphicNamed(null), TypeError);
 assertTierOptimized(hasMegamorphicNamed);
+
+// Megamorphic element/dynamic-key feedback calls KeyedHasIC_Megamorphic.
+optimizeOnNextCall(hasMegamorphic);
+assertTrue(hasMegamorphic('a', { a: 1 }));
+assertFalse(hasMegamorphic('missing', { a: 1 }));
+assertTrue(hasMegamorphic(0, [10]));
+assertFalse(hasMegamorphic(5, [10]));
+const megaDynProto = { y: 1 };
+const megaDynChild = Object.create(megaDynProto);
+ensureValidityCell(megaDynChild);
+assertTrue(hasMegamorphic('y', megaDynChild));
+assertTrue(hasMegamorphic('y', megaDynChild));
+delete megaDynProto.y;
+assertFalse(hasMegamorphic('y', megaDynChild));
+assertFalse(hasMegamorphic('y', megaDynChild));
+assertThrows(() => hasMegamorphic('a', 42), TypeError);
+assertThrows(() => hasMegamorphic('a', undefined), TypeError);
+assertTierOptimized(hasMegamorphic);
