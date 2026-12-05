@@ -172,8 +172,9 @@ V8_OBJECT class HeapObject {
   // Given a heap object's map pointer, returns the heap size in bytes
   // Useful when the map pointer field is used for other purposes.
   // GC internal.
-  V8_EXPORT_PRIVATE int SizeFromMap(Tagged<Map> map) const;
-  V8_EXPORT_PRIVATE SafeHeapObjectSize SafeSizeFromMap(Tagged<Map> map) const;
+  inline int SizeFromMap(Tagged<Map> map) const;
+  inline SafeHeapObjectSize SafeSizeFromMap(Tagged<Map> map) const;
+  V8_EXPORT_PRIVATE int SizeFromMapSlow(Tagged<Map> map) const;
 
   template <class T>
   inline T ReadField(size_t offset) const

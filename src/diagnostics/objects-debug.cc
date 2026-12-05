@@ -856,6 +856,9 @@ void Map::MapVerify(Isolate* isolate) {
     }
     if (instance_type() == WASM_STRUCT_TYPE ||
         instance_type() == WASM_CUSTOM_MAP_TYPE) {
+      CHECK_EQ(instance_size(),
+               WasmStruct::MapInstanceSize(
+                   WasmStruct::DecodeInstanceSizeFromMap(this)));
       CHECK_EQ(WasmStruct::GcSafeTaggedFieldMask(this),
                WasmStruct::ComputeTaggedFieldMask(WasmStruct::GcSafeType(this),
                                                   instance_type()));

@@ -65,9 +65,10 @@ function makeFieldTypes(count, scalarType, refIndices, box) {
     fields: described1Types.map(t => makeField(t, true)),
     descriptor: kDescFast,
   });
-
-  const described2Refs = [0, 31];
-  const described2Types = makeFieldTypes(32, kWasmI64, described2Refs, box);
+  // Exceeds JSObject::kMaxInstanceSize (256+ words on both PC and non-PC
+  // builds), exercising WasmCustomMap's kVariableSizeSentinel fallback.
+  const described2Refs = [0, 255];
+  const described2Types = makeFieldTypes(256, kWasmF64, described2Refs, box);
   const described2 = builder.addStruct({
     fields: described2Types.map(t => makeField(t, true)),
     descriptor: kDescOverflow,

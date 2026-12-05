@@ -258,11 +258,19 @@ V8_OBJECT class Map : public HeapObject {
   // Instance size.
   // Size in bytes or kVariableSizeSentinel if instances do not have
   // a fixed size.
-  DECL_INT_ACCESSORS(instance_size)
+  // Inline getters here (matching instance_type()) to avoid a circular
+  // dependency between heap-object-inl.h and map-inl.h.
+  inline int instance_size() const {
+    return instance_size_in_words() << kTaggedSizeLog2;
+  }
+  inline void set_instance_size(int value);
   DECL_RELEASE_ACQUIRE_INT_ACCESSORS(instance_size)
   // Size in words or kVariableSizeSentinel if instances do not have
   // a fixed size.
-  DECL_INT_ACCESSORS(instance_size_in_words)
+  inline int instance_size_in_words() const {
+    return instance_size_in_words_.load(std::memory_order_relaxed);
+  }
+  inline void set_instance_size_in_words(int value);
   DECL_RELEASE_ACQUIRE_INT_ACCESSORS(instance_size_in_words)
 
   // [inobject_properties_start_or_constructor_function_index]:

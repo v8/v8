@@ -2023,9 +2023,10 @@ DirectHandle<WasmStruct> WasmStruct::AllocateDescriptorUninitialized(
 // many instances of (C), and they will be allocated (much) later, by one or
 // more {struct.new} instructions that take (A) as input.
 // (D) is the {map} passed to this function.
-// Notably, (D) encodes how big (A) is; its instance_size field will have
-// the {kVariableSizeSentinel}, and it will use the {EncodeInstanceSizeInMap}
-// machinery to store the actual instance size.
+// Notably, (D) encodes how big (A) is; its instance_size field stores the
+// size directly when it fits (<= JSObject::kMaxInstanceSize), or
+// {kVariableSizeSentinel} otherwise, and {EncodeInstanceSizeInMap} always
+// stores the full 16-bit instance size.
 //
 //   Wasm struct (C):          Wasm Custom Map (A):
 //   +-----------+             +------------+
@@ -3076,9 +3077,6 @@ DirectHandle<Map> CreateStructMap(
   const SharedFlag shared =
       SharedFlag(wasm::GetTypeCanonicalizer()->IsShared(struct_index));
   const int inobject_properties = 0;
-  // We have to use the variable size sentinel because the instance size
-  // stored directly in a Map is capped at 255 pointer sizes.
-  const int map_instance_size = kVariableSizeSentinel;
   int real_instance_size;
   InstanceType instance_type;
   if (type->is_descriptor() && v8_flags.wasm_merged_descriptors) {
@@ -3088,6 +3086,11 @@ DirectHandle<Map> CreateStructMap(
     instance_type = WASM_STRUCT_TYPE;
     real_instance_size = WasmStruct::Size(type);
   }
+  // Store the fixed instance size directly in Map::instance_size_in_words_ when
+  // it fits (<= 255 tagged words) so HeapObject::SizeFromMap and
+  // WasmStruct::GcSafeSize hit their fast path. Always also encode the full
+  // size in WasmByte1/WasmByte2 for larger structs.
+  const int map_instance_size = WasmStruct::MapInstanceSize(real_instance_size);
   // TODO(jkummerow): If NO_ELEMENTS were supported, we could use that here.
   const ElementsKind elements_kind = TERMINAL_FAST_ELEMENTS_KIND;
   const uint32_t tagged_field_mask =

@@ -1324,7 +1324,19 @@ int WasmStruct::DecodeInstanceSizeFromMap(Tagged<Map> map) {
          (map->WasmByte1() << kObjectAlignmentBits);
 }
 
+// static
+int WasmStruct::MapInstanceSize(int instance_size) {
+  DCHECK_GT(instance_size, 0);
+  DCHECK(IsAligned(instance_size, kTaggedSize));
+  return instance_size <= JSObject::kMaxInstanceSize ? instance_size
+                                                     : kVariableSizeSentinel;
+}
+
 int WasmStruct::GcSafeSize(Tagged<Map> map) {
+  int instance_size = map->instance_size();
+  if (V8_LIKELY(instance_size != kVariableSizeSentinel)) {
+    return instance_size;
+  }
   return DecodeInstanceSizeFromMap(map);
 }
 

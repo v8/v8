@@ -124,6 +124,18 @@ function makeFields(count, scalarType, refIndices, box) {
     // uncompressed (slot 31) builds.
     addStructCase(builder, box, 'overflow_slot31_i64',
                   makeFields(32, kWasmI64, [0, 15, 31], box), [0, 15, 31]),
+    // Exact Map::instance_size_in_words_ capacity boundary (255 words stored vs
+    // 256 words sentinel fallback): 253 vs 254 i32-sized fields on 4-byte
+    // pointer-compressed builds, and 253 vs 254 i64-sized fields on 8-byte
+    // uncompressed builds (2-word WasmStruct header).
+    addStructCase(builder, box, 'size_255w_pc',
+                  makeFields(253, kWasmI32, [0, 252], box), [0, 252]),
+    addStructCase(builder, box, 'size_256w_pc',
+                  makeFields(254, kWasmI32, [0, 253], box), [0, 253]),
+    addStructCase(builder, box, 'size_255w_full',
+                  makeFields(253, kWasmI64, [0, 252], box), [0, 252]),
+    addStructCase(builder, box, 'size_256w_full',
+                  makeFields(254, kWasmI64, [0, 253], box), [0, 253]),
   ];
 
   const instance = builder.instantiate();

@@ -1792,6 +1792,10 @@ V8_OBJECT class WasmStruct : public WasmObject {
   static inline void EncodeInstanceSizeInMap(int instance_size,
                                              Tagged<Map> map);
   static inline int DecodeInstanceSizeFromMap(Tagged<Map> map);
+  // Returns {instance_size} when it fits directly in
+  // {Map::instance_size_in_words_} (<= JSObject::kMaxInstanceSize, i.e., 255
+  // words), or {kVariableSizeSentinel} otherwise.
+  static inline int MapInstanceSize(int instance_size);
 
   // Useful for both WasmStruct and WasmCustomMap; {type} distinguishes.
   static inline int FieldOffset(const wasm::StructType* type, int field_index);

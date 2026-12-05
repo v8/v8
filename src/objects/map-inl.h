@@ -392,10 +392,6 @@ void Map::set_visitor_id(VisitorId id) {
   visitor_id_.store(static_cast<uint8_t>(id), std::memory_order_relaxed);
 }
 
-int Map::instance_size_in_words() const {
-  return instance_size_in_words_.load(std::memory_order_relaxed);
-}
-
 int Map::instance_size_in_words(AcquireLoadTag) const {
   return instance_size_in_words_.load(std::memory_order_acquire);
 }
@@ -408,10 +404,6 @@ void Map::set_instance_size_in_words(int value) {
 void Map::set_instance_size_in_words(int value, ReleaseStoreTag) {
   instance_size_in_words_.store(static_cast<uint8_t>(value),
                                 std::memory_order_release);
-}
-
-int Map::instance_size() const {
-  return instance_size_in_words() << kTaggedSizeLog2;
 }
 
 int Map::instance_size(AcquireLoadTag tag) const {

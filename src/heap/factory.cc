@@ -2427,6 +2427,7 @@ Handle<WasmCustomMap> Factory::NewWasmCustomMapUninitialized(
   // RTT for the same type.
   DCHECK_EQ(rtt_parent->instance_type(), described_instance_type);
   DCHECK_EQ(rtt_parent->wasm_type_info()->type_index(), described_index);
+  DCHECK_EQ(WasmStruct::DecodeInstanceSizeFromMap(*rtt_parent), described_size);
   const uint32_t tagged_field_mask =
       rtt_parent->wasm_type_info()->struct_tagged_field_mask();
   // If we had a CanonicalHeapType, we could use that here.
@@ -2448,7 +2449,7 @@ Handle<WasmCustomMap> Factory::NewWasmCustomMapUninitialized(
   // If NO_ELEMENTS were supported, we could use that here.
   const ElementsKind elements_kind = TERMINAL_FAST_ELEMENTS_KIND;
   ReadOnlyRoots roots(isolate());
-  InitializeMap(result, described_instance_type, kVariableSizeSentinel,
+  InitializeMap(result, described_instance_type, rtt_parent->instance_size(),
                 elements_kind, inobject_properties, roots);
   result->set_native_context_for_wrapper(isolate()->raw_native_context());
   result->set_wasm_type_info(*type_info);

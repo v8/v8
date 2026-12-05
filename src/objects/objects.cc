@@ -2040,9 +2040,8 @@ void CallableTask::BriefPrintDetails(std::ostream& os) {
   os << " callable=" << Brief(callable());
 }
 
-int HeapObject::SizeFromMap(Tagged<Map> map) const {
-  int instance_size = map->instance_size();
-  if (instance_size != kVariableSizeSentinel) return instance_size;
+int HeapObject::SizeFromMapSlow(Tagged<Map> map) const {
+  DCHECK_EQ(map->instance_size(), kVariableSizeSentinel);
   // Only inline the most frequent cases.
   InstanceType instance_type = map->instance_type();
   if (instance_type == MAP_TYPE) {
@@ -2167,11 +2166,11 @@ int HeapObject::SizeFromMap(Tagged<Map> map) const {
         UncheckedCast<WasmTypeInfo>(this)->supertypes_length());
   }
   if (instance_type == WASM_STRUCT_TYPE) {
-    return WasmStruct::GcSafeSize(map);
+    return WasmStruct::DecodeInstanceSizeFromMap(map);
   }
   if (instance_type == WASM_CUSTOM_MAP_TYPE) {
     // Not a typo: WasmCustomMap reuses some WasmStruct infrastructure.
-    return WasmStruct::GcSafeSize(map);
+    return WasmStruct::DecodeInstanceSizeFromMap(map);
   }
   if (instance_type == WASM_ARRAY_TYPE) {
     return WasmArray::SizeFor(map, UncheckedCast<WasmArray>(this)->length());
@@ -2208,14 +2207,6 @@ int HeapObject::SizeFromMap(Tagged<Map> map) const {
         UncheckedCast<TurboshaftFloat64SetType>(this)->set_size());
   }
   UNREACHABLE();
-}
-
-SafeHeapObjectSize HeapObject::SafeSizeFromMap(Tagged<Map> map) const {
-  const int unsafe_size = SizeFromMap(map);
-  // The uint32_t cast may convert a negative number into any index within 4G.
-  // Subsequently converting this size to other unsigned sizes is safe as
-  // there's just extensions with zeros.
-  return SafeHeapObjectSize(static_cast<uint32_t>(unsafe_size));
 }
 
 bool HeapObject::NeedsRehashing() const {
