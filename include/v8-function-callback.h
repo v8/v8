@@ -140,7 +140,7 @@ class FunctionCallbackInfo {
   V8_INLINE bool IsConstructCall() const;
   /** The data argument specified when creating the callback as `v8::Data`. */
   V8_INLINE Local<v8::Data> Data() const;
-  V8_DEPRECATE_SOON("Use Data() instead")
+  V8_DEPRECATED("Use Data() instead")
   V8_INLINE Local<v8::Data> DataV2() const;
   /** The current Isolate. */
   V8_INLINE Isolate* GetIsolate() const;
@@ -239,7 +239,7 @@ class PropertyCallbackInfo {
    * \return The data set in the callback configuration as `v8::Data`.
    */
   V8_INLINE Local<v8::Data> Data() const;
-  V8_DEPRECATE_SOON("Use Data() instead")
+  V8_DEPRECATED("Use Data() instead")
   V8_INLINE Local<v8::Data> DataV2() const;
 
   /**
