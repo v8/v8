@@ -458,11 +458,12 @@ void Int32MultiplyWithOverflow::GenerateCode(MaglevAssembler* masm,
 
   MaglevAssembler::TemporaryRegisterScope temps(masm);
   Register temp = temps.AcquireScratch();
-  __ mullw(out, left, right, SetOE, SetRC);
+  __ mullw(out, left, right, SetOE);
+  __ MoveToCrFromXer(cr0);
 
   DCHECK_REGLIST_EMPTY(RegList{temp, out} &
                        GetGeneralRegistersUsedAsInputs(eager_deopt_info()));
-  __ EmitEagerDeoptIf(overflow, DeoptimizeReason::kOverflow, this);
+  __ EmitEagerDeoptIf(overflow32, DeoptimizeReason::kOverflow, this);
 
   // Making sure that the 32-bit output is sign-extended.
   __ extsw(out, out);
