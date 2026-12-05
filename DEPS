@@ -563,7 +563,7 @@ deps = {
     'condition': 'not build_with_chromium',
   },
   'third_party/perfetto':
-    Var('chromium_url') + '/external/github.com/google/perfetto.git' + '@' + '66d57eca2247323dab41b8e209a74e9833fb5123',
+    Var('chromium_url') + '/external/github.com/google/perfetto.git' + '@' + '05b5d85b12bb934e0015e8cde770c6e4e73de2b8',
   'third_party/protobuf':
     Var('chromium_url') + '/chromium/src/third_party/protobuf.git' + '@' + '5b338923e53c901224ff0a646aaff5f2e1cc4a25',
   'third_party/re2/src':
