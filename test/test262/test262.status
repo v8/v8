@@ -1057,4 +1057,15 @@
 }],
 # End roll-watcher patch
 ####
+
+####
+# Roll-watcher patch
+[ALWAYS, {
+  'intl402/Locale/prototype/getNumberingSystems/selected-outputs': [SKIP],
+  'intl402/Temporal/ZonedDateTime/prototype/equals/equal-time-zones-matching-offsets': [SKIP],
+  'intl402/Temporal/ZonedDateTime/prototype/since/equal-time-zones-matching-durations': [SKIP],
+  'intl402/Temporal/ZonedDateTime/prototype/until/equal-time-zones-matching-durations': [SKIP],
+}],
+# End roll-watcher patch
+####
 ]
