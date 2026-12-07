@@ -131,6 +131,16 @@ V8_EXPORT_PRIVATE void CreateMapForType(
     Isolate* isolate, const WasmModule* module, ModuleTypeIndex type_index,
     DirectHandle<FixedArray> maybe_shared_maps);
 
+// Returns the canonical RTT map for `canonical_type_index`, creating and
+// caching it (in both the isolate and shared canonical RTT tables if shared)
+// if its weak slot was cleared. Requires that
+// TypeCanonicalizer::PrepareForCanonicalTypeId has already been called for
+// canonical_type_index (and its sharedness) on isolate.
+DirectHandle<Map> GetOrCreateCanonicalMap(
+    Isolate* isolate, CanonicalTypeIndex canonical_type_index,
+    RefTypeKind type_kind, SharedFlag is_shared, DirectHandle<Map> rtt_parent,
+    int num_supertypes);
+
 // Wrapper information required for graph building.
 struct WrapperCompilationInfo {
   CodeKind code_kind;

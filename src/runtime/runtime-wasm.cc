@@ -33,6 +33,7 @@
 #include "src/strings/unicode-inl.h"
 #include "src/trap-handler/trap-handler.h"
 #include "src/wasm/module-compiler.h"
+#include "src/wasm/module-instantiate.h"
 #include "src/wasm/signature-hashing.h"
 #include "src/wasm/value-type.h"
 #include "src/wasm/wasm-code-manager.h"
@@ -2757,18 +2758,15 @@ RUNTIME_FUNCTION(Runtime_WasmStringToUtf8Array) {
     return ThrowWasmError(isolate, MessageTemplate::kWasmTrapArrayTooLarge);
   }
   wasm::WasmValue initial_value(int8_t{0});
-  Tagged<WeakFixedArray> rtts = isolate->heap()->wasm_canonical_rtts();
-  // This function can only get called from Wasm code, so we can safely assume
-  // that the canonical RTT is still around.
-  DirectHandle<Map> map(
-      Cast<Map>(
-          rtts->get(
-                  shared
-                      ? wasm::TypeCanonicalizer::kPredefinedArrayI8SharedIndex
-                            .index
-                      : wasm::TypeCanonicalizer::kPredefinedArrayI8Index.index)
-              .GetHeapObjectAssumeWeak()),
-      isolate);
+  wasm::CanonicalTypeIndex canonical_type_index =
+      shared ? wasm::TypeCanonicalizer::kPredefinedArrayI8SharedIndex
+             : wasm::TypeCanonicalizer::kPredefinedArrayI8Index;
+  // A tail-call to this function may have dropped the last reference to the
+  // calling instance, allowing GC (e.g. during MeasureWtf8 -> String::Flatten)
+  // to clear the weak canonical RTT slot. Recreate it on demand if needed.
+  DirectHandle<Map> map = wasm::GetOrCreateCanonicalMap(
+      isolate, canonical_type_index, wasm::RefTypeKind::kArray,
+      SharedFlag{shared != 0}, {}, 0);
   AllocationType allocation =
       shared ? AllocationType::kSharedOld : AllocationType::kYoung;
   DirectHandle<WasmArray> array =

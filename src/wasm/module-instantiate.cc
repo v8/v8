@@ -52,15 +52,91 @@
 
 namespace v8::internal::wasm {
 
+DirectHandle<Map> GetOrCreateCanonicalMap(
+    Isolate* isolate, CanonicalTypeIndex canonical_type_index,
+    RefTypeKind type_kind, SharedFlag is_shared, DirectHandle<Map> rtt_parent,
+    int num_supertypes) {
+  DCHECK_EQ(rtt_parent.is_null(), num_supertypes == 0);
+  DCHECK_EQ(is_shared, GetTypeCanonicalizer()->IsShared(canonical_type_index));
+  DCHECK_EQ(num_supertypes, GetTypeCanonicalizer()->GetSubtypingDepth_Slow(
+                                canonical_type_index));
+
+  // Try to find the canonical map for this type in the isolate store.
+  Tagged<WeakFixedArray> canonical_rtts =
+      isolate->heap()->wasm_canonical_rtts();
+  DCHECK_GT(canonical_rtts->length().value(), canonical_type_index.index);
+  Tagged<MaybeObject> maybe_canonical_map =
+      canonical_rtts->get(canonical_type_index.index);
+  if (!maybe_canonical_map.IsCleared()) {
+    return direct_handle(
+        Cast<Map>(maybe_canonical_map.GetHeapObjectAssumeWeak()), isolate);
+  }
+
+  Isolate* shared_space_isolate = nullptr;
+  // Another thread may cause shared GC while holding this mutex. We have to use
+  // a safepoint-aware MutexGuard here, otherwise the GC might wait forever on
+  // this blocked thread.
+  std::optional<ParkedMutexGuard> lock;
+  if (is_shared) {
+    shared_space_isolate = isolate->shared_space_isolate();
+    lock.emplace(isolate->main_thread_local_isolate(),
+                 shared_space_isolate->wasm_shared_canonical_types_mutex());
+    Tagged<WeakFixedArray> shared_canonical_rtts =
+        shared_space_isolate->heap()->wasm_shared_canonical_rtts();
+    DCHECK_GT(shared_canonical_rtts->length().value(),
+              canonical_type_index.index);
+    Tagged<MaybeObject> maybe_shared_canonical_map =
+        shared_canonical_rtts->get(canonical_type_index.index);
+    if (!maybe_shared_canonical_map.IsCleared()) {
+      isolate->heap()->wasm_canonical_rtts()->set(canonical_type_index.index,
+                                                  maybe_shared_canonical_map);
+      return direct_handle(
+          Cast<Map>(maybe_shared_canonical_map.GetHeapObjectAssumeWeak()),
+          isolate);
+    }
+  }
+
+  DirectHandle<Map> map;
+  switch (type_kind) {
+    case RefTypeKind::kStruct: {
+      DirectHandle<NativeContext> context_independent;
+      map = CreateStructMap(isolate, canonical_type_index, rtt_parent,
+                            num_supertypes, context_independent);
+      break;
+    }
+    case RefTypeKind::kArray:
+      map = CreateArrayMap(isolate, canonical_type_index, rtt_parent,
+                           num_supertypes);
+      break;
+    case RefTypeKind::kFunction:
+      map = CreateFuncRefMap(isolate, canonical_type_index, rtt_parent,
+                             num_supertypes);
+      break;
+    case RefTypeKind::kCont:
+      map = CreateContRefMap(isolate, canonical_type_index);
+      break;
+    case RefTypeKind::kOther:
+      UNREACHABLE();
+  }
+  isolate->heap()->wasm_canonical_rtts()->set(canonical_type_index.index,
+                                              MakeWeak(*map));
+  if (is_shared) {
+    shared_space_isolate->heap()->wasm_shared_canonical_rtts()->set(
+        canonical_type_index.index, MakeWeak(*map));
+  }
+  return map;
+}
+
 void CreateMapForType(Isolate* isolate, const WasmModule* module,
                       ModuleTypeIndex type_index,
                       DirectHandle<FixedArray> maps) {
   CanonicalTypeIndex canonical_type_index =
       module->canonical_type_id(type_index);
 
-  // Try to find the canonical map for this type in the isolate store.
-  DirectHandle<WeakFixedArray> canonical_rtts =
-      direct_handle(isolate->heap()->wasm_canonical_rtts(), isolate);
+  // Fast path: check the isolate store before resolving supertypes or creating
+  // handles.
+  Tagged<WeakFixedArray> canonical_rtts =
+      isolate->heap()->wasm_canonical_rtts();
   DCHECK_GT(canonical_rtts->length().value(), canonical_type_index.index);
   Tagged<MaybeObject> maybe_canonical_map =
       canonical_rtts->get(canonical_type_index.index);
@@ -69,35 +145,10 @@ void CreateMapForType(Isolate* isolate, const WasmModule* module,
     return;
   }
 
-  const TypeDefinition type = module->type(type_index);
-
-  Isolate* shared_space_isolate;
-  // Another thread may cause shared GC while holding this mutex. We have to use
-  // a safepoint-aware MutexGuard here, otherwise the GC might wait forever on
-  // this blocked thread.
-  std::optional<ParkedMutexGuard> lock;
-  if (type.is_shared) {
-    shared_space_isolate = isolate->shared_space_isolate();
-    lock.emplace(isolate->main_thread_local_isolate(),
-                 shared_space_isolate->wasm_shared_canonical_types_mutex());
-    DirectHandle<WeakFixedArray> shared_canonical_rtts(
-        shared_space_isolate->heap()->wasm_shared_canonical_rtts(), isolate);
-    DCHECK_GT(shared_canonical_rtts->length().value(),
-              canonical_type_index.index);
-    Tagged<MaybeObject> maybe_shared_canonical_map =
-        shared_canonical_rtts->get(canonical_type_index.index);
-    if (!maybe_shared_canonical_map.IsCleared()) {
-      canonical_rtts->set(canonical_type_index.index,
-                          maybe_shared_canonical_map);
-      maps->set(type_index.index,
-                maybe_shared_canonical_map.GetHeapObjectAssumeWeak());
-      return;
-    }
-  }
-
+  const TypeDefinition& type = module->type(type_index);
   int num_supertypes = type.subtyping_depth;
   DirectHandle<Map> rtt_parent;
-  ModuleTypeIndex supertype = module->supertype(type_index);
+  ModuleTypeIndex supertype = type.supertype;
   if (supertype.valid()) {
     // Validation guarantees that supertypes have lower indices, and we
     // create maps in order, so the supertype map must exist already.
@@ -106,33 +157,10 @@ void CreateMapForType(Isolate* isolate, const WasmModule* module,
     DCHECK_EQ(num_supertypes, module->type(supertype).subtyping_depth + 1);
     rtt_parent = direct_handle(Cast<Map>(maps->get(supertype.index)), isolate);
   }
-
-  DirectHandle<Map> map;
-  switch (type.kind) {
-    case TypeDefinition::kStruct: {
-      DirectHandle<NativeContext> context_independent;
-      map = CreateStructMap(isolate, canonical_type_index, rtt_parent,
-                            num_supertypes, context_independent);
-      break;
-    }
-    case TypeDefinition::kArray:
-      map = CreateArrayMap(isolate, canonical_type_index, rtt_parent,
-                           num_supertypes);
-      break;
-    case TypeDefinition::kFunction:
-      map = CreateFuncRefMap(isolate, canonical_type_index, rtt_parent,
-                             num_supertypes);
-      break;
-    case TypeDefinition::kCont:
-      map = CreateContRefMap(isolate, canonical_type_index);
-      break;
-  }
-  canonical_rtts->set(canonical_type_index.index, MakeWeak(*map));
+  DirectHandle<Map> map = GetOrCreateCanonicalMap(
+      isolate, canonical_type_index, static_cast<RefTypeKind>(type.kind),
+      type.is_shared, rtt_parent, num_supertypes);
   maps->set(type_index.index, *map);
-  if (type.is_shared) {
-    shared_space_isolate->heap()->wasm_shared_canonical_rtts()->set(
-        canonical_type_index.index, MakeWeak(*map));
-  }
 }
 
 namespace {
