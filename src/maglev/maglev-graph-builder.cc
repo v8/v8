@@ -4510,6 +4510,66 @@ MaybeReduceResult MaglevGraphBuilder::TryBuildStoreField(
   return ReduceResult::Done();
 }
 
+MaybeReduceResult MaglevGraphBuilder::TryBuildLoadConstantDictionaryProperty(
+    ValueNode* lookup_start_object, ValueNode* receiver, ValueNode* load_source,
+    compiler::NameRef name, const compiler::PropertyAccessInfo& access_info) {
+  DCHECK(access_info.IsDictionaryDataField());
+  compiler::OptionalJSObjectRef constant_holder = access_info.holder();
+  if (!constant_holder.has_value() && receiver == lookup_start_object) {
+    if (auto c = TryGetConstant<JSObject>(lookup_start_object)) {
+      compiler::MapRef c_map = c->map(broker());
+      if (std::find_if(access_info.lookup_start_object_maps().begin(),
+                       access_info.lookup_start_object_maps().end(),
+                       [&](compiler::MapRef map) {
+                         return map.equals(c_map);
+                       }) != access_info.lookup_start_object_maps().end()) {
+        constant_holder = c;
+      }
+    }
+  }
+  if (!constant_holder.has_value()) return MaybeReduceResult::Fail();
+
+  auto const_prop = constant_holder->GetOwnConstantDictionaryPropertyAndDict(
+      broker(), name, access_info.dictionary_index());
+  if (!const_prop.has_value()) return MaybeReduceResult::Fail();
+
+  ValueNode* backing_store;
+  GET_VALUE_OR_ABORT(
+      backing_store,
+      BuildLoadTaggedField(load_source,
+                           offsetof(JSReceiver, properties_or_hash_)));
+  RETURN_IF_ABORT(BuildCheckValueByReference(
+      backing_store, const_prop->dictionary, DeoptimizeReason::kWrongValue));
+
+  // `dict_index` was bounds-checked against `const_prop->dictionary` during
+  // compilation, and a NameDictionary never shrinks in place (shrinking
+  // allocates a new dictionary), so no runtime bounds check is needed before
+  // loading from `dict_node`.
+  ValueNode* dict_node = GetConstant(const_prop->dictionary);
+  InternalIndex dict_index = access_info.dictionary_index();
+  ValueNode* loaded_key;
+  GET_VALUE_OR_ABORT(
+      loaded_key,
+      BuildLoadTaggedField(
+          dict_node, compiler::NameDictionaryRef::KeyOffsetAt(dict_index)));
+  RETURN_IF_ABORT(BuildCheckValueByReference(loaded_key, name,
+                                             DeoptimizeReason::kWrongName));
+
+  ValueNode* loaded_value;
+  GET_VALUE_OR_ABORT(
+      loaded_value,
+      BuildLoadTaggedField(
+          dict_node, compiler::NameDictionaryRef::ValueOffsetAt(dict_index)));
+  RETURN_IF_ABORT(BuildCheckNumericalValueOrByReference(
+      loaded_value, const_prop->value, DeoptimizeReason::kWrongValue));
+
+  ValueNode* result = GetConstant(const_prop->value);
+  reducer_.RecordKnownProperty(lookup_start_object, name, result,
+                               PropertyConstness::kMutable,
+                               compiler::AccessMode::kLoad);
+  return result;
+}
+
 MaybeReduceResult MaglevGraphBuilder::TryBuildPropertyLoad(
     ValueNode* receiver, ValueNode* lookup_start_object, compiler::NameRef name,
     compiler::PropertyAccessInfo const& access_info,
@@ -4536,12 +4596,11 @@ MaybeReduceResult MaglevGraphBuilder::TryBuildPropertyLoad(
       return result;
     }
     case compiler::PropertyAccessInfo::kDictionaryDataField: {
-      ValueNode* load_source;
-      if (access_info.holder().has_value()) {
-        load_source = GetConstant(access_info.holder().value());
-      } else {
-        load_source = lookup_start_object;
-      }
+      ValueNode* load_source = access_info.holder().has_value()
+                                   ? GetConstant(access_info.holder().value())
+                                   : lookup_start_object;
+      RETURN_IF_DONE(TryBuildLoadConstantDictionaryProperty(
+          lookup_start_object, receiver, load_source, name, access_info));
       ValueNode* result;
       GET_VALUE_OR_ABORT(
           result, AddNewNode<LoadDictionaryField>(

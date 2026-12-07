@@ -10,6 +10,7 @@
 
 #include "include/v8config.h"
 #include "src/ic/call-optimization.h"
+#include "src/objects/dictionary.h"
 #include "src/objects/elements-kind.h"
 #include "src/objects/feedback-vector.h"
 #include "src/objects/instance-type.h"
@@ -39,7 +40,6 @@ class JSTypedArray;
 class NativeContext;
 class ScriptContextTable;
 class Tuple2;
-class GlobalDictionary;
 template <typename>
 class Signature;
 
@@ -132,6 +132,7 @@ enum class RefSerializationKind {
   /* Subtypes of Context */                                                   \
   NEVER_SERIALIZED(NativeContext)                                             \
   /* Subtypes of FixedArray */                                                \
+  BACKGROUND_SERIALIZED(NameDictionary)                                       \
   NEVER_SERIALIZED(ObjectBoilerplateDescription)                              \
   BACKGROUND_SERIALIZED(ScriptContextTable)                                   \
   /* Subtypes of String */                                                    \
@@ -283,8 +284,6 @@ template <>
 struct ref_traits<OrderedHashSet> : public ref_traits<HeapObject> {};
 template <>
 struct ref_traits<FeedbackMetadata> : public ref_traits<HeapObject> {};
-template <>
-struct ref_traits<NameDictionary> : public ref_traits<HeapObject> {};
 template <>
 struct ref_traits<OrderedNameDictionary> : public ref_traits<HeapObject> {};
 template <>
@@ -607,6 +606,66 @@ class PropertyCellRef : public HeapObjectRef {
   ObjectRef value(JSHeapBroker* broker) const;
 };
 
+class FixedArrayBaseRef : public HeapObjectRef {
+ public:
+  DEFINE_REF_CONSTRUCTOR(FixedArrayBase, HeapObjectRef)
+
+  IndirectHandle<FixedArrayBase> object() const;
+
+  uint32_t length() const;
+};
+
+class FixedArrayRef : public FixedArrayBaseRef {
+ public:
+  DEFINE_REF_CONSTRUCTOR(FixedArray, FixedArrayBaseRef)
+
+  IndirectHandle<FixedArray> object() const;
+
+  OptionalObjectRef TryGet(JSHeapBroker* broker, uint32_t i) const;
+};
+
+class V8_EXPORT_PRIVATE NameDictionaryRef : public FixedArrayRef {
+ public:
+  DEFINE_REF_CONSTRUCTOR(NameDictionary, FixedArrayRef)
+
+  IndirectHandle<NameDictionary> object() const;
+
+  static constexpr uint32_t KeyIndexAt(InternalIndex index) {
+    return static_cast<uint32_t>(NameDictionary::EntryToIndex(index) +
+                                 NameDictionary::kEntryKeyIndex);
+  }
+  static constexpr uint32_t ValueIndexAt(InternalIndex index) {
+    return static_cast<uint32_t>(NameDictionary::EntryToIndex(index) +
+                                 NameDictionary::kEntryValueIndex);
+  }
+  static constexpr uint32_t DetailsIndexAt(InternalIndex index) {
+    return static_cast<uint32_t>(NameDictionary::EntryToIndex(index) +
+                                 NameDictionary::kEntryDetailsIndex);
+  }
+  static constexpr int KeyOffsetAt(InternalIndex index) {
+    return NameDictionary::OffsetOfElementAt(
+        static_cast<int>(KeyIndexAt(index)));
+  }
+  static constexpr int ValueOffsetAt(InternalIndex index) {
+    return NameDictionary::OffsetOfElementAt(
+        static_cast<int>(ValueIndexAt(index)));
+  }
+
+  OptionalNameRef TryGetPropertyKey(JSHeapBroker* broker,
+                                    InternalIndex index) const;
+  std::optional<PropertyDetails> TryGetPropertyDetails(
+      InternalIndex index) const;
+  OptionalObjectRef TryGetValue(JSHeapBroker* broker,
+                                InternalIndex index) const;
+
+  OptionalObjectRef TryGetConstantDataProperty(JSHeapBroker* broker,
+                                               NameRef expected_key,
+                                               InternalIndex index) const;
+
+ private:
+  bool IsInBounds(InternalIndex index) const;
+};
+
 class JSReceiverRef : public HeapObjectRef {
  public:
   DEFINE_REF_CONSTRUCTOR(JSReceiver, HeapObjectRef)
@@ -680,6 +739,17 @@ class JSObjectRef : public JSReceiverRef {
   OptionalObjectRef GetOwnDictionaryProperty(
       JSHeapBroker* broker, InternalIndex index,
       CompilationDependencies* dependencies) const;
+
+  OptionalNameDictionaryRef property_dictionary_concurrent(
+      JSHeapBroker* broker) const;
+
+  struct ConstantDictionaryProperty {
+    NameDictionaryRef dictionary;
+    ObjectRef value;
+  };
+  std::optional<ConstantDictionaryProperty>
+  GetOwnConstantDictionaryPropertyAndDict(JSHeapBroker* broker, NameRef name,
+                                          InternalIndex index) const;
 
   // When concurrent inlining is enabled, reads the elements through a direct
   // relaxed read. This is to ease the transition to unserialized (or
@@ -1109,30 +1179,12 @@ class FunctionTemplateInfoRef : public HeapObjectRef {
                                                 MapRef receiver_map);
 };
 
-class FixedArrayBaseRef : public HeapObjectRef {
- public:
-  DEFINE_REF_CONSTRUCTOR(FixedArrayBase, HeapObjectRef)
-
-  IndirectHandle<FixedArrayBase> object() const;
-
-  uint32_t length() const;
-};
-
 class ArrayBoilerplateDescriptionRef : public HeapObjectRef {
  public:
   using HeapObjectRef::HeapObjectRef;
   IndirectHandle<ArrayBoilerplateDescription> object() const;
 
   uint32_t constants_elements_length() const;
-};
-
-class FixedArrayRef : public FixedArrayBaseRef {
- public:
-  DEFINE_REF_CONSTRUCTOR(FixedArray, FixedArrayBaseRef)
-
-  IndirectHandle<FixedArray> object() const;
-
-  OptionalObjectRef TryGet(JSHeapBroker* broker, uint32_t i) const;
 };
 
 class FixedDoubleArrayRef : public FixedArrayBaseRef {

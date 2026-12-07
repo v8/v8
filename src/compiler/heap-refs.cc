@@ -1137,6 +1137,14 @@ class FixedArrayData : public FixedArrayBaseData {
       : FixedArrayBaseData(broker, storage, instance_type, object, kind) {}
 };
 
+class NameDictionaryData : public FixedArrayData {
+ public:
+  NameDictionaryData(JSHeapBroker* broker, ObjectData** storage,
+                     InstanceType instance_type,
+                     IndirectHandle<NameDictionary> object, ObjectDataKind kind)
+      : FixedArrayData(broker, storage, instance_type, object, kind) {}
+};
+
 // Only used in JSNativeContextSpecialization.
 class ScriptContextTableData : public HeapObjectData {
  public:
@@ -1762,6 +1770,87 @@ OptionalObjectRef FixedArrayRef::TryGet(JSHeapBroker* broker,
     }
   }
   return TryMakeRef(broker, value);
+}
+
+bool NameDictionaryRef::IsInBounds(InternalIndex index) const {
+  return index.is_found() && index.raw_value() < NameDictionary::kMaxCapacity &&
+         static_cast<uint32_t>(NameDictionary::EntryToIndex(index) +
+                               NameDictionary::kEntrySize) <= length();
+}
+
+OptionalNameRef NameDictionaryRef::TryGetPropertyKey(
+    JSHeapBroker* broker, InternalIndex index) const {
+  if (!IsInBounds(index)) return {};
+  OptionalObjectRef raw = TryGet(broker, KeyIndexAt(index));
+  if (!raw.has_value() || !raw->IsName()) return {};
+  NameRef key = raw->AsName();
+  if (!key.IsUniqueName()) return {};
+  return key;
+}
+
+std::optional<PropertyDetails> NameDictionaryRef::TryGetPropertyDetails(
+    InternalIndex index) const {
+  if (!IsInBounds(index)) return {};
+  uint32_t details_index = DetailsIndexAt(index);
+  DisallowGarbageCollection no_gc;
+  Tagged<NameDictionary> dict = *object();
+  Tagged<Object> raw = dict->get(details_index, kAcquireLoad);
+  if (details_index >= dict->length(kAcquireLoad).value()) {
+    return {};
+  }
+  if (!i::IsSmi(raw)) return {};
+  return PropertyDetails(Cast<Smi>(raw));
+}
+
+OptionalObjectRef NameDictionaryRef::TryGetValue(JSHeapBroker* broker,
+                                                 InternalIndex index) const {
+  if (!IsInBounds(index)) return {};
+  return TryGet(broker, ValueIndexAt(index));
+}
+
+OptionalObjectRef NameDictionaryRef::TryGetConstantDataProperty(
+    JSHeapBroker* broker, NameRef expected_key, InternalIndex index) const {
+  if constexpr (!V8_DICT_PROPERTY_CONST_TRACKING_BOOL) {
+    return {};
+  }
+  OptionalNameRef key = TryGetPropertyKey(broker, index);
+  if (!key.has_value() || !key->equals(expected_key)) return {};
+
+  std::optional<PropertyDetails> details = TryGetPropertyDetails(index);
+  if (!details.has_value() || details->kind() != PropertyKind::kData ||
+      details->constness() != PropertyConstness::kConst) {
+    return {};
+  }
+
+  OptionalObjectRef val = TryGetValue(broker, index);
+  if (!val.has_value()) return {};
+  bool is_valid_js_value = false;
+  if (val->IsSmi()) {
+    is_valid_js_value = true;
+  } else if (val->IsHeapObject()) {
+    HeapObjectRef heap_val = val->AsHeapObject();
+    if (heap_val.IsJSReceiver()) {
+      is_valid_js_value = true;
+    } else if (heap_val.map(broker).IsPrimitiveMap()) {
+      // Primitives cover String, Symbol, BigInt, HeapNumber, and Oddball
+      // (undefined, null, true, false). Holes, UninitializedHeapNumber, and
+      // AccessorPair/AccessorInfo have instance types above
+      // LAST_PRIMITIVE_HEAP_OBJECT_TYPE and are excluded.
+      // Only constant-fold internalized strings: BuildCheckValueByReference
+      // and SetKnownValue require internalized strings because a
+      // non-internalized string can transition to a ThinString while the
+      // dictionary entry stays kConst.
+      is_valid_js_value =
+          !heap_val.IsString() || heap_val.IsInternalizedString();
+    }
+  }
+  if (!is_valid_js_value) return {};
+
+  // {key}, {details}, and {val} are read concurrently as separate slots without
+  // a main-thread dependency; callers emit runtime guards on the dictionary,
+  // key, and value (and only valid JS values are returned, so a reconfigured
+  // AccessorPair / AccessorInfo or deleted Hole can never match).
+  return val;
 }
 
 Float64 FixedDoubleArrayRef::GetFromImmutableFixedDoubleArray(int i) const {
@@ -2542,6 +2631,30 @@ OptionalObjectRef JSObjectRef::GetOwnDictionaryProperty(
     dependencies->DependOnOwnConstantDictionaryProperty(*this, index, *result);
   }
   return result;
+}
+
+OptionalNameDictionaryRef JSObjectRef::property_dictionary_concurrent(
+    JSHeapBroker* broker) const {
+  if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
+    return {};
+  }
+  if (IsJSGlobalObject()) return {};
+  OptionalObjectRef props =
+      TryMakeRef(broker, object()->raw_properties_or_hash(kRelaxedLoad));
+  if (!props.has_value() || !props->IsNameDictionary()) return {};
+  return props->AsNameDictionary();
+}
+
+std::optional<JSObjectRef::ConstantDictionaryProperty>
+JSObjectRef::GetOwnConstantDictionaryPropertyAndDict(
+    JSHeapBroker* broker, NameRef name, InternalIndex index) const {
+  CHECK(index.is_found());
+  OptionalNameDictionaryRef dict = property_dictionary_concurrent(broker);
+  if (!dict.has_value()) return {};
+  OptionalObjectRef value =
+      dict->TryGetConstantDataProperty(broker, name, index);
+  if (!value.has_value()) return {};
+  return ConstantDictionaryProperty{*dict, *value};
 }
 
 ObjectRef JSArrayRef::GetBoilerplateLength(JSHeapBroker* broker) const {

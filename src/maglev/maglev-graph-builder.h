@@ -1467,6 +1467,10 @@ class MaglevGraphBuilder {
     return reducer_.TryBuildCheckInt32Condition(lhs, rhs, condition, reason);
   }
 
+  MaybeReduceResult TryBuildLoadConstantDictionaryProperty(
+      ValueNode* lookup_start_object, ValueNode* receiver,
+      ValueNode* load_source, compiler::NameRef name,
+      const compiler::PropertyAccessInfo& access_info);
   MaybeReduceResult TryBuildPropertyLoad(
       ValueNode* receiver, ValueNode* lookup_start_object,
       compiler::NameRef name, compiler::PropertyAccessInfo const& access_info,
