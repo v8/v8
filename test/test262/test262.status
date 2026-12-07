@@ -174,6 +174,11 @@
   # b/434224293
   'intl402/DateTimeFormat/prototype/formatToParts/compare-to-temporal-lunisolar': [SKIP],
 
+  # https://crbug.com/494306044
+  'intl402/Temporal/ZonedDateTime/prototype/equals/equal-time-zones-matching-offsets': [FAIL],
+  'intl402/Temporal/ZonedDateTime/prototype/since/equal-time-zones-matching-durations': [FAIL],
+  'intl402/Temporal/ZonedDateTime/prototype/until/equal-time-zones-matching-durations': [FAIL],
+
   # End Temporal test expectations
 
   # https://github.com/tc39/test262/pull/3988
@@ -237,6 +242,20 @@
   'built-ins/TypedArrayConstructors/internals/Set/immutable-buffer-key-is-canonical-prototype-chain-non-strict': [FAIL],
   'built-ins/TypedArrayConstructors/internals/Set/immutable-buffer-key-is-canonical-prototype-chain-strict': [FAIL],
   'built-ins/TypedArrayConstructors/internals/Set/immutable-buffer-key-is-canonical-strict': [FAIL],
+
+  # https://crbug.com/572438309
+  'intl402/Locale/prototype/getTextInfo/language-subtag-with-more-than-three-letters': [FAIL],
+  'intl402/Locale/prototype/getTextInfo/script-metadata-rtl-is-unknown': [FAIL],
+  'intl402/Locale/prototype/getTextInfo/script-metadata-unlisted-language-script-is-rtl': [FAIL],
+  'intl402/Locale/prototype/getTextInfo/script-subtag-missing': [FAIL],
+  'intl402/Locale/prototype/getTextInfo/script-unregistered-or-privateuse': [FAIL],
+
+  # https://crbug.com/572505511
+  'intl402/Locale/prototype/getCollations/preferred-from-unicode-extension-true-empty': [FAIL],
+  'intl402/Locale/prototype/getNumberingSystems/preferred-from-unicode-extension-true-empty': [FAIL],
+
+  # https://crbug.com/594125120
+  'intl402/Locale/prototype/getNumberingSystems/selected-outputs': [FAIL],
 
   ######################## NEEDS INVESTIGATION ###########################
 
@@ -1040,31 +1059,6 @@
   'intl402/Locale/prototype/firstDayOfWeek/valid-id': [SKIP],
   'intl402/Locale/prototype/firstDayOfWeek/valid-options': [SKIP],
   'intl402/Locale/prototype/numberingSystem/canonicalize-case': [SKIP],
-}],
-# End roll-watcher patch
-####
-
-####
-# Roll-watcher patch
-[ALWAYS, {
-  'intl402/Locale/prototype/getCollations/preferred-from-unicode-extension-true-empty': [SKIP],
-  'intl402/Locale/prototype/getNumberingSystems/preferred-from-unicode-extension-true-empty': [SKIP],
-  'intl402/Locale/prototype/getTextInfo/language-subtag-with-more-than-three-letters': [SKIP],
-  'intl402/Locale/prototype/getTextInfo/script-metadata-rtl-is-unknown': [SKIP],
-  'intl402/Locale/prototype/getTextInfo/script-metadata-unlisted-language-script-is-rtl': [SKIP],
-  'intl402/Locale/prototype/getTextInfo/script-subtag-missing': [SKIP],
-  'intl402/Locale/prototype/getTextInfo/script-unregistered-or-privateuse': [SKIP],
-}],
-# End roll-watcher patch
-####
-
-####
-# Roll-watcher patch
-[ALWAYS, {
-  'intl402/Locale/prototype/getNumberingSystems/selected-outputs': [SKIP],
-  'intl402/Temporal/ZonedDateTime/prototype/equals/equal-time-zones-matching-offsets': [SKIP],
-  'intl402/Temporal/ZonedDateTime/prototype/since/equal-time-zones-matching-durations': [SKIP],
-  'intl402/Temporal/ZonedDateTime/prototype/until/equal-time-zones-matching-durations': [SKIP],
 }],
 # End roll-watcher patch
 ####
