@@ -495,6 +495,55 @@ void KnownNodeAspects::RemapLoopHeaderPhis(
   RemapPropertyAndContextNodes</*kRemapValues=*/true>(remap);
 }
 
+void KnownNodeAspects::RemoveBackedgeNodesIf(
+    base::FunctionRef<bool(ValueNode*)> should_remove_node) {
+  DCHECK(node_infos_.empty());
+  DCHECK(available_expressions_.empty());
+  auto should_remove_slow = [&](ValueNode* node) {
+    while (node != nullptr) {
+      if (should_remove_node(node)) return true;
+      if (node->is_conversion() || node->IsAlias()) {
+        node = node->input_node(0);
+      } else {
+        return false;
+      }
+    }
+    return false;
+  };
+  auto should_remove = [&](ValueNode* node) {
+    if (node == nullptr) return false;
+    if (V8_UNLIKELY(node->is_conversion() || node->IsAlias())) {
+      return should_remove_slow(node);
+    }
+    return should_remove_node(node);
+  };
+
+  auto erase_loaded_properties = [&](LoadedPropertyMap& map) {
+    map.EraseIf([&](PropertyKey, PropertyObjectMap& objects) {
+      objects.EraseIf([&](ValueNode* obj, ValueNode* val) {
+        return should_remove(obj) || should_remove(val);
+      });
+      return objects.empty();
+    });
+  };
+  erase_loaded_properties(loaded_properties_);
+  erase_loaded_properties(loaded_constant_properties_);
+
+  loaded_tagged_keyed_properties_.EraseIf(
+      [&](const std::pair<ValueNode*, ValueNode*>& key, ValueNode* val) {
+        return should_remove(key.first) || should_remove(key.second) ||
+               should_remove(val);
+      });
+
+  auto erase_context_slots = [&](LoadedContextSlots& map) {
+    map.EraseIf([&](const LoadedContextSlotsKey& key, ValueNode* val) {
+      return should_remove(std::get<0>(key)) || should_remove(val);
+    });
+  };
+  erase_context_slots(loaded_context_constants_);
+  erase_context_slots(loaded_context_slots_);
+}
+
 void KnownNodeAspects::UpdateMayHaveAliasingContexts(
     compiler::JSHeapBroker* broker, LocalIsolate* local_isolate,
     ValueNode* context) {
