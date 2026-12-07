@@ -354,15 +354,22 @@ Instructions for every subagent:
    never `BUG=`; single-line `No-Regression-Test: <reason>` only when a
    test-exempt or waived `Fixed:` CL modifies `src/` without `test/`; plus
    `TAG=agy` and `CONV=<id>` in a paragraph above the `Bug:`/`Fixed:` and
-   `Change-Id:` footer block for agent-authored CLs).
+   `Change-Id:` footer block for agent-authored CLs). Check that the message
+   reads well for a V8 engineer who has not seen the code or the session that
+   produced it: full sentences in the body, no made-up terms or hyphenated
+   compounds that only make sense with session context (names coined in reports,
+   review findings, or new identifiers used as if they were established terms),
+   and suggest plain-word replacements. If the body is too long, suggest leaving
+   out details visible in the diff rather than packing them into compounds or
+   one long list.
 3. **Deduplicate**: Merge overlapping comments on the same `file:line` (within 2
    lines) or the same root cause repeated across architectures/files. Keep \<=
    25 comments ordered by `security` > `bug` > `design` > `question` > `nit`.
 4. **Output**:
    - **Executive Summary**: Subsystems, Size, Risk, Key Findings (including
      verified pure code moves/refactorings), and Recommended File Review Order.
-   - **Commit Message Review**: Current message, factual accuracy, and
-     formatting/trailer check (omit if reviewing an uncommitted diff).
+   - **Commit Message Review**: Current message, factual accuracy, readability,
+     and formatting/trailer check (omit if reviewing an uncommitted diff).
    - **Inline Comments**: Grouped by `Must Fix` (security & bugs),
      `Questions & Design`, and `Nits`, with clickable `file://` links
      (`[path:line](file:///abs/path#L123)`) and concrete code/diff suggestions.
