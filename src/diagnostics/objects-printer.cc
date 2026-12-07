@@ -514,7 +514,7 @@ void HeapObject::HeapObjectPrint(std::ostream& os) {
 
 template <typename T>
 void PrintByteArrayElements(std::ostream& os, const T* array) {
-  uint32_t length = array->ulength().value();
+  const uint32_t length = array->length().value();
   uint32_t i = 0;
   while (i < length) {
     os << "   0x" << std::setfill('0') << std::setw(4) << std::hex << i
@@ -766,7 +766,7 @@ void PrintSloppyArgumentElements(std::ostream& os, ElementsKind kind,
   os << "\n    0: context: " << Brief(elements->context())
      << "\n    1: arguments_store: " << Brief(arguments_store)
      << "\n    parameter to context slot map:";
-  uint32_t elements_len = elements->ulength().value();
+  const uint32_t elements_len = elements->length().value();
   for (uint32_t i = 0; i < elements_len; i++) {
     Tagged<Object> mapped_entry = elements->mapped_entries(i, kRelaxedLoad);
     os << "\n    " << i << ": param(" << i << "): " << Brief(mapped_entry);
@@ -776,7 +776,7 @@ void PrintSloppyArgumentElements(std::ostream& os, ElementsKind kind,
       os << " in the context";
     }
   }
-  uint32_t arg_elements_len = arguments_store->ulength().value();
+  const uint32_t arg_elements_len = arguments_store->length().value();
   if (arg_elements_len == 0) return;
   os << "\n }"
      << "\n - arguments_store: " << Brief(arguments_store) << " "
@@ -814,10 +814,10 @@ void JSObject::PrintElements(std::ostream& os) {
 
   if (IsFixedArrayExact(elements())) {
     auto array = Cast<FixedArray>(elements());
-    PrintFixedArrayElements(os, array, array->ulength().value());
+    PrintFixedArrayElements(os, array, array->length().value());
   } else if (IsFixedDoubleArray(elements())) {
     DoPrintElements<FixedDoubleArray>(os, elements(),
-                                      elements()->ulength().value());
+                                      elements()->length().value());
   } else if (IsTypedArrayOrRabGsabTypedArrayElementsKind(
                  map()->elements_kind())) {
     // elements() is a ByteArray, and we need to look at the map to figure out
@@ -901,8 +901,9 @@ void JSObjectPrintBody(std::ostream& os, Tagged<JSObject> obj,
   os << "}\n";
 
   if (print_elements) {
-    size_t length = IsJSTypedArray(obj) ? Cast<JSTypedArray>(obj)->GetLength()
-                                        : obj->elements()->ulength().value();
+    const size_t length = IsJSTypedArray(obj)
+                              ? Cast<JSTypedArray>(obj)->GetLength()
+                              : obj->elements()->length().value();
     if (length > 0) obj->PrintElements(os);
   }
   int embedder_fields = obj->GetEmbedderFieldCount();
@@ -1157,7 +1158,7 @@ void EnumCache::EnumCachePrint(std::ostream& os) {
 void DescriptorArray::DescriptorArrayPrint(std::ostream& os) {
   PrintHeader(os, "DescriptorArray");
   os << "\n - enum_cache: ";
-  uint32_t keys_len = enum_cache()->keys()->ulength().value();
+  const uint32_t keys_len = enum_cache()->keys()->length().value();
   if (keys_len == 0) {
     os << "empty";
   } else {
@@ -1186,7 +1187,7 @@ namespace {
 template <typename T>
 void PrintFixedArrayWithHeader(std::ostream& os, T* array, const char* type) {
   array->PrintHeader(os, type);
-  uint32_t length = array->ulength().value();
+  const uint32_t length = array->length().value();
   os << "\n - length: " << length;
   PrintFixedArrayElements(os, Tagged(array), length);
   os << "\n";
@@ -1195,7 +1196,7 @@ void PrintFixedArrayWithHeader(std::ostream& os, T* array, const char* type) {
 template <typename T>
 void PrintWeakArrayElements(std::ostream& os, T* array, uint32_t array_len) {
   // Print in array notation for non-sparse arrays.
-  DCHECK_EQ(array->ulength().value(), array_len);
+  DCHECK_EQ(array->length().value(), array_len);
   Tagged<MaybeObject> previous_value =
       array_len > 0 ? array->get(0) : Tagged<MaybeObject>(kNullAddress);
   Tagged<MaybeObject> value;
@@ -1287,7 +1288,7 @@ void ProtectedFixedArray::ProtectedFixedArrayPrint(std::ostream& os) {
 
 void ArrayList::ArrayListPrint(std::ostream& os) {
   PrintHeader(os, "ArrayList");
-  const uint32_t len = ulength().value();
+  const uint32_t len = length().value();
   const uint32_t cap = capacity().value();
   os << "\n - capacity: " << cap;
   os << "\n - length: " << len;
@@ -1330,7 +1331,7 @@ void RegExpMatchInfo::RegExpMatchInfoPrint(std::ostream& os) {
 
 void SloppyArgumentsElements::SloppyArgumentsElementsPrint(std::ostream& os) {
   PrintHeader(os, "SloppyArgumentsElements");
-  uint32_t len = ulength().value();
+  const uint32_t len = length().value();
   os << "\n - length: " << len;
   os << "\n - context: " << Brief(context());
   os << "\n - arguments: " << Brief(arguments());
@@ -1888,7 +1889,7 @@ void PropertyArray::PropertyArrayPrint(std::ostream& os) {
 
 void FixedDoubleArray::FixedDoubleArrayPrint(std::ostream& os) {
   PrintHeader(os, "FixedDoubleArray");
-  uint32_t len = ulength().value();
+  const uint32_t len = length().value();
   os << "\n - length: " << len;
   DoPrintElements<FixedDoubleArray>(os, this, len);
   os << "\n";
@@ -1896,7 +1897,7 @@ void FixedDoubleArray::FixedDoubleArrayPrint(std::ostream& os) {
 
 void WeakFixedArray::WeakFixedArrayPrint(std::ostream& os) {
   PrintHeader(os, "WeakFixedArray");
-  uint32_t len = ulength().value();
+  const uint32_t len = length().value();
   os << "\n - length: " << len;
   PrintWeakArrayElements(os, this, len);
   os << "\n";
@@ -1905,7 +1906,7 @@ void WeakFixedArray::WeakFixedArrayPrint(std::ostream& os) {
 void WeakHomomorphicFixedArray::WeakHomomorphicFixedArrayPrint(
     std::ostream& os) {
   PrintHeader(os, "WeakHomomorphicFixedArray");
-  uint32_t len = ulength().value();
+  const uint32_t len = length().value();
   os << "\n - length: " << len;
   PrintWeakArrayElements(os, this, len);
   os << "\n";
@@ -1913,7 +1914,7 @@ void WeakHomomorphicFixedArray::WeakHomomorphicFixedArrayPrint(
 
 void TrustedWeakFixedArray::TrustedWeakFixedArrayPrint(std::ostream& os) {
   PrintHeader(os, "TrustedWeakFixedArray");
-  uint32_t len = ulength().value();
+  const uint32_t len = length().value();
   os << "\n - length: " << len;
   PrintWeakArrayElements(os, this, len);
   os << "\n";
@@ -1921,7 +1922,7 @@ void TrustedWeakFixedArray::TrustedWeakFixedArrayPrint(std::ostream& os) {
 
 void ProtectedWeakFixedArray::ProtectedWeakFixedArrayPrint(std::ostream& os) {
   PrintHeader(os, "ProtectedWeakFixedArray");
-  uint32_t len = ulength().value();
+  const uint32_t len = length().value();
   os << "\n - length: " << len;
   PrintWeakArrayElements(os, this, len);
   os << "\n";
@@ -1929,7 +1930,7 @@ void ProtectedWeakFixedArray::ProtectedWeakFixedArrayPrint(std::ostream& os) {
 
 void WeakArrayList::WeakArrayListPrint(std::ostream& os) {
   PrintHeader(os, "WeakArrayList");
-  uint32_t len = ulength().value();
+  const uint32_t len = length().value();
   os << "\n - capacity: " << capacity();
   os << "\n - length: " << len;
   PrintWeakArrayElements(os, this, len);
@@ -2027,7 +2028,7 @@ void FeedbackMetadata::FeedbackMetadataPrint(std::ostream& os) {
 
 void ClosureFeedbackCellArray::ClosureFeedbackCellArrayPrint(std::ostream& os) {
   PrintHeader(os, "ClosureFeedbackCellArray");
-  uint32_t len = ulength().value();
+  const uint32_t len = length().value();
   os << "\n - length: " << len;
   os << "\n - elements:";
   PrintFixedArrayElements<ClosureFeedbackCellArray>(os, this, len);
@@ -2147,7 +2148,7 @@ void FeedbackNexus::Print(std::ostream& os) {
         } else {
           array = Cast<WeakFixedArray>(feedback);
         }
-        uint32_t array_len = array->ulength().value();
+        const uint32_t array_len = array->length().value();
         for (uint32_t i = 0; i < array_len; i += 2) {
           os << "\n   " << Brief(array->get(i)) << ": ";
           if (!array->get(i + 1).IsCleared()) {
@@ -2202,7 +2203,7 @@ void FeedbackNexus::Print(std::ostream& os) {
         } else {
           array = Cast<WeakFixedArray>(feedback);
         }
-        uint32_t array_len = array->ulength().value();
+        const uint32_t array_len = array->length().value();
         for (uint32_t i = 0; i < array_len; i += 2) {
           os << "\n   " << Brief(array->get(i)) << ": ";
           if (!array->get(i + 1).IsCleared()) {
@@ -2521,7 +2522,7 @@ void JSIteratorFlatMapHelper::JSIteratorFlatMapHelperPrint(std::ostream& os) {
 void JSIteratorConcatHelper::JSIteratorConcatHelperPrint(std::ostream& os) {
   JSIteratorHelperSimplePrintHeader(os, "JSIteratorConcatHelper");
   os << "\n - iterables: " << Brief(iterables()) << " {";
-  PrintFixedArrayElements(os, iterables(), iterables()->ulength().value());
+  PrintFixedArrayElements(os, iterables(), iterables()->length().value());
   os << "\n - current: " << current();
   JSObjectPrintBody(os, this);
 }
@@ -5085,7 +5086,7 @@ void TransitionArray::PrintInternal(std::ostream& os) {
 
   if (HasSideStepTransitions()) {
     auto sidestep_transitions = GetSideStepTransitions();
-    uint32_t num_transitions = sidestep_transitions->ulength().value();
+    const uint32_t num_transitions = sidestep_transitions->length().value();
     os << "\n   Sidestep transitions #" << num_transitions << ": "
        << Brief(sidestep_transitions);
     for (uint32_t i = 0; i < num_transitions; i++) {

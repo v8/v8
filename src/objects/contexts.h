@@ -911,7 +911,6 @@ V8_OBJECT class ScriptContextTable
   inline SafeHeapObjectSize length() const {
     return SafeHeapObjectSize(length_);
   }
-  inline SafeHeapObjectSize ulength() const { return length(); }
   inline void set_length(uint32_t value) { length_ = value; }
 
   inline SafeHeapObjectSize length(AcquireLoadTag) const;

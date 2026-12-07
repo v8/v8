@@ -294,7 +294,7 @@ Handle<SourceTextModule> SourceTextModule::GetAsyncParentModule(
 }
 
 uint32_t SourceTextModule::AsyncParentModuleCount() {
-  return async_parent_modules()->ulength().value();
+  return async_parent_modules()->length().value();
 }
 
 bool SourceTextModule::HasAsyncEvaluationOrdinal() const {

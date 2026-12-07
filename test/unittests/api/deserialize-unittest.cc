@@ -3199,7 +3199,8 @@ TEST_F(MergeDeserializedCodeTest, ForegroundMergeAtomicWithRequestedGC) {
           GetSharedFunctionInfo(make_outer.As<Function>())->script());
       bool saw_uncompiled_inner_with_si = false;
       bool saw_standalone_si = false;
-      for (uint32_t i = 1; i < s->infos()->ulength().value(); ++i) {
+      const uint32_t infos_len = s->infos()->length().value();
+      for (uint32_t i = 1; i < infos_len; ++i) {
         i::Tagged<i::HeapObject> obj;
         if (!s->infos()->get(i).GetHeapObjectIfWeak(&obj)) continue;
         if (i::Is<i::ScopeInfo>(obj)) {
@@ -3266,7 +3267,8 @@ TEST_F(MergeDeserializedCodeTest, ForegroundMergeAtomicWithRequestedGC) {
           i::Cast<i::Script>(GetSharedFunctionInfo(merged)->script());
       i::Tagged<i::ScopeInfo> inner_si;
       i::Tagged<i::ScopeInfo> standalone_si;
-      for (uint32_t i = 1; i < s->infos()->ulength().value(); ++i) {
+      const uint32_t infos_len = s->infos()->length().value();
+      for (uint32_t i = 1; i < infos_len; ++i) {
         i::Tagged<i::HeapObject> obj;
         if (!s->infos()->get(i).GetHeapObjectIfWeak(&obj)) continue;
         if (i::Is<i::ScopeInfo>(obj)) {
@@ -3913,7 +3915,8 @@ TEST_F(MergeDeserializedCodeTest, RecordScopeInfosDoesNotRaceStartPosition) {
       i::DisallowGarbageCollection no_gc;
       i::Tagged<i::Script> s =
           i::Cast<i::Script>(GetSharedFunctionInfo(script)->script());
-      for (uint32_t i = 0; i < s->infos()->ulength().value(); ++i) {
+      const uint32_t infos_len = s->infos()->length().value();
+      for (uint32_t i = 0; i < infos_len; ++i) {
         i::Tagged<i::HeapObject> obj;
         if (s->infos()->get(i).GetHeapObjectIfWeak(&obj) &&
             i::Is<i::SharedFunctionInfo>(obj)) {
