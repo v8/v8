@@ -43,7 +43,9 @@ that a change targets, the change is overfit.
    edge map of `tools/edge_map.py`.
 4. Work on the largest areas, with general program shapes or vocabulary.
 
-`replay` adds no prelude, so use this method for runs with `--prelude=none`.
+`replay` defaults to `--prelude=none`. Pass `--prelude=default` and the same
+`--tunable` flags for runs that use the default prelude. Also replay the empty
+program with the same `--prelude` and `--tunable` flags.
 To compare at equal time, use only the corpus files of the first hours.
 
 If a whole API family is missing, check the deny list of the introspection in

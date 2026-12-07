@@ -34,6 +34,7 @@
 
 #include "experimental/redline/base/file_util.h"
 #include "experimental/redline/base/flags.h"
+#include "experimental/redline/base/json_parser.h"
 #include "experimental/redline/base/log.h"
 #include "experimental/redline/base/time_util.h"
 #include "experimental/redline/base/v8_runtime.h"
@@ -5965,6 +5966,536 @@ void RunOnDemandPreludeTargetCheck(Checker* checker, ScriptRunner* runner) {
   }
 }
 
+// Returns the path of the running redline binary, or empty on failure.
+std::string SelfExePath() {
+  char buffer[4096];
+  ssize_t n = readlink("/proc/self/exe", buffer, sizeof(buffer) - 1);
+  if (n <= 0) {
+    return "";
+  }
+  return std::string(buffer, static_cast<size_t>(n));
+}
+
+struct ReplayEventsSummary {
+  bool parsed = false;
+  int64_t files = -1;
+  int64_t succeeded = -1;
+  int64_t failed = -1;
+  int64_t crashed = -1;
+  int64_t timed_out = -1;
+  int64_t files_with_new_edges = -1;
+  int64_t found_edges = -1;
+  int64_t executions = -1;
+  bool has_file_event = false;
+  std::string file_outcome;
+  int64_t prelude_statements = -1;
+  std::string prelude_whole;
+};
+
+// Reads the file event and the summary event from a replay events file.
+bool ParseReplayEvents(const std::string& events_path, ReplayEventsSummary* out,
+                       std::string* error) {
+  *out = ReplayEventsSummary{};
+  std::string contents;
+  if (!ReadFileToString(events_path, &contents, error)) {
+    return false;
+  }
+  bool saw_summary = false;
+  size_t start = 0;
+  while (start < contents.size()) {
+    size_t end = contents.find('\n', start);
+    if (end == std::string::npos) {
+      end = contents.size();
+    }
+    const std::string_view line =
+        std::string_view(contents).substr(start, end - start);
+    start = end + 1;
+    if (line.empty()) {
+      continue;
+    }
+    JsonValue ev;
+    if (!JsonValue::Parse(line, &ev, error) || !ev.is_object()) {
+      return false;
+    }
+    const std::string kind = ev.GetString("event", "");
+    if (kind == "file") {
+      out->has_file_event = true;
+      out->file_outcome = ev.GetString("outcome", "");
+      out->prelude_statements = ev.GetInt("prelude_statements", -1);
+      out->prelude_whole = ev.GetString("prelude_whole", "");
+    } else if (kind == "summary") {
+      saw_summary = true;
+      out->files = ev.GetInt("files", -1);
+      out->succeeded = ev.GetInt("succeeded", -1);
+      out->failed = ev.GetInt("failed", -1);
+      out->crashed = ev.GetInt("crashed", -1);
+      out->timed_out = ev.GetInt("timed_out", -1);
+      out->files_with_new_edges = ev.GetInt("files_with_new_edges", -1);
+      out->found_edges = ev.GetInt("found_edges", -1);
+      out->executions = ev.GetInt("executions", -1);
+    }
+  }
+  out->parsed = saw_summary;
+  if (!saw_summary) {
+    *error = "missing summary event in " + events_path;
+  }
+  return saw_summary;
+}
+
+// Reads one JSON-encoded script string per line from `log_path`.
+bool ReadLoggedScripts(const std::string& log_path,
+                       std::vector<std::string>* scripts, std::string* error) {
+  scripts->clear();
+  std::string contents;
+  if (!ReadFileToString(log_path, &contents, error)) {
+    return false;
+  }
+  size_t start = 0;
+  while (start < contents.size()) {
+    size_t end = contents.find('\n', start);
+    if (end == std::string::npos) {
+      end = contents.size();
+    }
+    const std::string_view line =
+        std::string_view(contents).substr(start, end - start);
+    start = end + 1;
+    if (line.empty()) {
+      continue;
+    }
+    JsonValue val;
+    if (!JsonValue::Parse(line, &val, error) || !val.is_string()) {
+      *error = "invalid script log line";
+      return false;
+    }
+    scripts->push_back(val.as_string());
+  }
+  return true;
+}
+
+// Runs the replay command in a child process and reads its events file.
+bool RunReplaySubprocess(const std::string& self_exe,
+                         const std::vector<std::string>& extra_args,
+                         const std::string& events_path, ProcessResult* proc,
+                         ReplayEventsSummary* summary, std::string* error) {
+  std::vector<std::string> args = {"replay"};
+  args.insert(args.end(), extra_args.begin(), extra_args.end());
+  if (!events_path.empty()) {
+    args.push_back("--events=" + events_path);
+  }
+  *proc = RunProcess(self_exe, args, TargetOptions::InheritedEnvironment(),
+                     30'000'000);
+  if (!proc->started) {
+    *error = proc->error;
+    return false;
+  }
+  if (proc->timed_out) {
+    *error = "replay subprocess timed out";
+    return false;
+  }
+  if (proc->stderr_text.find("is not used by 'replay'") != std::string::npos) {
+    *error = "unused flag warning: " + proc->stderr_text;
+    return false;
+  }
+  if (!events_path.empty() && proc->signal == 0 && proc->exit_code == 0) {
+    return ParseReplayEvents(events_path, summary, error);
+  }
+  return true;
+}
+
+// Runs replay with a fake target to verify --prelude and --tunable.
+void RunReplayPreludeOfflineChecks(Checker* checker) {
+  const std::string self_exe = SelfExePath();
+  if (self_exe.empty()) {
+    checker->Check("replay prelude: resolve redline executable path", false,
+                   "readlink /proc/self/exe failed");
+    return;
+  }
+  const std::string_view usage(kReplayCommand.usage);
+  const bool usage_ok =
+      usage.find("--prelude=default|FILE|none") != std::string_view::npos &&
+      usage.find("--tunable=") != std::string_view::npos;
+
+  char dir_tmpl[] = "/tmp/redline-replay-off.XXXXXX";
+  if (mkdtemp(dir_tmpl) == nullptr) {
+    checker->Check("replay prelude: create temp dir", false, strerror(errno));
+    return;
+  }
+  const std::string dir = dir_tmpl;
+  const std::string corpus_dir = dir + "/corpus";
+  const std::string custom_corpus_dir = dir + "/custom_corpus";
+  const std::string target_path = dir + "/fake_d8.py";
+  const std::string custom_prelude_path = dir + "/custom_prelude.js";
+  const std::string program = "assertEquals(1, 2);\n";
+  const std::string custom_program = "customStub(1);\n";
+  const std::string custom_prelude = "function customStub(x) { return x; }\n";
+  const std::string fake_d8 =
+      "#!/usr/bin/python3\n"
+      "import json, mmap, os, struct\n"
+      "shm_name = os.environ['SHM_ID'].lstrip('/')\n"
+      "fd = os.open('/dev/shm/' + shm_name, os.O_RDWR)\n"
+      "buf = mmap.mmap(fd, 4 + 16)\n"
+      "buf[0:4] = struct.pack('<I', 64)\n"
+      "os.write(101, b'HELO')\n"
+      "if os.read(100, 4) != b'HELO':\n"
+      "  os._exit(2)\n"
+      "log_path = os.environ.get('REPLAY_SCRIPT_LOG', '')\n"
+      "while True:\n"
+      "  op = os.read(100, 4)\n"
+      "  if len(op) < 4:\n"
+      "    break\n"
+      "  raw_sz = b''\n"
+      "  while len(raw_sz) < 8:\n"
+      "    chunk = os.read(100, 8 - len(raw_sz))\n"
+      "    if not chunk:\n"
+      "      os._exit(3)\n"
+      "    raw_sz += chunk\n"
+      "  sz = struct.unpack('<Q', raw_sz)[0]\n"
+      "  script = os.pread(102, sz, 0) if sz > 0 else b''\n"
+      "  status = 0\n"
+      "  if script:\n"
+      "    if log_path:\n"
+      "      with open(log_path, 'a') as f:\n"
+      "        f.write(json.dumps(script.decode('utf-8')) + '\\n')\n"
+      "    if script in (b'assertEquals(1, 2);\\n', b'customStub(1);\\n'):\n"
+      "      status = 1 << 8\n"
+      "    else:\n"
+      "      buf[4] |= (1 << 1)\n"
+      "  os.write(101, struct.pack('<I', status))\n"
+      "buf.close()\n"
+      "os.close(fd)\n";
+
+  std::string err;
+  const bool setup_ok =
+      MakeDirectories(corpus_dir, &err) &&
+      MakeDirectories(custom_corpus_dir, &err) &&
+      WriteStringToFile(corpus_dir + "/00.js", program, &err) &&
+      WriteStringToFile(custom_corpus_dir + "/00.js", custom_program, &err) &&
+      WriteStringToFile(custom_prelude_path, custom_prelude, &err) &&
+      WriteStringToFile(target_path, fake_d8, &err) &&
+      chmod(target_path.c_str(), 0700) == 0;
+
+  bool default_none_ok = false;
+  bool explicit_none_ok = false;
+  bool default_prelude_ok = false;
+  bool on_demand_ok = false;
+  bool file_prelude_ok = false;
+  bool missing_file_ok = false;
+  bool bad_tunable_ok = false;
+
+  if (setup_ok) {
+    const std::string d8_flag = "--d8=" + target_path;
+    const std::string kind_flag = "--target-kind=fuzzilli";
+    const std::string d8_args_flag = "--d8-args=--noop";
+    const std::string timeout_flag = "--timeout-ms=5000";
+    const std::string corpus_flag = "--corpus=" + corpus_dir;
+    const std::string custom_corpus_flag = "--corpus=" + custom_corpus_dir;
+
+    auto run_case = [&](const std::string& tag,
+                        const std::vector<std::string>& extra,
+                        ProcessResult* proc, ReplayEventsSummary* sum,
+                        std::vector<std::string>* logged) {
+      const std::string log_path = dir + "/" + tag + ".log";
+      const std::string events_path = dir + "/" + tag + ".jsonl";
+      std::vector<std::string> args = {
+          d8_flag, kind_flag, d8_args_flag, timeout_flag,
+          "--d8-env=REPLAY_SCRIPT_LOG=" + log_path};
+      args.insert(args.end(), extra.begin(), extra.end());
+      if (!RunReplaySubprocess(self_exe, args, events_path, proc, sum, &err)) {
+        return false;
+      }
+      if (proc->signal == 0 && proc->exit_code == kExitOk &&
+          FileExists(log_path)) {
+        return ReadLoggedScripts(log_path, logged, &err);
+      }
+      return true;
+    };
+
+    // 1. Omitted --prelude defaults to none (byte-identical raw program).
+    {
+      ProcessResult proc;
+      ReplayEventsSummary sum;
+      std::vector<std::string> scripts;
+      default_none_ok =
+          run_case("omitted", {corpus_flag}, &proc, &sum, &scripts) &&
+          proc.signal == 0 && proc.exit_code == kExitOk && sum.parsed &&
+          sum.files == 1 && sum.succeeded == 0 && sum.failed == 1 &&
+          scripts == std::vector<std::string>{program};
+    }
+
+    // 2. Explicit --prelude=none runs the exact raw program.
+    {
+      ProcessResult proc;
+      ReplayEventsSummary sum;
+      std::vector<std::string> scripts;
+      explicit_none_ok = run_case("none", {corpus_flag, "--prelude=none"},
+                                  &proc, &sum, &scripts) &&
+                         proc.signal == 0 && proc.exit_code == kExitOk &&
+                         sum.parsed && sum.files == 1 && sum.succeeded == 0 &&
+                         sum.failed == 1 &&
+                         scripts == std::vector<std::string>{program};
+    }
+
+    // 3. --prelude=default sends DefaultPrelude() on run and determinism rerun.
+    {
+      ProcessResult proc;
+      ReplayEventsSummary sum;
+      std::vector<std::string> scripts;
+      const std::string expected =
+          ScriptWithPrelude(DefaultPrelude(), nullptr, program);
+      default_prelude_ok =
+          run_case("default",
+                   {corpus_flag, "--prelude=default", "--determinism=1"}, &proc,
+                   &sum, &scripts) &&
+          proc.signal == 0 && proc.exit_code == kExitOk && sum.parsed &&
+          sum.files == 1 && sum.succeeded == 1 && sum.failed == 0 &&
+          sum.files_with_new_edges == 1 && sum.executions == 2 &&
+          sum.prelude_statements == -1 &&
+          scripts == std::vector<std::string>{expected, expected};
+    }
+
+    // 4. --prelude=default with --tunable=prelude.on_demand=1 selects needed
+    // statements for both initial run and determinism rerun.
+    {
+      std::string build_err;
+      const std::unique_ptr<OnDemandPrelude> on_demand = OnDemandPrelude::Build(
+          DefaultPrelude(), /*fallback_rules=*/true, &build_err);
+      OnDemandPrelude::Selection expected_sel;
+      const std::string expected = ScriptWithPrelude(
+          DefaultPrelude(), on_demand.get(), program, &expected_sel);
+      ProcessResult proc;
+      ReplayEventsSummary sum;
+      std::vector<std::string> scripts;
+      on_demand_ok =
+          on_demand != nullptr &&
+          run_case("ondemand",
+                   {corpus_flag, "--prelude=default",
+                    "--tunable=prelude.on_demand=1", "--determinism=1"},
+                   &proc, &sum, &scripts) &&
+          proc.signal == 0 && proc.exit_code == kExitOk && sum.parsed &&
+          sum.files == 1 && sum.succeeded == 1 && sum.failed == 0 &&
+          sum.executions == 2 && sum.has_file_event &&
+          sum.prelude_statements == static_cast<int64_t>(expected_sel.count) &&
+          sum.prelude_statements > 0 &&
+          sum.prelude_statements <
+              static_cast<int64_t>(on_demand->statements()) &&
+          sum.prelude_whole == "none" &&
+          scripts == std::vector<std::string>{expected, expected};
+    }
+
+    // 5. --prelude=FILE prepends the custom file on run and determinism rerun.
+    {
+      const std::string expected =
+          ScriptWithPrelude(custom_prelude, nullptr, custom_program);
+      ProcessResult proc;
+      ReplayEventsSummary sum;
+      std::vector<std::string> scripts;
+      file_prelude_ok =
+          run_case("file",
+                   {custom_corpus_flag, "--prelude=" + custom_prelude_path,
+                    "--determinism=1"},
+                   &proc, &sum, &scripts) &&
+          proc.signal == 0 && proc.exit_code == kExitOk && sum.parsed &&
+          sum.files == 1 && sum.succeeded == 1 && sum.failed == 0 &&
+          sum.executions == 2 &&
+          scripts == std::vector<std::string>{expected, expected};
+    }
+
+    // 6. Missing --prelude=FILE fails with kExitFailure.
+    {
+      ProcessResult proc;
+      ReplayEventsSummary sum;
+      missing_file_ok =
+          RunReplaySubprocess(self_exe,
+                              {d8_flag, kind_flag, d8_args_flag, corpus_flag,
+                               "--prelude=" + dir + "/missing_prelude.js"},
+                              "", &proc, &sum, &err) &&
+          proc.signal == 0 && proc.exit_code == kExitFailure &&
+          proc.stderr_text.find("Cannot open") != std::string::npos;
+    }
+
+    // 7. Unknown --tunable fails with kExitUsage.
+    {
+      ProcessResult proc;
+      ReplayEventsSummary sum;
+      bad_tunable_ok =
+          RunReplaySubprocess(self_exe,
+                              {d8_flag, kind_flag, d8_args_flag, corpus_flag,
+                               "--tunable=no_such_tunable=1"},
+                              "", &proc, &sum, &err) &&
+          proc.signal == 0 && proc.exit_code == kExitUsage &&
+          proc.stderr_text.find("unknown tunable") != std::string::npos;
+    }
+  }
+
+  RemoveTree(dir);
+  checker->Check(
+      "replay prelude offline: --prelude=none|default|FILE, "
+      "prelude.on_demand, usage, and errors",
+      setup_ok && usage_ok && default_none_ok && explicit_none_ok &&
+          default_prelude_ok && on_demand_ok && file_prelude_ok &&
+          missing_file_ok && bad_tunable_ok,
+      StringPrintf("setup=%d usage=%d omitted=%d none=%d default=%d "
+                   "on_demand=%d file=%d missing=%d tunable=%d%s%s",
+                   setup_ok, usage_ok, default_none_ok, explicit_none_ok,
+                   default_prelude_ok, on_demand_ok, file_prelude_ok,
+                   missing_file_ok, bad_tunable_ok, err.empty() ? "" : ", ",
+                   err.c_str()));
+}
+
+// Runs replay against d8 with --prelude=none, default, on-demand, and FILE.
+void RunReplayPreludeTargetCheck(Checker* checker,
+                                 const TargetOptions& target) {
+  const std::string self_exe = SelfExePath();
+  if (self_exe.empty()) {
+    checker->Check("replay prelude target: resolve redline executable path",
+                   false, "readlink /proc/self/exe failed");
+    return;
+  }
+  char dir_tmpl[] = "/tmp/redline-replay-d8.XXXXXX";
+  if (mkdtemp(dir_tmpl) == nullptr) {
+    checker->Check("replay prelude target: create temp dir", false,
+                   strerror(errno));
+    return;
+  }
+  const std::string dir = dir_tmpl;
+  const std::string corpus_dir = dir + "/corpus";
+  const std::string custom_corpus_dir = dir + "/custom_corpus";
+  const std::string custom_prelude_path = dir + "/custom_prelude.js";
+
+  std::string err;
+  const bool setup_ok =
+      MakeDirectories(corpus_dir, &err) &&
+      MakeDirectories(custom_corpus_dir, &err) &&
+      WriteStringToFile(corpus_dir + "/00.js", "assertEquals(1, 2);\n", &err) &&
+      WriteStringToFile(
+          custom_corpus_dir + "/00.js",
+          "if (customReplayStub() !== 42) throw new Error('missing');\n",
+          &err) &&
+      WriteStringToFile(custom_prelude_path,
+                        "function customReplayStub() { return 42; }\n", &err);
+
+  std::string d8_args;
+  for (const std::string& arg : target.args) {
+    d8_args += (d8_args.empty() ? "" : " ") + arg;
+  }
+  std::vector<std::string> base_args = {
+      "--d8=" + target.executable,
+      std::string("--target-kind=") + TargetKindName(target.kind),
+      "--d8-args=" + d8_args,
+      "--timeout-ms=5000",
+  };
+  std::string env;
+  for (const auto& [key, value] : target.extra_env) {
+    env += (env.empty() ? "" : ",") + key + "=" + value;
+  }
+  if (!env.empty()) {
+    base_args.push_back("--d8-env=" + env);
+  }
+
+  bool omitted_ok = false;
+  bool none_ok = false;
+  bool default_ok = false;
+  bool on_demand_ok = false;
+  bool file_ok = false;
+  bool missing_ok = false;
+
+  if (setup_ok) {
+    const std::string corpus_flag = "--corpus=" + corpus_dir;
+    const std::string custom_corpus_flag = "--corpus=" + custom_corpus_dir;
+
+    auto run_target_case = [&](const std::string& tag,
+                               const std::vector<std::string>& extra,
+                               ProcessResult* proc, ReplayEventsSummary* sum) {
+      std::vector<std::string> args = base_args;
+      args.insert(args.end(), extra.begin(), extra.end());
+      const std::string events_path =
+          tag.empty() ? "" : dir + "/" + tag + ".jsonl";
+      return RunReplaySubprocess(self_exe, args, events_path, proc, sum, &err);
+    };
+
+    {
+      ProcessResult proc;
+      ReplayEventsSummary sum;
+      omitted_ok = run_target_case("omitted", {corpus_flag}, &proc, &sum) &&
+                   proc.signal == 0 && proc.exit_code == kExitOk &&
+                   sum.parsed && sum.files == 1 && sum.succeeded == 0 &&
+                   sum.failed == 1 && sum.crashed == 0 && sum.timed_out == 0;
+    }
+    {
+      ProcessResult proc;
+      ReplayEventsSummary sum;
+      none_ok = run_target_case("none", {corpus_flag, "--prelude=none"}, &proc,
+                                &sum) &&
+                proc.signal == 0 && proc.exit_code == kExitOk && sum.parsed &&
+                sum.files == 1 && sum.succeeded == 0 && sum.failed == 1 &&
+                sum.crashed == 0 && sum.timed_out == 0;
+    }
+    {
+      ProcessResult proc;
+      ReplayEventsSummary sum;
+      default_ok =
+          run_target_case("default", {corpus_flag, "--prelude=default"}, &proc,
+                          &sum) &&
+          proc.signal == 0 && proc.exit_code == kExitOk && sum.parsed &&
+          sum.files == 1 && sum.succeeded == 1 && sum.failed == 0 &&
+          sum.crashed == 0 && sum.timed_out == 0 &&
+          sum.files_with_new_edges == 1 && sum.found_edges > 0;
+    }
+    {
+      std::string build_err;
+      const std::unique_ptr<OnDemandPrelude> on_demand = OnDemandPrelude::Build(
+          DefaultPrelude(), /*fallback_rules=*/true, &build_err);
+      ProcessResult proc;
+      ReplayEventsSummary sum;
+      on_demand_ok =
+          on_demand != nullptr &&
+          run_target_case("ondemand",
+                          {corpus_flag, "--prelude=default",
+                           "--tunable=prelude.on_demand=1", "--determinism=1"},
+                          &proc, &sum) &&
+          proc.signal == 0 && proc.exit_code == kExitOk && sum.parsed &&
+          sum.files == 1 && sum.succeeded == 1 && sum.failed == 0 &&
+          sum.crashed == 0 && sum.timed_out == 0 && sum.executions >= 2 &&
+          sum.has_file_event && sum.prelude_statements > 0 &&
+          sum.prelude_statements <
+              static_cast<int64_t>(on_demand->statements()) &&
+          sum.prelude_whole == "none";
+    }
+    {
+      ProcessResult proc;
+      ReplayEventsSummary sum;
+      file_ok =
+          run_target_case(
+              "file", {custom_corpus_flag, "--prelude=" + custom_prelude_path},
+              &proc, &sum) &&
+          proc.signal == 0 && proc.exit_code == kExitOk && sum.parsed &&
+          sum.files == 1 && sum.succeeded == 1 && sum.failed == 0 &&
+          sum.crashed == 0 && sum.timed_out == 0 && sum.found_edges > 0;
+    }
+    {
+      ProcessResult proc;
+      ReplayEventsSummary sum;
+      missing_ok =
+          run_target_case(
+              "", {corpus_flag, "--prelude=" + dir + "/missing_prelude.js"},
+              &proc, &sum) &&
+          proc.signal == 0 && proc.exit_code == kExitFailure &&
+          proc.stderr_text.find("Cannot open") != std::string::npos;
+    }
+  }
+
+  RemoveTree(dir);
+  checker->Check(
+      "replay prelude target: --prelude=none fails on assertEquals while "
+      "default, on-demand, and FILE succeed",
+      setup_ok && omitted_ok && none_ok && default_ok && on_demand_ok &&
+          file_ok && missing_ok,
+      StringPrintf("setup=%d omitted=%d none=%d default=%d on_demand=%d "
+                   "file=%d missing=%d%s%s",
+                   setup_ok, omitted_ok, none_ok, default_ok, on_demand_ok,
+                   file_ok, missing_ok, err.empty() ? "" : ", ", err.c_str()));
+}
+
 // Offline: the `// Flags:` lines of imported tests and the denylist of the
 // js_fuzzer of V8. Also the d8 trials, the flag pools and the flag blacklist.
 // Also the second start of a target process without its random flags.
@@ -7170,6 +7701,7 @@ int RunSelftest(const Flags& flags) {
   RunImportChecks(&checker);
   RunSalvageChecks(&checker);
   RunOnDemandPreludeChecks(&checker);
+  RunReplayPreludeOfflineChecks(&checker);
   RunTestFlagChecks(&checker);
   RunIsolateRespawnOfflineChecks(&checker);
   RunImportAllFuzzPhaseCheck(&checker);
@@ -7651,6 +8183,7 @@ int RunSelftest(const Flags& flags) {
   RunIsolateRespawnTargetChecks(&checker, target);
   RunImportTimeoutTargetCheck(&checker, target);
   RunModulesExecutionChecks(&checker, target);
+  RunReplayPreludeTargetCheck(&checker, target);
 
   printf("selftest: %d passed, %d failed\n", checker.passed(),
          checker.failed());

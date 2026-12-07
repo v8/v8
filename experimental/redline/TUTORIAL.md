@@ -751,14 +751,14 @@ Reproduce the crash without Redline, with the d8 command line of the header:
 $(sed -n 's|^// d8 ||p' "$CRASH") "$CRASH"
 ```
 
-The `.js` and `.orig.js` files do not contain the prelude, and `replay`, d8 and `exec` without `--prelude` do not add it.
+The `.js` and `.orig.js` files do not contain the prelude. `d8`, and `replay` and `exec` without `--prelude`, do not add it.
 If the program calls an mjsunit assertion function, it fails in these commands before it gets to the crash.
 `redline minimize` adds the prelude, so use it for these programs.
 If the session ran with the tunable `prelude.on_demand`, give the same value to `redline minimize`, for example `--tunable=prelude.on_demand=1`.
 `prelude.on_demand` works only with the default prelude. Another prelude stays whole for each program, with a warning.
 The report of such a crash has the line `prelude: on demand`. The line gives the value of the tunable and the number of prelude statements of the original program.
 A minimized program can get fewer statements.
-`redline exec --prelude=default` also adds the prelude.
+`redline exec --prelude=default` and `redline replay --prelude=default` also add the prelude.
 
 The `.repro.js` file has the prelude statements that the crash needs. Its first line is the signature, and its second line is the d8 command that runs it.
 The command has absolute paths, so it works in each directory:

@@ -391,10 +391,10 @@ For each execution, Redline writes the script, sends a command and waits for a s
   More limits are `f.constructor(text)` for a function `f`, `this.valueOf()[name]`, and `Error.prepareStackTrace` with `getThis()`.
   A program that gets a prelude name only in one of these ways does not get the statement of the name.
   The same program always gets the same script, also in the crash steps.
-  `redline exec`, `redline minimize` and `redline mutate` use the tunable. For the same text, they make the same script as a session.
+  `redline exec`, `redline replay`, `redline minimize` and `redline mutate` use the tunable. For the same text, they make the same script as a session.
   The runtime of a runtime-assisted mutator stands in front of its instrumented program. The fallback rules do not apply to the text of this runtime.
   `redline minimize` runs the printed program. There the printed runtime is not this text, so the rules apply to it and the program can get the whole prelude.
-  `redline exec` runs the text of the file. The names in the comment lines at the start of a crash file count, so the file can get more statements than in the session.
+  `redline exec` and `redline replay` run the text of the file. The names in the comment lines at the start of a crash file count, so the file can get more statements than in the session.
   `redline shell` and `redline amplify` do not use the tunable. They put the whole prelude.
   The stats event has the counters `prelude_scripts`, `prelude_statements` and `prelude_whole_<rule>`.
 
