@@ -29,8 +29,15 @@ static constexpr int kMinHandlerScratchRegisters =
     kNumScratchRegisters - kMaxRegCacheScratchRegisters;
 static_assert(kMinHandlerScratchRegisters == 4);
 
+#ifdef V8_ENABLE_APX_F
+constexpr Register kApxRegCacheRegisters[] = {r16};
+static_assert(kMaxRegCacheScratchRegisters +
+                  static_cast<int>(arraysize(kApxRegCacheRegisters)) <=
+              BaselineAssembler::kMaxRegCacheRegs);
+#else
 static_assert(kMaxRegCacheScratchRegisters <=
               BaselineAssembler::kMaxRegCacheRegs);
+#endif  // V8_ENABLE_APX_F
 
 inline BaselineAssembler::RegCachePoolChoice ChooseRegCachePool() {
   BaselineAssembler::RegCachePoolChoice choice;
@@ -38,8 +45,13 @@ inline BaselineAssembler::RegCachePoolChoice ChooseRegCachePool() {
   for (int i = kMinHandlerScratchRegisters; i < kNumScratchRegisters; ++i) {
     choice.regs[choice.size++] = kScratchRegisters[i];
   }
-  // TODO(yihan): Append r16 after the legacy entries when
-  // CpuFeatures::IsSupported(APX_F), once the EGPRs are defined.
+#ifdef V8_ENABLE_APX_F
+  if (UseApxEgpr()) {
+    for (Register reg : kApxRegCacheRegisters) {
+      choice.regs[choice.size++] = reg;
+    }
+  }
+#endif  // V8_ENABLE_APX_F
   return choice;
 }
 

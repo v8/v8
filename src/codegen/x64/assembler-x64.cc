@@ -38,6 +38,9 @@ bool UseApxCmovcc() {
 bool UseApxCcmp() {
   return v8_flags.enable_apx_f_ccmp && CpuFeatures::IsSupported(APX_F);
 }
+bool UseApxEgpr() {
+  return v8_flags.enable_apx_f_egpr && CpuFeatures::IsSupported(APX_F);
+}
 #endif
 
 #ifdef V8_ENABLE_AVX10_1

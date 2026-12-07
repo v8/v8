@@ -69,10 +69,12 @@ class MaglevSafepointTableBuilder;
 V8_EXPORT_PRIVATE bool UseApxSetzucc();
 V8_EXPORT_PRIVATE bool UseApxCmovcc();
 V8_EXPORT_PRIVATE bool UseApxCcmp();
+V8_EXPORT_PRIVATE bool UseApxEgpr();
 #else
 V8_EXPORT_PRIVATE inline bool UseApxSetzucc() { return false; }
 V8_EXPORT_PRIVATE inline bool UseApxCmovcc() { return false; }
 V8_EXPORT_PRIVATE inline bool UseApxCcmp() { return false; }
+V8_EXPORT_PRIVATE inline bool UseApxEgpr() { return false; }
 #endif
 
 // AVX10.2 support is gated by the same V8_ENABLE_AVX10_1 build flag.

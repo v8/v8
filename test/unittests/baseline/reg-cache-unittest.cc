@@ -7,6 +7,7 @@
 
 #ifdef V8_ENABLE_SPARKPLUG
 
+#include "src/baseline/baseline-assembler-inl.h"
 #include "src/baseline/baseline-compiler.h"
 #include "src/interpreter/bytecode-array-builder.h"
 #include "src/interpreter/bytecode-array-iterator.h"
@@ -253,6 +254,37 @@ TEST_F(RegCacheTest, PoolSizeLimitsConcurrentCopies) {
   ASSERT_EQ(2u, two.size());
   ExpectRemap(two[1], offsets[2], 1, Register(1));
 }
+
+// ChooseRegCachePool ---------------------------------------------------------
+
+#if V8_TARGET_ARCH_X64
+TEST_F(RegCacheTest, ChooseRegCachePool) {
+#ifdef V8_ENABLE_APX_F
+  FlagScope<bool> no_egpr(&v8_flags.enable_apx_f_egpr, false);
+#endif
+  BaselineAssembler::RegCachePoolChoice pool = detail::ChooseRegCachePool();
+  ASSERT_EQ(1, pool.size);
+  EXPECT_EQ(r15, pool.regs[0]);
+#ifdef V8_ENABLE_APX_F
+  // Only selects code, so it also runs on hosts without APX.
+  const bool apx_supported = CpuFeatures::IsSupported(APX_F);
+  CpuFeatures::SetSupported(APX_F);
+  pool = detail::ChooseRegCachePool();
+  EXPECT_EQ(1, pool.size) << "--enable-apx-f-egpr is off";
+  {
+    FlagScope<bool> egpr(&v8_flags.enable_apx_f_egpr, true);
+    pool = detail::ChooseRegCachePool();
+    EXPECT_EQ(2, pool.size);
+    EXPECT_EQ(r15, pool.regs[0]);
+    EXPECT_EQ(r16, pool.regs[1]);
+    CpuFeatures::SetUnsupported(APX_F);
+    pool = detail::ChooseRegCachePool();
+    EXPECT_EQ(1, pool.size) << "APX_F is unsupported";
+  }
+  if (apx_supported) CpuFeatures::SetSupported(APX_F);
+#endif  // V8_ENABLE_APX_F
+}
+#endif  // V8_TARGET_ARCH_X64
 
 }  // namespace reg_cache
 }  // namespace baseline
