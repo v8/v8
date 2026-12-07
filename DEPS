@@ -189,7 +189,7 @@ deps = {
     'condition': 'checkout_agents_internal',
   },
   'build':
-    Var('chromium_url') + '/chromium/src/build.git' + '@' + 'b9628726c838157f17c4f3a298a0962f60803295',
+    Var('chromium_url') + '/chromium/src/build.git' + '@' + '2160e6977597abb5caf858556c934ae726ff8ac0',
   'buildtools':
     Var('chromium_url') + '/chromium/src/buildtools.git' + '@' + '9a33bb5d013ff4bd73c28a4702ff74b8691018c7',
   'buildtools/linux64': {
@@ -310,7 +310,7 @@ deps = {
     'condition': 'checkout_android',
   },
   'third_party/depot_tools':
-    Var('chromium_url') + '/chromium/tools/depot_tools.git' + '@' + 'ffab89f3900277245e0ab25be4471d2d7b3401c6',
+    Var('chromium_url') + '/chromium/tools/depot_tools.git' + '@' + '881ff4938c26c8932052db90070dc5af6f1924bd',
   'third_party/dragonbox/src':
     Var('chromium_url') + '/external/github.com/jk-jeon/dragonbox.git' + '@' + 'beeeef91cf6fef89a4d4ba5e95d47ca64ccb3a44',
   'third_party/fp16/src':
@@ -563,9 +563,9 @@ deps = {
     'condition': 'not build_with_chromium',
   },
   'third_party/perfetto':
-    Var('chromium_url') + '/external/github.com/google/perfetto.git' + '@' + 'f9dfad99f209b3669f56eb4b4e57140b69b9ca8b',
+    Var('chromium_url') + '/external/github.com/google/perfetto.git' + '@' + 'c08bce1177386ac10290c1715df522d2528f3000',
   'third_party/protobuf':
-    Var('chromium_url') + '/chromium/src/third_party/protobuf.git' + '@' + '5b338923e53c901224ff0a646aaff5f2e1cc4a25',
+    Var('chromium_url') + '/chromium/src/third_party/protobuf.git' + '@' + '876a2cd1e835d8d5989c8c12af1badca193082f0',
   'third_party/re2/src':
     Var('chromium_url') + '/external/github.com/google/re2.git' + '@' + '2da0056814cf180480a19f5cf811e7e1c054bf6d',
   'third_party/requests': {
@@ -702,7 +702,7 @@ deps = {
     'condition': 'not build_with_chromium',
   },
   'third_party/boringssl/src': {
-    'url': Var('boringssl_url') + '/boringssl.git' + '@' + '3ee9d4fa365890a2d180ee809764895c8e4f007f',
+    'url': Var('boringssl_url') + '/boringssl.git' + '@' + '7cab6966a0e9a601555f55ff0d84fc57e10b9c6b',
     'condition': 'checkout_boringssl and not build_with_chromium',
   },
   'third_party/nasm': {
