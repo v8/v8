@@ -4396,6 +4396,36 @@ void* v8::ArrayBufferBase::Data() const {
   return Utils::OpenDirectHandle(this)->backing_store();
 }
 
+std::span<const uint8_t> v8::ArrayBufferBase::ByteSpan() const {
+  i::DisallowGarbageCollection no_gc;
+  auto self = Utils::OpenDirectHandle(this);
+  if (self->was_detached()) {
+    return {};
+  }
+  const size_t byte_length = self->GetByteLength();
+  if (byte_length == 0) {
+    return {};
+  }
+  return {static_cast<const uint8_t*>(self->backing_store()), byte_length};
+}
+
+std::optional<std::span<uint8_t>> v8::ArrayBufferBase::MutableByteSpan() const {
+  i::DisallowGarbageCollection no_gc;
+  auto self = Utils::OpenDirectHandle(this);
+  if (self->is_immutable()) {
+    return std::nullopt;
+  }
+  if (self->was_detached()) {
+    return std::span<uint8_t>{};
+  }
+  const size_t byte_length = self->GetByteLength();
+  if (byte_length == 0) {
+    return std::span<uint8_t>{};
+  }
+  return std::span<uint8_t>{static_cast<uint8_t*>(self->backing_store()),
+                            byte_length};
+}
+
 bool v8::ArrayBufferBase::IsResizableByUserJavaScript() const {
   return Utils::OpenDirectHandle(this)->is_resizable_by_js().value();
 }

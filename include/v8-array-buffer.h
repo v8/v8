@@ -8,6 +8,7 @@
 #include <stddef.h>
 
 #include <memory>
+#include <optional>
 #include <span>
 
 #include "v8-local-handle.h"  // NOLINT(build/include_directory)
@@ -208,6 +209,22 @@ class V8_EXPORT ArrayBufferBase : public Object {
    * is valid as long as the ArrayBuffer is alive.
    */
   void* Data() const;
+
+  /**
+   * More efficient shortcut for GetBackingStore()->ByteSpan() for read-only
+   * access. The returned span is valid as long as the ArrayBuffer is alive and
+   * not detached or resized. Returns an empty span if the ArrayBuffer is
+   * detached or zero-length.
+   */
+  std::span<const uint8_t> ByteSpan() const;
+
+  /**
+   * More efficient shortcut for GetBackingStore()->ByteSpan() for mutable
+   * access. The returned span is valid as long as the ArrayBuffer is alive and
+   * not detached or resized. Returns std::nullopt if the ArrayBuffer is
+   * immutable, or an empty span if it is mutable and detached or zero-length.
+   */
+  std::optional<std::span<uint8_t>> MutableByteSpan() const;
 
   V8_INLINE static ArrayBufferBase* Cast(Value* value) {
 #ifdef V8_ENABLE_CHECKS
