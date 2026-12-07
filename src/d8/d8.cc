@@ -2662,10 +2662,13 @@ int PerIsolateData::RealmIndexOrThrow(
 }
 
 // GetTimestamp() returns a time stamp as double, measured in milliseconds.
+// When v8_flags.correctness_fuzzer_suppressions is enabled it returns 0.
 // When v8_flags.predictable mode is enabled it returns result of
 // v8::Platform::MonotonicallyIncreasingTime().
 double Shell::GetTimestamp() {
-  if (i::v8_flags.predictable) {
+  if (i::v8_flags.correctness_fuzzer_suppressions) {
+    return 0;
+  } else if (i::v8_flags.predictable) {
     return g_platform->MonotonicallyIncreasingTime();
   } else {
     base::TimeDelta delta = base::TimeTicks::Now() - kInitialTicks;
@@ -4192,8 +4195,7 @@ class RequestAnimationFrameTask : public v8::Task {
     Local<Context> context = context_.Get(isolate_);
     if (!ShouldRunTimers(context)) return;
     // Frame callbacks receive the frame's timestamp.
-    Local<Value> timestamp =
-        v8::Number::New(isolate_, Shell::MillisecondsSinceStart());
+    Local<Value> timestamp = v8::Number::New(isolate_, Shell::GetTimestamp());
     CallTimerCallback(isolate_, context, callback_.Get(isolate_), 1,
                       &timestamp);
   }

@@ -886,10 +886,6 @@ class Shell : public i::AllStatic {
   static void SetInterval(const v8::FunctionCallbackInfo<v8::Value>& info);
   static void RequestAnimationFrame(
       const v8::FunctionCallbackInfo<v8::Value>& info);
-  // The clock behind performance.now(), for timestamps handed to callbacks.
-  static double MillisecondsSinceStart() {
-    return (base::TimeTicks::Now() - kInitialTicks).InMillisecondsF();
-  }
   static void ClearTimeout(const v8::FunctionCallbackInfo<v8::Value>& info);
   // --experimental-mock-dom support, see
   // experimental/d8/mock-dom/mock-dom.h.
