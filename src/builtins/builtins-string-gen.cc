@@ -559,12 +559,13 @@ TNode<String> StringBuiltinsAssembler::StringAdd(
         AllocateNonEmptySeqOneByteString(new_length);
     bail_if_not_sequential();
     result = one_byte_result;
-    CopyStringCharacters(var_left.value(), result.value(), IntPtrConstant(0),
-                         IntPtrConstant(0), word_left_length,
-                         String::ONE_BYTE_ENCODING, String::ONE_BYTE_ENCODING);
-    CopyStringCharacters(var_right.value(), result.value(), IntPtrConstant(0),
-                         word_left_length, word_right_length,
-                         String::ONE_BYTE_ENCODING, String::ONE_BYTE_ENCODING);
+    static_assert(ConsString::kMinLength <= 16);
+    CopyShortOneByteStringCharacters(var_left.value(), result.value(),
+                                     IntPtrConstant(0), IntPtrConstant(0),
+                                     word_left_length);
+    CopyShortOneByteStringCharacters(var_right.value(), result.value(),
+                                     IntPtrConstant(0), word_left_length,
+                                     word_right_length);
     Goto(&done);
 
     BIND(&two_byte);
@@ -2073,6 +2074,72 @@ void StringBuiltinsAssembler::CopyStringCharacters(
 }
 // LINT.ThenChange(/src/builtins/builtins-string-tsa-inl.h)
 
+template <typename T>
+void StringBuiltinsAssembler::CopyShortOneByteStringCharacters(
+    TNode<T> from_string, TNode<String> to_string, TNode<IntPtrT> from_index,
+    TNode<IntPtrT> to_index, TNode<IntPtrT> character_count) {
+  CSA_DCHECK(this, IntPtrGreaterThan(character_count, IntPtrConstant(0)));
+  CSA_DCHECK(this, IntPtrLessThanOrEqual(character_count, IntPtrConstant(16)));
+  if (!Is64() || !UnalignedLoadSupported(MachineRepresentation::kWord64) ||
+      !UnalignedStoreSupported(MachineRepresentation::kWord64)) {
+    CopyStringCharacters<T>(from_string, to_string, from_index, to_index,
+                            character_count, String::ONE_BYTE_ENCODING,
+                            String::ONE_BYTE_ENCODING);
+    return;
+  }
+
+  Comment("CopyShortOneByteStringCharacters");
+  constexpr int kHeaderSize =
+      OFFSET_OF_DATA_START(SeqOneByteString) - kHeapObjectTag;
+  TNode<IntPtrT> from_end = IntPtrAdd(from_index, character_count);
+  TNode<IntPtrT> to_end = IntPtrAdd(to_index, character_count);
+
+  // Copies the first and the last {type}-sized chunk of the range. The chunks
+  // overlap unless the range is exactly two chunks long.
+  auto copy_first_and_last = [&](MachineType type) {
+    const int size = ElementSizeInBytes(type.representation());
+    compiler::Node* first = Load(
+        type, from_string, IntPtrAdd(from_index, IntPtrConstant(kHeaderSize)));
+    compiler::Node* last =
+        Load(type, from_string,
+             IntPtrAdd(from_end, IntPtrConstant(kHeaderSize - size)));
+    StoreNoWriteBarrier(type.representation(), to_string,
+                        IntPtrAdd(to_index, IntPtrConstant(kHeaderSize)),
+                        first);
+    StoreNoWriteBarrier(type.representation(), to_string,
+                        IntPtrAdd(to_end, IntPtrConstant(kHeaderSize - size)),
+                        last);
+  };
+
+  Label at_least_2(this), at_least_4(this), at_least_8(this), done(this);
+  GotoIf(IntPtrGreaterThanOrEqual(character_count, IntPtrConstant(4)),
+         &at_least_4);
+  GotoIf(IntPtrGreaterThanOrEqual(character_count, IntPtrConstant(2)),
+         &at_least_2);
+  CSA_DCHECK(this, IntPtrEqual(character_count, IntPtrConstant(1)));
+  StoreNoWriteBarrier(MachineRepresentation::kWord8, to_string,
+                      IntPtrAdd(to_index, IntPtrConstant(kHeaderSize)),
+                      Load(MachineType::Uint8(), from_string,
+                           IntPtrAdd(from_index, IntPtrConstant(kHeaderSize))));
+  Goto(&done);
+
+  BIND(&at_least_2);
+  copy_first_and_last(MachineType::Uint16());
+  Goto(&done);
+
+  BIND(&at_least_4);
+  GotoIf(IntPtrGreaterThanOrEqual(character_count, IntPtrConstant(8)),
+         &at_least_8);
+  copy_first_and_last(MachineType::Uint32());
+  Goto(&done);
+
+  BIND(&at_least_8);
+  copy_first_and_last(MachineType::Uint64());
+  Goto(&done);
+
+  BIND(&done);
+}
+
 // A wrapper around CopyStringCharacters which determines the correct string
 // encoding, allocates a corresponding sequential string, and then copies the
 // given character range using CopyStringCharacters.
@@ -2110,9 +2177,19 @@ TNode<String> StringBuiltinsAssembler::AllocAndCopyStringCharacters(
         Unsigned(TruncateIntPtrToInt32(character_count)));
     bail_if_source_transitioned();
 
-    CopyStringCharacters<T>(from, result, from_index, IntPtrConstant(0),
-                            character_count, String::ONE_BYTE_ENCODING,
-                            String::ONE_BYTE_ENCODING);
+    if (v8_flags.string_slices) {
+      // SubString slices anything longer.
+      static_assert(SlicedString::kMinLength <= 16);
+      CSA_DCHECK(this,
+                 IntPtrLessThan(character_count,
+                                IntPtrConstant(SlicedString::kMinLength)));
+      CopyShortOneByteStringCharacters<T>(from, result, from_index,
+                                          IntPtrConstant(0), character_count);
+    } else {
+      CopyStringCharacters<T>(from, result, from_index, IntPtrConstant(0),
+                              character_count, String::ONE_BYTE_ENCODING,
+                              String::ONE_BYTE_ENCODING);
+    }
     var_result = result;
     Goto(&end);
   }
