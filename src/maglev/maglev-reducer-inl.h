@@ -3898,8 +3898,9 @@ MaybeReduceResult MaglevReducer<BaseT>::TryFoldInt32BinaryOperation(
           GET_VALUE_OR_ABORT(quot, AddNewNode<Int32Subtract>({quot, left}));
         }
         ValueNode* sign_bit;
-        GET_VALUE_OR_ABORT(sign_bit, AddNewNode<Int32ShiftRightLogical>(
-                                         {left, GetInt32Constant(31)}));
+        GET_VALUE_OR_ABORT(
+            sign_bit, AddNewNode<Int32ShiftRightLogical>(
+                          {cst_right > 0 ? left : quot, GetInt32Constant(31)}));
         ValueNode* shifted_quot;
         GET_VALUE_OR_ABORT(
             shifted_quot,
