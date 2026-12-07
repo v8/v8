@@ -2043,6 +2043,23 @@ TEST_F(TurboshaftInstructionSelectorTest, Word32EqualWithReadOnlyRoot) {
   EXPECT_TRUE(s[0]->InputAt(1)->IsImmediate());
 }
 
+TEST_F(TurboshaftInstructionSelectorTest, BitcastWord32PairToFloat64) {
+  StreamBuilder m(this, MachineType::Float64(), MachineType::Int32(),
+                  MachineType::Int32());
+  V<Word32> hi = m.Parameter<Word32>(0);
+  V<Word32> lo = m.Parameter<Word32>(1);
+  m.Return(m.BitcastWord32PairToFloat64(hi, lo));
+  Stream s = m.Build();
+  ASSERT_EQ(2U, s.size());
+  EXPECT_EQ(kRiscvFloat64InsertHighWord32, s[0]->arch_opcode());
+  EXPECT_EQ(kRiscvFloat64InsertLowWord32, s[1]->arch_opcode());
+  ASSERT_EQ(2U, s[0]->InputCount());
+  ASSERT_EQ(2U, s[1]->InputCount());
+  // Codegen reads these inputs unconditionally as registers.
+  EXPECT_TRUE(UnallocatedOperand::cast(s[0]->InputAt(1))->HasRegisterPolicy());
+  EXPECT_TRUE(UnallocatedOperand::cast(s[1]->InputAt(1))->HasRegisterPolicy());
+}
+
 }  // namespace turboshaft
 }  // namespace compiler
 }  // namespace internal

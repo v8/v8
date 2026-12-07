@@ -698,9 +698,9 @@ void InstructionSelector::VisitBitcastWord32PairToFloat64(OpIndex node) {
   // TODO(nicohartmann@): We could try to emit a better sequence here.
   InstructionOperand zero = sequence()->AddImmediate(Constant(0.0));
   InstructionOperand temp = g.TempDoubleRegister();
-  Emit(kRiscvFloat64InsertHighWord32, temp, zero, g.Use(hi));
+  Emit(kRiscvFloat64InsertHighWord32, temp, zero, g.UseRegister(hi));
   Emit(kRiscvFloat64InsertLowWord32, g.DefineSameAsFirst(node), temp,
-       g.Use(lo));
+       g.UseRegister(lo));
 }
 
 void InstructionSelector::VisitFloat64InsertLowWord32(OpIndex node) {
