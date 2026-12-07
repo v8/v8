@@ -76,6 +76,7 @@ struct ImportBuildOptions {
   bool trigger_profiler_sample = false;
   bool match_well_known_imports = false;
   double match_well_known_imports_chance = 0.75;
+  const wasm_drive::CrossLinkOptions* cross_link = nullptr;
 };
 
 double GcChance();
@@ -176,6 +177,9 @@ bool EmitDebuggerProfilerMode(
 bool EmitJsInlineMode(DriveState& ds, wasm_drive::TargetBinding& binding,
                       const wasm_drive::CompileOptionsInfo& compile_opts,
                       std::vector<fast::Statement*>* out, std::string* detail);
+bool EmitCrossLinkMode(DriveState& ds, const wasm_drive::TargetBinding& binding,
+                       const wasm_drive::CompileOptionsInfo& compile_opts,
+                       std::vector<fast::Statement*>* out, std::string* detail);
 
 }  // namespace wasm_js_drive
 }  // namespace redline

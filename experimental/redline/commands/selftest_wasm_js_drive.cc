@@ -15,11 +15,13 @@
 
 #include "experimental/redline/base/log.h"
 #include "experimental/redline/base/v8_runtime.h"
+#include "experimental/redline/commands/selftest_wasm_helpers.h"
 #include "experimental/redline/core/builder.h"
 #include "experimental/redline/core/environment.h"
 #include "experimental/redline/core/program.h"
 #include "experimental/redline/core/random.h"
 #include "experimental/redline/core/tunable.h"
+#include "experimental/redline/exec/runner.h"
 #include "experimental/redline/fast/parser.h"
 #include "experimental/redline/fast/printer.h"
 #include "experimental/redline/generators/generator.h"
@@ -178,6 +180,7 @@ void SetSingleMode(std::string_view active_weight) {
       "mutators.WasmJsDrive.exceptions_stacks_weight",
       "mutators.WasmJsDrive.debugger_profiler_weight",
       "mutators.WasmJsDrive.js_inline_weight",
+      "mutators.WasmJsDrive.cross_link_weight",
   };
   TunableRegistry::Instance().Reset();
   std::string err;
@@ -228,7 +231,7 @@ void CheckAllModesAndSeeds(Checker* checker) {
     const char* weight_tunable;
     const char* expected_token;
   };
-  static constexpr std::array<ModeCheck, 11> kModes = {{
+  static constexpr std::array<ModeCheck, 12> kModes = {{
       {"opt-caller", "mutators.WasmJsDrive.opt_caller_weight",
        "%OptimizeFunctionOnNextCall"},
       {"tier-drive", "mutators.WasmJsDrive.tier_drive_weight",
@@ -249,6 +252,7 @@ void CheckAllModesAndSeeds(Checker* checker) {
       {"debugger-profiler", "mutators.WasmJsDrive.debugger_profiler_weight",
        "d8.profiler.setOnProfileEndListener"},
       {"js-inline", "mutators.WasmJsDrive.js_inline_weight", "%OptimizeOsr"},
+      {"cross-link", "mutators.WasmJsDrive.cross_link_weight", "Object.hasOwn"},
   }};
 
   int total_checked = 0;
@@ -291,7 +295,7 @@ void CheckAllModesAndSeeds(Checker* checker) {
   }
   TunableRegistry::Instance().Reset();
   checker->Check(
-      "wasm js drive: all 11 modes accept non-identifier names and 3 seed "
+      "wasm js drive: all 12 modes accept non-identifier names and 3 seed "
       "shapes",
       total_ok == total_checked,
       total_ok == total_checked
@@ -1485,13 +1489,14 @@ void CheckDriveModeGuards(Checker* checker) {
         "mutators.WasmJsDrive.exceptions_stacks_weight",
         "mutators.WasmJsDrive.debugger_profiler_weight",
         "mutators.WasmJsDrive.js_inline_weight",
+        "mutators.WasmJsDrive.cross_link_weight",
     };
     const std::string seed_src = "const b0 = new Uint8Array(" +
                                  FormatBytesArray(BuildInterfaceTestModule()) +
                                  ");\n";
     ProgramPtr seed = ParseSeed(seed_src, &unique_err);
     unique_nodes_ok = seed != nullptr;
-    for (size_t mi = 0; mi < 11; ++mi) {
+    for (size_t mi = 0; mi < 12; ++mi) {
       SetSingleMode(kAllModes[mi]);
       if (std::string_view(kAllModes[mi]) ==
           "mutators.WasmJsDrive.js_inline_weight") {
@@ -1499,6 +1504,14 @@ void CheckDriveModeGuards(Checker* checker) {
             "mutators.WasmJsDrive.js_inline_ext_wki_chance", 1.0, &unique_err);
         TunableRegistry::Instance().Set(
             "mutators.WasmJsDrive.js_inline_proto_chance", 1.0, &unique_err);
+      }
+      if (std::string_view(kAllModes[mi]) ==
+          "mutators.WasmJsDrive.cross_link_weight") {
+        TunableRegistry::Instance().Set(
+            "mutators.WasmJsDrive.evil_import_chance", 1.0, &unique_err);
+        TunableRegistry::Instance().Set(
+            "mutators.WasmJsDrive.cross_link_callable_shape_chance", 1.0,
+            &unique_err);
       }
       Random mrng(static_cast<uint64_t>(700 + mi));
       std::string merr;
@@ -1528,8 +1541,704 @@ void CheckDriveModeGuards(Checker* checker) {
     TunableRegistry::Instance().Reset();
   }
   checker->Check(
-      "wasm js drive: all 11 modes produce trees with unique AST nodes",
-      unique_nodes_ok, unique_nodes_ok ? "11/11 modes unique" : unique_err);
+      "wasm js drive: all 12 modes produce trees with unique AST nodes",
+      unique_nodes_ok, unique_nodes_ok ? "12/12 modes unique" : unique_err);
+}
+
+// Provider M1: exports `"f"` `(i32) -> (i32)` as a defined Wasm function.
+std::vector<uint8_t> BuildCrossLinkProviderModule() {
+  // clang-format off
+  return {
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      0x01, 0x06, 0x01, 0x60, 0x01, 0x7f, 0x01, 0x7f,
+      0x03, 0x02, 0x01, 0x00,
+      0x07, 0x05, 0x01, 0x01, 'f', 0x00, 0x00,
+      0x0a, 0x06, 0x01, 0x04, 0x00, 0x20, 0x00, 0x0b,
+  };
+  // clang-format on
+}
+
+// Importer M2: imports `"m"."a"` `(i32) -> (i32)` and `"m"."b"`
+// `(i32, i32) -> (i32)`, plus exports `"run"` calling `"a"`.
+std::vector<uint8_t> BuildCrossLinkImporterModule() {
+  // clang-format off
+  return {
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      // Type 0: `(i32)->(i32)`, Type 1: `(i32, i32)->(i32)`.
+      0x01, 0x0c, 0x02,
+      0x60, 0x01, 0x7f, 0x01, 0x7f,
+      0x60, 0x02, 0x7f, 0x7f, 0x01, 0x7f,
+      // Imports: `"m"."a"` type 0, `"m"."b"` type 1.
+      0x02, 0x0d, 0x02,
+      0x01, 'm', 0x01, 'a', 0x00, 0x00,
+      0x01, 'm', 0x01, 'b', 0x00, 0x01,
+      // Function 2: type 0.
+      0x03, 0x02, 0x01, 0x00,
+      // Export `"run"` -> func 2.
+      0x07, 0x07, 0x01, 0x03, 'r', 'u', 'n', 0x00, 0x02,
+      // Code: `local.get 0; call 0; end`.
+      0x0a, 0x08, 0x01, 0x06, 0x00, 0x20, 0x00, 0x10, 0x00, 0x0b,
+  };
+  // clang-format on
+}
+
+// Multi-type Wasm importer covering `i32`, `i64`, `f64`, and nullable
+// `externref` for testing `ComputeKind` callable shapes and evil stubs.
+std::vector<uint8_t> BuildCrossLinkScalarVarietyModule() {
+  // clang-format off
+  return {
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      // Type 0: `(i32)->(i32)`, Type 1: `(i64)->(i64)`,
+      // Type 2: `(f64)->(f64)`, Type 3: `()->(externref)`.
+      0x01, 0x14, 0x04,
+      0x60, 0x01, 0x7f, 0x01, 0x7f,
+      0x60, 0x01, 0x7e, 0x01, 0x7e,
+      0x60, 0x01, 0x7c, 0x01, 0x7c,
+      0x60, 0x00, 0x01, 0x6f,
+      // Imports `"m"."fi"`, `"m"."fl"`, `"m"."fd"`, `"m"."fe"`.
+      0x02, 0x1d, 0x04,
+      0x01, 'm', 0x02, 'f', 'i', 0x00, 0x00,
+      0x01, 'm', 0x02, 'f', 'l', 0x00, 0x01,
+      0x01, 'm', 0x02, 'f', 'd', 0x00, 0x02,
+      0x01, 'm', 0x02, 'f', 'e', 0x00, 0x03,
+      // Defined func 4 (type 0).
+      0x03, 0x02, 0x01, 0x00,
+      // Table 0 (`funcref`, initial 1, max 2) exported as `"tab"`.
+      0x04, 0x05, 0x01, 0x70, 0x01, 0x01, 0x02,
+      // Memory 0 (initial 1, max 2) exported as `"mem"` for grow probes.
+      0x05, 0x04, 0x01, 0x01, 0x01, 0x02,
+      // Exports `"run"`, `"mem"`, `"tab"`.
+      0x07, 0x13, 0x03,
+      0x03, 'r', 'u', 'n', 0x00, 0x04,
+      0x03, 'm', 'e', 'm', 0x02, 0x00,
+      0x03, 't', 'a', 'b', 0x01, 0x00,
+      // Code: `local.get 0; call 0; end`.
+      0x0a, 0x08, 0x01, 0x06, 0x00, 0x20, 0x00, 0x10, 0x00, 0x0b,
+  };
+  // clang-format on
+}
+
+// JS-incompatible `v128` provider module: exports `"fv"` `(v128)->(v128)`.
+std::vector<uint8_t> BuildV128ProviderModule() {
+  // clang-format off
+  return {
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      0x01, 0x06, 0x01, 0x60, 0x01, 0x7b, 0x01, 0x7b,
+      0x03, 0x02, 0x01, 0x00,
+      0x07, 0x06, 0x01, 0x02, 'f', 'v', 0x00, 0x00,
+      0x0a, 0x06, 0x01, 0x04, 0x00, 0x20, 0x00, 0x0b,
+  };
+  // clang-format on
+}
+
+// JS-incompatible importer module: imports `"m"."v"` `(v128)->(v128)` and
+// `"m"."x"` `(exnref)->(exnref)`.
+std::vector<uint8_t> BuildJsIncompatImporterModule() {
+  // clang-format off
+  return {
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      0x01, 0x0b, 0x02,
+      0x60, 0x01, 0x7b, 0x01, 0x7b,
+      0x60, 0x01, 0x69, 0x01, 0x69,
+      0x02, 0x0d, 0x02,
+      0x01, 'm', 0x01, 'v', 0x00, 0x00,
+      0x01, 'm', 0x01, 'x', 0x00, 0x01,
+      0x03, 0x02, 0x01, 0x00,
+      0x07, 0x07, 0x01, 0x03, 'r', 'u', 'n', 0x00, 0x02,
+      0x0a, 0x08, 0x01, 0x06, 0x00, 0x20, 0x00, 0x10, 0x00, 0x0b,
+  };
+  // clang-format on
+}
+
+// Checks cross-link mode behavior across linking, epoch, and JS shapes.
+
+void CheckCrossLinkMode(Checker* checker) {
+  const Environment& env = Environment::Default();
+  std::unique_ptr<MutatorSet> mutators = MutatorSet::CreateDefault();
+  std::unique_ptr<GeneratorSet> generators = GeneratorSet::CreateDefault();
+  Mutator* mut = mutators != nullptr ? mutators->Find("WasmJsDrive") : nullptr;
+  SyntaxChecker syntax;
+
+  // Check (iv): default `cross_link_weight` is `0.0` and keeps baseline
+  // mutated output byte-for-byte identical.
+  bool default_zero_ok = false;
+  if (mut != nullptr) {
+    TunableRegistry::Instance().Reset();
+    const Tunable* cl_t = TunableRegistry::Instance().Find(
+        "mutators.WasmJsDrive.cross_link_weight");
+    const double def_w = cl_t != nullptr ? (*cl_t)() : -1.0;
+    const std::string seed_src = "const b0 = new Uint8Array(" +
+                                 FormatBytesArray(BuildInterfaceTestModule()) +
+                                 ");\n";
+    std::string err;
+    ProgramPtr seed = ParseSeed(seed_src, &err);
+    Random r1(42);
+    auto m1 =
+        ApplyMutation(*mut, *seed, nullptr, r1, env, *generators, 1, &err);
+    TunableRegistry::Instance().Set("mutators.WasmJsDrive.cross_link_weight",
+                                    5.0, &err);
+    TunableRegistry::Instance().Reset();
+    Random r2(42);
+    auto m2 =
+        ApplyMutation(*mut, *seed, nullptr, r2, env, *generators, 1, &err);
+    default_zero_ok = def_w == 0.0 && m1 != nullptr && m2 != nullptr &&
+                      fast::Print(m1->root()) == fast::Print(m2->root());
+  }
+  checker->Check(
+      "wasm js drive cross-link: default weight 0 preserves determinism",
+      default_zero_ok, default_zero_ok ? "weight=0.0 unchanged" : "mismatch");
+
+  // Check (i): `M1 -> myFct -> M2` alias reuse plus `fct2 -> M2` depth-guarded
+  // wiring, plus fallback `M1` instantiation when no alias exists.
+  bool alias_and_fct2_ok = false;
+  bool fallback_m1_ok = false;
+  std::string link_err;
+  if (mut != nullptr) {
+    const std::vector<uint8_t> m1 = BuildCrossLinkProviderModule();
+    const std::vector<uint8_t> m2 = BuildCrossLinkImporterModule();
+    const std::string alias_seed =
+        "const b1 = new Uint8Array(" + FormatBytesArray(m1) + ");\n" +
+        "const i1 = new WebAssembly.Instance(new WebAssembly.Module(b1));\n" +
+        "const myFct = i1.exports.f;\n" +
+        "function fct2(x, y) { return (x | 0) + (y | 0); }\n" +
+        "const b2 = new Uint8Array(" + FormatBytesArray(m2) + ");\n";
+    SetSingleMode("mutators.WasmJsDrive.cross_link_weight");
+    TunableRegistry::Instance().Set(
+        "mutators.WasmJsDrive.cross_link_wasm_to_wasm_chance", 1.0, &link_err);
+    TunableRegistry::Instance().Set(
+        "mutators.WasmJsDrive.cross_link_js_func_chance", 1.0, &link_err);
+    TunableRegistry::Instance().Set(
+        "mutators.WasmJsDrive.cross_link_callable_shape_chance", 0.0,
+        &link_err);
+    ProgramPtr p = ParseSeed(alias_seed, &link_err);
+    Random rng(17);
+    std::string detail;
+    auto mutated = p != nullptr ? ApplyMutation(*mut, *p, nullptr, rng, env,
+                                                *generators, 1, &detail)
+                                : nullptr;
+    if (mutated != nullptr) {
+      const std::string printed = fast::Print(mutated->root());
+      const bool v8_ok = syntax.Accepts(printed, &link_err);
+      fast::ParseError perr;
+      auto reparsed =
+          fast::Parser::ParseScript(printed, fast::ParseOptions{}, &perr);
+      const size_t first_inst = printed.find("new WebAssembly.Instance");
+      const size_t second_inst =
+          first_inst != std::string::npos
+              ? printed.find("new WebAssembly.Instance", first_inst + 1)
+              : std::string::npos;
+      const size_t third_inst =
+          second_inst != std::string::npos
+              ? printed.find("new WebAssembly.Instance", second_inst + 1)
+              : std::string::npos;
+      const bool reuses_myfct = printed.find("myFct") != std::string::npos &&
+                                second_inst != std::string::npos &&
+                                third_inst == std::string::npos;
+      const Tunable* budget_t = TunableRegistry::Instance().Find(
+          "mutators.WasmJsDrive.cross_link_call_budget");
+      const bool has_fct2_guard =
+          budget_t != nullptr && budget_t->default_value() == 32.0 &&
+          printed.find("fct2") != std::string::npos &&
+          printed.find("globalThis.wclDepth") != std::string::npos &&
+          printed.find("globalThis.wclCalls") != std::string::npos &&
+          printed.find("finally") != std::string::npos;
+      alias_and_fct2_ok =
+          v8_ok && reparsed != nullptr && reuses_myfct && has_fct2_guard;
+      if (!alias_and_fct2_ok && link_err.empty()) {
+        link_err = StringPrintf("v8=%d rep=%d myFct=%d fct2=%d third=%d",
+                                v8_ok ? 1 : 0, reparsed != nullptr ? 1 : 0,
+                                reuses_myfct ? 1 : 0, has_fct2_guard ? 1 : 0,
+                                third_inst == std::string::npos ? 1 : 0);
+      }
+    }
+
+    // Fallback: two raw module byte arrays without any prior M1 instance.
+    const std::string raw_seed =
+        "const b1 = new Uint8Array(" + FormatBytesArray(m1) + ");\n" +
+        "const b2 = new Uint8Array(" + FormatBytesArray(m2) + ");\n";
+    ProgramPtr p_raw = ParseSeed(raw_seed, &link_err);
+    Random rng_fb(23);
+    auto m_fb = p_raw != nullptr ? ApplyMutation(*mut, *p_raw, nullptr, rng_fb,
+                                                 env, *generators, 1, &detail)
+                                 : nullptr;
+    if (m_fb != nullptr) {
+      const std::string printed = fast::Print(m_fb->root());
+      const size_t i1_pos = printed.find("new WebAssembly.Instance");
+      const size_t i2_pos =
+          i1_pos != std::string::npos
+              ? printed.find("new WebAssembly.Instance", i1_pos + 1)
+              : std::string::npos;
+      fallback_m1_ok = syntax.Accepts(printed, &link_err) &&
+                       i1_pos != std::string::npos &&
+                       i2_pos != std::string::npos;
+    }
+    TunableRegistry::Instance().Reset();
+  }
+  checker->Check(
+      "wasm js drive cross-link: wires M1 alias, depth-guarded fct2, and M1 "
+      "fallback",
+      alias_and_fct2_ok && fallback_m1_ok,
+      alias_and_fct2_ok && fallback_m1_ok ? "alias + fct2 + fallback ok"
+                                          : link_err);
+
+  // Check (ii): `TypeCanonicalizer` epoch mismatch triggers re-analysis.
+  bool epoch_reanalyze_ok = false;
+  std::string epoch_msg;
+  {
+    TunableRegistry::Instance().Reset();
+    wasm::TypingManager& mgr = wasm::TypingManager::Instance();
+    const std::vector<uint8_t> m1 = BuildCrossLinkProviderModule();
+    const std::vector<uint8_t> m2 = BuildCrossLinkImporterModule();
+    std::shared_ptr<const wasm::ModuleAnalysis> a1 = wasm::AnalyzeModule(m1);
+    const uint64_t epoch_before = a1 != nullptr ? a1->epoch() : mgr.Epoch();
+    const size_t small_limit =
+        std::max<size_t>(48, mgr.CurrentTypeCount() + 20);
+    std::string terr;
+    TunableRegistry::Instance().Set("wasm.typing.type_limit",
+                                    static_cast<double>(small_limit), &terr);
+    TunableRegistry::Instance().Set("wasm.typing.allow_reset", 1.0, &terr);
+    for (int rs = 5000; rs < 5200 && mgr.Epoch() == epoch_before; ++rs) {
+      Random r_rst(static_cast<uint64_t>(rs));
+      WasmModule rm = RandomWasmModule(r_rst);
+      wasm::AnalyzeModule(rm.bytes);
+    }
+    TunableRegistry::Instance().Reset();
+    std::shared_ptr<const wasm::ModuleAnalysis> a2 = wasm::AnalyzeModule(m2);
+    std::vector<wasm_drive::CrossLinkWasmProvider> providers;
+    bool did_reanalyze = false;
+    const bool matched_ok =
+        a1 != nullptr && a2 != nullptr && a1->epoch() != a2->epoch() &&
+        wasm_drive::MatchWasmProvidersWithEpochCheck(
+            m1, &a1, m2, &a2, "wexp0", &providers, &did_reanalyze);
+    epoch_reanalyze_ok = matched_ok && did_reanalyze &&
+                         a1->epoch() == a2->epoch() && !providers.empty() &&
+                         providers[0].export_name == "f" &&
+                         providers[0].epoch == a2->epoch();
+    epoch_msg = StringPrintf(
+        "before=%llu after=%llu matched=%zu re=%d",
+        static_cast<unsigned long long>(epoch_before),
+        static_cast<unsigned long long>(a2 != nullptr ? a2->epoch() : 0),
+        providers.size(), did_reanalyze ? 1 : 0);
+  }
+  checker->Check(
+      "wasm js drive cross-link: epoch mismatch triggers re-analysis and match",
+      epoch_reanalyze_ok, epoch_msg);
+
+  // Check (iii): JS-incompatible (`v128`/`exnref`) signatures skip JS stubs
+  // cleanly while still linking matching `v128` `kWasmToWasm` exports.
+  bool incompat_skip_ok = false;
+  bool incompat_wasm_ok = false;
+  if (mut != nullptr) {
+    const std::vector<uint8_t> incompat = BuildJsIncompatImporterModule();
+    const std::vector<uint8_t> v128_prov = BuildV128ProviderModule();
+    SetSingleMode("mutators.WasmJsDrive.cross_link_weight");
+    TunableRegistry::Instance().Set("mutators.WasmJsDrive.evil_import_chance",
+                                    1.0, &link_err);
+    TunableRegistry::Instance().Set(
+        "mutators.WasmJsDrive.cross_link_callable_shape_chance", 1.0,
+        &link_err);
+    TunableRegistry::Instance().Set(
+        "mutators.WasmJsDrive.cross_link_js_func_chance", 1.0, &link_err);
+
+    const std::string only_incompat_src =
+        "function fct2() { return 1; }\nconst b2 = new Uint8Array(" +
+        FormatBytesArray(incompat) + ");\n";
+    ProgramPtr p_inc = ParseSeed(only_incompat_src, &link_err);
+    Random r_inc(31);
+    std::string detail;
+    auto m_inc = p_inc != nullptr ? ApplyMutation(*mut, *p_inc, nullptr, r_inc,
+                                                  env, *generators, 1, &detail)
+                                  : nullptr;
+    if (m_inc != nullptr) {
+      const std::string s = fast::Print(m_inc->root());
+      const size_t b2_pos = s.find("const b2");
+      incompat_skip_ok = b2_pos != std::string::npos &&
+                         syntax.Accepts(s, &link_err) &&
+                         s.find("fct2", b2_pos) == std::string::npos &&
+                         s.find("new Proxy(", b2_pos) == std::string::npos &&
+                         s.find(".bind(null)", b2_pos) == std::string::npos &&
+                         s.find("Realm.create", b2_pos) == std::string::npos &&
+                         s.find("valueOf", b2_pos) == std::string::npos;
+    }
+
+    const std::string v128_src =
+        "const b1 = new Uint8Array(" + FormatBytesArray(v128_prov) + ");\n" +
+        "const i1 = new WebAssembly.Instance(new WebAssembly.Module(b1));\n" +
+        "const vFct = i1.exports.fv;\n" + "const b2 = new Uint8Array(" +
+        FormatBytesArray(incompat) + ");\n";
+    ProgramPtr p_vw = ParseSeed(v128_src, &link_err);
+    Random r_vw(37);
+    auto m_vw = p_vw != nullptr ? ApplyMutation(*mut, *p_vw, nullptr, r_vw, env,
+                                                *generators, 1, &detail)
+                                : nullptr;
+    if (m_vw != nullptr) {
+      const std::string s = fast::Print(m_vw->root());
+      incompat_wasm_ok = syntax.Accepts(s, &link_err) &&
+                         s.find("vFct") != std::string::npos &&
+                         s.find("new Proxy(") == std::string::npos &&
+                         s.find("valueOf") == std::string::npos;
+    }
+    TunableRegistry::Instance().Reset();
+  }
+  checker->Check(
+      "wasm js drive cross-link: skips JS stubs on v128/exnref, links "
+      "kWasmToWasm",
+      incompat_skip_ok && incompat_wasm_ok,
+      StringPrintf("skip=%d wasm=%d", incompat_skip_ok ? 1 : 0,
+                   incompat_wasm_ok ? 1 : 0));
+
+  // Check (v): `ComputeKind` callable shapes, `BuildReexportHelperWasm`, and
+  // evil boundary/coercion stubs parse cleanly with and without natives.
+  bool shapes_and_evil_ok = false;
+  std::string shape_msg;
+  if (mut != nullptr) {
+    std::vector<uint8_t> helper_i64;
+    const wasm::FunctionSigInfo sig_i64{
+        {wasm::ValueType::I64(),
+         wasm::ValueType::AbstractRef(wasm::ValueTypeKind::kExternRef, true)},
+        {wasm::ValueType::I64()}};
+    auto helper_a = wasm_drive::BuildReexportHelperWasm(sig_i64, &helper_i64)
+                        ? wasm::AnalyzeModule(helper_i64)
+                        : nullptr;
+    std::vector<uint8_t> bad_helper;
+    const wasm::FunctionSigInfo sig_idx{{wasm::ValueType::IndexedRef(0, true)},
+                                        {}};
+    const bool helper_ok =
+        helper_a != nullptr && helper_a->num_imported_functions == 1 &&
+        helper_a->num_defined_functions == 0 && helper_a->exports.size() == 1 &&
+        helper_a->exports[0].name == "f" &&
+        !wasm_drive::BuildReexportHelperWasm(sig_idx, &bad_helper);
+
+    const std::string variety_seed =
+        "function fct2(v) { return v; }\nconst b0 = new Uint8Array(" +
+        FormatBytesArray(BuildCrossLinkScalarVarietyModule()) + ");\n";
+    ProgramPtr p_var = ParseSeed(variety_seed, &link_err);
+
+    bool seen_proxy = false;
+    bool seen_bind = false;
+    bool seen_realm = false;
+    bool seen_reexport = false;
+    bool seen_valueof = false;
+    bool seen_class = false;
+    bool all_valid = helper_ok && p_var != nullptr;
+
+    for (bool use_natives : {true, false}) {
+      mut->SetNatives(use_natives);
+      SetSingleMode("mutators.WasmJsDrive.cross_link_weight");
+      TunableRegistry::Instance().Set(
+          "mutators.WasmJsDrive.cross_link_wasm_to_wasm_chance", 0.0,
+          &link_err);
+      TunableRegistry::Instance().Set(
+          "mutators.WasmJsDrive.cross_link_callable_shape_chance", 1.0,
+          &link_err);
+      TunableRegistry::Instance().Set("mutators.WasmJsDrive.evil_import_chance",
+                                      1.0, &link_err);
+      for (uint64_t seed_id = 1; seed_id <= 24; ++seed_id) {
+        Random rng_s(seed_id);
+        std::string detail;
+        auto m = p_var != nullptr ? ApplyMutation(*mut, *p_var, nullptr, rng_s,
+                                                  env, *generators, 1, &detail)
+                                  : nullptr;
+        if (m == nullptr) {
+          all_valid = false;
+          shape_msg = "unexpected no-op";
+          break;
+        }
+        const std::string printed = fast::Print(m->root());
+        std::string verr;
+        fast::ParseError perr;
+        auto rep =
+            fast::Parser::ParseScript(printed, fast::ParseOptions{}, &perr);
+        if (!syntax.Accepts(printed, &verr) || rep == nullptr ||
+            (!use_natives && printed.find('%') != std::string::npos) ||
+            printed.find("BigInt(") != std::string::npos) {
+          all_valid = false;
+          shape_msg = StringPrintf("seed=%llu nat=%d invalid: %s",
+                                   static_cast<unsigned long long>(seed_id),
+                                   use_natives ? 1 : 0, verr.c_str());
+          break;
+        }
+        std::unordered_set<const fast::Node*> seen_nodes;
+        fast::Walk(m->root(), [&](fast::Node* n) {
+          if (!seen_nodes.insert(n).second) {
+            all_valid = false;
+            shape_msg = "duplicate AST node";
+            return false;
+          }
+          return true;
+        });
+        if (!all_valid) break;
+        if (printed.find("new Proxy(") != std::string::npos) seen_proxy = true;
+        if (printed.find(".bind(null)") != std::string::npos) seen_bind = true;
+        if (printed.find("Realm.create") != std::string::npos)
+          seen_realm = true;
+        if (printed.find(".exports.f") != std::string::npos) {
+          seen_reexport = true;
+        }
+        if (printed.find("valueOf()") != std::string::npos) seen_valueof = true;
+        if (printed.find("class {") != std::string::npos) seen_class = true;
+      }
+      if (!all_valid) break;
+    }
+    mut->SetNatives(true);
+    TunableRegistry::Instance().Reset();
+    shapes_and_evil_ok = all_valid && seen_proxy && seen_bind && seen_realm &&
+                         seen_reexport && seen_valueof && seen_class;
+    if (shape_msg.empty()) {
+      shape_msg = StringPrintf(
+          "proxy=%d bind=%d realm=%d reexp=%d val=%d cls=%d",
+          seen_proxy ? 1 : 0, seen_bind ? 1 : 0, seen_realm ? 1 : 0,
+          seen_reexport ? 1 : 0, seen_valueof ? 1 : 0, seen_class ? 1 : 0);
+    }
+  }
+  checker->Check(
+      "wasm js drive cross-link: ComputeKind shapes and evil stubs valid",
+      shapes_and_evil_ok, shape_msg);
+
+  // Check branch-scoped visibility and standalone type gating: modules declared
+  // inside a JS function never forward to enclosing or scope JS functions,
+  // avoiding exponential re-instantiation loops.
+  bool fn_scoped_safe_ok = false;
+  std::string fn_msg;
+  if (mut != nullptr) {
+    const std::vector<uint8_t> m2 = BuildCrossLinkImporterModule();
+    const std::string fn_seed =
+        "function foo(x) {\n"
+        "  const b2 = new Uint8Array(" +
+        FormatBytesArray(m2) +
+        ");\n"
+        "  return x;\n"
+        "}\n"
+        "foo(1);\n";
+    SetSingleMode("mutators.WasmJsDrive.cross_link_weight");
+    TunableRegistry::Instance().Set(
+        "mutators.WasmJsDrive.cross_link_wasm_to_wasm_chance", 0.0, &link_err);
+    TunableRegistry::Instance().Set(
+        "mutators.WasmJsDrive.cross_link_js_func_chance", 1.0, &link_err);
+    TunableRegistry::Instance().Set(
+        "mutators.WasmJsDrive.cross_link_callable_shape_chance", 0.0,
+        &link_err);
+    ProgramPtr p_fn = ParseSeed(fn_seed, &link_err);
+    Random rng_f(91);
+    std::string detail;
+    auto m_fn = p_fn != nullptr ? ApplyMutation(*mut, *p_fn, nullptr, rng_f,
+                                                env, *generators, 1, &detail)
+                                : nullptr;
+    if (m_fn != nullptr) {
+      const std::string printed = fast::Print(m_fn->root());
+      const size_t b2_pos = printed.find("const b2");
+      const size_t foo_end = printed.find("foo(1);");
+      const bool has_foo_call_inside_foo =
+          b2_pos != std::string::npos && foo_end != std::string::npos &&
+          printed.substr(b2_pos, foo_end - b2_pos).find("foo(") !=
+              std::string::npos;
+      // Check that `IsStandaloneFinalFuncType` accepts single-type explicit
+      // `0x4e rec` groups and matches their implicit singleton `canonical_id`,
+      // while rejecting multi-type `0x4e rec` groups.
+      const std::vector<uint8_t> rec_mod = {
+          0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01,
+          0x08, 0x01, 0x4e, 0x01, 0x60, 0x01, 0x7f, 0x01, 0x7f,
+      };
+      const std::vector<uint8_t> multi_rec_mod = {
+          0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x0b, 0x01,
+          0x4e, 0x02, 0x60, 0x01, 0x7f, 0x01, 0x7f, 0x60, 0x00, 0x00,
+      };
+      auto rec_a = wasm::AnalyzeModule(rec_mod);
+      auto multi_a = wasm::AnalyzeModule(multi_rec_mod);
+      auto std_a = wasm::AnalyzeModule(BuildCrossLinkProviderModule());
+      const bool standalone_gate_ok =
+          rec_a != nullptr && rec_a->IsStandaloneFinalFuncType(0) &&
+          std_a != nullptr && std_a->IsStandaloneFinalFuncType(0) &&
+          rec_a->types[0].canonical_id == std_a->types[0].canonical_id &&
+          multi_a != nullptr && !multi_a->IsStandaloneFinalFuncType(0) &&
+          !multi_a->IsStandaloneFinalFuncType(1);
+      fn_scoped_safe_ok = syntax.Accepts(printed, &link_err) &&
+                          !has_foo_call_inside_foo && standalone_gate_ok;
+      fn_msg = StringPrintf("no_foo_fwd=%d standalone_gate=%d",
+                            !has_foo_call_inside_foo ? 1 : 0,
+                            standalone_gate_ok ? 1 : 0);
+    }
+    TunableRegistry::Instance().Reset();
+  }
+  checker->Check(
+      "wasm js drive cross-link: skips JS forwarding inside functions and "
+      "gates standalone helper types",
+      fn_scoped_safe_ok, fn_msg);
+
+  // Check that `fct2` forwarding uses `globalThis.wclDepth` and
+  // `globalThis.wclCalls` with write verification and `cross_link_call_budget`.
+  bool global_guard_ok = false;
+  std::string guard_msg;
+  if (mut != nullptr) {
+    const std::vector<uint8_t> m2 = BuildCrossLinkImporterModule();
+    const std::string seed_src =
+        "function fct2(x) { return x | 0; }\nconst b2 = new Uint8Array(" +
+        FormatBytesArray(m2) + ");\n";
+    SetSingleMode("mutators.WasmJsDrive.cross_link_weight");
+    TunableRegistry::Instance().Set(
+        "mutators.WasmJsDrive.cross_link_wasm_to_wasm_chance", 0.0, &guard_msg);
+    TunableRegistry::Instance().Set(
+        "mutators.WasmJsDrive.cross_link_js_func_chance", 1.0, &guard_msg);
+    TunableRegistry::Instance().Set(
+        "mutators.WasmJsDrive.cross_link_callable_shape_chance", 0.0,
+        &guard_msg);
+    TunableRegistry::Instance().Set("mutators.WasmJsDrive.evil_import_chance",
+                                    0.0, &guard_msg);
+    TunableRegistry::Instance().Set("mutators.WasmJsDrive.cross_link_max_depth",
+                                    3, &guard_msg);
+    TunableRegistry::Instance().Set(
+        "mutators.WasmJsDrive.cross_link_call_budget", 7, &guard_msg);
+    ProgramPtr p = ParseSeed(seed_src, &guard_msg);
+    Random rng_g(53);
+    std::string detail;
+    auto m = p != nullptr ? ApplyMutation(*mut, *p, nullptr, rng_g, env,
+                                          *generators, 1, &detail)
+                          : nullptr;
+    if (m != nullptr) {
+      const std::string printed = fast::Print(m->root());
+      fast::ParseError perr;
+      auto rep =
+          fast::Parser::ParseScript(printed, fast::ParseOptions{}, &perr);
+      global_guard_ok =
+          syntax.Accepts(printed, &guard_msg) && rep != nullptr &&
+          printed.find("wdep") == std::string::npos &&
+          printed.find("globalThis.wclDepth") != std::string::npos &&
+          printed.find("globalThis.wclCalls") != std::string::npos &&
+          printed.find("< 3") != std::string::npos &&
+          printed.find("< 7") != std::string::npos &&
+          printed.find("=== wnd") != std::string::npos &&
+          printed.find("=== wnc") != std::string::npos;
+      if (!global_guard_ok && guard_msg.empty()) {
+        guard_msg = "missing globalThis depth/budget guard or leaked wdep";
+      }
+    }
+    TunableRegistry::Instance().Reset();
+  }
+  checker->Check(
+      "wasm js drive cross-link: fct2 forwarding uses globalThis depth and "
+      "call budget",
+      global_guard_ok, global_guard_ok ? "globalThis guard ok" : guard_msg);
+
+  // Check that `EmitCrossLinkMode` drops stale-epoch providers before
+  // checking the self-link fallback.
+  bool stale_fallback_ok = false;
+  std::string stale_msg;
+  if (mut != nullptr) {
+    // Fresh provider module with `(i32)->(i32)` export `"ep"` and no imports.
+    std::vector<uint8_t> prov_mod = BuildWasmModuleHeader();
+    AppendWasmSection(&prov_mod, 1, {0x01, 0x60, 0x01, 0x7f, 0x01, 0x7f});
+    AppendWasmSection(&prov_mod, 3, {0x01, 0x00});
+    AppendWasmSection(&prov_mod, 7, {0x01, 0x02, 'e', 'p', 0x00, 0x00});
+    AppendWasmSection(&prov_mod, 10, {0x01, 0x04, 0x00, 0x20, 0x00, 0x0b});
+    AppendWasmSection(&prov_mod, 0,
+                      {0x09, 'e', 'p', '_', 'p', 'r', 'o', 'v', '_', 'b'});
+
+    // Fresh filler module with 35 distinct struct types to push type count past
+    // `small_limit`, followed by a fresh trigger module that hits the reset.
+    auto make_struct_mod = [](int min_fields, int max_fields,
+                              std::initializer_list<uint8_t> tag) {
+      std::vector<uint8_t> m = BuildWasmModuleHeader();
+      std::vector<uint8_t> type_sec;
+      const uint32_t count = static_cast<uint32_t>(max_fields - min_fields + 1);
+      type_sec.push_back(static_cast<uint8_t>(count));
+      for (int k = min_fields; k <= max_fields; ++k) {
+        type_sec.push_back(0x5f);
+        type_sec.push_back(static_cast<uint8_t>(k));
+        for (int fi = 0; fi < k; ++fi) {
+          type_sec.push_back(0x7f);
+          type_sec.push_back(0x00);
+        }
+      }
+      AppendWasmSection(&m, 1, type_sec);
+      AppendWasmSection(&m, 0, tag);
+      return m;
+    };
+    const std::vector<uint8_t> fill_mod = make_struct_mod(
+        1, 35, {0x09, 'e', 'p', '_', 'f', 'i', 'l', 'l', '_', 'b'});
+    const std::vector<uint8_t> trigger_mod = make_struct_mod(
+        36, 36, {0x09, 'e', 'p', '_', 't', 'r', 'i', 'g', '_', 'b'});
+
+    // Fresh self-linkable importer exporting `"self_f"` matching its import.
+    std::vector<uint8_t> self_mod = BuildWasmModuleHeader();
+    AppendWasmSection(&self_mod, 1, {0x01, 0x60, 0x01, 0x7f, 0x01, 0x7f});
+    AppendWasmSection(&self_mod, 2, {0x01, 0x01, 'm', 0x01, 'a', 0x00, 0x00});
+    AppendWasmSection(&self_mod, 3, {0x02, 0x00, 0x00});
+    AppendWasmSection(&self_mod, 7,
+                      {0x02, 0x03, 'r', 'u', 'n', 0x00, 0x01, 0x06, 's', 'e',
+                       'l', 'f', '_', 'f', 0x00, 0x02});
+    AppendWasmSection(&self_mod, 10,
+                      {0x02, 0x06, 0x00, 0x20, 0x00, 0x10, 0x00, 0x0b, 0x04,
+                       0x00, 0x20, 0x00, 0x0b});
+    AppendWasmSection(&self_mod, 0,
+                      {0x09, 'e', 'p', '_', 's', 'e', 'l', 'f', '_', 'b'});
+
+    const std::string stale_seed =
+        "const b1 = new Uint8Array(" + FormatBytesArray(prov_mod) + ");\n" +
+        "const bf = new Uint8Array(" + FormatBytesArray(fill_mod) + ");\n" +
+        "const bt = new Uint8Array(" + FormatBytesArray(trigger_mod) + ");\n" +
+        "const b2 = new Uint8Array(" + FormatBytesArray(self_mod) + ");\n";
+
+    wasm::TypingManager& mgr = wasm::TypingManager::Instance();
+    SetSingleMode("mutators.WasmJsDrive.cross_link_weight");
+    TunableRegistry::Instance().Set(
+        "mutators.WasmJsDrive.cross_link_wasm_to_wasm_chance", 1.0, &stale_msg);
+    TunableRegistry::Instance().Set(
+        "mutators.WasmJsDrive.cross_link_js_func_chance", 0.0, &stale_msg);
+    TunableRegistry::Instance().Set(
+        "mutators.WasmJsDrive.cross_link_callable_shape_chance", 0.0,
+        &stale_msg);
+    TunableRegistry::Instance().Set("mutators.WasmJsDrive.evil_import_chance",
+                                    0.0, &stale_msg);
+    TunableRegistry::Instance().Set(
+        "mutators.WasmJsDrive.max_cross_link_providers", 4, &stale_msg);
+    const size_t small_limit =
+        std::max<size_t>(48, mgr.CurrentTypeCount() + 10);
+    TunableRegistry::Instance().Set(
+        "wasm.typing.type_limit", static_cast<double>(small_limit), &stale_msg);
+    TunableRegistry::Instance().Set("wasm.typing.allow_reset", 1.0, &stale_msg);
+
+    ProgramPtr p_stale = ParseSeed(stale_seed, &stale_msg);
+    // Find the first seed that picks `self_mod` first in candidate order
+    // so `prov_mod` matches before `fill_mod` and `trigger_mod` reset the
+    // epoch.
+    const uint64_t epoch_before = mgr.Epoch();
+    for (uint64_t s = 1; s <= 32; ++s) {
+      Random r_pick(s);
+      size_t ord[4] = {0, 1, 2, 3};
+      for (size_t i = 4; i > 1; --i) {
+        std::swap(ord[i - 1], ord[r_pick.Index(i)]);
+      }
+      if (ord[0] != 3) {
+        continue;
+      }
+      Random r_stale(s);
+      std::string detail;
+      auto m_stale = p_stale != nullptr
+                         ? ApplyMutation(*mut, *p_stale, nullptr, r_stale, env,
+                                         *generators, 1, &detail)
+                         : nullptr;
+      if (m_stale != nullptr) {
+        const std::string printed = fast::Print(m_stale->root());
+        stale_fallback_ok = syntax.Accepts(printed, &stale_msg) &&
+                            mgr.Epoch() > epoch_before &&
+                            detail.find("2 provider(s)") != std::string::npos &&
+                            printed.find("self_f") != std::string::npos &&
+                            printed.find(".ep") == std::string::npos;
+        stale_msg = StringPrintf("epoch=%llu->%llu detail=%s",
+                                 static_cast<unsigned long long>(epoch_before),
+                                 static_cast<unsigned long long>(mgr.Epoch()),
+                                 detail.c_str());
+      } else {
+        stale_msg = "ApplyMutation returned null: " + detail;
+      }
+      break;
+    }
+    TunableRegistry::Instance().Reset();
+  }
+  checker->Check(
+      "wasm js drive cross-link: stale provider filter precedes self-link "
+      "fallback",
+      stale_fallback_ok, stale_msg);
 }
 
 }  // namespace
@@ -1539,6 +2248,104 @@ void RunWasmJsDriveChecks(Checker* checker) {
   CheckInlineEditGuards(checker);
   CheckDriveHelpersGuards(checker);
   CheckDriveModeGuards(checker);
+  CheckCrossLinkMode(checker);
+}
+
+void RunWasmJsDriveExecutionChecks(Checker* checker, ScriptRunner* runner) {
+  if (runner == nullptr) {
+    return;
+  }
+  const Environment& env = Environment::Default();
+  std::unique_ptr<MutatorSet> mutators = MutatorSet::CreateDefault();
+  std::unique_ptr<GeneratorSet> generators = GeneratorSet::CreateDefault();
+  Mutator* mut = mutators != nullptr ? mutators->Find("WasmJsDrive") : nullptr;
+  if (!checker->Check("wasm js drive d8: WasmJsDrive mutator available",
+                      mut != nullptr)) {
+    return;
+  }
+  ScopedTunableRestore restore;
+  if (!restore.Set("mutators.WasmJsDrive.opt_caller_weight", 0.0) ||
+      !restore.Set("mutators.WasmJsDrive.tier_drive_weight", 0.0) ||
+      !restore.Set("mutators.WasmJsDrive.multi_instance_weight", 0.0) ||
+      !restore.Set("mutators.WasmJsDrive.compile_paths_weight", 0.0) ||
+      !restore.Set("mutators.WasmJsDrive.jspi_weight", 0.0) ||
+      !restore.Set("mutators.WasmJsDrive.worker_threads_weight", 0.0) ||
+      !restore.Set("mutators.WasmJsDrive.memory_lifecycle_weight", 0.0) ||
+      !restore.Set("mutators.WasmJsDrive.module_lifecycle_weight", 0.0) ||
+      !restore.Set("mutators.WasmJsDrive.exceptions_stacks_weight", 0.0) ||
+      !restore.Set("mutators.WasmJsDrive.debugger_profiler_weight", 0.0) ||
+      !restore.Set("mutators.WasmJsDrive.js_inline_weight", 0.0) ||
+      !restore.Set("mutators.WasmJsDrive.cross_link_weight", 1.0) ||
+      !restore.Set("mutators.WasmJsDrive.cross_link_wasm_to_wasm_chance",
+                   0.0) ||
+      !restore.Set("mutators.WasmJsDrive.cross_link_js_func_chance", 1.0) ||
+      !restore.Set("mutators.WasmJsDrive.cross_link_callable_shape_chance",
+                   0.0) ||
+      !restore.Set("mutators.WasmJsDrive.evil_import_chance", 0.0) ||
+      !restore.Set("mutators.WasmJsDrive.cross_link_max_depth", 2.0) ||
+      !restore.Set("mutators.WasmJsDrive.cross_link_call_budget", 6.0)) {
+    checker->Check("wasm js drive d8: configure cross-link tunables", false);
+    return;
+  }
+
+  const std::vector<uint8_t> m2 = BuildCrossLinkImporterModule();
+  // `fct2` mimics a moved or re-entering callback calling the module again.
+  const std::string seed_src =
+      "let reentryFn = null;\n"
+      "function fct2(x) {\n"
+      "  globalThis.fct2Calls = (globalThis.fct2Calls | 0) + 1;\n"
+      "  if (typeof reentryFn === 'function') reentryFn(x);\n"
+      "  return (x | 0) + 1;\n"
+      "}\n"
+      "const b2 = new Uint8Array(" +
+      FormatBytesArray(m2) + ");\n";
+  std::string err;
+  ProgramPtr seed = ParseSeed(seed_src, &err);
+  Random rng(59);
+  auto mutated = seed != nullptr ? ApplyMutation(*mut, *seed, nullptr, rng, env,
+                                                 *generators, 1, &err)
+                                 : nullptr;
+  bool ok = mutated != nullptr;
+  std::string run_msg = err;
+  if (ok) {
+    std::string script = fast::Print(mutated->root());
+    // Hook `reentryFn` to the exported `run` wrapper, check the budget cap at
+    // 6, and check frozen `globalThis` stops in both sloppy and strict modes.
+    script +=
+        "\nreentryFn = function(v) { if (typeof wf0 === 'function') return "
+        "wf0(v); };\n"
+        "globalThis.wclDepth = 0;\n"
+        "globalThis.wclCalls = 0;\n"
+        "globalThis.fct2Calls = 0;\n"
+        "for (let k = 0; k < 20; ++k) { if (typeof wf0 === 'function') wf0(k); "
+        "}\n"
+        "if (globalThis.wclDepth !== 0) throw new Error('bad depth ' + "
+        "globalThis.wclDepth);\n"
+        "if (globalThis.wclCalls !== 6) throw new Error('bad budget ' + "
+        "globalThis.wclCalls);\n"
+        "if (globalThis.fct2Calls !== 6) throw new Error('bad fct2Calls ' + "
+        "globalThis.fct2Calls);\n"
+        "globalThis.wclCalls = 0;\n"
+        "Object.freeze(globalThis);\n"
+        "if (typeof wf0 === 'function') wf0(1);\n"
+        "(function() { 'use strict'; if (typeof wf0 === 'function') wf0(2); "
+        "})();\n"
+        "if (globalThis.fct2Calls !== 6) throw new Error('frozen bypassed');\n";
+    ScriptRunner::Result res;
+    if (!runner->Run(script, &res, &err)) {
+      ok = false;
+      run_msg = err;
+    } else if (!res.execution.succeeded()) {
+      ok = false;
+      run_msg = StringPrintf("outcome=%s stderr=%s",
+                             OutcomeName(res.execution.outcome),
+                             res.execution.stderr_output.c_str());
+    }
+  }
+  checker->Check(
+      "wasm js drive d8: globalThis depth, call budget, and frozen-global "
+      "guard hold at runtime",
+      ok, ok ? "budget=6, depth=0, frozen ok" : run_msg);
 }
 
 }  // namespace redline

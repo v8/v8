@@ -9,8 +9,11 @@
 
 namespace redline {
 
-// Offline selftests for the `WasmJsDrive` mutator.
+class ScriptRunner;
+
+// Offline and d8 selftests for the `WasmJsDrive` mutator.
 void RunWasmJsDriveChecks(Checker* checker);
+void RunWasmJsDriveExecutionChecks(Checker* checker, ScriptRunner* runner);
 
 }  // namespace redline
 

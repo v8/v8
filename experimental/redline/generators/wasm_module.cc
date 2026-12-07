@@ -8,11 +8,16 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <string>
 #include <vector>
 
+#include "absl/container/flat_hash_set.h"
 #include "experimental/redline/core/random.h"
 #include "experimental/redline/core/tunable.h"
+#include "experimental/redline/fast/ast.h"
+#include "experimental/redline/fast/ast_visit.h"
+#include "experimental/redline/generators/generator.h"
 
 namespace redline {
 
@@ -103,8 +108,18 @@ REDLINE_TUNABLE(kWasmJspiLargeFrameProb,
 REDLINE_TUNABLE(kWasmJspiLargeFrameLocals,
                 "generators.WasmModule.jspi_large_frame_locals", 64, 0, 128,
                 "number of extra i64 locals in a large JSPI frame");
+REDLINE_TUNABLE(kWasmSeedImportsFromExportsChance,
+                "generators.WasmModule.seed_imports_from_exports_chance", 0.0,
+                0.0, 1.0,
+                "probability to seed Wasm imports from visible module exports");
 
 namespace {
+
+bool NeedsGcForType(WasmType kind) {
+  return kind == WasmType::kAnyRef || kind == WasmType::kEqRef ||
+         kind == WasmType::kI31Ref || kind == WasmType::kStructRef ||
+         kind == WasmType::kArrayRef;
+}
 
 constexpr int kMaxLoopNesting = 2;
 constexpr uint32_t kSafeMemoryMask = 0x7FF8;
@@ -346,7 +361,9 @@ struct FuncState {
 
 class WasmBuilder {
  public:
-  explicit WasmBuilder(Random& r) : r_(r) {}
+  explicit WasmBuilder(Random& r,
+                       const std::vector<WasmSignature>& seeded_imports)
+      : r_(r), seeded_imports_(seeded_imports) {}
 
   WasmModule Build() {
     WasmModule m;
@@ -387,6 +404,33 @@ class WasmBuilder {
       num_funcs = 4;
     }
 
+    const size_t seed_count = std::min(seeded_imports_.size(), max_imports);
+    if (seed_count > 0) {
+      if (num_imports < seed_count) {
+        num_imports = seed_count;
+      }
+      for (size_t i = 0; i < seed_count && !m.has_gc; ++i) {
+        for (const WasmValType& pt : seeded_imports_[i].params) {
+          if (NeedsGcForType(pt.kind) ||
+              (pt.kind == WasmType::kRef && pt.heap_type != 0 &&
+               NeedsGcForType(static_cast<WasmType>(pt.heap_type)))) {
+            m.has_gc = true;
+            has_gc_ = true;
+            break;
+          }
+        }
+        if (!m.has_gc && !seeded_imports_[i].results.empty()) {
+          const WasmValType& rt = seeded_imports_[i].results[0];
+          if (NeedsGcForType(rt.kind) ||
+              (rt.kind == WasmType::kRef && rt.heap_type != 0 &&
+               NeedsGcForType(static_cast<WasmType>(rt.heap_type)))) {
+            m.has_gc = true;
+            has_gc_ = true;
+          }
+        }
+      }
+    }
+
     // Build compile-time JS string builtin singleton types first so their
     // canonical recgroups stay singleton as V8 requires.
     if (has_js_string_) {
@@ -401,7 +445,9 @@ class WasmBuilder {
 
     // Register JS function imports (`m.f0`, `m.f1`, ...).
     for (size_t i = 0; i < num_imports; ++i) {
-      WasmSignature sig = RandomJsSignature(/*allow_refs=*/has_gc_);
+      WasmSignature sig = i < seed_count
+                              ? seeded_imports_[i]
+                              : RandomJsSignature(/*allow_refs=*/has_gc_);
       m.imports.push_back(sig);
       import_func_types_.push_back(AddStandaloneFuncType(sig));
       all_func_sigs_.push_back(sig);
@@ -651,6 +697,7 @@ class WasmBuilder {
   };
 
   Random& r_;
+  const std::vector<WasmSignature>& seeded_imports_;
   bool has_gc_ = false;
   bool has_simd_ = false;
   bool has_eh_ = false;
@@ -3982,8 +4029,67 @@ class WasmBuilder {
 
 }  // namespace
 
-WasmModule RandomWasmModule(Random& r) {
-  WasmBuilder builder(r);
+double WasmSeedImportsFromExportsChance() {
+  return kWasmSeedImportsFromExportsChance();
+}
+
+std::vector<wasm::FunctionSigInfo> CollectVisibleStandaloneWasmExportSigs(
+    const GenContext& ctx) {
+  std::vector<const fast::WasmBytesLiteral*> literals;
+  absl::flat_hash_set<const fast::WasmBytesLiteral*> seen_lits;
+  auto collect_from = [&](fast::Node* node) {
+    if (node == nullptr) {
+      return;
+    }
+    fast::Walk(node, [&](fast::Node* cur) {
+      if (const auto* lit = cur->As<fast::WasmBytesLiteral>()) {
+        if (lit->bytes.size() >= wasm::kWasmHeaderSize &&
+            seen_lits.insert(lit).second) {
+          literals.push_back(lit);
+        }
+      }
+      return true;
+    });
+  };
+  if (ctx.builder.root() != nullptr) {
+    collect_from(ctx.builder.root());
+  }
+  if (ctx.out != nullptr) {
+    for (fast::Statement* st : *ctx.out) {
+      collect_from(st);
+    }
+  }
+
+  std::vector<wasm::FunctionSigInfo> out;
+  constexpr size_t kMaxInspectedModules = 8;
+  const size_t limit = std::min(literals.size(), kMaxInspectedModules);
+  for (size_t li = 0; li < limit; ++li) {
+    std::shared_ptr<const wasm::ModuleAnalysis> a =
+        wasm::AnalyzeModule(literals[li]->bytes);
+    if (a == nullptr) {
+      continue;
+    }
+    for (const wasm::ExportInfo& exp : a->exports) {
+      if (exp.kind != wasm::ImportExportKind::kFunction ||
+          exp.index >= a->function_sig_indices.size()) {
+        continue;
+      }
+      const uint32_t sig_idx = a->function_sig_indices[exp.index];
+      if (!a->IsStandaloneFinalFuncType(sig_idx)) {
+        continue;
+      }
+      const wasm::FunctionSigInfo& sig = a->FunctionSig(exp.index);
+      if (std::ranges::find(out, sig) == out.end()) {
+        out.push_back(sig);
+      }
+    }
+  }
+  return out;
+}
+
+WasmModule RandomWasmModule(Random& r,
+                            const std::vector<WasmSignature>& seeded_imports) {
+  WasmBuilder builder(r, seeded_imports);
   return builder.Build();
 }
 

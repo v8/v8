@@ -227,6 +227,7 @@ v8_executable("redline") {
     "mutators/wasm_invalid.h",
     "mutators/wasm_js_drive.cc",
     "mutators/wasm_js_drive.h",
+    "mutators/wasm_js_drive_crosslink.cc",
     "mutators/wasm_js_drive_inline.cc",
     "mutators/wasm_js_drive_internal.h",
     "mutators/wasm_js_drive_lifecycle.cc",

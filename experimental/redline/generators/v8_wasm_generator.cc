@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -14,6 +15,8 @@
 
 #include "experimental/redline/core/ast_builder.h"
 #include "experimental/redline/core/tunable.h"
+#include "experimental/redline/generators/wasm_module.h"
+#include "experimental/redline/wasm/typing.h"
 #include "experimental/redline/wasm/v8_random_module.h"
 
 namespace redline {
@@ -71,6 +74,33 @@ REDLINE_TUNABLE(kArgRange, "generators.V8WasmModule.arg_range", 100, 1, 10000,
                 "magnitude limit for random numeric export arguments");
 REDLINE_TUNABLE(kNullRefProb, "generators.V8WasmModule.null_ref_chance", 0.5, 0,
                 1, "probability of passing null for a nullable reference");
+REDLINE_TUNABLE(kMaxSeededTypeRetries,
+                "generators.V8WasmModule.max_seeded_type_retries", 4, 0, 16,
+                "maximum retries when a seeded import uses a multi-type group");
+
+std::vector<uint8_t> DrawSeedBytes(Random& r, int min_len, int max_len) {
+  const size_t byte_len = static_cast<size_t>(r.Range(min_len, max_len));
+  std::vector<uint8_t> seed_bytes(byte_len);
+  for (size_t i = 0; i < byte_len; ++i) {
+    seed_bytes[i] = static_cast<uint8_t>(r.Next() & 0xffu);
+  }
+  return seed_bytes;
+}
+
+bool AllRuntimeImportsStandalone(const wasm::ModuleAnalysis& analysis) {
+  for (const wasm::ImportInfo& imp : analysis.imports) {
+    if (imp.kind != wasm::ImportExportKind::kFunction ||
+        imp.builtin_kind != wasm::BuiltinImportKind::kNone) {
+      continue;
+    }
+    if (imp.index >= analysis.function_sig_indices.size() ||
+        !analysis.IsStandaloneFinalFuncType(
+            analysis.function_sig_indices[imp.index])) {
+      return false;
+    }
+  }
+  return true;
+}
 
 Statement* GuardedStmt(GenContext& ctx, std::vector<Statement*> body) {
   return mk::Try(ctx.tree(), std::move(body), ctx.builder.FreshName("e"), {});
@@ -411,6 +441,68 @@ std::vector<wasm::FunctionPort> MakeRandomImports(Random& r,
   return imports;
 }
 
+bool TryMapV8SeedValType(const wasm::ValueType& vt, bool allow_gc,
+                         wasm::ValueType* out) {
+  if (vt.shared || vt.exact || vt.IsIndexedRef()) {
+    return false;
+  }
+  using K = wasm::ValueTypeKind;
+  switch (vt.kind) {
+    case K::kI32:
+    case K::kI64:
+    case K::kF32:
+    case K::kF64:
+      *out = vt;
+      return true;
+    case K::kFuncRef:
+      if (!allow_gc || !vt.nullable) {
+        return false;
+      }
+      *out = wasm::ValueType::AbstractRef(vt.kind, true);
+      return true;
+    case K::kExternRef:
+    case K::kAnyRef:
+    case K::kEqRef:
+    case K::kI31Ref:
+    case K::kStructRef:
+    case K::kArrayRef:
+      if (!allow_gc) {
+        return false;
+      }
+      *out = wasm::ValueType::AbstractRef(vt.kind, vt.nullable);
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool TryMapV8SeedSig(const wasm::FunctionSigInfo& info, bool allow_gc,
+                     size_t max_params, size_t max_results,
+                     wasm::FunctionSignature* out) {
+  if (info.params.size() > max_params || info.results.size() > max_results) {
+    return false;
+  }
+  wasm::FunctionSignature sig;
+  sig.params.reserve(info.params.size());
+  for (const wasm::ValueType& pt : info.params) {
+    wasm::ValueType mapped;
+    if (!TryMapV8SeedValType(pt, allow_gc, &mapped)) {
+      return false;
+    }
+    sig.params.push_back(mapped);
+  }
+  sig.results.reserve(info.results.size());
+  for (const wasm::ValueType& rt : info.results) {
+    wasm::ValueType mapped;
+    if (!TryMapV8SeedValType(rt, allow_gc, &mapped)) {
+      return false;
+    }
+    sig.results.push_back(mapped);
+  }
+  *out = std::move(sig);
+  return true;
+}
+
 // Builds `{ modA: { f0: ..., ... }, ... }` in deterministic order from
 // `imports`.
 Expression* BuildImportObject(GenContext& ctx,
@@ -649,15 +741,12 @@ bool GenV8WasmModule(GenContext& ctx, CodeGen& cg,
   Random& r = ctx.rng();
   const int min_len = kMinInputBytes.AsInt();
   const int max_len = std::max(min_len, kMaxInputBytes.AsInt());
-  const size_t byte_len = static_cast<size_t>(r.Range(min_len, max_len));
-  std::vector<uint8_t> seed_bytes(byte_len);
-  for (size_t i = 0; i < byte_len; ++i) {
-    seed_bytes[i] = static_cast<uint8_t>(r.Next() & 0xffu);
-  }
+  std::vector<uint8_t> seed_bytes = DrawSeedBytes(r, min_len, max_len);
 
   wasm::V8GenRequest req;
   req.data = seed_bytes;
 
+  bool seeded_ok = false;
   const double p_init = kInitExprProb();
   const double p_deopt = p_init + kDeoptProb();
   const double p_revec = p_deopt + kRevecProb();
@@ -679,12 +768,65 @@ bool GenV8WasmModule(GenContext& ctx, CodeGen& cg,
         wasm::V8GenOptions::kAll,
     };
     req.options = kOptTable[choice];
-    req.imports = MakeRandomImports(r, req.options);
+    const double seed_chance = WasmSeedImportsFromExportsChance();
+    if (seed_chance > 0.0 && kMaxImports.AsInt() > 0) {
+      const std::vector<wasm::FunctionSigInfo> visible_sigs =
+          CollectVisibleStandaloneWasmExportSigs(ctx);
+      const bool allow_gc = (req.options == wasm::V8GenOptions::kWasmGc ||
+                             req.options == wasm::V8GenOptions::kAll);
+      const size_t max_params =
+          static_cast<size_t>(std::max(1, kMaxImportParams.AsInt()));
+      const size_t max_results =
+          static_cast<size_t>(std::max(1, kMaxImportResults.AsInt()));
+      std::vector<wasm::FunctionSignature> eligible;
+      for (const wasm::FunctionSigInfo& s : visible_sigs) {
+        wasm::FunctionSignature mapped;
+        if (TryMapV8SeedSig(s, allow_gc, max_params, max_results, &mapped)) {
+          eligible.push_back(std::move(mapped));
+        }
+      }
+      if (!eligible.empty() && r.Chance(seed_chance)) {
+        const size_t cap =
+            std::min<size_t>(2, static_cast<size_t>(kMaxImports.AsInt()));
+        const size_t count = 1 + r.Index(cap);
+        req.imports.reserve(count);
+        for (size_t i = 0; i < count; ++i) {
+          wasm::FunctionPort port;
+          port.module_name = "m";
+          port.name = "f" + std::to_string(i);
+          port.sig = eligible[r.Index(eligible.size())];
+          req.imports.push_back(std::move(port));
+        }
+        seeded_ok = true;
+      }
+    }
+    if (!seeded_ok) {
+      req.imports = MakeRandomImports(r, req.options);
+    }
   }
 
   wasm::V8GenModule mod;
   if (!wasm::GenerateV8WasmModule(req, &mod)) {
     return false;
+  }
+
+  if (seeded_ok) {
+    // Retry seeded GC modules when V8 binds an import to a multi-type group.
+    std::shared_ptr<const wasm::ModuleAnalysis> analysis =
+        wasm::AnalyzeModule(mod.bytes);
+    const int max_retries = std::max(0, kMaxSeededTypeRetries.AsInt());
+    for (int retry = 0; retry < max_retries && analysis != nullptr &&
+                        !AllRuntimeImportsStandalone(*analysis);
+         ++retry) {
+      seed_bytes = DrawSeedBytes(r, min_len, max_len);
+      req.data = seed_bytes;
+      wasm::V8GenModule retry_mod;
+      if (!wasm::GenerateV8WasmModule(req, &retry_mod)) {
+        break;
+      }
+      mod = std::move(retry_mod);
+      analysis = wasm::AnalyzeModule(mod.bytes);
+    }
   }
 
   Tree* t = ctx.tree();

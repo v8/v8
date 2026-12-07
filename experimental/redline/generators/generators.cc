@@ -461,10 +461,107 @@ Expression* BuildWasmImportFn(GenContext& ctx, const WasmSignature& sig,
   return fn;
 }
 
+bool TryMapWasmModuleValType(const wasm::ValueType& vt, WasmValType* out) {
+  if (vt.shared || vt.exact || vt.IsIndexedRef()) {
+    return false;
+  }
+  using K = wasm::ValueTypeKind;
+  switch (vt.kind) {
+    case K::kI32:
+      *out = WasmType::kI32;
+      return true;
+    case K::kI64:
+      *out = WasmType::kI64;
+      return true;
+    case K::kF32:
+      *out = WasmType::kF32;
+      return true;
+    case K::kF64:
+      *out = WasmType::kF64;
+      return true;
+    default:
+      break;
+  }
+  if (!vt.nullable) {
+    return false;
+  }
+  switch (vt.kind) {
+    case K::kFuncRef:
+      *out = WasmType::kFuncRef;
+      return true;
+    case K::kExternRef:
+      *out = WasmType::kExternRef;
+      return true;
+    case K::kAnyRef:
+      *out = WasmType::kAnyRef;
+      return true;
+    case K::kEqRef:
+      *out = WasmType::kEqRef;
+      return true;
+    case K::kI31Ref:
+      *out = WasmType::kI31Ref;
+      return true;
+    case K::kStructRef:
+      *out = WasmType::kStructRef;
+      return true;
+    case K::kArrayRef:
+      *out = WasmType::kArrayRef;
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool TryMapWasmModuleSig(const wasm::FunctionSigInfo& info,
+                         WasmSignature* out) {
+  if (info.params.size() > 8 || info.results.size() > 1) {
+    return false;
+  }
+  WasmSignature sig;
+  sig.params.reserve(info.params.size());
+  for (const wasm::ValueType& pt : info.params) {
+    WasmValType mapped;
+    if (!TryMapWasmModuleValType(pt, &mapped)) {
+      return false;
+    }
+    sig.params.push_back(mapped);
+  }
+  if (!info.results.empty()) {
+    WasmValType mapped;
+    if (!TryMapWasmModuleValType(info.results[0], &mapped)) {
+      return false;
+    }
+    sig.results.push_back(mapped);
+  }
+  *out = std::move(sig);
+  return true;
+}
+
 GEN(WasmModule) {
   Tree* t = T(ctx);
   Random& r = ctx.rng();
-  WasmModule m = RandomWasmModule(r);
+  std::vector<WasmSignature> seeded_imports;
+  const double seed_chance = WasmSeedImportsFromExportsChance();
+  if (seed_chance > 0.0) {
+    const std::vector<wasm::FunctionSigInfo> visible_sigs =
+        CollectVisibleStandaloneWasmExportSigs(ctx);
+    std::vector<WasmSignature> eligible;
+    for (const wasm::FunctionSigInfo& s : visible_sigs) {
+      WasmSignature mapped;
+      if (TryMapWasmModuleSig(s, &mapped)) {
+        eligible.push_back(std::move(mapped));
+      }
+    }
+    if (!eligible.empty() && r.Chance(seed_chance)) {
+      const size_t n =
+          (eligible.size() > 1 && r.Coin()) ? size_t{2} : size_t{1};
+      seeded_imports.reserve(n);
+      for (size_t i = 0; i < n; ++i) {
+        seeded_imports.push_back(eligible[r.Index(eligible.size())]);
+      }
+    }
+  }
+  WasmModule m = RandomWasmModule(r, seeded_imports);
 
   // Build `Uint8Array` with the WebAssembly module bytes.
   Expression* arr = mk::WasmBytes(t, std::move(m.bytes));

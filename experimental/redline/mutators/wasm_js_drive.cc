@@ -51,7 +51,7 @@ using wasm_drive::RuntimeImportOptions;
 using wasm_drive::TargetBinding;
 using wasm_drive::WasmProgramLimits;
 
-constexpr size_t kNumDriveModes = 11;
+constexpr size_t kNumDriveModes = 12;
 
 // Mode weights.
 REDLINE_TUNABLE(kOptCallerWeight, "mutators.WasmJsDrive.opt_caller_weight", 1.0,
@@ -87,6 +87,9 @@ REDLINE_TUNABLE(kDebuggerProfilerWeight,
 REDLINE_TUNABLE(kJsInlineWeight, "mutators.WasmJsDrive.js_inline_weight", 0.0,
                 0.0, 100.0,
                 "weight of the JS-to-Wasm and Wasm-to-JS inlining mode");
+REDLINE_TUNABLE(
+    kCrossLinkWeight, "mutators.WasmJsDrive.cross_link_weight", 0.0, 0.0, 100.0,
+    "weight of the cross-module Wasm and JS import-link drive mode");
 
 // General drive bounds and value synthesis tunables.
 REDLINE_TUNABLE(kMaxExports, "mutators.WasmJsDrive.max_exports", 6, 1, 16,
@@ -148,6 +151,7 @@ enum class DriveMode : uint8_t {
   kExceptionsAndStacks = 8,
   kDebuggerProfiler = 9,
   kJsInline = 10,
+  kCrossLink = 11,
 };
 
 const char* ModeName(DriveMode mode) {
@@ -174,6 +178,8 @@ const char* ModeName(DriveMode mode) {
       return "debugger-profiler";
     case DriveMode::kJsInline:
       return "js-inline";
+    case DriveMode::kCrossLink:
+      return "cross-link";
   }
   return "unknown";
 }
@@ -333,6 +339,7 @@ BuiltImportObject BuildRuntimeImports(DriveState& ds,
   ropts.match_well_known_imports =
       opts.match_well_known_imports && !opts.suspending;
   ropts.match_well_known_imports_chance = opts.match_well_known_imports_chance;
+  ropts.cross_link = opts.cross_link;
   return wasm_drive::BuildRuntimeImports(ds.b, ds.ValuePool(), compile_opts,
                                          ropts);
 }
@@ -836,11 +843,47 @@ bool WasmJsDriveMutator::Mutate(Builder& b, MutationContext& ctx) {
 
   std::shared_ptr<const wasm::ModuleAnalysis> analysis;
   TargetBinding binding;
+  CompileOptionsInfo compile_opts;
+  std::array<double, kNumDriveModes> raw_weights{};
+  double total_weight = 0.0;
   for (size_t idx : order) {
     auto* lit = candidates[idx]->Cast<WasmBytesLiteral>();
     std::shared_ptr<const wasm::ModuleAnalysis> a =
         wasm::AnalyzeModule(lit->bytes);
     if (a == nullptr) {
+      continue;
+    }
+    const CompileOptionsInfo cand_compile_opts = DetectCompileOptions(*a);
+    const bool has_func_exports =
+        std::ranges::any_of(a->exports, [](const wasm::ExportInfo& exp) {
+          return exp.kind == wasm::ImportExportKind::kFunction;
+        });
+    const bool has_runtime_func_imports =
+        std::ranges::any_of(a->imports, [&](const wasm::ImportInfo& imp) {
+          return imp.kind == wasm::ImportExportKind::kFunction &&
+                 !cand_compile_opts.IsCompileTimeImport(imp, *a);
+        });
+    const std::array<double, kNumDriveModes> cand_raw_weights = {
+        has_func_exports ? kOptCallerWeight() : 0.0,
+        has_func_exports ? kTierDriveWeight() : 0.0,
+        kMultiInstanceWeight(),
+        kCompilePathsWeight(),
+        has_func_exports ? kJspiWeight() : 0.0,
+        kWorkerThreadsWeight(),
+        kMemoryLifecycleWeight(),
+        kModuleLifecycleWeight(),
+        kExceptionsStacksWeight() * (has_func_exports ? 1.0 : 0.0),
+        kDebuggerProfilerWeight(),
+        kJsInlineWeight(),
+        has_runtime_func_imports ? kCrossLinkWeight() : 0.0,
+    };
+    double cand_total = 0.0;
+    for (double w : cand_raw_weights) {
+      if (w > 0.0) {
+        cand_total += w;
+      }
+    }
+    if (cand_total <= 0.0) {
       continue;
     }
     TargetBinding cand;
@@ -850,41 +893,20 @@ bool WasmJsDriveMutator::Mutate(Builder& b, MutationContext& ctx) {
     }
     analysis = std::move(a);
     binding = cand;
+    compile_opts = cand_compile_opts;
+    raw_weights = cand_raw_weights;
+    total_weight = cand_total;
     break;
   }
-  if (analysis == nullptr) {
+  if (analysis == nullptr || total_weight <= 0.0) {
     return false;
   }
 
-  const CompileOptionsInfo compile_opts = DetectCompileOptions(*analysis);
-  const bool has_func_exports =
-      std::ranges::any_of(analysis->exports, [](const wasm::ExportInfo& exp) {
-        return exp.kind == wasm::ImportExportKind::kFunction;
-      });
-
-  const std::array<double, kNumDriveModes> raw_weights = {
-      has_func_exports ? kOptCallerWeight() : 0.0,
-      has_func_exports ? kTierDriveWeight() : 0.0,
-      kMultiInstanceWeight(),
-      kCompilePathsWeight(),
-      has_func_exports ? kJspiWeight() : 0.0,
-      kWorkerThreadsWeight(),
-      kMemoryLifecycleWeight(),
-      kModuleLifecycleWeight(),
-      kExceptionsStacksWeight() * (has_func_exports ? 1.0 : 0.0),
-      kDebuggerProfilerWeight(),
-      kJsInlineWeight(),
-  };
-  double total_weight = 0.0;
   std::vector<double> weights(kNumDriveModes, 0.0);
   for (size_t i = 0; i < kNumDriveModes; ++i) {
     if (raw_weights[i] > 0.0) {
       weights[i] = raw_weights[i];
-      total_weight += raw_weights[i];
     }
-  }
-  if (total_weight <= 0.0) {
-    return false;
   }
 
   const std::vector<double>& numbers = wasm::InterestingNumbers(ctx.env);
@@ -953,6 +975,10 @@ bool WasmJsDriveMutator::Mutate(Builder& b, MutationContext& ctx) {
       case DriveMode::kJsInline:
         ok = wasm_js_drive::EmitJsInlineMode(ds, binding, compile_opts,
                                              &emitted, &detail);
+        break;
+      case DriveMode::kCrossLink:
+        ok = wasm_js_drive::EmitCrossLinkMode(ds, binding, compile_opts,
+                                              &emitted, &detail);
         break;
     }
     if (!ok || emitted.empty()) {

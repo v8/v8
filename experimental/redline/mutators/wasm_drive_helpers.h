@@ -10,6 +10,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -73,6 +74,36 @@ struct CapturedRef {
   wasm::ValueType type;
 };
 
+// Candidate exported Wasm function usable for cross-module `kWasmToWasm`
+// import wiring.
+struct CrossLinkWasmProvider {
+  uint32_t canonical_id = 0;
+  // Type canonicalizer epoch for `canonical_id`.
+  uint64_t epoch = 0;
+  // Variable holding a direct function alias or an exports object.
+  std::string var_name;
+  // Non-empty when `var_name` is an exports object rather than a function.
+  std::string export_name;
+  bool is_alias = false;
+};
+
+// Options enabling cross-module Wasm linking, scope JS function forwarding,
+// V8 callable shapes, and evil import stubs in `BuildRuntimeImports`.
+struct CrossLinkOptions {
+  bool enabled = false;
+  std::vector<CrossLinkWasmProvider> wasm_providers;
+  std::vector<std::string_view> visible_js_funcs;
+  std::string_view grow_memory_var;
+  std::string_view grow_table_var;
+  double wasm_to_wasm_chance = 0.75;
+  double js_func_chance = 0.65;
+  double callable_shape_chance = 0.45;
+  double evil_import_chance = 0.45;
+  int max_depth = 2;
+  int call_budget = 32;
+  int* remaining_helper_modules = nullptr;
+};
+
 struct RuntimeImportOptions {
   bool suspending = false;
   bool reentrant = false;
@@ -94,6 +125,7 @@ struct RuntimeImportOptions {
   bool trigger_profiler_sample = false;
   bool match_well_known_imports = false;
   double match_well_known_imports_chance = 0.75;
+  const CrossLinkOptions* cross_link = nullptr;
 };
 
 struct SharedResourceBinding {
@@ -184,6 +216,22 @@ void EmitFreshInstance(Builder& b, std::string_view bytes_var,
 
 std::string_view MakeSafeExportsVar(Builder& b, std::string_view raw_var,
                                     std::vector<fast::Statement*>* out);
+
+// Matches defined Wasm exports in `m1_bytes` against runtime function import
+// signatures of `*m2_analysis` by exact `canonical_id` in one epoch.
+// Re-analyzes an older `ModuleAnalysis` once on epoch mismatch.
+bool MatchWasmProvidersWithEpochCheck(
+    std::span<const uint8_t> m1_bytes,
+    std::shared_ptr<const wasm::ModuleAnalysis>* m1_analysis,
+    std::span<const uint8_t> m2_bytes,
+    std::shared_ptr<const wasm::ModuleAnalysis>* m2_analysis,
+    std::string_view exports_var_fallback,
+    std::vector<CrossLinkWasmProvider>* out, bool* did_reanalyze = nullptr);
+
+// Encodes a minimal spec-valid Wasm module that imports function 0 `"r"."f"`
+// with `sig` and exports it as `"f"`.
+bool BuildReexportHelperWasm(const wasm::FunctionSigInfo& sig,
+                             std::vector<uint8_t>* out);
 
 }  // namespace wasm_drive
 }  // namespace redline

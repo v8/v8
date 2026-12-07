@@ -10,8 +10,11 @@
 #include <vector>
 
 #include "experimental/redline/core/random.h"
+#include "experimental/redline/wasm/typing.h"
 
 namespace redline {
+
+struct GenContext;
 
 // Value type kinds of generated Wasm modules with their binary encodings.
 enum class WasmType : uint8_t {
@@ -145,10 +148,19 @@ struct WasmModule {
   std::vector<uint32_t> array_types;
 };
 
+// Returns the tunable probability to seed imports from visible module exports.
+double WasmSeedImportsFromExportsChance();
+
+// Collects distinct standalone function export signatures from visible Wasm
+// modules in `ctx`.
+std::vector<wasm::FunctionSigInfo> CollectVisibleStandaloneWasmExportSigs(
+    const GenContext& ctx);
+
 // Builds a spec-valid WebAssembly module with MVP features, memory64,
 // multi-memory, shared memory atomics, bulk memory, WasmGC types and
 // instructions, SIMD, `try_table` exception handling, and JSPI metadata.
-WasmModule RandomWasmModule(Random& r);
+WasmModule RandomWasmModule(
+    Random& r, const std::vector<WasmSignature>& seeded_imports = {});
 
 }  // namespace redline
 

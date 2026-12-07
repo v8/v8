@@ -9,9 +9,13 @@
 
 namespace redline {
 
-// Offline checks for `V8WasmModule` and `wasm/v8_random_module.h`.
-// Runs before `RunSelectionChecks`, while `NativeModuleCount() == 0`.
+class ScriptRunner;
+
+// Offline and d8 checks for `V8WasmModule` and `wasm/v8_random_module.h`.
+// Offline checks run before `RunSelectionChecks`, while
+// `NativeModuleCount() == 0`.
 void RunV8WasmGenChecks(Checker* checker);
+void RunV8WasmGenExecutionChecks(Checker* checker, ScriptRunner* runner);
 
 }  // namespace redline
 

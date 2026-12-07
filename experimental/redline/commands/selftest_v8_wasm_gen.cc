@@ -20,17 +20,22 @@
 
 #include "experimental/redline/base/log.h"
 #include "experimental/redline/base/v8_runtime.h"
+#include "experimental/redline/commands/selftest_wasm_helpers.h"
 #include "experimental/redline/core/builder.h"
 #include "experimental/redline/core/environment.h"
 #include "experimental/redline/core/program.h"
 #include "experimental/redline/core/random.h"
 #include "experimental/redline/core/tunable.h"
 #include "experimental/redline/engine/config.h"
+#include "experimental/redline/exec/runner.h"
 #include "experimental/redline/fast/ast.h"
 #include "experimental/redline/fast/ast_visit.h"
+#include "experimental/redline/fast/parser.h"
 #include "experimental/redline/fast/printer.h"
 #include "experimental/redline/fast/tree.h"
 #include "experimental/redline/generators/generator.h"
+#include "experimental/redline/generators/wasm_module.h"
+#include "experimental/redline/mutators/mutator.h"
 #include "experimental/redline/wasm/typing.h"
 #include "experimental/redline/wasm/v8_random_module.h"
 
@@ -683,7 +688,383 @@ void RunV8WasmGenChecks(Checker* checker) {
                      init_exports_ok));
   }
 
+  // `generators.WasmModule.seed_imports_from_exports_chance` defaults to 0.0
+  // and seeds exact `canonical_id` imports from visible exports when enabled.
+  {
+    reg.Reset();
+    const Tunable* seed_t =
+        reg.Find("generators.WasmModule.seed_imports_from_exports_chance");
+    const double def_chance = seed_t != nullptr ? (*seed_t)() : -1.0;
+
+    // Provider M1 exporting `"f_num"` `(i32, i64) -> (f64)` and `"f_ref"`
+    // `(i32, externref) -> (i32)`.
+    // clang-format off
+    const std::vector<uint8_t> m1_bytes = {
+        0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+        // Type section: 2 standalone function signatures.
+        0x01, 0x0d, 0x02,
+        0x60, 0x02, 0x7f, 0x7e, 0x01, 0x7c,
+        0x60, 0x02, 0x7f, 0x6f, 0x01, 0x7f,
+        // Function section: func 0 (type 0), func 1 (type 1).
+        0x03, 0x03, 0x02, 0x00, 0x01,
+        // Export section: `"f_num"` -> 0, `"f_ref"` -> 1.
+        0x07, 0x11, 0x02,
+        0x05, 'f', '_', 'n', 'u', 'm', 0x00, 0x00,
+        0x05, 'f', '_', 'r', 'e', 'f', 0x00, 0x01,
+        // Code section: f0 pushes `0.0`, f1 pushes `local.get 0`.
+        0x0a, 0x12, 0x02,
+        0x0b, 0x00, 0x44, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0b,
+        0x04, 0x00, 0x20, 0x00, 0x0b,
+    };
+    // clang-format on
+    std::string err;
+    auto m1_analysis = wasm::AnalyzeModule(m1_bytes);
+    std::string m1_src = "const b0 = new Uint8Array([";
+    for (size_t i = 0; i < m1_bytes.size(); ++i) {
+      if (i > 0) m1_src += ", ";
+      m1_src += std::to_string(m1_bytes[i]);
+    }
+    m1_src += "]);\n";
+
+    auto has_exact_canon_match = [&](const wasm::ModuleAnalysis& a1,
+                                     const wasm::ModuleAnalysis& a2) -> bool {
+      if (a1.epoch() != a2.epoch()) {
+        return false;
+      }
+      for (const wasm::ImportInfo& imp : a2.imports) {
+        if (imp.kind != wasm::ImportExportKind::kFunction ||
+            imp.index >= a2.function_sig_indices.size()) {
+          continue;
+        }
+        const uint32_t s2 = a2.function_sig_indices[imp.index];
+        if (s2 >= a2.types.size()) continue;
+        const uint32_t cid2 = a2.types[s2].canonical_id;
+        for (const wasm::ExportInfo& exp : a1.exports) {
+          if (exp.kind != wasm::ImportExportKind::kFunction ||
+              exp.index >= a1.function_sig_indices.size()) {
+            continue;
+          }
+          const uint32_t s1 = a1.function_sig_indices[exp.index];
+          if (s1 < a1.types.size() && a1.types[s1].canonical_id == cid2) {
+            return true;
+          }
+        }
+      }
+      return false;
+    };
+
+    auto run_gen_once = [&](const char* gen_name, uint64_t rseed,
+                            std::string* out_src,
+                            std::vector<uint8_t>* m2_bytes_out) -> bool {
+      fast::ParseError perr;
+      auto tree =
+          fast::Parser::ParseScript(m1_src, fast::ParseOptions{}, &perr);
+      if (tree == nullptr) return false;
+      Random lrng(rseed);
+      Builder b(tree.get(), &lrng, &env);
+      const auto slots = b.InsertionSlots();
+      if (slots.empty()) return false;
+      GenContext ctx = MakeGenContext(b, slots.back(), *generators, env);
+      std::vector<fast::Statement*> stmts;
+      Generator* g = generators->Find(gen_name);
+      if (g == nullptr || !g->Generate(ctx, &stmts) || stmts.empty()) {
+        return false;
+      }
+      b.InsertAll(slots.back(), stmts);
+      *out_src = fast::Print(tree->root());
+      std::string verr;
+      if (!syntax.Accepts(*out_src, &verr)) return false;
+      auto lits = CollectWasmBytes(tree->root());
+      if (lits.size() < 2) return false;
+      *m2_bytes_out = lits.back();
+      return true;
+    };
+
+    // Baseline unchanged at default 0.0 after toggle + Reset().
+    std::string base_wm;
+    std::string reset_wm;
+    std::vector<uint8_t> dummy_bytes;
+    bool seed_det_ok = run_gen_once("WasmModule", 77, &base_wm, &dummy_bytes);
+    reg.Set("generators.WasmModule.seed_imports_from_exports_chance", 1.0,
+            &err);
+    reg.Reset();
+    seed_det_ok = seed_det_ok &&
+                  run_gen_once("WasmModule", 77, &reset_wm, &dummy_bytes) &&
+                  base_wm == reset_wm;
+
+    // Seeded `WasmModule` and `V8WasmModule` match `M1` `canonical_id` and
+    // emit valid modules.
+    bool wm_ok = false;
+    bool v8_ok = false;
+    if (m1_analysis != nullptr) {
+      reg.Reset();
+      reg.Set("generators.WasmModule.seed_imports_from_exports_chance", 1.0,
+              &err);
+      std::string src;
+      std::vector<uint8_t> m2b;
+      if (run_gen_once("WasmModule", 101, &src, &m2b)) {
+        auto m1_cur = wasm::AnalyzeModule(m1_bytes);
+        auto m2_cur = wasm::AnalyzeModule(m2b);
+        wm_ok = m1_cur != nullptr && m2_cur != nullptr &&
+                has_exact_canon_match(*m1_cur, *m2_cur);
+      }
+
+      reg.Set("generators.V8WasmModule.init_expr_chance", 0.0, &err);
+      reg.Set("generators.V8WasmModule.deopt_chance", 0.0, &err);
+      reg.Set("generators.V8WasmModule.revec_chance", 0.0, &err);
+      for (uint64_t s = 1; s <= 5 && !v8_ok; ++s) {
+        if (run_gen_once("V8WasmModule", s, &src, &m2b)) {
+          auto m1_cur = wasm::AnalyzeModule(m1_bytes);
+          auto m2_cur = wasm::AnalyzeModule(m2b);
+          if (m1_cur != nullptr && m2_cur != nullptr &&
+              has_exact_canon_match(*m1_cur, *m2_cur)) {
+            v8_ok = true;
+          }
+        }
+      }
+      reg.Reset();
+    }
+
+    checker->Check(
+        "Wasm import seeding: default 0 keeps baseline, seeded WasmModule and "
+        "V8WasmModule match canonical_id",
+        def_chance == 0.0 && seed_det_ok && wm_ok && v8_ok,
+        StringPrintf("def=%.2f det=%d wm=%d v8=%d", def_chance,
+                     seed_det_ok ? 1 : 0, wm_ok ? 1 : 0, v8_ok ? 1 : 0));
+  }
+
+  // Retry seeded WasmGC modules up to 4 times when V8 binds an import into a
+  // multi-type group.
+  {
+    reg.Reset();
+    const Tunable* retry_t =
+        reg.Find("generators.V8WasmModule.max_seeded_type_retries");
+    const double def_retry = retry_t != nullptr ? (*retry_t)() : -1.0;
+
+    std::vector<uint8_t> m1_main = BuildWasmModuleHeader();
+    AppendWasmSection(&m1_main, 1,
+                      {0x01, 0x60, 0x03, 0x7f, 0x7f, 0x7f, 0x01, 0x7f});
+    AppendWasmSection(&m1_main, 3, {0x01, 0x00});
+    AppendWasmSection(&m1_main, 7,
+                      {0x01, 0x06, 'f', '_', 'm', 'a', 'i', 'n', 0x00, 0x00});
+    AppendWasmSection(&m1_main, 10, {0x01, 0x04, 0x00, 0x20, 0x00, 0x0b});
+    std::string m1_src = FormatWasmBytesProgram(m1_main, "b0", ", ");
+
+    auto gen_seeded_m2 = [&](uint64_t rseed, double retries,
+                             std::shared_ptr<const wasm::ModuleAnalysis>* a_m1,
+                             std::shared_ptr<const wasm::ModuleAnalysis>* a_m2,
+                             bool* all_standalone, bool* canon_match) -> bool {
+      std::string err;
+      if (!ApplyTunables(
+              {{"generators.WasmModule.seed_imports_from_exports_chance", 1.0},
+               {"generators.V8WasmModule.init_expr_chance", 0.0},
+               {"generators.V8WasmModule.deopt_chance", 0.0},
+               {"generators.V8WasmModule.revec_chance", 0.0},
+               {"generators.V8WasmModule.mvp_weight", 0.0},
+               {"generators.V8WasmModule.simd_weight", 0.0},
+               {"generators.V8WasmModule.wasmgc_weight", 1.0},
+               {"generators.V8WasmModule.all_weight", 0.0},
+               {"generators.V8WasmModule.max_imports", 1.0},
+               {"generators.V8WasmModule.max_seeded_type_retries", retries}},
+              &err)) {
+        return false;
+      }
+      fast::ParseError perr;
+      auto tree =
+          fast::Parser::ParseScript(m1_src, fast::ParseOptions{}, &perr);
+      if (tree == nullptr) {
+        return false;
+      }
+      Random lrng(rseed);
+      Builder b(tree.get(), &lrng, &env);
+      const auto slots = b.InsertionSlots();
+      if (slots.empty()) {
+        return false;
+      }
+      GenContext ctx = MakeGenContext(b, slots.back(), *generators, env);
+      std::vector<fast::Statement*> stmts;
+      if (!gen->Generate(ctx, &stmts) || stmts.empty()) {
+        return false;
+      }
+      b.InsertAll(slots.back(), stmts);
+      auto lits = CollectWasmBytes(tree->root());
+      if (lits.size() < 2) {
+        return false;
+      }
+      *a_m1 = wasm::AnalyzeModule(m1_main);
+      *a_m2 = wasm::AnalyzeModule(lits.back());
+      if (*a_m1 == nullptr || *a_m2 == nullptr ||
+          (*a_m1)->epoch() != (*a_m2)->epoch()) {
+        return false;
+      }
+      const uint32_t m1_cid = (*a_m1)->types[0].canonical_id;
+      bool saw_runtime = false;
+      *all_standalone = true;
+      *canon_match = false;
+      for (const wasm::ImportInfo& imp : (*a_m2)->imports) {
+        if (imp.kind != wasm::ImportExportKind::kFunction ||
+            imp.builtin_kind != wasm::BuiltinImportKind::kNone) {
+          continue;
+        }
+        saw_runtime = true;
+        const uint32_t sig_idx = (*a_m2)->function_sig_indices[imp.index];
+        if (!(*a_m2)->IsStandaloneFinalFuncType(sig_idx)) {
+          *all_standalone = false;
+        }
+        if (sig_idx < (*a_m2)->types.size() &&
+            (*a_m2)->types[sig_idx].canonical_id == m1_cid) {
+          *canon_match = true;
+        }
+      }
+      return saw_runtime;
+    };
+
+    bool found_multi_rec_seed = false;
+    bool retry_fixed_ok = false;
+    uint64_t bad_seed = 0;
+    for (uint64_t s = 1; s <= 40; ++s) {
+      std::shared_ptr<const wasm::ModuleAnalysis> a1;
+      std::shared_ptr<const wasm::ModuleAnalysis> a2;
+      bool standalone0 = false;
+      bool match0 = false;
+      if (!gen_seeded_m2(s, 0.0, &a1, &a2, &standalone0, &match0)) {
+        continue;
+      }
+      if (!standalone0) {
+        found_multi_rec_seed = true;
+        bad_seed = s;
+        bool standalone4 = false;
+        bool match4 = false;
+        if (gen_seeded_m2(s, 4.0, &a1, &a2, &standalone4, &match4) &&
+            standalone4 && match4) {
+          retry_fixed_ok = true;
+          break;
+        }
+      }
+    }
+    checker->Check(
+        "V8WasmModule: seeded GC rec-group retry restores standalone import "
+        "type",
+        def_retry == 4.0 && found_multi_rec_seed && retry_fixed_ok,
+        StringPrintf("def=%.1f found_bad=%d seed=%llu fixed=%d", def_retry,
+                     found_multi_rec_seed ? 1 : 0,
+                     static_cast<unsigned long long>(bad_seed),
+                     retry_fixed_ok ? 1 : 0));
+  }
+
   reg.Reset();
+}
+
+void RunV8WasmGenExecutionChecks(Checker* checker, ScriptRunner* runner) {
+  if (runner == nullptr || !wasm::HasV8RandomModuleGenerator()) {
+    return;
+  }
+  const Environment& env = Environment::Default();
+  std::unique_ptr<GeneratorSet> generators = GeneratorSet::CreateDefault();
+  std::unique_ptr<MutatorSet> mutators = MutatorSet::CreateDefault();
+  Generator* gen =
+      generators != nullptr ? generators->Find("V8WasmModule") : nullptr;
+  Mutator* drive =
+      mutators != nullptr ? mutators->Find("WasmJsDrive") : nullptr;
+  if (!checker->Check("V8WasmModule d8: generator and WasmJsDrive available",
+                      gen != nullptr && drive != nullptr)) {
+    return;
+  }
+
+  ScopedTunableRestore restore;
+  bool cross_exec_ok = false;
+  std::string cross_msg;
+  const bool weights_ok =
+      restore.Set("generators.WasmModule.seed_imports_from_exports_chance",
+                  1.0) &&
+      restore.Set("generators.V8WasmModule.init_expr_chance", 0.0) &&
+      restore.Set("generators.V8WasmModule.deopt_chance", 0.0) &&
+      restore.Set("generators.V8WasmModule.revec_chance", 0.0) &&
+      restore.Set("generators.V8WasmModule.import_chance", 1.0) &&
+      restore.Set("generators.V8WasmModule.mvp_weight", 0.0) &&
+      restore.Set("generators.V8WasmModule.simd_weight", 0.0) &&
+      restore.Set("generators.V8WasmModule.wasmgc_weight", 1.0) &&
+      restore.Set("generators.V8WasmModule.all_weight", 0.0) &&
+      restore.Set("generators.V8WasmModule.max_imports", 1.0) &&
+      restore.Set("mutators.WasmJsDrive.opt_caller_weight", 0.0) &&
+      restore.Set("mutators.WasmJsDrive.tier_drive_weight", 0.0) &&
+      restore.Set("mutators.WasmJsDrive.multi_instance_weight", 0.0) &&
+      restore.Set("mutators.WasmJsDrive.compile_paths_weight", 0.0) &&
+      restore.Set("mutators.WasmJsDrive.jspi_weight", 0.0) &&
+      restore.Set("mutators.WasmJsDrive.worker_threads_weight", 0.0) &&
+      restore.Set("mutators.WasmJsDrive.memory_lifecycle_weight", 0.0) &&
+      restore.Set("mutators.WasmJsDrive.module_lifecycle_weight", 0.0) &&
+      restore.Set("mutators.WasmJsDrive.exceptions_stacks_weight", 0.0) &&
+      restore.Set("mutators.WasmJsDrive.debugger_profiler_weight", 0.0) &&
+      restore.Set("mutators.WasmJsDrive.js_inline_weight", 0.0) &&
+      restore.Set("mutators.WasmJsDrive.cross_link_weight", 1.0) &&
+      restore.Set("mutators.WasmJsDrive.cross_link_wasm_to_wasm_chance", 1.0) &&
+      restore.Set("mutators.WasmJsDrive.cross_link_js_func_chance", 0.0) &&
+      restore.Set("mutators.WasmJsDrive.cross_link_callable_shape_chance",
+                  0.0) &&
+      restore.Set("mutators.WasmJsDrive.evil_import_chance", 0.0);
+  if (weights_ok) {
+    std::vector<uint8_t> m1 = BuildWasmModuleHeader();
+    AppendWasmSection(&m1, 1, {0x01, 0x60, 0x03, 0x7f, 0x7f, 0x7f, 0x01, 0x7f});
+    AppendWasmSection(&m1, 3, {0x01, 0x00});
+    AppendWasmSection(&m1, 7,
+                      {0x01, 0x06, 'f', '_', 'm', 'a', 'i', 'n', 0x00, 0x00});
+    AppendWasmSection(&m1, 10,
+                      {0x01, 0x08, 0x00, 0x20, 0x00, 0x20, 0x01, 0x6a, 0x0b});
+    const std::string m1_src = FormatWasmBytesProgram(m1, "b0", ", ");
+    std::shared_ptr<Program> p1 = ParseSelftestProgram(m1_src, &cross_msg);
+    if (p1 != nullptr) {
+      drive->SetNatives(false);
+      for (uint64_t gs = 1; gs <= 20 && !cross_exec_ok; ++gs) {
+        auto tree = p1->CopyTree();
+        Random lrng(gs);
+        Builder b(tree.get(), &lrng, &env);
+        const auto slots = b.InsertionSlots();
+        if (slots.empty()) {
+          continue;
+        }
+        GenContext ctx = MakeGenContext(b, slots.back(), *generators, env);
+        ctx.natives = false;
+        std::vector<fast::Statement*> stmts;
+        if (!gen->Generate(ctx, &stmts) || stmts.empty()) {
+          continue;
+        }
+        b.InsertAll(slots.back(), stmts);
+        const std::string mid_src = fast::Print(tree->root());
+        std::shared_ptr<Program> p2 = ParseSelftestProgram(mid_src, &cross_msg);
+        if (p2 == nullptr) {
+          continue;
+        }
+        for (uint64_t ds = 1; ds <= 16 && !cross_exec_ok; ++ds) {
+          Random drng(ds);
+          std::string detail;
+          auto driven = ApplyMutation(*drive, *p2, nullptr, drng, env,
+                                      *generators, 1, &detail);
+          if (driven == nullptr ||
+              detail.find("WasmJsDrive cross-link") == std::string::npos ||
+              detail.find("0 provider(s)") != std::string::npos) {
+            continue;
+          }
+          const std::string full_src = fast::Print(driven->root());
+          ScriptRunner::Result res;
+          if (runner->Run(full_src, &res, &cross_msg)) {
+            cross_exec_ok = res.execution.succeeded() &&
+                            full_src.find("wlk") != std::string::npos;
+            cross_msg = StringPrintf("gs=%llu ds=%llu outcome=%s detail=%s",
+                                     static_cast<unsigned long long>(gs),
+                                     static_cast<unsigned long long>(ds),
+                                     OutcomeName(res.execution.outcome),
+                                     detail.c_str());
+            break;
+          }
+        }
+      }
+      drive->SetNatives(true);
+    }
+  }
+  checker->Check(
+      "V8WasmModule d8: seeded WasmGC import and cross-link run cleanly",
+      cross_exec_ok, cross_msg);
 }
 
 }  // namespace redline

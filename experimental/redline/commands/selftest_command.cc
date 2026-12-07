@@ -8031,6 +8031,8 @@ int RunSelftest(const Flags& flags) {
   // has the same name as the map of `runner`, so stop `runner` first.
   RunWasmBuiltinsExecutionChecks(&checker, runner.get());
   RunWasmControlExecutionChecks(&checker, runner.get());
+  RunWasmJsDriveExecutionChecks(&checker, runner.get());
+  RunV8WasmGenExecutionChecks(&checker, runner.get());
   runner.reset();
   RunCrashReproCheck(&checker, target, fuzzilli_target);
   RunCrashOnDemandCheck(&checker, target, fuzzilli_target);

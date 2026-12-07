@@ -577,6 +577,19 @@ struct ModuleAnalysis {
     return fn != nullptr && fn->index == function_index ? fn : nullptr;
   }
 
+  // Returns true when `sig_index` names a single-type final non-shared
+  // function type with no supertype, including single-type `rec` groups.
+  bool IsStandaloneFinalFuncType(uint32_t sig_index) const {
+    if (sig_index >= types.size()) {
+      return false;
+    }
+    const TypeDefInfo& td = types[sig_index];
+    return td.kind == TypeDefKind::kFunction && td.is_final && !td.is_shared &&
+           td.supertype == TypeDefInfo::kNoSupertype &&
+           td.rec_group_index < rec_groups.size() &&
+           rec_groups[td.rec_group_index].count == 1;
+  }
+
   // Canonicalizer epoch in which V8 decoded this module.
   uint64_t epoch() const { return epoch_; }
 

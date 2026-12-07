@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -14,6 +16,7 @@
 #include "experimental/redline/core/ast_builder.h"
 #include "experimental/redline/fast/ast_visit.h"
 #include "experimental/redline/wasm/values.h"
+#include "experimental/redline/wasm/wire_edit.h"
 
 namespace redline {
 namespace wasm_drive {
@@ -1090,6 +1093,662 @@ Expression* MaybeBuildWellKnownImportExpr(Tree* t, Random& r,
   return nullptr;
 }
 
+bool IsJsCompatibleSig(const wasm::FunctionSigInfo& sig,
+                       const wasm::ModuleAnalysis& analysis) {
+  for (const wasm::ValueType& p : sig.params) {
+    if (!IsJsCompatibleValueType(p, analysis)) {
+      return false;
+    }
+  }
+  for (const wasm::ValueType& res : sig.results) {
+    if (!IsJsCompatibleValueType(res, analysis)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+void AppendSection(uint8_t id, const std::vector<uint8_t>& payload,
+                   std::vector<uint8_t>* out) {
+  out->push_back(id);
+  wasm::EncodeU32Leb(static_cast<uint32_t>(payload.size()), out);
+  out->insert(out->end(), payload.begin(), payload.end());
+}
+
+bool EncodeReexportValueType(const wasm::ValueType& vt,
+                             std::vector<uint8_t>* out) {
+  if (vt.shared || vt.exact || vt.IsIndexedRef()) {
+    return false;
+  }
+  using K = wasm::ValueTypeKind;
+  switch (vt.kind) {
+    case K::kI32:
+      out->push_back(0x7f);
+      return true;
+    case K::kI64:
+      out->push_back(0x7e);
+      return true;
+    case K::kF32:
+      out->push_back(0x7d);
+      return true;
+    case K::kF64:
+      out->push_back(0x7c);
+      return true;
+    default:
+      break;
+  }
+  uint8_t ht = 0;
+  switch (vt.kind) {
+    case K::kFuncRef:
+      ht = 0x70;
+      break;
+    case K::kExternRef:
+      ht = 0x6f;
+      break;
+    case K::kAnyRef:
+      ht = 0x6e;
+      break;
+    case K::kEqRef:
+      ht = 0x6d;
+      break;
+    case K::kI31Ref:
+      ht = 0x6c;
+      break;
+    case K::kStructRef:
+      ht = 0x6b;
+      break;
+    case K::kArrayRef:
+      ht = 0x6a;
+      break;
+    case K::kNoneRef:
+      ht = 0x71;
+      break;
+    case K::kNoExternRef:
+      ht = 0x72;
+      break;
+    case K::kNoFuncRef:
+      ht = 0x73;
+      break;
+    default:
+      return false;
+  }
+  if (!vt.nullable) {
+    out->push_back(0x64);
+  }
+  out->push_back(ht);
+  return true;
+}
+
+Expression* MakeBoundaryScalarExpr(Builder& b, const JsValuePool& pool,
+                                   const wasm::ValueType& vt,
+                                   bool finite_only) {
+  Tree* t = b.tree();
+  Random& r = b.rng();
+  using K = wasm::ValueTypeKind;
+  if (vt.kind == K::kI32) {
+    static constexpr double kI32Finite[] = {
+        0.0,          -0.0,          1.0,           -1.0,         1073741823.0,
+        1073741824.0, -1073741824.0, -1073741825.0, 2147483647.0, -2147483648.0,
+        4294967295.0, 4294967296.0,  1.5,           -1.5,
+    };
+    if (!finite_only) {
+      if (pool.natives && r.Index(10) == 0) {
+        return mk::Native(t, r.Coin() ? "GetHoleNaN" : "GetUndefinedNaN", {});
+      }
+      if (r.Index(5) == 0) {
+        const size_t k = r.Index(3);
+        if (k == 0) {
+          return MakeNum(t, std::numeric_limits<double>::quiet_NaN());
+        }
+        if (k == 1) {
+          return MakeNum(t, std::numeric_limits<double>::infinity());
+        }
+        return MakeNum(t, -std::numeric_limits<double>::infinity());
+      }
+    }
+    constexpr size_t n = sizeof(kI32Finite) / sizeof(kI32Finite[0]);
+    return MakeNum(t, kI32Finite[r.Index(n)]);
+  }
+  if (vt.kind == K::kI64) {
+    static constexpr int64_t kI64Signed[] = {
+        0,
+        1,
+        -1,
+        1073741823LL,
+        1073741824LL,
+        -1073741824LL,
+        -1073741825LL,
+        2147483647LL,
+        -2147483648LL,
+        9007199254740991LL,
+        9007199254740992LL,
+        std::numeric_limits<int64_t>::max(),
+        std::numeric_limits<int64_t>::min(),
+    };
+    static constexpr const char* kI64Unsigned[] = {
+        "4294967295",           "4294967296",           "9007199254740993",
+        "18446744073709551615", "18446744073709551616",
+    };
+    constexpr size_t ns = sizeof(kI64Signed) / sizeof(kI64Signed[0]);
+    constexpr size_t nu = sizeof(kI64Unsigned) / sizeof(kI64Unsigned[0]);
+    const size_t idx = r.Index(ns + nu);
+    if (idx < ns) {
+      return MakeI64(t, kI64Signed[idx]);
+    }
+    return mk::BigInt(t, kI64Unsigned[idx - ns]);
+  }
+  // `kF32` / `kF64` boundary float literals.
+  static constexpr double kFloatFinite[] = {
+      0.0,
+      -0.0,
+      1.5,
+      -1.5,
+      5e-324,
+      1.401298464324817e-45,
+      3.4028234663852886e38,
+      1.7976931348623157e308,
+  };
+  if (!finite_only) {
+    if (pool.natives && r.Index(10) == 0) {
+      return mk::Native(t, r.Coin() ? "GetHoleNaN" : "GetUndefinedNaN", {});
+    }
+    if (r.Index(4) == 0) {
+      const size_t k = r.Index(4);
+      if (k == 0) {
+        return MakeNum(t, std::numeric_limits<double>::quiet_NaN());
+      }
+      if (k == 1) {
+        return MakeNum(t, std::numeric_limits<double>::infinity());
+      }
+      if (k == 2) {
+        return MakeNum(t, -std::numeric_limits<double>::infinity());
+      }
+      return MakeNum(t, wasm::PickInterestingF64(r, pool.numbers));
+    }
+  }
+  constexpr size_t nf = sizeof(kFloatFinite) / sizeof(kFloatFinite[0]);
+  return MakeNum(t, kFloatFinite[r.Index(nf)]);
+}
+
+Expression* MakeEvilSingleResultExpr(Builder& b, const JsValuePool& pool,
+                                     const wasm::ValueType& res,
+                                     const CrossLinkOptions& cl,
+                                     std::string_view* depth_var,
+                                     std::string_view* budget_var,
+                                     std::vector<Statement*>* setup_stmts) {
+  Tree* t = b.tree();
+  Random& r = b.rng();
+  using K = wasm::ValueTypeKind;
+  if (res.IsRef()) {
+    // Tier 1 / Tier 3 boundary ref or mismatched value.
+    if (r.Index(10) == 0) {
+      if (r.Coin()) {
+        return mk::Call(t, mk::Id(t, "Symbol"), {});
+      }
+      return mk::Object(t, {});
+    }
+    if (res.nullable && r.Coin()) {
+      return mk::Null(t);
+    }
+    if (!res.nullable &&
+        (res.kind == K::kStructRef || res.kind == K::kArrayRef ||
+         res.kind == K::kFuncRef || res.kind == K::kIndexedRef)) {
+      return MakeDefaultJsResult(b, pool, res);
+    }
+    return MakeFreshJsRefArg(b, pool, res);
+  }
+
+  const bool is_num =
+      (res.kind == K::kI32 || res.kind == K::kF32 || res.kind == K::kF64);
+  const bool is_i64 = (res.kind == K::kI64);
+  if (!is_num && !is_i64) {
+    return MakeDefaultJsResult(b, pool, res);
+  }
+
+  // Pick tier across T1 (40%), T2 (20% for non-i64), T4 (30%), T3 (10%).
+  const size_t roll = r.Index(10);
+  if (roll < 4) {
+    return MakeBoundaryScalarExpr(b, pool, res, /*finite_only=*/false);
+  }
+  if (roll < 6 && is_num) {
+    // Tier 2 representation variant: native HeapNumber or JS double box.
+    Expression* val =
+        MakeBoundaryScalarExpr(b, pool, res, /*finite_only=*/true);
+    if (pool.natives && r.Coin()) {
+      return mk::Native(t, "AllocateHeapNumberWithValue", {val});
+    }
+    std::string_view wo = b.FreshName("wo");
+    Expression* box_arrow = mk::ArrowExpr(
+        t, {wo},
+        mk::Seq(t, {mk::Assign(t, mk::Member(t, mk::Id(t, wo), "x"),
+                               mk::Num(t, 1.5)),
+                    mk::Assign(t, mk::Member(t, mk::Id(t, wo), "x"), val),
+                    mk::Member(t, mk::Id(t, wo), "x")}));
+    return mk::Call(t, box_arrow, {mk::Object(t, {})});
+  }
+  if (roll < 9) {
+    // Tier 4 coercion object with bounded side effects on memory, table, or GC.
+    std::vector<Statement*> side_effects;
+    if (!cl.grow_memory_var.empty() && r.Coin()) {
+      side_effects.push_back(mk::If(
+          t, mk::Id(t, cl.grow_memory_var),
+          mk::Block(t, {mk::ExprStmt(
+                           t, mk::CallMethod(t, mk::Id(t, cl.grow_memory_var),
+                                             "grow", {mk::Num(t, 1)}))})));
+    }
+    if (!cl.grow_table_var.empty() && r.Coin()) {
+      side_effects.push_back(mk::If(
+          t, mk::Id(t, cl.grow_table_var),
+          mk::Block(t, {mk::ExprStmt(
+                           t, mk::CallMethod(t, mk::Id(t, cl.grow_table_var),
+                                             "grow", {mk::Num(t, 1)}))})));
+    }
+    if (r.Coin()) {
+      side_effects.push_back(MaybeGcStmt(b));
+    }
+    std::vector<Statement*> vo_body;
+    if (!side_effects.empty()) {
+      if (depth_var->empty()) {
+        *depth_var = b.FreshName("wdep");
+        setup_stmts->push_back(mk::Let(t, *depth_var, mk::Num(t, 0)));
+      }
+      if (budget_var->empty()) {
+        *budget_var = b.FreshName("wge");
+        setup_stmts->push_back(mk::Let(t, *budget_var, mk::Num(t, 0)));
+      }
+      const std::string_view dv = *depth_var;
+      const std::string_view bv = *budget_var;
+      const int max_depth = std::max(1, cl.max_depth);
+      Expression* guard = mk::Logical(
+          t, fast::LogicalOp::kAnd,
+          mk::Binary(t, BinaryOp::kLessThan, mk::Id(t, bv), mk::Num(t, 8.0)),
+          mk::Binary(t, BinaryOp::kLessThan, mk::Id(t, dv),
+                     mk::Num(t, static_cast<double>(max_depth))));
+      std::vector<Statement*> inc_dec;
+      inc_dec.push_back(mk::ExprStmt(
+          t, mk::Update(t, fast::UpdateOp::kIncrement, false, mk::Id(t, bv))));
+      inc_dec.push_back(mk::ExprStmt(
+          t, mk::Update(t, fast::UpdateOp::kIncrement, false, mk::Id(t, dv))));
+      std::vector<Statement*> dec_fin = {
+          mk::ExprStmt(t, mk::Update(t, fast::UpdateOp::kDecrement, false,
+                                     mk::Id(t, dv))),
+      };
+      inc_dec.push_back(
+          mk::Try(t, std::move(side_effects), b.FreshName("e"), {}, &dec_fin));
+      vo_body.push_back(mk::If(t, guard, mk::Block(t, std::move(inc_dec))));
+    }
+    vo_body.push_back(mk::Return(
+        t, MakeBoundaryScalarExpr(b, pool, res, /*finite_only=*/false)));
+    return mk::Object(
+        t, {mk::Method(t, "valueOf",
+                       mk::Function(t, "", {}, std::move(vo_body)))});
+  }
+  // Tier 3 mismatch return (throws `TypeError` on call, not `LinkError`).
+  const size_t m = r.Index(4);
+  if (m == 0) {
+    return mk::Id(t, "undefined");
+  }
+  if (m == 1) {
+    return mk::Call(t, mk::Id(t, "Symbol"), {});
+  }
+  if (m == 2) {
+    return mk::Str(t, "bad");
+  }
+  return mk::Object(t, {});
+}
+
+Expression* MakeEvilSigReturnExpr(Builder& b, const JsValuePool& pool,
+                                  const wasm::FunctionSigInfo& sig,
+                                  const CrossLinkOptions& cl,
+                                  std::string_view* depth_var,
+                                  std::string_view* budget_var,
+                                  std::vector<Statement*>* setup_stmts) {
+  Tree* t = b.tree();
+  if (sig.results.size() == 1) {
+    return MakeEvilSingleResultExpr(b, pool, sig.results[0], cl, depth_var,
+                                    budget_var, setup_stmts);
+  }
+  std::vector<Expression*> elems;
+  elems.reserve(sig.results.size());
+  for (const wasm::ValueType& rt : sig.results) {
+    elems.push_back(MakeEvilSingleResultExpr(b, pool, rt, cl, depth_var,
+                                             budget_var, setup_stmts));
+  }
+  return mk::Array(t, std::move(elems));
+}
+
+Expression* MakeDefaultSigReturnExpr(Builder& b, const JsValuePool& pool,
+                                     const wasm::FunctionSigInfo& sig) {
+  Tree* t = b.tree();
+  if (sig.results.size() == 1) {
+    return MakeDefaultJsResult(b, pool, sig.results[0]);
+  }
+  std::vector<Expression*> elems;
+  elems.reserve(sig.results.size());
+  for (const wasm::ValueType& rt : sig.results) {
+    elems.push_back(MakeDefaultJsResult(b, pool, rt));
+  }
+  return mk::Array(t, std::move(elems));
+}
+
+const char* PickCrossRealmScript(Random& r, const wasm::FunctionSigInfo& sig) {
+  if (sig.results.empty()) {
+    return "(function() {})";
+  }
+  if (sig.results.size() != 1) {
+    return nullptr;
+  }
+  const wasm::ValueType& rt = sig.results[0];
+  using K = wasm::ValueTypeKind;
+  if (rt.kind == K::kI32) {
+    return r.Pick({"(function() { return 0; })",
+                   "(function() { return 2147483647; })",
+                   "(function() { return -0; })"});
+  }
+  if (rt.kind == K::kI64) {
+    return r.Coin() ? "(function() { return 0n; })"
+                    : "(function() { return -1n; })";
+  }
+  if (rt.kind == K::kF32 || rt.kind == K::kF64) {
+    return r.Pick({"(function() { return 1.5; })",
+                   "(function() { return -0; })",
+                   "(function() { return NaN; })"});
+  }
+  if (rt.nullable) {
+    return "(function() { return null; })";
+  }
+  if (rt.kind == K::kExternRef || rt.kind == K::kStringRef ||
+      rt.kind == K::kExternString) {
+    return "(function() { return 'wasm'; })";
+  }
+  if (rt.kind == K::kAnyRef || rt.kind == K::kEqRef || rt.kind == K::kI31Ref) {
+    return "(function() { return 0; })";
+  }
+  return nullptr;
+}
+
+Expression* MaybeBuildCrossLinkFunctionImport(
+    Builder& b, const JsValuePool& pool, const wasm::FunctionSigInfo& sig,
+    uint32_t import_func_index, const CrossLinkOptions& cl,
+    std::string_view* depth_var, std::string_view* budget_var,
+    std::vector<Statement*>* setup_stmts) {
+  Tree* t = b.tree();
+  Random& r = b.rng();
+
+  const bool js_compat = IsJsCompatibleSig(sig, pool.analysis);
+
+  // Cascade (a): cross-module `kWasmToWasm` provider matched by exact
+  // `canonical_id` in the same epoch.
+  uint32_t sig_idx = UINT32_MAX;
+  uint32_t canon_id = UINT32_MAX;
+  if (import_func_index < pool.analysis.function_sig_indices.size()) {
+    sig_idx = pool.analysis.function_sig_indices[import_func_index];
+    if (sig_idx < pool.analysis.types.size()) {
+      canon_id = pool.analysis.types[sig_idx].canonical_id;
+    }
+  }
+  const uint64_t m2_epoch = pool.analysis.epoch();
+  std::vector<size_t> all_matches;
+  std::vector<size_t> alias_matches;
+  if (canon_id != UINT32_MAX) {
+    for (size_t i = 0; i < cl.wasm_providers.size(); ++i) {
+      if (cl.wasm_providers[i].canonical_id == canon_id &&
+          cl.wasm_providers[i].epoch == m2_epoch) {
+        all_matches.push_back(i);
+        if (cl.wasm_providers[i].is_alias) {
+          alias_matches.push_back(i);
+        }
+      }
+    }
+  }
+
+  auto build_fallback_stub = [&]() -> Expression* {
+    if (!js_compat) {
+      return mk::Arrow(t, {}, {});
+    }
+    std::vector<std::string_view> params;
+    params.reserve(sig.params.size());
+    for (size_t p = 0; p < sig.params.size(); ++p) {
+      params.push_back(b.FreshName("p"));
+    }
+    std::vector<Statement*> fbody;
+    if (!sig.results.empty()) {
+      fbody.push_back(mk::Return(t, MakeDefaultSigReturnExpr(b, pool, sig)));
+    }
+    return mk::Arrow(t, std::move(params), std::move(fbody));
+  };
+
+  if (!all_matches.empty() &&
+      (!js_compat || r.Chance(cl.wasm_to_wasm_chance))) {
+    const size_t picked =
+        (!alias_matches.empty() &&
+         (alias_matches.size() == all_matches.size() || r.Chance(0.8)))
+            ? alias_matches[r.Index(alias_matches.size())]
+            : all_matches[r.Index(all_matches.size())];
+    const CrossLinkWasmProvider& prov = cl.wasm_providers[picked];
+    // Read provider bindings inside `try` so hoisted snippets never throw TDZ
+    // `ReferenceError`.
+    std::string_view tmp = b.FreshName("wlk");
+    setup_stmts->push_back(mk::Let(t, tmp, mk::Id(t, "undefined")));
+    if (prov.export_name.empty()) {
+      setup_stmts->push_back(GuardedTry(
+          b, {mk::ExprStmt(
+                 t, mk::Assign(t, mk::Id(t, tmp), mk::Id(t, prov.var_name)))}));
+    } else {
+      Expression* is_obj = mk::Logical(
+          t, fast::LogicalOp::kAnd, mk::Id(t, prov.var_name),
+          mk::Binary(t, BinaryOp::kStrictEq,
+                     mk::Unary(t, UnaryOp::kTypeof, mk::Id(t, prov.var_name)),
+                     mk::Str(t, "object")));
+      Expression* safe_prop =
+          mk::Cond(t, is_obj, OwnPropAccess(t, prov.var_name, prov.export_name),
+                   mk::Id(t, "undefined"));
+      setup_stmts->push_back(GuardedTry(
+          b, {mk::ExprStmt(t, mk::Assign(t, mk::Id(t, tmp), safe_prop))}));
+    }
+    Expression* is_fn = mk::Binary(
+        t, BinaryOp::kStrictEq, mk::Unary(t, UnaryOp::kTypeof, mk::Id(t, tmp)),
+        mk::Str(t, "function"));
+    return mk::Cond(t, is_fn, mk::Id(t, tmp), build_fallback_stub());
+  }
+
+  // Skip JS-incompatible signatures cleanly when no `kWasmToWasm` provider
+  // matched.
+  if (!js_compat) {
+    return mk::Arrow(t, {}, {});
+  }
+
+  // Cascade (b) + (d): visible plain JS function (`fct2`) with depth guard, or
+  // direct JS stub with optional evil return/coercion object.
+  std::vector<std::string_view> params;
+  std::vector<Expression*> forward_args;
+  params.reserve(sig.params.size());
+  forward_args.reserve(sig.params.size());
+  for (size_t p = 0; p < sig.params.size(); ++p) {
+    std::string_view pn = b.FreshName("p");
+    params.push_back(pn);
+    forward_args.push_back(mk::Id(t, pn));
+  }
+
+  const bool use_evil = !sig.results.empty() && r.Chance(cl.evil_import_chance);
+  Expression* ret_expr = nullptr;
+  if (!sig.results.empty()) {
+    if (use_evil) {
+      ret_expr = MakeEvilSigReturnExpr(b, pool, sig, cl, depth_var, budget_var,
+                                       setup_stmts);
+    } else {
+      ret_expr = MakeDefaultSigReturnExpr(b, pool, sig);
+    }
+  }
+
+  std::vector<Statement*> fn_body;
+  if (!cl.visible_js_funcs.empty() && r.Chance(cl.js_func_chance)) {
+    std::string_view fct2 =
+        cl.visible_js_funcs[r.Index(cl.visible_js_funcs.size())];
+    const int max_depth = std::max(1, cl.max_depth);
+    const int call_budget = std::max(1, cl.call_budget);
+    auto global_int = [&](std::string_view prop) -> Expression* {
+      return mk::Binary(t, BinaryOp::kBitOr,
+                        mk::Member(t, mk::Id(t, "globalThis"), prop),
+                        mk::Num(t, 0));
+    };
+    Expression* cond = mk::Logical(
+        t, fast::LogicalOp::kAnd,
+        mk::Binary(t, BinaryOp::kStrictEq,
+                   mk::Unary(t, UnaryOp::kTypeof, mk::Id(t, fct2)),
+                   mk::Str(t, "function")),
+        mk::Logical(t, fast::LogicalOp::kAnd,
+                    mk::Binary(t, BinaryOp::kLessThan, global_int("wclDepth"),
+                               mk::Num(t, static_cast<double>(max_depth))),
+                    mk::Binary(t, BinaryOp::kLessThan, global_int("wclCalls"),
+                               mk::Num(t, static_cast<double>(call_budget)))));
+    std::string_view next_depth = b.FreshName("wnd");
+    std::string_view next_calls = b.FreshName("wnc");
+    Statement* write_counters = GuardedTry(
+        b, {
+               mk::ExprStmt(
+                   t, mk::Assign(
+                          t, mk::Member(t, mk::Id(t, "globalThis"), "wclDepth"),
+                          mk::Id(t, next_depth))),
+               mk::ExprStmt(
+                   t, mk::Assign(
+                          t, mk::Member(t, mk::Id(t, "globalThis"), "wclCalls"),
+                          mk::Id(t, next_calls))),
+           });
+    Expression* write_ok =
+        mk::Logical(t, fast::LogicalOp::kAnd,
+                    mk::Binary(t, BinaryOp::kStrictEq, global_int("wclDepth"),
+                               mk::Id(t, next_depth)),
+                    mk::Binary(t, BinaryOp::kStrictEq, global_int("wclCalls"),
+                               mk::Id(t, next_calls)));
+    Expression* dec_depth = mk::Cond(
+        t,
+        mk::Binary(t, BinaryOp::kGreaterThan, global_int("wclDepth"),
+                   mk::Num(t, 0)),
+        mk::Binary(t, BinaryOp::kSub, global_int("wclDepth"), mk::Num(t, 1)),
+        mk::Num(t, 0));
+    std::vector<Statement*> dec_fin = {
+        GuardedTry(
+            b, {mk::ExprStmt(
+                   t, mk::Assign(
+                          t, mk::Member(t, mk::Id(t, "globalThis"), "wclDepth"),
+                          dec_depth))}),
+    };
+    std::vector<Statement*> inner = {
+        mk::Const(t, next_depth,
+                  mk::Binary(t, BinaryOp::kAdd, global_int("wclDepth"),
+                             mk::Num(t, 1))),
+        mk::Const(t, next_calls,
+                  mk::Binary(t, BinaryOp::kAdd, global_int("wclCalls"),
+                             mk::Num(t, 1))),
+        write_counters,
+        mk::If(
+            t, write_ok,
+            mk::Block(
+                t, {mk::Try(t,
+                            {mk::Return(t, mk::Call(t, mk::Id(t, fct2),
+                                                    std::move(forward_args)))},
+                            b.FreshName("e"), {}, &dec_fin)})),
+    };
+    fn_body.push_back(mk::If(t, cond, mk::Block(t, std::move(inner))));
+  }
+  if (ret_expr != nullptr) {
+    fn_body.push_back(mk::Return(t, ret_expr));
+  }
+  Expression* inner_fn = mk::Arrow(t, std::move(params), std::move(fn_body));
+
+  // Cascade (c): V8 `ComputeKind` callable shapes.
+  if (!r.Chance(cl.callable_shape_chance)) {
+    return inner_fn;
+  }
+
+  enum class ShapeKind { kReexport, kProxy, kBound, kCrossRealm, kClass };
+  std::vector<ShapeKind> shapes = {ShapeKind::kProxy, ShapeKind::kBound};
+  std::vector<uint8_t> reexport_bytes;
+  if (cl.remaining_helper_modules != nullptr &&
+      *cl.remaining_helper_modules > 0 &&
+      pool.analysis.IsStandaloneFinalFuncType(sig_idx) &&
+      BuildReexportHelperWasm(sig, &reexport_bytes)) {
+    shapes.push_back(ShapeKind::kReexport);
+  }
+  const char* cross_realm_src = PickCrossRealmScript(r, sig);
+  if (cross_realm_src != nullptr) {
+    shapes.push_back(ShapeKind::kCrossRealm);
+  }
+  if (r.Index(5) == 0) {
+    shapes.push_back(ShapeKind::kClass);
+  }
+
+  const ShapeKind shape = shapes[r.Index(shapes.size())];
+  switch (shape) {
+    case ShapeKind::kProxy:
+      return mk::New(t, mk::Id(t, "Proxy"), {inner_fn, mk::Object(t, {})});
+    case ShapeKind::kBound:
+      return mk::CallMethod(t, inner_fn, "bind", {mk::Null(t)});
+    case ShapeKind::kClass:
+      return mk::Class(t, "", nullptr, {});
+    case ShapeKind::kReexport: {
+      *cl.remaining_helper_modules -= 1;
+      std::string_view wrx = b.FreshName("wrx");
+      std::string_view wrxm = b.FreshName("wrxm");
+      std::string_view wrxi = b.FreshName("wrxi");
+      setup_stmts->push_back(mk::Let(t, wrx, inner_fn));
+      Expression* helper_arr =
+          mk::New(t, mk::Id(t, "Uint8Array"),
+                  {mk::WasmBytes(t, std::move(reexport_bytes))});
+      Expression* mod_new = mk::New(
+          t, mk::Member(t, mk::Id(t, "WebAssembly"), "Module"), {helper_arr});
+      Expression* imp_arg = mk::Object(
+          t, {mk::Prop(t, "r",
+                       mk::Object(t, {mk::Prop(t, "f", mk::Id(t, wrx))}))});
+      Expression* inst_new =
+          mk::New(t, mk::Member(t, mk::Id(t, "WebAssembly"), "Instance"),
+                  {mk::Id(t, wrxm), imp_arg});
+      setup_stmts->push_back(GuardedTry(
+          b,
+          {mk::Const(t, wrxm, mod_new), mk::Const(t, wrxi, inst_new),
+           mk::ExprStmt(
+               t, mk::Assign(
+                      t, mk::Id(t, wrx),
+                      mk::Member(t, mk::Member(t, mk::Id(t, wrxi), "exports"),
+                                 "f")))}));
+      return mk::Id(t, wrx);
+    }
+    case ShapeKind::kCrossRealm: {
+      std::string_view wcr = b.FreshName("wcr");
+      std::string_view wr = b.FreshName("wr");
+      setup_stmts->push_back(mk::Let(t, wcr, inner_fn));
+      Expression* has_realm = mk::Logical(
+          t, fast::LogicalOp::kAnd,
+          mk::Binary(t, BinaryOp::kStrictEq,
+                     mk::Unary(t, UnaryOp::kTypeof, mk::Id(t, "Realm")),
+                     mk::Str(t, "object")),
+          mk::Logical(
+              t, fast::LogicalOp::kAnd, mk::Id(t, "Realm"),
+              mk::Binary(t, BinaryOp::kStrictEq,
+                         mk::Unary(t, UnaryOp::kTypeof,
+                                   mk::Member(t, mk::Id(t, "Realm"), "create")),
+                         mk::Str(t, "function"))));
+      setup_stmts->push_back(GuardedTry(
+          b,
+          {mk::If(t, has_realm,
+                  mk::Block(
+                      t, {mk::Const(t, wr,
+                                    mk::CallMethod(t, mk::Id(t, "Realm"),
+                                                   "create", {})),
+                          mk::ExprStmt(
+                              t, mk::Assign(
+                                     t, mk::Id(t, wcr),
+                                     mk::CallMethod(
+                                         t, mk::Id(t, "Realm"), "eval",
+                                         {mk::Id(t, wr),
+                                          mk::Str(t, cross_realm_src)})))}))}));
+      return mk::Id(t, wcr);
+    }
+  }
+  return inner_fn;
+}
+
 }  // namespace
 
 Expression* BindPrototypeCall(Tree* t, Expression* target) {
@@ -1123,6 +1782,8 @@ BuiltImportObject BuildRuntimeImports(Builder& b, const JsValuePool& pool,
   }
 
   std::string_view state_var;
+  std::string_view cross_depth_var;
+  std::string_view cross_budget_var;
   auto ensure_state = [&]() -> std::string_view {
     if (state_var.empty()) {
       state_var = b.FreshName("wcnt");
@@ -1146,6 +1807,12 @@ BuiltImportObject BuildRuntimeImports(Builder& b, const JsValuePool& pool,
         case wasm::ImportExportKind::kFunction: {
           const wasm::FunctionSigInfo& sig =
               pool.analysis.FunctionSig(imp.index);
+          if (opts.cross_link != nullptr && opts.cross_link->enabled) {
+            val_expr = MaybeBuildCrossLinkFunctionImport(
+                b, pool, sig, imp.index, *opts.cross_link, &cross_depth_var,
+                &cross_budget_var, &out.setup_stmts);
+            break;
+          }
           if (opts.match_well_known_imports &&
               r.Chance(opts.match_well_known_imports_chance)) {
             if (Expression* wki = MaybeBuildWellKnownImportExpr(t, r, sig)) {
@@ -1564,6 +2231,139 @@ std::string_view MakeSafeExportsVar(Builder& b, std::string_view raw_var,
       t, safe_var,
       mk::Cond(t, is_obj, mk::Id(t, raw_var), MakeNullProtoObject(t))));
   return safe_var;
+}
+
+bool MatchWasmProvidersWithEpochCheck(
+    std::span<const uint8_t> m1_bytes,
+    std::shared_ptr<const wasm::ModuleAnalysis>* m1_analysis,
+    std::span<const uint8_t> m2_bytes,
+    std::shared_ptr<const wasm::ModuleAnalysis>* m2_analysis,
+    std::string_view exports_var_fallback,
+    std::vector<CrossLinkWasmProvider>* out, bool* did_reanalyze) {
+  if (did_reanalyze != nullptr) {
+    *did_reanalyze = false;
+  }
+  if (m1_analysis == nullptr || m2_analysis == nullptr || out == nullptr) {
+    return false;
+  }
+  if (*m1_analysis == nullptr) {
+    *m1_analysis = wasm::AnalyzeModule(m1_bytes);
+    if (did_reanalyze != nullptr) {
+      *did_reanalyze = true;
+    }
+  }
+  if (*m2_analysis == nullptr) {
+    *m2_analysis = wasm::AnalyzeModule(m2_bytes);
+    if (did_reanalyze != nullptr) {
+      *did_reanalyze = true;
+    }
+  }
+  if (*m1_analysis == nullptr || *m2_analysis == nullptr) {
+    return false;
+  }
+  if ((*m1_analysis)->epoch() != (*m2_analysis)->epoch()) {
+    if (did_reanalyze != nullptr) {
+      *did_reanalyze = true;
+    }
+    if ((*m1_analysis)->epoch() < (*m2_analysis)->epoch()) {
+      *m1_analysis = wasm::AnalyzeModule(m1_bytes);
+    } else {
+      *m2_analysis = wasm::AnalyzeModule(m2_bytes);
+    }
+    if (*m1_analysis == nullptr || *m2_analysis == nullptr) {
+      return false;
+    }
+    if ((*m1_analysis)->epoch() != (*m2_analysis)->epoch()) {
+      *m1_analysis = wasm::AnalyzeModule(m1_bytes);
+      *m2_analysis = wasm::AnalyzeModule(m2_bytes);
+      if (*m1_analysis == nullptr || *m2_analysis == nullptr ||
+          (*m1_analysis)->epoch() != (*m2_analysis)->epoch()) {
+        return false;
+      }
+    }
+  }
+
+  std::vector<uint32_t> needed_ids;
+  for (const wasm::ImportInfo& imp : (*m2_analysis)->imports) {
+    if (imp.kind != wasm::ImportExportKind::kFunction ||
+        imp.index >= (*m2_analysis)->function_sig_indices.size()) {
+      continue;
+    }
+    const uint32_t sig_idx = (*m2_analysis)->function_sig_indices[imp.index];
+    if (sig_idx >= (*m2_analysis)->types.size() ||
+        (*m2_analysis)->types[sig_idx].kind != wasm::TypeDefKind::kFunction) {
+      continue;
+    }
+    needed_ids.push_back((*m2_analysis)->types[sig_idx].canonical_id);
+  }
+  if (needed_ids.empty()) {
+    return true;
+  }
+
+  for (const wasm::ExportInfo& exp : (*m1_analysis)->exports) {
+    if (exp.kind != wasm::ImportExportKind::kFunction ||
+        exp.index < (*m1_analysis)->num_imported_functions ||
+        exp.index >= (*m1_analysis)->function_sig_indices.size()) {
+      continue;
+    }
+    const uint32_t sig_idx = (*m1_analysis)->function_sig_indices[exp.index];
+    if (sig_idx >= (*m1_analysis)->types.size() ||
+        (*m1_analysis)->types[sig_idx].kind != wasm::TypeDefKind::kFunction) {
+      continue;
+    }
+    const uint32_t cid = (*m1_analysis)->types[sig_idx].canonical_id;
+    if (std::ranges::find(needed_ids, cid) == needed_ids.end()) {
+      continue;
+    }
+    CrossLinkWasmProvider prov;
+    prov.canonical_id = cid;
+    prov.epoch = (*m2_analysis)->epoch();
+    prov.var_name = std::string(exports_var_fallback);
+    prov.export_name = exp.name;
+    prov.is_alias = false;
+    out->push_back(std::move(prov));
+  }
+  return true;
+}
+
+bool BuildReexportHelperWasm(const wasm::FunctionSigInfo& sig,
+                             std::vector<uint8_t>* out) {
+  if (out == nullptr || sig.params.size() > 64 || sig.results.size() > 64) {
+    return false;
+  }
+  std::vector<uint8_t> param_bytes;
+  for (const wasm::ValueType& pt : sig.params) {
+    if (!EncodeReexportValueType(pt, &param_bytes)) {
+      return false;
+    }
+  }
+  std::vector<uint8_t> result_bytes;
+  for (const wasm::ValueType& rt : sig.results) {
+    if (!EncodeReexportValueType(rt, &result_bytes)) {
+      return false;
+    }
+  }
+
+  out->clear();
+  out->insert(out->end(), {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00});
+
+  // Type section: one function signature.
+  std::vector<uint8_t> type_sec = {0x01, 0x60};
+  wasm::EncodeU32Leb(static_cast<uint32_t>(sig.params.size()), &type_sec);
+  type_sec.insert(type_sec.end(), param_bytes.begin(), param_bytes.end());
+  wasm::EncodeU32Leb(static_cast<uint32_t>(sig.results.size()), &type_sec);
+  type_sec.insert(type_sec.end(), result_bytes.begin(), result_bytes.end());
+  AppendSection(0x01, type_sec, out);
+
+  // Import section: function 0 from `"r"."f"` using type 0.
+  const std::vector<uint8_t> imp_sec = {0x01, 0x01, 0x72, 0x01,
+                                        0x66, 0x00, 0x00};
+  AppendSection(0x02, imp_sec, out);
+
+  // Export section: function 0 exported as `"f"`.
+  const std::vector<uint8_t> exp_sec = {0x01, 0x01, 0x66, 0x00, 0x00};
+  AppendSection(0x07, exp_sec, out);
+  return true;
 }
 
 namespace {
