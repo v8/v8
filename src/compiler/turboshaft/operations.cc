@@ -2334,11 +2334,11 @@ size_t CheckExceptionOp::hash_value(HashingStrategy strategy) const {
   if (strategy == HashingStrategy::kMakeSnapshotStable) {
     // Destructure here to cause a compilation error in case `options` is
     // changed.
-    auto [didnt_throw_block_value, catch_block_value, effects_value] =
-        options();
+    auto [didnt_throw_block_value, catch_block_value, effect_handlers_value,
+          throwing_op_effects_value] = options();
     return HashWithOptions(index_for_bound_block(didnt_throw_block_value),
                            index_for_bound_block(catch_block_value),
-                           effects_value);
+                           effect_handlers_value, throwing_op_effects_value);
   } else {
     return Base::hash_value(strategy);
   }

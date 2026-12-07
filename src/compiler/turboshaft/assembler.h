@@ -1448,7 +1448,7 @@ class ReducerBase : public Next {
       // and reenable this DCHECK.
       // DCHECK(effects.is_required_when_unused());
       effects = effects.RequiredWhenUnused();
-      has_catch_block = CatchIfInCatchScope(raw_call);
+      has_catch_block = CatchIfInCatchScope(raw_call, effects);
     }
     return ReduceDidntThrow(raw_call, has_catch_block, &descriptor->out_reps,
                             effects);
@@ -1463,25 +1463,29 @@ class ReducerBase : public Next {
     OpIndex raw_call =
         Next::ReduceFastApiCall(frame_state, eager_frame_state, data_argument,
                                 context, arguments, parameters, out_reps);
-    bool has_catch_block = CatchIfInCatchScope(raw_call);
+    OpEffects effects = OpEffects().CanCallAnything();
+    bool has_catch_block = CatchIfInCatchScope(raw_call, effects);
     return ReduceDidntThrow(raw_call, has_catch_block,
                             &Asm()
                                  .output_graph()
                                  .Get(raw_call)
                                  .template Cast<FastApiCallOp>()
                                  .out_reps,
-                            OpEffects().CanCallAnything());
+                            effects);
   }
 
-#define REDUCE_THROWING_OP(Name)                                             \
-  template <typename... Args>                                                \
-  V<Any> Reduce##Name(Args... args) {                                        \
-    OpIndex raw_op_index = Next::Reduce##Name(args...);                      \
-    bool has_catch_block = CatchIfInCatchScope(raw_op_index);                \
-    const Name##Op& raw_op =                                                 \
-        Asm().output_graph().Get(raw_op_index).template Cast<Name##Op>();    \
-    return ReduceDidntThrow(raw_op_index, has_catch_block, &raw_op.kOutReps, \
-                            raw_op.Effects());                               \
+#define REDUCE_THROWING_OP(Name)                                       \
+  template <typename... Args>                                          \
+  V<Any> Reduce##Name(Args... args) {                                  \
+    OpIndex raw_op_index = Next::Reduce##Name(args...);                \
+    OpEffects effects = Asm()                                          \
+                            .output_graph()                            \
+                            .Get(raw_op_index)                         \
+                            .template Cast<Name##Op>()                 \
+                            .Effects();                                \
+    bool has_catch_block = CatchIfInCatchScope(raw_op_index, effects); \
+    return ReduceDidntThrow(raw_op_index, has_catch_block,             \
+                            &Name##Op::kOutReps, effects);             \
   }
   TURBOSHAFT_THROWING_STATIC_OUTPUTS_OPERATIONS_LIST(REDUCE_THROWING_OP)
 #undef REDUCE_THROWING_OP
@@ -1493,13 +1497,15 @@ class ReducerBase : public Next {
   using Next::ReduceDidntThrow;
   V<None> REDUCE(CheckException)(V<Any> throwing_operation, Block* successor,
                                  Block* catch_block,
-                                 base::Vector<EffectHandler> effect_handlers) {
+                                 base::Vector<EffectHandler> effect_handlers,
+                                 OpEffects throwing_op_effects) {
     // {successor} and {catch_block} should never be the same.  AddPredecessor
     // and SplitEdge rely on this.
     DCHECK_NE(successor, catch_block);
     Block* saved_current_block = Asm().current_block();
-    V<None> new_opindex = Next::ReduceCheckException(
-        throwing_operation, successor, catch_block, effect_handlers);
+    V<None> new_opindex =
+        Next::ReduceCheckException(throwing_operation, successor, catch_block,
+                                   effect_handlers, throwing_op_effects);
     Asm().AddPredecessor(saved_current_block, successor, true);
     DCHECK(catch_block || !effect_handlers.empty());
     if (catch_block) {
@@ -1513,13 +1519,14 @@ class ReducerBase : public Next {
     return new_opindex;
   }
 
-  bool CatchIfInCatchScope(OpIndex throwing_operation) {
+  bool CatchIfInCatchScope(OpIndex throwing_operation,
+                           OpEffects throwing_op_effects) {
     if (Asm().current_catch_block() ||
         !Asm().effect_handlers_for_next_call().empty()) {
       Block* successor = Asm().NewBlock();
-      ReduceCheckException(throwing_operation, successor,
-                           Asm().current_catch_block(),
-                           Asm().effect_handlers_for_next_call());
+      ReduceCheckException(
+          throwing_operation, successor, Asm().current_catch_block(),
+          Asm().effect_handlers_for_next_call(), throwing_op_effects);
       Asm().BindReachable(successor);
       return true;
     }

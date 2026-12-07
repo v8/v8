@@ -4726,8 +4726,8 @@ struct EffectHandler {
   uint32_t tag_index() const { return tag_and_kind.index(); }
 };
 
-// Catch an exception from the first operation of the `successor` block and
-// continue execution in `catch_block` in this case.
+// Catch an exception from the preceding operation and continue execution either
+// in `didnt_throw_block` or in `catch_block`.
 struct CheckExceptionOp : FixedArityOperationT<1, CheckExceptionOp> {
   Block* didnt_throw_block;
   Block* catch_block;
@@ -4736,8 +4736,9 @@ struct CheckExceptionOp : FixedArityOperationT<1, CheckExceptionOp> {
   // exceptions, effects, or both. So users of this op must handle the case
   // where {catch_block} is null or {effect_handler} is empty.
   base::Vector<EffectHandler> effect_handlers;
+  OpEffects throwing_op_effects;
 
-  static constexpr OpEffects effects = OpEffects().CanCallAnything();
+  OpEffects Effects() const { return throwing_op_effects; }
   base::Vector<const RegisterRepresentation> outputs_rep() const { return {}; }
 
   V<Any> throwing_operation() const { return input<Any>(0); }
@@ -4749,17 +4750,25 @@ struct CheckExceptionOp : FixedArityOperationT<1, CheckExceptionOp> {
 
   CheckExceptionOp(V<Any> throwing_operation, Block* successor,
                    Block* catch_block,
-                   base::Vector<EffectHandler> effect_handlers = {})
+                   base::Vector<EffectHandler> effect_handlers,
+                   OpEffects throwing_op_effects)
       : Base(throwing_operation),
         didnt_throw_block(successor),
         catch_block(catch_block),
-        effect_handlers(effect_handlers) {}
+        effect_handlers(effect_handlers),
+        throwing_op_effects(throwing_op_effects) {
+    // WasmFX effect handlers only apply to resume calls, which can execute
+    // arbitrary code and thus always have CanCallAnything() effects.
+    DCHECK_IMPLIES(!effect_handlers.empty(),
+                   throwing_op_effects == OpEffects().CanCallAnything());
+  }
 
   V8_EXPORT_PRIVATE void Validate(const Graph& graph) const;
 
   size_t hash_value(HashingStrategy strategy = HashingStrategy::kDefault) const;
   auto options() const {
-    return std::tuple{didnt_throw_block, catch_block, effect_handlers};
+    return std::tuple{didnt_throw_block, catch_block, effect_handlers,
+                      throwing_op_effects};
   }
 };
 
@@ -11212,6 +11221,8 @@ inline OpEffects Operation::Effects() const {
       return Cast<CallOp>().Effects();
     case Opcode::kFindOrderedHashEntry:
       return Cast<FindOrderedHashEntryOp>().Effects();
+    case Opcode::kCheckException:
+      return Cast<CheckExceptionOp>().Effects();
     case Opcode::kDidntThrow:
       return Cast<DidntThrowOp>().Effects();
     case Opcode::kTaggedBitcast:
