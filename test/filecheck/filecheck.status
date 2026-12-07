@@ -19,7 +19,14 @@
   # Code serializer output is incompatible with some filecheck tests because the
   # same test is executed twice (similar to message tests).
   'deopt-too-much-feedback': [SKIP],
+  # --cache=code is incompatible with --bundle-reprl.
+  'bundle-reprl-drain-interrupts': [SKIP],
 }],  # variant == code_serializer
+
+['variant == stress_snapshot', {
+  # --stress-snapshot is incompatible with --bundle-reprl.
+  'bundle-reprl-drain-interrupts': [SKIP],
+}],  # variant == stress_snapshot
 
 ['not has_webassembly or variant == jitless', {
   'wasm/*': [SKIP],
@@ -118,5 +125,10 @@
   'd8-version': [SKIP],
   'wasm/regress-509312806': [SKIP],
 }],  # 'verify_predictable'
+
+['gc_stress or variant in (stress_incremental_marking, stress_concurrent_allocation)', {
+  # Asserts that no GCs occur inside V8.Execute.
+  'bundle-reprl-drain-interrupts': [SKIP],
+}],  # gc_stress or variant in (stress_incremental_marking, stress_concurrent_allocation)
 
 ]

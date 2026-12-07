@@ -3804,7 +3804,6 @@ void Shell::ResetIsolateStateForReprl(Isolate* isolate) {
 #ifdef V8_ENABLE_ALLOCATION_TIMEOUT
   i_isolate->heap()->ResetAllocationTimeouts();
 #endif  // V8_ENABLE_ALLOCATION_TIMEOUT
-  i_isolate->heap()->reset_stress_compaction_gc_count();
 #ifdef DEBUG
   if (i::v8_flags.inline_new) {
     i_isolate->heap()->EnableInlineAllocation();
@@ -3828,6 +3827,17 @@ void Shell::ResetIsolateStateForReprl(Isolate* isolate) {
   // Clear code-install interrupts set by the discarded jobs.
   i_isolate->stack_guard()->ClearInstallCode();
   i_isolate->stack_guard()->ClearInstallMaglevCode();
+  // Drain any remaining interrupts (e.g. %ScheduleGCInStackCheck()), looping
+  // in case handling an interrupt requests another (e.g. WASM_CODE_GC).
+  while (i_isolate->stack_guard()->HasPendingInterrupts()) {
+    HandleScope handle_scope(isolate);
+    i::Tagged<i::Object> result = i_isolate->stack_guard()->HandleInterrupts();
+    DCHECK(!i::IsExceptionHole(result));
+    DCHECK(!i_isolate->has_exception());
+    USE(result);
+  }
+  // Reset after draining interrupts in case an interrupt triggered a GC.
+  i_isolate->heap()->reset_stress_compaction_gc_count();
 
   i::Protectors::ResetForReprl(i_isolate);
 }
