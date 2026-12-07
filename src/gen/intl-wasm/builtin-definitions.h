@@ -552,7 +552,6 @@ TFJ(WasmStressSwitch, kDontAdaptArgumentsSentinel) \
 TFC(JSToWasmHandleReturns, JSToWasmHandleReturns) \
 TFC(WasmInt32ToHeapNumber, WasmInt32ToHeapNumber) \
 TFC(WasmInt32ToSharedHeapNumber, WasmInt32ToSharedHeapNumber) \
-TFC(WasmFuncRefToJS, WasmFuncRefToJS) \
 TFC(WasmTaggedNonSmiToInt32, WasmTaggedNonSmiToInt32) \
 TFC(WasmTaggedToFloat64, WasmTaggedToFloat64) \
 TFC(WasmTaggedToFloat32, WasmTaggedToFloat32) \

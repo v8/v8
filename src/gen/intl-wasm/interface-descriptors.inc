@@ -1852,15 +1852,6 @@ class WasmInt32ToSharedHeapNumberDescriptor : public StaticCallInterfaceDescript
   DECLARE_DEFAULT_DESCRIPTOR(WasmInt32ToSharedHeapNumberDescriptor)
 };
 
-class WasmFuncRefToJSDescriptor : public StaticCallInterfaceDescriptor<WasmFuncRefToJSDescriptor> {
- public:
-  INTERNAL_DESCRIPTOR()
-  SANDBOXING_MODE(kSandboxed)
-  DEFINE_RESULT_AND_PARAMETERS(1, kVal)
-  DEFINE_RESULT_AND_PARAMETER_TYPES(MachineType::TaggedPointer(), MachineType::TaggedPointer())
-  DECLARE_DEFAULT_DESCRIPTOR(WasmFuncRefToJSDescriptor)
-};
-
 class WasmTaggedNonSmiToInt32Descriptor : public StaticCallInterfaceDescriptor<WasmTaggedNonSmiToInt32Descriptor> {
  public:
   INTERNAL_DESCRIPTOR()

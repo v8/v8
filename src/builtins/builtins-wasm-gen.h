@@ -17,9 +17,6 @@ class WasmBuiltinsAssembler : public CodeStubAssembler {
 
   TNode<WasmTrustedInstanceData> LoadInstanceDataFromFrame();
 
-  TNode<WasmTrustedInstanceData> LoadTrustedDataFromInstance(
-      TNode<WasmInstanceObject>);
-
   TNode<NativeContext> LoadContextFromWasmOrJsFrame();
 
   TNode<NativeContext> LoadContextFromInstanceData(
@@ -28,9 +25,6 @@ class WasmBuiltinsAssembler : public CodeStubAssembler {
   TNode<FixedArray> LoadTablesFromInstanceData(TNode<WasmTrustedInstanceData>);
 
   TNode<FixedArray> LoadFuncRefsFromInstanceData(
-      TNode<WasmTrustedInstanceData>);
-
-  TNode<FixedArray> LoadManagedObjectMapsFromInstanceData(
       TNode<WasmTrustedInstanceData>);
 
   TNode<Float64T> StringToFloat64(TNode<String>);

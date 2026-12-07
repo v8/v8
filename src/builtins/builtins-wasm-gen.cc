@@ -32,14 +32,6 @@ WasmBuiltinsAssembler::LoadInstanceDataFromFrame() {
       "from trusted stack slot");
 }
 
-TNode<WasmTrustedInstanceData>
-WasmBuiltinsAssembler::LoadTrustedDataFromInstance(
-    TNode<WasmInstanceObject> instance_object) {
-  return LoadTrustedPointerFromObject<
-      kWasmTrustedInstanceDataTrustedPointerTag>(
-      instance_object, offsetof(WasmInstanceObject, trusted_data_));
-}
-
 TNode<NativeContext> WasmBuiltinsAssembler::LoadContextFromWasmOrJsFrame() {
   static_assert(BuiltinFrameConstants::kFunctionOffset ==
                 WasmFrameConstants::kWasmInstanceDataOffset);
@@ -94,12 +86,6 @@ TNode<FixedArray> WasmBuiltinsAssembler::LoadFuncRefsFromInstanceData(
     TNode<WasmTrustedInstanceData> trusted_data) {
   return LoadObjectField<FixedArray>(trusted_data,
                                      WasmTrustedInstanceData::kFuncRefsOffset);
-}
-
-TNode<FixedArray> WasmBuiltinsAssembler::LoadManagedObjectMapsFromInstanceData(
-    TNode<WasmTrustedInstanceData> trusted_data) {
-  return LoadObjectField<FixedArray>(
-      trusted_data, WasmTrustedInstanceData::kManagedObjectMapsOffset);
 }
 
 TNode<Float64T> WasmBuiltinsAssembler::StringToFloat64(TNode<String> input) {

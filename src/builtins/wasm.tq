@@ -139,9 +139,6 @@ const kWasmSharedArrayHeaderSize:
 
 extern macro WasmCrossInstanceCallSymbolConstant(): Symbol;
 
-extern macro WasmBuiltinsAssembler::LoadTrustedDataFromInstance(
-    WasmInstanceObject): WasmTrustedInstanceData;
-
 extern macro WasmBuiltinsAssembler::LoadInstanceDataFromFrame():
     WasmTrustedInstanceData;
 
@@ -152,8 +149,6 @@ extern macro WasmBuiltinsAssembler::LoadContextFromInstanceData(
 extern macro WasmBuiltinsAssembler::LoadTablesFromInstanceData(
     WasmTrustedInstanceData): FixedArray;
 extern macro WasmBuiltinsAssembler::LoadFuncRefsFromInstanceData(
-    WasmTrustedInstanceData): FixedArray;
-extern macro WasmBuiltinsAssembler::LoadManagedObjectMapsFromInstanceData(
     WasmTrustedInstanceData): FixedArray;
 extern macro WasmBuiltinsAssembler::LoadContextFromWasmOrJsFrame():
     NativeContext;
@@ -180,19 +175,6 @@ builtin WasmInt32ToHeapNumber(val: int32): HeapNumber {
 
 builtin WasmInt32ToSharedHeapNumber(val: int32): HeapNumber {
   return AllocateSharedHeapNumberWithValue(Convert<float64>(val));
-}
-
-builtin WasmFuncRefToJS(
-    implicit context: Context)(val: WasmFuncRef|WasmNull): JSFunction|Null {
-  if (val == kWasmNull) return Null;
-
-  const func = Cast<WasmFuncRef>(val) otherwise unreachable;
-  const internal: WasmInternalFunction = func.internal;
-  const maybeExternal: Object = internal.external;
-  if (maybeExternal != Undefined) {
-    return %RawDownCast<JSFunction>(maybeExternal);
-  }
-  tail runtime::WasmInternalFunctionCreateExternal(context, internal);
 }
 
 builtin WasmTaggedNonSmiToInt32(implicit context: Context)(val: HeapObject):
@@ -1016,8 +998,6 @@ macro GetRefAt<T: type, From: type>(base: From, offset: intptr): &T {
   return torque_internal::unsafe::NewOffHeapReference<T>(
       %RawDownCast<RawPtr<T>>(base + offset));
 }
-
-extern macro LoadPointerFromRootRegister(intptr): RawPtr;
 
 builtin WasmStringNewWtf8(
     offset: uintptr, size: uint32, memory: uint32, utf8Config: Smi): String
