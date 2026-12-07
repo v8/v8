@@ -554,6 +554,21 @@ int OffsetOfFieldAccess(const Operator* op) {
   return access.offset;
 }
 
+// Returns whether the field accessed by {op} can be tracked on a virtual
+// object:
+// - BoundedSize fields cannot currently be materialized by the deoptimizer,
+//   so we must not dematerialize them.
+// - Sandboxed and external pointer fields are never initialized on virtual
+//   objects, so accesses to them can only occur in unreachable code.
+bool IsSupportedFieldAccess(const Operator* op) {
+  DCHECK(op->opcode() == IrOpcode::kLoadField ||
+         op->opcode() == IrOpcode::kStoreField);
+  FieldAccess const& access = FieldAccessOf(op);
+  return !access.is_bounded_size_access &&
+         !access.type.Is(Type::SandboxedPointer()) &&
+         !access.type.Is(Type::ExternalPointer());
+}
+
 Maybe<int> OffsetOfElementAt(ElementAccess const& access, int index) {
   MachineRepresentation representation = access.machine_type.representation();
   // Double elements accesses are not yet supported. See chromium:1237821.
@@ -673,11 +688,8 @@ void ReduceNode(const Operator* op, EscapeAnalysisTracker::Scope* current,
         current->SetEscaped(value);
         break;
       }
-      // BoundedSize fields cannot currently be materialized by the deoptimizer,
-      // so we must not dematerialze them.
-      if (vobject && !vobject->HasEscaped() &&
-          vobject->FieldAt(OffsetOfFieldAccess(op)).To(&var) &&
-          !FieldAccessOf(op).is_bounded_size_access) {
+      if (vobject && !vobject->HasEscaped() && IsSupportedFieldAccess(op) &&
+          vobject->FieldAt(OffsetOfFieldAccess(op)).To(&var)) {
         current->Set(var, value);
         current->MarkForDeletion();
       } else {
@@ -709,7 +721,7 @@ void ReduceNode(const Operator* op, EscapeAnalysisTracker::Scope* current,
       const VirtualObject* vobject = current->GetVirtualObject(object);
       Variable var;
       Node* value;
-      if (vobject && !vobject->HasEscaped() &&
+      if (vobject && !vobject->HasEscaped() && IsSupportedFieldAccess(op) &&
           vobject->FieldAt(OffsetOfFieldAccess(op)).To(&var) &&
           current->Get(var).To(&value)) {
         current->SetReplacement(value);
