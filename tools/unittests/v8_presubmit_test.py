@@ -105,9 +105,10 @@ class FileContentsCacheTest(unittest.TestCase):
 
 class _FakeAffectedFile:
 
-  def __init__(self, local_path, changed_lines=2):
+  def __init__(self, local_path, changed_lines=2, contents=None):
     self._local_path = local_path
     self._changed_lines = changed_lines
+    self._contents = contents
 
   def LocalPath(self):
     return self._local_path
@@ -116,6 +117,8 @@ class _FakeAffectedFile:
     return self._local_path.replace('\\', '/')
 
   def ChangedContents(self):
+    if self._contents is not None:
+      return list(enumerate(self._contents, start=1))
     return [(i, 'line') for i in range(1, self._changed_lines + 1)]
 
 
@@ -132,6 +135,9 @@ class _FakeChange:
 
 
 class _FakeInputApi:
+
+  DEFAULT_FILES_TO_CHECK = (r'.*',)
+  DEFAULT_FILES_TO_SKIP = ()
 
   def __init__(
       self,
@@ -150,7 +156,10 @@ class _FakeInputApi:
         issue=issue,
         author_email=author_email,
         bug=bug)
-    self._files = [_FakeAffectedFile(f) for f in (files or [])]
+    self._files = [
+        f if isinstance(f, _FakeAffectedFile) else _FakeAffectedFile(f)
+        for f in (files or [])
+    ]
     self.environ = dict(environ or {})
     self.is_committing = is_committing
     self.dry_run = dry_run
@@ -164,6 +173,32 @@ class _FakeInputApi:
     if file_filter:
       return [f for f in self._files if file_filter(f)]
     return list(self._files)
+
+  def FilterSourceFile(self,
+                       affected_file,
+                       files_to_check=None,
+                       files_to_skip=None):
+    if files_to_check is None:
+      files_to_check = self.DEFAULT_FILES_TO_CHECK
+    if files_to_skip is None:
+      files_to_skip = self.DEFAULT_FILES_TO_SKIP
+
+    def _Find(items):
+      local_path = affected_file.LocalPath()
+      unix_local_path = affected_file.UnixLocalPath()
+      for item in items:
+        if self.re.match(item, local_path):
+          return True
+        if self.re.match(item, unix_local_path):
+          return True
+      return False
+
+    return _Find(files_to_check) and not _Find(files_to_skip)
+
+  def AffectedSourceFiles(self, file_filter=None):
+    if not file_filter:
+      file_filter = self.FilterSourceFile
+    return [f for f in self._files if file_filter(f)]
 
   def UnixLocalPaths(self):
     return [f.UnixLocalPath() for f in self._files]
@@ -702,6 +737,57 @@ class AgentPresubmitChecksTest(unittest.TestCase):
     self.assertEqual(
         PRESUBMIT._CheckPriorityPrefix(commit_full_stripped, self.output_api),
         [])
+
+
+class PublicApiHeadersPresubmitTest(unittest.TestCase):
+
+  def setUp(self):
+    self.output_api = _FakeOutputApi()
+
+  def _CheckLine(self, local_path, line):
+    input_api = _FakeInputApi(
+        files=[_FakeAffectedFile(local_path, contents=[line])])
+    return PRESUBMIT._CheckPublicApiHeaders(input_api, self.output_api)
+
+  def testRejectsBannedStdlibIncludes(self):
+    banned_includes = [
+        '#include <fstream>',
+        '#include <iostream>',
+        '#include <regex>',
+        '#include <sstream>',
+        '#include "fstream"',
+        '#include "iostream"',
+        '#include "regex"',
+        '#include "sstream"',
+        '  #  include<iostream>  // comment',
+    ]
+    for path in ('include/v8.h', 'include/v8config.h', 'include/cppgc/heap.h'):
+      for line in banned_includes:
+        with self.subTest(path=path, line=line):
+          errors = self._CheckLine(path, line)
+          self.assertEqual(len(errors), 1)
+          self.assertTrue(errors[0].fatal)
+
+  def testAllowsNonBannedIncludesAndComments(self):
+    allowed_cases = [
+        ('include/v8.h', '#include <cstdint>'),
+        ('include/v8.h', '#include <iosfwd>'),
+        ('include/v8.h', '#include "v8-regexp.h"'),
+        ('include/v8.h', '// #include <iostream>'),
+        ('include/v8.h', '/* #include <iostream> */'),
+        ('include/v8config.h', '#ifdef DEBUG'),
+        ('src/d8/d8.cc', '#include <iostream>'),
+    ]
+    for path, line in allowed_cases:
+      with self.subTest(path=path, line=line):
+        self.assertEqual(self._CheckLine(path, line), [])
+
+  def testRejectsDebugMacroOutsideV8Config(self):
+    for line in ('#ifdef DEBUG', '#if defined(DEBUG)'):
+      with self.subTest(line=line):
+        errors = self._CheckLine('include/v8.h', line)
+        self.assertEqual(len(errors), 1)
+        self.assertTrue(errors[0].fatal)
 
 
 if __name__ == '__main__':

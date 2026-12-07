@@ -1059,21 +1059,34 @@ def _CheckBannedCpp(input_api, output_api):
 
 def _CheckPublicApiHeaders(input_api, output_api):
   """Checks public API headers under include/ for banned patterns."""
+  # Each entry is (regex_pattern, message, optional_files_to_skip_tuple).
   bad_public_api = [
       (
           r'^\s*#\s*(?:ifdef\s+DEBUG\b|if\s+defined\s*\(\s*DEBUG\s*\))',
           'Use #ifdef V8_ENABLE_CHECKS instead of #ifdef DEBUG in public API '
           'headers.',
+          (r'^include[\\\/]v8config\.h$',),
+      ),
+      (
+          r'^\s*#\s*include\s*(?:<(?:fstream|iostream|regex|sstream)>|'
+          r'"(?:fstream|iostream|regex|sstream)")',
+          'Heavyweight C++ standard library headers (<fstream>, <iostream>, '
+          '<regex>, <sstream>) are banned in public API headers.',
+          (),
       ),
   ]
 
-  compiled_checks = [(pattern, input_api.re.compile(pattern), message)
-                     for pattern, message in bad_public_api]
+  compiled_checks = [(
+      pattern,
+      input_api.re.compile(pattern),
+      message,
+      [input_api.re.compile(skip) for skip in skips],
+  ) for pattern, message, skips in bad_public_api]
 
   def file_filter(x):
     return input_api.FilterSourceFile(
         x,
-        files_to_skip=_EXCLUDED_PATHS + (r'^include[\\\/]v8config\.h$',),
+        files_to_skip=_EXCLUDED_PATHS,
         files_to_check=[r'^include[\\\/].*\.h$'])
 
   errors = []
@@ -1083,7 +1096,9 @@ def _CheckPublicApiHeaders(input_api, output_api):
       code_line = line.split('//', 1)[0]
       if not code_line.strip():
         continue
-      for raw_pattern, compiled_regex, message in compiled_checks:
+      for raw_pattern, compiled_regex, message, skip_regexes in compiled_checks:
+        if any(skip_re.search(local_path) for skip_re in skip_regexes):
+          continue
         if compiled_regex.search(code_line):
           errors.append(
               output_api.PresubmitError(
