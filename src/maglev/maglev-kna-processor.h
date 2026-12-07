@@ -211,6 +211,7 @@ class RecomputeKnownNodeAspectsProcessor {
 
   template <IsNodeT NodeT>
   ProcessResult Process(NodeT* node, const ProcessingState& state) {
+    if (IsDead(node)) return ProcessResult::kContinue;
     current_node_ = node;
     MarkPossibleSideEffect(node);
     if constexpr (NodeT::kProperties.can_throw()) {
