@@ -53,7 +53,8 @@ size_t PersistentRegionBase::NodesInUse() const {
   const size_t nodes_in_use = nodes_in_use_.load(std::memory_order_relaxed);
 #ifdef DEBUG
   const size_t accumulated_nodes_in_use = std::accumulate(
-      nodes_.cbegin(), nodes_.cend(), 0u, [](size_t acc, const auto& slots) {
+      nodes_.cbegin(), nodes_.cend(), size_t{0},
+      [](size_t acc, const auto& slots) {
         return acc + std::count_if(slots->cbegin(), slots->cend(),
                                    [](const PersistentNode& node) {
                                      return node.IsUsed();

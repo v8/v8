@@ -1298,7 +1298,7 @@ void ReportCustomSpaceStatistics(
     const cppgc::internal::BaseSpace* space =
         raw_heap.CustomSpace(custom_space_index);
     size_t allocated_bytes = std::accumulate(
-        space->begin(), space->end(), 0, [](size_t sum, auto* page) {
+        space->begin(), space->end(), size_t{0}, [](size_t sum, auto* page) {
           return sum + page->AllocatedBytesAtLastGC();
         });
     receiver->AllocatedBytes(custom_space_index, allocated_bytes);

@@ -27,6 +27,7 @@
 #include "src/common/globals.h"
 #include "src/flags/flags.h"
 #include "src/heap/cppgc-internal/heap-object-header.h"
+#include "src/heap/cppgc-internal/heap-page.h"
 #include "src/heap/cppgc-internal/sweeper.h"
 #include "src/heap/cppgc-js/cpp-heap.h"
 #include "src/heap/gc-tracer-inl.h"
@@ -376,6 +377,52 @@ TEST_F(UnifiedHeapWithCustomSpaceTest, CollectCustomSpaceStatisticsAtLastGC) {
   }
   EXPECT_EQ(4u, StatisticsReceiver::num_calls_);
 }
+
+#if defined(V8_HOST_ARCH_64_BIT)
+TEST_F(UnifiedHeapWithCustomSpaceTest,
+       CollectCustomSpaceStatisticsAtLastGCOver2GB) {
+  StatisticsReceiver::num_calls_ = 0;
+
+  // Allocate enough objects to span at least two pages in CustomSpaceForTest,
+  // then set per-page live byte counts via SetAllocatedBytesAtLastGC() so we
+  // can test >= 2 GiB and >= 4 GiB sums without allocating gigabytes of RAM.
+  auto* space =
+      cpp_heap().raw_heap().CustomSpace(cppgc::CustomSpaceForTest::kSpaceIndex);
+  std::vector<cppgc::Persistent<GCed>> live_objs;
+  while (space->size() < 2) {
+    live_objs.emplace_back(
+        cppgc::MakeGarbageCollected<GCed>(allocation_handle()));
+  }
+  CollectGarbageWithoutEmbedderStack(cppgc::Heap::SweepingType::kAtomic);
+  ASSERT_GE(space->size(), 2u);
+
+  for (auto* page : *space) {
+    cppgc::internal::NormalPage::From(page)->SetAllocatedBytesAtLastGC(0);
+  }
+  auto it = space->begin();
+  auto* page0 = cppgc::internal::NormalPage::From(*it++);
+  auto* page1 = cppgc::internal::NormalPage::From(*it);
+
+  // Sum in [2 GiB, 4 GiB): reproduces 32-bit signed int sign-extension.
+  constexpr size_t k1GB = size_t{1} * GB;
+  page0->SetAllocatedBytesAtLastGC(k1GB);
+  page1->SetAllocatedBytesAtLastGC(k1GB + KB);
+  cpp_heap().CollectCustomSpaceStatisticsAtLastGC(
+      {cppgc::CustomSpaceForTest::kSpaceIndex},
+      std::make_unique<StatisticsReceiver>(
+          cppgc::CustomSpaceForTest::kSpaceIndex, 2 * k1GB + KB));
+  EXPECT_EQ(1u, StatisticsReceiver::num_calls_);
+
+  // Sum >= 4 GiB: reproduces 32-bit wrap-around modulo 4 GiB.
+  page0->SetAllocatedBytesAtLastGC(2 * k1GB);
+  page1->SetAllocatedBytesAtLastGC(2 * k1GB + KB);
+  cpp_heap().CollectCustomSpaceStatisticsAtLastGC(
+      {cppgc::CustomSpaceForTest::kSpaceIndex},
+      std::make_unique<StatisticsReceiver>(
+          cppgc::CustomSpaceForTest::kSpaceIndex, 4 * k1GB + KB));
+  EXPECT_EQ(2u, StatisticsReceiver::num_calls_);
+}
+#endif  // defined(V8_HOST_ARCH_64_BIT)
 
 namespace {
 

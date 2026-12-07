@@ -456,7 +456,7 @@ void CompactSpace(NormalPageSpace* space, MovableReferences& movable_references,
 }
 
 size_t UpdateHeapResidency(const std::vector<NormalPageSpace*>& spaces) {
-  return std::accumulate(spaces.cbegin(), spaces.cend(), 0u,
+  return std::accumulate(spaces.cbegin(), spaces.cend(), size_t{0},
                          [](size_t acc, const NormalPageSpace* space) {
                            DCHECK(space->is_compactable());
                            if (!space->size()) return acc;
