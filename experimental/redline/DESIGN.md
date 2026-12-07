@@ -248,7 +248,7 @@ The core modes cover optimized JS callers, tiering and deopt calls, multi-instan
 The facility modes cover worker threads, buffer and table life cycles, module and code GC, exceptions and stacks, and `d8` debugger and profiler hooks.
 Only `module_lifecycle_weight` among the facility modes defaults to 1.
 The other facility mode weights and `tier_debug_chance` default to 0 because they add non-determinism or keep debug state.
-REPRL resets in `d8` do not clear Wasm debug state.
+Older `d8` builds do not clear Wasm debug state during REPRL resets.
 A later `Remove` or `Splice` edit could drop `%WasmLeaveDebugging()` and keep the worker in debug mode.
 REPRL resets also do not remove the isolate listener added by `%EnableCodeLoggingForTesting()`, so `code_logging_chance` defaults to 0.
 The `js-inline` mode (`js_inline_weight` defaults to 0) exercises JS-to-Wasm and Wasm-to-JS inlining, OSR callers, eager deopts, GC roundtrips and well-known imports.
@@ -899,7 +899,7 @@ Every Wasm edit from these secondary parsers still passes V8 checking (`CheckFun
 
 **In-process Redline state.** In-process decoding shares V8's `TypeCanonicalizer` across worker threads. `TypingManager` resets it under exclusive `epoch_mutex` only when reaching `type_limit` with `allow_reset` nonzero and zero native modules. Wasm generators and mutators consume only their passed `Random` stream and sort or traverse candidates deterministically so global type state never changes generated outputs.
 
-**In-target state (`d8` REPRL worker).** Redline reuses one target `d8` process across many executions over REPRL and replaces it on crash, timeout, or `max_execs_before_respawn`. Unpatched `d8` builds leak `%SetWasmCompileControls`, `%DisallowWasmCodegen`, and `%WasmEnterDebugging()` across REPRL executions (`RunWasmReprlResetCheck`). Even patched resets leave `%EnableCodeLoggingForTesting()` listeners and `d8.test.FastCAPI` counters alive, and REPRL children keep compilation caches and type tables until respawn.
+**In-target state (`d8` REPRL worker).** Redline reuses one target `d8` process across many executions over REPRL and replaces it on crash, timeout, or `max_execs_before_respawn`. Older or partially patched `d8` builds can leak `%SetWasmCompileControls`, `%DisallowWasmCodegen`, or `%WasmEnterDebugging()` across REPRL executions. Even patched resets leave `%EnableCodeLoggingForTesting()` listeners and `d8.test.FastCAPI` counters alive, and REPRL children keep compilation caches and type tables until respawn.
 
 **How each WebAssembly component avoids leaking state:**
 
