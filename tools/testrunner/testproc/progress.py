@@ -27,9 +27,15 @@ class ResultsTracker(base.TestProcObserver):
     self.max_failures = max_failures
     self.quiet = quiet
 
-  def _on_next_test(self, test):
-    self.total += 1
-    self.remaining += 1
+  def next_test(self, test):
+    # Only count tests that got accepted for execution. A test is refused if
+    # the pipeline stops while the test is sent, e.g. on reaching the total
+    # timeout.
+    accepted = self._send_test(test)
+    if accepted:
+      self.total += 1
+      self.remaining += 1
+    return accepted
 
   def _on_result_for(self, test, result):
     self.remaining -= 1

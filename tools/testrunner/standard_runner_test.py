@@ -722,6 +722,24 @@ class StandardRunnerTest(TestRunnerTest):
     result.stdout_includes('7 base tests produced 1 (14%) non-filtered tests')
     result.has_returncode(1)
 
+  def testStopWhileSendingFirstTest(self):
+    """Test that a test is not counted if the run stops while the test is
+    sent, e.g. on reaching the total timeout. Here this is the first test,
+    hence no test ran.
+    """
+    with patch('testrunner.testproc.timeout.TimeoutProc.create',
+               lambda x: FakeTimeoutProc(0)):
+      result = self.run_tests(
+          '--progress=verbose',
+          '--variants=default',
+          'sweet/bananas',
+          infra_staging=False,
+      )
+    result.stdout_excludes('sweet/bananas')
+    result.stdout_includes('7 base tests produced 0 (0%) non-filtered tests')
+    result.stdout_includes('>>> 0 tests ran')
+    result.has_returncode(2)
+
   def testNoTooManyFailuresAfterStop(self):
     """Test that results reported after the run stopped don't claim to stop
     the run because of too many failures.
@@ -890,6 +908,8 @@ class NumFuzzerTest(TestRunnerTest):
       result = self._run_failing_test_with_reruns()
     result.stdout_excludes('sweet/apples')
     result.stdout_includes('All tests succeeded')
+    # The test has no result and is not counted.
+    result.stdout_includes('>>> 0 tests ran')
     result.has_returncode(0)
 
   def _run_test_with_random_skip(self, prob):
