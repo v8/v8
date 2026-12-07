@@ -921,6 +921,87 @@ TEST_F(ApiWasmTest, WasmObjectSetPrototype) {
   }
 }
 
+TEST_F(ApiWasmTest, WasmObjectCaptureStackTrace) {
+  using namespace internal::wasm;  // NOLINT(build/namespaces)
+  HandleScope scope(isolate());
+  Local<Context> context = Context::New(isolate());
+  Context::Scope context_scope(context);
+
+  constexpr uint8_t kModuleBytes[] = {
+      WASM_MODULE_HEADER,
+      SECTION(Type, ENTRY_COUNT(2), kWasmStructTypeCode, 0,
+              SIG_ENTRY_x(kExternRefCode)),
+      SECTION(Function, ENTRY_COUNT(1), SIG_INDEX(1)),
+      SECTION(Export, ENTRY_COUNT(1), ADD_COUNT('m'), kExternalFunction,
+              FUNC_INDEX(0)),
+      SECTION(Code, ENTRY_COUNT(1),
+              ADD_COUNT(0, WASM_GC_OP(kExprStructNewDefault), 0,
+                        WASM_GC_OP(kExprExternConvertAny), WASM_END))};
+  Local<WasmModuleObject> module =
+      WasmModuleObject::Compile(isolate(), kModuleBytes).ToLocalChecked();
+  context->Global()->Set(context, NewString("mod"), module).Check();
+  Local<Object> wasm_obj =
+      RunJS("new WebAssembly.Instance(mod).exports.m()").As<Object>();
+  Local<Object> sealed_js_obj =
+      RunJS("Object.seal({__proto__: null})").As<Object>();
+
+  {
+    i::FlagScope<bool> flag_descriptors(&i::v8_flags.wasm_custom_descriptors,
+                                        false);
+    TryCatch try_catch(isolate());
+    EXPECT_EQ(Just(false), Exception::CaptureStackTrace(context, wasm_obj));
+    EXPECT_FALSE(try_catch.HasCaught());
+  }
+
+  {
+    i::FlagScope<bool> flag_descriptors(&i::v8_flags.wasm_custom_descriptors,
+                                        true);
+    for (Local<Object> obj : {wasm_obj, sealed_js_obj}) {
+      TryCatch try_catch(isolate());
+      EXPECT_TRUE(Exception::CaptureStackTrace(context, obj).IsNothing());
+      EXPECT_TRUE(try_catch.HasCaught());
+      EXPECT_STREQ(
+          "TypeError: Cannot define property stack, object is not extensible",
+          *String::Utf8Value(isolate(), try_catch.Exception()));
+    }
+  }
+}
+
+TEST_F(ApiWasmTest, WasmCustomDescriptorDeepFreeze) {
+  using namespace internal::wasm;  // NOLINT(build/namespaces)
+  HandleScope scope(isolate());
+
+  constexpr uint8_t kModuleBytes[] = {
+      WASM_MODULE_HEADER,
+      SECTION(Type, ENTRY_COUNT(2),
+              WASM_REC_GROUP(ENTRY_COUNT(2), kWasmDescriptorCode, 1,
+                             kWasmStructTypeCode, 0, kWasmDescribesCode, 0,
+                             kWasmStructTypeCode, 0),
+              SIG_ENTRY_x(kExternRefCode)),
+      SECTION(Function, ENTRY_COUNT(1), SIG_INDEX(2)),
+      SECTION(Export, ENTRY_COUNT(1), ADD_COUNT('m'), kExternalFunction,
+              FUNC_INDEX(0)),
+      SECTION(Code, ENTRY_COUNT(1),
+              ADD_COUNT(0, WASM_GC_OP(kExprStructNewDefault), 1,
+                        WASM_GC_OP(kExprExternConvertAny), WASM_END))};
+
+  i::FlagScope<bool> flag_descriptors(&i::v8_flags.wasm_custom_descriptors,
+                                      true);
+  i::FlagScope<bool> flag_merged(&i::v8_flags.wasm_merged_descriptors, true);
+  Local<Context> context = Context::New(isolate());
+  Context::Scope context_scope(context);
+  Local<WasmModuleObject> module =
+      WasmModuleObject::Compile(isolate(), kModuleBytes).ToLocalChecked();
+  context->Global()->Set(context, NewString("mod"), module).Check();
+  Local<Value> desc = RunJS("new WebAssembly.Instance(mod).exports.m()");
+  context->Global()->Delete(context, NewString("mod")).Check();
+  context->Global()->Set(context, NewString("desc"), desc).Check();
+
+  TryCatch try_catch(isolate());
+  EXPECT_TRUE(context->DeepFreeze(nullptr).IsJust());
+  EXPECT_FALSE(try_catch.HasCaught());
+}
+
 TEST_F(ApiWasmTest, WasmStreamingAbortsWhenExecutionTerminating) {
   using namespace internal::wasm;  // NOLINT(build/namespaces)
   static std::shared_ptr<WasmStreaming> g_streaming;

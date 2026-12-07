@@ -7014,7 +7014,7 @@ bool IsJSReceiverSafeToFreeze(i::InstanceType obj_type) {
       return true;
 #if V8_ENABLE_WEBASSEMBLY
     case i::WASM_ARRAY_TYPE:
-    case i::WASM_CUSTOM_MAP_TYPE:
+    case i::WASM_CUSTOM_MAP_WRAPPER_TYPE:
     case i::WASM_STRUCT_TYPE:
     case i::WASM_TAG_OBJECT_TYPE:
 #endif  // V8_ENABLE_WEBASSEMBLY
@@ -11477,7 +11477,20 @@ Maybe<bool> Exception::CaptureStackTrace(Local<Context> context,
   EnterV8NoScriptScope<> api_scope{i_isolate, context,
                                    RCCId::kAPI_Exception_CaptureStackTrace};
   auto obj = Utils::OpenHandle(*object);
-  if (!IsJSObject(*obj)) return Just(false);
+  if (!IsJSObject(*obj)) {
+#if V8_ENABLE_WEBASSEMBLY
+    if (i::v8_flags.wasm_custom_descriptors && i::IsWasmObject(*obj)) {
+      // Under --wasm-custom-descriptors, Wasm objects behave like sealed empty
+      // JS objects (matching ErrorUtils::CaptureStackTrace's !IsExtensible
+      // check).
+      i_isolate->Throw(*i_isolate->factory()->NewTypeError(
+          i::MessageTemplate::kDefineDisallowed,
+          i_isolate->factory()->stack_string()));
+      return {};
+    }
+#endif  // V8_ENABLE_WEBASSEMBLY
+    return Just(false);
+  }
 
   auto js_obj = i::Cast<i::JSObject>(obj);
 

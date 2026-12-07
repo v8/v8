@@ -188,6 +188,9 @@ function Test() {
     assertEquals("root", obj.rootProp);
     assertEquals("{}", JSON.stringify(obj));
     assertEquals('{"rootProp":"root"}', JSON.stringify(obj, ["rootProp"]));
+    assertThrows(
+        () => Error.captureStackTrace(obj), TypeError,
+        /Cannot define property stack, object is not extensible/);
   }
 
   // Mixed prototype chain.

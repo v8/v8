@@ -70,6 +70,10 @@ for (const wasm_obj of [struct, array, sealed_js_obj]) {
   testThrowsRepeated(() => Object.setPrototypeOf(wasm_obj, Object), TypeError);
   repeated(() => assertEquals([], Object.values(wasm_obj)));
   testThrowsRepeated(() => wasm_obj.toString(), TypeError);
+  testThrowsRepeated(() => Error.captureStackTrace(wasm_obj), TypeError);
+  assertThrows(
+      () => Error.captureStackTrace(wasm_obj), TypeError,
+      /Cannot define property stack, object is not extensible/);
 
   // Test prototype chain containing a wasm object.
   {

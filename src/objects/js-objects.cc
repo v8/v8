@@ -371,6 +371,15 @@ Maybe<bool> CheckIsExtensibleWithPrivate(
   Tagged<Map> receiver_map = receiver->map();
   if (receiver_map->is_extensible()) return Just(true);
 
+#if V8_ENABLE_WEBASSEMBLY
+  // WasmCustomMapWrapper behaves as if --js-nonextensible-applies-to-private
+  // were already enabled, matching WasmStruct/WasmArray.
+  if (IsWasmCustomMapWrapperMap(receiver_map)) {
+    RETURN_FAILURE(isolate, GetShouldThrow(isolate, should_throw),
+                   NewTypeError(disallowed_message, it->GetName()));
+  }
+#endif  // V8_ENABLE_WEBASSEMBLY
+
   if (it->state() == LookupIterator::NOT_FOUND) {
     isolate->CountUsage(v8::Isolate::kExtendingNonExtensibleWithPrivate);
   }
@@ -388,18 +397,22 @@ Maybe<bool> CheckIsExtensibleWithPrivate(
 // static
 void JSReceiver::ValidateExtensibilityInvariant(
     LookupIterator* it, DirectHandle<JSReceiver> receiver) {
-  if (v8_flags.js_nonextensible_applies_to_private &&
-      it->GetName()->IsAnyPrivateName()) {
-    DCHECK(!IsJSGlobalProxy(*receiver));
-    if (IsJSProxy(*receiver)) {
-      Tagged<Object> target = *receiver;
-      while (IsJSProxy(target)) {
-        target = Cast<JSProxy>(target)->target();
+  if (it->GetName()->IsAnyPrivateName()) {
+#if V8_ENABLE_WEBASSEMBLY
+    DCHECK(!IsWasmCustomMapWrapper(*receiver));
+#endif  // V8_ENABLE_WEBASSEMBLY
+    if (v8_flags.js_nonextensible_applies_to_private) {
+      DCHECK(!IsJSGlobalProxy(*receiver));
+      if (IsJSProxy(*receiver)) {
+        Tagged<Object> target = *receiver;
+        while (IsJSProxy(target)) {
+          target = Cast<JSProxy>(target)->target();
+        }
+        DCHECK_IMPLIES(IsJSReceiver(target) && !IsAccessCheckNeeded(target),
+                       Cast<JSReceiver>(target)->map()->is_extensible());
+      } else {
+        DCHECK(receiver->map()->is_extensible());
       }
-      DCHECK_IMPLIES(IsJSReceiver(target) && !IsAccessCheckNeeded(target),
-                     Cast<JSReceiver>(target)->map()->is_extensible());
-    } else {
-      DCHECK(receiver->map()->is_extensible());
     }
   }
 }
