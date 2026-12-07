@@ -2298,21 +2298,7 @@ void InstructionSelector::EmitPrepareResults(
   Loong64OperandGenerator g(this);
 
   for (PushParameter output : *results) {
-#if V8_ENABLE_WEBASSEMBLY && V8_ENABLE_SANDBOX
-    if (!output.location.IsCallerFrameSlot()) {
-      if (!output.op.IsInvalid()) {
-        DCHECK(output.node.valid());
-        InstructionOperand result_op = g.DefineAsRegister(output.node);
-        InstructionCode opcode = output.needs_decompression
-                                     ? kLoong64LoadDecompressTagged
-                                     : kLoong64Mov32;
-        Emit(opcode, 1, &result_op, 1, &output.op);
-      }
-      continue;
-    }
-#else
     if (!output.location.IsCallerFrameSlot()) continue;
-#endif  // V8_ENABLE_WEBASSEMBLY && V8_ENABLE_SANDBOX
     // Skip any alignment holes in nodes.
     if (output.node.valid()) {
       DCHECK(!call_descriptor->IsCFunctionCall());
@@ -2332,11 +2318,7 @@ void InstructionSelector::EmitPrepareResults(
         InstructionOperand temp = g.TempRegister();
         MarkAsRepresentation(MachineRepresentation::kTagged, temp);
         Emit(kLoong64Peek, temp, g.UseImmediate(reverse_slot));
-        InstructionOperand result_op = g.DefineAsRegister(output.node);
-        InstructionCode opcode = output.needs_decompression
-                                     ? kLoong64LoadDecompressTagged
-                                     : kLoong64Mov32;
-        Emit(opcode, 1, &result_op, 1, &temp);
+        EmitDecompressTaggedValue(output.node, temp);
         continue;
       }
 #endif  // V8_ENABLE_WEBASSEMBLY && V8_ENABLE_SANDBOX
@@ -4118,15 +4100,16 @@ InstructionSelector::AlignmentRequirements() {
       FullUnalignedAccessSupport();
 }
 
-void InstructionSelector::EmitDecompressTaggedParam(
-    OpIndex node, InstructionOperand temp_op) {
+void InstructionSelector::EmitDecompressTaggedValue(OpIndex node,
+                                                    InstructionOperand src_op) {
   Loong64OperandGenerator g(this);
   InstructionOperand result_op = g.DefineAsRegister(node);
+  MachineRepresentation rep =
+      sequence()->GetRepresentation(GetVirtualRegister(node));
+  DCHECK(IsAnyTagged(rep) || IsAnyCompressed(rep));
   InstructionCode opcode =
-      Cast<ParameterOp>(node).rep == RegisterRepresentation::Compressed()
-          ? kLoong64Mov32
-          : kLoong64LoadDecompressTagged;
-  Emit(opcode, 1, &result_op, 1, &temp_op);
+      IsAnyCompressed(rep) ? kLoong64Mov32 : kLoong64LoadDecompressTagged;
+  Emit(opcode, 1, &result_op, 1, &src_op);
 }
 
 #undef SIMD_BINOP_LIST

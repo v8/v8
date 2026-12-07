@@ -3222,15 +3222,16 @@ void InstructionSelector::VisitFloat64Ieee754Unop(OpIndex node,
 
 void InstructionSelector::EmitMoveParamToFPR(OpIndex node, int index) {}
 
-void InstructionSelector::EmitDecompressTaggedParam(
-    OpIndex node, InstructionOperand temp_op) {
+void InstructionSelector::EmitDecompressTaggedValue(OpIndex node,
+                                                    InstructionOperand src_op) {
   X64OperandGenerator g(this);
   InstructionOperand result_op = g.DefineAsRegister(node);
+  MachineRepresentation rep =
+      sequence()->GetRepresentation(GetVirtualRegister(node));
+  DCHECK(IsAnyTagged(rep) || IsAnyCompressed(rep));
   InstructionCode opcode =
-      Cast<ParameterOp>(node).rep == RegisterRepresentation::Compressed()
-          ? kX64Movl
-          : kX64MovqDecompressTagged;
-  Emit(opcode, 1, &result_op, 1, &temp_op);
+      IsAnyCompressed(rep) ? kX64Movl : kX64MovqDecompressTagged;
+  Emit(opcode, 1, &result_op, 1, &src_op);
 }
 
 void InstructionSelector::EmitMoveFPRToParam(InstructionOperand* op,
@@ -3331,20 +3332,7 @@ void InstructionSelector::EmitPrepareResults(
     OpIndex node) {
   X64OperandGenerator g(this);
   for (PushParameter output : *results) {
-#if V8_ENABLE_WEBASSEMBLY && V8_ENABLE_SANDBOX
-    if (!output.location.IsCallerFrameSlot()) {
-      if (!output.op.IsInvalid()) {
-        DCHECK(output.node.valid());
-        InstructionOperand result_op = g.DefineAsRegister(output.node);
-        InstructionCode opcode =
-            output.needs_decompression ? kX64MovqDecompressTagged : kX64Movl;
-        Emit(opcode, 1, &result_op, 1, &output.op);
-      }
-      continue;
-    }
-#else
     if (!output.location.IsCallerFrameSlot()) continue;
-#endif  // V8_ENABLE_WEBASSEMBLY && V8_ENABLE_SANDBOX
     // Skip any alignment holes in nodes.
     if (output.node.valid()) {
       DCHECK(!call_descriptor->IsCFunctionCall());
@@ -3365,10 +3353,7 @@ void InstructionSelector::EmitPrepareResults(
         InstructionOperand temp = g.TempRegister();
         MarkAsRepresentation(MachineRepresentation::kTagged, temp);
         Emit(kX64Peek, 1, &temp, 1, &slot);
-        InstructionOperand result = g.DefineAsRegister(output.node);
-        InstructionCode opcode =
-            output.needs_decompression ? kX64MovqDecompressTagged : kX64Movl;
-        Emit(opcode, 1, &result, 1, &temp);
+        EmitDecompressTaggedValue(output.node, temp);
         continue;
       }
 #endif  // V8_ENABLE_WEBASSEMBLY && V8_ENABLE_SANDBOX

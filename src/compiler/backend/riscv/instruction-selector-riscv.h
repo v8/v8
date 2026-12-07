@@ -736,21 +736,7 @@ void InstructionSelector::EmitPrepareResults(
   RiscvOperandGenerator g(this);
 
   for (PushParameter output : *results) {
-#if V8_ENABLE_WEBASSEMBLY && V8_ENABLE_SANDBOX
-    if (!output.location.IsCallerFrameSlot()) {
-      if (!output.op.IsInvalid()) {
-        DCHECK(output.node.valid());
-        InstructionOperand result_op = g.DefineAsRegister(output.node);
-        InstructionCode opcode = output.needs_decompression
-                                     ? kRiscvLoadDecompressTagged
-                                     : kRiscvZeroExtendWord;
-        Emit(opcode, 1, &result_op, 1, &output.op);
-      }
-      continue;
-    }
-#else
     if (!output.location.IsCallerFrameSlot()) continue;
-#endif  // V8_ENABLE_WEBASSEMBLY && V8_ENABLE_SANDBOX
     // Skip any alignment holes in nodes.
     if (output.node.valid()) {
       DCHECK(!call_descriptor->IsCFunctionCall());
@@ -770,11 +756,7 @@ void InstructionSelector::EmitPrepareResults(
         InstructionOperand temp = g.TempRegister();
         MarkAsRepresentation(MachineRepresentation::kTagged, temp);
         Emit(kRiscvPeek, temp, g.UseImmediate(reverse_slot));
-        InstructionOperand result_op = g.DefineAsRegister(output.node);
-        InstructionCode opcode = output.needs_decompression
-                                     ? kRiscvLoadDecompressTagged
-                                     : kRiscvZeroExtendWord;
-        Emit(opcode, 1, &result_op, 1, &temp);
+        EmitDecompressTaggedValue(output.node, temp);
         continue;
       }
 #endif  // V8_ENABLE_WEBASSEMBLY && V8_ENABLE_SANDBOX
@@ -1875,20 +1857,23 @@ void InstructionSelector::AddOutputToSelectContinuation(OperandGenerator* g,
   continuation_outputs_.push_back(g->DefineAsRegister(node));
 }
 
-void InstructionSelector::EmitDecompressTaggedParam(
-    OpIndex node, InstructionOperand temp_op) {
+void InstructionSelector::EmitDecompressTaggedValue(OpIndex node,
+                                                    InstructionOperand src_op) {
 #if V8_ENABLE_WEBASSEMBLY && V8_ENABLE_SANDBOX
   RiscvOperandGenerator g(this);
   InstructionOperand result_op = g.DefineAsRegister(node);
+  MachineRepresentation rep =
+      sequence()->GetRepresentation(GetVirtualRegister(node));
+  DCHECK(IsAnyTagged(rep) || IsAnyCompressed(rep));
   InstructionCode opcode = kRiscvLoadDecompressTagged;
-  if (Cast<ParameterOp>(node).rep == RegisterRepresentation::Compressed()) {
+  if (IsAnyCompressed(rep)) {
     // Compressed values in a stack slot can be loaded with a zero-extending
     // 32-bit load; in a register they must be zero-extended explicitly.
-    opcode = UnallocatedOperand::cast(temp_op).HasFixedSlotPolicy()
+    opcode = UnallocatedOperand::cast(src_op).HasFixedSlotPolicy()
                  ? kRiscvLwu
                  : kRiscvZeroExtendWord;
   }
-  Emit(opcode, 1, &result_op, 1, &temp_op);
+  Emit(opcode, 1, &result_op, 1, &src_op);
 #else
   UNREACHABLE();
 #endif  // V8_ENABLE_WEBASSEMBLY && V8_ENABLE_SANDBOX

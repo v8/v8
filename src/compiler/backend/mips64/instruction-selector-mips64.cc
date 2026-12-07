@@ -2962,8 +2962,8 @@ InstructionSelector::AlignmentRequirements() {
   }
 }
 
-void InstructionSelector::EmitDecompressTaggedParam(
-    OpIndex node, InstructionOperand temp_op) {
+void InstructionSelector::EmitDecompressTaggedValue(OpIndex node,
+                                                    InstructionOperand src_op) {
   UNREACHABLE();
 }
 

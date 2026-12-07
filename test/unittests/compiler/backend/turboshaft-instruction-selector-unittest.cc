@@ -7,6 +7,7 @@
 #include "src/codegen/code-factory.h"
 #include "src/codegen/tick-counter.h"
 #include "src/compiler/compiler-source-position-table.h"
+#include "src/compiler/frame.h"
 #include "src/compiler/schedule.h"
 #include "src/compiler/turbofan-graph.h"
 #include "src/compiler/turboshaft/instruction-selection-phase.h"
@@ -61,8 +62,11 @@ TurboshaftInstructionSelectorTest::StreamBuilder::Build(
   TickCounter tick_counter;
   size_t max_unoptimized_frame_height = 0;
   size_t max_pushed_argument_count = 0;
+  Frame frame(call_descriptor()->CalculateFixedFrameSize(
+                  is_wasm ? CodeKind::WASM_FUNCTION : CodeKind::FOR_TESTING),
+              test_->zone());
   InstructionSelector selector = InstructionSelector::ForTurboshaft(
-      test_->zone(), graph.op_id_count(), &linkage, &sequence, &graph, nullptr,
+      test_->zone(), graph.op_id_count(), &linkage, &sequence, &graph, &frame,
       InstructionSelector::kEnableSwitchJumpTable, &tick_counter, nullptr,
       &max_unoptimized_frame_height, &max_pushed_argument_count,
       source_position_mode, features, scheduling_mode,
