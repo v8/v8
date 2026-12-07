@@ -1642,6 +1642,7 @@ TNode<HeapObject> CodeStubAssembler::AllocateRaw(TNode<IntPtrT> size_in_bytes,
                                                  AllocationFlags flags,
                                                  TNode<RawPtrT> top_address,
                                                  TNode<RawPtrT> limit_address) {
+  CSA_DCHECK(this, WordIsAligned(size_in_bytes, kTaggedSize));
   Label if_out_of_memory(this, Label::kDeferred);
 
   // TODO(jgruber,jkummerow): Extract the slow paths (= probably everything
@@ -1654,10 +1655,11 @@ TNode<HeapObject> CodeStubAssembler::AllocateRaw(TNode<IntPtrT> size_in_bytes,
   bool size_in_bytes_is_constant = false;
   if (TryToIntPtrConstant(size_in_bytes, &size_in_bytes_constant)) {
     size_in_bytes_is_constant = true;
-    CHECK(Internals::IsValidSmi(size_in_bytes_constant));
+    CHECK(Internals::IsValidSmi(size_in_bytes_constant / kTaggedSize));
     CHECK_GT(size_in_bytes_constant, 0);
   } else {
-    GotoIfNot(IsValidPositiveSmi(size_in_bytes), &if_out_of_memory);
+    GotoIfNot(UintPtrLessThanOrEqual(size_in_bytes, IntPtrConstant(kMaxInt)),
+              &if_out_of_memory);
   }
 
   TNode<RawPtrT> top = Load<RawPtrT>(top_address);
@@ -1675,9 +1677,9 @@ TNode<HeapObject> CodeStubAssembler::AllocateRaw(TNode<IntPtrT> size_in_bytes,
 
     TNode<Smi> runtime_flags = SmiConstant(
         Smi::FromInt(needs_double_alignment ? kDoubleAligned : kTaggedAligned));
-    result =
-        CallRuntime(Runtime::kAllocateInYoungGeneration, NoContextConstant(),
-                    SmiTag(size_in_bytes), runtime_flags);
+    result = CallRuntime(
+        Runtime::kAllocateInYoungGeneration, NoContextConstant(),
+        SmiTag(WordShr(size_in_bytes, kTaggedSizeLog2)), runtime_flags);
     Goto(&out);
 
     BIND(&next);
@@ -1707,13 +1709,13 @@ TNode<HeapObject> CodeStubAssembler::AllocateRaw(TNode<IntPtrT> size_in_bytes,
     TNode<Smi> runtime_flags = SmiConstant(
         Smi::FromInt(needs_double_alignment ? kDoubleAligned : kTaggedAligned));
     if (flags & AllocationFlag::kOld) {
-      result =
-          CallRuntime(Runtime::kAllocateInOldGeneration, NoContextConstant(),
-                      SmiTag(size_in_bytes), runtime_flags);
+      result = CallRuntime(
+          Runtime::kAllocateInOldGeneration, NoContextConstant(),
+          SmiTag(WordShr(size_in_bytes, kTaggedSizeLog2)), runtime_flags);
     } else {
-      result =
-          CallRuntime(Runtime::kAllocateInYoungGeneration, NoContextConstant(),
-                      SmiTag(size_in_bytes), runtime_flags);
+      result = CallRuntime(
+          Runtime::kAllocateInYoungGeneration, NoContextConstant(),
+          SmiTag(WordShr(size_in_bytes, kTaggedSizeLog2)), runtime_flags);
     }
     Goto(&out);
   }
