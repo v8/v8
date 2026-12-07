@@ -56,6 +56,7 @@
 
   # TODO(42204563): These tests rely on the shared heap which is incompatible
   # with single generation.
+  'wasm/imported-strings-opt': [SKIP],
   'wasm/pause': [SKIP],
   'wasm/turbofan-inlining-shared': [SKIP],
   'wasm/turboshaft-inlining-shared': [SKIP],

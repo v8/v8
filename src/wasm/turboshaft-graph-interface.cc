@@ -2240,14 +2240,18 @@ class TurboshaftGraphBuildingInterface
       case WKI::kConfigureAllPrototypes:
         return false;
 
-      // JS String Builtins proposal.
+      // JS String Builtins proposal (and UTF-8 extension).
+      // Record per-function feature usage so Pipeline::GenerateWasmCode enables
+      // WasmGC optimizations (e.g. loop peeling and WasmGCOptimizePhase).
       case WKI::kStringCast:
       case WKI::kStringCastShared:
         result = ExternRefToString(args[0]);
+        decoder->detected_->add_imported_strings();
         break;
       case WKI::kStringTest:
       case WKI::kStringTestShared:
         result = IsExternRefString(args[0]);
+        decoder->detected_->add_imported_strings();
         break;
       case WKI::kStringCharCodeAt:
       case WKI::kStringCharCodeAtShared: {
@@ -2255,6 +2259,7 @@ class TurboshaftGraphBuildingInterface
         V<String> view = __ StringAsWtf16(string);
         // TODO(14108): Annotate `view`'s type.
         result = GetCodeUnitImpl(decoder, view, args[1].get<Word32>());
+        decoder->detected_->add_imported_strings();
         break;
       }
       case WKI::kStringCodePointAt:
@@ -2263,6 +2268,7 @@ class TurboshaftGraphBuildingInterface
         V<String> view = __ StringAsWtf16(string);
         // TODO(14108): Annotate `view`'s type.
         result = StringCodePointAt(decoder, view, args[1].get<Word32>());
+        decoder->detected_->add_imported_strings();
         break;
       }
       case WKI::kStringCompare:
@@ -2272,6 +2278,7 @@ class TurboshaftGraphBuildingInterface
         result = __ UntagSmi(CallBuiltinThroughJumptable<
                              BuiltinCallDescriptor::WasmStringCompare>(
             decoder, {a_string, b_string}));
+        decoder->detected_->add_imported_strings();
         break;
       }
       case WKI::kStringConcat: {
@@ -2283,6 +2290,7 @@ class TurboshaftGraphBuildingInterface
             decoder, V<Context>::Cast(native_context),
             {head_string, tail_string}, check_for_exception);
         result = __ AnnotateWasmType(result_value, kWasmRefExternString);
+        decoder->detected_->add_imported_strings();
         break;
       }
       case WKI::kStringConcatShared: {
@@ -2292,6 +2300,7 @@ class TurboshaftGraphBuildingInterface
             BuiltinCallDescriptor::WasmStringAdd_NoMapCheck_Shared>(
             decoder, {head_string, tail_string}, check_for_exception);
         result = __ AnnotateWasmType(result_value, kWasmRefSharedExternString);
+        decoder->detected_->add_imported_strings();
         break;
       }
       case WKI::kStringEquals:
@@ -2301,8 +2310,9 @@ class TurboshaftGraphBuildingInterface
         static constexpr bool kNullSucceeds = true;
         V<String> a_string = ExternRefToString(args[0], kNullSucceeds);
         V<String> b_string = ExternRefToString(args[1], kNullSucceeds);
-        result = StringEqImpl(decoder, a_string, b_string, kWasmExternRef,
-                              kWasmExternRef);
+        result = StringEqImpl(decoder, a_string, b_string, args[0].type,
+                              args[1].type);
+        decoder->detected_->add_imported_strings();
         break;
       }
       case WKI::kStringFromCharCode: {
@@ -2311,6 +2321,7 @@ class TurboshaftGraphBuildingInterface
             BuiltinCallDescriptor::WasmStringFromCodePoint>(
             decoder, {capped, __ SmiConstant(Smi::FromInt(0)) /* shared */});
         result = __ AnnotateWasmType(result_value, kWasmRefExternString);
+        decoder->detected_->add_imported_strings();
         break;
       }
       case WKI::kStringFromCharCodeShared: {
@@ -2319,6 +2330,7 @@ class TurboshaftGraphBuildingInterface
             BuiltinCallDescriptor::WasmStringFromCodePoint>(
             decoder, {capped, __ SmiConstant(Smi::FromInt(1)) /* shared */});
         result = __ AnnotateWasmType(result_value, kWasmRefSharedExternString);
+        decoder->detected_->add_imported_strings();
         break;
       }
       case WKI::kStringFromCodePoint: {
@@ -2327,6 +2339,7 @@ class TurboshaftGraphBuildingInterface
             decoder, {args[0].get<Word32>(),
                       __ SmiConstant(Smi::FromInt(0)) /* shared */});
         result = __ AnnotateWasmType(result_value, kWasmRefExternString);
+        decoder->detected_->add_imported_strings();
         break;
       }
       case WKI::kStringFromCodePointShared: {
@@ -2335,6 +2348,7 @@ class TurboshaftGraphBuildingInterface
             decoder,
             {args[0].op, __ SmiConstant(Smi::FromInt(1)) /* shared */});
         result = __ AnnotateWasmType(result_value, kWasmRefSharedExternString);
+        decoder->detected_->add_imported_strings();
         break;
       }
       case WKI::kStringFromWtf16Array: {
@@ -2344,6 +2358,7 @@ class TurboshaftGraphBuildingInterface
             decoder, {NullCheck<WasmArray>(args[0]), args[1].op, args[2].op,
                       __ SmiConstant(Smi::FromInt(config))});
         result = __ AnnotateWasmType(result_value, kWasmRefExternString);
+        decoder->detected_->add_imported_strings();
         break;
       }
       case WKI::kStringFromWtf16ArrayShared: {
@@ -2353,6 +2368,7 @@ class TurboshaftGraphBuildingInterface
             decoder, {NullCheck<WasmArray>(args[0]), args[1].op, args[2].op,
                       __ SmiConstant(Smi::FromInt(config))});
         result = __ AnnotateWasmType(result_value, kWasmRefSharedExternString);
+        decoder->detected_->add_imported_strings();
         break;
       }
       case WKI::kStringFromUtf8Array:
@@ -2363,6 +2379,7 @@ class TurboshaftGraphBuildingInterface
         result =
             StringNewWtf8ArrayImpl(decoder, unibrow::Utf8Variant::kLossyUtf8,
                                    args[0], args[1], args[2], result_type);
+        decoder->detected_->add_imported_strings_utf8();
         break;
       }
       case WKI::kStringIntoUtf8Array:
@@ -2371,6 +2388,7 @@ class TurboshaftGraphBuildingInterface
         result = StringEncodeWtf8ArrayImpl(
             decoder, unibrow::Utf8Variant::kLossyUtf8, string,
             NullCheck<WasmArray>(args[1]), args[2].get<Word32>());
+        decoder->detected_->add_imported_strings_utf8();
         break;
       }
       case WKI::kStringToUtf8Array:
@@ -2382,6 +2400,7 @@ class TurboshaftGraphBuildingInterface
             BuiltinCallDescriptor::WasmStringToUtf8Array>(
             decoder, {string, shared_value});
         result = __ AnnotateWasmType(result_value, returns[0].type);
+        decoder->detected_->add_imported_strings_utf8();
         break;
       }
       case WKI::kStringLength:
@@ -2389,6 +2408,7 @@ class TurboshaftGraphBuildingInterface
         V<Object> string = ExternRefToString(args[0]);
         result = __ template LoadField<Word32>(
             string, compiler::AccessBuilder::ForStringLength());
+        decoder->detected_->add_imported_strings();
         break;
       }
       case WKI::kStringMeasureUtf8:
@@ -2396,6 +2416,7 @@ class TurboshaftGraphBuildingInterface
         V<String> string = ExternRefToString(args[0]);
         result = StringMeasureWtf8Impl(
             decoder, unibrow::Utf8Variant::kLossyUtf8, string);
+        decoder->detected_->add_imported_strings_utf8();
         break;
       }
       case WKI::kStringSubstring: {
@@ -2407,6 +2428,7 @@ class TurboshaftGraphBuildingInterface
             BuiltinCallDescriptor::WasmStringViewWtf16Slice>(
             decoder, {view, args[1].op, args[2].op});
         result = __ AnnotateWasmType(result_value, kWasmRefExternString);
+        decoder->detected_->add_imported_strings();
         break;
       }
       case WKI::kStringSubstringShared: {
@@ -2416,6 +2438,7 @@ class TurboshaftGraphBuildingInterface
             BuiltinCallDescriptor::WasmStringSliceShared>(
             decoder, {string, args[1].op, args[2].op});
         result = __ AnnotateWasmType(result_value, kWasmRefSharedExternString);
+        decoder->detected_->add_imported_strings();
         break;
       }
       case WKI::kStringToWtf16Array:
@@ -2424,6 +2447,7 @@ class TurboshaftGraphBuildingInterface
         result = CallBuiltinThroughJumptable<
             BuiltinCallDescriptor::WasmStringEncodeWtf16Array>(
             decoder, {string, NullCheck<WasmArray>(args[1]), args[2].op});
+        decoder->detected_->add_imported_strings();
         break;
       }
 
