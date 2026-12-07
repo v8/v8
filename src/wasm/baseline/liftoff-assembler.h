@@ -1698,6 +1698,7 @@ class LiftoffAssembler : public MacroAssembler {
   V8_EXPORT_PRIVATE int OolSpillCount() const;
 
   int GetTotalFrameSize() const { return max_used_spill_offset_; }
+  int max_pushed_argument_slots() const { return max_pushed_argument_slots_; }
 
   ValueKind local_kind(uint32_t index) {
     DCHECK_GT(num_locals_, index);

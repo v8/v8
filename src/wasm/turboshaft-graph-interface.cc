@@ -6990,9 +6990,9 @@ class TurboshaftGraphBuildingInterface
     }
     auto* function_info = zone->New<compiler::FrameStateFunctionInfo>(
         compiler::FrameStateType::kLiftoffFunction,
-        static_cast<uint16_t>(param_count), 0, static_cast<int>(local_count),
-        IndirectHandle<SharedFunctionInfo>(), kNullMaybeHandle,
-        liftoff_frame_size, func_index_);
+        static_cast<uint16_t>(param_count), liftoff_max_pushed_argument_slots_,
+        static_cast<int>(local_count), IndirectHandle<SharedFunctionInfo>(),
+        kNullMaybeHandle, liftoff_frame_size, func_index_);
     auto* frame_state_info = zone->New<compiler::FrameStateInfo>(
         BytecodeOffset(decoder->pc_offset()),
         compiler::OutputFrameStateCombine::Ignore(), function_info);
@@ -7090,6 +7090,8 @@ class TurboshaftGraphBuildingInterface
     }
     CHECK_NE(function_feedback_iter, feedback.feedback_for_function.end());
     liftoff_frame_size_ = function_feedback_iter->second.liftoff_frame_size;
+    liftoff_max_pushed_argument_slots_ =
+        function_feedback_iter->second.liftoff_max_pushed_argument_slots;
     // The liftoff frame size is strictly required. If it is not properly set,
     // calling the function embedding the deopt node will always fail on the
     // stack check.
@@ -9597,6 +9599,7 @@ class TurboshaftGraphBuildingInterface
   int no_liftoff_inlining_budget_ = 0;
   uint32_t liftoff_frame_size_ =
       FunctionTypeFeedback::kUninitializedLiftoffFrameSize;
+  uint16_t liftoff_max_pushed_argument_slots_ = 0;
 
   /* Used for inlining modes */
   // Contains real parameters for this inlined function, including the instance.

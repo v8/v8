@@ -948,7 +948,7 @@ void LiftoffAssembler::PrepareCall(const ValueKindSig* sig,
       [](const VarState& slot) { return slot.is_stack() || slot.is_const(); }));
 
   if (param_slots > 0) {
-    RecordPushedCallArgs(param_slots);
+    RecordPushedCallArgs(AddArgumentPaddingSlots(param_slots));
     stack_slots.Construct(param_slots);
   }
   // Execute the stack transfers before filling the instance register.

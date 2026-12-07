@@ -885,6 +885,24 @@ class LiftoffCompiler {
       list->push_back(ool);
       return ool;
     }
+    static OutOfLineCode* DeoptPoint(Zone* zone,
+                                     ZoneVector<OutOfLineCode*>* list,
+                                     LiftoffRegList regs_to_save,
+                                     Register cached_instance_data,
+                                     Register cached_mem_start,
+                                     int cached_mem_index,
+                                     OutOfLineSafepointInfo* safepoint_info) {
+      OutOfLineCode* ool = zone->New<OutOfLineCode>();
+      ool->builtin = Builtin::kWasmLiftoffDeoptFinish;
+      ool->position = kNoSourcePosition;
+      ool->regs_to_save = regs_to_save;
+      ool->cached_instance_data = cached_instance_data;
+      ool->cached_mem_start = cached_mem_start;
+      ool->cached_mem_index = cached_mem_index;
+      ool->safepoint_info = safepoint_info;
+      list->push_back(ool);
+      return ool;
+    }
   };
 
   static FunctionBodyHints LoadBodyHints(const CompilationEnv* env,
@@ -938,8 +956,8 @@ class LiftoffCompiler {
     // space in that vector. 128 entries is enough for ~94% of functions on
     // modern modules, as of 2022-06-03.
     out_of_line_code_without_safepoints_.reserve(128);
-    // OOL code *with* safepoints is only used for stack checks (at function
-    // entry and in loops) and tierup checks (at function exit).
+    // OOL code *with* safepoints is used for stack checks (at function entry
+    // and in loops), tierup checks (at function exit), and deopt points.
     out_of_line_code_.reserve(4);
 
     // If there are no breakpoints, both pointers should be nullptr.
@@ -1472,6 +1490,20 @@ class LiftoffCompiler {
         ool->builtin == Builtin::kWasmStackGuard ||
         ool->builtin == Builtin::kWasmGrowableStackGuard;
     const bool is_tierup = ool->builtin == Builtin::kWasmTriggerTierUp;
+    const bool is_deopt_point =
+        ool->builtin == Builtin::kWasmLiftoffDeoptFinish;
+
+    if (is_deopt_point) {
+      DCHECK_NOT_NULL(frame_description_);
+#ifdef V8_ENABLE_CET_SHADOW_STACK
+      frame_description_->adapt_shadow_stack_pc_offset =
+          static_cast<uint32_t>(__ pc_offset());
+      if (v8_flags.cet_compatible) {
+        __ CallBuiltin(Builtin::kAdaptShadowStackForDeopt);
+      }
+#endif  // V8_ENABLE_CET_SHADOW_STACK
+      frame_description_->pc_offset = static_cast<uint32_t>(__ pc_offset());
+    }
 
     if (!ool->regs_to_save.is_empty()) {
       __ PushRegisters(ool->regs_to_save);
@@ -1524,8 +1556,10 @@ class LiftoffCompiler {
       }
     }
 
-    source_position_table_builder_.AddPosition(
-        __ pc_offset(), SourcePosition(ool->position), true);
+    if (ool->position != kNoSourcePosition) {
+      source_position_table_builder_.AddPosition(
+          __ pc_offset(), SourcePosition(ool->position), true);
+    }
     __ CallBuiltin(builtin);
     auto pc_offset_after_call = __ pc_offset_for_safepoint();
     if (ool->safepoint_info) {
@@ -1569,12 +1603,13 @@ class LiftoffCompiler {
     if (V8_UNLIKELY(ool->debug_sidetable_entry_builder)) {
       ool->debug_sidetable_entry_builder->set_pc_offset(pc_offset_after_call);
     }
-    DCHECK_EQ(ool->continuation.is_bound(), is_stack_check || is_tierup);
+    DCHECK_EQ(ool->continuation.is_bound(),
+              is_stack_check || is_tierup || is_deopt_point);
     if (is_stack_check) {
       MaybeOSR();
     }
     if (!ool->regs_to_save.is_empty()) __ PopRegisters(ool->regs_to_save);
-    if (is_stack_check || is_tierup) {
+    if (is_stack_check || is_tierup || is_deopt_point) {
       if (V8_UNLIKELY(ool->spilled_registers != nullptr)) {
         DCHECK(for_debugging_);
         for (auto& entry : ool->spilled_registers->entries) {
@@ -1666,11 +1701,29 @@ class LiftoffCompiler {
       base::UniqueArray<uint32_t> new_call_targets =
           base::UniqueCopyOf(encountered_call_instructions_);
       const uint32_t liftoff_frame_size = __ GetTotalFrameSize();
+      const uint16_t liftoff_max_pushed_argument_slots =
+          base::checked_cast<uint16_t>(__ max_pushed_argument_slots());
+      // Only record frame/argument sizes for the debugging mode used by
+      // CompileWithLiftoffAndGetDeoptInfo and GetLiftoffFrameSize; debug
+      // compiles disable loop hints and can have different frame sizes.
+      const ForDebugging expected_for_debugging =
+          v8_flags.wasm_code_coverage ? kForDebugging : kNotForDebugging;
       TypeFeedbackStorage& type_feedback = env_->module->type_feedback;
       base::MutexGuard mutex_guard(&type_feedback.mutex);
       FunctionTypeFeedback& function_feedback =
           type_feedback.feedback_for_function[func_index_];
-      function_feedback.liftoff_frame_size = liftoff_frame_size;
+      if (for_debugging_ == expected_for_debugging) {
+        if (deopt_location_kind_ != LocationKindForDeopt::kNone &&
+            function_feedback.liftoff_frame_size !=
+                FunctionTypeFeedback::kUninitializedLiftoffFrameSize) {
+          DCHECK_EQ(liftoff_frame_size, function_feedback.liftoff_frame_size);
+          DCHECK_EQ(liftoff_max_pushed_argument_slots,
+                    function_feedback.liftoff_max_pushed_argument_slots);
+        }
+        function_feedback.liftoff_frame_size = liftoff_frame_size;
+        function_feedback.liftoff_max_pushed_argument_slots =
+            liftoff_max_pushed_argument_slots;
+      }
       base::UniqueArray<uint32_t>& call_targets =
           function_feedback.call_targets;
       if (call_targets.empty()) {
@@ -1681,6 +1734,7 @@ class LiftoffCompiler {
     }
 
     if (frame_description_) {
+      DCHECK_NE(frame_description_->pc_offset, 0u);
       frame_description_->total_frame_size = __ GetTotalFrameSize();
     }
   }
@@ -11124,25 +11178,39 @@ class LiftoffCompiler {
     }
 #endif
 
-    LiftoffAssembler::CacheState initial_state(zone_);
-    initial_state.Split(*__ cache_state());
-    // TODO(mliedtke): The deopt point should be in out-of-line-code.
-    Label deopt_point;
-    Label callref;
-    __ emit_jump(&callref);
-    __ bind(&deopt_point);
-    uint32_t adapt_shadow_stack_pc_offset = __ pc_offset();
-#ifdef V8_ENABLE_CET_SHADOW_STACK
-    if (v8_flags.cet_compatible) {
-      __ CallBuiltin(Builtin::kAdaptShadowStackForDeopt);
+    DCHECK_NULL(debug_sidetable_builder_);
+    // Capture the var_state and cached_instance_data at the call site;
+    // pc_offset (and CET adapt_shadow_stack_pc_offset) are filled when the
+    // out-of-line stub is emitted in GenerateOutOfLineCode.
+    StoreFrameDescriptionForDeopt(decoder);
+
+    OutOfLineSafepointInfo* safepoint_info =
+        zone_->New<OutOfLineSafepointInfo>(zone_);
+    __ cache_state()->GetTaggedSlotsForOOLCode(
+        &safepoint_info->slots, &safepoint_info->spills,
+        LiftoffAssembler::CacheState::SpillLocation::kTopOfStack);
+
+    LiftoffRegList regs_to_save = __ cache_state()->used_registers;
+    // The cached instance data and memory start will be reloaded separately.
+    if (__ cache_state()->cached_instance_data != no_reg) {
+      DCHECK(regs_to_save.has(__ cache_state()->cached_instance_data));
+      regs_to_save.clear(__ cache_state()->cached_instance_data);
     }
-#endif  // V8_ENABLE_CET_SHADOW_STACK
-    StoreFrameDescriptionForDeopt(decoder, adapt_shadow_stack_pc_offset);
-    CallBuiltin(Builtin::kWasmLiftoffDeoptFinish, MakeSig(), {},
-                kNoSourcePosition);
-    __ MergeStackWith(initial_state, 0, LiftoffAssembler::kForwardJump);
-    __ cache_state()->Steal(initial_state);
-    __ bind(&callref);
+    if (__ cache_state()->cached_mem_start != no_reg) {
+      DCHECK(regs_to_save.has(__ cache_state()->cached_mem_start));
+      regs_to_save.clear(__ cache_state()->cached_mem_start);
+    }
+
+    // Emit the deopt point out-of-line so calling WasmLiftoffDeoptFinish pushes
+    // live registers onto the stack instead of spilling them into the Liftoff
+    // frame and inflating its frame size relative to the normal compilation
+    // (which Turboshaft uses to compute its entry stack check offset).
+    OutOfLineCode* ool = OutOfLineCode::DeoptPoint(
+        zone_, &out_of_line_code_, regs_to_save,
+        __ cache_state()->cached_instance_data,
+        __ cache_state()->cached_mem_start, __ cache_state()->cached_mem_index,
+        safepoint_info);
+    __ bind(&ool->continuation);
   }
 
   void CallRefImpl(FullDecoder* decoder, ValueType func_ref_type,

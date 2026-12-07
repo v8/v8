@@ -643,6 +643,11 @@ struct FunctionTypeFeedback {
   // updated (which is guaranteed to happen before the next tierup trigger).
   bool needs_reprocessing_after_deopt : 1 = false;
 
+  // The maximum number of outgoing argument stack slots pushed by any call
+  // in Liftoff. Used by Turboshaft's deopt stack check so resuming in Liftoff
+  // mid-function still has room for outgoing call arguments.
+  uint16_t liftoff_max_pushed_argument_slots = 0;
+
   static constexpr uint32_t kCallRef = 0xFFFFFFFF;
   static constexpr uint32_t kCallIndirect = kCallRef - 1;
   static_assert(kV8MaxWasmTotalFunctions < kCallIndirect);
