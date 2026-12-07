@@ -404,9 +404,10 @@ void KnownNodeAspects::MergeForLoop(const KnownNodeAspects& backedge,
   may_have_aliasing_contexts_ = ContextSlotLoadsAliasMerge(
       may_have_aliasing_contexts_, backedge.may_have_aliasing_contexts());
   const bool context_stores_may_alias =
-      may_have_aliasing_contexts_ != ContextSlotLoadsAlias::kNever;
+      may_have_aliasing_contexts_ != ContextSlotLoadsAlias::kNever ||
+      (keep_invariant_loads && loop_effects->may_have_aliasing_contexts);
   std::optional<IgnoreListCursor<LoadedContextSlotsKey>> slot_written;
-  if (keep_invariant_loads && !loop_effects->may_have_aliasing_contexts) {
+  if (keep_invariant_loads) {
     slot_written.emplace(loop_effects->context_slot_written);
   }
   auto context_slot_invariant = [&](const LoadedContextSlotsKey& key) {

@@ -2960,8 +2960,16 @@ ReduceResult MaglevGraphBuilder::StoreAndCacheContextSlot(
   if (is_loop_effect_tracking()) {
     for (auto slot : aliased_slots) {
       loop_effects_->context_slot_written.insert(slot);
+    }
+    // Record aliasing even if no cached slot was cleared here (e.g. inside an
+    // inner loop whose KNA started empty), so enclosing loops do not treat
+    // pre-loop loads from an aliasing context as loop-invariant.
+    if (known_node_aspects().may_have_aliasing_contexts() ==
+        KnownNodeAspects::ContextSlotLoadsAlias::kAlways) {
       loop_effects_->may_have_aliasing_contexts = true;
     }
+    DCHECK_IMPLIES(!aliased_slots.empty(),
+                   loop_effects_->may_have_aliasing_contexts);
     loop_effects_->context_slot_written.insert(key);
   }
 
