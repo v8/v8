@@ -50,6 +50,9 @@ void MarkingBarrier::MarkValue(Tagged<HeapObject> host,
   if (V8_UNLIKELY(uses_shared_heap_) && !is_shared_space_isolate_) {
     auto* value_chunk = MemoryChunk::FromHeapObject(value);
     if (TrustedHeapLayout::InWritableSharedSpace(isolate(), host)) {
+      const bool value_is_shared =
+          TrustedHeapLayout::InWritableSharedSpace(isolate(), value);
+      SBXCHECK(value_is_shared);
       if (!is_shared() || value_chunk->IsBlackAllocated()) {
         return;
       }
