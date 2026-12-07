@@ -2681,7 +2681,7 @@ TEST_F(TurboshaftInstructionSelectorTest, CcmpBranchCascadeIneligible) {
     Block *t = m.NewBlock(), *b = m.NewBlock(), *f = m.NewBlock();
     m.Branch(m.Word32Equal(x, m.Int32Constant(1)), t, b);
     m.Bind(b);
-    m.Store(MachineRepresentation::kWord32, mem, m.Int32Constant(0), x,
+    m.Store(MachineRepresentation::kWord32, mem, m.IntPtrConstant(0), x,
             WriteBarrierKind::kNoWriteBarrier);
     m.Branch(m.Word32Equal(x, m.Int32Constant(2)), t, f);
     m.Bind(t);
