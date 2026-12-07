@@ -1755,10 +1755,13 @@ class MachineLoweringReducer : public StringMapChecksReducer<Next> {
         }
 
 #if V8_STATIC_ROOTS_BOOL
-        // Check if {object} is a falsey root or the true value.
-        // Undefined is the first root, so it's the smallest possible pointer
-        // value, which means we don't have to subtract it for the range check.
-        ReadOnlyRoots roots(isolate_);
+        // Check if {object} is a falsey root. Undefined is the first root, so
+        // it's the smallest possible pointer value, which means we don't have
+        // to subtract it for the range check. All falsey roots precede {true},
+        // so `< kTrueValue` matches exactly {undefined, null, "", false};
+        // {true} falls through to the map checks below (boolean_map is
+        // detectable and neither HeapNumber nor BigInt), avoiding a duplicate
+        // comparison against kTrueValue.
         static_assert(StaticReadOnlyRoot::kFirstAllocatedRoot ==
                       StaticReadOnlyRoot::kUndefinedValue);
         static_assert(StaticReadOnlyRoot::kUndefinedValue + sizeof(Undefined) ==
@@ -1772,19 +1775,15 @@ class MachineLoweringReducer : public StringMapChecksReducer<Next> {
                       StaticReadOnlyRoot::kTrueValue);
         V<Word32> object_as_word32 = __ TruncateWordPtrToWord32(
             __ BitcastHeapObjectToWordPtr(V<HeapObject>::Cast(object)));
-        V<Word32> true_as_word32 =
-            __ Word32Constant(StaticReadOnlyRoot::kTrueValue);
-        GOTO_IF(__ Uint32LessThan(object_as_word32, true_as_word32), done, 0);
-        GOTO_IF(__ Word32Equal(object_as_word32, true_as_word32), done, 1);
+        GOTO_IF(
+            __ Uint32LessThan(object_as_word32, StaticReadOnlyRoot::kTrueValue),
+            done, 0);
 #else
-        // Check if {object} is false.
+        // Check if {object} is false. ({true} falls through to the map checks
+        // below.)
         GOTO_IF(
             __ TaggedEqual(object, __ HeapConstant(factory_->false_value())),
             done, 0);
-
-        // Check if {object} is true.
-        GOTO_IF(__ TaggedEqual(object, __ HeapConstant(factory_->true_value())),
-                done, 1);
 
         // Check if {object} is the empty string.
         GOTO_IF(
