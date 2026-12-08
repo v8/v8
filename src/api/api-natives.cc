@@ -400,12 +400,12 @@ MaybeHandle<JSFunction> InstantiateFunction(
   RCS_SCOPE(isolate, RuntimeCallCounterId::kInstantiateFunction);
   bool should_cache = info->is_cacheable();
   if (should_cache) {
-    Handle<JSObject> result;
-    if (TemplateInfo::ProbeInstantiationsCache<JSObject>(
+    Handle<JSFunction> result;
+    if (TemplateInfo::ProbeInstantiationsCache<JSFunction>(
             isolate, native_context, info,
             TemplateInfo::CachingMode::kUnlimited)
             .ToHandle(&result)) {
-      return Cast<JSFunction>(result);
+      return result;
     }
   }
   DirectHandle<Object> prototype;
