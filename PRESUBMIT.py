@@ -790,24 +790,28 @@ def _CheckCommitMessageBugEntry(input_api, output_api):
   return [output_api.PresubmitError(r) for r in results]
 
 
-def _CheckLandOnChromiumBranch(input_api, output_api):
-  """Check that CLs landing on chromium branches have a reason."""
-  if not input_api.gerrit:
-    return []
-
+def _GetTargetBranch(input_api):
+  """Returns the normalized Gerrit target ref (e.g. 'refs/heads/main')."""
+  if not getattr(input_api, 'gerrit', None):
+    return None
   try:
     if input_api.change.issue and hasattr(input_api.gerrit, 'GetDestRef'):
       target_branch = input_api.gerrit.GetDestRef(input_api.change.issue)
     else:
       target_branch = input_api.gerrit.branch
   except Exception:
-    return []
-
+    return None
   if not target_branch:
-    return []
+    return None
   if not target_branch.startswith('refs/'):
     target_branch = 'refs/heads/%s' % target_branch
-  if not target_branch.startswith('refs/heads/chromium/'):
+  return target_branch
+
+
+def _CheckLandOnChromiumBranch(input_api, output_api):
+  """Check that CLs landing on chromium branches have a reason."""
+  target_branch = _GetTargetBranch(input_api)
+  if not target_branch or not target_branch.startswith('refs/heads/chromium/'):
     return []
   if '_' in target_branch:  # Allow merges to mini branches.
     return []
@@ -1159,6 +1163,29 @@ def _HasUpstreamDescription(input_api):
       _IsAiAgent(input_api))
 
 
+def _IsMergeOrRevert(input_api):
+  """Returns True for release-branch merges, cherry-picks, and reverts."""
+  target_branch = _GetTargetBranch(input_api)
+  if target_branch and target_branch not in ('refs/heads/main',
+                                             'refs/heads/master'):
+    return True
+  desc = input_api.change.FullDescriptionText() or ''
+  if input_api.re.search(
+      r'^(?:\(cherry picked from commit [0-9a-f]+\)|'
+      r"Original change's description:|"
+      r'This reverts commit [0-9a-f]+)', desc, input_api.re.MULTILINE):
+    return True
+  for line in desc.splitlines():
+    stripped = line.strip()
+    if stripped and not stripped.startswith('#'):
+      return bool(
+          input_api.re.match(
+              r'^(?:\[(?:merge|M\d+(?:-[A-Za-z0-9]+)?)\]\s*|'
+              r'Merged:\s+|(?:Merge|Revert)\s+)', stripped,
+              input_api.re.IGNORECASE))
+  return False
+
+
 def _IsPriorityPrefixEnabled(input_api):
   """Returns True if the CL priority prefix workflow is enabled."""
   env_val = str(input_api.environ.get('V8_PRESUBMIT_PRIORITY_PREFIX',
@@ -1226,7 +1253,7 @@ def _CheckPriorityPrefix(input_api, output_api):
 
 def _CheckNoLocalPathsInDescription(input_api, output_api):
   """Rejects local workstation paths in the CL description."""
-  if not _HasUpstreamDescription(input_api):
+  if not _HasUpstreamDescription(input_api) or _IsMergeOrRevert(input_api):
     return []
   desc = input_api.change.FullDescriptionText() or ''
   hits = [
@@ -1255,15 +1282,16 @@ def _CheckDescriptionFooters(input_api, output_api):
       if l.strip() and not l.lstrip().startswith('#')
   ]
   errors = []
-  in_tags = False
-  for line in lines[1:]:
-    if input_api.re.match(r'^(?:TAG|CONV)=\S+$', line):
-      in_tags = True
-    elif in_tags and not _COMMIT_FOOTER_RE.match(line):
-      errors.append(
-          'TAG= and CONV= lines must be placed at the bottom of the commit '
-          'description.')
-      break
+  if not _IsMergeOrRevert(input_api):
+    in_tags = False
+    for line in lines[1:]:
+      if input_api.re.match(r'^(?:TAG|CONV)=\S+$', line):
+        in_tags = True
+      elif in_tags and not _COMMIT_FOOTER_RE.match(line):
+        errors.append(
+            'TAG= and CONV= lines must be placed at the bottom of the commit '
+            'description.')
+        break
   if sum(1 for l in lines if l.startswith('Change-Id:')) > 1:
     errors.append('Multiple Change-Id lines detected in commit description.')
   return [output_api.PresubmitError(e) for e in errors]
@@ -1334,7 +1362,7 @@ def _CheckAgentDescription(input_api, output_api):
 
 def _CheckRegressionTest(input_api, output_api):
   """Requires a test/ modification when Fixed: is present and src/ is modified."""
-  if not _HasUpstreamDescription(input_api):
+  if not _HasUpstreamDescription(input_api) or _IsMergeOrRevert(input_api):
     return []
   desc = input_api.change.FullDescriptionText() or ''
   if not input_api.re.search(r'^Fixed:[ \t]*\S+', desc, input_api.re.MULTILINE):

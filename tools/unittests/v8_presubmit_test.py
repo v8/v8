@@ -143,6 +143,7 @@ class _FakeInputApi:
       is_committing=False,
       dry_run=False,
       bug=None,
+      gerrit=None,
   ):
     self.change = _FakeChange(
         description=description,
@@ -153,6 +154,7 @@ class _FakeInputApi:
     self.environ = dict(environ or {})
     self.is_committing = is_committing
     self.dry_run = dry_run
+    self.gerrit = gerrit
     self.re = re
     self.os_path = os.path
     self.python3_executable = sys.executable
@@ -440,6 +442,59 @@ class AgentPresubmitChecksTest(unittest.TestCase):
         _FakeInputApi(description=desc_without_fixed, files=['src/foo.cc']),
         self.output_api)
     self.assertEqual(errors, [])
+
+  def testMergesCherryPicksAndRevertsSkipChecks(self):
+    # Release branch target (e.g. refs/branch-heads/15.9) skips regression test,
+    # local path, and TAG= placement checks even without a merge title prefix.
+    branch_gerrit = mock.MagicMock()
+    branch_gerrit.GetDestRef.return_value = 'refs/branch-heads/15.9'
+    cherry_desc = (
+        '[loong64][sandbox][wasm] Decompress tagged parameters\n\n'
+        'Tested with /tmp/repro.js\n'
+        'Fixed: 589893080\n'
+        'TAG=agy\n'
+        '(cherry picked from commit 36b6a970e134b3442bf811106d75bac698d63e84)\n'
+    )
+    branch_api = _FakeInputApi(
+        description=cherry_desc, files=['src/foo.cc'], gerrit=branch_gerrit)
+    self.assertTrue(PRESUBMIT._IsMergeOrRevert(branch_api))
+    self.assertEqual(
+        PRESUBMIT._CheckRegressionTest(branch_api, self.output_api), [])
+    self.assertEqual(
+        PRESUBMIT._CheckNoLocalPathsInDescription(branch_api, self.output_api),
+        [])
+    self.assertEqual(
+        PRESUBMIT._CheckDescriptionFooters(branch_api, self.output_api), [])
+
+    # Even without a Gerrit accessor, cherry-pick/merge/revert descriptions skip
+    # _CheckRegressionTest.
+    for desc in (
+        '[merge][loong64] Fix\n\nFixed: 589893080\n',
+        '[M158] [compiler] Fix\n\nFixed: 589893080\n',
+        'Merged: [compiler] Fix\n\nFixed: 589893080\n',
+        'Revert "[compiler] Fix"\n\nFixed: 589893080\n',
+        '[compiler] Fix\n\nFixed: 589893080\n'
+        '(cherry picked from commit 36b6a970e134b3442bf811106d75bac698d63e84)\n',
+        "[compiler] Fix\n\nOriginal change's description:\n> Foo\n\n"
+        'Fixed: 589893080\n',
+        '[compiler] Undo\n\nThis reverts commit 36b6a970e134b3442bf811106d75.\n'
+        'Fixed: 589893080\n',
+    ):
+      api = _FakeInputApi(description=desc, files=['src/foo.cc'])
+      self.assertTrue(PRESUBMIT._IsMergeOrRevert(api), msg=desc)
+      self.assertEqual(
+          PRESUBMIT._CheckRegressionTest(api, self.output_api), [], msg=desc)
+
+    # Normal CL targeting main still enforces _CheckRegressionTest.
+    main_gerrit = mock.MagicMock()
+    main_gerrit.GetDestRef.return_value = 'refs/heads/main'
+    normal_api = _FakeInputApi(
+        description='[compiler] Fix bug\n\nFixed: 589893080\n',
+        files=['src/foo.cc'],
+        gerrit=main_gerrit)
+    self.assertFalse(PRESUBMIT._IsMergeOrRevert(normal_api))
+    self.assertEqual(
+        len(PRESUBMIT._CheckRegressionTest(normal_api, self.output_api)), 1)
 
   def testReleaseMjsunit(self):
     # Skipped when UPLOAD_CL_NOCHECK=1
