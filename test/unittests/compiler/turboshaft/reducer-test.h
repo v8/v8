@@ -9,10 +9,10 @@
 #include <memory>
 
 #include "src/codegen/interface-descriptors.h"
-#include "src/codegen/turboshaft-builtins-assembler-inl.h"
 #include "src/compiler/backend/instruction.h"
 #include "src/compiler/turbofan-graph-visualizer.h"
 #include "src/compiler/turboshaft/assembler.h"
+#include "src/compiler/turboshaft/copying-phase.h"
 #include "src/compiler/turboshaft/phase.h"
 #include "src/compiler/turboshaft/variable-reducer.h"
 #include "test/unittests/test-utils.h"
