@@ -88,6 +88,8 @@ function optimize(f, ...warmup) {
     acc += re.toString().length;
     if (re.exec(s)) acc += 1;
     if (!re.exec("zzz")) acc += 1;
+    if (s.match(re)) acc += 1;
+    if (!"zzz".match(re)) acc += 1;
     if ((() => {}).bind(null)) acc += 1;
     if (Function.prototype[Symbol.hasInstance].call(Object, {})) acc += 1;
     acc += decodeURI("a%20b").length + decodeURIComponent("a%20b").length +
