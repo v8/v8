@@ -413,6 +413,12 @@ class V8_EXPORT_PRIVATE ExternalPointerTable
     // resource is retired while its owning heap object may remain reachable.
     inline void ClearExternalPointerTableEntry();
 
+    // Returns true if this resource is still referenced by an entry in an
+    // ExternalPointerTable.
+    bool HasExternalPointerTableEntry() const {
+      return ept_entry_ != kNullExternalPointerHandle;
+    }
+
    private:
     friend class ExternalPointerTable;
     // Currently required for snapshot stress mode, see deserializer.cc.
