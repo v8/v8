@@ -1132,6 +1132,16 @@ class V8_EXPORT_PRIVATE Isolate final : private HiddenFactory {
   void CancelTerminateExecution();
   V8_WARN_UNUSED_RESULT bool CheckTerminationAfterCallback();
 
+  // Returns true if a termination exception caught by |try_catch| must be
+  // propagated rather than swallowed, because |try_catch| has an enclosing
+  // v8::TryCatch handler, execution is still nested inside an outer V8 API
+  // call (!CallDepthIsZero()), or side-effect checking is active.
+  // v8::debug::SideEffectCheckScope may span multiple sequential top-level V8
+  // API calls where CallDepthIsZero() is true between calls, and the
+  // side-effect termination exception must remain pending until
+  // Debug::StopSideEffectCheckMode() converts it into an EvalError.
+  bool MustPropagateTerminationException(const v8::TryCatch* try_catch) const;
+
   void RequestInterrupt(InterruptCallback callback, void* data);
   void InvokeApiInterruptCallbacks();
 

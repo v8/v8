@@ -2611,6 +2611,14 @@ void Isolate::CancelTerminateExecution() {
   if (try_catch_handler()) try_catch_handler()->ResetInternal();
 }
 
+bool Isolate::MustPropagateTerminationException(
+    const v8::TryCatch* try_catch) const {
+  DCHECK_NOT_NULL(try_catch);
+  DCHECK_EQ(try_catch->i_isolate_, this);
+  return try_catch->next_ != nullptr ||
+         !thread_local_top()->CallDepthIsZero() || should_check_side_effects();
+}
+
 bool Isolate::CheckTerminationAfterCallback() {
   if (has_exception()) {
     DCHECK_IMPLIES(v8_flags.strict_termination_checks,

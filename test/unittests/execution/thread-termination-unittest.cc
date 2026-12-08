@@ -1253,4 +1253,26 @@ TEST_F(CodeGenCallbackTest, Throw) {
   }
 }
 
+TEST_F(ThreadTerminationTest, NestedTryCatchResetAtCallDepthZero) {
+  HandleScope scope(isolate());
+  Local<Context> context = Context::New(isolate());
+  Context::Scope context_scope(context);
+
+  TryCatch outer(isolate());
+  {
+    TryCatch inner(isolate());
+    isolate()->TerminateExecution();
+    EXPECT_TRUE(TryRunJS("1 + 1").IsEmpty());
+    EXPECT_TRUE(inner.HasTerminated());
+    // Reset() on a nested TryCatch at call depth zero must not swallow
+    // termination for the outer TryCatch.
+    inner.Reset();
+    EXPECT_TRUE(inner.HasTerminated());
+    EXPECT_TRUE(isolate()->IsExecutionTerminating());
+  }
+  EXPECT_TRUE(outer.HasTerminated());
+  EXPECT_TRUE(isolate()->IsExecutionTerminating());
+  isolate()->CancelTerminateExecution();
+}
+
 }  // namespace v8
