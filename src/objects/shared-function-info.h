@@ -618,7 +618,8 @@ V8_OBJECT class SharedFunctionInfo : public HeapObject {
       WriteBarrierMode mode = UPDATE_WRITE_BARRIER);
   DECL_GETTER(HasBaselineCode, bool)
   DECL_RELEASE_ACQUIRE_ACCESSORS(baseline_code, Tagged<Code>)
-  inline void FlushBaselineCode();
+  // Returns the baseline code that was flushed.
+  inline Tagged<Code> FlushBaselineCode();
   struct BytecodeArrays {
     Tagged<BytecodeArray> original;
     Tagged<BytecodeArray> active;

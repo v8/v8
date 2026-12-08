@@ -1105,12 +1105,13 @@ void SharedFunctionInfo::set_baseline_code(Tagged<Code> baseline_code,
   SetTrustedData(baseline_code, mode);
 }
 
-void SharedFunctionInfo::FlushBaselineCode() {
+Tagged<Code> SharedFunctionInfo::FlushBaselineCode() {
   DCHECK(HasBaselineCode());
-  Tagged<TrustedObject> new_data =
-      baseline_code(kAcquireLoad)->bytecode_or_interpreter_data();
+  Tagged<Code> code = baseline_code(kAcquireLoad);
+  Tagged<TrustedObject> new_data = code->bytecode_or_interpreter_data();
   DCHECK(IsBytecodeArray(new_data) || IsInterpreterData(new_data));
   SetTrustedData(TrustedCast<ExposedTrustedObject>(new_data));
+  return code;
 }
 
 #if V8_ENABLE_WEBASSEMBLY

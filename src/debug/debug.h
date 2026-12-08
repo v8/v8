@@ -343,7 +343,7 @@ class V8_EXPORT_PRIVATE Debug {
   void SetBreakOnNextFunctionCall();
   void ClearBreakOnNextFunctionCall();
 
-  void DiscardBaselineCode(Tagged<SharedFunctionInfo> shared);
+  void DiscardBaselineCode(DirectHandle<SharedFunctionInfo> shared);
   void DiscardAllBaselineCode();
 
   void DeoptimizeFunction(DirectHandle<SharedFunctionInfo> shared);
