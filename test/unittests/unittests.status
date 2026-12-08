@@ -889,6 +889,8 @@
   'LiftoffForFuzzingTest.NondeterminismUnopF64x2AllNaN': [SKIP],
   'LiftoffForFuzzingTest.NondeterminismUnopF64x2OneNaN': [SKIP],
   'CodeGeneratorTest.GapMoveCycleMixedRep': [SKIP],
+  'CodeGeneratorTest.MoveOptimizerMixedWidthFPLoad': [SKIP],
+  'CodeGeneratorTest.MoveOptimizerMixedSourceWidthFPLoad': [SKIP],
 }],  # no_simd_hardware == True
 
 ################################################################################
