@@ -2681,6 +2681,11 @@ ProcessResult MaglevGraphOptimizer::VisitTruncateFloat64ToInt32(
   if (ValueNode* int32_input = reducer_.TryGetInt32(node->input_node(0))) {
     return ReplaceWith(int32_input);
   }
+  if (auto cst = reducer_.TryGetFloat64Constant(node->input_node(0),
+                                                NodeType::kNumberOrOddball)) {
+    return ReplaceWith(
+        reducer_.GetInt32Constant(DoubleToInt32(cst.value().get_scalar())));
+  }
   return ProcessResult::kContinue;
 }
 
