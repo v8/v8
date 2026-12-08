@@ -4,6 +4,8 @@
 
 #include "src/api/api-natives.h"
 
+#include <optional>
+
 #include "src/api/api-inl.h"
 #include "src/common/assert-scope.h"
 #include "src/common/globals.h"
@@ -522,6 +524,7 @@ MaybeHandle<JSFunction> ApiNatives::InstantiateFunction(
     DirectHandle<FunctionTemplateInfo> data,
     MaybeDirectHandle<Name> maybe_name) {
   InvokeScope invoke_scope(isolate);
+  DisallowJavascriptExecution no_js(isolate);
   return ::i::InstantiateFunction(isolate, native_context, data, maybe_name);
 }
 
@@ -529,6 +532,7 @@ MaybeHandle<JSFunction> ApiNatives::InstantiateFunction(
     Isolate* isolate, DirectHandle<FunctionTemplateInfo> data,
     MaybeDirectHandle<Name> maybe_name) {
   InvokeScope invoke_scope(isolate);
+  DisallowJavascriptExecution no_js(isolate);
   return ::i::InstantiateFunction(isolate, data, maybe_name);
 }
 
@@ -536,6 +540,14 @@ MaybeHandle<JSObject> ApiNatives::InstantiateObject(
     Isolate* isolate, DirectHandle<ObjectTemplateInfo> data,
     DirectHandle<JSReceiver> new_target) {
   InvokeScope invoke_scope(isolate);
+  // Disallow JavaScript execution when instantiating directly from a
+  // template (empty new_target). Subclassing via JS (`new SubClass()`) passes
+  // a non-empty new_target whose `.prototype` lookup may invoke JS getters or
+  // Proxy traps.
+  std::optional<DisallowJavascriptExecution> no_js;
+  if (new_target.is_null()) {
+    no_js.emplace(isolate);
+  }
   return ::i::InstantiateObject(isolate, data, new_target, false);
 }
 
@@ -543,6 +555,7 @@ MaybeHandle<JSObject> ApiNatives::InstantiateRemoteObject(
     DirectHandle<ObjectTemplateInfo> data) {
   Isolate* isolate = Isolate::Current();
   InvokeScope invoke_scope(isolate);
+  DisallowJavascriptExecution no_js(isolate);
 
   DirectHandle<FunctionTemplateInfo> constructor(
       Cast<FunctionTemplateInfo>(data->constructor()), isolate);
