@@ -644,16 +644,6 @@
 ####
 # Roll-watcher patch
 [ALWAYS, {
-  # https://github.com/tc39/test262/pull/4146
-  'intl402/DateTimeFormat/offset-timezone-no-unicode-minus-sign': [SKIP],
-}],
-# End roll-watcher patch
-####
-
-
-####
-# Roll-watcher patch
-[ALWAYS, {
   'built-ins/TypedArray/prototype/reduce/resizable-buffer-grow-mid-iteration': [SKIP],
   'built-ins/TypedArray/prototype/reduce/resizable-buffer-shrink-mid-iteration': [SKIP],
   'harness/asyncHelpers-throwsAsync-func-throws-sync': [SKIP],

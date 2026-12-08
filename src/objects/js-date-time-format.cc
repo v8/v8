@@ -2057,7 +2057,7 @@ MaybeDirectHandle<JSDateTimeFormat> JSDateTimeFormat::UnwrapDateTimeFormat(
 }
 
 // Convert the input in the form of
-// [+-\u2212]hh:?mm  to the ID acceptable for SimpleTimeZone
+// [+-]hh:?mm  to the ID acceptable for SimpleTimeZone
 // GMT[+-]hh or GMT[+-]hh:mm or empty
 std::optional<std::string> GetOffsetTimeZone(Isolate* isolate,
                                              DirectHandle<String> time_zone) {
@@ -2069,19 +2069,13 @@ std::optional<std::string> GetOffsetTimeZone(Isolate* isolate,
     // Error
     return std::nullopt;
   }
-  std::string tz("GMT");
-  switch (flat.Get(0)) {
-    case 0x2212:
-    case '-':
-      tz += '-';
-      break;
-    case '+':
-      tz += '+';
-      break;
-    default:
-      // Error
-      return std::nullopt;
+  uint16_t sign = flat.Get(0);
+  if (sign != '+' && sign != '-') {
+    // Error
+    return std::nullopt;
   }
+  std::string tz("GMT");
+  tz += sign;
   // 00 - 23
   uint16_t h0 = flat.Get(1);
   uint16_t h1 = flat.Get(2);
