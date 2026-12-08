@@ -619,14 +619,6 @@
 ####
 # Roll-watcher patch
 [ALWAYS, {
-  'intl402/DateTimeFormat/prototype/resolvedOptions/hourCycle-default': [SKIP],
-}],
-# End roll-watcher patch
-####
-
-####
-# Roll-watcher patch
-[ALWAYS, {
   'language/expressions/assignment/target-super-computed-reference': [SKIP],
 }],
 # End roll-watcher patch

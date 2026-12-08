@@ -103,7 +103,21 @@ JSDateTimeFormat::HourCycle DefaultHourCycle12(
       defaultHourCycle == JSDateTimeFormat::HourCycle::kH12) {
     return defaultHourCycle;
   }
-  if (std::strcmp(locale.getCountry(), "JP") == 0) {
+  const char* country = locale.getCountry();
+  icu::Locale max_locale;
+  if (country[0] == '\0') {
+    // Match ICU's DateTimePatternGenerator::getAllowedHourFormats by
+    // maximizing the locale when no region subtag is present (e.g., "ja" ->
+    // "ja-Jpan-JP"). Use the base name to avoid ICU's locale length limit
+    // with long extensions.
+    max_locale = icu::Locale::createFromName(locale.getBaseName());
+    UErrorCode status = U_ZERO_ERROR;
+    max_locale.addLikelySubtags(status);
+    if (U_SUCCESS(status)) {
+      country = max_locale.getCountry();
+    }
+  }
+  if (std::strcmp(country, "JP") == 0) {
     return JSDateTimeFormat::HourCycle::kH11;
   }
   return JSDateTimeFormat::HourCycle::kH12;
