@@ -25,9 +25,22 @@ NO_BUILD_PATHS = [
 ]
 
 # Redline is compiled only by the basic Linux64 builders that set the GN arg
-# v8_build_redline (see infra/mb/mb_config.pyl), but not tested. Only a single
-# compile-only builder verifies changes touching only Redline.
+# v8_build_redline (see infra/mb/mb_config.pyl) and (for
+# experimental/redline/d8/) by the Redline d8 CI builders (v8_redline=true),
+# but not tested. Only a single compile-only CQ builder verifies changes
+# touching only Redline.
 REDLINE_PATHS = ["experimental/redline/.+"]
+
+# Paths under experimental/redline/ that are not compiled into d8 (everything
+# except experimental/redline/d8/). RE2 has no negative lookahead, so match
+# top-level files and all sibling directories of d8/ explicitly.
+REDLINE_NON_D8_PATHS = [
+    "experimental/redline/[^/]+",
+    "experimental/redline/[^d/][^/]*/.+",
+    "experimental/redline/d/.+",
+    "experimental/redline/d[^8/][^/]*/.+",
+    "experimental/redline/d8[^/]+/.+",
+]
 
 # The experimental mock DOM is compiled into d8 on the official x64/arm64
 # builders, V8 Linux64 - debug builder, and v8_linux64_compile_{rel,dbg}
@@ -44,6 +57,15 @@ def _exclude(path_regexps):
 
 def _infra_paths():
     return ["{}/.+".format(lucicfg.main_package().repo_path)]
+
+def redline_excluded_paths():
+    """Paths skipped by the Redline CI poller."""
+    return (
+        _infra_paths() +
+        NO_BUILD_PATHS +
+        MOCK_DOM_PATHS +
+        REDLINE_NON_D8_PATHS
+    )
 
 def default_excluded_paths():
     """Paths skipped by default CQ builders and by the filtered CI poller."""

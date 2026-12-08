@@ -2,7 +2,7 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
-load("//lib/builders.star", "default_excluded_paths")
+load("//lib/builders.star", "default_excluded_paths", "redline_excluded_paths")
 load("//lib/lib.star", "TRIGGER", "branch_descriptors")
 
 def _path_filters(path_regexps_exclude):
@@ -30,6 +30,14 @@ luci.gitiles_poller(
     repo = "https://chromium.googlesource.com/v8/v8",
     refs = ["refs/heads/main"],
     **_path_filters(default_excluded_paths())
+)
+
+luci.gitiles_poller(
+    name = TRIGGER.REDLINE,
+    bucket = "ci",
+    repo = "https://chromium.googlesource.com/v8/v8",
+    refs = ["refs/heads/main"],
+    **_path_filters(redline_excluded_paths())
 )
 
 luci.gitiles_poller(

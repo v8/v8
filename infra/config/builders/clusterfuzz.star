@@ -24,6 +24,31 @@ def clusterfuzz_builder(properties = None, barrier = BARRIER.TREE_CLOSER, defaul
         **kwargs
     )
 
+def redline_builder(name, archive_path, clobber = False):
+    properties = {
+        "builder_group": "client.v8.clusterfuzz",
+        "clusterfuzz_archive": {
+            "archive_path": archive_path,
+            "bucket": "v8-asan",
+        },
+        "default_targets": ["d8"],
+    }
+    if clobber:
+        properties["clobber"] = True
+    return v8_builder(
+        name = name,
+        bucket = "ci.experimental",
+        barrier = BARRIER.NONE,
+        priority = 35,
+        dimensions = {"os": "Ubuntu-22.04", "cpu": "x86-64"},
+        properties = properties,
+        triggered_by = [TRIGGER.REDLINE],
+        use_siso = SISO.CHROMIUM_TRUSTED,
+        gclient_vars = [GCLIENT_VARS.NO_BENCHMARKS],
+        notifies = ["Redline maintainer"],
+        disable_resultdb_exports = True,
+    )
+
 in_category = in_console("clusterfuzz")
 
 in_category(
@@ -209,6 +234,35 @@ in_category(
         disable_resultdb_exports = True,
         use_siso = SISO.CHROMIUM_TRUSTED,
         barrier = BARRIER.TREE_CLOSER,
+    ),
+)
+
+in_category(
+    "Redline",
+    redline_builder(
+        name = "V8 Clusterfuzz Linux64 redline - dcheck builder",
+        archive_path = "linux-release/d8-redline-dcheck-linux-release-v8-component",
+    ),
+    redline_builder(
+        name = "V8 Clusterfuzz Linux64 ASAN redline - dcheck builder",
+        archive_path = "linux-release/d8-asan-redline-dcheck-linux-release-v8-component",
+        clobber = True,
+    ),
+    redline_builder(
+        name = "V8 Clusterfuzz Linux64 redline - slow dchecks builder",
+        archive_path = "linux-release/d8-redline-slow-dchecks-linux-release-v8-component",
+    ),
+    redline_builder(
+        name = "V8 Clusterfuzz Linux64 redline - verif builder",
+        archive_path = "linux-release/d8-redline-verif-linux-release-v8-component",
+    ),
+    redline_builder(
+        name = "V8 Clusterfuzz Linux64 arm64 redline - dcheck builder",
+        archive_path = "linux-release/d8-arm64-redline-dcheck-linux-release-v8-component",
+    ),
+    redline_builder(
+        name = "V8 Clusterfuzz Linux64 redline - counters builder",
+        archive_path = "linux-release/d8-redline-counters-linux-release-v8-component",
     ),
 )
 

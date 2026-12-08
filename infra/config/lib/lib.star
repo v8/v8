@@ -86,6 +86,10 @@ TRIGGER = struct(
     # Skips commits to main that only touch paths exempted from default CQ
     # builders (see default_excluded_paths in builders.star).
     FILTERED = "v8-trigger-filtered",
+    # Like FILTERED, but includes experimental/redline/d8/ because Redline
+    # builders compile it into d8 (while skipping fuzzer-only changes under
+    # experimental/redline/).
+    REDLINE = "v8-trigger-redline",
 )
 
 # Release branches skip commits only bumping the version, which are pushed

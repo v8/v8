@@ -2,7 +2,7 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
-load("//lib/lib.star", "FAILED_STEPS_EXCLUDE", "v8_notifier")
+load("//lib/lib.star", "FAILED_STEPS_EXCLUDE", "v8_failure_notifier", "v8_notifier")
 
 v8_notifier(
     name = "sheriffs",
@@ -104,6 +104,13 @@ v8_notifier(
     notify_emails = [
         "mathiasb@google.com",
         "v8-infra-alerts-cc@google.com",
+    ],
+)
+
+v8_failure_notifier(
+    name = "Redline maintainer",
+    notify_emails = [
+        "rherouart@chromium.org",
     ],
 )
 
