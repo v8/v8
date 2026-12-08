@@ -491,6 +491,10 @@ Cast<PrivateSymbol>(o: HeapObject): PrivateSymbol labels CastError {
   const s = Cast<Symbol>(o) otherwise CastError;
   return Cast<PrivateSymbol>(s) otherwise CastError;
 }
+Cast<AnyName>(o: HeapObject): AnyName labels CastError {
+  const n = Cast<Name>(o) otherwise CastError;
+  return %RawDownCast<AnyName>(n);
+}
 
 Cast<Constructor>(o: HeapObject): Constructor
     labels CastError {

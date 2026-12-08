@@ -1965,14 +1965,16 @@ transitioning javascript builtin IteratorZipKeyed(
   const allKeysJSArray = GetOwnPropertyKeys(iterablesObj, SmiConstant(0));
   const allKeys =
       Cast<FixedArray>(allKeysJSArray.elements) otherwise unreachable;
+  const allKeysLen: intptr = allKeys.length_intptr;
+  dcheck(Convert<intptr>(allKeysJSArray.length) == allKeysLen);
 
   // 11. Let keys be a new empty List.
-  let keys = growable_fixed_array::NewGrowableFixedArray();
+  // Compacted in place into the freshly allocated, unshared {allKeys} buffer.
+  let keyCount: intptr = 0;
 
   // 12. For each element key of allKeys, do
-  const allKeysLen = Convert<uintptr>(allKeysJSArray.length);
-  for (let i: uintptr = 0; i < allKeysLen; ++i) {
-    const key = Cast<JSAny>(allKeys.objects[i]) otherwise unreachable;
+  for (let i: intptr = 0; i < allKeysLen; ++i) {
+    const key = Cast<AnyName>(allKeys.objects[i]) otherwise unreachable;
     try {
       // a. Let desc be Completion(iterables.[[GetOwnProperty]](key)).
       // b. IfAbruptCloseIterators(desc, iters).
@@ -1981,7 +1983,7 @@ transitioning javascript builtin IteratorZipKeyed(
       // PropertyDescriptorObject just to check the enumerable attribute, we
       // should implement a CSA builtin that only returns the attributes of a
       // property (e.g. `GetOwnPropertyAttributes`).
-      const desc = reflect::GetOwnPropertyDescriptor(iterablesObj, ToName(key));
+      const desc = reflect::GetOwnPropertyDescriptor(iterablesObj, key);
       // c. If desc is not undefined and desc.[[Enumerable]] is true, then
       if (desc != Undefined) {
         const descObj =
@@ -1993,7 +1995,14 @@ transitioning javascript builtin IteratorZipKeyed(
           // iii. If value is not undefined, then
           if (value != Undefined) {
             // 1. Append key to keys.
-            keys.Push(key);
+            // Compacted in place into {allKeys}; unobservable on throw because
+            // {allKeys} is unshared and discarded if GetIteratorFlattenable
+            // throws.
+            dcheck(keyCount <= i);
+            if (keyCount != i) {
+              allKeys.objects[keyCount] = key;
+            }
+            keyCount += 1;
             // 2. Let iter be Completion(GetIteratorFlattenable(value,
             //    reject-primitives)).
             // 3. IfAbruptCloseIterators(iter, iters).
@@ -2017,6 +2026,7 @@ transitioning javascript builtin IteratorZipKeyed(
 
   // 13. Let iterCount be the number of elements in iters.
   const iterCount: intptr = iters.length / kIteratorRecordFieldCount;
+  dcheck(keyCount == iterCount);
 
   // 14. If mode is "longest", then
   if (zipMode == JSIteratorZipHelperMode::kLongest) {
@@ -2027,9 +2037,8 @@ transitioning javascript builtin IteratorZipKeyed(
     // b. Else,
     if (paddingOption != Undefined) {
       // i. For each element key of keys, do
-      const keysArray = keys.array;
       for (let j: intptr = 0; j < iterCount; ++j) {
-        const key = Cast<JSAny>(keysArray.objects[j]) otherwise unreachable;
+        const key = Cast<AnyName>(allKeys.objects[j]) otherwise unreachable;
         try {
           // 1. Let value be Completion(Get(paddingOption, key)).
           // 3. Append value to padding.
@@ -2046,7 +2055,9 @@ transitioning javascript builtin IteratorZipKeyed(
 
   // Steps 15 and 16 are implemented in IteratorZipKeyedHelperNext.
   const finalIterators = iters.ResizeFixedArray(iters.length);
-  const finalKeys = keys.ResizeFixedArray(keys.length);
+  const finalKeys = iterCount == allKeysLen ?
+      allKeys :
+      ExtractFixedArray(allKeys, 0, iterCount, iterCount, TheHole);
   return NewJSIteratorZipKeyedHelper(
       finalIterators, padding, zipMode, finalKeys);
 }
@@ -2061,21 +2072,38 @@ transitioning builtin IteratorZipKeyedHelperNext(
     // iv. Set results to finishResults(results).
     // Iterator.zipKeyed, abstract closure, step 15:
     // a. Let obj be OrdinaryObjectCreate(null).
-    const nativeContext = Cast<NativeContext>(context) otherwise unreachable;
-    const nullProtoMap = LoadSlowObjectWithNullPrototypeMap(nativeContext);
     const keys = helper.keys;
-    const iterCount = keys.length_intptr;
+    const iterCount: intptr = keys.length_intptr;
+    dcheck(results.length_intptr == iterCount);
     // TODO(465357675): Since the keys are fixed for the lifetime of the
     // iterator, we could pre-compute a fast-mode Map during initialization and
     // cache it on the helper, allowing next() to just allocate and populate a
     // PropertyArray instead of building a dictionary on every call.
-    const properties = AllocateNameDictionary(iterCount);
+    let properties: NameDictionary|SwissNameDictionary;
+    @if(V8_ENABLE_SWISS_NAME_DICTIONARY) {
+      properties =
+          AllocateSwissNameDictionary(kSwissNameDictionaryInitialCapacity);
+    }
+    @ifnot(V8_ENABLE_SWISS_NAME_DICTIONARY) {
+      // Cap initial entry count so the dictionary stays in regular young space
+      // (avoiding oversized unused dictionaries for large arrays of
+      // integer-index keys and keeping the argument safely within
+      // NameDictionary::kMaxCapacity); CreateDataProperty grows it via runtime
+      // when more entries are added.
+      const kMaxInitialEntries: intptr =
+          FromConstexpr<intptr>(kNameDictionaryMaxRegularCapacity) >> 1;
+      const initialEntries =
+          iterCount < kMaxInitialEntries ? iterCount : kMaxInitialEntries;
+      properties = AllocateNameDictionary(initialEntries);
+    }
+    const nativeContext = Cast<NativeContext>(context) otherwise unreachable;
+    const nullProtoMap = LoadSlowObjectWithNullPrototypeMap(nativeContext);
     const obj = AllocateJSObjectFromMap(nullProtoMap, properties);
     // b. For each integer i such that 0 ≤ i < iterCount, in ascending order,
     //    do
     for (let j: intptr = 0; j < iterCount; ++j) {
       // i. Perform ! CreateDataPropertyOrThrow(obj, keys[i], results[i]).
-      const key = Cast<JSAny>(keys.objects[j]) otherwise unreachable;
+      const key = Cast<AnyName>(keys.objects[j]) otherwise unreachable;
       const result = Cast<JSAny>(results.objects[j]) otherwise unreachable;
       CreateDataProperty(obj, key, result);
     }
