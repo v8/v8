@@ -87,7 +87,7 @@ Created when concatenating strings (`a + b`) whose combined length is at least `
      - `cons->set_first(flattened_seq_string)`
      - `cons->set_second(ReadOnlyRoots(isolate).empty_string())`
   3. Thus, a `ConsString` is **flat** whenever `second()->length() == 0` (`ConsString::IsFlat()`).
-- **GC Shortcutting (`IsShortcutCandidate`)**: Once a `ConsString` has been flattened (`second() == empty_string()`) and is not internalized (`(instance_type & kShortcutTypeMask) == kShortcutTypeTag`), the `ConsString` is just a useless wrapper around `first()`. During garbage collection, V8's scavenger and mark-compact visitors **shortcut** references to it: any slot pointing to the flattened `ConsString` is updated directly to `cons->first()`, allowing the wrapper to be reclaimed automatically.
+- **GC Shortcutting (`IsShortcutCandidate`)**: Once a `ConsString` has been flattened (`second() == empty_string()`) and is not internalized (`(instance_type & kShortcutTypeMask) == kShortcutTypeTag`), the `ConsString` is just a useless wrapper around `first()`. When `--shortcut-strings` is enabled (currently disabled by default and marked unsafe due to pointer-identity instability across GC; see below), V8's scavenger **shortcuts** references to it: any slot pointing to the flattened `ConsString` is updated directly to `cons->first()`, allowing the wrapper to be reclaimed automatically.
 
 ### 3. `SlicedString` (Substring Views)
 Created when taking a substring (`str.slice(start, end)`) of length at least `SlicedString::kMinLength` (`13` characters).
@@ -103,8 +103,8 @@ Wraps a character buffer owned outside the V8 heap (`v8::String::ExternalStringR
 When an existing heap string (for example, a dynamically computed string stored in multiple variables) is used as a property key, V8 internalizes it in the `StringTable`.
 - Because other pointers on the heap still point to the original `String` address, V8 cannot simply free or move the original object outside a GC pause.
 - Instead, V8 overwrites the original `String`'s `Map` to `thin_one_byte_string_map` or `thin_two_byte_string_map` (`kThinStringTag`) and stores a pointer to the canonical `InternalizedString` in `ThinString::actual_`.
-- Just like flattened `ConsString`s, the GC updates pointers to `ThinString`s directly to `thin->actual()` during collection so the `ThinString` wrapper is reclaimed.
-- **Pointer identity is not stable across GC**: Because of this shortcutting, two string pointers that differ can become identical after a GC (never the other way around). A pointer comparison of strings computed before an operation that can trigger GC may therefore be stale, so string-equality fast paths that compare pointers first (e.g. compiled code before calling the `StringEqual` builtin) must not let the callee assume the strings are different objects; `StringBuiltinsAssembler::GenerateStringEqual` re-checks identity itself.
+- Just like flattened `ConsString`s, when `--shortcut-strings` is enabled (currently disabled by default), the GC updates pointers to `ThinString`s directly to `thin->actual()` during collection so the `ThinString` wrapper is reclaimed.
+- **Pointer identity across GC**: When GC string shortcutting is enabled (`--shortcut-strings`), two string pointers that differ can become identical after a GC (never the other way around). A pointer comparison of strings computed before an operation that can trigger GC may therefore become stale, which can violate compiler assumptions (such as GVN/hoisting of `ReferenceEqual` or `TaggedEqual`); for this reason `--shortcut-strings` is disabled by default and disallowed under `--disallow-unsafe-flags`, and `StringBuiltinsAssembler::GenerateStringEqual` also re-checks identity defensively.
 
 ---
 
