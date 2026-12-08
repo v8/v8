@@ -165,14 +165,14 @@
 
   # DateTimeFormat doesn't respect hourCycle for Temporal
   # b/468559222
-  'intl402/Temporal/Instant/prototype/toLocaleString/hourcycle': [SKIP],
-  'intl402/Temporal/PlainDateTime/prototype/toLocaleString/hourcycle': [SKIP],
-  'intl402/Temporal/PlainTime/prototype/toLocaleString/hourcycle': [SKIP],
-  'intl402/Temporal/ZonedDateTime/prototype/toLocaleString/hourcycle': [SKIP],
+  'intl402/Temporal/Instant/prototype/toLocaleString/hourcycle': [FAIL],
+  'intl402/Temporal/PlainDateTime/prototype/toLocaleString/hourcycle': [FAIL],
+  'intl402/Temporal/PlainTime/prototype/toLocaleString/hourcycle': [FAIL],
+  'intl402/Temporal/ZonedDateTime/prototype/toLocaleString/hourcycle': [FAIL],
 
   # ICU4X and ICU4C do not implement the same algorithm for Chinese
   # b/434224293
-  'intl402/DateTimeFormat/prototype/formatToParts/compare-to-temporal-lunisolar': [SKIP],
+  'intl402/DateTimeFormat/prototype/formatToParts/compare-to-temporal-lunisolar': [FAIL],
 
   # https://crbug.com/494306044
   'intl402/Temporal/ZonedDateTime/prototype/equals/equal-time-zones-matching-offsets': [FAIL],
@@ -181,6 +181,7 @@
 
   # End Temporal test expectations
 
+  # https://crbug.com/42204243
   # https://github.com/tc39/test262/pull/3988
   'intl402/DurationFormat/prototype/format/precision-exact-mathematical-values': [FAIL],
 
@@ -213,6 +214,8 @@
   'built-ins/ShadowRealm/prototype/importValue/throws-if-exportname-not-string': [FAIL],
 
   # https://bugs.chromium.org/p/v8/issues/detail?id=14288
+  'intl402/DateTimeFormat/canonicalize-timezone': [FAIL],
+  'intl402/DateTimeFormat/canonicalize-utc-timezone': [FAIL],
   'intl402/DateTimeFormat/timezone-case-insensitive': [FAIL],
   'intl402/DateTimeFormat/timezone-not-canonicalized': [FAIL],
 
@@ -256,6 +259,36 @@
 
   # https://crbug.com/594125120
   'intl402/Locale/prototype/getNumberingSystems/selected-outputs': [FAIL],
+
+  # https://crbug.com/42202966
+  'intl402/FallbackSymbol/per-realm': [FAIL],
+
+  # https://crbug.com/42203303
+  'intl402/Intl/supportedValuesOf/timeZones-include-non-continental': [FAIL],
+
+  # https://crbug.com/414844450
+  'intl402/DurationFormat/prototype/format/digital-style-with-hours-display-auto-with-zero-hour': [FAIL],
+
+  # https://crbug.com/459087297
+  'intl402/DateTimeFormat/constructor-options-calendar-islamic-fallback': [FAIL],
+
+  # https://crbug.com/461580669
+  'intl402/Intl/supportedValuesOf/calendars-required-by-intl-era-monthcode': [FAIL],
+
+  # https://crbug.com/475214795
+  'intl402/DateTimeFormat/timezone-legacy-non-iana': [FAIL],
+
+  # https://crbug.com/481634945
+  'intl402/DateTimeFormat/prototype/formatToParts/era': [FAIL],
+
+  # https://crbug.com/564566536
+  'intl402/Locale/constructor-options-firstDayOfWeek-valid': [FAIL],
+  'intl402/Locale/constructor-unicode-extension-uvalue-yes': [FAIL],
+  'intl402/Locale/prototype/calendar/canonicalize-case': [FAIL],
+  'intl402/Locale/prototype/collation/canonicalize-case': [FAIL],
+  'intl402/Locale/prototype/firstDayOfWeek/valid-id': [FAIL],
+  'intl402/Locale/prototype/firstDayOfWeek/valid-options': [FAIL],
+  'intl402/Locale/prototype/numberingSystem/canonicalize-case': [FAIL],
 
   ######################## NEEDS INVESTIGATION ###########################
 
@@ -368,14 +401,6 @@
   'built-ins/String/prototype/toLowerCase/supplementary_plane': [FAIL],
   'built-ins/String/prototype/toLocaleUpperCase/supplementary_plane': [FAIL],
   'built-ins/String/prototype/toUpperCase/supplementary_plane': [FAIL],
-
-  # Locale-sensitive case-conversion is not available with i18n off.
-  'intl402/String/prototype/toLocaleLowerCase/special_casing_Azeri': [FAIL],
-  'intl402/String/prototype/toLocaleLowerCase/special_casing_Lithuanian': [FAIL],
-  'intl402/String/prototype/toLocaleLowerCase/special_casing_Turkish': [FAIL],
-  'intl402/String/prototype/toLocaleUpperCase/special_casing_Azeri': [FAIL],
-  'intl402/String/prototype/toLocaleUpperCase/special_casing_Lithuanian': [FAIL],
-  'intl402/String/prototype/toLocaleUpperCase/special_casing_Turkish': [FAIL],
 
   # Unicode features unavaible without i18n, e.g. property escapes.
   'built-ins/RegExp/prototype/exec/regexp-builtin-exec-v-u-flag': [SKIP],
@@ -601,14 +626,6 @@
 ####
 # Roll-watcher patch
 [ALWAYS, {
-  'intl402/DateTimeFormat/timezone-legacy-non-iana': [SKIP],
-}],
-# End roll-watcher patch
-####
-
-####
-# Roll-watcher patch
-[ALWAYS, {
   'intl402/DateTimeFormat/prototype/resolvedOptions/hourCycle-default': [SKIP],
 }],
 # End roll-watcher patch
@@ -648,7 +665,6 @@
   'built-ins/TypedArray/prototype/reduce/resizable-buffer-shrink-mid-iteration': [SKIP],
   'harness/asyncHelpers-throwsAsync-func-throws-sync': [SKIP],
   'harness/asyncHelpers-throwsAsync-no-arg': [SKIP],
-  'intl402/NumberFormat/prototype/format/useGrouping-extended-en-IN': [SKIP],
 }],
 # End roll-watcher patch
 ####
@@ -667,15 +683,6 @@
 # Roll-watcher patch
 [ALWAYS, {
   'language/destructuring/binding/keyed-destructuring-property-reference-target-evaluation-order-with-bindings': [SKIP],
-}],
-# End roll-watcher patch
-####
-
-####
-# Roll-watcher patch
-[ALWAYS, {
-  'intl402/DurationFormat/prototype/format/duration-out-of-range-3': [SKIP],
-  'intl402/DurationFormat/prototype/format/duration-out-of-range-4': [SKIP],
 }],
 # End roll-watcher patch
 ####
@@ -711,7 +718,6 @@
 ####
 # Roll-watcher patch
 [ALWAYS, {
-  'intl402/DurationFormat/prototype/format/digital-style-with-hours-display-auto-with-zero-hour': [SKIP],
   'staging/sm/lexical-environment/block-scoped-functions-deprecated-redecl': [SKIP],
   'staging/sm/lexical-environment/block-scoped-functions-hoisted-tdz': [SKIP],
   'staging/sm/lexical-environment/var-in-catch-body-annex-b-eval': [SKIP],
@@ -732,28 +738,9 @@
 # import test262@44d71fbe7dccabcc071cbe66cc4b105d896d3c2a
 [ALWAYS, {
  'built-ins/SuppressedError/order-of-args-evaluation': [SKIP],
- 'intl402/Locale/getters': [SKIP],
 }],
 # end import test262@44d71fbe7dccabcc071cbe66cc4b105d896d3c2a
 ###
-
-####
-# import test262@4ba104a21c5f8ede20ee5105bc89fa9693c2bfe1
-[ALWAYS, {
-  'intl402/DateTimeFormat/canonicalize-timezone': [FAIL],
-  'intl402/Intl/supportedValuesOf/timeZones-include-non-continental': [FAIL],
-}],
-# end import test262@44d71fbe7dccabcc071cbe66cc4b105d896d3c2a
-###
-
-####
-# Roll-watcher patch
-[ALWAYS, {
-  'intl402/DateTimeFormat/canonicalize-utc-timezone': [SKIP],
-}],
-# End roll-watcher patch
-####
-
 
 [ALWAYS, {
   'harness/verifyProperty-value-error': [SKIP],
@@ -819,27 +806,9 @@
 [ALWAYS, {
   'built-ins/ThrowTypeError/distinct-cross-realm': [SKIP],
   'built-ins/Uint8Array/prototype/setFromBase64/trailing-garbage': [SKIP],
-  'intl402/Intl/supportedValuesOf/calendars-required-by-intl-era-monthcode': [SKIP],
 }],
 # End roll-watcher patch
 ####
-
-####
-# Roll-watcher patch
-[ALWAYS, {
-  'intl402/DateTimeFormat/constructor-options-calendar-islamic-fallback': [SKIP],
-}],
-# End roll-watcher patch
-####
-
-####
-# Roll-watcher patch
-[ALWAYS, {
-  'intl402/DateTimeFormat/prototype/formatToParts/era': [SKIP],
-}],
-# End roll-watcher patch
-####
-
 
 ####
 # import test262@bc5c6fe5bc9c82f031058e3bbe16bf3937a81fc5
@@ -853,8 +822,6 @@
 ####
 # Roll-watcher patch
 [ALWAYS, {
-  'intl402/Intl/supportedValuesOf/numberingSystems-with-simple-digit-mappings': [SKIP],
-  'intl402/NumberFormat/prototype/format/numbering-systems': [SKIP],
   'staging/sm/String/string-upper-lower-mapping': [SKIP],
 }],
 # End roll-watcher patch
@@ -959,14 +926,6 @@
 ####
 # Roll-watcher patch
 [ALWAYS, {
-  'intl402/FallbackSymbol/per-realm': [SKIP],
-}],
-# End roll-watcher patch
-####
-
-####
-# Roll-watcher patch
-[ALWAYS, {
   'built-ins/Promise/allKeyed/capability-executor-not-callable': [SKIP],
   'built-ins/Promise/allKeyed/ctx-ctor-constructed': [SKIP],
   'built-ins/Promise/allKeyed/ctx-ctor-throws': [SKIP],
@@ -1044,20 +1003,6 @@
 # Roll-watcher patch
 [ALWAYS, {
   'staging/source-phase-imports/module-source-prototype-chain': [SKIP],
-}],
-# End roll-watcher patch
-####
-
-####
-# Roll-watcher patch
-[ALWAYS, {
-  'intl402/Locale/constructor-options-firstDayOfWeek-valid': [SKIP],
-  'intl402/Locale/constructor-unicode-extension-uvalue-yes': [SKIP],
-  'intl402/Locale/prototype/calendar/canonicalize-case': [SKIP],
-  'intl402/Locale/prototype/collation/canonicalize-case': [SKIP],
-  'intl402/Locale/prototype/firstDayOfWeek/valid-id': [SKIP],
-  'intl402/Locale/prototype/firstDayOfWeek/valid-options': [SKIP],
-  'intl402/Locale/prototype/numberingSystem/canonicalize-case': [SKIP],
 }],
 # End roll-watcher patch
 ####
