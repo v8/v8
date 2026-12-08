@@ -1753,6 +1753,44 @@ TEST_F(MacroAssemblerTest, TrampolinePoolDeadlineDriftWithDdFirstLink) {
   __ bind(&outer);
 }
 
+// Regression test for the daddiu link decoding in Assembler::target_at().
+//
+// The generated function stores the address it materializes for `target` into
+// out[0] and out[1]; both must be the address of the label.
+TEST_F(MacroAssemblerTest, LoadAddressPCRelativeBackwardLinkChain) {
+  Isolate* isolate = i_isolate();
+  HandleScope scope(isolate);
+
+  auto buffer = AllocateAssemblerBuffer();
+  MacroAssembler masm(isolate, v8::internal::CodeObjectRequired{false},
+                      buffer->CreateView());
+
+  Label target;
+  // void f(Address* out);
+  __ LoadAddressPCRelative(a4, &target);
+  __ Sd(a4, MemOperand(a0, 0));
+  // The second load links the still unbound label again, this time from a
+  // position behind it.
+  __ LoadAddressPCRelative(a5, &target);
+  __ Sd(a5, MemOperand(a0, kSystemPointerSize));
+
+  __ bind(&target);
+  __ Ret();
+
+  CodeDesc desc;
+  masm.GetCode(isolate, &desc);
+  buffer->MakeExecutable();
+
+  const Address expected =
+      reinterpret_cast<Address>(buffer->start()) + target.pos();
+  Address out[2] = {kNullAddress, kNullAddress};
+  auto f = GeneratedCode<void, Address*>::FromBuffer(isolate, buffer->start());
+  f.Call(out);
+
+  CHECK_EQ(expected, out[0]);
+  CHECK_EQ(expected, out[1]);
+}
+
 #undef __
 
 }  // namespace internal

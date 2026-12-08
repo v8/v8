@@ -4874,14 +4874,17 @@ void MacroAssembler::LoadAddress(Register dst, Label* target) {
 
 void MacroAssembler::LoadAddressPCRelative(Register dst, Label* target) {
   ASM_CODE_COMMENT(this);
+  BlockTrampolinePoolScope block_trampoline_pool(this);
+  UseScratchRegisterScope temps(this);
+  Register scratch = temps.Acquire();
+  mov(scratch, ra);
   nal();
   // daddiu could handle 16-bit pc offset.
   int32_t offset = branch_offset_helper(target, OffsetSize::kOffset16);
   DCHECK(is_int16(offset));
-  mov(t8, ra);                    // Delay slot and pc base address
   daddiu(dst, ra, offset);        // Address that ra really points to
   daddiu(dst, dst, -kInstrSize);  // Fix offset computed based on ra
-  mov(ra, t8);
+  mov(ra, scratch);
 }
 
 void MacroAssembler::Push(Tagged<Smi> smi) {
