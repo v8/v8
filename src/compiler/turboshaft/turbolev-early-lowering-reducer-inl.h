@@ -523,6 +523,15 @@ class TurbolevEarlyLoweringReducer : public StringMapChecksReducer<Next> {
   V<Word32> RegExpExecQuickCheckRejects(
       V<JSRegExp> regexp, V<String> subject, V<Word32> last_index,
       maglev::RegExpExecQuickCheckRejects::Mode mode) {
+    // When lastIndex is already known to be 0, execution always starts at 0
+    // regardless of flags and a reject needs no lastIndex reset.
+    if (__ matcher().MatchIntegralZero(last_index)) {
+      V<RegExpData> data =
+          __ template LoadTrustedPointer<kRegExpDataTrustedPointerTag>(
+              regexp, LoadOp::Kind::TaggedBase(), offsetof(JSRegExp, data_));
+      return QuickCheckRejects(data, LoadOp::Kind::TaggedBase(), subject, 0);
+    }
+
     Label<Word32> done(this);
     Label<> reject(this);
 
