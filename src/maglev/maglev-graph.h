@@ -130,6 +130,11 @@ class Graph final : public ZoneObject {
 
   void RemoveUnreachableBlocks();
 
+  // Constant-folds |block|'s BranchControlNode into an unconditional Jump to
+  // the taken target, unlinks |block| from the non-taken successor, and marks
+  // the graph as potentially having unreachable blocks.
+  Jump* FoldBranch(BasicBlock* block, bool if_true);
+
   uint32_t tagged_stack_slots() const { return tagged_stack_slots_; }
   uint32_t untagged_stack_slots() const { return untagged_stack_slots_; }
   uint32_t max_call_stack_args() const { return max_call_stack_args_; }

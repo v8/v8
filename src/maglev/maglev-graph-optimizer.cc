@@ -908,45 +908,14 @@ std::optional<ProcessResult> MaglevGraphOptimizer::TryFoldFloat64Operation(
 Jump* MaglevGraphOptimizer::FoldBranch(BasicBlock* current,
                                        BranchControlNode* branch_node,
                                        bool if_true) {
-  BasicBlock* target =
-      if_true ? branch_node->if_true() : branch_node->if_false();
-  BasicBlock* unreachable_block =
-      if_true ? branch_node->if_false() : branch_node->if_true();
+  TRACE(TraceColor::kGreen
+        << "Folding branch " << PrintNodeLabel(branch_node) << " to b"
+        << (if_true ? branch_node->if_true() : branch_node->if_false())->id()
+        << " (unreachable b"
+        << (if_true ? branch_node->if_false() : branch_node->if_true())->id()
+        << ")");
 
-  TRACE(TraceColor::kGreen << "Folding branch " << PrintNodeLabel(branch_node)
-                           << " to b" << target->id() << " (unreachable b"
-                           << unreachable_block->id() << ")");
-
-  // Remove predecessor from unreachable block.
-  if (!unreachable_block->has_state()) {
-    unreachable_block->set_predecessor(nullptr);
-  } else {
-    // Split-edge form guarantees that {unreachable_block} has a single
-    // predecessor, which is {current}.
-    DCHECK_EQ(unreachable_block->predecessor_count(), 1);
-    DCHECK_EQ(unreachable_block->predecessor_at(0), current);
-    unreachable_block->state()->RemovePredecessorAt(0);
-  }
-
-  // Update control node.
-  branch_node->ClearInputs();
-  Jump* new_control_node = branch_node->OverwriteWith<Jump>();
-  new_control_node->set_target(target);
-
-  // Cache predecessor id from the target in the unconditional jump.
-  constexpr int kPredecessorId = 0;
-#ifdef DEBUG
-  if (target->has_state()) {
-    // Split-edge form guarantees that {target} has a single
-    // predecessor, which is {current}.
-    DCHECK_EQ(target->predecessor_count(), 1);
-    DCHECK_EQ(target->predecessor_at(kPredecessorId), current);
-  }
-#endif
-  new_control_node->set_predecessor_id(kPredecessorId);
-
-  reducer_.graph()->set_may_have_unreachable_blocks(true);
-  return new_control_node;
+  return reducer_.graph()->FoldBranch(current, if_true);
 }
 
 ProcessResult MaglevGraphOptimizer::AbortBlock(BasicBlock* block,
