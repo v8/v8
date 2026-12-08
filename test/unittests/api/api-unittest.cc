@@ -28399,6 +28399,129 @@ TEST_F(ApiShadowRealmTest, CreateShadowRealmContextThrow) {
   CHECK(try_catch.Exception()->StrictEquals(v8_num(42)));
 }
 
+TEST_F(ApiShadowRealmTest, CodeGenCallbackCrossRealmExceptionWrapped) {
+  DCHECK(i::v8_flags.harmony_shadow_realm);
+  LocalContext context;
+  v8::Isolate* isolate = context.isolate();
+  v8::HandleScope scope(isolate);
+
+  enum class CallbackMode {
+    kThrowEvalError,
+    kThrowEvalPlainObject,
+    kThrowCallerRangeError,
+    kTerminate,
+  };
+  static CallbackMode mode = CallbackMode::kThrowEvalError;
+  static v8::Global<v8::Context> caller_context_global;
+  caller_context_global.Reset(isolate, context.local());
+
+  isolate->SetHostCreateShadowRealmContextCallback(
+      [](v8::Local<v8::Context> initiator_context)
+          -> v8::MaybeLocal<v8::Context> {
+        CHECK(!initiator_context.IsEmpty());
+        v8::Local<v8::Context> realm_context =
+            v8::Context::New(v8::Isolate::GetCurrent());
+        realm_context->AllowCodeGenerationFromStrings(false);
+        return realm_context;
+      });
+
+  isolate->SetModifyCodeGenerationFromStringsCallback(
+      [](v8::Local<v8::Context> eval_context, v8::Local<v8::Value> source,
+         bool is_code_like) -> v8::ModifyCodeGenerationFromStringsResult {
+        v8::Isolate* iso = v8::Isolate::GetCurrent();
+        switch (mode) {
+          case CallbackMode::kThrowEvalError: {
+            v8::Context::Scope eval_scope(eval_context);
+            iso->ThrowException(v8::Exception::Error(v8_str("eval boom")));
+            return {false, {}};
+          }
+          case CallbackMode::kThrowEvalPlainObject: {
+            v8::Context::Scope eval_scope(eval_context);
+            iso->ThrowException(v8::Object::New(iso));
+            return {false, {}};
+          }
+          case CallbackMode::kThrowCallerRangeError: {
+            v8::Context::Scope caller_scope(caller_context_global.Get(iso));
+            iso->ThrowException(
+                v8::Exception::RangeError(v8_str("caller range error")));
+            return {false, {}};
+          }
+          case CallbackMode::kTerminate: {
+            iso->TerminateExecution();
+            return {false, {}};
+          }
+        }
+        UNREACHABLE();
+      });
+
+  // Case A1: Error created in eval_context is wrapped in caller-realm
+  // TypeError.
+  mode = CallbackMode::kThrowEvalError;
+  {
+    v8::TryCatch try_catch(isolate);
+    CHECK(CompileRun("new ShadowRealm().evaluate('1 + 2')").IsEmpty());
+    CHECK(try_catch.HasCaught());
+    v8::Local<v8::Value> caught = try_catch.Exception();
+    CHECK(caught->IsObject());
+    CHECK(caught.As<v8::Object>()->GetCreationContextChecked(isolate) ==
+          context.local());
+    context.local()
+        ->Global()
+        ->Set(context.local(), v8_str("caught"), caught)
+        .Check();
+    ExpectTrue("caught instanceof TypeError");
+  }
+
+  // Case A2: Plain object {} created in eval_context is also wrapped in
+  // caller-realm TypeError.
+  mode = CallbackMode::kThrowEvalPlainObject;
+  {
+    v8::TryCatch try_catch(isolate);
+    CHECK(CompileRun("new ShadowRealm().evaluate('1 + 2')").IsEmpty());
+    CHECK(try_catch.HasCaught());
+    v8::Local<v8::Value> caught = try_catch.Exception();
+    CHECK(caught->IsObject());
+    CHECK(caught.As<v8::Object>()->GetCreationContextChecked(isolate) ==
+          context.local());
+    context.local()
+        ->Global()
+        ->Set(context.local(), v8_str("caught"), caught)
+        .Check();
+    ExpectTrue("caught instanceof TypeError");
+  }
+
+  // Case B: RangeError created in caller context propagates unchanged.
+  mode = CallbackMode::kThrowCallerRangeError;
+  {
+    v8::TryCatch try_catch(isolate);
+    CHECK(CompileRun("new ShadowRealm().evaluate('1 + 2')").IsEmpty());
+    CHECK(try_catch.HasCaught());
+    v8::Local<v8::Value> caught = try_catch.Exception();
+    context.local()
+        ->Global()
+        ->Set(context.local(), v8_str("caught"), caught)
+        .Check();
+    ExpectTrue("caught instanceof RangeError");
+    ExpectTrue("caught.message === 'caller range error'");
+  }
+
+  // Case C: Execution termination propagates cleanly.
+  mode = CallbackMode::kTerminate;
+  {
+    v8::TryCatch try_catch(isolate);
+    CHECK(
+        CompileRun("try { new ShadowRealm().evaluate('1 + 2'); } catch (e) {}")
+            .IsEmpty());
+    CHECK(try_catch.HasCaught());
+    CHECK(try_catch.HasTerminated());
+    isolate->CancelTerminateExecution();
+  }
+
+  caller_context_global.Reset();
+  isolate->SetModifyCodeGenerationFromStringsCallback(nullptr);
+  isolate->SetHostCreateShadowRealmContextCallback(nullptr);
+}
+
 TEST_F(ApiTest, GetModuleNamespace) {
   LocalContext context;
   v8::Isolate* isolate = context.isolate();

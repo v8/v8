@@ -117,6 +117,21 @@ BUILTIN(ShadowRealmPrototypeEvaluate) {
   if (!Compiler::ValidateDynamicCompilationSource(isolate, eval_context,
                                                   source_text)
            .To(&validated)) {
+    DCHECK(isolate->has_exception());
+    if (isolate->is_execution_terminating()) {
+      return ReadOnlyRoots(isolate).exception();
+    }
+    DirectHandle<Object> exception(isolate->exception(), isolate);
+    if (IsJSReceiver(*exception)) {
+      std::optional<Tagged<NativeContext>> creation_context =
+          Cast<JSReceiver>(*exception)->GetCreationContext();
+      if (!creation_context.has_value() ||
+          creation_context.value() != *caller_context) {
+        isolate->clear_internal_exception();
+        return ErrorUtils::ThrowShadowRealmTypeErrorCopy(
+            isolate, exception, MessageTemplate::kCallShadowRealmEvaluateThrew);
+      }
+    }
     return ReadOnlyRoots(isolate).exception();
   }
   auto [validated_source, unhandled_object] = validated;
