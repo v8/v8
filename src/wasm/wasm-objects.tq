@@ -199,6 +199,7 @@ extern class WasmExceptionPackage extends JSObject;
 extern class WasmModuleObject extends JSObject {
   managed_native_module: ManagedWasmNativeModule;
   script: Script;
+  flags: Smi;
 }
 
 extern class WasmDispatchTable extends ExposedTrustedObject;

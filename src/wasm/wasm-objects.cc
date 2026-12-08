@@ -143,6 +143,7 @@ DirectHandle<WasmModuleObject> WasmModuleObject::New(
       Cast<CppGCManaged<wasm::NativeModule>>(
           script->wasm_managed_native_module()));
   module_object->set_script(*script);
+  module_object->set_flags(0);
   return module_object;
 }
 

@@ -159,6 +159,13 @@ V8_OBJECT class WasmModuleObject : public JSObject {
   inline void set_script(Tagged<Script> value,
                          WriteBarrierMode mode = UPDATE_WRITE_BARRIER);
 
+  using IsEsmField = base::BitField<bool, 0, 1>;
+
+  inline int flags() const;
+  inline void set_flags(int value);
+  inline bool is_esm() const;
+  inline void set_is_esm(bool value);
+
   inline CppGCManaged<wasm::NativeModule>::Ptr native_module()
       V8_LIFETIME_BOUND;
 
@@ -202,6 +209,7 @@ V8_OBJECT class WasmModuleObject : public JSObject {
 
   TaggedMember<CppGCManaged<wasm::NativeModule>> managed_native_module_;
   TaggedMember<Script> script_;
+  TaggedMember<Smi> flags_;
 } V8_OBJECT_END;
 
 inline constexpr int WasmModuleObject::kManagedNativeModuleOffsetEnd =

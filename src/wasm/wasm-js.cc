@@ -251,6 +251,7 @@ class WasmModuleCompilation::Impl {
     void OnCompilationSucceeded(
         i::DirectHandle<i::WasmModuleObject> result) override {
       DCHECK_NOT_NULL(callback_);
+      result->set_is_esm(true);
       callback_(Utils::ToLocal(result));
     }
     void OnCompilationFailed(i::DirectHandle<i::JSAny> error_reason) override {
@@ -1051,6 +1052,21 @@ void WebAssemblyModuleCustomSectionsImpl(
   info.GetReturnValue().Set(Utils::ToLocal(custom_sections));
 }
 
+bool CheckCodegenAllowedForInstantiation(
+    Isolate* isolate, DirectHandle<WasmModuleObject> module_object,
+    ErrorThrower* thrower) {
+  DirectHandle<NativeContext> native_context = isolate->native_context();
+  if (module_object->is_esm() &&
+      module_object->GetCreationContext() == *native_context) {
+    return true;
+  }
+  if (wasm::IsWasmCodegenAllowed(isolate, native_context)) return true;
+  DirectHandle<String> error =
+      wasm::ErrorStringForCodegen(isolate, native_context);
+  thrower->CompileError("%s", error->ToCString().get());
+  return false;
+}
+
 // new WebAssembly.Instance(module, imports) -> WebAssembly.Instance
 BUILTIN(WebAssemblyInstance) {
   WasmJSConstructorScope js_api_scope{isolate, "WebAssembly.Instance()"};
@@ -1079,6 +1095,10 @@ BUILTIN(WebAssemblyInstance) {
   DirectHandle<Object> ffi = args.atOrUndefined(isolate, 2);
   if (!IsUndefined(*ffi) && !IsJSReceiver(*ffi)) {
     thrower.TypeError("Argument 1 must be an object");
+    return js_api_scope.AssertException();
+  }
+
+  if (!CheckCodegenAllowedForInstantiation(isolate, module_object, &thrower)) {
     return js_api_scope.AssertException();
   }
 
@@ -1286,6 +1306,12 @@ void WebAssemblyInstantiateImpl(
   if (IsWasmModuleObject(*first_arg)) {
     DirectHandle<WasmModuleObject> module_obj =
         Cast<WasmModuleObject>(first_arg);
+    if (!CheckCodegenAllowedForInstantiation(i_isolate, module_obj, &thrower)) {
+      InstantiateModuleResultResolver::FailInstantiation(
+          isolate, context, instantiation_promise_resolver,
+          Utils::ToLocal(thrower.Reify()));
+      return;
+    }
 
     std::unique_ptr<wasm::InstantiationResultResolver> resolver(
         new InstantiateModuleResultResolver(isolate, context,

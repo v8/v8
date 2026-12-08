@@ -78,6 +78,15 @@ void WasmModuleObject::set_script(Tagged<Script> value, WriteBarrierMode mode) {
   script_.store(this, value, mode);
 }
 
+int WasmModuleObject::flags() const { return flags_.load().value(); }
+void WasmModuleObject::set_flags(int value) {
+  flags_.store(this, Smi::FromInt(value));
+}
+bool WasmModuleObject::is_esm() const { return IsEsmField::decode(flags()); }
+void WasmModuleObject::set_is_esm(bool value) {
+  set_flags(IsEsmField::update(flags(), value));
+}
+
 CppGCManaged<wasm::NativeModule>::Ptr WasmModuleObject::native_module() {
   return managed_native_module()->ptr();
 }

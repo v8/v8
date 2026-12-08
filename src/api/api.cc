@@ -9096,7 +9096,10 @@ MaybeLocal<WasmModuleObject> WasmModuleObject::Compile(
   }
   CHECK_EQ(maybe_compiled.is_null(), i_isolate->has_exception());
   if (maybe_compiled.is_null()) return {};
-  return Utils::ToLocal(maybe_compiled.ToHandleChecked());
+  i::DirectHandle<i::WasmModuleObject> module_object =
+      maybe_compiled.ToHandleChecked();
+  module_object->set_is_esm(true);
+  return Utils::ToLocal(module_object);
 #else
   Utils::ApiCheck(false, "WasmModuleObject::Compile",
                   "WebAssembly support is not enabled");

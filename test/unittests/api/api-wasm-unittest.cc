@@ -1486,4 +1486,53 @@ TEST_F(ApiWasmTest, WasmCompileDisallowedInJitless) {
   }
 }
 
+TEST_F(ApiWasmTest, WasmModuleCompilation_DisallowedCodegen) {
+  Isolate::Scope iscope(isolate());
+  HandleScope scope(isolate());
+  Local<Context> creation_context = Context::New(isolate());
+  Local<Context> other_context = Context::New(isolate());
+
+  Local<WasmModuleObject> module;
+  {
+    Context::Scope cscope(creation_context);
+    WasmModuleCompilation compilation;
+    module = FinishModuleCompilation(compilation, kMinimalWasmModuleBytes);
+  }
+
+  isolate()->SetAllowWasmCodeGenerationCallback(
+      [](Local<Context>, Local<String>) { return false; });
+
+  // Instantiation succeeds in the creation context where `is_esm` is scoped.
+  {
+    Context::Scope cscope(creation_context);
+    TryCatch try_catch(isolate());
+    CHECK(creation_context->Global()
+              ->Set(creation_context,
+                    String::NewFromUtf8Literal(isolate(), "mod"), module)
+              .FromJust());
+    Local<Value> instance = RunJS("new WebAssembly.Instance(mod)");
+    EXPECT_FALSE(try_catch.HasCaught());
+    EXPECT_FALSE(instance.IsEmpty());
+  }
+
+  // Instantiation fails in a different context when Wasm codegen is disallowed.
+  {
+    Context::Scope cscope(other_context);
+    TryCatch try_catch(isolate());
+    CHECK(other_context->Global()
+              ->Set(other_context, String::NewFromUtf8Literal(isolate(), "mod"),
+                    module)
+              .FromJust());
+    Local<String> script_src =
+        String::NewFromUtf8Literal(isolate(), "new WebAssembly.Instance(mod)");
+    Local<Script> script =
+        Script::Compile(other_context, script_src).ToLocalChecked();
+    MaybeLocal<Value> result = script->Run(other_context);
+    EXPECT_TRUE(result.IsEmpty());
+    EXPECT_TRUE(try_catch.HasCaught());
+  }
+
+  isolate()->SetAllowWasmCodeGenerationCallback(nullptr);
+}
+
 }  // namespace v8

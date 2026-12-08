@@ -3635,6 +3635,7 @@ void WasmModuleObject::WasmModuleObjectPrint(std::ostream& os) {
   os << "\n - module: " << native_module()->module();
   os << "\n - native module: " << native_module().raw();
   os << "\n - script: " << Brief(script());
+  os << "\n - is_esm: " << is_esm();
   os << "\n";
 }
 

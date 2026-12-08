@@ -3561,6 +3561,7 @@ void WasmModuleObject::WasmModuleObjectVerify(Isolate* isolate) {
   CHECK(Is<WasmModuleObject>(this));
   Object::VerifyPointer(isolate, managed_native_module());
   Object::VerifyPointer(isolate, script());
+  CHECK(IsSmi(flags_.load()));
 }
 
 void WasmInstanceObject::WasmInstanceObjectVerify(Isolate* isolate) {
