@@ -150,6 +150,7 @@ class ExceptionHandlerInfo;
   V(Int32Multiply)                             \
   V(Int32MultiplyOverflownBits)                \
   V(Int32Divide)                               \
+  V(Int32Modulus)                              \
   V(Int32Max)                                  \
   V(Int32Min)                                  \
   V(Int32Increment)                            \
@@ -3484,6 +3485,7 @@ DEF_INT32_BINARY_NODE(Add)
 DEF_INT32_BINARY_NODE(Subtract)
 DEF_INT32_BINARY_NODE(Multiply)
 DEF_INT32_BINARY_NODE(Divide)
+DEF_INT32_BINARY_NODE(Modulus)
 DEF_INT32_BINARY_NODE(BitwiseAnd)
 DEF_INT32_BINARY_NODE(BitwiseOr)
 DEF_INT32_BINARY_NODE(BitwiseXor)

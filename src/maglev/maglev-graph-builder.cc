@@ -1502,6 +1502,26 @@ ReduceResult MaglevGraphBuilder::BuildTruncatingInt32BitwiseNotForToNumber(
   return SetAccumulator(AddNewNode<Int32BitwiseNot>({value}));
 }
 
+bool MaglevGraphBuilder::IsAccumulatorDeadOrUsedOnlyAsBoolean() const {
+  if (!GetOutLiveness()->AccumulatorIsLive()) return true;
+
+  interpreter::Bytecode next = iterator_.next_bytecode();
+  bool is_to_boolean = next == interpreter::Bytecode::kToBoolean ||
+                       next == interpreter::Bytecode::kToBooleanLogicalNot;
+  bool is_jump_if_to_boolean = interpreter::Bytecodes::IsJumpIfToBoolean(next);
+  if (!is_to_boolean && !is_jump_if_to_boolean) return false;
+
+  int next_offset = iterator_.next_offset();
+  if (IsOffsetAMergePoint(next_offset) || IsLoopHeader(next_offset)) {
+    return false;
+  }
+  if (is_jump_if_to_boolean &&
+      GetOutLivenessFor(next_offset)->AccumulatorIsLive()) {
+    return false;
+  }
+  return true;
+}
+
 template <Operation kOperation>
 ReduceResult MaglevGraphBuilder::BuildInt32BinaryOperationNode() {
   // Use BuildTruncatingInt32BinaryOperationNodeForToNumber with Smi input hint
@@ -1509,6 +1529,11 @@ ReduceResult MaglevGraphBuilder::BuildInt32BinaryOperationNode() {
   static_assert(!BinaryOperationIsBitwiseInt32<kOperation>());
   ValueNode* left = LoadRegister(0);
   ValueNode* right = GetAccumulator();
+  if constexpr (kOperation == Operation::kModulus) {
+    if (is_turbolev() && IsAccumulatorDeadOrUsedOnlyAsBoolean()) {
+      return SetAccumulator(AddNewNode<Int32Modulus>({left, right}));
+    }
+  }
   PROCESS_AND_RETURN_IF_DONE(
       reducer_.TryFoldInt32BinaryOperation<kOperation>(left, right),
       SetAccumulator);
@@ -1553,6 +1578,12 @@ ReduceResult MaglevGraphBuilder::BuildInt32BinarySmiOperationNode() {
   static_assert(!BinaryOperationIsBitwiseInt32<kOperation>());
   ValueNode* left = GetAccumulator();
   int32_t constant = iterator_.GetImmediateOperand(0);
+  if constexpr (kOperation == Operation::kModulus) {
+    if (is_turbolev() && IsAccumulatorDeadOrUsedOnlyAsBoolean()) {
+      ValueNode* right = GetInt32Constant(constant);
+      return SetAccumulator(AddNewNode<Int32Modulus>({left, right}));
+    }
+  }
   PROCESS_AND_RETURN_IF_DONE(
       reducer_.TryFoldInt32BinaryOperation<kOperation>(left, constant),
       SetAccumulator);

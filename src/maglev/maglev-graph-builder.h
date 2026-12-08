@@ -1669,6 +1669,7 @@ class MaglevGraphBuilder {
   ReduceResult BuildInt32BinaryOperationNode();
   template <Operation kOperation>
   ReduceResult BuildInt32BinarySmiOperationNode();
+  bool IsAccumulatorDeadOrUsedOnlyAsBoolean() const;
   template <Operation kOperation>
   ReduceResult BuildTruncatingInt32BinaryOperationNodeForToNumber(
       NodeType assumed_input_type);

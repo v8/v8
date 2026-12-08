@@ -511,6 +511,11 @@ class RangeProcessor {
         node, Range::Mod(Get(node->input_node(0)), Get(node->input_node(1))));
     return ProcessResult::kContinue;
   }
+  ProcessResult Process(Int32Modulus* node, const ProcessingState&) {
+    UnionUpdateInt32(node, Range::TruncatingMod(Get(node->input_node(0)),
+                                                Get(node->input_node(1))));
+    return ProcessResult::kContinue;
+  }
   ProcessResult Process(Int32BitwiseAnd* node, const ProcessingState&) {
     UnionUpdateInt32(node, Range::BitwiseAnd(Get(node->input_node(0)),
                                              Get(node->input_node(1))));

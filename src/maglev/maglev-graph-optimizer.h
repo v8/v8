@@ -199,6 +199,8 @@ class V8_EXPORT_PRIVATE MaglevGraphOptimizer {
   std::optional<ProcessResult> TryFoldInt32Operation(ValueNode* node);
   template <Operation kOperation>
   std::optional<ProcessResult> TryFoldFloat64Operation(ValueNode* node);
+  std::optional<ProcessResult> TryReduceInt32ModulusToBitwiseAnd(
+      ValueNode* node);
 
   template <typename NodeT>
   ProcessResult ProcessLoadContextSlot(NodeT* node);

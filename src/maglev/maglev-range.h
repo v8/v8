@@ -262,6 +262,15 @@ class Range {
     return Range(min, max);
   }
 
+  // Same as Mod, except that a zero divisor gives 0 instead of deopting.
+  static Range TruncatingMod(Range r1, Range r2) {
+    if (r1.is_empty() || r2.is_empty()) return Range::Empty();
+    if (r2.min_ == 0 && r2.max_ == 0) return Range(0);
+    Range res = Mod(r1, r2);
+    DCHECK(res.contains(0));
+    return res;
+  }
+
   static Range BitwiseAnd(Range r1, Range r2) {
     // TODO(victorgomes): This is copying OperationTyper::NumberBitwiseAnd. Not
     // sure if we need to force both sides to be int32s. I guess a safe int

@@ -243,6 +243,7 @@ using Variable = SnapshotTable<OpIndex, VariableData>::Key;
   V(BigIntUnary)                                \
   V(CheckedClosure)                             \
   V(WordBinopDeoptOnOverflow)                   \
+  V(Word32SignedModTruncating)                  \
   V(CheckEqualsInternalizedString)              \
   V(CheckHomomorphic)                           \
   V(CheckMaps)                                  \
@@ -2034,6 +2035,30 @@ struct WordBinopDeoptOnOverflowOp
   }
   auto options() const { return std::tuple{kind, rep, feedback, mode}; }
   void PrintOptions(std::ostream& os) const;
+};
+
+// Truncating signed 32-bit modulus matching JS ToInt32 semantics. Returns 0 for
+// rhs equal to 0 or -1 and maps negative zero remainders to 0 without deopting.
+struct Word32SignedModTruncatingOp
+    : FixedArityOperationT<2, Word32SignedModTruncatingOp> {
+  static constexpr OpEffects effects = OpEffects();
+  base::Vector<const RegisterRepresentation> outputs_rep() const {
+    return RepVector<RegisterRepresentation::Word32()>();
+  }
+
+  base::Vector<const MaybeRegisterRepresentation> inputs_rep(
+      ZoneVector<MaybeRegisterRepresentation>& storage) const {
+    return MaybeRepVector<MaybeRegisterRepresentation::Word32(),
+                          MaybeRegisterRepresentation::Word32()>();
+  }
+
+  V<Word32> left() const { return Base::input<Word32>(0); }
+  V<Word32> right() const { return Base::input<Word32>(1); }
+
+  Word32SignedModTruncatingOp(V<Word32> left, V<Word32> right)
+      : Base(left, right) {}
+
+  auto options() const { return std::tuple{}; }
 };
 
 struct OverflowCheckedBinopOp

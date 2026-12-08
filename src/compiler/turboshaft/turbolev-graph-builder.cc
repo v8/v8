@@ -4757,6 +4757,12 @@ class GraphBuildingNodeProcessor {
     SetMap(node, result);
     return maglev::ProcessResult::kContinue;
   }
+  maglev::ProcessResult Process(maglev::Int32Modulus* node,
+                                const maglev::ProcessingState& state) {
+    SetMap(node, __ Word32SignedModTruncating(Map(node->LeftInput()),
+                                              Map(node->RightInput())));
+    return maglev::ProcessResult::kContinue;
+  }
   maglev::ProcessResult Process(maglev::Int32MultiplyOverflownBits* node,
                                 const maglev::ProcessingState& state) {
     SetMap(node, __ Int32MulOverflownBits(Map(node->LeftInput()),

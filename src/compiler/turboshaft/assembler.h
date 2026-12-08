@@ -2194,6 +2194,12 @@ class AssemblerOpInterface : public Next {
   DECL_SINGLE_REP_BINOP_DEOPT_OVERFLOW(UnsignedMod, Word32)
 #undef DECL_SINGLE_REP_BINOP_DEOPT_OVERFLOW
 
+  V<Word32> Word32SignedModTruncating(ConstOrV<Word32> left,
+                                      ConstOrV<Word32> right) {
+    return ReduceIfReachableWord32SignedModTruncating(resolve(left),
+                                                      resolve(right));
+  }
+
   V<Float64> BitcastWord32PairToFloat64(ConstOrV<Word32> high_word32,
                                         ConstOrV<Word32> low_word32) {
     return ReduceIfReachableBitcastWord32PairToFloat64(resolve(high_word32),
