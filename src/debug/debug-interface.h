@@ -35,6 +35,7 @@ class V8Inspector;
 namespace v8 {
 
 class Platform;
+class TryCatch;
 
 namespace internal {
 struct CoverageBlock;
@@ -636,14 +637,20 @@ class V8_NODISCARD DisableBreakScope {
 
 class V8_NODISCARD SideEffectCheckScope {
  public:
-  explicit SideEffectCheckScope(v8::Isolate* isolate);
-  ~SideEffectCheckScope();
-  static bool IsActive(v8::Isolate* isolate);
+  V8_EXPORT_PRIVATE explicit SideEffectCheckScope(v8::Isolate* isolate);
+  V8_EXPORT_PRIVATE ~SideEffectCheckScope();
+  V8_EXPORT_PRIVATE static bool IsActive(v8::Isolate* isolate);
 
  private:
   i::Isolate* isolate_;
   std::unique_ptr<i::DisableBreak> disable_break_scope_;
 };
+
+// Returns true if a termination exception caught by |try_catch| must be
+// propagated rather than consumed (because there is an enclosing v8::TryCatch,
+// active V8 call depth, or SideEffectCheckScope).
+V8_EXPORT_PRIVATE bool MustPropagateTerminationException(
+    v8::Isolate* isolate, const v8::TryCatch& try_catch);
 
 class EphemeronTable : public v8::Object {
  public:

@@ -712,19 +712,16 @@ Response InjectedScript::wrapObject(
   v8::Local<v8::Context> context = m_context->context();
   v8::Context::Scope contextScope(context);
   v8::Isolate* isolate = m_context->isolate();
-  bool terminated = false;
+  v8::TryCatch tryCatch(isolate);
   Response response = Response::InternalError();
-  {
-    v8::TryCatch tryCatch(isolate);
-    std::unique_ptr<ValueMirror> mirror = ValueMirror::create(context, value);
-    if (mirror) {
-      response =
-          wrapObjectMirror(*mirror, groupName, wrapOptions, customPreviewConfig,
-                           maxCustomPreviewDepth, budget, result);
-    }
-    terminated = tryCatch.HasTerminated();
+  std::unique_ptr<ValueMirror> mirror = ValueMirror::create(context, value);
+  if (mirror) {
+    response =
+        wrapObjectMirror(*mirror, groupName, wrapOptions, customPreviewConfig,
+                         maxCustomPreviewDepth, budget, result);
   }
-  if (terminated && !isolate->IsExecutionTerminating()) {
+  if (tryCatch.HasTerminated() &&
+      !v8::debug::MustPropagateTerminationException(isolate, tryCatch)) {
     m_context->inspector()->debugger()->reportTermination();
   }
   return response;

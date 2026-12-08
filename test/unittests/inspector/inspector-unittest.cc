@@ -20,6 +20,7 @@
 #include "include/v8-local-handle.h"
 #include "include/v8-microtask-queue.h"
 #include "include/v8-primitive.h"
+#include "src/debug/debug-interface.h"
 #include "src/heap/heap.h"
 #include "src/inspector/string-util.h"
 #include "src/inspector/v8-debugger.h"
@@ -1141,6 +1142,146 @@ TEST_F(InspectorTest, TerminationInCustomPreviewAtCallDepthZero) {
   // call returned at call depth zero: the next V8 API call would hit
   // DCHECK(!is_execution_terminating()) in EnterV8InternalScope.
   CHECK(!isolate->IsExecutionTerminating());
+}
+
+TEST_F(InspectorTest, MustPropagateTerminationException) {
+  v8::Isolate* isolate = v8_isolate();
+  v8::HandleScope handle_scope(isolate);
+
+  {
+    v8::TryCatch outer(isolate);
+    EXPECT_FALSE(v8::debug::MustPropagateTerminationException(isolate, outer));
+    {
+      v8::TryCatch inner(isolate);
+      EXPECT_TRUE(v8::debug::MustPropagateTerminationException(isolate, inner));
+    }
+  }
+  {
+    v8::debug::SideEffectCheckScope side_effect_scope(isolate);
+    v8::TryCatch try_catch(isolate);
+    EXPECT_TRUE(
+        v8::debug::MustPropagateTerminationException(isolate, try_catch));
+  }
+  {
+    v8::Isolate::SuppressMicrotaskExecutionScope suppress(isolate);
+    v8::TryCatch try_catch(isolate);
+    EXPECT_TRUE(
+        v8::debug::MustPropagateTerminationException(isolate, try_catch));
+  }
+}
+
+namespace {
+
+class ResponseIdChannel : public V8Inspector::Channel {
+ public:
+  void sendResponse(int callId,
+                    std::unique_ptr<StringBuffer> message) override {
+    m_call_ids.push_back(callId);
+  }
+  void sendNotification(std::unique_ptr<StringBuffer> message) override {}
+  void flushProtocolNotifications() override {}
+
+  bool hasResponse(int callId) const {
+    return std::find(m_call_ids.begin(), m_call_ids.end(), callId) !=
+           m_call_ids.end();
+  }
+
+ private:
+  std::vector<int> m_call_ids;
+};
+
+struct TerminateSessionState {
+  V8InspectorSession* session;
+  int next_call_id;
+};
+
+void RuntimeTerminateCallback(const v8::FunctionCallbackInfo<v8::Value>& info) {
+  auto* state =
+      static_cast<TerminateSessionState*>(info.Data().As<v8::External>()->Value(
+          v8::kExternalPointerTypeTagDefault));
+  std::string message = "{\"id\": " + std::to_string(state->next_call_id++) +
+                        ", \"method\": \"Runtime.terminateExecution\"}";
+  state->session->dispatchProtocolMessage(
+      toStringView(String16(message.c_str())));
+}
+
+}  // namespace
+
+// Verifies that InjectedScript::wrapObject reports (and cancels) a DevTools
+// Runtime.terminateExecution request when running as the outermost TryCatch at
+// call depth zero, and propagates it without canceling when nested inside an
+// outer v8::TryCatch.
+TEST_F(InspectorTest, RuntimeTerminateExecutionInWrapObject) {
+  v8::Isolate* isolate = v8_isolate();
+  v8::HandleScope handle_scope(isolate);
+
+  v8_inspector::V8InspectorClient default_client;
+  std::unique_ptr<V8Inspector> inspector =
+      V8Inspector::create(isolate, &default_client);
+  V8ContextInfo context_info(v8_context(), 1, toStringView(""));
+  inspector->contextCreated(context_info);
+
+  ResponseIdChannel channel;
+  std::unique_ptr<V8InspectorSession> session =
+      inspector->connect(1, &channel, toStringView("{}"),
+                         v8_inspector::V8Inspector::kFullyTrusted);
+  session->dispatchProtocolMessage(toStringView(R"({
+    "id": 1,
+    "method": "Runtime.enable"
+  })"));
+  session->dispatchProtocolMessage(toStringView(R"({
+    "id": 2,
+    "method": "Runtime.setCustomObjectFormatterEnabled",
+    "params": {"enabled": true}
+  })"));
+
+  TerminateSessionState state{session.get(), 3};
+  v8::Local<v8::Function> terminate =
+      v8::Function::New(v8_context(), &RuntimeTerminateCallback,
+                        v8::External::New(isolate, &state,
+                                          v8::kExternalPointerTypeTagDefault))
+          .ToLocalChecked();
+  CHECK(v8_context()
+            ->Global()
+            ->Set(v8_context(), NewString("terminateFromDevTools"), terminate)
+            .FromJust());
+
+  TryRunJS(R"(
+    this.devtoolsFormatters = [{
+      header: (x) => { terminateFromDevTools(); for (;;) {} },
+      hasBody: (x) => false,
+    }];
+    this.obj = {a: 1};
+  )");
+  CHECK(!isolate->IsExecutionTerminating());
+
+  v8::Local<v8::Value> obj = v8_context()
+                                 ->Global()
+                                 ->Get(v8_context(), NewString("obj"))
+                                 .ToLocalChecked();
+
+  // Case 1: Top-level wrapObject at call depth zero reports and cancels the
+  // DevTools termination request before its TryCatch exits.
+  session->wrapObject(v8_context(), obj, toStringView("testGroup"),
+                      /*generatePreview=*/true);
+  EXPECT_FALSE(isolate->IsExecutionTerminating());
+  EXPECT_TRUE(channel.hasResponse(3));
+
+  // Case 2: Nested inside an outer v8::TryCatch, wrapObject must propagate
+  // termination instead of reporting/canceling it early.
+  {
+    v8::TryCatch outer(isolate);
+    session->wrapObject(v8_context(), obj, toStringView("testGroup"),
+                        /*generatePreview=*/true);
+    EXPECT_TRUE(outer.HasTerminated());
+    EXPECT_FALSE(channel.hasResponse(4));
+    static_cast<v8_inspector::V8InspectorImpl*>(inspector.get())
+        ->debugger()
+        ->reportTermination();
+    EXPECT_FALSE(outer.HasCaught());
+  }
+  EXPECT_FALSE(isolate->IsExecutionTerminating());
+  EXPECT_TRUE(channel.hasResponse(4));
 }
 
 namespace {

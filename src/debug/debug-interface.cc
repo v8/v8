@@ -1464,6 +1464,12 @@ bool SideEffectCheckScope::IsActive(v8::Isolate* isolate) {
   return reinterpret_cast<i::Isolate*>(isolate)->should_check_side_effects();
 }
 
+bool MustPropagateTerminationException(v8::Isolate* isolate,
+                                       const v8::TryCatch& try_catch) {
+  return reinterpret_cast<i::Isolate*>(isolate)
+      ->MustPropagateTerminationException(&try_catch);
+}
+
 int Coverage::BlockData::StartOffset() const { return block_->start; }
 
 int Coverage::BlockData::EndOffset() const { return block_->end; }
