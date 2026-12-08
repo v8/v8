@@ -116,8 +116,14 @@ void JSGenericLowering::ReplaceWithBuiltinCall(
 void JSGenericLowering::ReplaceWithRuntimeCall(Node* node,
                                                Runtime::FunctionId f,
                                                int nargs_override) {
+  ReplaceWithRuntimeCall(node, f, node->op()->properties(), nargs_override);
+}
+
+void JSGenericLowering::ReplaceWithRuntimeCall(Node* node,
+                                               Runtime::FunctionId f,
+                                               Operator::Properties properties,
+                                               int nargs_override) {
   CallDescriptor::Flags flags = FrameStateFlagForCall(node);
-  Operator::Properties properties = node->op()->properties();
   const Runtime::Function* fun = Runtime::FunctionForId(f);
   int nargs = (nargs_override < 0) ? fun->nargs : nargs_override;
   auto call_descriptor =
@@ -676,13 +682,18 @@ void JSGenericLowering::LowerJSCreateClosure(Node* node) {
   static_assert(n.FeedbackCellIndex() == 0);
   node->InsertInput(zone(), 0,
                     jsgraph()->ConstantNoHole(shared_info, broker()));
-  node->RemoveInput(4);  // control
 
+  // Preserve the control input so the call cannot float above a resumable
+  // loop's SwitchOnGeneratorState where its context input may be undefined.
   // Use the FastNewClosure builtin only for functions allocated in new space.
   if (p.allocation() == AllocationType::kYoung) {
-    ReplaceWithBuiltinCall(node, Builtin::kFastNewClosure);
+    Callable callable =
+        Builtins::CallableFor(isolate(), Builtin::kFastNewClosure);
+    ReplaceWithBuiltinCall(node, callable, FrameStateFlagForCall(node),
+                           Operator::kNoDeopt | Operator::kNoThrow);
   } else {
-    ReplaceWithRuntimeCall(node, Runtime::kNewClosure_Tenured);
+    ReplaceWithRuntimeCall(node, Runtime::kNewClosure_Tenured,
+                           Operator::kNoDeopt | Operator::kNoThrow);
   }
 }
 
@@ -775,8 +786,12 @@ void JSGenericLowering::LowerJSCreateEmptyLiteralArray(Node* node) {
   static_assert(n.FeedbackVectorIndex() == 0);
   node->InsertInput(zone(), 1,
                     jsgraph()->TaggedIndexConstant(p.feedback().index()));
-  node->RemoveInput(4);  // control
-  ReplaceWithBuiltinCall(node, Builtin::kCreateEmptyArrayLiteral);
+  // Preserve the control input so the call cannot float above a resumable
+  // loop's SwitchOnGeneratorState.
+  Callable callable =
+      Builtins::CallableFor(isolate(), Builtin::kCreateEmptyArrayLiteral);
+  ReplaceWithBuiltinCall(node, callable, FrameStateFlagForCall(node),
+                         Operator::kNoDeopt | Operator::kNoThrow);
 }
 
 void JSGenericLowering::LowerJSCreateArrayFromIterable(Node* node) {

@@ -44,6 +44,8 @@ class JSGenericLowering final : public AdvancedReducer {
                               CallDescriptor::Flags flags,
                               Operator::Properties properties);
   void ReplaceWithRuntimeCall(Node* node, Runtime::FunctionId f, int args = -1);
+  void ReplaceWithRuntimeCall(Node* node, Runtime::FunctionId f,
+                              Operator::Properties properties, int args = -1);
 
   void ReplaceUnaryOpWithBuiltinCall(Node* node,
                                      Builtin builtin_without_feedback,
