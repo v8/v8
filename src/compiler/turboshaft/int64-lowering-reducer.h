@@ -637,29 +637,45 @@ class Int64LoweringReducer : public Next {
     uint16_t lowered_parameter_count = function_info->parameter_count();
     int lowered_local_count = function_info->local_count();
 
-    for (size_t i = inlined; i < inputs.size(); ++i) {
-      // In case of inlining the parent FrameState is an additional input,
-      // however, it doesn't have an entry in the machine_types vector, so that
-      // index has to be adapted.
-      size_t machine_type_index = i - inlined;
-      if (RegisterRepresentation::FromMachineType(
-              data->machine_types[machine_type_index]) ==
-          RegisterRepresentation::Word64()) {
-        auto [low, high] = Unpack(V<Word32Pair>::Cast(inputs[i]));
-        builder.AddInput(MachineType::Int32(), low);
-        builder.AddInput(MachineType::Int32(), high);
-        // Note that the first input (after the optional parent FrameState) is
-        // the JSClosure, so the first parameter is at index 1 (+1 in case of
-        // nested inlining).
-        if (i <= inlined + function_info->parameter_count()) {
-          ++lowered_parameter_count;
-        } else {
-          ++lowered_local_count;
+    FrameStateData::Iterator it =
+        data->iterator(inlined ? inputs.SubVectorFrom(1) : inputs);
+    size_t instr_index = 0;
+    while (it.has_more()) {
+      switch (it.current_instr()) {
+        case FrameStateData::Instr::kInput: {
+          MachineType type;
+          OpIndex input;
+          it.ConsumeInput(&type, &input);
+          if (RegisterRepresentation::FromMachineType(type) ==
+              RegisterRepresentation::Word64()) {
+            auto [low, high] = Unpack(V<Word32Pair>::Cast(input));
+            builder.AddInput(MachineType::Int32(), low);
+            builder.AddInput(MachineType::Int32(), high);
+            // Instruction 0 is the dummy JSClosure, so parameters occupy
+            // instruction indices [1, parameter_count].
+            if (instr_index <= function_info->parameter_count()) {
+              ++lowered_parameter_count;
+            } else {
+              ++lowered_local_count;
+            }
+          } else {
+            // Just copy over the existing input.
+            builder.AddInput(type, input);
+          }
+          break;
         }
-      } else {
-        // Just copy over the existing input.
-        builder.AddInput(data->machine_types[machine_type_index], inputs[i]);
+        case FrameStateData::Instr::kUnusedRegister:
+          // Dead Wasm locals (including i64) stay a single OPTIMIZED_OUT slot;
+          // DoComputeWasmLiftoffFrame handles OPTIMIZED_OUT before 32-bit i64
+          // pair splitting.
+          it.ConsumeUnusedRegister();
+          builder.AddUnusedRegister();
+          break;
+        default:
+          // Wasm FrameStates only emit kInput and kUnusedRegister.
+          UNREACHABLE();
       }
+      ++instr_index;
     }
     Zone* zone = Asm().data()->compilation_zone();
     auto* function_info_lowered = zone->New<compiler::FrameStateFunctionInfo>(

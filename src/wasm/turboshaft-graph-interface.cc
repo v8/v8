@@ -38,6 +38,7 @@
 #include "src/wasm/function-compiler.h"
 #include "src/wasm/inlining-tree.h"
 #include "src/wasm/jump-table-assembler.h"
+#include "src/wasm/local-liveness.h"
 #include "src/wasm/signature-hashing.h"
 #include "src/wasm/turboshaft-graph-interface-inl.h"
 #include "src/wasm/wasm-linkage.h"
@@ -318,6 +319,7 @@ class TurboshaftGraphBuildingInterface
   }
 
   void StartFunction(FullDecoder* decoder) {
+    code_start_ = decoder->pc();
     if (mode_ == kRegular) __ Bind(__ NewBlock());
     // Set 0 as the current source position (before locals declarations).
     __ SetCurrentOrigin(WasmPositionToOpIndex(0, inlining_id_));
@@ -6942,10 +6944,57 @@ class TurboshaftGraphBuildingInterface
   }
 
  private:
+  base::Vector<const uint64_t> GetLiveLocals(const FullDecoder* decoder) {
+    if (!v8_flags.wasm_deopt_prune_dead_locals) return {};
+    // Dead-local pruning relies on deopt-materialized Liftoff frames never
+    // being inspectable (`--wasm-code-coverage` implies `--no-wasm-inlining`).
+    DCHECK(!v8_flags.wasm_code_coverage);
+    if (!local_liveness_.has_value()) {
+      local_liveness_ = LocalLiveness::Compute(
+          decoder->zone_,
+          base::VectorOf(code_start_,
+                         static_cast<size_t>(decoder->end() - code_start_)),
+          decoder->num_locals());
+    }
+    // Return early if liveness analysis bailed out (budget exceeded or legacy
+    // EH) or there are no locals.
+    if (*local_liveness_ == nullptr) return {};
+    base::Vector<const uint64_t> live =
+        (*local_liveness_)->LiveLocalsAt(decoder->pc());
+    DCHECK(!live.empty());
+    return live;
+  }
+
   V<EagerFrameState> CreateFrameState(FullDecoder* decoder,
                                       const FunctionSig* callee_sig,
                                       const Value* func_ref_or_index,
                                       const Value args[]) {
+    const size_t param_count = decoder->sig_->parameter_count();
+    // The call_ref (callee) or the table index.
+    const size_t kExtraLocals = func_ref_or_index != nullptr ? 1 : 0;
+    const size_t wasm_local_count = ssa_env_.size() - param_count;
+    const size_t local_count =
+        kExtraLocals + decoder->stack_size() + wasm_local_count -
+        callee_sig->return_count() +
+        (args != nullptr ? callee_sig->parameter_count() : 0);
+
+    // Even with dead locals pruned to `kUnusedRegister` (`OPTIMIZED_OUT`),
+    // cap total FrameState slots to bound `StateValueList` and translation
+    // metadata size on functions with tens of thousands of dead locals.
+    const size_t max_deopt_slot_count = v8_flags.wasm_deopt_max_slot_count;
+    if (param_count + local_count >= max_deopt_slot_count) {
+      if (v8_flags.trace_wasm_inlining) {
+        PrintF(
+            "[function %d%s: Disabling deoptimizations for speculative "
+            "inlining as the deoptimization FrameState has too many slots "
+            "(%zu vs. %zu)]\n",
+            func_index_, mode_ == kRegular ? "" : " (inlined)",
+            param_count + local_count, max_deopt_slot_count);
+      }
+      disable_deopts();
+      return OpIndex::Invalid();
+    }
+
     compiler::turboshaft::FrameStateData::Builder builder;
     if (parent_frame_state_.valid()) {
       builder.AddParentFrameState(parent_frame_state_.value());
@@ -6954,10 +7003,21 @@ class TurboshaftGraphBuildingInterface
     // just skip this input as the liftoff frame doesn't have a closure.)
     V<Object> dummy_tagged = __ SmiZeroConstant();
     builder.AddInput(MachineType::AnyTagged(), dummy_tagged);
+
+    base::Vector<const uint64_t> live_locals = GetLiveLocals(decoder);
+    auto add_local = [this, live_locals, &builder](size_t index,
+                                                   MachineType type) {
+      if (!live_locals.empty() &&
+          !LocalLiveness::IsLive(live_locals, static_cast<uint32_t>(index))) {
+        builder.AddUnusedRegister();
+      } else {
+        builder.AddInput(type, ssa_env_[index]);
+      }
+    };
+
     // Add the parameters.
-    size_t param_count = decoder->sig_->parameter_count();
     for (size_t i = 0; i < param_count; ++i) {
-      builder.AddInput(decoder->sig_->GetParam(i).machine_type(), ssa_env_[i]);
+      add_local(i, decoder->sig_->GetParam(i).machine_type());
     }
     // Add the context. Wasm doesn't have a JS context, so this is another
     // value skipped by the instruction selector.
@@ -6965,9 +7025,8 @@ class TurboshaftGraphBuildingInterface
 
     // Add the wasm locals.
     for (size_t i = param_count; i < ssa_env_.size(); ++i) {
-      builder.AddInput(
-          decoder->local_type(static_cast<uint32_t>(i)).machine_type(),
-          ssa_env_[i]);
+      add_local(i,
+                decoder->local_type(static_cast<uint32_t>(i)).machine_type());
     }
     // Add the wasm stack values.
     // Note that the decoder stack is already in the state after the call, i.e.
@@ -6990,36 +7049,6 @@ class TurboshaftGraphBuildingInterface
       builder.AddInput(func_ref_or_index->type.machine_type(),
                        func_ref_or_index->op);
     }
-    // The call_ref (callee) or the table index.
-    const size_t kExtraLocals = func_ref_or_index != nullptr ? 1 : 0;
-    size_t wasm_local_count = ssa_env_.size() - param_count;
-    size_t local_count = kExtraLocals + decoder->stack_size() +
-                         wasm_local_count - callee_sig->return_count();
-    local_count += args != nullptr ? callee_sig->parameter_count() : 0;
-    Zone* zone = Asm().data()->compilation_zone();
-    uint32_t liftoff_frame_size = GetLiftoffFrameSize(decoder);
-    if (liftoff_frame_size ==
-        FunctionTypeFeedback::kUninitializedLiftoffFrameSize) {
-      if (v8_flags.trace_wasm_inlining) {
-        PrintF(
-            "[function %d%s: Disabling deoptimizations for speculative "
-            "inlining as Liftoff failed to compile (cannot compute its frame "
-            "size)]\n",
-            func_index_, mode_ == kRegular ? "" : " (inlined)");
-      }
-      // Disable deopts for the rest of the function, as liftoff compilation
-      // will fail again.
-      disable_deopts();
-      return OpIndex::Invalid();
-    }
-    auto* function_info = zone->New<compiler::FrameStateFunctionInfo>(
-        compiler::FrameStateType::kLiftoffFunction,
-        static_cast<uint16_t>(param_count), liftoff_max_pushed_argument_slots_,
-        static_cast<int>(local_count), IndirectHandle<SharedFunctionInfo>(),
-        kNullMaybeHandle, liftoff_frame_size, func_index_);
-    auto* frame_state_info = zone->New<compiler::FrameStateInfo>(
-        BytecodeOffset(decoder->pc_offset()),
-        compiler::OutputFrameStateCombine::Ignore(), function_info);
 
     // Limit the maximum amount of inputs to a deopt node to a reasonably low
     // value. For each of these values extra metadata needs to be stored for the
@@ -7054,6 +7083,31 @@ class TurboshaftGraphBuildingInterface
       disable_deopts();
       return OpIndex::Invalid();
     }
+
+    uint32_t liftoff_frame_size = GetLiftoffFrameSize(decoder);
+    if (liftoff_frame_size ==
+        FunctionTypeFeedback::kUninitializedLiftoffFrameSize) {
+      if (v8_flags.trace_wasm_inlining) {
+        PrintF(
+            "[function %d%s: Disabling deoptimizations for speculative "
+            "inlining as Liftoff failed to compile (cannot compute its frame "
+            "size)]\n",
+            func_index_, mode_ == kRegular ? "" : " (inlined)");
+      }
+      // Disable deopts for the rest of the function, as liftoff compilation
+      // will fail again.
+      disable_deopts();
+      return OpIndex::Invalid();
+    }
+    Zone* zone = Asm().data()->compilation_zone();
+    auto* function_info = zone->New<compiler::FrameStateFunctionInfo>(
+        compiler::FrameStateType::kLiftoffFunction,
+        static_cast<uint16_t>(param_count), liftoff_max_pushed_argument_slots_,
+        static_cast<int>(local_count), IndirectHandle<SharedFunctionInfo>(),
+        kNullMaybeHandle, liftoff_frame_size, func_index_);
+    auto* frame_state_info = zone->New<compiler::FrameStateInfo>(
+        BytecodeOffset(decoder->pc_offset()),
+        compiler::OutputFrameStateCombine::Ignore(), function_info);
 
     return __ template FrameState<EagerFrameState>(
         builder.Inputs(), builder.inlined(),
@@ -9644,6 +9698,12 @@ class TurboshaftGraphBuildingInterface
 
   std::optional<bool> deopts_enabled_;
   OptionalV<EagerFrameState> parent_frame_state_;
+  const uint8_t* code_start_ = nullptr;
+  // Lazily computed per-call-site local liveness for dead-local pruning in
+  // deopt FrameStates. `std::nullopt` until first queried; `nullptr` if the
+  // analysis bailed out (budget exceeded or legacy EH) or there are no
+  // locals/calls.
+  std::optional<LocalLiveness*> local_liveness_;
   OptionalV<WordPtr> wide_ops_stack_buffer_;
   static constexpr int kWideOpsStackBufferSize = 4 * kInt64Size;
 

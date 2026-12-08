@@ -344,6 +344,7 @@
   'debugger/evaluate-on-call-frame-nonsimple-arguments-param': [SKIP],
   'debugger/restart-frame/restart-inlined-frame': [SKIP],
   'debugger/value-unavailable-scopes': [SKIP],
+  'debugger/wasm-deopt-dead-locals': [SKIP],
   'debugger/wasm-inlined-breakpoints': [SKIP],
   'regress/regress-578381963': [SKIP],
   'regress/regress-586444654': [SKIP],
@@ -405,6 +406,12 @@
   'debugger/debug-stepout-scope-part7': [SKIP],
   'debugger/debug-stepout-scope-part8': [SKIP],
 }],  # 'arch == arm and mode == debug'
+
+##############################################################################
+['arch in [mips64, ppc64, s390x]', {
+  # --wasm-deopt implementation not ported to all architectures yet.
+  'debugger/wasm-deopt-dead-locals': [SKIP],
+}],
 
 ##############################################################################
 ['arch in (ia32, arm, riscv32)', {

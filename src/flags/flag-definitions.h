@@ -2181,6 +2181,10 @@ DEFINE_NEG_NEG_IMPLICATION(liftoff, wasm_deopt)
 DEFINE_SIZE_T(wasm_deopts_per_function_limit, 10,
               "limit of wasm deopts for a single function after which no "
               "further deopt points are emitted in Turbofan")
+DEFINE_BOOL(wasm_deopt_prune_dead_locals, true,
+            "omit dead locals from wasm deoptimization FrameStates")
+DEFINE_SIZE_T(wasm_deopt_max_slot_count, 4096,
+              "maximum total FrameState slots allowed for wasm deoptimization")
 
 // Unsafe additions to the GC proposal for performance experiments.
 DEFINE_UNSAFE_FLAG(

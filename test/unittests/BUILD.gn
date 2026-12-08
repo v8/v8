@@ -832,6 +832,7 @@ v8_cluster_source_set("v8_unittests_sources") {
       "wasm/liftoff-for-fuzzing-unittest.cc",
       "wasm/liftoff-inspection-unittest.cc",
       "wasm/liftoff-register-unittests.cc",
+      "wasm/local-liveness-unittest.cc",
       "wasm/loop-assignment-analysis-unittest.cc",
       "wasm/manually-externalized-buffer.h",
       "wasm/memory-protection-unittest.cc",

@@ -2920,6 +2920,7 @@
 
 ##############################################################################
 ['no_simd_hardware == True', {
+  'wasm/deopt/deopt-dead-locals-s128': [SKIP],
   'wasm/deopt/deopt-many-params-many-locals-s128': [SKIP],
   'wasm/deopt/deopt-non-inlined-target': [SKIP],
   'wasm/deopt/deopt-untagged-parameters-s128': [SKIP],

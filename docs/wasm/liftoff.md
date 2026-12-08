@@ -113,6 +113,10 @@ Separate Liftoff compilations of the same function must satisfy these determinis
 3. **Lazy `DebugSideTable` Regeneration**: `GenerateLiftoffDebugSideTable` recompiles the function and must reproduce the exact PC offsets and slot placements of the running `kForDebugging` / `kForStepping` code.
 4. **Breakpoint-Independent Debug OSR Layout**: Frame size and safepoint tagged-slot maps across `for_debugging()` recompiles must not depend on the active breakpoint set.
 
+Deoptimization dead-local pruning additionally relies on these Liftoff contracts:
+- **Bytecode-Only Local Reads**: Liftoff only observes local values through explicit bytecode `local.get` instructions, allowing Turboshaft's bytecode-level `LocalLiveness` pass (`src/wasm/local-liveness.{h,cc}`) to omit dead locals from deoptimization `FrameState`s (`OPTIMIZED_OUT`, materialized as `Smi::zero()` for dead references and skipped for dead scalars).
+- **Non-Inspectable Deopt Frames**: Deopt-materialized Liftoff frames are never `is_inspectable()` or debug-OSR'd (`CompileWithLiftoffAndGetDeoptInfo` compiles with `ForDebugging::kNotForDebugging` since `--wasm-code-coverage` implies `--no-wasm-inlining`, and `UpdateReturnAddress` never OSR-patches `!for_debugging()` frames), ensuring dead-local placeholders cannot be observed by the debugger.
+
 ---
 
 ## 6. Compilation Memory Lifecycle & Publishing

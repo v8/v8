@@ -40,6 +40,7 @@
 
 #if V8_ENABLE_WEBASSEMBLY
 #include "src/wasm/baseline/liftoff-compiler.h"
+#include "src/wasm/baseline/liftoff-register.h"
 #include "src/wasm/baseline/liftoff-varstate.h"
 #include "src/wasm/compilation-environment-inl.h"
 #include "src/wasm/function-compiler.h"
@@ -1249,8 +1250,48 @@ FrameDescription* Deoptimizer::DoComputeWasmLiftoffFrame(
   }
 
   bool int64_lowering_is_low = true;
+  wasm::LiftoffRegList live_regs;
+  const Tagged<Object> optimized_out = ReadOnlyRoots(isolate()).optimized_out();
 
   for (const TranslatedValue& value : frame) {
+    CHECK(liftoff_iter != liftoff_description->var_state.end());
+    // Dead Wasm locals pruned by local liveness analysis are encoded as
+    // `OPTIMIZED_OUT` (a single slot even for i64 on 32-bit platforms).
+    // Only reference locals need a GC-safe placeholder (`Smi::zero()`); dead
+    // scalars are never read or GC-scanned, and `FrameDescription` already zaps
+    // all GP registers and stack slots with `kZapUint32`.
+    if (value.kind() == TranslatedValue::Kind::kTagged &&
+        value.raw_literal() == optimized_out) {
+      // Materialized deopt frames must never be inspectable by the debugger,
+      // so dead-local placeholders cannot be observed. Note:
+      // `CompileWithLiftoffAndGetDeoptInfo` passes `kForDebugging` under
+      // `--wasm-code-coverage`, which is unreachable here because of
+      // `DEFINE_NEG_IMPLICATION(wasm_code_coverage, wasm_inlining)`.
+      DCHECK(!wasm_code->is_inspectable());
+      DCHECK(int64_lowering_is_low);
+      if (wasm::is_reference(liftoff_iter->kind())) {
+        // Use `Smi::zero()` rather than `optimized_out`: zero is GC-safe, valid
+        // for `i31ref`, and fails fast with a null deref (rather than RO-space
+        // type confusion) if a liveness bug ever read a dead typed reference.
+        if (liftoff_iter->loc() == wasm::LiftoffVarState::kStack) {
+          output_frame->SetLiftoffFrameSlotPointer(
+              base_offset - liftoff_iter->offset(), Smi::zero().ptr());
+        } else {
+          DCHECK_EQ(liftoff_iter->loc(), wasm::LiftoffVarState::kRegister);
+          DCHECK(liftoff_iter->is_gp_reg());
+          // Liftoff shares physical registers across locals via `local.get` +
+          // `local.set`/`local.tee`. Never overwrite a register already written
+          // by a lower-indexed live local (it already holds a GC-safe value).
+          if (!live_regs.has(liftoff_iter->reg().gp())) {
+            output_frame->SetRegister(liftoff_iter->reg().gp().code(),
+                                      Smi::zero().ptr());
+          }
+        }
+      }
+      ++liftoff_iter;
+      continue;
+    }
+
     bool skip_increase_liftoff_iter = false;
     switch (liftoff_iter->loc()) {
       case wasm::LiftoffVarState::kIntConst:
@@ -1260,6 +1301,7 @@ FrameDescription* Deoptimizer::DoComputeWasmLiftoffFrame(
         }
         break;  // Nothing to be done for constants in liftoff frame.
       case wasm::LiftoffVarState::kRegister:
+        live_regs.set(liftoff_iter->reg());
         if (liftoff_iter->is_gp_reg()) {
           intptr_t reg_value = kZapValue;
           switch (value.kind()) {
@@ -1413,6 +1455,7 @@ FrameDescription* Deoptimizer::DoComputeWasmLiftoffFrame(
       ++liftoff_iter;
     }
   }
+  CHECK(liftoff_iter == liftoff_description->var_state.end());
 
   // Store frame kind.
   uint32_t frame_type_offset =

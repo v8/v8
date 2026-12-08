@@ -3317,6 +3317,8 @@ filegroup(
             "src/wasm/leb-helper.h",
             "src/wasm/local-decl-encoder.cc",
             "src/wasm/local-decl-encoder.h",
+            "src/wasm/local-liveness.cc",
+            "src/wasm/local-liveness.h",
             "src/wasm/module-compiler.cc",
             "src/wasm/module-compiler.h",
             "src/wasm/module-decoder.cc",
