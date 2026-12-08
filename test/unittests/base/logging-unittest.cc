@@ -252,6 +252,25 @@ TEST(LoggingDeathTest, OutputEnumWithOutputOperator) {
 enum TestEnum7 : uint8_t { A = 2, B = 7 };
 enum class TestEnum8 : int8_t { A, B };
 
+TEST(LoggingTest, PrintCheckOperandEnums) {
+  enum class I8Enum : int8_t { kMin = -128, kNeg = -1 };
+  enum class U8Enum : uint8_t { kHigh = 255 };
+  enum class I16Enum : int16_t { kMin = -32768 };
+  enum class U16Enum : uint16_t { kHigh = 65535 };
+  enum class BoolEnum : bool { kFalse = false, kTrue = true };
+  enum class I64Enum : int64_t { kMin = INT64_MIN };
+  enum class U64Enum : uint64_t { kMax = UINT64_MAX };
+  EXPECT_EQ("-128", PrintCheckOperand(I8Enum::kMin));
+  EXPECT_EQ("-1", PrintCheckOperand(I8Enum::kNeg));
+  EXPECT_EQ("255", PrintCheckOperand(U8Enum::kHigh));
+  EXPECT_EQ("-32768", PrintCheckOperand(I16Enum::kMin));
+  EXPECT_EQ("65535", PrintCheckOperand(U16Enum::kHigh));
+  EXPECT_EQ("0", PrintCheckOperand(BoolEnum::kFalse));
+  EXPECT_EQ("1", PrintCheckOperand(BoolEnum::kTrue));
+  EXPECT_EQ("-9223372036854775808", PrintCheckOperand(I64Enum::kMin));
+  EXPECT_EQ("18446744073709551615", PrintCheckOperand(U64Enum::kMax));
+}
+
 TEST(LoggingDeathTest, OutputSingleCharEnum) {
   ASSERT_DEATH_IF_SUPPORTED(
       ([&] { CHECK_EQ(TestEnum7::A, TestEnum7::B); })(),
@@ -265,7 +284,7 @@ TEST(LoggingDeathTest, OutputSingleCharEnum) {
 }
 
 TEST(LoggingDeathTest, OutputLongValues) {
-  constexpr size_t kMaxInlineLength = 50;  // see logging.h
+  constexpr size_t kMaxInlineLength = 50;  // see logging.cc
   std::string str1;
   while (str1.length() < kMaxInlineLength) {
     str1.push_back('a' + (str1.length() % 26));
