@@ -7212,6 +7212,12 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReducePromiseThenImpl(
     }
   }
 
+  // Check for empty types (unreachable code) first, since CheckType vacuously
+  // returns true for them even on untagged nodes.
+  if (IsEmptyNodeType(on_fulfilled) || IsEmptyNodeType(on_rejected)) {
+    return BuildAbort(AbortReason::kUnreachable);
+  }
+
   // Non-callable reactions behave like undefined; the fast path only covers
   // arguments that are statically callable or undefined.
   ValueNode* undefined_value = GetRootConstant(RootIndex::kUndefinedValue);
