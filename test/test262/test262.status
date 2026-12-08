@@ -735,8 +735,6 @@
 ####
 # Roll-watcher patch
 [ALWAYS, {
-  'intl402/String/prototype/toLocaleLowerCase/validates-all-locale-identifiers': [SKIP],
-  'intl402/String/prototype/toLocaleUpperCase/validates-all-locale-identifiers': [SKIP],
   'staging/sm/DataView/get-set-index-range': [SKIP],
   'staging/sm/Math/acosh-exact': [SKIP],
   'staging/sm/Math/atanh-exact': [SKIP],

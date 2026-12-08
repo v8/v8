@@ -867,8 +867,7 @@ Maybe<std::string> Intl::ValidateAndCanonicalizeUnicodeLocaleId(
 }
 
 Maybe<std::vector<std::string>> Intl::CanonicalizeLocaleList(
-    Isolate* isolate, DirectHandle<Object> locales,
-    bool only_return_one_result) {
+    Isolate* isolate, DirectHandle<Object> locales) {
   // 1. If locales is undefined, then
   if (IsUndefined(*locales)) {
     // 1a. Return a new empty List.
@@ -948,8 +947,6 @@ Maybe<std::vector<std::string>> Intl::CanonicalizeLocaleList(
       seen.push_back(canonicalized_tag);
     }
     // 7d. Increase k by 1. (See loop header.)
-    // Optimization: some callers only need one result.
-    if (only_return_one_result) return Just(seen);
   }
   // 8. Return seen.
   return Just(seen);
@@ -970,7 +967,7 @@ MaybeDirectHandle<String> Intl::StringLocaleConvertCase(
     Isolate* isolate, DirectHandle<String> s, bool to_upper,
     DirectHandle<Object> locales) {
   std::vector<std::string> requested_locales;
-  if (!CanonicalizeLocaleList(isolate, locales, true).To(&requested_locales)) {
+  if (!CanonicalizeLocaleList(isolate, locales).To(&requested_locales)) {
     return {};
   }
   std::string_view requested_locale = requested_locales.empty()
@@ -2261,7 +2258,7 @@ MaybeDirectHandle<JSArray> Intl::GetCanonicalLocales(
     Isolate* isolate, DirectHandle<Object> locales) {
   // 1. Let ll be ? CanonicalizeLocaleList(locales).
   Maybe<std::vector<std::string>> maybe_ll =
-      CanonicalizeLocaleList(isolate, locales, false);
+      CanonicalizeLocaleList(isolate, locales);
   MAYBE_RETURN(maybe_ll, {});
 
   // 2. Return CreateArrayFromList(ll).
@@ -2463,7 +2460,7 @@ MaybeDirectHandle<JSObject> Intl::SupportedLocalesOf(
 
   // Let requestedLocales be ? CanonicalizeLocaleList(locales).
   Maybe<std::vector<std::string>> requested_locales =
-      CanonicalizeLocaleList(isolate, locales, false);
+      CanonicalizeLocaleList(isolate, locales);
   MAYBE_RETURN(requested_locales, {});
 
   // Return ? SupportedLocales(availableLocales, requestedLocales, options).

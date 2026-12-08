@@ -182,11 +182,8 @@ class Intl {
       DirectHandle<Object> locales_in, DirectHandle<Object> options_in);
 
   // https://tc39.es/ecma402/#sec-canonicalizelocalelist
-  // {only_return_one_result} is an optimization for callers that only
-  // care about the first result.
   static Maybe<std::vector<std::string>> CanonicalizeLocaleList(
-      Isolate* isolate, DirectHandle<Object> locales,
-      bool only_return_one_result = false);
+      Isolate* isolate, DirectHandle<Object> locales);
 
   // ecma-402 https://tc39.es/ecma262/#sec-intl.getcanonicallocales
   V8_WARN_UNUSED_RESULT static MaybeDirectHandle<JSArray> GetCanonicalLocales(
