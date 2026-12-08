@@ -7578,6 +7578,7 @@ TEST_F(HeapTest, ClearLeftTrimmedSlotPreservesCageBase) {
 
 TEST_F(HeapTest, ScavengerShortcutFlatConsToThinString) {
   if (v8_flags.single_generation || v8_flags.gc_global) return;
+  FLAG_VALUE_SCOPE(shortcut_strings, true);
   FLAG_VALUE_SCOPE(shortcut_strings_with_stack, true);
   ManualGCScope manual_gc_scope(i_isolate());
   Isolate* isolate = i_isolate();
@@ -7638,6 +7639,76 @@ TEST_F(HeapTest, ScavengerShortcutFlatConsToThinString) {
       EXPECT_FALSE(IsThinString(slots->get(i)));
     }
   }
+}
+
+TEST_F(HeapTest, NoShortcutStringsDisablesShortcutting) {
+  if (v8_flags.single_generation) return;
+  FLAG_VALUE_SCOPE(shortcut_strings, false);
+  FLAG_VALUE_SCOPE(shortcut_strings_with_stack, true);
+  ManualGCScope manual_gc_scope(i_isolate());
+  Isolate* isolate = i_isolate();
+  Factory* factory = isolate->factory();
+  HandleScope outer_scope(isolate);
+
+  IndirectHandle<String> canonical =
+      factory->InternalizeUtf8String("no_shortcut_prefix_0123456789_suffix");
+  ASSERT_TRUE(IsInternalizedString(*canonical));
+  ASSERT_FALSE(HeapLayout::InYoungGeneration(*canonical));
+
+  IndirectHandle<FixedArray> slots =
+      factory->NewFixedArray(3, AllocationType::kOld);
+
+  if (!v8_flags.gc_global) {
+    {
+      HandleScope inner_scope(isolate);
+      DirectHandle<String> prefix =
+          factory->NewStringFromAsciiChecked("no_shortcut_prefix_");
+      DirectHandle<String> suffix =
+          factory->NewStringFromAsciiChecked("0123456789_suffix");
+      DirectHandle<ConsString> flat_cons = Cast<ConsString>(
+          factory->NewConsString(prefix, suffix, AllocationType::kYoung)
+              .ToHandleChecked());
+      DirectHandle<String> thin =
+          String::Flatten(isolate, flat_cons, AllocationType::kYoung);
+      ASSERT_TRUE(flat_cons->IsFlat());
+      ASSERT_EQ(*factory->InternalizeString(thin), *canonical);
+      ASSERT_TRUE(IsThinString(*thin));
+      ASSERT_TRUE(HeapLayout::InYoungGeneration(*thin));
+      ASSERT_TRUE(HeapLayout::InYoungGeneration(*flat_cons));
+
+      slots->set(0, *thin);
+      slots->set(1, *flat_cons);
+    }
+
+    {
+      DisableConservativeStackScanningScopeForTesting no_css(heap());
+      InvokeAtomicMinorGC();
+    }
+
+    EXPECT_TRUE(IsThinString(slots->get(0)));
+    EXPECT_NE(slots->get(0), *canonical);
+    EXPECT_TRUE(IsConsString(slots->get(1)));
+    EXPECT_NE(slots->get(1), *canonical);
+  }
+
+  // Also verify Mark-Compact does not shortcut young ThinStrings.
+  {
+    HandleScope inner_scope(isolate);
+    DirectHandle<String> mc_thin = factory->NewStringFromAsciiChecked(
+        "no_shortcut_prefix_0123456789_suffix", AllocationType::kYoung);
+    ASSERT_EQ(*factory->InternalizeString(mc_thin), *canonical);
+    ASSERT_TRUE(IsThinString(*mc_thin));
+    ASSERT_TRUE(HeapLayout::InYoungGeneration(*mc_thin));
+    slots->set(2, *mc_thin);
+  }
+
+  {
+    DisableConservativeStackScanningScopeForTesting no_css(heap());
+    InvokeMajorGC();
+  }
+
+  EXPECT_TRUE(IsThinString(slots->get(2)));
+  EXPECT_NE(slots->get(2), *canonical);
 }
 
 }  // namespace internal

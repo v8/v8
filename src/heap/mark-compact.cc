@@ -1726,8 +1726,8 @@ class EvacuateNewSpaceVisitor final : public EvacuateVisitorBase {
       : EvacuateVisitorBase(heap, local_allocator, record_visitor),
         promoted_size_(0),
         is_incremental_marking_(heap->incremental_marking()->IsMarking()),
-        shortcut_strings_(!heap_->IsGCWithStack() ||
-                          v8_flags.shortcut_strings_with_stack) {}
+        shortcut_strings_(heap_->CanShortcutStringsDuringGC(
+            GarbageCollector::MARK_COMPACTOR)) {}
 
   inline bool Visit(Tagged<HeapObject> object,
                     SafeHeapObjectSize size) override {

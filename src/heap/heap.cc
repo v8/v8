@@ -604,6 +604,7 @@ bool Heap::IsGCWithStack() const {
 }
 
 bool Heap::CanShortcutStringsDuringGC(GarbageCollector collector) const {
+  if (!v8_flags.shortcut_strings) return false;
   if (!v8_flags.shortcut_strings_with_stack && IsGCWithStack()) return false;
 
   switch (collector) {
@@ -621,8 +622,8 @@ bool Heap::CanShortcutStringsDuringGC(GarbageCollector collector) const {
         return false;
       }
       break;
-    default:
-      UNREACHABLE();
+    case GarbageCollector::MARK_COMPACTOR:
+      break;
   }
 
   return true;

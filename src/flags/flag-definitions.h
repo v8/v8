@@ -2802,6 +2802,7 @@ DEFINE_INT(compaction_target_fragmentation_percent_for_reduce_memory, 20,
 DEFINE_INT(compaction_target_fragmentation_percent_for_optimize_memory, 20,
            "Target fragmentation % during compaction for GCs when "
            "ShouldOptimizeForMemoryUsage() = true")
+DEFINE_BOOL(shortcut_strings, true, "Shortcut Strings during GC")
 DEFINE_BOOL(shortcut_strings_with_stack, true,
             "Shortcut Strings during GC with stack")
 DEFINE_BOOL(stress_compaction, false,
