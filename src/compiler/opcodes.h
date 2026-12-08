@@ -607,23 +607,17 @@
 #define SIMPLIFIED_WASM_OP_LIST(V) \
   V(AssertNotNull)                 \
   V(IsNull)                        \
-  V(IsNotNull)                     \
   V(Null)                          \
   V(RttCanon)                      \
   V(WasmTypeCast)                  \
   V(WasmTypeCastAbstract)          \
-  V(WasmTypeCheck)                 \
-  V(WasmTypeCheckAbstract)         \
   V(WasmAnyConvertExtern)          \
   V(WasmExternConvertAny)          \
   V(WasmStructGet)                 \
   V(WasmStructSet)                 \
   V(WasmArrayGet)                  \
   V(WasmArraySet)                  \
-  V(WasmArrayLength)               \
-  V(WasmArrayInitializeLength)     \
-  V(StringAsWtf16)                 \
-  V(StringPrepareForGetCodeunit)
+  V(WasmArrayLength)
 
 #define SIMPLIFIED_OP_LIST(V)                 \
   SIMPLIFIED_CHANGE_OP_LIST(V)                \

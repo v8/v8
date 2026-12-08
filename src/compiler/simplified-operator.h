@@ -1330,11 +1330,8 @@ class V8_EXPORT_PRIVATE SimplifiedOperatorBuilder final
 #if V8_ENABLE_WEBASSEMBLY
   const Operator* AssertNotNull(wasm::ValueType type, TrapId trap_id);
   const Operator* IsNull(wasm::ValueType type);
-  const Operator* IsNotNull(wasm::ValueType type);
   const Operator* Null(wasm::ValueType type);
   const Operator* RttCanon(wasm::ModuleTypeIndex index);
-  const Operator* WasmTypeCheck(WasmTypeCheckConfig config);
-  const Operator* WasmTypeCheckAbstract(WasmTypeCheckConfig config);
   const Operator* WasmTypeCast(WasmTypeCheckConfig config);
   const Operator* WasmTypeCastAbstract(WasmTypeCheckConfig config);
   const Operator* WasmAnyConvertExtern();
@@ -1346,9 +1343,6 @@ class V8_EXPORT_PRIVATE SimplifiedOperatorBuilder final
   const Operator* WasmArrayGet(const wasm::ArrayType* type, bool is_signed);
   const Operator* WasmArraySet(const wasm::ArrayType* type);
   const Operator* WasmArrayLength(CheckForNull);
-  const Operator* WasmArrayInitializeLength();
-  const Operator* StringAsWtf16();
-  const Operator* StringPrepareForGetCodeunit();
 #endif
 
   const Operator* DateNow();

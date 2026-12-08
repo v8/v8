@@ -1488,30 +1488,6 @@ struct SimplifiedOperatorGlobalCache final {
   };
   WasmArrayLengthOperator kWasmArrayLengthNullCheck{true};
   WasmArrayLengthOperator kWasmArrayLengthNoNullCheck{false};
-
-  struct WasmArrayInitializeLengthOperator final : public Operator {
-    WasmArrayInitializeLengthOperator()
-        : Operator(IrOpcode::kWasmArrayInitializeLength,
-                   Operator::kNoThrow | Operator::kNoRead | Operator::kNoDeopt,
-                   "WasmArrayInitializeLength", 2, 1, 1, 0, 1, 0) {}
-  };
-  WasmArrayInitializeLengthOperator kWasmArrayInitializeLength;
-
-  struct StringAsWtf16Operator final : public Operator {
-    StringAsWtf16Operator()
-        : Operator(IrOpcode::kStringAsWtf16,
-                   Operator::kEliminatable | Operator::kIdempotent,
-                   "StringAsWtf16", 1, 1, 1, 1, 1, 1) {}
-  };
-  StringAsWtf16Operator kStringAsWtf16;
-
-  struct StringPrepareForGetCodeunitOperator final : public Operator {
-    StringPrepareForGetCodeunitOperator()
-        : Operator(IrOpcode::kStringPrepareForGetCodeunit,
-                   Operator::kEliminatable, "StringPrepareForGetCodeunit", 1, 1,
-                   1, 3, 1, 1) {}
-  };
-  StringPrepareForGetCodeunitOperator kStringPrepareForGetCodeunit;
 #endif
 
   struct StringToLowerCaseIntlOperator final : public Operator {
@@ -1809,21 +1785,6 @@ const Operator* SimplifiedOperatorBuilder::CheckTurboshaftTypeOf() {
 }
 
 #if V8_ENABLE_WEBASSEMBLY
-const Operator* SimplifiedOperatorBuilder::WasmTypeCheck(
-    WasmTypeCheckConfig config) {
-  return zone_->New<Operator1<WasmTypeCheckConfig>>(
-      IrOpcode::kWasmTypeCheck, Operator::kEliminatable | Operator::kIdempotent,
-      "WasmTypeCheck", 2, 1, 1, 1, 1, 1, config);
-}
-
-const Operator* SimplifiedOperatorBuilder::WasmTypeCheckAbstract(
-    WasmTypeCheckConfig config) {
-  return zone_->New<Operator1<WasmTypeCheckConfig>>(
-      IrOpcode::kWasmTypeCheckAbstract,
-      Operator::kEliminatable | Operator::kIdempotent, "WasmTypeCheckAbstract",
-      1, 1, 1, 1, 1, 1, config);
-}
-
 const Operator* SimplifiedOperatorBuilder::WasmTypeCast(
     WasmTypeCheckConfig config) {
   return zone_->New<Operator1<WasmTypeCheckConfig>>(
@@ -1846,18 +1807,12 @@ const Operator* SimplifiedOperatorBuilder::RttCanon(
                                      "RttCanon", 1, 0, 0, 1, 0, 0, index.index);
 }
 
-// Note: The following two operators have a control input solely to find the
-// typing context from the control path in wasm-gc-operator-reducer.
+// Note: The following operator has a control input solely to find the typing
+// context from the control path in wasm-gc-operator-reducer.
 struct IsNullOperator final : public Operator1<wasm::ValueType> {
   explicit IsNullOperator(wasm::ValueType type)
       : Operator1(IrOpcode::kIsNull, Operator::kPure, "IsNull", 1, 0, 1, 1, 0,
                   0, type) {}
-};
-
-struct IsNotNullOperator final : public Operator1<wasm::ValueType> {
-  explicit IsNotNullOperator(wasm::ValueType type)
-      : Operator1(IrOpcode::kIsNotNull, Operator::kPure, "IsNotNull", 1, 0, 1,
-                  1, 0, 0, type) {}
 };
 
 struct NullOperator final : public Operator1<wasm::ValueType> {
@@ -1885,17 +1840,6 @@ const Operator* SimplifiedOperatorBuilder::AssertNotNull(wasm::ValueType type,
 
 const Operator* SimplifiedOperatorBuilder::IsNull(wasm::ValueType type) {
   return zone()->New<IsNullOperator>(type);
-}
-const Operator* SimplifiedOperatorBuilder::IsNotNull(wasm::ValueType type) {
-  return zone()->New<IsNotNullOperator>(type);
-}
-
-const Operator* SimplifiedOperatorBuilder::StringAsWtf16() {
-  return &cache_.kStringAsWtf16;
-}
-
-const Operator* SimplifiedOperatorBuilder::StringPrepareForGetCodeunit() {
-  return &cache_.kStringPrepareForGetCodeunit;
 }
 
 const Operator* SimplifiedOperatorBuilder::WasmAnyConvertExtern() {
@@ -1946,10 +1890,6 @@ const Operator* SimplifiedOperatorBuilder::WasmArrayLength(
     CheckForNull null_check) {
   return null_check == kWithNullCheck ? &cache_.kWasmArrayLengthNullCheck
                                       : &cache_.kWasmArrayLengthNoNullCheck;
-}
-
-const Operator* SimplifiedOperatorBuilder::WasmArrayInitializeLength() {
-  return &cache_.kWasmArrayInitializeLength;
 }
 
 #endif  // V8_ENABLE_WEBASSEMBLY

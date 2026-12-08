@@ -1892,14 +1892,11 @@ void Verifier::Visitor::Check(Node* node, const AllNodes& all) {
       CheckTypeIs(node, Type::Any());
       CheckValueInputIs(node, 0, Type::Any());  // callee
       break;
-    case IrOpcode::kWasmTypeCheck:
-    case IrOpcode::kWasmTypeCheckAbstract:
     case IrOpcode::kWasmTypeCast:
     case IrOpcode::kWasmTypeCastAbstract:
     case IrOpcode::kRttCanon:
     case IrOpcode::kNull:
     case IrOpcode::kIsNull:
-    case IrOpcode::kIsNotNull:
     case IrOpcode::kAssertNotNull:
     case IrOpcode::kWasmAnyConvertExtern:
     case IrOpcode::kWasmExternConvertAny:
@@ -1908,9 +1905,6 @@ void Verifier::Visitor::Check(Node* node, const AllNodes& all) {
     case IrOpcode::kWasmArrayGet:
     case IrOpcode::kWasmArraySet:
     case IrOpcode::kWasmArrayLength:
-    case IrOpcode::kWasmArrayInitializeLength:
-    case IrOpcode::kStringAsWtf16:
-    case IrOpcode::kStringPrepareForGetCodeunit:
     case IrOpcode::kLoadStackPointer:
     case IrOpcode::kSetStackPointer:
       // TODO(7748): What are the constraints here?

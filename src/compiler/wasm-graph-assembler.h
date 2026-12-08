@@ -48,13 +48,6 @@ class WasmGraphAssembler : public GraphAssembler {
     return graph()->NewNode(mcgraph()->common()->NumberConstant(value));
   }
 
-  Node* SmiConstant(Tagged_t value) {
-    Address tagged_value = Internals::IntegralToSmi(static_cast<int>(value));
-    return kTaggedSize == kInt32Size
-               ? Int32Constant(static_cast<int32_t>(tagged_value))
-               : Int64Constant(static_cast<int64_t>(tagged_value));
-  }
-
   // Numeric conversions
   Node* BuildTruncateIntPtrToInt32(Node* value);
 
@@ -98,19 +91,6 @@ class WasmGraphAssembler : public GraphAssembler {
   Node* InitializeImmutableInObject(ObjectAccess access, Node* base,
                                     Node* offset, Node* value);
 
-  Node* InitializeImmutableInObject(ObjectAccess access, Node* base, int offset,
-                                    Node* value) {
-    return InitializeImmutableInObject(access, base, IntPtrConstant(offset),
-                                       value);
-  }
-
-  Node* BuildDecodeSandboxedExternalPointer(Node* handle,
-                                            ExternalPointerTagRange tag_range,
-                                            Node* isolate_root);
-  Node* BuildLoadExternalPointerFromObject(Node* object, int offset,
-                                           ExternalPointerTagRange tag_range,
-                                           Node* isolate_root);
-
   Node* IsSmi(Node* object);
 
   // Maps and their contents.
@@ -135,8 +115,6 @@ class WasmGraphAssembler : public GraphAssembler {
   Node* Null(wasm::ValueType type);
 
   Node* IsNull(Node* object, wasm::ValueType type);
-
-  Node* IsNotNull(Node* object, wasm::ValueType type);
 
   Node* AssertNotNull(Node* object, wasm::ValueType type, TrapId trap_id);
 

@@ -82,12 +82,9 @@ bool IsDeadOrDeadValue(Node* node) {
          node->opcode() == IrOpcode::kDeadValue;
 }
 
-// We model array length and string canonicalization as fields at negative
-// indices.
+// We model array length and any.convert_extern as fields at negative indices.
 constexpr int kArrayLengthFieldIndex = -1;
-constexpr int kStringPrepareForGetCodeunitIndex = -2;
-constexpr int kStringAsWtf16Index = -3;
-constexpr int kAnyConvertExternIndex = -4;
+constexpr int kAnyConvertExternIndex = -2;
 }  // namespace
 
 Reduction WasmLoadElimination::UpdateState(Node* node,
@@ -181,12 +178,6 @@ Reduction WasmLoadElimination::Reduce(Node* node) {
       return ReduceWasmStructSet(node);
     case IrOpcode::kWasmArrayLength:
       return ReduceWasmArrayLength(node);
-    case IrOpcode::kWasmArrayInitializeLength:
-      return ReduceWasmArrayInitializeLength(node);
-    case IrOpcode::kStringPrepareForGetCodeunit:
-      return ReduceStringPrepareForGetCodeunit(node);
-    case IrOpcode::kStringAsWtf16:
-      return ReduceStringAsWtf16(node);
     case IrOpcode::kWasmAnyConvertExtern:
       return ReduceAnyConvertExtern(node);
     case IrOpcode::kEffectPhi:
@@ -401,67 +392,6 @@ Reduction WasmLoadElimination::ReduceWasmArrayLength(Node* node) {
   return ReduceLoadLikeFromImmutable(node, kArrayLengthFieldIndex);
 }
 
-Reduction WasmLoadElimination::ReduceWasmArrayInitializeLength(Node* node) {
-  DCHECK_EQ(node->opcode(), IrOpcode::kWasmArrayInitializeLength);
-  Node* object = ResolveAliases(NodeProperties::GetValueInput(node, 0));
-  Node* value = NodeProperties::GetValueInput(node, 1);
-  Node* effect = NodeProperties::GetEffectInput(node);
-
-  if (IsDeadOrDeadValue(object)) return NoChange();
-  AbstractState const* state = node_states_.Get(effect);
-  if (state == nullptr) return NoChange();
-
-  // We should not initialize the length twice.
-  DCHECK(state->immutable_state.LookupField(kArrayLengthFieldIndex, object)
-             .IsEmpty());
-  HalfState const* immutable_state =
-      state->immutable_state.AddField(kArrayLengthFieldIndex, object, value);
-  AbstractState const* new_state =
-      zone()->New<AbstractState>(state->mutable_state, *immutable_state);
-  return UpdateState(node, new_state);
-}
-
-Reduction WasmLoadElimination::ReduceStringPrepareForGetCodeunit(Node* node) {
-  DCHECK_EQ(node->opcode(), IrOpcode::kStringPrepareForGetCodeunit);
-  Node* object = ResolveAliases(NodeProperties::GetValueInput(node, 0));
-  Node* effect = NodeProperties::GetEffectInput(node);
-  Node* control = NodeProperties::GetControlInput(node);
-
-  if (IsDeadOrDeadValue(object)) return NoChange();
-  AbstractState const* state = node_states_.Get(effect);
-  if (state == nullptr) return NoChange();
-
-  HalfState const* mutable_state = &state->mutable_state;
-
-  FieldOrElementValue lookup_result =
-      mutable_state->LookupField(kStringPrepareForGetCodeunitIndex, object);
-
-  if (!lookup_result.IsEmpty() && !lookup_result.value->IsDead()) {
-    for (size_t i : {0, 1, 2}) {
-      Node* proj_to_replace = NodeProperties::FindProjection(node, i);
-      ReplaceWithValue(proj_to_replace,
-                       NodeProperties::FindProjection(lookup_result.value, i));
-      proj_to_replace->Kill();
-    }
-    ReplaceWithValue(node, lookup_result.value, effect, control);
-    node->Kill();
-    return Replace(lookup_result.value);
-  }
-
-  mutable_state =
-      mutable_state->AddField(kStringPrepareForGetCodeunitIndex, object, node);
-
-  AbstractState const* new_state =
-      zone()->New<AbstractState>(*mutable_state, state->immutable_state);
-
-  return UpdateState(node, new_state);
-}
-
-Reduction WasmLoadElimination::ReduceStringAsWtf16(Node* node) {
-  DCHECK_EQ(node->opcode(), IrOpcode::kStringAsWtf16);
-  return ReduceLoadLikeFromImmutable(node, kStringAsWtf16Index);
-}
-
 Reduction WasmLoadElimination::ReduceAnyConvertExtern(Node* node) {
   DCHECK_EQ(node->opcode(), IrOpcode::kWasmAnyConvertExtern);
   // An externref is not immutable meaning it could change. However, the values
@@ -482,11 +412,6 @@ Reduction WasmLoadElimination::ReduceOtherNode(Node* node) {
   // If this {node} has some uncontrolled side effects (i.e. it is a call
   // without {kNoWrite}), set its state to the immutable half-state of its
   // input state, otherwise to its input state.
-  // Any cached StringPrepareForGetCodeUnit nodes must be killed at any point
-  // that can cause internalization or externalization of strings (i.e. that
-  // can turn sequential strings into thin strings, or move characters
-  // off-heap). Currently, that can only happen in JS, so from Wasm's point
-  // of view only in calls.
   return UpdateState(node, !node->op()->HasProperty(Operator::kNoWrite)
                                ? zone()->New<AbstractState>(
                                      HalfState(zone()), state->immutable_state)
