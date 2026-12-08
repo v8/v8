@@ -375,14 +375,9 @@ void Int32MultiplyOverflownBits::GenerateCode(MaglevAssembler* masm,
   Register left = ToRegister(LeftInput());
   Register right = ToRegister(RightInput());
   Register out = ToRegister(result());
-  MaglevAssembler::TemporaryRegisterScope temps(masm);
-  Register scratch = temps.AcquireScratch();
 
   // TODO(leszeks): peephole optimise multiplication by a constant.
-  __ Mul_w(scratch, left, Operand(right));
-  __ srai_d(scratch, scratch, 32);
   __ Mulh_w(out, left, Operand(right));
-  __ xor_(out, out, scratch);
 }
 
 void Int32Min::SetValueLocationConstraints() {
