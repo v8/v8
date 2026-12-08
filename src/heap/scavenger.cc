@@ -66,9 +66,15 @@ using SurvivingNewLargeObjectsMap =
 
 namespace {
 
+// Kept out-of-line so hot visitors like
+// IteratePointers<ScavengerPromotedObjectVisitor> stay small enough to inline
+// into Scavenger::Process. Uses the normal calling convention (not
+// preserve_most) so it can tail-call RememberedSet::Insert without saving
+// volatile registers; callers in HandleSlot already cross ScavengeObject.
 template <RememberedSetType kType>
-void AddToRememberedSet(const Heap* heap, const Tagged<HeapObject> host,
-                        Address slot) {
+V8_NOINLINE void AddToRememberedSet(const Heap* heap,
+                                    const Tagged<HeapObject> host,
+                                    Address slot) {
   MemoryChunk* chunk = MemoryChunk::FromHeapObject(host);
   MutablePage* page = SbxCast<MutablePage>(chunk->Metadata(heap->isolate()));
   RememberedSet<kType>::template Insert<AccessMode::ATOMIC>(
@@ -363,28 +369,25 @@ class Scavenger {
                                            Tagged<HeapObject> object);
 
   // Tries to allocate a new target and migrate `object` over to it. Returns
-  // false if the space could not be allocated. Will return true if the object
-  // was migrated and the `slot` was updated, independent of whether this
+  // std::nullopt if the space could not be allocated. Otherwise returns whether
+  // the updated slot needs a remembered-set entry, independent of whether this
   // migrate operation copied the object or some other racing operation
   // succeeded.
   template <typename THeapObjectSlot, typename OnSuccessCallback>
-  V8_INLINE bool TryMigrateObject(Tagged<Map> map, THeapObjectSlot slot,
-                                  Tagged<HeapObject> object,
-                                  SafeHeapObjectSize object_size,
-                                  AllocationSpace space,
-                                  OnSuccessCallback on_success);
+  V8_INLINE std::optional<SlotCallbackResult> TryMigrateObject(
+      Tagged<Map> map, THeapObjectSlot slot, Tagged<HeapObject> object,
+      SafeHeapObjectSize object_size, AllocationSpace space,
+      OnSuccessCallback on_success);
 
   template <typename THeapObjectSlot>
-  V8_INLINE bool SemiSpaceCopyObject(Tagged<Map> map, THeapObjectSlot slot,
-                                     Tagged<HeapObject> object,
-                                     SafeHeapObjectSize object_size,
-                                     ObjectFields object_fields);
+  V8_INLINE std::optional<SlotCallbackResult> SemiSpaceCopyObject(
+      Tagged<Map> map, THeapObjectSlot slot, Tagged<HeapObject> object,
+      SafeHeapObjectSize object_size, ObjectFields object_fields);
 
   template <typename THeapObjectSlot>
-  V8_INLINE bool PromoteObject(Tagged<Map> map, THeapObjectSlot slot,
-                               Tagged<HeapObject> object,
-                               SafeHeapObjectSize object_size,
-                               ObjectFields object_fields);
+  V8_INLINE std::optional<SlotCallbackResult> PromoteObject(
+      Tagged<Map> map, THeapObjectSlot slot, Tagged<HeapObject> object,
+      SafeHeapObjectSize object_size, ObjectFields object_fields);
 
   template <typename THeapObjectSlot,
             AllowShortcutCandidate allow_shortcut_candidate =
@@ -651,7 +654,8 @@ class ScavengerPromotedObjectVisitor final
                                         ObjectAge::kOld> {
  public:
   explicit ScavengerPromotedObjectVisitor(Scavenger* scavenger)
-      : ScavengerObjectVisitorBase(scavenger) {}
+      : ScavengerObjectVisitorBase(scavenger),
+        record_old_to_shared_slots_(heap_->isolate()->has_shared_space()) {}
 
   V8_INLINE void VisitEphemeron(Tagged<HeapObject> obj, int entry,
                                 ObjectSlot key, ObjectSlot value) final {
@@ -680,25 +684,38 @@ class ScavengerPromotedObjectVisitor final
 
     if (Heap::InFromPage(target)) {
       SlotCallbackResult result = scavenger_->ScavengeObject(slot, target);
-      bool success = (*slot).GetHeapObject(&target);
-      USE(success);
-      DCHECK(success);
-
-      DCHECK(!MarkCompactCollector::IsOnEvacuationCandidate(target));
+#ifdef DEBUG
+      Tagged<HeapObject> new_target;
+      DCHECK((*slot).GetHeapObject(&new_target));
+      SLOW_DCHECK(IsHeapObject(new_target));
+      DCHECK(!MarkCompactCollector::IsOnEvacuationCandidate(new_target));
+#endif  // DEBUG
       if (result == KEEP_SLOT) {
-        SLOW_DCHECK(IsHeapObject(target));
-        DCHECK(!HeapLayout::InWritableSharedSpace(target));
+        DCHECK(!HeapLayout::InWritableSharedSpace(new_target));
         // Sweeper is stopped during scavenge, so we can directly
         // insert into its remembered set here.
         AddToRememberedSet<OLD_TO_NEW>(heap_, host, slot.address());
         return;
       }
+      if (!record_old_to_shared_slots_) [[likely]] {
+        DCHECK(!HeapLayout::InWritableSharedSpace(new_target));
+        return;
+      }
+      // A young ConsString may have been shortcutted directly to a writable
+      // shared string, so reload `*slot` before checking OLD_TO_SHARED.
+      bool success = (*slot).GetHeapObject(&target);
+      USE(success);
+      DCHECK(success);
     }
 
-    if (HeapLayout::InWritableSharedSpace(target)) {
-      AddToRememberedSet<OLD_TO_SHARED>(heap_, host, slot.address());
+    if (record_old_to_shared_slots_) [[unlikely]] {
+      if (HeapLayout::InWritableSharedSpace(target)) {
+        AddToRememberedSet<OLD_TO_SHARED>(heap_, host, slot.address());
+      }
     }
   }
+
+  const bool record_old_to_shared_slots_;
 
   friend class ScavengerObjectVisitorBase<ScavengerPromotedObjectVisitor,
                                           ObjectAge::kOld>;
@@ -1958,12 +1975,27 @@ void Scavenger::SynchronizePageAccess(Tagged<MaybeObject> object) const {
 #endif
 }
 
+namespace {
+// Only needed on the rare CAS-loss path in TryMigrateObject, where another
+// worker may have placed the object in a different space (e.g. under chaos
+// mode, after semi-space allocation failure, or via ConsString shortcutting).
+V8_NOINLINE V8_PRESERVE_MOST SlotCallbackResult
+RememberedSetEntryNeededForTarget(Heap* heap, Tagged<HeapObject> heap_object) {
+  DCHECK(!TrustedHeapLayout::InAnyLargeSpace(heap->isolate(), heap_object));
+  const bool should_keep_slot =
+      Heap::InToPage(heap_object) ||
+      (Heap::InFromPage(heap_object) &&
+       !BasePage::FromHeapObject(heap->isolate(), heap_object)
+            ->will_be_promoted());
+  return should_keep_slot ? KEEP_SLOT : REMOVE_SLOT;
+}
+}  // namespace
+
 template <typename THeapObjectSlot, typename OnSuccessCallback>
-bool Scavenger::TryMigrateObject(Tagged<Map> map, THeapObjectSlot slot,
-                                 Tagged<HeapObject> source,
-                                 SafeHeapObjectSize object_size,
-                                 AllocationSpace space,
-                                 OnSuccessCallback on_success) {
+std::optional<SlotCallbackResult> Scavenger::TryMigrateObject(
+    Tagged<Map> map, THeapObjectSlot slot, Tagged<HeapObject> source,
+    SafeHeapObjectSize object_size, AllocationSpace space,
+    OnSuccessCallback on_success) {
   // GCMole suppression: TryMigrateObject runs inside Scavenger GC and
   // cannot trigger re-entrant GC.
   DisableGCMole no_gcmole;
@@ -1975,7 +2007,7 @@ bool Scavenger::TryMigrateObject(Tagged<Map> map, THeapObjectSlot slot,
            .Allocate(space, object_size,
                      HeapObject::RequiredAlignment(space, map))
            .To(&target)) [[unlikely]] {
-    return false;
+    return std::nullopt;
   }
   DCHECK(heap()->marking_state()->IsUnmarked(target));
 
@@ -1988,10 +2020,11 @@ bool Scavenger::TryMigrateObject(Tagged<Map> map, THeapObjectSlot slot,
     // Other task migrated the object.
     allocator_.FreeLast(space, target, object_size);
     const MapWord map_word = source->map_word(kRelaxedLoad);
-    UpdateHeapObjectReferenceSlot(slot, map_word.ToForwardingAddress(source));
+    Tagged<HeapObject> forwarded = map_word.ToForwardingAddress(source);
+    UpdateHeapObjectReferenceSlot(slot, forwarded);
     SynchronizePageAccess(*slot);
     DCHECK(!Heap::InFromPage(*slot));
-    return true;
+    return RememberedSetEntryNeededForTarget(heap_, forwarded);
   }
 
   // Copy the content of source to target. Note that we do this on purpose
@@ -2011,14 +2044,16 @@ bool Scavenger::TryMigrateObject(Tagged<Map> map, THeapObjectSlot slot,
 
   UpdateHeapObjectReferenceSlot(slot, target);
   on_success(target);
-  return true;
+  const SlotCallbackResult result =
+      space == NEW_SPACE ? KEEP_SLOT : REMOVE_SLOT;
+  DCHECK_EQ(result, RememberedSetEntryNeededForTarget(heap_, target));
+  return result;
 }
 
 template <typename THeapObjectSlot>
-bool Scavenger::SemiSpaceCopyObject(Tagged<Map> map, THeapObjectSlot slot,
-                                    Tagged<HeapObject> object,
-                                    SafeHeapObjectSize object_size,
-                                    ObjectFields object_fields) {
+std::optional<SlotCallbackResult> Scavenger::SemiSpaceCopyObject(
+    Tagged<Map> map, THeapObjectSlot slot, Tagged<HeapObject> object,
+    SafeHeapObjectSize object_size, ObjectFields object_fields) {
   static_assert(std::is_same_v<THeapObjectSlot, FullHeapObjectSlot> ||
                     std::is_same_v<THeapObjectSlot, HeapObjectSlot>,
                 "Only FullHeapObjectSlot and HeapObjectSlot are expected here");
@@ -2034,10 +2069,9 @@ bool Scavenger::SemiSpaceCopyObject(Tagged<Map> map, THeapObjectSlot slot,
 }
 
 template <typename THeapObjectSlot>
-bool Scavenger::PromoteObject(Tagged<Map> map, THeapObjectSlot slot,
-                              Tagged<HeapObject> object,
-                              SafeHeapObjectSize object_size,
-                              ObjectFields object_fields) {
+std::optional<SlotCallbackResult> Scavenger::PromoteObject(
+    Tagged<Map> map, THeapObjectSlot slot, Tagged<HeapObject> object,
+    SafeHeapObjectSize object_size, ObjectFields object_fields) {
   static_assert(std::is_same_v<THeapObjectSlot, FullHeapObjectSlot> ||
                     std::is_same_v<THeapObjectSlot, HeapObjectSlot>,
                 "Only FullHeapObjectSlot and HeapObjectSlot are expected here");
@@ -2094,23 +2128,6 @@ bool Scavenger::ShouldBePromoted(Address object_address) {
   return heap_->new_space()->ShouldBePromoted(object_address);
 }
 
-namespace {
-template <typename THeapObjectSlot>
-SlotCallbackResult RememberedSetEntryNeeded(Heap* heap, THeapObjectSlot slot) {
-  Tagged<HeapObject> heap_object;
-  bool is_heap_object = (*slot).GetHeapObject(&heap_object);
-  USE(is_heap_object);
-  DCHECK(is_heap_object);
-  DCHECK(!TrustedHeapLayout::InAnyLargeSpace(heap->isolate(), heap_object));
-  const bool should_keep_slot =
-      Heap::InToPage(heap_object) ||
-      (Heap::InFromPage(heap_object) &&
-       !BasePage::FromHeapObject(heap->isolate(), heap_object)
-            ->will_be_promoted());
-  return should_keep_slot ? KEEP_SLOT : REMOVE_SLOT;
-}
-}  // namespace
-
 template <typename THeapObjectSlot>
 SlotCallbackResult Scavenger::EvacuateObjectDefault(
     Tagged<Map> map, THeapObjectSlot slot, Tagged<HeapObject> object,
@@ -2129,22 +2146,24 @@ SlotCallbackResult Scavenger::EvacuateObjectDefault(
   if (!ShouldBePromoted(object.address())) {
     // A semi-space copy may fail due to fragmentation. In that case, we
     // try to promote the object.
-    if (SemiSpaceCopyObject(map, slot, object, object_size, object_fields))
-        [[likely]] {
-      return RememberedSetEntryNeeded(heap_, slot);
+    if (auto result = SemiSpaceCopyObject(map, slot, object, object_size,
+                                          object_fields)) [[likely]] {
+      return *result;
     }
   }
 
   // We may want to promote this object if the object was already semi-space
   // copied in a previous young generation GC or if the semi-space copy above
   // failed.
-  if (PromoteObject(map, slot, object, object_size, object_fields)) [[likely]] {
-    return RememberedSetEntryNeeded(heap_, slot);
+  if (auto result = PromoteObject(map, slot, object, object_size,
+                                  object_fields)) [[likely]] {
+    return *result;
   }
 
   // If promotion failed, we try to copy the object to the other semi-space.
-  if (SemiSpaceCopyObject(map, slot, object, object_size, object_fields)) {
-    return RememberedSetEntryNeeded(heap_, slot);
+  if (auto result =
+          SemiSpaceCopyObject(map, slot, object, object_size, object_fields)) {
+    return *result;
   }
 
   heap()->FatalProcessOutOfMemory("Scavenger: semi-space copy");
