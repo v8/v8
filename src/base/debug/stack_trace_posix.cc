@@ -18,6 +18,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <ostream>
@@ -397,7 +398,8 @@ StackTrace::StackTrace() {
 #if HAVE_EXECINFO_H
   // Though the backtrace API man page does not list any possible negative
   // return values, we take no chance.
-  count_ = static_cast<size_t>(backtrace(trace_, arraysize(trace_)));
+  count_ = static_cast<size_t>(
+      backtrace(trace_, static_cast<int>(std::size(trace_))));
 #else
   count_ = 0;
 #endif

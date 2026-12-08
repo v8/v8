@@ -22,11 +22,11 @@
 
 #include <atomic>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <string>
 
 #include "src/base/logging.h"
-#include "src/base/macros.h"
 
 namespace v8 {
 namespace base {
@@ -179,7 +179,8 @@ void DisableSignalStackDump() {
 
 StackTrace::StackTrace() {
   // When walking our own stack, use CaptureStackBackTrace().
-  count_ = CaptureStackBackTrace(0, arraysize(trace_), trace_, nullptr);
+  count_ = CaptureStackBackTrace(0, static_cast<ULONG>(std::size(trace_)),
+                                 trace_, nullptr);
 }
 
 StackTrace::StackTrace(EXCEPTION_POINTERS* exception_pointers) {
@@ -228,11 +229,11 @@ void StackTrace::InitTrace(const CONTEXT* context_record) {
   while (StackWalk64(machine_type, GetCurrentProcess(), GetCurrentThread(),
                      &stack_frame, &context_copy, nullptr,
                      &SymFunctionTableAccess64, &SymGetModuleBase64, nullptr) &&
-         count_ < arraysize(trace_)) {
+         count_ < std::size(trace_)) {
     trace_[count_++] = reinterpret_cast<void*>(stack_frame.AddrPC.Offset);
   }
 
-  for (size_t i = count_; i < arraysize(trace_); ++i) trace_[i] = nullptr;
+  for (size_t i = count_; i < std::size(trace_); ++i) trace_[i] = nullptr;
 }
 
 void StackTrace::Print() const { OutputToStream(&std::cerr); }
