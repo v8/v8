@@ -598,7 +598,6 @@ int InstructionScheduler::GetTargetInstructionFlags(
     case kArm64Float64ExtractHighWord32:
     case kArm64Float64InsertLowWord32:
     case kArm64Float64InsertHighWord32:
-    case kArm64Float64Mod:
     case kArm64Float64MoveU64:
     case kArm64Float64Move:
     case kArm64U64MoveFloat64:
@@ -824,6 +823,7 @@ int InstructionScheduler::GetTargetInstructionFlags(
     case kArm64StrEncodeSandboxedPointer:
     case kArm64DmbIsh:
     case kArm64DsbIsb:
+    case kArm64Float64Mod:
 #if V8_ENABLE_WEBASSEMBLY
     case kArm64Cpy:
     case kArm64Set:
