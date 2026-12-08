@@ -132,7 +132,7 @@ struct ConnectRangesPhase {
 
   void Run(PipelineData* data, Zone* temp_zone) {
     LiveRangeConnector connector(data->register_allocation_data());
-    connector.ConnectRanges(temp_zone);
+    connector.ConnectRanges();
   }
 };
 

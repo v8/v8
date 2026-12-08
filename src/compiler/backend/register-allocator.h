@@ -1587,7 +1587,8 @@ class LinearScanAllocator final : public RegisterAllocator {
   bool TryReuseSpillForPhi(TopLevelLiveRange* range);
   int PickRegisterThatIsAvailableLongest(
       LiveRange* current, int hint_reg,
-      base::Vector<const LifetimePosition> free_until_pos);
+      base::Vector<const LifetimePosition> free_until_pos,
+      base::Vector<const LifetimePosition> block_pos = {});
   bool TryAllocateFreeReg(LiveRange* range,
                           base::Vector<const LifetimePosition> free_until_pos);
   bool TryAllocatePreferredReg(
@@ -1683,7 +1684,7 @@ class LiveRangeConnector final : public ZoneObject {
 
   // Phase 7: reconnect split ranges with moves, when the control flow
   // between the ranges is trivial (no branches).
-  void ConnectRanges(Zone* local_zone);
+  void ConnectRanges();
 
   // Phase 8: insert moves to connect ranges across basic blocks, when the
   // control flow between them cannot be trivially resolved, such as joining
