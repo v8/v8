@@ -11,6 +11,31 @@
 
 namespace v8::internal::maglev {
 
+namespace {
+
+template <typename DeoptInfoT>
+void UnsetCanTruncateToInt32ForDeoptInfoImpl(DeoptInfoT* deopt_info) {
+  deopt_info->ForEachInput([](ValueNode* input) {
+    // TODO(victorgomes): Technically if node is in the int32 range, this use
+    // would still allow truncation.
+    if (!input->is_tagged()) {
+      input->set_can_truncate_to_int32(false);
+    }
+  });
+}
+
+}  // namespace
+
+void PropagateTruncationProcessor::UnsetCanTruncateToInt32ForDeoptInfo(
+    EagerDeoptInfo* deopt_info) {
+  UnsetCanTruncateToInt32ForDeoptInfoImpl(deopt_info);
+}
+
+void PropagateTruncationProcessor::UnsetCanTruncateToInt32ForDeoptInfo(
+    LazyDeoptInfo* deopt_info) {
+  UnsetCanTruncateToInt32ForDeoptInfoImpl(deopt_info);
+}
+
 void TruncationProcessor::UnwrapInputs(NodeBase* node) {
   for (int i = 0; i < node->input_count(); i++) {
     ValueNode* input = node->input(i).node();

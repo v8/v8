@@ -132,14 +132,10 @@ class PropagateTruncationProcessor {
       // eventually be used, in which case it must prevent truncations of its
       // inputs (which is why we check `has_eager_deopt_info` rather than
       // `can_eager_deopt` in the condition above).
-      node->eager_deopt_info()->ForEachInput([&](ValueNode* node) {
-        UnsetCanTruncateToInt32ForDeoptFrameInput(node);
-      });
+      UnsetCanTruncateToInt32ForDeoptInfo(node->eager_deopt_info());
     }
     if constexpr (NodeT::kProperties.can_lazy_deopt()) {
-      node->lazy_deopt_info()->ForEachInput([&](ValueNode* node) {
-        UnsetCanTruncateToInt32ForDeoptFrameInput(node);
-      });
+      UnsetCanTruncateToInt32ForDeoptInfo(node->lazy_deopt_info());
     }
 
     if (IsInt32BitwiseBinaryOperationNode(node->opcode())) {
@@ -187,14 +183,10 @@ class PropagateTruncationProcessor {
     // Non value nodes does not need to be truncated, but we should
     // propagate that we do not want to truncate its inputs.
     if constexpr (NodeT::kProperties.has_eager_deopt_info()) {
-      node->eager_deopt_info()->ForEachInput([&](ValueNode* node) {
-        UnsetCanTruncateToInt32ForDeoptFrameInput(node);
-      });
+      UnsetCanTruncateToInt32ForDeoptInfo(node->eager_deopt_info());
     }
     if constexpr (NodeT::kProperties.can_lazy_deopt()) {
-      node->lazy_deopt_info()->ForEachInput([&](ValueNode* node) {
-        UnsetCanTruncateToInt32ForDeoptFrameInput(node);
-      });
+      UnsetCanTruncateToInt32ForDeoptInfo(node->lazy_deopt_info());
     }
     UnsetCanTruncateToInt32Inputs(node);
     return ProcessResult::kContinue;
@@ -413,13 +405,9 @@ class PropagateTruncationProcessor {
     return ProcessResult::kContinue;
   }
 
-  void UnsetCanTruncateToInt32ForDeoptFrameInput(ValueNode* node) {
-    // TODO(victorgomes): Technically if node is in the int32 range, this use
-    // would still allow truncation.
-    if (!node->is_tagged()) {
-      node->set_can_truncate_to_int32(false);
-    }
-  }
+  // Outlined from Process<NodeT> to avoid instantiating ForEachInput per NodeT.
+  static void UnsetCanTruncateToInt32ForDeoptInfo(EagerDeoptInfo* deopt_info);
+  static void UnsetCanTruncateToInt32ForDeoptInfo(LazyDeoptInfo* deopt_info);
 };
 
 // This pass performs the truncation optimization by replacing floating-point
