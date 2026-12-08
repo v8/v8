@@ -10866,13 +10866,13 @@ class CallBuiltin : public VarargsValueNodeT<0, CallBuiltin> {
   V(NumberIsSafeInteger, NodeType::kBoolean)                             \
   V(NumberParseFloat, NodeType::kNumber)                                 \
   V(NumberParseInt, NodeType::kNumber)                                   \
-  V(NumberToString, NodeType::kString)                                   \
+  V(NumberPrototypeToString, NodeType::kString)                          \
   V(SymbolConstructor, NodeType::kSymbol)                                \
   V(SymbolPrototypeToString, NodeType::kString)                          \
   V(SymbolPrototypeValueOf, NodeType::kSymbol)                           \
   V(StringConstructor, NodeType::kString)                                \
   V(StringPrototypeCharCodeAt, NodeType::kNumber)                        \
-  V(StringCharAt, NodeType::kString)                                     \
+  V(StringPrototypeCharAt, NodeType::kString)                            \
   V(StringPrototypeCodePointAt,                                          \
     UnionType(NodeType::kNumber, NodeType::kUndefined))                  \
   V(StringPrototypeConcat, NodeType::kString)                            \
@@ -10883,11 +10883,11 @@ class CallBuiltin : public VarargsValueNodeT<0, CallBuiltin> {
   V(StringPrototypeEndsWith, NodeType::kBoolean)                         \
   V(StringPrototypeIncludes, NodeType::kBoolean)                         \
   V(StringRaw, NodeType::kString)                                        \
-  V(StringRepeat, NodeType::kString)                                     \
+  V(StringPrototypeRepeat, NodeType::kString)                            \
   V(StringPrototypeSlice, NodeType::kString)                             \
   V(StringPrototypeStartsWith, NodeType::kBoolean)                       \
   V(StringPrototypeSubstr, NodeType::kString)                            \
-  V(StringSubstring, NodeType::kString)                                  \
+  V(StringPrototypeSubstring, NodeType::kString)                         \
   V(StringPrototypeToString, NodeType::kString)                          \
   IF_INTL(V, StringPrototypeToLowerCaseIntl, NodeType::kString)          \
   IF_INTL(V, StringPrototypeToUpperCaseIntl, NodeType::kString)          \
@@ -10911,7 +10911,7 @@ class CallBuiltin : public VarargsValueNodeT<0, CallBuiltin> {
   V(TypedArrayPrototypeToStringTag,                                      \
     UnionType(NodeType::kInternalizedString, NodeType::kUndefined))      \
   V(ArrayIsArray, NodeType::kBoolean)                                    \
-  V(ArrayConcat, NodeType::kJSReceiver)                                  \
+  V(ArrayPrototypeConcat, NodeType::kJSReceiver)                         \
   V(ArrayEvery, NodeType::kBoolean)                                      \
   V(ArrayPrototypeFill, NodeType::kJSReceiver)                           \
   V(ArrayFilter, NodeType::kJSReceiver)                                  \
@@ -10922,12 +10922,12 @@ class CallBuiltin : public VarargsValueNodeT<0, CallBuiltin> {
   V(ArrayPrototypeJoin, NodeType::kString)                               \
   V(ArrayPrototypeLastIndexOf, NodeType::kNumber)                        \
   V(ArrayMap, NodeType::kJSReceiver)                                     \
-  V(ArrayPush, NodeType::kNumber)                                        \
+  V(ArrayPrototypePush, NodeType::kNumber)                               \
   V(ArrayPrototypeReverse, NodeType::kJSReceiver)                        \
   V(ArrayPrototypeSlice, NodeType::kJSReceiver)                          \
   V(ArraySome, NodeType::kBoolean)                                       \
   V(ArrayPrototypeSplice, NodeType::kJSReceiver)                         \
-  V(ArrayUnshift, NodeType::kNumber)                                     \
+  V(ArrayPrototypeUnshift, NodeType::kNumber)                            \
   V(ArrayBufferIsView, NodeType::kBoolean)                               \
   V(CloneFastJSArray, NodeType::kJSArray)                                \
   V(ObjectAssign, NodeType::kJSReceiver)                                 \
@@ -10936,7 +10936,7 @@ class CallBuiltin : public VarargsValueNodeT<0, CallBuiltin> {
   V(ObjectHasOwn, NodeType::kBoolean)                                    \
   V(ObjectPrototypeHasOwnProperty, NodeType::kBoolean)                   \
   V(ObjectPrototypeIsPrototypeOf, NodeType::kBoolean)                    \
-  V(ObjectToString, NodeType::kString)                                   \
+  V(ObjectPrototypeToString, NodeType::kString)                          \
   V(PromiseAll, NodeType::kJSReceiver)                                   \
   V(PromisePrototypeThen, NodeType::kJSReceiver)                         \
   V(PromiseRace, NodeType::kJSReceiver)                                  \
@@ -10946,7 +10946,7 @@ class CallBuiltin : public VarargsValueNodeT<0, CallBuiltin> {
   V(RegExpPrototypeExec, UnionType(NodeType::kJSArray, NodeType::kNull)) \
   V(RegExpPrototypeTest, NodeType::kBoolean)                             \
   V(RegExpPrototypeToString, NodeType::kString)                          \
-  V(FunctionPrototypeBind, NodeType::kCallable)                          \
+  V(FastFunctionPrototypeBind, NodeType::kCallable)                      \
   V(FunctionPrototypeHasInstance, NodeType::kBoolean)                    \
   V(GlobalDecodeURI, NodeType::kString)                                  \
   V(GlobalDecodeURIComponent, NodeType::kString)                         \
@@ -10978,8 +10978,8 @@ class CallBuiltin : public VarargsValueNodeT<0, CallBuiltin> {
   V(WeakSetPrototypeDelete, NodeType::kBoolean)                          \
   V(WeakSetPrototypeHas, NodeType::kBoolean)
 
-  NodeType type() const {
-    switch (builtin_) {
+  static NodeType TypeForBuiltin(Builtin builtin) {
+    switch (builtin) {
 #define CASE(Name, Type) \
   case Builtin::k##Name: \
     return Type;
@@ -10989,6 +10989,17 @@ class CallBuiltin : public VarargsValueNodeT<0, CallBuiltin> {
         return NodeType::kUnknown;
     }
   }
+
+  static NodeType TypeForJSBuiltinCall(Builtin builtin,
+                                       const ValueNode* new_target) {
+    if (builtin != Builtin::kNoBuiltinId &&
+        new_target->UnwrapAliases()->IsUndefinedValue()) {
+      return TypeForBuiltin(builtin);
+    }
+    return NodeType::kUnknown;
+  }
+
+  NodeType type() const { return TypeForBuiltin(builtin_); }
 
   void VerifyInputs() const;
 #ifdef V8_COMPRESS_POINTERS
@@ -11219,6 +11230,12 @@ class CallKnownJSFunction : public VarargsValueNodeT<4, CallKnownJSFunction> {
   void VerifyInputs() const;
 
   int expected_parameter_count() const { return expected_parameter_count_; }
+  Builtin builtin_id() const { return builtin_id_; }
+
+  NodeType type() const {
+    return CallBuiltin::TypeForJSBuiltinCall(builtin_id_,
+                                             input_node(kNewTargetIndex));
+  }
 
   void RecordUseReprHint(UseRepresentationSet repr_mask) {
     use_repr_hints_.Add(repr_mask);
@@ -11228,6 +11245,7 @@ class CallKnownJSFunction : public VarargsValueNodeT<4, CallKnownJSFunction> {
  private:
   using CanInlineJSToWasmWrapperField = NextBitField<bool, 1>;
 
+  Builtin builtin_id_;
   JSDispatchHandle dispatch_handle_;
   const compiler::SharedFunctionInfoRef shared_function_info_;
   // Cache the expected parameter count so that we can access it in
@@ -11297,6 +11315,11 @@ class CallKnownBuiltin : public VarargsValueNodeT<4, CallKnownBuiltin> {
   }
 
   int expected_parameter_count() const { return expected_parameter_count_; }
+
+  NodeType type() const {
+    return CallBuiltin::TypeForJSBuiltinCall(builtin_id_,
+                                             input_node(kNewTargetIndex));
+  }
 
   int MaxCallStackArgs() const;
   void SetValueLocationConstraints();

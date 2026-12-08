@@ -1578,9 +1578,9 @@ class GraphBuildingNodeProcessor {
     V<Object> callee = Map(node->TargetInput());
     int actual_parameter_count = JSParameterCount(node->num_args());
 
-    if (node->shared_function_info().HasBuiltinId()) {
-      Builtin builtin = node->shared_function_info().builtin_id();
-      return ProcessJSBuiltinCall(node, builtin, callee, frame_state);
+    if (node->builtin_id() != Builtin::kNoBuiltinId) {
+      return ProcessJSBuiltinCall(node, node->builtin_id(), callee,
+                                  frame_state);
     } else {
       ThrowingScope throwing_scope(this, node);
       base::SmallVector<OpIndex, 16> arguments;

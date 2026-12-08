@@ -7803,10 +7803,8 @@ void CallKnownJSFunction::GenerateCode(MaglevAssembler* masm,
   DCHECK_EQ(kContextRegister, ToRegister(ContextInput()));
   DCHECK_EQ(kJavaScriptCallTargetRegister, ToRegister(TargetInput()));
   __ Move(kJavaScriptCallArgCountRegister, actual_parameter_count);
-  if (shared_function_info().HasBuiltinId()) {
-    Builtin builtin = shared_function_info().builtin_id();
-
-    __ CallJSBuiltin(builtin, expected_parameter_count_);
+  if (builtin_id_ != Builtin::kNoBuiltinId) {
+    __ CallJSBuiltin(builtin_id_, expected_parameter_count_);
   } else {
     __ RecordJSDispatchHandle(dispatch_handle_, expected_parameter_count_);
     __ CallJSDispatchEntry(dispatch_handle_, expected_parameter_count_);

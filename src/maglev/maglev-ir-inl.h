@@ -119,6 +119,9 @@ CallKnownJSFunction::CallKnownJSFunction(
     bool can_inline_js_to_wasm_wrapper)
     : Base(CanInlineJSToWasmWrapperField::update(
           bitfield, can_inline_js_to_wasm_wrapper)),
+      builtin_id_(shared_function_info.HasBuiltinId()
+                      ? shared_function_info.builtin_id()
+                      : Builtin::kNoBuiltinId),
       dispatch_handle_(dispatch_handle),
       shared_function_info_(shared_function_info),
       expected_parameter_count_(

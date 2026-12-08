@@ -15619,6 +15619,19 @@ MaglevGraphBuilder::BranchResult MaglevGraphBuilder::BuildBranchIfToBooleanTrue(
     return builder.template Build<BranchIfRootConstant>({node},
                                                         RootIndex::kTrueValue);
   }
+  BranchResult result = BranchResult::kDefault;
+  if (TryFoldToBooleanForNodeType(
+          old_type, [&](bool value) { result = builder.FromBool(value); },
+          [&](RootIndex root) {
+            builder.SwapTargets();
+            result = builder.template Build<BranchIfRootConstant>({node}, root);
+          },
+          [&]() {
+            builder.SwapTargets();
+            result = builder.template Build<BranchIfUndefinedOrNull>({node});
+          })) {
+    return result;
+  }
   if (CheckType(node, NodeType::kSmi)) {
     builder.SwapTargets();
     return builder.template Build<BranchIfReferenceEqual>(
