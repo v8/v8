@@ -140,6 +140,37 @@ TEST_F(RegisterAllocatorTest, CombineFPAliasingSimd128InactiveDouble) {
   EXPECT_FALSE(use->InputAt(0)->InterferesWith(d2));
 }
 
+TEST_F(RegisterAllocatorTest, CombineFPAliasingActiveSpillableUsesMinPos) {
+  if (kFPAliasing != AliasingKind::kCombine) return;
+  // Two double registers give four float32 registers (s0..s3) under combine
+  // aliasing: d0 aliases s0 and s1, and d1 aliases s2 and s3.
+  SetNumRegs(2, 2);
+
+  StartBlock();
+  // Active spillable float32 ranges aliasing d0: s0 (visited first in
+  // active_live_ranges()) is used soon, and s1 (visited second) much later.
+  auto s0 = EmitOI(FPReg(0, kFloat32));
+  auto s1 = EmitOI(FPReg(1, kFloat32));
+  // Active spillable double value in d1, used after s0 but before s1.
+  auto d1 = EmitOI(FPReg(1, kFloat64));
+
+  // All FP registers are occupied when allocating `val` (kFloat64).
+  // AllocateBlockedReg evicts the register whose next beneficial use is
+  // furthest away. Because d0's earliest use (s0) is before d1's, it should
+  // evict d1 rather than letting s1's later use overwrite s0's.
+  auto val = EmitOI(FPReg(kNoValue, kFloat64));
+  Instruction* use_val = EmitI(Reg(val));
+  EmitI(Reg(s0));
+  EmitI(Reg(d1));
+  EmitI(Reg(s1));
+  EndBlock(Last());
+
+  Allocate();
+
+  AllocatedOperand expected_d1(LocationOperand::REGISTER, kFloat64, 1);
+  EXPECT_EQ(expected_d1, *use_val->InputAt(0));
+}
+
 TEST_F(RegisterAllocatorTest, CanAllocateFPRegisters) {
   StartBlock();
   TestOperand inputs[] = {

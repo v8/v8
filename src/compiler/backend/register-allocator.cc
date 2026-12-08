@@ -4325,7 +4325,7 @@ void LinearScanAllocator::AllocateBlockedReg(LiveRange* current) {
               LifetimePosition::GapFromInstructionIndex(0);
         } else {
           use_pos[aliased_reg] =
-              std::min(block_pos[aliased_reg],
+              std::min(use_pos[aliased_reg],
                        range->NextLifetimePositionRegisterIsBeneficial(
                            current->Start()));
         }
