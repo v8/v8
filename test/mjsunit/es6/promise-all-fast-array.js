@@ -103,13 +103,13 @@ testAsync(assert => {
     const p1 = ThrowingPromise.all([1, 2, 3]);
     assert.equals(1, returnCalled);
     assert.equals({value: 3, done: false}, nextAfterClose);
-    p1.then(assert.unreachable, e => assert.equals('boom', e.message));
+    assert.throwsAsync(p1, Error, 'boom');
 
     returnCalled = 0;
     const p2 = ThrowingPromise.allSettled([1, 2, 3]);
     assert.equals(1, returnCalled);
     assert.equals({value: 3, done: false}, nextAfterClose);
-    p2.then(assert.unreachable, e => assert.equals('boom', e.message));
+    assert.throwsAsync(p2, Error, 'boom');
 
     // Throwing on the last element: the closed iterator is positioned at the
     // end, so next() inside return() reports done.
@@ -117,7 +117,7 @@ testAsync(assert => {
     const p4 = ThrowingPromise.all([1, 2]);
     assert.equals(1, returnCalled);
     assert.equals({value: undefined, done: true}, nextAfterClose);
-    p4.then(assert.unreachable, e => assert.equals('boom', e.message));
+    assert.throwsAsync(p4, Error, 'boom');
 
     // A throwing element getter corresponds to a throwing next(), after which
     // the iterator is done and must not be closed.
@@ -137,7 +137,7 @@ testAsync(assert => {
     }
     const p3 = GetterMutatingPromise.all(getterArr);
     assert.equals(0, returnCalled);
-    p3.then(assert.unreachable, e => assert.equals('getboom', e.message));
+    assert.throwsAsync(p3, Error, 'getboom');
   } finally {
     delete ArrayIteratorProto.return;
   }
