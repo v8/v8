@@ -760,26 +760,28 @@ inline void AtomicBinop(LiftoffAssembler* lasm, Register dst_addr,
     __ sync();                                                       \
   } while (0)
 
-#define ASSEMBLE_ATOMIC_COMPARE_EXCHANGE_INTEGER_EXT(                \
-    load_linked, store_conditional, size, aligned)                   \
-  do {                                                               \
-    Label compare_exchange;                                          \
-    Label exit;                                                      \
-    __ andi(temp1, temp0, aligned);                                  \
-    __ Sub64(temp0, temp0, Operand(temp1));                          \
-    __ Sll32(temp1, temp1, 3);                                       \
-    __ sync();                                                       \
-    __ bind(&compare_exchange);                                      \
-    if (trapping_load_pc) *trapping_load_pc = __ pc_offset();        \
-    __ load_linked(temp2, MemOperand(temp0, 0));                     \
-    __ ExtractBits(result, temp2, temp1, size, false);               \
-    __ ExtractBits(temp2, expected, zero_reg, size, false);          \
-    __ BranchShort(&exit, ne, temp2, Operand(result));               \
-    __ InsertBits(temp2, new_value, temp1, size);                    \
-    __ store_conditional(temp2, MemOperand(temp0, 0));               \
-    __ BranchShort(&compare_exchange, ne, temp2, Operand(zero_reg)); \
-    __ bind(&exit);                                                  \
-    __ sync();                                                       \
+#define ASSEMBLE_ATOMIC_COMPARE_EXCHANGE_INTEGER_EXT(                 \
+    load_linked, store_conditional, size, aligned)                    \
+  do {                                                                \
+    Label compare_exchange;                                           \
+    Label exit;                                                       \
+    __ andi(temp1, temp0, aligned);                                   \
+    __ Sub64(temp0, temp0, Operand(temp1));                           \
+    __ Sll32(temp1, temp1, 3);                                        \
+    /* temp2 holds the loaded word until it is stored back, so the */ \
+    /* truncated expected value needs a register of its own. */       \
+    __ ExtractBits(temp3, expected, 0, size, false);                  \
+    __ sync();                                                        \
+    __ bind(&compare_exchange);                                       \
+    if (trapping_load_pc) *trapping_load_pc = __ pc_offset();         \
+    __ load_linked(temp2, MemOperand(temp0, 0));                      \
+    __ ExtractBits(result, temp2, temp1, size, false);                \
+    __ BranchShort(&exit, ne, temp3, Operand(result));                \
+    __ InsertBits(temp2, new_value, temp1, size);                     \
+    __ store_conditional(temp2, MemOperand(temp0, 0));                \
+    __ BranchShort(&compare_exchange, ne, temp2, Operand(zero_reg));  \
+    __ bind(&exit);                                                   \
+    __ sync();                                                        \
   } while (0)
 
 inline void AtomicCompareExchange(LiftoffAssembler* lasm, Register dst_addr,
@@ -792,21 +794,28 @@ inline void AtomicCompareExchange(LiftoffAssembler* lasm, Register dst_addr,
   // register allocation inside the loop could emit spill code, which must not
   // be re-executed when the store-conditional fails (see AtomicBinop above).
   Register temp0 = pinned.set(lasm->GetUnusedRegister(kGpReg, pinned)).gp();
-  Register temp1 = pinned.set(lasm->GetUnusedRegister(kGpReg, pinned)).gp();
   Register temp2 = pinned.set(lasm->GetUnusedRegister(kGpReg, pinned)).gp();
+  // {temp1} and {temp3} only serve to mask an operand narrower than the word
+  // accessed by LR/SC.
+  Register temp1 = no_reg;
+  Register temp3 = no_reg;
+  if (type.value() != StoreType::kI32Store &&
+      type.value() != StoreType::kI64Store) {
+    temp1 = pinned.set(lasm->GetUnusedRegister(kGpReg, pinned)).gp();
+    temp3 = pinned.set(lasm->GetUnusedRegister(kGpReg, pinned)).gp();
+  }
   MemOperand dst_op =
       GetMemOp(lasm, dst_addr, offset_reg, offset_imm, i64_offset);
   __ Add64(temp0, dst_op.rm(), dst_op.offset());
   switch (type.value()) {
+    // A 32-bit word holds any byte or halfword, so the i64 forms align to
+    // four bytes like the i32 ones: Ll reads only the low half of a
+    // doubleword.
     case StoreType::kI64Store8:
-      ASSEMBLE_ATOMIC_COMPARE_EXCHANGE_INTEGER_EXT(Ll, Sc, 8, 7);
-      break;
     case StoreType::kI32Store8:
       ASSEMBLE_ATOMIC_COMPARE_EXCHANGE_INTEGER_EXT(Ll, Sc, 8, 3);
       break;
     case StoreType::kI64Store16:
-      ASSEMBLE_ATOMIC_COMPARE_EXCHANGE_INTEGER_EXT(Ll, Sc, 16, 7);
-      break;
     case StoreType::kI32Store16:
       ASSEMBLE_ATOMIC_COMPARE_EXCHANGE_INTEGER_EXT(Ll, Sc, 16, 3);
       break;

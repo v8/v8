@@ -1034,6 +1034,9 @@ void LiftoffAssembler::AtomicCompareExchange(
     case StoreType::kI64Store16:
     case StoreType::kI64Store32:
       LoadConstant(result.high(), WasmValue(0));
+      // Only the low halves of {expected} and {new_value} are read below.
+      pinned.clear(expected.high());
+      pinned.clear(new_value.high());
       result = result.low();
       new_value = new_value.low();
       expected = expected.low();
@@ -1050,15 +1053,25 @@ void LiftoffAssembler::AtomicCompareExchange(
   Register actual_addr = liftoff::CalculateActualAddress(
       this, temps, dst_addr, offset_reg, offset_imm, kScratchReg);
 
-  Register temp0 = pinned.set(GetUnusedRegister(kGpReg, pinned)).gp();
-  Register temp1 = pinned.set(GetUnusedRegister(kGpReg, pinned)).gp();
   Register temp2 = pinned.set(GetUnusedRegister(kGpReg, pinned)).gp();
-
+  // The other temporaries only serve to mask a byte or halfword within the
+  // word accessed by LR/SC.
+  Register temp0 = no_reg;
+  Register temp1 = no_reg;
+  Register temp3 = no_reg;
+  int size = 0;
   if (type.value() != StoreType::kI32Store &&
       type.value() != StoreType::kI64Store32) {
+    temp0 = pinned.set(GetUnusedRegister(kGpReg, pinned)).gp();
+    temp1 = pinned.set(GetUnusedRegister(kGpReg, pinned)).gp();
+    temp3 = pinned.set(GetUnusedRegister(kGpReg, pinned)).gp();
+    size = type.size() * kBitsPerByte;
     And(temp1, actual_addr, 0x3);
     SubWord(temp0, actual_addr, Operand(temp1));
     SllWord(temp1, temp1, 3);
+    // {temp2} holds the loaded word until it is stored back, so the truncated
+    // expected value needs a register of its own.
+    ExtractBits(temp3, expected.gp(), 0, size, false);
   }
   Label retry;
   Label done;
@@ -1066,20 +1079,12 @@ void LiftoffAssembler::AtomicCompareExchange(
   switch (type.value()) {
     case StoreType::kI64Store8:
     case StoreType::kI32Store8:
-      lr_w(true, true, temp2, temp0);
-      ExtractBits(result.gp(), temp2, temp1, 8, false);
-      ExtractBits(temp2, expected.gp(), zero_reg, 8, false);
-      Branch(&done, ne, temp2, Operand(result.gp()));
-      InsertBits(temp2, new_value.gp(), temp1, 8);
-      sc_w(true, true, temp2, temp0, temp2);
-      break;
     case StoreType::kI64Store16:
     case StoreType::kI32Store16:
       lr_w(true, true, temp2, temp0);
-      ExtractBits(result.gp(), temp2, temp1, 16, false);
-      ExtractBits(temp2, expected.gp(), zero_reg, 16, false);
-      Branch(&done, ne, temp2, Operand(result.gp()));
-      InsertBits(temp2, new_value.gp(), temp1, 16);
+      ExtractBits(result.gp(), temp2, temp1, size, false);
+      Branch(&done, ne, temp3, Operand(result.gp()));
+      InsertBits(temp2, new_value.gp(), temp1, size);
       sc_w(true, true, temp2, temp0, temp2);
       break;
     case StoreType::kI64Store32:
