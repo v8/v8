@@ -3114,8 +3114,15 @@ ProcessResult MaglevGraphOptimizer::VisitToName(ToName* node,
 
 ProcessResult MaglevGraphOptimizer::VisitToNumberOrNumeric(
     ToNumberOrNumeric* node, const ProcessingState& state) {
-  // TODO(b/424157317): Optimize.
-  return ProcessResult::kContinue;
+  ValueNode* input = node->input_node(0);
+  switch (reducer_.CheckType(input, NodeType::kNumber)) {
+    case CheckTypeResult::kEmpty:
+      return AbortAndTruncate();
+    case CheckTypeResult::kTrue:
+      return ReplaceWith(input);
+    case CheckTypeResult::kFalse:
+      return ProcessResult::kContinue;
+  }
 }
 
 ProcessResult MaglevGraphOptimizer::VisitToObject(
@@ -3550,8 +3557,10 @@ ProcessResult MaglevGraphOptimizer::VisitFloat64RoundToFloat32(
 
 ProcessResult MaglevGraphOptimizer::VisitFloat64Round(
     Float64Round* node, const ProcessingState& state) {
-  if (auto cst = reducer_.TryGetFloat64Constant(node->input_node(0),
-                                                NodeType::kNumberOrOddball)) {
+  ValueNode* input = node->input_node(0);
+  if (input->Is<Float64Round>()) return ReplaceWith(input);
+  if (auto cst =
+          reducer_.TryGetFloat64Constant(input, NodeType::kNumberOrOddball)) {
     double value = cst.value().get_scalar();
     switch (node->kind()) {
       case Float64Round::Kind::kFloor:

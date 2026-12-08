@@ -5147,6 +5147,7 @@ MaybeReduceResult MaglevReducer<BaseT>::DoTryReduceMathRound(
     return GetRootConstant(RootIndex::kNanValue);
   }
   ValueNode* arg = args[0];
+  if (arg->Is<Float64Round>()) return arg;
   auto arg_repr = arg->value_representation();
   if (IsIntegerRepresentation(arg_repr)) return arg;
   NodeType arg_type;
@@ -5190,6 +5191,7 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceMathTrunc(
     return GetRootConstant(RootIndex::kNanValue);
   }
   ValueNode* arg = args[0];
+  if (arg->Is<Float64Round>()) return arg;
   if (IsIntegerRepresentation(arg->value_representation())) return arg;
   RETURN_IF_CHECK_TYPE(CheckType(arg, NodeType::kSmi), arg);
 
