@@ -21,11 +21,13 @@
   'deopt-too-much-feedback': [SKIP],
   # --cache=code is incompatible with --bundle-reprl.
   'bundle-reprl-drain-interrupts': [SKIP],
+  'bundle-reprl-reset-optimization-finalization': [SKIP],
 }],  # variant == code_serializer
 
 ['variant == stress_snapshot', {
   # --stress-snapshot is incompatible with --bundle-reprl.
   'bundle-reprl-drain-interrupts': [SKIP],
+  'bundle-reprl-reset-optimization-finalization': [SKIP],
 }],  # variant == stress_snapshot
 
 ['not has_webassembly or variant == jitless', {
@@ -37,6 +39,7 @@
 }],
 
 ['not has_turbofan or variant in (jitless, nooptimization)', {
+  'bundle-reprl-reset-optimization-finalization': [SKIP],
   'crash/hole-fuzzing-payload-access': [SKIP],
   'crash/regress-562551197': [SKIP],
   'crash/regress-590452986': [SKIP],
@@ -132,6 +135,9 @@
   # printing the allocation hash required by predictable_wrapper.py.
   'd8-version': [SKIP],
   'wasm/regress-509312806': [SKIP],
+
+  # --concurrent-recompilation conflicts with --predictable.
+  'bundle-reprl-reset-optimization-finalization': [SKIP],
 }],  # 'verify_predictable'
 
 ]
