@@ -252,6 +252,11 @@ grantInvocationCreator(["ci", "ci.experimental"], [V8_CI_ACCOUNT])
 
 luci.logdog(gs_bucket = "chromium-luci-logdog")
 
+# Notify findit about completed builds for code coverage purposes.
+luci.buildbucket_notification_topic(
+    name = "projects/findit-for-me/topics/buildbucket_notification",
+)
+
 def led_config(service_accounts, pools = None, groups = None):
     return struct(
         service_accounts = service_accounts,
