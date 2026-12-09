@@ -2088,11 +2088,7 @@ std::optional<SlotCallbackResult> Scavenger::PromoteObject(
 bool Scavenger::HandleLargeObject(Tagged<Map> map, Tagged<HeapObject> object,
                                   SafeHeapObjectSize object_size,
                                   ObjectFields object_fields) {
-  // Quick check first: A large object is the first (and only) object on a data
-  // page (code pages have a different offset but are never young). This check
-  // avoids the page flag access.
-  if (MemoryChunk::AddressToOffset(object.address()) !=
-      MemoryChunkLayout::ObjectStartOffsetInDataPage()) [[likely]] {
+  if (!MemoryChunkLayout::MaybeIsLargeDataObject(object)) [[likely]] {
     return false;
   }
 

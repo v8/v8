@@ -10,7 +10,6 @@
 #include <unordered_map>
 
 #include "include/v8config.h"
-#include "src/base/hashing.h"
 #include "src/base/logging.h"
 #include "src/base/synchronization-point-support.h"
 #include "src/common/globals.h"
@@ -30,6 +29,7 @@
 #include "src/heap/heap.h"
 #include "src/heap/mark-compact-inl.h"
 #include "src/heap/mark-compact.h"
+#include "src/heap/marking-inl.h"
 #include "src/heap/marking-state-inl.h"
 #include "src/heap/marking-visitor-inl.h"
 #include "src/heap/marking-visitor.h"
@@ -52,89 +52,6 @@
 
 namespace v8 {
 namespace internal {
-
-// This class caches page live bytes during concurrent marking. This
-// avoids costly CAS operations on MutablePage::live_byte_count_ for
-// each traced object.
-//
-// Page live bytes are cached in a fixed-size hash map. In the case of
-// collisions the existing entry is simply written back to
-// MutablePage::live_byte_count_ with a CAS. Afterwards it can be
-// replaced with the new entry.
-class MemoryChunkLiveBytesMap {
- public:
-  MemoryChunkLiveBytesMap() = default;
-
-  MemoryChunkLiveBytesMap(const MemoryChunkLiveBytesMap&) = delete;
-  MemoryChunkLiveBytesMap& operator=(const MemoryChunkLiveBytesMap&) = delete;
-
-  void Increment(MutablePage* page, intptr_t live);
-  void FlushAndClear();
-  void Erase(MutablePage* page);
-
-#if DEBUG
-  void AssertEmpty();
-#endif  // DEBUG
-
- private:
-  struct Entry {
-    MutablePage* page;
-    intptr_t live_bytes;
-  };
-
-  static constexpr size_t kTableSize = 32;
-
-  Entry& lookup_entry(MutablePage* page) {
-    size_t hash = base::hash<MutablePage*>()(page);
-    static_assert(base::bits::IsPowerOfTwo(kTableSize));
-    return map_[hash % kTableSize];
-  }
-
-  std::array<Entry, kTableSize> map_ = {};
-};
-
-void MemoryChunkLiveBytesMap::Increment(MutablePage* page, intptr_t bytes) {
-  Entry& entry = lookup_entry(page);
-  if (entry.page == page) {
-    entry.live_bytes += bytes;
-  } else if (entry.page == nullptr) {
-    entry.page = page;
-    entry.live_bytes = bytes;
-  } else {
-    // Write back the existing entry.
-    entry.page->IncrementLiveBytesAtomically(entry.live_bytes);
-    // Now just replace it with the new entry.
-    entry.page = page;
-    entry.live_bytes = bytes;
-  }
-}
-
-void MemoryChunkLiveBytesMap::Erase(MutablePage* page) {
-  Entry& entry = lookup_entry(page);
-  if (entry.page == page) {
-    entry.page = nullptr;
-    entry.live_bytes = 0;
-  }
-}
-
-void MemoryChunkLiveBytesMap::FlushAndClear() {
-  for (auto& entry : map_) {
-    if (entry.page) {
-      entry.page->IncrementLiveBytesAtomically(entry.live_bytes);
-      entry.page = nullptr;
-      entry.live_bytes = 0;
-    }
-  }
-}
-
-#if DEBUG
-void MemoryChunkLiveBytesMap::AssertEmpty() {
-  for (auto& entry : map_) {
-    DCHECK_NULL(entry.page);
-    DCHECK_EQ(entry.live_bytes, 0);
-  }
-}
-#endif  // DEBUG
 
 using MemoryChunkTypedSlotsMap =
     ::heap::base::CachedUnorderedMap<MutablePage*, std::unique_ptr<TypedSlots>>;
@@ -183,10 +100,8 @@ class ConcurrentMarkingVisitor final
     MarkCompactCollector::RecordSlot<TSlot, kRecordYoung>(object, slot, target);
   }
 
-  void IncrementLiveBytesCached(MutablePage* chunk, intptr_t by) {
-    DCHECK_IMPLIES(V8_COMPRESS_POINTERS_8GB_BOOL,
-                   IsAligned(by, kObjectAlignment8GbHeap));
-    memory_chunk_live_bytes_map_->Increment(chunk, by);
+  void IncrementLiveBytesCached(MemoryChunk* chunk, intptr_t by) {
+    memory_chunk_live_bytes_map_->Increment(heap_->isolate(), chunk, by);
   }
 
  private:
@@ -381,8 +296,7 @@ void ConcurrentMarking::Run(JobDelegate* delegate,
           }
           const auto visited_size = visitor.Visit(map, object);
           visitor.IncrementLiveBytesCached(
-              SbxCast<MutablePage>(
-                  BasePage::FromHeapObject(heap_->isolate(), object)),
+              MemoryChunk::FromHeapObject(object),
               ALIGN_TO_ALLOCATION_ALIGNMENT(visited_size));
           if (is_per_context_mode) {
             native_context_stats.IncrementSize(
@@ -560,7 +474,7 @@ void ConcurrentMarking::FlushNativeContexts(NativeContextStats* main_stats) {
 void ConcurrentMarking::FlushMemoryChunkData() {
   DCHECK(!job_handle_ || !job_handle_->IsValid());
   for (auto& task_state : task_state_) {
-    task_state->memory_chunk_live_bytes_map.FlushAndClear();
+    task_state->memory_chunk_live_bytes_map.FlushAndClear(heap_->isolate());
     for (auto&& [page, typed_slots] :
          task_state->memory_chunk_typed_slots_map) {
       RememberedSet<OLD_TO_OLD>::MergeTyped(page, std::move(typed_slots));

@@ -93,8 +93,6 @@ class MarkingVisitorBase : public ConcurrentHeapVisitor<ConcreteVisitor> {
                                       MaybeObjectSize);
   V8_INLINE size_t VisitJSWeakRef(Tagged<Map> map, Tagged<JSWeakRef> object,
                                   MaybeObjectSize);
-  V8_INLINE size_t VisitMap(Tagged<Map> map, Tagged<Map> object,
-                            MaybeObjectSize);
   V8_INLINE size_t VisitSharedFunctionInfo(Tagged<Map> map,
                                            Tagged<SharedFunctionInfo> object,
                                            MaybeObjectSize);
@@ -204,6 +202,10 @@ class MarkingVisitorBase : public ConcurrentHeapVisitor<ConcreteVisitor> {
   using ConcurrentHeapVisitor<ConcreteVisitor>::concrete_visitor;
 
   template <typename THeapObjectSlot>
+  V8_INLINE void ProcessStrongHeapObjectImpl(Tagged<HeapObject> host,
+                                             THeapObjectSlot slot,
+                                             Tagged<HeapObject> heap_object);
+  template <typename THeapObjectSlot>
   void ProcessStrongHeapObject(Tagged<HeapObject> host, THeapObjectSlot slot,
                                Tagged<HeapObject> heap_object);
   template <typename THeapObjectSlot>
@@ -211,13 +213,12 @@ class MarkingVisitorBase : public ConcurrentHeapVisitor<ConcreteVisitor> {
                              Tagged<HeapObject> heap_object);
 
   template <typename TSlot>
-  V8_INLINE void VisitPointersImpl(Tagged<HeapObject> host, TSlot start,
-                                   TSlot end);
+  void VisitPointersImpl(Tagged<HeapObject> host, TSlot start, TSlot end);
 
   template <typename TSlot>
   V8_INLINE void VisitStrongPointerImpl(Tagged<HeapObject> host, TSlot slot);
 
-  V8_INLINE size_t
+  V8_NOINLINE size_t
   VisitFixedArrayWithProgressTracker(Tagged<Map> map, Tagged<FixedArray> object,
                                      MarkingProgressTracker& progress_tracker);
 
@@ -273,7 +274,7 @@ class FullMarkingVisitorBase : public MarkingVisitorBase<ConcreteVisitor> {
   V8_INLINE void AddWeakReferenceForReferenceSummarizer(
       Tagged<HeapObject> host, Tagged<HeapObject> obj) {}
 
-  constexpr bool CanUpdateValuesInHeap() { return true; }
+  static constexpr bool CanUpdateValuesInHeap() { return true; }
 
   MarkingState* marking_state() const { return marking_state_; }
 

@@ -17,6 +17,7 @@
 #include "src/heap/marking-state-inl.h"
 #include "src/heap/marking-worklist-inl.h"
 #include "src/heap/marking.h"
+#include "src/heap/memory-chunk-layout.h"
 #include "src/heap/spaces.h"
 #include "src/objects/casting.h"
 #include "src/objects/compressed-slots.h"
@@ -59,7 +60,7 @@ bool MarkingVisitorBase<ConcreteVisitor>::MarkObject(
 
 template <typename ConcreteVisitor>
 template <typename THeapObjectSlot>
-void MarkingVisitorBase<ConcreteVisitor>::ProcessStrongHeapObject(
+void MarkingVisitorBase<ConcreteVisitor>::ProcessStrongHeapObjectImpl(
     Tagged<HeapObject> host, THeapObjectSlot slot,
     Tagged<HeapObject> heap_object) {
   // The general sequence for making sure that only published objects are
@@ -83,6 +84,14 @@ void MarkingVisitorBase<ConcreteVisitor>::ProcessStrongHeapObject(
   }
   MarkObject(host, heap_object, target_worklist.value());
   concrete_visitor()->RecordSlot(host, slot, heap_object);
+}
+
+template <typename ConcreteVisitor>
+template <typename THeapObjectSlot>
+void MarkingVisitorBase<ConcreteVisitor>::ProcessStrongHeapObject(
+    Tagged<HeapObject> host, THeapObjectSlot slot,
+    Tagged<HeapObject> heap_object) {
+  ProcessStrongHeapObjectImpl<THeapObjectSlot>(host, slot, heap_object);
 }
 
 // static
@@ -158,7 +167,8 @@ void MarkingVisitorBase<ConcreteVisitor>::VisitPointersImpl(
       // If the reference changes concurrently from strong to weak, the write
       // barrier will treat the weak reference as strong, so we won't miss the
       // weak reference.
-      ProcessStrongHeapObject(host, THeapObjectSlot(slot), heap_object);
+      ProcessStrongHeapObjectImpl<THeapObjectSlot>(host, THeapObjectSlot(slot),
+                                                   heap_object);
     } else if (TSlot::kCanBeWeak && object.GetHeapObjectIfWeak(&heap_object)) {
       ProcessWeakHeapObject(host, THeapObjectSlot(slot), heap_object);
     }
@@ -666,13 +676,24 @@ template <typename ConcreteVisitor>
 size_t MarkingVisitorBase<ConcreteVisitor>::VisitFixedArray(
     Tagged<Map> map, Tagged<FixedArray> object,
     MaybeObjectSize maybe_object_size) {
-  MarkingProgressTracker& progress_tracker =
-      MutablePage::FromHeapObject(heap_->isolate(), object)
-          ->marking_progress_tracker();
-  return concrete_visitor()->CanUpdateValuesInHeap() &&
-                 progress_tracker.IsEnabled()
-             ? VisitFixedArrayWithProgressTracker(map, object, progress_tracker)
-             : Base::VisitFixedArray(map, object, maybe_object_size);
+  if constexpr (ConcreteVisitor::CanUpdateValuesInHeap()) {
+    const bool maybe_large_object =
+        MemoryChunkLayout::MaybeIsLargeDataObject(object);
+    DCHECK_IMPLIES(!maybe_large_object,
+                   !MutablePage::FromHeapObject(heap_->isolate(), object)
+                        ->marking_progress_tracker()
+                        .IsEnabled());
+    if (maybe_large_object) [[unlikely]] {
+      MarkingProgressTracker& progress_tracker =
+          MutablePage::FromHeapObject(heap_->isolate(), object)
+              ->marking_progress_tracker();
+      if (progress_tracker.IsEnabled()) {
+        return VisitFixedArrayWithProgressTracker(map, object,
+                                                  progress_tracker);
+      }
+    }
+  }
+  return Base::VisitFixedArray(map, object, maybe_object_size);
 }
 
 // ===========================================================================
@@ -809,15 +830,6 @@ size_t MarkingVisitorBase<ConcreteVisitor>::VisitDescriptorArray(
                 MaybeObjectSlot(array->GetDescriptorSlot(
                     array->number_of_all_descriptors())));
   return size;
-}
-
-template <typename ConcreteVisitor>
-size_t MarkingVisitorBase<ConcreteVisitor>::VisitMap(
-    Tagged<Map> meta_map, Tagged<Map> map, MaybeObjectSize maybe_object_size) {
-  // Mark the pointer fields of the Map. If there is a transitions array, it has
-  // been marked already, so it is fine that one of these fields contains a
-  // pointer to it.
-  return Base::VisitMap(meta_map, map, maybe_object_size);
 }
 
 template <typename ConcreteVisitor>

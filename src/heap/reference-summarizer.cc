@@ -115,7 +115,7 @@ class ReferenceSummarizerMarkingVisitor
     marking_state_->AddWeakReferenceForReferenceSummarizer(host, obj);
   }
 
-  constexpr bool CanUpdateValuesInHeap() { return false; }
+  static constexpr bool CanUpdateValuesInHeap() { return false; }
 
   ReferenceSummarizerMarkingState* marking_state() const {
     return marking_state_;

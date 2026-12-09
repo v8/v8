@@ -2394,6 +2394,7 @@ std::pair<size_t, size_t> MarkCompactCollector::ProcessMarkingWorklist(
   Isolate* const isolate = heap_->isolate();
   const auto start = v8::base::TimeTicks::Now();
   PtrComprCageBase cage_base(isolate);
+  MemoryChunkLiveBytesMap live_bytes_cache;
 
   if (parallel_marking_ && UseBackgroundThreadsInCycle()) {
     heap_->concurrent_marking()->RescheduleJobIfNeeded(
@@ -2434,9 +2435,8 @@ std::pair<size_t, size_t> MarkCompactCollector::ProcessMarkingWorklist(
     }
     const auto visited_size = marking_visitor_->Visit(map, object);
     if (visited_size) {
-      MutablePage::FromHeapObject(heap_->isolate(), object)
-          ->IncrementLiveBytesAtomically(
-              ALIGN_TO_ALLOCATION_ALIGNMENT(visited_size));
+      live_bytes_cache.Increment(isolate, MemoryChunk::FromHeapObject(object),
+                                 ALIGN_TO_ALLOCATION_ALIGNMENT(visited_size));
     }
     if (is_per_context_mode) {
       native_context_stats_.IncrementSize(local_marking_worklists_->Context(),
@@ -2455,6 +2455,9 @@ std::pair<size_t, size_t> MarkCompactCollector::ProcessMarkingWorklist(
     if (bytes_processed >= max_bytes_to_process) {
       break;
     }
+  }
+  if (bytes_processed > 0) {
+    live_bytes_cache.FlushAndClear(isolate);
   }
   return std::make_pair(bytes_processed, objects_processed);
 }
