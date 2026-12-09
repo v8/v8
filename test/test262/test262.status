@@ -174,10 +174,9 @@
   # b/434224293
   'intl402/DateTimeFormat/prototype/formatToParts/compare-to-temporal-lunisolar': [FAIL],
 
-  # https://crbug.com/494306044
-  'intl402/Temporal/ZonedDateTime/prototype/equals/equal-time-zones-matching-offsets': [FAIL],
-  'intl402/Temporal/ZonedDateTime/prototype/since/equal-time-zones-matching-durations': [FAIL],
-  'intl402/Temporal/ZonedDateTime/prototype/until/equal-time-zones-matching-durations': [FAIL],
+  # https://crbug.com/594760142 - TZDB 2026d+ split CST6CDT/EST5EDT/MST7MDT/PST8PDT
+  # into primary zones, but upstream test262 links.js still expects them as links.
+  'intl402/Temporal/ZonedDateTime/links': [FAIL],
 
   # End Temporal test expectations
 
