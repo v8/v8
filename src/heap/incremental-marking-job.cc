@@ -101,7 +101,7 @@ void IncrementalMarkingJob::Task::RunInternal() {
       heap, EmbedderStackStateOrigin::kImplicitThroughTask, stack_state_);
 
   IncrementalMarking* incremental_marking = heap->incremental_marking();
-  if (incremental_marking->IsStopped()) {
+  if (incremental_marking->CanAndShouldBeStarted()) {
     auto [limit, reason] = heap->IncrementalMarkingLimitReached();
     if (limit != Heap::IncrementalMarkingLimit::kNoLimit) {
       heap->StartIncrementalMarking(

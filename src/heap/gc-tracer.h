@@ -369,6 +369,7 @@ class V8_EXPORT_PRIVATE GCTracer {
   // if possible.
   void NotifyYoungSweepingCompleted();
 
+  void NotifyFullCppGCSkipped();
   void NotifyFullCppGCCompleted();
   void NotifyYoungCppGCRunning();
   void NotifyYoungCppGCCompleted();
@@ -632,6 +633,7 @@ class V8_EXPORT_PRIVATE GCTracer {
   // A full GC cycle stops only when both v8 and cppgc (if available) GCs have
   // finished sweeping.
   bool notified_full_sweeping_completed_ = false;
+  bool full_cppgc_skipped_ = false;
   bool notified_full_cppgc_completed_ = false;
   bool full_cppgc_completed_during_minor_gc_ = false;
 

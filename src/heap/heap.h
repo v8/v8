@@ -58,6 +58,7 @@
 #include "src/sandbox/external-pointer-table.h"
 #include "src/sandbox/js-dispatch-table.h"
 #include "src/sandbox/trusted-pointer-table.h"
+#include "src/tasks/cancelable-task.h"
 #include "src/utils/allocation.h"
 #include "testing/gtest/include/gtest/gtest_prod.h"  // nogncheck
 
@@ -565,6 +566,7 @@ class Heap final {
   }
 
   bool IsGCWithMainThreadStack() const;
+  V8_EXPORT_PRIVATE bool CanCollectCppHeapWithStack() const;
 
   // This method is only safe to use in a safepoint.
   V8_EXPORT_PRIVATE bool IsGCWithStack() const;
@@ -1959,6 +1961,11 @@ class Heap final {
   std::pair<IncrementalMarkingLimit, const char*>
   IncrementalMarkingLimitReached();
 
+  // Checks whether an atomic major GC should be triggered because the old
+  // generation or global allocation limit was reached (used when incremental
+  // marking is disabled).
+  bool ShouldTriggerAtomicMajorGCOnAllocationLimit();
+
   bool ShouldStressCompaction() const;
 
   void RecomputeLimits(GarbageCollector collector);
@@ -2149,8 +2156,17 @@ class Heap final {
   // This is tracked when specifying --fuzzer-gc-analysis.
   std::atomic<double> max_marking_limit_reached_ = 0.0;
 
+  class StacklessMajorGCTask;
+
+  void ScheduleStacklessMajorGCTaskIfNeeded(GCFlags gc_flags);
+  void CancelStacklessMajorGCTaskIfScheduled();
+
   // How many mark-sweep collections happened.
   uint32_t ms_count_ = 0;
+
+  CancelableTaskManager::Id stackless_major_gc_task_id_ =
+      CancelableTaskManager::kInvalidTaskId;
+  GCFlags deferred_stackless_gc_flags_ = GCFlag::kNoFlags;
 
   // How many gc happened.
   GCEpoch gc_count_ = kInitialGCEpoch;

@@ -83,6 +83,18 @@ class WithUnifiedHeap : public TMixin {
 
 using UnifiedHeapTest = WithUnifiedHeap<TestWithHeapInternalsAndContext>;
 
+template <typename TMixin>
+class WithCppHeapNoConservativeStackScan : public TMixin {
+ public:
+  WithCppHeapNoConservativeStackScan() {
+    CppHeapCreateParams params{{}};
+    params.stack_support = cppgc::Heap::StackSupport::kNoConservativeStackScan;
+    params.marking_support = cppgc::Heap::MarkingType::kAtomic;
+    auto heap = v8::CppHeap::Create(V8::GetCurrentPlatform(), params);
+    IsolateWrapper::set_cpp_heap_for_next_isolate(std::move(heap));
+  }
+};
+
 // Helpers for managed wrappers using a single header field.
 class WrapperHelper {
  public:

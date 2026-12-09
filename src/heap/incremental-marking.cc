@@ -115,17 +115,24 @@ void IncrementalMarking::MarkBlackBackground(Tagged<HeapObject> obj,
       static_cast<intptr_t>(object_size);
 }
 
+bool IncrementalMarking::IsEnabled() const {
+  // Incremental marking requires that the attached CppHeap supports
+  // conservative stack scanning (to avoid stale markbits in cppgc if we later
+  // cannot finalize the cppgc GC with a stack).
+  return v8_flags.incremental_marking && heap_->CanCollectCppHeapWithStack();
+}
+
 bool IncrementalMarking::CanAndShouldBeStarted() const {
   return CanBeStarted() && heap_->ShouldUseIncrementalMarking();
 }
 
 bool IncrementalMarking::CanBeStarted() const {
   // Only start incremental marking in a safe state:
-  //   1) when incremental marking is turned on
-  //   2) when we are currently not in a GC, and
+  //   1) when incremental marking is enabled for this heap,
+  //   2) when incremental marking is currently stopped and we are not in a GC,
   //   3) when we are currently not serializing or deserializing the heap, and
   //   4) not a shared heap.
-  return v8_flags.incremental_marking && heap_->gc_state() == Heap::NOT_IN_GC &&
+  return IsEnabled() && IsStopped() && heap_->gc_state() == Heap::NOT_IN_GC &&
          heap_->deserialization_complete() && !isolate()->serializer_enabled();
 }
 

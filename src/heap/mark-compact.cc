@@ -899,6 +899,9 @@ void MarkCompactCollector::Finish() {
 
   auto* isolate = heap_->isolate();
   isolate->global_handles()->ClearListOfYoungNodes();
+  // When CppHeap did not participate in this major GC, ResetDeadNodes() was
+  // skipped, so clear the young traced handles list here.
+  isolate->traced_handles()->ClearListOfYoungNodes();
 
   SweepArrayBufferExtensions();
 
@@ -1873,11 +1876,16 @@ void MarkCompactCollector::MarkRoots(RootVisitor* root_visitor) {
 
   // Mark the heap roots including global variables, stack variables,
   // etc., and all objects reachable from them.
-  heap_->IterateRoots(
-      root_visitor,
-      base::EnumSet<SkipRoot>{SkipRoot::kWeak, SkipRoot::kTracedHandles,
-                              SkipRoot::kConservativeStack,
-                              SkipRoot::kReadOnlyBuiltins});
+  base::EnumSet<SkipRoot> skip_roots{SkipRoot::kWeak,
+                                     SkipRoot::kConservativeStack,
+                                     SkipRoot::kReadOnlyBuiltins};
+  if (heap_->cpp_heap()->TracingInitialized()) {
+    // CppHeap is participating in this major GC and will trace TracedHandles
+    // from C++ objects. Otherwise treat all TracedHandles as strong roots so
+    // JS objects referenced from C++ stay alive.
+    skip_roots.Add(SkipRoot::kTracedHandles);
+  }
+  heap_->IterateRoots(root_visitor, skip_roots);
 
 #if !V8_STATIC_DISPATCH_HANDLES_BOOL
   JSDispatchTable& jdt = heap_->isolate()->js_dispatch_table();
@@ -2852,7 +2860,9 @@ void MarkCompactCollector::ClearNonLiveReferences() {
                   GCTracer::Scope::MC_CLEAR_WEAK_GLOBAL_HANDLES, delegate);
         isolate->global_handles()->IterateWeakRootsForPhantomHandles(
             &IsUnmarkedHeapObject);
-        isolate->traced_handles()->ResetDeadNodes(&IsUnmarkedHeapObject);
+        if (heap_->cpp_heap()->TracingInitialized()) {
+          isolate->traced_handles()->ResetDeadNodes(&IsUnmarkedHeapObject);
+        }
 
         if (isolate->is_shared_space_isolate()) {
           isolate->global_safepoint()->IterateClientIsolates(

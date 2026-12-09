@@ -389,6 +389,10 @@ class V8_EXPORT_PRIVATE StatsCollector final {
 
   GarbageCollectionState gc_state_ = GarbageCollectionState::kNotRunning;
 
+  // Incremented each time `NotifyMarkingCompleted()` completes a marking cycle
+  // and resets allocation observers.
+  size_t marking_completed_count_ = 0;
+
   // The event being filled by the current GC cycle between NotifyMarkingStarted
   // and NotifySweepingFinished.
   Event current_;

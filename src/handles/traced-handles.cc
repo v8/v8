@@ -328,6 +328,25 @@ void TracedHandles::UpdateListOfYoungNodes() {
   }
 }
 
+void TracedHandles::ClearListOfYoungNodes() {
+  for (auto it = young_blocks_.begin(); it != young_blocks_.end();) {
+    TracedNodeBlock* const block = *it;
+    DCHECK(block->InYoungList());
+    for (auto* node : *block) {
+      if (!node->is_in_young_list()) continue;
+      DCHECK(node->is_in_use());
+      DCHECK(!HeapLayout::InYoungGeneration(node->object()));
+      node->set_is_in_young_list(false);
+      node->set_has_old_host(false);
+    }
+    it = young_blocks_.RemoveAt(it);
+    DCHECK(!block->InYoungList());
+    num_young_blocks_--;
+  }
+  CHECK(young_blocks_.empty());
+  DCHECK_EQ(0u, num_young_blocks_);
+}
+
 void TracedHandles::DeleteEmptyBlocks() {
   // Keep one node block around for fast allocation/deallocation patterns.
   if (empty_blocks_.size() <= 1) return;

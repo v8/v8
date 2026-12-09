@@ -305,6 +305,9 @@ class V8_EXPORT_PRIVATE TracedHandles final {
 
   // Updates the list of young nodes that is maintained separately.
   void UpdateListOfYoungNodes();
+  // Clears the list of young nodes after a major GC where all surviving young
+  // objects were promoted.
+  void ClearListOfYoungNodes();
 
   // Deletes empty blocks. Sweeping must not be running.
   void DeleteEmptyBlocks();

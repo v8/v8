@@ -284,8 +284,15 @@ void MarkingVisitorBase<ConcreteVisitor>::VisitCppHeapPointer(
   Address cpp_heap_pointer = slot.load();
 #endif  // !V8_COMPRESS_POINTERS
   if (cpp_heap_pointer) {
-    local_marking_worklists_->cpp_marking_state()->MarkAndPush(
-        reinterpret_cast<void*>(cpp_heap_pointer));
+    if (local_marking_worklists_->cpp_marking_state()) {
+      local_marking_worklists_->cpp_marking_state()->MarkAndPush(
+          reinterpret_cast<void*>(cpp_heap_pointer));
+    } else {
+      // CppHeap is not participating in this major GC (JS-only major GC with
+      // stack when conservative stack scanning is unsupported). The CHPT entry
+      // was still marked above.
+      DCHECK(!heap_->CanCollectCppHeapWithStack());
+    }
   }
 }
 

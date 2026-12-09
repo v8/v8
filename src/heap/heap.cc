@@ -599,6 +599,71 @@ bool Heap::IsGCWithMainThreadStack() const {
   return embedder_stack_state_ == StackState::kMayContainHeapPointers;
 }
 
+bool Heap::CanCollectCppHeapWithStack() const {
+  DCHECK_NOT_NULL(cpp_heap_);
+  return cpp_heap_->stack_support() ==
+         cppgc::Heap::StackSupport::kSupportsConservativeStackScan;
+}
+
+class Heap::StacklessMajorGCTask final : public CancelableTask {
+ public:
+  explicit StacklessMajorGCTask(Isolate* isolate)
+      : CancelableTask(isolate), isolate_(isolate) {}
+
+  void RunInternal() final {
+    VMState<GC> state(isolate_);
+    SetCurrentIsolateScope isolate_scope(isolate_);
+    SetCurrentLocalHeapScope thread_local_scope(isolate_);
+
+    Heap* heap = isolate_->heap();
+    if (heap->IsTearingDown()) return;
+    DCHECK_EQ(heap->stackless_major_gc_task_id_, id());
+    heap->stackless_major_gc_task_id_ = CancelableTaskManager::kInvalidTaskId;
+    EmbedderStackStateScope scope(
+        heap, EmbedderStackStateOrigin::kImplicitThroughTask,
+        StackState::kNoHeapPointers);
+    if (heap->IsGCWithMainThreadStack()) {
+      // An explicit kMayContainHeapPointers scope (e.g., while pumping the
+      // message queue) overrides our implicit stackless scope; bail out to
+      // avoid running a JS-only GC and reposting in a tight loop.
+      return;
+    }
+    const GCFlags gc_flags =
+        std::exchange(heap->deferred_stackless_gc_flags_, GCFlag::kNoFlags);
+    heap->CollectAllGarbage(gc_flags, GarbageCollectionReason::kTask,
+                            kNoGCCallbackFlags, PerformHeapLimitCheck{false});
+    if (heap->ReachedHeapLimit()) {
+      heap->CollectGarbageWithRetry(heap->main_thread_local_heap(), OLD_SPACE,
+                                    GarbageCollectionReason::kTask);
+    }
+  }
+
+ private:
+  Isolate* const isolate_;
+};
+
+void Heap::ScheduleStacklessMajorGCTaskIfNeeded(GCFlags gc_flags) {
+  if (IsTearingDown()) return;
+  auto task_runner = GetForegroundTaskRunner();
+  if (!task_runner || !task_runner->NonNestableTasksEnabled()) return;
+  deferred_stackless_gc_flags_ |= gc_flags;
+  if (stackless_major_gc_task_id_ != CancelableTaskManager::kInvalidTaskId) {
+    return;
+  }
+  auto task = std::make_unique<StacklessMajorGCTask>(isolate());
+  stackless_major_gc_task_id_ = task->id();
+  task_runner->PostNonNestableTask(std::move(task));
+}
+
+void Heap::CancelStacklessMajorGCTaskIfScheduled() {
+  deferred_stackless_gc_flags_ = GCFlag::kNoFlags;
+  if (stackless_major_gc_task_id_ == CancelableTaskManager::kInvalidTaskId) {
+    return;
+  }
+  isolate()->cancelable_task_manager()->TryAbort(stackless_major_gc_task_id_);
+  stackless_major_gc_task_id_ = CancelableTaskManager::kInvalidTaskId;
+}
+
 bool Heap::IsGCWithStack() const {
   return IsGCWithMainThreadStack() || stack().HasBackgroundStacks();
 }
@@ -1814,8 +1879,7 @@ void Heap::StartIncrementalMarkingOnInterrupt() {
 void Heap::StartIncrementalMarkingIfAllocationLimitIsReached(
     LocalHeap* local_heap, GCFlags gc_flags,
     const GCCallbackFlags gc_callback_flags) {
-  if (incremental_marking()->IsStopped() &&
-      incremental_marking()->CanAndShouldBeStarted()) {
+  if (incremental_marking()->CanAndShouldBeStarted()) {
     auto [limit, reason] = IncrementalMarkingLimitReached();
     switch (limit) {
       case IncrementalMarkingLimit::kHardLimit:
@@ -2397,6 +2461,18 @@ void Heap::MarkCompact() {
   mark_compact_collector()->Prepare();
 
   ms_count_++;
+  if (cpp_heap_->TracingInitialized()) {
+    CancelStacklessMajorGCTaskIfScheduled();
+  } else {
+    GCFlags flags = GCFlag::kNoFlags;
+    if (is_current_gc_forced()) {
+      flags |= GCFlag::kForced;
+    }
+    if (ShouldReduceMemory()) {
+      flags |= GCFlag::kReduceMemoryFootprint;
+    }
+    ScheduleStacklessMajorGCTaskIfNeeded(flags);
+  }
   contexts_disposed_ = 0;
 
   // All surviving young objects are promoted on full GCs and the survival rate
@@ -3596,7 +3672,7 @@ void Heap::CheckMemoryPressure() {
     TRACE_EVENT("devtools.timeline,v8", "V8.CheckMemoryPressure");
     CollectGarbageOnMemoryPressure();
   } else if (memory_pressure_level == MemoryPressureLevel::kModerate) {
-    if (v8_flags.incremental_marking && incremental_marking()->IsStopped()) {
+    if (incremental_marking()->CanAndShouldBeStarted()) {
       TRACE_EVENT("devtools.timeline,v8", "V8.CheckMemoryPressure");
       StartIncrementalMarking(GCFlag::kReduceMemoryFootprint,
                               GarbageCollectionReason::kMemoryPressure);
@@ -3632,7 +3708,7 @@ void Heap::CollectGarbageOnMemoryPressure() {
       CollectAllGarbage(GCFlag::kReduceMemoryFootprint, gc_reason,
                         kGCCallbackFlagCollectAllAvailableGarbage);
     } else {
-      if (v8_flags.incremental_marking && incremental_marking()->IsStopped()) {
+      if (incremental_marking()->CanAndShouldBeStarted()) {
         StartIncrementalMarking(GCFlag::kReduceMemoryFootprint, gc_reason);
       }
     }
@@ -5249,6 +5325,13 @@ Heap::IncrementalMarkingLimitReached() {
   }
 }
 
+bool Heap::ShouldTriggerAtomicMajorGCOnAllocationLimit() {
+  DCHECK(!incremental_marking()->IsEnabled());
+  return deserialization_complete() && gc_state() == NOT_IN_GC &&
+         !always_allocate() && !isolate()->serializer_enabled() &&
+         (GlobalSpaceAvailable() == 0 || OldGenerationSpaceAvailable() == 0);
+}
+
 bool Heap::ShouldStressCompaction() const {
   return v8_flags.stress_compaction && (stress_compaction_gc_count_ & 1) != 0;
 }
@@ -5556,7 +5639,9 @@ void Heap::SetUpSpaces() {
   tracer_.reset(new GCTracer(this, base::TimeTicks::Now()));
   array_buffer_sweeper_.reset(new ArrayBufferSweeper(this));
   memory_measurement_.reset(new MemoryMeasurement(isolate()));
-  if (v8_flags.memory_reducer) memory_reducer_ = MemoryReducer::Create(this);
+  if (v8_flags.memory_reducer && incremental_marking()->IsEnabled()) {
+    memory_reducer_ = MemoryReducer::Create(this);
+  }
   if (V8_UNLIKELY(TracingFlags::is_gc_stats_enabled())) {
     CreateObjectStats();
   }
@@ -5753,6 +5838,13 @@ bool Heap::ShouldCheckForTLSOnStack() const {
 }
 
 void Heap::StartTearDown() {
+  std::optional<EmbedderStackStateScope> stack_scope;
+  if (V8_UNLIKELY(!CanCollectCppHeapWithStack())) {
+    // Teardown is allowed to run stackless GCs without conservative stack
+    // scanning.
+    stack_scope.emplace(this, EmbedderStackStateOrigin::kExplicitInvocation,
+                        StackState::kNoHeapPointers);
+  }
   // This may invoke a GC in case marking is running to get us into a
   // well-defined state for tear down.
   cpp_heap_->StartDetachingIsolate();
@@ -6571,11 +6663,17 @@ uint64_t Heap::UpdateExternalMemory(int64_t delta) {
                             kGCCallbackFlagsForExternalMemory);
   } else if (total_after > external_memory_limit_for_interrupt()) {
     limits()->UpdateExternalMemoryLimitForInterrupt(external_memory());
-    StartIncrementalMarkingIfAllocationLimitIsReached(
-        local_heap, GCFlagsForIncrementalMarking(),
-        kGCCallbackFlagsForExternalMemory);
-    if (incremental_marking()->IsMarking() &&
-        AllocationLimitOvershotByLargeMargin()) {
+    if (incremental_marking()->IsEnabled()) {
+      StartIncrementalMarkingIfAllocationLimitIsReached(
+          local_heap, GCFlagsForIncrementalMarking(),
+          kGCCallbackFlagsForExternalMemory);
+      if (incremental_marking()->IsMarking() &&
+          AllocationLimitOvershotByLargeMargin()) {
+        CollectGarbageWithRetry(
+            local_heap, space, GarbageCollectionReason::kExternalMemoryPressure,
+            kGCCallbackFlagsForExternalMemory);
+      }
+    } else if (ShouldTriggerAtomicMajorGCOnAllocationLimit()) {
       CollectGarbageWithRetry(local_heap, space,
                               GarbageCollectionReason::kExternalMemoryPressure,
                               kGCCallbackFlagsForExternalMemory);

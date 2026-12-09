@@ -1641,5 +1641,48 @@ TEST_F(UnifiedHeapSnapshotTest, MergedLargeObjectSize) {
   EXPECT_EQ(expected_cpp_size + js_size, entry->self_size());
 }
 
+namespace {
+
+using UnifiedHeapNoConservativeStackScanSnapshotTest =
+    WithUnifiedHeapSnapshot<WithUnifiedHeap<WithContextMixin<
+        WithHeapInternals<WithInternalIsolateMixin<WithIsolateScopeMixin<
+            WithIsolateMixin<WithCppHeapNoConservativeStackScan<
+                WithDefaultPlatformMixin<::testing::Test>>>>>>>>>;
+
+}  // namespace
+
+TEST_F(UnifiedHeapNoConservativeStackScanSnapshotTest,
+       SkipsConservativeStackScanAndCollectsStackless) {
+  cppgc::Persistent<GCed> persistent =
+      cppgc::MakeGarbageCollected<GCed>(allocation_handle());
+  auto* volatile on_stack = persistent.Get();
+  USE(on_stack);
+
+  // Even when taking a snapshot with kMayContainHeapPointers (the default),
+  // CppGraphBuilderImpl must not conservatively scan the C++ stack when
+  // CppHeap uses kNoConservativeStackScan.
+  const v8::HeapSnapshot* snapshot =
+      TakeHeapSnapshot(cppgc::EmbedderStackState::kMayContainHeapPointers);
+  EXPECT_TRUE(IsValidSnapshot(snapshot));
+  HeapSnapshot* heap_snapshot =
+      reinterpret_cast<HeapSnapshot*>(const_cast<v8::HeapSnapshot*>(snapshot));
+  EXPECT_EQ(nullptr, GetEntryByName(heap_snapshot, kExpectedCppStackRootsName));
+  EXPECT_EQ(nullptr,
+            GetEntryByName(heap_snapshot, kExpectedCppStackTracedHandlesName));
+  EXPECT_TRUE(ContainsRetainingPath(
+      *snapshot,
+      {kExpectedGCRootsName, kExpectedCppRootsName, GetExpectedName<GCed>()}));
+
+  // Taking a stackless snapshot after clearing the persistent collects CppHeap.
+  persistent.Clear();
+  v8_isolate()->GetHeapProfiler()->DeleteAllHeapSnapshots();
+  const v8::HeapSnapshot* snapshot_after =
+      TakeHeapSnapshot(cppgc::EmbedderStackState::kNoHeapPointers);
+  EXPECT_TRUE(IsValidSnapshot(snapshot_after));
+  EXPECT_FALSE(ContainsRetainingPath(
+      *snapshot_after,
+      {kExpectedGCRootsName, kExpectedCppRootsName, GetExpectedName<GCed>()}));
+}
+
 }  // namespace internal
 }  // namespace v8

@@ -67,6 +67,9 @@ class V8_EXPORT_PRIVATE IncrementalMarking final {
     return collection_requested_via_stack_guard_;
   }
 
+  // Checks whether incremental marking is enabled for this heap.
+  bool IsEnabled() const;
+
   // Checks whether incremental marking is safe to be started and whether it
   // should be started.
   bool CanAndShouldBeStarted() const;

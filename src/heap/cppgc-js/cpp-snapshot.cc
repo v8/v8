@@ -629,10 +629,12 @@ void CppGraphBuilderImpl::Run() {
   // need to know for weak containers whether they were reachable from stack or
   // not.
   //
-  // Only add stack roots in case the callback is not run from generating a
-  // snapshot without stack. This avoids adding false-positive edges when
-  // conservatively scanning the stack.
-  if (cpp_heap_.isolate()->heap()->IsGCWithMainThreadStack()) {
+  // Only add stack roots when generating a snapshot with stack and CppHeap
+  // supports conservative stack scanning. This avoids adding false-positive
+  // edges when conservatively scanning the stack, and avoids scanning the stack
+  // when unsupported.
+  if (cpp_heap_.isolate()->heap()->CanCollectCppHeapWithStack() &&
+      cpp_heap_.isolate()->heap()->IsGCWithMainThreadStack()) {
     HeapEntry* native_stack_root = AddRootNode("C++ native stack roots");
     ParentScope native_stack_parent_scope(native_stack_root,
                                           ParentScope::Type::kRoot);

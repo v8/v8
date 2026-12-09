@@ -404,6 +404,7 @@ v8_cluster_source_set("v8_unittests_sources") {
     "heap/cppgc-js/cpp-heap-stack-start-marker-unittest.cc",
     "heap/cppgc-js/embedder-roots-handler-unittest.cc",
     "heap/cppgc-js/traced-reference-unittest.cc",
+    "heap/cppgc-js/unified-heap-no-conservative-stack-scan-unittest.cc",
     "heap/cppgc-js/unified-heap-snapshot-unittest.cc",
     "heap/cppgc-js/unified-heap-unittest.cc",
     "heap/cppgc-js/unified-heap-utils.cc",
@@ -635,6 +636,7 @@ v8_cluster_source_set("v8_unittests_sources") {
                                                   # thread-termination-unittest.cc.
     "heap/cppgc-js/cpp-heap-stack-start-marker-unittest.cc",
     "heap/cppgc-js/embedder-roots-handler-unittest.cc",
+    "heap/cppgc-js/unified-heap-no-conservative-stack-scan-unittest.cc",
     "heap/cppgc-js/unified-heap-snapshot-unittest.cc",
     "heap/cppgc-js/unified-heap-unittest.cc",
     "heap/memory-reducer-unittest.cc",  # MockTaskRunner.

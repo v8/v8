@@ -309,29 +309,46 @@ void MemoryMeasurement::ScheduleGCTask(v8::MeasureMemoryExecution execution) {
   if (execution == v8::MeasureMemoryExecution::kLazy) return;
   if (IsGCTaskPending(execution)) return;
   SetGCTaskPending(execution);
-  auto task = MakeCancelableTask(isolate_, [this, execution] {
+  const bool is_eager = execution == v8::MeasureMemoryExecution::kEager;
+  const bool non_nestable =
+      is_eager ? task_runner_->NonNestableTasksEnabled()
+               : task_runner_->NonNestableDelayedTasksEnabled();
+  const StackState stack_state = non_nestable
+                                     ? StackState::kNoHeapPointers
+                                     : StackState::kMayContainHeapPointers;
+  auto task = MakeCancelableTask(isolate_, [this, execution, stack_state] {
     SetGCTaskDone(execution);
     if (received_.empty()) return;
     Heap* heap = isolate_->heap();
-    if (v8_flags.incremental_marking) {
-      if (heap->incremental_marking()->IsStopped()) {
-        heap->StartIncrementalMarking(GCFlag::kNoFlags,
-                                      GarbageCollectionReason::kMeasureMemory);
-      } else {
-        if (execution == v8::MeasureMemoryExecution::kEager) {
-          heap->FinalizeIncrementalMarkingAtomically(
-              GarbageCollectionReason::kMeasureMemory);
-        }
-        ScheduleGCTask(execution);
+    EmbedderStackStateScope scope(
+        heap, EmbedderStackStateOrigin::kImplicitThroughTask, stack_state);
+    if (heap->incremental_marking()->IsMarking()) {
+      if (execution == v8::MeasureMemoryExecution::kEager) {
+        heap->FinalizeIncrementalMarkingAtomically(
+            GarbageCollectionReason::kMeasureMemory);
       }
+      ScheduleGCTask(execution);
+    } else if (heap->incremental_marking()->CanAndShouldBeStarted()) {
+      heap->StartIncrementalMarking(GCFlag::kNoFlags,
+                                    GarbageCollectionReason::kMeasureMemory);
     } else {
       heap->CollectGarbage(OLD_SPACE, GarbageCollectionReason::kMeasureMemory);
     }
   });
-  if (execution == v8::MeasureMemoryExecution::kEager) {
-    task_runner_->PostTask(std::move(task));
+  if (is_eager) {
+    if (non_nestable) {
+      task_runner_->PostNonNestableTask(std::move(task));
+    } else {
+      task_runner_->PostTask(std::move(task));
+    }
   } else {
-    task_runner_->PostDelayedTask(std::move(task), NextGCTaskDelayInSeconds());
+    if (non_nestable) {
+      task_runner_->PostNonNestableDelayedTask(std::move(task),
+                                               NextGCTaskDelayInSeconds());
+    } else {
+      task_runner_->PostDelayedTask(std::move(task),
+                                    NextGCTaskDelayInSeconds());
+    }
   }
 }
 

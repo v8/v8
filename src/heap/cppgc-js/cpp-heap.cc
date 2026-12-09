@@ -106,9 +106,9 @@ std::unique_ptr<CppHeap> CppHeap::Create(v8::Platform* platform,
                                          const CppHeapCreateParams& params) {
   START_ALLOW_USE_DEPRECATED()
   return std::make_unique<internal::CppHeap>(
-      platform, params.custom_spaces, params.marking_support,
-      params.sweeping_support, params.stack_start_marker,
-      params.allocation_sampler);
+      platform, params.custom_spaces, params.stack_support,
+      params.marking_support, params.sweeping_support,
+      params.stack_start_marker, params.allocation_sampler);
   END_ALLOW_USE_DEPRECATED()
 }
 
@@ -316,6 +316,10 @@ class UnifiedHeapMarker final : public cppgc::internal::MarkerBase {
       // Not using stand-alone task from CppHeap.
       return;
     }
+    // Incremental marking is unsupported without conservative stack scanning;
+    // see the CHECK in CppHeap::CppHeap().
+    CHECK_EQ(cppgc::Heap::StackSupport::kSupportsConservativeStackScan,
+             heap().stack_support());
     MarkerBase::ScheduleIncrementalMarkingTask();
   }
 
@@ -528,19 +532,22 @@ void CppHeap::InitializeOncePerProcess() {
 CppHeap::CppHeap(
     v8::Platform* platform,
     const std::vector<std::unique_ptr<cppgc::CustomSpaceBase>>& custom_spaces,
+    cppgc::Heap::StackSupport stack_support,
     cppgc::Heap::MarkingType marking_support,
     cppgc::Heap::SweepingType sweeping_support,
     std::optional<cppgc::StackStartMarker> stack_start_marker,
     cppgc::AllocationSampler* allocation_sampler)
     : cppgc::internal::HeapBase(
           std::make_shared<CppgcPlatformAdapter>(platform), custom_spaces,
-          cppgc::internal::HeapBase::StackSupport::
-              kSupportsConservativeStackScan,
-          marking_support, sweeping_support, *this, stack_start_marker,
-          allocation_sampler),
+          stack_support, marking_support, sweeping_support, *this,
+          stack_start_marker, allocation_sampler),
       minor_gc_heap_growing_(
           std::make_unique<MinorGCHeapGrowing>(*stats_collector())),
       cross_heap_remembered_set_(*this) {
+  // Incremental marking is not supported without conservative stack scanning.
+  CHECK_IMPLIES(
+      stack_support == cppgc::Heap::StackSupport::kNoConservativeStackScan,
+      marking_support == cppgc::Heap::MarkingType::kAtomic);
   // Enter no GC scope. `AttachIsolate()` removes this and allows triggering
   // garbage collections.
   no_gc_scope_++;
@@ -844,6 +851,18 @@ void CppHeap::InitializeMarking(
     isolate_->heap()->tracer()->NotifyYoungCppGCRunning();
   }
 
+  if (collection_type == CollectionType::kMajor && isolate_ &&
+      !heap_->CanCollectCppHeapWithStack()) {
+    DCHECK_EQ(Heap::MARK_COMPACT, heap_->gc_state());
+    DCHECK(heap_->incremental_marking()->IsStopped());
+    if (heap_->IsGCWithMainThreadStack()) {
+      // Skip CppHeap collection for this V8 major GC; Heap::MarkCompact()
+      // will schedule a non-nestable stackless GC task to collect CppHeap.
+      isolate_->heap()->tracer()->NotifyFullCppGCSkipped();
+      return;
+    }
+  }
+
   collection_type_ = collection_type;
 
   CHECK(!sweeper_.IsSweepingInProgress());
@@ -975,6 +994,8 @@ void CppHeap::EnterFinalPause(cppgc::EmbedderStackState stack_state) {
   // make sure that we always enable young generation from the atomic pause.
   in_atomic_pause_ = true;
   if (!TracingInitialized()) return;
+  CHECK_IMPLIES(stack_support() == StackSupport::kNoConservativeStackScan,
+                stack_state == StackState::kNoHeapPointers);
   auto& marker = marker_->To<UnifiedHeapMarker>();
   // Scan global handles conservatively in case we are attached to an Isolate.
   // TODO(1029379): Support global handle marking visitors with minor GC.
@@ -996,6 +1017,7 @@ bool CppHeap::FinishConcurrentMarkingIfNeeded() {
 
 void CppHeap::ReEnableConcurrentMarking() {
   CHECK(!in_atomic_pause_);
+  if (!TracingInitialized()) return;
   marker_->ReEnableConcurrentMarking();
 }
 
@@ -1033,7 +1055,10 @@ void CppHeap::FinishMarkingAndProcessWeakness() {
   // Check if the young generation was enabled via flag. We must enable young
   // generation before calling the custom weak callbacks to make sure that the
   // callbacks for old objects are registered in the remembered set.
-  if (v8_flags.cppgc_young_generation) {
+  // Young generation is only supported when conservative stack scanning is
+  // supported, since minor GCs may run synchronously with a non-empty stack.
+  if (v8_flags.cppgc_young_generation &&
+      stack_support() == StackSupport::kSupportsConservativeStackScan) {
     EnableGenerationalGC();
   }
 #endif  // defined(CPPGC_YOUNG_GENERATION)
@@ -1173,7 +1198,7 @@ void CppHeap::ReportBufferedAllocationSizeIfPossible() {
 
     Heap* heap = isolate_->heap();
     if (allocated_size_ > allocated_size_limit_for_check_) {
-      if (v8_flags.incremental_marking) {
+      if (heap->incremental_marking()->IsEnabled()) {
         heap->StartIncrementalMarkingIfAllocationLimitIsReached(
             heap->main_thread_local_heap(),
             heap->GCFlagsForIncrementalMarking(),
@@ -1186,14 +1211,12 @@ void CppHeap::ReportBufferedAllocationSizeIfPossible() {
             heap->incremental_marking()->AdvanceOnAllocation();
           }
         }
-      } else if (heap->deserialization_complete()) {
-        if (heap->GlobalSpaceAvailable() == 0 ||
-            heap->OldGenerationSpaceAvailable() == 0) {
-          heap->CollectGarbage(
-              OLD_SPACE, heap->OldGenerationSpaceAvailable() == 0
-                             ? GarbageCollectionReason::kAllocationLimit
-                             : GarbageCollectionReason::kGlobalAllocationLimit);
-        }
+      } else if (heap->ShouldTriggerAtomicMajorGCOnAllocationLimit()) {
+        heap->CollectGarbageWithRetry(
+            heap->main_thread_local_heap(), OLD_SPACE,
+            heap->OldGenerationSpaceAvailable() == 0
+                ? GarbageCollectionReason::kAllocationLimit
+                : GarbageCollectionReason::kGlobalAllocationLimit);
       }
       allocated_size_limit_for_check_ =
           allocated_size_ + kIncrementalMarkingCheckInterval;
