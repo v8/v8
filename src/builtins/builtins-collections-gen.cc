@@ -847,7 +847,7 @@ TNode<Uint32T> CollectionsBuiltinsAssembler::CallGetHashRaw(
 TNode<Uint32T> CollectionsBuiltinsAssembler::GetHash(
     const TNode<HeapObject> key) {
   TVARIABLE(Uint32T, var_hash);
-  Label if_receiver(this), if_other(this), done(this);
+  Label if_receiver(this), if_other(this, Label::kDeferred), done(this);
   Branch(IsJSReceiver(key), &if_receiver, &if_other);
 
   BIND(&if_receiver);
@@ -2616,7 +2616,7 @@ void CollectionsBuiltinsAssembler::TryLookupOrderedHashTableIndex(
     const TNode<CollectionType> table, TVariable<JSAny>* key,
     TVariable<IntPtrT>* result, Label* if_entry_found, Label* if_not_found) {
   Label if_key_smi(this), if_key_string(this), if_key_heap_number(this),
-      if_key_bigint(this), if_key_minus_0(this);
+      if_key_bigint(this, Label::kDeferred), if_key_minus_0(this);
 
   GotoIf(TaggedIsSmi(key->value()), &if_key_smi);
 
@@ -2633,7 +2633,7 @@ void CollectionsBuiltinsAssembler::TryLookupOrderedHashTableIndex(
 
   BIND(&if_key_string);
   {
-    Label if_unique(this), if_not_thin(this);
+    Label if_unique(this), if_not_thin(this, Label::kDeferred);
     GotoIf(IsInternalizedStringInstanceType(key_instance_type), &if_unique);
     GotoIfNot(IsSetWord32(key_instance_type, kThinStringTagBit), &if_not_thin);
     {
