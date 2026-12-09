@@ -141,11 +141,11 @@ const instance = new WebAssembly.Instance(module, {env: {noop: () => {}}});
 
 // Store distinct in-bounds addresses (bytes 64..92) at base=32 and distinct
 // payloads (10..80) at those addresses (untouched by the stores to 0 and 4).
-const mem = new Int32Array(instance.exports.memory.buffer);
+const mem = new DataView(instance.exports.memory.buffer);
 let sum = 0;
 for (let r = 0; r < kLiveValues; r++) {
-  mem[8 + r] = (16 + r) * 4;
-  mem[16 + r] = (r + 1) * 10;
+  mem.setInt32((8 + r) * 4, (16 + r) * 4, true);
+  mem.setInt32((16 + r) * 4, (r + 1) * 10, true);
   sum += (r + 1) * 10;
 }
 
