@@ -132,7 +132,7 @@ addStoreLoadFunction(builder, 'storeLoadAdd', kExprI64Add128);
 addStoreLoadFunction(builder, 'storeLoadSub', kExprI64Sub128);
 
 const instance = builder.instantiate();
-const mem64 = new BigInt64Array(instance.exports.memory.buffer);
+const mem = new DataView(instance.exports.memory.buffer);
 
 (function TestAdd128HoistAboveTrap() {
   assertTraps(
@@ -147,21 +147,21 @@ const mem64 = new BigInt64Array(instance.exports.memory.buffer);
 })();
 
 (function TestAdd128LoadStoreReorder() {
-  mem64[0] = 100n;
+  mem.setBigInt64(0, 100n, true);
   const [lo, hi] = instance.exports.loadStoreAdd(1n, 200n, 2n, 3n);
   assertEquals(83n, lo);
   assertEquals(300n, hi);
 })();
 
 (function TestSub128LoadStoreReorder() {
-  mem64[0] = 100n;
+  mem.setBigInt64(0, 100n, true);
   const [lo, hi] = instance.exports.loadStoreSub(1n, 200n, 2n, 3n);
   assertEquals(79n, lo);
   assertEquals(100n, hi);
 })();
 
 (function TestAdd128StoreLoadReorder() {
-  mem64[0] = 999n;
+  mem.setBigInt64(0, 999n, true);
   // Stored value is 3^5 = 243; out_high is multiplied by 2^5 = 32.
   const [lo, hi] = instance.exports.storeLoadAdd(0, 2n, 200n, 3n);
   assertEquals(4n, lo);
@@ -169,7 +169,7 @@ const mem64 = new BigInt64Array(instance.exports.memory.buffer);
 })();
 
 (function TestSub128StoreLoadReorder() {
-  mem64[0] = 999n;
+  mem.setBigInt64(0, 999n, true);
   // Stored value is 3^5 = 243; out_high is multiplied by 2^5 = 32.
   const [lo, hi] = instance.exports.storeLoadSub(0, 2n, 200n, 3n);
   assertEquals(0n, lo);
