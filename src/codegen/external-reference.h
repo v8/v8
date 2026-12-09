@@ -658,7 +658,7 @@ class ExternalReference {
   // IsolateFieldId.
   V8_EXPORT_PRIVATE Address address() const;
 
-  int32_t offset_from_root_register() const;
+  V8_EXPORT_PRIVATE int32_t offset_from_root_register() const;
 
   // Creates a redirection trampoline for given C function and signature for
   // simulated builds.

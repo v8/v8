@@ -4114,7 +4114,85 @@ TEST_F(TurboshaftInstructionSelectorTest,
 }
 #endif  // V8_ENABLE_SANDBOX
 
+TEST_F(TurboshaftInstructionSelectorTest,
+       WasmIsolateFieldLoadAndWord64ShiftRight32) {
+  const int32_t field_offset = static_cast<int32_t>(
+      ExternalReference::Create(IsolateFieldId::kNewAllocationInfoTop)
+          .offset_from_root_register());
+  for (int32_t load_offset : {0, 8}) {
+    wasm::ValueType kTypes[] = {wasm::kWasmI64};
+    wasm::FunctionSig sig(1, 0, kTypes);
+    StreamBuilder m(this, GetWasmCallDescriptor(zone(), &sig));
+    V<WordPtr> top_addr = m.IsolateField(IsolateFieldId::kNewAllocationInfoTop);
+    OpIndex const load =
+        m.LoadOffHeap(top_addr, load_offset, MemoryRepresentation::Uint64());
+    m.Return(m.Word64ShiftRightLogical(load, m.Int32Constant(32)));
+    Stream s = m.Build();
+
+    ASSERT_EQ(1U, s.size());
+    EXPECT_EQ(kX64Movl, s[0]->arch_opcode());
+    EXPECT_EQ(kMode_Root, s[0]->addressing_mode());
+    ASSERT_EQ(1U, s[0]->InputCount());
+    EXPECT_EQ(field_offset + load_offset + 4, s.ToInt32(s[0]->InputAt(0)));
+  }
+}
+
 #endif  // V8_ENABLE_WEBASSEMBLY
+
+TEST_F(TurboshaftInstructionSelectorTest,
+       LoadFromRootRegisterAndWord64ShiftRight32) {
+  for (int32_t load_offset : {0, 8}) {
+    StreamBuilder m(this, MachineType::Uint64());
+    OpIndex const load =
+        m.Load(m.LoadRootRegister(), LoadOp::Kind::RawAligned(),
+               MemoryRepresentation::Uint64(), load_offset);
+    m.Return(m.Word64ShiftRightLogical(load, m.Int32Constant(32)));
+    Stream s = m.Build();
+
+    ASSERT_EQ(1U, s.size());
+    EXPECT_EQ(kX64Movl, s[0]->arch_opcode());
+    EXPECT_EQ(kMode_Root, s[0]->addressing_mode());
+    ASSERT_EQ(1U, s[0]->InputCount());
+    EXPECT_EQ(load_offset + 4, s.ToInt32(s[0]->InputAt(0)));
+  }
+}
+
+TEST_F(TurboshaftInstructionSelectorTest,
+       LoadFromConstantBaseAndWord64ShiftRight32) {
+  const int32_t kBase = 0x1000;
+  for (int32_t load_offset : {0, 8}) {
+    StreamBuilder m(this, MachineType::Uint64(), MachineType::Uint64());
+    OpIndex const index = m.Parameter(0);
+    OpIndex const load =
+        m.Load(m.Int64Constant(kBase), index, LoadOp::Kind::RawAligned(),
+               MemoryRepresentation::Uint64(), load_offset);
+    m.Return(m.Word64ShiftRightLogical(load, m.Int32Constant(32)));
+    Stream s = m.Build();
+
+    ASSERT_EQ(1U, s.size());
+    EXPECT_EQ(kX64Movl, s[0]->arch_opcode());
+    EXPECT_EQ(kMode_MRI, s[0]->addressing_mode());
+    ASSERT_EQ(2U, s[0]->InputCount());
+    EXPECT_EQ(s.ToVreg(index), s.ToVreg(s[0]->InputAt(0)));
+    EXPECT_EQ(kBase + load_offset + 4, s.ToInt32(s[0]->InputAt(1)));
+  }
+}
+
+TEST_F(TurboshaftInstructionSelectorTest,
+       LoadAndWord64ShiftRight32WithLargeOffset) {
+  // The offset of the upper half does not fit into an immediate.
+  const int32_t kOffset = std::numeric_limits<int32_t>::max() - 3;
+  StreamBuilder m(this, MachineType::Uint64(), MachineType::Uint64());
+  OpIndex const load = m.Load(m.Parameter(0), LoadOp::Kind::RawAligned(),
+                              MemoryRepresentation::Uint64(), kOffset);
+  m.Return(m.Word64ShiftRightLogical(load, m.Int32Constant(32)));
+  Stream s = m.Build();
+
+  ASSERT_EQ(2U, s.size());
+  EXPECT_EQ(kX64Movq, s[0]->arch_opcode());
+  EXPECT_EQ(kOffset, s.ToInt32(s[0]->InputAt(1)));
+  EXPECT_EQ(kX64Shr, s[1]->arch_opcode());
+}
 
 TEST_F(TurboshaftInstructionSelectorTest, AtomicStoreWithWriteBarrier) {
   if (v8_flags.disable_write_barriers) return;

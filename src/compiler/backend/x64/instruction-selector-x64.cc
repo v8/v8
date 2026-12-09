@@ -7,7 +7,6 @@
 #include <limits>
 #include <optional>
 
-#include "src/base/bits.h"
 #include "src/base/bounds.h"
 #include "src/base/iterator.h"
 #include "src/base/logging.h"
@@ -709,9 +708,12 @@ class X64OperandGenerator final : public OperandGenerator {
     return mode;
   }
 
+  // Appends the operands for the address of {operand}, advanced by
+  // {extra_displacement} bytes, to {inputs} and returns the addressing mode.
   AddressingMode GetEffectiveAddressMemoryOperand(
       OpIndex operand, InstructionOperand inputs[], size_t* input_count,
-      RegisterUseKind reg_kind = RegisterUseKind::kUseRegister);
+      RegisterUseKind reg_kind = RegisterUseKind::kUseRegister,
+      int32_t extra_displacement = 0);
 
   InstructionOperand GetEffectiveIndexOperand(OpIndex index,
                                               AddressingMode* mode) {
@@ -755,7 +757,7 @@ struct LoadStoreView {
 
 AddressingMode X64OperandGenerator::GetEffectiveAddressMemoryOperand(
     OpIndex operand, InstructionOperand inputs[], size_t* input_count,
-    RegisterUseKind reg_kind) {
+    RegisterUseKind reg_kind, int32_t extra_displacement) {
   const Operation& op = Get(operand);
   if (op.Is<LoadOp>() || op.Is<StoreOp>()) {
     LoadStoreView load_or_store(op);
@@ -764,9 +766,9 @@ AddressingMode X64OperandGenerator::GetEffectiveAddressMemoryOperand(
         !load_or_store.index.valid()) {
       if (selector()->CanAddressRelativeToRootsRegister(reference)) {
         const ptrdiff_t delta =
-            load_or_store.offset +
             MacroAssemblerBase::RootRegisterOffsetForExternalReference(
-                selector()->isolate(), reference);
+                selector()->isolate(), reference) +
+            load_or_store.offset + extra_displacement;
         if (is_int32(delta)) {
           inputs[(*input_count)++] = TempImmediate(static_cast<int32_t>(delta));
           return kMode_Root;
@@ -777,6 +779,9 @@ AddressingMode X64OperandGenerator::GetEffectiveAddressMemoryOperand(
 
   auto m = TryMatchBaseWithScaledIndexAndDisplacement64(selector(), operand);
   DCHECK(m.has_value());
+  DCHECK_IMPLIES(extra_displacement != 0,
+                 m->displacement_mode == kPositiveDisplacement);
+  m->displacement += extra_displacement;
   if (IsCompressed(selector(), m->base)) {
     DCHECK(!m->index.valid());
     DCHECK(m->displacement == 0 || ValueFitsIntoImmediate(m->displacement));
@@ -2006,44 +2011,6 @@ void InstructionSelector::VisitWord32Shr(OpIndex node) {
 
 namespace {
 
-inline AddressingMode AddDisplacementToAddressingMode(AddressingMode mode) {
-  switch (mode) {
-    case kMode_MR:
-      return kMode_MRI;
-    case kMode_MR1:
-      return kMode_MR1I;
-    case kMode_MR2:
-      return kMode_MR2I;
-    case kMode_MR4:
-      return kMode_MR4I;
-    case kMode_MR8:
-      return kMode_MR8I;
-    case kMode_M1:
-      return kMode_M1I;
-    case kMode_M2:
-      return kMode_M2I;
-    case kMode_M4:
-      return kMode_M4I;
-    case kMode_M8:
-      return kMode_M8I;
-    case kMode_None:
-    case kMode_MRI:
-    case kMode_MR1I:
-    case kMode_MR2I:
-    case kMode_MR4I:
-    case kMode_MR8I:
-    case kMode_M1I:
-    case kMode_M2I:
-    case kMode_M4I:
-    case kMode_M8I:
-    case kMode_Root:
-    case kMode_MCR:
-    case kMode_MCRI:
-      UNREACHABLE();
-  }
-  UNREACHABLE();
-}
-
 // {node} should be a right shift. If its input is a 64-bit Load and {node}
 // shifts it to the right by 32 bits, then this function emits a 32-bit Load of
 // the high bits only (allowing 1. to load fewer bits and 2. to get rid of the
@@ -2061,10 +2028,11 @@ bool TryEmitLoadForLoadWord64AndShiftRight(InstructionSelector* selector,
               selector->GetEffectLevel(shift.left()));
     // Just load and sign-extend the interesting 4 bytes instead. This happens,
     // for example, when we're loading and untagging SMIs.
+    constexpr int32_t kUpperHalfOffset = 4;
     auto m =
         TryMatchBaseWithScaledIndexAndDisplacement64(selector, shift.left());
     if (m.has_value() &&
-        (m->displacement == 0 || ValueFitsIntoImmediate(m->displacement))) {
+        ValueFitsIntoImmediate(m->displacement + kUpperHalfOffset)) {
 #ifdef V8_IS_TSAN
       // On TSAN builds we require one scratch register. Because of this we also
       // have to modify the inputs to take into account possible aliasing and
@@ -2080,28 +2048,7 @@ bool TryEmitLoadForLoadWord64AndShiftRight(InstructionSelector* selector,
       size_t input_count = 0;
       InstructionOperand inputs[3];
       AddressingMode mode = g.GetEffectiveAddressMemoryOperand(
-          shift.left(), inputs, &input_count, reg_kind);
-      if (m->displacement == 0) {
-        // Make sure that the addressing mode indicates the presence of an
-        // immediate displacement. It seems that we never use M1 and M2, but we
-        // handle them here anyways.
-        mode = AddDisplacementToAddressingMode(mode);
-        inputs[input_count++] =
-            ImmediateOperand(ImmediateOperand::INLINE_INT32, 4);
-      } else {
-        // In the case that the base address was zero, the displacement will be
-        // in a register and replacing it with an immediate is not allowed. This
-        // usually only happens in dead code anyway.
-        if (!inputs[input_count - 1].IsImmediate()) return false;
-        int32_t displacement;
-        if (base::bits::SignedAddOverflow32(
-                static_cast<int32_t>(m->displacement), 4, &displacement) ||
-            !ValueFitsIntoImmediate(displacement)) {
-          return false;
-        }
-        inputs[input_count - 1] =
-            ImmediateOperand(ImmediateOperand::INLINE_INT32, displacement);
-      }
+          shift.left(), inputs, &input_count, reg_kind, kUpperHalfOffset);
       InstructionOperand outputs[] = {g.DefineAsRegister(node)};
       InstructionCode code = opcode | AddressingModeField::encode(mode);
       selector->Emit(code, 1, outputs, input_count, inputs, temp_count, temps);
