@@ -43,6 +43,7 @@
   V(ArrayListMap, array_list_map, ArrayListMap)                              \
   V(Array_string, Array_string, ArrayString)                                 \
   V(array_to_string, array_to_string, ArrayToString)                         \
+  V(BigIntMap, bigint_map, BigIntMap)                                        \
   V(BooleanMap, boolean_map, BooleanMap)                                     \
   V(boolean_to_string, boolean_to_string, BooleanToString)                   \
   V(class_fields_symbol, class_fields_symbol, ClassFieldsSymbol)             \
@@ -78,6 +79,8 @@
   V(has_instance_symbol, has_instance_symbol, HasInstanceSymbol)             \
   V(has_string, has_string, HasString)                                       \
   V(Infinity_string, Infinity_string, InfinityString)                        \
+  V(InternalizedOneByteStringMap, internalized_one_byte_string_map,          \
+    InternalizedOneByteStringMap)                                            \
   V(is_concat_spreadable_symbol, is_concat_spreadable_symbol,                \
     IsConcatSpreadableSymbol)                                                \
   V(Iterator_string, Iterator_string, IteratorString)                        \
