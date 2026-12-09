@@ -282,6 +282,8 @@ void GCTracer::StartCycle(GarbageCollector collector,
   // We cannot start a new cycle while a young generation GC cycle has
   // already interrupted a full GC cycle.
   DCHECK(!young_gc_during_full_gc_sweeping_);
+  // Array buffer sweeping is always finalized before starting a new GC cycle.
+  DCHECK(!notified_array_buffer_sweeping_running_);
 
   young_gc_during_full_gc_sweeping_ =
       current_.state != Event::State::NOT_RUNNING;
@@ -568,6 +570,7 @@ void GCTracer::StopCycle(GarbageCollector collector) {
 void GCTracer::StopFullCycleIfFinished() {
   if (current_.state != Event::State::SWEEPING) return;
   if (!notified_full_sweeping_completed_) return;
+  if (notified_array_buffer_sweeping_running_) return;
   if (!full_cppgc_skipped_ && !notified_full_cppgc_completed_) return;
   StopCycle(GarbageCollector::MARK_COMPACTOR);
   notified_full_sweeping_completed_ = false;
@@ -580,6 +583,7 @@ void GCTracer::StopYoungCycleIfFinished() {
   DCHECK_EQ(Event::Type::SCAVENGER, current_.type);
   if (current_.state != Event::State::SWEEPING) return;
   if (!notified_young_sweeping_completed_) return;
+  if (notified_array_buffer_sweeping_running_) return;
   // Check if young cppgc was scheduled but hasn't completed yet.
   if (notified_young_cppgc_running_ && !notified_young_cppgc_completed_) {
     return;
@@ -654,6 +658,24 @@ void GCTracer::NotifyYoungSweepingCompletedAndStopCycleIfFinished() {
   if (current_.type != Event::Type::SCAVENGER) return;
   NotifyYoungSweepingCompleted();
   StopYoungCycleIfFinished();
+}
+
+void GCTracer::NotifyArrayBufferSweepingStarted() {
+  DCHECK_NE(Event::Type::START, current_.type);
+  DCHECK_EQ(Event::State::ATOMIC, current_.state);
+  DCHECK(!notified_array_buffer_sweeping_running_);
+  notified_array_buffer_sweeping_running_ = true;
+}
+
+void GCTracer::NotifyArrayBufferSweepingCompleted() {
+  DCHECK_NE(Event::Type::START, current_.type);
+  DCHECK(notified_array_buffer_sweeping_running_);
+  notified_array_buffer_sweeping_running_ = false;
+  if (current_.type == Event::Type::SCAVENGER) {
+    StopYoungCycleIfFinished();
+  } else {
+    StopFullCycleIfFinished();
+  }
 }
 
 void GCTracer::NotifyFullCppGCSkipped() {
@@ -1597,7 +1619,8 @@ void GCTracer::ReportFullCycleToRecorder() {
   const base::TimeDelta marking_background_duration =
       current_.scopes[Scope::MC_BACKGROUND_MARKING];
   const base::TimeDelta sweeping_background_duration =
-      current_.scopes[Scope::MC_BACKGROUND_SWEEPING];
+      current_.scopes[Scope::MC_BACKGROUND_SWEEPING] +
+      current_.scopes[Scope::BACKGROUND_FULL_ARRAY_BUFFER_SWEEP];
   const base::TimeDelta compact_background_duration =
       current_.scopes[Scope::MC_BACKGROUND_EVACUATE_COPY] +
       current_.scopes[Scope::MC_BACKGROUND_EVACUATE_UPDATE_POINTERS];
@@ -1825,10 +1848,8 @@ void GCTracer::ReportYoungCycleToRecorder() {
 
   // Total:
   const base::TimeDelta total_wall_clock_duration =
-      YoungGenerationWallTime(current_);
-
-  // TODO(chromium:1154636): Consider adding
-  // BACKGROUND_YOUNG_ARRAY_BUFFER_SWEEP.
+      YoungGenerationWallTime(current_) +
+      current_.scopes[Scope::BACKGROUND_YOUNG_ARRAY_BUFFER_SWEEP];
   event.total_wall_clock_duration_in_us =
       total_wall_clock_duration.InMicroseconds();
   // MainThread:

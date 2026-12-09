@@ -369,6 +369,9 @@ class V8_EXPORT_PRIVATE GCTracer {
   // if possible.
   void NotifyYoungSweepingCompleted();
 
+  void NotifyArrayBufferSweepingStarted();
+  void NotifyArrayBufferSweepingCompleted();
+
   void NotifyFullCppGCSkipped();
   void NotifyFullCppGCCompleted();
   void NotifyYoungCppGCRunning();
@@ -638,6 +641,10 @@ class V8_EXPORT_PRIVATE GCTracer {
   bool full_cppgc_completed_during_minor_gc_ = false;
 
   bool notified_young_sweeping_completed_ = false;
+  // Keep track whether array buffer sweeping is currently in progress. Both
+  // young and full GC cycles wait for it to complete, and array buffer sweeping
+  // is always finalized before the next GC starts.
+  bool notified_array_buffer_sweeping_running_ = false;
   // Similar to full GCs, a young GC cycle stops only when both v8 and cppgc GCs
   // have finished sweeping.
   bool notified_young_cppgc_completed_ = false;
@@ -667,8 +674,11 @@ class V8_EXPORT_PRIVATE GCTracer {
   FRIEND_TEST(GCTracerTest, CyclePriorities);
   FRIEND_TEST(GCTracerTest, EmbedderAllocationThroughput);
   FRIEND_TEST(GCTracerTest, FullCycleMetricsEndObjectSizeExceedsStart);
+  FRIEND_TEST(GCTracerTest, FullCycleMetricsIncludesBackgroundArrayBufferSweep);
   FRIEND_TEST(GCTracerTest, HighAllocationRateWithEmbedderAllocation);
   FRIEND_TEST(GCTracerTest, MultithreadedBackgroundScope);
+  FRIEND_TEST(GCTracerTest,
+              NestedYoungCycleWithArrayBufferSweepDuringFullSweeping);
   FRIEND_TEST(GCTracerTest, NewSpaceAllocationThroughput);
   FRIEND_TEST(GCTracerTest, PerGenerationAllocationThroughput);
   FRIEND_TEST(GCTracerTest, PerGenerationAllocationThroughputWithProvidedTime);
@@ -680,6 +690,8 @@ class V8_EXPORT_PRIVATE GCTracer {
   FRIEND_TEST(GCTracerTest, MutatorUtilization);
   FRIEND_TEST(GCTracerTest, RecordMarkCompactHistograms);
   FRIEND_TEST(GCTracerTest, RecordScavengerHistograms);
+  FRIEND_TEST(GCTracerTest,
+              YoungCycleMetricsIncludesBackgroundArrayBufferSweep);
 };
 
 const char* ToString(GCTracer::Event::Type type, bool short_name);

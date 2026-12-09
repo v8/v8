@@ -303,6 +303,7 @@ void ArrayBufferSweeper::Prepare(
   DCHECK(!sweeping_in_progress());
   DCHECK_IMPLIES(type == SweepingType::kFull,
                  treat_all_young_as_promoted == TreatAllYoungAsPromoted::kYes);
+  heap_->tracer()->NotifyArrayBufferSweepingStarted();
   switch (type) {
     case SweepingType::kYoung: {
       state_ = std::make_unique<SweepingState>(
@@ -328,6 +329,7 @@ void ArrayBufferSweeper::Finalize() {
   state_.reset();
   marked_bytes_.store(0, std::memory_order_relaxed);
   DCHECK(!sweeping_in_progress());
+  heap_->tracer()->NotifyArrayBufferSweepingCompleted();
 }
 
 void ArrayBufferSweeper::ReleaseAll(ArrayBufferList* list) {
