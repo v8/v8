@@ -4793,17 +4793,19 @@ void ReferenceMapPopulator::PopulateReferenceMaps() {
     if (code->InstructionAt(i)->IsCall()) call_indices.push_back(i);
   }
   if (call_indices.empty()) return;
+  const auto calls_begin = call_indices.cbegin();
+  const auto calls_end = call_indices.cend();
+  const int last_call = call_indices.back();
 
-  // Iterate over all safe point positions and record a pointer
-  // for all spilled live ranges at this point.
-  int last_range_start = 0;
-  auto first_it = call_indices.begin();
+  // For each reference range that has a spill slot, record that slot at every
+  // safe point covered by its spilled intervals.
+  auto is_before = [](int safe_point, LifetimePosition pos) {
+    return LifetimePosition::InstructionFromInstructionIndex(safe_point) < pos;
+  };
+
   const int fixed_slot_count = data()->frame()->GetFixedSlotCount();
   Zone* code_zone = data()->code_zone();
   const size_t live_ranges_size = data()->live_ranges().size();
-  // Select subset of `TopLevelLiveRange`s to process, sort them by their start.
-  ZoneVector<TopLevelLiveRange*> candidate_ranges(data()->allocation_zone());
-  candidate_ranges.reserve(data()->live_ranges().size());
   for (TopLevelLiveRange* range : data()->live_ranges()) {
     CHECK_EQ(live_ranges_size,
              data()->live_ranges().size());  // TODO(neis): crbug.com/831822
@@ -4813,101 +4815,51 @@ void ReferenceMapPopulator::PopulateReferenceMaps() {
     // Skip empty live ranges.
     if (range->IsEmpty()) continue;
     if (range->has_preassigned_slot()) continue;
-    candidate_ranges.push_back(range);
-  }
-  std::sort(candidate_ranges.begin(), candidate_ranges.end(),
-            LiveRangeOrdering());
-  for (TopLevelLiveRange* range : candidate_ranges) {
-    // Find the extent of the range and its children.
-    int start = range->Start().ToInstructionIndex();
-    int end = range->Children().back()->End().ToInstructionIndex();
-
-    // Ranges should be sorted, so that the first call in the current
-    // live range has to be after {first_it}.
-    DCHECK_LE(last_range_start, start);
-    last_range_start = start;
-    USE(last_range_start);
-
-    // Step across all the safe points that are before the start of this range,
-    // recording how far we step in order to save doing this for the next range.
-    for (; first_it != call_indices.end(); ++first_it) {
-      if (*first_it >= start) break;
-    }
-    if (first_it == call_indices.end()) break;
 
     InstructionOperand spill_operand;
     if (range->HasSpillOperand() && !range->GetSpillOperand()->IsConstant()) {
       spill_operand = *range->GetSpillOperand();
     } else if (range->HasSpillRange()) {
       spill_operand = range->GetSpillRangeOperand();
+    } else {
+      // No stack slot to record (never spilled or a constant).
+      continue;
     }
-    if (!spill_operand.IsInvalid()) {
-      DCHECK(spill_operand.IsStackSlot());
-      DCHECK(CanBeTaggedOrCompressedPointer(
-          AllocatedOperand::cast(spill_operand).representation()));
-    }
+    DCHECK(spill_operand.IsStackSlot());
+    DCHECK(CanBeTaggedOrCompressedPointer(
+        AllocatedOperand::cast(spill_operand).representation()));
+    int slot_index = LocationOperand::cast(spill_operand).index();
+    // Fixed frame-header slots (< fixed_slot_count, e.g. closure or context)
+    // and incoming arguments (< 0) are visited via frame layout.
+    if (slot_index < fixed_slot_count) continue;
 
-    LiveRange* cur = nullptr;
-    // Step through the safe points to see whether they are in the range.
-    for (auto it = first_it; it != call_indices.end(); ++it) {
-      int safe_point = *it;
-
-      // The safe points are sorted so we can stop searching here.
-      if (safe_point - 1 > end) break;
-
-      // Advance to the next active range that covers the current
-      // safe point position.
-      LifetimePosition safe_point_pos =
-          LifetimePosition::InstructionFromInstructionIndex(safe_point);
-
-      // Search for the child range (cur) that covers safe_point_pos. If we
-      // don't find it before the children pass safe_point_pos, keep cur at
-      // the last child, because the next safe_point_pos may be covered by cur.
-      // This may happen if cur has more than one interval, and the current
-      // safe_point_pos is in between intervals.
-      // For that reason, cur may be at most the last child.
-      // Use binary search for the first iteration, then linear search after.
-      bool found = false;
-      if (cur == nullptr) {
-        cur = range->GetChildCovers(safe_point_pos);
-        found = cur != nullptr;
-      } else {
-        while (!found) {
-          if (cur->Covers(safe_point_pos)) {
-            found = true;
-          } else {
-            LiveRange* next = cur->next();
-            if (next == nullptr || next->Start() > safe_point_pos) {
-              break;
-            }
-            cur = next;
-          }
-        }
-      }
-
-      if (!found) {
-        continue;
-      }
-
-      // Calls clobber all allocatable registers at `safe_point_pos`, so any
-      // child range covering a call must be spilled.
-      DCHECK(cur->spilled());
-
-      // Check if the live range has a spill slot and the safe point is after
-      // the spill position.
-      int spill_index = range->spill_start_index();
-      if (!spill_operand.IsInvalid() && safe_point >= spill_index) {
-        TRACE("Pointer for range %d (spilled at %d) at safe point %d\n",
-              range->vreg(), spill_index, safe_point);
-        int slot_index = LocationOperand::cast(spill_operand).index();
-        // Fixed frame-header slots (< fixed_slot_count, e.g. closure or
-        // context) and incoming arguments (< 0) are visited via frame layout.
-        if (slot_index >= fixed_slot_count) {
+    const int spill_index = range->spill_start_index();
+    if (spill_index > last_call) continue;
+    auto it = calls_begin;
+    for (const LiveRange* cur = range; cur != nullptr && it != calls_end;
+         cur = cur->next()) {
+      // Calls clobber all allocatable registers, so only spilled children can
+      // cover a safe point.
+      if (!cur->spilled()) continue;
+      for (const UseInterval& interval : cur->intervals()) {
+        // Children and their intervals are sorted and disjoint, so `it` only
+        // moves forward.
+        DCHECK(it == calls_begin || is_before(*(it - 1), interval.start()));
+        // `interval` is [start, end).
+        it = std::lower_bound(it, calls_end, interval.start(), is_before);
+        const LifetimePosition interval_end = interval.end();
+        for (; it != calls_end && is_before(*it, interval_end); ++it) {
+          int safe_point = *it;
+          // The spill slot holds the value from the spill position on.
+          if (safe_point < spill_index) continue;
+          TRACE("Pointer for range %d (spilled at %d) at safe point %d\n",
+                range->vreg(), spill_index, safe_point);
           // Allocate in code_zone() so tagged_slots() survives until
           // RecordSafepoint.
           code->InstructionAt(safe_point)
               ->RecordTaggedSlot(slot_index, code_zone);
         }
+        if (it == calls_end) break;
       }
     }
   }
