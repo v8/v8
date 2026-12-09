@@ -17,3 +17,4 @@ exec("/pgo.star")
 exec("/tools.star")
 
 exec("/crossbench.star")
+exec("/web_tests.star")

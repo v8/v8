@@ -68,7 +68,7 @@ def add_branch_headers(ctx):
     main_console_groups = [dict(console_ids = main_console_ids)]
     branch_console_groups = [dict(console_ids = branch_console_ids)]
 
-    EXCLUDED_CONSOLES = ["tryserver", "pgo", "crossbench", "tools"]
+    EXCLUDED_CONSOLES = ["tryserver", "pgo", "crossbench", "web_tests", "tools"]
 
     for console in milo.consoles:
         if console.id in EXCLUDED_CONSOLES or "-headless" in console.id:

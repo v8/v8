@@ -7,3 +7,4 @@ jkummerow@chromium.org
 v8-ci-autoroll-builder@chops-service-accounts.iam.gserviceaccount.com
 
 per-file builders/crossbench.star=victorvianna@google.com
+per-file builders/web_tests.star=kalutes@google.com

@@ -40,3 +40,4 @@ list_view("pgo", "Builtins PGO")
 list_view("tools", "Tools")
 
 list_view("crossbench", "Crossbench")
+list_view("web_tests", "Web Tests")

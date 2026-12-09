@@ -299,7 +299,8 @@ def presubmit_builder(
         cq_branch_properties = CQ.NONE,
         cq_chromium_branch_properties = CQ.NONE,
         timeout = 8 * 60,
-        console = None):
+        console = None,
+        dimensions = None):
     try_builder(
         name = name,
         bucket = bucket,
@@ -308,7 +309,7 @@ def presubmit_builder(
         cq_chromium_branch_properties = cq_chromium_branch_properties,
         add_default_filters = False,
         executable = "recipe:run_presubmit",
-        dimensions = {
+        dimensions = dimensions or {
             "os": "Ubuntu-22.04",
             "cpu": "x86-64",
             "host_class": "default",
