@@ -2960,17 +2960,15 @@ void Simulator::ExecuteGeneric(Instruction* instr) {
       int rt = instr->RTValue();
       int ra = instr->RAValue();
       intptr_t ra_val = get_register(ra);
+      intptr_t ca = special_reg_xer_.fields.CA;
       intptr_t alu_out;
       int32_t alu32_out;
-      bool is_overflow =
-          __builtin_add_overflow(ra_val, special_reg_xer_.fields.CA, &alu_out);
+      bool is_overflow = __builtin_add_overflow(ra_val, ca, &alu_out);
       bool is_overflow32 = __builtin_add_overflow(
-          static_cast<int32_t>(ra_val),
-          static_cast<int32_t>(special_reg_xer_.fields.CA), &alu32_out);
+          static_cast<int32_t>(ra_val), static_cast<int32_t>(ca), &alu32_out);
 
-      SetCA(CarryFromAdd<intptr_t>(ra_val, special_reg_xer_.fields.CA, 1L));
-      SetCA32(CarryFromAdd<uint32_t>(static_cast<uint32_t>(ra_val),
-                                     special_reg_xer_.fields.CA, 0u));
+      SetCA(CarryFromAdd<intptr_t>(ra_val, ca, 0));
+      SetCA32(CarryFromAdd<uint32_t>(static_cast<uint32_t>(ra_val), ca, 0u));
       set_register(rt, alu_out);
       if (instr->Bit(10)) {
         SetOV(is_overflow);
