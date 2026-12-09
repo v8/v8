@@ -4360,7 +4360,8 @@ class LiftoffCompiler {
     kDontCheckAlignment = false
   };
 
-  // Returns the GP {index} register holding the ptrsized index.
+  // Returns the GP {index} register holding the ptrsized index. For memory32,
+  // its high word may not be cleared, see {emit_u32_index_bounds_check}.
   // Note that the {index} will typically not be pinned, but the returned
   // register will be pinned by the caller. This avoids one pinned register if
   // {full_index} is a pair.
@@ -4432,11 +4433,8 @@ class LiftoffCompiler {
     SCOPED_CODE_COMMENT("bounds check memory");
 
     pinned.set(index_ptrsize);
-    // Convert the index to ptrsize, bounds-checking the high word on 32-bit
-    // systems for memory64.
-    if (!memory->is_memory64()) {
-      __ emit_u32_to_uintptr(index_ptrsize, index_ptrsize);
-    } else if (kSystemPointerSize == kInt32Size) {
+    // Bounds-check the high word on 32-bit systems for memory64.
+    if (memory->is_memory64() && kSystemPointerSize == kInt32Size) {
       DCHECK_GE(kMaxUInt32, memory->max_memory_size);
       OolTrapLabel trap =
           AddOutOfLineTrap(decoder, Builtin::kThrowWasmTrapMemOutOfBounds);
@@ -4487,8 +4485,13 @@ class LiftoffCompiler {
     __ emit_ptrsize_sub(effective_size_reg.gp(), mem_size.gp(),
                         end_offset_reg.gp());
 
-    __ emit_cond_jump(kUnsignedGreaterThanEqual, trap.label(), kIntPtrKind,
-                      index_ptrsize, effective_size_reg.gp(), trap.frozen());
+    if (memory->is_memory64()) {
+      __ emit_cond_jump(kUnsignedGreaterThanEqual, trap.label(), kIntPtrKind,
+                        index_ptrsize, effective_size_reg.gp(), trap.frozen());
+    } else {
+      __ emit_u32_index_bounds_check(index_ptrsize, effective_size_reg.gp(),
+                                     trap.label(), trap.frozen());
+    }
     return index_ptrsize;
   }
 
@@ -6963,7 +6966,11 @@ class LiftoffCompiler {
     Register addr = index_reg;
     if (__ cache_state()->is_used(LiftoffRegister(index_reg))) {
       addr = pinned.set(__ GetUnusedRegister(kGpReg, pinned)).gp();
-      __ Move(addr, index_reg, kIntPtrKind);
+    }
+    if (imm.memory->is_memory64()) {
+      if (addr != index_reg) __ Move(addr, index_reg, kIntPtrKind);
+    } else {
+      __ emit_u32_to_uintptr(addr, index_reg);
     }
     if (offset) {
       __ emit_ptrsize_addi(addr, addr, offset);

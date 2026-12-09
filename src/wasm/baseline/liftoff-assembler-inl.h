@@ -303,6 +303,16 @@ void LiftoffAssembler::clear_i32_upper_half(Register dst) { UNREACHABLE(); }
 
 #endif  // V8_TARGET_ARCH_32_BIT
 
+#if !V8_TARGET_ARCH_ARM64
+void LiftoffAssembler::emit_u32_index_bounds_check(
+    Register index, Register size, Label* label,
+    const FreezeCacheState& frozen) {
+  emit_u32_to_uintptr(index, index);
+  emit_cond_jump(kUnsignedGreaterThanEqual, label, kIntPtrKind, index, size,
+                 frozen);
+}
+#endif  // !V8_TARGET_ARCH_ARM64
+
 void LiftoffAssembler::LoadMemoryStart(Register dst, Register instance_data,
                                        int mem_index) {
   if (mem_index == 0) {

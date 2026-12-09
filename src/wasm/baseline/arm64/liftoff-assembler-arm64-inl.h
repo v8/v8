@@ -2198,6 +2198,13 @@ void LiftoffAssembler::emit_u32_to_uintptr(Register dst, Register src) {
   Uxtw(dst, src);
 }
 
+void LiftoffAssembler::emit_u32_index_bounds_check(
+    Register index, Register size, Label* label,
+    const FreezeCacheState& frozen) {
+  Cmp(size.X(), Operand(index.W(), UXTW));
+  B(label, ls);
+}
+
 void LiftoffAssembler::clear_i32_upper_half(Register dst) { Uxtw(dst, dst); }
 
 void LiftoffAssembler::emit_f32_copysign(DoubleRegister dst, DoubleRegister lhs,

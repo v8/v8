@@ -998,6 +998,13 @@ class LiftoffAssembler : public MacroAssembler {
   inline void emit_i64_mul_wide_u();
 
   inline void emit_u32_to_uintptr(Register dst, Register src);
+  // Jumps to {label} if the 32-bit {index}, zero-extended, is greater than or
+  // equal to {size}. On arm64, memory accesses zero-extend a 32-bit index
+  // themselves, so {index} is left as is; elsewhere it is zero-extended in
+  // place.
+  inline void emit_u32_index_bounds_check(Register index, Register size,
+                                          Label* label,
+                                          const FreezeCacheState& frozen);
   // For security hardening: unconditionally clear {dst}'s high word.
   inline void clear_i32_upper_half(Register dst);
 
