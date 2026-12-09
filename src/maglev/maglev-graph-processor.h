@@ -17,6 +17,7 @@
 #include "src/heap/local-heap.h"
 #include "src/maglev/maglev-basic-block.h"
 #include "src/maglev/maglev-compilation-info.h"
+#include "src/maglev/maglev-graph-labeller.h"
 #include "src/maglev/maglev-graph.h"
 #include "src/maglev/maglev-interpreter-frame-state.h"
 #include "src/maglev/maglev-ir.h"
@@ -441,6 +442,10 @@ class GraphProcessor {
     jump_to_entry->set_owner(block);
     block->set_control_node(jump_to_entry);
     splice.entry->set_predecessor(block);
+    if (graph_->has_graph_labeller()) {
+      graph_->graph_labeller()->RegisterNode(
+          jump_to_entry, graph_->graph_labeller()->GetNodeProvenance(node));
+    }
 
     if (splice.exit == nullptr) {
       // The subgraph deopts/throws on every path, so there is no join block to

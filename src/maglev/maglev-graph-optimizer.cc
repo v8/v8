@@ -315,6 +315,9 @@ Subgraph<MaglevGraphOptimizer>::~Subgraph() {
     jump->set_owner(from);
     from->set_control_node(jump);
     entry_block->set_predecessor(from);
+    if (reducer_->has_graph_labeller()) {
+      reducer_->RegisterNode(jump);
+    }
   };
 
   if (!is_empty) {
@@ -400,6 +403,11 @@ void Subgraph<MaglevGraphOptimizer>::Bind(Label* label) {
   label->ref_.Bind(block);
   blocks_.push_back(block);
   merge_state->InitializeWithBasicBlock(block);
+  if (reducer_->has_graph_labeller()) {
+    for (Phi* phi : *merge_state->phis()) {
+      reducer_->RegisterNode(phi);
+    }
+  }
 
   // Pull merged frame state + cloned KNA into variable_frame_, then move the
   // cloned KNA onto the reducer as the active aspects while preserving

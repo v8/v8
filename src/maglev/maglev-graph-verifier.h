@@ -57,6 +57,9 @@ class MaglevGraphVerifier {
   void PostPhiProcessing() {}
 
   ProcessResult Process(Dead* node, const ProcessingState& state) {
+    if (graph_labeller_ != nullptr) {
+      CHECK_GE(graph_labeller_->NodeId(node), 0);
+    }
     node->VerifyInputs();
     if (v8_flags.maglev_verify_dominance) {
       MarkDefined(node);
@@ -66,6 +69,9 @@ class MaglevGraphVerifier {
 
   template <typename NodeT>
   ProcessResult Process(NodeT* node, const ProcessingState& state) {
+    if (graph_labeller_ != nullptr) {
+      CHECK_GE(graph_labeller_->NodeId(node), 0);
+    }
     if (!verify_sweepable_dead_nodes_ &&
         DeadNodeSweepingProcessor::IsSweepableDeadNode(node)) {
       return ProcessResult::kContinue;

@@ -1182,12 +1182,12 @@ class FieldValuesTracker : public CandidateAnalyzer {
       // the elider once we're sure that we're going to need them.
       Phi* phi = NodeBase::New<Phi>(zone(), predecessor_count, state.value(),
                                     kFakeOwner);
-#ifdef V8_ENABLE_MAGLEV_GRAPH_PRINTER
-      // TODO(dmercadier): should we register Phis only once we're sure that
-      // we'll add them to the graph? (which happens in
-      // EliderBase::PostProcessBasicBlock)
-      labeller()->RegisterNode(phi);
-#endif
+      if (data_.compilation_info->has_graph_labeller()) {
+        // TODO(dmercadier): should we register Phis only once we're sure that
+        // we'll add them to the graph? (which happens in
+        // EliderBase::PostProcessBasicBlock)
+        labeller()->RegisterNode(phi);
+      }
       for (int i = 0; i < predecessor_count; i++) {
         phi->set_input(i, predecessors[i]);
       }

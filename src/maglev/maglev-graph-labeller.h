@@ -49,7 +49,7 @@ class MaglevGraphLabeller {
     const auto it = nodes_.find(node);
     return it == nodes_.end() ? -1 : it->second.label;
   }
-  Provenance GetNodeProvenance(const NodeBase* node) const;
+  V8_EXPORT_PRIVATE Provenance GetNodeProvenance(const NodeBase* node) const;
 
   void SetNodeLineNumber(const NodeBase* node, int line_number);
   int GetNodeLineNumber(const NodeBase* node) const;
