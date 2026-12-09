@@ -625,6 +625,19 @@ ProcessResult MaglevGraphOptimizer::OverwriteWith(Opcode opcode) {
   return ProcessResult::kRevisit;
 }
 
+ProcessResult MaglevGraphOptimizer::OverwriteWithIfType(ValueNode* value,
+                                                        NodeType type,
+                                                        Opcode opcode) {
+  switch (reducer_.CheckType(value, type)) {
+    case CheckTypeResult::kEmpty:
+      return AbortAndTruncate();
+    case CheckTypeResult::kTrue:
+      return OverwriteWith(opcode);
+    case CheckTypeResult::kFalse:
+      return ProcessResult::kContinue;
+  }
+}
+
 ProcessResult MaglevGraphOptimizer::ReplaceWith(ValueNode* node) {
   // If current node is not a value node, we shouldn't try to replace it.
   CHECK(current_node()->Cast<ValueNode>());
@@ -760,7 +773,9 @@ bool MaglevGraphOptimizer::CanReuseAlternative(
   if (!assumed_input_type.has_value()) return true;
   // We cannot replace a stricter check with a weaker one, as subsequent
   // operations might rely on this node to deopt invalid inputs.
-  return reducer_.CheckType(node, *assumed_input_type) ||
+  CheckTypeResult res = reducer_.CheckType(node, *assumed_input_type);
+  DCHECK_NE(res, CheckTypeResult::kEmpty);
+  return res == CheckTypeResult::kTrue ||
          NodeTypeIs(GuaranteedInputType(repr, alt), *assumed_input_type);
 }
 
@@ -768,6 +783,9 @@ MaybeReduceResult MaglevGraphOptimizer::GetUntaggedValueWithRepresentation(
     ValueNode* node, UseRepresentation use_repr,
     std::optional<NodeType> assumed_input_type) {
   DCHECK_NE(use_repr, UseRepresentation::kTagged);
+  if (assumed_input_type.has_value() && reducer_.IsEmptyNodeType(node)) {
+    return reducer_.BuildAbort(AbortReason::kUnreachable);
+  }
   if (node->value_representation() == ValueRepresentationFromUse(use_repr) &&
       CanReuseAlternative(node, node, use_repr, assumed_input_type)) {
     return node;
@@ -781,10 +799,11 @@ MaybeReduceResult MaglevGraphOptimizer::GetUntaggedValueWithRepresentation(
   if (node->is_tagged()) {
     // Check if we already have a canonical conversion.
     if (ValueNode* alternative =
-            known_node_aspects().TryGetAlternativeFor(node, use_repr);
-        alternative &&
-        CanReuseAlternative(node, alternative, use_repr, assumed_input_type)) {
-      return alternative;
+            known_node_aspects().TryGetAlternativeFor(node, use_repr)) {
+      if (CanReuseAlternative(node, alternative, use_repr,
+                              assumed_input_type)) {
+        return alternative;
+      }
     }
     // If `node` is itself tagging an untagged value, reuse or convert that
     // value directly instead of untagging the tagged result.
@@ -2803,10 +2822,8 @@ UNTAGGING_CASE(UnsafeNumberOrOddballToHoleyFloat64, HoleyFloat64,
       Node* node, const ProcessingState& state) {                     \
     REPLACE_AND_RETURN_IF_DONE(GetUntaggedValueWithRepresentation(    \
         node->input_node(0), UseRepresentation::k##Repr, ConvType));  \
-    if (reducer_.CheckType(node->input_node(0), ConvType)) {          \
-      return OverwriteWith(Opcode::k##UnsafeNode);                    \
-    }                                                                 \
-    return ProcessResult::kContinue;                                  \
+    return OverwriteWithIfType(node->input_node(0), ConvType,         \
+                               Opcode::k##UnsafeNode);                \
   }
 DOWNGRADABLE_UNTAGGING_CASE(TruncateCheckedNumberOrOddballToInt32,
                             TruncateUnsafeNumberOrOddballToInt32,
@@ -2855,10 +2872,8 @@ ProcessResult MaglevGraphOptimizer::VisitCheckedSmiUntag(
   //   return ProcessResult::kTruncateBlock;
   // }
   // DCHECK(maybe_input.IsFail());
-  if (reducer_.CheckType(node->input_node(0), NodeType::kSmi)) {
-    return OverwriteWith(Opcode::kUnsafeSmiUntag);
-  }
-  return ProcessResult::kContinue;
+  return OverwriteWithIfType(node->input_node(0), NodeType::kSmi,
+                             Opcode::kUnsafeSmiUntag);
 }
 
 ProcessResult MaglevGraphOptimizer::VisitCheckedNumberToFloat64(
@@ -2877,10 +2892,8 @@ ProcessResult MaglevGraphOptimizer::VisitCheckedNumberToFloat64(
   } else if (maybe_alt.IsDoneWithAbort()) {
     return ProcessResult::kTruncateBlock;
   }
-  if (reducer_.CheckType(node->input_node(0), NodeType::kNumber)) {
-    return OverwriteWith(Opcode::kUnsafeNumberToFloat64);
-  }
-  return ProcessResult::kContinue;
+  return OverwriteWithIfType(node->input_node(0), NodeType::kNumber,
+                             Opcode::kUnsafeNumberToFloat64);
 }
 
 ProcessResult MaglevGraphOptimizer::VisitCheckedHoleyFloat64ToFloat64(
@@ -4085,9 +4098,7 @@ ProcessResult MaglevGraphOptimizer::VisitBranchIfToBooleanTrue(
   }
   if (NodeTypeIs(node_type, NodeType::kJSReceiver)) {
     MaybeReduceResult is_undetectable = reducer_.TryFoldTestUndetectable(value);
-    if (is_undetectable.IsDoneWithAbort()) {
-      return ProcessResult::kTruncateBlock;
-    }
+    DCHECK(!is_undetectable.IsDoneWithAbort());
     if (is_undetectable.HasValue()) {
       std::optional<bool> cst =
           FromConstantToBool(reducer_.local_isolate(), is_undetectable.value());
@@ -4371,10 +4382,8 @@ ProcessResult MaglevGraphOptimizer::VisitTruncateCheckedNumberAsSafeIntToInt32(
   if (node->input_node(0)->Is<Int32ToNumber>()) {
     return ReplaceWith(node->input_node(0)->input_node(0));
   }
-  if (reducer_.CheckType(node->input_node(0), NodeType::kNumber)) {
-    return OverwriteWith(Opcode::kTruncateUnsafeNumberAsSafeIntToInt32);
-  }
-  return ProcessResult::kContinue;
+  return OverwriteWithIfType(node->input_node(0), NodeType::kNumber,
+                             Opcode::kTruncateUnsafeNumberAsSafeIntToInt32);
 }
 
 // TODO(victorgomes): Use UNTAGGING_CASE and investigating why Int32ToNumber as

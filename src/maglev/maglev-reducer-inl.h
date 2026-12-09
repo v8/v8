@@ -735,9 +735,8 @@ bool MaglevReducer<BaseT>::CanElideWriteBarrier(ValueNode* object,
                                                 ValueNode* value) {
   DCHECK(!IsEmptyNodeType(GetType(value)));
   if (value->Is<RootConstant>() || value->Is<ConsStringMap>()) return true;
-  if (CheckType(value, NodeType::kSmi)) {
-    return true;
-  }
+  CheckTypeResult smi_check = CheckType(value, NodeType::kSmi);
+  if (smi_check == CheckTypeResult::kTrue) return true;
 
   if constexpr (ReducerBaseWithAllocationTracking<BaseT>) {
     if (base_->TryElideWriteBarrierForAllocation(object, value)) {
@@ -753,7 +752,7 @@ bool MaglevReducer<BaseT>::CanElideWriteBarrier(ValueNode* object,
   if (ValueNode* tagged_alt = known_node_aspects().TryGetAlternativeFor(
           value, UseRepresentation::kTagged)) {
     DCHECK(tagged_alt->is_conversion());
-    return CheckType(tagged_alt, NodeType::kSmi);
+    return CheckType(tagged_alt, NodeType::kSmi) == CheckTypeResult::kTrue;
   }
   return false;
 }
@@ -1320,9 +1319,8 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceArrayIsArray(
 
   ValueNode* node = args[0];
 
-  if (CheckType(node, NodeType::kJSArray)) {
-    return GetBooleanConstant(true);
-  }
+  RETURN_IF_CHECK_TYPE(CheckType(node, NodeType::kJSArray),
+                       GetBooleanConstant(true));
 
   MapInference<MaglevReducer<BaseT>> inference(this, node);
   if (auto possible_maps = inference.TryGetPossibleMaps()) {
@@ -1497,9 +1495,7 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceArrayPrototypeEntries(
     ValueNode* context, compiler::JSFunctionRef target, CallArguments& args) {
   if (!CanSpeculateCall()) return {};
   ValueNode* receiver = GetValueOrUndefined(args.receiver());
-  if (!CheckType(receiver, NodeType::kJSReceiver)) {
-    return {};
-  }
+  CHECK_TYPE_OR_BAIL(CheckType(receiver, NodeType::kJSReceiver));
   return BuildAndAllocateJSArrayIterator(receiver, IterationKind::kEntries);
 }
 
@@ -1508,9 +1504,7 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceArrayPrototypeKeys(
     ValueNode* context, compiler::JSFunctionRef target, CallArguments& args) {
   if (!CanSpeculateCall()) return {};
   ValueNode* receiver = GetValueOrUndefined(args.receiver());
-  if (!CheckType(receiver, NodeType::kJSReceiver)) {
-    return {};
-  }
+  CHECK_TYPE_OR_BAIL(CheckType(receiver, NodeType::kJSReceiver));
   return BuildAndAllocateJSArrayIterator(receiver, IterationKind::kKeys);
 }
 
@@ -1519,9 +1513,7 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceArrayPrototypeValues(
     ValueNode* context, compiler::JSFunctionRef target, CallArguments& args) {
   if (!CanSpeculateCall()) return {};
   ValueNode* receiver = GetValueOrUndefined(args.receiver());
-  if (!CheckType(receiver, NodeType::kJSReceiver)) {
-    return {};
-  }
+  CHECK_TYPE_OR_BAIL(CheckType(receiver, NodeType::kJSReceiver));
   return BuildAndAllocateJSArrayIterator(receiver, IterationKind::kValues);
 }
 
@@ -1646,10 +1638,13 @@ ReduceResult MaglevReducer<BaseT>::GetInt32(ValueNode* value,
 
   switch (value->properties().value_representation()) {
     case ValueRepresentation::kTagged: {
-      if (can_be_heap_number &&
-          !known_node_aspects().CheckType(broker(), value, NodeType::kSmi)) {
-        return alternative.set_int32(
-            AddNewNodeNoInputConversion<CheckedNumberToInt32>({value}));
+      if (can_be_heap_number) {
+        bool is_smi;
+        CHECK_TYPE_OR_ABORT(is_smi, CheckType(value, NodeType::kSmi));
+        if (!is_smi) {
+          return alternative.set_int32(
+              AddNewNodeNoInputConversion<CheckedNumberToInt32>({value}));
+        }
       }
       ValueNode* untagged;
       GET_VALUE_OR_ABORT(untagged, BuildSmiUntag(value));
@@ -2595,9 +2590,8 @@ MaybeReduceResult MaglevReducer<BaseT>::TryFoldTestUndetectable(
   }
 
   NodeType node_type;
-  if (CheckType(value, NodeType::kNotUndetectable, &node_type)) {
-    return GetBooleanConstant(false);
-  }
+  RETURN_IF_CHECK_TYPE(CheckType(value, NodeType::kNotUndetectable, &node_type),
+                       GetBooleanConstant(false));
 
   MapInference<MaglevReducer<BaseT>> inference(
       this, value, MapInference<MaglevReducer<BaseT>>::kOnlyFresh);
@@ -2616,7 +2610,8 @@ MaybeReduceResult MaglevReducer<BaseT>::TryFoldTestUndetectable(
     }
   }
 
-  if (CheckType(value, NodeType::kJSReceiver, &node_type) &&
+  if (NodeTypeIs(node_type, NodeType::kJSReceiver,
+                 NodeTypeIsVariant::kDefault) &&
       broker()->dependencies()->DependOnNoUndetectableObjectsProtector()) {
     return GetBooleanConstant(false);
   }
@@ -2677,9 +2672,12 @@ MaybeReduceResult MaglevReducer<BaseT>::TryFoldToBoolean(ValueNode* value) {
   }
 
   NodeType value_type;
-  if (CheckType(value, NodeType::kJSReceiver, &value_type)) {
+  bool is_receiver;
+  CHECK_TYPE_OR_ABORT(is_receiver,
+                      CheckType(value, NodeType::kJSReceiver, &value_type));
+  if (is_receiver) {
     auto test_result = TryFoldTestUndetectable(value);
-    if (test_result.IsDoneWithAbort()) return test_result;
+    DCHECK(!test_result.IsDoneWithAbort());
     ValueNode* result;
     if (test_result.HasValue()) {
       result = test_result.value();
@@ -2695,9 +2693,10 @@ MaybeReduceResult MaglevReducer<BaseT>::TryFoldToBoolean(ValueNode* value) {
   }
 
   ValueNode* falsy_value = nullptr;
-  if (CheckType(value, NodeType::kString)) {
+  if (NodeTypeIs(value_type, NodeType::kString, NodeTypeIsVariant::kDefault)) {
     falsy_value = graph()->GetRootConstant(RootIndex::kempty_string);
-  } else if (CheckType(value, NodeType::kSmi)) {
+  } else if (NodeTypeIs(value_type, NodeType::kSmi,
+                        NodeTypeIsVariant::kDefault)) {
     falsy_value = graph()->GetSmiConstant(0);
   }
   if (falsy_value != nullptr) {
@@ -2705,7 +2704,7 @@ MaybeReduceResult MaglevReducer<BaseT>::TryFoldToBoolean(ValueNode* value) {
         {value, falsy_value});
   }
 
-  if (CheckType(value, NodeType::kBoolean)) {
+  if (NodeTypeIs(value_type, NodeType::kBoolean, NodeTypeIsVariant::kDefault)) {
     if constexpr (flip) {
       RETURN_IF_DONE(TryFoldLogicalNot(value));
       return AddNewNode<LogicalNot>({value});
@@ -3144,7 +3143,7 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceObjectPrototypeIsPrototypeOf(
     return AddNewNode<HasInPrototypeChain>(
         {value, GetConstant(*receiver_constant)});
   }
-  if (!CheckType(receiver, NodeType::kJSReceiver)) return {};
+  CHECK_TYPE_OR_BAIL(CheckType(receiver, NodeType::kJSReceiver));
   return AddNewNode<HasInPrototypeChain>({value, receiver});
 }
 
@@ -3182,29 +3181,48 @@ ReduceResult MaglevReducer<BaseT>::BuildTaggedEqual(ValueNode* lhs,
 template <typename BaseT>
 ReduceResult MaglevReducer<BaseT>::BuildReceiverOrNullOrUndefinedEqual(
     ValueNode* lhs, ValueNode* rhs) {
-  DCHECK(CheckType(lhs, NodeType::kJSReceiverOrNullOrUndefined));
-  DCHECK(CheckType(rhs, NodeType::kJSReceiverOrNullOrUndefined));
+  NodeType lhs_type;
+  CheckTypeResult lhs_res =
+      CheckType(lhs, NodeType::kJSReceiverOrNullOrUndefined, &lhs_type);
+  if (lhs_res == CheckTypeResult::kEmpty) {
+    return BuildAbort(AbortReason::kUnreachable);
+  }
+  DCHECK_EQ(lhs_res, CheckTypeResult::kTrue);
+  NodeType rhs_type;
+  CheckTypeResult rhs_res =
+      CheckType(rhs, NodeType::kJSReceiverOrNullOrUndefined, &rhs_type);
+  if (rhs_res == CheckTypeResult::kEmpty) {
+    return BuildAbort(AbortReason::kUnreachable);
+  }
+  DCHECK_EQ(rhs_res, CheckTypeResult::kTrue);
   if (lhs == rhs) {
     return GetBooleanConstant(true);
   }
-  if (CheckType(lhs, NodeType::kNullOrUndefined)) {
-    if (CheckType(rhs, NodeType::kNullOrUndefined)) {
+  if (NodeTypeIs(lhs_type, NodeType::kNullOrUndefined,
+                 NodeTypeIsVariant::kDefault)) {
+    if (NodeTypeIs(rhs_type, NodeType::kNullOrUndefined,
+                   NodeTypeIsVariant::kDefault)) {
       return GetBooleanConstant(true);
     }
     return BuildTestUndetectable(rhs);
   }
-  if (CheckType(rhs, NodeType::kNullOrUndefined)) {
+  if (NodeTypeIs(rhs_type, NodeType::kNullOrUndefined,
+                 NodeTypeIsVariant::kDefault)) {
     return BuildTestUndetectable(lhs);
   }
-  if (CheckType(lhs, NodeType::kDetectableJSReceiver) ||
-      CheckType(rhs, NodeType::kDetectableJSReceiver)) {
+  if (NodeTypeIs(lhs_type, NodeType::kDetectableJSReceiver,
+                 NodeTypeIsVariant::kDefault) ||
+      NodeTypeIs(rhs_type, NodeType::kDetectableJSReceiver,
+                 NodeTypeIsVariant::kDefault)) {
     return BuildTaggedEqual(lhs, rhs);
   }
 
   const bool no_undetectable =
       broker()->dependencies()->DependOnNoUndetectableObjectsProtector();
-  if (no_undetectable && (CheckType(lhs, NodeType::kJSReceiver) ||
-                          CheckType(rhs, NodeType::kJSReceiver))) {
+  if (no_undetectable && (NodeTypeIs(lhs_type, NodeType::kJSReceiver,
+                                     NodeTypeIsVariant::kDefault) ||
+                          NodeTypeIs(rhs_type, NodeType::kJSReceiver,
+                                     NodeTypeIsVariant::kDefault))) {
     return BuildTaggedEqual(lhs, rhs);
   }
 
@@ -3246,8 +3264,8 @@ bool MaglevReducer<BaseT>::IsNeitherNaNNorZero(ValueNode* node) {
 template <typename BaseT>
 ReduceResult MaglevReducer<BaseT>::BuildNumberSameValue(ValueNode* lhs,
                                                         ValueNode* rhs) {
-  DCHECK(CheckType(lhs, NodeType::kNumber));
-  DCHECK(CheckType(rhs, NodeType::kNumber));
+  DCHECK_EQ(CheckType(lhs, NodeType::kNumber), CheckTypeResult::kTrue);
+  DCHECK_EQ(CheckType(rhs, NodeType::kNumber), CheckTypeResult::kTrue);
   ValueNode* int32_lhs = TryGetInt32(lhs);
   ValueNode* int32_rhs = TryGetInt32(rhs);
   if (int32_lhs != nullptr && int32_rhs != nullptr) {
@@ -4555,7 +4573,7 @@ ReduceResult MaglevReducer<BaseT>::GetConvertReceiver(
     return GetConstant(
         broker()->target_native_context().global_proxy_object(broker()));
   }
-  if (CheckType(receiver, NodeType::kJSReceiver)) return receiver;
+  RETURN_IF_CHECK_TYPE(CheckType(receiver, NodeType::kJSReceiver), receiver);
   if (compiler::OptionalHeapObjectRef maybe_constant =
           TryGetConstant<HeapObject>(receiver)) {
     compiler::HeapObjectRef constant = maybe_constant.value();
@@ -4757,9 +4775,15 @@ BranchResult MaglevReducer<BaseT>::BuildBranchIfJSReceiver(BranchBuilderT& b,
   if (!value->is_tagged() && !value->is_holey_float64()) {
     return b.AlwaysFalse();
   }
-  if (CheckType(value, NodeType::kJSReceiver)) {
-    return b.AlwaysTrue();
-  } else if (HasDisjointType(value, NodeType::kJSReceiver)) {
+  switch (CheckType(value, NodeType::kJSReceiver)) {
+    case CheckTypeResult::kEmpty:
+      return b.BuildAbort(AbortReason::kUnreachable);
+    case CheckTypeResult::kTrue:
+      return b.AlwaysTrue();
+    case CheckTypeResult::kFalse:
+      break;
+  }
+  if (HasDisjointType(value, NodeType::kJSReceiver)) {
     return b.AlwaysFalse();
   }
   return b.template Build<BranchIfJSReceiver>({value});
@@ -4774,8 +4798,13 @@ BranchResult MaglevReducer<BaseT>::BuildBranchIfUndefined(BranchBuilderT& b,
   if (!node->is_tagged() && !node->is_holey_float64()) {
     return b.AlwaysFalse();
   }
-  if (CheckType(node, NodeType::kUndefined)) {
-    return b.AlwaysTrue();
+  switch (CheckType(node, NodeType::kUndefined)) {
+    case CheckTypeResult::kEmpty:
+      return b.BuildAbort(AbortReason::kUnreachable);
+    case CheckTypeResult::kTrue:
+      return b.AlwaysTrue();
+    case CheckTypeResult::kFalse:
+      break;
   }
   if (HasDisjointType(node, NodeType::kUndefined)) {
     return b.AlwaysFalse();
@@ -4962,12 +4991,12 @@ template <typename BaseT>
 template <typename Int32Binop, typename Float64Binop>
 MaybeReduceResult MaglevReducer<BaseT>::TryReduceMathMinMax(
     CallArguments& args, Int32Binop&& int32_case, Float64Binop&& float64_case) {
-  auto is_int32_or_smi = [&](ValueNode* arg) {
-    return TryGetInt32(arg) != nullptr || CheckType(arg, NodeType::kSmi);
-  };
   bool all_args_are_int32_or_smi = true;
   for (size_t i = 0; i < args.count(); ++i) {
-    if (!is_int32_or_smi(args[i])) {
+    if (TryGetInt32(args[i]) != nullptr) continue;
+    bool is_smi;
+    CHECK_TYPE_OR_ABORT(is_smi, CheckType(args[i], NodeType::kSmi));
+    if (!is_smi) {
       all_args_are_int32_or_smi = false;
       break;
     }
@@ -5013,6 +5042,8 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceMathAbs(
       return AddNewNode<Int32AbsWithOverflow>({arg});
     case ValueRepresentation::kTagged:
       switch (CheckTypes(arg, {NodeType::kSmi, NodeType::kNumberOrOddball})) {
+        case NodeType::kNone:
+          return BuildAbort(AbortReason::kUnreachable);
         case NodeType::kSmi:
           if (!CanSpeculateCall()) return {};
           return AddNewNode<Int32AbsWithOverflow>({arg});
@@ -5054,20 +5085,23 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceMathSign(
     return GetFloat64Constant(value > 0 ? 1.0 : (value < 0 ? -1.0 : value));
   }
 
-  if (!CanSpeculateCall() && !CheckType(arg, NodeType::kNumber)) {
-    return {};
+  if (!CanSpeculateCall()) {
+    CHECK_TYPE_OR_BAIL(CheckType(arg, NodeType::kNumber));
   }
 
   switch (arg->value_representation()) {
     case ValueRepresentation::kInt32:
       return BuildInt32Sign(arg);
-    case ValueRepresentation::kTagged:
-      if (CheckType(arg, NodeType::kSmi)) {
+    case ValueRepresentation::kTagged: {
+      bool is_smi;
+      CHECK_TYPE_OR_ABORT(is_smi, CheckType(arg, NodeType::kSmi));
+      if (is_smi) {
         ValueNode* int32_value;
         GET_VALUE_OR_ABORT(int32_value, GetInt32(arg));
         return BuildInt32Sign(int32_value);
       }
       break;
+    }
     case ValueRepresentation::kHoleyFloat64:
       arg = AddNewNodeNoInputConversion<UnsafeHoleyFloat64ToFloat64>({arg});
       break;
@@ -5114,9 +5148,9 @@ MaybeReduceResult MaglevReducer<BaseT>::DoTryReduceMathRound(
   }
   ValueNode* arg = args[0];
   auto arg_repr = arg->value_representation();
-  if (IsIntegerRepresentation(arg_repr) || CheckType(arg, NodeType::kSmi)) {
-    return arg;
-  }
+  if (IsIntegerRepresentation(arg_repr)) return arg;
+  NodeType arg_type;
+  RETURN_IF_CHECK_TYPE(CheckType(arg, NodeType::kSmi, &arg_type), arg);
   if (!IsSupported(CpuOperation::kFloat64Round)) {
     return {};
   }
@@ -5128,7 +5162,8 @@ MaybeReduceResult MaglevReducer<BaseT>::DoTryReduceMathRound(
     return AddNewNode<Float64Round>({arg}, kind);
   }
   DCHECK_EQ(arg_repr, ValueRepresentation::kTagged);
-  if (CheckType(arg, NodeType::kNumberOrOddball)) {
+  if (NodeTypeIs(arg_type, NodeType::kNumberOrOddball,
+                 NodeTypeIsVariant::kDefault)) {
     ValueNode* float64_value;
     GET_VALUE_OR_ABORT(float64_value,
                        GetFloat64ForToNumber(arg, NodeType::kNumberOrOddball));
@@ -5155,10 +5190,8 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceMathTrunc(
     return GetRootConstant(RootIndex::kNanValue);
   }
   ValueNode* arg = args[0];
-  if (IsIntegerRepresentation(arg->value_representation()) ||
-      CheckType(arg, NodeType::kSmi)) {
-    return arg;
-  }
+  if (IsIntegerRepresentation(arg->value_representation())) return arg;
+  RETURN_IF_CHECK_TYPE(CheckType(arg, NodeType::kSmi), arg);
 
   if (!CanSpeculateCall() && arg->is_tagged()) {
     return {};
@@ -5495,9 +5528,8 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceNumberIsInteger(
 
   NodeType arg_type = NodeType::kUnknown;
   if (arg->is_tagged()) {
-    if (CheckType(arg, NodeType::kSmi, &arg_type)) {
-      return GetBooleanConstant(true);
-    }
+    RETURN_IF_CHECK_TYPE(CheckType(arg, NodeType::kSmi, &arg_type),
+                         GetBooleanConstant(true));
     if (!NodeTypeCanBe(arg_type, NodeType::kNumber)) {
       return GetBooleanConstant(false);
     }
@@ -5598,9 +5630,8 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceNumberIsSafeInteger(
   }
   if (arg->is_tagged()) {
     NodeType arg_type = NodeType::kUnknown;
-    if (CheckType(arg, NodeType::kSmi, &arg_type)) {
-      return GetBooleanConstant(true);
-    }
+    RETURN_IF_CHECK_TYPE(CheckType(arg, NodeType::kSmi, &arg_type),
+                         GetBooleanConstant(true));
     if (!NodeTypeCanBe(arg_type, NodeType::kNumber)) {
       return GetBooleanConstant(false);
     }
@@ -5645,9 +5676,8 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceMathClz32(
   }
 
   DCHECK_EQ(arg_repr, ValueRepresentation::kTagged);
-  if (CheckType(arg, NodeType::kNumber)) {
-    return AddNewNode<TaggedCountLeadingZeros>({arg});
-  }
+  RETURN_IF_CHECK_TYPE(CheckType(arg, NodeType::kNumber),
+                       AddNewNode<TaggedCountLeadingZeros>({arg}));
 
   if (!CanSpeculateCall()) {
     return {};
@@ -5745,7 +5775,10 @@ ReduceResult MaglevReducer<BaseT>::GetInt32ElementIndex(ValueNode* object) {
       NodeType old_type;
       if (SmiConstant* constant = object->TryCast<SmiConstant>()) {
         return GetInt32Constant(constant->value().value());
-      } else if (CheckType(object, NodeType::kSmi, &old_type)) {
+      }
+      bool is_smi;
+      CHECK_TYPE_OR_ABORT(is_smi, CheckType(object, NodeType::kSmi, &old_type));
+      if (is_smi) {
         auto& alternative = GetOrCreateInfoFor(object)->alternative();
         bool bailout = false;
         ValueNode* value = alternative.get_or_set_int32([&]() -> ValueNode* {
@@ -6262,8 +6295,8 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceDataViewPrototypeSetFloat64(
     }                                                                      \
     RETURN_IF_DONE(TryFoldFloat64Ieee754Unary(                             \
         Float64Ieee754Unary::Ieee754Function::k##EnumName, args[0]));      \
-    if (!CanSpeculateCall() && !CheckType(args[0], NodeType::kNumber)) {   \
-      return {};                                                           \
+    if (!CanSpeculateCall()) {                                             \
+      CHECK_TYPE_OR_BAIL(CheckType(args[0], NodeType::kNumber));           \
     }                                                                      \
     ValueNode* value;                                                      \
     GET_VALUE_OR_ABORT(value,                                              \
@@ -6280,17 +6313,17 @@ IEEE_754_UNARY_LIST(MATH_UNARY_IEEE_BUILTIN_REDUCER)
       ValueNode* context, compiler::JSFunctionRef target,                  \
       CallArguments& args) {                                               \
     if (args.count() < 2) {                                                \
-      if (args.count() == 1 && !CheckType(args[0], NodeType::kNumber)) {   \
-        return {};                                                         \
+      if (args.count() == 1) {                                             \
+        CHECK_TYPE_OR_BAIL(CheckType(args[0], NodeType::kNumber));         \
       }                                                                    \
       return GetRootConstant(RootIndex::kNanValue);                        \
     }                                                                      \
     RETURN_IF_DONE(TryFoldFloat64Ieee754Binary(                            \
         Float64Ieee754Binary::Ieee754Function::k##EnumName, args[0],       \
         args[1]));                                                         \
-    if (!CanSpeculateCall() && (!CheckType(args[0], NodeType::kNumber) ||  \
-                                !CheckType(args[1], NodeType::kNumber))) { \
-      return {};                                                           \
+    if (!CanSpeculateCall()) {                                             \
+      CHECK_TYPE_OR_BAIL(CheckType(args[0], NodeType::kNumber));           \
+      CHECK_TYPE_OR_BAIL(CheckType(args[1], NodeType::kNumber));           \
     }                                                                      \
     ValueNode* lhs;                                                        \
     GET_VALUE_OR_ABORT(lhs,                                                \
@@ -7210,24 +7243,25 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReducePromiseThenImpl(
     }
   }
 
-  // Check for empty types (unreachable code) first, since CheckType vacuously
-  // returns true for them even on untagged nodes.
-  if (IsEmptyNodeType(on_fulfilled) || IsEmptyNodeType(on_rejected)) {
-    return BuildAbort(AbortReason::kUnreachable);
-  }
-
   // Non-callable reactions behave like undefined; the fast path only covers
   // arguments that are statically callable or undefined.
   ValueNode* undefined_value = GetRootConstant(RootIndex::kUndefinedValue);
-  auto is_callable_or_undefined = [&](ValueNode* value) {
-    return value == undefined_value || CheckType(value, NodeType::kCallable);
+  auto check_callable_or_undefined = [&](ValueNode* value) {
+    if (value == undefined_value) return CheckTypeResult::kTrue;
+    return CheckType(value, NodeType::kCallable);
   };
-  if (!is_callable_or_undefined(on_fulfilled)) {
+  bool is_fulfilled_callable;
+  CHECK_TYPE_OR_ABORT(is_fulfilled_callable,
+                      check_callable_or_undefined(on_fulfilled));
+  if (!is_fulfilled_callable) {
     TRACE(TraceColor::kRed << "! Failed to reduce " << trace_name
                            << " - on_fulfilled not callable");
     return {};
   }
-  if (!is_callable_or_undefined(on_rejected)) {
+  bool is_rejected_callable;
+  CHECK_TYPE_OR_ABORT(is_rejected_callable,
+                      check_callable_or_undefined(on_rejected));
+  if (!is_rejected_callable) {
     TRACE(TraceColor::kRed << "! Failed to reduce " << trace_name
                            << " - on_rejected not callable");
     return {};
@@ -8132,9 +8166,11 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceStringPrototypeSubstr(
 
   ValueNode* start_arg = GetValueOrUndefined(args[0]);
   ValueNode* length_arg = GetValueOrUndefined(args[1]);
-  if (CheckType(start_arg, NodeType::kUndefined) &&
-      CheckType(length_arg, NodeType::kUndefined)) {
-    return receiver;
+  bool start_is_undefined;
+  CHECK_TYPE_OR_ABORT(start_is_undefined,
+                      CheckType(start_arg, NodeType::kUndefined));
+  if (start_is_undefined) {
+    RETURN_IF_CHECK_TYPE(CheckType(length_arg, NodeType::kUndefined), receiver);
   }
 
   ValueNode* length;

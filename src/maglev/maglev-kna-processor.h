@@ -319,6 +319,11 @@ class RecomputeKnownNodeAspectsProcessor {
   V8_NODISCARD ProcessResult RecordMaps(ValueNode* object,
                                         const compiler::ZoneRefSet<Map>& maps);
   V8_NODISCARD ProcessResult OnContradiction();
+  V8_NODISCARD ProcessResult
+  AbortAndTruncate(AbortReason reason = AbortReason::kUnreachable) {
+    CHECK(reducer_.BuildAbort(reason).IsDoneWithAbort());
+    return ProcessResult::kTruncateBlock;
+  }
 
   // Records each non-loop phi input's type in its predecessor's outgoing KNA
   // before KnownNodeAspects::Merge destructively intersects node_infos_ across
@@ -471,9 +476,14 @@ class RecomputeKnownNodeAspectsProcessor {
   SAFE_CONVERSION_LIST(DECLARE_ProcessNode)
 #undef DECLARE_ProcessNode
 
+  ProcessResult RecordFloat64AlternativeIfNumber(ValueNode* node);
   ProcessResult ProcessNode(CheckedNumberOrOddballToFloat64* node);
-  ProcessResult ProcessNode(UnsafeNumberOrOddballToFloat64* node);
-  ProcessResult ProcessNode(UnsafeHoleyFloat64ToFloat64* node);
+  ProcessResult ProcessNode(UnsafeNumberOrOddballToFloat64* node) {
+    return RecordFloat64AlternativeIfNumber(node);
+  }
+  ProcessResult ProcessNode(UnsafeHoleyFloat64ToFloat64* node) {
+    return RecordFloat64AlternativeIfNumber(node);
+  }
 
 // TODO(victorgomes): Ideally we would like to check we already know the type,
 // but currently we cannot. The issue is that if the GraphBuilder emits a

@@ -1298,11 +1298,13 @@ ReduceResult MaglevGraphBuilder::GetInternalizedString(
     interpreter::Register reg) {
   ValueNode* node = current_interpreter_frame_.get(reg);
   NodeType old_type;
-  if (CheckType(node, NodeType::kInternalizedString, &old_type)) return node;
+  RETURN_IF_CHECK_TYPE(
+      CheckType(node, NodeType::kInternalizedString, &old_type), node);
   NodeInfo* known_info = GetOrCreateInfoFor(node);
   if (known_info->alternative().checked_value()) {
     node = known_info->alternative().checked_value();
-    if (CheckType(node, NodeType::kInternalizedString, &old_type)) return node;
+    RETURN_IF_CHECK_TYPE(
+        CheckType(node, NodeType::kInternalizedString, &old_type), node);
   }
 
   if (!NodeTypeIs(old_type, NodeType::kString)) {
@@ -2285,11 +2287,9 @@ MaybeReduceResult MaglevGraphBuilder::TryReduceCompareEqualAgainstConstant() {
   }
   if (!maybe_constant) return {};
 
-  NodeType other_type;
-  if (CheckType(other, NodeType::kBoolean, &other_type)) {
-    if (IsEmptyNodeType(other_type)) {
-      return reducer_.BuildAbort(AbortReason::kUnreachable);
-    }
+  bool is_boolean;
+  CHECK_TYPE_OR_ABORT(is_boolean, CheckType(other, NodeType::kBoolean));
+  if (is_boolean) {
     auto CompareOtherWith = [&](bool constant) {
       compiler::OptionalHeapObjectRef const_other =
           TryGetConstant<HeapObject>(other);
@@ -2422,20 +2422,22 @@ ReduceResult MaglevGraphBuilder::VisitCompareOperation() {
     return false;
   };
 
-  auto MaybeOddballs = [&]() {
-    auto MaybeOddball = [&](ValueNode* value) {
+  auto BothAreNumbers = [&]() -> CheckTypeResult {
+    auto IsNumber = [&](ValueNode* value) -> CheckTypeResult {
       ValueRepresentation rep = value->value_representation();
       switch (rep) {
         case ValueRepresentation::kInt32:
         case ValueRepresentation::kUint32:
         case ValueRepresentation::kFloat64:
-          return false;
+          return CheckTypeResult::kTrue;
         default:
           break;
       }
-      return !CheckType(value, NodeType::kNumber);
+      return CheckType(value, NodeType::kNumber);
     };
-    return MaybeOddball(LoadRegister(0)) || MaybeOddball(GetAccumulator());
+    CheckTypeResult left_res = IsNumber(LoadRegister(0));
+    if (left_res != CheckTypeResult::kTrue) return left_res;
+    return IsNumber(GetAccumulator());
   };
 
   auto GetAssumedInputType = [](CompareOperationHint hint) {
@@ -2461,11 +2463,17 @@ ReduceResult MaglevGraphBuilder::VisitCompareOperation() {
     // zero checks; if `left` cannot have `target_type`, check `right` instead
     // of emitting an unconditional deopt on `left`.
     NodeType left_type;
-    if (!CheckType(left, target_type, &left_type) &&
-        !CheckType(right, target_type)) {
-      ValueNode* to_check =
-          NodeTypeCanBe(left_type, target_type) ? left : right;
-      RETURN_IF_ABORT((this->*build_check)(to_check));
+    bool left_has_type;
+    CHECK_TYPE_OR_ABORT(left_has_type,
+                        CheckType(left, target_type, &left_type));
+    if (!left_has_type) {
+      bool right_has_type;
+      CHECK_TYPE_OR_ABORT(right_has_type, CheckType(right, target_type));
+      if (!right_has_type) {
+        ValueNode* to_check =
+            NodeTypeCanBe(left_type, target_type) ? left : right;
+        RETURN_IF_ABORT((this->*build_check)(to_check));
+      }
     }
     return ReduceResult::Done();
   };
@@ -2498,15 +2506,18 @@ ReduceResult MaglevGraphBuilder::VisitCompareOperation() {
     case CompareOperationHint::kNumberOrOddball:
       // Equality and strict equality don't perform ToNumber conversions on
       // Oddballs.
-      if ((kOperation == Operation::kEqual ||
-           kOperation == Operation::kStrictEqual) &&
-          MaybeOddballs()) {
-        break;
+      if (kOperation == Operation::kEqual ||
+          kOperation == Operation::kStrictEqual) {
+        bool both_numbers;
+        CHECK_TYPE_OR_ABORT(both_numbers, BothAreNumbers());
+        if (!both_numbers) break;
       }
       [[fallthrough]];
     case CompareOperationHint::kNumberOrBoolean:
-      if (kOperation == Operation::kStrictEqual && MaybeOddballs()) {
-        break;
+      if (kOperation == Operation::kStrictEqual) {
+        bool both_numbers;
+        CHECK_TYPE_OR_ABORT(both_numbers, BothAreNumbers());
+        if (!both_numbers) break;
       }
       [[fallthrough]];
     case CompareOperationHint::kNumber: {
@@ -3245,6 +3256,8 @@ MaybeReduceResult MaglevGraphBuilder::TryReduceTypeOf(
   switch (CheckTypes(
       value, {NodeType::kBoolean, NodeType::kNumber, NodeType::kString,
               NodeType::kSymbol, NodeType::kCallable, NodeType::kJSArray})) {
+    case NodeType::kNone:
+      return reducer_.BuildAbort(AbortReason::kUnreachable);
     case NodeType::kBoolean:
       return GetResult(TypeOfLiteralFlag::kBoolean, RootIndex::kboolean_string);
     case NodeType::kNumber:
@@ -8239,7 +8252,10 @@ MaybeReduceResult MaglevGraphBuilder::TryReduceArrayIteratingBuiltin(
   }
 
   // Elide the callable check if the node is known callable.
-  if (!reducer_.CheckType(callback, NodeType::kCallable)) {
+  bool is_callable;
+  CHECK_TYPE_OR_ABORT(is_callable,
+                      reducer_.CheckType(callback, NodeType::kCallable));
+  if (!is_callable) {
     // ThrowIfNotCallable is wrapped in a lazy_deopt_scope to make sure the
     // exception has the right call stack.
     const auto& lazy_deopt_frame_scope = get_lazy_deopt_scope(
@@ -8947,9 +8963,7 @@ MaybeReduceResult MaglevGraphBuilder::TryReduceArrayPrototypeSlice(
     return {};
   }
 
-  if (!CheckType(receiver, NodeType::kJSReceiver)) {
-    return {};
-  }
+  CHECK_TYPE_OR_BAIL(CheckType(receiver, NodeType::kJSReceiver));
 
   MapInference inference(this, receiver);
   auto possible_maps = inference.TryGetPossibleMaps();
@@ -11050,6 +11064,8 @@ MaybeReduceResult MaglevGraphBuilder::TryReduceNumberParseInt(
       return arg;
     case ValueRepresentation::kTagged:
       switch (CheckTypes(arg, {NodeType::kSmi})) {
+        case NodeType::kNone:
+          return reducer_.BuildAbort(AbortReason::kUnreachable);
         case NodeType::kSmi:
           return arg;
         default:
@@ -13536,7 +13552,8 @@ MaybeReduceResult MaglevGraphBuilder::TryReduceJSConstructStub(
       }
       call_result = result.value();
     }
-    if (CheckType(call_result, NodeType::kJSReceiver)) return call_result;
+    RETURN_IF_CHECK_TYPE(CheckType(call_result, NodeType::kJSReceiver),
+                         call_result);
     ValueNode* constant_node;
     if (compiler::OptionalJSReceiverRef maybe_constant =
             TryGetConstant<JSReceiver>(call_result, &constant_node)) {
@@ -13585,13 +13602,15 @@ MaybeReduceResult MaglevGraphBuilder::TryReduceJSConstructStub(
     }
     call_result = result.value();
   }
-  if (CheckType(call_result, NodeType::kJSReceiver)) return call_result;
+  RETURN_IF_CHECK_TYPE(CheckType(call_result, NodeType::kJSReceiver),
+                       call_result);
   if (!call_result->properties().is_tagged()) return implicit_receiver;
   ValueNode* constant_node;
   if (compiler::OptionalHeapObjectRef maybe_constant =
           TryGetConstant<HeapObject>(call_result, &constant_node)) {
     compiler::HeapObjectRef constant = maybe_constant.value();
-    DCHECK(CheckType(implicit_receiver, NodeType::kJSReceiver));
+    DCHECK_NE(CheckType(implicit_receiver, NodeType::kJSReceiver),
+              CheckTypeResult::kFalse);
     if (constant.IsJSReceiver()) return constant_node;
     return implicit_receiver;
   }
@@ -13856,7 +13875,9 @@ ReduceResult MaglevGraphBuilder::VisitTestIn() {
 
 ReduceResult MaglevGraphBuilder::VisitToName() {
   // ToObject <dst>
-  if (!CheckType(GetAccumulator(), NodeType::kName)) {
+  bool is_name;
+  CHECK_TYPE_OR_ABORT(is_name, CheckType(GetAccumulator(), NodeType::kName));
+  if (!is_name) {
     return SetAccumulator(AddNewNode<ToName>({GetContext(), GetAccumulator()}));
   }
   return ReduceResult::Done();
@@ -13864,15 +13885,16 @@ ReduceResult MaglevGraphBuilder::VisitToName() {
 
 ReduceResult MaglevGraphBuilder::BuildToString(ValueNode* value,
                                                ToString::ConversionMode mode) {
-  if (CheckType(value, NodeType::kString)) return value;
+  NodeType value_type;
+  RETURN_IF_CHECK_TYPE(CheckType(value, NodeType::kString, &value_type), value);
   RETURN_IF_DONE(reducer_.TryFoldNumberToString(value));
   // TODO(victorgomes): Add fast path for constant primitives.
-  if (CheckType(value, NodeType::kSmi)) {
+  if (NodeTypeIs(value_type, NodeType::kSmi, NodeTypeIsVariant::kDefault)) {
     ValueNode* smi_value;
     GET_VALUE_OR_ABORT(smi_value, GetSmiValue(value));
     return AddNewNode<SmiToString>({smi_value});
   }
-  if (CheckType(value, NodeType::kNumber)) {
+  if (NodeTypeIs(value_type, NodeType::kNumber, NodeTypeIsVariant::kDefault)) {
     if (ValueNode* int32_value = reducer_.TryGetInt32(value)) {
       return AddNewNode<Int32ToString>({int32_value});
     }
@@ -13931,9 +13953,11 @@ ReduceResult MaglevGraphBuilder::BuildToNumberOrToNumeric(
     case BinaryOperationHint::kNumberOrOddball:
     case BinaryOperationHint::kString:
     case BinaryOperationHint::kStringOrStringWrapper:
-    case BinaryOperationHint::kAny:
-      if (CheckType(value, NodeType::kNumber)) return ReduceResult::Done();
+    case BinaryOperationHint::kAny: {
+      RETURN_IF_CHECK_TYPE(CheckType(value, NodeType::kNumber),
+                           ReduceResult::Done());
       return SetAccumulator(AddNewNode<ToNumberOrNumeric>({value}, mode));
+    }
   }
   return ReduceResult::Done();
 }
@@ -13950,7 +13974,10 @@ ReduceResult MaglevGraphBuilder::VisitToObject() {
   ValueNode* value = GetAccumulator();
   interpreter::Register destination = iterator_.GetRegisterOperand(0);
   NodeType old_type;
-  if (CheckType(value, NodeType::kJSReceiver, &old_type)) {
+  bool is_receiver;
+  CHECK_TYPE_OR_ABORT(is_receiver,
+                      CheckType(value, NodeType::kJSReceiver, &old_type));
+  if (is_receiver) {
     MoveNodeBetweenRegisters(interpreter::Register::virtual_accumulator(),
                              destination);
   } else {
@@ -15420,20 +15447,20 @@ MaglevGraphBuilder::BranchResult MaglevGraphBuilder::BuildBranchIfRootConstant(
     return builder.AlwaysFalse();
   }
 
-  if (GetType(node) == NodeType::kNone) {
-    // `node` is dead, it doesn't matter what we return.
-    // TODO(428667907): Ideally we would BuildAbort here.
-    return builder.AlwaysFalse();
-  }
-
-  if (CheckType(node, NodeType::kNumber)) {
-    return builder.AlwaysFalse();
+  NodeType node_type;
+  switch (CheckType(node, NodeType::kNumber, &node_type)) {
+    case CheckTypeResult::kEmpty:
+      return builder.BuildAbort(AbortReason::kUnreachable);
+    case CheckTypeResult::kTrue:
+      return builder.AlwaysFalse();
+    case CheckTypeResult::kFalse:
+      break;
   }
   CHECK(node->is_tagged());
 
   if (root_index != RootIndex::kTrueValue &&
       root_index != RootIndex::kFalseValue &&
-      CheckType(node, NodeType::kBoolean)) {
+      NodeTypeIs(node_type, NodeType::kBoolean, NodeTypeIsVariant::kDefault)) {
     return builder.AlwaysFalse();
   }
 
@@ -15561,8 +15588,14 @@ template <typename BranchBuilderT>
 MaglevGraphBuilder::BranchResult MaglevGraphBuilder::BuildBranchIfToBooleanTrue(
     BranchBuilderT& builder, ValueNode* node) {
   // If this is a known boolean, use the non-ToBoolean version.
-  if (CheckType(node, NodeType::kBoolean)) {
-    return BuildBranchIfTrue(builder, node);
+  NodeType old_type;
+  switch (CheckType(node, NodeType::kBoolean, &old_type)) {
+    case CheckTypeResult::kEmpty:
+      return builder.BuildAbort(AbortReason::kUnreachable);
+    case CheckTypeResult::kTrue:
+      return BuildBranchIfTrue(builder, node);
+    case CheckTypeResult::kFalse:
+      break;
   }
 
   // There shouldn't be any LogicalNots here, for swapping true/false, since
@@ -15582,12 +15615,9 @@ MaglevGraphBuilder::BranchResult MaglevGraphBuilder::BuildBranchIfToBooleanTrue(
   // all maps have the same detectability, and if yes, the boolean value is
   // known.
   if (const NodeInfo* node_info = known_node_aspects().TryGetInfoFor(node)) {
-    if (node_info->type() == NodeType::kNone) {
-      // `node` is dead, it doesn't matter what we return.
-      // TODO(428667907): Ideally we would BuildAbort here.
-      return builder.AlwaysFalse();
-    }
-    if (NodeTypeIs(node_info->type(), NodeType::kJSReceiver) &&
+    DCHECK_NE(node_info->type(), NodeType::kNone);
+    if (NodeTypeIs(node_info->type(), NodeType::kJSReceiver,
+                   NodeTypeIsVariant::kDefault) &&
         node_info->possible_maps_are_known()) {
       bool all_detectable = true;
       bool all_undetectable = true;
@@ -15650,11 +15680,6 @@ MaglevGraphBuilder::BranchResult MaglevGraphBuilder::BuildBranchIfToBooleanTrue(
     }
   }
 
-  NodeType old_type;
-  if (CheckType(node, NodeType::kBoolean, &old_type)) {
-    return builder.template Build<BranchIfRootConstant>({node},
-                                                        RootIndex::kTrueValue);
-  }
   BranchResult result = BranchResult::kDefault;
   if (TryFoldToBooleanForNodeType(
           old_type, [&](bool value) { result = builder.FromBool(value); },
@@ -15668,12 +15693,12 @@ MaglevGraphBuilder::BranchResult MaglevGraphBuilder::BuildBranchIfToBooleanTrue(
           })) {
     return result;
   }
-  if (CheckType(node, NodeType::kSmi)) {
+  if (NodeTypeIs(old_type, NodeType::kSmi, NodeTypeIsVariant::kDefault)) {
     builder.SwapTargets();
     return builder.template Build<BranchIfReferenceEqual>(
         {node, GetSmiConstant(0)});
   }
-  if (CheckType(node, NodeType::kString)) {
+  if (NodeTypeIs(old_type, NodeType::kString, NodeTypeIsVariant::kDefault)) {
     builder.SwapTargets();
     return builder.template Build<BranchIfRootConstant>(
         {node}, RootIndex::kempty_string);
@@ -15693,38 +15718,32 @@ ReduceResult MaglevGraphBuilder::VisitJumpIfToBooleanFalse() {
 }
 ReduceResult MaglevGraphBuilder::VisitJumpIfTrue() {
   auto branch_builder = CreateBranchBuilder(BranchType::kBranchIfTrue);
-  BuildBranchIfTrue(branch_builder, GetAccumulator());
-  return ReduceResult::Done();
+  return BuildBranchIfTrue(branch_builder, GetAccumulator());
 }
 ReduceResult MaglevGraphBuilder::VisitJumpIfFalse() {
   auto branch_builder = CreateBranchBuilder(BranchType::kBranchIfFalse);
-  BuildBranchIfTrue(branch_builder, GetAccumulator());
-  return ReduceResult::Done();
+  return BuildBranchIfTrue(branch_builder, GetAccumulator());
 }
 ReduceResult MaglevGraphBuilder::VisitJumpIfNull() {
   auto branch_builder = CreateBranchBuilder(BranchType::kBranchIfTrue);
-  BuildBranchIfNull(branch_builder, GetAccumulator());
-  return ReduceResult::Done();
+  return BuildBranchIfNull(branch_builder, GetAccumulator());
 }
 ReduceResult MaglevGraphBuilder::VisitJumpIfNotNull() {
   auto branch_builder = CreateBranchBuilder(BranchType::kBranchIfFalse);
-  BuildBranchIfNull(branch_builder, GetAccumulator());
-  return ReduceResult::Done();
+  return BuildBranchIfNull(branch_builder, GetAccumulator());
 }
 ReduceResult MaglevGraphBuilder::VisitJumpIfUndefined() {
   auto branch_builder = CreateBranchBuilder(BranchType::kBranchIfTrue);
-  BuildBranchIfUndefined(branch_builder, GetAccumulator());
-  return ReduceResult::Done();
+  return BuildBranchIfUndefined(branch_builder, GetAccumulator());
 }
 ReduceResult MaglevGraphBuilder::VisitJumpIfNotUndefined() {
   auto branch_builder = CreateBranchBuilder(BranchType::kBranchIfFalse);
-  BuildBranchIfUndefined(branch_builder, GetAccumulator());
-  return ReduceResult::Done();
+  return BuildBranchIfUndefined(branch_builder, GetAccumulator());
 }
 ReduceResult MaglevGraphBuilder::VisitJumpIfUndefinedOrNull() {
   auto branch_builder = CreateBranchBuilder();
-  reducer_.BuildBranchIfUndefinedOrNull(branch_builder, GetAccumulator());
-  return ReduceResult::Done();
+  return reducer_.BuildBranchIfUndefinedOrNull(branch_builder,
+                                               GetAccumulator());
 }
 
 template <typename BranchBuilderT>
@@ -15763,8 +15782,7 @@ MaglevGraphBuilder::BranchResult MaglevGraphBuilder::BuildBranchIfUint32Compare(
 
 ReduceResult MaglevGraphBuilder::VisitJumpIfJSReceiver() {
   auto branch_builder = CreateBranchBuilder();
-  BuildBranchIfJSReceiver(branch_builder, GetAccumulator());
-  return ReduceResult::Done();
+  return BuildBranchIfJSReceiver(branch_builder, GetAccumulator());
 }
 
 ReduceResult MaglevGraphBuilder::VisitJumpIfForInDone() {
@@ -15772,9 +15790,8 @@ ReduceResult MaglevGraphBuilder::VisitJumpIfForInDone() {
   ValueNode* index = LoadRegister(1);
   ValueNode* cache_length = LoadRegister(2);
   auto branch_builder = CreateBranchBuilder();
-  BuildBranchIfInt32Compare(branch_builder, Operation::kEqual, index,
-                            cache_length);
-  return ReduceResult::Done();
+  return BuildBranchIfInt32Compare(branch_builder, Operation::kEqual, index,
+                                   cache_length);
 }
 
 ReduceResult MaglevGraphBuilder::VisitSwitchOnSmiNoFeedback() {
@@ -16082,7 +16099,8 @@ ReduceResult MaglevGraphBuilder::VisitThrowReferenceErrorIfTdzHole() {
 ReduceResult MaglevGraphBuilder::VisitThrowSuperNotCalledIfTdzHole() {
   // ThrowSuperNotCalledIfTdzHole
   ValueNode* value = GetAccumulator();
-  if (CheckType(value, NodeType::kJSReceiver)) return ReduceResult::Done();
+  RETURN_IF_CHECK_TYPE(CheckType(value, NodeType::kJSReceiver),
+                       ReduceResult::Done());
   switch (value->IsTdzHole()) {
     case Tribool::kTrue:
       return reducer_.EmitThrow(Throw::kThrowSuperNotCalled);

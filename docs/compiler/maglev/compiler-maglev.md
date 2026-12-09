@@ -139,6 +139,7 @@ Every `ValueNode` has a static type (`node->GetStaticType(broker)`) and an optio
   * `UnionType(left, right)`: Bitwise OR (`left | right`).
   * `NodeTypeIs(sub, super)`: Subset check (`(sub & ~super) == 0` and `sub != kNone`).
   * When `KnownNodeAspects::EnsureType(broker, node, required_type)` intersects a node's current type with `required_type` and produces `NodeType::kNone`, it returns `EnsureTypeResult::kContradiction`, allowing the graph builder or optimizer to immediately emit an unconditional deopt or mark the branch dead.
+  * Similarly, `KnownNodeAspects::CheckType` returns a three-state `CheckTypeResult` (`kTrue`, `kFalse`, `kEmpty`) and `CheckTypes` returns `NodeType::kNone` on empty types rather than vacuously matching every type, so callers abort unreachable blocks explicitly.
 
 ### 2. `NodeInfo`: `PossibleMaps` and `AlternativeNodes`
 For each tracked `ValueNode*`, `KnownNodeAspects::node_infos_` stores a **`NodeInfo`** (`src/maglev/maglev-known-node-aspects.h`) containing:

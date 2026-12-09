@@ -35,6 +35,7 @@ namespace internal {
 namespace maglev {
 
 enum class V8_NODISCARD EnsureTypeResult;
+enum class V8_NODISCARD CheckTypeResult;
 struct MaglevCallSiteInfo;
 class MaglevGraphBuilder;
 template <typename BaseT>
@@ -105,7 +106,7 @@ inline bool IsSupported(CpuOperation op) {
   UNREACHABLE();
 }
 
-enum class BranchResult {
+enum class V8_NODISCARD BranchResult {
   kDefault,
   kAlwaysTrue,
   kAlwaysFalse,
@@ -372,6 +373,44 @@ inline ReduceResult MaybeReduceResult::Checked() { return ReduceResult(*this); }
   if (IsEmptyNodeType(GetType(node))) {           \
     return BuildAbort(AbortReason::kUnreachable); \
   }
+
+// Aborts the current block if {result} is kEmpty; otherwise assigns {variable}
+// to (result == kTrue). Requires an unqualified BuildAbort in scope.
+#define CHECK_TYPE_OR_ABORT(variable, result)       \
+  do {                                              \
+    CheckTypeResult res = (result);                 \
+    if (res == CheckTypeResult::kEmpty) {           \
+      return BuildAbort(AbortReason::kUnreachable); \
+    }                                               \
+    variable = (res == CheckTypeResult::kTrue);     \
+  } while (false)
+
+// Like CHECK_TYPE_OR_ABORT, but returns {} (Fail) if {result} is kFalse.
+#define CHECK_TYPE_OR_BAIL(result)                    \
+  do {                                                \
+    switch (result) {                                 \
+      case CheckTypeResult::kEmpty:                   \
+        return BuildAbort(AbortReason::kUnreachable); \
+      case CheckTypeResult::kFalse:                   \
+        return {};                                    \
+      case CheckTypeResult::kTrue:                    \
+        break;                                        \
+    }                                                 \
+  } while (false)
+
+// Like CHECK_TYPE_OR_ABORT, but returns {value} if {result} is kTrue.
+// {value} is evaluated lazily (only when {result} is kTrue).
+#define RETURN_IF_CHECK_TYPE(result, value)           \
+  do {                                                \
+    switch (result) {                                 \
+      case CheckTypeResult::kEmpty:                   \
+        return BuildAbort(AbortReason::kUnreachable); \
+      case CheckTypeResult::kTrue:                    \
+        return value;                                 \
+      case CheckTypeResult::kFalse:                   \
+        break;                                        \
+    }                                                 \
+  } while (false)
 
 template <typename BaseT>
 concept ReducerBaseWithKNA = requires(BaseT* b) { b->known_node_aspects(); };
@@ -1845,8 +1884,8 @@ class MaglevReducer {
   MaybeReduceResult TryFoldTestTypeOf(
       ValueNode* input, interpreter::TestTypeOfFlags::LiteralFlag literal);
 
-  V8_NODISCARD bool CheckType(ValueNode* node, NodeType type,
-                              NodeType* old = nullptr) {
+  CheckTypeResult CheckType(ValueNode* node, NodeType type,
+                            NodeType* old = nullptr) {
     return known_node_aspects().CheckType(broker(), node, type, old);
   }
   V8_NODISCARD NodeType CheckTypes(ValueNode* node,

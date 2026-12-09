@@ -35,6 +35,13 @@ enum class V8_NODISCARD EnsureTypeResult {
   kTypeUpdated,
   kContradiction
 };
+// Result of KnownNodeAspects::CheckType. kEmpty means the node's known type is
+// NodeType::kNone (unreachable code) and the caller must abort.
+enum class V8_NODISCARD CheckTypeResult {
+  kTrue,
+  kFalse,
+  kEmpty,
+};
 using UpdateTypeOnContradiction =
     base::StrongAlias<struct UpdateTypeOnContradictionTag, bool>;
 
@@ -531,21 +538,29 @@ class KnownNodeAspects {
     return {};
   }
 
-  V8_NODISCARD bool CheckType(compiler::JSHeapBroker* broker, ValueNode* node,
-                              NodeType type,
-                              NodeType* current_type = nullptr) const {
-    if (!current_type && node->StaticTypeIs(broker, type)) return true;
+  CheckTypeResult CheckType(compiler::JSHeapBroker* broker, ValueNode* node,
+                            NodeType type,
+                            NodeType* current_type = nullptr) const {
     NodeType known_type = GetTypeUnchecked(broker, node);
     if (current_type) *current_type = known_type;
-    return NodeTypeIs(known_type, type);
+    if (IsEmptyNodeType(known_type)) return CheckTypeResult::kEmpty;
+    return NodeTypeIs(known_type, type, NodeTypeIsVariant::kDefault)
+               ? CheckTypeResult::kTrue
+               : CheckTypeResult::kFalse;
   }
 
+  // Returns the first matching type in {types}, NodeType::kUnknown if none
+  // match, or NodeType::kNone if the node's known type is empty (caller must
+  // abort).
   V8_NODISCARD NodeType
   CheckTypes(compiler::JSHeapBroker* broker, ValueNode* node,
              std::initializer_list<NodeType> types) const {
     NodeType known_type = GetTypeUnchecked(broker, node);
+    if (IsEmptyNodeType(known_type)) return NodeType::kNone;
     for (NodeType type : types) {
-      if (NodeTypeIs(known_type, type)) return type;
+      if (NodeTypeIs(known_type, type, NodeTypeIsVariant::kDefault)) {
+        return type;
+      }
     }
     return NodeType::kUnknown;
   }
