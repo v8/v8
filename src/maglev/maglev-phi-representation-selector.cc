@@ -1575,11 +1575,82 @@ ProcessResult MaglevPhiRepresentationSelector::UpdateNodePhiInputForToBoolean(
   UNREACHABLE();
 }
 
+ProcessResult MaglevPhiRepresentationSelector::UpdateUntaggingNodeInputs(
+    ValueNode* node, const ProcessingState* state) {
+  if (node->input(0).node()->Is<Phi>() &&
+      node->input(0).node()->value_representation() !=
+          ValueRepresentation::kTagged) {
+    DCHECK_EQ(node->input_count(), 1);
+    // This untagging conversion is outdated, since its input has been
+    // untagged. Depending on the conversion, it might need to be replaced
+    // by another untagged->untagged conversion, or it might need to be
+    // removed altogether (or rather, replaced by an identity node).
+    return UpdateUntaggingOfPhi(node->input(0).node()->Cast<Phi>(), node,
+                                state);
+  }
+  return ProcessResult::kContinue;
+}
+
+ProcessResult MaglevPhiRepresentationSelector::UpdateNonUntaggingNodeInputs(
+    NodeBase* node, const ProcessingState* state) {
+  DCHECK(!IsUntagging(node->opcode()));
+  for (int i = 0; i < node->input_count(); i++) {
+    ValueNode* input = node->input(i).node();
+    if (input->Is<Identity>()) {
+      // Only bypass Identity here, not single-input Phis (UnwrapAliases): if
+      // a single-input Phi was untagged, we must reach the Phi branch below
+      // so UpdateNodePhiInput inserts the required retagging conversion.
+      while (input->Is<Identity>()) {
+        input = input->input(0).node();
+      }
+      node->change_input(i, input);
+    } else if (Phi* phi = input->TryCast<Phi>()) {
+      // If the input is a Phi and it was used without any untagging, then
+      // we need to retag it (with some additional checks/changes for some
+      // nodes, cf the overloads of UpdateNodePhiInput).
+      ProcessResult result = UpdateNodePhiInput(node, phi, i, state);
+      if (V8_UNLIKELY(result != ProcessResult::kContinue)) {
+        return result;
+      }
+    }
+  }
+  return ProcessResult::kContinue;
+}
+
 // {node} was using {phi} without any untagging, which means that it was using
 // {phi} as a tagged value, so, if we've untagged {phi}, we need to re-tag it
 // for {node}.
 ProcessResult MaglevPhiRepresentationSelector::UpdateNodePhiInput(
     NodeBase* node, Phi* phi, int input_index, const ProcessingState* state) {
+  switch (node->opcode()) {
+    case Opcode::kNumberToString:
+      return UpdateNodePhiInput(node->Cast<NumberToString>(), phi, input_index,
+                                state);
+    case Opcode::kCheckSmi:
+      return UpdateNodePhiInput(node->Cast<CheckSmi>(), phi, input_index,
+                                state);
+    case Opcode::kCheckNumber:
+      return UpdateNodePhiInput(node->Cast<CheckNumber>(), phi, input_index,
+                                state);
+    case Opcode::kCheckedNumberOrOddballToUint8Clamped:
+      return UpdateNodePhiInput(
+          node->Cast<CheckedNumberOrOddballToUint8Clamped>(), phi, input_index,
+          state);
+    case Opcode::kAssumeType:
+      return UpdateNodePhiInput(node->Cast<AssumeType>(), phi, input_index,
+                                state);
+    case Opcode::kBranchIfToBooleanTrue:
+      return UpdateNodePhiInput(node->Cast<BranchIfToBooleanTrue>(), phi,
+                                input_index, state);
+    case Opcode::kToBoolean:
+      return UpdateNodePhiInput(node->Cast<ToBoolean>(), phi, input_index,
+                                state);
+    case Opcode::kToBooleanLogicalNot:
+      return UpdateNodePhiInput(node->Cast<ToBooleanLogicalNot>(), phi,
+                                input_index, state);
+    default:
+      break;
+  }
   if (node->is_conversion() || IsTruncatingToInt32(node->opcode())) {
     // {node} can't be an Untagging if we reached this point (because
     // UpdateNodePhiInput is not called on untagging nodes).
