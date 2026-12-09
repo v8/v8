@@ -1290,6 +1290,7 @@
   # --wasm-wide-arithmetic
   'regress/wasm/regress-515525741': [SKIP],
   'regress/wasm/regress-516102112-1': [SKIP],
+  'regress/wasm/regress-524854780': [SKIP],
   'regress/wasm/regress-simd-520944504': [SKIP],
   'wasm/wide-add': [SKIP],
   'wasm/wide-arithmetic': [SKIP],
