@@ -58,11 +58,6 @@ Call	1	04981790a13b2fea	call -> .call/.bind	let n = 42; let s = "text"; let a = 
 Call	2	09b75cbe481e73e0	new -> call	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 Call	3	353066e34eb37017	call -> optional call	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 Call	4	237ff211e7a0bb3f	added argument	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-Remove	0	cb60992f805d2d55	removed array element	let n = 42; let s = "text"; let a = [2, 3]; let o = {x: 1, y: "two"};
-Remove	1	f616f94a2a5d3b59	removed ExpressionStatement `t += a[i];`	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-Remove	2	122f5bdf703ab95d	removed ForStatement `for (let i = 0; i < 3; i++) {   t += a[i]; }`	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-Remove	3	34c5f9ab9f31a7cf	removed ReturnStatement `return t;`	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-Remove	4	59cd6cf74bfcf485	removed VariableDeclaration `let s = "text";`	let n = 42; let a = [1, 2, 3]; let o = {x: 1, y: "two"}; function f(p,
 Wrap	0	7d5578c77697c1aa	wrapped 1 statement(s) in loop	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 Wrap	1	55dd99ce96b117f8	wrapped 1 statement(s) in label	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 Wrap	2	4d0f1c9e48995e95	wrapped 1 statement(s) in for-of	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
@@ -93,11 +88,6 @@ CallSiteStress	1	6ef844511bf6ec54	call-site tier-up (TurboFan)	let n = 42; let s
 CallSiteStress	2	bf58161ebec27895	call-site re-entrant accessor	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 CallSiteStress	3	cb226d23cf544bf7	call-site alloc timeout (1484)	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 CallSiteStress	4	6d3a11356248bf3a	call-site %DeoptimizeFunction	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-WasmByteFlip	0	3c1110bad16d326d		noop
-WasmByteFlip	1	3c1110bad16d326d		noop
-WasmByteFlip	2	3c1110bad16d326d		noop
-WasmByteFlip	3	3c1110bad16d326d		noop
-WasmByteFlip	4	3c1110bad16d326d		noop
 WasmInsert	0	3c1110bad16d326d		noop
 WasmInsert	1	3c1110bad16d326d		noop
 WasmInsert	2	3c1110bad16d326d		noop

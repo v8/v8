@@ -5793,8 +5793,8 @@ std::vector<std::vector<uint8_t>> CollectWasmBytes(fast::Node* root) {
   return out;
 }
 
-// Checks the parser rule, printer round trip, generator output, generic
-// mutator invariance and `WasmByteFlip` for `WasmBytesLiteral`.
+// Checks the parser rule, printer round trip, generator output, and generic
+// mutator invariance for `WasmBytesLiteral`.
 void CheckWasmBytesLiteral(Checker* checker) {
   TunableRegistry::Instance().Reset();
   const std::vector<uint8_t> header = {0, 97, 115, 109, 1, 0, 0, 0};
@@ -6214,99 +6214,6 @@ void CheckWasmBytesLiteral(Checker* checker) {
         ok && produced > 0 && checked_nodes > 0,
         ok ? StringPrintf("%d mutations, %d nodes checked", produced,
                           checked_nodes)
-           : detail);
-  }
-
-  // 7. `WasmByteFlip`: default weight 0, no-op without node, keeps header,
-  // exercises change/insert/remove, and makes parseable programs.
-  {
-    std::string v8_err;
-    const bool v8_ok = InitializeV8(FuzzConfig().v8_flags, &v8_err);
-    std::unique_ptr<SyntaxChecker> syntax;
-    if (v8_ok) {
-      syntax = std::make_unique<SyntaxChecker>();
-    }
-    Mutator* byte_flip = mutators->Find("WasmByteFlip");
-    bool ok =
-        byte_flip != nullptr && v8_ok && mutators->WeightOf(byte_flip) == 0.0;
-    std::string detail = v8_err;
-    if (ok) {
-      // No `WasmBytesLiteral`: returns false and leaves tree unchanged.
-      std::unique_ptr<fast::Tree> plain_tree = base_program->CopyTree();
-      const std::string before = fast::Print(plain_tree->root());
-      Random rng(kSeed + 14000);
-      Builder b(plain_tree.get(), &rng, &env);
-      MutationContext ctx;
-      ctx.env = &env;
-      ctx.generators = generators.get();
-      if (byte_flip->Mutate(b, ctx) ||
-          fast::Print(plain_tree->root()) != before) {
-        ok = false;
-        detail = "WasmByteFlip changed a program without WasmBytesLiteral";
-      }
-    }
-    bool saw_change = false;
-    bool saw_insert = false;
-    bool saw_remove = false;
-    int produced = 0;
-    for (int i = 0; ok && i < 60; i++) {
-      const ProgramPtr& parent =
-          module_programs[static_cast<size_t>(i) % module_programs.size()];
-      Random rng(kSeed + 14100 + static_cast<uint64_t>(i));
-      std::string mut_detail;
-      std::unique_ptr<fast::Tree> mutated =
-          ApplyMutation(*byte_flip, *parent, nullptr, rng, env, *generators,
-                        /*rounds=*/1, &mut_detail);
-      if (mutated == nullptr) {
-        continue;
-      }
-      produced++;
-      if (mut_detail.find("0 change") == std::string::npos) {
-        saw_change = true;
-      }
-      if (mut_detail.find("0 insert") == std::string::npos) {
-        saw_insert = true;
-      }
-      if (mut_detail.find("0 remove") == std::string::npos) {
-        saw_remove = true;
-      }
-      const auto bytes_list = CollectWasmBytes(mutated->root());
-      const std::string printed = fast::Print(mutated->root());
-      fast::ParseError perr;
-      std::unique_ptr<fast::Tree> reparsed = parse_script(printed, &perr);
-      std::string verr;
-      if (bytes_list.empty() || bytes_list[0].size() < header.size() ||
-          !std::equal(header.begin(), header.end(), bytes_list[0].begin()) ||
-          reparsed == nullptr ||
-          CollectWasmBytes(reparsed->root()) != bytes_list ||
-          !syntax->Accepts(printed, &verr)) {
-        ok = false;
-        detail = !verr.empty() ? verr : perr.ToString();
-        break;
-      }
-    }
-    // Check an 8-byte header alone: only insert applies, header stays intact.
-    if (ok) {
-      ProgramPtr minimal =
-          ParseOrDie("const b = [0, 97, 115, 109, 1, 0, 0, 0];\n", "selftest");
-      Random rng(kSeed + 14200);
-      std::unique_ptr<fast::Tree> mutated =
-          ApplyMutation(*byte_flip, *minimal, nullptr, rng, env, *generators,
-                        /*rounds=*/1, nullptr);
-      const auto bytes_list = mutated != nullptr
-                                  ? CollectWasmBytes(mutated->root())
-                                  : std::vector<std::vector<uint8_t>>{};
-      if (bytes_list.size() != 1 || bytes_list[0].size() <= header.size() ||
-          !std::equal(header.begin(), header.end(), bytes_list[0].begin())) {
-        ok = false;
-        detail = "WasmByteFlip failed on minimal 8-byte header";
-      }
-    }
-    checker->Check(
-        "WasmByteFlip: default weight 0, keeps header, makes parseable output",
-        ok && produced > 0 && saw_change && saw_insert && saw_remove,
-        ok ? StringPrintf("%d mutations (change=%d insert=%d remove=%d)",
-                          produced, saw_change, saw_insert, saw_remove)
            : detail);
   }
 }

@@ -234,9 +234,8 @@ A new function gets parameter types that enough visible variables have, as in Fu
 `JitOptimize`, `JitBaseline` and `HotLoop` can also compile a method, a getter, a setter or a class constructor of a visible variable.
 The calls then use the receiver (`o.m()`, `get.call(o)`, `new C()`). Thus `this` and the home object have their usual values in the compiled code.
 
-A **mutator** changes a program. Mutators insert generated code (`CodeGen`, `JitStress`, `JitCompound`, `WasmInsert`, `WasmJsDrive`) or change code in place (`Input`, `Operation`, `Expression`, `PropertyAccessor`, `Call`, `CallSiteStress`, `WasmByteFlip`).
-Other mutators copy code from a partner (`Splice`, `Combine`), change the structure (`Remove`, `Wrap`, `Duplicate`, `Reorder`), or ask the target (`Explore`, `Probing`, `Fixup`).
-`WasmByteFlip` has weight 0 by default and makes blind byte changes to one `WasmBytesLiteral` after the 8-byte header.
+A **mutator** changes a program. Mutators insert generated code (`CodeGen`, `JitStress`, `JitCompound`, `WasmInsert`, `WasmJsDrive`) or change code in place (`Input`, `Operation`, `Expression`, `PropertyAccessor`, `Call`, `CallSiteStress`).
+Other mutators copy code from a partner (`Splice`, `Combine`), change the structure (`Wrap`, `Duplicate`, `Reorder`), or ask the target (`Explore`, `Probing`, `Fixup`).
 `WasmInvalid` has weight 0 by default and writes a typed invalid `WasmBytesLiteral` inside a guarded try block (`wasm/invalid_edit.h`).
 `WasmInsert` has weight 0 by default and inserts typed instruction sequences into reachable points of one `WasmBytesLiteral` function body.
 It inserts void sequences, transforms the stack top, replaces leaf values or wraps a contiguous instruction span in a control block.
@@ -249,7 +248,7 @@ The facility modes cover worker threads, buffer and table life cycles, module an
 Only `module_lifecycle_weight` among the facility modes defaults to 1.
 The other facility mode weights and `tier_debug_chance` default to 0 because they add non-determinism or keep debug state.
 Older `d8` builds do not clear Wasm debug state during REPRL resets.
-A later `Remove` or `Splice` edit could drop `%WasmLeaveDebugging()` and keep the worker in debug mode.
+A later `Splice` edit can drop `%WasmLeaveDebugging()` and keep the worker in debug mode.
 REPRL resets also do not remove the isolate listener added by `%EnableCodeLoggingForTesting()`, so `code_logging_chance` defaults to 0.
 The `js-inline` mode (`js_inline_weight` defaults to 0) exercises JS-to-Wasm and Wasm-to-JS inlining, OSR callers, eager deopts, GC roundtrips and well-known imports.
 The `cross-link` mode (`cross_link_weight` defaults to 0) links imports across Wasm modules and top-level JavaScript functions.
@@ -776,7 +775,7 @@ Also, the AST of V8 lives in a Zone that belongs to an Isolate.
 - `redline roundtrip --rename` tests the analysis. It renames each binding that it can rename safely, and checks that the program behaves the same.
 - Mutators and generators edit a program through a `Builder` (`core/builder.h`): a copy of the tree, its analyses and edit operations.
   The Builder knows the syntactic context of each position and the visible variables, each with a coarse type guess. The guess is not a type system.
-- `EscapingBindings` finds the declarations that a removal or a move would separate from their uses. `Remove`, `Wrap` and `Reorder` use it.
+- `EscapingBindings` finds the declarations that a removal or a move would separate from their uses. `Wrap` and `Reorder` use it.
 
 ### 9.4 New JavaScript features
 
@@ -915,7 +914,7 @@ Every Wasm edit from these secondary parsers still passes V8 checking (`CheckFun
 
 ### 14.6 Edit selection, synthesis families, and tunable naming
 
-**Registration and applicability.** All Wasm mutators (`WasmByteFlip`, `WasmInsert`, `WasmModuleEdit`, `WasmJsDrive`, `WasmInvalid`) construct with weight `0` (`mutators/mutator.h`). `WasmModule` and `V8WasmModule` also register at weight `0`. `presets/wasm.json` enables `WasmModule`, `V8WasmModule`, `WasmInsert`, `WasmJsDrive`, `WasmModuleEdit`, and `WasmInvalid` with their Wasm tunables alongside JS and JIT generators (`JitOptimize`, `OsrLoop`, `TypedArrayOps`) under `fuzzilli-wasm`. Other runs activate Wasm mutators via presets, `--mutator`, `--mutator-weights`, or `--tunable`.
+**Registration and applicability.** All Wasm mutators (`WasmInsert`, `WasmModuleEdit`, `WasmJsDrive`, `WasmInvalid`) construct with weight `0` (`mutators/mutator.h`). `WasmModule` and `V8WasmModule` also register at weight `0`. `presets/wasm.json` enables `WasmModule`, `V8WasmModule`, `WasmInsert`, `WasmJsDrive`, `WasmModuleEdit`, and `WasmInvalid` with their Wasm tunables alongside JS and JIT generators (`JitOptimize`, `OsrLoop`, `TypedArrayOps`) under `fuzzilli-wasm`. Other runs activate Wasm mutators via presets, `--mutator`, `--mutator-weights`, or `--tunable`.
 
 **Bucket-filtered weighted selection.** `WasmInsert` and `WasmModuleEdit` define one `*_weight` tunable per edit kind. Each collects eligible sites per bucket, filtering protected code, `unreachable_gaps`, loop throttling (`loop_edit_chance`), and missing features. It then zeroes empty buckets and draws an active kind with `rng.Weighted(...)`. In `WasmInsert` (`wasm/synth*.cc`), `RollbackGuard` restores bytes on construction failure, while section and body mutators discard temporary plans or buffers. Retries continue up to `max_attempts`. `WasmJsDrive` similarly selects eligible mode weights (`*_weight`) via `rng.Weighted(...)` after checking `max_program_*` limits.
 
@@ -934,7 +933,7 @@ Every Wasm edit from these secondary parsers still passes V8 checking (`CheckFun
 
 ### 14.7 Defaults turned off and why
 
-The table lists built-in defaults that stay off in JS and default runs. `presets/wasm.json` enables `V8WasmModule`, `WasmInsert`, `WasmJsDrive`, `WasmModuleEdit`, `WasmInvalid`, and the measured Wasm tunables (keeping `WasmByteFlip`, `tier_debug_chance`, `code_logging_chance`, `debugger_profiler_weight`, and `unmasked_mem_chance` at `0`).
+The table lists built-in defaults that stay off in JS and default runs. `presets/wasm.json` enables `V8WasmModule`, `WasmInsert`, `WasmJsDrive`, `WasmModuleEdit`, `WasmInvalid`, and the measured Wasm tunables (keeping `tier_debug_chance`, `code_logging_chance`, `debugger_profiler_weight`, and `unmasked_mem_chance` at `0`).
 
 | Area | Weight-0 or disabled default | Why it stays off by default |
 |---|---|---|

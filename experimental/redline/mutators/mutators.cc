@@ -129,12 +129,6 @@ bool IsModuleDeclaration(const Statement* s) {
           s->Is<ExportDefaultDeclaration>() || s->Is<ExportAllDeclaration>());
 }
 
-bool IsExportDeclaration(const Statement* s) {
-  return s != nullptr &&
-         (s->Is<ExportNamedDeclaration>() ||
-          s->Is<ExportDefaultDeclaration>() || s->Is<ExportAllDeclaration>());
-}
-
 bool IsDirective(const Statement* s) {
   auto* e = s->As<ExpressionStatement>();
   return e != nullptr && e->is_directive;
@@ -1650,108 +1644,6 @@ class InputMutator final : public Mutator {
       return true;
     }
     return false;
-  }
-};
-
-// --- Remove mutator
-// -----------------------------------------------------------------
-
-REDLINE_TUNABLE(kRemoveElementChance, "mutators.Remove.element_chance", 0.3, 0,
-                1,
-                "probability of removing an argument, element or property "
-                "instead of a statement");
-REDLINE_TUNABLE(kRemoveMaxAttempts, "mutators.Remove.max_attempts", 8, 1, 16,
-                "statement slots the Remove mutator tries before giving up");
-
-class RemoveMutator final : public Mutator {
- public:
-  // No Fuzzilli counterpart: weight 0 by default (enable with
-  // --mutator-weights).
-  RemoveMutator()
-      : Mutator("Remove", "removes a statement, argument, element or property",
-                0, false) {}
-
-  bool Mutate(Builder& b, MutationContext& ctx) override {
-    Random& r = b.rng();
-    if (r.Chance(kRemoveElementChance()) && RemoveElement(b, ctx)) {
-      return true;
-    }
-    std::vector<Builder::Slot> slots = b.StatementSlots();
-    for (int attempt = 0;
-         attempt < kRemoveMaxAttempts.AsInt() && !slots.empty(); attempt++) {
-      const Builder::Slot& slot = slots[r.Index(slots.size())];
-      Statement* s = slot.statement();
-      if (s == nullptr || IsDirective(s) || IsExportDeclaration(s)) {
-        continue;
-      }
-      // Removing a declaration that later code still uses only produces a
-      // ReferenceError: never do that.
-      if (!b.EscapingBindings({s}, /*block_scoped_only=*/false).empty()) {
-        continue;
-      }
-      ctx.detail =
-          std::string("removed ") + s->kind_name() + " `" + Describe(s) + "`";
-      b.Remove(slot);
-      return true;
-    }
-    return false;
-  }
-
- private:
-  bool RemoveElement(Builder& b, MutationContext& ctx) {
-    Random& r = b.rng();
-    std::vector<Node*> candidates = b.Collect([&](Node* n) {
-      switch (n->kind) {
-        case NodeKind::kCallExpression:
-          return !n->Cast<CallExpression>()->arguments.empty();
-        case NodeKind::kNewExpression:
-          return !n->Cast<NewExpression>()->arguments.empty();
-        case NodeKind::kArrayExpression:
-          return !n->Cast<ArrayExpression>()->elements.empty();
-        case NodeKind::kObjectExpression:
-          return !n->Cast<ObjectExpression>()->properties.empty();
-        default:
-          return false;
-      }
-    });
-    if (candidates.empty()) {
-      return false;
-    }
-    Node* node = candidates[r.Index(candidates.size())];
-    switch (node->kind) {
-      case NodeKind::kCallExpression: {
-        auto& args = node->Cast<CallExpression>()->arguments;
-        args.erase(args.begin() +
-                   static_cast<std::ptrdiff_t>(r.Index(args.size())));
-        ctx.detail = "removed call argument";
-        break;
-      }
-      case NodeKind::kNewExpression: {
-        auto& args = node->Cast<NewExpression>()->arguments;
-        args.erase(args.begin() +
-                   static_cast<std::ptrdiff_t>(r.Index(args.size())));
-        ctx.detail = "removed constructor argument";
-        break;
-      }
-      case NodeKind::kArrayExpression: {
-        auto& elements = node->Cast<ArrayExpression>()->elements;
-        elements.erase(elements.begin() +
-                       static_cast<std::ptrdiff_t>(r.Index(elements.size())));
-        ctx.detail = "removed array element";
-        break;
-      }
-      case NodeKind::kObjectExpression: {
-        auto& props = node->Cast<ObjectExpression>()->properties;
-        props.erase(props.begin() +
-                    static_cast<std::ptrdiff_t>(r.Index(props.size())));
-        ctx.detail = "removed object property";
-        break;
-      }
-      default:
-        return false;
-    }
-    b.Invalidate();
-    return true;
   }
 };
 
@@ -4680,105 +4572,6 @@ class CallSiteStressMutator final : public Mutator {
   bool natives_ = true;
 };
 
-// --- WasmByteFlip mutator ---------------------------------------------------
-
-REDLINE_TUNABLE(kWasmByteFlipMaxEdits, "mutators.WasmByteFlip.max_edits", 4, 1,
-                64, "most byte edits that WasmByteFlip applies in one call");
-REDLINE_TUNABLE(kWasmByteFlipContinueChance,
-                "mutators.WasmByteFlip.continue_chance", 0.5, 0, 1,
-                "probability that WasmByteFlip applies one more byte edit");
-REDLINE_TUNABLE(kWasmByteFlipChangeWeight,
-                "mutators.WasmByteFlip.change_weight", 3, 0, 100,
-                "weight of a byte change in WasmByteFlip");
-REDLINE_TUNABLE(kWasmByteFlipInsertWeight,
-                "mutators.WasmByteFlip.insert_weight", 1, 0, 100,
-                "weight of a byte insertion in WasmByteFlip");
-REDLINE_TUNABLE(kWasmByteFlipRemoveWeight,
-                "mutators.WasmByteFlip.remove_weight", 1, 0, 100,
-                "weight of a byte removal in WasmByteFlip");
-REDLINE_TUNABLE(kWasmByteFlipBitFlipChance,
-                "mutators.WasmByteFlip.bit_flip_chance", 0.5, 0, 1,
-                "probability that a byte change flips one bit");
-REDLINE_TUNABLE(kWasmByteFlipMaxBytes, "mutators.WasmByteFlip.max_bytes", 65536,
-                16, 1048576,
-                "most bytes that WasmByteFlip keeps in one WasmBytesLiteral");
-
-// Control mutator for blind byte edits to one `WasmBytesLiteral`.
-// Keeps the first 8 bytes (magic and version) unchanged.
-class WasmByteFlipMutator final : public Mutator {
- public:
-  WasmByteFlipMutator()
-      : Mutator("WasmByteFlip",
-                "changes, inserts or removes bytes in one WasmBytesLiteral", 0,
-                false) {}
-
-  bool requires_wasm() const override { return true; }
-
-  bool Mutate(Builder& b, MutationContext& ctx) override {
-    constexpr size_t kHeaderSize = 8;
-    std::vector<Node*> candidates = b.Collect([](Node* n) {
-      return n->Is<WasmBytesLiteral>() &&
-             n->Cast<WasmBytesLiteral>()->bytes.size() >= kHeaderSize;
-    });
-    if (candidates.empty()) {
-      return false;
-    }
-    Random& r = b.rng();
-    auto* target =
-        candidates[r.Index(candidates.size())]->Cast<WasmBytesLiteral>();
-    std::vector<uint8_t> bytes = target->bytes;
-    const size_t max_bytes = static_cast<size_t>(kWasmByteFlipMaxBytes.AsInt());
-    const int edits = 1 + r.SmallCount(kWasmByteFlipMaxEdits.AsInt() - 1,
-                                       kWasmByteFlipContinueChance());
-    int changes = 0;
-    int inserts = 0;
-    int removes = 0;
-    for (int i = 0; i < edits; i++) {
-      const double change_w =
-          bytes.size() > kHeaderSize ? kWasmByteFlipChangeWeight() : 0.0;
-      const double insert_w =
-          bytes.size() < max_bytes ? kWasmByteFlipInsertWeight() : 0.0;
-      const double remove_w =
-          bytes.size() > kHeaderSize ? kWasmByteFlipRemoveWeight() : 0.0;
-      const double total = change_w + insert_w + remove_w;
-      if (total <= 0.0) {
-        break;
-      }
-      const double pick = r.Double() * total;
-      if (change_w > 0.0 &&
-          (pick < change_w || (insert_w <= 0.0 && remove_w <= 0.0))) {
-        const size_t index = kHeaderSize + r.Index(bytes.size() - kHeaderSize);
-        if (r.Chance(kWasmByteFlipBitFlipChance())) {
-          bytes[index] ^= static_cast<uint8_t>(1u << r.Index(8));
-        } else {
-          const uint8_t delta = static_cast<uint8_t>(1 + r.Index(255));
-          bytes[index] = static_cast<uint8_t>(bytes[index] + delta);
-        }
-        changes++;
-      } else if (insert_w > 0.0 &&
-                 (pick < change_w + insert_w || remove_w <= 0.0)) {
-        const size_t pos =
-            kHeaderSize + r.Index(bytes.size() - kHeaderSize + 1);
-        bytes.insert(bytes.begin() + static_cast<std::ptrdiff_t>(pos),
-                     static_cast<uint8_t>(r.Index(256)));
-        inserts++;
-      } else {
-        const size_t index = kHeaderSize + r.Index(bytes.size() - kHeaderSize);
-        bytes.erase(bytes.begin() + static_cast<std::ptrdiff_t>(index));
-        removes++;
-      }
-    }
-    if (bytes == target->bytes) {
-      return false;
-    }
-    target->bytes = std::move(bytes);
-    ctx.detail =
-        StringPrintf("wasm bytes (%d change, %d insert, %d remove, %zu bytes)",
-                     changes, inserts, removes, target->bytes.size());
-    return true;
-  }
-};
-
 }  // namespace
 
 // --- MutatorSet
@@ -4832,7 +4625,6 @@ std::unique_ptr<MutatorSet> MutatorSet::CreateDefault() {
   add(std::make_unique<ExpressionMutator>());
   add(std::make_unique<PropertyAccessorMutator>());
   add(std::make_unique<CallMutator>());
-  add(std::make_unique<RemoveMutator>());
   add(std::make_unique<WrapMutator>());
   add(std::make_unique<DuplicateMutator>());
   add(std::make_unique<ReorderMutator>());
@@ -4847,7 +4639,6 @@ std::unique_ptr<MutatorSet> MutatorSet::CreateDefault() {
       true));
   add(std::make_unique<JitCompoundMutator>());
   add(std::make_unique<CallSiteStressMutator>());
-  add(std::make_unique<WasmByteFlipMutator>());
   add(std::make_unique<WasmInsertMutator>());
   add(std::make_unique<WasmJsDriveMutator>());
   add(std::make_unique<WasmModuleEditMutator>());
