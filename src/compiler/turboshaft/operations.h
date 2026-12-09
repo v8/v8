@@ -1054,7 +1054,7 @@ struct alignas(OpIndex) Operation {
 
   std::string ToString() const;
   void PrintInputs(std::ostream& os, const std::string& op_index_prefix) const;
-  void PrintOptions(std::ostream& os) const;
+  V8_EXPORT_PRIVATE void PrintOptions(std::ostream& os) const;
 
   // Returns true if {this} is the only operation using {value}.
   V8_EXPORT_PRIVATE bool IsOnlyUserOf(const Operation& value,

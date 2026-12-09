@@ -120,7 +120,7 @@ class TypeInferenceReducer
           [&](std::ostream& stream, const turboshaft::Graph& graph,
               turboshaft::OpIndex index) -> bool {
             turboshaft::Type type = input_graph_types_[index];
-            if (!type.IsInvalid() && !type.IsNone()) {
+            if (!type.IsInvalid()) {
               type.PrintTo(stream);
               return true;
             }

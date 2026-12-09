@@ -4,6 +4,7 @@
 
 #include "src/compiler/pipeline.h"
 
+#include <algorithm>
 #include <array>
 #include <fstream>
 #include <iostream>
@@ -467,7 +468,17 @@ TurbofanPipelineStatistics* CreatePipelineStatistics(
       json_of << val;
       insert_comma = true;
     }
-    json_of << "],\n\"phases\":[";
+    bool has_shared = false;
+    if (wasm_module != nullptr) {
+      has_shared =
+          wasm_module->has_shared_part ||
+          std::any_of(
+              wasm_module->memories.begin(), wasm_module->memories.end(),
+              [](const wasm::WasmMemory& mem) { return bool{mem.is_shared}; });
+    }
+    json_of << "],\n\"wasm_func_index\":" << compilation_data.func_index
+            << ",\n\"wasm_shared\":" << (has_shared ? "true" : "false")
+            << ",\n\"phases\":[";
   }
 
   return pipeline_statistics;
