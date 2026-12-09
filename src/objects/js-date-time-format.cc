@@ -2730,6 +2730,16 @@ MaybeDirectHandle<JSDateTimeFormat> JSDateTimeFormat::CreateDateTimeFormat(
     icu_locale.setUnicodeKeywordValue("ca", calendar_stdstr, status);
     DCHECK(U_SUCCESS(status));
   }
+  if (maybe_calendar.FromJust() ||
+      r.extensions.find("ca") != r.extensions.end()) {
+    UErrorCode ca_status = U_ZERO_ERROR;
+    std::string ca =
+        icu_locale.getUnicodeKeywordValue<std::string>("ca", ca_status);
+    if (U_SUCCESS(ca_status) && Intl::IsLegacyIslamicCalendar(ca.c_str())) {
+      icu_locale.setUnicodeKeywordValue("ca", "islamic-tbla", status);
+      DCHECK(U_SUCCESS(status));
+    }
+  }
 
   if (maybe_numberingSystem.FromJust() &&
       Intl::IsValidNumberingSystem(numbering_system_str)) {

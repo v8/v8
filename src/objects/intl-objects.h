@@ -471,6 +471,8 @@ class Intl {
 
   static bool RemoveCollation(const char* collation);
 
+  static bool IsLegacyIslamicCalendar(const char* calendar);
+
   static std::set<std::string> SanctionedSimpleUnits();
 
   V8_WARN_UNUSED_RESULT static MaybeDirectHandle<JSArray> AvailableCalendars(

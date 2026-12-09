@@ -3024,6 +3024,11 @@ bool Intl::RemoveCollation(const char* collation) {
   return strcmp("standard", collation) == 0 || strcmp("search", collation) == 0;
 }
 
+bool Intl::IsLegacyIslamicCalendar(const char* calendar) {
+  return strcmp("islamic", calendar) == 0 ||
+         strcmp("islamic-rgsa", calendar) == 0;
+}
+
 // See the list in https://tc39.es/ecma402/#sec-issanctionedsimpleunitidentifier
 std::set<std::string> Intl::SanctionedSimpleUnits() {
   return std::set<std::string>(

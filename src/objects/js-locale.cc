@@ -733,7 +733,8 @@ MaybeDirectHandle<JSArray> CalendarsForLocale(Isolate* isolate,
                                               const icu::Locale& icu_locale,
                                               bool commonly_used, bool sort) {
   return GetKeywordValuesFromLocale<icu::Calendar>(
-      isolate, "calendar", "ca", icu_locale, nullptr, commonly_used, sort);
+      isolate, "calendar", "ca", icu_locale, Intl::IsLegacyIslamicCalendar,
+      commonly_used, sort);
 }
 
 }  // namespace
