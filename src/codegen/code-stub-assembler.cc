@@ -2362,11 +2362,12 @@ TNode<TrustedObject> CodeStubAssembler::ResolveTrustedPointerHandle(
       UintPtrConstant(Internals::kExternalEntityTableBasePointerOffset));
   TNode<Uint32T> index =
       Word32Shr(handle, Uint32Constant(kTrustedPointerHandleShift));
-  // We're using a 32-bit shift here to reduce code size, but for that we need
-  // to be sure that the offset will always fit into a 32-bit integer.
+  // Shift after zero-extending so ISel can fold the scale into the load
+  // addressing mode (e.g. arm64 `[base, index, uxtw #3]` / x64 `[base+idx*8]`).
   static_assert(kTrustedPointerTableReservationSize <= 4ULL * GB);
-  TNode<UintPtrT> offset = ChangeUint32ToWord(
-      Word32Shl(index, Uint32Constant(kTrustedPointerTableEntrySizeLog2)));
+  TNode<UintPtrT> offset =
+      WordShl(ChangeUint32ToWord(index),
+              UintPtrConstant(kTrustedPointerTableEntrySizeLog2));
   TNode<UintPtrT> value = Load<UintPtrT>(table, offset);
 
   if (IsFastTrustedPointerTagRange(tag_range)) {
