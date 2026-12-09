@@ -7374,8 +7374,21 @@ template <typename BaseT>
 ReduceResult MaglevReducer<BaseT>::BuildCheckRegExpLastIndex(
     ValueNode* regexp) {
   ValueNode* last_index;
-  GET_VALUE_OR_ABORT(last_index,
-                     BuildLoadTaggedField(regexp, JSRegExp::kLastIndexOffset));
+  MaybeReduceResult known_last_index =
+      TryReuseKnownPropertyLoad(regexp, broker()->lastIndex_string());
+  if (known_last_index.IsDone()) {
+    DCHECK(known_last_index.IsDoneWithValue());
+    last_index = known_last_index.value();
+  } else {
+    GET_VALUE_OR_ABORT(
+        last_index,
+        BuildLoadTaggedField(regexp, JSRegExp::kLastIndexOffset,
+                             NodeType::kUnknown, PropertyConstness::kMutable,
+                             broker()->lastIndex_string()));
+    RecordKnownProperty(regexp, broker()->lastIndex_string(), last_index,
+                        PropertyConstness::kMutable,
+                        compiler::AccessMode::kLoad);
+  }
   RETURN_IF_ABORT(BuildCheckSmi(last_index));
   ValueNode* last_index_int32;
   GET_VALUE_OR_ABORT(last_index_int32, GetInt32(last_index));
