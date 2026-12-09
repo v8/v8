@@ -2113,15 +2113,15 @@ ExternalStringResourceWrapper* ExternalStringResourceWrapper::New(
 }
 
 ExternalStringResourceWrapper::~ExternalStringResourceWrapper() {
-  v8::String::ExternalStringResourceBase* resource = ReleaseResource();
-  if (!resource) return;
+  // No-op if a resource was never attached.
+  if (!resource_) return;
   // Null once the CppHeap is detached, e.g. in its final GC during the
   // isolate's teardown.
   Isolate* isolate = Heap::IsolateForCppHeapFinalizers(this);
   // The embedder callbacks must not allocate on the V8 heap.
   DisallowGarbageCollection no_gc;
-  resource->Unaccount(reinterpret_cast<v8::Isolate*>(isolate));
-  resource->Dispose();
+  resource_->Unaccount(reinterpret_cast<v8::Isolate*>(isolate));
+  resource_->Dispose();
 }
 
 int ExternalString::ExternalPayloadSize() const {

@@ -1420,10 +1420,11 @@ TEST_F(StringsTest, SliceFromExternal) {
   if (!v8_flags.string_slices) return;
   Factory* factory = i_isolate()->factory();
   v8::HandleScope scope(v8_isolate());
-  OneByteVectorResource resource(
-      v8::base::Vector<const char>("abcdefghijklmnopqrstuvwxyz", 26));
   Handle<String> string =
-      factory->NewExternalStringFromOneByte(&resource).ToHandleChecked();
+      factory
+          ->NewExternalStringFromOneByte(
+              new StaticOneByteResource("abcdefghijklmnopqrstuvwxyz"))
+          .ToHandleChecked();
   CHECK(IsExternalString(*string));
   DirectHandle<String> slice = factory->NewSubString(string, 1, 25);
   CHECK(IsSlicedString(*slice));
@@ -1431,8 +1432,6 @@ TEST_F(StringsTest, SliceFromExternal) {
   CHECK_EQ(Cast<SlicedString>(*slice)->parent(), *string);
   CHECK(IsExternalString(Cast<SlicedString>(*slice)->parent()));
   CHECK(slice->IsFlat());
-  // This avoids the GC from trying to free stack allocated resources.
-  i::Cast<i::ExternalString>(string)->ReleaseResourceForTesting(i_isolate());
 }
 
 static void ExternalizeDuringJsonStringifyCallback(

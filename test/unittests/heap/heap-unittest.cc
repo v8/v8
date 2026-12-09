@@ -6266,13 +6266,9 @@ TEST_F(HeapTest, Regress631969) {
     marking->AdvanceForTesting(kStepSize);
   }
 
-  {
-    StaticOneByteResource external_string("12345678901234");
-    String::MakeExternal(isolate, s3, &external_string);
-    InvokeMajorGC();
-    // This avoids the GC from trying to free stack allocated resources.
-    Cast<ExternalString>(s3)->ReleaseResourceForTesting(isolate);
-  }
+  CHECK(String::MakeExternal(isolate, s3,
+                             new StaticOneByteResource("12345678901234")));
+  InvokeMajorGC();
 }
 
 TEST_F(HeapTest, ContinuousRightTrimFixedArrayInBlackArea) {

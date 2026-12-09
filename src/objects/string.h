@@ -1260,7 +1260,7 @@ class V8_EXPORT_PRIVATE ExternalStringResourceWrapper final
   // Allocates a wrapper that doesn't own a resource yet.
   static ExternalStringResourceWrapper* New(Isolate* isolate);
 
-  // Disposes the resource, if the wrapper still owns one.
+  // Disposes the resource, if one was attached.
   ~ExternalStringResourceWrapper();
 
   v8::String::ExternalStringResourceBase* resource() const { return resource_; }
@@ -1272,17 +1272,10 @@ class V8_EXPORT_PRIVATE ExternalStringResourceWrapper final
     resource_ = resource;
   }
 
-  // Gives up the ownership of the resource without disposing it.
-  v8::String::ExternalStringResourceBase* ReleaseResource() {
-    v8::String::ExternalStringResourceBase* resource = resource_;
-    resource_ = nullptr;
-    return resource;
-  }
-
   void Trace(cppgc::Visitor*) const {}
 
  private:
-  // The owned resource; null until attached and once detached or disposed.
+  // The owned resource; null until attached.
   v8::String::ExternalStringResourceBase* resource_ = nullptr;
 };
 
@@ -1328,9 +1321,6 @@ V8_OBJECT class ExternalString : public UncachedExternalString {
   // The underlying resource, or null if there is none.
   inline v8::String::ExternalStringResourceBase* resource(
       Isolate* isolate) const;
-  // Releases the ownership of the resource, if any, to the caller.
-  inline v8::String::ExternalStringResourceBase* ReleaseResourceForTesting(
-      Isolate* isolate);
   inline ExternalStringResourceWrapper* resource_wrapper(
       Isolate* isolate) const;
   // Installs the already allocated `wrapper`.

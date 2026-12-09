@@ -79,6 +79,7 @@
 #include "src/snapshot/snapshot.h"
 #include "src/snapshot/startup-deserializer.h"
 #include "src/snapshot/startup-serializer.h"
+#include "src/strings/owning-external-string-resource.h"
 #include "src/utils/allocation.h"
 #include "test/common/flag-utils.h"
 #include "test/common/version-utils.h"
@@ -3408,24 +3409,26 @@ TEST_F(SerializeTest, CodeSerializerExternalString) {
   v8::HandleScope scope(v8_isolate());
 
   // Obtain external internalized one-byte string.
-  SerializerOneByteResource one_byte_resource("one_byte", 8);
   Handle<String> one_byte_string =
       isolate->factory()->NewStringFromAsciiChecked("one_byte");
   one_byte_string = isolate->factory()->InternalizeString(one_byte_string);
-  String::MakeExternal(isolate, one_byte_string, &one_byte_resource);
+  CHECK(String::MakeExternal(
+      isolate, one_byte_string,
+      new OwningExternalOneByteStringResource(*one_byte_string)));
   CHECK(IsExternalOneByteString(*one_byte_string));
   CHECK(IsInternalizedString(*one_byte_string));
 
   // Obtain external internalized two-byte string.
-  size_t two_byte_length;
-  uint16_t* two_byte = AsciiToTwoByteString(u"two_byte 🤓", &two_byte_length);
-  SerializerTwoByteResource two_byte_resource(two_byte, two_byte_length);
+  const char16_t kTwoByte[] = u"two_byte 🤓";
+  std::vector<uint16_t> two_byte(kTwoByte, kTwoByte + arraysize(kTwoByte) - 1);
   Handle<String> two_byte_string =
       isolate->factory()
-          ->NewStringFromTwoByte(base::VectorOf(two_byte, two_byte_length))
+          ->NewStringFromTwoByte(base::VectorOf(two_byte))
           .ToHandleChecked();
   two_byte_string = isolate->factory()->InternalizeString(two_byte_string);
-  String::MakeExternal(isolate, two_byte_string, &two_byte_resource);
+  CHECK(
+      String::MakeExternal(isolate, two_byte_string,
+                           new OwningExternalStringResource(*two_byte_string)));
   CHECK(IsExternalTwoByteString(*two_byte_string));
   CHECK(IsInternalizedString(*two_byte_string));
 
@@ -3463,11 +3466,6 @@ TEST_F(SerializeTest, CodeSerializerExternalString) {
 
   CHECK_EQ(15.0, Object::NumberValue(*copy_result));
 
-  // This avoids the GC from trying to free stack allocated resources.
-  i::Cast<i::ExternalString>(one_byte_string)
-      ->ReleaseResourceForTesting(isolate);
-  i::Cast<i::ExternalString>(two_byte_string)
-      ->ReleaseResourceForTesting(isolate);
   delete cache;
 }
 
@@ -3619,9 +3617,9 @@ TEST_F(SerializeTest, CodeSerializerLargeExternalString) {
   // Create a huge external internalized string to use as variable name.
   std::string string = ConstructSource("", "abcdef", "", 999999);
   Handle<String> name = f->NewStringFromUtf8(string).ToHandleChecked();
-  SerializerOneByteResource one_byte_resource(string.data(), string.size());
   name = f->InternalizeString(name);
-  String::MakeExternal(isolate, name, &one_byte_resource);
+  CHECK(String::MakeExternal(isolate, name,
+                             new OwningExternalOneByteStringResource(string)));
   CHECK(IsExternalOneByteString(*name));
   CHECK(IsInternalizedString(*name));
   CHECK(isolate->heap()->InSpace(*name, LO_SPACE));
@@ -3661,8 +3659,6 @@ TEST_F(SerializeTest, CodeSerializerLargeExternalString) {
 
   CHECK_EQ(42.0, Object::NumberValue(*copy_result));
 
-  // This avoids the GC from trying to free stack allocated resources.
-  i::Cast<i::ExternalString>(name)->ReleaseResourceForTesting(isolate);
   delete cache;
 }
 
@@ -3681,9 +3677,10 @@ TEST_F(SerializeTest, CodeSerializerExternalScriptName) {
 
   Handle<String> source_string = f->NewStringFromUtf8(source).ToHandleChecked();
 
-  SerializerOneByteResource one_byte_resource("one_byte", 8);
   Handle<String> name =
-      f->NewExternalStringFromOneByte(&one_byte_resource).ToHandleChecked();
+      f->NewExternalStringFromOneByte(
+           new OwningExternalOneByteStringResource("one_byte"))
+          .ToHandleChecked();
   CHECK(IsExternalOneByteString(*name));
   CHECK(!IsInternalizedString(*name));
 
@@ -3713,8 +3710,6 @@ TEST_F(SerializeTest, CodeSerializerExternalScriptName) {
 
   CHECK_EQ(10.0, Object::NumberValue(*copy_result));
 
-  // This avoids the GC from trying to free stack allocated resources.
-  i::Cast<i::ExternalString>(name)->ReleaseResourceForTesting(isolate);
   delete cache;
 }
 

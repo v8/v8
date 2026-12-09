@@ -1530,12 +1530,6 @@ void ExternalString::UpdateDataCacheImpl(Isolate* isolate, Resource* resource) {
   }
 }
 
-v8::String::ExternalStringResourceBase*
-ExternalString::ReleaseResourceForTesting(Isolate* isolate) {
-  ExternalStringResourceWrapper* wrapper = resource_wrapper(isolate);
-  return wrapper ? wrapper->ReleaseResource() : nullptr;
-}
-
 const ExternalOneByteString::Resource* ExternalOneByteString::resource() const {
   return static_cast<const Resource*>(
       ExternalString::resource(Isolate::Current()));
