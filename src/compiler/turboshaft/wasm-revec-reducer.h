@@ -1279,7 +1279,7 @@ class WasmRevecReducer : public UniformReducerAdapter<WasmRevecReducer, Next> {
          idx = __ input_graph().NextIndex(idx)) {
       if (visited.contains(idx)) {
         DCHECK(!__ input_graph().Get(idx).template Is<PhiOp>());
-        __ template VisitOpAndUpdateMapping<false>(idx, current_input_block);
+        __ InlineOp(idx, current_input_block);
       }
     }
 

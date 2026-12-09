@@ -262,7 +262,7 @@ class RandomRescheduler : public Assembler<ReschedulingReducer, GraphVisitor> {
     CHECK(terminator.IsBlockTerminator());
     OpIndex terminator_index = graph_.Index(terminator);
     CHECK_EQ(op_states_[terminator_index], OpState::kFixed);
-    VisitBlockTerminator<false>(terminator, input_block);
+    VisitBlockTerminator(terminator, input_block);
     op_states_[terminator_index] = OpState::kScheduled;
 
     if V8_UNLIKELY (trace_scheduling_) {
@@ -280,7 +280,7 @@ class RandomRescheduler : public Assembler<ReschedulingReducer, GraphVisitor> {
       CHECK(graph_.Get(index).Is<DidntThrowOp>());
       return true;
     }
-    return Base::VisitOpAndUpdateMapping<false>(index, input_block);
+    return Base::VisitOpAndUpdateMapping(index, input_block);
   }
 
   OpIndex PickNextOperation() {
