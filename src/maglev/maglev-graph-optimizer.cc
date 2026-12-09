@@ -1940,8 +1940,13 @@ ProcessResult MaglevGraphOptimizer::VisitConstruct(
 
 ProcessResult MaglevGraphOptimizer::VisitCheckConstructResult(
     CheckConstructResult* node, const ProcessingState& state) {
-  // TODO(b/424157317): Consider optimizing other cases, too.
-  if (node->ConstructResultInput().node()->IsUndefinedValue()) {
+  ValueNode* construct_result = node->ConstructResultInput().node();
+  NodeType type = reducer_.GetType(construct_result);
+  if (IsEmptyNodeType(type)) return AbortAndTruncate();
+  if (NodeTypeIs(type, NodeType::kJSReceiver, NodeTypeIsVariant::kDefault)) {
+    return ReplaceWith(construct_result);
+  }
+  if (!NodeTypeCanBe(type, NodeType::kJSReceiver)) {
     return ReplaceWith(node->ImplicitReceiverInput().node());
   }
   return ProcessResult::kContinue;
@@ -1949,7 +1954,15 @@ ProcessResult MaglevGraphOptimizer::VisitCheckConstructResult(
 
 ProcessResult MaglevGraphOptimizer::VisitCheckDerivedConstructResult(
     CheckDerivedConstructResult* node, const ProcessingState& state) {
-  // TODO(b/424157317): Optimize.
+  ValueNode* construct_result = node->ConstructResultInput().node();
+  NodeType type = reducer_.GetType(construct_result);
+  if (IsEmptyNodeType(type)) return AbortAndTruncate();
+  if (NodeTypeIs(type, NodeType::kJSReceiver, NodeTypeIsVariant::kDefault)) {
+    return ReplaceWith(construct_result);
+  }
+  if (!NodeTypeCanBe(type, NodeType::kJSReceiver)) {
+    return ThrowAndTruncate(Throw::kThrowConstructorReturnedNonObject);
+  }
   return ProcessResult::kContinue;
 }
 
@@ -4320,10 +4333,14 @@ ProcessResult MaglevGraphOptimizer::VisitBranchIfTypeOf(
 
 ProcessResult MaglevGraphOptimizer::VisitBranchIfJSReceiver(
     BranchIfJSReceiver* node, const ProcessingState& state) {
-  ValueNode* input = node->input_node(0);
-  if (auto cst = reducer_.TryGetConstant<HeapObject>(input)) {
-    bool match = cst->map(broker()).IsJSReceiverMap();
-    FoldBranch(state.block(), node, match);
+  NodeType type = reducer_.GetType(node->input_node(0));
+  if (IsEmptyNodeType(type)) return AbortBlock(state.block());
+  if (NodeTypeIs(type, NodeType::kJSReceiver, NodeTypeIsVariant::kDefault)) {
+    FoldBranch(state.block(), node, true);
+    return ProcessResult::kRevisit;
+  }
+  if (!NodeTypeCanBe(type, NodeType::kJSReceiver)) {
+    FoldBranch(state.block(), node, false);
     return ProcessResult::kRevisit;
   }
   return ProcessResult::kContinue;
