@@ -49,6 +49,7 @@
 #include "src/compiler/turboshaft/variable-reducer.h"
 #include "src/compiler/write-barrier-kind.h"
 #include "src/deoptimizer/deoptimize-reason.h"
+#include "src/deoptimizer/translated-state.h"
 #include "src/handles/global-handles-inl.h"
 #include "src/handles/handles.h"
 #include "src/interpreter/bytecode-register.h"

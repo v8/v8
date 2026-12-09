@@ -11,6 +11,7 @@
 #include "src/base/string-format.h"
 #include "src/base/synchronization-point-support.h"
 #include "src/codegen/optimized-compilation-info.h"
+#include "src/compiler/backend/code-generator.h"
 #include "src/compiler/backend/register-allocator-verifier.h"
 #include "src/compiler/basic-block-call-graph-profiler.h"
 #include "src/compiler/pipeline-statistics.h"
@@ -36,6 +37,7 @@
 #include "src/compiler/turboshaft/turbolev-graph-builder.h"
 #include "src/compiler/turboshaft/type-assertions-phase.h"
 #include "src/compiler/turboshaft/typed-optimizations-phase.h"
+#include "src/diagnostics/code-tracer.h"
 
 #if V8_ENABLE_WEBASSEMBLY
 #include "src/compiler/turboshaft/wasm-gc-optimize-phase.h"

@@ -11,6 +11,7 @@
 #include "src/base/logging.h"
 #include "src/base/synchronization-point-support.h"
 #include "src/compiler/js-heap-broker.h"
+#include "src/compiler/node-origin-table.h"
 #include "src/compiler/pipeline-statistics.h"
 #include "src/flags/flags.h"
 #include "src/heap/read-only-heap.h"
