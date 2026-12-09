@@ -2987,7 +2987,7 @@ Tagged<Object> Isolate::UnwindAndFindHandler() {
         handler_sp != kNullAddress ? handler_sp : handler_fp;
     if (!IsOnCentralStack(stack_address)) {
       thread_local_top()->is_on_central_stack_flag_ = false;
-      iter.wasm_stack()->ShrinkTo(stack_address);
+      iter.wasm_stack()->ShrinkTo(stack_address, &stack_pool_);
       uintptr_t limit =
           reinterpret_cast<uintptr_t>(iter.wasm_stack()->jslimit());
       stack_guard()->SetStackLimitForStackSwitching(limit);
@@ -4674,7 +4674,7 @@ void Isolate::RetireWasmStack(wasm::StackMemory* stack) {
   for (size_t i = 0; i < wasm_stacks().size(); ++i) {
     SLOW_DCHECK(wasm_stacks()[i]->index() == i);
   }
-  stack_pool().Add(std::move(stack_ptr));
+  wasm::StackMemory::ReleaseToPool(std::move(stack_ptr), &stack_pool());
 }
 
 wasm::WasmOrphanedGlobalHandle* Isolate::NewWasmOrphanedGlobalHandle() {

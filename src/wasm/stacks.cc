@@ -91,17 +91,20 @@ StackMemory::~StackMemory() {
 }
 
 void* StackMemory::jslimit() const {
+  DCHECK_IMPLIES(owned_, active_segment_ != nullptr);
   return (active_segment_ ? active_segment_->limit_ : limit_) +
          (owned_ ? StackMemory::JSGrowableStackLimitMarginKB() * KB
                  : SimulatorStack::JSStackLimitMargin());
 }
 
-namespace {
-size_t DefaultInitialStackSize(size_t page_size) {
+// static
+size_t StackPool::initial_segment_size() {
   size_t kJsStackSizeKB = v8_flags.wasm_stack_switching_stack_size;
   // v8_flags.stack_size is a size of the central stack and maximum
   // size of a secondary stack to grow.
   const size_t size_limit = v8_flags.stack_size;
+  PageAllocator* allocator = GetPlatformPageAllocator();
+  const size_t page_size = allocator->AllocatePageSize();
   size_t initial_size =
       std::min<size_t>(
           size_limit,
@@ -110,34 +113,49 @@ size_t DefaultInitialStackSize(size_t page_size) {
   DCHECK_GT(initial_size, 0);
   return RoundUp(initial_size, page_size);
 }
-}  // namespace
 
-StackMemory::StackMemory()
-    : StackMemory(DefaultInitialStackSize(
-          GetPlatformPageAllocator()->AllocatePageSize())) {}
-
-StackMemory::StackMemory(size_t initial_size) : owned_(true) {
-  static std::atomic<int> next_id(1);
-  id_ = next_id.fetch_add(1);
+// static
+size_t StackPool::grown_segment_size() {
+  const size_t margin = StackMemory::JSGrowableStackLimitMarginKB() * KB;
   PageAllocator* allocator = GetPlatformPageAllocator();
-  auto page_size = allocator->AllocatePageSize();
-  DCHECK_GE(initial_size, page_size);
-  DCHECK_EQ(initial_size % page_size, 0);
-  first_segment_ = new StackSegment(initial_size / page_size);
+  const size_t page_size = allocator->AllocatePageSize();
+  const size_t max_size =
+      RoundUp(static_cast<size_t>(v8_flags.stack_size) * KB, page_size);
+  // Return 0 if --stack-size leaves no usable space above the growable-stack
+  // margin or does not exceed initial_segment_size().
+  if (max_size <= margin || max_size <= initial_segment_size()) {
+    return 0;
+  }
+  return max_size;
+}
+
+// static
+std::unique_ptr<StackMemory> StackMemory::New(StackPool* pool,
+                                              size_t min_usable_size) {
+  std::unique_ptr<StackSegment> segment =
+      pool->GetOrAllocateInitial(min_usable_size);
+  if (!segment) return nullptr;
+  return std::unique_ptr<StackMemory>(new StackMemory(std::move(segment)));
+}
+
+StackMemory::StackMemory(std::unique_ptr<StackSegment> first_segment)
+    : limit_(nullptr), size_(0), owned_(true) {
+  DCHECK_NOT_NULL(first_segment);
+  first_segment_ = first_segment.release();
   active_segment_ = first_segment_;
-  size_ = first_segment_->size_;
-  limit_ = first_segment_->limit_;
-  if (v8_flags.trace_wasm_stack_switching) {
-    PrintF("Allocate stack #%d (limit: %p, base: %p, size: %zu)\n", id_, limit_,
-           limit_ + size_, size_);
+  if (V8_UNLIKELY(v8_flags.trace_wasm_stack_switching)) {
+    static std::atomic<int> next_id(1);
+    id_ = next_id.fetch_add(1, std::memory_order_relaxed);
+    PrintF("Allocate stack #%d (limit: %p, base: %p, size: %zu)\n", id_,
+           first_segment_->limit_,
+           first_segment_->limit_ + first_segment_->size_,
+           first_segment_->size_);
   }
 }
 
 // Overload to represent a view of the libc stack.
 StackMemory::StackMemory(uint8_t* limit, size_t size)
-    : limit_(limit), size_(size), owned_(false) {
-  id_ = 0;
-}
+    : limit_(limit), size_(size), owned_(false) {}
 
 StackMemory::StackSegment::StackSegment(size_t pages) {
   DCHECK_GE(pages, 1);
@@ -167,9 +185,7 @@ StackMemory::StackSegment::StackSegment(size_t pages) {
 StackMemory::StackSegment::~StackSegment() {
   PageAllocator* allocator = GetPlatformPageAllocator();
   size_t page_size = allocator->AllocatePageSize();
-  // Stacks are retired while still running on them, which is why
-  // {StackPool::Add} defers their destruction. They must never be destroyed
-  // while in use.
+  // Segments must never be destroyed while still in use.
 #ifdef DEBUG
   Address current_sp = GetCurrentStackPosition();
   DCHECK(current_sp < reinterpret_cast<Address>(limit_) ||
@@ -253,44 +269,35 @@ void StackMemory::Iterate(v8::internal::RootVisitor* v, Isolate* isolate,
   }
 }
 
-bool StackMemory::Grow(Address parent_frame_fp, size_t min_size) {
+bool StackMemory::Grow(Address parent_frame_fp, size_t min_size,
+                       StackPool* pool) {
   DCHECK(owned_);
-  while (V8_UNLIKELY(active_segment_->next_segment_ != nullptr &&
-                     active_segment_->next_segment_->size_ < min_size)) {
-    // If the next segment is too small to fit the evicted frame, remove it.
-    StackSegment* to_delete = active_segment_->next_segment_;
-    active_segment_->next_segment_ =
-        active_segment_->next_segment_->next_segment_;
-    if (active_segment_->next_segment_ != nullptr) {
-      active_segment_->next_segment_->prev_segment_ = active_segment_;
+  DCHECK_NULL(active_segment_->next_segment_);
+  // Each stack has at most two segments, corresponding to two sizes:
+  // an initial stack size (--wasm-stack-switching-stack-size) and at most one
+  // grown segment bringing total capacity up to the standard stack size
+  // (--stack-size).
+  if (active_segment_ != first_segment_) {
+    if (v8_flags.trace_wasm_stack_switching) {
+      PrintF("Stack #%d reached the 2-segment grow limit\n", id_);
     }
-    delete to_delete;
+    return false;
   }
-  if (active_segment_->next_segment_ != nullptr) {
-    active_segment_ = active_segment_->next_segment_;
-  } else {
-    PageAllocator* allocator = GetPlatformPageAllocator();
-    auto page_size = allocator->AllocatePageSize();
-    const size_t size_limit = RoundUp(v8_flags.stack_size * KB, page_size);
-    DCHECK_GE(size_limit, size_);
-    size_t room_to_grow = RoundDown(size_limit - size_, page_size);
-    min_size = RoundUp(min_size, page_size);
-    if (room_to_grow < min_size) {
-      if (v8_flags.trace_wasm_stack_switching) {
-        PrintF("Stack #%d reached the grow limit %zu bytes\n", id_, size_limit);
-      }
-      return false;
+  const size_t grown_size = pool->grown_segment_size();
+  if (grown_size == 0 || first_segment_->size_ >= grown_size ||
+      min_size > grown_size) {
+    if (v8_flags.trace_wasm_stack_switching) {
+      PrintF("Stack #%d cannot grow by %zu bytes (grown segment size: %zu)\n",
+             id_, min_size, grown_size);
     }
-    size_t new_size =
-        std::clamp(2 * active_segment_->size_, min_size, room_to_grow);
-    DCHECK_EQ(new_size % page_size, 0);
-    auto new_segment = new StackSegment(new_size / page_size);
-    new_segment->prev_segment_ = active_segment_;
-    active_segment_->next_segment_ = new_segment;
-    active_segment_ = new_segment;
+    return false;
   }
+  StackSegment* new_segment = pool->GetOrAllocateGrown().release();
+  DCHECK_EQ(new_segment->size_, grown_size);
+  new_segment->prev_segment_ = active_segment_;
+  active_segment_->next_segment_ = new_segment;
+  active_segment_ = new_segment;
   active_segment_->parent_frame_fp = parent_frame_fp;
-  size_ += active_segment_->size_;
   if (v8_flags.trace_wasm_stack_switching) {
     PrintF("Grow stack #%d by %zu bytes (limit: %p, base: %p)\n", id_,
            active_segment_->size_, active_segment_->limit_,
@@ -300,13 +307,26 @@ bool StackMemory::Grow(Address parent_frame_fp, size_t min_size) {
   return true;
 }
 
-Address StackMemory::ShrinkSegment() {
+Address StackMemory::ShrinkSegment(StackPool* pool,
+                                   bool update_thread_stack_bounds) {
   DCHECK(owned_);
-  DCHECK_NE(active_segment_->prev_segment_, nullptr);
+  DCHECK_EQ(active_segment_->prev_segment_, first_segment_);
+  DCHECK_NULL(active_segment_->next_segment_);
+#ifdef DEBUG
+  Address current_sp = GetCurrentStackPosition();
+  DCHECK(current_sp < reinterpret_cast<Address>(active_segment_->limit_) ||
+         current_sp >= active_segment_->base());
+#endif
   Address parent_frame_fp = active_segment_->parent_frame_fp;
-  size_ -= active_segment_->size_;
-  active_segment_->parent_frame_fp = 0;
+  std::unique_ptr<StackSegment> to_release(active_segment_);
   active_segment_ = active_segment_->prev_segment_;
+  active_segment_->next_segment_ = nullptr;
+  if (update_thread_stack_bounds) {
+    // Update Windows TEB bounds to the parent segment before calling OS/CRT
+    // functions (VirtualFree in ~StackSegment or PrintF).
+    SetCurrentThreadStackBounds();
+  }
+  pool->Add(std::move(to_release));
   if (v8_flags.trace_wasm_stack_switching) {
     PrintF("Shrink stack #%d (limit: %p, base: %p)\n", id_,
            active_segment_->limit_,
@@ -315,13 +335,11 @@ Address StackMemory::ShrinkSegment() {
   return parent_frame_fp;
 }
 
-Address StackMemory::Shrink() {
-  Address parent_frame_fp = ShrinkSegment();
-  SetCurrentThreadStackBounds();
-  return parent_frame_fp;
+Address StackMemory::Shrink(StackPool* pool) {
+  return ShrinkSegment(pool, /*update_thread_stack_bounds=*/true);
 }
 
-void StackMemory::ShrinkTo(Address stack_address) {
+void StackMemory::ShrinkTo(Address stack_address, StackPool* pool) {
   DCHECK(owned_);
   DCHECK_NOT_NULL(active_segment_);
   while (active_segment_) {
@@ -329,7 +347,7 @@ void StackMemory::ShrinkTo(Address stack_address) {
         stack_address >= reinterpret_cast<Address>(active_segment_->limit_)) {
       return;
     }
-    ShrinkSegment();
+    ShrinkSegment(pool, /*update_thread_stack_bounds=*/false);
   }
   UNREACHABLE();
 }
@@ -369,91 +387,122 @@ void StackMemory::RestoreCentralStackBounds() {
 }
 #endif  // V8_OS_WIN && !defined(USE_SIMULATOR)
 
-void StackMemory::Reset() {
-  active_segment_ = first_segment_;
-  size_ = active_segment_->size_;
-  clear_stack_switch_info();
-  current_cont_ = {};
-  stack_obj_ = {};
-  func_ref_ = {};
-  arg_buffer_ = kNullAddress;
-  num_bound_args_ = 0;
-  param_types_ = {};
-  signature_id_ = CanonicalTypeIndex{kInvalidCanonicalIndex};
-  wasm_code_ = nullptr;
-  contains_only_old_pointers_ = false;
+// static
+void StackMemory::ReleaseToPool(std::unique_ptr<StackMemory> stack,
+                                StackPool* pool) {
+  DCHECK_NOT_NULL(stack);
+  DCHECK(stack->owned_);
+  StackSegment* initial = stack->first_segment_;
+  DCHECK_NOT_NULL(initial);
+  stack->first_segment_ = nullptr;
+  stack->active_segment_ = nullptr;
+  StackSegment* grown = initial->next_segment_;
+  pool->Add(std::unique_ptr<StackSegment>(initial));
+  if (grown != nullptr) {
+    DCHECK_NULL(grown->next_segment_);
+    pool->Add(std::unique_ptr<StackSegment>(grown));
+  }
 }
 
-std::unique_ptr<StackMemory> StackPool::GetOrAllocate(size_t min_usable_size) {
-  for (auto& stack : deferred_free_) {
-    size_ -= stack->allocated_size();
-  }
-  deferred_free_.clear();
-  while (v8_flags.wasm_stack_pool_capacity_mb >= 0 &&
-         size_ >
-             static_cast<size_t>(v8_flags.wasm_stack_pool_capacity_mb) * MB) {
-    size_ -= freelist_.back()->allocated_size();
-    freelist_.pop_back();
-  }
-  size_t page_size = GetPlatformPageAllocator()->AllocatePageSize();
-  size_t default_size = DefaultInitialStackSize(page_size);
-  size_t max_size =
-      v8_flags.wasm_growable_stacks
-          ? RoundUp(static_cast<size_t>(v8_flags.stack_size) * KB, page_size)
-          : default_size;
-  size_t required_size = default_size;
-  if (min_usable_size > 0) {
-    size_t overhead =
-        StackMemory::kStackBaseSafetyOffset +
-        static_cast<size_t>(StackMemory::JSGrowableStackLimitMarginKB()) * KB;
-    if (min_usable_size > max_size || overhead > max_size - min_usable_size) {
-      return nullptr;
+std::unique_ptr<StackMemory::StackSegment> StackPool::GetOrAllocateFrom(
+    std::vector<std::unique_ptr<StackMemory::StackSegment>>& freelist,
+    size_t segment_size) {
+  std::unique_ptr<StackMemory::StackSegment> segment;
+  while (!freelist.empty()) {
+    std::unique_ptr<StackMemory::StackSegment> candidate =
+        std::move(freelist.back());
+    freelist.pop_back();
+    size_ -= candidate->size();
+    if (candidate->size() == segment_size) {
+      segment = std::move(candidate);
+      break;
     }
-    required_size =
-        std::max(default_size, RoundUp(min_usable_size + overhead, page_size));
   }
-  std::unique_ptr<StackMemory> stack;
-  if (required_size == default_size && !freelist_.empty()) {
-    stack = std::move(freelist_.back());
-    freelist_.pop_back();
-    size_ -= stack->allocated_size();
-    DCHECK_GE(stack->first_segment_->size(), required_size);
-    DCHECK_LE(stack->first_segment_->size(), max_size);
-  } else {
-    stack = std::unique_ptr<StackMemory>(new StackMemory(required_size));
+  if (!segment) {
+    PageAllocator* allocator = GetPlatformPageAllocator();
+    const size_t page_size = allocator->AllocatePageSize();
+    segment.reset(new StackMemory::StackSegment(segment_size / page_size));
   }
 #if DEBUG
   constexpr uint8_t kZapValue = 0xab;
-  stack->FillWith(kZapValue);
+  segment->FillWith(kZapValue);
 #endif
-  return stack;
+  return segment;
 }
 
-void StackPool::Add(std::unique_ptr<StackMemory> stack) {
-  // Add the stack to the pool regardless of kMaxSize, because the stack might
-  // still be in use by the unwinder.
-  // Shrink the freelist and free deferred oversized stacks lazily when we get
-  // the next stack instead.
-  size_ += stack->allocated_size();
-  stack->Reset();
-  size_t default_size =
-      DefaultInitialStackSize(GetPlatformPageAllocator()->AllocatePageSize());
-  if (stack->first_segment_->size() > default_size) {
-    deferred_free_.push_back(std::move(stack));
-  } else {
-    freelist_.push_back(std::move(stack));
+std::unique_ptr<StackMemory::StackSegment> StackPool::GetOrAllocateInitial(
+    size_t min_usable_size) {
+  const size_t initial_size = initial_segment_size();
+  if (min_usable_size == 0) {
+    return GetOrAllocateFrom(initial_freelist_, initial_size);
   }
+  const size_t overhead =
+      StackMemory::kStackBaseSafetyOffset +
+      static_cast<size_t>(StackMemory::JSGrowableStackLimitMarginKB()) * KB;
+  if (min_usable_size <= initial_size &&
+      overhead <= initial_size - min_usable_size) {
+    return GetOrAllocateFrom(initial_freelist_, initial_size);
+  }
+  if (!v8_flags.wasm_growable_stacks) return nullptr;
+  const size_t grown_size = grown_segment_size();
+  if (min_usable_size > grown_size || overhead > grown_size - min_usable_size) {
+    return nullptr;
+  }
+  return GetOrAllocateFrom(grown_freelist_, grown_size);
+}
+
+std::unique_ptr<StackMemory::StackSegment> StackPool::GetOrAllocateGrown() {
+  return GetOrAllocateFrom(grown_freelist_, grown_segment_size());
+}
+
+void StackPool::AddTo(
+    std::vector<std::unique_ptr<StackMemory::StackSegment>>& freelist,
+    std::unique_ptr<StackMemory::StackSegment> segment, size_t expected_size) {
+  DCHECK_EQ(segment->size(), expected_size);
+#ifdef DEBUG
+  Address current_sp = GetCurrentStackPosition();
+  DCHECK(current_sp < reinterpret_cast<Address>(segment->limit_) ||
+         current_sp >= segment->base());
+#endif
+  if (v8_flags.wasm_stack_pool_capacity_mb >= 0) {
+    const size_t capacity =
+        static_cast<size_t>(v8_flags.wasm_stack_pool_capacity_mb) * MB;
+    if (segment->size() > capacity) return;
+    // Avoid starving an empty freelist when the other freelist holds the
+    // budget.
+    auto& other =
+        (&freelist == &initial_freelist_) ? grown_freelist_ : initial_freelist_;
+    while (size_ + segment->size() > capacity && freelist.empty() &&
+           !other.empty()) {
+      size_ -= other.back()->size();
+      other.pop_back();
+    }
+    if (size_ + segment->size() > capacity) return;
+  }
+  segment->Reset();
+  size_ += segment->size();
+  freelist.push_back(std::move(segment));
+}
+
+void StackPool::Add(std::unique_ptr<StackMemory::StackSegment> segment) {
+  const size_t size = segment->size();
+  if (size == initial_segment_size()) {
+    AddTo(initial_freelist_, std::move(segment), size);
+  } else if (size == grown_segment_size()) {
+    AddTo(grown_freelist_, std::move(segment), size);
+  }
+  // Stale-sized segments (e.g. after flag changes) are freed immediately.
 }
 
 void StackPool::ReleaseFinishedStacks() {
   size_ = 0;
-  freelist_.clear();
-  deferred_free_.clear();
+  initial_freelist_.clear();
+  grown_freelist_.clear();
 }
 
 size_t StackPool::Size() const {
-  return (freelist_.size() + deferred_free_.size()) *
-             sizeof(decltype(freelist_)::value_type) +
+  return (initial_freelist_.size() + grown_freelist_.size()) *
+             sizeof(decltype(initial_freelist_)::value_type) +
          size_;
 }
 

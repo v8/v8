@@ -4231,17 +4231,33 @@ class TurboshaftGraphBuildingInterface
 
     V<WordPtr> active_stack =
         __ LoadIsolateField<IsolateFieldId::kActiveStack>();
+    const FunctionSig* sig =
+        decoder->module_->signature(imm.cont_type->contfun_typeindex());
+    auto [return_size, return_alignment] =
+        GetBufferSizeAndAlignmentFor(sig->returns());
+    V<WordPtr> result_buffer =
+        return_size == 0
+            ? __ IntPtrConstant(0)
+            : __ StackSlot(return_size,
+                           std::max(2 * kSystemPointerSize, return_alignment));
     V<WordPtr> wasm_code = __ RelocatableWasmCodePointer();
+    // Repurpose the parent's arg_buffer_ slot to hold the return result buffer
+    // while resuming a child stack. Safe for IterateWasmFXRoots because
+    // num_bound_args_ is always 0 on active/inactive stacks, and cleared on
+    // return/suspend.
 #if V8_ENABLE_SANDBOX_HARDWARE_SUPPORT
     // We don't have write access to the stack metadata from generated code, so
     // perform the write from an external C call.
-    auto csig = FixedSizeSignature<MachineType>::Params(MachineType::Pointer(),
-                                                        MachineType::Pointer());
-    __ CallC(&csig, ExternalReference::wasmfx_set_wasm_code(),
-             {active_stack, wasm_code});
+    auto csig = FixedSizeSignature<MachineType>::Params(
+        MachineType::Pointer(), MachineType::Pointer(), MachineType::UintPtr());
+    __ CallC(&csig, ExternalReference::wasmfx_set_resume_info(),
+             {active_stack, wasm_code, result_buffer});
 #else
     __ StoreOffHeap(active_stack, wasm_code, MemoryRepresentation::UintPtr(),
                     wasm::StackMemory::wasm_code_offset());
+    __ StoreOffHeap(active_stack, result_buffer,
+                    MemoryRepresentation::UintPtr(),
+                    wasm::StackMemory::arg_buffer_offset());
 #endif
 
     base::Vector<compiler::turboshaft::EffectHandler> asm_handlers =

@@ -723,20 +723,26 @@ void WasmWrapperTSGraphBuilder<Assembler>::BuildWasmStackEntryWrapper() {
   BuildCallWasmFromWrapper(__ phase_zone(), sig_, target, args, returns, {},
                            compiler::LazyDeoptOnThrow{false});
 
-  auto [size, alignment] = GetBufferSizeAndAlignmentFor(sig_->returns());
-  // The stack is not freed immediately on return, so the pointer stays valid
-  // until its use in the parent stack.
-  OpIndex result_buffer =
-      __ StackSlot(size, std::max(2 * kSystemPointerSize, alignment));
-  IterateWasmFXArgBuffer(sig_->returns(), [&](size_t index, int offset) {
-    CanonicalValueType type = sig_->GetReturn(index);
-    // On-stack refs are uncompressed.
-    MemoryRepresentation rep =
-        type.is_ref()
-            ? MemoryRepresentation::AnyUncompressedTagged()
-            : MemoryRepresentation::FromMachineType(type.machine_type());
-    __ StoreOffHeap(result_buffer, returns[index], rep, offset);
-  });
+  V<WordPtr> result_buffer = __ IntPtrConstant(0);
+  if (sig_->return_count() > 0) {
+    V<WordPtr> active_stack =
+        __ template LoadIsolateField<IsolateFieldId::kActiveStack>();
+    V<WordPtr> parent_stack =
+        __ Load(active_stack, LoadOp::Kind::RawAligned(),
+                MemoryRepresentation::UintPtr(), wasm::kStackParentOffset);
+    result_buffer = __ Load(parent_stack, LoadOp::Kind::RawAligned(),
+                            MemoryRepresentation::UintPtr(),
+                            wasm::StackMemory::arg_buffer_offset());
+    IterateWasmFXArgBuffer(sig_->returns(), [&](size_t index, int offset) {
+      CanonicalValueType type = sig_->GetReturn(index);
+      // On-stack refs are uncompressed.
+      MemoryRepresentation rep =
+          type.is_ref()
+              ? MemoryRepresentation::AnyUncompressedTagged()
+              : MemoryRepresentation::FromMachineType(type.machine_type());
+      __ StoreOffHeap(result_buffer, returns[index], rep, offset);
+    });
+  }
 
   CallBuiltin<WasmFXReturnDescriptor>(Builtin::kWasmFXReturn,
                                       Operator::kNoProperties, result_buffer);

@@ -643,3 +643,113 @@ function growAndShrinkTwice(
   }
   assertTrue(recurseNearLimit(0).length > 0);
 })();
+
+(function TestSegmentPoolReuseFromDeepToManyShallow() {
+  print(arguments.callee.name);
+  const builder = new WasmModuleBuilder();
+  const async_import = builder.addImport('m', 'async_import', kSig_i_i);
+
+  const deep = builder.addFunction('deep', kSig_i_i);
+  deep.addBody([
+    ...addActiveLocals(deep, 1, 200),
+    kExprLocalGet, 0,
+    kExprI32Eqz,
+    kExprIf, kWasmI32,
+      kExprI32Const, 0,
+      kExprCallFunction, async_import,
+    kExprElse,
+      kExprLocalGet, 0,
+      kExprI32Const, 1,
+      kExprI32Sub,
+      kExprCallFunction, deep.index,
+      kExprI32Const, 1,
+      kExprI32Add,
+    kExprEnd,
+  ]).exportFunc();
+
+  const shallow = builder.addFunction('shallow', kSig_i_i);
+  shallow.addBody([
+    kExprLocalGet, 0,
+    kExprCallFunction, async_import,
+  ]).exportFunc();
+
+  const suspending_import = new WebAssembly.Suspending(async (x) => x + 10);
+  const instance = builder.instantiate({m: {async_import: suspending_import}});
+  const promising_deep = WebAssembly.promising(instance.exports.deep);
+  const promising_shallow = WebAssembly.promising(instance.exports.shallow);
+
+  assertPromiseResult((async () => {
+    // Grow a deep stack into the grown segment pool, shrink, and retire it.
+    const deep_res = await promising_deep(30);
+    assertEquals(40, deep_res);
+    // Launch concurrent suspended shallow stacks and another deep stack to
+    // exercise both the initial and grown segment pools.
+    const promises = [];
+    for (let i = 0; i < 20; ++i) {
+      promises.push(promising_shallow(i));
+    }
+    promises.push(promising_deep(30));
+    const results = await Promise.all(promises);
+    for (let i = 0; i < 20; ++i) {
+      assertEquals(i + 10, results[i]);
+    }
+    assertEquals(40, results[20]);
+  })());
+})();
+
+(function TestRepeatedGrowAndShrinkWithLargeFrame() {
+  print(arguments.callee.name);
+  const builder = new WasmModuleBuilder();
+
+  const huge_frame = builder.addFunction('huge_frame', kSig_i_i);
+  huge_frame.addBody([
+    ...addActiveLocals(huge_frame, 1, 8000),
+    kExprLocalGet, 0,
+  ]).exportFunc();
+
+  const recurse = builder.addFunction('recurse', kSig_i_i);
+  recurse.addBody([
+    ...addActiveLocals(recurse, 1, 200),
+    kExprLocalGet, 0,
+    kExprI32Eqz,
+    kExprIf, kWasmI32,
+      kExprI32Const, 1,
+      kExprCallFunction, huge_frame.index,
+    kExprElse,
+      kExprLocalGet, 0,
+      kExprI32Const, 1,
+      kExprI32Sub,
+      kExprCallFunction, recurse.index,
+      kExprI32Const, 1,
+      kExprI32Add,
+    kExprEnd,
+  ]).exportFunc();
+
+  // First grow and shrink via `recurse`, returning the grown segment to
+  // `StackPool`, then call `huge_frame` on the same stack to reuse that grown
+  // segment.
+  const recurse_then_huge =
+      builder.addFunction('recurse_then_huge', kSig_i_i);
+  recurse_then_huge.addBody([
+    kExprLocalGet, 0,
+    kExprCallFunction, recurse.index,
+    kExprCallFunction, huge_frame.index,
+  ]).exportFunc();
+
+  const instance = builder.instantiate();
+  const promising_huge = WebAssembly.promising(instance.exports.huge_frame);
+  const promising_recurse = WebAssembly.promising(instance.exports.recurse);
+  const promising_recurse_then_huge =
+      WebAssembly.promising(instance.exports.recurse_then_huge);
+
+  assertPromiseResult((async () => {
+    for (let i = 0; i < 3; ++i) {
+      assertEquals(7, await promising_huge(7));
+      assertEquals(16, await promising_recurse(15));
+      assertEquals(16, await promising_recurse_then_huge(15));
+      if (i === 1) {
+        gc({type: 'major', execution: 'sync', flavor: 'last-resort'});
+      }
+    }
+  })());
+})();

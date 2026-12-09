@@ -5685,8 +5685,10 @@ TEST_F(CpuProfilerTest, WasmSecondaryStackSampleBounds) {
   LocalContext env;
   Isolate* isolate = i_isolate();
 
-  std::unique_ptr<wasm::StackMemory> stack_a = wasm::StackMemory::New();
-  std::unique_ptr<wasm::StackMemory> stack_b = wasm::StackMemory::New();
+  std::unique_ptr<wasm::StackMemory> stack_a =
+      wasm::StackMemory::New(&isolate->stack_pool());
+  std::unique_ptr<wasm::StackMemory> stack_b =
+      wasm::StackMemory::New(&isolate->stack_pool());
   wasm::StackMemory* low_stack =
       stack_a->limit() < stack_b->limit() ? stack_a.get() : stack_b.get();
   wasm::StackMemory* high_stack =
@@ -5700,7 +5702,7 @@ TEST_F(CpuProfilerTest, WasmSecondaryStackSampleBounds) {
   std::unique_ptr<wasm::StackMemory> fallback_parent;
   wasm::StackMemory* parent_stack = isolate->isolate_data()->active_stack();
   if (parent_stack == nullptr) {
-    fallback_parent = wasm::StackMemory::New();
+    fallback_parent = wasm::StackMemory::New(&isolate->stack_pool());
     parent_stack = fallback_parent.get();
   }
 
