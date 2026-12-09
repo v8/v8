@@ -90,6 +90,7 @@ d8.file.execute('test/mjsunit/wasm/wasm-module-builder.js');
   }
 
   const total = kThreads * kIterations;
-  assertEquals(total, new Int32Array(memory.buffer)[0]);
-  assertEquals(BigInt(total), new BigInt64Array(memory.buffer)[1]);
+  const dv = new DataView(memory.buffer);
+  assertEquals(total, dv.getInt32(0, true));
+  assertEquals(BigInt(total), dv.getBigInt64(8, true));
 })();
