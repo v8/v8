@@ -106,7 +106,10 @@ class MarkingVisitorBase : public ConcurrentHeapVisitor<ConcreteVisitor> {
 
   // ObjectVisitor overrides.
   void VisitMapPointer(Tagged<HeapObject> host) final {
-    Tagged<Map> map = host->map();
+    VisitMapPointerWithMap(host, host->map());
+  }
+  V8_INLINE void VisitMapPointerWithMap(Tagged<HeapObject> host,
+                                        Tagged<Map> map) {
     ProcessStrongHeapObject(host, host->map_slot(), map);
   }
   V8_INLINE void VisitPointer(Tagged<HeapObject> host, ObjectSlot p) final {

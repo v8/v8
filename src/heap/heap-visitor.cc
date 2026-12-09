@@ -4,6 +4,7 @@
 
 #include "src/heap/heap-visitor.h"
 
+#include "src/execution/isolate-utils-inl.h"
 #include "src/heap/heap-inl.h"
 #include "src/heap/heap-visitor-inl.h"
 #include "src/heap/mark-compact-inl.h"
@@ -14,6 +15,20 @@
 
 namespace v8 {
 namespace internal {
+
+void FatalVisitorFallthrough(Tagged<HeapObject> object, Tagged<Map> map,
+                             VisitorId visitor_id) {
+  // Add some debugging information before crashing.
+  Isolate* isolate;
+  if (GetIsolateFromHeapObject(object, &isolate)) {
+    isolate->PushParamsAndDie(
+        "unknown visitor id in heap object iteration",
+        reinterpret_cast<void*>(object.ptr()),
+        reinterpret_cast<void*>(map.ptr()),
+        reinterpret_cast<void*>(static_cast<intptr_t>(visitor_id)));
+  }
+  UNREACHABLE();
+}
 
 template <class T>
 struct WeakListVisitor;

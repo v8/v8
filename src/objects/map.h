@@ -51,7 +51,8 @@ enum InstanceType : uint16_t;
   V(TurboshaftWord32SetType)         \
   V(TurboshaftWord64RangeType)       \
   V(TurboshaftWord64SetType)         \
-  IF_WASM(V, WasmNull)
+  IF_WASM(V, WasmNull)               \
+  SIMPLE_DATA_ONLY_HEAP_OBJECT_LIST1(V)
 
 #define POINTER_VISITOR_ID_LIST(V)   \
   V(AccessorInfo)                    \
@@ -136,7 +137,7 @@ enum InstanceType : uint16_t;
   IF_WASM(V, WasmTagObject)          \
   IF_WASM(V, WasmTypeInfo)           \
   V(WeakCell)                        \
-  SIMPLE_HEAP_OBJECT_LIST1(V)
+  SIMPLE_POINTER_HEAP_OBJECT_LIST1(V)
 
 #define TRUSTED_VISITOR_ID_LIST(V) CONCRETE_TRUSTED_OBJECT_TYPE_LIST1(V)
 
@@ -155,6 +156,17 @@ enum VisitorId {
 // clang-format on
 #undef VISITOR_ID_ENUM_DECL
 };
+
+// First visitor ID belonging to TRUSTED_VISITOR_ID_LIST. All trusted visitor
+// IDs lie in [kFirstTrustedVisitorId, kVisitorIdCount).
+constexpr VisitorId kFirstTrustedVisitorId = []() constexpr {
+  constexpr VisitorId kTrustedIds[] = {
+#define VISITOR_ID_ELEM(id) kVisit##id,
+      TRUSTED_VISITOR_ID_LIST(VISITOR_ID_ELEM)
+#undef VISITOR_ID_ELEM
+  };
+  return kTrustedIds[0];
+}();
 
 V8_EXPORT_PRIVATE const char* ToString(VisitorId visitor_id);
 

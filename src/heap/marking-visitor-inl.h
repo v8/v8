@@ -628,7 +628,8 @@ size_t MarkingVisitorBase<ConcreteVisitor>::VisitFixedArrayWithProgressTracker(
       }
     }
     concrete_visitor()
-        ->template VisitMapPointerIfNeeded<VisitorId::kVisitFixedArray>(object);
+        ->template VisitMapPointerIfNeeded<VisitorId::kVisitFixedArray>(object,
+                                                                        map);
     start = FixedArray::BodyDescriptor::kStartOffset;
     end = std::min(size, MarkingProgressTracker::kChunkSize);
   } else {
@@ -793,7 +794,7 @@ template <typename ConcreteVisitor>
 size_t MarkingVisitorBase<ConcreteVisitor>::VisitDescriptorArray(
     Tagged<Map> map, Tagged<DescriptorArray> array, MaybeObjectSize) {
   this->template VisitMapPointerIfNeeded<VisitorId::kVisitDescriptorArray>(
-      array);
+      array, map);
   const int size = DescriptorArray::BodyDescriptor::SizeOf(map, array);
   VisitPointers(array, array->GetFirstPointerSlot(),
                 array->GetDescriptorSlot(0));
