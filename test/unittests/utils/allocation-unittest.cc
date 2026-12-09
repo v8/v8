@@ -143,6 +143,7 @@ TEST_F(MemoryAllocationPermissionsTest, DoTest) {
 // Basic tests of allocation.
 
 class AllocationTest : public TestWithPlatform {};
+using AllocationDeathTest = AllocationTest;
 
 TEST_F(AllocationTest, AllocateAndFree) {
   size_t page_size = v8::internal::AllocatePageSize();
@@ -367,6 +368,38 @@ TEST_F(AllocationTest, BoundedPageAllocatorReleaseAndFreeFailure) {
   CHECK(bpa.AllocatePagesAt(base_addr, 2 * NormalPage::kPageSize,
                             PageAllocator::Permission::kReadWrite));
   CHECK(bpa.FreePages(ptr, 2 * NormalPage::kPageSize));
+}
+
+TEST_F(AllocationDeathTest, BoundedPageAllocatorZeroInitializedFreeFailureOOM) {
+  v8::PageAllocator* platform_allocator =
+      v8::internal::GetPlatformPageAllocator();
+  FailingPageAllocator failing_allocator(platform_allocator);
+  constexpr size_t kReservationSize = NormalPage::kPageSize;
+
+  VirtualMemory reservation(
+      platform_allocator, kReservationSize, v8::PageAllocator::AllocationHint(),
+      NormalPage::kPageSize, PageAllocator::Permission::kNoAccess);
+
+  base::BoundedPageAllocator bpa(
+      &failing_allocator, reservation.address(), kReservationSize,
+      NormalPage::kPageSize,
+      base::PageInitializationMode::kAllocatedPagesMustBeZeroInitialized,
+      base::PageFreeingMode::kMakeInaccessible);
+
+  void* ptr =
+      bpa.AllocatePages(nullptr, NormalPage::kPageSize, NormalPage::kPageSize,
+                        PageAllocator::Permission::kReadWrite);
+  ASSERT_NE(nullptr, ptr);
+
+  EXPECT_DEATH_IF_SUPPORTED(
+      {
+        failing_allocator.set_fail_decommit_and_permissions(true);
+        // DecommitPages() fails here and must trigger an OOM crash.
+        bpa.FreePages(ptr, NormalPage::kPageSize);
+      },
+      "Fatal process out of memory");
+
+  CHECK(bpa.FreePages(ptr, NormalPage::kPageSize));
 }
 
 // ASAN isn't configured to return nullptr, so skip all of these tests.
