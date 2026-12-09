@@ -4344,6 +4344,19 @@ std::span<uint8_t> v8::BackingStore::ByteSpan() const {
   return {static_cast<uint8_t*>(Data()), ByteLength()};
 }
 
+std::optional<std::span<uint8_t>> v8::BackingStore::MutableByteSpan() const {
+  const auto* self = reinterpret_cast<const i::BackingStore*>(this);
+  if (self->is_immutable().value()) {
+    return std::nullopt;
+  }
+  const size_t byte_length = self->byte_length();
+  if (byte_length == 0) {
+    return std::span<uint8_t>{};
+  }
+  return std::span<uint8_t>{static_cast<uint8_t*>(self->buffer_start()),
+                            byte_length};
+}
+
 size_t v8::BackingStore::MaxByteLength() const {
   return reinterpret_cast<const i::BackingStore*>(this)->max_byte_length();
 }

@@ -66,8 +66,18 @@ class V8_EXPORT BackingStore : public v8::internal::BackingStoreBase {
 
   /**
    * Returns the contents of this backing store as a span of bytes.
+   *
+   * TODO(crbug.com/332772496): Narrow return type to std::span<const uint8_t>
+   * once embedders migrate mutable callers to MutableByteSpan().
    */
   std::span<uint8_t> ByteSpan() const;
+
+  /**
+   * Returns the contents of this backing store as a mutable span of bytes, or
+   * std::nullopt if the backing store is immutable. Returns an empty span if
+   * the backing store is mutable and zero-length.
+   */
+  std::optional<std::span<uint8_t>> MutableByteSpan() const;
 
   /**
    * The maximum length (in bytes) that this backing store may grow to.

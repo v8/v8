@@ -64,6 +64,44 @@ TEST_F(ArrayBufferTest, BackingStoreByteSpan) {
   }
 }
 
+TEST_F(ArrayBufferTest, BackingStoreMutableByteSpan) {
+  constexpr size_t kByteLength = 8;
+
+  std::unique_ptr<BackingStore> backing_store =
+      ArrayBuffer::NewBackingStore(isolate(), kByteLength);
+  ASSERT_NE(backing_store, nullptr);
+
+  std::optional<std::span<uint8_t>> mutable_span =
+      backing_store->MutableByteSpan();
+  ASSERT_TRUE(mutable_span.has_value());
+  EXPECT_EQ(mutable_span->data(), static_cast<uint8_t*>(backing_store->Data()));
+  EXPECT_EQ(mutable_span->size(), kByteLength);
+
+  std::fill(mutable_span->begin(), mutable_span->end(), uint8_t{0xAB});
+  std::span<const uint8_t> read_span = backing_store->ByteSpan();
+  for (size_t i = 0; i < kByteLength; ++i) {
+    EXPECT_EQ(uint8_t{0xAB}, read_span[i]);
+  }
+
+  reinterpret_cast<i::BackingStore*>(backing_store.get())
+      ->set_is_immutable(true);
+  ASSERT_TRUE(backing_store->IsImmutable());
+  EXPECT_EQ(backing_store->MutableByteSpan(), std::nullopt);
+  EXPECT_EQ(backing_store->ByteSpan().size(), kByteLength);
+
+  std::unique_ptr<BackingStore> empty_store =
+      ArrayBuffer::NewBackingStore(isolate(), 0);
+  ASSERT_NE(empty_store, nullptr);
+  std::optional<std::span<uint8_t>> empty_mutable =
+      empty_store->MutableByteSpan();
+  ASSERT_TRUE(empty_mutable.has_value());
+  EXPECT_TRUE(empty_mutable->empty());
+  EXPECT_EQ(empty_mutable->data(), nullptr);
+
+  reinterpret_cast<i::BackingStore*>(empty_store.get())->set_is_immutable(true);
+  EXPECT_EQ(empty_store->MutableByteSpan(), std::nullopt);
+}
+
 TEST_F(ArrayBufferTest, ArrayBufferByteSpan) {
   constexpr size_t kByteLength = 8;
 
