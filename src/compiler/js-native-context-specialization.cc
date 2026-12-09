@@ -371,8 +371,11 @@ Reduction JSNativeContextSpecialization::ReduceJSAdd(Node* node) {
   // nevertheless find a better home for this at some point.
   DCHECK_EQ(IrOpcode::kJSAdd, node->opcode());
 
-  Node* const lhs = node->InputAt(0);
-  Node* const rhs = node->InputAt(1);
+  // Unwrap value identities (e.g. TypeGuard) up front since the matchers below
+  // pierce them, while CreateStringConstant and StringCanSafelyBeRead inspect
+  // the constant node's opcode directly.
+  Node* const lhs = SkipValueIdentities(node->InputAt(0));
+  Node* const rhs = SkipValueIdentities(node->InputAt(1));
 
   std::optional<size_t> lhs_len = GetMaxStringLength(broker(), lhs);
   std::optional<size_t> rhs_len = GetMaxStringLength(broker(), rhs);
