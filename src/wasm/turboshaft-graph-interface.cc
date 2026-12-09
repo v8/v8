@@ -5527,7 +5527,7 @@ class TurboshaftGraphBuildingInterface
                        const Value& max_waiters, Value* result) {
     // Use an explicit null check. This instruction is not performance critical.
     if (!v8_flags.wasm_skip_null_checks && waitqueue.type.is_nullable()) {
-      __ TrapIf(__ IsNull(waitqueue.get<Object>(), wasm::kWasmAnyRef),
+      __ TrapIf(__ IsNull(waitqueue.get<Object>(), waitqueue.type),
                 TrapId::kTrapNullDereference);
     }
     auto sig = FixedSizeSignature<MachineType>::Returns(MachineType::Int32())
@@ -9067,7 +9067,7 @@ class TurboshaftGraphBuildingInterface
       // The descriptor is the RTT, but we have to check if it's null, and
       // there's no load that could trigger an implicit check.
       if (descriptor.type.is_nullable()) {
-        __ TrapIf(__ IsNull(descriptor_struct, wasm::kWasmAnyRef),
+        __ TrapIf(__ IsNull(descriptor_struct, descriptor.type),
                   TrapId::kTrapNullDereference);
       }
       return descriptor_struct;
@@ -9084,12 +9084,13 @@ class TurboshaftGraphBuildingInterface
         descriptor.type.is_nullable() && !force_explicit_null_check;
 
     if (explicit_null_check) {
-      __ TrapIf(__ IsNull(descriptor_struct, wasm::kWasmAnyRef),
+      __ TrapIf(__ IsNull(descriptor_struct, descriptor.type),
                 TrapId::kTrapNullDereference);
     }
     LoadOp::Kind load_kind = implicit_null_check ? LoadOp::Kind::TrapOnNull()
                                                  : LoadOp::Kind::TaggedBase();
     load_kind = load_kind.Immutable();
+    if (descriptor.type.is_shared()) load_kind = load_kind.SharedBase();
     return __ Load(descriptor_struct, load_kind,
                    MemoryRepresentation::TaggedPointer(),
                    WasmStruct::kHeaderSize);
