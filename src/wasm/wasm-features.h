@@ -127,14 +127,17 @@ class WasmDetectedFeatures
 #undef DECL_FEATURE_GETTER
 
   // The fixed set of features that are permitted to be used together with
-  // legacy exception handling (`legacy_eh`): `legacy_eh` itself and the
-  // already-shipped legacy-compatible features. `exnref` and all experimental,
-  // pre-staged, staged, and future shipped features are disallowed alongside
-  // `legacy_eh` (do not add newly shipped features here when removing their
-  // flag).
+  // legacy exception handling (`legacy_eh`): `legacy_eh` itself,
+  // `custom_descriptors` (temporary exception only expected to last until OT
+  // users have switched to standard EH; will be removed before
+  // `custom_descriptors` ships), and the already-shipped legacy-compatible
+  // features. `exnref` and all other experimental, pre-staged, staged, and
+  // future shipped features are disallowed alongside `legacy_eh` (do not add
+  // newly shipped features here when removing their flag).
   static constexpr WasmDetectedFeatures LegacyEHCompatibleFeatures() {
     return WasmDetectedFeatures({
         WasmDetectedFeature::legacy_eh,
+        WasmDetectedFeature::custom_descriptors,
         WasmDetectedFeature::shared_memory,
         WasmDetectedFeature::reftypes,
         WasmDetectedFeature::simd,
@@ -167,12 +170,14 @@ class WasmDetectedFeatures
   }
 };
 
-// Verify that `exnref` and all flag-gated Wasm features (except `legacy_eh`)
-// are disallowed with `legacy_eh`.
+// Verify that `exnref` and all flag-gated Wasm features (except `legacy_eh`
+// and the temporary `custom_descriptors` exception) are disallowed with
+// `legacy_eh`.
 static_assert(!WasmDetectedFeatures::LegacyEHCompatibleFeatures().has_exnref());
-#define ASSERT_NOT_LEGACY_EH_COMPATIBLE(feat, ...)                   \
-  static_assert(                                                     \
-      WasmDetectedFeature::feat == WasmDetectedFeature::legacy_eh || \
+#define ASSERT_NOT_LEGACY_EH_COMPATIBLE(feat, ...)                            \
+  static_assert(                                                              \
+      WasmDetectedFeature::feat == WasmDetectedFeature::legacy_eh ||          \
+      WasmDetectedFeature::feat == WasmDetectedFeature::custom_descriptors || \
       !WasmDetectedFeatures::LegacyEHCompatibleFeatures().has_##feat());
 FOREACH_WASM_FEATURE_FLAG(ASSERT_NOT_LEGACY_EH_COMPATIBLE)
 #undef ASSERT_NOT_LEGACY_EH_COMPATIBLE

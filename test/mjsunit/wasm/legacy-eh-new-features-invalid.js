@@ -5,8 +5,8 @@
 // Flags: --wasm-staging
 
 // Test that combining legacy exception handling with staged (or newly shipped)
-// Wasm features fails, while already-shipped legacy-compatible features remain
-// allowed.
+// Wasm features fails, while already-shipped legacy-compatible features (and
+// custom descriptors) remain allowed.
 
 d8.file.execute('test/mjsunit/wasm/wasm-module-builder.js');
 
@@ -25,4 +25,23 @@ d8.file.execute('test/mjsunit/wasm/wasm-module-builder.js');
   assertThrows(
       () => new WebAssembly.Module(bytes), WebAssembly.CompileError,
       /legacy exception handling cannot be used with feature 'wide_arithmetic'/);
+})();
+
+(function TestLegacyEHWithCustomDescriptorsValid() {
+  let builder = new WasmModuleBuilder();
+  builder.startRecGroup();
+  let $desc = builder.nextTypeIndex() + 1;
+  let $s = builder.addStruct({fields: [], descriptor: $desc});
+  builder.addStruct({fields: [], describes: $s});
+  builder.endRecGroup();
+  builder.addFunction('f', kSig_v_v).addBody([
+    kExprTry, kWasmVoid,
+    kGCPrefix, kExprStructNewDefault, $desc,
+    kGCPrefix, kExprStructNewDefaultDesc, $s,
+    kExprDrop,
+    kExprEnd,
+  ]);
+  let bytes = builder.toBuffer();
+  assertTrue(WebAssembly.validate(bytes));
+  assertDoesNotThrow(() => new WebAssembly.Module(bytes));
 })();
