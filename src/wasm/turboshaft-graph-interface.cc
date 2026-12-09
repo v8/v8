@@ -383,6 +383,9 @@ class TurboshaftGraphBuildingInterface
              !decoder->module_->instruction_frequencies.empty())) {
           inlining_decisions_ = InliningTree::CreateRoot(
               decoder->zone_, decoder->module_, wire_bytes_, func_index_);
+          if (!inlining_decisions_->may_deopt()) {
+            disable_deopts();
+          }
         }
         if (!v8_flags.liftoff) {
           set_no_liftoff_inlining_budget(
@@ -2833,6 +2836,7 @@ class TurboshaftGraphBuildingInterface
 
         size_t return_count = imm.sig->return_count();
         base::Vector<InliningTree*> feedback_cases = GetFeedbackCases(decoder);
+        DcheckCallSiteMayDeopt(decoder, feedback_cases);
         std::vector<base::SmallVector<OpIndex, 2>> case_returns(return_count);
         // The slow path is the non-inlined generic `call_indirect`,
         // or a deopt node if that is enabled.
@@ -3159,6 +3163,7 @@ class TurboshaftGraphBuildingInterface
 
       size_t return_count = sig->return_count();
       base::Vector<InliningTree*> feedback_cases = GetFeedbackCases(decoder);
+      DcheckCallSiteMayDeopt(decoder, feedback_cases);
       std::vector<base::SmallVector<OpIndex, 2>> case_returns(return_count);
       // The slow path is the non-inlined generic `call_ref`,
       // or a deopt node if that is enabled.
@@ -7101,10 +7106,30 @@ class TurboshaftGraphBuildingInterface
 
   void DeoptIfNot(OpIndex deopt_condition, V<EagerFrameState> frame_state) {
     CHECK(deopts_enabled());
+    DCHECK_IMPLIES(inlining_decisions_, inlining_decisions_->may_deopt());
     DCHECK(frame_state.valid());
     __ DeoptimizeIfNot(deopt_condition, frame_state,
                        DeoptimizeReason::kWrongCallTarget,
                        compiler::FeedbackSource());
+  }
+
+  void DcheckCallSiteMayDeopt(FullDecoder* decoder,
+                              base::Vector<InliningTree*> feedback_cases) {
+#ifdef DEBUG
+    // Soundness check for `InliningTree::ComputeMayDeopt()` independent of
+    // `deopts_enabled()`: whenever an indirect call site could emit a
+    // speculative deopt, `inlining_decisions_->may_deopt()` must be true.
+    if (!v8_flags.wasm_deopt || inlining_decisions_ == nullptr ||
+        GetHasNonInlinableTargets(decoder) || feedback_cases.empty()) {
+      return;
+    }
+    if (std::all_of(feedback_cases.begin(), feedback_cases.end(),
+                    [](InliningTree* tree) {
+                      return tree != nullptr && tree->is_inlined();
+                    })) {
+      DCHECK(inlining_decisions_->may_deopt());
+    }
+#endif
   }
 
   uint32_t GetLiftoffFrameSize(const FullDecoder* decoder) {
@@ -9292,24 +9317,6 @@ class TurboshaftGraphBuildingInterface
       return;
     }
 
-    // When the root function inlines a tail call, InlineWasmCall sets
-    // frame_state = parent_frame_state_ without calling CreateFrameState on the
-    // root function. Therefore we have to ensure here that the top-level
-    // function is compilable with Liftoff. Otherwise, the following sequence
-    // may happen: When the inlinee's deopt triggers at runtime,
-    // `Deoptimizer::DoComputeOutputFramesWasmImpl` sees
-    // `translated_state_.frames()[0].wasm_function_index() !=
-    //  compiled_optimized_wasm_code_->index()` and calls
-    // `CompileWithLiftoffAndGetDeoptInfo` on the root function to invalidate
-    // its optimized code, which fails Liftoff compilation and crashes in
-    // `native_module->AddCompiledCode(result)`.
-    if (deopts_enabled() && mode_ == kRegular && is_tail_call) {
-      if (GetLiftoffFrameSize(decoder) ==
-          FunctionTypeFeedback::kUninitializedLiftoffFrameSize) {
-        disable_deopts();
-      }
-    }
-
     SmallZoneVector<OpIndex, 16> inlinee_args(
         inlinee.sig->parameter_count() + 1, decoder->zone_);
     inlinee_args[0] = instance_cache_.trusted_instance_data();
@@ -9386,12 +9393,46 @@ class TurboshaftGraphBuildingInterface
       inlinee_return_phis = &fresh_return_phis;
     }
 
+    InliningTree* callee_inlining_decisions =
+        (inlining_decisions_ && inlining_decisions_->feedback_found())
+            ? GetFeedbackCases(decoder)[feedback_case]
+            : nullptr;
+    DCHECK_IMPLIES(
+        callee_inlining_decisions && callee_inlining_decisions->may_deopt(),
+        !inlining_decisions_ || inlining_decisions_->may_deopt());
+    // Only construct a parent FrameState if the inlinee subtree can actually
+    // emit a deopt, avoiding both dead FrameStates and unnecessary liveness
+    // analysis on non-deopting call chains. Check `may_deopt()` before
+    // `deopts_enabled()` so non-deopting inlinees skip acquiring
+    // `type_feedback.mutex` on the first check in a function.
+    bool callee_may_deopt = (callee_inlining_decisions == nullptr ||
+                             callee_inlining_decisions->may_deopt()) &&
+                            deopts_enabled();
+
     OptionalV<EagerFrameState> frame_state;
-    if (deopts_enabled()) {
-      frame_state = is_tail_call
-                        ? parent_frame_state_
-                        : CreateFrameState(decoder, sig, /*funcref*/ nullptr,
-                                           /*args*/ nullptr);
+    if (callee_may_deopt) {
+      if (is_tail_call) {
+        // When the root function inlines a tail call, InlineWasmCall sets
+        // frame_state = parent_frame_state_ without calling CreateFrameState on
+        // the root function. Therefore we have to ensure here that the
+        // top-level function is compilable with Liftoff. Otherwise, when the
+        // inlinee's deopt triggers at runtime,
+        // `Deoptimizer::DoComputeOutputFramesWasmImpl` sees
+        // `translated_state_.frames()[0].wasm_function_index() !=
+        //  compiled_optimized_wasm_code_->index()` and calls
+        // `CompileWithLiftoffAndGetDeoptInfo` on the root function to
+        // invalidate its optimized code, which fails Liftoff compilation and
+        // crashes in `native_module->AddCompiledCode(result)`.
+        if (mode_ == kRegular &&
+            GetLiftoffFrameSize(decoder) ==
+                FunctionTypeFeedback::kUninitializedLiftoffFrameSize) {
+          disable_deopts();
+        }
+        frame_state = parent_frame_state_;
+      } else {
+        frame_state = CreateFrameState(decoder, sig, /*funcref*/ nullptr,
+                                       /*args*/ nullptr);
+      }
     }
 
     WasmFullDecoder<TurboshaftGraphBuildingInterface::ValidationTag,
@@ -9417,22 +9458,15 @@ class TurboshaftGraphBuildingInterface
     // reports that caller (skipping intermediate tail-called frames).
     inlinee_decoder.interface().set_parent_position(
         is_tail_call ? parent_position_ : call_position);
-    // Explicitly disable deopts if it has already been disabled for this
-    // function.
-    if (!deopts_enabled()) {
+    // Explicitly disable deopts if the inlinee subtree cannot emit any deopts
+    // or deopts were disabled for this function (including by CreateFrameState
+    // or the root tail-call Liftoff check above).
+    if (!callee_may_deopt || !deopts_enabled()) {
       inlinee_decoder.interface().disable_deopts();
     }
-    if (inlining_decisions_ && inlining_decisions_->feedback_found()) {
-      if (inlining_decisions_->mode() == InliningTree::Mode::kVector) {
-        inlinee_decoder.interface().set_inlining_decisions(
-            inlining_decisions_
-                ->function_calls()[feedback_slot_][feedback_case]);
-      } else {
-        inlinee_decoder.interface().set_inlining_decisions(
-            inlining_decisions_
-                ->function_calls_map()[decoder->pc_relative_offset()]
-                                      [feedback_case]);
-      }
+    if (callee_inlining_decisions != nullptr) {
+      inlinee_decoder.interface().set_inlining_decisions(
+          callee_inlining_decisions);
     }
     if (!v8_flags.liftoff) {
       no_liftoff_inlining_budget_ -= inlinee.code.length();
