@@ -4578,11 +4578,8 @@ void CheckTypedArrayBounds::GenerateCode(MaglevAssembler* masm,
   } else {
     length = ToRegister(LengthInput());
   }
-  // This also handles negative indices.
-  __ SignExtend32To64Bits(index, index);
-  __ CompareIntPtrAndJumpIf(
-      index, length, kUnsignedGreaterThanEqual,
-      __ GetDeoptLabel(this, DeoptimizeReason::kOutOfBounds));
+  __ JumpIfInt32IndexOutOfBounds(
+      index, length, __ GetDeoptLabel(this, DeoptimizeReason::kOutOfBounds));
 }
 
 void CheckInt32Condition::SetValueLocationConstraints() {

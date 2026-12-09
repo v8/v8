@@ -855,6 +855,10 @@ class V8_EXPORT_PRIVATE MaglevAssembler : public MacroAssembler {
   inline void CompareIntPtrAndJumpIf(Register r1, int32_t value, Condition cond,
                                      Label* target,
                                      Label::Distance distance = Label::kFar);
+  // Jumps to {target} unless 0 <= {index} < {length}, for an int32 {index}
+  // and an intptr {length}. {index} may be sign-extended in place.
+  inline void JumpIfInt32IndexOutOfBounds(Register index, Register length,
+                                          Label* target);
   inline void CompareInt32AndJumpIf(Register r1, int32_t value, Condition cond,
                                     Label* target,
                                     Label::Distance distance = Label::kFar);

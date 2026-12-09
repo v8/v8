@@ -347,6 +347,16 @@ inline void MaglevAssembler::StoreTaggedFieldNoWriteBarrier(
 #endif  // !V8_TARGET_ARCH_X64 && !V8_TARGET_ARCH_ARM64 &&
         // !V8_TARGET_ARCH_LOONG64
 
+#if !V8_TARGET_ARCH_ARM64
+inline void MaglevAssembler::JumpIfInt32IndexOutOfBounds(Register index,
+                                                         Register length,
+                                                         Label* target) {
+  // This also handles negative indices.
+  SignExtend32To64Bits(index, index);
+  CompareIntPtrAndJumpIf(index, length, kUnsignedGreaterThanEqual, target);
+}
+#endif  // !V8_TARGET_ARCH_ARM64
+
 #if !defined(V8_TARGET_ARCH_RISCV64) && !defined(V8_TARGET_ARCH_LOONG64)
 
 inline void MaglevAssembler::CompareInstanceTypeAndJumpIf(
