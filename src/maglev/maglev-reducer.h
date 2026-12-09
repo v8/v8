@@ -1424,6 +1424,10 @@ class MaglevReducer {
   bool IsOriginalRegExpPrototypeMethod(compiler::MapRef regexp_initial_map,
                                        compiler::NameRef name,
                                        compiler::JSFunctionRef original);
+  // Returns {regexp}.lastIndex as an Int32 if KNA already knows it holds a
+  // non-negative Smi constant, without emitting any loads or deopt checks.
+  // Aborts with kUnreachable if the known lastIndex has an empty type.
+  MaybeReduceResult TryGetKnownNonNegativeSmiRegExpLastIndex(ValueNode* regexp);
   // Deopts unless {regexp}.lastIndex is a non-negative Smi, which the fast
   // regexp builtins require, and returns it as an Int32.
   ReduceResult BuildCheckRegExpLastIndex(ValueNode* regexp);
@@ -1434,21 +1438,23 @@ class MaglevReducer {
   // Calls a fast regexp builtin through {call_exec}, unless the quick check of
   // {regexp} shows that it cannot match {subject}; the result is then
   // {no_match_result}. {literal_data} is the result of
-  // TryGetFreshRegExpLiteralData for {regexp}. {mode} names the builtin's start
-  // index. Beyond the lastIndex reset that the quick check does, a failing call
-  // must have no side effects.
+  // TryGetFreshRegExpLiteralData for {regexp}. If {known_last_index} is
+  // non-null, it is an already-validated non-negative Smi value as Int32.
+  // {mode} names the builtin's start index. Beyond the lastIndex reset that
+  // the quick check does, a failing call must have no side effects.
   template <typename CallExec>
   ReduceResult BuildRegExpExecUnlessQuickCheckRejects(
       ValueNode* regexp, ValueNode* literal_data, ValueNode* subject,
       RegExpExecQuickCheckRejects::Mode mode, RootIndex no_match_result,
-      CallExec&& call_exec);
+      CallExec&& call_exec, ValueNode* known_last_index = nullptr);
   // Reduces a call to a RegExp.prototype method on a receiver with the initial
   // RegExp map to a fast builtin. {call_builtin} emits that call, given the
   // native context, the regexp and the string argument. Pass {original_exec}
   // for a method that looks up exec, which then must be unmodified.
   template <typename CallBuiltin>
   MaybeReduceResult TryReduceFastRegExpPrototypeMethod(
-      CallArguments& args, std::string_view method_name,
+      compiler::JSFunctionRef target, CallArguments& args,
+      std::string_view method_name,
       compiler::OptionalJSFunctionRef original_exec, RootIndex no_match_result,
       CallBuiltin&& call_builtin);
 

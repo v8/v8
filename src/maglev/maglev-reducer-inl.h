@@ -7371,6 +7371,26 @@ bool MaglevReducer<BaseT>::IsOriginalRegExpPrototypeMethod(
 }
 
 template <typename BaseT>
+MaybeReduceResult
+MaglevReducer<BaseT>::TryGetKnownNonNegativeSmiRegExpLastIndex(
+    ValueNode* regexp) {
+  ValueNode* val;
+  GET_VALUE_OR_BAIL(
+      val, TryReuseKnownPropertyLoad(regexp, broker()->lastIndex_string()));
+  NodeType type = GetType(val);
+  if (IsEmptyNodeType(type)) {
+    return BuildAbort(AbortReason::kUnreachable);
+  }
+  if (NodeTypeIs(type, NodeType::kSmi, NodeTypeIsVariant::kDefault)) {
+    if (auto cst = TryGetInt32Constant(val);
+        cst.has_value() && *cst >= 0 && Smi::IsValid(*cst)) {
+      return GetInt32Constant(*cst);
+    }
+  }
+  return {};
+}
+
+template <typename BaseT>
 ReduceResult MaglevReducer<BaseT>::BuildCheckRegExpLastIndex(
     ValueNode* regexp) {
   ValueNode* last_index;
@@ -7426,9 +7446,9 @@ template <typename CallExec>
 ReduceResult MaglevReducer<BaseT>::BuildRegExpExecUnlessQuickCheckRejects(
     ValueNode* regexp, ValueNode* literal_data, ValueNode* subject,
     RegExpExecQuickCheckRejects::Mode mode, RootIndex no_match_result,
-    CallExec&& call_exec) {
-  ValueNode* last_index = nullptr;
-  if (literal_data == nullptr) {
+    CallExec&& call_exec, ValueNode* known_last_index) {
+  ValueNode* last_index = known_last_index;
+  if (literal_data == nullptr && last_index == nullptr) {
     GET_VALUE_OR_ABORT(last_index, BuildCheckRegExpLastIndex(regexp));
   }
   // Only Turbolev lowers the quick check. In Maglev code the builtin applies
@@ -7458,10 +7478,10 @@ ReduceResult MaglevReducer<BaseT>::BuildRegExpExecUnlessQuickCheckRejects(
 template <typename BaseT>
 template <typename CallBuiltin>
 MaybeReduceResult MaglevReducer<BaseT>::TryReduceFastRegExpPrototypeMethod(
-    CallArguments& args, std::string_view method_name,
-    compiler::OptionalJSFunctionRef original_exec, RootIndex no_match_result,
-    CallBuiltin&& call_builtin) {
-  if (!CanSpeculateCall()) return {};
+    compiler::JSFunctionRef target, CallArguments& args,
+    std::string_view method_name, compiler::OptionalJSFunctionRef original_exec,
+    RootIndex no_match_result, CallBuiltin&& call_builtin) {
+  const bool can_speculate = CanSpeculateCall();
   if (v8_flags.force_slow_path) return {};
 
   if (args.receiver_mode() == ConvertReceiverMode::kNullOrUndefined) {
@@ -7476,11 +7496,22 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceFastRegExpPrototypeMethod(
   }
 
   compiler::NativeContextRef native_context = broker()->target_native_context();
+  // All callers into TryReduceBuiltin guard that target belongs to
+  // target_native_context (MaglevGraphBuilder::TryReduceBuiltin,
+  // MaglevGraphOptimizer::VisitCall, and CallKnownBuiltin creation).
+  DCHECK(target.native_context(broker()).equals(native_context));
   compiler::MapRef regexp_initial_map =
       native_context.regexp_function(broker()).initial_map(broker());
 
   ValueNode* receiver = args.receiver();
-  MapInference<MaglevReducer<BaseT>> inference(this, receiver);
+  // Without call speculation we can only reduce if no eager deopt checks are
+  // needed (fresh initial map and already-validated lastIndex, plus a
+  // non-deopting string check if the subject isn't statically known String).
+  MapInference<MaglevReducer<BaseT>> inference(
+      this, receiver,
+      can_speculate && V8_LIKELY(v8_flags.maglev_use_unreliable_maps)
+          ? MapInference<MaglevReducer<BaseT>>::kAll
+          : MapInference<MaglevReducer<BaseT>>::kOnlyFresh);
   auto possible_receiver_maps = inference.TryGetPossibleMaps();
   if (!possible_receiver_maps) {
     TRACE(TraceColor::kRed << "! Failed to reduce " << method_name
@@ -7508,18 +7539,64 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceFastRegExpPrototypeMethod(
     return {};
   }
 
-  // Check for a fresh literal before the map check can add an escaping use.
+  // Check for a fresh literal before InsertMapChecks can add an escaping use.
   ValueNode* literal_data = TryGetFreshRegExpLiteralData(receiver);
+  ValueNode* string = args[0];
+  auto build_fast = [&](ValueNode* known_last_index = nullptr) -> ReduceResult {
+    return BuildRegExpExecUnlessQuickCheckRejects(
+        receiver, literal_data, string,
+        RegExpExecQuickCheckRejects::Mode::kExec, no_match_result,
+        [&]() -> ReduceResult {
+          return call_builtin(GetConstant(native_context), receiver, string);
+        },
+        known_last_index);
+  };
 
+  if (can_speculate) {
+    RETURN_IF_ABORT(inference.InsertMapChecks(zone()));
+    RETURN_IF_ABORT(BuildCheckString(string));
+    return build_fast();
+  }
+
+  // Without call speculation, emit no eager deopts: require a possibly-string
+  // subject, already-validated lastIndex (or fresh literal), and a runtime
+  // typeof check if the subject isn't statically known to be a String.
+  NodeType string_type = GetType(string);
+  if (IsEmptyNodeType(string_type)) {
+    return BuildAbort(AbortReason::kUnreachable);
+  }
+  if (!NodeTypeCanBe(string_type, NodeType::kString)) {
+    return {};
+  }
+  ValueNode* known_last_index = nullptr;
+  if (literal_data == nullptr) {
+    GET_VALUE_OR_BAIL(known_last_index,
+                      TryGetKnownNonNegativeSmiRegExpLastIndex(receiver));
+  }
   RETURN_IF_ABORT(inference.InsertMapChecks(zone()));
 
-  ValueNode* string = args[0];
-  RETURN_IF_ABORT(BuildCheckString(string));
+  if (NodeTypeIs(string_type, NodeType::kString, NodeTypeIsVariant::kDefault)) {
+    return build_fast(known_last_index);
+  }
 
-  return BuildRegExpExecUnlessQuickCheckRejects(
-      receiver, literal_data, string, RegExpExecQuickCheckRejects::Mode::kExec,
-      no_match_result, [&]() -> ReduceResult {
-        return call_builtin(GetConstant(native_context), receiver, string);
+  ValueNode* is_string;
+  GET_VALUE_OR_ABORT(
+      is_string,
+      AddNewNode<TestTypeOf>(
+          {string}, interpreter::TestTypeOfFlags::LiteralFlag::kString));
+  return Select(
+      [&](BranchBuilder& builder) {
+        return builder.template Build<BranchIfRootConstant>(
+            {is_string}, RootIndex::kTrueValue);
+      },
+      [&]() { return build_fast(known_last_index); },
+      [&]() -> ReduceResult {
+        return BuildCallKnownJSFunction(
+            target.dispatch_handle(), target.shared(broker()),
+            GetConstant(target), GetConstant(target.context(broker())),
+            receiver, GetRootConstant(RootIndex::kUndefinedValue), 1,
+            [&](int) -> ReduceResult { return GetTaggedValue(string); },
+            compiler::FeedbackSource{});
       });
 }
 
@@ -7527,7 +7604,7 @@ template <typename BaseT>
 MaybeReduceResult MaglevReducer<BaseT>::TryReduceRegExpPrototypeTest(
     ValueNode* context, compiler::JSFunctionRef target, CallArguments& args) {
   return TryReduceFastRegExpPrototypeMethod(
-      args, "RegExp.prototype.test",
+      target, args, "RegExp.prototype.test",
       broker()->target_native_context().regexp_exec_function(broker()),
       RootIndex::kFalseValue,
       [&](ValueNode* native_context, ValueNode* regexp, ValueNode* string) {
@@ -7540,7 +7617,7 @@ template <typename BaseT>
 MaybeReduceResult MaglevReducer<BaseT>::TryReduceRegExpPrototypeExec(
     ValueNode* context, compiler::JSFunctionRef target, CallArguments& args) {
   return TryReduceFastRegExpPrototypeMethod(
-      args, "RegExp.prototype.exec", {}, RootIndex::kNullValue,
+      target, args, "RegExp.prototype.exec", {}, RootIndex::kNullValue,
       [&](ValueNode* native_context, ValueNode* regexp, ValueNode* string) {
         return BuildCallBuiltin<Builtin::kRegExpPrototypeExecFast>(
             native_context, {regexp, string});
