@@ -1060,6 +1060,68 @@ TEST_F(MaglevGraphProcessorTest, ThrowingSideEffectInvalidatesCatchKna) {
   persistent_scope.Detach();
 }
 
+namespace {
+
+struct ForwardNodeBaseOnlyProcessor {
+  ProcessResult Process(NodeBase*, const ProcessingState&) {
+    return ProcessResult::kContinue;
+  }
+};
+
+struct BackwardNodeBaseOnlyProcessor {
+  ProcessResult Process(NodeBase*) { return ProcessResult::kContinue; }
+};
+
+struct ConstNodeBaseOnlyProcessor {
+  ProcessResult Process(NodeBase*, const ProcessingState&) const {
+    return ProcessResult::kContinue;
+  }
+};
+
+struct InheritedNodeBaseOnlyProcessor : ForwardNodeBaseOnlyProcessor {};
+
+struct OverloadedProcessor {
+  ProcessResult Process(NodeBase*, const ProcessingState&) {
+    return ProcessResult::kContinue;
+  }
+  ProcessResult Process(Phi*, const ProcessingState&) {
+    return ProcessResult::kContinue;
+  }
+};
+
+struct HidingNodeBaseOnlyProcessor : OverloadedProcessor {
+  ProcessResult Process(NodeBase*, const ProcessingState&) {
+    return ProcessResult::kContinue;
+  }
+};
+
+struct UsingOverloadedProcessor : OverloadedProcessor {
+  using OverloadedProcessor::Process;
+  ProcessResult Process(Int32Add*, const ProcessingState&) {
+    return ProcessResult::kContinue;
+  }
+};
+
+struct TemplatedProcessor {
+  template <typename NodeT>
+  ProcessResult Process(NodeT*, const ProcessingState&) {
+    return ProcessResult::kContinue;
+  }
+};
+
+static_assert(detail::HasOnlyNodeBaseProcess<ForwardNodeBaseOnlyProcessor>);
+static_assert(detail::HasOnlyNodeBaseProcess<BackwardNodeBaseOnlyProcessor>);
+static_assert(detail::HasOnlyNodeBaseProcess<ConstNodeBaseOnlyProcessor>);
+static_assert(detail::HasOnlyNodeBaseProcess<InheritedNodeBaseOnlyProcessor>);
+static_assert(detail::HasOnlyNodeBaseProcess<HidingNodeBaseOnlyProcessor>);
+static_assert(!detail::HasOnlyNodeBaseProcess<OverloadedProcessor>);
+static_assert(!detail::HasOnlyNodeBaseProcess<UsingOverloadedProcessor>);
+static_assert(!detail::HasOnlyNodeBaseProcess<TemplatedProcessor>);
+static_assert(!detail::HasOnlyNodeBaseProcess<
+              NodeMultiProcessor<ForwardNodeBaseOnlyProcessor>>);
+
+}  // namespace
+
 }  // namespace maglev
 }  // namespace internal
 }  // namespace v8
