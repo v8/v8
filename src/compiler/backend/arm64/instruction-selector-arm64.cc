@@ -775,8 +775,10 @@ bool TryMatchAnyExtend(Arm64OperandGenerator* g, InstructionSelector* selector,
 // is added to the base instead, so that the access scales x itself:
 //   add tmp, base, #c
 //   ldr dst, [tmp, x, lsl #k]
-// A zero-extended 32-bit x is extended by the access. Returns the addressing
-// mode, or kMode_None if nothing matches.
+// A zero-extended 32-bit x is extended by the access, as is an index that is
+// only a zero-extended 32-bit value:
+//   ldr dst, [base, w, uxtw]
+// Returns the addressing mode, or kMode_None if nothing matches.
 AddressingMode TryMatchLoadStoreShift(Arm64OperandGenerator* g,
                                       InstructionSelector* selector,
                                       MemoryRepresentation rep, OpIndex node,
@@ -785,6 +787,16 @@ AddressingMode TryMatchLoadStoreShift(Arm64OperandGenerator* g,
                                       InstructionOperand* index_op,
                                       InstructionOperand* shift_immediate_op) {
   if (!selector->CanCover(node, index)) return kMode_None;
+  if (const ChangeOp* change =
+          selector->Get(index).TryCast<Opmask::kChangeUint32ToUint64>()) {
+    // If the input is already zero-extended, the change emits no code and the
+    // plain register offset is at least as fast.
+    if (selector->ZeroExtendsWord32ToWord64(change->input())) return kMode_None;
+    *base_op = g->UseRegister(base);
+    *index_op = g->UseRegister(change->input());
+    *shift_immediate_op = g->TempImmediate(0);
+    return kMode_Operand2_R_UXTW_I;
+  }
   OpIndex shifted = index;
   int64_t offset = 0;
   // Match index = (x << k) + c, with c an add or sub immediate.
@@ -3270,6 +3282,10 @@ bool InstructionSelector::ZeroExtendsWord32ToWord64NoPhis(OpIndex node) {
     }
     case Opcode::kProjection:
       return ZeroExtendsWord32ToWord64NoPhis(op.Cast<ProjectionOp>().input());
+    case Opcode::kSelect: {
+      // Csel, and a min or max replacing it, write a W register.
+      return op.Cast<SelectOp>().rep == RegisterRepresentation::Word32();
+    }
     case Opcode::kLoad: {
       RegisterRepresentation rep =
           op.Cast<LoadOp>().loaded_rep.ToRegisterRepresentation();
@@ -3886,6 +3902,12 @@ static bool TryEmitMaxMin(InstructionSelector* selector,
   // signed/unsigned variants
   if ((lhs != false_value || rhs != true_value) &&
       (lhs != true_value || rhs != false_value)) {
+    return false;
+  }
+
+  // The min/max instruction has the same width as the comparison, so only use
+  // it if the Select has that width too.
+  if (selector->Cast<SelectOp>(cont->result()).rep != rep) {
     return false;
   }
 

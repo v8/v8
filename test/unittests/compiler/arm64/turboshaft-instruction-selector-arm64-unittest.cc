@@ -7475,6 +7475,18 @@ TEST_F(TurboshaftInstructionSelectorTest, Word32SelectWithZero) {
   EXPECT_EQ(kNotEqual, s[0]->flags_condition());
 }
 
+TEST_F(TurboshaftInstructionSelectorTest, Word32SelectIsZeroExtended) {
+  StreamBuilder m(this, MachineType::Uint64(), MachineType::Int32(),
+                  MachineType::Int32());
+  OpIndex cond = m.Int32Constant(1);
+  m.Return(m.ChangeUint32ToUint64(
+      m.Word32CMove(cond, m.Parameter(0), m.Parameter(1))));
+  Stream s = m.Build();
+  ASSERT_EQ(1U, s.size());
+  EXPECT_EQ(kArm64Tst32, s[0]->arch_opcode());
+  EXPECT_EQ(kFlags_select, s[0]->flags_mode());
+}
+
 TEST_F(TurboshaftInstructionSelectorTest, Word64SelectWithRegisters) {
   StreamBuilder m(this, MachineType::Int64(), MachineType::Int64(),
                   MachineType::Int64());
@@ -8393,6 +8405,65 @@ TEST_P(TurboshaftInstructionSelectorMemoryAccessTest,
     EXPECT_EQ(s.ToVreg(m.Parameter(0)), s.ToVreg(s[1]->InputAt(1)));
     EXPECT_EQ(s.ToVreg(s[0]->Output()), s.ToVreg(s[1]->InputAt(2)));
   }
+}
+
+TEST_P(TurboshaftInstructionSelectorMemoryAccessTest,
+       LoadWithZeroExtendedIndex) {
+  const MemoryAccess memacc = GetParam();
+  // [base, w, uxtw]
+  {
+    StreamBuilder m(this, memacc.memory_rep.ToMachineType(),
+                    MachineType::Pointer(), MachineType::Uint32());
+    OpIndex index = m.ChangeUint32ToUint64(m.Parameter(1));
+    m.Return(
+        m.Load(memacc.memory_rep, memacc.result_rep, m.Parameter(0), index));
+    Stream s = m.Build();
+    ASSERT_EQ(1U, s.size());
+    EXPECT_EQ(memacc.ldr_opcode, s[0]->arch_opcode());
+    EXPECT_EQ(kMode_Operand2_R_UXTW_I, s[0]->addressing_mode());
+    ASSERT_EQ(3U, s[0]->InputCount());
+    EXPECT_EQ(s.ToVreg(m.Parameter(0)), s.ToVreg(s[0]->InputAt(0)));
+    EXPECT_EQ(s.ToVreg(m.Parameter(1)), s.ToVreg(s[0]->InputAt(1)));
+    EXPECT_EQ(0, s.ToInt32(s[0]->InputAt(2)));
+    EXPECT_EQ(1U, s[0]->OutputCount());
+  }
+  // A 32-bit add is already zero-extended: [base, x]
+  {
+    StreamBuilder m(this, memacc.memory_rep.ToMachineType(),
+                    MachineType::Pointer(), MachineType::Uint32());
+    OpIndex index =
+        m.ChangeUint32ToUint64(m.Word32Add(m.Parameter(1), m.Parameter(1)));
+    m.Return(
+        m.Load(memacc.memory_rep, memacc.result_rep, m.Parameter(0), index));
+    Stream s = m.Build();
+    ASSERT_EQ(2U, s.size());
+    EXPECT_EQ(kArm64Add32, s[0]->arch_opcode());
+    EXPECT_EQ(memacc.ldr_opcode, s[1]->arch_opcode());
+    EXPECT_EQ(kMode_MRR, s[1]->addressing_mode());
+    ASSERT_EQ(2U, s[1]->InputCount());
+  }
+}
+
+TEST_P(TurboshaftInstructionSelectorMemoryAccessTest,
+       StoreWithZeroExtendedIndex) {
+  const MemoryAccess memacc = GetParam();
+  // [base, w, uxtw]
+  StreamBuilder m(this, MachineType::Int32(), MachineType::Pointer(),
+                  MachineType::Uint32(), memacc.memory_rep.ToMachineType());
+  OpIndex index = m.ChangeUint32ToUint64(m.Parameter(1));
+  m.Store(memacc.memory_rep, m.Parameter(0), index, m.Parameter(2),
+          kNoWriteBarrier);
+  m.Return(m.Int32Constant(0));
+  Stream s = m.Build();
+  ASSERT_EQ(1U, s.size());
+  EXPECT_EQ(memacc.str_opcode, s[0]->arch_opcode());
+  EXPECT_EQ(kMode_Operand2_R_UXTW_I, s[0]->addressing_mode());
+  ASSERT_EQ(4U, s[0]->InputCount());
+  EXPECT_EQ(s.ToVreg(m.Parameter(2)), s.ToVreg(s[0]->InputAt(0)));
+  EXPECT_EQ(s.ToVreg(m.Parameter(0)), s.ToVreg(s[0]->InputAt(1)));
+  EXPECT_EQ(s.ToVreg(m.Parameter(1)), s.ToVreg(s[0]->InputAt(2)));
+  EXPECT_EQ(0, s.ToInt32(s[0]->InputAt(3)));
+  EXPECT_EQ(0U, s[0]->OutputCount());
 }
 
 TEST_P(TurboshaftInstructionSelectorMemoryAccessTest,
