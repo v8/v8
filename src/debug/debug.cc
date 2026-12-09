@@ -2734,22 +2734,26 @@ void Debug::RemoveBreakInfoAndMaybeFree(DirectHandle<DebugInfo> debug_info) {
 
 bool Debug::IsBreakAtReturn(JavaScriptFrame* frame) {
   RCS_SCOPE(isolate_, RuntimeCallCounterId::kDebugger);
-  HandleScope scope(isolate_);
+  DisallowGarbageCollection no_gc;
 
-  // Get the executing function in which the debug break occurred.
-  DirectHandle<SharedFunctionInfo> shared(frame->function()->shared(),
-                                          isolate_);
+  if (!frame->is_interpreted()) return false;
 
-  // With no debug info there are no break points, so we can't be at a return.
-  Handle<DebugInfo> debug_info;
-  if (!ToHandle(isolate_, TryGetDebugInfo(*shared), &debug_info) ||
-      !debug_info->HasBreakInfo()) {
+  Tagged<SharedFunctionInfo> shared = frame->function()->shared();
+  std::optional<Tagged<DebugInfo>> debug_info = TryGetDebugInfo(shared);
+
+  InterpretedFrame* interpreted_frame = InterpretedFrame::cast(frame);
+  Tagged<BytecodeArray> bytecode_array = interpreted_frame->GetBytecodeArray();
+  if (debug_info.has_value() &&
+      debug_info.value()->HasInstrumentedBytecodeArray() &&
+      bytecode_array == debug_info.value()->DebugBytecodeArray(isolate_)) {
+    bytecode_array = debug_info.value()->OriginalBytecodeArray(isolate_);
+  }
+  int bytecode_offset = interpreted_frame->GetBytecodeOffset();
+  if (bytecode_offset < 0 || bytecode_offset >= bytecode_array->length()) {
     return false;
   }
-
-  DCHECK(!frame->is_optimized());
-  BreakLocation location = BreakLocation::FromFrame(debug_info, frame);
-  return location.IsReturn();
+  return bytecode_array->get(bytecode_offset) ==
+         interpreter::Bytecodes::ToByte(interpreter::Bytecode::kReturn);
 }
 
 DirectHandle<FixedArray> Debug::GetLoadedScripts() {
