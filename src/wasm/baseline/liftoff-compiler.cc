@@ -603,8 +603,7 @@ class PrototypeSetupSequenceDetector : public Decoder {
     // call $configureAll
     final_call_position_ = position();
     final_call_pc_ = pc();
-    if (!ExpectCallWellKnownImport(
-            WellKnownImport::kConfigureAllPrototypes,
+    if (!ExpectCallImportedWithSig(
             TypeCanonicalizer::kPredefinedSigIndex_configureAll)) {
       return false;
     }
@@ -674,7 +673,7 @@ class PrototypeSetupSequenceDetector : public Decoder {
     return true;
   }
 
-  bool ExpectCallWellKnownImport(WellKnownImport wki, CanonicalTypeIndex sig) {
+  bool ExpectCallImportedWithSig(CanonicalTypeIndex sig) {
     if (consume_u8() != kExprCallFunction) return false;
     function_index_ = consume_u32v(kNoTrace);
     if (function_index_ >= module_->num_imported_functions) return false;
@@ -682,15 +681,12 @@ class PrototypeSetupSequenceDetector : public Decoder {
             module_->functions[function_index_].sig_index) != sig) {
       return false;
     }
-    // This isn't load bearing (due to code caching, we need to check at
-    // runtime), it's just an early bailout to not emit the fast path when
-    // the dynamic check can't possibly succeed.
-    WellKnownImport current_import_status =
-        module_->type_feedback.well_known_imports.get(function_index_);
-    if (current_import_status != WellKnownImport::kUninstantiated &&
-        current_import_status != wki) {
-      return false;
-    }
+    // Do not inspect `module_->type_feedback.well_known_imports` here: it is
+    // mutated at instantiation time (e.g. kUninstantiated -> kGeneric) and
+    // after streaming code-section decoding, whereas Liftoff compilation must
+    // be deterministic across initial compilation and deopt recompilation so
+    // the frame size matches. The emitted code checks the instance's
+    // `well_known_imports` array dynamically at runtime.
     return true;
   }
 
