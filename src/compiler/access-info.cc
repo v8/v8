@@ -30,6 +30,7 @@
 #include "src/objects/struct-inl.h"
 #include "src/objects/swiss-name-dictionary-inl.h"
 #include "src/objects/templates.h"
+#include "src/roots/roots-inl.h"
 
 #if V8_ENABLE_WEBASSEMBLY
 #include "src/wasm/value-type.h"
@@ -1452,10 +1453,10 @@ std::optional<ElementAccessInfo> AccessInfoFactory::ConsolidateElementLoad(
 
 PropertyAccessInfo AccessInfoFactory::LookupSpecialFieldAccessor(
     MapRef map, NameRef name) const {
+  DCHECK(name.IsUniqueName());
   // Check for String::length field accessor.
   if (map.IsStringMap()) {
-    if (Name::Equals(isolate(), name.object(),
-                     isolate()->factory()->length_string())) {
+    if (*name.object() == ReadOnlyRoots(isolate()).length_string()) {
       return PropertyAccessInfo::StringLength(zone(), map);
     }
     return Invalid();
@@ -1463,17 +1464,16 @@ PropertyAccessInfo AccessInfoFactory::LookupSpecialFieldAccessor(
   if (map.IsJSPrimitiveWrapperMap() &&
       (map.elements_kind() == FAST_STRING_WRAPPER_ELEMENTS ||
        map.elements_kind() == SLOW_STRING_WRAPPER_ELEMENTS)) {
-    if (Name::Equals(isolate(), name.object(),
-                     isolate()->factory()->length_string())) {
+    if (*name.object() == ReadOnlyRoots(isolate()).length_string()) {
       return PropertyAccessInfo::StringWrapperLength(zone(), map);
     }
   }
   // Check for special JSObject field accessors. Mirrors
   // Accessors::IsJSObjectFieldAccessor, inlined here to use the snapshotted
-  // MapRef instance type rather than reading the live Map.
+  // MapRef instance type and tagged UniqueName identity rather than reading the
+  // live heap or calling main-thread Name::Equals on a background thread.
   if (map.IsJSArrayMap() && !map.is_dictionary_map() &&
-      Name::Equals(isolate(), name.object(),
-                   isolate()->factory()->length_string())) {
+      *name.object() == ReadOnlyRoots(isolate()).length_string()) {
     FieldIndex field_index = FieldIndex::ForInObjectOffset(
         offsetof(JSArray, length_), FieldIndex::kTagged);
     Type field_type = Type::NonInternal();
@@ -1503,13 +1503,13 @@ PropertyAccessInfo AccessInfoFactory::LookupSpecialFieldAccessor(
 PropertyAccessInfo AccessInfoFactory::LookupSpecialFieldAccessorInHolder(
     MapRef receiver_map, NameRef name, JSObjectRef holder,
     PropertyDetails details, InternalIndex index) const {
+  DCHECK(name.IsUniqueName());
   // Check whether we're accessing the `length` property in a TypedArray
   // prototype.
   if (v8_flags.typed_array_length_loading && receiver_map.IsJSTypedArrayMap() &&
       !receiver_map.IsJSDetachedTypedArrayMap() &&
       !IsRabGsabTypedArrayElementsKind(receiver_map.elements_kind()) &&
-      Name::Equals(isolate(), name.object(),
-                   isolate()->factory()->length_string()) &&
+      *name.object() == ReadOnlyRoots(isolate()).length_string() &&
       details.location() == PropertyLocation::kDescriptor) {
     Tagged<DescriptorArray> descriptors =
         holder.map(broker_).object()->instance_descriptors(kAcquireLoad);
