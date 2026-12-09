@@ -3070,7 +3070,11 @@ class MachineOptimizationReducer : public Next {
   }
 
   bool IsBit(V<Word> value) {
-    if (matcher_.Is<ComparisonOp>(value)) return true;
+    if (matcher_.Is<ComparisonOp>(value) ||
+        matcher_.Is<Float64SameValueOp>(value) ||
+        matcher_.Is<FloatIsOp>(value)) {
+      return true;
+    }
 #if V8_ENABLE_WEBASSEMBLY
     if (matcher_.Is<WasmTypeCheckOp>(value) || matcher_.Is<IsNullOp>(value)) {
       return true;

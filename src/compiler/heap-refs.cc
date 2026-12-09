@@ -694,18 +694,21 @@ class BigIntData : public HeapObjectData {
              ObjectDataKind kind)
       : HeapObjectData(broker, storage, instance_type, object, kind),
         as_uint64_(object->AsUint64(nullptr)),
-        as_int64_(object->AsInt64(&lossless_)) {}
+        as_int64_(object->AsInt64(&lossless_)),
+        to_boolean_(object->ToBoolean()) {}
 
   uint64_t AsUint64() const { return as_uint64_; }
   int64_t AsInt64(bool* lossless) const {
     *lossless = lossless_;
     return as_int64_;
   }
+  bool ToBoolean() const { return to_boolean_; }
 
  private:
   const uint64_t as_uint64_;
   const int64_t as_int64_;
   bool lossless_;
+  const bool to_boolean_;
 };
 
 struct PropertyDescriptor {
@@ -1018,7 +1021,9 @@ std::optional<bool> HeapObjectData::TryGetBooleanValueImpl(
   } else if (InstanceTypeChecker::IsHeapNumber(t)) {
     return {};
   } else if (InstanceTypeChecker::IsBigInt(t)) {
-    return {};
+    SBXCHECK(InstanceTypeChecker::IsBigInt(data_instance_type()));
+    CHECK_EQ(kind(), kBackgroundSerializedHeapObject);
+    return static_cast<const BigIntData*>(this)->ToBoolean();
   }
   return true;
 }
@@ -2487,13 +2492,24 @@ std::optional<bool> ObjectRef::TryGetBooleanValue(JSHeapBroker* broker) const {
     if (InstanceTypeChecker::IsHeapNumber(t)) {
       return DoubleToBoolean(UncheckedCast<HeapNumber>(*object())->value());
     }
+    if (InstanceTypeChecker::IsUninitializedHeapNumber(t)) {
+      return std::nullopt;
+    }
     // All other falsy heap objects are either oddballs/holes (in read-only
     // space, so kUnserializedReadOnlyHeapObject) or BigInt / undetectable
     // JSReceivers (kBackgroundSerializedHeapObject).
     return true;
   }
   if (data_->should_access_heap()) {
-    return Object::BooleanValue(*object(), broker->isolate());
+    Tagged<Object> o = *object();
+#if V8_ENABLE_WEBASSEMBLY
+    // Check WasmNull before predicates that dereference the map word.
+    if (i::IsWasmNull(o)) return std::nullopt;
+#endif
+    if (i::IsAnyHole(o) || i::IsUninitializedHeapNumber(o)) {
+      return std::nullopt;
+    }
+    return Object::BooleanValue(o, broker->isolate());
   }
   if (IsSmi()) return AsSmi() != 0;
   return data()->AsHeapObject()->TryGetBooleanValue(broker);
