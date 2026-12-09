@@ -188,29 +188,20 @@ auto WasmGraphBuilderBase<Assembler>::BuildSwitchToTheCentralStack(
 
   // Save the old fp and the target sp in the StackMemory's stack switch info.
   // We are not on the main stack, so the active stack must be set.
-  V<WordPtr> active_stack_address =
-      __ IsolateField(IsolateFieldId::kActiveStack);
   V<WordPtr> active_stack =
-      __ Load(active_stack_address, LoadOp::Kind::RawAligned(),
-              MemoryRepresentation::UintPtr());
+      __ template LoadIsolateField<IsolateFieldId::kActiveStack>();
   __ Store(active_stack, __ FramePointer(), StoreOp::Kind::RawAligned(),
            MemoryRepresentation::UintPtr(), compiler::kNoWriteBarrier,
            StackMemory::stack_switch_source_fp_offset());
-  V<WordPtr> central_stack_sp_address =
-      __ IsolateField(IsolateFieldId::kCentralStackSP);
   V<WordPtr> central_stack_sp =
-      __ Load(central_stack_sp_address, LoadOp::Kind::RawAligned(),
-              MemoryRepresentation::UintPtr());
+      __ template LoadIsolateField<IsolateFieldId::kCentralStackSP>();
   __ Store(active_stack, central_stack_sp, StoreOp::Kind::RawAligned(),
            MemoryRepresentation::UintPtr(), compiler::kNoWriteBarrier,
            StackMemory::stack_switch_target_sp_offset());
 
   // Switch the stack limit and the stack pointer.
-  V<WordPtr> central_stack_limit_address =
-      __ IsolateField(IsolateFieldId::kCentralStackLimit);
   V<WordPtr> central_stack_limit =
-      __ Load(central_stack_limit_address, LoadOp::Kind::RawAligned(),
-              MemoryRepresentation::UintPtr());
+      __ template LoadIsolateField<IsolateFieldId::kCentralStackLimit>();
   BuildSetNewStackLimit(old_limit, central_stack_limit);
 #endif
   OpIndex old_sp = __ LoadStackPointer();
@@ -222,19 +213,13 @@ template <typename Assembler>
 inline auto
 WasmGraphBuilderBase<Assembler>::BuildSwitchToTheCentralStackIfNeeded()
     -> std::pair<V<WordPtr>, V<WordPtr>> {
-  V<WordPtr> is_on_central_stack_flag_address =
-      __ IsolateField(IsolateFieldId::kIsOnCentralStackFlag);
   V<Word32> is_on_central_stack_flag =
-      __ Load(is_on_central_stack_flag_address, LoadOp::Kind::RawAligned(),
-              MemoryRepresentation::Uint8());
+      __ template LoadIsolateField<IsolateFieldId::kIsOnCentralStackFlag>();
   ScopedVar<WordPtr> old_sp_var(this, 0);
   ScopedVar<WordPtr> old_limit_var(this, 0);
   IF_NOT (LIKELY(is_on_central_stack_flag)) {
-    V<WordPtr> real_jslimit_address =
-        __ IsolateField(IsolateFieldId::kRealJsLimit);
     V<WordPtr> old_limit =
-        __ Load(real_jslimit_address, LoadOp::Kind::RawAligned(),
-                MemoryRepresentation::UintPtr());
+        __ template LoadIsolateField<IsolateFieldId::kRealJsLimit>();
     V<WordPtr> old_sp = BuildSwitchToTheCentralStack(old_limit);
     old_sp_var = old_sp;
     old_limit_var = old_limit;
@@ -266,21 +251,15 @@ void WasmGraphBuilderBase<Assembler>::BuildSwitchBackFromCentralStack(
 
     // Clear stack switch info.
     // We are not on the main stack, so the active stack must be set.
-    V<WordPtr> active_stack_address =
-        __ IsolateField(IsolateFieldId::kActiveStack);
     V<WordPtr> active_stack =
-        __ Load(active_stack_address, LoadOp::Kind::RawAligned(),
-                MemoryRepresentation::UintPtr());
+        __ template LoadIsolateField<IsolateFieldId::kActiveStack>();
     __ Store(active_stack, __ UintPtrConstant(0), StoreOp::Kind::RawAligned(),
              MemoryRepresentation::UintPtr(), compiler::kNoWriteBarrier,
              StackMemory::stack_switch_source_fp_offset());
 
     // Restore the old stack limit and stack pointer.
-    V<WordPtr> real_jslimit_address =
-        __ IsolateField(IsolateFieldId::kRealJsLimit);
     V<WordPtr> real_jslimit =
-        __ Load(real_jslimit_address, LoadOp::Kind::RawAligned(),
-                MemoryRepresentation::UintPtr());
+        __ template LoadIsolateField<IsolateFieldId::kRealJsLimit>();
     BuildSetNewStackLimit(real_jslimit, old_limit);
 #endif
     __ SetStackPointer(old_sp);

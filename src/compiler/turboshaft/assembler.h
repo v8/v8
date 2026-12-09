@@ -1571,6 +1571,71 @@ auto BuildResultTuple(bool bound, Iterable&& iterable, LoopLabel&& loop_header,
                               std::make_index_sequence<sizeof...(Values)>{});
 }
 
+struct IsolateFieldLoadInfo {
+  MemoryRepresentation rep;
+  LoadOp::Kind kind;
+};
+
+// V(FieldId, MemRep, IsolateDataExpr, [LoadKindModifier])
+// V_UNCHECKED(FieldId, MemRep, [LoadKindModifier]) is for fields without a
+// public IsolateData accessor or member to check their byte width against.
+//
+// JsLimit and NoHeapWriteInterruptRequest use NotLoadEliminable() because they
+// can be modified by another thread. RealJsLimit is main-thread-owned, but
+// marked NotLoadEliminable() to match wasm-wrappers-inl.h and avoid reusing a
+// cached limit across stack switches.
+#define TURBOSHAFT_LOADABLE_ISOLATE_FIELD_LIST(V, V_UNCHECKED)                 \
+  IF_WASM(V, ActiveStack, UintPtr, active_stack())                             \
+  IF_WASM(V, WasmFXArgBuffer, UintPtr, wasmfx_arg_buffer())                    \
+  IF_WASM(V, ActiveSuspender, AnyUncompressedTagged, active_suspender())       \
+  V(CentralStackLimit, UintPtr, thread_local_top().central_stack_limit_)       \
+  V(CentralStackSP, UintPtr, thread_local_top().central_stack_sp_)             \
+  IF_COMPRESS_POINTERS(V_UNCHECKED, SharedExternalPointerTable, UintPtr)       \
+  V(ContinuationPreservedEmbedderData, AnyUncompressedTagged,                  \
+    continuation_preserved_embedder_data())                                    \
+  V(Exception, AnyUncompressedTagged, thread_local_top().exception_)           \
+  V(IsOnCentralStackFlag, Uint8, thread_local_top().is_on_central_stack_flag_) \
+  V(JsLimit, UintPtr, stack_guard()->jslimit(), NotLoadEliminable())           \
+  V(RealJsLimit, UintPtr, stack_guard()->real_jslimit(), NotLoadEliminable())  \
+  V_UNCHECKED(NoHeapWriteInterruptRequest, Uint8, NotLoadEliminable())
+
+constexpr IsolateFieldLoadInfo IsolateFieldLoadInfoFor(IsolateFieldId id) {
+  switch (id) {
+#define CASE(FieldId, MemRep, Expr, ...)                         \
+  case IsolateFieldId::k##FieldId:                               \
+    static_assert(sizeof(std::declval<IsolateData>().Expr) ==    \
+                  MemoryRepresentation::MemRep().SizeInBytes()); \
+    return {MemoryRepresentation::MemRep(),                      \
+            LoadOp::Kind::RawAligned() __VA_OPT__(.__VA_ARGS__)};
+#define CASE_UNCHECKED(FieldId, MemRep, ...) \
+  case IsolateFieldId::k##FieldId:           \
+    return {MemoryRepresentation::MemRep(),  \
+            LoadOp::Kind::RawAligned() __VA_OPT__(.__VA_ARGS__)};
+    TURBOSHAFT_LOADABLE_ISOLATE_FIELD_LIST(CASE, CASE_UNCHECKED)
+#undef CASE_UNCHECKED
+#undef CASE
+    default:
+      UNREACHABLE();
+  }
+}
+
+#undef TURBOSHAFT_LOADABLE_ISOLATE_FIELD_LIST
+
+template <IsolateFieldId id>
+struct IsolateFieldValueType {
+  static constexpr MemoryRepresentation kRep = IsolateFieldLoadInfoFor(id).rep;
+  static_assert(kRep == MemoryRepresentation::UintPtr() ||
+                kRep == MemoryRepresentation::Uint8() ||
+                kRep == MemoryRepresentation::AnyUncompressedTagged());
+  using type = std::conditional_t<
+      kRep == MemoryRepresentation::UintPtr(), WordPtr,
+      std::conditional_t<kRep == MemoryRepresentation::Uint8(), Word32,
+                         Object>>;
+};
+
+template <IsolateFieldId id>
+using isolate_field_type_t = typename IsolateFieldValueType<id>::type;
+
 }  // namespace detail
 
 template <typename Next>
@@ -2966,6 +3031,17 @@ class AssemblerOpInterface : public Next {
                       MemoryRepresentation rep) {
     return Load(address, index, LoadOp::Kind::RawAligned(), rep, offset,
                 rep.SizeInBytesLog2());
+  }
+
+  // Loads the value stored in the given IsolateData field (as opposed to
+  // IsolateField, which returns the field's address). `id` must be listed in
+  // TURBOSHAFT_LOADABLE_ISOLATE_FIELD_LIST, which also specifies per-field
+  // LoadOp::Kind flags (such as NotLoadEliminable()).
+  template <IsolateFieldId id>
+  V<detail::isolate_field_type_t<id>> LoadIsolateField() {
+    constexpr detail::IsolateFieldLoadInfo info =
+        detail::IsolateFieldLoadInfoFor(id);
+    return Load(IsolateField(id), info.kind, info.rep);
   }
 
   // Load a protected (trusted -> trusted) pointer field. The read value is

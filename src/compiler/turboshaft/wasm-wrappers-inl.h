@@ -500,9 +500,8 @@ void WasmWrapperTSGraphBuilder<Assembler>::BuildWasmToJSWrapper(
   auto [old_sp, old_limit] = this->BuildSwitchToTheCentralStackIfNeeded();
   OpIndex suspender = OpIndex::Invalid();
   if (suspend == wasm::kSuspend) {
-    suspender = __ Load(__ IsolateField(IsolateFieldId::kActiveSuspender),
-                        LoadOp::Kind::RawAligned(),
-                        MemoryRepresentation::AnyUncompressedTagged());
+    suspender =
+        __ template LoadIsolateField<IsolateFieldId::kActiveSuspender>();
 
     if (v8_flags.stress_wasm_stack_switching) {
       V<Word32> for_stress_testing = __ TaggedEqual(
@@ -548,9 +547,7 @@ void WasmWrapperTSGraphBuilder<Assembler>::BuildWasmToJSWrapper(
   if (static_cast<int64_t>(pushed_count + 1) * kSystemPointerSize >
       kStackLimitSlackForDeoptimizationInBytes) {
     V<WordPtr> stack_limit =
-        __ Load(__ IsolateField(IsolateFieldId::kRealJsLimit),
-                LoadOp::Kind::RawAligned().NotLoadEliminable(),
-                MemoryRepresentation::UintPtr());
+        __ template LoadIsolateField<IsolateFieldId::kRealJsLimit>();
     IF_NOT (LIKELY(__ StackPointerGreaterThan(stack_limit,
                                               StackCheckKind::kWasm))) {
       __ WasmCallRuntime(__ phase_zone(), Runtime::kThrowStackOverflow, {},

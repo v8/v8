@@ -2167,9 +2167,7 @@ class TurboshaftGraphBuildingInterface
              compiler::kNoWriteBarrier);
 #endif
 
-    V<Object> exception = __ Load(
-        __ IsolateField(IsolateFieldId::kException), LoadOp::Kind::RawAligned(),
-        MemoryRepresentation::AnyUncompressedTagged());
+    V<Object> exception = __ LoadIsolateField<IsolateFieldId::kException>();
 
     IF_NOT (LIKELY(__ IsRootConstant(exception, RootIndex::kTheHoleValue))) {
       CallBuiltinThroughJumptable<
@@ -4217,11 +4215,8 @@ class TurboshaftGraphBuildingInterface
                 const Value& cont_ref, const ContIndexImmediate& imm) {
     V<WordPtr> stack = CheckContAndGetStack(cont_ref, imm);
 
-    V<WordPtr> active_stack_address =
-        __ IsolateField(IsolateFieldId::kActiveStack);
     V<WordPtr> active_stack =
-        __ Load(active_stack_address, LoadOp::Kind::RawAligned(),
-                MemoryRepresentation::UintPtr());
+        __ LoadIsolateField<IsolateFieldId::kActiveStack>();
     V<WordPtr> wasm_code = __ RelocatableWasmCodePointer();
 #if V8_ENABLE_SANDBOX_HARDWARE_SUPPORT
     // We don't have write access to the stack metadata from generated code, so
@@ -4324,8 +4319,7 @@ class TurboshaftGraphBuildingInterface
     const FunctionSig* sig = handler.tag.tag->sig;
     if (sig->parameter_count() > 0) {
       V<WordPtr> arg_buffer =
-          __ Load(__ IsolateField(IsolateFieldId::kWasmFXArgBuffer),
-                  LoadOp::Kind::RawAligned(), MemoryRepresentation::UintPtr());
+          __ LoadIsolateField<IsolateFieldId::kWasmFXArgBuffer>();
       IterateWasmFXArgBuffer(sig->parameters(), [&](size_t index, int offset) {
         DCHECK(IsSubtypeOf(sig->GetParam(index), tag_params[index].type,
                            decoder->module_));
@@ -4397,11 +4391,8 @@ class TurboshaftGraphBuildingInterface
   void Switch(FullDecoder* decoder, const TagIndexImmediate& tag_imm,
               const ContIndexImmediate& con_imm, const Value& cont_ref,
               const Value args[], Value returns[]) {
-    V<WordPtr> is_on_central_stack_flag_address =
-        __ IsolateField(IsolateFieldId::kIsOnCentralStackFlag);
     V<Word32> is_on_central_stack =
-        __ Load(is_on_central_stack_flag_address, LoadOp::Kind::RawAligned(),
-                MemoryRepresentation::Uint8());
+        __ LoadIsolateField<IsolateFieldId::kIsOnCentralStackFlag>();
     V<Context> native_context = instance_cache_.native_context();
 
     __ TrapIf(is_on_central_stack, TrapId::kTrapSuspend);
@@ -4487,11 +4478,8 @@ class TurboshaftGraphBuildingInterface
     // updates {StackMemory::stack_obj_} in place) while still allowing
     // MemoryOptimizationReducer to fold away the young-allocation barrier.
     V<WordPtr> resolved_stack =
-        stack.has_value()
-            ? stack.value()
-            : __ Load(__ IsolateField(IsolateFieldId::kActiveStack),
-                      LoadOp::Kind::RawAligned(),
-                      MemoryRepresentation::UintPtr());
+        stack.has_value() ? stack.value()
+                          : __ LoadIsolateField<IsolateFieldId::kActiveStack>();
     V<WasmStackObject> stack_obj =
         __ Load(resolved_stack, LoadOp::Kind::RawAligned(),
                 MemoryRepresentation::UncompressedTaggedPointer(),
@@ -4518,11 +4506,8 @@ class TurboshaftGraphBuildingInterface
 
   void Suspend(FullDecoder* decoder, const TagIndexImmediate& imm,
                const Value args[], Value returns[]) {
-    V<WordPtr> is_on_central_stack_flag_address =
-        __ IsolateField(IsolateFieldId::kIsOnCentralStackFlag);
     V<Word32> is_on_central_stack =
-        __ Load(is_on_central_stack_flag_address, LoadOp::Kind::RawAligned(),
-                MemoryRepresentation::Uint8());
+        __ LoadIsolateField<IsolateFieldId::kIsOnCentralStackFlag>();
     V<Context> native_context = instance_cache_.native_context();
 
     __ TrapIf(is_on_central_stack, TrapId::kTrapSuspend);

@@ -120,9 +120,7 @@ class FastApiCallLoweringReducer : public Next {
       Label<> trigger_exception(this);
 
       V<Object> exception =
-          __ Load(__ IsolateField(IsolateFieldId::kException),
-                  LoadOp::Kind::RawAligned(),
-                  MemoryRepresentation::AnyUncompressedTagged());
+          __ template LoadIsolateField<IsolateFieldId::kException>();
       GOTO_IF_NOT(
           LIKELY(__ TaggedEqual(
               exception, __ template LoadRoot<RootIndex::kTheHoleValue>())),

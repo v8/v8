@@ -450,10 +450,8 @@ class MemoryOptimizationReducer : public Next {
     // Decode loaded external pointer.
     V<WordPtr> table_address;
     if (IsSharedExternalPointerType(tag_range)) {
-      V<WordPtr> table_address_address =
-          __ IsolateField(IsolateFieldId::kSharedExternalPointerTable);
-      table_address = __ LoadOffHeap(table_address_address,
-                                     MemoryRepresentation::UintPtr());
+      table_address = __ template LoadIsolateField<
+          IsolateFieldId::kSharedExternalPointerTable>();
     } else {
       table_address = __ IsolateField(IsolateFieldId::kExternalPointerTable);
     }

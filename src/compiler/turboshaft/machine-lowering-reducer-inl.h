@@ -4601,15 +4601,14 @@ class MachineLoweringReducer : public StringMapChecksReducer<Next> {
 
 #ifdef V8_ENABLE_CONTINUATION_PRESERVED_EMBEDDER_DATA
   V<Object> REDUCE(GetContinuationPreservedEmbedderData)() {
-    return __ LoadOffHeap(
-        __ IsolateField(IsolateFieldId::kContinuationPreservedEmbedderData),
-        MemoryRepresentation::UncompressedTaggedPointer());
+    return __ template LoadIsolateField<
+        IsolateFieldId::kContinuationPreservedEmbedderData>();
   }
 
   V<None> REDUCE(SetContinuationPreservedEmbedderData)(V<Object> data) {
     __ StoreOffHeap(
         __ IsolateField(IsolateFieldId::kContinuationPreservedEmbedderData),
-        data, MemoryRepresentation::UncompressedTaggedPointer());
+        data, MemoryRepresentation::AnyUncompressedTagged());
     return {};
   }
 #endif  // V8_ENABLE_CONTINUATION_PRESERVED_EMBEDDER_DATA
