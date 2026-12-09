@@ -523,7 +523,8 @@ class Serializer::ObjectSerializer : public ObjectVisitor {
                                ExternalPointerTag tag);
   void OutputRawData(Address up_to);
   uint32_t SerializeBackingStore(void* backing_store, uint32_t byte_length,
-                                 Maybe<uint32_t> max_byte_length);
+                                 Maybe<uint32_t> max_byte_length,
+                                 SharedFlag is_shared, bool is_immutable);
   void SerializeJSTypedArray();
   void SerializeJSArrayBuffer();
   void SerializeNativeContext();

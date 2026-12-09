@@ -241,6 +241,7 @@ TEST_F(CodeCacheUntrustedSectionTest, BackingStoreLongerThanSection) {
   SnapshotByteSink untrusted;
   untrusted.Put(Bytecodes::kOffHeapBackingStore, "");
   untrusted.PutUint32(1024, "");
+  untrusted.Put(0, "");
   std::vector<uint8_t> cache = MakeCodeCache(untrusted);
   ASSERT_DEATH_IF_SUPPORTED(Consume(cache),
                             EXPECTED_CHECK_WITH_MSG("byte_length"));

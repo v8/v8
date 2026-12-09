@@ -80,7 +80,14 @@ void JSArrayBuffer::Setup(SharedFlag shared, ResizableFlag resizable,
     finish_setup();
     return;
   }
-  // Rest of the code here deals with attaching the BackingStore.
+  AttachBackingStore(isolate, std::move(backing_store), shared, resizable);
+  finish_setup();
+}
+
+void JSArrayBuffer::AttachBackingStore(
+    Isolate* isolate, std::shared_ptr<BackingStore> backing_store,
+    SharedFlag shared, ResizableFlag resizable) {
+  DCHECK_NOT_NULL(backing_store);
   DCHECK_EQ(shared, backing_store->is_shared());
   DCHECK((resizable == backing_store->is_resizable_by_js()) ||
          (backing_store->is_wasm_memory() && shared));
@@ -128,7 +135,6 @@ void JSArrayBuffer::Setup(SharedFlag shared, ResizableFlag resizable,
   }
 
   CreateExtension(isolate, std::move(backing_store), shared, resizable);
-  finish_setup();
 }
 
 Maybe<bool> JSArrayBuffer::Detach(DirectHandle<JSArrayBuffer> buffer,

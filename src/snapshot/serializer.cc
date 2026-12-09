@@ -743,8 +743,8 @@ void Serializer::ObjectSerializer::SerializePrologue(SnapshotSpace space,
 }
 
 uint32_t Serializer::ObjectSerializer::SerializeBackingStore(
-    void* backing_store, uint32_t byte_length,
-    Maybe<uint32_t> max_byte_length) {
+    void* backing_store, uint32_t byte_length, Maybe<uint32_t> max_byte_length,
+    SharedFlag is_shared, bool is_immutable) {
   DisallowGarbageCollection no_gc;
   const SerializerReference* reference_ptr =
       serializer_->reference_map()->LookupBackingStore(backing_store);
@@ -753,6 +753,8 @@ uint32_t Serializer::ObjectSerializer::SerializeBackingStore(
   if (reference_ptr) {
     return reference_ptr->off_heap_backing_store_index();
   }
+  DCHECK(!(is_shared && is_immutable));
+  DCHECK(!(max_byte_length.IsJust() && is_immutable));
   if (max_byte_length.IsJust()) {
     sink_->Put(kOffHeapResizableBackingStore,
                "Off-heap resizable backing store");
@@ -760,6 +762,9 @@ uint32_t Serializer::ObjectSerializer::SerializeBackingStore(
     sink_->Put(kOffHeapBackingStore, "Off-heap backing store");
   }
   sink_->PutUint32(byte_length, "length");
+  uint8_t flags = OffHeapBackingStoreSharedBit::encode(is_shared.value()) |
+                  OffHeapBackingStoreImmutableBit::encode(is_immutable);
+  sink_->Put(flags, "flags");
   if (max_byte_length.IsJust()) {
     sink_->PutUint32(max_byte_length.FromJust(), "max length");
   }
@@ -801,7 +806,8 @@ void Serializer::ObjectSerializer::SerializeJSTypedArray() {
       void* backing_store = reinterpret_cast<void*>(
           reinterpret_cast<Address>(typed_array->DataPtr()) - byte_offset);
 
-      ref = SerializeBackingStore(backing_store, byte_length, max_byte_length);
+      ref = SerializeBackingStore(backing_store, byte_length, max_byte_length,
+                                  buffer->is_shared(), buffer->is_immutable());
     }
   }
   SerializeObject();
@@ -827,7 +833,8 @@ void Serializer::ObjectSerializer::SerializeJSArrayBuffer() {
     // Only serialize non-empty backing stores.
     if (!buffer->IsEmpty()) {
       ref = SerializeBackingStore(buffer->backing_store(), byte_length,
-                                  max_byte_length);
+                                  max_byte_length, buffer->is_shared(),
+                                  buffer->is_immutable());
     }
   }
   SerializeObject();

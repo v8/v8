@@ -165,6 +165,10 @@ V8_OBJECT class JSArrayBuffer : public JSAPIObjectWithEmbedderSlots {
                                Isolate* isolate,
                                Tagged<MaybeObject> views = kNoView);
 
+  V8_EXPORT_PRIVATE void AttachBackingStore(
+      Isolate* isolate, std::shared_ptr<BackingStore> backing_store,
+      SharedFlag shared, ResizableFlag resizable);
+
   // Detach the backing store from this array buffer if it is detachable.
   // This sets the internal pointer and length to 0 and unregisters the backing
   // store from the array buffer tracker. If the array buffer is not detachable,

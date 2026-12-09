@@ -348,6 +348,10 @@ class SerializerDeserializer : public RootVisitor {
   static constexpr int kReadOnlyHeapRefOffsetBits =
       kPageSizeBits - kObjectAlignmentBits;
 
+  using OffHeapBackingStoreSharedBit = base::BitField8<bool, 0, 1>;
+  using OffHeapBackingStoreImmutableBit =
+      OffHeapBackingStoreSharedBit::Next<bool, 1>;
+
   // The kinds of entries in the table of external references at the start of
   // the trusted section, see kTrustedExternalRef. The kind says which pointer
   // table the deserializer adds an entry to.

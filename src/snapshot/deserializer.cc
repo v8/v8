@@ -690,13 +690,14 @@ void Deserializer<Isolate>::PostProcessNewJSReceiver(
                                 EmptyBackingStoreBuffer());
     } else {
       auto bs = backing_store(store_index);
-      SharedFlag shared = bs ? bs->is_shared() : SharedFlag{false};
-      DCHECK_IMPLIES(bs,
-                     buffer->is_resizable_by_js() == bs->is_resizable_by_js());
-      ResizableFlag resizable =
-          bs ? bs->is_resizable_by_js() : ResizableFlag{false};
-      buffer->Setup(shared, resizable, bs, main_thread_isolate(),
-                    buffer->views());
+      DCHECK_NOT_NULL(bs);
+      SharedFlag shared = bs->is_shared();
+      ResizableFlag resizable = bs->is_resizable_by_js();
+      DCHECK_EQ(buffer->is_shared(), shared);
+      DCHECK_EQ(buffer->is_resizable_by_js(), resizable);
+      DCHECK_EQ(buffer->is_immutable(), bs->is_immutable().value());
+      buffer->AttachBackingStore(main_thread_isolate(), std::move(bs), shared,
+                                 resizable);
     }
   } else if (InstanceTypeChecker::IsJSDate(instance_type)) {
     Cast<JSDate>(*obj)->UpdateFieldsAfterDeserialization(main_thread_isolate());
@@ -1542,15 +1543,17 @@ template <typename SlotAccessor>
 int Deserializer<IsolateT>::ReadOffHeapBackingStore(
     uint8_t data, SlotAccessor slot_accessor) {
   uint32_t byte_length = source_.GetUint32();
+  uint8_t flags = source_.Get();
+  SharedFlag shared{OffHeapBackingStoreSharedBit::decode(flags)};
+  bool is_immutable = OffHeapBackingStoreImmutableBit::decode(flags);
   if (v8_flags.trace_deserialization) {
     PrintF("%*sOffHeapBackingStore [%u]\n", depth_, "", byte_length);
   }
 
   std::unique_ptr<BackingStore> backing_store;
   if (data == kOffHeapBackingStore) {
-    backing_store =
-        BackingStore::Allocate(main_thread_isolate(), byte_length,
-                               SharedFlag{false}, InitializedFlag{false});
+    backing_store = BackingStore::Allocate(main_thread_isolate(), byte_length,
+                                           shared, InitializedFlag{false});
   } else {
     uint32_t max_byte_length = source_.GetUint32();
     size_t page_size, initial_pages, max_pages;
@@ -1562,9 +1565,12 @@ int Deserializer<IsolateT>::ReadOffHeapBackingStore(
     USE(result);
     backing_store = BackingStore::TryAllocateAndPartiallyCommitMemory(
         main_thread_isolate(), byte_length, max_byte_length, page_size,
-        initial_pages, max_pages, WasmMemoryFlag::kNotWasm, SharedFlag{false});
+        initial_pages, max_pages, WasmMemoryFlag::kNotWasm, shared);
   }
   CHECK_NOT_NULL(backing_store);
+  if (is_immutable) {
+    backing_store->set_is_immutable(true);
+  }
   SBXCHECK_LE(source_.position() + byte_length, source_.length());
   // Empty backing stores, such as those of empty typed arrays and of resizable
   // buffers of length zero, are serialized too. Without the sandbox the buffer
