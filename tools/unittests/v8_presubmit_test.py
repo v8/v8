@@ -3,7 +3,9 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
+import contextlib
 import importlib.util
+import io
 import os
 import re
 import sys
@@ -16,7 +18,11 @@ TOOLS_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 V8_ROOT = os.path.dirname(TOOLS_ROOT)
 sys.path.append(TOOLS_ROOT)
 
-from v8_presubmit import FileContentsCache, CacheableSourceFileProcessor
+from v8_presubmit import (
+    CacheableSourceFileProcessor,
+    FileContentsCache,
+    SourceProcessor,
+)
 
 
 def _LoadTopLevelPresubmit():
@@ -105,13 +111,17 @@ class FileContentsCacheTest(unittest.TestCase):
 
 class _FakeAffectedFile:
 
-  def __init__(self, local_path, changed_lines=2, contents=None):
+  def __init__(self, local_path, changed_lines=2, contents=None, abs_path=None):
     self._local_path = local_path
     self._changed_lines = changed_lines
     self._contents = contents
+    self._abs_path = abs_path
 
   def LocalPath(self):
     return self._local_path
+
+  def AbsoluteLocalPath(self):
+    return self._abs_path or self._local_path
 
   def UnixLocalPath(self):
     return self._local_path.replace('\\', '/')
@@ -788,6 +798,87 @@ class PublicApiHeadersPresubmitTest(unittest.TestCase):
         errors = self._CheckLine('include/v8.h', line)
         self.assertEqual(len(errors), 1)
         self.assertTrue(errors[0].fatal)
+
+
+class SourceProcessorTest(unittest.TestCase):
+
+  def testMjsFilesAreProcessed(self):
+    processor = SourceProcessor()
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+      mjsunit_dir = os.path.join(tmpdir, 'test', 'mjsunit')
+      os.makedirs(mjsunit_dir)
+
+      valid_rel = os.path.join('test', 'mjsunit', 'valid_module.mjs')
+      valid_abs = os.path.join(tmpdir, valid_rel)
+      with open(valid_abs, 'w', newline='\n') as f:
+        f.write(
+            '// Copyright 2026 the V8 project authors. All rights reserved.\n'
+            '// Use of this source code is governed by a BSD-style license '
+            'that can be\n'
+            '// found in the LICENSE file.\n'
+            '\n'
+            '// Flags: --allow-natives-syntax\n'
+            '\n'
+            'export const x = 1;\n')
+
+      invalid_rel = os.path.join('test', 'mjsunit', 'invalid_flags.mjs')
+      invalid_abs = os.path.join(tmpdir, invalid_rel)
+      with open(invalid_abs, 'w', newline='\n') as f:
+        f.write(
+            '// Copyright 2026 the V8 project authors. All rights reserved.\n'
+            '// Use of this source code is governed by a BSD-style license '
+            'that can be\n'
+            '// found in the LICENSE file.\n'
+            '\n'
+            '// Flags: --allow_natives_syntax\n'
+            '\n'
+            'export const x = 1;\n')
+
+      self.assertTrue(processor.IsRelevant(valid_rel))
+
+      with contextlib.redirect_stdout(io.StringIO()):
+        self.assertTrue(
+            processor.RunOnFiles(
+                [_FakeAffectedFile(valid_rel, abs_path=valid_abs)]))
+        self.assertFalse(
+            processor.RunOnFiles(
+                [_FakeAffectedFile(invalid_rel, abs_path=invalid_abs)]))
+        self.assertFalse(processor.RunOnPath(tmpdir))
+
+  def testIgnoredCopyrightDirectoryStillChecksFormatting(self):
+    processor = SourceProcessor()
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+      mit_dir = os.path.join(tmpdir, 'test', 'mjsunit', 'harmony',
+                             'async-module-ordinal-reset')
+      os.makedirs(mit_dir)
+
+      valid_rel = os.path.join('test', 'mjsunit', 'harmony',
+                               'async-module-ordinal-reset', 'ok.mjs')
+      valid_abs = os.path.join(tmpdir, valid_rel)
+      with open(valid_abs, 'w', newline='\n') as f:
+        f.write('// Copyright 2024 Nathan Whitaker. All rights reserved. '
+                'MIT license.\n'
+                '\n'
+                'export const x = 1;\n')
+
+      bad_ws_rel = os.path.join('test', 'mjsunit', 'harmony',
+                                'async-module-ordinal-reset', 'bad.mjs')
+      bad_ws_abs = os.path.join(tmpdir, bad_ws_rel)
+      with open(bad_ws_abs, 'w', newline='\n') as f:
+        f.write('// Copyright 2024 Nathan Whitaker. All rights reserved. '
+                'MIT license.\n'
+                '\n'
+                'export const x = 1; \n')
+
+      with contextlib.redirect_stdout(io.StringIO()):
+        self.assertTrue(
+            processor.RunOnFiles(
+                [_FakeAffectedFile(valid_rel, abs_path=valid_abs)]))
+        self.assertFalse(
+            processor.RunOnFiles(
+                [_FakeAffectedFile(bad_ws_rel, abs_path=bad_ws_abs)]))
 
 
 if __name__ == '__main__':
