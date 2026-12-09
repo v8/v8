@@ -318,11 +318,10 @@ void StackFrameIterator::Reset(ThreadLocalTop* top) {
   StackFrame::State state;
   StackFrame::Type type;
 
-  const Address fast_c_call_caller_fp =
-      isolate_->isolate_data()->fast_c_call_caller_fp();
+  const Address fast_c_call_caller_fp = top->fast_c_call_caller_fp_;
   if (fast_c_call_caller_fp != kNullAddress) {
     const Address caller_pc_address =
-        isolate_->isolate_data()->fast_c_call_caller_pc_address();
+        reinterpret_cast<Address>(&top->fast_c_call_caller_pc_);
     type = GetStateForFastCCallCallerFP(this, fast_c_call_caller_fp,
                                         caller_pc_address, &state);
   } else {
@@ -574,7 +573,7 @@ StackFrameIteratorForProfiler::StackFrameIteratorForProfiler(
   StackFrame::Type type;
   ThreadLocalTop* const top = isolate->thread_local_top();
   bool advance_frame = true;
-  const Address fast_c_fp = isolate->isolate_data()->fast_c_call_caller_fp();
+  const Address fast_c_fp = top->fast_c_call_caller_fp_;
   if (fast_c_fp != kNullAddress) {
     // 'Fast C calls' are a special type of C call where we call directly from
     // JS to C without an exit frame in between. The CEntryStub is responsible
@@ -583,14 +582,13 @@ StackFrameIteratorForProfiler::StackFrameIteratorForProfiler(
     // of the fast C call on the isolate. This is guaranteed to be the topmost
     // JS frame, because fast C calls cannot call back into JS. We start
     // iterating the stack from this topmost JS frame.
-    if (isolate->isolate_data()->fast_c_call_caller_pc() == kNullAddress) {
+    if (top->fast_c_call_caller_pc_ == kNullAddress) {
       DCHECK(done());
       return;
     }
     state.fp = fast_c_fp;
     state.sp = sp;
-    state.pc_address = reinterpret_cast<Address*>(
-        isolate->isolate_data()->fast_c_call_caller_pc_address());
+    state.pc_address = &top->fast_c_call_caller_pc_;
 
     // ComputeStackFrameType will read both kContextOffset and
     // kFunctionOffset, we check only that kFunctionOffset is within the stack

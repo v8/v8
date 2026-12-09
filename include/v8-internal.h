@@ -1022,7 +1022,7 @@ class Internals {
   static const int kBuiltinTier0EntryTableSize = 7 * kApiSystemPointerSize;
   static const int kBuiltinTier0TableSize = 7 * kApiSystemPointerSize;
   static const int kLinearAllocationAreaSize = 3 * kApiSystemPointerSize;
-  static const int kThreadLocalTopSize = 28 * kApiSystemPointerSize;
+  static const int kThreadLocalTopSize = 31 * kApiSystemPointerSize;
   static const int kHandleScopeDataSize =
       2 * kApiSystemPointerSize + 2 * kApiInt32Size;
   static const int kHandleScopeImplementerSize =
@@ -1051,20 +1051,9 @@ class Internals {
   static const int kOldAllocationInfoOffset =
       kNewAllocationInfoOffset + kLinearAllocationAreaSize;
   static const int kLastYoungAllocationOffset =
-      kOldAllocationInfoOffset + kApiSystemPointerSize;
-
-  static const int kFastCCallAlignmentPaddingSize =
-      kApiSystemPointerSize == 8 ? 5 * kApiSystemPointerSize
-                                 : 1 * kApiSystemPointerSize;
-  static const int kIsolateFastCCallCallerPcOffset =
-      kLastYoungAllocationOffset + kLinearAllocationAreaSize +
-      kFastCCallAlignmentPaddingSize;
-  static const int kIsolateFastCCallCallerFpOffset =
-      kIsolateFastCCallCallerPcOffset + kApiSystemPointerSize;
-  static const int kIsolateFastApiCallTargetOffset =
-      kIsolateFastCCallCallerFpOffset + kApiSystemPointerSize;
+      kOldAllocationInfoOffset + kLinearAllocationAreaSize;
   static const int kIsolateLongTaskStatsCounterOffset =
-      kIsolateFastApiCallTargetOffset + kApiSystemPointerSize;
+      kLastYoungAllocationOffset + kApiSystemPointerSize;
   static const int kIsolateThreadLocalTopOffset =
       kIsolateLongTaskStatsCounterOffset + kApiSizetSize;
   static const int kIsolateHandleScopeDataOffset =

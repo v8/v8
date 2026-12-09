@@ -147,9 +147,9 @@ inline Address StackFrame::maybe_unauthenticated_pc() const {
     // Here the pc_address() is on the stack and properly authenticated.
     return pc();
   } else {
-    // For fast C calls pc_address() points into IsolateData and the pc in there
-    // is unauthenticated. For the profiler, the pc_address of the first visited
-    // frame is also not written by a call instruction.
+    // For fast C calls pc_address() points into ThreadLocalTop and the pc in
+    // there is unauthenticated. For the profiler, the pc_address of the first
+    // visited frame is also not written by a call instruction.
     // For wasm stacks, the exit frame's pc is stored in the jump buffer
     // unsigned.
     return unauthenticated_pc(pc_address());

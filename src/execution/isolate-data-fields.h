@@ -10,25 +10,6 @@
 
 namespace v8::internal {
 
-#if V8_HOST_ARCH_64_BIT
-// In kSystemPointerSize.
-static constexpr int kFastCCallAlignmentPaddingCount = 5;
-#else
-static constexpr int kFastCCallAlignmentPaddingCount = 1;
-#endif
-
-#if V8_HOST_ARCH_64_BIT
-#define ISOLATE_DATA_FAST_C_CALL_PADDING(V)              \
-  V(kFastCCallAlignmentPaddingOffset,                    \
-    kFastCCallAlignmentPaddingCount* kSystemPointerSize, \
-    fast_c_call_alignment_padding)
-#else
-#define ISOLATE_DATA_FAST_C_CALL_PADDING(V)              \
-  V(kFastCCallAlignmentPaddingOffset,                    \
-    kFastCCallAlignmentPaddingCount* kSystemPointerSize, \
-    fast_c_call_alignment_padding)
-#endif  // V8_HOST_ARCH_64_BIT
-
 // IsolateData fields, defined as: V(CamelName, Size, hacker_name)
 #define ISOLATE_DATA_FIELDS(V)                                                 \
   /* Misc. fields. */                                                          \
@@ -57,10 +38,6 @@ static constexpr int kFastCCallAlignmentPaddingCount = 1;
   V(NewAllocationInfo, LinearAllocationArea::Size(), new_allocation_info)      \
   V(OldAllocationInfo, LinearAllocationArea::Size(), old_allocation_info)      \
   V(LastYoungAllocation, kSystemPointerSize, last_young_allocation)            \
-  ISOLATE_DATA_FAST_C_CALL_PADDING(V)                                          \
-  V(FastCCallCallerPC, kSystemPointerSize, fast_c_call_caller_pc)              \
-  V(FastCCallCallerFP, kSystemPointerSize, fast_c_call_caller_fp)              \
-  V(FastApiCallTarget, kSystemPointerSize, fast_api_call_target)               \
   V(LongTaskStatsCounter, kSizetSize, long_task_stats_counter)                 \
   V(ThreadLocalTop, ThreadLocalTop::kSizeInBytes, thread_local_top)            \
   V(HandleScopeData, HandleScopeData::kSizeInBytes, handle_scope_data)         \
@@ -156,6 +133,12 @@ static constexpr int kFastCCallAlignmentPaddingCount = 1;
   V(Handler, handler, thread_local_top, offsetof(ThreadLocalTop, handler_))    \
   V(CFunction, c_function, thread_local_top,                                   \
     offsetof(ThreadLocalTop, c_function_))                                     \
+  V(FastCCallCallerPC, fast_c_call_caller_pc, thread_local_top,                \
+    offsetof(ThreadLocalTop, fast_c_call_caller_pc_))                          \
+  V(FastCCallCallerFP, fast_c_call_caller_fp, thread_local_top,                \
+    offsetof(ThreadLocalTop, fast_c_call_caller_fp_))                          \
+  V(FastApiCallTarget, fast_api_call_target, thread_local_top,                 \
+    offsetof(ThreadLocalTop, fast_api_call_target_))                           \
   V(PendingHandlerContext, pending_handler_context, thread_local_top,          \
     offsetof(ThreadLocalTop, pending_handler_context_))                        \
   V(PendingHandlerEntrypoint, pending_handler_entrypoint, thread_local_top,    \

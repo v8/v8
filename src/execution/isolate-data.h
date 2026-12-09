@@ -181,9 +181,15 @@ class IsolateData final {
   LinearAllocationArea& new_allocation_info() { return new_allocation_info_; }
   LinearAllocationArea& old_allocation_info() { return old_allocation_info_; }
 
-  Address fast_c_call_caller_fp() const { return fast_c_call_caller_fp_; }
-  Address fast_c_call_caller_pc() const { return fast_c_call_caller_pc_; }
-  Address fast_api_call_target() const { return fast_api_call_target_; }
+  Address fast_c_call_caller_fp() const {
+    return thread_local_top_.fast_c_call_caller_fp_;
+  }
+  Address fast_c_call_caller_pc() const {
+    return thread_local_top_.fast_c_call_caller_pc_;
+  }
+  Address fast_api_call_target() const {
+    return thread_local_top_.fast_api_call_target_;
+  }
 
   // The value of kPointerCageBaseRegister.
   Address cage_base() const { return cage_base_; }
@@ -410,25 +416,6 @@ class IsolateData final {
   LinearAllocationArea old_allocation_info_;
 
   Address last_young_allocation_ = kNullAddress;
-
-  // Aligns fast_c_call_XXX fields so that they stay in the same CPU cache line.
-  Address fast_c_call_alignment_padding_[kFastCCallAlignmentPaddingCount];
-
-  // Stores the state of the caller for MacroAssembler::CallCFunction so that
-  // the sampling CPU profiler can iterate the stack during such calls. These
-  // are stored on IsolateData so that they can be stored to with only one move
-  // instruction in compiled code.
-  // Note that the PC field is right before FP. This is necessary for simulator
-  // builds for ARM64. This ensures that the PC is written before the FP with
-  // the stp instruction.
-  struct {
-    // The FP and PC that are saved right before MacroAssembler::CallCFunction.
-    Address fast_c_call_caller_pc_ = kNullAddress;
-    Address fast_c_call_caller_fp_ = kNullAddress;
-  };
-  // The address of the fast API callback right before it's executed from
-  // generated code.
-  Address fast_api_call_target_ = kNullAddress;
 
   // Used for implementation of LongTaskStats. Counts the number of potential
   // long tasks.

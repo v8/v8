@@ -31,6 +31,7 @@
 #include <vector>
 
 #include "include/v8-extension.h"
+#include "include/v8-fast-api-calls.h"
 #include "include/v8-function.h"
 #include "include/v8-locker.h"
 #include "src/api/api.h"
@@ -40,6 +41,7 @@
 #include "src/strings/unicode-inl.h"
 #include "test/common/flag-utils.h"
 #include "test/unittests/api/api-test-utils.h"
+#include "test/unittests/heap/heap-utils.h"
 #include "test/unittests/test-utils.h"
 
 namespace v8 {
@@ -937,6 +939,330 @@ TEST_F(LockersTest, ExtensionsRegistration) {
   }
   StartJoinAndDeleteThreads(threads);
 }
+
+#if !defined(V8_LITE_MODE) && defined(V8_ENABLE_TURBOFAN)
+
+struct FastApiGCTestState {
+  int fast_call_count = 0;
+  v8::Persistent<v8::Context> context;
+  v8::Persistent<v8::Function> work_fn;
+};
+
+void FastGCCallback(v8::Local<v8::Value> receiver,
+                    v8::FastApiCallbackOptions& options) {
+  auto* state =
+      reinterpret_cast<FastApiGCTestState*>(options.isolate->GetData(0));
+  state->fast_call_count++;
+  i::Isolate* i_isolate = reinterpret_cast<i::Isolate*>(options.isolate);
+  i::InvokeMinorGC(i_isolate);
+  i::InvokeAtomicMajorGC(i_isolate);
+}
+
+void SlowGCCallback(const v8::FunctionCallbackInfo<v8::Value>& info) {
+  CHECK(i::ValidateCallbackInfo(info));
+  i::Isolate* i_isolate = reinterpret_cast<i::Isolate*>(info.GetIsolate());
+  i::InvokeMinorGC(i_isolate);
+}
+
+class RunFunctionOnThread : public v8::internal::SandboxableThread {
+ public:
+  RunFunctionOnThread(v8::Isolate* isolate, FastApiGCTestState* state)
+      : SandboxableThread(Options("RunFunctionOnThread")),
+        isolate_(isolate),
+        state_(state) {}
+
+  void Run() override {
+    v8::Locker locker(isolate_);
+    isolate_->Enter();
+    {
+      v8::HandleScope scope(isolate_);
+      v8::Local<v8::Context> context =
+          v8::Local<v8::Context>::New(isolate_, state_->context);
+      v8::Context::Scope context_scope(context);
+      v8::Local<v8::Function> fn =
+          v8::Local<v8::Function>::New(isolate_, state_->work_fn);
+      fn->Call(context, context->Global(), 0, nullptr).ToLocalChecked();
+    }
+    isolate_->Exit();
+  }
+
+ private:
+  v8::Isolate* isolate_;
+  FastApiGCTestState* state_;
+};
+
+void RunWorkOnOtherThread(const v8::FunctionCallbackInfo<v8::Value>& info) {
+  CHECK(i::ValidateCallbackInfo(info));
+  v8::Isolate* isolate = info.GetIsolate();
+  auto* state = reinterpret_cast<FastApiGCTestState*>(isolate->GetData(0));
+  RunFunctionOnThread worker(isolate, state);
+  {
+    isolate->Exit();
+    v8::Unlocker unlocker(isolate);
+    CHECK(worker.Start());
+    worker.Join();
+  }
+  isolate->Enter();
+}
+
+// Regression test for crbug.com/590515861: GC triggered from a fast API call
+// must still visit the stacks of archived threads rather than walking the
+// current thread's fast-call stack again.
+TEST_F(LockersTest, GCInFastApiCallWithArchivedThread) {
+  if (v8_flags.jitless || v8_flags.disable_optimizing_compilers) return;
+
+  FLAG_SCOPE(allow_natives_syntax);
+  FLAG_SCOPE(turbofan);
+  FLAG_SCOPE(turbo_fast_api_calls);
+#ifdef V8_ENABLE_MAGLEV
+  FLAG_VALUE_SCOPE(optimize_on_next_call_optimizes_to_maglev, false);
+  FLAG_VALUE_SCOPE(maglev_as_top_tier, false);
+#endif
+  FLAG_VALUE_SCOPE(turbolev, false);
+  FLAG_VALUE_SCOPE(turbolev_future, false);
+  FLAG_VALUE_SCOPE(force_slow_path, false);
+  FLAG_VALUE_SCOPE(deopt_every_n_times, 0);
+
+  v8::Isolate::CreateParams create_params;
+  create_params.array_buffer_allocator = DefaultArrayBufferAllocator();
+  v8::Isolate* isolate = v8::Isolate::New(create_params);
+  {
+    v8::Locker locker(isolate);
+    v8::Isolate::Scope isolate_scope(isolate);
+    v8::HandleScope scope(isolate);
+    v8::Local<v8::Context> context = v8::Context::New(isolate);
+    v8::Context::Scope context_scope(context);
+
+    FastApiGCTestState state;
+    state.context.Reset(isolate, context);
+    isolate->SetData(0, &state);
+
+    v8::CFunction fast_gc = v8::CFunction::Make(FastGCCallback);
+    v8::Local<v8::FunctionTemplate> fast_gc_tmpl = v8::FunctionTemplate::New(
+        isolate, SlowGCCallback, v8::Local<v8::Value>(),
+        v8::Local<v8::Signature>(), 0, v8::ConstructorBehavior::kThrow,
+        v8::SideEffectType::kHasSideEffect, &fast_gc);
+    CHECK(context->Global()
+              ->Set(context, v8_str("fast_gc"),
+                    fast_gc_tmpl->GetFunction(context).ToLocalChecked())
+              .FromJust());
+
+    v8::Local<v8::FunctionTemplate> run_on_thread_tmpl =
+        v8::FunctionTemplate::New(isolate, RunWorkOnOtherThread);
+    CHECK(context->Global()
+              ->Set(context, v8_str("run_on_thread"),
+                    run_on_thread_tmpl->GetFunction(context).ToLocalChecked())
+              .FromJust());
+
+    CompileRun(
+        "function work() { fast_gc(); }"
+        "%PrepareFunctionForOptimization(work);"
+        "work(); work();"
+        "%OptimizeFunctionOnNextCall(work);"
+        "work();");
+    CHECK_EQ(1, state.fast_call_count);
+
+    v8::Local<v8::Function> work_fn = context->Global()
+                                          ->Get(context, v8_str("work"))
+                                          .ToLocalChecked()
+                                          .As<v8::Function>();
+    state.work_fn.Reset(isolate, work_fn);
+
+    v8::TryCatch try_catch(isolate);
+    CompileRun(
+        "function makeObj(round) {"
+        "  return {round: round, list: [round, round + 1], name: 'r' + round};"
+        "}"
+        "%NeverOptimizeFunction(makeObj);"
+        "function hold(round) {"
+        "  const o = makeObj(round);"
+        "  run_on_thread();"
+        "  if (o.round !== round || o.list[1] !== round + 1 ||"
+        "      o.name !== 'r' + round) {"
+        "    throw new Error('stale object in round ' + round);"
+        "  }"
+        "}"
+        "for (let i = 0; i < 5; i++) hold(i);");
+    CHECK(!try_catch.HasCaught());
+    CHECK_EQ(6, state.fast_call_count);
+
+    state.work_fn.Reset();
+    state.context.Reset();
+  }
+  isolate->Dispose();
+}
+
+struct FastApiUnlockTestState {
+  bool should_unlock = false;
+  int fast_unlock_count = 0;
+  int worker_fast_call_count = 0;
+  v8::Persistent<v8::Context> context;
+};
+
+void FastWorkerCallback(v8::Local<v8::Value> receiver,
+                        v8::FastApiCallbackOptions& options) {
+  auto* state =
+      reinterpret_cast<FastApiUnlockTestState*>(options.isolate->GetData(0));
+  state->worker_fast_call_count++;
+}
+
+void SlowWorkerCallback(const v8::FunctionCallbackInfo<v8::Value>& info) {
+  CHECK(i::ValidateCallbackInfo(info));
+}
+
+class WorkerDuringFastUnlockThread : public v8::internal::SandboxableThread {
+ public:
+  WorkerDuringFastUnlockThread(v8::Isolate* isolate,
+                               FastApiUnlockTestState* state)
+      : SandboxableThread(Options("WorkerDuringFastUnlockThread")),
+        isolate_(isolate),
+        state_(state) {}
+
+  void Run() override {
+    v8::Locker locker(isolate_);
+    isolate_->Enter();
+    {
+      v8::HandleScope scope(isolate_);
+      v8::Local<v8::Context> context =
+          v8::Local<v8::Context>::New(isolate_, state_->context);
+      v8::Context::Scope context_scope(context);
+
+      // Run a fast API call on this thread to verify it does not overwrite
+      // the archived thread's saved fast-call state.
+      CompileRun("worker_work();");
+
+      // Trigger minor and major GC while the main thread is archived inside a
+      // fast API call.
+      i::Isolate* i_isolate = reinterpret_cast<i::Isolate*>(isolate_);
+      i::InvokeMinorGC(i_isolate);
+      i::InvokeAtomicMajorGC(i_isolate);
+
+      // Lazily deoptimize the archived main thread's fast-call caller frame.
+      CompileRun("global_obj = { y: 0, x: 2 }; %DeoptimizeFunction(hold);");
+    }
+    isolate_->Exit();
+  }
+
+ private:
+  v8::Isolate* isolate_;
+  FastApiUnlockTestState* state_;
+};
+
+void FastUnlockCallback(v8::Local<v8::Value> receiver,
+                        v8::FastApiCallbackOptions& options) {
+  auto* state =
+      reinterpret_cast<FastApiUnlockTestState*>(options.isolate->GetData(0));
+  state->fast_unlock_count++;
+  if (!state->should_unlock) return;
+  state->should_unlock = false;
+
+  WorkerDuringFastUnlockThread worker(options.isolate, state);
+  {
+    options.isolate->Exit();
+    v8::Unlocker unlocker(options.isolate);
+    CHECK(worker.Start());
+    worker.Join();
+  }
+  options.isolate->Enter();
+}
+
+void SlowUnlockCallback(const v8::FunctionCallbackInfo<v8::Value>& info) {
+  CHECK(i::ValidateCallbackInfo(info));
+}
+
+// Test unlocking the isolate directly from inside a fast API callback while
+// another thread runs a fast API call, triggers GC, and lazily deoptimizes the
+// archived thread's caller frame.
+TEST_F(LockersTest, UnlockerInFastApiCallWithGCAndDeopt) {
+  if (v8_flags.jitless || v8_flags.disable_optimizing_compilers) return;
+
+  FLAG_SCOPE(allow_natives_syntax);
+  FLAG_SCOPE(turbofan);
+  FLAG_SCOPE(turbo_fast_api_calls);
+#ifdef V8_ENABLE_MAGLEV
+  FLAG_VALUE_SCOPE(optimize_on_next_call_optimizes_to_maglev, false);
+  FLAG_VALUE_SCOPE(maglev_as_top_tier, false);
+#endif
+  FLAG_VALUE_SCOPE(turbolev, false);
+  FLAG_VALUE_SCOPE(turbolev_future, false);
+  FLAG_VALUE_SCOPE(force_slow_path, false);
+  FLAG_VALUE_SCOPE(deopt_every_n_times, 0);
+
+  v8::Isolate::CreateParams create_params;
+  create_params.array_buffer_allocator = DefaultArrayBufferAllocator();
+  v8::Isolate* isolate = v8::Isolate::New(create_params);
+  {
+    v8::Locker locker(isolate);
+    v8::Isolate::Scope isolate_scope(isolate);
+    v8::HandleScope scope(isolate);
+    v8::Local<v8::Context> context = v8::Context::New(isolate);
+    v8::Context::Scope context_scope(context);
+
+    FastApiUnlockTestState state;
+    state.context.Reset(isolate, context);
+    isolate->SetData(0, &state);
+
+    v8::CFunction fast_worker = v8::CFunction::Make(FastWorkerCallback);
+    v8::Local<v8::FunctionTemplate> worker_tmpl = v8::FunctionTemplate::New(
+        isolate, SlowWorkerCallback, v8::Local<v8::Value>(),
+        v8::Local<v8::Signature>(), 0, v8::ConstructorBehavior::kThrow,
+        v8::SideEffectType::kHasSideEffect, &fast_worker);
+    CHECK(context->Global()
+              ->Set(context, v8_str("worker_fast_call"),
+                    worker_tmpl->GetFunction(context).ToLocalChecked())
+              .FromJust());
+
+    v8::CFunction fast_unlock = v8::CFunction::Make(FastUnlockCallback);
+    v8::Local<v8::FunctionTemplate> unlock_tmpl = v8::FunctionTemplate::New(
+        isolate, SlowUnlockCallback, v8::Local<v8::Value>(),
+        v8::Local<v8::Signature>(), 0, v8::ConstructorBehavior::kThrow,
+        v8::SideEffectType::kHasSideEffect, &fast_unlock);
+    CHECK(context->Global()
+              ->Set(context, v8_str("fast_unlock"),
+                    unlock_tmpl->GetFunction(context).ToLocalChecked())
+              .FromJust());
+
+    CompileRun(
+        "var global_obj = { x: 1 };"
+        "function makeObj(round) {"
+        "  return {round: round, list: [round, round + 1], name: 'r' + round};"
+        "}"
+        "%NeverOptimizeFunction(makeObj);"
+        "function worker_work() { worker_fast_call(); }"
+        "%PrepareFunctionForOptimization(worker_work);"
+        "worker_work(); worker_work();"
+        "%OptimizeFunctionOnNextCall(worker_work);"
+        "worker_work();"
+        "function hold(round) {"
+        "  const o = makeObj(round);"
+        "  fast_unlock();"
+        "  if (o.round !== round || o.list[1] !== round + 1 ||"
+        "      o.name !== 'r' + round) {"
+        "    throw new Error('stale object in round ' + round);"
+        "  }"
+        "  return global_obj.x;"
+        "}"
+        "%PrepareFunctionForOptimization(hold);"
+        "hold(1); hold(2);"
+        "%OptimizeFunctionOnNextCall(hold);"
+        "hold(3);");
+    CHECK_EQ(1, state.worker_fast_call_count);
+    CHECK_EQ(1, state.fast_unlock_count);
+
+    state.should_unlock = true;
+    v8::TryCatch try_catch(isolate);
+    v8::Local<v8::Value> result = CompileRun("hold(4);");
+    CHECK(!try_catch.HasCaught());
+    CHECK_EQ(2, result->Int32Value(context).FromJust());
+    CHECK_EQ(2, state.worker_fast_call_count);
+    CHECK_EQ(2, state.fast_unlock_count);
+
+    state.context.Reset();
+  }
+  isolate->Dispose();
+}
+
+#endif  // !defined(V8_LITE_MODE) && defined(V8_ENABLE_TURBOFAN)
 
 }  // namespace
 }  // namespace lockers_unittest

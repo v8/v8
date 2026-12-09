@@ -4903,12 +4903,6 @@ void Isolate::CheckIsolateLayout() {
   static_assert(static_cast<int>(
                     OFFSET_OF(Isolate, isolate_data_.old_allocation_info_)) ==
                 Internals::kOldAllocationInfoOffset);
-  static_assert(static_cast<int>(
-                    OFFSET_OF(Isolate, isolate_data_.fast_c_call_caller_fp_)) ==
-                Internals::kIsolateFastCCallCallerFpOffset);
-  static_assert(static_cast<int>(
-                    OFFSET_OF(Isolate, isolate_data_.fast_c_call_caller_pc_)) ==
-                Internals::kIsolateFastCCallCallerPcOffset);
   static_assert(
       static_cast<int>(OFFSET_OF(Isolate, isolate_data_.cage_base_)) ==
       Internals::kIsolateCageBaseOffset);
@@ -5011,10 +5005,10 @@ void Isolate::CheckIsolateLayout() {
                     OFFSET_OF(IsolateData, thread_local_top_.last_api_entry_)));
 
   // Fields written on every MacroAssembler::CallCFunction call.
-  static_assert(RoundDown<kCacheLineSize>(
-                    OFFSET_OF(IsolateData, fast_c_call_caller_fp_)) ==
-                RoundDown<kCacheLineSize>(
-                    OFFSET_OF(IsolateData, fast_c_call_caller_pc_)));
+  static_assert(RoundDown<kCacheLineSize>(OFFSET_OF(
+                    IsolateData, thread_local_top_.fast_c_call_caller_fp_)) ==
+                RoundDown<kCacheLineSize>(OFFSET_OF(
+                    IsolateData, thread_local_top_.fast_c_call_caller_pc_)));
 
   // LinearAllocationArea objects must not cross cache line boundary.
   static_assert(
