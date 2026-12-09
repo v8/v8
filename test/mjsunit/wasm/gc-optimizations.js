@@ -1670,3 +1670,66 @@ d8.file.execute("test/mjsunit/wasm/wasm-module-builder.js");
   assertEquals(0, wasm.diamondNullableRefTestNull(1, 42));
   assertEquals(1, wasm.diamondNullableRefTestNull(0, 42));
 })();
+
+(function AllocatedImmutableSubtypeField() {
+  print(arguments.callee.name);
+  let builder = new WasmModuleBuilder();
+  let superBox = builder.addStruct({
+    fields: [makeField(kWasmI32, false), makeField(kWasmI8, false)],
+    is_final: false,
+  });
+  let subBox = builder.addStruct({
+    fields: [makeField(kWasmI32, false), makeField(kWasmI8, false),
+             makeField(kWasmI32, true)],
+    supertype: superBox,
+    is_final: true,
+  });
+  let escape = builder.addImport('m', 'escape', makeSig([kWasmAnyRef], []));
+
+  builder.addFunction('subtypeReadAcrossCall', kSig_i_i)
+    .addLocals(wasmRefType(subBox), 1)
+    .addBody([
+      kExprLocalGet, 0, kExprI32Const, 0, kExprI32Const, 1,
+      kGCPrefix, kExprStructNew, subBox,
+      kExprLocalTee, 1, kExprCallFunction, escape,
+      kExprLocalGet, 1, kGCPrefix, kExprStructGet, superBox, 0,
+    ]).exportFunc();
+
+  // Packed i8 immutable field read through supertype must still truncate.
+  builder.addFunction('packedI8', makeSig([kWasmI32], [kWasmI32, kWasmI32]))
+    .addLocals(wasmRefType(subBox), 1)
+    .addBody([
+      kExprI32Const, 0, kExprLocalGet, 0, kExprI32Const, 0,
+      kGCPrefix, kExprStructNew, subBox, kExprLocalTee, 1,
+      kGCPrefix, kExprStructGetS, superBox, 1,
+      kExprLocalGet, 1, kGCPrefix, kExprStructGetU, superBox, 1,
+    ]).exportFunc();
+
+  // Backedge mutation triggers a WLE loop revisit over `struct.new subBox`.
+  builder.addFunction('loopRevisit', kSig_i_i)
+    .addLocals(wasmRefType(subBox), 1)
+    .addLocals(kWasmI32, 1)
+    .addBody([
+      kGCPrefix, kExprStructNewDefault, subBox, kExprLocalSet, 1,
+      kExprLoop, kWasmVoid,
+        kExprLocalGet, 2, kExprLocalGet, 0, kExprI32Const, 0, kExprI32Const, 0,
+        kGCPrefix, kExprStructNew, subBox,
+        kGCPrefix, kExprStructGet, superBox, 0,
+        kExprI32Add, kExprLocalSet, 2,
+        kExprLocalGet, 1, kExprLocalGet, 2,
+        kGCPrefix, kExprStructSet, subBox, 2,
+        kExprLocalGet, 0, kExprI32Const, 1, kExprI32Sub,
+        kExprLocalTee, 0, kExprBrIf, 0,
+      kExprEnd,
+      kExprLocalGet, 2, kExprLocalGet, 1,
+      kGCPrefix, kExprStructGet, subBox, 2, kExprI32Add,
+    ]).exportFunc();
+
+  let wasm = builder.instantiate({m: {escape: () => {}}}).exports;
+  assertEquals(42, wasm.subtypeReadAcrossCall(42));
+  assertEquals(-7, wasm.subtypeReadAcrossCall(-7));
+  assertEquals([-128, 128], wasm.packedI8(0x1280));
+  assertEquals([52, 52], wasm.packedI8(0x1234));
+  assertEquals(2, wasm.loopRevisit(1));
+  assertEquals(20, wasm.loopRevisit(4));
+})();

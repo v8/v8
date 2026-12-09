@@ -160,7 +160,8 @@ class WasmMemoryContentTable
         base_keys_(zone),
         offset_keys_(zone),
         maybe_aliasing_bases_(zone),
-        mutable_shared_bases_(zone) {
+        mutable_shared_bases_(zone),
+        allocated_immutable_fields_(zone) {
     non_aliasing_objects_.SetMemoryTable(this);
   }
 
@@ -293,15 +294,22 @@ class WasmMemoryContentTable
   }
 
   OpIndex Find(const StructGetOp& get) {
+    OpIndex base = ResolveBase(get.object());
     if (get.is_get_desc()) {
-      return FindImpl(ResolveBase(get.object()), kGetDescIndex, get.type_index,
-                      kTaggedSize, false);
+      return FindImpl(base, kGetDescIndex, get.type_index, kTaggedSize, false);
     }
     int32_t offset = WasmStruct::FieldOffset(get.type, get.field_index);
     uint8_t size = get.type->field(get.field_index).value_kind_size();
-    bool mutability = get.type->mutability(get.field_index);
-    return FindImpl(ResolveBase(get.object()), offset, get.type_index, size,
-                    mutability);
+    if (get.type->mutability(get.field_index)) {
+      return FindImpl(base, offset, get.type_index, size, true);
+    }
+    // Check allocation initializers first; they aren't stored in {all_keys_}.
+    if (OpIndex found =
+            FindAllocatedImmutableField(base, get.field_index, get.type_index);
+        found.valid()) {
+      return found;
+    }
+    return FindImpl(base, offset, get.type_index, size, false);
   }
 
   bool HasValueWithIncorrectMutability(const StructSetOp& set) {
@@ -331,6 +339,22 @@ class WasmMemoryContentTable
     int32_t offset = WasmStruct::FieldOffset(set.type, set.field_index);
     uint8_t size = set.type->field(set.field_index).value_kind_size();
     bool mutability = set.type->mutability(set.field_index);
+    // Immutable fields are only ever written by their initializer.
+    DCHECK_IMPLIES(!mutability, set.kind == StructSetOp::Kind::kInitialize);
+    // The initializer of an immutable field of a {WasmAllocateStruct} is a
+    // flow-insensitive fact, see {allocated_immutable_fields_}. Descriptor
+    // structs are allocated by a builtin call instead; their initializers take
+    // the regular path below.
+    if (!mutability && graph_.Get(base).Is<WasmAllocateStructOp>()) {
+      DCHECK_EQ(graph_.Get(base).Cast<WasmAllocateStructOp>().type_index,
+                set.type_index);
+      DCHECK_EQ(graph_.BlockIndexOf(base), graph_.BlockIndexOf(set));
+      OpIndex& value = allocated_immutable_fields_[{base, set.field_index}];
+      // On a loop revisit we find the entry of the previous visit.
+      DCHECK(!value.valid() || value == set.value());
+      value = set.value();
+      return;
+    }
     Insert(base, offset, set.type_index, size, mutability, set.value());
   }
 
@@ -393,6 +417,9 @@ class WasmMemoryContentTable
  private:
   friend class AliasTable;
 
+  // A {WasmAllocateStruct} and the index of one of its fields.
+  using ImmutableFieldKey = std::pair<OpIndex, int>;
+
   // `offset_keys_` only holds potentially-aliasing keys, so keys must be
   // removed when their base becomes non-aliasing and inserted when it becomes
   // potentially-aliasing.
@@ -449,6 +476,12 @@ class WasmMemoryContentTable
     all_keys_.insert({mem, key});
     Set(key, value);
   }
+
+  // Returns the value that the immutable field {field_index} of {object} was
+  // initialized with, if {object} is a {WasmAllocateStruct} of {type_index} or
+  // of one of its subtypes.
+  OpIndex FindAllocatedImmutableField(OpIndex object, int field_index,
+                                      wasm::ModuleTypeIndex type_index) const;
 
   void AddKeyInBaseOffsetMaps(Key key) {
     DCHECK(key.data().mem.mutability);
@@ -536,6 +569,13 @@ class WasmMemoryContentTable
   // Set of bases that currently have at least one active mutable key of a
   // shared Wasm struct type.
   ZoneIntrusiveSet<BaseData*, GetMutableSharedBaseIndex> mutable_shared_bases_;
+  // The values that immutable fields of {WasmAllocateStruct}s are initialized
+  // with, keyed by allocation and field index. These are flow-insensitive
+  // facts: the initializing store follows the allocation in its block, so it
+  // dominates every read of the object, and the field is never written again.
+  // We never erase entries; that is safe across loop revisits because neither
+  // the key nor the value depends on {replacements_} or on snapshot state.
+  ZoneAbslFlatHashMap<ImmutableFieldKey, OpIndex> allocated_immutable_fields_;
 };
 
 inline void AliasTable::OnValueChange(Key key, bool old_value, bool new_value) {

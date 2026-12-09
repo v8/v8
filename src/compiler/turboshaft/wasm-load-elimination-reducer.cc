@@ -696,4 +696,29 @@ bool WasmLoadEliminationAnalyzer::BeginBlock(const Block* block) {
   return false;
 }
 
+namespace wle {
+
+OpIndex WasmMemoryContentTable::FindAllocatedImmutableField(
+    OpIndex object, int field_index, wasm::ModuleTypeIndex type_index) const {
+  const WasmAllocateStructOp* allocation =
+      graph_.Get(object).TryCast<WasmAllocateStructOp>();
+  if (allocation == nullptr) return OpIndex::Invalid();
+  // A subtype keeps the fields of its supertype at the same indices and with
+  // the same storage size ({ProcessStructGet} still checks {RepIsCompatible}
+  // for packed i8/i16 fields), so we can also forward a field of a subtype
+  // allocation that is read through a supertype. A read through any other type
+  // is dead code behind a cast that always fails; we don't forward there, as
+  // the value would not have the type of the field that is read.
+  if (allocation->type_index != type_index &&
+      !wasm::IsHeapSubtypeOf(module_->heap_type(allocation->type_index),
+                             module_->heap_type(type_index), module_)) {
+    return OpIndex::Invalid();
+  }
+  auto it = allocated_immutable_fields_.find({object, field_index});
+  if (it == allocated_immutable_fields_.end()) return OpIndex::Invalid();
+  return it->second;
+}
+
+}  // namespace wle
+
 }  // namespace v8::internal::compiler::turboshaft
