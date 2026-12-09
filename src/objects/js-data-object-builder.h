@@ -134,9 +134,9 @@ class JSDataObjectBuilder {
   // property keys have already been matched in descriptor order and the object
   // has no indexed elements. `get_value(i)` is invoked both during validation
   // and after object allocation, so its backing storage must remain rooted
-  // across GC. Returns an empty MaybeHandle if `map` has non-fast elements,
-  // out-of-object properties, or any property value fails representation or
-  // FieldType checks against `map`'s descriptors.
+  // across GC. Returns an empty MaybeHandle if `map` has non-fast elements, an
+  // in-object property count other than `property_count`, or any property value
+  // fails representation or FieldType checks against `map`'s descriptors.
   template <typename GetValueFunction>
   V8_INLINE static MaybeHandle<JSObject> TryBuildFastObject(
       Isolate* isolate, DirectHandle<Map> map, int property_count,

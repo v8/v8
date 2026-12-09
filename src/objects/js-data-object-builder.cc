@@ -42,11 +42,20 @@ bool JSDataObjectBuilder::TryInitializeMapFromExpectedFinalMap() {
   // Callers that request a specific prototype don't pass an expected final
   // map, so the prototype of the expected final map is never overridden.
   DCHECK(prototype_.is_null());
-  if (expected_final_map_->elements_kind() != elements_kind_) return false;
+  if (expected_final_map_->is_dictionary_map() ||
+      expected_final_map_->elements_kind() != elements_kind_) {
+    return false;
+  }
 
   int property_count_in_expected_final_map =
       expected_final_map_->NumberOfOwnDescriptors();
-  if (property_count_in_expected_final_map < expected_property_count_) {
+  // Require exact descriptor and in-object property counts so objects start
+  // from `ObjectLiteralMapFromCache(expected_property_count_)` instead of
+  // rewinding onto a larger map tree or inheriting unused in-object slots
+  // (e.g., from a sibling with duplicate keys).
+  if (property_count_in_expected_final_map != expected_property_count_ ||
+      expected_final_map_->GetInObjectProperties() !=
+          expected_property_count_) {
     return false;
   }
 

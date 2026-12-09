@@ -281,6 +281,14 @@ bool JSDataObjectBuilder::TryAddFastPropertyForValue(
 template <typename ValueIterator>
 inline void JSDataObjectBuilder::CreateAndInitialiseObject(
     ValueIterator&& value_it, DirectHandle<FixedArrayBase> elements) {
+  if (current_property_index_ < property_count_in_expected_final_map_) {
+    // If we stayed on the expected map fast path until bailing out on a
+    // deprecated map or exhausting an iterator with fewer properties than
+    // `expected_property_count_`, rewind to the last added property before
+    // updating a deprecated map or allocating.
+    RewindExpectedFinalMapFastPathToBeforeCurrent();
+  }
+
   bool needs_migration = false;
   if (map_->is_deprecated()) {
     // We could get a deprecated map here if a GetKey/GetValue deprecated the
@@ -308,17 +316,6 @@ inline void JSDataObjectBuilder::CreateAndInitialiseObject(
   // be all of them). We need to write these properties to a newly allocated
   // object.
   DCHECK(object_.is_null());
-
-  if (current_property_index_ < property_count_in_expected_final_map_) {
-    // If we were on the expected map fast path all the way, but never reached
-    // the expected final map itself, then finalize the map by rewinding to
-    // the one whose property is the actual current property index.
-    //
-    // TODO(leszeks): Do we actually want to use the final map fast path when
-    // we know that the current map _can't_ reach the final map? Will we even
-    // hit this case given that we check for matching instance size?
-    RewindExpectedFinalMapFastPathToBeforeCurrent();
-  }
 
   if (map_->is_dictionary_map()) {
     // It's only safe to emit a dictionary map when we've not set up any
@@ -443,8 +440,10 @@ MaybeHandle<JSObject> JSDataObjectBuilder::TryBuildFastObject(
   DCHECK_EQ(property_count, map->NumberOfOwnDescriptors());
   // `empty_fixed_array()` is a valid backing store for any fast elements kind
   // when element capacity is 0, but is invalid for dictionary-elements maps.
+  // Also require an exact in-object property count so we don't reuse maps with
+  // out-of-object or unused in-object slots (e.g., from duplicate keys).
   if (!IsFastElementsKind(map->elements_kind()) ||
-      map->GetInObjectProperties() < property_count) {
+      map->GetInObjectProperties() != property_count) {
     return {};
   }
 
