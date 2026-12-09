@@ -201,3 +201,35 @@ const INT32_MAX = 2147483647;
   assertEquals(510 + (-1 - 100), rangeFold(-1, 100));
   assertTrue(isMaglevved(rangeFold));
 })();
+
+// 6. Constant 0 that also feeds other nodes, so it may sit in a register.
+(function TestZeroUsedByOtherNodes() {
+  function maxZero(ta) {
+    ta[1] = 0;
+    const m = Math.max(ta[0], 0);
+    ta[2] = 0;
+    return m;
+  }
+  function minZero(ta) {
+    ta[1] = 0;
+    const m = Math.min(ta[0], 0);
+    ta[2] = 0;
+    return m;
+  }
+  %PrepareFunctionForOptimization(maxZero);
+  %PrepareFunctionForOptimization(minZero);
+
+  const ta = new Int32Array(3);
+  maxZero(ta);
+  minZero(ta);
+  %OptimizeMaglevOnNextCall(maxZero);
+  %OptimizeMaglevOnNextCall(minZero);
+
+  for (const v of [INT32_MIN, -500, -1, 0, 1, 1000, INT32_MAX]) {
+    ta[0] = v;
+    assertEquals(v > 0 ? v : 0, maxZero(ta));
+    assertEquals(v < 0 ? v : 0, minZero(ta));
+  }
+  assertTrue(isMaglevved(maxZero));
+  assertTrue(isMaglevved(minZero));
+})();

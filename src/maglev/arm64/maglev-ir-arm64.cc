@@ -396,10 +396,10 @@ void Int32Min::GenerateCode(MaglevAssembler* masm,
                             const ProcessingState& state) {
   Register left = ToRegister(LeftInput()).W();
   Register out = ToRegister(result()).W();
-  if (!RightInput().operand().IsRegister()) {
-    DCHECK_EQ(*TryGetInt32ConstantInput(kRightIndex), 0);
-    __ Cmp(left, 0);
-    __ Csel(out, left, wzr, lt);
+  if (auto right_const = TryGetInt32ConstantInput(kRightIndex);
+      right_const && *right_const == 0) {
+    // left >> 31 is all ones for a negative left and 0 otherwise.
+    __ And(out, left, Operand(left, ASR, 31));
   } else {
     Register right = ToRegister(RightInput()).W();
     __ Cmp(left, right);
@@ -422,10 +422,10 @@ void Int32Max::GenerateCode(MaglevAssembler* masm,
                             const ProcessingState& state) {
   Register left = ToRegister(LeftInput()).W();
   Register out = ToRegister(result()).W();
-  if (!RightInput().operand().IsRegister()) {
-    DCHECK_EQ(*TryGetInt32ConstantInput(kRightIndex), 0);
-    __ Cmp(left, 0);
-    __ Csel(out, left, wzr, gt);
+  if (auto right_const = TryGetInt32ConstantInput(kRightIndex);
+      right_const && *right_const == 0) {
+    // left >> 31 is all ones for a negative left and 0 otherwise.
+    __ Bic(out, left, Operand(left, ASR, 31));
   } else {
     Register right = ToRegister(RightInput()).W();
     __ Cmp(left, right);
