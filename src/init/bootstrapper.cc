@@ -3040,10 +3040,8 @@ void Genesis::InitializeGlobal(DirectHandle<JSGlobalObject> global_object,
     InstallFunctionWithBuiltinId(isolate_, promise_fun, "race",
                                  Builtin::kPromiseRace, 1, kAdapt);
 
-    DirectHandle<JSFunction> promise_resolve = InstallFunctionWithBuiltinId(
-        isolate_, promise_fun, "resolve", Builtin::kPromiseResolveTrampoline, 1,
-        kAdapt);
-    native_context()->set_promise_resolve(*promise_resolve);
+    InstallFunctionWithBuiltinId(isolate_, promise_fun, "resolve",
+                                 Builtin::kPromiseResolveTrampoline, 1, kAdapt);
 
     InstallFunctionWithBuiltinId(isolate_, promise_fun, "reject",
                                  Builtin::kPromiseReject, 1, kAdapt);
