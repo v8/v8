@@ -3018,6 +3018,7 @@
   'regress/wasm/regress-570433240': [SKIP],
   'regress/wasm/regress-570433264': [SKIP],
   'regress/wasm/regress-577267579': [SKIP],
+  'regress/wasm/regress-594650882': [SKIP],
   'regress/wasm/regress-crbug-1338980': [SKIP],
   'regress/wasm/regress-crbug-1355070': [SKIP],
   'regress/wasm/regress-crbug-1356718': [SKIP],
@@ -3883,6 +3884,7 @@
 ['arch != x64 or simulator_run', {
   # --wasm-revectorize is a read-only false flag when
   # V8_ENABLE_WASM_SIMD256_REVEC is not defined.
+  'regress/wasm/regress-594650882': [SKIP],
   'regress/wasm/regress-simd-458024245': [SKIP],
   'regress/wasm/regress-simd-518058891': [SKIP],
   'regress/wasm/regress-simd-526303929': [SKIP],

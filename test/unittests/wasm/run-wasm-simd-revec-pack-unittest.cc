@@ -3904,7 +3904,12 @@ TEST_F(RunWasmSimdTest, RunWasmTurbofan_VZeroUpper) {
     CHECK_EQ(1, r.Call());
     return_only_count =
         CountVZeroUpper(r.builder().GetFunctionCode(r.function_index()));
+#ifdef V8_IS_TSAN
+    // Under TSAN, out-of-line load/store stubs also emit vzeroupper.
+    CHECK_GE(return_only_count, 1);
+#else
     CHECK_EQ(1, return_only_count);
+#endif
   }
 
   // Revectorized function with a direct call emits vzeroupper before the call
@@ -3959,7 +3964,7 @@ TEST_F(RunWasmSimdTest, RunWasmTurbofan_VZeroUpper) {
            WASM_RETURN_CALL_FUNCTION(callee.function_index(), WASM_ONE)});
     }
     CHECK_EQ(1, r.Call());
-    CHECK_EQ(1,
+    CHECK_EQ(return_only_count,
              CountVZeroUpper(r.builder().GetFunctionCode(r.function_index())));
   }
 

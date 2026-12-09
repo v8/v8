@@ -1584,9 +1584,12 @@ int MacroAssembler::PushAll(DoubleRegList registers, int stack_slot_size) {
   for (XMMRegister reg : registers) {
     if (stack_slot_size == kDoubleSize) {
       Movsd(Operand(rsp, slot), reg);
-    } else {
-      DCHECK_EQ(stack_slot_size, 2 * kDoubleSize);
+    } else if (stack_slot_size == kSimd128Size) {
       Movdqu(Operand(rsp, slot), reg);
+    } else {
+      DCHECK_EQ(stack_slot_size, kSimd256Size);
+      CpuFeatureScope avx_scope(this, AVX);
+      vmovdqu(Operand(rsp, slot), YMMRegister::from_code(reg.code()));
     }
     slot += stack_slot_size;
   }
@@ -1600,9 +1603,12 @@ int MacroAssembler::PopAll(DoubleRegList registers, int stack_slot_size) {
   for (XMMRegister reg : registers) {
     if (stack_slot_size == kDoubleSize) {
       Movsd(reg, Operand(rsp, slot));
-    } else {
-      DCHECK_EQ(stack_slot_size, 2 * kDoubleSize);
+    } else if (stack_slot_size == kSimd128Size) {
       Movdqu(reg, Operand(rsp, slot));
+    } else {
+      DCHECK_EQ(stack_slot_size, kSimd256Size);
+      CpuFeatureScope avx_scope(this, AVX);
+      vmovdqu(YMMRegister::from_code(reg.code()), Operand(rsp, slot));
     }
     slot += stack_slot_size;
   }

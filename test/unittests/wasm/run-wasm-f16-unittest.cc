@@ -1462,8 +1462,22 @@ TEST_F(RunWasmF16Test, VZeroUpper) {
 #endif
   if (!CpuFeatures::IsSupported(F16C)) return;
 
-  auto check_unop = [](TestExecutionTier tier, WasmOpcode op,
-                       int expected_count) {
+  auto check_count = [](TestExecutionTier tier, int expected_count,
+                        int actual_count) {
+#ifdef V8_IS_TSAN
+    // Under TSAN, TurboFan loads from WasmTrustedInstanceData emit
+    // out-of-line TSAN stubs that also emit vzeroupper when YMM registers are
+    // used.
+    if (tier == TestExecutionTier::kTurbofan && expected_count > 0) {
+      CHECK_GE(actual_count, expected_count);
+      return;
+    }
+#endif
+    CHECK_EQ(expected_count, actual_count);
+  };
+
+  auto check_unop = [&](TestExecutionTier tier, WasmOpcode op,
+                        int expected_count) {
     WasmRunner<int32_t> r(tier);
     r.builder().AddMemoryElems<uint16_t>(16);
     r.Build(
@@ -1471,12 +1485,13 @@ TEST_F(RunWasmF16Test, VZeroUpper) {
              16, WASM_ZERO, WASM_SIMD_UNOP(op, WASM_SIMD_LOAD_MEM(WASM_ZERO))),
          WASM_ONE});
     CHECK_EQ(1, r.Call());
-    CHECK_EQ(expected_count,
-             CountVZeroUpper(r.builder().GetFunctionCode(r.function_index())));
+    check_count(
+        tier, expected_count,
+        CountVZeroUpper(r.builder().GetFunctionCode(r.function_index())));
   };
 
-  auto check_binop = [](TestExecutionTier tier, WasmOpcode op,
-                        int expected_count) {
+  auto check_binop = [&](TestExecutionTier tier, WasmOpcode op,
+                         int expected_count) {
     WasmRunner<int32_t> r(tier);
     r.builder().AddMemoryElems<uint16_t>(24);
     r.Build({WASM_SIMD_STORE_MEM_OFFSET(
@@ -1485,12 +1500,13 @@ TEST_F(RunWasmF16Test, VZeroUpper) {
                                  WASM_SIMD_LOAD_MEM_OFFSET(16, WASM_ZERO))),
              WASM_ONE});
     CHECK_EQ(1, r.Call());
-    CHECK_EQ(expected_count,
-             CountVZeroUpper(r.builder().GetFunctionCode(r.function_index())));
+    check_count(
+        tier, expected_count,
+        CountVZeroUpper(r.builder().GetFunctionCode(r.function_index())));
   };
 
-  auto check_ternary = [](TestExecutionTier tier, WasmOpcode op,
-                          int expected_count) {
+  auto check_ternary = [&](TestExecutionTier tier, WasmOpcode op,
+                           int expected_count) {
     WasmRunner<int32_t> r(tier);
     r.builder().AddMemoryElems<uint16_t>(32);
     r.Build({WASM_SIMD_STORE_MEM_OFFSET(
@@ -1500,8 +1516,9 @@ TEST_F(RunWasmF16Test, VZeroUpper) {
                                   WASM_SIMD_LOAD_MEM_OFFSET(32, WASM_ZERO))),
              WASM_ONE});
     CHECK_EQ(1, r.Call());
-    CHECK_EQ(expected_count,
-             CountVZeroUpper(r.builder().GetFunctionCode(r.function_index())));
+    check_count(
+        tier, expected_count,
+        CountVZeroUpper(r.builder().GetFunctionCode(r.function_index())));
   };
 
   const int emulated_count = UseAvx10_1() ? 0 : 1;

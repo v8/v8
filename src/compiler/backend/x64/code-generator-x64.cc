@@ -337,22 +337,76 @@ bool IsSimd128StackSlotAligned(FrameAccessState* state,
 }
 #endif  // DEBUG
 
-// If {needs_padding} is true, emits code to reserve a stack padding slot on
-// construction and reclaim it on destruction.
-class V8_NODISCARD AlignStackForOutOfLineCallScope {
+enum class OutOfLineSimd256Mode : uint8_t {
+  kNone,
+  kVZeroUpperOnly,
+  kSaveYmm,
+};
+
+OutOfLineSimd256Mode ComputeOutOfLineSimd256Mode(const CodeGenerator* gen) {
+  const InstructionSequence* instructions = gen->instructions();
+  DCHECK_IMPLIES(instructions->HasSimd256VirtualRegisters(),
+                 CpuFeatures::IsSupported(AVX));
+  if (!instructions->UsesSimd256Registers() || !CpuFeatures::IsSupported(AVX)) {
+    return OutOfLineSimd256Mode::kNone;
+  }
+  if (instructions->HasSimd256VirtualRegisters() &&
+      gen->frame()->DidAllocateDoubleRegisters()) {
+    return OutOfLineSimd256Mode::kSaveYmm;
+  }
+  return OutOfLineSimd256Mode::kVZeroUpperOnly;
+}
+
+// Enforces stack alignment and YMM preservation around out-of-line stub or C++
+// helper calls. Embedded write-barrier / TSAN builtins and PushCallerSaved only
+// preserve 128-bit XMM registers (and may execute legacy-SSE instructions or
+// enter C++), so when 256-bit virtual registers are present the caller saves
+// and restores all allocatable FP registers at full 256-bit width and
+// downgrades SaveFPRegsMode to kIgnore. When only scratch YMM registers are
+// used (e.g. emulated F16x8 ops), emitting vzeroupper avoids AVX-to-SSE
+// transition penalties in the callee without disturbing lower 128-bit XMM
+// values.
+class V8_NODISCARD OutOfLineCallScope {
  public:
-  AlignStackForOutOfLineCallScope(MacroAssembler* masm, bool needs_padding)
-      : masm_(masm), needs_padding_(needs_padding) {
-    DCHECK_IMPLIES(needs_padding_, V8_X64_16BYTE_STACK_ALIGNMENT_BOOL);
-    if (needs_padding_) masm_->AllocateStackSpace(kSystemPointerSize);
+  OutOfLineCallScope(MacroAssembler* masm, const Frame* frame,
+                     bool needs_stack_padding,
+                     OutOfLineSimd256Mode simd256_mode)
+      : masm_(masm),
+        needs_stack_padding_(needs_stack_padding),
+        simd256_mode_(simd256_mode),
+        save_fp_mode_(simd256_mode_ == OutOfLineSimd256Mode::kSaveYmm ||
+                              !frame->DidAllocateDoubleRegisters()
+                          ? SaveFPRegsMode::kIgnore
+                          : SaveFPRegsMode::kSave) {
+    DCHECK_IMPLIES(needs_stack_padding_, V8_X64_16BYTE_STACK_ALIGNMENT_BOOL);
+    if (needs_stack_padding_) masm_->AllocateStackSpace(kSystemPointerSize);
+
+    if (simd256_mode_ == OutOfLineSimd256Mode::kNone) return;
+
+    if (simd256_mode_ == OutOfLineSimd256Mode::kSaveYmm) {
+      masm_->PushAll(kAllocatableDoubleRegisters, kSimd256Size);
+    }
+    CpuFeatureScope avx_scope(masm_, AVX);
+    masm_->vzeroupper();
   }
-  ~AlignStackForOutOfLineCallScope() {
-    if (needs_padding_) masm_->addq(rsp, Immediate(kSystemPointerSize));
+
+  ~OutOfLineCallScope() {
+    if (simd256_mode_ == OutOfLineSimd256Mode::kSaveYmm) {
+      masm_->PopAll(kAllocatableDoubleRegisters, kSimd256Size);
+    }
+    if (needs_stack_padding_) masm_->addq(rsp, Immediate(kSystemPointerSize));
   }
+
+  OutOfLineCallScope(const OutOfLineCallScope&) = delete;
+  OutOfLineCallScope& operator=(const OutOfLineCallScope&) = delete;
+
+  SaveFPRegsMode save_fp_mode() const { return save_fp_mode_; }
 
  private:
   MacroAssembler* const masm_;
-  const bool needs_padding_;
+  const bool needs_stack_padding_;
+  const OutOfLineSimd256Mode simd256_mode_;
+  const SaveFPRegsMode save_fp_mode_;
 };
 
 class OutOfLineLoadFloat32NaN final : public OutOfLineCode {
@@ -471,7 +525,8 @@ class OutOfLineRecordWrite final : public OutOfLineCode {
         zone_(gen->zone()),
         trusted_pointer_tag_(trusted_pointer_tag),
         needs_stack_padding_(
-            CallAlignmentPaddingSlots(gen->frame_access_state()) != 0) {
+            CallAlignmentPaddingSlots(gen->frame_access_state()) != 0),
+        simd256_mode_(ComputeOutOfLineSimd256Mode(gen)) {
     DCHECK(!AreAliased(object, scratch0, scratch1));
     DCHECK(!AreAliased(value, scratch0, scratch1));
   }
@@ -494,14 +549,12 @@ class OutOfLineRecordWrite final : public OutOfLineCode {
 
     __ leaq(scratch1_, operand_);
 
-    SaveFPRegsMode const save_fp_mode = frame()->DidAllocateDoubleRegisters()
-                                            ? SaveFPRegsMode::kSave
-                                            : SaveFPRegsMode::kIgnore;
-
     // Keep rsp 16-byte aligned at the stub call (16-byte stack alignment
     // only). Note that {operand_} was already materialized into {scratch1_}
     // above, so moving rsp here is safe even if it is rsp-relative.
-    AlignStackForOutOfLineCallScope align_stack(masm(), needs_stack_padding_);
+    OutOfLineCallScope call_scope(masm(), frame(), needs_stack_padding_,
+                                  simd256_mode_);
+    SaveFPRegsMode const save_fp_mode = call_scope.save_fp_mode();
     if (mode_ == RecordWriteMode::kValueIsEphemeronKey) {
       __ CallEphemeronKeyBarrier(object_, scratch1_, save_fp_mode);
     } else if (mode_ == RecordWriteMode::kValueIsTrustedPointer) {
@@ -536,6 +589,7 @@ class OutOfLineRecordWrite final : public OutOfLineCode {
   Zone* zone_;
   TrustedPointerTag trusted_pointer_tag_;
   const bool needs_stack_padding_;
+  const OutOfLineSimd256Mode simd256_mode_;
 };
 
 class OutOfLineVerifySkippedWriteBarrier final : public OutOfLineCode {
@@ -548,7 +602,8 @@ class OutOfLineVerifySkippedWriteBarrier final : public OutOfLineCode {
         scratch_(scratch),
         zone_(gen->zone()),
         needs_stack_padding_(
-            CallAlignmentPaddingSlots(gen->frame_access_state()) != 0) {}
+            CallAlignmentPaddingSlots(gen->frame_access_state()) != 0),
+        simd256_mode_(ComputeOutOfLineSimd256Mode(gen)) {}
 
   void Generate() final {
     if (COMPRESS_POINTERS_BOOL) {
@@ -557,13 +612,10 @@ class OutOfLineVerifySkippedWriteBarrier final : public OutOfLineCode {
 
     __ PreCheckSkippedWriteBarrier(object_, value_, scratch_, exit());
 
-    SaveFPRegsMode const save_fp_mode = frame()->DidAllocateDoubleRegisters()
-                                            ? SaveFPRegsMode::kSave
-                                            : SaveFPRegsMode::kIgnore;
-
-    AlignStackForOutOfLineCallScope align_stack(masm(), needs_stack_padding_);
-    __ CallVerifySkippedWriteBarrierStubSaveRegisters(object_, value_,
-                                                      save_fp_mode);
+    OutOfLineCallScope call_scope(masm(), frame(), needs_stack_padding_,
+                                  simd256_mode_);
+    __ CallVerifySkippedWriteBarrierStubSaveRegisters(
+        object_, value_, call_scope.save_fp_mode());
   }
 
  private:
@@ -572,6 +624,7 @@ class OutOfLineVerifySkippedWriteBarrier final : public OutOfLineCode {
   Register const scratch_;
   Zone* zone_;
   const bool needs_stack_padding_;
+  const OutOfLineSimd256Mode simd256_mode_;
 };
 
 class OutOfLineVerifySkippedTrustedWriteBarrier final : public OutOfLineCode {
@@ -583,16 +636,14 @@ class OutOfLineVerifySkippedTrustedWriteBarrier final : public OutOfLineCode {
         value_(value),
         zone_(gen->zone()),
         needs_stack_padding_(
-            CallAlignmentPaddingSlots(gen->frame_access_state()) != 0) {}
+            CallAlignmentPaddingSlots(gen->frame_access_state()) != 0),
+        simd256_mode_(ComputeOutOfLineSimd256Mode(gen)) {}
 
   void Generate() final {
-    SaveFPRegsMode const save_fp_mode = frame()->DidAllocateDoubleRegisters()
-                                            ? SaveFPRegsMode::kSave
-                                            : SaveFPRegsMode::kIgnore;
-
-    AlignStackForOutOfLineCallScope align_stack(masm(), needs_stack_padding_);
-    __ CallVerifySkippedTrustedWriteBarrierStubSaveRegisters(object_, value_,
-                                                             save_fp_mode);
+    OutOfLineCallScope call_scope(masm(), frame(), needs_stack_padding_,
+                                  simd256_mode_);
+    __ CallVerifySkippedTrustedWriteBarrierStubSaveRegisters(
+        object_, value_, call_scope.save_fp_mode());
   }
 
  private:
@@ -600,6 +651,7 @@ class OutOfLineVerifySkippedTrustedWriteBarrier final : public OutOfLineCode {
   Register const value_;
   Zone* zone_;
   const bool needs_stack_padding_;
+  const OutOfLineSimd256Mode simd256_mode_;
 };
 
 template <std::memory_order order>
@@ -818,20 +870,20 @@ class OutOfLineTSANStore : public OutOfLineCode {
         memory_order_(order),
         zone_(gen->zone()),
         needs_stack_padding_(
-            CallAlignmentPaddingSlots(gen->frame_access_state()) != 0) {
+            CallAlignmentPaddingSlots(gen->frame_access_state()) != 0),
+        simd256_mode_(ComputeOutOfLineSimd256Mode(gen)) {
     DCHECK(!AreAliased(value, scratch0));
   }
 
   void Generate() final {
-    const SaveFPRegsMode save_fp_mode = frame()->DidAllocateDoubleRegisters()
-                                            ? SaveFPRegsMode::kSave
-                                            : SaveFPRegsMode::kIgnore;
     __ leaq(scratch0_, operand_);
 
     // Keep rsp 16-byte aligned at the stub call (16-byte stack alignment
     // only). Note that {operand_} was already materialized into {scratch0_}
     // above, so moving rsp here is safe even if it is rsp-relative.
-    AlignStackForOutOfLineCallScope align_stack(masm(), needs_stack_padding_);
+    OutOfLineCallScope call_scope(masm(), frame(), needs_stack_padding_,
+                                  simd256_mode_);
+    const SaveFPRegsMode save_fp_mode = call_scope.save_fp_mode();
 #if V8_ENABLE_WEBASSEMBLY
     if (stub_mode_ == StubCallMode::kCallWasmRuntimeStub) {
       // A direct call to a wasm runtime stub defined in this module.
@@ -859,6 +911,7 @@ class OutOfLineTSANStore : public OutOfLineCode {
   const std::memory_order memory_order_;
   Zone* zone_;
   const bool needs_stack_padding_;
+  const OutOfLineSimd256Mode simd256_mode_;
 };
 
 void EmitTSANStoreOOL(Zone* zone, CodeGenerator* codegen, MacroAssembler* masm,
@@ -995,19 +1048,19 @@ class OutOfLineTSANRelaxedLoad final : public OutOfLineCode {
         size_(size),
         zone_(gen->zone()),
         needs_stack_padding_(
-            CallAlignmentPaddingSlots(gen->frame_access_state()) != 0) {
+            CallAlignmentPaddingSlots(gen->frame_access_state()) != 0),
+        simd256_mode_(ComputeOutOfLineSimd256Mode(gen)) {
   }
 
   void Generate() final {
-    const SaveFPRegsMode save_fp_mode = frame()->DidAllocateDoubleRegisters()
-                                            ? SaveFPRegsMode::kSave
-                                            : SaveFPRegsMode::kIgnore;
     __ leaq(scratch0_, operand_);
 
     // Keep rsp 16-byte aligned at the stub call (16-byte stack alignment
     // only). Note that {operand_} was already materialized into {scratch0_}
     // above, so moving rsp here is safe even if it is rsp-relative.
-    AlignStackForOutOfLineCallScope align_stack(masm(), needs_stack_padding_);
+    OutOfLineCallScope call_scope(masm(), frame(), needs_stack_padding_,
+                                  simd256_mode_);
+    const SaveFPRegsMode save_fp_mode = call_scope.save_fp_mode();
 #if V8_ENABLE_WEBASSEMBLY
     if (stub_mode_ == StubCallMode::kCallWasmRuntimeStub) {
       // A direct call to a wasm runtime stub defined in this module.
@@ -1033,6 +1086,7 @@ class OutOfLineTSANRelaxedLoad final : public OutOfLineCode {
   int size_;
   Zone* zone_;
   const bool needs_stack_padding_;
+  const OutOfLineSimd256Mode simd256_mode_;
 };
 
 void EmitTSANRelaxedLoadOOLIfNeeded(
