@@ -348,7 +348,6 @@ TFC(RejectPromise, RejectPromise) \
 TFC(NewPromiseCapability, NewPromiseCapability) \
 TFJ(PromiseCapabilityDefaultReject, JSParameterCount(1), kReceiver, kReason) \
 TFJ(PromiseCapabilityDefaultResolve, JSParameterCount(1), kReceiver, kResolution) \
-TFJ(PerformPromiseThenFunction, JSParameterCount(3), kReceiver, kOnFulfilled, kOnRejected, kResultCapability) \
 TFC(PerformPromiseThen, PerformPromiseThen) \
 TFJ(PromiseReject, JSParameterCount(1), kReceiver, kReason) \
 TFJ(PromiseGetCapabilitiesExecutor, JSParameterCount(2), kReceiver, kResolve, kReject) \

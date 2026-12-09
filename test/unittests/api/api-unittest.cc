@@ -28879,7 +28879,6 @@ TEST_F(ApiTest, GetJSEntryStubs) {
            reinterpret_cast<i::Address>(builtin_stub.code.start));
 }
 
-#ifdef V8_HAS_JS_BUILTIN_ENTRY
 TEST_F(ApiTest, JSBuiltinEntryCallBuiltin) {
   LocalContext env;
   v8::Isolate* isolate = env.isolate();
@@ -28914,7 +28913,6 @@ TEST_F(ApiTest, JSBuiltinEntryCallBuiltin) {
     CHECK_EQ(i_isolate->context(), *inner);
   }
 }
-#endif  // V8_HAS_JS_BUILTIN_ENTRY
 
 TEST_F(ApiTest, MicrotaskContextShouldBeNativeContext) {
   LocalContext env;

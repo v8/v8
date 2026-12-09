@@ -1316,19 +1316,11 @@ Maybe<bool> SourceTextModule::ExecuteAsyncModule(
 
   // 8. Perform PerformPromiseThen(capability.[[Promise]],
   //                               onFulfilled, onRejected).
-#ifdef V8_HAS_JS_BUILTIN_ENTRY
   DirectHandle<Object> args[] = {capability, on_fulfilled, on_rejected,
                                  isolate->factory()->undefined_value()};
   if (V8_UNLIKELY(Execution::CallBuiltin(isolate, Builtin::kPerformPromiseThen,
                                          base::VectorOf(args))
                       .is_null())) {
-#else
-  DirectHandle<Object> args[] = {on_fulfilled, on_rejected};
-  if (V8_UNLIKELY(Execution::CallBuiltin(isolate,
-                                         isolate->perform_promise_then(),
-                                         capability, base::VectorOf(args))
-                      .is_null())) {
-#endif  // V8_HAS_JS_BUILTIN_ENTRY
     // This may only fail with a termination exception.
     CHECK(isolate->is_execution_terminating());
     return Nothing<bool>();

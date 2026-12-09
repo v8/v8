@@ -709,12 +709,8 @@ MaybeHandle<Object> Execution::CallBuiltin(
 MaybeHandle<Object> Execution::CallBuiltin(
     Isolate* isolate, Builtin builtin,
     base::Vector<const DirectHandle<Object>> args) {
-#ifdef V8_HAS_JS_BUILTIN_ENTRY
   DisableBreak no_break(isolate->debug());
   return Invoke(isolate, InvokeParams::SetUpForBuiltin(isolate, builtin, args));
-#else
-  UNREACHABLE();
-#endif  // V8_HAS_JS_BUILTIN_ENTRY
 }
 
 // static
