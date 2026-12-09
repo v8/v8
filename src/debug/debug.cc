@@ -2991,6 +2991,12 @@ void Debug::OnException(DirectHandle<Object> exception,
 
   DebugScope debug_scope(this);
   DisableBreak no_recursive_break(this);
+  // An API call inside a restricted API_INTERRUPT (e.g. v8::Script::Compile
+  // syntax error) can throw with JS frames on the stack and pause here when
+  // pause-on-exceptions is active. All optimized JS frames were already
+  // lazy-deoptimized above, so re-allow side effects for ExceptionThrown /
+  // pause inspection.
+  AllowSideEffectsInInterruptHandler allow_side_effects(isolate_);
 
   {
     DirectHandle<Object> promise_object;
@@ -3211,6 +3217,7 @@ void Debug::ProcessCompileEvent(bool has_compile_error,
     Deoptimizer::DeoptimizeTopmostFrame(isolate_);
   }
   AllowJavascriptExecution allow_script(isolate_);
+  AllowSideEffectsInInterruptHandler allow_side_effects(isolate_);
   {
     RCS_SCOPE(isolate_, RuntimeCallCounterId::kDebuggerCallback);
     debug_delegate_->ScriptCompiled(ToApiHandle<debug::Script>(script),
@@ -3411,6 +3418,11 @@ bool Debug::HandleDebugBreak(IgnoreBreakMode ignore_break_mode,
   ClearStepping();
 
   DebugScope debug_scope(this);
+  // Breaks scheduled through an API interrupt (Debugger.pause, OOM) arrive here
+  // with interrupt-handler side effects disallowed. DeoptimizeTopmostFrame
+  // above has already invalidated the interrupted frame's optimized
+  // assumptions, so re-allow side effects for OnDebugBreak.
+  AllowSideEffectsInInterruptHandler allow_side_effects(isolate_);
   OnDebugBreak(break_points.is_null() ? isolate_->factory()->empty_fixed_array()
                                       : break_points.ToHandleChecked(),
                lastStepAction, break_reasons);

@@ -23877,6 +23877,104 @@ TEST_F(ApiTest, DebugCompileEventDeoptsTopmostFrameOnInterrupt) {
   CHECK_GT(result, 22);
 }
 
+namespace {
+struct StackTraceInterruptData {
+  v8::Local<v8::Object> holder;
+  v8::Local<v8::Object> ref_error_proto;
+  int getter_calls = 0;
+  bool ran_in_interrupt = false;
+};
+
+void SideEffectFreeNameGetter(v8::Local<v8::Name> property,
+                              const v8::PropertyCallbackInfo<v8::Value>& info) {
+  auto* data = GetData<StackTraceInterruptData>(info);
+  data->getter_calls++;
+  info.GetIsolate()->ThrowException(
+      v8::Exception::ReferenceError(v8_str("boom")));
+}
+
+void RunNoHeapWritesInterruptWithStackTrace(
+    const v8::FunctionCallbackInfo<v8::Value>& info) {
+  v8::Isolate* isolate = info.GetIsolate();
+  i::Isolate* i_isolate = reinterpret_cast<i::Isolate*>(isolate);
+  StackTraceInterruptData* data = GetData<StackTraceInterruptData>(info);
+  isolate->RequestInterrupt(
+      [](v8::Isolate* isolate, void* raw_data) {
+        auto* d = static_cast<StackTraceInterruptData*>(raw_data);
+        CHECK(!i::AllowSideEffectsInInterruptHandler::IsAllowed(
+            reinterpret_cast<i::Isolate*>(isolate)));
+        std::ostringstream ss;
+        v8::Message::PrintCurrentStackTrace(isolate, ss);
+        CHECK(d->holder
+                  ->TryGetWithNoSideEffects(isolate->GetCurrentContext(),
+                                            v8_str("name"))
+                  .IsEmpty());
+        d->ran_in_interrupt = true;
+      },
+      data);
+  i_isolate->stack_guard()->HandleInterrupts(
+      i::StackGuard::InterruptLevel::kNoHeapWrites);
+  i::DirectHandle<i::JSObject> i_proto =
+      i::Cast<i::JSObject>(Utils::OpenDirectHandle(*data->ref_error_proto));
+  CHECK_EQ(0, data->getter_calls);
+  CHECK(!i_proto->HasFastProperties());
+
+  // Outside kNoHeapWrites, PrintCurrentStackTrace invokes kHasNoSideEffect
+  // native data property getters as usual.
+  std::ostringstream ss;
+  v8::Message::PrintCurrentStackTrace(isolate, ss);
+  CHECK_EQ(1, data->getter_calls);
+  CHECK_EQ(!V8_DICT_PROTOTYPES_BOOL, i_proto->HasFastProperties());
+}
+}  // namespace
+
+TEST_F(ApiTest, PrintStackTraceOnNoHeapWritesInterruptDoesNotMutateObjects) {
+  LocalContext context;
+  v8::Isolate* isolate = context.isolate();
+  v8::HandleScope scope(isolate);
+
+  StackTraceInterruptData data;
+  v8::Local<v8::Value> ext = MakeData(isolate, &data);
+
+  v8::Local<v8::ObjectTemplate> templ = v8::ObjectTemplate::New(isolate);
+  templ->SetNativeDataProperty(v8_str("name"), SideEffectFreeNameGetter,
+                               nullptr, ext, v8::None,
+                               v8::SideEffectType::kHasNoSideEffect);
+  v8::Local<v8::Object> holder =
+      templ->NewInstance(context.local()).ToLocalChecked();
+  data.holder = holder;
+  CHECK(context->Global()
+            ->Set(context.local(), v8_str("holder"), holder)
+            .FromJust());
+
+  v8::Local<v8::Function> trigger =
+      v8::Function::New(context.local(), RunNoHeapWritesInterruptWithStackTrace,
+                        ext)
+          .ToLocalChecked();
+  CHECK(context->Global()
+            ->Set(context.local(), v8_str("trigger"), trigger)
+            .FromJust());
+
+  data.ref_error_proto =
+      CompileRun(
+          "const P = ReferenceError.prototype;\n"
+          "P.x = 'text';\n"
+          "Object.defineProperty(P, 'x', {enumerable: false});\n"
+          "function run() { trigger(); }\n"
+          "delete run.name;\n"
+          "Object.setPrototypeOf(run, holder);\n"
+          "P")
+          .As<Object>();
+  i::DirectHandle<i::JSObject> i_proto =
+      i::Cast<i::JSObject>(Utils::OpenDirectHandle(*data.ref_error_proto));
+  CHECK(!i_proto->HasFastProperties());
+
+  CompileRun("run()");
+  CHECK(data.ran_in_interrupt);
+  CHECK_EQ(1, data.getter_calls);
+  CHECK_EQ(!V8_DICT_PROTOTYPES_BOOL, i_proto->HasFastProperties());
+}
+
 TEST_F(ApiTest, DefineOwnPropertyWithInterceptorAllowsScript) {
   LocalContext context;
   v8::Isolate* isolate = context.isolate();
