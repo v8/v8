@@ -866,16 +866,23 @@ DirectHandle<Object> InstantiateIfSharedFunctionInfo(
     return value;
   }
 
-  if (!v8_flags.proto_assign_seq_lazy_func_opt ||
-      !base::IsInRange(current_slot, 0, kMaxUInt16)) {
+  auto instantiate_eagerly = [&]() {
     DirectHandle<FeedbackCell> feedback_cell(
         feedback_cell_array->get(current_slot), isolate);
-    value = Factory::JSFunctionBuilder{isolate, shared, context}
-                .set_feedback_cell(feedback_cell)
-                .set_allocation_type(AllocationType::kYoung)
-                .Build();
     ++current_slot;
-    return value;
+    return Factory::JSFunctionBuilder{isolate, shared, context}
+        .set_feedback_cell(feedback_cell)
+        .set_allocation_type(AllocationType::kYoung)
+        .Build();
+  };
+
+  // Fall back to eager instantiation if lazy prototype closures are disabled,
+  // or if the compile-time slot on the SFI does not match `current_slot` (for
+  // example, `current_slot > SharedFunctionInfo::kMaxFeedbackSlot` or the
+  // enclosing function's closure slots shifted across recompilation).
+  if (!v8_flags.proto_assign_seq_lazy_func_opt ||
+      !shared->has_feedback_slot() || shared->feedback_slot() != current_slot) {
+    return instantiate_eagerly();
   }
 
   DirectHandle<Map> proto_map = direct_handle(js_proto->map(), isolate);
@@ -883,29 +890,19 @@ DirectHandle<Object> InstantiateIfSharedFunctionInfo(
       proto_map->TryGetPrototypeSharedClosureInfo(&closure_info)) {
     // We already have closure infos on this prototype, this means we
     // already called SetPrototypeProperties on it and some closures were
-    // set up. We can only take the lazy closure path if the context
-    // is the same.
-    if (closure_info->context() == *context &&
-        *object_boilerplate_description ==
-            closure_info->boilerplate_description()) {
-      // fast path
-      shared->set_feedback_slot(current_slot);
-    } else {
-      // not lazy allocation
-      DirectHandle<FeedbackCell> feedback_cell(
-          feedback_cell_array->get(current_slot), isolate);
-      value = Factory::JSFunctionBuilder{isolate, shared, context}
-                  .set_feedback_cell(feedback_cell)
-                  .set_allocation_type(AllocationType::kYoung)
-                  .Build();
+    // set up. We can only take the lazy closure path if the context,
+    // boilerplate description, and feedback cell array are the same.
+    if (closure_info->context() != *context ||
+        *object_boilerplate_description !=
+            closure_info->boilerplate_description() ||
+        closure_info->closure_feedback_cell_array() != *feedback_cell_array) {
+      return instantiate_eagerly();
     }
   } else {
-    // We do not have closure_info
     auto val = *isolate->factory()->NewPrototypeSharedClosureInfo(
         object_boilerplate_description, context, feedback_cell_array);
 
     proto_map->SetPrototypeSharedClosureInfo(val);
-    shared->set_feedback_slot(current_slot);
   }
   ++current_slot;
   return value;

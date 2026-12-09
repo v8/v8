@@ -291,11 +291,17 @@ void SharedFunctionInfo::set_expected_nof_properties(uint8_t value) {
 }
 int32_t SharedFunctionInfo::unique_id() const { return unique_id_; }
 void SharedFunctionInfo::set_unique_id(int32_t value) { unique_id_ = value; }
-uint16_t SharedFunctionInfo::feedback_slot() const {
-  return feedback_slot_.load(std::memory_order_relaxed);
+bool SharedFunctionInfo::has_feedback_slot() const {
+  return feedback_slot_ != kNoFeedbackSlot;
 }
-void SharedFunctionInfo::set_feedback_slot(uint16_t value) {
-  feedback_slot_.store(value, std::memory_order_relaxed);
+uint16_t SharedFunctionInfo::feedback_slot() const {
+  CHECK(has_feedback_slot());
+  return feedback_slot_ - 1;
+}
+void SharedFunctionInfo::set_feedback_slot(int slot) {
+  DCHECK(!has_feedback_slot());
+  DCHECK(base::IsInRange(slot, 0, kMaxFeedbackSlot));
+  feedback_slot_ = static_cast<uint16_t>(slot + 1);
 }
 
 uint16_t SharedFunctionInfo::internal_formal_parameter_count_with_receiver()

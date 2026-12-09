@@ -740,6 +740,8 @@ void JSFunction::InitializeFeedbackCell(
     IsCompiledScope* is_compiled_scope,
     bool reset_budget_for_feedback_allocation) {
   if (function->has_feedback_vector()) {
+    CHECK_EQ(function->feedback_vector()->shared_function_info(),
+             function->shared());
     CHECK_EQ(function->feedback_vector()->length().value(),
              function->feedback_vector()->metadata()->slot_count());
     return;

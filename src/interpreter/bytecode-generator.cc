@@ -2529,6 +2529,9 @@ void BytecodeGenerator::VisitConsecutivePrototypeAssignments(
       if (first_idx == -1) {
         first_idx = idx;
       }
+      if (base::IsInRange(idx, 0, SharedFunctionInfo::kMaxFeedbackSlot)) {
+        func->set_prototype_feedback_slot(idx);
+      }
       AddToEagerLiteralsIfEager(func);
     }
   }

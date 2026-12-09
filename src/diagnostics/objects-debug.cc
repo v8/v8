@@ -1663,6 +1663,10 @@ void JSFunction::JSFunctionVerify(Isolate* isolate) {
     // during the allocation of the dispatch handle.
     return;
   }
+  if (Tagged<FeedbackVector> feedback_vector;
+      TryCast<FeedbackVector>(raw_feedback_cell()->value(), &feedback_vector)) {
+    CHECK_EQ(feedback_vector->shared_function_info(), shared());
+  }
 
   Object::VerifyPointer(isolate, code(isolate));
   CHECK(IsCode(code(isolate)));

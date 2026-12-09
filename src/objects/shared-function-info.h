@@ -379,8 +379,20 @@ V8_OBJECT class SharedFunctionInfo : public HeapObject {
   inline int32_t unique_id() const;
   inline void set_unique_id(int32_t value);
 
+  // [feedback_slot]: ClosureFeedbackCellArray slot index in the enclosing
+  // function for closures assigned in a consecutive prototype assignment
+  // sequence (SetPrototypeProperties), used for lazy closure instantiation
+  // (see InstantiateLazyClosureGetter). Stored shifted by +1 in feedback_slot_
+  // so kNoFeedbackSlot (0) means unset.
+  static constexpr uint16_t kNoFeedbackSlot = 0;
+  static constexpr int kMaxFeedbackSlot = kMaxUInt16 - 1;
+
+  // Returns true if a prototype closure feedback slot was assigned at compile
+  // time.
+  inline bool has_feedback_slot() const;
+  // Returns the 0-based ClosureFeedbackCellArray slot index. Requires
+  // has_feedback_slot().
   inline uint16_t feedback_slot() const;
-  inline void set_feedback_slot(uint16_t value);
 
   // Initializes the SharedFunctionInfo after allocation. Leaves the
   // SharedFunctionInfo in a state where it is safe for the GC to visit it.
@@ -1042,6 +1054,10 @@ V8_OBJECT class SharedFunctionInfo : public HeapObject {
   FRIEND_TEST(PreParserTest, LazyFunctionLength);
 
   inline Tagged<BytecodeArray> GetBytecodeArrayInternal(Isolate* isolate) const;
+  // Sets the 0-based ClosureFeedbackCellArray slot index for lazy prototype
+  // closure instantiation. Must only be called once during SharedFunctionInfo
+  // initialization.
+  inline void set_feedback_slot(int slot);
 
  public:
   V8_TQ_CUSTOM_WEAK
@@ -1063,7 +1079,7 @@ V8_OBJECT class SharedFunctionInfo : public HeapObject {
   std::atomic<int32_t> function_literal_id_ = kInvalidInfoId;
   int32_t unique_id_;
   std::atomic<uint16_t> age_ = 0;
-  std::atomic<uint16_t> feedback_slot_ = 0;
+  uint16_t feedback_slot_ = kNoFeedbackSlot;
 } V8_OBJECT_END;
 
 inline constexpr int SharedFunctionInfo::kEndOfStrongFieldsOffset =

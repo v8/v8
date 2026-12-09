@@ -75,7 +75,8 @@ SharedFunctionInfo::SharedFunctionInfo(const AllocationWitness& witness,
       formal_parameter_count_(other->formal_parameter_count()),
       function_token_offset_(other->function_token_offset()),
       function_literal_id_(other->function_literal_id(kRelaxedLoad)),
-      unique_id_(unique_id) {
+      unique_id_(unique_id),
+      feedback_slot_(other->feedback_slot_) {
   CopyFrom(other, isolate);
 }
 
@@ -242,6 +243,7 @@ void SharedFunctionInfo::CopyFrom(Tagged<SharedFunctionInfo> other,
   CHECK_EQ(function_token_offset(), other->function_token_offset());
   CHECK_EQ(function_literal_id(kRelaxedLoad),
            other->function_literal_id(kRelaxedLoad));
+  CHECK_EQ(feedback_slot_, other->feedback_slot_);
 
   set_name_or_scope_info(other->name_or_scope_info(kAcquireLoad),
                          kReleaseStore);
@@ -252,7 +254,6 @@ void SharedFunctionInfo::CopyFrom(Tagged<SharedFunctionInfo> other,
   set_flags2(other->flags2());
   set_flags(other->flags(kRelaxedLoad), kRelaxedStore);
   set_age(0);
-  set_feedback_slot(other->feedback_slot());
 
   // Install code last to ensure that the entire SFI is properly initialized if
   // it's compiled.
@@ -617,6 +618,9 @@ void SharedFunctionInfo::InitFromFunctionLiteral(IsolateT* isolate,
     }
 
     raw_sfi->set_length(lit->function_length());
+    if (lit->has_prototype_feedback_slot()) {
+      raw_sfi->set_feedback_slot(lit->prototype_feedback_slot());
+    }
 
     // For lazy parsed functions, the following flags will be inaccurate since
     // we don't have the information yet. They're set later in
