@@ -16,6 +16,7 @@
 #include "src/base/logging.h"
 #include "src/base/strings.h"
 #include "src/base/thread-id.h"
+#include "src/base/unique-array.h"
 #include "src/common/globals.h"
 #include "src/execution/isolate-utils.h"
 #include "src/execution/isolate.h"
@@ -151,6 +152,33 @@ class ExternalStringStream {
   ScopedExternalStringLock lock_;
   const Char* const data_;
   const size_t length_;
+};
+
+// A Char stream backed by an off-heap copy of a non-flat V8 string.
+template <typename Char>
+class CopiedStringStream {
+ public:
+  CopiedStringStream(Tagged<String> string, size_t length)
+      : data_(base::UniqueArray<Char>::NewForOverwrite(length)) {
+    DCHECK_GT(length, 0);
+    String::WriteToFlat(string, data_.begin(), 0,
+                        static_cast<uint32_t>(length));
+  }
+
+  CopiedStringStream(const CopiedStringStream&) V8_NOEXCEPT { UNREACHABLE(); }
+
+  // The no_gc argument is only here because of the templated way this class
+  // is used along with other implementations that require V8 heap access.
+  Range<Char> GetDataAt(size_t pos, RuntimeCallStats* stats,
+                        DisallowGarbageCollection* no_gc = nullptr) {
+    return {data_.begin() + std::min(data_.size(), pos), data_.end()};
+  }
+
+  static const bool kCanBeCloned = false;
+  static const bool kCanAccessHeap = false;
+
+ private:
+  base::UniqueArray<Char> data_;
 };
 
 // A Char stream backed by a C array. Testing only.
@@ -1009,13 +1037,11 @@ size_t Utf8ExternalStreamingStream::FillBuffer(size_t position) {
 // ----------------------------------------------------------------------------
 // ScannerStream: Create stream instances.
 
-Utf16CharacterStream* ScannerStream::For(Isolate* isolate,
-                                         Handle<String> data) {
-  return ScannerStream::For(isolate, data, 0, data->length());
-}
+namespace {
 
-Utf16CharacterStream* ScannerStream::For(Isolate* isolate, Handle<String> data,
-                                         int start_pos, int end_pos) {
+Utf16CharacterStream* CreateScannerStream(Isolate* isolate, Handle<String> data,
+                                          int start_pos, int end_pos,
+                                          AllowAllocation allow_allocation) {
   CHECK_GE(start_pos, 0);
   CHECK_LE(start_pos, end_pos);
   CHECK_LE(end_pos, data->length());
@@ -1026,6 +1052,16 @@ Utf16CharacterStream* ScannerStream::For(Isolate* isolate, Handle<String> data,
     Tagged<String> parent = string->parent();
     if (IsThinString(parent)) parent = Cast<ThinString>(parent)->actual();
     data = handle(parent, isolate);
+  } else if (!allow_allocation && !data->IsFlat()) {
+    // Copy the non-flat string into an off-heap buffer instead of flattening
+    // it on the V8 heap.
+    if (data->IsOneByteRepresentation()) {
+      return new BufferedCharacterStream<CopiedStringStream>(
+          static_cast<size_t>(start_pos), *data, static_cast<size_t>(end_pos));
+    } else {
+      return new UnbufferedCharacterStream<CopiedStringStream>(
+          static_cast<size_t>(start_pos), *data, static_cast<size_t>(end_pos));
+    }
   } else {
     data = String::Flatten(isolate, data);
   }
@@ -1050,6 +1086,20 @@ Utf16CharacterStream* ScannerStream::For(Isolate* isolate, Handle<String> data,
   } else {
     UNREACHABLE();
   }
+}
+
+}  // namespace
+
+Utf16CharacterStream* ScannerStream::For(Isolate* isolate, Handle<String> data,
+                                         AllowAllocation allow_allocation) {
+  return CreateScannerStream(isolate, data, 0, data->length(),
+                             allow_allocation);
+}
+
+Utf16CharacterStream* ScannerStream::For(Isolate* isolate, Handle<String> data,
+                                         int start_pos, int end_pos) {
+  return CreateScannerStream(isolate, data, start_pos, end_pos,
+                             AllowAllocation{true});
 }
 
 std::unique_ptr<Utf16CharacterStream> ScannerStream::ForTesting(
