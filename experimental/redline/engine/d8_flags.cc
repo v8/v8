@@ -934,8 +934,8 @@ constexpr std::pair<std::string_view, std::string_view> kContradictoryFlags[] =
 
 // The flag names that a test cannot give. DISALLOWED_FLAGS and
 // DISALLOWED_FLAGS_WITH_DISCOURAGED_FILES of exceptions.js give most of them.
-// The other names write logs or traces, stop d8, change the d8 shell or give
-// false crashes.
+// The other names write logs or traces, stop d8, change the d8 shell, give
+// false crashes or suppress failed checks.
 constexpr std::string_view kDeniedTestFlags[] = {
     // exceptions.js.
     "--correctness-fuzzer-suppressions",
@@ -969,6 +969,10 @@ constexpr std::string_view kDeniedTestFlags[] = {
     "--throws",
     "--stress-runs",
     "--expose-memory-corruption-api",
+    // Crash-filtering flags belong on explicit dedicated arms, not imported
+    // test headers.
+    "--sandbox-trap-fuzzing",
+    "--hole-fuzzing",
 };
 
 constexpr std::string_view kDeniedTestFlagPrefixes[] = {

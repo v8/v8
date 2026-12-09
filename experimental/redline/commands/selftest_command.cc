@@ -6401,6 +6401,8 @@ void RunTestFlagChecks(Checker* checker) {
       !IsAllowedTestFlag("--js-float16") &&
       !IsAllowedTestFlag("--icu-data-file=x") &&
       !IsAllowedTestFlag("--sandbox-fuzzing") &&
+      !IsAllowedTestFlag("--sandbox-trap-fuzzing") &&
+      !IsAllowedTestFlag("--hole-fuzzing") &&
       !IsAllowedTestFlag("--no-allow-natives-syntax") &&
       !IsAllowedTestFlag("--noexpose-gc") && !IsAllowedTestFlag("--") &&
       !IsAllowedTestFlag("--single-threaded") && !IsAllowedTestFlag("--help") &&
@@ -7089,7 +7091,7 @@ void RunMaterialChecks(Checker* checker) {
              "// Flags: --harmony-shipping --js-staging "
              "--allow-natives-syntax\nvar flagged = 1;\n");
   write_file("/bank/test262/safe/a.js", "var t262_safe = 1;\n");
-  // 27 skipped entries (names, directories, size cap, flags, module, empty).
+  // 29 skipped entries (names, directories, size cap, flags, module, empty).
   write_file("/bank/d8-os.js", "var s = 1;\n");
   write_file("/bank/unicode-test.js", "var s = 1;\n");
   write_file("/bank/modules_a.js", "var s = 1;\n");
@@ -7112,6 +7114,9 @@ void RunMaterialChecks(Checker* checker) {
              "// Flags: --sandbox-testing\nvar s = 1;\n");
   write_file("/bank/flag_fuzzing.js",
              "// Flags: --sandbox-fuzzing\nvar s = 1;\n");
+  write_file("/bank/flag_sandbox_trap.js",
+             "// Flags: --sandbox-trap-fuzzing\nvar s = 1;\n");
+  write_file("/bank/flag_hole.js", "// Flags: --hole-fuzzing\nvar s = 1;\n");
   write_file("/bank/flag_trigger.js",
              "// Flags: --expose-trigger-failure\nvar s = 1;\n");
   write_file("/bank/flag_harmony.js",
@@ -7150,6 +7155,8 @@ void RunMaterialChecks(Checker* checker) {
                 dir + "/bank/too_big.js",
                 dir + "/bank/flag_sandbox.js",
                 dir + "/bank/flag_fuzzing.js",
+                dir + "/bank/flag_sandbox_trap.js",
+                dir + "/bank/flag_hole.js",
                 dir + "/bank/flag_trigger.js",
                 dir + "/bank/flag_harmony.js",
                 dir + "/bank/flag_js.js",
@@ -7181,8 +7188,8 @@ void RunMaterialChecks(Checker* checker) {
   ProgramPtr picked = bank.Pick(pick_rng);
   checker->Check(
       "material: MaterialBank applies filters, size cap, flags, and inlining",
-      files_ok && stats.scanned == 33 && stats.loaded == 5 &&
-          stats.skipped == 27 && stats.errors == 1 && bank.size() == 5 &&
+      files_ok && stats.scanned == 35 && stats.loaded == 5 &&
+          stats.skipped == 29 && stats.errors == 1 && bank.size() == 5 &&
           inlined_helper && loaded_safe_t262 && !loaded_early_t262 &&
           picked != nullptr,
       StringPrintf("scanned=%zu loaded=%zu skipped=%zu errors=%zu",

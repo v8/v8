@@ -137,7 +137,8 @@ bool IsDiscouragedFlagToken(std::string_view token) {
   std::string name = NormalizeFlagName(token);
   if (name == "--module" || name == "--correctness-fuzzer-suppressions" ||
       name == "--expose-trigger-failure" || name == "--sandbox-testing" ||
-      name == "--sandbox-fuzzing") {
+      name == "--sandbox-fuzzing" || name == "--sandbox-trap-fuzzing" ||
+      name == "--hole-fuzzing") {
     return true;
   }
   if (name.starts_with("--icu-data-file")) {

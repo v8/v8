@@ -6440,6 +6440,23 @@ void RunPresetChecks(Checker* checker) {
     bool ok = FuzzConfig::Load(flags, &config, &error, /*for_run=*/false);
     checker->Check(("presets: " + BaseName(path) + " loads").c_str(), ok,
                    error);
+    if (ok) {
+      const Tunable* on_demand =
+          TunableRegistry::Instance().Find("prelude.on_demand");
+      const Tunable* timeout_factor =
+          TunableRegistry::Instance().Find("explore.timeout_factor");
+      const bool tunables_ok = on_demand != nullptr && (*on_demand)() == 1.0 &&
+                               timeout_factor != nullptr &&
+                               (*timeout_factor)() == 1.0;
+      checker->Check(
+          ("presets: " + BaseName(path) +
+           " sets prelude.on_demand=1 and explore.timeout_factor=1")
+              .c_str(),
+          tunables_ok,
+          StringPrintf("prelude.on_demand=%.6g explore.timeout_factor=%.6g",
+                       on_demand != nullptr ? (*on_demand)() : -1.0,
+                       timeout_factor != nullptr ? (*timeout_factor)() : -1.0));
+    }
     // The flag --d8-args keeps the d8_extra_args of the preset. A d8_args
     // key in --config removes them.
     std::string text;

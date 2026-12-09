@@ -12,5 +12,6 @@
       "DynamicImport": 4, "Await": 4, "AsyncIife": 3, "PromiseThen": 4,
       "AwaitUsingDecl": 2, "JitOptimize": 5, "JitTricky": 3, "ObjectDecl": 3,
       "ClassDecl": 3, "Closure": 3}}}
-  }
+  },
+  "tunables": {"prelude.on_demand": 1, "explore.timeout_factor": 1}
 }

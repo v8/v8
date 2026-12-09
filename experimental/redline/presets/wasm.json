@@ -29,6 +29,7 @@
     }
   },
   "tunables": {
+    "explore.timeout_factor": 1,
     "generators.WasmModule.gc_type_probability": 0.55,
     "generators.WasmModule.imported_memory_probability": 0.5,
     "generators.WasmModule.js_string_builtins_probability": 0.2,
@@ -68,6 +69,7 @@
     "mutators.WasmModuleEdit.custom_section_weight": 1,
     "mutators.WasmModuleEdit.stringref_weight": 1,
     "mutators.WasmModuleEdit.subtype_gap_weight": 2,
+    "prelude.on_demand": 1,
     "wasm.synth.builtin_call_weight": 2,
     "wasm.synth.inner_legacy_try_weight": 4,
     "wasm.synth.inner_loop_weight": 4,

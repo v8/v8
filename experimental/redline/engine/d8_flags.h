@@ -77,8 +77,8 @@ std::string_view D8FlagName(std::string_view flag);
 
 // True if a test can give `flag` to the fuzzer, for example in a `// Flags:`
 // line. The denylist comes from tools/clusterfuzz/js_fuzzer/exceptions.js of
-// V8. It also rejects the flags that write logs or traces, and the flags that
-// change the d8 shell.
+// V8. It also rejects the flags that write logs or traces, change the d8 shell
+// or suppress failed checks.
 bool IsAllowedTestFlag(std::string_view flag);
 
 // Filters `raw` with IsAllowedTestFlag, writes `-` for `_` in the flag

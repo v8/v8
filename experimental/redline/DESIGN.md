@@ -292,7 +292,8 @@ The prefix values are primitives, arrays, objects, regexps, symbols, typed array
 It also adds resizable buffers and special values such as `%GetHoleNaN()`.
 
 **Runtime-assisted mutators.** A type guess from the source does not tell which properties a value has. `Explore` and `Probing` ask the target instead.
-They insert probes, and the worker runs the instrumented program once with a helper script in front, at 4 times the timeout (`explore.timeout_factor`).
+They insert probes, and the worker runs the instrumented program once with a helper script in front.
+The timeout is `explore.timeout_factor` times the target timeout (default 4, set to 1 by built-in presets).
 The helper writes its findings to the fuzzout channel. The mutator turns the findings into ordinary code and removes the probes.
 `Explore` examines a variable and does an action that fits its value. `Probing` installs properties that the program asks an object for but the object does not have.
 As in Fuzzilli, the probes of `Explore` and `Probing` go right after the definitions of some variables. A cap and a lower cap in loop bodies limit their number.
@@ -358,7 +359,8 @@ For each execution, Redline writes the script, sends a command and waits for a s
   With `d8_trials` (`--d8-trials=PATH`), each draw also adds the d8 trials of a `clusterfuzz_trials_config.json` file of V8, with their probabilities and their `contradicts` lists.
   In normal mode, a draw can start from the `// Flags:` set of an imported test (`flags.imported_chance`).
   It can also start from a random flag set that found more new edges than the mean (`flags.affinity_chance`).
-  The importer removes the `// Flags:` flags that the denylist of `tools/clusterfuzz/js_fuzzer/exceptions.js` rejects, and the flags that write logs or traces (`IsAllowedTestFlag`).
+  The importer removes the `// Flags:` flags that `tools/clusterfuzz/js_fuzzer/exceptions.js` rejects (`IsAllowedTestFlag`).
+  It also removes the flags that write logs or traces, or suppress failed checks.
   `Program::flags` keeps resource-limit flags for that seed, and `FilterImportedFlags` removes those limit flags before `RecordImportedFlags` adds a set to the shared pool.
   A mutant gets the flags of its parents (`Program::flags`, at most 6). A worker prefers a seed that shares a flag with its process (`flags.seed_affinity_tries`).
   Redline saves `Program::flags` in the `// redline-flags:` comment of a corpus file (5.7). A program that Redline reads again from `DIR/corpus` gets these flags back.
@@ -717,6 +719,7 @@ The loader ignores unknown top-level keys, and unknown keys in some blocks, for 
 A preset can add d8 flags for its area (`d8_extra_args`) and change the weights of generators and mutators.
 It can also give each new target process random extra d8 flags (`randomize_d8_flags`, section 5.4).
 Each preset selects `rarity`, `rarity-partner` and `adaptive`. Without a preset, the defaults are `uniform`, `uniform-partner` and `weighted`.
+Each built-in preset sets `prelude.on_demand` to 1 and `explore.timeout_factor` to 1.
 
 | Preset | d8 flags added | Higher weights |
 |---|---|---|

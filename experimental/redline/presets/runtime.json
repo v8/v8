@@ -6,5 +6,6 @@
     "generators": {"strategy": "adaptive", "params": {"weights": {
       "JitOptimize": 0, "JitBaseline": 0, "Deopt": 0, "OsrLoop": 0, "JitTricky": 0, "LazyDeopt": 0,
       "PropertyStore": 6, "DefineProperty": 4, "ShapeChange": 4, "PrototypeSet": 3, "ProxyDecl": 3,
-      "FreezeSeal": 2}}}}
+      "FreezeSeal": 2}}}},
+  "tunables": {"prelude.on_demand": 1, "explore.timeout_factor": 1}
 }
