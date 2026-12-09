@@ -185,6 +185,10 @@ class V8_EXPORT_PRIVATE V8_NODISCARD StackGuard final {
   // long-running computations that are not GC-safe.
   bool HasTerminationRequest();
 
+  bool HasPendingInterrupts() {
+    return thread_local_.has_interrupt_requested(InterruptLevel::kAnyEffect);
+  }
+
   static constexpr int kSizeInBytes = 8 * kSystemPointerSize;
 
   static char* Iterate(RootVisitor* v, char* thread_storage) {

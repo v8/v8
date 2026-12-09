@@ -19,7 +19,14 @@
   # Code serializer output is incompatible with some filecheck tests because the
   # same test is executed twice (similar to message tests).
   'deopt-too-much-feedback': [SKIP],
+  # --cache=code is incompatible with --bundle-reprl.
+  'bundle-reprl-drain-interrupts': [SKIP],
 }],  # variant == code_serializer
+
+['variant == stress_snapshot', {
+  # --stress-snapshot is incompatible with --bundle-reprl.
+  'bundle-reprl-drain-interrupts': [SKIP],
+}],  # variant == stress_snapshot
 
 ['not has_webassembly or variant == jitless', {
   'wasm/*': [SKIP],
