@@ -4890,6 +4890,7 @@ void Shell::ReportException(Isolate* isolate, Local<v8::Message> message,
     context = Local<Context>::New(isolate, evaluation_context_);
     context_scope.emplace(context);
   }
+  if (Utils::OpenDirectHandle(*context)->IsDetached()) return;
 
   // Exception reporting shouldn't recursively trigger exception reporting, so
   // wrap in a TryCatch.
@@ -4929,6 +4930,7 @@ void Shell::ReportException(Isolate* isolate, Local<v8::Message> message,
   }
 
   if (isolate->IsExecutionTerminating()) return;
+  try_catch.Reset();
 
   // Converts a V8 value to a C string.
   auto ToCString = [](const v8::String::Utf8Value& value) {
