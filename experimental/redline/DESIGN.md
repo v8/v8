@@ -227,8 +227,8 @@ A **generator** makes new statements for one insertion point. It declares what i
 Redline uses a generator only where the context allows it. Generated code uses only the variables that are visible and initialized at that point.
 Like Fuzzilli's `CodeGenMutator`, `CodeGen` also inserts into existing class bodies and object literals. At such a member slot, only the member generators `ClassMember` and `LiteralMember` run.
 
-**Facts about variables.** A variable has a coarse type guess (`JsType`). The `Builder` also keeps facts about variables (`BindingInfo`): the parameter types of a function or class constructor, and the property keys of a value.
-Generators record the facts for the variables that they declare. For variables of earlier mutations, the `Builder` derives them from the tree, for example from the arguments of the first call of a function.
+**Facts about variables.** A variable has a coarse type guess (`JsType`) and an `is_namespace` flag for module namespaces. The `Builder` also keeps facts about variables (`BindingInfo`): the parameter types of a function or class constructor, and the property keys of a value.
+Generators record the facts for the variables that they declare. For earlier variables, the `Builder` derives facts from the tree and keys them by declaration identifier so modules do not collide.
 A new function gets parameter types that enough visible variables have, as in Fuzzilli. Calls then pass values of these types, so that the function gets stable feedback.
 `JitOptimize` and `LazyDeopt` reuse at most two argument lists for the warm-up calls and the optimized call. `HotLoop` calls a function 100 times with the same arguments.
 `JitOptimize`, `JitBaseline` and `HotLoop` can also compile a method, a getter, a setter or a class constructor of a visible variable.
@@ -295,6 +295,8 @@ They insert probes, and the worker runs the instrumented program once with a hel
 The timeout is `explore.timeout_factor` times the target timeout (default 4, set to 1 by built-in presets).
 The helper writes its findings to the fuzzout channel. The mutator turns the findings into ordinary code and removes the probes.
 `Explore` examines a variable and does an action that fits its value. `Probing` installs properties that the program asks an object for but the object does not have.
+`Explore` passes a strict-mode flag so frozen objects and namespaces avoid invalid strict writes while sealed objects keep writable stores.
+`Explore` skips `import defer` namespaces at their import declaration by default (`mutators.Explore.defer_namespace_chance`). `Probing` skips all module namespaces because `Object.setPrototypeOf` throws on them.
 As in Fuzzilli, the probes of `Explore` and `Probing` go right after the definitions of some variables. A cap and a lower cap in loop bodies limit their number.
 There are no probes in a function that the program gives to `new Worker(...)`, because the helper does not exist in the worker.
 `Fixup` removes the `try/catch` guards of exception salvage whose handler does not run. A body that declares `let`, `const`, `class` or a function stays in a block.
@@ -310,8 +312,10 @@ Where the model knows the signature of a discovered callable, `DiscoveredApi` us
 The deny list of the script also removes members that end the process, for example `d8.terminateNow`.
 
 **Members.** Classes, object literals and property accesses draw member names from small shared pools (`generators/members.cc`).
-The Builder also knows the keys of a value: the keys of its object literal, the members of its class and the stores `x.p = v` (`core/known_keys.cc`).
+The Builder also knows the keys of a value (`core/known_keys.cc`). These keys come from object literals, classes, intra-bundle module and JSON exports, and `x.p = v` stores on non-namespace bindings.
+An epoch-cached `ModuleIndex` stores bundle paths, export tables, and memoized import resolutions under the `codegen.known_keys.*` depth and JSON size caps.
 `Property()` and `MethodCall()` use these keys, so that many accesses find a real member.
+`CodeGen::TypedReceiver()` and typed `PropertyLoad` cover module namespaces. Strict mutating generators redirect away from namespaces while keeping a try-guarded tail (`codegen.namespace.mutation_tail_chance`).
 `PrivateAccess` and `SuperAccess` use the private names of the enclosing classes and the home object of the enclosing method.
 
 **Strategies.** `weighted` is the default: one weighted random draw among the eligible components.

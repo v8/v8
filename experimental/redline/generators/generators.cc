@@ -1785,19 +1785,84 @@ GEN(UnaryOp) {
   return true;
 }
 
+bool IsNamespaceObject(const GenContext& ctx, const Expression* expr) {
+  const auto* id = expr != nullptr ? expr->As<Identifier>() : nullptr;
+  if (id == nullptr) {
+    return false;
+  }
+  const Variable* v = ctx.FindVisible(id->name);
+  return v != nullptr && v->is_namespace;
+}
+
+bool IsNamespaceMemberTarget(const GenContext& ctx, const Expression* target) {
+  const auto* mem =
+      target != nullptr ? target->As<MemberExpression>() : nullptr;
+  return mem != nullptr && IsNamespaceObject(ctx, mem->object);
+}
+
+Statement* WrapInTry(GenContext& ctx, Statements body) {
+  return mk::Try(T(ctx), std::move(body), ctx.builder.FreshName("e"), {});
+}
+
+Identifier* PickNonNamespaceObject(GenContext& ctx, bool allow_array) {
+  std::vector<std::string_view> candidates;
+  for (const Variable& v : ctx.visible) {
+    if (v.is_namespace) {
+      continue;
+    }
+    if (v.name == "arguments" && !ctx.syntax.has_arguments) {
+      continue;
+    }
+    if (v.type == JsType::kObject ||
+        (allow_array && v.type == JsType::kArray)) {
+      candidates.push_back(v.name);
+    }
+  }
+  if (candidates.empty()) {
+    return nullptr;
+  }
+  return mk::Id(T(ctx), candidates[ctx.rng().Index(candidates.size())]);
+}
+
+// Redirects mutations away from module namespaces most of the time, while
+// keeping a small try-guarded tail to exercise immutable namespace paths.
+Expression* PrepareMutableObject(GenContext& ctx, CodeGen& cg,
+                                 Expression* object, bool allow_array,
+                                 bool fallback_literal, bool* wrap_in_try,
+                                 bool always_throws = false) {
+  *wrap_in_try = false;
+  if ((!ctx.syntax.strict && !always_throws) ||
+      !IsNamespaceObject(ctx, object)) {
+    return object;
+  }
+  if (!ctx.cannot_throw &&
+      ctx.rng().Chance(CodeGen::NamespaceMutationTailChance())) {
+    *wrap_in_try = true;
+    return object;
+  }
+  if (Identifier* alt = PickNonNamespaceObject(ctx, allow_array)) {
+    return alt;
+  }
+  return fallback_literal ? cg.ObjectLiteral(1) : nullptr;
+}
+
 GEN(Update) {
   Random& r = ctx.rng();
   Expression* target = cg.MutableVariable(JsType::kNumber);
   if (target == nullptr) {
-    target = cg.Target();
+    target = cg.Target(/*allow_namespace_tail=*/true);
   }
   if (target->Is<Identifier>() &&
       target->Cast<Identifier>()->name == "arguments") {
     return false;
   }
-  Push(out, cg.Stmt(mk::Update(
-                T(ctx), r.Coin() ? UpdateOp::kIncrement : UpdateOp::kDecrement,
-                r.Coin(), target)));
+  Statement* stmt = cg.Stmt(
+      mk::Update(T(ctx), r.Coin() ? UpdateOp::kIncrement : UpdateOp::kDecrement,
+                 r.Coin(), target));
+  if (ctx.syntax.strict && IsNamespaceMemberTarget(ctx, target)) {
+    stmt = WrapInTry(ctx, {stmt});
+  }
+  Push(out, stmt);
   return true;
 }
 
@@ -1811,7 +1876,7 @@ REDLINE_TUNABLE(kAssignmentNumberHintChance,
 
 GEN(Assignment) {
   Random& r = ctx.rng();
-  Expression* target = cg.Target();
+  Expression* target = cg.Target(/*allow_namespace_tail=*/true);
   AssignOp op = r.Chance(kAssignmentPlainChance())
                     ? AssignOp::kAssign
                     : CodeGen::RandomCompoundAssignOp(r);
@@ -1826,7 +1891,11 @@ GEN(Assignment) {
   if (op != AssignOp::kAssign && r.Chance(kAssignmentNumberHintChance())) {
     hint = JsType::kNumber;
   }
-  Push(out, cg.Stmt(mk::Assign(T(ctx), target, cg.Value(hint, 0), op)));
+  Statement* stmt = cg.Stmt(mk::Assign(T(ctx), target, cg.Value(hint, 0), op));
+  if (ctx.syntax.strict && IsNamespaceMemberTarget(ctx, target)) {
+    stmt = WrapInTry(ctx, {stmt});
+  }
+  Push(out, stmt);
   return true;
 }
 
@@ -1844,11 +1913,19 @@ REDLINE_TUNABLE(kPropertyLoadOptionalChance,
                 "probability that the load is an optional chain (o?.p)");
 
 GEN(PropertyLoad) {
-  Expression* v = cg.Property(cg.ObjectLike());
-  if (ctx.rng().Chance(kPropertyLoadOptionalChance())) {
-    v = OptionalChain(T(ctx), v);
+  Expression* prop = cg.Property(cg.ObjectLike());
+  JsType result = JsType::kUnknown;
+  if (const auto* mem = prop->As<MemberExpression>();
+      mem != nullptr && IsNamespaceObject(ctx, mem->object)) {
+    if (std::optional<KnownKey> key = KnownKeyOf(ctx, prop)) {
+      result = key->type;
+    }
   }
-  Push(out, cg.Declare(v, JsType::kUnknown));
+  Expression* v = prop;
+  if (ctx.rng().Chance(kPropertyLoadOptionalChance())) {
+    v = OptionalChain(T(ctx), prop);
+  }
+  Push(out, cg.Declare(v, result));
   return true;
 }
 
@@ -1864,7 +1941,10 @@ REDLINE_TUNABLE(kPropertyStoreKeepTypeChance,
 
 GEN(PropertyStore) {
   Random& r = ctx.rng();
-  Expression* object = cg.ObjectLike();
+  bool wrap_in_try = false;
+  Expression* object =
+      PrepareMutableObject(ctx, cg, cg.ObjectLike(), /*allow_array=*/true,
+                           /*fallback_literal=*/true, &wrap_in_try);
   if (object->Is<ObjectExpression>() || object->Is<ArrayExpression>()) {
     // Bind literals first so that the store is observable.
     Statement* decl = cg.Declare(object, JsType::kObject, "obj");
@@ -1903,8 +1983,11 @@ GEN(PropertyStore) {
     type = key->type;
   }
   Expression* value = cg.Value(type, 0);
-  RecordStore(ctx, target, value);
-  Push(out, cg.Stmt(mk::Assign(T(ctx), target, value)));
+  if (!wrap_in_try) {
+    RecordStore(ctx, target, value);
+  }
+  Statement* stmt = cg.Stmt(mk::Assign(T(ctx), target, value));
+  Push(out, wrap_in_try ? WrapInTry(ctx, {stmt}) : stmt);
   return true;
 }
 
@@ -1949,11 +2032,14 @@ REDLINE_TUNABLE(kElementStoreVariableKeyChance,
 
 GEN(ElementStore) {
   Random& r = ctx.rng();
+  bool wrap_in_try = false;
   Expression* object = nullptr;
   if (Identifier* id =
           cg.Variable(r.Coin() ? JsType::kArray : JsType::kTypedArray)) {
     object = id;
-  } else if (Identifier* id2 = cg.Variable(JsType::kObject)) {
+  } else if (Expression* id2 = PrepareMutableObject(
+                 ctx, cg, cg.Variable(JsType::kObject), /*allow_array=*/true,
+                 /*fallback_literal=*/false, &wrap_in_try)) {
     object = id2;
   } else {
     return false;
@@ -1967,20 +2053,26 @@ GEN(ElementStore) {
   if (key == nullptr) {
     key = cg.Key();
   }
-  Push(out, cg.Stmt(mk::Assign(T(ctx), mk::Index(T(ctx), object, key),
-                               cg.Value(JsType::kUnknown, 0))));
+  Statement* stmt = cg.Stmt(mk::Assign(T(ctx), mk::Index(T(ctx), object, key),
+                                       cg.Value(JsType::kUnknown, 0)));
+  Push(out, wrap_in_try ? WrapInTry(ctx, {stmt}) : stmt);
   return true;
 }
 
 GEN(PropertyDelete) {
-  Identifier* object = cg.Variable(JsType::kObject);
+  bool wrap_in_try = false;
+  Expression* object = PrepareMutableObject(
+      ctx, cg, cg.Variable(JsType::kObject), /*allow_array=*/false,
+      /*fallback_literal=*/false, &wrap_in_try);
   if (object == nullptr) {
     object = cg.Variable(JsType::kArray);
   }
   if (object == nullptr) {
     return false;
   }
-  Push(out, cg.Stmt(mk::Unary(T(ctx), UnaryOp::kDelete, cg.Property(object))));
+  Statement* stmt =
+      cg.Stmt(mk::Unary(T(ctx), UnaryOp::kDelete, cg.Property(object)));
+  Push(out, wrap_in_try ? WrapInTry(ctx, {stmt}) : stmt);
   return true;
 }
 
@@ -2027,6 +2119,13 @@ GEN(MethodCall) {
   Expression* call =
       cg.MethodCall(object, ctx.builder.GuessExpressionType(object));
   auto* callee = call->Cast<CallExpression>()->callee->As<MemberExpression>();
+  bool guard_ns_call = false;
+  if (IsNamespaceObject(ctx, object)) {
+    std::optional<KnownKey> key = KnownKeyOf(ctx, callee);
+    if (!key.has_value() || key->arity < 0) {
+      guard_ns_call = true;
+    }
+  }
   JsType result = JsType::kUnknown;
   if (callee != nullptr && !callee->computed) {
     if (auto* id = callee->property->As<Identifier>()) {
@@ -2052,9 +2151,16 @@ GEN(MethodCall) {
   if (r.Chance(kMethodCallDeclareChance())) {
     // The result type lets later calls use the result (an iterator of
     // m.keys(), the Temporal.Duration of d.until(x)).
-    Push(out, cg.Declare(call, result));
+    if (guard_ns_call) {
+      for (Statement* stmt : cg.DeclareGuarded(call, result)) {
+        Push(out, stmt);
+      }
+    } else {
+      Push(out, cg.Declare(call, result));
+    }
   } else {
-    Push(out, cg.Stmt(call));
+    Statement* stmt = cg.Stmt(call);
+    Push(out, guard_ns_call ? WrapInTry(ctx, {stmt}) : stmt);
   }
   return true;
 }
@@ -2085,7 +2191,7 @@ GEN(FunctionCall) {
   if (r.Chance(kFunctionCallCallApplyChance())) {
     // f.call(thisArg, ...) / f.apply(thisArg, [...]), with arguments of the
     // parameter types if they are known.
-    const BindingInfo* info = ctx.builder.InfoOf(callee->name);
+    const BindingInfo* info = ctx.InfoOf(callee->name);
     std::vector<Expression*> typed;
     if (info != nullptr && !info->parameters.empty()) {
       typed = cg.ArgumentsFor(info->parameters);
@@ -2816,7 +2922,7 @@ GEN(JitOptimize) {
     if (constant_caller) {
       // Literal arguments, of the parameter types if they are known.
       std::vector<JsType> types;
-      if (const BindingInfo* info = ctx.builder.InfoOf(name)) {
+      if (const BindingInfo* info = ctx.InfoOf(name)) {
         types = info->parameters;
       }
       if (types.empty()) {
@@ -3712,17 +3818,21 @@ GEN(PrototypeSet) {
     EmitSpeciesOverride(ctx, cg, out);
     return true;
   }
-  Expression* object = cg.ObjectLike();
+  bool wrap_in_try = false;
+  Expression* object = PrepareMutableObject(
+      ctx, cg, cg.ObjectLike(), /*allow_array=*/true,
+      /*fallback_literal=*/true, &wrap_in_try, /*always_throws=*/true);
   Expression* proto = r.Chance(kPrototypeSetNullChance())
                           ? static_cast<Expression*>(mk::Null(t))
                           : cg.ObjectLike();
+  Statement* stmt = nullptr;
   if (r.Coin()) {
-    Push(out, cg.Stmt(mk::CallMethod(t, mk::Id(t, "Object"), "setPrototypeOf",
-                                     {object, proto})));
+    stmt = cg.Stmt(mk::CallMethod(t, mk::Id(t, "Object"), "setPrototypeOf",
+                                  {object, proto}));
   } else {
-    Push(out,
-         cg.Stmt(mk::Assign(t, mk::Member(t, object, "__proto__"), proto)));
+    stmt = cg.Stmt(mk::Assign(t, mk::Member(t, object, "__proto__"), proto));
   }
+  Push(out, wrap_in_try ? WrapInTry(ctx, {stmt}) : stmt);
   return true;
 }
 
@@ -3734,7 +3844,10 @@ REDLINE_TUNABLE(kDefinePropertyStringKeyChance,
 GEN(DefineProperty) {
   Random& r = ctx.rng();
   Tree* t = T(ctx);
-  Expression* object = cg.ObjectLike();
+  bool wrap_in_try = false;
+  Expression* object = PrepareMutableObject(
+      ctx, cg, cg.ObjectLike(), /*allow_array=*/true,
+      /*fallback_literal=*/true, &wrap_in_try, /*always_throws=*/true);
   std::vector<Node*> descriptor;
   if (r.Coin()) {
     GenContext nested = ctx.Nested(true, false, false, false);
@@ -3764,9 +3877,10 @@ GEN(DefineProperty) {
   Expression* key = r.Chance(kDefinePropertyStringKeyChance())
                         ? mk::Str(t, cg.PropertyName())
                         : cg.Key();
-  Push(out, cg.Stmt(mk::CallMethod(
-                t, mk::Id(t, "Object"), "defineProperty",
-                {object, key, mk::Object(t, std::move(descriptor))})));
+  Statement* stmt = cg.Stmt(
+      mk::CallMethod(t, mk::Id(t, "Object"), "defineProperty",
+                     {object, key, mk::Object(t, std::move(descriptor))}));
+  Push(out, wrap_in_try ? WrapInTry(ctx, {stmt}) : stmt);
   return true;
 }
 
@@ -3780,6 +3894,9 @@ GEN(ValueOfOverride) {
   if (object == nullptr) {
     object = cg.ObjectLike();
   }
+  bool wrap_in_try = false;
+  object = PrepareMutableObject(ctx, cg, object, /*allow_array=*/true,
+                                /*fallback_literal=*/true, &wrap_in_try);
   GenContext nested = ctx.Nested(true, true, false, false);
   CodeGen inner(nested);
   Expression* fn = mk::ArrowExpr(
@@ -3797,13 +3914,19 @@ GEN(ValueOfOverride) {
                          mk::Member(t, mk::Id(t, "Symbol"), "toPrimitive"));
       break;
   }
-  Push(out, cg.Stmt(mk::Assign(t, target, fn)));
+  Statements body;
+  Statements* dest = wrap_in_try ? &body : out;
+  Push(dest, cg.Stmt(mk::Assign(t, target, fn)));
   // Trigger a conversion.
   if (r.Coin()) {
-    Push(out,
-         cg.Declare(mk::Binary(t, r.Coin() ? BinaryOp::kAdd : BinaryOp::kMul,
-                               object, cg.Number()),
-                    JsType::kUnknown));
+    Expression* conv = mk::Binary(t, r.Coin() ? BinaryOp::kAdd : BinaryOp::kMul,
+                                  object, cg.Number());
+    // Avoid registering a try-scoped binding as visible outside the block.
+    Push(dest,
+         wrap_in_try ? cg.Stmt(conv) : cg.Declare(conv, JsType::kUnknown));
+  }
+  if (wrap_in_try) {
+    Push(out, WrapInTry(ctx, std::move(body)));
   }
   return true;
 }
@@ -3876,9 +3999,18 @@ GEN(FreezeSeal) {
   Random& r = ctx.rng();
   Tree* t = T(ctx);
   Expression* object = cg.ObjectLike();
-  Push(out, cg.Stmt(mk::CallMethod(
-                t, mk::Id(t, "Object"),
-                r.Pick({"freeze", "seal", "preventExtensions"}), {object})));
+  const char* op = r.Pick({"freeze", "seal", "preventExtensions"});
+  bool wrap_in_try = false;
+  // `Object.freeze` throws on module namespaces while `seal` and
+  // `preventExtensions` succeed.
+  if (std::string_view(op) == "freeze") {
+    object = PrepareMutableObject(ctx, cg, object, /*allow_array=*/true,
+                                  /*fallback_literal=*/true, &wrap_in_try,
+                                  /*always_throws=*/true);
+  }
+  Statement* stmt =
+      cg.Stmt(mk::CallMethod(t, mk::Id(t, "Object"), op, {object}));
+  Push(out, wrap_in_try ? WrapInTry(ctx, {stmt}) : stmt);
   return true;
 }
 
@@ -4305,7 +4437,12 @@ GEN(ShapeChange) {
     EmitSpeciesOverride(ctx, cg, out);
     return true;
   }
-  Identifier* object = cg.Variable(JsType::kObject);
+  bool wrap_in_try = false;
+  Expression* object_expr = PrepareMutableObject(
+      ctx, cg, cg.Variable(JsType::kObject), /*allow_array=*/false,
+      /*fallback_literal=*/false, &wrap_in_try);
+  Identifier* object =
+      object_expr != nullptr ? object_expr->As<Identifier>() : nullptr;
   if (object == nullptr) {
     Statement* decl = cg.Declare(cg.ObjectLiteral(1), JsType::kObject, "obj");
     Push(out, decl);
@@ -4314,6 +4451,8 @@ GEN(ShapeChange) {
                            ->target->Cast<Identifier>()
                            ->name);
   }
+  Statements changes;
+  Statements* dest = wrap_in_try ? &changes : out;
   int n = 1 + r.SmallCount(kShapeChangeMaxChanges.AsInt() - 1);
   for (int i = 0; i < n; i++) {
     Identifier* o = mk::Id(t, object->name);
@@ -4322,11 +4461,14 @@ GEN(ShapeChange) {
       if (name == "__proto__") {
         name = "x";
       }
-      Push(out, cg.Stmt(mk::Assign(t, cg.Property(o, name),
-                                   cg.Value(JsType::kUnknown, 1))));
+      Push(dest, cg.Stmt(mk::Assign(t, cg.Property(o, name),
+                                    cg.Value(JsType::kUnknown, 1))));
     } else {
-      Push(out, cg.Stmt(mk::Unary(t, UnaryOp::kDelete, cg.Property(o))));
+      Push(dest, cg.Stmt(mk::Unary(t, UnaryOp::kDelete, cg.Property(o))));
     }
+  }
+  if (wrap_in_try) {
+    Push(out, WrapInTry(ctx, std::move(changes)));
   }
   return true;
 }

@@ -31,6 +31,7 @@ using namespace fast;  // NOLINT(build/namespaces)
 const char kExploreRuntime[] = R"js(const __redline_explore = (function() {
   const ObjectGetOwnPropertyNames = Object.getOwnPropertyNames;
   const ObjectGetPrototypeOf = Object.getPrototypeOf;
+  const ObjectIsExtensible = Object.isExtensible;
   const ObjectPrototype = Object.prototype;
   const FunctionPrototype = Function.prototype;
   const ReflectApply = Reflect.apply;
@@ -75,6 +76,12 @@ const char kExploreRuntime[] = R"js(const __redline_explore = (function() {
   let args = [];
   let canAwait = false;
   let mutable = false;
+  let strict = false;
+
+  function setPropStrict(o, k, val) {
+    'use strict';
+    o[k] = val;
+  }
 
   const INTEGERS = [0, 1, -1, 2, 3, 7, 8, 16, 31, 32, 64, 100, 127, 128, 255, 256, 1000,
                     1023, 1024, 4096, 65535, 65536, 1073741823, 2147483647, 2147483648,
@@ -201,12 +208,17 @@ const char kExploreRuntime[] = R"js(const __redline_explore = (function() {
   // --- action selection ----------------------------------------------------
   function exploreObject(o) {
     const r = random();
+    let extensible = true;
+    if (strict) {
+      try { extensible = ObjectIsExtensible(o); } catch (e) { extensible = false; }
+    }
     let length = -1;
     try { if (NumberIsInteger(o.length) && o.length >= 0) length = o.length; } catch (e) {}
     if (length > 0 && r < 0.2) {
       const index = randomIntegerInput(0, length + 1);
-      return chance(0.5) ? {op: 'getElem', index: index}
-                         : {op: 'setElem', index: index, args: [anyInput()]};
+      return chance(0.5)
+          ? {op: 'getElem', index: index}
+          : {op: 'setElem', index: index, args: [anyInput()]};
     }
     let iterable = false;
     try { iterable = isFunction(o[SymbolIterator]); } catch (e) {}
@@ -216,6 +228,9 @@ const char kExploreRuntime[] = R"js(const __redline_explore = (function() {
     if (thenable && canAwait && r < 0.5) return {op: 'await'};
     const names = propertyNames(o, length > 200);
     if (names.length === 0 || r > 0.9) {
+      if (!extensible) {
+        return {op: 'getProp', name: pick(PROPERTY_NAMES)};
+      }
       return {op: 'setProp', name: pick(PROPERTY_NAMES), args: [anyInput()]};
     }
     const name = pick(names);
@@ -228,7 +243,7 @@ const char kExploreRuntime[] = R"js(const __redline_explore = (function() {
     }
     const r2 = random();
     if (r2 < 0.55) return {op: 'getProp', name: name};
-    if (r2 < 0.85) return {op: 'setProp', name: name, args: [anyInput()]};
+    if (r2 < 0.85 || !extensible) return {op: 'setProp', name: name, args: [anyInput()]};
     return {op: 'setProp', name: pick(PROPERTY_NAMES), args: [anyInput()]};
   }
   function exploreFunction(f) {
@@ -297,9 +312,15 @@ const char kExploreRuntime[] = R"js(const __redline_explore = (function() {
       case 'callMethod': return ReflectApply(v[action.name], v, a);
       case 'constructMethod': return ReflectConstruct(v[action.name], a);
       case 'getProp': return v[action.name];
-      case 'setProp': v[action.name] = a[0]; return;
+      case 'setProp':
+        if (strict) setPropStrict(v, action.name, a[0]);
+        else v[action.name] = a[0];
+        return;
       case 'getElem': return v[valueOf(action.index)];
-      case 'setElem': v[valueOf(action.index)] = a[0]; return;
+      case 'setElem':
+        if (strict) setPropStrict(v, valueOf(action.index), a[0]);
+        else v[valueOf(action.index)] = a[0];
+        return;
       case 'call': return ReflectApply(v, undefined, a);
       case 'construct': return ReflectConstruct(v, a);
       case 'binary':
@@ -343,6 +364,7 @@ const char kExploreRuntime[] = R"js(const __redline_explore = (function() {
       args = probeArgs;
       canAwait = (flags & 1) !== 0;
       mutable = (flags & 2) !== 0;
+      strict = (flags & 4) !== 0;
       let action = results[id];
       if (action === undefined) {
         reseed(hashString(id) ^ seed);
@@ -392,6 +414,22 @@ REDLINE_TUNABLE(kExploreTypedChance, "mutators.Explore.typed_chance", 0.25, 0,
                 1,
                 "probability that a variable of another type is explored at "
                 "its definition");
+REDLINE_TUNABLE(kExploreDeferNamespaceChance,
+                "mutators.Explore.defer_namespace_chance", 0.0, 0, 1,
+                "probability that an import defer namespace is explored at its "
+                "import declaration");
+
+bool IsDeferredNamespaceImport(Builder& b, const Variable& v) {
+  if (!v.is_namespace || v.binding == nullptr ||
+      v.binding->kind != BindingKind::kImport ||
+      v.binding->declaration == nullptr) {
+    return false;
+  }
+  Node* parent = b.ParentOf(v.binding->declaration);
+  const auto* decl =
+      parent != nullptr ? parent->As<ImportDeclaration>() : nullptr;
+  return decl != nullptr && decl->phase == ImportPhase::kDefer;
+}
 
 bool IsBoring(const Variable& v) {
   // Exploring `arguments`/`undefined`-like names makes little sense.
@@ -464,13 +502,15 @@ Expression* LiteralFor(Tree* t, const ExploreArg& arg) {
 // The statement `try { __redline_explore("id", v, [args], flags, seed); } catch
 // (e) {}`.
 Statement* MakeExploreProbe(Tree* t, const ExploreProbe& probe,
-                            bool mutable_variable, uint32_t seed) {
+                            bool mutable_variable, bool strict_mode,
+                            uint32_t seed) {
   std::vector<Expression*> args;
   args.reserve(probe.args.size());
   for (const ExploreArg& arg : probe.args) {
     args.push_back(LiteralFor(t, arg));
   }
-  int flags = (probe.can_await ? 1 : 0) | (mutable_variable ? 2 : 0);
+  int flags = (probe.can_await ? 1 : 0) | (mutable_variable ? 2 : 0) |
+              (strict_mode ? 4 : 0);
   return RuntimeAssistedMutator::MakeProbe(
       t, ExploreMutator::kProbeFunction, probe,
       {mk::Array(t, std::move(args)), mk::Num(t, flags),
@@ -841,10 +881,21 @@ RuntimeAssistedMutator::DefinitionSites(Builder& b) {
       case BindingKind::kLet:
       case BindingKind::kConst:
       case BindingKind::kFunction:
-      case BindingKind::kClass: {
-        // After the declaring statement. A declaration in a loop head has
-        // no slot.
-        auto it = slots.find(b.EnclosingStatement(binding->identifier));
+      case BindingKind::kClass:
+      case BindingKind::kImport: {
+        // After the declaring statement. Unwrap export declarations because
+        // `slots` indexes statements in enclosing statement lists. A
+        // declaration in a loop head has no slot.
+        Statement* stmt = b.EnclosingStatement(binding->identifier);
+        if (stmt != nullptr) {
+          Node* parent = b.ParentOf(stmt);
+          if (parent != nullptr &&
+              (parent->kind == NodeKind::kExportNamedDeclaration ||
+               parent->kind == NodeKind::kExportDefaultDeclaration)) {
+            stmt = static_cast<Statement*>(parent);
+          }
+        }
+        auto it = slots.find(stmt);
         if (it != slots.end()) {
           slot = it->second;
           slot.index++;
@@ -870,8 +921,7 @@ RuntimeAssistedMutator::DefinitionSites(Builder& b) {
     }
     DefinitionSite site;
     site.slot = slot;
-    site.variable = {binding->name, b.GuessType(binding), binding,
-                     binding->is_constant()};
+    site.variable = b.ToVariable(binding);
     site.in_loop = b.ContextAtSlot(slot).in_loop;
     sites.push_back(site);
   }
@@ -965,10 +1015,16 @@ bool ExploreMutator::Mutate(Builder& b, MutationContext& ctx) {
   std::vector<double> chances;
   chances.reserve(sites.size());
   for (const DefinitionSite& site : sites) {
-    chances.push_back(IsBoring(site.variable) ? 0.0
-                      : ExploreWeight(site.variable) >= 4
-                          ? kExploreUntypedChance()
-                          : kExploreTypedChance());
+    if (IsBoring(site.variable)) {
+      chances.push_back(0.0);
+    } else if (IsDeferredNamespaceImport(b, site.variable)) {
+      // Avoid forcing deferred module evaluation right at the import site.
+      chances.push_back(kExploreDeferNamespaceChance());
+    } else {
+      chances.push_back(ExploreWeight(site.variable) >= 4
+                            ? kExploreUntypedChance()
+                            : kExploreTypedChance());
+    }
   }
   std::vector<size_t> picked =
       PickSites(r, sites, chances, kExploreMaxProbes.AsInt(),
@@ -992,7 +1048,9 @@ bool ExploreMutator::Mutate(Builder& b, MutationContext& ctx) {
     // Up to 4 other visible variables plus a literal or two as arguments.
     std::vector<const Variable*> others;
     for (const Variable& v : visible) {
-      if (v.name != target.name && !IsBoring(v)) {
+      if (v.name != target.name && !IsBoring(v) &&
+          !(kExploreDeferNamespaceChance() == 0.0 &&
+            IsDeferredNamespaceImport(b, v))) {
         others.push_back(&v);
       }
     }
@@ -1024,8 +1082,8 @@ bool ExploreMutator::Mutate(Builder& b, MutationContext& ctx) {
       probe.args.push_back(arg);
     }
     insertions.emplace_back(
-        site.slot,
-        MakeExploreProbe(b.tree(), probe, !target.is_constant, seed));
+        site.slot, MakeExploreProbe(b.tree(), probe, !target.is_constant,
+                                    syntax.strict, seed));
     ctx.probes.push_back(std::move(probe));
   }
   InsertProbes(b, &insertions);

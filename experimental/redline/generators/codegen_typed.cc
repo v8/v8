@@ -123,12 +123,28 @@ fast::Identifier* CodeGen::TypedReceiver() {
   for (const redline::Variable& v : ctx_.visible) {
     switch (v.type) {
       case JsType::kUnknown:
-      case JsType::kObject:
       case JsType::kFunction:
       case JsType::kClass:
       case JsType::kNullish:
       case JsType::kBoolean:
         continue;
+      case JsType::kObject: {
+        // Module namespace objects with known exported functions qualify as
+        // typed receivers.
+        if (!v.is_namespace) {
+          continue;
+        }
+        const BindingInfo* info = ctx_.builder.InfoOf(v);
+        if (info == nullptr ||
+            std::none_of(info->keys.begin(), info->keys.end(),
+                         [](const KnownKey& k) {
+                           return !k.on_instance && k.arity >= 0;
+                         })) {
+          continue;
+        }
+        candidates.push_back(&v);
+        continue;
+      }
       default:
         break;
     }

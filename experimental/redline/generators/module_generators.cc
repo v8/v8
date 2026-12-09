@@ -199,7 +199,8 @@ bool GenDynamicImport(GenContext& ctx, CodeGen& cg,
     if (r.Chance(kDynamicImportCatchChance())) {
       out->push_back(mk::Try(t, {await_stmt}, ctx.builder.FreshName("e"), {}));
     } else {
-      ctx.Declare(ns_name, JsType::kObject);
+      ctx.Declare(ns_name, JsType::kObject, /*is_constant=*/false,
+                  /*is_namespace=*/true);
       out->push_back(await_stmt);
     }
     return true;

@@ -1307,7 +1307,17 @@ REDLINE_TUNABLE(kPropertyNameMemberPoolChance,
                 "probability that a property name comes from the small pool "
                 "of member names that classes and object literals use");
 
-fast::Expression* CodeGen::Target() {
+REDLINE_TUNABLE(kCodeGenNamespaceMutationTailChance,
+                "codegen.namespace.mutation_tail_chance", 0.08, 0, 1,
+                "probability that a strict mutation keeps a module namespace "
+                "object under a try-catch guard instead of redirecting");
+
+// static
+double CodeGen::NamespaceMutationTailChance() {
+  return kCodeGenNamespaceMutationTailChance();
+}
+
+fast::Expression* CodeGen::Target(bool allow_namespace_tail) {
   Random& r = rng();
   if (r.Chance(kTargetVariableChance())) {
     if (fast::Identifier* id = MutableVariable()) {
@@ -1315,6 +1325,20 @@ fast::Expression* CodeGen::Target() {
     }
   }
   fast::Expression* object = ObjectLike();
+  if (ctx_.syntax.strict) {
+    if (const auto* obj_id = object->As<Identifier>()) {
+      if (const redline::Variable* v = ctx_.FindVisible(obj_id->name);
+          v != nullptr && v->is_namespace) {
+        if (!allow_namespace_tail || ctx_.cannot_throw ||
+            !r.Chance(kCodeGenNamespaceMutationTailChance())) {
+          if (fast::Identifier* id = MutableVariable()) {
+            return id;
+          }
+          object = ObjectLiteral(1);
+        }
+      }
+    }
+  }
   if (object->Is<ObjectExpression>() || object->Is<ArrayExpression>()) {
     // `[1,2].x = 3` is legal but pointless; prefer a variable if any.
     if (fast::Identifier* id = MutableVariable()) {
@@ -1595,6 +1619,10 @@ REDLINE_TUNABLE(kMethodCallKnownMethodChance,
                 "codegen.method_call.known_method_chance", 0.5, 0, 1,
                 "probability that a method call on a variable with known "
                 "methods (class or literal methods) calls one of them");
+REDLINE_TUNABLE(kMethodCallNamespaceKnownMethodChance,
+                "codegen.method_call.namespace_known_method_chance", 0.9, 0, 1,
+                "probability that a method call on a module namespace object "
+                "calls one of its known exported functions");
 
 fast::Expression* CodeGen::MethodCall(fast::Expression* object, JsType type) {
   ExprDepthGuard guard(ctx_);
@@ -1602,9 +1630,20 @@ fast::Expression* CodeGen::MethodCall(fast::Expression* object, JsType type) {
     return mk::CallMethod(tree(), object, "valueOf", {});
   }
   Random& r = rng();
+  // Module namespaces lack `Object.prototype`, so prefer known methods while
+  // keeping a small tail for missing and non-callable property calls.
+  bool ns_object = false;
+  if (const auto* id = object->As<Identifier>()) {
+    if (const redline::Variable* v = ctx_.FindVisible(id->name)) {
+      ns_object = v->is_namespace;
+    }
+  }
   // A method that the program gave the value, with one argument for each of
   // its parameters. Fuzzilli: MethodCallGenerator, CodeGenerators.swift:2262.
-  if (r.Chance(kMethodCallKnownMethodChance())) {
+  const double known_chance = ns_object
+                                  ? kMethodCallNamespaceKnownMethodChance()
+                                  : kMethodCallKnownMethodChance();
+  if (r.Chance(known_chance)) {
     if (std::optional<KnownKey> method = RandomKnownKey(ctx_, object, true)) {
       const int arity = std::min(method->arity, kCallMaxTypedArguments.AsInt());
       std::vector<fast::Expression*> args;
@@ -2203,7 +2242,7 @@ fast::CallExpression* CodeGen::CallWithArguments(fast::Expression* callee,
                                                  int max_args) {
   const BindingInfo* info = nullptr;
   if (auto* id = callee->As<Identifier>()) {
-    info = ctx_.builder.InfoOf(id->name);
+    info = ctx_.InfoOf(id->name);
   }
   std::vector<fast::Expression*> args =
       info != nullptr && !info->parameters.empty()

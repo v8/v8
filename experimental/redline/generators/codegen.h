@@ -83,7 +83,10 @@ class CodeGen {
   // Something with properties: an object-ish variable or a literal.
   fast::Expression* ObjectLike();
   // An assignment target: a mutable variable or a member of an object.
-  fast::Expression* Target();
+  fast::Expression* Target(bool allow_namespace_tail = false);
+  // Probability that a strict mutation keeps a module namespace under a try
+  // block instead of redirecting.
+  static double NamespaceMutationTailChance();
   // `object.name` or `object[expr]` depending on the name.
   fast::Expression* Property(fast::Expression* object, std::string_view name);
   fast::Expression* Property(fast::Expression* object);  // random name

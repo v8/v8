@@ -67,10 +67,19 @@ REDLINE_TUNABLE(
     kNewModulePartnerCopyChance,
     "mutators.ModuleGraph.new_module_partner_copy_chance", 0.5, 0.0, 1.0,
     "probability that a newly created module clones statements from partner");
+REDLINE_TUNABLE(
+    kDefaultExportChance, "mutators.ModuleGraph.default_export_chance", 0.5,
+    0.0, 1.0,
+    "probability that a newly created helper module adds a default export");
+REDLINE_TUNABLE(
+    kSynthesizeDeferChance, "mutators.ModuleGraph.synthesize_defer_chance", 0.5,
+    0.0, 1.0,
+    "probability that synthesized bundles import their helper with defer");
 
 struct ModuleInfo {
   BundleModule* mod = nullptr;
   std::vector<std::string_view> named_exports;
+  std::vector<std::string_view> fn_exports;
   absl::flat_hash_set<std::string_view> exported_set;
   absl::flat_hash_set<std::string_view> bound_names;
   bool has_default = false;
@@ -110,13 +119,17 @@ void CollectPatternNames(const Node* pattern,
   }
 }
 
-void RecordExport(std::string_view name, ModuleInfo* info) {
+void RecordExport(std::string_view name, ModuleInfo* info,
+                  bool is_function = false) {
   if (name == "default") {
     info->has_default = true;
     return;
   }
   if (!name.empty() && info->exported_set.insert(name).second) {
     info->named_exports.push_back(name);
+    if (is_function) {
+      info->fn_exports.push_back(name);
+    }
   }
 }
 
@@ -187,7 +200,7 @@ ModuleInfo InspectModule(Builder& b, BundleModule* mod) {
                          decl->declaration->As<FunctionDeclaration>();
                      fn != nullptr && fn->name != nullptr) {
             info.bound_names.insert(fn->name->name);
-            RecordExport(fn->name->name, &info);
+            RecordExport(fn->name->name, &info, /*is_function=*/true);
           } else if (const auto* cls =
                          decl->declaration->As<ClassDeclaration>();
                      cls != nullptr && cls->name != nullptr) {
@@ -383,7 +396,7 @@ void PopulateHelperModule(Builder& b, MutationContext& ctx, Random& r,
                                                          mk::Id(t, "x")))})));
   exported_names->push_back(fn_name);
 
-  if (r.Coin()) {
+  if (r.Chance(kDefaultExportChance())) {
     helper->body.push_back(
         mk::ExportDefault(t, mk::Num(t, static_cast<double>(r.Range(1, 9)))));
     *has_default = true;
@@ -397,15 +410,31 @@ void PopulateHelperModule(Builder& b, MutationContext& ctx, Random& r,
 
 bool EnsureExportsOnModule(Tree* t, Random& r, ModuleInfo* info,
                            std::string_view prefix) {
-  if (!info->named_exports.empty()) {
-    return true;
+  if (info->named_exports.empty()) {
+    std::string_view exp_name = FreshExportName(t, prefix, *info);
+    Statement* exp_decl = mk::ExportNamed(
+        t,
+        mk::Let(t, exp_name, mk::Num(t, static_cast<double>(r.Range(1, 20)))));
+    info->mod->body.push_back(exp_decl);
+    info->bound_names.insert(exp_name);
+    RecordExport(exp_name, info);
   }
-  std::string_view exp_name = FreshExportName(t, prefix, *info);
-  Statement* exp_decl = mk::ExportNamed(
-      t, mk::Let(t, exp_name, mk::Num(t, static_cast<double>(r.Range(1, 20)))));
-  info->mod->body.push_back(exp_decl);
-  info->bound_names.insert(exp_name);
-  RecordExport(exp_name, info);
+  if (info->fn_exports.empty()) {
+    std::string fn_prefix = std::string(prefix) + "_fn";
+    std::string_view fn_name = FreshExportName(t, fn_prefix, *info);
+    Statement* fn_decl = mk::ExportNamed(
+        t,
+        mk::FunctionDecl(
+            t, fn_name, {"x"},
+            {mk::Return(t, mk::Binary(t, BinaryOp::kAdd,
+                                      mk::Binary(t, BinaryOp::kBitOr,
+                                                 mk::Id(t, "x"), mk::Num(t, 0)),
+                                      mk::Num(t, static_cast<double>(
+                                                     r.Range(1, 9)))))}));
+    info->mod->body.push_back(fn_decl);
+    info->bound_names.insert(fn_name);
+    RecordExport(fn_name, info, /*is_function=*/true);
+  }
   return true;
 }
 
@@ -451,13 +480,20 @@ bool AddImportEdge(Builder& b, MutationContext& ctx, Random& r, ModuleInfo* src,
   // Use the imported binding cleanly inside a guarded statement so cycles or
   // uninitialized TDZ reads trigger/catch safely.
   if (is_namespace) {
-    Expression* probe =
-        !dst->named_exports.empty()
-            ? static_cast<Expression*>(mk::Member(
-                  t, mk::Id(t, bound_local),
-                  dst->named_exports[r.Index(dst->named_exports.size())]))
-            : mk::CallMethod(t, mk::Id(t, "Object"), "keys",
+    Expression* probe = nullptr;
+    if (!dst->fn_exports.empty() && r.Coin()) {
+      std::string_view fn_exp =
+          dst->fn_exports[r.Index(dst->fn_exports.size())];
+      probe =
+          mk::CallMethod(t, mk::Id(t, bound_local), fn_exp, {mk::Num(t, 1)});
+    } else if (!dst->named_exports.empty()) {
+      probe =
+          mk::Member(t, mk::Id(t, bound_local),
+                     dst->named_exports[r.Index(dst->named_exports.size())]);
+    } else {
+      probe = mk::CallMethod(t, mk::Id(t, "Object"), "keys",
                              {mk::Id(t, bound_local)});
+    }
     src->mod->body.push_back(mk::Try(t, {mk::ExprStmt(t, probe)}, "e", {}));
   } else if (phase == ImportPhase::kEvaluation) {
     Statement* use_stmt = mk::ExprStmt(
@@ -522,31 +558,31 @@ bool SynthesizeBundleFromScript(Builder& b, MutationContext& ctx) {
       break;
     }
   }
-  for (int idx = 0;; idx++) {
-    std::string c = "__m_v_" + std::to_string(idx);
-    if (!global_names.count(c)) {
-      local_val = t->Intern(c);
-      break;
+  const bool use_defer = r.Chance(kSynthesizeDeferChance());
+  if (!use_defer) {
+    for (int idx = 0;; idx++) {
+      std::string c = "__m_v_" + std::to_string(idx);
+      if (!global_names.count(c)) {
+        local_val = t->Intern(c);
+        break;
+      }
     }
-  }
-  for (int idx = 0;; idx++) {
-    std::string c = "__m_f_" + std::to_string(idx);
-    if (!global_names.count(c)) {
-      local_fn = t->Intern(c);
-      break;
+    for (int idx = 0;; idx++) {
+      std::string c = "__m_f_" + std::to_string(idx);
+      if (!global_names.count(c)) {
+        local_fn = t->Intern(c);
+        break;
+      }
     }
-  }
-
-  entry_body.push_back(mk::ImportDecl(
-      t,
-      {mk::ImportSpec(t, ImportSpecifierKind::kNamed, local_val, "m_val"),
-       mk::ImportSpec(t, ImportSpecifierKind::kNamed, local_fn, "m_fn")},
-      rel));
-  if (r.Coin()) {
     entry_body.push_back(mk::ImportDecl(
-        t, {mk::ImportSpec(t, ImportSpecifierKind::kNamespace, local_ns)}, rel,
-        ImportPhase::kDefer));
+        t,
+        {mk::ImportSpec(t, ImportSpecifierKind::kNamed, local_val, "m_val"),
+         mk::ImportSpec(t, ImportSpecifierKind::kNamed, local_fn, "m_fn")},
+        rel));
   }
+  entry_body.push_back(mk::ImportDecl(
+      t, {mk::ImportSpec(t, ImportSpecifierKind::kNamespace, local_ns)}, rel,
+      use_defer ? ImportPhase::kDefer : ImportPhase::kEvaluation));
 
   if (has_sloppy_req) {
     BundleModule* script_mod =
@@ -564,11 +600,15 @@ bool SynthesizeBundleFromScript(Builder& b, MutationContext& ctx) {
   }
   root->body.clear();
 
-  entry_body.push_back(
-      mk::Try(t,
-              {mk::ExprStmt(
-                  t, mk::Call(t, mk::Id(t, local_fn), {mk::Id(t, local_val)}))},
-              local_ns, {}));
+  std::vector<Statement*> try_body;
+  if (!use_defer) {
+    try_body.push_back(mk::ExprStmt(
+        t, mk::Call(t, mk::Id(t, local_fn), {mk::Id(t, local_val)})));
+  }
+  try_body.push_back(mk::ExprStmt(
+      t, mk::CallMethod(t, mk::Id(t, local_ns), "m_fn",
+                        {mk::Member(t, mk::Id(t, local_ns), "m_val")})));
+  entry_body.push_back(mk::Try(t, std::move(try_body), "err", {}));
   BundleModule* entry = mk::BundleMod(t, BundlePartKind::kEntrypoint,
                                       entry_name, std::move(entry_body));
   root->modules.push_back(helper);
@@ -789,7 +829,15 @@ bool ModuleGraphMutator::Mutate(Builder& b, MutationContext& ctx) {
           mk::ImportDecl(
               t, {mk::ImportSpec(t, ImportSpecifierKind::kNamespace, ns)}, rel,
               ImportPhase::kDefer));
-      if (r.Coin()) {
+      if (!dst.fn_exports.empty() && r.Coin()) {
+        std::string_view fn_exp =
+            dst.fn_exports[r.Index(dst.fn_exports.size())];
+        src.mod->body.push_back(mk::Try(
+            t,
+            {mk::ExprStmt(
+                t, mk::CallMethod(t, mk::Id(t, ns), fn_exp, {mk::Num(t, 1)}))},
+            "e", {}));
+      } else if (r.Coin() && !dst.named_exports.empty()) {
         std::string_view exp =
             dst.named_exports[r.Index(dst.named_exports.size())];
         src.mod->body.push_back(mk::Try(
@@ -883,11 +931,11 @@ bool ModuleGraphMutator::Mutate(Builder& b, MutationContext& ctx) {
 
     case GraphOp::kDynamicImport: {
       ModuleInfo& src = js_mods[r.Index(js_mods.size())];
+      const ModuleInfo* dst_info = nullptr;
       std::string spec_str;
       if (!named_indices.empty() && r.Coin()) {
-        const BundleModule* dst =
-            js_mods[named_indices[r.Index(named_indices.size())]].mod;
-        spec_str = RelativeModuleSpecifier(src.mod->name, dst->name);
+        dst_info = &js_mods[named_indices[r.Index(named_indices.size())]];
+        spec_str = RelativeModuleSpecifier(src.mod->name, dst_info->mod->name);
       } else {
         spec_str = "data:text/javascript,export const dyn = 1;";
       }
@@ -895,15 +943,26 @@ bool ModuleGraphMutator::Mutate(Builder& b, MutationContext& ctx) {
           mk::DynImport(t, mk::Str(t, spec_str), nullptr,
                         /*is_defer=*/r.Index(3) == 0, /*is_source=*/false);
       std::string_view res_name = FreshLocalName(t, "dyn_ns", src);
-      Statement* s =
-          r.Coin()
-              ? static_cast<Statement*>(mk::Try(
-                    t, {mk::Let(t, res_name, mk::Await(t, imp))}, "e", {}))
-              : static_cast<Statement*>(mk::Let(
-                    t, res_name,
+      if (r.Coin()) {
+        Expression* guarded = mk::CallMethod(
+            t, imp, "catch", {mk::ArrowExpr(t, {}, mk::Object(t, {}))});
+        src.mod->body.push_back(mk::Let(t, res_name, mk::Await(t, guarded)));
+        Expression* probe =
+            dst_info != nullptr && !dst_info->fn_exports.empty()
+                ? static_cast<Expression*>(mk::CallMethod(
+                      t, mk::Id(t, res_name),
+                      dst_info
+                          ->fn_exports[r.Index(dst_info->fn_exports.size())],
+                      {mk::Num(t, 1)}))
+                : mk::CallMethod(t, mk::Id(t, "Object"), "keys",
+                                 {mk::Id(t, res_name)});
+        src.mod->body.push_back(mk::Try(t, {mk::ExprStmt(t, probe)}, "e", {}));
+      } else {
+        src.mod->body.push_back(
+            mk::Let(t, res_name,
                     mk::CallMethod(t, imp, "catch",
                                    {mk::ArrowExpr(t, {}, mk::Undefined(t))})));
-      src.mod->body.push_back(s);
+      }
       b.Invalidate();
       ctx.detail = "added dynamic import edge";
       return true;

@@ -1311,7 +1311,9 @@ class OperationMutator final : public Mutator {
         const bool old_computed = m->computed;
         const BindingInfo* info = nullptr;
         if (auto* obj_id = m->object->As<Identifier>()) {
-          info = b.InfoOf(obj_id->name);
+          const Binding* binding = b.scopes().BindingOf(obj_id);
+          info =
+              binding != nullptr ? b.InfoOf(binding) : b.InfoOf(obj_id->name);
         }
         JsType type = b.GuessExpressionType(m->object);
         const BuiltinType* bt = ctx.env->ForType(type);
@@ -4070,6 +4072,7 @@ void InsertNearStackHelper(Builder& b, std::string_view helper_name) {
 struct ObjectTarget {
   const Expression* expr = nullptr;
   std::string_view var_name;
+  const Binding* binding = nullptr;
 };
 
 std::vector<ObjectTarget> CollectObjectTargets(
@@ -4080,10 +4083,12 @@ std::vector<ObjectTarget> CollectObjectTargets(
   if (auto* mem = call->callee->As<MemberExpression>()) {
     *forbidden_key = mem->property->Cast<Identifier>()->name;
     if (!mem->object->Is<ThisExpression>()) {
-      targets.push_back(ObjectTarget{mem->object, {}});
+      const Binding* binding = nullptr;
       if (auto* id = mem->object->As<Identifier>()) {
+        binding = b.scopes().BindingOf(id);
         seen_names.insert(id->name);
       }
+      targets.push_back(ObjectTarget{mem->object, {}, binding});
     }
   }
   for (Expression* arg : call->arguments) {
@@ -4099,7 +4104,7 @@ std::vector<ObjectTarget> CollectObjectTargets(
       JsType ty = binding != nullptr ? b.GuessType(binding) : JsType::kUnknown;
       if (binding != nullptr && IsObjectCandidateType(ty) &&
           seen_names.insert(id->name).second) {
-        targets.push_back(ObjectTarget{id, {}});
+        targets.push_back(ObjectTarget{id, {}, binding});
       }
     } else if (auto* mem = arg->As<MemberExpression>()) {
       const Identifier* root = nullptr;
@@ -4114,7 +4119,7 @@ std::vector<ObjectTarget> CollectObjectTargets(
             IsHarnessGlobal(FirstChainProperty(mem))) {
           continue;
         }
-        targets.push_back(ObjectTarget{mem, {}});
+        targets.push_back(ObjectTarget{mem, {}, nullptr});
       }
     }
   }
@@ -4128,7 +4133,7 @@ std::vector<ObjectTarget> CollectObjectTargets(
       continue;
     }
     if (seen_names.insert(var.name).second) {
-      targets.push_back(ObjectTarget{nullptr, var.name});
+      targets.push_back(ObjectTarget{nullptr, var.name, var.binding});
     }
   }
   return targets;
@@ -4147,18 +4152,19 @@ std::string_view PickTargetPropertyKey(Builder& b, const ObjectTarget& target,
     } else {
       target_name = target.var_name;
     }
-    if (!target_name.empty()) {
-      const BindingInfo* info = b.InfoOf(target_name);
-      if (info != nullptr && !info->keys.empty()) {
-        std::vector<std::string_view> keys;
-        for (const KnownKey& k : info->keys) {
-          if (!IsReservedPropertyKey(k.name) && k.name != forbidden_key) {
-            keys.push_back(k.name);
-          }
+    const BindingInfo* info =
+        target.binding != nullptr
+            ? b.InfoOf(target.binding)
+            : (!target_name.empty() ? b.InfoOf(target_name) : nullptr);
+    if (info != nullptr && !info->keys.empty()) {
+      std::vector<std::string_view> keys;
+      for (const KnownKey& k : info->keys) {
+        if (!IsReservedPropertyKey(k.name) && k.name != forbidden_key) {
+          keys.push_back(k.name);
         }
-        if (!keys.empty()) {
-          return keys[r.Index(keys.size())];
-        }
+      }
+      if (!keys.empty()) {
+        return keys[r.Index(keys.size())];
       }
     }
   }

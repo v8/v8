@@ -651,7 +651,10 @@ void RecordKeys(GenContext& ctx, std::string_view name,
   if (keys.empty()) {
     return;
   }
-  std::vector<KnownKey>& recorded = ctx.builder.RecordInfo(name).keys;
+  const Variable* v = ctx.FindVisible(name);
+  std::vector<KnownKey>& recorded =
+      (v != nullptr ? ctx.builder.RecordInfo(*v) : ctx.builder.RecordInfo(name))
+          .keys;
   for (const KnownKey& key : keys) {
     AddKnownKey(&recorded, key);
   }
@@ -673,7 +676,7 @@ void RecordDeclaredKeys(GenContext& ctx, std::string_view name,
   } else if (const auto* construct = init->As<NewExpression>()) {
     std::string_view callee = VariableName(construct->callee);
     if (!callee.empty()) {
-      if (const BindingInfo* info = ctx.builder.InfoOf(callee)) {
+      if (const BindingInfo* info = ctx.InfoOf(callee)) {
         AddInstanceKeys(info->keys, &keys);
       }
     }
@@ -700,7 +703,7 @@ void RecordClassKeys(GenContext& ctx, std::string_view name,
   // The members of a known superclass, unless the class replaces them.
   std::string_view super_name = VariableName(cls->super_class);
   if (!super_name.empty()) {
-    if (const BindingInfo* info = ctx.builder.InfoOf(super_name)) {
+    if (const BindingInfo* info = ctx.InfoOf(super_name)) {
       for (const KnownKey& key : info->keys) {
         if (std::none_of(keys.begin(), keys.end(), [&](const KnownKey& own) {
               return own.name == key.name && own.on_instance == key.on_instance;
@@ -736,7 +739,7 @@ std::optional<KnownKey> RandomKnownKey(GenContext& ctx,
   if (name.empty()) {
     return std::nullopt;
   }
-  const BindingInfo* info = ctx.builder.InfoOf(name);
+  const BindingInfo* info = ctx.InfoOf(name);
   if (info == nullptr) {
     return std::nullopt;
   }
@@ -763,7 +766,7 @@ std::optional<KnownKey> KnownKeyOf(GenContext& ctx, const Expression* target) {
   if (object.empty() || key.empty()) {
     return std::nullopt;
   }
-  const BindingInfo* info = ctx.builder.InfoOf(object);
+  const BindingInfo* info = ctx.InfoOf(object);
   if (info == nullptr) {
     return std::nullopt;
   }

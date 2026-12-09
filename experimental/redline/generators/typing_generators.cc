@@ -181,7 +181,7 @@ bool ReceiverJitTarget(GenContext& ctx, std::vector<Statement*>* out,
     }
     // Methods: of an object literal, static methods of a class, methods of
     // an instance of a known class.
-    if (const BindingInfo* info = b.InfoOf(v.name)) {
+    if (const BindingInfo* info = b.InfoOf(v)) {
       for (const KnownKey& key : info->keys) {
         if (!key.on_instance && key.arity >= 0) {
           candidates.push_back({v.name, key.name, Kind::kMethod, false});
@@ -473,7 +473,7 @@ std::vector<std::string_view> PatternKeys(GenContext& ctx, CodeGen& cg,
                                           const Expression* source, int count) {
   std::vector<std::string_view> known;
   if (auto* id = source->As<Identifier>()) {
-    if (const BindingInfo* info = ctx.builder.InfoOf(id->name)) {
+    if (const BindingInfo* info = ctx.InfoOf(id->name)) {
       for (const KnownKey& key : info->keys) {
         known.push_back(key.name);
       }

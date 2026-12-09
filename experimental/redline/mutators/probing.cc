@@ -102,6 +102,11 @@ try { %NeverOptimizeFunction(__redline_probe); } catch (e) {}
 )js";
 
 bool ProbeWorthy(const Variable& v) {
+  // Module namespace objects have an immutable null prototype. Installing a
+  // `Proxy` prototype via `Object.setPrototypeOf` always throws a `TypeError`.
+  if (v.is_namespace) {
+    return false;
+  }
   switch (v.type) {
     case JsType::kNumber:
     case JsType::kString:

@@ -169,7 +169,9 @@ A generator gets a `GenContext` (`generators/generator.h`):
 | Member | Use |
 |---|---|
 | `ctx.syntax` | the syntactic context at the insertion point: `strict`, `in_function`, `in_loop`, `in_async` and others |
-| `ctx.visible` | the variables that are visible and initialized at the insertion point, innermost first, each with a type guess (`JsType`) |
+| `ctx.visible` | the variables that are visible and initialized at the insertion point, innermost first, each with a type guess (`JsType`) and `is_namespace` flag |
+| `ctx.FindVisible(name)` | the innermost visible `Variable` with `name`, or `nullptr` |
+| `ctx.InfoOf(name)` | the `BindingInfo` facts for the innermost visible binding with `name`, keyed by declaration identifier |
 | `ctx.rng()` | the random generator of the worker. Use only this one: the same seed must give the same program. |
 | `ctx.tree()` | the tree that owns the new nodes (`T(ctx)` in `generators.cc`) |
 | `ctx.depth`, `ctx.max_depth` | the nesting depth of generated code |

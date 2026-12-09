@@ -58,9 +58,27 @@ struct GenContext {
   fast::Tree* tree() { return builder.tree(); }
   Random& rng() { return builder.rng(); }
 
+  // Returns the innermost visible binding with `name`, or nullptr.
+  const Variable* FindVisible(std::string_view name) const {
+    for (const Variable& v : visible) {
+      if (v.name == name) {
+        return &v;
+      }
+    }
+    return nullptr;
+  }
+  // Binding-specific facts for `name` in the current lexical scope.
+  const BindingInfo* InfoOf(std::string_view name) {
+    if (const Variable* v = FindVisible(name)) {
+      return builder.InfoOf(*v);
+    }
+    return builder.InfoOf(name);
+  }
   // Registers a variable created by generated code.
-  void Declare(std::string_view name, JsType type, bool is_constant = false) {
-    visible.insert(visible.begin(), Variable{name, type, nullptr, is_constant});
+  void Declare(std::string_view name, JsType type, bool is_constant = false,
+               bool is_namespace = false) {
+    visible.insert(visible.begin(),
+                   Variable{name, type, nullptr, is_constant, is_namespace});
   }
   // A context for code nested inside a function-like node generated at
   // this position.
