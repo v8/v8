@@ -3946,6 +3946,14 @@ ProcessResult MaglevGraphOptimizer::VisitBranchIfRootConstant(
       if (swap) node->SwapTargets();
       return ProcessResult::kRevisit;
     }
+    if (auto* test_typeof = input->TryCast<TestTypeOf>()) {
+      bool swap = node->root_index() == RootIndex::kFalseValue;
+      node->change_input(0, test_typeof->ValueInput().node()->UnwrapAliases());
+      node->OverwriteWith<BranchIfTypeOf>()->set_literal(
+          test_typeof->literal());
+      if (swap) node->SwapTargets();
+      return ProcessResult::kRevisit;
+    }
   }
   return ProcessResult::kContinue;
 }
@@ -4256,6 +4264,23 @@ ProcessResult MaglevGraphOptimizer::VisitBranchIfUndetectable(
   if (auto cst = reducer_.TryGetConstant<HeapObject>(input)) {
     bool match = cst->map(broker()).is_undetectable();
     FoldBranch(state.block(), node, match);
+    return ProcessResult::kRevisit;
+  }
+  return ProcessResult::kContinue;
+}
+
+ProcessResult MaglevGraphOptimizer::VisitBranchIfTypeOf(
+    BranchIfTypeOf* node, const ProcessingState& state) {
+  if (IsEmptyNodeType(reducer_.GetType(node->input_node(0)))) {
+    return AbortBlock(state.block());
+  }
+  MaybeReduceResult folded =
+      reducer_.TryFoldTestTypeOf(node->input_node(0), node->literal());
+  DCHECK(!folded.IsDoneWithAbort());
+  if (folded.HasValue()) {
+    std::optional<bool> cst =
+        FromConstantToBool(reducer_.local_isolate(), folded.value());
+    FoldBranch(state.block(), node, cst.value());
     return ProcessResult::kRevisit;
   }
   return ProcessResult::kContinue;

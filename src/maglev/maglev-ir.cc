@@ -9264,6 +9264,27 @@ void TestUndetectable::GenerateCode(MaglevAssembler* masm,
   __ bind(&done);
 }
 
+void BranchIfTypeOf::SetValueLocationConstraints() {
+  UseRegister(ConditionInput());
+#ifdef V8_TARGET_ARCH_ARM
+  set_temporaries_needed(1);
+#endif
+}
+void BranchIfTypeOf::GenerateCode(MaglevAssembler* masm,
+                                  const ProcessingState& state) {
+#ifdef V8_TARGET_ARCH_ARM
+  // Arm32 needs one extra scratch register for TestTypeOf, so take a maglev
+  // temporary and allow it to be used as a macro assembler scratch register.
+  MaglevAssembler::TemporaryRegisterScope temps(masm);
+  temps.IncludeScratch(temps.Acquire());
+#endif
+  Register object = ToRegister(ConditionInput());
+  BasicBlock* next_block = state.next_block();
+  __ TestTypeOf(object, literal(), if_true()->label(), Label::kFar,
+                next_block == if_true(), if_false()->label(), Label::kFar,
+                next_block == if_false());
+}
+
 void BranchIfJSReceiver::SetValueLocationConstraints() {
   UseRegister(ConditionInput());
 }
@@ -9924,6 +9945,10 @@ void Throw::PrintParams(std::ostream& os) const {
 
 void BranchIfRootConstant::PrintParams(std::ostream& os) const {
   os << "(" << RootsTable::name(root_index()) << ")";
+}
+
+void BranchIfTypeOf::PrintParams(std::ostream& os) const {
+  os << "(" << literal() << ")";
 }
 
 void BranchIfFloat64Compare::PrintParams(std::ostream& os) const {

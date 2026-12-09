@@ -15487,6 +15487,11 @@ MaglevGraphBuilder::BranchResult MaglevGraphBuilder::BuildBranchIfRootConstant(
       return builder.template Build<BranchIfUndetectable>(
           {node->Cast<TestUndetectable>()->ValueInput().node()},
           node->Cast<TestUndetectable>()->check_type());
+    case Opcode::kTestTypeOf: {
+      auto* test_typeof = node->Cast<TestTypeOf>();
+      return builder.template Build<BranchIfTypeOf>(
+          {test_typeof->ValueInput().node()}, test_typeof->literal());
+    }
 #ifdef V8_ENABLE_UNDEFINED_DOUBLE
     case Opcode::kHoleyFloat64IsUndefinedOrHole:
       return builder.template Build<BranchIfFloat64IsUndefinedOrHole>(

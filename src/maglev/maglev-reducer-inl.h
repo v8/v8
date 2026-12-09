@@ -4466,8 +4466,6 @@ MaybeReduceResult MaglevReducer<BaseT>::TryFoldLogicalNot(ValueNode* input) {
 template <typename BaseT>
 MaybeReduceResult MaglevReducer<BaseT>::TryFoldTestTypeOf(
     ValueNode* value, interpreter::TestTypeOfFlags::LiteralFlag literal) {
-  // TODO(v8:7700): Add a branch version of TestTypeOf that does not need to
-  // materialise the boolean value.
   const auto node_type = GetType(value);
   if (node_type == NodeType::kNone) {
     return BuildAbort(AbortReason::kUnreachable);
@@ -7579,15 +7577,10 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceFastRegExpPrototypeMethod(
     return build_fast(known_last_index);
   }
 
-  ValueNode* is_string;
-  GET_VALUE_OR_ABORT(
-      is_string,
-      AddNewNode<TestTypeOf>(
-          {string}, interpreter::TestTypeOfFlags::LiteralFlag::kString));
   return Select(
       [&](BranchBuilder& builder) {
-        return builder.template Build<BranchIfRootConstant>(
-            {is_string}, RootIndex::kTrueValue);
+        return builder.template Build<BranchIfTypeOf>(
+            {string}, interpreter::TestTypeOfFlags::LiteralFlag::kString);
       },
       [&]() { return build_fast(known_last_index); },
       [&]() -> ReduceResult {
