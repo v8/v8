@@ -20,6 +20,7 @@ void ForceEvacuationCandidate(NormalPage* page);
 class HeapInternalsBase {
  protected:
   static size_t OldGenerationSpaceAvailable(Heap* heap);
+  static bool InvokeNearHeapLimitCallback(Heap* heap);
   void SimulateIncrementalMarking(Heap* heap, bool force_completion = true);
   void SimulateFullSpace(
       NewSpace* space, std::vector<Handle<FixedArray>>* out_handles = nullptr);

@@ -3797,9 +3797,10 @@ bool Heap::InvokeNearHeapLimitCallback() {
     void* data = near_heap_limit_callbacks_.back().second;
     size_t heap_limit = callback(data, limits()->max_old_generation_size(),
                                  limits()->initial_max_old_generation_size());
-    if (heap_limit > limits()->max_old_generation_size()) {
-      limits()->SetMaximumSize(
-          std::min(heap_limit, kAllocatorLimitOnMaxOldGenerationSize));
+    size_t new_heap_limit =
+        std::min(heap_limit, kAllocatorLimitOnMaxOldGenerationSize);
+    if (new_heap_limit > limits()->max_old_generation_size()) {
+      limits()->SetMaximumSize(new_heap_limit);
       return true;
     }
   }

@@ -1857,7 +1857,7 @@ class Heap final {
 
   void CompleteArrayBufferSweeping();
 
-  bool InvokeNearHeapLimitCallback();
+  V8_EXPORT_PRIVATE bool InvokeNearHeapLimitCallback();
 
   void InvokeIncrementalMarkingPrologueCallbacks();
   void InvokeIncrementalMarkingEpilogueCallbacks();

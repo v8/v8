@@ -51,6 +51,10 @@ size_t HeapInternalsBase::OldGenerationSpaceAvailable(Heap* heap) {
   return heap->OldGenerationSpaceAvailable();
 }
 
+bool HeapInternalsBase::InvokeNearHeapLimitCallback(Heap* heap) {
+  return heap->InvokeNearHeapLimitCallback();
+}
+
 void HeapInternalsBase::SimulateIncrementalMarking(Heap* heap,
                                                    bool force_completion) {
   static constexpr auto kStepSize = v8::base::TimeDelta::FromMilliseconds(100);
