@@ -398,8 +398,7 @@ class TurboshaftGraphBuildingInterface
           DCHECK(inlining_decisions_->is_inlined());
           DCHECK_EQ(inlining_decisions_->function_index(), func_index_);
           base::MutexGuard mutex_guard(&decoder->module_->type_feedback.mutex);
-          if (inlining_decisions_->feedback_found() &&
-              inlining_decisions_->mode() == InliningTree::Mode::kVector) {
+          if (inlining_decisions_->mode() == InliningTree::Mode::kVector) {
             DCHECK_NE(
                 decoder->module_->type_feedback.feedback_for_function.find(
                     func_index_),
@@ -464,7 +463,6 @@ class TurboshaftGraphBuildingInterface
 
   void FinishFunction(FullDecoder* decoder) {
     if (v8_flags.liftoff && inlining_decisions_ &&
-        inlining_decisions_->feedback_found() &&
         inlining_decisions_->mode() == InliningTree::Mode::kVector) {
       DCHECK_EQ(
           feedback_slot_,
@@ -2844,8 +2842,9 @@ class TurboshaftGraphBuildingInterface
             decoder, index_wordptr, imm, kNeedsTypeOrNullCheck);
 
         size_t return_count = imm.sig->return_count();
-        base::Vector<InliningTree*> feedback_cases = GetFeedbackCases(decoder);
-        DcheckCallSiteMayDeopt(decoder, feedback_cases);
+        const InliningTree::CallSite& call_site = GetCallSite(decoder);
+        DcheckCallSiteMayDeopt(call_site);
+        base::Vector<InliningTree*> feedback_cases = call_site.cases;
         std::vector<base::SmallVector<OpIndex, 2>> case_returns(return_count);
         // The slow path is the non-inlined generic `call_indirect`,
         // or a deopt node if that is enabled.
@@ -2861,7 +2860,7 @@ class TurboshaftGraphBuildingInterface
         TSBlock* merge = __ NewBlock();
 
         bool use_deopt_slowpath = deopts_enabled();
-        if (use_deopt_slowpath && GetHasNonInlinableTargets(decoder)) {
+        if (use_deopt_slowpath && call_site.has_non_inlineable_targets) {
           if (v8_flags.trace_wasm_inlining) {
             PrintF(
                 "[function %d%s: Not emitting deopt slow-path for "
@@ -3059,7 +3058,7 @@ class TurboshaftGraphBuildingInterface
         auto [target, implicit_arg] = BuildIndirectCallTargetAndImplicitArg(
             decoder, index_wordptr, imm, kNeedsTypeOrNullCheck);
 
-        base::Vector<InliningTree*> feedback_cases = GetFeedbackCases(decoder);
+        base::Vector<InliningTree*> feedback_cases = GetCallSite(decoder).cases;
         constexpr int kSlowpathCase = 1;
         base::SmallVector<TSBlock*, wasm::kMaxPolymorphism + kSlowpathCase>
             case_blocks;
@@ -3171,8 +3170,9 @@ class TurboshaftGraphBuildingInterface
           MemoryRepresentation::TaggedPointer());
 
       size_t return_count = sig->return_count();
-      base::Vector<InliningTree*> feedback_cases = GetFeedbackCases(decoder);
-      DcheckCallSiteMayDeopt(decoder, feedback_cases);
+      const InliningTree::CallSite& call_site = GetCallSite(decoder);
+      DcheckCallSiteMayDeopt(call_site);
+      base::Vector<InliningTree*> feedback_cases = call_site.cases;
       std::vector<base::SmallVector<OpIndex, 2>> case_returns(return_count);
       // The slow path is the non-inlined generic `call_ref`,
       // or a deopt node if that is enabled.
@@ -3227,7 +3227,7 @@ class TurboshaftGraphBuildingInterface
 
         bool is_last_feedback_case = (i == feedback_cases.size() - 1);
         if (use_deopt_slowpath && is_last_feedback_case) {
-          if (GetHasNonInlinableTargets(decoder)) {
+          if (call_site.has_non_inlineable_targets) {
             if (v8_flags.trace_wasm_inlining) {
               PrintF(
                   "[function %d%s: Not emitting deopt slow-path for "
@@ -3328,7 +3328,7 @@ class TurboshaftGraphBuildingInterface
           instance_cache_.trusted_instance_data(), FuncRefs,
           MemoryRepresentation::TaggedPointer());
 
-      base::Vector<InliningTree*> feedback_cases = GetFeedbackCases(decoder);
+      base::Vector<InliningTree*> feedback_cases = GetCallSite(decoder).cases;
       constexpr int kSlowpathCase = 1;
       base::SmallVector<TSBlock*, wasm::kMaxPolymorphism + kSlowpathCase>
           case_blocks;
@@ -7122,17 +7122,17 @@ class TurboshaftGraphBuildingInterface
                        compiler::FeedbackSource());
   }
 
-  void DcheckCallSiteMayDeopt(FullDecoder* decoder,
-                              base::Vector<InliningTree*> feedback_cases) {
+  void DcheckCallSiteMayDeopt(const InliningTree::CallSite& call_site) {
 #ifdef DEBUG
+    DCHECK(call_site.may_deopt);
     // Soundness check for `InliningTree::ComputeMayDeopt()` independent of
     // `deopts_enabled()`: whenever an indirect call site could emit a
     // speculative deopt, `inlining_decisions_->may_deopt()` must be true.
-    if (!v8_flags.wasm_deopt || inlining_decisions_ == nullptr ||
-        GetHasNonInlinableTargets(decoder) || feedback_cases.empty()) {
+    if (!v8_flags.wasm_deopt || call_site.has_non_inlineable_targets ||
+        call_site.cases.empty()) {
       return;
     }
-    if (std::all_of(feedback_cases.begin(), feedback_cases.end(),
+    if (std::all_of(call_site.cases.begin(), call_site.cases.end(),
                     [](InliningTree* tree) {
                       return tree != nullptr && tree->is_inlined();
                     })) {
@@ -9254,24 +9254,11 @@ class TurboshaftGraphBuildingInterface
     return stack_slot;
   }
 
-  base::Vector<InliningTree*> GetFeedbackCases(FullDecoder* decoder) {
-    if (inlining_decisions_->mode() == InliningTree::Mode::kVector) {
-      return inlining_decisions_->function_calls()[feedback_slot_];
-    }
-    DCHECK(inlining_decisions_->function_calls_map().contains(
-        decoder->pc_relative_offset()));
-    return inlining_decisions_
-        ->function_calls_map()[decoder->pc_relative_offset()];
-  }
-
-  bool GetHasNonInlinableTargets(FullDecoder* decoder) {
-    if (inlining_decisions_->mode() == InliningTree::Mode::kVector) {
-      return inlining_decisions_->has_non_inlineable_targets()[feedback_slot_];
-    }
-    DCHECK(inlining_decisions_->has_non_inlineable_targets_map().contains(
-        decoder->pc_relative_offset()));
-    return inlining_decisions_
-        ->has_non_inlineable_targets_map()[decoder->pc_relative_offset()];
+  const InliningTree::CallSite& GetCallSite(FullDecoder* decoder) {
+    const InliningTree::CallSite* call_site = inlining_decisions_->FindCallSite(
+        feedback_slot_, decoder->pc_relative_offset());
+    DCHECK_NOT_NULL(call_site);
+    return *call_site;
   }
 
   bool InlineTargetIsTypeCompatible(const WasmModule* module,
@@ -9404,7 +9391,7 @@ class TurboshaftGraphBuildingInterface
 
     InliningTree* callee_inlining_decisions =
         (inlining_decisions_ && inlining_decisions_->feedback_found())
-            ? GetFeedbackCases(decoder)[feedback_case]
+            ? GetCallSite(decoder).cases[feedback_case]
             : nullptr;
     DCHECK_IMPLIES(
         callee_inlining_decisions && callee_inlining_decisions->may_deopt(),
@@ -9591,32 +9578,15 @@ class TurboshaftGraphBuildingInterface
     if (size == 0) return false;
 
     if (inlining_decisions_ && inlining_decisions_->feedback_found()) {
-      if (inlining_decisions_->mode() == InliningTree::Mode::kVector) {
-        // Default, production configuration (without compilation hints):
-        // Liftoff collects feedback, which decides whether we inline:
-        DCHECK_GT(inlining_decisions_->function_calls().size(), feedback_slot);
-        // We should inline if at least one case for this feedback slot needs
-        // to be inlined.
-        for (InliningTree* tree :
-             inlining_decisions_->function_calls()[feedback_slot]) {
-          if (tree && tree->is_inlined()) {
-            return true;
-          }
-        }
-      } else {
-        // We found compilation hints for this function.
-        DCHECK_EQ(inlining_decisions_->mode(), InliningTree::Mode::kMap);
-        auto it = inlining_decisions_->function_calls_map().find(
-            decoder->pc_relative_offset());
-        if (it == inlining_decisions_->function_calls_map().end()) {
-          return false;
-        }
-        // We should inline if at least one case for this offset needs to be
-        // inlined.
-        for (InliningTree* tree : it->second) {
-          if (tree && tree->is_inlined()) {
-            return true;
-          }
+      const InliningTree::CallSite* call_site =
+          inlining_decisions_->FindCallSite(feedback_slot,
+                                            decoder->pc_relative_offset());
+      if (call_site == nullptr) return false;
+      // We should inline if at least one case for this call site needs to be
+      // inlined.
+      for (InliningTree* tree : call_site->cases) {
+        if (tree && tree->is_inlined()) {
+          return true;
         }
       }
       return false;
