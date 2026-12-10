@@ -198,6 +198,7 @@ class NodeInfo {
           return holey_float64();
         case UseRepresentation::kUint32:
         case UseRepresentation::kNonTruncated:
+        case UseRepresentation::kAnyUntagged:
           UNREACHABLE();
       }
       UNREACHABLE();

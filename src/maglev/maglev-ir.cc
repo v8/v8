@@ -201,6 +201,8 @@ std::ostream& operator<<(std::ostream& os, UseRepresentation repr) {
       return os << "HoleyFloat64";
     case UseRepresentation::kNonTruncated:
       return os << "NonTruncated";
+    case UseRepresentation::kAnyUntagged:
+      return os << "AnyUntagged";
   }
   UNREACHABLE();
 }

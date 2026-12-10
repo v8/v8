@@ -133,6 +133,16 @@ class RecomputePhiUseHintsProcessor {
               node->Cast<ValueNode>()->value_representation());
         } else if (IsTruncatingToInt32(node->opcode())) {
           use_repr = UseRepresentation::kTruncatedInt32;
+        } else if (node->Is<TruncateCheckedNumberAsSafeIntToInt32>() ||
+                   node->Is<TruncateUnsafeNumberAsSafeIntToInt32>() ||
+                   node->Is<TruncateFloat64AsSafeIntToInt32>() ||
+                   node->Is<TruncateHoleyFloat64AsSafeIntToInt32>()) {
+          // SafeInt truncations check that the input is in AdditiveSafeInteger
+          // range before truncating to Int32, so they must not allow
+          // TruncatedInt32 phi untagging (which truncates Float64 inputs before
+          // the check). kAnyUntagged allows Int32 (preferred when all inputs
+          // are Int32, folding the check away) as well as Float64/HoleyFloat64.
+          use_repr = UseRepresentation::kAnyUntagged;
         } else if (node->Is<NumberToString>()) {
           use_repr = UseRepresentation::kTaggedForNumberToString;
         } else if (node->Is<CheckedNumberOrOddballToUint8Clamped>() ||

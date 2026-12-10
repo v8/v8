@@ -235,6 +235,7 @@ constexpr ValueRepresentation ValueRepresentationFromUse(
     case UseRepresentation::kHoleyFloat64:
       return ValueRepresentation::kHoleyFloat64;
     case UseRepresentation::kNonTruncated:
+    case UseRepresentation::kAnyUntagged:
       // Hint-only representation, never used as an actual conversion target.
       UNREACHABLE();
   }
@@ -760,6 +761,7 @@ NodeType GuaranteedInputType(UseRepresentation repr, ValueNode* alt) {
     case UseRepresentation::kTaggedForNumberToString:
     case UseRepresentation::kUint32:
     case UseRepresentation::kNonTruncated:
+    case UseRepresentation::kAnyUntagged:
       UNREACHABLE();
   }
   UNREACHABLE();

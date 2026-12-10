@@ -385,7 +385,8 @@ MaglevPhiRepresentationSelector::ProcessPhi(Phi* node) {
               {UseRepresentation::kTaggedForNumberToString,
                UseRepresentation::kInt32, UseRepresentation::kTruncatedInt32,
                UseRepresentation::kFloat64, UseRepresentation::kHoleyFloat64,
-               UseRepresentation::kNonTruncated}),
+               UseRepresentation::kNonTruncated,
+               UseRepresentation::kAnyUntagged}),
       UseRepresentationSet());
 
   // The rules for untagging are that we can only widen input representations,
@@ -437,7 +438,8 @@ MaglevPhiRepresentationSelector::ProcessPhi(Phi* node) {
     DCHECK(!use_reprs.empty() &&
            use_reprs.is_subset_of({UseRepresentation::kHoleyFloat64,
                                    UseRepresentation::kTruncatedInt32,
-                                   UseRepresentation::kNonTruncated}));
+                                   UseRepresentation::kNonTruncated,
+                                   UseRepresentation::kAnyUntagged}));
     allowed_inputs_for_uses = {ValueRepresentation::kInt32,
                                ValueRepresentation::kFloat64,
                                ValueRepresentation::kHoleyFloat64};
@@ -453,7 +455,8 @@ MaglevPhiRepresentationSelector::ProcessPhi(Phi* node) {
   if (intersection.contains(ValueRepresentation::kInt32) &&
       use_reprs.contains_any(UseRepresentationSet{
           UseRepresentation::kTaggedForNumberToString,
-          UseRepresentation::kInt32, UseRepresentation::kTruncatedInt32})) {
+          UseRepresentation::kInt32, UseRepresentation::kTruncatedInt32,
+          UseRepresentation::kAnyUntagged})) {
     TRACE_UNTAGGING("  => Untagging to Int32");
     ConvertTaggedPhiTo(node, ValueRepresentation::kInt32, untagging_kinds);
     return ProcessPhiResult::kChanged;

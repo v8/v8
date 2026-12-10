@@ -777,10 +777,6 @@ constexpr bool IsTruncatingToInt32(Opcode opcode) {
     case Opcode::kBitcastUint32ToInt32:
     case Opcode::kTruncateFloat64ToInt32:
     case Opcode::kTruncateHoleyFloat64ToInt32:
-    case Opcode::kTruncateCheckedNumberAsSafeIntToInt32:
-    case Opcode::kTruncateUnsafeNumberAsSafeIntToInt32:
-    case Opcode::kTruncateFloat64AsSafeIntToInt32:
-    case Opcode::kTruncateHoleyFloat64AsSafeIntToInt32:
     case Opcode::kTruncateCheckedNumberOrOddballToInt32:
     case Opcode::kTruncateUnsafeNumberOrOddballToInt32:
       return true;
@@ -1014,13 +1010,17 @@ enum class UseRepresentation : uint8_t {
                   // the value must survive as a non-truncated representation,
                   // but any reversible untagging (Int32/Float64/HoleyFloat64)
                   // is fine since it can be re-materialized.
-  kLast = kNonTruncated
+  kAnyUntagged,   // Hint-only use (e.g. Truncate*AsSafeIntToInt32): the user
+                  // can consume any reversible untagged representation
+                  // (Int32/Float64/HoleyFloat64), preferring Int32 when
+                  // possible, and must not trigger TruncatedInt32 untagging.
+  kLast = kAnyUntagged
 };
 
 std::ostream& operator<<(std::ostream& os, UseRepresentation repr);
 
 typedef base::EnumSet<ValueRepresentation, int8_t> ValueRepresentationSet;
-typedef base::EnumSet<UseRepresentation, int8_t> UseRepresentationSet;
+typedef base::EnumSet<UseRepresentation, uint16_t> UseRepresentationSet;
 
 constexpr Condition ConditionFor(Operation cond);
 constexpr Condition ConditionForNaN();
