@@ -430,6 +430,13 @@ class MainMarkingVisitor final
     MarkCompactCollector::RecordSlot<TSlot, kRecordYoung>(object, slot, target);
   }
 
+  template <typename TSlot, RecordYoungSlot kRecordYoung = RecordYoungSlot::kNo>
+  void RecordSlot(MemoryChunk* host_chunk, TSlot slot,
+                  Tagged<HeapObject> target) {
+    MarkCompactCollector::RecordSlot<TSlot, kRecordYoung>(host_chunk, slot,
+                                                          target);
+  }
+
   void RecordRelocSlot(Tagged<InstructionStream> host, RelocInfo* rinfo,
                        Tagged<HeapObject> target) {
     MarkCompactCollector::RecordRelocSlot(host, rinfo, target);

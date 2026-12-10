@@ -102,6 +102,10 @@ class ReferenceSummarizerMarkingVisitor
   void RecordSlot(Tagged<HeapObject> object, TSlot slot,
                   Tagged<HeapObject> target) {}
 
+  template <typename TSlot, RecordYoungSlot kRecordYoung = RecordYoungSlot::kNo>
+  void RecordSlot(MemoryChunk* host_chunk, TSlot slot,
+                  Tagged<HeapObject> target) {}
+
   void RecordRelocSlot(Tagged<InstructionStream> host, RelocInfo* rinfo,
                        Tagged<HeapObject> target) {}
 

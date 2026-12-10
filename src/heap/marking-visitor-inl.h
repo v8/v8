@@ -61,8 +61,8 @@ bool MarkingVisitorBase<ConcreteVisitor>::MarkObject(
 template <typename ConcreteVisitor>
 template <typename THeapObjectSlot>
 void MarkingVisitorBase<ConcreteVisitor>::ProcessStrongHeapObjectImpl(
-    Tagged<HeapObject> host, THeapObjectSlot slot,
-    Tagged<HeapObject> heap_object) {
+    Tagged<HeapObject> host, MemoryChunk* host_chunk, bool record_slots,
+    THeapObjectSlot slot, Tagged<HeapObject> heap_object) {
   // The general sequence for making sure that only published objects are
   // accessed for marking is as follows:
   // 0. Smi check and HeapObject cast (done by the caller of this method)
@@ -83,7 +83,9 @@ void MarkingVisitorBase<ConcreteVisitor>::ProcessStrongHeapObjectImpl(
     return;
   }
   MarkObject(host, heap_object, target_worklist.value());
-  concrete_visitor()->RecordSlot(host, slot, heap_object);
+  if (record_slots) {
+    concrete_visitor()->RecordSlot(host_chunk, slot, heap_object);
+  }
 }
 
 template <typename ConcreteVisitor>
@@ -91,7 +93,10 @@ template <typename THeapObjectSlot>
 void MarkingVisitorBase<ConcreteVisitor>::ProcessStrongHeapObject(
     Tagged<HeapObject> host, THeapObjectSlot slot,
     Tagged<HeapObject> heap_object) {
-  ProcessStrongHeapObjectImpl<THeapObjectSlot>(host, slot, heap_object);
+  MemoryChunk* const host_chunk = MemoryChunk::FromHeapObject(host);
+  ProcessStrongHeapObjectImpl<THeapObjectSlot>(
+      host, host_chunk, !host_chunk->ShouldSkipEvacuationSlotRecording(), slot,
+      heap_object);
 }
 
 // static
@@ -148,7 +153,11 @@ template <typename ConcreteVisitor>
 template <typename TSlot>
 void MarkingVisitorBase<ConcreteVisitor>::VisitPointersImpl(
     Tagged<HeapObject> host, TSlot start, TSlot end) {
+  if (start >= end) return;
   using THeapObjectSlot = typename TSlot::THeapObjectSlot;
+  MemoryChunk* const host_chunk = MemoryChunk::FromHeapObject(host);
+  const bool record_slots = !host_chunk->ShouldSkipEvacuationSlotRecording();
+
   for (TSlot slot = start; slot < end; ++slot) {
     typename TSlot::TObject object;
     if constexpr (SlotHoldsTrustedPointerV<TSlot>) {
@@ -167,8 +176,8 @@ void MarkingVisitorBase<ConcreteVisitor>::VisitPointersImpl(
       // If the reference changes concurrently from strong to weak, the write
       // barrier will treat the weak reference as strong, so we won't miss the
       // weak reference.
-      ProcessStrongHeapObjectImpl<THeapObjectSlot>(host, THeapObjectSlot(slot),
-                                                   heap_object);
+      ProcessStrongHeapObjectImpl<THeapObjectSlot>(
+          host, host_chunk, record_slots, THeapObjectSlot(slot), heap_object);
     } else if (TSlot::kCanBeWeak && object.GetHeapObjectIfWeak(&heap_object)) {
       ProcessWeakHeapObject(host, THeapObjectSlot(slot), heap_object);
     }

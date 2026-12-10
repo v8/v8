@@ -203,6 +203,8 @@ class MarkingVisitorBase : public ConcurrentHeapVisitor<ConcreteVisitor> {
 
   template <typename THeapObjectSlot>
   V8_INLINE void ProcessStrongHeapObjectImpl(Tagged<HeapObject> host,
+                                             MemoryChunk* host_chunk,
+                                             bool record_slots,
                                              THeapObjectSlot slot,
                                              Tagged<HeapObject> heap_object);
   template <typename THeapObjectSlot>

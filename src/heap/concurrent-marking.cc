@@ -100,6 +100,13 @@ class ConcurrentMarkingVisitor final
     MarkCompactCollector::RecordSlot<TSlot, kRecordYoung>(object, slot, target);
   }
 
+  template <typename TSlot, RecordYoungSlot kRecordYoung = RecordYoungSlot::kNo>
+  void RecordSlot(MemoryChunk* host_chunk, TSlot slot,
+                  Tagged<HeapObject> target) {
+    MarkCompactCollector::RecordSlot<TSlot, kRecordYoung>(host_chunk, slot,
+                                                          target);
+  }
+
   void IncrementLiveBytesCached(MemoryChunk* chunk, intptr_t by) {
     memory_chunk_live_bytes_map_->Increment(heap_->isolate(), chunk, by);
   }
