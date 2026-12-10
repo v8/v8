@@ -6,10 +6,12 @@
 
 #include <algorithm>
 #include <bit>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <deque>
 #include <functional>
 #include <iterator>
@@ -4577,12 +4579,25 @@ std::string CorpusFileHeader(const Program& program) {
 }
 
 bool Fuzzer::SaveCorpusProgram(const Program& program) {
-  std::string path =
-      StringPrintf("%s/corpus/%06u.js", config_.out_dir.c_str(), program.id);
+  // Write through a temporary file and rename so a reader such as
+  // `redline selfdiff` never sees a partial `.js` file.
+  const std::string dir = config_.out_dir + "/corpus";
+  const std::string final_path =
+      StringPrintf("%s/%06u.js", dir.c_str(), program.id);
+  const std::string temp_path =
+      StringPrintf("%s/.%06u.js.tmp", dir.c_str(), program.id);
   std::string error;
-  if (!WriteStringToFile(path, CorpusFileHeader(program) + program.source(),
-                         &error)) {
+  if (!WriteStringToFile(
+          temp_path, CorpusFileHeader(program) + program.source(), &error)) {
+    std::remove(temp_path.c_str());
     REDLINE_WARN(kLog, "%s", error.c_str());
+    return false;
+  }
+  if (std::rename(temp_path.c_str(), final_path.c_str()) != 0) {
+    const int rename_errno = errno;
+    std::remove(temp_path.c_str());
+    REDLINE_WARN(kLog, "cannot rename %s to %s: %s", temp_path.c_str(),
+                 final_path.c_str(), strerror(rename_errno));
     return false;
   }
   return true;

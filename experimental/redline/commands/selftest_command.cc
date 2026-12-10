@@ -43,6 +43,7 @@
 #include "experimental/redline/commands/selftest_checker.h"
 #include "experimental/redline/commands/selftest_modules.h"
 #include "experimental/redline/commands/selftest_selection.h"
+#include "experimental/redline/commands/selftest_self_diff.h"
 #include "experimental/redline/commands/selftest_v8_wasm_gen.h"
 #include "experimental/redline/commands/selftest_wasm_builtins.h"
 #include "experimental/redline/commands/selftest_wasm_control.h"
@@ -4316,7 +4317,6 @@ void RunImportAllFuzzPhaseCheck(Checker* checker) {
           "--seed=1",
           "--no-introspect",
           "--quiet",
-          "--no-save-corpus",
           "--no-component-stats",
           "--allow-no-dcheck",
           "--prelude=none",
@@ -4351,11 +4351,28 @@ void RunImportAllFuzzPhaseCheck(Checker* checker) {
           const uint64_t imp = fuzzer.stats().imports_added.load();
           const uint64_t cands = fuzzer.stats().candidates.load();
           const uint64_t added = fuzzer.stats().corpus_added.load();
-          ok = imp == 2 && cands >= 1 && added == imp;
-          detail = StringPrintf("imports=%llu cands=%llu corpus_added=%llu",
-                                static_cast<unsigned long long>(imp),
-                                static_cast<unsigned long long>(cands),
-                                static_cast<unsigned long long>(added));
+          const std::string corpus_dir = dir + "/out/corpus";
+          const std::vector<std::string> js_files =
+              ListFiles(corpus_dir, ".js");
+          const std::vector<std::string> tmp_files =
+              ListFiles(corpus_dir, ".tmp");
+          bool headers_ok =
+              js_files.size() == added && added >= 1 && tmp_files.empty();
+          for (const std::string& path : js_files) {
+            std::string content;
+            std::string read_err;
+            if (!ReadFileToString(path, &content, &read_err) ||
+                !content.starts_with("// redline corpus #")) {
+              headers_ok = false;
+            }
+          }
+          ok = imp == 2 && cands >= 1 && added == imp && headers_ok;
+          detail = StringPrintf(
+              "imports=%llu cands=%llu corpus_added=%llu files=%zu tmp=%zu",
+              static_cast<unsigned long long>(imp),
+              static_cast<unsigned long long>(cands),
+              static_cast<unsigned long long>(added), js_files.size(),
+              tmp_files.size());
         } else {
           detail = err.empty() ? "run failed" : err;
         }
@@ -7600,6 +7617,7 @@ int RunSelftest(const Flags& flags) {
     RunSelectionChecks(&checker, testdata,
                        flags.GetBool("write-golden", false));
   }
+  RunSelfDiffChecks(&checker);
   RunWasmTypingBlockedResetCheck(&checker);
   if (flags.GetBool("offline", false)) {
     printf("selftest: %d passed, %d failed\n", checker.passed(),
@@ -8040,6 +8058,7 @@ int RunSelftest(const Flags& flags) {
   RunWasmControlExecutionChecks(&checker, runner.get());
   RunWasmJsDriveExecutionChecks(&checker, runner.get());
   RunV8WasmGenExecutionChecks(&checker, runner.get());
+  RunSelfDiffExecutionChecks(&checker, runner.get());
   runner.reset();
   RunCrashReproCheck(&checker, target, fuzzilli_target);
   RunCrashOnDemandCheck(&checker, target, fuzzilli_target);
@@ -8052,6 +8071,7 @@ int RunSelftest(const Flags& flags) {
   RunImportTimeoutTargetCheck(&checker, target);
   RunModulesExecutionChecks(&checker, target);
   RunReplayPreludeTargetCheck(&checker, target);
+  RunSelfDiffCommandChecks(&checker, target);
 
   printf("selftest: %d passed, %d failed\n", checker.passed(),
          checker.failed());

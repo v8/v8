@@ -123,7 +123,7 @@ const int calls = 1 + r.SmallCount(kAtomicsOpsMaxCalls.AsInt() - 1);
 Rules:
 
 - Every probability, count and limit in a component is a tunable. Do not write a number in the code.
-- The name starts with the owner: `generators.<Generator>.`, `mutators.<Mutator>.`, `codegen.<helper>.`, `minimizer.<reducer>.`, `material.`, `selection.swarm.`, `salvage.`, `prelude.`, `explore.`, `target.`, `wasm.typing.`, `wasm.synth.` or `flags.` (d8 flags). The `flags.` tunables set probabilities for `maglev`, `turbolev` and `runtime`. The `fuzzilli` profile keeps the fixed numbers of Fuzzilli.
+- The name starts with the owner: `generators.<Generator>.`, `mutators.<Mutator>.`, `codegen.<helper>.`, `minimizer.<reducer>.`, `material.`, `selection.swarm.`, `salvage.`, `prelude.`, `explore.`, `selfdiff.`, `target.`, `wasm.typing.`, `wasm.synth.` or `flags.` (d8 flags). The `flags.` tunables set probabilities for `maglev`, `turbolev` and `runtime`. The `fuzzilli` profile keeps the fixed numbers of Fuzzilli.
 - New WebAssembly tunables follow one naming rule: probabilities use `*_chance`, weights use `*_weight` and upper bounds use `max_*`.
 - When you replace a number in existing code, the default is the old number. Then the behavior does not change.
 - `redline fuzz --help-tunables` lists all tunables. The flag `--tunable=NAME=VALUE` and the `tunables` block set them. The flag also works with `mutate` and `audit`.

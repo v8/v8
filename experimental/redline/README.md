@@ -108,11 +108,11 @@ out/redline/redline fuzz --d8=out/fuzzbuild/d8 --preset=maglev --jobs=4 --durati
 | `fast/` | FAST: the syntax tree, the arena, the lexer, the parser, the printer and the scope analysis. |
 | `generators/` | The code generators, the expression synthesis that they share (`CodeGen`), and the WebAssembly module generators. |
 | `minimizer/` | The minimizer and its reducers. |
-| `mutators/` | The JavaScript and WebAssembly mutators. `Explore`, `Probing` and `Fixup` run the program in the target before they choose a change. |
+| `mutators/` | The JavaScript and WebAssembly mutators, and the `SelfDiff` purity filter and harness builder. `Explore`, `Probing` and `Fixup` run the program in the target before they choose a change. |
 | `presets/` | The built-in presets: one JSON configuration for each area of V8. |
 | `skills/` | The skills for AI agents: the presubmit checks, the A/B tests, the known bugs, change-based fuzzing, the generators and ASD-STE100. [AGENTS.md](AGENTS.md) lists them. |
 | `testdata/` | The golden traces of `redline selftest --offline`. [testdata/README.md](testdata/README.md) describes them. |
-| `tools/` | `edge_map.py` and `change_targets.py`, which make the targets of change-based fuzzing. |
+| `tools/` | `edge_map.py` and `change_targets.py` for change-based fuzzing, and `confirm_self_diff.py` to check `redline selfdiff` reports. |
 | `wasm/` | WebAssembly typing analysis, section, wire and invalid editing, opcode tables, typed synthesis, cache, canonicalizer guard and V8 wrapper. |
 
 ## Code conventions

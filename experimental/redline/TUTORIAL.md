@@ -937,6 +937,32 @@ out/redline/redline fuzz --d8=out/fuzzbuild/d8 --preset=typedarray --jobs=4 --ou
 A preset is the second layer. Thus, a `--config` file and the flags can still change it.
 If you want to share your preset with other V8 developers, read [CONTRIBUTE.md](CONTRIBUTE.md) before you upload it.
 
+### 7.11 Differential fuzzing (`redline selfdiff`)
+
+Run `redline selfdiff` on the corpus directory of a running `redline fuzz` session (for example, the Maglev session in [README.md](README.md)) to find differences between unoptimized and optimized runs:
+
+```shell
+out/redline/redline selfdiff --d8=out/fuzzbuild/d8 --preset=maglev \
+    --corpus=/tmp/redline-maglev/corpus --jobs=2 --duration=600 \
+    --out=/tmp/redline-selfdiff
+```
+
+Do not use the output directory of a `redline fuzz` session, because `redline selfdiff` starts a new `OUT/events.jsonl`.
+With `--duration=0`, `redline selfdiff` sweeps the current corpus files and exits.
+With `--duration` above 0, it watches `--corpus` for new or changed files and mutates pure programs between sweeps.
+Press Ctrl-C or send `SIGTERM` to stop cleanly and write the `end` event, as in section 7.6.
+`redline selfdiff` saves candidate differences to `/tmp/redline-selfdiff/selfdiff/diff_*.js` and writes events to `/tmp/redline-selfdiff/events.jsonl`.
+
+Check the saved candidates in plain `d8` processes:
+
+```shell
+python3 experimental/redline/tools/confirm_self_diff.py \
+    --d8=out/fuzzbuild/d8 --out=/tmp/redline-selfdiff --det=3
+```
+
+The script classifies each file and writes one line for each report to `/tmp/redline-selfdiff/selfdiff/confirmed.jsonl`.
+Add `--watch` to check files while `redline selfdiff` runs, and `--bisect` to find optimization flags that remove a `CONFIRMED_DIFF` report.
+
 ## 8. Fuzz WebAssembly
 
 ### 8.1 Generate WebAssembly modules

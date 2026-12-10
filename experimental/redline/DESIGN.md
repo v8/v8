@@ -62,7 +62,7 @@ It is C++ code in the V8 tree, so that the V8 team can own and change it. It bui
 | `d8/` | The code that d8 links for Redline (`v8_redline=true`): the REPRL file descriptors, the `redline()` builtin and the coverage runtime. It started as a copy of `src/fuzzilli`. |
 | `fast/` | FAST: the AST, the arena, the lexer, the parser, the printer and the scope analysis. |
 | `core/` | `Program`, `Builder`, `Environment`, `Component`, the random generator, the selection interface and the tunables. |
-| `generators/`, `mutators/` | The generators with their shared expression synthesis (`CodeGen`), and the mutators. |
+| `generators/`, `mutators/` | The generators with their shared expression synthesis (`CodeGen`), the mutators, and the `SelfDiff` harness code of `redline selfdiff` (`mutators/self_diff.h`). |
 | `corpus/` | The shared corpus and the seed and partner strategies. |
 | `minimizer/` | The minimizer and its reducers. |
 | `engine/` | The configuration, the stages, the fuzzer and its workers, the shared coverage, the crash signatures, the amplify step, the importer, exception salvage and the prelude. |
@@ -944,3 +944,59 @@ The table lists built-in defaults that stay off in JS and default runs. `presets
 | Specialized module edits | `mutators.WasmModuleEdit.{custom_section,stringref,subtype_gap}_weight = 0` | Prevents custom metadata, `kSectionStringRef`, or deep subtype gaps from skewing baseline module edits. |
 | Persistent or noisy `WasmJsDrive` modes | `tier_debug_chance`, `code_logging_chance`, `debugger_profiler_weight`, `worker_threads_weight`, `memory_lifecycle_weight`, `exceptions_stacks_weight`, `js_inline_weight`, and optional `*_chance` probes (`0`) | Avoids persistent isolate state across REPRL executions, `v8.prof` leaks, and worker or profiler noise. `presets/wasm.json` enables the safe subset while keeping `tier_debug_chance`, `code_logging_chance`, and `debugger_profiler_weight` at `0`. |
 | Cross-boundary Wasm linking | `mutators.WasmJsDrive.cross_link_weight` and `generators.WasmModule.seed_imports_from_exports_chance` (`0`) | Keeps baseline JS and default Wasm runs isolated. `presets/wasm.json` enables both. |
+
+## 15. Differential fuzzing (`redline selfdiff`)
+
+In this section, `OUT` is the `--out` directory of `redline selfdiff`.
+Do not use the output directory of a `redline fuzz` session, because `redline selfdiff` starts a new `OUT/events.jsonl`.
+`redline selfdiff` (`commands/selfdiff_command.cc`) runs as a separate process next to `redline fuzz`.
+It uses its own target processes and does not change the corpus or the loop of `redline fuzz`.
+`redline selfdiff` requires `--allow-natives-syntax` in the d8 flags.
+It counts a crash of the target in `crashed` and does not save the script.
+
+### 15.1 Corpus sweep and pure program mutation
+
+1. **Sweep.** `redline selfdiff` scans each `--corpus` directory for new or changed `.js` files.
+   `Fuzzer::SaveCorpusProgram` writes each corpus file through a temporary file and `std::rename`. `redline selfdiff` skips `.tmp` files and dotfiles.
+   For each queued file, a worker parses the source and runs `--sweep-trials` attempts that alternate Maglev and top-tier harnesses.
+   When an attempt inserts a harness, the worker adds the original source to a bounded ring of pure programs.
+2. **Mutation of pure programs.** With `--duration` above 0 and `--mutate-pure` enabled, idle workers pick a pure program from the ring.
+   Each worker applies light mutations (`Input`, `Operation`, `Expression`, `PropertyAccessor`, `Call`), inserts one harness, and executes the result.
+
+### 15.2 Purity filter and harness
+
+`InsertSelfDiffHarness` (`mutators/self_diff.h`) selects a named function that passes a static purity filter.
+This code is not a `Mutator`. No registry holds it, and `redline fuzz` does not use it.
+The filter accepts writes to local variables and to parameters only.
+It rejects `%` runtime functions, `this`, classes, and globals that read the time, the garbage collector or the tier.
+It also rejects a call that it cannot follow, and a `for` loop without a small limit. `for...in` and `for...of` loops pass without a limit.
+
+The harness goes after a call of the function at the top level of the script and copies the arguments of that call.
+A function without a loop and without such a call gets small literal arguments.
+The harness clones the arguments with `d8.serializer`, `structuredClone`, or its JavaScript clone function.
+It runs the function 2 times without optimization.
+It stops when cloning fails, when the 2 runs differ, or when optimized code is already active.
+Otherwise it warms up the function, requests Maglev or the top tier, and runs the function again.
+It compares the exception, the result and the arguments after the call as canonical text, with limits for the depth and the size (`selfdiff.*`).
+
+### 15.3 Sentinel lines, known differences and outputs
+
+- If a harness runs to its end, it writes one `__SELFDIFF_BAIL__` outcome line (`ok`, `throw`, `unopt`, `impure`, `clone`, `early_tier`) to fuzzout.
+- For a difference, the harness writes one `__SELFDIFF__` line with JSON to fuzzout, also for the tier `unopt`. It never stops the target.
+- `ScanSelfDiffOutput` counts `unopt` differences in `selfdiff_unopt_diff` and does not save them.
+- `VerifySelfDiffReport` checks that the harness block is intact and that its function passes the purity filter.
+- `IsKnownSelfDiff` filters out `exc` reports where `ref` or `opt` is a `RangeError` with a stack-limit or allocation-limit message from V8.
+  The matched messages are `Maximum call stack size exceeded`, `Array buffer allocation failed`, `could not allocate memory`, and `Unable to grow instance memory`.
+  A `RangeError` without a message is not known. `redline selfdiff` counts known differences in `selfdiff_known_diff` and does not save them.
+- `SelfDiffClaimer` decides whether to save each remaining report: at most 1 file per program, up to `selfdiff.max_saved` files and `selfdiff.max_saved_per_key` files per key.
+- `redline selfdiff` saves each claimed file to `OUT/selfdiff/diff_<hash>.js` with a `// redline selfdiff:` JSON header on line 1, and logs a `selfdiff` event.
+- The `stats` event records execution counts, parse errors (`invalid`), target crashes (`crashed`), sweep and mutation counts, `selfdiff_ok`, `selfdiff_bail_*`, `selfdiff_unopt_diff`, `selfdiff_rejected`, `selfdiff_known_diff` and `selfdiff_saved`.
+
+### 15.4 Checking reports (`tools/confirm_self_diff.py`)
+
+The purity filter cannot follow a getter, a conversion, an alias, or recursion through a method of a local object.
+Thus a saved file is a candidate, and `tools/confirm_self_diff.py` sorts out such reports.
+`tools/confirm_self_diff.py` runs each file again in plain `d8` processes, with the d8 flags of the target and with `--jitless`.
+It accepts a report as `CONFIRMED_DIFF` only when all optimized runs repeat the report and each `--jitless` run reaches the comparison (`ok`, `throw` or `unopt`).
+No `--jitless` run may give a report or an `impure` outcome.
+It writes one line for each report to `OUT/selfdiff/confirmed.jsonl` and can bisect optimization flags with `--bisect`.

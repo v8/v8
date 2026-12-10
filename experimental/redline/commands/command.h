@@ -33,6 +33,7 @@ extern const Command kMutateCommand;
 extern const Command kParseCommand;
 extern const Command kReplayCommand;
 extern const Command kRoundtripCommand;
+extern const Command kSelfDiffCommand;
 extern const Command kSelftestCommand;
 extern const Command kShellCommand;
 
