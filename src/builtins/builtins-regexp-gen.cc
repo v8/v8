@@ -55,8 +55,8 @@ TNode<IntPtrT> RegExpBuiltinsAssembler::IntPtrZero() {
 
 TNode<JSRegExpResult> RegExpBuiltinsAssembler::AllocateRegExpResult(
     TNode<Context> context, TNode<Smi> length, TNode<Smi> index,
-    TNode<String> input, TNode<JSRegExp> regexp, TNode<Number> last_index,
-    TNode<BoolT> has_indices, TNode<FixedArray>* elements_out) {
+    TNode<String> input, TNode<Number> last_index, TNode<BoolT> has_indices,
+    TNode<FixedArray>* elements_out) {
   CSA_DCHECK(this, SmiLessThanOrEqual(
                        length, SmiConstant(JSArray::kMaxFastArrayLength)));
   CSA_DCHECK(this, SmiGreaterThan(length, SmiConstant(0)));
@@ -321,7 +321,7 @@ TNode<Smi> RegExpBuiltinsAssembler::RegistersForCaptureCount(
 }
 
 TNode<JSRegExpResult> RegExpBuiltinsAssembler::ConstructNewResultFromMatchInfo(
-    TNode<Context> context, TNode<JSRegExp> regexp,
+    TNode<Context> context, TNode<RegExpData> data,
     TNode<RegExpMatchInfo> match_info, TNode<String> string,
     TNode<Number> last_index) {
   Label named_captures(this), maybe_build_indices(this), out(this);
@@ -340,12 +340,12 @@ TNode<JSRegExpResult> RegExpBuiltinsAssembler::ConstructNewResultFromMatchInfo(
 
   // Load flags and check if the result object needs to have indices.
   const TNode<Smi> flags =
-      CAST(LoadObjectField(regexp, offsetof(JSRegExp, flags_)));
+      LoadObjectField<Smi>(data, offsetof(RegExpData, flags_));
   const TNode<BoolT> has_indices = IsSetSmi(flags, JSRegExp::kHasIndices);
   TNode<FixedArray> result_elements;
   TNode<JSRegExpResult> result =
-      AllocateRegExpResult(context, num_results, start, string, regexp,
-                           last_index, has_indices, &result_elements);
+      AllocateRegExpResult(context, num_results, start, string, last_index,
+                           has_indices, &result_elements);
 
   UnsafeStoreFixedArrayElement(result_elements, 0, first);
 
@@ -392,9 +392,6 @@ TNode<JSRegExpResult> RegExpBuiltinsAssembler::ConstructNewResultFromMatchInfo(
 
     // Preparations for named capture properties. Exit early if the result does
     // not have any named captures to minimize performance impact.
-
-    TNode<RegExpData> data =
-        LoadRegExpDataFromObject(regexp, offsetof(JSRegExp, data_));
 
     // We reach this point only if captures exist, implying that the assigned
     // regexp engine must be able to handle captures.
@@ -496,7 +493,7 @@ TNode<JSRegExpResult> RegExpBuiltinsAssembler::ConstructNewResultFromMatchInfo(
   {
     const TNode<JSRegExpResultIndices> indices =
         UncheckedCast<JSRegExpResultIndices>(CallRuntime(
-            Runtime::kRegExpBuildIndices, context, regexp, match_info));
+            Runtime::kRegExpBuildIndices, context, data, match_info));
     StoreObjectField(result, JSRegExpResultWithIndices::kIndicesOffset,
                      indices);
     Goto(&out);
@@ -689,12 +686,10 @@ RegExpBuiltinsAssembler::InitializeMatchInfoFromRegisters(
 }
 
 TNode<RegExpMatchInfo> RegExpBuiltinsAssembler::RegExpExecInternal_Single(
-    TNode<Context> context, TNode<JSRegExp> regexp, TNode<String> string,
+    TNode<Context> context, TNode<RegExpData> data, TNode<String> string,
     TNode<Number> last_index, Label* if_not_matched) {
   Label out(this), not_matched(this);
   TVARIABLE(RegExpMatchInfo, var_result);
-  TNode<RegExpData> data =
-      LoadRegExpDataFromObject(regexp, offsetof(JSRegExp, data_));
   TNode<Smi> register_count_per_match =
       RegistersForCaptureCount(LoadCaptureCount(data));
   // Allocate space for one match.
@@ -713,7 +708,7 @@ TNode<RegExpMatchInfo> RegExpBuiltinsAssembler::RegExpExecInternal_Single(
                                              &var_exception);
 
     TNode<UintPtrT> num_matches = RegExpExecInternal(
-        context, regexp, data, string, last_index, result_offsets_vector,
+        context, data, string, last_index, result_offsets_vector,
         SmiToInt32(result_offsets_vector_length));
 
     GotoIf(IntPtrEqual(num_matches, IntPtrConstant(0)), &not_matched);
@@ -746,13 +741,9 @@ TNode<RegExpMatchInfo> RegExpBuiltinsAssembler::RegExpExecInternal_Single(
 }
 
 TNode<UintPtrT> RegExpBuiltinsAssembler::RegExpExecInternal(
-    TNode<Context> context, TNode<JSRegExp> regexp, TNode<RegExpData> data,
-    TNode<String> string, TNode<Number> last_index,
-    TNode<RawPtrT> result_offsets_vector,
+    TNode<Context> context, TNode<RegExpData> data, TNode<String> string,
+    TNode<Number> last_index, TNode<RawPtrT> result_offsets_vector,
     TNode<Int32T> result_offsets_vector_length) {
-  CSA_DCHECK(this, TaggedEqual(data, LoadRegExpDataFromObject(
-                                         regexp, offsetof(JSRegExp, data_))));
-
   ToDirectStringAssembler to_direct(state(), string);
 
   TVARIABLE(UintPtrT, var_result, UintPtrConstant(0));
@@ -1926,7 +1917,7 @@ TNode<JSArray> RegExpBuiltinsAssembler::RegExpPrototypeSplitBody(
       BIND(&if_stringisempty);
       {
         TNode<IntPtrT> num_matches = UncheckedCast<IntPtrT>(RegExpExecInternal(
-            context, regexp, data, string, SmiZero(), result_offsets_vector,
+            context, data, string, SmiZero(), result_offsets_vector,
             result_offsets_vector_length));
 
         Label if_matched(this), if_not_matched(this);
@@ -1995,8 +1986,8 @@ TNode<JSArray> RegExpBuiltinsAssembler::RegExpPrototypeSplitBody(
       // Search for the given {regexp}.
 
       TNode<IntPtrT> num_matches = UncheckedCast<IntPtrT>(RegExpExecInternal(
-          context, regexp, data, string, next_search_from,
-          result_offsets_vector, result_offsets_vector_length));
+          context, data, string, next_search_from, result_offsets_vector,
+          result_offsets_vector_length));
 
       // We're done if no match was found.
       GotoIf(IntPtrEqual(num_matches, IntPtrConstant(0)), &push_suffix_and_out);
@@ -2253,7 +2244,7 @@ TNode<IntPtrT> RegExpBuiltinsAssembler::RegExpExecInternal_Batched(
                                              &var_exception);
 
     var_num_matches_in_batch = UncheckedCast<IntPtrT>(RegExpExecInternal(
-        context, regexp, data, subject, SmiFromInt32(var_last_index.value()),
+        context, data, subject, SmiFromInt32(var_last_index.value()),
         result_offsets_vector, SmiToInt32(result_offsets_vector_length)));
 
     GotoIf(IntPtrEqual(var_num_matches_in_batch.value(), IntPtrConstant(0)),

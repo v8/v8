@@ -1018,14 +1018,12 @@ RUNTIME_FUNCTION(Runtime_RegExpExperimentalOneshotExec) {
 RUNTIME_FUNCTION(Runtime_RegExpBuildIndices) {
   HandleScope scope(isolate);
   DCHECK_EQ(2, args.length());
-  DirectHandle<JSRegExp> regexp = args.at<JSRegExp>(0);
+  DirectHandle<RegExpData> data =
+      SbxCast<RegExpData>(TrustedCast<TrustedObject>(args.at<Object>(0)));
   DirectHandle<RegExpMatchInfo> match_info = args.at<RegExpMatchInfo>(1);
-#ifdef DEBUG
-  DCHECK(regexp->flags() & JSRegExp::kHasIndices);
-#endif
+  DCHECK(data->flags() & JSRegExp::kHasIndices);
 
-  return *JSRegExpResultIndices::BuildIndices(
-      isolate, match_info, direct_handle(regexp->data(isolate), isolate));
+  return *JSRegExpResultIndices::BuildIndices(isolate, match_info, data);
 }
 
 namespace {
