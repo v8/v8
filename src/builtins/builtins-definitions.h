@@ -958,6 +958,7 @@ constexpr int kGearboxGenericBuiltinIdOffset = -2;
   /* Map */                                                                    \
   TFS(FindOrderedHashMapEntry, NeedsContext{true}, kTable, kKey)               \
   TFJ(MapConstructor, kDontAdaptArgumentsSentinel)                             \
+  TFS(MapSet, NeedsContext{true}, kCollection, kKey, kValue)                   \
   TFJ(MapPrototypeSet, kJSArgcReceiverSlots + 2, kReceiver, kKey, kValue)      \
   TFJ(MapPrototypeDelete, kJSArgcReceiverSlots + 1, kReceiver, kKey)           \
   TFJ(MapPrototypeGet, kJSArgcReceiverSlots + 1, kReceiver, kKey)              \
@@ -1202,6 +1203,7 @@ constexpr int kGearboxGenericBuiltinIdOffset = -2;
   /* Set */                                                                    \
   TFS(FindOrderedHashSetEntry, NeedsContext{true}, kTable, kKey)               \
   TFJ(SetConstructor, kDontAdaptArgumentsSentinel)                             \
+  TFS(SetAdd, NeedsContext{true}, kCollection, kKey)                           \
   TFJ(SetPrototypeHas, kJSArgcReceiverSlots + 1, kReceiver, kKey)              \
   TFJ(SetPrototypeAdd, kJSArgcReceiverSlots + 1, kReceiver, kKey)              \
   TFJ(SetPrototypeDelete, kJSArgcReceiverSlots + 1, kReceiver, kKey)           \
