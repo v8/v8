@@ -628,6 +628,7 @@ void IncrementalMarking::AdvanceOnAllocation() {
 bool IncrementalMarking::ShouldFinalize() const {
   DCHECK(IsMarking());
 
+  if (heap_->concurrent_marking()->HasActiveWorkers()) return false;
   const auto* cpp_heap = heap_->cpp_heap();
   return heap()
              ->mark_compact_collector()

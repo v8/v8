@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <optional>
 #include <stack>
 #include <unordered_map>
 
@@ -254,6 +255,10 @@ void ConcurrentMarking::Run(JobDelegate* delegate,
 
   {
     TimedScope scope(&time_ms);
+    std::optional<ActiveWorkers::Scope> worker_scope;
+    if (!is_joining_thread) {
+      worker_scope.emplace(active_workers_);
+    }
 
     {
       Ephemeron ephemeron;
