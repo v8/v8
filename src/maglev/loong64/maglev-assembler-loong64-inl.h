@@ -1923,7 +1923,9 @@ inline Condition MaglevAssembler::FunctionEntryStackCheck(
     int stack_check_offset) {
   TemporaryRegisterScope temps(this);
   Register stack_cmp_reg = sp;
-  if (stack_check_offset > kStackLimitSlackForDeoptimizationInBytes) {
+  const bool has_offset =
+      stack_check_offset > kStackLimitSlackForDeoptimizationInBytes;
+  if (has_offset) {
     stack_cmp_reg = temps.AcquireScratch();
     Sub_d(stack_cmp_reg, sp, Operand(stack_check_offset));
   }
@@ -1935,6 +1937,13 @@ inline Condition MaglevAssembler::FunctionEntryStackCheck(
   //     0 - we're Ok
   //     1 - stack will be overflown
   sltu(flags_reg, stack_cmp_reg, interrupt_stack_limit);
+  if (has_offset) {
+    // A negative difference means the subtraction underflowed, in which case
+    // the stack check has to fail as well (the wrapped value would compare as
+    // having room). stack_cmp_reg is dead now.
+    Slt(stack_cmp_reg, stack_cmp_reg, zero_reg);
+    or_(flags_reg, flags_reg, stack_cmp_reg);
+  }
   return kZero;
 }
 

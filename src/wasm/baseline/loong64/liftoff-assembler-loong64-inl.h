@@ -337,15 +337,20 @@ void LiftoffAssembler::PatchPrepareStackFrame(
   patching_assembler.b(imm32 >> 2);
 
   // If the frame is bigger than the stack, we throw the stack overflow
-  // exception unconditionally. Thereby we can avoid the integer overflow
-  // check in the condition code.
+  // exception unconditionally.
   RecordComment("OOL: stack check for large frame");
   Label continuation;
   if (max_stack_space < v8_flags.stack_size * 1024) {
-    Register stack_limit = kScratchReg;
+    UseScratchRegisterScope temps(this);
+    Register stack_limit = temps.Acquire();
     LoadStackLimit(stack_limit, StackLimitKind::kRealStackLimit);
     Add_d(stack_limit, stack_limit, Operand(max_stack_space));
+    // A carry means that stack_limit + max_stack_space wrapped: skip the
+    // comparison and fall through to the stack overflow path.
+    Label carry;
+    Branch(&carry, ult, stack_limit, Operand(max_stack_space));
     Branch(&continuation, uge, sp, Operand(stack_limit));
+    bind(&carry);
   }
 
   if (v8_flags.wasm_growable_stacks) {

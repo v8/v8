@@ -4643,6 +4643,13 @@ void AssembleBranchToLabels(CodeGenerator* gen, MacroAssembler* masm,
     if (gen->ShouldApplyOffsetToStackCheck(instr, &offset)) {
       lhs_register = i.TempRegister(1);
       __ Sub_d(lhs_register, sp, offset);
+      // A negative difference means the subtraction underflowed: mask the
+      // result to zero so that the unsigned comparison reports the overflow
+      // instead of the wrapped value.
+      UseScratchRegisterScope temps(masm);
+      Register borrow = temps.Acquire();
+      __ Slt(borrow, lhs_register, zero_reg);
+      __ masknez(lhs_register, lhs_register, borrow);
     }
     __ Branch(tlabel, cc, lhs_register, Operand(i.InputRegister(0)));
   } else if (instr->arch_opcode() == kLoong64Float32Cmp ||
@@ -4810,6 +4817,13 @@ void CodeGenerator::AssembleArchBoolean(Instruction* instr,
     if (ShouldApplyOffsetToStackCheck(instr, &offset)) {
       lhs_register = i.TempRegister(1);
       __ Sub_d(lhs_register, sp, offset);
+      // A negative difference means the subtraction underflowed: mask the
+      // result to zero so that the unsigned comparison reports the overflow
+      // instead of the wrapped value.
+      UseScratchRegisterScope temps(masm());
+      Register borrow = temps.Acquire();
+      __ Slt(borrow, lhs_register, zero_reg);
+      __ masknez(lhs_register, lhs_register, borrow);
     }
     __ sltu(i.OutputRegister(), i.InputRegister(0), lhs_register);
     if (cc == ls) {
@@ -4910,6 +4924,13 @@ void CodeGenerator::AssembleArchSelect(Instruction* instr,
       if (ShouldApplyOffsetToStackCheck(instr, &offset)) {
         left = i.TempRegister(1);
         __ Sub_d(left, sp, offset);
+        // A negative difference means the subtraction underflowed: mask the
+        // result to zero so that the unsigned comparison reports the overflow
+        // instead of the wrapped value.
+        UseScratchRegisterScope temps(masm());
+        Register borrow = temps.Acquire();
+        __ Slt(borrow, left, zero_reg);
+        __ masknez(left, left, borrow);
       }
     } else {
       DCHECK_GE(instr->InputCount(), 4);
@@ -5166,16 +5187,22 @@ void CodeGenerator::AssembleConstructFrame() {
     Label done;
 
     // If the frame is bigger than the stack, we throw the stack overflow
-    // exception unconditionally. Thereby we can avoid the integer overflow
-    // check in the condition code.
+    // exception unconditionally.
     if (stack_space < static_cast<size_t>(v8_flags.stack_size) * KB) {
       UseScratchRegisterScope temps(masm());
       Register stack_limit = temps.Acquire();
       __ LoadStackLimit(stack_limit, StackLimitKind::kRealStackLimit);
       if (stack_space > 0) {
         __ Add_d(stack_limit, stack_limit, Operand(stack_space));
+        // A carry means that stack_limit + stack_space wrapped: skip the
+        // comparison and fall through to the overflow handler.
+        Label carry;
+        __ Branch(&carry, ult, stack_limit, Operand(stack_space));
+        __ Branch(&done, uge, sp, Operand(stack_limit));
+        __ bind(&carry);
+      } else {
+        __ Branch(&done, uge, sp, Operand(stack_limit));
       }
-      __ Branch(&done, uge, sp, Operand(stack_limit));
     }
 
     if (is_js_to_wasm) {

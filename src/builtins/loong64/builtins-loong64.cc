@@ -1082,6 +1082,9 @@ void Builtins::Generate_BaselineOutOfLinePrologue(MacroAssembler* masm) {
     // limit or tighter. By ensuring we have space until that limit after
     // building the frame we can quickly precheck both at once.
     UseScratchRegisterScope temps(masm);
+    // If sp is below frame_size, sp - frame_size would underflow and would
+    // then compare as having room: take the stack guard in that case.
+    __ Branch(&call_stack_guard, ult, sp, Operand(frame_size));
     Register sp_minus_frame_size = temps.Acquire();
     __ Sub_d(sp_minus_frame_size, sp, frame_size);
     Register interrupt_limit = temps.Acquire();
@@ -1295,6 +1298,9 @@ void Builtins::Generate_InterpreterEntryTrampoline(
     __ Alsl_d(a7, a7, a5, kSystemPointerSizeLog2);
 
     // Do a stack check to ensure we don't go over the limit.
+    // If sp is below frame_size + arguments, that subtraction would underflow
+    // and would then compare as having room: take the overflow path instead.
+    __ Branch(&stack_overflow, ult, sp, Operand(a7));
     __ Sub_d(a6, sp, Operand(a7));
     __ LoadStackLimit(a2, StackLimitKind::kRealStackLimit);
     __ Branch(&stack_overflow, lo, a6, Operand(a2));
@@ -4245,11 +4251,9 @@ void JSToWasmWrapperHelper(MacroAssembler* masm, wasm::Promise mode) {
       __ Sub_d(total_space, total_space, Operand(stack_params_offset));
       __ Add_d(total_space, total_space, return_space);
 
-      // Compare sp - total_space with the real stack limit.
-      // Note: sp - total_space will not underflow because sp is a valid stack
-      // pointer (far above 0) and total_space is bounded by Wasm limits (~tens
-      // of KiB). Thus, the unsigned comparison against the real stack limit is
-      // safe.
+      // Compare sp - total_space with the real stack limit. If the subtraction
+      // would underflow it would compare as having room, so check that first.
+      __ Branch(&stack_overflow, ult, sp, Operand(total_space));
       Register hypothetical_sp = total_space;
       __ Sub_d(hypothetical_sp, sp, total_space);
 

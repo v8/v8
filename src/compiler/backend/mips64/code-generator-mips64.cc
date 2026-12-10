@@ -4063,6 +4063,13 @@ void AssembleBranchToLabels(CodeGenerator* gen, MacroAssembler* masm,
     if (gen->ShouldApplyOffsetToStackCheck(instr, &offset)) {
       lhs_register = i.TempRegister(1);
       __ Dsubu(lhs_register, sp, offset);
+      // A negative difference means the subtraction underflowed: move zero
+      // into the result so that the unsigned comparison reports the overflow
+      // instead of the wrapped value.
+      UseScratchRegisterScope temps(masm);
+      Register borrow = temps.Acquire();
+      __ Slt(borrow, lhs_register, zero_reg);
+      __ Movn(lhs_register, zero_reg, borrow);
     }
     __ Branch(tlabel, cc, lhs_register, Operand(i.InputRegister(0)));
   } else if (instr->arch_opcode() == kMips64CmpS ||
@@ -4190,6 +4197,13 @@ void CodeGenerator::AssembleArchBoolean(Instruction* instr,
     if (ShouldApplyOffsetToStackCheck(instr, &offset)) {
       lhs_register = i.TempRegister(1);
       __ Dsubu(lhs_register, sp, offset);
+      // A negative difference means the subtraction underflowed: move zero
+      // into the result so that the unsigned comparison reports the overflow
+      // instead of the wrapped value.
+      UseScratchRegisterScope temps(masm());
+      Register borrow = temps.Acquire();
+      __ Slt(borrow, lhs_register, zero_reg);
+      __ Movn(lhs_register, zero_reg, borrow);
     }
     __ sltu(i.OutputRegister(), i.InputRegister(0), lhs_register);
     if (cc == ls) {
@@ -4359,15 +4373,21 @@ void CodeGenerator::AssembleConstructFrame() {
     Label done;
 
     // If the frame is bigger than the stack, we throw the stack overflow
-    // exception unconditionally. Thereby we can avoid the integer overflow
-    // check in the condition code.
+    // exception unconditionally.
     if (stack_space < static_cast<size_t>(v8_flags.stack_size) * KB) {
       __ LoadStackLimit(kScratchReg,
                         MacroAssembler::StackLimitKind::kRealStackLimit);
       if (stack_space > 0) {
         __ Daddu(kScratchReg, kScratchReg, Operand(stack_space));
+        // A carry means that their sum wrapped: skip the comparison and fall
+        // through to the overflow handler.
+        Label carry;
+        __ Branch(&carry, lo, kScratchReg, Operand(stack_space));
+        __ Branch(&done, uge, sp, Operand(kScratchReg));
+        __ bind(&carry);
+      } else {
+        __ Branch(&done, uge, sp, Operand(kScratchReg));
       }
-      __ Branch(&done, uge, sp, Operand(kScratchReg));
     }
 
     if (is_js_to_wasm) {

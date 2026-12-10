@@ -1041,6 +1041,9 @@ void Builtins::Generate_BaselineOutOfLinePrologue(MacroAssembler* masm) {
     // limit or tighter. By ensuring we have space until that limit after
     // building the frame we can quickly precheck both at once.
     UseScratchRegisterScope temps(masm);
+    // If sp is below frame_size, sp - frame_size would underflow and would
+    // then compare as having room: take the stack guard in that case.
+    __ Branch(&call_stack_guard, lo, sp, Operand(frame_size));
     Register sp_minus_frame_size = temps.Acquire();
     __ Dsubu(sp_minus_frame_size, sp, frame_size);
     Register interrupt_limit = temps.Acquire();
@@ -1233,6 +1236,9 @@ void Builtins::Generate_InterpreterEntryTrampoline(
     __ Dlsa(a7, a5, a7, kSystemPointerSizeLog2);
 
     // Do a stack check to ensure we don't go over the limit.
+    // If sp is below frame_size + arguments, that subtraction would underflow
+    // and would then compare as having room: take the overflow path instead.
+    __ Branch(&stack_overflow, lo, sp, Operand(a7));
     __ Dsubu(a6, sp, Operand(a7));
     __ LoadStackLimit(a2, MacroAssembler::StackLimitKind::kRealStackLimit);
     __ Branch(&stack_overflow, lo, a6, Operand(a2));
