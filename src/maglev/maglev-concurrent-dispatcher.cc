@@ -187,7 +187,6 @@ CompilationJob::Status MaglevCompilationJob::FinalizeJobImpl(Isolate* isolate) {
     info()->toplevel_function()->shared()->set_cached_tiering_decision(
         CachedTieringDecision::kNormal);
   }
-  info()->set_code(code);
   if (v8_flags.maglev_build_code_on_background) {
     RegisterWeakObjectsInOptimizedCode(
         isolate, info()->broker()->target_native_context().object(), code,
@@ -199,6 +198,15 @@ CompilationJob::Status MaglevCompilationJob::FinalizeJobImpl(Isolate* isolate) {
         isolate, info()->broker()->target_native_context().object(), code,
         base::VectorOf(maps));
   }
+  // A GC while awaiting finalization, or during Commit or
+  // RegisterWeakObjectsInOptimizedCode, may have marked the Code for
+  // deoptimization and cleared its embedded objects.
+  if (code->marked_for_deoptimization()) {
+    EndPhaseKind();
+    bailout_reason_ = BailoutReason::kBailedOutDueToDependencyChange;
+    return CompilationJob::FAILED;
+  }
+  info()->set_code(code);
   EndPhaseKind();
   return CompilationJob::SUCCEEDED;
 }

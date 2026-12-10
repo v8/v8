@@ -397,6 +397,7 @@ void FeedbackVector::set_tiering_in_progress(bool in_progress) {
 void FeedbackVector::SetOptimizedOsrCode(Isolate* isolate, FeedbackSlot slot,
                                          Tagged<Code> code) {
   DCHECK(CodeKindIsOptimizedJSFunction(code->kind()));
+  DCHECK(!code->marked_for_deoptimization());
   DCHECK(!slot.IsInvalid());
 
   // The synchronization mechanism to use here depends on the slot size:

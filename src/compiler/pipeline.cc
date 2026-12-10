@@ -930,8 +930,14 @@ PipelineCompilationJob::Status PipelineCompilationJob::FinalizeJobImpl(
   if (!turboshaft_pipeline.CommitDependencies(code)) {
     return RetryOptimization(BailoutReason::kBailedOutDueToDependencyChange);
   }
-  compilation_info()->SetCode(code);
   RegisterWeakObjectsInOptimizedCode(isolate, context, code, maps);
+  // A GC while awaiting finalization, or during CommitDependencies or
+  // RegisterWeakObjectsInOptimizedCode, may have marked the Code for
+  // deoptimization and cleared its embedded objects.
+  if (code->marked_for_deoptimization()) {
+    return RetryOptimization(BailoutReason::kBailedOutDueToDependencyChange);
+  }
+  compilation_info()->SetCode(code);
   return SUCCEEDED;
 }
 
@@ -3306,7 +3312,8 @@ MaybeHandle<Code> Pipeline::GenerateCodeForTesting(
 
     Handle<Code> code;
     if (turboshaft_pipeline.FinalizeCode().ToHandle(&code) &&
-        turboshaft_pipeline.CommitDependencies(code)) {
+        turboshaft_pipeline.CommitDependencies(code) &&
+        !code->marked_for_deoptimization()) {
       return code;
     }
     return {};
@@ -3475,7 +3482,7 @@ MaybeHandle<Code> Pipeline::GenerateTurboshaftCodeForTesting(
 
   Handle<Code> code;
   if (pipeline.GenerateCode(call_descriptor).ToHandle(&code) &&
-      pipeline.CommitDependencies(code)) {
+      pipeline.CommitDependencies(code) && !code->marked_for_deoptimization()) {
     return code;
   }
   return {};

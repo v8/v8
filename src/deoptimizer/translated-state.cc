@@ -331,7 +331,7 @@ void DeoptimizationFrameTranslationPrintSingleOpcode(
     case TranslationOpcode::LITERAL: {
       DCHECK_EQ(TranslationOpcodeOperandCount(opcode), 1);
       int literal_index = iterator.NextOperand();
-      Tagged<Object> literal_value = literal_array->get(literal_index);
+      Tagged<MaybeObject> literal_value = literal_array->get_raw(literal_index);
       os << "{literal_id=" << literal_index << " (" << Brief(literal_value)
          << ")}";
       break;

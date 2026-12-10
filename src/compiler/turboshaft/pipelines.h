@@ -540,7 +540,6 @@ class V8_EXPORT_PRIVATE Pipeline {
       return maybe_code;
     }
 
-    data_->info()->SetCode(code);
     PrintCode(data_->isolate(), code, data_->info());
 
     // Functions with many inline candidates are sensitive to correct call

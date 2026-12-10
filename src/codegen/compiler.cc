@@ -1037,21 +1037,26 @@ bool CompileTurbofan_NotConcurrent(Isolate* isolate,
   }
 
   // Success!
-  job->RecordCompilationStats(ConcurrencyMode::kSynchronous, isolate);
-  DCHECK(!isolate->has_exception());
-  if (V8_LIKELY(!compilation_info->discard_result_for_testing())) {
-    if (job->compilation_info()->is_osr()) {
-      OptimizedOSRCodeCache::Insert(
-          isolate, *compilation_info->closure(), compilation_info->osr_offset(),
-          *compilation_info->code(),
-          compilation_info->function_context_specializing());
-    } else {
-      if (!compilation_info->function_context_specializing()) {
-        compilation_info->shared_info()
-            ->set_function_context_independent_compiled(true);
+  {
+    // Disallow GC until the finalized code is installed so a GC cannot
+    // deoptimize and clear it before linking into JSDispatchTable or OSR cache.
+    DisallowGarbageCollection no_gc;
+    job->RecordCompilationStats(ConcurrencyMode::kSynchronous, isolate);
+    DCHECK(!isolate->has_exception());
+    if (V8_LIKELY(!compilation_info->discard_result_for_testing())) {
+      if (job->compilation_info()->is_osr()) {
+        OptimizedOSRCodeCache::Insert(
+            isolate, *compilation_info->closure(),
+            compilation_info->osr_offset(), *compilation_info->code(),
+            compilation_info->function_context_specializing());
+      } else {
+        if (!compilation_info->function_context_specializing()) {
+          compilation_info->shared_info()
+              ->set_function_context_independent_compiled(true);
+        }
+        compilation_info->closure()->UpdateOptimizedCode(
+            isolate, *compilation_info->code());
       }
-      compilation_info->closure()->UpdateOptimizedCode(
-          isolate, *compilation_info->code());
     }
   }
   job->RecordFunctionCompilation(LogEventListener::CodeTag::kFunction, isolate);
@@ -4955,28 +4960,35 @@ void Compiler::FinalizeTurbofanCompilationJob(TurbofanCompilationJob* job,
     if (shared->optimization_disabled(CodeKind::TURBOFAN_JS)) {
       job->RetryOptimization(shared->disabled_optimization_reason());
     } else if (job->FinalizeJob(isolate) == CompilationJob::SUCCEEDED) {
-      job->RecordCompilationStats(ConcurrencyMode::kConcurrent, isolate);
-      job->RecordFunctionCompilation(LogEventListener::CodeTag::kFunction,
-                                     isolate);
-      if (V8_LIKELY(use_result)) {
-        function->SetTieringInProgress(isolate, false,
-                                       job->compilation_info()->osr_offset());
-        if (IsOSR(osr_offset)) {
-          OptimizedOSRCodeCache::Insert(
-              isolate, *compilation_info->closure(),
-              compilation_info->osr_offset(), *compilation_info->code(),
-              compilation_info->function_context_specializing());
-        } else if (!compilation_info->function_context_specializing()) {
-          shared->set_function_context_independent_compiled(true);
-        }
-        CompilerTracer::TraceCompletedJob(isolate, compilation_info);
-        if (IsOSR(osr_offset)) {
-          CompilerTracer::TraceOptimizeOSRFinished(isolate, function,
-                                                   osr_offset);
-        } else {
-          function->UpdateOptimizedCode(isolate, *compilation_info->code());
+      {
+        DisallowGarbageCollection no_gc;
+        job->RecordCompilationStats(ConcurrencyMode::kConcurrent, isolate);
+        if (V8_LIKELY(use_result)) {
+          function->SetTieringInProgress(isolate, false,
+                                         job->compilation_info()->osr_offset());
+          if (IsOSR(osr_offset)) {
+            OptimizedOSRCodeCache::Insert(
+                isolate, *compilation_info->closure(),
+                compilation_info->osr_offset(), *compilation_info->code(),
+                compilation_info->function_context_specializing());
+          } else if (!compilation_info->function_context_specializing()) {
+            shared->set_function_context_independent_compiled(true);
+          }
+          CompilerTracer::TraceCompletedJob(isolate, compilation_info);
+          if (IsOSR(osr_offset)) {
+            CompilerTracer::TraceOptimizeOSRFinished(isolate, function,
+                                                     osr_offset);
+          } else {
+            function->UpdateOptimizedCode(isolate, *compilation_info->code());
+          }
         }
       }
+      // RecordFunctionCompilation may allocate and trigger GC, so it must run
+      // after installing the code (matching CompileTurbofan_NotConcurrent and
+      // FinalizeMaglevCompilationJob) so a GC cannot deoptimize and clear the
+      // code before it is linked into the JSDispatchTable or OSR cache.
+      job->RecordFunctionCompilation(LogEventListener::CodeTag::kFunction,
+                                     isolate);
       return;
     }
   }
@@ -5039,26 +5051,30 @@ void Compiler::FinalizeMaglevCompilationJob(maglev::MaglevCompilationJob* job,
 
   if (status == CompilationJob::SUCCEEDED) {
     DirectHandle<SharedFunctionInfo> shared(function->shared(), isolate);
-    if (shared->HasBreakInfo(isolate) ||
-        (IsOSR(osr_offset) && HasInstrumentedBytecodeArray(isolate, *shared))) {
-      DisposeMaglevCompilationJob(job, isolate);
-      return;
-    }
-
-    // Note the finalized InstructionStream object has already been installed on
-    // the function by MaglevCompilationJob::FinalizeJobImpl.
-
     DirectHandle<Code> code = job->code().ToHandleChecked();
-    if (!job->is_osr()) {
-      job->function()->UpdateOptimizedCode(isolate, *code);
-    }
+    {
+      // Disallow GC until the finalized code is installed so a GC cannot
+      // deoptimize and clear it before linking into JSDispatchTable or OSR
+      // cache.
+      DisallowGarbageCollection no_gc;
+      if (shared->HasBreakInfo(isolate) ||
+          (IsOSR(osr_offset) &&
+           HasInstrumentedBytecodeArray(isolate, *shared))) {
+        DisposeMaglevCompilationJob(job, isolate);
+        return;
+      }
 
-    DCHECK(code->is_maglevved());
-    if (IsOSR(osr_offset)) {
-      OptimizedOSRCodeCache::Insert(isolate, *function, osr_offset, *code,
-                                    job->specialize_to_function_context());
-    } else if (!job->specialize_to_function_context()) {
-      shared->set_function_context_independent_compiled(true);
+      if (!job->is_osr()) {
+        job->function()->UpdateOptimizedCode(isolate, *code);
+      }
+
+      DCHECK(code->is_maglevved());
+      if (IsOSR(osr_offset)) {
+        OptimizedOSRCodeCache::Insert(isolate, *function, osr_offset, *code,
+                                      job->specialize_to_function_context());
+      } else if (!job->specialize_to_function_context()) {
+        shared->set_function_context_independent_compiled(true);
+      }
     }
 
     RecordMaglevFunctionCompilation(isolate, function,

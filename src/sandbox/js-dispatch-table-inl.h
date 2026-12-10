@@ -166,6 +166,7 @@ void JSDispatchTable::SetCodeAndEntrypointNoWriteBarrier(
     Isolate* isolate) {
   DCHECK_NE(new_entrypoint, kNullAddress);
   SBXCHECK(IsCompatibleCode(new_code, GetParameterCount(handle)));
+  SBXCHECK(!new_code->marked_for_deoptimization());
 
   // The object should be in old space to avoid creating old-to-new references.
   DCHECK(!HeapLayout::InYoungGeneration(new_code));
@@ -238,6 +239,7 @@ std::optional<JSDispatchHandle> JSDispatchTable::TryAllocateAndInitializeEntry(
   DCHECK(!new_code->is_disabled_builtin());
   DCHECK_NE(new_code->instruction_start(), kNullAddress);
   SBXCHECK(IsCompatibleCode(new_code, parameter_count));
+  SBXCHECK(!new_code->marked_for_deoptimization());
 
 #ifdef V8_ENABLE_GENERATED_CODE_VALIDATOR
   CHECK(GeneratedCodeValidator::IsValidated(new_code));

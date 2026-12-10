@@ -127,6 +127,7 @@ void JSFunction::UpdateOptimizedCode(Isolate* isolate, Tagged<Code> code,
                                      WriteBarrierMode mode) {
   DisallowGarbageCollection no_gc;
   DCHECK(code->is_optimized_code());
+  DCHECK(!code->marked_for_deoptimization());
   if (code->is_context_specialized()) {
     // We can only set context-specialized code for single-closure cells.
     if (raw_feedback_cell()->map() !=
