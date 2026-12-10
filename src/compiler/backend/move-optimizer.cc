@@ -37,9 +37,23 @@ class OperandSet {
     buffer->clear();
   }
 
-  void InsertOp(const InstructionOperand& op) { set_->push_back(op); }
+  void InsertOp(const InstructionOperand& op) {
+    has_complex_aliasing_ |= op.HasComplexAliasing();
+    set_->push_back(op);
+  }
 
   bool ContainsOpOrAlias(const InstructionOperand& op) const {
+    if (set_->empty()) return false;
+    // Keep this loop separate from InterferesWith: its out-of-line call to
+    // InterferesWithSlow stops Clang from hoisting op canonicalization, and
+    // checking has_complex_aliasing_ once skips per-element checks.
+    if (V8_LIKELY(!has_complex_aliasing_ && !op.HasComplexAliasing())) {
+      for (const InstructionOperand& elem : *set_) {
+        DCHECK(!elem.HasComplexAliasing());
+        if (elem.EqualsCanonicalized(op)) return true;
+      }
+      return false;
+    }
     for (const InstructionOperand& elem : *set_) {
       if (elem.InterferesWith(op)) return true;
     }
@@ -48,6 +62,7 @@ class OperandSet {
 
  private:
   ZoneVector<InstructionOperand>* set_;
+  bool has_complex_aliasing_ = false;
 };
 
 int FindFirstNonEmptySlot(const Instruction* instr) {
