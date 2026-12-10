@@ -1113,11 +1113,12 @@ class MergeDeserializedCodeTest : public DeserializeTest {
     CHECK_EQ(RunGlobalFunc("lazy"), v8::Integer::New(isolate(), 42));
   }
 
-  void FlushWithMajorGC(i::Isolate* i_isolate) {
+  void FlushWithMajorGC(i::Isolate* i_isolate, int gc_count = 2) {
     i::DisableConservativeStackScanningScopeForTesting no_css_scope(
         i_isolate->heap());
-    InvokeMajorGC(i_isolate);
-    InvokeMajorGC(i_isolate);
+    for (int i = 0; i < gc_count; ++i) {
+      InvokeMajorGC(i_isolate);
+    }
   }
 
   Local<Value> Eval(const char* src) {
@@ -1165,6 +1166,7 @@ class MergeDeserializedCodeTest : public DeserializeTest {
     merge_thread.Join();
     return task;
   }
+  void RunConcurrentFailedToplevelCompileTest(bool flush_code_cache);
 };
 
 TEST_F(MergeDeserializedCodeTest, NoMergeWhenAlreadyCompiled) {
@@ -4121,6 +4123,268 @@ TEST_F(MergeDeserializedCodeTest, ConcurrentBrokerReadsDuringCopyFrom) {
     CHECK(!merged->Run(context()).IsEmpty());
     CHECK_EQ(3, Eval("g(1, 2)")->Int32Value(context()).FromJust());
   }
+}
+
+namespace {
+
+constexpr char kTopLevelLexicalAndEvalSource[] =
+    "let top_let = 0;\n"
+    "const top_const = 20;\n"
+    "if (globalThis.run_eval) {\n"
+    "  eval('var direct_eval_var = 5;');\n"
+    "  (0, eval)('var indirect_eval_var = 17;');\n"
+    "}\n"
+    "globalThis.keep_fn = function() { return top_let + top_const; };\n";
+
+void TriggerFailedMainThreadToplevelCompile(
+    Isolate* isolate, Local<Context> context, Local<String> source_str,
+    const ScriptOrigin& origin,
+    i::IndirectHandle<i::WeakFixedArray> script_holder) {
+  {
+    i::DisallowGarbageCollection no_gc;
+    i::Tagged<i::Script> cached_script =
+        i::Cast<i::Script>(script_holder->get(0).GetHeapObjectAssumeWeak());
+    CHECK(!cached_script->infos()->get(i::kFunctionLiteralIdTopLevel).IsWeak());
+  }
+
+  {
+    // Force BytecodeGenerator to fail with stack overflow after
+    // GetOrCreateTopLevelSharedFunctionInfo has already published an uncompiled
+    // SFI without a ScopeInfo into cached_script->infos()[0].
+    FLAG_VALUE_SCOPE(stress_lazy_compilation, 1);
+    v8::HandleScope handle_scope(isolate);
+    v8::TryCatch try_catch(isolate);
+    ScriptOrigin compile_origin = origin;
+    MaybeLocal<Script> maybe_script =
+        Script::Compile(context, source_str, &compile_origin);
+    CHECK(maybe_script.IsEmpty());
+    CHECK(try_catch.HasCaught());
+  }
+
+  i::DisallowGarbageCollection no_gc;
+  i::Tagged<i::Script> cached_script =
+      i::Cast<i::Script>(script_holder->get(0).GetHeapObjectAssumeWeak());
+  i::Tagged<i::MaybeObject> maybe_toplevel =
+      cached_script->infos()->get(i::kFunctionLiteralIdTopLevel);
+  CHECK(maybe_toplevel.IsWeak());
+  i::Tagged<i::SharedFunctionInfo> toplevel_sfi =
+      i::Cast<i::SharedFunctionInfo>(maybe_toplevel.GetHeapObjectAssumeWeak());
+  CHECK(!toplevel_sfi->is_compiled());
+  CHECK(!toplevel_sfi->HasScopeInfo());
+}
+
+}  // namespace
+
+void MergeDeserializedCodeTest::RunConcurrentFailedToplevelCompileTest(
+    bool flush_code_cache) {
+  FLAG_VALUE_SCOPE(concurrent_cache_deserialization, true);
+  FLAG_VALUE_SCOPE(merge_background_deserialized_script_with_compilation_cache,
+                   true);
+  FLAG_VALUE_SCOPE(verify_code_merge, true);
+  FLAG_VALUE_SCOPE(stress_background_compile, false);
+  FLAG_VALUE_SCOPE(stress_flush_code, false);
+  FLAG_VALUE_SCOPE(flush_bytecode, true);
+  FLAG_VALUE_SCOPE(flush_baseline_code, true);
+
+  std::unique_ptr<v8::ScriptCompiler::CachedData> cached_data;
+  IsolateAndContextScope scope(this);
+  i::Isolate* i_isolate = reinterpret_cast<i::Isolate*>(isolate());
+  PersistentScriptOrigin default_origin(
+      isolate(),
+      NewString(flush_code_cache ? "http://example.com/merge-flushed.js"
+                                 : "http://example.com/merge-incomplete.js"));
+  i::IndirectHandle<i::WeakFixedArray> script_holder =
+      i_isolate->factory()->NewWeakFixedArray(1);
+
+  {
+    v8::HandleScope handle_scope(isolate());
+    ScriptOrigin origin = default_origin.AsScriptOrigin();
+    Local<Script> script =
+        Script::Compile(context(), NewString(kTopLevelLexicalAndEvalSource),
+                        &origin)
+            .ToLocalChecked();
+    ASSERT_FALSE(script->Run(context()).IsEmpty());
+    if (flush_code_cache) {
+      i::DirectHandle<i::SharedFunctionInfo> toplevel_sfi(
+          GetSharedFunctionInfo(script), i_isolate);
+      script_holder->set(0, MakeWeak(toplevel_sfi->script()));
+      i::SharedFunctionInfo::DiscardCompiled(i_isolate, toplevel_sfi);
+      ASSERT_FALSE(toplevel_sfi->is_compiled());
+      ASSERT_TRUE(toplevel_sfi->HasScopeInfo());
+      cached_data.reset(
+          ScriptCompiler::CreateCodeCache(script->GetUnboundScript()));
+    } else {
+      EXPECT_EQ(20, RunGlobalFunc("keep_fn")->Int32Value(context()).FromJust());
+      cached_data.reset(
+          ScriptCompiler::CreateCodeCache(script->GetUnboundScript()));
+      i::DisallowGarbageCollection no_gc;
+      i::Tagged<i::SharedFunctionInfo> sfi = GetSharedFunctionInfo(script);
+      script_holder->set(0, MakeWeak(sfi->script()));
+      i::SharedFunctionInfo::EnsureOldForTesting(sfi);
+    }
+  }
+
+  FlushWithMajorGC(i_isolate, 3);
+  {
+    i::DisallowGarbageCollection no_gc;
+    ASSERT_TRUE(script_holder->get(0).IsWeak());
+    ASSERT_FALSE(
+        i::Cast<i::Script>(script_holder->get(0).GetHeapObjectAssumeWeak())
+            ->infos()
+            ->get(i::kFunctionLiteralIdTopLevel)
+            .IsWeak());
+  }
+
+  auto task =
+      StartMergeTask(kTopLevelLexicalAndEvalSource,
+                     default_origin.AsScriptOrigin(), cached_data.get());
+
+  TriggerFailedMainThreadToplevelCompile(
+      isolate(), context(), NewString(kTopLevelLexicalAndEvalSource),
+      default_origin.AsScriptOrigin(), script_holder);
+
+  i::IndirectHandle<i::SharedFunctionInfo> failed_toplevel_sfi(
+      i::Cast<i::SharedFunctionInfo>(
+          i::Cast<i::Script>(script_holder->get(0).GetHeapObjectAssumeWeak())
+              ->infos()
+              ->get(i::kFunctionLiteralIdTopLevel)
+              .GetHeapObjectAssumeWeak()),
+      i_isolate);
+
+  Local<Context> second_context = Context::New(isolate());
+  Context::Scope second_context_scope(second_context);
+  ASSERT_TRUE(second_context->Global()
+                  ->Set(second_context, NewString("run_eval"),
+                        v8::Boolean::New(isolate(), true))
+                  .FromJust());
+  ScriptCompiler::Source source(NewString(kTopLevelLexicalAndEvalSource),
+                                default_origin.AsScriptOrigin(),
+                                cached_data.release(), task.release());
+  Local<Script> result_script;
+  if (flush_code_cache) {
+    result_script = ScriptCompiler::Compile(second_context, &source,
+                                            ScriptCompiler::kConsumeCodeCache)
+                        .ToLocalChecked();
+  } else {
+    // Force any main-thread bytecode generation to fail so this test proves
+    // CompleteMergeInForeground copied the deserialized compiled data directly
+    // onto failed_toplevel_sfi.
+    FLAG_VALUE_SCOPE(stress_lazy_compilation, 1);
+    result_script = ScriptCompiler::Compile(second_context, &source,
+                                            ScriptCompiler::kConsumeCodeCache)
+                        .ToLocalChecked();
+  }
+  EXPECT_FALSE(source.GetCachedData()->rejected);
+  {
+    i::DisallowGarbageCollection no_gc;
+    i::Tagged<i::SharedFunctionInfo> result_sfi =
+        GetSharedFunctionInfo(result_script);
+    EXPECT_EQ(*failed_toplevel_sfi, result_sfi);
+    ASSERT_TRUE(result_sfi->is_compiled());
+    ASSERT_TRUE(result_sfi->HasScopeInfo());
+    EXPECT_EQ(
+        i::Cast<i::Script>(script_holder->get(0).GetHeapObjectAssumeWeak()),
+        result_sfi->script());
+  }
+
+  ASSERT_FALSE(result_script->Run(second_context).IsEmpty());
+  Local<Value> sum =
+      Script::Compile(second_context,
+                      NewString("top_let + top_const + direct_eval_var + "
+                                "indirect_eval_var"))
+          .ToLocalChecked()
+          ->Run(second_context)
+          .ToLocalChecked();
+  EXPECT_EQ(42, sum->Int32Value(second_context).FromJust());
+}
+
+// Regression test for crbug.com/589215594: an interleaved failed main-thread
+// CompileToplevel publishes an uncompiled, ScopeInfo-less top-level SFI into
+// the cached Script between BeginMergeInBackground and
+// CompleteMergeInForeground. Foreground merge must copy the deserialized
+// compiled data and ScopeInfo onto that SFI instead of returning it uncompiled.
+TEST_F(MergeDeserializedCodeTest,
+       ConcurrentFailedToplevelCompileBeforeForegroundMerge) {
+  RunConcurrentFailedToplevelCompileTest(/*flush_code_cache=*/false);
+}
+
+// Same interleaving as above, but with a code cache whose top-level SFI was
+// flushed before serialization. CompleteMergeInForeground cannot copy bytecode
+// from the uncompiled deserialized SFI, so GetSharedFunctionInfoForScriptImpl
+// must fall through to compile on the cached Script instead of returning the
+// uncompiled, ScopeInfo-less SFI.
+TEST_F(MergeDeserializedCodeTest,
+       ConcurrentFailedToplevelCompileWithFlushedCodeCache) {
+  RunConcurrentFailedToplevelCompileTest(/*flush_code_cache=*/true);
+}
+
+// Consuming a wrapped-function code cache whose bytecode was flushed must fall
+// through to compile rather than hitting
+// DCHECK(is_compiled_scope.is_compiled()) in Compiler::GetWrappedFunction.
+TEST_F(MergeDeserializedCodeTest, CompileFunctionWithFlushedCodeCache) {
+  FLAG_VALUE_SCOPE(stress_background_compile, false);
+  FLAG_VALUE_SCOPE(stress_flush_code, false);
+  FLAG_VALUE_SCOPE(flush_bytecode, true);
+  FLAG_VALUE_SCOPE(flush_baseline_code, true);
+  std::unique_ptr<v8::ScriptCompiler::CachedData> cached_data;
+  IsolateAndContextScope scope(this);
+  i::Isolate* i_isolate = reinterpret_cast<i::Isolate*>(isolate());
+  PersistentScriptOrigin default_origin(
+      isolate(), NewString("http://example.com/wrapped-flushed.js"));
+
+  Global<Function> global_fn;
+  {
+    v8::HandleScope handle_scope(isolate());
+    Local<String> arg = NewString("x");
+    Local<Object> ext = Object::New(isolate());
+    ASSERT_TRUE(
+        ext->Set(context(), NewString("ext_val"), Integer::New(isolate(), 40))
+            .FromJust());
+    ScriptCompiler::Source fn_source(NewString("return x + ext_val;"),
+                                     default_origin.AsScriptOrigin());
+    Local<Function> fn =
+        ScriptCompiler::CompileFunction(context(), &fn_source, 1, &arg, 1, &ext,
+                                        ScriptCompiler::kNoCompileOptions)
+            .ToLocalChecked();
+    global_fn.Reset(isolate(), fn);
+    i::SharedFunctionInfo::EnsureOldForTesting(GetSharedFunctionInfo(fn));
+  }
+
+  i_isolate->compilation_cache()->Clear();
+  {
+    i::DisableConservativeStackScanningScopeForTesting no_css_scope(
+        i_isolate->heap());
+    InvokeMajorGC(i_isolate);
+    InvokeMajorGC(i_isolate);
+  }
+
+  {
+    v8::HandleScope handle_scope(isolate());
+    Local<Function> fn = global_fn.Get(isolate());
+    ASSERT_FALSE(GetSharedFunctionInfo(fn)->is_compiled());
+    cached_data.reset(ScriptCompiler::CreateCodeCacheForFunction(fn));
+    global_fn.Reset();
+  }
+
+  i_isolate->compilation_cache()->Clear();
+  Local<String> arg = NewString("x");
+  Local<Object> ext = Object::New(isolate());
+  ASSERT_TRUE(
+      ext->Set(context(), NewString("ext_val"), Integer::New(isolate(), 40))
+          .FromJust());
+  ScriptCompiler::Source consume_source(NewString("return x + ext_val;"),
+                                        default_origin.AsScriptOrigin(),
+                                        cached_data.release());
+  Local<Function> deserialized_fn =
+      ScriptCompiler::CompileFunction(context(), &consume_source, 1, &arg, 1,
+                                      &ext, ScriptCompiler::kConsumeCodeCache)
+          .ToLocalChecked();
+  ASSERT_TRUE(GetSharedFunctionInfo(deserialized_fn)->is_compiled());
+  Local<Value> call_arg = Integer::New(isolate(), 2);
+  Local<Value> call_result =
+      deserialized_fn->Call(context(), Undefined(isolate()), 1, &call_arg)
+          .ToLocalChecked();
+  EXPECT_EQ(42, call_result->Int32Value(context()).FromJust());
 }
 
 }  // namespace v8
