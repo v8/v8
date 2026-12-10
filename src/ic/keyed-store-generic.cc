@@ -907,8 +907,9 @@ void KeyedStoreGenericAssembler::EmitGenericPropertyStore(
   // LoadAccessorFromFastObject instead of LoadPropertyFromFastObject.
   TVARIABLE(Object, var_accessor_pair);
   TVARIABLE(HeapObject, var_accessor_holder);
-  Label fast_properties(this), dictionary_properties(this), accessor(this),
-      readonly(this), try_stub_cache(this);
+  Label fast_properties(this), dictionary_properties(this),
+      accessor(this, Label::kDeferred), readonly(this, Label::kDeferred),
+      try_stub_cache(this);
   TNode<Uint32T> bitfield3 = LoadMapBitField3(receiver_map);
   TNode<Name> name = CAST(p->name());
   Branch(IsSetWord32<Map::Bits3::IsDictionaryMapBit>(bitfield3),
@@ -1085,7 +1086,7 @@ void KeyedStoreGenericAssembler::EmitGenericPropertyStore(
             &var_accessor_holder,
             ShouldReconfigureExisting() ? nullptr : &readonly, slow);
       }
-      Label add_dictionary_property_slow(this);
+      Label add_dictionary_property_slow(this, Label::kDeferred);
       InvalidateValidityCellIfPrototype(receiver_map, bitfield3);
       UpdateMayHaveInterestingProperty(properties, name);
       AddToDictionary<PropertyDictionary>(properties, name, p->value(),
@@ -1199,7 +1200,7 @@ void KeyedStoreGenericAssembler::KeyedStoreGeneric(
   TVARIABLE(IntPtrT, var_index);
   TVARIABLE(Name, var_unique);
   Label if_index(this, &var_index), if_unique_name(this),
-      not_internalized(this), slow(this);
+      not_internalized(this, Label::kDeferred), slow(this, Label::kDeferred);
 
   GotoIf(TaggedIsSmi(receiver_maybe_smi), &slow);
   TNode<JSAnyNotSmi> receiver = CAST(receiver_maybe_smi);
