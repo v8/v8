@@ -78,12 +78,16 @@ Reduction EscapeAnalysisReducer::Reduce(Node* node) {
   }
 
   switch (node->opcode()) {
-    case IrOpcode::kAllocate:
-    case IrOpcode::kTypeGuard: {
+    case IrOpcode::kAllocate: {
       const VirtualObject* vobject = analysis_result().GetVirtualObject(node);
       if (vobject && !vobject->HasEscaped()) {
         RelaxEffectsAndControls(node);
       }
+      return NoChange();
+    }
+    case IrOpcode::kTypeGuard: {
+      // TypeGuards wrapping unescaped virtual objects are replaced above.
+      DCHECK_NULL(analysis_result().GetVirtualObject(node));
       return NoChange();
     }
     case IrOpcode::kFinishRegion: {
