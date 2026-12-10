@@ -122,7 +122,7 @@ class SlotAccessorForHeapObject {
     DCHECK(IsTrustedObject(*object_));
     Tagged<TrustedObject> host = TrustedCast<TrustedObject>(*object_);
     ProtectedPointerSlot dest = host->RawProtectedPointerField(offset_);
-    dest.store(value);
+    dest.Release_Store(value);
     WriteBarrier::ForProtectedPointer(host, dest, value, mode);
     return 1;
   }
