@@ -1131,6 +1131,20 @@ class RepresentationSelector {
     ProcessRemainingInputs<T>(node, first_effect_index);
 
     if (lower<T>()) {
+      if (NodeProperties::IsTyped(node) && TypeOf(node).IsNone()) {
+        // Nodes with Type::None() may still be referenced by DeadValue nodes
+        // during lowering even if their truncation is unused (e.g., when a
+        // downstream user propagated UseInfo::None() based on static types and
+        // later turned into DeadValue(node)). Turn effectful dead nodes into
+        // DeadValue(Unreachable) instead of replacing them with Plug, which
+        // would sever DeadValue's dependency on the deopting/unreachable
+        // origin and let Plug survive into scheduling.
+        DCHECK_GT(node->op()->EffectInputCount(), 0);
+        DCHECK_GT(node->op()->ControlInputCount(), 0);
+        ChangeToDeadValue(node, NodeProperties::GetEffectInput(node),
+                          NodeProperties::GetControlInput(node));
+        return;
+      }
       TRACE("disconnecting unused #%d:%s\n", node->id(),
             node->op()->mnemonic());
       DisconnectFromEffectAndControl(node);
@@ -2622,8 +2636,13 @@ class RepresentationSelector {
     // uses with Dead), but at that point some node lowering might have
     // already taken the constant {node} from the cache (while it was not
     // yet killed) and we would afterwards replace that use with Dead as well.
+    // We also must not replace DeadValue or a Phi of Type::None() with Plug,
+    // because downstream users can become DeadValue(node) during lowering and
+    // depend on them.
     if (node->op()->ValueInputCount() > 0 &&
-        node->op()->HasProperty(Operator::kPure) && truncation.IsUnused()) {
+        node->op()->HasProperty(Operator::kPure) && truncation.IsUnused() &&
+        node->opcode() != IrOpcode::kDeadValue &&
+        (node->opcode() != IrOpcode::kPhi || !TypeOf(node).IsNone())) {
       return VisitUnused<T>(node);
     }
 
