@@ -29,7 +29,7 @@ namespace v8::internal::maglev {
 #define BLOCK_ID(b) b->id()
 #define PRINT_NODE(n) "n" << NODE_ID(n) << ": " << PrintNode(n)
 
-ValueNode* EscapeAnalysisData::Get(InlinedAllocation* base, int offset) {
+ValueNode* EscapeAnalysisData::Get(Allocation* base, int offset) {
   DCHECK_EQ(base, TryGetCandidateInlinedAllocation(base));
   ObjectField addr = ObjectField{base, offset};
   Key key = TryGetKeyFor(addr);
@@ -37,7 +37,7 @@ ValueNode* EscapeAnalysisData::Get(InlinedAllocation* base, int offset) {
   return GetFieldValue(key);
 }
 
-Key EscapeAnalysisData::GetOrCreateKey(InlinedAllocation* base, int offset) {
+Key EscapeAnalysisData::GetOrCreateKey(Allocation* base, int offset) {
   ObjectField addr = ObjectField{base, offset};
   auto it = keys_mappings.find(addr);
   if (it != keys_mappings.end()) {
@@ -50,7 +50,7 @@ Key EscapeAnalysisData::GetOrCreateKey(InlinedAllocation* base, int offset) {
 }
 
 base::SmallVector<compiler::MapRef, 8> EscapeAnalysisData::GetMaps(
-    InlinedAllocation* alloc) {
+    Allocation* alloc) {
   DCHECK_EQ(alloc, TryGetCandidateInlinedAllocation(alloc));
   ValueNode* map_node = Get(alloc, offsetof(HeapObject, map_));
   DCHECK_NOT_NULL(map_node);
@@ -124,7 +124,7 @@ ValueNode* EscapeAnalysisData::ResolveBase(ValueNode* node,
 ValueNode* EscapeAnalysisData::ResolveLoadBase(ValueNode* base, int offset,
                                                ValueNode* fallback,
                                                int predecessor_index) {
-  if (InlinedAllocation* alloc =
+  if (Allocation* alloc =
           TryGetCandidateInlinedAllocation(base, predecessor_index)) {
     ObjectField addr = ObjectField{alloc, offset};
     Key key = TryGetKeyFor(addr);
@@ -176,10 +176,10 @@ Key EscapeAnalysisData::TryGetKeyFor(ObjectField addr) {
   return Key{};
 }
 
-InlinedAllocation* EscapeAnalysisData::TryGetCandidateInlinedAllocation(
+Allocation* EscapeAnalysisData::TryGetCandidateInlinedAllocation(
     ValueNode* node, int predecessor_index) {
   node = ResolveBase(node, predecessor_index);
-  if (InlinedAllocation* alloc = node->TryCast<InlinedAllocation>()) {
+  if (Allocation* alloc = node->TryCast<Allocation>()) {
     if (candidates.contains(alloc) &&
         candidates.at(alloc) != CandidateStatus::kCannotElide) {
       return alloc;
@@ -188,8 +188,8 @@ InlinedAllocation* EscapeAnalysisData::TryGetCandidateInlinedAllocation(
   return nullptr;
 }
 
-void EscapeAnalysisData::RecordDependentAllocation(InlinedAllocation* base,
-                                                   InlinedAllocation* value) {
+void EscapeAnalysisData::RecordDependentAllocation(Allocation* base,
+                                                   Allocation* value) {
   if (!(candidates.contains(base) &&
         candidates.at(base) != CandidateStatus::kCannotElide)) {
     MarkAsEscaped(value);
@@ -199,20 +199,20 @@ void EscapeAnalysisData::RecordDependentAllocation(InlinedAllocation* base,
   DCHECK(candidates.contains(base));
   if (!alloc_dependencies.contains(base)) {
     alloc_dependencies.insert(
-        {base, zone->template New<ZoneUnorderedSet<InlinedAllocation*>>(zone)});
+        {base, zone->template New<ZoneUnorderedSet<Allocation*>>(zone)});
   }
   alloc_dependencies.at(base)->insert(value);
 }
 
 void EscapeAnalysisData::MarkAsEscapedIfCandidate(ValueNode* node,
                                                   int predecessor_index) {
-  if (InlinedAllocation* alloc =
+  if (Allocation* alloc =
           TryGetCandidateInlinedAllocation(node, predecessor_index)) {
     MarkAsEscaped(alloc);
   }
 }
 
-void EscapeAnalysisData::MarkAsEscaped(InlinedAllocation* alloc) {
+void EscapeAnalysisData::MarkAsEscaped(Allocation* alloc) {
   if (HasEscaped(alloc)) return;
   TRACE("Marking candidate:" << NODE_ID(alloc) << " as escaping");
   if (!(alloc->HasBeenAnalysed() && alloc->HasEscaped())) alloc->SetEscaped();
@@ -227,7 +227,7 @@ void EscapeAnalysisData::MarkAsEscaped(InlinedAllocation* alloc) {
   }
 
   if (alloc_dependencies.contains(alloc)) {
-    for (InlinedAllocation* other : *alloc_dependencies.at(alloc)) {
+    for (Allocation* other : *alloc_dependencies.at(alloc)) {
       if (candidates.contains(other) &&
           candidates.at(other) != CandidateStatus::kCannotElide) {
         MarkAsEscaped(other);
@@ -236,7 +236,7 @@ void EscapeAnalysisData::MarkAsEscaped(InlinedAllocation* alloc) {
   }
 }
 
-bool EscapeAnalysisData::HasEscaped(InlinedAllocation* alloc) {
+bool EscapeAnalysisData::HasEscaped(Allocation* alloc) {
   return candidates.at(alloc) == CandidateStatus::kCannotElide;
 }
 
@@ -393,7 +393,7 @@ class AnalyzerPrePass {
 #undef PROCESS_NOT_ESCAPING
 #undef NOT_ESCAPING_OPS
 
-  ProcessResult Process(InlinedAllocation* node, const ProcessingState&) {
+  ProcessResult Process(Allocation* node, const ProcessingState&) {
     auto [it, inserted] =
         data_.candidates.try_emplace(node, CandidateStatus::kCanMaybeElide);
     if (!inserted) {
@@ -417,8 +417,7 @@ class AnalyzerPrePass {
     // Any operation that isn't whitelisted in NOT_ESCAPING_OPS is assumed to
     // make its inputs escape.
     for (Input input : node->inputs()) {
-      if (InlinedAllocation* alloc =
-              input.node()->TryCast<InlinedAllocation>()) {
+      if (Allocation* alloc = input.node()->TryCast<Allocation>()) {
         data_.candidates[alloc] = CandidateStatus::kCannotElide;
         if (!alloc->HasBeenAnalysed()) {
           alloc->SetEscaped();
@@ -450,7 +449,7 @@ class CandidateAnalyzer {
   }
   void PostPhiProcessing() {}
 
-  ProcessResult Process(InlinedAllocation* node, const ProcessingState&) {
+  ProcessResult Process(Allocation* node, const ProcessingState&) {
     if (node->HasBeenAnalysed() && node->HasEscaped()) {
       TRACE("Not recording already-escaping candidate");
       return ProcessResult::kContinue;
@@ -488,7 +487,7 @@ class CandidateAnalyzer {
   }
 
   ProcessResult Process(StoreMap* node, const ProcessingState&) {
-    if (InlinedAllocation* alloc =
+    if (Allocation* alloc =
             data_.TryGetCandidateInlinedAllocation(node->ValueInput().node())) {
       TRACE("Process(StoreMap) for candidate "
             << NODE_ID(alloc) << " (StoreMap id=" << NODE_ID(node) << ")");
@@ -504,13 +503,12 @@ class CandidateAnalyzer {
     TRACE("ProcessFieldStore: base=" << NODE_ID(base) << " offset=" << offset
                                      << " value=" << NODE_ID(value));
     value = data_.ResolveBase(value);
-    if (InlinedAllocation* alloc =
-            data_.TryGetCandidateInlinedAllocation(base)) {
+    if (Allocation* alloc = data_.TryGetCandidateInlinedAllocation(base)) {
       TRACE(" > base is actually candidate:" << NODE_ID(base)
                                              << " => recording");
       Key key = data_.GetOrCreateKey(alloc, offset);
 
-      if (InlinedAllocation* value_alloc =
+      if (Allocation* value_alloc =
               data_.TryGetCandidateInlinedAllocation(value)) {
         TRACE(" > Value is candidate:" << NODE_ID(value_alloc)
                                        << " => recording dependency");
@@ -567,7 +565,7 @@ class CandidateAnalyzer {
   ProcessResult Process(StoreContextSlotWithWriteBarrier* node,
                         const ProcessingState&) {
     TRACE("Process " << PRINT_NODE(node));
-    // An elided InlinedAllocation Context is initialized with raw Undefined
+    // An elided Allocation Context is initialized with raw Undefined
     // slots (never ContextCells), and no external code can allocate a
     // ContextCell into a non-escaping Context. Thus DetachContextCell (and its
     // lazy deopt) is unreachable if the Context is elided; if the Context
@@ -575,11 +573,11 @@ class CandidateAnalyzer {
     ValueNode* context = node->ContextInput().node();
     ProcessFieldStore(node, context, node->offset(),
                       node->NewValueInput().node());
-    if (InlinedAllocation* ctx_alloc =
+    if (Allocation* ctx_alloc =
             data_.TryGetCandidateInlinedAllocation(context)) {
       ForEachLazyFrameEscapingValue(
           node->lazy_deopt_info()->top_frame(), [&](ValueNode* target) {
-            if (InlinedAllocation* target_alloc =
+            if (Allocation* target_alloc =
                     data_.TryGetCandidateInlinedAllocation(target);
                 target_alloc != nullptr && target_alloc != ctx_alloc) {
               data_.RecordDependentAllocation(ctx_alloc, target_alloc);
@@ -675,7 +673,7 @@ class CandidateAnalyzer {
     return ProcessResult::kContinue;
   }
 
-  bool IsGuaranteedToPassMapCheck(InlinedAllocation* alloc,
+  bool IsGuaranteedToPassMapCheck(Allocation* alloc,
                                   const compiler::ZoneRefSet<Map>& maps) {
     DCHECK_EQ(alloc, data_.TryGetCandidateInlinedAllocation(alloc));
     // We need to make sure that all of the maps that this object could have
@@ -720,7 +718,7 @@ class CandidateAnalyzer {
   template <typename CheckMapsT>
   ProcessResult ProcessCheckMaps(CheckMapsT* node) {
     TRACE("Process " << PRINT_NODE(node));
-    if (InlinedAllocation* alloc = data_.TryGetCandidateInlinedAllocation(
+    if (Allocation* alloc = data_.TryGetCandidateInlinedAllocation(
             node->ReceiverInput().node())) {
       TRACE(" > receiver is candidate:" << NODE_ID(alloc));
 
@@ -775,7 +773,7 @@ class CandidateAnalyzer {
   }
 
   ProcessResult Process(LoadContextSlot* node, const ProcessingState&) {
-    // An elided InlinedAllocation Context never contains ContextCells, so its
+    // An elided Allocation Context never contains ContextCells, so its
     // slot holds the raw tagged value directly.
     return ProcessTaggedLoad(node, node->ContextInput(), node->offset());
   }
@@ -1251,7 +1249,7 @@ class FieldValuesTracker : public CandidateAnalyzer {
     field_values().StartNewSnapshot({backedge_snapshot});
 
     for (auto& [phi, key] : *new_phis().at(header)) {
-      InlinedAllocation* alloc = key.data().base;
+      Allocation* alloc = key.data().base;
       if (data_.HasEscaped(alloc)) {
         // If {alloc} was marked as escaping while visiting the loop, there is
         // no need to patch its backedge, in particular since calling
@@ -1261,7 +1259,7 @@ class FieldValuesTracker : public CandidateAnalyzer {
 
       ValueNode* backedge_val = data_.GetFieldValue(key);
 
-      if (InlinedAllocation* backedge_alloc =
+      if (Allocation* backedge_alloc =
               data_.TryGetCandidateInlinedAllocation(backedge_val)) {
         // The backedge is an allocation that flows into a newly created loop
         // phi (which will be turned into a regular phi during the Elider
@@ -1298,7 +1296,7 @@ class FieldValuesTracker : public CandidateAnalyzer {
     }
 
     for (Phi* phi : *loop_header->phis()) {
-      if (InlinedAllocation* alloc =
+      if (Allocation* alloc =
               data_.TryGetCandidateInlinedAllocation(phi->backedge())) {
         TRACE("> Marking " << NODE_ID(alloc) << " as escaping");
         data_.MarkAsEscaped(alloc);
@@ -1306,7 +1304,7 @@ class FieldValuesTracker : public CandidateAnalyzer {
     }
   }
 
-  ProcessResult Process(InlinedAllocation* node, const ProcessingState& state) {
+  ProcessResult Process(Allocation* node, const ProcessingState& state) {
     BasicBlock* current_loop = data_.loop_stack.back().header;
     data_.alloc_definition_loop[node] = current_loop;
     return CandidateAnalyzer::Process(node, state);
@@ -1413,7 +1411,7 @@ void EscapeAnalysis::AnalyzeCandidates() {
   // TODO(dmercadier): we should run the PrePass with the last processor before
   // Escape Analysis to save time. To do so, it would be nice if the PrePass
   // didn't need the EscapeAnalysisData. We can achieve this by not relying on
-  // `data_.candidates` but instead use the HasEscaped bit of InlinedAllocation.
+  // `data_.candidates` but instead use the HasEscaped bit of Allocation.
   GraphProcessor<AnalyzerPrePass> prepass(data_);
   prepass.ProcessGraph(data_.graph);
 
@@ -1653,7 +1651,7 @@ class Elider {
   }
   void PostPhiProcessing() {}
 
-  ProcessResult Process(InlinedAllocation* node, const ProcessingState&) {
+  ProcessResult Process(Allocation* node, const ProcessingState&) {
     if (candidates().contains(node) &&
         candidates().at(node) != CandidateStatus::kCannotElide) {
       TRACE("Eliding " << PRINT_NODE(node));
@@ -1777,8 +1775,7 @@ class Elider {
   template <typename NodeT>
   ProcessResult ProcessLoad(NodeT* node, ValueNode* base, int offset) {
     TRACE("ProcessLoad for " << PRINT_NODE(node));
-    if (InlinedAllocation* alloc =
-            data_.TryGetCandidateInlinedAllocation(base)) {
+    if (Allocation* alloc = data_.TryGetCandidateInlinedAllocation(base)) {
       TRACE("> will remove because base is candidate: " << PRINT_NODE(alloc));
       ObjectField addr = ObjectField{alloc, offset};
       if (!keys_mappings().contains(addr)) {
@@ -1894,11 +1891,11 @@ class Elider {
 
   bool IsStillInTheGraph(ValueNode* node) {
     if (data_.TryGetCandidateInlinedAllocation(node)) {
-      // Elided InlinedAllocations are removed from the graph.
+      // Elided Allocations are removed from the graph.
       return false;
     }
     // All other ValueNodes stay in the graph, including Loads from elided
-    // InlinedAllocations, which are overwritten by Identity.
+    // Allocations, which are overwritten by Identity.
     return true;
   }
 
@@ -1906,9 +1903,9 @@ class Elider {
   // is an elided object.
   ProcessResult Process(BranchIfReferenceEqual* node,
                         const ProcessingState& state) {
-    InlinedAllocation* left_alloc =
+    Allocation* left_alloc =
         data_.TryGetCandidateInlinedAllocation(node->LeftInput().node());
-    InlinedAllocation* right_alloc =
+    Allocation* right_alloc =
         data_.TryGetCandidateInlinedAllocation(node->RightInput().node());
 
     if (!left_alloc && !right_alloc) {

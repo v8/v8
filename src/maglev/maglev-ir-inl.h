@@ -188,9 +188,16 @@ NodeT* NodeBase::OverwriteWith(Args&&... args) {
   // for truncation, and decompression marking only runs after regalloc info
   // allocation (disallowed by the state_ DCHECK above).
   BasicBlock* saved_owner = owner_;
+  int old_input_count = input_count();
   [[maybe_unused]] int saved_use_count = 0;
   if constexpr (std::is_base_of_v<ValueNode, NodeT>) {
     saved_use_count = Cast<ValueNode>()->use_count_;
+  }
+  // If overwriting reclaimed prefix metadata bytes (e.g., RegisterSnapshot)
+  // for additional input slots, zero the newly added slots so set_input() sees
+  // null.
+  for (int i = old_input_count; i < static_cast<int>(NodeT::kInputCount); ++i) {
+    *(input_base() - i) = nullptr;
   }
   uint64_t bitfield = OpcodeField::encode(opcode_of<NodeT>) |
                       OpPropertiesField::encode(NodeT::kProperties) |

@@ -216,16 +216,16 @@ class Graph final : public ZoneObject {
   void UnwrapDeoptFrames();
 
   // Running JS2, 99.99% of the cases, we have less than 2 dependencies.
-  using SmallAllocationVector = SmallZoneVector<InlinedAllocation*, 2>;
+  using SmallAllocationVector = SmallZoneVector<Allocation*, 2>;
 
   // If the key K of the map escape, all the set allocations_escape_map[K] must
   // also escape.
-  ZoneMap<InlinedAllocation*, SmallAllocationVector>& allocations_escape_map() {
+  ZoneMap<Allocation*, SmallAllocationVector>& allocations_escape_map() {
     return allocations_escape_map_;
   }
   // The K of the map can be elided if it hasn't escaped and all the set
   // allocations_elide_map[K] can also be elided.
-  ZoneMap<InlinedAllocation*, SmallAllocationVector>& allocations_elide_map() {
+  ZoneMap<Allocation*, SmallAllocationVector>& allocations_elide_map() {
     return allocations_elide_map_;
   }
 
@@ -392,8 +392,8 @@ class Graph final : public ZoneObject {
   ZoneVector<ValueNode*> parameters_;
   MaglevCallSiteCandidates inlineable_calls_;
   MaglevPeelableLoops peelable_loops_;
-  ZoneMap<InlinedAllocation*, SmallAllocationVector> allocations_escape_map_;
-  ZoneMap<InlinedAllocation*, SmallAllocationVector> allocations_elide_map_;
+  ZoneMap<Allocation*, SmallAllocationVector> allocations_escape_map_;
+  ZoneMap<Allocation*, SmallAllocationVector> allocations_elide_map_;
   RegList register_inputs_;
   compiler::ZoneRefMap<compiler::HeapObjectRef, HeapConstant*> heap_constants_;
   compiler::ZoneRefMap<compiler::HeapObjectRef, TrustedConstant*>

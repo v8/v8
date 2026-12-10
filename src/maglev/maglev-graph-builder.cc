@@ -1260,11 +1260,11 @@ InterpretedDeoptFrame* MaglevGraphBuilder::GetDeoptFrameForEntryStackCheck() {
   DCHECK_EQ(iterator_.current_offset(), entrypoint_);
   DCHECK(!is_inline());
 
-  // Neither closure nor receiver should be an InlinedAllocation at the entry
+  // Neither closure nor receiver should be an Allocation at the entry
   // stack check. See AddMaterializedDeoptUse for context.
-  DCHECK(!GetClosure()->Is<InlinedAllocation>());
+  DCHECK(!GetClosure()->Is<Allocation>());
   DCHECK(!current_interpreter_frame_.get(interpreter::Register::receiver())
-              ->Is<InlinedAllocation>());
+              ->Is<Allocation>());
 
   entry_stack_check_frame_ = zone()->New<InterpretedDeoptFrame>(
       *compilation_unit_,
@@ -1783,8 +1783,8 @@ ReduceResult MaglevGraphBuilder::BuildNewConsStringMap(ValueNode* left,
     switch (input->opcode()) {
       case Opcode::kNumberToString:
         return {true, false, GetRootConstant(RootIndex::kConsOneByteStringMap)};
-      case Opcode::kInlinedAllocation: {
-        VirtualObject* cons = input->Cast<InlinedAllocation>()->object();
+      case Opcode::kAllocation: {
+        VirtualObject* cons = input->Cast<Allocation>()->object();
         if (cons->object_type() != vobj::ObjectType::kConsString) break;
         ValueNode* map = cons->get(offsetof(HeapObject, map_));
         if (auto cons_map = TryGetConstant<Map>(map)) {
@@ -1846,7 +1846,7 @@ ReduceResult MaglevGraphBuilder::BuildNewConsStringMap(ValueNode* left,
 
 namespace {
 bool IsConsString(ValueNode* string) {
-  if (auto alloc = string->TryCast<InlinedAllocation>()) {
+  if (auto alloc = string->TryCast<Allocation>()) {
     return alloc->object()->object_type() == vobj::ObjectType::kConsString;
   }
   return string->Is<NewConsString>();
@@ -3961,11 +3961,11 @@ ReduceResult MaglevGraphBuilder::BuildTransitionElementsKindAndCompareMaps(
   return ReduceResult::Done();
 }
 
-bool MaglevGraphBuilder::IsEscaping(InlinedAllocation* alloc) {
+bool MaglevGraphBuilder::IsEscaping(Allocation* alloc) {
   if (alloc->HasEscapingUses()) return true;
   auto it = graph_->allocations_elide_map().find(alloc);
   if (it == graph_->allocations_elide_map().end()) return false;
-  for (InlinedAllocation* inner_alloc : it->second) {
+  for (Allocation* inner_alloc : it->second) {
     if (IsEscaping(inner_alloc)) {
       return true;
     }
@@ -3974,10 +3974,10 @@ bool MaglevGraphBuilder::IsEscaping(InlinedAllocation* alloc) {
 }
 
 bool MaglevGraphBuilder::IsFieldConstant(ValueNode* receiver, int offset) {
-  if (!receiver->Is<InlinedAllocation>()) {
+  if (!receiver->Is<Allocation>()) {
     return false;
   }
-  InlinedAllocation* alloc = receiver->Cast<InlinedAllocation>();
+  Allocation* alloc = receiver->Cast<Allocation>();
   VirtualObject* vobject = alloc->object();
   if (static_cast<size_t>(offset) < vobject->size() &&
       vobject->FieldForOffset(offset).constness ==
@@ -3994,33 +3994,9 @@ MaglevGraphBuilder::TryBuildLoadTaggedFieldFromAllocation(ValueNode* object,
   if (!IsFieldConstant(object, offset)) {
     return std::nullopt;
   }
-  VirtualObject* vobject = object->Cast<InlinedAllocation>()->object();
+  VirtualObject* vobject = object->Cast<Allocation>()->object();
   CHECK_EQ(vobject->FieldForOffset(offset).type, vobj::FieldType::kTagged);
   return vobject->get(offset);
-}
-
-bool MaglevGraphBuilder::TryElideWriteBarrierForAllocation(ValueNode* object,
-                                                           ValueNode* value) {
-  auto get_allocation = [](ValueNode* node) -> AllocationBlock* {
-    if (node->Is<InlinedAllocation>()) {
-      node = node->Cast<InlinedAllocation>()->input(0).node();
-    }
-    if (node->Is<AllocationBlock>()) {
-      return node->Cast<AllocationBlock>();
-    }
-    return nullptr;
-  };
-  // No need for a write barrier if both object and value are part of the same
-  // folded young allocation.
-  // Turbolev will do this optimization later after allocation folding.
-  AllocationBlock* allocation = get_allocation(object);
-  if (!is_turbolev() && allocation != nullptr &&
-      reducer_.current_allocation_block() == allocation &&
-      allocation->allocation_type() == AllocationType::kYoung &&
-      allocation == get_allocation(value)) {
-    return true;
-  }
-  return false;
 }
 
 ReduceResult MaglevGraphBuilder::BuildLoadFixedArrayElement(ValueNode* elements,
@@ -4478,7 +4454,7 @@ MaybeReduceResult MaglevGraphBuilder::TryBuildStoreField(
   if (!access_info.HasTransitionMap() && access_info.IsFastDataConstant()) {
     // In Maglev, only VisitDefineNamedOwnPropertyInLiteral passes
     // AccessMode::kStoreInLiteral to TryBuildStoreField, and store_target is
-    // only an InlinedAllocation when the literal was allocated from a
+    // only an Allocation when the literal was allocated from a
     // boilerplate via CreateObjectLiteral (!clone_object_spread), where
     // BytecodeGenerator::VisitObjectLiteral guarantees the boilerplate slot is
     // uninitialized. Note that the representation in vobject may differ from
@@ -4488,12 +4464,12 @@ MaybeReduceResult MaglevGraphBuilder::TryBuildStoreField(
     DCHECK_EQ(access_mode, compiler::AccessMode::kStoreInLiteral);
     DCHECK_EQ(iterator_.current_bytecode(),
               interpreter::Bytecode::kDefineNamedOwnPropertyInLiteral);
-    if (InlinedAllocation* alloc = store_target->TryCast<InlinedAllocation>()) {
+    if (Allocation* alloc = store_target->TryCast<Allocation>()) {
       VirtualObject* vobject = alloc->object();
       ValueNode* existing = vobject->get(field_index.offset());
       bool is_uninitialized_double =
-          existing->Is<InlinedAllocation>() &&
-          existing->Cast<InlinedAllocation>()->object()->map()->equals(
+          existing->Is<Allocation>() &&
+          existing->Cast<Allocation>()->object()->map()->equals(
               broker()->uninitialized_heap_number_map());
       bool is_uninitialized_tagged =
           (existing->Is<RootConstant>() &&
@@ -5549,8 +5525,8 @@ std::optional<int32_t> MaglevGraphBuilder::CanElideBoundCheckAndResizing(
   std::optional<int32_t> int32_index = TryGetInt32Constant(index_object);
   if (!int32_index.has_value()) return {};
 
-  if (!elements_array->Is<InlinedAllocation>()) return {};
-  VirtualObject* vobj = elements_array->Cast<InlinedAllocation>()->object();
+  if (!elements_array->Is<Allocation>()) return {};
+  VirtualObject* vobj = elements_array->Cast<Allocation>()->object();
 
   if (!vobj->map() || !vobj->map()->IsJSArrayMap()) return {};
 
@@ -7639,7 +7615,7 @@ ReduceResult MaglevGraphBuilder::VisitFindNonDefaultConstructorOrConstruct() {
 
 namespace {
 void ForceEscapeIfAllocation(ValueNode* value) {
-  if (InlinedAllocation* alloc = value->TryCast<InlinedAllocation>()) {
+  if (Allocation* alloc = value->TryCast<Allocation>()) {
     alloc->ForceEscaping();
   }
 }
@@ -7996,7 +7972,6 @@ ReduceResult MaglevGraphBuilder::BuildEagerInlineCall(
   unobserved_context_slot_stores_ =
       inner_graph_builder.unobserved_context_slot_stores_;
   latest_checkpointed_frame_ = nullptr;
-  reducer_.ClearCurrentAllocationBlock();
 
   if (inner_graph_builder.should_abort_compilation()) {
     should_abort_compilation_ = true;
@@ -8744,8 +8719,8 @@ MaybeReduceResult MaglevGraphBuilder::TryReduceArrayIteratorPrototypeNext(
   ValueNode* receiver = args.receiver();
   if (!receiver) return {};
 
-  if (!receiver->Is<InlinedAllocation>()) return {};
-  VirtualObject* iterator = receiver->Cast<InlinedAllocation>()->object();
+  if (!receiver->Is<Allocation>()) return {};
+  VirtualObject* iterator = receiver->Cast<Allocation>()->object();
   if (!iterator->map() || !iterator->map()->IsJSArrayIteratorMap()) {
     MAGLEV_FAIL("iterator is not a JS array iterator object");
   }
@@ -9456,7 +9431,7 @@ MaybeReduceResult MaglevGraphBuilder::BuildCollectionIteratorStep(
         [&](auto& kind_map) { return map.equals(kind_map.second); });
   };
 
-  if (InlinedAllocation* allocation = receiver->TryCast<InlinedAllocation>()) {
+  if (Allocation* allocation = receiver->TryCast<Allocation>()) {
     // A freshly allocated iterator (e.g. from an inlined entries() call)
     // carries its map, and needs no check.
     compiler::OptionalMapRef map = allocation->object()->map();
@@ -9945,7 +9920,7 @@ MaybeReduceResult MaglevGraphBuilder::TryReduceArrayPrototypeSort(
   compiler::OptionalSharedFunctionInfoRef comparefn_shared;
   if (auto maybe_fn = TryGetConstant<JSFunction>(comparefn)) {
     comparefn_shared = maybe_fn->shared(broker());
-  } else if (auto* alloc = comparefn->TryCast<InlinedAllocation>();
+  } else if (auto* alloc = comparefn->TryCast<Allocation>();
              alloc != nullptr &&
              alloc->object()->object_type() == vobj::ObjectType::kJSFunction) {
     comparefn_shared = alloc->object()->shared_function_info(broker());
@@ -12148,7 +12123,7 @@ MaglevGraphBuilder::TryExtractArgumentsFromElements(
     return {};
   }
 
-  if (auto* inlined_allocation = elements_value->TryCast<InlinedAllocation>()) {
+  if (auto* inlined_allocation = elements_value->TryCast<Allocation>()) {
     VirtualObject* elements = inlined_allocation->object();
     ValueNode* elements_length_node =
         elements->get(offsetof(FixedArray, length_));
@@ -12283,12 +12258,11 @@ MaglevGraphBuilder::TryReduceConstructWithSpreadForArgumentsObject(
   return BuildConstruct(target, new_target, new_args, feedback_source);
 }
 
-InlinedAllocation* MaglevGraphBuilder::TryGetNonEscapingAllocation(
-    ValueNode* node) {
-  if (!node->Is<InlinedAllocation>()) {
+Allocation* MaglevGraphBuilder::TryGetNonEscapingAllocation(ValueNode* node) {
+  if (!node->Is<Allocation>()) {
     return nullptr;
   }
-  InlinedAllocation* alloc = node->Cast<InlinedAllocation>();
+  Allocation* alloc = node->Cast<Allocation>();
   if (IsInsideLoop() && (!is_loop_effect_tracking() ||
                          !loop_effects_->allocations.contains(alloc))) {
     return nullptr;
@@ -12301,7 +12275,7 @@ InlinedAllocation* MaglevGraphBuilder::TryGetNonEscapingAllocation(
 
 std::optional<VirtualObject*>
 MaglevGraphBuilder::TryGetNonEscapingArgumentsOrArray(ValueNode* value) {
-  InlinedAllocation* alloc = TryGetNonEscapingAllocation(value);
+  Allocation* alloc = TryGetNonEscapingAllocation(value);
   if (!alloc) {
     return {};
   }
@@ -12347,7 +12321,7 @@ MaglevGraphBuilder::TryGetNonEscapingArgumentsOrArray(ValueNode* value) {
 }
 
 bool MaglevGraphBuilder::ArgumentsElementsMaybeMutated(
-    InlinedAllocation* allocation, ArgumentsElements* elements) {
+    Allocation* allocation, ArgumentsElements* elements) {
   // Argument forwarding reads the caller's stack rather than this backing
   // store. The mutation mark only covers stores emitted so far.
   // A store later in bytecode order can only be observed here inside a loop.
@@ -12450,7 +12424,7 @@ ReduceResult MaglevGraphBuilder::ReduceCall(
   // If the implementation here becomes more complex, we could probably
   // deduplicate the code for FastCreateClosure and CreateClosure by using
   // templates or giving them a shared base class.
-  if (InlinedAllocation* alloc = target_node->TryCast<InlinedAllocation>();
+  if (Allocation* alloc = target_node->TryCast<Allocation>();
       alloc != nullptr &&
       alloc->object()->object_type() == vobj::ObjectType::kJSFunction) {
     const VirtualObject* vobj = alloc->object();
@@ -13013,10 +12987,10 @@ MaybeReduceResult MaglevGraphBuilder::TryReduceAsyncFunctionResolve(
   if (!broker()->dependencies()->DependOnPromiseHookProtector()) return {};
 
   ValueNode* promise = nullptr;
-  if (auto* alloc = async_function_object->TryCast<InlinedAllocation>()) {
+  if (auto* alloc = async_function_object->TryCast<Allocation>()) {
     VirtualObject* vobj = alloc->object();
     ValueNode* slot = vobj->get(offsetof(JSAsyncFunctionObject, promise_));
-    if (slot->Is<InlinedAllocation>()) {
+    if (slot->Is<Allocation>()) {
       promise = slot;
     }
   }
@@ -13032,8 +13006,8 @@ MaybeReduceResult MaglevGraphBuilder::TryReduceAsyncFunctionResolve(
   // excludes a JSPromise, so the self-resolution cycle check can't trigger).
   if (NodeTypeIs(GetType(value), NodeType::kJSPrimitive) ||
       reducer_.CanElideResolvePromiseThenLookup(value)) {
-    if (promise->Is<InlinedAllocation>()) {
-      // A fresh InlinedAllocation can't have survived suspend/resume, so the
+    if (promise->Is<Allocation>()) {
+      // A fresh Allocation can't have survived suspend/resume, so the
       // promise has no reactions to trigger; store the fulfilled state
       // directly.
       value = value->Unwrap();
@@ -14847,7 +14821,7 @@ MaybeReduceResult MaglevGraphBuilder::TryBuildInlinedAllocatedContext(
   DCHECK_GE(context_length, Context::MIN_CONTEXT_SLOTS);
   VirtualObject* context = reducer_.CreateContext(map, context_length, scope,
                                                   GetContext(), extension);
-  InlinedAllocation* allocation;
+  Allocation* allocation;
   GET_VALUE_OR_ABORT(allocation, reducer_.BuildInlinedAllocation(context));
   reducer_.RecordTypeNoAbort(allocation, NodeType::kContext);
   return allocation;
@@ -14878,7 +14852,7 @@ ReduceResult MaglevGraphBuilder::VisitCreateCatchContext() {
   ValueNode* exception = LoadRegister(0);
   compiler::ScopeInfoRef scope_info = GetRefOperand<ScopeInfo>(1);
 
-  InlinedAllocation* allocation;
+  Allocation* allocation;
   GET_VALUE_OR_ABORT(
       allocation,
       TryBuildInlinedAllocatedContext(
@@ -14946,7 +14920,7 @@ ReduceResult MaglevGraphBuilder::VisitCreateWithContext() {
   ValueNode* object = LoadRegister(0);
   compiler::ScopeInfoRef scope_info = GetRefOperand<ScopeInfo>(1);
 
-  InlinedAllocation* allocation;
+  Allocation* allocation;
   GET_VALUE_OR_ABORT(
       allocation,
       TryBuildInlinedAllocatedContext(
@@ -15691,7 +15665,7 @@ MaglevGraphBuilder::BranchResult MaglevGraphBuilder::BuildBranchIfToBooleanTrue(
         return builder.FromBool(all_detectable);
       }
     }
-  } else if (auto alloc = node->TryCast<InlinedAllocation>()) {
+  } else if (auto alloc = node->TryCast<Allocation>()) {
     if (alloc->object()->has_static_map()) {
       if (alloc->object()->map()->IsJSReceiverMap()) {
         return builder.FromBool(!alloc->object()->map()->is_undetectable());
@@ -17418,8 +17392,6 @@ BasicBlock* MaglevGraphBuilder::CreateEdgeSplitBlock(
 }
 
 void MaglevGraphBuilder::ProcessMergePointAtExceptionHandlerStart(int offset) {
-  DCHECK_EQ(reducer_.current_allocation_block(), nullptr);
-
   MergePointInterpreterFrameState& merge_state = *merge_states_[offset];
   DCHECK_EQ(merge_state.predecessor_count(), 0);
 
@@ -17557,9 +17529,6 @@ void MaglevGraphBuilder::ProcessMergePoint(int offset,
 
 void MaglevGraphBuilder::ProcessMergePointPredecessors(
     MergePointInterpreterFrameState& merge_state, BasicBlockRef& jump_targets) {
-  // TODO(olivf): Support allocation folding across control flow.
-  DCHECK_EQ(reducer_.current_allocation_block(), nullptr);
-
   // Merges aren't simple fallthroughs, so we should reset state which is
   // cached directly on the builder instead of on the merge states.
   ResetBuilderCachedState();
@@ -17623,7 +17592,6 @@ void MaglevGraphBuilder::RegisterPhisWithGraphLabeller(
 
 void MaglevGraphBuilder::OnAbruptBlockEnd(BasicBlock* block) {
   unobserved_context_slot_stores_.clear();
-  reducer_.ClearCurrentAllocationBlock();
   graph()->Add(block);
 }
 
@@ -18239,9 +18207,6 @@ std::optional<BasicBlock*> MaglevGraphBuilder::FinishBlock(
   // stores, which we push on split and pop on merge.
   unobserved_context_slot_stores_.clear();
 
-  // TODO(olivf): Support allocation folding across control flow.
-  reducer_.ClearCurrentAllocationBlock();
-
   BasicBlock* block = current_block();
   reducer_.FlushNodesToBlock();
   set_current_block(nullptr);
@@ -18295,7 +18260,7 @@ void MaglevGraphBuilder::AddDeoptUse(ValueNode* node) {
 void MaglevGraphBuilder::AddMaterializedDeoptUse(ValueNode* node) {
   if (node == nullptr) return;
   AddDeoptUse(node);
-  if (InlinedAllocation* alloc = node->TryCast<InlinedAllocation>()) {
+  if (Allocation* alloc = node->TryCast<Allocation>()) {
     alloc->ForceEscaping();
   }
 }

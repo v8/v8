@@ -28,6 +28,7 @@ class MaglevGraphVerifier {
         def_block_(compilation_info->zone()),
         idom_(compilation_info->zone()),
         rpo_number_(compilation_info->zone()),
+        phase_(phase),
         verify_sweepable_dead_nodes_(phase != MaglevPhase::kAnyUseMarking) {
     if (compilation_info->has_graph_labeller()) {
       graph_labeller_ = compilation_info->graph_labeller();
@@ -36,6 +37,11 @@ class MaglevGraphVerifier {
 
   void PreProcessGraph(Graph* graph) {
     seen_.resize(graph->max_block_id());
+    if (phase_ >= MaglevPhase::kAnyUseMarking) {
+      alloc_exit_states_.clear();
+      alloc_exit_states_.resize(graph->max_block_id(),
+                                AllocationFoldingProcessor::ReservationState{});
+    }
     if (v8_flags.maglev_verify_dominance) {
       rpo_number_.assign(graph->max_block_id(), -1);
       idom_.assign(graph->max_block_id(), nullptr);
@@ -44,6 +50,9 @@ class MaglevGraphVerifier {
   }
   void PostProcessGraph(Graph* graph) {}
   BlockProcessResult PostProcessBasicBlock(BasicBlock* block) {
+    if (phase_ >= MaglevPhase::kAnyUseMarking) {
+      alloc_exit_states_[block->id()] = alloc_state_;
+    }
     return BlockProcessResult::kContinue;
   }
   BlockProcessResult PreProcessBasicBlock(BasicBlock* block) {
@@ -51,6 +60,10 @@ class MaglevGraphVerifier {
     CHECK(!seen_[block->id()]);
     seen_[block->id()] = true;
     current_block_ = block;
+    if (phase_ >= MaglevPhase::kAnyUseMarking) {
+      alloc_state_ = AllocationFoldingProcessor::MergePredecessorStates(
+          block, base::VectorOf(alloc_exit_states_));
+    }
     VerifyPredecessors(block);
     return BlockProcessResult::kContinue;
   }
@@ -67,14 +80,72 @@ class MaglevGraphVerifier {
     return ProcessResult::kContinue;
   }
 
+  ProcessResult Process(Allocation* node, const ProcessingState& state) {
+    CHECK_GT(node->bump_size(), 0);
+    CHECK_LE(node->bump_size(), node->reservation_size());
+    CHECK_LE(node->reservation_size(), kMaxRegularHeapObjectSize);
+    if (phase_ >= MaglevPhase::kAnyUseMarking &&
+        !(node->HasBeenAnalysed() && node->HasBeenElided())) {
+      alloc_state_ = {node, node->bump_size()};
+    }
+    return VerifyNode(node);
+  }
+
+  ProcessResult Process(FoldedAllocation* node, const ProcessingState& state) {
+    CHECK_GE(phase_, MaglevPhase::kAnyUseMarking);
+    CHECK_GT(node->bump_size(), 0);
+    CHECK_NOT_NULL(node->head());
+    CHECK_EQ(alloc_state_.head, node->head());
+    CHECK_EQ(node->allocation_type(), node->head()->allocation_type());
+    CHECK_LE(node->bump_size(),
+             node->head()->reservation_size() - alloc_state_.reserved_size);
+    alloc_state_.reserved_size += node->bump_size();
+    return VerifyNode(node);
+  }
+
+  ProcessResult Process(SubAllocation* node, const ProcessingState& state) {
+    CHECK_GE(phase_, MaglevPhase::kAnyUseMarking);
+    ValueNode* base = node->BaseAllocationInput().node();
+    int base_bump_size = 0;
+    AllocationType base_type;
+    if (auto* alloc = base->TryCast<Allocation>()) {
+      base_bump_size = alloc->bump_size();
+      base_type = alloc->allocation_type();
+    } else {
+      auto* folded = base->Cast<FoldedAllocation>();
+      base_bump_size = folded->bump_size();
+      base_type = folded->allocation_type();
+    }
+    CHECK_EQ(node->allocation_type(), base_type);
+    CHECK_GT(node->offset(), 0);
+    CHECK_LT(node->offset(), base_bump_size);
+    return VerifyNode(node);
+  }
+
   template <typename NodeT>
   ProcessResult Process(NodeT* node, const ProcessingState& state) {
-    if (graph_labeller_ != nullptr) {
-      CHECK_GE(graph_labeller_->NodeId(node), 0);
-    }
     if (!verify_sweepable_dead_nodes_ &&
         DeadNodeSweepingProcessor::IsSweepableDeadNode(node)) {
+      if (graph_labeller_ != nullptr) {
+        CHECK_GE(graph_labeller_->NodeId(node), 0);
+      }
       return ProcessResult::kContinue;
+    }
+    if constexpr (NodeT::kProperties.can_allocate() ||
+                  NodeT::kProperties.can_lazy_deopt() ||
+                  NodeT::kProperties.is_call()) {
+      if (phase_ >= MaglevPhase::kAnyUseMarking) {
+        alloc_state_ = {};
+      }
+    }
+    return VerifyNode(node);
+  }
+
+ private:
+  template <typename NodeT>
+  ProcessResult VerifyNode(NodeT* node) {
+    if (graph_labeller_ != nullptr) {
+      CHECK_GE(graph_labeller_->NodeId(node), 0);
     }
     VerifyInputOpcodes(node);
     node->VerifyInputs();
@@ -82,7 +153,6 @@ class MaglevGraphVerifier {
     return ProcessResult::kContinue;
   }
 
- private:
   // Keep node-independent checks out of Process<NodeT> (and out-of-line) to
   // avoid instantiating and inlining them for every Maglev node type.
   static V8_NOINLINE void VerifyInputOpcodes(NodeBase* node) {
@@ -280,6 +350,10 @@ class MaglevGraphVerifier {
   ZoneVector<BasicBlock*> idom_;
   ZoneVector<int> rpo_number_;
   BasicBlock* current_block_ = nullptr;
+  MaglevPhase phase_;
+  base::SmallVector<AllocationFoldingProcessor::ReservationState, 16>
+      alloc_exit_states_;
+  AllocationFoldingProcessor::ReservationState alloc_state_;
   // AnyUseMarkingProcessor can leave the graph in an inconsistent state where
   // some dead nodes are still in the graph but their dead inputs aren't. We
   // just relax the "domination checks" part of the verification in that case.

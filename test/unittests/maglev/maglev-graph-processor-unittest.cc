@@ -975,7 +975,7 @@ TEST_F(MaglevGraphProcessorTest, ThrowingSideEffectInvalidatesCatchKna) {
                                    info->toplevel_compilation_unit(), graph);
   ASSERT_TRUE(graph_builder.Build());
 
-  InlinedAllocation* array_alloc = nullptr;
+  Allocation* array_alloc = nullptr;
   CallKnownJSFunction* throwing_call = nullptr;
   BasicBlock* catch_block = nullptr;
   for (BasicBlock* block : graph->blocks()) {
@@ -983,7 +983,7 @@ TEST_F(MaglevGraphProcessorTest, ThrowingSideEffectInvalidatesCatchKna) {
       catch_block = block;
     }
     for (Node* node : block->nodes()) {
-      if (auto* alloc = node->TryCast<InlinedAllocation>();
+      if (auto* alloc = node->TryCast<Allocation>();
           alloc && alloc->object()->map() &&
           alloc->object()->map()->IsJSArrayMap()) {
         array_alloc = alloc;

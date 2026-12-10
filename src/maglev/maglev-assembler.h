@@ -153,9 +153,18 @@ class V8_EXPORT_PRIVATE MaglevAssembler : public MacroAssembler {
                 AllocationAlignment alignment = kTaggedAligned);
 
   void Allocate(RegisterSnapshot register_snapshot, Register result,
+                int bump_size_in_bytes, int reservation_size_in_bytes,
+                AllocationType alloc_type = AllocationType::kYoung,
+                AllocationAlignment alignment = kTaggedAligned);
+
+  void Allocate(RegisterSnapshot register_snapshot, Register result,
                 Register size_in_bytes,
                 AllocationType alloc_type = AllocationType::kYoung,
                 AllocationAlignment alignment = kTaggedAligned);
+
+  void AllocateFolded(Register result, int size_in_bytes,
+                      AllocationType alloc_type = AllocationType::kYoung,
+                      AllocationAlignment alignment = kTaggedAligned);
 
   void AllocateHeapNumber(RegisterSnapshot register_snapshot, Register result,
                           DoubleRegister value);

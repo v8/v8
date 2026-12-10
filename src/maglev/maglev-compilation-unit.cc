@@ -173,7 +173,7 @@ void MaglevCompilationUnit::InitializeSpecializationContextForInlined(
   // closure was created (e.g. when a factory function is inlined into `caller_`
   // and returns a fresh closure allocated in a new FunctionContext with the
   // same ScopeInfo as `caller_->specialization_context()`).
-  if (const InlinedAllocation* alloc = function->TryCast<InlinedAllocation>();
+  if (const Allocation* alloc = function->TryCast<Allocation>();
       alloc != nullptr &&
       alloc->object()->object_type() == vobj::ObjectType::kJSFunction) {
     const VirtualObject* vobj = alloc->object();

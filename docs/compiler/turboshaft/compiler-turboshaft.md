@@ -69,7 +69,7 @@ When `--turbolev` is enabled (`PipelineImpl::CreateGraphWithMaglev()` in `src/co
 6. **`RangeAnalysisPhase` + `PostOptimizerPhase` (when `--maglev-range-analysis`)**:
    Runs `maglev::NodeRanges::ProcessGraph()` (`src/maglev/maglev-range-analysis.h`) to compute static integer range intervals on the CFG, followed by **`PostOptimizerPhase`** (`MaglevGraphOptimizer` with `&ranges` + `CommonSubexpressionEliminationProcessor` + `ReachableExceptionHandlerTracker` + `RecomputeKnownNodeAspectsProcessor`) to eliminate overflow checks and comparisons proven redundant by range analysis.
 7. **`EscapeAnalysisPhase` + `PostOptimizerPhase` (when `--turbolev-escape-analysis`)**:
-   Runs `maglev::EscapeAnalysis::Run(graph, compilation_info, temp_zone)` (`src/maglev/turbolev-escape-analysis.h`) to scalar-replace captured `InlinedAllocation` objects and synthesize `Phi` nodes for their fields at control merges, followed by another **`PostOptimizerPhase`** to fold newly exposed constants and field values.
+   Runs `maglev::EscapeAnalysis::Run(graph, compilation_info, temp_zone)` (`src/maglev/turbolev-escape-analysis.h`) to scalar-replace captured `Allocation` objects and synthesize `Phi` nodes for their fields at control merges, followed by another **`PostOptimizerPhase`** to fold newly exposed constants and field values.
 8. **`PostHocPhase` (`AnyUseMarking`)**:
    If `!v8_flags.turbolev_escape_analysis`, calls `graph->UnwrapDeoptFrames()` to strip `Identity` wrappers from all deopt frames (when escape analysis is enabled, it already unwraps deopt frames). Then runs `ReturnedValueRepresentationSelector` and `AnyUseMarkingProcessor` to compute transitive `use_count`s across nodes and deopt frames.
 9. **`DeadNodeSweepingPhase` (`DeadNodeSweeping`)**:

@@ -207,7 +207,7 @@ namespace {
 bool IsMatchingTarget(compiler::JSHeapBroker* broker, ValueNode* function,
                       compiler::FeedbackCellRef feedback_cell,
                       compiler::SharedFunctionInfoRef shared) {
-  if (InlinedAllocation* alloc = function->TryCast<InlinedAllocation>();
+  if (Allocation* alloc = function->TryCast<Allocation>();
       alloc != nullptr &&
       alloc->object()->object_type() == vobj::ObjectType::kJSFunction) {
     const VirtualObject* vobj = alloc->object();

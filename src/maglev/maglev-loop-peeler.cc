@@ -141,8 +141,7 @@ bool NodeHasUntrackableSideState(Node* node) {
   switch (node->opcode()) {
     // TODO(victorgomes): Allocation folding is disabled on turbolev, check if
     // we need to bail for these nodes.
-    case Opcode::kInlinedAllocation:
-    case Opcode::kAllocationBlock:
+    case Opcode::kAllocation:
     // TODO(victorgomes): support AllocateElementsArray — peeling a loop that
     // contains it would let the array be allocated only once.
     case Opcode::kAllocateElementsArray:

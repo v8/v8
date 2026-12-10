@@ -294,7 +294,7 @@ class AnyUseMarkingProcessor {
     }
 
     if constexpr (CanBeStoreToNonEscapedObject<NodeT>()) {
-      if (node->input(0).node()->template Is<InlinedAllocation>()) {
+      if (node->input(0).node()->template Is<Allocation>()) {
         stores_to_allocations_.push_back(node);
       }
     }
@@ -318,7 +318,7 @@ class AnyUseMarkingProcessor {
   std::vector<Node*> stores_to_allocations_;
   base::SmallVector<ValueNode*, 8> drop_uses_stack_;
 
-  void EscapeAllocation(Graph* graph, InlinedAllocation* alloc,
+  void EscapeAllocation(Graph* graph, Allocation* alloc,
                         Graph::SmallAllocationVector& deps) {
     if (alloc->HasBeenAnalysed() && alloc->HasEscaped()) return;
     alloc->SetEscaped();
@@ -362,8 +362,7 @@ class AnyUseMarkingProcessor {
 
   void DropUseOfValueInStoresToCapturedAllocations() {
     for (Node* node : stores_to_allocations_) {
-      InlinedAllocation* alloc =
-          node->input(0).node()->Cast<InlinedAllocation>();
+      Allocation* alloc = node->input(0).node()->Cast<Allocation>();
       // Since we don't analyze if allocations will escape until a fixpoint,
       // this could drop an use of an allocation and turn it non-escaping.
       if (alloc->HasBeenAnalysed() && alloc->HasBeenElided()) {
@@ -433,25 +432,7 @@ class DeadNodeSweepingProcessor {
   }
   void PostPhiProcessing() {}
 
-  ProcessResult Process(AllocationBlock* node, const ProcessingState& state) {
-    // Note: this need to be done before ValueLocationConstraintProcessor, since
-    // it access the allocation offsets.
-    int size = 0;
-    for (auto alloc : node->allocation_list()) {
-      if (!alloc->HasBeenAnalysed() || alloc->HasEscaped()) {
-        alloc->set_offset(size);
-        size += alloc->size();
-      }
-    }
-    // ... and update its size.
-    node->set_size(size);
-    // If size is zero, then none of the inlined allocations have escaped, we
-    // can remove the allocation block.
-    if (size == 0) return ProcessResult::kRemove;
-    return ProcessResult::kContinue;
-  }
-
-  ProcessResult Process(InlinedAllocation* node, const ProcessingState& state) {
+  ProcessResult Process(Allocation* node, const ProcessingState& state) {
     // Remove inlined allocation that became non-escaping.
     if (node->HasBeenAnalysed() && node->HasBeenElided()) {
       if (v8_flags.trace_maglev_escape_analysis) {
@@ -471,8 +452,7 @@ class DeadNodeSweepingProcessor {
     if constexpr (CanBeStoreToNonEscapedObject<NodeT>()) {
       if (V8_UNLIKELY(v8_flags.trace_maglev_escape_analysis) &&
           IsSweepableDeadNode(node)) {
-        InlinedAllocation* object =
-            node->input(0).node()->template Cast<InlinedAllocation>();
+        Allocation* object = node->input(0).node()->template Cast<Allocation>();
         std::cout << "* Removing store node " << PrintNodeLabel(node)
                   << " to allocation " << PrintNodeLabel(object) << std::endl;
       }
@@ -488,8 +468,8 @@ class DeadNodeSweepingProcessor {
     if (IsDead(node)) return true;
 
     if constexpr (CanBeStoreToNonEscapedObject<NodeT>()) {
-      if (InlinedAllocation* object =
-              node->input(0).node()->template TryCast<InlinedAllocation>()) {
+      if (Allocation* object =
+              node->input(0).node()->template TryCast<Allocation>()) {
         if (!object->HasBeenAnalysed()) return false;
         if (!object->HasEscaped()) return true;
       }
@@ -500,6 +480,203 @@ class DeadNodeSweepingProcessor {
 
  private:
   MaglevGraphLabeller* labeller_ = nullptr;
+};
+
+// Post-hoc allocation folding and write-barrier elision pass.
+//
+// Runs after escape analysis (so elided allocations are skipped) and before
+// RegallocNodeInfoAllocationProcessor (so nodes overwritten in place receive
+// the right input counts). Tracks two nested states in a single forward RPO
+// pass:
+//  1. Outer reservation (Turboshaft-style): spans eager deopts, checks, and
+//     branches, resetting on GC/allocation-capable nodes and loop headers.
+//     The reserving Allocation checks [limit] against the maximum path
+//     reservation size, while folded followers are overwritten to
+//     FoldedAllocation (bumping [top] without a limit check or slow path).
+//  2. Inner straight-line run (block-local): resets on any deopt, throw, or
+//     allocation. Coalesces contiguous allocations into a single [top] write
+//     on the run head and overwrites followers to 1-input SubAllocation
+//     nodes (base + offset) with no [top] memory traffic.
+class AllocationFoldingProcessor {
+ public:
+  struct ReservationState {
+    Allocation* head = nullptr;
+    int reserved_size = 0;
+  };
+
+  static ReservationState MergePredecessorStates(
+      BasicBlock* block, base::Vector<const ReservationState> exit_states) {
+    if (block->is_loop() || block->is_exception_handler_block()) {
+      return ReservationState{};
+    }
+    ReservationState merged;
+    if (block->ForAllPredecessors([&](BasicBlock* pred) {
+          if (pred == nullptr) return false;
+          ReservationState pred_state = exit_states[pred->id()];
+          if (pred_state.head == nullptr) return false;
+          if (merged.head == nullptr) {
+            merged = pred_state;
+            return true;
+          }
+          if (merged.head != pred_state.head) return false;
+          merged.reserved_size =
+              std::max(merged.reserved_size, pred_state.reserved_size);
+          return true;
+        })) {
+      return merged;
+    }
+    return ReservationState{};
+  }
+
+  void PreProcessGraph(Graph* graph) {
+    exit_states_.clear();
+    exit_states_.resize(graph->max_block_id(), ReservationState{});
+  }
+  void PostProcessGraph(Graph* graph) {}
+  void PostPhiProcessing() {}
+
+  BlockProcessResult PreProcessBasicBlock(BasicBlock* block) {
+    ClearStraightLineRun();
+    state_ = MergePredecessorStates(block, base::VectorOf(exit_states_));
+    return BlockProcessResult::kContinue;
+  }
+
+  BlockProcessResult PostProcessBasicBlock(BasicBlock* block) {
+    ClearStraightLineRun();
+    exit_states_[block->id()] = state_;
+    return BlockProcessResult::kContinue;
+  }
+
+  ProcessResult Process(Allocation* node, const ProcessingState& state) {
+    DCHECK(node->HasBeenAnalysed());
+    if (node->HasBeenElided()) {
+      return ProcessResult::kContinue;
+    }
+    DCHECK(node->is_used());
+
+    const int alloc_size = static_cast<int>(node->size());
+    const AllocationType alloc_type = node->allocation_type();
+    const bool allow_straight_line =
+        v8_flags.inline_new && v8_flags.maglev_allocation_folding >= 1;
+    const bool allow_cross_branch =
+        v8_flags.inline_new && v8_flags.maglev_allocation_folding >= 2;
+
+    if (allow_straight_line && run_head_ != nullptr && state_.head != nullptr &&
+        state_.head->allocation_type() == alloc_type &&
+        alloc_size <= kMaxRegularHeapObjectSize - state_.reserved_size) {
+      const int offset = run_bump_size_;
+      run_bump_size_ += alloc_size;
+      state_.reserved_size += alloc_size;
+      state_.head->set_reservation_size(
+          std::max(state_.head->reservation_size(), state_.reserved_size));
+      SetRunHeadBumpSize(run_bump_size_);
+
+      ValueNode* base = run_head_;
+      SubAllocation* offset_node =
+          node->OverwriteWith<SubAllocation>(alloc_type, offset);
+      offset_node->set_input(0, base);
+      return ProcessResult::kRevisit;
+    }
+
+    if (allow_cross_branch && state_.head != nullptr &&
+        state_.head->allocation_type() == alloc_type &&
+        alloc_size <= kMaxRegularHeapObjectSize - state_.reserved_size) {
+      state_.reserved_size += alloc_size;
+      state_.head->set_reservation_size(
+          std::max(state_.head->reservation_size(), state_.reserved_size));
+
+      FoldedAllocation* folded = node->OverwriteWith<FoldedAllocation>(
+          state_.head, alloc_type, alloc_size);
+      run_head_ = folded;
+      run_bump_size_ = alloc_size;
+      return ProcessResult::kRevisit;
+    }
+
+    node->set_reservation_size(alloc_size);
+    node->set_bump_size(alloc_size);
+    state_.head = node;
+    state_.reserved_size = alloc_size;
+    run_head_ = node;
+    run_bump_size_ = alloc_size;
+    return ProcessResult::kContinue;
+  }
+
+  ProcessResult Process(StoreTaggedFieldWithWriteBarrier* node,
+                        const ProcessingState& state) {
+    if (DeadNodeSweepingProcessor::IsSweepableDeadNode(node)) {
+      return ProcessResult::kContinue;
+    }
+    if (CanElideWriteBarrier(node->ObjectInput().node())) {
+      node->OverwriteWith<StoreTaggedFieldNoWriteBarrier>(
+          node->offset(), node->store_mode(), node->property_key(),
+          node->maybe_assigned());
+      return ProcessResult::kRevisit;
+    }
+    return ProcessResult::kContinue;
+  }
+
+  ProcessResult Process(StoreFixedArrayElementWithWriteBarrier* node,
+                        const ProcessingState& state) {
+    if (DeadNodeSweepingProcessor::IsSweepableDeadNode(node)) {
+      return ProcessResult::kContinue;
+    }
+    if (CanElideWriteBarrier(node->ElementsInput().node())) {
+      node->OverwriteWith<StoreFixedArrayElementNoWriteBarrier>();
+      return ProcessResult::kRevisit;
+    }
+    return ProcessResult::kContinue;
+  }
+
+  template <typename NodeT>
+  ProcessResult Process(NodeT* node, const ProcessingState& state) {
+    if (DeadNodeSweepingProcessor::IsSweepableDeadNode(node)) {
+      return ProcessResult::kContinue;
+    }
+    if constexpr (NodeT::kProperties.can_allocate() ||
+                  NodeT::kProperties.can_lazy_deopt() ||
+                  NodeT::kProperties.is_call()) {
+      state_ = ReservationState{};
+      ClearStraightLineRun();
+    } else if constexpr (NodeT::kProperties.can_deopt()) {
+      ClearStraightLineRun();
+    }
+    return ProcessResult::kContinue;
+  }
+
+ private:
+  void ClearStraightLineRun() {
+    run_head_ = nullptr;
+    run_bump_size_ = 0;
+  }
+
+  void SetRunHeadBumpSize(int size) {
+    if (auto* alloc = run_head_->TryCast<Allocation>()) {
+      alloc->set_bump_size(size);
+    } else {
+      run_head_->Cast<FoldedAllocation>()->set_bump_size(size);
+    }
+  }
+
+  bool CanElideWriteBarrier(ValueNode* object) const {
+    if (v8_flags.single_generation) return false;
+    if (state_.head == nullptr ||
+        state_.head->allocation_type() != AllocationType::kYoung) {
+      return false;
+    }
+    ValueNode* unwrapped = object->UnwrapAliases();
+    if (auto* offset = unwrapped->TryCast<SubAllocation>()) {
+      unwrapped = offset->BaseAllocationInput().node();
+    }
+    if (auto* folded = unwrapped->TryCast<FoldedAllocation>()) {
+      unwrapped = folded->head();
+    }
+    return unwrapped == state_.head;
+  }
+
+  base::SmallVector<ReservationState, 16> exit_states_;
+  ReservationState state_;
+  ValueNode* run_head_ = nullptr;
+  int run_bump_size_ = 0;
 };
 
 // Tracks which exception handlers are reachable by collecting catch blocks

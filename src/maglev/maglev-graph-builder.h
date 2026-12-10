@@ -1333,9 +1333,7 @@ class MaglevGraphBuilder {
       ValueNode* object, int offset);
   // Returns {node} as an allocation of this graph that nothing else can have
   // observed or modified yet, or nullptr.
-  InlinedAllocation* TryGetNonEscapingAllocation(ValueNode* node);
-  V8_EXPORT_PRIVATE bool TryElideWriteBarrierForAllocation(ValueNode* object,
-                                                           ValueNode* value);
+  Allocation* TryGetNonEscapingAllocation(ValueNode* node);
   V8_EXPORT_PRIVATE VirtualObject* CreateJSObject(compiler::MapRef map);
   V8_EXPORT_PRIVATE ReduceResult BuildInlinedAllocation(
       VirtualObject* object,
@@ -1614,7 +1612,7 @@ class MaglevGraphBuilder {
   // array with elements kind |kind|.
   ReduceResult ConvertForStoring(ValueNode* node, ElementsKind kind);
 
-  bool IsEscaping(InlinedAllocation* allocation);
+  bool IsEscaping(Allocation* allocation);
 
   void AddDeoptUse(ValueNode* node);
   void AddMaterializedDeoptUse(ValueNode* node);
@@ -1627,7 +1625,7 @@ class MaglevGraphBuilder {
 
   std::optional<VirtualObject*> TryGetNonEscapingArgumentsOrArray(
       ValueNode* value);
-  bool ArgumentsElementsMaybeMutated(InlinedAllocation* allocation,
+  bool ArgumentsElementsMaybeMutated(Allocation* allocation,
                                      ArgumentsElements* elements);
   void MarkArgumentsElementsMaybeMutated(ValueNode* elements);
 
@@ -2162,13 +2160,6 @@ void MaglevGraphBuilder::MarkPossibleSideEffect(NodeT* node) {
                 NodeT::kProperties.can_deopt() ||
                 NodeT::kProperties.can_throw()) {
     unobserved_context_slot_stores_.clear();
-  }
-
-  if constexpr (Node::opcode_of<NodeT> != Opcode::kAllocationBlock &&
-                (NodeT::kProperties.can_deopt() ||
-                 NodeT::kProperties.can_throw() ||
-                 NodeT::kProperties.can_allocate())) {
-    reducer_.ClearCurrentAllocationBlock();
   }
 
   // Don't do anything for nodes without side effects.

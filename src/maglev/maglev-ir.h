@@ -284,7 +284,8 @@ class ExceptionHandlerInfo;
 #define VALUE_NODE_LIST(V)                    \
   V(Identity)                                 \
   V(DeadValue)                                \
-  V(AllocationBlock)                          \
+  V(FoldedAllocation)                         \
+  V(SubAllocation)                            \
   V(ArgumentsElements)                        \
   V(ArgumentsLength)                          \
   V(RestLength)                               \
@@ -316,7 +317,7 @@ class ExceptionHandlerInfo;
   V(DeleteProperty)                           \
   V(EnsureWritableFastElements)               \
   V(ExtendPropertiesBackingStore)             \
-  V(InlinedAllocation)                        \
+  V(Allocation)                               \
   V(ForInPrepare)                             \
   V(ForInNext)                                \
   V(GeneratorRestoreRegister)                 \
@@ -2592,7 +2593,8 @@ class NodeBase : public ZoneObject {
     return register_snapshot_address() - extra;
   }
 
-  void CheckCanOverwriteWith(Opcode new_opcode, OpProperties new_properties);
+  V8_EXPORT_PRIVATE void CheckCanOverwriteWith(Opcode new_opcode,
+                                               OpProperties new_properties);
 
   uint64_t bitfield_;
 
@@ -5969,10 +5971,8 @@ class VirtualObject : public FixedInputValueNodeT<0, VirtualObject> {
     }
   }
 
-  InlinedAllocation* allocation() const { return allocation_; }
-  void set_allocation(InlinedAllocation* allocation) {
-    allocation_ = allocation;
-  }
+  Allocation* allocation() const { return allocation_; }
+  void set_allocation(Allocation* allocation) { allocation_ = allocation; }
 
   // TODO(victorgomes): Unify VirtualObject, FastCreateClosure, and
   // CreateClosure to use a map in Graph.
@@ -6153,7 +6153,7 @@ class VirtualObject : public FixedInputValueNodeT<0, VirtualObject> {
   base::Vector<ValueNode*> slots_;
   const vobj::ObjectLayout* object_layout_;
   const SpecializationContextData* specialization_context_data_ = nullptr;
-  mutable InlinedAllocation* allocation_ = nullptr;
+  mutable Allocation* allocation_ = nullptr;
 };
 
 struct VirtualJSReceiverShape : VirtualHeapObjectShape {
@@ -6478,29 +6478,30 @@ enum class EscapeAnalysisResult {
   kEscaped,
 };
 
-class InlinedAllocation : public FixedInputValueNodeT<1, InlinedAllocation> {
+class Allocation : public FixedInputValueNodeT<0, Allocation> {
  public:
-  using List = base::ThreadedList<InlinedAllocation>;
-
-  explicit InlinedAllocation(uint64_t bitfield, VirtualObject* object)
-      : Base(bitfield),
+  explicit Allocation(uint64_t bitfield, VirtualObject* object,
+                      AllocationType allocation_type = AllocationType::kYoung)
+      : Base(AllocationTypeField::update(bitfield, allocation_type)),
         object_(object),
-        escape_analysis_result_(EscapeAnalysisResult::kUnknown) {
+        escape_analysis_result_(EscapeAnalysisResult::kUnknown),
+        reservation_size_(static_cast<int>(object->size())),
+        bump_size_(static_cast<int>(object->size())) {
     DCHECK_NOT_NULL(object);
   }
 
-  static constexpr OpProperties kProperties = OpProperties::NotIdempotent();
-  DECLARE_INPUTS(AllocationBlock)
-  DECLARE_INPUT_TYPES(Tagged)
+  static constexpr OpProperties kProperties = OpProperties::CanAllocate() |
+                                              OpProperties::DeferredCall() |
+                                              OpProperties::NotIdempotent();
 
+  int MaxCallStackArgs() const { return 0; }
   void SetValueLocationConstraints();
   void GenerateCode(MaglevAssembler*, const ProcessingState&);
   void PrintParams(std::ostream&) const;
 
-  void VerifyInputs() const;
-
-  V8_EXPORT_PRIVATE AllocationBlock* allocation_block();
-  V8_EXPORT_PRIVATE const AllocationBlock* allocation_block() const;
+  AllocationType allocation_type() const {
+    return AllocationTypeField::decode(bitfield());
+  }
 
   NodeType type(compiler::JSHeapBroker* broker) {
     VirtualObject* obj = object();
@@ -6515,11 +6516,11 @@ class InlinedAllocation : public FixedInputValueNodeT<1, InlinedAllocation> {
 
   VirtualObject* object() const { return object_; }
 
-  int offset() const {
-    DCHECK_NE(offset_, -1);
-    return offset_;
-  }
-  void set_offset(int offset) { offset_ = offset; }
+  int reservation_size() const { return reservation_size_; }
+  void set_reservation_size(int size) { reservation_size_ = size; }
+
+  int bump_size() const { return bump_size_; }
+  void set_bump_size(int size) { bump_size_ = size; }
 
   int non_escaping_use_count() const { return non_escaping_use_count_; }
 
@@ -6528,8 +6529,8 @@ class InlinedAllocation : public FixedInputValueNodeT<1, InlinedAllocation> {
   }
   void AddNonEscapingUses(int n = 1) {
     // In Maglev, AddNonEscapingUses is always called before the PostHocPhase,
-    // which is where InlinedAllocations are marked as HasBeenAnalysed.
-    // In Turbolev, however, InlinedAllocations are marked as HasBeenAnalysed
+    // which is where Allocations are marked as HasBeenAnalysed.
+    // In Turbolev, however, Allocations are marked as HasBeenAnalysed
     // during the TurbolevEscapeAnalysis phase, which isn't the last phase of
     // the pipeline, and subsequent phases can end up calling AddNonEscapingUses
     // on nodes that have been analyzed. This is safe as long as it's only
@@ -6575,23 +6576,20 @@ class InlinedAllocation : public FixedInputValueNodeT<1, InlinedAllocation> {
   }
 
  private:
+  using AllocationTypeField = NextBitField<AllocationType, 4>;
+
   VirtualObject* const object_;
   EscapeAnalysisResult escape_analysis_result_;
   int non_escaping_use_count_ = 0;
-  int offset_ = -1;  // Set by AllocationBlock.
-
-  InlinedAllocation* next_ = nullptr;
-  InlinedAllocation** next() { return &next_; }
-
-  friend List;
-  friend base::ThreadedListTraits<InlinedAllocation>;
+  int reservation_size_;
+  int bump_size_;
 };
 
 void ValueNode::remove_use() {
   // Make sure a saturated use count won't drop below zero.
   DCHECK_GT(use_count_, 0);
   use_count_--;
-  if (auto alloc = TryCast<InlinedAllocation>()) {
+  if (auto alloc = TryCast<Allocation>()) {
     // Unfortunately we cannot know if the removed use was escaping or not. To
     // be safe we need to assume it wasn't.
     alloc->RemoveNonEscapingUses(1);
@@ -6600,13 +6598,13 @@ void ValueNode::remove_use() {
 
 // Returns the VirtualObject for an already-elided allocation: either a
 // VirtualObject snapshot inserted by TurbolevEscapeAnalysis, or an
-// InlinedAllocation marked as elided by Maglev's escape analysis.
+// Allocation marked as elided by Maglev's escape analysis.
 inline VirtualObject* ValueNode::TryGetVirtualObject() {
   ValueNode* unwrapped = UnwrapAliases();
   if (VirtualObject* vo = unwrapped->TryCast<VirtualObject>()) {
     return vo;
   }
-  if (InlinedAllocation* alloc = unwrapped->TryCast<InlinedAllocation>()) {
+  if (Allocation* alloc = unwrapped->TryCast<Allocation>()) {
     if (alloc->HasBeenAnalysed() && alloc->HasBeenElided()) {
       return alloc->object();
     }
@@ -6615,15 +6613,15 @@ inline VirtualObject* ValueNode::TryGetVirtualObject() {
 }
 
 // Like TryGetVirtualObject, but also returns the VirtualObject of an
-// unanalysed InlinedAllocation. Before escape analysis runs, deopt input
-// visitors must conservatively descend into every InlinedAllocation's
+// unanalysed Allocation. Before escape analysis runs, deopt input
+// visitors must conservatively descend into every Allocation's
 // VirtualObject in case the allocation is later elided.
 inline VirtualObject* ValueNode::TryGetDeoptVirtualObject() {
   ValueNode* unwrapped = UnwrapAliases();
   if (VirtualObject* vo = unwrapped->TryCast<VirtualObject>()) {
     return vo;
   }
-  if (InlinedAllocation* alloc = unwrapped->TryCast<InlinedAllocation>()) {
+  if (Allocation* alloc = unwrapped->TryCast<Allocation>()) {
     if (!alloc->HasBeenAnalysed() || alloc->HasBeenElided()) {
       return alloc->object();
     }
@@ -6652,7 +6650,7 @@ inline void VirtualObject::ForEachNestedRuntimeInput(
             // No location assigned to these opcodes.
             break;
           case Opcode::kVirtualObject:
-          case Opcode::kInlinedAllocation: {
+          case Opcode::kAllocation: {
             if (const VirtualObject* inner_vobject =
                     value->TryGetDeoptVirtualObject()) {
               if (ancestors->Contains(inner_vobject)) {
@@ -6699,7 +6697,7 @@ inline void VirtualObject::ForEachNestedRuntimeInput(
             // No location assigned to these opcodes.
             break;
           case Opcode::kVirtualObject:
-          case Opcode::kInlinedAllocation: {
+          case Opcode::kAllocation: {
             if (VirtualObject* inner_vobject =
                     value->TryGetDeoptVirtualObject()) {
               if (ancestors->Contains(inner_vobject)) {
@@ -6722,17 +6720,50 @@ inline void VirtualObject::ForEachNestedRuntimeInput(
       mode);
 }
 
-class AllocationBlock : public FixedInputValueNodeT<0, AllocationBlock> {
+class FoldedAllocation : public FixedInputValueNodeT<0, FoldedAllocation> {
  public:
-  explicit AllocationBlock(uint64_t bitfield, AllocationType allocation_type =
-                                                  AllocationType::kYoung)
-      : Base(AllocationTypeField::update(bitfield, allocation_type)) {}
+  explicit FoldedAllocation(uint64_t bitfield, Allocation* head,
+                            AllocationType allocation_type, int bump_size)
+      : Base(AllocationTypeField::update(bitfield, allocation_type)),
+        head_(head),
+        bump_size_(bump_size) {
+    DCHECK_NOT_NULL(head);
+    DCHECK_GT(bump_size, 0);
+  }
 
-  static constexpr OpProperties kProperties = OpProperties::CanAllocate() |
-                                              OpProperties::DeferredCall() |
-                                              OpProperties::NotIdempotent();
+  static constexpr OpProperties kProperties =
+      OpProperties::CanWrite() | OpProperties::NotIdempotent();
 
-  int MaxCallStackArgs() const { return 0; }
+  void SetValueLocationConstraints();
+  void GenerateCode(MaglevAssembler*, const ProcessingState&);
+  void PrintParams(std::ostream&) const;
+
+  Allocation* head() const { return head_; }
+  AllocationType allocation_type() const {
+    return AllocationTypeField::decode(bitfield());
+  }
+  int bump_size() const { return bump_size_; }
+  void set_bump_size(int size) { bump_size_ = size; }
+
+ private:
+  using AllocationTypeField = NextBitField<AllocationType, 4>;
+  Allocation* const head_;
+  int bump_size_;
+};
+
+class SubAllocation : public FixedInputValueNodeT<1, SubAllocation> {
+ public:
+  explicit SubAllocation(uint64_t bitfield, AllocationType allocation_type,
+                         int offset)
+      : Base(AllocationTypeField::update(bitfield, allocation_type)),
+        offset_(offset) {
+    DCHECK_GT(offset, 0);
+  }
+
+  static constexpr OpProperties kProperties = OpProperties::NotIdempotent();
+  DECLARE_INPUTS(BaseAllocation)
+  DECLARE_INPUT_TYPES(Tagged)
+
   void SetValueLocationConstraints();
   void GenerateCode(MaglevAssembler*, const ProcessingState&);
   void PrintParams(std::ostream&) const;
@@ -6740,21 +6771,15 @@ class AllocationBlock : public FixedInputValueNodeT<0, AllocationBlock> {
   AllocationType allocation_type() const {
     return AllocationTypeField::decode(bitfield());
   }
-  int size() const { return size_; }
-  void set_size(int size) { size_ = size; }
-
-  InlinedAllocation::List& allocation_list() { return allocation_list_; }
-
-  void Add(InlinedAllocation* alloc) {
-    allocation_list_.Add(alloc);
-    size_ += alloc->size();
-  }
+  int offset() const { return offset_; }
 
  private:
   using AllocationTypeField = NextBitField<AllocationType, 4>;
-  int size_ = 0;
-  InlinedAllocation::List allocation_list_;
+  int offset_;
 };
+
+static_assert(sizeof(FoldedAllocation) <= sizeof(Allocation));
+static_assert(sizeof(SubAllocation) <= sizeof(Allocation));
 
 class ArgumentsLength : public FixedInputValueNodeT<0, ArgumentsLength> {
  public:
@@ -9740,6 +9765,14 @@ class StoreTaggedFieldWithWriteBarrier
   MaybeAssignedFlag maybe_assigned() const {
     return MaybeAssignedField::decode(bitfield());
   }
+  StoreTaggedMode store_mode() const {
+    if (initializing_or_transitioning()) {
+      return is_store_to_context() ? StoreTaggedMode::kInitializingToContext
+                                   : StoreTaggedMode::kInitializing;
+    }
+    return is_store_to_context() ? StoreTaggedMode::kDefaultToContext
+                                 : StoreTaggedMode::kDefault;
+  }
 
 #ifdef V8_COMPRESS_POINTERS
   void MarkTaggedInputsAsDecompressing() {
@@ -11649,8 +11682,9 @@ class ReduceInterruptBudgetForEntry
   DECLARE_INPUTS(FeedbackCell)
   DECLARE_INPUT_TYPES(Tagged)
 
-  static constexpr OpProperties kProperties =
-      OpProperties::DeferredCall() | OpProperties::NotIdempotent();
+  static constexpr OpProperties kProperties = OpProperties::DeferredCall() |
+                                              OpProperties::CanAllocate() |
+                                              OpProperties::NotIdempotent();
 
   int amount() const { return amount_; }
 

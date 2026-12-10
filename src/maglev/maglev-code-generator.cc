@@ -1611,7 +1611,7 @@ class MaglevFrameTranslationBuilder {
                                   const InputLocation*& input_location) {
     value = value->UnwrapAliases();
     DCHECK(!value->Is<VirtualObject>());
-    if (const InlinedAllocation* alloc = value->TryCast<InlinedAllocation>()) {
+    if (const Allocation* alloc = value->TryCast<Allocation>()) {
       if (alloc->HasBeenElided()) {
         BuildVirtualObject(alloc->object(), input_location);
         return;

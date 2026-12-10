@@ -43,21 +43,15 @@ std::optional<ScaleFactor> TryGetInt32MultiplyPlusOneScale(int32_t constant) {
 // Nodes
 // ---
 
-void InlinedAllocation::SetValueLocationConstraints() {
-  UseRegister(AllocationBlockInput());
-  if (offset() == 0) {
-    DefineSameAsFirst(this);
-  } else {
-    DefineAsRegister(this);
-  }
+void SubAllocation::SetValueLocationConstraints() {
+  UseRegister(BaseAllocationInput());
+  DefineAsRegister(this);
 }
 
-void InlinedAllocation::GenerateCode(MaglevAssembler* masm,
-                                     const ProcessingState& state) {
-  if (offset() != 0) {
-    __ leaq(ToRegister(result()),
-            Operand(ToRegister(AllocationBlockInput()), offset()));
-  }
+void SubAllocation::GenerateCode(MaglevAssembler* masm,
+                                 const ProcessingState& state) {
+  __ leaq(ToRegister(result()),
+          Operand(ToRegister(BaseAllocationInput()), offset()));
 }
 
 void ArgumentsLength::SetValueLocationConstraints() { DefineAsRegister(this); }

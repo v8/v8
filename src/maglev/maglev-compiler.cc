@@ -223,11 +223,30 @@ bool MaglevCompiler::Compile(LocalIsolate* local_isolate,
       graph->RemoveUnreachableBlocks();
     }
     graph->UnwrapDeoptFrames();
-    GraphMultiProcessor<ReturnedValueRepresentationSelector,
-                        DeoptCheckpointRemovalProcessor, AnyUseMarkingProcessor,
-                        RegallocNodeInfoAllocationProcessor>
-        processor;
-    processor.ProcessGraph(graph);
+    if (graph->allocations_escape_map().empty()) {
+      GraphMultiProcessor<
+          ReturnedValueRepresentationSelector, DeoptCheckpointRemovalProcessor,
+          AnyUseMarkingProcessor, RegallocNodeInfoAllocationProcessor>
+          processor;
+      processor.ProcessGraph(graph);
+    } else {
+      {
+        GraphMultiProcessor<ReturnedValueRepresentationSelector,
+                            DeoptCheckpointRemovalProcessor,
+                            AnyUseMarkingProcessor>
+            processor;
+        processor.ProcessGraph(graph);
+      }
+      {
+        TRACE_EVENT(TRACE_DISABLED_BY_DEFAULT("v8.compile"),
+                    "V8.Maglev.AllocationFolding");
+        SYNCHRONIZATION_POINT("MaglevAllocationFolding");
+        GraphMultiProcessor<AllocationFoldingProcessor,
+                            RegallocNodeInfoAllocationProcessor>
+            processor;
+        processor.ProcessGraph(graph);
+      }
+    }
     PrintAndVerify(graph, v8_flags.print_maglev_graphs,
                    MaglevPhase::kAnyUseMarking);
   }

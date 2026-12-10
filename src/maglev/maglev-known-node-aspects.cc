@@ -606,7 +606,7 @@ void KnownNodeAspects::UpdateMayHaveAliasingContexts(
       DCHECK(NodeTypeIs(GetTypeUnchecked(broker, context), NodeType::kContext));
       break;
     case Opcode::kCreateFunctionContext:
-    case Opcode::kInlinedAllocation:
+    case Opcode::kAllocation:
       // These can be precisely tracked.
       DCHECK(NodeTypeIs(GetTypeUnchecked(broker, context), NodeType::kContext));
       break;

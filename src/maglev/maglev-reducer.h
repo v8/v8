@@ -473,8 +473,6 @@ concept ReducerBaseWithAllocationTracking = requires(BaseT* b) {
   b->TryBuildLoadTaggedFieldFromAllocation(std::declval<ValueNode*>(),
                                            std::declval<int>());
   b->TryGetNonEscapingAllocation(std::declval<ValueNode*>());
-  b->TryElideWriteBarrierForAllocation(std::declval<ValueNode*>(),
-                                       std::declval<ValueNode*>());
 };
 
 enum class UseReprHintRecording { kRecord, kDoNotRecord };
@@ -1221,14 +1219,7 @@ class MaglevReducer {
       AllocationType allocation_type = AllocationType::kYoung);
   ReduceResult BuildAndAllocateJSArrayIterator(ValueNode* array,
                                                IterationKind iteration_kind);
-  void ClearCurrentAllocationBlock();
-  void SetCurrentAllocationBlock(AllocationBlock* block) {
-    current_allocation_block_ = block;
-  }
-  void AddNonEscapingUses(InlinedAllocation* allocation, int use_count);
-  AllocationBlock* current_allocation_block() const {
-    return current_allocation_block_;
-  }
+  void AddNonEscapingUses(Allocation* allocation, int use_count);
 
   MaybeAssignedFlag GetContextMaybeAssigned(compiler::ScopeInfoRef scope_info,
                                             int index, VariableMode* mode);
@@ -2074,23 +2065,19 @@ class MaglevReducer {
 
   std::optional<ValueNode*> TryGetConstantAlternative(ValueNode* node);
 
-  InlinedAllocation* ExtendOrReallocateCurrentAllocationBlock(
-      AllocationType allocation_type, VirtualObject* value);
-
   // Converts a VirtualObject slot value to the ValueRepresentation expected by
   // BuildInitializeStore for `desc.type`.
   ReduceResult ConvertForField(ValueNode* value, const vobj::Field& desc);
   ReduceResult BuildInitializeStore(
-      vobj::Field desc, InlinedAllocation* alloc, ValueNode* value,
+      vobj::Field desc, Allocation* alloc, ValueNode* value,
       StoreTaggedMode store_mode,
       MaybeAssignedFlag maybe_assigned = kMaybeAssigned);
-  ReduceResult BuildInitializeStore_Tagged(vobj::Field desc,
-                                           InlinedAllocation* alloc,
+  ReduceResult BuildInitializeStore_Tagged(vobj::Field desc, Allocation* alloc,
                                            ValueNode* value,
                                            StoreTaggedMode store_mode,
                                            MaybeAssignedFlag maybe_assigned);
   ReduceResult BuildInitializeStore_TrustedPointer(vobj::Field desc,
-                                                   InlinedAllocation* alloc,
+                                                   Allocation* alloc,
                                                    ValueNode* value);
 
   template <typename T>
@@ -2128,8 +2115,6 @@ class MaglevReducer {
   BasicBlock* current_block_ = nullptr;
   BasicBlockPosition current_block_position_ = BasicBlockPosition::End();
   AddNewNodeMode add_new_node_mode_ = AddNewNodeMode::kBuffered;
-
-  AllocationBlock* current_allocation_block_ = nullptr;
 
 #ifdef DEBUG
   // This is used for dcheck purposes, it is the set of all nodes created in

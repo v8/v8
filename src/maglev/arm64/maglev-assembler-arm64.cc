@@ -79,6 +79,77 @@ void AllocateRaw(MaglevAssembler* masm, Isolate* isolate,
   SubSizeAndTagObject(masm, object, size_in_bytes);
   __ bind(*done);
 }
+void AllocateSlowAndComputeNewTop(MaglevAssembler* masm,
+                                  RegisterSnapshot register_snapshot,
+                                  Register object, Builtin builtin,
+                                  int reservation_size_in_bytes,
+                                  int bump_size_in_bytes,
+                                  ZoneLabelRef store_top) {
+  register_snapshot.live_registers.clear(object);
+  register_snapshot.live_tagged_registers.clear(object);
+  {
+    SaveRegisterStateForCall save_register_state(masm, register_snapshot);
+    using D = AllocateDescriptor;
+    masm->Move(D::GetRegisterParameter(D::kRequestedSize),
+               reservation_size_in_bytes);
+    masm->CallBuiltin(builtin);
+    save_register_state.DefineSafepoint();
+    masm->Move(object, kReturnRegister0);
+  }
+  __ Add(object, object, bump_size_in_bytes - kHeapObjectTag);
+  masm->Jump(*store_top);
+}
+
+void AllocateRawWithReservation(MaglevAssembler* masm, Isolate* isolate,
+                                RegisterSnapshot register_snapshot,
+                                Register object, int bump_size_in_bytes,
+                                int reservation_size_in_bytes,
+                                AllocationType alloc_type,
+                                AllocationAlignment alignment) {
+  DCHECK(masm->allow_allocate());
+  DCHECK_EQ(alignment, kTaggedAligned);
+  DCHECK_LE(bump_size_in_bytes, reservation_size_in_bytes);
+  DCHECK_LE(reservation_size_in_bytes, kMaxRegularHeapObjectSize);
+  if (bump_size_in_bytes == reservation_size_in_bytes) {
+    AllocateRaw(masm, isolate, register_snapshot, object, bump_size_in_bytes,
+                alloc_type, alignment);
+    return;
+  }
+  if (v8_flags.single_generation) {
+    alloc_type = AllocationType::kOld;
+  }
+  IsolateFieldId top = SpaceAllocationTopAddress(alloc_type);
+  IsolateFieldId limit = SpaceAllocationLimitAddress(alloc_type);
+  ZoneLabelRef store_top(masm);
+  MaglevAssembler::TemporaryRegisterScope temps(masm);
+  Register scratch = temps.AcquireScratch();
+  __ Ldr(object, __ ExternalReferenceAsOperand(top));
+  __ Add(object, object, reservation_size_in_bytes);
+  __ Ldr(scratch, __ ExternalReferenceAsOperand(limit));
+  __ Cmp(object, scratch);
+  __ JumpToDeferredIf(kUnsignedGreaterThanEqual, AllocateSlowAndComputeNewTop,
+                      register_snapshot, object, AllocateBuiltin(alloc_type),
+                      reservation_size_in_bytes, bump_size_in_bytes, store_top);
+  __ Sub(object, object, reservation_size_in_bytes - bump_size_in_bytes);
+  __ bind(*store_top);
+  __ Move(__ ExternalReferenceAsOperand(top), object);
+#if V8_VERIFY_WRITE_BARRIERS
+  if (v8_flags.verify_write_barriers) {
+    ExternalReference last_young_allocation =
+        ExternalReference::last_young_allocation_address(isolate);
+    if (alloc_type == AllocationType::kYoung) {
+      __ Sub(object, object, bump_size_in_bytes);
+      __ Str(object,
+             __ ExternalReferenceAsOperand(last_young_allocation, scratch));
+      __ Add(object, object, bump_size_in_bytes);
+    } else {
+      __ Str(xzr,
+             __ ExternalReferenceAsOperand(last_young_allocation, scratch));
+    }
+  }
+#endif  // V8_VERIFY_WRITE_BARRIERS
+  SubSizeAndTagObject(masm, object, bump_size_in_bytes);
+}
 }  // namespace
 
 void MaglevAssembler::Allocate(RegisterSnapshot register_snapshot,
@@ -90,11 +161,44 @@ void MaglevAssembler::Allocate(RegisterSnapshot register_snapshot,
 }
 
 void MaglevAssembler::Allocate(RegisterSnapshot register_snapshot,
+                               Register object, int bump_size_in_bytes,
+                               int reservation_size_in_bytes,
+                               AllocationType alloc_type,
+                               AllocationAlignment alignment) {
+  AllocateRawWithReservation(this, isolate_, register_snapshot, object,
+                             bump_size_in_bytes, reservation_size_in_bytes,
+                             alloc_type, alignment);
+}
+
+void MaglevAssembler::Allocate(RegisterSnapshot register_snapshot,
                                Register object, Register size_in_bytes,
                                AllocationType alloc_type,
                                AllocationAlignment alignment) {
   AllocateRaw(this, isolate_, register_snapshot, object, size_in_bytes,
               alloc_type, alignment);
+}
+
+void MaglevAssembler::AllocateFolded(Register object, int size_in_bytes,
+                                     AllocationType alloc_type,
+                                     AllocationAlignment alignment) {
+  DCHECK_EQ(alignment, kTaggedAligned);
+  DCHECK_GT(size_in_bytes, 0);
+  if (v8_flags.single_generation) {
+    alloc_type = AllocationType::kOld;
+  }
+  IsolateFieldId top = SpaceAllocationTopAddress(alloc_type);
+  Ldr(object, ExternalReferenceAsOperand(top));
+  Add(object, object, size_in_bytes);
+  if (v8_flags.debug_code) {
+    TemporaryRegisterScope temps(this);
+    Register scratch = temps.AcquireScratch();
+    IsolateFieldId limit = SpaceAllocationLimitAddress(alloc_type);
+    Ldr(scratch, ExternalReferenceAsOperand(limit));
+    Cmp(object, scratch);
+    Assert(kUnsignedLessThanEqual, AbortReason::kUnexpectedValue);
+  }
+  Move(ExternalReferenceAsOperand(top), object);
+  SubSizeAndTagObject(this, object, size_in_bytes);
 }
 
 void MaglevAssembler::OSRPrologue(Graph* graph) {

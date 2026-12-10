@@ -707,7 +707,7 @@ struct LoopEffects {
 #endif
   ZoneSet<KnownNodeAspects::LoadedContextSlotsKey> context_slot_written;
   ZoneSet<PropertyKey> keys_cleared;
-  ZoneSet<InlinedAllocation*> allocations;
+  ZoneSet<Allocation*> allocations;
   bool unstable_aspects_cleared = false;
   bool elements_kind_transitioned = false;
   bool may_have_aliasing_contexts = false;

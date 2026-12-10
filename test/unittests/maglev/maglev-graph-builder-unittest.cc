@@ -11,6 +11,7 @@
 #include "src/maglev/maglev-graph-labeller.h"
 #include "src/maglev/maglev-ir-inl.h"
 #include "src/maglev/maglev-ir.h"
+#include "src/maglev/maglev-post-hoc-optimizations-processors.h"
 #include "test/common/flag-utils.h"
 #include "test/unittests/maglev/maglev-test.h"
 
@@ -308,22 +309,43 @@ TEST_F(MaglevGraphBuilderTest, OldInlinedAllocationFoldingAndWriteBarriers) {
     return graph_builder
         .BuildInlinedAllocation(graph_builder.CreateJSObject(object_map), type)
         .value()
-        ->Cast<InlinedAllocation>();
+        ->Cast<Allocation>();
   };
 
-  InlinedAllocation* young_1 = allocate(AllocationType::kYoung);
-  InlinedAllocation* young_2 = allocate(AllocationType::kYoung);
-  EXPECT_EQ(young_1->allocation_block(), young_2->allocation_block());
-  EXPECT_TRUE(
-      graph_builder.TryElideWriteBarrierForAllocation(young_1, young_2));
+  Allocation* young_1 = allocate(AllocationType::kYoung);
+  Allocation* young_2 = allocate(AllocationType::kYoung);
+  EXPECT_EQ(young_1->allocation_type(), AllocationType::kYoung);
+  EXPECT_EQ(young_2->allocation_type(), AllocationType::kYoung);
 
-  InlinedAllocation* old_1 = allocate(AllocationType::kOld);
-  InlinedAllocation* old_2 = allocate(AllocationType::kOld);
-  EXPECT_NE(young_2->allocation_block(), old_1->allocation_block());
-  EXPECT_EQ(old_1->allocation_block(), old_2->allocation_block());
-  EXPECT_FALSE(graph_builder.TryElideWriteBarrierForAllocation(old_1, old_2));
+  Allocation* old_1 = allocate(AllocationType::kOld);
+  Allocation* old_2 = allocate(AllocationType::kOld);
+  EXPECT_EQ(old_1->allocation_type(), AllocationType::kOld);
+  EXPECT_EQ(old_2->allocation_type(), AllocationType::kOld);
 
   graph_builder.FlushNodesToBlock();
+  // Mark allocations analyzed, escaped, and used (normally done by
+  // AnyUseMarkingProcessor) so AllocationFoldingProcessor folds them.
+  for (Allocation* alloc : {young_1, young_2, old_1, old_2}) {
+    alloc->ForceEscaping();
+    alloc->add_use();
+    alloc->SetEscaped();
+  }
+  GraphProcessor<AllocationFoldingProcessor> folder;
+  folder.ProcessGraph(graph);
+
+  // Straight-line same-space allocations fold via SubAllocation; changing
+  // from kYoung to kOld starts a new reserving head.
+  EXPECT_TRUE(young_1->Is<Allocation>());
+  EXPECT_EQ(young_1->bump_size(), static_cast<int>(young_1->size() * 2));
+  EXPECT_TRUE(young_2->Is<SubAllocation>());
+  EXPECT_EQ(young_2->Cast<SubAllocation>()->BaseAllocationInput().node(),
+            young_1);
+
+  EXPECT_TRUE(old_1->Is<Allocation>());
+  EXPECT_EQ(old_1->bump_size(), static_cast<int>(old_1->size() * 2));
+  EXPECT_TRUE(old_2->Is<SubAllocation>());
+  EXPECT_EQ(old_2->Cast<SubAllocation>()->BaseAllocationInput().node(), old_1);
+
   int store_map_count = 0;
   for (Node* node : block->nodes()) {
     if (StoreMap* store_map = node->TryCast<StoreMap>()) {

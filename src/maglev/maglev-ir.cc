@@ -94,8 +94,8 @@ CONVERSION_NODE_LIST(ASSERT_IS_CONV)
 
 void ValueNode::AddDeoptUse() {
   DCHECK(!Is<VirtualObject>());
-  if (InlinedAllocation* alloc = TryCast<InlinedAllocation>()) {
-    // After escape analysis, any remaining InlinedAllocation has escaped and
+  if (Allocation* alloc = TryCast<Allocation>()) {
+    // After escape analysis, any remaining Allocation has escaped and
     // its VirtualObject is no longer used for deopt.
     if (!alloc->HasBeenAnalysed()) {
       alloc->object()->AddDeoptUse();
@@ -111,8 +111,7 @@ void VirtualObject::AddDeoptUse() {
   // Only called on initial VirtualObjects before escape analysis, which are
   // never mutated after creation and therefore cannot contain cycles.
   ForEachSlot([&](ValueNode* value, vobj::Field desc) -> bool {
-    if (InlinedAllocation* nested_allocation =
-            value->TryCast<InlinedAllocation>()) {
+    if (Allocation* nested_allocation = value->TryCast<Allocation>()) {
       DCHECK(!nested_allocation->HasBeenAnalysed());
       nested_allocation->object()->AddDeoptUse();
     } else if (!IsConstantNode(value->opcode()) &&
@@ -152,7 +151,6 @@ void NodeBase::CheckCanOverwriteWith(Opcode new_opcode,
   int old_input_count = input_count();
   int new_input_count = StaticInputCountForOpcode(new_opcode);
 
-  DCHECK_LE(new_input_count, old_input_count);
   DCHECK_IMPLIES(new_properties.can_lazy_deopt(),
                  old_properties.can_lazy_deopt());
   DCHECK_IMPLIES(new_properties.has_eager_deopt_info(),
@@ -162,6 +160,16 @@ void NodeBase::CheckCanOverwriteWith(Opcode new_opcode,
   DCHECK_IMPLIES(new_properties.can_throw(), old_properties.can_throw());
 
   if (old_input_count != new_input_count) {
+    // Allow growing inputs only when all prefix metadata is dropped and the
+    // new inputs fit within the originally allocated prefix bytes (e.g.,
+    // trading RegisterSnapshot space for a single base-allocation input).
+    size_t old_prefix_size = ExceptionHandlerInfoSize(old_properties) +
+                             RegisterSnapshotSize(old_properties) +
+                             EagerDeoptInfoSize(old_properties) +
+                             LazyDeoptInfoSize(old_properties) +
+                             old_input_count * sizeof(ValueNode*);
+    size_t new_prefix_size = new_input_count * sizeof(ValueNode*);
+    DCHECK_LE(new_prefix_size, old_prefix_size);
     DCHECK(!new_properties.can_lazy_deopt());
     DCHECK(!new_properties.has_eager_deopt_info());
     DCHECK(!new_properties.needs_register_snapshot());
@@ -317,8 +325,8 @@ namespace {
 bool IsStoreToNonEscapedObject(const NodeBase* node) {
   if (CanBeStoreToNonEscapedObject(node->opcode())) {
     DCHECK_GT(node->input_count(), 0);
-    if (const InlinedAllocation* alloc =
-            node->input(0).node()->template TryCast<InlinedAllocation>()) {
+    if (const Allocation* alloc =
+            node->input(0).node()->template TryCast<Allocation>()) {
       return alloc->HasBeenAnalysed() && alloc->HasBeenElided();
     }
   }
@@ -361,14 +369,13 @@ void PrintResult(std::ostream& os, const ValueNode* node,
       os << "🪦";
     } else {
       os << ", " << node->use_count() << " uses";
-      if (const InlinedAllocation* alloc = node->TryCast<InlinedAllocation>()) {
+      if (const Allocation* alloc = node->TryCast<Allocation>()) {
         os << " (" << alloc->non_escaping_use_count() << " non escaping uses)";
         if (alloc->HasBeenAnalysed() && alloc->HasBeenElided()) {
           os << " 🪦";
         }
       } else if (!node->is_used()) {
-        if (node->opcode() != Opcode::kAllocationBlock &&
-            node->properties().is_required_when_unused()) {
+        if (node->properties().is_required_when_unused()) {
           os << ", but required";
         } else {
           os << " 🪦";
@@ -1124,11 +1131,6 @@ void StoreTaggedFieldNoWriteBarrier::VerifyInputs() const {
   // here.
 }
 
-void InlinedAllocation::VerifyInputs() const {
-  Base::VerifyInputs();
-  CheckInputIs(0, Opcode::kAllocationBlock);
-}
-
 void CallKnownJSFunction::VerifyInputs() const {
   Base::VerifyInputs();
 #if V8_ENABLE_WEBASSEMBLY
@@ -1161,14 +1163,6 @@ void InitializeFixedHoleyDoubleArrayElement::VerifyInputs() const {
   CHECK(value->Is<HoleyFloat64Constant>() || !value->MayBeHoleOrUndefinedNan());
 }
 
-AllocationBlock* InlinedAllocation::allocation_block() {
-  return AllocationBlockInput().node()->Cast<AllocationBlock>();
-}
-
-const AllocationBlock* InlinedAllocation::allocation_block() const {
-  return AllocationBlockInput().node()->Cast<AllocationBlock>();
-}
-
 StoreMap::StoreMap(uint64_t bitfield, compiler::MapRef map, Kind kind)
     : Base(bitfield | KindField::encode(kind) |
            MapInReadOnlySpaceField::encode(
@@ -1177,12 +1171,21 @@ StoreMap::StoreMap(uint64_t bitfield, compiler::MapRef map, Kind kind)
 
 bool StoreMap::NoWriteBarrier() const {
   if (MapInReadOnlySpaceField::decode(bitfield())) return true;
-  return kind() == Kind::kInlinedAllocation &&
-         ValueInput()
-                 .node()
-                 ->Cast<InlinedAllocation>()
-                 ->allocation_block()
-                 ->allocation_type() == AllocationType::kYoung;
+  if (kind() != Kind::kInlinedAllocation) return false;
+  const ValueNode* object = ValueInput().node();
+  switch (object->opcode()) {
+    case Opcode::kAllocation:
+      return object->Cast<Allocation>()->allocation_type() ==
+             AllocationType::kYoung;
+    case Opcode::kFoldedAllocation:
+      return object->Cast<FoldedAllocation>()->allocation_type() ==
+             AllocationType::kYoung;
+    case Opcode::kSubAllocation:
+      return object->Cast<SubAllocation>()->allocation_type() ==
+             AllocationType::kYoung;
+    default:
+      UNREACHABLE();
+  }
 }
 
 // ---
@@ -5106,12 +5109,19 @@ void CreateShallowObjectLiteral::GenerateCode(MaglevAssembler* masm,
   masm->DefineExceptionHandlerAndLazyDeoptPoint(this);
 }
 
-void AllocationBlock::SetValueLocationConstraints() { DefineAsRegister(this); }
+void Allocation::SetValueLocationConstraints() { DefineAsRegister(this); }
 
-void AllocationBlock::GenerateCode(MaglevAssembler* masm,
-                                   const ProcessingState& state) {
-  __ Allocate(register_snapshot(), ToRegister(result()), size(),
-              allocation_type());
+void Allocation::GenerateCode(MaglevAssembler* masm,
+                              const ProcessingState& state) {
+  __ Allocate(register_snapshot(), ToRegister(result()), bump_size(),
+              reservation_size(), allocation_type());
+}
+
+void FoldedAllocation::SetValueLocationConstraints() { DefineAsRegister(this); }
+
+void FoldedAllocation::GenerateCode(MaglevAssembler* masm,
+                                    const ProcessingState& state) {
+  __ AllocateFolded(ToRegister(result()), bump_size(), allocation_type());
 }
 
 int CreateClosure::MaxCallStackArgs() const {
@@ -9478,16 +9488,21 @@ void CreateClosure::PrintParams(std::ostream& os) const {
      << feedback_cell().object() << ")";
 }
 
-void AllocationBlock::PrintParams(std::ostream& os) const {
-  os << "(" << allocation_type() << ")";
-}
-
-void InlinedAllocation::PrintParams(std::ostream& os) const {
-  os << "(object";
+void Allocation::PrintParams(std::ostream& os) const {
+  os << "(" << allocation_type() << ", bump=" << bump_size()
+     << ", reserved=" << reservation_size();
   if (object()->has_static_map()) {
-    os << " " << *object()->map()->object();
+    os << ", " << *object()->map()->object();
   }
   os << ")";
+}
+
+void FoldedAllocation::PrintParams(std::ostream& os) const {
+  os << "(" << allocation_type() << ", bump=" << bump_size() << ")";
+}
+
+void SubAllocation::PrintParams(std::ostream& os) const {
+  os << "(" << allocation_type() << ", offset=" << offset() << ")";
 }
 
 void VirtualObject::PrintParams(std::ostream& os) const {

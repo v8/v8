@@ -82,8 +82,7 @@ MaglevReducer<BaseT>::LazyDeoptFrameScope::LazyDeoptFrameScope(
           context, maybe_js_target}),
       parent_(reducer->current_lazy_deopt_scope_) {
   if (!parameters.empty()) {
-    if (InlinedAllocation* receiver =
-            parameters[0]->TryCast<InlinedAllocation>()) {
+    if (Allocation* receiver = parameters[0]->TryCast<Allocation>()) {
       // We escape the first argument, since the builtin continuation call can
       // trigger a stack iteration, which expects the receiver to be a
       // materialized object.
@@ -132,8 +131,7 @@ MaglevReducer<BaseT>::EagerDeoptFrameScope::EagerDeoptFrameScope(
     reducer->base_->OnBeginEagerDeoptFrameScope();
   }
   if (!parameters.empty()) {
-    if (InlinedAllocation* receiver =
-            parameters[0]->TryCast<InlinedAllocation>()) {
+    if (Allocation* receiver = parameters[0]->TryCast<Allocation>()) {
       // We escape the first argument, since the builtin continuation call can
       // trigger a stack iteration, which expects the receiver to be a
       // materialized object.
@@ -739,12 +737,6 @@ bool MaglevReducer<BaseT>::CanElideWriteBarrier(ValueNode* object,
   CheckTypeResult smi_check = CheckType(value, NodeType::kSmi);
   if (smi_check == CheckTypeResult::kTrue) return true;
 
-  if constexpr (ReducerBaseWithAllocationTracking<BaseT>) {
-    if (base_->TryElideWriteBarrierForAllocation(object, value)) {
-      return true;
-    }
-  }
-
   // If tagged and not Smi, we cannot elide write barrier.
   if (value->is_tagged()) return false;
 
@@ -808,7 +800,7 @@ ValueNode* MaglevReducer<BaseT>::TryGetParentContext(ValueNode* node) {
     return n->ContextInput().node()->UnwrapAliases();
   }
 
-  if (InlinedAllocation* alloc = node->TryCast<InlinedAllocation>()) {
+  if (Allocation* alloc = node->TryCast<Allocation>()) {
     return alloc->object()
         ->get(Context::OffsetOfElementAt(Context::PREVIOUS_INDEX))
         ->UnwrapAliases();
@@ -940,7 +932,7 @@ ReduceResult MaglevReducer<BaseT>::ConvertForField(ValueNode* value,
 
 template <typename BaseT>
 ReduceResult MaglevReducer<BaseT>::BuildInitializeStore_Tagged(
-    vobj::Field desc, InlinedAllocation* object, ValueNode* value,
+    vobj::Field desc, Allocation* object, ValueNode* value,
     StoreTaggedMode store_mode, MaybeAssignedFlag maybe_assigned) {
   DCHECK_EQ(desc.type, vobj::FieldType::kTagged);
 
@@ -955,7 +947,7 @@ ReduceResult MaglevReducer<BaseT>::BuildInitializeStore_Tagged(
   DCHECK(value->is_tagged());
   RETURN_IF_ABORT(BuildStoreTaggedField(object, value, desc.offset, store_mode,
                                         PropertyKey::None(), maybe_assigned));
-  if (InlinedAllocation* inlined_value = value->TryCast<InlinedAllocation>()) {
+  if (Allocation* inlined_value = value->TryCast<Allocation>()) {
     // Add to the escape set.
     auto escape_deps = graph()->allocations_escape_map().find(object);
     CHECK(escape_deps != graph()->allocations_escape_map().end());
@@ -972,7 +964,7 @@ ReduceResult MaglevReducer<BaseT>::BuildInitializeStore_Tagged(
 
 template <typename BaseT>
 ReduceResult MaglevReducer<BaseT>::BuildInitializeStore_TrustedPointer(
-    vobj::Field desc, InlinedAllocation* object, ValueNode* value) {
+    vobj::Field desc, Allocation* object, ValueNode* value) {
   DCHECK_EQ(desc.type, vobj::FieldType::kTrustedPointer);
   DCHECK(value->Is<TrustedConstant>());
   DCHECK(value->is_tagged());
@@ -984,7 +976,7 @@ ReduceResult MaglevReducer<BaseT>::BuildInitializeStore_TrustedPointer(
 
 template <typename BaseT>
 ReduceResult MaglevReducer<BaseT>::BuildInitializeStore(
-    vobj::Field desc, InlinedAllocation* object, ValueNode* value,
+    vobj::Field desc, Allocation* object, ValueNode* value,
     StoreTaggedMode store_mode, MaybeAssignedFlag maybe_assigned) {
   DCHECK_EQ(value->Is<TrustedConstant>(),
             desc.type == vobj::FieldType::kTrustedPointer);
@@ -1015,40 +1007,7 @@ ReduceResult MaglevReducer<BaseT>::BuildInitializeStore(
 }
 
 template <typename BaseT>
-InlinedAllocation*
-MaglevReducer<BaseT>::ExtendOrReallocateCurrentAllocationBlock(
-    AllocationType allocation_type, VirtualObject* vobject) {
-  DCHECK_LE(vobject->size(), kMaxRegularHeapObjectSize);
-  if (!current_allocation_block_ || v8_flags.maglev_allocation_folding == 0 ||
-      current_allocation_block_->allocation_type() != allocation_type ||
-      !v8_flags.inline_new || is_turbolev()) {
-    current_allocation_block_ =
-        AddNewNodeNoInputConversion<AllocationBlock>({}, allocation_type);
-  }
-
-  int current_size = current_allocation_block_->size();
-  if (current_size + vobject->size() > kMaxRegularHeapObjectSize) {
-    current_allocation_block_ =
-        AddNewNodeNoInputConversion<AllocationBlock>({}, allocation_type);
-  }
-
-  DCHECK_GE(current_size, 0);
-  InlinedAllocation* allocation =
-      AddNewNodeNoInputConversion<InlinedAllocation>(
-          {current_allocation_block_}, vobject);
-  graph()->allocations_escape_map().emplace(allocation, zone());
-  current_allocation_block_->Add(allocation);
-  vobject->set_allocation(allocation);
-  return allocation;
-}
-
-template <typename BaseT>
-void MaglevReducer<BaseT>::ClearCurrentAllocationBlock() {
-  current_allocation_block_ = nullptr;
-}
-
-template <typename BaseT>
-void MaglevReducer<BaseT>::AddNonEscapingUses(InlinedAllocation* allocation,
+void MaglevReducer<BaseT>::AddNonEscapingUses(Allocation* allocation,
                                               int use_count) {
   if (!v8_flags.maglev_escape_analysis) return;
   allocation->AddNonEscapingUses(use_count);
@@ -1057,6 +1016,7 @@ void MaglevReducer<BaseT>::AddNonEscapingUses(InlinedAllocation* allocation,
 template <typename BaseT>
 ReduceResult MaglevReducer<BaseT>::BuildInlinedAllocation(
     VirtualObject* vobject, AllocationType allocation_type) {
+  DCHECK_LE(vobject->size(), kMaxRegularHeapObjectSize);
   SmallZoneVector<std::pair<ValueNode*, vobj::Field>, 8> values(zone());
   bool result =
       vobject->ForEachSlot([&](ValueNode* node, vobj::Field desc) -> bool {
@@ -1082,8 +1042,10 @@ ReduceResult MaglevReducer<BaseT>::BuildInlinedAllocation(
   if (!result) {
     return ReduceResult::DoneWithAbort();
   }
-  InlinedAllocation* allocation =
-      ExtendOrReallocateCurrentAllocationBlock(allocation_type, vobject);
+  Allocation* allocation =
+      AddNewNodeNoInputConversion<Allocation>({}, vobject, allocation_type);
+  graph()->allocations_escape_map().emplace(allocation, zone());
+  vobject->set_allocation(allocation);
   StoreTaggedMode store_mode = StoreTaggedMode::kInitializing;
   compiler::OptionalScopeInfoRef scope_info;
   if (vobject->has_static_map() && vobject->map()->IsContextMap()) {
@@ -1115,9 +1077,6 @@ ReduceResult MaglevReducer<BaseT>::BuildInlinedAllocation(
     }
   }
 
-  if (v8_flags.maglev_allocation_folding < 2) {
-    ClearCurrentAllocationBlock();
-  }
   return allocation;
 }
 
@@ -4859,8 +4818,8 @@ BranchResult MaglevReducer<BaseT>::BuildBranchIfReferenceEqual(
     return b.template Build<BranchIfRootConstant>({rhs},
                                                   root_constant->index());
   }
-  if (InlinedAllocation* alloc_lhs = lhs->TryCast<InlinedAllocation>()) {
-    if (InlinedAllocation* alloc_rhs = rhs->TryCast<InlinedAllocation>()) {
+  if (Allocation* alloc_lhs = lhs->TryCast<Allocation>()) {
+    if (Allocation* alloc_rhs = rhs->TryCast<Allocation>()) {
       return b.FromBool(alloc_lhs == alloc_rhs);
     }
   }
@@ -5933,7 +5892,7 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceStringLength(
       !NodeTypeCanBe(node_type, NodeType::kString)) {
     return BuildAbort(AbortReason::kUnreachable);
   }
-  if (auto vo_string = string->template TryCast<InlinedAllocation>()) {
+  if (auto vo_string = string->template TryCast<Allocation>()) {
     VirtualObject* vobj = vo_string->object();
     if (vobj->object_type() == vobj::ObjectType::kConsString) {
       return vobj->get(offsetof(String, length_));
@@ -7457,7 +7416,7 @@ template <typename BaseT>
 ValueNode* MaglevReducer<BaseT>::TryGetFreshRegExpLiteralData(
     ValueNode* regexp, bool* uses_last_index) {
   if constexpr (ReducerBaseWithAllocationTracking<BaseT>) {
-    InlinedAllocation* alloc = base_->TryGetNonEscapingAllocation(regexp);
+    Allocation* alloc = base_->TryGetNonEscapingAllocation(regexp);
     if (alloc == nullptr) return nullptr;
     VirtualObject* object = alloc->object();
     if (object->object_layout() != &VirtualJSRegExpShape::kObjectLayout) {

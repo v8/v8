@@ -238,8 +238,8 @@ std::string FormatOpEffects(OpProperties props) {
 bool IsStoreToNonEscapedObject(const NodeBase* node) {
   if (CanBeStoreToNonEscapedObject(node->opcode())) {
     DCHECK_GT(node->input_count(), 0);
-    if (const InlinedAllocation* alloc =
-            node->input(0).node()->TryCast<InlinedAllocation>()) {
+    if (const Allocation* alloc =
+            node->input(0).node()->TryCast<Allocation>()) {
       return alloc->HasBeenAnalysed() && alloc->HasBeenElided();
     }
   }
@@ -411,8 +411,7 @@ class JSONMaglevGraphWriter {
             os << (val->can_truncate_to_int32() ? "can truncate to int32"
                                                 : "cannot truncate to int32");
           }
-          if (const InlinedAllocation* alloc =
-                  val->TryCast<InlinedAllocation>()) {
+          if (const Allocation* alloc = val->TryCast<Allocation>()) {
             if (alloc->HasBeenAnalysed()) {
               sep();
               os << (alloc->HasBeenElided() ? "elided" : "escaping");
@@ -456,15 +455,14 @@ class JSONMaglevGraphWriter {
           } else {
             os << val->use_count() << " uses";
             if (!val->is_used()) {
-              if (val->opcode() != Opcode::kAllocationBlock &&
+              if (val->opcode() != Opcode::kAllocation &&
                   val->properties().is_required_when_unused()) {
                 os << " (required)";
               } else {
                 os << " (dead)";
               }
             }
-            if (const InlinedAllocation* alloc =
-                    val->TryCast<InlinedAllocation>()) {
+            if (const Allocation* alloc = val->TryCast<Allocation>()) {
               os << ", " << alloc->non_escaping_use_count()
                  << " non-escaping uses";
               if (alloc->HasBeenAnalysed() && alloc->HasBeenElided()) {

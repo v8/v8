@@ -3102,31 +3102,21 @@ class GraphBuildingNodeProcessor {
     return maglev::ProcessResult::kContinue;
   }
 
-  maglev::ProcessResult Process(maglev::AllocationBlock* node,
-                                const maglev::ProcessingState& state) {
-    DCHECK(
-        node->is_used());  // Should have been dead-code eliminated otherwise.
-    int size = 0;
-    for (auto alloc : node->allocation_list()) {
-      if (!alloc->HasBeenAnalysed() || alloc->HasEscaped()) {
-        alloc->set_offset(size);
-        size += alloc->size();
-      }
-    }
-    DCHECK_NE(size, 0);
-    node->set_size(size);
-    SetMap(node, __ FinishInitialization(__ Allocate<HeapObject>(
-                     size, node->allocation_type(), kTaggedAligned)));
-    return maglev::ProcessResult::kContinue;
-  }
-  maglev::ProcessResult Process(maglev::InlinedAllocation* node,
+  maglev::ProcessResult Process(maglev::Allocation* node,
                                 const maglev::ProcessingState& state) {
     DCHECK(!node->HasBeenAnalysed() ||
            !node->HasBeenElided());  // Would have been removed otherwise.
-    V<HeapObject> alloc = Map(node->allocation_block());
-    SetMap(node, __ BitcastWordPtrToHeapObject(__ WordPtrAdd(
-                     __ BitcastHeapObjectToWordPtr(alloc), node->offset())));
+    SetMap(node, __ FinishInitialization(__ Allocate<HeapObject>(
+                     node->size(), node->allocation_type(), kTaggedAligned)));
     return maglev::ProcessResult::kContinue;
+  }
+  maglev::ProcessResult Process(maglev::FoldedAllocation* node,
+                                const maglev::ProcessingState& state) {
+    UNREACHABLE();
+  }
+  maglev::ProcessResult Process(maglev::SubAllocation* node,
+                                const maglev::ProcessingState& state) {
+    UNREACHABLE();
   }
 
   maglev::ProcessResult Process(maglev::EnsureWritableFastElements* node,
@@ -6485,8 +6475,7 @@ class GraphBuildingNodeProcessor {
       AddVirtualObjectInput(builder, vobj);
       return;
     }
-    if (const maglev::InlinedAllocation* alloc =
-            node->TryCast<maglev::InlinedAllocation>();
+    if (const maglev::Allocation* alloc = node->TryCast<maglev::Allocation>();
         alloc && alloc->HasBeenAnalysed() && alloc->HasBeenElided()) {
       // TurbolevEscapeAnalysis replaces elided allocations with snapshot
       // VirtualObjects, so this is only reached with Maglev escape analysis.
