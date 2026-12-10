@@ -437,6 +437,40 @@ static void AssertCodeIsBaseline(MacroAssembler* masm, Register code,
               Operand(static_cast<int64_t>(CodeKind::BASELINE)));
 }
 
+namespace {
+
+// Verifies that the bytecode at |bytecode_offset| (0-based index into the
+// bytecode bytes) in |bytecode_array| equals |expected_bytecode|, skipping any
+// prefix scaling bytecode (matching BytecodeArrayIterator).
+void AssertBytecodeEqual(MacroAssembler* masm, Register bytecode_array,
+                         Register bytecode_offset,
+                         interpreter::Bytecode expected_bytecode) {
+  if (!v8_flags.debug_code) return;
+  ASM_CODE_COMMENT(masm);
+  DCHECK(!AreAliased(bytecode_array, bytecode_offset));
+  DCHECK(!interpreter::Bytecodes::IsPrefixScalingBytecode(expected_bytecode));
+  static_assert(static_cast<int>(
+                    interpreter::Bytecodes::kFirstPrefixScalingBytecode) == 0);
+
+  Label check_bytecode;
+  UseScratchRegisterScope temps(masm);
+  Register scratch = temps.Acquire();
+  __ AddWord(scratch, bytecode_array, bytecode_offset);
+  __ Lbu(scratch, FieldMemOperand(scratch, BytecodeArray::kHeaderSize));
+  // Skip prefix scaling bytecodes.
+  __ Branch(&check_bytecode, Ugreater, scratch,
+            Operand(static_cast<int>(
+                interpreter::Bytecodes::kLastPrefixScalingBytecode)),
+            Label::Distance::kNear);
+  __ AddWord(scratch, bytecode_array, bytecode_offset);
+  __ Lbu(scratch, FieldMemOperand(scratch, BytecodeArray::kHeaderSize + 1));
+  __ bind(&check_bytecode);
+  __ Assert(eq, AbortReason::kInvalidBytecode, scratch,
+            Operand(static_cast<int64_t>(expected_bytecode)));
+}
+
+}  // namespace
+
 // TODO(v8:11429): Add a path for "not_compiled" and unify the two uses under
 // the more general dispatch.
 static void GetSharedFunctionInfoBytecodeOrBaseline(
@@ -5688,7 +5722,11 @@ void Builtins::Generate_InterpreterOnStackReplacement_ToBaseline(
   // Get bytecode array from the stack frame.
   __ LoadWord(kInterpreterBytecodeArrayRegister,
               MemOperand(fp, InterpreterFrameConstants::kBytecodeArrayFromFp));
-  __ Push(kInterpreterAccumulatorRegister);
+  // We only expect to be called from JumpLoop, which clobbers the accumulator,
+  // so we don't need to spill/preserve it.
+  AssertBytecodeEqual(masm, kInterpreterBytecodeArrayRegister,
+                      kInterpreterBytecodeOffsetRegister,
+                      interpreter::Bytecode::kJumpLoop);
   {
     __ Move(kCArgRegs[0], code_obj);
     __ Move(kCArgRegs[1], kInterpreterBytecodeOffsetRegister);
@@ -5699,7 +5737,8 @@ void Builtins::Generate_InterpreterOnStackReplacement_ToBaseline(
   }
   __ LoadCodeInstructionStart(code_obj, code_obj, kJSEntrypointTag);
   __ AddWord(code_obj, code_obj, kReturnRegister0);
-  __ Pop(kInterpreterAccumulatorRegister);
+  // Load undefined into the accumulator so it holds a valid tagged value.
+  __ LoadRoot(kInterpreterAccumulatorRegister, RootIndex::kUndefinedValue);
 
   // Reset the OSR loop nesting depth to disarm back edges.
   // TODO(pthier): Separate baseline Sparkplug from TF arming and don't disarm
@@ -5712,10 +5751,8 @@ void Builtins::Generate_InterpreterOnStackReplacement_ToBaseline(
   __ bind(&install_baseline_code);
   {
     FrameScope scope(masm, StackFrame::INTERNAL);
-    __ Push(kInterpreterAccumulatorRegister);
     __ Push(closure);
     __ CallRuntime(Runtime::kInstallBaselineCode, 1);
-    __ Pop(kInterpreterAccumulatorRegister);
   }
   // Retry from the start after installing baseline code.
   __ Branch(&start);

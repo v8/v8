@@ -805,6 +805,41 @@ static void AssertCodeIsBaseline(MacroAssembler* masm, Register code,
   return AssertCodeIsBaselineAllowClobber(masm, code, scratch);
 }
 
+namespace {
+
+// Verifies that the bytecode at |bytecode_offset| (0-based index into the
+// bytecode bytes) in |bytecode_array| equals |expected_bytecode|, skipping any
+// prefix scaling bytecode (matching BytecodeArrayIterator). Clobbers
+// kScratchRegister.
+void AssertBytecodeEqual(MacroAssembler* masm, Register bytecode_array,
+                         Register bytecode_offset,
+                         interpreter::Bytecode expected_bytecode) {
+  if (!v8_flags.debug_code) return;
+  ASM_CODE_COMMENT(masm);
+  DCHECK(!AreAliased(bytecode_array, bytecode_offset, kScratchRegister));
+  DCHECK(!interpreter::Bytecodes::IsPrefixScalingBytecode(expected_bytecode));
+  static_assert(static_cast<int>(
+                    interpreter::Bytecodes::kFirstPrefixScalingBytecode) == 0);
+
+  Label check_bytecode;
+  __ movzxbq(kScratchRegister,
+             Operand(bytecode_array, bytecode_offset, times_1,
+                     BytecodeArray::kHeaderSize - kHeapObjectTag));
+  // Skip prefix scaling bytecodes.
+  __ cmpb(kScratchRegister,
+          Immediate(static_cast<int>(
+              interpreter::Bytecodes::kLastPrefixScalingBytecode)));
+  __ j(above, &check_bytecode, Label::kNear);
+  __ movzxbq(kScratchRegister,
+             Operand(bytecode_array, bytecode_offset, times_1,
+                     BytecodeArray::kHeaderSize - kHeapObjectTag + 1));
+  __ bind(&check_bytecode);
+  __ cmpb(kScratchRegister, Immediate(static_cast<int>(expected_bytecode)));
+  __ Assert(equal, AbortReason::kInvalidBytecode);
+}
+
+}  // namespace
+
 static void GetSharedFunctionInfoBytecodeOrBaseline(
     MacroAssembler* masm, Register sfi, Register bytecode, Register scratch1,
     Label* is_baseline, Label* is_unavailable) {
@@ -6349,10 +6384,11 @@ void Builtins::Generate_InterpreterOnStackReplacement_ToBaseline(
   // Get bytecode array from the stack frame.
   __ movq(kInterpreterBytecodeArrayRegister,
           MemOperand(rbp, InterpreterFrameConstants::kBytecodeArrayFromFp));
-  if (V8_X64_16BYTE_STACK_ALIGNMENT_BOOL) {
-    __ pushq(kInterpreterAccumulatorRegister);
-  }
-  __ pushq(kInterpreterAccumulatorRegister);
+  // We only expect to be called from JumpLoop, which clobbers the accumulator,
+  // so we don't need to spill/preserve it.
+  AssertBytecodeEqual(masm, kInterpreterBytecodeArrayRegister,
+                      kInterpreterBytecodeOffsetRegister,
+                      interpreter::Bytecode::kJumpLoop);
   {
     FrameScope scope(masm, StackFrame::INTERNAL);
     __ PrepareCallCFunction(3);
@@ -6363,10 +6399,8 @@ void Builtins::Generate_InterpreterOnStackReplacement_ToBaseline(
   }
   __ LoadCodeInstructionStart(code_obj, code_obj, kJSEntrypointTag);
   __ addq(code_obj, kReturnRegister0);
-  __ popq(kInterpreterAccumulatorRegister);
-  if (V8_X64_16BYTE_STACK_ALIGNMENT_BOOL) {
-    __ popq(kInterpreterAccumulatorRegister);
-  }
+  // Load undefined into the accumulator so it holds a valid tagged value.
+  __ LoadRoot(kInterpreterAccumulatorRegister, RootIndex::kUndefinedValue);
 
   Generate_OSREntry(masm, code_obj);
   __ Trap();  // Unreachable.
@@ -6374,16 +6408,8 @@ void Builtins::Generate_InterpreterOnStackReplacement_ToBaseline(
   __ bind(&install_baseline_code);
   {
     FrameScope scope(masm, StackFrame::INTERNAL);
-    __ pushq(kInterpreterAccumulatorRegister);
-    // 16-byte stack alignment: pad the single saved slot, and push the single
-    // runtime argument with PushArgument so that it is padded too. CEntry
-    // drops the argument together with its padding slot; without it, CEntry
-    // would drop the saved accumulator instead.
-    if constexpr (ShouldPadArguments(1)) __ PushTaggedStackPadding();
     __ PushArgument(closure);
     __ CallRuntime(Runtime::kInstallBaselineCode, 1);
-    if constexpr (ShouldPadArguments(1)) __ DropStackPadding();
-    __ popq(kInterpreterAccumulatorRegister);
   }
   // Retry from the start after installing baseline code.
   __ jmp(&start);
