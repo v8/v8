@@ -681,6 +681,8 @@ class V8_EXPORT Isolate {
     kWasmWideArithmetic = 190,
     kBigInt = 191,
     kExtendingNonExtensibleWithPrivateProxyTrap = 192,
+    kIteratorConcat = 193,
+    kMathSumPrecise = 194,
 
     // If you add new values here, you'll also need to update Chromium's:
     // web_feature.mojom, use_counter_callback.cc, and enums.xml. V8 changes to

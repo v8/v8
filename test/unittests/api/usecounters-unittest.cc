@@ -440,6 +440,58 @@ TEST_F(UseCountersTest, ExtendingNonExtensibleWithPrivate) {
   global_use_counts = nullptr;
 }
 
+TEST_F(UseCountersTest, IteratorConcat) {
+  v8::Isolate* isolate = v8_isolate();
+  v8::HandleScope scope(isolate);
+  LocalContext env;
+  int use_counts[v8::Isolate::kUseCounterFeatureCount] = {};
+  global_use_counts = use_counts;
+  v8_isolate()->SetUseCounterCallback(MockUseCounterCallback);
+
+  CompileRun("[1, 2].values().map(x => x).toArray();");
+  CHECK_EQ(0, use_counts[v8::Isolate::kIteratorConcat]);
+
+  CompileRun("Iterator.concat();");
+  CHECK_EQ(1, use_counts[v8::Isolate::kIteratorConcat]);
+  use_counts[v8::Isolate::kIteratorConcat] = 0;
+
+  CompileRun("[...Iterator.concat([1, 2], [3])];");
+  CHECK_EQ(1, use_counts[v8::Isolate::kIteratorConcat]);
+  use_counts[v8::Isolate::kIteratorConcat] = 0;
+
+  CompileRun("try { Iterator.concat(1); } catch (e) {}");
+  CHECK_EQ(1, use_counts[v8::Isolate::kIteratorConcat]);
+  use_counts[v8::Isolate::kIteratorConcat] = 0;
+
+  global_use_counts = nullptr;
+}
+
+TEST_F(UseCountersTest, MathSumPrecise) {
+  v8::Isolate* isolate = v8_isolate();
+  v8::HandleScope scope(isolate);
+  LocalContext env;
+  int use_counts[v8::Isolate::kUseCounterFeatureCount] = {};
+  global_use_counts = use_counts;
+  v8_isolate()->SetUseCounterCallback(MockUseCounterCallback);
+
+  CompileRun("Math.max(1, 2); Math.abs(-1);");
+  CHECK_EQ(0, use_counts[v8::Isolate::kMathSumPrecise]);
+
+  CompileRun("Math.sumPrecise([1, 2, 3]);");
+  CHECK_EQ(1, use_counts[v8::Isolate::kMathSumPrecise]);
+  use_counts[v8::Isolate::kMathSumPrecise] = 0;
+
+  CompileRun("Math.sumPrecise([0.1, 0.2]);");
+  CHECK_EQ(1, use_counts[v8::Isolate::kMathSumPrecise]);
+  use_counts[v8::Isolate::kMathSumPrecise] = 0;
+
+  CompileRun("try { Math.sumPrecise(null); } catch (e) {}");
+  CHECK_EQ(1, use_counts[v8::Isolate::kMathSumPrecise]);
+  use_counts[v8::Isolate::kMathSumPrecise] = 0;
+
+  global_use_counts = nullptr;
+}
+
 }  // namespace usecounters_unittest
 }  // namespace internal
 }  // namespace v8

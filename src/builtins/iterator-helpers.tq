@@ -1280,6 +1280,7 @@ macro NewJSIteratorConcatHelper(
 }
 
 // https://tc39.es/proposal-iterator-sequencing/#sec-iterator.concat
+@incrementUseCounter('v8::Isolate::kIteratorConcat')
 transitioning javascript builtin IteratorConcat(
     js-implicit context: NativeContext, receiver: JSAny)(
     ...items): JSIteratorConcatHelper {
