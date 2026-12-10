@@ -1061,9 +1061,9 @@ void MaglevPhiRepresentationSelector::ConvertTaggedPhiTo(
 #ifdef V8_ENABLE_UNDEFINED_DOUBLE
         if (truncating) {
           // Truncated phis have no tagged and no deopt-frame uses (those
-          // record kTagged/kNonTruncated hints, which prevent truncated
-          // untagging), so the undefined value cannot be observed and can be
-          // replaced by its truncation:
+          // record kTagged/kNonTruncated/kAnyUntagged hints, which prevent
+          // truncated untagging), so the undefined value cannot be observed and
+          // can be replaced by its truncation:
           // ToInt32(ToNumber(undefined)) = ToInt32(NaN) = 0.
           DCHECK_EQ(repr, ValueRepresentation::kInt32);
           TRACE_UNTAGGING(TRACE_INPUT_LABEL

@@ -128,32 +128,19 @@ class RecomputePhiUseHintsProcessor {
         UseRepresentation use_repr = UseRepresentation::kTagged;
         if (node->Is<ReturnedValue>()) {
           use_repr = UseRepresentationFromValue(phi->value_representation());
+        } else if (UsesAnyUntaggedRepresentation(node->opcode())) {
+          // Checked before is_conversion() because CheckedObjectToIndex is an
+          // Int32 conversion that also accepts Float64/HoleyFloat64 phis.
+          // These nodes accept Int32 (preferred), Float64, or HoleyFloat64
+          // phis, but must not allow TruncatedInt32 untagging.
+          use_repr = UseRepresentation::kAnyUntagged;
         } else if (node->is_conversion()) {
           use_repr = UseRepresentationFromValue(
               node->Cast<ValueNode>()->value_representation());
         } else if (IsTruncatingToInt32(node->opcode())) {
           use_repr = UseRepresentation::kTruncatedInt32;
-        } else if (node->Is<TruncateCheckedNumberAsSafeIntToInt32>() ||
-                   node->Is<TruncateUnsafeNumberAsSafeIntToInt32>() ||
-                   node->Is<TruncateFloat64AsSafeIntToInt32>() ||
-                   node->Is<TruncateHoleyFloat64AsSafeIntToInt32>()) {
-          // SafeInt truncations check that the input is in AdditiveSafeInteger
-          // range before truncating to Int32, so they must not allow
-          // TruncatedInt32 phi untagging (which truncates Float64 inputs before
-          // the check). kAnyUntagged allows Int32 (preferred when all inputs
-          // are Int32, folding the check away) as well as Float64/HoleyFloat64.
-          use_repr = UseRepresentation::kAnyUntagged;
         } else if (node->Is<NumberToString>()) {
           use_repr = UseRepresentation::kTaggedForNumberToString;
-        } else if (node->Is<CheckedNumberOrOddballToUint8Clamped>() ||
-                   node->Is<CheckedNumberOrOddballToHoleyFloat64>() ||
-                   node->Is<UnsafeNumberOrOddballToHoleyFloat64>()) {
-          // These consume their input tagged, so is_conversion() is false and
-          // the use would otherwise default to kTagged, pinning the phi boxed.
-          // The two unboxers are how a holey-double element store consumes its
-          // value, so a phi feeding such a store can untag to HoleyFloat64 and
-          // be stored raw instead of being boxed into a HeapNumber.
-          use_repr = UseRepresentation::kHoleyFloat64;
         }
         phi->RecordUseReprHint(UseRepresentationSet{use_repr},
                                live_loop_phis_.contains(phi));
@@ -200,6 +187,28 @@ class RecomputePhiUseHintsProcessor {
   ZoneAbslFlatHashSet<Phi*> live_loop_phis_;
   absl::flat_hash_set<const DeoptFrame*> visited_deopt_frames_;
   DeoptFrame* last_eager_top_frame_ = nullptr;
+
+  static constexpr bool UsesAnyUntaggedRepresentation(Opcode opcode) {
+    switch (opcode) {
+      case Opcode::kCheckedObjectToIndex:
+      case Opcode::kTruncateCheckedNumberAsSafeIntToInt32:
+      case Opcode::kTruncateUnsafeNumberAsSafeIntToInt32:
+      case Opcode::kTruncateFloat64AsSafeIntToInt32:
+      case Opcode::kTruncateHoleyFloat64AsSafeIntToInt32:
+      case Opcode::kCheckedNumberOrOddballToUint8Clamped:
+      case Opcode::kCheckedNumberOrOddballToHoleyFloat64:
+      case Opcode::kUnsafeNumberOrOddballToHoleyFloat64:
+      case Opcode::kCheckedNumberOrOddballToFloat64:
+      case Opcode::kUnsafeNumberOrOddballToFloat64:
+      case Opcode::kCheckNumber:
+      case Opcode::kBranchIfToBooleanTrue:
+      case Opcode::kToBoolean:
+      case Opcode::kToBooleanLogicalNot:
+        return true;
+      default:
+        return false;
+    }
+  }
 
   constexpr UseRepresentation UseRepresentationFromValue(
       ValueRepresentation repr) {
