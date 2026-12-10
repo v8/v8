@@ -1116,7 +1116,8 @@ Tagged<NativeContext> Map::native_context() const {
 void Map::set_native_context(Tagged<NativeContext> value,
                              WriteBarrierMode mode) {
   DCHECK(IsContextMap(this) || IsMetaMap(this));
-  constructor_or_back_pointer_or_native_context_.store(this, value, mode);
+  constructor_or_back_pointer_or_native_context_.Release_Store(this, value,
+                                                               mode);
 }
 
 Tagged<Object> Map::native_context_or_null() const {
@@ -1125,17 +1126,12 @@ Tagged<Object> Map::native_context_or_null() const {
          (IsContextMap(this) || IsMetaMap(this)));
   return value;
 }
-void Map::set_native_context_or_null(Tagged<Object> value,
-                                     WriteBarrierMode mode) {
-  DCHECK((IsNull(value) || IsNativeContext(value)) &&
-         (IsContextMap(this) || IsMetaMap(this)));
-  constructor_or_back_pointer_or_native_context_.store(this, value, mode);
-}
 
 // Unlike native_context_or_null() this getter allows the value to be
 // equal to Smi::uninitialized_deserialization_value().
 Tagged<Object> Map::raw_native_context_or_null() const {
-  Tagged<Object> value = constructor_or_back_pointer_or_native_context_.load();
+  Tagged<Object> value =
+      constructor_or_back_pointer_or_native_context_.Acquire_Load();
   DCHECK(IsNull(value) || IsNativeContext(value) ||
          value == Smi::uninitialized_deserialization_value());
   DCHECK(IsContextMap(this) || IsMetaMap(this));
