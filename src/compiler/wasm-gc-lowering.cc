@@ -440,7 +440,7 @@ Reduction WasmGCLowering::ReduceWasmAnyConvertExtern(Node* node) {
   }
   gasm_.GotoIf(is_minus_zero, &end_label, input);
   // Check if value is integral.
-  Node* int_value = gasm_.ChangeFloat64ToInt32(float_value);
+  Node* int_value = gasm_.RoundFloat64ToInt32(float_value);
   gasm_.GotoIf(
       gasm_.Float64Equal(float_value, gasm_.ChangeInt32ToFloat64(int_value)),
       &int_to_smi_label);
