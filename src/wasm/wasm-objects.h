@@ -601,7 +601,7 @@ V8_OBJECT class V8_EXPORT_PRIVATE WasmTrustedInstanceData
   // `tagged_globals_buffer`: Storage for ref-typed globals.
   DECL_ACCESSORS(tagged_globals_buffer, Tagged<FixedArray>)
   // tables: FixedArray of WasmTableObject.
-  DECL_OPTIONAL_ACCESSORS(tables, Tagged<FixedArray>)
+  DECL_ACCESSORS(tables, Tagged<FixedArray>)
   DECL_PROTECTED_POINTER_ACCESSORS(dispatch_table_for_imports,
                                    WasmDispatchTableForImports)
   // `imported_mutable_globals_buffers`: Stores (per imported mutable global)
