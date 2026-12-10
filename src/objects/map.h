@@ -586,10 +586,11 @@ V8_OBJECT class Map : public HeapObject {
   // there is no guarantee it is attached.
   inline bool IsDetached(Isolate* isolate) const;
 
-  // Returns true if there is an object with potentially read-only elements
-  // in the prototype chain. It could be a Proxy, a string wrapper,
-  // an object with DICTIONARY_ELEMENTS potentially containing read-only
-  // elements or an object with any frozen elements, or a slow arguments object.
+  // Returns true if there is an object with potentially read-only or
+  // store-swallowing elements in the prototype chain. It could be a Proxy, a
+  // string wrapper, a TypedArray (fixed-length or RAB/GSAB), an object with
+  // DICTIONARY_ELEMENTS potentially containing read-only elements, an object
+  // with any frozen elements, or a slow arguments object.
   bool ShouldCheckForReadOnlyElementsInPrototypeChain(Isolate* isolate);
 
   inline Tagged<Map> ElementsTransitionMap(Isolate* isolate,
