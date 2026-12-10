@@ -6928,16 +6928,27 @@ void CodeStubAssembler::CopyElements(ElementsKind kind,
   TNode<IntPtrT> dst_elements_intptr = BitcastTaggedToWord(dst_elements);
   TNode<IntPtrT> dst_data_ptr =
       IntPtrAdd(dst_elements_intptr, dst_offset_start);
+
+  if (kInlineShortElementCopies) {
+    Label call_memcpy(this);
+    GotoIf(UintPtrGreaterThan(length, IntPtrConstant(kMaxInlineCopyElements)),
+           &call_memcpy);
+    CopyElementBytesForward(dst_data_ptr, source_data_ptr, source_byte_length,
+                            ElementsKindToByteSize(kind));
+    Goto(&finished);
+
+    BIND(&call_memcpy);
+  }
+
   TNode<ExternalReference> memcpy =
       ExternalConstant(ExternalReference::libc_memcpy_function());
   CallCFunction(memcpy, MachineType::Pointer(),
                 std::make_pair(MachineType::Pointer(), dst_data_ptr),
                 std::make_pair(MachineType::Pointer(), source_data_ptr),
                 std::make_pair(MachineType::UintPtr(), source_byte_length));
+  Goto(&finished);
 
   if (needs_barrier_check) {
-    Goto(&finished);
-
     BIND(&needs_barrier);
     {
       const TNode<IntPtrT> begin = src_index;
@@ -6953,6 +6964,10 @@ void CodeStubAssembler::CopyElements(ElementsKind kind,
             if (write_barrier == SKIP_WRITE_BARRIER) {
               StoreNoWriteBarrier(MachineRepresentation::kTagged, dst_elements,
                                   delta_offset, element);
+            } else if (IsSmiElementsKind(kind)) {
+              // The elements are Smis or the hole.
+              UnsafeStoreNoWriteBarrier(MachineRepresentation::kTagged,
+                                        dst_elements, delta_offset, element);
             } else {
               Store(dst_elements, delta_offset, element);
             }
@@ -6960,8 +6975,8 @@ void CodeStubAssembler::CopyElements(ElementsKind kind,
           kLoopUnrolling, ForEachDirection::kForward);
       Goto(&finished);
     }
-    BIND(&finished);
   }
+  BIND(&finished);
 }
 
 template <class T>
