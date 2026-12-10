@@ -245,8 +245,6 @@ Handle<Object> JSReceiver::GetDataProperty(LookupIterator* it,
 // static
 MaybeHandle<Object> JSReceiver::TryGetDataProperty(LookupIterator* it) {
   Isolate* isolate = it->isolate();
-  const bool allow_side_effects =
-      AllowSideEffectsInInterruptHandler::IsAllowed(isolate);
   for (;; it->Next()) {
     switch (it->state()) {
       case LookupIterator::TRANSITION:
@@ -264,7 +262,7 @@ MaybeHandle<Object> JSReceiver::TryGetDataProperty(LookupIterator* it) {
         if (JSDeferredModuleNamespace::TriggersEvaluation(it)) return {};
         continue;
       case LookupIterator::ACCESSOR: {
-        if (!allow_side_effects) return {};
+        if (!AllowSideEffectsInInterruptHandler::IsAllowed(isolate)) return {};
         // Only AccessorInfos can behave like data properties. Getters of
         // AccessorPairs are never called, not even API functions declared
         // side-effect free, as script can install them on arbitrary objects.
@@ -288,15 +286,8 @@ MaybeHandle<Object> JSReceiver::TryGetDataProperty(LookupIterator* it) {
         }
         return result;
       }
-      case LookupIterator::DATA: {
-        if (!allow_side_effects) {
-          Handle<Object> value = it->GetDataValue();
-          if (IsSharedFunctionInfo(*value)) return {};
-          return value;
-        }
-        // Unlike GetDataValue(), this also instantiates lazy closures.
-        return Object::GetProperty(it);
-      }
+      case LookupIterator::DATA:
+        return it->GetDataValue();
       case LookupIterator::TYPED_ARRAY_INDEX_NOT_FOUND:
       case LookupIterator::NOT_FOUND:
         return {};

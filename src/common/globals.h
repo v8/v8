@@ -1429,9 +1429,6 @@ using JSAnyNotNumber =
     Union<BigInt, String, Symbol, Boolean, Null, Undefined, JSReceiver>;
 using JSCallable =
     Union<JSBoundFunction, JSFunction, JSObject, JSProxy, JSWrappedFunction>;
-using JSAnyOrSharedFunctionInfo =
-    Union<Smi, HeapNumber, BigInt, String, Symbol, Boolean, Null, Undefined,
-          JSReceiver, SharedFunctionInfo>;
 
 // Object prototypes are either JSReceivers or null -- they are not allowed to
 // be any other primitive value.

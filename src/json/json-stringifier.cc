@@ -20,7 +20,6 @@
 #include "src/objects/heap-number-inl.h"
 #include "src/objects/js-array-inl.h"
 #include "src/objects/js-raw-json-inl.h"
-#include "src/objects/literal-objects-inl.h"
 #include "src/objects/lookup.h"
 #include "src/objects/object-conversions-inl.h"
 #include "src/objects/objects-inl.h"
@@ -1366,26 +1365,6 @@ JsonStringifier::Result JsonStringifier::SerializeJSObject(
           isolate_, property,
           Cast<JSAny>(Object::GetPropertyOrElement(isolate_, object, key_name)),
           EXCEPTION);
-    }
-
-    // Handle Lazy Closures
-    if (Handle<SharedFunctionInfo> shared;
-        TryCast<SharedFunctionInfo>(property, &shared)) {
-      if (Tagged<PrototypeSharedClosureInfo> closure_infos;
-          map->TryGetPrototypeSharedClosureInfo(&closure_infos)) {
-        DirectHandle<FeedbackCell> feedback_cell(
-            closure_infos->closure_feedback_cell_array()->get(
-                shared->feedback_slot()),
-            isolate_);
-        property =
-            Factory::JSFunctionBuilder{
-                isolate_, shared, handle(closure_infos->context(), isolate_)}
-                .set_feedback_cell(feedback_cell)
-                .set_allocation_type(AllocationType::kYoung)
-                .Build();
-      } else {
-        UNREACHABLE();
-      }
     }
 
     Result result = SerializeProperty(property, comma, key_name);

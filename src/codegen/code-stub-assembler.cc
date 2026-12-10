@@ -9419,20 +9419,6 @@ void CodeStubAssembler::GotoIfLargeBigInt(TNode<BigInt> bigint,
   Bind(&false_label);
 }
 
-void CodeStubAssembler::GotoIfLazyClosure(
-    TNode<JSAnyOrSharedFunctionInfo> value, Label* if_true) {
-  Label not_lazy_closure(this);
-  TNode<Uint8T> has_lazy_closures =
-      Load<Uint8T>(IsolateField(IsolateFieldId::kHasLazyClosures));
-  GotoIfNot(has_lazy_closures, &not_lazy_closure);
-  GotoIf(TaggedIsSmi(value), &not_lazy_closure);
-
-  TNode<HeapObject> heap_object = CAST(value);
-  GotoIf(IsSharedFunctionInfo(heap_object), if_true);
-  Goto(&not_lazy_closure);
-  BIND(&not_lazy_closure);
-}
-
 TNode<BoolT> CodeStubAssembler::IsPrimitiveInstanceType(
     TNode<Int32T> instance_type) {
   return Int32LessThanOrEqual(instance_type,
@@ -12420,12 +12406,10 @@ void CodeStubAssembler::ForEachEnumerableOwnProperty(
               TVARIABLE(Object, var_value);
               Label value_ready(this), slow_load(this, Label::kDeferred);
 
-              var_value = TNode<Object>(
-                  CodeStubAssembler::
-                      CallGetterIfAccessorAndBailoutOnLazyClosures(
-                          value_or_accessor, object, var_details.value(),
-                          context, object, kExpectingJSReceiver, next_key,
-                          &slow_load, kCallJSGetterUseCachedName));
+              var_value = CallGetterIfAccessor(
+                  value_or_accessor, object, var_details.value(), context,
+                  object, kExpectingJSReceiver, next_key, &slow_load,
+                  kCallJSGetterUseCachedName);
               Goto(&value_ready);
 
               BIND(&slow_load);
@@ -12929,25 +12913,19 @@ template void CodeStubAssembler::LoadPropertyFromDictionary(
     TNode<SwissNameDictionary> dictionary, TNode<IntPtrT> name_index,
     TVariable<Uint32T>* var_details, TVariable<Object>* var_value);
 
-TNode<Object> CodeStubAssembler::CallGetterIfAccessorAndBailoutOnLazyClosures(
+TNode<Object> CodeStubAssembler::CallGetterIfAccessor(
     TNode<Object> value, std::optional<TNode<JSReceiver>> holder,
     TNode<Uint32T> details, TNode<Context> context, TNode<JSAny> receiver,
     ExpectedReceiverMode expected_receiver_mode, TNode<Object> name,
     Label* if_bailout, GetOwnPropertyMode mode) {
   TVARIABLE(Object, var_value, value);
-  Label done(this), if_accessor_info(this, Label::kDeferred), if_data(this),
+  Label done(this), if_accessor_info(this, Label::kDeferred),
       if_not_data(this, Label::kDeferred);
 
   TNode<Uint32T> kind = DecodeWord32<PropertyDetails::KindField>(details);
   Branch(
       Word32Equal(kind, Int32Constant(static_cast<int>(PropertyKind::kData))),
-      &if_data, &if_not_data);
-
-  BIND(&if_data);
-  {
-    GotoIfLazyClosure(CAST(value), if_bailout);
-    Goto(&done);
-  }
+      &done, &if_not_data);
 
   BIND(&if_not_data);
   // Accessor case.
@@ -13168,7 +13146,7 @@ void CodeStubAssembler::TryGetOwnProperty(
     if (var_raw_value) {
       *var_raw_value = *var_value;
     }
-    TNode<Object> value = CallGetterIfAccessorAndBailoutOnLazyClosures(
+    TNode<Object> value = CallGetterIfAccessor(
         var_value->value(), object, var_details->value(), context, receiver,
         expected_receiver_mode, unique_name, if_bailout, mode);
     *var_value = value;

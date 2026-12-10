@@ -6272,8 +6272,6 @@ bool Isolate::Init(SnapshotData* startup_snapshot_data,
 
   isolate_data_.stress_deopt_count_ = v8_flags.deopt_every_n_times;
 
-  isolate_data_.has_lazy_closures_ = v8_flags.proto_assign_seq_lazy_func_opt;
-
   // Set up the object heap.
   DCHECK(!heap_.HasBeenSetUp());
   heap_.SetUp(main_thread_local_heap());

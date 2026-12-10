@@ -664,10 +664,7 @@ RUNTIME_FUNCTION(Runtime_GetProperty) {
           InternalIndex entry = dictionary->FindEntry(isolate, *key);
           if (entry.is_found() &&
               (dictionary->DetailsAt(entry).kind() == PropertyKind::kData)) {
-            Tagged<Object> val = dictionary->ValueAt(entry);
-            if (!IsSharedFunctionInfo(val)) {
-              return val;
-            }
+            return dictionary->ValueAt(entry);
           }
         } else {
           Tagged<NameDictionary> dictionary =
@@ -675,10 +672,7 @@ RUNTIME_FUNCTION(Runtime_GetProperty) {
           InternalIndex entry = dictionary->FindEntry(isolate, key);
           if ((entry.is_found()) &&
               (dictionary->DetailsAt(entry).kind() == PropertyKind::kData)) {
-            Tagged<Object> val = dictionary->ValueAt(entry);
-            if (!IsSharedFunctionInfo(val)) {
-              return val;
-            }
+            return dictionary->ValueAt(entry);
           }
         }
       }

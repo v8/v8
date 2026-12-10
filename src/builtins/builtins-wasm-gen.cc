@@ -331,7 +331,6 @@ TF_BUILTIN(WasmGetOwnProperty, WasmBuiltinsAssembler) {
           DecodeWord32<PropertyDetails::KindField>(var_details.value());
       constexpr int kData = static_cast<int>(PropertyKind::kData);
       GotoIfNot(Word32Equal(kind, Int32Constant(kData)), &return_undefined);
-      GotoIfLazyClosure(CAST(var_value.value()), &return_undefined);
       Return(var_value.value());
     }
   }
