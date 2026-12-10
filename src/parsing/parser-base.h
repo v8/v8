@@ -7131,6 +7131,10 @@ typename ParserBase<Impl>::StatementT ParserBase<Impl>::ParseForAwaitStatement(
     }
     for_info.position = position();
 
+    // On error, the declarations and bound names may be inconsistent (e.g. a
+    // redeclared bound name with no corresponding declaration), so bail out.
+    if (V8_UNLIKELY(has_error())) return impl()->NullStatement();
+
     // Only a single declaration is allowed in for-await-of loops
     if (for_info.parsing_result.declarations.size() != 1) {
       impl()->ReportMessageAt(for_info.parsing_result.bindings_loc,
