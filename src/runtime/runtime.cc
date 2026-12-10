@@ -257,7 +257,6 @@ bool IsEnabledForFuzzingImpl(Runtime::FunctionId id) {
       case Runtime::kPrepareFunctionForOptimization:
       case Runtime::kSetAllocationTimeout:
       case Runtime::kSetDispatchTableGCInterval:
-      case Runtime::kSetForceSlowPath:
       case Runtime::kSimulateNewspaceFull:
       case Runtime::kWaitForBackgroundOptimization:
       case Runtime::kSetBatterySaverMode:
@@ -340,6 +339,11 @@ bool IsEnabledForFuzzingImpl(Runtime::FunctionId id) {
       // %InstallBytecode exposes a threat model more powerful than the sandbox
       // one, this leads to fuzzers reporting bytecode corruptions that would
       // never be emitted by the bytecode compiler.
+      return false;
+
+    case Runtime::kSetForceSlowPath:
+      // Optimized code calls fast-path builtins directly, and these assume
+      // that force_slow_path does not change after compilation.
       return false;
 
     case Runtime::kGetCodeCache:

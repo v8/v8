@@ -1647,10 +1647,7 @@ RUNTIME_FUNCTION(Runtime_SetForceSlowPath) {
   if (IsTrue(arg)) {
     isolate->set_force_slow_path(true);
   } else {
-    // This function is fuzzer exposed and as such we might not always have an
-    // input that IsTrue or IsFalse. In these cases we assume that if !IsTrue
-    // then it IsFalse when fuzzing.
-    DCHECK(IsFalse(arg) || v8_flags.fuzzing);
+    DCHECK(IsFalse(arg));
     isolate->set_force_slow_path(false);
   }
   return ReadOnlyRoots(isolate).undefined_value();
