@@ -86,10 +86,22 @@ bool TrustedHeapLayout::InCodeSpace(Tagged<HeapObject> object) {
 }
 
 // static
+bool TrustedHeapLayout::InCodeSpace(const Isolate* isolate,
+                                    Tagged<HeapObject> object) {
+  return BasePage::FromHeapObject(isolate, object)->is_executable();
+}
+
+// static
 bool TrustedHeapLayout::InTrustedSpace(Tagged<HeapObject> object) {
   return MemoryChunk::FromHeapObject(object)
       ->MetadataNoIsolateCheck()
       ->is_trusted();
+}
+
+// static
+bool TrustedHeapLayout::InTrustedSpace(const Isolate* isolate,
+                                       Tagged<HeapObject> object) {
+  return BasePage::FromHeapObject(isolate, object)->is_trusted();
 }
 
 // static

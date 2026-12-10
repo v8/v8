@@ -492,7 +492,8 @@ V8_OBJECT class String : public Name {
   V8_EXPORT_PRIVATE static bool MakeExternal(
       Isolate* isolate, DirectHandle<String> string,
       v8::String::ExternalOneByteStringResource* resource);
-  V8_EXPORT_PRIVATE bool SupportsExternalization(v8::String::Encoding);
+  V8_EXPORT_PRIVATE bool SupportsExternalization(const Isolate* isolate,
+                                                 v8::String::Encoding encoding);
 
   // Conversion.
   // "array index": an index allowed by the ES spec for JSArrays.

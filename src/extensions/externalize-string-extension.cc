@@ -91,9 +91,11 @@ void ExternalizeStringExtension::Externalize(
   DirectHandle<String> string =
       Utils::OpenDirectHandle(*info[0].As<v8::String>());
   const bool externalize_as_one_byte = string->IsOneByteRepresentation();
+  Isolate* i_isolate = reinterpret_cast<Isolate*>(info.GetIsolate());
   if (!string->SupportsExternalization(
-          externalize_as_one_byte ? v8::String::Encoding::ONE_BYTE_ENCODING
-                                  : v8::String::Encoding::TWO_BYTE_ENCODING)) {
+          i_isolate, externalize_as_one_byte
+                         ? v8::String::Encoding::ONE_BYTE_ENCODING
+                         : v8::String::Encoding::TWO_BYTE_ENCODING)) {
     info.GetIsolate()->ThrowError("string does not support externalization.");
     return;
   }
@@ -138,7 +140,7 @@ MaybeDirectHandle<String> CreateExternalizableString(
   Isolate* i_isolate = reinterpret_cast<Isolate*>(isolate);
   DCHECK_IMPLIES(encoding == v8::String::Encoding::ONE_BYTE_ENCODING,
                  string->IsOneByteRepresentation());
-  if (string->SupportsExternalization(encoding)) {
+  if (string->SupportsExternalization(i_isolate, encoding)) {
     return string;
   }
   // Return the string if it is already externalized.
@@ -166,7 +168,7 @@ MaybeDirectHandle<String> CreateExternalizableString(
     if (CopyConsStringToOld(i_isolate, Cast<ConsString>(string), encoding)
             .ToHandle(&result)) {
       DCHECK_IMPLIES(!i_isolate->is_executing_api_interrupt(),
-                     result->SupportsExternalization(encoding));
+                     result->SupportsExternalization(i_isolate, encoding));
       return result;
     } else {
       return kNullMaybeHandle;
@@ -183,7 +185,7 @@ MaybeDirectHandle<String> CreateExternalizableString(
       String::WriteToFlat(*string, result->GetChars(no_gc), 0,
                           string->length());
       DCHECK_IMPLIES(!i_isolate->is_executing_api_interrupt(),
-                     result->SupportsExternalization(encoding));
+                     result->SupportsExternalization(i_isolate, encoding));
       return result;
     }
   } else {
@@ -196,7 +198,7 @@ MaybeDirectHandle<String> CreateExternalizableString(
       String::WriteToFlat(*string, result->GetChars(no_gc), 0,
                           string->length());
       DCHECK_IMPLIES(!i_isolate->is_executing_api_interrupt(),
-                     result->SupportsExternalization(encoding));
+                     result->SupportsExternalization(i_isolate, encoding));
       return result;
     }
   }

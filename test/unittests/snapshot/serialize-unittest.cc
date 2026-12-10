@@ -4199,13 +4199,14 @@ TEST_F(SerializeTest, CodeSerializerTrustedSectionRoundTrip) {
   DirectHandle<SharedFunctionInfo> toplevel = v8::Utils::OpenDirectHandle(
       *ConsumeCodeCache(v8_isolate(), js_source, cache));
   Tagged<BytecodeArray> bytecode = toplevel->GetBytecodeArray(isolate);
-  CHECK(TrustedHeapLayout::InTrustedSpace(bytecode));
+  CHECK(TrustedHeapLayout::InTrustedSpace(isolate, bytecode));
   CHECK_EQ(bytecode->wrapper()->bytecode(isolate), bytecode);
   SharedFunctionInfo::ScriptIterator it(isolate,
                                         Cast<Script>(toplevel->script()));
   CHECK_EQ(it.Next(), *toplevel);
   Tagged<SharedFunctionInfo> f = it.Next();
-  CHECK(TrustedHeapLayout::InTrustedSpace(f->uncompiled_data(isolate)));
+  CHECK(
+      TrustedHeapLayout::InTrustedSpace(isolate, f->uncompiled_data(isolate)));
   CHECK(IsPreparseData(
       f->uncompiled_data_with_preparse_data(isolate)->preparse_data()));
 }

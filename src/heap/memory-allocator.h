@@ -210,7 +210,7 @@ class MemoryAllocator final {
       Address addr) const;
   // This version can be used when all threads are either parked or in a
   // safepoint. In that case we can skip taking a mutex.
-  V8_EXPORT_PRIVATE const MemoryChunk* LookupChunkContainingAddressInSafepoint(
+  V8_EXPORT_PRIVATE const BasePage* LookupPageContainingAddressInSafepoint(
       Address addr) const;
 
   // Returns the number of cached chunks for this isolate.

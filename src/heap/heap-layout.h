@@ -59,10 +59,14 @@ class TrustedHeapLayout final : public AllStatic {
   // of different code spaces (regular, external, large object) which are all
   // covered by this check.
   static V8_INLINE bool InCodeSpace(Tagged<HeapObject> object);
+  static V8_INLINE bool InCodeSpace(const Isolate* isolate,
+                                    Tagged<HeapObject> object);
 
   // Returns whether `object` is allocated in trusted space. See
   // src/sandbox/GLOSSARY.md for details.
   static V8_INLINE bool InTrustedSpace(Tagged<HeapObject> object);
+  static V8_INLINE bool InTrustedSpace(const Isolate* isolate,
+                                       Tagged<HeapObject> object);
 
   // Returns whether `object` is allocated on a page which is owned by some Heap
   // instance. This is equivalent to !InReadOnlySpace except during

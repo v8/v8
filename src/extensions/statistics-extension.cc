@@ -165,13 +165,17 @@ void StatisticsExtension::GetCounters(
          obj = iterator.Next()) {
       Tagged<Object> maybe_source_positions;
       if (Is<Code>(obj)) {
-        SBXCHECK(TrustedHeapLayout::InTrustedSpace(obj));
+        const bool in_trusted_space =
+            TrustedHeapLayout::InTrustedSpace(isolate, obj);
+        SBXCHECK(in_trusted_space);
         Tagged<Code> code = TrustedCast<Code>(obj);
         reloc_info_total += code->relocation_size();
         if (!code->has_source_position_table()) continue;
         maybe_source_positions = code->source_position_table();
       } else if (Is<BytecodeArray>(obj)) {
-        SBXCHECK(TrustedHeapLayout::InTrustedSpace(obj));
+        const bool in_trusted_space =
+            TrustedHeapLayout::InTrustedSpace(isolate, obj);
+        SBXCHECK(in_trusted_space);
         Tagged<BytecodeArray> bytecode_array = TrustedCast<BytecodeArray>(obj);
         maybe_source_positions =
             bytecode_array->raw_source_position_table(kAcquireLoad);

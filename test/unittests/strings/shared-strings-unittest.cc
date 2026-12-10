@@ -882,11 +882,11 @@ TEST_F(SharedStringsTest, ExternalizeSharedWithoutSharedStringTable) {
   CHECK(HeapLayout::InAnySharedSpace(*shared_string));
 
   // Original string can be externalized.
-  CHECK(
-      string->SupportsExternalization(v8::String::Encoding::ONE_BYTE_ENCODING));
+  CHECK(string->SupportsExternalization(
+      main_isolate, v8::String::Encoding::ONE_BYTE_ENCODING));
   // Shared string can't be externalized.
   CHECK(!shared_string->SupportsExternalization(
-      v8::String::Encoding::ONE_BYTE_ENCODING));
+      main_isolate, v8::String::Encoding::ONE_BYTE_ENCODING));
 }
 
 }  // namespace shared_strings_unittest

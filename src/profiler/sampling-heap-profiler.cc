@@ -93,8 +93,9 @@ void SamplingHeapProfiler::SampleObject(Address soon_object, size_t size) {
   DCHECK(obj.is_null() ||
          (IsSmi(*obj) ||
           (V8_EXTERNAL_CODE_SPACE_BOOL &&
-           TrustedHeapLayout::InCodeSpace(heap_object)) ||
-          TrustedHeapLayout::InTrustedSpace(heap_object) || !IsTheHole(*obj)));
+           TrustedHeapLayout::InCodeSpace(isolate_, heap_object)) ||
+          TrustedHeapLayout::InTrustedSpace(isolate_, heap_object) ||
+          !IsTheHole(*obj)));
   auto loc = Local<v8::Value>::FromSlot(obj.location());
 
   // Record the current sampling interval so that this sample is scaled

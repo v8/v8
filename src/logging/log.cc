@@ -2716,7 +2716,7 @@ void ExistingCodeLogger::LogCompiledFunctions(
     // objects are also in trusted space. Currently this breaks because we must
     // not compare objects in trusted space with ones inside the sandbox.
     static_assert(!kAllCodeObjectsLiveInTrustedSpace);
-    if (!TrustedHeapLayout::InTrustedSpace(*pair.second) &&
+    if (!TrustedHeapLayout::InTrustedSpace(isolate_, *pair.second) &&
         pair.second.is_identical_to(BUILTIN_CODE(isolate_, CompileLazy))) {
       continue;
     }

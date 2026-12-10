@@ -698,10 +698,11 @@ bool MemoryAllocator::SetPermissionsOnExecutableMemoryChunk(VirtualMemory* vm,
 const MemoryChunk* MemoryAllocator::LookupChunkContainingAddress(
     Address addr) const {
   base::MutexGuard guard(&chunks_mutex_);
-  return LookupChunkContainingAddressInSafepoint(addr);
+  const BasePage* page = LookupPageContainingAddressInSafepoint(addr);
+  return page ? page->Chunk() : nullptr;
 }
 
-const MemoryChunk* MemoryAllocator::LookupChunkContainingAddressInSafepoint(
+const BasePage* MemoryAllocator::LookupPageContainingAddressInSafepoint(
     Address addr) const {
   // All threads should be either parked or in a safepoint whenever this method
   // is called, thus pages cannot be allocated or freed at the same time and a
@@ -713,9 +714,10 @@ const MemoryChunk* MemoryAllocator::LookupChunkContainingAddressInSafepoint(
   if (auto normal_page_it = normal_pages_.find(chunk);
       normal_page_it != normal_pages_.end()) {
     DCHECK_LE((*normal_page_it)->address(), addr);
-    // This code can run from the shared heap isolate and the slot may point
-    // into a client heap isolate, so ignore the isolate check.
-    if (chunk->MetadataNoIsolateCheck()->Contains(addr)) return chunk;
+    // Pass `isolate_` explicitly since this code can run from the shared heap
+    // isolate while scanning a client heap isolate.
+    const BasePage* page = chunk->Metadata(isolate_);
+    if (page->Contains(addr)) return page;
   } else if (auto large_page_it = large_pages_.upper_bound(chunk);
              large_page_it != large_pages_.begin()) {
     // The chunk could be inside a large page.
@@ -724,10 +726,11 @@ const MemoryChunk* MemoryAllocator::LookupChunkContainingAddressInSafepoint(
     auto* large_page_chunk = *std::next(large_page_it, -1);
     DCHECK_NOT_NULL(large_page_chunk);
     DCHECK_LE(large_page_chunk->address(), addr);
-    // This code can run from the shared heap isolate and the slot may point
-    // into a client heap isolate, so ignore the isolate check.
-    if (large_page_chunk->MetadataNoIsolateCheck()->Contains(addr)) {
-      return large_page_chunk;
+    // Pass `isolate_` explicitly since this code can run from the shared heap
+    // isolate while scanning a client heap isolate.
+    const BasePage* page = large_page_chunk->Metadata(isolate_);
+    if (page->Contains(addr)) {
+      return page;
     }
   }
   // Not found in any page.

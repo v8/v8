@@ -67,7 +67,7 @@ void WriteBarrier::MarkingSlowFromCode(Isolate* isolate,
   // There must be no stores of InstructionStream values from generated code and
   // all stores of InstructionStream values in C++ must be handled by
   // CombinedWriteBarrierInternal().
-  DCHECK(!TrustedHeapLayout::InCodeSpace(value_heap_object));
+  DCHECK(!TrustedHeapLayout::InCodeSpace(isolate, value_heap_object));
   MarkingSlow(isolate->main_thread_local_heap()->marking_barrier(), host,
               HeapObjectSlot(slot), value_heap_object);
 }

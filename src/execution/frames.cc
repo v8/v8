@@ -510,7 +510,7 @@ std::optional<bool> IsInterpreterFramePc(Isolate* isolate, Address pc,
     Tagged<InstructionStream> istream = UncheckedCast<InstructionStream>(
         HeapObject::FromAddress(*istream_address));
     Tagged<Code> interpreter_entry_trampoline;
-    if (!istream->TryGetCodeUnchecked(&interpreter_entry_trampoline,
+    if (!istream->TryGetCodeUnchecked(isolate, &interpreter_entry_trampoline,
                                       kAcquireLoad)) {
       return {};
     }

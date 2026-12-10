@@ -214,11 +214,11 @@ void HeapObject::HeapObjectVerify(Isolate* isolate) {
   Object::VerifyPointer(isolate, map());
   CHECK(IsMap(map()));
 
-  CHECK(CheckRequiredAlignment());
+  CHECK(CheckRequiredAlignment(isolate));
 
   // Only TrustedObjects live in trusted space. See also TrustedObjectVerify.
   CHECK_IMPLIES(!Is<TrustedObject>(this) && !IsFreeSpaceOrFiller(this),
-                !TrustedHeapLayout::InTrustedSpace(this));
+                !TrustedHeapLayout::InTrustedSpace(isolate, this));
 
   switch (map()->instance_type()) {
 #define STRING_TYPE_CASE(TYPE, size, name, CamelName) case TYPE:
@@ -1985,7 +1985,7 @@ void TrustedObject::TrustedObjectVerify(Isolate* isolate) {
 #if defined(V8_ENABLE_SANDBOX)
   // All trusted objects must live in trusted space.
   // TODO(saelo): Some objects are trusted but do not yet live in trusted space.
-  CHECK(TrustedHeapLayout::InTrustedSpace(this) || Is<Code>(this));
+  CHECK(TrustedHeapLayout::InTrustedSpace(isolate, this) || Is<Code>(this));
 #endif
 }
 
@@ -2030,7 +2030,7 @@ void Code::CodeVerify(Isolate* isolate) {
   CHECK(Is<Code>(this));
   if (has_instruction_stream()) {
     Tagged<InstructionStream> istream = instruction_stream();
-    CHECK_EQ(istream->code(kAcquireLoad), Tagged{this});
+    CHECK_EQ(istream->code(isolate, kAcquireLoad), Tagged{this});
     CHECK_EQ(safepoint_table_offset(), 0);
     CHECK_LE(safepoint_table_offset(), handler_table_offset());
     CHECK_LE(handler_table_offset(), constant_pool_offset());
@@ -2075,7 +2075,7 @@ void CodeWrapper::CodeWrapperVerify(Isolate* isolate) {
 void InstructionStream::InstructionStreamVerify(Isolate* isolate) {
   TrustedObjectVerify(isolate);
   Tagged<Code> code;
-  if (!TryGetCode(&code, kAcquireLoad)) return;
+  if (!TryGetCode(isolate, &code, kAcquireLoad)) return;
   CHECK(
       IsAligned(code->instruction_size(),
                 static_cast<unsigned>(InstructionStream::kMetadataAlignment)));

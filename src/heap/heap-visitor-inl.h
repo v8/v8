@@ -181,7 +181,8 @@ size_t HeapVisitor<ConcreteVisitor>::Visit(Tagged<Map> map,
      * might see trusted objects here before they've been migrated to trusted \
      * space, hence the second condition. */                                  \
     DCHECK(!InstanceTypeChecker::IsTrustedObject(map) ||                      \
-           !TrustedHeapLayout::InTrustedSpace(object));                       \
+           !TrustedHeapLayout::InTrustedSpace(Isolate::FromHeap(heap_),       \
+                                              object));                       \
     return visitor->Visit##TypeName(                                          \
         map, ConcreteVisitor::template Cast<TypeName>(object, heap_),         \
         maybe_object_size);

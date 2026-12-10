@@ -1916,7 +1916,7 @@ class EvacuateNewToOldSpacePageVisitor final : public HeapObjectVisitor {
  public:
   explicit EvacuateNewToOldSpacePageVisitor(
       Heap* heap, RecordMigratedSlotVisitor* record_visitor)
-      : record_visitor_(record_visitor), moved_bytes_(0) {}
+      : heap_(heap), record_visitor_(record_visitor), moved_bytes_(0) {}
 
   static void Move(NormalPage* page) {
     page->set_will_be_promoted(true);
@@ -1929,7 +1929,7 @@ class EvacuateNewToOldSpacePageVisitor final : public HeapObjectVisitor {
 
   inline bool Visit(Tagged<HeapObject> object,
                     SafeHeapObjectSize size) override {
-    DCHECK(!TrustedHeapLayout::InCodeSpace(object));
+    DCHECK(!TrustedHeapLayout::InCodeSpace(heap_->isolate(), object));
     record_visitor_->Visit(object->map(), object, size.value());
     return true;
   }
@@ -1938,6 +1938,7 @@ class EvacuateNewToOldSpacePageVisitor final : public HeapObjectVisitor {
   void account_moved_bytes(intptr_t bytes) { moved_bytes_ += bytes; }
 
  private:
+  [[maybe_unused]] Heap* const heap_;
   RecordMigratedSlotVisitor* record_visitor_;
   intptr_t moved_bytes_;
 };

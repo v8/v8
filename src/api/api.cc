@@ -7836,7 +7836,7 @@ bool v8::String::MakeExternal(Isolate* isolate,
     obj = i::direct_handle(i::Cast<i::ThinString>(*obj)->actual(), i_isolate);
   }
 
-  if (!obj->SupportsExternalization(Encoding::TWO_BYTE_ENCODING)) {
+  if (!obj->SupportsExternalization(i_isolate, Encoding::TWO_BYTE_ENCODING)) {
     return false;
   }
 
@@ -7864,7 +7864,7 @@ bool v8::String::MakeExternal(
     obj = i::direct_handle(i::Cast<i::ThinString>(*obj)->actual(), i_isolate);
   }
 
-  if (!obj->SupportsExternalization(Encoding::ONE_BYTE_ENCODING)) {
+  if (!obj->SupportsExternalization(i_isolate, Encoding::ONE_BYTE_ENCODING)) {
     return false;
   }
 
@@ -7880,7 +7880,7 @@ bool v8::String::MakeExternal(
 bool v8::String::CanMakeExternal(Encoding encoding) const {
   i::Tagged<i::String> obj = *Utils::OpenDirectHandle(this);
 
-  return obj->SupportsExternalization(encoding);
+  return obj->SupportsExternalization(i::Isolate::Current(), encoding);
 }
 
 bool v8::String::StringEquals(Local<String> that) const {
