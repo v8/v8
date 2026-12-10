@@ -157,6 +157,12 @@ ValueNode* EscapeAnalysisData::ResolveLoadBase(ValueNode* base, int offset,
       MarkAsEscaped(alloc);
       return fallback;
     }
+    if (val->Is<TrustedConstant>()) {
+      // Unreachable tagged load of a trusted pointer field. Don't propagate
+      // the TrustedConstant into loaded_values, other fields, or FrameStates;
+      // Elider::ProcessLoad replaces it with DeadValue if {alloc} is elided.
+      return fallback;
+    }
     return val;
   }
   return fallback;
@@ -270,6 +276,7 @@ ValueNode* GetUpdatedValueAndAddDeoptUse(
     const std::unordered_map<ValueNode*, VirtualObject*>& vobj_map,
     EscapeAnalysisData& data) {
   ValueNode* resolved = data.ResolveBase(value)->UnwrapAliases();
+  DCHECK(!resolved->Is<TrustedConstant>());
 
   // If {resolved} is an elided allocation, replace it directly with its
   // snapshot VirtualObject and add uses to its inputs.
@@ -352,29 +359,30 @@ class AnalyzerPrePass {
 // kept in sync with the overloads in the CandidateAnalyzer and in the Elider;
 // HasSpecificProcess at the end of this file will trigger a static_assert if
 // this list falls out of sync.
-#define NOT_ESCAPING_OPS(V)                 \
-  V(StoreMap)                               \
-  V(StoreTaggedFieldNoWriteBarrier)         \
-  V(StoreTaggedFieldWithWriteBarrier)       \
-  V(StoreContextSlotWithWriteBarrier)       \
-  V(StoreFixedArrayElementNoWriteBarrier)   \
-  V(StoreFixedArrayElementWithWriteBarrier) \
-  V(StoreFixedDoubleArrayElement)           \
-  V(InitializeFixedHoleyDoubleArrayElement) \
-  V(StoreInt32)                             \
-  V(StoreUint32)                            \
-  V(StoreFloat64)                           \
-  V(AssertEscapeAnalysisElided)             \
-  V(CheckMaps)                              \
-  V(CheckMapsWithMigration)                 \
-  V(CheckMapsWithMigrationAndDeopt)         \
-  V(AssumeMap)                              \
-  V(LoadTaggedField)                        \
-  V(LoadContextSlotNoCells)                 \
-  V(LoadContextSlot)                        \
-  V(LoadFloat64)                            \
-  V(LoadFixedDoubleArrayElement)            \
-  V(LoadFixedArrayElement)                  \
+#define NOT_ESCAPING_OPS(V)                   \
+  V(StoreMap)                                 \
+  V(StoreTaggedFieldNoWriteBarrier)           \
+  V(StoreTaggedFieldWithWriteBarrier)         \
+  V(StoreTrustedPointerFieldWithWriteBarrier) \
+  V(StoreContextSlotWithWriteBarrier)         \
+  V(StoreFixedArrayElementNoWriteBarrier)     \
+  V(StoreFixedArrayElementWithWriteBarrier)   \
+  V(StoreFixedDoubleArrayElement)             \
+  V(InitializeFixedHoleyDoubleArrayElement)   \
+  V(StoreInt32)                               \
+  V(StoreUint32)                              \
+  V(StoreFloat64)                             \
+  V(AssertEscapeAnalysisElided)               \
+  V(CheckMaps)                                \
+  V(CheckMapsWithMigration)                   \
+  V(CheckMapsWithMigrationAndDeopt)           \
+  V(AssumeMap)                                \
+  V(LoadTaggedField)                          \
+  V(LoadContextSlotNoCells)                   \
+  V(LoadContextSlot)                          \
+  V(LoadFloat64)                              \
+  V(LoadFixedDoubleArrayElement)              \
+  V(LoadFixedArrayElement)                    \
   V(BranchIfReferenceEqual)
 
 #define PROCESS_NOT_ESCAPING(Op)                               \
@@ -533,6 +541,26 @@ class CandidateAnalyzer {
     TRACE("Process " << PRINT_NODE(node));
     ProcessFieldStore(node, node->ObjectInput().node(), node->offset(),
                       node->ValueInput().node());
+    return ProcessResult::kContinue;
+  }
+
+  ProcessResult Process(StoreTrustedPointerFieldWithWriteBarrier* node,
+                        const ProcessingState&) {
+    TRACE("Process " << PRINT_NODE(node));
+    ValueNode* object = node->ObjectInput().node();
+    ValueNode* value = node->ValueInput().node();
+    if (InlinedAllocation* alloc =
+            data_.TryGetCandidateInlinedAllocation(object)) {
+      // The deoptimizer can only materialize the trusted data pointer of a
+      // JSRegExp.
+      bool is_regexp_data = alloc->object()->object_layout() ==
+                                &VirtualJSRegExpShape::kObjectLayout &&
+                            node->offset() == offsetof(JSRegExp, data_) &&
+                            node->tag() == kRegExpDataTrustedPointerTag &&
+                            value->UnwrapAliases()->Is<TrustedConstant>();
+      if (!is_regexp_data) data_.MarkAsEscaped(alloc);
+    }
+    ProcessFieldStore(node, object, node->offset(), value);
     return ProcessResult::kContinue;
   }
 
@@ -1021,6 +1049,20 @@ class FieldValuesTracker : public CandidateAnalyzer {
           }
         }
         return predecessors[0];
+      }
+
+      for (ValueNode* pred : predecessors) {
+        if (pred->UnwrapAliases()->Is<TrustedConstant>()) {
+          // A TrustedConstant is Tagged in Maglev but an uncompressed WordPtr
+          // in Turboshaft, so it must not flow into a Phi. A dead branch can
+          // store a tagged value at the offset of a trusted pointer field.
+          TRACE("TrustedConstant in merge for key "
+                << key.data().offset << " of " << PRINT_NODE(key.data().base)
+                << " -> escaping base");
+          data_.MarkAsEscaped(key.data().base);
+          need_revisit = true;
+          return nullptr;
+        }
       }
 
       // Check representation mismatch
@@ -1553,6 +1595,10 @@ class DeoptFrameUpdater {
 
         TRACE(">>> vobj_id=" << NODE_ID(vobj) << " offset=" << offset
                              << " value=" << NODE_ID(field_value));
+        DCHECK_IMPLIES(
+            field_value->Is<TrustedConstant>(),
+            vobj->object_layout() == &VirtualJSRegExpShape::kObjectLayout &&
+                offset == offsetof(JSRegExp, data_));
 
         vobj->set(offset, field_value);
       }
@@ -1639,6 +1685,11 @@ class Elider {
   }
 
   ProcessResult Process(StoreTaggedFieldWithWriteBarrier* node,
+                        const ProcessingState&) {
+    return RemoveIfElidedBase(node->ObjectInput().node(), node);
+  }
+
+  ProcessResult Process(StoreTrustedPointerFieldWithWriteBarrier* node,
                         const ProcessingState&) {
     return RemoveIfElidedBase(node->ObjectInput().node(), node);
   }
@@ -1767,10 +1818,12 @@ class Elider {
       Key key = keys_mappings().at(addr);
       ValueNode* replacement = data_.GetFieldValue(key);
 
-      if (replacement == nullptr || (replacement->value_representation() !=
-                                     node->value_representation())) {
-        // We have to be in unreachable code. Replacing by a DeadValue node
-        // instead to avoid mismatches in the graph.
+      if (replacement == nullptr ||
+          replacement->value_representation() != node->value_representation() ||
+          replacement->Is<TrustedConstant>()) {
+        // We have to be in unreachable code: the representations mismatch, or
+        // a tagged load reads a trusted pointer field. Replacing by a DeadValue
+        // node instead to avoid mismatches in the graph.
         // Note that this may sound a  bit risky: the mismatch could be because
         // of a bug in the escape analysis. However, even if this is the case,
         // inserting a DeadValue will lead to a reliable crash during compiling

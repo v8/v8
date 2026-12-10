@@ -150,6 +150,7 @@ struct EscapeAnalysisData {
   void RecordLoadedValue(ValueNode* load, ValueNode* resolved) {
     DCHECK(load->Is<LoadTaggedField>() || load->Is<LoadContextSlotNoCells>() ||
            load->Is<LoadContextSlot>());
+    DCHECK(!resolved->UnwrapAliases()->Is<TrustedConstant>());
     loaded_values.insert_or_assign(load, resolved);
   }
 
