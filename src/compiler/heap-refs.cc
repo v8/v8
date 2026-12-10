@@ -19,6 +19,7 @@
 #include "src/objects/instance-type-inl.h"
 #include "src/objects/js-proxy-inl.h"
 #include "src/objects/object-conversions-inl.h"
+#include "src/objects/objects-inl.h"
 #include "src/sandbox/bounded-size-inl.h"
 
 #ifdef ENABLE_SLOW_DCHECKS
@@ -1504,11 +1505,15 @@ bool MapRef::PrototypesElementsDoNotHaveAccessorsOrThrow(
     //   Object.prototype[1] = "x";
     //   Object.freeze(Object.prototype);
     //   ([])[1] = "y"; <-- throws in strict mode, nop in sloppy mode
-    if (!prototype_map.IsJSObjectMap() || !prototype_map.is_stable() ||
+    if (IsCustomElementsReceiverInstanceType(prototype_map.instance_type()) ||
+        !prototype_map.is_stable() ||
         !IsFastOrNonextensibleOrSealedElementsKind(
             prototype_map.elements_kind())) {
       return false;
     }
+    DCHECK(prototype_map.IsJSObjectMap());
+    DCHECK(!prototype_map.is_access_check_needed());
+    DCHECK(!prototype_map.has_indexed_interceptor());
     prototype_maps->push_back(prototype_map);
     prototype_map = prototype_map.prototype(broker).map(broker);
   }
