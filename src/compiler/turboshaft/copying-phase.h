@@ -45,6 +45,8 @@ V8_EXPORT_PRIVATE std::ostream& operator<<(std::ostream& os,
                                            PaddingSpace padding);
 
 template <typename Next>
+class AssertTypesReducer;
+template <typename Next>
 class ReducerBaseForwarder;
 template <typename Next>
 class WasmRevecReducer;
@@ -706,6 +708,7 @@ class GraphVisitor : public OutputGraphAssembler<GraphVisitor<AfterNext>,
         TraceReductionResult(current_block, first_output_index, new_index);
       }
     }
+    VerifyAllocationEffects(op, first_output_index);
     DCHECK_IMPLIES(new_index.valid(),
                    Asm().output_graph().BelongsToThisGraph(new_index));
     if (V8_UNLIKELY(v8_flags.turboshaft_verify_reductions)) {
@@ -731,6 +734,61 @@ class GraphVisitor : public OutputGraphAssembler<GraphVisitor<AfterNext>,
 #endif  // DEBUG
     return new_index;
   }
+
+#ifdef DEBUG
+  static bool NeverReturns(const Operation& op) {
+    if (op.Is<UnreachableOp>() || op.Is<DeoptimizeOp>()) return true;
+    const CallOp* call = op.TryCast<CallOp>();
+    return call != nullptr &&
+           call->descriptor->descriptor->runtime_function_id() ==
+               Runtime::kAbort;
+  }
+
+  // Verify that an op *not* marked as can_allocate does not produce any
+  // allocating ops.
+  void VerifyAllocationEffects(const Operation& input_op,
+                               OpIndex first_output_index) {
+    if (input_op.Effects().can_allocate) return;
+    // Emitting a Goto can inline or clone its destination, whose operations
+    // are verified individually. A Branch or Switch can be reduced to a Goto.
+    // CheckException is not skipped although it inlines the rest of its block:
+    // an allocation there is reported if the throwing operation cannot
+    // allocate.
+    if (input_op.Is<GotoOp>() || input_op.Is<BranchOp>() ||
+        input_op.Is<SwitchOp>()) {
+      return;
+    }
+    if constexpr (reducer_list_contains<ReducerList,
+                                        AssertTypesReducer>::value) {
+      // AssertTypesReducer inserts calls to type checking builtins after
+      // arbitrary operations. These only allocate to report a failed check
+      // before aborting.
+      return;
+    }
+
+    const Graph& graph = Asm().output_graph();
+    const OpIndex end = graph.next_operation_index();
+    for (OpIndex index = first_output_index; index < end;
+         index = graph.NextIndex(index)) {
+      const Operation& op = graph.Get(index);
+      if (!op.Effects().can_allocate) continue;
+      // Allocations on paths that never return to the code after the lowering
+      // can be ignored.
+      OpIndex next = graph.NextIndex(index);
+      if (op.Is<CallOp>() && next < end && graph.Get(next).Is<DidntThrowOp>()) {
+        next = graph.NextIndex(next);
+      }
+      while (next < end && graph.Get(next).Is<ConstantOp>()) {
+        next = graph.NextIndex(next);
+      }
+      if (next < end && NeverReturns(graph.Get(next))) continue;
+      FATAL(
+          "%s is not marked as can_allocate, but its lowering emits %s, which "
+          "can allocate",
+          OpcodeName(input_op.opcode), OpcodeName(op.opcode));
+    }
+  }
+#endif  // DEBUG
 
   void VisitBlockTerminator(const Operation& terminator,
                             const Block* input_block) {

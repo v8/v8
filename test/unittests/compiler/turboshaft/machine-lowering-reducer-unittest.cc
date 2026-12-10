@@ -13,6 +13,52 @@
 
 namespace v8::internal::compiler::turboshaft {
 
+#include "src/compiler/turboshaft/define-assembler-macros.inc"
+
+#ifdef DEBUG
+namespace {
+
+enum class AllocationPlacement {
+  kInline,
+  kBeforeUnreachable,
+  kBeforeOperationAndUnreachable,
+};
+AllocationPlacement allocation_placement;
+
+// Emits an allocation for WordBinop, which lacks the can_allocate effect.
+template <class Next>
+class AllocatingWordBinopReducer : public Next {
+ public:
+  TURBOSHAFT_REDUCER_BOILERPLATE(AllocatingWordBinop)
+
+  OpIndex REDUCE_INPUT_GRAPH(WordBinop)(OpIndex ig_index,
+                                        const WordBinopOp& op) {
+    if (allocation_placement == AllocationPlacement::kInline) {
+      EmitAllocation();
+    } else {
+      V<Word32> left = V<Word32>::Cast(__ MapToNewGraph(op.left()));
+      IF (__ Word32Equal(left, 0)) {
+        EmitAllocation();
+        if (allocation_placement ==
+            AllocationPlacement::kBeforeOperationAndUnreachable) {
+          __ Word32Equal(left, 1);
+        }
+        __ Unreachable();
+      }
+    }
+    return Next::ReduceInputGraphWordBinop(ig_index, op);
+  }
+
+ private:
+  void EmitAllocation() {
+    __ FinishInitialization(
+        __ Allocate(kTaggedSize, AllocationType::kYoung, kTaggedAligned));
+  }
+};
+
+}  // namespace
+#endif  // DEBUG
+
 using MachineLoweringReducerTest = ReducerTest;
 
 TEST_F(MachineLoweringReducerTest,
@@ -90,5 +136,58 @@ TEST_F(MachineLoweringReducerTest, ConvertObjectToHeapObject) {
     EXPECT_EQ(test.CountOp(Opcode::kAllocate), 1u);
   }
 }
+
+#ifdef DEBUG
+class VerifyAllocationEffectsTest : public ReducerTest {
+ protected:
+  void Run(AllocationPlacement placement) {
+    allocation_placement = placement;
+    base::SmallVector<RegisterRepresentation, 1> reps = {
+        RegisterRepresentation::Word32()};
+    TestInstance test =
+        CreateFromGraph(base::VectorOf(reps), [](TestInstance& t) {
+          V<Word32> x = t.GetParameter<Word32>(0);
+          t.Asm().Return(t.Asm().Word32Add(x, 1));
+        });
+    test.Run<AllocatingWordBinopReducer>();
+  }
+
+  static constexpr const char* kFailure =
+      "WordBinop is not marked as can_allocate, but its lowering emits "
+      "Allocate";
+};
+
+TEST_F(VerifyAllocationEffectsTest, Allocation) {
+  ASSERT_DEATH_IF_SUPPORTED(Run(AllocationPlacement::kInline), kFailure);
+}
+
+TEST_F(VerifyAllocationEffectsTest, AllocationBeforeUnreachable) {
+  Run(AllocationPlacement::kBeforeUnreachable);
+}
+
+TEST_F(VerifyAllocationEffectsTest, AllocationBeforeOperationAndUnreachable) {
+  ASSERT_DEATH_IF_SUPPORTED(
+      Run(AllocationPlacement::kBeforeOperationAndUnreachable), kFailure);
+}
+#endif  // DEBUG
+
+TEST_F(MachineLoweringReducerTest, BigIntComparisonDoesNotAllocate) {
+  for (BigIntComparisonOp::Kind kind :
+       {BigIntComparisonOp::Kind::kEqual, BigIntComparisonOp::Kind::kLessThan,
+        BigIntComparisonOp::Kind::kLessThanOrEqual}) {
+    TestInstance test = CreateFromGraph(2, [kind](TestInstance& t) {
+      V<BigInt> left = V<BigInt>::Cast(t.GetParameter(0));
+      V<BigInt> right = V<BigInt>::Cast(t.GetParameter(1));
+      t.Asm().Return(
+          t.Capture(t.Asm().BigIntComparison(left, right, kind), "cmp"));
+    });
+    test.Run<MachineLoweringReducer, VariableReducer>();
+    const CallOp* call = test.GetCapture("cmp").GetFirst<CallOp>();
+    ASSERT_NE(call, nullptr);
+    EXPECT_FALSE(call->Effects().can_allocate);
+  }
+}
+
+#include "src/compiler/turboshaft/undef-assembler-macros.inc"
 
 }  // namespace v8::internal::compiler::turboshaft

@@ -396,7 +396,7 @@ enum class Opcode : uint8_t {
 #undef ENUM_CONSTANT
 };
 
-const char* OpcodeName(Opcode opcode);
+V8_EXPORT_PRIVATE const char* OpcodeName(Opcode opcode);
 constexpr std::underlying_type_t<Opcode> OpcodeIndex(Opcode x) {
   return static_cast<std::underlying_type_t<Opcode>>(x);
 }
@@ -5580,12 +5580,18 @@ struct ConvertJSPrimitiveToUntaggedOp
   UntaggedKind kind;
   InputAssumptions input_assumptions;
 
-  // This operation can read memory, but only immutable aspects, so it counts as
-  // pure.
-  static constexpr OpEffects effects =
-      OpEffects()
-          // We might rely on preceding checks to avoid deopts.
-          .CanDependOnChecks();
+  OpEffects Effects() const {
+    // This operation can read memory, but only immutable aspects.
+    OpEffects effects = OpEffects()
+                            // We might rely on preceding checks to avoid
+                            // deopts.
+                            .CanDependOnChecks();
+    if (input_assumptions == InputAssumptions::kPlainPrimitive) {
+      // Converting a string calls a builtin that can allocate.
+      effects = effects.CanAllocateWithoutIdentity();
+    }
+    return effects;
+  }
   base::Vector<const RegisterRepresentation> outputs_rep() const {
     switch (kind) {
       case UntaggedKind::kInt32:
@@ -6206,8 +6212,11 @@ struct StringAtOp : FixedArityOperationT<2, StringAtOp> {
   Kind kind;
 
   static constexpr OpEffects effects =
-      // String content is immutable, so this operation is pure.
+      // String content is immutable.
       OpEffects()
+          // Reading from a string that is not flat calls the runtime, which
+          // flattens it.
+          .CanAllocateWithoutIdentity()
           // We rely on the input being a string.
           .CanDependOnChecks();
   base::Vector<const RegisterRepresentation> outputs_rep() const {
@@ -6525,8 +6534,10 @@ struct StringComparisonOp : FixedArityOperationT<2, StringComparisonOp> {
   Kind kind;
 
   static constexpr OpEffects effects =
-      // String content is immutable, so the operation is pure.
+      // String content is immutable.
       OpEffects()
+          // Comparing strings that are not flat can flatten them.
+          .CanAllocateWithoutIdentity()
           // We rely on the input being strings.
           .CanDependOnChecks();
   base::Vector<const RegisterRepresentation> outputs_rep() const {
@@ -6556,8 +6567,10 @@ V8_EXPORT_PRIVATE std::ostream& operator<<(std::ostream& os,
 struct StringOrOddballStrictEqualOp
     : FixedArityOperationT<2, StringOrOddballStrictEqualOp> {
   static constexpr OpEffects effects =
-      // String content is immutable, so the operation is pure.
+      // String content is immutable.
       OpEffects()
+          // Comparing strings that are not flat can flatten them.
+          .CanAllocateWithoutIdentity()
           // We rely on the input being strings or oddballs.
           .CanDependOnChecks();
   base::Vector<const RegisterRepresentation> outputs_rep() const {
@@ -6860,6 +6873,9 @@ struct TransitionAndStoreArrayElementOp
           // We are reading and writing mutable memory.
           .CanReadHeapMemory()
           .CanWriteHeapMemory()
+          // Transitioning can allocate new elements, and storing a double into
+          // tagged elements allocates a HeapNumber.
+          .CanAllocate()
           // We rely on the input type and a valid index.
           .CanDependOnChecks();
   base::Vector<const RegisterRepresentation> outputs_rep() const { return {}; }
@@ -6954,11 +6970,18 @@ struct CheckMapsOp : OperationT<CheckMapsOp> {
   FeedbackSource feedback;
 
   // TODO(tebbi): Map checks without map transitions have less effects.
-  static constexpr OpEffects effects = OpEffects()
-                                           .CanDependOnChecks()
-                                           .CanDeopt()
-                                           .CanReadHeapMemory()
-                                           .CanWriteHeapMemory();
+  OpEffects Effects() const {
+    OpEffects effects = OpEffects()
+                            .CanDependOnChecks()
+                            .CanDeopt()
+                            .CanReadHeapMemory()
+                            .CanWriteHeapMemory();
+    if (flags & CheckMapsFlag::kTryMigrateInstance) {
+      // Migrating the instance calls the runtime.
+      effects = effects.CanAllocate();
+    }
+    return effects;
+  }
   base::Vector<const RegisterRepresentation> outputs_rep() const { return {}; }
 
   base::Vector<const MaybeRegisterRepresentation> inputs_rep(
@@ -7191,10 +7214,16 @@ struct SameValueOp : FixedArityOperationT<2, SameValueOp> {
   };
   Mode mode;
 
-  static constexpr OpEffects effects =
-      OpEffects()
-          // We might depend on the inputs being numbers.
-          .CanDependOnChecks();
+  OpEffects Effects() const {
+    OpEffects effects = OpEffects()
+                            // We might depend on the inputs being numbers.
+                            .CanDependOnChecks();
+    if (mode == Mode::kSameValue) {
+      // Comparing strings that are not flat can flatten them.
+      effects = effects.CanAllocateWithoutIdentity();
+    }
+    return effects;
+  }
   base::Vector<const RegisterRepresentation> outputs_rep() const {
     return RepVector<RegisterRepresentation::Tagged()>();
   }
@@ -11256,6 +11285,12 @@ inline OpEffects Operation::Effects() const {
       return Cast<FindOrderedHashEntryOp>().Effects();
     case Opcode::kCheckException:
       return Cast<CheckExceptionOp>().Effects();
+    case Opcode::kConvertJSPrimitiveToUntagged:
+      return Cast<ConvertJSPrimitiveToUntaggedOp>().Effects();
+    case Opcode::kCheckMaps:
+      return Cast<CheckMapsOp>().Effects();
+    case Opcode::kSameValue:
+      return Cast<SameValueOp>().Effects();
     case Opcode::kDidntThrow:
       return Cast<DidntThrowOp>().Effects();
     case Opcode::kTaggedBitcast:

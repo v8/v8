@@ -1646,10 +1646,16 @@ class MachineLoweringReducer : public StringMapChecksReducer<Next> {
             auto sig =
                 FixedSizeSignature<MachineType>::Returns(MachineType::Int32())
                     .Params(MachineType::TaggedPointer());
+            // String::ToArrayIndex disallows GC. It can cache the hash in
+            // the string.
+            constexpr OpEffects effects = OpEffects()
+                                              .CanReadMemory()
+                                              .CanWriteMemory()
+                                              .CanDependOnChecks();
             // NOTE: String::ToArrayIndex() currently returns int32_t.
             V<WordPtr> index = __ ChangeInt32ToIntPtr(__ template CallC<Word32>(
                 &sig, ExternalReference::string_to_array_index_function(),
-                object));
+                object, effects));
             __ DeoptimizeIf(__ WordPtrEqual(index, -1), frame_state,
                             DeoptimizeReason::kNotAnArrayIndex, feedback);
             GOTO(done, index);
@@ -2597,14 +2603,19 @@ class MachineLoweringReducer : public StringMapChecksReducer<Next> {
 
   V<Boolean> REDUCE(BigIntComparison)(V<BigInt> left, V<BigInt> right,
                                       BigIntComparisonOp::Kind kind) {
+    // The comparison builtins only read their inputs.
+    constexpr OpEffects effects =
+        OpEffects().CanReadMemory().CanDependOnChecks();
     switch (kind) {
       case BigIntComparisonOp::Kind::kEqual:
-        return CallBuiltinForBigIntOp(Builtin::kBigIntEqual, {left, right});
+        return CallBuiltinForBigIntOp(Builtin::kBigIntEqual, {left, right},
+                                      effects);
       case BigIntComparisonOp::Kind::kLessThan:
-        return CallBuiltinForBigIntOp(Builtin::kBigIntLessThan, {left, right});
+        return CallBuiltinForBigIntOp(Builtin::kBigIntLessThan, {left, right},
+                                      effects);
       case BigIntComparisonOp::Kind::kLessThanOrEqual:
         return CallBuiltinForBigIntOp(Builtin::kBigIntLessThanOrEqual,
-                                      {left, right});
+                                      {left, right}, effects);
     }
     UNREACHABLE();
   }
@@ -4177,9 +4188,13 @@ class MachineLoweringReducer : public StringMapChecksReducer<Next> {
               .Params(MachineType::Pointer(), MachineType::AnyTagged());
       OpIndex isolate_ptr =
           __ ExternalConstant(ExternalReference::isolate_address());
+      // StringTable::TryStringToIndexOrLookupExisting disallows GC. It can
+      // turn the string into a ThinString.
+      constexpr OpEffects effects =
+          OpEffects().CanReadMemory().CanWriteMemory().CanDependOnChecks();
       V<String> value_internalized = __ template CallC<String>(
           &sig, ExternalReference::try_string_to_index_or_lookup_existing(),
-          {isolate_ptr, value});
+          {isolate_ptr, value}, effects);
 
       // Now see if the results match.
       __ DeoptimizeIfNot(__ TaggedEqual(expected, value_internalized),
@@ -4872,8 +4887,9 @@ class MachineLoweringReducer : public StringMapChecksReducer<Next> {
   }
 
   // TODO(nicohartmann@): Might use the CallBuiltinDescriptors here.
-  OpIndex CallBuiltinForBigIntOp(Builtin builtin,
-                                 std::initializer_list<OpIndex> arguments) {
+  OpIndex CallBuiltinForBigIntOp(
+      Builtin builtin, std::initializer_list<OpIndex> arguments,
+      OpEffects effects = OpEffects().CanCallAnything()) {
     DCHECK_IMPLIES(builtin == Builtin::kBigIntUnaryMinus,
                    arguments.size() == 1);
     DCHECK_IMPLIES(builtin != Builtin::kBigIntUnaryMinus,
@@ -4890,7 +4906,7 @@ class MachineLoweringReducer : public StringMapChecksReducer<Next> {
         descriptor, CanThrow{false}, LazyDeoptOnThrow{false}, __ graph_zone());
     return __ Call(__ HeapConstant(callable.code()),
                    V<LazyFrameState>::Invalid(), base::VectorOf(args),
-                   ts_descriptor);
+                   ts_descriptor, effects);
   }
 
   Builtin GetBuiltinForBigIntBinop(BigIntBinopOp::Kind kind) {
