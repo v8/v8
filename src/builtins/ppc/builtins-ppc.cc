@@ -3396,12 +3396,12 @@ void ReloadParentStack(MacroAssembler* masm, Register return_reg,
   __ LoadU64(parent, MemOperand(active_stack, wasm::kStackParentOffset));
 
   // Switch stack!
+  SwitchStacks(masm, ExternalReference::wasm_return_jspi_stack(), parent,
+               nullptr, no_reg, {return_reg, return_value, context, parent});
   __ LoadU64(tmp1, MemOperand(parent, wasm::kStackPcOffset));
   LoadJumpBuffer(masm, parent, false, tmp3);
   __ StoreU64(
       tmp1, MemOperand(fp, WasmJspiFrameConstants::kParentReturnAddressOffset));
-  SwitchStacks(masm, ExternalReference::wasm_return_jspi_stack(), parent,
-               nullptr, no_reg, {return_reg, return_value, context});
 }
 
 void RestoreParentSuspender(MacroAssembler* masm, Register tmp1) {
@@ -3993,11 +3993,9 @@ void Builtins::Generate_WasmFXReturn(MacroAssembler* masm) {
   Register parent = r5;
   DCHECK_NE(arg_buffer, parent);
   __ Move(parent, MemOperand(active_stack, wasm::kStackParentOffset));
-  LoadJumpBuffer(masm, parent, false, r9);
   SwitchStacks(masm, ExternalReference::wasm_return_wasmfx_stack(), parent,
                nullptr, no_reg, {parent, arg_buffer});
-  __ LoadU64(r9, MemOperand(parent, wasm::kStackPcOffset));
-  __ Jump(r9);
+  LoadJumpBuffer(masm, parent, true, r9);
   __ Trap();
 }
 
@@ -4784,30 +4782,18 @@ void Builtins::Generate_WasmReturnFromSegment(MacroAssembler* masm) {
   Simd128RegList simd128_saves;
   for (Simd128Register r : wasm::kSimd128ReturnRegisters) simd128_saves.set(r);
 
-  Register old_sp = r5;
-  DCHECK(!gp_saves.has(old_sp));
-  __ mr(old_sp, sp);
-  __ LoadRootRelative(fp, IsolateData::active_stack_offset());
-  __ LoadU64(fp, MemOperand(fp, wasm::StackMemory::active_segment_offset()));
-  __ LoadU64(
-      fp, MemOperand(
-              fp, wasm::StackMemory::StackSegment::parent_frame_fp_offset()));
-  if (V8_EMBEDDED_CONSTANT_POOL_BOOL) {
-    __ SubS64(sp, fp, Operand(StandardFrameConstants::kCPSlotSize));
-  } else {
-    __ mr(sp, fp);
-  }
-
   __ MultiPush(gp_saves);
   __ MultiPushF64AndV128(fp_saves, simd128_saves);
 
   {
     FrameScope scope(masm, StackFrame::MANUAL);
+    int saved_size = gp_saves.Count() * kSystemPointerSize +
+                     fp_saves.Count() * kDoubleSize +
+                     simd128_saves.Count() * kSimd128Size;
     __ Move(kCArgRegs[0], ExternalReference::isolate_address());
-    __ mr(kCArgRegs[1], old_sp);
+    __ AddS64(kCArgRegs[1], sp, Operand(saved_size));
     __ PrepareCallCFunction(2);
-    __ CallCFunction(ExternalReference::wasm_shrink_stack(), 2,
-                     SetIsolateDataSlots::kNo);
+    __ CallCFunction(ExternalReference::wasm_shrink_stack(), 2);
   }
   __ mr(fp, kReturnRegister0);
 

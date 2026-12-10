@@ -3780,12 +3780,12 @@ void ReloadParentStack(MacroAssembler* masm, Register return_reg,
   __ Ldr(parent, MemOperand(active_stack, wasm::kStackParentOffset));
 
   // Switch stack!
+  SwitchStacks(masm, ExternalReference::wasm_return_jspi_stack(), parent,
+               nullptr, no_reg, {return_reg, return_value, context, parent});
   __ Ldr(tmp1, MemOperand(parent, wasm::kStackPcOffset));
   LoadJumpBuffer(masm, parent, false, tmp3);
   __ Str(tmp1,
          MemOperand(fp, WasmJspiFrameConstants::kParentReturnAddressOffset));
-  SwitchStacks(masm, ExternalReference::wasm_return_jspi_stack(), parent,
-               nullptr, no_reg, {return_reg, return_value, context});
 }
 
 void RestoreParentSuspender(MacroAssembler* masm, Register tmp1) {
@@ -4369,11 +4369,9 @@ void Builtins::Generate_WasmFXReturn(MacroAssembler* masm) {
   __ LoadRootRelative(active_stack, IsolateData::active_stack_offset());
   Register parent = x2;
   __ Move(parent, MemOperand(active_stack, wasm::kStackParentOffset));
-  LoadJumpBuffer(masm, parent, false, x3);
   SwitchStacks(masm, ExternalReference::wasm_return_wasmfx_stack(), parent,
                nullptr, no_reg, {parent, arg_buffer});
-  __ Ldr(x3, MemOperand(parent, wasm::kStackPcOffset));
-  __ Br(x3);
+  LoadJumpBuffer(masm, parent, true, x3);
   __ Trap();
 }
 
@@ -5144,52 +5142,23 @@ void Builtins::Generate_WasmReturnFromSegment(MacroAssembler* masm) {
   DoubleRegList fp_saves;
   for (DoubleRegister r : wasm::kFpReturnRegisters) fp_saves.set(r);
 
-  // Switch sp to the parent segment before saving registers or calling C++ so
-  // that the old segment is no longer referenced when Shrink() is called.
-  Register old_sp = x2;
-  DCHECK(!gp_saves.has(old_sp));
-  __ Mov(old_sp, sp);
-  __ LoadRootRelative(fp, IsolateData::active_stack_offset());
-  __ Ldr(fp, MemOperand(fp, wasm::StackMemory::active_segment_offset()));
-  if (masm->options().enable_simulator_code) {
-    // Update the simulator's stack limit immediately when switching sp to the
-    // parent segment so intervening simulated loads do not see the old
-    // segment's limit paired with the parent segment's sp.
-    UseScratchRegisterScope temps(masm);
-    temps.Exclude(x16);
-    __ Ldr(
-        x16,
-        MemOperand(fp, wasm::StackMemory::StackSegment::prev_segment_offset()));
-    __ Ldr(x16,
-           MemOperand(x16, wasm::StackMemory::StackSegment::limit_offset()));
-    __ Add(x16, x16, wasm::StackMemory::kGrowableStackLimitMarginKB * KB);
-    __ Ldr(fp,
-           MemOperand(
-               fp, wasm::StackMemory::StackSegment::parent_frame_fp_offset()));
-    __ Mov(sp, fp);
-    __ hlt(kImmExceptionIsSwitchStackLimit);
-  } else {
-    __ Ldr(fp,
-           MemOperand(
-               fp, wasm::StackMemory::StackSegment::parent_frame_fp_offset()));
-    __ Mov(sp, fp);
-  }
-
   __ PushAll(gp_saves);
   __ PushAll(fp_saves, kSimd128Size);
 
   {
     FrameScope scope(masm, StackFrame::MANUAL);
+    int saved_size =
+        gp_saves.Count() * kSystemPointerSize + fp_saves.Count() * kSimd128Size;
     __ Mov(kCArgRegs[0], ExternalReference::isolate_address());
-    __ Mov(kCArgRegs[1], old_sp);
-    __ CallCFunction(ExternalReference::wasm_shrink_stack(), 2,
-                     SetIsolateDataSlots::kNo);
+    __ Add(kCArgRegs[1], sp, saved_size);
+    __ CallCFunction(ExternalReference::wasm_shrink_stack(), 2);
   }
   __ Mov(fp, kReturnRegister0);
 
   __ PopAll(fp_saves, kSimd128Size);
   __ PopAll(gp_saves);
 
+  SwitchSimulatorStackLimit(masm);
   __ Mov(sp, fp);
   __ Pop<MacroAssembler::kAuthLR>(fp, lr);
   __ Ret();

@@ -4047,14 +4047,14 @@ void ReloadParentStack(MacroAssembler* masm, Register promise,
   Register parent = tmp2;
   __ Move(parent, MemOperand(active_stack, wasm::kStackParentOffset));
   // Switch stack!
+  SwitchStacks(masm, ExternalReference::wasm_return_jspi_stack(), parent,
+               nullptr, no_reg, {promise, return_value, context, parent});
   __ movq(tmp1, MemOperand(parent, wasm::kStackPcOffset));
   LoadJumpBuffer(masm, parent, false);
   // Callers pad their pushes assuming the restored rsp is 16-byte aligned.
   AssertJumpBufferSpAligned(masm);
   __ movq(MemOperand(rbp, WasmJspiFrameConstants::kParentReturnAddressOffset),
           tmp1);
-  SwitchStacks(masm, ExternalReference::wasm_return_jspi_stack(), parent,
-               nullptr, no_reg, {promise, return_value, context});
 }
 
 // Loads the context field of the WasmTrustedInstanceData or WasmImportData
@@ -4953,10 +4953,9 @@ void Builtins::Generate_WasmFXReturn(MacroAssembler* masm) {
   Register parent = rcx;
   DCHECK_NE(arg_buffer, parent);
   __ Move(parent, MemOperand(active_stack, wasm::kStackParentOffset));
-  LoadJumpBuffer(masm, parent, false);
   SwitchStacks(masm, ExternalReference::wasm_return_wasmfx_stack(), parent,
                nullptr, no_reg, {parent, arg_buffer});
-  __ jmp(MemOperand(parent, wasm::kStackPcOffset));
+  LoadJumpBuffer(masm, parent, true);
   __ Trap();
 }
 
@@ -5368,26 +5367,17 @@ void Builtins::Generate_WasmReturnFromSegment(MacroAssembler* masm) {
   DoubleRegList fp_saves;
   for (XMMRegister r : wasm::kFpReturnRegisters) fp_saves.set(r);
 
-  // Switch rsp to the parent segment before saving registers or calling C++ so
-  // that the old segment is no longer referenced when Shrink() is called.
-  __ movq(kScratchRegister, rsp);
-  __ LoadRootRelative(rbp, IsolateData::active_stack_offset());
-  __ movq(rbp, MemOperand(rbp, wasm::StackMemory::active_segment_offset()));
-  __ movq(rbp,
-          MemOperand(
-              rbp, wasm::StackMemory::StackSegment::parent_frame_fp_offset()));
-  __ movq(rsp, rbp);
-
   __ PushAll(gp_saves);
   __ PushAll(fp_saves, kSimd128Size);
 
   {
     FrameScope scope(masm, StackFrame::MANUAL);
-    __ movq(kCArgRegs[1], kScratchRegister);
+    int saved_size =
+        gp_saves.Count() * kSystemPointerSize + fp_saves.Count() * kSimd128Size;
+    __ leaq(kCArgRegs[1], Operand(rsp, saved_size));
     __ PrepareCallCFunction(2);
     __ LoadAddress(kCArgRegs[0], ExternalReference::isolate_address());
-    __ CallCFunction(ExternalReference::wasm_shrink_stack(), 2,
-                     SetIsolateDataSlots::kNo);
+    __ CallCFunction(ExternalReference::wasm_shrink_stack(), 2);
   }
   __ movq(rbp, kReturnRegister0);
 

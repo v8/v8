@@ -3482,12 +3482,12 @@ void ReloadParentStack(MacroAssembler* masm, Register promise,
   __ mov(parent, Operand(active_stack, wasm::kStackParentOffset));
 
   // Switch stack!
+  SwitchStacks(masm, ExternalReference::wasm_return_jspi_stack(), parent,
+               nullptr, no_reg, {promise, return_value, context, parent});
   __ mov(tmp, Operand(parent, wasm::kStackPcOffset));
   LoadJumpBuffer(masm, parent, false);
   __ mov(MemOperand(ebp, WasmJspiFrameConstants::kParentReturnAddressOffset),
          tmp);
-  SwitchStacks(masm, ExternalReference::wasm_return_jspi_stack(), parent,
-               nullptr, no_reg, {promise, return_value, context});
 }
 
 // Loads the context field of the WasmTrustedInstanceData or WasmImportData
@@ -4345,10 +4345,9 @@ void Builtins::Generate_WasmFXReturn(MacroAssembler* masm) {
   Register parent = edx;
   DCHECK_NE(arg_buffer, parent);
   __ Move(parent, MemOperand(active_stack, wasm::kStackParentOffset));
-  LoadJumpBuffer(masm, parent, false);
   SwitchStacks(masm, ExternalReference::wasm_return_wasmfx_stack(), parent,
                nullptr, no_reg, {parent, arg_buffer});
-  __ jmp(MemOperand(parent, wasm::kStackPcOffset));
+  LoadJumpBuffer(masm, parent, true);
   __ Trap();
 }
 
@@ -4665,18 +4664,7 @@ void Builtins::Generate_WasmHandleStackOverflow(MacroAssembler* masm) {
 }
 
 void Builtins::Generate_WasmReturnFromSegment(MacroAssembler* masm) {
-  // Switch esp to the parent segment before saving registers or calling C++ so
-  // that the old segment is no longer referenced when Shrink() is called.
-  __ mov(ecx, esp);
-  __ LoadRootRelative(ebp, IsolateData::active_stack_offset());
-  __ mov(ebp, Operand(ebp, wasm::StackMemory::active_segment_offset()));
-  __ mov(
-      ebp,
-      Operand(ebp, wasm::StackMemory::StackSegment::parent_frame_fp_offset()));
-  __ mov(esp, ebp);
-
   for (Register reg : base::Reversed(wasm::kGpReturnRegisters)) {
-    DCHECK_NE(reg, ecx);
     __ push(reg);
   }
   __ sub(esp, Immediate(arraysize(wasm::kFpReturnRegisters) * kSimd128Size));
@@ -4686,13 +4674,16 @@ void Builtins::Generate_WasmReturnFromSegment(MacroAssembler* masm) {
 
   {
     FrameScope scope(masm, StackFrame::MANUAL);
+    int saved_size = arraysize(wasm::kGpReturnRegisters) * kSystemPointerSize +
+                     arraysize(wasm::kFpReturnRegisters) * kSimd128Size;
+    __ mov(ecx, esp);
     Register scratch = edx;
     __ PrepareCallCFunction(2, scratch);
     __ Move(Operand(esp, 0 * kSystemPointerSize),
             Immediate(ExternalReference::isolate_address()));
-    __ mov(Operand(esp, 1 * kSystemPointerSize), ecx);
-    __ CallCFunction(ExternalReference::wasm_shrink_stack(), 2,
-                     SetIsolateDataSlots::kNo);
+    __ lea(scratch, Operand(ecx, saved_size));
+    __ mov(Operand(esp, 1 * kSystemPointerSize), scratch);
+    __ CallCFunction(ExternalReference::wasm_shrink_stack(), 2);
   }
   __ mov(ebp, kReturnRegister0);
 

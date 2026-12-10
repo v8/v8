@@ -3794,48 +3794,19 @@ void Builtins::Generate_WasmReturnFromSegment(MacroAssembler* masm) {
     simd_saves.set(VRegister::from_code(r.code()));
   }
 
-  Register old_sp = a2;
-  DCHECK(!gp_saves.has(old_sp));
-  __ Move(old_sp, sp);
-  __ LoadRootRelative(fp, IsolateData::active_stack_offset());
-  __ LoadWord(fp, MemOperand(fp, wasm::StackMemory::active_segment_offset()));
-  if (masm->options().enable_simulator_code) {
-    // Update the simulator's stack limit immediately when switching sp to the
-    // parent segment so intervening simulated loads do not see the old
-    // segment's limit paired with the parent segment's sp.
-    UseScratchRegisterScope temps(masm);
-    temps.Exclude(kSimulatorBreakArgument);
-    __ LoadWord(
-        kSimulatorBreakArgument,
-        MemOperand(fp, wasm::StackMemory::StackSegment::prev_segment_offset()));
-    __ LoadWord(kSimulatorBreakArgument,
-                MemOperand(kSimulatorBreakArgument,
-                           wasm::StackMemory::StackSegment::limit_offset()));
-    __ AddWord(kSimulatorBreakArgument, kSimulatorBreakArgument,
-               Operand(wasm::StackMemory::kGrowableStackLimitMarginKB * KB));
-    __ LoadWord(
-        fp, MemOperand(
-                fp, wasm::StackMemory::StackSegment::parent_frame_fp_offset()));
-    __ Move(sp, fp);
-    __ break_(kExceptionIsSwitchStackLimit, false);
-  } else {
-    __ LoadWord(
-        fp, MemOperand(
-                fp, wasm::StackMemory::StackSegment::parent_frame_fp_offset()));
-    __ Move(sp, fp);
-  }
-
   __ PushAll(gp_saves);
   __ SaveVectorRegisters(simd_saves);
   __ PushAll(fp_saves);
 
   {
     FrameScope scope(masm, StackFrame::MANUAL);
+    int saved_size = gp_saves.Count() * kSystemPointerSize +
+                     simd_saves.Count() * kSimd128Size +
+                     fp_saves.Count() * kDoubleSize;
     __ li(kCArgRegs[0], ExternalReference::isolate_address());
-    __ Move(kCArgRegs[1], old_sp);
+    __ AddWord(kCArgRegs[1], sp, Operand(saved_size));
     __ PrepareCallCFunction(2, kScratchReg);
-    __ CallCFunction(ExternalReference::wasm_shrink_stack(), 2,
-                     SetIsolateDataSlots::kNo);
+    __ CallCFunction(ExternalReference::wasm_shrink_stack(), 2);
   }
   __ Move(fp, kReturnRegister0);
 
@@ -3843,6 +3814,7 @@ void Builtins::Generate_WasmReturnFromSegment(MacroAssembler* masm) {
   __ RestoreVectorRegisters(simd_saves);
   __ PopAll(gp_saves);
 
+  SwitchSimulatorStackLimit(masm);
   __ Move(sp, fp);
   __ LoadWord(ra, MemOperand(fp, CommonFrameConstants::kCallerPCOffset));
   __ LoadWord(fp, MemOperand(fp, CommonFrameConstants::kCallerFPOffset));
@@ -4117,12 +4089,13 @@ void ReloadParentStack(MacroAssembler* masm, Register return_reg,
   __ LoadWord(parent, MemOperand(active_stack, wasm::kStackParentOffset));
 
   // Switch stack!
+  SwitchStacks(masm, ExternalReference::wasm_return_jspi_stack(), parent,
+               nullptr, no_reg, tmp3,
+               {return_reg, return_value, context, parent});
   __ LoadWord(tmp1, MemOperand(parent, wasm::kStackPcOffset));
   LoadJumpBuffer(masm, parent, false, tmp3);
   __ StoreWord(
       tmp1, MemOperand(fp, WasmJspiFrameConstants::kParentReturnAddressOffset));
-  SwitchStacks(masm, ExternalReference::wasm_return_jspi_stack(), parent,
-               nullptr, no_reg, tmp3, {return_reg, return_value, context});
 }
 
 void RestoreParentSuspender(MacroAssembler* masm, Register tmp1) {
@@ -4541,15 +4514,9 @@ void Builtins::Generate_WasmFXReturn(MacroAssembler* masm) {
   DEFINE_PINNED(parent, a2);
   __ Move(parent, MemOperand(active_stack, wasm::kStackParentOffset));
   DEFINE_REG(scratch);
-#ifdef V8_ENABLE_RISCV_SHADOW_STACK
-  __ LoadWord(t0, MemOperand(fp, CommonFrameConstants::kCallerPCOffset));
-  __ sspopchk_t0();
-#endif
-  LoadJumpBuffer(masm, parent, false, scratch);
   SwitchStacks(masm, ExternalReference::wasm_return_wasmfx_stack(), parent,
                nullptr, no_reg, scratch, {parent, arg_buffer});
-  __ LoadWord(scratch, MemOperand(parent, wasm::kStackPcOffset));
-  __ Jump(scratch);
+  LoadJumpBuffer(masm, parent, true, scratch);
   __ Trap();
 }
 

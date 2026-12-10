@@ -3395,12 +3395,12 @@ void ReloadParentStack(MacroAssembler* masm, Register return_reg,
   __ Ld_d(parent, MemOperand(active_stack, wasm::kStackParentOffset));
 
   // Switch stack!
+  SwitchStacks(masm, ExternalReference::wasm_return_jspi_stack(), parent,
+               nullptr, no_reg, {return_reg, return_value, context, parent});
   __ Ld_d(tmp1, MemOperand(parent, wasm::kStackPcOffset));
   LoadJumpBuffer(masm, parent, false, tmp3);
   __ St_d(tmp1,
           MemOperand(fp, WasmJspiFrameConstants::kParentReturnAddressOffset));
-  SwitchStacks(masm, ExternalReference::wasm_return_jspi_stack(), parent,
-               nullptr, no_reg, {return_reg, return_value, context});
 }
 
 void RestoreParentSuspender(MacroAssembler* masm, Register tmp1) {
@@ -4002,11 +4002,9 @@ void Builtins::Generate_WasmFXReturn(MacroAssembler* masm) {
   __ LoadRootRelative(active_stack, IsolateData::active_stack_offset());
   Register parent = a2;
   __ Move(parent, MemOperand(active_stack, wasm::kStackParentOffset));
-  LoadJumpBuffer(masm, parent, false, a3);
   SwitchStacks(masm, ExternalReference::wasm_return_wasmfx_stack(), parent,
                nullptr, no_reg, {parent, arg_buffer});
-  __ Ld_d(a3, MemOperand(parent, wasm::kStackPcOffset));
-  __ Jump(a3);
+  LoadJumpBuffer(masm, parent, true, a3);
   __ Trap();
 }
 

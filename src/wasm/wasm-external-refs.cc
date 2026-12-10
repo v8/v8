@@ -1286,7 +1286,6 @@ Address suspend_wasmfx_stack(Isolate* isolate, Address sp, Address fp,
   from->set_signature_id(result.sig);
   to->set_wasm_code(nullptr);
   isolate->isolate_data()->set_wasmfx_arg_buffer(arg_buffer);
-  to->set_arg_buffer(kNullAddress);
 
   if (v8_flags.trace_wasm_stack_switching) {
     PrintF("Switch from stack %d to %d (suspend)\n", from->id(), to->id());
@@ -1336,11 +1335,10 @@ Address switch_wasmfx_stack(Isolate* isolate, Address sp, Address fp,
 void return_stack(Isolate* isolate, wasm::StackMemory* to) {
   // The active stack was already updated by the builtin.
   wasm::StackMemory* from = isolate->isolate_data()->active_stack();
-  int from_id = from->id();
-  ReturnStack(isolate, from, to);
   if (v8_flags.trace_wasm_stack_switching) {
-    PrintF("Switch from stack %d to %d (return)\n", from_id, to->id());
+    PrintF("Switch from stack %d to %d (return)\n", from->id(), to->id());
   }
+  ReturnStack(isolate, from, to);
   isolate->RetireWasmStack(from);
 }
 
@@ -1354,7 +1352,6 @@ void return_jspi_stack(Isolate* isolate, wasm::StackMemory* to) {
 
 void return_wasmfx_stack(Isolate* isolate, wasm::StackMemory* to) {
   to->set_wasm_code(nullptr);
-  to->set_arg_buffer(kNullAddress);
   return_stack(isolate, to);
 }
 
@@ -1362,11 +1359,8 @@ void retire_stack(Isolate* isolate, wasm::StackMemory* stack) {
   isolate->RetireWasmStack(stack);
 }
 
-void wasmfx_set_resume_info(wasm::StackMemory* stack, WasmCode* code,
-                            Address arg_buffer) {
-  DCHECK_EQ(stack->num_bound_args(), 0);
+void wasmfx_set_wasm_code(wasm::StackMemory* stack, WasmCode* code) {
   stack->set_wasm_code(code);
-  stack->set_arg_buffer(arg_buffer);
 }
 
 void cont_bind(Address cont_raw, wasm::StackMemory* stack, int num_args,
@@ -1457,7 +1451,7 @@ Address grow_stack(Isolate* isolate, void* current_sp, size_t frame_size,
     size_t min =
         gap + frame_size + StackMemory::JSGrowableStackLimitMarginKB() * KB;
     Address relocated_fp = current_fp + parameter_slots_size;
-    if (!active_stack->Grow(relocated_fp, min, &isolate->stack_pool())) {
+    if (!active_stack->Grow(relocated_fp, min)) {
       return 0;
     }
 
@@ -1508,30 +1502,26 @@ Address grow_stack(Isolate* isolate, void* current_sp, size_t frame_size,
   return 0;
 }
 // Drop top-most segment in the stack.
-Address shrink_stack(Isolate* isolate, void* old_sp) {
+Address shrink_stack(Isolate* isolate, void* current_sp) {
   CHECK(!isolate->IsOnCentralStack());
   wasm::StackMemory* active_stack = isolate->isolate_data()->active_stack();
+  CHECK_NE(active_stack->parent_frame_fp(), 0);
+  DCHECK(active_stack->IsActive());
+  Address current_sp_addr = reinterpret_cast<Address>(current_sp);
+  Address active_segment_base = active_stack->base();
+  DCHECK_GE(active_segment_base, current_sp_addr);
+  size_t slots_size = active_segment_base - current_sp_addr;
+
   // The parent_frame is the partially constructed frame in the parent segment
   // that originated the stack growth, relocated to just below the return slots.
-  Address parent_frame_fp = active_stack->parent_frame_fp();
-  CHECK_NE(parent_frame_fp, 0);
-  DCHECK(active_stack->IsActive());
-  Address old_sp_addr = reinterpret_cast<Address>(old_sp);
-  Address active_segment_base = active_stack->base();
-  DCHECK_GE(active_segment_base, old_sp_addr);
-  size_t slots_size = active_segment_base - old_sp_addr;
+  Address parent_frame_fp = active_stack->Shrink();
 
   // Return slots on the parent stack are at a fixed offset above
-  // parent_frame_fp. Copy them from the old segment before shrinking so the old
-  // segment is no longer referenced when Shrink() is called.
+  // parent_frame_fp.
   Address dest = parent_frame_fp + CommonFrameConstants::kFixedFrameSizeAboveFp;
   if (slots_size > 0) {
-    std::memcpy(reinterpret_cast<void*>(dest), old_sp, slots_size);
+    std::memcpy(reinterpret_cast<void*>(dest), current_sp, slots_size);
   }
-
-  Address shrunk_fp = active_stack->Shrink(&isolate->stack_pool());
-  DCHECK_EQ(parent_frame_fp, shrunk_fp);
-  USE(shrunk_fp);
 
   isolate->stack_guard()->SetStackLimitForStackSwitching(
       reinterpret_cast<uintptr_t>(active_stack->jslimit()));

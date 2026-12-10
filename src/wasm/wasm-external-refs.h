@@ -222,8 +222,7 @@ Address switch_wasmfx_stack(Isolate* isolate, Address sp, Address fp,
 void return_jspi_stack(Isolate* isolate, wasm::StackMemory* to);
 void return_wasmfx_stack(Isolate* isolate, wasm::StackMemory* to);
 void retire_stack(Isolate* isolate, wasm::StackMemory* stack);
-void wasmfx_set_resume_info(wasm::StackMemory* stack, WasmCode* code,
-                            Address arg_buffer);
+void wasmfx_set_wasm_code(wasm::StackMemory* stack, WasmCode* code);
 void cont_bind(Address cont_raw, wasm::StackMemory* stack, int num_args,
                uint32_t new_sig);
 
@@ -233,7 +232,7 @@ intptr_t switch_to_the_central_stack_for_js(Isolate* isolate, Address fp);
 void switch_from_the_central_stack_for_js(Isolate* isolate);
 Address grow_stack(Isolate* isolate, void* current_sp, size_t frame_size,
                    size_t gap, Address current_fp, size_t parameter_slots_size);
-Address shrink_stack(Isolate* isolate, void* old_sp);
+Address shrink_stack(Isolate* isolate, void* current_sp);
 
 }  // namespace wasm
 }  // namespace internal

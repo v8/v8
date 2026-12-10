@@ -171,8 +171,7 @@ class WasmStackMemoryReleaseTest : public TestWithPlatform {
 };
 
 TEST_F(WasmStackMemoryReleaseTest, StackDestruction) {
-  StackPool pool;
-  std::unique_ptr<StackMemory> stack = StackMemory::New(&pool);
+  std::unique_ptr<StackMemory> stack = StackMemory::New();
   Address reservation = ActiveSegmentReservation(*stack);
   ASSERT_TRUE(tracker_.IsLive(reservation));
 
@@ -183,13 +182,12 @@ TEST_F(WasmStackMemoryReleaseTest, StackDestruction) {
 TEST_F(WasmStackMemoryReleaseTest, GrownStackDestruction) {
   // Start with the smallest possible segment so that the stack can grow.
   FlagScope<int> stack_size(&v8_flags.wasm_stack_switching_stack_size, 1);
-  StackPool pool;
-  std::unique_ptr<StackMemory> stack = StackMemory::New(&pool);
+  std::unique_ptr<StackMemory> stack = StackMemory::New();
   Address first_reservation = ActiveSegmentReservation(*stack);
   bool grew = false;
   {
     ThreadStackBoundsScope thread_stack_bounds(stack.get());
-    grew = stack->Grow(stack->base(), KB, &pool);
+    grew = stack->Grow(stack->base(), KB);
   }
   ASSERT_TRUE(grew);
   Address second_reservation = ActiveSegmentReservation(*stack);
@@ -203,138 +201,35 @@ TEST_F(WasmStackMemoryReleaseTest, GrownStackDestruction) {
 }
 
 TEST_F(WasmStackMemoryReleaseTest, PoolTrimming) {
-  FlagScope<bool> growable(&v8_flags.wasm_growable_stacks, true);
-  FlagScope<int> switching_size(&v8_flags.wasm_stack_switching_stack_size, 1);
   FlagScope<int> pool_capacity(&v8_flags.wasm_stack_pool_capacity_mb, 0);
   StackPool pool;
-  std::unique_ptr<StackMemory> stack1 = StackMemory::New(&pool);
-  std::unique_ptr<StackMemory> stack2 = StackMemory::New(&pool);
+  std::unique_ptr<StackMemory> stack1 = StackMemory::New();
+  std::unique_ptr<StackMemory> stack2 = StackMemory::New();
   Address reservation1 = ActiveSegmentReservation(*stack1);
   Address reservation2 = ActiveSegmentReservation(*stack2);
+  pool.Add(std::move(stack1));
+  pool.Add(std::move(stack2));
 
-  // Shrinking a grown segment under 0 MB capacity immediately frees it.
-  Address grown_reservation;
-  {
-    ThreadStackBoundsScope bounds(stack1.get());
-    ASSERT_TRUE(stack1->Grow(stack1->base(), KB, &pool));
-    grown_reservation = ActiveSegmentReservation(*stack1);
-    stack1->Shrink(&pool);
-  }
-  EXPECT_EQ(1u, tracker_.FreeCount(grown_reservation));
-
-  // Growing again and retiring via ReleaseToPool immediately frees both
-  // segments.
-  Address grown_reservation2;
-  {
-    ThreadStackBoundsScope bounds(stack2.get());
-    ASSERT_TRUE(stack2->Grow(stack2->base(), KB, &pool));
-    grown_reservation2 = ActiveSegmentReservation(*stack2);
-  }
-  size_t grown2_frees_before = tracker_.FreeCount(grown_reservation2);
-  StackMemory::ReleaseToPool(std::move(stack1), &pool);
-  StackMemory::ReleaseToPool(std::move(stack2), &pool);
-
-  // Pool capacity is 0 MB, so segments are immediately freed rather than
-  // pooled.
+  // The pool is over capacity, so this destroys both pooled stacks and
+  // allocates a fresh one (which may reuse one of the freed address ranges).
+  std::unique_ptr<StackMemory> stack = pool.GetOrAllocate();
   EXPECT_EQ(1u, tracker_.FreeCount(reservation1));
   EXPECT_EQ(1u, tracker_.FreeCount(reservation2));
-  EXPECT_EQ(grown2_frees_before + 1, tracker_.FreeCount(grown_reservation2));
   EXPECT_EQ(0u, pool.Size());
-}
-
-TEST_F(WasmStackMemoryReleaseTest, PoolCapacityBoundaryAndEviction) {
-  FlagScope<bool> growable(&v8_flags.wasm_growable_stacks, true);
-  FlagScope<int> switching_size(&v8_flags.wasm_stack_switching_stack_size, 1);
-  FlagScope<int> max_stack_size(&v8_flags.stack_size, 400);
-  FlagScope<int> pool_capacity(&v8_flags.wasm_stack_pool_capacity_mb, 1);
-
-  StackPool pool;
-  const size_t num_initial = (1 * MB) / pool.initial_segment_size();
-  std::vector<std::unique_ptr<StackMemory>> initials;
-  std::vector<Address> initial_reservations;
-  initials.reserve(num_initial);
-  initial_reservations.reserve(num_initial);
-  for (size_t i = 0; i < num_initial; ++i) {
-    initials.push_back(StackMemory::New(&pool));
-    initial_reservations.push_back(ActiveSegmentReservation(*initials.back()));
-  }
-  std::unique_ptr<StackMemory> overflow_stack = StackMemory::New(&pool);
-  Address overflow_reservation = ActiveSegmentReservation(*overflow_stack);
-
-  std::unique_ptr<StackMemory> deep = StackMemory::New(&pool);
-  Address deep_base = deep->base();
-  Address deep_initial_reservation = ActiveSegmentReservation(*deep);
-  Address grown_reservation;
-  Address grown_base;
-  {
-    ThreadStackBoundsScope bounds(deep.get());
-    ASSERT_TRUE(deep->Grow(deep_base, KB, &pool));
-    grown_reservation = ActiveSegmentReservation(*deep);
-    grown_base = deep->active_segment()->base();
-  }
-
-  // Fill initial_freelist_ up to the 1 MB capacity; all segments stay live.
-  for (size_t i = 0; i < num_initial; ++i) {
-    StackMemory::ReleaseToPool(std::move(initials[i]), &pool);
-    EXPECT_EQ(0u, tracker_.FreeCount(initial_reservations[i]));
-  }
-
-  // One more initial segment exceeds the 1 MB cap and is freed immediately.
-  StackMemory::ReleaseToPool(std::move(overflow_stack), &pool);
-  EXPECT_EQ(1u, tracker_.FreeCount(overflow_reservation));
-
-  // Shrinking a grown segment while grown_freelist_ is empty evicts initial
-  // segments instead of starving grown_freelist_, freeing the evicted pages.
-  {
-    ThreadStackBoundsScope bounds(deep.get());
-    deep->Shrink(&pool);
-  }
-  EXPECT_EQ(0u, tracker_.FreeCount(grown_reservation));
-  size_t evicted_count = 0;
-  for (Address r : initial_reservations) {
-    if (tracker_.FreeCount(r) == 1u) ++evicted_count;
-  }
-  EXPECT_GT(evicted_count, 0u);
-
-  // Regrowing reuses the pooled grown segment.
-  {
-    ThreadStackBoundsScope bounds(deep.get());
-    ASSERT_TRUE(deep->Grow(deep_base, KB, &pool));
-    EXPECT_EQ(deep->active_segment()->base(), grown_base);
-  }
-
-  // ReleaseFinishedStacks frees all remaining pooled reservations.
-  StackMemory::ReleaseToPool(std::move(deep), &pool);
-  pool.ReleaseFinishedStacks();
-  EXPECT_EQ(0u, pool.Size());
-  for (Address r : initial_reservations) {
-    EXPECT_FALSE(tracker_.IsLive(r));
-  }
-  EXPECT_FALSE(tracker_.IsLive(deep_initial_reservation));
-  EXPECT_FALSE(tracker_.IsLive(grown_reservation));
 }
 
 TEST_F(WasmStackMemoryReleaseTest, ReleaseFinishedStacks) {
-  FlagScope<bool> growable(&v8_flags.wasm_growable_stacks, true);
-  FlagScope<int> switching_size(&v8_flags.wasm_stack_switching_stack_size, 1);
   StackPool pool;
-  std::unique_ptr<StackMemory> stack1 = StackMemory::New(&pool);
-  std::unique_ptr<StackMemory> stack2 = StackMemory::New(&pool);
+  std::unique_ptr<StackMemory> stack1 = StackMemory::New();
+  std::unique_ptr<StackMemory> stack2 = StackMemory::New();
   Address reservation1 = ActiveSegmentReservation(*stack1);
   Address reservation2 = ActiveSegmentReservation(*stack2);
-  Address grown_reservation;
-  {
-    ThreadStackBoundsScope bounds(stack2.get());
-    ASSERT_TRUE(stack2->Grow(stack2->base(), KB, &pool));
-    grown_reservation = ActiveSegmentReservation(*stack2);
-  }
-  StackMemory::ReleaseToPool(std::move(stack1), &pool);
-  StackMemory::ReleaseToPool(std::move(stack2), &pool);
+  pool.Add(std::move(stack1));
+  pool.Add(std::move(stack2));
 
   pool.ReleaseFinishedStacks();
   EXPECT_EQ(1u, tracker_.FreeCount(reservation1));
   EXPECT_EQ(1u, tracker_.FreeCount(reservation2));
-  EXPECT_EQ(1u, tracker_.FreeCount(grown_reservation));
 }
 
 TEST_F(WasmStackMemoryReleaseTest, PoolDestruction) {
@@ -343,12 +238,12 @@ TEST_F(WasmStackMemoryReleaseTest, PoolDestruction) {
   Address reservation2;
   {
     StackPool pool;
-    std::unique_ptr<StackMemory> stack1 = StackMemory::New(&pool);
-    std::unique_ptr<StackMemory> stack2 = StackMemory::New(&pool);
+    std::unique_ptr<StackMemory> stack1 = StackMemory::New();
+    std::unique_ptr<StackMemory> stack2 = StackMemory::New();
     reservation1 = ActiveSegmentReservation(*stack1);
     reservation2 = ActiveSegmentReservation(*stack2);
-    StackMemory::ReleaseToPool(std::move(stack1), &pool);
-    StackMemory::ReleaseToPool(std::move(stack2), &pool);
+    pool.Add(std::move(stack1));
+    pool.Add(std::move(stack2));
   }
   EXPECT_EQ(1u, tracker_.FreeCount(reservation1));
   EXPECT_EQ(1u, tracker_.FreeCount(reservation2));
@@ -360,43 +255,47 @@ TEST_F(WasmStackMemoryReleaseTest, PoolGetOrAllocateMinUsableSize) {
   FlagScope<int> max_stack_size(&v8_flags.stack_size, 256);
 
   StackPool pool;
-  std::unique_ptr<StackMemory> small_stack = StackMemory::New(&pool);
+  std::unique_ptr<StackMemory> small_stack = pool.GetOrAllocate();
   ASSERT_NE(nullptr, small_stack);
-  size_t small_size = small_stack->first_segment()->size();
+  size_t small_size = small_stack->allocated_size();
   Address small_reservation = ActiveSegmentReservation(*small_stack);
-  StackMemory::ReleaseToPool(std::move(small_stack), &pool);
+  pool.Add(std::move(small_stack));
 
-  // Requesting more usable space than the pooled small segment holds draws a
-  // grown-sized segment while keeping the small segment in the initial pool.
+  // Requesting more usable space than the pooled small stack holds allocates a
+  // larger initial segment while keeping the small stack in the default pool.
   constexpr size_t kLargeUsable = 128 * KB;
-  std::unique_ptr<StackMemory> large_stack =
-      StackMemory::New(&pool, kLargeUsable);
+  std::unique_ptr<StackMemory> large_stack = pool.GetOrAllocate(kLargeUsable);
   ASSERT_NE(nullptr, large_stack);
-  EXPECT_EQ(large_stack->first_segment()->size(), pool.grown_segment_size());
-  EXPECT_GT(large_stack->first_segment()->size(), small_size);
+  EXPECT_GT(large_stack->allocated_size(), small_size);
   EXPECT_GE(large_stack->base(),
             reinterpret_cast<Address>(large_stack->jslimit()) + kLargeUsable);
   Address large_reservation = ActiveSegmentReservation(*large_stack);
 
-  // Releasing a grown-sized initial segment returns it to the grown pool, while
-  // the default-sized segment remains reusable from the initial pool.
-  StackMemory::ReleaseToPool(std::move(large_stack), &pool);
+  // Returning an oversized stack defers its destruction (not freed immediately
+  // in Add()) and does not pool it for reuse; the next GetOrAllocate() frees
+  // it and still reuses the default-sized stack from freelist_.
+  pool.Add(std::move(large_stack));
   EXPECT_EQ(0u, tracker_.FreeCount(large_reservation));
-  std::unique_ptr<StackMemory> reused_small = StackMemory::New(&pool);
+  std::unique_ptr<StackMemory> reused_small = pool.GetOrAllocate();
   ASSERT_NE(nullptr, reused_small);
   EXPECT_EQ(small_reservation, ActiveSegmentReservation(*reused_small));
-  std::unique_ptr<StackMemory> reused_large =
-      StackMemory::New(&pool, kLargeUsable);
-  ASSERT_NE(nullptr, reused_large);
-  EXPECT_EQ(large_reservation, ActiveSegmentReservation(*reused_large));
-  EXPECT_EQ(0u, pool.Size());
-  StackMemory::ReleaseToPool(std::move(reused_large), &pool);
-  pool.ReleaseFinishedStacks();
   EXPECT_EQ(1u, tracker_.FreeCount(large_reservation));
+  EXPECT_EQ(0u, pool.Size());
+
+  // ReleaseFinishedStacks() also frees deferred oversized stacks.
+  std::unique_ptr<StackMemory> large_stack2 = pool.GetOrAllocate(kLargeUsable);
+  ASSERT_NE(nullptr, large_stack2);
+  Address large_reservation2 = ActiveSegmentReservation(*large_stack2);
+  size_t frees_before = tracker_.FreeCount(large_reservation2);
+  pool.Add(std::move(large_stack2));
+  EXPECT_EQ(frees_before, tracker_.FreeCount(large_reservation2));
+  pool.ReleaseFinishedStacks();
+  EXPECT_EQ(frees_before + 1, tracker_.FreeCount(large_reservation2));
+  EXPECT_EQ(0u, pool.Size());
 
   // Requesting more usable space than v8_flags.stack_size allows returns
   // nullptr.
-  EXPECT_EQ(nullptr, StackMemory::New(&pool, 256 * KB));
+  EXPECT_EQ(nullptr, pool.GetOrAllocate(256 * KB));
 
   // Without --wasm-growable-stacks, max_size is capped at the default initial
   // size rather than v8_flags.stack_size.
@@ -406,11 +305,11 @@ TEST_F(WasmStackMemoryReleaseTest, PoolGetOrAllocateMinUsableSize) {
                                    128);
     FlagScope<int> larger_limit(&v8_flags.stack_size, 512);
     StackPool fixed_pool;
-    std::unique_ptr<StackMemory> fits = StackMemory::New(&fixed_pool, 96 * KB);
+    std::unique_ptr<StackMemory> fits = fixed_pool.GetOrAllocate(96 * KB);
     ASSERT_NE(nullptr, fits);
     EXPECT_GE(fits->base(),
               reinterpret_cast<Address>(fits->jslimit()) + 96 * KB);
-    EXPECT_EQ(nullptr, StackMemory::New(&fixed_pool, 256 * KB));
+    EXPECT_EQ(nullptr, fixed_pool.GetOrAllocate(256 * KB));
   }
 }
 
@@ -508,14 +407,17 @@ class WasmStackCheckWraparoundTest
   std::unique_ptr<StackMemory> NewBoundaryStack(Boundary boundary) {
     const size_t page = allocator_->AllocatePageSize();
     const size_t reservation =
-        i_isolate()->stack_pool().initial_segment_size() + 2 * page;
+        RoundUp((v8_flags.wasm_stack_switching_stack_size +
+                 StackMemory::JSGrowableStackLimitMarginKB()) *
+                    KB,
+                page) +
+        2 * page;
     for (size_t distance = 64 * KB; distance < kFrameSize;
          distance += 64 * KB) {
       if (boundary == kLow && distance + reservation >= kFrameSize) break;
       allocator_->set_hint(
           boundary == kLow ? distance : uintptr_t{0} - distance - reservation);
-      std::unique_ptr<StackMemory> stack =
-          StackMemory::New(&i_isolate()->stack_pool());
+      std::unique_ptr<StackMemory> stack = StackMemory::New();
       allocator_->set_hint(kNullAddress);
       const uintptr_t limit = reinterpret_cast<uintptr_t>(stack->jslimit());
       if (boundary == kLow ? stack->base() < kFrameSize
@@ -621,7 +523,7 @@ class WasmStackCheckWraparoundTest
     }
 #endif
     if (!stack) GTEST_SKIP() << "Boundary address range unavailable";
-    StackMemory::ReleaseToPool(std::move(stack), &i_isolate()->stack_pool());
+    i_isolate()->stack_pool().Add(std::move(stack));
 
     if (expect_overflow) {
       // Without the fix, the stack check wraps and {large(0)} fulfills instead
@@ -822,167 +724,6 @@ TEST_F(CentralStackWasmTest, WasmStackGuardWithPendingInterruptNearLimit) {
   EXPECT_TRUE(interrupted);
   EXPECT_EQ(42,
             maybe_result.ToLocalChecked()->Int32Value(context()).FromJust());
-}
-
-class WasmStacksTest : public TestWithPlatform {
- protected:
-  FlagScope<bool> growable_stacks_scope_{&v8_flags.wasm_growable_stacks, true};
-  FlagScope<int> switching_stack_size_scope_{
-      &v8_flags.wasm_stack_switching_stack_size, 1};
-  FlagScope<int> stack_size_scope_{&v8_flags.stack_size, 400};
-  FlagScope<int> pool_capacity_scope_{&v8_flags.wasm_stack_pool_capacity_mb,
-                                      500};
-};
-
-TEST_F(WasmStacksTest, TwoSegmentLimitAndSizes) {
-  StackPool pool;
-  const size_t default_size = pool.initial_segment_size();
-  const size_t grown_size = pool.grown_segment_size();
-  std::unique_ptr<StackMemory> stack = StackMemory::New(&pool);
-  EXPECT_EQ(stack->first_segment()->size(), default_size);
-  EXPECT_EQ(stack->active_segment(), stack->first_segment());
-
-  ThreadStackBoundsScope bounds(stack.get());
-  ASSERT_TRUE(stack->Grow(stack->base(), 1024, &pool));
-  EXPECT_EQ(stack->active_segment()->size(), grown_size);
-  EXPECT_EQ(stack->active_segment()->prev_segment(), stack->first_segment());
-  EXPECT_EQ(stack->first_segment()->next_segment(), stack->active_segment());
-  EXPECT_EQ(stack->active_segment()->next_segment(), nullptr);
-
-  // A stack is restricted to at most two segments (one initial, one grown).
-  EXPECT_FALSE(stack->Grow(stack->base(), 1024, &pool));
-}
-
-TEST_F(WasmStacksTest, SeparateInitialAndGrownPools) {
-  StackPool pool;
-  EXPECT_EQ(pool.Size(), 0u);
-
-  Address orig_initial_base = kNullAddress;
-  Address orig_grown_base = kNullAddress;
-  {
-    std::unique_ptr<StackMemory> stack = StackMemory::New(&pool);
-    orig_initial_base = stack->first_segment()->base();
-    {
-      ThreadStackBoundsScope bounds(stack.get());
-      ASSERT_TRUE(stack->Grow(orig_initial_base, 1024, &pool));
-    }
-    orig_grown_base = stack->active_segment()->base();
-    EXPECT_NE(orig_initial_base, orig_grown_base);
-
-    StackMemory::ReleaseToPool(std::move(stack), &pool);
-  }
-
-  // Both the initial segment and the grown segment are now in their respective
-  // freelists.
-  EXPECT_GT(pool.Size(), 0u);
-
-  // Creating a new stack reuses only from the initial pool; a second new stack
-  // allocates a fresh initial segment rather than taking the grown segment.
-  std::unique_ptr<StackMemory> s1 = StackMemory::New(&pool);
-  std::unique_ptr<StackMemory> s2 = StackMemory::New(&pool);
-  EXPECT_EQ(s1->first_segment()->base(), orig_initial_base);
-  EXPECT_NE(s2->first_segment()->base(), orig_grown_base);
-  EXPECT_EQ(s2->first_segment()->size(), pool.initial_segment_size());
-
-  // Growing s2 reuses the grown segment from the grown pool.
-  Address s2_fp = s2->base();
-  {
-    ThreadStackBoundsScope bounds(s2.get());
-    ASSERT_TRUE(s2->Grow(s2_fp, 1024, &pool));
-  }
-  EXPECT_EQ(s2->active_segment()->base(), orig_grown_base);
-  EXPECT_EQ(s2->active_segment()->size(), pool.grown_segment_size());
-  EXPECT_EQ(s2->active_segment()->prev_segment(), s2->first_segment());
-  EXPECT_EQ(s2->active_segment()->next_segment(), nullptr);
-  EXPECT_EQ(s2->parent_frame_fp(), s2_fp);
-
-  EXPECT_EQ(pool.Size(), 0u);
-}
-
-TEST_F(WasmStacksTest, ShrinkReleasesToPoolAndRegrows) {
-  StackPool pool;
-  std::unique_ptr<StackMemory> stack = StackMemory::New(&pool);
-  Address seg1_base = stack->active_segment()->base();
-
-  ThreadStackBoundsScope bounds(stack.get());
-  ASSERT_TRUE(stack->Grow(seg1_base, 1024, &pool));
-  Address seg2_base = stack->active_segment()->base();
-  EXPECT_NE(seg1_base, seg2_base);
-
-  EXPECT_EQ(stack->Shrink(&pool), seg1_base);
-  EXPECT_EQ(stack->active_segment()->base(), seg1_base);
-  // Segment 2 is unlinked and returned to the grown pool on Shrink.
-  EXPECT_EQ(stack->active_segment()->next_segment(), nullptr);
-  EXPECT_GT(pool.Size(), 0u);
-
-  ASSERT_TRUE(stack->Grow(seg1_base, 1024, &pool));
-  EXPECT_EQ(stack->active_segment()->base(), seg2_base);
-  EXPECT_EQ(pool.Size(), 0u);
-}
-
-TEST_F(WasmStacksTest, GrowLimitAndShrink) {
-  StackPool pool;
-  std::unique_ptr<StackMemory> stack = StackMemory::New(&pool);
-  Address seg1_base = stack->active_segment()->base();
-
-  // Requesting more than grown_segment_size() fails immediately.
-  const size_t grown_size = pool.grown_segment_size();
-  {
-    ThreadStackBoundsScope bounds(stack.get());
-    EXPECT_FALSE(stack->Grow(seg1_base, grown_size + 1, &pool));
-
-    // Growing within grown_segment_size() succeeds once, then fails on the 2nd
-    // try.
-    ASSERT_TRUE(stack->Grow(seg1_base, grown_size, &pool));
-    EXPECT_FALSE(stack->Grow(stack->base(), 1024, &pool));
-  }
-
-  // Shrinking back to the first segment allows growing again.
-  stack->ShrinkTo(seg1_base, &pool);
-  EXPECT_EQ(stack->active_segment()->base(), seg1_base);
-  {
-    ThreadStackBoundsScope bounds(stack.get());
-    EXPECT_TRUE(stack->Grow(seg1_base, 1024, &pool));
-    EXPECT_FALSE(stack->Grow(stack->base(), 1024, &pool));
-  }
-
-  // An oversized initial segment is served directly from the grown pool, cannot
-  // grow further, and is returned to the grown pool on release.
-  {
-    StackPool oversized_pool;
-    std::unique_ptr<StackMemory> oversized =
-        StackMemory::New(&oversized_pool, 128 * KB);
-    ASSERT_NE(nullptr, oversized);
-    EXPECT_EQ(oversized->first_segment()->size(),
-              oversized_pool.grown_segment_size());
-    Address oversized_base = oversized->active_segment()->base();
-    {
-      ThreadStackBoundsScope oversized_bounds(oversized.get());
-      EXPECT_FALSE(oversized->Grow(oversized_base, 1024, &oversized_pool));
-    }
-    StackMemory::ReleaseToPool(std::move(oversized), &oversized_pool);
-    EXPECT_GT(oversized_pool.Size(), 0u);
-
-    std::unique_ptr<StackMemory> normal = StackMemory::New(&oversized_pool);
-    ThreadStackBoundsScope normal_bounds(normal.get());
-    ASSERT_TRUE(normal->Grow(normal->base(), 1024, &oversized_pool));
-    EXPECT_EQ(normal->active_segment()->base(), oversized_base);
-    EXPECT_EQ(oversized_pool.Size(), 0u);
-  }
-
-  // When --stack-size does not exceed initial_segment_size(),
-  // grown_segment_size() returns 0 and Grow fails while the initial stack
-  // remains valid.
-  const int boundary_stack_size_kb =
-      static_cast<int>(StackPool::initial_segment_size() / KB);
-  FlagScope<int> tiny_limit(&v8_flags.stack_size, boundary_stack_size_kb);
-  StackPool tiny_pool;
-  EXPECT_EQ(tiny_pool.grown_segment_size(), 0u);
-  std::unique_ptr<StackMemory> tiny_stack = StackMemory::New(&tiny_pool);
-  EXPECT_GT(tiny_stack->base(),
-            reinterpret_cast<Address>(tiny_stack->jslimit()));
-  ThreadStackBoundsScope tiny_bounds(tiny_stack.get());
-  EXPECT_FALSE(tiny_stack->Grow(tiny_stack->base(), 1024, &tiny_pool));
 }
 
 }  // namespace v8::internal::wasm

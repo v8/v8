@@ -60,8 +60,6 @@ struct JumpBuffer {
   StackState state;
 };
 
-class StackPool;
-
 class V8_EXPORT_PRIVATE StackMemory
 #ifdef V8_COMPRESS_POINTERS
     : public ExternalPointerTable::ManagedResource {
@@ -69,10 +67,9 @@ class V8_EXPORT_PRIVATE StackMemory
     : public Malloced {
 #endif  // V8_COMPRESS_POINTERS
  public:
-  static std::unique_ptr<StackMemory> New(StackPool* pool,
-                                          size_t min_usable_size = 0);
-  static void ReleaseToPool(std::unique_ptr<StackMemory> stack,
-                            StackPool* pool);
+  static std::unique_ptr<StackMemory> New() {
+    return std::unique_ptr<StackMemory>(new StackMemory());
+  }
 
   // Returns a non-owning view of the central stack. This may be
   // the simulator's stack when running on the simulator.
@@ -82,7 +79,6 @@ class V8_EXPORT_PRIVATE StackMemory
   StackMemory& operator=(const StackMemory&) = delete;
   ~StackMemory();
   V8_INLINE Address limit() const {
-    DCHECK_IMPLIES(owned_, active_segment_ != nullptr);
     return reinterpret_cast<Address>(active_segment_ ? active_segment_->limit_
                                                      : limit_);
   }
@@ -101,7 +97,6 @@ class V8_EXPORT_PRIVATE StackMemory
 #endif
 
   V8_INLINE Address base() const {
-    DCHECK_IMPLIES(owned_, active_segment_ != nullptr);
     Address memory_limit = active_segment_
                                ? active_segment_->base()
                                : reinterpret_cast<Address>(limit_ + size_);
@@ -136,6 +131,22 @@ class V8_EXPORT_PRIVATE StackMemory
   bool IsCentral() const { return !owned_; }
   void set_index(size_t index) { index_ = index; }
   size_t index() { return index_; }
+  size_t allocated_size() {
+    size_t size = 0;
+    auto segment = first_segment_;
+    while (segment) {
+      size += segment->size_;
+      segment = segment->next_segment_;
+    }
+    return size;
+  }
+  void FillWith(uint8_t value) {
+    auto segment = first_segment_;
+    while (segment) {
+      memset(segment->limit_, value, segment->size_);
+      segment = segment->next_segment_;
+    }
+  }
   void Iterate(v8::internal::RootVisitor* v, Isolate* isolate,
                ThreadLocalTop* thread);
 
@@ -143,9 +154,9 @@ class V8_EXPORT_PRIVATE StackMemory
   // return slots) to facilitate shrinking the current segment on return.
   Address parent_frame_fp() const { return active_segment_->parent_frame_fp; }
   Address GetParentSegmentOldFP(Address child_fp) const;
-  bool Grow(Address parent_frame_fp, size_t min_size, StackPool* pool);
-  Address Shrink(StackPool* pool);
-  void ShrinkTo(Address stack_address, StackPool* pool);
+  bool Grow(Address parent_frame_fp, size_t min_size);
+  Address Shrink();
+  void ShrinkTo(Address stack_address);
 
   // Manage OS thread stack bounds (e.g. Windows TEB StackBase/StackLimit)
   // across central and secondary stack switches.
@@ -165,34 +176,16 @@ class V8_EXPORT_PRIVATE StackMemory
     contains_only_old_pointers_ = value;
   }
 
-  class V8_EXPORT_PRIVATE StackSegment {
+  void Reset();
+
+  class StackSegment {
    public:
-    StackSegment(const StackSegment&) = delete;
-    StackSegment& operator=(const StackSegment&) = delete;
-    ~StackSegment();
     Address base() const { return reinterpret_cast<Address>(limit_ + size_); }
-    uint8_t* limit() const { return limit_; }
     size_t size() const { return size_; }
-    StackSegment* next_segment() const { return next_segment_; }
-    StackSegment* prev_segment() const { return prev_segment_; }
-    void FillWith(uint8_t value) { memset(limit_, value, size_); }
-    void Reset() {
-      next_segment_ = nullptr;
-      prev_segment_ = nullptr;
-      parent_frame_fp = 0;
-    }
-    constexpr static int limit_offset() {
-      return OFFSET_OF(StackSegment, limit_);
-    }
-    constexpr static int prev_segment_offset() {
-      return OFFSET_OF(StackSegment, prev_segment_);
-    }
-    constexpr static int parent_frame_fp_offset() {
-      return OFFSET_OF(StackSegment, parent_frame_fp);
-    }
 
    private:
-    explicit StackSegment(size_t pages);
+    explicit StackSegment(size_t size);
+    ~StackSegment();
     uint8_t* limit_;
     size_t size_;
 
@@ -202,14 +195,7 @@ class V8_EXPORT_PRIVATE StackMemory
     Address parent_frame_fp = 0;
 
     friend class StackMemory;
-    friend class StackPool;
   };
-
-  StackSegment* first_segment() const { return first_segment_; }
-  StackSegment* active_segment() const { return active_segment_; }
-  constexpr static int active_segment_offset() {
-    return OFFSET_OF(StackMemory, active_segment_);
-  }
 
   struct StackSwitchInfo {
     // Source FP and target SP of the frame that switched to the central stack.
@@ -238,8 +224,6 @@ class V8_EXPORT_PRIVATE StackMemory
   Tagged<WasmFuncRef> func_ref() const { return func_ref_; }
   static int func_ref_offset() { return OFFSET_OF(StackMemory, func_ref_); }
 
-  static constexpr int kGrowableStackLimitMarginKB = 20;
-
   static int JSGrowableStackLimitMarginKB() {
     if (!v8_flags.wasm_growable_stacks) {
       return V8_STACK_LIMIT_MARGIN_KB;
@@ -252,8 +236,10 @@ class V8_EXPORT_PRIVATE StackMemory
     // stack parameters into account.
     static_assert(kMaxValueTypeSize == 16);
     static_assert(kV8MaxWasmFunctionParams == 1000);
-    return kGrowableStackLimitMarginKB;
+    return 20;
   }
+
+  friend class StackPool;
 
   constexpr static uint32_t stack_switch_source_fp_offset() {
     return OFFSET_OF(StackMemory, stack_switch_info_) +
@@ -311,27 +297,22 @@ class V8_EXPORT_PRIVATE StackMemory
   }
 
  private:
-  // This constructor takes ownership of the initial stack segment.
-  explicit StackMemory(std::unique_ptr<StackSegment> first_segment);
+  // This constructor allocates a new stack segment.
+  StackMemory();
+  explicit StackMemory(size_t initial_size);
 
   // Overload to represent a view of the libc stack.
   StackMemory(uint8_t* limit, size_t size);
 
-  Address ShrinkSegment(StackPool* pool, bool update_thread_stack_bounds);
+  Address ShrinkSegment();
   void IterateWasmFXRoots(v8::internal::RootVisitor* v);
 
-  // For non-owning views of the central stack (!owned_), limit_ and size_
-  // describe the viewed stack bounds. For owned secondary stacks (owned_),
-  // active segment bounds come from active_segment_.
   uint8_t* limit_;
   size_t size_;
   bool owned_;
-  // Generational state for optimizing minor GC root iteration on suspended
-  // stacks.
-  bool contains_only_old_pointers_ = false;
-  // Stable ID (populated when --trace-wasm-stack-switching is enabled).
-  int id_ = 0;
   JumpBuffer jmpbuf_;
+  // Stable ID.
+  int id_;
   // Index of this stack in the global Isolate::wasm_stacks() vector. This
   // allows us to add and remove from the vector in constant time (see
   // return_switch()).
@@ -351,9 +332,6 @@ class V8_EXPORT_PRIVATE StackMemory
   // (or {cont.new}) to know which bound arguments are references and need to be
   // visited by the GC. The memory is owned by the type canonicalizer.
   base::Vector<const CanonicalValueType> param_types_;
-  // For suspended stacks, points to the argument/bound-arg buffer. While
-  // inactive in a WasmFX resume*, repurposed to hold the parent-stack return
-  // result buffer (safe for IterateWasmFXRoots since num_bound_args_ == 0).
   Address arg_buffer_ = kNullAddress;
   int num_bound_args_ = 0;
   // Signature of {current_cont_}. This field is set when the stack is suspended
@@ -370,6 +348,13 @@ class V8_EXPORT_PRIVATE StackMemory
   // The pointer is cleared when we return/suspend back to this stack to avoid
   // keeping a dangling pointer if the frame is popped.
   WasmCode* wasm_code_ = nullptr;
+
+  // Generational state for optimizing minor GC root iteration on suspended
+  // stacks.
+  bool contains_only_old_pointers_ = false;
+  // When adding fields here, also check if it needs to be cleared in
+  // StackMemory::Reset() when the stack is moved to the stack pool after
+  // retiring.
 };
 
 constexpr int kStackSpOffset =
@@ -385,50 +370,31 @@ constexpr int kStackParentOffset =
 constexpr int kStackStateOffset =
     wasm::StackMemory::jmpbuf_offset() + offsetof(JumpBuffer, state);
 
-// Pools of stack segments whose memory can be reused across suspendable
-// computations. Maintains two separate pools:
-// 1. An initial segment pool (initial_segment_size()), used when creating a
-//    new stack (StackMemory::New).
-// 2. A grown segment pool (grown_segment_size(), equal to --stack-size rounded
-//    up to page size), used when growing a stack (StackMemory::Grow) or when
-//    StackMemory::New requires more usable space than initial_segment_size().
+// A pool of "finished" stacks, i.e. stacks whose last frame have returned and
+// whose memory can be reused for new suspendable computations.
 class V8_EXPORT_PRIVATE StackPool {
  public:
   StackPool() = default;
   StackPool(const StackPool&) = delete;
   StackPool& operator=(const StackPool&) = delete;
 
-  // Free all pooled stack segments and empty both freelists.
+  // Gets a stack from the free list if one exists, else allocates it.
+  // When {min_usable_size} > 0, ensures the initial segment has at least
+  // {min_usable_size} bytes above {jslimit()}, or returns nullptr if that
+  // exceeds the configured stack size limit.
+  std::unique_ptr<StackMemory> GetOrAllocate(size_t min_usable_size = 0);
+  // Adds a finished stack to the free list.
+  void Add(std::unique_ptr<StackMemory> stack);
+  // Free the stack memories and empty the freelist.
   void ReleaseFinishedStacks();
   size_t Size() const;
-  static size_t initial_segment_size();
-  static size_t grown_segment_size();
 
  private:
-  friend class StackMemory;
-
-  // Gets an initial-sized segment from the initial pool if one exists, else
-  // allocates it. When {min_usable_size} > 0 exceeds the initial segment's
-  // usable space (under --wasm-growable-stacks), serves a segment from the
-  // grown pool instead, or returns nullptr if that exceeds --stack-size.
-  std::unique_ptr<StackMemory::StackSegment> GetOrAllocateInitial(
-      size_t min_usable_size = 0);
-  // Gets a grown-sized segment from the grown pool if one exists, else
-  // allocates it.
-  std::unique_ptr<StackMemory::StackSegment> GetOrAllocateGrown();
-  // Returns a segment to its matching freelist (initial or grown), or frees it
-  // if its size no longer matches either pool.
-  void Add(std::unique_ptr<StackMemory::StackSegment> segment);
-
-  std::unique_ptr<StackMemory::StackSegment> GetOrAllocateFrom(
-      std::vector<std::unique_ptr<StackMemory::StackSegment>>& freelist,
-      size_t segment_size);
-  void AddTo(std::vector<std::unique_ptr<StackMemory::StackSegment>>& freelist,
-             std::unique_ptr<StackMemory::StackSegment> segment,
-             size_t expected_size);
-
-  std::vector<std::unique_ptr<StackMemory::StackSegment>> initial_freelist_;
-  std::vector<std::unique_ptr<StackMemory::StackSegment>> grown_freelist_;
+  std::vector<std::unique_ptr<StackMemory>> freelist_;
+  // Oversized stacks are not pooled for reuse, but their destruction is
+  // deferred until the next GetOrAllocate() or ReleaseFinishedStacks() call
+  // because Add() may be called while still running on the retired stack.
+  std::vector<std::unique_ptr<StackMemory>> deferred_free_;
   size_t size_ = 0;
 };
 

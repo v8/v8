@@ -1449,7 +1449,7 @@ RUNTIME_FUNCTION(Runtime_WasmAllocateSuspender) {
 
   // Update the stack state.
   std::unique_ptr<wasm::StackMemory> target_stack =
-      wasm::StackMemory::New(&isolate->stack_pool());
+      isolate->stack_pool().GetOrAllocate();
   target_stack->jmpbuf()->parent = nullptr;
   target_stack->jmpbuf()->stack_limit = target_stack->jslimit();
   target_stack->jmpbuf()->sp = target_stack->base();
@@ -3036,8 +3036,8 @@ RUNTIME_FUNCTION(Runtime_WasmAllocateContinuation) {
 
   // Ensure the initial stack segment has enough space above jslimit() for
   // arg_buffer, its alignment padding, the initial return-address slot (on
-  // x64/ia32), the WasmStackEntryWrapper frame (including return slots), and
-  // outgoing stack parameters for the target call.
+  // x64/ia32), the WasmStackEntryWrapper frame (including result_buffer and
+  // return slots), and outgoing stack parameters for the target call.
 #if V8_TARGET_ARCH_X64 || V8_TARGET_ARCH_IA32
   constexpr size_t kReturnAddressSlotSize = kSystemPointerSize;
 #else
@@ -3057,7 +3057,7 @@ RUNTIME_FUNCTION(Runtime_WasmAllocateContinuation) {
                            kReturnAddressSlotSize + wrapper_frame_bytes +
                            outgoing_param_bytes;
   std::unique_ptr<wasm::StackMemory> stack =
-      wasm::StackMemory::New(&isolate->stack_pool(), min_usable_size);
+      isolate->stack_pool().GetOrAllocate(min_usable_size);
   if (!stack) {
     if (isolate->context().is_null()) {
       isolate->set_context(trusted_instance_data->native_context());
