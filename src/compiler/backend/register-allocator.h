@@ -310,22 +310,6 @@ class RegisterAllocationData final : public ZoneObject {
     return preassigned_slot_ranges_;
   }
 
-  void RememberSpillState(RpoNumber block,
-                          const ZoneVector<LiveRange*>& state) {
-    spill_state_[block.ToSize()] = state;
-  }
-
-  ZoneVector<LiveRange*>& GetSpillState(RpoNumber block) {
-    auto& result = spill_state_[block.ToSize()];
-    return result;
-  }
-
-  void ResetSpillState() {
-    for (auto& state : spill_state_) {
-      state.clear();
-    }
-  }
-
   TickCounter* tick_counter() { return tick_counter_; }
 
  private:
@@ -348,7 +332,6 @@ class RegisterAllocationData final : public ZoneObject {
   BitVector* fixed_fp_register_use_;
   BitVector* fixed_simd128_register_use_;
   RangesWithPreassignedSlots preassigned_slot_ranges_;
-  ZoneVector<ZoneVector<LiveRange*>> spill_state_;
   TickCounter* const tick_counter_;
 };
 
@@ -1567,6 +1550,11 @@ class LinearScanAllocator final : public RegisterAllocator {
 
   // Helper methods for choosing state after control flow events.
 
+  // Snapshots active_live_ranges() at the end of `block` for forward
+  // successors to query via GetSpillState.
+  void RememberSpillState(RpoNumber block);
+  base::Vector<LiveRange* const> GetSpillState(RpoNumber block) const;
+
   bool ConsiderBlockForControlFlow(InstructionBlock* current_block,
                                    RpoNumber predecessor);
   RpoNumber ChooseOneOfTwoPredecessorStates(InstructionBlock* current_block,
@@ -1620,9 +1608,15 @@ class LinearScanAllocator final : public RegisterAllocator {
 
   void PrintRangeOverview();
 
+  Zone* const local_zone_;
   UnhandledLiveRangeQueue unhandled_live_ranges_;
   ZoneVector<LiveRange*> active_live_ranges_;
   ZoneVector<InactiveLiveRangeQueue> inactive_live_ranges_;
+
+  // Active live ranges snapshotted at the end of each block. Allocated lazily
+  // in local_zone_ on the first non-empty RememberSpillState call and freed
+  // when this pass ends.
+  base::Vector<base::Vector<LiveRange*>> spill_state_;
 
   // Approximate at what position the set of ranges will change next.
   // Used to avoid scanning for updates even if none are present.

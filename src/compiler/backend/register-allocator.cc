@@ -1170,8 +1170,6 @@ RegisterAllocationData::RegisterAllocationData(
       assigned_registers_(nullptr),
       assigned_double_registers_(nullptr),
       preassigned_slot_ranges_(zone),
-      spill_state_(code->InstructionBlockCount(), ZoneVector<LiveRange*>(zone),
-                   zone),
       tick_counter_(tick_counter) {
   if (kFPAliasing == AliasingKind::kCombine) {
     fixed_float_live_ranges_.resize(
@@ -2967,6 +2965,7 @@ void LinearScanAllocator::UnhandledLiveRangeQueue::erase(LiveRange* range) {
 LinearScanAllocator::LinearScanAllocator(RegisterAllocationData* data,
                                          RegisterKind kind, Zone* local_zone)
     : RegisterAllocator(data, kind),
+      local_zone_(local_zone),
       unhandled_live_ranges_(local_zone),
       active_live_ranges_(local_zone),
       inactive_live_ranges_(num_registers(), InactiveLiveRangeQueue(local_zone),
@@ -3222,8 +3221,10 @@ RpoNumber LinearScanAllocator::ChooseOneOfTwoPredecessorStates(
   // We count uses only for live ranges that are unique to either the left or
   // the right predecessor since many live ranges are shared between both.
   // Shared ranges don't influence the decision anyway and this is faster.
-  auto& left = data()->GetSpillState(current_block->predecessors()[0]);
-  auto& right = data()->GetSpillState(current_block->predecessors()[1]);
+  base::Vector<LiveRange* const> left =
+      GetSpillState(current_block->predecessors()[0]);
+  base::Vector<LiveRange* const> right =
+      GetSpillState(current_block->predecessors()[1]);
 
   // Build a set of the `TopLevelLiveRange`s in the left predecessor.
   // Usually this set is very small, e.g., for JetStream2 at most 3 ranges in
@@ -3234,7 +3235,7 @@ RpoNumber LinearScanAllocator::ChooseOneOfTwoPredecessorStates(
   // intersecting with the right predecessor below. The set is encoded as a
   // `SmallMap` to `Dummy` values, since we don't have an equivalent `SmallSet`.
   struct Dummy {};
-  SmallZoneMap<TopLevelLiveRange*, Dummy, 16> left_set(allocation_zone());
+  SmallZoneMap<TopLevelLiveRange*, Dummy, 16> left_set(local_zone_);
   for (LiveRange* range : left) {
     TopLevelLiveRange* parent = range->TopLevel();
     auto [_, inserted] = left_set.emplace(parent, Dummy{});
@@ -3257,7 +3258,7 @@ RpoNumber LinearScanAllocator::ChooseOneOfTwoPredecessorStates(
     // +1 if used in the left predecessor, -1 if used in the right predecessor.
     int use_count_delta;
   };
-  SmallZoneVector<RangeUseCount, 16> unique_range_use_counts(allocation_zone());
+  SmallZoneVector<RangeUseCount, 16> unique_range_use_counts(local_zone_);
   for (LiveRange* range : right) {
     TopLevelLiveRange* parent = range->TopLevel();
     auto left_it = left_set.find(parent);
@@ -3339,7 +3340,7 @@ void LinearScanAllocator::ComputeStateFromManyPredecessors(
   using RangeVoteMap =
       SmallZoneMap<TopLevelLiveRange*, Vote, 16, TopLevelLiveRangeComparator>;
   static_assert(sizeof(RangeVoteMap) < 4096, "too large stack allocation");
-  RangeVoteMap counts(data()->allocation_zone());
+  RangeVoteMap counts(local_zone_);
 
   int deferred_blocks = 0;
   for (RpoNumber pred : current_block->predecessors()) {
@@ -3348,7 +3349,7 @@ void LinearScanAllocator::ComputeStateFromManyPredecessors(
       deferred_blocks++;
       continue;
     }
-    const auto& pred_state = data()->GetSpillState(pred);
+    base::Vector<LiveRange* const> pred_state = GetSpillState(pred);
     for (LiveRange* range : pred_state) {
       // We might have spilled the register backwards, so the range we
       // stored might have lost its register. Ignore those.
@@ -3420,6 +3421,24 @@ void LinearScanAllocator::ComputeStateFromManyPredecessors(
   // Second round, process the rest.
   assign_to_live([](TopLevelLiveRange* r) { return !r->IsFixed(); }, to_be_live,
                  taken_registers);
+}
+
+void LinearScanAllocator::RememberSpillState(RpoNumber block) {
+  if (active_live_ranges_.empty()) return;
+  if (spill_state_.empty()) {
+    spill_state_ = local_zone_->NewVector<base::Vector<LiveRange*>>(
+        code()->InstructionBlockCount());
+  }
+  DCHECK(spill_state_[block.ToSize()].empty());
+  spill_state_[block.ToSize()] =
+      local_zone_->CloneVector(base::VectorOf(active_live_ranges_));
+}
+
+base::Vector<LiveRange* const> LinearScanAllocator::GetSpillState(
+    RpoNumber block) const {
+  DCHECK_LT(block.ToInt(), code()->InstructionBlockCount());
+  if (spill_state_.empty()) return {};
+  return spill_state_[block.ToSize()];
 }
 
 bool LinearScanAllocator::ConsiderBlockForControlFlow(
@@ -3581,8 +3600,9 @@ void LinearScanAllocator::AllocateRegisters() {
     DCHECK(inactive_live_ranges(reg).empty());
   }
 
+  DCHECK(spill_state_.empty());
+
   size_t initial_unhandled_count = SplitAndSpillRangesDefinedByMemoryOperand();
-  data()->ResetSpillState();
 
   if (v8_flags.trace_turbo_alloc) {
     PrintRangeOverview();
@@ -3693,7 +3713,7 @@ void LinearScanAllocator::AllocateRegisters() {
       // Store current spill state (as the state at end of block). For
       // simplicity, we store the active ranges, e.g., the live ranges that
       // are not spilled.
-      data()->RememberSpillState(last_block, active_live_ranges());
+      RememberSpillState(last_block);
 
       // Only reset the state if this was not a direct fallthrough. Otherwise
       // control flow resolution will get confused (it does not expect changes
@@ -3733,7 +3753,7 @@ void LinearScanAllocator::AllocateRegisters() {
         // allocation if they were not live at the predecessors.
         ForwardStateTo(next_block_boundary);
 
-        RangeRegisterSmallMap to_be_live(allocation_zone());
+        RangeRegisterSmallMap to_be_live(local_zone_);
 
         // If we end up deciding to use the state of the immediate
         // predecessor, it is better not to perform a change. It would lead to
@@ -3751,7 +3771,7 @@ void LinearScanAllocator::AllocateRegisters() {
           // boundary, there is nothing to do.
           bool is_noop = pred.IsNext(current_block->rpo_number());
           if (!is_noop) {
-            auto& spill_state = data()->GetSpillState(pred);
+            base::Vector<LiveRange* const> spill_state = GetSpillState(pred);
             TRACE("Not a fallthrough. Adding %zu elements...\n",
                   spill_state.size());
             LifetimePosition pred_end =
