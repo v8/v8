@@ -2038,8 +2038,10 @@ bool Heap::CollectionRequested() {
 }
 
 void Heap::RestoreHeapLimit(size_t heap_limit) {
-  // Do not set the limit lower than the live size + some slack.
-  size_t min_limit = SizeOfObjects() + SizeOfObjects() / 4;
+  // Do not set the limit lower than the live size + some slack or the
+  // configured minimum old generation size.
+  size_t min_limit = std::max(SizeOfObjects() + SizeOfObjects() / 4,
+                              limits()->min_old_generation_size());
   limits()->SetMaximumSize(std::min(limits()->max_old_generation_size(),
                                     std::max(heap_limit, min_limit)));
 }

@@ -183,8 +183,11 @@ size_t V8HeapTrait::BoundAllocationLimit(uint64_t current_size, uint64_t limit,
   limit = std::max(limit, current_size + kMinimumAllocationLimitGrowingStep) +
           new_space_capacity;
   const uint64_t halfway_to_the_max = (current_size + max_size) / 2;
+  // min_size can exceed halfway_to_the_max (e.g., after lowering
+  // max_old_generation_size_).
+  const uint64_t upper_bound = std::max<uint64_t>(min_size, halfway_to_the_max);
   return base::saturated_cast<size_t>(
-      std::clamp<uint64_t>(limit, min_size, halfway_to_the_max));
+      std::clamp<uint64_t>(limit, min_size, upper_bound));
 }
 
 size_t GlobalMemoryTrait::BoundAllocationLimit(uint64_t current_size,
@@ -195,8 +198,10 @@ size_t GlobalMemoryTrait::BoundAllocationLimit(uint64_t current_size,
   limit = std::max(limit, current_size + kMinimumAllocationLimitGrowingStep) +
           new_space_capacity;
   const uint64_t halfway_to_the_max = (current_size + max_size) / 2;
-  const uint64_t result =
-      std::clamp<uint64_t>(limit, min_size, halfway_to_the_max);
+  // min_size can exceed halfway_to_the_max (e.g., after lowering
+  // max_old_generation_size_).
+  const uint64_t upper_bound = std::max<uint64_t>(min_size, halfway_to_the_max);
+  const uint64_t result = std::clamp<uint64_t>(limit, min_size, upper_bound);
   return base::saturated_cast<size_t>(
       std::max(result, current_size + kMinimumAllocationLimitGrowingStep));
 }
