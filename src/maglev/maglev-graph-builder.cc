@@ -10810,6 +10810,67 @@ MaybeReduceResult MaglevGraphBuilder::TryReduceArrayPrototypePop(
   return sub_graph.get(var_value);
 }
 
+MaybeReduceResult MaglevGraphBuilder::TryReduceArrayPrototypeShift(
+    compiler::JSFunctionRef target, CallArguments& args) {
+  if (!CanSpeculateCall()) return {};
+  if (args.receiver_mode() == ConvertReceiverMode::kNullOrUndefined) {
+    MAGLEV_FAIL(" to reduce Array.prototype.shift - no receiver");
+  }
+
+  ValueNode* receiver = GetValueOrUndefined(args.receiver());
+
+  MapInference inference(this, receiver);
+  auto possible_maps = inference.TryGetPossibleMaps();
+  if (!possible_maps) {
+    MAGLEV_FAIL(" to reduce Array.prototype.shift - unknown receiver map");
+  }
+  if (possible_maps->is_empty()) {
+    return ReduceResult::DoneWithAbort();
+  }
+
+  bool has_smi = false;
+  bool has_object = false;
+  bool has_double = false;
+  bool has_holey = false;
+  for (compiler::MapRef map : *possible_maps) {
+    if (!map.supports_fast_array_resize(broker())) {
+      MAGLEV_FAIL(
+          " to reduce Array.prototype.shift - Map doesn't support fast resize");
+    }
+    ElementsKind kind = map.elements_kind();
+    has_holey |= IsHoleyElementsKind(kind);
+    if (IsDoubleElementsKind(kind)) {
+      has_double = true;
+    } else if (IsSmiElementsKind(kind)) {
+      has_smi = true;
+    } else {
+      DCHECK(IsObjectElementsKind(kind));
+      has_object = true;
+    }
+  }
+
+  if (has_double && (has_smi || has_object)) {
+    MAGLEV_FAIL(
+        " to reduce Array.prototype.shift - mixed double and tagged elements");
+  }
+
+  // Only holey arrays can return a hole as the shifted element.
+  if (has_holey && !broker()->dependencies()->DependOnNoElementsProtector()) {
+    MAGLEV_FAIL(
+        " to reduce Array.prototype.shift - NoElementsProtector invalidated");
+  }
+
+  RETURN_IF_ABORT(inference.InsertMapChecks(zone()));
+
+  if (has_double) {
+    return BuildCallBuiltin<Builtin::kFastArrayShiftDouble>({receiver});
+  } else if (has_object) {
+    return BuildCallBuiltin<Builtin::kFastArrayShiftObject>({receiver});
+  } else {
+    return BuildCallBuiltin<Builtin::kFastArrayShiftSmi>({receiver});
+  }
+}
+
 MaybeReduceResult MaglevGraphBuilder::TryReduceObjectPrototypeHasOwnProperty(
     compiler::JSFunctionRef target, CallArguments& args) {
   if (!CanSpeculateCall()) return {};

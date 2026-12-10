@@ -51,7 +51,7 @@ macro StoreArrayHole(elements: FixedDoubleArray, k: Smi): void {
 }
 
 macro StoreArrayHole(elements: FixedArray, k: Smi): void {
-  elements.objects[k] = TheHole;
+  StoreFixedArrayElement(elements, k, TheHole, SKIP_WRITE_BARRIER);
 }
 
 extern macro SetPropertyLength(implicit context: Context)(JSAny, Number):

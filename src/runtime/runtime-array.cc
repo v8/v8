@@ -35,6 +35,15 @@ RUNTIME_FUNCTION(Runtime_TransitionElementsKindWithKind) {
   return *object;
 }
 
+RUNTIME_FUNCTION(Runtime_ArrayShift) {
+  HandleScope scope(isolate);
+  DCHECK_EQ(1, args.length());
+  DirectHandle<JSArray> array = args.at<JSArray>(0);
+  ElementsKind kind = array->GetElementsKind();
+  DCHECK(IsFastElementsKind(kind));
+  return ElementsAccessor::ForKind(kind)->Shift(isolate, array);
+}
+
 RUNTIME_FUNCTION(Runtime_NewArray) {
   HandleScope scope(isolate);
   DCHECK_LE(3, args.length());

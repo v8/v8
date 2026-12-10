@@ -169,6 +169,33 @@ class ArrayReduceLoopContinuationDescriptor : public StaticCallInterfaceDescript
   DECLARE_DEFAULT_DESCRIPTOR(ArrayReduceLoopContinuationDescriptor)
 };
 
+class FastArrayShiftSmiDescriptor : public StaticCallInterfaceDescriptor<FastArrayShiftSmiDescriptor> {
+ public:
+  INTERNAL_DESCRIPTOR()
+  SANDBOXING_MODE(kSandboxed)
+  DEFINE_RESULT_AND_PARAMETERS(1, kArray)
+  DEFINE_RESULT_AND_PARAMETER_TYPES(MachineType::AnyTagged(), MachineType::TaggedPointer())
+  DECLARE_DEFAULT_DESCRIPTOR(FastArrayShiftSmiDescriptor)
+};
+
+class FastArrayShiftObjectDescriptor : public StaticCallInterfaceDescriptor<FastArrayShiftObjectDescriptor> {
+ public:
+  INTERNAL_DESCRIPTOR()
+  SANDBOXING_MODE(kSandboxed)
+  DEFINE_RESULT_AND_PARAMETERS(1, kArray)
+  DEFINE_RESULT_AND_PARAMETER_TYPES(MachineType::AnyTagged(), MachineType::TaggedPointer())
+  DECLARE_DEFAULT_DESCRIPTOR(FastArrayShiftObjectDescriptor)
+};
+
+class FastArrayShiftDoubleDescriptor : public StaticCallInterfaceDescriptor<FastArrayShiftDoubleDescriptor> {
+ public:
+  INTERNAL_DESCRIPTOR()
+  SANDBOXING_MODE(kSandboxed)
+  DEFINE_RESULT_AND_PARAMETERS(1, kArray)
+  DEFINE_RESULT_AND_PARAMETER_TYPES(MachineType::AnyTagged(), MachineType::TaggedPointer())
+  DECLARE_DEFAULT_DESCRIPTOR(FastArrayShiftDoubleDescriptor)
+};
+
 class ArraySomeLoopContinuationDescriptor : public StaticCallInterfaceDescriptor<ArraySomeLoopContinuationDescriptor> {
  public:
   INTERNAL_DESCRIPTOR()

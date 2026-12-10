@@ -919,6 +919,7 @@ class MaglevGraphBuilder {
   V(ArrayPrototypeSlice)                         \
   V(ArrayPrototypePush)                          \
   V(ArrayPrototypePop)                           \
+  V(ArrayPrototypeShift)                         \
   V(ArrayPrototypeSort)                          \
   V(BooleanConstructor)                          \
   V(DataViewPrototypeGetByteLength)              \

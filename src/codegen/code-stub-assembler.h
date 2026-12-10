@@ -2553,6 +2553,11 @@ class V8_EXPORT_PRIVATE CodeStubAssembler
                     TNode<IntPtrT> dst_index, TNode<IntPtrT> src_index,
                     TNode<IntPtrT> length);
 
+  // Copies |byte_length| bytes from |src| to |dst| inline, iterating forward.
+  // The regions may overlap if |dst| is below |src|.
+  void CopyElementBytesForward(TNode<IntPtrT> dst, TNode<IntPtrT> src,
+                               TNode<IntPtrT> byte_length, int element_size);
+
   // Efficiently copy elements from one array to another. The ElementsKind
   // needs to be the same. Copy from src_elements at
   // [src_index, src_index + length) to dst_elements at

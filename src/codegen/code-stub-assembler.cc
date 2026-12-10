@@ -6704,6 +6704,77 @@ void CodeStubAssembler::TrySkipWriteBarrier(TNode<Object> object,
   GotoIf(may_need_write_barrier, if_needs_write_barrier);
 }
 
+namespace {
+
+// Short element copies are done inline instead of calling into libc.
+// With pointer compression the 64-bit accesses may be unaligned, so this is
+// limited to architectures known to support that.
+#if V8_TARGET_ARCH_X64 || V8_TARGET_ARCH_ARM64
+constexpr bool kInlineShortElementCopies = true;
+#else
+constexpr bool kInlineShortElementCopies = false;
+#endif
+constexpr int kMaxInlineCopyElements = 16;
+
+}  // namespace
+
+void CodeStubAssembler::CopyElementBytesForward(TNode<IntPtrT> dst,
+                                                TNode<IntPtrT> src,
+                                                TNode<IntPtrT> byte_length,
+                                                int element_size) {
+  DCHECK(kInlineShortElementCopies);
+  DCHECK(element_size == 4 || element_size == 8);
+  TVARIABLE(RawPtrT, var_src, ReinterpretCast<RawPtrT>(src));
+  TVARIABLE(RawPtrT, var_dst, ReinterpretCast<RawPtrT>(dst));
+  TNode<RawPtrT> end_16 = RawPtrAdd(
+      var_src.value(), Signed(WordAnd(byte_length, IntPtrConstant(~15))));
+
+  Label loop_16(this, {&var_src, &var_dst});
+  Label after_16(this);
+  Goto(&loop_16);
+  BIND(&loop_16);
+  {
+    GotoIf(UintPtrGreaterThanOrEqual(var_src.value(), end_16), &after_16);
+    TNode<Uint64T> v0 = Load<Uint64T>(var_src.value(), IntPtrConstant(0));
+    TNode<Uint64T> v1 = Load<Uint64T>(var_src.value(), IntPtrConstant(8));
+    StoreNoWriteBarrier(MachineRepresentation::kWord64, var_dst.value(),
+                        IntPtrConstant(0), v0);
+    StoreNoWriteBarrier(MachineRepresentation::kWord64, var_dst.value(),
+                        IntPtrConstant(8), v1);
+    var_src = RawPtrAdd(var_src.value(), IntPtrConstant(16));
+    var_dst = RawPtrAdd(var_dst.value(), IntPtrConstant(16));
+    Goto(&loop_16);
+  }
+
+  BIND(&after_16);
+  Label after_8(this);
+  GotoIf(WordEqual(WordAnd(byte_length, IntPtrConstant(8)), IntPtrConstant(0)),
+         &after_8);
+  {
+    TNode<Uint64T> v = Load<Uint64T>(var_src.value(), IntPtrConstant(0));
+    StoreNoWriteBarrier(MachineRepresentation::kWord64, var_dst.value(),
+                        IntPtrConstant(0), v);
+    var_src = RawPtrAdd(var_src.value(), IntPtrConstant(8));
+    var_dst = RawPtrAdd(var_dst.value(), IntPtrConstant(8));
+    Goto(&after_8);
+  }
+  BIND(&after_8);
+
+  if (element_size == 4) {
+    Label after_4(this);
+    GotoIf(
+        WordEqual(WordAnd(byte_length, IntPtrConstant(4)), IntPtrConstant(0)),
+        &after_4);
+    {
+      TNode<Uint32T> v = Load<Uint32T>(var_src.value(), IntPtrConstant(0));
+      StoreNoWriteBarrier(MachineRepresentation::kWord32, var_dst.value(),
+                          IntPtrConstant(0), v);
+      Goto(&after_4);
+    }
+    BIND(&after_4);
+  }
+}
+
 void CodeStubAssembler::MoveElements(ElementsKind kind,
                                      TNode<FixedArrayBase> elements,
                                      TNode<IntPtrT> dst_index,
@@ -6730,8 +6801,9 @@ void CodeStubAssembler::MoveElements(ElementsKind kind,
     TrySkipWriteBarrier(elements, &needs_barrier);
   }
 
+  const int element_size = ElementsKindToByteSize(kind);
   const TNode<IntPtrT> source_byte_length =
-      IntPtrMul(length, IntPtrConstant(ElementsKindToByteSize(kind)));
+      IntPtrMul(length, IntPtrConstant(element_size));
   static const int32_t fa_base_data_offset =
       FixedArrayBase::kHeaderSize - kHeapObjectTag;
   TNode<IntPtrT> elements_intptr = BitcastTaggedToWord(elements);
@@ -6741,16 +6813,30 @@ void CodeStubAssembler::MoveElements(ElementsKind kind,
   TNode<IntPtrT> source_data_ptr =
       IntPtrAdd(elements_intptr,
                 ElementOffsetFromIndex(src_index, kind, fa_base_data_offset));
+
+  // Short moves that iterate forward (dst_index < src_index, e.g.
+  // Array.prototype.shift, shrinking splice and copyWithin) are done inline.
+  if (kInlineShortElementCopies) {
+    Label call_memmove(this);
+    GotoIfNot(IntPtrLessThan(dst_index, src_index), &call_memmove);
+    GotoIf(UintPtrGreaterThan(length, IntPtrConstant(kMaxInlineCopyElements)),
+           &call_memmove);
+    CopyElementBytesForward(target_data_ptr, source_data_ptr,
+                            source_byte_length, element_size);
+    Goto(&finished);
+
+    BIND(&call_memmove);
+  }
+
   TNode<ExternalReference> memmove =
       ExternalConstant(ExternalReference::libc_memmove_function());
   CallCFunction(memmove, MachineType::Pointer(),
                 std::make_pair(MachineType::Pointer(), target_data_ptr),
                 std::make_pair(MachineType::Pointer(), source_data_ptr),
                 std::make_pair(MachineType::UintPtr(), source_byte_length));
+  Goto(&finished);
 
   if (needs_barrier_check) {
-    Goto(&finished);
-
     BIND(&needs_barrier);
     {
       const TNode<IntPtrT> begin = src_index;
@@ -6763,7 +6849,13 @@ void CodeStubAssembler::MoveElements(ElementsKind kind,
       auto loop_body = [&](TNode<HeapObject> array, TNode<IntPtrT> offset) {
         const TNode<AnyTaggedT> element = Load<AnyTaggedT>(array, offset);
         const TNode<WordT> delta_offset = IntPtrAdd(offset, delta);
-        Store(array, delta_offset, element);
+        if (IsSmiElementsKind(kind)) {
+          // The elements are Smis or the hole.
+          UnsafeStoreNoWriteBarrier(MachineRepresentation::kTagged, array,
+                                    delta_offset, element);
+        } else {
+          Store(array, delta_offset, element);
+        }
       };
 
       Label iterate_forward(this);
@@ -6785,8 +6877,8 @@ void CodeStubAssembler::MoveElements(ElementsKind kind,
         Goto(&finished);
       }
     }
-    BIND(&finished);
   }
+  BIND(&finished);
 }
 
 void CodeStubAssembler::CopyElements(ElementsKind kind,

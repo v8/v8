@@ -74,6 +74,9 @@ TFJ(ArrayReduceLoopLazyDeoptContinuation, JSParameterCount(4), kReceiver, kCallb
 TFC(ArrayReduceLoopContinuation, ArrayReduceLoopContinuation) \
 TFJ(ArrayReduce, kDontAdaptArgumentsSentinel) \
 TFJ(ArrayPrototypeReverse, kDontAdaptArgumentsSentinel) \
+TFC(FastArrayShiftSmi, FastArrayShiftSmi) \
+TFC(FastArrayShiftObject, FastArrayShiftObject) \
+TFC(FastArrayShiftDouble, FastArrayShiftDouble) \
 TFJ(ArrayPrototypeShift, kDontAdaptArgumentsSentinel) \
 TFJ(ArrayPrototypeSlice, kDontAdaptArgumentsSentinel) \
 TFJ(ArraySomeLoopEagerDeoptContinuation, JSParameterCount(4), kReceiver, kCallback, kThisArg, kInitialK, kLength) \
