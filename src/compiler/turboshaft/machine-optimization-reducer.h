@@ -1951,12 +1951,10 @@ class MachineOptimizationReducer : public Next {
         amount = amount & (rep.bit_width() - 1);
         switch (kind) {
           case Kind::kShiftRightArithmeticShiftOutZeros:
-            if (base::bits::CountTrailingZeros(c_signed) < amount) {
-              // This assumes that we never hoist operations to before their
-              // original place in the control flow.
-              __ Unreachable();
-              return V<Word>::Invalid();
-            }
+            // ShiftOp has pure OpEffects() and may be hoisted above the branch
+            // that established the zero-bits invariant (e.g., by
+            // IfElseCascadeToSwitchReducer), so shifting out non-zero bits here
+            // must fold as an arithmetic shift rather than Unreachable().
             [[fallthrough]];
           case Kind::kShiftRightArithmetic:
             switch (rep.value()) {

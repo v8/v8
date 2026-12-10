@@ -2242,7 +2242,12 @@ V8_EXPORT_PRIVATE std::ostream& operator<<(std::ostream& os,
 
 struct ShiftOp : FixedArityOperationT<2, ShiftOp> {
   enum class Kind : uint8_t {
+    // kShiftRightArithmeticShiftOutZeros assumes that the bits shifted out are
+    // all zero. Because ShiftOp is pure and hoistable above branches, violating
+    // this assumption produces an unspecified result rather than immediate
+    // undefined behavior.
     kShiftRightArithmeticShiftOutZeros,
+
     kShiftRightArithmetic,
     kShiftRightLogical,
     kShiftLeft,
