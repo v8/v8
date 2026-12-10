@@ -1059,6 +1059,8 @@ DebugInfo::SideEffectState BuiltinGetSideEffectState(Builtin id) {
     case Builtin::kSetPrototypeAdd:
     case Builtin::kSetPrototypeClear:
     case Builtin::kSetPrototypeDelete:
+    // WeakSet builtins.
+    case Builtin::kWeakSetPrototypeAdd:
     // Array builtins.
     case Builtin::kArrayIteratorPrototypeNext:
     case Builtin::kArrayPrototypeFill:
@@ -1075,6 +1077,8 @@ DebugInfo::SideEffectState BuiltinGetSideEffectState(Builtin id) {
     case Builtin::kMapPrototypeClear:
     case Builtin::kMapPrototypeDelete:
     case Builtin::kMapPrototypeSet:
+    // WeakMap builtins.
+    case Builtin::kWeakMapPrototypeSet:
     // Date builtins.
     case Builtin::kDatePrototypeSetDate:
     case Builtin::kDatePrototypeSetFullYear:
@@ -1569,6 +1573,18 @@ static bool TransitivelyCalledBuiltinHasNoSideEffect(Builtin caller,
 #endif  // V8_IS_TSAN
     case Builtin::kWeakMapLookupHashIndex:
       return true;
+    case Builtin::kMapSet:
+      return caller == Builtin::kMapConstructor;
+    case Builtin::kSetAdd:
+      return caller == Builtin::kSetConstructor;
+    case Builtin::kWeakCollectionSet:
+      switch (caller) {
+        case Builtin::kWeakMapConstructor:
+        case Builtin::kWeakSetConstructor:
+          return true;
+        default:
+          return false;
+      }
     case Builtin::kJoinStackPop:
     case Builtin::kJoinStackPush:
       switch (caller) {

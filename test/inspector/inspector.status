@@ -302,6 +302,13 @@
 }],  # variant == always_sparkplug or variant == always_sparkplug_and_stress_regexp_jit or variant == sparkplug_reg_cache
 
 ##############################################################################
+['variant == slow_path', {
+  # --force-slow-path intentionally takes AddConstructorEntriesFromIterable,
+  # which invokes the prototype add/set functions.
+  'debugger/regress-593837311-entry-break': [SKIP],
+}],  # variant == slow_path
+
+##############################################################################
 ['variant == stress_concurrent_allocation', {
   '*': [SKIP],
 }], # stress_concurrent_allocation
