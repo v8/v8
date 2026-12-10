@@ -15,6 +15,7 @@
 #include "src/execution/frames-inl.h"
 #include "src/handles/handles.h"
 #include "src/heap/heap-inl.h"
+#include "src/logging/counters.h"
 #include "src/objects/js-array-buffer-inl.h"
 #include "src/objects/property-descriptor.h"
 #include "src/objects/smi.h"
@@ -1021,13 +1022,10 @@ RUNTIME_FUNCTION(Runtime_EstimateCurrentMemoryConsumption) {
 }
 
 RUNTIME_FUNCTION(Runtime_WasmCompiledExportWrappersCount) {
-  SealHandleScope shs(isolate);
-  DisallowGarbageCollection no_gc;
-  int count = isolate->counters()
-                  ->wasm_compiled_export_wrapper()
-                  ->GetInternalPointer()
-                  ->load();
-  return Smi::FromInt(count);
+  HandleScope scope(isolate);
+  StatsCounter* counter = isolate->counters()->wasm_compiled_export_wrapper();
+  if (!counter->Enabled()) return Smi::zero();
+  return *isolate->factory()->NewNumberFromInt(counter->Get());
 }
 
 RUNTIME_FUNCTION(Runtime_WasmDeoptsExecutedCount) {
