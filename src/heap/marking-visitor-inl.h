@@ -471,14 +471,15 @@ template <typename ConcreteVisitor>
 size_t MarkingVisitorBase<ConcreteVisitor>::VisitSharedFunctionInfo(
     Tagged<Map> map, Tagged<SharedFunctionInfo> shared_info,
     MaybeObjectSize maybe_object_size) {
-  const bool can_flush_bytecode = HasBytecodeArrayForFlushing(shared_info);
+  Tagged<UnionOf<BytecodeArray, Code>> flushable_data =
+      GetDataForFlushing(shared_info);
 
   // We found a BytecodeArray that can be flushed. Increment the age of the SFI.
-  if (can_flush_bytecode && !should_keep_ages_unchanged_) {
+  if (!flushable_data.is_null() && !should_keep_ages_unchanged_) {
     MakeOlder(shared_info);
   }
 
-  if (!can_flush_bytecode || !ShouldFlushCode(shared_info)) {
+  if (flushable_data.is_null() || !ShouldFlushCode(shared_info)) {
     // If the SharedFunctionInfo doesn't have old bytecode visit the function
     // data strongly.
 #ifdef V8_ENABLE_SANDBOX
@@ -499,7 +500,7 @@ size_t MarkingVisitorBase<ConcreteVisitor>::VisitSharedFunctionInfo(
     // If bytecode flushing is disabled but baseline code flushing is enabled
     // then we have to visit the bytecode but not the baseline code.
     DCHECK(IsBaselineCodeFlushingEnabled(code_flush_mode_));
-    Tagged<Code> baseline_code = shared_info->baseline_code(kAcquireLoad);
+    Tagged<Code> baseline_code = TrustedCast<Code>(flushable_data);
     // Visit the bytecode hanging off baseline code.
     VisitProtectedPointer(
         baseline_code, baseline_code->RawProtectedPointerField(
@@ -514,37 +515,46 @@ size_t MarkingVisitorBase<ConcreteVisitor>::VisitSharedFunctionInfo(
 }
 
 template <typename ConcreteVisitor>
-bool MarkingVisitorBase<ConcreteVisitor>::HasBytecodeArrayForFlushing(
+Tagged<UnionOf<BytecodeArray, Code>>
+MarkingVisitorBase<ConcreteVisitor>::GetDataForFlushing(
     Tagged<SharedFunctionInfo> sfi) const {
-  if (HeapLayout::InReadOnlySpace(sfi)) return false;
-  if (IsFlushingDisabled(code_flush_mode_)) return false;
+  if (HeapLayout::InReadOnlySpace(sfi)) return {};
+  if (IsFlushingDisabled(code_flush_mode_)) return {};
 
   // TODO(rmcilroy): Enable bytecode flushing for resumable functions.
   if (IsResumableFunction(sfi->kind()) || !sfi->allows_lazy_compilation()) {
-    return false;
+    return {};
   }
 
   // Get a snapshot of the function data field if it is discardable. Note, this
   // is done this way since this function can be called by the concurrent
   // marker.
   Tagged<SharedFunctionInfo::DiscardableData> data;
-  if (!sfi->CanDiscardCompiled(&data)) return false;
+  if (!sfi->CanDiscardCompiled(&data)) return {};
 
-  if (Is<Code>(data)) {
-    Tagged<Code> baseline_code = TrustedCast<Code>(data);
+  if (Tagged<Code> baseline_code; TryCast<Code>(data, &baseline_code)) {
     DCHECK_EQ(baseline_code->kind(), CodeKind::BASELINE);
     // If baseline code flushing isn't enabled and we have baseline data on SFI
     // we cannot flush baseline / bytecode.
-    if (!IsBaselineCodeFlushingEnabled(code_flush_mode_)) return false;
-    data = baseline_code->bytecode_or_interpreter_data();
-  } else if (!IsByteCodeFlushingEnabled(code_flush_mode_)) {
+    if (!IsBaselineCodeFlushingEnabled(code_flush_mode_)) return {};
+    // TODO(leszeks): Support flushing of InterpreterData.
+    if (!IsBytecodeArray(baseline_code->bytecode_or_interpreter_data())) {
+      return {};
+    }
+    return baseline_code;
+  }
+
+  if (!IsByteCodeFlushingEnabled(code_flush_mode_)) {
     // If bytecode flushing isn't enabled and there is no baseline code there is
     // nothing to flush.
-    return false;
+    return {};
   }
 
   // TODO(leszeks): Support flushing of InterpreterData.
-  return IsBytecodeArray(data);
+  if (Tagged<BytecodeArray> bytecode; TryCast<BytecodeArray>(data, &bytecode)) {
+    return bytecode;
+  }
+  return {};
 }
 
 template <typename ConcreteVisitor>
@@ -614,7 +624,7 @@ bool MarkingVisitorBase<ConcreteVisitor>::ShouldFlushBaselineCode(
   if (code->kind() != CodeKind::BASELINE) return false;
 
   Tagged<SharedFunctionInfo> shared = Cast<SharedFunctionInfo>(maybe_shared);
-  return HasBytecodeArrayForFlushing(shared) && ShouldFlushCode(shared);
+  return !GetDataForFlushing(shared).is_null() && ShouldFlushCode(shared);
 }
 
 // ===========================================================================

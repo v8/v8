@@ -228,7 +228,10 @@ class MarkingVisitorBase : public ConcurrentHeapVisitor<ConcreteVisitor> {
   bool ShouldFlushCode(Tagged<SharedFunctionInfo> sfi) const;
   bool ShouldFlushBaselineCode(Tagged<JSFunction> js_function) const;
 
-  bool HasBytecodeArrayForFlushing(Tagged<SharedFunctionInfo> sfi) const;
+  // Returns the SFI's flushable BytecodeArray or baseline Code, or null if it
+  // cannot be flushed.
+  Tagged<UnionOf<BytecodeArray, Code>> GetDataForFlushing(
+      Tagged<SharedFunctionInfo> sfi) const;
   bool IsOld(Tagged<SharedFunctionInfo> sfi) const;
   void MakeOlder(Tagged<SharedFunctionInfo> sfi) const;
 
