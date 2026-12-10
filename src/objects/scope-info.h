@@ -342,7 +342,7 @@ V8_OBJECT class ScopeInfo : public HeapObject {
   // Return the outer ScopeInfo if present.
   V8_EXPORT_PRIVATE Tagged<ScopeInfo> OuterScopeInfo() const;
 
-  bool is_script_scope() const;
+  V8_EXPORT_PRIVATE bool is_script_scope() const;
 
   // Returns true if this ScopeInfo was created for a scope that skips the
   // closest outer class when resolving private names.

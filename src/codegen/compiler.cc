@@ -2803,6 +2803,23 @@ Handle<SharedFunctionInfo> BackgroundMergeTask::CompleteMergeInForeground(
     forwarder.IterateAndForwardPointers();
   }
 
+  auto maybe_copy_compiled_data = [isolate](
+                                      Tagged<SharedFunctionInfo> old_sfi,
+                                      Tagged<SharedFunctionInfo> new_sfi) {
+    // Updating existing DebugInfos is not supported; skip merging compiled data
+    // when an uncompiled SFI already has DebugInfo.
+    if (!old_sfi->is_compiled() && !old_sfi->HasDebugInfo(isolate) &&
+        new_sfi->is_compiled()) {
+      // The goal here is to copy every field except script from
+      // new_sfi to old_sfi. The safest way to do so (including a DCHECK
+      // that no fields were skipped) is to first copy the script from
+      // old_sfi to new_sfi, and then copy every field using CopyFrom.
+      new_sfi->set_script(old_sfi->script(kAcquireLoad), kReleaseStore);
+      MERGE_MODEL_STEP(FG_COPY_FROM);
+      old_sfi->CopyFrom(new_sfi, isolate);
+    }
+  };
+
   auto compiled_data_it = new_compiled_data_for_cached_sfis_.rbegin();
 
   // Release the compiled data backwards to make sure that subtrees are always
@@ -2824,21 +2841,8 @@ Handle<SharedFunctionInfo> BackgroundMergeTask::CompleteMergeInForeground(
               static_cast<int32_t>(i)) {
         CHECK_EQ(
             compiled_data_it->cached_sfi->function_literal_id(kRelaxedLoad), i);
-        Tagged<SharedFunctionInfo> sfi = *compiled_data_it->cached_sfi;
-        if (!sfi->is_compiled() && !sfi->HasDebugInfo(isolate) &&
-            compiled_data_it->new_sfi->is_compiled()) {
-          // Updating existing DebugInfos is not supported; skip merging
-          // compiled data when an uncompiled SFI already has DebugInfo.
-          //
-          // The goal here is to copy every field except script from
-          // new_sfi to cached_sfi. The safest way to do so (including a DCHECK
-          // that no fields were skipped) is to first copy the script from
-          // cached_sfi to new_sfi, and then copy every field using CopyFrom.
-          compiled_data_it->new_sfi->set_script(sfi->script(kAcquireLoad),
-                                                kReleaseStore);
-          MERGE_MODEL_STEP(FG_COPY_FROM);
-          sfi->CopyFrom(*compiled_data_it->new_sfi, isolate);
-        }
+        maybe_copy_compiled_data(*compiled_data_it->cached_sfi,
+                                 *compiled_data_it->new_sfi);
         compiled_data_it++;
       }
     } else if (!maybe_old_info.IsWeak()) {
@@ -2852,8 +2856,18 @@ Handle<SharedFunctionInfo> BackgroundMergeTask::CompleteMergeInForeground(
       }
       MERGE_MODEL_STEP(FG_PUBLISH_NEW_SFI);
       old_script->infos()->set(i, maybe_new_info, kReleaseStore);
+    } else if (Tagged<HeapObject> new_obj;
+               maybe_new_info.GetHeapObjectIfWeak(&new_obj) &&
+               Is<SharedFunctionInfo>(new_obj)) {
+      // Concurrent compilation populated old_script->infos()[i] after the
+      // background pass queued this new SFI in used_new_sfis_ (which keeps this
+      // weak slot alive).
+      maybe_copy_compiled_data(
+          Cast<SharedFunctionInfo>(maybe_old_info.GetHeapObjectAssumeWeak()),
+          Cast<SharedFunctionInfo>(new_obj));
     }
   }
+  DCHECK(compiled_data_it == new_compiled_data_for_cached_sfis_.rend());
 
   Tagged<MaybeObject> maybe_toplevel_sfi =
       old_script->infos()->get(kFunctionLiteralIdTopLevel);
@@ -2882,6 +2896,16 @@ Handle<SharedFunctionInfo> BackgroundMergeTask::CompleteMergeInForeground(
 
 #undef MERGE_MODEL_STEP
 #undef MERGE_MODEL_STEP_WITH_SAFEPOINT
+
+namespace {
+MaybeDirectHandle<SharedFunctionInfo> CompileScriptOnMainThread(
+    const UnoptimizedCompileFlags flags, DirectHandle<String> source,
+    const ScriptDetails& script_details, NativesFlag natives,
+    v8::Extension* extension, Isolate* isolate,
+    MaybeHandle<Script> maybe_script, IsCompiledScope* is_compiled_scope,
+    CompileHintCallback compile_hint_callback = nullptr,
+    void* compile_hint_callback_data = nullptr);
+}  // namespace
 
 MaybeHandle<SharedFunctionInfo> BackgroundCompileTask::FinalizeScript(
     Isolate* isolate, DirectHandle<String> source,
@@ -2979,9 +3003,53 @@ MaybeHandle<SharedFunctionInfo> BackgroundCompileTask::FinalizeScript(
     return kNullMaybeHandle;
   }
 
+  // Keep the surviving top-level SFI compiled across
+  // FinalizeUnoptimizedScriptCompilation (even when CompleteMergeInForeground
+  // returned an already-compiled cached top-level SFI whose bytecode is not
+  // pinned by this task's is_compiled_scope_), and recompile on the main thread
+  // if CompleteMergeInForeground returned an uncompiled top-level SFI (e.g.
+  // when Pass 3 skipped CopyFrom due to DebugInfo or a GC flushed it).
+  IsCompiledScope is_compiled_scope = result->is_compiled_scope(isolate);
+  if (!is_compiled_scope.is_compiled()) {
+    UnoptimizedCompileState compile_state;
+    // Finalize merged inner functions (logging, coverage, source positions)
+    // with the empty `compile_state` so warnings are reported only once by
+    // `CompileScriptOnMainThread` below.
+    FinalizeUnoptimizedCompilation(isolate, script, flags_, &compile_state,
+                                   finalize_unoptimized_compilation_data_);
+
+    UnoptimizedCompileFlags flags =
+        UnoptimizedCompileFlags::ForScriptCompile(isolate, *script);
+    flags.set_outer_language_mode(stricter_language_mode(
+        flags.outer_language_mode(), flags_.outer_language_mode()));
+    flags.set_is_eager(flags_.is_eager());
+    if (!flags_.allow_lazy_compile()) {
+      flags.set_allow_lazy_parsing(false);
+      flags.set_allow_lazy_compile(false);
+    }
+    flags.set_produce_compile_hints(flags_.produce_compile_hints());
+    flags.set_compile_hints_magic_enabled(flags_.compile_hints_magic_enabled());
+    flags.set_compile_hints_per_function_magic_enabled(
+        flags_.compile_hints_per_function_magic_enabled());
+
+    // Omit compile_hint_callback_ / compile_hint_callback_data_: StartStreaming
+    // does not guarantee the user data outlives Run() or supports main-thread
+    // invocation.
+    DirectHandle<SharedFunctionInfo> compiled;
+    if (!CompileScriptOnMainThread(flags, source, script_details,
+                                   NOT_NATIVES_CODE, nullptr, isolate, script,
+                                   &is_compiled_scope)
+             .ToHandle(&compiled)) {
+      return kNullMaybeHandle;
+    }
+    return handle(*compiled, isolate);
+  }
+
   FinalizeUnoptimizedScriptCompilation(isolate, script, flags_, &compile_state_,
                                        finalize_unoptimized_compilation_data_);
 
+  DCHECK(is_compiled_scope.is_compiled());
+  DCHECK(result->HasScopeInfo());
   return handle(*result, isolate);
 }
 
@@ -4040,8 +4108,8 @@ MaybeDirectHandle<SharedFunctionInfo> CompileScriptOnMainThread(
     const ScriptDetails& script_details, NativesFlag natives,
     v8::Extension* extension, Isolate* isolate,
     MaybeHandle<Script> maybe_script, IsCompiledScope* is_compiled_scope,
-    CompileHintCallback compile_hint_callback = nullptr,
-    void* compile_hint_callback_data = nullptr) {
+    CompileHintCallback compile_hint_callback,
+    void* compile_hint_callback_data) {
   NestedTimedHistogramScope main_thread_timer(
       isolate->counters()->compile_script_main_thread());
   NestedTimedHistogramScope main_thread_script_type_timer(
@@ -4328,10 +4396,21 @@ MaybeDirectHandle<SharedFunctionInfo> GetSharedFunctionInfoForScriptImpl(
           consuming_code_cache_succeeded = true;
           // Promote to per-isolate compilation cache.
           compilation_cache->PutScript(source, language_mode, result);
+        } else {
+          // The deserialized (or merged) top-level SFI is uncompiled (e.g. a
+          // flushed code cache or an incomplete concurrent compilation). Reuse
+          // its Script on the normal main-thread compile fallback below so any
+          // deserialized/merged inner functions are kept (note that the testing
+          // flag `--stress-background-compile` intentionally runs a fresh
+          // background compile instead).
+          maybe_script = handle(Cast<Script>(result->script()), isolate);
+          maybe_result = {};
         }
       }
       if (!consuming_code_cache_succeeded) {
-        // Deserializer failed. Fall through to compile.
+        // Code cache could not supply a compiled top-level function. Fall
+        // through to compile on the main thread, reusing `maybe_script` so any
+        // deserialized/merged inner functions are kept.
         compile_timer.set_consuming_code_cache_failed();
       }
     }
@@ -4386,6 +4465,9 @@ MaybeDirectHandle<SharedFunctionInfo> GetSharedFunctionInfoForScriptImpl(
     Cast<Script>(result->script())->set_produce_compile_hints(true);
   }
 
+  DCHECK_IMPLIES(!maybe_result.is_null(), is_compiled_scope.is_compiled());
+  DCHECK_IMPLIES(!maybe_result.is_null(),
+                 maybe_result.ToHandleChecked()->HasScopeInfo());
   return maybe_result;
 }
 
@@ -4514,10 +4596,14 @@ MaybeDirectHandle<JSFunction> Compiler::GetWrappedFunction(
         consuming_code_cache_succeeded = true;
         // Promote to per-isolate compilation cache.
         compilation_cache->PutScript(source, language_mode, result);
+      } else {
+        result = {};
+        maybe_result = {};
       }
     }
     if (!consuming_code_cache_succeeded) {
-      // Deserializer failed. Fall through to compile.
+      // Code cache could not supply a compiled function. Fall through to
+      // compile.
       compile_timer.set_consuming_code_cache_failed();
     }
   }
@@ -4664,6 +4750,8 @@ Compiler::GetSharedFunctionInfoForStreamedScript(
       // (including the persistent handles owned by its IsCompiledScope) are
       // released.
       *is_compiled_scope = result->is_compiled_scope(isolate);
+      DCHECK(is_compiled_scope->is_compiled());
+      DCHECK(result->HasScopeInfo());
 
       if (task->flags().produce_compile_hints()) {
         Cast<Script>(result->script())->set_produce_compile_hints(true);
