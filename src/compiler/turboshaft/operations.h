@@ -9061,8 +9061,6 @@ struct Simd128BinopOp : FixedArityOperationT<2, Simd128BinopOp> {
       case Kind::kF32x4Mul:
 
       case Kind::kS128Xor:
-
-      case Kind::kI32x4AddPairwise:
         return true;
       default:
         return false;
