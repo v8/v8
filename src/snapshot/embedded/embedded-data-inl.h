@@ -42,16 +42,6 @@ Address EmbeddedData::MetadataStartOf(Builtin builtin) const {
   return reinterpret_cast<Address>(result);
 }
 
-Address EmbeddedData::InstructionStartOfBytecodeHandlers() const {
-  return InstructionStartOf(Builtin::kFirstBytecodeHandler);
-}
-
-Address EmbeddedData::InstructionEndOfBytecodeHandlers() const {
-  static_assert(Builtins::kBytecodeHandlersAreSortedLast);
-  // Note this also includes trailing padding, but that's fine for our purposes.
-  return reinterpret_cast<Address>(code_ + code_size_);
-}
-
 uint32_t EmbeddedData::PaddedInstructionSizeOf(Builtin builtin) const {
   uint32_t size = InstructionSizeOf(builtin);
   CHECK_NE(size, 0);

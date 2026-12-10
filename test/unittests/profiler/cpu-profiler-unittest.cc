@@ -5411,7 +5411,7 @@ TEST_F(CpuProfilerTest, UnalignedFramePointer) {
     const Address unaligned_sp = sp + 1;
     const EmbeddedData embedded_data = EmbeddedData::FromBlob(isolate);
     const Address bytecode_handler_pc =
-        embedded_data.InstructionStartOfBytecodeHandlers();
+        embedded_data.InstructionStartOf(Builtin::kFirstBytecodeHandler);
     const Address interp_entry_pc =
         embedded_data.InstructionStartOf(Builtin::kInterpreterEnterAtBytecode);
     base::WriteUnalignedValue<Address>(unaligned_sp, interp_entry_pc);
@@ -5860,7 +5860,7 @@ TEST_F(CpuProfilerTest, WasmSecondaryStackSampleBounds) {
 
     const EmbeddedData embedded_data = EmbeddedData::FromBlob(isolate);
     const Address bytecode_handler_pc =
-        embedded_data.InstructionStartOfBytecodeHandlers() + 16;
+        embedded_data.InstructionStartOf(Builtin::kFirstBytecodeHandler) + 16;
     const Address interp_entry_pc =
         embedded_data.InstructionStartOf(Builtin::kInterpreterEntryTrampoline);
     const Address partial_sp = low_stack->limit();

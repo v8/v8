@@ -525,9 +525,9 @@ std::optional<bool> IsInterpreterFramePc(Isolate* isolate, Address pc,
 
 bool StackFrameIteratorForProfiler::IsNoFrameBytecodeHandlerPc(
     Isolate* isolate, Address pc, Address fp) const {
-  EmbeddedData d = EmbeddedData::FromBlob(isolate);
-  if (pc < d.InstructionStartOfBytecodeHandlers() ||
-      pc >= d.InstructionEndOfBytecodeHandlers()) {
+  Builtin builtin = OffHeapInstructionStream::TryLookupCode(isolate, pc);
+  if (!Builtins::IsBuiltinId(builtin) ||
+      builtin < Builtin::kFirstBytecodeHandler) {
     return false;
   }
 

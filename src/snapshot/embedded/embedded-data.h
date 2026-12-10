@@ -140,8 +140,6 @@ class EmbeddedData final {
   inline Address InstructionStartOf(Builtin builtin) const;
   inline Address InstructionEndOf(Builtin builtin) const;
   inline uint32_t InstructionSizeOf(Builtin builtin) const;
-  inline Address InstructionStartOfBytecodeHandlers() const;
-  inline Address InstructionEndOfBytecodeHandlers() const;
   inline Address MetadataStartOf(Builtin builtin) const;
 
   uint32_t AddressForHashing(Address addr) {
