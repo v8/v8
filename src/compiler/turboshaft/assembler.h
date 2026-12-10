@@ -5573,8 +5573,8 @@ class AssemblerOpInterface : public Next {
   }
 
   V<turboshaft::Tuple<Object, WordPtr, Word32>> StringPrepareForGetCodeUnit(
-      V<Object> string) {
-    return ReduceIfReachableStringPrepareForGetCodeUnit(string);
+      V<Object> string, SharedFlag shared_base) {
+    return ReduceIfReachableStringPrepareForGetCodeUnit(string, shared_base);
   }
 
   V<Object> LoadWasmTypeInfo(V<Map> map) {

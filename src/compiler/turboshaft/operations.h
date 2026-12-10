@@ -8824,13 +8824,16 @@ struct StringAsWtf16Op : FixedArityOperationT<1, StringAsWtf16Op> {
 // offset and the character width shift.
 struct StringPrepareForGetCodeUnitOp
     : FixedArityOperationT<1, StringPrepareForGetCodeUnitOp> {
+  SharedFlag shared_base;  // Currently only used for TSAN.
+
   static constexpr OpEffects effects =
       OpEffects()
           // This should not float above a protective null/length check.
           .CanDependOnChecks()
           .CanReadMemory();
 
-  explicit StringPrepareForGetCodeUnitOp(V<Object> string) : Base(string) {}
+  StringPrepareForGetCodeUnitOp(V<Object> string, SharedFlag shared_base)
+      : Base(string), shared_base(shared_base) {}
 
   OpIndex string() const { return input(0); }
 
@@ -8845,7 +8848,7 @@ struct StringPrepareForGetCodeUnitOp
     return MaybeRepVector<RegisterRepresentation::Tagged()>();
   }
 
-  auto options() const { return std::tuple{}; }
+  auto options() const { return std::tuple{shared_base}; }
 };
 
 #endif  // V8_ENABLE_WEBASSEMBLY

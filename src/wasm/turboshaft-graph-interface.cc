@@ -1980,7 +1980,7 @@ class TurboshaftGraphBuildingInterface
                             GetExternalArrayType(op_type));
   }
 
-  // Adds a wasm type annotation to the graph and replaces any extern type with
+  // Adds a wasm type annotation to the graph and replaces `kWasmRefExtern` with
   // the extern string type.
   template <typename T>
   V<T> AnnotateAsString(V<T> value, wasm::ValueType type) {
@@ -1988,7 +1988,8 @@ class TurboshaftGraphBuildingInterface
            type.is_reference_to(GenericKind::kExternString) ||
            type.is_reference_to(GenericKind::kExtern));
     if (type.is_reference_to(GenericKind::kExtern)) {
-      type = ValueType::RefMaybeNull(kWasmRefExternString, type.nullability());
+      DCHECK_EQ(type, kWasmRefExtern);
+      type = kWasmRefExternString;
     }
     return __ AnnotateWasmType(value, type);
   }
@@ -2259,18 +2260,26 @@ class TurboshaftGraphBuildingInterface
       case WKI::kStringCharCodeAt:
       case WKI::kStringCharCodeAtShared: {
         V<String> string = ExternRefToString(args[0]);
-        V<String> view = __ StringAsWtf16(string);
+        SharedFlag is_shared{imported_op == WKI::kStringCharCodeAtShared};
+        // We do not have to flatten a shared string; shared strings are always
+        // flat.
+        V<String> view = is_shared ? string : __ StringAsWtf16(string);
         // TODO(14108): Annotate `view`'s type.
-        result = GetCodeUnitImpl(decoder, view, args[1].get<Word32>());
+        result =
+            GetCodeUnitImpl(decoder, view, args[1].get<Word32>(), is_shared);
         decoder->detected_->add_imported_strings();
         break;
       }
       case WKI::kStringCodePointAt:
       case WKI::kStringCodePointAtShared: {
         V<String> string = ExternRefToString(args[0]);
-        V<String> view = __ StringAsWtf16(string);
+        SharedFlag is_shared{imported_op == WKI::kStringCodePointAtShared};
+        // We do not have to flatten a shared string; shared strings are always
+        // flat.
+        V<String> view = is_shared ? string : __ StringAsWtf16(string);
         // TODO(14108): Annotate `view`'s type.
-        result = StringCodePointAt(decoder, view, args[1].get<Word32>());
+        result =
+            StringCodePointAt(decoder, view, args[1].get<Word32>(), is_shared);
         decoder->detected_->add_imported_strings();
         break;
       }
@@ -2459,7 +2468,7 @@ class TurboshaftGraphBuildingInterface
         V<String> result_value = CallBuiltinThroughJumptable<
             BuiltinCallDescriptor::WasmFloat64ToString>(
             decoder, {args[0].get<Float64>()});
-        result = AnnotateAsString(result_value, returns[0].type);
+        result = AnnotateAsString(result_value, returns[0].type.AsNonNull());
         break;
       }
       case WKI::kIntToString: {
@@ -2467,7 +2476,7 @@ class TurboshaftGraphBuildingInterface
             CallBuiltinThroughJumptable<BuiltinCallDescriptor::WasmIntToString>(
                 decoder, {args[0].get<Word32>(), args[1].op},
                 check_for_exception);
-        result = AnnotateAsString(result_value, returns[0].type);
+        result = AnnotateAsString(result_value, returns[0].type.AsNonNull());
         break;
       }
       case WKI::kParseFloat: {
@@ -6323,8 +6332,8 @@ class TurboshaftGraphBuildingInterface
   }
 
   V<Word32> GetCodeUnitImpl(FullDecoder* decoder, V<String> string,
-                            V<Word32> offset) {
-    auto prepare = __ StringPrepareForGetCodeUnit(string);
+                            V<Word32> offset, SharedFlag shared_base) {
+    auto prepare = __ StringPrepareForGetCodeUnit(string, shared_base);
     V<Object> base = __ template Projection<0>(prepare);
     V<WordPtr> base_offset = __ template Projection<1>(prepare);
     V<Word32> charwidth_shift = __ template Projection<2>(prepare);
@@ -6381,13 +6390,13 @@ class TurboshaftGraphBuildingInterface
 
   void StringViewWtf16GetCodeUnit(FullDecoder* decoder, const Value& view,
                                   const Value& pos, Value* result) {
-    result->op =
-        GetCodeUnitImpl(decoder, NullCheck<String>(view), pos.get<Word32>());
+    result->op = GetCodeUnitImpl(decoder, NullCheck<String>(view),
+                                 pos.get<Word32>(), SharedFlag{false});
   }
 
   V<Word32> StringCodePointAt(FullDecoder* decoder, V<String> string,
-                              V<Word32> offset) {
-    auto prepare = __ StringPrepareForGetCodeUnit(string);
+                              V<Word32> offset, SharedFlag shared_base) {
+    auto prepare = __ StringPrepareForGetCodeUnit(string, shared_base);
     V<Object> base = __ template Projection<0>(prepare);
     V<WordPtr> base_offset = __ template Projection<1>(prepare);
     V<Word32> charwidth_shift = __ template Projection<2>(prepare);

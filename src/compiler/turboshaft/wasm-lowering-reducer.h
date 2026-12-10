@@ -688,7 +688,8 @@ class WasmLoweringReducer : public Next {
     return result;
   }
 
-  OpIndex REDUCE(StringPrepareForGetCodeUnit)(V<Object> original_string) {
+  OpIndex REDUCE(StringPrepareForGetCodeUnit)(V<Object> original_string,
+                                              SharedFlag shared_base) {
     LoopLabel<Object /*string*/, Word32 /*instance type*/, Word32 /*offset*/>
         dispatch(&Asm());
     Label<Object /*string*/, Word32 /*instance type*/, Word32 /*offset*/>
@@ -708,7 +709,7 @@ class WasmLoweringReducer : public Next {
         done(&Asm());
 
     V<Word32> original_type =
-        __ LoadInstanceTypeField(__ LoadMapField(original_string));
+        __ LoadInstanceTypeField(__ LoadMapField(original_string, shared_base));
     GOTO(dispatch, original_string, original_type, 0);
 
     BIND_LOOP(dispatch, string, instance_type, offset) {
@@ -736,23 +737,26 @@ class WasmLoweringReducer : public Next {
                       string, AccessBuilder::ForSlicedStringOffset())));
       V<Object> parent = __ template LoadField<Object>(
           string, AccessBuilder::ForSlicedStringParent());
-      V<Word32> parent_type = __ LoadInstanceTypeField(__ LoadMapField(parent));
+      V<Word32> parent_type =
+          __ LoadInstanceTypeField(__ LoadMapField(parent, shared_base));
       GOTO(dispatch, parent, parent_type, new_offset);
 
       // Thin string.
       BIND(thin_string);
       V<Object> actual = __ template LoadField<Object>(
           string, AccessBuilder::ForThinStringActual());
-      V<Word32> actual_type = __ LoadInstanceTypeField(__ LoadMapField(actual));
+      V<Word32> actual_type =
+          __ LoadInstanceTypeField(__ LoadMapField(actual, shared_base));
       // ThinStrings always reference (internalized) direct strings.
       GOTO(direct_string, actual, actual_type, offset);
 
-      // Flat cons string. (Non-flat cons strings are ruled out by
-      // string.as_wtf16.)
+      // Flat cons string. (Non-flat, non-shared cons strings are ruled out by
+      // string.as_wtf16. Shared strings are always flat and direct.)
       BIND(cons_string);
       V<Object> first = __ template LoadField<Object>(
           string, AccessBuilder::ForConsStringFirst());
-      V<Word32> first_type = __ LoadInstanceTypeField(__ LoadMapField(first));
+      V<Word32> first_type =
+          __ LoadInstanceTypeField(__ LoadMapField(first, shared_base));
       GOTO(dispatch, first, first_type, offset);
     }
     {
@@ -887,6 +891,7 @@ class WasmLoweringReducer : public Next {
       // Null checks performed by any other type check need control flow. We can
       // skip the null check if success is determined by a Smi check.
       if (config.from.is_nullable() && config.to != wasm::kWasmRefI31 &&
+          config.to != wasm::kWasmSharedRefI31 &&
           !(only_needs_not_smi_check && config.to.is_nullable())) {
         const int kResult = config.to.is_nullable() ? 1 : 0;
         GOTO_IF(UNLIKELY(__ IsNull(object, config.from)), end_label, kResult);
@@ -913,8 +918,9 @@ class WasmLoweringReducer : public Next {
         // TODO(jkummerow): Here and elsewhere in this file, use
         // {LoadImmutableMapField} whenever the input is guaranteed to be a
         // Wasm object (i.e. not a string).
-        RejectNonWasmObject(__ LoadMapField(V<HeapObject>::Cast(object)),
-                            end_label);
+        RejectNonWasmObject(
+            __ LoadMapField(V<HeapObject>::Cast(object), shared_base),
+            end_label);
         GOTO(end_label, 1);
         break;
       }
@@ -996,6 +1002,7 @@ class WasmLoweringReducer : public Next {
       // Null checks performed by any other type cast can only be skipped if
       // a Smi check is the only operation we'll need.
       if (config.from.is_nullable() && config.to != wasm::kWasmRefI31 &&
+          config.to != wasm::kWasmSharedRefI31 &&
           !(only_needs_not_smi_check && config.to.is_nullable())) {
         V<Word32> is_null = __ IsNull(object, config.from);
         if (config.to.is_nullable()) {
