@@ -31,6 +31,7 @@
 #include "src/objects/swiss-name-dictionary-inl.h"
 #include "src/objects/templates.h"
 #include "src/roots/roots-inl.h"
+#include "src/sandbox/check.h"
 
 #if V8_ENABLE_WEBASSEMBLY
 #include "src/wasm/value-type.h"
@@ -88,6 +89,27 @@ bool HasFieldRepresentationDependenciesOnMap(
   return false;
 }
 #endif
+
+FieldIndex FieldIndexForDetails(MapRef map, PropertyDetails details) {
+  bool const is_js_object_map = map.IsJSObjectMap();
+  SBXCHECK(is_js_object_map);
+  int const offset = details.field_offset() * kTaggedSize;
+  int first_inobject_offset = 0;
+  if (details.is_in_object()) {
+    first_inobject_offset = map.GetInObjectPropertyOffset(0);
+    int const instance_size = map.instance_size();
+    // Reject corrupted in-sandbox descriptors that alias C++ header fields or
+    // step outside the snapshotted JSObject bounds.
+    SBXCHECK_GE(offset, first_inobject_offset);
+    SBXCHECK_LT(offset, instance_size);
+    SBXCHECK_LE(first_inobject_offset,
+                JSObject::kMaxFirstInobjectPropertyOffset);
+  } else {
+    SBXCHECK_GE(offset, OFFSET_OF_DATA_START(PropertyArray));
+  }
+  return FieldIndex::ForDetails(details, map.GetInObjectProperties(),
+                                first_inobject_offset);
+}
 
 }  // namespace
 
@@ -703,7 +725,7 @@ PropertyAccessInfo AccessInfoFactory::ComputeDataFieldAccessInfo(
     // here and fall back to use the regular IC logic instead.
     return Invalid();
   }
-  FieldIndex field_index = FieldIndex::ForDetails(*map.object(), details);
+  FieldIndex field_index = FieldIndexForDetails(map, details);
   // Private brands are used when loading private methods, which are stored in a
   // BlockContext, an internal object.
   Type field_type = name.object()->IsPrivateBrand() ? Type::OtherInternal()
@@ -1555,6 +1577,34 @@ PropertyAccessInfo AccessInfoFactory::LookupTransition(
   if (!maybe_transition_map.has_value()) return Invalid();
   MapRef transition_map = maybe_transition_map.value();
 
+  // Validate that {transition_map} is a compatible transition from {map}.
+  // Live instance sizes must match under MapUpdaterGuardIfNeeded and can only
+  // shrink via slack tracking (snapshotted sizes may differ across concurrent
+  // slack tracking).
+  bool const map_is_js_object = map.IsJSObjectMap();
+  bool const transition_is_js_object = transition_map.IsJSObjectMap();
+  SBXCHECK(map_is_js_object);
+  SBXCHECK(transition_is_js_object);
+  InstanceType const map_instance_type = map.instance_type();
+  InstanceType const transition_instance_type = transition_map.instance_type();
+  SBXCHECK_EQ(transition_instance_type, map_instance_type);
+  uint8_t const map_inobject_start = map.GetInObjectPropertiesStartInWords();
+  uint8_t const transition_inobject_start =
+      transition_map.GetInObjectPropertiesStartInWords();
+  SBXCHECK_EQ(transition_inobject_start, map_inobject_start);
+  int const live_instance_size = map.object()->instance_size(kAcquireLoad);
+  int const transition_live_instance_size =
+      transition_map.object()->instance_size(kAcquireLoad);
+  int const map_instance_size = map.instance_size();
+  int const transition_instance_size = transition_map.instance_size();
+  SBXCHECK_EQ(transition_live_instance_size, live_instance_size);
+  SBXCHECK_LE(live_instance_size, map_instance_size);
+  SBXCHECK_LE(live_instance_size, transition_instance_size);
+  Tagged<Object> const transition_back_pointer =
+      transition_map.object()->constructor_or_back_pointer(kRelaxedLoad);
+  Tagged<Map> const expected_back_pointer = *map.object();
+  SBXCHECK_EQ(transition_back_pointer, expected_back_pointer);
+
   InternalIndex const number = transition_map.object()->LastAdded();
   DirectHandle<DescriptorArray> descriptors =
       transition_map.instance_descriptors(broker()).object();
@@ -1569,8 +1619,10 @@ PropertyAccessInfo AccessInfoFactory::LookupTransition(
   Representation details_representation = details.representation();
   if (details_representation.IsNone()) return Invalid();
 
-  FieldIndex field_index =
-      FieldIndex::ForDetails(*transition_map.object(), details);
+  FieldIndex field_index = FieldIndexForDetails(transition_map, details);
+  if (field_index.is_inobject()) {
+    SBXCHECK_LT(field_index.offset(), live_instance_size);
+  }
   Type field_type = Type::NonInternal();
   OptionalMapRef field_map;
 

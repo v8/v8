@@ -21,6 +21,7 @@
 #include "src/objects/object-conversions-inl.h"
 #include "src/objects/objects-inl.h"
 #include "src/sandbox/bounded-size-inl.h"
+#include "src/sandbox/check.h"
 
 #ifdef ENABLE_SLOW_DCHECKS
 #include <algorithm>
@@ -1106,6 +1107,11 @@ MapData::MapData(JSHeapBroker* broker, ObjectData** storage,
   bit_field3_ = object->relaxed_bit_field3();
   is_abandoned_prototype_map_ = object->is_abandoned_prototype_map();
   if (InstanceTypeChecker::IsJSObject(instance_type_)) {
+    int const header_size = JSObject::GetHeaderSize(instance_type_);
+    int const inobject_start_offset =
+        inobject_properties_start_or_constructor_function_index_ * kTaggedSize;
+    SBXCHECK_LE(header_size, inobject_start_offset);
+    SBXCHECK_LE(inobject_start_offset, instance_size_);
     unused_property_fields_ = object->UnusedPropertyFields();
     in_object_properties_ =
         (instance_size_ >> kTaggedSizeLog2) -
