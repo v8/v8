@@ -2456,9 +2456,12 @@ std::pair<size_t, size_t> MarkCompactCollector::ProcessMarkingWorklist(
       break;
     }
   }
-  if (bytes_processed > 0) {
+  if (objects_processed > 0) {
     live_bytes_cache.FlushAndClear(isolate);
   }
+#ifdef DEBUG
+  live_bytes_cache.AssertEmpty();
+#endif  // DEBUG
   return std::make_pair(bytes_processed, objects_processed);
 }
 

@@ -667,9 +667,10 @@ size_t MarkingVisitorBase<ConcreteVisitor>::VisitFixedArrayWithProgressTracker(
     VisitPointers(object,
                   Cast<HeapObject>(object)->RawField(static_cast<int>(start)),
                   Cast<HeapObject>(object)->RawField(static_cast<int>(end)));
+    return end - start;
   }
 
-  return end - start;
+  return 0;
 }
 
 template <typename ConcreteVisitor>
