@@ -204,33 +204,6 @@ void LiveRange::set_assigned_register(int reg) {
   next_start_ = LifetimePosition::Invalid();
 }
 
-void LiveRange::AttachToNext(Zone* zone) {
-  DCHECK_NOT_NULL(next_);
-  DCHECK(!IsInUnhandledQueue());
-  DCHECK(!next_->IsInUnhandledQueue());
-
-  // Update cache for `TopLevelLiveRange::GetChildCovers()`.
-  auto& children = TopLevel()->children_;
-  children.erase(std::lower_bound(children.begin(), children.end(), next_,
-                                  LiveRangeOrdering()));
-
-  // Merge use intervals.
-  intervals_.Append(zone, next_->intervals_);
-  // `start_` doesn't change.
-  end_ = next_->end_;
-
-  // Merge use positions.
-  CHECK_EQ(positions_span_.end(), next_->positions_span_.begin());
-  positions_span_ =
-      base::VectorOf(positions_span_.begin(),
-                     positions_span_.size() + next_->positions_span_.size());
-
-  // Join linked lists of live ranges.
-  LiveRange* old_next = next_;
-  next_ = next_->next_;
-  old_next->next_ = nullptr;
-}
-
 void LiveRange::Unspill() {
   DCHECK(spilled());
   DCHECK(!HasRegisterAssigned());
@@ -2997,23 +2970,6 @@ void LinearScanAllocator::MaybeSpillPreviousRanges(LiveRange* begin_range,
   }
 }
 
-void LinearScanAllocator::MaybeUndoPreviousSplit(LiveRange* range) {
-  if (range->next() != nullptr && range->next()->ShouldRecombine()) {
-    LiveRange* to_remove = range->next();
-    TRACE("Recombining %d:%d with %d\n", range->TopLevel()->vreg(),
-          range->relative_id(), to_remove->relative_id());
-
-    // Remove the range from unhandled, as attaching it will change its
-    // state and hence ordering in the unhandled set.
-    unhandled_live_ranges().erase(to_remove);
-
-    range->AttachToNext(allocation_zone());
-  } else if (range->next() != nullptr) {
-    TRACE("No recombine for %d:%d to %d\n", range->TopLevel()->vreg(),
-          range->relative_id(), range->next()->relative_id());
-  }
-}
-
 void LinearScanAllocator::SpillNotLiveRanges(RangeRegisterSmallMap& to_be_live,
                                              LifetimePosition position) {
   for (auto it = active_live_ranges().begin();
@@ -3034,10 +2990,6 @@ void LinearScanAllocator::SpillNotLiveRanges(RangeRegisterSmallMap& to_be_live,
                            toplevel->representation()));
         ++it;
       } else {
-        // When spilling a previously spilled/reloaded range, we add back the
-        // tail that we might have split off when we reloaded/spilled it
-        // previously. Otherwise we might keep generating small split-offs.
-        MaybeUndoPreviousSplit(active_range);
         TRACE("Putting back %d:%d\n", toplevel->vreg(),
               active_range->relative_id());
         LiveRange* split = SplitRangeAt(active_range, position);
@@ -3063,9 +3015,6 @@ void LinearScanAllocator::SpillNotLiveRanges(RangeRegisterSmallMap& to_be_live,
             LiveRange* third_part = SplitRangeAt(split, revisit_at);
             DCHECK_NE(split, third_part);
             Spill(split);
-            TRACE("Marking %d:%d to recombine\n", toplevel->vreg(),
-                  third_part->relative_id());
-            third_part->SetRecombine();
             AddToUnhandled(third_part);
           } else {
             AddToUnhandled(split);
@@ -3100,59 +3049,8 @@ void LinearScanAllocator::SpillNotLiveRanges(RangeRegisterSmallMap& to_be_live,
   }
 }
 
-LiveRange* LinearScanAllocator::AssignRegisterOnReload(LiveRange* range,
-                                                       int reg) {
-  // We know the register is currently free but it might be in
-  // use by a currently inactive range. So we might not be able
-  // to reload for the full distance. In such case, split here.
-  // TODO(herhut):
-  // It might be better if we could use the normal unhandled queue and
-  // give reloading registers pecedence. That way we would compute the
-  // intersection for the entire future.
-  LifetimePosition new_end = range->End();
-  for (int cur_reg = 0; cur_reg < num_registers(); ++cur_reg) {
-    if ((kFPAliasing != AliasingKind::kCombine || !check_fp_aliasing()) &&
-        cur_reg != reg) {
-      continue;
-    }
-    SlowDCheckInactiveLiveRangesIsSorted(cur_reg);
-    for (LiveRange* cur_inactive : inactive_live_ranges(cur_reg)) {
-      if (kFPAliasing == AliasingKind::kCombine && check_fp_aliasing() &&
-          !data()->config()->AreAliases(cur_inactive->representation(), cur_reg,
-                                        range->representation(), reg)) {
-        continue;
-      }
-      if (new_end <= cur_inactive->NextStart()) {
-        // Inactive ranges are sorted by their next start, so the remaining
-        // ranges cannot contribute to new_end.
-        break;
-      }
-      auto next_intersection = cur_inactive->FirstIntersection(range);
-      if (!next_intersection.IsValid()) continue;
-      new_end = std::min(new_end, next_intersection);
-    }
-  }
-  if (new_end != range->End()) {
-    TRACE("Found new end for %d:%d at %d\n", range->TopLevel()->vreg(),
-          range->relative_id(), new_end.value());
-    // Shift the split position to the last gap position. This is to ensure that
-    // if a connecting move is needed, that move coincides with the start of the
-    // range that it defines.
-    new_end = new_end.RoundDownToGap();
-    DCHECK_GT(new_end, range->Start());
-    LiveRange* tail = SplitRangeAt(range, new_end);
-    AddToUnhandled(tail);
-  }
-  SetLiveRangeAssignedRegister(range, reg);
-  return range;
-}
-
 void LinearScanAllocator::ReloadLiveRanges(
     RangeRegisterSmallMap const& to_be_live, LifetimePosition position) {
-  // Assumption: All ranges in {to_be_live} are currently spilled and there are
-  // no conflicting registers in the active ranges.
-  // The former is ensured by SpillNotLiveRanges, the latter is by construction
-  // of the to_be_live set.
   for (auto [range, reg] : to_be_live) {
     LiveRange* to_resurrect = range->GetChildCovers(position);
     if (to_resurrect == nullptr) {
@@ -3160,57 +3058,39 @@ void LinearScanAllocator::ReloadLiveRanges(
       // not live in this block. Either there is a lifetime gap or the range
       // died.
       TRACE("No candidate for %d at %d\n", range->vreg(), position.value());
-    } else {
-      // We might be resurrecting a range that we spilled until its next use
-      // before. In such cases, we have to unsplit it before processing as
-      // otherwise we might get register changes from one range to the other
-      // in the middle of blocks.
-      // If there is a gap between this range and the next, we can just keep
-      // it as a register change won't hurt.
-      MaybeUndoPreviousSplit(to_resurrect);
-      if (to_resurrect->Start() == position) {
-        // This range already starts at this block. It might have been spilled,
-        // so we have to unspill it. Otherwise, it is already in the unhandled
-        // queue waiting for processing.
-        DCHECK(!to_resurrect->HasRegisterAssigned());
-        TRACE("Reload %d:%d starting at %d itself\n", range->vreg(),
-              to_resurrect->relative_id(), position.value());
-        if (to_resurrect->spilled()) {
-          to_resurrect->Unspill();
-          to_resurrect->set_controlflow_hint(reg);
-          AddToUnhandled(to_resurrect);
-        } else {
-          // Assign the preassigned register if we know. Otherwise, nothing to
-          // do as already in unhandeled.
-          if (reg != kUnassignedRegister) {
-            unhandled_live_ranges().erase(to_resurrect);
-            // We know that there is no conflict with active ranges, so just
-            // assign the register to the range.
-            to_resurrect = AssignRegisterOnReload(to_resurrect, reg);
-            AddToActive(to_resurrect);
-          }
-        }
-      } else {
-        // This range was spilled before. We have to split it and schedule the
-        // second part for allocation (or assign the register if we know).
-        DCHECK(to_resurrect->spilled());
-        LiveRange* split = SplitRangeAt(to_resurrect, position);
-        TRACE("Reload %d:%d starting at %d as %d\n", range->vreg(),
-              to_resurrect->relative_id(), split->Start().value(),
-              split->relative_id());
-        DCHECK_NE(split, to_resurrect);
-        if (reg != kUnassignedRegister) {
-          // We know that there is no conflict with active ranges, so just
-          // assign the register to the range.
-          split = AssignRegisterOnReload(split, reg);
-          AddToActive(split);
-        } else {
-          // Let normal register assignment find a suitable register.
-          split->set_controlflow_hint(reg);
-          AddToUnhandled(split);
-        }
-      }
+      continue;
     }
+
+    if (to_resurrect->Start() == position) {
+      // This range already starts at this block. It might have been spilled,
+      // so we have to unspill it. Otherwise, it is already in the unhandled
+      // queue waiting for processing.
+      DCHECK(!to_resurrect->HasRegisterAssigned());
+      TRACE("Reload %d:%d starting at %d itself\n", range->vreg(),
+            to_resurrect->relative_id(), position.value());
+      if (to_resurrect->spilled()) {
+        to_resurrect->Unspill();
+      } else {
+        DCHECK(to_resurrect->IsInUnhandledQueue());
+        if (to_resurrect->controlflow_hint() == reg) continue;
+        // Erase before mutating `controlflow_hint`, which affects priority
+        // queue order.
+        unhandled_live_ranges().erase(to_resurrect);
+      }
+    } else {
+      // This range was spilled before. Split it and schedule the second part
+      // for allocation.
+      DCHECK(to_resurrect->spilled());
+      LiveRange* split = SplitRangeAt(to_resurrect, position);
+      TRACE("Reload %d:%d starting at %d as %d\n", range->vreg(),
+            to_resurrect->relative_id(), split->Start().value(),
+            split->relative_id());
+      DCHECK_NE(split, to_resurrect);
+      to_resurrect = split;
+    }
+
+    to_resurrect->set_controlflow_hint(reg);
+    AddToUnhandled(to_resurrect);
   }
 }
 
@@ -4259,12 +4139,23 @@ bool LinearScanAllocator::TryAllocateFreeReg(
     LiveRange* current, base::Vector<const LifetimePosition> free_until_pos) {
   // Compute register hint, if such exists.
   int hint_reg = kUnassignedRegister;
-  current->RegisterFromControlFlow(&hint_reg) ||
-      current->RegisterFromFirstHint(&hint_reg) ||
-      current->RegisterFromBundle(&hint_reg);
+  const bool from_control_flow = current->RegisterFromControlFlow(&hint_reg);
+  if (!from_control_flow) {
+    current->RegisterFromFirstHint(&hint_reg) ||
+        current->RegisterFromBundle(&hint_reg);
+  }
 
-  int reg =
-      PickRegisterThatIsAvailableLongest(current, hint_reg, free_until_pos);
+  // Prefer a control-flow hint even if it becomes blocked before
+  // current->End(), as long as it stays free past the next gap, so reloaded
+  // ranges keep their predecessor register instead of emitting a block-boundary
+  // move.
+  int reg;
+  if (from_control_flow &&
+      free_until_pos[hint_reg].RoundDownToGap() > current->Start()) {
+    reg = hint_reg;
+  } else {
+    reg = PickRegisterThatIsAvailableLongest(current, hint_reg, free_until_pos);
+  }
 
   LifetimePosition pos = free_until_pos[reg];
 

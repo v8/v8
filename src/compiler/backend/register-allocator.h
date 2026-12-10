@@ -787,10 +787,6 @@ class V8_EXPORT_PRIVATE LiveRange : public NON_EXPORTED_BASE(ZoneObject) {
     return assigned_register() != kUnassignedRegister;
   }
   void set_assigned_register(int reg);
-
-  bool ShouldRecombine() const { return RecombineField::decode(bits_); }
-
-  void SetRecombine() { bits_ = RecombineField::update(bits_, true); }
   void set_controlflow_hint(int reg) {
     DCHECK(!IsInUnhandledQueue());
     bits_ = ControlFlowRegisterHint::update(bits_, reg);
@@ -807,7 +803,6 @@ class V8_EXPORT_PRIVATE LiveRange : public NON_EXPORTED_BASE(ZoneObject) {
     return false;
   }
   bool spilled() const { return SpilledField::decode(bits_); }
-  void AttachToNext(Zone* zone);
   void Unspill();
   void Spill();
 
@@ -929,11 +924,10 @@ class V8_EXPORT_PRIVATE LiveRange : public NON_EXPORTED_BASE(ZoneObject) {
 
   using RepresentationField = base::BitField<MachineRepresentation, 0, 5>;
   using SpilledField = RepresentationField::Next<bool, 1>;
-  using RecombineField = SpilledField::Next<bool, 1>;
 
   // Padding to put AssignedRegisterField on a byte boundary, could be used for
   // something in the future.
-  using UnusedField = RecombineField::Next<bool, 1>;
+  using UnusedField = SpilledField::Next<uint8_t, 2>;
   using AssignedRegisterField = UnusedField::Next<int32_t, 6>;
   using ControlFlowRegisterHint = AssignedRegisterField::Next<uint8_t, 6>;
 
@@ -955,13 +949,13 @@ class V8_EXPORT_PRIVATE LiveRange : public NON_EXPORTED_BASE(ZoneObject) {
 
   UseIntervalVector intervals_;
   // This is a view into the `positions_` owned by the `TopLevelLiveRange`.
-  // This allows cheap splitting and merging of `LiveRange`s.
+  // This allows cheap splitting of `LiveRange`s.
   base::Vector<UsePosition*> positions_span_;
 
   TopLevelLiveRange* const top_level_;
   // TODO(dlehmann): Remove linked list fully and instead use only the
   // `TopLevelLiveRange::children_` vector. This requires API changes to
-  // `SplitAt` and `AttachToNext`, as they need access to a vector iterator.
+  // `SplitAt`, as it needs access to a vector iterator.
   LiveRange* next_;
 
   // This is used as a cache in `FirstSearchIntervalForPosition`.
@@ -1459,10 +1453,8 @@ class LinearScanAllocator final : public RegisterAllocator {
   void MaybeSpillPreviousRanges(LiveRange* begin_range,
                                 LifetimePosition begin_pos,
                                 LiveRange* end_range);
-  void MaybeUndoPreviousSplit(LiveRange* range);
   void SpillNotLiveRanges(RangeRegisterSmallMap& to_be_live,
                           LifetimePosition position);
-  LiveRange* AssignRegisterOnReload(LiveRange* range, int reg);
   void ReloadLiveRanges(RangeRegisterSmallMap const& to_be_live,
                         LifetimePosition position);
 

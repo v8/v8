@@ -9,9 +9,10 @@
 //
 // Keeps `kLiveValues` i32 locals live across `kAlternations` alternating
 // 3-predecessor spill/reload blocks with their final register uses placed after
-// a long arithmetic tail of `kTailOps` operations. Each spill block splits
-// every active range at its far-future use and inserts the recombinable tail
-// into `unhandled_live_ranges()`; each reload block erases and recombines it.
+// a long arithmetic tail of `kTailOps` operations. Originally each spill block
+// split every active range at its far-future use and inserted a recombinable
+// tail into `unhandled_live_ranges()`, and each reload block erased and
+// recombined it; kept as a stress test for alternating spill/reload chains.
 
 d8.file.execute('test/mjsunit/wasm/wasm-module-builder.js');
 
@@ -78,7 +79,7 @@ function buildModuleBytes() {
   }
 
   // Two predecessors keeping all live values in registers and branching to
-  // every odd block so majority vote reloads and recombines there.
+  // every odd block so majority vote reloads there.
   for (let a = 0; a < 2; a++) {
     body.push(
       kExprLocalGet, 0, kExprI32Const, 2 + a, kExprI32Eq,
