@@ -1483,35 +1483,47 @@ void CodeStubAssembler::CheckObjectComparisonAllowed(TNode<AnyTaggedT> a,
                                                      TNode<AnyTaggedT> b,
                                                      SourceLocation loc) {
   // LINT.IfChange(CheckObjectComparisonAllowed)
+  static_assert(COMPRESS_POINTERS_BOOL);
   Label done(this);
   GotoIf(TaggedIsNotStrongHeapObject(a), &done);
   GotoIf(TaggedIsNotStrongHeapObject(b), &done);
-  TNode<HeapObject> obj_a = UncheckedCast<HeapObject>(a);
-  TNode<HeapObject> obj_b = UncheckedCast<HeapObject>(b);
-  TNode<IntPtrT> metadata_a = BasePageFromMemoryChunk(
-      MemoryChunkFromAddress(BitcastTaggedToWord(obj_a)));
-  TNode<IntPtrT> metadata_b = BasePageFromMemoryChunk(
-      MemoryChunkFromAddress(BitcastTaggedToWord(obj_b)));
-  TNode<Uint32T> metadata_flags_a =
-      UncheckedCast<Uint32T>(Load(MachineType::Uint32(), metadata_a,
-                                  IntPtrConstant(BasePage::FlagsOffset())));
-  TNode<Uint32T> metadata_flags_b =
-      UncheckedCast<Uint32T>(Load(MachineType::Uint32(), metadata_b,
-                                  IntPtrConstant(BasePage::FlagsOffset())));
+  TNode<UintPtrT> addr_a =
+      Unsigned(BitcastTaggedToWord(UncheckedCast<HeapObject>(a)));
+  TNode<UintPtrT> addr_b =
+      Unsigned(BitcastTaggedToWord(UncheckedCast<HeapObject>(b)));
 
-  constexpr uint32_t kExecutableAndTrustedMask =
-      BasePage::IsTrustedField::kMask | BasePage::IsExecutableField::kMask;
+  // Check cage membership via address ranges instead of reading BasePage
+  // metadata (avoiding an atomic isolate check that would invalidate
+  // LateLoadElimination across every TaggedEqual). Both the main pointer
+  // compression cage and trusted cage reserve their full ranges exclusively,
+  // so any object outside both belongs to the external code range.
+  //
   // This check might fail when we try to compare objects in different pointer
   // compression cages (e.g. the one used by code space or trusted space) with
   // each other. The main legitimate case when such "mixed" comparison could
   // happen is comparing two AbstractCode objects. If that's the case one must
   // use SafeEqual().
-  CSA_CHECK_AT(
-      this, loc,
-      Word32Equal(Word32And(metadata_flags_a,
-                            Uint32Constant(kExecutableAndTrustedMask)),
-                  Word32And(metadata_flags_b,
-                            Uint32Constant(kExecutableAndTrustedMask))));
+  TNode<UintPtrT> cage_base =
+      LoadImmutable<UintPtrT>(IsolateField(IsolateFieldId::kCageBase));
+  TNode<BoolT> a_in_main =
+      UintPtrLessThan(UintPtrSub(addr_a, cage_base),
+                      UintPtrConstant(kPtrComprCageReservationSize));
+  TNode<BoolT> b_in_main =
+      UintPtrLessThan(UintPtrSub(addr_b, cage_base),
+                      UintPtrConstant(kPtrComprCageReservationSize));
+  CSA_CHECK_AT(this, loc, Word32Equal(a_in_main, b_in_main));
+#ifdef V8_ENABLE_SANDBOX
+  GotoIf(a_in_main, &done);
+  TNode<UintPtrT> trusted_cage_base =
+      LoadImmutable<UintPtrT>(IsolateField(IsolateFieldId::kTrustedCageBase));
+  TNode<BoolT> a_in_trusted =
+      UintPtrLessThan(UintPtrSub(addr_a, trusted_cage_base),
+                      UintPtrConstant(kMaximalTrustedRangeSize));
+  TNode<BoolT> b_in_trusted =
+      UintPtrLessThan(UintPtrSub(addr_b, trusted_cage_base),
+                      UintPtrConstant(kMaximalTrustedRangeSize));
+  CSA_CHECK_AT(this, loc, Word32Equal(a_in_trusted, b_in_trusted));
+#endif
   Goto(&done);
   Bind(&done);
   // LINT.ThenChange(/src/objects/tagged-impl.cc:CheckObjectComparisonAllowed)
