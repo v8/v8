@@ -1566,6 +1566,10 @@ class DeoptFrame {
   template <typename Function>
   inline void ForEachValue(Function&& f) const;
 
+  template <typename Function>
+  inline DeoptFrame* Clone(Zone* zone, Function&& remap) const;
+  inline DeoptFrame* Clone(Zone* zone) const;
+
  protected:
   DeoptFrame(InterpretedFrameData&& data, DeoptFrame* parent)
       : data_(std::move(data)), parent_(parent) {}

@@ -302,84 +302,6 @@ void UpdateFrameState(
   });
 }
 
-CompactInterpreterFrameState* CloneCompactInterpreterFrameState(
-    const CompactInterpreterFrameState* input_frame_state,
-    const MaglevCompilationUnit& info, Zone* zone) {
-  CompactInterpreterFrameState* new_frame_state =
-      zone->New<CompactInterpreterFrameState>(info,
-                                              input_frame_state->liveness());
-
-  new_frame_state->ForEachValue(
-      info, [&](ValueNode*& entry, interpreter::Register reg) {
-        entry = input_frame_state->GetValueOf(reg, info);
-      });
-
-  return new_frame_state;
-}
-
-InterpretedDeoptFrame* CloneInterpretedFrame(
-    const InterpretedDeoptFrame& input_frame, DeoptFrame* parent, Zone* zone) {
-  CompactInterpreterFrameState* frame_state = CloneCompactInterpreterFrameState(
-      input_frame.frame_state(), input_frame.unit(), zone);
-
-  return zone->New<InterpretedDeoptFrame>(
-      input_frame.unit(), frame_state, input_frame.closure(),
-      input_frame.bytecode_position(), input_frame.source_position(), parent);
-}
-
-InlinedArgumentsDeoptFrame* CloneInlinedArgumentsFrame(
-    const InlinedArgumentsDeoptFrame& input_frame, DeoptFrame* parent,
-    Zone* zone) {
-  return zone->New<InlinedArgumentsDeoptFrame>(
-      input_frame.unit(), input_frame.bytecode_position(),
-      input_frame.closure(), zone->CloneVector(input_frame.arguments()),
-      parent);
-}
-
-ConstructInvokeStubDeoptFrame* CloneConstructInvokeStubFrame(
-    const ConstructInvokeStubDeoptFrame& input_frame, DeoptFrame* parent,
-    Zone* zone) {
-  return zone->New<ConstructInvokeStubDeoptFrame>(
-      input_frame.unit(), input_frame.source_position(), input_frame.receiver(),
-      input_frame.context(), parent);
-}
-
-BuiltinContinuationDeoptFrame* CloneBuiltinContinuationFrame(
-    const BuiltinContinuationDeoptFrame& input_frame, DeoptFrame* parent,
-    Zone* zone) {
-  return zone->New<BuiltinContinuationDeoptFrame>(
-      input_frame.builtin_id(), zone->CloneVector(input_frame.parameters()),
-      input_frame.context(),
-      input_frame.is_javascript() ? input_frame.javascript_target()
-                                  : compiler::OptionalJSFunctionRef(),
-      parent);
-}
-
-// TODO(dmercadier): share the frame cloning helpers with MaglevLoopPeeler
-// (which has CloneDeoptFrame).
-DeoptFrame* DeepClone(const DeoptFrame& input_frame, Zone* zone) {
-  // TODO(dmercadier): we don't really need to clone all DeoptFrames: we just
-  // need to clone the ones that have elided InlinedAllocation inputs.
-  DeoptFrame* parent = nullptr;
-  if (input_frame.parent() != nullptr) {
-    parent = DeepClone(*input_frame.parent(), zone);
-  }
-
-  switch (input_frame.type()) {
-    case DeoptFrame::FrameType::kInterpretedFrame:
-      return CloneInterpretedFrame(input_frame.as_interpreted(), parent, zone);
-    case DeoptFrame::FrameType::kInlinedArgumentsFrame:
-      return CloneInlinedArgumentsFrame(input_frame.as_inlined_arguments(),
-                                        parent, zone);
-    case DeoptFrame::FrameType::kConstructInvokeStubFrame:
-      return CloneConstructInvokeStubFrame(input_frame.as_construct_stub(),
-                                           parent, zone);
-    case DeoptFrame::FrameType::kBuiltinContinuationFrame:
-      return CloneBuiltinContinuationFrame(
-          input_frame.as_builtin_continuation(), parent, zone);
-  }
-}
-
 }  // namespace
 
 void EscapeAnalysis::Run(Graph* graph, MaglevCompilationInfo* compilation_info,
@@ -1535,7 +1457,7 @@ class DeoptFrameUpdater {
   void UpdateEagerDeoptInfo(NodeBase* node) {
     DCHECK(node->properties().has_eager_deopt_info());
     DeoptFrame* new_frame_state =
-        DeepClone(node->eager_deopt_info()->top_frame(), zone());
+        node->eager_deopt_info()->top_frame().Clone(zone());
     node->SetEagerDeoptInfo(zone(), new_frame_state,
                             node->eager_deopt_info()->feedback_to_update());
     UpdateDeoptFrame(new_frame_state);
@@ -1544,7 +1466,7 @@ class DeoptFrameUpdater {
   void UpdateLazyDeoptInfo(NodeBase* node) {
     DCHECK(node->properties().can_lazy_deopt());
     DeoptFrame* new_frame_state =
-        DeepClone(node->lazy_deopt_info()->top_frame(), zone());
+        node->lazy_deopt_info()->top_frame().Clone(zone());
 
     node->SetLazyDeoptInfo(zone(), new_frame_state,
                            node->lazy_deopt_info()->result_location(),

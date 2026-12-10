@@ -57,71 +57,22 @@ ValueNode* RemapAndAddDeoptUse(const ValueMap& vmap, ValueNode* v) {
 // invariant relative to the body we're peeling). Bumps the use-count of
 // every ValueNode referenced by the cloned frame so subsequent dead-node
 // sweeping doesn't drop them.
-DeoptFrame* CloneDeoptFrame(DeoptFrame* src, const ValueMap& vmap, Zone* zone) {
-  if (src == nullptr) return nullptr;
-  DeoptFrame* parent_clone = CloneDeoptFrame(src->parent(), vmap, zone);
-  switch (src->type()) {
-    case DeoptFrame::FrameType::kInterpretedFrame: {
-      auto& f = src->as_interpreted();
-      const MaglevCompilationUnit& info = f.unit();
-      auto* new_fs = zone->New<CompactInterpreterFrameState>(
-          info, f.frame_state()->liveness());
-      new_fs->ForEachValue(
-          info, [&](ValueNode*& dst, interpreter::Register reg) {
-            ValueNode* src_val = f.frame_state()->GetValueOf(reg, info);
-            dst = RemapAndAddDeoptUse(vmap, src_val);
-          });
-      ValueNode* closure = RemapAndAddDeoptUse(vmap, f.closure());
-      return zone->New<InterpretedDeoptFrame>(
-          info, new_fs, closure, f.bytecode_position(), f.source_position(),
-          parent_clone);
-    }
-    case DeoptFrame::FrameType::kInlinedArgumentsFrame: {
-      auto& f = src->as_inlined_arguments();
-      ValueNode* closure = RemapAndAddDeoptUse(vmap, f.closure());
-      ValueNode** args = zone->AllocateArray<ValueNode*>(f.arguments().size());
-      for (size_t i = 0; i < f.arguments().size(); ++i) {
-        args[i] = RemapAndAddDeoptUse(vmap, f.arguments()[i]);
-      }
-      return zone->New<InlinedArgumentsDeoptFrame>(
-          f.unit(), f.bytecode_position(), closure,
-          base::Vector<ValueNode*>(args, f.arguments().size()), parent_clone);
-    }
-    case DeoptFrame::FrameType::kConstructInvokeStubFrame: {
-      auto& f = src->as_construct_stub();
-      return zone->New<ConstructInvokeStubDeoptFrame>(
-          f.unit(), f.source_position(),
-          RemapAndAddDeoptUse(vmap, f.receiver()),
-          RemapAndAddDeoptUse(vmap, f.context()), parent_clone);
-    }
-    case DeoptFrame::FrameType::kBuiltinContinuationFrame: {
-      auto& f = src->as_builtin_continuation();
-      ValueNode** params =
-          zone->AllocateArray<ValueNode*>(f.parameters().size());
-      for (size_t i = 0; i < f.parameters().size(); ++i) {
-        params[i] = RemapAndAddDeoptUse(vmap, f.parameters()[i]);
-      }
-      compiler::OptionalJSFunctionRef js_target;
-      if (f.is_javascript()) js_target = f.javascript_target();
-      return zone->New<BuiltinContinuationDeoptFrame>(
-          f.builtin_id(),
-          base::Vector<ValueNode*>(params, f.parameters().size()),
-          RemapAndAddDeoptUse(vmap, f.context()), js_target, parent_clone);
-    }
-  }
-  UNREACHABLE();
+DeoptFrame* CloneDeoptFrame(const DeoptFrame& src, const ValueMap& vmap,
+                            Zone* zone) {
+  return src.Clone(zone,
+                   [&](ValueNode* v) { return RemapAndAddDeoptUse(vmap, v); });
 }
 
 void RemapClonedDeoptInfo(NodeBase* src, NodeBase* clone, const ValueMap& vmap,
                           Zone* zone) {
   if (clone->properties().has_eager_deopt_info()) {
     DeoptFrame* cloned_top =
-        CloneDeoptFrame(&src->eager_deopt_info()->top_frame(), vmap, zone);
+        CloneDeoptFrame(src->eager_deopt_info()->top_frame(), vmap, zone);
     clone->eager_deopt_info()->set_top_frame(cloned_top);
   }
   if (clone->properties().can_lazy_deopt()) {
     DeoptFrame* cloned_top =
-        CloneDeoptFrame(&src->lazy_deopt_info()->top_frame(), vmap, zone);
+        CloneDeoptFrame(src->lazy_deopt_info()->top_frame(), vmap, zone);
     clone->lazy_deopt_info()->set_top_frame(cloned_top);
   }
 }

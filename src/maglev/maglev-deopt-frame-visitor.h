@@ -53,6 +53,62 @@ inline void DeoptFrame::ForEachValue(Function&& f) const {
   ForEachValueImpl(*this, std::forward<Function>(f));
 }
 
+template <typename Function>
+inline DeoptFrame* DeoptFrame::Clone(Zone* zone, Function&& remap) const {
+  DeoptFrame* parent_clone =
+      parent_ != nullptr ? parent_->Clone(zone, remap) : nullptr;
+  switch (type()) {
+    case FrameType::kInterpretedFrame: {
+      const auto& f = as_interpreted();
+      const MaglevCompilationUnit& unit = f.unit();
+      auto* new_fs = zone->New<CompactInterpreterFrameState>(
+          unit, f.frame_state()->liveness());
+      new_fs->ForEachValue(
+          unit, [&](ValueNode*& dst, interpreter::Register reg) {
+            dst = remap(f.frame_state()->GetValueOf(reg, unit));
+          });
+      return zone->New<InterpretedDeoptFrame>(
+          unit, new_fs, remap(f.closure()), f.bytecode_position(),
+          f.source_position(), parent_clone);
+    }
+    case FrameType::kInlinedArgumentsFrame: {
+      const auto& f = as_inlined_arguments();
+      ValueNode** args = zone->AllocateArray<ValueNode*>(f.arguments().size());
+      for (size_t i = 0; i < f.arguments().size(); ++i) {
+        args[i] = remap(f.arguments()[i]);
+      }
+      return zone->New<InlinedArgumentsDeoptFrame>(
+          f.unit(), f.bytecode_position(), remap(f.closure()),
+          base::Vector<ValueNode*>(args, f.arguments().size()), parent_clone);
+    }
+    case FrameType::kConstructInvokeStubFrame: {
+      const auto& f = as_construct_stub();
+      return zone->New<ConstructInvokeStubDeoptFrame>(
+          f.unit(), f.source_position(), remap(f.receiver()),
+          remap(f.context()), parent_clone);
+    }
+    case FrameType::kBuiltinContinuationFrame: {
+      const auto& f = as_builtin_continuation();
+      ValueNode** params =
+          zone->AllocateArray<ValueNode*>(f.parameters().size());
+      for (size_t i = 0; i < f.parameters().size(); ++i) {
+        params[i] = remap(f.parameters()[i]);
+      }
+      compiler::OptionalJSFunctionRef js_target;
+      if (f.is_javascript()) js_target = f.javascript_target();
+      return zone->New<BuiltinContinuationDeoptFrame>(
+          f.builtin_id(),
+          base::Vector<ValueNode*>(params, f.parameters().size()),
+          remap(f.context()), js_target, parent_clone);
+    }
+  }
+  UNREACHABLE();
+}
+
+inline DeoptFrame* DeoptFrame::Clone(Zone* zone) const {
+  return Clone(zone, [](ValueNode* v) { return v; });
+}
+
 template <typename DeoptInfoT>
 class DeoptInfoVisitor {
  public:
