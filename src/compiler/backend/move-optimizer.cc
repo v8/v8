@@ -182,46 +182,17 @@ void MoveOptimizer::MigrateMoves(Instruction* to, Instruction* from) {
     src_cant_be.InsertOp(move->destination());
   }
 
-  // This set is usually small, e.g., for JetStream2 it has 16 elements or less
-  // in 99.99% of the cases, hence use inline storage and fast linear search.
-  // It is encoded as a `SmallMap` to `Dummy` values, since we don't have an
-  // equivalent `SmallSet` type.
-  struct Dummy {};
-  SmallZoneMap<MoveKey, Dummy, 16> move_candidates(local_zone());
-  // We start with all the moves that don't have conflicting source or
-  // destination operands are eligible for being moved down.
-  for (MoveOperands* move : *from_moves) {
-    if (move->IsRedundant()) continue;
-    if (!dst_cant_be.ContainsOpOrAlias(move->destination())) {
-      MoveKey key = {move->source(), move->destination()};
-      move_candidates.emplace(key, Dummy{});
-    }
-  }
-  if (move_candidates.empty()) return;
-
-  // Stabilize the candidate set.
-  bool changed = false;
-  do {
-    changed = false;
-    for (auto iter = move_candidates.begin(); iter != move_candidates.end();) {
-      auto [move, _] = *iter;
-      if (src_cant_be.ContainsOpOrAlias(move.source)) {
-        src_cant_be.InsertOp(move.destination);
-        iter = move_candidates.erase(iter);
-        changed = true;
-      } else {
-        ++iter;
-      }
-    }
-  } while (changed);
-
   ParallelMove to_move(local_zone());
   for (MoveOperands* move : *from_moves) {
     if (move->IsRedundant()) continue;
-    MoveKey key = {move->source(), move->destination()};
-    if (move_candidates.find(key) != move_candidates.end()) {
+    if (!dst_cant_be.ContainsOpOrAlias(move->destination()) &&
+        !src_cant_be.ContainsOpOrAlias(move->source())) {
       to_move.AddMove(move->source(), move->destination(), code_zone());
       move->Eliminate();
+    } else {
+      // Every move staying behind already has its destination in src_cant_be,
+      // so leaving it behind cannot block additional moves.
+      DCHECK(src_cant_be.ContainsOpOrAlias(move->destination()));
     }
   }
   if (to_move.empty()) return;
