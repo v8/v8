@@ -13638,7 +13638,8 @@ MaybeReduceResult MaglevGraphBuilder::TryReduceJSConstructStub(
     if (construct_as_builtin) {
       // The invariant of such builtin targets is that the return value is a
       // JSReceiver. Set the type accordingly here.
-      reducer_.RecordTypeNoAbort(result.value(), NodeType::kJSReceiver);
+      RETURN_IF_ABORT(
+          reducer_.RecordType(result.value(), NodeType::kJSReceiver));
       return result;
     }
     call_result = result.value();
