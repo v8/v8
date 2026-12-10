@@ -401,6 +401,7 @@ TFJ(ReflectHas, JSParameterCount(2), kReceiver, kObject, kKey) \
 TFJ(ReflectGetOwnPropertyDescriptor, JSParameterCount(2), kReceiver, kTarget, kPropertyKey) \
 TFC(RegExpPrototypeExecSlow, RegExpPrototypeExecSlow) \
 TFC(RegExpPrototypeExecFast, RegExpPrototypeExecFast) \
+TFC(RegExpExecDataFast, RegExpExecDataFast) \
 TFJ(RegExpPrototypeExec, JSParameterCount(1), kReceiver, kString) \
 TFJ(RegExpPrototypeMatchAll, JSParameterCount(1), kReceiver, kString) \
 TFJ(RegExpStringIteratorPrototypeNext, JSParameterCount(0), kReceiver) \
@@ -415,6 +416,7 @@ TFC(RegExpSplit, RegExpSplit) \
 TFJ(RegExpPrototypeSplit, kDontAdaptArgumentsSentinel) \
 TFJ(RegExpPrototypeTest, JSParameterCount(1), kReceiver, kString) \
 TFC(RegExpPrototypeTestFast, RegExpPrototypeTestFast) \
+TFC(RegExpTestDataFast, RegExpTestDataFast) \
 TFJ(RegExpPrototypeGlobalGetter, JSParameterCount(0), kReceiver) \
 TFJ(RegExpPrototypeIgnoreCaseGetter, JSParameterCount(0), kReceiver) \
 TFJ(RegExpPrototypeMultilineGetter, JSParameterCount(0), kReceiver) \

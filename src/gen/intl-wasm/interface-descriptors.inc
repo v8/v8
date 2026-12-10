@@ -1393,6 +1393,15 @@ class RegExpPrototypeExecFastDescriptor : public StaticCallInterfaceDescriptor<R
   DECLARE_DEFAULT_DESCRIPTOR(RegExpPrototypeExecFastDescriptor)
 };
 
+class RegExpExecDataFastDescriptor : public StaticCallInterfaceDescriptor<RegExpExecDataFastDescriptor> {
+ public:
+  INTERNAL_DESCRIPTOR()
+  SANDBOXING_MODE(kSandboxed)
+  DEFINE_RESULT_AND_PARAMETERS(1, kData, kString)
+  DEFINE_RESULT_AND_PARAMETER_TYPES(MachineType::AnyTagged(), MachineType::TaggedPointer(), MachineType::TaggedPointer())
+  DECLARE_DEFAULT_DESCRIPTOR(RegExpExecDataFastDescriptor)
+};
+
 class RegExpMatchFastDescriptor : public StaticCallInterfaceDescriptor<RegExpMatchFastDescriptor> {
  public:
   INTERNAL_DESCRIPTOR()
@@ -1436,6 +1445,15 @@ class RegExpPrototypeTestFastDescriptor : public StaticCallInterfaceDescriptor<R
   DEFINE_RESULT_AND_PARAMETERS(1, kReceiver, kString)
   DEFINE_RESULT_AND_PARAMETER_TYPES(MachineType::AnyTagged(), MachineType::TaggedPointer(), MachineType::TaggedPointer())
   DECLARE_DEFAULT_DESCRIPTOR(RegExpPrototypeTestFastDescriptor)
+};
+
+class RegExpTestDataFastDescriptor : public StaticCallInterfaceDescriptor<RegExpTestDataFastDescriptor> {
+ public:
+  INTERNAL_DESCRIPTOR()
+  SANDBOXING_MODE(kSandboxed)
+  DEFINE_RESULT_AND_PARAMETERS(1, kData, kString)
+  DEFINE_RESULT_AND_PARAMETER_TYPES(MachineType::TaggedPointer(), MachineType::TaggedPointer(), MachineType::TaggedPointer())
+  DECLARE_DEFAULT_DESCRIPTOR(RegExpTestDataFastDescriptor)
 };
 
 class CreateHTMLDescriptor : public StaticCallInterfaceDescriptor<CreateHTMLDescriptor> {

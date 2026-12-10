@@ -117,6 +117,14 @@ void ValidateOpInputRep(
         return;
       }
     }
+    if (const ConstantOp* constant = input_op.TryCast<ConstantOp>();
+        constant != nullptr &&
+        constant->kind == ConstantOp::Kind::kTrustedHeapObject) {
+      // A trusted heap constant is a WordPtr in the graph, but the instruction
+      // selector marks it as tagged. It can thus also be passed where a tagged
+      // value is expected, e.g. to a builtin that takes a trusted object.
+      if (expected_rep == RegisterRepresentation::Tagged()) return;
+    }
     if (input_rep.AllowImplicitRepresentationChangeTo(
             expected_rep, graph.IsCreatedFromTurbofan(), graph.IsTurbolev())) {
       return;

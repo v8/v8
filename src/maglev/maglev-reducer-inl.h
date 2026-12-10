@@ -30,6 +30,7 @@
 #ifdef V8_INTL_SUPPORT
 #include "src/objects/intl-objects.h"
 #endif
+#include "src/objects/js-regexp-inl.h"
 #include "src/objects/objects-inl.h"
 
 #define TRACE(...)                        \
@@ -7454,7 +7455,7 @@ ReduceResult MaglevReducer<BaseT>::BuildCheckRegExpLastIndex(
 
 template <typename BaseT>
 ValueNode* MaglevReducer<BaseT>::TryGetFreshRegExpLiteralData(
-    ValueNode* regexp) {
+    ValueNode* regexp, bool* uses_last_index) {
   if constexpr (ReducerBaseWithAllocationTracking<BaseT>) {
     InlinedAllocation* alloc = base_->TryGetNonEscapingAllocation(regexp);
     if (alloc == nullptr) return nullptr;
@@ -7470,6 +7471,15 @@ ValueNode* MaglevReducer<BaseT>::TryGetFreshRegExpLiteralData(
     DCHECK_EQ(
         object->get(JSRegExp::kLastIndexOffset)->Cast<Int32Constant>()->value(),
         JSRegExp::kInitialLastIndexValue);
+    // Read the flags from the trusted RegExpData, not from the in-sandbox
+    // literal, so that they match the data the builtin executes. They are
+    // immutable after initialization.
+    compiler::HeapObjectRef data_ref =
+        V8_ENABLE_SANDBOX_BOOL ? data->Cast<TrustedConstant>()->object()
+                               : data->Cast<HeapConstant>()->object();
+    int flags = static_cast<int>(
+        OutsideSandboxCast<RegExpData>(*data_ref.object())->flags());
+    *uses_last_index = (flags & (JSRegExp::kGlobal | JSRegExp::kSticky)) != 0;
     return data;
   }
   return nullptr;
@@ -7510,11 +7520,12 @@ ReduceResult MaglevReducer<BaseT>::BuildRegExpExecUnlessQuickCheckRejects(
 }
 
 template <typename BaseT>
-template <typename CallBuiltin>
+template <typename CallBuiltin, typename CallDataBuiltin>
 MaybeReduceResult MaglevReducer<BaseT>::TryReduceFastRegExpPrototypeMethod(
     compiler::JSFunctionRef target, CallArguments& args,
     std::string_view method_name, compiler::OptionalJSFunctionRef original_exec,
-    RootIndex no_match_result, CallBuiltin&& call_builtin) {
+    RootIndex no_match_result, CallBuiltin&& call_builtin,
+    CallDataBuiltin&& call_data_builtin) {
   const bool can_speculate = CanSpeculateCall();
   if (v8_flags.force_slow_path) return {};
 
@@ -7574,13 +7585,20 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceFastRegExpPrototypeMethod(
   }
 
   // Check for a fresh literal before InsertMapChecks can add an escaping use.
-  ValueNode* literal_data = TryGetFreshRegExpLiteralData(receiver);
+  bool literal_uses_last_index = false;
+  ValueNode* literal_data =
+      TryGetFreshRegExpLiteralData(receiver, &literal_uses_last_index);
   ValueNode* string = args[0];
   auto build_fast = [&](ValueNode* known_last_index = nullptr) -> ReduceResult {
     return BuildRegExpExecUnlessQuickCheckRejects(
         receiver, literal_data, string,
         RegExpExecQuickCheckRejects::Mode::kExec, no_match_result,
         [&]() -> ReduceResult {
+          if (literal_data != nullptr && !literal_uses_last_index) {
+            // The builtin only needs the data, so the literal does not escape.
+            return call_data_builtin(GetConstant(native_context), literal_data,
+                                     string);
+          }
           return call_builtin(GetConstant(native_context), receiver, string);
         },
         known_last_index);
@@ -7639,6 +7657,10 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceRegExpPrototypeTest(
       [&](ValueNode* native_context, ValueNode* regexp, ValueNode* string) {
         return BuildCallBuiltin<Builtin::kRegExpPrototypeTestFast>(
             native_context, {regexp, string});
+      },
+      [&](ValueNode* native_context, ValueNode* data, ValueNode* string) {
+        return BuildCallBuiltin<Builtin::kRegExpTestDataFast>(native_context,
+                                                              {data, string});
       });
 }
 
@@ -7650,6 +7672,10 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceRegExpPrototypeExec(
       [&](ValueNode* native_context, ValueNode* regexp, ValueNode* string) {
         return BuildCallBuiltin<Builtin::kRegExpPrototypeExecFast>(
             native_context, {regexp, string});
+      },
+      [&](ValueNode* native_context, ValueNode* data, ValueNode* string) {
+        return BuildCallBuiltin<Builtin::kRegExpExecDataFast>(native_context,
+                                                              {data, string});
       });
 }
 
@@ -7736,7 +7762,9 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceStringPrototypeMatch(
   }
 
   // Check for a fresh literal before the map check can add an escaping use.
-  ValueNode* literal_data = TryGetFreshRegExpLiteralData(regexp);
+  bool literal_uses_last_index = false;
+  ValueNode* literal_data =
+      TryGetFreshRegExpLiteralData(regexp, &literal_uses_last_index);
 
   RETURN_IF_ABORT(BuildCheckMaps(regexp, base::VectorOf({regexp_initial_map})));
 
@@ -7746,6 +7774,12 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceStringPrototypeMatch(
   return BuildRegExpExecUnlessQuickCheckRejects(
       regexp, literal_data, receiver, RegExpExecQuickCheckRejects::Mode::kMatch,
       RootIndex::kNullValue, [&]() -> ReduceResult {
+        if (literal_data != nullptr && !literal_uses_last_index) {
+          // Without the global flag, match is exec. The builtin only needs the
+          // data, so the literal does not escape.
+          return BuildCallBuiltin<Builtin::kRegExpExecDataFast>(
+              GetConstant(native_context), {literal_data, receiver});
+        }
         return BuildCallBuiltin<Builtin::kRegExpMatchFast>(
             GetConstant(native_context), {regexp, receiver});
       });

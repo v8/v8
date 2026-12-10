@@ -1472,8 +1472,10 @@ class MaglevReducer {
   ReduceResult BuildCheckRegExpLastIndex(ValueNode* regexp);
   // Returns the RegExpData of {regexp} if it is a regexp literal that nothing
   // has used yet. Such a regexp still has its initial data and a lastIndex of
-  // 0, so it execs from index 0 whatever its flags.
-  ValueNode* TryGetFreshRegExpLiteralData(ValueNode* regexp);
+  // 0, so it execs from index 0 whatever its flags. {uses_last_index} is set
+  // to whether exec writes lastIndex, i.e. the literal is global or sticky.
+  ValueNode* TryGetFreshRegExpLiteralData(ValueNode* regexp,
+                                          bool* uses_last_index);
   // Calls a fast regexp builtin through {call_exec}, unless the quick check of
   // {regexp} shows that it cannot match {subject}; the result is then
   // {no_match_result}. {literal_data} is the result of
@@ -1488,14 +1490,16 @@ class MaglevReducer {
       CallExec&& call_exec, ValueNode* known_last_index = nullptr);
   // Reduces a call to a RegExp.prototype method on a receiver with the initial
   // RegExp map to a fast builtin. {call_builtin} emits that call, given the
-  // native context, the regexp and the string argument. Pass {original_exec}
-  // for a method that looks up exec, which then must be unmodified.
-  template <typename CallBuiltin>
+  // native context, the regexp and the string argument. {call_data_builtin}
+  // does the same for a fresh literal that is neither global nor sticky, with
+  // the literal's RegExpData in place of the regexp. Pass {original_exec} for
+  // a method that looks up exec, which then must be unmodified.
+  template <typename CallBuiltin, typename CallDataBuiltin>
   MaybeReduceResult TryReduceFastRegExpPrototypeMethod(
       compiler::JSFunctionRef target, CallArguments& args,
       std::string_view method_name,
       compiler::OptionalJSFunctionRef original_exec, RootIndex no_match_result,
-      CallBuiltin&& call_builtin);
+      CallBuiltin&& call_builtin, CallDataBuiltin&& call_data_builtin);
 
   MaybeReduceResult TryBuildLoadJSCollectionTable(CallArguments& args,
                                                   InstanceType instance_type);

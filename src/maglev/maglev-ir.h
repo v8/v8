@@ -10952,9 +10952,11 @@ class CallBuiltin : public VarargsValueNodeT<0, CallBuiltin> {
   V(RegExpPrototypeCompile, NodeType::kAnyHeapObject)                        \
   V(RegExpPrototypeExec, UnionType(NodeType::kJSArray, NodeType::kNull))     \
   V(RegExpPrototypeExecFast, UnionType(NodeType::kJSArray, NodeType::kNull)) \
+  V(RegExpExecDataFast, UnionType(NodeType::kJSArray, NodeType::kNull))      \
   V(RegExpMatchFast, UnionType(NodeType::kJSArray, NodeType::kNull))         \
   V(RegExpPrototypeTest, NodeType::kBoolean)                                 \
   V(RegExpPrototypeTestFast, NodeType::kBoolean)                             \
+  V(RegExpTestDataFast, NodeType::kBoolean)                                  \
   V(RegExpPrototypeToString, NodeType::kString)                              \
   V(FastFunctionPrototypeBind, NodeType::kCallable)                          \
   V(FunctionPrototypeHasInstance, NodeType::kBoolean)                        \
