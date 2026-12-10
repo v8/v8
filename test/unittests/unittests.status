@@ -770,6 +770,7 @@
   'RegExpTest.MacroAssemblerNativeRegisters': [SKIP],
   'RegExpTest.MacroAssemblerNativeSimple': [SKIP],
   'RegExpTest.MacroAssemblerNativeSimpleUC16': [SKIP],
+  'RegExpTest.MacroAssemblerNativeStartOffsetUpperBits': [SKIP],
   'RegExpTest.MacroAssemblerNativeSuccess': [SKIP],
   'RegExpTest.MacroAssemblerStackOverflow': [SKIP],
   'RegExpTest.Graph': [SKIP],
