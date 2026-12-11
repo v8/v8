@@ -295,17 +295,23 @@ class MergePointInterpreterFrameState {
       const compiler::BytecodeLivenessState* liveness,
       ContextScopeInfo context_scope_info);
 
+  // {invariant_context}, if non-null, is the context everywhere in the loop,
+  // also when a resumable loop is entered at a resume point.
   static LoopMergePointInterpreterFrameState* NewForLoop(
       const MaglevCompilationUnit& info, bool is_inline, Graph* graph,
       int merge_offset, int predecessor_count,
       const compiler::BytecodeLivenessState* liveness,
-      const compiler::LoopInfo* loop_info, bool has_been_peeled = false);
+      const compiler::LoopInfo* loop_info, bool has_been_peeled = false,
+      ValueNode* invariant_context = nullptr);
 
+  // {invariant_context}, if non-null, is the context at the handler, which
+  // is then not merged from {context_register}.
   static MergePointInterpreterFrameState* NewForCatchBlock(
       const MaglevCompilationUnit& unit,
       const compiler::BytecodeLivenessState* liveness, int handler_offset,
       bool was_used, interpreter::Register context_register, Graph* graph,
-      ContextScopeInfo context_scope_info);
+      ContextScopeInfo context_scope_info,
+      ValueNode* invariant_context = nullptr);
 
   static MergePointInterpreterFrameState* NewForPeel(
       const MaglevCompilationUnit& info,
@@ -506,6 +512,7 @@ class MergePointInterpreterFrameState {
   using kBasicBlockTypeBits = base::BitField<BasicBlockType, 0, 2>;
   using kIsResumableLoopBit = kBasicBlockTypeBits::Next<bool, 1>;
   using kIsLoopWithPeeledIterationBit = kIsResumableLoopBit::Next<bool, 1>;
+  using kHasInvariantContextBit = kIsLoopWithPeeledIterationBit::Next<bool, 1>;
 
   // For each non-Phi value in the frame state, store its alternative
   // representations to avoid re-converting on Phi creation.

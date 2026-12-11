@@ -842,8 +842,8 @@ void MaglevGraphBuilder::BuildRegisterFrameInitialization(
     return res;
   };
 
-  InitializeRegister(interpreter::Register::current_context(), context,
-                     NodeType::kContext);
+  initial_context_ = InitializeRegister(
+      interpreter::Register::current_context(), context, NodeType::kContext);
   InitializeRegister(interpreter::Register::function_closure(), closure,
                      NodeType::kJSFunction);
 
@@ -889,7 +889,7 @@ void MaglevGraphBuilder::BuildMergeStates() {
             << ", context register r" << context_reg.index());
       merge_states_[offset] = MergePointInterpreterFrameState::NewForCatchBlock(
           *compilation_unit_, liveness, offset, was_used, context_reg, graph_,
-          {});
+          {}, resumable_context_may_change_ ? nullptr : initial_context_);
     }
   }
 }
@@ -15100,7 +15100,8 @@ void MaglevGraphBuilder::BuildLoopForPeeling() {
             *compilation_unit_, merge_state->frame_state().liveness(), offset,
             merge_state->exception_handler_was_used(),
             merge_state->catch_block_context_register(), graph_,
-            merge_state->context_scope_info());
+            merge_state->context_scope_info(),
+            resumable_context_may_change_ ? nullptr : initial_context_);
 
       } else {
         // We only peel innermost loops.
@@ -15219,6 +15220,11 @@ ReduceResult MaglevGraphBuilder::VisitJumpLoop() {
       }
     }
   } else {
+    // The header of such a loop has no Phi for the context, and the merge does
+    // not compare the context of the back edge.
+    DCHECK_IMPLIES(merge_states_[target]->is_resumable_loop() &&
+                       !resumable_context_may_change_,
+                   GetContext() == initial_context_);
     BasicBlock* block = FinishLoopBlock();
     merge_states_[target]->AsLoopHeader()->MergeLoop(
         graph(), is_tracing(), *compilation_unit(), current_interpreter_frame_,
@@ -16385,7 +16391,8 @@ ReduceResult MaglevGraphBuilder::VisitSuspendGenerator() {
 // context is always JSFunction::context_. That is the value stored into
 // JSGeneratorObject::context_ when the generator object is created, and the
 // value the resume trampoline puts into the context register. Storing the
-// context on suspend and loading it on resume can then both be skipped.
+// context on suspend and loading it on resume can then both be skipped, and
+// the header of a loop with a suspend point needs no Phi for the context.
 //
 // Unassigned parameters (can_skip_unassigned_param_stores_): formal parameters
 // that no bytecode ever writes to. Generators (function* and async function*)
@@ -17449,7 +17456,9 @@ void MaglevGraphBuilder::BuildLoopHeader(int offset) {
     LoopMergePointInterpreterFrameState* loop_state =
         MergePointInterpreterFrameState::NewForLoop(
             *compilation_unit_, is_inline(), graph(), offset, 1,
-            GetInLivenessFor(offset), &loop_info);
+            GetInLivenessFor(offset), &loop_info,
+            /*has_been_peeled=*/false,
+            resumable_context_may_change_ ? nullptr : initial_context_);
     // The forward edges died before reaching the header, but they still carry
     // the context scope info of the loop entry, which MergeDeadIntoFrameState
     // stashed away for us.
@@ -17493,7 +17502,9 @@ void MaglevGraphBuilder::BuildLoopHeader(int offset) {
   LoopMergePointInterpreterFrameState* loop_state =
       MergePointInterpreterFrameState::NewForLoop(
           *compilation_unit_, is_inline(), graph(), offset, 2,
-          GetInLivenessFor(offset), &loop_info);
+          GetInLivenessFor(offset), &loop_info,
+          /*has_been_peeled=*/false,
+          resumable_context_may_change_ ? nullptr : initial_context_);
 
   // Close the loop's single forward predecessor, unless the jump that reached
   // this offset already closed it.
@@ -17512,6 +17523,9 @@ void MaglevGraphBuilder::BuildLoopHeader(int offset) {
   merge_states_[offset] = loop_state;
   UpdatePredecessorCount(offset,
                          2 - static_cast<int>(forward_predecessor_count));
+  DCHECK_IMPLIES(
+      loop_state->is_resumable_loop() && !resumable_context_may_change_,
+      GetContext() == initial_context_);
   loop_state->Merge(graph(), is_tracing(), *compilation_unit_,
                     current_interpreter_frame_, predecessor,
                     GetCurrentScopeInfo());

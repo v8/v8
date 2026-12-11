@@ -59,3 +59,28 @@ function* genWithInnerContext(o) {
   assertEquals({value: 94, done: false}, g.next());
   assertEquals({value: 42, done: true}, g.next());
 }
+
+// A loop with a suspend point in a generator without inner context: the loop
+// header has no Phi for the context.
+let outerForLoop = 10;
+function* genLoopNoInnerContext(n) {
+  for (let i = 0; i < n; i++) {
+    yield outerForLoop + i;
+    gc();
+  }
+  return outerForLoop;
+}
+
+%PrepareFunctionForOptimization(genLoopNoInnerContext);
+assertEquals([10, 11, 12], [...genLoopNoInnerContext(3)]);
+assertEquals([10, 11, 12], [...genLoopNoInnerContext(3)]);
+%OptimizeMaglevOnNextCall(genLoopNoInnerContext);
+assertEquals([10, 11, 12], [...genLoopNoInnerContext(3)]);
+{
+  const g = genLoopNoInnerContext(2);
+  assertEquals(10, g.next().value);
+  outerForLoop = 20;
+  assertEquals(21, g.next().value);
+  assertEquals({value: 20, done: true}, g.next());
+  outerForLoop = 10;
+}

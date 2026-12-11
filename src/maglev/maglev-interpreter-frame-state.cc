@@ -120,7 +120,8 @@ MergePointInterpreterFrameState::NewForLoop(
     const MaglevCompilationUnit& info, bool is_inline, Graph* graph,
     int merge_offset, int predecessor_count,
     const compiler::BytecodeLivenessState* liveness,
-    const compiler::LoopInfo* loop_info, bool has_been_peeled) {
+    const compiler::LoopInfo* loop_info, bool has_been_peeled,
+    ValueNode* invariant_context) {
   LoopMergePointInterpreterFrameState* state =
       info.zone()->New<LoopMergePointInterpreterFrameState>(
           info, merge_offset, predecessor_count, 0,
@@ -169,12 +170,19 @@ MergePointInterpreterFrameState::NewForLoop(
       });
   frame_state.context(info) = nullptr;
   if (state->is_resumable_loop()) {
-    // While contexts are always the same at specific locations, resumable loops
-    // do have different nodes to set the context across resume points. Create a
-    // phi for them.
-    ValueNode* context_phi = state->NewLoopPhi(
-        info.zone(), interpreter::Register::current_context());
-    frame_state.context(info) = context_phi;
+    if (invariant_context != nullptr) {
+      // No Phi, so that loads from the context in the loop see the context
+      // itself, which may be a constant.
+      frame_state.context(info) = invariant_context;
+      new (&state->per_predecessor_alternatives_[i]) Alternatives::List();
+    } else {
+      // While contexts are always the same at specific locations, resumable
+      // loops do have different nodes to set the context across resume points.
+      // Create a phi for them.
+      ValueNode* context_phi = state->NewLoopPhi(
+          info.zone(), interpreter::Register::current_context());
+      frame_state.context(info) = context_phi;
+    }
   }
   frame_state.ForEachLocal(
       info, [&](ValueNode*& entry, interpreter::Register reg) {
@@ -214,7 +222,7 @@ MergePointInterpreterFrameState::NewForCatchBlock(
     const MaglevCompilationUnit& unit,
     const compiler::BytecodeLivenessState* liveness, int handler_offset,
     bool was_used, interpreter::Register context_register, Graph* graph,
-    ContextScopeInfo context_scope_info) {
+    ContextScopeInfo context_scope_info, ValueNode* invariant_context) {
   Zone* const zone = unit.zone();
   MergePointInterpreterFrameState* state =
       zone->New<MergePointInterpreterFrameState>(
@@ -222,6 +230,8 @@ MergePointInterpreterFrameState::NewForCatchBlock(
           was_used ? BasicBlockType::kExceptionHandlerStart
                    : BasicBlockType::kUnusedExceptionHandlerStart,
           liveness, context_scope_info);
+  state->bitfield_ = kHasInvariantContextBit::update(
+      state->bitfield_, invariant_context != nullptr);
 
   auto& frame_state = state->frame_state_;
   // If the accumulator is live, the ExceptionPhi associated to it is the
@@ -235,6 +245,7 @@ MergePointInterpreterFrameState::NewForCatchBlock(
   frame_state.ForEachRegister(
       unit,
       [&](ValueNode*& entry, interpreter::Register reg) { entry = nullptr; });
+  frame_state.context(unit) = invariant_context;
   state->catch_block_context_register_ = context_register;
   return state;
 }
@@ -538,14 +549,16 @@ void MergePointInterpreterFrameState::MergeThrow(
   // TODO(leszeks): This should be the same for all incoming states, but we lose
   // the identity for generator-restored context. If generator value restores
   // were handled differently, we could avoid emitting a Phi here.
-  ValueNode*& context = frame_state_.context(*handler_unit);
-  PrintBeforeMerge(graph, is_tracing, context,
-                   handler_frame.get(catch_block_context_register_),
-                   catch_block_context_register_, known_node_aspects_.get());
-  context = MergeValue(
-      graph, catch_block_context_register_, known_node_aspects, context,
-      handler_frame.get(catch_block_context_register_), nullptr);
-  PrintAfterMerge(graph, is_tracing, context, known_node_aspects_.get());
+  if (!kHasInvariantContextBit::decode(bitfield_)) {
+    ValueNode*& context = frame_state_.context(*handler_unit);
+    PrintBeforeMerge(graph, is_tracing, context,
+                     handler_frame.get(catch_block_context_register_),
+                     catch_block_context_register_, known_node_aspects_.get());
+    context = MergeValue(
+        graph, catch_block_context_register_, known_node_aspects, context,
+        handler_frame.get(catch_block_context_register_), nullptr);
+    PrintAfterMerge(graph, is_tracing, context, known_node_aspects_.get());
+  }
 
   predecessors_so_far_++;
 }
