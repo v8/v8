@@ -4296,6 +4296,10 @@ void MacroAssembler::CallBuiltinByIndex(Register builtin_index,
 
 void MacroAssembler::CallBuiltin(Builtin builtin) {
   ASM_CODE_COMMENT_STRING(this, CommentForOffHeapTrampoline("call", builtin));
+  // The trampoline pool must not be emitted between the call instruction and
+  // set_pc_for_safepoint(): safepoint, lazy-deopt and handler-table entries
+  // have to be recorded at the call's real return address.
+  BlockTrampolinePoolScope block_trampoline_pool(this);
   UseScratchRegisterScope temps(this);
   Register temp = temps.Acquire();
   switch (options().builtin_call_jump_mode) {
@@ -4346,6 +4350,7 @@ void MacroAssembler::TailCallBuiltin(Builtin builtin, Condition cond,
 void MacroAssembler::TailCallBuiltin(Builtin builtin) {
   ASM_CODE_COMMENT_STRING(this,
                           CommentForOffHeapTrampoline("tail call", builtin));
+  BlockTrampolinePoolScope block_trampoline_pool(this);
   UseScratchRegisterScope temps(this);
   Register temp = temps.Acquire();
 
@@ -4363,7 +4368,6 @@ void MacroAssembler::TailCallBuiltin(Builtin builtin) {
     case BuiltinCallJumpMode::kPCRelative: {
       RecordRelocInfo(RelocInfo::NEAR_BUILTIN_ENTRY);
       b(static_cast<int>(builtin));
-      set_pc_for_safepoint();
       break;
     }
     case BuiltinCallJumpMode::kForMksnapshot: {
