@@ -49,6 +49,8 @@ class AssertTypesReducer;
 template <typename Next>
 class ReducerBaseForwarder;
 template <typename Next>
+class ReschedulingReducer;
+template <typename Next>
 class WasmRevecReducer;
 
 template <typename Derived, typename Base>
@@ -683,6 +685,19 @@ class GraphVisitor : public OutputGraphAssembler<GraphVisitor<AfterNext>,
 #ifdef DEBUG
     OpIndex first_output_index = Asm().output_graph().next_operation_index();
     if (trace_reduction_) TraceReductionStart(index);
+    if constexpr (kShouldVerifyAllocationEffects) {
+      // Nested VisitOpNoMappingUpdate calls (from InlineOp,
+      // CloneAndInlineBlock, CloneSubGraph) are only allowed from
+      // Goto/Branch/Switch/CheckException, so a non-terminator lowering cannot
+      // hide allocating operations behind a nested visit.
+      DCHECK_IMPLIES(current_visited_op_ != nullptr,
+                     current_visited_op_->Is<GotoOp>() ||
+                         current_visited_op_->Is<BranchOp>() ||
+                         current_visited_op_->Is<SwitchOp>() ||
+                         current_visited_op_->Is<CheckExceptionOp>());
+    }
+    ScopedModification<const Operation*> current_visited_op_scope(
+        &current_visited_op_, &op);
 #endif
     if (ShouldSkipOperation(op)) {
 #ifdef DEBUG
@@ -736,6 +751,18 @@ class GraphVisitor : public OutputGraphAssembler<GraphVisitor<AfterNext>,
   }
 
 #ifdef DEBUG
+  static constexpr bool kShouldVerifyAllocationEffects =
+      // AssertTypesReducer inserts calls to type checking builtins after
+      // arbitrary operations. These only allocate to report a failed check
+      // before aborting.
+      !reducer_list_contains<ReducerList, AssertTypesReducer>::value &&
+      // WasmRevecReducer reorders operations via InlineOp from non-terminator
+      // ops, and contains no lowering reducers.
+      !reducer_list_contains<ReducerList, WasmRevecReducer>::value &&
+      // ReschedulingReducer (RandomRescheduler) only reschedules operations
+      // and contains no lowering reducers.
+      !reducer_list_contains<ReducerList, ReschedulingReducer>::value;
+
   static bool NeverReturns(const Operation& op) {
     if (op.Is<UnreachableOp>() || op.Is<DeoptimizeOp>()) return true;
     const CallOp* call = op.TryCast<CallOp>();
@@ -748,21 +775,15 @@ class GraphVisitor : public OutputGraphAssembler<GraphVisitor<AfterNext>,
   // allocating ops.
   void VerifyAllocationEffects(const Operation& input_op,
                                OpIndex first_output_index) {
+    if constexpr (!kShouldVerifyAllocationEffects) return;
     if (input_op.Effects().can_allocate) return;
     // Emitting a Goto can inline or clone its destination, whose operations
     // are verified individually. A Branch or Switch can be reduced to a Goto.
-    // CheckException is not skipped although it inlines the rest of its block:
-    // an allocation there is reported if the throwing operation cannot
-    // allocate.
+    // CheckException only inlines DidntThrow and didnt_throw_block, whose
+    // operations are verified individually. None of them directly lower to
+    // allocating operations.
     if (input_op.Is<GotoOp>() || input_op.Is<BranchOp>() ||
-        input_op.Is<SwitchOp>()) {
-      return;
-    }
-    if constexpr (reducer_list_contains<ReducerList,
-                                        AssertTypesReducer>::value) {
-      // AssertTypesReducer inserts calls to type checking builtins after
-      // arbitrary operations. These only allocate to report a failed check
-      // before aborting.
+        input_op.Is<SwitchOp>() || input_op.Is<CheckExceptionOp>()) {
       return;
     }
 
@@ -1179,6 +1200,7 @@ class GraphVisitor : public OutputGraphAssembler<GraphVisitor<AfterNext>,
   bool is_in_recursive_inlining_ = false;
 #ifdef DEBUG
   bool trace_reduction_ = false;
+  const Operation* current_visited_op_ = nullptr;
 #endif
 };
 
