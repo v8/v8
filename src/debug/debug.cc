@@ -3330,6 +3330,75 @@ void Debug::clear_suspended_generator() {
   UpdateResumeGeneratorCheckFlag();
 }
 
+namespace {
+
+// Returns true if the topmost non-exit frame on the stack is a
+// non-deoptimizable CodeKind::BUILTIN frame. DebuggableStackFrameIterator is
+// insufficient here because it skips non-debuggable frames (including
+// CodeKind::BUILTIN frames).
+bool HasNonDeoptimizableBuiltinFrame(Isolate* isolate) {
+  for (StackFrameIterator it(isolate); !it.done(); it.Advance()) {
+    StackFrame* frame = it.frame();
+    switch (frame->type()) {
+      case StackFrame::ENTRY:
+      case StackFrame::CONSTRUCT_ENTRY:
+      case StackFrame::EXIT:
+      case StackFrame::BUILTIN_EXIT:
+      case StackFrame::API_CALLBACK_EXIT:
+      case StackFrame::API_CONSTRUCT_EXIT:
+      case StackFrame::API_NAMED_ACCESSOR_EXIT:
+      case StackFrame::API_INDEXED_ACCESSOR_EXIT:
+      case StackFrame::INTERNAL:
+      case StackFrame::NATIVE:
+      case StackFrame::NO_FRAME_TYPE:
+#if V8_ENABLE_WEBASSEMBLY
+      case StackFrame::WASM_EXIT:
+#endif  // V8_ENABLE_WEBASSEMBLY
+        continue;
+
+      case StackFrame::INTERPRETED:
+      case StackFrame::BASELINE:
+      case StackFrame::MAGLEV:
+      case StackFrame::IRREGEXP:
+#if V8_ENABLE_WEBASSEMBLY
+      case StackFrame::WASM:
+      case StackFrame::WASM_TO_JS:
+      case StackFrame::WASM_JSPI:
+#if V8_ENABLE_DRUMBRAKE
+      case StackFrame::WASM_INTERPRETER_ENTRY:
+#endif  // V8_ENABLE_DRUMBRAKE
+      case StackFrame::WASM_DEBUG_BREAK:
+      case StackFrame::WASM_STACK_ENTRY:
+      case StackFrame::WASM_STACK_EXIT:
+      case StackFrame::WASM_LIFTOFF_SETUP:
+#endif  // V8_ENABLE_WEBASSEMBLY
+        return false;
+
+      case StackFrame::TURBOFAN_JS:
+      case StackFrame::STUB:
+      case StackFrame::TURBOFAN_STUB_WITH_CONTEXT:
+      case StackFrame::BUILTIN_CONTINUATION:
+      case StackFrame::JAVASCRIPT_BUILTIN_CONTINUATION:
+      case StackFrame::JAVASCRIPT_BUILTIN_CONTINUATION_WITH_CATCH:
+      case StackFrame::CONSTRUCT:
+      case StackFrame::FAST_CONSTRUCT:
+      case StackFrame::BUILTIN:
+#if V8_ENABLE_WEBASSEMBLY
+      case StackFrame::JS_TO_WASM:
+      case StackFrame::C_WASM_ENTRY:
+#endif  // V8_ENABLE_WEBASSEMBLY
+        return frame->LookupCode()->kind() == CodeKind::BUILTIN;
+
+      case StackFrame::NUMBER_OF_TYPES:
+      case StackFrame::MANUAL:
+        UNREACHABLE();
+    }
+  }
+  return false;
+}
+
+}  // namespace
+
 bool Debug::HandleDebugBreak(IgnoreBreakMode ignore_break_mode,
                              v8::debug::BreakReasons break_reasons) {
   RCS_SCOPE(isolate_, RuntimeCallCounterId::kDebugger);
@@ -3350,7 +3419,71 @@ bool Debug::HandleDebugBreak(IgnoreBreakMode ignore_break_mode,
   HandleScope scope(isolate_);
   MaybeHandle<FixedArray> break_points;
   {
+    const bool has_non_deoptimizable_builtin_frame =
+        isolate_->is_executing_api_interrupt() &&
+        HasNonDeoptimizableBuiltinFrame(isolate_);
+
+    // Defers the break to the first non-blackboxed debuggable frame starting at
+    // |caller_it| (or schedules BreakOnNextFunctionCall if |caller_it| is
+    // done()). Callers must position |caller_it| at the first candidate caller
+    // frame.
+    auto defer_break = [&](DebuggableStackFrameIterator& caller_it) -> bool {
+      if (ignore_events()) return false;
+      const bool is_oom_break =
+          break_reasons.contains(v8::debug::BreakReason::kOOM);
+      thread_local_.scheduled_break_on_next_function_call_.Add(break_reasons);
+      SetBreakOnNextFunctionCall();
+      for (; !caller_it.done(); caller_it.Advance()) {
+#if V8_ENABLE_WEBASSEMBLY
+        if (caller_it.frame()->is_wasm()) {
+          wasm::WasmCodeRefScope code_ref_scope;
+#if V8_ENABLE_DRUMBRAKE
+          if (caller_it.frame()->is_wasm_interpreter_entry()) continue;
+#endif  // V8_ENABLE_DRUMBRAKE
+          WasmFrame* caller_wasm = WasmFrame::cast(caller_it.frame());
+          if (!caller_wasm->wasm_code()->is_inspectable()) continue;
+          wasm::DebugInfo* debug_info =
+              caller_wasm->native_module()->GetDebugInfo();
+          if (!is_oom_break && debug_info->IsFrameBlackboxed(caller_wasm)) {
+            continue;
+          }
+          debug_info->PrepareStepOutTo(caller_wasm);
+          break;
+        }
+#endif  // V8_ENABLE_WEBASSEMBLY
+        JavaScriptFrame* js_frame = JavaScriptFrame::cast(caller_it.frame());
+        Tagged<Code> code = js_frame->LookupCode();
+        if (js_frame->is_optimized() && !code->marked_for_deoptimization()) {
+          Deoptimizer::DeoptimizeFunction(
+              js_frame->function(), LazyDeoptimizeReason::kDebugger, code);
+        }
+        HandleScope inner_scope(isolate_);
+        std::vector<Handle<SharedFunctionInfo>> infos;
+        js_frame->GetFunctions(&infos);
+        bool flooded = false;
+        for (; !infos.empty(); infos.pop_back()) {
+          Handle<SharedFunctionInfo> info = infos.back();
+          if (!info->IsSubjectToDebugging()) continue;
+          if (!is_oom_break && IsBlackboxed(info)) continue;
+          FloodWithOneShotIncludingBlackboxed(info);
+          flooded = true;
+          break;
+        }
+        if (flooded) break;
+      }
+      return true;
+    };
+
     DebuggableStackFrameIterator it(isolate_);
+    // Non-deoptimizable CodeKind::BUILTIN frames above the top debuggable
+    // frame cannot be deoptimized on-stack. Defer the pause until control
+    // returns to a debuggable caller frame (or the next function call if no
+    // debuggable frame is on the stack) so JavaScript executed during the
+    // pause cannot invalidate load-eliminated state in the builtin frame.
+    if (has_non_deoptimizable_builtin_frame) {
+      return defer_break(it);
+    }
+
     // We can get here when the early steps of processing microtasks find
     // a pending interrupt request for an OOM callback; in that case there
     // is no debuggable frame on the stack.
@@ -3426,48 +3559,8 @@ bool Debug::HandleDebugBreak(IgnoreBreakMode ignore_break_mode,
         // pause cannot invalidate load-eliminated state in the optimized Wasm
         // frame.
         if (!wasm_frame->wasm_code()->is_liftoff()) {
-          if (ignore_events()) return false;
-          const bool is_oom_break =
-              break_reasons.contains(v8::debug::BreakReason::kOOM);
-          thread_local_.scheduled_break_on_next_function_call_.Add(
-              break_reasons);
-          SetBreakOnNextFunctionCall();
-          for (it.Advance(); !it.done(); it.Advance()) {
-            if (it.frame()->is_wasm()) {
-#if V8_ENABLE_DRUMBRAKE
-              if (it.frame()->is_wasm_interpreter_entry()) continue;
-#endif  // V8_ENABLE_DRUMBRAKE
-              WasmFrame* caller_wasm = WasmFrame::cast(it.frame());
-              if (!caller_wasm->wasm_code()->is_inspectable()) continue;
-              wasm::DebugInfo* debug_info =
-                  caller_wasm->native_module()->GetDebugInfo();
-              if (!is_oom_break && debug_info->IsFrameBlackboxed(caller_wasm)) {
-                continue;
-              }
-              debug_info->PrepareStepOutTo(caller_wasm);
-              break;
-            }
-            JavaScriptFrame* js_frame = JavaScriptFrame::cast(it.frame());
-            if (js_frame->is_optimized()) {
-              Deoptimizer::DeoptimizeFunction(js_frame->function(),
-                                              LazyDeoptimizeReason::kDebugger,
-                                              js_frame->LookupCode());
-            }
-            HandleScope inner_scope(isolate_);
-            std::vector<Handle<SharedFunctionInfo>> infos;
-            js_frame->GetFunctions(&infos);
-            bool flooded = false;
-            for (; !infos.empty(); infos.pop_back()) {
-              Handle<SharedFunctionInfo> info = infos.back();
-              if (!info->IsSubjectToDebugging()) continue;
-              if (!is_oom_break && IsBlackboxed(info)) continue;
-              FloodWithOneShotIncludingBlackboxed(info);
-              flooded = true;
-              break;
-            }
-            if (flooded) break;
-          }
-          return true;
+          it.Advance();
+          return defer_break(it);
         }
       }
 #endif  // V8_ENABLE_WEBASSEMBLY

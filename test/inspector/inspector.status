@@ -117,6 +117,7 @@
 ##############################################################################
 # TODO(v8:7777): Change this once wasm is supported in jitless mode.
 ['not has_webassembly or variant == jitless', {
+  'debugger/regress-593837311-flat-wasm': [SKIP],
   'debugger/restart-frame/wasm-*': [SKIP],
   'debugger/wasm-*': [SKIP],
   'cpu-profiler/console-profile-wasm': [SKIP],
@@ -306,6 +307,10 @@
   # --force-slow-path intentionally takes AddConstructorEntriesFromIterable,
   # which invokes the prototype add/set functions.
   'debugger/regress-593837311-entry-break': [SKIP],
+  # --force-slow-path forces Array.prototype.flat onto FlattenIntoArraySlow
+  # (bypassing TryFastFlat), which times out on 40,000-element OOM loops.
+  'debugger/regress-593837311-flat': [SKIP],
+  'debugger/regress-593837311-flat-wasm': [SKIP],
 }],  # variant == slow_path
 
 ##############################################################################
