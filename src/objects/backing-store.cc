@@ -646,13 +646,21 @@ BackingStore::ResizeOrGrowResult BackingStore::ResizeInPlace(
 
     if (new_committed_pages < old_committed_pages) {
       size_t old_committed_length = old_committed_pages * page_size;
-      if (!i::SetPermissions(
-              page_allocator.get(),
-              reinterpret_cast<uint8_t*>(buffer_start_) + new_committed_length,
-              old_committed_length - new_committed_length,
-              PageAllocator::kNoAccess)) {
-        return kFailure;
-      }
+      // Un-committing the pages is best-effort. It can fail even though it
+      // releases memory: if the range starts or ends in the middle of a
+      // mapping, the OS needs to split the mapping, which fails when the
+      // process is at its mapping limit (e.g., vm.max_map_count on Linux).
+      // The failure can also be partial (e.g., mprotect on Linux doesn't roll
+      // back the mappings it already changed), so some of the pages might
+      // already be inaccessible. Thus we cannot fail the resize and keep the
+      // old length. Letting the resize succeed is safe: all the pages we tried
+      // to un-commit are past the new length, and their contents were zeroed
+      // above, so growing the buffer later still yields zeroed memory.
+      USE(i::SetPermissions(
+          page_allocator.get(),
+          reinterpret_cast<uint8_t*>(buffer_start_) + new_committed_length,
+          old_committed_length - new_committed_length,
+          PageAllocator::kNoAccess));
     }
 
     // Changing the byte length wouldn't strictly speaking be needed, since
