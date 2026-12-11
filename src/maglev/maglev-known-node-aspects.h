@@ -1012,13 +1012,15 @@ class KnownNodeAspects {
                             ValueNode* node) const {
     // We first check the KnownNodeAspects in order to return the most precise
     // type possible.
+    NodeType static_type = node->GetStaticType(broker);
+    DCHECK(NodeTypeIs(static_type, GetCanonical(node)->GetStaticType(broker)));
     const NodeInfo* info = TryGetInfoFor(node);
     if (info == nullptr) {
       // If this node has no NodeInfo (or not known type in its NodeInfo), we
       // fall back to its static type.
-      return node->GetStaticType(broker);
+      return static_type;
     }
-    return IntersectType(info->type(), node->GetStaticType(broker));
+    return IntersectType(info->type(), static_type);
   }
 
   KNAPool* pool_;
