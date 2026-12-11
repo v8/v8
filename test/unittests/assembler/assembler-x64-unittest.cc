@@ -4419,11 +4419,11 @@ TEST_F(AssemblerX64Test, AssemblerX64APX_F_NDD) {
   __ notq(rcx, Operand(r13, r11, times_1, 10000));
 
   __ roll(rax, rcx, Immediate(1));
-  __ rorq(r12, r13, Immediate(0x123));
+  __ rorq(r12, r13, Immediate(0x23));
   __ rcll(r8, Operand(rcx, rdx, times_1, 10000), Immediate(1));
-  __ rcrq(r8, Operand(r11, r13, times_2, 10000), Immediate(0x123));
+  __ rcrq(r8, Operand(r11, r13, times_2, 10000), Immediate(0x23));
   __ shrq(r15, r11, Immediate(1));
-  __ sarq(r10, r13, Immediate(0x123));
+  __ sarq(r10, r13, Immediate(0x23));
 
   __ shll_cl(r10, Operand(r8, rdx, times_1, 10000));
   __ sarq_cl(r13, Operand(r8, rdx, times_1, 10000));
