@@ -13,6 +13,11 @@
 #include <limits>
 #include <vector>
 
+#include "include/libplatform/libplatform.h"
+#include "include/v8-initialization.h"
+#include "src/flags/flags.h"
+#include "src/init/isolate-group.h"
+#include "src/init/v8.h"
 #include "src/zone/accounting-allocator.h"
 #include "src/zone/zone-segment.h"
 #include "test/unittests/test-utils.h"
@@ -436,6 +441,52 @@ TEST_F(AllocationTest, AccountingAllocatorCurrentAndMax) {
 
 #endif  // !defined(V8_USE_ADDRESS_SANITIZER) && !defined(MEMORY_SANITIZER) &&
         // !defined(THREAD_SANITIZER)
+
+namespace {
+
+void* AlwaysFailingMalloc(size_t size) { return nullptr; }
+
+template <typename TMixin>
+class WithNoMemoryPoolMixin : public TMixin {
+ public:
+  WithNoMemoryPoolMixin() {
+    v8_flags.memory_pool.Overwrite(false);
+    v8_flags.memory_pool_release_on_malloc_failures.Overwrite(true);
+  }
+};
+
+using AllocationWithoutMemoryPoolTest = v8::WithDefaultPlatformMixin<
+    WithNoMemoryPoolMixin<v8::WithSaveFlagsMixin<::testing::Test>>>;
+
+}  // namespace
+
+TEST_F(AllocationWithoutMemoryPoolTest, OnCriticalMemoryPressure) {
+  // --no-memory-pool implies --no-memory-pool-release-on-malloc-failures.
+  CHECK(!v8_flags.memory_pool);
+  CHECK(!v8_flags.memory_pool_release_on_malloc_failures);
+  CHECK_NOT_NULL(IsolateGroup::current());
+  CHECK_NULL(IsolateGroup::current()->memory_pool());
+  // Re-enable after flag implication enforcement to also exercise the null
+  // memory_pool() guard (e.g. during single-cage IsolateGroup initialization).
+  v8_flags.memory_pool_release_on_malloc_failures.Overwrite(true);
+  CHECK_NULL(AllocWithRetry(16, AlwaysFailingMalloc));
+}
+
+TEST(AllocationPreInitTest, OnCriticalMemoryPressureWithoutIsolateGroup) {
+  SaveFlags save_flags;
+  auto platform = v8::platform::NewDefaultPlatform(
+      0, v8::platform::IdleTaskSupport::kEnabled);
+  V8::InitializePlatformForTesting(platform.get());
+  v8_flags.memory_pool_release_on_malloc_failures.Overwrite(true);
+  CHECK_NULL(IsolateGroup::current());
+  CHECK_NULL(AllocWithRetry(16, AlwaysFailingMalloc));
+  v8_flags.freeze_flags_after_init.Overwrite(false);
+  v8::V8::Initialize();
+  v8::V8::Dispose();
+  CHECK_NULL(IsolateGroup::current());
+  CHECK_NULL(AllocWithRetry(16, AlwaysFailingMalloc));
+  v8::V8::DisposePlatform();
+}
 
 }  // namespace allocation_unittest
 }  // namespace internal

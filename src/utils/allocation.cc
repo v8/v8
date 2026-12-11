@@ -212,7 +212,15 @@ bool SetPermissions(v8::PageAllocator* page_allocator, void* address,
 
 void OnCriticalMemoryPressure() {
   if (v8_flags.memory_pool_release_on_malloc_failures) {
-    IsolateGroup::current()->memory_pool()->ReleaseAllImmediately();
+    // The current isolate group may be null before initialization, during or
+    // after teardown, or on threads without an active group in multi-cage
+    // builds. The memory pool may be null during group initialization or with
+    // --no-memory-pool.
+    if (IsolateGroup* group = IsolateGroup::current()) {
+      if (MemoryPool* pool = group->memory_pool()) {
+        pool->ReleaseAllImmediately();
+      }
+    }
   }
   V8::GetCurrentPlatform()->OnCriticalMemoryPressure();
 }

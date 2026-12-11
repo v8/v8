@@ -96,7 +96,7 @@ using MallocFn = void* (*)(size_t);
 
 // Performs a malloc, with retry logic on failure. Returns nullptr on failure.
 // Call free to release memory allocated with this function.
-void* AllocWithRetry(size_t size, MallocFn = base::Malloc);
+V8_EXPORT_PRIVATE void* AllocWithRetry(size_t size, MallocFn = base::Malloc);
 
 // Performs a malloc, with retry logic on failure. Returns nullptr on failure.
 // Call free to release memory allocated with this function.
