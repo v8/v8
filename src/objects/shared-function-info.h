@@ -433,9 +433,13 @@ V8_OBJECT class SharedFunctionInfo : public HeapObject {
   // Copy compiled data from another SharedFunctionInfo onto `this`, preserving
   // `script_` and `unique_id_`. Immutable identity fields (`length_`,
   // `formal_parameter_count_`, `function_token_offset_`, and
-  // `function_literal_id_`) must already match. Used when cloning for
-  // off-thread compilation or installing merged/compiled data onto an existing
-  // main-thread SharedFunctionInfo.
+  // `function_literal_id_`) must already match. Never mutates `other` itself
+  // (since `CloneSharedFunctionInfo` calls `CopyFrom` off-thread with live
+  // main-thread `other`); when `this` has an inline `v8::Function::SetName`
+  // and `other` has a non-RO `ScopeInfo`, propagates the inline name onto
+  // `other`'s `ScopeInfo::FunctionName` and recomputes `this`'s
+  // `function_map_index`. Used when cloning SFIs or installing merged or
+  // background-compiled data onto an existing main-thread SharedFunctionInfo.
   V8_EXPORT_PRIVATE void CopyFrom(Tagged<SharedFunctionInfo> other,
                                   IsolateForSandbox isolate);
 
@@ -462,6 +466,31 @@ V8_OBJECT class SharedFunctionInfo : public HeapObject {
   // Set scope_info without moving the existing name onto the ScopeInfo.
   inline void set_raw_scope_info(Tagged<ScopeInfo> scope_info,
                                  WriteBarrierMode mode = UPDATE_WRITE_BARRIER);
+
+  // Controls whether `ReuseScopeInfo` backfills unset sentinel/undefined name
+  // slots on `scope_info`. Only safe when no live SFI already owns
+  // `scope_info` (e.g. a ScopeInfo leaked via a child SFI's `outer_scope_info`
+  // from an aborted parallel compile); when an existing SFI owns `scope_info`,
+  // mutating `FunctionName` would desync that SFI's `function_map_index`.
+  using BackfillUnsetNames =
+      base::StrongAlias<struct BackfillUnsetNamesTag, bool>;
+
+  // Attach an existing ScopeInfo without overwriting already-initialized name
+  // slots (optionally backfilling unset sentinel/undefined slots when no live
+  // SFI owns `scope_info`), and update function_map_index to match the
+  // ScopeInfo's shared name. `BackfillUnsetNames{true}` must only be used on
+  // the main thread inside `DisallowGarbageCollection`.
+  inline void ReuseScopeInfo(Tagged<ScopeInfo> scope_info,
+                             BackfillUnsetNames backfill_unset_names,
+                             WriteBarrierMode mode = UPDATE_WRITE_BARRIER);
+
+  // Detach compiled data, outer scope/feedback metadata, and ScopeInfo from a
+  // discarded new-script SFI (e.g. a deserialized or streamed SFI not published
+  // into the cached Script) so it neither shares a BytecodeArray with the
+  // surviving SFI (which GC bytecode flushing would morph in place using
+  // missing source positions) nor shares a live ScopeInfo whose FunctionName
+  // mutations could desync function_map_index before GC sweeps it.
+  inline void ClearOnDiscard();
 
   inline void SetScopeInfo(Tagged<ScopeInfo> scope_info,
                            WriteBarrierMode mode = UPDATE_WRITE_BARRIER);
@@ -497,7 +526,6 @@ V8_OBJECT class SharedFunctionInfo : public HeapObject {
   // only if neither is present.
   inline Tagged<ScopeInfo> TryGetScopeInfoForMerge(
       MergeScopeInfoKind* kind) const;
-  inline Tagged<ScopeInfo> TryGetOuterScopeInfo() const;
 
   // [feedback metadata] Metadata template for feedback vectors of instances of
   // this function.

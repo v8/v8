@@ -701,6 +701,7 @@ void SharedFunctionInfo::SetScopeInfo(Tagged<ScopeInfo> scope_info,
   // Move the existing name onto the ScopeInfo.
   Tagged<NameOrScopeInfoT> name_or_scope_info =
       this->name_or_scope_info(kAcquireLoad);
+  if (name_or_scope_info == scope_info) return;
   Tagged<UnionOf<Smi, String>> name;
   if (IsScopeInfo(name_or_scope_info)) {
     name = Cast<ScopeInfo>(name_or_scope_info)->FunctionName();
@@ -723,9 +724,56 @@ void SharedFunctionInfo::SetScopeInfo(Tagged<ScopeInfo> scope_info,
   set_name_or_scope_info(scope_info, kReleaseStore, mode);
 }
 
+void SharedFunctionInfo::ReuseScopeInfo(Tagged<ScopeInfo> scope_info,
+                                        BackfillUnsetNames backfill_unset_names,
+                                        WriteBarrierMode mode) {
+  DCHECK(!scope_info->IsEmpty());
+  Tagged<NameOrScopeInfoT> old_name_or_scope = name_or_scope_info(kAcquireLoad);
+  if (old_name_or_scope == scope_info) return;
+  if (backfill_unset_names.value()) {
+    // A reused ScopeInfo with no owning live SFI can still have unset name
+    // slots if a child SFI held onto it after an aborted compile before
+    // `SetScopeInfo` ran. Backfill only unset sentinel/undefined slots so we
+    // never overwrite an already-initialized name (such as
+    // `v8::Function::SetName`) or a ConsString inferred name.
+    if (scope_info->HasFunctionName() &&
+        scope_info->FunctionName() == kNoSharedNameSentinel) {
+      Tagged<UnionOf<Smi, String>> name =
+          IsScopeInfo(old_name_or_scope)
+              ? Cast<ScopeInfo>(old_name_or_scope)->FunctionName()
+              : Cast<UnionOf<Smi, String>>(old_name_or_scope);
+      if (IsString(name)) {
+        scope_info->SetFunctionName(name);
+      }
+    }
+    if (scope_info->HasInferredFunctionName() &&
+        IsUndefined(scope_info->InferredFunctionName()) && HasInferredName() &&
+        inferred_name()->length() != 0) {
+      scope_info->SetInferredFunctionName(inferred_name());
+    }
+  }
+  set_raw_scope_info(scope_info, mode);
+  UpdateFunctionMapIndex();
+}
+
+void SharedFunctionInfo::ClearOnDiscard() {
+  DCHECK(!construct_as_builtin());
+  // Preserve `script_` for both `used_new_sfis` and `planned_copies`:
+  // `FinalizeUnoptimizedCompilation` checks `shared_info->script() == *script`,
+  // skipping discarded `planned_copies` (whose `script_` remains `new_script`)
+  // and resolving discarded `used_new_sfis` to the surviving SFI in
+  // `cached_script->infos()` by literal id.
+  SetUntrustedData(Smi::FromEnum(Builtin::kCompileLazy), SKIP_WRITE_BARRIER);
+  set_raw_outer_scope_info_or_feedback_metadata(
+      GetReadOnlyRoots().the_hole_value(), SKIP_WRITE_BARRIER);
+  set_name_or_scope_info(kNoSharedNameSentinel, kReleaseStore,
+                         SKIP_WRITE_BARRIER);
+  UpdateFunctionMapIndex();
+}
+
 void SharedFunctionInfo::set_raw_scope_info(Tagged<ScopeInfo> scope_info,
                                             WriteBarrierMode mode) {
-  name_or_scope_info_.store(this, scope_info, mode);
+  set_name_or_scope_info(scope_info, kReleaseStore, mode);
 }
 
 DEF_GETTER(SharedFunctionInfo, outer_scope_info,
@@ -780,7 +828,10 @@ Tagged<ScopeInfo> SharedFunctionInfo::TryGetScopeInfoForMerge(
     *kind = MergeScopeInfoKind::kOwn;
     return Cast<ScopeInfo>(maybe_scope_info);
   }
-  SYNCHRONIZATION_POINT_TEST_ONLY("BeforeGetScopeInfoForMerge");
+  // Always-on sync point (replacing the removed `BeforeGetOuterScopeInfo`) used
+  // by `MergeThatCompilesLazyFunctionWithOuterScopeInfo` and
+  // `ConcurrentLazyCompileDuringTryGetScopeInfoForMerge` in standard builds.
+  SYNCHRONIZATION_POINT("BeforeGetScopeInfoForMerge");
   Tagged<Object> maybe_outer_scope_info_or_feedback =
       raw_outer_scope_info_or_feedback_metadata(kAcquireLoad);
   if (IsScopeInfo(maybe_outer_scope_info_or_feedback)) {
@@ -800,29 +851,6 @@ Tagged<ScopeInfo> SharedFunctionInfo::TryGetScopeInfoForMerge(
   }
   DCHECK(IsTheHole(maybe_outer_scope_info_or_feedback));
   *kind = MergeScopeInfoKind::kEmpty;
-  return GetReadOnlyRoots().empty_scope_info();
-}
-
-Tagged<ScopeInfo> SharedFunctionInfo::TryGetOuterScopeInfo() const {
-  if (Tagged<ScopeInfo> scope_info;
-      TryCast(name_or_scope_info(kAcquireLoad), &scope_info)) {
-    if (scope_info->HasOuterScopeInfo()) {
-      return scope_info->OuterScopeInfo();
-    }
-    return GetReadOnlyRoots().empty_scope_info();
-  }
-  SYNCHRONIZATION_POINT("BeforeGetOuterScopeInfo");
-  if (Tagged<ScopeInfo> outer_scope_info;
-      TryCast(raw_outer_scope_info_or_feedback_metadata(kAcquireLoad),
-              &outer_scope_info)) {
-    return outer_scope_info;
-  }
-  if (Tagged<ScopeInfo> scope_info;
-      TryCast(name_or_scope_info(kAcquireLoad), &scope_info)) {
-    if (scope_info->HasOuterScopeInfo()) {
-      return scope_info->OuterScopeInfo();
-    }
-  }
   return GetReadOnlyRoots().empty_scope_info();
 }
 

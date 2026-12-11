@@ -2137,9 +2137,13 @@ class ConstantPoolPointerForwarder {
     kMissingOwnScopeInfo,
   };
 
-  explicit ConstantPoolPointerForwarder(LocalHeap* local_heap,
-                                        DirectHandle<Script> old_script)
-      : local_heap_(local_heap), old_script_(old_script) {}
+  explicit ConstantPoolPointerForwarder(
+      LocalHeap* local_heap, DirectHandle<Script> old_script,
+      std::vector<BackgroundMergeTask::PendingScopeReuse>*
+          pending_scope_reuses = nullptr)
+      : local_heap_(local_heap),
+        old_script_(old_script),
+        pending_scope_reuses_(pending_scope_reuses) {}
 
   void AddBytecodeArray(Tagged<BytecodeArray> bytecode_array) {
     CHECK(IsBytecodeArray(bytecode_array));
@@ -2231,17 +2235,44 @@ class ConstantPoolPointerForwarder {
            !scope_infos_to_update_.empty();
   }
 
+  static void ReuseScopeInfoForMerge(Tagged<Script> old_script,
+                                     Tagged<SharedFunctionInfo> sfi,
+                                     Tagged<ScopeInfo> canonical) {
+    // Only backfill unset sentinel/undefined name slots when no live cached SFI
+    // owns `canonical` (e.g. leaked via a child SFI's outer_scope_info from an
+    // aborted parallel compile). If a live cached SFI already owns `canonical`,
+    // mutating `FunctionName` would desync its `function_map_index` when `sfi`
+    // is discarded or `CopyFrom` is skipped.
+    Tagged<MaybeObject> old_slot =
+        old_script->infos()->get(sfi->function_literal_id(kRelaxedLoad));
+    Tagged<HeapObject> old_obj;
+    bool old_sfi_owns_scope = old_slot.GetHeapObjectIfWeak(&old_obj) &&
+                              Cast<SharedFunctionInfo>(old_obj)->HasScopeInfo();
+    sfi->ReuseScopeInfo(
+        canonical, SharedFunctionInfo::BackfillUnsetNames{!old_sfi_owns_scope});
+  }
+
   // Find an own scope info for the sfi based on the UniqueIdInScript that the
   // own scope info would have. This works even if the SFI doesn't yet have a
   // scope info attached by computing UniqueIdInScript from the SFI position.
-  //
-  // This should only directly be used for SFIs that already existed on the
-  // script. Their outer scope info will already be correct.
   bool InstallOwnScopeInfo(Tagged<SharedFunctionInfo> sfi) {
     auto it = scope_infos_to_update_.find(sfi->UniqueIdInScript());
     if (it == scope_infos_to_update_.end()) return false;
-    if (sfi->scope_info() != *it->second) {
-      sfi->SetScopeInfo(*it->second);
+    Tagged<ScopeInfo> canonical = *it->second;
+    if (sfi->scope_info() != canonical) {
+      if (sfi->HasScopeInfo()) {
+        VerifyScopeInfo(sfi->scope_info(), canonical);
+      }
+      if (pending_scope_reuses_ != nullptr) {
+        // Defer own-ScopeInfo reuse to foreground `no_gc` so a new_script SFI
+        // does not share a live cached ScopeInfo across safepoints where
+        // concurrent `v8::Function::SetName` could desync `function_map_index`.
+        pending_scope_reuses_->push_back(
+            {local_heap_->NewPersistentHandle(sfi),
+             local_heap_->NewPersistentHandle(canonical)});
+      } else {
+        ReuseScopeInfoForMerge(*old_script_, sfi, canonical);
+      }
     }
     return true;
   }
@@ -2427,6 +2458,7 @@ class ConstantPoolPointerForwarder {
 
   LocalHeap* local_heap_;
   DirectHandle<Script> old_script_;
+  std::vector<BackgroundMergeTask::PendingScopeReuse>* pending_scope_reuses_;
   std::vector<IndirectHandle<BytecodeArray>> bytecode_arrays_to_update_;
 
   // Indicates whether we have any shared function info to forward.
@@ -2610,7 +2642,8 @@ void BackgroundMergeTask::BeginMergeInBackground(
   local_heap->AttachPersistentHandles(std::move(persistent_handles_));
   LocalHandleScope handle_scope(local_heap);
   DirectHandle<Script> old_script = cached_script_.ToHandleChecked();
-  ConstantPoolPointerForwarder forwarder(local_heap, old_script);
+  ConstantPoolPointerForwarder forwarder(local_heap, old_script,
+                                         &pending_scope_reuses_);
   std::vector<std::pair<uint32_t, IndirectHandle<ScopeInfo>>> new_scope_infos;
 
   MERGE_MODEL_STEP_WITH_SAFEPOINT(BG_INIT_TOPLEVEL);
@@ -2670,16 +2703,11 @@ void BackgroundMergeTask::BeginMergeInBackground(
         } else if (new_sfi->HasBytecodeArray()) {
           MERGE_MODEL_STEP(BG_RECORD_COMPILED_DATA);
           // Also push the old_sfi to make sure it stays alive / isn't replaced.
+          // Pass 2 forwards `new_sfi`'s own ScopeInfo (deferred to FG no-GC via
+          // `pending_scope_reuses_`) or outer ScopeInfo chain with
+          // `VerifyScopeInfo`.
           new_compiled_data_for_cached_sfis_.push_back(
               {old_sfi_handle, local_heap->NewPersistentHandle(new_sfi)});
-          if (old_sfi->HasScopeInfo()) {
-            new_sfi->SetScopeInfo(old_sfi->scope_info());
-          } else {
-            Tagged<ScopeInfo> outer_info = old_sfi->TryGetOuterScopeInfo();
-            if (!outer_info->IsEmpty()) {
-              new_sfi->scope_info()->set_outer_scope_info(outer_info);
-            }
-          }
           forwarder.AddBytecodeArray(new_sfi->GetBytecodeArray(isolate));
         }
       } else {
@@ -2830,9 +2858,19 @@ Handle<SharedFunctionInfo> BackgroundMergeTask::CompleteMergeInForeground(
       forwarder.IterateAndForwardPointers(no_gc);
     }
 
-    auto maybe_copy_compiled_data = [isolate](
-                                        Tagged<SharedFunctionInfo> old_sfi,
-                                        Tagged<SharedFunctionInfo> new_sfi) {
+    // Apply deferred own-ScopeInfo reuses from BeginMergeInBackground on the
+    // main thread inside `no_gc`. Must run after FG Pass 2 above so
+    // `UpdateScopeInfo` never sees an already-reused cached ScopeInfo on a new
+    // SFI, and inside `no_gc` so no GC can observe a shared ScopeInfo on a
+    // not-yet-published or discarded SFI.
+    for (const PendingScopeReuse& reuse : pending_scope_reuses_) {
+      ConstantPoolPointerForwarder::ReuseScopeInfoForMerge(
+          *old_script, *reuse.new_sfi, *reuse.scope_info);
+    }
+
+    auto merge_and_discard_new_sfi = [isolate](
+                                         Tagged<SharedFunctionInfo> old_sfi,
+                                         Tagged<SharedFunctionInfo> new_sfi) {
       // Updating existing DebugInfos is not supported; skip merging compiled
       // data when an uncompiled SFI already has DebugInfo.
       if (!old_sfi->is_compiled() && !old_sfi->HasDebugInfo(isolate) &&
@@ -2840,6 +2878,11 @@ Handle<SharedFunctionInfo> BackgroundMergeTask::CompleteMergeInForeground(
         MERGE_MODEL_STEP(FG_COPY_FROM);
         old_sfi->CopyFrom(new_sfi, isolate);
       }
+      // `new_sfi` is not published into `old_script->infos()[i]`. Detach its
+      // compiled data, outer/feedback metadata, and ScopeInfo so neither a
+      // later GC bytecode flush nor `v8::Function::SetName` on the surviving
+      // SFI can corrupt shared state or desync `function_map_index`.
+      new_sfi->ClearOnDiscard();
     };
 
     auto compiled_data_it = new_compiled_data_for_cached_sfis_.rbegin();
@@ -2864,8 +2907,8 @@ Handle<SharedFunctionInfo> BackgroundMergeTask::CompleteMergeInForeground(
           CHECK_EQ(
               compiled_data_it->cached_sfi->function_literal_id(kRelaxedLoad),
               i);
-          maybe_copy_compiled_data(*compiled_data_it->cached_sfi,
-                                   *compiled_data_it->new_sfi);
+          merge_and_discard_new_sfi(*compiled_data_it->cached_sfi,
+                                    *compiled_data_it->new_sfi);
           compiled_data_it++;
         }
       } else if (!maybe_old_info.IsWeak()) {
@@ -2885,7 +2928,7 @@ Handle<SharedFunctionInfo> BackgroundMergeTask::CompleteMergeInForeground(
         // Concurrent compilation populated old_script->infos()[i] after the
         // background pass queued this new SFI in used_new_sfis_ (which keeps
         // this weak slot alive).
-        maybe_copy_compiled_data(
+        merge_and_discard_new_sfi(
             Cast<SharedFunctionInfo>(maybe_old_info.GetHeapObjectAssumeWeak()),
             Cast<SharedFunctionInfo>(new_obj));
       }
@@ -3111,6 +3154,7 @@ bool BackgroundCompileTask::FinalizeFunction(
   // Move the compiled data from the placeholder SFI back to the real SFI.
   DCHECK_EQ(input_shared_info->script(), result->script());
   input_shared_info->CopyFrom(*result, isolate);
+  result->ClearOnDiscard();
 
   return true;
 }

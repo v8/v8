@@ -1859,5 +1859,166 @@ TEST_F(BackgroundMergeTest,
   v8::debug::SetDebugDelegate(v8_isolate(), nullptr);
 }
 
+// Regression test: after Pass 3 runs `old_sfi->CopyFrom(new_sfi)` and discards
+// `new_sfi`, `new_sfi` may remain strongly rooted across GC-capable calls (e.g.
+// `finalize_unoptimized_compilation_data_` or `OffThreadDeserializeData`).
+// `ClearOnDiscard` must detach `new_sfi`'s BytecodeArray (not just strip its
+// ScopeInfo), otherwise a force-flushing GC pops `new_sfi` and morphs the
+// shared BytecodeArray in place into `UncompiledData(start=-1, end=-1)`,
+// corrupting `old_sfi` and crashing `Compiler::GetSharedFunctionInfo`.
+TEST_F(BackgroundMergeTest,
+       ClearOnDiscardPreventsSharedBytecodeFlushCorruption) {
+  FLAG_VALUE_SCOPE(flush_bytecode, true);
+  FLAG_VALUE_SCOPE(flush_baseline_code, true);
+  FLAG_VALUE_SCOPE(verify_code_merge, true);
+  FLAG_VALUE_SCOPE(stress_background_compile, false);
+
+  const char* source =
+      "function outer() {\n"
+      "  let x = 40;\n"
+      "  return function inner() { return x + 2; };\n"
+      "}\n"
+      "globalThis.outer = outer;\n";
+  const char* url = "http://example.com/clear_on_discard_flush.js";
+
+  v8::Local<v8::Context> ctx = v8_isolate()->GetCurrentContext();
+  IndirectHandle<WeakFixedArray> script_holder =
+      isolate()->factory()->NewWeakFixedArray(1);
+  int expected_start_pos = kNoSourcePosition;
+  int outer_literal_id = -1;
+  {
+    v8::HandleScope hs(v8_isolate());
+    v8::ScriptOrigin origin(NewString(url));
+    v8::Local<v8::Script> script =
+        v8::Script::Compile(ctx, NewString(source), &origin).ToLocalChecked();
+    CHECK(!script->Run(ctx).IsEmpty());
+    v8::Local<v8::Function> outer_fn = ctx->Global()
+                                           ->Get(ctx, NewString("outer"))
+                                           .ToLocalChecked()
+                                           .As<v8::Function>();
+    // Compile `outer` so it has a ScopeInfo, then mark both top-level and
+    // `outer` old so the GC below flushes both while `globalThis.outer` keeps
+    // `old_outer` alive.
+    v8::Local<v8::Value> inner_val =
+        outer_fn->Call(ctx, v8::Undefined(v8_isolate()), 0, nullptr)
+            .ToLocalChecked();
+    CHECK(inner_val->IsFunction());
+    Tagged<SharedFunctionInfo> top_sfi =
+        Cast<JSFunction>(*Utils::OpenDirectHandle(*script))->shared();
+    Tagged<SharedFunctionInfo> outer_sfi =
+        Cast<JSFunction>(*Utils::OpenDirectHandle(*outer_fn))->shared();
+    outer_literal_id = outer_sfi->function_literal_id(kRelaxedLoad);
+    expected_start_pos = outer_sfi->StartPosition();
+    CHECK_GT(expected_start_pos, 0);
+    script_holder->set(0, MakeWeak(top_sfi->script()));
+    SharedFunctionInfo::EnsureOldForTesting(top_sfi);
+    SharedFunctionInfo::EnsureOldForTesting(outer_sfi);
+  }
+
+  for (int i = 0; i < 3; ++i) {
+    DisableConservativeStackScanningScopeForTesting no_css(isolate()->heap());
+    InvokeMajorGC();
+  }
+
+  {
+    HandleScope hs(isolate());
+    IndirectHandle<Script> old_script(
+        Cast<Script>(script_holder->get(0).GetHeapObjectAssumeWeak()),
+        isolate());
+    DirectHandle<SharedFunctionInfo> old_outer(
+        Cast<SharedFunctionInfo>(old_script->infos()
+                                     ->get(outer_literal_id)
+                                     .GetHeapObjectAssumeWeak()),
+        isolate());
+    CHECK(!old_outer->is_compiled());
+    CHECK_EQ(old_outer->StartPosition(), expected_start_pos);
+
+    // Compile a fresh script with normal lazy compilation enabled (so
+    // `allows_lazy_compilation()` remains true and `old_outer` can be flushed
+    // after Pass 3 `CopyFrom`), then compile `new_outer` before merging.
+    IndirectHandle<String> source_string =
+        isolate()->factory()->NewStringFromUtf8(source).ToHandleChecked();
+    ScriptStreamingData streamed_source(
+        std::make_unique<DummySourceStream>(source),
+        v8::ScriptCompiler::StreamedSource::UTF8);
+    ScriptCompiler::CompilationDetails details;
+    streamed_source.task = std::make_unique<i::BackgroundCompileTask>(
+        &streamed_source, isolate(), ScriptType::kClassic,
+        ScriptCompiler::CompileOptions::kNoCompileOptions, &details);
+    streamed_source.task->RunOnMainThread(isolate());
+    DirectHandle<SharedFunctionInfo> unmerged_top =
+        streamed_source.task
+            ->FinalizeScript(isolate(), source_string, ScriptDetails(), {})
+            .ToHandleChecked();
+    DirectHandle<Script> new_script(Cast<Script>(unmerged_top->script()),
+                                    isolate());
+    // Hold a strong Handle to `new_outer` across the merge and subsequent
+    // force-flushing GC, mirroring caller roots such as
+    // `finalize_unoptimized_compilation_data_`.
+    Handle<SharedFunctionInfo> discarded_new_outer(
+        Cast<SharedFunctionInfo>(new_script->infos()
+                                     ->get(outer_literal_id)
+                                     .GetHeapObjectAssumeWeak()),
+        isolate());
+    {
+      HandleScope compile_hs(isolate());
+      IsCompiledScope is_compiled_scope;
+      CHECK(Compiler::Compile(isolate(), discarded_new_outer,
+                              Compiler::CLEAR_EXCEPTION, &is_compiled_scope));
+    }
+    CHECK(discarded_new_outer->is_compiled());
+    CHECK(discarded_new_outer->allows_lazy_compilation());
+    CHECK_NE(*discarded_new_outer, *old_outer);
+
+    {
+      HandleScope merge_hs(isolate());
+      BackgroundMergeTask merge;
+      merge.SetUpOnMainThread(isolate(), old_script);
+      merge.BeginMergeInBackground(isolate()->AsLocalIsolate(), new_script);
+      merge.CompleteMergeInForeground(isolate(), new_script);
+    }
+
+    CHECK(old_outer->is_compiled());
+    CHECK(!discarded_new_outer->is_compiled());
+    CHECK(!discarded_new_outer->HasScopeInfo());
+    CHECK(!discarded_new_outer->HasBytecodeArray());
+
+    // Release `streamed_source.task` while keeping `discarded_new_outer`
+    // strongly rooted, then flush `old_outer` with major GCs.
+    streamed_source.task.reset();
+    {
+      FLAG_VALUE_SCOPE(stress_flush_code, true);
+      for (int i = 0; i < 3; ++i) {
+        if (old_outer->is_compiled()) {
+          SharedFunctionInfo::EnsureOldForTesting(*old_outer);
+        }
+        DisableConservativeStackScanningScopeForTesting no_css(
+            isolate()->heap());
+        InvokeMajorGC();
+      }
+    }
+    CHECK(!old_outer->is_compiled());
+    EXPECT_EQ(old_outer->StartPosition(), expected_start_pos);
+    HeapVerifier::VerifyHeap(isolate()->heap());
+  }
+
+  // Recompile `outer` (and compile `inner`), exercising
+  // `Compiler::GetSharedFunctionInfo` on `old_outer`'s flushed UncompiledData.
+  v8::HandleScope hs(v8_isolate());
+  v8::Local<v8::Function> outer_fn = ctx->Global()
+                                         ->Get(ctx, NewString("outer"))
+                                         .ToLocalChecked()
+                                         .As<v8::Function>();
+  v8::Local<v8::Function> inner_fn =
+      outer_fn->Call(ctx, v8::Undefined(v8_isolate()), 0, nullptr)
+          .ToLocalChecked()
+          .As<v8::Function>();
+  v8::Local<v8::Value> res =
+      inner_fn->Call(ctx, v8::Undefined(v8_isolate()), 0, nullptr)
+          .ToLocalChecked();
+  EXPECT_EQ(42, res->Int32Value(ctx).FromJust());
+  HeapVerifier::VerifyHeap(isolate()->heap());
+}
+
 }  // namespace internal
 }  // namespace v8

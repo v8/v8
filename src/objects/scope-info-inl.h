@@ -258,7 +258,7 @@ Tagged<Union<Smi, String>> ScopeInfo::function_variable_info_name() const {
   DCHECK_NE(flags().function_variable(), VariableAllocationInfo::NONE);
   const int slot = scope_info_internal::DataSlotIndex(
       FunctionVariableInfoOffset() + offsetof(FunctionVariableInfo, name));
-  return Cast<Union<Smi, String>>(data()[slot].load());
+  return Cast<Union<Smi, String>>(data()[slot].Acquire_Load());
 }
 
 void ScopeInfo::set_function_variable_info_name(
@@ -266,7 +266,7 @@ void ScopeInfo::set_function_variable_info_name(
   DCHECK_NE(flags().function_variable(), VariableAllocationInfo::NONE);
   const int slot = scope_info_internal::DataSlotIndex(
       FunctionVariableInfoOffset() + offsetof(FunctionVariableInfo, name));
-  data()[slot].store(this, value, mode);
+  data()[slot].Release_Store(this, value, mode);
 }
 
 int ScopeInfo::function_variable_info_context_or_stack_slot_index() const {
@@ -290,7 +290,7 @@ Tagged<Union<String, Undefined>> ScopeInfo::inferred_function_name() const {
   DCHECK(flags().has_inferred_function_name());
   const int slot =
       scope_info_internal::DataSlotIndex(InferredFunctionNameOffset());
-  return Cast<Union<String, Undefined>>(data()[slot].load());
+  return Cast<Union<String, Undefined>>(data()[slot].Acquire_Load());
 }
 
 void ScopeInfo::set_inferred_function_name(
@@ -298,7 +298,7 @@ void ScopeInfo::set_inferred_function_name(
   DCHECK(flags().has_inferred_function_name());
   const int slot =
       scope_info_internal::DataSlotIndex(InferredFunctionNameOffset());
-  data()[slot].store(this, value, mode);
+  data()[slot].Release_Store(this, value, mode);
 }
 
 Tagged<ScopeInfo> ScopeInfo::outer_scope_info() const {

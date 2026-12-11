@@ -1139,7 +1139,6 @@
   'ConcurrentMarkingTest.WeakTableOnStackDuringConcurrentMarkingIsStrongified': [SKIP],
   'EmbedderRootsHandlerTest.YoungGC_ParallelResetRootSurvivingSharedWrappableAcrossWorlds': [SKIP],
   'MergeDeserializedCodeTest.ConcurrentLazyCompileAfterRecordScopeInfos': [SKIP],
-  'MergeDeserializedCodeTest.ConcurrentLazyCompileDuringTryGetScopeInfoForMerge': [SKIP],
   'MergeDeserializedCodeTest.ConcurrentScopeInfoMutationDuringCodeCacheSerialization': [SKIP],
   'MergeDeserializedCodeTest.RecordScopeInfosDoesNotRaceStartPosition': [SKIP],
 }],  # not test_only_sync_points

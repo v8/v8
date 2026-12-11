@@ -16,6 +16,7 @@
 #include "src/debug/debug.h"
 #include "src/diagnostics/code-tracer.h"
 #include "src/heap/combined-heap.h"
+#include "src/heap/heap-layout-inl.h"
 #include "src/objects/abstract-code-inl.h"
 #include "src/objects/shared-function-info-inl.h"
 #include "src/sandbox/check.h"
@@ -245,14 +246,49 @@ void SharedFunctionInfo::CopyFrom(Tagged<SharedFunctionInfo> other,
            other->function_literal_id(kRelaxedLoad));
   CHECK_EQ(feedback_slot_, other->feedback_slot_);
 
-  set_name_or_scope_info(other->name_or_scope_info(kAcquireLoad),
-                         kReleaseStore);
+  // Preserve an inline String name on an uncompiled ScopeInfo-less target
+  // (e.g. set via `v8::Function::SetName` before merging or lazy-compiling).
+  // Never mutate `other` (`other->flags_` or `other->name_or_scope_info_`),
+  // because `CloneSharedFunctionInfo` calls `CopyFrom` from a background
+  // worker thread with live main-thread `other`.
+  Tagged<NameOrScopeInfoT> old_name_or_scope = name_or_scope_info(kAcquireLoad);
+  Tagged<NameOrScopeInfoT> other_name_or_scope =
+      other->name_or_scope_info(kAcquireLoad);
+  Tagged<NameOrScopeInfoT> target_name_or_scope = other_name_or_scope;
+  if (IsScopeInfo(other_name_or_scope)) {
+    if (IsString(old_name_or_scope)) {
+      Tagged<ScopeInfo> other_scope = Cast<ScopeInfo>(other_name_or_scope);
+      // Only propagate an inline String name when `other_scope` accepts it:
+      // context-allocated NFE names must be internalized strings (and already
+      // bind the function's lexical name for `eval`).
+      if (other_scope->HasFunctionName() &&
+          other_scope->FunctionName() != old_name_or_scope &&
+          (!other_scope->HasContextAllocatedFunctionName() ||
+           IsInternalizedString(old_name_or_scope))) {
+        DCHECK(!HeapLayout::InReadOnlySpace(other_scope));
+        other_scope->SetFunctionName(Cast<String>(old_name_or_scope));
+      }
+    }
+  } else if (IsString(old_name_or_scope)) {
+    target_name_or_scope = old_name_or_scope;
+  }
 
-  outer_scope_info_or_feedback_metadata_.Release_Store(
-      this, other->raw_outer_scope_info_or_feedback_metadata(kAcquireLoad));
-  set_expected_nof_properties(other->expected_nof_properties());
-  set_flags2(other->flags2());
-  set_flags(other->flags(kRelaxedLoad), kRelaxedStore);
+  set_name_or_scope_info(target_name_or_scope, kReleaseStore);
+
+  Tagged<UnionOf<ScopeInfo, FeedbackMetadata, TheHole>> outer_or_feedback =
+      other->raw_outer_scope_info_or_feedback_metadata(kAcquireLoad);
+  outer_scope_info_or_feedback_metadata_.Release_Store(this, outer_or_feedback);
+  uint8_t copied_expected_nof_properties = other->expected_nof_properties();
+  Flags2 copied_flags2 = other->flags2();
+  Flags copied_flags = other->flags(kRelaxedLoad);
+  set_expected_nof_properties(copied_expected_nof_properties);
+  set_flags2(copied_flags2);
+  set_flags(copied_flags, kRelaxedStore);
+  // Recompute `function_map_index` on `this` only in case
+  // `target_name_or_scope`'s shared-name status changed (e.g. concurrent
+  // `v8::Function::SetName` on a shared `ScopeInfo` or inline name
+  // preservation above).
+  UpdateFunctionMapIndex();
   set_age(0);
 
   // Install code last to ensure that the entire SFI is properly initialized if
@@ -264,28 +300,62 @@ void SharedFunctionInfo::CopyFrom(Tagged<SharedFunctionInfo> other,
     SetUntrustedData(other->GetUntrustedData());
   }
 #if DEBUG
-  // Every field except script_, unique_id_, and age_ (which could be reset
-  // concurrently) should now be byte-for-byte identical to `other`.
-  DCHECK_EQ(memcmp(reinterpret_cast<void*>(address()),
-                   reinterpret_cast<void*>(other.address()),
-                   offsetof(SharedFunctionInfo, script_)),
-            0);
-  static_assert(sizeof(script_) == kTaggedSize);
-  constexpr Address kPastScriptOffset =
-      offsetof(SharedFunctionInfo, script_) + kTaggedSize;
-  DCHECK_EQ(
-      memcmp(reinterpret_cast<void*>(address() + kPastScriptOffset),
-             reinterpret_cast<void*>(other.address() + kPastScriptOffset),
-             offsetof(SharedFunctionInfo, unique_id_) - kPastScriptOffset),
-      0);
+  // Compile-time layout coverage check: fails if a new field is added to
+  // `SharedFunctionInfo` without updating `CopyFrom`. Avoid raw `memcmp` over
+  // `other`, because `function_map_index` may intentionally differ from
+  // `other` after `UpdateFunctionMapIndex()`, and `CloneSharedFunctionInfo`
+  // calls `CopyFrom` off-thread with a live main-thread `other`.
+  static_assert(offsetof(SharedFunctionInfo, trusted_function_data_) ==
+                sizeof(HeapObject));
+  static_assert(offsetof(SharedFunctionInfo, trusted_function_data_) +
+                    sizeof(trusted_function_data_) ==
+                offsetof(SharedFunctionInfo, untrusted_function_data_));
+  static_assert(offsetof(SharedFunctionInfo, untrusted_function_data_) +
+                    sizeof(untrusted_function_data_) ==
+                offsetof(SharedFunctionInfo, name_or_scope_info_));
+  static_assert(
+      offsetof(SharedFunctionInfo, name_or_scope_info_) +
+          sizeof(name_or_scope_info_) ==
+      offsetof(SharedFunctionInfo, outer_scope_info_or_feedback_metadata_));
+  static_assert(
+      offsetof(SharedFunctionInfo, outer_scope_info_or_feedback_metadata_) +
+          sizeof(outer_scope_info_or_feedback_metadata_) ==
+      offsetof(SharedFunctionInfo, script_));
+  static_assert(offsetof(SharedFunctionInfo, script_) + sizeof(script_) ==
+                offsetof(SharedFunctionInfo, length_));
+  static_assert(offsetof(SharedFunctionInfo, length_) + sizeof(length_) ==
+                offsetof(SharedFunctionInfo, formal_parameter_count_));
+  static_assert(offsetof(SharedFunctionInfo, formal_parameter_count_) +
+                    sizeof(formal_parameter_count_) ==
+                offsetof(SharedFunctionInfo, function_token_offset_));
+  static_assert(offsetof(SharedFunctionInfo, function_token_offset_) +
+                    sizeof(function_token_offset_) ==
+                offsetof(SharedFunctionInfo, expected_nof_properties_));
+  static_assert(offsetof(SharedFunctionInfo, expected_nof_properties_) +
+                    sizeof(expected_nof_properties_) ==
+                offsetof(SharedFunctionInfo, flags2_));
+  static_assert(offsetof(SharedFunctionInfo, flags2_) + sizeof(flags2_) ==
+                offsetof(SharedFunctionInfo, flags_));
+  static_assert(offsetof(SharedFunctionInfo, flags_) + sizeof(flags_) ==
+                offsetof(SharedFunctionInfo, function_literal_id_));
+  static_assert(offsetof(SharedFunctionInfo, function_literal_id_) +
+                    sizeof(function_literal_id_) ==
+                offsetof(SharedFunctionInfo, unique_id_));
   static_assert(offsetof(SharedFunctionInfo, unique_id_) + sizeof(unique_id_) ==
                 offsetof(SharedFunctionInfo, age_));
-  constexpr Address kPastAgeOffset =
-      offsetof(SharedFunctionInfo, age_) + SharedFunctionInfo::kAgeSize;
-  DCHECK_EQ(memcmp(reinterpret_cast<void*>(address() + kPastAgeOffset),
-                   reinterpret_cast<void*>(other.address() + kPastAgeOffset),
-                   SharedFunctionInfo::kSize - kPastAgeOffset),
-            0);
+  static_assert(offsetof(SharedFunctionInfo, age_) + sizeof(age_) ==
+                offsetof(SharedFunctionInfo, feedback_slot_));
+  static_assert(offsetof(SharedFunctionInfo, feedback_slot_) +
+                    sizeof(feedback_slot_) ==
+                SharedFunctionInfo::kSize);
+
+  DCHECK_EQ(name_or_scope_info(kAcquireLoad), target_name_or_scope);
+  DCHECK_EQ(raw_outer_scope_info_or_feedback_metadata(kAcquireLoad),
+            outer_or_feedback);
+  DCHECK_EQ(expected_nof_properties(), copied_expected_nof_properties);
+  DCHECK_EQ(flags2(), copied_flags2);
+  DCHECK_EQ(function_map_index(),
+            Context::FunctionMapIndex(kind(), HasSharedName()));
 #endif
 }
 

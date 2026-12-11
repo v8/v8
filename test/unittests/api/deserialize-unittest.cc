@@ -24,6 +24,7 @@
 #include "src/codegen/compiler.h"
 #include "src/codegen/script-details.h"
 #include "src/debug/debug-interface.h"
+#include "src/debug/debug.h"
 #include "src/execution/local-isolate-inl.h"
 #include "src/heap/heap-inl.h"
 #include "src/heap/heap-verifier.h"
@@ -1121,6 +1122,22 @@ class MergeDeserializedCodeTest : public DeserializeTest {
     }
   }
 
+  static void AgeAllCompiledFunctions(i::Tagged<i::Script> script) {
+    i::Tagged<i::WeakFixedArray> infos = script->infos();
+    const uint32_t infos_len = infos->length().value();
+    for (uint32_t k = 0; k < infos_len; ++k) {
+      i::Tagged<i::HeapObject> ho;
+      if (infos->get(k).GetHeapObjectIfWeak(&ho) &&
+          i::Is<i::SharedFunctionInfo>(ho)) {
+        i::Tagged<i::SharedFunctionInfo> sfi =
+            i::Cast<i::SharedFunctionInfo>(ho);
+        if (sfi->is_compiled()) {
+          i::SharedFunctionInfo::EnsureOldForTesting(sfi);
+        }
+      }
+    }
+  }
+
   Local<Value> Eval(const char* src) {
     return Script::Compile(context(), NewString(src))
         .ToLocalChecked()
@@ -1477,8 +1494,8 @@ TEST_F(MergeDeserializedCodeTest,
   constexpr char kSourceCode[] =
       "var outer = function () {\n"
       "  var x = 1;\n"
-      "  var g = function () { return x; };\n"
       "  var f = function () { return 42; };\n"
+      "  var g = function () { return x; };\n"
       "  return f;\n"
       "};\n"
       "var f = outer();";
@@ -1544,20 +1561,20 @@ TEST_F(MergeDeserializedCodeTest,
     // Finalize any in-progress incremental marking and disable stress-marking
     // flags before merge_thread starts so a pre-existing GC request cannot
     // fire while merge_thread is artificially paused unparked inside
-    // DisallowGarbageCollection at BeforeGetOuterScopeInfo.
+    // DisallowGarbageCollection at BeforeGetScopeInfoForMerge.
     i::ManualGCScope manual_gc_scope(i_isolate);
 
     // Request block at sync point before background thread reads outer scope
     // info.
     base::SynchronizationPointSupport::Get()->RequestBlockAt(
-        "BeforeGetOuterScopeInfo", base::TimeDelta::FromSeconds(10));
+        "BeforeGetScopeInfoForMerge", base::TimeDelta::FromSeconds(10));
 
     MergeThread merge_thread(task.get());
     CHECK(merge_thread.Start());
 
     // Wait until background merge is paused at the sync point.
     CHECK(base::SynchronizationPointSupport::Get()->WaitUntilBlocked(
-        "BeforeGetOuterScopeInfo", base::TimeDelta::FromSeconds(10)));
+        "BeforeGetScopeInfoForMerge", base::TimeDelta::FromSeconds(10)));
 
     // While background merge is paused before reading outer scope info, trigger
     // real lazy compilation of 'f' on the main thread. Suppress automatic GCs
@@ -1571,7 +1588,7 @@ TEST_F(MergeDeserializedCodeTest,
 
     // Resume the background merge thread.
     CHECK(base::SynchronizationPointSupport::Get()->Resume(
-        "BeforeGetOuterScopeInfo"));
+        "BeforeGetScopeInfoForMerge"));
     merge_thread.Join();
   }
 
@@ -2659,12 +2676,10 @@ TEST_F(MergeDeserializedCodeTest, ModuleCacheClassicScriptMismatch) {
   }
 }
 
-// Regression test for crbug.com/589815794:
-// Serializer::ObjectSerializer::VisitPointers must not coalesce ReadOnlySpace
-// slots into OutputRawData runs, because BackgroundMergeTask can concurrently
-// overwrite ScopeInfo::inferred_function_name with a mutable heap string
-// between VisitPointers and OutputRawData's PutRaw, leaving a raw dangling
-// compressed heap pointer in the serialized code cache.
+// Regression test for crbug.com/589815794 and crbug.com/590077747:
+// BackgroundMergeTask::BeginMergeInBackground must not overwrite a live
+// ScopeInfo's inferred_function_name while Serializer::ObjectSerializer is
+// serializing it.
 TEST_F(MergeDeserializedCodeTest,
        ConcurrentScopeInfoMutationDuringCodeCacheSerialization) {
   i::FlagScope<bool> merge_scope(
@@ -2839,8 +2854,8 @@ TEST_F(MergeDeserializedCodeTest,
 
     // 5. Run CreateCodeCache on the main thread while pausing right before
     // OutputRawData copies ScopeInfo raw bytes, and execute the background
-    // merge (which mutates ScopeInfo::inferred_function_name to the heap string
-    // "G.copyWithin") during that pause.
+    // merge (which previously mutated ScopeInfo::inferred_function_name to the
+    // heap string "G.copyWithin") during that pause.
     class RaceMergeThread : public base::Thread {
      public:
       RaceMergeThread(ScriptCompiler::ConsumeCodeCacheTask* task,
@@ -2883,8 +2898,9 @@ TEST_F(MergeDeserializedCodeTest,
       merge_thread.Join();
     }
 
-    // Verify the background merge actually overwrote inferred_function_name
-    // with the mutable heap string "G.copyWithin".
+    // Verify the background merge preserved the live ScopeInfo's
+    // inferred_function_name (did not overwrite it with the mutable heap string
+    // "G.copyWithin").
     {
       v8::HandleScope handle_scope(isolate());
       i::Tagged<i::SharedFunctionInfo> inner_sfi =
@@ -2892,7 +2908,9 @@ TEST_F(MergeDeserializedCodeTest,
       i::Tagged<i::Object> inferred =
           inner_sfi->scope_info()->inferred_function_name();
       CHECK(i::IsString(inferred));
-      CHECK(!i::HeapLayout::InReadOnlySpace(i::Cast<i::HeapObject>(inferred)));
+#if V8_STATIC_ROOTS_BOOL
+      CHECK(i::HeapLayout::InReadOnlySpace(i::Cast<i::HeapObject>(inferred)));
+#endif
     }
 
     CHECK_NOT_NULL(raced_cache.get());
@@ -2934,7 +2952,7 @@ TEST_F(MergeDeserializedCodeTest,
     std::unique_ptr<char[]> name_cstr =
         i::Cast<i::String>(inferred)->ToCString();
     std::string_view name_view(name_cstr.get());
-    CHECK(name_view == "G.copyWithin" || name_view == "copyWithin");
+    CHECK_EQ(name_view, "copyWithin");
 
     Local<Value> stack_val =
         inner_fn->Call(context(), Undefined(isolate()), 0, nullptr)
@@ -4385,6 +4403,697 @@ TEST_F(MergeDeserializedCodeTest, CompileFunctionWithFlushedCodeCache) {
       deserialized_fn->Call(context(), Undefined(isolate()), 1, &call_arg)
           .ToLocalChecked();
   EXPECT_EQ(42, call_result->Int32Value(context()).FromJust());
+}
+
+TEST_F(MergeDeserializedCodeTest,
+       BackgroundMergePreservesExistingScopeInfoNames) {
+  FLAG_VALUE_SCOPE(merge_background_deserialized_script_with_compilation_cache,
+                   true);
+  FLAG_VALUE_SCOPE(verify_code_merge, true);
+  std::unique_ptr<v8::ScriptCompiler::CachedData> cached_data;
+  IsolateAndContextScope scope(this);
+  i::Isolate* i_isolate = reinterpret_cast<i::Isolate*>(isolate());
+  PersistentScriptOrigin default_origin(isolate(), NewString(""));
+
+  constexpr char kSourceCode[] =
+      "var key = 'k';\n"
+      "var r = {};\n"
+      "r.retained = function() {\n"
+      "  let x = 1;\n"
+      "  return function() { return x; };\n"
+      "};\n"
+      "var a = {};\n"
+      "a.b = function() {\n"
+      "  let y = 2;\n"
+      "  return function() { return y; };\n"
+      "};\n"
+      "var obj = {\n"
+      "  get prop() {\n"
+      "    let z = 3;\n"
+      "    return function() { return z; };\n"
+      "  }\n"
+      "};\n"
+      "if (!globalThis.skip_dyn) {\n"
+      "  var dyn_retained = {\n"
+      "    [key]: function() {\n"
+      "      let u = 4;\n"
+      "      return function() { return u; };\n"
+      "    }\n"
+      "  };\n"
+      "  var dyn_collected = {\n"
+      "    [key]: function() {\n"
+      "      let v = 5;\n"
+      "      return function() { return v; };\n"
+      "    }\n"
+      "  };\n"
+      "  var dyn_late = {\n"
+      "    [key]: function() {\n"
+      "      let w = 6;\n"
+      "      return function() { return w; };\n"
+      "    }\n"
+      "  };\n"
+      "  var dyn_post_merge = {\n"
+      "    [key]: function() {\n"
+      "      let p = 7;\n"
+      "      return function() { return p; };\n"
+      "    }\n"
+      "  };\n"
+      "  var dyn_post_merge_debug = {\n"
+      "    [key]: function() {\n"
+      "      let q = 8;\n"
+      "      return function() { return q; };\n"
+      "    }\n"
+      "  };\n"
+      "  var keep_dyn_retained = dyn_retained.k();\n"
+      "  var keep_dyn_collected = dyn_collected.k();\n"
+      "  var keep_dyn_late = dyn_late.k();\n"
+      "  var keep_dyn_post_merge = dyn_post_merge.k();\n"
+      "  var keep_dyn_post_merge_debug = dyn_post_merge_debug.k();\n"
+      "}\n"
+      "var keep_retained = r.retained();\n"
+      "var keep_ab = a.b();\n"
+      "var keep_prop = obj.prop;\n";
+
+  auto GetPropFunc = [&](const char* obj_name, const char* prop_name) {
+    Local<Object> holder = context()
+                               ->Global()
+                               ->Get(context(), NewString(obj_name))
+                               .ToLocalChecked()
+                               .As<Object>();
+    return holder->Get(context(), NewString(prop_name))
+        .ToLocalChecked()
+        .As<Function>();
+  };
+
+  auto GetGlobalFunc = [&](const char* name) {
+    return context()
+        ->Global()
+        ->Get(context(), NewString(name))
+        .ToLocalChecked()
+        .As<Function>();
+  };
+
+  // 1. First compilation: compile and run all outer functions so the code cache
+  // contains compiled SFIs for every function.
+  {
+    v8::HandleScope handle_scope(isolate());
+    ScriptOrigin origin = default_origin.AsScriptOrigin();
+    Local<Script> script =
+        Script::Compile(context(), NewString(kSourceCode), &origin)
+            .ToLocalChecked();
+    CHECK(!script->Run(context()).IsEmpty());
+    cached_data.reset(
+        ScriptCompiler::CreateCodeCache(script->GetUnboundScript()));
+  }
+
+  i_isolate->compilation_cache()->Clear();
+
+  // 2. Second compilation: populate old_script in the compilation cache.
+  // Rename functions via v8::Function::SetName (including computed-property
+  // functions whose HasSharedName transitions from false to true), record the
+  // existing main-thread String objects on the live ScopeInfos, then drop
+  // a.b, obj.prop, and dyn_collected while keeping their inner closures alive.
+  v8::Global<v8::Function> retained_func;
+  v8::Global<v8::Function> dyn_retained_func;
+  v8::Global<v8::Function> dyn_late_func;
+  v8::Global<v8::Function> dyn_post_merge_func;
+  v8::Global<v8::Function> dyn_post_merge_debug_func;
+  v8::Global<v8::Function> keep_retained_func;
+  v8::Global<v8::Function> keep_ab_func;
+  v8::Global<v8::Function> keep_prop_func;
+  v8::Global<v8::Function> keep_dyn_collected_func;
+  i::IndirectHandle<i::FixedArray> saved_names =
+      i_isolate->factory()->NewFixedArray(7);
+  {
+    v8::HandleScope handle_scope(isolate());
+    ScriptOrigin origin = default_origin.AsScriptOrigin();
+    Local<Script> script =
+        Script::Compile(context(), NewString(kSourceCode), &origin)
+            .ToLocalChecked();
+    CHECK(!script->Run(context()).IsEmpty());
+
+    Local<Function> retained_fn = GetPropFunc("r", "retained");
+    retained_fn->SetName(NewString("custom_retained"));
+    retained_func.Reset(isolate(), retained_fn);
+
+    Local<Function> ab_fn = GetPropFunc("a", "b");
+    ab_fn->SetName(NewString("custom_ab"));
+
+    Local<Function> dyn_retained_fn = GetPropFunc("dyn_retained", "k");
+    EXPECT_FALSE(GetSharedFunctionInfo(dyn_retained_fn)->HasSharedName());
+    dyn_retained_fn->SetName(NewString("custom_dyn_retained"));
+    EXPECT_TRUE(GetSharedFunctionInfo(dyn_retained_fn)->HasSharedName());
+    dyn_retained_func.Reset(isolate(), dyn_retained_fn);
+
+    Local<Function> dyn_collected_fn = GetPropFunc("dyn_collected", "k");
+    EXPECT_FALSE(GetSharedFunctionInfo(dyn_collected_fn)->HasSharedName());
+    dyn_collected_fn->SetName(NewString("custom_dyn_collected"));
+    EXPECT_TRUE(GetSharedFunctionInfo(dyn_collected_fn)->HasSharedName());
+
+    Local<Function> dyn_late_fn = GetPropFunc("dyn_late", "k");
+    EXPECT_FALSE(GetSharedFunctionInfo(dyn_late_fn)->HasSharedName());
+    dyn_late_func.Reset(isolate(), dyn_late_fn);
+
+    Local<Function> dyn_post_merge_fn = GetPropFunc("dyn_post_merge", "k");
+    EXPECT_FALSE(GetSharedFunctionInfo(dyn_post_merge_fn)->HasSharedName());
+    dyn_post_merge_func.Reset(isolate(), dyn_post_merge_fn);
+
+    Local<Function> dyn_post_merge_debug_fn =
+        GetPropFunc("dyn_post_merge_debug", "k");
+    EXPECT_FALSE(
+        GetSharedFunctionInfo(dyn_post_merge_debug_fn)->HasSharedName());
+    dyn_post_merge_debug_func.Reset(isolate(), dyn_post_merge_debug_fn);
+
+    Local<Function> keep_retained_fn = GetGlobalFunc("keep_retained");
+    Local<Function> keep_ab_fn = GetGlobalFunc("keep_ab");
+    Local<Function> keep_prop_fn = GetGlobalFunc("keep_prop");
+    Local<Function> keep_dyn_collected_fn = GetGlobalFunc("keep_dyn_collected");
+    keep_retained_func.Reset(isolate(), keep_retained_fn);
+    keep_ab_func.Reset(isolate(), keep_ab_fn);
+    keep_prop_func.Reset(isolate(), keep_prop_fn);
+    keep_dyn_collected_func.Reset(isolate(), keep_dyn_collected_fn);
+
+    i::Tagged<i::ScopeInfo> retained_scope =
+        GetSharedFunctionInfo(keep_retained_fn)->GetOuterScopeInfo();
+    i::Tagged<i::ScopeInfo> ab_scope =
+        GetSharedFunctionInfo(keep_ab_fn)->GetOuterScopeInfo();
+    i::Tagged<i::ScopeInfo> prop_scope =
+        GetSharedFunctionInfo(keep_prop_fn)->GetOuterScopeInfo();
+    i::Tagged<i::ScopeInfo> dyn_retained_scope =
+        GetSharedFunctionInfo(dyn_retained_fn)->scope_info();
+    i::Tagged<i::ScopeInfo> dyn_collected_scope =
+        GetSharedFunctionInfo(keep_dyn_collected_fn)->GetOuterScopeInfo();
+    saved_names->set(0, retained_scope->FunctionName());
+    saved_names->set(1, retained_scope->InferredFunctionName());
+    saved_names->set(2, ab_scope->FunctionName());
+    saved_names->set(3, ab_scope->InferredFunctionName());
+    saved_names->set(4, prop_scope->FunctionName());
+    saved_names->set(5, dyn_retained_scope->FunctionName());
+    saved_names->set(6, dyn_collected_scope->FunctionName());
+
+    Eval("a = null; obj = null; dyn_collected = null;");
+
+    i::Tagged<i::Script> old_script =
+        i::Cast<i::Script>(GetSharedFunctionInfo(script)->script());
+    AgeAllCompiledFunctions(old_script);
+  }
+
+  // 3. Flush bytecode of retained SFIs (exercising BeginMergeInBackground) and
+  // collect the SFIs of a.b, get prop, and dyn_collected (retaining their
+  // ScopeInfos via inner closures to exercise deferred scope reuse).
+  FlushWithMajorGC(i_isolate);
+  EXPECT_FALSE(
+      GetSharedFunctionInfo(retained_func.Get(isolate()))->is_compiled());
+  EXPECT_FALSE(
+      GetSharedFunctionInfo(dyn_retained_func.Get(isolate()))->is_compiled());
+  EXPECT_FALSE(
+      GetSharedFunctionInfo(dyn_late_func.Get(isolate()))->is_compiled());
+  EXPECT_FALSE(
+      GetSharedFunctionInfo(dyn_post_merge_func.Get(isolate()))->is_compiled());
+  EXPECT_FALSE(GetSharedFunctionInfo(dyn_post_merge_debug_func.Get(isolate()))
+                   ->is_compiled());
+
+  // 4. Deserialize the code cache and run the background merge.
+  auto task = StartMergeTask(kSourceCode, default_origin.AsScriptOrigin(),
+                             cached_data.get());
+
+  // The background merge must not have mutated the live main-thread ScopeInfos'
+  // FunctionName or InferredFunctionName fields or clobbered
+  // v8::Function::SetName.
+  i::DirectHandle<i::ScopeInfo> old_retained_scope_info(
+      GetSharedFunctionInfo(keep_retained_func.Get(isolate()))
+          ->GetOuterScopeInfo(),
+      i_isolate);
+  i::DirectHandle<i::ScopeInfo> old_ab_scope_info(
+      GetSharedFunctionInfo(keep_ab_func.Get(isolate()))->GetOuterScopeInfo(),
+      i_isolate);
+  i::DirectHandle<i::ScopeInfo> old_prop_scope_info(
+      GetSharedFunctionInfo(keep_prop_func.Get(isolate()))->GetOuterScopeInfo(),
+      i_isolate);
+  i::DirectHandle<i::ScopeInfo> old_dyn_retained_scope_info(
+      GetSharedFunctionInfo(dyn_retained_func.Get(isolate()))->scope_info(),
+      i_isolate);
+  i::DirectHandle<i::ScopeInfo> old_dyn_collected_scope_info(
+      GetSharedFunctionInfo(keep_dyn_collected_func.Get(isolate()))
+          ->GetOuterScopeInfo(),
+      i_isolate);
+
+  EXPECT_TRUE(retained_func.Get(isolate())->GetName()->StrictEquals(
+      NewString("custom_retained")));
+  EXPECT_TRUE(dyn_retained_func.Get(isolate())->GetName()->StrictEquals(
+      NewString("custom_dyn_retained")));
+  EXPECT_EQ(old_retained_scope_info->FunctionName(), saved_names->get(0));
+  EXPECT_EQ(old_retained_scope_info->InferredFunctionName(),
+            saved_names->get(1));
+  EXPECT_EQ(old_ab_scope_info->FunctionName(), saved_names->get(2));
+  EXPECT_EQ(old_ab_scope_info->InferredFunctionName(), saved_names->get(3));
+  EXPECT_EQ(old_prop_scope_info->FunctionName(), saved_names->get(4));
+  EXPECT_EQ(old_dyn_retained_scope_info->FunctionName(), saved_names->get(5));
+  EXPECT_EQ(old_dyn_collected_scope_info->FunctionName(), saved_names->get(6));
+
+  // Verify that SetName called between BeginMergeInBackground and
+  // CompleteMergeInForeground preserves the name and does not desync any
+  // deserialized SFI's function_map_index under HeapVerifier (since own
+  // ScopeInfo reuse is deferred to CompleteMergeInForeground).
+  dyn_late_func.Get(isolate())->SetName(NewString("custom_dyn_late"));
+  i::HeapVerifier::VerifyHeap(i_isolate->heap());
+
+  // Attach DebugInfo to dyn_post_merge_debug so Pass 3 skips CopyFrom for it,
+  // exercising ClearOnDiscard on both CopyFrom and skipped-CopyFrom discarded
+  // new_sfis.
+  v8::debug::DebugDelegate debug_delegate;
+  v8::debug::SetDebugDelegate(isolate(), &debug_delegate);
+  {
+    v8::HandleScope hs(isolate());
+    i::DirectHandle<i::SharedFunctionInfo> debug_sfi(
+        GetSharedFunctionInfo(dyn_post_merge_debug_func.Get(isolate())),
+        i_isolate);
+    i_isolate->debug()->IsBlackboxed(debug_sfi);
+    CHECK(debug_sfi->HasDebugInfo(i_isolate));
+  }
+
+  ScriptCompiler::Source source(NewString(kSourceCode),
+                                default_origin.AsScriptOrigin(),
+                                cached_data.release(), task.release());
+  Local<Script> script =
+      ScriptCompiler::Compile(context(), &source,
+                              ScriptCompiler::kConsumeCodeCache)
+          .ToLocalChecked();
+  CHECK(!script.IsEmpty());
+  EXPECT_FALSE(source.GetCachedData()->rejected);
+  EXPECT_TRUE(
+      GetSharedFunctionInfo(dyn_post_merge_func.Get(isolate()))->is_compiled());
+  EXPECT_FALSE(GetSharedFunctionInfo(dyn_post_merge_debug_func.Get(isolate()))
+                   ->is_compiled());
+  EXPECT_TRUE(retained_func.Get(isolate())->GetName()->StrictEquals(
+      NewString("custom_retained")));
+  EXPECT_TRUE(dyn_retained_func.Get(isolate())->GetName()->StrictEquals(
+      NewString("custom_dyn_retained")));
+  EXPECT_TRUE(dyn_late_func.Get(isolate())->GetName()->StrictEquals(
+      NewString("custom_dyn_late")));
+
+  // Before any GC sweeps discarded new_sfis from OldSpace, flip HasSharedName
+  // via SetName on both a CopyFrom'd SFI and a skipped-CopyFrom (DebugInfo)
+  // SFI and run HeapVerifier: discarded new_sfis must no longer reference the
+  // shared ScopeInfo.
+  dyn_post_merge_func.Get(isolate())->SetName(
+      NewString("custom_dyn_post_merge"));
+  dyn_post_merge_debug_func.Get(isolate())->SetName(
+      NewString("custom_dyn_post_merge_debug"));
+  i::HeapVerifier::VerifyHeap(i_isolate->heap());
+  v8::debug::SetDebugDelegate(isolate(), nullptr);
+
+  // Verify function_map_index consistency on all merged SFIs (including
+  // dyn_retained, dyn_collected, dyn_late, and dyn_post_merge* whose
+  // HasSharedName flipped from false to true via SetName) even when
+  // --verify-heap is off.
+  {
+    i::Tagged<i::Script> merged_script =
+        i::Cast<i::Script>(GetSharedFunctionInfo(script)->script());
+    bool found_dyn_collected = false;
+    for (uint32_t k = 0; k < merged_script->infos()->length().value(); ++k) {
+      i::Tagged<i::HeapObject> ho;
+      if (merged_script->infos()->get(k).GetHeapObjectIfWeak(&ho) &&
+          i::Is<i::SharedFunctionInfo>(ho)) {
+        i::Tagged<i::SharedFunctionInfo> sfi =
+            i::Cast<i::SharedFunctionInfo>(ho);
+        EXPECT_EQ(
+            sfi->function_map_index(),
+            i::Context::FunctionMapIndex(sfi->kind(), sfi->HasSharedName()));
+        if (sfi->HasScopeInfo() &&
+            sfi->scope_info() == *old_dyn_collected_scope_info) {
+          found_dyn_collected = true;
+          EXPECT_TRUE(sfi->HasSharedName());
+        }
+      }
+    }
+    EXPECT_TRUE(found_dyn_collected);
+  }
+
+  // Re-run the merged script (skipping the computed-property literals whose
+  // runtime SetFunctionName expects !HasSharedName) to check fresh closures
+  // for r.retained and a.b.
+  InvokeMajorGC(i_isolate);
+  Eval("globalThis.skip_dyn = true;");
+  CHECK(!script->Run(context()).IsEmpty());
+  EXPECT_TRUE(GetPropFunc("r", "retained")
+                  ->GetName()
+                  ->StrictEquals(NewString("custom_retained")));
+  EXPECT_TRUE(
+      GetPropFunc("a", "b")->GetName()->StrictEquals(NewString("custom_ab")));
+  InvokeMajorGC(i_isolate);
+}
+
+// Regression test: an uncompiled ScopeInfo-less cached SFI that was renamed via
+// v8::Function::SetName must preserve its inline String name across
+// SharedFunctionInfo::CopyFrom from a compiled deserialized SFI.
+TEST_F(MergeDeserializedCodeTest,
+       SetNameOnScopeInfoLessCachedSfiPreservedAcrossCopyFrom) {
+  FLAG_VALUE_SCOPE(merge_background_deserialized_script_with_compilation_cache,
+                   true);
+  FLAG_VALUE_SCOPE(flush_bytecode, true);
+  FLAG_VALUE_SCOPE(flush_baseline_code, true);
+  FLAG_VALUE_SCOPE(verify_code_merge, true);
+
+  constexpr char kSrc[] = "globalThis.anon = function() { return 7; };";
+  constexpr char kUrl[] = "http://example.com/set_name_scopeinfoless_copy.js";
+  auto cached_data = MakeCodeCache(kSrc, kUrl, "anon()");
+
+  {
+    IsolateAndContextScope scope(this);
+    i::Isolate* i_isolate = reinterpret_cast<i::Isolate*>(isolate());
+    PersistentScriptOrigin origin(isolate(), NewString(kUrl));
+    int old_script_id = -1;
+    {
+      v8::HandleScope hs(isolate());
+      ScriptOrigin script_origin = origin.AsScriptOrigin();
+      Local<Script> script =
+          Script::Compile(context(), NewString(kSrc), &script_origin)
+              .ToLocalChecked();
+      old_script_id = script->GetUnboundScript()->ScriptId();
+      CHECK(!script->Run(context()).IsEmpty());
+      // `anon` has never been compiled, so its SFI has no ScopeInfo yet.
+      Local<Function> anon = context()
+                                 ->Global()
+                                 ->Get(context(), NewString("anon"))
+                                 .ToLocalChecked()
+                                 .As<Function>();
+      i::DirectHandle<i::SharedFunctionInfo> anon_sfi(
+          GetSharedFunctionInfo(anon), i_isolate);
+      CHECK(!anon_sfi->is_compiled());
+      CHECK(!anon_sfi->HasScopeInfo());
+      anon->SetName(NewString("custom_uncompiled"));
+      CHECK(!anon_sfi->HasScopeInfo());
+      CHECK(anon_sfi->HasSharedName());
+      EXPECT_TRUE(
+          anon->GetName()->StrictEquals(NewString("custom_uncompiled")));
+      i::SharedFunctionInfo::EnsureOldForTesting(GetSharedFunctionInfo(script));
+    }
+    FlushWithMajorGC(i_isolate);
+
+    auto task =
+        StartMergeTask(kSrc, origin.AsScriptOrigin(), cached_data.get());
+    ScriptCompiler::Source source(NewString(kSrc), origin.AsScriptOrigin(),
+                                  cached_data.release(), task.release());
+    Local<Script> merged =
+        ScriptCompiler::Compile(context(), &source,
+                                ScriptCompiler::kConsumeCodeCache)
+            .ToLocalChecked();
+    CHECK(!source.GetCachedData()->rejected);
+    EXPECT_EQ(old_script_id, merged->GetUnboundScript()->ScriptId());
+
+    {
+      v8::HandleScope hs(isolate());
+      Local<Function> anon = context()
+                                 ->Global()
+                                 ->Get(context(), NewString("anon"))
+                                 .ToLocalChecked()
+                                 .As<Function>();
+      i::Tagged<i::SharedFunctionInfo> anon_sfi = GetSharedFunctionInfo(anon);
+      EXPECT_TRUE(anon_sfi->is_compiled());
+      EXPECT_TRUE(anon_sfi->HasScopeInfo());
+      EXPECT_TRUE(anon_sfi->HasSharedName());
+      EXPECT_EQ(anon_sfi->function_map_index(),
+                i::Context::FunctionMapIndex(anon_sfi->kind(), true));
+      EXPECT_TRUE(
+          anon->GetName()->StrictEquals(NewString("custom_uncompiled")));
+    }
+    EXPECT_EQ(7, RunGlobalFunc("anon")->Int32Value(context()).FromJust());
+    i::HeapVerifier::VerifyHeap(i_isolate->heap());
+  }
+}
+
+// Regression test: when a live cached `old_sfi` already owns an anonymous
+// `ScopeInfo` and the code cache carries a named `ScopeInfo` (e.g. from
+// `v8::Function::SetName` before serialization), foreground `ReuseScopeInfo`
+// must not backfill `FunctionName` into `old_sc`, which would desync
+// `old_sfi->function_map_index()` when Pass 3 skips `CopyFrom` (e.g. due to
+// `DebugInfo`).
+TEST_F(MergeDeserializedCodeTest,
+       ReuseScopeInfoDoesNotDesyncOwnedScopeOnSkippedCopyFrom) {
+  FLAG_VALUE_SCOPE(merge_background_deserialized_script_with_compilation_cache,
+                   true);
+  FLAG_VALUE_SCOPE(flush_bytecode, true);
+  FLAG_VALUE_SCOPE(verify_code_merge, true);
+
+  constexpr char kSrc[] =
+      "var key = 'f';"
+      "var obj = { [key]: function() { let x = 7; return () => x; } };"
+      "globalThis.anon = obj[key];";
+
+  IsolateAndContextScope scope(this);
+  i::Isolate* i_isolate = reinterpret_cast<i::Isolate*>(isolate());
+  PersistentScriptOrigin origin(
+      isolate(), NewString("http://example.com/reuse-owned-scope-skip.js"));
+
+  // Producer: compile and run `anon`, rename via SetName so the serialized
+  // `ScopeInfo` has a non-sentinel FunctionName, then serialize code cache.
+  std::unique_ptr<v8::ScriptCompiler::CachedData> cached_data;
+  {
+    v8::HandleScope hs(isolate());
+    ScriptOrigin script_origin = origin.AsScriptOrigin();
+    Local<Script> script =
+        Script::Compile(context(), NewString(kSrc), &script_origin)
+            .ToLocalChecked();
+    CHECK(!script->Run(context()).IsEmpty());
+    EXPECT_EQ(7, Eval("anon()();")->Int32Value(context()).FromJust());
+    Local<Function> anon = context()
+                               ->Global()
+                               ->Get(context(), NewString("anon"))
+                               .ToLocalChecked()
+                               .As<Function>();
+    anon->SetName(NewString("producer_name"));
+    cached_data.reset(
+        ScriptCompiler::CreateCodeCache(script->GetUnboundScript()));
+  }
+
+  i_isolate->compilation_cache()->Clear();
+
+  // Consumer: compile and run `anon` so `old_sfi` owns an anonymous `old_sc`,
+  // then flush both top-level and `anon`.
+  {
+    v8::HandleScope hs(isolate());
+    ScriptOrigin script_origin = origin.AsScriptOrigin();
+    Local<Script> script =
+        Script::Compile(context(), NewString(kSrc), &script_origin)
+            .ToLocalChecked();
+    CHECK(!script->Run(context()).IsEmpty());
+    EXPECT_EQ(7, Eval("anon()();")->Int32Value(context()).FromJust());
+    Local<Function> anon = context()
+                               ->Global()
+                               ->Get(context(), NewString("anon"))
+                               .ToLocalChecked()
+                               .As<Function>();
+    i::Tagged<i::SharedFunctionInfo> anon_sfi = GetSharedFunctionInfo(anon);
+    CHECK(anon_sfi->HasScopeInfo());
+    CHECK(!anon_sfi->HasSharedName());
+    i::SharedFunctionInfo::EnsureOldForTesting(GetSharedFunctionInfo(script));
+    i::SharedFunctionInfo::EnsureOldForTesting(anon_sfi);
+  }
+  FlushWithMajorGC(i_isolate);
+
+  {
+    v8::HandleScope hs(isolate());
+    auto task =
+        StartMergeTask(kSrc, origin.AsScriptOrigin(), cached_data.get());
+
+    // Attach `DebugInfo` to uncompiled `anon` before foreground merge so
+    // Pass 3 skips `CopyFrom` (matching DevTools attach mid-merge).
+    v8::debug::DebugDelegate debug_delegate;
+    v8::debug::SetDebugDelegate(isolate(), &debug_delegate);
+    {
+      Local<Function> anon = context()
+                                 ->Global()
+                                 ->Get(context(), NewString("anon"))
+                                 .ToLocalChecked()
+                                 .As<Function>();
+      CHECK(!GetSharedFunctionInfo(anon)->is_compiled());
+      CHECK(GetSharedFunctionInfo(anon)->HasScopeInfo());
+      CHECK(!GetSharedFunctionInfo(anon)->HasSharedName());
+      CHECK_NE(0, v8::debug::GetDebuggingId(anon));
+      CHECK(GetSharedFunctionInfo(anon)->HasDebugInfo(i_isolate));
+    }
+
+    ScriptCompiler::Source source(NewString(kSrc), origin.AsScriptOrigin(),
+                                  cached_data.release(), task.release());
+    Local<Script> merged =
+        ScriptCompiler::Compile(context(), &source,
+                                ScriptCompiler::kConsumeCodeCache)
+            .ToLocalChecked();
+    CHECK(!merged.IsEmpty());
+    EXPECT_FALSE(source.GetCachedData()->rejected);
+
+    Local<Function> anon = context()
+                               ->Global()
+                               ->Get(context(), NewString("anon"))
+                               .ToLocalChecked()
+                               .As<Function>();
+    i::Tagged<i::SharedFunctionInfo> anon_sfi = GetSharedFunctionInfo(anon);
+    EXPECT_FALSE(anon_sfi->is_compiled());
+    EXPECT_TRUE(anon_sfi->HasScopeInfo());
+    EXPECT_FALSE(anon_sfi->HasSharedName());
+    EXPECT_EQ(anon_sfi->function_map_index(),
+              i::Context::FunctionMapIndex(anon_sfi->kind(), false));
+    v8::debug::SetDebugDelegate(isolate(), nullptr);
+  }
+  i::HeapVerifier::VerifyHeap(i_isolate->heap());
+}
+
+// Regression test: `SharedFunctionInfo::CopyFrom` preserves `v8::Function::
+// SetName` on initially ScopeInfo-less anonymous functions and named function
+// expressions (both unused and context-allocated function-name variables).
+TEST_F(MergeDeserializedCodeTest,
+       CopyFromPreservesSetNameOnScopeInfoLessAndNamedFunctions) {
+  FLAG_VALUE_SCOPE(merge_background_deserialized_script_with_compilation_cache,
+                   true);
+  FLAG_VALUE_SCOPE(flush_bytecode, true);
+  FLAG_VALUE_SCOPE(verify_code_merge, true);
+
+  constexpr char kSrc[] =
+      "var k = 'a';"
+      "var o = { [k]: function() { return 11; } };"
+      "globalThis.simple = o[k];"
+      "globalThis.nfe = function origNfe() { let x = 13; return () => x; };"
+      "globalThis.ctx_nfe = function origCtx() {"
+      "  return () => typeof origCtx === 'function' ? 17 : -1;"
+      "};"
+      "globalThis.ctx_nfe_non_intern = function origCtx2() {"
+      "  return () => typeof origCtx2 === 'function' ? 19 : -1;"
+      "};";
+
+  IsolateAndContextScope scope(this);
+  i::Isolate* i_isolate = reinterpret_cast<i::Isolate*>(isolate());
+  PersistentScriptOrigin origin(
+      isolate(), NewString("http://example.com/set-name-scopeinfoless-nfe.js"));
+
+  // Producer: compile all three functions so the code cache carries compiled
+  // SFIs (anonymous `simple` and named function expressions `nfe`/`ctx_nfe`).
+  std::unique_ptr<v8::ScriptCompiler::CachedData> cached_data;
+  {
+    v8::HandleScope hs(isolate());
+    ScriptOrigin script_origin = origin.AsScriptOrigin();
+    Local<Script> script =
+        Script::Compile(context(), NewString(kSrc), &script_origin)
+            .ToLocalChecked();
+    CHECK(!script->Run(context()).IsEmpty());
+    EXPECT_EQ(11, Eval("simple();")->Int32Value(context()).FromJust());
+    EXPECT_EQ(13, Eval("nfe()();")->Int32Value(context()).FromJust());
+    EXPECT_EQ(17, Eval("ctx_nfe()();")->Int32Value(context()).FromJust());
+    EXPECT_EQ(
+        19, Eval("ctx_nfe_non_intern()();")->Int32Value(context()).FromJust());
+    cached_data.reset(
+        ScriptCompiler::CreateCodeCache(script->GetUnboundScript()));
+  }
+
+  i_isolate->compilation_cache()->Clear();
+
+  // Consumer: run top-level without compiling any of the three inner functions,
+  // rename each via `SetName`, flush top-level, then merge the code cache.
+  {
+    v8::HandleScope hs(isolate());
+    ScriptOrigin script_origin = origin.AsScriptOrigin();
+    Local<Script> script =
+        Script::Compile(context(), NewString(kSrc), &script_origin)
+            .ToLocalChecked();
+    CHECK(!script->Run(context()).IsEmpty());
+    Local<Function> simple = context()
+                                 ->Global()
+                                 ->Get(context(), NewString("simple"))
+                                 .ToLocalChecked()
+                                 .As<Function>();
+    Local<Function> nfe = context()
+                              ->Global()
+                              ->Get(context(), NewString("nfe"))
+                              .ToLocalChecked()
+                              .As<Function>();
+    Local<Function> ctx_nfe = context()
+                                  ->Global()
+                                  ->Get(context(), NewString("ctx_nfe"))
+                                  .ToLocalChecked()
+                                  .As<Function>();
+    Local<Function> ctx_nfe_non_intern =
+        context()
+            ->Global()
+            ->Get(context(), NewString("ctx_nfe_non_intern"))
+            .ToLocalChecked()
+            .As<Function>();
+    CHECK(!GetSharedFunctionInfo(simple)->HasScopeInfo());
+    CHECK(!GetSharedFunctionInfo(nfe)->HasScopeInfo());
+    CHECK(!GetSharedFunctionInfo(ctx_nfe)->HasScopeInfo());
+    CHECK(!GetSharedFunctionInfo(ctx_nfe_non_intern)->HasScopeInfo());
+
+    simple->SetName(NewString("custom_simple"));
+    nfe->SetName(NewString("custom_nfe"));
+    ctx_nfe->SetName(String::NewFromUtf8Literal(isolate(), "custom_ctx_nfe",
+                                                NewStringType::kInternalized));
+    // Non-internalized name on a context-allocated NFE must not crash
+    // `DCHECK(IsInternalizedString)` in `ScopeInfo::SetFunctionName` during
+    // `CopyFrom`.
+    ctx_nfe_non_intern->SetName(NewString("custom_ctx_nfe_non_intern"));
+    i::SharedFunctionInfo::EnsureOldForTesting(GetSharedFunctionInfo(script));
+  }
+  FlushWithMajorGC(i_isolate);
+
+  {
+    v8::HandleScope hs(isolate());
+    auto task =
+        StartMergeTask(kSrc, origin.AsScriptOrigin(), cached_data.get());
+    ScriptCompiler::Source source(NewString(kSrc), origin.AsScriptOrigin(),
+                                  cached_data.release(), task.release());
+    Local<Script> merged =
+        ScriptCompiler::Compile(context(), &source,
+                                ScriptCompiler::kConsumeCodeCache)
+            .ToLocalChecked();
+    CHECK(!merged.IsEmpty());
+    EXPECT_FALSE(source.GetCachedData()->rejected);
+
+    Local<Function> simple = context()
+                                 ->Global()
+                                 ->Get(context(), NewString("simple"))
+                                 .ToLocalChecked()
+                                 .As<Function>();
+    Local<Function> nfe = context()
+                              ->Global()
+                              ->Get(context(), NewString("nfe"))
+                              .ToLocalChecked()
+                              .As<Function>();
+    Local<Function> ctx_nfe = context()
+                                  ->Global()
+                                  ->Get(context(), NewString("ctx_nfe"))
+                                  .ToLocalChecked()
+                                  .As<Function>();
+
+    EXPECT_TRUE(GetSharedFunctionInfo(simple)->is_compiled());
+    EXPECT_TRUE(GetSharedFunctionInfo(simple)->HasScopeInfo());
+    EXPECT_TRUE(GetSharedFunctionInfo(simple)->HasSharedName());
+    EXPECT_TRUE(simple->GetName()->StrictEquals(NewString("custom_simple")));
+
+    EXPECT_TRUE(GetSharedFunctionInfo(nfe)->is_compiled());
+    EXPECT_TRUE(GetSharedFunctionInfo(nfe)->HasScopeInfo());
+    EXPECT_TRUE(nfe->GetName()->StrictEquals(NewString("custom_nfe")));
+
+    EXPECT_TRUE(GetSharedFunctionInfo(ctx_nfe)->is_compiled());
+    EXPECT_TRUE(GetSharedFunctionInfo(ctx_nfe)->HasScopeInfo());
+    EXPECT_TRUE(ctx_nfe->GetName()->StrictEquals(NewString("custom_ctx_nfe")));
+
+    Local<Function> ctx_nfe_non_intern =
+        context()
+            ->Global()
+            ->Get(context(), NewString("ctx_nfe_non_intern"))
+            .ToLocalChecked()
+            .As<Function>();
+    EXPECT_TRUE(GetSharedFunctionInfo(ctx_nfe_non_intern)->is_compiled());
+    EXPECT_TRUE(GetSharedFunctionInfo(ctx_nfe_non_intern)->HasScopeInfo());
+    EXPECT_TRUE(
+        ctx_nfe_non_intern->GetName()->StrictEquals(NewString("origCtx2")));
+
+    EXPECT_EQ(11, Eval("simple();")->Int32Value(context()).FromJust());
+    EXPECT_EQ(13, Eval("nfe()();")->Int32Value(context()).FromJust());
+    EXPECT_EQ(17, Eval("ctx_nfe()();")->Int32Value(context()).FromJust());
+    EXPECT_EQ(
+        19, Eval("ctx_nfe_non_intern()();")->Int32Value(context()).FromJust());
+  }
+  i::HeapVerifier::VerifyHeap(i_isolate->heap());
 }
 
 }  // namespace v8

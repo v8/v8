@@ -14,6 +14,7 @@ namespace internal {
 
 class FeedbackMetadata;
 class PersistentHandles;
+class ScopeInfo;
 class Script;
 class SharedFunctionInfo;
 class String;
@@ -57,6 +58,8 @@ class V8_EXPORT_PRIVATE BackgroundMergeTask {
   }
 
  private:
+  friend class ConstantPoolPointerForwarder;
+
   std::unique_ptr<PersistentHandles> persistent_handles_;
 
   // Data from main thread:
@@ -86,6 +89,17 @@ class V8_EXPORT_PRIVATE BackgroundMergeTask {
     Handle<SharedFunctionInfo> new_sfi;
   };
   std::vector<NewCompiledDataForCachedSfi> new_compiled_data_for_cached_sfis_;
+
+  // Deferred own-ScopeInfo reuses discovered during BeginMergeInBackground and
+  // applied on the main thread inside CompleteMergeInForeground's no-GC scope.
+  // Deferring avoids sharing a live cached ScopeInfo with a new_script SFI
+  // across background/foreground safepoints where concurrent SetName could
+  // desync the new SFI's function_map_index before GC-prologue VerifyHeap.
+  struct PendingScopeReuse {
+    Handle<SharedFunctionInfo> new_sfi;
+    Handle<ScopeInfo> scope_info;
+  };
+  std::vector<PendingScopeReuse> pending_scope_reuses_;
 
   enum State {
     kNotStarted,
