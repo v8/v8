@@ -101,6 +101,12 @@ class V8_EXPORT_PRIVATE BackgroundMergeTask {
   };
   std::vector<PendingScopeReuse> pending_scope_reuses_;
 
+  // Indices in `new_script->infos()` whose standalone ScopeInfo was already
+  // replaced with a canonical cached ScopeInfo in BeginMergeInBackground
+  // (stored in ascending index order). FG Pass 2 skips re-canonicalizing these
+  // so `UpdateStandaloneScopeInfo` only ever receives private new ScopeInfos.
+  std::vector<uint32_t> canonicalized_standalone_scopes_;
+
   enum State {
     kNotStarted,
     kPendingBackgroundWork,

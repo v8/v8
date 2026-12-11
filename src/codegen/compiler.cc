@@ -2230,6 +2230,8 @@ class ConstantPoolPointerForwarder {
     has_shared_function_info_to_forward_ = true;
   }
 
+  bool HasScopeInfosToUpdate() const { return !scope_infos_to_update_.empty(); }
+
   bool HasAnythingToForward() const {
     return has_shared_function_info_to_forward_ ||
            !scope_infos_to_update_.empty();
@@ -2250,6 +2252,10 @@ class ConstantPoolPointerForwarder {
                               Cast<SharedFunctionInfo>(old_obj)->HasScopeInfo();
     sfi->ReuseScopeInfo(
         canonical, SharedFunctionInfo::BackfillUnsetNames{!old_sfi_owns_scope});
+    if (IsScopeInfo(sfi->raw_outer_scope_info_or_feedback_metadata())) {
+      sfi->set_raw_outer_scope_info_or_feedback_metadata(
+          GetReadOnlyRoots().the_hole_value(), SKIP_WRITE_BARRIER);
+    }
   }
 
   // Find an own scope info for the sfi based on the UniqueIdInScript that the
@@ -2305,7 +2311,18 @@ class ConstantPoolPointerForwarder {
       sfi->set_raw_outer_scope_info_or_feedback_metadata(*it->second);
     } else {
       parent->set_outer_scope_info(*it->second);
+      // If `sfi` already has its own ScopeInfo (e.g. flushed before
+      // serialization or during background merge), its
+      // outer_scope_info_or_feedback_metadata_ slot may still hold a
+      // `new_script` ScopeInfo. Clear it now that `sfi->scope_info()` carries
+      // the forwarded outer chain.
+      if (sfi->HasScopeInfo() &&
+          IsScopeInfo(sfi->raw_outer_scope_info_or_feedback_metadata())) {
+        sfi->set_raw_outer_scope_info_or_feedback_metadata(
+            GetReadOnlyRoots().the_hole_value(), SKIP_WRITE_BARRIER);
+      }
     }
+    DCHECK(sfi->HasOuterScopeInfo());
   }
 
   // Canonicalizes `scope_info` and its outer ScopeInfo chain against
@@ -2504,8 +2521,8 @@ void VerifyConstantPoolEntry(Tagged<Object> entry, DirectHandle<Script> script,
   if (Is<SharedFunctionInfo>(entry)) {
     Tagged<SharedFunctionInfo> inner_sfi = Cast<SharedFunctionInfo>(entry);
     int id = inner_sfi->function_literal_id(kRelaxedLoad);
-    CHECK_EQ(MakeWeak(inner_sfi), script->infos()->get(id));
-    CHECK_EQ(inner_sfi->script(), *script);
+    CHECK_EQ(MakeWeak(inner_sfi), script->infos()->get(id, kAcquireLoad));
+    CHECK_EQ(inner_sfi->script(kAcquireLoad), *script);
   } else if (Is<ScopeInfo>(entry)) {
     verify_scope_info(Cast<ScopeInfo>(entry));
   } else if (Is<ObjectBoilerplateDescription>(entry)) {
@@ -2556,12 +2573,20 @@ void VerifyCodeMerge(Isolate* isolate, DirectHandle<Script> script) {
   const uint32_t script_infos_len = script->infos()->length().value();
   for (uint32_t info_idx = 0; info_idx < script_infos_len; info_idx++) {
     Tagged<ScopeInfo> scope_info;
-    if (!script->infos()->get(info_idx).IsWeak()) continue;
-    Tagged<HeapObject> info =
-        script->infos()->get(info_idx).GetHeapObjectAssumeWeak();
+    Tagged<MaybeObject> maybe_info =
+        script->infos()->get(info_idx, kAcquireLoad);
+    if (!maybe_info.IsWeak()) {
+      CHECK(maybe_info.IsCleared() ||
+            maybe_info == ReadOnlyRoots(isolate).undefined_value());
+      continue;
+    }
+    Tagged<HeapObject> info = maybe_info.GetHeapObjectAssumeWeak();
     if (Is<SharedFunctionInfo>(info)) {
       Tagged<SharedFunctionInfo> sfi = Cast<SharedFunctionInfo>(info);
-      CHECK_EQ(sfi->script(), *script);
+      CHECK_EQ(sfi->script(kAcquireLoad), *script);
+      CHECK_EQ(static_cast<uint32_t>(sfi->function_literal_id(kRelaxedLoad)),
+               info_idx);
+      CHECK_IMPLIES(sfi->is_compiled(), sfi->HasScopeInfo());
 
       if (sfi->HasBytecodeArray()) {
         Tagged<BytecodeArray> bytecode = sfi->GetBytecodeArray(isolate);
@@ -2574,12 +2599,20 @@ void VerifyCodeMerge(Isolate* isolate, DirectHandle<Script> script) {
         }
       }
 
-      if (sfi->HasScopeInfo()) {
-        scope_info = sfi->scope_info();
-      } else if (sfi->HasOuterScopeInfo()) {
-        scope_info = sfi->GetOuterScopeInfo();
-      } else {
+      SharedFunctionInfo::MergeScopeInfoKind scope_kind =
+          SharedFunctionInfo::MergeScopeInfoKind::kEmpty;
+      scope_info = sfi->TryGetScopeInfoForMerge(&scope_kind);
+      if (scope_kind == SharedFunctionInfo::MergeScopeInfoKind::kEmpty) {
         continue;
+      }
+      if (scope_kind == SharedFunctionInfo::MergeScopeInfoKind::kOwn) {
+        if (Tagged<ScopeInfo> raw_outer; TryCast(
+                sfi->raw_outer_scope_info_or_feedback_metadata(kAcquireLoad),
+                &raw_outer)) {
+          CHECK(scope_info->HasOuterScopeInfo());
+          CHECK_EQ(raw_outer, scope_info->OuterScopeInfo());
+          verify_scope_info(raw_outer);
+        }
       }
     } else {
       scope_info = Cast<ScopeInfo>(info);
@@ -2731,19 +2764,22 @@ void BackgroundMergeTask::BeginMergeInBackground(
     }
 
     if (maybe_old_info.IsWeak()) {
+      // Keep every observed cached SFI or standalone ScopeInfo alive until
+      // CompleteMergeInForeground so it cannot be collected mid-merge and
+      // replaced with duplicate ScopeInfos (which would hit UNREACHABLE in
+      // RecordScopeInfos across BG safepoints, cause foreground Pass 2 to
+      // mutate an already-shared ScopeInfo's outer_scope_info in place, or
+      // invalidate the Smi::zero() sentinel).
+      if (!pinned_old_sfi) {
+        local_heap->NewPersistentHandle(
+            maybe_old_info.GetHeapObjectAssumeWeak());
+      }
       MERGE_MODEL_STEP(BG_RECORD_OLD_SCOPE_INFO);
       ConstantPoolPointerForwarder::RecordResult record_result =
           forwarder.RecordScopeInfos(maybe_old_info);
       SYNCHRONIZATION_POINT_TEST_ONLY("BackgroundMerge_AfterRecordScopeInfos");
       if (record_result ==
           ConstantPoolPointerForwarder::RecordResult::kMissingOwnScopeInfo) {
-        // Keep the cached SFI alive until CompleteMergeInForeground so
-        // Smi::zero() in new_script->infos() unambiguously refers to the same
-        // SFI.
-        if (!pinned_old_sfi) {
-          local_heap->NewPersistentHandle(
-              maybe_old_info.GetHeapObjectAssumeWeak());
-        }
         // Store Smi::zero() in new_script->infos() to mark that this cached SFI
         // had no ScopeInfo during the background pass without allocating a set.
         new_script->infos()->set(i, Smi::zero());
@@ -2772,6 +2808,7 @@ void BackgroundMergeTask::BeginMergeInBackground(
         // references to the duplicate scope_info, a GC before
         // CompleteMergeInForeground would otherwise clear this weak slot.
         new_script->infos()->set(index, MakeWeak(updated));
+        canonicalized_standalone_scopes_.push_back(index);
       }
     }
     for (const auto& new_compiled_data : new_compiled_data_for_cached_sfis_) {
@@ -2856,6 +2893,32 @@ Handle<SharedFunctionInfo> BackgroundMergeTask::CompleteMergeInForeground(
         }
       }
       forwarder.IterateAndForwardPointers(no_gc);
+
+      if (forwarder.HasScopeInfosToUpdate()) {
+        // Canonicalize standalone ScopeInfos in `new_script->infos()` that were
+        // not already replaced in BG before Pass 3 begins publishing entries
+        // into `old_script->infos()` (so Pass 3's backwards walk never exposes
+        // a standalone ScopeInfo via a child SFI's outer chain before its own
+        // slot is updated).
+        for (uint32_t i = 0; i < old_script_infos_len; ++i) {
+          if (std::binary_search(canonicalized_standalone_scopes_.begin(),
+                                 canonicalized_standalone_scopes_.end(), i)) {
+            continue;
+          }
+          Tagged<MaybeObject> maybe_new_info = new_script->infos()->get(i);
+          Tagged<HeapObject> new_obj;
+          Tagged<ScopeInfo> scope_info;
+          if (maybe_new_info.GetHeapObjectIfWeak(&new_obj) &&
+              TryCast(new_obj, &scope_info) &&
+              !old_script->infos()->get(i).IsWeak()) {
+            Tagged<ScopeInfo> updated =
+                forwarder.UpdateStandaloneScopeInfo(scope_info);
+            if (updated != scope_info) {
+              new_script->infos()->set(i, MakeWeak(updated));
+            }
+          }
+        }
+      }
     }
 
     // Apply deferred own-ScopeInfo reuses from BeginMergeInBackground on the
@@ -2912,14 +2975,6 @@ Handle<SharedFunctionInfo> BackgroundMergeTask::CompleteMergeInForeground(
           compiled_data_it++;
         }
       } else if (!maybe_old_info.IsWeak()) {
-        if (maybe_new_info.IsWeak() &&
-            Is<ScopeInfo>(maybe_new_info.GetHeapObjectAssumeWeak())) {
-          // Canonicalize standalone ScopeInfos in case old_script concurrently
-          // allocated a matching ScopeInfo (e.g. via partial eager compile)
-          // while old_script->infos()[i] remained empty.
-          maybe_new_info = MakeWeak(forwarder.UpdateStandaloneScopeInfo(
-              Cast<ScopeInfo>(maybe_new_info.GetHeapObjectAssumeWeak())));
-        }
         MERGE_MODEL_STEP(FG_PUBLISH_NEW_SFI);
         old_script->infos()->set(i, maybe_new_info, kReleaseStore);
       } else if (Tagged<HeapObject> new_obj;

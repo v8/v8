@@ -205,6 +205,10 @@ void SharedFunctionInfo::SetScript(IsolateForSandbox isolate,
       DCHECK_EQ(heap_object, this);
     }
 #endif
+    // Publish `script_` before exposing this SFI via `script->infos()` so
+    // concurrent acquire-loads of `infos()` (such as BackgroundMergeTask and
+    // VerifyCodeMerge) observe the initialized script pointer.
+    set_script(script_object, kReleaseStore);
     // Release-store: this SFI was just allocated and initialised; the infos()
     // array is read concurrently by
     // BackgroundMergeTask::BeginMergeInBackground.
@@ -226,10 +230,9 @@ void SharedFunctionInfo::SetScript(IsolateForSandbox isolate,
     }
 #endif
     list->set(function_literal_id, roots.undefined_value());
+    // Clear `script_` only after removing this SFI from the old script's list.
+    set_script(script_object, kReleaseStore);
   }
-
-  // Finally set new script.
-  set_script(script_object, kReleaseStore);
 }
 
 void SharedFunctionInfo::CopyFrom(Tagged<SharedFunctionInfo> other,

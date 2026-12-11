@@ -5096,4 +5096,780 @@ TEST_F(MergeDeserializedCodeTest,
   i::HeapVerifier::VerifyHeap(i_isolate->heap());
 }
 
+// Regression test: BeginMergeInBackground must pin unpaired old_sfis that
+// already have an own ScopeInfo (not only paired or kMissingOwnScopeInfo
+// old_sfis). Otherwise, a GC between BeginMergeInBackground and
+// CompleteMergeInForeground can collect the unpinned inner old_sfi while
+// already-shared ancestor ScopeInfo S2 is still held by used_new_sfi (and by
+// any concurrent BackgroundMergeTask). A main-thread compile of f1 then
+// allocates a fresh S1' != S1, and foreground Pass 2's UpdateScopeInfo(new_f2)
+// mutates the shared S2 in place via non-atomic S2->set_outer_scope_info(S1').
+TEST_F(MergeDeserializedCodeTest,
+       UnpinnedUnpairedOldSfiMutatesSharedScopeInfo) {
+  i::FlagScope<bool> merge_scope(
+      &i::v8_flags.merge_background_deserialized_script_with_compilation_cache,
+      true);
+  i::FlagScope<bool> verify_scope(&i::v8_flags.verify_code_merge, true);
+  i::FlagScope<bool> flush_scope(&i::v8_flags.flush_bytecode, true);
+
+  // Slot layout in script->infos():
+  //   [0] top
+  //   [1] f1 (context var x1 -> S1 -> S0)
+  //   [2] f2 (context var x2 -> S2 -> S1 -> S0)
+  //   [3] f3 (own ScopeInfo S3 -> S2 -> S1 -> S0; unpaired in code cache)
+  constexpr char kSrc[] =
+      "var f1 = function() {\n"
+      "  var x1 = 1;\n"
+      "  var f2 = function() {\n"
+      "    var x2 = 2;\n"
+      "    var f3 = function() { return x1 + x2; };\n"
+      "    return f3;\n"
+      "  };\n"
+      "  return f2;\n"
+      "};\n";
+  constexpr char kUrl[] = "http://example.com/unpinned_own_scope_info.js";
+
+  // 1. Code cache has top and f1 compiled, f2 uncompiled, and f3 absent.
+  auto cached_data = MakeCodeCache(kSrc, kUrl, "f1();");
+
+  IsolateAndContextScope scope(this);
+  i::Isolate* i_isolate = reinterpret_cast<i::Isolate*>(isolate());
+  PersistentScriptOrigin origin(isolate(), NewString(kUrl));
+
+  i::IndirectHandle<i::WeakFixedArray> tracked =
+      i_isolate->factory()->NewWeakFixedArray(3);
+  constexpr int kOldScriptSlot = 0;
+  constexpr int kOldS2Slot = 1;
+  constexpr int kOldS1Slot = 2;
+
+  // 2. Populate old_script with only f3 alive (owning S3 -> S2 -> S1 -> S0),
+  // while top, f1, and f2 are collected.
+  {
+    v8::HandleScope hs(isolate());
+    ScriptOrigin script_origin = origin.AsScriptOrigin();
+    Local<Script> script =
+        Script::Compile(context(), NewString(kSrc), &script_origin)
+            .ToLocalChecked();
+    CHECK(!script->Run(context()).IsEmpty());
+    Eval("globalThis.f3 = f1()(); globalThis.f3(); globalThis.f1 = null;");
+
+    i::DisallowGarbageCollection no_gc;
+    i::Tagged<i::Script> i_script =
+        i::Cast<i::Script>(GetSharedFunctionInfo(script)->script());
+    tracked->set(kOldScriptSlot, MakeWeak(i_script));
+    AgeAllCompiledFunctions(i_script);
+  }
+  FlushWithMajorGC(i_isolate, 3);
+
+  {
+    i::DisallowGarbageCollection no_gc;
+    i::Tagged<i::Script> old_script = i::Cast<i::Script>(
+        tracked->get(kOldScriptSlot).GetHeapObjectAssumeWeak());
+    CHECK(!old_script->infos()->get(0).IsWeak());
+    CHECK(!old_script->infos()->get(1).IsWeak());
+    CHECK(!old_script->infos()->get(2).IsWeak());
+    CHECK(old_script->infos()->get(3).IsWeak());
+    i::Tagged<i::SharedFunctionInfo> old_f3 = i::Cast<i::SharedFunctionInfo>(
+        old_script->infos()->get(3).GetHeapObjectAssumeWeak());
+    CHECK(old_f3->HasScopeInfo());
+
+    i::Tagged<i::ScopeInfo> s2 = old_f3->scope_info()->OuterScopeInfo();
+    i::Tagged<i::ScopeInfo> s1 = s2->OuterScopeInfo();
+    tracked->set(kOldS2Slot, MakeWeak(s2));
+    tracked->set(kOldS1Slot, MakeWeak(s1));
+  }
+
+  // 3. Run BeginMergeInBackground for two concurrent merge tasks against the
+  // same cached script: slot 3 (old_f3) is unpaired with its own ScopeInfo S3,
+  // and BG Pass 2 attaches S2 to used_new_sfi new_f2 in both tasks.
+  auto task_a =
+      StartMergeTask(kSrc, origin.AsScriptOrigin(), cached_data.get());
+  auto task_b =
+      StartMergeTask(kSrc, origin.AsScriptOrigin(), cached_data.get());
+
+  // 4. Between BeginMergeInBackground and CompleteMergeInForeground, drop f3
+  // and run GC, then compile top and f1 on old_script. If old_f3 was not
+  // pinned, GC collects old_f3, compiling f1 allocates a fresh S1' != S1, and
+  // task_a's FG Pass 2 mutates shared S2->set_outer_scope_info(S1') in place
+  // while task_b still holds S2.
+  {
+    v8::HandleScope hs(isolate());
+    Eval("globalThis.f3 = null;");
+  }
+  FlushWithMajorGC(i_isolate, 3);
+
+  {
+    v8::HandleScope hs(isolate());
+    ScriptOrigin script_origin = origin.AsScriptOrigin();
+    Local<Script> recompiled =
+        Script::Compile(context(), NewString(kSrc), &script_origin)
+            .ToLocalChecked();
+    CHECK(!recompiled->Run(context()).IsEmpty());
+    Eval("f1();");
+    // Flush only the recompiled top-level SFI so Step 5 takes the
+    // CompleteMergeInForeground path instead of hitting CompilationCacheScript,
+    // while keeping compiled old_f1' (owning fresh S1' != S1) alive via
+    // globalThis.f1.
+    i::SharedFunctionInfo::EnsureOldForTesting(
+        GetSharedFunctionInfo(recompiled));
+  }
+  FlushWithMajorGC(i_isolate, 3);
+
+  // 5. Run CompleteMergeInForeground for task_a and verify that the shared
+  // ScopeInfo S2 (still referenced by task_b) was not mutated in place to point
+  // to a different outer ScopeInfo S1' != S1.
+  std::unique_ptr<ScriptCompiler::CachedData> cached_data_b(
+      new ScriptCompiler::CachedData(
+          cached_data->data, cached_data->length,
+          ScriptCompiler::CachedData::BufferNotOwned));
+  ScriptCompiler::Source source_a(NewString(kSrc), origin.AsScriptOrigin(),
+                                  cached_data.release(), task_a.release());
+  Local<Script> merged_a =
+      ScriptCompiler::Compile(context(), &source_a,
+                              ScriptCompiler::kConsumeCodeCache)
+          .ToLocalChecked();
+  CHECK(!source_a.GetCachedData()->rejected);
+
+  {
+    i::DisallowGarbageCollection no_gc;
+    CHECK(tracked->get(kOldS2Slot).IsWeak());
+    CHECK(tracked->get(kOldS1Slot).IsWeak());
+    i::Tagged<i::ScopeInfo> s2 = i::Cast<i::ScopeInfo>(
+        tracked->get(kOldS2Slot).GetHeapObjectAssumeWeak());
+    i::Tagged<i::ScopeInfo> s1 = i::Cast<i::ScopeInfo>(
+        tracked->get(kOldS1Slot).GetHeapObjectAssumeWeak());
+    CHECK_EQ(s2->OuterScopeInfo(), s1);
+  }
+
+  ScriptCompiler::Source source_b(NewString(kSrc), origin.AsScriptOrigin(),
+                                  cached_data_b.release(), task_b.release());
+  Local<Script> merged_b =
+      ScriptCompiler::Compile(context(), &source_b,
+                              ScriptCompiler::kConsumeCodeCache)
+          .ToLocalChecked();
+  CHECK(!merged_a->Run(context()).IsEmpty());
+  CHECK(!merged_b->Run(context()).IsEmpty());
+  CHECK_EQ(3, Eval("f1()()()")->Int32Value(context()).FromJust());
+}
+
+// Regression test: if GC fires at BG_INSPECT_SLOT between inspecting an
+// unpaired old_sfi with its own ScopeInfo (slot i) and inspecting a nested
+// slot j > i, an unpinned old_sfi can be collected and reallocated with a fresh
+// ScopeInfo S' != S, hitting UNREACHABLE() in RecordScopeInfos on slot j.
+TEST_F(MergeDeserializedCodeTest,
+       UnpinnedUnpairedOldSfiCollectedAtBgInspectSlot) {
+  i::FlagScope<bool> merge_scope(
+      &i::v8_flags.merge_background_deserialized_script_with_compilation_cache,
+      true);
+  i::FlagScope<bool> verify_scope(&i::v8_flags.verify_code_merge, true);
+  i::FlagScope<bool> flush_scope(&i::v8_flags.flush_bytecode, true);
+
+  // Slot layout in script->infos():
+  //   [0] top
+  //   [1] f0 (uncompiled in code cache -> slots [2] and [3] absent in cache)
+  //   [2] f1 (alive in old_script with own ScopeInfo S1 -> S0_f0 -> S0)
+  //   [3] f2 (empty in old_script before BG; published at BG_INSPECT_SLOT)
+  constexpr char kSrc[] =
+      "var f0 = function() {\n"
+      "  var x0 = 1;\n"
+      "  var f1 = function() {\n"
+      "    var x1 = 2;\n"
+      "    var f2 = function() { return x0 + x1; };\n"
+      "    return f2;\n"
+      "  };\n"
+      "  return f1;\n"
+      "};\n";
+  constexpr char kUrl[] = "http://example.com/unpinned_bg_inspect_slot.js";
+
+  auto cached_data = MakeCodeCache(kSrc, kUrl);
+
+  IsolateAndContextScope scope(this);
+  i::Isolate* i_isolate = reinterpret_cast<i::Isolate*>(isolate());
+  PersistentScriptOrigin origin(isolate(), NewString(kUrl));
+
+  i::IndirectHandle<i::WeakFixedArray> old_script_holder =
+      i_isolate->factory()->NewWeakFixedArray(1);
+  {
+    v8::HandleScope hs(isolate());
+    ScriptOrigin script_origin = origin.AsScriptOrigin();
+    Local<Script> script =
+        Script::Compile(context(), NewString(kSrc), &script_origin)
+            .ToLocalChecked();
+    CHECK(!script->Run(context()).IsEmpty());
+    Eval("globalThis.f1 = f0(); globalThis.f1(); globalThis.f0 = null;");
+
+    i::DisallowGarbageCollection no_gc;
+    i::Tagged<i::Script> i_script =
+        i::Cast<i::Script>(GetSharedFunctionInfo(script)->script());
+    old_script_holder->set(0, MakeWeak(i_script));
+    AgeAllCompiledFunctions(i_script);
+  }
+  FlushWithMajorGC(i_isolate, 3);
+
+  {
+    i::DisallowGarbageCollection no_gc;
+    i::Tagged<i::Script> old_script =
+        i::Cast<i::Script>(old_script_holder->get(0).GetHeapObjectAssumeWeak());
+    CHECK(!old_script->infos()->get(0).IsWeak());
+    CHECK(!old_script->infos()->get(1).IsWeak());
+    CHECK(old_script->infos()->get(2).IsWeak());
+    CHECK(!old_script->infos()->get(3).IsWeak());
+    i::Tagged<i::SharedFunctionInfo> old_f1 = i::Cast<i::SharedFunctionInfo>(
+        old_script->infos()->get(2).GetHeapObjectAssumeWeak());
+    CHECK(old_f1->HasScopeInfo());
+  }
+
+  auto task = StartDeserializeBeforeMerge(kSrc, origin.AsScriptOrigin(),
+                                          cached_data.get());
+
+  // Pause BG right after it inspects slot 2 (the first live old_script slot),
+  // then advance it to the safepoint-capable BG_INSPECT_SLOT right before
+  // slot 3.
+  base::SynchronizationPointSupport::Get()->RequestBlockAt(
+      "BackgroundMerge_AfterRecordScopeInfos",
+      base::TimeDelta::FromSeconds(10));
+
+  MergeThread merge_thread(task.get());
+  CHECK(merge_thread.Start());
+
+  CHECK(base::SynchronizationPointSupport::Get()->WaitUntilBlocked(
+      "BackgroundMerge_AfterRecordScopeInfos",
+      base::TimeDelta::FromSeconds(10)));
+  base::SynchronizationPointSupport::Get()->RequestBlockAt(
+      "BackgroundMerge_BG_INSPECT_SLOT", base::TimeDelta::FromSeconds(10));
+  CHECK(base::SynchronizationPointSupport::Get()->Resume(
+      "BackgroundMerge_AfterRecordScopeInfos"));
+  CHECK(base::SynchronizationPointSupport::Get()->WaitUntilBlocked(
+      "BackgroundMerge_BG_INSPECT_SLOT", base::TimeDelta::FromSeconds(10)));
+
+  // Drop f1, trigger GC, and recompile top -> f0 -> f1 so slot 3 (f2) is
+  // published before BG inspects it.
+  {
+    v8::HandleScope hs(isolate());
+    Eval("globalThis.f1 = null;");
+  }
+  FlushWithMajorGC(i_isolate, 3);
+  {
+    v8::HandleScope hs(isolate());
+    ScriptOrigin script_origin = origin.AsScriptOrigin();
+    Local<Script> recompiled =
+        Script::Compile(context(), NewString(kSrc), &script_origin)
+            .ToLocalChecked();
+    CHECK(!recompiled->Run(context()).IsEmpty());
+    Eval("globalThis.f2 = f0()();");
+    i::SharedFunctionInfo::EnsureOldForTesting(
+        GetSharedFunctionInfo(recompiled));
+  }
+
+  CHECK(base::SynchronizationPointSupport::Get()->Resume(
+      "BackgroundMerge_BG_INSPECT_SLOT"));
+  merge_thread.Join();
+
+  // Flush the recompiled top-level SFI so Compile below enters
+  // CompleteMergeInForeground and runs VerifyCodeMerge.
+  FlushWithMajorGC(i_isolate, 3);
+
+  ScriptCompiler::Source source(NewString(kSrc), origin.AsScriptOrigin(),
+                                cached_data.release(), task.release());
+  Local<Script> merged =
+      ScriptCompiler::Compile(context(), &source,
+                              ScriptCompiler::kConsumeCodeCache)
+          .ToLocalChecked();
+  CHECK(!source.GetCachedData()->rejected);
+  CHECK(!merged->Run(context()).IsEmpty());
+  CHECK_EQ(3, RunGlobalFunc("f2")->Int32Value(context()).FromJust());
+}
+
+TEST_F(MergeDeserializedCodeTest,
+       InstallOwnScopeInfoClearsStaleOuterScopeInfo) {
+  FLAG_VALUE_SCOPE(flush_bytecode, true);
+  FLAG_VALUE_SCOPE(stress_flush_code, false);
+  FLAG_VALUE_SCOPE(merge_background_deserialized_script_with_compilation_cache,
+                   true);
+  FLAG_VALUE_SCOPE(verify_code_merge, true);
+
+  constexpr char kSource[] =
+      "var middle;\n"
+      "var keep_inner;\n"
+      "{\n"
+      "  let x = 1;\n"
+      "  middle = function middle() {\n"
+      "    let y = x;\n"
+      "    return function inner() { return y; };\n"
+      "  };\n"
+      "  keep_inner = middle();\n"
+      "}\n";
+
+  std::unique_ptr<v8::ScriptCompiler::CachedData> cached_data;
+  IsolateAndContextScope scope(this);
+  i::Isolate* i_isolate = reinterpret_cast<i::Isolate*>(isolate());
+  PersistentScriptOrigin default_origin(
+      isolate(), NewString("http://example.com/stale-outer-scope.js"));
+
+  // Step 1: Compile top-level without running `middle`, so the serialized
+  // code cache contains a compiled top-level SFI and an uncompiled `middle`
+  // SFI whose outer_scope_info_or_feedback_metadata_ points to `new_script`'s
+  // script ScopeInfo.
+  {
+    v8::HandleScope handle_scope(isolate());
+    ScriptOrigin origin = default_origin.AsScriptOrigin();
+    Local<Script> script =
+        Script::Compile(context(), NewString(kSource), &origin)
+            .ToLocalChecked();
+    cached_data.reset(
+        ScriptCompiler::CreateCodeCache(script->GetUnboundScript()));
+  }
+
+  i_isolate->compilation_cache()->Clear();
+
+  // Step 2: Compile and run `old_script` so `keep_inner` keeps `inner`'s SFI
+  // alive (holding `middle`'s ScopeInfo -> script ScopeInfo), then flush
+  // bytecode and collect `middle`'s SFI so `middle`'s slot is cleared in
+  // `old_script->infos()`.
+  int middle_id = -1;
+  {
+    v8::HandleScope handle_scope(isolate());
+    ScriptOrigin origin = default_origin.AsScriptOrigin();
+    Local<Script> script =
+        Script::Compile(context(), NewString(kSource), &origin)
+            .ToLocalChecked();
+    CHECK(!script->Run(context()).IsEmpty());
+    // Drop the global `middle` binding so only `keep_inner` remains rooted
+    // and GC can clear `middle`'s weak slot in `old_script->infos()`.
+    Eval("middle = undefined;");
+
+    i::Tagged<i::Script> i_script =
+        i::Cast<i::Script>(GetSharedFunctionInfo(script)->script());
+    i::Tagged<i::WeakFixedArray> old_infos = i_script->infos();
+    for (uint32_t k = 0; k < old_infos->length().value(); ++k) {
+      i::Tagged<i::HeapObject> ho;
+      if (old_infos->get(k).GetHeapObjectIfWeak(&ho) &&
+          i::Is<i::SharedFunctionInfo>(ho)) {
+        i::Tagged<i::SharedFunctionInfo> sfi =
+            i::Cast<i::SharedFunctionInfo>(ho);
+        if (sfi->Name()->IsEqualTo("middle")) {
+          middle_id = k;
+        }
+        if (sfi->is_compiled()) {
+          i::SharedFunctionInfo::EnsureOldForTesting(sfi);
+        }
+      }
+    }
+    CHECK_GT(middle_id, 0);
+  }
+
+  FlushWithMajorGC(i_isolate);
+
+  // Verify `middle`'s weak slot is cleared before merging.
+  {
+    v8::HandleScope handle_scope(isolate());
+    Local<Value> keep_inner = context()
+                                  ->Global()
+                                  ->Get(context(), NewString("keep_inner"))
+                                  .ToLocalChecked();
+    i::Tagged<i::JSFunction> inner_fn =
+        i::Cast<i::JSFunction>(*Utils::OpenDirectHandle(*keep_inner));
+    i::Tagged<i::Script> old_script =
+        i::Cast<i::Script>(inner_fn->shared()->script());
+    CHECK(old_script->infos()->get(middle_id).IsCleared());
+  }
+
+  // Step 3: Merge the cached script into `old_script`. `middle` is adopted
+  // from `new_script` (uncompiled) and receives `old_script`'s ScopeInfo via
+  // deferred own-scope reuse. Its outer_scope_info_or_feedback_metadata_ slot
+  // must not retain `new_script`'s duplicate script ScopeInfo.
+  {
+    v8::HandleScope handle_scope(isolate());
+    auto task = StartMergeTask(kSource, default_origin.AsScriptOrigin(),
+                               cached_data.get());
+
+    ScriptCompiler::Source source(NewString(kSource),
+                                  default_origin.AsScriptOrigin(),
+                                  cached_data.release(), task.release());
+    Local<Script> script =
+        ScriptCompiler::Compile(context(), &source,
+                                ScriptCompiler::kConsumeCodeCache)
+            .ToLocalChecked();
+    CHECK(!script.IsEmpty());
+
+    i::Tagged<i::Script> old_script =
+        i::Cast<i::Script>(GetSharedFunctionInfo(script)->script());
+    i::Tagged<i::HeapObject> ho;
+    CHECK(old_script->infos()->get(middle_id).GetHeapObjectIfWeak(&ho));
+    i::Tagged<i::SharedFunctionInfo> middle_sfi =
+        i::Cast<i::SharedFunctionInfo>(ho);
+    CHECK(!middle_sfi->is_compiled());
+    CHECK(middle_sfi->HasScopeInfo());
+    CHECK(
+        i::IsTheHole(middle_sfi->raw_outer_scope_info_or_feedback_metadata()));
+
+    CHECK(!script->Run(context()).IsEmpty());
+    CHECK_EQ(1, Eval("middle()();")->Int32Value(context()).FromJust());
+  }
+}
+
+TEST_F(MergeDeserializedCodeTest,
+       UpdateScopeInfoClearsStaleOuterScopeInfoOnFlushedSfi) {
+  FLAG_VALUE_SCOPE(flush_bytecode, true);
+  FLAG_VALUE_SCOPE(stress_flush_code, false);
+  FLAG_VALUE_SCOPE(merge_background_deserialized_script_with_compilation_cache,
+                   true);
+  FLAG_VALUE_SCOPE(verify_code_merge, true);
+
+  constexpr char kSource[] =
+      "var keep_sibling;\n"
+      "var flushed_fn;\n"
+      "{\n"
+      "  let x = 1;\n"
+      "  keep_sibling = function sibling() { return x; };\n"
+      "  flushed_fn = function flushed_fn() { return x; };\n"
+      "}\n";
+
+  std::unique_ptr<v8::ScriptCompiler::CachedData> cached_data;
+  IsolateAndContextScope scope(this);
+  i::Isolate* i_isolate = reinterpret_cast<i::Isolate*>(isolate());
+  PersistentScriptOrigin default_origin(
+      isolate(), NewString("http://example.com/flushed-stale-outer-scope.js"));
+
+  // Step 1: Compile and run `flushed_fn` so it gets its own ScopeInfo, then
+  // flush `flushed_fn`'s bytecode while keeping the top-level script
+  // compiled. DiscardCompiledMetadata leaves `flushed_fn`'s
+  // outer_scope_info_or_feedback_metadata_ pointing to the block ScopeInfo,
+  // which is then serialized into the code cache.
+  int flushed_id = -1;
+  {
+    v8::Global<v8::UnboundScript> unbound_global;
+    {
+      v8::HandleScope handle_scope(isolate());
+      ScriptOrigin origin = default_origin.AsScriptOrigin();
+      Local<Script> script =
+          Script::Compile(context(), NewString(kSource), &origin)
+              .ToLocalChecked();
+      CHECK(!script->Run(context()).IsEmpty());
+      Eval("flushed_fn();");
+      Eval("flushed_fn = undefined; keep_sibling = undefined;");
+
+      i::Tagged<i::Script> i_script =
+          i::Cast<i::Script>(GetSharedFunctionInfo(script)->script());
+      i::Tagged<i::WeakFixedArray> infos = i_script->infos();
+      for (uint32_t k = 0; k < infos->length().value(); ++k) {
+        i::Tagged<i::HeapObject> ho;
+        if (infos->get(k).GetHeapObjectIfWeak(&ho) &&
+            i::Is<i::SharedFunctionInfo>(ho)) {
+          i::Tagged<i::SharedFunctionInfo> sfi =
+              i::Cast<i::SharedFunctionInfo>(ho);
+          if (sfi->Name()->IsEqualTo("flushed_fn")) {
+            flushed_id = k;
+            CHECK(sfi->is_compiled());
+            i::SharedFunctionInfo::EnsureOldForTesting(sfi);
+          }
+        }
+      }
+      CHECK_GT(flushed_id, 0);
+      unbound_global.Reset(isolate(), script->GetUnboundScript());
+    }
+
+    FlushWithMajorGC(i_isolate);
+
+    {
+      v8::HandleScope handle_scope(isolate());
+      Local<v8::UnboundScript> unbound = unbound_global.Get(isolate());
+      i::Tagged<i::SharedFunctionInfo> top_sfi =
+          *Utils::OpenDirectHandle(*unbound);
+      i::Tagged<i::Script> i_script = i::Cast<i::Script>(top_sfi->script());
+      i::Tagged<i::HeapObject> ho;
+      CHECK(i_script->infos()->get(flushed_id).GetHeapObjectIfWeak(&ho));
+      i::Tagged<i::SharedFunctionInfo> flushed_sfi =
+          i::Cast<i::SharedFunctionInfo>(ho);
+      CHECK(!flushed_sfi->is_compiled());
+      CHECK(flushed_sfi->HasScopeInfo());
+      CHECK(i::IsScopeInfo(
+          flushed_sfi->raw_outer_scope_info_or_feedback_metadata()));
+      cached_data.reset(ScriptCompiler::CreateCodeCache(unbound));
+    }
+  }
+
+  i_isolate->compilation_cache()->Clear();
+
+  // Step 2: Compile and run `old_script` without calling `flushed_fn`, then
+  // flush top-level and collect `flushed_fn`'s SFI while `keep_sibling` keeps
+  // `old_script`'s block ScopeInfo alive.
+  {
+    v8::HandleScope handle_scope(isolate());
+    ScriptOrigin origin = default_origin.AsScriptOrigin();
+    Local<Script> script =
+        Script::Compile(context(), NewString(kSource), &origin)
+            .ToLocalChecked();
+    CHECK(!script->Run(context()).IsEmpty());
+    Eval("flushed_fn = undefined;");
+    i::SharedFunctionInfo::EnsureOldForTesting(GetSharedFunctionInfo(script));
+  }
+
+  FlushWithMajorGC(i_isolate);
+
+  {
+    v8::HandleScope handle_scope(isolate());
+    Local<Value> keep_sibling = context()
+                                    ->Global()
+                                    ->Get(context(), NewString("keep_sibling"))
+                                    .ToLocalChecked();
+    i::Tagged<i::JSFunction> sibling_fn =
+        i::Cast<i::JSFunction>(*Utils::OpenDirectHandle(*keep_sibling));
+    i::Tagged<i::Script> old_script =
+        i::Cast<i::Script>(sibling_fn->shared()->script());
+    CHECK(old_script->infos()->get(flushed_id).IsCleared());
+  }
+
+  // Step 3: Merge the cached script into `old_script`. `flushed_fn` is
+  // adopted from `new_script` without an existing own ScopeInfo in
+  // `old_script`, so UpdateScopeInfo forwards its ScopeInfo's
+  // outer_scope_info to `old_script`'s block ScopeInfo and must clear its
+  // stale outer_scope_info_or_feedback_metadata_ slot.
+  {
+    v8::HandleScope handle_scope(isolate());
+    auto task = StartMergeTask(kSource, default_origin.AsScriptOrigin(),
+                               cached_data.get());
+
+    ScriptCompiler::Source source(NewString(kSource),
+                                  default_origin.AsScriptOrigin(),
+                                  cached_data.release(), task.release());
+    Local<Script> script =
+        ScriptCompiler::Compile(context(), &source,
+                                ScriptCompiler::kConsumeCodeCache)
+            .ToLocalChecked();
+    CHECK(!script.IsEmpty());
+
+    i::Tagged<i::Script> old_script =
+        i::Cast<i::Script>(GetSharedFunctionInfo(script)->script());
+    i::Tagged<i::HeapObject> ho;
+    CHECK(old_script->infos()->get(flushed_id).GetHeapObjectIfWeak(&ho));
+    i::Tagged<i::SharedFunctionInfo> flushed_sfi =
+        i::Cast<i::SharedFunctionInfo>(ho);
+    CHECK(!flushed_sfi->is_compiled());
+    CHECK(flushed_sfi->HasScopeInfo());
+    CHECK(
+        i::IsTheHole(flushed_sfi->raw_outer_scope_info_or_feedback_metadata()));
+
+    CHECK(!script->Run(context()).IsEmpty());
+    CHECK_EQ(1, Eval("flushed_fn();")->Int32Value(context()).FromJust());
+  }
+}
+
+TEST_F(MergeDeserializedCodeTest,
+       UpdateScopeInfoPreservesOuterScopeInfoOnUncompiledSfi) {
+  FLAG_VALUE_SCOPE(flush_bytecode, true);
+  FLAG_VALUE_SCOPE(stress_flush_code, false);
+  FLAG_VALUE_SCOPE(merge_background_deserialized_script_with_compilation_cache,
+                   true);
+  FLAG_VALUE_SCOPE(verify_code_merge, true);
+
+  constexpr char kSource[] =
+      "var keep_sibling;\n"
+      "var inner_fn;\n"
+      "{\n"
+      "  let x = 1;\n"
+      "  keep_sibling = function sibling() { return x; };\n"
+      "  {\n"
+      "    let y = 2;\n"
+      "    inner_fn = function inner_fn() { return x + y; };\n"
+      "  }\n"
+      "}\n";
+
+  std::unique_ptr<v8::ScriptCompiler::CachedData> cached_data;
+  IsolateAndContextScope scope(this);
+  i::Isolate* i_isolate = reinterpret_cast<i::Isolate*>(isolate());
+  PersistentScriptOrigin default_origin(
+      isolate(),
+      NewString("http://example.com/uncompiled-nested-outer-scope.js"));
+
+  // Step 1: Compile without running `inner_fn` so the cached SFI has no own
+  // ScopeInfo and points to the inner block ScopeInfo `{ let y = 2; }`.
+  int inner_id = -1;
+  {
+    v8::HandleScope handle_scope(isolate());
+    ScriptOrigin origin = default_origin.AsScriptOrigin();
+    Local<Script> script =
+        Script::Compile(context(), NewString(kSource), &origin)
+            .ToLocalChecked();
+    i::Tagged<i::Script> i_script =
+        i::Cast<i::Script>(GetSharedFunctionInfo(script)->script());
+    i::Tagged<i::WeakFixedArray> infos = i_script->infos();
+    for (uint32_t k = 0; k < infos->length().value(); ++k) {
+      i::Tagged<i::HeapObject> ho;
+      if (infos->get(k).GetHeapObjectIfWeak(&ho) &&
+          i::Is<i::SharedFunctionInfo>(ho)) {
+        i::Tagged<i::SharedFunctionInfo> sfi =
+            i::Cast<i::SharedFunctionInfo>(ho);
+        if (sfi->Name()->IsEqualTo("inner_fn")) {
+          inner_id = k;
+          CHECK(!sfi->is_compiled());
+          CHECK(!sfi->HasScopeInfo());
+          CHECK(sfi->HasOuterScopeInfo());
+        }
+      }
+    }
+    CHECK_GT(inner_id, 0);
+    cached_data.reset(
+        ScriptCompiler::CreateCodeCache(script->GetUnboundScript()));
+  }
+
+  i_isolate->compilation_cache()->Clear();
+
+  // Step 2: Keep only `keep_sibling` alive so `old_script` records the outer
+  // block ScopeInfo `{ let x = 1; }` while `{ let y = 2; }` and `inner_fn`'s
+  // SFI are collected.
+  {
+    v8::HandleScope handle_scope(isolate());
+    ScriptOrigin origin = default_origin.AsScriptOrigin();
+    Local<Script> script =
+        Script::Compile(context(), NewString(kSource), &origin)
+            .ToLocalChecked();
+    CHECK(!script->Run(context()).IsEmpty());
+    Eval("inner_fn = undefined;");
+    i::SharedFunctionInfo::EnsureOldForTesting(GetSharedFunctionInfo(script));
+  }
+
+  FlushWithMajorGC(i_isolate);
+
+  {
+    v8::HandleScope handle_scope(isolate());
+    Local<Value> keep_sibling = context()
+                                    ->Global()
+                                    ->Get(context(), NewString("keep_sibling"))
+                                    .ToLocalChecked();
+    i::Tagged<i::JSFunction> sibling_fn =
+        i::Cast<i::JSFunction>(*Utils::OpenDirectHandle(*keep_sibling));
+    i::Tagged<i::Script> old_script =
+        i::Cast<i::Script>(sibling_fn->shared()->script());
+    CHECK(old_script->infos()->get(inner_id).IsCleared());
+  }
+
+  // Step 3: Merging walks from `inner_fn`'s unrecorded direct outer block
+  // `{ let y = 2; }` to the recorded `{ let x = 1; }` block. Because `inner_fn`
+  // has no own ScopeInfo, UpdateScopeInfo must preserve its
+  // outer_scope_info_or_feedback_metadata_ slot.
+  {
+    v8::HandleScope handle_scope(isolate());
+    auto task = StartMergeTask(kSource, default_origin.AsScriptOrigin(),
+                               cached_data.get());
+
+    ScriptCompiler::Source source(NewString(kSource),
+                                  default_origin.AsScriptOrigin(),
+                                  cached_data.release(), task.release());
+    Local<Script> script =
+        ScriptCompiler::Compile(context(), &source,
+                                ScriptCompiler::kConsumeCodeCache)
+            .ToLocalChecked();
+    CHECK(!script.IsEmpty());
+
+    i::Tagged<i::Script> old_script =
+        i::Cast<i::Script>(GetSharedFunctionInfo(script)->script());
+    i::Tagged<i::HeapObject> ho;
+    CHECK(old_script->infos()->get(inner_id).GetHeapObjectIfWeak(&ho));
+    i::Tagged<i::SharedFunctionInfo> inner_sfi =
+        i::Cast<i::SharedFunctionInfo>(ho);
+    CHECK(!inner_sfi->is_compiled());
+    CHECK(!inner_sfi->HasScopeInfo());
+    EXPECT_TRUE(inner_sfi->HasOuterScopeInfo());
+
+    CHECK(!script->Run(context()).IsEmpty());
+    CHECK_EQ(3, Eval("inner_fn();")->Int32Value(context()).FromJust());
+  }
+}
+
+// Regression test: two overlapping `ConsumeCodeCacheTask` merges (`A.BG ->
+// B.BG -> A.FG -> B.FG`) targeting the same cached `Script` with a flushed
+// top-level SFI, inner functions, and a direct eval scope.
+TEST_F(MergeDeserializedCodeTest,
+       TwoOverlappingCodeCacheMergesIntoSameCachedScript) {
+  FLAG_VALUE_SCOPE(merge_background_deserialized_script_with_compilation_cache,
+                   true);
+  FLAG_VALUE_SCOPE(flush_bytecode, true);
+  FLAG_VALUE_SCOPE(verify_code_merge, true);
+
+  constexpr char kSrc[] =
+      "function outer(v) {"
+      "  let x = v;"
+      "  return eval('x + 1') + (() => x + 2)();"
+      "}"
+      "globalThis.outer = outer;";
+
+  IsolateAndContextScope scope(this);
+  i::Isolate* i_isolate = reinterpret_cast<i::Isolate*>(isolate());
+  PersistentScriptOrigin origin(
+      isolate(), NewString("http://example.com/overlapping-merges.js"));
+
+  std::unique_ptr<v8::ScriptCompiler::CachedData> cached_data_a;
+  std::unique_ptr<v8::ScriptCompiler::CachedData> cached_data_b;
+  {
+    v8::HandleScope hs(isolate());
+    ScriptOrigin script_origin = origin.AsScriptOrigin();
+    Local<Script> script =
+        Script::Compile(context(), NewString(kSrc), &script_origin)
+            .ToLocalChecked();
+    CHECK(!script->Run(context()).IsEmpty());
+    EXPECT_EQ(43, Eval("outer(20);")->Int32Value(context()).FromJust());
+    cached_data_a.reset(
+        ScriptCompiler::CreateCodeCache(script->GetUnboundScript()));
+    cached_data_b.reset(
+        ScriptCompiler::CreateCodeCache(script->GetUnboundScript()));
+  }
+
+  i_isolate->compilation_cache()->Clear();
+
+  int old_script_id = -1;
+  {
+    v8::HandleScope hs(isolate());
+    ScriptOrigin script_origin = origin.AsScriptOrigin();
+    Local<Script> script =
+        Script::Compile(context(), NewString(kSrc), &script_origin)
+            .ToLocalChecked();
+    old_script_id = script->GetUnboundScript()->ScriptId();
+    CHECK(!script->Run(context()).IsEmpty());
+    i::SharedFunctionInfo::EnsureOldForTesting(GetSharedFunctionInfo(script));
+  }
+  FlushWithMajorGC(i_isolate);
+
+  // Run both background merges before either foreground merge commits, then
+  // flush `merged_a`'s top-level bytecode before compiling `source_b` so
+  // `source_b` actually executes `task_b`'s `CompleteMergeInForeground` rather
+  // than short-circuiting on a full compilation-cache hit.
+  std::unique_ptr<ScriptCompiler::ConsumeCodeCacheTask> task_a;
+  std::unique_ptr<ScriptCompiler::ConsumeCodeCacheTask> task_b;
+  {
+    v8::HandleScope hs(isolate());
+    task_a = StartMergeTask(kSrc, origin.AsScriptOrigin(), cached_data_a.get());
+    task_b = StartMergeTask(kSrc, origin.AsScriptOrigin(), cached_data_b.get());
+
+    ScriptCompiler::Source source_a(NewString(kSrc), origin.AsScriptOrigin(),
+                                    cached_data_a.release(), task_a.release());
+    Local<Script> merged_a =
+        ScriptCompiler::Compile(context(), &source_a,
+                                ScriptCompiler::kConsumeCodeCache)
+            .ToLocalChecked();
+    EXPECT_FALSE(source_a.GetCachedData()->rejected);
+    EXPECT_NE(source_a.GetCompilationDetails().in_memory_cache_result,
+              ScriptCompiler::InMemoryCacheResult::kHit);
+    EXPECT_EQ(old_script_id, merged_a->GetUnboundScript()->ScriptId());
+    i::SharedFunctionInfo::EnsureOldForTesting(GetSharedFunctionInfo(merged_a));
+  }
+  FlushWithMajorGC(i_isolate);
+  {
+    v8::HandleScope hs(isolate());
+    ScriptCompiler::Source source_b(NewString(kSrc), origin.AsScriptOrigin(),
+                                    cached_data_b.release(), task_b.release());
+    Local<Script> merged_b =
+        ScriptCompiler::Compile(context(), &source_b,
+                                ScriptCompiler::kConsumeCodeCache)
+            .ToLocalChecked();
+    EXPECT_FALSE(source_b.GetCachedData()->rejected);
+    EXPECT_NE(source_b.GetCompilationDetails().in_memory_cache_result,
+              ScriptCompiler::InMemoryCacheResult::kHit);
+    EXPECT_EQ(old_script_id, merged_b->GetUnboundScript()->ScriptId());
+
+    EXPECT_EQ(43, Eval("outer(20);")->Int32Value(context()).FromJust());
+  }
+  i::HeapVerifier::VerifyHeap(i_isolate->heap());
+}
+
 }  // namespace v8
