@@ -2098,10 +2098,13 @@ int HashGraphForPGO(const TFGraph* graph) {
   //   - the node's traversal number
   //   - the opcode
   //   - the number of inputs
-  //   - each input node's traversal number
+  //   - each input node's traversal number, or its opcode if it is a constant
   //
   // What's a traversal number? We can't use node IDs because they're not stable
   // build-to-build, so we assign a new number for each node as it is visited.
+  // Constants are not numbered or visited: they are shared by value, so the
+  // hash would otherwise depend on which constants, such as field offsets,
+  // happen to be equal.
 
   ZoneVector<uint8_t> state(graph->NodeCount(), kUnvisited, &local_zone);
   ZoneVector<NodeId> traversal_numbers(graph->NodeCount(), kUnassigned,
@@ -2118,6 +2121,7 @@ int HashGraphForPGO(const TFGraph* graph) {
     Node* n = stack.top();
     bool pop = true;
     for (Node* const i : n->inputs()) {
+      if (IrOpcode::IsConstantOpcode(i->opcode())) continue;
       if (state[i->id()] == kUnvisited) {
         state[i->id()] = kOnStack;
         traversal_numbers[i->id()] = visited_count++;
@@ -2132,6 +2136,10 @@ int HashGraphForPGO(const TFGraph* graph) {
       hash = base::hash_combine(hash, traversal_numbers[n->id()], n->opcode(),
                                 n->InputCount());
       for (Node* const i : n->inputs()) {
+        if (IrOpcode::IsConstantOpcode(i->opcode())) {
+          hash = base::hash_combine(hash, i->opcode());
+          continue;
+        }
         DCHECK(traversal_numbers[i->id()] != kUnassigned);
         hash = base::hash_combine(hash, traversal_numbers[i->id()]);
       }
@@ -2203,6 +2211,11 @@ const ProfileDataFromFile* ValidateProfileData(
 }
 
 }  // namespace
+
+// static
+int Pipeline::HashGraphForPGOForTesting(const TFGraph* graph) {
+  return HashGraphForPGO(graph);
+}
 
 struct CodeAssemblerCompilationJob::TFDataAndPipeline {
   explicit TFDataAndPipeline(CodeAssemblerCompilationJob* job)
