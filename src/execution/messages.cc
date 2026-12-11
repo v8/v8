@@ -807,6 +807,11 @@ bool ComputeLocation(Isolate* isolate, MessageLocation* target) {
     const FrameSummary& top_summary = summaries.frames.back();
     if (!top_summary.IsJavaScript()) return false;
     auto& summary = top_summary.AsJavaScript();
+    if (isolate->context().is_null() ||
+        !summary.native_context()->HasSameSecurityTokenAs(
+            isolate->raw_native_context())) {
+      return false;
+    }
     Handle<SharedFunctionInfo> shared(summary.function()->shared(), isolate);
     Handle<Object> script(shared->script(), isolate);
     SharedFunctionInfo::EnsureSourcePositionsAvailable(isolate, shared);
@@ -944,6 +949,19 @@ Tagged<Object> ErrorUtils::ThrowSpreadArgError(Isolate* isolate,
     } else {
       callsite = BuildDefaultCallSite(isolate, object);
     }
+  } else {
+    // When no caller frame in the current security context is found, |location|
+    // has a null script handle, so we cannot use Isolate::ThrowAt(&location).
+    // Fall back to the default call-site rendering and a locationless Throw,
+    // matching ThrowLoadFromNullOrUndefined.
+    DirectHandle<JSObject> error;
+    if (id == MessageTemplate::kSpreadIteratorSymbolNonCallable) {
+      error = isolate->factory()->NewTypeError(id);
+    } else {
+      callsite = BuildDefaultCallSite(isolate, object);
+      error = isolate->factory()->NewTypeError(id, callsite, object);
+    }
+    return isolate->Throw(*error);
   }
 
   if (id == MessageTemplate::kSpreadIteratorSymbolNonCallable) {

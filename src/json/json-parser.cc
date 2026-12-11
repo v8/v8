@@ -609,7 +609,9 @@ void JsonParser<Char>::ReportUnexpectedToken(
     DebuggableStackFrameIterator it(isolate_);
     if (!it.done() && it.is_javascript()) {
       FrameSummary summary = it.GetTopValidFrame();
-      if (summary.IsJavaScript()) {
+      if (summary.IsJavaScript() && !isolate_->context().is_null() &&
+          summary.native_context()->HasSameSecurityTokenAs(
+              isolate_->context()->native_context())) {
         script->set_eval_from_shared(
             summary.AsJavaScript().function()->shared());
         if (IsScript(*summary.script())) {

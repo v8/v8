@@ -3715,6 +3715,10 @@ bool Isolate::ComputeLocation(MessageLocation* target) {
   wasm::WasmCodeRefScope code_ref_scope;
 #endif  // V8_ENABLE_WEBASSEMBLY
   FrameSummary summary = it.GetTopValidFrame();
+  if (context().is_null() ||
+      !summary.native_context()->HasSameSecurityTokenAs(raw_native_context())) {
+    return false;
+  }
   Handle<SharedFunctionInfo> shared;
   Handle<Object> script = summary.script();
   if (!IsScript(*script) || IsUndefined(Cast<Script>(*script)->source())) {

@@ -3700,7 +3700,9 @@ MaybeDirectHandle<JSFunction> Compiler::GetFunctionFromEval(
     DebuggableStackFrameIterator it(isolate);
     if (!it.done() && it.is_javascript()) {
       FrameSummary summary = it.GetTopValidFrame();
-      if (summary.IsJavaScript()) {
+      if (summary.IsJavaScript() &&
+          summary.native_context()->HasSameSecurityTokenAs(
+              context->native_context())) {
         outer_info =
             direct_handle(summary.AsJavaScript().function()->shared(), isolate);
         eval_position = -summary.code_offset();

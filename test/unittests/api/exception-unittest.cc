@@ -8,6 +8,7 @@
 #include "include/v8-exception.h"
 #include "include/v8-function.h"
 #include "include/v8-isolate.h"
+#include "include/v8-json.h"
 #include "include/v8-local-handle.h"
 #include "include/v8-persistent-handle.h"
 #include "include/v8-template.h"
@@ -95,6 +96,69 @@ TEST_F(APIExceptionTest, TryCatchCustomException) {
                   .ToLocalChecked()
                   ->Equals(context, NewString("b"))
                   .FromJust());
+}
+
+struct CrossOriginJsonParseData {
+  Global<Context> attacker_context;
+  bool verified = false;
+};
+
+void CrossOriginJsonParseCallback(
+    const v8::FunctionCallbackInfo<v8::Value>& info) {
+  auto* data = reinterpret_cast<CrossOriginJsonParseData*>(
+      info.Data().As<External>()->Value(kExternalPointerTypeTagDefault));
+  Isolate* isolate = info.GetIsolate();
+  HandleScope scope(isolate);
+  Local<Context> attacker = data->attacker_context.Get(isolate);
+  Context::Scope attacker_scope(attacker);
+
+  // JSON::Parse syntax error without ScriptOrigin must not inherit the
+  // cross-origin caller's ScriptOriginOptions (is_shared_cross_origin = true).
+  TryCatch try_catch(isolate);
+  try_catch.SetVerbose(true);
+  EXPECT_TRUE(JSON::Parse(attacker, String::NewFromUtf8Literal(isolate, "{"))
+                  .IsEmpty());
+  ASSERT_TRUE(try_catch.HasCaught());
+  ASSERT_FALSE(try_catch.Message().IsEmpty());
+  EXPECT_FALSE(try_catch.Message()->IsSharedCrossOrigin());
+
+  data->verified = true;
+}
+
+TEST_F(APIExceptionTest, CrossOriginJsonParseDoesNotInheritOriginOptions) {
+  HandleScope scope(isolate());
+  Local<Context> attacker_context = Context::New(isolate());
+  Local<Context> victim_context = Context::New(isolate());
+  attacker_context->SetSecurityToken(NewString("http://attacker.example"));
+  victim_context->SetSecurityToken(NewString("http://victim.example"));
+
+  CrossOriginJsonParseData data;
+  data.attacker_context.Reset(isolate(), attacker_context);
+
+  {
+    Context::Scope victim_scope(victim_context);
+    Local<Function> trigger =
+        Function::New(
+            victim_context, CrossOriginJsonParseCallback,
+            External::New(isolate(), &data, kExternalPointerTypeTagDefault))
+            .ToLocalChecked();
+    victim_context->Global()
+        ->Set(victim_context, NewString("trigger"), trigger)
+        .FromJust();
+
+    ScriptOrigin victim_origin(
+        NewString("http://victim.example/callback?code=SECRET"), 0, 0,
+        /*resource_is_shared_cross_origin=*/true);
+    Local<Script> script =
+        Script::Compile(victim_context,
+                        NewString("function victimEntry() { trigger(); }\n"
+                                  "victimEntry();"),
+                        &victim_origin)
+            .ToLocalChecked();
+    script->Run(victim_context).ToLocalChecked();
+  }
+
+  EXPECT_TRUE(data.verified);
 }
 
 class TryCatchNestedTest : public TestWithIsolate {
