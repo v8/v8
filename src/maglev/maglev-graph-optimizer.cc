@@ -2160,8 +2160,21 @@ ProcessResult MaglevGraphOptimizer::VisitLoadTaggedField(
     }
   }
   if (!node->property_key().is_none()) {
-    REPLACE_AND_RETURN_IF_DONE(known_node_aspects().TryFindLoadedProperty(
-        node->ValueInput().node(), node->property_key(), node->constness()));
+    if (ValueNode* cached = known_node_aspects().TryFindLoadedProperty(
+            node->ValueInput().node(), node->property_key(),
+            node->constness())) {
+      if (!NodeTypeCanBe(node->type(), NodeType::kSmi) &&
+          NodeTypeCanBe(node->type(), NodeType::kHeapNumber) &&
+          NodeTypeCanBe(cached->GetStaticType(broker()), NodeType::kSmi)) {
+        // Tagging or retagging an untagged Smi-admitting value uses
+        // kCanonicalizeSmi, which can turn a Smi-ranged HeapNumber into a Smi
+        // after downstream uses omitted Smi checks.
+        // TODO(496266449): Remove once `kTagged` is split into `kTaggedSigned`
+        // and `kTaggedPointer` and Smi vs. HeapNumber is moved out of NodeType.
+        return ProcessResult::kContinue;
+      }
+      return ReplaceWith(cached);
+    }
   }
   return ProcessResult::kContinue;
 }
