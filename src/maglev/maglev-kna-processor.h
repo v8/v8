@@ -240,6 +240,24 @@ class RecomputeKnownNodeAspectsProcessor {
     return ProcessResult::kContinue;
   }
 
+  ProcessResult Process(BranchIfSmi* node, const ProcessingState& state) {
+    // Mirror the graph builder's edge refinements so post-peeling merge phis
+    // preserve !Smi when CheckHeapObject was elided on the false path.
+    // MaglevGraphOptimizer::VisitBranchIfSmi folds contradictory branches
+    // first, so neither EnsureType can contradict here.
+    ValueNode* input = node->ConditionInput().node();
+    return ProcessBranch(
+        node, state,
+        [&](KnownNodeAspects& kna) {
+          CHECK_NE(kna.EnsureType(broker(), input, NodeType::kSmi),
+                   EnsureTypeResult::kContradiction);
+        },
+        [&](KnownNodeAspects& kna) {
+          CHECK_NE(kna.EnsureType(broker(), input, NodeType::kAnyHeapObject),
+                   EnsureTypeResult::kContradiction);
+        });
+  }
+
   ProcessResult Process(BranchControlNode* node, const ProcessingState& state) {
     BasicBlock* pred = state.block();
     Merge(pred, node->if_true());
@@ -248,12 +266,12 @@ class RecomputeKnownNodeAspectsProcessor {
   }
 
   ProcessResult Process(Jump* node, const ProcessingState& state) {
-    MergeFromDeadSource(state.block(), node->target());
+    MergeFromDeadSource(state, node->target());
     return ProcessResult::kContinue;
   }
 
   ProcessResult Process(CheckpointedJump* node, const ProcessingState& state) {
-    MergeFromDeadSource(state.block(), node->target());
+    MergeFromDeadSource(state, node->target());
     return ProcessResult::kContinue;
   }
 
@@ -328,7 +346,8 @@ class RecomputeKnownNodeAspectsProcessor {
   // Records each non-loop phi input's type in its predecessor's outgoing KNA
   // before KnownNodeAspects::Merge destructively intersects node_infos_ across
   // predecessors.
-  void RecordIncomingPhiTypes(BasicBlock* pred, BasicBlock* block) {
+  void RecordIncomingPhiTypes(BasicBlock* pred, BasicBlock* block,
+                              const KnownNodeAspects& kna) {
     if (block->is_loop() || block->is_exception_handler_block() ||
         !block->has_phi() || block->predecessor_count() <= 1) {
       return;
@@ -342,8 +361,7 @@ class RecomputeKnownNodeAspectsProcessor {
     CHECK_EQ(block->predecessor_at(pred_id), pred);
     for (Phi* phi : *block->state()->phis()) {
       ValueNode* input = phi->input_node(pred_id)->UnwrapAliases();
-      NodeType input_type =
-          known_node_aspects_->GetTypeUnchecked(broker(), input);
+      NodeType input_type = kna.GetTypeUnchecked(broker(), input);
       auto [it, inserted] = incoming_phi_types_.emplace(phi, input_type);
       if (!inserted) {
         it->second = UnionType(it->second, input_type);
@@ -351,29 +369,62 @@ class RecomputeKnownNodeAspectsProcessor {
     }
   }
 
-  template <bool kFromDeadSource = false>
+  // Consuming merge: moves `kna` into `block` (or installs it as the active
+  // KNA when `block` is the stateless fallthrough block processed next).
+  void Merge(const ProcessingState& state, BasicBlock* block,
+             KnownNodeAspects::Ptr kna) {
+    BasicBlock* pred = state.block();
+    if (block->is_edge_split_block()) {
+      DCHECK_EQ(block->predecessor(), pred);
+      bool inserted = edge_split_kna_.emplace(block, std::move(kna)).second;
+      CHECK(inserted);
+      return;
+    }
+    // If we don't have state, this must be the fallthrough basic block.
+    if (!block->has_state()) {
+      DCHECK_EQ(block, state.next_block());
+      DCHECK_NULL(known_node_aspects_);
+      known_node_aspects_ = std::move(kna);
+      return;
+    }
+    RecordIncomingPhiTypes(pred, block, *kna);
+    block->state()->MergeNodeAspects(zone(), std::move(kna));
+  }
+
   void Merge(BasicBlock* pred, BasicBlock* block) {
     if (block->is_edge_split_block()) {
       DCHECK_EQ(block->predecessor(), pred);
-      KnownNodeAspects::Ptr kna = kFromDeadSource
-                                      ? std::move(known_node_aspects_)
-                                      : known_node_aspects_->Clone();
-      CHECK(edge_split_kna_.emplace(block, std::move(kna)).second);
+      bool inserted =
+          edge_split_kna_.emplace(block, known_node_aspects_->Clone()).second;
+      CHECK(inserted);
       return;
     }
     // If we don't have state, this must be a fallthrough basic block.
     if (!block->has_state()) return;
-    RecordIncomingPhiTypes(pred, block);
-    if constexpr (kFromDeadSource) {
-      block->state()->MergeNodeAspects(zone(), std::move(known_node_aspects_));
-    } else {
-      block->state()->MergeNodeAspects(zone(), *known_node_aspects_);
-    }
+    RecordIncomingPhiTypes(pred, block, *known_node_aspects_);
+    block->state()->MergeNodeAspects(zone(), *known_node_aspects_);
   }
 
   // Like Merge, but consume known_node_aspects_ instead of copying it.
-  void MergeFromDeadSource(BasicBlock* pred, BasicBlock* block) {
-    Merge</*kFromDeadSource=*/true>(pred, block);
+  void MergeFromDeadSource(const ProcessingState& state, BasicBlock* block) {
+    Merge(state, block, std::move(known_node_aspects_));
+  }
+
+  template <typename RefineTrue, typename RefineFalse>
+  ProcessResult ProcessBranch(BranchControlNode* node,
+                              const ProcessingState& state,
+                              RefineTrue&& refine_true,
+                              RefineFalse&& refine_false) {
+    BasicBlock* if_true = node->if_true();
+    BasicBlock* if_false = node->if_false();
+    DCHECK_NE(if_true, if_false);
+    KnownNodeAspects::Ptr true_kna = known_node_aspects_->Clone();
+    KnownNodeAspects::Ptr false_kna = std::move(known_node_aspects_);
+    refine_true(*true_kna);
+    refine_false(*false_kna);
+    Merge(state, if_true, std::move(true_kna));
+    Merge(state, if_false, std::move(false_kna));
+    return ProcessResult::kContinue;
   }
 
   template <typename NodeT>
