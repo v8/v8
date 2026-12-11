@@ -69,6 +69,7 @@
 #include "src/profiler/allocation-tracker.h"
 #include "src/profiler/heap-profiler.h"
 #include "src/profiler/output-stream-writer.h"
+#include "src/sandbox/check.h"
 #include "src/strings/string-hasher-inl.h"
 
 #if V8_ENABLE_WEBASSEMBLY
@@ -1659,10 +1660,13 @@ void V8HeapExplorer::ExtractReferences(HeapEntry* entry,
   } else if (IsAccessorPair(obj)) {
     ExtractAccessorPairReferences(entry, Cast<AccessorPair>(obj));
   } else if (Is<Code>(obj)) {
+    // Builtin Code objects may reside in read-only space, so allow read-only
+    // space here in addition to outside-sandbox trusted space.
+    SBXCHECK(OutsideSandboxOrInReadonlySpace(obj));
     ExtractCodeReferences(entry, TrustedCast<Code>(obj));
   } else if (Is<InstructionStream>(obj)) {
-    ExtractInstructionStreamReferences(entry,
-                                       TrustedCast<InstructionStream>(obj));
+    ExtractInstructionStreamReferences(
+        entry, OutsideSandboxCast<InstructionStream>(obj));
   } else if (IsCell(obj)) {
     ExtractCellReferences(entry, Cast<Cell>(obj));
   } else if (IsFeedbackCell(obj)) {
@@ -1704,7 +1708,8 @@ void V8HeapExplorer::ExtractReferences(HeapEntry* entry,
   } else if (IsHeapNumber(obj)) {
     ExtractNumberReference(entry, obj);
   } else if (Is<BytecodeArray>(obj)) {
-    ExtractBytecodeArrayReferences(entry, TrustedCast<BytecodeArray>(obj));
+    ExtractBytecodeArrayReferences(entry,
+                                   OutsideSandboxCast<BytecodeArray>(obj));
   } else if (IsScopeInfo(obj)) {
     ExtractScopeInfoReferences(entry, Cast<ScopeInfo>(obj));
   } else if (IsCppHeapExternalObject(obj)) {
@@ -1718,7 +1723,7 @@ void V8HeapExplorer::ExtractReferences(HeapEntry* entry,
     ExtractWasmArrayReferences(Cast<WasmArray>(obj), entry);
   } else if (Is<WasmTrustedInstanceData>(obj)) {
     ExtractWasmTrustedInstanceDataReferences(
-        TrustedCast<WasmTrustedInstanceData>(obj), entry);
+        OutsideSandboxCast<WasmTrustedInstanceData>(obj), entry);
 #endif  // V8_ENABLE_WEBASSEMBLY
   }
 }
@@ -3435,7 +3440,7 @@ void V8HeapExplorer::RecursivelyTagConstantPool(Tagged<Object> obj,
       RecursivelyTagConstantPool(arr->get(i), tag, type, recursion_limit);
     }
   } else if (Is<TrustedFixedArray>(obj)) {
-    Tagged<TrustedFixedArray> arr = TrustedCast<TrustedFixedArray>(obj);
+    Tagged<TrustedFixedArray> arr = OutsideSandboxCast<TrustedFixedArray>(obj);
     TagObject(arr, tag, type, /*overwrite_existing_name=*/true);
     if (recursion_limit <= 0) return;
     const uint32_t arr_len = arr->length().value();
