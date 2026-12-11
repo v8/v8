@@ -2938,6 +2938,8 @@ DEFINE_BOOL(trap_on_abort, false, "trap instead of calling abort for debugging")
 DEFINE_BOOL(slow_debug_code, V8_ENABLE_SLOW_DEBUG_CODE_BY_DEFAULT_BOOL,
             "generate slow extra code (assertions) for debugging")
 DEFINE_NEG_NEG_IMPLICATION(debug_code, slow_debug_code)
+// Avoid zapping top bits of Smis, which breaks zero-segment crash filtering.
+DEFINE_NEG_IMPLICATION(hole_fuzzing, slow_debug_code)
 #else
 DEFINE_BOOL_READONLY(debug_code, false, "")
 DEFINE_BOOL_READONLY(trap_on_abort, true, "")
@@ -3679,8 +3681,8 @@ DEFINE_BOOL(
     "Enable hole fuzzing mode (Linux only; implies --fuzzing), for finding "
     "memory corruption primitives with a leaked hole (see %LeakHole), where "
     "the engine is already in a weird state. DCHECK failures are ignored; "
-    "CHECK failures, traps, and accesses to unmapped hole payloads become "
-    "non-zero exits instead of crashes.")
+    "CHECK failures, traps, accesses to unmapped hole payloads, and "
+    "zero-segment accesses become non-zero exits instead of crashes.")
 DEFINE_IMPLICATION(hole_fuzzing, unmap_holes)
 
 //

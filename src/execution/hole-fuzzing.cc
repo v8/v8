@@ -28,6 +28,7 @@
 #include "src/objects/hole.h"
 #include "src/objects/object-list-macros.h"
 #ifdef V8_ENABLE_SANDBOX
+#include "src/sandbox/sandbox-zero-segment.h"
 #include "src/sandbox/testing.h"
 #endif  // V8_ENABLE_SANDBOX
 
@@ -117,12 +118,23 @@ void HoleFuzzingCrashFilter(int signal, siginfo_t* info, void* /*context*/) {
   if (signal == kTrapSignal) {
     FilterCrash(kTrapMessage);
   }
-  // si_addr is only populated for kernel-generated faults (si_code > 0).
-  if (info->si_code > 0 &&
-      IsHoleAccess(reinterpret_cast<Address>(info->si_addr))) {
-    FilterCrash(
-        "\nCaught harmless memory access violation (Hole trap). Exiting "
-        "process...\n");
+  // Only filter kernel page faults (SEGV_MAPERR / SEGV_ACCERR). SI_KERNEL
+  // (non-canonical 64-bit addresses) sets si_addr to nullptr and must not be
+  // mistaken for a zero-segment access.
+  if (info->si_code == SEGV_MAPERR || info->si_code == SEGV_ACCERR) {
+    Address faultaddr = reinterpret_cast<Address>(info->si_addr);
+    if (IsHoleAccess(faultaddr)) {
+      FilterCrash(
+          "\nCaught harmless memory access violation (Hole trap). Exiting "
+          "process...\n");
+    }
+#ifdef V8_ENABLE_SANDBOX
+    if (faultaddr < kMinZeroSegmentSize) {
+      FilterCrash(
+          "\nCaught harmless memory access violation (first 4GB of virtual "
+          "address space). Exiting process...\n");
+    }
+#endif  // V8_ENABLE_SANDBOX
   }
 
   // Restore all original handlers (including SIGTRAP) before returning so a
@@ -139,8 +151,9 @@ void HoleFuzzingCrashFilter(int signal, siginfo_t* info, void* /*context*/) {
 void HoleFuzzing::InstallCrashFilter() {
 #ifdef V8_ENABLE_SANDBOX
   if (SandboxTesting::IsEnabled()) {
-    // SandboxTesting's crash filter already handles SIGTRAP and all in-sandbox
-    // SIGSEGVs (including ReadOnlySpace hole payloads).
+    // SandboxTesting's crash filter already handles SIGTRAP, zero-segment
+    // accesses, and all in-sandbox SIGSEGVs (including ReadOnlySpace hole
+    // payloads).
     return;
   }
 #endif  // V8_ENABLE_SANDBOX

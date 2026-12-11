@@ -39,6 +39,8 @@
 ['not has_turbofan or variant in (jitless, nooptimization)', {
   'crash/hole-fuzzing-payload-access': [SKIP],
   'crash/regress-562551197': [SKIP],
+  'crash/regress-590452986': [SKIP],
+  'crash/regress-591788548': [SKIP],
   'deopt-now-fuzzing': [SKIP],
   'js-wasm-wrapper-inlining-lazy-deopt': [SKIP],
   'js-wasm-wrapper-inlining-eager-deopt': [SKIP],
@@ -91,6 +93,10 @@
 
 ['not sandbox', {
   'wasm/regress-509312806': [SKIP],
+
+  # Zero-segment crash filtering in --hole-fuzzing requires the sandbox.
+  'crash/regress-590452986': [SKIP],
+  'crash/regress-591788548': [SKIP],
 }],
 
 ['system != linux', {
@@ -98,7 +104,9 @@
   'crash/hole-fuzzing*': [SKIP],
   'crash/regress-562551197': [SKIP],
   'crash/regress-590187664': [SKIP],
+  'crash/regress-590452986': [SKIP],
   'crash/regress-590791360': [SKIP],
+  'crash/regress-591788548': [SKIP],
 }],
 
 ['simulator_run', {

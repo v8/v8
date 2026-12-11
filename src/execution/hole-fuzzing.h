@@ -13,8 +13,9 @@ namespace internal {
 class Isolate;
 class ReadOnlyHeap;
 
-// --hole-fuzzing crash filter: accesses to unmapped hole payloads and traps
-// exit silently; all other crashes are forwarded.
+// --hole-fuzzing crash filter: traps, accesses to unmapped hole payloads, and
+// (when the sandbox is enabled) zero-segment accesses exit silently; all other
+// crashes are forwarded.
 class HoleFuzzing : public AllStatic {
  public:
   // Called once from V8::Initialize(), before any isolate exists.

@@ -18,6 +18,7 @@
 #include "include/v8-platform.h"
 #include "src/base/macros.h"
 #include "src/base/platform/platform.h"
+#include "src/base/sanitizer/asan.h"
 #include "src/common/globals.h"
 #include "src/execution/isolate.h"
 #include "src/flags/flags.h"
@@ -27,6 +28,7 @@
 #include "src/objects/object-list-macros.h"
 #include "src/objects/objects-inl.h"
 #include "src/roots/roots.h"
+#include "src/sandbox/sandbox-zero-segment.h"
 #include "src/utils/allocation.h"
 #include "test/unittests/test-utils.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -95,6 +97,11 @@ constexpr int kFilteredExitStatus = 255;
 constexpr char kHoleTrapRegex[] =
     "Caught harmless memory access violation \\(Hole trap\\)";
 constexpr char kSigtrapRegex[] = "Caught harmless signal \\(SIG(TRAP|ILL)\\)";
+#ifdef V8_ENABLE_SANDBOX
+constexpr char kZeroSegmentRegex[] =
+    "Caught harmless memory access violation \\(first 4GB of virtual address "
+    "space\\)";
+#endif  // V8_ENABLE_SANDBOX
 
 // Skip core dumps in intentionally-crashing children to avoid slow timeouts
 // under systemd-coredump (kept child-only so parent LSan/ptrace still works).
@@ -143,6 +150,57 @@ TEST_F(HoleFuzzingTest, FilterTrap) {
   ASSERT_EXIT(base::OS::DebugBreak(),
               ::testing::ExitedWithCode(kFilteredExitStatus), kSigtrapRegex);
 }
+
+#ifdef V8_ENABLE_SANDBOX
+TEST_F(HoleFuzzingTest, FilterZeroSegmentNullRead) {
+  volatile Address null_addr = kNullAddress;
+  ASSERT_EXIT(NoSanitizeProbeMemory(null_addr),
+              ::testing::ExitedWithCode(kFilteredExitStatus),
+              kZeroSegmentRegex);
+}
+
+TEST_F(HoleFuzzingTest, FilterZeroSegmentBaseRead) {
+  ASSERT_EXIT(NoSanitizeProbeMemory(0x10000),
+              ::testing::ExitedWithCode(kFilteredExitStatus),
+              kZeroSegmentRegex);
+}
+
+TEST_F(HoleFuzzingTest, FilterZeroSegmentBaseWrite) {
+  ASSERT_EXIT(WriteByte(reinterpret_cast<char*>(0x10000)),
+              ::testing::ExitedWithCode(kFilteredExitStatus),
+              kZeroSegmentRegex);
+}
+
+TEST_F(HoleFuzzingTest, FilterZeroSegmentPaddingRead) {
+  ASSERT_EXIT(NoSanitizeProbeMemory(kMinZeroSegmentSize - 1),
+              ::testing::ExitedWithCode(kFilteredExitStatus),
+              kZeroSegmentRegex);
+}
+
+TEST_F(HoleFuzzingTest, DontFilterAboveZeroSegment) {
+  ASSERT_EXIT(
+      {
+        DisableCoreDumps();
+        // Probe without ASan instrumentation so the fault occurs at
+        // kMinZeroSegmentSize rather than on ASan's shadow-gap check (< 4GB).
+        NoSanitizeProbeMemory(kMinZeroSegmentSize);
+      },
+      std::not_fn(::testing::ExitedWithCode(kFilteredExitStatus)), "");
+}
+
+#ifdef V8_HOST_ARCH_X64
+// Non-canonical 64-bit accesses raise SIGSEGV with SI_KERNEL and si_addr=0;
+// verify they are not mistaken for zero-segment accesses.
+TEST_F(HoleFuzzingTest, DontFilterNonCanonicalCrash) {
+  ASSERT_EXIT(
+      {
+        DisableCoreDumps();
+        NoSanitizeProbeMemory(0x4141414141414141ULL);
+      },
+      std::not_fn(::testing::ExitedWithCode(kFilteredExitStatus)), "");
+}
+#endif  // V8_HOST_ARCH_X64
+#endif  // V8_ENABLE_SANDBOX
 
 // The byte before the payload is in the hole's read-only map word.
 TEST_F(HoleFuzzingTest, DontFilterWriteBeforePayload) {
@@ -211,6 +269,8 @@ TEST_F(HoleFuzzingWithSandboxTestingTest, SandboxTestingTakesPrecedence) {
   char* first_byte = FirstPayloadByte(i_isolate(), RootIndex::kTheHoleValue);
   ASSERT_EXIT(ReadByte(first_byte), ::testing::ExitedWithCode(0),
               "Caught harmless memory access violation \\(inside sandbox\\)");
+  ASSERT_EXIT(NoSanitizeProbeMemory(0x10000), ::testing::ExitedWithCode(0),
+              kZeroSegmentRegex);
   ASSERT_EXIT(base::OS::DebugBreak(), ::testing::ExitedWithCode(0),
               kSigtrapRegex);
   ASSERT_EXIT(CHECK(false), ::testing::ExitedWithCode(0), "");

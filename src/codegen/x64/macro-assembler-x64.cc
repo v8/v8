@@ -3094,6 +3094,7 @@ void MacroAssembler::Cmp(Operand dst, Tagged<Smi> src) {
 
 void MacroAssembler::ClobberDecompressedSmiBits(Register src) {
 #ifdef V8_COMPRESS_POINTERS
+  if (!v8_flags.slow_debug_code) return;
   ASM_CODE_COMMENT(this);
   static constexpr unsigned int clobber_mask = 0x515151;
   static constexpr int rot_to_unused =
