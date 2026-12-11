@@ -23,8 +23,8 @@ namespace v8::internal::compiler::turboshaft {
 template <typename>
 class VariableReducer;
 
-template <class Next>
-class BranchEliminationReducer : public Next {
+template <class Next, bool kEnableBlockCloning = true>
+class BranchEliminationReducerBase : public Next {
   // # General overview
   //
   // BranchEliminationAssembler optimizes branches in a few ways:
@@ -343,6 +343,9 @@ class BranchEliminationReducer : public Next {
   }
 
   V<None> REDUCE(Goto)(Block* destination, bool is_backedge) {
+    if constexpr (!kEnableBlockCloning) {
+      return Next::ReduceGoto(destination, is_backedge);
+    }
     LABEL_BLOCK(no_change) {
       return Next::ReduceGoto(destination, is_backedge);
     }
@@ -869,6 +872,18 @@ class BranchEliminationReducer : public Next {
   LayeredHashMap<V<Word32>, KnownCondition> known_conditions_{
       __ phase_zone(), __ input_graph().DominatorTreeDepth() * 2};
 };
+
+template <class Next>
+using BranchEliminationReducer = BranchEliminationReducerBase<Next, true>;
+
+// Folds branches whose condition is already known, but never clones blocks,
+// i.e. it skips optimizations 2, 2bis and 3 above. Cloning grows the graph, and
+// a second round of it rarely pays off: in builtins it mostly duplicates return
+// blocks. Use BranchEliminationReducer by default, and this variant in
+// pipelines that have already run BranchEliminationReducer.
+template <class Next>
+using NonCloningBranchEliminationReducer =
+    BranchEliminationReducerBase<Next, false>;
 
 #include "src/compiler/turboshaft/undef-assembler-macros.inc"
 

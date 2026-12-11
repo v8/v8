@@ -176,9 +176,9 @@ void BuiltinPipeline::OptimizeBuiltin() {
   Tracing::Scope tracing_scope(data()->info());
 
   CHECK(Run<CsaEarlyMachineOptimizationPhase>());
+  CHECK(Run<CsaBranchEliminationPhase>());
   CHECK(Run<CsaLoadEliminationPhase>());
   CHECK(Run<CsaLateEscapeAnalysisPhase>());
-  CHECK(Run<CsaBranchEliminationPhase>());
 
   if (data()->isolate()->builtins_effects_analyzer() != nullptr) {
     // Effect computations has to run before CsaMemoryOptimizationPhase, so that
