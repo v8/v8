@@ -926,7 +926,7 @@ bool operator==(AssertNotNullParameters const& lhs,
   V(PlainPrimitiveToNumber, Operator::kNoProperties, 1, 0)                   \
   V(PlainPrimitiveToWord32, Operator::kNoProperties, 1, 0)                   \
   V(PlainPrimitiveToFloat64, Operator::kNoProperties, 1, 0)                  \
-  V(ChangeTaggedSignedToInt32, Operator::kNoProperties, 1, 0)                \
+  V(ChangeTaggedSignedToInt32, Operator::kNoProperties, 1, 1)                \
   V(ChangeTaggedSignedToInt64, Operator::kNoProperties, 1, 0)                \
   V(ChangeTaggedToInt32, Operator::kNoProperties, 1, 0)                      \
   V(ChangeTaggedToInt64, Operator::kNoProperties, 1, 0)                      \
