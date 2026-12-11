@@ -733,7 +733,7 @@ class BaseChainTest(unittest.TestCase):
       """,
           extra_args=("--target=x86_64-pc-windows-msvc",))
     self.assertIn(
-        "treated as a char[0] padding field instead of a flexible tail",
+        "Add 4 bytes of padding before the FLEXIBLE_ARRAY_MEMBER",
         str(ctx.exception))
 
 

@@ -99,11 +99,10 @@ def build_instance_type_tree(
     if parent is None:
       if root is not None:
         print(
-            f"[itypes] error: multiple roots: {root.cls.name} "
+            f"[metagen] two root classes: {root.cls.name} "
             f"({root.cls.position}) and {node.cls.name} "
-            f"({node.cls.position}). The second class would get no "
-            f"instance type; check that its base class is in the "
-            f"instance-type tree.",
+            f"({node.cls.position}). Every class except the root needs a "
+            f"base class in the instance-type tree.",
             file=sys.stderr)
         sys.exit(1)
       root = node
@@ -142,7 +141,7 @@ def propagate_constraints(root: InstanceTypeTree) -> None:
   if constraints.value != -1:
     if root.num_own_values != 1:
       print(
-          f"[itypes] error: explicit instance-type value on "
+          f"[metagen] explicit instance-type value on "
           f"abstract class {root.cls.name}",
           file=sys.stderr)
       sys.exit(1)
@@ -159,9 +158,8 @@ def _select_own_values(root: InstanceTypeTree, start_value: int) -> int:
     root.value = start_value
   elif root.value < start_value:
     print(
-        f"[itypes] error: failed to assign instance type "
-        f"{root.value} to {root.cls.name} (start={start_value}) "
-        f"({root.cls.position})",
+        f"[metagen] {root.cls.position}: {root.cls.name}: cannot assign "
+        f"instance type {root.value}, the next free value is {start_value}.",
         file=sys.stderr)
     sys.exit(1)
   return root.value + root.num_own_values
@@ -183,9 +181,8 @@ def solve_constraints(
   """Port of SolveInstanceTypeConstraints."""
   if root.start < start_value:
     print(
-        f"[itypes] error: failed to assign instance type "
-        f"{root.start} to {root.cls.name} (start={start_value}) "
-        f"({root.cls.position})",
+        f"[metagen] {root.cls.position}: {root.cls.name}: cannot assign "
+        f"instance type {root.start}, the next free value is {start_value}.",
         file=sys.stderr)
     sys.exit(1)
 
@@ -201,14 +198,14 @@ def solve_constraints(
     if child.cls.highest_within_parent:
       if highest_child is not None:
         print(
-            f"[itypes] error: two highest children of "
+            f"[metagen] two highest children of "
             f"{root.cls.name}: {highest_child.cls.name}, "
             f"{child.cls.name}",
             file=sys.stderr)
         sys.exit(1)
       if child.cls.lowest_within_parent:
         print(
-            f"[itypes] error: class both highest and lowest: "
+            f"[metagen] class both highest and lowest: "
             f"{child.cls.name}",
             file=sys.stderr)
         sys.exit(1)
@@ -216,7 +213,7 @@ def solve_constraints(
     elif child.cls.lowest_within_parent:
       if lowest_child is not None:
         print(
-            f"[itypes] error: two lowest children of "
+            f"[metagen] two lowest children of "
             f"{root.cls.name}: {lowest_child.cls.name}, "
             f"{child.cls.name}",
             file=sys.stderr)

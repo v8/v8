@@ -387,16 +387,14 @@ def _index_classes(tu, v8_root: str) -> ParseResult:
       continue
     if len(claimants) > 1 or cursors.qualified_name(winner) not in claimants:
       print(
-          f"[metagen] `{name}` is claimed by more than one v8::internal "
-          f"class that reaches {cursors.HEAP_OBJECT_ROOT}:",
+          f"[metagen] More than one heap object class is named `{name}`:",
           file=sys.stderr)
       for qualified, cur in sorted(claimants.items()):
         print(
             f"[metagen]   {qualified} ({_position(cur, v8_root)})",
             file=sys.stderr)
       print(
-          "[metagen] metagen identifies classes by unqualified name "
-          "and cannot tell them apart; rename one.",
+          "[metagen] Rename one of them.",
           file=sys.stderr)
       sys.exit(1)
 

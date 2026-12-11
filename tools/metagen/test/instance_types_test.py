@@ -242,7 +242,7 @@ class SolverTest(unittest.TestCase):
           cls("Stray", "Missing"),
       ])
     self.assertEqual(e.exception.code, 1)
-    self.assertIn("multiple roots", stderr.getvalue())
+    self.assertIn("two root classes", stderr.getvalue())
 
   def test_no_classes_yields_no_tree(self):
     self.assertIsNone(it.assign_instance_types([]))

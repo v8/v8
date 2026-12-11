@@ -38,6 +38,9 @@ from metagen.layout_ir import (ANNOTATION_PREFIX, Annotation, BitFieldEntry,
 # src/torque/layout-loader.cc.
 _CLASS_TEMPLATE_ARGUMENTS = frozenset({"CppGCManaged"})
 
+_SUPPORTED_TYPES_HINT = ("Supported types are handled in _storage_type_of in "
+                         "tools/metagen/layout_extract.py.")
+
 # Annotation arguments are not parsed here; Torque parses them.
 _TQ_PAYLOAD_RE = re.compile(r"^(V8_TQ_[A-Za-z0-9_]+)(?:\((.*)\))?$")
 
@@ -102,7 +105,7 @@ def _parse_annotations(payloads, where: str) -> tuple[Annotation, ...]:
       continue
     m = _TQ_PAYLOAD_RE.match(payload)
     if m is None:
-      raise LayoutError(f"{where}: malformed annotation payload {payload!r}")
+      raise LayoutError(f"{where}: malformed annotation {payload!r}")
     out.append(Annotation(name=m.group(1), arg=m.group(2)))
   names = [a.name for a in out]
   dupes = sorted({n for n in names if names.count(n) > 1})
@@ -281,8 +284,11 @@ def _cpp_type_of(t: cindex.Type) -> CppType:
     if t.get_canonical().get_num_template_arguments() > 0:
       if name not in _CLASS_TEMPLATE_ARGUMENTS:
         raise LayoutError(f"unsupported class template argument "
-                          f"{t.spelling!r}; add {name} to "
-                          f"_CLASS_TEMPLATE_ARGUMENTS and to each consumer")
+                          f"{t.spelling!r}. Add {name} to "
+                          f"_CLASS_TEMPLATE_ARGUMENTS in "
+                          f"tools/metagen/layout_extract.py and to "
+                          f"kClassTemplateNames in "
+                          f"src/torque/layout-loader.cc.")
       return named_type(name, _payload_type(t))
     return named_type(name)
 
@@ -557,7 +563,7 @@ class _Extractor:
       if cursors.qualified_name(decl) not in _STRUCT_TYPES:
         raise LayoutError(f"{_where(field)}: unsupported member class "
                           f"{cursors.qualified_name(decl)!r} "
-                          f"({elem_type.spelling})")
+                          f"({elem_type.spelling}). {_SUPPORTED_TYPES_HINT}")
       # A struct member, e.g. CoverageInfoSlot. The consumer maps the C++
       # struct name to its own struct type.
       return StorageType(kind="struct", name=name, width=canonical.get_size())
@@ -585,7 +591,8 @@ class _Extractor:
           pointer_width_alias=self._pointer_width_alias(elem_type))
 
     raise LayoutError(
-        f"{_where(field)}: unsupported member type {elem_type.spelling!r}")
+        f"{_where(field)}: unsupported member type {elem_type.spelling!r}. "
+        f"{_SUPPORTED_TYPES_HINT}")
 
   def _member_annotations(self, cursor: cindex.Cursor) -> tuple:
     """The V8_TQ_ annotations written on a data member."""
@@ -751,16 +758,9 @@ class _Extractor:
     if packed_size < size < packed_size + align:
       if tail is not None or (fields and fields[-1].size == 0):
         raise LayoutError(
-            f"{_where(cursor)}: {name}: fields end at offset {packed_size}, "
-            f"but sizeof({name}) is {size} (padded to alignof({name}) == "
-            f"{align}). Because offset != sizeof({name}), the zero-length "
-            f"array at offset {packed_size} (FLEXIBLE_ARRAY_MEMBER) was "
-            f"treated as a char[0] padding field instead of a flexible tail. "
-            f"To fix: either add {size - packed_size} bytes of explicit "
-            f"padding before FLEXIBLE_ARRAY_MEMBER in C++, or update "
-            f"extract_class_layout in tools/metagen/layout_extract.py to "
-            f"compare zero-length array offsets against the end of the fixed "
-            f"fields ({packed_size}) instead of sizeof({name}).")
+            f"{_where(cursor)}: {name}: fields end at offset {packed_size} "
+            f"but sizeof({name}) is {size}. Add {size - packed_size} bytes "
+            f"of padding before the FLEXIBLE_ARRAY_MEMBER.")
       size = packed_size
 
     qualified = f"v8::internal::{name}"
