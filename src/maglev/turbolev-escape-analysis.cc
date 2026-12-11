@@ -547,8 +547,7 @@ class CandidateAnalyzer {
     TRACE("Process " << PRINT_NODE(node));
     ValueNode* object = node->ObjectInput().node();
     ValueNode* value = node->ValueInput().node();
-    if (InlinedAllocation* alloc =
-            data_.TryGetCandidateInlinedAllocation(object)) {
+    if (Allocation* alloc = data_.TryGetCandidateInlinedAllocation(object)) {
       // The deoptimizer can only materialize the trusted data pointer of a
       // JSRegExp.
       bool is_regexp_data = alloc->object()->object_layout() ==
