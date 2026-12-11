@@ -56,8 +56,8 @@ namespace heap {
 // Temporarily sets a given allocator in an isolate.
 class V8_NODISCARD TestMemoryAllocatorScope {
  public:
-  TestMemoryAllocatorScope(Isolate* isolate, size_t max_capacity,
-                           PageAllocator* page_allocator = nullptr)
+  explicit TestMemoryAllocatorScope(Isolate* isolate,
+                                    PageAllocator* page_allocator = nullptr)
       : isolate_(isolate),
         old_allocator_(std::move(isolate->heap()->memory_allocator_)) {
     // Save the code pages for restoring them later on because the constructor
@@ -67,7 +67,7 @@ class V8_NODISCARD TestMemoryAllocatorScope {
         page_allocator != nullptr ? page_allocator : isolate->page_allocator();
     isolate->heap()->memory_allocator_ = std::make_unique<MemoryAllocator>(
         isolate, effective_allocator, effective_allocator,
-        isolate->isolate_group()->memory_pool(), max_capacity);
+        isolate->isolate_group()->memory_pool());
     if (page_allocator != nullptr) {
       isolate->heap()->memory_allocator_->data_page_allocator_ = page_allocator;
     }
@@ -235,8 +235,7 @@ void TestAllocationObserver(Isolate* i_isolate, T* space, A* allocator) {
 void VerifyMemoryChunk(Isolate* isolate, v8::PageAllocator* code_page_allocator,
                        size_t area_size, Executability executable,
                        LargeObjectSpace* space) {
-  Heap* heap = isolate->heap();
-  TestMemoryAllocatorScope test_allocator_scope(isolate, heap->MaxReserved());
+  TestMemoryAllocatorScope test_allocator_scope(isolate);
   MemoryAllocator* memory_allocator = test_allocator_scope.allocator();
   TestCodePageAllocatorScope test_code_page_allocator_scope(
       isolate, code_page_allocator);
@@ -718,7 +717,7 @@ TEST_F(SpacesTest, MemoryAllocator) {
   Isolate* isolate = i_isolate();
   Heap* heap = isolate->heap();
 
-  TestMemoryAllocatorScope test_allocator_scope(isolate, heap->MaxReserved());
+  TestMemoryAllocatorScope test_allocator_scope(isolate);
   MemoryAllocator* memory_allocator = test_allocator_scope.allocator();
 
   int total_pages = 0;
@@ -801,7 +800,7 @@ TEST_F(SpacesTest, NewSpace) {
   if (v8_flags.single_generation) return;
   Isolate* isolate = i_isolate();
   Heap* heap = isolate->heap();
-  TestMemoryAllocatorScope test_allocator_scope(isolate, heap->MaxReserved());
+  TestMemoryAllocatorScope test_allocator_scope(isolate);
   MemoryAllocator* memory_allocator = test_allocator_scope.allocator();
   LinearAllocationArea allocation_info;
 
@@ -832,7 +831,7 @@ TEST_F(SpacesTest, NewSpace) {
 TEST_F(SpacesTestWithSmallHeap, OldSpace) {
   Isolate* isolate = i_isolate();
   Heap* heap = isolate->heap();
-  TestMemoryAllocatorScope test_allocator_scope(isolate, heap->MaxReserved());
+  TestMemoryAllocatorScope test_allocator_scope(isolate);
   LinearAllocationArea allocation_info;
 
   auto old_space = std::make_unique<OldSpace>(heap);
@@ -1048,7 +1047,7 @@ TEST_F(SpacesTest, NoMemoryForNewPage) {
 
   // Memory allocator that will fail to allocate any pages.
   FailingPageAllocator failing_allocator;
-  TestMemoryAllocatorScope test_allocator_scope(isolate, 0, &failing_allocator);
+  TestMemoryAllocatorScope test_allocator_scope(isolate, &failing_allocator);
   MemoryAllocator* memory_allocator = test_allocator_scope.allocator();
   OldSpace faked_space(heap);
   NormalPage* page = memory_allocator->AllocatePage(

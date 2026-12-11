@@ -17529,8 +17529,11 @@ TEST_F(ApiTest, GetHeapSpaceStatistics) {
     total_available_size += space_statistics.space_available_size();
     total_physical_size += space_statistics.physical_space_size();
   }
+  i::Heap* heap = this->i_isolate()->heap();
+  const size_t max_reserved = heap->MaxReserved();
+  const size_t allocated = heap->memory_allocator()->Size();
   total_available_size +=
-      this->i_isolate()->heap()->memory_allocator()->Available();
+      max_reserved < allocated ? 0 : max_reserved - allocated;
 
   CHECK_EQ(total_size, heap_statistics.total_heap_size());
   CHECK_EQ(total_used_size, heap_statistics.used_heap_size());

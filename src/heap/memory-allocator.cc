@@ -36,14 +36,13 @@ size_t MemoryAllocator::commit_page_size_bits_ = 0;
 MemoryAllocator::MemoryAllocator(Isolate* isolate,
                                  v8::PageAllocator* code_page_allocator,
                                  v8::PageAllocator* trusted_page_allocator,
-                                 MemoryPool* page_pool, size_t capacity)
+                                 MemoryPool* page_pool)
     : isolate_(isolate),
       data_page_allocator_(isolate->page_allocator()),
       read_only_page_allocator_(
           IsolateGroup::current()->read_only_page_allocator()),
       code_page_allocator_(code_page_allocator),
       trusted_page_allocator_(trusted_page_allocator),
-      capacity_(RoundUp(capacity, NormalPage::kPageSize)),
       pool_(page_pool) {
   DCHECK_NOT_NULL(data_page_allocator_);
   DCHECK_NOT_NULL(read_only_page_allocator_);
@@ -61,7 +60,6 @@ void MemoryAllocator::TearDown() {
   DCHECK_EQ(size_, 0u);
   // TODO(gc) this will be true again when we fix FreeMemory.
   // DCHECK_EQ(0, size_executable_);
-  capacity_ = 0;
 
   if (reserved_chunk_at_virtual_memory_limit_) {
     reserved_chunk_at_virtual_memory_limit_->Free();

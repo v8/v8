@@ -83,7 +83,7 @@ class MemoryAllocator final {
   V8_EXPORT_PRIVATE MemoryAllocator(Isolate* isolate,
                                     v8::PageAllocator* code_page_allocator,
                                     v8::PageAllocator* trusted_page_allocator,
-                                    MemoryPool* page_pool, size_t max_capacity);
+                                    MemoryPool* page_pool);
 
   MemoryAllocator(const MemoryAllocator&) = delete;
   MemoryAllocator& operator=(const MemoryAllocator&) = delete;
@@ -122,12 +122,6 @@ class MemoryAllocator final {
 
   // Returns allocated executable spaces in bytes.
   size_t SizeExecutable() const { return size_executable_; }
-
-  // Returns the maximum available bytes of heaps.
-  size_t Available() const {
-    const size_t size = Size();
-    return capacity_ < size ? 0 : capacity_ - size;
-  }
 
   // Returns an indication of whether a pointer is in a space that has
   // been allocated by this MemoryAllocator. It is conservative, allowing
@@ -353,9 +347,6 @@ class MemoryAllocator final {
   // content cannot be corrupted by an attacker. When the sandbox is disabled,
   // this is the same as data_page_allocator_.
   v8::PageAllocator* trusted_page_allocator_;
-
-  // Maximum space size in bytes.
-  size_t capacity_;
 
   // Allocated space size in bytes.
   std::atomic<size_t> size_ = 0;

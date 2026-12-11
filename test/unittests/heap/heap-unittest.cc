@@ -1471,6 +1471,7 @@ TEST_F(HeapTest, ReportStatsAsCrashKeys) {
   stats.memory_allocator_capacity = ByteSize(next_value());
   stats.malloced_memory = ByteSize(next_value());
   stats.malloced_peak_memory = ByteSize(next_value());
+  stats.max_old_generation_size = ByteSize(next_value());
   stats.isolate_count = next_value();
   stats.native_context_count = next_value();
   stats.is_main_isolate = true;
@@ -1535,6 +1536,7 @@ TEST_F(HeapTest, ReportStatsAsCrashKeys) {
           {"v8-oom-memory-allocator-capacity", stats.memory_allocator_capacity},
           {"v8-oom-malloced-memory", stats.malloced_memory},
           {"v8-oom-malloced-peak-memory", stats.malloced_peak_memory},
+          {"v8-oom-max-old-generation-size", stats.max_old_generation_size},
       };
 
   for (const auto& [key, value] : expected_byte_size_fields) {
@@ -1616,7 +1618,7 @@ void FatalMemoryErrorCallbackForTest(const char* location,
                                      const OOMDetails& details) {
   CHECK_NOT_NULL(g_crash_key_store_for_oom);
   // Update this number when adding/removing crash keys.
-  CHECK_EQ(g_crash_key_store_for_oom->size(), 42u);
+  CHECK_EQ(g_crash_key_store_for_oom->size(), 43u);
   CHECK(g_crash_key_store_for_oom->HasKey("v8-oom-stack"));
   base::OS::PrintError("Reached end of test.\n");
   std::abort();
