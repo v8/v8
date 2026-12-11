@@ -915,27 +915,27 @@ def _CheckNoexceptAnnotations(input_api, output_api):
 def _CheckMetagenHeaders(input_api, output_api):
   """Check that src/objects/all-objects.h includes every heap object header.
 
-  tools/metagen/metagen.py harvests the InstanceType enum from the class
+  tools/metagen/metagen.py generates the InstanceType enum from the class
   declarations included by all-objects.h. A header with a V8_OBJECT /
   V8_IT_ class that all-objects.h does not include is skipped without
   error and its class gets no instance type, so check at upload time.
 
   The check requires direct inclusion because BUILD.gn declares only
-  all-objects.h as an input of the harvest. A header included through an
-  intermediate header is still harvested, but the intermediate is in
+  all-objects.h as an input of the parse. A header included through an
+  intermediate header is still parsed, but the intermediate is in
   neither the action's inputs nor the depfile, so an incremental build
   keeps a stale instance-types.h.
 
   Includes are read textually, not by preprocessing, and conditional ones
-  count regardless of their guard: the harvest runs per build
+  count regardless of their guard: the parse runs per build
   configuration, so a header included only under V8_INTL_SUPPORT is
-  harvested in the configurations that enable it.
+  parsed in the configurations that enable it.
   """
   import subprocess
   v8_root = input_api.PresubmitLocalPath()
   join = input_api.os_path.join
 
-  # A header takes part in the harvest if it declares a V8_OBJECT /
+  # A header takes part in the parse if it declares a V8_OBJECT /
   # V8_ABSTRACT_OBJECT class or carries a `V8_IT_<name>` marker, which is
   # a member of the class body. Leading whitespace is allowed for both;
   # requiring the marker at the start of its line is what keeps a
@@ -978,7 +978,7 @@ def _CheckMetagenHeaders(input_api, output_api):
           f"{aggregate} no longer includes every heap object header.",
           "These headers carry a V8_OBJECT/V8_IT_ marker but are not "
           "included there, so metagen either misses their classes or "
-          "harvests them through a header the build does not depend on:",
+          "parses them through a header the build does not depend on:",
       ] + [f"    {h}" for h in missing] + [
           f"Add them to {aggregate}.",
       ]))

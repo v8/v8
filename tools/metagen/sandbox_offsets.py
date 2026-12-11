@@ -3,7 +3,7 @@
 # found in the LICENSE file.
 """Generate SandboxTesting instance-type and field-offset tables.
 
-Consumes the solved InstanceTypeTree and C++ ClassLayouts harvested by metagen
+Consumes the solved InstanceTypeTree and C++ ClassLayouts parsed by metagen
 and emits `sandbox-field-offsets.cc` covering every in-sandbox HeapObject
 subclass (everything outside the TrustedObject subtree) and all of its C++
 fields (including inherited fields and flexible-array tails).

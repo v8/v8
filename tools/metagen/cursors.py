@@ -4,16 +4,13 @@
 """Shared libclang harness for the metagen pipeline.
 
 Inheritance walking through templates plus V8_IT_* annotation
-discovery. Shared between IT-mode harvesting (`cpp_hier.py`) and
+discovery. Shared between class indexing (`parse.py`) and
 layout extraction (`layout_extract.py`); keep IT-emission concerns
 out of here.
 
 This module references `clang.cindex` at import time, so
 `clang_bootstrap.bootstrap()` must have run first -- metagen.py does
 that before importing any consumer of this module.
-
-TODO(jgruber): Rename to cursors.py. Nothing here extracts; these are
-stateless cursor helpers, and "extract" belongs to layout_extract.py.
 """
 
 from __future__ import annotations
@@ -121,17 +118,17 @@ def _resolve_type_to_class_name(t: cindex.Type) -> str | None:
 
 def resolve_logical_base(
     cursor: cindex.Cursor,
-    participating: set[str],
+    targets: set[str],
     templates: dict[str, list[cindex.Cursor]] | None = None,
     args_map: dict[str, cindex.Type] | None = None,
     seen: set | None = None,
 ) -> str | None:
   """Walk inheritance through templates; return the name of the closest
-  ancestor that is in `participating` (the set of classes the harvest
+  ancestor that is in `targets` (the set of classes the parse
   will emit) or `HeapObject`. Returns None when no chain reaches
   HeapObject.
 
-  Doubles as a discovery predicate: with `participating` empty, the
+  Doubles as a discovery predicate: with `targets` empty, the
   result is HEAP_OBJECT_ROOT (chain exists) or None (no chain), which
   is exactly the "transitively inherits HeapObject" test that
   participation filtering uses.
@@ -140,7 +137,7 @@ def resolve_logical_base(
     1. Walk each CXX_BASE_SPECIFIER of `cursor`.
     2. If the base is a bare template parameter (e.g. `: public Super`)
        bound to a concrete type via `args_map`, substitute and recurse.
-    3. If the base is HeapObject or a `participating` class, return it.
+    3. If the base is HeapObject or a class in `targets`, return it.
     4. Otherwise, recurse into the base class/template definition with
        a substitution map built from its template args, taken from the
        base's canonical type so defaulted arguments are bound too.
@@ -175,12 +172,11 @@ def resolve_logical_base(
       sub_name = _resolve_type_to_class_name(sub)
       if sub_name == HEAP_OBJECT_ROOT:
         return HEAP_OBJECT_ROOT
-      if sub_name in participating:
+      if sub_name in targets:
         return sub_name
       sub_def = sub.get_declaration().get_definition() or sub.get_declaration()
       if sub_def.kind in _CLASS_LIKE:
-        result = resolve_logical_base(sub_def, participating, templates, {},
-                                      seen)
+        result = resolve_logical_base(sub_def, targets, templates, {}, seen)
         if result is not None:
           return result
       continue
@@ -189,8 +185,8 @@ def resolve_logical_base(
     if base_decl_name == HEAP_OBJECT_ROOT:
       return HEAP_OBJECT_ROOT
 
-    # (3) Direct hit on a participating class.
-    if base_decl_name in participating:
+    # (3) Direct hit on a class in `targets`.
+    if base_decl_name in targets:
       return base_decl_name
 
     # (4) Walk into the base class/template body.
@@ -213,7 +209,7 @@ def resolve_logical_base(
       params = _template_params(cand)
       sub = dict(zip(params, template_args)) if params and template_args \
             else {}
-      result = resolve_logical_base(cand, participating, templates, sub, seen)
+      result = resolve_logical_base(cand, targets, templates, sub, seen)
       if result is not None:
         return result
 

@@ -2536,7 +2536,7 @@ if (v8_use_metagen) {
   # The checked-in translation unit metagen parses. It includes
   # src/objects/all-objects.h, whose feature-specific groups use the same
   # defines as their V8 sources.
-  _metagen_driver_file = "tools/metagen/harvest-driver.cc"
+  _metagen_driver_file = "tools/metagen/parse-driver.cc"
   _metagen_out_dir = "$target_gen_dir/metagen"
 
   # metagen's libclang Python bindings and native library, declared as
@@ -2579,7 +2579,7 @@ if (v8_use_metagen) {
       get_label_info(_metagen_flags_target, "target_out_dir") +
       "/$_metagen_flags_target_name.ninja"
 
-  # Runs in every toolchain that builds V8. Each toolchain harvests with its
+  # Runs in every toolchain that builds V8. Each toolchain parses with its
   # own compile flags (see --flags-toolchain below): secondary toolchains may
   # build a different V8 configuration than the default one, e.g. 32-bit
   # x86/arm in v8_verify_builtins_compatibility and v8_multi_arch_build, or
@@ -2612,8 +2612,8 @@ if (v8_use_metagen) {
     inputs = [
                "tools/metagen/clang_bootstrap.py",
                "tools/metagen/compile_flags.py",
-               "tools/metagen/cpp_hier.py",
-               "tools/metagen/extract.py",
+               "tools/metagen/parse.py",
+               "tools/metagen/cursors.py",
                "tools/metagen/instance_types.py",
                "tools/metagen/layout_extract.py",
                "tools/metagen/layout_ir.py",

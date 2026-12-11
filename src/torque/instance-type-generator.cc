@@ -301,7 +301,7 @@ std::unique_ptr<InstanceTypeTree> AssignInstanceTypes() {
 // Body-less Torque declarations (`extern class X extends Y;`) get no entry
 // in the debug-reader lists -- Torque emits no TqClass for them.
 // The `it_list_*` streams below reproduce metagen's
-// INSTANCE_TYPE_LIST_{SINGLE,MULTIPLE,RANGE} buckets (instance_types.py)
+// INSTANCE_TYPE_LIST_{SINGLE,MULTIPLE,RANGE} lists (instance_types.py)
 // so the torque path (V8_USE_METAGEN=0) can drive the same
 // instance-type-checker.h / instance-type-inl.h consumers as metagen.
 // Unlike the debug-reader lists, these include body-less declarations
@@ -466,7 +466,7 @@ void ImplementationVisitor::GenerateInstanceTypes(
             debug_classes_header.str());
 
   // Emit `torque-generated/instance-type-checker-lists.h`: the
-  // INSTANCE_TYPE_LIST_{SINGLE,MULTIPLE,RANGE} buckets that metagen emits
+  // INSTANCE_TYPE_LIST_{SINGLE,MULTIPLE,RANGE} lists that metagen emits
   // into metagen/instance-types.h. Provided here so the torque path
   // (V8_USE_METAGEN=0) can satisfy the same consumers. It is
   // included only from src/objects/instance-types-gen.h's #else (torque)

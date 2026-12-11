@@ -612,7 +612,7 @@ deps = {
       },
     ],
   },
-  # libclang + Python bindings, for the tools/metagen harvest. Built from
+  # libclang + Python bindings, for the tools/metagen parse. Built from
   # the same LLVM revision as the clang and rust packages, so it stays in
   # step with the toolchain metagen borrows its resource-dir from; bump
   # this pin along with the clang/rust roll.

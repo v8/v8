@@ -212,7 +212,7 @@ class BazelCompileFlagsTest(unittest.TestCase):
   ARGUMENTS = [
       'clang++',
       '-c',
-      'harvest-driver.cc',
+      'parse-driver.cc',
       '-o',
       'driver.o',
       '-MMD',
@@ -233,7 +233,7 @@ class BazelCompileFlagsTest(unittest.TestCase):
   def entry(self, **overrides):
     entry = {
         'directory': '/build',
-        'file': 'harvest-driver.cc',
+        'file': 'parse-driver.cc',
         'arguments': list(self.ARGUMENTS),
     }
     entry.update(overrides)
@@ -270,7 +270,7 @@ class BazelCompileFlagsTest(unittest.TestCase):
     with tempfile.TemporaryDirectory() as tmp:
       entry = self.entry()
       del entry['arguments']
-      entry['command'] = 'clang++ -c harvest-driver.cc'
+      entry['command'] = 'clang++ -c parse-driver.cc'
       with self.assertRaises(RuntimeError) as e:
         compile_flags.get_compile_args_from_file(self.write(tmp, [entry]))
     self.assertIn('no `arguments` array', str(e.exception))

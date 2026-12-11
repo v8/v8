@@ -1238,7 +1238,7 @@ struct BitFieldStructDeclaration : TypeDeclaration {
   TypeExpression* parent;
   std::vector<BitFieldDeclaration> fields;
   // C++ scope (class or nested struct) where the hand-written
-  // `base::BitField<...>` typedefs live, harvested from `@cppScope('...')`.
+  // `base::BitField<...>` typedefs live, from `@cppScope('...')`.
   // Empty means no C++ counterpart; Torque emits no drift asserts.
   std::optional<std::string> cpp_scope;
 };

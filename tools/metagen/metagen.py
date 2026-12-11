@@ -4,7 +4,7 @@
 # found in the LICENSE file.
 """Entry point for metagen metadata generation.
 
-Drives a libclang harvest of V8_OBJECT / V8_IT_-annotated C++ class
+Drives a libclang parse of V8_OBJECT / V8_IT_-annotated C++ class
 declarations and emits `instance-types.h` and `layouts.json` for Torque, plus
 (optionally) `sandbox-field-offsets.cc` for SandboxTesting.
 One invocation per build dir; ninja calls us from `BUILD.gn`.
@@ -25,7 +25,7 @@ if __name__ == "__main__":
   if _PARENT not in sys.path:
     sys.path.insert(0, _PARENT)
 
-# cpp_hier and layout_extract import clang.cindex. Import them in main()
+# parse and layout_extract import clang.cindex. Import them in main()
 # after configuring the bindings path from the command-line flags.
 from metagen import compile_flags  # noqa: E402
 from metagen import instance_types as it  # noqa: E402
@@ -109,7 +109,7 @@ def main() -> int:
       "--driver",
       required=True,
       help="Path to the checked-in C++ driver whose active direct includes "
-      "are harvested.")
+      "are parsed.")
   p.add_argument(
       "--out",
       required=True,
@@ -146,7 +146,7 @@ def main() -> int:
       "--build-dir",
       default=None,
       help="Path to a configured V8 build dir (out/<config>). The tool "
-      "runs `gn desc` against it (see --flags-from-target) to harvest the "
+      "runs `gn desc` against it (see --flags-from-target) to read the "
       "cflags clang uses for that target. Mutually exclusive with "
       "--compile-commands.")
   p.add_argument(
@@ -243,7 +243,7 @@ def main() -> int:
     # directory (which ninja/bazel set to the build root).
     # `os.path.abspath` honors that.
     clang_bootstrap.bootstrap(libclang_dir=os.path.abspath(args.libclang_dir))
-  from metagen import cpp_hier  # noqa: E402
+  from metagen import parse  # noqa: E402
   from metagen import layout_extract  # noqa: E402
 
   if bool(args.build_dir) == bool(args.compile_commands):
@@ -316,7 +316,7 @@ def main() -> int:
 
   prefix = [
       "-fsyntax-only",
-      # The harvest aborts on the first error either way, so this buys
+      # The parse aborts on the first error either way, so this buys
       # nothing but diagnostics: uncapped, a failure we cannot reproduce
       # locally reports every error in one bot log rather than the first
       # 19 and a "too many errors emitted". Note the `/clang:` forward
@@ -334,7 +334,7 @@ def main() -> int:
       # guards there.
       "-DV8_METAGEN_GENERATION_PASS",
       # Make DECL_PRINTER / DECL_VERIFIER expand to declarations in
-      # every config (release builds define neither), so the harvest
+      # every config (release builds define neither), so the parse
       # can detect Name##Print / Name##Verify and the emitted
       # diagnostic-dispatch list is config-independent.
       "-DOBJECT_PRINT",
@@ -343,11 +343,11 @@ def main() -> int:
   if cl_mode:
     prefix.insert(0, "--driver-mode=cl")
 
-  # Tracing declares nothing the harvest reads, but all-objects.h reaches
+  # Tracing declares nothing the parse reads, but all-objects.h reaches
   # src/tracing/trace-event.h, whose perfetto path pulls in generated protos
   # (perfetto is on in Chromium builds). Taking the non-perfetto path instead
-  # of ordering the action after protoc keeps the harvest at the front of the
-  # build; the harvested set is the same either way. These have to follow the
+  # of ordering the action after protoc keeps the parse at the front of the
+  # build; the parsed set is the same either way. These have to follow the
   # queried flags to override the -D they carry, and the SDK and JSON-export
   # defines go with it because v8config.h requires them to imply
   # V8_USE_PERFETTO.
@@ -365,18 +365,18 @@ def main() -> int:
   # In cl-mode, libc++ must arrive as -I to precede the resource dir.
   flags.append(f"-resource-dir={resource_dir}")
 
-  verbose_print(f"Harvesting class hierarchy from "
+  verbose_print(f"Parsing "
                 f"{os.path.relpath(driver_path, v8_root)} ({flags_source})...")
   out_dir = os.path.abspath(args.out)
   os.makedirs(out_dir, exist_ok=True)
   path = os.path.join(out_dir, "instance-types.h")
 
-  cpp_res = cpp_hier.scan_cpp(v8_root, driver_path, flags, parse_cwd=parse_cwd)
+  result = parse.parse_driver(v8_root, driver_path, flags, parse_cwd=parse_cwd)
 
   try:
-    layout_config = layout_extract.extract_config(cpp_res.parsed)
-    layouts = layout_extract.extract_layouts(cpp_res.parsed, v8_root)
-    tagged_types = layout_extract.extract_tagged_types(cpp_res.parsed)
+    layout_config = layout_extract.extract_config(result.parsed)
+    layouts = layout_extract.extract_layouts(result.parsed, v8_root)
+    tagged_types = layout_extract.extract_tagged_types(result.parsed)
     layout_json = layout_ir.serialize_document(layout_config, layouts,
                                                tagged_types)
     if args.enable_layout_positions:
@@ -387,11 +387,11 @@ def main() -> int:
   verbose_print(
       f"  extracted {len(layouts)} layouts, {len(tagged_types)} tagged types")
 
-  included_files = cpp_hier.included_files(
-      cpp_res.parsed.tu, v8_root, parse_cwd=parse_cwd)
-  verbose_print(f"  {len(cpp_res.classes)} classes, "
+  included_files = parse.included_files(
+      result.parsed.tu, v8_root, parse_cwd=parse_cwd)
+  verbose_print(f"  {len(result.classes)} classes, "
                 f"{len(included_files)} included files (from C++)")
-  classes = cpp_res.classes
+  classes = result.classes
 
   # Write the depfile with the checkout headers included by the parse.
   # --check writes no output, so no depfile needed there.
@@ -402,7 +402,7 @@ def main() -> int:
     _write_depfile(args.depfile, path, deps)
 
   # Solve the IT tree and emit instance-types.h: the IT enum macros,
-  # the bucket lists that drive auto-emission of IsX predicates /
+  # the checker lists that drive auto-emission of IsX predicates /
   # InstanceTypeTraits / heap snapshot labels, and the Print/Verify
   # dispatch list.
   tree = it.assign_instance_types(classes)
@@ -412,7 +412,7 @@ def main() -> int:
       "\n"
       "#ifndef V8_GEN_METAGEN_INSTANCE_TYPES_H_\n"
       "#define V8_GEN_METAGEN_INSTANCE_TYPES_H_\n"
-      "\n" + it.emit_enum_macros(tree) + it.emit_bucket_macros(tree) +
+      "\n" + it.emit_enum_macros(tree) + it.emit_checker_lists(tree) +
       it.emit_dispatch_macro(tree) +
       "#endif  // V8_GEN_METAGEN_INSTANCE_TYPES_H_\n")
 
@@ -452,7 +452,7 @@ def main() -> int:
       return out
 
     # The torque path splits its emission: the IT enum lands in
-    # instance-types.h, the bucket lists in
+    # instance-types.h, the checker lists in
     # instance-type-checker-lists.h. metagen emits both into one file,
     # in the same order.
     ref_dir = os.path.join(v8_root, "out/x64.optdebug/gen/torque-generated")

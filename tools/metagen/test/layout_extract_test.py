@@ -26,7 +26,7 @@ clang_bootstrap.bootstrap(
 
 import clang.cindex as cindex  # noqa: E402
 
-from metagen import cpp_hier  # noqa: E402
+from metagen import parse  # noqa: E402
 from metagen import layout_extract  # noqa: E402
 from metagen import layout_ir  # noqa: E402
 from metagen.layout_ir import (
@@ -144,11 +144,11 @@ _INDEX = cindex.Index.create()
 _V8_ROOT = "/nonexistent-v8-root"
 
 
-def parse(body: str,
+def parse_cpp(body: str,
           extra_headers=None,
           *,
           prelude=_PRELUDE,
-          extra_args=()) -> cpp_hier.ParsedTU:
+          extra_args=()) -> parse.ParsedTU:
   """Parse a snippet. `extra_headers` maps a v8-root-relative path to
   its contents and prepends an #include of it, for the checks that read
   which header a declaration came from."""
@@ -170,11 +170,11 @@ def parse(body: str,
   if errors:
     raise AssertionError("test snippet does not compile: " +
                          "; ".join(str(d) for d in errors))
-  return cpp_hier._harvest_classes(tu, _V8_ROOT).parsed
+  return parse._index_classes(tu, _V8_ROOT).parsed
 
 
 def extract_layouts(body: str, extra_headers=None, *, extra_args=()):
-  h = parse(body, extra_headers, extra_args=extra_args)
+  h = parse_cpp(body, extra_headers, extra_args=extra_args)
   return {
       r.cpp_name.rsplit("::", 1)[-1]: r
       for r in layout_extract.extract_layouts(h, _V8_ROOT)
@@ -494,7 +494,7 @@ class SimpleClassTest(unittest.TestCase):
     self.assertEqual(code.storage.tag, "kCodeRange")
 
   def test_pointer_tags_ignore_unrelated_references(self):
-    h = parse("""
+    h = parse_cpp("""
       enum OtherPointerTag { kOtherTag };
       namespace other {
         enum ExternalPointerTag { kForeignTag };
@@ -546,7 +546,7 @@ class ConfigTest(unittest.TestCase):
   """
 
   def test_reads_every_size_from_its_own_alias(self):
-    h = parse(self._ALIASES)
+    h = parse_cpp(self._ALIASES)
     config = layout_extract.extract_config(h)
     self.assertEqual(
         (config.tagged_size, config.pointer_size, config.external_pointer_size,
@@ -556,14 +556,14 @@ class ConfigTest(unittest.TestCase):
   def test_a_missing_alias_is_fatal(self):
     with self.assertRaises(LayoutError) as ctx:
       layout_extract.extract_config(
-          parse(self._ALIASES.replace("using TrustedPointer_t", "using X")))
+          parse_cpp(self._ALIASES.replace("using TrustedPointer_t", "using X")))
     self.assertIn("TrustedPointer_t", str(ctx.exception))
 
   def test_a_class_member_does_not_shadow_the_namespace_alias(self):
     # v8-internal.h declares Internals::Tagged_t ahead of the namespace
     # alias; the alias index holds namespace-scope aliases only, so the
     # later one still wins.
-    h = parse("""
+    h = parse_cpp("""
       class Internals { public: using Tagged_t = unsigned long long; };
     """ + self._ALIASES)
     self.assertEqual(layout_extract.extract_config(h).tagged_size, 4)
@@ -991,7 +991,7 @@ class ParseDiagnosticsTest(unittest.TestCase):
     stderr = io.StringIO()
     with contextlib.redirect_stderr(stderr), self.assertRaises(
         SystemExit) as ctx:
-      cpp_hier._reject_recovery_ast(tu)
+      parse._reject_recovery_ast(tu)
     self.assertEqual(ctx.exception.code, 1)
     output = stderr.getvalue()
     self.assertIn("diagnostics.cc:2:12: error:", output)
@@ -1004,14 +1004,14 @@ class ParseDiagnosticsTest(unittest.TestCase):
         "diagnostics.cc", unsaved_files=[("diagnostics.cc", "int field;\n")])
     stderr = io.StringIO()
     with contextlib.redirect_stderr(stderr):
-      cpp_hier._reject_recovery_ast(tu)
+      parse._reject_recovery_ast(tu)
     self.assertEqual(stderr.getvalue(), "")
 
 
 class FailureModeTest(unittest.TestCase):
 
   def test_missing_trusted_pointer_handle_alias_is_fatal(self):
-    h = parse(
+    h = parse_cpp(
         """
       class Holder : public HeapObject {
        public:
@@ -1109,7 +1109,7 @@ class FailureModeTest(unittest.TestCase):
 
   def test_class_outside_hierarchy_is_fatal(self):
     with self.assertRaises(LayoutError) as ctx:
-      h = parse("""
+      h = parse_cpp("""
         class Orphan {
          public:
           uint32_t x_;
@@ -1152,7 +1152,7 @@ class FailureModeTest(unittest.TestCase):
 
 
 def extract_tagged_types(body: str, extra_headers=None, *, extra_args=()):
-  h = parse(body, extra_headers, extra_args=extra_args)
+  h = parse_cpp(body, extra_headers, extra_args=extra_args)
   return {
       t.cpp_name.rsplit("::", 1)[-1]: t.type
       for t in layout_extract.extract_tagged_types(h)
@@ -1289,7 +1289,7 @@ class TaggedTypeExtractionTest(unittest.TestCase):
     # Even a header that currently contributes no classes or tagged types
     # (like maybe-object.h) must appear in the depfile so adding a declaration
     # to it later invalidates layouts.json.
-    h = parse(
+    h = parse_cpp(
         "",
         extra_headers={
             "src/common/alias-a.h":
@@ -1311,7 +1311,7 @@ class TaggedTypeExtractionTest(unittest.TestCase):
     }
     self.assertIn("JSPrototype", tagged)
     self.assertIn("FieldType", tagged)
-    files = cpp_hier.included_files(h.tu, _V8_ROOT)
+    files = parse.included_files(h.tu, _V8_ROOT)
     self.assertIn(f"{_V8_ROOT}/src/common/alias-a.h", files)
     self.assertIn(f"{_V8_ROOT}/src/objects/norm-b.h", files)
     self.assertIn(f"{_V8_ROOT}/src/objects/empty-c.h", files)

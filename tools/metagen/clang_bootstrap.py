@@ -4,7 +4,7 @@
 """Make `clang.cindex` importable and point it at a native libclang.
 
 Kept separate so the bootstrap can run before any module that uses
-`clang.cindex` is imported -- `cpp_hier.py` references
+`clang.cindex` is imported -- `parse.py` references
 `cindex.CursorKind.X` at module-load time (in module-level tuples), so
 its import requires `clang.cindex` to be resolvable from sys.path.
 
@@ -12,7 +12,7 @@ Usage from the metagen entry point:
 
     from metagen import clang_bootstrap
     clang_bootstrap.bootstrap(libclang_dir=args.libclang_dir)
-    from metagen import cpp_hier   # now safe
+    from metagen import parse   # now safe
 
 There are three modes, and the caller must pick exactly one explicitly --
 see the mutually exclusive --libclang-dir / --libclang-from-python-env /
@@ -116,7 +116,7 @@ def bootstrap_from_python_env() -> None:
         file=sys.stderr)
     sys.exit(1)
 
-  # In this mode the harvest log is the only record of which libclang
+  # In this mode the metagen log is the only record of which libclang
   # parsed, so emit it unconditionally.
   print(
       f"[metagen] using environment-provided clang.cindex from {origin} "

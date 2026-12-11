@@ -18,8 +18,8 @@
 #include "src/objects/instance-type.h"
 #include "src/roots/roots.h"
 #ifndef V8_METAGEN_GENERATION_PASS
-// Forward declarations only, and generated after the metagen harvest
-// parses this header. The harvest reads class definitions, so nothing
+// Forward declarations only, and generated after the metagen parse
+// parses this header. The parse reads class definitions, so nothing
 // it collects comes from here. The checked-in copy under src/gen/ if
 // v8_use_checked_in_generated_headers, the generated header otherwise.
 // See src/gen/README.md.

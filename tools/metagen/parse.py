@@ -1,7 +1,7 @@
 # Copyright 2026 the V8 project authors. All rights reserved.
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
-"""Harvest the class hierarchy from C++ V8_OBJECT headers via libclang.
+"""Parse the class hierarchy from C++ V8_OBJECT headers via libclang.
 
 Produces `ClassInfo` objects (see instance_types.py) for every class
 that transitively inherits HeapObject in the input headers, sourced from the
@@ -20,18 +20,14 @@ The annotation set we surface:
   V8_IT_NO_AUTO_CHECKER   -> no_auto_checker
 
 Inheritance is resolved through templates by the shared harness in
-`extract.py`.
+`cursors.py`.
 
 This module references `clang.cindex` at import time, so
 `clang_bootstrap.bootstrap()` must have run first -- metagen.py does
 that before importing us.
 
-TODO(jgruber): Rename to parse.py and scan_cpp to parse_driver; the
-module's job is the libclang parse and the ParsedTU built from it.
-Rename _harvest_classes to _index_classes and move its ClassInfo
-derivation out into it_extract.py, the twin of layout_extract.py, so
-that the pipeline reads as one parse, one index, two extractions.
-Drop the harvest vocabulary here and in metagen.py at the same time.
+TODO(jgruber): Move the ClassInfo derivation out of _index_classes into
+it_extract.py, next to layout_extract.py.
 """
 
 from __future__ import annotations
@@ -44,7 +40,7 @@ import sys
 
 import clang.cindex as cindex
 
-from metagen import extract
+from metagen import cursors
 from metagen.instance_types import ClassInfo, InstanceTypeConstraints
 
 _V8_IT_ABSTRACT = "V8_IT_ABSTRACT"
@@ -81,7 +77,7 @@ class ParsedTU:
 
 
 @dataclasses.dataclass
-class ScanResult:
+class ParseResult:
   classes: list[ClassInfo]
   parsed: ParsedTU
 
@@ -116,11 +112,11 @@ def included_files(
 
 
 def _annotations(cursor: cindex.Cursor) -> list[str]:
-  return extract.class_annotations(cursor)
+  return cursors.class_annotations(cursor)
 
 
 def _has_annotation(cursor: cindex.Cursor, name: str) -> bool:
-  return name in extract.class_annotations(cursor)
+  return name in cursors.class_annotations(cursor)
 
 
 def _parse_it_int(text: str, cursor: cindex.Cursor, attr: str) -> int:
@@ -168,7 +164,7 @@ def _class_info_from_cursor(
         lowest = True
 
   if base is None:
-    base = extract.get_base_name(cursor)
+    base = cursors.get_base_name(cursor)
 
   # Diagnostic method detection: DECL_PRINTER(Name) / DECL_VERIFIER(Name)
   # expand to `void Name##Print(std::ostream&)` / `void Name##Verify
@@ -251,13 +247,13 @@ def _dump_parse_failure(v8_root: str,
         file=sys.stderr)
 
 
-def scan_cpp(v8_root: str,
+def parse_driver(v8_root: str,
              driver_path: str,
              flags: list[str],
-             parse_cwd: str | None = None) -> ScanResult:
+             parse_cwd: str | None = None) -> ParseResult:
   """Parse `driver_path` via libclang and return ClassInfo objects.
 
-  The driver's active direct includes are the headers to harvest. The order of
+  The driver's active direct includes are the headers to parse. The order of
   returned classes mirrors AST preorder, which equals (header inclusion order,
   source-position order within each header). That order is stable for a given
   driver + V8 tree.
@@ -298,14 +294,14 @@ def scan_cpp(v8_root: str,
       _dump_parse_failure(v8_root, driver_path, parse_flags, parse_cwd)
       sys.exit(1)
     _reject_recovery_ast(tu)
-    return _harvest_classes(tu, v8_root)
+    return _index_classes(tu, v8_root)
   finally:
     if saved_cwd is not None:
       os.chdir(saved_cwd)
 
 
 def _position(cursor: cindex.Cursor, v8_root: str) -> str:
-  return extract.position(cursor, v8_root) or "<unknown>"
+  return cursors.position(cursor, v8_root) or "<unknown>"
 
 
 def _reject_recovery_ast(tu) -> None:
@@ -325,7 +321,7 @@ def _reject_recovery_ast(tu) -> None:
   sys.exit(1)
 
 
-def _harvest_classes(tu, v8_root: str) -> ScanResult:
+def _index_classes(tu, v8_root: str) -> ParseResult:
   # Pre-index every CLASS_TEMPLATE definition in the TU so the
   # inheritance walk can resolve template-instantiated base types
   # through partial specializations + parameter substitution. AND
@@ -336,7 +332,7 @@ def _harvest_classes(tu, v8_root: str) -> ScanResult:
   # on the V8 driver TU (~750k cursors, dominated by libclang's
   # ctypes-bound Cursor.__eq__ inside the visitor callback). Most of
   # those cursors are inside function declarations, typedefs, etc. --
-  # places the harvest never cares about. Walk via an explicit
+  # places the parse never cares about. Walk via an explicit
   # recursion that descends only into the containers that can hold
   # class definitions; this drops the cursor count by ~5x and the
   # AST-walk time by ~10x.
@@ -352,7 +348,7 @@ def _harvest_classes(tu, v8_root: str) -> ScanResult:
   ))
   _TEMPLATE_KINDS = (cindex.CursorKind.CLASS_TEMPLATE,
                      cindex.CursorKind.CLASS_TEMPLATE_PARTIAL_SPECIALIZATION)
-  _HARVEST_KINDS = (cindex.CursorKind.CLASS_DECL,
+  _CLASS_KINDS = (cindex.CursorKind.CLASS_DECL,
                     cindex.CursorKind.CLASS_TEMPLATE)
   _ALIAS_KINDS = (cindex.CursorKind.TYPEDEF_DECL,
                   cindex.CursorKind.TYPE_ALIAS_DECL)
@@ -368,18 +364,18 @@ def _harvest_classes(tu, v8_root: str) -> ScanResult:
   def _walk(cur, parent_kind):
     k = cur.kind
     if k in _ALIAS_KINDS and parent_kind in _NAMESPACE_KINDS:
-      if extract.qualified_name(cur) == f"v8::internal::{cur.spelling}":
+      if cursors.qualified_name(cur) == f"v8::internal::{cur.spelling}":
         aliases.setdefault(cur.spelling, cur)
     if k in _TEMPLATE_KINDS and cur.is_definition():
       templates_idx.setdefault(cur.spelling, []).append(cur)
     if (k in (cindex.CursorKind.CLASS_DECL, cindex.CursorKind.STRUCT_DECL) and
         cur.is_definition() and cur.spelling == "normalize_type" and
-        extract.qualified_name(cur) == "v8::internal::detail::normalize_type"):
+        cursors.qualified_name(cur) == "v8::internal::detail::normalize_type"):
       normalize_types.append(cur)
-    if k in _HARVEST_KINDS and cur.is_definition():
+    if k in _CLASS_KINDS and cur.is_definition():
       # The driver reaches include/ API headers, and `raw_candidates` is keyed
       # by unqualified name. Avoid cross-namespace collisions.
-      if extract.qualified_name(cur).startswith("v8::internal::"):
+      if cursors.qualified_name(cur).startswith("v8::internal::"):
         if raw_candidates.setdefault(cur.spelling, cur) != cur:
           shadowed.setdefault(cur.spelling, []).append(cur)
     if k in _DESCEND_KINDS or k in _TEMPLATE_KINDS:
@@ -389,15 +385,15 @@ def _harvest_classes(tu, v8_root: str) -> ScanResult:
   _walk(tu.cursor, None)
 
   def _reaches_heap_object(cur: cindex.Cursor) -> bool:
-    return cur.spelling == extract.HEAP_OBJECT_ROOT or (
-        extract.resolve_logical_base(cur, frozenset(),
+    return cur.spelling == cursors.HEAP_OBJECT_ROOT or (
+        cursors.resolve_logical_base(cur, frozenset(),
                                      templates=templates_idx) is not None)
 
   # `raw_candidates` is keyed by unqualified name, so two v8::internal
   # classes sharing one -- FixedArray::Iterator and BitVector::Iterator,
   # say -- collide, and whichever the walk reached first keeps the key.
   # That is only harmless while at most one of them is a heap object: if
-  # the loser is, it silently leaves the harvest and its class gets no
+  # the loser is, it silently leaves the parse and its class gets no
   # instance type. Refuse to guess.
   # TODO(jgruber): key on the qualified name instead, which removes the
   # ambiguity rather than reporting it. That means teaching
@@ -409,20 +405,20 @@ def _harvest_classes(tu, v8_root: str) -> ScanResult:
     claimants = {}
     for cur in [winner] + losers:
       if _reaches_heap_object(cur):
-        claimants.setdefault(extract.qualified_name(cur), cur)
+        claimants.setdefault(cursors.qualified_name(cur), cur)
     if not claimants:
       continue
-    if len(claimants) > 1 or extract.qualified_name(winner) not in claimants:
+    if len(claimants) > 1 or cursors.qualified_name(winner) not in claimants:
       print(
           f"[metagen] `{name}` is claimed by more than one v8::internal "
-          f"class that reaches {extract.HEAP_OBJECT_ROOT}:",
+          f"class that reaches {cursors.HEAP_OBJECT_ROOT}:",
           file=sys.stderr)
       for qualified, cur in sorted(claimants.items()):
         print(
             f"[metagen]   {qualified} ({_position(cur, v8_root)})",
             file=sys.stderr)
       print(
-          "[metagen] The harvest identifies classes by unqualified name "
+          "[metagen] metagen identifies classes by unqualified name "
           "and cannot tell them apart; rename one.",
           file=sys.stderr)
       sys.exit(1)
@@ -434,8 +430,7 @@ def _harvest_classes(tu, v8_root: str) -> ScanResult:
   heap_classes: dict[str, cindex.Cursor] = {
       name: cur
       for name, cur in raw_candidates.items()
-      if name == extract.HEAP_OBJECT_ROOT or extract.resolve_logical_base(
-          cur, frozenset(), templates=templates_idx) is not None
+      if _reaches_heap_object(cur)
   }
 
   # Layout extraction includes classes excluded from generated checkers because
@@ -456,38 +451,38 @@ def _harvest_classes(tu, v8_root: str) -> ScanResult:
   candidate_names = set(candidates.keys())
   non_leaves: set[str] = set()
   for cur in candidates.values():
-    p = extract.resolve_logical_base(
+    p = cursors.resolve_logical_base(
         cur, candidate_names, templates=templates_idx)
-    if p is not None and p != extract.HEAP_OBJECT_ROOT:
+    if p is not None and p != cursors.HEAP_OBJECT_ROOT:
       non_leaves.add(p)
 
-  # Pass 2: participating = leaves OR annotated candidates. An
+  # Pass 2: typed = leaves OR annotated candidates. An
   # intermediate candidate that lacks any V8_IT_* annotation is pure
   # inheritance bookkeeping (e.g. an internal infrastructure class),
   # not an IT participant. V8_IT_OWN_TYPE is the opt-in for concrete
   # non-leaves that need their own _TYPE value; V8_IT_NO_AUTO_CHECKER
   # candidates were filtered out above.
-  participating: dict[str, cindex.Cursor] = {
+  typed: dict[str, cindex.Cursor] = {
       name: cur
       for name, cur in candidates.items()
-      if name not in non_leaves or extract.has_v8_it_annotation(cur)
+      if name not in non_leaves or cursors.has_v8_it_annotation(cur)
   }
 
   # Resolve each participating class's base against the *participating*
   # set, not the candidates set: when an intermediate falls out of
   # participation (unannotated infrastructure class), the walker must
   # skip over it to find the closest still-participating ancestor.
-  participating_names = set(participating.keys())
+  typed_names = set(typed.keys())
   classes: list[ClassInfo] = [
       _class_info_from_cursor(
           cur,
           v8_root=v8_root,
-          base=extract.resolve_logical_base(
-              cur, participating_names, templates=templates_idx),
-      ) for cur in participating.values()
+          base=cursors.resolve_logical_base(
+              cur, typed_names, templates=templates_idx),
+      ) for cur in typed.values()
   ]
 
-  return ScanResult(
+  return ParseResult(
       classes=classes,
       parsed=ParsedTU(
           tu=tu,

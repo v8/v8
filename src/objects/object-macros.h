@@ -76,9 +76,9 @@
   V8_OBJECT_PUSH static_assert(true)
 
 // Instance-type markers for V8_OBJECT classes. They exist solely for the
-// libclang-driven instance-type generator, which harvests them to drive
-// `instance-type.h` emission, and they reach no other build: outside the
-// harvest's parse they expand to a static_assert. Mirror the meanings of
+// libclang-driven instance-type generator, which parses them to drive
+// `instance-type.h` emission, and they reach no other build: outside
+// metagen's parse they expand to a static_assert. Mirror the meanings of
 // the Torque annotations they replace (see `src/torque/...` and the IT
 // solver).
 //
@@ -90,7 +90,7 @@
 //     ...
 //   } V8_OBJECT_END;
 //
-// Only the harvest's parse declares anything here, and it has to: an
+// Only metagen's parse declares anything here, and it has to: an
 // attribute must appertain to a declaration, and a bare `[[...]];` in a
 // class body declares nothing, so the attribute rides an alias -- the
 // carrier that adds no value, enumerator or function to the class.
@@ -124,8 +124,8 @@
 // Abstract non-leaves use V8_IT_ABSTRACT (no own value, range
 // markers only). V8_IT_REUSE_PARENT classes share the parent's IT.
 #define V8_IT_OWN_TYPE V8_IT_MARK(OwnType, "V8_IT_OWN_TYPE")
-// Excludes the class from metagen's generated checker bucket lists. By
-// default it also excludes the class from the instance-type harvest entirely,
+// Excludes the class from metagen's generated checker lists. By
+// default it also excludes the class from the instance-type parse entirely,
 // so it gets no instance-type value of its own. Combine it with
 // V8_IT_OWN_TYPE to retain the class and its own instance-type value while
 // suppressing only its generated checker entries.

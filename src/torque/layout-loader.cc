@@ -605,7 +605,7 @@ void VerifyConfig(const JsonValue& document_value,
   for (const Expectation& expectation : expectations) {
     size_t actual = RequireSize(config, expectation.key, "config");
     if (actual != expectation.expected) {
-      ReportError("layout JSON ", layout_json_path, " was harvested with ",
+      ReportError("layout JSON ", layout_json_path, " was generated with ",
                   expectation.key, " ", actual, ", but Torque targets ",
                   expectation.expected,
                   ": the layout JSON does not match this build configuration");

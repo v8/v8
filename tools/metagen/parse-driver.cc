@@ -3,7 +3,7 @@
 // found in the LICENSE file.
 
 // The translation unit metagen parses. Its include closure is the set of class
-// declarations the harvest can see, so it has to reach every heap object;
+// declarations the parse can see, so it has to reach every heap object;
 // src/objects/all-objects.h is maintained to do exactly that and PRESUBMIT.py
 // checks it still does. The declaration-only aggregate avoids parsing inline
 // implementations that depend on metagen's not-yet-generated output.

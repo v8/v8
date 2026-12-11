@@ -243,7 +243,7 @@ class SolverTest(unittest.TestCase):
     with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as e:
       it.assign_instance_types([
           cls("HeapObject", None, abstract=True),
-          cls("Stray", "NotInTheHarvest"),
+          cls("Stray", "Missing"),
       ])
     self.assertEqual(e.exception.code, 1)
     self.assertIn("multiple roots", stderr.getvalue())
@@ -299,8 +299,8 @@ class EmissionTest(unittest.TestCase):
     self.assertIn("V(FIRST_FLAGGED_TYPE, 0)", entries)
     self.assertNotIn("V(LAST_FLAGGED_TYPE, 3)", entries)
 
-  def test_buckets_split_single_multiple_and_range(self):
-    macros = MacroText(it.emit_bucket_macros(self.tree))
+  def test_checker_lists_split_single_multiple_and_range(self):
+    macros = MacroText(it.emit_checker_lists(self.tree))
     # SINGLE: an own value, and nothing else in the range.
     self.assertEqual(macros["INSTANCE_TYPE_LIST_SINGLE"], [
         "V(AbstractA, ABSTRACT_A_TYPE)", "V(AbstractB, ABSTRACT_B_TYPE)",
@@ -319,7 +319,7 @@ class EmissionTest(unittest.TestCase):
     # The root's check would be a tautology; Torque skips it.
     self.assertNotIn(
         "V(HeapObject, FIRST_HEAP_OBJECT_TYPE, LAST_HEAP_OBJECT_TYPE)",
-        MacroText(it.emit_bucket_macros(self.tree))["INSTANCE_TYPE_LIST_RANGE"])
+        MacroText(it.emit_checker_lists(self.tree))["INSTANCE_TYPE_LIST_RANGE"])
 
   def test_no_auto_checker_keeps_the_type_but_drops_the_check(self):
     tree = it.assign_instance_types([
@@ -331,7 +331,7 @@ class EmissionTest(unittest.TestCase):
         "V(HIDDEN_TYPE, 0)",
         MacroText(it.emit_enum_macros(tree))["TORQUE_ASSIGNED_INSTANCE_TYPES"])
     self.assertEqual(
-        MacroText(it.emit_bucket_macros(tree))["INSTANCE_TYPE_LIST_SINGLE"],
+        MacroText(it.emit_checker_lists(tree))["INSTANCE_TYPE_LIST_SINGLE"],
         ["V(Visible, VISIBLE_TYPE)"])
 
   def test_dispatch_needs_a_printer_and_a_verifier(self):
@@ -353,7 +353,7 @@ class EmissionTest(unittest.TestCase):
   def test_empty_tree_still_defines_every_macro(self):
     for emit, macros in ((it.emit_enum_macros, [
         "TORQUE_ASSIGNED_INSTANCE_TYPES", "TORQUE_ASSIGNED_INSTANCE_TYPE_LIST"
-    ]), (it.emit_bucket_macros, [
+    ]), (it.emit_checker_lists, [
         "INSTANCE_TYPE_LIST_SINGLE", "INSTANCE_TYPE_LIST_MULTIPLE",
         "INSTANCE_TYPE_LIST_RANGE"
     ]), (it.emit_dispatch_macro, ["HEAP_OBJECT_DIAGNOSTIC_DISPATCH_LIST"])):

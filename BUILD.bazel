@@ -4567,8 +4567,8 @@ filegroup(
         "tools/metagen/__init__.py",
         "tools/metagen/clang_bootstrap.py",
         "tools/metagen/compile_flags.py",
-        "tools/metagen/cpp_hier.py",
-        "tools/metagen/extract.py",
+        "tools/metagen/parse.py",
+        "tools/metagen/cursors.py",
         "tools/metagen/instance_types.py",
         "tools/metagen/layout_extract.py",
         "tools/metagen/layout_ir.py",
@@ -4647,7 +4647,7 @@ filegroup(
 # `metagen_sandbox_headers` glob below, which already covers src/**.
 filegroup(
     name = "metagen_driver",
-    srcs = ["tools/metagen/harvest-driver.cc"],
+    srcs = ["tools/metagen/parse-driver.cc"],
 )
 
 py_binary(
@@ -4656,8 +4656,8 @@ py_binary(
         "tools/metagen/__init__.py",
         "tools/metagen/clang_bootstrap.py",
         "tools/metagen/compile_flags.py",
-        "tools/metagen/cpp_hier.py",
-        "tools/metagen/extract.py",
+        "tools/metagen/parse.py",
+        "tools/metagen/cursors.py",
         "tools/metagen/instance_types.py",
         "tools/metagen/layout_extract.py",
         "tools/metagen/layout_ir.py",

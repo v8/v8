@@ -10,12 +10,12 @@ comparable against Torque's reference emission (metagen.py --check;
 comment-insensitive since the two generators emit different source
 links).
 
-Takes the flat `ClassInfo` list produced by `cpp_hier`, builds and
+Takes the flat `ClassInfo` list produced by `parse`, builds and
 solves the IT tree, and emits:
 
   - `TORQUE_ASSIGNED_INSTANCE_TYPES` -- FIRST_/LAST_/_TYPE constants
   - `TORQUE_ASSIGNED_INSTANCE_TYPE_LIST` -- flat list of concrete _TYPEs
-  - `INSTANCE_TYPE_LIST_{SINGLE,MULTIPLE,RANGE}` -- bucket lists that
+  - `INSTANCE_TYPE_LIST_{SINGLE,MULTIPLE,RANGE}` -- checker lists that
     drive auto-emission of `IsX` predicates (instance-type-checker.h),
     `InstanceTypeTraits` declarations (instance-type-inl.h), and heap
     snapshot labels (heap-snapshot-generator.cc). The buckets are a
@@ -39,7 +39,7 @@ Mapped pieces:
   SolveInstanceTypeConstraints          | solve_constraints
   CompareUnconstrainedTypes             | _unconstrained_sort_key
   PrintInstanceTypes                    | emit_enum_macros +
-                                          emit_bucket_macros
+                                          emit_checker_lists
   GenerateInstanceTypes                 | (driven by metagen.py)
 """
 
@@ -64,7 +64,7 @@ class ClassInfo:
   """One class participating in IT generation, with the subset of
   metadata the solver needs. Field names track Torque's `ClassType` /
   `InstanceTypeConstraints` so the solver can mirror the C++ logic
-  line-for-line. Populated by the libclang harvest (`cpp_hier.py`)."""
+  line-for-line. Populated by the libclang parse (`parse.py`)."""
   name: str
   base: str | None
   # Source position -- "file.h:line:col" (1-based). Diagnostics only;
@@ -76,12 +76,12 @@ class ClassInfo:
   highest_within_parent: bool
   lowest_within_parent: bool
   constraints: InstanceTypeConstraints
-  # V8_IT_NO_AUTO_CHECKER: omit this class from the checker bucket lists.
+  # V8_IT_NO_AUTO_CHECKER: omit this class from the checker lists.
   # The class still participates in enum emission when combined with
   # V8_IT_OWN_TYPE.
   no_auto_checker: bool = False
   # Class declares Name##Print(std::ostream&) / Name##Verify(Isolate*)
-  # (the harvest parses with -DOBJECT_PRINT -DVERIFY_HEAP so DECL_PRINTER
+  # (metagen parses with -DOBJECT_PRINT -DVERIFY_HEAP so DECL_PRINTER
   # / DECL_VERIFIER expand). Drives the diagnostic-dispatch emission.
   has_printer: bool = False
   has_verifier: bool = False
@@ -350,7 +350,7 @@ def capify_with_underscores(s: str) -> str:
 # them): instance-types.h sits in the near-global include set, and
 # position-bearing comments would change its contents (and thus rebuild
 # the world, past the write-if-changed check) on every line shift in
-# any harvested header.
+# any parsed header.
 
 
 @dataclasses.dataclass
@@ -425,15 +425,15 @@ def emit_enum_macros(root: InstanceTypeTree | None) -> str:
 
 
 @dataclasses.dataclass
-class _BucketsEmission:
+class _CheckerLists:
   single: str = ""
   multiple: str = ""
   range_: str = ""
 
 
-def _emit_buckets_walk(
+def _emit_checker_lists_walk(
     root: InstanceTypeTree,
-    out: _BucketsEmission,
+    out: _CheckerLists,
     is_root: bool = False,
 ) -> None:
   type_name = capify_with_underscores(root.cls.name) + "_TYPE"
@@ -446,7 +446,7 @@ def _emit_buckets_walk(
       out.multiple += line
 
   for child in root.children:
-    _emit_buckets_walk(child, out)
+    _emit_checker_lists_walk(child, out)
 
   if root.num_values > 1 and not root.cls.no_auto_checker:
     # Matches torque's check: "if root->type->GetSuperClass() != nullptr".
@@ -460,12 +460,12 @@ def _emit_buckets_walk(
                      f"LAST_{type_name}) \\\n")
 
 
-def emit_bucket_macros(root: InstanceTypeTree | None) -> str:
+def emit_checker_lists(root: InstanceTypeTree | None) -> str:
   """Emit the bucket macro definitions as a single string ending
   with a trailing blank line."""
-  e = _BucketsEmission()
+  e = _CheckerLists()
   if root is not None:
-    _emit_buckets_walk(root, e, is_root=True)
+    _emit_checker_lists_walk(root, e, is_root=True)
 
   lines: list[str] = []
 

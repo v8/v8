@@ -668,7 +668,7 @@ def canonical_order(classes: list[ClassLayout]) -> list[ClassLayout]:
   forest, siblings and roots by fully-qualified C++ name.
 
   A class whose base is absent from the set roots its own tree, so a
-  partial harvest still orders. The order depends only on the layouts
+  partial parse still orders. The order depends only on the layouts
   themselves, which is what lets parse_document check that a document
   is in canonical form.
   """

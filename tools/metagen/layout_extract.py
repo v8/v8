@@ -3,7 +3,7 @@
 # found in the LICENSE file.
 """Object layout extraction from the parsed translation unit.
 
-Consumes the ParsedTU produced by cpp_hier.scan_cpp and produces
+Consumes the ParsedTU produced by parse.parse_driver and produces
 layout_ir.ClassLayout objects for declarations that represent V8
 heap-object types (see represents_heap_object_type).
 
@@ -26,7 +26,7 @@ import re
 
 import clang.cindex as cindex
 
-from metagen import extract
+from metagen import cursors
 from metagen.layout_ir import (ANNOTATION_PREFIX, Annotation, BitFieldEntry,
                                ClassLayout, Config, Field, LayoutError, CppType,
                                StorageType, Tail, TaggedType,
@@ -116,7 +116,7 @@ def _parse_annotations(payloads, where: str) -> tuple[Annotation, ...]:
 def _alias_annotations(cursor: cindex.Cursor) -> list[str]:
   """Annotation payloads on the class's alias declarations only.
 
-  extract.class_annotations collects attributes from every member,
+  cursors.class_annotations collects attributes from every member,
   which for layout classes also includes the per-field V8_TQ_
   annotations on data members. Class-level annotations (V8_TQ_TAIL_*)
   expand to `using ... = void` aliases, so restricting to
@@ -204,13 +204,13 @@ def _pointer_tag_names(field: cindex.Cursor) -> list[str]:
     if ref.kind == cindex.CursorKind.ENUM_CONSTANT_DECL:
       parent = ref.semantic_parent
       if (parent is not None and
-          extract.qualified_name(parent) in _POINTER_TAG_TYPES):
+          cursors.qualified_name(parent) in _POINTER_TAG_TYPES):
         out.append(ref.spelling)
     elif ref.kind == cindex.CursorKind.VAR_DECL:
       tag_type = ref.type.get_canonical()
       type_decl = tag_type.get_declaration()
-      if (extract.qualified_name(type_decl) == "v8::internal::TagRange" and
-          tag_type.get_num_template_arguments() == 1 and extract.qualified_name(
+      if (cursors.qualified_name(type_decl) == "v8::internal::TagRange" and
+          tag_type.get_num_template_arguments() == 1 and cursors.qualified_name(
               tag_type.get_template_argument_type(0).get_declaration())
           in _POINTER_TAG_TYPES):
         out.append(ref.spelling)
@@ -298,7 +298,7 @@ class _Extractor:
     self._layouts: dict[str, ClassLayout] = {}
 
   def _position(self, cursor: cindex.Cursor) -> str:
-    pos = extract.position(cursor, self.v8_root)
+    pos = cursors.position(cursor, self.v8_root)
     if pos is None:
       raise LayoutError(f"{cursor.spelling}: declaration without a location")
     return pos
@@ -551,9 +551,9 @@ class _Extractor:
               f"{_where(field)}: UnalignedValueMember without arguments")
         return StorageType(
             kind="unaligned", arg=self._unaligned_arg_type(field, args[0]))
-      if extract.qualified_name(decl) not in _STRUCT_TYPES:
+      if cursors.qualified_name(decl) not in _STRUCT_TYPES:
         raise LayoutError(f"{_where(field)}: unsupported member class "
-                          f"{extract.qualified_name(decl)!r} "
+                          f"{cursors.qualified_name(decl)!r} "
                           f"({elem_type.spelling})")
       # A plain nested struct (CoverageInfoSlot, DoubleStringCache's
       # Entry). The size is what matters for the layout; `name` is the
@@ -703,11 +703,11 @@ class _Extractor:
     if align <= 0:
       raise LayoutError(f"{_where(cursor)}: {name}: alignof failed ({align})")
 
-    if name == extract.HEAP_OBJECT_ROOT:
+    if name == cursors.HEAP_OBJECT_ROOT:
       base_name = None
       base_size = 0
     else:
-      base_name = extract.resolve_logical_base(
+      base_name = cursors.resolve_logical_base(
           cursor,
           set(layout_cursors.keys()),
           templates=self.parsed.templates_idx)
@@ -840,7 +840,7 @@ def _normalized_types(parsed) -> dict[str, CppType]:
                         f"one template argument ({cur.type.spelling!r})")
     target_type = cur.type.get_template_argument_type(0).get_canonical()
     target_decl = _decl_of(target_type)
-    if (target_decl is None or extract.qualified_name(target_decl)
+    if (target_decl is None or cursors.qualified_name(target_decl)
         != f"v8::internal::{target_decl.spelling}" or
         target_type.get_num_template_arguments() > 0):
       continue
@@ -896,7 +896,7 @@ def extract_tagged_types(parsed) -> list[TaggedType]:
     decl = _decl_of(canonical)
     if decl is None:
       continue
-    qn = extract.qualified_name(decl)
+    qn = cursors.qualified_name(decl)
     if qn not in _TAGGED_TEMPLATES and not (
         qn == f"v8::internal::{decl.spelling}" and decl.spelling in tagged_atoms
         and canonical.get_num_template_arguments() <= 0):

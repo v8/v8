@@ -174,13 +174,13 @@ enum InstanceType : uint16_t {
   TORQUE_ASSIGNED_INSTANCE_TYPES(MAKE_TORQUE_INSTANCE_TYPE)
 #undef MAKE_TORQUE_INSTANCE_TYPE
 
-// During the metagen libclang harvest's bootstrap parse, the generated
+// During metagen's libclang parse, the generated
 // IT symbols (SYMBOL_TYPE, FIRST_JS_FUNCTION_TYPE, ...) do not yet
 // exist -- metagen is parsing this file to produce them. Skip
 // file-scope references to those symbols so the parse succeeds; the
-// harvest only needs class declarations, not IT-value relationships.
+// parse only needs class declarations, not IT-value relationships.
 // Function-body uses of the same symbols are unaffected because the
-// harvest uses PARSE_SKIP_FUNCTION_BODIES.
+// parse uses PARSE_SKIP_FUNCTION_BODIES.
 #ifndef V8_METAGEN_GENERATION_PASS
   // Pseudo-types
   FIRST_UNIQUE_NAME_TYPE = INTERNALIZED_TWO_BYTE_STRING_TYPE,
@@ -212,8 +212,8 @@ enum InstanceType : uint16_t {
 };
 
 // See the comment on the matching guard inside the enum above. Same
-// rationale: file-scope references to symbols the harvest hasn't
-// emitted yet are skipped during metagen's bootstrap parse.
+// rationale: file-scope references to symbols the parse hasn't
+// emitted yet are skipped during metagen's parse.
 #ifndef V8_METAGEN_GENERATION_PASS
 // This constant is defined outside of the InstanceType enum because the
 // string instance types are sparse and there's no such string instance type.

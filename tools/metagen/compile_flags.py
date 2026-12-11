@@ -1,7 +1,7 @@
 # Copyright 2026 the V8 project authors. All rights reserved.
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
-"""Recover the libclang parse flags for the metagen harvest.
+"""Recover the libclang parse flags for the metagen parse.
 
 One entry point per build system:
 
@@ -41,7 +41,7 @@ import tempfile
 # Single-token drops: compile-only and dep-info flags (these only occur
 # in the Bazel-synthesized command line; gn desc cflags never carry
 # them), plus warnings-as-errors. Warnings are meaningless for a
-# syntax-only harvest, and under /WX they would escalate to errors:
+# syntax-only parse, and under /WX they would escalate to errors:
 # libclang unconditionally injects -fno-spell-checking and
 # -fallow-editor-placeholders (CIndex.cpp), which the cl-mode driver
 # does not recognize and warns about. Dropping /WX (rather than
