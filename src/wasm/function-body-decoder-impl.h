@@ -3902,10 +3902,13 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
           return 0;
         }
       }
-      catch_case.br_imm.depth += 1;
-      if (!this->Validate(this->pc_, catch_case.br_imm, control_.size())) {
+      // Validate before adjusting depth so that depth == kMaxUInt32 cannot wrap
+      // around to 0 and bypass validation; -1 because the try_table block is
+      // already on `control_`, while catch labels target enclosing blocks.
+      if (!this->Validate(this->pc_, catch_case.br_imm, control_depth() - 1)) {
         return 0;
       }
+      catch_case.br_imm.depth += 1;
 
       uint32_t stack_size = stack_.size();
       uint32_t push_count = 0;

@@ -3175,6 +3175,16 @@ TEST_F(FunctionBodyDecoderTest, TryTable) {
                  ex, U32V_1(0), kExprEnd, kExprUnreachable, kExprEnd},
                 kAppendEnd,
                 "catch kind generates 1 operand, target block expects 0");
+  // Branch depth out of bounds.
+  ExpectFailure(TestSignatures::v_v(),
+                {WASM_TRY_TABLE_OP, U32V_1(1), kCatchAll, U32V_1(1), kExprEnd},
+                kAppendEnd, "invalid branch depth: 1");
+  // Branch depth that would wrap uint32_t to 0 if incremented before
+  // validation.
+  ExpectFailure(
+      TestSignatures::v_v(),
+      {WASM_TRY_TABLE_OP, U32V_1(1), kCatchAll, U32V_5(kMaxUInt32), kExprEnd},
+      kAppendEnd, "invalid branch depth: 4294967295");
 }
 
 TEST_F(FunctionBodyDecoderTest, BadTryTable) {
