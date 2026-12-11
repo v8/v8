@@ -8721,7 +8721,8 @@ MaybeReduceResult MaglevGraphBuilder::TryReduceArrayIteratorPrototypeNext(
 
   if (!receiver->Is<Allocation>()) return {};
   VirtualObject* iterator = receiver->Cast<Allocation>()->object();
-  if (!iterator->map() || !iterator->map()->IsJSArrayIteratorMap()) {
+  if (iterator->object_layout() !=
+      &VirtualJSArrayIteratorShape::kObjectLayout) {
     MAGLEV_FAIL("iterator is not a JS array iterator object");
   }
 
