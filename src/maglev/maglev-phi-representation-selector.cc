@@ -1154,35 +1154,37 @@ ProcessResult MaglevPhiRepresentationSelector::UpdateUntaggingOfPhi(
     return ProcessResult::kContinue;
   }
 
-  if (old_untagging->Is<CheckedSmiUntag>() && SmiValuesAre31Bits()) {
+  if (old_untagging->Is<CheckedSmiUntag>()) {
     if (GetRetaggingKindForPhi(phi) == RetaggingKind::kHeapNumber) {
       // Similar to CheckSmi, the CheckedSmiUntag **must** fail if the Phi has a
       // non-Smi type (cf comment in UpdateNodePhiInput(CheckSmi)).
       return EmitUnconditionalDeopt(old_untagging, DeoptimizeReason::kNotASmi);
     }
 
-    // CheckedSmiUntag serves a dual-purpose: it untags a Smi but it also
-    // ensures that this value is a Smi (and is therefore in Smi range). We need
-    // to make sure to preserve both of these aspects.
-    DCHECK_EQ(to_repr, ValueRepresentation::kInt32);
-    switch (from_repr) {
-      case ValueRepresentation::kInt32:
-        old_untagging->OverwriteWith<CheckedSmiSizedInt32>();
-        break;
-      case ValueRepresentation::kFloat64:
-        old_untagging->OverwriteWith<CheckedFloat64ToSmiSizedInt32>();
-        break;
-      case ValueRepresentation::kHoleyFloat64:
-        old_untagging->OverwriteWith<CheckedHoleyFloat64ToSmiSizedInt32>();
-        break;
-      case ValueRepresentation::kUint32:
-      case ValueRepresentation::kIntPtr:
-      case ValueRepresentation::kRawPtr:
-      case ValueRepresentation::kTagged:
-      case ValueRepresentation::kNone:
-        UNREACHABLE();
+    if (SmiValuesAre31Bits()) {
+      // CheckedSmiUntag serves a dual-purpose: it untags a Smi but it also
+      // ensures that this value is a Smi (and is therefore in Smi range). We
+      // need to make sure to preserve both of these aspects.
+      DCHECK_EQ(to_repr, ValueRepresentation::kInt32);
+      switch (from_repr) {
+        case ValueRepresentation::kInt32:
+          old_untagging->OverwriteWith<CheckedSmiSizedInt32>();
+          break;
+        case ValueRepresentation::kFloat64:
+          old_untagging->OverwriteWith<CheckedFloat64ToSmiSizedInt32>();
+          break;
+        case ValueRepresentation::kHoleyFloat64:
+          old_untagging->OverwriteWith<CheckedHoleyFloat64ToSmiSizedInt32>();
+          break;
+        case ValueRepresentation::kUint32:
+        case ValueRepresentation::kIntPtr:
+        case ValueRepresentation::kRawPtr:
+        case ValueRepresentation::kTagged:
+        case ValueRepresentation::kNone:
+          UNREACHABLE();
+      }
+      return ProcessResult::kContinue;
     }
-    return ProcessResult::kContinue;
   }
 
   if (from_repr == to_repr) {
