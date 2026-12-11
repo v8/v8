@@ -10846,8 +10846,9 @@ MaybeReduceResult MaglevGraphBuilder::TryReduceArrayPrototypeShift(
   }
 }
 
-MaybeReduceResult MaglevGraphBuilder::TryReduceObjectPrototypeHasOwnProperty(
-    compiler::JSFunctionRef target, CallArguments& args) {
+MaybeReduceResult
+MaglevGraphBuilder::TryReduceForInObjectPrototypeHasOwnProperty(
+    CallArguments& args) {
   if (!CanSpeculateCall()) return {};
   if (args.receiver_mode() == ConvertReceiverMode::kNullOrUndefined) {
     return {};
@@ -10949,6 +10950,17 @@ MaybeReduceResult MaglevGraphBuilder::TryReduceObjectPrototypeHasOwnProperty(
   sub_graph.Goto(&done);
   sub_graph.Bind(&done);
   return sub_graph.get(var_result);
+}
+
+MaybeReduceResult MaglevGraphBuilder::TryReduceObjectPrototypeHasOwnProperty(
+    compiler::JSFunctionRef target, CallArguments& args) {
+  RETURN_IF_DONE(TryReduceForInObjectPrototypeHasOwnProperty(args));
+
+  if (IsTdzHoleConstant(args.receiver())) return {};
+  ValueNode* receiver = GetValueOrUndefined(args.receiver());
+  ValueNode* key = GetValueOrUndefined(args[0]);
+  return BuildCallBuiltinWithTaggedInputs<Builtin::kHasOwnProperty>(
+      {receiver, key});
 }
 
 MaybeReduceResult MaglevGraphBuilder::TryReduceGetProto(ValueNode* object) {

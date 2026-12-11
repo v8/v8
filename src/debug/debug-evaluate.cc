@@ -1520,6 +1520,7 @@ static bool TransitivelyCalledBuiltinHasNoSideEffect(Builtin caller,
     case Builtin::kGetProperty:
     case Builtin::kGetPropertyWithReceiver:
     case Builtin::kGroupByGeneric:
+    case Builtin::kHasOwnProperty:
     case Builtin::kHasProperty:
     case Builtin::kCreateHTML:
     case Builtin::kMapIteratorToList:

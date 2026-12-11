@@ -534,6 +534,7 @@ constexpr int kGearboxGenericBuiltinIdOffset = -2;
                                                                                \
   /* Object property helpers */                                                \
   TFS(HasProperty, NeedsContext{true}, kObject, kKey)                          \
+  TFS(HasOwnProperty, NeedsContext{true}, kObject, kKey)                       \
   TFS(DeleteProperty, NeedsContext{true}, kObject, kKey, kLanguageMode)        \
   TFS(CopyDataProperties, NeedsContext{true}, kTarget, kSource)                \
   TFS(SetDataProperties, NeedsContext{true}, kTarget, kSource)                 \

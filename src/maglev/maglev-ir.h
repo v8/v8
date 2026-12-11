@@ -10975,6 +10975,7 @@ class CallBuiltin : public VarargsValueNodeT<0, CallBuiltin> {
   V(ObjectAssign, NodeType::kJSReceiver)                                     \
   V(ObjectCreate, NodeType::kAnyHeapObject)                                  \
   V(ObjectIs, NodeType::kBoolean)                                            \
+  V(HasOwnProperty, NodeType::kBoolean)                                      \
   V(ObjectHasOwn, NodeType::kBoolean)                                        \
   V(ObjectPrototypeHasOwnProperty, NodeType::kBoolean)                       \
   V(ObjectPrototypeIsPrototypeOf, NodeType::kBoolean)                        \

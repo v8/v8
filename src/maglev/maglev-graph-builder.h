@@ -982,6 +982,8 @@ class MaglevGraphBuilder {
           {});
 
   MaybeReduceResult TryReduceGetProto(ValueNode* node);
+  MaybeReduceResult TryReduceForInObjectPrototypeHasOwnProperty(
+      CallArguments& args);
 
   template <typename MapKindsT, typename IndexToElementsKindFunc,
             typename BuildKindSpecificFunc>
