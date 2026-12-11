@@ -172,7 +172,19 @@ class DeoptInfoVisitor {
   static void VisitSingleFrame(DeoptFrameT& frame, Function&& f) {
     auto updated_f = [&](ValueNodeT node) {
       if constexpr (std::is_same_v<ValueNodeT, ValueNode*&>) {
-        node = node->UnwrapAndUpdateUseCountForDeopt();
+        ValueNode* unwrapped = node->UnwrapAndUpdateUseCountForDeopt();
+        if (unwrapped != node) {
+          // Deliberately blanket-escape any slot where mutable unwrapping
+          // exposes an Allocation (Identity, conversion, or single-input Phi):
+          // ForEachValue does not distinguish register roles and parent frames
+          // are shared across eager/lazy deopts, so this slot may have to stay
+          // materialized (lazy closure/receiver, builtin-continuation receiver,
+          // or exception phi).
+          if (Allocation* alloc = unwrapped->TryCast<Allocation>()) {
+            if (!alloc->HasBeenAnalysed()) alloc->ForceEscaping();
+          }
+          node = unwrapped;
+        }
       } else {
         node = node->Unwrap();
       }

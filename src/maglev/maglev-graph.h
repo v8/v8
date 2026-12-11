@@ -77,7 +77,6 @@ class Graph final : public ZoneObject {
         parameters_(zone()),
         inlineable_calls_(zone()),
         peelable_loops_(zone()),
-        allocations_escape_map_(zone()),
         allocations_elide_map_(zone()),
         register_inputs_(),
         heap_constants_(zone()),
@@ -218,11 +217,8 @@ class Graph final : public ZoneObject {
   // Running JS2, 99.99% of the cases, we have less than 2 dependencies.
   using SmallAllocationVector = SmallZoneVector<Allocation*, 2>;
 
-  // If the key K of the map escape, all the set allocations_escape_map[K] must
-  // also escape.
-  ZoneMap<Allocation*, SmallAllocationVector>& allocations_escape_map() {
-    return allocations_escape_map_;
-  }
+  bool has_allocations() const { return has_allocations_; }
+  void set_has_allocations() { has_allocations_ = true; }
   // The K of the map can be elided if it hasn't escaped and all the set
   // allocations_elide_map[K] can also be elided.
   ZoneMap<Allocation*, SmallAllocationVector>& allocations_elide_map() {
@@ -392,7 +388,6 @@ class Graph final : public ZoneObject {
   ZoneVector<ValueNode*> parameters_;
   MaglevCallSiteCandidates inlineable_calls_;
   MaglevPeelableLoops peelable_loops_;
-  ZoneMap<Allocation*, SmallAllocationVector> allocations_escape_map_;
   ZoneMap<Allocation*, SmallAllocationVector> allocations_elide_map_;
   RegList register_inputs_;
   compiler::ZoneRefMap<compiler::HeapObjectRef, HeapConstant*> heap_constants_;
@@ -403,6 +398,7 @@ class Graph final : public ZoneObject {
   InliningTreeDebugInfo* inlining_tree_debug_info_;
   KnownNodeAspects::KNAPool kna_pool_;
 
+  bool has_allocations_ = false;
   bool has_recursive_calls_ = false;
   int total_inlined_bytecode_size_ = 0;
   int total_inlined_bytecode_size_small_ = 0;

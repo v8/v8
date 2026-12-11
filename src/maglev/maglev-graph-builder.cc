@@ -3962,7 +3962,7 @@ ReduceResult MaglevGraphBuilder::BuildTransitionElementsKindAndCompareMaps(
 }
 
 bool MaglevGraphBuilder::IsEscaping(Allocation* alloc) {
-  if (alloc->HasEscapingUses()) return true;
+  if (alloc->forced_escaping() || alloc->escaped_during_build()) return true;
   auto it = graph_->allocations_elide_map().find(alloc);
   if (it == graph_->allocations_elide_map().end()) return false;
   for (Allocation* inner_alloc : it->second) {
@@ -7615,7 +7615,7 @@ ReduceResult MaglevGraphBuilder::VisitFindNonDefaultConstructorOrConstruct() {
 
 namespace {
 void ForceEscapeIfAllocation(ValueNode* value) {
-  if (Allocation* alloc = value->TryCast<Allocation>()) {
+  if (Allocation* alloc = value->UnwrapAliases()->TryCast<Allocation>()) {
     alloc->ForceEscaping();
   }
 }
@@ -18267,7 +18267,7 @@ void MaglevGraphBuilder::AddDeoptUse(ValueNode* node) {
 void MaglevGraphBuilder::AddMaterializedDeoptUse(ValueNode* node) {
   if (node == nullptr) return;
   AddDeoptUse(node);
-  if (Allocation* alloc = node->TryCast<Allocation>()) {
+  if (Allocation* alloc = node->UnwrapAliases()->TryCast<Allocation>()) {
     alloc->ForceEscaping();
   }
 }

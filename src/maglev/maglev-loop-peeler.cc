@@ -52,27 +52,63 @@ ValueNode* RemapAndAddDeoptUse(const ValueMap& vmap, ValueNode* v) {
   return mapped;
 }
 
+void ForceEscapeIfAllocation(ValueNode* value) {
+  if (value == nullptr) return;
+  if (Allocation* alloc = value->UnwrapAliases()->TryCast<Allocation>()) {
+    alloc->ForceEscaping();
+  }
+}
+
+void ForceEscapeClonedDeoptMaterializedValues(const DeoptFrame* top_frame,
+                                              bool is_lazy) {
+  for (const DeoptFrame* frame = top_frame; frame != nullptr;
+       frame = frame->parent()) {
+    switch (frame->type()) {
+      case DeoptFrame::FrameType::kInterpretedFrame:
+        if (is_lazy) {
+          const auto& f = frame->as_interpreted();
+          ForceEscapeIfAllocation(f.closure());
+          ForceEscapeIfAllocation(f.frame_state()->GetValueOf(
+              interpreter::Register::receiver(), f.unit()));
+        }
+        break;
+      case DeoptFrame::FrameType::kBuiltinContinuationFrame: {
+        const auto& f = frame->as_builtin_continuation();
+        if (!f.parameters().empty()) {
+          ForceEscapeIfAllocation(f.parameters().front());
+        }
+        break;
+      }
+      case DeoptFrame::FrameType::kInlinedArgumentsFrame:
+      case DeoptFrame::FrameType::kConstructInvokeStubFrame:
+        break;
+    }
+  }
+}
+
 // Recursively clone a DeoptFrame, remapping ValueNode references through
 // `vmap`. Frame-state values not in `vmap` are kept as-is (they're loop-
 // invariant relative to the body we're peeling). Bumps the use-count of
 // every ValueNode referenced by the cloned frame so subsequent dead-node
 // sweeping doesn't drop them.
 DeoptFrame* CloneDeoptFrame(const DeoptFrame& src, const ValueMap& vmap,
-                            Zone* zone) {
-  return src.Clone(zone,
-                   [&](ValueNode* v) { return RemapAndAddDeoptUse(vmap, v); });
+                            Zone* zone, bool is_lazy) {
+  DeoptFrame* clone = src.Clone(
+      zone, [&](ValueNode* v) { return RemapAndAddDeoptUse(vmap, v); });
+  ForceEscapeClonedDeoptMaterializedValues(clone, is_lazy);
+  return clone;
 }
 
 void RemapClonedDeoptInfo(NodeBase* src, NodeBase* clone, const ValueMap& vmap,
                           Zone* zone) {
   if (clone->properties().has_eager_deopt_info()) {
-    DeoptFrame* cloned_top =
-        CloneDeoptFrame(src->eager_deopt_info()->top_frame(), vmap, zone);
+    DeoptFrame* cloned_top = CloneDeoptFrame(
+        src->eager_deopt_info()->top_frame(), vmap, zone, /*is_lazy=*/false);
     clone->eager_deopt_info()->set_top_frame(cloned_top);
   }
   if (clone->properties().can_lazy_deopt()) {
-    DeoptFrame* cloned_top =
-        CloneDeoptFrame(src->lazy_deopt_info()->top_frame(), vmap, zone);
+    DeoptFrame* cloned_top = CloneDeoptFrame(
+        src->lazy_deopt_info()->top_frame(), vmap, zone, /*is_lazy=*/true);
     clone->lazy_deopt_info()->set_top_frame(cloned_top);
   }
 }

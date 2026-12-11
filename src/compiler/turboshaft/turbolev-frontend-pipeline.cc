@@ -368,12 +368,20 @@ struct PostHocPhase {
       graph->UnwrapDeoptFrames();
     }
     // Escape analysis.
-    maglev::GraphMultiProcessor<maglev::ReturnedValueRepresentationSelector,
-                                maglev::DeoptCheckpointRemovalProcessor,
-                                maglev::AnyUseMarkingProcessor>
-        processor(
-            maglev::AnyUseMarkingProcessor{!v8_flags.turbolev_escape_analysis});
-    processor.ProcessGraph(graph);
+    if (v8_flags.turbolev_escape_analysis) {
+      maglev::GraphMultiProcessor<maglev::ReturnedValueRepresentationSelector,
+                                  maglev::DeoptCheckpointRemovalProcessor,
+                                  maglev::AnyUseMarkingProcessor>
+          processor;
+      processor.ProcessGraph(graph);
+    } else {
+      maglev::GraphMultiProcessor<
+          maglev::ReturnedValueRepresentationSelector,
+          maglev::DeoptCheckpointRemovalProcessor,
+          maglev::AnyUseMarkingAndMaglevEscapeAnalysisProcessor>
+          processor;
+      processor.ProcessGraph(graph);
+    }
     return PhaseResult::kContinue;
   }
 };

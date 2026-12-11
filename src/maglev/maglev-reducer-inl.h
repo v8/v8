@@ -82,7 +82,8 @@ MaglevReducer<BaseT>::LazyDeoptFrameScope::LazyDeoptFrameScope(
           context, maybe_js_target}),
       parent_(reducer->current_lazy_deopt_scope_) {
   if (!parameters.empty()) {
-    if (Allocation* receiver = parameters[0]->TryCast<Allocation>()) {
+    if (Allocation* receiver =
+            parameters[0]->UnwrapAliases()->TryCast<Allocation>()) {
       // We escape the first argument, since the builtin continuation call can
       // trigger a stack iteration, which expects the receiver to be a
       // materialized object.
@@ -131,7 +132,8 @@ MaglevReducer<BaseT>::EagerDeoptFrameScope::EagerDeoptFrameScope(
     reducer->base_->OnBeginEagerDeoptFrameScope();
   }
   if (!parameters.empty()) {
-    if (Allocation* receiver = parameters[0]->TryCast<Allocation>()) {
+    if (Allocation* receiver =
+            parameters[0]->UnwrapAliases()->TryCast<Allocation>()) {
       // We escape the first argument, since the builtin continuation call can
       // trigger a stack iteration, which expects the receiver to be a
       // materialized object.
@@ -945,18 +947,19 @@ ReduceResult MaglevReducer<BaseT>::BuildInitializeStore_Tagged(
   }
 
   DCHECK(value->is_tagged());
+  Allocation* inlined_value = value->UnwrapAliases()->TryCast<Allocation>();
+  const bool value_was_escaped =
+      inlined_value != nullptr && inlined_value->escaped_during_build();
   RETURN_IF_ABORT(BuildStoreTaggedField(object, value, desc.offset, store_mode,
                                         PropertyKey::None(), maybe_assigned));
-  if (Allocation* inlined_value = value->TryCast<Allocation>()) {
-    // Add to the escape set.
-    auto escape_deps = graph()->allocations_escape_map().find(object);
-    CHECK(escape_deps != graph()->allocations_escape_map().end());
-    escape_deps->second.push_back(inlined_value);
+  if (inlined_value != nullptr) {
     // Add to the elided set.
     auto& elided_map = graph()->allocations_elide_map();
     auto elided_deps = elided_map.try_emplace(inlined_value, zone()).first;
     elided_deps->second.push_back(object);
-    AddNonEscapingUses(inlined_value, 1);
+    if (!value_was_escaped) {
+      inlined_value->clear_escaped_during_build();
+    }
   }
 
   return ReduceResult::Done();
@@ -980,6 +983,8 @@ ReduceResult MaglevReducer<BaseT>::BuildInitializeStore(
     StoreTaggedMode store_mode, MaybeAssignedFlag maybe_assigned) {
   DCHECK_EQ(value->Is<TrustedConstant>(),
             desc.type == vobj::FieldType::kTrustedPointer);
+  DCHECK(!object->escaped_during_build());
+  DCHECK_NE(value->UnwrapAliases(), object);
 
   switch (desc.type) {
     case vobj::FieldType::kTagged:
@@ -994,8 +999,8 @@ ReduceResult MaglevReducer<BaseT>::BuildInitializeStore(
       return AddNewNodeNoInputConversion<StoreUint32>({object, value},
                                                       desc.offset);
     case vobj::FieldType::kFloat64:
-      return AddNewNodeNoInputConversion<StoreFloat64>({object, value},
-                                                       desc.offset);
+      return AddNewNodeNoInputConversion<StoreFloat64>(
+          {object, value}, desc.offset, /*is_initializing=*/true);
     case vobj::FieldType::kHoleyFloat64:
       DCHECK_EQ(object->object()->object_layout(),
                 &VirtualHoleyFixedDoubleArrayShape::kObjectLayout);
@@ -1004,13 +1009,6 @@ ReduceResult MaglevReducer<BaseT>::BuildInitializeStore(
     case vobj::FieldType::kNone:
       UNREACHABLE();
   }
-}
-
-template <typename BaseT>
-void MaglevReducer<BaseT>::AddNonEscapingUses(Allocation* allocation,
-                                              int use_count) {
-  if (!v8_flags.maglev_escape_analysis) return;
-  allocation->AddNonEscapingUses(use_count);
 }
 
 template <typename BaseT>
@@ -1044,7 +1042,10 @@ ReduceResult MaglevReducer<BaseT>::BuildInlinedAllocation(
   }
   Allocation* allocation =
       AddNewNodeNoInputConversion<Allocation>({}, vobject, allocation_type);
-  graph()->allocations_escape_map().emplace(allocation, zone());
+  if (!v8_flags.maglev_escape_analysis) {
+    allocation->ForceEscaping();
+  }
+  graph()->set_has_allocations();
   vobject->set_allocation(allocation);
   StoreTaggedMode store_mode = StoreTaggedMode::kInitializing;
   compiler::OptionalScopeInfoRef scope_info;
@@ -1069,7 +1070,7 @@ ReduceResult MaglevReducer<BaseT>::BuildInlinedAllocation(
     }
     RETURN_IF_ABORT(BuildInitializeStore(desc, allocation, value, store_mode,
                                          maybe_assigned));
-    AddNonEscapingUses(allocation, 1);
+    allocation->clear_escaped_during_build();
   }
   if constexpr (ReducerBaseWithLoopEffectTracking<BaseT>) {
     if (base_->loop_effects()) {

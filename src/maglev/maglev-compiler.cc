@@ -223,7 +223,7 @@ bool MaglevCompiler::Compile(LocalIsolate* local_isolate,
       graph->RemoveUnreachableBlocks();
     }
     graph->UnwrapDeoptFrames();
-    if (graph->allocations_escape_map().empty()) {
+    if (!graph->has_allocations()) {
       GraphMultiProcessor<
           ReturnedValueRepresentationSelector, DeoptCheckpointRemovalProcessor,
           AnyUseMarkingProcessor, RegallocNodeInfoAllocationProcessor>
@@ -233,7 +233,7 @@ bool MaglevCompiler::Compile(LocalIsolate* local_isolate,
       {
         GraphMultiProcessor<ReturnedValueRepresentationSelector,
                             DeoptCheckpointRemovalProcessor,
-                            AnyUseMarkingProcessor>
+                            AnyUseMarkingAndMaglevEscapeAnalysisProcessor>
             processor;
         processor.ProcessGraph(graph);
       }

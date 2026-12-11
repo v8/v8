@@ -463,8 +463,9 @@ class JSONMaglevGraphWriter {
               }
             }
             if (const Allocation* alloc = val->TryCast<Allocation>()) {
-              os << ", " << alloc->non_escaping_use_count()
-                 << " non-escaping uses";
+              if (alloc->forced_escaping()) {
+                os << " (forced escaping)";
+              }
               if (alloc->HasBeenAnalysed() && alloc->HasBeenElided()) {
                 os << " (elided)";
               }

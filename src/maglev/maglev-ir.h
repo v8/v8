@@ -2880,13 +2880,6 @@ inline void NodeBase::initialize_input_null(int index) {
   *input_ptr(index) = nullptr;
 }
 
-inline void NodeBase::set_input(int index, ValueNode* node) {
-  DCHECK_NOT_NULL(node);
-  DCHECK_NULL(input(index).node());
-  node->add_use();
-  *input_ptr(index) = node;
-}
-
 void NodeBase::change_input(int index, ValueNode* node) {
   DCHECK_NE(input(index).node(), nullptr);
   if (input(index).node() == node) return;
@@ -6522,35 +6515,26 @@ class Allocation : public FixedInputValueNodeT<0, Allocation> {
   int bump_size() const { return bump_size_; }
   void set_bump_size(int size) { bump_size_ = size; }
 
-  int non_escaping_use_count() const { return non_escaping_use_count_; }
-
-  void RemoveNonEscapingUses(int n = 1) {
-    non_escaping_use_count_ = std::max(non_escaping_use_count_ - n, 0);
-  }
-  void AddNonEscapingUses(int n = 1) {
-    // In Maglev, AddNonEscapingUses is always called before the PostHocPhase,
-    // which is where Allocations are marked as HasBeenAnalysed.
-    // In Turbolev, however, Allocations are marked as HasBeenAnalysed
-    // during the TurbolevEscapeAnalysis phase, which isn't the last phase of
-    // the pipeline, and subsequent phases can end up calling AddNonEscapingUses
-    // on nodes that have been analyzed. This is safe as long as it's only
-    // called on objects marked as HasEscaped: under TurbolevEscapeAnalysis,
-    // elided allocations have already been removed from the graph and replaced
-    // by snapshot VirtualObjects in DeoptFrames, so they must never gain new
-    // non-escaping uses.
-    DCHECK(!HasBeenAnalysed() || HasEscaped());
-    non_escaping_use_count_ += n;
-  }
-  bool HasEscapingUses() const {
-    DCHECK(!HasBeenAnalysed());
-    return use_count_ > non_escaping_use_count_;
+  // Prevents TryGetDeoptVirtualObject() from descending into `object_`, so any
+  // live deopt frame referencing this allocation marks and materializes it.
+  bool forced_escaping() const {
+    return ForcedEscapingField::decode(bitfield());
   }
   void ForceEscaping() {
-    // See AddNonEscapingUses: subsequent Turbolev phases after
-    // TurbolevEscapeAnalysis can call ForceEscaping on already-escaped
-    // allocations.
     DCHECK(!HasBeenAnalysed() || HasEscaped());
-    non_escaping_use_count_ = 0;
+    set_bitfield(ForcedEscapingField::update(bitfield(), true));
+  }
+  // Conservative build-time escape bit set by NodeBase::set_input (and cleared
+  // by BuildInlinedAllocation) for MaglevGraphBuilder::IsEscaping (spread/apply
+  // forwarding); ignored by post-hoc escape analysis.
+  bool escaped_during_build() const {
+    return EscapedDuringBuildField::decode(bitfield());
+  }
+  void mark_escaped_during_build() {
+    set_bitfield(EscapedDuringBuildField::update(bitfield(), true));
+  }
+  void clear_escaped_during_build() {
+    set_bitfield(EscapedDuringBuildField::update(bitfield(), false));
   }
 
   void SetElided() {
@@ -6564,7 +6548,6 @@ class Allocation : public FixedInputValueNodeT<0, Allocation> {
   }
   bool HasBeenElided() const {
     DCHECK(HasBeenAnalysed());
-    DCHECK_GE(use_count_, non_escaping_use_count_);
     return escape_analysis_result_ == EscapeAnalysisResult::kElided;
   }
   bool HasEscaped() const {
@@ -6577,23 +6560,36 @@ class Allocation : public FixedInputValueNodeT<0, Allocation> {
 
  private:
   using AllocationTypeField = NextBitField<AllocationType, 4>;
+  using ForcedEscapingField = AllocationTypeField::Next<bool, 1>;
+  using EscapedDuringBuildField = ForcedEscapingField::Next<bool, 1>;
 
   VirtualObject* const object_;
   EscapeAnalysisResult escape_analysis_result_;
-  int non_escaping_use_count_ = 0;
   int reservation_size_;
   int bump_size_;
 };
+
+inline void NodeBase::set_input(int index, ValueNode* node) {
+  DCHECK_NOT_NULL(node);
+  DCHECK_NULL(input(index).node());
+  node->add_use();
+  if (V8_UNLIKELY(node->Is<Allocation>())) {
+    node->Cast<Allocation>()->mark_escaped_during_build();
+  } else {
+    // Any Identity or single-input Phi wrapping an Allocation already passed it
+    // through set_input, and clear_escaped_during_build() never clears an
+    // already-set bit.
+    DCHECK_IMPLIES(
+        node->UnwrapAliases()->Is<Allocation>(),
+        node->UnwrapAliases()->Cast<Allocation>()->escaped_during_build());
+  }
+  *input_ptr(index) = node;
+}
 
 void ValueNode::remove_use() {
   // Make sure a saturated use count won't drop below zero.
   DCHECK_GT(use_count_, 0);
   use_count_--;
-  if (auto alloc = TryCast<Allocation>()) {
-    // Unfortunately we cannot know if the removed use was escaping or not. To
-    // be safe we need to assume it wasn't.
-    alloc->RemoveNonEscapingUses(1);
-  }
 }
 
 // Returns the VirtualObject for an already-elided allocation: either a
@@ -6622,7 +6618,8 @@ inline VirtualObject* ValueNode::TryGetDeoptVirtualObject() {
     return vo;
   }
   if (Allocation* alloc = unwrapped->TryCast<Allocation>()) {
-    if (!alloc->HasBeenAnalysed() || alloc->HasBeenElided()) {
+    if (alloc->HasBeenAnalysed() ? alloc->HasBeenElided()
+                                 : !alloc->forced_escaping()) {
       return alloc->object();
     }
   }
@@ -9593,8 +9590,18 @@ class StoreFloat64T : public FixedInputNodeT<2, Derived> {
 class StoreFloat64
     : public StoreFloat64T<StoreFloat64, ValueRepresentation::kFloat64> {
  public:
-  explicit StoreFloat64(uint64_t bitfield, int offset)
-      : Base(bitfield, offset) {}
+  explicit StoreFloat64(uint64_t bitfield, int offset,
+                        bool is_initializing = false)
+      : Base(IsInitializingField::update(bitfield, is_initializing), offset) {}
+
+  // TODO(crbug.com/582696367): Remove once Turbolev escape analysis replaces
+  // Maglev escape analysis.
+  bool is_initializing() const {
+    return IsInitializingField::decode(bitfield());
+  }
+
+ private:
+  using IsInitializingField = NextBitField<bool, 1>;
 };
 
 // Initializes an element of a freshly allocated holey FixedDoubleArray. Unlike
@@ -9640,6 +9647,7 @@ class StoreTaggedFieldNoWriteBarrier
             bitfield |
             InitializingOrTransitioningField::encode(
                 IsInitializingOrTransitioning(store_mode)) |
+            IsInitializingField::encode(IsInitializing(store_mode)) |
             IsStoreToContextField::encode(IsDefaultStoreToContext(store_mode)) |
             MaybeAssignedField::encode(maybe_assigned)),
         offset_(offset),
@@ -9659,6 +9667,11 @@ class StoreTaggedFieldNoWriteBarrier
   int offset() const { return offset_; }
   bool initializing_or_transitioning() const {
     return InitializingOrTransitioningField::decode(bitfield());
+  }
+  // TODO(crbug.com/582696367): Remove once Turbolev escape analysis replaces
+  // Maglev escape analysis.
+  bool is_initializing() const {
+    return IsInitializingField::decode(bitfield());
   }
   bool is_store_to_context() const {
     return IsStoreToContextField::decode(bitfield());
@@ -9688,7 +9701,8 @@ class StoreTaggedFieldNoWriteBarrier
 
  private:
   using InitializingOrTransitioningField = NextBitField<bool, 1>;
-  using IsStoreToContextField = InitializingOrTransitioningField::Next<bool, 1>;
+  using IsInitializingField = InitializingOrTransitioningField::Next<bool, 1>;
+  using IsStoreToContextField = IsInitializingField::Next<bool, 1>;
   using MaybeAssignedField = IsStoreToContextField::Next<MaybeAssignedFlag, 1>;
 
   const int offset_;
@@ -9746,6 +9760,7 @@ class StoreTaggedFieldWithWriteBarrier
             bitfield |
             InitializingOrTransitioningField::encode(
                 IsInitializingOrTransitioning(store_mode)) |
+            IsInitializingField::encode(IsInitializing(store_mode)) |
             IsStoreToContextField::encode(IsDefaultStoreToContext(store_mode)) |
             MaybeAssignedField::encode(maybe_assigned) |
             ValueCanBeSmiField::encode(value_can_be_smi)),
@@ -9760,6 +9775,11 @@ class StoreTaggedFieldWithWriteBarrier
   int offset() const { return offset_; }
   bool initializing_or_transitioning() const {
     return InitializingOrTransitioningField::decode(bitfield());
+  }
+  // TODO(crbug.com/582696367): Remove once Turbolev escape analysis replaces
+  // Maglev escape analysis.
+  bool is_initializing() const {
+    return IsInitializingField::decode(bitfield());
   }
   bool is_store_to_context() const {
     return IsStoreToContextField::decode(bitfield());
@@ -9799,7 +9819,8 @@ class StoreTaggedFieldWithWriteBarrier
 
  private:
   using InitializingOrTransitioningField = NextBitField<bool, 1>;
-  using IsStoreToContextField = InitializingOrTransitioningField::Next<bool, 1>;
+  using IsInitializingField = InitializingOrTransitioningField::Next<bool, 1>;
+  using IsStoreToContextField = IsInitializingField::Next<bool, 1>;
   using MaybeAssignedField = IsStoreToContextField::Next<MaybeAssignedFlag, 1>;
   using ValueCanBeSmiField = MaybeAssignedField::Next<bool, 1>;
 
@@ -9935,8 +9956,10 @@ class StoreTrustedPointerFieldWithWriteBarrier
                                                     int offset,
                                                     TrustedPointerTag tag,
                                                     StoreTaggedMode store_mode)
-      : Base(bitfield | InitializingOrTransitioningField::encode(
-                            IsInitializingOrTransitioning(store_mode))),
+      : Base(bitfield |
+             InitializingOrTransitioningField::encode(
+                 IsInitializingOrTransitioning(store_mode)) |
+             IsInitializingField::encode(IsInitializing(store_mode))),
         offset_(offset),
         tag_(tag) {}
 
@@ -9949,6 +9972,11 @@ class StoreTrustedPointerFieldWithWriteBarrier
   TrustedPointerTag tag() const { return tag_; }
   bool initializing_or_transitioning() const {
     return InitializingOrTransitioningField::decode(bitfield());
+  }
+  // TODO(crbug.com/582696367): Remove once Turbolev escape analysis replaces
+  // Maglev escape analysis.
+  bool is_initializing() const {
+    return IsInitializingField::decode(bitfield());
   }
 
 #ifdef V8_COMPRESS_POINTERS
@@ -9965,10 +9993,37 @@ class StoreTrustedPointerFieldWithWriteBarrier
 
  private:
   using InitializingOrTransitioningField = NextBitField<bool, 1>;
+  using IsInitializingField = InitializingOrTransitioningField::Next<bool, 1>;
 
   const int offset_;
   const TrustedPointerTag tag_;
 };
+
+// TODO(crbug.com/582696367): Remove once Turbolev escape analysis replaces
+// Maglev escape analysis.
+inline bool IsInlinedAllocationInitializingStore(const Node* node) {
+  switch (node->opcode()) {
+    case Opcode::kStoreMap:
+      return node->Cast<StoreMap>()->kind() ==
+             StoreMap::Kind::kInlinedAllocation;
+    case Opcode::kStoreTaggedFieldNoWriteBarrier:
+      return node->Cast<StoreTaggedFieldNoWriteBarrier>()->is_initializing();
+    case Opcode::kStoreTaggedFieldWithWriteBarrier:
+      return node->Cast<StoreTaggedFieldWithWriteBarrier>()->is_initializing();
+    case Opcode::kStoreTrustedPointerFieldWithWriteBarrier:
+      return node->Cast<StoreTrustedPointerFieldWithWriteBarrier>()
+          ->is_initializing();
+    case Opcode::kStoreFloat64:
+      return node->Cast<StoreFloat64>()->is_initializing();
+    // Only emitted by MaglevReducer::BuildInitializeStore.
+    case Opcode::kStoreInt32:
+    case Opcode::kStoreUint32:
+    case Opcode::kInitializeFixedHoleyDoubleArrayElement:
+      return true;
+    default:
+      return false;
+  }
+}
 
 class LoadGlobal : public FixedInputValueNodeT<1, LoadGlobal> {
  public:

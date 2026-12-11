@@ -759,10 +759,11 @@ ValueNode* MergePointInterpreterFrameState::MergeValue(
     // Don't set inputs on exception phis.
     DCHECK_EQ(result->is_exception_phi(), is_exception_handler());
     if (is_exception_handler()) {
-      // If an inlined allocation flows to an exception phi, we should consider
-      // as an use.
-      if (unmerged->Is<Allocation>()) {
-        unmerged->add_use();
+      // Force any inlined allocation flowing to an exception phi to escape; the
+      // throwing site's LazyDeoptInfo already keeps it referenced.
+      if (Allocation* alloc =
+              unmerged->UnwrapAliases()->TryCast<Allocation>()) {
+        alloc->ForceEscaping();
       }
       return result;
     }
@@ -812,14 +813,14 @@ ValueNode* MergePointInterpreterFrameState::MergeValue(
   // selection, and hence could remove duplicate inputs. We'd likely need to
   // attach the interpreter register to the phi in that case?
 
-  // For exception phis, just allocate exception handlers.
+  // For exception phis, just allocate exception handlers and force any incoming
+  // inlined allocations to escape.
   if (is_exception_handler()) {
-    // ... and add an use if inputs are inlined allocation.
-    if (merged->Is<Allocation>()) {
-      merged->add_use();
+    if (Allocation* alloc = merged->UnwrapAliases()->TryCast<Allocation>()) {
+      alloc->ForceEscaping();
     }
-    if (unmerged->Is<Allocation>()) {
-      unmerged->add_use();
+    if (Allocation* alloc = unmerged->UnwrapAliases()->TryCast<Allocation>()) {
+      alloc->ForceEscaping();
     }
     return NewExceptionPhi(graph->zone(), owner);
   }

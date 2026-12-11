@@ -100,7 +100,6 @@ void ValueNode::AddDeoptUse() {
     if (!alloc->HasBeenAnalysed()) {
       alloc->object()->AddDeoptUse();
     }
-    alloc->AddNonEscapingUses(1);
     alloc->add_use();
   } else {
     add_use();
@@ -370,7 +369,9 @@ void PrintResult(std::ostream& os, const ValueNode* node,
     } else {
       os << ", " << node->use_count() << " uses";
       if (const Allocation* alloc = node->TryCast<Allocation>()) {
-        os << " (" << alloc->non_escaping_use_count() << " non escaping uses)";
+        if (alloc->forced_escaping()) {
+          os << " (forced escaping)";
+        }
         if (alloc->HasBeenAnalysed() && alloc->HasBeenElided()) {
           os << " 🪦";
         }

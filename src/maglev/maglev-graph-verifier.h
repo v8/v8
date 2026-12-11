@@ -6,6 +6,7 @@
 #define V8_MAGLEV_MAGLEV_GRAPH_VERIFIER_H_
 
 #include "src/maglev/maglev-compilation-info.h"
+#include "src/maglev/maglev-deopt-frame-visitor.h"
 #include "src/maglev/maglev-graph-labeller.h"
 #include "src/maglev/maglev-graph-processor.h"
 #include "src/maglev/maglev-ir.h"
@@ -147,6 +148,9 @@ class MaglevGraphVerifier {
     if (graph_labeller_ != nullptr) {
       CHECK_GE(graph_labeller_->NodeId(node), 0);
     }
+    if (phase_ == MaglevPhase::kDeadNodeSweeping) {
+      VerifyPostDeadNodeSweeping(node);
+    }
     VerifyInputOpcodes(node);
     node->VerifyInputs();
     VerifyDominanceAndMarkDefined(node);
@@ -155,6 +159,12 @@ class MaglevGraphVerifier {
 
   // Keep node-independent checks out of Process<NodeT> (and out-of-line) to
   // avoid instantiating and inlining them for every Maglev node type.
+  V8_NOINLINE void VerifyPostDeadNodeSweeping(NodeBase* node) {
+    if (node->properties().can_lazy_deopt()) {
+      VerifyLazyDeoptFrameMaterialization(node->lazy_deopt_info());
+    }
+  }
+
   static V8_NOINLINE void VerifyInputOpcodes(NodeBase* node) {
     for (Input input : node->inputs()) {
       Opcode op = input.node()->opcode();
@@ -308,9 +318,9 @@ class MaglevGraphVerifier {
   }
 
   // Every value in a node's eager deopt frame must dominate the node.
-  void VerifyEagerDeoptFrameDominance(NodeBase* node) {
+  void VerifyEagerDeoptFrameDominance(const NodeBase* node) {
     if (!node->properties().has_eager_deopt_info()) return;
-    node->eager_deopt_info()->ForEachInput([&](ValueNode*& slot) {
+    node->eager_deopt_info()->ForEachInput([&](ValueNode* slot) {
       if (slot == nullptr) return;
       if (ValueDominatesUse(slot, current_block_)) return;
       FATAL(
@@ -320,12 +330,47 @@ class MaglevGraphVerifier {
     });
   }
 
+  // Lazy-frame closure/receiver and builtin-continuation receiver slots are
+  // read by stack walks without materializing virtual objects.
+  void VerifyLazyDeoptFrameMaterialization(const LazyDeoptInfo* deopt_info) {
+    auto check_materialized = [](const ValueNode* value) {
+      CHECK_NOT_NULL(value);
+      CHECK(!value->Is<VirtualObject>());
+      if (const Allocation* alloc = value->TryCast<Allocation>()) {
+        CHECK(!alloc->HasBeenAnalysed() || alloc->HasEscaped());
+      }
+    };
+    for (const DeoptFrame* frame = &deopt_info->top_frame(); frame != nullptr;
+         frame = frame->parent()) {
+      switch (frame->type()) {
+        case DeoptFrame::FrameType::kInterpretedFrame: {
+          const InterpretedDeoptFrame& interpreted = frame->as_interpreted();
+          check_materialized(interpreted.closure());
+          check_materialized(interpreted.frame_state()->GetValueOf(
+              interpreter::Register::receiver(), interpreted.unit()));
+          break;
+        }
+        case DeoptFrame::FrameType::kBuiltinContinuationFrame: {
+          const BuiltinContinuationDeoptFrame& continuation =
+              frame->as_builtin_continuation();
+          if (!continuation.parameters().empty()) {
+            check_materialized(continuation.parameters().front());
+          }
+          break;
+        }
+        case DeoptFrame::FrameType::kInlinedArgumentsFrame:
+        case DeoptFrame::FrameType::kConstructInvokeStubFrame:
+          break;
+      }
+    }
+  }
+
   // Every value in a node's lazy deopt frame (except the node's own result)
   // must dominate the node.
-  void VerifyLazyDeoptFrameDominance(NodeBase* node) {
+  void VerifyLazyDeoptFrameDominance(const NodeBase* node) {
     if (!node->properties().can_lazy_deopt()) return;
-    ValueNode* value_node = node->TryCast<ValueNode>();
-    node->lazy_deopt_info()->ForEachInput([&](ValueNode*& slot) {
+    const ValueNode* value_node = node->TryCast<ValueNode>();
+    node->lazy_deopt_info()->ForEachInput([&](ValueNode* slot) {
       if (slot == nullptr) return;
       // Skip the node's own result value in the lazy deopt frame.
       if (value_node != nullptr && slot == value_node) return;
