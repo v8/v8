@@ -781,7 +781,7 @@ void KeyedStoreGenericAssembler::LookupPropertyOnPrototypeChain(
 
       BIND(&found_dict);
       {
-        TNode<PropertyDictionary> dictionary = CAST(var_meta_storage.value());
+        TNode<NameDictionary> dictionary = CAST(var_meta_storage.value());
         TNode<IntPtrT> entry = var_entry.value();
         TNode<Uint32T> details = LoadDetailsByKeyIndex(dictionary, entry);
         JumpIfDataProperty(details, &ok_to_write, readonly);
@@ -991,11 +991,11 @@ void KeyedStoreGenericAssembler::EmitGenericPropertyStore(
     TVARIABLE(IntPtrT, var_name_index);
     Label dictionary_found(this, &var_name_index),
         not_found(this, &var_name_index);
-    TNode<PropertyDictionary> properties = CAST(LoadSlowProperties(receiver));
+    TNode<NameDictionary> properties = CAST(LoadSlowProperties(receiver));
 
     // When dealing with class fields defined with DefineKeyedOwnIC or
     // DefineNamedOwnIC, use the slow path to check the existing property.
-    NameDictionaryLookup<PropertyDictionary>(
+    NameDictionaryLookup<NameDictionary>(
         properties, name, IsAnyDefineOwn() ? slow : &dictionary_found,
         &var_name_index, &not_found, kFindExistingOrInsertionIndex);
 
@@ -1035,9 +1035,9 @@ void KeyedStoreGenericAssembler::EmitGenericPropertyStore(
                   Signed(UpdateWord32<PropertyDetails::ConstnessField>(
                       details, Uint32Constant(static_cast<uint32_t>(
                                    PropertyConstness::kMutable)))));
-              StoreDetailsByKeyIndex<PropertyDictionary>(
+              StoreDetailsByKeyIndex<NameDictionary>(
                   properties, var_name_index.value(), new_details);
-              StoreValueByKeyIndex<PropertyDictionary>(
+              StoreValueByKeyIndex<NameDictionary>(
                   properties, var_name_index.value(), p->value());
               Goto(&done);
             }
@@ -1049,7 +1049,7 @@ void KeyedStoreGenericAssembler::EmitGenericPropertyStore(
         BIND(&overwrite);
         {
           CheckForAssociatedProtector(name, slow);
-          StoreValueByKeyIndex<PropertyDictionary>(
+          StoreValueByKeyIndex<NameDictionary>(
               properties, var_name_index.value(), p->value());
           Goto(&done);
         }
@@ -1089,9 +1089,9 @@ void KeyedStoreGenericAssembler::EmitGenericPropertyStore(
       Label add_dictionary_property_slow(this, Label::kDeferred);
       InvalidateValidityCellIfPrototype(receiver_map, bitfield3);
       UpdateMayHaveInterestingProperty(properties, name);
-      AddToDictionary<PropertyDictionary>(properties, name, p->value(),
-                                          &add_dictionary_property_slow,
-                                          var_name_index.value());
+      AddToDictionary<NameDictionary>(properties, name, p->value(),
+                                      &add_dictionary_property_slow,
+                                      var_name_index.value());
       exit_point->Return(p->value());
 
       BIND(&add_dictionary_property_slow);

@@ -992,31 +992,14 @@ class DeletePropertyBaseAssembler : public AccessorAssembler {
     BIND(&shrinking_done);
   }
 
-  void DictionarySpecificDelete(TNode<JSReceiver> receiver,
-                                TNode<SwissNameDictionary> properties,
-                                TNode<IntPtrT> key_index,
-                                TNode<Context> context) {
-    Label shrunk(this), done(this);
-    TVARIABLE(SwissNameDictionary, shrunk_table);
-
-    SwissNameDictionaryDelete(properties, key_index, &shrunk, &shrunk_table);
-    Goto(&done);
-    BIND(&shrunk);
-    StoreJSReceiverPropertiesOrHash(receiver, shrunk_table.value());
-    Goto(&done);
-
-    BIND(&done);
-  }
-
-  template <typename Dictionary>
   void DeleteDictionaryProperty(TNode<JSReceiver> receiver,
-                                TNode<Dictionary> properties, TNode<Name> name,
-                                TNode<Context> context, Label* dont_delete,
-                                Label* notfound) {
+                                TNode<NameDictionary> properties,
+                                TNode<Name> name, TNode<Context> context,
+                                Label* dont_delete, Label* notfound) {
     TVARIABLE(IntPtrT, var_name_index);
     Label dictionary_found(this, &var_name_index);
-    NameDictionaryLookup<Dictionary>(properties, name, &dictionary_found,
-                                     &var_name_index, notfound);
+    NameDictionaryLookup<NameDictionary>(properties, name, &dictionary_found,
+                                         &var_name_index, notfound);
 
     BIND(&dictionary_found);
     TNode<IntPtrT> key_index = var_name_index.value();
@@ -1071,7 +1054,7 @@ TF_BUILTIN(DeleteProperty, DeletePropertyBaseAssembler) {
     {
       InvalidateValidityCellIfPrototype(receiver_map);
 
-      TNode<PropertyDictionary> properties =
+      TNode<NameDictionary> properties =
           CAST(LoadSlowProperties(CAST(receiver)));
       DeleteDictionaryProperty(CAST(receiver), properties, var_unique.value(),
                                context, &dont_delete, &if_notfound);

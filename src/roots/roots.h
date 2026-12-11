@@ -183,7 +183,6 @@ class RootVisitor;
   V(Map, small_ordered_hash_set_map, SmallOrderedHashSetMap)                   \
   V(Map, small_ordered_name_dictionary_map, SmallOrderedNameDictionaryMap)     \
   V(Map, source_text_module_map, SourceTextModuleMap)                          \
-  V(Map, swiss_name_dictionary_map, SwissNameDictionaryMap)                    \
   V(Map, synthetic_module_map, SyntheticModuleMap)                             \
   IF_WASM(V, Map, wasm_null_map, WasmNullMap)                                  \
   IF_WASM(V, Map, wasm_resume_data_map, WasmResumeDataMap)                     \
@@ -259,8 +258,6 @@ class RootVisitor;
   V(NameDictionary, empty_property_dictionary, EmptyPropertyDictionary)        \
   V(OrderedNameDictionary, empty_ordered_property_dictionary,                  \
     EmptyOrderedPropertyDictionary)                                            \
-  V(SwissNameDictionary, empty_swiss_property_dictionary,                      \
-    EmptySwissPropertyDictionary)                                              \
   V(InterceptorInfo, noop_named_interceptor_info, NoOpNamedInterceptorInfo)    \
   V(InterceptorInfo, noop_indexed_interceptor_info,                            \
     NoOpIndexedInterceptorInfo)                                                \

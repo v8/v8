@@ -2646,9 +2646,6 @@ OptionalObjectRef JSObjectRef::GetOwnDictionaryProperty(
 
 OptionalNameDictionaryRef JSObjectRef::property_dictionary_concurrent(
     JSHeapBroker* broker) const {
-  if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-    return {};
-  }
   if (IsJSGlobalObject()) return {};
   OptionalObjectRef props =
       TryMakeRef(broker, object()->raw_properties_or_hash(kRelaxedLoad));

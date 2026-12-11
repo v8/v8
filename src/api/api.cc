@@ -7915,31 +7915,8 @@ Local<v8::Object> v8::Object::New(Isolate* v8_isolate) {
 
 namespace {
 
-// TODO(v8:7569): This is a workaround for the Handle vs MaybeHandle difference
-// in the return types of the different Add functions:
-// OrderedNameDictionary::Add returns MaybeHandle, NameDictionary::Add returns
-// Handle.
-template <typename T>
-i::DirectHandle<T> ToHandle(i::Handle<T> h) {
-  return h;
-}
-template <typename T>
-i::DirectHandle<T> ToHandle(i::MaybeHandle<T> h) {
-  return h.ToHandleChecked();
-}
-
-template <typename T>
-i::DirectHandle<T> ToHandle(i::DirectHandle<T> h) {
-  return h;
-}
-template <typename T>
-i::DirectHandle<T> ToHandle(i::MaybeDirectHandle<T> h) {
-  return h.ToHandleChecked();
-}
-
-template <typename Dictionary>
 void AddPropertiesAndElementsToObject(
-    i::Isolate* i_isolate, i::DirectHandle<Dictionary>& properties,
+    i::Isolate* i_isolate, i::DirectHandle<i::NameDictionary>& properties,
     i::DirectHandle<i::FixedArrayBase>& elements, Local<Name>* names,
     Local<Value>* values, size_t length) {
   for (size_t i = 0; i < length; ++i) {
@@ -7965,8 +7942,9 @@ void AddPropertiesAndElementsToObject(
       i::InternalIndex const entry = properties->FindEntry(i_isolate, name);
       if (entry.is_not_found()) {
         // Add the {name}/{value} pair as a new entry.
-        properties = ToHandle(Dictionary::Add(
-            i_isolate, properties, name, value, i::PropertyDetails::Empty()));
+        properties = i::NameDictionary::Add(i_isolate, properties, name, value,
+                                            i::PropertyDetails::Empty())
+                         .ToHandleChecked();
       } else {
         // Overwrite the {entry} with the {value}.
         properties->ValueAtPut(entry, *value);
@@ -7998,25 +7976,14 @@ Local<v8::Object> v8::Object::New(Isolate* v8_isolate,
   // properties, and so we default to creating a properties backing store
   // large enough to hold all of them, while we start with no elements
   // (see http://bit.ly/v8-fast-object-create-cpp for the motivation).
-  if (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-    i::DirectHandle<i::SwissNameDictionary> properties =
-        i_isolate->factory()->NewSwissNameDictionary(static_cast<int>(length));
-    AddPropertiesAndElementsToObject(i_isolate, properties, elements, names,
-                                     values, length);
-    i::DirectHandle<i::JSObject> obj =
-        i_isolate->factory()->NewSlowJSObjectWithPropertiesAndElements(
-            proto, properties, elements);
-    return Utils::ToLocal(obj);
-  } else {
-    i::DirectHandle<i::NameDictionary> properties =
-        i::NameDictionary::New(i_isolate, static_cast<int>(length));
-    AddPropertiesAndElementsToObject(i_isolate, properties, elements, names,
-                                     values, length);
-    i::DirectHandle<i::JSObject> obj =
-        i_isolate->factory()->NewSlowJSObjectWithPropertiesAndElements(
-            proto, properties, elements);
-    return Utils::ToLocal(obj);
-  }
+  i::DirectHandle<i::NameDictionary> properties =
+      i::NameDictionary::New(i_isolate, static_cast<int>(length));
+  AddPropertiesAndElementsToObject(i_isolate, properties, elements, names,
+                                   values, length);
+  i::DirectHandle<i::JSObject> obj =
+      i_isolate->factory()->NewSlowJSObjectWithPropertiesAndElements(
+          proto, properties, elements);
+  return Utils::ToLocal(obj);
 }
 
 Local<v8::Value> v8::NumberObject::New(Isolate* v8_isolate, double value) {

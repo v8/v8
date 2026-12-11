@@ -278,9 +278,6 @@ VisitorId Map::GetVisitorId(Tagged<Map> map) {
     case SMALL_ORDERED_NAME_DICTIONARY_TYPE:
       return kVisitSmallOrderedNameDictionary;
 
-    case SWISS_NAME_DICTIONARY_TYPE:
-      return kVisitSwissNameDictionary;
-
     case SHARED_FUNCTION_INFO_TYPE:
       return kVisitSharedFunctionInfo;
 

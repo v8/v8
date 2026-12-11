@@ -38,7 +38,7 @@ LookupIterator
 ### Element Index vs Property Name (`IsElement()`)
 When a `LookupIterator` is constructed with a `PropertyKey(isolate, key)`:
 - If `key` is a valid integer index (`0 <= index < kMaxUInt32` for general elements, or `size_t` integer indices for `JSTypedArray` exotic objects), `index_` is populated.
-- At each holder along the prototype chain, `IsElement(holder)` determines whether the lookup operates on `holder->elements()` (via `ElementsAccessor`) or on named properties (`DescriptorArray` / `SwissNameDictionary`).
+- At each holder along the prototype chain, `IsElement(holder)` determines whether the lookup operates on `holder->elements()` (via `ElementsAccessor`) or on named properties (`DescriptorArray` / `NameDictionary`).
 
 ### `Configuration` Bitmask
 Callers control whether the iterator intercepts prototype traversal or C++ interceptors via `LookupIterator::Configuration`:
@@ -117,7 +117,7 @@ When `it.state() == LookupIterator::DATA` and `it.HolderIsReceiverOrHiddenProtot
    - Inspects the existing descriptor's `PropertyConstness`, `Representation`, and `FieldType`.
    - If `value` is incompatible (e.g., writing a new value to a `kConst` field, or writing a `HeapObject` to a `Representation::Smi()` field), calls `JSObject::PrepareForDataProperty` -> `MapUpdater` to generalize the `Map` in-place or migrate the receiver instance (allocating a `HeapNumber` box if transitioning `Smi -> Double`) and reloads the updated `PropertyDetails`.
 2. **`it.WriteDataValue(value, initializing_store)`**:
-   - Writes `value` into the in-object slot, `PropertyArray`, `SwissNameDictionary`, `GlobalDictionary` `PropertyCell`, or `ElementsAccessor`, updating write barriers and `PropertyCell` dependent code as needed.
+   - Writes `value` into the in-object slot, `PropertyArray`, `NameDictionary`, `GlobalDictionary` `PropertyCell`, or `ElementsAccessor`, updating write barriers and `PropertyCell` dependent code as needed.
 
 ### Case B: Adding a New Data Property (`PrepareTransitionToDataProperty`)
 When the property does not yet exist on the receiver (or shadows a prototype data property):
@@ -127,7 +127,7 @@ When the property does not yet exist on the receiver (or shadows a prototype dat
    - If no transition exists (or the receiver is in dictionary mode / becomes dictionary mode), constructs a new child transition `Map` via `Map::TransitionToDataProperty` (or prepares a `PropertyCell` for `JSGlobalObject`).
    - Transitions the `LookupIterator` to **`State::TRANSITION`**.
 2. **`it.ApplyTransitionToDataProperty(receiver)`**:
-   - Commits the prepared transition: reallocates `PropertyArray` backing storage if out-of-object slack was exhausted (`JSObject::AllocateStorageForMap`), updates `receiver->set_map(transition_map)`, writes the descriptor entry into `SwissNameDictionary` if in dictionary mode, and invalidates any affected `Protectors` (`it.UpdateProtector()`, such as `IsNoElementsProtector` or `ArraySpeciesProtector`) if `name_` is a tracked protector symbol/string.
+   - Commits the prepared transition: reallocates `PropertyArray` backing storage if out-of-object slack was exhausted (`JSObject::AllocateStorageForMap`), updates `receiver->set_map(transition_map)`, writes the descriptor entry into `NameDictionary` if in dictionary mode, and invalidates any affected `Protectors` (`it.UpdateProtector()`, such as `IsNoElementsProtector` or `ArraySpeciesProtector`) if `name_` is a tracked protector symbol/string.
    - Transitions the `LookupIterator` to **`State::DATA`** so the caller can immediately call `it.WriteDataValue(value, true)`.
 
 ---

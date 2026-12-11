@@ -28,7 +28,6 @@
 #include "src/objects/objects-inl.h"
 #include "src/objects/property-details.h"
 #include "src/objects/struct-inl.h"
-#include "src/objects/swiss-name-dictionary-inl.h"
 #include "src/objects/templates.h"
 #include "src/roots/roots-inl.h"
 #include "src/sandbox/check.h"
@@ -482,21 +481,11 @@ bool AccessInfoFactory::ObjectMayHaveOwnProperties(JSObjectRef obj,
     OptionalObjectRef backing_store = obj.raw_properties_or_hash(broker());
     if (!backing_store.has_value()) return true;
     DisallowGarbageCollection no_gc;
-    if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-      Tagged<SwissNameDictionary> dict;
-      if (!TryCast<SwissNameDictionary>(*backing_store->object(), &dict)) {
-        return true;
-      }
-      Tagged<ByteArray> meta_table = dict->meta_table(kRelaxedLoad);
-      if (broker()->ObjectMayBeUninitialized(meta_table)) return true;
-      return dict->NumberOfElements(meta_table) > 0;
-    } else {
-      Tagged<NameDictionary> dict;
-      if (!TryCast<NameDictionary>(*backing_store->object(), &dict)) {
-        return true;
-      }
-      return dict->NumberOfElements() > 0;
+    Tagged<NameDictionary> dict;
+    if (!TryCast<NameDictionary>(*backing_store->object(), &dict)) {
+      return true;
     }
+    return dict->NumberOfElements() > 0;
   } else {
     return map.NumberOfOwnDescriptors() > 0;
   }
@@ -1020,18 +1009,10 @@ bool AccessInfoFactory::TryLoadPropertyDetails(
     }
 
     DirectHandle<JSObject> holder = maybe_holder->object();
-    if (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-      Tagged<SwissNameDictionary> dict = holder->property_dictionary_swiss();
-      *index_out = dict->FindEntry(isolate(), name.object());
-      if (index_out->is_found()) {
-        *details_out = dict->DetailsAt(*index_out);
-      }
-    } else {
-      Tagged<NameDictionary> dict = holder->property_dictionary();
-      *index_out = dict->FindEntry(isolate(), name.object());
-      if (index_out->is_found()) {
-        *details_out = dict->DetailsAt(*index_out);
-      }
+    Tagged<NameDictionary> dict = holder->property_dictionary();
+    *index_out = dict->FindEntry(isolate(), name.object());
+    if (index_out->is_found()) {
+      *details_out = dict->DetailsAt(*index_out);
     }
 #if V8_ENABLE_WEBASSEMBLY
   } else if (InstanceTypeChecker::IsWasmObject(map.instance_type())) {
@@ -1054,9 +1035,6 @@ namespace {
 
 PropertyAccessInfo TryComputeDictionaryDataFieldAccessInfo(
     Zone* zone, MapRef map, NameRef name, OptionalObjectRef handler) {
-  if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-    return PropertyAccessInfo::Invalid(zone);
-  }
   if (!handler.has_value() || !handler->IsSmi()) {
     return PropertyAccessInfo::Invalid(zone);
   }

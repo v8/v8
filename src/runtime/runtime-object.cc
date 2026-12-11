@@ -18,7 +18,6 @@
 #include "src/objects/property-descriptor-object.h"
 #include "src/objects/property-descriptor.h"
 #include "src/objects/property-details.h"
-#include "src/objects/swiss-name-dictionary-inl.h"
 #include "src/runtime/runtime.h"
 
 namespace v8 {
@@ -256,26 +255,15 @@ RUNTIME_FUNCTION(Runtime_AddDictionaryProperty) {
   PropertyDetails property_details(
       PropertyKind::kData, attributes,
       PropertyDetails::kConstIfDictConstnessTracking);
-  if (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-    DirectHandle<SwissNameDictionary> dictionary(
-        receiver->property_dictionary_swiss(), isolate);
-    dictionary = SwissNameDictionary::Add(isolate, dictionary, name, value,
-                                          property_details);
-    // TODO(pthier): Add flags to swiss dictionaries and track interesting
-    // symbols.
-    receiver->SetProperties(*dictionary);
-  } else {
-    DirectHandle<NameDictionary> dictionary(receiver->property_dictionary(),
-                                            isolate);
-    ASSIGN_RETURN_FAILURE_ON_EXCEPTION(
-        isolate, dictionary,
-        NameDictionary::Add(isolate, dictionary, name, value,
-                            property_details));
-    if (name->IsInteresting(isolate)) {
-      dictionary->set_may_have_interesting_properties(true);
-    }
-    receiver->SetProperties(*dictionary);
+  DirectHandle<NameDictionary> dictionary(receiver->property_dictionary(),
+                                          isolate);
+  ASSIGN_RETURN_FAILURE_ON_EXCEPTION(
+      isolate, dictionary,
+      NameDictionary::Add(isolate, dictionary, name, value, property_details));
+  if (name->IsInteresting(isolate)) {
+    dictionary->set_may_have_interesting_properties(true);
   }
+  receiver->SetProperties(*dictionary);
 
   return *value;
 }
@@ -658,22 +646,12 @@ RUNTIME_FUNCTION(Runtime_GetProperty) {
         }
       } else if (!lookup_start_object->HasFastProperties()) {
         // Attempt dictionary lookup.
-        if (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-          Tagged<SwissNameDictionary> dictionary =
-              lookup_start_object->property_dictionary_swiss();
-          InternalIndex entry = dictionary->FindEntry(isolate, *key);
-          if (entry.is_found() &&
-              (dictionary->DetailsAt(entry).kind() == PropertyKind::kData)) {
-            return dictionary->ValueAt(entry);
-          }
-        } else {
-          Tagged<NameDictionary> dictionary =
-              lookup_start_object->property_dictionary();
-          InternalIndex entry = dictionary->FindEntry(isolate, key);
-          if ((entry.is_found()) &&
-              (dictionary->DetailsAt(entry).kind() == PropertyKind::kData)) {
-            return dictionary->ValueAt(entry);
-          }
+        Tagged<NameDictionary> dictionary =
+            lookup_start_object->property_dictionary();
+        InternalIndex entry = dictionary->FindEntry(isolate, key);
+        if ((entry.is_found()) &&
+            (dictionary->DetailsAt(entry).kind() == PropertyKind::kData)) {
+          return dictionary->ValueAt(entry);
         }
       }
     } else if (IsSmi(*key_obj)) {
@@ -787,15 +765,6 @@ RUNTIME_FUNCTION(Runtime_ShrinkNameDictionary) {
   DirectHandle<NameDictionary> dictionary = args.at<NameDictionary>(0);
 
   return *NameDictionary::Shrink(isolate, dictionary);
-}
-
-RUNTIME_FUNCTION(Runtime_ShrinkSwissNameDictionary) {
-  HandleScope scope(isolate);
-  DCHECK_EQ(1, args.length());
-  DirectHandle<SwissNameDictionary> dictionary =
-      args.at<SwissNameDictionary>(0);
-
-  return *SwissNameDictionary::Shrink(isolate, dictionary);
 }
 
 // ES6 section 12.9.3, operator in.
@@ -1623,119 +1592,6 @@ RUNTIME_FUNCTION(Runtime_CreatePrivateAccessors) {
   DirectHandle<AccessorPair> pair = isolate->factory()->NewAccessorPair();
   pair->SetComponents(args[0], args[1]);
   return *pair;
-}
-
-// TODO(v8:11330) This is only here while the CSA/Torque implementation of
-// SwissNameDictionary is work in progress.
-RUNTIME_FUNCTION(Runtime_SwissTableAllocate) {
-  HandleScope scope(isolate);
-  int at_least_space_for = args.smi_value_at(0);
-
-  return *isolate->factory()->NewSwissNameDictionary(at_least_space_for,
-                                                     AllocationType::kYoung);
-}
-
-// TODO(v8:11330) This is only here while the CSA/Torque implementation of
-// SwissNameDictionary is work in progress.
-RUNTIME_FUNCTION(Runtime_SwissTableAdd) {
-  HandleScope scope(isolate);
-  DirectHandle<SwissNameDictionary> table = args.at<SwissNameDictionary>(0);
-  DirectHandle<Name> key = args.at<Name>(1);
-  DirectHandle<Object> value = args.at(2);
-  PropertyDetails details(Cast<Smi>(args[3]));
-
-  DCHECK(IsUniqueName(*key));
-
-  return *SwissNameDictionary::Add(isolate, table, key, value, details);
-}
-
-// TODO(v8:11330) This is only here while the CSA/Torque implementation of
-// SwissNameDictionary is work in progress.
-RUNTIME_FUNCTION(Runtime_SwissTableFindEntry) {
-  HandleScope scope(isolate);
-  DisallowGarbageCollection no_gc;
-  auto table = Cast<SwissNameDictionary>(args[0]);
-  Tagged<Name> key = Cast<Name>(args[1]);
-  InternalIndex index = table->FindEntry(isolate, key);
-  return Smi::FromInt(index.is_found()
-                          ? index.as_int()
-                          : SwissNameDictionary::kNotFoundSentinel);
-}
-
-// TODO(v8:11330) This is only here while the CSA/Torque implementation of
-// SwissNameDictionary is work in progress.
-RUNTIME_FUNCTION(Runtime_SwissTableUpdate) {
-  HandleScope scope(isolate);
-  DisallowGarbageCollection no_gc;
-  auto table = Cast<SwissNameDictionary>(args[0]);
-  InternalIndex index(args.smi_value_at(1));
-  Tagged<Object> value = args[2];
-  table->ValueAtPut(index, value);
-
-  PropertyDetails details(Cast<Smi>(args[3]));
-  table->DetailsAtPut(index, details);
-
-  return ReadOnlyRoots(isolate).undefined_value();
-}
-
-// TODO(v8:11330) This is only here while the CSA/Torque implementation of
-// SwissNameDictionary is work in progress.
-RUNTIME_FUNCTION(Runtime_SwissTableDelete) {
-  HandleScope scope(isolate);
-  DirectHandle<SwissNameDictionary> table = args.at<SwissNameDictionary>(0);
-  InternalIndex index(args.smi_value_at(1));
-
-  return *SwissNameDictionary::DeleteEntry(isolate, table, index);
-}
-
-// TODO(v8:11330) This is only here while the CSA/Torque implementation of
-// SwissNameDictionary is work in progress.
-RUNTIME_FUNCTION(Runtime_SwissTableEquals) {
-  HandleScope scope(isolate);
-  DisallowGarbageCollection no_gc;
-  auto table = Cast<SwissNameDictionary>(args[0]);
-  auto other = Cast<SwissNameDictionary>(args[0]);
-  return Smi::FromInt(table->EqualsForTesting(other));
-}
-
-// TODO(v8:11330) This is only here while the CSA/Torque implementation of
-// SwissNameDictionary is work in progress.
-RUNTIME_FUNCTION(Runtime_SwissTableElementsCount) {
-  HandleScope scope(isolate);
-  DisallowGarbageCollection no_gc;
-  auto table = Cast<SwissNameDictionary>(args[0]);
-  return Smi::FromInt(table->NumberOfElements());
-}
-
-// TODO(v8:11330) This is only here while the CSA/Torque implementation of
-// SwissNameDictionary is work in progress.
-RUNTIME_FUNCTION(Runtime_SwissTableKeyAt) {
-  HandleScope scope(isolate);
-  DisallowGarbageCollection no_gc;
-  auto table = Cast<SwissNameDictionary>(args[0]);
-  InternalIndex index(args.smi_value_at(1));
-  return table->KeyAt(index);
-}
-
-// TODO(v8:11330) This is only here while the CSA/Torque implementation of
-// SwissNameDictionary is work in progress.
-RUNTIME_FUNCTION(Runtime_SwissTableValueAt) {
-  HandleScope scope(isolate);
-  DisallowGarbageCollection no_gc;
-  auto table = Cast<SwissNameDictionary>(args[0]);
-  InternalIndex index(args.smi_value_at(1));
-  return table->ValueAt(index);
-}
-
-// TODO(v8:11330) This is only here while the CSA/Torque implementation of
-// SwissNameDictionary is work in progress.
-RUNTIME_FUNCTION(Runtime_SwissTableDetailsAt) {
-  HandleScope scope(isolate);
-  DisallowGarbageCollection no_gc;
-  auto table = Cast<SwissNameDictionary>(args[0]);
-  InternalIndex index(args.smi_value_at(1));
-  PropertyDetails d = table->DetailsAt(index);
-  return d.AsSmi();
 }
 
 RUNTIME_FUNCTION(Runtime_IterableToListWithInterceptor) {

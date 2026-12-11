@@ -17,7 +17,6 @@
 #include "src/objects/instance-type.h"
 #include "src/objects/js-function.h"
 #include "src/objects/property-details.h"
-#include "src/objects/swiss-name-dictionary.h"
 
 namespace v8 {
 namespace internal {
@@ -1299,41 +1298,37 @@ void LoadDictionaryField::GenerateCode(MaglevAssembler* masm,
   __ LoadTaggedField(properties, object,
                      offsetof(JSReceiver, properties_or_hash_));
 
-  if (!V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-    int entry_index = NameDictionary::kElementsStartIndex +
-                      dictionary_index() * NameDictionary::kEntrySize;
-    int max_index = entry_index + NameDictionary::kEntrySize - 1;
+  int entry_index = NameDictionary::kElementsStartIndex +
+                    dictionary_index() * NameDictionary::kEntrySize;
+  int max_index = entry_index + NameDictionary::kEntrySize - 1;
 
-    Register length = temps.Acquire();
-    __ Ld_w(length, FieldMemOperand(properties, FixedArrayBase::kLengthOffset));
-    // Length is sign-extended and max_index is an immediate; so we can directly
-    // use 64-bit comparison.
-    __ CompareIntPtrAndJumpIf(length, max_index, ls, deferred_fallback);
+  Register length = temps.Acquire();
+  __ Ld_w(length, FieldMemOperand(properties, FixedArrayBase::kLengthOffset));
+  // Length is sign-extended and max_index is an immediate; so we can directly
+  // use 64-bit comparison.
+  __ CompareIntPtrAndJumpIf(length, max_index, ls, deferred_fallback);
 
-    Register scratch = length;
-    int key_offset = NameDictionary::OffsetOfElementAt(
-        entry_index + NameDictionary::kEntryKeyIndex);
-    __ LoadTaggedField(scratch, properties, key_offset);
-    __ CompareTaggedAndBranch(deferred_fallback, kNotEqual, scratch,
-                              Operand(name().object()));
+  Register scratch = length;
+  int key_offset = NameDictionary::OffsetOfElementAt(
+      entry_index + NameDictionary::kEntryKeyIndex);
+  __ LoadTaggedField(scratch, properties, key_offset);
+  __ CompareTaggedAndBranch(deferred_fallback, kNotEqual, scratch,
+                            Operand(name().object()));
 
-    __ LoadTaggedField(scratch, properties,
-                       NameDictionary::OffsetOfElementAt(
-                           entry_index + NameDictionary::kEntryDetailsIndex));
-    __ SmiToInt32(scratch);
-    __ And(scratch, scratch, Operand(PropertyDetails::KindField::kMask));
-    // Both scratch and PropertyDetails::KindField::encode are zero-extended;
-    // direct 64-bit comparison is safe.
-    __ MacroAssembler::Branch(
-        deferred_fallback, kNotEqual, scratch,
-        Operand(PropertyDetails::KindField::encode(PropertyKind::kData)));
+  __ LoadTaggedField(scratch, properties,
+                     NameDictionary::OffsetOfElementAt(
+                         entry_index + NameDictionary::kEntryDetailsIndex));
+  __ SmiToInt32(scratch);
+  __ And(scratch, scratch, Operand(PropertyDetails::KindField::kMask));
+  // Both scratch and PropertyDetails::KindField::encode are zero-extended;
+  // direct 64-bit comparison is safe.
+  __ MacroAssembler::Branch(
+      deferred_fallback, kNotEqual, scratch,
+      Operand(PropertyDetails::KindField::encode(PropertyKind::kData)));
 
-    __ LoadTaggedField(result_reg, properties,
-                       NameDictionary::OffsetOfElementAt(
-                           entry_index + NameDictionary::kEntryValueIndex));
-  } else {
-    UNREACHABLE();
-  }
+  __ LoadTaggedField(result_reg, properties,
+                     NameDictionary::OffsetOfElementAt(
+                         entry_index + NameDictionary::kEntryValueIndex));
 
   __ bind(*done);
 }

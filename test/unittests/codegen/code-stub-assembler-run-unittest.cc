@@ -2027,20 +2027,13 @@ TEST_F(CodeStubAssemblerRunTest, AllocateJSObjectFromMap) {
     JSObject::NormalizeProperties(isolate, object, KEEP_INOBJECT_PROPERTIES, 0,
                                   "Normalize");
     Handle<HeapObject> properties =
-        V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL
-            ? Handle<HeapObject>(object->property_dictionary_swiss(), isolate)
-            : handle(object->property_dictionary(), isolate);
+        handle(object->property_dictionary(), isolate);
     DirectHandle<JSObject> result =
         Cast<JSObject>(ft.Call(handle(object->map(), isolate), properties,
                                handle(object->elements(), isolate))
                            .ToHandleChecked());
     CHECK_EQ(result->map(), object->map());
-    if (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-      CHECK_EQ(result->property_dictionary_swiss(),
-               object->property_dictionary_swiss());
-    } else {
-      CHECK_EQ(result->property_dictionary(), object->property_dictionary());
-    }
+    CHECK_EQ(result->property_dictionary(), object->property_dictionary());
     CHECK(!result->HasFastProperties());
 #ifdef VERIFY_HEAP
     HeapVerifier::VerifyHeap(isolate->heap());

@@ -58,11 +58,8 @@ TNode<JSProxy> ProxiesCodeStubAssembler::AllocateProxy(
   BIND(&create_proxy);
   TNode<HeapObject> proxy = Allocate(JSProxy::kSize);
   StoreMapNoWriteBarrier(proxy, map.value());
-  RootIndex empty_dict = V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL
-                             ? RootIndex::kEmptySwissPropertyDictionary
-                             : RootIndex::kEmptyPropertyDictionary;
   StoreObjectFieldRoot(proxy, offsetof(JSProxy, properties_or_hash_),
-                       empty_dict);
+                       RootIndex::kEmptyPropertyDictionary);
   StoreObjectFieldNoWriteBarrier(proxy, offsetof(JSProxy, target_), target);
   StoreObjectFieldNoWriteBarrier(proxy, offsetof(JSProxy, handler_), handler);
   StoreObjectFieldNoWriteBarrier(proxy, offsetof(JSProxy, flags_), flags);

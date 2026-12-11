@@ -393,7 +393,6 @@ constexpr bool CanTriggerGC(T... properties) {
   F(SetNamedProperty, 3, 1)                                            \
   F(SetOwnPropertyIgnoreAttributes, 4, 1)                              \
   F(ShrinkNameDictionary, 1, 1)                                        \
-  F(ShrinkSwissNameDictionary, 1, 1)                                   \
   F(ToFastProperties, 1, 1)                                            \
   F(ToLength, 1, 1)                                                    \
   F(ToName, 1, 1)                                                      \
@@ -403,17 +402,7 @@ constexpr bool CanTriggerGC(T... properties) {
   F(ToString, 1, 1)                                                    \
   F(TryMigrateInstance, 1, 1)                                          \
   F(TryMigrateInstanceAndMarkMapAsMigrationTarget, 1, 1)               \
-  F(SetPrivateMember, 3, 1)                                            \
-  F(SwissTableAdd, 4, 1)                                               \
-  F(SwissTableAllocate, 1, 1)                                          \
-  F(SwissTableDelete, 2, 1)                                            \
-  F(SwissTableDetailsAt, 2, 1)                                         \
-  F(SwissTableElementsCount, 1, 1)                                     \
-  F(SwissTableEquals, 2, 1)                                            \
-  F(SwissTableFindEntry, 2, 1)                                         \
-  F(SwissTableUpdate, 4, 1)                                            \
-  F(SwissTableValueAt, 2, 1)                                           \
-  F(SwissTableKeyAt, 2, 1)
+  F(SetPrivateMember, 3, 1)
 
 #define FOR_EACH_INTRINSIC_OPERATORS(F, I) \
   F(Add, 2, 1)                             \

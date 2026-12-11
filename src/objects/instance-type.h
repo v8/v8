@@ -320,7 +320,6 @@ V8_EXPORT_PRIVATE std::string ToString(InstanceType instance_type);
     SmallOrderedHashMap)                                                       \
   V(_, SmallOrderedNameDictionaryMap, small_ordered_name_dictionary_map,       \
     SmallOrderedNameDictionary)                                                \
-  V(_, SwissNameDictionaryMap, swiss_name_dictionary_map, SwissNameDictionary) \
   V(_, SymbolMap, symbol_map, Symbol)                                          \
   V(_, TransitionArrayMap, transition_array_map, TransitionArray)              \
   V(_, Tuple2Map, tuple2_map, Tuple2)
@@ -373,15 +372,6 @@ V8_EXPORT_PRIVATE std::string ToString(InstanceType instance_type);
           WasmFastApiCallData)                                                 \
   IF_WASM(V, _, WasmStringViewIterMap, wasm_string_view_iter_map,              \
           WasmStringViewIter)
-
-#ifndef V8_METAGEN_GENERATION_PASS
-#ifdef V8_ENABLE_SWISS_NAME_DICTIONARY
-static constexpr InstanceType PROPERTY_DICTIONARY_TYPE =
-    SWISS_NAME_DICTIONARY_TYPE;
-#else
-static constexpr InstanceType PROPERTY_DICTIONARY_TYPE = NAME_DICTIONARY_TYPE;
-#endif
-#endif  // V8_METAGEN_GENERATION_PASS
 
 namespace InstanceTypeChecker {
 V8_INLINE bool IsSeqString(Tagged<Map>);

@@ -128,8 +128,7 @@ struct StaticReadOnlyRoot {
   static constexpr Tagged_t kHashTableMap = kTransitionArrayMap + 40;
   static constexpr Tagged_t kOrderedNameDictionaryMap = kHashTableMap + 40;
   static constexpr Tagged_t kNameDictionaryMap = kOrderedNameDictionaryMap + 40;
-  static constexpr Tagged_t kSwissNameDictionaryMap = kNameDictionaryMap + 40;
-  static constexpr Tagged_t kGlobalDictionaryMap = kSwissNameDictionaryMap + 40;
+  static constexpr Tagged_t kGlobalDictionaryMap = kNameDictionaryMap + 40;
   static constexpr Tagged_t kNumberDictionaryMap = kGlobalDictionaryMap + 40;
   static constexpr Tagged_t kRegisteredSymbolTableMap =
       kNumberDictionaryMap + 40;
@@ -177,9 +176,9 @@ struct StaticReadOnlyRoot {
   static constexpr Tagged_t kCallbackTaskMap = kCallableTaskMap + 40;
   static constexpr Tagged_t kPromiseResolveThenableJobTaskMap =
       kCallbackTaskMap + 40;
-  // -- End of values that fit in arm64 add/sub immediates --
   static constexpr Tagged_t kAccessCheckInfoMap =
       kPromiseResolveThenableJobTaskMap + 40;
+  // -- End of values that fit in arm64 add/sub immediates --
   static constexpr Tagged_t kAccessorPairMap = kAccessCheckInfoMap + 40;
   static constexpr Tagged_t kAliasedArgumentsEntryMap = kAccessorPairMap + 40;
   static constexpr Tagged_t kArrayBoilerplateDescriptionMap =
@@ -311,10 +310,8 @@ struct StaticReadOnlyRoot {
       kEmptyObjectBoilerplateDescription + 16;
   static constexpr Tagged_t kEmptyClosureFeedbackCellArray =
       kEmptyArrayBoilerplateDescription + 12;
-  static constexpr Tagged_t kEmptySwissPropertyDictionary =
-      kEmptyClosureFeedbackCellArray + 20;
   static constexpr Tagged_t kadoptText_string =
-      kEmptySwissPropertyDictionary + 32;
+      kEmptyClosureFeedbackCellArray + 8;
   static constexpr Tagged_t kapproximatelySign_string = kadoptText_string + 24;
   static constexpr Tagged_t kbaseName_string = kapproximatelySign_string + 32;
   static constexpr Tagged_t kaccounting_string = kbaseName_string + 20;
@@ -1204,7 +1201,7 @@ struct StaticReadOnlyRoot {
   static constexpr Tagged_t kLastAllocatedRoot = 0x1a00f5;
 };
 
-static constexpr std::array<Tagged_t, 1007> StaticReadOnlyRootsPointerTable = {
+static constexpr std::array<Tagged_t, 1005> StaticReadOnlyRootsPointerTable = {
     StaticReadOnlyRoot::kUndefinedValue,
     StaticReadOnlyRoot::kTheHoleValue,
     StaticReadOnlyRoot::kNullValue,
@@ -1296,7 +1293,6 @@ static constexpr std::array<Tagged_t, 1007> StaticReadOnlyRootsPointerTable = {
     StaticReadOnlyRoot::kSmallOrderedHashSetMap,
     StaticReadOnlyRoot::kSmallOrderedNameDictionaryMap,
     StaticReadOnlyRoot::kSourceTextModuleMap,
-    StaticReadOnlyRoot::kSwissNameDictionaryMap,
     StaticReadOnlyRoot::kSyntheticModuleMap,
     StaticReadOnlyRoot::kWeakArrayListMap,
     StaticReadOnlyRoot::kEphemeronHashTableMap,
@@ -1367,7 +1363,6 @@ static constexpr std::array<Tagged_t, 1007> StaticReadOnlyRootsPointerTable = {
     StaticReadOnlyRoot::kEmptyFeedbackMetadata,
     StaticReadOnlyRoot::kEmptyPropertyDictionary,
     StaticReadOnlyRoot::kEmptyOrderedPropertyDictionary,
-    StaticReadOnlyRoot::kEmptySwissPropertyDictionary,
     StaticReadOnlyRoot::kNoOpNamedInterceptorInfo,
     StaticReadOnlyRoot::kNoOpIndexedInterceptorInfo,
     StaticReadOnlyRoot::kEmptyArrayList,

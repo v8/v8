@@ -51,8 +51,6 @@ class BuildFlags : public base::ContextualClass<BuildFlags> {
 #else
     build_flags_["V8_INTL_SUPPORT"] = false;
 #endif
-    build_flags_["V8_ENABLE_SWISS_NAME_DICTIONARY"] =
-        V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL;
     build_flags_["V8_ADD_DESCRIPTOR_ARRAY_LOOKUP_TABLE"] =
         V8_ADD_DESCRIPTOR_ARRAY_LOOKUP_TABLE_BOOL;
     build_flags_["V8_ENABLE_DESCRIPTOR_ARRAY_LOOKUP_TABLE"] =

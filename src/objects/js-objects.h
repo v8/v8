@@ -33,7 +33,6 @@ class PropertyKey;
 class NativeContext;
 class IsCompiledScope;
 class StackTraceInfo;
-class SwissNameDictionary;
 class GlobalDictionary;
 class ElementsAccessor;
 class Undefined;
@@ -46,10 +45,8 @@ V8_OBJECT class JSReceiver : public HeapObject {
   V8_IT_ORDER(LAST);
 
  public:
-  using Properties =
-      UnionOf<SwissNameDictionary, FixedArrayBase, PropertyArray>;
-  using PropertiesOrHash =
-      UnionOf<SwissNameDictionary, FixedArrayBase, PropertyArray, Smi>;
+  using Properties = UnionOf<FixedArrayBase, PropertyArray>;
+  using PropertiesOrHash = UnionOf<FixedArrayBase, PropertyArray, Smi>;
 
   // Returns true if there is no slow (ie, dictionary) backing store.
   DECL_GETTER(HasFastProperties, bool)
@@ -60,13 +57,8 @@ V8_OBJECT class JSReceiver : public HeapObject {
   // map.
   DECL_GETTER(property_array, Tagged<PropertyArray>)
 
-  // Gets slow properties for non-global objects (if
-  // v8_enable_swiss_name_dictionary is not set).
+  // Gets slow properties for non-global objects.
   DECL_GETTER(property_dictionary, Tagged<NameDictionary>)
-
-  // Gets slow properties for non-global objects (if
-  // v8_enable_swiss_name_dictionary is set).
-  DECL_GETTER(property_dictionary_swiss, Tagged<SwissNameDictionary>)
 
   // Sets the properties backing store and makes sure any existing hash is moved
   // to the new properties store. To clear out the properties store, pass in the

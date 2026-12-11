@@ -675,28 +675,6 @@ DirectHandle<PropertyDescriptorObject> Factory::NewPropertyDescriptorObject() {
   return New<PropertyDescriptorObject, AllocationType::kYoung>();
 }
 
-DirectHandle<SwissNameDictionary>
-Factory::CreateCanonicalEmptySwissNameDictionary() {
-  // This function is only supposed to be used to create the canonical empty
-  // version and should not be used afterwards.
-  DCHECK(!ReadOnlyRoots(isolate()).is_initialized(
-      RootIndex::kEmptySwissPropertyDictionary));
-
-  ReadOnlyRoots roots(isolate());
-
-  DirectHandle<ByteArray> empty_meta_table =
-      NewByteArray(SwissNameDictionary::kMetaTableEnumerationDataStartIndex,
-                   AllocationType::kReadOnly);
-
-  Tagged<Map> map = roots.swiss_name_dictionary_map();
-  int size = SwissNameDictionary::SizeFor(0);
-  Tagged<HeapObject> obj =
-      AllocateRawWithImmortalMap(size, AllocationType::kReadOnly, map);
-  Tagged<SwissNameDictionary> result = Cast<SwissNameDictionary>(obj);
-  result->Initialize(isolate(), *empty_meta_table, 0);
-  return direct_handle(result, isolate());
-}
-
 // Internalized strings are created in the old generation (data space).
 Handle<String> Factory::InternalizeUtf8String(std::string_view str) {
   base::Vector<const uint8_t> utf8_data =
@@ -2921,15 +2899,8 @@ Handle<JSObject> Factory::CopyJSObjectWithAllocationSite(
           UncheckedCast<JSReceiver::PropertiesOrHash>(*prop), kRelaxedStore);
     }
   } else {
-    DirectHandle<Object> copied_properties;
-    if (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-      copied_properties = SwissNameDictionary::ShallowCopy(
-          isolate(),
-          direct_handle(source->property_dictionary_swiss(), isolate()));
-    } else {
-      copied_properties =
-          CopyFixedArray(handle(source->property_dictionary(), isolate()));
-    }
+    DirectHandle<Object> copied_properties =
+        CopyFixedArray(handle(source->property_dictionary(), isolate()));
     clone->set_raw_properties_or_hash(
         UncheckedCast<JSReceiver::PropertiesOrHash>(*copied_properties),
         kRelaxedStore);
@@ -3566,12 +3537,8 @@ Handle<JSObject> Factory::NewSlowJSObjectFromMap(
     MaybeDirectHandle<AllocationSite> allocation_site,
     NewJSObjectType new_js_object_type) {
   DCHECK(map->is_dictionary_map());
-  DirectHandle<HeapObject> object_properties;
-  if (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-    object_properties = NewSwissNameDictionary(capacity, allocation);
-  } else {
-    object_properties = NameDictionary::New(isolate(), capacity);
-  }
+  DirectHandle<NameDictionary> object_properties =
+      NameDictionary::New(isolate(), capacity);
   Handle<JSObject> js_object =
       NewJSObjectFromMap(map, allocation, allocation_site, new_js_object_type);
   js_object->set_raw_properties_or_hash(
@@ -3581,7 +3548,7 @@ Handle<JSObject> Factory::NewSlowJSObjectFromMap(
 }
 
 Handle<JSObject> Factory::NewSlowJSObjectFromMap(DirectHandle<Map> map) {
-  return NewSlowJSObjectFromMap(map, PropertyDictionary::kInitialCapacity);
+  return NewSlowJSObjectFromMap(map, NameDictionary::kInitialCapacity);
 }
 
 Handle<JSObject> Factory::NewJSObjectForDeopt(DirectHandle<Map> map,
@@ -3611,7 +3578,7 @@ Handle<JSObject> Factory::NewJSObjectForDeopt(DirectHandle<Map> map,
 DirectHandle<JSObject> Factory::NewSlowJSObjectWithPropertiesAndElements(
     DirectHandle<JSPrototype> prototype, DirectHandle<HeapObject> properties,
     DirectHandle<FixedArrayBase> elements) {
-  DCHECK(IsPropertyDictionary(*properties));
+  DCHECK(IsNameDictionary(*properties));
 
   DirectHandle<Map> object_map =
       isolate()->slow_object_with_object_prototype_map();

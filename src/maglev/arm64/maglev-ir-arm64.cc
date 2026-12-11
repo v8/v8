@@ -18,7 +18,6 @@
 #include "src/objects/instance-type.h"
 #include "src/objects/js-function.h"
 #include "src/objects/property-details.h"
-#include "src/objects/swiss-name-dictionary.h"
 
 namespace v8 {
 namespace internal {
@@ -1299,43 +1298,39 @@ void LoadDictionaryField::GenerateCode(MaglevAssembler* masm,
   __ LoadTaggedField(properties, object,
                      offsetof(JSReceiver, properties_or_hash_));
 
-  if (!V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-    int entry_index = NameDictionary::kElementsStartIndex +
-                      dictionary_index() * NameDictionary::kEntrySize;
-    int max_index = entry_index + NameDictionary::kEntrySize - 1;
+  int entry_index = NameDictionary::kElementsStartIndex +
+                    dictionary_index() * NameDictionary::kEntrySize;
+  int max_index = entry_index + NameDictionary::kEntrySize - 1;
 
-    Register length = temps.Acquire();
-    __ Ldr(length.W(),
-           FieldMemOperand(properties, FixedArrayBase::kLengthOffset));
-    __ Cmp(length.W(), Immediate(max_index));
-    __ JumpIf(ls, deferred_fallback);
+  Register length = temps.Acquire();
+  __ Ldr(length.W(),
+         FieldMemOperand(properties, FixedArrayBase::kLengthOffset));
+  __ Cmp(length.W(), Immediate(max_index));
+  __ JumpIf(ls, deferred_fallback);
 
-    Register scratch = length;
-    int key_offset = NameDictionary::OffsetOfElementAt(
-        entry_index + NameDictionary::kEntryKeyIndex);
-    __ LoadTaggedField(scratch, properties, key_offset);
-    __ CompareTaggedAndJumpIf(scratch, name().object(), kNotEqual,
-                              deferred_fallback);
+  Register scratch = length;
+  int key_offset = NameDictionary::OffsetOfElementAt(
+      entry_index + NameDictionary::kEntryKeyIndex);
+  __ LoadTaggedField(scratch, properties, key_offset);
+  __ CompareTaggedAndJumpIf(scratch, name().object(), kNotEqual,
+                            deferred_fallback);
 
-    // PropertyDetails is stored as a Smi, so we can test the KindField bit in
-    // place without decompressing or untagging. This works for both 31-bit and
-    // 32-bit Smis because LoadTaggedFieldWithoutDecompressing loads the full
-    // tagged width and kSmiShift accounts for the Smi tag offset.
-    static_assert(PropertyDetails::KindField::kSize == 1);
-    static_assert(static_cast<int>(PropertyKind::kData) == 0);
-    __ LoadTaggedFieldWithoutDecompressing(
-        scratch, properties,
-        NameDictionary::OffsetOfElementAt(entry_index +
-                                          NameDictionary::kEntryDetailsIndex));
-    __ Tbnz(scratch, kSmiShift + PropertyDetails::KindField::kShift,
-            deferred_fallback);
+  // PropertyDetails is stored as a Smi, so we can test the KindField bit in
+  // place without decompressing or untagging. This works for both 31-bit and
+  // 32-bit Smis because LoadTaggedFieldWithoutDecompressing loads the full
+  // tagged width and kSmiShift accounts for the Smi tag offset.
+  static_assert(PropertyDetails::KindField::kSize == 1);
+  static_assert(static_cast<int>(PropertyKind::kData) == 0);
+  __ LoadTaggedFieldWithoutDecompressing(
+      scratch, properties,
+      NameDictionary::OffsetOfElementAt(entry_index +
+                                        NameDictionary::kEntryDetailsIndex));
+  __ Tbnz(scratch, kSmiShift + PropertyDetails::KindField::kShift,
+          deferred_fallback);
 
-    __ LoadTaggedField(result_reg, properties,
-                       NameDictionary::OffsetOfElementAt(
-                           entry_index + NameDictionary::kEntryValueIndex));
-  } else {
-    UNREACHABLE();
-  }
+  __ LoadTaggedField(result_reg, properties,
+                     NameDictionary::OffsetOfElementAt(
+                         entry_index + NameDictionary::kEntryValueIndex));
 
   __ bind(*done);
 }

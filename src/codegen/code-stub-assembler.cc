@@ -2571,16 +2571,12 @@ TNode<HeapObject> CodeStubAssembler::LoadSlowProperties(
   CSA_SLOW_DCHECK(this, IsDictionaryMap(LoadMap(object)));
   TNode<Object> properties = LoadJSReceiverPropertiesOrHash(object);
   NodeGenerator<HeapObject> make_empty = [=, this]() -> TNode<HeapObject> {
-    if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-      return EmptySwissPropertyDictionaryConstant();
-    } else {
-      return EmptyPropertyDictionaryConstant();
-    }
+    return EmptyPropertyDictionaryConstant();
   };
   NodeGenerator<HeapObject> cast_properties = [=, this] {
     TNode<HeapObject> dict = CAST(properties);
     CSA_DCHECK(this,
-               Word32Or(IsPropertyDictionary(dict), IsGlobalDictionary(dict)));
+               Word32Or(IsNameDictionary(dict), IsGlobalDictionary(dict)));
     return dict;
   };
   return Select<HeapObject>(TaggedIsSmi(properties), make_empty,
@@ -2782,8 +2778,7 @@ TNode<Uint32T> CodeStubAssembler::LoadJSReceiverIdentityHash(
     TNode<JSReceiver> receiver, Label* if_no_hash) {
   TVARIABLE(Uint32T, var_hash);
   Label done(this), if_smi(this), if_property_array(this),
-      if_swiss_property_dictionary(this), if_property_dictionary(this),
-      if_fixed_array(this);
+      if_property_dictionary(this), if_fixed_array(this);
 
   TNode<Object> raw_properties_or_hash =
       LoadObjectField(receiver, offsetof(JSReceiver, properties_or_hash_));
@@ -2794,11 +2789,6 @@ TNode<Uint32T> CodeStubAssembler::LoadJSReceiverIdentityHash(
 
   GotoIf(InstanceTypeEqual(properties_instance_type, PROPERTY_ARRAY_TYPE),
          &if_property_array);
-  if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-    GotoIf(
-        InstanceTypeEqual(properties_instance_type, SWISS_NAME_DICTIONARY_TYPE),
-        &if_swiss_property_dictionary);
-  }
   Branch(InstanceTypeEqual(properties_instance_type, NAME_DICTIONARY_TYPE),
          &if_property_dictionary, &if_fixed_array);
 
@@ -2821,16 +2811,6 @@ TNode<Uint32T> CodeStubAssembler::LoadJSReceiverIdentityHash(
     var_hash = DecodeWord32<PropertyArray::HashField>(length_and_hash);
     Goto(&done);
   }
-  if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-    BIND(&if_swiss_property_dictionary);
-    {
-      var_hash = LoadSwissNameDictionaryHash(CAST(properties));
-      CSA_DCHECK(this, Uint32LessThanOrEqual(var_hash.value(),
-                                             Uint32Constant(Smi::kMaxValue)));
-      Goto(&done);
-    }
-  }
-
   BIND(&if_property_dictionary);
   {
     var_hash = PositiveSmiToUint32(CAST(LoadFixedArrayElement(
@@ -5239,40 +5219,6 @@ TNode<NameDictionary> CodeStubAssembler::AllocateNameDictionaryWithCapacity(
   return result;
 }
 
-TNode<PropertyDictionary> CodeStubAssembler::AllocatePropertyDictionary(
-    int at_least_space_for) {
-  TNode<HeapObject> dict;
-  if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-    dict = AllocateSwissNameDictionary(at_least_space_for);
-  } else {
-    dict = AllocateNameDictionary(at_least_space_for);
-  }
-  return TNode<PropertyDictionary>::UncheckedCast(dict);
-}
-
-TNode<PropertyDictionary> CodeStubAssembler::AllocatePropertyDictionary(
-    TNode<IntPtrT> at_least_space_for, AllocationFlags flags) {
-  TNode<HeapObject> dict;
-  if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-    dict = AllocateSwissNameDictionary(at_least_space_for);
-  } else {
-    dict = AllocateNameDictionary(at_least_space_for, flags);
-  }
-  return TNode<PropertyDictionary>::UncheckedCast(dict);
-}
-
-TNode<PropertyDictionary>
-CodeStubAssembler::AllocatePropertyDictionaryWithCapacity(
-    TNode<IntPtrT> capacity, AllocationFlags flags) {
-  TNode<HeapObject> dict;
-  if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-    dict = AllocateSwissNameDictionaryWithCapacity(capacity);
-  } else {
-    dict = AllocateNameDictionaryWithCapacity(capacity, flags);
-  }
-  return TNode<PropertyDictionary>::UncheckedCast(dict);
-}
-
 TNode<SimpleNameDictionary> CodeStubAssembler::AllocateSimpleNameDictionary(
     int at_least_space_for) {
   return AllocateSimpleNameDictionary(IntPtrConstant(at_least_space_for));
@@ -5543,7 +5489,7 @@ void CodeStubAssembler::InitializeJSObjectFromMap(
                          RootIndex::kEmptyFixedArray);
   } else {
     CSA_DCHECK(this, Word32Or(Word32Or(IsPropertyArray(*properties),
-                                       IsPropertyDictionary(*properties)),
+                                       IsNameDictionary(*properties)),
                               IsEmptyFixedArray(*properties)));
     StoreObjectFieldNoWriteBarrier(
         object, offsetof(JSObject, properties_or_hash_), *properties);
@@ -9459,13 +9405,13 @@ TNode<BoolT> CodeStubAssembler::IsEphemeronHashTable(TNode<HeapObject> object) {
   return HasInstanceType(object, EPHEMERON_HASH_TABLE_TYPE);
 }
 
-TNode<BoolT> CodeStubAssembler::IsPropertyDictionary(TNode<HeapObject> object) {
-  return HasInstanceType(object, PROPERTY_DICTIONARY_TYPE);
-}
-
 TNode<BoolT> CodeStubAssembler::IsOrderedNameDictionary(
     TNode<HeapObject> object) {
   return HasInstanceType(object, ORDERED_NAME_DICTIONARY_TYPE);
+}
+
+TNode<BoolT> CodeStubAssembler::IsNameDictionary(TNode<HeapObject> object) {
+  return HasInstanceType(object, NAME_DICTIONARY_TYPE);
 }
 
 TNode<BoolT> CodeStubAssembler::IsGlobalDictionary(TNode<HeapObject> object) {
@@ -11411,15 +11357,6 @@ TNode<Object> CodeStubAssembler::LoadValueByKeyIndex(
   return LoadFixedArrayElement(container, key_index, kKeyToValueOffset);
 }
 
-template <>
-V8_EXPORT_PRIVATE TNode<Object> CodeStubAssembler::LoadValueByKeyIndex(
-    TNode<SwissNameDictionary> container, TNode<IntPtrT> key_index) {
-  TNode<IntPtrT> offset_minus_tag = SwissNameDictionaryOffsetIntoDataTableMT(
-      container, key_index, SwissNameDictionary::kDataTableValueEntryIndex);
-
-  return Load<Object>(container, offset_minus_tag);
-}
-
 template <class ContainerType>
 TNode<Uint32T> CodeStubAssembler::LoadDetailsByKeyIndex(
     TNode<ContainerType> container, TNode<IntPtrT> key_index) {
@@ -11430,14 +11367,6 @@ TNode<Uint32T> CodeStubAssembler::LoadDetailsByKeyIndex(
       kTaggedSize;
   return Unsigned(LoadAndUntagToWord32FixedArrayElement(container, key_index,
                                                         kKeyToDetailsOffset));
-}
-
-template <>
-V8_EXPORT_PRIVATE TNode<Uint32T> CodeStubAssembler::LoadDetailsByKeyIndex(
-    TNode<SwissNameDictionary> container, TNode<IntPtrT> key_index) {
-  TNode<IntPtrT> capacity =
-      ChangeInt32ToIntPtr(LoadSwissNameDictionaryCapacity(container));
-  return LoadSwissNameDictionaryPropertyDetails(container, capacity, key_index);
 }
 
 // Stores the details for the entry with the given key_index.
@@ -11452,17 +11381,6 @@ void CodeStubAssembler::StoreDetailsByKeyIndex(TNode<ContainerType> container,
   StoreFixedArrayElement(container, key_index, details, kKeyToDetailsOffset);
 }
 
-template <>
-V8_EXPORT_PRIVATE void CodeStubAssembler::StoreDetailsByKeyIndex(
-    TNode<SwissNameDictionary> container, TNode<IntPtrT> key_index,
-    TNode<Smi> details) {
-  TNode<IntPtrT> capacity =
-      ChangeInt32ToIntPtr(LoadSwissNameDictionaryCapacity(container));
-  TNode<Uint8T> details_byte = UncheckedCast<Uint8T>(SmiToInt32(details));
-  StoreSwissNameDictionaryPropertyDetails(container, capacity, key_index,
-                                          details_byte);
-}
-
 // Stores the value for the entry with the given key_index.
 template <class ContainerType>
 void CodeStubAssembler::StoreValueByKeyIndex(TNode<ContainerType> container,
@@ -11474,30 +11392,6 @@ void CodeStubAssembler::StoreValueByKeyIndex(TNode<ContainerType> container,
       kTaggedSize;
   StoreFixedArrayElement(container, key_index, value, write_barrier,
                          kKeyToValueOffset);
-}
-
-template <>
-V8_EXPORT_PRIVATE void CodeStubAssembler::StoreValueByKeyIndex(
-    TNode<SwissNameDictionary> container, TNode<IntPtrT> key_index,
-    TNode<Object> value, WriteBarrierMode write_barrier) {
-  TNode<IntPtrT> offset_minus_tag = SwissNameDictionaryOffsetIntoDataTableMT(
-      container, key_index, SwissNameDictionary::kDataTableValueEntryIndex);
-
-  StoreToObjectWriteBarrier mode;
-  switch (write_barrier) {
-    case UNSAFE_SKIP_WRITE_BARRIER:
-    case SKIP_WRITE_BARRIER:
-      mode = StoreToObjectWriteBarrier::kNone;
-      break;
-    case UPDATE_WRITE_BARRIER:
-      mode = StoreToObjectWriteBarrier::kFull;
-      break;
-    default:
-      // We shouldn't see anything else.
-      UNREACHABLE();
-  }
-  StoreToObject(MachineRepresentation::kTagged, container, offset_minus_tag,
-                value, mode);
 }
 
 template V8_EXPORT_PRIVATE TNode<IntPtrT>
@@ -11709,17 +11603,6 @@ TNode<Word32T> CodeStubAssembler::ComputeSeededHash(TNode<IntPtrT> key) {
       std::make_pair(type_int32, TruncateIntPtrToInt32(key))));
 }
 
-template <>
-void CodeStubAssembler::NameDictionaryLookup(
-    TNode<SwissNameDictionary> dictionary, TNode<Name> unique_name,
-    Label* if_found, TVariable<IntPtrT>* var_name_index, Label* if_not_found,
-    LookupMode mode) {
-  // TODO(pthier): Support mode kFindExistingOrInsertionIndex for
-  // SwissNameDictionary.
-  SwissNameDictionaryFindEntry(dictionary, unique_name, if_found,
-                               var_name_index, if_not_found);
-}
-
 void CodeStubAssembler::NumberDictionaryLookup(
     TNode<NumberDictionary> dictionary, TNode<IntPtrT> intptr_index,
     Label* if_found, TVariable<IntPtrT>* var_entry, Label* if_not_found) {
@@ -11918,32 +11801,6 @@ void CodeStubAssembler::AddToDictionary(
   }
 }
 
-template <>
-void CodeStubAssembler::AddToDictionary(
-    TNode<SwissNameDictionary> dictionary, TNode<Name> key, TNode<Object> value,
-    Label* bailout, std::optional<TNode<IntPtrT>> insertion_index) {
-  PropertyDetails d(PropertyKind::kData, NONE,
-                    PropertyDetails::kConstIfDictConstnessTracking);
-
-  PropertyDetails d_dont_enum(PropertyKind::kData, DONT_ENUM,
-                              PropertyDetails::kConstIfDictConstnessTracking);
-  TNode<Uint8T> details_byte_enum =
-      UncheckedCast<Uint8T>(Uint32Constant(d.ToByte()));
-  TNode<Uint8T> details_byte_dont_enum =
-      UncheckedCast<Uint8T>(Uint32Constant(d_dont_enum.ToByte()));
-
-  Label not_private(this);
-  TVARIABLE(Uint8T, var_details, details_byte_enum);
-
-  GotoIfNot(IsPrivateSymbol(key), &not_private);
-  var_details = details_byte_dont_enum;
-  Goto(&not_private);
-
-  BIND(&not_private);
-  // TODO(pthier): Use insertion_index if it was provided.
-  SwissNameDictionaryAdd(dictionary, key, value, var_details.value(), bailout);
-}
-
 template void CodeStubAssembler::AddToDictionary<NameDictionary>(
     TNode<NameDictionary>, TNode<Name>, TNode<Object>, Label*,
     std::optional<TNode<IntPtrT>>);
@@ -11955,15 +11812,6 @@ TNode<Smi> CodeStubAssembler::GetNumberOfElements(
       LoadFixedArrayElement(dictionary, Dictionary::kNumberOfElementsIndex));
 }
 
-template <>
-TNode<Smi> CodeStubAssembler::GetNumberOfElements(
-    TNode<SwissNameDictionary> dictionary) {
-  TNode<IntPtrT> capacity =
-      ChangeInt32ToIntPtr(LoadSwissNameDictionaryCapacity(dictionary));
-  return SmiFromIntPtr(
-      LoadSwissNameDictionaryNumberOfElements(dictionary, capacity));
-}
-
 template TNode<Smi> CodeStubAssembler::GetNumberOfElements(
     TNode<NameDictionary> dictionary);
 template TNode<Smi> CodeStubAssembler::GetNumberOfElements(
@@ -11971,32 +11819,15 @@ template TNode<Smi> CodeStubAssembler::GetNumberOfElements(
 template TNode<Smi> CodeStubAssembler::GetNumberOfElements(
     TNode<GlobalDictionary> dictionary);
 
-template <>
 TNode<Smi> CodeStubAssembler::GetNameDictionaryFlags(
     TNode<NameDictionary> dictionary) {
   return CAST(LoadFixedArrayElement(dictionary, NameDictionary::kFlagsIndex));
 }
 
-template <>
 void CodeStubAssembler::SetNameDictionaryFlags(TNode<NameDictionary> dictionary,
                                                TNode<Smi> flags) {
   StoreFixedArrayElement(dictionary, NameDictionary::kFlagsIndex, flags,
                          SKIP_WRITE_BARRIER);
-}
-
-template <>
-TNode<Smi> CodeStubAssembler::GetNameDictionaryFlags(
-    TNode<SwissNameDictionary> dictionary) {
-  // TODO(pthier): Add flags to swiss dictionaries.
-  Unreachable();
-  return SmiConstant(0);
-}
-
-template <>
-void CodeStubAssembler::SetNameDictionaryFlags(
-    TNode<SwissNameDictionary> dictionary, TNode<Smi> flags) {
-  // TODO(pthier): Add flags to swiss dictionaries.
-  Unreachable();
 }
 
 template <typename Array>
@@ -12395,8 +12226,7 @@ void CodeStubAssembler::ForEachEnumerableOwnProperty(
           }
           BIND(&if_found_dict);
           {
-            TNode<PropertyDictionary> dictionary =
-                CAST(var_meta_storage.value());
+            TNode<NameDictionary> dictionary = CAST(var_meta_storage.value());
             TNode<IntPtrT> entry = var_entry.value();
 
             TNode<Uint32T> details = LoadDetailsByKeyIndex(dictionary, entry);
@@ -12407,7 +12237,7 @@ void CodeStubAssembler::ForEachEnumerableOwnProperty(
 
             var_details = details;
             var_value_or_accessor =
-                LoadValueByKeyIndex<PropertyDictionary>(dictionary, entry);
+                LoadValueByKeyIndex<NameDictionary>(dictionary, entry);
             Goto(&if_found);
           }
 
@@ -12669,11 +12499,11 @@ void CodeStubAssembler::TryLookupPropertyInSimpleObject(
   }
   BIND(&if_isslowmap);
   {
-    TNode<PropertyDictionary> dictionary = CAST(LoadSlowProperties(object));
+    TNode<NameDictionary> dictionary = CAST(LoadSlowProperties(object));
     *var_meta_storage = dictionary;
 
-    NameDictionaryLookup<PropertyDictionary>(
-        dictionary, unique_name, if_found_dict, var_name_index, if_not_found);
+    NameDictionaryLookup<NameDictionary>(dictionary, unique_name, if_found_dict,
+                                         var_name_index, if_not_found);
   }
 }
 
@@ -12922,10 +12752,6 @@ template void CodeStubAssembler::LoadPropertyFromDictionary(
     TNode<NameDictionary> dictionary, TNode<IntPtrT> name_index,
     TVariable<Uint32T>* var_details, TVariable<Object>* var_value);
 
-template void CodeStubAssembler::LoadPropertyFromDictionary(
-    TNode<SwissNameDictionary> dictionary, TNode<IntPtrT> name_index,
-    TVariable<Uint32T>* var_details, TVariable<Object>* var_value);
-
 TNode<Object> CodeStubAssembler::CallGetterIfAccessor(
     TNode<Object> value, std::optional<TNode<JSReceiver>> holder,
     TNode<Uint32T> details, TNode<Context> context, TNode<JSAny> receiver,
@@ -13137,7 +12963,7 @@ void CodeStubAssembler::TryGetOwnProperty(
   }
   BIND(&if_found_dict);
   {
-    TNode<PropertyDictionary> dictionary = CAST(var_meta_storage.value());
+    TNode<NameDictionary> dictionary = CAST(var_meta_storage.value());
     TNode<IntPtrT> entry = var_entry.value();
     LoadPropertyFromDictionary(dictionary, entry, var_details, var_value);
 
@@ -13371,19 +13197,14 @@ TNode<JSAny> CodeStubAssembler::GetInterestingProperty(
       TNode<Object> properties =
           LoadObjectField(holder, offsetof(JSObject, properties_or_hash_));
       CSA_DCHECK(this, TaggedIsNotSmi(properties));
-      CSA_DCHECK(this, IsPropertyDictionary(CAST(properties)));
-      // TODO(pthier): Support swiss dictionaries.
-      if constexpr (!V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-        TNode<Smi> flags =
-            GetNameDictionaryFlags<NameDictionary>(CAST(properties));
-        GotoIf(
-            IsSetSmi(
-                flags,
-                NameDictionary::Flags::MayHaveInterestingPropertiesBit::kMask),
-            &lookup);
-        *var_holder = LoadMapPrototype(holder_map);
-        *var_holder_map = LoadMap((*var_holder).value());
-      }
+      CSA_DCHECK(this, IsNameDictionary(CAST(properties)));
+      TNode<Smi> flags = GetNameDictionaryFlags(CAST(properties));
+      GotoIf(IsSetSmi(
+                 flags,
+                 NameDictionary::Flags::MayHaveInterestingPropertiesBit::kMask),
+             &lookup);
+      *var_holder = LoadMapPrototype(holder_map);
+      *var_holder_map = LoadMap((*var_holder).value());
       Goto(&loop);
     }
   }
@@ -20627,29 +20448,11 @@ TNode<Map> CodeStubAssembler::CheckEnumCache(TNode<JSReceiver> receiver,
     TNode<Smi> length;
     TNode<HeapObject> properties = LoadSlowProperties(receiver);
 
-    // g++ version 8 has a bug when using `if constexpr(false)` with a lambda:
-    // https://gcc.gnu.org/bugzilla/show_bug.cgi?id=85149
-    // TODO(miladfarca): Use `if constexpr` once all compilers handle this
-    // properly.
-    CSA_DCHECK(this, Word32Or(IsPropertyDictionary(properties),
+    CSA_DCHECK(this, Word32Or(IsNameDictionary(properties),
                               IsGlobalDictionary(properties)));
-    if (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-      length = Select<Smi>(
-          IsPropertyDictionary(properties),
-          [=, this] {
-            return GetNumberOfElements(
-                UncheckedCast<PropertyDictionary>(properties));
-          },
-          [=, this] {
-            return GetNumberOfElements(
-                UncheckedCast<GlobalDictionary>(properties));
-          });
-
-    } else {
-      static_assert(static_cast<int>(NameDictionary::kNumberOfElementsIndex) ==
-                    static_cast<int>(GlobalDictionary::kNumberOfElementsIndex));
-      length = GetNumberOfElements(UncheckedCast<HashTableBase>(properties));
-    }
+    static_assert(static_cast<int>(NameDictionary::kNumberOfElementsIndex) ==
+                  static_cast<int>(GlobalDictionary::kNumberOfElementsIndex));
+    length = GetNumberOfElements(UncheckedCast<HashTableBase>(properties));
 
     GotoIfNot(TaggedEqual(length, SmiConstant(0)), if_runtime);
     // Check that there are no elements on the {receiver} and its prototype
@@ -21199,718 +21002,6 @@ void PrototypeCheckAssembler::CheckAndBranch(TNode<HeapObject> prototype,
     }
 
     Goto(if_unmodified);
-  }
-}
-
-//
-// Begin of SwissNameDictionary macros
-//
-
-namespace {
-
-// Provides load and store functions that abstract over the details of accessing
-// the meta table in memory. Instead they allow using logical indices that are
-// independent from the underlying entry size in the meta table of a
-// SwissNameDictionary.
-class MetaTableAccessor {
- public:
-  MetaTableAccessor(CodeStubAssembler& csa, MachineType mt)
-      : csa{csa}, mt{mt} {}
-
-  TNode<Uint32T> Load(TNode<ByteArray> meta_table, TNode<IntPtrT> index) {
-    TNode<IntPtrT> offset = OverallOffset(meta_table, index);
-
-    return csa.UncheckedCast<Uint32T>(
-        csa.LoadFromObject(mt, meta_table, offset));
-  }
-
-  TNode<Uint32T> Load(TNode<ByteArray> meta_table, int index) {
-    return Load(meta_table, csa.IntPtrConstant(index));
-  }
-
-  void Store(TNode<ByteArray> meta_table, TNode<IntPtrT> index,
-             TNode<Uint32T> data) {
-    TNode<IntPtrT> offset = OverallOffset(meta_table, index);
-
-#ifdef DEBUG
-    int bits = mt.MemSize() * 8;
-    TNode<UintPtrT> max_value = csa.UintPtrConstant((1ULL << bits) - 1);
-
-    CSA_DCHECK(&csa, csa.UintPtrLessThanOrEqual(csa.ChangeUint32ToWord(data),
-                                                max_value));
-#endif
-
-    csa.StoreToObject(mt.representation(), meta_table, offset, data,
-                      StoreToObjectWriteBarrier::kNone);
-  }
-
-  void Store(TNode<ByteArray> meta_table, int index, TNode<Uint32T> data) {
-    Store(meta_table, csa.IntPtrConstant(index), data);
-  }
-
- private:
-  TNode<IntPtrT> OverallOffset(TNode<ByteArray> meta_table,
-                               TNode<IntPtrT> index) {
-    // TODO(v8:11330): consider using ElementOffsetFromIndex().
-
-    int offset_to_data_minus_tag =
-        OFFSET_OF_DATA_START(ByteArray) - kHeapObjectTag;
-
-    TNode<IntPtrT> overall_offset;
-    int size = mt.MemSize();
-    intptr_t constant;
-    if (csa.TryToIntPtrConstant(index, &constant)) {
-      intptr_t index_offset = constant * size;
-      overall_offset =
-          csa.IntPtrConstant(offset_to_data_minus_tag + index_offset);
-    } else {
-      TNode<IntPtrT> index_offset =
-          csa.IntPtrMul(index, csa.IntPtrConstant(size));
-      overall_offset = csa.IntPtrAdd(
-          csa.IntPtrConstant(offset_to_data_minus_tag), index_offset);
-    }
-
-#ifdef DEBUG
-    TNode<IntPtrT> byte_array_data_bytes =
-        csa.LoadFixedArrayBaseLength(meta_table);
-    TNode<IntPtrT> max_allowed_offset = csa.IntPtrAdd(
-        byte_array_data_bytes, csa.IntPtrConstant(offset_to_data_minus_tag));
-    CSA_DCHECK(&csa, csa.UintPtrLessThan(overall_offset, max_allowed_offset));
-#endif
-
-    return overall_offset;
-  }
-
-  CodeStubAssembler& csa;
-  MachineType mt;
-};
-
-// Type of functions that given a MetaTableAccessor, use its load and store
-// functions to generate code for operating on the meta table.
-using MetaTableAccessFunction = std::function<void(MetaTableAccessor&)>;
-
-// Helper function for macros operating on the meta table of a
-// SwissNameDictionary. Given a MetaTableAccessFunction, generates branching
-// code and uses the builder to generate code for each of the three possible
-// sizes per entry a meta table can have.
-void GenerateMetaTableAccess(CodeStubAssembler* csa, TNode<IntPtrT> capacity,
-                             MetaTableAccessFunction builder) {
-  MetaTableAccessor mta8 = MetaTableAccessor(*csa, MachineType::Uint8());
-  MetaTableAccessor mta16 = MetaTableAccessor(*csa, MachineType::Uint16());
-  MetaTableAccessor mta32 = MetaTableAccessor(*csa, MachineType::Uint32());
-
-  using Label = compiler::CodeAssemblerLabel;
-  Label small(csa), medium(csa), done(csa);
-
-  csa->GotoIf(
-      csa->IntPtrLessThanOrEqual(
-          capacity,
-          csa->IntPtrConstant(SwissNameDictionary::kMax1ByteMetaTableCapacity)),
-      &small);
-  csa->GotoIf(
-      csa->IntPtrLessThanOrEqual(
-          capacity,
-          csa->IntPtrConstant(SwissNameDictionary::kMax2ByteMetaTableCapacity)),
-      &medium);
-
-  builder(mta32);
-  csa->Goto(&done);
-
-  csa->Bind(&medium);
-  builder(mta16);
-  csa->Goto(&done);
-
-  csa->Bind(&small);
-  builder(mta8);
-  csa->Goto(&done);
-  csa->Bind(&done);
-}
-
-}  // namespace
-
-TNode<IntPtrT> CodeStubAssembler::LoadSwissNameDictionaryNumberOfElements(
-    TNode<SwissNameDictionary> table, TNode<IntPtrT> capacity) {
-  TNode<ByteArray> meta_table = LoadSwissNameDictionaryMetaTable(table);
-
-  TVARIABLE(Uint32T, nof, Uint32Constant(0));
-  MetaTableAccessFunction builder = [&](MetaTableAccessor& mta) {
-    nof = mta.Load(meta_table,
-                   SwissNameDictionary::kMetaTableElementCountFieldIndex);
-  };
-
-  GenerateMetaTableAccess(this, capacity, builder);
-  return ChangeInt32ToIntPtr(nof.value());
-}
-
-TNode<IntPtrT>
-CodeStubAssembler::LoadSwissNameDictionaryNumberOfDeletedElements(
-    TNode<SwissNameDictionary> table, TNode<IntPtrT> capacity) {
-  TNode<ByteArray> meta_table = LoadSwissNameDictionaryMetaTable(table);
-
-  TVARIABLE(Uint32T, nod, Uint32Constant(0));
-  MetaTableAccessFunction builder = [&](MetaTableAccessor& mta) {
-    nod =
-        mta.Load(meta_table,
-                 SwissNameDictionary::kMetaTableDeletedElementCountFieldIndex);
-  };
-
-  GenerateMetaTableAccess(this, capacity, builder);
-  return ChangeInt32ToIntPtr(nod.value());
-}
-
-void CodeStubAssembler::StoreSwissNameDictionaryEnumToEntryMapping(
-    TNode<SwissNameDictionary> table, TNode<IntPtrT> capacity,
-    TNode<IntPtrT> enum_index, TNode<Int32T> entry) {
-  TNode<ByteArray> meta_table = LoadSwissNameDictionaryMetaTable(table);
-  TNode<IntPtrT> meta_table_index = IntPtrAdd(
-      IntPtrConstant(SwissNameDictionary::kMetaTableEnumerationDataStartIndex),
-      enum_index);
-
-  MetaTableAccessFunction builder = [&](MetaTableAccessor& mta) {
-    mta.Store(meta_table, meta_table_index, Unsigned(entry));
-  };
-
-  GenerateMetaTableAccess(this, capacity, builder);
-}
-
-TNode<Uint32T>
-CodeStubAssembler::SwissNameDictionaryIncreaseElementCountOrBailout(
-    TNode<ByteArray> meta_table, TNode<IntPtrT> capacity,
-    TNode<Uint32T> max_usable_capacity, Label* bailout) {
-  TVARIABLE(Uint32T, used_var, Uint32Constant(0));
-
-  MetaTableAccessFunction builder = [&](MetaTableAccessor& mta) {
-    TNode<Uint32T> nof = mta.Load(
-        meta_table, SwissNameDictionary::kMetaTableElementCountFieldIndex);
-    TNode<Uint32T> nod =
-        mta.Load(meta_table,
-                 SwissNameDictionary::kMetaTableDeletedElementCountFieldIndex);
-    TNode<Uint32T> used = Uint32Add(nof, nod);
-    GotoIf(Uint32GreaterThanOrEqual(used, max_usable_capacity), bailout);
-    TNode<Uint32T> inc_nof = Uint32Add(nof, Uint32Constant(1));
-    mta.Store(meta_table, SwissNameDictionary::kMetaTableElementCountFieldIndex,
-              inc_nof);
-    used_var = used;
-  };
-
-  GenerateMetaTableAccess(this, capacity, builder);
-  return used_var.value();
-}
-
-TNode<Uint32T> CodeStubAssembler::SwissNameDictionaryUpdateCountsForDeletion(
-    TNode<ByteArray> meta_table, TNode<IntPtrT> capacity) {
-  TVARIABLE(Uint32T, new_nof_var, Uint32Constant(0));
-
-  MetaTableAccessFunction builder = [&](MetaTableAccessor& mta) {
-    TNode<Uint32T> nof = mta.Load(
-        meta_table, SwissNameDictionary::kMetaTableElementCountFieldIndex);
-    TNode<Uint32T> nod =
-        mta.Load(meta_table,
-                 SwissNameDictionary::kMetaTableDeletedElementCountFieldIndex);
-
-    TNode<Uint32T> new_nof = Uint32Sub(nof, Uint32Constant(1));
-    TNode<Uint32T> new_nod = Uint32Add(nod, Uint32Constant(1));
-
-    mta.Store(meta_table, SwissNameDictionary::kMetaTableElementCountFieldIndex,
-              new_nof);
-    mta.Store(meta_table,
-              SwissNameDictionary::kMetaTableDeletedElementCountFieldIndex,
-              new_nod);
-
-    new_nof_var = new_nof;
-  };
-
-  GenerateMetaTableAccess(this, capacity, builder);
-  return new_nof_var.value();
-}
-
-TNode<SwissNameDictionary> CodeStubAssembler::AllocateSwissNameDictionary(
-    TNode<IntPtrT> at_least_space_for) {
-  // Note that as AllocateNameDictionary, we return a table with initial
-  // (non-zero) capacity even if |at_least_space_for| is 0.
-
-  TNode<IntPtrT> capacity =
-      IntPtrMax(IntPtrConstant(SwissNameDictionary::kInitialCapacity),
-                SwissNameDictionaryCapacityFor(at_least_space_for));
-
-  return AllocateSwissNameDictionaryWithCapacity(capacity);
-}
-
-TNode<SwissNameDictionary> CodeStubAssembler::AllocateSwissNameDictionary(
-    int at_least_space_for) {
-  return AllocateSwissNameDictionary(IntPtrConstant(at_least_space_for));
-}
-
-TNode<SwissNameDictionary>
-CodeStubAssembler::AllocateSwissNameDictionaryWithCapacity(
-    TNode<IntPtrT> capacity) {
-  Comment("[ AllocateSwissNameDictionaryWithCapacity");
-  CSA_DCHECK(this, WordIsPowerOfTwo(capacity));
-  CSA_DCHECK(this, UintPtrGreaterThanOrEqual(
-                       capacity,
-                       IntPtrConstant(SwissNameDictionary::kInitialCapacity)));
-  CSA_DCHECK(this,
-             UintPtrLessThanOrEqual(
-                 capacity, IntPtrConstant(SwissNameDictionary::MaxCapacity())));
-
-  Comment("Size check.");
-  intptr_t capacity_constant;
-  if (ToParameterConstant(capacity, &capacity_constant)) {
-    CHECK_LE(capacity_constant, SwissNameDictionary::MaxCapacity());
-  } else {
-    Label if_out_of_memory(this, Label::kDeferred), next(this);
-    Branch(UintPtrGreaterThan(
-               capacity, IntPtrConstant(SwissNameDictionary::MaxCapacity())),
-           &if_out_of_memory, &next);
-
-    BIND(&if_out_of_memory);
-    CallRuntime(Runtime::kFatalProcessOutOfMemoryInAllocateRaw,
-                NoContextConstant());
-    Unreachable();
-
-    BIND(&next);
-  }
-
-  // TODO(v8:11330) Consider adding dedicated handling for constant capacties,
-  // similar to AllocateOrderedHashTableWithCapacity.
-
-  // We must allocate the ByteArray first. Otherwise, allocating the ByteArray
-  // may trigger GC, which may try to verify the un-initialized
-  // SwissNameDictionary.
-  Comment("Meta table allocation.");
-  TNode<IntPtrT> meta_table_payload_size =
-      SwissNameDictionaryMetaTableSizeFor(capacity);
-
-  TNode<ByteArray> meta_table =
-      AllocateNonEmptyByteArray(Unsigned(meta_table_payload_size));
-
-  Comment("SwissNameDictionary allocation.");
-  TNode<IntPtrT> total_size = SwissNameDictionarySizeFor(capacity);
-
-  TNode<SwissNameDictionary> table =
-      UncheckedCast<SwissNameDictionary>(Allocate(total_size));
-
-  StoreMapNoWriteBarrier(table, RootIndex::kSwissNameDictionaryMap);
-
-  Comment(
-      "Initialize the hash, capacity, meta table pointer, and number of "
-      "(deleted) elements.");
-
-  StoreSwissNameDictionaryHash(table,
-                               Uint32Constant(PropertyArray::kNoHashSentinel));
-  StoreSwissNameDictionaryCapacity(table, TruncateIntPtrToInt32(capacity));
-  StoreSwissNameDictionaryMetaTable(table, meta_table);
-
-  // Set present and deleted element count without doing branching needed for
-  // meta table access twice.
-  MetaTableAccessFunction builder = [&](MetaTableAccessor& mta) {
-    mta.Store(meta_table, SwissNameDictionary::kMetaTableElementCountFieldIndex,
-              Uint32Constant(0));
-    mta.Store(meta_table,
-              SwissNameDictionary::kMetaTableDeletedElementCountFieldIndex,
-              Uint32Constant(0));
-  };
-  GenerateMetaTableAccess(this, capacity, builder);
-
-  Comment("Initialize the ctrl table.");
-
-  TNode<IntPtrT> ctrl_table_start_offset_minus_tag =
-      SwissNameDictionaryCtrlTableStartOffsetMT(capacity);
-
-  TNode<IntPtrT> table_address_with_tag = BitcastTaggedToWord(table);
-  TNode<IntPtrT> ctrl_table_size_bytes =
-      IntPtrAdd(capacity, IntPtrConstant(SwissNameDictionary::kGroupWidth));
-  TNode<IntPtrT> ctrl_table_start_ptr =
-      IntPtrAdd(table_address_with_tag, ctrl_table_start_offset_minus_tag);
-  TNode<IntPtrT> ctrl_table_end_ptr =
-      IntPtrAdd(ctrl_table_start_ptr, ctrl_table_size_bytes);
-
-  // |ctrl_table_size_bytes| (= capacity + kGroupWidth) is divisible by four:
-  static_assert(SwissNameDictionary::kGroupWidth % 4 == 0);
-  static_assert(SwissNameDictionary::kInitialCapacity % 4 == 0);
-
-  // TODO(v8:11330) For all capacities except 4, we know that
-  // |ctrl_table_size_bytes| is divisible by 8. Consider initializing the ctrl
-  // table with WordTs in those cases. Alternatively, always initialize as many
-  // bytes as possbible with WordT and then, if necessary, the remaining 4 bytes
-  // with Word32T.
-
-  constexpr uint8_t kEmpty = swiss_table::Ctrl::kEmpty;
-  constexpr uint32_t kEmpty32 =
-      (kEmpty << 24) | (kEmpty << 16) | (kEmpty << 8) | kEmpty;
-  TNode<Int32T> empty32 = Int32Constant(kEmpty32);
-  BuildFastLoop<IntPtrT>(
-      ctrl_table_start_ptr, ctrl_table_end_ptr,
-      [=, this](TNode<IntPtrT> current) {
-        UnsafeStoreNoWriteBarrier(MachineRepresentation::kWord32, current,
-                                  empty32);
-      },
-      sizeof(uint32_t), kLoopUnrolling, IndexAdvanceMode::kPost);
-
-  Comment("Initialize the data table.");
-
-  TNode<IntPtrT> data_table_start_offset_minus_tag =
-      SwissNameDictionaryDataTableStartOffsetMT();
-  TNode<IntPtrT> data_table_ptr =
-      IntPtrAdd(table_address_with_tag, data_table_start_offset_minus_tag);
-  TNode<IntPtrT> data_table_size = IntPtrMul(
-      IntPtrConstant(SwissNameDictionary::kDataTableEntryCount * kTaggedSize),
-      capacity);
-
-  StoreFieldsNoWriteBarrier(data_table_ptr,
-                            IntPtrAdd(data_table_ptr, data_table_size),
-                            TheHoleConstant());
-
-  Comment("AllocateSwissNameDictionaryWithCapacity ]");
-
-  return table;
-}
-
-TNode<SwissNameDictionary> CodeStubAssembler::CopySwissNameDictionary(
-    TNode<SwissNameDictionary> original) {
-  Comment("[ CopySwissNameDictionary");
-
-  TNode<IntPtrT> capacity =
-      Signed(ChangeUint32ToWord(LoadSwissNameDictionaryCapacity(original)));
-
-  // We must allocate the ByteArray first. Otherwise, allocating the ByteArray
-  // may trigger GC, which may try to verify the un-initialized
-  // SwissNameDictionary.
-  Comment("Meta table allocation.");
-  TNode<IntPtrT> meta_table_payload_size =
-      SwissNameDictionaryMetaTableSizeFor(capacity);
-
-  TNode<ByteArray> meta_table =
-      AllocateNonEmptyByteArray(Unsigned(meta_table_payload_size));
-
-  Comment("SwissNameDictionary allocation.");
-  TNode<IntPtrT> total_size = SwissNameDictionarySizeFor(capacity);
-
-  TNode<SwissNameDictionary> table =
-      UncheckedCast<SwissNameDictionary>(Allocate(total_size));
-
-  StoreMapNoWriteBarrier(table, RootIndex::kSwissNameDictionaryMap);
-
-  Comment("Copy the hash and capacity.");
-
-  StoreSwissNameDictionaryHash(table, LoadSwissNameDictionaryHash(original));
-  StoreSwissNameDictionaryCapacity(table, TruncateIntPtrToInt32(capacity));
-  StoreSwissNameDictionaryMetaTable(table, meta_table);
-  // Not setting up number of (deleted elements), copying whole meta table
-  // instead.
-
-  TNode<ExternalReference> memcpy =
-      ExternalConstant(ExternalReference::libc_memcpy_function());
-
-  TNode<IntPtrT> old_table_address_with_tag = BitcastTaggedToWord(original);
-  TNode<IntPtrT> new_table_address_with_tag = BitcastTaggedToWord(table);
-
-  TNode<IntPtrT> ctrl_table_start_offset_minus_tag =
-      SwissNameDictionaryCtrlTableStartOffsetMT(capacity);
-
-  TNode<IntPtrT> ctrl_table_size_bytes =
-      IntPtrAdd(capacity, IntPtrConstant(SwissNameDictionary::kGroupWidth));
-
-  Comment("Copy the ctrl table.");
-  {
-    TNode<IntPtrT> old_ctrl_table_start_ptr = IntPtrAdd(
-        old_table_address_with_tag, ctrl_table_start_offset_minus_tag);
-    TNode<IntPtrT> new_ctrl_table_start_ptr = IntPtrAdd(
-        new_table_address_with_tag, ctrl_table_start_offset_minus_tag);
-
-    CallCFunction(
-        memcpy, MachineType::Pointer(),
-        std::make_pair(MachineType::Pointer(), new_ctrl_table_start_ptr),
-        std::make_pair(MachineType::Pointer(), old_ctrl_table_start_ptr),
-        std::make_pair(MachineType::UintPtr(), ctrl_table_size_bytes));
-  }
-
-  Comment("Copy the data table.");
-  {
-    TNode<IntPtrT> start_offset =
-        IntPtrConstant(SwissNameDictionary::DataTableStartOffset());
-    TNode<IntPtrT> data_table_size = IntPtrMul(
-        IntPtrConstant(SwissNameDictionary::kDataTableEntryCount * kTaggedSize),
-        capacity);
-
-    BuildFastLoop<IntPtrT>(
-        start_offset, IntPtrAdd(start_offset, data_table_size),
-        [=, this](TNode<IntPtrT> offset) {
-          TNode<Object> table_field = LoadObjectField(original, offset);
-          StoreObjectField(table, offset, table_field);
-        },
-        kTaggedSize, kLoopUnrolling, IndexAdvanceMode::kPost);
-  }
-
-  Comment("Copy the meta table");
-  {
-    TNode<IntPtrT> old_meta_table_address_with_tag =
-        BitcastTaggedToWord(LoadSwissNameDictionaryMetaTable(original));
-    TNode<IntPtrT> new_meta_table_address_with_tag =
-        BitcastTaggedToWord(meta_table);
-
-    TNode<IntPtrT> meta_table_size =
-        SwissNameDictionaryMetaTableSizeFor(capacity);
-
-    TNode<IntPtrT> old_data_start = IntPtrAdd(
-        old_meta_table_address_with_tag,
-        IntPtrConstant(OFFSET_OF_DATA_START(ByteArray) - kHeapObjectTag));
-    TNode<IntPtrT> new_data_start = IntPtrAdd(
-        new_meta_table_address_with_tag,
-        IntPtrConstant(OFFSET_OF_DATA_START(ByteArray) - kHeapObjectTag));
-
-    CallCFunction(memcpy, MachineType::Pointer(),
-                  std::make_pair(MachineType::Pointer(), new_data_start),
-                  std::make_pair(MachineType::Pointer(), old_data_start),
-                  std::make_pair(MachineType::UintPtr(), meta_table_size));
-  }
-
-  Comment("Copy the PropertyDetails table");
-  {
-    TNode<IntPtrT> property_details_start_offset_minus_tag =
-        SwissNameDictionaryOffsetIntoPropertyDetailsTableMT(table, capacity,
-                                                            IntPtrConstant(0));
-
-    // Offset to property details entry
-    TVARIABLE(IntPtrT, details_table_offset_minus_tag,
-              property_details_start_offset_minus_tag);
-
-    TNode<IntPtrT> start = ctrl_table_start_offset_minus_tag;
-
-    VariableList in_loop_variables({&details_table_offset_minus_tag}, zone());
-    BuildFastLoop<IntPtrT>(
-        in_loop_variables, start, IntPtrAdd(start, ctrl_table_size_bytes),
-        [&](TNode<IntPtrT> ctrl_table_offset) {
-          TNode<Uint8T> ctrl = Load<Uint8T>(original, ctrl_table_offset);
-
-          // TODO(v8:11330) Entries in the PropertyDetails table may be
-          // uninitialized if the corresponding buckets in the data/ctrl table
-          // are empty. Therefore, to avoid accessing un-initialized memory
-          // here, we need to check the ctrl table to determine whether we
-          // should copy a certain PropertyDetails entry or not.
-          // TODO(v8:11330) If this function becomes performance-critical, we
-          // may consider always initializing the PropertyDetails table entirely
-          // during allocation, to avoid the branching during copying.
-          Label done(this);
-          // |kNotFullMask| catches kEmpty and kDeleted, both of which indicate
-          // entries that we don't want to copy the PropertyDetails for.
-          GotoIf(IsSetWord32(ctrl, swiss_table::kNotFullMask), &done);
-
-          TNode<Uint8T> details =
-              Load<Uint8T>(original, details_table_offset_minus_tag.value());
-
-          StoreToObject(MachineRepresentation::kWord8, table,
-                        details_table_offset_minus_tag.value(), details,
-                        StoreToObjectWriteBarrier::kNone);
-          Goto(&done);
-          BIND(&done);
-
-          details_table_offset_minus_tag =
-              IntPtrAdd(details_table_offset_minus_tag.value(),
-                        IntPtrConstant(kOneByteSize));
-        },
-        kOneByteSize, kNoLoopUnrolling, IndexAdvanceMode::kPost);
-  }
-
-  Comment("CopySwissNameDictionary ]");
-
-  return table;
-}
-
-TNode<IntPtrT> CodeStubAssembler::SwissNameDictionaryOffsetIntoDataTableMT(
-    TNode<SwissNameDictionary> dict, TNode<IntPtrT> index, int field_index) {
-  TNode<IntPtrT> data_table_start = SwissNameDictionaryDataTableStartOffsetMT();
-
-  TNode<IntPtrT> offset_within_data_table = IntPtrMul(
-      index,
-      IntPtrConstant(SwissNameDictionary::kDataTableEntryCount * kTaggedSize));
-
-  if (field_index != 0) {
-    offset_within_data_table = IntPtrAdd(
-        offset_within_data_table, IntPtrConstant(field_index * kTaggedSize));
-  }
-
-  return IntPtrAdd(data_table_start, offset_within_data_table);
-}
-
-TNode<IntPtrT>
-CodeStubAssembler::SwissNameDictionaryOffsetIntoPropertyDetailsTableMT(
-    TNode<SwissNameDictionary> dict, TNode<IntPtrT> capacity,
-    TNode<IntPtrT> index) {
-  CSA_DCHECK(this,
-             WordEqual(capacity, ChangeUint32ToWord(
-                                     LoadSwissNameDictionaryCapacity(dict))));
-
-  TNode<IntPtrT> data_table_start = SwissNameDictionaryDataTableStartOffsetMT();
-
-  TNode<IntPtrT> gw = IntPtrConstant(SwissNameDictionary::kGroupWidth);
-  TNode<IntPtrT> data_and_ctrl_table_size = IntPtrAdd(
-      IntPtrMul(capacity,
-                IntPtrConstant(kOneByteSize +
-                               SwissNameDictionary::kDataTableEntryCount *
-                                   kTaggedSize)),
-      gw);
-
-  TNode<IntPtrT> property_details_table_start =
-      IntPtrAdd(data_table_start, data_and_ctrl_table_size);
-
-  TNode<IntPtrT> offset_within_details_table = index;
-  return IntPtrAdd(property_details_table_start, offset_within_details_table);
-}
-
-void CodeStubAssembler::StoreSwissNameDictionaryCapacity(
-    TNode<SwissNameDictionary> table, TNode<Int32T> capacity) {
-  StoreObjectFieldNoWriteBarrier<Word32T>(
-      table, SwissNameDictionary::CapacityOffset(), capacity);
-}
-
-TNode<Name> CodeStubAssembler::LoadSwissNameDictionaryKey(
-    TNode<SwissNameDictionary> dict, TNode<IntPtrT> entry) {
-  TNode<IntPtrT> offset_minus_tag = SwissNameDictionaryOffsetIntoDataTableMT(
-      dict, entry, SwissNameDictionary::kDataTableKeyEntryIndex);
-
-  // TODO(v8:11330) Consider using LoadObjectField here.
-  return CAST(Load<Object>(dict, offset_minus_tag));
-}
-
-TNode<Uint8T> CodeStubAssembler::LoadSwissNameDictionaryPropertyDetails(
-    TNode<SwissNameDictionary> table, TNode<IntPtrT> capacity,
-    TNode<IntPtrT> entry) {
-  TNode<IntPtrT> offset_minus_tag =
-      SwissNameDictionaryOffsetIntoPropertyDetailsTableMT(table, capacity,
-                                                          entry);
-  // TODO(v8:11330) Consider using LoadObjectField here.
-  return Load<Uint8T>(table, offset_minus_tag);
-}
-
-void CodeStubAssembler::StoreSwissNameDictionaryPropertyDetails(
-    TNode<SwissNameDictionary> table, TNode<IntPtrT> capacity,
-    TNode<IntPtrT> entry, TNode<Uint8T> details) {
-  TNode<IntPtrT> offset_minus_tag =
-      SwissNameDictionaryOffsetIntoPropertyDetailsTableMT(table, capacity,
-                                                          entry);
-
-  // TODO(v8:11330) Consider using StoreObjectField here.
-  StoreToObject(MachineRepresentation::kWord8, table, offset_minus_tag, details,
-                StoreToObjectWriteBarrier::kNone);
-}
-
-void CodeStubAssembler::StoreSwissNameDictionaryKeyAndValue(
-    TNode<SwissNameDictionary> dict, TNode<IntPtrT> entry, TNode<Object> key,
-    TNode<Object> value) {
-  static_assert(SwissNameDictionary::kDataTableKeyEntryIndex == 0);
-  static_assert(SwissNameDictionary::kDataTableValueEntryIndex == 1);
-
-  // TODO(v8:11330) Consider using StoreObjectField here.
-  TNode<IntPtrT> key_offset_minus_tag =
-      SwissNameDictionaryOffsetIntoDataTableMT(
-          dict, entry, SwissNameDictionary::kDataTableKeyEntryIndex);
-  StoreToObject(MachineRepresentation::kTagged, dict, key_offset_minus_tag, key,
-                StoreToObjectWriteBarrier::kFull);
-
-  TNode<IntPtrT> value_offset_minus_tag =
-      IntPtrAdd(key_offset_minus_tag, IntPtrConstant(kTaggedSize));
-  StoreToObject(MachineRepresentation::kTagged, dict, value_offset_minus_tag,
-                value, StoreToObjectWriteBarrier::kFull);
-}
-
-TNode<Uint64T> CodeStubAssembler::LoadSwissNameDictionaryCtrlTableGroup(
-    TNode<IntPtrT> address) {
-  TNode<RawPtrT> ptr = ReinterpretCast<RawPtrT>(address);
-  TNode<Uint64T> data = UnalignedLoad<Uint64T>(ptr, IntPtrConstant(0));
-
-#ifdef V8_TARGET_LITTLE_ENDIAN
-  return data;
-#else
-  // Reverse byte order.
-  // TODO(v8:11330) Doing this without using dedicated instructions (which we
-  // don't have access to here) will destroy any performance benefit Swiss
-  // Tables have. So we just support this so that we don't have to disable the
-  // test suite for SwissNameDictionary on big endian platforms.
-
-  TNode<Uint64T> result = Uint64Constant(0);
-  constexpr int count = sizeof(uint64_t);
-  for (int i = 0; i < count; ++i) {
-    int src_offset = i * 8;
-    int dest_offset = (count - i - 1) * 8;
-
-    TNode<Uint64T> mask = Uint64Constant(0xffULL << src_offset);
-    TNode<Uint64T> src_data = Word64And(data, mask);
-
-    TNode<Uint64T> shifted =
-        src_offset < dest_offset
-            ? Word64Shl(src_data, Uint64Constant(dest_offset - src_offset))
-            : Word64Shr(src_data, Uint64Constant(src_offset - dest_offset));
-    result = Unsigned(Word64Or(result, shifted));
-  }
-  return result;
-#endif
-}
-
-void CodeStubAssembler::SwissNameDictionarySetCtrl(
-    TNode<SwissNameDictionary> table, TNode<IntPtrT> capacity,
-    TNode<IntPtrT> entry, TNode<Uint8T> ctrl) {
-  CSA_DCHECK(this,
-             WordEqual(capacity, ChangeUint32ToWord(
-                                     LoadSwissNameDictionaryCapacity(table))));
-  CSA_DCHECK(this, UintPtrLessThan(entry, capacity));
-
-  TNode<IntPtrT> one = IntPtrConstant(1);
-  TNode<IntPtrT> offset = SwissNameDictionaryCtrlTableStartOffsetMT(capacity);
-
-  TNode<IntPtrT> offset_entry = IntPtrAdd(offset, entry);
-  StoreToObject(MachineRepresentation::kWord8, table, offset_entry, ctrl,
-                StoreToObjectWriteBarrier::kNone);
-
-  TNode<IntPtrT> mask = IntPtrSub(capacity, one);
-  TNode<IntPtrT> group_width = IntPtrConstant(SwissNameDictionary::kGroupWidth);
-
-  // See SwissNameDictionary::SetCtrl for description of what's going on here.
-
-  // ((entry - Group::kWidth) & mask) + 1
-  TNode<IntPtrT> copy_entry_lhs =
-      IntPtrAdd(WordAnd(IntPtrSub(entry, group_width), mask), one);
-  // ((Group::kWidth - 1) & mask)
-  TNode<IntPtrT> copy_entry_rhs = WordAnd(IntPtrSub(group_width, one), mask);
-  TNode<IntPtrT> copy_entry = IntPtrAdd(copy_entry_lhs, copy_entry_rhs);
-  TNode<IntPtrT> offset_copy_entry = IntPtrAdd(offset, copy_entry);
-
-  // |entry| < |kGroupWidth| implies |copy_entry| == |capacity| + |entry|
-  CSA_DCHECK(this, Word32Or(UintPtrGreaterThanOrEqual(entry, group_width),
-                            WordEqual(copy_entry, IntPtrAdd(capacity, entry))));
-
-  // |entry| >= |kGroupWidth| implies |copy_entry| == |entry|
-  CSA_DCHECK(this, Word32Or(UintPtrLessThan(entry, group_width),
-                            WordEqual(copy_entry, entry)));
-
-  // TODO(v8:11330): consider using StoreObjectFieldNoWriteBarrier here.
-  StoreToObject(MachineRepresentation::kWord8, table, offset_copy_entry, ctrl,
-                StoreToObjectWriteBarrier::kNone);
-}
-
-void CodeStubAssembler::SwissNameDictionaryFindEntry(
-    TNode<SwissNameDictionary> table, TNode<Name> key, Label* found,
-    TVariable<IntPtrT>* var_found_entry, Label* not_found) {
-  if (SwissNameDictionary::kUseSIMD) {
-    SwissNameDictionaryFindEntrySIMD(table, key, found, var_found_entry,
-                                     not_found);
-  } else {
-    SwissNameDictionaryFindEntryPortable(table, key, found, var_found_entry,
-                                         not_found);
-  }
-}
-
-void CodeStubAssembler::SwissNameDictionaryAdd(TNode<SwissNameDictionary> table,
-                                               TNode<Name> key,
-                                               TNode<Object> value,
-                                               TNode<Uint8T> property_details,
-                                               Label* needs_resize) {
-  if (SwissNameDictionary::kUseSIMD) {
-    SwissNameDictionaryAddSIMD(table, key, value, property_details,
-                               needs_resize);
-  } else {
-    SwissNameDictionaryAddPortable(table, key, value, property_details,
-                                   needs_resize);
   }
 }
 

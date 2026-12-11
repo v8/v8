@@ -72,7 +72,6 @@
 #include "src/objects/prototype-info.h"
 #include "src/objects/prototype.h"
 #include "src/objects/shared-function-info.h"
-#include "src/objects/swiss-name-dictionary-inl.h"
 #include "src/objects/tagged.h"
 #include "src/objects/transitions.h"
 #include "src/strings/string-builder-inl.h"
@@ -665,9 +664,6 @@ Maybe<bool> JSReceiver::SetOrCopyDataProperties(
         source_length = Cast<JSGlobalObject>(*from)
                             ->global_dictionary(kAcquireLoad)
                             ->NumberOfEnumerableProperties();
-      } else if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-        source_length =
-            from->property_dictionary_swiss()->NumberOfEnumerableProperties();
       } else {
         source_length =
             from->property_dictionary()->NumberOfEnumerableProperties();
@@ -1065,8 +1061,7 @@ Tagged<JSReceiver::PropertiesOrHash> SetHashAndUpdateProperties(
   ReadOnlyRoots roots = GetReadOnlyRoots();
   if (properties == roots.empty_fixed_array() ||
       properties == roots.empty_property_array() ||
-      properties == roots.empty_property_dictionary() ||
-      properties == roots.empty_swiss_property_dictionary()) {
+      properties == roots.empty_property_dictionary()) {
     return Smi::FromInt(hash);
   }
 
@@ -1081,8 +1076,8 @@ Tagged<JSReceiver::PropertiesOrHash> SetHashAndUpdateProperties(
     return properties;
   }
 
-  DCHECK(IsPropertyDictionary(properties));
-  Cast<PropertyDictionary>(properties)->SetHash(hash);
+  DCHECK(IsNameDictionary(properties));
+  Cast<NameDictionary>(properties)->SetHash(hash);
 
   return properties;
 }
@@ -1107,8 +1102,8 @@ int GetIdentityHashHelper(Tagged<JSReceiver> object) {
     return Cast<PropertyArray>(properties_object)->Hash();
   }
 
-  if (IsPropertyDictionary(properties_object)) {
-    return Cast<PropertyDictionary>(properties_object)->Hash();
+  if (IsNameDictionary(properties_object)) {
+    return Cast<NameDictionary>(properties_object)->Hash();
   }
 
   if (IsGlobalDictionary(properties_object)) {
@@ -1118,8 +1113,7 @@ int GetIdentityHashHelper(Tagged<JSReceiver> object) {
 #ifdef DEBUG
   ReadOnlyRoots roots = GetReadOnlyRoots();
   DCHECK(properties_object == roots.empty_fixed_array() ||
-         properties_object == roots.empty_property_dictionary() ||
-         properties_object == roots.empty_swiss_property_dictionary());
+         properties_object == roots.empty_property_dictionary());
 #endif
 
   return PropertyArray::kNoHashSentinel;
@@ -1215,19 +1209,11 @@ void JSReceiver::DeleteNormalizedProperty(DirectHandle<JSReceiver> object,
     PropertyCell::InvalidateCachedPropertyIfNeeded(
         isolate, new_dictionary, original_details, original_value);
   } else {
-    if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-      DirectHandle<SwissNameDictionary> dictionary(
-          object->property_dictionary_swiss(), isolate);
+    DirectHandle<NameDictionary> dictionary(object->property_dictionary(),
+                                            isolate);
 
-      dictionary = SwissNameDictionary::DeleteEntry(isolate, dictionary, entry);
-      object->SetProperties(*dictionary);
-    } else {
-      DirectHandle<NameDictionary> dictionary(object->property_dictionary(),
-                                              isolate);
-
-      dictionary = NameDictionary::DeleteEntry(isolate, dictionary, entry);
-      object->SetProperties(*dictionary);
-    }
+    dictionary = NameDictionary::DeleteEntry(isolate, dictionary, entry);
+    object->SetProperties(*dictionary);
   }
   if (object->map()->is_prototype_map()) {
     // Invalidate prototype validity cell as this may invalidate transitioning
@@ -3135,42 +3121,25 @@ Maybe<bool> JSObject::SetNormalizedProperty(DirectHandle<JSObject> object,
       DCHECK_EQ(dictionary->CellAt(entry)->value(), *value);
     }
   } else {
-    if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-      DirectHandle<SwissNameDictionary> dictionary(
-          object->property_dictionary_swiss(), isolate);
-      InternalIndex entry = dictionary->FindEntry(isolate, *name);
-      if (entry.is_not_found()) {
-        DCHECK_IMPLIES(object->map()->is_prototype_map(),
-                       !object->map()->IsPrototypeValidityCellValid());
-        dictionary =
-            SwissNameDictionary::Add(isolate, dictionary, name, value, details);
-        object->SetProperties(*dictionary);
-      } else {
-        dictionary->ValueAtPut(entry, *value);
-        dictionary->DetailsAtPut(entry, details);
-      }
+    DirectHandle<NameDictionary> dictionary(object->property_dictionary(),
+                                            isolate);
+    InternalIndex entry = dictionary->FindEntry(isolate, name);
+    if (entry.is_not_found()) {
+      DCHECK_IMPLIES(object->map()->is_prototype_map(),
+                     !object->map()->IsPrototypeValidityCellValid());
+      ASSIGN_RETURN_ON_EXCEPTION(
+          isolate, dictionary,
+          NameDictionary::Add(isolate, dictionary, name, value, details));
+      object->SetProperties(*dictionary);
     } else {
-      DirectHandle<NameDictionary> dictionary(object->property_dictionary(),
-                                              isolate);
-      InternalIndex entry = dictionary->FindEntry(isolate, name);
-      if (entry.is_not_found()) {
-        DCHECK_IMPLIES(object->map()->is_prototype_map(),
-                       !object->map()->IsPrototypeValidityCellValid());
-        ASSIGN_RETURN_ON_EXCEPTION(
-            isolate, dictionary,
-            NameDictionary::Add(isolate, dictionary, name, value, details));
-        object->SetProperties(*dictionary);
-      } else {
-        PropertyDetails original_details = dictionary->DetailsAt(entry);
-        int enumeration_index = original_details.dictionary_index();
-        DCHECK_GT(enumeration_index, 0);
-        details = details.set_index(enumeration_index);
-        dictionary->SetEntry(entry, *name, *value, details);
-      }
-      // TODO(pthier): Add flags to swiss dictionaries.
-      if (name->IsInteresting(isolate)) {
-        dictionary->set_may_have_interesting_properties(true);
-      }
+      PropertyDetails original_details = dictionary->DetailsAt(entry);
+      int enumeration_index = original_details.dictionary_index();
+      DCHECK_GT(enumeration_index, 0);
+      details = details.set_index(enumeration_index);
+      dictionary->SetEntry(entry, *name, *value, details);
+    }
+    if (name->IsInteresting(isolate)) {
+      dictionary->set_may_have_interesting_properties(true);
     }
   }
   return Just(true);
@@ -3694,17 +3663,12 @@ void MigrateFastToSlow(Isolate* isolate, DirectHandle<JSObject> object,
     property_count += expected_additional_properties;
   } else {
     // Make space for two more properties.
-    constexpr int initial_capacity = PropertyDictionary::kInitialCapacity;
+    constexpr int initial_capacity = NameDictionary::kInitialCapacity;
     property_count += initial_capacity;
   }
 
-  DirectHandle<NameDictionary> dictionary;
-  DirectHandle<SwissNameDictionary> ord_dictionary;
-  if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-    ord_dictionary = isolate->factory()->NewSwissNameDictionary(property_count);
-  } else {
-    dictionary = isolate->factory()->NewNameDictionary(property_count);
-  }
+  DirectHandle<NameDictionary> dictionary =
+      isolate->factory()->NewNameDictionary(property_count);
 
   DirectHandle<DescriptorArray> descs(map->instance_descriptors(), isolate);
   for (InternalIndex i : InternalIndex::Range(real_size)) {
@@ -3742,22 +3706,14 @@ void MigrateFastToSlow(Isolate* isolate, DirectHandle<JSObject> object,
                                       : PropertyConstness::kMutable;
     PropertyDetails d(details.kind(), details.attributes(), constness);
 
-    if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-      ord_dictionary =
-          SwissNameDictionary::Add(isolate, ord_dictionary, key, value, d);
-    } else {
-      dictionary = NameDictionary::Add(isolate, dictionary, key, value, d)
-                       .ToHandleChecked();
-    }
+    dictionary = NameDictionary::Add(isolate, dictionary, key, value, d)
+                     .ToHandleChecked();
   }
 
-  if constexpr (!V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-    // Copy the next enumeration index from instance descriptor.
-    dictionary->set_next_enumeration_index(real_size + 1);
-    // TODO(pthier): Add flags to swiss dictionaries.
-    dictionary->set_may_have_interesting_properties(
-        map->may_have_interesting_properties());
-  }
+  // Copy the next enumeration index from instance descriptor.
+  dictionary->set_next_enumeration_index(real_size + 1);
+  dictionary->set_may_have_interesting_properties(
+      map->may_have_interesting_properties());
 
   // From here on we cannot fail and we shouldn't GC anymore.
   DisallowGarbageCollection no_gc;
@@ -3779,11 +3735,7 @@ void MigrateFastToSlow(Isolate* isolate, DirectHandle<JSObject> object,
   // the left-over space to avoid races with the sweeper thread.
   object->set_map(isolate, *new_map, kReleaseStore);
 
-  if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-    object->SetProperties(*ord_dictionary);
-  } else {
-    object->SetProperties(*dictionary);
-  }
+  object->SetProperties(*dictionary);
 
   // Ensure that in-object space of slow-mode object does not contain random
   // garbage.
@@ -4274,51 +4226,25 @@ void JSObject::MigrateSlowToFast(DirectHandle<JSObject> object,
   DCHECK(!IsJSGlobalObject(*object));
   Factory* factory = isolate->factory();
 
-  DirectHandle<NameDictionary> dictionary;
-  DirectHandle<SwissNameDictionary> swiss_dictionary;
-  int number_of_elements;
-  if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-    swiss_dictionary =
-        direct_handle(object->property_dictionary_swiss(), isolate);
-    number_of_elements = swiss_dictionary->NumberOfElements();
-  } else {
-    dictionary = direct_handle(object->property_dictionary(), isolate);
-    number_of_elements = dictionary->NumberOfElements();
-  }
+  DirectHandle<NameDictionary> dictionary(object->property_dictionary(),
+                                          isolate);
+  int number_of_elements = dictionary->NumberOfElements();
 
   // Make sure we preserve dictionary representation if there are too many
   // descriptors.
   if (number_of_elements > kMaxNumberOfDescriptors) return;
 
-  DirectHandle<FixedArray> iteration_order;
-  int iteration_length;
-  if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-    // |iteration_order| remains empty handle, we don't need it.
-    iteration_length = swiss_dictionary->UsedCapacity();
-  } else {
-    iteration_order = NameDictionary::IterationIndices(isolate, dictionary);
-    iteration_length = dictionary->NumberOfElements();
-  }
+  DirectHandle<FixedArray> iteration_order =
+      NameDictionary::IterationIndices(isolate, dictionary);
 
   int number_of_fields = 0;
 
   // Compute the length of the instance descriptor.
   ReadOnlyRoots roots(isolate);
-  for (int i = 0; i < iteration_length; i++) {
-    PropertyKind kind;
-    if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-      InternalIndex index(swiss_dictionary->EntryForEnumerationIndex(i));
-      Tagged<Object> key = swiss_dictionary->KeyAt(index);
-      if (!SwissNameDictionary::IsKey(roots, key)) {
-        // Ignore deleted entries.
-        continue;
-      }
-      kind = swiss_dictionary->DetailsAt(index).kind();
-    } else {
-      InternalIndex index(Smi::ToInt(iteration_order->get(i)));
-      DCHECK(dictionary->IsKey(roots, dictionary->KeyAt(index)));
-      kind = dictionary->DetailsAt(index).kind();
-    }
+  for (int i = 0; i < number_of_elements; i++) {
+    InternalIndex index(Smi::ToInt(iteration_order->get(i)));
+    DCHECK(dictionary->IsKey(roots, dictionary->KeyAt(index)));
+    PropertyKind kind = dictionary->DetailsAt(index).kind();
 
     if (kind == PropertyKind::kData) {
       number_of_fields += 1;
@@ -4378,28 +4304,11 @@ void JSObject::MigrateSlowToFast(DirectHandle<JSObject> object,
   FieldStorageLocation field_storage = FieldStorageLocation::First(
       new_map->GetInObjectPropertiesStartInWords(), instance_size_in_words);
   int descriptor_index = 0;
-  for (int i = 0; i < iteration_length; i++) {
-    Tagged<Name> k;
-    Tagged<Object> value;
-    PropertyDetails details = PropertyDetails::Empty();
-
-    if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-      InternalIndex index(swiss_dictionary->EntryForEnumerationIndex(i));
-      Tagged<Object> key_obj = swiss_dictionary->KeyAt(index);
-      if (!SwissNameDictionary::IsKey(roots, key_obj)) {
-        continue;
-      }
-      k = Cast<Name>(key_obj);
-
-      value = swiss_dictionary->ValueAt(index);
-      details = swiss_dictionary->DetailsAt(index);
-    } else {
-      InternalIndex index(Smi::ToInt(iteration_order->get(i)));
-      k = dictionary->NameAt(index);
-
-      value = dictionary->ValueAt(index);
-      details = dictionary->DetailsAt(index);
-    }
+  for (int i = 0; i < number_of_elements; i++) {
+    InternalIndex index(Smi::ToInt(iteration_order->get(i)));
+    Tagged<Name> k = dictionary->NameAt(index);
+    Tagged<Object> value = dictionary->ValueAt(index);
+    PropertyDetails details = dictionary->DetailsAt(index);
 
     // Dictionary keys are internalized upon insertion.
     // TODO(jkummerow): Turn this into a DCHECK if it's not hit in the wild.
@@ -4648,13 +4557,8 @@ bool TestPropertiesIntegrityLevel(Tagged<JSObject> object,
     return TestFastPropertiesIntegrityLevel(object->map(), level);
   }
 
-  if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-    return TestDictionaryPropertiesIntegrityLevel(
-        object->property_dictionary_swiss(), GetReadOnlyRoots(), level);
-  } else {
-    return TestDictionaryPropertiesIntegrityLevel(object->property_dictionary(),
-                                                  GetReadOnlyRoots(), level);
-  }
+  return TestDictionaryPropertiesIntegrityLevel(object->property_dictionary(),
+                                                GetReadOnlyRoots(), level);
 }
 
 bool TestElementsIntegrityLevel(Isolate* isolate, Tagged<JSObject> object,
@@ -4968,11 +4872,6 @@ Maybe<bool> JSObject::PreventExtensionsWithTransition(
             isolate);
         JSObject::ApplyAttributesToDictionary(isolate, roots, dictionary,
                                               attrs);
-      } else if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-        DirectHandle<SwissNameDictionary> dictionary(
-            object->property_dictionary_swiss(), isolate);
-        JSObject::ApplyAttributesToDictionary(isolate, roots, dictionary,
-                                              attrs);
       } else {
         DirectHandle<NameDictionary> dictionary(object->property_dictionary(),
                                                 isolate);
@@ -5038,13 +4937,8 @@ Handle<Object> JSObject::DictionaryPropertyAt(Isolate* isolate,
                                               DirectHandle<JSObject> object,
                                               InternalIndex dict_index) {
   DCHECK_EQ(base::ThreadId::Current(), isolate->thread_id());
-  if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-    Tagged<SwissNameDictionary> dict = object->property_dictionary_swiss();
-    return handle(dict->ValueAt(dict_index), isolate);
-  } else {
-    Tagged<NameDictionary> dict = object->property_dictionary();
-    return handle(dict->ValueAt(dict_index), isolate);
-  }
+  Tagged<NameDictionary> dict = object->property_dictionary();
+  return handle(dict->ValueAt(dict_index), isolate);
 }
 
 // static
@@ -5055,9 +4949,9 @@ std::optional<Tagged<Object>> JSObject::DictionaryPropertyAt(
   if (!IsHeapObject(backing_store)) return {};
   if (heap->IsPendingAllocation(Cast<HeapObject>(backing_store))) return {};
 
-  if (!IsPropertyDictionary(backing_store)) return {};
+  if (!IsNameDictionary(backing_store)) return {};
   std::optional<Tagged<Object>> maybe_obj =
-      Cast<PropertyDictionary>(backing_store)->TryValueAt(dict_index);
+      Cast<NameDictionary>(backing_store)->TryValueAt(dict_index);
 
   if (!maybe_obj) return {};
   return maybe_obj.value();
@@ -5269,9 +5163,6 @@ Tagged<Object> JSObject::SlowReverseLookup(Tagged<Object> value) {
     return Cast<JSGlobalObject>(this)
         ->global_dictionary(kAcquireLoad)
         ->SlowReverseLookup(value);
-  } else if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-    return property_dictionary_swiss()->SlowReverseLookup(Isolate::Current(),
-                                                          value);
   } else {
     return property_dictionary()->SlowReverseLookup(value);
   }
@@ -5396,20 +5287,14 @@ void JSObject::OptimizeAsPrototype(DirectHandle<JSObject> object,
       ReadOnlyRoots roots(isolate);
       DisallowHeapAllocation no_gc;
 
-      auto make_constant = [&](auto dict) {
-        for (InternalIndex index : dict->IterateEntries()) {
-          Tagged<Object> k;
-          if (!dict->ToKey(roots, index, &k)) continue;
+      Tagged<NameDictionary> dict = object->property_dictionary();
+      for (InternalIndex index : dict->IterateEntries()) {
+        Tagged<Object> k;
+        if (!dict->ToKey(roots, index, &k)) continue;
 
-          PropertyDetails details = dict->DetailsAt(index);
-          details = details.CopyWithConstness(PropertyConstness::kConst);
-          dict->DetailsAtPut(index, details);
-        }
-      };
-      if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-        make_constant(object->property_dictionary_swiss());
-      } else {
-        make_constant(object->property_dictionary());
+        PropertyDetails details = dict->DetailsAt(index);
+        details = details.CopyWithConstness(PropertyConstness::kConst);
+        dict->DetailsAtPut(index, details);
       }
     }
   }

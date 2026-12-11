@@ -116,8 +116,8 @@ JSObject Memory Layout
 +----------------------------------------------------+  offset 0
 | map_          (TaggedMember<Map>)                  |
 +----------------------------------------------------+  offset kTaggedSize
-| properties_or_hash_ (PropertyArray | SwissNameDict |
-|                      | NameDictionary | Smi hash)  |
+| properties_or_hash_ (PropertyArray | NameDictionary|
+|                      | GlobalDictionary | Smi hash)|
 +----------------------------------------------------+  offset 2 * kTaggedSize
 | elements_     (FixedArrayBase: FixedArray |        |
 |                FixedDoubleArray | NumberDictionary)|
@@ -136,7 +136,7 @@ JSObject Memory Layout
    * **Map Transitions & `MapUpdater` (`src/objects/map-updater.h`)**: Adding a property transitions the `JSObject`'s `Map` along the **Transition Tree** (`transitions_or_prototype_info_`), sharing `DescriptorArray` prefixes across sibling/child maps as long as descriptor additions remain linear. When an existing property's attributes, constness, or field `Representation` / `FieldType` must be generalized in place (or when migrating an instance of a deprecated map), **`MapUpdater`** walks back to the root map and replays the transition tree forward with the generalized descriptors, deprecating outdated intermediate maps (`IsDeprecatedBit`) and setting `IsMigrationTargetBit` on the canonical target map.
 2. **Dictionary Mode (`map->is_dictionary_map()`)**:
    * When an object has too many properties (`> kMaxNumberOfDescriptors`), deletes properties frequently, or undergoes non-standard shape changes, it converts to a dictionary map.
-   * `properties_or_hash_` points to a **`SwissNameDictionary`** (or **`NameDictionary`**), mapping property names directly to values and `PropertyDetails` without mutating the `Map`.
+   * `properties_or_hash_` points to a **`NameDictionary`**, mapping property names directly to values and `PropertyDetails` without mutating the `Map`.
 3. **Global Objects (`JSGlobalObject` & `GlobalDictionary`)**:
    * Global objects always use a **`GlobalDictionary`** (`src/objects/dictionary.h`) for their properties.
    * Unlike `NameDictionary` (which stores property values inline in the table), each entry in a **`GlobalDictionary` stores a `PropertyCell`** (`src/objects/property-cell.h`).

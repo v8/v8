@@ -109,8 +109,7 @@ Handle<JSObject> Factory::NewFastOrSlowJSObjectFromMap(
 }
 
 Handle<JSObject> Factory::NewFastOrSlowJSObjectFromMap(DirectHandle<Map> map) {
-  return NewFastOrSlowJSObjectFromMap(map,
-                                      PropertyDictionary::kInitialCapacity);
+  return NewFastOrSlowJSObjectFromMap(map, NameDictionary::kInitialCapacity);
 }
 
 template <ExternalPointerTag tag>

@@ -238,8 +238,6 @@ class V8_EXPORT_PRIVATE Factory : public FactoryBase<Factory> {
       int capacity = kSmallOrderedHashMapMinCapacity,
       AllocationType allocation = AllocationType::kYoung);
 
-  DirectHandle<SwissNameDictionary> CreateCanonicalEmptySwissNameDictionary();
-
   // Create a new PrototypeInfo struct.
   DirectHandle<PrototypeInfo> NewPrototypeInfo();
   DirectHandle<PrototypeSharedClosureInfo> NewPrototypeSharedClosureInfo(

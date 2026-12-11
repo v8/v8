@@ -309,16 +309,6 @@ bool BytecodeVerifier::IsAllowedRuntimeFunction(Runtime::FunctionId id) {
     case Runtime::kPatchLoadICUninitializedBaseline:
     case Runtime::kLoadIC_Miss_FromBaseline:
     case Runtime::kInstallBaselineCode:
-    case Runtime::kSwissTableAdd:
-    case Runtime::kSwissTableAllocate:
-    case Runtime::kSwissTableDelete:
-    case Runtime::kSwissTableDetailsAt:
-    case Runtime::kSwissTableElementsCount:
-    case Runtime::kSwissTableEquals:
-    case Runtime::kSwissTableFindEntry:
-    case Runtime::kSwissTableUpdate:
-    case Runtime::kSwissTableValueAt:
-    case Runtime::kSwissTableKeyAt:
     case Runtime::kDebugPrintPtr:
     case Runtime::kCopyDataPropertiesWithExcludedPropertiesOnStack:
 #if V8_ENABLE_SPARKPLUG_PLUS

@@ -2206,7 +2206,6 @@ class MachineLoweringReducer : public StringMapChecksReducer<Next> {
       V<LazyFrameState> frame_state, size_t raw_index, compiler::NameRef name,
       const FeedbackSource& feedback, bool is_super,
       LazyDeoptOnThrow lazy_deopt_on_throw) {
-    static_assert(!V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL);
     InternalIndex index(raw_index);
     Label<Object> done(this);
 

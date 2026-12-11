@@ -214,9 +214,9 @@ V8_OBJECT class ClassBoilerplate : public Struct {
   inline Tagged<Object> instance_elements_template() const;
   inline Tagged<FixedArray> instance_computed_properties() const;
 
-  template <typename IsolateT, typename Dictionary>
+  template <typename IsolateT>
   static void AddToPropertiesTemplate(IsolateT* isolate,
-                                      Handle<Dictionary> dictionary,
+                                      Handle<NameDictionary> dictionary,
                                       Handle<Name> name, int key_index,
                                       ValueKind value_kind, Tagged<Smi> value);
 

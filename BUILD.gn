@@ -423,10 +423,6 @@ declare_args() {
   # another shared library.
   v8_monolithic_for_shared_library = false
 
-  # Experimental feature that uses SwissNameDictionary instead of NameDictionary
-  # as the backing store for all dictionary mode objects.
-  v8_enable_swiss_name_dictionary = false
-
   # Add a lookup_table field to DescriptorArray.
   v8_add_descriptor_array_lookup_table = true
 
@@ -1633,9 +1629,6 @@ config("features") {
   if (v8_jitless) {
     defines += [ "V8_JITLESS" ]
   }
-  if (v8_enable_swiss_name_dictionary) {
-    defines += [ "V8_ENABLE_SWISS_NAME_DICTIONARY" ]
-  }
   assert(!v8_enable_descriptor_array_lookup_table ||
              v8_add_descriptor_array_lookup_table,
          "v8_enable_descriptor_array_lookup_table requires " +
@@ -2483,8 +2476,6 @@ torque_files = [
   "src/objects/source-text-module.tq",
   "src/objects/string.tq",
   "src/objects/struct.tq",
-  "src/objects/swiss-hash-table-helpers.tq",
-  "src/objects/swiss-name-dictionary.tq",
   "src/objects/synthetic-module.tq",
   "src/objects/template-objects.tq",
   "src/objects/templates.tq",
@@ -5057,9 +5048,6 @@ v8_header_set("v8_internal_headers") {
     "src/objects/string.h",
     "src/objects/struct-inl.h",
     "src/objects/struct.h",
-    "src/objects/swiss-hash-table-helpers.h",
-    "src/objects/swiss-name-dictionary-inl.h",
-    "src/objects/swiss-name-dictionary.h",
     "src/objects/synthetic-module-inl.h",
     "src/objects/synthetic-module.h",
     "src/objects/tagged-field-inl.h",
@@ -6804,7 +6792,6 @@ v8_cluster_source_set("v8_base_without_compiler") {
     "src/objects/string-comparator.cc",
     "src/objects/string-table.cc",
     "src/objects/string.cc",
-    "src/objects/swiss-name-dictionary.cc",
     "src/objects/symbol-table.cc",
     "src/objects/synthetic-module.cc",
     "src/objects/tagged-impl.cc",

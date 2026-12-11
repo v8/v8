@@ -2739,22 +2739,6 @@ void V8HeapExplorer::ExtractPropertyReferences(Tagged<JSObject> js_obj,
       PropertyDetails details = cell->property_details();
       SetDataOrAccessorPropertyReference(details.kind(), entry, name, value);
     }
-  } else if (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-    // SwissNameDictionary::IterateEntries creates a Handle, which should not
-    // leak out of here.
-    HandleScope scope(isolate);
-
-    Tagged<SwissNameDictionary> dictionary =
-        js_obj->property_dictionary_swiss();
-    ReadOnlyRoots roots(isolate);
-    for (InternalIndex i : dictionary->IterateEntries()) {
-      Tagged<Object> k = dictionary->KeyAt(i);
-      if (!SwissNameDictionary::IsKey(roots, k)) continue;
-      Tagged<Object> value = dictionary->ValueAt(i);
-      PropertyDetails details = dictionary->DetailsAt(i);
-      SetDataOrAccessorPropertyReference(details.kind(), entry, Cast<Name>(k),
-                                         value);
-    }
   } else {
     Tagged<NameDictionary> dictionary = js_obj->property_dictionary();
     ReadOnlyRoots roots(isolate);

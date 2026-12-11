@@ -113,7 +113,6 @@ enum InstanceType : uint16_t;
   V(SortState)                       \
   V(SourceTextModule)                \
   V(Struct)                          \
-  V(SwissNameDictionary)             \
   V(Symbol)                          \
   V(TurbofanHeapConstantType)        \
   V(TurbofanUnionType)               \

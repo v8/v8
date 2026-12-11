@@ -367,7 +367,7 @@ class ConstantInDictionaryPrototypeChainDependency final
     Tagged<HeapObject> prototype = receiver_map_.object()->prototype();
 
     enum class ValidationResult { kFoundCorrect, kFoundIncorrect, kNotFound };
-    auto try_load = [&](auto dictionary) -> ValidationResult {
+    auto try_load = [&](Tagged<NameDictionary> dictionary) -> ValidationResult {
       InternalIndex entry =
           dictionary->FindEntry(isolate, property_name_.object());
       if (entry.is_not_found()) {
@@ -417,10 +417,7 @@ class ConstantInDictionaryPrototypeChainDependency final
       // of dependency.
       CHECK(!object->HasFastProperties());
 
-      ValidationResult result =
-          V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL
-              ? try_load(object->property_dictionary_swiss())
-              : try_load(object->property_dictionary());
+      ValidationResult result = try_load(object->property_dictionary());
 
       if (result == ValidationResult::kFoundCorrect) {
         return handle(object, isolate);

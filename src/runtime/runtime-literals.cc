@@ -143,36 +143,22 @@ MaybeHandle<JSObject> JSObjectWalkVisitor<ContextObject>::StructureWalk(
         }
       }
     } else {
-      if (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-        DirectHandle<SwissNameDictionary> dict(
-            copy->property_dictionary_swiss(), isolate);
-        for (InternalIndex i : dict->IterateEntries()) {
-          Tagged<Object> raw = dict->ValueAt(i);
-          if (!IsJSObject(raw)) continue;
-          DCHECK(IsName(dict->KeyAt(i)));
-          Handle<JSObject> value(Cast<JSObject>(raw), isolate);
-          ASSIGN_RETURN_ON_EXCEPTION(isolate, value,
-                                     VisitElementOrProperty(copy, value));
-          if (copying) dict->ValueAtPut(i, *value);
-        }
-      } else {
-        // Iterate in enumeration order so traversal stays in sync with the
-        // nested AllocationSite list built by DeepWalk if a fast boilerplate is
-        // later normalized to a NameDictionary by JSObject::MigrateInstance.
-        DirectHandle<NameDictionary> dict(copy->property_dictionary(), isolate);
-        DirectHandle<FixedArray> key_indices =
-            NameDictionary::IterationIndices(isolate, dict);
-        const uint32_t key_indices_len = key_indices->length().value();
-        for (uint32_t i = 0; i < key_indices_len; i++) {
-          InternalIndex key_index(Smi::ToInt(key_indices->get(i)));
-          Tagged<Object> raw = dict->ValueAt(key_index);
-          if (!IsJSObject(raw)) continue;
-          DCHECK(IsName(dict->KeyAt(key_index)));
-          Handle<JSObject> value(Cast<JSObject>(raw), isolate);
-          ASSIGN_RETURN_ON_EXCEPTION(isolate, value,
-                                     VisitElementOrProperty(copy, value));
-          if (copying) dict->ValueAtPut(key_index, *value);
-        }
+      // Iterate in enumeration order so traversal stays in sync with the
+      // nested AllocationSite list built by DeepWalk if a fast boilerplate is
+      // later normalized to a NameDictionary by JSObject::MigrateInstance.
+      DirectHandle<NameDictionary> dict(copy->property_dictionary(), isolate);
+      DirectHandle<FixedArray> key_indices =
+          NameDictionary::IterationIndices(isolate, dict);
+      const uint32_t key_indices_len = key_indices->length().value();
+      for (uint32_t i = 0; i < key_indices_len; i++) {
+        InternalIndex key_index(Smi::ToInt(key_indices->get(i)));
+        Tagged<Object> raw = dict->ValueAt(key_index);
+        if (!IsJSObject(raw)) continue;
+        DCHECK(IsName(dict->KeyAt(key_index)));
+        Handle<JSObject> value(Cast<JSObject>(raw), isolate);
+        ASSIGN_RETURN_ON_EXCEPTION(isolate, value,
+                                   VisitElementOrProperty(copy, value));
+        if (copying) dict->ValueAtPut(key_index, *value);
       }
     }
 
@@ -988,24 +974,13 @@ static bool IsDefaultFunctionPrototype(DirectHandle<JSObject> js_proto,
   }
 
   // it has exactly one "constructor" property installed.
-  if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-    if (js_proto->property_dictionary_swiss()->NumberOfElements() != 1) {
-      return false;
-    }
-    if (js_proto->property_dictionary_swiss()
-            ->FindEntry(isolate, isolate->factory()->constructor_string())
-            .is_not_found()) {
-      return false;
-    }
-  } else {
-    if (js_proto->property_dictionary()->NumberOfElements() != 1) {
-      return false;
-    }
-    if (js_proto->property_dictionary()
-            ->FindEntry(isolate, isolate->factory()->constructor_string())
-            .is_not_found()) {
-      return false;
-    }
+  if (js_proto->property_dictionary()->NumberOfElements() != 1) {
+    return false;
+  }
+  if (js_proto->property_dictionary()
+          ->FindEntry(isolate, isolate->factory()->constructor_string())
+          .is_not_found()) {
+    return false;
   }
 
   // its prototype is the original and unmodified Object.prototype object.

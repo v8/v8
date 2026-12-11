@@ -858,38 +858,28 @@ void AccessorAssembler::HandleLoadICSmiHandlerLoadNamedCase(
 
     {
       TNode<IntPtrT> index_ptr = Signed(ChangeUint32ToWord(index));
-      if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-        TNode<Uint32T> capacity =
-            LoadSwissNameDictionaryCapacity(CAST(properties));
-        GotoIf(Uint32GreaterThanOrEqual(index, capacity), &lookup);
-        TNode<Object> key =
-            LoadSwissNameDictionaryKey(CAST(properties), index_ptr);
-        GotoIf(TaggedNotEqual(key, p->name()), &lookup);
-        var_name_index = index_ptr;
-      } else {
-        TNode<IntPtrT> element_index = EntryToIndex<NameDictionary>(index_ptr);
-        TNode<IntPtrT> properties_length =
-            LoadFixedArrayBaseLength(CAST(properties));
-        GotoIf(UintPtrGreaterThanOrEqual(element_index, properties_length),
-               &lookup);
-        static_assert(NameDictionary::kEntryKeyIndex == 0);
-        TNode<Object> key =
-            LoadFixedArrayElement(CAST(properties), element_index);
-        GotoIf(TaggedNotEqual(key, p->name()), &lookup);
-        var_name_index = element_index;
-      }
+      TNode<IntPtrT> element_index = EntryToIndex<NameDictionary>(index_ptr);
+      TNode<IntPtrT> properties_length =
+          LoadFixedArrayBaseLength(CAST(properties));
+      GotoIf(UintPtrGreaterThanOrEqual(element_index, properties_length),
+             &lookup);
+      static_assert(NameDictionary::kEntryKeyIndex == 0);
+      TNode<Object> key =
+          LoadFixedArrayElement(CAST(properties), element_index);
+      GotoIf(TaggedNotEqual(key, p->name()), &lookup);
+      var_name_index = element_index;
       Goto(&found);
     }
 
     BIND(&lookup);
-    NameDictionaryLookup<PropertyDictionary>(CAST(properties), CAST(p->name()),
-                                             &found, &var_name_index, miss);
+    NameDictionaryLookup<NameDictionary>(CAST(properties), CAST(p->name()),
+                                         &found, &var_name_index, miss);
 
     BIND(&found);
     {
       TVARIABLE(Uint32T, var_details);
       TVARIABLE(Object, var_value);
-      LoadPropertyFromDictionary<PropertyDictionary>(
+      LoadPropertyFromDictionary<NameDictionary>(
           CAST(properties), var_name_index.value(), &var_details, &var_value);
 
       ExpectedReceiverMode expected_receiver_mode =
@@ -1165,12 +1155,11 @@ void AccessorAssembler::HandleLoadICSmiHandlerHasNamedCase(
   BIND(&normal);
   {
     Comment("has_normal");
-    TNode<PropertyDictionary> properties =
-        CAST(LoadSlowProperties(CAST(holder)));
+    TNode<NameDictionary> properties = CAST(LoadSlowProperties(CAST(holder)));
     TVARIABLE(IntPtrT, var_name_index);
     Label found(this);
-    NameDictionaryLookup<PropertyDictionary>(properties, CAST(p->name()),
-                                             &found, &var_name_index, miss);
+    NameDictionaryLookup<NameDictionary>(properties, CAST(p->name()), &found,
+                                         &var_name_index, miss);
 
     BIND(&found);
     exit_point->Return(TrueConstant());
@@ -1299,12 +1288,12 @@ TNode<Object> AccessorAssembler::HandleProtoHandler(
                    Word32BinaryNot(HasInstanceType(
                        CAST(p->lookup_start_object()), JS_GLOBAL_OBJECT_TYPE)));
 
-        TNode<PropertyDictionary> properties =
+        TNode<NameDictionary> properties =
             CAST(LoadSlowProperties(CAST(p->lookup_start_object())));
         TVARIABLE(IntPtrT, var_name_index);
         Label found(this, &var_name_index);
-        NameDictionaryLookup<PropertyDictionary>(
-            properties, CAST(p->name()), &found, &var_name_index, &done);
+        NameDictionaryLookup<NameDictionary>(properties, CAST(p->name()),
+                                             &found, &var_name_index, &done);
         BIND(&found);
         {
           if (on_found_on_lookup_start_object) {
@@ -1331,15 +1320,14 @@ void AccessorAssembler::HandleLoadICProtoHandler(
       // Code sub-handlers are not expected in LoadICs, so no |on_code_handler|.
       nullptr,
       // on_found_on_lookup_start_object
-      [=, this](TNode<PropertyDictionary> properties,
-                TNode<IntPtrT> name_index) {
+      [=, this](TNode<NameDictionary> properties, TNode<IntPtrT> name_index) {
         if (access_mode == LoadAccessMode::kHas) {
           exit_point->Return(TrueConstant());
         } else {
           TVARIABLE(Uint32T, var_details);
           TVARIABLE(Object, var_value);
-          LoadPropertyFromDictionary<PropertyDictionary>(
-              properties, name_index, &var_details, &var_value);
+          LoadPropertyFromDictionary<NameDictionary>(properties, name_index,
+                                                     &var_details, &var_value);
 
           ExpectedReceiverMode expected_receiver_mode =
               p->IsLoadSuperIC() ? kExpectingAnyReceiver : kExpectingJSReceiver;
@@ -1504,20 +1492,19 @@ void AccessorAssembler::HandleStoreICHandlerCase(
     GotoIf(Word32Equal(handler_kind, STORE_KIND(kSlow)), &if_slow);
     GotoIf(Word32Equal(handler_kind, STORE_KIND(kGeneric)), &if_generic);
     CSA_DCHECK(this, Word32Equal(handler_kind, STORE_KIND(kNormal)));
-    TNode<PropertyDictionary> properties =
-        CAST(LoadSlowProperties(CAST(holder)));
+    TNode<NameDictionary> properties = CAST(LoadSlowProperties(CAST(holder)));
 
     TVARIABLE(IntPtrT, var_name_index);
     Label dictionary_found(this, &var_name_index);
     if (p->IsAnyDefineOwn() && !p->IsDefineNamedOwnInLiteral()) {
       // When dealing with class fields defined with DefineKeyedOwnIC or
       // DefineNamedOwnIC, use the slow path to check the existing property.
-      NameDictionaryLookup<PropertyDictionary>(properties, CAST(p->name()),
-                                               &if_slow, nullptr, miss);
+      NameDictionaryLookup<NameDictionary>(properties, CAST(p->name()),
+                                           &if_slow, nullptr, miss);
     } else {
-      NameDictionaryLookup<PropertyDictionary>(properties, CAST(p->name()),
-                                               &dictionary_found,
-                                               &var_name_index, miss);
+      NameDictionaryLookup<NameDictionary>(properties, CAST(p->name()),
+                                           &dictionary_found, &var_name_index,
+                                           miss);
       BIND(&dictionary_found);
       {
         Label done(this);
@@ -1555,15 +1542,15 @@ void AccessorAssembler::HandleStoreICHandlerCase(
                   Signed(UpdateWord32<PropertyDetails::ConstnessField>(
                       details, Uint32Constant(static_cast<uint32_t>(
                                    PropertyConstness::kMutable)))));
-              StoreDetailsByKeyIndex<PropertyDictionary>(
+              StoreDetailsByKeyIndex<NameDictionary>(
                   properties, var_name_index.value(), new_details);
               Goto(&overwrite);
             }
             BIND(&overwrite);
           }
         }
-        StoreValueByKeyIndex<PropertyDictionary>(
-            properties, var_name_index.value(), p->value());
+        StoreValueByKeyIndex<NameDictionary>(properties, var_name_index.value(),
+                                             p->value());
         Goto(&done);
 
         BIND(&done);
@@ -1744,24 +1731,18 @@ void AccessorAssembler::HandleStoreICTransitionMapHandlerCase(
 }
 
 void AccessorAssembler::UpdateMayHaveInterestingProperty(
-    TNode<PropertyDictionary> dict, TNode<Name> name) {
+    TNode<NameDictionary> dict, TNode<Name> name) {
   Comment("UpdateMayHaveInterestingProperty");
   Label done(this);
 
-  if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-    // TODO(pthier): Add flags to swiss dictionaries.
-    Goto(&done);
-  } else {
-    GotoIfNot(IsInterestingProperty(name), &done);
-    TNode<Smi> flags = GetNameDictionaryFlags(dict);
-    flags = SmiOr(
-        flags,
-        SmiConstant(
-            NameDictionary::Flags::MayHaveInterestingPropertiesBit::encode(
-                true)));
-    SetNameDictionaryFlags(dict, flags);
-    Goto(&done);
-  }
+  GotoIfNot(IsInterestingProperty(name), &done);
+  TNode<Smi> flags = GetNameDictionaryFlags(dict);
+  flags = SmiOr(
+      flags, SmiConstant(
+                 NameDictionary::Flags::MayHaveInterestingPropertiesBit::encode(
+                     true)));
+  SetNameDictionaryFlags(dict, flags);
+  Goto(&done);
   BIND(&done);
 }
 
@@ -2035,8 +2016,7 @@ void AccessorAssembler::HandleStoreICProtoHandler(
   TNode<Object> smi_handler = HandleProtoHandler<StoreHandler>(
       p, handler, on_code_handler,
       // on_found_on_lookup_start_object
-      [=, this](TNode<PropertyDictionary> properties,
-                TNode<IntPtrT> name_index) {
+      [=, this](TNode<NameDictionary> properties, TNode<IntPtrT> name_index) {
         Label done(this);
         TNode<Uint32T> details = LoadDetailsByKeyIndex(properties, name_index);
         // Check that the property is a writable data property (no accessor).
@@ -2059,14 +2039,14 @@ void AccessorAssembler::HandleStoreICProtoHandler(
                 Signed(UpdateWord32<PropertyDetails::ConstnessField>(
                     details, Uint32Constant(static_cast<uint32_t>(
                                  PropertyConstness::kMutable)))));
-            StoreDetailsByKeyIndex<PropertyDictionary>(properties, name_index,
-                                                       new_details);
+            StoreDetailsByKeyIndex<NameDictionary>(properties, name_index,
+                                                   new_details);
             Goto(&overwrite);
           }
           BIND(&overwrite);
         }
-        StoreValueByKeyIndex<PropertyDictionary>(properties, name_index,
-                                                 p->value());
+        StoreValueByKeyIndex<NameDictionary>(properties, name_index,
+                                             p->value());
         Goto(&done);
 
         BIND(&done);
@@ -2151,11 +2131,11 @@ void AccessorAssembler::HandleStoreICProtoHandler(
       TNode<Map> receiver_map = LoadMap(CAST(p->receiver()));
       InvalidateValidityCellIfPrototype(receiver_map);
 
-      TNode<PropertyDictionary> properties =
+      TNode<NameDictionary> properties =
           CAST(LoadSlowProperties(CAST(p->receiver())));
       TNode<Name> name = CAST(p->name());
-      AddToDictionary<PropertyDictionary>(properties, name, p->value(),
-                                          &slow_runtime_call);
+      AddToDictionary<NameDictionary>(properties, name, p->value(),
+                                      &slow_runtime_call);
       UpdateMayHaveInterestingProperty(properties, name);
       Return(p->value());
 
@@ -3098,14 +3078,14 @@ void AccessorAssembler::GenericPropertyLoad(
 
     TVARIABLE(IntPtrT, var_name_index);
     Label dictionary_found(this, &var_name_index);
-    TNode<PropertyDictionary> properties =
+    TNode<NameDictionary> properties =
         CAST(LoadSlowProperties(CAST(lookup_start_object)));
-    NameDictionaryLookup<PropertyDictionary>(properties, name,
-                                             &dictionary_found, &var_name_index,
-                                             &lookup_prototype_chain);
+    NameDictionaryLookup<NameDictionary>(properties, name, &dictionary_found,
+                                         &var_name_index,
+                                         &lookup_prototype_chain);
     BIND(&dictionary_found);
     {
-      LoadPropertyFromDictionary<PropertyDictionary>(
+      LoadPropertyFromDictionary<NameDictionary>(
           properties, var_name_index.value(), &var_details, &var_value);
       Goto(&if_found_on_lookup_start_object);
     }

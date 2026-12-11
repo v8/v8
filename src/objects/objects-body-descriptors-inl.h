@@ -43,7 +43,6 @@
 #include "src/objects/scope-info-inl.h"
 #include "src/objects/sort-state.h"
 #include "src/objects/source-text-module.h"
-#include "src/objects/swiss-name-dictionary-inl.h"
 #include "src/objects/synthetic-module.h"
 #include "src/objects/tagged-field.h"
 #include "src/objects/template-objects-inl.h"
@@ -988,26 +987,6 @@ class V8_EXPORT_PRIVATE SmallOrderedHashTableImpl<Derived>::BodyDescriptor final
   static inline int SizeOf(Tagged<Map> map, Tagged<HeapObject> obj) {
     Tagged<Derived> table = Cast<Derived>(obj);
     return Derived::SizeFor(table->Capacity());
-  }
-};
-
-class V8_EXPORT_PRIVATE SwissNameDictionary::BodyDescriptor final
-    : public BodyDescriptorBase {
- public:
-  template <typename ObjectVisitor>
-  static inline void IterateBody(Tagged<Map> map, Tagged<HeapObject> obj,
-                                 int object_size, ObjectVisitor* v) {
-    Tagged<SwissNameDictionary> table = UncheckedCast<SwissNameDictionary>(obj);
-    static_assert(MetaTablePointerOffset() + kTaggedSize ==
-                  DataTableStartOffset());
-    int start_offset = MetaTablePointerOffset();
-    int end_offset = SwissNameDictionary::DataTableEndOffset(table->Capacity());
-    IteratePointers(obj, start_offset, end_offset, v);
-  }
-
-  static inline int SizeOf(Tagged<Map> map, Tagged<HeapObject> obj) {
-    Tagged<SwissNameDictionary> table = UncheckedCast<SwissNameDictionary>(obj);
-    return SwissNameDictionary::SizeFor(table->Capacity());
   }
 };
 

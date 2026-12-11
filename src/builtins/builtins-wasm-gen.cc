@@ -319,7 +319,7 @@ TF_BUILTIN(WasmGetOwnProperty, WasmBuiltinsAssembler) {
 
     BIND(&if_found_dict);
     {
-      TNode<PropertyDictionary> dictionary = CAST(var_meta_storage.value());
+      TNode<NameDictionary> dictionary = CAST(var_meta_storage.value());
       LoadPropertyFromDictionary(dictionary, var_entry.value(), &var_details,
                                  &var_value);
       Goto(&got_value);

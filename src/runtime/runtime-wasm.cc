@@ -1712,10 +1712,6 @@ class PrototypesSetup : public wasm::Decoder {
           DisallowGarbageCollection using_plain_tagged_values;
           Tagged<Map> map = proto->map();
           if (map->instance_type() == JS_OBJECT_TYPE) {
-            if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-              // Support for swiss name dictionaries isn't implemented here yet.
-              UNIMPLEMENTED();
-            }
             // JS_OBJECT_TYPE implies no access checks or interceptors.
             DCHECK(!map->is_access_check_needed());
             DCHECK(!map->has_indexed_interceptor());

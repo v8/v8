@@ -100,7 +100,6 @@
 #include "src/objects/string-table.h"
 #include "src/objects/string.h"
 #include "src/objects/struct.h"
-#include "src/objects/swiss-name-dictionary.h"
 #include "src/objects/synthetic-module.h"
 #include "src/objects/tagged-field.h"
 #include "src/objects/tagged-impl.h"

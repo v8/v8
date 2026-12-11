@@ -391,7 +391,6 @@ Node* PropertyAccessBuilder::BuildLoadDictionaryField(
     NameRef name, PropertyAccessInfo const& access_info,
     Node* lookup_start_object, Node* receiver, Node** effect, Node** control,
     FeedbackSource const& source, Node* context, Node* frame_state) {
-  DCHECK(!V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL);
   DCHECK(access_info.IsDictionaryDataField());
   DCHECK(source.IsValid());
 

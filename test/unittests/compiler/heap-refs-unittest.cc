@@ -34,7 +34,6 @@
 #include "src/objects/field-index-inl.h"
 #include "src/objects/js-objects-inl.h"
 #include "src/objects/property-array-inl.h"
-#include "src/objects/swiss-name-dictionary-inl.h"
 #include "src/objects/templates-inl.h"
 #include "test/unittests/heap/heap-utils.h"
 
@@ -439,39 +438,6 @@ TEST_F(HeapRefsTest, ObjectMayHaveOwnPropertiesOfPendingAllocation) {
         *obj, offsetof(JSReceiver, properties_or_hash_), old_properties);
     heap()->CreateFillerObjectAt(pending.address(), size);
   }
-
-#ifdef V8_ENABLE_SWISS_NAME_DICTIONARY
-  // Also verify that an uninitialized SwissNameDictionary::meta_table is not
-  // dereferenced on a background thread.
-  {
-    AlwaysAllocateScopeForTesting always_allocate(heap());
-    Tagged<SwissNameDictionary> dict = obj->property_dictionary_swiss();
-    CHECK_GT(dict->Capacity(), 0u);
-    const int size = ByteArray::SizeFor(SwissNameDictionary::MetaTableSizeFor(
-        SwissNameDictionary::kInitialCapacity));
-    Tagged<HeapObject> pending =
-        AllocateRawForTest(size, AllocationType::kYoung).ToObjectChecked();
-    CHECK(heap()->IsPendingAllocation(pending));
-    memset(reinterpret_cast<void*>(pending.address()), 0xcc, size);
-    memset(reinterpret_cast<void*>(pending.address() +
-                                   OFFSET_OF_DATA_START(ByteArray)),
-           0, size - OFFSET_OF_DATA_START(ByteArray));
-    Tagged<Object> old_meta_table = TaggedField<Object>::Relaxed_Load(
-        dict, SwissNameDictionary::MetaTablePointerOffset());
-    TaggedField<Object>::Relaxed_Store(
-        dict, SwissNameDictionary::MetaTablePointerOffset(), pending);
-
-    ObjectMayHaveOwnPropertiesReader reader(isolate, &broker, &info, &zone,
-                                            *obj_ref, *map_ref);
-    CHECK(reader.Start());
-    reader.Join();
-    EXPECT_TRUE(reader.result());
-
-    TaggedField<Object>::Relaxed_Store(
-        dict, SwissNameDictionary::MetaTablePointerOffset(), old_meta_table);
-    heap()->CreateFillerObjectAt(pending.address(), size);
-  }
-#endif
 }
 
 // A background thread with a cached dictionary MapRef must handle concurrent
@@ -544,7 +510,7 @@ TEST_F(HeapRefsTest, ObjectMayHaveOwnPropertiesAfterMigrateSlowToFast) {
   CHECK(hashed_obj->HasFastProperties());
   CHECK(IsSmi(hashed_obj->raw_properties_or_hash()));
 
-  // Publish allocations so the tests exercise the !IsPropertyDictionary path
+  // Publish allocations so the tests exercise the !IsNameDictionary path
   // independently of ObjectMayBeUninitialized.
   heap()->PublishMainThreadPendingAllocations();
 

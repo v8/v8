@@ -275,13 +275,6 @@ static_assert(V8_DEFAULT_STACK_SIZE_KB * KB +
 // physical memory by checking the max old space size.
 const size_t kShortBuiltinCallsOldSpaceSizeThreshold = size_t{2} * GB;
 
-// Determine whether dict mode prototypes feature is enabled.
-#ifdef V8_ENABLE_SWISS_NAME_DICTIONARY
-#define V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL true
-#else
-#define V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL false
-#endif
-
 #ifdef V8_ADD_DESCRIPTOR_ARRAY_LOOKUP_TABLE
 #define V8_ADD_DESCRIPTOR_ARRAY_LOOKUP_TABLE_BOOL true
 #else
@@ -3275,8 +3268,6 @@ using NeedsContext = base::StrongAlias<struct NeedsContextTag, bool>;
 
 constexpr int kInvalidInfoId = -1;
 constexpr int kFunctionLiteralIdTopLevel = 0;
-
-constexpr uint32_t kSwissNameDictionaryInitialCapacity = 4;
 
 constexpr int kSmallOrderedHashSetMinCapacity = 4;
 constexpr int kSmallOrderedHashMapMinCapacity = 4;

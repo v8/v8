@@ -910,11 +910,14 @@ std::optional<int> CollectOwnPropertyNamesInternal(
   return first_skipped;
 }
 
-// Logic shared between different specializations of CopyEnumKeysTo.
+// Copies enumerable keys to preallocated fixed array.
+// Does not throw for uninitialized exports in module namespace objects, so
+// this has to be checked separately.
 template <typename Dictionary>
-void CommonCopyEnumKeysTo(Isolate* isolate, DirectHandle<Dictionary> dictionary,
-                          DirectHandle<FixedArray> storage,
-                          KeyCollectionMode mode, KeyAccumulator* accumulator) {
+void CopyEnumKeysTo(Isolate* isolate, DirectHandle<Dictionary> dictionary,
+                    DirectHandle<FixedArray> storage, KeyCollectionMode mode,
+                    KeyAccumulator* accumulator) {
+  static_assert(!Dictionary::kIsOrderedDictionaryType);
   DCHECK_IMPLIES(mode != KeyCollectionMode::kOwnOnly, accumulator != nullptr);
   const uint32_t length = storage->length().value();
   uint32_t properties = 0;
@@ -939,36 +942,14 @@ void CommonCopyEnumKeysTo(Isolate* isolate, DirectHandle<Dictionary> dictionary,
       accumulator->AddShadowingKey(key, &allow_gc);
       continue;
     } else {
-      if (Dictionary::kIsOrderedDictionaryType) {
-        storage->set(properties, Cast<Name>(key));
-      } else {
-        // If the dictionary does not store elements in enumeration order,
-        // we need to sort it afterwards in CopyEnumKeysTo. To enable this we
-        // need to store indices at this point, rather than the values at the
-        // given indices.
-        storage->set(properties, Smi::FromInt(i.as_int()));
-      }
+      // Store indices first so we can sort them in enumeration order below.
+      storage->set(properties, Smi::FromInt(i.as_int()));
     }
     properties++;
     if (mode == KeyCollectionMode::kOwnOnly && properties == length) break;
   }
 
   CHECK_EQ(length, properties);
-}
-
-// Copies enumerable keys to preallocated fixed array.
-// Does not throw for uninitialized exports in module namespace objects, so
-// this has to be checked separately.
-template <typename Dictionary>
-void CopyEnumKeysTo(Isolate* isolate, DirectHandle<Dictionary> dictionary,
-                    DirectHandle<FixedArray> storage, KeyCollectionMode mode,
-                    KeyAccumulator* accumulator) {
-  static_assert(!Dictionary::kIsOrderedDictionaryType);
-
-  CommonCopyEnumKeysTo<Dictionary>(isolate, dictionary, storage, mode,
-                                   accumulator);
-
-  const uint32_t length = storage->length().value();
 
   DisallowGarbageCollection no_gc;
   Tagged<Dictionary> raw_dictionary = *dictionary;
@@ -982,20 +963,6 @@ void CopyEnumKeysTo(Isolate* isolate, DirectHandle<Dictionary> dictionary,
     InternalIndex index(Smi::ToInt(raw_storage->get(i)));
     raw_storage->set(i, raw_dictionary->NameAt(index));
   }
-}
-
-template <>
-void CopyEnumKeysTo(Isolate* isolate,
-                    DirectHandle<SwissNameDictionary> dictionary,
-                    DirectHandle<FixedArray> storage, KeyCollectionMode mode,
-                    KeyAccumulator* accumulator) {
-  CommonCopyEnumKeysTo<SwissNameDictionary>(isolate, dictionary, storage, mode,
-                                            accumulator);
-
-  // No need to sort, as CommonCopyEnumKeysTo on OrderedNameDictionary
-  // adds entries to |storage| in the dict's insertion order
-  // Further, the template argument true above means that |storage|
-  // now contains the actual values from |dictionary|, rather than indices.
 }
 
 template <class T>
@@ -1110,9 +1077,6 @@ Maybe<bool> KeyAccumulator::CollectOwnPropertyNames(
       enum_keys = GetOwnEnumPropertyDictionaryKeys(
           isolate_, mode_, this, object,
           Cast<JSGlobalObject>(*object)->global_dictionary(kAcquireLoad));
-    } else if (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-      enum_keys = GetOwnEnumPropertyDictionaryKeys(
-          isolate_, mode_, this, object, object->property_dictionary_swiss());
     } else {
       enum_keys = GetOwnEnumPropertyDictionaryKeys(
           isolate_, mode_, this, object, object->property_dictionary());
@@ -1153,9 +1117,6 @@ Maybe<bool> KeyAccumulator::CollectOwnPropertyNames(
               Cast<JSGlobalObject>(*object)->global_dictionary(kAcquireLoad),
               isolate_),
           this));
-    } else if (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-      RETURN_NOTHING_IF_NOT_SUCCESSFUL(CollectKeysFromDictionary(
-          direct_handle(object->property_dictionary_swiss(), isolate_), this));
     } else {
       RETURN_NOTHING_IF_NOT_SUCCESSFUL(CollectKeysFromDictionary(
           direct_handle(object->property_dictionary(), isolate_), this));
@@ -1179,9 +1140,6 @@ ExceptionStatus KeyAccumulator::CollectPrivateNames(
             Cast<JSGlobalObject>(*object)->global_dictionary(kAcquireLoad),
             isolate_),
         this));
-  } else if (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-    RETURN_FAILURE_IF_NOT_SUCCESSFUL(CollectKeysFromDictionary(
-        direct_handle(object->property_dictionary_swiss(), isolate_), this));
   } else {
     RETURN_FAILURE_IF_NOT_SUCCESSFUL(CollectKeysFromDictionary(
         direct_handle(object->property_dictionary(), isolate_), this));
@@ -1273,10 +1231,6 @@ Handle<FixedArray> KeyAccumulator::GetOwnEnumPropertyKeys(
     return GetOwnEnumPropertyDictionaryKeys(
         isolate, KeyCollectionMode::kOwnOnly, nullptr, object,
         Cast<JSGlobalObject>(*object)->global_dictionary(kAcquireLoad));
-  } else if (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-    return GetOwnEnumPropertyDictionaryKeys(
-        isolate, KeyCollectionMode::kOwnOnly, nullptr, object,
-        object->property_dictionary_swiss());
   } else {
     return GetOwnEnumPropertyDictionaryKeys(
         isolate, KeyCollectionMode::kOwnOnly, nullptr, object,
@@ -1308,13 +1262,8 @@ Maybe<bool> KeyAccumulator::CollectOwnJSProxyKeys(
     DirectHandle<JSReceiver> receiver, DirectHandle<JSProxy> proxy) {
   STACK_CHECK(isolate_);
   if (filter_ == PRIVATE_NAMES_ONLY) {
-    if (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-      RETURN_NOTHING_IF_NOT_SUCCESSFUL(CollectKeysFromDictionary(
-          direct_handle(proxy->property_dictionary_swiss(), isolate_), this));
-    } else {
-      RETURN_NOTHING_IF_NOT_SUCCESSFUL(CollectKeysFromDictionary(
-          direct_handle(proxy->property_dictionary(), isolate_), this));
-    }
+    RETURN_NOTHING_IF_NOT_SUCCESSFUL(CollectKeysFromDictionary(
+        direct_handle(proxy->property_dictionary(), isolate_), this));
     return Just(true);
   }
 

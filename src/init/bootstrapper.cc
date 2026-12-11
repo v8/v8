@@ -78,7 +78,6 @@
 #include "src/objects/property-cell-inl.h"
 #include "src/objects/property-descriptor.h"
 #include "src/objects/slots-inl.h"
-#include "src/objects/swiss-name-dictionary-inl.h"
 #include "src/objects/templates.h"
 #include "src/snapshot/snapshot.h"
 #include "src/zone/zone-hashmap.h"
@@ -6752,27 +6751,6 @@ void Genesis::TransferNamedProperties(DirectHandle<JSObject> from,
       }
     }
 
-  } else if (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-    // Copy all keys and values in enumeration order.
-    DirectHandle<SwissNameDictionary> properties(
-        from->property_dictionary_swiss(), isolate());
-    ReadOnlyRoots roots(isolate());
-    for (InternalIndex entry : properties->IterateEntriesOrdered()) {
-      Tagged<Object> raw_key;
-      if (!properties->ToKey(roots, entry, &raw_key)) continue;
-
-      DCHECK(IsName(raw_key));
-      DirectHandle<Name> key(Cast<Name>(raw_key), isolate());
-      // If the property is already there we skip it.
-      if (PropertyAlreadyExists(isolate(), to, key)) continue;
-      // Set the property.
-      DirectHandle<Object> value(properties->ValueAt(entry), isolate());
-      DCHECK(!IsCell(*value));
-      DCHECK(!IsTheHole(*value));
-      PropertyDetails details = properties->DetailsAt(entry);
-      DCHECK_EQ(PropertyKind::kData, details.kind());
-      JSObject::AddProperty(isolate(), to, key, value, details.attributes());
-    }
   } else {
     // Copy all keys and values in enumeration order.
     DirectHandle<NameDictionary> properties(from->property_dictionary(),

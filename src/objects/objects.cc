@@ -2083,10 +2083,6 @@ int HeapObject::SizeFromMapSlow(Tagged<Map> map) const {
     return SmallOrderedNameDictionary::SizeFor(
         UncheckedCast<SmallOrderedNameDictionary>(this)->Capacity());
   }
-  if (instance_type == SWISS_NAME_DICTIONARY_TYPE) {
-    return SwissNameDictionary::SizeFor(
-        UncheckedCast<SwissNameDictionary>(this)->Capacity());
-  }
   if (instance_type == PROPERTY_ARRAY_TYPE) {
     return PropertyArray::SizeFor(
         UncheckedCast<PropertyArray>(this)->length(kAcquireLoad).value());
@@ -2185,7 +2181,6 @@ bool HeapObject::NeedsRehashing(InstanceType instance_type) const {
     case SMALL_ORDERED_HASH_MAP_TYPE:
     case SMALL_ORDERED_HASH_SET_TYPE:
     case SMALL_ORDERED_NAME_DICTIONARY_TYPE:
-    case SWISS_NAME_DICTIONARY_TYPE:
     case JS_MAP_TYPE:
     case JS_SET_TYPE:
       return true;
@@ -2212,7 +2207,6 @@ bool HeapObject::CanBeRehashed() const {
     case GLOBAL_DICTIONARY_TYPE:
     case NUMBER_DICTIONARY_TYPE:
     case SIMPLE_NUMBER_DICTIONARY_TYPE:
-    case SWISS_NAME_DICTIONARY_TYPE:
       return true;
     case DESCRIPTOR_ARRAY_TYPE:
       return true;
@@ -2244,9 +2238,6 @@ void HeapObject::RehashBasedOnMap(IsolateT* isolate) {
       break;
     case REGISTERED_SYMBOL_TABLE_TYPE:
       Cast<RegisteredSymbolTable>(this)->Rehash(isolate);
-      break;
-    case SWISS_NAME_DICTIONARY_TYPE:
-      Cast<SwissNameDictionary>(this)->Rehash(isolate);
       break;
     case GLOBAL_DICTIONARY_TYPE:
       Cast<GlobalDictionary>(this)->Rehash(isolate);
@@ -3624,20 +3615,12 @@ Maybe<bool> JSProxy::SetPrivateSymbol(Isolate* isolate,
 
   PropertyDetails details(PropertyKind::kData, DONT_ENUM,
                           PropertyConstness::kMutable);
-  if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-    DirectHandle<SwissNameDictionary> dict(proxy->property_dictionary_swiss(),
-                                           isolate);
-    DirectHandle<SwissNameDictionary> result =
-        SwissNameDictionary::Add(isolate, dict, private_name, value, details);
-    if (!dict.is_identical_to(result)) proxy->SetProperties(*result);
-  } else {
-    DirectHandle<NameDictionary> dict(proxy->property_dictionary(), isolate);
-    DirectHandle<NameDictionary> result;
-    ASSIGN_RETURN_ON_EXCEPTION(
-        isolate, result,
-        NameDictionary::Add(isolate, dict, private_name, value, details));
-    if (!dict.is_identical_to(result)) proxy->SetProperties(*result);
-  }
+  DirectHandle<NameDictionary> dict(proxy->property_dictionary(), isolate);
+  DirectHandle<NameDictionary> result;
+  ASSIGN_RETURN_ON_EXCEPTION(
+      isolate, result,
+      NameDictionary::Add(isolate, dict, private_name, value, details));
+  if (!dict.is_identical_to(result)) proxy->SetProperties(*result);
   return Just(true);
 }
 

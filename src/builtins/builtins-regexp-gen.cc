@@ -420,12 +420,7 @@ TNode<JSRegExpResult> RegExpBuiltinsAssembler::ConstructNewResultFromMatchInfo(
     TNode<IntPtrT> num_properties = WordSar(names_length, 1);
     TNode<NativeContext> native_context = LoadNativeContext(context);
     TNode<Map> map = LoadSlowObjectWithNullPrototypeMap(native_context);
-    TNode<HeapObject> properties;
-    if (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-      properties = AllocateSwissNameDictionary(num_properties);
-    } else {
-      properties = AllocateNameDictionary(num_properties);
-    }
+    TNode<HeapObject> properties = AllocateNameDictionary(num_properties);
 
     TNode<JSObject> group_object = AllocateJSObjectFromMap(map, properties);
     StoreObjectField(result, JSRegExpResult::kGroupsOffset, group_object);
@@ -462,23 +457,23 @@ TNode<JSRegExpResult> RegExpBuiltinsAssembler::ConstructNewResultFromMatchInfo(
       TVARIABLE(IntPtrT, var_name_index);
       Label add_name_entry(this, &var_name_index),
           duplicate_name(this, &var_name_index), next(this);
-      NameDictionaryLookup<PropertyDictionary>(
+      NameDictionaryLookup<NameDictionary>(
           CAST(properties), name, &duplicate_name, &var_name_index,
           &add_name_entry, kFindExistingOrInsertionIndex);
       BIND(&duplicate_name);
       GotoIf(IsUndefined(capture), &next);
       CSA_DCHECK(this,
-                 TaggedEqual(LoadValueByKeyIndex<PropertyDictionary>(
+                 TaggedEqual(LoadValueByKeyIndex<NameDictionary>(
                                  CAST(properties), var_name_index.value()),
                              UndefinedConstant()));
-      StoreValueByKeyIndex<PropertyDictionary>(CAST(properties),
-                                               var_name_index.value(), capture);
+      StoreValueByKeyIndex<NameDictionary>(CAST(properties),
+                                           var_name_index.value(), capture);
       Goto(&next);
 
       BIND(&add_name_entry);
-      AddToDictionary<PropertyDictionary>(CAST(properties), name, capture,
-                                          &add_dictionary_property_slow,
-                                          var_name_index.value());
+      AddToDictionary<NameDictionary>(CAST(properties), name, capture,
+                                      &add_dictionary_property_slow,
+                                      var_name_index.value());
       Goto(&next);
 
       BIND(&next);

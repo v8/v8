@@ -65,7 +65,6 @@
 #include "src/objects/oddball.h"
 #include "src/objects/property-cell.h"
 #include "src/objects/scope-info.h"
-#include "src/objects/swiss-name-dictionary.h"
 #include "src/objects/tagged.h"
 #include "src/objects/trusted-object.h"
 #include "src/objects/turbofan-types.h"

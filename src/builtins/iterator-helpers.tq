@@ -2080,23 +2080,16 @@ transitioning builtin IteratorZipKeyedHelperNext(
     // iterator, we could pre-compute a fast-mode Map during initialization and
     // cache it on the helper, allowing next() to just allocate and populate a
     // PropertyArray instead of building a dictionary on every call.
-    let properties: NameDictionary|SwissNameDictionary;
-    @if(V8_ENABLE_SWISS_NAME_DICTIONARY) {
-      properties =
-          AllocateSwissNameDictionary(kSwissNameDictionaryInitialCapacity);
-    }
-    @ifnot(V8_ENABLE_SWISS_NAME_DICTIONARY) {
-      // Cap initial entry count so the dictionary stays in regular young space
-      // (avoiding oversized unused dictionaries for large arrays of
-      // integer-index keys and keeping the argument safely within
-      // NameDictionary::kMaxCapacity); CreateDataProperty grows it via runtime
-      // when more entries are added.
-      const kMaxInitialEntries: intptr =
-          FromConstexpr<intptr>(kNameDictionaryMaxRegularCapacity) >> 1;
-      const initialEntries =
-          iterCount < kMaxInitialEntries ? iterCount : kMaxInitialEntries;
-      properties = AllocateNameDictionary(initialEntries);
-    }
+    // Cap initial entry count so the dictionary stays in regular young space
+    // (avoiding oversized unused dictionaries for large arrays of
+    // integer-index keys and keeping the argument safely within
+    // NameDictionary::kMaxCapacity); CreateDataProperty grows it via runtime
+    // when more entries are added.
+    const kMaxInitialEntries: intptr =
+        FromConstexpr<intptr>(kNameDictionaryMaxRegularCapacity) >> 1;
+    const initialEntries =
+        iterCount < kMaxInitialEntries ? iterCount : kMaxInitialEntries;
+    const properties: NameDictionary = AllocateNameDictionary(initialEntries);
     const nativeContext = Cast<NativeContext>(context) otherwise unreachable;
     const nullProtoMap = LoadSlowObjectWithNullPrototypeMap(nativeContext);
     const obj = AllocateJSObjectFromMap(nullProtoMap, properties);

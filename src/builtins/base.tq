@@ -138,9 +138,6 @@ type bint generates 'BInt' constexpr 'BInt';
 type string constexpr 'const char*';
 type DispatchHandle generates 'JSDispatchHandleT';
 
-type Simd128 generates 'Simd128T';
-type I8X16 extends Simd128 generates 'I8x16T';
-
 // Represents a std::function which produces the generated TNode type of T.
 // Useful for passing values to and from CSA code that uses LazyNode<T>, which
 // is a typedef for std::function<TNode<T>()>. Can be created with %MakeLazy and
@@ -603,8 +600,6 @@ const kNameDictionaryInitialCapacity:
     constexpr int32 generates 'NameDictionary::kInitialCapacity';
 const kNameDictionaryMaxRegularCapacity:
     constexpr int32 generates 'NameDictionary::kMaxRegularCapacity';
-const kSwissNameDictionaryInitialCapacity:
-    constexpr int32 generates 'SwissNameDictionary::kInitialCapacity';
 
 const kHeapObjectHeaderSize: constexpr int32 generates 'sizeof(HeapObject)';
 
@@ -899,13 +894,9 @@ extern macro CodeStubAssembler::AllocateNameDictionary(
     intptr, constexpr AllocationFlag): NameDictionary;
 extern macro CodeStubAssembler::AllocateOrderedNameDictionary(constexpr int32):
     OrderedNameDictionary;
-extern macro CodeStubAssembler::AllocateSwissNameDictionary(constexpr int32):
-    SwissNameDictionary;
 
 extern macro CodeStubAssembler::AddToDictionary(
     NameDictionary, Name, Object): void labels Bailout;
-extern macro CodeStubAssembler::AddToDictionary(
-    SwissNameDictionary, Name, Object): void labels Bailout;
 
 extern macro AllocateOrderedHashSet(): OrderedHashSet;
 extern macro AllocateOrderedHashMap(): OrderedHashMap;
@@ -2277,11 +2268,6 @@ const kNoHashSentinel:
 extern macro LoadNameHashAssumeComputed(Name): uint32;
 
 extern transitioning builtin ToName(implicit context: Context)(JSAny): AnyName;
-
-extern macro LoadSimd128(intptr): Simd128;
-extern macro I8x16BitMask(I8X16): int32;
-extern macro I8x16Eq(I8X16, I8X16): I8X16;
-extern macro I8x16Splat(int32): I8X16;
 
 extern enum TypedArrayAccessMode extends int31 { kRead, kWrite }
 

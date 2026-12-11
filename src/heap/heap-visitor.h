@@ -96,7 +96,6 @@ class MaybeObjectSize final {
   V(SmallOrderedNameDictionary)                                                \
   V(SortState)                                                                 \
   V(SourceTextModule)                                                          \
-  V(SwissNameDictionary)                                                       \
   V(Symbol)                                                                    \
   V(SyntheticModule)                                                           \
   V(ThinString)                                                                \
@@ -215,7 +214,6 @@ class MaybeObjectSize final {
   V(SortState)                                            \
   V(SourceTextModule)                                     \
   V(Struct)                                               \
-  V(SwissNameDictionary)                                  \
   V(Symbol)                                               \
   V(SyntheticModule)                                      \
   V(ThinString)                                           \

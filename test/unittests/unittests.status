@@ -775,7 +775,6 @@
   'RegExpTest.Graph': [SKIP],
   'SerializeTest.*': [SKIP],
   'SloppyEqualityTest.*' : [SKIP],
-  'SwissNameDictionaryCSATest.*': [SKIP],
   'DisasmX64Test.*': [SKIP],
   'RunBytecodeGraphBuilderTest.*': [SKIP],
   'RunJSBranchesTest.*': [SKIP],

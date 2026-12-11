@@ -78,7 +78,6 @@ load(":bazel/v8-generators.bzl", "v8_torque_files")
 # cppgc_enable_verify_heap
 # cppgc_enable_young_generation
 # v8_enable_precise_zone_stats
-# v8_enable_swiss_name_dictionary
 # v8_generate_external_defines_header
 # v8_enable_map_packing
 # v8_enable_javascript_promise_hooks
@@ -1443,8 +1442,6 @@ filegroup(
         "src/objects/source-text-module.tq",
         "src/objects/string.tq",
         "src/objects/struct.tq",
-        "src/objects/swiss-hash-table-helpers.tq",
-        "src/objects/swiss-name-dictionary.tq",
         "src/objects/synthetic-module.tq",
         "src/objects/template-objects.tq",
         "src/objects/templates.tq",
@@ -2497,10 +2494,6 @@ filegroup(
         "src/objects/string-table-inl.h",
         "src/objects/struct.h",
         "src/objects/struct-inl.h",
-        "src/objects/swiss-hash-table-helpers.h",
-        "src/objects/swiss-name-dictionary.cc",
-        "src/objects/swiss-name-dictionary.h",
-        "src/objects/swiss-name-dictionary-inl.h",
         "src/objects/symbol-table.cc",
         "src/objects/synthetic-module.cc",
         "src/objects/synthetic-module.h",

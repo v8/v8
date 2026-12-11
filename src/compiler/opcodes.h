@@ -1109,7 +1109,7 @@
   IF_SIMD128(V, I16x8ExtMulHighI8x16U)       \
   IF_SIMD128(V, I16x8ExtAddPairwiseI8x16S)   \
   IF_SIMD128(V, I16x8ExtAddPairwiseI8x16U)   \
-  V(I8x16Splat)                              \
+  IF_SIMD128(V, I8x16Splat)                  \
   IF_SIMD128(V, I8x16ExtractLaneU)           \
   IF_SIMD128(V, I8x16ExtractLaneS)           \
   IF_SIMD128(V, I8x16ReplaceLane)            \
@@ -1124,7 +1124,7 @@
   IF_SIMD128(V, I8x16SubSatS)                \
   IF_SIMD128(V, I8x16MinS)                   \
   IF_SIMD128(V, I8x16MaxS)                   \
-  V(I8x16Eq)                                 \
+  IF_SIMD128(V, I8x16Eq)                     \
   IF_SIMD128(V, I8x16Ne)                     \
   IF_SIMD128(V, I8x16LtS)                    \
   IF_SIMD128(V, I8x16LeS)                    \
@@ -1143,7 +1143,7 @@
   IF_SIMD128(V, I8x16RoundingAverageU)       \
   IF_SIMD128(V, I8x16Popcnt)                 \
   IF_SIMD128(V, I8x16Abs)                    \
-  V(I8x16BitMask)                            \
+  IF_SIMD128(V, I8x16BitMask)                \
   IF_SIMD128(V, S128Zero)                    \
   IF_SIMD128(V, S128Const)                   \
   IF_SIMD128(V, S128Not)                     \

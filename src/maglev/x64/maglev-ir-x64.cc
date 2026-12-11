@@ -18,7 +18,6 @@
 #include "src/objects/feedback-cell.h"
 #include "src/objects/instance-type.h"
 #include "src/objects/js-function.h"
-#include "src/objects/swiss-name-dictionary.h"
 
 namespace v8 {
 namespace internal {
@@ -1319,37 +1318,33 @@ void LoadDictionaryField::GenerateCode(MaglevAssembler* masm,
   __ LoadTaggedField(properties, object,
                      offsetof(JSReceiver, properties_or_hash_));
 
-  if (!V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-    int entry_index = NameDictionary::kElementsStartIndex +
-                      dictionary_index() * NameDictionary::kEntrySize;
-    int max_index = entry_index + NameDictionary::kEntrySize - 1;
+  int entry_index = NameDictionary::kElementsStartIndex +
+                    dictionary_index() * NameDictionary::kEntrySize;
+  int max_index = entry_index + NameDictionary::kEntrySize - 1;
 
-    Register length = temps.Acquire();
-    __ movl(length, FieldOperand(properties, FixedArrayBase::kLengthOffset));
-    __ cmpl(length, Immediate(max_index));
-    __ j(below_equal, deferred_fallback);
+  Register length = temps.Acquire();
+  __ movl(length, FieldOperand(properties, FixedArrayBase::kLengthOffset));
+  __ cmpl(length, Immediate(max_index));
+  __ j(below_equal, deferred_fallback);
 
-    Register scratch = length;
-    int key_offset = NameDictionary::OffsetOfElementAt(
-        entry_index + NameDictionary::kEntryKeyIndex);
-    __ LoadTaggedField(scratch, properties, key_offset);
-    __ CompareTaggedAndJumpIf(scratch, name().object(), kNotEqual,
-                              deferred_fallback);
+  Register scratch = length;
+  int key_offset = NameDictionary::OffsetOfElementAt(
+      entry_index + NameDictionary::kEntryKeyIndex);
+  __ LoadTaggedField(scratch, properties, key_offset);
+  __ CompareTaggedAndJumpIf(scratch, name().object(), kNotEqual,
+                            deferred_fallback);
 
-    __ LoadTaggedField(scratch, properties,
-                       NameDictionary::OffsetOfElementAt(
-                           entry_index + NameDictionary::kEntryDetailsIndex));
-    __ SmiUntag(scratch);
-    __ andl(scratch, Immediate(PropertyDetails::KindField::kMask));
-    __ Cmp(scratch, PropertyDetails::KindField::encode(PropertyKind::kData));
-    __ j(not_equal, deferred_fallback);
+  __ LoadTaggedField(scratch, properties,
+                     NameDictionary::OffsetOfElementAt(
+                         entry_index + NameDictionary::kEntryDetailsIndex));
+  __ SmiUntag(scratch);
+  __ andl(scratch, Immediate(PropertyDetails::KindField::kMask));
+  __ Cmp(scratch, PropertyDetails::KindField::encode(PropertyKind::kData));
+  __ j(not_equal, deferred_fallback);
 
-    __ LoadTaggedField(result_reg, properties,
-                       NameDictionary::OffsetOfElementAt(
-                           entry_index + NameDictionary::kEntryValueIndex));
-  } else {
-    UNREACHABLE();
-  }
+  __ LoadTaggedField(result_reg, properties,
+                     NameDictionary::OffsetOfElementAt(
+                         entry_index + NameDictionary::kEntryValueIndex));
 
   __ bind(*done);
 }

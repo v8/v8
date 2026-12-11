@@ -94,7 +94,6 @@
 #include "src/objects/property-descriptor-object-inl.h"
 #include "src/objects/sort-state.h"
 #include "src/objects/struct-inl.h"
-#include "src/objects/swiss-name-dictionary-inl.h"
 #include "src/objects/synthetic-module-inl.h"
 #include "src/objects/template-objects-inl.h"
 #include "src/objects/transitions-inl.h"
@@ -508,7 +507,6 @@ void JSReceiver::JSReceiverVerify(Isolate* isolate) {
   Object::VerifyPointer(isolate, properties_or_hash);
   CHECK(IsFixedArrayBase(properties_or_hash) || IsSmi(properties_or_hash) ||
         IsPropertyArray(properties_or_hash) ||
-        IsSwissNameDictionary(properties_or_hash) ||
         IsGlobalDictionary(properties_or_hash));
 }
 
@@ -2695,84 +2693,6 @@ void SmallOrderedNameDictionary::SmallOrderedNameDictionaryVerify(
   }
 }
 
-void SwissNameDictionary::SwissNameDictionaryVerify(Isolate* isolate) {
-  this->SwissNameDictionaryVerify(isolate, false);
-}
-
-void SwissNameDictionary::SwissNameDictionaryVerify(Isolate* isolate,
-                                                    bool slow_checks) {
-  DisallowHeapAllocation no_gc;
-
-  CHECK(IsValidCapacity(Capacity()));
-
-  meta_table()->ByteArrayVerify(isolate);
-
-  uint32_t seen_deleted = 0;
-  uint32_t seen_present = 0;
-
-  for (uint32_t i = 0; i < Capacity(); i++) {
-    ctrl_t ctrl = GetCtrl(i);
-
-    if (IsFull(ctrl) || slow_checks) {
-      Tagged<Object> key = KeyAt(i);
-      Tagged<Object> value = ValueAtRaw(i);
-
-      if (IsFull(ctrl)) {
-        ++seen_present;
-
-        Tagged<Name> name = Cast<Name>(key);
-        if (slow_checks) {
-          CHECK_EQ(swiss_table::H2(name->hash()), ctrl);
-        }
-
-        CHECK(!IsTheHole(key));
-        CHECK(!IsTheHole(value));
-        name->NameVerify(isolate);
-        Object::ObjectVerify(value, isolate);
-        if (name->IsAnyPrivate()) {
-          CHECK(!DetailsAt(i).IsEnumerable());
-        }
-      } else if (IsDeleted(ctrl)) {
-        ++seen_deleted;
-        CHECK(IsTheHole(key));
-        CHECK(IsTheHole(value));
-      } else if (IsEmpty(ctrl)) {
-        CHECK(IsTheHole(key));
-        CHECK(IsTheHole(value));
-      } else {
-        // Something unexpected. Note that we don't use kSentinel at the moment.
-        UNREACHABLE();
-      }
-    }
-  }
-
-  CHECK_EQ(seen_present, NumberOfElements());
-  if (slow_checks) {
-    CHECK_EQ(seen_deleted, NumberOfDeletedElements());
-
-    // Verify copy of first group at end (= after Capacity() slots) of control
-    // table.
-    for (uint32_t i = 0;
-         i < std::min(static_cast<uint32_t>(Group::kWidth), Capacity()); ++i) {
-      CHECK_EQ(CtrlTable()[i], CtrlTable()[Capacity() + i]);
-    }
-    // If 2 * capacity is smaller than the capacity plus group width, the slots
-    // after that must be empty.
-    for (uint32_t i = 2 * Capacity(); i < Capacity() + kGroupWidth; ++i) {
-      CHECK_EQ(Ctrl::kEmpty, CtrlTable()[i]);
-    }
-
-    for (uint32_t enum_index = 0; enum_index < UsedCapacity(); ++enum_index) {
-      uint32_t entry = EntryForEnumerationIndex(enum_index);
-      CHECK_LT(entry, Capacity());
-      ctrl_t ctrl = GetCtrl(entry);
-
-      // Enum table must not point to empty slots.
-      CHECK(IsFull(ctrl) || IsDeleted(ctrl));
-    }
-  }
-}
-
 void JSMessageObject::JSMessageObjectVerify(Isolate* isolate) {
   JSObjectVerify(isolate);
   CHECK(IsScript(script()));
@@ -4107,11 +4027,6 @@ void JSObject::IncrementSpillStatistics(Isolate* isolate,
   } else if (Is<JSGlobalObject>(this)) {
     Tagged<GlobalDictionary> dict =
         Cast<JSGlobalObject>(this)->global_dictionary(kAcquireLoad);
-    info->number_of_slow_used_properties_ += dict->NumberOfElements();
-    info->number_of_slow_unused_properties_ +=
-        dict->Capacity() - dict->NumberOfElements();
-  } else if (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-    Tagged<SwissNameDictionary> dict = property_dictionary_swiss();
     info->number_of_slow_used_properties_ += dict->NumberOfElements();
     info->number_of_slow_unused_properties_ +=
         dict->Capacity() - dict->NumberOfElements();

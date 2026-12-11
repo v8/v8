@@ -266,11 +266,6 @@ void PrintDictionaryContents(std::ostream& os, Tagged<T> dict) {
 
   if (dict->Capacity() == 0) return;
 
-#ifdef V8_ENABLE_SWISS_NAME_DICTIONARY
-  Isolate* isolate = Isolate::Current();
-  // IterateEntries for SwissNameDictionary needs to create a handle.
-  HandleScope scope(isolate);
-#endif
   for (InternalIndex i : dict->IterateEntries()) {
     Tagged<Object> k;
     if (!dict->ToKey(roots, i, &k)) continue;
@@ -583,8 +578,6 @@ bool JSObject::PrintProperties(std::ostream& os) {
   } else if (Is<JSGlobalObject>(this)) {
     PrintDictionaryContents(
         os, Cast<JSGlobalObject>(this)->global_dictionary(kAcquireLoad));
-  } else if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-    PrintDictionaryContents(os, property_dictionary_swiss());
   } else {
     PrintDictionaryContents(os, property_dictionary());
   }
@@ -1808,74 +1801,6 @@ void OrderedHashMap::OrderedHashMapPrint(std::ostream& os) {
 void OrderedNameDictionary::OrderedNameDictionaryPrint(std::ostream& os) {
   PrintOrderedHashTableHeaderAndBuckets(os, this, "OrderedNameDictionary");
   PrintDictionaryContentsFull(os, this);
-}
-
-void print_hex_byte(std::ostream& os, int value) {
-  os << "0x" << std::setfill('0') << std::setw(2) << std::right << std::hex
-     << (value & 0xff) << std::dec << std::setfill(' ');
-}
-
-void SwissNameDictionary::SwissNameDictionaryPrint(std::ostream& os) {
-  this->PrintHeader(os, "SwissNameDictionary");
-  os << "\n - meta table ByteArray: "
-     << reinterpret_cast<void*>(this->meta_table().ptr());
-  os << "\n - capacity: " << this->Capacity();
-  os << "\n - elements: " << this->NumberOfElements();
-  os << "\n - deleted: " << this->NumberOfDeletedElements();
-
-  std::ios_base::fmtflags sav_flags = os.flags();
-  os << "\n - ctrl table (omitting buckets where key is hole value): {";
-  for (uint32_t i = 0; i < this->Capacity() + kGroupWidth; i++) {
-    ctrl_t ctrl = CtrlTable()[i];
-
-    if (ctrl == Ctrl::kEmpty) continue;
-
-    os << "\n   " << std::setw(12) << std::dec << i << ": ";
-    switch (ctrl) {
-      case Ctrl::kEmpty:
-        UNREACHABLE();
-      case Ctrl::kDeleted:
-        print_hex_byte(os, ctrl);
-        os << " (= kDeleted)";
-        break;
-      case Ctrl::kSentinel:
-        print_hex_byte(os, ctrl);
-        os << " (= kSentinel)";
-        break;
-      default:
-        print_hex_byte(os, ctrl);
-        os << " (= H2 of a key)";
-        break;
-    }
-  }
-  os << "\n }";
-
-  os << "\n - enumeration table: {";
-  for (uint32_t enum_index = 0; enum_index < this->UsedCapacity();
-       enum_index++) {
-    uint32_t entry = EntryForEnumerationIndex(enum_index);
-    os << "\n   " << std::setw(12) << std::dec << enum_index << ": " << entry;
-  }
-  os << "\n }";
-
-  os << "\n - data table (omitting slots where key is the hole): {";
-  for (uint32_t bucket = 0; bucket < this->Capacity(); ++bucket) {
-    Tagged<Object> k;
-    if (!this->ToKey(GetReadOnlyRoots(), bucket, &k)) continue;
-
-    Tagged<Object> value = this->ValueAtRaw(bucket);
-    PropertyDetails details = this->DetailsAt(bucket);
-    os << "\n   " << std::setw(12) << std::dec << bucket << ": ";
-    if (IsString(k)) {
-      Cast<String>(k)->PrintUC16(os);
-    } else {
-      os << Brief(k);
-    }
-    os << " -> " << Brief(value);
-    details.PrintAsSlowTo(os, false);
-  }
-  os << "\n }\n";
-  os.flags(sav_flags);
 }
 
 void PropertyArray::PropertyArrayPrint(std::ostream& os) {
@@ -4462,10 +4387,6 @@ void HeapObject::HeapObjectShortPrint(std::ostream& os) {
       break;
     case NAME_DICTIONARY_TYPE:
       os << "<NameDictionary[" << Cast<FixedArray>(this)->length() << "]>";
-      break;
-    case SWISS_NAME_DICTIONARY_TYPE:
-      os << "<SwissNameDictionary["
-         << Cast<SwissNameDictionary>(this)->Capacity() << "]>";
       break;
     case GLOBAL_DICTIONARY_TYPE:
       os << "<GlobalDictionary[" << Cast<FixedArray>(this)->length() << "]>";

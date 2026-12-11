@@ -100,7 +100,6 @@ namespace internal {
   V(ScriptContextTable)                       \
   V(SeqString)                                \
   V(SloppyArgumentsElements)                  \
-  V(SwissNameDictionary)                      \
   V(ThinString)                               \
   V(TrustedByteArray)                         \
   V(TrustedFixedArray)                        \
@@ -269,7 +268,6 @@ namespace internal {
   V(StringSet)                                  \
   V(RegisteredSymbolTable)                      \
   V(Struct)                                     \
-  V(SwissNameDictionary)                        \
   V(Symbol)                                     \
   V(SyntheticModule)                            \
   V(TemplateInfo)                               \

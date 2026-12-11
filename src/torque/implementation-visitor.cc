@@ -248,7 +248,6 @@ void ImplementationVisitor::BeginDebugMacrosFile() {
   source << "\n";
   source << "// The following includes are here to provide some constants "
             "definitions.\n";
-  source << "#include \"src/objects/swiss-name-dictionary.h\"\n";
   source << "#include \"src/objects/ordered-hash-table.h\"\n";
   source << "#include \"src/objects/prototype-info.h\"\n";
   source << "\n";

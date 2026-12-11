@@ -34,7 +34,6 @@
 #include "src/objects/string-inl.h"
 #include "src/objects/string.h"
 #include "src/objects/struct-inl.h"
-#include "src/objects/swiss-name-dictionary-inl.h"
 #include "src/objects/template-objects-inl.h"
 #include "src/objects/templates-inl.h"
 #include "src/roots/roots.h"
@@ -1335,46 +1334,6 @@ Tagged<HeapObject> FactoryBase<Impl>::AllocateRaw(int size,
                                                   AllocationAlignment alignment,
                                                   AllocationHint hint) {
   return impl()->AllocateRaw(size, allocation, alignment, hint);
-}
-
-template <typename Impl>
-Handle<SwissNameDictionary>
-FactoryBase<Impl>::NewSwissNameDictionaryWithCapacity(
-    uint32_t capacity, AllocationType allocation) {
-  if (capacity > SwissNameDictionary::MaxCapacity()) {
-    base::FatalNoSecurityImpact("Fatal JavaScript invalid size error %u",
-                                capacity);
-    UNREACHABLE();
-  }
-
-  DCHECK(SwissNameDictionary::IsValidCapacity(capacity));
-
-  if (capacity == 0) {
-    DCHECK_NE(
-        read_only_roots().address_at(RootIndex::kEmptySwissPropertyDictionary),
-        kNullAddress);
-
-    return empty_swiss_property_dictionary();
-  }
-
-  uint32_t meta_table_length = SwissNameDictionary::MetaTableSizeFor(capacity);
-  DirectHandle<ByteArray> meta_table =
-      impl()->NewByteArray(meta_table_length, allocation);
-
-  Tagged<Map> map = read_only_roots().swiss_name_dictionary_map();
-  int size = SwissNameDictionary::SizeFor(capacity);
-  Tagged<SwissNameDictionary> table = Cast<SwissNameDictionary>(
-      AllocateRawWithImmortalMap(size, allocation, map));
-  DisallowGarbageCollection no_gc;
-  table->Initialize(isolate(), *meta_table, capacity);
-  return handle(table, isolate());
-}
-
-template <typename Impl>
-Handle<SwissNameDictionary> FactoryBase<Impl>::NewSwissNameDictionary(
-    uint32_t at_least_space_for, AllocationType allocation) {
-  return NewSwissNameDictionaryWithCapacity(
-      SwissNameDictionary::CapacityFor(at_least_space_for), allocation);
 }
 
 template <typename Impl>

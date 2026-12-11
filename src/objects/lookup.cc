@@ -487,14 +487,8 @@ void LookupIterator::PrepareForDataProperty(DirectHandle<Object> value) {
         // that's only for the case that the existing map is a fast mode map.
         // Therefore, we need to perform the necessary updates to the property
         // details and the prototype validity cell directly.
-        if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-          Tagged<SwissNameDictionary> dict =
-              holder->property_dictionary_swiss();
-          dict->DetailsAtPut(dictionary_entry(), property_details_);
-        } else {
-          Tagged<NameDictionary> dict = holder->property_dictionary();
-          dict->DetailsAtPut(dictionary_entry(), property_details_);
-        }
+        Tagged<NameDictionary> dict = holder->property_dictionary();
+        dict->DetailsAtPut(dictionary_entry(), property_details_);
 
         if (V8_DICT_PROTOTYPES_BOOL) {
           Tagged<Map> old_map = holder->map();
@@ -542,14 +536,8 @@ void LookupIterator::PrepareForDataProperty(DirectHandle<Object> value) {
     property_details_ =
         property_details_.CopyWithConstness(PropertyConstness::kMutable);
 
-    if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-      Tagged<SwissNameDictionary> dict =
-          holder_obj->property_dictionary_swiss();
-      dict->DetailsAtPut(dictionary_entry(), property_details_);
-    } else {
-      Tagged<NameDictionary> dict = holder_obj->property_dictionary();
-      dict->DetailsAtPut(dictionary_entry(), property_details_);
-    }
+    Tagged<NameDictionary> dict = holder_obj->property_dictionary();
+    dict->DetailsAtPut(dictionary_entry(), property_details_);
 
     DCHECK_IMPLIES(V8_DICT_PROTOTYPES_BOOL && new_map->is_prototype_map(),
                    !new_map->IsPrototypeValidityCellValid());
@@ -626,25 +614,15 @@ void LookupIterator::ReconfigureDataProperty(DirectHandle<Object> value,
     } else {
       PropertyDetails details(PropertyKind::kData, attributes,
                               PropertyConstness::kMutable);
-      if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-        DirectHandle<SwissNameDictionary> dictionary(
-            holder_obj->property_dictionary_swiss(), isolate());
-        dictionary->ValueAtPut(dictionary_entry(), *value);
-        dictionary->DetailsAtPut(dictionary_entry(), details);
-        DCHECK_EQ(details.AsSmi(),
-                  dictionary->DetailsAt(dictionary_entry()).AsSmi());
-        property_details_ = details;
-      } else {
-        DirectHandle<NameDictionary> dictionary(
-            holder_obj->property_dictionary(), isolate());
-        PropertyDetails original_details =
-            dictionary->DetailsAt(dictionary_entry());
-        int enumeration_index = original_details.dictionary_index();
-        DCHECK_GT(enumeration_index, 0);
-        details = details.set_index(enumeration_index);
-        dictionary->SetEntry(dictionary_entry(), *name(), *value, details);
-        property_details_ = details;
-      }
+      DirectHandle<NameDictionary> dictionary(holder_obj->property_dictionary(),
+                                              isolate());
+      PropertyDetails original_details =
+          dictionary->DetailsAt(dictionary_entry());
+      int enumeration_index = original_details.dictionary_index();
+      DCHECK_GT(enumeration_index, 0);
+      details = details.set_index(enumeration_index);
+      dictionary->SetEntry(dictionary_entry(), *name(), *value, details);
+      property_details_ = details;
     }
     state_ = DATA;
   }
@@ -789,33 +767,21 @@ Maybe<bool> LookupIterator::ApplyTransitionToDataProperty(
     if (receiver->map()->is_prototype_map() && IsJSObject(*receiver)) {
       JSObject::InvalidatePrototypeChains(receiver->map());
     }
-    if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-      DirectHandle<SwissNameDictionary> dictionary(
-          Cast<JSReceiver>(receiver)->property_dictionary_swiss(), isolate_);
+    DirectHandle<NameDictionary> dictionary(
+        Cast<JSReceiver>(receiver)->property_dictionary(), isolate_);
 
-      dictionary =
-          SwissNameDictionary::Add(isolate(), dictionary, name(),
-                                   isolate_->factory()->uninitialized_value(),
-                                   property_details_, &number_);
-      Cast<JSReceiver>(receiver)->SetProperties(*dictionary);
-    } else {
-      DirectHandle<NameDictionary> dictionary(
-          Cast<JSReceiver>(receiver)->property_dictionary(), isolate_);
-
-      ASSIGN_RETURN_ON_EXCEPTION_VALUE(
-          isolate_, dictionary,
-          NameDictionary::Add(isolate(), dictionary, name(),
-                              isolate_->factory()->uninitialized_value(),
-                              property_details_, &number_),
-          Nothing<bool>());
-      Cast<JSReceiver>(receiver)->SetProperties(*dictionary);
-      // TODO(pthier): Add flags to swiss dictionaries.
-      if (name()->IsInteresting(isolate())) {
-        dictionary->set_may_have_interesting_properties(true);
-      }
-      // Reload details containing proper enumeration index value.
-      property_details_ = dictionary->DetailsAt(number_);
+    ASSIGN_RETURN_ON_EXCEPTION_VALUE(
+        isolate_, dictionary,
+        NameDictionary::Add(isolate(), dictionary, name(),
+                            isolate_->factory()->uninitialized_value(),
+                            property_details_, &number_),
+        Nothing<bool>());
+    Cast<JSReceiver>(receiver)->SetProperties(*dictionary);
+    if (name()->IsInteresting(isolate())) {
+      dictionary->set_may_have_interesting_properties(true);
     }
+    // Reload details containing proper enumeration index value.
+    property_details_ = dictionary->DetailsAt(number_);
     has_property_ = true;
     state_ = DATA;
 
@@ -1014,12 +980,7 @@ DirectHandle<Object> LookupIterator::FetchValue(
     result =
         holder->global_dictionary(kAcquireLoad)->ValueAt(dictionary_entry());
   } else if (!holder_->HasFastProperties()) {
-    if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-      result =
-          holder_->property_dictionary_swiss()->ValueAt(dictionary_entry());
-    } else {
-      result = holder_->property_dictionary()->ValueAt(dictionary_entry());
-    }
+    result = holder_->property_dictionary()->ValueAt(dictionary_entry());
   } else if (property_details_.location() == PropertyLocation::kField) {
     DCHECK_EQ(PropertyKind::kData, property_details_.kind());
     DirectHandle<JSObject> holder = GetHolder<JSObject>();
@@ -1083,14 +1044,8 @@ bool LookupIterator::DictCanStayConst(Tagged<Object> value) const {
     return true;
   }
   DirectHandle<JSReceiver> holder = GetHolder<JSReceiver>();
-  Tagged<Object> current_value;
-  if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-    Tagged<SwissNameDictionary> dict = holder->property_dictionary_swiss();
-    current_value = dict->ValueAt(dictionary_entry());
-  } else {
-    Tagged<NameDictionary> dict = holder->property_dictionary();
-    current_value = dict->ValueAt(dictionary_entry());
-  }
+  Tagged<NameDictionary> dict = holder->property_dictionary();
+  Tagged<Object> current_value = dict->ValueAt(dictionary_entry());
 
   return IsUninitializedHole(current_value) || current_value == value;
 }
@@ -1202,14 +1157,8 @@ void LookupIterator::WriteDataValue(DirectHandle<Object> value,
             property_details_.constness() == PropertyConstness::kConst,
         IsJSProxy(*holder) || DictCanStayConst(*value));
 
-    if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-      Tagged<SwissNameDictionary> dictionary =
-          holder->property_dictionary_swiss();
-      dictionary->ValueAtPut(dictionary_entry(), *value);
-    } else {
-      Tagged<NameDictionary> dictionary = holder->property_dictionary();
-      dictionary->ValueAtPut(dictionary_entry(), *value);
-    }
+    Tagged<NameDictionary> dictionary = holder->property_dictionary();
+    dictionary->ValueAtPut(dictionary_entry(), *value);
   }
 }
 
@@ -1368,17 +1317,10 @@ LookupIterator::State LookupIterator::LookupInRegularHolder(
     property_details_ = descriptors->GetDetails(number_);
   } else {
     DCHECK_IMPLIES(IsJSProxy(holder), name()->IsAnyPrivate());
-    if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-      Tagged<SwissNameDictionary> dict = holder->property_dictionary_swiss();
-      number_ = dict->FindEntry(isolate(), *name_);
-      if (number_.is_not_found()) return NotFound(holder);
-      property_details_ = dict->DetailsAt(number_);
-    } else {
-      Tagged<NameDictionary> dict = holder->property_dictionary();
-      number_ = dict->FindEntry(isolate(), name_);
-      if (number_.is_not_found()) return NotFound(holder);
-      property_details_ = dict->DetailsAt(number_);
-    }
+    Tagged<NameDictionary> dict = holder->property_dictionary();
+    number_ = dict->FindEntry(isolate(), name_);
+    if (number_.is_not_found()) return NotFound(holder);
+    property_details_ = dict->DetailsAt(number_);
   }
   has_property_ = true;
   switch (property_details_.kind()) {
@@ -1404,15 +1346,9 @@ bool LookupIterator::HasInternalMarkerProperty(
   DisallowGarbageCollection no_gc;
   Tagged<Map> map = holder->map();
   if (map->is_dictionary_map()) {
-    if constexpr (V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL) {
-      Tagged<SwissNameDictionary> dict = holder->property_dictionary_swiss();
-      InternalIndex entry = dict->FindEntry(isolate, marker);
-      return entry.is_found();
-    } else {
-      Tagged<NameDictionary> dict = holder->property_dictionary();
-      InternalIndex entry = dict->FindEntry(isolate, marker);
-      return entry.is_found();
-    }
+    Tagged<NameDictionary> dict = holder->property_dictionary();
+    InternalIndex entry = dict->FindEntry(isolate, marker);
+    return entry.is_found();
   } else {
     Tagged<DescriptorArray> descriptors = map->instance_descriptors();
     InternalIndex entry = descriptors->SearchWithCache(isolate, *marker, map);

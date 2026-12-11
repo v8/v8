@@ -40,7 +40,6 @@
 #include "src/objects/shared-function-info.h"
 #include "src/objects/smi.h"
 #include "src/objects/string.h"
-#include "src/objects/swiss-name-dictionary.h"
 #include "src/objects/tagged-index.h"
 #include "src/objects/tagged.h"
 #include "src/objects/templates.h"
@@ -1345,10 +1344,6 @@ class V8_EXPORT_PRIVATE CodeStubAssembler
         map, offsetof(Map, constructor_or_back_pointer_or_native_context_));
   }
 
-  TNode<Simd128T> LoadSimd128(TNode<IntPtrT> ptr) {
-    return Load<Simd128T>(ptr);
-  }
-
   // Reference is the CSA-equivalent of a Torque reference value, representing
   // an inner pointer into a HeapObject.
   //
@@ -2196,13 +2191,6 @@ class V8_EXPORT_PRIVATE CodeStubAssembler
   TNode<NameDictionary> AllocateNameDictionaryWithCapacity(
       TNode<IntPtrT> capacity, AllocationFlags = AllocationFlag::kNone);
 
-  TNode<PropertyDictionary> AllocatePropertyDictionary(int at_least_space_for);
-  TNode<PropertyDictionary> AllocatePropertyDictionary(
-      TNode<IntPtrT> at_least_space_for,
-      AllocationFlags = AllocationFlag::kNone);
-  TNode<PropertyDictionary> AllocatePropertyDictionaryWithCapacity(
-      TNode<IntPtrT> capacity, AllocationFlags = AllocationFlag::kNone);
-
   TNode<SimpleNameDictionary> AllocateSimpleNameDictionary(
       int at_least_space_for);
   TNode<SimpleNameDictionary> AllocateSimpleNameDictionary(
@@ -2960,7 +2948,6 @@ class V8_EXPORT_PRIVATE CodeStubAssembler
   TNode<BoolT> IsConstructorMap(TNode<Map> map);
   TNode<BoolT> IsConstructor(TNode<HeapObject> object);
   TNode<BoolT> IsDeprecatedMap(TNode<Map> map);
-  TNode<BoolT> IsPropertyDictionary(TNode<HeapObject> object);
   TNode<BoolT> IsOrderedNameDictionary(TNode<HeapObject> object);
   TNode<BoolT> IsGlobalDictionary(TNode<HeapObject> object);
   TNode<BoolT> IsExtensibleMap(TNode<Map> map);
@@ -3052,6 +3039,7 @@ class V8_EXPORT_PRIVATE CodeStubAssembler
   TNode<BoolT> IsMapInstanceType(TNode<Int32T> instance_type);
   TNode<BoolT> IsMapOrCustomMap(TNode<HeapObject> object);
   TNode<BoolT> IsName(TNode<HeapObject> object);
+  TNode<BoolT> IsNameDictionary(TNode<HeapObject> object);
   TNode<BoolT> IsNameInstanceType(TNode<Int32T> instance_type);
   TNode<BoolT> IsNullOrJSReceiver(TNode<HeapObject> object);
   TNode<BoolT> IsNullOrUndefined(TNode<Object> object);
@@ -3626,18 +3614,12 @@ class V8_EXPORT_PRIVATE CodeStubAssembler
   template <class Dictionary>
   void SetNumberOfElements(TNode<Dictionary> dictionary,
                            TNode<Smi> num_elements_smi) {
-    // Not supposed to be used for SwissNameDictionary.
-    static_assert(!(std::is_same_v<Dictionary, SwissNameDictionary>));
-
     StoreFixedArrayElement(dictionary, Dictionary::kNumberOfElementsIndex,
                            num_elements_smi, SKIP_WRITE_BARRIER);
   }
 
   template <class Dictionary>
   TNode<Smi> GetNumberOfDeletedElements(TNode<Dictionary> dictionary) {
-    // Not supposed to be used for SwissNameDictionary.
-    static_assert(!(std::is_same_v<Dictionary, SwissNameDictionary>));
-
     return CAST(LoadFixedArrayElement(
         dictionary, Dictionary::kNumberOfDeletedElementsIndex));
   }
@@ -3645,9 +3627,6 @@ class V8_EXPORT_PRIVATE CodeStubAssembler
   template <class Dictionary>
   void SetNumberOfDeletedElements(TNode<Dictionary> dictionary,
                                   TNode<Smi> num_deleted_smi) {
-    // Not supposed to be used for SwissNameDictionary.
-    static_assert(!(std::is_same_v<Dictionary, SwissNameDictionary>));
-
     StoreFixedArrayElement(dictionary,
                            Dictionary::kNumberOfDeletedElementsIndex,
                            num_deleted_smi, SKIP_WRITE_BARRIER);
@@ -3655,9 +3634,6 @@ class V8_EXPORT_PRIVATE CodeStubAssembler
 
   template <class Dictionary>
   TNode<Smi> GetCapacity(TNode<Dictionary> dictionary) {
-    // Not supposed to be used for SwissNameDictionary.
-    static_assert(!(std::is_same_v<Dictionary, SwissNameDictionary>));
-
     return CAST(
         UnsafeLoadFixedArrayElement(dictionary, Dictionary::kCapacityIndex));
   }
@@ -3675,10 +3651,9 @@ class V8_EXPORT_PRIVATE CodeStubAssembler
                            next_enum_index_smi, SKIP_WRITE_BARRIER);
   }
 
-  template <class Dictionary>
-  TNode<Smi> GetNameDictionaryFlags(TNode<Dictionary> dictionary);
-  template <class Dictionary>
-  void SetNameDictionaryFlags(TNode<Dictionary>, TNode<Smi> flags);
+  TNode<Smi> GetNameDictionaryFlags(TNode<NameDictionary> dictionary);
+  void SetNameDictionaryFlags(TNode<NameDictionary> dictionary,
+                              TNode<Smi> flags);
 
   enum LookupMode {
     kFindExisting,
@@ -4947,88 +4922,6 @@ class V8_EXPORT_PRIVATE CodeStubAssembler
   TNode<IntPtrT> FeedbackIteratorHandlerOffset() {
     return IntPtrConstant(FeedbackIterator::kHandlerOffset);
   }
-
-  TNode<SwissNameDictionary> AllocateSwissNameDictionary(
-      TNode<IntPtrT> at_least_space_for);
-  TNode<SwissNameDictionary> AllocateSwissNameDictionary(
-      int at_least_space_for);
-
-  TNode<SwissNameDictionary> AllocateSwissNameDictionaryWithCapacity(
-      TNode<IntPtrT> capacity);
-
-  // MT stands for "minus tag".
-  TNode<IntPtrT> SwissNameDictionaryOffsetIntoDataTableMT(
-      TNode<SwissNameDictionary> dict, TNode<IntPtrT> index, int field_index);
-
-  // MT stands for "minus tag".
-  TNode<IntPtrT> SwissNameDictionaryOffsetIntoPropertyDetailsTableMT(
-      TNode<SwissNameDictionary> dict, TNode<IntPtrT> capacity,
-      TNode<IntPtrT> index);
-
-  TNode<IntPtrT> LoadSwissNameDictionaryNumberOfElements(
-      TNode<SwissNameDictionary> table, TNode<IntPtrT> capacity);
-
-  TNode<IntPtrT> LoadSwissNameDictionaryNumberOfDeletedElements(
-      TNode<SwissNameDictionary> table, TNode<IntPtrT> capacity);
-
-  // Specialized operation to be used when adding entries:
-  // If used capacity (= number of present + deleted elements) is less than
-  // |max_usable|, increment the number of present entries and return the used
-  // capacity value (prior to the incrementation). Otherwise, goto |bailout|.
-  TNode<Uint32T> SwissNameDictionaryIncreaseElementCountOrBailout(
-      TNode<ByteArray> meta_table, TNode<IntPtrT> capacity,
-      TNode<Uint32T> max_usable_capacity, Label* bailout);
-
-  // Specialized operation to be used when deleting entries: Decreases the
-  // number of present entries and increases the number of deleted ones. Returns
-  // new (= decremented) number of present entries.
-  TNode<Uint32T> SwissNameDictionaryUpdateCountsForDeletion(
-      TNode<ByteArray> meta_table, TNode<IntPtrT> capacity);
-
-  void StoreSwissNameDictionaryCapacity(TNode<SwissNameDictionary> table,
-                                        TNode<Int32T> capacity);
-
-  void StoreSwissNameDictionaryEnumToEntryMapping(
-      TNode<SwissNameDictionary> table, TNode<IntPtrT> capacity,
-      TNode<IntPtrT> enum_index, TNode<Int32T> entry);
-
-  TNode<Name> LoadSwissNameDictionaryKey(TNode<SwissNameDictionary> dict,
-                                         TNode<IntPtrT> entry);
-
-  void StoreSwissNameDictionaryKeyAndValue(TNode<SwissNameDictionary> dict,
-                                           TNode<IntPtrT> entry,
-                                           TNode<Object> key,
-                                           TNode<Object> value);
-
-  // Equivalent to SwissNameDictionary::SetCtrl, therefore preserves the copy of
-  // the first group at the end of the control table.
-  void SwissNameDictionarySetCtrl(TNode<SwissNameDictionary> table,
-                                  TNode<IntPtrT> capacity, TNode<IntPtrT> entry,
-                                  TNode<Uint8T> ctrl);
-
-  TNode<Uint64T> LoadSwissNameDictionaryCtrlTableGroup(TNode<IntPtrT> address);
-
-  TNode<Uint8T> LoadSwissNameDictionaryPropertyDetails(
-      TNode<SwissNameDictionary> table, TNode<IntPtrT> capacity,
-      TNode<IntPtrT> entry);
-
-  void StoreSwissNameDictionaryPropertyDetails(TNode<SwissNameDictionary> table,
-                                               TNode<IntPtrT> capacity,
-                                               TNode<IntPtrT> entry,
-                                               TNode<Uint8T> details);
-
-  TNode<SwissNameDictionary> CopySwissNameDictionary(
-      TNode<SwissNameDictionary> original);
-
-  void SwissNameDictionaryFindEntry(TNode<SwissNameDictionary> table,
-                                    TNode<Name> key, Label* found,
-                                    TVariable<IntPtrT>* var_found_entry,
-                                    Label* not_found);
-
-  void SwissNameDictionaryAdd(TNode<SwissNameDictionary> table, TNode<Name> key,
-                              TNode<Object> value,
-                              TNode<Uint8T> property_details,
-                              Label* needs_resize);
 
   TNode<BoolT> IsPageFlagSet(TNode<IntPtrT> object, int mask) {
     TNode<IntPtrT> header = MemoryChunkFromAddress(object);

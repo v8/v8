@@ -61,8 +61,6 @@
     EmptyPropertyDictionary)                                                 \
   V(EmptyOrderedPropertyDictionary, empty_ordered_property_dictionary,       \
     EmptyOrderedPropertyDictionary)                                          \
-  V(EmptySwissPropertyDictionary, empty_swiss_property_dictionary,           \
-    EmptySwissPropertyDictionary)                                            \
   V(EmptySlowElementDictionary, empty_slow_element_dictionary,               \
     EmptySlowElementDictionary)                                              \
   V(EmptyWeakArrayList, empty_weak_array_list, EmptyWeakArrayList)           \

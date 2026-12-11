@@ -428,13 +428,6 @@ class FactoryBase {
 
   Handle<ClassPositions> NewClassPositions(int start, int end);
 
-  Handle<SwissNameDictionary> NewSwissNameDictionary(
-      uint32_t at_least_space_for = kSwissNameDictionaryInitialCapacity,
-      AllocationType allocation = AllocationType::kYoung);
-
-  Handle<SwissNameDictionary> NewSwissNameDictionaryWithCapacity(
-      uint32_t capacity, AllocationType allocation);
-
   DirectHandle<FunctionTemplateRareData> NewFunctionTemplateRareData();
 
   MaybeDirectHandle<Map> GetInPlaceInternalizedStringMap(

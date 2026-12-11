@@ -7,7 +7,7 @@ In ECMAScript, every object looks like an arbitrary dictionary mapping string or
 2. **Indexed Elements (`arr[0]`, `obj[42]`)**: Array-like integer indices (`0 <= index < 2^32 - 1`) that are iterated sequentially, resized dynamically, or stored densely.
 
 To optimize both access patterns simultaneously, every `JSObject` in V8 splits its storage into two independent tracks:
-- **Properties (`properties_or_hash_`)** + **In-Object Fields**: Controlled by the `Map`'s `DescriptorArray` (in fast mode) or a `SwissNameDictionary` / `NameDictionary` (in dictionary mode).
+- **Properties (`properties_or_hash_`)** + **In-Object Fields**: Controlled by the `Map`'s `DescriptorArray` (in fast mode) or a `NameDictionary` (in dictionary mode).
 - **Elements (`elements_`)**: Controlled by the `Map`'s `ElementsKind`, storing indexed values in contiguous arrays (`FixedArray`, `FixedDoubleArray`) or sparse dictionaries (`NumberDictionary`).
 
 ```text
@@ -15,7 +15,7 @@ To optimize both access patterns simultaneously, every `JSObject` in V8 splits i
 | JSObject                                                          |
 +-------------------------------------------------------------------+
 | map_                (Tagged<Map>: hidden class + ElementsKind)    |
-| properties_or_hash_ (PropertyArray, SwissNameDictionary, or Smi)  |
+| properties_or_hash_ (PropertyArray, NameDictionary, or Smi)       |
 | elements_           (FixedArray, FixedDoubleArray, or Dictionary) |
 +-------------------------------------------------------------------+
 | In-Object Field 0   (1 tagged word: Smi, HeapObject, HeapNumber)  |
@@ -63,38 +63,15 @@ graph LR
 
 ---
 
-## 2. Dictionary-Mode Properties: `SwissNameDictionary`
+## 2. Dictionary-Mode Properties: `NameDictionary`
 
 When an object has too many properties (`> kMaxNumberOfDescriptors = 1020`), uses `delete obj.prop` (which would otherwise leave holes or break shared `DescriptorArray` prefixes), or exhibits megamorphic shape churn, V8 normalizes its named properties into **dictionary mode** (`map->is_dictionary_map()`).
 
-In modern V8 (`V8_ENABLE_SWISS_NAME_DICTIONARY_BOOL`), dictionary-mode `JSObject`s use **`SwissNameDictionary`** (`src/objects/swiss-name-dictionary.h`) instead of the legacy `NameDictionary` (which is still used on `JSGlobalObject` via `GlobalDictionary` or when Swiss dictionaries are disabled).
+Non-global dictionary-mode `JSObject`s (and `JSProxy` private fields) use **`NameDictionary`** (`src/objects/dictionary.h`), an open-addressed `FixedArray`-backed hash table (while `JSGlobalObject` uses `GlobalDictionary`):
 
-### `SwissNameDictionary` Architecture (SwissTable / Abseil `flat_hash_map`)
-
-`SwissNameDictionary` adapts Abseil's SIMD-accelerated open-addressed hash table (`SwissTable`) to the V8 heap while preserving **exact property insertion order**:
-
-```text
-+-------------------------------------------------------------------------+
-| Map (swiss_name_dictionary_map)                                         |
-| prefix (uint32_t: identity hash) | capacity (int32_t: power of 2 or 0)  |
-| meta_table_pointer (Tagged<ByteArray>: count, deleted, enum table)      |
-+-------------------------------------------------------------------------+
-| data_table: 2 * capacity Tagged slots [ key_0, val_0, key_1, val_1... ] |
-+-------------------------------------------------------------------------+
-| ctrl_table: (capacity + kGroupWidth) uint8_t bytes (H2 hash / Empty)    |
-+-------------------------------------------------------------------------+
-| property_details_table: capacity uint8_t bytes (1-byte PropertyDetails) |
-+-------------------------------------------------------------------------+
-```
-
-1. **H1 / H2 Hash Split & SIMD Probing (`ctrl_table`)**:
-   - A key's hash is split into **H1** (used to pick the starting bucket group of `kGroupWidth = 16` or `8` bytes) and **H2** (a 7-bit fingerprint stored in the `ctrl_table` byte for that bucket; high bit `1` indicates `Ctrl::kEmpty = 0b10000000` or `Ctrl::kDeleted = 0b11111110`).
-   - During lookup, V8 loads a full group of 8 or 16 control bytes at once and compares them against the target H2 byte in parallel using **SSE2** (x86/x64), **NEON** (ARM64), or **SWAR** (64-bit word arithmetic). Cache misses on `data_table` keys occur only when the 7-bit H2 fingerprint matches!
-2. **Compact 1-Byte `PropertyDetails` (`property_details_table`)**:
-   - Because dictionary properties do not need a 10-bit `FieldIndex` or 10-bit `DescriptorPointer`, each bucket's `PropertyDetails` (`PropertyKind`, `PropertyAttributes`, `PropertyCellType`/`Constness`) fits into a **single byte** (`PropertyDetails::ToByte()` / `FromByte()`). Properties keyed by any private symbol (`Name::IsAnyPrivate()`, including internal private symbols and private names) must always have the `DONT_ENUM` attribute set in both fast descriptor arrays and dictionary properties (`SwissNameDictionary` and `NameDictionary`).
-3. **Insertion-Order Enumeration (`meta_table`)**:
-   - Standard open-addressed hash tables scramble insertion order, which would require sorting dictionary entries by an enumeration index on every `for..in` or `Object.keys()`.
-   - `SwissNameDictionary` eliminates sorting completely: its `meta_table` (`ByteArray`) appends the bucket index of each newly inserted entry into a compact array of `uint8_t` (when `capacity <= 256`), `uint16_t`, or `uint32_t` integers. Iterating properties in insertion order simply walks the `meta_table` entries sequentially!
+- **Prefix metadata**: Stores element count, deleted element count, capacity, `next_enumeration_index`, the object identity hash slot (`kObjectHashIndex`), and dictionary flags (`Flags::MayHaveInterestingPropertiesBit`).
+- **Entry triples**: Each bucket holds `(key, value, details)` inline, where `details` is a Smi-encoded `PropertyDetails` recording `PropertyKind`, `PropertyAttributes`, `PropertyConstness`, and the entry's enumeration index. Properties keyed by any private symbol (`Name::IsAnyPrivate()`, including internal private symbols and private names) must always have the `DONT_ENUM` attribute set in both fast descriptor arrays and `NameDictionary`.
+- **Insertion-order enumeration**: Because hash buckets are not ordered by insertion time, `for..in` and `Object.keys()` collect present entry indices and sort them by the enumeration index stored in each entry's `PropertyDetails`.
 
 ---
 
@@ -166,7 +143,7 @@ When a transition requires changing physical field layout (such as widening `Rep
 ## Key Source Files
 
 - `src/objects/js-objects.h` & `src/objects/js-objects.cc`: `JSObject` layout, `MigrateInstance`, and `AllocateStorageForMap`.
-- `src/objects/swiss-name-dictionary.h` & `src/objects/swiss-name-dictionary-inl.h`: `SwissNameDictionary` SIMD/SWAR hash table.
+- `src/objects/dictionary.h` & `src/objects/dictionary-inl.h`: `NameDictionary`, `GlobalDictionary`, and `NumberDictionary` hash tables.
 - `src/objects/elements-kind.h` & `src/objects/elements-kind.cc`: `ElementsKind` definitions and `kFastElementsKindSequence`.
 - `src/objects/elements.cc`: `ElementsAccessor` implementations for each `ElementsKind`.
 - `src/objects/map-updater.h` & `src/objects/map-updater.cc`: `MapUpdater` state machine and in-place field generalization.

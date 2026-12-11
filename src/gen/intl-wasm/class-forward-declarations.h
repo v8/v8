@@ -227,7 +227,6 @@ class StackTraceInfo;
 class StoreHandler;
 class String;
 class Struct;
-class SwissNameDictionary;
 class Symbol;
 class SyntheticModule;
 class TemplateInfo;

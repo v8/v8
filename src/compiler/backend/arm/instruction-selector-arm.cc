@@ -2988,13 +2988,9 @@ void InstructionSelector::VisitI32x4Splat(OpIndex node) {
 void InstructionSelector::VisitI16x8Splat(OpIndex node) {
   VisitRR(this, kArmI16x8Splat, node);
 }
-#endif  // V8_ENABLE_SIMD128
-
 void InstructionSelector::VisitI8x16Splat(OpIndex node) {
   VisitRR(this, kArmI8x16Splat, node);
 }
-
-#if V8_ENABLE_SIMD128
 #define SIMD_VISIT_EXTRACT_LANE(Type, Sign)                                \
   void InstructionSelector::Visit##Type##ExtractLane##Sign(OpIndex node) { \
     VisitRRI(this, kArm##Type##ExtractLane##Sign, node);                   \
@@ -3440,6 +3436,7 @@ void InstructionSelector::VisitInt64AbsWithOverflow(OpIndex node) {
   UNREACHABLE();
 }
 
+#if V8_ENABLE_SIMD128
 namespace {
 template <ArchOpcode opcode>
 void VisitBitMask(InstructionSelector* selector, OpIndex node) {
@@ -3454,8 +3451,6 @@ void VisitBitMask(InstructionSelector* selector, OpIndex node) {
 void InstructionSelector::VisitI8x16BitMask(OpIndex node) {
   VisitBitMask<kArmI8x16BitMask>(this, node);
 }
-
-#if V8_ENABLE_SIMD128
 void InstructionSelector::VisitI16x8BitMask(OpIndex node) {
   VisitBitMask<kArmI16x8BitMask>(this, node);
 }
