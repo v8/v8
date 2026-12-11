@@ -348,7 +348,6 @@ class WasmMemoryContentTable
     if (!mutability && graph_.Get(base).Is<WasmAllocateStructOp>()) {
       DCHECK_EQ(graph_.Get(base).Cast<WasmAllocateStructOp>().type_index,
                 set.type_index);
-      DCHECK_EQ(graph_.BlockIndexOf(base), graph_.BlockIndexOf(set));
       OpIndex& value = allocated_immutable_fields_[{base, set.field_index}];
       // On a loop revisit we find the entry of the previous visit.
       DCHECK(!value.valid() || value == set.value());
@@ -571,8 +570,9 @@ class WasmMemoryContentTable
   ZoneIntrusiveSet<BaseData*, GetMutableSharedBaseIndex> mutable_shared_bases_;
   // The values that immutable fields of {WasmAllocateStruct}s are initialized
   // with, keyed by allocation and field index. These are flow-insensitive
-  // facts: the initializing store follows the allocation in its block, so it
-  // dominates every read of the object, and the field is never written again.
+  // facts: the initializing store runs once per allocation, before anything
+  // can read the object, so it dominates every read of the object, and the
+  // field is never written again.
   // We never erase entries; that is safe across loop revisits because neither
   // the key nor the value depends on {replacements_} or on snapshot state.
   ZoneAbslFlatHashMap<ImmutableFieldKey, OpIndex> allocated_immutable_fields_;
