@@ -967,7 +967,6 @@
   'v8_win64_cet_shadow_stack_rel': {
     'swarming_dimensions' : {
       'os': 'Windows-11',
-      'cpu': 'x86-64-Sapphire_Rapids_GCE',
       'pool': 'v8.tests',
     },
     'tests': [
@@ -2092,7 +2091,6 @@
   'V8 Win64 - CET shadow stack': {
     'swarming_dimensions' : {
       'os': 'Windows-11',
-      'cpu': 'x86-64-Sapphire_Rapids_GCE',
       'pool': 'v8.tests',
     },
     'tests': [
