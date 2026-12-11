@@ -15229,19 +15229,17 @@ TNode<IntPtrT> CodeStubAssembler::BasePageFromMemoryChunk(
                         MemoryChunkConstants::kMetadataPointerTableSizeMask));
   TNode<IntPtrT> offset = ChangeInt32ToIntPtr(
       Word32Shl(index, UniqueUint32Constant(kBasePageTableEntrySizeLog2)));
-  static_assert(offsetof(IsolateGroup::BasePageTableEntry, metadata_) == 0);
-  TNode<IntPtrT> metadata = Load<IntPtrT>(table, offset);
-  // Check that the Metadata belongs to this Chunk, since an attacker with write
-  // inside the sandbox could've swapped the index.
-  TNode<IntPtrT> metadata_chunk = MemoryChunkFromAddress(
-      Load<IntPtrT>(metadata, IntPtrConstant(BasePage::AreaStartOffset())));
-  CSA_CHECK(this, WordEqual(metadata_chunk, address));
+  TNode<RawPtrT> entry = RawPtrAdd(table, offset);
 
-  // Check that the page is accessible from the current isolate.
-  TNode<RawPtrT> isolate = Load<RawPtrT>(
-      table,
-      IntPtrAdd(offset, IntPtrConstant(offsetof(
-                            IsolateGroup::BasePageTableEntry, isolate_))));
+  // Check that the page is accessible from the current isolate before
+  // dereferencing `metadata` to prevent UAF if another isolate concurrently
+  // frees its page. Use an acquire load matching
+  // BasePageTableEntry::SetMetadata so subsequent loads from `metadata_` cannot
+  // be reordered before this check.
+  static_assert(kSystemPointerSize == sizeof(uint64_t));
+  TNode<RawPtrT> isolate = ReinterpretCast<RawPtrT>(AtomicLoad64<AtomicUint64>(
+      AtomicMemoryOrder::kAcqRel, entry,
+      IntPtrConstant(offsetof(IsolateGroup::BasePageTableEntry, isolate_))));
   TNode<RawPtrT> current_isolate = UncheckedCast<RawPtrT>(
       ExternalConstant(ExternalReference::isolate_address()));
   CSA_CHECK(
@@ -15251,6 +15249,14 @@ TNode<IntPtrT> CodeStubAssembler::BasePageFromMemoryChunk(
                    isolate,
                    IntPtrConstant(IsolateGroup::BasePageTableEntry::
                                       kReadOnlyOrSharedEntryIsolateSentinel))));
+
+  static_assert(offsetof(IsolateGroup::BasePageTableEntry, metadata_) == 0);
+  TNode<IntPtrT> metadata = Load<IntPtrT>(entry, IntPtrConstant(0));
+  // Check that the Metadata belongs to this Chunk, since an attacker with write
+  // inside the sandbox could've swapped the index.
+  TNode<IntPtrT> metadata_chunk = MemoryChunkFromAddress(
+      Load<IntPtrT>(metadata, IntPtrConstant(BasePage::AreaStartOffset())));
+  CSA_CHECK(this, WordEqual(metadata_chunk, address));
   return metadata;
 #else
   return Load<IntPtrT>(address, IntPtrConstant(MemoryChunk::MetadataOffset()));

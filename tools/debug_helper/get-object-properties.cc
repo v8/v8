@@ -378,11 +378,10 @@ class ReadStringVisitor : public TqObjectVisitor {
 #ifdef V8_ENABLE_SANDBOX
       uint32_t metadata_index = GetOrFinish(ReadValue<uint32_t>(
           memory_chunk + MemoryChunk::MetadataIndexOffset()));
-      auto metadata_entry =
-          GetOrFinish(ReadValue<IsolateGroup::BasePageTableEntry>(
-              heap_addresses_.metadata_pointer_table, metadata_index));
-      Address metadata_address =
-          reinterpret_cast<uintptr_t>(metadata_entry.metadata());
+      Address metadata_address = GetOrFinish(ReadValue<Address>(
+          heap_addresses_.metadata_pointer_table +
+          metadata_index * sizeof(IsolateGroup::BasePageTableEntry) +
+          IsolateGroup::BasePageTableEntry::MetadataOffset()));
 #else
       Address metadata_address = GetOrFinish(
           ReadValue<Address>(memory_chunk + MemoryChunk::MetadataOffset()));

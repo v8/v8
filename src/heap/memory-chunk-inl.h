@@ -21,10 +21,11 @@ BasePage* MemoryChunk::Metadata(const Isolate* isolate) {
             MemoryChunkConstants::kMetadataPointerTableSizeMask);
   IsolateGroup::BasePageTableEntry* metadata_pointer_table =
       IsolateGroup::current()->metadata_pointer_table();
-  auto metadata_entry = metadata_pointer_table
-      [metadata_index_ & MemoryChunkConstants::kMetadataPointerTableSizeMask];
-  metadata_entry.CheckIfMetadataAccessibleFromIsolate(isolate);
-  BasePage* metadata = metadata_entry.metadata();
+  const IsolateGroup::BasePageTableEntry& metadata_entry =
+      metadata_pointer_table
+          [metadata_index_ &
+           MemoryChunkConstants::kMetadataPointerTableSizeMask];
+  BasePage* metadata = metadata_entry.GetMetadata(isolate);
   // Check that the Metadata belongs to this Chunk, since an attacker with write
   // inside the sandbox could've swapped the index. This should be a
   // `SBXCHECK_EQ()` which doesn't currently work as we don't allow nesting of

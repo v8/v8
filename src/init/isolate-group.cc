@@ -72,16 +72,28 @@ class IsolateGroupAccessScope final {
 #ifdef V8_ENABLE_SANDBOX
 void IsolateGroup::BasePageTableEntry::SetMetadata(BasePage* metadata,
                                                    Isolate* isolate) {
-  metadata_ = metadata;
-  // Read-only and shared pages can be accessed from any isolate, mark the entry
-  // with the sentinel.
-  if (metadata &&
-      (metadata->IsReadOnlyPage() || metadata->is_writable_shared())) {
-    isolate_ =
-        reinterpret_cast<Isolate*>(kReadOnlyOrSharedEntryIsolateSentinel);
+  if (metadata == nullptr) {
+    // Clear `isolate_` before `metadata_`. Release on `metadata_` keeps the
+    // clear ordered after `isolate_` and pairs with `LoadAcquire()` in
+    // TSan `MemoryChunk::SynchronizedLoad()`. Clearing has no grace period for
+    // concurrent same-isolate teardown; it prevents cross-isolate reads and
+    // null-isolate matches.
+    isolate_.store(nullptr, std::memory_order_relaxed);
+    metadata_.store(nullptr, std::memory_order_release);
     return;
   }
-  isolate_ = isolate;
+  // Read-only and shared pages can be accessed from any isolate, mark the entry
+  // with the sentinel.
+  Isolate* entry_isolate = isolate;
+  if (metadata->IsReadOnlyPage() || metadata->is_writable_shared()) {
+    entry_isolate =
+        reinterpret_cast<Isolate*>(kReadOnlyOrSharedEntryIsolateSentinel);
+  }
+  // Store `metadata_` before release-storing `isolate_` so concurrent readers
+  // that acquire-load a matching `isolate_` are guaranteed to observe the new
+  // `metadata_` and its initialized fields.
+  metadata_.store(metadata, std::memory_order_relaxed);
+  isolate_.store(entry_isolate, std::memory_order_release);
 }
 #endif  // V8_ENABLE_SANDBOX
 

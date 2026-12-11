@@ -571,6 +571,7 @@ v8_cluster_source_set("v8_unittests_sources") {
     "sandbox/context-snapshot-unittest.cc",
     "sandbox/generated-code-validator-unittest.cc",
     "sandbox/libcxx-hardening-unittest.cc",
+    "sandbox/metadata-isolate-check-unittest.cc",
     "sandbox/pointer-table-unittest.cc",
     "sandbox/sandbox-crash-filter-unittest.cc",
     "sandbox/sandbox-hardware-support-unittest.cc",

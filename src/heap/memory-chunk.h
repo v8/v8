@@ -267,6 +267,8 @@ class V8_EXPORT_PRIVATE MemoryChunk final {
   // For MetadataTableAddress().
   friend class ExternalReference;
   friend class TestDebugHelper;
+  // For MetadataIndexOffset().
+  friend class MetadataIsolateCheckTest;
 
 #else  // !V8_ENABLE_SANDBOX
 
