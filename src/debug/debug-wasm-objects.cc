@@ -16,8 +16,8 @@
 #include "src/execution/frames-inl.h"
 #include "src/execution/isolate.h"
 #include "src/objects/allocation-site.h"
+#include "src/objects/contexts-inl.h"
 #include "src/objects/dictionary-inl.h"
-#include "src/objects/property-descriptor.h"
 #include "src/wasm/canonical-types.h"
 #include "src/wasm/names-provider.h"
 #include "src/wasm/string-builder.h"
@@ -138,8 +138,7 @@ struct IndexedDebugProxy {
     templ->InstanceTemplate()->SetHandler(
         v8::IndexedPropertyHandlerConfiguration(
             &T::IndexedGetter, {}, &T::IndexedQuery, {}, &T::IndexedEnumerator,
-            {}, &T::IndexedDescriptor, {},
-            v8::PropertyHandlerFlags::kHasNoSideEffect));
+            {}, {}, {}, v8::PropertyHandlerFlags::kHasNoSideEffect));
     return templ;
   }
 
@@ -172,22 +171,6 @@ struct IndexedDebugProxy {
     if (index < T::Count(isolate, provider)) {
       auto value = T::Get(isolate, provider, index);
       info.GetReturnValue().Set(Utils::ToLocal(value));
-      return v8::Intercepted::kYes;
-    }
-    return v8::Intercepted::kNo;
-  }
-
-  static v8::Intercepted IndexedDescriptor(
-      uint32_t index, const PropertyCallbackInfo<v8::Value>& info) {
-    auto isolate = GetIsolate(info);
-    auto provider = GetProvider(info);
-    if (index < T::Count(isolate, provider)) {
-      PropertyDescriptor descriptor;
-      descriptor.set_configurable(false);
-      descriptor.set_enumerable(true);
-      descriptor.set_writable(false);
-      descriptor.set_value(Cast<JSAny>(T::Get(isolate, provider, index)));
-      info.GetReturnValue().Set(Utils::ToLocal(descriptor.ToObject(isolate)));
       return v8::Intercepted::kYes;
     }
     return v8::Intercepted::kNo;
@@ -226,8 +209,8 @@ struct NamedDebugProxy : IndexedDebugProxy<T, id, Provider> {
   static v8::Local<v8::FunctionTemplate> CreateTemplate(v8::Isolate* isolate) {
     auto templ = IndexedDebugProxy<T, id, Provider>::CreateTemplate(isolate);
     templ->InstanceTemplate()->SetHandler(v8::NamedPropertyHandlerConfiguration(
-        &T::NamedGetter, {}, &T::NamedQuery, {}, &T::NamedEnumerator, {},
-        &T::NamedDescriptor, {}, v8::PropertyHandlerFlags::kHasNoSideEffect));
+        &T::NamedGetter, {}, &T::NamedQuery, {}, &T::NamedEnumerator, {}, {},
+        {}, v8::PropertyHandlerFlags::kHasNoSideEffect));
     return templ;
   }
 
@@ -285,14 +268,6 @@ struct NamedDebugProxy : IndexedDebugProxy<T, id, Provider> {
       Local<v8::Name> name, const PropertyCallbackInfo<v8::Integer>& info) {
     if (auto index = FindName(name, info)) {
       return T::IndexedQuery(*index, info);
-    }
-    return v8::Intercepted::kNo;
-  }
-
-  static v8::Intercepted NamedDescriptor(
-      Local<v8::Name> name, const PropertyCallbackInfo<v8::Value>& info) {
-    if (auto index = FindName(name, info)) {
-      return T::IndexedDescriptor(*index, info);
     }
     return v8::Intercepted::kNo;
   }
@@ -887,6 +862,43 @@ DirectHandle<String> GetRefTypeName(Isolate* isolate,
 
 }  // namespace
 
+bool WasmValueObject::HasInitialLayout() const {
+  DisallowGarbageCollection no_gc;
+  Tagged<Map> self_map = map();
+  Tagged<NativeContext> native_context;
+  if (!TryCast<NativeContext>(self_map->map()->raw_native_context_or_null(),
+                              &native_context)) {
+    return false;
+  }
+  Tagged<FixedArray> maps;
+  if (!TryCast<FixedArray>(native_context->GetNoCell(Context::WASM_DEBUG_MAPS),
+                           &maps)) {
+    return false;
+  }
+  if (maps->length().value() <= static_cast<uint32_t>(kWasmValueMapIndex)) {
+    return false;
+  }
+  return maps->get(kWasmValueMapIndex) == self_map;
+}
+
+// static
+DirectHandle<String> WasmValueObject::GetType(
+    Isolate* isolate, DirectHandle<WasmValueObject> object) {
+  if (object->HasInitialLayout()) {
+    Tagged<Object> type =
+        object->InObjectPropertyAtOffset(WasmValueObject::kTypeOffset);
+    CHECK(IsString(type));
+    return direct_handle(Cast<String>(type), isolate);
+  }
+  LookupIterator it(isolate, object,
+                    isolate->factory()->InternalizeString("type"),
+                    LookupIterator::OWN);
+  DirectHandle<Object> type =
+      JSReceiver::GetDataProperty(&it, AllowAllocation{false});
+  CHECK(IsString(*type));
+  return Cast<String>(type);
+}
+
 // static
 DirectHandle<WasmValueObject> WasmValueObject::New(Isolate* isolate,
                                                    DirectHandle<String> type,
@@ -896,20 +908,25 @@ DirectHandle<WasmValueObject> WasmValueObject::New(Isolate* isolate,
     DirectHandle<Map> map =
         isolate->factory()->NewContextfulMapForCurrentContext(
             WASM_VALUE_OBJECT_TYPE, WasmValueObject::kSize,
-            TERMINAL_FAST_ELEMENTS_KIND, 2);
-    Map::EnsureDescriptorSlack(isolate, map, 2);
+            TERMINAL_FAST_ELEMENTS_KIND, WasmValueObject::kInObjectFieldCount);
+    Map::EnsureDescriptorSlack(isolate, map,
+                               WasmValueObject::kInObjectFieldCount);
     map->SetConstructor(*isolate->object_function());
     {  // type
+      DCHECK_EQ(map->GetInObjectPropertyOffset(WasmValueObject::kTypeIndex),
+                WasmValueObject::kTypeOffset);
       Descriptor d = Descriptor::DataField(
           isolate, isolate->factory()->InternalizeString("type"),
           WasmValueObject::kTypeOffset, FROZEN, Representation::Tagged(), true);
       map->AppendDescriptor(isolate, &d);
     }
     {  // value
-      Descriptor d = Descriptor::DataField(
-          isolate, isolate->factory()->InternalizeString("value"),
-          WasmValueObject::kValueOffset, FROZEN, Representation::Tagged(),
-          true);
+      DCHECK_EQ(map->GetInObjectPropertyOffset(WasmValueObject::kValueIndex),
+                WasmValueObject::kValueOffset);
+      Descriptor d =
+          Descriptor::DataField(isolate, isolate->factory()->value_string(),
+                                WasmValueObject::kValueOffset, FROZEN,
+                                Representation::Tagged(), true);
       map->AppendDescriptor(isolate, &d);
     }
     map->set_is_extensible(false);
@@ -920,8 +937,8 @@ DirectHandle<WasmValueObject> WasmValueObject::New(Isolate* isolate,
   DCHECK(Is<JSAny>(*value));
   auto object =
       Cast<WasmValueObject>(isolate->factory()->NewJSObjectFromMap(value_map));
-  object->set_type(*type);
-  object->set_value(*value);
+  object->InObjectPropertyPutAtIndex(WasmValueObject::kTypeIndex, *type);
+  object->InObjectPropertyPutAtIndex(WasmValueObject::kValueIndex, *value);
   return object;
 }
 

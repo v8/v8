@@ -3576,9 +3576,8 @@ void WasmGlobalObject::WasmGlobalObjectPrint(std::ostream& os) {
 }
 
 void WasmValueObject::WasmValueObjectPrint(std::ostream& os) {
-  PrintHeader(os, "WasmValueObject");
-  os << "\n - value: " << Brief(value());
-  os << "\n";
+  JSObjectPrintHeader(os, this, "WasmValueObject");
+  JSObjectPrintBody(os, this);
 }
 #endif  // V8_ENABLE_WEBASSEMBLY
 

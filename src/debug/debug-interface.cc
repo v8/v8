@@ -1204,8 +1204,7 @@ bool WasmValueObject::IsWasmValueObject(Local<Value> that) {
 Local<String> WasmValueObject::type() const {
   auto object = i::Cast<i::WasmValueObject>(Utils::OpenDirectHandle(this));
   i::Isolate* isolate = i::Isolate::Current();
-  i::DirectHandle<i::String> type(object->type(), isolate);
-  return Utils::ToLocal(type);
+  return Utils::ToLocal(i::WasmValueObject::GetType(isolate, object));
 }
 #endif  // V8_ENABLE_WEBASSEMBLY
 

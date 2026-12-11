@@ -3332,8 +3332,10 @@ void WasmTableObject::WasmTableObjectVerify(Isolate* isolate) {
 void WasmValueObject::WasmValueObjectVerify(Isolate* isolate) {
   JSObjectVerify(isolate);
   CHECK(Is<WasmValueObject>(this));
-  CHECK(IsString(type()));
-  CHECK(Is<JSAny>(value()));
+  if (HasInitialLayout()) {
+    CHECK(IsString(InObjectPropertyAtOffset(kTypeOffset)));
+    CHECK(Is<JSAny>(InObjectPropertyAtOffset(kValueOffset)));
+  }
 }
 
 void WasmExceptionPackage::WasmExceptionPackageVerify(Isolate* isolate) {
