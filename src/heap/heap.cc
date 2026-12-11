@@ -6521,13 +6521,12 @@ void Heap::UpdateTotalGCTime(base::TimeDelta duration) {
   total_gc_time_ms_ += duration;
 }
 
-size_t Heap::GetExternalStrinBytesForTesting() const {
-  return external_string_table_.GetBytes();
+uint64_t Heap::GetExternalStringBytesForTesting() const {
+  return external_string_bytes_;
 }
 
 void Heap::ExternalStringTable::CleanUp() {
   size_t last = 0;
-  size_t bytes = 0;
   for (size_t i = 0; i < old_strings_.size(); ++i) {
     Tagged<Object> o = old_strings_[i];
     if (IsTheHole(o)) {
@@ -6539,10 +6538,8 @@ void Heap::ExternalStringTable::CleanUp() {
     DCHECK(IsExternalString(o));
     DCHECK(!HeapLayout::InYoungGeneration(o));
     old_strings_[last++] = o;
-    bytes += Cast<ExternalString>(o)->ExternalPayloadSize();
   }
   old_strings_.resize(last);
-  bytes_ = bytes;
   if (v8_flags.verify_heap) {
     Verify();
   }
@@ -6686,7 +6683,7 @@ uint64_t Heap::UpdateExternalMemory(int64_t delta) {
 }
 
 uint64_t Heap::backing_store_bytes() const {
-  return external_string_table_.GetBytes() + array_buffer_sweeper_->GetBytes();
+  return external_string_bytes_ + array_buffer_sweeper_->GetBytes();
 }
 
 StrongRootsEntry* Heap::RegisterStrongRoots(const char* label,

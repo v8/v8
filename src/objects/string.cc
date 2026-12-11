@@ -333,7 +333,7 @@ bool String::MakeExternalWithWrapper(
   this->set_map(isolate, new_map, kReleaseStore);
 
   Tagged<ExternalTwoByteString> self = Cast<ExternalTwoByteString>(this);
-  wrapper->SetResource(resource);
+  wrapper->SetResource(isolate, resource);
   self->SetResourceWrapper(isolate, wrapper);
   isolate->heap()->RegisterExternalString(this);
   // Force regeneration of the hash value.
@@ -427,7 +427,7 @@ bool String::MakeExternalWithWrapper(
   this->set_map(isolate, new_map, kReleaseStore);
 
   Tagged<ExternalOneByteString> self = Cast<ExternalOneByteString>(this);
-  wrapper->SetResource(resource);
+  wrapper->SetResource(isolate, resource);
   self->SetResourceWrapper(isolate, wrapper);
   isolate->heap()->RegisterExternalString(this);
   // Force regeneration of the hash value.
@@ -2112,6 +2112,17 @@ ExternalStringResourceWrapper* ExternalStringResourceWrapper::New(
       isolate->heap()->v8_cpp_heap()->GetAllocationHandle());
 }
 
+void ExternalStringResourceWrapper::SetResource(
+    Isolate* isolate, v8::String::ExternalStringResourceBase* resource) {
+  DCHECK_NOT_NULL(resource);
+  DCHECK_NULL(resource_);
+  DCHECK_EQ(isolate, Heap::IsolateForCppHeapFinalizers(this));
+  resource_ = resource;
+  // ByteLength() calls the embedder's length(), which must not allocate.
+  DisallowGarbageCollection no_gc;
+  isolate->heap()->IncrementExternalStringBytes(resource->ByteLength());
+}
+
 ExternalStringResourceWrapper::~ExternalStringResourceWrapper() {
   // No-op if a resource was never attached.
   if (!resource_) return;
@@ -2120,6 +2131,9 @@ ExternalStringResourceWrapper::~ExternalStringResourceWrapper() {
   Isolate* isolate = Heap::IsolateForCppHeapFinalizers(this);
   // The embedder callbacks must not allocate on the V8 heap.
   DisallowGarbageCollection no_gc;
+  if (isolate) {
+    isolate->heap()->DecrementExternalStringBytes(resource_->ByteLength());
+  }
   resource_->Unaccount(reinterpret_cast<v8::Isolate*>(isolate));
   resource_->Dispose();
 }

@@ -1646,7 +1646,7 @@ int Deserializer<IsolateT>::WriteExternalStringResource(
       ExternalStringResourceWrapper::New(main_thread_isolate());
 
   DisallowGarbageCollection no_gc;
-  wrapper->SetResource(resource);
+  wrapper->SetResource(main_thread_isolate(), resource);
   // resource_data_ is set up in PostProcessExternalString().
   CppHeapObjectWrapper(Cast<ExternalString>(*slot_accessor.object()))
       .SetCppHeapWrappable(main_thread_isolate(), wrapper,

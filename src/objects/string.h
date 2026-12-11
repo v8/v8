@@ -1266,12 +1266,9 @@ class V8_EXPORT_PRIVATE ExternalStringResourceWrapper final
 
   v8::String::ExternalStringResourceBase* resource() const { return resource_; }
 
-  // Takes over the ownership of `resource`.
-  void SetResource(v8::String::ExternalStringResourceBase* resource) {
-    DCHECK_NOT_NULL(resource);
-    DCHECK_NULL(resource_);
-    resource_ = resource;
-  }
+  // Takes over the ownership of `resource` and accounts its payload bytes.
+  void SetResource(Isolate* isolate,
+                   v8::String::ExternalStringResourceBase* resource);
 
   void Trace(cppgc::Visitor*) const {}
 

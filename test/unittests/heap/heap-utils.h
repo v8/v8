@@ -65,11 +65,7 @@ inline void InvokeAtomicMajorGC(Isolate* isolate) {
   Heap* heap = isolate->heap();
   heap->PreciseCollectAllGarbage(GCFlag::kNoFlags,
                                  GarbageCollectionReason::kTesting);
-  if (heap->sweeping_in_progress()) {
-    heap->EnsureSweepingCompleted(
-        Heap::SweepingForcedFinalizationMode::kUnifiedHeap,
-        CompleteSweepingReason::kTesting);
-  }
+  heap->CompleteSweepingFull(CompleteSweepingReason::kTesting);
 }
 
 inline void InvokeAtomicMinorGC(Isolate* isolate) {

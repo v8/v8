@@ -1438,7 +1438,7 @@ MaybeHandle<String> Factory::NewExternalStringFromOneByte(
   external_string->InitPointerTableFields(isolate());
   external_string->set_length(static_cast<int>(length));
   external_string->set_raw_hash_field(String::kEmptyHashField);
-  wrapper->SetResource(resource);
+  wrapper->SetResource(isolate(), resource);
   external_string->SetResourceWrapper(isolate(), wrapper);
 
   isolate()->heap()->RegisterExternalString(external_string);
@@ -1465,7 +1465,7 @@ MaybeHandle<String> Factory::NewExternalStringFromTwoByte(
   string->InitPointerTableFields(isolate());
   string->set_length(static_cast<int>(length));
   string->set_raw_hash_field(String::kEmptyHashField);
-  wrapper->SetResource(resource);
+  wrapper->SetResource(isolate(), resource);
   string->SetResourceWrapper(isolate(), wrapper);
 
   isolate()->heap()->RegisterExternalString(string);
