@@ -6035,6 +6035,15 @@ bool Genesis::InstallABunchOfRandomThings() {
     DirectHandle<JSFunction> eval = SimpleInstallFunction(
         isolate(), global_object, "eval", Builtin::kGlobalEval, 1, kDontAdapt);
     native_context()->set_global_eval_fun(*eval);
+
+    // Internal helper returned by ResolvePossiblyDirectEval when the argument
+    // is an unhandled non-String object, so direct eval(obj) returns obj (or
+    // undefined for zero arguments) without re-running codegen callbacks.
+    DirectHandle<JSFunction> eval_return_first_arg =
+        SimpleCreateFunction(isolate(), factory()->empty_string(),
+                             Builtin::kGlobalEvalReturnFirstArg, 1, kDontAdapt);
+    native_context()->set_global_eval_return_first_arg_fun(
+        *eval_return_first_arg);
   }
 
   // Install Global.isFinite

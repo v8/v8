@@ -856,6 +856,7 @@ constexpr int kGearboxGenericBuiltinIdOffset = -2;
   CPP(GlobalEscape, kDontAdaptArgumentsSentinel)                               \
   CPP(GlobalUnescape, kDontAdaptArgumentsSentinel)                             \
   CPP(GlobalEval, kDontAdaptArgumentsSentinel)                                 \
+  CPP(GlobalEvalReturnFirstArg, kDontAdaptArgumentsSentinel)                   \
   TFJ(GlobalIsFinite, kJSArgcReceiverSlots + 1, kReceiver, kNumber)            \
   TFJ(GlobalIsNaN, kJSArgcReceiverSlots + 1, kReceiver, kNumber)               \
                                                                                \

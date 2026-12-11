@@ -91,12 +91,13 @@ BUILTIN(GlobalEval) {
     return ReadOnlyRoots(isolate).undefined_value();
   }
 
+  DirectHandle<NativeContext> target_context(target->native_context(), isolate);
+
   // Run embedder pre-checks before executing eval. If the argument is a
   // non-String (or other object the embedder doesn't know to handle), then
   // return it directly.
   std::pair<MaybeDirectHandle<String>, bool> validated;
-  if (!Compiler::ValidateDynamicCompilationSource(
-           isolate, direct_handle(target->native_context(), isolate), x)
+  if (!Compiler::ValidateDynamicCompilationSource(isolate, target_context, x)
            .To(&validated)) {
     return ReadOnlyRoots(isolate).exception();
   }
@@ -106,11 +107,15 @@ BUILTIN(GlobalEval) {
   DirectHandle<JSFunction> function;
   ASSIGN_RETURN_FAILURE_ON_EXCEPTION(
       isolate, function,
-      Compiler::GetFunctionFromValidatedString(
-          isolate, direct_handle(target->native_context(), isolate), source,
-          NO_PARSE_RESTRICTION, kNoSourcePosition));
+      Compiler::GetFunctionFromValidatedString(isolate, target_context, source,
+                                               NO_PARSE_RESTRICTION,
+                                               kNoSourcePosition));
   RETURN_RESULT_OR_FAILURE(
       isolate, Execution::Call(isolate, function, target_global_proxy, {}));
+}
+
+BUILTIN(GlobalEvalReturnFirstArg) {
+  return args.length() > 1 ? args[1] : ReadOnlyRoots(isolate).undefined_value();
 }
 
 }  // namespace internal

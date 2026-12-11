@@ -885,9 +885,12 @@ static Tagged<Object> CompileGlobalEval(
     return ReadOnlyRoots(isolate).exception();
   }
   auto [source, unknown_object] = validated;
-  // If the argument is an unhandled string time, bounce to GlobalEval.
+  // If the argument is an unhandled non-String object, return a builtin that
+  // yields the first argument (or undefined if none) directly instead of
+  // bouncing back to GlobalEval, which would invoke the codegen callback a
+  // second time.
   if (unknown_object) {
-    return native_context->global_eval_fun();
+    return native_context->global_eval_return_first_arg_fun();
   }
   if (source.is_null()) {
     Handle<Object> error_message =

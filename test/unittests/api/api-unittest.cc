@@ -31560,6 +31560,47 @@ TEST_F(ApiTest, CodeLikeEvalToStringThrows) {
                "toString threw");
 }
 
+TEST_F(ApiTest, DirectEvalUnhandledObjectCallsCallbackOnce) {
+  LocalContext env;
+  v8::Isolate* isolate = env.isolate();
+  v8::HandleScope scope(isolate);
+
+  static int callback_call_count = 0;
+  callback_call_count = 0;
+
+  env.local()->AllowCodeGenerationFromStrings(false);
+  isolate->SetModifyCodeGenerationFromStringsCallback(
+      [](v8::Local<v8::Context> context, v8::Local<v8::Value> source,
+         bool is_code_like) -> v8::ModifyCodeGenerationFromStringsResult {
+        callback_call_count++;
+        return {true, {}};
+      });
+
+  CompileRun("var obj = { a: 1 };");
+
+  callback_call_count = 0;
+  ExpectTrue("eval(obj) === obj");
+  CHECK_EQ(1, callback_call_count);
+
+  callback_call_count = 0;
+  ExpectTrue("eval(...[obj]) === obj");
+  CHECK_EQ(1, callback_call_count);
+
+  callback_call_count = 0;
+  ExpectTrue("eval(...[]) === undefined");
+  CHECK_EQ(1, callback_call_count);
+
+  callback_call_count = 0;
+  ExpectTrue("eval(42) === 42");
+  CHECK_EQ(1, callback_call_count);
+
+  callback_call_count = 0;
+  ExpectTrue("(0, eval)(obj) === obj");
+  CHECK_EQ(1, callback_call_count);
+
+  isolate->SetModifyCodeGenerationFromStringsCallback(nullptr);
+}
+
 TEST_F(ApiTest, CodeLikeFunction) {
   LocalContext env;
   v8::Isolate* isolate = env.isolate();
