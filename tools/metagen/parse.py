@@ -1,15 +1,11 @@
 # Copyright 2026 the V8 project authors. All rights reserved.
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
-"""Parse the class hierarchy from C++ V8_OBJECT headers via libclang.
+"""Parse the driver file with libclang and index its heap object classes.
 
-Produces `ClassInfo` objects (see instance_types.py) for every class
-that transitively inherits HeapObject in the input headers, sourced from the
-`[[clang::annotate("V8_IT_*")]]` markers carried by aliases in each class
-body. Feed the list into `instance_types.assign_instance_types` to drive IT
-generation from the C++ source-of-truth.
-
-The annotation set we surface:
+parse_driver returns the ParsedTU that layout extraction reads, and a
+`ClassInfo` (see instance_types.py) for each class that gets an instance
+type. The V8_IT_* markers in a class body map to ClassInfo fields:
 
   V8_IT_ABSTRACT          -> is_abstract
   V8_IT_REUSE_PARENT      -> has_same_instance_type_as_parent
@@ -18,13 +14,13 @@ The annotation set we surface:
   V8_IT_ORDER(FIRST)      -> lowest_within_parent
   V8_IT_ORDER(LAST)       -> highest_within_parent
   V8_IT_NO_AUTO_CHECKER   -> no_auto_checker
+  V8_IT_NO_AUTO_DISPATCH  -> no_auto_dispatch
 
-Inheritance is resolved through templates by the shared harness in
-`cursors.py`.
+V8_IT_OWN_TYPE has no field; it selects which classes get a ClassInfo
+(see _index_classes).
 
-This module references `clang.cindex` at import time, so
-`clang_bootstrap.bootstrap()` must have run first -- metagen.py does
-that before importing us.
+This module uses `clang.cindex` at import time, so
+`clang_bootstrap.bootstrap()` must run before it is imported.
 
 TODO(jgruber): Move the ClassInfo derivation out of _index_classes into
 it_extract.py, next to layout_extract.py.
@@ -166,10 +162,9 @@ def _class_info_from_cursor(
   if base is None:
     base = cursors.get_base_name(cursor)
 
-  # Diagnostic method detection: DECL_PRINTER(Name) / DECL_VERIFIER(Name)
-  # expand to `void Name##Print(std::ostream&)` / `void Name##Verify
-  # (Isolate*)` declarations (metagen.py parses with -DOBJECT_PRINT
-  # -DVERIFY_HEAP so they are visible in every config).
+  # DECL_PRINTER(Name) and DECL_VERIFIER(Name) declare Name##Print and
+  # Name##Verify. metagen.py parses with -DOBJECT_PRINT -DVERIFY_HEAP, so
+  # the declarations exist in every build configuration.
   name = cursor.spelling
   printer_name = name + "Print"
   verifier_name = name + "Verify"
@@ -251,17 +246,12 @@ def parse_driver(v8_root: str,
              driver_path: str,
              flags: list[str],
              parse_cwd: str | None = None) -> ParseResult:
-  """Parse `driver_path` via libclang and return ClassInfo objects.
+  """Parse `driver_path` with libclang and index its classes.
 
-  The driver's active direct includes are the headers to parse. The order of
-  returned classes mirrors AST preorder, which equals (header inclusion order,
-  source-position order within each header). That order is stable for a given
-  driver + V8 tree.
+  Classes are returned in AST preorder: header inclusion order, then
+  source order within each header.
 
-  `parse_cwd`, when set, is chdir'd into around the libclang parse so
-  the relative path-bearing flags from ninja's compile_commands.json
-  (-I../../v8/src, --sysroot=../../build/..., ...) resolve the same way
-  clang itself would resolve them in the build.
+  The parse runs in `parse_cwd` if set. See the comment below.
   """
   # Prefix the source with '.' so neither clang nor clang-cl can parse a
   # leading '-' or '/' as an option.
@@ -272,13 +262,9 @@ def parse_driver(v8_root: str,
       | cindex.TranslationUnit.PARSE_SKIP_FUNCTION_BODIES)
   index = cindex.Index.create()
   parse_flags = list(flags)
-  # libclang resolves relative path-bearing flags (-I, --sysroot, ...)
-  # and stores file paths in source locations against the current
-  # working directory. Chdir to parse_cwd so flags from ninja's
-  # compile_commands.json (which are relative to the build dir)
-  # resolve the way clang itself resolved them in the build, and so
-  # the post-parse abspath() comparisons against `wanted` see the
-  # same absolute paths libclang recorded.
+  # libclang resolves relative paths in flags (-I, --sysroot, ...) and in
+  # source locations against the current working directory. The build's
+  # flags are relative to the build dir, so parse from there.
   saved_cwd = os.getcwd() if parse_cwd else None
   if parse_cwd:
     os.chdir(parse_cwd)
@@ -305,11 +291,11 @@ def _position(cursor: cindex.Cursor, v8_root: str) -> str:
 
 
 def _reject_recovery_ast(tu) -> None:
-  """Exit unless the TU parsed cleanly.
+  """Exit unless the TU parsed without errors.
 
-  Never consume Clang's recovery AST. A missing declaration can corrupt a
-  base edge or field type while leaving enough cursors for generation to
-  appear successful, which is especially unsafe for object layout metadata.
+  After an error clang still returns an AST, with the failed declarations
+  missing or replaced. A class could then lose a base or a field type and
+  we would still generate output, with wrong layouts.
   """
   errors = [d for d in tu.diagnostics if d.severity >= cindex.Diagnostic.Error]
   if not errors:
@@ -322,20 +308,14 @@ def _reject_recovery_ast(tu) -> None:
 
 
 def _index_classes(tu, v8_root: str) -> ParseResult:
-  # Pre-index every CLASS_TEMPLATE definition in the TU so the
-  # inheritance walk can resolve template-instantiated base types
-  # through partial specializations + parameter substitution. AND
-  # collect the candidate set (CLASS_DECL / CLASS_TEMPLATE definitions
-  # declared in input headers that reach HeapObject) in the same walk.
-  #
-  # Walking via `tu.cursor.walk_preorder()` over the full TU costs ~9s
-  # on the V8 driver TU (~750k cursors, dominated by libclang's
-  # ctypes-bound Cursor.__eq__ inside the visitor callback). Most of
-  # those cursors are inside function declarations, typedefs, etc. --
-  # places the parse never cares about. Walk via an explicit
-  # recursion that descends only into the containers that can hold
-  # class definitions; this drops the cursor count by ~5x and the
-  # AST-walk time by ~10x.
+  """Collect class templates, aliases and heap object classes in one walk.
+
+  Returns the indexes as a ParsedTU, and a ClassInfo for each class that
+  gets an instance type.
+  """
+  # Only descend into cursors that can contain class definitions.
+  # `tu.cursor.walk_preorder()` visits every cursor in the TU, most of them
+  # inside function declarations, and is about 10x slower.
   _DESCEND_KINDS = frozenset((
       cindex.CursorKind.TRANSLATION_UNIT,
       cindex.CursorKind.NAMESPACE,
@@ -349,7 +329,7 @@ def _index_classes(tu, v8_root: str) -> ParseResult:
   _TEMPLATE_KINDS = (cindex.CursorKind.CLASS_TEMPLATE,
                      cindex.CursorKind.CLASS_TEMPLATE_PARTIAL_SPECIALIZATION)
   _CLASS_KINDS = (cindex.CursorKind.CLASS_DECL,
-                    cindex.CursorKind.CLASS_TEMPLATE)
+                  cindex.CursorKind.CLASS_TEMPLATE)
   _ALIAS_KINDS = (cindex.CursorKind.TYPEDEF_DECL,
                   cindex.CursorKind.TYPE_ALIAS_DECL)
   _NAMESPACE_KINDS = (cindex.CursorKind.TRANSLATION_UNIT,
@@ -373,8 +353,9 @@ def _index_classes(tu, v8_root: str) -> ParseResult:
         cursors.qualified_name(cur) == "v8::internal::detail::normalize_type"):
       normalize_types.append(cur)
     if k in _CLASS_KINDS and cur.is_definition():
-      # The driver reaches include/ API headers, and `raw_candidates` is keyed
-      # by unqualified name. Avoid cross-namespace collisions.
+      # `raw_candidates` is keyed by unqualified name. Skip classes outside
+      # v8::internal, such as the public API classes, so that they can't
+      # take a key.
       if cursors.qualified_name(cur).startswith("v8::internal::"):
         if raw_candidates.setdefault(cur.spelling, cur) != cur:
           shadowed.setdefault(cur.spelling, []).append(cur)
@@ -389,17 +370,13 @@ def _index_classes(tu, v8_root: str) -> ParseResult:
         cursors.resolve_logical_base(cur, frozenset(),
                                      templates=templates_idx) is not None)
 
-  # `raw_candidates` is keyed by unqualified name, so two v8::internal
-  # classes sharing one -- FixedArray::Iterator and BitVector::Iterator,
-  # say -- collide, and whichever the walk reached first keeps the key.
-  # That is only harmless while at most one of them is a heap object: if
-  # the loser is, it silently leaves the parse and its class gets no
-  # instance type. Refuse to guess.
-  # TODO(jgruber): key on the qualified name instead, which removes the
-  # ambiguity rather than reporting it. That means teaching
-  # resolve_logical_base to match bases on qualified names too, where the
-  # names come from three sources at different qualification levels, so
-  # it wants its own change.
+  # Two v8::internal classes can share an unqualified name, for example
+  # FixedArray::Iterator and BitVector::Iterator. The first one the walk
+  # reached keeps the key. That is fine unless a dropped class is a heap
+  # object, which would then get no instance type. Report that case as an
+  # error.
+  # TODO(jgruber): Key on the qualified name instead. resolve_logical_base
+  # then has to match bases by qualified name too.
   for name, losers in sorted(shadowed.items()):
     winner = raw_candidates[name]
     claimants = {}
@@ -423,18 +400,14 @@ def _index_classes(tu, v8_root: str) -> ParseResult:
           file=sys.stderr)
       sys.exit(1)
 
-  # Inheritance test: keep raw_candidates that are HeapObject itself or
-  # transitively reach HeapObject. `resolve_logical_base` with an
-  # empty target set returns HEAP_OBJECT_ROOT iff a chain exists.
-  # HeapObject itself has no base spec, so handle that explicitly.
   heap_classes: dict[str, cindex.Cursor] = {
       name: cur
       for name, cur in raw_candidates.items()
       if _reaches_heap_object(cur)
   }
 
-  # Layout extraction includes classes excluded from generated checkers because
-  # they still define layouts and base classes.
+  # Layout extraction reads `heap_classes`, which keeps the classes dropped
+  # here: they still have layouts and can be base classes.
   candidates: dict[str, cindex.Cursor] = {
       name: cur
       for name, cur in heap_classes.items()
@@ -442,12 +415,8 @@ def _index_classes(tu, v8_root: str) -> ParseResult:
       _has_annotation(cur, _V8_IT_OWN_TYPE)
   }
 
-  # Compute the leaf set. A candidate is a leaf if no other candidate
-  # names it as the closest logical base. The base resolution here
-  # uses the full candidate set so intermediate candidates count as
-  # terminal ancestors; without that, a chain like
-  # JSDeferredModuleNamespace -> JSModuleNamespace -> ... -> HeapObject
-  # would skip past JSModuleNamespace and mark it as a leaf.
+  # A candidate is a leaf if it is not the nearest candidate base of
+  # another candidate.
   candidate_names = set(candidates.keys())
   non_leaves: set[str] = set()
   for cur in candidates.values():
@@ -456,22 +425,15 @@ def _index_classes(tu, v8_root: str) -> ParseResult:
     if p is not None and p != cursors.HEAP_OBJECT_ROOT:
       non_leaves.add(p)
 
-  # Pass 2: typed = leaves OR annotated candidates. An
-  # intermediate candidate that lacks any V8_IT_* annotation is pure
-  # inheritance bookkeeping (e.g. an internal infrastructure class),
-  # not an IT participant. V8_IT_OWN_TYPE is the opt-in for concrete
-  # non-leaves that need their own _TYPE value; V8_IT_NO_AUTO_CHECKER
-  # candidates were filtered out above.
+  # Leaves and classes with a V8_IT_* marker get an instance type entry.
+  # A non-leaf without a marker is a helper base class and gets none.
   typed: dict[str, cindex.Cursor] = {
       name: cur
       for name, cur in candidates.items()
       if name not in non_leaves or cursors.has_v8_it_annotation(cur)
   }
 
-  # Resolve each participating class's base against the *participating*
-  # set, not the candidates set: when an intermediate falls out of
-  # participation (unannotated infrastructure class), the walker must
-  # skip over it to find the closest still-participating ancestor.
+  # The base of each class is its nearest ancestor that also has an entry.
   typed_names = set(typed.keys())
   classes: list[ClassInfo] = [
       _class_info_from_cursor(

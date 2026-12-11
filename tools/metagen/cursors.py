@@ -1,16 +1,13 @@
 # Copyright 2026 the V8 project authors. All rights reserved.
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
-"""Shared libclang harness for the metagen pipeline.
+"""libclang cursor helpers shared by parse.py and layout_extract.py.
 
-Inheritance walking through templates plus V8_IT_* annotation
-discovery. Shared between class indexing (`parse.py`) and
-layout extraction (`layout_extract.py`); keep IT-emission concerns
-out of here.
+Names and positions of declarations, V8_IT_* annotation lookup, and base
+class resolution through templates.
 
-This module references `clang.cindex` at import time, so
-`clang_bootstrap.bootstrap()` must have run first -- metagen.py does
-that before importing any consumer of this module.
+This module uses `clang.cindex` at import time, so
+`clang_bootstrap.bootstrap()` must run before it is imported.
 """
 
 from __future__ import annotations
@@ -38,28 +35,28 @@ def qualified_name(cursor: cindex.Cursor) -> str:
 
 
 def position(cursor: cindex.Cursor, v8_root: str) -> str | None:
-  """`file.h:line:col` relative to v8_root, forward slashes, so output
-  and diagnostics are reproducible across checkouts. None when the
-  cursor has no file."""
+  """`file.h:line:col`, or None if the cursor has no file.
+
+  The path is relative to v8_root and uses forward slashes, so that the
+  output is the same in every checkout.
+  """
   loc = cursor.location
   if loc.file is None:
     return None
   try:
     rel = os.path.relpath(loc.file.name, v8_root)
   except ValueError:
-    # Windows: the toolchain and sysroot need not share the checkout's
-    # drive.
+    # On Windows, the toolchain and sysroot can be on another drive.
     rel = loc.file.name
   return f"{rel.replace(os.sep, '/')}:{loc.line}:{loc.column}"
 
 
 def class_annotations(cursor: cindex.Cursor) -> list[str]:
-  """Return the `[[clang::annotate]]` payloads on a class's members.
+  """Return the `[[clang::annotate]]` strings on a class's members.
 
-  V8_IT_MARK expands to an artificial member alias, so the attribute
-  hangs off that member, never the class head. Annotations on real
-  members come through too (absl's inline-me, the blink GC plugin's),
-  so callers match on the V8_IT_ prefix or a full payload.
+  V8_IT_MARK attaches the attribute to a member alias, not to the class.
+  The result also contains unrelated annotations on other members, so
+  callers match on the V8_IT_ prefix or on the full string.
   """
   out: list[str] = []
   for child in cursor.get_children():
@@ -70,16 +67,16 @@ def class_annotations(cursor: cindex.Cursor) -> list[str]:
 
 
 def _strip_ns(spelling: str) -> str:
-  """Strip v8::internal:: namespace prefixes for readability."""
+  """Strip the v8::internal:: and v8:: prefixes."""
   return spelling.replace("v8::internal::", "").replace("v8::", "")
 
 
 def has_v8_it_annotation(cursor: cindex.Cursor) -> bool:
-  """Class carries any `[[clang::annotate("V8_IT_*")]]` marker."""
+  """Whether the class has any V8_IT_* marker."""
   return any(s.startswith("V8_IT_") for s in class_annotations(cursor))
 
 
-# Cursor kinds we'll treat as "class-like definitions" for inheritance.
+# Cursor kinds that can appear in a base class chain.
 _CLASS_LIKE = (
     cindex.CursorKind.CLASS_DECL,
     cindex.CursorKind.STRUCT_DECL,
@@ -103,11 +100,10 @@ def _template_params(cursor: cindex.Cursor) -> list[str]:
 
 
 def _resolve_type_to_class_name(t: cindex.Type) -> str | None:
-  """Best-effort: pick the class name out of a libclang Type.
+  """The class name of a libclang Type, or None.
 
-  Falls back to `type.spelling` when `get_declaration()` returns an
-  unnamed cursor (the bare-template-parameter case where
-  `Type.kind == UNEXPOSED`).
+  A bare template parameter has an unnamed declaration and kind
+  UNEXPOSED. Use the type's spelling for it.
   """
   decl = t.get_declaration()
   name = decl.spelling
@@ -123,24 +119,15 @@ def resolve_logical_base(
     args_map: dict[str, cindex.Type] | None = None,
     seen: set | None = None,
 ) -> str | None:
-  """Walk inheritance through templates; return the name of the closest
-  ancestor that is in `targets` (the set of classes the parse
-  will emit) or `HeapObject`. Returns None when no chain reaches
+  """Return the name of the nearest ancestor that is in `targets` or is
+  HeapObject, or None if the class does not derive from HeapObject.
+
+  With `targets` empty this tests whether the class derives from
   HeapObject.
 
-  Doubles as a discovery predicate: with `targets` empty, the
-  result is HEAP_OBJECT_ROOT (chain exists) or None (no chain), which
-  is exactly the "transitively inherits HeapObject" test that
-  participation filtering uses.
-
-  Algorithm sketch:
-    1. Walk each CXX_BASE_SPECIFIER of `cursor`.
-    2. If the base is a bare template parameter (e.g. `: public Super`)
-       bound to a concrete type via `args_map`, substitute and recurse.
-    3. If the base is HeapObject or a class in `targets`, return it.
-    4. Otherwise, recurse into the base class/template definition with
-       a substitution map built from its template args, taken from the
-       base's canonical type so defaulted arguments are bound too.
+  Bases are followed through templates. `args_map` maps the template
+  parameters of `cursor` to their arguments, so that a base written as a
+  parameter (`: public Super`) can be resolved.
   """
   if seen is None:
     seen = set()
@@ -164,7 +151,7 @@ def resolve_logical_base(
     if not base_decl_name and bt.kind == cindex.TypeKind.UNEXPOSED:
       base_decl_name = bt.spelling
 
-    # (1) Bare template parameter -> substitute.
+    # The base is a template parameter: continue with its argument.
     if base_decl_name in args_map:
       sub = args_map[base_decl_name]
       if sub is None:
@@ -181,19 +168,16 @@ def resolve_logical_base(
           return result
       continue
 
-    # (2) Direct hit on HeapObject.
     if base_decl_name == HEAP_OBJECT_ROOT:
       return HEAP_OBJECT_ROOT
 
-    # (3) Direct hit on a class in `targets`.
     if base_decl_name in targets:
       return base_decl_name
 
-    # (4) Walk into the base class/template body.
-    # The canonical type, not the written one: a base spelled
-    # `PrimitiveArrayBase<ByteArray, uint8_t>` names two arguments and
-    # leaves the third, `Super`, at its FixedArrayBase default -- and
-    # that one is the instance-type parent.
+    # Otherwise continue in the base's definition. Take the template
+    # arguments from the canonical type, which includes defaulted ones:
+    # `PrimitiveArrayBase<ByteArray, uint8_t>` leaves its third parameter,
+    # `Super`, at the default FixedArrayBase, and that is its base class.
     canonical = bt.get_canonical()
     nargs = canonical.get_num_template_arguments()
     template_args = [
@@ -217,7 +201,7 @@ def resolve_logical_base(
 
 
 def get_base_name(cursor: cindex.Cursor) -> str | None:
-  """Return the (namespace-stripped) name of the first direct base."""
+  """Return the name of the first direct base, without namespaces."""
   for child in cursor.get_children():
     if child.kind == cindex.CursorKind.CXX_BASE_SPECIFIER:
       return _strip_ns(child.type.get_declaration().spelling)

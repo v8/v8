@@ -3,10 +3,10 @@
 # found in the LICENSE file.
 """Generate SandboxTesting instance-type and field-offset tables.
 
-Consumes the solved InstanceTypeTree and C++ ClassLayouts parsed by metagen
-and emits `sandbox-field-offsets.cc` covering every in-sandbox HeapObject
-subclass (everything outside the TrustedObject subtree) and all of its C++
-fields (including inherited fields and flexible-array tails).
+Takes the solved InstanceTypeTree and the ClassLayouts and emits
+`sandbox-field-offsets.cc`. It covers every HeapObject subclass in the
+sandbox, which is every class that does not derive from TrustedObject, with
+all of its fields, including inherited fields and flexible array tails.
 """
 
 from __future__ import annotations
@@ -14,10 +14,10 @@ from __future__ import annotations
 from metagen.instance_types import InstanceTypeTree, capify_with_underscores
 from metagen.layout_ir import ClassLayout
 
-# String instance types use V8_IT_FLAG_BITS(7) rather than sequential
-# metagen-assigned values, so InstanceTypeTree only holds the abstract String
-# root. Map each concrete string InstanceType (matching STRING_TYPE_LIST in
-# src/objects/objects-definitions.h) to the C++ class defining its layout.
+# String instance types are encoded with V8_IT_FLAG_BITS(7), so the
+# InstanceTypeTree only has the abstract String class. Map each string
+# instance type (see STRING_TYPE_LIST in src/objects/objects-definitions.h)
+# to the C++ class that has its layout.
 _STRING_INSTANCE_TYPES: tuple[tuple[str, str], ...] = (
     ("CONS_ONE_BYTE_STRING_TYPE", "ConsString"),
     ("CONS_TWO_BYTE_STRING_TYPE", "ConsString"),
@@ -43,8 +43,8 @@ _STRING_INSTANCE_TYPES: tuple[tuple[str, str], ...] = (
     ("UNCACHED_EXTERNAL_TWO_BYTE_STRING_TYPE", "UncachedExternalString"),
 )
 
-# Official InstanceType enum aliases defined in src/objects/instance-type.h,
-# mapped to the canonical InstanceType they alias.
+# InstanceType aliases from src/objects/instance-type.h and the instance
+# types they stand for.
 _INSTANCE_TYPE_ALIASES: tuple[tuple[str, str], ...] = (
     ("BIGINT_TYPE", "BIG_INT_BASE_TYPE"),
     ("DEPENDENT_CODE_TYPE", "WEAK_ARRAY_LIST_TYPE"),
@@ -57,7 +57,7 @@ _JS_LAST_DUMMY_API_OBJECT_TYPE = "JS_LAST_DUMMY_API_OBJECT_TYPE"
 
 
 def _unqualify(cpp_name: str) -> str:
-  """Strip the leading `v8::internal::` namespace qualifier from a C++ name."""
+  """Strip the leading `v8::internal::` from a C++ name."""
   prefix = "v8::internal::"
   if not cpp_name.startswith(prefix):
     raise ValueError(
@@ -66,7 +66,7 @@ def _unqualify(cpp_name: str) -> str:
 
 
 def _annotation_arg(annotations, name: str) -> str | None:
-  """Return the argument of the first annotation matching `name`, or None."""
+  """The argument of the first annotation called `name`, or None."""
   for ann in annotations:
     if ann.name == name:
       return ann.arg
@@ -74,8 +74,8 @@ def _annotation_arg(annotations, name: str) -> str | None:
 
 
 def _field_name(cpp_name: str, annotations) -> str:
-  """Derive the canonical JS-facing field name from a C++ member and its
-  annotations (honoring `V8_TQ_NAME`, otherwise stripping trailing `_`)."""
+  """The field name of a C++ member: its V8_TQ_NAME if it has one,
+  otherwise the member name without the trailing `_`."""
   override = _annotation_arg(annotations, "V8_TQ_NAME")
   if override is not None:
     return override
@@ -86,7 +86,7 @@ def _field_name(cpp_name: str, annotations) -> str:
 
 
 def _is_trusted(cls_name: str, layouts_by_name: dict[str, ClassLayout]) -> bool:
-  """Return True if `cls_name` is `TrustedObject` or inherits from it."""
+  """Whether `cls_name` is TrustedObject or derives from it."""
   cur: str | None = cls_name
   while cur is not None:
     if cur == _TRUSTED_ROOT:
@@ -100,8 +100,8 @@ def _collect_fields(
     cls_name: str,
     layouts_by_name: dict[str, ClassLayout],
 ) -> tuple[tuple[str, int], ...]:
-  """Collect all sorted `(field_name, byte_offset)` pairs for `cls_name`,
-  including inherited fields and flexible-array tails, skipping 0-byte padding."""
+  """The sorted `(field_name, byte_offset)` pairs of `cls_name`, including
+  inherited fields and flexible array tails."""
   chain: list[str] = []
   cur: str | None = cls_name
   while cur is not None:
@@ -139,8 +139,8 @@ def _canonical_table_owner(
     layouts_by_name: dict[str, ClassLayout],
     fields_cache: dict[str, tuple[tuple[str, int], ...]],
 ) -> str:
-  """Return the highest ancestor with the exact same field set as `cls_name`,
-  used to give deduplicated field tables a readable C++ identifier."""
+  """The topmost ancestor that has the same fields as `cls_name`. Shared
+  field tables are named after it."""
   target = fields_cache[cls_name]
   owner = cls_name
   cur = layouts_by_name[cls_name].base_cpp_name
@@ -158,24 +158,21 @@ def emit_sandbox_field_offsets(
     tree: InstanceTypeTree | None,
     layouts: list[ClassLayout],
 ) -> str:
-  """Emit the complete `sandbox-field-offsets.cc` translation unit."""
+  """Emit `sandbox-field-offsets.cc`."""
   layouts_by_name = {_unqualify(layout.cpp_name): layout for layout in layouts}
 
-  # Map concrete in-sandbox InstanceType enum names -> layout class name.
+  # Instance type name -> name of the class with its layout.
   it_to_layout: dict[str, str] = {}
 
   def walk(node: InstanceTypeTree, parent_layout: str | None) -> None:
-    """Recursively map concrete in-sandbox InstanceTypes to their C++ layout
-    class, skipping the `TrustedObject` subtree."""
+    """Fill the map for `node` and its subtree, skipping TrustedObject."""
     if node.cls.name == _TRUSTED_ROOT:
       return
     layout_cls = (
         node.cls.name if node.cls.name in layouts_by_name else parent_layout)
-    # Classes using V8_IT_FLAG_BITS reserve multiple flag-encoded InstanceType
-    # values rather than a single metagen-assigned enum value, so their concrete
-    # types aren't represented as individual tree nodes. Only `String` is
-    # currently handled (via `_STRING_INSTANCE_TYPES` below); fail loudly if
-    # another flag-encoded class is introduced instead of silently omitting it.
+    # A class with V8_IT_FLAG_BITS has several instance types and its
+    # subclasses are not in the tree. Only String is supported, through
+    # _STRING_INSTANCE_TYPES below. Fail for any other such class.
     if node.num_own_values > 1 and node.cls.name != "String":
       raise ValueError(
           f"class {node.cls.name} has {node.num_own_values} flag-encoded "
@@ -197,7 +194,7 @@ def emit_sandbox_field_offsets(
   if tree is not None:
     walk(tree, None)
 
-  # String types (flag-encoded InstanceTypes outside TORQUE_ASSIGNED_*).
+  # The string instance types, which are not in the tree.
   has_strings = "String" in layouts_by_name
   if has_strings:
     for it_name, cls_name in _STRING_INSTANCE_TYPES:
@@ -207,11 +204,11 @@ def emit_sandbox_field_offsets(
             f"{cls_name}")
       it_to_layout[it_name] = cls_name
 
-  # Collect fields for every needed layout class (and its ancestors for naming).
+  # Collect the fields of every class in the map and of its ancestors.
   fields_cache: dict[str, tuple[tuple[str, int], ...]] = {}
 
   def ensure_fields(cls_name: str) -> tuple[tuple[str, int], ...]:
-    """Memoize `_collect_fields` for `cls_name` and all of its C++ ancestors."""
+    """Cache the fields of `cls_name` and of all its ancestors."""
     if cls_name not in fields_cache:
       fields_cache[cls_name] = _collect_fields(cls_name, layouts_by_name)
       base = layouts_by_name[cls_name].base_cpp_name
@@ -222,8 +219,8 @@ def emit_sandbox_field_offsets(
   for cls_name in it_to_layout.values():
     ensure_fields(cls_name)
 
-  # Deduplicate identical field tables, naming each table after the highest
-  # ancestor that defines that exact field set (breaking ties alphabetically).
+  # Emit each distinct field table once, named after the topmost ancestor
+  # with those fields.
   fields_to_table_name: dict[tuple[tuple[str, int], ...], str] = {}
   table_fields: dict[str, tuple[tuple[str, int], ...]] = {}
   it_to_table_name: dict[str, str] = {}
@@ -234,16 +231,15 @@ def emit_sandbox_field_offsets(
     if fields not in fields_to_table_name:
       owner = _canonical_table_owner(cls_name, layouts_by_name, fields_cache)
       table_name = f"k{owner}Fields"
-      # Reject collisions if two unrelated classes ever happen to share an owner
-      # name (should not happen since owner names are unique unqualified C++
-      # names).
+      # Two different tables must not get the same name. Owner names are
+      # unqualified C++ class names, which are unique.
       if table_name in table_fields:
         raise ValueError(f"duplicate field table name {table_name}")
       fields_to_table_name[fields] = table_name
       table_fields[table_name] = fields
     it_to_table_name[it_name] = fields_to_table_name[fields]
 
-  # Embedder JSApiObject types occupy the dynamic range
+  # The embedder's JSApiObject types are in the range
   # [FIRST_JS_API_OBJECT_TYPE, LAST_JS_API_OBJECT_TYPE].
   has_js_api_range = _JS_API_OBJECT_TYPE in it_to_table_name
   js_api_table_name: str | None = None
@@ -254,8 +250,8 @@ def emit_sandbox_field_offsets(
       raise ValueError(f"{_JS_LAST_DUMMY_API_OBJECT_TYPE} layout differs from "
                        f"{_JS_API_OBJECT_TYPE}")
 
-  # Build sorted InstanceType name -> enum table, including official aliases
-  # whose target type is present in this build configuration.
+  # The sorted instance type name -> value table. An alias is included if
+  # its target exists in this build configuration.
   instance_type_names: list[str] = list(it_to_layout.keys())
   active_aliases: list[tuple[str, str]] = [
       (alias, target)
@@ -358,7 +354,7 @@ def emit_sandbox_field_offsets(
     lines.append(f"  static_assert(IsSortedByName({table_name}));")
     lines.append("")
 
-  # Group switch cases by table name for compact, readable output.
+  # Emit one group of case labels per table.
   table_to_its: dict[str, list[str]] = {}
   for it_name in sorted(it_to_table_name):
     if has_js_api_range and it_name in (_JS_API_OBJECT_TYPE,

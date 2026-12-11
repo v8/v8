@@ -2866,16 +2866,12 @@ std::pair<std::string, std::string> GetClassInstanceTypeRange(
     const ClassType* class_type) {
   std::pair<std::string, std::string> result;
   if (class_type->InstanceTypeRange()) {
-    // Emit the named FIRST_/LAST_ range markers rather than the integer
-    // literals Torque computed at codegen time. After the metagen cutover
-    // the IT values come from tools/metagen/, not from Torque, so any
-    // literal here would be stale. Always use the range form, never the
-    // bare _TYPE symbol: whether a class covers one instance type or a
-    // range is also metagen's call (its C++-derived hierarchy can have
-    // subclasses Torque doesn't know about), and DownCastForTorqueClass
-    // decides equality-check vs range-check from these constants at C++
-    // compile time. Both generators emit FIRST_/LAST_ markers for every
-    // class, aliasing the sole value for single-instance-type classes.
+    // Use the FIRST_ and LAST_ constants, not the values Torque computed:
+    // the instance types come from tools/metagen. Use them also for a class
+    // with a single instance type, since metagen can know subclasses that
+    // Torque does not. DownCastForTorqueClass chooses between an equality
+    // check and a range check from these constants when the C++ is compiled.
+    // Both generators emit FIRST_ and LAST_ for every class.
     const std::string type_name =
         CapifyStringWithUnderscores(class_type->name()) + "_TYPE";
     result =

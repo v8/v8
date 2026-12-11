@@ -1,7 +1,7 @@
 # Copyright 2026 the V8 project authors. All rights reserved.
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
-"""Schema tests for the layout IR: validation, determinism, round-trip."""
+"""Tests for the layout data classes and their JSON form."""
 
 import json
 import os
@@ -265,8 +265,7 @@ class FieldTest(unittest.TestCase):
       Annotation("CONST")
 
   def test_unparsed_annotation_arguments_roundtrip(self):
-    # Metagen never parses these; a comma inside the argument must
-    # survive untouched.
+    # Annotation arguments are not parsed. A comma in one must be kept.
     f = field(
         "values_",
         4,
@@ -439,7 +438,7 @@ class DocumentTest(unittest.TestCase):
         fields=(field("map_", 0, 4),))
     zebra = cell_layout(cpp_name="v8::internal::Zebra")
     aardvark = cell_layout(cpp_name="v8::internal::Aardvark")
-    # Derived off Zebra, so it precedes the alphabetically earlier Aardvark.
+    # Derived from Zebra, so it comes before Aardvark.
     stripe = cell_layout(
         cpp_name="v8::internal::Stripe",
         base_cpp_name="v8::internal::Zebra",
@@ -453,7 +452,7 @@ class DocumentTest(unittest.TestCase):
     ])
 
   def test_classes_with_an_absent_base_root_their_own_tree(self):
-    # No HeapObject layout: both classes name a base outside the set.
+    # HeapObject has no layout here: both bases are outside the set.
     text = document(
         [cell_layout(cpp_name="v8::internal::Zebra"),
          cell_layout()])
@@ -528,7 +527,7 @@ class DocumentTest(unittest.TestCase):
     self.assertIn("schema version", str(ctx.exception))
 
   def test_non_canonical_input_fatal(self):
-    # Same JSON value, different formatting: not canonical.
+    # The same JSON value with other formatting is not canonical.
     import json
     text = document([cell_layout()])
     reformatted = json.dumps(json.loads(text), indent=4) + "\n"

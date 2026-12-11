@@ -34,10 +34,9 @@ declare_args() {
   # Turns on compiler optimizations in V8 in Debug build.
   v8_optimized_debug = true
 
-  # Metagen reads the v8 object hierarchy from C++ headers via libclang. It
-  # produces instance-type definitions and object-layout files, used as inputs
-  # during the remaining build. During a transition period, it can be switched
-  # off using this flag (ie take the old torque paths).
+  # Use metagen, which parses the heap object classes with libclang and
+  # generates the instance types and object layouts. Turning it off uses
+  # Torque's instance types and object layouts; this option will be removed.
   v8_use_metagen = true
 
   # Support for backtrace_symbols on linux.

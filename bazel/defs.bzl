@@ -560,24 +560,21 @@ def build_config_content(cpu, icu):
     ])
 
 # =============================================================================
-# Metagen: libclang-driven metadata generator.
+# Metagen
 #
-# Produces gen/metagen/instance-types.h -- the file `src/objects/instance-
-# types-gen.h` includes when V8_USE_METAGEN=1, i.e. under
-# --//:v8_use_metagen -- along with layouts.json for Torque.
+# Generates gen/metagen/instance-types.h, which
+# src/objects/instance-types-gen.h includes with --//:v8_use_metagen, and
+# layouts.json for Torque.
 #
-# The generator runs tools/metagen/metagen.py, which uses libclang to parse
-# V8_OBJECT-annotated C++ headers and emits the IT enum macros. We feed it
-# a compile_commands.json synthesized from cc_common: the defines / includes
-# come from the cc_libraries passed via `cc_compilation_context_from`, the
-# toolchain bits (libc++ -isystem, sysroot, target triple, ...) come from
-# the active cc toolchain, and metagen-specific cflags (-std=c++20,
-# -fno-rtti, -fno-exceptions, -fsyntax-only) come from a small list below.
+# The rule runs tools/metagen/metagen.py, which parses the V8_OBJECT classes
+# with libclang. The parse flags are passed in a compile_commands.json built
+# with cc_common: defines and includes from the cc_libraries in
+# `cc_compilation_context_from`, toolchain flags (libc++ -isystem, sysroot,
+# target triple, ...) from the cc toolchain, and _METAGEN_USER_COPTS.
 # =============================================================================
 
-# Metagen-specific cflags that don't propagate via CcInfo (they're copts on
-# v8_library, not on the `:define_flags` we depend on). Kept tiny on
-# purpose -- everything else comes from the toolchain or CcInfo.
+# Flags that are copts of v8_library and so not part of the CcInfo of
+# `:define_flags`.
 _METAGEN_USER_COPTS = {
     "gcc": ["-std=c++20", "-fno-rtti", "-fno-exceptions"],
     "cl": ["/std:c++20", "/GR-", "/EHs-c-"],
@@ -598,9 +595,9 @@ def _run_metagen_impl(ctx):
     # --enable-layout-positions when C++ source positions are consumed.
     out_dir = out_h.dirname
 
-    # Merge CcInfo from all cc_compilation_context_from targets -- this is
-    # where V8's defines (`:define_flags`), the libc++ system include path
-    # (`@libcxx//:libc++`), and the V8 source-root include come from.
+    # Merge the CcInfo of all cc_compilation_context_from targets. It has
+    # V8's defines (`:define_flags`), the libc++ system include path
+    # (`@libcxx//:libc++`), and the V8 source root include.
     cc_infos = [d[CcInfo] for d in ctx.attr.cc_compilation_context_from]
     merged_cc_info = cc_common.merge_cc_infos(cc_infos = cc_infos)
     cc_context = merged_cc_info.compilation_context
@@ -617,13 +614,13 @@ def _run_metagen_impl(ctx):
     if driver_mode not in _METAGEN_USER_COPTS:
         fail("v8_metagen_driver_mode must be 'gcc' or 'cl', got %r" % driver_mode)
 
-    # -I dirs for the generated headers (torque, bytecode_builtins).
-    # None of these live in a cc_library CcInfo so they're added directly.
+    # Include dirs for the generated headers (torque, bytecode_builtins),
+    # which are in no CcInfo.
     extra_quote_includes = [
         ctx.bin_dir.path + "/" + v8root,
         ctx.bin_dir.path + "/" + v8root + "/" + ctx.attr.prefix,
-        # V8 source root: needed because `is_posix` copts include
-        # `-isystem .` and that's a copt, not propagated via CcInfo.
+        # The V8 source root. The `is_posix` copts have `-isystem .`,
+        # which as a copt is not in the CcInfo.
         ".",
     ]
 
@@ -658,10 +655,9 @@ def _run_metagen_impl(ctx):
         action_name = "c++-compile",
     )
 
-    # Synthesize a one-entry compile_commands.json for metagen. (The GN
-    # side instead reads flags via `gn desc`; this is the Bazel path.)
-    # The `directory` is the action's cwd (execroot); the bogus
-    # `probe.cc` file + `-c`/`-o` args are filtered out by metagen.
+    # Write a one-entry compile_commands.json for metagen. `directory` is
+    # the action's working directory (the execroot). metagen drops the
+    # placeholder `probe.cc` and the `-c` and `-o` arguments.
     compile_db = ctx.actions.declare_file(
         ctx.attr.prefix + "/metagen-compile-commands.json",
     )
@@ -681,9 +677,8 @@ def _run_metagen_impl(ctx):
     args.add("--driver", ctx.file.driver.path)
     args.add("--out", out_dir)
 
-    # Where libclang comes from. Both modes are explicit, so a mismatch
-    # is an analysis-time error rather than a Metagen run that quietly parses
-    # with the wrong library.
+    # Where libclang comes from. Fail here if the attributes disagree, so
+    # that metagen cannot run with the wrong library.
     if ctx.attr.libclang_from_python_env:
         if ctx.files.libclang_files:
             fail("libclang_from_python_env = True, but libclang_files is " +
@@ -696,15 +691,14 @@ def _run_metagen_impl(ctx):
                  "files, or set libclang_from_python_env = True to take the " +
                  "bindings from the tool's Python deps instead.")
 
-        # The llvm-libclang package root, as an execroot-relative path:
-        # metagen resolves it against the action's cwd. The files get
-        # there as action inputs (:metagen_libclang_files below), which
-        # is why the tool needs no runfiles copy of them. This mirrors
-        # what the GN action passes for //third_party/llvm-libclang.
+        # The llvm-libclang package directory, relative to the execroot,
+        # which is the action's working directory. The files are action
+        # inputs (:metagen_libclang_files), so the tool does not need them
+        # in its runfiles.
         args.add("--libclang-dir", v8root + "/third_party/llvm-libclang")
 
-    # Find the include root via stddef.h; other headers may be in
-    # subdirectories.
+    # The builtin headers directory is the one containing stddef.h. Other
+    # headers can be in subdirectories.
     builtin_headers_dir = None
     for f in ctx.files.clang_builtin_headers:
         if f.basename == "stddef.h":
@@ -747,69 +741,55 @@ def _run_metagen_impl(ctx):
         ),
     ]
 
-# Metagen is a host tool that must reason about the target build, so
-# this rule's inputs fall into two groups -- the same split GN gets from
-# v8_generator_toolchain (see gni/snapshot_toolchain.gni), where the
-# generator is a host binary compiled with the target's V8 configuration:
+# Metagen runs on the host but parses the target's configuration, so the
+# attributes are configured in two ways, similar to how GN builds compiled
+# generators with v8_generator_toolchain (see gni/snapshot_toolchain.gni).
 #
-#   exec-configured   the parsing machinery: the tool, libclang, and
-#                     clang's builtin headers. These are host-only
-#                     artifacts; a build that constrains targets by
-#                     platform will reject them for a non-host target
-#                     unless they are exec-configured.
+#   exec:   the tool, libclang and clang's builtin headers. They only
+#           exist for the host.
 #
-#   target-configured what we parse and how: `headers`,
-#                     `cc_compilation_context_from`, `extra_defines`, and
-#                     `extra_sandbox_files` (V8's own source headers).
-#                     These must reflect the TARGET build -- exec-
-#                     configuring them would use the host's defines,
-#                     which today changes nothing but would silently emit
-#                     host object layout once metagen generates layout.
+#   target: `headers`, `cc_compilation_context_from`, `extra_defines` and
+#           `extra_sandbox_files` (V8's headers). With the exec
+#           configuration metagen would parse with the host's defines and
+#           generate the host's object layouts.
 _run_metagen = rule(
     implementation = _run_metagen_impl,
     attrs = {
         "prefix": attr.string(mandatory = True),
         "default_driver_mode": attr.string(mandatory = True),
         "driver_mode_flag": attr.label(providers = [FlagInfo], mandatory = True),
-        # The checked-in C++ driver, passed straight through as --driver. Its
-        # direct includes are staged by extra_sandbox_files, not by this attr.
+        # The C++ file to parse, passed as --driver. The headers it includes
+        # are provided by extra_sandbox_files.
         "driver": attr.label(allow_single_file = True, mandatory = True),
         "libclang_files": attr.label_list(allow_files = True, cfg = "exec"),
-        # Clang's builtin headers (stddef.h etc.), staged into the action
-        # sandbox and passed to metagen as -resource-dir=. Separate from
-        # extra_sandbox_files because this is host toolchain material:
-        # it needs cfg = "exec", whereas V8's own headers must not have it.
+        # Clang's builtin headers (stddef.h etc.), passed to metagen as
+        # -resource-dir=. They belong to the host toolchain and need
+        # cfg = "exec", unlike extra_sandbox_files.
         "clang_builtin_headers": attr.label_list(
             allow_files = True,
             cfg = "exec",
             mandatory = True,
         ),
-        # Selects where libclang comes from; see the impl. Explicit rather
-        # than inferred from libclang_files being empty, so no call site
-        # can end up in environment mode by forgetting an argument.
+        # Where libclang comes from, see the implementation. This is not
+        # derived from an empty libclang_files, so that forgetting that
+        # argument is an error.
         "libclang_from_python_env": attr.bool(default = False),
         "python_srcs": attr.label_list(allow_files = True, cfg = "exec"),
-        # Additional files that need to live in the action sandbox so
-        # libclang's transitive #include resolution succeeds, but that
-        # should NOT be directly included by the driver.
-        # Bazel hermetic sandboxing makes this necessary: header files
-        # only reach the sandbox via declared inputs, and the CcInfo of
-        # :v8_libbase / :define_flags doesn't reach into src/objects,
-        # src/handles, src/wasm etc. v8_libshared (which would) depends
-        # on this rule's output, so a CcInfo-based propagation cycles.
-        # V8's own headers, so target-configured; host-toolchain material
-        # goes in clang_builtin_headers instead.
+        # Headers that the driver includes. Bazel's sandbox only
+        # contains declared inputs, and the CcInfo of :v8_libbase and
+        # :define_flags does not cover src/objects, src/handles, src/wasm
+        # etc. v8_libshared would, but depends on this rule's output. These
+        # are V8's headers and use the target configuration.
         "extra_sandbox_files": attr.label_list(allow_files = True),
-        # cc_library / v8_library / v8_config labels whose CcInfo merged
-        # compilation_context supplies the defines, includes, and libc++
-        # paths that V8 normally compiles with.
+        # cc_library, v8_library and v8_config labels. Their CcInfo has the
+        # defines, includes and libc++ paths that V8 is compiled with.
         "cc_compilation_context_from": attr.label_list(
             providers = [CcInfo],
             mandatory = True,
         ),
-        # Additional -D defines for Metagen that do not propagate
-        # via CcInfo (v8_library applies them as per-variant copts,
-        # e.g. V8_INTL_SUPPORT on the icu prefix).
+        # Additional defines that are not in the CcInfo, because v8_library
+        # sets them as per-variant copts (e.g. V8_INTL_SUPPORT with the icu
+        # prefix).
         "extra_defines": attr.string_list(),
         "tool": attr.label(
             executable = True,
@@ -818,11 +798,10 @@ _run_metagen = rule(
         ),
     },
     fragments = ["cpp"],
-    # use_cc_toolchain() rather than a literal @bazel_tools label: the
-    # helper resolves to whichever cc toolchain type the surrounding
-    # build defines, and find_cc_toolchain() reads it back out of
-    # ctx.toolchains. Spelling the label directly makes the rule
-    # unusable in builds that do not have a @bazel_tools repository.
+    # use_cc_toolchain() resolves to the cc toolchain type of the
+    # surrounding build, and find_cc_toolchain() reads it from
+    # ctx.toolchains. A literal @bazel_tools label would not work in
+    # builds without a @bazel_tools repository.
     toolchains = use_cc_toolchain(),
 )
 

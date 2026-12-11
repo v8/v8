@@ -915,32 +915,23 @@ def _CheckNoexceptAnnotations(input_api, output_api):
 def _CheckMetagenHeaders(input_api, output_api):
   """Check that src/objects/all-objects.h includes every heap object header.
 
-  tools/metagen/metagen.py generates the InstanceType enum from the class
-  declarations included by all-objects.h. A header with a V8_OBJECT /
-  V8_IT_ class that all-objects.h does not include is skipped without
-  error and its class gets no instance type, so check at upload time.
+  tools/metagen/metagen.py generates the InstanceType enum from the classes
+  in the headers that all-objects.h includes. A V8_OBJECT class in a header
+  that is not included gets no instance type, without an error.
 
-  The check requires direct inclusion because BUILD.gn declares only
-  all-objects.h as an input of the parse. A header included through an
-  intermediate header is still parsed, but the intermediate is in
-  neither the action's inputs nor the depfile, so an incremental build
-  keeps a stale instance-types.h.
-
-  Includes are read textually, not by preprocessing, and conditional ones
-  count regardless of their guard: the parse runs per build
-  configuration, so a header included only under V8_INTL_SUPPORT is
-  parsed in the configurations that enable it.
+  Includes are matched as text in all-objects.h only, so a header has to
+  be included there directly, and an include under an #if counts. metagen
+  runs per build configuration and parses a header included only under
+  V8_INTL_SUPPORT in the configurations that define it.
   """
   import subprocess
   v8_root = input_api.PresubmitLocalPath()
   join = input_api.os_path.join
 
-  # A header takes part in the parse if it declares a V8_OBJECT /
-  # V8_ABSTRACT_OBJECT class or carries a `V8_IT_<name>` marker, which is
-  # a member of the class body. Leading whitespace is allowed for both;
-  # requiring the marker at the start of its line is what keeps a
-  # comment that mentions a marker out. object-macros.h matches
-  # structurally because it defines the markers themselves; exclude it.
+  # Find the headers with a V8_OBJECT or V8_ABSTRACT_OBJECT class or a
+  # V8_IT_ marker. The match is anchored at the start of the line so that
+  # comments mentioning a marker do not match. object-macros.h defines the
+  # markers and is excluded.
   marker_regex = (
       r"^[[:space:]]*V8_(ABSTRACT_)?OBJECT|^[[:space:]]*V8_IT_[A-Z_]+")
   try:
@@ -976,9 +967,8 @@ def _CheckMetagenHeaders(input_api, output_api):
   return [
       output_api.PresubmitError("\n".join([
           f"{aggregate} no longer includes every heap object header.",
-          "These headers carry a V8_OBJECT/V8_IT_ marker but are not "
-          "included there, so metagen either misses their classes or "
-          "parses them through a header the build does not depend on:",
+          "These headers have a V8_OBJECT/V8_IT_ marker but are not "
+          "included there directly, so metagen may miss their classes:",
       ] + [f"    {h}" for h in missing] + [
           f"Add them to {aggregate}.",
       ]))

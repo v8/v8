@@ -9,11 +9,6 @@
 // plain headers: tools/metagen parses it before generated instance types and
 // builtin definitions exist, and object layout generation only needs class
 // declarations. PRESUBMIT.py checks that every V8_OBJECT header is listed.
-//
-// The includes must be direct because BUILD.gn declares only this file as an
-// input of the parse. A header included through an intermediate header is
-// still parsed, but the intermediate is in neither the action's inputs nor
-// the depfile, so an incremental build keeps a stale instance-types.h.
 
 #include "src/ic/handler-configuration.h"
 #include "src/objects/abstract-code.h"

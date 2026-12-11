@@ -1,11 +1,10 @@
 # Copyright 2026 the V8 project authors. All rights reserved.
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
-"""Extractor tests against small synthetic translation units.
+"""Tests for parse.py and layout_extract.py on small C++ snippets.
 
-Each test parses a C++ snippet with stand-ins for V8 object macros and
-member wrappers using the bundled libclang. The tests use the production
-code for class discovery, base resolution, and layout extraction.
+Each test parses a snippet with libclang. The snippets use stand-ins for
+the V8 object macros and member wrappers.
 """
 
 import contextlib
@@ -35,11 +34,10 @@ from metagen.layout_ir import (
     serialize_document,
     serialize_positions)
 
-# A fake of the V8 object macros as V8_METAGEN_GENERATION_PASS expands
-# them, member wrappers with layout-compatible stand-in storage (4-byte
-# handles, as in compressed-pointer builds), and the alias/union type
-# stubs. Every concrete class below that reaches HeapObject participates
-# in layout export automatically.
+# Stand-ins for the V8 object macros as they expand with
+# V8_METAGEN_GENERATION_PASS, for the member wrappers (with 4-byte handles,
+# as with pointer compression), and for the alias and union types. Every
+# concrete class below that derives from HeapObject gets a layout.
 _PRELUDE = r"""
 #define V8_TQ_ANNOTATE(P) [[clang::annotate(P)]]
 #define V8_TQ_MARK(NAME, PAYLOAD) \
@@ -140,7 +138,7 @@ _PARSE_OPTIONS = (
 
 _INDEX = cindex.Index.create()
 
-# Absolute so the v8-root-relative paths come out right.
+# Absolute, so that positions can be made relative to the V8 root.
 _V8_ROOT = "/nonexistent-v8-root"
 
 
@@ -149,9 +147,12 @@ def parse_cpp(body: str,
           *,
           prelude=_PRELUDE,
           extra_args=()) -> parse.ParsedTU:
-  """Parse a snippet. `extra_headers` maps a v8-root-relative path to
-  its contents and prepends an #include of it, for the checks that read
-  which header a declaration came from."""
+  """Parse a snippet.
+
+  `extra_headers` maps a path relative to the V8 root to file contents.
+  Each is included before the snippet, for tests that check which header a
+  declaration is in.
+  """
   includes = "".join(
       f'#include "{_V8_ROOT}/{path}"\n' for path in (extra_headers or {}))
   source = prelude + includes + "namespace v8 { namespace internal {\n" + \
@@ -202,7 +203,7 @@ class SimpleClassTest(unittest.TestCase):
     self.assertEqual(f.offset, 4)
     self.assertEqual(f.size, 4)
     self.assertEqual(f.storage.kind, "tagged")
-    # The alias name is kept; the canonical Union<...> is not used.
+    # The alias name is kept, not expanded to Union<...>.
     self.assertEqual(f.storage.arg, named_type("MaybeObject"))
 
   def test_heap_object_root(self):
@@ -280,8 +281,8 @@ class SimpleClassTest(unittest.TestCase):
     """)
 
   def test_uintptr_alias_wins_over_msvc_canonical_kind(self):
-    # MSVC x64: uintptr_t canonicalizes to unsigned long long; the
-    # alias must still be recognized as pointer-width.
+    # MSVC x64: uintptr_t is unsigned long long. The alias is still
+    # recognized as pointer-width.
     layouts = self._uintptr_layouts("using uintptr_t = unsigned long long;")
     _, wrapped, bare = layouts["Foo"].fields
     self.assertEqual(wrapped.storage.arg, named_type("uintptr_t"))
@@ -289,8 +290,8 @@ class SimpleClassTest(unittest.TestCase):
     self.assertEqual(bare.storage.width, 8)
 
   def test_uintptr_alias_wins_over_ilp32_canonical_kind(self):
-    # ILP32: uintptr_t canonicalizes to unsigned int. The width alone
-    # would say uint32, which is why the alias is recorded by name.
+    # ILP32: uintptr_t is unsigned int, like uint32_t. The alias is
+    # recognized by name.
     layouts = self._uintptr_layouts("using uintptr_t = unsigned int;")
     _, wrapped, bare = layouts["Foo"].fields
     self.assertEqual(wrapped.storage.arg, named_type("uintptr_t"))
@@ -298,7 +299,7 @@ class SimpleClassTest(unittest.TestCase):
     self.assertEqual(bare.storage.width, 4)
 
   def test_no_torque_names_reach_the_layout(self):
-    # The schema preserves C++ type names for consumers to map.
+    # C++ type names are kept. Consumers map them.
     layouts = extract_layouts("""
       using uintptr_t = unsigned long long;
       class UnalignedDoubleMember { double value_; };
@@ -329,7 +330,7 @@ class SimpleClassTest(unittest.TestCase):
     self.assertIsNone(u64.storage.pointer_width_alias)
 
   def test_chained_alias_resolves_to_the_pointer_width_one(self):
-    # Word reaches uintptr_t only through the desugaring chain.
+    # Word is an alias of uintptr_t, which is an alias itself.
     layouts = extract_layouts("""
       using uintptr_t = unsigned long long;
       using Word = uintptr_t;
@@ -368,8 +369,8 @@ class SimpleClassTest(unittest.TestCase):
     self.assertEqual(size.storage.pointer_width_alias, "size_t")
 
   def test_unrecognized_long_has_no_alias(self):
-    # No alias in the chain is pointer-width, so the member is
-    # described by its width alone.
+    # No alias in the chain is pointer-width, so the member is an int of
+    # its size.
     layouts = extract_layouts("""
       class Foo : public HeapObject {
        public:
@@ -410,7 +411,7 @@ class SimpleClassTest(unittest.TestCase):
       };
     """)
     wrapped, = layouts["Holder"].fields
-    # Consumers map the template and payload to their own types.
+    # Consumers map the template and its argument to their own types.
     self.assertEqual(
         wrapped.storage.arg,
         named_type("CppGCManaged",
@@ -453,7 +454,7 @@ class SimpleClassTest(unittest.TestCase):
     self.assertEqual(callback.storage.tag, "kTestCallbackTag")
     self.assertEqual(protected.storage.kind, "protected_tagged")
     self.assertEqual(protected.storage.arg, named_type("BytecodeArray"))
-    # The tag reference lives on the alias declaration.
+    # The alias declaration refers to the tag.
     self.assertEqual(code.storage.tag, "kTestCodeTag")
 
   def test_fixed_array_and_struct_members(self):
@@ -531,11 +532,12 @@ class SimpleClassTest(unittest.TestCase):
 
 
 class ConfigTest(unittest.TestCase):
-  """extract_config reads each size from the alias V8 itself takes it
-  from, so Config tracks the build configuration. Reading a type
-  that merely resembles one is how trusted_pointer_size went wrong:
-  TrustedPointerHandle is uint32_t in every configuration, while a
-  trusted pointer slot is tagged when the sandbox is off."""
+  """extract_config reads each size from the alias that V8 uses for it.
+
+  A type that looks similar can have another size: TrustedPointerHandle is
+  always uint32_t, but a trusted pointer slot is tagged without the
+  sandbox.
+  """
 
   _ALIASES = """
     using Tagged_t = unsigned int;
@@ -560,9 +562,9 @@ class ConfigTest(unittest.TestCase):
     self.assertIn("TrustedPointer_t", str(ctx.exception))
 
   def test_a_class_member_does_not_shadow_the_namespace_alias(self):
-    # v8-internal.h declares Internals::Tagged_t ahead of the namespace
-    # alias; the alias index holds namespace-scope aliases only, so the
-    # later one still wins.
+    # v8-internal.h declares Internals::Tagged_t before the namespace
+    # alias. Only namespace-scope aliases are indexed, so the latter is
+    # used.
     h = parse_cpp("""
       class Internals { public: using Tagged_t = unsigned long long; };
     """ + self._ALIASES)
@@ -1084,8 +1086,7 @@ class FailureModeTest(unittest.TestCase):
           """)
 
   def test_unknown_compression_scheme_is_fatal(self):
-    # Falling through to a plain tagged slot would record the wrong
-    # representation.
+    # Treating it as a plain tagged field would be wrong.
     with self.assertRaises(LayoutError) as ctx:
       extract_layouts("""
         class MysteryScheme;
@@ -1115,13 +1116,13 @@ class FailureModeTest(unittest.TestCase):
           uint32_t x_;
         };
       """)
-      # Orphan does not inherit HeapObject and has no layout to export.
+      # Orphan does not derive from HeapObject and gets no layout.
       layout_extract._Extractor(h, "/nonexistent-v8-root").extract_class_layout(
           "Orphan", _find_class(h, "Orphan"), {})
     self.assertIn("no ancestor with an exported layout", str(ctx.exception))
 
   def test_unknown_annotation_passes_through(self):
-    # Export unknown annotations because Torque defines their meaning.
+    # Unknown annotations are kept. Torque checks them.
     layouts = extract_layouts("""
       class Bad : public HeapObject {
        public:
@@ -1227,8 +1228,8 @@ class TaggedTypeExtractionTest(unittest.TestCase):
       self.assertNotIn(skipped, tagged)
 
   def test_readonly_alias_fails_closed(self):
-    # ReadOnly<T> is rejected in field types, so a tagged alias wrapping it
-    # fails closed through the shared _cpp_type_of resolver.
+    # ReadOnly<T> is rejected in field types, so a tagged alias of it is
+    # rejected as well.
     with self.assertRaisesRegex(LayoutError, "unsupported class template"):
       extract_tagged_types("""
         template <typename T>
@@ -1286,9 +1287,9 @@ class TaggedTypeExtractionTest(unittest.TestCase):
     self.assertEqual(tagged["ObjectAlias"], tagged["Object"])
 
   def test_included_files_cover_all_tu_headers(self):
-    # Even a header that currently contributes no classes or tagged types
-    # (like maybe-object.h) must appear in the depfile so adding a declaration
-    # to it later invalidates layouts.json.
+    # A header without classes or tagged types (like maybe-object.h) must
+    # also be in the depfile, so that adding a declaration to it re-runs
+    # metagen.
     h = parse_cpp(
         "",
         extra_headers={

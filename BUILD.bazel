@@ -186,8 +186,8 @@ v8_flag(
 
 v8_flag(name = "v8_enable_experimental_tq_to_tsa")
 
-# Mirrors the GN arg of the same name: selects metagen's instance types and
-# object layouts. When off, the metagen action is not part of the build graph.
+# Same as the GN arg: use metagen's instance types and object layouts. When
+# off, the metagen action is not part of the build.
 v8_flag(
     name = "v8_use_metagen",
     default = True,
@@ -4558,9 +4558,8 @@ v8_torque_files(
     }),
 )
 
-# Metagen: libclang-driven metadata generator. Produces
-# gen/metagen/instance-types.h for src/objects/instance-types-gen.h and
-# gen/metagen/layouts.json for Torque.
+# Metagen generates gen/metagen/instance-types.h for
+# src/objects/instance-types-gen.h and gen/metagen/layouts.json for Torque.
 filegroup(
     name = "metagen_python_sources",
     srcs = [
@@ -4577,20 +4576,18 @@ filegroup(
     ],
 )
 
-# V8 headers staged into the metagen action's sandbox so libclang can
-# resolve transitive #includes. Globbed wide on purpose: cheaper than
-# enumerating the transitive set, and the extra files only cost sandbox
-# materialization.
+# The V8 headers that the metagen action needs in its sandbox. The glob is
+# wider than the set of included headers, which is not worth listing.
 filegroup(
     name = "metagen_sandbox_headers",
     srcs = glob([
         "include/**/*.h",
         "src/**/*.h",
         "src/**/*.inc",
-        # Vendored third_party headers reached from V8's own (e.g.
-        # src/strings/unicode.h -> utf8-decoder.h). Enumerated rather
-        # than a blanket third_party/**, which would also stage the
-        # large gclient trees.
+        # third_party headers that V8 headers include (e.g.
+        # src/strings/unicode.h includes utf8-decoder.h). They are listed
+        # because a third_party/** glob would add the large gclient
+        # checkouts.
         "third_party/utf8-decoder/**/*.h",
         "third_party/simdutf/**/*.h",
         "third_party/rapidhash-v8/**/*.h",
@@ -4601,10 +4598,9 @@ filegroup(
     ]),
 )
 
-# Libclang runtime files: the Python bindings + host native library, both
-# from the llvm-libclang package (version-locked together). This filegroup
-# is consumed in the exec configuration, so the select follows the host
-# that runs metagen rather than the V8 target platform.
+# The libclang Python bindings and native library from the llvm-libclang
+# package. The select follows the host that runs metagen, not the V8 target
+# platform, because this filegroup is used in the exec configuration.
 filegroup(
     name = "metagen_libclang_files",
     srcs = [
@@ -4623,12 +4619,9 @@ filegroup(
     }),
 )
 
-# Clang's builtin headers (stddef.h, stdarg.h, the arch intrinsics).
-# Kept separate from the libclang files above because they are a
-# different input to the rule: metagen passes their directory as
-# -resource-dir=. The llvm-libclang package ships the library and C API
-# headers but no builtin headers, so these come from the matching clang
-# toolchain.
+# Clang's builtin headers (stddef.h, stdarg.h, the arch intrinsics). The
+# llvm-libclang package has none, so they come from the clang toolchain.
+# metagen gets their directory as -resource-dir=.
 filegroup(
     name = "metagen_clang_builtin_headers",
     srcs = glob([
@@ -4636,15 +4629,13 @@ filegroup(
     ]),
 )
 
-# Metagen's checked-in C++ driver, shared with GN and metagen.py. It
-# includes src/objects/all-objects.h, whose feature-conditional groups
-# are selected by the normal V8 feature defines. Bazel always defines
-# V8_ENABLE_WEBASSEMBLY via :define_flags; V8_INTL_SUPPORT is added only by
-# the icu-prefixed action. Temporal is disabled because temporal_rs is not a
-# Bazel dependency.
+# The C++ file that metagen parses, also used by GN. It includes
+# src/objects/all-objects.h, whose feature-specific groups depend on V8's
+# feature defines. Bazel always defines V8_ENABLE_WEBASSEMBLY via
+# :define_flags; V8_INTL_SUPPORT is added only by the icu-prefixed action.
+# Temporal is disabled because temporal_rs is not a Bazel dependency.
 #
-# The headers themselves reach the action through the
-# `metagen_sandbox_headers` glob below, which already covers src/**.
+# The headers are provided by `metagen_sandbox_headers`.
 filegroup(
     name = "metagen_driver",
     srcs = ["tools/metagen/parse-driver.cc"],
@@ -4664,12 +4655,10 @@ py_binary(
         "tools/metagen/metagen.py",
         "tools/metagen/sandbox_offsets.py",
     ],
-    # tools/metagen/ is a Python package, so the scripts import each
-    # other as `from metagen import ...`, which needs the package's
-    # parent -- tools/ -- on sys.path rather than the package dir
-    # itself. metagen.py arranges that itself when run as a script,
-    # rather than through the `imports` attribute, which not every
-    # py_binary rule this file is built with supports.
+    # The scripts import each other as `from metagen import ...`, which
+    # needs tools/ on sys.path. metagen.py adds it itself, because not
+    # every py_binary rule used with this file supports the `imports`
+    # attribute.
     main = "tools/metagen/metagen.py",
 )
 
@@ -4684,23 +4673,21 @@ run_metagen(
     clang_builtin_headers = [":metagen_clang_builtin_headers"],
     libclang_files = [":metagen_libclang_files"],
     python_srcs = [":metagen_python_sources"],
-    # V8 source-tree headers transitively #include'd from the input
-    # headers. The cc_compilation_context_from CcInfo only covers
-    # :v8_libbase and :define_flags, which doesn't reach src/objects,
-    # src/handles, src/wasm, etc. The natural target that would
-    # (:v8_libshared) depends on this rule's output, so we ship the
-    # headers as raw files in the action sandbox instead.
+    # The V8 headers that the parsed headers include. The CcInfo of
+    # cc_compilation_context_from only covers :v8_libbase and
+    # :define_flags, not src/objects, src/handles, src/wasm, etc.
+    # :v8_libshared would cover them but depends on this rule's output,
+    # so the headers are added to the sandbox as plain files.
     extra_sandbox_files = [":metagen_sandbox_headers"],
     tool = ":metagen_tool",
-    # Source of the cflags fed to libclang: `:define_flags` carries V8's
-    # arch/feature defines, `:v8_libbase` the source-root / include/ /
-    # libc++ context, the cc toolchain the rest.
+    # The parse flags come from these targets: `:define_flags` has V8's
+    # arch and feature defines, `:v8_libbase` the include paths for the
+    # source root, include/ and libc++, and the cc toolchain the rest.
     #
-    # The third_party libs need CcInfo rather than the sandbox glob
-    # because their includes resolve through the lib's own -I, which a
-    # glob cannot supply: abseil is included as absl/..., and fp16.h
-    # does #include "fp16/bitcasts.h". The rest are included by full
-    # path, resolve via -I., and the glob suffices.
+    # The third_party libs are listed because their headers are found
+    # through the lib's own -I: abseil is included as absl/..., and
+    # fp16.h includes "fp16/bitcasts.h". Other headers are included by
+    # their full path and found with -I. in the sandbox.
     cc_compilation_context_from = [
         ":define_flags",
         ":v8_libbase",

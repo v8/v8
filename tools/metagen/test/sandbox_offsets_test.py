@@ -122,7 +122,7 @@ class SandboxOffsetsTest(unittest.TestCase):
                 annotations=(ir.Annotation("V8_TQ_NAME", "objects"),),
             ),
         ),
-        # HashTable is a class template and intentionally absent from layouts.
+        # HashTable is a class template and has no layout.
         _layout(
             "JSObject",
             "HeapObject",
@@ -163,8 +163,8 @@ class SandboxOffsetsTest(unittest.TestCase):
     self.assertIn("static_assert(IsSortedByName(kInstanceTypes));", code)
     self.assertIn("static_assert(IsSortedByName(kJSObjectFields));", code)
 
-    # Field tables are sorted, deduplicated, include inherited fields & tails,
-    # and omit zero-length padding fields.
+    # Field tables are sorted and deduplicated. They include inherited
+    # fields and tails and omit zero-length padding.
     tables = self._parse_tables(code)
     self.assertNotIn("kBytecodeArrayFields", tables)
     self.assertEqual(tables["kJSObjectFields"], [("elements", 4), ("map", 0)])
@@ -256,7 +256,7 @@ class SandboxOffsetsTest(unittest.TestCase):
     it_names = [name for name, _ in self._parse_instance_types(code)]
     tables = self._parse_tables(code)
 
-    # Official enum aliases are included and compile-time verified.
+    # The instance type aliases are included and checked at compile time.
     self.assertIn("BIGINT_TYPE", it_names)
     self.assertIn("DEPENDENT_CODE_TYPE", it_names)
     self.assertIn("JS_FUNCTION_TYPE", it_names)
@@ -268,7 +268,7 @@ class SandboxOffsetsTest(unittest.TestCase):
         code)
     self.assertIn("STRING_TYPE_LIST(COUNT_STRING_TYPE)", code)
 
-    # Uncached external strings have resource but NOT resource_data.
+    # Uncached external strings have resource but not resource_data.
     self.assertEqual(tables["kUncachedExternalStringFields"],
                      [("length", 8), ("map", 0), ("raw_hash_field", 4),
                       ("resource", 12)])
@@ -280,8 +280,8 @@ class SandboxOffsetsTest(unittest.TestCase):
     self.assertIn("case UNCACHED_EXTERNAL_ONE_BYTE_STRING_TYPE:", code)
     self.assertIn("case SEQ_ONE_BYTE_STRING_TYPE:", code)
 
-    # JSApiObject range fallback is emitted inside `default:` so explicit
-    # subclass cases take precedence.
+    # The JSApiObject range is handled in `default:`, after the explicit
+    # cases.
     self.assertIn(
         "    default:\n"
         "      if (instance_type >= FIRST_JS_API_OBJECT_TYPE &&\n"
