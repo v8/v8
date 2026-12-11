@@ -551,7 +551,15 @@ TEST_F(DisasmRiscvTest, PSEUDO) {
   SET_UP();
   // pseodu instructions according to rISCV assembly programmer's handbook
   COMPARE(nop(), "00000013       nop");
+#ifdef V8_TARGET_ARCH_RISCV64
+  if (CpuFeatures::IsSupported(RVC)) {
+    COMPARE(RV_li(t6, -12), "00005fd1       li        t6, -12");
+  } else {
+    COMPARE(RV_li(t6, -12), "ff400f93       li        t6, -12");
+  }
+#else
   COMPARE(RV_li(t6, -12), "ff400f93       li        t6, -12");
+#endif
   COMPARE(mv(t0, a4), "00070293       mv        t0, a4");
   COMPARE(not_(t0, a5), "fff7c293       not       t0, a5");
   COMPARE(neg(ra, a6), "410000b3       neg       ra, a6");

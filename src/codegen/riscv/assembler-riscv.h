@@ -481,6 +481,8 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase,
   // 2-byte c.slli form when RVC is available. These RV_li constant sequences
   // are never reloc-tracked, so shrinking them cannot break a patch point.
   void TryCSlli(Register rd, uint8_t shamt);
+  // Loads a 12-bit immediate into rd using c.li if compressible, else addi.
+  void TryCLi(Register rd, int64_t imm12);
   // Loads an immediate, always using 8 instructions, regardless of the value,
   // so that it can be modified later.
   void li_constant(Register rd, int64_t imm);

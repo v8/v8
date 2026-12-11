@@ -942,6 +942,18 @@ void Assembler::TryCSlli(Register rd, uint8_t shamt) {
   }
 }
 
+void Assembler::TryCLi(Register rd, int64_t imm12) {
+  // addi sign-extends the 12-bit immediate; test that value for c.li. Only
+  // addi-legal immediates compress, so out-of-range values keep addi's DCHECK.
+  int64_t sext = imm12 << 52 >> 52;
+  if (CpuFeatures::IsSupported(RVC) && rd != zero_reg && is_int6(sext) &&
+      (is_int12(imm12) || is_uint12(imm12))) {
+    c_li(rd, static_cast<int8_t>(sext));
+  } else {
+    addi(rd, zero_reg, imm12);
+  }
+}
+
 void Assembler::GeneralLi(Register rd, int64_t imm) {
   // 64-bit imm is put in the register rd.
   // In most cases the imm is 32 bit and 2 instructions are generated. If a
@@ -966,7 +978,7 @@ void Assembler::GeneralLi(Register rd, int64_t imm) {
         addi(rd, rd, low_12);
       }
     } else {
-      addi(rd, zero_reg, low_12);
+      TryCLi(rd, low_12);
     }
     return;
   } else {
@@ -999,7 +1011,7 @@ void Assembler::GeneralLi(Register rd, int64_t imm) {
           }
         } else {
           sim_low = low_12;
-          addi(rd, zero_reg, low_12);
+          TryCLi(rd, low_12);
         }
       }
       if (sim_low & 0x100000000) {
@@ -1031,7 +1043,7 @@ void Assembler::GeneralLi(Register rd, int64_t imm) {
           addi(temp_reg, temp_reg, low_12);
         }
       } else {
-        addi(temp_reg, zero_reg, low_12);
+        TryCLi(temp_reg, low_12);
       }
       // Put it at the bgining of register
       TryCSlli(temp_reg, 32);
@@ -1054,7 +1066,7 @@ void Assembler::GeneralLi(Register rd, int64_t imm) {
         addi(rd, rd, low_12);
       }
     } else {
-      addi(rd, zero_reg, low_12);
+      TryCLi(rd, low_12);
     }
     // upper part already in rd. Each part to be added to rd, has maximum of 11
     // bits, and always starts with a 1. rd is shifted by the size of the part
@@ -1962,7 +1974,7 @@ void Assembler::RecursiveLiImpl(Register rd, int64_t Val) {
       if (Hi20) {
         addiw(rd, rd, Lo12);
       } else {
-        addi(rd, zero_reg, Lo12);
+        TryCLi(rd, Lo12);
       }
     }
     return;
