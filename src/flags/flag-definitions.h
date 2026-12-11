@@ -2378,9 +2378,9 @@ DEFINE_BOOL(wasm_jitless_if_available_for_testing, false,
             "the 'v8_enable_drumbrake' flag is set.")
 DEFINE_IMPLICATION(wasm_jitless_if_available_for_testing, wasm_jitless)
 
-DEFINE_BOOL_READONLY(drumbrake_exnref, false,
-                     "enable new exception-handling support in the Wasm "
-                     "interpreter")
+DEFINE_EXPERIMENTAL_FEATURE(
+    drumbrake_exnref,
+    "enable new exception-handling support in the Wasm interpreter")
 
 // Disabled: pinned read-only so the compact bytecode encoding can never be
 // enabled, even via --drumbrake-compact-bytecode on the command line.

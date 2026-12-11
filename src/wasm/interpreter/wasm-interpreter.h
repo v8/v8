@@ -95,18 +95,48 @@ class WasmEHData {
     CodeOffset code_offset;
   };
 
+  struct TryTableCatchHandler {
+    TryTableCatchHandler()
+        : TryTableCatchHandler(kCatch, 0, 0, 0, 0, 0, 0, 0) {}
+    TryTableCatchHandler(CatchKind kind, uint32_t tag_index,
+                         BlockIndex target_block_index, CodeOffset code_offset,
+                         uint32_t first_param_slot_offset,
+                         uint32_t first_param_ref_stack_index,
+                         uint32_t exception_ref_slot_offset,
+                         uint32_t exception_ref_stack_index)
+        : kind(kind),
+          tag_index(tag_index),
+          target_block_index(target_block_index),
+          code_offset(code_offset),
+          first_param_slot_offset(first_param_slot_offset),
+          first_param_ref_stack_index(first_param_ref_stack_index),
+          exception_ref_slot_offset(exception_ref_slot_offset),
+          exception_ref_stack_index(exception_ref_stack_index) {}
+
+    CatchKind kind;
+    uint32_t tag_index;
+    BlockIndex target_block_index;
+    CodeOffset code_offset;
+    uint32_t first_param_slot_offset;
+    uint32_t first_param_ref_stack_index;
+    uint32_t exception_ref_slot_offset;
+    uint32_t exception_ref_stack_index;
+  };
+
   struct TryBlock {
     TryBlock(BlockIndex parent_or_matching_try_block,
-             BlockIndex ancestor_try_index)
+             BlockIndex ancestor_try_index, bool is_try_table = false)
         : ancestor_try_index(ancestor_try_index),
           parent_or_matching_try_block(parent_or_matching_try_block),
           delegate_try_index(-1),
+          is_try_table(is_try_table),
           end_instruction_code_offset(0) {}
 
     void SetDelegated(BlockIndex delegate_try_idx) {
       this->delegate_try_index = delegate_try_idx;
     }
     bool IsTryDelegate() const { return delegate_try_index >= 0; }
+    bool IsTryTable() const { return is_try_table; }
 
     // The index of the first TryBlock that is a direct ancestor of this
     // TryBlock.
@@ -118,7 +148,9 @@ class WasmEHData {
     BlockIndex parent_or_matching_try_block;
 
     BlockIndex delegate_try_index;
+    bool is_try_table;
     std::vector<CatchHandler> catch_handlers;
+    std::vector<TryTableCatchHandler> try_table_catch_handlers;
     size_t end_instruction_code_offset;
   };
 
@@ -160,7 +192,13 @@ class WasmEHDataGenerator : public WasmEHData {
 
   void AddTryBlock(BlockIndex try_block_index,
                    BlockIndex parent_or_matching_try_block_index,
-                   BlockIndex ancestor_try_block_index);
+                   BlockIndex ancestor_try_block_index,
+                   bool is_try_table = false);
+  uint32_t ReserveTryTableCatchHandler(BlockIndex try_block_index,
+                                       CatchKind kind, uint32_t tag_index,
+                                       BlockIndex target_block_index);
+  TryTableCatchHandler& GetUnresolvedTryTableCatchHandler(
+      BlockIndex try_block_index, uint32_t handler_index);
   void AddCatchBlock(BlockIndex catch_block_index, int tag_index,
                      uint32_t first_param_slot_offset,
                      uint32_t first_param_ref_stack_index,
@@ -1420,6 +1458,11 @@ struct WasmInstruction {
         return ValueType::FromRawBitField(value_type_bitfield);
       }
     } block;
+    struct TryTable {
+      Block block;
+      uint32_t catches_index;
+      uint32_t catches_count;
+    } try_table;
     struct TableInit {
       uint32_t table_index;
       uint32_t element_segment_index;
@@ -1624,6 +1667,17 @@ class WasmBytecodeGenerator {
   static void PrintBytecodeCompressionStats();
 
  private:
+  struct TryTableCatch {
+    CatchKind kind;
+    uint32_t tag_index;
+    uint32_t target_depth;
+  };
+
+  struct TryTableCatchTarget {
+    int32_t try_block_index;
+    uint32_t handler_index;
+  };
+
   struct BlockData {
     BlockData(WasmOpcode opcode, uint32_t begin_code_offset,
               int32_t parent_block_index, uint32_t stack_size,
@@ -1650,6 +1704,7 @@ class WasmBytecodeGenerator {
     bool IsElse() const { return opcode_ == kExprElse; }
     bool HasElseBranch() const { return if_else_block_index_ > 0; }
     bool IsTry() const { return opcode_ == kExprTry; }
+    bool IsTryTable() const { return opcode_ == kExprTryTable; }
     bool IsCatch() const { return opcode_ == kExprCatch; }
     bool IsCatchAll() const { return opcode_ == kExprCatchAll; }
 
@@ -1926,6 +1981,7 @@ class WasmBytecodeGenerator {
   inline int32_t GetTargetBranch(uint32_t delta) const;
   int GetCurrentTryBlockIndex(bool return_matching_try_for_catch_blocks) const;
   void PatchBranchOffsets();
+  void ResolveTryTableCatchHandlers();
   void PatchLoopBeginInstructions();
   void RestoreIfElseParams(uint32_t if_block_index);
 
@@ -2270,6 +2326,8 @@ class WasmBytecodeGenerator {
 #endif  // DEBUG
 
   base::SmallVector<uint32_t, 8> br_table_labels_;
+  base::SmallVector<TryTableCatch, 4> try_table_catches_;
+  base::SmallVector<TryTableCatchTarget, 4> try_table_catch_targets_;
   base::SmallVector<uint32_t, 16> loop_begin_code_offsets_;
 
   const WasmModule* module_;

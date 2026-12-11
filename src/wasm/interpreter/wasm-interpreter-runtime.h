@@ -171,6 +171,7 @@ class WasmInterpreterRuntime {
   inline const WasmTag& GetWasmTag(uint32_t tag_index) const {
     return module_->tags[tag_index];
   }
+  bool IsJSTag(uint32_t tag_index) const;
   const WasmModule* module() const { return module_; }
   DirectHandle<WasmExceptionPackage> CreateWasmExceptionPackage(
       uint32_t tag_index) const;
@@ -191,6 +192,8 @@ class WasmInterpreterRuntime {
                        uint32_t first_param_ref_stack_index);
   void ThrowException(const uint8_t*& code, uint32_t* sp,
                       Tagged<Object> exception_object);
+  void RethrowException(const uint8_t*& code, uint32_t* sp,
+                        Tagged<Object> exception_object);
   void RethrowException(const uint8_t*& code, uint32_t* sp,
                         uint32_t catch_block_index);
 
@@ -403,10 +406,19 @@ class WasmInterpreterRuntime {
                               const uint8_t*& code);
   void InitializeRefLocalsRefs(const WasmBytecode* target_function);
 
+  void ThrowExceptionImpl(const uint8_t*& code, uint32_t* sp,
+                          Tagged<Object> exception_object, bool rethrow);
+  enum class ExceptionTagMatch { kNoMatch, kWasmExceptionPackage, kJSTag };
+  void StoreExceptionRef(Address slot, uint32_t ref_stack_index, WasmRef ref);
+  ExceptionTagMatch MatchExceptionTag(DirectHandle<Object> exception_object,
+                                      uint32_t tag_index) const;
+  void StoreExceptionPayload(uint32_t* sp,
+                             DirectHandle<Object> exception_object,
+                             uint32_t tag_index, ExceptionTagMatch match,
+                             uint32_t first_param_slot_offset,
+                             uint32_t first_param_ref_stack_index);
   WasmInterpreterThread::ExceptionHandlingResult HandleException(
       uint32_t* sp, const uint8_t*& current_code);
-  bool MatchingExceptionTag(DirectHandle<Object> exception_object,
-                            uint32_t index) const;
 
   bool SubtypeCheck(Tagged<Map> rtt, Tagged<Map> formal_rtt,
                     uint32_t type_index) const;

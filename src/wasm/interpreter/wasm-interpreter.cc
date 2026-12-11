@@ -4011,7 +4011,9 @@ class Handlers : public HandlersBase {
                                          WasmInterpreterRuntime* wasm_runtime,
                                          int64_t r0, double fp0) {
     WasmRef ref = pop<WasmRef>(sp, code, wasm_runtime);
-    push<int32_t>(sp, code, wasm_runtime, wasm_runtime->IsRefNull(ref) ? 1 : 0);
+    ValueType ref_type = ValueType::FromRawBitField(Read<int32_t>(code));
+    push<int32_t>(sp, code, wasm_runtime,
+                  wasm_runtime->IsNullTypecheck(ref, ref_type) ? 1 : 0);
 
     NextOp();
   }
@@ -5728,70 +5730,79 @@ class Handlers : public HandlersBase {
 
       uint32_t tag_index = Read<int32_t>(code);
 
-      DirectHandle<WasmExceptionPackage> exception_object =
-          wasm_runtime->CreateWasmExceptionPackage(tag_index);
-      DirectHandle<FixedArray> encoded_values =
-          WasmInterpreterRuntime::GetExceptionValuesField(isolate,
-                                                          exception_object);
-      const WasmTag& tag = wasm_runtime->GetWasmTag(tag_index);
-      // Bound the values array's length against the encoding this signature
-      // actually needs before writing into it below.
-      const uint32_t encoded_values_length =
-          static_cast<uint32_t>(encoded_values->length());
-      SBXCHECK_LE(
-          WasmExceptionPackage::GetEncodedSize(wasm_runtime->module(), &tag),
-          encoded_values_length);
-
-      // Encode the exception values on the operand stack into the exception
-      // package allocated above.
-      const WasmTagSig* sig = tag.sig;
-      uint32_t encoded_index = 0;
-      for (size_t index = 0; index < sig->parameter_count(); index++) {
-        switch (sig->GetParam(index).kind()) {
-          case kI32: {
-            uint32_t u32 = pop<uint32_t>(sp, code, wasm_runtime);
-            EncodeI32ExceptionValue(encoded_values, &encoded_index, u32);
-            break;
-          }
-          case kF32: {
-            float f32 = pop<float>(sp, code, wasm_runtime);
-            EncodeI32ExceptionValue(encoded_values, &encoded_index,
-                                    *reinterpret_cast<uint32_t*>(&f32));
-            break;
-          }
-          case kI64: {
-            uint64_t u64 = pop<uint64_t>(sp, code, wasm_runtime);
-            EncodeI64ExceptionValue(encoded_values, &encoded_index, u64);
-            break;
-          }
-          case kF64: {
-            double f64 = pop<double>(sp, code, wasm_runtime);
-            EncodeI64ExceptionValue(encoded_values, &encoded_index,
-                                    *reinterpret_cast<uint64_t*>(&f64));
-            break;
-          }
-          case kS128: {
-            int32x4 s128 = pop<Simd128>(sp, code, wasm_runtime).to_i32x4();
-            EncodeI32ExceptionValue(encoded_values, &encoded_index, s128[0]);
-            EncodeI32ExceptionValue(encoded_values, &encoded_index, s128[1]);
-            EncodeI32ExceptionValue(encoded_values, &encoded_index, s128[2]);
-            EncodeI32ExceptionValue(encoded_values, &encoded_index, s128[3]);
-            break;
-          }
-          case kRef:
-          case kRefNull: {
-            // Store refs unchanged (as Liftoff does): internal-type nulls stay
-            // WasmNull and extern-type nulls stay JS null.
-            DirectHandle<Object> ref = pop<WasmRef>(sp, code, wasm_runtime);
-            encoded_values->set(encoded_index++, *ref);
-            break;
-          }
-          default:
-            UNREACHABLE();
+      if (wasm_runtime->IsJSTag(tag_index)) {
+        DirectHandle<Object> exception_object =
+            pop<WasmRef>(sp, code, wasm_runtime);
+        if (IsWasmNull(*exception_object)) {
+          exception_object =
+              direct_handle(ReadOnlyRoots(isolate).null_value(), isolate);
         }
-      }
+        wasm_runtime->ThrowException(code, sp, *exception_object);
+      } else {
+        DirectHandle<WasmExceptionPackage> exception_object =
+            wasm_runtime->CreateWasmExceptionPackage(tag_index);
+        DirectHandle<FixedArray> encoded_values =
+            WasmInterpreterRuntime::GetExceptionValuesField(isolate,
+                                                            exception_object);
+        const WasmTag& tag = wasm_runtime->GetWasmTag(tag_index);
+        // Bound the values array's length against the encoding this signature
+        // actually needs before writing into it below.
+        const uint32_t encoded_values_length =
+            static_cast<uint32_t>(encoded_values->length());
+        SBXCHECK_LE(
+            WasmExceptionPackage::GetEncodedSize(wasm_runtime->module(), &tag),
+            encoded_values_length);
 
-      wasm_runtime->ThrowException(code, sp, *exception_object);
+        // Encode the exception values on the operand stack into the exception
+        // package allocated above.
+        const WasmTagSig* sig = tag.sig;
+        uint32_t encoded_index = 0;
+        for (size_t index = 0; index < sig->parameter_count(); index++) {
+          switch (sig->GetParam(index).kind()) {
+            case kI32: {
+              uint32_t u32 = pop<uint32_t>(sp, code, wasm_runtime);
+              EncodeI32ExceptionValue(encoded_values, &encoded_index, u32);
+              break;
+            }
+            case kF32: {
+              float f32 = pop<float>(sp, code, wasm_runtime);
+              EncodeI32ExceptionValue(encoded_values, &encoded_index,
+                                      *reinterpret_cast<uint32_t*>(&f32));
+              break;
+            }
+            case kI64: {
+              uint64_t u64 = pop<uint64_t>(sp, code, wasm_runtime);
+              EncodeI64ExceptionValue(encoded_values, &encoded_index, u64);
+              break;
+            }
+            case kF64: {
+              double f64 = pop<double>(sp, code, wasm_runtime);
+              EncodeI64ExceptionValue(encoded_values, &encoded_index,
+                                      *reinterpret_cast<uint64_t*>(&f64));
+              break;
+            }
+            case kS128: {
+              int32x4 s128 = pop<Simd128>(sp, code, wasm_runtime).to_i32x4();
+              EncodeI32ExceptionValue(encoded_values, &encoded_index, s128[0]);
+              EncodeI32ExceptionValue(encoded_values, &encoded_index, s128[1]);
+              EncodeI32ExceptionValue(encoded_values, &encoded_index, s128[2]);
+              EncodeI32ExceptionValue(encoded_values, &encoded_index, s128[3]);
+              break;
+            }
+            case kRef:
+            case kRefNull: {
+              // Preserve WasmNull for internal types and JS null for externs.
+              DirectHandle<Object> ref = pop<WasmRef>(sp, code, wasm_runtime);
+              encoded_values->set(encoded_index++, *ref);
+              break;
+            }
+            default:
+              UNREACHABLE();
+          }
+        }
+
+        wasm_runtime->ThrowException(code, sp, *exception_object);
+      }
     }
     NextOp();
   }
@@ -5801,6 +5812,18 @@ class Handlers : public HandlersBase {
                                        int64_t r0, double fp0) {
     uint32_t catch_block_index = Read<int32_t>(code);
     wasm_runtime->RethrowException(code, sp, catch_block_index);
+
+    NextOp();
+  }
+
+  INSTRUCTION_HANDLER_FUNC s2s_ThrowRef(const uint8_t* code, uint32_t* sp,
+                                        WasmInterpreterRuntime* wasm_runtime,
+                                        int64_t r0, double fp0) {
+    WasmRef exception_object = pop<WasmRef>(sp, code, wasm_runtime);
+    if (IsWasmNull(*exception_object)) {
+      TRAP(MessageTemplate::kWasmTrapRethrowNull)
+    }
+    wasm_runtime->RethrowException(code, sp, *exception_object);
 
     NextOp();
   }
@@ -5923,6 +5946,10 @@ class Handlers : public HandlersBase {
           return wasm_runtime->RefIsArray(ref, ref_type, null_succeeds);
         case GenericKind::kString:
           return wasm_runtime->RefIsString(ref, ref_type, null_succeeds);
+        case GenericKind::kExn:
+          return null_succeeds || !wasm_runtime->IsNullTypecheck(ref, ref_type);
+        case GenericKind::kNoExn:
+          return null_succeeds && wasm_runtime->IsNullTypecheck(ref, ref_type);
         case GenericKind::kNone:
         case GenericKind::kNoExtern:
         case GenericKind::kNoFunc:
@@ -7060,7 +7087,9 @@ class Handlers : public HandlersBase {
       const uint8_t* code, uint32_t* sp, WasmInterpreterRuntime* wasm_runtime,
       int64_t r0, double fp0) {
     WasmRef ref = pop<WasmRef>(sp, code, wasm_runtime);
-    push<int32_t>(sp, code, wasm_runtime, wasm_runtime->IsRefNull(ref) ? 0 : 1);
+    ValueType ref_type = ValueType::FromRawBitField(Read<int32_t>(code));
+    push<int32_t>(sp, code, wasm_runtime,
+                  wasm_runtime->IsNullTypecheck(ref, ref_type) ? 0 : 1);
 
     NextOp();
   }
@@ -7069,7 +7098,8 @@ class Handlers : public HandlersBase {
       const uint8_t* code, uint32_t* sp, WasmInterpreterRuntime* wasm_runtime,
       int64_t r0, double fp0) {
     WasmRef ref = pop<WasmRef>(sp, code, wasm_runtime);
-    if (V8_UNLIKELY(wasm_runtime->IsRefNull(ref))) {
+    ValueType ref_type = ValueType::FromRawBitField(Read<int32_t>(code));
+    if (V8_UNLIKELY(wasm_runtime->IsNullTypecheck(ref, ref_type))) {
       TRAP(MessageTemplate::kWasmTrapNullDereference)
     }
     push<WasmRef>(sp, code, wasm_runtime, ref);
@@ -7460,12 +7490,40 @@ WasmEHData::BlockIndex WasmEHData::GetTryBranchOf(
 
 void WasmEHDataGenerator::AddTryBlock(
     BlockIndex try_block_index, BlockIndex parent_or_matching_try_block_index,
-    BlockIndex ancestor_try_block_index) {
+    BlockIndex ancestor_try_block_index, bool is_try_table) {
+  if (is_try_table) {
+    DCHECK_EQ(parent_or_matching_try_block_index, current_try_block_index_);
+  }
   DCHECK_EQ(try_blocks_.find(try_block_index), try_blocks_.end());
   try_blocks_.insert(
-      {try_block_index,
-       TryBlock{parent_or_matching_try_block_index, ancestor_try_block_index}});
+      {try_block_index, TryBlock{parent_or_matching_try_block_index,
+                                 ancestor_try_block_index, is_try_table}});
   current_try_block_index_ = try_block_index;
+}
+
+uint32_t WasmEHDataGenerator::ReserveTryTableCatchHandler(
+    BlockIndex try_block_index, CatchKind kind, uint32_t tag_index,
+    BlockIndex target_block_index) {
+  auto try_block_it = try_blocks_.find(try_block_index);
+  DCHECK_NE(try_block_it, try_blocks_.end());
+  DCHECK(try_block_it->second.IsTryTable());
+
+  auto& handlers = try_block_it->second.try_table_catch_handlers;
+  uint32_t handler_index = static_cast<uint32_t>(handlers.size());
+  handlers.emplace_back(kind, tag_index, target_block_index, 0, 0, 0, 0, 0);
+  return handler_index;
+}
+
+WasmEHData::TryTableCatchHandler&
+WasmEHDataGenerator::GetUnresolvedTryTableCatchHandler(
+    BlockIndex try_block_index, uint32_t handler_index) {
+  auto try_block_it = try_blocks_.find(try_block_index);
+  DCHECK_NE(try_block_it, try_blocks_.end());
+  DCHECK(try_block_it->second.IsTryTable());
+  DCHECK_LT(handler_index,
+            try_block_it->second.try_table_catch_handlers.size());
+
+  return try_block_it->second.try_table_catch_handlers[handler_index];
 }
 
 void WasmEHDataGenerator::AddCatchBlock(BlockIndex catch_block_index,
@@ -8189,8 +8247,8 @@ uint32_t WasmBytecodeGenerator::ScanConstInstructions() {
 
 int32_t WasmBytecodeGenerator::EndBlock(WasmOpcode opcode) {
   WasmBytecodeGenerator::BlockData& block_data = blocks_[current_block_index_];
-  bool is_try_catch =
-      block_data.IsTry() || block_data.IsCatch() || block_data.IsCatchAll();
+  bool is_try_catch = block_data.IsTry() || block_data.IsTryTable() ||
+                      block_data.IsCatch() || block_data.IsCatchAll();
 
   BlockTransferKind transfer_kind;
   switch (opcode) {
@@ -8269,6 +8327,8 @@ WasmInstruction WasmBytecodeGenerator::DecodeInstruction(pc_t pc,
       break;
     case kExprNop:
       break;
+    case kExprThrowRef:
+      break;
     case kExprBlock:
     case kExprLoop:
     case kExprIf:
@@ -8290,10 +8350,57 @@ WasmInstruction WasmBytecodeGenerator::DecodeInstruction(pc_t pc,
         std::optional<wasm::ValueType> wasm_return_type =
             GetWasmReturnTypeFromSignature(&imm.sig);
         DCHECK(wasm_return_type.has_value());
+        value_type_reader::Populate(&wasm_return_type.value(), module_);
         optional.block.value_type_bitfield =
             wasm_return_type.value().raw_bit_field();
       }
       len = 1 + imm.length;
+      break;
+    }
+    case kExprTryTable: {
+      BlockTypeImmediate block_imm(WasmEnabledFeatures::All(), &detected,
+                                   &decoder, wasm_code_->at(pc + 1),
+                                   Decoder::kNoValidation);
+      if (block_imm.sig_index.valid()) {
+        optional.try_table.block.sig_index = block_imm.sig_index;
+        optional.try_table.block.value_type_bitfield =
+            kWasmBottom.raw_bit_field();
+      } else if (block_imm.sig.return_count() +
+                     block_imm.sig.parameter_count() ==
+                 0) {
+        optional.try_table.block.sig_index = ModuleTypeIndex::Invalid();
+        optional.try_table.block.value_type_bitfield =
+            kWasmVoid.raw_bit_field();
+      } else {
+        optional.try_table.block.sig_index = ModuleTypeIndex::Invalid();
+        std::optional<wasm::ValueType> wasm_return_type =
+            GetWasmReturnTypeFromSignature(&block_imm.sig);
+        DCHECK(wasm_return_type.has_value());
+        value_type_reader::Populate(&wasm_return_type.value(), module_);
+        optional.try_table.block.value_type_bitfield =
+            wasm_return_type.value().raw_bit_field();
+      }
+
+      TryTableImmediate try_table_imm(&decoder,
+                                      wasm_code_->at(pc + 1 + block_imm.length),
+                                      Decoder::kNoValidation);
+      TryTableIterator<Decoder::NoValidationTag> iterator(&decoder,
+                                                          try_table_imm);
+      optional.try_table.catches_index =
+          static_cast<uint32_t>(try_table_catches_.size());
+      optional.try_table.catches_count = try_table_imm.table_count;
+      while (iterator.has_next()) {
+        CatchCase catch_case = iterator.next();
+        uint32_t tag_index = 0;
+        if (catch_case.kind == kCatch || catch_case.kind == kCatchRef) {
+          tag_index = catch_case.maybe_tag.tag_imm.index;
+        }
+        // Include the try_table's own control-stack level so later target
+        // lookup can use Drumbrake's ordinary branch-depth convention.
+        try_table_catches_.emplace_back(TryTableCatch{
+            catch_case.kind, tag_index, catch_case.br_imm.depth + 1});
+      }
+      len = 1 + block_imm.length + iterator.length();
       break;
     }
     case kExprElse:
@@ -9136,6 +9243,7 @@ bool WasmBytecodeGenerator::HasSideEffects(WasmOpcode opcode) {
     case kExprBlock:
     case kExprLoop:
     case kExprTry:
+    case kExprTryTable:
     case kExprIf:
     case kExprElse:
     case kExprCatch:
@@ -9169,6 +9277,7 @@ bool WasmBytecodeGenerator::HasSideEffects(WasmOpcode opcode) {
     case kExprUnreachable:
     case kExprNop:
     case kExprThrow:
+    case kExprThrowRef:
     case kExprRethrow:
     case kExprDrop:
     case kExprSelect:
@@ -9560,8 +9669,6 @@ bool WasmBytecodeGenerator::HasSideEffects(WasmOpcode opcode) {
       // Not handled by DrumBrake
 
     case kExprNopForTestingUnsupportedInLiftoff:
-    case kExprTryTable:
-    case kExprThrowRef:
     case kExprRefCastNop:
 
     // StringRef
@@ -9658,7 +9765,8 @@ RegMode WasmBytecodeGenerator::DoEncodeInstruction(const WasmInstruction& instr,
 #endif  // DEBUG
   if (!is_instruction_reachable_) {
     if (instr.opcode == kExprBlock || instr.opcode == kExprLoop ||
-        instr.opcode == kExprIf || instr.opcode == kExprTry) {
+        instr.opcode == kExprIf || instr.opcode == kExprTry ||
+        instr.opcode == kExprTryTable) {
       unreachable_block_count_++;
     } else if (instr.opcode == kExprEnd || instr.opcode == kExprDelegate) {
       DCHECK_GT(unreachable_block_count_, 0);
@@ -9741,6 +9849,30 @@ RegMode WasmBytecodeGenerator::DoEncodeInstruction(const WasmInstruction& instr,
       int try_block_index = BeginBlock(instr.opcode, instr.optional.block);
       eh_data_.AddTryBlock(try_block_index, parent_or_matching_try_block_index,
                            ancestor_try_block_index);
+      break;
+    }
+    case kExprTryTable: {
+      PreserveArgsAndLocals();
+      int parent_or_matching_try_block_index = GetCurrentTryBlockIndex(true);
+      int ancestor_try_block_index = GetCurrentTryBlockIndex(false);
+      int try_block_index =
+          BeginBlock(instr.opcode, instr.optional.try_table.block);
+      eh_data_.AddTryBlock(try_block_index, parent_or_matching_try_block_index,
+                           ancestor_try_block_index, true);
+
+      uint32_t catches_end = instr.optional.try_table.catches_index +
+                             instr.optional.try_table.catches_count;
+      DCHECK_LE(catches_end, try_table_catches_.size());
+      for (uint32_t index = instr.optional.try_table.catches_index;
+           index < catches_end; ++index) {
+        const TryTableCatch& catch_case = try_table_catches_[index];
+        int target_block_index = GetTargetBranch(catch_case.target_depth);
+        DCHECK_GE(target_block_index, 0);
+        uint32_t handler_index = eh_data_.ReserveTryTableCatchHandler(
+            try_block_index, catch_case.kind, catch_case.tag_index,
+            target_block_index);
+        try_table_catch_targets_.push_back({try_block_index, handler_index});
+      }
       break;
     }
     case kExprIf: {
@@ -9839,13 +9971,13 @@ RegMode WasmBytecodeGenerator::DoEncodeInstruction(const WasmInstruction& instr,
     case kExprDelegate: {
       int32_t target_block_index = GetTargetBranch(instr.optional.depth + 1);
       DCHECK_LT(target_block_index, blocks_.size());
-      int32_t delegated_try_block_index = WasmEHData::kDelegateToCallerIndex;
-      if (target_block_index > 0) {
-        const BlockData& target_block = blocks_[target_block_index];
-        delegated_try_block_index = target_block.IsTry()
-                                        ? target_block_index
-                                        : target_block.parent_try_block_index_;
+      // Legacy delegates skip try_table and catch scopes, like the decoder.
+      while (target_block_index > 0 && !blocks_[target_block_index].IsTry()) {
+        target_block_index = blocks_[target_block_index].parent_block_index_;
       }
+      int32_t delegated_try_block_index =
+          target_block_index > 0 ? target_block_index
+                                 : WasmEHData::kDelegateToCallerIndex;
       eh_data_.AddDelegatedBlock(delegated_try_block_index);
       EndBlock(kExprDelegate);
       break;
@@ -9884,6 +10016,14 @@ RegMode WasmBytecodeGenerator::DoEncodeInstruction(const WasmInstruction& instr,
       }
 
       stack_.resize(stack_.size() - sig->parameter_count());
+      eh_data_.RecordPotentialExceptionThrowingInstruction(instr.opcode,
+                                                           CurrentCodePos());
+      SetUnreachableMode();
+      break;
+    }
+    case kExprThrowRef: {
+      EMIT_INSTR_HANDLER_WITH_PC(s2s_ThrowRef, instr.pc);
+      RefPop();
       eh_data_.RecordPotentialExceptionThrowingInstruction(instr.opcode,
                                                            CurrentCodePos());
       SetUnreachableMode();
@@ -11586,11 +11726,13 @@ RegMode WasmBytecodeGenerator::DoEncodeInstruction(const WasmInstruction& instr,
       break;
     }
 
-    case kExprRefIsNull:
+    case kExprRefIsNull: {
       EMIT_INSTR_HANDLER(s2s_RefIsNull);
-      RefPop();
+      ValueType value_type = RefPop();
+      EmitRefValueType(value_type.raw_bit_field());
       I32Push();
       break;
+    }
 
     case kExprRefFunc: {
       EMIT_INSTR_HANDLER(s2s_RefFunc);
@@ -11612,6 +11754,7 @@ RegMode WasmBytecodeGenerator::DoEncodeInstruction(const WasmInstruction& instr,
     case kExprRefAsNonNull: {
       EMIT_INSTR_HANDLER_WITH_PC(s2s_RefAsNonNull, instr.pc);
       ValueType value_type = RefPop();
+      EmitRefValueType(value_type.raw_bit_field());
       RefPush(value_type.AsNonNull());
       break;
     }
@@ -12257,6 +12400,7 @@ RegMode WasmBytecodeGenerator::DoEncodeInstruction(const WasmInstruction& instr,
         if (obj_type.is_nullable() && !null_succeeds) {
           EMIT_INSTR_HANDLER(s2s_RefIsNonNull);
           RefPop();
+          EmitRefValueType(obj_type.raw_bit_field());
           I32Push();  // bool
         } else {
           EMIT_INSTR_HANDLER(s2s_RefTestSucceeds);
@@ -13590,6 +13734,7 @@ std::unique_ptr<WasmBytecode> WasmBytecodeGenerator::GenerateBytecode() {
 
   PatchLoopBeginInstructions();
   PatchBranchOffsets();
+  ResolveTryTableCatchHandlers();
 
   total_bytecode_size_ += code_.size();
 
@@ -13653,7 +13798,7 @@ int WasmBytecodeGenerator::GetCurrentTryBlockIndex(
   int index = current_block_index_;
   while (index >= 0) {
     const auto& block = blocks_[index];
-    if (block.IsTry()) return index;
+    if (block.IsTry() || block.IsTryTable()) return index;
     if (return_matching_try_for_catch_blocks &&
         (block.IsCatch() || block.IsCatchAll())) {
       return block.parent_try_block_index_;
@@ -13703,6 +13848,64 @@ void WasmBytecodeGenerator::PatchBranchOffsets() {
       base::WriteUnalignedValue<uint32_t>(
           reinterpret_cast<Address>(code_.data() + current_code_offset), delta);
     }
+  }
+}
+
+void WasmBytecodeGenerator::ResolveTryTableCatchHandlers() {
+  // After all blocks are generated, resolve each provisional handler into its
+  // block or loop bytecode destination and the operand- and reference-stack
+  // slots that receive its values.
+  for (const TryTableCatchTarget& catch_target : try_table_catch_targets_) {
+    auto& handler = eh_data_.GetUnresolvedTryTableCatchHandler(
+        catch_target.try_block_index, catch_target.handler_index);
+    const BlockData& target_block = blocks_[handler.target_block_index];
+    uint32_t target_code_offset = target_block.IsLoop()
+                                      ? target_block.begin_code_offset_
+                                      : target_block.end_code_offset_;
+    uint32_t target_value_count = target_block.IsLoop()
+                                      ? ParamsCount(target_block)
+                                      : ReturnsCount(target_block);
+    uint32_t first_target_slot_index =
+        target_block.first_block_index_ +
+        (target_block.IsLoop() ? ReturnsCount(target_block) : 0);
+
+    bool has_exception_ref =
+        handler.kind == kCatchRef || handler.kind == kCatchAllRef;
+    DCHECK_IMPLIES(has_exception_ref, target_value_count > 0);
+    uint32_t payload_count =
+        target_value_count - static_cast<uint32_t>(has_exception_ref);
+
+    uint32_t first_param_slot_offset = 0;
+    uint32_t first_param_ref_stack_index = 0;
+    if (payload_count > 0) {
+      DCHECK_LT(first_target_slot_index, slots_.size());
+      first_param_slot_offset = slots_[first_target_slot_index].slot_offset;
+      for (uint32_t i = 0; i < payload_count; ++i) {
+        const Slot& slot = slots_[first_target_slot_index + i];
+        if (wasm::is_reference(slot.kind())) {
+          first_param_ref_stack_index = slot.ref_stack_index;
+          break;
+        }
+      }
+    }
+
+    uint32_t exception_ref_slot_offset = 0;
+    uint32_t exception_ref_stack_index = 0;
+    if (has_exception_ref) {
+      uint32_t exception_ref_slot_index =
+          first_target_slot_index + target_value_count - 1;
+      DCHECK_LT(exception_ref_slot_index, slots_.size());
+      const Slot& exception_ref_slot = slots_[exception_ref_slot_index];
+      DCHECK(wasm::is_reference(exception_ref_slot.kind()));
+      exception_ref_slot_offset = exception_ref_slot.slot_offset;
+      exception_ref_stack_index = exception_ref_slot.ref_stack_index;
+    }
+
+    handler.code_offset = target_code_offset;
+    handler.first_param_slot_offset = first_param_slot_offset;
+    handler.first_param_ref_stack_index = first_param_ref_stack_index;
+    handler.exception_ref_slot_offset = exception_ref_slot_offset;
+    handler.exception_ref_stack_index = exception_ref_stack_index;
   }
 }
 

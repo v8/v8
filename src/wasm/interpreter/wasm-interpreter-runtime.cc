@@ -769,18 +769,26 @@ void WasmInterpreterRuntime::UnpackException(
       case kRefNull: {
         DirectHandle<Object> ref(encoded_values->get(encoded_index++),
                                  isolate_);
+        const ValueType param_type = sig->GetParam(i);
         // Exception payloads use the same null representation as Wasm values
         // (WasmNull for internal types, JS null for extern types). The
         // encoded values live in the sandbox, so fail closed on a mismatch:
         // a wrong null would bypass the interpreter's typed null checks.
-        if (sig->GetParam(i).use_wasm_null()) {
-          SBXCHECK(!i::IsNull(*ref));
+        if (param_type.use_wasm_null()) {
+          // JS-thrown null can legitimately flow as a non-null exnref through
+          // catch_all_ref / catch_ref and then into tag payloads.
+          const bool allow_js_null_exception_ref =
+              IsSubtypeOf(param_type.AsNonShared(), kWasmExnRef, module_) &&
+              !param_type.is_none_type();
+          if (!allow_js_null_exception_ref) {
+            SBXCHECK(!i::IsNull(*ref));
+          }
         } else {
           const bool is_wasm_null = i::IsWasmNull(*ref);
           SBXCHECK(!is_wasm_null);
         }
-        StoreWasmRef(first_param_ref_stack_index++, ref);
-        base::WriteUnalignedValue<WasmRef>(reinterpret_cast<Address>(p), ref);
+        StoreExceptionRef(reinterpret_cast<Address>(p),
+                          first_param_ref_stack_index++, ref);
         p += sizeof(WasmRef) / kSlotSize;
         break;
       }
@@ -802,6 +810,27 @@ struct InvalidateActivationFrameOnReturn {
   ~InvalidateActivationFrameOnReturn() { thread->InvalidateActivationFrame(); }
 };
 }  // namespace
+
+bool WasmInterpreterRuntime::IsJSTag(uint32_t tag_index) const {
+  DCHECK_LT(tag_index, module_->tags.size());
+  const WasmTagSig* sig = GetWasmTag(tag_index).sig;
+  // Reject incompatible signatures before looking up runtime tag objects.
+  if (sig->return_count() != 0 || sig->parameter_count() != 1 ||
+      sig->GetParam(0) != kWasmExternRef) {
+    return false;
+  }
+
+  DirectHandle<Object> tag(
+      wasm_trusted_instance_data()->tags_table()->get(tag_index), isolate_);
+  // JSTag is realm-specific, so compare against the tag from this Wasm
+  // instance's native context rather than the isolate's current context.
+  Tagged<Context> context = wasm_trusted_instance_data()->native_context();
+  DirectHandle<JSObject> js_tag_object(context->wasm_js_tag(), isolate_);
+  DirectHandle<WasmTagObject> wasm_tag_object(
+      Cast<WasmTagObject>(*js_tag_object), isolate_);
+  DirectHandle<Object> js_tag(wasm_tag_object->tag(), isolate_);
+  return tag.is_identical_to(js_tag);
+}
 
 // Allocate a new exception.
 DirectHandle<WasmExceptionPackage>
@@ -883,9 +912,10 @@ DirectHandle<FixedArray> WasmInterpreterRuntime::GetExceptionValuesField(
   return direct_handle(Cast<FixedArray>(values), isolate);
 }
 
-// Throw a Wasm exception.
-void WasmInterpreterRuntime::ThrowException(const uint8_t*& code, uint32_t* sp,
-                                            Tagged<Object> exception_object) {
+void WasmInterpreterRuntime::ThrowExceptionImpl(const uint8_t*& code,
+                                                uint32_t* sp,
+                                                Tagged<Object> exception_object,
+                                                bool rethrow) {
   // Keep track of the code offset of the current instruction, which we'll need
   // to calculate the stack trace from Isolate::Throw.
   current_frame_.current_bytecode_ = code;
@@ -893,13 +923,27 @@ void WasmInterpreterRuntime::ThrowException(const uint8_t*& code, uint32_t* sp,
   DCHECK_NOT_NULL(current_thread_);
   current_thread_->SetCurrentFrame(current_frame_);
 
-  // Now that the exception is ready, set it as pending.
-  {
+  if (rethrow) {
+    isolate_->ReThrow(exception_object);
+  } else {
     isolate_->Throw(exception_object);
-    if (HandleException(sp, code) != WasmInterpreterThread::HANDLED) {
-      RedirectCodeToUnwindHandler(code);
-    }
   }
+  if (HandleException(sp, code) != WasmInterpreterThread::HANDLED) {
+    RedirectCodeToUnwindHandler(code);
+  }
+}
+
+// Throw a Wasm exception.
+void WasmInterpreterRuntime::ThrowException(const uint8_t*& code, uint32_t* sp,
+                                            Tagged<Object> exception_object) {
+  ThrowExceptionImpl(code, sp, exception_object, false);
+}
+
+// Rethrow an existing exception without replacing its original throw metadata.
+void WasmInterpreterRuntime::RethrowException(const uint8_t*& code,
+                                              uint32_t* sp,
+                                              Tagged<Object> exception_object) {
+  ThrowExceptionImpl(code, sp, exception_object, true);
 }
 
 // Throw a given existing exception caught by the catch block specified.
@@ -909,7 +953,57 @@ void WasmInterpreterRuntime::RethrowException(const uint8_t*& code,
   DirectHandle<Object> exception_object =
       current_frame_.GetCaughtException(isolate_, catch_block_index);
   DCHECK(!IsTheHole(*exception_object));
-  ThrowException(code, sp, *exception_object);
+  RethrowException(code, sp, *exception_object);
+}
+
+WasmInterpreterRuntime::ExceptionTagMatch
+WasmInterpreterRuntime::MatchExceptionTag(DirectHandle<Object> exception_object,
+                                          uint32_t tag_index) const {
+  if (IsWasmExceptionPackage(*exception_object)) {
+    DirectHandle<Object> expected_tag(
+        wasm_trusted_instance_data()->tags_table()->get(tag_index), isolate_);
+    // The exception was thrown by Wasm code and is wrapped in a
+    // WasmExceptionPackage.
+    DirectHandle<Object> caught_tag = GetExceptionTagField(
+        isolate_, Cast<WasmExceptionPackage>(exception_object));
+    DCHECK(IsWasmExceptionTag(*expected_tag));
+    // Determine whether the caught tag matches the expected tag in this
+    // instance's exception table.
+    return expected_tag.is_identical_to(caught_tag)
+               ? ExceptionTagMatch::kWasmExceptionPackage
+               : ExceptionTagMatch::kNoMatch;
+  } else {
+    // Check for the special case where the expected tag is WebAssembly.JSTag
+    // and the exception is not a WebAssembly.Exception.
+    return IsJSTag(tag_index) ? ExceptionTagMatch::kJSTag
+                              : ExceptionTagMatch::kNoMatch;
+  }
+}
+
+void WasmInterpreterRuntime::StoreExceptionRef(Address slot,
+                                               uint32_t ref_stack_index,
+                                               WasmRef ref) {
+  StoreWasmRef(ref_stack_index, ref);
+  base::WriteUnalignedValue<WasmRef>(slot, ref);
+}
+
+void WasmInterpreterRuntime::StoreExceptionPayload(
+    uint32_t* sp, DirectHandle<Object> exception_object, uint32_t tag_index,
+    ExceptionTagMatch match, uint32_t first_param_slot_offset,
+    uint32_t first_param_ref_stack_index) {
+  switch (match) {
+    case ExceptionTagMatch::kWasmExceptionPackage:
+      DCHECK_LT(tag_index, module_->tags.size());
+      UnpackException(sp, module_->tags[tag_index], exception_object,
+                      first_param_slot_offset, first_param_ref_stack_index);
+      break;
+    case ExceptionTagMatch::kJSTag:
+      StoreExceptionRef(reinterpret_cast<Address>(sp + first_param_slot_offset),
+                        first_param_ref_stack_index, exception_object);
+      break;
+    case ExceptionTagMatch::kNoMatch:
+      UNREACHABLE();
+  }
 }
 
 // Handle a thrown exception. Returns whether the exception was handled inside
@@ -926,8 +1020,6 @@ WasmInterpreterRuntime::HandleException(uint32_t* sp,
   if (catchable) {
     HandleScope scope(isolate_);
     DirectHandle<Object> exception(isolate_->exception(), isolate_);
-    Tagged<WasmTrustedInstanceData> trusted_data =
-        *wasm_trusted_instance_data();
 
     // We might need to allocate a new FixedArray<Object> to store the caught
     // exception.
@@ -938,6 +1030,53 @@ WasmInterpreterRuntime::HandleException(uint32_t* sp,
     const WasmEHData::TryBlock* try_block =
         current_frame_.current_function_->GetTryBlock(current_code_offset);
     while (try_block) {
+      if (try_block->IsTryTable()) {
+        for (const auto& catch_handler : try_block->try_table_catch_handlers) {
+          bool is_typed;
+          bool has_exception_ref;
+          switch (catch_handler.kind) {
+            case kCatch:
+              is_typed = true;
+              has_exception_ref = false;
+              break;
+            case kCatchRef:
+              is_typed = true;
+              has_exception_ref = true;
+              break;
+            case kCatchAll:
+              is_typed = false;
+              has_exception_ref = false;
+              break;
+            case kCatchAllRef:
+              is_typed = false;
+              has_exception_ref = true;
+              break;
+          }
+          ExceptionTagMatch match =
+              is_typed ? MatchExceptionTag(exception, catch_handler.tag_index)
+                       : ExceptionTagMatch::kNoMatch;
+          if (is_typed && match == ExceptionTagMatch::kNoMatch) continue;
+
+          current_code = current_frame_.current_function_->GetCode() +
+                         catch_handler.code_offset;
+          if (is_typed) {
+            StoreExceptionPayload(sp, exception, catch_handler.tag_index, match,
+                                  catch_handler.first_param_slot_offset,
+                                  catch_handler.first_param_ref_stack_index);
+          }
+
+          if (has_exception_ref) {
+            StoreExceptionRef(reinterpret_cast<Address>(
+                                  sp + catch_handler.exception_ref_slot_offset),
+                              catch_handler.exception_ref_stack_index,
+                              exception);
+          }
+
+          isolate_->clear_exception();
+          return WasmInterpreterThread::HANDLED;
+        }
+      }
+
       for (const auto& catch_handler : try_block->catch_handlers) {
         if (catch_handler.tag_index < 0) {
           // Catch all.
@@ -947,83 +1086,26 @@ WasmInterpreterRuntime::HandleException(uint32_t* sp,
               isolate_, catch_handler.catch_block_index, exception);
           isolate_->clear_exception();
           return WasmInterpreterThread::HANDLED;
-        } else if (IsWasmExceptionPackage(*exception)) {
-          // The exception was thrown by Wasm code and it's wrapped in a
-          // WasmExceptionPackage.
-          DirectHandle<Object> caught_tag = GetExceptionTagField(
-              isolate_, Cast<WasmExceptionPackage>(exception));
-          DirectHandle<Object> expected_tag(
-              trusted_data->tags_table()->get(catch_handler.tag_index),
-              isolate_);
-          DCHECK(IsWasmExceptionTag(*expected_tag));
-          // Determines whether the given exception has a tag matching the
-          // expected tag for the given index within the exception table of the
-          // current instance.
-          if (expected_tag.is_identical_to(caught_tag)) {
-            current_code = current_frame_.current_function_->GetCode() +
-                           catch_handler.code_offset;
-            DCHECK_LT(catch_handler.tag_index, module_->tags.size());
-            const WasmTag& tag = module_->tags[catch_handler.tag_index];
-            auto exception_payload_slot_offsets =
-                current_frame_.current_function_
-                    ->GetExceptionPayloadStartSlotOffsets(
-                        catch_handler.catch_block_index);
-            UnpackException(
-                sp, tag, exception,
-                exception_payload_slot_offsets.first_param_slot_offset,
-                exception_payload_slot_offsets.first_param_ref_stack_index);
-            current_frame_.SetCaughtException(
-                isolate_, catch_handler.catch_block_index, exception);
-            isolate_->clear_exception();
-            return WasmInterpreterThread::HANDLED;
-          }
-        } else {
-          // Check for the special case where the tag is WebAssembly.JSTag and
-          // the exception is not a WebAssembly.Exception. In this case the
-          // exception is caught and pushed on the operand stack.
-          // Only perform this check if the tag signature is the same as
-          // the JSTag signature, i.e. a single externref, otherwise we know
-          // statically that it cannot be the JSTag.
-          DCHECK_LT(catch_handler.tag_index, module_->tags.size());
-          const WasmTagSig* sig = module_->tags[catch_handler.tag_index].sig;
-          if (sig->return_count() != 0 || sig->parameter_count() != 1 ||
-              (sig->GetParam(0).kind() != kRefNull &&
-               sig->GetParam(0).kind() != kRef)) {
-            continue;
-          }
-
-          DirectHandle<JSObject> js_tag_object(
-              isolate_->native_context()->wasm_js_tag(), isolate_);
-          DirectHandle<WasmTagObject> wasm_tag_object(
-              Cast<WasmTagObject>(*js_tag_object), isolate_);
-          DirectHandle<Object> caught_tag(wasm_tag_object->tag(), isolate_);
-          DirectHandle<Object> expected_tag(
-              trusted_data->tags_table()->get(catch_handler.tag_index),
-              isolate_);
-          if (!expected_tag.is_identical_to(caught_tag)) {
-            continue;
-          }
-
-          current_code = current_frame_.current_function_->GetCode() +
-                         catch_handler.code_offset;
-          // Push exception on the operand stack.
-          auto exception_payload_slot_offsets =
-              current_frame_.current_function_
-                  ->GetExceptionPayloadStartSlotOffsets(
-                      catch_handler.catch_block_index);
-          StoreWasmRef(
-              exception_payload_slot_offsets.first_param_ref_stack_index,
-              exception);
-          base::WriteUnalignedValue<WasmRef>(
-              reinterpret_cast<Address>(
-                  sp + exception_payload_slot_offsets.first_param_slot_offset),
-              exception);
-
-          current_frame_.SetCaughtException(
-              isolate_, catch_handler.catch_block_index, exception);
-          isolate_->clear_exception();
-          return WasmInterpreterThread::HANDLED;
         }
+
+        ExceptionTagMatch match =
+            MatchExceptionTag(exception, catch_handler.tag_index);
+        if (match == ExceptionTagMatch::kNoMatch) continue;
+
+        current_code = current_frame_.current_function_->GetCode() +
+                       catch_handler.code_offset;
+        auto exception_payload_slot_offsets =
+            current_frame_.current_function_
+                ->GetExceptionPayloadStartSlotOffsets(
+                    catch_handler.catch_block_index);
+        StoreExceptionPayload(
+            sp, exception, catch_handler.tag_index, match,
+            exception_payload_slot_offsets.first_param_slot_offset,
+            exception_payload_slot_offsets.first_param_ref_stack_index);
+        current_frame_.SetCaughtException(
+            isolate_, catch_handler.catch_block_index, exception);
+        isolate_->clear_exception();
+        return WasmInterpreterThread::HANDLED;
       }
       try_block =
           current_frame_.current_function_->GetParentTryBlock(try_block);

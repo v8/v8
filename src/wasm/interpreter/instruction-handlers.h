@@ -929,6 +929,7 @@
   V(s2s_OnLoopBeginNoRefSlots)                   \
   /* Exception handling */                       \
   V(s2s_Throw)                                   \
+  V(s2s_ThrowRef)                                \
   V(s2s_Rethrow)                                 \
   V(s2s_Catch)                                   \
   /* Atomics */                                  \

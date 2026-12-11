@@ -958,6 +958,24 @@
   'sandbox/wasm-interpreter-reentrant-throw-overlap': [SKIP],
 }],  # not has_wasm_interpreter
 
+['has_wasm_interpreter and variant == jitless', {
+  # Opt modern EH tests into DrumBrake without changing the default-off gate.
+  'regress/wasm/regress-14689': ['--drumbrake-exnref'],
+  'regress/wasm/regress-1502837': ['--drumbrake-exnref'],
+  'regress/wasm/regress-1507743': ['--drumbrake-exnref'],
+  'regress/wasm/regress-336214779': ['--drumbrake-exnref'],
+  'regress/wasm/regress-372261626': ['--drumbrake-exnref'],
+  'regress/wasm/regress-377620832': ['--drumbrake-exnref'],
+  'regress/wasm/regress-410295354': ['--drumbrake-exnref'],
+  'regress/wasm/regress-563427048': ['--drumbrake-exnref'],
+  'wasm/exnref*': ['--drumbrake-exnref'],
+  'wasm/gc-casts-exnref': ['--drumbrake-exnref'],
+  'wasm/js-wrapper-typechecks': ['--drumbrake-exnref'],
+  'wasm/mixed-eh-invalid': ['--drumbrake-exnref'],
+  'wasm/turboshaft/regress-crbug-533179188': ['--drumbrake-exnref'],
+  'wasm/wasm-inlining-catch-unreachable': ['--drumbrake-exnref'],
+}],
+
 ['variant == jitless', {
   # Skip tests that require Wasm experimental features not supported by the
   # Wasm interpreter, or that explicitly require compilation.
@@ -1005,24 +1023,12 @@
   'regress/wasm/regress-516102113': [SKIP],
   'regress/wasm/regress-518131466': [SKIP],
 
-  # exnref
-  'regress/wasm/regress-14689': [SKIP],
-  'regress/wasm/regress-1502837': [SKIP],
-  'regress/wasm/regress-1507743': [SKIP],
-  'regress/wasm/regress-336214779': [SKIP],
-  'regress/wasm/regress-372261626': [SKIP],
-  'regress/wasm/regress-377620832': [SKIP],
-  'regress/wasm/regress-410295354': [SKIP],
+  # Modern EH tests that also require unsupported Wasm features.
   'regress/wasm/regress-434008619': [SKIP],
-  'regress/wasm/regress-563427048': [SKIP],
-  'wasm/exnref*': [SKIP],
-  'wasm/gc-casts-exnref': [SKIP],
   'wasm/gc-casts-invalid': [SKIP],
-  'wasm/js-wrapper-typechecks': [SKIP],
+
+  # Requires wide arithmetic, implicitly enabled by --wasm-staging.
   'wasm/legacy-eh-new-features-invalid': [SKIP],
-  'wasm/mixed-eh-invalid': [SKIP],
-  'wasm/turboshaft/regress-crbug-533179188': [SKIP],
-  'wasm/wasm-inlining-catch-unreachable': [SKIP],
 
   #--wasm-ref-cast-nop
   'wasm/gc-experiments': [SKIP],
@@ -1261,7 +1267,7 @@
   'regress/wasm/regress-513063392': [SKIP],
   'regress/wasm/regress-525437482': [SKIP],
   'regress/wasm/regress-561662099': [SKIP],
-  'regress/wasm/regress-563427048*': [SKIP],
+  'regress/wasm/regress-563427048-*': [SKIP],
   'regress/wasm/regress-567171844': [SKIP],
   'regress/wasm/regress-571812798': [SKIP],
   'regress/wasm/regress-572399718': [SKIP],
@@ -1349,9 +1355,6 @@
   # TODO(paolosev): Support Wasm to JS calls to JSApiObjects.
   'wasm/ffi': [SKIP],
 
-  # Interpreter subtype checks do not support this ref.test/ref.cast case yet.
-  'regress/wasm/regress-13826': [SKIP],
-
   # Disables the trap handler required by the interpreter on x64.
   'regress/wasm/regress-535659723': [SKIP],
 
@@ -1401,7 +1404,7 @@
   'regress/wasm/regress-590583446': [SKIP],
   'wasm/esm/module-import-source-jitless': [SKIP],
 
- }],  # has_wasm_interpreter and variant == jitless
+ }],  # variant == jitless
 
 ['has_wasm_interpreter and variant == jitless and arch == arm64', {
 
