@@ -490,14 +490,20 @@ V8_EXPORT_PRIVATE void FreeCurrentEmbeddedBlob();
 
 using DebugObjectCache = std::vector<Handle<HeapObject>>;
 
+START_ALLOW_USE_DEPRECATED()
+using ModifyCodeGenCallbackLegacy = ModifyCodeGenerationFromStringsCallback2;
+END_ALLOW_USE_DEPRECATED()
+
 #define ISOLATE_INIT_LIST(V)                                                \
   /* Assembler state. */                                                    \
   V(FatalErrorCallback, exception_behavior, nullptr)                        \
   V(OOMErrorCallbackWithData, oom_behavior, nullptr)                        \
   V(void*, oom_callback_data, nullptr)                                      \
   V(LogEventCallback, event_logger, nullptr)                                \
-  V(ModifyCodeGenerationFromStringsCallback2, modify_code_gen_callback,     \
-    nullptr)                                                                \
+  V(ModifyCodeGenCallbackLegacy, modify_code_gen_callback, nullptr)         \
+  V(HostGetCodeForEvalCallback, host_get_code_for_eval_callback, nullptr)   \
+  V(HostEnsureCanCompileStringsCallback,                                    \
+    host_ensure_can_compile_strings_callback, nullptr)                      \
   V(DynamicScriptCompiledFromEmbedderCallback, dynamic_script_callback,     \
     nullptr)                                                                \
   V(AllowWasmCodeGenerationCallback, allow_wasm_code_gen_callback, nullptr) \

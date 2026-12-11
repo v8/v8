@@ -20181,6 +20181,7 @@ THREADED_TEST(ApiTest, AllowCodeGenFromStrings) {
 
   // Disallow but setting a global callback that will allow the calls.
   context->AllowCodeGenerationFromStrings(false);
+  START_ALLOW_USE_DEPRECATED()
   context.isolate()->SetModifyCodeGenerationFromStringsCallback(
       &CodeGenerationAllowed);
   CHECK(!context->IsCodeGenerationFromStringsAllowed());
@@ -20189,6 +20190,7 @@ THREADED_TEST(ApiTest, AllowCodeGenFromStrings) {
   // Set a callback that disallows the code generation.
   context.isolate()->SetModifyCodeGenerationFromStringsCallback(
       &CodeGenerationDisallowed);
+  END_ALLOW_USE_DEPRECATED()
   CHECK(!context->IsCodeGenerationFromStringsAllowed());
   CheckCodeGenerationDisallowed();
 }
@@ -20197,8 +20199,10 @@ TEST_F(ApiTest, ModifyCodeGenFromStrings) {
   LocalContext context;
   v8::HandleScope scope(context.isolate());
   context->AllowCodeGenerationFromStrings(false);
+  START_ALLOW_USE_DEPRECATED()
   context.isolate()->SetModifyCodeGenerationFromStringsCallback(
       &ModifyCodeGeneration);
+  END_ALLOW_USE_DEPRECATED()
 
   // Test 'allowed' case in different modes (direct eval, indirect eval,
   // Function constructor, Function constructor with arguments).
@@ -20253,8 +20257,10 @@ v8::ModifyCodeGenerationFromStringsResult RejectStringsIncrementNumbers(
 TEST_F(ApiTest, AllowFromStringsOrModifyCodegen) {
   LocalContext context;
   v8::HandleScope scope(context.isolate());
+  START_ALLOW_USE_DEPRECATED()
   context.isolate()->SetModifyCodeGenerationFromStringsCallback(
       &RejectStringsIncrementNumbers);
+  END_ALLOW_USE_DEPRECATED()
 
   context->AllowCodeGenerationFromStrings(false);
 
@@ -20283,8 +20289,10 @@ TEST_F(ApiTest, SetErrorMessageForCodeGenFromStrings) {
 
   Local<String> message = v8_str("Message");
   Local<String> expected_message = v8_str("Uncaught EvalError: Message");
+  START_ALLOW_USE_DEPRECATED()
   context.isolate()->SetModifyCodeGenerationFromStringsCallback(
       &CodeGenerationDisallowed);
+  END_ALLOW_USE_DEPRECATED()
   context->AllowCodeGenerationFromStrings(false);
   context->SetErrorMessageForCodeGenerationFromStrings(message);
   Local<Value> result = CompileRun("eval('42')");
@@ -20299,8 +20307,10 @@ TEST_F(ApiTest, CaptureSourceForCodeGenFromStrings) {
   v8::HandleScope scope(context.isolate());
   TryCatch try_catch(context.isolate());
 
+  START_ALLOW_USE_DEPRECATED()
   context.isolate()->SetModifyCodeGenerationFromStringsCallback(
       &CodeGenerationAllowed);
+  END_ALLOW_USE_DEPRECATED()
   context->AllowCodeGenerationFromStrings(false);
   CompileRun("eval('42')");
   CHECK(!strcmp(first_fourty_bytes, "42"));
@@ -28425,6 +28435,7 @@ TEST_F(ApiShadowRealmTest, CodeGenCallbackCrossRealmExceptionWrapped) {
         return realm_context;
       });
 
+  START_ALLOW_USE_DEPRECATED()
   isolate->SetModifyCodeGenerationFromStringsCallback(
       [](v8::Local<v8::Context> eval_context, v8::Local<v8::Value> source,
          bool is_code_like) -> v8::ModifyCodeGenerationFromStringsResult {
@@ -28453,6 +28464,7 @@ TEST_F(ApiShadowRealmTest, CodeGenCallbackCrossRealmExceptionWrapped) {
         }
         UNREACHABLE();
       });
+  END_ALLOW_USE_DEPRECATED()
 
   // Case A1: Error created in eval_context is wrapped in caller-realm
   // TypeError.
@@ -28518,7 +28530,9 @@ TEST_F(ApiShadowRealmTest, CodeGenCallbackCrossRealmExceptionWrapped) {
   }
 
   caller_context_global.Reset();
+  START_ALLOW_USE_DEPRECATED()
   isolate->SetModifyCodeGenerationFromStringsCallback(nullptr);
+  END_ALLOW_USE_DEPRECATED()
   isolate->SetHostCreateShadowRealmContextCallback(nullptr);
 }
 
@@ -31508,26 +31522,31 @@ TEST_F(ApiTest, CodeLikeEval) {
 
   // Modify callback will always returns a replacement string:
   // Expected behaviour: Always execute the replacement string.
+  START_ALLOW_USE_DEPRECATED()
   isolate->SetModifyCodeGenerationFromStringsCallback(
       [](v8::Local<v8::Context> context, v8::Local<v8::Value> source,
          bool is_code_like) -> v8::ModifyCodeGenerationFromStringsResult {
         return {true, v8_str("3+3")};
       });
+  END_ALLOW_USE_DEPRECATED()
   ExpectInt32("eval(new Other())", 6);
   ExpectInt32("eval(new CodeLike())", 6);
 
   // Modify callback always disallows:
   // Expected behaviour: Always fail to execute.
+  START_ALLOW_USE_DEPRECATED()
   isolate->SetModifyCodeGenerationFromStringsCallback(
       [](v8::Local<v8::Context> context, v8::Local<v8::Value> source,
          bool is_code_like) -> v8::ModifyCodeGenerationFromStringsResult {
         return {false, v8::Local<v8::String>()};
       });
+  END_ALLOW_USE_DEPRECATED()
   CHECK(CompileRun("eval(new Other())").IsEmpty());
   CHECK(CompileRun("eval(new CodeLike())").IsEmpty());
 
   // Modify callback allows only "code like":
   // Expected behaviour: Only code-like executed, with replacement string.
+  START_ALLOW_USE_DEPRECATED()
   isolate->SetModifyCodeGenerationFromStringsCallback(
       [](v8::Local<v8::Context> context, v8::Local<v8::Value> source,
          bool is_code_like) -> v8::ModifyCodeGenerationFromStringsResult {
@@ -31536,6 +31555,7 @@ TEST_F(ApiTest, CodeLikeEval) {
                                              v8::Isolate::GetCurrent()));
         return {ok, v8_str("5+7")};
       });
+  END_ALLOW_USE_DEPRECATED()
   CHECK(CompileRun("eval(new Other())").IsEmpty());
   ExpectInt32("eval(new CodeLike())", 12);
 }
@@ -31569,12 +31589,14 @@ TEST_F(ApiTest, DirectEvalUnhandledObjectCallsCallbackOnce) {
   callback_call_count = 0;
 
   env.local()->AllowCodeGenerationFromStrings(false);
+  START_ALLOW_USE_DEPRECATED()
   isolate->SetModifyCodeGenerationFromStringsCallback(
       [](v8::Local<v8::Context> context, v8::Local<v8::Value> source,
          bool is_code_like) -> v8::ModifyCodeGenerationFromStringsResult {
         callback_call_count++;
         return {true, {}};
       });
+  END_ALLOW_USE_DEPRECATED()
 
   CompileRun("var obj = { a: 1 };");
 
@@ -31598,7 +31620,9 @@ TEST_F(ApiTest, DirectEvalUnhandledObjectCallsCallbackOnce) {
   ExpectTrue("(0, eval)(obj) === obj");
   CHECK_EQ(1, callback_call_count);
 
+  START_ALLOW_USE_DEPRECATED()
   isolate->SetModifyCodeGenerationFromStringsCallback(nullptr);
+  END_ALLOW_USE_DEPRECATED()
 }
 
 TEST_F(ApiTest, CodeLikeFunction) {
@@ -31624,6 +31648,7 @@ TEST_F(ApiTest, CodeLikeFunction) {
 
   // Modify callback will always return a replacement string:
   env.local()->AllowCodeGenerationFromStrings(false);
+  START_ALLOW_USE_DEPRECATED()
   isolate->SetModifyCodeGenerationFromStringsCallback(
       [](v8::Local<v8::Context> context, v8::Local<v8::Value> source,
          bool is_code_like) -> v8::ModifyCodeGenerationFromStringsResult {
@@ -31638,19 +31663,23 @@ TEST_F(ApiTest, CodeLikeFunction) {
         }
         return {true, v8_str("return 9;")};
       });
+  END_ALLOW_USE_DEPRECATED()
   ExpectInt32("new Function(new Other())()", 9);
   ExpectInt32("new Function(new CodeLike())()", 9);
 
   // Modify callback always disallows:
+  START_ALLOW_USE_DEPRECATED()
   isolate->SetModifyCodeGenerationFromStringsCallback(
       [](v8::Local<v8::Context> context, v8::Local<v8::Value> source,
          bool is_code_like) -> v8::ModifyCodeGenerationFromStringsResult {
         return {false, v8::Local<v8::String>()};
       });
+  END_ALLOW_USE_DEPRECATED()
   CHECK(CompileRun("new Function(new Other())()").IsEmpty());
   CHECK(CompileRun("new Function(new CodeLike())()").IsEmpty());
 
   // Modify callback allows only "code kind":
+  START_ALLOW_USE_DEPRECATED()
   isolate->SetModifyCodeGenerationFromStringsCallback(
       [](v8::Local<v8::Context> context, v8::Local<v8::Value> source,
          bool is_code_like) -> v8::ModifyCodeGenerationFromStringsResult {
@@ -31662,6 +31691,7 @@ TEST_F(ApiTest, CodeLikeFunction) {
         }
         return {ok, v8_str("return 9;")};
       });
+  END_ALLOW_USE_DEPRECATED()
   CHECK(CompileRun("new Function(new Other())()").IsEmpty());
   ExpectInt32("new Function(new CodeLike())()", 9);
 }
@@ -31684,11 +31714,13 @@ TEST_F(ApiTest, CodeLikeFunctionToStringNotCalledWhenReplaced) {
   SetupCodeLike(&env, "CodeLike", counting_to_string, true);
 
   // Callback returns a replacement, so toString() should never be called.
+  START_ALLOW_USE_DEPRECATED()
   isolate->SetModifyCodeGenerationFromStringsCallback(
       [](v8::Local<v8::Context> context, v8::Local<v8::Value> source,
          bool is_code_like) -> v8::ModifyCodeGenerationFromStringsResult {
         return {true, v8_str("return 9;")};
       });
+  END_ALLOW_USE_DEPRECATED()
 
   ExpectInt32("new Function(new CodeLike())()", 9);
   CHECK_EQ(0, to_string_call_count);
@@ -31712,21 +31744,25 @@ TEST_F(ApiTest, CodeLikeFunctionToStringIsFallback) {
 
   // Callback allows codegen but supplies no replacement -> ToString() fallback
   // runs.
+  START_ALLOW_USE_DEPRECATED()
   isolate->SetModifyCodeGenerationFromStringsCallback(
       [](v8::Local<v8::Context> context, v8::Local<v8::Value> source,
          bool is_code_like) -> v8::ModifyCodeGenerationFromStringsResult {
         return {true, v8::Local<v8::String>()};
       });
+  END_ALLOW_USE_DEPRECATED()
   ExpectInt32("new Function(new CodeLike())()", 99);
   CHECK_EQ(1, to_string_call_count);
 
   // Callback supplies a replacement -> ToString() must never run.
   to_string_call_count = 0;
+  START_ALLOW_USE_DEPRECATED()
   isolate->SetModifyCodeGenerationFromStringsCallback(
       [](v8::Local<v8::Context> context, v8::Local<v8::Value> source,
          bool is_code_like) -> v8::ModifyCodeGenerationFromStringsResult {
         return {true, v8_str("return 42;")};
       });
+  END_ALLOW_USE_DEPRECATED()
   ExpectInt32("new Function(new CodeLike())()", 42);
   CHECK_EQ(0, to_string_call_count);
 }
@@ -31747,12 +31783,14 @@ TEST_F(ApiTest,
       });
   SetupCodeLike(&env, "CodeLike", string_fn, true);
 
+  START_ALLOW_USE_DEPRECATED()
   isolate->SetModifyCodeGenerationFromStringsCallback(
       [](v8::Local<v8::Context> context, v8::Local<v8::Value> source,
          bool is_code_like) -> v8::ModifyCodeGenerationFromStringsResult {
         callback_call_count++;
         return {true, v8::Local<v8::String>()};  // fall back to ToString()
       });
+  END_ALLOW_USE_DEPRECATED()
 
   ExpectInt32("new Function(new CodeLike())()", 4);
   // Codegen-from-strings is allowed by default, so
@@ -31783,12 +31821,14 @@ TEST_F(ApiTest, CodeLikeFunctionCallbackCalledOncePerCodeLikeArgument) {
       });
   SetupCodeLike(&env, "CodeLike", string_fn, true);
 
+  START_ALLOW_USE_DEPRECATED()
   isolate->SetModifyCodeGenerationFromStringsCallback(
       [](v8::Local<v8::Context> context, v8::Local<v8::Value> source,
          bool is_code_like) -> v8::ModifyCodeGenerationFromStringsResult {
         callback_call_count++;
         return {true, v8::Local<v8::String>()};  // fall back to ToString()
       });
+  END_ALLOW_USE_DEPRECATED()
 
   ExpectInt32("new Function(new CodeLike(), new CodeLike())(9)", 9);
   CHECK_EQ(2, callback_call_count);
@@ -31810,12 +31850,14 @@ TEST_F(ApiTest, CodeLikeFunctionCallbackCalledOnlyForCodeLikeArgument) {
       });
   SetupCodeLike(&env, "CodeLike", string_fn, true);
 
+  START_ALLOW_USE_DEPRECATED()
   isolate->SetModifyCodeGenerationFromStringsCallback(
       [](v8::Local<v8::Context> context, v8::Local<v8::Value> source,
          bool is_code_like) -> v8::ModifyCodeGenerationFromStringsResult {
         callback_call_count++;
         return {true, v8::Local<v8::String>()};  // fall back to ToString()
       });
+  END_ALLOW_USE_DEPRECATED()
 
   // "a" is a plain string parameter and only the CodeLike body should reach
   // the callback.
@@ -31841,12 +31883,14 @@ TEST_F(ApiTest, CodeLikeFunctionCallbackRejectionStopsArgumentConversion) {
       });
   SetupCodeLike(&env, "CodeLike", string_fn, true);
 
+  START_ALLOW_USE_DEPRECATED()
   isolate->SetModifyCodeGenerationFromStringsCallback(
       [](v8::Local<v8::Context> context, v8::Local<v8::Value> source,
          bool is_code_like) -> v8::ModifyCodeGenerationFromStringsResult {
         callback_call_count++;
         return {false, v8::Local<v8::String>()};
       });
+  END_ALLOW_USE_DEPRECATED()
 
   // The callback rejects the first argument, before it or later arguments are
   // converted with ToString().
@@ -31877,12 +31921,14 @@ TEST_F(ApiTest, CodeLikeOtherDynamicFunctionConstructorsUseCallback) {
       });
   SetupCodeLike(&env, "CodeLike", string_fn, true);
 
+  START_ALLOW_USE_DEPRECATED()
   isolate->SetModifyCodeGenerationFromStringsCallback(
       [](v8::Local<v8::Context> context, v8::Local<v8::Value> source,
          bool is_code_like) -> v8::ModifyCodeGenerationFromStringsResult {
         callback_call_count++;
         return {true, v8::Local<v8::String>()};
       });
+  END_ALLOW_USE_DEPRECATED()
 
   CHECK(!CompileRun("new (function*() {}).constructor(new CodeLike());"
                     "new (async function() {}).constructor(new CodeLike());"
@@ -31913,16 +31959,670 @@ TEST_F(ApiTest, CodeLikeFunctionMixedParameterList) {
       });
   SetupCodeLike(&env, "CodeLike", string_fn, true);
 
+  START_ALLOW_USE_DEPRECATED()
   isolate->SetModifyCodeGenerationFromStringsCallback(
       [](v8::Local<v8::Context> context, v8::Local<v8::Value> source,
          bool is_code_like) -> v8::ModifyCodeGenerationFromStringsResult {
         callback_call_count++;
         return {true, v8::Local<v8::String>()};
       });
+  END_ALLOW_USE_DEPRECATED()
 
   ExpectInt32("new Function(new CodeLike(), 'b', new CodeLike())(4, 5)", 9);
   CHECK_EQ(2, callback_call_count);
   CHECK_EQ(2, to_string_call_count);
+}
+
+namespace {
+
+struct HostCompileStringsRecord {
+  int get_code_calls = 0;
+  int ensure_calls = 0;
+  v8::Global<v8::Context> callee_context;
+  std::vector<std::string> parameter_strings;
+  std::string body_string;
+  std::string code_string;
+  std::optional<v8::CodeCompilationType> compilation_type;
+  std::vector<v8::Global<v8::Value>> parameter_args;
+  v8::Global<v8::Value> body_arg;
+  bool ensure_result = true;
+  bool throw_custom_error = false;
+
+  static HostCompileStringsRecord*& Current() {
+    static HostCompileStringsRecord* instance = nullptr;
+    return instance;
+  }
+
+  void Reset(bool next_result = true, bool next_throw_custom = false) {
+    get_code_calls = 0;
+    ensure_calls = 0;
+    callee_context.Reset();
+    parameter_strings.clear();
+    body_string.clear();
+    code_string.clear();
+    compilation_type.reset();
+    parameter_args.clear();
+    body_arg.Reset();
+    ensure_result = next_result;
+    throw_custom_error = next_throw_custom;
+  }
+};
+
+std::string ToStdString(v8::Isolate* isolate, v8::Local<v8::String> str) {
+  v8::String::Utf8Value utf8(isolate, str);
+  return std::string(*utf8, utf8.length());
+}
+
+v8::MaybeLocal<v8::String> TestHostGetCodeForEval(
+    v8::Local<v8::Context> context, v8::Local<v8::Object> argument) {
+  HostCompileStringsRecord* rec = HostCompileStringsRecord::Current();
+  rec->get_code_calls++;
+  v8::Isolate* isolate = v8::Isolate::GetCurrent();
+  if (argument->IsCodeLike(isolate) && argument->InternalFieldCount() == 1) {
+    v8::Local<v8::Data> data = argument->GetInternalField(0);
+    if (data->IsValue()) {
+      v8::Local<v8::Value> val = data.As<v8::Value>();
+      if (val->IsString()) {
+        return val.As<v8::String>();
+      }
+    }
+  }
+  return v8::MaybeLocal<v8::String>();
+}
+
+bool TestHostEnsureCanCompileStrings(
+    v8::Local<v8::Context> callee_context,
+    std::span<const v8::Local<v8::String>> parameter_strings,
+    v8::Local<v8::String> body_string, v8::Local<v8::String> code_string,
+    v8::CodeCompilationType compilation_type,
+    std::span<const v8::Local<v8::Value>> parameter_args,
+    v8::Local<v8::Value> body_arg) {
+  HostCompileStringsRecord* rec = HostCompileStringsRecord::Current();
+  v8::Isolate* isolate = v8::Isolate::GetCurrent();
+  rec->ensure_calls++;
+  rec->callee_context.Reset(isolate, callee_context);
+  rec->parameter_strings.clear();
+  for (v8::Local<v8::String> p : parameter_strings) {
+    rec->parameter_strings.push_back(ToStdString(isolate, p));
+  }
+  rec->body_string = ToStdString(isolate, body_string);
+  rec->code_string = ToStdString(isolate, code_string);
+  rec->compilation_type = compilation_type;
+  rec->parameter_args.clear();
+  for (v8::Local<v8::Value> arg : parameter_args) {
+    rec->parameter_args.emplace_back(isolate, arg);
+  }
+  rec->body_arg.Reset(isolate, body_arg);
+  if (rec->throw_custom_error) {
+    isolate->ThrowException(
+        v8::Exception::TypeError(v8_str("custom type error")));
+    return false;
+  }
+  return rec->ensure_result;
+}
+
+struct CodeBoxToStringState {
+  int* calls;
+  const char* fake_to_string;
+};
+
+Local<v8::Object> CreateCodeBox(LocalContext* env, const char* real_code,
+                                CodeBoxToStringState* state,
+                                bool is_code_like) {
+  v8::Isolate* isolate = env->isolate();
+  v8::Local<v8::ObjectTemplate> templ = v8::ObjectTemplate::New(isolate);
+  templ->SetInternalFieldCount(1);
+  if (is_code_like) {
+    templ->SetCodeLike();
+  }
+  auto to_string_fn = v8::FunctionTemplate::New(
+      isolate,
+      [](const v8::FunctionCallbackInfo<v8::Value>& info) {
+        CHECK(i::ValidateCallbackInfo(info));
+        v8::Local<v8::External> ext = info.Data().As<v8::External>();
+        auto* box_state =
+            static_cast<CodeBoxToStringState*>(ext->Value(kTestPtrTag));
+        (*box_state->calls)++;
+        info.GetReturnValue().Set(
+            v8::String::NewFromUtf8(info.GetIsolate(),
+                                    box_state->fake_to_string)
+                .ToLocalChecked());
+      },
+      v8::External::New(isolate, state, kTestPtrTag));
+  templ->Set(isolate, "toString", to_string_fn);
+  Local<v8::Object> obj = templ->NewInstance(env->local()).ToLocalChecked();
+  obj->SetInternalField(0, v8_str(real_code));
+  return obj;
+}
+
+}  // namespace
+
+TEST_F(ApiTest, HostEnsureCanCompileStringsCompilationTypesAndArgs) {
+  LocalContext env;
+  v8::Isolate* isolate = env.isolate();
+  v8::HandleScope scope(isolate);
+
+  HostCompileStringsRecord rec;
+  HostCompileStringsRecord::Current() = &rec;
+  env.local()->AllowCodeGenerationFromStrings(false);
+  isolate->SetHostCompileStringsCallbacks(TestHostEnsureCanCompileStrings,
+                                          TestHostGetCodeForEval);
+
+  // Direct eval.
+  rec.Reset();
+  ExpectInt32("eval('1 + 2')", 3);
+  CHECK_EQ(1, rec.ensure_calls);
+  CHECK(rec.callee_context == env.local());
+  CHECK(rec.compilation_type == v8::CodeCompilationType::kDirectEval);
+  CHECK(rec.parameter_strings.empty());
+  CHECK(rec.parameter_args.empty());
+  CHECK_EQ("1 + 2", rec.body_string);
+  CHECK_EQ("1 + 2", rec.code_string);
+  CHECK(rec.body_arg.Get(isolate)->IsString());
+
+  // Indirect eval.
+  rec.Reset();
+  ExpectInt32("(0, eval)('2 + 3')", 5);
+  CHECK_EQ(1, rec.ensure_calls);
+  CHECK(rec.callee_context == env.local());
+  CHECK(rec.compilation_type == v8::CodeCompilationType::kIndirectEval);
+  CHECK(rec.parameter_strings.empty());
+  CHECK(rec.parameter_args.empty());
+  CHECK_EQ("2 + 3", rec.body_string);
+  CHECK_EQ("2 + 3", rec.code_string);
+  CHECK(rec.body_arg.Get(isolate)->IsString());
+
+  // Zero-argument Function constructor. Per ECMA-262 CreateDynamicFunction
+  // (section 20.2.1.1.1), sourceString is:
+  //   prefix + " anonymous(" + P + "\n) {\n" + bodyString + "\n}"
+  // with no outer parentheses; the newlines prevent line comments in parameters
+  // or the body from commenting out ") {" or "}".
+  rec.Reset();
+  ExpectTrue("new Function()() === undefined");
+  CHECK_EQ(1, rec.ensure_calls);
+  CHECK(rec.callee_context == env.local());
+  CHECK(rec.compilation_type == v8::CodeCompilationType::kFunction);
+  CHECK(rec.parameter_strings.empty());
+  CHECK(rec.parameter_args.empty());
+  CHECK_EQ("", rec.body_string);
+  CHECK_EQ("function anonymous(\n) {\n\n}", rec.code_string);
+  CHECK(rec.body_arg.Get(isolate)->StrictEquals(v8_str("")));
+
+  // Single-argument Function constructor (no outer parens in code_string).
+  rec.Reset();
+  ExpectInt32("new Function('return 7;')()", 7);
+  CHECK_EQ(1, rec.ensure_calls);
+  CHECK(rec.compilation_type == v8::CodeCompilationType::kFunction);
+  CHECK(rec.parameter_strings.empty());
+  CHECK(rec.parameter_args.empty());
+  CHECK_EQ("return 7;", rec.body_string);
+  CHECK_EQ("function anonymous(\n) {\nreturn 7;\n}", rec.code_string);
+  CHECK(rec.body_arg.Get(isolate)->StrictEquals(v8_str("return 7;")));
+
+  // Multi-argument Function constructor.
+  rec.Reset();
+  ExpectInt32("new Function('a', 'b', 'return a + b;')(3, 4)", 7);
+  CHECK_EQ(1, rec.ensure_calls);
+  CHECK(rec.compilation_type == v8::CodeCompilationType::kFunction);
+  CHECK_EQ(2u, rec.parameter_strings.size());
+  CHECK_EQ("a", rec.parameter_strings[0]);
+  CHECK_EQ("b", rec.parameter_strings[1]);
+  CHECK_EQ("return a + b;", rec.body_string);
+  CHECK_EQ("function anonymous(a,b\n) {\nreturn a + b;\n}", rec.code_string);
+  CHECK_EQ(2u, rec.parameter_args.size());
+  CHECK(rec.parameter_args[0].Get(isolate)->StrictEquals(v8_str("a")));
+  CHECK(rec.parameter_args[1].Get(isolate)->StrictEquals(v8_str("b")));
+  CHECK(rec.body_arg.Get(isolate)->StrictEquals(v8_str("return a + b;")));
+
+  // Function constructor with default-assignment parameter.
+  rec.Reset();
+  ExpectInt32("new Function('a', 'b = 3', 'return a + b;')(4)", 7);
+  CHECK_EQ(1, rec.ensure_calls);
+  CHECK(rec.compilation_type == v8::CodeCompilationType::kFunction);
+  CHECK_EQ(2u, rec.parameter_strings.size());
+  CHECK_EQ("a", rec.parameter_strings[0]);
+  CHECK_EQ("b = 3", rec.parameter_strings[1]);
+  CHECK_EQ("return a + b;", rec.body_string);
+  CHECK_EQ("function anonymous(a,b = 3\n) {\nreturn a + b;\n}",
+           rec.code_string);
+  CHECK_EQ(2u, rec.parameter_args.size());
+  CHECK(rec.parameter_args[0].Get(isolate)->StrictEquals(v8_str("a")));
+  CHECK(rec.parameter_args[1].Get(isolate)->StrictEquals(v8_str("b = 3")));
+  CHECK(rec.body_arg.Get(isolate)->StrictEquals(v8_str("return a + b;")));
+
+  // GeneratorFunction, AsyncFunction, AsyncGeneratorFunction.
+  rec.Reset();
+  ExpectInt32(
+      "new (function*(){}).constructor('x', 'yield x;')(8).next().value", 8);
+  CHECK_EQ(1, rec.ensure_calls);
+  CHECK(rec.compilation_type == v8::CodeCompilationType::kFunction);
+  CHECK_EQ("function* anonymous(x\n) {\nyield x;\n}", rec.code_string);
+
+  rec.Reset();
+  ExpectTrue(
+      "new (async function(){}).constructor('x', 'return x;')(9) "
+      "instanceof Promise");
+  CHECK_EQ(1, rec.ensure_calls);
+  CHECK(rec.compilation_type == v8::CodeCompilationType::kFunction);
+  CHECK_EQ("async function anonymous(x\n) {\nreturn x;\n}", rec.code_string);
+
+  rec.Reset();
+  ExpectTrue(
+      "typeof new (async function*(){}).constructor('yield 1;')() "
+      "=== 'object'");
+  CHECK_EQ(1, rec.ensure_calls);
+  CHECK(rec.compilation_type == v8::CodeCompilationType::kFunction);
+  CHECK_EQ("async function* anonymous(\n) {\nyield 1;\n}", rec.code_string);
+
+  HostCompileStringsRecord::Current() = nullptr;
+}
+
+TEST_F(ApiTest, HostGetCodeForEvalAndNoCodeFallback) {
+  LocalContext env;
+  v8::Isolate* isolate = env.isolate();
+  v8::HandleScope scope(isolate);
+
+  HostCompileStringsRecord rec;
+  HostCompileStringsRecord::Current() = &rec;
+  env.local()->AllowCodeGenerationFromStrings(false);
+  isolate->SetHostCompileStringsCallbacks(TestHostEnsureCanCompileStrings,
+                                          TestHostGetCodeForEval);
+
+  int trusted_to_string_calls = 0;
+  int untrusted_to_string_calls = 0;
+  CodeBoxToStringState eval_state{&trusted_to_string_calls, "999"};
+  CodeBoxToStringState param_state{&trusted_to_string_calls, "wrong_param"};
+  CodeBoxToStringState default_param_state{&trusted_to_string_calls,
+                                           "wrong_default = 0"};
+  CodeBoxToStringState body_state{&trusted_to_string_calls, "return 0;"};
+  CodeBoxToStringState default_body_state{&trusted_to_string_calls,
+                                          "return 0;"};
+  CodeBoxToStringState untrusted_state{&untrusted_to_string_calls,
+                                       "return 42;"};
+  Local<v8::Object> trusted_eval =
+      CreateCodeBox(&env, "10 + 5", &eval_state, true);
+  Local<v8::Object> trusted_param =
+      CreateCodeBox(&env, "a", &param_state, true);
+  Local<v8::Object> trusted_default_param =
+      CreateCodeBox(&env, "b = 3", &default_param_state, true);
+  Local<v8::Object> trusted_body =
+      CreateCodeBox(&env, "return a + 1;", &body_state, true);
+  Local<v8::Object> trusted_default_body =
+      CreateCodeBox(&env, "return a + b;", &default_body_state, true);
+  Local<v8::Object> untrusted_obj =
+      CreateCodeBox(&env, "ignored", &untrusted_state, false);
+
+  CHECK(env.local()
+            ->Global()
+            ->Set(env.local(), v8_str("trustedEval"), trusted_eval)
+            .FromJust());
+  CHECK(env.local()
+            ->Global()
+            ->Set(env.local(), v8_str("trustedParam"), trusted_param)
+            .FromJust());
+  CHECK(env.local()
+            ->Global()
+            ->Set(env.local(), v8_str("trustedDefaultParam"),
+                  trusted_default_param)
+            .FromJust());
+  CHECK(env.local()
+            ->Global()
+            ->Set(env.local(), v8_str("trustedBody"), trusted_body)
+            .FromJust());
+  CHECK(
+      env.local()
+          ->Global()
+          ->Set(env.local(), v8_str("trustedDefaultBody"), trusted_default_body)
+          .FromJust());
+  CHECK(env.local()
+            ->Global()
+            ->Set(env.local(), v8_str("untrustedObj"), untrusted_obj)
+            .FromJust());
+
+  // Direct and indirect eval on CodeLike unwrap without calling toString().
+  rec.Reset();
+  ExpectInt32("eval(trustedEval)", 15);
+  CHECK_EQ(1, rec.get_code_calls);
+  CHECK_EQ(1, rec.ensure_calls);
+  CHECK(rec.compilation_type == v8::CodeCompilationType::kDirectEval);
+  CHECK_EQ("10 + 5", rec.code_string);
+  CHECK(rec.body_arg.Get(isolate)->StrictEquals(trusted_eval));
+  CHECK_EQ(0, trusted_to_string_calls);
+
+  rec.Reset();
+  ExpectInt32("(0, eval)(trustedEval)", 15);
+  CHECK_EQ(1, rec.get_code_calls);
+  CHECK_EQ(1, rec.ensure_calls);
+  CHECK(rec.compilation_type == v8::CodeCompilationType::kIndirectEval);
+  CHECK_EQ("10 + 5", rec.code_string);
+  CHECK(rec.body_arg.Get(isolate)->StrictEquals(trusted_eval));
+  CHECK_EQ(0, trusted_to_string_calls);
+
+  // eval returning ~no-code~ skips HostEnsureCanCompileStrings and returns obj.
+  // Direct eval uses GlobalEvalReturnFirstArg when ~no-code~ is returned, so
+  // HostGetCodeForEval is only consulted once.
+  rec.Reset();
+  ExpectTrue("eval(untrustedObj) === untrustedObj");
+  CHECK_EQ(1, rec.get_code_calls);
+  CHECK_EQ(0, rec.ensure_calls);
+  CHECK_EQ(0, untrusted_to_string_calls);
+
+  rec.Reset();
+  ExpectTrue("(0, eval)(untrustedObj) === untrustedObj");
+  CHECK_EQ(1, rec.get_code_calls);
+  CHECK_EQ(0, rec.ensure_calls);
+  CHECK_EQ(0, untrusted_to_string_calls);
+
+  // Function with CodeLike args preserves original args and unwrapped strings.
+  rec.Reset();
+  ExpectInt32("new Function(trustedParam, trustedBody)(4)", 5);
+  CHECK_EQ(2, rec.get_code_calls);
+  CHECK_EQ(1, rec.ensure_calls);
+  CHECK(rec.compilation_type == v8::CodeCompilationType::kFunction);
+  CHECK_EQ(1u, rec.parameter_strings.size());
+  CHECK_EQ("a", rec.parameter_strings[0]);
+  CHECK_EQ("return a + 1;", rec.body_string);
+  CHECK_EQ("function anonymous(a\n) {\nreturn a + 1;\n}", rec.code_string);
+  CHECK_EQ(1u, rec.parameter_args.size());
+  CHECK(rec.parameter_args[0].Get(isolate)->StrictEquals(trusted_param));
+  CHECK(rec.body_arg.Get(isolate)->StrictEquals(trusted_body));
+  CHECK_EQ(0, trusted_to_string_calls);
+
+  // Function with CodeLike default-assignment parameter.
+  rec.Reset();
+  ExpectInt32(
+      "new Function(trustedParam, trustedDefaultParam, trustedDefaultBody)(4)",
+      7);
+  CHECK_EQ(3, rec.get_code_calls);
+  CHECK_EQ(1, rec.ensure_calls);
+  CHECK(rec.compilation_type == v8::CodeCompilationType::kFunction);
+  CHECK_EQ(2u, rec.parameter_strings.size());
+  CHECK_EQ("a", rec.parameter_strings[0]);
+  CHECK_EQ("b = 3", rec.parameter_strings[1]);
+  CHECK_EQ("return a + b;", rec.body_string);
+  CHECK_EQ("function anonymous(a,b = 3\n) {\nreturn a + b;\n}",
+           rec.code_string);
+  CHECK_EQ(2u, rec.parameter_args.size());
+  CHECK(rec.parameter_args[0].Get(isolate)->StrictEquals(trusted_param));
+  CHECK(
+      rec.parameter_args[1].Get(isolate)->StrictEquals(trusted_default_param));
+  CHECK(rec.body_arg.Get(isolate)->StrictEquals(trusted_default_body));
+  CHECK_EQ(0, trusted_to_string_calls);
+
+  // Function with ~no-code~ object falls back to ToString() before
+  // HostEnsureCanCompileStrings runs once.
+  rec.Reset();
+  ExpectInt32("new Function(untrustedObj)()", 42);
+  CHECK_EQ(1, rec.get_code_calls);
+  CHECK_EQ(1, rec.ensure_calls);
+  CHECK_EQ(1, untrusted_to_string_calls);
+  CHECK_EQ("return 42;", rec.body_string);
+  CHECK(rec.body_arg.Get(isolate)->StrictEquals(untrusted_obj));
+
+  // AllowCodeGenerationFromStrings(true) fast path skips
+  // HostEnsureCanCompileStrings while HostGetCodeForEval still unwraps.
+  env.local()->AllowCodeGenerationFromStrings(true);
+  rec.Reset();
+  ExpectInt32("eval(trustedEval)", 15);
+  ExpectInt32("new Function(trustedParam, trustedBody)(6)", 7);
+  CHECK_EQ(3, rec.get_code_calls);
+  CHECK_EQ(0, rec.ensure_calls);
+  CHECK_EQ(0, trusted_to_string_calls);
+
+  HostCompileStringsRecord::Current() = nullptr;
+}
+
+TEST_F(ApiTest, HostEnsureCanCompileStringsRejectionAndCustomException) {
+  LocalContext env;
+  v8::Isolate* isolate = env.isolate();
+  v8::HandleScope scope(isolate);
+
+  HostCompileStringsRecord rec;
+  HostCompileStringsRecord::Current() = &rec;
+  env.local()->AllowCodeGenerationFromStrings(false);
+  env.local()->SetErrorMessageForCodeGenerationFromStrings(
+      v8_str("Custom disallow message"));
+  isolate->SetHostCompileStringsCallbacks(TestHostEnsureCanCompileStrings,
+                                          TestHostGetCodeForEval);
+
+  // Returning false throws EvalError with the context's error message.
+  for (const char* expr :
+       {"eval('1')", "(0, eval)('1')", "new Function('return 1;')"}) {
+    rec.Reset(false);
+    v8::TryCatch try_catch(isolate);
+    CHECK(CompileRun(expr).IsEmpty());
+    CHECK(try_catch.HasCaught());
+    CHECK(try_catch.Exception()->IsNativeError());
+    CHECK_EQ(1, rec.ensure_calls);
+    Local<String> msg = try_catch.Message()->Get();
+    CHECK_EQ("Uncaught EvalError: Custom disallow message",
+             ToStdString(isolate, msg));
+  }
+
+  // Throwing a custom exception and returning false propagates the exception.
+  for (const char* expr :
+       {"eval('1')", "(0, eval)('1')", "new Function('return 1;')"}) {
+    rec.Reset(false, /*next_throw_custom=*/true);
+    v8::TryCatch try_catch(isolate);
+    CHECK(CompileRun(expr).IsEmpty());
+    CHECK(try_catch.HasCaught());
+    Local<String> msg = try_catch.Message()->Get();
+    CHECK_EQ("Uncaught TypeError: custom type error",
+             ToStdString(isolate, msg));
+  }
+
+  HostCompileStringsRecord::Current() = nullptr;
+}
+
+TEST_F(ApiTest, HostEnsureCanCompileStringsCrossContextCalleeRealm) {
+  LocalContext caller_env;
+  v8::Isolate* isolate = caller_env.isolate();
+  v8::HandleScope scope(isolate);
+
+  LocalContext callee_env(isolate);
+  Local<String> token = v8_str("same-origin");
+  caller_env.local()->SetSecurityToken(token);
+  callee_env.local()->SetSecurityToken(token);
+  callee_env.local()->AllowCodeGenerationFromStrings(false);
+  caller_env.local()->AllowCodeGenerationFromStrings(true);
+  CHECK(caller_env.local()
+            ->Global()
+            ->Set(caller_env.local(), v8_str("otherGlobal"),
+                  callee_env.local()->Global())
+            .FromJust());
+  callee_env.local()->Exit();
+
+  HostCompileStringsRecord rec;
+  HostCompileStringsRecord::Current() = &rec;
+  isolate->SetHostCompileStringsCallbacks(TestHostEnsureCanCompileStrings,
+                                          TestHostGetCodeForEval);
+
+  // Cross-context indirect eval passes callee_context.
+  rec.Reset();
+  ExpectInt32("otherGlobal.eval('4 + 5')", 9);
+  CHECK_EQ(1, rec.ensure_calls);
+  CHECK(rec.callee_context == callee_env.local());
+  CHECK(rec.compilation_type == v8::CodeCompilationType::kIndirectEval);
+
+  // Cross-context Function constructor passes callee_context.
+  rec.Reset();
+  ExpectInt32("new otherGlobal.Function('return 11;')()", 11);
+  CHECK_EQ(1, rec.ensure_calls);
+  CHECK(rec.callee_context == callee_env.local());
+  CHECK(rec.compilation_type == v8::CodeCompilationType::kFunction);
+
+  // Enter callee_env again before LocalContext destructor exits it.
+  callee_env.local()->Enter();
+  HostCompileStringsRecord::Current() = nullptr;
+}
+
+TEST_F(ApiShadowRealmTest, HostEnsureCanCompileStringsShadowRealmEvaluate) {
+  DCHECK(i::v8_flags.harmony_shadow_realm);
+  LocalContext env;
+  v8::Isolate* isolate = env.isolate();
+  v8::HandleScope scope(isolate);
+
+  static v8::Global<v8::Context>* g_shadow_context = nullptr;
+  v8::Global<v8::Context> shadow_context;
+  g_shadow_context = &shadow_context;
+
+  isolate->SetHostCreateShadowRealmContextCallback(
+      [](v8::Local<v8::Context> initiator_context)
+          -> v8::MaybeLocal<v8::Context> {
+        v8::Isolate* iso = v8::Isolate::GetCurrent();
+        v8::Local<v8::Context> ctx = v8::Context::New(iso);
+        ctx->AllowCodeGenerationFromStrings(false);
+        ctx->SetErrorMessageForCodeGenerationFromStrings(
+            v8_str("ShadowRealm eval disallowed"));
+        g_shadow_context->Reset(iso, ctx);
+        return ctx;
+      });
+
+  HostCompileStringsRecord rec;
+  HostCompileStringsRecord::Current() = &rec;
+  isolate->SetHostCompileStringsCallbacks(TestHostEnsureCanCompileStrings,
+                                          TestHostGetCodeForEval);
+
+  rec.Reset(true);
+  ExpectInt32("new ShadowRealm().evaluate('1 + 2')", 3);
+  CHECK_EQ(1, rec.ensure_calls);
+  CHECK(rec.callee_context == shadow_context.Get(isolate));
+  CHECK(rec.compilation_type == v8::CodeCompilationType::kIndirectEval);
+  CHECK(rec.parameter_strings.empty());
+  CHECK(rec.parameter_args.empty());
+  CHECK_EQ("1 + 2", rec.body_string);
+  CHECK_EQ("1 + 2", rec.code_string);
+
+  rec.Reset(false);
+  {
+    v8::TryCatch try_catch(isolate);
+    CHECK(CompileRun("new ShadowRealm().evaluate('1 + 2')").IsEmpty());
+    CHECK(try_catch.HasCaught());
+    CHECK_EQ("Uncaught EvalError: ShadowRealm eval disallowed",
+             ToStdString(isolate, try_catch.Message()->Get()));
+  }
+
+  g_shadow_context = nullptr;
+  isolate->SetHostCreateShadowRealmContextCallback(nullptr);
+  HostCompileStringsRecord::Current() = nullptr;
+}
+
+TEST_F(ApiTest, ModifyCodeGenCallbackReentrantToggleInFunction) {
+  START_ALLOW_USE_DEPRECATED()
+  LocalContext env;
+  v8::Isolate* isolate = env.isolate();
+  v8::HandleScope scope(isolate);
+
+  static int legacy_callback_calls = 0;
+  auto allow_passthrough =
+      [](v8::Local<v8::Context>, v8::Local<v8::Value>,
+         bool) -> v8::ModifyCodeGenerationFromStringsResult {
+    legacy_callback_calls++;
+    return {true, {}};
+  };
+  auto allow_and_clear = [](v8::Local<v8::Context>, v8::Local<v8::Value>,
+                            bool) -> v8::ModifyCodeGenerationFromStringsResult {
+    legacy_callback_calls++;
+    v8::Isolate::GetCurrent()->SetModifyCodeGenerationFromStringsCallback(
+        nullptr);
+    return {true, {}};
+  };
+
+  auto install_clear_fn = v8::FunctionTemplate::New(
+      isolate, [](const v8::FunctionCallbackInfo<v8::Value>& info) {
+        CHECK(i::ValidateCallbackInfo(info));
+        info.GetIsolate()->SetModifyCodeGenerationFromStringsCallback(nullptr);
+      });
+  CHECK(env.local()
+            ->Global()
+            ->Set(env.local(), v8_str("clearCallback"),
+                  install_clear_fn->GetFunction(env.local()).ToLocalChecked())
+            .FromJust());
+
+  auto install_disallow_fn = v8::FunctionTemplate::New(
+      isolate, [](const v8::FunctionCallbackInfo<v8::Value>& info) {
+        CHECK(i::ValidateCallbackInfo(info));
+        info.GetIsolate()->SetModifyCodeGenerationFromStringsCallback(
+            [](v8::Local<v8::Context>, v8::Local<v8::Value>,
+               bool) -> v8::ModifyCodeGenerationFromStringsResult {
+              legacy_callback_calls++;
+              return {false, {}};
+            });
+      });
+  CHECK(
+      env.local()
+          ->Global()
+          ->Set(env.local(), v8_str("installDisallowCallback"),
+                install_disallow_fn->GetFunction(env.local()).ToLocalChecked())
+          .FromJust());
+
+  // 1a. Clearing callback inside argument toString() when codegen is allowed.
+  legacy_callback_calls = 0;
+  env.local()->AllowCodeGenerationFromStrings(true);
+  isolate->SetModifyCodeGenerationFromStringsCallback(allow_passthrough);
+  ExpectInt32(
+      "new Function({ toString() { clearCallback(); return 'return 11;'; } "
+      "})()",
+      11);
+  CHECK_EQ(1, legacy_callback_calls);
+
+  // 1b. Clearing callback inside argument toString() when codegen is
+  // disallowed throws EvalError at compilation time instead of hitting a
+  // DCHECK.
+  legacy_callback_calls = 0;
+  env.local()->AllowCodeGenerationFromStrings(false);
+  isolate->SetModifyCodeGenerationFromStringsCallback(allow_passthrough);
+  {
+    v8::TryCatch try_catch(isolate);
+    CHECK(CompileRun("new Function({ toString() { clearCallback(); return "
+                     "'return 12;'; } })()")
+              .IsEmpty());
+    CHECK(try_catch.HasCaught());
+    CHECK(try_catch.Exception()->IsNativeError());
+    CHECK_EQ(1, legacy_callback_calls);
+  }
+
+  // 2. Clearing callback inside the legacy callback itself during multi-arg
+  // new Function(...) does not hit a DCHECK or crash.
+  legacy_callback_calls = 0;
+  env.local()->AllowCodeGenerationFromStrings(true);
+  isolate->SetModifyCodeGenerationFromStringsCallback(allow_and_clear);
+  ExpectInt32(
+      "new Function({ toString() { return 'a'; } }, "
+      "{ toString() { return 'return a + 20;'; } })(1)",
+      21);
+  CHECK_EQ(1, legacy_callback_calls);
+
+  legacy_callback_calls = 0;
+  env.local()->AllowCodeGenerationFromStrings(false);
+  isolate->SetModifyCodeGenerationFromStringsCallback(allow_and_clear);
+  {
+    v8::TryCatch try_catch(isolate);
+    CHECK(CompileRun("new Function({ toString() { return 'a'; } }, "
+                     "{ toString() { return 'return a + 20;'; } })")
+              .IsEmpty());
+    CHECK(try_catch.HasCaught());
+    CHECK_EQ(1, legacy_callback_calls);
+  }
+
+  // 3. Installing callback inside argument toString() (starting with no
+  // callback and AllowCodeGenerationFromStrings(false)) is enforced at
+  // compilation time.
+  legacy_callback_calls = 0;
+  isolate->SetModifyCodeGenerationFromStringsCallback(nullptr);
+  env.local()->AllowCodeGenerationFromStrings(false);
+  {
+    v8::TryCatch try_catch(isolate);
+    CHECK(CompileRun(
+              "new Function({ toString() { installDisallowCallback(); return "
+              "'return 31;'; } })")
+              .IsEmpty());
+    CHECK(try_catch.HasCaught());
+    CHECK_EQ(1, legacy_callback_calls);
+  }
+
+  isolate->SetModifyCodeGenerationFromStringsCallback(nullptr);
+  END_ALLOW_USE_DEPRECATED()
 }
 
 namespace {

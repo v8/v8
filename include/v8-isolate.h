@@ -1740,8 +1740,23 @@ class V8_EXPORT Isolate {
    * Set the callback to invoke to check if code generation from
    * strings should be allowed.
    */
+  START_ALLOW_USE_DEPRECATED()
+  V8_DEPRECATE_SOON("Use SetHostCompileStringsCallbacks instead.")
   void SetModifyCodeGenerationFromStringsCallback(
       ModifyCodeGenerationFromStringsCallback2 callback);
+  END_ALLOW_USE_DEPRECATED()
+
+  /**
+   * Set the callbacks implementing ECMA-262 HostEnsureCanCompileStrings
+   * (section 19.2.1.2) and HostGetCodeForEval (section 19.2.1.3) for dynamic
+   * code compilation from strings.
+   *
+   * Both callbacks must be non-null. Mutually exclusive with
+   * SetModifyCodeGenerationFromStringsCallback.
+   */
+  void SetHostCompileStringsCallbacks(
+      HostEnsureCanCompileStringsCallback ensure_can_compile_strings,
+      HostGetCodeForEvalCallback get_code_for_eval);
 
   /**
    * Set the callback to invoke when a dynamic script (e.g. eval or Function) is

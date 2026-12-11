@@ -113,10 +113,11 @@ BUILTIN(ShadowRealmPrototypeEvaluate) {
   // https://tc39.es/proposal-shadowrealm/#sec-performshadowrealmeval
   // 1. Perform ? HostEnsureCanCompileStrings(callerRealm, evalRealm).
   // Run embedder pre-checks before executing the source code.
-  std::pair<MaybeDirectHandle<String>, bool> validated;
-  if (!Compiler::ValidateDynamicCompilationSource(isolate, eval_context,
-                                                  source_text)
-           .To(&validated)) {
+  std::optional<Compiler::ValidatedCompilationSource> validated =
+      Compiler::ValidateDynamicCompilationSourceForEval(
+          isolate, eval_context, source_text,
+          v8::CodeCompilationType::kIndirectEval);
+  if (!validated) {
     DCHECK(isolate->has_exception());
     if (isolate->is_execution_terminating()) {
       return ReadOnlyRoots(isolate).exception();
@@ -134,8 +135,7 @@ BUILTIN(ShadowRealmPrototypeEvaluate) {
     }
     return ReadOnlyRoots(isolate).exception();
   }
-  auto [validated_source, unhandled_object] = validated;
-  if (unhandled_object) {
+  if (validated->unhandled_object) {
     THROW_NEW_ERROR_RETURN_FAILURE(
         isolate,
         NewTypeError(MessageTemplate::kInvalidShadowRealmEvaluateSourceText));
@@ -177,7 +177,7 @@ BUILTIN(ShadowRealmPrototypeEvaluate) {
     DirectHandle<JSFunction> function;
     MaybeDirectHandle<JSFunction> maybe_function =
         Compiler::GetFunctionFromValidatedString(
-            isolate, eval_context, validated_source, NO_PARSE_RESTRICTION,
+            isolate, eval_context, validated->source, NO_PARSE_RESTRICTION,
             kNoSourcePosition);
     if (maybe_function.is_null()) {
       is_parse_failed = true;

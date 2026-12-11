@@ -1839,8 +1839,10 @@ RUNTIME_FUNCTION(Runtime_DisallowCodegenFromStrings) {
   CHECK_UNLESS_FUZZING(IsBoolean(args[0]));
   bool flag = Cast<Boolean>(args[0])->ToBool(isolate);
   v8::Isolate* v8_isolate = reinterpret_cast<v8::Isolate*>(isolate);
+  START_ALLOW_USE_DEPRECATED()
   v8_isolate->SetModifyCodeGenerationFromStringsCallback(
       flag ? DisallowCodegenFromStringsCallback : nullptr);
+  END_ALLOW_USE_DEPRECATED()
   return ReadOnlyRoots(isolate).undefined_value();
 }
 

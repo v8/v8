@@ -3829,67 +3829,177 @@ Maybe<bool> Compiler::ModifyCodeGenerationFromStrings(
   return Just(result.codegen_allowed);
 }
 
-// Run Embedder-mandated checks before generating code from a string.
-//
-// Returns Maybe<{source, unknown_object}>:
-// - {string, false}: compilation allowed with the string.
-// - {null, true}: compilation allowed, but the object is neither a string nor
-//   something the embedder knows how to handle.
-// - {null, false}: compilation blocked.
-// - Nothing: an exception was thrown, by the embedder callback or ToString.
+namespace {
 
-// static
-Maybe<std::pair<MaybeDirectHandle<String>, bool>>
-Compiler::ValidateDynamicCompilationSource(Isolate* isolate,
-                                           DirectHandle<NativeContext> context,
-                                           Handle<i::Object> original_source,
-                                           bool is_code_like) {
-  using Result = std::pair<MaybeDirectHandle<String>, bool>;
+// Run Embedder-mandated checks before generating code from a string on the
+// legacy ModifyCodeGenerationFromStringsCallback2 path.
+//
+// Returns std::nullopt if an exception was thrown by the embedder callback,
+// otherwise a ValidatedCompilationSource.
+std::optional<Compiler::ValidatedCompilationSource>
+ValidateDynamicCompilationSourceLegacy(Isolate* isolate,
+                                       DirectHandle<NativeContext> context,
+                                       Handle<i::Object> original_source,
+                                       bool is_code_like = false) {
+  DCHECK(isolate->modify_code_gen_callback());
   DCHECK(!isolate->has_exception());
   // Check if the context unconditionally allows code gen from strings.
   // allow_code_gen_from_strings can be many things, so we'll always check
   // against the 'false' literal, so that e.g. undefined and 'true' are treated
   // the same.
-  if (!IsFalse(context->allow_code_gen_from_strings()) &&
-      IsString(*original_source)) {
-    return Just(Result{Cast<String>(original_source), false});
+  if (Handle<String> source_string;
+      !IsFalse(context->allow_code_gen_from_strings()) &&
+      TryCast(original_source, &source_string)) {
+    return Compiler::ValidatedCompilationSource{source_string, false};
   }
 
   // Check if the context wants to block or modify this source object.
   // Double-check that we really have a string now.
-  // (Let modify_code_gen_callback decide, if it's been set.)
-  if (isolate->modify_code_gen_callback()) {
-    Handle<i::Object> modified_source = original_source;
-    bool codegen_allowed;
-    if (!ModifyCodeGenerationFromStrings(isolate, context, &modified_source,
-                                         is_code_like)
-             .To(&codegen_allowed)) {
-      return Nothing<Result>();
-    }
-    if (!codegen_allowed) {
-      return Just(Result{MaybeHandle<String>(), false});
-    }
-    if (!IsString(*modified_source)) {
-      return Just(Result{MaybeHandle<String>(), true});
-    }
-    return Just(Result{Cast<String>(modified_source), false});
+  Handle<i::Object> modified_source = original_source;
+  bool codegen_allowed;
+  if (!Compiler::ModifyCodeGenerationFromStrings(isolate, context,
+                                                 &modified_source, is_code_like)
+           .To(&codegen_allowed)) {
+    return std::nullopt;
   }
+  if (!codegen_allowed) {
+    return Compiler::ValidatedCompilationSource{{}, false};
+  }
+  if (Handle<String> modified_string;
+      TryCast(modified_source, &modified_string)) {
+    return Compiler::ValidatedCompilationSource{modified_string, false};
+  }
+  return Compiler::ValidatedCompilationSource{{}, true};
+}
 
+}  // namespace
+
+// static
+MaybeDirectHandle<UnionOf<String, Undefined>> Compiler::GetCodeForEval(
+    Isolate* isolate, DirectHandle<NativeContext> context,
+    DirectHandle<JSReceiver> argument) {
+  DCHECK(!isolate->has_exception());
+  if (auto callback = isolate->host_get_code_for_eval_callback()) {
+    STACK_CHECK_VALUE(isolate, {});
+    HandleScope scope(isolate);
+    v8::MaybeLocal<v8::String> maybe_code;
+    {
+      VMState<EXTERNAL> state(isolate);
+      RCS_SCOPE(isolate,
+                RuntimeCallCounterId::kCodeGenerationFromStringsCallbacks);
+      maybe_code = callback(Utils::ToLocal(context), Utils::ToLocal(argument));
+    }
+    if (isolate->has_exception()) return {};
+    STACK_CHECK_VALUE(isolate, {});
+    v8::Local<v8::String> code;
+    if (maybe_code.ToLocal(&code)) {
+      return scope.CloseAndEscape(Utils::OpenDirectHandle(*code));
+    }
+    return isolate->factory()->undefined_value();
+  }
   if (!IsFalse(context->allow_code_gen_from_strings()) &&
-      Object::IsCodeLike(*original_source, isolate)) {
-    // Codegen is unconditionally allowed, and we're been given a CodeLike
-    // object. Stringify.
-    DirectHandle<String> stringified_source;
-    if (!Object::ToString(isolate, original_source)
-             .ToHandle(&stringified_source)) {
-      return Nothing<Result>();
+      Object::IsCodeLike(*argument, isolate)) {
+    DirectHandle<String> stringified;
+    ASSIGN_RETURN_ON_EXCEPTION(isolate, stringified,
+                               Object::ToString(isolate, argument));
+    return stringified;
+  }
+  return isolate->factory()->undefined_value();
+}
+
+// static
+bool Compiler::EnsureCanCompileStrings(
+    Isolate* isolate, DirectHandle<NativeContext> callee_context,
+    std::span<const DirectHandle<String>> parameter_strings,
+    DirectHandle<String> body_string, DirectHandle<String> code_string,
+    v8::CodeCompilationType compilation_type,
+    std::span<const DirectHandle<Object>> parameter_args,
+    DirectHandle<Object> body_arg) {
+  DCHECK(!isolate->has_exception());
+  if (!IsFalse(callee_context->allow_code_gen_from_strings())) {
+    return true;
+  }
+  if (auto callback = isolate->host_ensure_can_compile_strings_callback()) {
+    STACK_CHECK_VALUE(isolate, false);
+    HandleScope scope(isolate);
+    v8::Isolate* v8_isolate = reinterpret_cast<v8::Isolate*>(isolate);
+    v8::LocalVector<v8::String> v8_parameter_strings(v8_isolate);
+    v8_parameter_strings.reserve(parameter_strings.size());
+    for (DirectHandle<String> param : parameter_strings) {
+      v8_parameter_strings.push_back(Utils::ToLocal(param));
     }
-    return Just(Result{stringified_source, false});
+    v8::LocalVector<v8::Value> v8_parameter_args(v8_isolate);
+    v8_parameter_args.reserve(parameter_args.size());
+    for (DirectHandle<Object> arg : parameter_args) {
+      v8_parameter_args.push_back(Utils::ToLocal(arg));
+    }
+
+    bool allowed = false;
+    {
+      VMState<EXTERNAL> state(isolate);
+      RCS_SCOPE(isolate,
+                RuntimeCallCounterId::kCodeGenerationFromStringsCallbacks);
+      allowed =
+          callback(Utils::ToLocal(callee_context),
+                   {v8_parameter_strings.data(), v8_parameter_strings.size()},
+                   Utils::ToLocal(body_string), Utils::ToLocal(code_string),
+                   compilation_type,
+                   {v8_parameter_args.data(), v8_parameter_args.size()},
+                   Utils::ToLocal(body_arg));
+    }
+    if (isolate->has_exception()) {
+      return false;
+    }
+    STACK_CHECK_VALUE(isolate, false);
+    if (allowed) {
+      return true;
+    }
+  }
+  // Reaching here means allow_code_gen_from_strings was explicitly set to
+  // false on callee_context (either the callback returned false or no callback
+  // is registered, matching Context::AllowCodeGenerationFromStrings(false)).
+  DirectHandle<Object> error_message =
+      callee_context->ErrorMessageForCodeGenerationFromStrings();
+  THROW_NEW_ERROR_RETURN_VALUE(
+      isolate,
+      NewEvalError(MessageTemplate::kCodeGenFromStrings, error_message), false);
+}
+
+// static
+std::optional<Compiler::ValidatedCompilationSource>
+Compiler::ValidateDynamicCompilationSourceForEval(
+    Isolate* isolate, DirectHandle<NativeContext> callee_context,
+    Handle<i::Object> source_object, v8::CodeCompilationType compilation_type) {
+  DCHECK(!isolate->has_exception());
+  if (isolate->modify_code_gen_callback()) {
+    return ValidateDynamicCompilationSourceLegacy(isolate, callee_context,
+                                                  source_object);
+  }
+  DCHECK_EQ(isolate->host_ensure_can_compile_strings_callback() != nullptr,
+            isolate->host_get_code_for_eval_callback() != nullptr);
+
+  DirectHandle<String> code_string;
+  if (Handle<String> source_string; TryCast(source_object, &source_string)) {
+    code_string = source_string;
+  } else if (Handle<JSReceiver> receiver; TryCast(source_object, &receiver)) {
+    DirectHandle<UnionOf<String, Undefined>> code_or_undefined;
+    if (!GetCodeForEval(isolate, callee_context, receiver)
+             .ToHandle(&code_or_undefined)) {
+      return std::nullopt;
+    }
+    if (!TryCast(code_or_undefined, &code_string)) {
+      return ValidatedCompilationSource{{}, /*unhandled_object=*/true};
+    }
+  } else {
+    return ValidatedCompilationSource{{}, /*unhandled_object=*/true};
   }
 
-  // If unconditional codegen was disabled, and no callback defined, we block
-  // strings and allow all other objects.
-  return Just(Result{MaybeHandle<String>(), !IsString(*original_source)});
+  if (!EnsureCanCompileStrings(isolate, callee_context, {}, code_string,
+                               code_string, compilation_type, {},
+                               source_object)) {
+    return std::nullopt;
+  }
+  return ValidatedCompilationSource{code_string, /*unhandled_object=*/false};
 }
 
 // static
@@ -3919,12 +4029,14 @@ MaybeDirectHandle<JSFunction> Compiler::GetFunctionFromValidatedString(
 MaybeDirectHandle<JSFunction> Compiler::GetFunctionFromString(
     Isolate* isolate, DirectHandle<NativeContext> context,
     Handle<Object> source, int parameters_end_pos, bool is_code_like) {
-  std::pair<MaybeDirectHandle<String>, bool> validated;
-  if (!ValidateDynamicCompilationSource(isolate, context, source, is_code_like)
-           .To(&validated)) {
+  DCHECK(isolate->modify_code_gen_callback());
+  std::optional<ValidatedCompilationSource> validated =
+      ValidateDynamicCompilationSourceLegacy(isolate, context, source,
+                                             is_code_like);
+  if (!validated) {
     return {};
   }
-  return GetFunctionFromValidatedString(isolate, context, validated.first,
+  return GetFunctionFromValidatedString(isolate, context, validated->source,
                                         ONLY_SINGLE_FUNCTION_LITERAL,
                                         parameters_end_pos);
 }

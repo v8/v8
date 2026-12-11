@@ -878,21 +878,21 @@ static Tagged<Object> CompileGlobalEval(
 
   // Check if native context allows code generation from
   // strings. Throw an exception if it doesn't.
-  std::pair<MaybeDirectHandle<String>, bool> validated;
-  if (!Compiler::ValidateDynamicCompilationSource(isolate, native_context,
-                                                  source_object)
-           .To(&validated)) {
+  std::optional<Compiler::ValidatedCompilationSource> validated =
+      Compiler::ValidateDynamicCompilationSourceForEval(
+          isolate, native_context, source_object,
+          v8::CodeCompilationType::kDirectEval);
+  if (!validated) {
     return ReadOnlyRoots(isolate).exception();
   }
-  auto [source, unknown_object] = validated;
   // If the argument is an unhandled non-String object, return a builtin that
   // yields the first argument (or undefined if none) directly instead of
   // bouncing back to GlobalEval, which would invoke the codegen callback a
   // second time.
-  if (unknown_object) {
+  if (validated->unhandled_object) {
     return native_context->global_eval_return_first_arg_fun();
   }
-  if (source.is_null()) {
+  if (validated->source.is_null()) {
     Handle<Object> error_message =
         native_context->ErrorMessageForCodeGenerationFromStrings();
     DirectHandle<Object> error;
@@ -921,8 +921,8 @@ static Tagged<Object> CompileGlobalEval(
   ASSIGN_RETURN_ON_EXCEPTION_VALUE(
       isolate, compiled,
       Compiler::GetFunctionFromEval(
-          isolate, source.ToHandleChecked(), outer_info, context, language_mode,
-          restriction, kNoSourcePosition, eval_position,
+          isolate, validated->source.ToHandleChecked(), outer_info, context,
+          language_mode, restriction, kNoSourcePosition, eval_position,
           ParsingWhileDebugging::kNo, private_name_lookup_skips_outer_class),
       ReadOnlyRoots(isolate).exception());
   return *compiled;

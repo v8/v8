@@ -8,12 +8,14 @@
 #include <stddef.h>
 
 #include <functional>
+#include <span>
 #include <string>
 #include <string_view>
 
 #include "cppgc/common.h"
 #include "v8-data.h"          // NOLINT(build/include_directory)
 #include "v8-local-handle.h"  // NOLINT(build/include_directory)
+#include "v8-maybe.h"         // NOLINT(build/include_directory)
 #include "v8-promise.h"       // NOLINT(build/include_directory)
 #include "v8config.h"         // NOLINT(build/include_directory)
 
@@ -310,13 +312,61 @@ struct ModifyCodeGenerationFromStringsResult {
  * Callback to check if codegen is allowed from a source object, and convert
  * the source to string if necessary. See: ModifyCodeGenerationFromStrings.
  */
-using ModifyCodeGenerationFromStringsCallback =
+using ModifyCodeGenerationFromStringsCallback V8_DEPRECATE_SOON(
+    "Use HostEnsureCanCompileStringsCallback and HostGetCodeForEvalCallback "
+    "instead.") =
     ModifyCodeGenerationFromStringsResult (*)(Local<Context> context,
                                               Local<Value> source);
-using ModifyCodeGenerationFromStringsCallback2 =
+using ModifyCodeGenerationFromStringsCallback2 V8_DEPRECATE_SOON(
+    "Use HostEnsureCanCompileStringsCallback and HostGetCodeForEvalCallback "
+    "instead.") =
     ModifyCodeGenerationFromStringsResult (*)(Local<Context> context,
                                               Local<Value> source,
                                               bool is_code_like);
+
+// --- Dynamic Code Compilation Callbacks ---
+
+/**
+ * Identifies the ECMAScript operation triggering dynamic code compilation
+ * in HostEnsureCanCompileStringsCallback.
+ */
+enum class CodeCompilationType {
+  kDirectEval,
+  kIndirectEval,
+  kFunction,
+};
+
+/**
+ * Callback corresponding to ECMA-262 HostGetCodeForEval(argument) (section
+ * 19.2.1.3).
+ *
+ * Invoked for Object arguments passed to eval() and dynamic Function
+ * constructors (CreateDynamicFunction). Implementations must only inspect
+ * |argument| and extract the underlying code string from host-defined
+ * "code-like" objects (such as TrustedScript), returning MaybeLocal<String>()
+ * (i.e. IsEmpty() == true, distinct from an empty string "") to represent
+ * ~no-code~. Implementations must not perform policy checks or throw
+ * exceptions.
+ */
+using HostGetCodeForEvalCallback =
+    MaybeLocal<String> (*)(Local<Context> context, Local<Object> argument);
+
+/**
+ * Callback corresponding to ECMA-262 HostEnsureCanCompileStrings (section
+ * 19.2.1.2).
+ *
+ * Invoked before compiling dynamically supplied code strings when code
+ * generation from strings is disallowed for |callee_context|.
+ *
+ * Returns true to allow compilation, or false to disallow compilation (causing
+ * V8 to throw an EvalError with the context's error message, unless the
+ * embedder threw a custom exception on the isolate, which V8 propagates).
+ */
+using HostEnsureCanCompileStringsCallback = bool (*)(
+    Local<Context> callee_context,
+    std::span<const Local<String>> parameter_strings, Local<String> body_string,
+    Local<String> code_string, CodeCompilationType compilation_type,
+    std::span<const Local<Value>> parameter_args, Local<Value> body_arg);
 
 // --- Failed Access Check Callback ---
 

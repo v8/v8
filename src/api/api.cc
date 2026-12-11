@@ -11009,9 +11009,45 @@ size_t Isolate::CopyCodePages(size_t capacity, MemoryRange* code_pages_out) {
   }
 
 CALLBACK_SETTER(FatalErrorHandler, FatalErrorCallback, exception_behavior)
-CALLBACK_SETTER(ModifyCodeGenerationFromStringsCallback,
-                ModifyCodeGenerationFromStringsCallback2,
-                modify_code_gen_callback)
+
+START_ALLOW_USE_DEPRECATED()
+void Isolate::SetModifyCodeGenerationFromStringsCallback(
+    ModifyCodeGenerationFromStringsCallback2 callback) {
+  i::Isolate* i_isolate = reinterpret_cast<i::Isolate*>(this);
+  if (!Utils::ApiCheck(
+          !callback || (!i_isolate->host_get_code_for_eval_callback() &&
+                        !i_isolate->host_ensure_can_compile_strings_callback()),
+          "v8::Isolate::SetModifyCodeGenerationFromStringsCallback",
+          "Cannot set ModifyCodeGenerationFromStringsCallback while host "
+          "compile strings callbacks are set")) {
+    return;
+  }
+  i_isolate->set_modify_code_gen_callback(callback);
+}
+END_ALLOW_USE_DEPRECATED()
+
+void Isolate::SetHostCompileStringsCallbacks(
+    HostEnsureCanCompileStringsCallback ensure_can_compile_strings,
+    HostGetCodeForEvalCallback get_code_for_eval) {
+  i::Isolate* i_isolate = reinterpret_cast<i::Isolate*>(this);
+  if (!Utils::ApiCheck(
+          ensure_can_compile_strings != nullptr && get_code_for_eval != nullptr,
+          "v8::Isolate::SetHostCompileStringsCallbacks",
+          "Both callbacks must be non-null")) {
+    return;
+  }
+  if (!Utils::ApiCheck(
+          !i_isolate->modify_code_gen_callback(),
+          "v8::Isolate::SetHostCompileStringsCallbacks",
+          "Cannot set host compile strings callbacks while legacy callback is "
+          "set")) {
+    return;
+  }
+  i_isolate->set_host_ensure_can_compile_strings_callback(
+      ensure_can_compile_strings);
+  i_isolate->set_host_get_code_for_eval_callback(get_code_for_eval);
+}
+
 CALLBACK_SETTER(DynamicScriptCompiledFromEmbedderCallback,
                 DynamicScriptCompiledFromEmbedderCallback,
                 dynamic_script_callback)

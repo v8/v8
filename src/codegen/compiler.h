@@ -7,6 +7,8 @@
 
 #include <forward_list>
 #include <memory>
+#include <optional>
+#include <span>
 
 #include "src/ast/ast-value-factory.h"
 #include "src/base/platform/elapsed-timer.h"
@@ -195,13 +197,33 @@ class V8_EXPORT_PRIVATE Compiler : public AllStatic {
       Isolate* isolate, DirectHandle<NativeContext> context,
       Handle<i::Object>* source, bool is_code_like);
 
-  // Decompose GetFunctionFromString into two functions, to allow callers to
-  // deal separately with a case of object not handled by the embedder.
-  V8_WARN_UNUSED_RESULT static Maybe<std::pair<MaybeDirectHandle<String>, bool>>
-  ValidateDynamicCompilationSource(Isolate* isolate,
-                                   DirectHandle<NativeContext> context,
-                                   Handle<i::Object> source_object,
-                                   bool is_code_like = false);
+  struct ValidatedCompilationSource {
+    // Compiled source string when allowed, null if blocked or unhandled.
+    MaybeDirectHandle<String> source;
+    // True when the input was not a String and not handled by the embedder.
+    bool unhandled_object = false;
+  };
+
+  // Spec-aligned helpers corresponding to HostGetCodeForEval and
+  // HostEnsureCanCompileStrings.
+  V8_WARN_UNUSED_RESULT static MaybeDirectHandle<UnionOf<String, Undefined>>
+  GetCodeForEval(Isolate* isolate, DirectHandle<NativeContext> context,
+                 DirectHandle<JSReceiver> argument);
+
+  V8_WARN_UNUSED_RESULT static bool EnsureCanCompileStrings(
+      Isolate* isolate, DirectHandle<NativeContext> callee_context,
+      std::span<const DirectHandle<String>> parameter_strings,
+      DirectHandle<String> body_string, DirectHandle<String> code_string,
+      v8::CodeCompilationType compilation_type,
+      std::span<const DirectHandle<Object>> parameter_args,
+      DirectHandle<Object> body_arg);
+
+  V8_WARN_UNUSED_RESULT static std::optional<ValidatedCompilationSource>
+  ValidateDynamicCompilationSourceForEval(
+      Isolate* isolate, DirectHandle<NativeContext> callee_context,
+      Handle<i::Object> source_object,
+      v8::CodeCompilationType compilation_type);
+
   V8_WARN_UNUSED_RESULT static MaybeDirectHandle<JSFunction>
   GetFunctionFromValidatedString(Isolate* isolate,
                                  DirectHandle<NativeContext> context,
