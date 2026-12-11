@@ -13,5 +13,5 @@
       "AwaitUsingDecl": 2, "JitOptimize": 5, "JitTricky": 3, "ObjectDecl": 3,
       "ClassDecl": 3, "Closure": 3}}}
   },
-  "tunables": {"prelude.on_demand": 1, "explore.timeout_factor": 1}
+  "tunables": {"prelude.on_demand": 1, "explore.timeout_factor": 1, "salvage.chance": 0}
 }

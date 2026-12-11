@@ -457,7 +457,7 @@ cat experimental/redline/presets/maglev.json
   "selection": {"seeds": {"strategy": "rarity"}, "partners": {"strategy": "rarity-partner"}, "mutators": {"strategy": "adaptive", "params": {"weights": {"JitCompound": 0.5}}},
     "generators": {"strategy": "adaptive", "params": {"weights": {
       "JitOptimize": 8, "JitTricky": 4, "Deopt": 3, "LazyDeopt": 3, "OsrLoop": 3, "ElementsKind": 4, "ShapeChange": 3}}}},
-  "tunables": {"prelude.on_demand": 1, "explore.timeout_factor": 1}
+  "tunables": {"prelude.on_demand": 1, "explore.timeout_factor": 1, "salvage.chance": 0}
 }
 ```
 
@@ -468,7 +468,7 @@ cat experimental/redline/presets/maglev.json
   `d8_trials` (`--d8-trials=PATH`) also draws the d8 trials of a trials file of ClusterFuzz, for example `tools/clusterfuzz/trials/clusterfuzz_trials_config.json`.
 - `stages.mutate.focus_chain` focuses that share of mutation chains on one function body.
 - `selection` sets the strategies. `weights` sets the base weight of the named mutators and generators. The other components keep their default weights.
-- `tunables` sets `prelude.on_demand` to 1 (only needed prelude statements) and `explore.timeout_factor` to 1 (target timeout for probe runs).
+- `tunables` sets `prelude.on_demand` to 1 (only needed prelude statements), `explore.timeout_factor` to 1 (target timeout for probe runs) and `salvage.chance` to 0 (no exception salvage retries).
 
 `--preset=maglev` loads `presets/maglev.json`. `--preset=FILE.json` loads any file.
 
@@ -545,7 +545,7 @@ Write this file to `/tmp/redline-tutorial/typedarray.json`:
     "generators": {"strategy": "adaptive", "params": {"weights": {
       "TypedArrayDecl": 6, "TypedArrayOps": 8, "JitOptimize": 6, "Deopt": 2}}}
   },
-  "tunables": {"prelude.on_demand": 1, "explore.timeout_factor": 1, "generators.TypedArrayOps.max_args": 3}
+  "tunables": {"prelude.on_demand": 1, "explore.timeout_factor": 1, "salvage.chance": 0, "generators.TypedArrayOps.max_args": 3}
 }
 ```
 
@@ -922,12 +922,12 @@ out/redline/redline selftest --offline
 ```text
 ...
 PASS  presets: typedarray.json loads
-PASS  presets: typedarray.json sets prelude.on_demand=1 and explore.timeout_factor=1
+PASS  presets: typedarray.json sets prelude.on_demand=1, explore.timeout_factor=1 and salvage.chance=0
 ...
 ```
 
 `selftest --offline` loads every file of the presets directory, as `fuzz --preset` does.
-It also checks that each built-in preset sets `prelude.on_demand` to 1 and `explore.timeout_factor` to 1.
+It also checks that each built-in preset sets `prelude.on_demand` to 1, `explore.timeout_factor` to 1 and `salvage.chance` to 0.
 Then use the name of the preset:
 
 ```shell

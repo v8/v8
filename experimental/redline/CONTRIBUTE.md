@@ -851,7 +851,7 @@ $ cat experimental/redline/presets/maglev.json
   "selection": {"seeds": {"strategy": "rarity"}, "partners": {"strategy": "rarity-partner"}, "mutators": {"strategy": "adaptive", "params": {"weights": {"JitCompound": 0.5}}},
     "generators": {"strategy": "adaptive", "params": {"weights": {
       "JitOptimize": 8, "JitTricky": 4, "Deopt": 3, "LazyDeopt": 3, "OsrLoop": 3, "ElementsKind": 4, "ShapeChange": 3}}}},
-  "tunables": {"prelude.on_demand": 1, "explore.timeout_factor": 1}
+  "tunables": {"prelude.on_demand": 1, "explore.timeout_factor": 1, "salvage.chance": 0}
 }
 ```
 
@@ -860,7 +860,7 @@ $ cat experimental/redline/presets/maglev.json
 - `stages.mutate.focus_chain` focuses that share of mutation chains on one function body.
 - `selection` sets the strategies. All presets use the strategies of the latest A/B experiment: `rarity`, `rarity-partner` and `adaptive`.
 - `weights` replaces the base weight of the named mutators and generators. The other components keep their built-in weight.
-- `tunables` sets `prelude.on_demand` to 1 and `explore.timeout_factor` to 1.
+- `tunables` sets `prelude.on_demand` to 1, `explore.timeout_factor` to 1 and `salvage.chance` to 0.
 
 ### 8.2 Make your own preset
 
@@ -898,8 +898,8 @@ An unknown generator, tunable, strategy or key stops `redline fuzz` before any d
 
 - Do not raise the weight of a generator that resembles one known bug. The A/B results must stay valid for every preset.
 - Keep `WasmModule` at weight 0, except in the `wasm` preset. The A/B experiment compares JavaScript-only runs.
-- Set `prelude.on_demand` to 1 and `explore.timeout_factor` to 1 in every built-in preset.
-- Measure a preset with section 10 before you commit it. A new preset also needs `redline selftest --offline`: it loads every preset and checks both tunables.
+- Set `prelude.on_demand` to 1, `explore.timeout_factor` to 1 and `salvage.chance` to 0 in every built-in preset.
+- Measure a preset with section 10 before you commit it. A new preset also needs `redline selftest --offline`: it loads every preset and checks all three tunables.
 
 ---
 

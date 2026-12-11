@@ -70,6 +70,7 @@
     "mutators.WasmModuleEdit.stringref_weight": 1,
     "mutators.WasmModuleEdit.subtype_gap_weight": 2,
     "prelude.on_demand": 1,
+    "salvage.chance": 0,
     "wasm.synth.builtin_call_weight": 2,
     "wasm.synth.inner_legacy_try_weight": 4,
     "wasm.synth.inner_loop_weight": 4,

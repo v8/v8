@@ -273,7 +273,7 @@ One link of the chain works like this:
    It makes from one change up to its own maximum, or exactly `stages.mutate.rounds` changes if that value is above 0.
 3. If the mutator finds nothing to do, the link costs no execution. Like Fuzzilli's `MutationEngine`, the worker then picks a mutator again for the same link, at most 3 times (`noop_retries`).
    Otherwise, the worker prints the tree and runs the source.
-4. After a runtime exception, exception salvage (`engine/salvage.h`) can wrap the throwing statement in `try/catch` and run a copy once (`salvage.*`).
+4. After a runtime exception, exception salvage (`engine/salvage.h`) can wrap the throwing statement in `try/catch` and run a copy once (`salvage.*`, default `salvage.chance` 1, set to 0 by built-in presets).
    A salvaged pass or crash replaces the failed mutant.
    If the failed run found no new edges and the throw is directly in the last top-level statement, no wrap can run more code. Then the worker does not run the copy (`salvage_skipped_tail`).
 
@@ -718,7 +718,7 @@ The loader ignores unknown top-level keys, and unknown keys in some blocks, for 
 A preset can add d8 flags for its area (`d8_extra_args`) and change the weights of generators and mutators.
 It can also give each new target process random extra d8 flags (`randomize_d8_flags`, section 5.4).
 Each preset selects `rarity`, `rarity-partner` and `adaptive`. Without a preset, the defaults are `uniform`, `uniform-partner` and `weighted`.
-Each built-in preset sets `prelude.on_demand` to 1 and `explore.timeout_factor` to 1.
+Each built-in preset sets `prelude.on_demand` to 1, `explore.timeout_factor` to 1 and `salvage.chance` to 0.
 
 | Preset | d8 flags added | Higher weights |
 |---|---|---|
