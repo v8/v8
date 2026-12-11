@@ -6163,7 +6163,8 @@ void String::ExternalStringResource::UpdateDataCache() {
 }
 
 void String::ExternalStringResource::CheckCachedDataInvariants() const {
-  DCHECK(IsCacheable() && cached_data_ != nullptr);
+  DCHECK(IsCacheable());
+  SBXCHECK_NE(cached_data_, nullptr);
 }
 
 void String::ExternalOneByteStringResource::UpdateDataCache() {
@@ -6172,7 +6173,8 @@ void String::ExternalOneByteStringResource::UpdateDataCache() {
 }
 
 void String::ExternalOneByteStringResource::CheckCachedDataInvariants() const {
-  DCHECK(IsCacheable() && cached_data_ != nullptr);
+  DCHECK(IsCacheable());
+  SBXCHECK_NE(cached_data_, nullptr);
 }
 
 String::ExternalStringResourceBase* String::GetExternalStringResourceBaseSlow(
