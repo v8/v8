@@ -427,7 +427,7 @@ d8 sets the feature of each hash in the last region of the bitmap.
 Redline uses these features in the same way with one bit per edge and with counters.
 The `cov` percentage does not count them, and the status line shows them apart (`opt`).
 They weigh in the rarity strategy (`--optimized-weight`, `corpus/feature_weights.h`).
-They do not make a candidate unless `--focus-optimized` is true, and the minimizer does not keep them.
+They do not make a candidate by default, and the minimizer does not keep them.
 With `coverage.opt_admit_workers_fraction` (`--opt-admit-workers-fraction`) above 0, that share of the workers (rounded up) also keeps a program for new optimized code features alone.
 The other workers only weigh these features. The default is 0, because a corpus that admits them on all workers grows fast.
 
@@ -451,8 +451,8 @@ The targets file also has a focus: the code of the directories of the changed fi
 An edge is in the focus if one of its frames is in such a directory, or if its function has such an edge.
 With a focus, Redline keeps a new program only if it has a new feature in the focus.
 With `coverage.drop_unfocused: false`, Redline also keeps a program whose new features are all outside the focus. The focus then only lowers their weight.
-These features are the focus edges, the target edges and their buckets (plus the optimized code features when `--focus-optimized` is true).
-Without a focus, `--focus-optimized=false` (the default) still excludes non-target optimized code features from corpus admission.
+These features are the focus edges, the target edges and their buckets.
+Without a focus, non-target optimized code features still stay outside corpus admission.
 The other new features of the program stay claimed, but they do not make a candidate.
 Thus the corpus grows only with programs that do new things in the changed component, and the minimizer works only for them.
 The focus factor is 1 in the focus and `unfocused` (default 0.1) outside it.

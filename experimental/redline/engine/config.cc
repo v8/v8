@@ -207,8 +207,7 @@ bool ReadAmplifyConfig(const JsonValue& amplify, FuzzConfig* c,
 }
 
 // "coverage": {"targets": FILE, "watch_optimized": BOOL, "focus": BOOL,
-// "focus_optimized": BOOL, "drop_unfocused": BOOL, "target_boost": N,
-// "weights": {"builtins": N,
+// "drop_unfocused": BOOL, "target_boost": N, "weights": {"builtins": N,
 // "optimized": N, "bucket": N, "unfocused": N}} (exec/coverage.h,
 // corpus/feature_weights.h).
 bool ReadCoverageConfig(const JsonValue& coverage, FuzzConfig* c,
@@ -222,12 +221,11 @@ bool ReadCoverageConfig(const JsonValue& coverage, FuzzConfig* c,
   }
   for (const auto& [key, value] : coverage.as_object()) {
     if (key != "targets" && key != "watch_optimized" && key != "focus" &&
-        key != "focus_optimized" && key != "drop_unfocused" &&
-        key != "target_boost" && key != "weights" &&
+        key != "drop_unfocused" && key != "target_boost" && key != "weights" &&
         key != "opt_admit_workers_fraction") {
       *error = "config: unknown key \"" + key +
                "\" in \"coverage\" (known: targets, watch_optimized, focus, "
-               "focus_optimized, drop_unfocused, target_boost, weights, "
+               "drop_unfocused, target_boost, weights, "
                "opt_admit_workers_fraction)";
       return false;
     }
@@ -238,8 +236,6 @@ bool ReadCoverageConfig(const JsonValue& coverage, FuzzConfig* c,
   c->watch_optimized = coverage.GetBool("watch_optimized", c->watch_optimized);
   c->focus = coverage.GetBool("focus", c->focus);
   FeatureWeights::Params& w = c->feature_weights;
-  w.optimized_in_focus =
-      coverage.GetBool("focus_optimized", w.optimized_in_focus);
   w.drop_unfocused = coverage.GetBool("drop_unfocused", w.drop_unfocused);
   w.target_boost = coverage.GetNumber("target_boost", w.target_boost);
   const JsonValue& weights = coverage.Get("weights");
@@ -1127,8 +1123,6 @@ bool FuzzConfig::Load(const Flags& flags, FuzzConfig* c, std::string* error,
     w.optimized = flags.GetDouble("optimized-weight", w.optimized);
     w.bucket = flags.GetDouble("bucket-weight", w.bucket);
     w.unfocused = flags.GetDouble("unfocused-weight", w.unfocused);
-    w.optimized_in_focus =
-        flags.GetBool("focus-optimized", w.optimized_in_focus);
     for (double x :
          {w.target_boost, w.builtins, w.optimized, w.bucket, w.unfocused}) {
       if (!std::isfinite(x) || x < 0.0) {
@@ -1567,7 +1561,6 @@ std::string FuzzConfig::ToJson(Detail detail) const {
     coverage.Add("targets", targets_file)
         .Add("watch_optimized", watch_optimized);
     coverage.Add("focus", focus)
-        .Add("focus_optimized", feature_weights.optimized_in_focus)
         .Add("drop_unfocused", feature_weights.drop_unfocused)
         .Add("target_boost", feature_weights.target_boost);
     coverage.Add("opt_admit_workers_fraction", opt_admit_workers_fraction);
