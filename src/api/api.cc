@@ -151,8 +151,10 @@
 #include "src/strings/string-hasher.h"
 #include "src/strings/unicode-inl.h"
 #include "src/tracing/trace-event.h"
+#include "src/utils/boxed-float.h"
 #include "src/utils/detachable-vector.h"
 #include "src/utils/identity-map.h"
+#include "src/utils/memcopy.h"
 #include "src/utils/version.h"
 
 #if V8_ENABLE_WEBASSEMBLY
@@ -8470,6 +8472,132 @@ Maybe<void> v8::Array::Iterate(Local<Context> context,
     if (result == Result::kBreak) return JustVoid();
   }
   return JustVoid();
+}
+
+namespace {
+
+template <typename T>
+constexpr T HoleElementValue() {
+  if constexpr (std::is_floating_point_v<T>) {
+    return std::numeric_limits<T>::quiet_NaN();
+  } else {
+    return T{0};
+  }
+}
+
+template <typename T>
+inline T ConvertDoubleElement(double d) {
+  if constexpr (std::is_same_v<T, int32_t>) {
+    return i::DoubleToInt32(d);
+  } else if constexpr (std::is_same_v<T, uint32_t>) {
+    return i::DoubleToUint32(d);
+  } else if constexpr (std::is_same_v<T, float>) {
+    return i::DoubleToFloat32(d);
+  } else {
+    static_assert(std::is_same_v<T, double>);
+    return d;
+  }
+}
+
+template <typename T>
+bool TryCopyArrayElements(const v8::Array* v8_array, std::span<T> dst) {
+  i::DisallowGarbageCollection no_gc;
+  i::Tagged<i::JSArray> array = *Utils::OpenDirectHandle(v8_array);
+  CHECK_EQ(i::GetLength(array), dst.size());
+  const uint32_t length = static_cast<uint32_t>(dst.size());
+  const i::ElementsKind elements_kind = array->GetElementsKind();
+  if (length > 0 && !i::IsFastNumberElementsKind(elements_kind)) {
+    return false;
+  }
+  if (i::Object::IterationHasObservableEffects(array)) {
+    return false;
+  }
+  // Must stay after IterationHasObservableEffects (for empty arrays with custom
+  // iterators) and before the switch (empty double arrays can use
+  // empty_fixed_array() as their backing store).
+  if (length == 0) {
+    return true;
+  }
+
+  i::Tagged<i::FixedArrayBase> elements = array->elements();
+  DCHECK_LE(length, elements->length().value());
+  switch (elements_kind) {
+    case i::PACKED_SMI_ELEMENTS: {
+      i::Tagged<i::FixedArray> smi_elements = i::Cast<i::FixedArray>(elements);
+      for (uint32_t i = 0; i < length; ++i) {
+        dst[i] = static_cast<T>(
+            i::Smi::ToInt(i::Cast<i::Smi>(smi_elements->get(i))));
+      }
+      return true;
+    }
+    case i::HOLEY_SMI_ELEMENTS: {
+      i::Tagged<i::FixedArray> smi_elements = i::Cast<i::FixedArray>(elements);
+      for (uint32_t i = 0; i < length; ++i) {
+        i::Tagged<i::Object> elem = smi_elements->get(i);
+        if (i::Tagged<i::Smi> smi; i::TryCast(elem, &smi)) {
+          dst[i] = static_cast<T>(i::Smi::ToInt(smi));
+        } else {
+          DCHECK(i::IsTheHole(elem));
+          dst[i] = HoleElementValue<T>();
+        }
+      }
+      return true;
+    }
+    case i::PACKED_DOUBLE_ELEMENTS: {
+      i::Tagged<i::FixedDoubleArray> double_elements =
+          i::Cast<i::FixedDoubleArray>(elements);
+      if constexpr (std::is_same_v<T, double>) {
+#ifdef DEBUG
+        for (uint32_t i = 0; i < length; ++i) {
+          DCHECK(!i::Float64::FromBits(double_elements->get_representation(i))
+                      .is_undefined_or_hole_nan());
+        }
+#endif  // DEBUG
+        i::MemCopy(dst.data(), double_elements->begin(),
+                   static_cast<size_t>(length) * sizeof(double));
+      } else {
+        for (uint32_t i = 0; i < length; ++i) {
+          dst[i] = ConvertDoubleElement<T>(double_elements->get_scalar(i));
+        }
+      }
+      return true;
+    }
+    case i::HOLEY_DOUBLE_ELEMENTS: {
+      i::Tagged<i::FixedDoubleArray> double_elements =
+          i::Cast<i::FixedDoubleArray>(elements);
+      for (uint32_t i = 0; i < length; ++i) {
+        i::Float64 elem =
+            i::Float64::FromBits(double_elements->get_representation(i));
+        if (elem.is_undefined_or_hole_nan()) {
+          dst[i] = HoleElementValue<T>();
+        } else {
+          dst[i] = ConvertDoubleElement<T>(elem.get_scalar());
+        }
+      }
+      return true;
+    }
+    default:
+      // Filtered by IsFastNumberElementsKind above.
+      UNREACHABLE();
+  }
+}
+
+}  // namespace
+
+bool v8::Array::TryCopyElements(std::span<int32_t> dst) const {
+  return TryCopyArrayElements(this, dst);
+}
+
+bool v8::Array::TryCopyElements(std::span<uint32_t> dst) const {
+  return TryCopyArrayElements(this, dst);
+}
+
+bool v8::Array::TryCopyElements(std::span<float> dst) const {
+  return TryCopyArrayElements(this, dst);
+}
+
+bool v8::Array::TryCopyElements(std::span<double> dst) const {
+  return TryCopyArrayElements(this, dst);
 }
 
 v8::TypecheckWitness::TypecheckWitness(Isolate* isolate)
