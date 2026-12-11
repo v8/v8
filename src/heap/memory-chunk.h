@@ -167,9 +167,6 @@ class V8_EXPORT_PRIVATE MemoryChunk final {
   V8_INLINE BasePage* Metadata();
   V8_INLINE const BasePage* Metadata() const;
 
-  V8_INLINE BasePage* MetadataNoIsolateCheck();
-  V8_INLINE const BasePage* MetadataNoIsolateCheck() const;
-
   V8_INLINE bool InWritableSharedSpace() const {
     return IsFlagSet(IN_WRITABLE_SHARED_SPACE);
   }
@@ -281,11 +278,6 @@ class V8_EXPORT_PRIVATE MemoryChunk final {
 
   // For MetadataIndexOffset() / MetadataOffset().
   friend class debug_helper_internal::ReadStringVisitor;
-
-  template <bool check_isolate>
-  BasePage* MetadataImpl(const Isolate* isolate);
-  template <bool check_isolate>
-  const BasePage* MetadataImpl(const Isolate* isolate) const;
 
   V8_INLINE MainThreadFlags GetFlags() const {
     return untrusted_main_thread_flags_;

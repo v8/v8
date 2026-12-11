@@ -15,8 +15,7 @@
 namespace v8::internal {
 
 // LINT.IfChange(BasePageFromMemoryChunk)
-template <bool check_isolate>
-BasePage* MemoryChunk::MetadataImpl(const Isolate* isolate) {
+BasePage* MemoryChunk::Metadata(const Isolate* isolate) {
 #ifdef V8_ENABLE_SANDBOX
   DCHECK_LT(metadata_index_,
             MemoryChunkConstants::kMetadataPointerTableSizeMask);
@@ -24,9 +23,7 @@ BasePage* MemoryChunk::MetadataImpl(const Isolate* isolate) {
       IsolateGroup::current()->metadata_pointer_table();
   auto metadata_entry = metadata_pointer_table
       [metadata_index_ & MemoryChunkConstants::kMetadataPointerTableSizeMask];
-  if constexpr (check_isolate) {
-    metadata_entry.CheckIfMetadataAccessibleFromIsolate(isolate);
-  }
+  metadata_entry.CheckIfMetadataAccessibleFromIsolate(isolate);
   BasePage* metadata = metadata_entry.metadata();
   // Check that the Metadata belongs to this Chunk, since an attacker with write
   // inside the sandbox could've swapped the index. This should be a
@@ -41,33 +38,14 @@ BasePage* MemoryChunk::MetadataImpl(const Isolate* isolate) {
 }
 // LINT.ThenChange(/src/codegen/code-stub-assembler.cc:BasePageFromMemoryChunk)
 
-template <bool check_isolate>
-const BasePage* MemoryChunk::MetadataImpl(const Isolate* isolate) const {
-  return const_cast<MemoryChunk*>(this)->MetadataImpl<check_isolate>(isolate);
-}
-
-BasePage* MemoryChunk::Metadata(const Isolate* isolate) {
-  return MetadataImpl<true>(isolate);
-}
-
 const BasePage* MemoryChunk::Metadata(const Isolate* isolate) const {
   return const_cast<MemoryChunk*>(this)->Metadata(isolate);
 }
 
-BasePage* MemoryChunk::Metadata() {
-  return const_cast<MemoryChunk*>(this)->MetadataImpl<true>(Isolate::Current());
-}
+BasePage* MemoryChunk::Metadata() { return Metadata(Isolate::Current()); }
 
 const BasePage* MemoryChunk::Metadata() const {
   return const_cast<MemoryChunk*>(this)->Metadata();
-}
-
-BasePage* MemoryChunk::MetadataNoIsolateCheck() {
-  return MetadataImpl<false>(nullptr);
-}
-
-const BasePage* MemoryChunk::MetadataNoIsolateCheck() const {
-  return const_cast<MemoryChunk*>(this)->MetadataImpl<false>(nullptr);
 }
 
 bool MemoryChunk::IsEvacuationCandidate() const {

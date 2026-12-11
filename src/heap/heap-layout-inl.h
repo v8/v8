@@ -80,9 +80,7 @@ bool HeapLayout::InAnySharedSpace(Tagged<HeapObject> object) {
 
 // static
 bool TrustedHeapLayout::InCodeSpace(Tagged<HeapObject> object) {
-  return MemoryChunk::FromHeapObject(object)
-      ->MetadataNoIsolateCheck()
-      ->is_executable();
+  return BasePage::FromHeapObject(object)->is_executable();
 }
 
 // static
@@ -93,9 +91,7 @@ bool TrustedHeapLayout::InCodeSpace(const Isolate* isolate,
 
 // static
 bool TrustedHeapLayout::InTrustedSpace(Tagged<HeapObject> object) {
-  return MemoryChunk::FromHeapObject(object)
-      ->MetadataNoIsolateCheck()
-      ->is_trusted();
+  return BasePage::FromHeapObject(object)->is_trusted();
 }
 
 // static
