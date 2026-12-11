@@ -376,7 +376,7 @@ void MarkingVisitorBase<ConcreteVisitor>::VisitJSDispatchTableEntry(
   }
 
   Tagged<Code> code = UncheckedCast<Code>(host->raw_code(kAcquireLoad));
-  if (code->IsWeakObjectInOptimizedCode(handle)) {
+  if (code->IsWeakObject(handle)) {
     local_weak_objects_->weak_dispatch_handles_in_code_local.Push(
         DispatchHandleAndCode{handle, code});
     return;

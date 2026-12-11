@@ -517,9 +517,7 @@ RUNTIME_FUNCTION(Runtime_BenchMaglev) {
   PrintF("Maglev compile time: %g ms!\n",
          timer.Elapsed().InMillisecondsF() / count);
 
-  if (!code->marked_for_deoptimization()) {
-    function->UpdateOptimizedCode(isolate, *code);
-  }
+  function->UpdateOptimizedCode(isolate, *code);
 
   return ReadOnlyRoots(isolate).undefined_value();
 }

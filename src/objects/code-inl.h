@@ -668,6 +668,10 @@ bool Code::IsWeakObjectInOptimizedCode(Tagged<HeapObject> object) {
          InstanceTypeChecker::IsContext(map_object);
 }
 
+bool Code::IsWeakObject(JSDispatchHandle handle) {
+  return CanContainWeakObjects() && IsWeakObjectInOptimizedCode(handle);
+}
+
 bool Code::IsWeakObjectInOptimizedCode(JSDispatchHandle) {
   // Dispatch handles are always treated weakly in optimized code.
   DCHECK(is_optimized_code());
