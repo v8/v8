@@ -4,6 +4,7 @@
 
 // Flags: --allow-natives-syntax --expose-gc --verify-heap
 // Flags: --turbolev --turbolev-escape-analysis --turbofan
+// Flags: --no-force-slow-path
 
 // A regexp literal that is neither global nor sticky is elided when it is only
 // used by test, exec or String.prototype.match.
