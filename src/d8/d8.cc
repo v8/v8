@@ -8043,9 +8043,10 @@ int Shell::RunMain(v8::Isolate* isolate, bool last_run,
 }
 
 // Runs each script part of a bundle in the same way as the REPRL loop of a
-// fuzzer runs one testcase: reset the isolate state, then run the part in a new
-// context. Thus a crash that occurs only after the earlier testcases of a REPRL
-// session can be reproduced from one file. Returns the result of the last part.
+// fuzzer runs one testcase: run the part in a new context, then reset the
+// isolate state. Thus a crash that occurs only after the earlier testcases of a
+// REPRL session (including during post-execution cleanup) can be reproduced
+// from one file. Returns the result of the last part.
 int Shell::RunBundleReprl(v8::Isolate* isolate) {
   std::vector<std::string> scripts;
   bool read_ok = options.isolate_sources[0].ReadBundleReprlScripts(&scripts);
@@ -8053,9 +8054,12 @@ int Shell::RunBundleReprl(v8::Isolate* isolate) {
   set_script_executed();
   if (!read_ok) return 1;
   int result = 0;
-  for (const std::string& script : scripts) {
-    ResetIsolateStateForReprl(isolate);
-    result = RunMain(isolate, /*last_run=*/true, script);
+  for (size_t i = 0; i < scripts.size(); ++i) {
+    result = RunMain(isolate, /*last_run=*/true, scripts[i]);
+    // Keep the last context's isolate state intact if entering --shell.
+    if (i + 1 < scripts.size() || !use_interactive_shell()) {
+      ResetIsolateStateForReprl(isolate);
+    }
   }
   return result;
 }
@@ -8986,7 +8990,6 @@ int Shell::Main(int argc, char* argv[]) {
           reinterpret_cast<v8::internal::Isolate*>(isolate);
 #endif  // V8_DUMPLING
 #if defined(V8_FUZZILLI) || defined(V8_REDLINE)
-      ResetIsolateStateForReprl(isolate);
       if (fuzzilli_reprl) {
         unsigned action = 0;
         ssize_t nread = read(REPRL_CRFD, &action, 4);
@@ -9149,6 +9152,11 @@ int Shell::Main(int argc, char* argv[]) {
       }
       // Send result to parent (fuzzilli) and reset edge guards.
       if (fuzzilli_reprl) {
+        // Reset isolate state and join leftover background jobs before flushing
+        // coverage, flushing output, notifying the parent, and re-arming edge
+        // guards.
+        ResetIsolateStateForReprl(isolate);
+
         int status = result << 8;
 
         size_t num_optimized_code_edges = 0;
