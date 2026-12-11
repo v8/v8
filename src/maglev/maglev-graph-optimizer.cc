@@ -1976,7 +1976,8 @@ ProcessResult MaglevGraphOptimizer::VisitConvertReceiver(
 
 ProcessResult MaglevGraphOptimizer::VisitConvertHoleToUndefined(
     ConvertHoleToUndefined* node, const ProcessingState& state) {
-  // TODO(b/424157317): Optimize.
+  REPLACE_AND_RETURN_IF_DONE(
+      reducer_.TryFoldConvertHoleToUndefined(node->ObjectInput().node()));
   return ProcessResult::kContinue;
 }
 

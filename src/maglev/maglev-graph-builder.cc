@@ -11732,14 +11732,7 @@ ReduceResult MaglevGraphBuilder::BuildCheckNumericalValue(
 }
 
 ReduceResult MaglevGraphBuilder::BuildConvertHoleToUndefined(ValueNode* node) {
-  if (!node->is_tagged()) return node;
-  compiler::OptionalHeapObjectRef maybe_constant =
-      TryGetConstant<HeapObject>(node);
-  if (maybe_constant) {
-    return maybe_constant.value().IsTheHole()
-               ? GetRootConstant(RootIndex::kUndefinedValue)
-               : node;
-  }
+  RETURN_IF_DONE(reducer_.TryFoldConvertHoleToUndefined(node));
   return AddNewNode<ConvertHoleToUndefined>({node});
 }
 

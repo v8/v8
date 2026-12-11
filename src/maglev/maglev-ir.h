@@ -8270,6 +8270,8 @@ class StringSlice : public FixedInputValueNodeT<3, StringSlice> {
   void GenerateCode(MaglevAssembler*, const ProcessingState&);
 };
 
+// The characters of {String} in [From, To), with
+// 0 <= From <= To <= String.length.
 class StringSubstring : public FixedInputValueNodeT<3, StringSubstring> {
  public:
   explicit StringSubstring(uint64_t bitfield) : Base(bitfield) {}

@@ -3388,6 +3388,21 @@ MaybeReduceResult MaglevReducer<BaseT>::TryFoldCheckNotHole(ValueNode* node) {
   }
 }
 
+template <typename BaseT>
+MaybeReduceResult MaglevReducer<BaseT>::TryFoldConvertHoleToUndefined(
+    ValueNode* node) {
+  if (!node->is_tagged()) return node;
+  switch (node->IsTheHole()) {
+    case Tribool::kTrue:
+      return GetRootConstant(RootIndex::kUndefinedValue);
+    case Tribool::kFalse:
+      return node;
+    case Tribool::kMaybe:
+      return MaybeReduceResult::Fail();
+  }
+  UNREACHABLE();
+}
+
 namespace detail {
 inline bool CheckConditionIn32(int32_t lhs, int32_t rhs,
                                AssertCondition condition) {
@@ -5901,6 +5916,10 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceStringLength(
   if (auto const_string = TryGetConstant<String>(string)) {
     return GetInt32Constant(const_string->length());
   }
+  if (auto substring = string->template TryCast<StringSubstring>()) {
+    return AddNewNode<Int32Subtract>(
+        {substring->ToInput().node(), substring->FromInput().node()});
+  }
   if (ValueNode* const_length =
           known_node_aspects().TryFindLoadedConstantProperty(
               string, PropertyKey::StringLength())) {
@@ -5965,6 +5984,24 @@ MaglevReducer<BaseT>::GetConstantSingleCharacterStringFromCode(uint16_t code) {
     return GetRootConstant(RootsTable::SingleCharacterStringIndex(code));
   }
   return {};
+}
+
+template <typename BaseT>
+ReduceResult MaglevReducer<BaseT>::BuildStringSubstring(ValueNode* string,
+                                                        ValueNode* from,
+                                                        ValueNode* to) {
+  if (v8_flags.maglev_assert) {
+    // The unsigned comparisons also check that the bounds are not negative.
+    ValueNode* length;
+    GET_VALUE_OR_ABORT(length, BuildLoadStringLength(string));
+    RETURN_IF_ABORT(AddNewNode<AssertInt32>(
+        {from, to}, AssertCondition::kUnsignedLessThanEqual,
+        AbortReason::kUnexpectedValue));
+    RETURN_IF_ABORT(AddNewNode<AssertInt32>(
+        {to, length}, AssertCondition::kUnsignedLessThanEqual,
+        AbortReason::kUnexpectedValue));
+  }
+  return AddNewNode<StringSubstring>({string, from, to});
 }
 
 template <typename BaseT>
@@ -8238,7 +8275,7 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceStringPrototypeSubstr(
               }));
   GET_VALUE_OR_ABORT(to, to_int32(to));
 
-  return AddNewNode<StringSubstring>({receiver, init_start, to});
+  return BuildStringSubstring(receiver, init_start, to);
 }
 
 template <typename BaseT>
@@ -8275,7 +8312,7 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceStringPrototypeSubstring(
   GET_VALUE_OR_ABORT(from, BuildInt32Min(clamped_start, clamped_end));
   ValueNode* to;
   GET_VALUE_OR_ABORT(to, BuildInt32Max(clamped_start, clamped_end));
-  return AddNewNode<StringSubstring>({receiver, from, to});
+  return BuildStringSubstring(receiver, from, to);
 }
 
 template <typename BaseT>

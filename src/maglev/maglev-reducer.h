@@ -1029,6 +1029,7 @@ class MaglevReducer {
   ReduceResult BuildCheckSmi(ValueNode* object);
   ReduceResult BuildCheckString(ValueNode* object);
   MaybeReduceResult TryFoldCheckNotHole(ValueNode* node);
+  MaybeReduceResult TryFoldConvertHoleToUndefined(ValueNode* node);
 
   ReduceResult BuildTaggedEqual(ValueNode* lhs, ValueNode* rhs);
   ReduceResult BuildTaggedEqual(ValueNode* lhs, RootIndex rhs_index);
@@ -1577,6 +1578,8 @@ class MaglevReducer {
                                               StringAtOOBMode oob_mode);
   MaybeReduceResult GetConstantSingleCharacterStringFromCode(uint16_t code);
   ReduceResult BuildLoadStringLength(ValueNode* string);
+  ReduceResult BuildStringSubstring(ValueNode* string, ValueNode* from,
+                                    ValueNode* to);
   ReduceResult BuildGetCharCodeAt(ValueNode* string, ValueNode* index);
   MaybeReduceResult TryReduceStringPrototypeIndexOfIncludes(CallArguments& args,
                                                             bool is_includes);
