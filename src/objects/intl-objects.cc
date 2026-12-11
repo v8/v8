@@ -2610,6 +2610,10 @@ bool Intl::IsWellFormedCurrency(std::string_view currency) {
 
 bool Intl::IsValidCalendar(const icu::Locale& locale,
                            const std::string& value) {
+  const char* legacy_type = uloc_toLegacyType("calendar", value.c_str());
+  if (legacy_type != nullptr && strcmp("islamic-rgsa", legacy_type) == 0) {
+    return false;
+  }
   return IsValidExtension<icu::Calendar>(locale, "calendar", value);
 }
 

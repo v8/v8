@@ -2743,7 +2743,7 @@ MaybeDirectHandle<JSDateTimeFormat> JSDateTimeFormat::CreateDateTimeFormat(
     UErrorCode ca_status = U_ZERO_ERROR;
     std::string ca =
         icu_locale.getUnicodeKeywordValue<std::string>("ca", ca_status);
-    if (U_SUCCESS(ca_status) && Intl::IsLegacyIslamicCalendar(ca.c_str())) {
+    if (U_SUCCESS(ca_status) && ca == "islamic") {
       icu_locale.setUnicodeKeywordValue("ca", "islamic-tbla", status);
       DCHECK(U_SUCCESS(status));
     }
