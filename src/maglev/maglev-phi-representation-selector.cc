@@ -331,10 +331,11 @@ MaglevPhiRepresentationSelector::ProcessPhi(Phi* node) {
     // because retagging should be cheap. This isn't fully accurate: it's
     // possible for Int32 phis to not fit in Smi range, but we're trying to be
     // optimistic here!
+    // We need to remember whether we removed a Tagged use when we later
+    // consider untagging to TruncatedInt32 or handling hint-only kNonTruncated
+    // uses.
+    has_ignored_tagged_use = use_reprs.contains(UseRepresentation::kTagged);
     use_reprs.Remove(UseRepresentation::kTagged);
-    // We need to remember that we removed a Tagged use when we later consider
-    // untagging to TruncatedInt32: tagged uses prevent this untagging.
-    has_ignored_tagged_use = true;
   }
 
   TRACE_UNTAGGING("  + input_reprs: " << input_reprs);
@@ -352,11 +353,15 @@ MaglevPhiRepresentationSelector::ProcessPhi(Phi* node) {
   }
 
   if (use_reprs.contains(UseRepresentation::kTagged) ||
-      use_reprs.contains(UseRepresentation::kUint32) || use_reprs.empty()) {
+      use_reprs.contains(UseRepresentation::kUint32) || use_reprs.empty() ||
+      (has_ignored_tagged_use &&
+       use_reprs.contains_only(UseRepresentation::kNonTruncated))) {
     // We don't untag phis that are used as tagged (because we'd have to retag
-    // them later). We also ignore phis that are used as Uint32, because this is
-    // a fairly rare case and supporting it doesn't improve performance all that
-    // much but will increase code complexity.
+    // them later). A deopt-frame kNonTruncated hint alone after removing
+    // kTagged should behave like an empty set and leave the phi tagged. We also
+    // ignore phis that are used as Uint32, because this is a fairly rare case
+    // and supporting it doesn't improve performance all that much but will
+    // increase code complexity.
     TRACE_UNTAGGING("  => Leaving tagged [incompatible uses]");
     EnsurePhiInputsTagged(node);
     return default_result;
@@ -453,10 +458,11 @@ MaglevPhiRepresentationSelector::ProcessPhi(Phi* node) {
     return default_result;
   }
   if (intersection.contains(ValueRepresentation::kInt32) &&
-      use_reprs.contains_any(UseRepresentationSet{
-          UseRepresentation::kTaggedForNumberToString,
-          UseRepresentation::kInt32, UseRepresentation::kTruncatedInt32,
-          UseRepresentation::kAnyUntagged})) {
+      (use_reprs.contains_any(UseRepresentationSet{
+           UseRepresentation::kTaggedForNumberToString,
+           UseRepresentation::kInt32, UseRepresentation::kTruncatedInt32,
+           UseRepresentation::kAnyUntagged}) ||
+       use_reprs.contains_only(UseRepresentation::kNonTruncated))) {
     TRACE_UNTAGGING("  => Untagging to Int32");
     ConvertTaggedPhiTo(node, ValueRepresentation::kInt32, untagging_kinds);
     return ProcessPhiResult::kChanged;
