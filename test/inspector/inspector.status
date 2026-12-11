@@ -355,6 +355,7 @@
   'debugger/debug-optimize': [SKIP],
   'debugger/evaluate-on-call-frame-nonsimple-arguments-param': [SKIP],
   'debugger/restart-frame/restart-inlined-frame': [SKIP],
+  'debugger/restart-frame/restart-inlined-frame-with-constructor': [SKIP],
   'debugger/value-unavailable-scopes': [SKIP],
   'debugger/wasm-deopt-dead-locals': [SKIP],
   'debugger/wasm-inlined-breakpoints': [SKIP],

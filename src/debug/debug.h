@@ -338,6 +338,8 @@ class V8_EXPORT_PRIVATE Debug {
   void PrepareStepInSuspendedGenerator();
   void PrepareStepOnThrow();
   void ClearStepping();
+  // `inlined_frame_index` is an index into `frame->Summarize().frames`
+  // (converted internally via `FrameSummaries::GetJSFrameIndex`).
   void PrepareRestartFrame(JavaScriptFrame* frame, int inlined_frame_index);
 
   void SetBreakOnNextFunctionCall();
@@ -732,10 +734,10 @@ class V8_EXPORT_PRIVATE Debug {
     // instead of any potential catch handler.
     StackFrameId restart_frame_id_;
 
-    // If `restart_frame_id_` is an optimized frame, then this index denotes
-    // which of the inlined frames we actually want to restart. The
-    // deoptimizer uses the info to materialize and drop execution into the
-    // right frame.
+    // If `restart_frame_id_` is an optimized frame, then this JS-frame index
+    // (as returned by `FrameSummaries::GetJSFrameIndex`) denotes which of the
+    // inlined JavaScript frames we actually want to restart. The deoptimizer
+    // uses the info to materialize and drop execution into the right frame.
     int restart_inline_frame_index_;
 
     // If the most recent breakpoint did not result in a break because its

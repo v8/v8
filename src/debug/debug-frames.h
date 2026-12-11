@@ -33,7 +33,7 @@ class V8_EXPORT_PRIVATE FrameInspector {
   Handle<Object> GetParameter(int index);
   Handle<Object> GetExpression(int index);
   int GetSourcePosition() { return source_position_; }
-  bool IsConstructor() { return is_constructor_; }
+  bool IsConstructor() const { return is_constructor_; }
   Handle<Object> GetContext();
   Handle<Object> GetReceiver() { return receiver_; }
 

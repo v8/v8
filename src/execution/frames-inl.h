@@ -307,8 +307,8 @@ inline Address CommonFrame::caller_fp() const {
 }
 
 inline Address CommonFrame::caller_pc() const {
-  return ReadPC(reinterpret_cast<Address*>(
-      fp() + StandardFrameConstants::kCallerPCOffset));
+  return ReadPC(ResolveReturnAddressLocation(reinterpret_cast<Address*>(
+      fp() + StandardFrameConstants::kCallerPCOffset)));
 }
 
 inline bool CommonFrameWithJSLinkage::IsConstructFrame(Address fp) {

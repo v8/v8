@@ -35,6 +35,7 @@
 #include "src/objects/abstract-code-inl.h"
 #include "src/objects/api-callbacks-inl.h"
 #include "src/objects/debug-objects-inl.h"
+#include "src/objects/function-kind.h"
 #include "src/objects/hash-table-inl.h"
 #include "src/objects/js-generator-inl.h"
 #include "src/objects/js-promise-inl.h"
@@ -4092,19 +4093,28 @@ void Debug::PrepareRestartFrame(JavaScriptFrame* frame,
                                 int inlined_frame_index) {
   ClearStepping();
 
+  FrameSummaries summaries = frame->Summarize();
+  CHECK_GE(inlined_frame_index, 0);
+  CHECK_LT(inlined_frame_index, summaries.size());
+  const FrameSummary& summary = summaries.frames[inlined_frame_index];
+  CHECK(summary.IsJavaScript());
+  CHECK(!summary.is_constructor());
+  if (inlined_frame_index == 0) {
+    CHECK(!frame->IsConstructor());
+  }
+  Handle<SharedFunctionInfo> shared(summary.AsJavaScript().function()->shared(),
+                                    isolate_);
+  CHECK(!IsClassConstructor(shared->kind()));
+
   if (frame->is_optimized()) {
     Deoptimizer::DeoptimizeFunction(frame->function(),
                                     LazyDeoptimizeReason::kDebugger,
                                     frame->LookupCode());
   }
 
-  FrameSummary summary = FrameSummary::Get(frame, inlined_frame_index);
-  CHECK(summary.IsJavaScript());
-  Handle<SharedFunctionInfo> shared(summary.AsJavaScript().function()->shared(),
-                                    isolate_);
-
   thread_local_.restart_frame_id_ = frame->id();
-  thread_local_.restart_inline_frame_index_ = inlined_frame_index;
+  thread_local_.restart_inline_frame_index_ =
+      summaries.GetJSFrameIndex(inlined_frame_index);
 
   thread_local_.last_step_action_ = StepInto;
   thread_local_.last_statement_position_ = kNoSourcePosition;

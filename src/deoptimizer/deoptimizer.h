@@ -313,6 +313,8 @@ class Deoptimizer : public Malloced {
   bool deoptimizing_throw_;
   int catch_handler_data_;
   int catch_handler_pc_offset_;
+  // JS-frame index (matching FrameSummaries::GetJSFrameIndex) to restart, or -1
+  // if this deoptimization is not a debugger restart-frame request.
   int restart_frame_index_;
 
   // Input frame description.

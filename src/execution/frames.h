@@ -664,6 +664,9 @@ struct FrameSummaries {
 
 class CommonFrame : public StackFrame {
  public:
+  using CheckConstructCall =
+      base::StrongAlias<struct CheckConstructCallTag, bool>;
+
   // Accessors.
   virtual Tagged<Object> context()
       const;  // TODO(victorgomes): CommonFrames don't have context.
@@ -680,7 +683,8 @@ class CommonFrame : public StackFrame {
   // The functions are ordered bottom-to-top (i.e. summaries.last() is the
   // top-most activation; caller comes before callee).
   virtual FrameSummaries Summarize(
-      AllowAllocation allow_allocation = AllowAllocation{true}) const;
+      AllowAllocation allow_allocation = AllowAllocation{true},
+      CheckConstructCall check_construct_call = CheckConstructCall{true}) const;
 
   static CommonFrame* cast(StackFrame* frame) {
     // It is always safe to cast to common.
@@ -756,18 +760,23 @@ class CommonFrameWithJSLinkage : public CommonFrame {
   virtual int LookupExceptionHandlerInTable(
       int* data, HandlerTable::CatchPrediction* prediction);
 
-  // Check if this frame is a constructor frame invoked through 'new'.
-  virtual bool IsConstructor() const;
+  // Determines if this frame was invoked as a constructor — either via a
+  // physical CONSTRUCT / FAST_CONSTRUCT frame or directly from an optimized
+  // caller (Maglev / Turbolev) with an inlined construct stub. Safe to call
+  // under DisallowGarbageCollection and DisallowSandboxAccess.
+  bool IsConstructor() const;
 
   // Summarize Frame
-  FrameSummaries Summarize(AllowAllocation allow_allocation = AllowAllocation{
-                               true}) const override;
+  FrameSummaries Summarize(
+      AllowAllocation allow_allocation = AllowAllocation{true},
+      CheckConstructCall check_construct_call = CheckConstructCall{
+          true}) const override;
 
  protected:
   inline explicit CommonFrameWithJSLinkage(StackFrameIteratorBase* iterator);
 
-  // Determines if the standard frame for the given frame pointer is a
-  // construct frame.
+  // Determines if the frame for the given frame pointer is a CONSTRUCT or
+  // FAST_CONSTRUCT typed frame.
   static inline bool IsConstructFrame(Address fp);
   inline Address GetParameterSlot(int index) const;
 };
@@ -796,9 +805,6 @@ class JavaScriptFrame : public CommonFrameWithJSLinkage {
 
   // Debugger access.
   void SetParameterValue(int index, Tagged<Object> value) const;
-
-  // Check if this frame is a constructor frame invoked through 'new'.
-  bool IsConstructor() const override;
 
   // Garbage collection support.
   void Iterate(RootVisitor* v) const override;
@@ -970,8 +976,10 @@ class BuiltinExitFrame : public ExitFrame {
                  true}) const override;
 
   // Summarize Frame
-  FrameSummaries Summarize(AllowAllocation allow_allocation = AllowAllocation{
-                               true}) const override;
+  FrameSummaries Summarize(
+      AllowAllocation allow_allocation = AllowAllocation{true},
+      CheckConstructCall check_construct_call = CheckConstructCall{
+          true}) const override;
 
  protected:
   inline explicit BuiltinExitFrame(StackFrameIteratorBase* iterator);
@@ -1017,8 +1025,10 @@ class ApiCallbackExitFrame : public ExitFrame {
                  true}) const override;
 
   // Summarize Frame
-  FrameSummaries Summarize(AllowAllocation allow_allocation = AllowAllocation{
-                               true}) const override {
+  FrameSummaries Summarize(
+      AllowAllocation allow_allocation = AllowAllocation{true},
+      CheckConstructCall check_construct_call = CheckConstructCall{
+          true}) const override {
     return SummarizeApiFrame(false, allow_allocation);
   }
 
@@ -1060,8 +1070,10 @@ class ApiConstructExitFrame : public ApiCallbackExitFrame {
                  true}) const override;
 
   // Summarize Frame
-  FrameSummaries Summarize(AllowAllocation allow_allocation = AllowAllocation{
-                               true}) const override {
+  FrameSummaries Summarize(
+      AllowAllocation allow_allocation = AllowAllocation{true},
+      CheckConstructCall check_construct_call = CheckConstructCall{
+          true}) const override {
     return SummarizeApiFrame(true, allow_allocation);
   }
 
@@ -1088,8 +1100,10 @@ class ApiAccessorExitFrame : public ExitFrame {
   inline Tagged<Object> holder() const;
 
   // Summarize Frame
-  FrameSummaries Summarize(AllowAllocation allow_allocation = AllowAllocation{
-                               true}) const override;
+  FrameSummaries Summarize(
+      AllowAllocation allow_allocation = AllowAllocation{true},
+      CheckConstructCall check_construct_call = CheckConstructCall{
+          true}) const override;
 
   static ApiAccessorExitFrame* cast(StackFrame* frame) {
     DCHECK(frame->is_api_named_accessor_exit() ||
@@ -1165,8 +1179,10 @@ class StubFrame : public TypedFrame {
   // TurboFan stub frames are supported.
   int LookupExceptionHandlerInTable();
 
-  FrameSummaries Summarize(AllowAllocation allow_allocation = AllowAllocation{
-                               true}) const override;
+  FrameSummaries Summarize(
+      AllowAllocation allow_allocation = AllowAllocation{true},
+      CheckConstructCall check_construct_call = CheckConstructCall{
+          true}) const override;
 
  protected:
   inline explicit StubFrame(StackFrameIteratorBase* iterator);
@@ -1183,8 +1199,10 @@ class OptimizedJSFrame : public JavaScriptFrame {
   void GetFunctions(
       std::vector<Tagged<SharedFunctionInfo>>* functions) const override;
 
-  FrameSummaries Summarize(AllowAllocation allow_allocation = AllowAllocation{
-                               true}) const override;
+  FrameSummaries Summarize(
+      AllowAllocation allow_allocation = AllowAllocation{true},
+      CheckConstructCall check_construct_call = CheckConstructCall{
+          true}) const override;
 
   Tagged<DeoptimizationData> GetDeoptimizationData(Tagged<Code> code,
                                                    int* deopt_index) const;
@@ -1208,7 +1226,8 @@ class OptimizedJSFrame : public JavaScriptFrame {
   // path in Summarize() encounters frames it cannot handle (e.g.
   // wasm-inlined-into-JS frames).
   FrameSummaries SummarizeFull(Tagged<DeoptimizationData> data, int deopt_index,
-                               AllowAllocation allow_allocation) const;
+                               AllowAllocation allow_allocation,
+                               CheckConstructCall check_construct_call) const;
 
  protected:
   inline explicit OptimizedJSFrame(StackFrameIteratorBase* iterator);
@@ -1243,8 +1262,10 @@ class UnoptimizedJSFrame : public JavaScriptFrame {
   void SetFeedbackVector(Tagged<FeedbackVector> feedback_vector);
 
   // Build a list with summaries for this frame including all inlined frames.
-  FrameSummaries Summarize(AllowAllocation allow_allocation = AllowAllocation{
-                               true}) const override;
+  FrameSummaries Summarize(
+      AllowAllocation allow_allocation = AllowAllocation{true},
+      CheckConstructCall check_construct_call = CheckConstructCall{
+          true}) const override;
 
   static UnoptimizedJSFrame* cast(StackFrame* frame) {
     DCHECK(frame->is_unoptimized_js());
@@ -1422,8 +1443,10 @@ class WasmFrame : public TypedFrame {
   Tagged<Object> context() const override;
   bool is_inspectable() const;
 
-  FrameSummaries Summarize(AllowAllocation allow_allocation = AllowAllocation{
-                               true}) const override;
+  FrameSummaries Summarize(
+      AllowAllocation allow_allocation = AllowAllocation{true},
+      CheckConstructCall check_construct_call = CheckConstructCall{
+          true}) const override;
 
   static WasmFrame* cast(StackFrame* frame) {
     DCHECK(frame->is_wasm()
@@ -1470,8 +1493,10 @@ class WasmInterpreterEntryFrame final : public WasmFrame {
              AllowAllocation allow_allocation = AllowAllocation{
                  true}) const override;
 
-  FrameSummaries Summarize(AllowAllocation allow_allocation = AllowAllocation{
-                               true}) const override;
+  FrameSummaries Summarize(
+      AllowAllocation allow_allocation = AllowAllocation{true},
+      CheckConstructCall check_construct_call = CheckConstructCall{
+          true}) const override;
 
   // Accessors.
   V8_EXPORT_PRIVATE Tagged<WasmInstanceObject> wasm_instance() const override;

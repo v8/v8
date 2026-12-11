@@ -25,6 +25,7 @@
 #include "src/execution/frame-constants.h"
 #include "src/execution/frames-inl.h"
 #include "src/execution/vm-state-inl.h"
+#include "src/heap/heap.h"
 #include "src/ic/ic-stats.h"
 #include "src/interpreter/bytecode-register.h"
 #include "src/logging/counters.h"
@@ -1381,7 +1382,8 @@ void ExitFrame::FillState(Address fp, Address sp, State* state) {
 }
 
 FrameSummaries BuiltinExitFrame::Summarize(
-    AllowAllocation allow_allocation) const {
+    AllowAllocation allow_allocation,
+    CheckConstructCall check_construct_call) const {
   DisallowGarbageCollection no_gc;
   Tagged<Code> code;
   int code_offset = -1;
@@ -1547,7 +1549,8 @@ static_assert(FC::kPropertyCallbackInfoSetterApiArgsLength ==
 }  // namespace ensure_PropertyCallbackInfo_layout
 
 FrameSummaries ApiAccessorExitFrame::Summarize(
-    AllowAllocation allow_allocation) const {
+    AllowAllocation allow_allocation,
+    CheckConstructCall check_construct_call) const {
   // Theses kinds of frames are not supposed to appear in exception stack
   // traces.
   DCHECK_IMPLIES(
@@ -1742,7 +1745,9 @@ void CommonFrame::ComputeCallerState(State* state) const {
       fp() + StandardFrameConstants::kConstantPoolOffset);
 }
 
-FrameSummaries CommonFrame::Summarize(AllowAllocation allow_allocation) const {
+FrameSummaries CommonFrame::Summarize(
+    AllowAllocation allow_allocation,
+    CheckConstructCall check_construct_call) const {
   // This should only be called on frames which override this method.
   UNREACHABLE();
 }
@@ -2633,7 +2638,9 @@ int StubFrame::LookupExceptionHandlerInTable() {
   return table.LookupReturn(pc_offset);
 }
 
-FrameSummaries StubFrame::Summarize(AllowAllocation allow_allocation) const {
+FrameSummaries StubFrame::Summarize(
+    AllowAllocation allow_allocation,
+    CheckConstructCall check_construct_call) const {
   FrameSummaries summaries;
 #if V8_ENABLE_WEBASSEMBLY
   Tagged<Code> code = LookupCode();
@@ -2674,10 +2681,6 @@ void JavaScriptFrame::SetParameterValue(int index, Tagged<Object> value) const {
             std::max(GetActualArgumentCount(), ComputeParametersCount()));
   Memory<Address>(GetParameterSlot(index)) = value.ptr();
   NotifyStackSlotWritten(value);
-}
-
-bool JavaScriptFrame::IsConstructor() const {
-  return IsConstructFrame(caller_fp());
 }
 
 uint32_t TurbofanJSFrame::ComputeParametersCount() const {
@@ -2734,12 +2737,63 @@ std::tuple<Tagged<AbstractCode>, int> JavaScriptFrame::GetActiveCodeAndOffset()
   return {abstract_code, code_offset};
 }
 
+namespace {
+
+bool IsConstructCallFromOptimizedCaller(Isolate* isolate, Address pc) {
+  // If the immediate physical caller is an optimized JS frame (Maglev or
+  // Turbolev), it may have inlined the construct stub and invoked this
+  // constructor directly without pushing a CONSTRUCT or FAST_CONSTRUCT frame.
+  DisallowGarbageCollection no_gc;
+
+  std::optional<Tagged<GcSafeCode>> maybe_code =
+      isolate->heap()->GcSafeTryFindCodeForInnerPointer(pc);
+  if (!maybe_code.has_value()) return false;
+  if (!CodeKindIsOptimizedJSFunction((*maybe_code)->kind())) return false;
+
+  Tagged<Code> code = TrustedCast<Code>(*maybe_code);
+  if (!code->contains(isolate, pc)) return false;
+
+  int deopt_index = SafepointEntry::kNoDeoptIndex;
+  Tagged<DeoptimizationData> data =
+      OptimizedJSFrame::GetDeoptimizationDataForPC(isolate, code, pc,
+                                                   &deopt_index);
+  if (deopt_index == SafepointEntry::kNoDeoptIndex || data.is_null()) {
+    return false;
+  }
+
+  DeoptimizationFrameTranslation::Iterator it(
+      data->FrameTranslation(), data->TranslationIndex(deopt_index).value());
+  bool is_constructor = false;
+  int remaining = it.EnterBeginOpcode().total_frame_count;
+  while (remaining > 0) {
+    TranslationOpcode opcode = it.SeekNextFrame();
+    remaining--;
+    if (IsTranslationConstructStubFrameOpcode(opcode)) {
+      is_constructor = true;
+    } else if (IsTranslationJsFrameOpcode(opcode)) {
+      is_constructor = false;
+    }
+    it.SkipOperands(TranslationOpcodeOperandCount(opcode));
+  }
+  return is_constructor;
+}
+
+}  // namespace
+
 bool CommonFrameWithJSLinkage::IsConstructor() const {
-  return IsConstructFrame(caller_fp());
+  Address fp = caller_fp();
+  if (fp == kNullAddress) return false;
+  intptr_t marker =
+      Memory<intptr_t>(fp + TypedFrameConstants::kFrameTypeOffset);
+  if (StackFrame::IsTypeMarker(marker)) {
+    return IsConstructFrame(fp);
+  }
+  return IsConstructCallFromOptimizedCaller(isolate(), caller_pc());
 }
 
 FrameSummaries CommonFrameWithJSLinkage::Summarize(
-    AllowAllocation allow_allocation) const {
+    AllowAllocation allow_allocation,
+    CheckConstructCall check_construct_call) const {
   Tagged<GcSafeCode> gcsafe_code;
   int offset = -1;
   std::tie(gcsafe_code, offset) = GcSafeLookupCodeAndOffset();
@@ -2753,7 +2807,7 @@ FrameSummaries CommonFrameWithJSLinkage::Summarize(
 #endif  // V8_ENABLE_WEBASSEMBLY
   FrameSummary::JavaScriptFrameSummary summary(
       isolate(), receiver(), function(), *Cast<AbstractCode>(code), offset,
-      IsConstructor());
+      check_construct_call ? IsConstructor() : false);
   return FrameSummaries(summary);
 }
 
@@ -3285,7 +3339,8 @@ FRAME_SUMMARY_DISPATCH(DirectHandle<StackFrameInfo>, CreateStackFrameInfo)
 #undef FRAME_SUMMARY_DISPATCH
 
 FrameSummaries OptimizedJSFrame::Summarize(
-    AllowAllocation allow_allocation) const {
+    AllowAllocation allow_allocation,
+    CheckConstructCall check_construct_call) const {
   DCHECK(is_optimized());
   FrameSummaries summaries;
 
@@ -3294,7 +3349,7 @@ FrameSummaries OptimizedJSFrame::Summarize(
   DirectHandle<Code> code(LookupCode(), isolate());
   if (code->kind() == CodeKind::BUILTIN ||
       code->kind() == CodeKind::FOR_TESTING_JS) {
-    return JavaScriptFrame::Summarize(allow_allocation);
+    return JavaScriptFrame::Summarize(allow_allocation, check_construct_call);
   }
   DCHECK_NE(code->kind(), CodeKind::FOR_TESTING);
 
@@ -3320,7 +3375,8 @@ FrameSummaries OptimizedJSFrame::Summarize(
           isolate());
       FrameSummary::JavaScriptFrameSummary summary(
           isolate(), receiver(), function(), *abstract_code,
-          kFunctionEntryBytecodeOffset, IsConstructor());
+          kFunctionEntryBytecodeOffset,
+          check_construct_call ? IsConstructor() : false);
       summaries.frames.push_back(summary);
       return summaries;
     }
@@ -3346,15 +3402,14 @@ FrameSummaries OptimizedJSFrame::Summarize(
     DisallowGarbageCollection no_gc;
     DeoptimizationFrameTranslation::Iterator it(
         data->FrameTranslation(), data->TranslationIndex(deopt_index).value());
-    bool is_constructor = IsConstructor();
+    bool is_constructor = check_construct_call ? IsConstructor() : false;
     int remaining = it.EnterBeginOpcode().total_frame_count;
 
     while (remaining > 0) {
       TranslationOpcode opcode = it.SeekNextFrame();
       remaining--;
 
-      if (opcode == TranslationOpcode::CONSTRUCT_CREATE_STUB_FRAME ||
-          opcode == TranslationOpcode::CONSTRUCT_INVOKE_STUB_FRAME) {
+      if (IsTranslationConstructStubFrameOpcode(opcode)) {
         is_constructor = true;
         it.SkipOperands(TranslationOpcodeOperandCount(opcode));
         continue;
@@ -3426,7 +3481,8 @@ FrameSummaries OptimizedJSFrame::Summarize(
   }  // no_gc scope ends.
 
   if (needs_full_walk) {
-    return SummarizeFull(data, deopt_index, allow_allocation);
+    return SummarizeFull(data, deopt_index, allow_allocation,
+                         check_construct_call);
   }
 
   return summaries;
@@ -3434,7 +3490,8 @@ FrameSummaries OptimizedJSFrame::Summarize(
 
 FrameSummaries OptimizedJSFrame::SummarizeFull(
     Tagged<DeoptimizationData> data, int deopt_index,
-    AllowAllocation allow_allocation) const {
+    AllowAllocation allow_allocation,
+    CheckConstructCall check_construct_call) const {
   FrameSummaries summaries;
 
   DCHECK_NE(deopt_index, SafepointEntry::kNoDeoptIndex);
@@ -3447,7 +3504,7 @@ FrameSummaries OptimizedJSFrame::SummarizeFull(
 
   // We create the summary in reverse order because the frames
   // in the deoptimization translation are ordered bottom-to-top.
-  bool is_constructor = IsConstructor();
+  bool is_constructor = check_construct_call ? IsConstructor() : false;
   for (auto it = translated.begin(); it != translated.end(); it++) {
     if (TranslatedFrame::IsJavaScriptFrame(it->kind())) {
       // The translation commands are ordered and the function is always
@@ -3744,7 +3801,8 @@ void UnoptimizedJSFrame::SetFeedbackVector(
 }
 
 FrameSummaries UnoptimizedJSFrame::Summarize(
-    AllowAllocation allow_allocation) const {
+    AllowAllocation allow_allocation,
+    CheckConstructCall check_construct_call) const {
   Tagged<JSFunction> function;
   if (!TryCast(unchecked_function(), &function)) [[unlikely]] {
     // During deoptimization, inlined escape-analyzed closures may still hold
@@ -3756,7 +3814,7 @@ FrameSummaries UnoptimizedJSFrame::Summarize(
       Cast<AbstractCode>(GetBytecodeArray()), isolate());
   FrameSummary::JavaScriptFrameSummary summary(
       isolate(), receiver(), function, *abstract_code, GetBytecodeOffset(),
-      IsConstructor());
+      check_construct_call ? IsConstructor() : false);
   return FrameSummaries(summary);
 }
 
@@ -3949,7 +4007,9 @@ Tagged<Object> WasmFrame::context() const {
   return trusted_instance_data()->native_context();
 }
 
-FrameSummaries WasmFrame::Summarize(AllowAllocation allow_allocation) const {
+FrameSummaries WasmFrame::Summarize(
+    AllowAllocation allow_allocation,
+    CheckConstructCall check_construct_call) const {
   FrameSummaries summaries;
   // The {WasmCode*} escapes this scope via the {FrameSummary}, which is fine,
   // since this code object is part of our stack.
@@ -4160,7 +4220,8 @@ void WasmInterpreterEntryFrame::Print(StringStream* accumulator, PrintMode mode,
 }
 
 FrameSummaries WasmInterpreterEntryFrame::Summarize(
-    AllowAllocation allow_allocation) const {
+    AllowAllocation allow_allocation,
+    CheckConstructCall check_construct_call) const {
   FrameSummaries summaries;
   Handle<WasmInstanceObject> instance(wasm_instance(), isolate());
   std::vector<WasmInterpreterStackEntry> interpreted_stack =

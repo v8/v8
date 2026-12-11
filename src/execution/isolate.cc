@@ -94,6 +94,7 @@
 #include "src/objects/backing-store.h"
 #include "src/objects/call-site-info-inl.h"
 #include "src/objects/feedback-vector.h"
+#include "src/objects/function-kind.h"
 #include "src/objects/hash-table-inl.h"
 #include "src/objects/heap-object-set-map-inl.h"
 #include "src/objects/instance-type-inl.h"
@@ -1221,7 +1222,6 @@ class CallSiteBuilder {
     }
     int flags = deferred_flag;
     if (IsStrictFrame(function)) flags |= CallSiteInfo::kIsStrict;
-    if (frame->IsConstructor()) flags |= CallSiteInfo::kIsConstructor;
 
     Tagged<Code> code = frame->LookupCode();
     int pc_offset = static_cast<int>(frame->pc() - code->instruction_start());
@@ -1637,8 +1637,13 @@ void VisitStack_ForCallSiteBuilder(Isolate* isolate, CallSiteBuilder* visitor) {
         }
         // Visibility (incl. security origin) is tracked by skipped_prev_frame_
         // in AppendDeferredFrame; count this frame as appended so the caller's
-        // inlined construct stub can still flag it.
+        // construct frame or inlined construct stub can still flag it.
         skipped_last_frame = false;
+        break;
+      case StackFrame::CONSTRUCT:
+      case StackFrame::FAST_CONSTRUCT:
+        if (!skipped_last_frame) visitor->SetPrevFrameAsConstructCall();
+        skipped_last_frame = true;
         break;
       case StackFrame::API_CALLBACK_EXIT:
       case StackFrame::API_CONSTRUCT_EXIT:
@@ -1659,7 +1664,8 @@ void VisitStack_ForCallSiteBuilder(Isolate* isolate, CallSiteBuilder* visitor) {
       {
         // A standard frame may include many summarized frames (due to
         // inlining).
-        FrameSummaries summaries = CommonFrame::cast(frame)->Summarize();
+        FrameSummaries summaries = CommonFrame::cast(frame)->Summarize(
+            AllowAllocation{true}, CommonFrame::CheckConstructCall{false});
         if (summaries.top_frame_is_construct_call && !skipped_last_frame) {
           visitor->SetPrevFrameAsConstructCall();
         }
@@ -1678,6 +1684,7 @@ void VisitStack_ForCallSiteBuilder(Isolate* isolate, CallSiteBuilder* visitor) {
       }
 
       default:
+        skipped_last_frame = true;
         break;
     }
   }
@@ -3092,6 +3099,9 @@ Tagged<Object> Isolate::UnwindAndFindHandler() {
                             visited_frames);
       }
 
+      JavaScriptFrame* js_frame = JavaScriptFrame::cast(frame);
+      CHECK(!js_frame->IsConstructor());
+      CHECK(!IsClassConstructor(js_frame->function()->shared()->kind()));
       debug()->clear_restart_frame();
       Tagged<Code> code = *BUILTIN_CODE(this, RestartFrameTrampoline);
       return FoundHandler(iter, {}, code->instruction_start(), 0,

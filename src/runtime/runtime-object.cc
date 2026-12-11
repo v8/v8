@@ -271,6 +271,7 @@ RUNTIME_FUNCTION(Runtime_AddDictionaryProperty) {
 RUNTIME_FUNCTION(Runtime_AddPrivateBrand) {
   HandleScope scope(isolate);
   DCHECK_EQ(args.length(), 4);
+  CHECK(IsJSReceiver(args[0]));
   DirectHandle<JSReceiver> receiver = args.at<JSReceiver>(0);
   DirectHandle<Symbol> brand = args.at<Symbol>(1);
   DirectHandle<Context> context = args.at<Context>(2);
@@ -830,6 +831,7 @@ RUNTIME_FUNCTION(Runtime_NewObject) {
   HandleScope scope(isolate);
   DCHECK_EQ(2, args.length());
   DirectHandle<JSFunction> target = args.at<JSFunction>(0);
+  CHECK(IsJSReceiver(args[1]));
   DirectHandle<JSReceiver> new_target = args.at<JSReceiver>(1);
   RETURN_RESULT_OR_FAILURE(
       isolate,
@@ -840,6 +842,7 @@ RUNTIME_FUNCTION(Runtime_GetDerivedMap) {
   HandleScope scope(isolate);
   DCHECK_EQ(3, args.length());
   DirectHandle<JSFunction> target = args.at<JSFunction>(0);
+  CHECK(IsJSReceiver(args[1]));
   DirectHandle<JSReceiver> new_target = args.at<JSReceiver>(1);
   DirectHandle<Object> rab_gsab = args.at(2);
   if (IsTrue(*rab_gsab)) {

@@ -316,6 +316,7 @@ Maybe<bool> CheckIsExtensibleWithPrivate(
     Maybe<ShouldThrow> should_throw = Nothing<ShouldThrow>()) {
   DCHECK(it->GetName()->IsAnyPrivateName());
 
+  CHECK(IsJSReceiver(*it->GetReceiver()));
   DirectHandle<JSReceiver> receiver = it->GetStoreTarget<JSReceiver>();
   DCHECK(!IsJSGlobalProxy(*receiver));
   Isolate* isolate = it->isolate();
@@ -2104,6 +2105,7 @@ Maybe<bool> JSReceiver::AddPrivateField(LookupIterator* it,
                                         DirectHandle<Object> value,
                                         Maybe<ShouldThrow> should_throw) {
   Isolate* isolate = it->isolate();
+  CHECK(IsJSReceiver(*it->GetReceiver()));
 #ifdef DEBUG
   DirectHandle<JSReceiver> receiver = it->GetStoreTarget<JSReceiver>();
   DCHECK(it->GetName()->IsAnyPrivateName());

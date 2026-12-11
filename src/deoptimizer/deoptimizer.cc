@@ -1833,8 +1833,16 @@ void Deoptimizer::DoComputeOutputFrames() {
   size_t count = translated_state_.frames().size();
   if (is_restart_frame()) {
     // If the debugger requested to restart a particular frame, only materialize
-    // up to that frame.
-    count = restart_frame_index_ + 1;
+    // up to that JavaScript frame. `restart_frame_index_` is a JS-frame index
+    // (skipping non-JS frames such as construct stubs and inlined extra
+    // arguments), matching `FrameSummaries::GetJSFrameIndex`.
+    TranslatedFrame* target_frame =
+        translated_state_.GetFrameFromJSFrameIndex(restart_frame_index_);
+    CHECK_NOT_NULL(target_frame);
+    CHECK_EQ(target_frame->kind(), TranslatedFrame::kUnoptimizedFunction);
+    count =
+        static_cast<size_t>(target_frame - translated_state_.frames().data()) +
+        1;
   } else if (deoptimizing_throw_) {
     // If we are supposed to go to the catch handler, find the catching frame
     // for the catch and make sure we only deoptimize up to that frame.

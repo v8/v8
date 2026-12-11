@@ -12,6 +12,7 @@
 #include "src/execution/frames-inl.h"
 #include "src/execution/frames.h"
 #include "src/execution/isolate.h"
+#include "src/objects/function-kind.h"
 
 #if V8_ENABLE_WEBASSEMBLY
 #include "src/debug/debug-wasm-objects.h"
@@ -231,17 +232,23 @@ bool DebugStackTraceIterator::CanBeRestarted() const {
 
   if (resumable_fn_on_stack_) return false;
 
-  StackFrame* frame = iterator_.frame();
-  // We do not support restarting WASM frames.
-#if V8_ENABLE_WEBASSEMBLY
-  if (frame->is_wasm() || frame_inspector_->IsWasm()) return false;
-#endif  // V8_ENABLE_WEBASSEMBLY
+  // We only support restarting JavaScript frames (not Wasm or other frames).
+  if (!frame_inspector_->IsJavaScript()) return false;
+
+  // Restarting constructor frames is not supported because
+  // RestartFrameTrampoline does not preserve `new.target` or re-allocate the
+  // implicit receiver.
+  if (frame_inspector_->IsConstructor() ||
+      IsClassConstructor(frame_inspector_->GetFunction()->shared()->kind())) {
+    return false;
+  }
 
   // Check that no embedder API calls are between the top-most frame, and the
   // current frame. While we *could* determine whether embedder
   // frames are safe to terminate (via the CallDepthScope chain), we don't know
   // if embedder frames would cancel the termination effectively breaking
   // restart frame.
+  StackFrame* frame = iterator_.frame();
   if (isolate_->thread_local_top()->last_api_entry_ < frame->fp()) {
     return false;
   }
