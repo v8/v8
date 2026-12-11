@@ -2,6 +2,8 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include "src/wasm/wasm-external-refs.h"
+
 #include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -14,48 +16,23 @@
 #endif
 #include "src/base/bits.h"
 #include "src/base/float16.h"
-#include "src/base/ieee754.h"
+#include "src/base/memory.h"
 #include "src/base/numerics/safe_conversions.h"
+#include "src/base/overflowing-math.h"
 #include "src/base/sanitizer/tsan.h"
 #include "src/builtins/builtins-inl.h"
 #include "src/common/assert-scope.h"
 #include "src/execution/frames-inl.h"
-#include "src/execution/frames.h"
 #include "src/execution/pointer-authentication.h"
 #include "src/numbers/conversions.h"
-#include "src/numbers/ieee754.h"
-#include "src/roots/roots-inl.h"
 #include "src/sandbox/check.h"
 #include "src/utils/memcopy.h"
+#include "src/utils/utils.h"
 #include "src/wasm/canonical-types.h"
 #include "src/wasm/effect-handler.h"
-#include "src/wasm/signature-hashing.h"
 #include "src/wasm/stacks-inl.h"
 #include "src/wasm/wasm-code-manager.h"
-#include "src/wasm/wasm-engine-globals.h"
 #include "src/wasm/wasm-objects-inl.h"
-#include "src/wasm/wasm-subtyping.h"
-
-#if defined(ADDRESS_SANITIZER) || defined(MEMORY_SANITIZER) || \
-    defined(THREAD_SANITIZER) || defined(LEAK_SANITIZER) ||    \
-    defined(UNDEFINED_SANITIZER)
-#define V8_WITH_SANITIZER
-#endif
-
-#if defined(V8_OS_WIN) && defined(V8_WITH_SANITIZER)
-// With ASAN on Windows we have to reset the thread-in-wasm flag. Exceptions
-// caused by ASAN let the thread-in-wasm flag get out of sync. Even marking
-// functions with DISABLE_ASAN is not sufficient when the compiler produces
-// calls to memset. Therefore we add test-specific code for ASAN on
-// Windows.
-#define RESET_THREAD_IN_WASM_FLAG_FOR_ASAN_ON_WINDOWS
-#include "src/trap-handler/trap-handler.h"
-#endif
-
-#include "src/base/memory.h"
-#include "src/base/overflowing-math.h"
-#include "src/utils/utils.h"
-#include "src/wasm/wasm-external-refs.h"
 
 namespace v8::internal::wasm {
 
@@ -440,12 +417,6 @@ void wasm_int64_mul_wide_u_wrapper(Address data) {
   ptr[0] = absl::Uint128High64(res);
   ptr[1] = absl::Uint128Low64(res);
 #endif
-}
-
-void float64_pow_wrapper(Address data) {
-  double x = ReadUnalignedValue<double>(data);
-  double y = ReadUnalignedValue<double>(data + sizeof(x));
-  WriteUnalignedValue<double>(data, math::pow(x, y));
 }
 
 template <typename T, T (*float_round_op)(T)>
@@ -1529,6 +1500,3 @@ Address shrink_stack(Isolate* isolate, void* current_sp) {
 }
 
 }  // namespace v8::internal::wasm
-
-#undef V8_WITH_SANITIZER
-#undef RESET_THREAD_IN_WASM_FLAG_FOR_ASAN_ON_WINDOWS

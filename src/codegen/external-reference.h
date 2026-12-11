@@ -261,7 +261,6 @@ enum class IsolateFieldId : uint8_t;
   IF_WASM(V, wasm_float32_to_int64_sat, "wasm::float32_to_int64_sat_wrapper")  \
   IF_WASM(V, wasm_float32_to_uint64_sat,                                       \
           "wasm::float32_to_uint64_sat_wrapper")                               \
-  IF_WASM(V, wasm_float64_pow, "wasm::float64_pow")                            \
   IF_WASM(V, wasm_float64_to_int64, "wasm::float64_to_int64_wrapper")          \
   IF_WASM(V, wasm_float64_to_uint64, "wasm::float64_to_uint64_wrapper")        \
   IF_WASM(V, wasm_float64_to_int64_sat, "wasm::float64_to_int64_sat_wrapper")  \
