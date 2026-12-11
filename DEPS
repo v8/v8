@@ -118,7 +118,7 @@ vars = {
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling partition_alloc_version
   # and whatever else without interference from each other.
-  'partition_alloc_version': 'a5646791458ac7ef98c79fbd402beb7fc886a476',
+  'partition_alloc_version': 'acafe0ef85ac0f48c818d7477d0a9a9230db9b39',
 
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling android_sdk_build-tools_version
@@ -189,7 +189,7 @@ deps = {
     'condition': 'checkout_agents_internal',
   },
   'build':
-    Var('chromium_url') + '/chromium/src/build.git' + '@' + '20e15064981677e8b44edc323f149369704089e2',
+    Var('chromium_url') + '/chromium/src/build.git' + '@' + '35ac74c4ba8abbc305d39975cd673805a319d5f5',
   'buildtools':
     Var('chromium_url') + '/chromium/src/buildtools.git' + '@' + '4713b9cdc3c300a3ce5aed3d490574901ea2fd7f',
   'buildtools/linux64': {
@@ -310,7 +310,7 @@ deps = {
     'condition': 'checkout_android',
   },
   'third_party/depot_tools':
-    Var('chromium_url') + '/chromium/tools/depot_tools.git' + '@' + 'c6a4cff6cc713342fa494c0b527a718a9df9211f',
+    Var('chromium_url') + '/chromium/tools/depot_tools.git' + '@' + '4befea0c69ec9a234b99a252c5839bd326ecfeee',
   'third_party/dragonbox/src':
     Var('chromium_url') + '/external/github.com/jk-jeon/dragonbox.git' + '@' + 'beeeef91cf6fef89a4d4ba5e95d47ca64ccb3a44',
   'third_party/fp16/src':
@@ -346,7 +346,7 @@ deps = {
   'third_party/fuzztest/src':
     Var('chromium_url') + '/external/github.com/google/fuzztest.git' + '@' + 'a6c709e7ab7957133a839e9536ff20f6db8d5f7f',
   'third_party/googletest/src':
-    Var('chromium_url') + '/external/github.com/google/googletest.git' + '@' + 'c502cb4da473fc2596097cd49317690171900688',
+    Var('chromium_url') + '/external/github.com/google/googletest.git' + '@' + 'fcf5529f043a9f445af921815a8013577a69ed75',
   'third_party/highway/src':
     Var('chromium_url') + '/external/github.com/google/highway.git' + '@' + '2607d3b5b0113992fe84d3848859eae13b3b52c1',
   'third_party/icu':
@@ -563,7 +563,7 @@ deps = {
     'condition': 'not build_with_chromium',
   },
   'third_party/perfetto':
-    Var('chromium_url') + '/external/github.com/google/perfetto.git' + '@' + 'e215c30a0c4a972ec28433b09690252a33f14820',
+    Var('chromium_url') + '/external/github.com/google/perfetto.git' + '@' + 'b829597a1d5e58e5fdd713043c4ae2c1328b1306',
   'third_party/protobuf':
     Var('chromium_url') + '/chromium/src/third_party/protobuf.git' + '@' + '30483f11a6ecec9ea025874501a03013e7a32a08',
   'third_party/re2/src':
@@ -688,7 +688,7 @@ deps = {
     'dep_type': 'cipd',
   },
   'third_party/zlib':
-    Var('chromium_url') + '/chromium/src/third_party/zlib.git'+ '@' + 'f1ca9daf96877c13fec30fff5cd4d2f5c9cb581b',
+    Var('chromium_url') + '/chromium/src/third_party/zlib.git'+ '@' + 'bd830471b977da9da42215ca6b2ded1bf0a044a6',
   'tools/clang':
     Var('chromium_url') + '/chromium/src/tools/clang.git' + '@' + 'c6376de3f67b1482171ccd3126496ae74b410154',
   'tools/protoc_wrapper':
@@ -702,7 +702,7 @@ deps = {
     'condition': 'not build_with_chromium',
   },
   'third_party/boringssl/src': {
-    'url': Var('boringssl_url') + '/boringssl.git' + '@' + 'e03ce00244c9e38f60a52245d3c8a4e4669780ea',
+    'url': Var('boringssl_url') + '/boringssl.git' + '@' + 'df4897da95e3951167c49fc6969b263fe42baad0',
     'condition': 'checkout_boringssl and not build_with_chromium',
   },
   'third_party/nasm': {
