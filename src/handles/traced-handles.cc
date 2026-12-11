@@ -376,8 +376,12 @@ void TracedHandles::ResetDeadNodes(
         continue;
       }
 
-      // Node was reachable. Clear the markbit for the next GC.
+      // Node was reachable. Clear the markbit and young flags for the next GC,
+      // as all surviving young objects are promoted during a major GC.
       node->clear_markbit();
+      DCHECK_IMPLIES(node->is_in_young_list(), block->InYoungList());
+      node->set_is_in_young_list(false);
+      node->set_has_old_host(false);
       // TODO(v8:13141): Turn into a DCHECK after some time.
       CHECK(!should_reset_handle(isolate_->heap(), node->location()));
     }
@@ -390,6 +394,7 @@ void TracedHandles::ResetDeadNodes(
   }
 
   CHECK(young_blocks_.empty());
+  DCHECK_EQ(0u, num_young_blocks_);
 }
 
 void TracedHandles::ResetYoungDeadNodes(
