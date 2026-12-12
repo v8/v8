@@ -6882,10 +6882,14 @@ class GraphBuildingNodeProcessor {
     V<Float64> as_float64 = __ ChangeInt32ToFloat64(as_int32);
     __ Assert(__ Float64Equal(value, as_float64));
 
-    // 2. Verify Smi range bounds
-    V<Tuple<Word32, Word32>> add = __ Int32AddCheckOverflow(as_int32, as_int32);
-    V<Word32> overflow = __ template Projection<1>(add);
-    __ Assert(__ Word32Equal(overflow, 0));
+    // 2. Verify Smi range bounds (on 32-bit Smi architectures, step 1 already
+    // guarantees the value fits in a Smi).
+    if constexpr (SmiValuesAre31Bits()) {
+      V<Tuple<Word32, Word32>> add =
+          __ Int32AddCheckOverflow(as_int32, as_int32);
+      V<Word32> overflow = __ template Projection<1>(add);
+      __ Assert(__ Word32Equal(overflow, 0));
+    }
 
     // 3. Verify not minus zero
     __ Assert(__ Word32Equal(__ Float64Is(value, NumericKind::kMinusZero), 0));
