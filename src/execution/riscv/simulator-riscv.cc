@@ -3942,7 +3942,7 @@ void Simulator::SignalException(Exception e) {
 }
 
 // RISCV Instruction Decode Routine
-void Simulator::DecodeRVRType() {
+V8_INLINE void Simulator::DecodeRVRType() {
   switch (instr_.InstructionBits() & kRTypeMask) {
     case RO_ADD: {
       set_rd(sext_xlen(rs1() + rs2()));
@@ -5970,7 +5970,7 @@ Builtin Simulator::LookUp(Address pc) {
   return Builtin::kNoBuiltinId;
 }
 
-void Simulator::DecodeRVIType() {
+V8_INLINE void Simulator::DecodeRVIType() {
   switch (instr_.InstructionBits() & kITypeMask) {
     case RO_JALR: {
       set_rd(get_pc() + kInstrSize);
@@ -6456,7 +6456,7 @@ void Simulator::DecodeRVIType() {
   }
 }
 
-void Simulator::DecodeRVSType() {
+V8_INLINE void Simulator::DecodeRVSType() {
   switch (instr_.InstructionBits() & kSTypeMask) {
     case RO_SB:
       if (!ProbeMemory(rs1() + s_imm12(), sizeof(int8_t))) return;
@@ -6513,7 +6513,7 @@ void Simulator::DecodeRVSType() {
   }
 }
 
-void Simulator::DecodeRVBType() {
+V8_INLINE void Simulator::DecodeRVBType() {
   switch (instr_.InstructionBits() & kBTypeMask) {
     case RO_BEQ:
       if (rs1() == rs2()) {
@@ -6555,7 +6555,7 @@ void Simulator::DecodeRVBType() {
       UNSUPPORTED();
   }
 }
-void Simulator::DecodeRVUType() {
+V8_INLINE void Simulator::DecodeRVUType() {
   // U Type doesn't have additoinal mask
   switch (instr_.BaseOpcodeFieldRaw()) {
     case LUI:
@@ -6568,7 +6568,7 @@ void Simulator::DecodeRVUType() {
       UNSUPPORTED();
   }
 }
-void Simulator::DecodeRVJType() {
+V8_INLINE void Simulator::DecodeRVJType() {
   // J Type doesn't have additional mask
   switch (instr_.BaseOpcodeValue()) {
     case JAL: {
@@ -6581,7 +6581,7 @@ void Simulator::DecodeRVJType() {
       UNSUPPORTED();
   }
 }
-void Simulator::DecodeCRType() {
+V8_INLINE void Simulator::DecodeCRType() {
   switch (instr_.RvcFunct4Value()) {
     case 0b1000:
       if (instr_.RvcRs1Value() != 0 && instr_.RvcRs2Value() == 0) {  // c.jr
@@ -6612,7 +6612,7 @@ void Simulator::DecodeCRType() {
   }
 }
 
-void Simulator::DecodeCAType() {
+V8_INLINE void Simulator::DecodeCAType() {
   switch (instr_.InstructionBits() & kCATypeMask) {
     case RO_C_SUB:
       set_rvc_rs1s(sext_xlen(rvc_rs1s() - rvc_rs2s()));
@@ -6642,7 +6642,7 @@ void Simulator::DecodeCAType() {
   }
 }
 
-void Simulator::DecodeCIType() {
+V8_INLINE void Simulator::DecodeCIType() {
   switch (instr_.RvcOpcode()) {
     case RO_C_NOP_ADDI:
       if (instr_.RvcRdValue() == 0)  // c.nop
@@ -6723,7 +6723,7 @@ void Simulator::DecodeCIType() {
   }
 }
 
-void Simulator::DecodeCIWType() {
+V8_INLINE void Simulator::DecodeCIWType() {
   switch (instr_.RvcOpcode()) {
     case RO_C_ADDI4SPN: {
       set_rvc_rs2s(get_register(sp) + rvc_imm8_addi4spn());
@@ -6734,7 +6734,7 @@ void Simulator::DecodeCIWType() {
   }
 }
 
-void Simulator::DecodeCSSType() {
+V8_INLINE void Simulator::DecodeCSSType() {
   switch (instr_.RvcOpcode()) {
     case RO_C_FSDSP: {
       sreg_t addr = get_register(sp) + rvc_imm6_sdsp();
@@ -6771,7 +6771,7 @@ void Simulator::DecodeCSSType() {
   }
 }
 
-void Simulator::DecodeCLType() {
+V8_INLINE void Simulator::DecodeCLType() {
   switch (instr_.RvcOpcode()) {
     case RO_C_LW: {
       sreg_t addr = rvc_rs1s() + rvc_imm5_w();
@@ -6840,7 +6840,7 @@ void Simulator::DecodeCLType() {
   }
 }
 
-void Simulator::DecodeCSType() {
+V8_INLINE void Simulator::DecodeCSType() {
   switch (instr_.RvcOpcode()) {
     case RO_C_SW: {
       sreg_t addr = rvc_rs1s() + rvc_imm5_w();
@@ -6889,7 +6889,7 @@ void Simulator::DecodeCSType() {
   }
 }
 
-void Simulator::DecodeCJType() {
+V8_INLINE void Simulator::DecodeCJType() {
   switch (instr_.RvcOpcode()) {
     case RO_C_J: {
       set_pc(get_pc() + instr_.RvcImm11CJValue());
@@ -6900,7 +6900,7 @@ void Simulator::DecodeCJType() {
   }
 }
 
-void Simulator::DecodeCBType() {
+V8_INLINE void Simulator::DecodeCBType() {
   switch (instr_.RvcOpcode()) {
     case RO_C_BNEZ:
       if (rvc_rs1() != 0) {

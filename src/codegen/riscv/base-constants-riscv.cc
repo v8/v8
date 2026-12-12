@@ -336,73 +336,8 @@ template class InstructionGetters<SimInstructionBase>;
 #endif
 
 InstructionBase::Type InstructionBase::InstructionType() const {
-  if (IsIllegalInstruction()) {
-    return kUnsupported;
-  }
-  // RV64C Instruction
-  if (IsShortInstruction()) {
-    switch (InstructionBits() & kRvcOpcodeMask) {
-      case RO_C_ADDI4SPN:
-        return kCIWType;
-      case RO_C_FLD:
-      case RO_C_LW:
-#ifdef V8_TARGET_ARCH_RISCV64
-      case RO_C_LD:
-#endif
-        return kCLType;
-      case RO_C_LBU:  // Zcb loads/stores, all sharing funct3=100.
-        // The five Zcb load/store instructions are distinguished by the
-        // fixed bits [12:10]: 000/001 are CL-format loads, 010/011 are
-        // CS-format stores.
-        return (Bits(12, 10) == 0b000 || Bits(12, 10) == 0b001) ? kCLType
-                                                                : kCSType;
-      case RO_C_FSD:
-      case RO_C_SW:
-#ifdef V8_TARGET_ARCH_RISCV64
-      case RO_C_SD:
-#endif
-        return kCSType;
-      case RO_C_NOP_ADDI:
-      case RO_C_LI:
-#ifdef V8_TARGET_ARCH_RISCV64
-      case RO_C_ADDIW:
-#endif
-      case RO_C_LUI_ADD:
-        return kCIType;
-      case RO_C_MISC_ALU:
-        if (Bits(11, 10) != 0b11) return kCBType;
-        // CU-format Zcb unary instructions (c.zext.b, c.not, ...) share the
-        // funct3=100 and bits [12:10]=111 encodings with the RV64 CA
-        // instructions but use funct2=11 at bits [6:5].
-        if (Bits(12, 10) == 0b111 && Bits(6, 5) == 0b11) return kCBType;
-        return kCAType;
-      case RO_C_J:
-        return kCJType;
-      case RO_C_BEQZ:
-      case RO_C_BNEZ:
-        return kCBType;
-      case RO_C_SLLI:
-      case RO_C_FLDSP:
-      case RO_C_LWSP:
-#ifdef V8_TARGET_ARCH_RISCV64
-      case RO_C_LDSP:
-#endif
-        return kCIType;
-      case RO_C_JR_MV_ADD:
-        return kCRType;
-      case RO_C_FSDSP:
-      case RO_C_SWSP:
-#ifdef V8_TARGET_ARCH_RISCV64
-      case RO_C_SDSP:
-#endif
-        return kCSSType;
-      default:
-        break;
-    }
-  } else {
-    return BaseOpcodeType(InstructionBits());
-  }
-  return kUnsupported;
+  if (IsShortInstruction()) return RvcOpcodeType(InstructionBits());
+  return BaseOpcodeType(InstructionBits());
 }
 
 }  // namespace internal
