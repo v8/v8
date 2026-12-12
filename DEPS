@@ -189,7 +189,7 @@ deps = {
     'condition': 'checkout_agents_internal',
   },
   'build':
-    Var('chromium_url') + '/chromium/src/build.git' + '@' + 'fd7f0ea231f665f59137bee4e34e9c45257b24d1',
+    Var('chromium_url') + '/chromium/src/build.git' + '@' + 'dfc732594e918a58c8a7c1f7510abb6c33da94f2',
   'buildtools':
     Var('chromium_url') + '/chromium/src/buildtools.git' + '@' + '4713b9cdc3c300a3ce5aed3d490574901ea2fd7f',
   'buildtools/linux64': {
@@ -370,9 +370,9 @@ deps = {
   'third_party/libc++abi/src':
     Var('chromium_url') + '/external/github.com/llvm/llvm-project/libcxxabi.git' + '@' + '2c724179b05bf30cbde94b8220485d0b0912f977',
   'third_party/libpfm4':
-    Var('chromium_url') + '/chromium/src/third_party/libpfm4.git' + '@' + '917bdce5b239d65e9a0e56ac6045a5ac1ee5d907',
+    Var('chromium_url') + '/chromium/src/third_party/libpfm4.git' + '@' + 'dbe645cf3fa77a34cb170e05165e1e08887451e2',
   'third_party/libpfm4/src':
-    Var('chromium_url') + '/external/git.code.sf.net/p/perfmon2/libpfm4.git' + '@' + '45c5bb5f8ca9e75f54a48d0f9dd830d3d84a2893',
+    Var('chromium_url') + '/external/git.code.sf.net/p/perfmon2/libpfm4.git' + '@' + 'c5c3777354bb0945f46ec69fe35308c6ab7dff46',
   'third_party/libunwind/src':
     Var('chromium_url') + '/external/github.com/llvm/llvm-project/libunwind.git' + '@' + '9e44ea2ff4f53a60c2a3d2b6f511d7bab9ab12f0',
   'third_party/llvm-libc/src':
