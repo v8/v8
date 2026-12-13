@@ -4239,12 +4239,11 @@ MaglevReducer<BaseT>::TryFoldFloat64BinaryOperationForToNumber(
       }
       return left;
     }
-    // TODO(dmercadier): we could still do strength reduction, like
-    //     x * 2  ==> x + x
-    //     x ** 2 ==> x * x
-    //     etc.
-    // For inspiration, REDUCE(FloatBinop) in machine-optimization-reducer.h
-    // contains a lot of these.
+    if (kOperation == Operation::kExponentiate && cst_right == 2.0) {
+      return AddNewNode<Float64Multiply>({left, left});
+    }
+    // TODO(dmercadier): Consider more strength reductions like x * 2 ==> x + x.
+    // See REDUCE(FloatBinop) in machine-optimization-reducer.h.
     return {};
   }
   const double left_scalar = cst_left->get_scalar();
