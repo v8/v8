@@ -702,7 +702,7 @@ deps = {
     'condition': 'not build_with_chromium',
   },
   'third_party/boringssl/src': {
-    'url': Var('boringssl_url') + '/boringssl.git' + '@' + '32e34941919374448d6e1d25a30267f400abe75e',
+    'url': Var('boringssl_url') + '/boringssl.git' + '@' + 'a6b31b98e6b8b0760021cfbfc6a4518965346ee8',
     'condition': 'checkout_boringssl and not build_with_chromium',
   },
   'third_party/nasm': {
