@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-// Flags: --max-old-space-size=16
+// Flags: --max-old-space-size=16 --no-incremental-marking
 
 const {session, contextGroup, Protocol} = InspectorTest.start(
     'Tests that Array.prototype.flat defers OOM breaks until completion.');
