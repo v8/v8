@@ -32,6 +32,7 @@
 #endif
 #include "src/objects/js-regexp-inl.h"
 #include "src/objects/objects-inl.h"
+#include "src/utils/utils.h"
 
 #define TRACE(...)                        \
   if (V8_UNLIKELY(is_tracing())) {        \
@@ -3905,22 +3906,39 @@ MaybeReduceResult MaglevReducer<BaseT>::TryFoldInt32BinaryOperation(
       }
       return {};
     case Operation::kDivide:
-      // x / -1 = 0 - x
-      if (cst_right == -1) {
+      if (cst_right < 0) {
+        // Deopt if division would result in -0.
         RETURN_IF_ABORT(AddNewNode<CheckInt32Condition>(
             {left, GetInt32Constant(0)}, AssertCondition::kNotEqual,
             DeoptimizeReason::kMinusZero));
-        return AddNewNode<Int32SubtractWithOverflow>(
-            {GetInt32Constant(0), left});
+        if (cst_right == -1) {
+          return AddNewNode<Int32SubtractWithOverflow>(
+              {GetInt32Constant(0), left});
+        }
+      }
+      if (uint32_t abs_divisor = Abs(cst_right);
+          base::bits::IsPowerOfTwo(abs_divisor)) {
+        // The shift is exact if clearing the low bits leaves {left} unchanged.
+        // Compare against {left} to give it a non-truncating use. Otherwise
+        // the truncation pass could drop an overflow check on the dividend.
+        int32_t mask = ~static_cast<int32_t>(abs_divisor - 1);
+        ValueNode* masked;
+        GET_VALUE_OR_ABORT(masked, AddNewNode<Int32BitwiseAnd>(
+                                       {left, GetInt32Constant(mask)}));
+        RETURN_IF_ABORT(AddNewNode<CheckInt32Condition>(
+            {left, masked}, AssertCondition::kEqual,
+            DeoptimizeReason::kNotInt32));
+
+        int shift = base::bits::WhichPowerOfTwo(abs_divisor);
+        ValueNode* quotient;
+        GET_VALUE_OR_ABORT(quotient, AddNewNode<Int32ShiftRight>(
+                                         {left, GetInt32Constant(shift)}));
+        if (cst_right > 0) return quotient;
+        // Since -1 was handled above, negating the quotient cannot overflow.
+        return AddNewNode<Int32Subtract>({GetInt32Constant(0), quotient});
       }
       if (cst_right != 0) {
         // x / n = x reciprocal_int_mult(x, n)
-        if (cst_right < 0) {
-          // Deopt if division would result in -0.
-          RETURN_IF_ABORT(AddNewNode<CheckInt32Condition>(
-              {left, GetInt32Constant(0)}, AssertCondition::kNotEqual,
-              DeoptimizeReason::kMinusZero));
-        }
         base::MagicNumbersForDivision<int32_t> magic =
             base::SignedDivisionByConstant(cst_right);
         ValueNode* quot;
