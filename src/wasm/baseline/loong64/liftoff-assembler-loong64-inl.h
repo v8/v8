@@ -1183,12 +1183,12 @@ void LiftoffAssembler::AtomicExchangeTaggedPointer(
     andi(temp1, temp0, aligned);                                 \
     Sub_d(temp0, temp0, Operand(temp1));                         \
     slli_w(temp1, temp1, 3);                                     \
+    ExtractBits(temp3, expected_reg, zero_reg, size, false);     \
     bind(&compareExchange);                                      \
     load_linked(temp2, MemOperand(temp0, 0),                     \
                 reinterpret_cast<int*>(trapping_load_pc));       \
     ExtractBits(result.gp(), temp2, temp1, size, false);         \
-    ExtractBits(temp2, expected_reg, zero_reg, size, false);     \
-    BranchShort(&exit, ne, temp2, Operand(result.gp()));         \
+    BranchShort(&exit, ne, temp3, Operand(result.gp()));         \
     InsertBits(temp2, new_value.gp(), temp1, size);              \
     store_conditional(temp2, MemOperand(temp0, 0));              \
     BranchShort(&compareExchange, eq, temp2, Operand(zero_reg)); \
@@ -1207,6 +1207,7 @@ void LiftoffAssembler::AtomicCompareExchange(
   Register temp0 = pinned.set(GetUnusedRegister(kGpReg, pinned)).gp();
   Register temp1 = pinned.set(GetUnusedRegister(kGpReg, pinned)).gp();
   Register temp2 = pinned.set(GetUnusedRegister(kGpReg, pinned)).gp();
+  Register temp3 = pinned.set(GetUnusedRegister(kGpReg, pinned)).gp();
   MemOperand dst_op =
       liftoff::GetMemOp(this, dst_addr, offset_reg, offset_imm, i64_offset);
   Add_d(temp0, dst_op.base(), dst_op.offset());

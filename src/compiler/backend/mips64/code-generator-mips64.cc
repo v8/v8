@@ -486,14 +486,15 @@ FPUCondition FlagsConditionToConditionCmpFPU(bool* predicate,
     __ Dsubu(i.TempRegister(0), i.TempRegister(0),                             \
              Operand(i.TempRegister(1)));                                      \
     __ sll(i.TempRegister(1), i.TempRegister(1), 3);                           \
+    __ ExtractBits(i.TempRegister(3), i.InputRegister(2), zero_reg, size,      \
+                   sign_extend);                                               \
+    DCHECK_NE(i.TempRegister(3), i.OutputRegister(0));                         \
     __ sync();                                                                 \
     __ bind(&compareExchange);                                                 \
     __ load_linked(i.TempRegister(2), MemOperand(i.TempRegister(0), 0));       \
     __ ExtractBits(i.OutputRegister(0), i.TempRegister(2), i.TempRegister(1),  \
                    size, sign_extend);                                         \
-    __ ExtractBits(i.TempRegister(2), i.InputRegister(2), zero_reg, size,      \
-                   sign_extend);                                               \
-    __ BranchShort(&exit, ne, i.TempRegister(2),                               \
+    __ BranchShort(&exit, ne, i.TempRegister(3),                               \
                    Operand(i.OutputRegister(0)));                              \
     __ InsertBits(i.TempRegister(2), i.InputRegister(3), i.TempRegister(1),    \
                   size);                                                       \
