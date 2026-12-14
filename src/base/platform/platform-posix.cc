@@ -531,7 +531,11 @@ void* OS::AllocateShared(size_t size, MemoryPermission access) {
 void OS::Free(void* address, size_t size) {
   DCHECK_EQ(0, reinterpret_cast<uintptr_t>(address) % AllocatePageSize());
   DCHECK_EQ(0, size % AllocatePageSize());
-  CHECK_EQ(0, munmap(address, size));
+  if (munmap(address, size) != 0) [[unlikely]] {
+    // Unmapping can fail if the limit of VMAs is exceeded.
+    CHECK_EQ(ENOMEM, errno);
+    FatalOOM(OOMType::kProcess, "OS::Free");
+  }
 }
 
 // Darwin specific implementation in platform-darwin.cc.
@@ -551,14 +555,22 @@ void* OS::AllocateShared(void* hint, size_t size, MemoryPermission access,
 // static
 void OS::FreeShared(void* address, size_t size) {
   DCHECK_EQ(0, size % AllocatePageSize());
-  CHECK_EQ(0, munmap(address, size));
+  if (munmap(address, size) != 0) [[unlikely]] {
+    // Unmapping can fail if the limit of VMAs is exceeded.
+    CHECK_EQ(ENOMEM, errno);
+    FatalOOM(OOMType::kProcess, "OS::FreeShared");
+  }
 }
 
 // static
 void OS::Release(void* address, size_t size) {
   DCHECK_EQ(0, reinterpret_cast<uintptr_t>(address) % CommitPageSize());
   DCHECK_EQ(0, size % CommitPageSize());
-  CHECK_EQ(0, munmap(address, size));
+  if (munmap(address, size) != 0) [[unlikely]] {
+    // Unmapping can fail if the limit of VMAs is exceeded.
+    CHECK_EQ(ENOMEM, errno);
+    FatalOOM(OOMType::kProcess, "OS::Release");
+  }
 }
 
 // static
@@ -1191,8 +1203,15 @@ bool AddressSpaceReservation::AllocateShared(void* address, size_t size,
 
 bool AddressSpaceReservation::FreeShared(void* address, size_t size) {
   DCHECK(Contains(address, size));
-  return mmap(address, size, PROT_NONE, MAP_FIXED | MAP_ANONYMOUS | MAP_PRIVATE,
-              -1, 0) == address;
+  void* ret = mmap(address, size, PROT_NONE,
+                   MAP_FIXED | MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
+  if (ret == MAP_FAILED) [[unlikely]] {
+    // Freeing shared pages can fail if the limit of VMAs is exceeded.
+    CHECK_EQ(ENOMEM, errno);
+    return false;
+  }
+  CHECK_EQ(ret, address);
+  return true;
 }
 #endif  // !V8_OS_ZOS
 
