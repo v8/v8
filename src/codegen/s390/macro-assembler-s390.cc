@@ -3587,10 +3587,14 @@ void MacroAssembler::CmpS32(Register dst, const Operand& opnd) {
 // Compare Pointer Sized  Register vs Immediate
 // This helper will set up proper relocation entries if required.
 void MacroAssembler::CmpS64(Register dst, const Operand& opnd) {
-  if (opnd.rmode() == RelocInfo::NO_INFO) {
+  if (opnd.rmode() == RelocInfo::NO_INFO && is_int32(opnd.immediate())) {
     cgfi(dst, opnd);
   } else {
-    mov(r0, opnd);  // Need to generate 64-bit relocation
+    DCHECK(dst != r0);
+
+    // Need to compare against a 64 bit immediate
+    // or a 64 bit relocation needs to be generated
+    mov(r0, opnd);
     cgr(dst, r0);
   }
 }
