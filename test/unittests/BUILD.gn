@@ -1024,6 +1024,7 @@ v8_cluster_source_set("v8_unittests_sources") {
       "assembler/assembler-ppc-unittest.cc",
       "assembler/disasm-ppc-unittest.cc",
       "assembler/macro-assembler-ppc-unittest.cc",
+      "maglev/maglev-assembler-ppc-unittest.cc",
     ]
     if (v8_enable_turbofan) {
       sources += [ "compiler/ppc/instruction-selector-ppc-unittest.cc" ]

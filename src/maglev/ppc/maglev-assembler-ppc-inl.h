@@ -216,9 +216,9 @@ inline void MaglevAssembler::BindBlock(BasicBlock* block) {
 // Returns the condition code for the no overflow flag.
 inline Condition MaglevAssembler::TrySmiTagInt32(Register dst, Register src) {
   if (SmiValuesAre31Bits()) {
-      add(dst, src, src, SetOE);
-      MoveToCrFromXer(cr0);
-      return nooverflow32;
+    add(dst, src, src, SetOE);
+    MoveToCrFromXer(cr0);
+    return nooverflow32;
   } else {
     SmiTag(dst, src);
   }
@@ -249,12 +249,13 @@ inline void MaglevAssembler::SmiAddConstant(Register dst, Register src,
 
   Move(scratch, Smi::FromInt(value));
   if (SmiValuesAre31Bits()) {
-      add(dst, src, scratch, SetOE);
-      MoveToCrFromXer(cr0);
-      JumpIf(overflow32, fail);
+    add(dst, src, scratch, SetOE);
+    MoveToCrFromXer(cr0);
+    JumpIf(overflow32, fail);
   } else {
-    AddS64(dst, src, scratch, SetOE, SetRC);
-    JumpIf(kOverflow, fail, distance);
+    AddS64(dst, src, scratch, SetOE);
+    MoveToCrFromXer(cr0);
+    JumpIf(overflow64, fail, distance);
   }
 }
 
@@ -271,12 +272,13 @@ inline void MaglevAssembler::SmiSubConstant(Register dst, Register src,
 
   Move(scratch, Smi::FromInt(value));
   if (SmiValuesAre31Bits()) {
-      sub(dst, src, scratch, SetOE);
-      MoveToCrFromXer(cr0);
-      JumpIf(overflow32, fail);
+    sub(dst, src, scratch, SetOE);
+    MoveToCrFromXer(cr0);
+    JumpIf(overflow32, fail);
   } else {
-    SubS64(dst, src, scratch, SetOE, SetRC);
-    JumpIf(kOverflow, fail, distance);
+    SubS64(dst, src, scratch, SetOE);
+    MoveToCrFromXer(cr0);
+    JumpIf(overflow64, fail, distance);
   }
 }
 
