@@ -10665,7 +10665,9 @@ void Isolate::GetHeapStatistics(HeapStatistics* heap_statistics) {
 
   heap_statistics->total_heap_size_executable_ =
       heap->CommittedMemoryExecutable();
-  heap_statistics->heap_size_limit_ = heap->MaxReserved();
+  heap_statistics->heap_size_limit_ =
+      i::Heap::YoungGenerationSizeFromSemiSpaceSize(heap->MaxSemiSpaceSize()) +
+      heap->MaxOldGenerationSize();
   // TODO(7424): There is no public API for the {WasmEngine} yet. Once such an
   // API becomes available we should report the malloced memory separately. For
   // now we just add the values, thereby over-approximating the peak slightly.

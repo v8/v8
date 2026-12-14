@@ -277,11 +277,9 @@ class WithSmallHeapFlagsMixin : public TMixin {
  public:
   WithSmallHeapFlagsMixin() {
     v8_flags.max_heap_size.Set(20);
-    // These tests use their own old/large object space, which confuses the
-    // incremental marker.
+    // Avoid incremental marking and concurrent background allocations
+    // triggering GCs while filling old / large object space up to the limit.
     v8_flags.incremental_marking.Set(false);
-    // These tests don't expect GCs caused by concurrent allocations in the
-    // background thread.
     v8_flags.stress_concurrent_allocation.Set(false);
   }
 
@@ -831,25 +829,22 @@ TEST_F(SpacesTest, NewSpace) {
 TEST_F(SpacesTestWithSmallHeap, OldSpace) {
   Isolate* isolate = i_isolate();
   Heap* heap = isolate->heap();
-  TestMemoryAllocatorScope test_allocator_scope(isolate);
-  LinearAllocationArea allocation_info;
-
-  auto old_space = std::make_unique<OldSpace>(heap);
-  MainAllocator allocator(heap->main_thread_local_heap(), old_space.get(),
-                          &allocation_info);
+  OldSpace* old_space = heap->old_space();
+  MainAllocator* allocator = heap->allocator()->old_space_allocator();
   const int obj_size = kMaxRegularHeapObjectSize;
 
   size_t successful_allocations = 0;
 
   while (true) {
     AllocationResult allocation =
-        allocator.AllocateRaw(SafeHeapObjectSize(obj_size), kTaggedAligned,
-                              AllocationOrigin::kRuntime, AllocationHint());
+        allocator->AllocateRaw(SafeHeapObjectSize(obj_size), kTaggedAligned,
+                               AllocationOrigin::kRuntime, AllocationHint());
     if (allocation.IsFailure()) break;
     successful_allocations++;
     Tagged<Object> obj = allocation.ToObjectChecked();
     Tagged<HeapObject> ho = Cast<HeapObject>(obj);
     CHECK(old_space->Contains(ho));
+    heap->CreateFillerObjectAt(ho.address(), obj_size);
   }
   CHECK_LT(0, successful_allocations);
 }
@@ -857,10 +852,7 @@ TEST_F(SpacesTestWithSmallHeap, OldSpace) {
 TEST_F(SpacesTestWithSmallHeap, OldLargeObjectSpace) {
   Isolate* isolate = i_isolate();
   Heap* heap = isolate->heap();
-
-  auto lo = std::make_unique<OldLargeObjectSpace>(heap);
-  // Handles must not outlive the detached space they point into.
-  HandleScope handle_scope(isolate);
+  OldLargeObjectSpace* lo = heap->lo_space();
   const int lo_size = NormalPage::kPageSize;
 
   Tagged<Map> map = ReadOnlyRoots(isolate).fixed_double_array_map();
@@ -882,7 +874,7 @@ TEST_F(SpacesTestWithSmallHeap, OldLargeObjectSpace) {
     CHECK_EQ(0, MainAllocator::GetFillToAlign(
                     ho.address(),
                     HeapObject::RequiredAlignment(lo->identity(), map)));
-    DirectHandle<HeapObject> keep_alive(ho, isolate);
+    heap->CreateFillerObjectAt(ho.address(), lo_size);
   }
   CHECK_LT(0, successful_allocations);
 
