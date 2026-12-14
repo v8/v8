@@ -4672,9 +4672,10 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
     this->detected_->add_gc();
     Value rhs = Pop();
     Value lhs = Pop();
+    // In unreachable code, missing operands are bottom and pass every check
+    // below; operands that were pushed explicitly are checked as usual.
     if (!VALIDATE(
-            IsSubtypeOf(lhs.type.AsNonShared(), kWasmEqRef, this->module_) ||
-            control_.back().unreachable())) {
+            IsSubtypeOf(lhs.type.AsNonShared(), kWasmEqRef, this->module_))) {
       this->DecodeError(this->pc_,
                         "ref.eq[0] expected either eqref or (ref null shared "
                         "eq), found %s of type %s",
@@ -4682,8 +4683,7 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
       return 0;
     }
     if (!VALIDATE(
-            IsSubtypeOf(rhs.type.AsNonShared(), kWasmEqRef, this->module_) ||
-            control_.back().unreachable())) {
+            IsSubtypeOf(rhs.type.AsNonShared(), kWasmEqRef, this->module_))) {
       this->DecodeError(this->pc_,
                         "ref.eq[1] expected either eqref or (ref null shared "
                         "eq), found %s of type %s",
@@ -4691,7 +4691,7 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
       return 0;
     }
     if (!VALIDATE(lhs.type.is_shared() == rhs.type.is_shared() ||
-                  control_.back().unreachable())) {
+                  lhs.type.is_bottom() || rhs.type.is_bottom())) {
       this->DecodeError(this->pc_,
                         "ref.eq: sharedness of both operands must match");
       return 0;

@@ -3928,6 +3928,30 @@ TEST_F(FunctionBodyDecoderTest, NonDefaultableLocals) {
                 kAppendEnd, "uninitialized non-defaultable local: 1");
 }
 
+TEST_F(FunctionBodyDecoderTest, RefEqUnreachable) {
+  ValueType reps[] = {kWasmI32, kWasmEqRef, shRefNull(GenericKind::kEq)};
+  FunctionSig sig(1, 2, reps);
+
+  // Missing operands in unreachable code are bottom, which matches anything.
+  ExpectValidates(&sig, {WASM_UNREACHABLE, kExprRefEq});
+  ExpectValidates(&sig, {WASM_UNREACHABLE, WASM_LOCAL_GET(0), kExprRefEq});
+  ExpectValidates(&sig, {WASM_UNREACHABLE, WASM_LOCAL_GET(1), kExprRefEq});
+
+  // Operands that were pushed explicitly are still type-checked.
+  ExpectFailure(&sig, {WASM_UNREACHABLE, WASM_I32V(3), kExprRefEq}, kAppendEnd,
+                "ref.eq[1] expected either eqref or (ref null shared eq), "
+                "found i32.const of type i32");
+  ExpectFailure(&sig,
+                {WASM_UNREACHABLE, WASM_I32V(3), WASM_LOCAL_GET(0), kExprRefEq},
+                kAppendEnd,
+                "ref.eq[0] expected either eqref or (ref null shared eq), "
+                "found i32.const of type i32");
+  ExpectFailure(
+      &sig,
+      {WASM_UNREACHABLE, WASM_LOCAL_GET(0), WASM_LOCAL_GET(1), kExprRefEq},
+      kAppendEnd, "sharedness of both operands must match");
+}
+
 TEST_F(FunctionBodyDecoderTest, RefEq) {
   HeapType struct_type = builder.AddStruct({F(kWasmI32, true)});
   ValueType eqref_subtypes[] = {kWasmEqRef,
