@@ -970,7 +970,11 @@
       'pool': 'v8.tests',
     },
     'tests': [
-      {'name': 'v8testing', 'variant': 'default'},
+      {
+        'name': 'v8testing',
+        'variant': 'default',
+        'test_args': ['--extra-flags', '--force-cet-shadow-stack'],
+      },
     ],
   },
   'v8_win64_dbg': {
@@ -2094,7 +2098,11 @@
       'pool': 'v8.tests',
     },
     'tests': [
-      {'name': 'v8testing', 'variant': 'default'},
+      {
+        'name': 'v8testing',
+        'variant': 'default',
+        'test_args': ['--extra-flags', '--force-cet-shadow-stack'],
+      },
     ],
   },
   'V8 Win64 - debug': {
