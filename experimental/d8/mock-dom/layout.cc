@@ -1130,6 +1130,13 @@ class LayoutPass {
 
   void LayoutSVG(Element* element, double x, double y, double viewport_width,
                  double viewport_height, bool is_root, Cacheability* out) {
+    if (!is_root) {
+      const ComputedStyle* style = ComputedStyleFor(element);
+      if (!style || style->display == ComputedStyle::Display::kNone) {
+        ClearSubtreeBoxes(element);
+        return;
+      }
+    }
     const LayoutAtoms& atoms = LAtoms();
     const AtomicString& tag = element->local_name();
     LayoutBox box;
