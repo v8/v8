@@ -189,7 +189,7 @@ deps = {
     'condition': 'checkout_agents_internal',
   },
   'build':
-    Var('chromium_url') + '/chromium/src/build.git' + '@' + 'dfc732594e918a58c8a7c1f7510abb6c33da94f2',
+    Var('chromium_url') + '/chromium/src/build.git' + '@' + '5af5891e3292872caa44136116cb51904cee7a13',
   'buildtools':
     Var('chromium_url') + '/chromium/src/buildtools.git' + '@' + '4713b9cdc3c300a3ce5aed3d490574901ea2fd7f',
   'buildtools/linux64': {
@@ -310,7 +310,7 @@ deps = {
     'condition': 'checkout_android',
   },
   'third_party/depot_tools':
-    Var('chromium_url') + '/chromium/tools/depot_tools.git' + '@' + '6f354aad03b5f78cb9377016f86bf928abbaa80c',
+    Var('chromium_url') + '/chromium/tools/depot_tools.git' + '@' + 'd0eecf0083822e749af55b64cdb0cd18e4c85520',
   'third_party/dragonbox/src':
     Var('chromium_url') + '/external/github.com/jk-jeon/dragonbox.git' + '@' + 'beeeef91cf6fef89a4d4ba5e95d47ca64ccb3a44',
   'third_party/fp16/src':
@@ -690,7 +690,7 @@ deps = {
   'third_party/zlib':
     Var('chromium_url') + '/chromium/src/third_party/zlib.git'+ '@' + 'bd830471b977da9da42215ca6b2ded1bf0a044a6',
   'tools/clang':
-    Var('chromium_url') + '/chromium/src/tools/clang.git' + '@' + 'ccace32104d6473c7e852c7a960f79a55056d7b2',
+    Var('chromium_url') + '/chromium/src/tools/clang.git' + '@' + '9797fe8731c77b6ffe2bf6d622267a4e97f7e846',
   'tools/protoc_wrapper':
     Var('chromium_url') + '/chromium/src/tools/protoc_wrapper.git' + '@' + 'f4d807a32a69da74fb0766058de0cbed71cfbc17',
   'tools/python': {
