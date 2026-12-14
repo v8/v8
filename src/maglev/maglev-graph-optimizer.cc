@@ -2547,13 +2547,18 @@ ProcessResult MaglevGraphOptimizer::VisitCheckedIntPtrToUint32(
 
 ProcessResult MaglevGraphOptimizer::VisitChangeInt32ToFloat64(
     ChangeInt32ToFloat64* node, const ProcessingState& state) {
-  // TODO(b/424157317): Optimize.
+  if (auto cst = reducer_.TryGetInt32Constant(node->input_node(0))) {
+    return ReplaceWith(reducer_.GetFloat64Constant(*cst));
+  }
   return ProcessResult::kContinue;
 }
 
 ProcessResult MaglevGraphOptimizer::VisitChangeInt32ToHoleyFloat64(
     ChangeInt32ToHoleyFloat64* node, const ProcessingState& state) {
-  // TODO(b/424157317): Optimize.
+  if (auto cst = reducer_.TryGetInt32Constant(node->input_node(0))) {
+    return ReplaceWith(
+        reducer_.GetHoleyFloat64Constant(Float64{static_cast<double>(*cst)}));
+  }
   return ProcessResult::kContinue;
 }
 
