@@ -2838,6 +2838,18 @@ class MachineOptimizationReducer : public Next {
                 rep_w);
           }
         }
+        {
+          // (x >> y) == 0  =>  x == 0   if shift only shifts out zeros.
+          // Only perform the transformation if the shift is not used yet, to
+          // avoid keeping both the shift and x alive.
+          if (const ShiftOp* shift =
+                  matcher_.TryCast<Opmask::kShiftRightArithmeticShiftOutZeros>(
+                      left);
+              shift && shift->rep == rep_w && matcher_.MatchZero(right) &&
+              shift->saturated_use_count.Is(0)) {
+            return __ Equal(shift->left(), right, rep_w);
+          }
+        }
         // Map 64bit to 32bit equals.
         if (rep_w == WordRepresentation::Word64()) {
           std::optional<bool> left_sign_extended;
@@ -3342,6 +3354,18 @@ class MachineOptimizationReducer : public Next {
           condition = left;
           continue;
         }
+      }
+      // (x >> y) != 0  =>  x != 0   if shift only shifts out zeros.
+      // Only perform the transformation if the shift is not used yet, to avoid
+      // keeping both the shift and x alive.
+      if (const ShiftOp* shift =
+              matcher_
+                  .TryCast<Opmask::kWord32ShiftRightArithmeticShiftOutZeros>(
+                      condition);
+          shift && shift->saturated_use_count.Is(0)) {
+        reduced = true;
+        condition = shift->left<Word32>();
+        continue;
       }
       // (x >> k1) & k2   =>   x & (k2 << k1)
       {
