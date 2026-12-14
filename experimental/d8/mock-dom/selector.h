@@ -61,16 +61,20 @@ class SelectorList {
       kSubstring,
     };
     Kind kind = kUniversal;
+    AttributeOp op = kExists;
+    PseudoClass pseudo = PseudoClass::kNever;
+    bool value_is_ascii = true;
+    bool case_insensitive = false;
+    int a = 0;
+    int b = 0;
     // Tag (as written), id, class or attribute name.
     AtomicString name;
     // Tag or attribute name lower-cased, for matching HTML elements.
     AtomicString lower_name;
-    AttributeOp op = kExists;
+    // Expected attribute value (lower-cased in place when |case_insensitive|).
     std::string value;
-    bool case_insensitive = false;
-    PseudoClass pseudo = PseudoClass::kNever;
-    int a = 0;
-    int b = 0;
+    // Pre-interned for case-sensitive kEquals matching in O(1).
+    AtomicString value_atom;
     std::shared_ptr<SelectorList> list;
   };
 

@@ -1301,11 +1301,8 @@ AtomicString Element::TagName() const {
 
 const AtomicString& Element::GetAttribute(const AtomicString& name) const {
   static const AtomicString* null_atom = new AtomicString();
-  if (!rare_data_ || !rare_data_->style) {
-    // Fast path: nothing to synchronise.
-  } else {
-    SynchronizeAttributes();
-  }
+  static const AtomicString* style_atom = new AtomicString("style");
+  if (name == *style_atom) SynchronizeAttributes();
   for (const Attribute& attribute : attributes_) {
     if (attribute.name == name) return attribute.value;
   }
@@ -1316,8 +1313,8 @@ bool Element::HasAttribute(const AtomicString& name) const {
   return !GetAttribute(name).is_null();
 }
 
-void Element::SynchronizeAttributes() const {
-  if (!rare_data_ || !rare_data_->style) return;
+void Element::SynchronizeAttributesSlow() const {
+  DCHECK(rare_data_ && rare_data_->style);
   CSSStyleDeclaration* style = rare_data_->style.Get();
   if (!style->attribute_is_stale()) return;
   // Inline style edits made through el.style are written back to the content
@@ -1370,13 +1367,6 @@ void Element::UpdateClassNames(const AtomicString& value) {
   }
   split(value.ToUtf8(),
         [](std::string_view token) { return AtomicString::FromUtf8(token); });
-}
-
-bool Element::HasClass(const AtomicString& name) const {
-  for (const AtomicString& class_name : class_names_) {
-    if (class_name == name) return true;
-  }
-  return false;
 }
 
 void Element::ParserAddAttribute(const AtomicString& name,

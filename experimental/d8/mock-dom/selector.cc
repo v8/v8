@@ -262,6 +262,18 @@ class SelectorParser {
     }
     if (Peek() != ']') return Fail("expected ]"), false;
     ++pos_;
+    simple->value_is_ascii = true;
+    for (char ch : simple->value) {
+      if (static_cast<unsigned char>(ch) >= 0x80) {
+        simple->value_is_ascii = false;
+        break;
+      }
+    }
+    if (simple->case_insensitive) {
+      for (char& ch : simple->value) ch = ToAsciiLower(ch);
+    } else if (simple->op == Simple::kEquals) {
+      simple->value_atom = AtomicString::FromUtf8(simple->value);
+    }
     return true;
   }
 
@@ -478,22 +490,29 @@ bool MatchesNth(int index, int a, int b) {
   return diff % step == 0 && diff / step >= 0;
 }
 
-bool MatchesAttribute(Element* element, const Simple& simple) {
-  const AtomicString& attribute_value = element->GetAttribute(
-      element->IsHTML() ? simple.lower_name : simple.name);
-  if (attribute_value.is_null()) return false;
-  if (simple.op == Simple::kExists) return true;
-  std::string value = attribute_value.ToUtf8();
-  std::string expected = simple.value;
-  if (simple.case_insensitive) {
-    value = AsciiLower(value);
-    expected = AsciiLower(expected);
+bool AsciiEqualsLower(std::string_view a, std::string_view lower_b) {
+  if (a.size() != lower_b.size()) return false;
+  for (size_t i = 0; i < a.size(); ++i) {
+    if (ToAsciiLower(a[i]) != lower_b[i]) return false;
   }
+  return true;
+}
+
+template <bool kCaseInsensitive>
+bool MatchAttributeValueImpl(std::string_view value, const Simple& simple) {
+  auto eq = [](std::string_view a, std::string_view b) {
+    if constexpr (kCaseInsensitive) {
+      return AsciiEqualsLower(a, b);
+    } else {
+      return a == b;
+    }
+  };
+  std::string_view expected = simple.value;
   switch (simple.op) {
     case Simple::kExists:
       return true;
     case Simple::kEquals:
-      return value == expected;
+      return eq(value, expected);
     case Simple::kIncludes: {
       if (expected.empty()) return false;
       size_t i = 0;
@@ -501,29 +520,57 @@ bool MatchesAttribute(Element* element, const Simple& simple) {
         while (i < value.size() && IsHtmlSpace(value[i])) ++i;
         size_t start = i;
         while (i < value.size() && !IsHtmlSpace(value[i])) ++i;
-        if (value.compare(start, i - start, expected) == 0 &&
-            i - start == expected.size()) {
-          return true;
-        }
+        if (eq(value.substr(start, i - start), expected)) return true;
       }
       return false;
     }
     case Simple::kDashMatch:
-      return value == expected ||
+      return eq(value, expected) ||
              (value.size() > expected.size() &&
-              value.compare(0, expected.size(), expected) == 0 &&
+              eq(value.substr(0, expected.size()), expected) &&
               value[expected.size()] == '-');
     case Simple::kPrefix:
       return !expected.empty() && value.size() >= expected.size() &&
-             value.compare(0, expected.size(), expected) == 0;
+             eq(value.substr(0, expected.size()), expected);
     case Simple::kSuffix:
       return !expected.empty() && value.size() >= expected.size() &&
-             value.compare(value.size() - expected.size(), expected.size(),
-                           expected) == 0;
+             eq(value.substr(value.size() - expected.size()), expected);
     case Simple::kSubstring:
-      return !expected.empty() && value.find(expected) != std::string::npos;
+      if (expected.empty()) return false;
+      if constexpr (kCaseInsensitive) {
+        return std::search(value.begin(), value.end(), expected.begin(),
+                           expected.end(), [](char a, char b) {
+                             return ToAsciiLower(a) == b;
+                           }) != value.end();
+      } else {
+        return value.find(expected) != std::string_view::npos;
+      }
   }
   return false;
+}
+
+bool MatchAttributeValue(std::string_view value, const Simple& simple) {
+  return simple.case_insensitive
+             ? MatchAttributeValueImpl<true>(value, simple)
+             : MatchAttributeValueImpl<false>(value, simple);
+}
+
+bool MatchesAttribute(Element* element, const Simple& simple) {
+  const AtomicString& attribute_value = element->GetAttribute(
+      element->IsHTML() ? simple.lower_name : simple.name);
+  if (attribute_value.is_null()) return false;
+  if (simple.op == Simple::kExists) return true;
+  if (simple.op == Simple::kEquals && !simple.case_insensitive) {
+    return attribute_value == simple.value_atom;
+  }
+  // Comparing Latin-1 view8() bytes directly against UTF-8 simple.value is
+  // sound when simple.value_is_ascii is true: every byte in simple.value is
+  // < 0x80, and non-ASCII bytes (>= 0x80) in either encoding never match ASCII
+  // bytes, IsHtmlSpace(), or '-'.
+  if (attribute_value.is_8bit() && simple.value_is_ascii) {
+    return MatchAttributeValue(attribute_value.view8(), simple);
+  }
+  return MatchAttributeValue(attribute_value.ToUtf8(), simple);
 }
 
 bool MatchesPseudo(Element* element, const Simple& simple, const Node* scope) {
@@ -681,16 +728,159 @@ bool MatchesFrom(Element* element, const SelectorList::Complex& complex,
   return false;
 }
 
-// If |list| is a lone "#id" selector, returns the id.
-const AtomicString* SingleIdSelector(const SelectorList& list) {
+// If |list| consists of a single simple selector, returns a pointer to it.
+const Simple* SingleSimpleSelector(const SelectorList& list) {
   if (list.selectors().size() != 1) return nullptr;
   const SelectorList::Complex& complex = list.selectors()[0];
   if (complex.compounds.size() != 1) return nullptr;
   const SelectorList::Compound& compound = complex.compounds[0];
-  if (compound.simples.size() != 1 || compound.simples[0].kind != Simple::kId) {
-    return nullptr;
+  if (compound.simples.size() != 1) return nullptr;
+  return &compound.simples[0];
+}
+
+// Visits every Element descendant of |root| in pre-order until |fn| returns
+// true. Inlined here to avoid out-of-line NextInPreOrder() calls on every node.
+template <typename Fn>
+void ForEachDescendantElement(ContainerNode* root, Fn&& fn) {
+  Node* n = root->first();
+  while (n) {
+    if (n->IsElement()) {
+      Element* element = static_cast<Element*>(n);
+      if (fn(element)) return;
+      if (Node* child = element->first()) {
+        n = child;
+        continue;
+      }
+    }
+    while (n && n != root) {
+      if (Node* next = n->next_sibling()) {
+        n = next;
+        break;
+      }
+      n = n->parent();
+    }
+    if (n == root) break;
   }
-  return &compound.simples[0].name;
+}
+
+bool IsAsciiIdentChar(char c) {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+         (c >= '0' && c <= '9') || c == '-' || c == '_';
+}
+
+// Fast path for plain ASCII `[attr="val"]` / `[attr='val']` selectors without
+// escapes or flags. Avoids SelectorList allocation and selector-cache churn
+// when JS queries unique attribute values (e.g. `[data-id="..."]`).
+bool TryParseSimpleAttrEquals(const String& selectors,
+                              std::string_view* attr_name,
+                              std::string_view* attr_value) {
+  if (!selectors.is_8bit()) return false;
+  std::string_view s = StripHtmlSpace(selectors.view8());
+  if (s.size() < 4 || s.front() != '[' || s.back() != ']') return false;
+  size_t i = 1;
+  const size_t end = s.size() - 1;
+  while (i < end && IsHtmlSpace(s[i])) ++i;
+  size_t name_start = i;
+  while (i < end && IsAsciiIdentChar(s[i])) ++i;
+  if (i == name_start) return false;
+  std::string_view name = s.substr(name_start, i - name_start);
+  while (i < end && IsHtmlSpace(s[i])) ++i;
+  if (i >= end || s[i] != '=') return false;
+  ++i;
+  while (i < end && IsHtmlSpace(s[i])) ++i;
+  if (i >= end || (s[i] != '"' && s[i] != '\'')) return false;
+  char quote = s[i++];
+  size_t val_start = i;
+  while (i < end && s[i] != quote) {
+    unsigned char ch = static_cast<unsigned char>(s[i]);
+    if (ch == '\\' || ch >= 0x80) return false;
+    ++i;
+  }
+  if (i >= end) return false;
+  std::string_view val = s.substr(val_start, i - val_start);
+  ++i;  // closing quote
+  while (i < end && IsHtmlSpace(s[i])) ++i;
+  if (i != end) return false;
+  *attr_name = name;
+  *attr_value = val;
+  return true;
+}
+
+template <typename ValueMatches, typename OnMatch>
+void QueryByAttributeEquals(ContainerNode* root, const AtomicString& lower,
+                            const AtomicString& raw, bool same_name,
+                            ValueMatches&& value_matches, OnMatch&& on_match) {
+  static const AtomicString* style_atom = new AtomicString("style");
+  const bool is_style = lower == *style_atom;
+  ForEachDescendantElement(root, [&](Element* el) {
+    if (is_style) el->SynchronizeAttributes();
+    const AtomicString& target = (same_name || el->IsHTML()) ? lower : raw;
+    for (const Attribute& attr : el->attributes()) {
+      if (attr.name == target) {
+        return value_matches(attr.value) ? on_match(el) : false;
+      }
+    }
+    return false;
+  });
+}
+
+template <typename OnMatch>
+void MatchSimpleAttrEquals(ContainerNode* root, std::string_view raw_name_view,
+                           std::string_view expected_val, OnMatch&& on_match) {
+  AtomicString raw_name(raw_name_view);
+  bool has_upper = false;
+  for (char c : raw_name_view) {
+    if (c >= 'A' && c <= 'Z') {
+      has_upper = true;
+      break;
+    }
+  }
+  AtomicString lower_name =
+      has_upper ? AtomicString(std::string_view(AsciiLower(raw_name_view)))
+                : raw_name;
+  QueryByAttributeEquals(
+      root, lower_name, raw_name, !has_upper,
+      [expected_val](const AtomicString& v) {
+        return v.EqualsAscii(expected_val);
+      },
+      std::forward<OnMatch>(on_match));
+}
+
+template <typename OnMatch>
+void QueryWithSelectorList(ContainerNode* root, const SelectorList& list,
+                           OnMatch&& on_match) {
+  if (const Simple* simple = SingleSimpleSelector(list)) {
+    if (simple->kind == Simple::kClass) {
+      const AtomicString& cls = simple->name;
+      ForEachDescendantElement(root, [&](Element* el) {
+        return el->HasClass(cls) ? on_match(el) : false;
+      });
+      return;
+    }
+    if (simple->kind == Simple::kTag) {
+      const AtomicString& lower = simple->lower_name;
+      const AtomicString& raw = simple->name;
+      const bool same = lower == raw;
+      ForEachDescendantElement(root, [&](Element* el) {
+        const AtomicString& target = (same || el->IsHTML()) ? lower : raw;
+        return el->local_name() == target ? on_match(el) : false;
+      });
+      return;
+    }
+    if (simple->kind == Simple::kAttribute && simple->op == Simple::kEquals &&
+        !simple->case_insensitive) {
+      const AtomicString& expected = simple->value_atom;
+      QueryByAttributeEquals(
+          root, simple->lower_name, simple->name,
+          simple->lower_name == simple->name,
+          [&expected](const AtomicString& v) { return v == expected; },
+          std::forward<OnMatch>(on_match));
+      return;
+    }
+  }
+  ForEachDescendantElement(root, [&](Element* el) {
+    return list.Matches(el, root) ? on_match(el) : false;
+  });
 }
 
 }  // namespace
@@ -714,36 +904,53 @@ bool SelectorList::MatchesComplex(size_t index, Element* element,
 
 Element* ContainerNode::QuerySelector(Isolate* isolate, const String& selectors,
                                       ExceptionState* exception_state) {
+  std::string_view attr_name, attr_value;
+  if (TryParseSimpleAttrEquals(selectors, &attr_name, &attr_value)) {
+    Element* found = nullptr;
+    MatchSimpleAttrEquals(this, attr_name, attr_value, [&](Element* el) {
+      found = el;
+      return true;
+    });
+    return found;
+  }
   std::shared_ptr<SelectorList> list = GetSelector(selectors, exception_state);
   if (!list) return nullptr;
-  if (const AtomicString* id = SingleIdSelector(*list)) {
+  if (const Simple* simple = SingleSimpleSelector(*list);
+      simple && simple->kind == Simple::kId) {
     // "#id" on a tree covered by the document's id map is a hash lookup, as
     // in a browser.
     if (is_connected() && !ContainingShadowRoot()) {
       Document* doc = IsDocument() ? static_cast<Document*>(this) : document();
-      Element* element = doc->GetElementById(*id);
+      Element* element = doc->GetElementById(simple->name);
       if (element && element != this && Contains(element)) return element;
       return nullptr;
     }
   }
-  for (Node* n = first(); n; n = n->NextInPreOrder(this)) {
-    if (n->IsElement() && list->Matches(static_cast<Element*>(n), this)) {
-      return static_cast<Element*>(n);
-    }
-  }
-  return nullptr;
+  Element* found = nullptr;
+  QueryWithSelectorList(this, *list, [&](Element* el) {
+    found = el;
+    return true;
+  });
+  return found;
 }
 
 void ContainerNode::QuerySelectorAll(Isolate* isolate, const String& selectors,
                                      std::vector<Element*>* out,
                                      ExceptionState* exception_state) {
+  std::string_view attr_name, attr_value;
+  if (TryParseSimpleAttrEquals(selectors, &attr_name, &attr_value)) {
+    MatchSimpleAttrEquals(this, attr_name, attr_value, [&](Element* el) {
+      out->push_back(el);
+      return false;
+    });
+    return;
+  }
   std::shared_ptr<SelectorList> list = GetSelector(selectors, exception_state);
   if (!list) return;
-  for (Node* n = first(); n; n = n->NextInPreOrder(this)) {
-    if (n->IsElement() && list->Matches(static_cast<Element*>(n), this)) {
-      out->push_back(static_cast<Element*>(n));
-    }
-  }
+  QueryWithSelectorList(this, *list, [&](Element* el) {
+    out->push_back(el);
+    return false;
+  });
 }
 
 bool Element::Matches(Isolate* isolate, const String& selectors,

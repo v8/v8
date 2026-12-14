@@ -545,7 +545,9 @@ class Element : public ContainerNode {
   // Callers that enumerate attributes must call SynchronizeAttributes()
   // first so that a pending inline-style change is reflected.
   const AttributeList& attributes() const { return attributes_; }
-  void SynchronizeAttributes() const;
+  void SynchronizeAttributes() const {
+    if (rare_data_ && rare_data_->style) SynchronizeAttributesSlow();
+  }
   const AtomicString& GetAttribute(const AtomicString& name) const;
   bool HasAttribute(const AtomicString& name) const;
   void SetAttribute(Isolate* isolate, const AtomicString& name,
@@ -560,7 +562,12 @@ class Element : public ContainerNode {
 
   const AtomicString& id() const { return id_; }
   const ClassList& class_names() const { return class_names_; }
-  bool HasClass(const AtomicString& name) const;
+  bool HasClass(const AtomicString& name) const {
+    for (const AtomicString& class_name : class_names_) {
+      if (class_name == name) return true;
+    }
+    return false;
+  }
 
   ElementRareData* rare_data() const { return rare_data_.Get(); }
   ElementRareData* EnsureRareData(Isolate* isolate);
@@ -611,6 +618,7 @@ class Element : public ContainerNode {
 
  private:
   void MarkStyleSheetDirtySlow();
+  void SynchronizeAttributesSlow() const;
   void AttributeChanged(Isolate* isolate, const AtomicString& name,
                         const AtomicString& old_value,
                         const AtomicString& new_value, bool from_parser);
