@@ -1512,6 +1512,7 @@ ReduceResult MaglevReducer<BaseT>::GetTaggedValue(
     if (as_float64_constant->get_scalar() == static_cast<double>(kMaxUInt32)) {
       return graph()->GetRootConstant(RootIndex::kMaxUInt32);
     }
+    DCHECK(!IsSmiDouble(as_float64_constant->get_scalar()));
     return graph()->GetHeapNumberConstant(as_float64_constant->get_scalar());
   }
 
@@ -1760,7 +1761,14 @@ std::optional<int32_t> MaglevReducer<BaseT>::TryGetInt32Constant(
       double double_value =
           value->Cast<Float64Constant>()->value().get_scalar();
       if (!IsInt32Double(double_value)) return {};
-      return FastD2I(value->Cast<Float64Constant>()->value().get_scalar());
+      return FastD2I(double_value);
+    }
+    case Opcode::kHoleyFloat64Constant: {
+      Float64 float64_value = value->Cast<HoleyFloat64Constant>()->value();
+      if (float64_value.is_undefined_or_hole_nan()) return {};
+      double double_value = float64_value.get_scalar();
+      if (!IsInt32Double(double_value)) return {};
+      return FastD2I(double_value);
     }
     default:
       break;
@@ -1795,7 +1803,14 @@ std::optional<uint32_t> MaglevReducer<BaseT>::TryGetUint32Constant(
       double double_value =
           value->Cast<Float64Constant>()->value().get_scalar();
       if (!IsUint32Double(double_value)) return {};
-      return FastD2UI(value->Cast<Float64Constant>()->value().get_scalar());
+      return FastD2UI(double_value);
+    }
+    case Opcode::kHoleyFloat64Constant: {
+      Float64 float64_value = value->Cast<HoleyFloat64Constant>()->value();
+      if (float64_value.is_undefined_or_hole_nan()) return {};
+      double double_value = float64_value.get_scalar();
+      if (!IsUint32Double(double_value)) return {};
+      return FastD2UI(double_value);
     }
     default:
       break;
