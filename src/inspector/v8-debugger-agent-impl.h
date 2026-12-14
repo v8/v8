@@ -182,6 +182,7 @@ class V8DebuggerAgentImpl : public protocol::Debugger::Backend {
           positions) override;
 
   bool enabled() const { return m_enableState == kEnabled; }
+  void setAsyncCallStackDepthImpl(int depth);
 
   void setBreakpointFor(v8::Local<v8::Function> function,
                         v8::Local<v8::String> condition,

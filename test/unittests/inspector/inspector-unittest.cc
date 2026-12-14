@@ -28,6 +28,8 @@
 #include "src/inspector/v8-inspector-session-impl.h"
 #include "src/inspector/v8-regex.h"
 #include "src/inspector/v8-runtime-agent-impl.h"
+#include "src/profiler/allocation-tracker.h"
+#include "src/profiler/heap-profiler.h"
 #include "test/common/flag-utils.h"
 #include "test/unittests/heap/heap-utils.h"
 #include "test/unittests/test-utils.h"
@@ -2781,6 +2783,189 @@ TEST_F(InspectorTest, ConsoleCallbacksAfterInspectorDestruction) {
       "stashedQueryObjects(new Proxy(function() {}, { get() { "
       "teardownInspector(); return {}; } }))");
   EXPECT_EQ(nullptr, inspector.get());
+}
+
+TEST_F(InspectorTest, NoUAFOnInspectorTeardownWithAsyncCallStackDepth) {
+  v8::Isolate* isolate = v8_isolate();
+  v8::HandleScope handle_scope(isolate);
+  v8::Local<v8::Context> context = v8_context();
+
+  class TrackingClient : public v8_inspector::V8InspectorClient {
+   public:
+    void maxAsyncCallStackDepthChanged(int depth) override {
+      last_depth_ = depth;
+      if (on_depth_changed_) on_depth_changed_(depth);
+    }
+    void endEnsureAllContextsInGroup(int) override {
+      ++end_ensure_contexts_count_;
+    }
+    int last_depth() const { return last_depth_; }
+    int end_ensure_contexts_count() const { return end_ensure_contexts_count_; }
+    void set_on_depth_changed(std::function<void(int)> cb) {
+      on_depth_changed_ = std::move(cb);
+    }
+
+   private:
+    int last_depth_ = 0;
+    int end_ensure_contexts_count_ = 0;
+    std::function<void(int)> on_depth_changed_;
+  };
+
+  TrackingClient client;
+  NoopChannel channel;
+  auto inspector = V8Inspector::create(isolate, &client);
+  inspector->contextCreated(V8ContextInfo(context, 1, StringView()));
+  auto session =
+      inspector->connect(1, &channel, StringView(), V8Inspector::kFullyTrusted);
+
+  // Enable Runtime (without Debugger) and set async call stack depth.
+  session->dispatchProtocolMessage(
+      toStringView(R"({"id":1,"method":"Runtime.enable"})"));
+  session->dispatchProtocolMessage(toStringView(
+      R"({"id":2,"method":"Debugger.setAsyncCallStackDepth","params":{"maxDepth":8}})"));
+  EXPECT_EQ(8, client.last_depth());
+
+  // Re-entering Runtime.disable() during maxAsyncCallStackDepthChanged(0) must
+  // be a no-op (no double endEnsureAllContextsInGroup).
+  bool reentered = false;
+  client.set_on_depth_changed([&](int depth) {
+    if (depth == 0 && !reentered) {
+      reentered = true;
+      session->dispatchProtocolMessage(
+          toStringView(R"({"id":99,"method":"Runtime.disable"})"));
+    }
+  });
+  session->dispatchProtocolMessage(
+      toStringView(R"({"id":3,"method":"Runtime.disable"})"));
+  client.set_on_depth_changed(nullptr);
+  EXPECT_TRUE(reentered);
+  EXPECT_EQ(0, client.last_depth());
+  EXPECT_EQ(1, client.end_ensure_contexts_count());
+
+  // Multi-session max depth tracking via Runtime.setAsyncCallStackDepth:
+  // disabling one session lowers max depth to the remaining session's depth.
+  auto session2 =
+      inspector->connect(1, &channel, StringView(), V8Inspector::kFullyTrusted);
+  session->dispatchProtocolMessage(
+      toStringView(R"({"id":4,"method":"Runtime.enable"})"));
+  session2->dispatchProtocolMessage(
+      toStringView(R"({"id":5,"method":"Runtime.enable"})"));
+  session->dispatchProtocolMessage(toStringView(
+      R"({"id":6,"method":"Runtime.setAsyncCallStackDepth","params":{"maxDepth":8}})"));
+  session2->dispatchProtocolMessage(toStringView(
+      R"({"id":7,"method":"Runtime.setAsyncCallStackDepth","params":{"maxDepth":4}})"));
+  EXPECT_EQ(8, client.last_depth());
+  session->dispatchProtocolMessage(
+      toStringView(R"({"id":8,"method":"Runtime.disable"})"));
+  EXPECT_EQ(4, client.last_depth());
+
+  // Destroying the session re-entrantly inside maxAsyncCallStackDepthChanged(0)
+  // must not use-after-free V8RuntimeAgentImpl.
+  client.set_on_depth_changed([&](int depth) {
+    if (depth == 0) session2.reset();
+  });
+  session2->dispatchProtocolMessage(
+      toStringView(R"({"id":9,"method":"Runtime.disable"})"));
+  client.set_on_depth_changed(nullptr);
+  EXPECT_EQ(nullptr, session2.get());
+  EXPECT_EQ(0, client.last_depth());
+
+  // Re-enable Runtime on session and verify destructor-driven teardown
+  // clears async call stack depth when Runtime is still enabled.
+  session->dispatchProtocolMessage(
+      toStringView(R"({"id":10,"method":"Runtime.enable"})"));
+  session->dispatchProtocolMessage(toStringView(
+      R"({"id":11,"method":"Runtime.setAsyncCallStackDepth","params":{"maxDepth":8}})"));
+  EXPECT_EQ(8, client.last_depth());
+  session.reset();
+  EXPECT_EQ(0, client.last_depth());
+  inspector.reset();
+
+  // Promises and async functions must not dereference freed V8Debugger.
+  RunJS("Promise.resolve(1).then(v => v + 1); (async () => await 1)();");
+  isolate->PerformMicrotaskCheckpoint();
+}
+
+namespace {
+
+unsigned CountAllTrackedAllocations(const AllocationTraceNode* node) {
+  unsigned total = node->allocation_count();
+  for (const AllocationTraceNode* child : node->children()) {
+    total += CountAllTrackedAllocations(child);
+  }
+  return total;
+}
+
+}  // namespace
+
+TEST_F(InspectorTest, HeapProfilerRestartTrackingHeapObjects) {
+  v8::Isolate* isolate = v8_isolate();
+  v8::HandleScope handle_scope(isolate);
+  v8::Local<v8::Context> context = v8_context();
+  Heap* heap = i_isolate()->heap();
+  HeapProfiler* heap_profiler = heap->heap_profiler();
+
+  v8_inspector::V8InspectorClient client;
+  NoopChannel channel;
+  auto inspector = V8Inspector::create(isolate, &client);
+  inspector->contextCreated(V8ContextInfo(context, 1, StringView()));
+  auto session =
+      inspector->connect(1, &channel, StringView(), V8Inspector::kFullyTrusted);
+
+  // Use deterministic C++ API allocations to avoid JS tier-up/flushing noise
+  // under stress variants.
+  auto allocate_ten = [&]() {
+    v8::HandleScope inner(isolate);
+    for (int i = 0; i < 10; ++i) {
+      v8::Object::New(isolate);
+    }
+  };
+  allocate_ten();
+
+  EXPECT_EQ(nullptr, heap_profiler->allocation_tracker());
+  EXPECT_FALSE(heap->has_heap_object_allocation_tracker());
+
+  session->dispatchProtocolMessage(
+      toStringView(R"({"id":1,"method":"HeapProfiler.enable"})"));
+  session->dispatchProtocolMessage(toStringView(
+      R"({"id":2,"method":"HeapProfiler.startTrackingHeapObjects","params":{"trackAllocations":true}})"));
+  AllocationTracker* first_tracker = heap_profiler->allocation_tracker();
+  ASSERT_NE(nullptr, first_tracker);
+  EXPECT_TRUE(heap->has_heap_object_allocation_tracker());
+
+  allocate_ten();
+  unsigned first_count =
+      CountAllTrackedAllocations(first_tracker->trace_tree()->root());
+  EXPECT_EQ(10u, first_count);
+
+  // Restarting allocation tracking while already active must install a fresh
+  // AllocationTracker without hitting DCHECK or double-registering the tracker
+  // (which would double recorded allocation counts to 20 in Release builds).
+  session->dispatchProtocolMessage(toStringView(
+      R"({"id":3,"method":"HeapProfiler.startTrackingHeapObjects","params":{"trackAllocations":true}})"));
+  AllocationTracker* second_tracker = heap_profiler->allocation_tracker();
+  ASSERT_NE(nullptr, second_tracker);
+  EXPECT_TRUE(heap->has_heap_object_allocation_tracker());
+  EXPECT_EQ(0u,
+            CountAllTrackedAllocations(second_tracker->trace_tree()->root()));
+
+  allocate_ten();
+  unsigned second_count =
+      CountAllTrackedAllocations(second_tracker->trace_tree()->root());
+  EXPECT_EQ(first_count, second_count);
+
+  // Restarting with trackAllocations: false must tear down allocation_tracker_
+  // and unregister HeapProfiler from Heap::allocation_trackers_.
+  session->dispatchProtocolMessage(toStringView(
+      R"({"id":4,"method":"HeapProfiler.startTrackingHeapObjects","params":{"trackAllocations":false}})"));
+  EXPECT_EQ(nullptr, heap_profiler->allocation_tracker());
+  EXPECT_FALSE(heap->has_heap_object_allocation_tracker());
+
+  allocate_ten();
+  session->dispatchProtocolMessage(toStringView(
+      R"({"id":5,"method":"HeapProfiler.stopTrackingHeapObjects","params":{"reportProgress":false}})"));
+  EXPECT_EQ(nullptr, heap_profiler->allocation_tracker());
+  EXPECT_FALSE(heap->has_heap_object_allocation_tracker());
 }
 }  // namespace internal
 }  // namespace v8

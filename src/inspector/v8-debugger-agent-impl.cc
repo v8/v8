@@ -1835,9 +1835,13 @@ Response V8DebuggerAgentImpl::setAsyncCallStackDepth(int depth) {
   if (!enabled() && !m_session->runtimeAgent()->enabled()) {
     return Response::ServerError(kDebuggerNotEnabled);
   }
+  setAsyncCallStackDepthImpl(depth);
+  return Response::Success();
+}
+
+void V8DebuggerAgentImpl::setAsyncCallStackDepthImpl(int depth) {
   m_state->setInteger(DebuggerAgentState::asyncCallStackDepth, depth);
   m_debugger->setAsyncCallStackDepth(this, depth);
-  return Response::Success();
 }
 
 Response V8DebuggerAgentImpl::setBlackboxPatterns(

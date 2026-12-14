@@ -262,10 +262,18 @@ void HeapProfiler::StartHeapObjectsTracking(bool track_allocations) {
   }
   is_tracking_object_moves_ = true;
   heap()->isolate()->UpdateLogObjectRelocation();
-  DCHECK(!allocation_tracker_);
   if (track_allocations) {
+    if (allocation_tracker_) {
+      allocation_tracker_.reset();
+      MaybeClearStringsStorage();
+    } else {
+      heap()->AddHeapObjectAllocationTracker(this);
+    }
     allocation_tracker_.reset(new AllocationTracker(ids_.get(), names_.get()));
-    heap()->AddHeapObjectAllocationTracker(this);
+  } else if (allocation_tracker_) {
+    allocation_tracker_.reset();
+    MaybeClearStringsStorage();
+    heap()->RemoveHeapObjectAllocationTracker(this);
   }
 }
 
