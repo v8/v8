@@ -928,17 +928,10 @@ Tribool ValueNode::IsHole(RootIndex hole_index) const {
     return UnwrapAliases()->IsHole(hole_index);
   }
   if (const Phi* phi = TryCast<Phi>()) {
-    if (!phi->is_loop_phi() && !phi->is_exception_phi()) {
-      bool can_be_the_hole = false;
-      for (ConstInput input : phi->inputs()) {
-        if (input.node()->IsHole(hole_index) != Tribool::kFalse) {
-          can_be_the_hole = true;
-          break;
-        }
-      }
-      if (!can_be_the_hole) {
-        return Tribool::kFalse;
-      }
+    // Holes are tagged and have NodeType::kOtherHeapObject.
+    if (!phi->is_tagged() ||
+        !NodeTypeCanBe(phi->type(), NodeType::kOtherHeapObject)) {
+      return Tribool::kFalse;
     }
   }
   return Tribool::kMaybe;
