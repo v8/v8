@@ -2627,9 +2627,7 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
     case kAtomicExchangeWithWriteBarrier: {
       if constexpr (COMPRESS_POINTERS_BOOL) {
         ASSEMBLE_ATOMIC_EXCHANGE_INTEGER(Ll, Sc);
-        __ ZeroExtendWord(i.OutputRegister(), i.OutputRegister());
-        __ Or(i.OutputRegister(), i.OutputRegister(),
-              kPtrComprCageBaseRegister);
+        __ DecompressTagged(i.OutputRegister(), i.OutputRegister());
       } else {
         ASSEMBLE_ATOMIC_EXCHANGE_INTEGER(Lld, Scd);
       }

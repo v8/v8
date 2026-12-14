@@ -8095,6 +8095,15 @@ void MacroAssembler::DecompressTagged(const Register& destination,
 void MacroAssembler::DecompressTagged(const Register& destination,
                                       const Register& source) {
   ASM_CODE_COMMENT(this);
+  if (CpuFeatures::IsSupported(ZBA)) {
+    // The low 32 bits of the cage base are zero, so adding the zero-extended
+    // value to it is the same as or-ing it in.
+#ifdef V8_COMPRESS_POINTERS
+    static_assert(kPtrComprCageBaseAlignment == size_t{4} * GB);
+#endif
+    adduw(destination, source, kPtrComprCageBaseRegister);
+    return;
+  }
   ZeroExtendWord(destination, source);
   Or(destination, kPtrComprCageBaseRegister, destination);
 }

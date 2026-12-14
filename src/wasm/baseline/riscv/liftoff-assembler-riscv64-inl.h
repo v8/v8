@@ -1056,8 +1056,7 @@ void LiftoffAssembler::AtomicExchangeTaggedPointer(
     if (trapping_load_pc) *trapping_load_pc = pc_offset();
     if constexpr (COMPRESS_POINTERS_BOOL) {
       amoswap_w(true, true, result.gp(), actual_addr, value.gp());
-      ZeroExtendWord(result.gp(), result.gp());
-      Or(result.gp(), result.gp(), kPtrComprCageBaseRegister);
+      DecompressTagged(result.gp(), result.gp());
     } else {
       amoswap_d(true, true, result.gp(), actual_addr, value.gp());
     }
