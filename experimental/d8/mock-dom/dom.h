@@ -551,8 +551,9 @@ class Element : public ContainerNode {
   void SetAttribute(Isolate* isolate, const AtomicString& name,
                     const AtomicString& value);
   void RemoveAttribute(Isolate* isolate, const AtomicString& name);
-  // Parser fast path: no reactions, no mutation records.
-  void ParserSetAttribute(const AtomicString& name, const AtomicString& value);
+  // Parser/clone fast path: adds without reactions or mutation records,
+  // ignoring duplicate attribute names (first attribute wins per HTML).
+  void ParserAddAttribute(const AtomicString& name, const AtomicString& value);
   // Name normalisation for the non-NS attribute API on HTML elements.
   AtomicString NormalizeAttributeName(Isolate* isolate,
                                       Local<v8::String> name) const;
@@ -587,7 +588,7 @@ class Element : public ContainerNode {
 
   String InnerHTML() const;
   String OuterHTML() const;
-  void SetInnerHTML(Isolate* isolate, const String& html);
+  void SetInnerHTML(Isolate* isolate, std::string_view html);
 
   // Must be called when state that selectors can test changes without an
   // attribute changing (checkedness, focus, custom element state...).

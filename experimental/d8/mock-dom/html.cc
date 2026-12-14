@@ -7,7 +7,10 @@
 #include <cstdio>
 #include <set>
 
+#include "absl/container/flat_hash_map.h"
 #include "src/base/logging.h"
+#include "src/base/small-vector.h"
+#include "src/base/vector.h"
 
 namespace v8 {
 namespace mock_dom {
@@ -106,6 +109,41 @@ const char* const kSpecialElements[] = {
 // reopened inside.
 const char* const kFormattingScopes[] = {
     "applet", "object", "marquee", "template", "td", "th", "caption"};
+
+const char* const kHeadContent[] = {
+    "meta", "link",     "title",    "script",   "style",
+    "base", "noscript", "template", "noframes", "bgsound"};
+
+enum TagFlag : uint8_t {
+  kTagVoid = 1 << 0,
+  kTagRawText = 1 << 1,
+  kTagClosesP = 1 << 2,
+  kTagFormatting = 1 << 3,
+  kTagNoReconstruct = 1 << 4,
+  kTagSpecial = 1 << 5,
+  kTagFormattingScope = 1 << 6,
+  kTagHeadContent = 1 << 7,
+};
+
+uint8_t HtmlTagFlags(std::string_view name) {
+  static const auto* map = [] {
+    auto* m = new absl::flat_hash_map<std::string_view, uint8_t>();
+    auto add = [&](auto& table, TagFlag flag) {
+      for (const char* entry : table) (*m)[entry] |= flag;
+    };
+    add(kVoidElements, kTagVoid);
+    add(kRawTextElements, kTagRawText);
+    add(kClosesP, kTagClosesP);
+    add(kFormattingElements, kTagFormatting);
+    add(kNoReconstruct, kTagNoReconstruct);
+    add(kSpecialElements, kTagSpecial);
+    add(kFormattingScopes, kTagFormattingScope);
+    add(kHeadContent, kTagHeadContent);
+    return m;
+  }();
+  auto it = map->find(name);
+  return it != map->end() ? it->second : 0;
+}
 
 struct CaseAdjustment {
   const char* lower;
@@ -214,19 +252,78 @@ const CaseAdjustment kSVGAttributeAdjustments[] = {
 };
 
 template <size_t N>
-bool Contains(const char* const (&table)[N], std::string_view name) {
-  for (const char* entry : table) {
+bool Contains(const std::string_view (&table)[N], std::string_view name) {
+  for (std::string_view entry : table) {
     if (name == entry) return true;
   }
   return false;
 }
 
-template <size_t N>
-std::string Adjust(const CaseAdjustment (&table)[N], const std::string& name) {
-  for (const CaseAdjustment& entry : table) {
-    if (name == entry.lower) return entry.adjusted;
+std::string_view AdjustSVGTag(std::string_view name) {
+  static const auto* map = [] {
+    auto* m = new absl::flat_hash_map<std::string_view, std::string_view>();
+    for (const CaseAdjustment& entry : kSVGTagAdjustments) {
+      m->emplace(entry.lower, entry.adjusted);
+    }
+    return m;
+  }();
+  auto it = map->find(name);
+  return it != map->end() ? it->second : name;
+}
+
+std::string_view AdjustSVGAttribute(std::string_view name) {
+  static const auto* map = [] {
+    auto* m = new absl::flat_hash_map<std::string_view, std::string_view>();
+    for (const CaseAdjustment& entry : kSVGAttributeAdjustments) {
+      m->emplace(entry.lower, entry.adjusted);
+    }
+    return m;
+  }();
+  auto it = map->find(name);
+  return it != map->end() ? it->second : name;
+}
+
+const absl::flat_hash_map<std::string_view, uint32_t>& EntityMap() {
+  static const auto* map = [] {
+    auto* m = new absl::flat_hash_map<std::string_view, uint32_t>();
+    m->reserve(std::size(kEntities));
+    for (const NamedEntity& entity : kEntities) {
+      m->emplace(entity.name, entity.code_point);
+    }
+    return m;
+  }();
+  return *map;
+}
+
+std::string_view AsciiLowerView(std::string_view s, std::string* scratch) {
+  for (char c : s) {
+    if (c >= 'A' && c <= 'Z') {
+      scratch->resize(s.size());
+      for (size_t i = 0; i < s.size(); ++i) {
+        (*scratch)[i] = ToAsciiLower(s[i]);
+      }
+      return *scratch;
+    }
   }
-  return name;
+  return s;
+}
+
+// Interns short pure-whitespace text nodes (up to 64 bytes) to deduplicate
+// repeated HTML indentation/newlines without filling the global atom table with
+// long strings. IsHtmlSpace() guarantees 8-bit ASCII so AtomicString(text)
+// skips UTF-8 decoding.
+String MakeTextString(std::string_view text) {
+  if (text.size() <= 64) {
+    bool all_space = true;
+    for (char c : text) {
+      if (!IsHtmlSpace(c)) {
+        all_space = false;
+        break;
+      }
+    }
+    if (all_space) return AtomicString(text);
+  }
+  return String::FromUtf8(text);
 }
 
 bool IsAsciiAlpha(char c) {
@@ -234,16 +331,15 @@ bool IsAsciiAlpha(char c) {
 }
 bool IsAsciiAlnum(char c) { return IsAsciiAlpha(c) || (c >= '0' && c <= '9'); }
 
-// Decodes character references in |text|.
-std::string DecodeEntities(std::string_view text) {
-  if (text.find('&') == std::string_view::npos) return std::string(text);
-  std::string out;
-  out.reserve(text.size());
+// Decodes character references in |text| into |*out|, reusing its buffer.
+void DecodeEntitiesInto(std::string_view text, std::string* out) {
+  out->clear();
+  out->reserve(text.size());
   size_t i = 0;
   while (i < text.size()) {
     char c = text[i];
     if (c != '&') {
-      out.push_back(c);
+      out->push_back(c);
       ++i;
       continue;
     }
@@ -272,7 +368,7 @@ std::string DecodeEntities(std::string_view text) {
       if (any) {
         if (p < text.size() && text[p] == ';') ++p;
         if (code_point == 0 || code_point > 0x10FFFF) code_point = 0xFFFD;
-        AppendUtf8(&out, code_point);
+        AppendUtf8(out, code_point);
         i = p;
         continue;
       }
@@ -283,17 +379,17 @@ std::string DecodeEntities(std::string_view text) {
       bool terminated = p < text.size() && text[p] == ';';
       bool matched = false;
       if (!name.empty()) {
-        for (const NamedEntity& entity : kEntities) {
-          if (name == entity.name) {
-            // The legacy entities are recognised without a semicolon too.
-            bool legacy = name == "amp" || name == "lt" || name == "gt" ||
-                          name == "quot" || name == "nbsp" || name == "copy" ||
-                          name == "reg";
-            if (!terminated && !legacy) break;
-            AppendUtf8(&out, entity.code_point);
+        const auto& entities = EntityMap();
+        auto it = entities.find(name);
+        if (it != entities.end()) {
+          // The legacy entities are recognised without a semicolon too.
+          bool legacy = name == "amp" || name == "lt" || name == "gt" ||
+                        name == "quot" || name == "nbsp" || name == "copy" ||
+                        name == "reg";
+          if (terminated || legacy) {
+            AppendUtf8(out, it->second);
             i = terminated ? p + 1 : p;
             matched = true;
-            break;
           }
         }
         if (!matched && terminated) {
@@ -309,10 +405,16 @@ std::string DecodeEntities(std::string_view text) {
       }
       if (matched) continue;
     }
-    out.push_back('&');
+    out->push_back('&');
     ++i;
   }
-  return out;
+}
+
+std::string_view DecodeEntitiesView(std::string_view text,
+                                    std::string* scratch) {
+  if (text.find('&') == std::string_view::npos) return text;
+  DecodeEntitiesInto(text, scratch);
+  return *scratch;
 }
 
 // --- Parser ------------------------------------------------------------------
@@ -393,7 +495,7 @@ class HTMLParser {
         std::string_view name = html_.substr(i + 2, end - (i + 2));
         size_t space = name.find_first_of(" \t\n\r\f/");
         if (space != std::string_view::npos) name = name.substr(0, space);
-        EndTag(AsciiLower(name));
+        EndTag(AsciiLowerView(name, &tag_lower_scratch_));
         i = end == n ? n : end + 1;
         continue;
       }
@@ -421,9 +523,17 @@ class HTMLParser {
 
  private:
   struct ParsedAttribute {
-    std::string name;
-    std::string value;
+    std::string_view name;
+    std::string_view value;
+    // If >= 0, index into |attr_storage_| holding the decoded value.
+    int value_storage = -1;
   };
+
+  std::string_view AttributeValueOf(const ParsedAttribute& attr) const {
+    return attr.value_storage >= 0
+               ? std::string_view(attr_storage_[attr.value_storage])
+               : attr.value;
+  }
 
   ContainerNode* InsertionTarget() {
     if (stack_.empty()) return root_;
@@ -474,6 +584,7 @@ class HTMLParser {
     EnsureBody();
     in_body_ = true;
     stack_.clear();
+    maybe_has_p_ = false;
     stack_.push_back(body_element_);
   }
 
@@ -483,10 +594,11 @@ class HTMLParser {
       if (StripHtmlSpace(raw).empty()) return;
       SwitchToBody();
     }
-    std::string text = decode ? DecodeEntities(raw) : std::string(raw);
+    std::string_view text =
+        decode ? DecodeEntitiesView(raw, &text_scratch_) : raw;
     if (drop_leading_newline_) {
       drop_leading_newline_ = false;
-      if (!text.empty() && text[0] == '\n') text.erase(0, 1);
+      if (!text.empty() && text[0] == '\n') text.remove_prefix(1);
       if (text.empty()) return;
     }
     ReconstructFormatting();
@@ -495,17 +607,26 @@ class HTMLParser {
     Node* last = target->last();
     if (last && last->IsText() && last == last_text_) {
       CharacterData* existing = static_cast<CharacterData*>(last);
-      pending_text_ += text;
+      if (!has_pending_text_) {
+        pending_text_ = existing->data().ToUtf8();
+        has_pending_text_ = true;
+      }
+      pending_text_.append(text);
       existing->SetData(isolate_, String::FromUtf8(pending_text_));
       return;
     }
-    pending_text_ = text;
-    last_text_ = document_->CreateTextNode(isolate_, String::FromUtf8(text));
+    has_pending_text_ = false;
+    last_text_ = document_->CreateTextNode(isolate_, MakeTextString(text));
     target->ParserAppendChild(isolate_, last_text_);
   }
 
-  void Comment(std::string_view data) {
+  void ResetLastText() {
     last_text_ = nullptr;
+    has_pending_text_ = false;
+  }
+
+  void Comment(std::string_view data) {
+    ResetLastText();
     Node* comment = document_->CreateComment(isolate_, String::FromUtf8(data));
     if (document_mode_ && !html_element_) {
       document_->ParserAppendChild(isolate_, comment);
@@ -532,7 +653,8 @@ class HTMLParser {
       for (size_t i = stack_.size(); i-- > index;) {
         Element* element = stack_[i];
         if (!element->IsHTML() || !element->local_name().is_8bit() ||
-            !Contains(kFormattingScopes, element->local_name().view8())) {
+            !(HtmlTagFlags(element->local_name().view8()) &
+              kTagFormattingScope)) {
           continue;
         }
         // Leaving the scope forgets the formatting elements opened in it.
@@ -544,12 +666,14 @@ class HTMLParser {
       }
     }
     stack_.resize(index);
+    if (index == 0) maybe_has_p_ = false;
   }
 
   // Pops the stack down to and including the nearest open element named
   // |name|, stopping at any element in |boundaries|.
   template <size_t N>
-  void CloseElement(std::string_view name, const char* const (&boundaries)[N]) {
+  void CloseElement(std::string_view name,
+                    const std::string_view (&boundaries)[N]) {
     for (size_t i = stack_.size(); i-- > 0;) {
       Element* element = stack_[i];
       if (!element->IsHTML()) return;
@@ -564,20 +688,21 @@ class HTMLParser {
     }
   }
 
-  void ApplyImpliedEndTags(const std::string& name) {
-    static const char* const kPBoundaries[] = {
+  void ApplyImpliedEndTags(std::string_view name, uint8_t flags) {
+    static constexpr std::string_view kPBoundaries[] = {
         "table",    "td",      "th",      "button", "html",  "body",
         "template", "caption", "marquee", "object", "applet"};
-    static const char* const kListBoundaries[] = {"ul", "ol", "table",
-                                                  "template", "body"};
-    static const char* const kDlBoundaries[] = {"dl", "table", "template",
-                                                "body"};
-    static const char* const kSelectBoundaries[] = {"select", "template",
-                                                    "body"};
-    static const char* const kTableBoundaries[] = {"table", "template", "body"};
-    static const char* const kRowBoundaries[] = {"tr", "table", "template",
-                                                 "body"};
-    if (Contains(kClosesP, name)) CloseElement("p", kPBoundaries);
+    static constexpr std::string_view kListBoundaries[] = {"ul", "ol", "table",
+                                                           "template", "body"};
+    static constexpr std::string_view kDlBoundaries[] = {"dl", "table",
+                                                         "template", "body"};
+    static constexpr std::string_view kSelectBoundaries[] = {
+        "select", "template", "body"};
+    static constexpr std::string_view kTableBoundaries[] = {"table", "template",
+                                                            "body"};
+    static constexpr std::string_view kRowBoundaries[] = {"tr", "table",
+                                                          "template", "body"};
+    if ((flags & kTagClosesP) && maybe_has_p_) CloseElement("p", kPBoundaries);
     if (name == "li") {
       CloseElement("li", kListBoundaries);
     } else if (name == "dd" || name == "dt") {
@@ -606,13 +731,12 @@ class HTMLParser {
   }
 
   void MergeAttributes(Element* element,
-                       const std::vector<ParsedAttribute>& attributes) {
+                       base::Vector<const ParsedAttribute> attributes) {
     for (const ParsedAttribute& attribute : attributes) {
-      AtomicString name = AtomicString::FromUtf8(attribute.name);
-      if (!element->HasAttribute(name)) {
-        element->ParserSetAttribute(name,
-                                    AtomicString::FromUtf8(attribute.value));
-      }
+      AtomicString name = AtomicString::FromUtf8(
+          AsciiLowerView(attribute.name, &attr_name_scratch_));
+      element->ParserAddAttribute(
+          name, AtomicString::FromUtf8(AttributeValueOf(attribute)));
     }
   }
 
@@ -626,9 +750,11 @@ class HTMLParser {
            html_[i] != '/') {
       ++i;
     }
-    std::string name = AsciiLower(html_.substr(name_start, i - name_start));
+    std::string_view name = AsciiLowerView(
+        html_.substr(name_start, i - name_start), &tag_lower_scratch_);
 
-    std::vector<ParsedAttribute> attributes;
+    parsed_attributes_.clear();
+    attr_storage_.clear();
     bool self_closing = false;
     while (i < n) {
       while (i < n && (IsHtmlSpace(html_[i]) || html_[i] == '/')) {
@@ -644,29 +770,36 @@ class HTMLParser {
         ++i;
       }
       ParsedAttribute attribute;
-      attribute.name = std::string(html_.substr(attr_start, i - attr_start));
+      attribute.name = html_.substr(attr_start, i - attr_start);
       while (i < n && IsHtmlSpace(html_[i])) ++i;
       if (i < n && html_[i] == '=') {
         ++i;
         while (i < n && IsHtmlSpace(html_[i])) ++i;
+        std::string_view raw_value;
         if (i < n && (html_[i] == '"' || html_[i] == '\'')) {
           char quote = html_[i++];
           size_t end = html_.find(quote, i);
           if (end == std::string_view::npos) end = n;
-          attribute.value = DecodeEntities(html_.substr(i, end - i));
+          raw_value = html_.substr(i, end - i);
           i = end == n ? n : end + 1;
         } else {
           size_t value_start = i;
           while (i < n && !IsHtmlSpace(html_[i]) && html_[i] != '>') ++i;
-          attribute.value =
-              DecodeEntities(html_.substr(value_start, i - value_start));
+          raw_value = html_.substr(value_start, i - value_start);
+        }
+        if (raw_value.find('&') != std::string_view::npos) {
+          attribute.value_storage = static_cast<int>(attr_storage_.size());
+          attr_storage_.emplace_back();
+          DecodeEntitiesInto(raw_value, &attr_storage_.back());
+        } else {
+          attribute.value = raw_value;
         }
       }
-      if (!attribute.name.empty()) attributes.push_back(std::move(attribute));
+      if (!attribute.name.empty()) parsed_attributes_.push_back(attribute);
     }
     if (i < n) ++i;  // '>'
 
-    last_text_ = nullptr;
+    ResetLastText();
     Namespace ns = CurrentNamespace();
     if (ns == Namespace::kHTML) {
       if (name == "svg") {
@@ -676,32 +809,31 @@ class HTMLParser {
       }
     }
 
+    const uint8_t tag_flags = ns == Namespace::kHTML ? HtmlTagFlags(name) : 0;
+
     if (ns == Namespace::kHTML && document_mode_) {
       if (name == "html") {
         EnsureHtml();
-        MergeAttributes(html_element_, attributes);
+        MergeAttributes(html_element_, base::VectorOf(parsed_attributes_));
         return i;
       }
       if (name == "head") {
         if (!in_body_ && !head_element_) {
           EnsureHead();
-          MergeAttributes(head_element_, attributes);
+          MergeAttributes(head_element_, base::VectorOf(parsed_attributes_));
           stack_.clear();
+          maybe_has_p_ = false;
           stack_.push_back(head_element_);
         }
         return i;
       }
       if (name == "body") {
-        bool created = !body_element_;
         if (!in_body_) SwitchToBody();
-        if (created || true) MergeAttributes(body_element_, attributes);
+        MergeAttributes(body_element_, base::VectorOf(parsed_attributes_));
         return i;
       }
       if (InDocumentPreamble()) {
-        static const char* const kHeadContent[] = {
-            "meta", "link",     "title",    "script",   "style",
-            "base", "noscript", "template", "noframes", "bgsound"};
-        if (Contains(kHeadContent, name) && !after_head_) {
+        if ((tag_flags & kTagHeadContent) && !after_head_) {
           EnsureHead();
           if (stack_.empty()) stack_.push_back(head_element_);
         } else {
@@ -714,12 +846,12 @@ class HTMLParser {
       return i;
     }
 
-    const bool formatting =
-        ns == Namespace::kHTML && Contains(kFormattingElements, name);
+    const bool formatting = (tag_flags & kTagFormatting) != 0;
     if (ns == Namespace::kHTML) {
-      ApplyImpliedEndTags(name);
+      ApplyImpliedEndTags(name, tag_flags);
       // A second <a> (or <nobr>) closes the one that is still open.
-      if ((name == "a" || name == "nobr") && FindFormatting(name) >= 0) {
+      if ((name == "a" || name == "nobr") && !formatting_.empty() &&
+          FindFormatting(name) >= 0) {
         AdoptionAgency(name);
         int stale = FindFormatting(name);
         if (stale >= 0) {
@@ -729,8 +861,8 @@ class HTMLParser {
           if (it != stack_.end()) stack_.erase(it);
         }
       }
-      if (!formatting_.empty() && !Contains(kClosesP, name) &&
-          !Contains(kNoReconstruct, name)) {
+      if (!formatting_.empty() &&
+          !(tag_flags & (kTagClosesP | kTagNoReconstruct))) {
         ReconstructFormatting();
       }
       // Rows and cells written without their <tbody> or <tr> get one.
@@ -743,20 +875,19 @@ class HTMLParser {
       }
     }
 
-    std::string local_name = name;
-    if (ns == Namespace::kSVG) local_name = Adjust(kSVGTagAdjustments, name);
+    std::string_view local_name =
+        ns == Namespace::kSVG ? AdjustSVGTag(name) : name;
     Element* element = document_->CreateElement(
         isolate_, ns, AtomicString::FromUtf8(local_name));
-    for (const ParsedAttribute& attribute : attributes) {
-      std::string attribute_name = AsciiLower(attribute.name);
+    for (const ParsedAttribute& attribute : parsed_attributes_) {
+      std::string_view attribute_name =
+          AsciiLowerView(attribute.name, &attr_name_scratch_);
       if (ns == Namespace::kSVG) {
-        attribute_name = Adjust(kSVGAttributeAdjustments, attribute_name);
+        attribute_name = AdjustSVGAttribute(attribute_name);
       }
-      AtomicString atom = AtomicString::FromUtf8(attribute_name);
-      if (!element->HasAttribute(atom)) {
-        element->ParserSetAttribute(atom,
-                                    AtomicString::FromUtf8(attribute.value));
-      }
+      element->ParserAddAttribute(
+          AtomicString::FromUtf8(attribute_name),
+          AtomicString::FromUtf8(AttributeValueOf(attribute)));
     }
     InsertionTarget()->ParserAppendChild(isolate_, element);
 
@@ -764,9 +895,9 @@ class HTMLParser {
       if (!self_closing) stack_.push_back(element);
       return i;
     }
-    if (Contains(kVoidElements, name)) return i;
+    if (tag_flags & kTagVoid) return i;
 
-    bool raw_text = Contains(kRawTextElements, name);
+    bool raw_text = (tag_flags & kTagRawText) != 0;
     bool rcdata = name == "textarea" || name == "title";
     if (raw_text || rcdata) {
       // The content runs to the matching end tag and contains no markup.
@@ -788,8 +919,8 @@ class HTMLParser {
         content.remove_prefix(1);
       }
       if (!content.empty()) {
-        std::string text =
-            rcdata ? DecodeEntities(content) : std::string(content);
+        std::string_view text =
+            rcdata ? DecodeEntitiesView(content, &text_scratch_) : content;
         element->ParserAppendChild(
             isolate_,
             document_->CreateTextNode(isolate_, String::FromUtf8(text)));
@@ -800,22 +931,24 @@ class HTMLParser {
     }
 
     stack_.push_back(element);
+    if (name == "p") maybe_has_p_ = true;
     if (formatting) {
       formatting_.push_back(element);
-    } else if (Contains(kFormattingScopes, name)) {
+    } else if (tag_flags & kTagFormattingScope) {
       formatting_.push_back(nullptr);
     }
     if (name == "pre" || name == "listing") drop_leading_newline_ = true;
     return i;
   }
 
-  void EndTag(const std::string& name) {
-    last_text_ = nullptr;
+  void EndTag(std::string_view name) {
+    ResetLastText();
     drop_leading_newline_ = false;
     if (document_mode_) {
       if (name == "head") {
         if (!in_body_) {
           stack_.clear();
+          maybe_has_p_ = false;
           after_head_ = true;
         }
         return;
@@ -823,7 +956,7 @@ class HTMLParser {
       if (name == "body" || name == "html") return;
     }
     if (!formatting_.empty()) {
-      if (Contains(kFormattingElements, name)) {
+      if (HtmlTagFlags(name) & kTagFormatting) {
         if (AdoptionAgency(name)) return;
       }
     }
@@ -878,7 +1011,7 @@ class HTMLParser {
   static bool IsSpecial(Element* element) {
     if (!element->IsHTML()) return true;
     const AtomicString& name = element->local_name();
-    return name.is_8bit() && Contains(kSpecialElements, name.view8());
+    return name.is_8bit() && (HtmlTagFlags(name.view8()) & kTagSpecial) != 0;
   }
 
   // Index of the last formatting element named |name| in the current scope,
@@ -912,7 +1045,7 @@ class HTMLParser {
       stack_.push_back(clone);
       formatting_[i] = clone;
     }
-    last_text_ = nullptr;
+    ResetLastText();
   }
 
   // The "adoption agency algorithm" for an end tag (or implied end) of the
@@ -992,7 +1125,7 @@ class HTMLParser {
       stack_.erase(std::find(stack_.begin(), stack_.end(), formatting_element));
       auto block = std::find(stack_.begin(), stack_.end(), furthest_block);
       stack_.insert(block + 1, replacement);
-      last_text_ = nullptr;
+      ResetLastText();
     }
     return true;
   }
@@ -1019,8 +1152,23 @@ class HTMLParser {
   bool in_body_ = false;
   bool after_head_ = false;
   bool drop_leading_newline_ = false;
+  // Conservative flag that is true whenever an HTML <p> may be on |stack_|,
+  // allowing ApplyImpliedEndTags() to skip stack scans when false.
+  bool maybe_has_p_ = false;
+  bool has_pending_text_ = false;
   Node* last_text_ = nullptr;
   std::string pending_text_;
+  // Scratch buffers backing views returned by AsciiLowerView() and
+  // DecodeEntitiesView(). Each has a disjoint lifetime (tag name, attribute
+  // name, text run) and must not be reused while a view into it is live.
+  std::string tag_lower_scratch_;
+  std::string attr_name_scratch_;
+  std::string text_scratch_;
+  // Reused per-tag attribute list; ParsedAttribute::value_storage stores an
+  // index into |attr_storage_| rather than a pointer so vector growth never
+  // dangles.
+  base::SmallVector<ParsedAttribute, 8> parsed_attributes_;
+  base::SmallVector<std::string, 4> attr_storage_;
 };
 
 // --- Serialization -----------------------------------------------------------
@@ -1079,7 +1227,7 @@ void SerializeNode(const Node* node, std::string* out) {
         out->push_back('"');
       }
       out->push_back('>');
-      if (element->IsHTML() && Contains(kVoidElements, name)) return;
+      if (element->IsHTML() && (HtmlTagFlags(name) & kTagVoid)) return;
       SerializeChildren(element, out);
       out->append("</");
       out->append(name);
@@ -1093,7 +1241,7 @@ void SerializeNode(const Node* node, std::string* out) {
       // serialized verbatim.
       const Element* parent = node->parent_element();
       if (parent && parent->IsHTML() && parent->local_name().is_8bit() &&
-          Contains(kRawTextElements, parent->local_name().view8())) {
+          (HtmlTagFlags(parent->local_name().view8()) & kTagRawText)) {
         out->append(text);
       } else {
         EscapeText(text, false, out);
@@ -1146,22 +1294,26 @@ String Element::OuterHTML() const {
   return String::FromUtf8(out);
 }
 
-void Element::SetInnerHTML(Isolate* isolate, const String& html) {
+void Element::SetInnerHTML(Isolate* isolate, std::string_view html) {
   CEReactionsScope reactions(isolate);
   ContainerNode* target = this;
   if (HasTag("template")) target = TemplateContent(isolate);
-  // Parse into a detached fragment first and then swap it in, so the tree is
-  // only notified once, as Blink's replaceChildrenWithFragment does.
-  DocumentFragment* fragment =
-      MakeGarbageCollected<DocumentFragment>(isolate, target->document());
-  std::string utf8 = html.ToUtf8();
-  ParseHTMLFragment(isolate, fragment, this, utf8);
+  DocumentFragment* fragment = nullptr;
+  if (!html.empty()) {
+    // Parse into a detached fragment first and then swap it in, so the tree is
+    // only notified once, as Blink's replaceChildrenWithFragment does.
+    fragment =
+        MakeGarbageCollected<DocumentFragment>(isolate, target->document());
+    ParseHTMLFragment(isolate, fragment, this, html);
+  }
   target->RemoveChildren(isolate);
   // RemoveChildren() is a no-op when <style> has no child nodes, yet an empty
   // <style> may still hold rules added via CSSOM insertRule().
   MarkStyleSheetDirty();
-  ExceptionState exception_state;
-  target->AppendChild(isolate, fragment, &exception_state);
+  if (fragment) {
+    ExceptionState exception_state;
+    target->AppendChild(isolate, fragment, &exception_state);
+  }
 }
 
 }  // namespace mock_dom

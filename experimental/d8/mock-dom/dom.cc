@@ -788,7 +788,7 @@ Node* Node::Clone(Isolate* isolate, Document* document, bool deep) const {
           document->CreateElement(isolate, source->ns(), source->local_name());
       source->SynchronizeAttributes();
       for (const Attribute& attribute : source->attributes()) {
-        element->ParserSetAttribute(attribute.name, attribute.value);
+        element->ParserAddAttribute(attribute.name, attribute.value);
       }
       if (ElementRareData* rare = source->rare_data()) {
         if (rare->has_dirty_value || rare->has_dirty_checked ||
@@ -1379,15 +1379,10 @@ bool Element::HasClass(const AtomicString& name) const {
   return false;
 }
 
-void Element::ParserSetAttribute(const AtomicString& name,
+void Element::ParserAddAttribute(const AtomicString& name,
                                  const AtomicString& value) {
-  for (Attribute& attribute : attributes_) {
-    if (attribute.name == name) {
-      AtomicString old = attribute.value;
-      attribute.value = value;
-      AttributeChanged(nullptr, name, old, value, true);
-      return;
-    }
+  for (const Attribute& attribute : attributes_) {
+    if (attribute.name == name) return;
   }
   attributes_.push_back({name, value});
   AttributeChanged(nullptr, name, AtomicString(), value, true);

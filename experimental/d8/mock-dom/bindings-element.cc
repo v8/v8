@@ -857,8 +857,8 @@ void InstallElementCoreBindings(Isolate* isolate) {
         Return(info, Receiver<Element>(info)->InnerHTML());
       },
       [](const CallbackInfo& info) {
-        String html;
-        if (!ToStringNullAsEmpty(info, info[0], &html)) return;
+        std::string html;
+        if (!info[0]->IsNull() && !ToStdString(info, info[0], &html)) return;
         Receiver<Element>(info)->SetInnerHTML(info.GetIsolate(), html);
       });
   DefineAccessor(
