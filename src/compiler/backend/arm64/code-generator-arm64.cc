@@ -4717,10 +4717,14 @@ void CodeGenerator::PrepareForDeoptimizationExits(
       static_cast<int>(exits->size()) * Deoptimizer::kLazyDeoptExitSize);
 
   // Check which deopt kinds exist in this InstructionStream object, to avoid
-  // emitting jumps to unused entries.
+  // emitting jumps to unused entries. The exits of a kind call its jump, which
+  // therefore runs in their unwinding state.
   bool saw_deopt_kind[kDeoptimizeKindCount] = {false};
+  UnwindingInfoWriter::State unwinding_states[kDeoptimizeKindCount];
   for (auto exit : *exits) {
-    saw_deopt_kind[static_cast<int>(exit->kind())] = true;
+    int kind = static_cast<int>(exit->kind());
+    saw_deopt_kind[kind] = true;
+    unwinding_states[kind] = exit->unwinding_state();
   }
 
   // Emit the jumps to deoptimization entries.
@@ -4730,6 +4734,7 @@ void CodeGenerator::PrepareForDeoptimizationExits(
   for (int i = 0; i < kDeoptimizeKindCount; i++) {
     if (!saw_deopt_kind[i]) continue;
     DeoptimizeKind kind = static_cast<DeoptimizeKind>(i);
+    unwinding_info_writer_.RestoreState(__ pc_offset(), unwinding_states[i]);
     __ bind(&jump_deoptimization_entry_labels_[i]);
     __ LoadEntryFromBuiltin(Deoptimizer::GetDeoptimizationEntry(kind), scratch);
     __ Jump(scratch);

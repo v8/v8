@@ -383,6 +383,8 @@ void CodeGenerator::AssembleCode() {
   if (ools_) {
     masm()->RecordComment("-- Out of line code --");
     for (OutOfLineCode* ool = ools_; ool; ool = ool->next()) {
+      unwinding_info_writer_.RestoreState(masm()->pc_offset(),
+                                          ool->unwinding_state());
       masm()->bind(ool->entry());
       ool->Generate();
       if (ool->exit()->is_bound()) masm()->jmp(ool->exit());
@@ -433,6 +435,8 @@ void CodeGenerator::AssembleCode() {
     for (DeoptimizationExit* exit : deoptimization_exits_) {
       if (exit->emitted()) continue;
       exit->set_deoptimization_id(next_deoptimization_id_++);
+      unwinding_info_writer_.RestoreState(masm()->pc_offset(),
+                                          exit->unwinding_state());
       result_ = AssembleDeoptimizerCall(exit);
       if (result_ != kSuccess) return;
 
@@ -1555,10 +1559,11 @@ DeoptimizationExit* CodeGenerator::BuildTranslation(
       current_source_position_, descriptor->bailout_id(), translation_index,
       pc_offset, entry.kind(), entry.reason(),
 #ifdef DEBUG
-      entry.node_id());
+      entry.node_id(),
 #else   // DEBUG
-      0);
+      0,
 #endif  // DEBUG
+      unwinding_info_writer_.CurrentState());
   if (immediate_args_count != 0) {
     auto immediate_args = zone()->New<ZoneVector<ImmediateOperand*>>(zone());
     InstructionOperandIterator imm_iter(
@@ -1804,7 +1809,10 @@ DeoptimizationExit* CodeGenerator::AddDeoptimizationExit(
 }
 
 OutOfLineCode::OutOfLineCode(CodeGenerator* gen)
-    : frame_(gen->frame()), masm_(gen->masm()), next_(gen->ools_) {
+    : frame_(gen->frame()),
+      masm_(gen->masm()),
+      next_(gen->ools_),
+      unwinding_state_(gen->unwinding_info_writer_.CurrentState()) {
   gen->ools_ = this;
 }
 
