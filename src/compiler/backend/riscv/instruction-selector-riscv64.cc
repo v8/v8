@@ -175,6 +175,38 @@ static InstructionCode GetShxaddCode(int64_t shift) {
   UNREACHABLE();
 }
 
+// The Zba instructions add.uw and sh[123]add.uw zero-extend the low 32 bits of
+// their first operand. If {*node} is a ChangeUint32ToUint64, replaces {*node}
+// with the input of the change and {*opcode}, an Add64 or Sh[123]add with
+// {*node} as its first operand, with its .uw form. This does not require the
+// change to be covered: it does not need to be emitted at all if all of its
+// uses are folded this way.
+static bool TryMatchZeroExtendedOperand(InstructionSelector* selector,
+                                        OpIndex* node,
+                                        InstructionCode* opcode) {
+  if (!CpuFeatures::IsSupported(ZBA)) return false;
+  const Operation& op = selector->Get(*node);
+  if (!op.Is<Opmask::kChangeUint32ToUint64>()) return false;
+  switch (*opcode) {
+    case kRiscvAdd64:
+      *opcode = kRiscvAddUw;
+      break;
+    case kRiscvSh1add:
+      *opcode = kRiscvSh1addUw;
+      break;
+    case kRiscvSh2add:
+      *opcode = kRiscvSh2addUw;
+      break;
+    case kRiscvSh3add:
+      *opcode = kRiscvSh3addUw;
+      break;
+    default:
+      UNREACHABLE();
+  }
+  *node = op.input(0);
+  return true;
+}
+
 // Returns the emitted load/store instruction.
 static Instruction* EmitInstrToFoldImpl(InstructionSelector* selector,
                                         InstructionCode addr_opcode,
@@ -186,6 +218,7 @@ static Instruction* EmitInstrToFoldImpl(InstructionSelector* selector,
   RiscvOperandGenerator g(selector);
 
   InstructionOperand addr_reg = g.TempRegister();
+  TryMatchZeroExtendedOperand(selector, &addr_left_node, &addr_opcode);
 
   selector->Emit(addr_opcode | AddressingModeField::encode(kMode_None),
                  addr_reg, g.UseRegister(addr_left_node), g.UseRegister(base));
@@ -512,7 +545,9 @@ Instruction* EmitLoad(InstructionSelector* selector, OpIndex node,
                           g.UseRegister(base), g.UseImmediate(index));
   } else {
     InstructionOperand addr_reg = g.TempRegister();
-    selector->Emit(kRiscvAdd64 | AddressingModeField::encode(kMode_None),
+    InstructionCode add_opcode = kRiscvAdd64;
+    TryMatchZeroExtendedOperand(selector, &index, &add_opcode);
+    selector->Emit(add_opcode | AddressingModeField::encode(kMode_None),
                    addr_reg, g.UseRegister(index), g.UseRegister(base));
     // Emit desired load opcode, using temp addr_reg.
     return selector->Emit(opcode | AddressingModeField::encode(kMode_MRI),
@@ -827,7 +862,9 @@ void InstructionSelector::VisitStore(OpIndex node) {
          g.UseImmediate(index));
   } else {
     InstructionOperand addr_reg = g.TempRegister();
-    Emit(kRiscvAdd64 | AddressingModeField::encode(kMode_None), addr_reg,
+    InstructionCode add_opcode = kRiscvAdd64;
+    TryMatchZeroExtendedOperand(this, &index, &add_opcode);
+    Emit(add_opcode | AddressingModeField::encode(kMode_None), addr_reg,
          g.UseRegister(index), g.UseRegister(base));
     // Emit desired store opcode, using temp addr_reg.
     Emit(code | AddressingModeField::encode(kMode_MRI), g.NoOutput(),
@@ -1029,10 +1066,12 @@ bool TryEmitShxadd(InstructionSelector* selector, OpIndex add, OpIndex lhs,
       int64_t shift_by = shift_rhs.Cast<ConstantOp>().signed_integral();
       if (base::IsInRange(shift_by, 1, 3)) {
         RiscvOperandGenerator g(selector);
-        selector->Emit(
-            GetShxaddCode(shift_by) | AddressingModeField::encode(kMode_None),
-            g.UseRegister(add), g.UseRegister(shift_op.left()),
-            g.UseRegister(rhs));
+        InstructionCode opcode = GetShxaddCode(shift_by);
+        OpIndex shifted = shift_op.left();
+        TryMatchZeroExtendedOperand(selector, &shifted, &opcode);
+        selector->Emit(opcode | AddressingModeField::encode(kMode_None),
+                       g.UseRegister(add), g.UseRegister(shifted),
+                       g.UseRegister(rhs));
         return true;
       }
     }
@@ -1048,6 +1087,22 @@ void InstructionSelector::VisitInt64Add(OpIndex node) {
   if (TryEmitShxadd(this, node, left, right) ||
       TryEmitShxadd(this, node, right, left)) {
     return;
+  }
+  // Fold a zero-extension of one of the operands into an add.uw, unless the
+  // other operand is an immediate.
+  RiscvOperandGenerator g(this);
+  if (!g.CanBeImmediate(right, kRiscvAdd64) &&
+      !g.CanBeImmediate(left, kRiscvAdd64)) {
+    InstructionCode opcode = kRiscvAdd64;
+    if (!TryMatchZeroExtendedOperand(this, &left, &opcode)) {
+      std::swap(left, right);
+    }
+    if (opcode == kRiscvAddUw ||
+        TryMatchZeroExtendedOperand(this, &left, &opcode)) {
+      Emit(opcode, g.DefineAsRegister(node), g.UseRegister(left),
+           g.UseRegister(right));
+      return;
+    }
   }
   VisitBinop<Int64BinopMatcher>(this, node, kRiscvAdd64, true, kRiscvAdd64);
 }

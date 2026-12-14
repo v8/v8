@@ -391,10 +391,21 @@ namespace compiler {
   V(RiscvSh2add)                       \
   V(RiscvSh3add)
 
+#ifdef V8_TARGET_ARCH_RISCV64
+#define TARGET_ARCH_OPCODE_LIST_ZBA_64(V) \
+  V(RiscvAddUw)                           \
+  V(RiscvSh1addUw)                        \
+  V(RiscvSh2addUw)                        \
+  V(RiscvSh3addUw)
+#else
+#define TARGET_ARCH_OPCODE_LIST_ZBA_64(V)
+#endif
+
 #define TARGET_ARCH_OPCODE_LIST(V)   \
   TARGET_ARCH_OPCODE_LIST_COMMON(V)  \
   TARGET_ARCH_OPCODE_LIST_SPECIAL(V) \
   TARGET_ARCH_OPCODE_LIST_ZBA(V)     \
+  TARGET_ARCH_OPCODE_LIST_ZBA_64(V)  \
   TARGET_ARCH_OPCODE_LIST_ZBB(V)     \
   TARGET_ARCH_OPCODE_LIST_ZBB_32(V)
 

@@ -75,6 +75,12 @@ int InstructionScheduler::GetTargetInstructionFlags(
     case kRiscvSh1add:
     case kRiscvSh2add:
     case kRiscvSh3add:
+#if V8_TARGET_ARCH_RISCV64
+    case kRiscvAddUw:
+    case kRiscvSh1addUw:
+    case kRiscvSh2addUw:
+    case kRiscvSh3addUw:
+#endif
     case kRiscvClz:
     case kRiscvCtz:
     case kRiscvCpop:
@@ -703,7 +709,6 @@ int AdjustBaseAndOffsetLatency() {
 
 int AlignedMemoryLatency() { return AdjustBaseAndOffsetLatency() + 1; }
 
-
 int LoadFloatLatency() {
   return AdjustBaseAndOffsetLatency() + Latency::LOAD_FLOAT;
 }
@@ -1205,6 +1210,12 @@ int InstructionScheduler::GetInstructionLatency(const Instruction* instr) {
     case kRiscvSh1add:
     case kRiscvSh2add:
     case kRiscvSh3add:
+#if V8_TARGET_ARCH_RISCV64
+    case kRiscvAddUw:
+    case kRiscvSh1addUw:
+    case kRiscvSh2addUw:
+    case kRiscvSh3addUw:
+#endif
       return 1;
     case kRiscvClz32:
 #if V8_TARGET_ARCH_RISCV64
@@ -1696,6 +1707,12 @@ ArchInstResource InstructionScheduler::GetInstructionResource(
     case kRiscvSh1add:
     case kRiscvSh2add:
     case kRiscvSh3add:
+#if V8_TARGET_ARCH_RISCV64
+    case kRiscvAddUw:
+    case kRiscvSh1addUw:
+    case kRiscvSh2addUw:
+    case kRiscvSh3addUw:
+#endif
     case kRiscvClz:
     case kRiscvCtz:
     case kRiscvCpop:

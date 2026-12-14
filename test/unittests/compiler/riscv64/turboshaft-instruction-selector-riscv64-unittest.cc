@@ -974,10 +974,87 @@ TEST_F(TurboshaftInstructionSelectorTest,
   EXPECT_EQ(1U, s[1]->OutputCount());
 }
 
+TEST_F(TurboshaftInstructionSelectorTest, Word64AddWithChangeUint32ToUint64) {
+  if (!CpuFeatures::IsSupported(ZBA)) return;
+  {
+    StreamBuilder m(this, MachineType::Int64(), MachineType::Int32(),
+                    MachineType::Int64());
+    m.Return(m.Word64Add(m.Emit(TSUnop::kChangeUint32ToUint64, m.Parameter(0)),
+                         m.Parameter(1)));
+    Stream s = m.Build();
+    ASSERT_EQ(1U, s.size());
+    EXPECT_EQ(kRiscvAddUw, s[0]->arch_opcode());
+    ASSERT_EQ(2U, s[0]->InputCount());
+    EXPECT_EQ(s.ToVreg(m.Parameter(0)), s.ToVreg(s[0]->InputAt(0)));
+    EXPECT_EQ(s.ToVreg(m.Parameter(1)), s.ToVreg(s[0]->InputAt(1)));
+  }
+  {
+    StreamBuilder m(this, MachineType::Int64(), MachineType::Int32(),
+                    MachineType::Int64());
+    m.Return(m.Word64Add(
+        m.Parameter(1), m.Emit(TSUnop::kChangeUint32ToUint64, m.Parameter(0))));
+    Stream s = m.Build();
+    ASSERT_EQ(1U, s.size());
+    EXPECT_EQ(kRiscvAddUw, s[0]->arch_opcode());
+    ASSERT_EQ(2U, s[0]->InputCount());
+    EXPECT_EQ(s.ToVreg(m.Parameter(0)), s.ToVreg(s[0]->InputAt(0)));
+    EXPECT_EQ(s.ToVreg(m.Parameter(1)), s.ToVreg(s[0]->InputAt(1)));
+  }
+  {
+    // The zero-extension is not emitted if all of its uses are folded.
+    StreamBuilder m(this, MachineType::Int64(), MachineType::Int32(),
+                    MachineType::Int64());
+    OpIndex extended = m.Emit(TSUnop::kChangeUint32ToUint64, m.Parameter(0));
+    m.Return(m.Word64Add(m.Word64Add(extended, m.Parameter(1)), extended));
+    Stream s = m.Build();
+    ASSERT_EQ(2U, s.size());
+    EXPECT_EQ(kRiscvAddUw, s[0]->arch_opcode());
+    EXPECT_EQ(kRiscvAddUw, s[1]->arch_opcode());
+  }
+}
+
+TEST_F(TurboshaftInstructionSelectorTest,
+       Word64AddWithShiftedChangeUint32ToUint64) {
+  if (!CpuFeatures::IsSupported(ZBA)) return;
+  static const ArchOpcode kOpcodes[] = {kRiscvSh1addUw, kRiscvSh2addUw,
+                                        kRiscvSh3addUw};
+  for (int shift = 1; shift <= 3; shift++) {
+    StreamBuilder m(this, MachineType::Int64(), MachineType::Int32(),
+                    MachineType::Int64());
+    m.Return(m.Word64Add(
+        m.Emit(TSBinop::kWord64ShiftLeft,
+               m.Emit(TSUnop::kChangeUint32ToUint64, m.Parameter(0)),
+               m.Int32Constant(shift)),
+        m.Parameter(1)));
+    Stream s = m.Build();
+    ASSERT_EQ(1U, s.size());
+    EXPECT_EQ(kOpcodes[shift - 1], s[0]->arch_opcode());
+    ASSERT_EQ(2U, s[0]->InputCount());
+    EXPECT_EQ(s.ToVreg(m.Parameter(0)), s.ToVreg(s[0]->InputAt(0)));
+    EXPECT_EQ(s.ToVreg(m.Parameter(1)), s.ToVreg(s[0]->InputAt(1)));
+  }
+}
+
+TEST_F(TurboshaftInstructionSelectorTest, LoadWithChangeUint32ToUint64Index) {
+  if (!CpuFeatures::IsSupported(ZBA)) return;
+  StreamBuilder m(this, MachineType::Int32(), MachineType::Pointer(),
+                  MachineType::Int32());
+  m.Return(m.Load(MachineType::Int32(), m.Parameter(0),
+                  m.Emit(TSUnop::kChangeUint32ToUint64, m.Parameter(1))));
+  Stream s = m.Build();
+  ASSERT_EQ(2U, s.size());
+  EXPECT_EQ(kRiscvAddUw, s[0]->arch_opcode());
+  ASSERT_EQ(2U, s[0]->InputCount());
+  EXPECT_EQ(s.ToVreg(m.Parameter(1)), s.ToVreg(s[0]->InputAt(0)));
+  EXPECT_EQ(s.ToVreg(m.Parameter(0)), s.ToVreg(s[0]->InputAt(1)));
+  EXPECT_EQ(kRiscvLw, s[1]->arch_opcode());
+}
+
 TEST_F(TurboshaftInstructionSelectorTest,
        ChangeUint32ToUint64AfterLoadMultipleUses) {
   // A Uint32 load with an additional Word32 use cannot be covered by the
-  // zero-extension, so an explicit kRiscvZeroExtendWord must be emitted.
+  // zero-extension, so the value must be zero-extended explicitly, either
+  // with a kRiscvZeroExtendWord or by the kRiscvAddUw that uses it.
   StreamBuilder m(this, MachineType::Uint64(), MachineType::Pointer(),
                   MachineType::Int64());
   OpIndex load = m.Load(MachineType::Uint32(), m.Parameter(0), m.Parameter(1));
@@ -988,7 +1065,8 @@ TEST_F(TurboshaftInstructionSelectorTest,
   Stream s = m.Build();
   bool found_zero_extend = false;
   for (size_t i = 0; i < s.size(); ++i) {
-    if (s[i]->arch_opcode() == kRiscvZeroExtendWord) {
+    if (s[i]->arch_opcode() == kRiscvZeroExtendWord ||
+        s[i]->arch_opcode() == kRiscvAddUw) {
       found_zero_extend = true;
     }
   }
@@ -1031,7 +1109,8 @@ TEST_F(TurboshaftInstructionSelectorTest, ChangeUint32ToUint64AfterPhi) {
   Stream s = m.Build();
   bool found_zero_extend = false;
   for (size_t i = 0; i < s.size(); ++i) {
-    if (s[i]->arch_opcode() == kRiscvZeroExtendWord) {
+    if (s[i]->arch_opcode() == kRiscvZeroExtendWord ||
+        s[i]->arch_opcode() == kRiscvAddUw) {
       found_zero_extend = true;
     }
   }
@@ -1053,7 +1132,8 @@ TEST_F(TurboshaftInstructionSelectorTest, ChangeUint32ToUint64AfterAtomicLoad) {
   bool found_zero_extend = false;
   for (size_t i = 0; i < s.size(); ++i) {
     if (s[i]->arch_opcode() == kAtomicLoadWord32) found_atomic_load = true;
-    if (s[i]->arch_opcode() == kRiscvZeroExtendWord) {
+    if (s[i]->arch_opcode() == kRiscvZeroExtendWord ||
+        s[i]->arch_opcode() == kRiscvAddUw) {
       found_zero_extend = true;
     }
   }
