@@ -891,6 +891,11 @@ DEFINE_INT(function_context_cells_max_size, 2,
            "Max number of context slots allowed in a function context with "
            "context cells")
 
+DEFINE_BOOL(single_assignment_var_is_initializer, true,
+            "treat the only plain assignment to a 'var' without initializer "
+            "like an initializer if it is in the declaring function and not "
+            "in a loop")
+
 DEFINE_BOOL(empty_context_extension_dep, true,
             "Use compilation dependency to avoid dynamic checks for "
             "non-empty context extensions")

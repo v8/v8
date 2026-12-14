@@ -628,6 +628,11 @@ class V8_EXPORT_PRIVATE Scope : public NON_EXPORTED_BASE(ZoneObject) {
   // and including the closure scope of the given scope.
   bool IsOuterScopeUpToClosureScopeOf(Scope* scope) const;
 
+  // Whether {proxy}, located in this scope and resolved to {var}, is the only
+  // plain assignment to a var without initializer in the declaring function.
+  // See --single-assignment-var-is-initializer.
+  bool TryRecordSingleAssignment(VariableProxy* proxy, Variable* var);
+
   // Find the first (non-arrow) function or script scope.  This is where
   // 'this' is bound, and what determines the function kind.
   DeclarationScope* GetReceiverScope();

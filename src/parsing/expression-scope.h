@@ -128,6 +128,11 @@ class ExpressionScope {
     AsExpressionParsingScope()->MarkIdentifierAsAssigned();
   }
 
+  void MarkIdentifierAsSingleAssignmentCandidate() {
+    if (!CanBeExpression()) return;
+    AsExpressionParsingScope()->MarkIdentifierAsSingleAssignmentCandidate();
+  }
+
   void RemoveAsyncKeyword() {
     if (!CanBeExpression()) return;
     AsExpressionParsingScope()->RemoveAsyncKeyword();
@@ -573,7 +578,10 @@ class ExpressionParsingScope : public ExpressionScope<Types> {
                                MessageTemplate::kInvalidDestructuringTarget);
     }
     for (int i = variable_index; i < variable_list_.length(); ++i) {
-      variable_list_.at(i).first->set_is_assigned();
+      VariableProxy* proxy = variable_list_.at(i).first;
+      proxy->set_is_assigned();
+      // Destructuring targets may also have defaults written as assignments.
+      proxy->set_is_single_assignment_candidate(false);
     }
   }
 
@@ -625,6 +633,12 @@ class ExpressionParsingScope : public ExpressionScope<Types> {
     // guaranteed that there's a variable in the list.
     if (variable_list_.length() == 0) return;
     variable_list_.at(variable_list_.length() - 1).first->set_is_assigned();
+  }
+
+  void MarkIdentifierAsSingleAssignmentCandidate() {
+    if (variable_list_.length() == 0) return;
+    variable_list_.at(variable_list_.length() - 1)
+        .first->set_is_single_assignment_candidate(true);
   }
 
   int SetInitializers(int first_variable_index) {

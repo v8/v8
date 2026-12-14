@@ -5034,7 +5034,10 @@ void BytecodeGenerator::BuildVariableLoad(Variable* variable,
         context_reg = execution_context()->reg();
       }
 
-      bool is_immutable = variable->maybe_assigned() == kNotAssigned;
+      // A var can be read before its one initializing write, so an earlier
+      // load of it is not reusable.
+      bool is_immutable = variable->maybe_assigned() == kNotAssigned &&
+                          variable->mode() != VariableMode::kVar;
       Register acc = Register::virtual_accumulator();
       if (is_immutable && IsVariableInRegister(variable, acc)) {
         return;

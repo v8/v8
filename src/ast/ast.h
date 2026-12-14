@@ -1564,6 +1564,15 @@ class VariableProxy final : public Expression {
     bit_field_ = IsAssignedField::update(bit_field_, false);
   }
 
+  // A plain `x = ...` assignment outside of loops. Whether it is the only
+  // assignment to a var without initializer is decided during scope analysis.
+  bool is_single_assignment_candidate() const {
+    return IsSingleAssignmentCandidateField::decode(bit_field_);
+  }
+  void set_is_single_assignment_candidate(bool value) {
+    bit_field_ = IsSingleAssignmentCandidateField::update(bit_field_, value);
+  }
+
   bool is_resolved() const { return IsResolvedField::decode(bit_field_); }
   void set_is_resolved() {
     bit_field_ = IsResolvedField::update(bit_field_, true);
@@ -1647,7 +1656,8 @@ class VariableProxy final : public Expression {
                   IsResolvedField::encode(false) |
                   IsRemovedFromUnresolvedField::encode(false) |
                   IsHomeObjectField::encode(false) |
-                  HoleCheckModeField::encode(HoleCheckMode::kElided);
+                  HoleCheckModeField::encode(HoleCheckMode::kElided) |
+                  IsSingleAssignmentCandidateField::encode(false);
   }
 
   explicit VariableProxy(const VariableProxy* copy_from);
@@ -1658,6 +1668,7 @@ class VariableProxy final : public Expression {
   using IsNewTargetField = IsRemovedFromUnresolvedField::Next<bool, 1>;
   using IsHomeObjectField = IsNewTargetField::Next<bool, 1>;
   using HoleCheckModeField = IsHomeObjectField::Next<HoleCheckMode, 1>;
+  using IsSingleAssignmentCandidateField = HoleCheckModeField::Next<bool, 1>;
 
   union {
     const AstRawString* raw_name_;  // if !is_resolved_

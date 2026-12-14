@@ -167,6 +167,9 @@ VariableProxy::VariableProxy(const VariableProxy* copy_from)
     : Expression(copy_from->position(), kVariableProxy),
       next_unresolved_(nullptr) {
   bit_field_ = copy_from->bit_field_;
+  // Copies are resolved from a scope other than the one containing the
+  // assignment, so the closure check in scope analysis would be unreliable.
+  set_is_single_assignment_candidate(false);
   DCHECK(!copy_from->is_resolved());
   raw_name_ = copy_from->raw_name_;
 }

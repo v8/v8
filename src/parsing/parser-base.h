@@ -3429,6 +3429,10 @@ ParserBase<Impl>::ParseAssignmentExpressionCoverGrammarContinuation(
           MessageTemplate::kInvalidDestructuringTarget);
     }
     expression_scope()->MarkIdentifierAsAssigned();
+    if (V8_UNLIKELY(v8_flags.single_assignment_var_is_initializer) &&
+        op == Token::kAssign && loop_nesting_depth() == 0) {
+      expression_scope()->MarkIdentifierAsSingleAssignmentCandidate();
+    }
   } else if (expression->IsProperty()) {
     expression_scope()->RecordDeclarationError(
         Scanner::Location(lhs_beg_pos, end_position()),
@@ -4644,7 +4648,12 @@ void ParserBase<Impl>::ParseVariableDeclarations(
         pattern = impl()->ExpressionFromIdentifier(name, decl_pos);
       } else {
         // Otherwise, elide the variable expression and just declare it.
-        impl()->DeclareIdentifier(name, decl_pos);
+        Variable* var = impl()->DeclareIdentifier(name, decl_pos);
+        if (V8_UNLIKELY(v8_flags.single_assignment_var_is_initializer) &&
+            var != nullptr &&
+            parsing_result->descriptor.mode == VariableMode::kVar) {
+          var->set_is_declared_without_initializer();
+        }
         pattern = impl()->NullExpression();
       }
     } else if (parsing_result->descriptor.mode != VariableMode::kUsing &&

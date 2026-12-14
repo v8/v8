@@ -1829,7 +1829,10 @@ void Scope::AnalyzePartially(DeclarationScope* max_outer_scope,
         }
       } else {
         DCHECK(var->is_used());
-        if (proxy->is_assigned()) var->SetMaybeAssigned();
+        if (proxy->is_assigned() &&
+            !scope->TryRecordSingleAssignment(proxy, var)) {
+          var->SetMaybeAssigned();
+        }
       }
     }
 
@@ -2641,10 +2644,27 @@ bool UpdateNeedsHoleCheck(Variable* var, VariableProxy* proxy, Scope* scope,
 
 }  // anonymous namespace
 
+bool Scope::TryRecordSingleAssignment(VariableProxy* proxy, Variable* var) {
+  if (V8_LIKELY(!proxy->is_single_assignment_candidate())) return false;
+  if (!proxy->is_assigned()) return false;
+  // Most assignments are to variables that are not eligible, or no longer.
+  if (!var->is_awaiting_single_assignment()) return false;
+  // Only vars of a function scope, assigned from the function itself and not
+  // from an inner closure, which might run more than once.
+  if (!var->scope()->is_function_scope()) return false;
+  if (!var->scope()->IsOuterScopeUpToClosureScopeOf(this)) return false;
+  return var->TryRecordSingleAssignment();
+}
+
 void Scope::ResolveTo(VariableProxy* proxy, Variable* var,
                       int access_position) {
   DCHECK_NOT_NULL(var);
   UpdateNeedsHoleCheck(var, proxy, this, access_position);
+  if (V8_UNLIKELY(TryRecordSingleAssignment(proxy, var))) {
+    // This assignment initializes {var}. Like an initializer, it must not
+    // mark {var} as maybe assigned when the proxy is bound.
+    proxy->clear_is_assigned();
+  }
   proxy->BindTo(var);
 }
 

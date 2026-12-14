@@ -1610,9 +1610,9 @@ class PreParser : public ParserBase<PreParser> {
     return PreParserExpression::FromIdentifier(name);
   }
 
-  V8_INLINE void DeclareIdentifier(const PreParserIdentifier& name,
-                                   int start_position) {
-    expression_scope()->Declare(name.string_, start_position);
+  V8_INLINE Variable* DeclareIdentifier(const PreParserIdentifier& name,
+                                        int start_position) {
+    return expression_scope()->Declare(name.string_, start_position);
   }
 
   V8_INLINE Variable* DeclareCatchVariableName(
