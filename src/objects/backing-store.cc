@@ -308,6 +308,8 @@ std::unique_ptr<BackingStore> BackingStore::TryAllocateAndPartiallyCommitMemory(
   if (maximum_pages > std::numeric_limits<size_t>::max() / page_size) {
     return nullptr;
   }
+  CHECK_LE(initial_pages, maximum_pages);
+  CHECK_LE(byte_length, max_byte_length);
 
   // Cannot reserve 0 pages on some OSes.
   if (maximum_pages == 0) maximum_pages = 1;
@@ -489,14 +491,16 @@ std::unique_ptr<BackingStore> BackingStore::AllocateWasmMemory(
   return backing_store;
 }
 
-std::unique_ptr<BackingStore> BackingStore::CopyWasmMemory(
-    Isolate* isolate, size_t new_pages, size_t max_pages,
-    WasmMemoryFlag wasm_memory) {
+std::unique_ptr<BackingStore> BackingStore::CopyWasmMemory(Isolate* isolate,
+                                                           size_t new_pages,
+                                                           size_t max_pages) {
+  DCHECK(is_wasm_memory());
   // Note that we could allocate uninitialized to save initialization cost here,
   // but since Wasm memories are allocated by the page allocator, the zeroing
   // cost is already built-in.
   auto new_backing_store = BackingStore::AllocateWasmMemory(
-      isolate, new_pages, max_pages, wasm_memory, SharedFlag(is_shared()));
+      isolate, new_pages, max_pages, wasm_memory_flag(),
+      SharedFlag(is_shared()));
 
   if (!new_backing_store ||
       new_backing_store->has_guard_regions() != has_guard_regions()) {
@@ -553,7 +557,7 @@ std::optional<size_t> BackingStore::GrowWasmMemoryInPlace(Isolate* isolate,
 
   size_t old_length = byte_length_.load(std::memory_order_seq_cst);
   size_t current_pages = old_length / wasm::kWasmPageSize;
-  DCHECK_LE(current_pages, max_pages);
+  SBXCHECK_LE(current_pages, max_pages);
 
   // Check if we have exceeded the supplied maximum.
   if (mode == GrowMode::kGrowBy && delta_pages > max_pages - current_pages) {
