@@ -258,11 +258,20 @@ Maybe<bool> JSAsyncDisposableStack::NextDisposeAsyncIteration(
                 async_disposable_stack_context}
                 .Build();
 
+#ifdef V8_HAS_JS_BUILTIN_ENTRY
+        DirectHandle<Object> args[] = {Cast<JSPromise>(result_handle),
+                                       on_fulfilled, on_rejected,
+                                       isolate->factory()->undefined_value()};
+        if (Execution::CallBuiltin(isolate, Builtin::kPerformPromiseThen,
+                                   base::VectorOf(args))
+                .is_null()) {
+#else
         DirectHandle<Object> args[] = {on_fulfilled, on_rejected};
         if (Execution::CallBuiltin(isolate, isolate->perform_promise_then(),
                                    Cast<JSPromise>(result_handle),
                                    base::VectorOf(args))
                 .is_null()) {
+#endif  // V8_HAS_JS_BUILTIN_ENTRY
           CHECK_EXCEPTION_ON_DISPOSAL(isolate, async_disposable_stack,
                                       Nothing<bool>());
           done = false;

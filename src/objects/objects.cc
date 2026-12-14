@@ -5060,11 +5060,19 @@ MaybeHandle<JSPromise> JSPromise::PerformPromiseAll(
     DirectHandle<JSFunction> resolve_element =
         factory->CreatePromiseAllResolveElementFunction(resolve_element_context,
                                                         i + 1);
+#ifdef V8_HAS_JS_BUILTIN_ENTRY
+    DirectHandle<Object> args[] = {promise, resolve_element, capability_reject,
+                                   factory->undefined_value()};
+    RETURN_ON_EXCEPTION(
+        isolate, Execution::CallBuiltin(isolate, Builtin::kPerformPromiseThen,
+                                        base::VectorOf(args)));
+#else
     DirectHandle<Object> args[] = {resolve_element, capability_reject,
                                    factory->undefined_value()};
     RETURN_ON_EXCEPTION(isolate, Execution::CallBuiltin(
                                      isolate, isolate->perform_promise_then(),
                                      promise, base::VectorOf(args)));
+#endif  // V8_HAS_JS_BUILTIN_ENTRY
     // For catch prediction, mark that rejections here are
     // semantically handled by the combined Promise.
     if (isolate->debug()->is_active()) {

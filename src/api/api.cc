@@ -8964,15 +8964,23 @@ MaybeLocal<Promise> Promise::Catch(Local<Context> context,
   auto self = Utils::OpenDirectHandle(this);
   i::Handle<i::JSPromise> return_promise =
       i_isolate->factory()->NewJSPromise(self);
-  i::DirectHandle<i::Object> args[] = {i_isolate->factory()->undefined_value(),
-                                       Utils::OpenDirectHandle(*handler),
-                                       return_promise};
   // Do not call the built-in Promise.prototype.catch!
   // v8::Promise should not call out to a monkeypatched Promise.prototype.then
   // as the implementation of Promise.prototype.catch does.
+#ifdef V8_HAS_JS_BUILTIN_ENTRY
+  i::DirectHandle<i::Object> args[] = {
+      self, i_isolate->factory()->undefined_value(),
+      Utils::OpenDirectHandle(*handler), return_promise};
+  auto result = Utils::ToMaybeLocal(i::Execution::CallBuiltin(
+      i_isolate, i::Builtin::kPerformPromiseThen, base::VectorOf(args)));
+#else
+  i::DirectHandle<i::Object> args[] = {i_isolate->factory()->undefined_value(),
+                                       Utils::OpenDirectHandle(*handler),
+                                       return_promise};
   auto result = Utils::ToMaybeLocal(
       i::Execution::CallBuiltin(i_isolate, i_isolate->perform_promise_then(),
                                 self, base::VectorOf(args)));
+#endif  // V8_HAS_JS_BUILTIN_ENTRY
   if (result.IsEmpty()) return {};
   return api_scope.Escape(Utils::ToLocal(return_promise));
 }
@@ -8984,15 +8992,23 @@ MaybeLocal<Promise> Promise::Then(Local<Context> context,
   auto self = Utils::OpenDirectHandle(this);
   i::Handle<i::JSPromise> return_promise =
       i_isolate->factory()->NewJSPromise(self);
-  i::DirectHandle<i::Object> args[] = {Utils::OpenDirectHandle(*handler),
-                                       i_isolate->factory()->undefined_value(),
-                                       return_promise};
   // Do not call the built-in Promise.prototype.then!
   // v8::Promise should not trigger species lookup on a monkeypatched Promise
   // as the implementation of Promise.prototype.then does.
+#ifdef V8_HAS_JS_BUILTIN_ENTRY
+  i::DirectHandle<i::Object> args[] = {self, Utils::OpenDirectHandle(*handler),
+                                       i_isolate->factory()->undefined_value(),
+                                       return_promise};
+  auto result = Utils::ToMaybeLocal(i::Execution::CallBuiltin(
+      i_isolate, i::Builtin::kPerformPromiseThen, base::VectorOf(args)));
+#else
+  i::DirectHandle<i::Object> args[] = {Utils::OpenDirectHandle(*handler),
+                                       i_isolate->factory()->undefined_value(),
+                                       return_promise};
   auto result = Utils::ToMaybeLocal(
       i::Execution::CallBuiltin(i_isolate, i_isolate->perform_promise_then(),
                                 self, base::VectorOf(args)));
+#endif  // V8_HAS_JS_BUILTIN_ENTRY
   if (result.IsEmpty()) return {};
   return api_scope.Escape(Utils::ToLocal(return_promise));
 }
@@ -9005,15 +9021,23 @@ MaybeLocal<Promise> Promise::Then(Local<Context> context,
   auto self = Utils::OpenDirectHandle(this);
   i::Handle<i::JSPromise> return_promise =
       i_isolate->factory()->NewJSPromise(self);
-  i::DirectHandle<i::Object> args[] = {Utils::OpenDirectHandle(*on_fulfilled),
-                                       Utils::OpenDirectHandle(*on_rejected),
-                                       return_promise};
   // Do not call the built-in Promise.prototype.then!
   // v8::Promise should not trigger species lookup on a monkeypatched Promise
   // as the implementation of Promise.prototype.then does.
+#ifdef V8_HAS_JS_BUILTIN_ENTRY
+  i::DirectHandle<i::Object> args[] = {
+      self, Utils::OpenDirectHandle(*on_fulfilled),
+      Utils::OpenDirectHandle(*on_rejected), return_promise};
+  auto result = Utils::ToMaybeLocal(i::Execution::CallBuiltin(
+      i_isolate, i::Builtin::kPerformPromiseThen, base::VectorOf(args)));
+#else
+  i::DirectHandle<i::Object> args[] = {Utils::OpenDirectHandle(*on_fulfilled),
+                                       Utils::OpenDirectHandle(*on_rejected),
+                                       return_promise};
   auto result = Utils::ToMaybeLocal(
       i::Execution::CallBuiltin(i_isolate, i_isolate->perform_promise_then(),
                                 self, base::VectorOf(args)));
+#endif  // V8_HAS_JS_BUILTIN_ENTRY
   if (result.IsEmpty()) return {};
   return api_scope.Escape(Utils::ToLocal(return_promise));
 }
@@ -11094,11 +11118,12 @@ JSEntryStubs Isolate::GetJSEntryStubs() {
   JSEntryStubs entry_stubs;
 
   i::Isolate* i_isolate = reinterpret_cast<i::Isolate*>(this);
-  std::array<std::pair<i::Builtin, JSEntryStub*>, 3> stubs = {
+  std::array<std::pair<i::Builtin, JSEntryStub*>, 4> stubs = {
       {{i::Builtin::kJSEntry, &entry_stubs.js_entry_stub},
        {i::Builtin::kJSConstructEntry, &entry_stubs.js_construct_entry_stub},
        {i::Builtin::kJSRunMicrotasksEntry,
-        &entry_stubs.js_run_microtasks_entry_stub}}};
+        &entry_stubs.js_run_microtasks_entry_stub},
+       {i::Builtin::kJSBuiltinEntry, &entry_stubs.js_builtin_entry_stub}}};
   for (auto& pair : stubs) {
     i::Tagged<i::Code> js_entry = i_isolate->builtins()->code(pair.first);
     pair.second->code.start =

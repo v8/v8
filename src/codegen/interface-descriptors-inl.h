@@ -49,6 +49,18 @@ CallInterfaceDescriptor::DefaultJSRegisterArray() {
       kJavaScriptCallArgCountRegister, kJavaScriptCallExtraArg1Register);
 }
 
+bool CallInterfaceDescriptor::HasDefaultRegisterParameters() const {
+  auto default_regs = DefaultRegisterArray();
+  int reg_count = GetRegisterParameterCount();
+  if (reg_count < 0 || static_cast<size_t>(reg_count) > default_regs.size()) {
+    return false;
+  }
+  for (int i = 0; i < reg_count; ++i) {
+    if (GetRegisterParameter(i) != default_regs[i]) return false;
+  }
+  return true;
+}
+
 // static
 template <typename DerivedDescriptor>
 constexpr auto StaticCallInterfaceDescriptor<DerivedDescriptor>::registers() {

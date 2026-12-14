@@ -966,6 +966,11 @@ void Builtins::Generate_JSRunMicrotasksEntry(MacroAssembler* masm) {
                           Builtin::kRunMicrotasksTrampoline);
 }
 
+void Builtins::Generate_JSBuiltinEntry(MacroAssembler* masm) {
+  Generate_JSEntryVariant(masm, StackFrame::ENTRY,
+                          Builtin::kJSBuiltinEntryTrampoline);
+}
+
 // Input:
 //   x1: new.target.
 //   x2: function.
@@ -1102,6 +1107,10 @@ void Builtins::Generate_RunMicrotasksTrampoline(MacroAssembler* masm) {
 
   __ Mov(RunMicrotasksDescriptor::MicrotaskQueueRegister(), x1);
   __ TailCallBuiltin(Builtin::kRunMicrotasks);
+}
+
+void Builtins::Generate_JSBuiltinEntryTrampoline(MacroAssembler* masm) {
+  __ Trap();
 }
 
 static void LeaveInterpreterFrame(MacroAssembler* masm, Register scratch1,

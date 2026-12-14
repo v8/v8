@@ -353,10 +353,13 @@ constexpr int kGearboxGenericBuiltinIdOffset = -2;
   ASM(JSEntry, JSEntry)                                                        \
   ASM(JSConstructEntry, JSEntry)                                               \
   ASM(JSRunMicrotasksEntry, RunMicrotasksEntry)                                \
+  ASM(JSBuiltinEntry, JSEntry)                                                 \
   /* Call a JSValue. */                                                        \
   ASM(JSEntryTrampoline, JSEntry)                                              \
   /* Construct a JSValue. */                                                   \
   ASM(JSConstructEntryTrampoline, JSEntry)                                     \
+  /* Call a builtin directly. */                                               \
+  ASM(JSBuiltinEntryTrampoline, JSEntry)                                       \
   ASM(ResumeGeneratorTrampoline, ResumeGenerator)                              \
   TFC(ResumeGeneratorTrampoline_WithCatch, ResumeGenerator)                    \
                                                                                \

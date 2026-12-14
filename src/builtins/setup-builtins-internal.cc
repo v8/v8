@@ -202,6 +202,7 @@ V8_NOINLINE Tagged<Code> BuildWithMacroAssembler(
   DCHECK_EQ(Builtins::KindOf(Builtin::kJSEntry), Builtins::ASM);
   DCHECK_EQ(Builtins::KindOf(Builtin::kJSConstructEntry), Builtins::ASM);
   DCHECK_EQ(Builtins::KindOf(Builtin::kJSRunMicrotasksEntry), Builtins::ASM);
+  DCHECK_EQ(Builtins::KindOf(Builtin::kJSBuiltinEntry), Builtins::ASM);
   if (Builtins::IsJSEntryVariant(builtin)) {
     handler_table_offset = HandlerTable::EmitReturnTableStart(&masm);
     HandlerTable::EmitReturnEntry(

@@ -470,6 +470,8 @@ class V8_EXPORT_PRIVATE CallInterfaceDescriptor {
     return kContextRegister;
   }
 
+  inline bool HasDefaultRegisterParameters() const;
+
   const char* DebugName() const;
 
   bool operator==(const CallInterfaceDescriptor& other) const {

@@ -455,6 +455,11 @@ void Builtins::Generate_JSRunMicrotasksEntry(MacroAssembler* masm) {
                           Builtin::kRunMicrotasksTrampoline);
 }
 
+void Builtins::Generate_JSBuiltinEntry(MacroAssembler* masm) {
+  Generate_JSEntryVariant(masm, StackFrame::ENTRY,
+                          Builtin::kJSBuiltinEntryTrampoline);
+}
+
 static void Generate_JSEntryTrampolineHelper(MacroAssembler* masm,
                                              bool is_construct) {
   {
@@ -535,6 +540,10 @@ void Builtins::Generate_RunMicrotasksTrampoline(MacroAssembler* masm) {
   __ mov(RunMicrotasksDescriptor::MicrotaskQueueRegister(),
          Operand(ebp, EntryFrameConstants::kMicrotaskQueueArgOffset));
   __ TailCallBuiltin(Builtin::kRunMicrotasks);
+}
+
+void Builtins::Generate_JSBuiltinEntryTrampoline(MacroAssembler* masm) {
+  __ Trap();
 }
 
 static void AssertCodeIsBaseline(MacroAssembler* masm, Register code,

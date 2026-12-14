@@ -66,6 +66,10 @@ class EntryFrameConstants : public AllStatic {
   // Stack offsets for arguments passed to JSEntry.
   static constexpr int kArgcOffset = 6 * kSystemPointerSize;
   static constexpr int kArgvOffset = 7 * kSystemPointerSize;
+
+  // Stack offsets for the 5th and 6th arguments passed to JSBuiltinEntry.
+  static constexpr int kBuiltinArg2Offset = 6 * kSystemPointerSize;
+  static constexpr int kBuiltinArg3Offset = 7 * kSystemPointerSize;
 #else
   // This is the offset to where JSEntry pushes the current value of
   // Isolate::c_entry_fp onto the stack.

@@ -647,6 +647,11 @@ void Builtins::Generate_JSRunMicrotasksEntry(MacroAssembler* masm) {
                           Builtin::kRunMicrotasksTrampoline);
 }
 
+void Builtins::Generate_JSBuiltinEntry(MacroAssembler* masm) {
+  Generate_JSEntryVariant(masm, StackFrame::ENTRY,
+                          Builtin::kJSBuiltinEntryTrampoline);
+}
+
 static void Generate_JSEntryTrampolineHelper(MacroAssembler* masm,
                                              bool is_construct) {
   // Expects six C++ function parameters.
@@ -788,6 +793,56 @@ void Builtins::Generate_RunMicrotasksTrampoline(MacroAssembler* masm) {
   // kCArgRegs[1]: microtask_queue
   __ movq(RunMicrotasksDescriptor::MicrotaskQueueRegister(), kCArgRegs[1]);
   __ TailCallBuiltin(Builtin::kRunMicrotasks);
+}
+
+void Builtins::Generate_JSBuiltinEntryTrampoline(MacroAssembler* masm) {
+  // Expects six C++ function parameters:
+  // - Address root_register_value (kCArgRegs[0])
+  // - Address builtin_entry (kCArgRegs[1])
+  // - Address arg0..arg3
+  //
+  // This builtin transitions into sandboxed execution mode.
+  __ EnterSandbox();
+  __ SetSandboxingModeForCurrentBuiltin(CodeSandboxingMode::kSandboxed);
+
+  // Move C argument registers into builtin descriptor registers
+  // (DefaultRegisterArray = {rax, rbx, rcx, rdx}, target = rdi) without
+  // overwriting any source register before it is read.
+  __ movq(rdi, kCArgRegs[1]);
+  __ movq(rax, kCArgRegs[2]);
+  __ movq(rbx, kCArgRegs[3]);
+#ifndef V8_TARGET_OS_WIN
+  __ movq(rcx, kCArgRegs[4]);
+  __ movq(rdx, kCArgRegs[5]);
+#endif  // V8_TARGET_OS_WIN
+
+  {
+    FrameScope scope(masm, StackFrame::INTERNAL);
+
+    // Setup the context (use the caller context from the isolate).
+    Operand context_operand = __ AsMemOperand(IsolateFieldId::kContext);
+    __ movq(kContextRegister, context_operand);
+#ifdef DEBUG
+    __ Move(context_operand, Context::kNoContext);
+#endif  // DEBUG
+
+#ifdef V8_TARGET_OS_WIN
+    // Load the previous frame pointer to access C stack arguments.
+    __ movq(kScratchRegister, Operand(rbp, 0));
+    __ movq(rcx,
+            Operand(kScratchRegister, EntryFrameConstants::kBuiltinArg2Offset));
+    __ movq(rdx,
+            Operand(kScratchRegister, EntryFrameConstants::kBuiltinArg3Offset));
+#endif  // V8_TARGET_OS_WIN
+
+    // MacroAssembler::EnterFrame(StackFrame::INTERNAL) keeps the stack
+    // 16-byte aligned (marker + padding = 2 slots below rbp).
+    __ AssertSpAlignedForCall();
+    __ call(rdi);
+  }
+
+  __ ExitSandbox();
+  __ ret(0);
 }
 
 static void AssertCodeIsBaselineAllowClobber(MacroAssembler* masm,
