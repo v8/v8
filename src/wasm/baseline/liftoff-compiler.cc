@@ -11663,14 +11663,17 @@ class LiftoffCompiler {
   V8_INLINE Register LoadInstanceIntoRegister(LiftoffRegList pinned,
                                               Register fallback) {
     Register instance = __ cache_state()->cached_instance_data;
-    if (V8_UNLIKELY(instance == no_reg)) {
+    if (instance == no_reg) {
       instance = LoadInstanceIntoRegister_Slow(pinned, fallback);
     }
     return instance;
   }
 
-  V8_NOINLINE V8_PRESERVE_MOST Register
-  LoadInstanceIntoRegister_Slow(LiftoffRegList pinned, Register fallback) {
+  // Intentionally not V8_PRESERVE_MOST (and not V8_UNLIKELY above): misses are
+  // common (e.g., after calls or in GetMemoryStart_Slow), and callers
+  // immediately make a normal-ABI assembler call anyway.
+  V8_NOINLINE Register LoadInstanceIntoRegister_Slow(LiftoffRegList pinned,
+                                                     Register fallback) {
     DCHECK_EQ(no_reg, __ cache_state()->cached_instance_data);
     SCOPED_CODE_COMMENT("load instance");
     Register instance = __ cache_state()->TrySetCachedInstanceRegister(
