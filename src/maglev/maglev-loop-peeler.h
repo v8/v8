@@ -10,6 +10,7 @@
 #include "src/maglev/maglev-basic-block.h"
 #include "src/maglev/maglev-graph.h"
 #include "src/maglev/maglev-ir.h"
+#include "src/maglev/maglev-node-cloning.h"
 #include "src/maglev/maglev-tracer.h"
 #include "src/zone/zone-containers.h"
 
@@ -19,7 +20,6 @@ using BlockMap = ZoneAbslFlatHashMap<BasicBlock*, BasicBlock*>;
 using BlockSet = ZoneAbslFlatHashSet<BasicBlock*>;
 using PhiMap = ZoneAbslFlatHashMap<Phi*, Phi*>;
 using ValueHeaderMap = ZoneAbslFlatHashMap<ValueNode*, BasicBlock*>;
-using ValueMap = ZoneAbslFlatHashMap<ValueNode*, ValueNode*>;
 using ValueSet = ZoneAbslFlatHashSet<ValueNode*>;
 
 // Performs non-eager loop peeling on a fully built Maglev graph.
@@ -85,7 +85,7 @@ class MaglevLoopPeeler {
   struct PeelContext {
     const LoopInfo& loop;
     BlockMap block_map;
-    ValueMap value_map;
+    NodeCloner cloner;
     ZoneVector<ExitEdgeSplits> exit_edge_splits;
 
     // Flattened Peel-Exit-Merge (PEM) state.
@@ -99,12 +99,12 @@ class MaglevLoopPeeler {
     // targets.
     int pem_pred_id = 0;
 
-    PeelContext(const LoopInfo& loop, Zone* zone)
+    PeelContext(const LoopInfo& loop, Graph* graph)
         : loop(loop),
-          block_map(zone),
-          value_map(zone),
-          exit_edge_splits(loop.exits.size(), zone),
-          header_phi_to_pem_phi(zone) {}
+          block_map(graph->zone()),
+          cloner(graph),
+          exit_edge_splits(loop.exits.size(), graph->zone()),
+          header_phi_to_pem_phi(graph->zone()) {}
   };
 
   void ResolveLoopHeader();

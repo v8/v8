@@ -3463,6 +3463,8 @@ filegroup(
         "src/maglev/maglev-loop-peeler.cc",
         "src/maglev/maglev-loop-peeler.h",
         "src/maglev/maglev-map-inference.h",
+        "src/maglev/maglev-node-cloning.cc",
+        "src/maglev/maglev-node-cloning.h",
         "src/maglev/maglev-node-type.cc",
         "src/maglev/maglev-node-type.h",
         "src/maglev/maglev-phase.h",
