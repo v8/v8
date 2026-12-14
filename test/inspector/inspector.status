@@ -148,6 +148,7 @@
   'regress/regress-578381963': [SKIP],
   'regress/regress-580839926': [SKIP],
   'regress/regress-581361633': [SKIP],
+  'regress/regress-593904876': [SKIP],
   'regress/regress-crbug-1032042': [SKIP],
   'regress/regress-crbug-349248170': [SKIP],
   'regress/regress-crbug-840288': [SKIP],

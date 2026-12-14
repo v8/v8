@@ -51,8 +51,18 @@ Address FindNewPC(WasmFrame* frame, WasmCode* wasm_code, int byte_offset,
 
   DCHECK_LE(0, byte_offset);
 
-  // Find the size of the call instruction by computing the distance from the
-  // source position entry to the return address.
+  // Liftoff records the source position of every call that can be on the stack
+  // when return addresses are updated at `return_pc_offset - 1`
+  // (`pc_offset_for_safepoint() - 1`), and trapping instructions record
+  // `trapping_instruction_pc` with fake return address
+  // `trapping_instruction_pc + kTrappingInstructionReturnAddressOffset` (`+1`).
+  // Thus the return address is always 1 byte past the matching source position
+  // entry, independent of call sequence lengths or interleaved constant/veneer
+  // pools.
+  static_assert(WasmFrameConstants::kTrappingInstructionReturnAddressOffset ==
+                1);
+  constexpr int kReturnAddressOffsetFromSourcePos = 1;
+
   WasmCode* old_code = frame->wasm_code();
   int pc_offset = static_cast<int>(frame->pc() - old_code->instruction_start());
   base::Vector<const uint8_t> old_pos_table = old_code->source_positions();
@@ -61,8 +71,7 @@ Address FindNewPC(WasmFrame* frame, WasmCode* wasm_code, int byte_offset,
   for (; !old_it.done() && old_it.code_offset() < pc_offset; old_it.Advance()) {
     call_offset = old_it.code_offset();
   }
-  DCHECK_LE(0, call_offset);
-  int call_instruction_size = pc_offset - call_offset;
+  CHECK_EQ(pc_offset - kReturnAddressOffsetFromSourcePos, call_offset);
 
   // If {return_location == kAfterBreakpoint}, we want to skip the breakpoint
   // preamble/handler and resume at the first instruction representing the Wasm
@@ -80,7 +89,7 @@ Address FindNewPC(WasmFrame* frame, WasmCode* wasm_code, int byte_offset,
     }
     DCHECK_EQ(byte_offset, it.source_position().ScriptOffset());
     return wasm_code->instruction_start() + it.code_offset() +
-           call_instruction_size;
+           kReturnAddressOffsetFromSourcePos;
   }
 
   // If {return_location == kAfterWasmCall}, the frame is waiting for a call or
@@ -108,7 +117,8 @@ Address FindNewPC(WasmFrame* frame, WasmCode* wasm_code, int byte_offset,
   CHECK_LT(remaining_matches, matching_offsets.size());
   int code_offset =
       matching_offsets[matching_offsets.size() - 1 - remaining_matches];
-  return wasm_code->instruction_start() + code_offset + call_instruction_size;
+  return wasm_code->instruction_start() + code_offset +
+         kReturnAddressOffsetFromSourcePos;
 }
 
 }  // namespace

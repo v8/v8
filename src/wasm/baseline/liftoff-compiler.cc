@@ -1307,9 +1307,8 @@ class LiftoffCompiler {
   V8_NOINLINE V8_PRESERVE_MOST void TraceFunctionEntry(FullDecoder* decoder) {
     CODE_COMMENT("trace function entry");
     __ SpillAllRegisters();
-    source_position_table_builder_.AddPosition(
-        __ pc_offset(), SourcePosition(decoder->position()), false);
     __ CallBuiltin(Builtin::kWasmTraceEnter);
+    RecordCallSourcePosition(decoder->position(), IsStatement::kNo);
     DefineSafepoint();
   }
 
@@ -1552,12 +1551,12 @@ class LiftoffCompiler {
       }
     }
 
-    if (ool->position != kNoSourcePosition) {
-      source_position_table_builder_.AddPosition(
-          __ pc_offset(), SourcePosition(ool->position), true);
-    }
     __ CallBuiltin(builtin);
     auto pc_offset_after_call = __ pc_offset_for_safepoint();
+    if (ool->position != kNoSourcePosition) {
+      RecordCallSourcePosition(ool->position, IsStatement::kYes,
+                               pc_offset_after_call);
+    }
     if (ool->safepoint_info) {
       SafepointTableBuilder::Safepoint safepoint =
           safepoint_table_builder_.DefineSafepoint(&asm_);
@@ -1895,9 +1894,8 @@ class LiftoffCompiler {
       EmitBreakpoint(decoder);
     } else if (has_dead_breakpoint) {
       // A frame is paused at this position, but the breakpoint was removed.
-      // Adding a dead breakpoint here ensures that the source position exists,
-      // and that the offset to the return address is the same as in the old
-      // code.
+      // Adding a dead breakpoint here ensures that the statement source
+      // position and post-breakpoint return site still exist in the new code.
       CODE_COMMENT("dead breakpoint");
       Label cont;
       __ emit_jump(&cont);
@@ -1937,9 +1935,8 @@ class LiftoffCompiler {
 
   void EmitBreakpoint(FullDecoder* decoder) {
     DCHECK(for_debugging_);
-    source_position_table_builder_.AddPosition(
-        __ pc_offset(), SourcePosition(decoder->position()), true);
     __ CallBuiltin(Builtin::kWasmDebugBreak);
+    RecordCallSourcePosition(decoder->position());
     DefineSafepointWithCalleeSavedRegisters();
     RegisterDebugSideTableEntry(decoder,
                                 DebugSideTableBuilder::kAllowRegisters);
@@ -3741,9 +3738,9 @@ class LiftoffCompiler {
         compiler_->LoadSmi(LiftoffRegister{param_reg}, 0);
       }
 
-      compiler_->source_position_table_builder_.AddPosition(
-          __ pc_offset(), SourcePosition(decoder->position()), false);
       __ CallBuiltin(Builtin::kWasmTraceExit);
+      compiler_->RecordCallSourcePosition(decoder->position(),
+                                          IsStatement::kNo);
       compiler_->DefineSafepoint();
     }
 
@@ -4553,9 +4550,8 @@ class LiftoffCompiler {
       __ Move(param_reg, info.gp(), kIntPtrKind);
     }
 
-    source_position_table_builder_.AddPosition(__ pc_offset(),
-                                               SourcePosition(position), false);
     __ CallBuiltin(Builtin::kWasmTraceGlobal);
+    RecordCallSourcePosition(position, IsStatement::kNo);
     DefineSafepoint();
 
     __ DeallocateStackSlot(sizeof(GlobalTracingInfo));
@@ -4631,9 +4627,8 @@ class LiftoffCompiler {
       __ Move(param_reg, info.gp(), kIntPtrKind);
     }
 
-    source_position_table_builder_.AddPosition(__ pc_offset(),
-                                               SourcePosition(position), false);
     __ CallBuiltin(Builtin::kWasmTraceMemory);
+    RecordCallSourcePosition(position, IsStatement::kNo);
     DefineSafepoint();
 
     __ DeallocateStackSlot(sizeof(MemoryTracingInfo));
@@ -5066,6 +5061,7 @@ class LiftoffCompiler {
     __ LoadConstant(LiftoffRegister{mem_index_param_reg}, WasmValue(imm.index));
 
     __ CallBuiltin(Builtin::kWasmMemoryGrow);
+    RecordCallSourcePosition(decoder->position());
     DefineSafepoint();
     RegisterDebugSideTableEntry(decoder, DebugSideTableBuilder::kDidSpill);
     MaybeOSR();
@@ -6862,11 +6858,10 @@ class LiftoffCompiler {
         StubCallMode::kCallWasmRuntimeStub);            // stub call mode
 
     __ PrepareBuiltinCall(&sig, call_descriptor, params);
-    if (position != kNoSourcePosition) {
-      source_position_table_builder_.AddPosition(
-          __ pc_offset(), SourcePosition(position), true);
-    }
     __ CallBuiltin(builtin);
+    if (position != kNoSourcePosition) {
+      RecordCallSourcePosition(position);
+    }
     DefineSafepoint();
   }
 
@@ -10755,8 +10750,6 @@ class LiftoffCompiler {
                 call_descriptor->GetStackParameterDelta(descriptor_)));
         __ TailCallIndirect(call_descriptor, target);
       } else {
-        source_position_table_builder_.AddPosition(
-            __ pc_offset(), SourcePosition(decoder->position()), true);
         __ CallIndirect(call_descriptor, target);
         int pc_offset = __ pc_offset_for_safepoint();
         FinishCall(decoder, &sig, call_descriptor, pc_offset);
@@ -10783,8 +10776,6 @@ class LiftoffCompiler {
                 call_descriptor->GetStackParameterDelta(descriptor_)));
         __ TailCallNativeWasmCode(addr);
       } else {
-        source_position_table_builder_.AddPosition(
-            __ pc_offset(), SourcePosition(decoder->position()), true);
         __ CallNativeWasmCode(addr);
         int pc_offset = __ pc_offset_for_safepoint();
         FinishCall(decoder, &sig, call_descriptor, pc_offset);
@@ -11121,8 +11112,6 @@ class LiftoffCompiler {
                 call_descriptor->GetStackParameterDelta(descriptor_)));
         __ TailCallIndirect(call_descriptor, target);
       } else {
-        source_position_table_builder_.AddPosition(
-            __ pc_offset(), SourcePosition(decoder->position()), true);
         __ CallIndirect(call_descriptor, target);
         int pc_offset = __ pc_offset_for_safepoint();
         FinishCall(decoder, &sig, call_descriptor, pc_offset);
@@ -11291,8 +11280,6 @@ class LiftoffCompiler {
               call_descriptor->GetStackParameterDelta(descriptor_)));
       __ TailCallIndirect(call_descriptor, target_reg);
     } else {
-      source_position_table_builder_.AddPosition(
-          __ pc_offset(), SourcePosition(decoder->position()), true);
       __ CallIndirect(call_descriptor, target_reg);
       int pc_offset = __ pc_offset_for_safepoint();
       FinishCall(decoder, &sig, call_descriptor, pc_offset);
@@ -11490,6 +11477,8 @@ class LiftoffCompiler {
   void FinishCall(FullDecoder* decoder, ValueKindSig* sig,
                   compiler::CallDescriptor* call_descriptor,
                   int pc_offset_after_call) {
+    RecordCallSourcePosition(decoder->position(), IsStatement::kYes,
+                             pc_offset_after_call);
     DefineSafepoint(pc_offset_after_call);
     RegisterDebugSideTableEntry(decoder, DebugSideTableBuilder::kDidSpill);
 
@@ -11552,6 +11541,26 @@ class LiftoffCompiler {
     __ emit_jump(&loop);
 
     __ bind(&done);
+  }
+
+  enum class IsStatement : bool { kNo = false, kYes = true };
+
+  // Record a call's source position at 1 byte before its return address
+  // (`pc_offset_for_safepoint() - 1`). This guarantees that
+  // `WasmCode::GetSourcePositionBefore(return_pc)` finds the entry and that
+  // `FindNewPC` in `wasm-debug.cc` can always compute the new return address as
+  // `code_offset + 1`, independent of call sequence lengths or interleaved
+  // constant/veneer pools (matching `kTrappingInstructionReturnAddressOffset`).
+  void RecordCallSourcePosition(int position,
+                                IsStatement is_statement = IsStatement::kYes,
+                                int pc_offset_after_call = 0) {
+    if (pc_offset_after_call == 0) {
+      pc_offset_after_call = __ pc_offset_for_safepoint();
+    }
+    DCHECK_GT(pc_offset_after_call, 0);
+    source_position_table_builder_.AddPosition(
+        pc_offset_after_call - 1, SourcePosition(position),
+        is_statement == IsStatement::kYes);
   }
 
   void RegisterTrappingInstruction(FullDecoder* decoder,
