@@ -680,6 +680,18 @@ ProcessResult MaglevGraphOptimizer::ReplaceWith(
   return ProcessResult::kRevisit;
 }
 
+ProcessResult MaglevGraphOptimizer::ReplaceWithIfType(ValueNode* input,
+                                                      NodeType type) {
+  switch (reducer_.CheckType(input, type)) {
+    case CheckTypeResult::kEmpty:
+      return AbortAndTruncate();
+    case CheckTypeResult::kTrue:
+      return ReplaceWith(input);
+    case CheckTypeResult::kFalse:
+      return ProcessResult::kContinue;
+  }
+}
+
 ProcessResult MaglevGraphOptimizer::RemoveCurrentNode() {
   current_node()->ClearInputs();
   return ProcessResult::kRemove;
@@ -3113,8 +3125,7 @@ ProcessResult MaglevGraphOptimizer::VisitTestTypeOf(
 
 ProcessResult MaglevGraphOptimizer::VisitToName(ToName* node,
                                                 const ProcessingState& state) {
-  // TODO(b/424157317): Optimize.
-  return ProcessResult::kContinue;
+  return ReplaceWithIfType(node->ValueInput().node(), NodeType::kName);
 }
 
 ProcessResult MaglevGraphOptimizer::VisitToNumberOrNumeric(
@@ -3132,8 +3143,7 @@ ProcessResult MaglevGraphOptimizer::VisitToNumberOrNumeric(
 
 ProcessResult MaglevGraphOptimizer::VisitToObject(
     ToObject* node, const ProcessingState& state) {
-  // TODO(b/424157317): Optimize.
-  return ProcessResult::kContinue;
+  return ReplaceWithIfType(node->ValueInput().node(), NodeType::kJSReceiver);
 }
 
 ProcessResult MaglevGraphOptimizer::VisitToString(

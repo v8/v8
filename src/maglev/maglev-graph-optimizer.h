@@ -182,6 +182,8 @@ class V8_EXPORT_PRIVATE MaglevGraphOptimizer {
   ProcessResult ReplaceWith(std::initializer_list<ValueNode*> inputs,
                             Args&&...);
 
+  ProcessResult ReplaceWithIfType(ValueNode* input, NodeType type);
+
   ProcessResult RemoveCurrentNode();
 
   template <Operation kOperation>
