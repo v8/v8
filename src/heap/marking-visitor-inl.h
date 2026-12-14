@@ -101,11 +101,13 @@ void MarkingVisitorBase<ConcreteVisitor>::ProcessStrongHeapObject(
 
 // static
 template <typename ConcreteVisitor>
-V8_INLINE constexpr bool
-MarkingVisitorBase<ConcreteVisitor>::IsTrivialWeakReferenceValue(
-    Tagged<HeapObject> host, Tagged<HeapObject> heap_object) {
-  return !IsMap(heap_object) ||
-         !(IsMap(host) || IsTransitionArray(host) || IsDescriptorArray(host));
+V8_INLINE bool
+MarkingVisitorBase<ConcreteVisitor>::MayHaveNonTrivialWeakReferences(
+    Tagged<HeapObject> host) {
+  Tagged<Map> map = host->map(kAcquireLoad);
+  return InstanceTypeChecker::IsMap(map) ||
+         InstanceTypeChecker::IsTransitionArray(map) ||
+         InstanceTypeChecker::IsDescriptorArray(map);
 }
 
 // class template arguments
@@ -131,17 +133,18 @@ void MarkingVisitorBase<ConcreteVisitor>::ProcessWeakHeapObject(
     // If we do not know about liveness of the value, we have to process
     // the reference when we know the liveness of the whole transitive
     // closure.
-    // Distinguish trivial cases (non involving custom weakness) from
-    // non-trivial ones. The latter are maps in host objects of type Map,
-    // TransitionArray and DescriptorArray.
+    // Distinguish trivial cases (not involving custom weakness) from
+    // potentially non-trivial ones (Map, TransitionArray, DescriptorArray
+    // hosts). Do not dereference `heap_object` here during concurrent marking
+    // because it lacks synchronization or in-construction bailouts.
     if constexpr (SlotHoldsTrustedPointerV<THeapObjectSlot>) {
       local_weak_objects_->weak_references_trusted_local.Push(
           TrustedObjectAndSlot{host, slot});
-    } else if (V8_LIKELY(IsTrivialWeakReferenceValue(host, heap_object))) {
-      local_weak_objects_->weak_references_trivial_local.Push(
+    } else if (MayHaveNonTrivialWeakReferences(host)) [[unlikely]] {
+      local_weak_objects_->weak_references_non_trivial_local.Push(
           HeapObjectAndSlot{host, slot});
     } else {
-      local_weak_objects_->weak_references_non_trivial_local.Push(
+      local_weak_objects_->weak_references_trivial_local.Push(
           HeapObjectAndSlot{host, slot});
     }
   }

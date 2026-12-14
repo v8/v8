@@ -4019,8 +4019,8 @@ void MarkCompactCollector::ClearWeakReferences(
         // The value of the weak reference is alive.
         RecordSlot(slot.heap_object, slot.slot, value);
       } else {
-        DCHECK(MainMarkingVisitor::IsTrivialWeakReferenceValue(slot.heap_object,
-                                                               value));
+        DCHECK(!MainMarkingVisitor::MayHaveNonTrivialWeakReferences(
+            slot.heap_object));
         // The value of the weak reference is non-live.
         // This is a non-atomic store, which is fine as long as we only have a
         // single clearing job.
@@ -4052,8 +4052,8 @@ void MarkCompactCollector::ClearNonTrivialWeakReferences() {
     MaybeObjectSlot location(slot.slot);
     if ((*location).GetHeapObjectIfWeak(&value)) {
       DCHECK(!IsWeakCell(value));
-      DCHECK(!MainMarkingVisitor::IsTrivialWeakReferenceValue(slot.heap_object,
-                                                              value));
+      DCHECK(MainMarkingVisitor::MayHaveNonTrivialWeakReferences(
+          slot.heap_object));
       DCHECK(!HeapLayout::InReadOnlySpace(value));
 
       // Values in RO space have already been filtered, but a non-RO value may
@@ -4065,8 +4065,9 @@ void MarkCompactCollector::ClearNonTrivialWeakReferences() {
       } else {
         DCHECK_IMPLIES(v8_flags.black_allocated_pages,
                        !TrustedHeapLayout::InBlackAllocatedPage(value));
-        if (!SpecialClearMapSlot(slot.heap_object, Cast<Map>(value),
-                                 slot.slot)) {
+        Tagged<Map> dead_map;
+        if (!TryCast<Map>(value, &dead_map) ||
+            !SpecialClearMapSlot(slot.heap_object, dead_map, slot.slot)) {
           slot.slot.store(cleared_weak_ref);
         }
       }

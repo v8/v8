@@ -190,8 +190,8 @@ class MarkingVisitorBase : public ConcurrentHeapVisitor<ConcreteVisitor> {
     return false;
   }
 
-  V8_INLINE static constexpr bool IsTrivialWeakReferenceValue(
-      Tagged<HeapObject> host, Tagged<HeapObject> heap_object);
+  V8_INLINE static bool MayHaveNonTrivialWeakReferences(
+      Tagged<HeapObject> host);
 
   void SetKeyToValues(KeyToValues* key_to_values) {
     DCHECK_NULL(key_to_values_);
