@@ -56,6 +56,10 @@ class EntryFrameConstants : public AllStatic {
   static constexpr int kArgcOffset = +0 * kSystemPointerSize;
   static constexpr int kArgvOffset = +1 * kSystemPointerSize;
 
+  // Stack offsets for the 5th and 6th arguments passed to JSBuiltinEntry.
+  static constexpr int kBuiltinArg2Offset = +0 * kSystemPointerSize;
+  static constexpr int kBuiltinArg3Offset = +1 * kSystemPointerSize;
+
   // These offsets refer to the immediate caller (i.e a native frame).
   static constexpr int kDirectCallerFPOffset = 0;
   static constexpr int kDirectCallerPCOffset =
