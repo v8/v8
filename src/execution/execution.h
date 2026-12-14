@@ -10,7 +10,7 @@
 #include "src/common/globals.h"
 
 #if defined(V8_TARGET_ARCH_X64) || defined(V8_TARGET_ARCH_ARM64) || \
-    defined(V8_TARGET_ARCH_ARM)
+    defined(V8_TARGET_ARCH_ARM) || defined(V8_TARGET_ARCH_IA32)
 #define V8_HAS_JS_BUILTIN_ENTRY 1
 #endif
 

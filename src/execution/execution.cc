@@ -561,18 +561,28 @@ V8_WARN_UNUSED_RESULT MaybeHandle<Object> Invoke(Isolate* isolate,
       CallInterfaceDescriptor descriptor =
           Builtins::CallInterfaceDescriptorFor(params.builtin);
       DCHECK(descriptor.HasContextParameter());
-      DCHECK_EQ(descriptor.GetStackParameterCount(), 0);
       DCHECK_EQ(descriptor.GetParameterCount(),
-                descriptor.GetRegisterParameterCount());
-      DCHECK_EQ(descriptor.GetRegisterParameterCount(),
+                descriptor.GetRegisterParameterCount() +
+                    descriptor.GetStackParameterCount());
+      DCHECK_EQ(descriptor.GetParameterCount(),
                 static_cast<int>(params.args.size()));
       DCHECK_LE(params.args.size(), Execution::kMaxCallBuiltinArgs);
+#if defined(V8_TARGET_ARCH_IA32)
+      DCHECK_LE(descriptor.GetRegisterParameterCount(),
+                kMaxTFSBuiltinRegisterParams);
+      DCHECK(descriptor.GetStackParameterCount() == 0 ||
+             (descriptor.GetStackParameterCount() == 1 &&
+              descriptor.GetRegisterParameterCount() ==
+                  kMaxTFSBuiltinRegisterParams));
+#else
+      DCHECK_EQ(descriptor.GetStackParameterCount(), 0);
+#endif
       // The descriptor must use the default parameter registers because
       // JSBuiltinEntryTrampoline is a generic builtin that does not know which
       // target builtin it is calling.
       DCHECK(descriptor.HasDefaultRegisterParameters());
-      for (size_t i = 0; i < params.args.size(); ++i) {
-        DCHECK(descriptor.GetParameterType(static_cast<int>(i)).IsTagged());
+      for (int i = 0; i < descriptor.GetParameterCount(); ++i) {
+        DCHECK(descriptor.GetParameterType(i).IsTagged());
       }
       DCHECK_EQ(Builtins::SandboxingModeOf(params.builtin),
                 CodeSandboxingMode::kSandboxed);

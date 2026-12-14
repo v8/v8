@@ -543,7 +543,34 @@ void Builtins::Generate_RunMicrotasksTrampoline(MacroAssembler* masm) {
 }
 
 void Builtins::Generate_JSBuiltinEntryTrampoline(MacroAssembler* masm) {
-  __ Trap();
+  {
+    FrameScope scope(masm, StackFrame::INTERNAL);
+
+    // Setup the context (use the caller context from the isolate).
+    __ mov(kContextRegister, __ AsMemOperand(IsolateFieldId::kContext));
+#ifdef DEBUG
+    __ mov(__ AsMemOperand(IsolateFieldId::kContext),
+           Immediate(Context::kNoContext));
+#endif  // DEBUG
+
+    // Load the previous (EntryFrame) fp into edi (never clobber ebx /
+    // kRootRegister) so we can access the C++ arguments.
+    __ mov(edi, Operand(ebp, 0));
+
+    // On ia32, kMaxTFSBuiltinRegisterParams == 3, so a 4-arg TFC builtin (such
+    // as PerformPromiseThen) expects arg3 on the stack and pops it via `ret 4`,
+    // whereas <= 3-arg builtins return with `ret 0`. Push arg3 unconditionally
+    // inside the INTERNAL frame: unused slots hold Smi::zero() (a valid tagged
+    // value for InternalFrame::Iterate), and LeaveFrame restores esp via leave.
+    __ push(Operand(edi, EntryFrameConstants::kBuiltinArg3Offset));
+
+    __ mov(eax, Operand(edi, EntryFrameConstants::kBuiltinArg0Offset));
+    __ mov(ecx, Operand(edi, EntryFrameConstants::kBuiltinArg1Offset));
+    __ mov(edx, Operand(edi, EntryFrameConstants::kBuiltinArg2Offset));
+    __ mov(edi, Operand(edi, EntryFrameConstants::kBuiltinEntryArgOffset));
+    __ call(edi);
+  }
+  __ ret(0);
 }
 
 static void AssertCodeIsBaseline(MacroAssembler* masm, Register code,
