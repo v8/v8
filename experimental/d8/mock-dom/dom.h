@@ -915,7 +915,6 @@ void UpgradeElement(Isolate* isolate, Element* element,
 // InvalidateStyle covers |root| and everything below it, including shadow
 // trees.
 void InvalidateStyle(Node* root);
-void InvalidateStyleIfCached(Node* root);
 void DropCachedStyle(Node* node);
 void InvalidateAllStyles(Document* document);
 

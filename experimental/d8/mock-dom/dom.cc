@@ -1029,8 +1029,13 @@ void NotifyRemoved(Isolate* isolate, Node* root,
         // Keep disconnected subtrees marked dirty so mutations while detached
         // can never place a dirty child beneath a clean ancestor.
         node->set_flag(Node::kSubtreeLayoutDirty, true);
+        if (node->IsShadowRoot()) {
+          DropCachedStyle(node);
+          return;
+        }
         if (!node->IsElement()) return;
         Element* element = static_cast<Element*>(node);
+        DropCachedStyle(element);
         DropCachedLayout(element);
         // RemoveInternal() detached |root| before calling NotifyRemoved(), so
         // <slot> elements that belonged directly to |removed_from_shadow| now
@@ -1112,14 +1117,11 @@ void ContainerNode::RemoveInternal(Isolate* isolate, Node* child) {
   DCHECK_EQ(child->parent(), this);
   if (IsElement()) static_cast<Element*>(this)->MarkStyleSheetDirty();
   if (child->is_connected()) {
-    InvalidateStyle(child);
+    // Disconnected descendants have their cached styles and layout dropped
+    // directly in NotifyRemoved(), avoiding dirty_roots overflow when many
+    // nodes are removed before the next style/layout pass.
     InvalidateStyle(this);
     MarkSubtreeLayoutDirty();
-  } else {
-    // |child| may have been disconnected as part of an ancestor removal whose
-    // style eviction is still deferred in dirty_roots; detaching it here would
-    // hide it from DropStyles(ancestor), leaving dangling parent pointers.
-    InvalidateStyleIfCached(child);
   }
   Node* prev = child->prev_.Get();
   Node* next = child->next_.Get();

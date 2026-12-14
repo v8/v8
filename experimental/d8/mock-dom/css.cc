@@ -1081,12 +1081,13 @@ struct DocumentStyleData {
   bool styles_dirty = false;
   bool scopes_dirty = false;
   // Roots of subtrees whose styles must be dropped before the next lookup.
-  // Holding them strongly keeps removed nodes from being collected (and
-  // their addresses reused as map keys) before that happens.
+  // Held strongly via Persistent so a root removed before the next flush
+  // stays alive until dirty_roots is drained.
   std::vector<cppgc::Persistent<Node>> dirty_roots;
   absl::flat_hash_set<const void*> dirty_set;
-  // Keys are nodes that were connected when the entry was made. Entries of
-  // nodes that get removed are dropped through |dirty_roots|.
+  // Keys are connected elements (styles) and connected scopes (scopes);
+  // evicted immediately via DropCachedStyle() on disconnect or adoption before
+  // GC can collect and reuse their addresses.
   absl::flat_hash_map<const void*, std::shared_ptr<const ComputedStyle>> styles;
   absl::flat_hash_map<const void*, std::shared_ptr<const ScopeRuleSet>> scopes;
   // Shares merged ScopeRuleSets across shadow roots adopting identical sheets.
@@ -1664,21 +1665,11 @@ namespace {
 
 void DropStyles(DocumentStyleData* data, Node* root) {
   root->MarkSubtreeLayoutDirty();
-  // Only drop scopes for disconnected shadow roots; connected shadow scopes
-  // remain valid (keeping StyleSheetContents alive for :host rules on the host)
-  // until InvalidateAllStyles() or g_style_epoch changes.
-  if (root->IsShadowRoot() && !root->is_connected() &&
-      data->scopes.erase(root)) {
-    data->matched_cache.clear();
-  }
   for (Node* node = root; node; node = node->NextInPreOrder(root)) {
     if (!node->IsElement()) continue;
     node->set_flag(Node::kSubtreeLayoutDirty, true);
     data->styles.erase(node);
     if (ShadowRoot* shadow = static_cast<Element*>(node)->shadow_root()) {
-      if (!shadow->is_connected() && data->scopes.erase(shadow)) {
-        data->matched_cache.clear();
-      }
       DropStyles(data, shadow);
     }
   }
@@ -1709,19 +1700,19 @@ void InvalidateStyle(Node* root) {
   if (data->dirty_set.insert(root).second) data->dirty_roots.emplace_back(root);
 }
 
-void InvalidateStyleIfCached(Node* root) {
-  DocumentStyleData* data = StyleDataOf(root);
-  if (!data || data->styles_dirty) return;
-  if (data->styles.contains(root) || data->scopes.contains(root)) {
-    InvalidateStyle(root);
-  }
-}
-
 void DropCachedStyle(Node* node) {
   DocumentStyleData* data = StyleDataOf(node);
   if (!data) return;
-  data->styles.erase(node);
-  if (data->scopes.erase(node)) data->matched_cache.clear();
+  if (node->IsElement()) {
+    data->styles.erase(node);
+  } else if (node->IsShadowRoot()) {
+    auto it = data->scopes.find(node);
+    if (it != data->scopes.end()) {
+      bool had_sheets = !it->second->sheets.empty();
+      data->scopes.erase(it);
+      if (had_sheets) data->matched_cache.clear();
+    }
+  }
 }
 
 void InvalidateAllStyles(Document* document) {
@@ -1757,16 +1748,8 @@ const ComputedStyle* ComputedStyleFor(Element* element) {
     data->epoch = g_style_epoch;
   } else if (data->styles_dirty) {
     data->styles.clear();
-    // Preserve the document scope and shared_rule_sets; drop shadow scopes so
-    // dead shadow roots are not retained and live ones rebuild lazily from
-    // shared_rule_sets.
-    for (auto it = data->scopes.begin(); it != data->scopes.end();) {
-      if (it->first != document) {
-        data->scopes.erase(it++);
-      } else {
-        ++it;
-      }
-    }
+    // Preserve connected scopes and shared_rule_sets; disconnected shadow
+    // roots are already evicted immediately via DropCachedStyle().
     data->matched_cache.clear();
     data->styles_dirty = false;
   } else {
