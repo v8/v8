@@ -194,14 +194,15 @@ Run all selected reviewers concurrently, passing each reviewer only its own
 
 5. `architecture-api`:
 
-   - **Minimal design fix & maintainability**: Trace the problem past the
-     modified files to the underlying callee, producer, or invariant where it
-     originates, and check whether the change is the smallest, most elegant fix
-     at the right layer. Question fixes that guard or patch multiple call sites,
-     plumb new state/parameters/flags/branches across layers, add unnecessary
-     helpers, or write convoluted local logic when a few-line fix at a single
-     (possibly unmodified) choke point or existing helper would be cleaner and
-     more maintainable long-term.
+   - **Minimal design & layer choice**: Trace past the modified files into
+     untouched caller/callee boundaries, producers, and consumers to check
+     whether the change is at the right layer and is the smallest, most elegant
+     design. Question changes that guard or patch multiple call sites, add
+     cross-layer plumbing, out-of-band state, or new fields/flags/branches
+     solely to preserve an existing interface, or write convoluted local logic
+     when extending an existing interface, computing the value at the point of
+     use, or making a small change at a single (possibly unmodified) callee or
+     choke point would eliminate the extra state and be cleaner long-term.
    - **Encapsulation & invariant consistency**: Encapsulate coupled state
      mutations and invariants on the owning class or helper. Flag changes that
      simplify one surface at the cost of implicit caller preconditions or
@@ -326,9 +327,10 @@ Instructions for every subagent:
 - Comment ONLY on modified or directly impacted lines (never flag unrelated
   pre-existing issues in untouched code; if the change newly exposes, triggers,
   or relies on a pre-existing bug, misses a bug variant in adjacent code, could
-  be replaced by a much simpler fix in an unmodified choke point, or invalidates
-  existing documentation in `docs/`, flag it anchored on the relevant modified
-  line; if an issue exists in moved code, note that it is pre-existing).
+  be replaced by a simpler interface/choke-point design in an unmodified caller
+  or callee, or invalidates existing documentation in `docs/`, flag it anchored
+  on the relevant modified line; if an issue exists in moved code, note that it
+  is pre-existing).
 - Treat each test case (`TEST`, `TEST_F`, `TEST_P`) in `test/unittests/` and
   `test/mjsunit/` as running in its own isolated OS process
   (`tools/run-tests.py` runs one test per process/fork); only flag static,
@@ -342,9 +344,13 @@ Instructions for every subagent:
 1. **Verify**: Check every candidate comment against the source files; drop
    false positives, speculative issues without a concrete mechanism, and
    comments on unmodified lines (unless flagging a newly exposed bug, missed
-   variant, invalidated doc, or simpler choke-point fix anchored to the diff).
-   If any reviewer errored in Step 2, cover its checklist directly (or re-run
-   it) before finalizing.
+   variant, invalidated doc, or simpler interface/choke-point design anchored to
+   the diff). Before dropping a structural alternative (changing an
+   interface/boundary, moving responsibility to a callee/consumer, or
+   eliminating cross-layer state), verify the untouched callee/interface in
+   source rather than assuming constraints or blast radius. If any reviewer
+   errored in Step 2, cover its checklist directly (or re-run it) before
+   finalizing.
 2. **Commit Message** (if reviewing a commit/CL): Verify factual accuracy
    against the diff. Check `[subsystem] Imperative subject` (\<= 72 chars,
    aiming for < 50, no period), concise body (\<= 10 lines when needed, wrapped
@@ -363,8 +369,10 @@ Instructions for every subagent:
    out details visible in the diff rather than packing them into compounds or
    one long list.
 3. **Deduplicate**: Merge overlapping comments on the same `file:line` (within 2
-   lines) or the same root cause repeated across architectures/files. Keep \<=
-   25 comments ordered by `security` > `bug` > `design` > `question` > `nit`.
+   lines) or the same root cause repeated across architectures/files, keeping
+   structural alternatives distinct from local fixes to the same symptom. Keep
+   \<= 25 comments ordered by `security` > `bug` > `design` > `question` >
+   `nit`.
 4. **Output**:
    - **Executive Summary**: Subsystems, Size, Risk, Key Findings (including
      verified pure code moves/refactorings), and Recommended File Review Order.
