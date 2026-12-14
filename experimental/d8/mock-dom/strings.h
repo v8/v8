@@ -12,6 +12,7 @@
 
 #include "include/v8-local-handle.h"
 #include "include/v8-primitive.h"
+#include "src/base/logging.h"
 
 namespace v8 {
 class Isolate;
@@ -41,10 +42,19 @@ class StringImpl {
   }
   bool empty() const { return length() == 0; }
   // Only valid for 8-bit strings.
-  std::string_view view8() const { return chars8_; }
-  const char* c_str8() const { return chars8_.c_str(); }
+  std::string_view view8() const {
+    DCHECK(is_8bit_);
+    return chars8_;
+  }
+  const char* c_str8() const {
+    DCHECK(is_8bit_);
+    return chars8_.c_str();
+  }
   // Only valid for 16-bit strings.
-  std::u16string_view view16() const { return chars16_; }
+  std::u16string_view view16() const {
+    DCHECK(!is_8bit_);
+    return chars16_;
+  }
   uint16_t at(uint32_t i) const {
     return is_8bit_ ? static_cast<uint8_t>(chars8_[i]) : chars16_[i];
   }
@@ -63,13 +73,25 @@ class StringImpl {
   friend class AtomicString;
   explicit StringImpl(std::string_view s) : is_8bit_(true), chars8_(s) {}
   explicit StringImpl(std::u16string_view s) : is_8bit_(false), chars16_(s) {}
+  ~StringImpl() {
+    if (is_8bit_) {
+      chars8_.~basic_string();
+    } else {
+      chars16_.~basic_string();
+    }
+  }
+  StringImpl(const StringImpl&) = delete;
+  StringImpl& operator=(const StringImpl&) = delete;
   void Destroy();
 
   uint32_t ref_count_ = 0;
-  bool is_8bit_;
+  // Discriminant for the union below; fixed at construction.
+  const bool is_8bit_;
   bool is_atomic_ = false;
-  std::string chars8_;
-  std::u16string chars16_;
+  union {
+    std::string chars8_;
+    std::u16string chars16_;
+  };
 };
 
 // A nullable reference to a StringImpl.
@@ -145,9 +167,7 @@ class AtomicString : public String {
   explicit AtomicString(std::u16string_view utf16);
   explicit AtomicString(const String& string);
 
-  static AtomicString FromUtf8(std::string_view utf8) {
-    return AtomicString(String::FromUtf8(utf8));
-  }
+  static AtomicString FromUtf8(std::string_view utf8);
   static const AtomicString& EmptyAtom();
 
   bool operator==(const AtomicString& other) const {

@@ -1630,14 +1630,7 @@ const std::string* ComputedStyle::Get(const AtomicString& property) const {
 }
 
 const std::string* ComputedStyle::Get(std::string_view property) const {
-  // Property names are ASCII, which atomizes without building a string
-  // first. Custom property names may not be.
-  for (char c : property) {
-    if (static_cast<unsigned char>(c) >= 0x80) {
-      return Get(AtomicString::FromUtf8(property));
-    }
-  }
-  return Get(AtomicString(property));
+  return Get(AtomicString::FromUtf8(property));
 }
 
 std::optional<double> ComputedStyle::Length(std::string_view property,

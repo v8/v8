@@ -35,8 +35,7 @@ void CanvasContext::Trace(Visitor* visitor) const {
 
 // --- DOMTokenList ------------------------------------------------------------
 
-void DOMTokenList::Commit(Isolate* isolate,
-                          const std::vector<AtomicString>& tokens) {
+void DOMTokenList::Commit(Isolate* isolate, const Element::ClassList& tokens) {
   std::string joined;
   for (const AtomicString& token : tokens) {
     if (!joined.empty()) joined.push_back(' ');
@@ -48,7 +47,7 @@ void DOMTokenList::Commit(Isolate* isolate,
 
 bool DOMTokenList::Add(Isolate* isolate,
                        const std::vector<AtomicString>& tokens) {
-  std::vector<AtomicString> updated = this->tokens();
+  Element::ClassList updated = this->tokens();
   bool changed = false;
   for (const AtomicString& token : tokens) {
     if (std::find(updated.begin(), updated.end(), token) == updated.end()) {
@@ -62,7 +61,7 @@ bool DOMTokenList::Add(Isolate* isolate,
 
 bool DOMTokenList::Remove(Isolate* isolate,
                           const std::vector<AtomicString>& tokens) {
-  std::vector<AtomicString> updated = this->tokens();
+  Element::ClassList updated = this->tokens();
   bool changed = false;
   for (const AtomicString& token : tokens) {
     auto it = std::find(updated.begin(), updated.end(), token);
@@ -90,7 +89,7 @@ bool DOMTokenList::Toggle(Isolate* isolate, const AtomicString& token,
 
 bool DOMTokenList::Replace(Isolate* isolate, const AtomicString& token,
                            const AtomicString& new_token) {
-  std::vector<AtomicString> updated = this->tokens();
+  Element::ClassList updated = this->tokens();
   auto it = std::find(updated.begin(), updated.end(), token);
   if (it == updated.end()) return false;
   if (std::find(updated.begin(), updated.end(), new_token) != updated.end()) {

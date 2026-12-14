@@ -1337,11 +1337,39 @@ void Element::SynchronizeAttributes() const {
 
 void Element::UpdateClassNames(const AtomicString& value) {
   class_names_.clear();
-  if (value.is_null() || !value.is_8bit()) {
-    if (!value.is_null()) SplitOnHtmlSpace(value.ToUtf8(), &class_names_);
+  if (value.is_null() || value.empty()) return;
+  auto split = [&](std::string_view text, auto intern) {
+    size_t i = 0;
+    while (i < text.size()) {
+      while (i < text.size() && IsHtmlSpace(text[i])) ++i;
+      size_t start = i;
+      while (i < text.size() && !IsHtmlSpace(text[i])) ++i;
+      if (i > start) {
+        class_names_.push_back(intern(text.substr(start, i - start)));
+      }
+    }
+  };
+  if (value.is_8bit()) {
+    std::string_view view = value.view8();
+    bool has_space = false;
+    for (char c : view) {
+      if (IsHtmlSpace(c)) {
+        has_space = true;
+        break;
+      }
+    }
+    if (!has_space) {
+      // Single-token class attribute: reuse the already-interned value directly
+      // without probing the atom table.
+      class_names_.push_back(value);
+      return;
+    }
+    // view8() is Latin-1, so intern slices directly rather than decoding UTF-8.
+    split(view, [](std::string_view token) { return AtomicString(token); });
     return;
   }
-  SplitOnHtmlSpace(value.view8(), &class_names_);
+  split(value.ToUtf8(),
+        [](std::string_view token) { return AtomicString::FromUtf8(token); });
 }
 
 bool Element::HasClass(const AtomicString& name) const {

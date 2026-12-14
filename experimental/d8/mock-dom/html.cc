@@ -557,7 +557,10 @@ class HTMLParser {
         PopUntil(i);
         return;
       }
-      if (Contains(boundaries, element->local_name().view8())) return;
+      if (element->local_name().is_8bit() &&
+          Contains(boundaries, element->local_name().view8())) {
+        return;
+      }
     }
   }
 

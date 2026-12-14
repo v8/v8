@@ -31,6 +31,7 @@
 #include "include/v8-function.h"
 #include "include/v8-object.h"
 #include "include/v8-traced-handle.h"
+#include "src/base/small-vector.h"
 
 namespace v8 {
 namespace mock_dom {
@@ -536,9 +537,14 @@ class Element : public ContainerNode {
   // Upper-cased for HTML elements.
   AtomicString TagName() const;
 
+  // Inline storage sized for the typical element (1-3 attributes, 1-2 classes)
+  // to avoid separate heap allocations while keeping Element compact.
+  using AttributeList = base::SmallVector<Attribute, 3>;
+  using ClassList = base::SmallVector<AtomicString, 2>;
+
   // Callers that enumerate attributes must call SynchronizeAttributes()
   // first so that a pending inline-style change is reflected.
-  const std::vector<Attribute>& attributes() const { return attributes_; }
+  const AttributeList& attributes() const { return attributes_; }
   void SynchronizeAttributes() const;
   const AtomicString& GetAttribute(const AtomicString& name) const;
   bool HasAttribute(const AtomicString& name) const;
@@ -552,7 +558,7 @@ class Element : public ContainerNode {
                                       Local<v8::String> name) const;
 
   const AtomicString& id() const { return id_; }
-  const std::vector<AtomicString>& class_names() const { return class_names_; }
+  const ClassList& class_names() const { return class_names_; }
   bool HasClass(const AtomicString& name) const;
 
   ElementRareData* rare_data() const { return rare_data_.Get(); }
@@ -612,8 +618,8 @@ class Element : public ContainerNode {
   Namespace ns_;
   AtomicString local_name_;
   AtomicString id_;
-  std::vector<Attribute> attributes_;
-  std::vector<AtomicString> class_names_;
+  AttributeList attributes_;
+  ClassList class_names_;
   Member<ElementRareData> rare_data_;
 };
 

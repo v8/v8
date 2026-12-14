@@ -38,9 +38,7 @@ class DOMTokenList final : public ScriptWrappable {
   Window* WrapperWindow() const override { return element_->WrapperWindow(); }
 
   Element* element() const { return element_.Get(); }
-  const std::vector<AtomicString>& tokens() const {
-    return element_->class_names();
-  }
+  const Element::ClassList& tokens() const { return element_->class_names(); }
   bool Contains(const AtomicString& token) const {
     return element_->HasClass(token);
   }
@@ -55,7 +53,7 @@ class DOMTokenList final : public ScriptWrappable {
   void SetValue(Isolate* isolate, const AtomicString& value);
 
  private:
-  void Commit(Isolate* isolate, const std::vector<AtomicString>& tokens);
+  void Commit(Isolate* isolate, const Element::ClassList& tokens);
   Member<Element> element_;
 };
 

@@ -271,6 +271,15 @@ AtomicString::AtomicString(const String& string) {
   }
 }
 
+AtomicString AtomicString::FromUtf8(std::string_view utf8) {
+  for (char c : utf8) {
+    if (static_cast<unsigned char>(c) >= 0x80) {
+      return AtomicString(String::FromUtf8(utf8));
+    }
+  }
+  return AtomicString(utf8);
+}
+
 const AtomicString& AtomicString::EmptyAtom() {
   static AtomicString* empty = new AtomicString("");
   return *empty;
