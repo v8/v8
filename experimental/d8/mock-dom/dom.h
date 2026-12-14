@@ -505,10 +505,10 @@ class ElementRareData final : public cppgc::GarbageCollected<ElementRareData> {
   bool indeterminate = false;
   double scroll_top = 0;
   double scroll_left = 0;
-  // <style> and <link>: the CSSStyleSheet and the text it was built from.
-  // For links the loader supplies the text.
+  // <style> and <link>: the CSSStyleSheet and whether DOM text changed since
+  // it was last parsed. For links the loader supplies the text.
   Member<ScriptWrappable> sheet;
-  String sheet_source;
+  bool sheet_source_dirty = true;
   String link_sheet_text;
   // HTMLIFrameElement: the window of the nested realm, set by the loader.
   Member<Window> content_window;
@@ -550,6 +550,14 @@ class Element : public ContainerNode {
 
   ElementRareData* rare_data() const { return rare_data_.Get(); }
   ElementRareData* EnsureRareData(Isolate* isolate);
+  // Marks a <style> element's cached stylesheet dirty and invalidates document
+  // styles if connected. Only direct <style> mutations are tracked (HTML treats
+  // <style> as raw text).
+  void MarkStyleSheetDirty() {
+    if (HasTag("style")) [[unlikely]] {
+      MarkStyleSheetDirtySlow();
+    }
+  }
   ShadowRoot* shadow_root() const {
     return rare_data_ ? rare_data_->shadow_root.Get() : nullptr;
   }
@@ -588,6 +596,7 @@ class Element : public ContainerNode {
   void Click(Isolate* isolate);
 
  private:
+  void MarkStyleSheetDirtySlow();
   void AttributeChanged(Isolate* isolate, const AtomicString& name,
                         const AtomicString& old_value,
                         const AtomicString& new_value, bool from_parser);

@@ -44,15 +44,6 @@ std::string AttributeValue(const Element* element, const char* name) {
   return value.is_null() ? std::string() : value.ToUtf8();
 }
 
-double NumberOr(const ComputedStyle* style, const char* property,
-                double fallback) {
-  const std::string* value = style->Get(property);
-  if (!value) return fallback;
-  char* end = nullptr;
-  double number = std::strtod(value->c_str(), &end);
-  return end == value->c_str() ? fallback : number;
-}
-
 // Elements whose content is not laid out as children.
 bool IsReplaced(const Element* element) {
   if (!element->IsHTML()) return false;
@@ -273,8 +264,7 @@ class LayoutPass {
 
     // "margin: 0 auto" centres a block of known width.
     if (css_width && !style->is_inline_level && !Definite(forced_width) &&
-        !measuring && style->Is("margin-left", "auto") &&
-        style->Is("margin-right", "auto")) {
+        !measuring && style->margin_left_auto && style->margin_right_auto) {
       double room = available_width - width;
       if (room > 0) edges.margin_left = edges.margin_right = room / 2;
     }
@@ -541,8 +531,8 @@ class LayoutPass {
         if (!measuring) QueuePositioned(item.element, item.style, x, y);
         continue;
       }
-      item.grow = is_table_row ? 1 : NumberOr(item.style, "flex-grow", 0);
-      item.shrink = NumberOr(item.style, "flex-shrink", 1);
+      item.grow = is_table_row ? 1 : item.style->flex_grow;
+      item.shrink = item.style->flex_shrink;
       items.push_back(item);
     }
     return column ? FlexColumn(style, &items, x, y, width, height, measuring)
@@ -578,11 +568,8 @@ class LayoutPass {
                  bool measuring) {
     const double gap = style->LengthOr(LengthId::kColumnGap, width, 0);
     const double row_gap = style->LengthOr(LengthId::kRowGap, height, 0);
-    const std::string* wrap_value = style->Get("flex-wrap");
-    const bool wraps =
-        !measuring && wrap_value && wrap_value->substr(0, 4) == "wrap";
-    const std::string* align = style->Get("align-items");
-    const bool stretch = !align || *align == "normal" || *align == "stretch";
+    const bool wraps = !measuring && style->flex_wrap;
+    const bool stretch = style->align_items_stretch;
 
     for (FlexItem& item : *items) {
       if (!item.element) continue;
@@ -644,8 +631,7 @@ class LayoutPass {
                     double x, double y, double width, double height,
                     bool measuring) {
     const double gap = style->LengthOr(LengthId::kRowGap, height, 0);
-    const std::string* align = style->Get("align-items");
-    const bool stretch = !align || *align == "normal" || *align == "stretch";
+    const bool stretch = style->align_items_stretch;
     // Items stretch across the container unless they have a width.
     auto item_width = [&](const FlexItem& item) {
       return stretch && !measuring &&

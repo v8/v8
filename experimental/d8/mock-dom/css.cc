@@ -5,6 +5,7 @@
 #include "experimental/d8/mock-dom/css.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdlib>
 #include <limits>
@@ -12,13 +13,18 @@
 #include "absl/container/flat_hash_set.h"
 #include "experimental/d8/mock-dom/isolate-data.h"
 #include "include/v8-container.h"
+#include "src/base/logging.h"
+#include "src/base/small-vector.h"
+#include "src/base/vector.h"
 
 namespace v8 {
 namespace mock_dom {
 
 namespace {
 
-// Bumped when a stylesheet changes through the CSSOM.
+// Global monotonic counter bumped on CSSOM stylesheet mutations and
+// InvalidateAllStyles(). Kept global intentionally so cross-document
+// constructed/adopted stylesheets also observe invalidation.
 uint64_t g_style_epoch = 0;
 
 bool IsSpace(char c) { return IsHtmlSpace(c); }
@@ -266,9 +272,99 @@ bool LooksLikeLength(std::string_view token) {
 
 // --- Declarations ------------------------------------------------------------
 
+bool IsInheritedName(std::string_view name) {
+  if (name.substr(0, 2) == "--") return true;
+  if (name.substr(0, 5) == "font-" || name == "font") return true;
+  if (name.substr(0, 5) == "text-") {
+    return name != "text-decoration" && name != "text-overflow";
+  }
+  if (name.substr(0, 10) == "list-style") return true;
+  if (name.substr(0, 6) == "stroke" || name.substr(0, 4) == "fill") return true;
+  static const char* const kInherited[] = {
+      "color",          "line-height",  "letter-spacing",  "word-spacing",
+      "white-space",    "visibility",   "cursor",          "direction",
+      "pointer-events", "tab-size",     "word-break",      "overflow-wrap",
+      "word-wrap",      "writing-mode", "border-collapse", "quotes",
+      "hyphens",        "caret-color"};
+  for (const char* inherited : kInherited) {
+    if (name == inherited) return true;
+  }
+  return false;
+}
+
+bool IsCustomProperty(const AtomicString& name) {
+  return name.length() >= 2 && name.impl()->at(0) == '-' &&
+         name.impl()->at(1) == '-';
+}
+
+// Pre-interned CSS property atoms used during cascade and layout so hot paths
+// avoid repeated global atom-table lookups.
+struct PropertyAtoms {
+  AtomicString font_size{"font-size"};
+  AtomicString line_height{"line-height"};
+  AtomicString font_family{"font-family"};
+  AtomicString white_space{"white-space"};
+  AtomicString position{"position"};
+  AtomicString overflow_x{"overflow-x"};
+  AtomicString overflow_y{"overflow-y"};
+  AtomicString box_sizing{"box-sizing"};
+  AtomicString flex_direction{"flex-direction"};
+  AtomicString flex_wrap{"flex-wrap"};
+  AtomicString align_items{"align-items"};
+  AtomicString flex_grow{"flex-grow"};
+  AtomicString flex_shrink{"flex-shrink"};
+  AtomicString display{"display"};
+  AtomicString css_float{"float"};
+  AtomicString style{"style"};
+  AtomicString media{"media"};
+  AtomicString rel{"rel"};
+  AtomicString length_names[static_cast<int>(LengthId::kCount)] = {
+#define V(Name, css) AtomicString(css),
+      MOCK_DOM_LENGTH_PROPERTIES(V)
+#undef V
+  };
+  absl::flat_hash_map<AtomicString, LengthId, AtomicString::Hash> length_map;
+
+  PropertyAtoms() {
+    for (int i = 0; i < static_cast<int>(LengthId::kCount); ++i) {
+      length_map.emplace(length_names[i], static_cast<LengthId>(i));
+    }
+  }
+};
+
+const PropertyAtoms& Atoms() {
+  static const PropertyAtoms* atoms = new PropertyAtoms();
+  return *atoms;
+}
+
+LengthId LengthIdFor(const AtomicString& name) {
+  const auto& map = Atoms().length_map;
+  auto it = map.find(name);
+  return it == map.end() ? LengthId::kCount : it->second;
+}
+
+bool IsCssWideKeyword(std::string_view value) {
+  return value == "inherit" || value == "initial" || value == "unset" ||
+         value == "revert";
+}
+
+void PushAtom(std::vector<CSSDeclaration>* out, AtomicString atom,
+              std::string_view name, std::string_view value, bool important) {
+  bool is_custom = name.size() >= 2 && name[0] == '-' && name[1] == '-';
+  // Exclude custom properties (tracked separately via is_custom) and font-size
+  // (inherited as a computed number in ComputeDerived, not via inherited_).
+  bool is_inherited =
+      !is_custom && name != "font-size" && IsInheritedName(name);
+  bool has_var = value.find("var(") != std::string_view::npos;
+  bool is_css_wide = IsCssWideKeyword(value);
+  LengthId length_id = is_custom ? LengthId::kCount : LengthIdFor(atom);
+  out->push_back({std::move(atom), std::string(value), important, is_inherited,
+                  is_custom, has_var, is_css_wide, length_id});
+}
+
 void Push(std::vector<CSSDeclaration>* out, std::string_view name,
           std::string_view value, bool important) {
-  out->push_back({AtomicString(name), std::string(value), important});
+  PushAtom(out, AtomicString(name), name, value, important);
 }
 
 void ExpandSides(std::vector<CSSDeclaration>* out, const char* const names[4],
@@ -312,30 +408,33 @@ void Expand(std::vector<CSSDeclaration>* out, const std::string& name,
       "border-top-width", "border-right-width", "border-bottom-width",
       "border-left-width"};
   Push(out, name, value, important);
-  std::vector<std::string> t = Tokens(value);
-  if (t.empty()) return;
+  if (value.empty()) return;
   if (name == "margin") {
-    ExpandSides(out, kMargin, t, important);
+    ExpandSides(out, kMargin, Tokens(value), important);
   } else if (name == "padding") {
-    ExpandSides(out, kPadding, t, important);
+    ExpandSides(out, kPadding, Tokens(value), important);
   } else if (name == "inset") {
-    ExpandSides(out, kInset, t, important);
+    ExpandSides(out, kInset, Tokens(value), important);
   } else if (name == "border-width") {
-    ExpandSides(out, kBorderWidth, t, important);
+    ExpandSides(out, kBorderWidth, Tokens(value), important);
   } else if (name == "border" || name == "border-style") {
-    std::string width = BorderWidthOf(t);
+    std::string width = BorderWidthOf(Tokens(value));
     if (!width.empty()) {
       for (const char* side : kBorderWidth) Push(out, side, width, important);
     }
   } else if (name == "border-top" || name == "border-right" ||
              name == "border-bottom" || name == "border-left") {
-    std::string width = BorderWidthOf(t);
+    std::string width = BorderWidthOf(Tokens(value));
     if (!width.empty()) Push(out, name + "-width", width, important);
   } else if (name == "margin-inline" || name == "padding-inline") {
+    std::vector<std::string> t = Tokens(value);
+    if (t.empty()) return;
     std::string base = name.substr(0, name.find('-'));
     Push(out, base + "-left", t[0], important);
     Push(out, base + "-right", t.size() > 1 ? t[1] : t[0], important);
   } else if (name == "margin-block" || name == "padding-block") {
+    std::vector<std::string> t = Tokens(value);
+    if (t.empty()) return;
     std::string base = name.substr(0, name.find('-'));
     Push(out, base + "-top", t[0], important);
     Push(out, base + "-bottom", t.size() > 1 ? t[1] : t[0], important);
@@ -352,13 +451,17 @@ void Expand(std::vector<CSSDeclaration>* out, const std::string& name,
   } else if (name == "block-size") {
     Push(out, "height", value, important);
   } else if (name == "overflow") {
+    std::vector<std::string> t = Tokens(value);
+    if (t.empty()) return;
     Push(out, "overflow-x", t[0], important);
     Push(out, "overflow-y", t.size() > 1 ? t[1] : t[0], important);
   } else if (name == "gap") {
+    std::vector<std::string> t = Tokens(value);
+    if (t.empty()) return;
     Push(out, "row-gap", t[0], important);
     Push(out, "column-gap", t.size() > 1 ? t[1] : t[0], important);
   } else if (name == "flex-flow") {
-    for (const std::string& token : t) {
+    for (const std::string& token : Tokens(value)) {
       bool is_wrap = token.find("wrap") != std::string::npos;
       Push(out, is_wrap ? "flex-wrap" : "flex-direction", token, important);
     }
@@ -375,7 +478,7 @@ void Expand(std::vector<CSSDeclaration>* out, const std::string& name,
       basis = "auto";
     } else {
       int numbers = 0;
-      for (const std::string& token : t) {
+      for (const std::string& token : Tokens(value)) {
         char* end = nullptr;
         std::strtod(token.c_str(), &end);
         bool unitless = end != token.c_str() && *end == '\0';
@@ -394,6 +497,7 @@ void Expand(std::vector<CSSDeclaration>* out, const std::string& name,
     Push(out, "flex-shrink", shrink, important);
     Push(out, "flex-basis", basis, important);
   } else if (name == "font") {
+    std::vector<std::string> t = Tokens(value);
     for (size_t i = 0; i < t.size(); ++i) {
       if (!LooksLikeLength(t[i])) continue;
       // The first numeric token that is not a weight is "size[/line-height]".
@@ -444,8 +548,7 @@ void ParseDeclarations(std::string_view text,
       value = StripHtmlSpace(value.substr(0, bang));
     }
     if (name.substr(0, 2) == "--") {
-      out->push_back(
-          {AtomicString::FromUtf8(name), std::string(value), important});
+      PushAtom(out, AtomicString::FromUtf8(name), name, value, important);
     } else {
       Expand(out, AsciiLower(name), std::string(value), important);
     }
@@ -705,38 +808,63 @@ std::shared_ptr<StyleSheetContents> CSSStyleSheet::Contents(
   return contents_;
 }
 
-CSSStyleSheet* SheetOf(Isolate* isolate, Element* element) {
-  static const AtomicString* rel = new AtomicString("rel");
-  String source;
-  if (element->HasTag("style")) {
-    source = element->TextContent();
-  } else if (element->HasTag("link")) {
-    const AtomicString& rel_value = element->GetAttribute(*rel);
+namespace {
+
+enum class SheetEpochPolicy {
+  // Outside the cascade (e.g. JS `style.sheet`), let replacing an existing
+  // sheet bump g_style_epoch so cached styles/scopes observe the change.
+  kBumpOnReplace,
+  // Inside RuleSetFor()/ComputedStyleFor(), never mutate g_style_epoch mid-pass
+  // (which would cause a subsequent ComputedStyleFor() in the same LayoutPass
+  // to clear data->styles and free live ancestor ComputedStyle pointers).
+  // InvalidateAllStyles() already bumped g_style_epoch at mutation time, and
+  // ScopeRuleSet::sheets retains prior StyleSheetContents via shared_ptr.
+  kPreserve,
+};
+
+CSSStyleSheet* SheetOfInternal(Isolate* isolate, Element* element,
+                               SheetEpochPolicy epoch_policy) {
+  bool is_style = element->HasTag("style");
+  if (!is_style) {
+    if (!element->HasTag("link")) return nullptr;
+    const AtomicString& rel_value = element->GetAttribute(Atoms().rel);
     ElementRareData* rare = element->rare_data();
     if (rel_value.is_null() || !rare || rare->link_sheet_text.is_null() ||
         AsciiLower(rel_value.ToUtf8()).find("stylesheet") ==
             std::string::npos) {
       return nullptr;
     }
-    source = rare->link_sheet_text;
-  } else {
-    return nullptr;
   }
   ElementRareData* rare = element->EnsureRareData(isolate);
   CSSStyleSheet* sheet = static_cast<CSSStyleSheet*>(rare->sheet.Get());
+  bool is_new = false;
   if (!sheet) {
     sheet = MakeGarbageCollected<CSSStyleSheet>(isolate, element);
     rare->sheet = sheet;
-  } else if (rare->sheet_source.impl() == source.impl()) {
+    rare->sheet_source_dirty = true;
+    is_new = true;
+  } else if (!rare->sheet_source_dirty) {
+    // Only reparse when DOM mutations marked the source dirty; this avoids
+    // reallocating/comparing TextContent() for multi-text-node <style> elements
+    // and still lets resetting textContent/data overwrite CSSOM insertRule().
     return sheet;
   }
-  // The element's text changed (which already invalidated style), so this
-  // does not need to count as another change.
-  uint64_t epoch = g_style_epoch;
-  sheet->SetText(source.ToUtf8());
-  g_style_epoch = epoch;
-  rare->sheet_source = source;
+  String source = is_style ? element->TextContent() : rare->link_sheet_text;
+  if (is_new || epoch_policy == SheetEpochPolicy::kPreserve) {
+    uint64_t epoch = g_style_epoch;
+    sheet->SetText(source.ToUtf8());
+    g_style_epoch = epoch;
+  } else {
+    sheet->SetText(source.ToUtf8());
+  }
+  rare->sheet_source_dirty = false;
   return sheet;
+}
+
+}  // namespace
+
+CSSStyleSheet* SheetOf(Isolate* isolate, Element* element) {
+  return SheetOfInternal(isolate, element, SheetEpochPolicy::kBumpOnReplace);
 }
 
 uint64_t StyleKey(const Document* document) {
@@ -796,11 +924,160 @@ const StyleSheetContents& UserAgentSheet() {
   return **sheet;
 }
 
-using SheetList = std::vector<std::shared_ptr<StyleSheetContents>>;
+// Packs cascade sort order below the 4-bit tier at bits 60..63:
+//   bits 36..59 (24 bits): specificity
+//   bits 20..35 (16 bits): sheet_index (up to 65,535 sheets per scope)
+//   bits  0..19 (20 bits): rule order (up to 1,048,575 rules per sheet)
+uint64_t MakeRuleSortKey(uint32_t specificity, uint64_t sheet_index,
+                         uint32_t order) {
+  DCHECK_LT(sheet_index, uint64_t{1} << 16);
+  DCHECK_LT(order, uint32_t{1} << 20);
+  return (static_cast<uint64_t>(specificity & 0xFFFFFF) << 36) |
+         ((sheet_index & 0xFFFF) << 20) | (order & 0xFFFFF);
+}
+
+// Merged rule index for all stylesheets in one tree scope (a document or a
+// shadow root). Merging avoids looping over hundreds of individual <style>
+// elements per element during style resolution.
+struct ScopeRuleSet {
+  struct Entry {
+    const StyleRule* rule;
+    uint32_t complex;
+    uint64_t sort_key;  // MakeRuleSortKey(specificity, sheet_index, order)
+  };
+  using Bucket = std::vector<Entry>;
+  using BucketMap =
+      absl::flat_hash_map<AtomicString, Bucket, AtomicString::Hash>;
+
+  // Keeps all StyleSheetContents (and their StyleRule/declaration strings)
+  // alive for as long as this rule set exists.
+  std::vector<std::shared_ptr<StyleSheetContents>> sheets;
+  // Fast path when a scope has only one sheet: query sheets[0] directly
+  // without copying its buckets.
+  const StyleSheetContents* single_sheet = nullptr;
+  BucketMap by_id;
+  BucketMap by_class;
+  BucketMap by_tag;
+  Bucket universal;
+  Bucket host;
+
+  static std::shared_ptr<ScopeRuleSet> Build(
+      std::vector<std::shared_ptr<StyleSheetContents>> sheets) {
+    auto set = std::make_shared<ScopeRuleSet>();
+    set->sheets = std::move(sheets);
+    if (set->sheets.size() == 1) {
+      set->single_sheet = set->sheets[0].get();
+      return set;
+    }
+    auto append_bucket = [](const StyleSheetContents::Bucket& src,
+                            uint64_t sheet_index, Bucket* dst) {
+      for (const StyleSheetContents::Entry& e : src) {
+        dst->push_back({e.rule, e.complex,
+                        MakeRuleSortKey(e.specificity, sheet_index, e.order)});
+      }
+    };
+    auto append_map = [&](const StyleSheetContents::BucketMap& src,
+                          uint64_t sheet_index, BucketMap* dst) {
+      for (const auto& [name, bucket] : src) {
+        append_bucket(bucket, sheet_index, &(*dst)[name]);
+      }
+    };
+    for (size_t i = 0; i < set->sheets.size(); ++i) {
+      const StyleSheetContents& sheet = *set->sheets[i];
+      append_map(sheet.by_id, i, &set->by_id);
+      append_map(sheet.by_class, i, &set->by_class);
+      append_map(sheet.by_tag, i, &set->by_tag);
+      append_bucket(sheet.universal, i, &set->universal);
+      append_bucket(sheet.host, i, &set->host);
+    }
+    return set;
+  }
+};
+
+struct Match {
+  uint64_t key;
+  const std::vector<CSSDeclaration>* declarations;
+};
+
+using MatchList = base::SmallVector<Match, 16>;
+
+// Non-owning lookup view for DocumentStyleData::matched_cache so cache hits
+// avoid allocating a MatchedStyleKey::decls vector.
+struct MatchedStyleLookup {
+  const ComputedStyle* parent;
+  bool is_svg_child;
+  base::Vector<const Match> matches;
+};
+
+struct MatchedStyleKey {
+  const ComputedStyle* parent;
+  bool is_svg_child;
+  std::vector<const std::vector<CSSDeclaration>*> decls;
+};
+
+struct MatchedStyleKeyHash {
+  using is_transparent = void;
+
+  static size_t Mix(size_t h, size_t v) {
+    return h ^ (v + 0x9e3779b9 + (h << 6) + (h >> 2));
+  }
+
+  size_t operator()(const MatchedStyleKey& k) const {
+    size_t h = std::hash<const void*>{}(k.parent);
+    h = Mix(h, static_cast<size_t>(k.is_svg_child));
+    for (const auto* d : k.decls) {
+      h = Mix(h, std::hash<const void*>{}(d));
+    }
+    return h;
+  }
+
+  size_t operator()(const MatchedStyleLookup& k) const {
+    size_t h = std::hash<const void*>{}(k.parent);
+    h = Mix(h, static_cast<size_t>(k.is_svg_child));
+    for (const Match& m : k.matches) {
+      h = Mix(h, std::hash<const void*>{}(m.declarations));
+    }
+    return h;
+  }
+};
+
+struct MatchedStyleKeyEq {
+  using is_transparent = void;
+
+  bool operator()(const MatchedStyleKey& a, const MatchedStyleKey& b) const {
+    return a.parent == b.parent && a.is_svg_child == b.is_svg_child &&
+           a.decls == b.decls;
+  }
+
+  bool operator()(const MatchedStyleKey& a, const MatchedStyleLookup& b) const {
+    if (a.parent != b.parent || a.is_svg_child != b.is_svg_child ||
+        a.decls.size() != b.matches.size()) {
+      return false;
+    }
+    for (size_t i = 0; i < a.decls.size(); ++i) {
+      if (a.decls[i] != b.matches[i].declarations) return false;
+    }
+    return true;
+  }
+
+  bool operator()(const MatchedStyleLookup& a, const MatchedStyleKey& b) const {
+    return (*this)(b, a);
+  }
+};
+
+// Bounds memory and stale parent-style chains retained in matched_cache; when
+// full, the cache is cleared (live styles remain owned by DocumentStyleData::
+// styles and active stack frames).
+constexpr size_t kMaxMatchedStyleCacheEntries = 4096;
+
+// Caps the linear deduplication scan and retained ScopeRuleSets across shadow
+// root creations/removals.
+constexpr size_t kMaxSharedRuleSets = 64;
 
 struct DocumentStyleData {
   uint64_t epoch = ~uint64_t{0};
-  bool all_dirty = false;
+  bool styles_dirty = false;
+  bool scopes_dirty = false;
   // Roots of subtrees whose styles must be dropped before the next lookup.
   // Holding them strongly keeps removed nodes from being collected (and
   // their addresses reused as map keys) before that happens.
@@ -808,108 +1085,112 @@ struct DocumentStyleData {
   absl::flat_hash_set<const void*> dirty_set;
   // Keys are nodes that were connected when the entry was made. Entries of
   // nodes that get removed are dropped through |dirty_roots|.
-  absl::flat_hash_map<const void*, std::unique_ptr<ComputedStyle>> styles;
-  absl::flat_hash_map<const void*, SheetList> scopes;
+  absl::flat_hash_map<const void*, std::shared_ptr<const ComputedStyle>> styles;
+  absl::flat_hash_map<const void*, std::shared_ptr<const ScopeRuleSet>> scopes;
+  // Shares merged ScopeRuleSets across shadow roots adopting identical sheets.
+  std::vector<std::shared_ptr<ScopeRuleSet>> shared_rule_sets;
+  // Shares ComputedStyle objects across elements with the same parent style
+  // and identical matched rule declarations (and no inline style). Cleared
+  // whenever any scope is removed so declaration pointers never dangle; each
+  // mapped shared_ptr<const ComputedStyle> strongly owns its parent_, keeping
+  // MatchedStyleKey::parent alive and preventing ABA address reuse while
+  // cached.
+  absl::flat_hash_map<MatchedStyleKey, std::shared_ptr<const ComputedStyle>,
+                      MatchedStyleKeyHash, MatchedStyleKeyEq>
+      matched_cache;
 };
 
-bool IsInheritedName(std::string_view name) {
-  if (name.substr(0, 2) == "--") return true;
-  if (name.substr(0, 5) == "font-" || name == "font") return true;
-  if (name.substr(0, 5) == "text-") {
-    return name != "text-decoration" && name != "text-overflow";
+template <typename Index, typename CollectFn>
+void CollectFromIndex(const Index& index, Element* element, bool host_rules,
+                      CollectFn&& collect) {
+  if (host_rules) {
+    if (!index.host.empty()) collect(index.host);
+    return;
   }
-  if (name.substr(0, 10) == "list-style") return true;
-  if (name.substr(0, 6) == "stroke" || name.substr(0, 4) == "fill") return true;
-  static const char* const kInherited[] = {
-      "color",          "line-height",  "letter-spacing",  "word-spacing",
-      "white-space",    "visibility",   "cursor",          "direction",
-      "pointer-events", "tab-size",     "word-break",      "overflow-wrap",
-      "word-wrap",      "writing-mode", "border-collapse", "quotes",
-      "hyphens",        "caret-color"};
-  for (const char* inherited : kInherited) {
-    if (name == inherited) return true;
+  if (!element->id().is_null() && !index.by_id.empty()) {
+    auto it = index.by_id.find(element->id());
+    if (it != index.by_id.end()) collect(it->second);
   }
-  return false;
+  if (!index.by_class.empty()) {
+    for (const AtomicString& name : element->class_names()) {
+      auto it = index.by_class.find(name);
+      if (it != index.by_class.end()) collect(it->second);
+    }
+  }
+  if (!index.by_tag.empty()) {
+    auto it = index.by_tag.find(element->local_name());
+    if (it != index.by_tag.end()) collect(it->second);
+  }
+  if (!index.universal.empty()) collect(index.universal);
 }
 
-bool IsCustomProperty(const AtomicString& name) {
-  return name.is_8bit() && name.view8().substr(0, 2) == "--";
-}
-
-// Whether a property is inherited, cached per property name.
-bool IsInherited(const AtomicString& name) {
-  static auto* cache =
-      new absl::flat_hash_map<AtomicString, bool, AtomicString::Hash>();
-  auto it = cache->find(name);
-  if (it != cache->end()) return it->second;
-  bool inherited = IsInheritedName(name.ToUtf8());
-  cache->emplace(name, inherited);
-  return inherited;
-}
-
-struct Match {
-  uint64_t key;
-  const std::vector<CSSDeclaration>* declarations;
-};
-
-void CollectFromBucket(const StyleSheetContents::Bucket& bucket,
-                       Element* element, const Node* scope, uint64_t tier,
-                       uint64_t sheet_index, std::vector<Match>* out) {
+void CollectFromSheetBucket(const StyleSheetContents::Bucket& bucket,
+                            Element* element, const Node* scope, uint64_t tier,
+                            uint64_t sheet_index, MatchList* out) {
+  const uint64_t tier_bits = tier << 60;
   for (const StyleSheetContents::Entry& entry : bucket) {
     if (!entry.rule->selectors->MatchesComplex(entry.complex, element, scope)) {
       continue;
     }
-    uint64_t key = (tier << 60) |
-                   (static_cast<uint64_t>(entry.specificity & 0xFFFFFF) << 36) |
-                   (sheet_index << 24) | (entry.order & 0xFFFFFF);
+    uint64_t key = tier_bits |
+                   MakeRuleSortKey(entry.specificity, sheet_index, entry.order);
     out->push_back({key, &entry.rule->declarations});
   }
 }
 
 void CollectFromSheet(const StyleSheetContents& sheet, Element* element,
                       const Node* scope, uint64_t tier, uint64_t sheet_index,
-                      bool host_rules, std::vector<Match>* out) {
-  if (host_rules) {
-    CollectFromBucket(sheet.host, element, scope, tier, sheet_index, out);
-    return;
-  }
-  if (!element->id().is_null() && !sheet.by_id.empty()) {
-    auto it = sheet.by_id.find(element->id());
-    if (it != sheet.by_id.end()) {
-      CollectFromBucket(it->second, element, scope, tier, sheet_index, out);
-    }
-  }
-  if (!sheet.by_class.empty()) {
-    for (const AtomicString& name : element->class_names()) {
-      auto it = sheet.by_class.find(name);
-      if (it != sheet.by_class.end()) {
-        CollectFromBucket(it->second, element, scope, tier, sheet_index, out);
-      }
-    }
-  }
-  auto it = sheet.by_tag.find(element->local_name());
-  if (it != sheet.by_tag.end()) {
-    CollectFromBucket(it->second, element, scope, tier, sheet_index, out);
-  }
-  CollectFromBucket(sheet.universal, element, scope, tier, sheet_index, out);
+                      bool host_rules, MatchList* out) {
+  CollectFromIndex(sheet, element, host_rules,
+                   [&](const StyleSheetContents::Bucket& bucket) {
+                     CollectFromSheetBucket(bucket, element, scope, tier,
+                                            sheet_index, out);
+                   });
 }
 
-// The stylesheets of one tree scope (a document or a shadow root): its
+void CollectFromMergedBucket(const ScopeRuleSet::Bucket& bucket,
+                             Element* element, const Node* scope, uint64_t tier,
+                             MatchList* out) {
+  const uint64_t tier_bits = tier << 60;
+  for (const ScopeRuleSet::Entry& entry : bucket) {
+    if (!entry.rule->selectors->MatchesComplex(entry.complex, element, scope)) {
+      continue;
+    }
+    out->push_back({tier_bits | entry.sort_key, &entry.rule->declarations});
+  }
+}
+
+void CollectFromRuleSet(const ScopeRuleSet& ruleset, Element* element,
+                        const Node* scope, uint64_t tier, bool host_rules,
+                        MatchList* out) {
+  if (ruleset.single_sheet) {
+    CollectFromSheet(*ruleset.single_sheet, element, scope, tier, 0, host_rules,
+                     out);
+    return;
+  }
+  CollectFromIndex(ruleset, element, host_rules,
+                   [&](const ScopeRuleSet::Bucket& bucket) {
+                     CollectFromMergedBucket(bucket, element, scope, tier, out);
+                   });
+}
+
+// The merged rule set of one tree scope (a document or a shadow root): its
 // <style> and <link> elements in tree order, then its adopted sheets.
-const SheetList& SheetsFor(DocumentStyleData* data, Node* scope,
-                           Window* window) {
+const ScopeRuleSet& RuleSetFor(DocumentStyleData* data, Node* scope,
+                               Window* window) {
   auto it = data->scopes.find(scope);
-  if (it != data->scopes.end()) return it->second;
-  static const AtomicString* media = new AtomicString("media");
+  if (it != data->scopes.end()) return *it->second;
+  const AtomicString& media = Atoms().media;
   Isolate* isolate = IsolateData::Get()->isolate;
-  SheetList sheets;
+  std::vector<std::shared_ptr<StyleSheetContents>> sheets;
   for (Node* n = scope->first_child(); n; n = n->NextInPreOrder(scope)) {
     if (!n->IsElement()) continue;
     Element* element = static_cast<Element*>(n);
     if (!element->HasTag("style") && !element->HasTag("link")) continue;
-    CSSStyleSheet* sheet = SheetOf(isolate, element);
+    CSSStyleSheet* sheet =
+        SheetOfInternal(isolate, element, SheetEpochPolicy::kPreserve);
     if (!sheet) continue;
-    const AtomicString& query = element->GetAttribute(*media);
+    const AtomicString& query = element->GetAttribute(media);
     if (!query.is_null() && !query.empty() &&
         !EvaluateMediaQuery(query.ToUtf8(), window)) {
       continue;
@@ -925,7 +1206,21 @@ const SheetList& SheetsFor(DocumentStyleData* data, Node* scope,
       if (sheet) sheets.push_back(sheet->Contents(window));
     }
   }
-  return data->scopes.emplace(scope, std::move(sheets)).first->second;
+  // Reuse an already-built merged ScopeRuleSet when shadow roots adopt the
+  // exact same sheet sequence (e.g. WebComponents / Lit custom elements).
+  if (sheets.size() > 1 && scope->IsShadowRoot()) {
+    for (const auto& existing : data->shared_rule_sets) {
+      if (existing->sheets == sheets) {
+        return *data->scopes.emplace(scope, existing).first->second;
+      }
+    }
+  }
+  std::shared_ptr<ScopeRuleSet> built = ScopeRuleSet::Build(std::move(sheets));
+  if (built->sheets.size() > 1 && scope->IsShadowRoot() &&
+      data->shared_rule_sets.size() < kMaxSharedRuleSets) {
+    data->shared_rule_sets.push_back(built);
+  }
+  return *data->scopes.emplace(scope, std::move(built)).first->second;
 }
 
 // Substitutes var() references.
@@ -970,10 +1265,10 @@ double FontSizeKeyword(const std::string& value, double parent) {
 
 class StyleEngine {
  public:
-  static const ComputedStyle* Compute(Element* element,
-                                      DocumentStyleData* data) {
+  static std::shared_ptr<const ComputedStyle> Compute(Element* element,
+                                                      DocumentStyleData* data) {
     auto it = data->styles.find(element);
-    if (it != data->styles.end()) return it->second.get();
+    if (it != data->styles.end()) return it->second;
 
     Document* document = element->document();
     Window* window = document->window();
@@ -981,45 +1276,84 @@ class StyleEngine {
     if (!parent && element->parent() && element->parent()->IsShadowRoot()) {
       parent = static_cast<ShadowRoot*>(element->parent())->host();
     }
-    const ComputedStyle* parent_style =
+    std::shared_ptr<const ComputedStyle> parent_style =
         parent ? Compute(parent, data) : nullptr;
 
-    auto owned = std::make_unique<ComputedStyle>();
+    // Tiers, lowest priority first: user agent, :host rules from the
+    // element's own shadow tree, rules of the element's tree scope, inline.
+    MatchList matches;
+    CollectFromSheet(UserAgentSheet(), element, nullptr, 0, 0, false, &matches);
+    if (ShadowRoot* shadow = element->shadow_root()) {
+      const ScopeRuleSet& ruleset = RuleSetFor(data, shadow, window);
+      CollectFromRuleSet(ruleset, element, shadow, 1, true, &matches);
+    }
+    ShadowRoot* containing = element->ContainingShadowRoot();
+    Node* scope = containing ? static_cast<Node*>(containing) : document;
+    const ScopeRuleSet& ruleset = RuleSetFor(data, scope, window);
+    CollectFromRuleSet(ruleset, element, containing, 2, false, &matches);
+
+    const AtomicString& inline_style = element->GetAttribute(Atoms().style);
+    const bool has_inline = !inline_style.is_null() && !inline_style.empty();
+    const bool is_svg_child = element->ns() == Namespace::kSVG &&
+                              !element->local_name().EqualsAscii("svg");
+
+    if (matches.size() > 1) {
+      std::stable_sort(
+          matches.begin(), matches.end(),
+          [](const Match& a, const Match& b) { return a.key < b.key; });
+    }
+
+    if (!has_inline) {
+      MatchedStyleLookup lookup{parent_style.get(), is_svg_child,
+                                base::VectorOf(matches)};
+      auto cached = data->matched_cache.find(lookup);
+      if (cached != data->matched_cache.end()) {
+        return data->styles.emplace(element, cached->second).first->second;
+      }
+    }
+
+    auto owned = std::make_shared<ComputedStyle>();
     ComputedStyle* style = owned.get();
     style->parent_ = parent_style;
     style->viewport_ = Viewport::Of(window);
 
-    // Tiers, lowest priority first: user agent, :host rules from the
-    // element's own shadow tree, rules of the element's tree scope, inline.
-    std::vector<Match> matches;
-    CollectFromSheet(UserAgentSheet(), element, nullptr, 0, 0, false, &matches);
-    if (ShadowRoot* shadow = element->shadow_root()) {
-      const SheetList& sheets = SheetsFor(data, shadow, window);
-      for (size_t i = 0; i < sheets.size(); ++i) {
-        CollectFromSheet(*sheets[i], element, shadow, 1, i, true, &matches);
-      }
-    }
-    ShadowRoot* containing = element->ContainingShadowRoot();
-    Node* scope = containing ? static_cast<Node*>(containing) : document;
-    const SheetList& sheets = SheetsFor(data, scope, window);
-    for (size_t i = 0; i < sheets.size(); ++i) {
-      CollectFromSheet(*sheets[i], element, containing, 2, i, false, &matches);
-    }
-    static const AtomicString* style_atom = new AtomicString("style");
-    const AtomicString& inline_style = element->GetAttribute(*style_atom);
-    if (!inline_style.is_null() && !inline_style.empty()) {
+    if (has_inline) {
       ParseDeclarations(inline_style.ToUtf8(), &style->inline_declarations_);
       matches.push_back({uint64_t{3} << 60, &style->inline_declarations_});
     }
-    std::stable_sort(
-        matches.begin(), matches.end(),
-        [](const Match& a, const Match& b) { return a.key < b.key; });
-    for (bool important : {false, true}) {
+
+    bool has_css_wide = false;
+    bool has_var = false;
+    bool has_inherited = false;
+    bool has_custom = false;
+    bool has_important = false;
+    static_assert(static_cast<int>(LengthId::kCount) <= 32);
+    uint32_t length_mask = 0;
+
+    auto apply_decl = [&](const CSSDeclaration& declaration) {
+      style->values_[declaration.name] = &declaration.value;
+      has_css_wide |= declaration.is_css_wide;
+      has_var |= declaration.has_var;
+      has_inherited |= declaration.is_inherited;
+      has_custom |= declaration.is_custom;
+      if (declaration.length_id != LengthId::kCount) {
+        length_mask |= uint32_t{1} << static_cast<int>(declaration.length_id);
+      }
+    };
+
+    for (const Match& match : matches) {
+      for (const CSSDeclaration& declaration : *match.declarations) {
+        if (declaration.important) {
+          has_important = true;
+        } else {
+          apply_decl(declaration);
+        }
+      }
+    }
+    if (has_important) {
       for (const Match& match : matches) {
         for (const CSSDeclaration& declaration : *match.declarations) {
-          if (declaration.important == important) {
-            style->values_[declaration.name] = &declaration.value;
-          }
+          if (declaration.important) apply_decl(declaration);
         }
       }
     }
@@ -1028,82 +1362,122 @@ class StyleEngine {
       style->inherited_ = parent_style->inherited_;
       style->custom_parent_ = parent_style->custom_.empty()
                                   ? parent_style->custom_parent_
-                                  : parent_style;
+                                  : parent_style.get();
     }
 
     // Explicit defaulting keywords, then var().
-    for (auto entry = style->values_.begin(); entry != style->values_.end();) {
-      const std::string& value = *entry->second;
-      if (value == "inherit" || value == "initial" || value == "unset" ||
-          value == "revert") {
-        AtomicString name = entry->first;
-        const std::string* inherited = value == "inherit" && parent_style
-                                           ? parent_style->Get(name)
-                                           : nullptr;
-        if (inherited && !IsInherited(name)) {
-          entry->second = inherited;
-          ++entry;
-        } else {
-          style->values_.erase(entry++);
+    if (has_css_wide) {
+      for (auto entry = style->values_.begin();
+           entry != style->values_.end();) {
+        const std::string& value = *entry->second;
+        if (IsCssWideKeyword(value)) {
+          AtomicString name = entry->first;
+          const std::string* inherited = value == "inherit" && parent_style
+                                             ? parent_style->Get(name)
+                                             : nullptr;
+          if (inherited && !IsInherited(name)) {
+            entry->second = inherited;
+            ++entry;
+          } else {
+            style->values_.erase(entry++);
+          }
+          continue;
         }
-        continue;
+        ++entry;
       }
-      ++entry;
     }
-    for (auto& entry : style->values_) {
-      if (entry.second->find("var(") != std::string::npos) {
-        style->owned_values_.push_back(std::make_unique<std::string>(
-            ResolveVars(*style, *entry.second, 0)));
-        entry.second = style->owned_values_.back().get();
+    if (has_var) {
+      for (auto& entry : style->values_) {
+        if (entry.second->find("var(") != std::string::npos) {
+          style->owned_values_.push_back(std::make_unique<std::string>(
+              ResolveVars(*style, *entry.second, 0)));
+          entry.second = style->owned_values_.back().get();
+        }
       }
     }
 
     // Move inherited properties into the map shared down the tree.
-    std::shared_ptr<ComputedStyle::ValueMap> own_inherited;
-    for (auto entry = style->values_.begin(); entry != style->values_.end();) {
-      // font-size stays behind: it inherits as a computed number, not as
-      // the declared text (which may be relative to the parent).
-      static const AtomicString* font_size = new AtomicString("font-size");
-      if (!IsInherited(entry->first) || entry->first == *font_size) {
-        ++entry;
-        continue;
-      }
-      if (IsCustomProperty(entry->first)) {
-        style->custom_[entry->first] = entry->second;
+    if (has_inherited || has_custom) {
+      const AtomicString& font_size = Atoms().font_size;
+      std::shared_ptr<ComputedStyle::ValueMap> own_inherited;
+      for (auto entry = style->values_.begin();
+           entry != style->values_.end();) {
+        // font-size stays behind: it inherits as a computed number, not as
+        // the declared text (which may be relative to the parent).
+        if (entry->first == font_size) {
+          ++entry;
+          continue;
+        }
+        if (IsCustomProperty(entry->first)) {
+          style->custom_[entry->first] = entry->second;
+          style->values_.erase(entry++);
+          continue;
+        }
+        if (!has_inherited || !IsInherited(entry->first)) {
+          ++entry;
+          continue;
+        }
+        if (!own_inherited) {
+          own_inherited = style->inherited_
+                              ? std::make_shared<ComputedStyle::ValueMap>(
+                                    *style->inherited_)
+                              : std::make_shared<ComputedStyle::ValueMap>();
+        }
+        (*own_inherited)[entry->first] = entry->second;
         style->values_.erase(entry++);
-        continue;
       }
-      if (!own_inherited) {
-        own_inherited =
-            style->inherited_
-                ? std::make_shared<ComputedStyle::ValueMap>(*style->inherited_)
-                : std::make_shared<ComputedStyle::ValueMap>();
-      }
-      (*own_inherited)[entry->first] = entry->second;
-      style->values_.erase(entry++);
+      if (own_inherited) style->inherited_ = own_inherited;
     }
-    if (own_inherited) style->inherited_ = own_inherited;
 
-    ComputeDerived(style, element);
-    return data->styles.emplace(element, std::move(owned)).first->second.get();
+    ComputeDerived(style, is_svg_child, length_mask);
+    if (!has_inline) {
+      if (data->matched_cache.size() >= kMaxMatchedStyleCacheEntries) {
+        data->matched_cache.clear();
+      }
+      MatchedStyleKey cache_key{parent_style.get(), is_svg_child, {}};
+      cache_key.decls.reserve(matches.size());
+      for (const Match& match : matches) {
+        cache_key.decls.push_back(match.declarations);
+      }
+      data->matched_cache.emplace(std::move(cache_key), owned);
+    }
+    return data->styles.emplace(element, std::move(owned)).first->second;
   }
 
  private:
-  static const std::string* Own(const ComputedStyle* style, const char* name) {
-    auto it = style->values_.find(AtomicString(name));
+  static bool IsInherited(const AtomicString& name) {
+    // Avoid pinning arbitrary custom property atoms in the process-wide cache.
+    if (IsCustomProperty(name)) return true;
+    static auto* cache =
+        new absl::flat_hash_map<AtomicString, bool, AtomicString::Hash>();
+    auto it = cache->find(name);
+    if (it != cache->end()) return it->second;
+    bool inherited = name.is_8bit() ? IsInheritedName(name.view8())
+                                    : IsInheritedName(name.ToUtf8());
+    cache->emplace(name, inherited);
+    return inherited;
+  }
+
+  static const std::string* Own(const ComputedStyle* style,
+                                const AtomicString& name) {
+    auto it = style->values_.find(name);
     return it == style->values_.end() ? nullptr : it->second;
   }
 
-  static void ParseLengths(ComputedStyle* style) {
-    static const AtomicString* const kNames[] = {
-#define V(Name, css) new AtomicString(css),
-        MOCK_DOM_LENGTH_PROPERTIES(V)
-#undef V
-    };
-    for (int i = 0; i < static_cast<int>(LengthId::kCount); ++i) {
-      auto it = style->values_.find(*kNames[i]);
+  static void ParseLengths(ComputedStyle* style, uint32_t length_mask) {
+    const PropertyAtoms& atoms = Atoms();
+    while (length_mask) {
+      int i = std::countr_zero(length_mask);
+      length_mask &= length_mask - 1;
+      auto it = style->values_.find(atoms.length_names[i]);
       if (it == style->values_.end()) continue;
       const std::string& value = *it->second;
+      LengthId id = static_cast<LengthId>(i);
+      if (id == LengthId::kMarginLeft) {
+        style->margin_left_auto = value == "auto";
+      } else if (id == LengthId::kMarginRight) {
+        style->margin_right_auto = value == "auto";
+      }
       ComputedStyle::ParsedLength& parsed = style->lengths_[i];
       if (value.find('%') != std::string::npos) {
         char* end = nullptr;
@@ -1122,18 +1496,20 @@ class StyleEngine {
     }
   }
 
-  static void ComputeDerived(ComputedStyle* style, Element* element) {
-    const ComputedStyle* parent = style->parent_;
+  static void ComputeDerived(ComputedStyle* style, bool is_svg_child,
+                             uint32_t length_mask) {
+    const PropertyAtoms& atoms = Atoms();
+    const ComputedStyle* parent = style->parent_.get();
     double parent_font_size = parent ? parent->font_size : 16;
     style->font_size = parent_font_size;
-    if (const std::string* value = Own(style, "font-size")) {
+    if (const std::string* value = Own(style, atoms.font_size)) {
       std::optional<double> size = ParseCSSLength(
           *value, parent_font_size, parent_font_size, style->viewport_);
       style->font_size =
           size ? *size : FontSizeKeyword(*value, parent_font_size);
     }
     style->line_height = style->font_size * 1.15;
-    if (const std::string* value = style->Get("line-height")) {
+    if (const std::string* value = style->Get(atoms.line_height)) {
       if (*value != "normal") {
         char* end = nullptr;
         double number = std::strtod(value->c_str(), &end);
@@ -1146,38 +1522,53 @@ class StyleEngine {
         }
       }
     }
-    const std::string* family = style->Get("font-family");
+    const std::string* family = style->Get(atoms.font_family);
     bool monospace = family && (family->find("mono") != std::string::npos ||
                                 family->find("Mono") != std::string::npos ||
                                 family->find("Courier") != std::string::npos ||
                                 family->find("Menlo") != std::string::npos ||
                                 family->find("Consolas") != std::string::npos);
     style->char_width = style->font_size * (monospace ? 0.6 : 0.5);
-    ParseLengths(style);
+    if (length_mask) ParseLengths(style, length_mask);
 
-    if (const std::string* value = style->Get("white-space")) {
+    if (const std::string* value = style->Get(atoms.white_space)) {
       style->pre = value->substr(0, 3) == "pre" && *value != "pre-line";
       style->nowrap = *value == "nowrap" || *value == "pre";
     }
-    const std::string* position = Own(style, "position");
+    const std::string* position = Own(style, atoms.position);
     if (position && *position != "static") {
       style->positioned = true;
       style->fixed = *position == "fixed";
       style->out_of_flow = style->fixed || *position == "absolute";
     }
-    for (const char* axis : {"overflow-x", "overflow-y"}) {
-      const std::string* overflow = Own(style, axis);
+    for (const AtomicString* axis : {&atoms.overflow_x, &atoms.overflow_y}) {
+      const std::string* overflow = Own(style, *axis);
       if (overflow && *overflow != "visible") style->scroll_container = true;
     }
-    const std::string* sizing = Own(style, "box-sizing");
+    const std::string* sizing = Own(style, atoms.box_sizing);
     style->border_box = sizing && *sizing == "border-box";
-    const std::string* direction = Own(style, "flex-direction");
+    const std::string* direction = Own(style, atoms.flex_direction);
     style->flex_column = direction && direction->substr(0, 6) == "column";
+    if (const std::string* wrap = Own(style, atoms.flex_wrap)) {
+      style->flex_wrap = wrap->substr(0, 4) == "wrap";
+    }
+    if (const std::string* align = Own(style, atoms.align_items)) {
+      style->align_items_stretch = *align == "normal" || *align == "stretch";
+    }
+    if (const std::string* grow = Own(style, atoms.flex_grow)) {
+      char* end = nullptr;
+      double n = std::strtod(grow->c_str(), &end);
+      if (end != grow->c_str()) style->flex_grow = n;
+    }
+    if (const std::string* shrink = Own(style, atoms.flex_shrink)) {
+      char* end = nullptr;
+      double n = std::strtod(shrink->c_str(), &end);
+      if (end != shrink->c_str()) style->flex_shrink = n;
+    }
 
     std::string display = "inline";
-    if (const std::string* value = Own(style, "display")) display = *value;
-    if (element->ns() == Namespace::kSVG &&
-        !element->local_name().EqualsAscii("svg") && display != "none") {
+    if (const std::string* value = Own(style, atoms.display)) display = *value;
+    if (is_svg_child && display != "none") {
       display = "inline";
     }
     bool inline_level = display.substr(0, 6) == "inline";
@@ -1195,7 +1586,7 @@ class StyleEngine {
     } else {
       style->display = Display::kBlock;
     }
-    const std::string* floating = Own(style, "float");
+    const std::string* floating = Own(style, atoms.css_float);
     bool floated = floating && *floating != "none";
     if ((floated || style->out_of_flow) && style->display != Display::kNone) {
       // Floats and absolutely positioned boxes are blockified. A float then
@@ -1263,12 +1654,8 @@ std::optional<double> ComputedStyle::Length(LengthId id,
       if (std::isnan(percent_base)) return std::nullopt;
       return parsed.value * percent_base / 100;
     case ParsedLength::kUnparsed: {
-      static const AtomicString* const kNames[] = {
-#define V(Name, css) new AtomicString(css),
-          MOCK_DOM_LENGTH_PROPERTIES(V)
-#undef V
-      };
-      const std::string* value = Get(*kNames[static_cast<int>(id)]);
+      const std::string* value =
+          Get(Atoms().length_names[static_cast<int>(id)]);
       return ParseCSSLength(*value, percent_base, font_size, viewport_);
     }
   }
@@ -1278,12 +1665,20 @@ std::optional<double> ComputedStyle::Length(LengthId id,
 namespace {
 
 void DropStyles(DocumentStyleData* data, Node* root) {
-  if (root->IsShadowRoot()) data->scopes.erase(root);
+  // Only drop scopes for disconnected shadow roots; connected shadow scopes
+  // remain valid (keeping StyleSheetContents alive for :host rules on the host)
+  // until InvalidateAllStyles() or g_style_epoch changes.
+  if (root->IsShadowRoot() && !root->is_connected() &&
+      data->scopes.erase(root)) {
+    data->matched_cache.clear();
+  }
   for (Node* node = root; node; node = node->NextInPreOrder(root)) {
     if (!node->IsElement()) continue;
     data->styles.erase(node);
     if (ShadowRoot* shadow = static_cast<Element*>(node)->shadow_root()) {
-      data->scopes.erase(shadow);
+      if (!shadow->is_connected() && data->scopes.erase(shadow)) {
+        data->matched_cache.clear();
+      }
       DropStyles(data, shadow);
     }
   }
@@ -1299,10 +1694,13 @@ DocumentStyleData* StyleDataOf(Node* node) {
 
 void InvalidateStyle(Node* root) {
   DocumentStyleData* data = StyleDataOf(root);
-  if (!data || data->all_dirty) return;
+  if (!data || data->styles_dirty) return;
   if (root->IsDocument() || data->dirty_roots.size() >= 1024) {
-    InvalidateAllStyles(root->IsDocument() ? static_cast<Document*>(root)
-                                           : root->document());
+    // Only mark element styles dirty; stylesheet scopes only change via
+    // InvalidateAllStyles() or g_style_epoch.
+    data->styles_dirty = true;
+    data->dirty_roots.clear();
+    data->dirty_set.clear();
     return;
   }
   if (data->dirty_set.insert(root).second) data->dirty_roots.emplace_back(root);
@@ -1310,7 +1708,7 @@ void InvalidateStyle(Node* root) {
 
 void InvalidateStyleIfCached(Node* root) {
   DocumentStyleData* data = StyleDataOf(root);
-  if (!data || data->all_dirty) return;
+  if (!data || data->styles_dirty) return;
   if (data->styles.contains(root) || data->scopes.contains(root)) {
     InvalidateStyle(root);
   }
@@ -1320,13 +1718,18 @@ void DropCachedStyle(Node* node) {
   DocumentStyleData* data = StyleDataOf(node);
   if (!data) return;
   data->styles.erase(node);
-  data->scopes.erase(node);
+  if (data->scopes.erase(node)) data->matched_cache.clear();
 }
 
 void InvalidateAllStyles(Document* document) {
+  // Advance the global style epoch at mutation time so cross-document adopted
+  // sheets also observe the invalidation and RuleSetFor() never bumps the
+  // epoch mid-cascade.
+  ++g_style_epoch;
   DocumentStyleData* data = StyleDataOf(document);
   if (!data) return;
-  data->all_dirty = true;
+  data->styles_dirty = true;
+  data->scopes_dirty = true;
   data->dirty_roots.clear();
   data->dirty_set.clear();
 }
@@ -1340,11 +1743,28 @@ const ComputedStyle* ComputedStyleFor(Element* element) {
   }
   DocumentStyleData* data =
       static_cast<DocumentStyleData*>(document->style_data.get());
-  if (data->all_dirty || data->epoch != g_style_epoch) {
+  if (data->scopes_dirty || data->epoch != g_style_epoch) {
     data->styles.clear();
     data->scopes.clear();
-    data->all_dirty = false;
+    data->shared_rule_sets.clear();
+    data->matched_cache.clear();
+    data->styles_dirty = false;
+    data->scopes_dirty = false;
     data->epoch = g_style_epoch;
+  } else if (data->styles_dirty) {
+    data->styles.clear();
+    // Preserve the document scope and shared_rule_sets; drop shadow scopes so
+    // dead shadow roots are not retained and live ones rebuild lazily from
+    // shared_rule_sets.
+    for (auto it = data->scopes.begin(); it != data->scopes.end();) {
+      if (it->first != document) {
+        data->scopes.erase(it++);
+      } else {
+        ++it;
+      }
+    }
+    data->matched_cache.clear();
+    data->styles_dirty = false;
   } else {
     for (const auto& root : data->dirty_roots) {
       DropStyles(data, root.Get());
@@ -1352,7 +1772,9 @@ const ComputedStyle* ComputedStyleFor(Element* element) {
   }
   data->dirty_roots.clear();
   data->dirty_set.clear();
-  return StyleEngine::Compute(element, data);
+  const ComputedStyle* result = StyleEngine::Compute(element, data).get();
+  DCHECK_EQ(data->epoch, g_style_epoch);
+  return result;
 }
 
 }  // namespace mock_dom

@@ -646,6 +646,9 @@ void Node::SetTextContent(Isolate* isolate, const String& text) {
   CEReactionsScope reactions(isolate);
   ContainerNode* container = static_cast<ContainerNode*>(this);
   container->RemoveChildren(isolate);
+  // RemoveChildren() is a no-op when <style> has no child nodes, yet an empty
+  // <style> may still hold rules added via CSSOM insertRule().
+  if (IsElement()) static_cast<Element*>(this)->MarkStyleSheetDirty();
   if (!text.empty()) {
     ExceptionState exception_state;
     container->AppendChild(isolate, document()->CreateTextNode(isolate, text),
@@ -827,9 +830,7 @@ void CharacterData::SetData(Isolate* isolate, const String& data) {
   String old = data_;
   data_ = data.is_null() ? String::Empty() : data;
   document()->InvalidateLayout();
-  if (Element* owner = parent_element(); owner && owner->HasTag("style")) {
-    InvalidateAllStyles(document());
-  }
+  if (Element* owner = parent_element()) owner->MarkStyleSheetDirty();
   if (IsolateData::Get()->observer_registration_count) {
     QueueCharacterDataMutation(isolate, this, old);
   }
@@ -1015,25 +1016,21 @@ void ContainerNode::InsertInternal(Isolate* isolate, Node* node, Node* child) {
   if (IsolateData::Get()->observer_registration_count) {
     QueueChildListMutation(isolate, this, node, nullptr, prev, child);
   }
+  if (IsElement()) static_cast<Element*>(this)->MarkStyleSheetDirty();
   if (is_connected()) {
     // Siblings and their descendants can be affected through sibling
     // combinators and :nth-child(), the parent through :empty.
     InvalidateStyle(this);
-    if (IsElement() && static_cast<Element*>(this)->HasTag("style")) {
-      InvalidateAllStyles(document);
-    }
     NotifyInserted(isolate, node);
   }
 }
 
 void ContainerNode::RemoveInternal(Isolate* isolate, Node* child) {
   DCHECK_EQ(child->parent(), this);
+  if (IsElement()) static_cast<Element*>(this)->MarkStyleSheetDirty();
   if (child->is_connected()) {
     InvalidateStyle(child);
     InvalidateStyle(this);
-    if (IsElement() && static_cast<Element*>(this)->HasTag("style")) {
-      InvalidateAllStyles(child->document());
-    }
   } else {
     // |child| may have been disconnected as part of an ancestor removal whose
     // style eviction is still deferred in dirty_roots; detaching it here would
@@ -1318,6 +1315,8 @@ void Element::AttributeChanged(Isolate* isolate, const AtomicString& name,
   static const AtomicString* style_atom = new AtomicString("style");
   static const AtomicString* src_atom = new AtomicString("src");
   static const AtomicString* href_atom = new AtomicString("href");
+  static const AtomicString* media_atom = new AtomicString("media");
+  static const AtomicString* rel_atom = new AtomicString("rel");
 
   if (name == *id_atom) {
     bool in_id_map = is_connected() && !ContainingShadowRoot();
@@ -1331,7 +1330,13 @@ void Element::AttributeChanged(Isolate* isolate, const AtomicString& name,
       rare_data_->style->SetCssTextFromAttribute(new_value);
     }
   }
-  if (is_connected()) DidChangeState();
+  if (is_connected()) {
+    if ((HasTag("style") && name == *media_atom) ||
+        (HasTag("link") && (name == *media_atom || name == *rel_atom))) {
+      InvalidateAllStyles(document());
+    }
+    DidChangeState();
+  }
   if (from_parser) return;
 
   if (IsolateData::Get()->observer_registration_count) {
@@ -1479,6 +1484,11 @@ void Element::SetValue(Isolate* isolate, const String& value) {
   rare->value = value.is_null() ? String::Empty() : value;
   rare->has_dirty_value = true;
   DidChangeState();
+}
+
+void Element::MarkStyleSheetDirtySlow() {
+  if (rare_data_) rare_data_->sheet_source_dirty = true;
+  if (is_connected()) InvalidateAllStyles(document());
 }
 
 void Element::DidChangeState() {

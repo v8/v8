@@ -1154,6 +1154,9 @@ void Element::SetInnerHTML(Isolate* isolate, const String& html) {
   std::string utf8 = html.ToUtf8();
   ParseHTMLFragment(isolate, fragment, this, utf8);
   target->RemoveChildren(isolate);
+  // RemoveChildren() is a no-op when <style> has no child nodes, yet an empty
+  // <style> may still hold rules added via CSSOM insertRule().
+  MarkStyleSheetDirty();
   ExceptionState exception_state;
   target->AppendChild(isolate, fragment, &exception_state);
 }

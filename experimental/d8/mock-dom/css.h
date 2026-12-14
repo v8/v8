@@ -47,10 +47,51 @@ struct Viewport {
   }
 };
 
+// Length-valued properties that layout reads for every box. They are parsed
+// once when the style is computed.
+#define MOCK_DOM_LENGTH_PROPERTIES(V)         \
+  V(MarginLeft, "margin-left")                \
+  V(MarginRight, "margin-right")              \
+  V(MarginTop, "margin-top")                  \
+  V(MarginBottom, "margin-bottom")            \
+  V(BorderLeftWidth, "border-left-width")     \
+  V(BorderRightWidth, "border-right-width")   \
+  V(BorderTopWidth, "border-top-width")       \
+  V(BorderBottomWidth, "border-bottom-width") \
+  V(PaddingLeft, "padding-left")              \
+  V(PaddingRight, "padding-right")            \
+  V(PaddingTop, "padding-top")                \
+  V(PaddingBottom, "padding-bottom")          \
+  V(Width, "width")                           \
+  V(Height, "height")                         \
+  V(MinWidth, "min-width")                    \
+  V(MaxWidth, "max-width")                    \
+  V(MinHeight, "min-height")                  \
+  V(MaxHeight, "max-height")                  \
+  V(Left, "left")                             \
+  V(Right, "right")                           \
+  V(Top, "top")                               \
+  V(Bottom, "bottom")                         \
+  V(FlexBasis, "flex-basis")                  \
+  V(RowGap, "row-gap")                        \
+  V(ColumnGap, "column-gap")
+
+enum class LengthId : uint8_t {
+#define V(Name, css) k##Name,
+  MOCK_DOM_LENGTH_PROPERTIES(V)
+#undef V
+      kCount
+};
+
 struct CSSDeclaration {
   AtomicString name;  // lower-case, or a custom property name
   std::string value;
   bool important = false;
+  bool is_inherited = false;
+  bool is_custom = false;
+  bool has_var = false;
+  bool is_css_wide = false;
+  LengthId length_id = LengthId::kCount;
 };
 
 // Parses "a: b; c: d !important" into declarations, expanding the box-model
@@ -165,42 +206,6 @@ CSSStyleSheet* SheetOf(Isolate* isolate, Element* style_or_link);
 // for |document|: the tree, attributes, text, inline styles or stylesheets.
 uint64_t StyleKey(const Document* document);
 
-// Length-valued properties that layout reads for every box. They are parsed
-// once when the style is computed.
-#define MOCK_DOM_LENGTH_PROPERTIES(V)         \
-  V(MarginLeft, "margin-left")                \
-  V(MarginRight, "margin-right")              \
-  V(MarginTop, "margin-top")                  \
-  V(MarginBottom, "margin-bottom")            \
-  V(BorderLeftWidth, "border-left-width")     \
-  V(BorderRightWidth, "border-right-width")   \
-  V(BorderTopWidth, "border-top-width")       \
-  V(BorderBottomWidth, "border-bottom-width") \
-  V(PaddingLeft, "padding-left")              \
-  V(PaddingRight, "padding-right")            \
-  V(PaddingTop, "padding-top")                \
-  V(PaddingBottom, "padding-bottom")          \
-  V(Width, "width")                           \
-  V(Height, "height")                         \
-  V(MinWidth, "min-width")                    \
-  V(MaxWidth, "max-width")                    \
-  V(MinHeight, "min-height")                  \
-  V(MaxHeight, "max-height")                  \
-  V(Left, "left")                             \
-  V(Right, "right")                           \
-  V(Top, "top")                               \
-  V(Bottom, "bottom")                         \
-  V(FlexBasis, "flex-basis")                  \
-  V(RowGap, "row-gap")                        \
-  V(ColumnGap, "column-gap")
-
-enum class LengthId : uint8_t {
-#define V(Name, css) k##Name,
-  MOCK_DOM_LENGTH_PROPERTIES(V)
-#undef V
-      kCount
-};
-
 // The result of the cascade for one element.
 class ComputedStyle {
  public:
@@ -225,23 +230,29 @@ class ComputedStyle {
     return v && *v == value;
   }
 
-  // Grid, table, list-item and flow-root boxes are laid out as blocks.
-  Display display = Display::kInline;
   // The keyword as getComputedStyle reports it.
   std::string display_keyword = "inline";
+  // Grid, table, list-item and flow-root boxes are laid out as blocks.
+  Display display = Display::kInline;
   // Takes part in a line box instead of stacking vertically.
   bool is_inline_level = true;
   bool out_of_flow = false;  // position: absolute / fixed
   bool fixed = false;
   bool positioned = false;  // position other than static
   bool flex_column = false;
+  bool flex_wrap = false;
+  bool align_items_stretch = true;
   bool border_box = false;
   bool scroll_container = false;  // overflow other than visible
   bool nowrap = false;            // white-space: nowrap / pre
   bool pre = false;               // white-space: pre / pre-wrap
+  bool margin_left_auto = false;
+  bool margin_right_auto = false;
   double font_size = 16;
   double line_height = 18.4;
   double char_width = 8;
+  double flex_grow = 0;
+  double flex_shrink = 1;
 
   // Resolves a length-valued property. |percent_base| may be NaN, in which
   // case percentages do not resolve.
@@ -277,7 +288,9 @@ class ComputedStyle {
   std::vector<CSSDeclaration> inline_declarations_;
   std::vector<std::unique_ptr<std::string>> owned_values_;
   ParsedLength lengths_[static_cast<int>(LengthId::kCount)];
-  const ComputedStyle* parent_ = nullptr;
+  // Strong reference keeps |parent_| (and transitively |custom_parent_|) alive
+  // when ComputedStyle objects are shared across elements or cached.
+  std::shared_ptr<const ComputedStyle> parent_;
   Viewport viewport_;
 };
 

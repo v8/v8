@@ -1416,7 +1416,9 @@ CALLBACK(TestingSetStyleSheetText) {
                    "d8.mockDom.setStyleSheetText: expected (link, text).");
     return;
   }
-  link->EnsureRareData(isolate)->link_sheet_text = text;
+  ElementRareData* rare = link->EnsureRareData(isolate);
+  rare->link_sheet_text = text;
+  rare->sheet_source_dirty = true;
   link->document()->InvalidateLayout();
   InvalidateAllStyles(link->document());
 }
