@@ -1829,10 +1829,6 @@ ReduceResult MaglevReducer<BaseT>::GetTruncatedInt32ForToNumber(
   ValueRepresentation representation =
       value->properties().value_representation();
   if (representation == ValueRepresentation::kInt32) return value;
-  if (representation == ValueRepresentation::kUint32) {
-    // This node is cheap (no code gen, just a bitcast), so don't cache it.
-    return AddNewNodeNoInputConversion<BitcastUint32ToInt32>({value});
-  }
 
   // Process constants first to avoid allocating NodeInfo for them.
   switch (value->opcode()) {
@@ -1854,6 +1850,12 @@ ReduceResult MaglevReducer<BaseT>::GetTruncatedInt32ForToNumber(
       DCHECK(Smi::IsValid(truncated_value));
       return GetInt32Constant(truncated_value);
     }
+    case Opcode::kUint32Constant:
+      return GetInt32Constant(
+          static_cast<int32_t>(value->Cast<Uint32Constant>()->value()));
+    case Opcode::kIntPtrConstant:
+      return GetInt32Constant(DoubleToInt32(
+          static_cast<double>(value->Cast<IntPtrConstant>()->value())));
     case Opcode::kFloat64Constant: {
       int32_t truncated_value =
           DoubleToInt32(value->Cast<Float64Constant>()->value().get_scalar());
@@ -1864,6 +1866,11 @@ ReduceResult MaglevReducer<BaseT>::GetTruncatedInt32ForToNumber(
     // it's not necessary, the appropriate checking conversion nodes will deopt.
     default:
       break;
+  }
+
+  if (representation == ValueRepresentation::kUint32) {
+    // This node is cheap (no code gen, just a bitcast), so don't cache it.
+    return AddNewNodeNoInputConversion<BitcastUint32ToInt32>({value});
   }
 
   NodeInfo* node_info = GetOrCreateInfoFor(value);
@@ -5637,8 +5644,10 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceMathClz32(
   if (arg_repr == ValueRepresentation::kInt32 ||
       arg_repr == ValueRepresentation::kUint32 ||
       arg_repr == ValueRepresentation::kIntPtr) {
+    GET_VALUE_OR_ABORT(arg,
+                       GetTruncatedInt32ForToNumber(arg, NodeType::kNumber));
     RETURN_IF_DONE(TryFoldInt32CountLeadingZeros(arg));
-    return AddNewNode<Int32CountLeadingZeros>({arg});
+    return AddNewNodeNoInputConversion<Int32CountLeadingZeros>({arg});
   }
   if (arg_repr == ValueRepresentation::kFloat64 ||
       arg_repr == ValueRepresentation::kHoleyFloat64) {
