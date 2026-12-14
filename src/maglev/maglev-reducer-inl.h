@@ -1509,6 +1509,10 @@ ReduceResult MaglevReducer<BaseT>::GetTaggedValue(
     if (as_float64_constant->is_nan()) {
       return graph()->GetRootConstant(RootIndex::kNanValue);
     }
+    if (IsSmiDouble(as_float64_constant->get_scalar())) {
+      return graph()->GetSmiConstant(
+          FastD2I(as_float64_constant->get_scalar()));
+    }
     if (as_float64_constant->get_scalar() == static_cast<double>(kMaxUInt32)) {
       return graph()->GetRootConstant(RootIndex::kMaxUInt32);
     }
@@ -7433,6 +7437,11 @@ MaglevReducer<BaseT>::TryGetKnownNonNegativeSmiRegExpLastIndex(
   ValueNode* val;
   GET_VALUE_OR_BAIL(
       val, TryReuseKnownPropertyLoad(regexp, broker()->lastIndex_string()));
+  // Only reuse values guaranteed Smi-canonicalized in memory (see
+  // BuildCheckRegExpLastIndex and TODO(496266449) below).
+  if (val->is_tagged() && !val->Is<SmiConstant>()) {
+    return {};
+  }
   NodeType type = GetType(val);
   if (IsEmptyNodeType(type)) {
     return BuildAbort(AbortReason::kUnreachable);
@@ -7452,15 +7461,23 @@ ReduceResult MaglevReducer<BaseT>::BuildCheckRegExpLastIndex(
   ValueNode* last_index;
   MaybeReduceResult known_last_index =
       TryReuseKnownPropertyLoad(regexp, broker()->lastIndex_string());
-  if (known_last_index.IsDone()) {
-    DCHECK(known_last_index.IsDoneWithValue());
+  // Fast RegExp builtins re-read `lastIndex` from memory and require the field
+  // itself to hold a Smi, whereas a tagged SSA value (e.g. a Phi later untagged
+  // with kCanonicalizeSmi) can pass a numeric Smi check while memory holds a
+  // non-canonical HeapNumber(0.0). Only reuse cached values guaranteed to have
+  // been stored Smi-canonicalized.
+  // TODO(496266449): Revisit once `kTagged` is split into `kTaggedSigned` and
+  // `kTaggedPointer`.
+  if (known_last_index.IsDoneWithValue() &&
+      (!known_last_index.value()->is_tagged() ||
+       known_last_index.value()->Is<SmiConstant>())) {
     last_index = known_last_index.value();
   } else {
+    // Omit `lastIndex` as the load's PropertyKey so MaglevGraphOptimizer cannot
+    // forward this load back to a tagged Phi before loop peeling / Phi
+    // untagging.
     GET_VALUE_OR_ABORT(
-        last_index,
-        BuildLoadTaggedField(regexp, JSRegExp::kLastIndexOffset,
-                             NodeType::kUnknown, PropertyConstness::kMutable,
-                             broker()->lastIndex_string()));
+        last_index, BuildLoadTaggedField(regexp, JSRegExp::kLastIndexOffset));
     RecordKnownProperty(regexp, broker()->lastIndex_string(), last_index,
                         PropertyConstness::kMutable,
                         compiler::AccessMode::kLoad);
