@@ -516,6 +516,8 @@ ProcessResult ReturnedValueRepresentationSelector::Process(
       node->OverwriteWith<IntPtrToNumber>();
       break;
     case ValueRepresentation::kTagged:
+    case ValueRepresentation::kTaggedSigned:
+    case ValueRepresentation::kTaggedPointer:
     case ValueRepresentation::kRawPtr:
     case ValueRepresentation::kNone:
       UNREACHABLE();

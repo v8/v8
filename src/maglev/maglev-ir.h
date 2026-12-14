@@ -953,6 +953,8 @@ inline constexpr Tribool ToTribool(bool b) {
 
 enum class ValueRepresentation : uint8_t {
   kTagged,
+  kTaggedSigned,
+  kTaggedPointer,
   kInt32,
   kUint32,
   kFloat64,
@@ -961,6 +963,26 @@ enum class ValueRepresentation : uint8_t {
   kRawPtr,
   kNone,
 };
+// kTagged must be the first ValueRepresentation so that it's the default.
+static_assert(static_cast<uint8_t>(ValueRepresentation::kTagged) == 0);
+
+constexpr bool IsTagged(ValueRepresentation repr) {
+  switch (repr) {
+    case ValueRepresentation::kTagged:
+    case ValueRepresentation::kTaggedSigned:
+    case ValueRepresentation::kTaggedPointer:
+      return true;
+    case ValueRepresentation::kInt32:
+    case ValueRepresentation::kUint32:
+    case ValueRepresentation::kFloat64:
+    case ValueRepresentation::kHoleyFloat64:
+    case ValueRepresentation::kIntPtr:
+    case ValueRepresentation::kRawPtr:
+    case ValueRepresentation::kNone:
+      return false;
+  }
+  UNREACHABLE();
+}
 
 inline constexpr bool IsIntegerRepresentation(ValueRepresentation repr) {
   return repr == ValueRepresentation::kInt32 ||
@@ -989,6 +1011,14 @@ inline constexpr bool IsZeroExtendedRepresentation(ValueRepresentation repr) {
 
 inline bool ValueRepresentationIs(ValueRepresentation got,
                                   ValueRepresentation expected) {
+  if (expected == ValueRepresentation::kTagged) {
+    return IsTagged(got);
+  }
+  // TODO(496266449): Temporarily allow kTagged where kTaggedSigned or
+  // kTaggedPointer is expected while rolling out narrowed representations.
+  if (IsTagged(expected) && got == ValueRepresentation::kTagged) {
+    return true;
+  }
   return got == expected;
 }
 
@@ -1020,7 +1050,7 @@ enum class UseRepresentation : uint8_t {
 
 std::ostream& operator<<(std::ostream& os, UseRepresentation repr);
 
-typedef base::EnumSet<ValueRepresentation, int8_t> ValueRepresentationSet;
+typedef base::EnumSet<ValueRepresentation, uint16_t> ValueRepresentationSet;
 typedef base::EnumSet<UseRepresentation, uint16_t> UseRepresentationSet;
 
 constexpr Condition ConditionFor(Operation cond);
@@ -1035,6 +1065,10 @@ inline std::ostream& operator<<(std::ostream& os,
   switch (repr) {
     case ValueRepresentation::kTagged:
       return os << "Tagged";
+    case ValueRepresentation::kTaggedSigned:
+      return os << "TaggedSigned";
+    case ValueRepresentation::kTaggedPointer:
+      return os << "TaggedPointer";
     case ValueRepresentation::kInt32:
       return os << "Int32";
     case ValueRepresentation::kUint32:
@@ -1255,9 +1289,7 @@ class OpProperties {
   constexpr ValueRepresentation value_representation() const {
     return kValueRepresentationBits::decode(bitfield_);
   }
-  constexpr bool is_tagged() const {
-    return value_representation() == ValueRepresentation::kTagged;
-  }
+  constexpr bool is_tagged() const { return IsTagged(value_representation()); }
   constexpr bool is_conversion() const {
     return kIsConversionBit::decode(bitfield_);
   }
@@ -1320,6 +1352,14 @@ class OpProperties {
   static constexpr OpProperties TaggedValue() {
     return OpProperties(
         kValueRepresentationBits::encode(ValueRepresentation::kTagged));
+  }
+  static constexpr OpProperties TaggedSignedValue() {
+    return OpProperties(
+        kValueRepresentationBits::encode(ValueRepresentation::kTaggedSigned));
+  }
+  static constexpr OpProperties TaggedPointerValue() {
+    return OpProperties(
+        kValueRepresentationBits::encode(ValueRepresentation::kTaggedPointer));
   }
   static constexpr OpProperties ExternalReference() {
     return OpProperties(
@@ -2738,10 +2778,7 @@ class ValueNode : public Node {
   constexpr bool use_double_register() const {
     return IsDoubleRepresentation(properties().value_representation());
   }
-  constexpr bool is_tagged() const {
-    return (properties().value_representation() ==
-            ValueRepresentation::kTagged);
-  }
+  constexpr bool is_tagged() const { return properties().is_tagged(); }
   constexpr bool is_int32() const {
     return (properties().value_representation() == ValueRepresentation::kInt32);
   }
@@ -2808,6 +2845,11 @@ class ValueNode : public Node {
   constexpr MachineRepresentation GetMachineRepresentation() const {
     switch (properties().value_representation()) {
       case ValueRepresentation::kTagged:
+      case ValueRepresentation::kTaggedSigned:
+      case ValueRepresentation::kTaggedPointer:
+        // TODO(496266449): Return MachineRepresentation::kTaggedSigned /
+        // kTaggedPointer once regalloc and assembler callers handle them
+        // instead of checking `== MachineRepresentation::kTagged`.
         return MachineRepresentation::kTagged;
       case ValueRepresentation::kInt32:
       case ValueRepresentation::kUint32:
@@ -3085,7 +3127,7 @@ class FixedInputNodeTMixin : public NodeTMixin<BaseT, Derived> {
                                    decltype(Derived::kInputRepresentations)>);
       static_assert(kInputCount == Derived::kInputRepresentations.size());
       for (int i = 0; i < static_cast<int>(kInputCount); ++i) {
-        if (Derived::kInputRepresentations[i] == ValueRepresentation::kTagged) {
+        if (IsTagged(Derived::kInputRepresentations[i])) {
           ValueNode* input_node = this->input(i).node();
           input_node->SetTaggedResultNeedsDecompress();
         }
@@ -7971,7 +8013,7 @@ class CheckedInternalizedString
  public:
   explicit CheckedInternalizedString(uint64_t bitfield, CheckType check_type)
       : Base(CheckTypeBitField::update(bitfield, check_type)) {
-    CHECK_EQ(properties().value_representation(), ValueRepresentation::kTagged);
+    static_assert(kProperties.is_tagged());
   }
 
   static constexpr OpProperties kProperties =

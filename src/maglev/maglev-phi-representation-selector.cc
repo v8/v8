@@ -367,7 +367,9 @@ MaglevPhiRepresentationSelector::ProcessPhi(Phi* node) {
     return default_result;
   }
 
-  if (input_reprs.contains(ValueRepresentation::kTagged) ||
+  if (input_reprs.contains_any({ValueRepresentation::kTagged,
+                                ValueRepresentation::kTaggedSigned,
+                                ValueRepresentation::kTaggedPointer}) ||
       input_reprs.contains(ValueRepresentation::kIntPtr) ||
       input_reprs.empty()) {
     TRACE_UNTAGGING("  => Leaving tagged [tagged or intptr inputs]");
@@ -551,8 +553,8 @@ namespace {
 
 Opcode GetOpcodeForConversion(ValueRepresentation from, ValueRepresentation to,
                               bool truncating) {
-  DCHECK_NE(from, ValueRepresentation::kTagged);
-  DCHECK_NE(to, ValueRepresentation::kTagged);
+  DCHECK(!IsTagged(from));
+  DCHECK(!IsTagged(to));
 
   switch (from) {
     case ValueRepresentation::kInt32:
@@ -565,6 +567,8 @@ Opcode GetOpcodeForConversion(ValueRepresentation from, ValueRepresentation to,
           return Opcode::kChangeInt32ToHoleyFloat64;
         case ValueRepresentation::kInt32:
         case ValueRepresentation::kTagged:
+        case ValueRepresentation::kTaggedSigned:
+        case ValueRepresentation::kTaggedPointer:
         case ValueRepresentation::kIntPtr:
         case ValueRepresentation::kRawPtr:
         case ValueRepresentation::kNone:
@@ -583,6 +587,8 @@ Opcode GetOpcodeForConversion(ValueRepresentation from, ValueRepresentation to,
           return Opcode::kChangeUint32ToHoleyFloat64;
         case ValueRepresentation::kUint32:
         case ValueRepresentation::kTagged:
+        case ValueRepresentation::kTaggedSigned:
+        case ValueRepresentation::kTaggedPointer:
         case ValueRepresentation::kIntPtr:
         case ValueRepresentation::kRawPtr:
         case ValueRepresentation::kNone:
@@ -608,6 +614,8 @@ Opcode GetOpcodeForConversion(ValueRepresentation from, ValueRepresentation to,
 
         case ValueRepresentation::kFloat64:
         case ValueRepresentation::kTagged:
+        case ValueRepresentation::kTaggedSigned:
+        case ValueRepresentation::kTaggedPointer:
         case ValueRepresentation::kIntPtr:
         case ValueRepresentation::kRawPtr:
         case ValueRepresentation::kNone:
@@ -630,6 +638,8 @@ Opcode GetOpcodeForConversion(ValueRepresentation from, ValueRepresentation to,
 
         case ValueRepresentation::kHoleyFloat64:
         case ValueRepresentation::kTagged:
+        case ValueRepresentation::kTaggedSigned:
+        case ValueRepresentation::kTaggedPointer:
         case ValueRepresentation::kIntPtr:
         case ValueRepresentation::kRawPtr:
         case ValueRepresentation::kNone:
@@ -637,6 +647,8 @@ Opcode GetOpcodeForConversion(ValueRepresentation from, ValueRepresentation to,
       }
 
     case ValueRepresentation::kTagged:
+    case ValueRepresentation::kTaggedSigned:
+    case ValueRepresentation::kTaggedPointer:
     case ValueRepresentation::kIntPtr:
     case ValueRepresentation::kRawPtr:
     case ValueRepresentation::kNone:
@@ -653,7 +665,7 @@ Opcode GetOpcodeForConversion(ValueRepresentation from, ValueRepresentation to,
 void MaglevPhiRepresentationSelector::UntagInputWithHoistedUntagging(
     Phi* phi, ValueRepresentation repr, bool truncating, int input_index,
     ValueNode* input, UntaggingKind hoist_type) {
-  CHECK_EQ(input->value_representation(), ValueRepresentation::kTagged);
+  CHECK(input->is_tagged());
   BasicBlock* block;
   auto GetDeoptFrame = [](BasicBlock* block) {
     return &block->control_node()
@@ -738,6 +750,8 @@ void MaglevPhiRepresentationSelector::UntagInputWithHoistedUntagging(
       }
       break;
     case ValueRepresentation::kTagged:
+    case ValueRepresentation::kTaggedSigned:
+    case ValueRepresentation::kTaggedPointer:
     case ValueRepresentation::kUint32:
     case ValueRepresentation::kIntPtr:
     case ValueRepresentation::kRawPtr:
@@ -821,7 +835,7 @@ void MaglevPhiRepresentationSelector::UntagConversionInput(
     ValueNode* input) {
   DCHECK(input->is_conversion());
   // Unwrapping the conversion.
-  DCHECK_EQ(input->value_representation(), ValueRepresentation::kTagged);
+  DCHECK(input->is_tagged());
   // Needs to insert a new conversion.
   ValueNode* bypassed_input = input->input(0).node()->UnwrapAliases();
   ValueRepresentation from_repr = bypassed_input->value_representation();
@@ -920,12 +934,12 @@ void MaglevPhiRepresentationSelector::UntagBackedgePhiInput(
   if (input_phi == phi) {
     // The backedge is the phi itself, which means that it's already been
     // untagged. Nothing to do.
-    DCHECK_NE(input_phi->value_representation(), ValueRepresentation::kTagged);
+    DCHECK(!input_phi->is_tagged());
     DCHECK_EQ(input_phi->value_representation(), repr);
     return;
   }
 
-  DCHECK_EQ(input_phi->value_representation(), ValueRepresentation::kTagged);
+  DCHECK(input_phi->is_tagged());
 
   BasicBlock* backedge = phi->predecessor_at(input_index);
   eager_deopt_frame_ = &backedge->control_node()
@@ -966,6 +980,8 @@ void MaglevPhiRepresentationSelector::UntagBackedgePhiInput(
       break;
     }
     case ValueRepresentation::kTagged:
+    case ValueRepresentation::kTaggedSigned:
+    case ValueRepresentation::kTaggedPointer:
     case ValueRepresentation::kIntPtr:
     case ValueRepresentation::kUint32:
     case ValueRepresentation::kRawPtr:
@@ -980,7 +996,7 @@ void MaglevPhiRepresentationSelector::UntagUntaggedPhiInput(
     Phi* input_phi) {
   const ValueNode* input = input_phi->Cast<ValueNode>();  // For easy tracing
   ValueRepresentation from_repr = input_phi->value_representation();
-  DCHECK_NE(from_repr, ValueRepresentation::kTagged);
+  DCHECK(!IsTagged(from_repr));
   if (from_repr == repr) {
     TRACE_UNTAGGING(TRACE_INPUT_LABEL << ": Keeping untagged Phi input as-is");
     return;
@@ -1144,12 +1160,12 @@ ProcessResult MaglevPhiRepresentationSelector::UpdateUntaggingOfPhi(
 
   // Since initially Phis are tagged, it would make not sense for
   // {old_conversion} to convert a Phi to a Tagged value.
-  DCHECK_NE(to_repr, ValueRepresentation::kTagged);
+  DCHECK(!IsTagged(to_repr));
   // The graph builder never inserts Tagged->Uint32 conversions (and thus, we
   // don't handle them in GetOpcodeForCheckedConversion).
   DCHECK_NE(to_repr, ValueRepresentation::kUint32);
 
-  if (from_repr == ValueRepresentation::kTagged) {
+  if (IsTagged(from_repr)) {
     // The Phi hasn't been untagged, so we leave the conversion as it is.
     return ProcessResult::kContinue;
   }
@@ -1180,6 +1196,8 @@ ProcessResult MaglevPhiRepresentationSelector::UpdateUntaggingOfPhi(
         case ValueRepresentation::kIntPtr:
         case ValueRepresentation::kRawPtr:
         case ValueRepresentation::kTagged:
+        case ValueRepresentation::kTaggedSigned:
+        case ValueRepresentation::kTaggedPointer:
         case ValueRepresentation::kNone:
           UNREACHABLE();
       }
@@ -1316,6 +1334,8 @@ ProcessResult MaglevPhiRepresentationSelector ::UpdateNodePhiInput(
     const ProcessingState* state) {
   switch (phi->value_representation()) {
     case ValueRepresentation::kTagged:
+    case ValueRepresentation::kTaggedSigned:
+    case ValueRepresentation::kTaggedPointer:
       return ProcessResult::kContinue;
     case ValueRepresentation::kInt32:
       node->OverwriteWith<Int32ToString>();
@@ -1345,7 +1365,7 @@ ProcessResult MaglevPhiRepresentationSelector::UpdateNodePhiInput(
     CheckSmi* node, Phi* phi, int input_index, const ProcessingState* state) {
   DCHECK_EQ(input_index, 0);
 
-  if (phi->value_representation() == ValueRepresentation::kTagged) {
+  if (phi->is_tagged()) {
     // Note that it's important to get this case out of the way before the
     // `CHECK(NodeTypeCanBe(...))` below, since with loop phis, we could end up
     // with a Phi with non-Smi static type flowing into this CheckSmi. With
@@ -1384,7 +1404,9 @@ ProcessResult MaglevPhiRepresentationSelector::UpdateNodePhiInput(
       node->OverwriteWith<CheckHoleyFloat64IsSmi>();
       return ProcessResult::kContinue;
     case ValueRepresentation::kTagged:
-      // kTagged is handled at the beginning of this function.
+    case ValueRepresentation::kTaggedSigned:
+    case ValueRepresentation::kTaggedPointer:
+      // Tagged representations are handled at the beginning of this function.
     case ValueRepresentation::kUint32:
     case ValueRepresentation::kIntPtr:
     case ValueRepresentation::kRawPtr:
@@ -1408,6 +1430,8 @@ ProcessResult MaglevPhiRepresentationSelector::UpdateNodePhiInput(
       node->OverwriteWith<CheckHoleyFloat64NotHoleOrUndefined>();
       return ProcessResult::kContinue;
     case ValueRepresentation::kTagged:
+    case ValueRepresentation::kTaggedSigned:
+    case ValueRepresentation::kTaggedPointer:
       // {phi} wasn't untagged, so we don't need to do anything.
       return ProcessResult::kContinue;
     case ValueRepresentation::kUint32:
@@ -1468,6 +1492,8 @@ ProcessResult MaglevPhiRepresentationSelector::UpdateNodePhiInput(
     }
 
     case ValueRepresentation::kTagged:
+    case ValueRepresentation::kTaggedSigned:
+    case ValueRepresentation::kTaggedPointer:
       // {phi} wasn't untagged, so we don't need to do anything.
       return ProcessResult::kContinue;
 
@@ -1509,6 +1535,8 @@ ProcessResult MaglevPhiRepresentationSelector::UpdateNodePhiInput(
       return ProcessResult::kContinue;
 
     case ValueRepresentation::kTagged:
+    case ValueRepresentation::kTaggedSigned:
+    case ValueRepresentation::kTaggedPointer:
       return ProcessResult::kContinue;
 
     case ValueRepresentation::kUint32:
@@ -1570,6 +1598,8 @@ ProcessResult MaglevPhiRepresentationSelector::UpdateNodePhiInputForToBoolean(
     }
 
     case ValueRepresentation::kTagged:
+    case ValueRepresentation::kTaggedSigned:
+    case ValueRepresentation::kTaggedPointer:
       // The current phi isn't tagged, but it's possible for one of its input to
       // have been untagged and retagged to Smi instead of HeapObject. We thus
       // conservatively always set the CheckType of
@@ -1588,9 +1618,7 @@ ProcessResult MaglevPhiRepresentationSelector::UpdateNodePhiInputForToBoolean(
 
 ProcessResult MaglevPhiRepresentationSelector::UpdateUntaggingNodeInputs(
     ValueNode* node, const ProcessingState* state) {
-  if (node->input(0).node()->Is<Phi>() &&
-      node->input(0).node()->value_representation() !=
-          ValueRepresentation::kTagged) {
+  if (node->input(0).node()->Is<Phi>() && !node->input(0).node()->is_tagged()) {
     DCHECK_EQ(node->input_count(), 1);
     // This untagging conversion is outdated, since its input has been
     // untagged. Depending on the conversion, it might need to be replaced
@@ -1670,7 +1698,7 @@ ProcessResult MaglevPhiRepresentationSelector::UpdateNodePhiInput(
     // and this input happens to be {phi}, which means that {node} is aware that
     // {phi} isn't tagged. This means that {node} was inserted during the
     // current phase. In this case, we don't do anything.
-    DCHECK_NE(phi->value_representation(), ValueRepresentation::kTagged);
+    DCHECK(!phi->is_tagged());
     // Since IsUntagging returns true for all Tagged->Int32 truncations, those
     // nodes will not reach this function. Furthermore, since the Phi is known
     // to be untagged (due to the prior DCHECK), and there are no Uint32 Phis,
@@ -1722,7 +1750,7 @@ ValueNode* MaglevPhiRepresentationSelector::EnsurePhiTagged(
     const ProcessingState* state, std::optional<int> predecessor_index) {
   DCHECK_IMPLIES(state == nullptr, pos == BasicBlockPosition::End());
 
-  if (phi->value_representation() == ValueRepresentation::kTagged) {
+  if (phi->is_tagged()) {
     return phi;
   }
 
@@ -1826,6 +1854,8 @@ ValueNode* MaglevPhiRepresentationSelector::EnsurePhiTagged(
       }
       break;
     case ValueRepresentation::kTagged:
+    case ValueRepresentation::kTaggedSigned:
+    case ValueRepresentation::kTaggedPointer:
       // Already handled at the begining of this function.
     case ValueRepresentation::kUint32:
     case ValueRepresentation::kIntPtr:
@@ -1863,7 +1893,7 @@ void MaglevPhiRepresentationSelector::FixLoopPhisBackedge(BasicBlock* block) {
   for (Phi* phi : *block->phis()) {
     int backedge_index = phi->backedge_index();
     ValueNode* backedge = phi->backedge();
-    if (phi->value_representation() == ValueRepresentation::kTagged) {
+    if (phi->is_tagged()) {
       // If the backedge is a Phi that was untagged, but {phi} is tagged, then
       // we need to retag the backedge.
 
@@ -1873,7 +1903,7 @@ void MaglevPhiRepresentationSelector::FixLoopPhisBackedge(BasicBlock* block) {
       // Identity node now.
       DCHECK(!backedge->Is<Identity>());
 
-      if (backedge->value_representation() != ValueRepresentation::kTagged) {
+      if (!backedge->is_tagged()) {
         // Since all Phi inputs are initially tagged, the fact that the backedge
         // is not tagged means that it's a Phi that we recently untagged.
         DCHECK(backedge->Is<Phi>());
@@ -1886,7 +1916,7 @@ void MaglevPhiRepresentationSelector::FixLoopPhisBackedge(BasicBlock* block) {
     } else {
       // If {phi} was untagged and its backedge became Identity, then we need to
       // unwrap it.
-      DCHECK_NE(phi->value_representation(), ValueRepresentation::kTagged);
+      DCHECK(!phi->is_tagged());
       if (backedge->Is<Identity>()) {
         // {backedge} should have the same representation as {phi}, although if
         // {phi} has HoleyFloat64 representation, the backedge is allowed to

@@ -358,8 +358,7 @@ class PropagateTruncationProcessor {
   template <typename NodeT, int I>
   void UnsetCanTruncateToInt32ForFixedInputNodes(NodeT* node) {
     if constexpr (I < static_cast<int>(NodeT::kInputCount)) {
-      if constexpr (NodeT::kInputRepresentations[I] !=
-                    ValueRepresentation::kTagged) {
+      if constexpr (!IsTagged(NodeT::kInputRepresentations[I])) {
         node->NodeBase::input(I).node()->set_can_truncate_to_int32(false);
       }
       UnsetCanTruncateToInt32ForFixedInputNodes<NodeT, I + 1>(node);
@@ -398,7 +397,7 @@ class PropagateTruncationProcessor {
   ProcessResult ProcessSingleInputSpecialNode(ValueNode* node) {
     if (!node->can_truncate_to_int32()) {
       ValueNode* input_node = node->input_node(0);
-      if (input_node->value_representation() != ValueRepresentation::kTagged) {
+      if (!input_node->is_tagged()) {
         input_node->set_can_truncate_to_int32(false);
       }
     }

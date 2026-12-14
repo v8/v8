@@ -4057,6 +4057,8 @@ ProcessResult MaglevGraphOptimizer::VisitBranchIfToBooleanTrue(
       node->OverwriteWith<BranchIfHoleyFloat64ToBooleanTrue>();
       return ProcessResult::kRevisit;
     case ValueRepresentation::kTagged:
+    case ValueRepresentation::kTaggedSigned:
+    case ValueRepresentation::kTaggedPointer:
       break;
     case ValueRepresentation::kRawPtr:
     case ValueRepresentation::kNone:

@@ -53,6 +53,10 @@ const char* RepresentationSuperscript(ValueRepresentation repr) {
   switch (repr) {
     case ValueRepresentation::kTagged:
       return "\\u1D40";
+    case ValueRepresentation::kTaggedSigned:
+      return "\\u1D40\\u02E2";
+    case ValueRepresentation::kTaggedPointer:
+      return "\\u1D40\\u1D56";
     case ValueRepresentation::kInt32:
       return "\\u1D35";
     case ValueRepresentation::kUint32:

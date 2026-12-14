@@ -384,8 +384,8 @@ void PrintResult(std::ostream& os, const ValueNode* node,
       }
     }
     // Don't print to tagged nodes, nor to nodes that we bypass the flag.
-    if (node->value_representation() != ValueRepresentation::kTagged &&
-        !node->Is<Float64Constant>() && !node->Is<ChangeInt32ToFloat64>()) {
+    if (!node->is_tagged() && !node->Is<Float64Constant>() &&
+        !node->Is<ChangeInt32ToFloat64>()) {
       if (node->can_truncate_to_int32()) {
         os << ", can truncate to int32 " << node->GetStaticRange();
       } else {
@@ -837,6 +837,8 @@ NodeType ValueNode::GetStaticType(compiler::JSHeapBroker* broker) {
       return type;
     }
     case ValueRepresentation::kTagged:
+    case ValueRepresentation::kTaggedSigned:
+    case ValueRepresentation::kTaggedPointer:
       break;
     case ValueRepresentation::kNone:
       if (opcode() == Opcode::kIdentity) {
@@ -1034,6 +1036,8 @@ void Phi::VerifyInputs() const {
     break;
 
     CASE_REPR(Tagged)
+    CASE_REPR(TaggedSigned)
+    CASE_REPR(TaggedPointer)
     CASE_REPR(Int32)
     CASE_REPR(Uint32)
     CASE_REPR(Float64)

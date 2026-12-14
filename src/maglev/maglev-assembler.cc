@@ -422,6 +422,8 @@ void MaglevAssembler::MaterialiseValueNode(Register dst, ValueNode* value) {
         break;
       }
       case ValueRepresentation::kTagged:
+      case ValueRepresentation::kTaggedSigned:
+      case ValueRepresentation::kTaggedPointer:
       case ValueRepresentation::kRawPtr:
       case ValueRepresentation::kNone:
         UNREACHABLE();

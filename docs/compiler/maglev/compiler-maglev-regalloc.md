@@ -92,7 +92,7 @@ For nodes with `can_lazy_deopt()` (calls that may deoptimize while deeper on the
 For nodes with `needs_register_snapshot()` (`OpProperties::DeferredCall()`, i.e., inline fast paths that jump to out-of-line `DeferredCodeInfo` blocks which make C++/builtin calls), registers are *not* spilled on the fast path. Instead, `SaveRegisterSnapshot` records a `RegisterSnapshot` on the node containing:
 * `live_registers`: Bitmask of all general registers holding live values after the node's result is excluded (plus any registers holding `eager_deopt_info` inputs, in case the deferred code eagerly deopts after the call).
 * `live_double_registers`: Bitmask of live FP registers.
-* `live_tagged_registers`: Bitmask of live general registers whose `ValueNode` has `ValueRepresentation::kTagged`, so the deferred call's `SaveRegisterStateForCall` can register those pushed stack slots with the GC safepoint table.
+* `live_tagged_registers`: Bitmask of live general registers whose `ValueNode` has a tagged representation (`is_tagged()`, i.e. `kTagged`, `kTaggedSigned`, or `kTaggedPointer`), so the deferred call's `SaveRegisterStateForCall` can register those pushed stack slots with the GC safepoint table.
 
 ---
 
@@ -136,10 +136,10 @@ SpillSlots tagged_;
 ```
 
 ### Why Separate `tagged_` and `untagged_` Regions?
-When a garbage collection safepoint occurs during execution of a Maglev frame, the GC stack scanner must visit every stack slot that holds a tagged heap pointer (`ValueRepresentation::kTagged`) and must **never** interpret raw `Int32`, `Uint32`, `Float64`, `HoleyFloat64`, or `RawPtr` bits as heap pointers.
+When a garbage collection safepoint occurs during execution of a Maglev frame, the GC stack scanner must visit every stack slot that holds a tagged value (`kTagged`, `kTaggedSigned`, or `kTaggedPointer`) and must **never** interpret raw `Int32`, `Uint32`, `Float64`, `HoleyFloat64`, or `RawPtr` bits as heap pointers.
 
 Instead of emitting a large per-safepoint bitvector describing the tag of every individual stack slot in the frame, Maglev partitions the spill area of `StandardFrame` into two contiguous regions:
-1. **`tagged_` slots**: All values with `ValueRepresentation::kTagged`. The GC scans the contiguous `[0, tagged_.top)` region unconditionally at every safepoint.
+1. **`tagged_` slots**: All values with a tagged representation (`is_tagged()`). The GC scans the contiguous `[0, tagged_.top)` region unconditionally at every safepoint.
 2. **`untagged_` slots**: All values with `kInt32`, `kUint32`, `kFloat64`, `kHoleyFloat64`, `kIntPtr`, or `kRawPtr`. The GC completely ignores the `[0, untagged_.top)` region.
 
 ### Spill Slot Reuse (`--maglev-reuse-stack-slots`)

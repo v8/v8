@@ -874,6 +874,12 @@ ProcessResult MaglevPrintingVisitor::Process(Phi* phi,
     case ValueRepresentation::kTagged:
       os_ << "ᵀ";
       break;
+    case ValueRepresentation::kTaggedSigned:
+      os_ << "ᵀˢ";
+      break;
+    case ValueRepresentation::kTaggedPointer:
+      os_ << "ᵀᵖ";
+      break;
     case ValueRepresentation::kInt32:
       os_ << "ᴵ";
       break;
@@ -1081,6 +1087,12 @@ ProcessResult MaglevPrintingVisitor::Process(ControlNode* control_node,
         switch (phi->value_representation()) {
           case ValueRepresentation::kTagged:
             os_ << "ᵀ";
+            break;
+          case ValueRepresentation::kTaggedSigned:
+            os_ << "ᵀˢ";
+            break;
+          case ValueRepresentation::kTaggedPointer:
+            os_ << "ᵀᵖ";
             break;
           case ValueRepresentation::kInt32:
             os_ << "ᴵ";

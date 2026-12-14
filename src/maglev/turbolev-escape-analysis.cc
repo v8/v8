@@ -1786,7 +1786,12 @@ class Elider {
         ValueNode* dummy_cst;
         switch (node->value_representation()) {
           case ValueRepresentation::kTagged:
+          case ValueRepresentation::kTaggedSigned:
             dummy_cst = data_.graph->GetSmiConstant(0);
+            break;
+          case ValueRepresentation::kTaggedPointer:
+            dummy_cst =
+                data_.graph->GetRootConstant(RootIndex::kUndefinedValue);
             break;
           case ValueRepresentation::kInt32:
             dummy_cst = data_.graph->GetInt32Constant(0);

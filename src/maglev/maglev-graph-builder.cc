@@ -1345,7 +1345,9 @@ ValueNode* MaglevGraphBuilder::GetUint8ClampedForToNumber(ValueNode* value) {
       // corner cases.
       return AddNewNodeNoInputConversion<CheckedNumberOrOddballToUint8Clamped>(
           {AddNewNodeNoInputConversion<IntPtrToNumber>({value})});
-    case ValueRepresentation::kTagged: {
+    case ValueRepresentation::kTagged:
+    case ValueRepresentation::kTaggedSigned:
+    case ValueRepresentation::kTaggedPointer: {
       if (SmiConstant* constant = value->TryCast<SmiConstant>()) {
         return GetInt32Constant(ClampToUint8(constant->value().value()));
       }
@@ -2355,10 +2357,7 @@ MaybeReduceResult MaglevGraphBuilder::TryReduceCompareEqualAgainstConstant() {
       return ReduceResult::Done();
   }
 
-  if (left->properties().value_representation() !=
-          ValueRepresentation::kTagged ||
-      right->properties().value_representation() !=
-          ValueRepresentation::kTagged) {
+  if (!left->is_tagged() || !right->is_tagged()) {
     SetAccumulator(GetBooleanConstant(false));
     return ReduceResult::Done();
   }
@@ -3743,7 +3742,7 @@ ReduceResult MaglevGraphBuilder::BuildCheckHeapObject(ValueNode* object) {
     return reducer_.EmitUnconditionalDeopt(DeoptimizeReason::kSmi);
   }
 
-  if (object->value_representation() != ValueRepresentation::kTagged) {
+  if (!object->is_tagged()) {
     // Tagging {object} could produce an object whose static type is known to be
     // Smi. If this happens, we just want to emit an unconditional deopt, so we
     // just recursively call BuildCheckHeapObject and let the initial
@@ -3756,7 +3755,7 @@ ReduceResult MaglevGraphBuilder::BuildCheckHeapObject(ValueNode* object) {
     GET_VALUE_OR_ABORT(tagged_object, GetTaggedValue(object));
     return BuildCheckHeapObject(tagged_object);
   }
-  DCHECK_EQ(object->value_representation(), ValueRepresentation::kTagged);
+  DCHECK(object->is_tagged());
 
   RETURN_IF_DONE(reducer_.EnsureType(object, NodeType::kAnyHeapObject,
                                      DeoptimizeReason::kSmi));
@@ -4990,7 +4989,9 @@ ReduceResult MaglevGraphBuilder::GetUint32ElementIndex(ValueNode* object) {
   // GetInt32ElementIndex, making this an Int32 Phi use.
 
   switch (object->properties().value_representation()) {
-    case ValueRepresentation::kTagged: {
+    case ValueRepresentation::kTagged:
+    case ValueRepresentation::kTaggedSigned:
+    case ValueRepresentation::kTaggedPointer: {
       // TODO(victorgomes): Consider creating a CheckedObjectToUnsignedIndex.
       if (SmiConstant* constant = object->TryCast<SmiConstant>()) {
         int32_t value = constant->value().value();
@@ -11112,6 +11113,8 @@ MaybeReduceResult MaglevGraphBuilder::TryReduceNumberParseInt(
     case ValueRepresentation::kIntPtr:
       return arg;
     case ValueRepresentation::kTagged:
+    case ValueRepresentation::kTaggedSigned:
+    case ValueRepresentation::kTaggedPointer:
       switch (CheckTypes(arg, {NodeType::kSmi})) {
         case NodeType::kNone:
           return reducer_.BuildAbort(AbortReason::kUnreachable);
@@ -13967,6 +13970,8 @@ ReduceResult MaglevGraphBuilder::BuildToNumberOrToNumeric(
     }
 
     case ValueRepresentation::kTagged:
+    case ValueRepresentation::kTaggedSigned:
+    case ValueRepresentation::kTaggedPointer:
       // We'll insert the required checks depending on the feedback.
       break;
     case ValueRepresentation::kRawPtr:
@@ -15707,6 +15712,8 @@ MaglevGraphBuilder::BranchResult MaglevGraphBuilder::BuildBranchIfToBooleanTrue(
       return reducer_.BuildBranchIfIntPtrToBooleanTrue(builder, node);
 
     case ValueRepresentation::kTagged:
+    case ValueRepresentation::kTaggedSigned:
+    case ValueRepresentation::kTaggedPointer:
       break;
     case ValueRepresentation::kRawPtr:
     case ValueRepresentation::kNone:
