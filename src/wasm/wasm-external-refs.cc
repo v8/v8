@@ -1097,6 +1097,7 @@ void resume_jspi_stack(Isolate* isolate, wasm::StackMemory* to, Address sp,
 
 void resume_wasmfx_stack(Isolate* isolate, wasm::StackMemory* to, Address sp,
                          Address fp, Address pc) {
+  DisallowGarbageCollection no_gc;
   wasm::StackMemory* from = isolate->isolate_data()->active_stack();
   to->set_current_continuation({});
   // We must not visit bound arguments after the stack has been resumed.
@@ -1139,28 +1140,34 @@ HandlerStackResult find_wasmfx_handler_stack(wasm::StackMemory* from,
   // Unlike exception handling, we don't need to look at each frame. Only the
   // top frame of each stack can have an effect handler.
   while (true) {
-    // The first frame must be the WasmFXResume, WasmFXResumeThrow or
-    // WasmFXResumeThrowRef builtin with type WASM_STACK_EXIT.
-    Address exit_fp = to->jmpbuf()->fp;
+    // The top frame of an inactive WasmFX parent stack is either a WASM frame
+    // directly (for inlined resume) or a WASM_STACK_EXIT builtin frame (for
+    // out-of-line resume / resume_throw / resume_throw_ref).
+    Address top_fp = to->jmpbuf()->fp;
     StackFrame::Type type = StackFrame::MarkerToType(base::Memory<intptr_t>(
-        exit_fp + CommonFrameConstants::kContextOrFrameTypeOffset));
-    if (V8_UNLIKELY(type != StackFrame::WASM_STACK_EXIT)) {
-      // Only a WasmFX or JSPI builtin frame can appear at the top of a stack.
-      // If this is a JSPI frame, we are about to suspend past JS frames which
-      // is not allowed, stop the search.
+        top_fp + CommonFrameConstants::kContextOrFrameTypeOffset));
+    Address target_pc, target_sp, target_fp;
+    if (type == StackFrame::WASM) {
+      target_pc = to->jmpbuf()->pc;
+      target_sp = to->jmpbuf()->sp;
+      target_fp = top_fp;
+    } else if (type == StackFrame::WASM_STACK_EXIT) {
+      // The caller frame is the WASM frame that contains the handler table.
+      target_pc = StackFrame::ReadPC(reinterpret_cast<Address*>(
+          top_fp + CommonFrameConstants::kCallerPCOffset));
+      target_sp = top_fp + CommonFrameConstants::kCallerSPOffset;
+      target_fp =
+          base::Memory<Address>(top_fp + CommonFrameConstants::kCallerFPOffset);
+      type = StackFrame::MarkerToType(base::Memory<intptr_t>(
+          target_fp + CommonFrameConstants::kContextOrFrameTypeOffset));
+      CHECK_EQ(type, StackFrame::WASM);
+    } else {
+      // Only a WasmFX or JSPI frame can appear at the top of a stack. If this
+      // is a JSPI frame, we are about to suspend past JS frames which is not
+      // allowed, stop the search.
       CHECK_EQ(type, StackFrame::WASM_JSPI);
       break;
     }
-
-    // The caller frame is the WASM frame that contains the handler table.
-    Address target_pc = StackFrame::ReadPC(reinterpret_cast<Address*>(
-        exit_fp + CommonFrameConstants::kCallerPCOffset));
-    Address target_sp = exit_fp + CommonFrameConstants::kCallerSPOffset;
-    Address target_fp =
-        base::Memory<Address>(exit_fp + CommonFrameConstants::kCallerFPOffset);
-    type = StackFrame::MarkerToType(base::Memory<intptr_t>(
-        target_fp + CommonFrameConstants::kContextOrFrameTypeOffset));
-    CHECK_EQ(type, StackFrame::WASM);
 
     // Get the handler table and search for a matching tag.
     WasmCode* wasm_code = to->wasm_code();

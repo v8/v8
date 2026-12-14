@@ -3180,8 +3180,7 @@ Tagged<Object> Isolate::UnwindAndFindHandler() {
         if (!is_catchable_by_wasm(exception)) break;
 
         WasmFrame* wasm_frame = static_cast<WasmFrame*>(frame);
-        wasm::WasmCode* wasm_code =
-            wasm::GetWasmCodeManager()->LookupCode(this, frame->pc());
+        wasm::WasmCode* wasm_code = wasm_frame->wasm_code();
         int offset = wasm_frame->LookupExceptionHandlerInTable();
         if (offset < 0) break;
         // Compute the stack pointer from the frame pointer. This ensures that

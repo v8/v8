@@ -282,11 +282,13 @@ class Builtins {
   static constexpr bool BypassesReturnAddressPrediction(Builtin builtin) {
 #if (V8_TARGET_ARCH_X64 || V8_TARGET_ARCH_IA32) && \
     !defined(V8_ENABLE_CET_IBT) && !defined(V8_ENABLE_CET_SHADOW_STACK)
-    return builtin == Builtin::kWasmFXResume ||
-           builtin == Builtin::kWasmFXResumeThrow ||
-           builtin == Builtin::kWasmFXResumeThrowRef ||
-           builtin == Builtin::kWasmFXSuspend ||
-           builtin == Builtin::kWasmFXSwitch;
+    return
+#if V8_TARGET_ARCH_IA32
+        builtin == Builtin::kWasmFXResume ||
+#endif
+        builtin == Builtin::kWasmFXResumeThrow ||
+        builtin == Builtin::kWasmFXResumeThrowRef ||
+        builtin == Builtin::kWasmFXSuspend || builtin == Builtin::kWasmFXSwitch;
 #else
     return false;
 #endif

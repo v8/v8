@@ -1589,7 +1589,8 @@ class WasmJspiFrame : public ExitFrame {
  public:
   Type type() const override { return WASM_JSPI; }
   void Iterate(RootVisitor* v) const override;
-  static void GetStateForJumpBuffer(wasm::JumpBuffer* jmpbuf, State* state);
+  static StackFrame::Type GetStateForJumpBuffer(wasm::JumpBuffer* jmpbuf,
+                                                State* state);
 
  protected:
   inline explicit WasmJspiFrame(StackFrameIteratorBase* iterator);

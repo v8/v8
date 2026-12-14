@@ -245,14 +245,11 @@ void StackFrameIterator::Advance() {
     wasm_stack_ = wasm_stack()->jmpbuf()->parent;
     CHECK_NOT_NULL(wasm_stack_);
     CHECK_EQ(wasm_stack_->jmpbuf()->state, wasm::JumpBuffer::Inactive);
-    WasmJspiFrame::GetStateForJumpBuffer(wasm_stack_->jmpbuf(), &state);
-    type = StackFrame::MarkerToType(
-        Memory<intptr_t>(wasm_stack_->jmpbuf()->fp +
-                         CommonFrameConstants::kContextOrFrameTypeOffset));
+    type = WasmJspiFrame::GetStateForJumpBuffer(wasm_stack_->jmpbuf(), &state);
     DCHECK((frame_->type() == StackFrame::WASM_JSPI &&
             type == StackFrame::WASM_JSPI) ||
            (frame_->type() == StackFrame::WASM_STACK_ENTRY &&
-            type == StackFrame::WASM_STACK_EXIT));
+            (type == StackFrame::WASM_STACK_EXIT || type == StackFrame::WASM)));
     SetNewFrame(type, &state);
     DCheckFrameIsAligned(frame_);
     return;
@@ -343,13 +340,10 @@ void StackFrameIterator::Reset(ThreadLocalTop* top, wasm::StackMemory* stack) {
     return;
   }
   StackFrame::State state;
-  WasmJspiFrame::GetStateForJumpBuffer(stack->jmpbuf(), &state);
+  StackFrame::Type type =
+      WasmJspiFrame::GetStateForJumpBuffer(stack->jmpbuf(), &state);
   handler_ = StackHandler::FromAddress(Isolate::handler(top));
   wasm_stack_ = stack;
-  StackFrame::Type type = StackFrame::MarkerToType(
-      Memory<intptr_t>(wasm_stack_->jmpbuf()->fp +
-                       CommonFrameConstants::kContextOrFrameTypeOffset));
-  DCHECK(type == StackFrame::WASM_JSPI || type == StackFrame::WASM_STACK_EXIT);
   SetNewFrame(type, &state);
   DCheckFrameIsAligned(frame_);
 }
@@ -1991,8 +1985,8 @@ void WasmFrame::Iterate(RootVisitor* v) const {
   if (is_wasm_interpreter_frame) {
     interpreter_wasm_code = DrumBrakeWasmCode::Interpreted();
   } else {
-    auto pair =
-        wasm::GetWasmCodeManager()->LookupCodeAndSafepoint(isolate(), pc());
+    auto pair = wasm::GetWasmCodeManager()->LookupCodeAndSafepoint(
+        isolate(), maybe_unauthenticated_pc());
     wasm::WasmCode* wasm_code = pair.first;
     if (pair.second.is_initialized()) {
       safepoint_entry.CopyFrom(pair.second);
@@ -4278,17 +4272,19 @@ Address WasmInterpreterEntryFrame::GetCallerStackPointer() const {
 #endif  // V8_ENABLE_DRUMBRAKE
 
 // static
-void WasmJspiFrame::GetStateForJumpBuffer(wasm::JumpBuffer* jmpbuf,
-                                          State* state) {
+StackFrame::Type WasmJspiFrame::GetStateForJumpBuffer(wasm::JumpBuffer* jmpbuf,
+                                                      State* state) {
   DCHECK_NE(jmpbuf->fp, kNullAddress);
-#ifdef DEBUG
-  StackFrame::Type type = ComputeFrameType(jmpbuf->fp);
-  DCHECK(type == WASM_JSPI || type == WASM_STACK_EXIT);
-#endif
+  intptr_t marker = Memory<intptr_t>(
+      jmpbuf->fp + CommonFrameConstants::kContextOrFrameTypeOffset);
+  DCHECK(StackFrame::IsTypeMarker(marker));
+  StackFrame::Type type = StackFrame::MarkerToType(marker);
+  DCHECK(type == WASM_JSPI || type == WASM_STACK_EXIT || type == WASM);
   FillState(jmpbuf->fp, jmpbuf->sp, state);
   state->pc_address = &jmpbuf->pc;
   state->is_stack_exit_frame = true;
   DCHECK_NE(*state->pc_address, kNullAddress);
+  return type;
 }
 
 int WasmLiftoffSetupFrame::GetDefinedFunctionIndex() const {
