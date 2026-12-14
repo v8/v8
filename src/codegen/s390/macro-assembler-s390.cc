@@ -534,13 +534,15 @@ void MacroAssembler::RotateInsertSelectBits(Register dst, Register src,
                                             const Operand& startBit,
                                             const Operand& endBit,
                                             const Operand& shiftAmt,
-                                            bool zeroBits) {
-  if (zeroBits)
-    // High tag the top bit of I4/EndBit to zero out any unselected bits
-    risbg(dst, src, startBit,
-          Operand(static_cast<intptr_t>(endBit.immediate() | 0x80)), shiftAmt);
-  else
-    risbg(dst, src, startBit, endBit, shiftAmt);
+                                            bool zeroBits, RCBit rc) {
+  // High tag the top bit of I4/EndBit to zero out any unselected bits
+  Operand endBitZero(static_cast<intptr_t>(endBit.immediate() | 0x80));
+  const Operand& endBitOrZero = zeroBits ? endBitZero : endBit;
+  if (rc == SetRC) {
+    risbg(dst, src, startBit, endBitOrZero, shiftAmt);
+  } else {
+    risbgn(dst, src, startBit, endBitOrZero, shiftAmt);
+  }
 }
 
 void MacroAssembler::RotateLeft(Register dst, Register src, Register shiftReg,
@@ -5091,9 +5093,10 @@ void MacroAssembler::AtomicCmpExchangeHelper(Register addr, Register output,
   RotateInsertSelectBits(temp1, new_value, Operand(start), Operand(end),
                          Operand(shift_amount), false);
   CmpAndSwap(temp0, temp1, MemOperand(addr, offset));
+  // LeaveRC is required here, callers might branch on the CmpAndSwap CC.
   RotateInsertSelectBits(output, temp0, Operand(start + shift_amount),
                          Operand(end + shift_amount),
-                         Operand(64 - shift_amount), true);
+                         Operand(64 - shift_amount), true, LeaveRC);
 }
 
 void MacroAssembler::AtomicCmpExchangeU8(Register addr, Register output,

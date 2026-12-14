@@ -213,7 +213,8 @@ class V8_EXPORT_PRIVATE MacroAssembler : public MacroAssemblerBase {
 
   void RotateInsertSelectBits(Register dst, Register src,
                               const Operand& startBit, const Operand& endBit,
-                              const Operand& shiftAmt, bool zeroBits);
+                              const Operand& shiftAmt, bool zeroBits,
+                              RCBit rc = SetRC);
 
   void RotateLeft(Register dst, Register src, Register shiftReg,
                   const Operand& shiftAmt = Operand::Zero());

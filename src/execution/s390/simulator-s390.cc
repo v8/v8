@@ -667,6 +667,39 @@ static bool AllOnOnePage(uintptr_t start, int size) {
   return start_page == end_page;
 }
 
+static uint64_t ComputeRisbResult(uint64_t src, uint64_t dst, uint32_t i3,
+                                  uint32_t i4, uint32_t i5) {
+  // Starting Bit Position is Bits 2-7 of I3 field
+  uint32_t start_bit = i3 & 0x3F;
+  // Ending Bit Position is Bits 2-7 of I4 field
+  uint32_t end_bit = i4 & 0x3F;
+  // Shift Amount is Bits 2-7 of I5 field
+  uint32_t shift_amount = i5 & 0x3F;
+  // Zero out Remaining (unslected) bits if Bit 0 of I4 is 1.
+  bool zero_remaining = (0 != (i4 & 0x80));
+
+  // Rotate Left by Shift Amount first
+  uint64_t rotated_val = (src << shift_amount) | (src >> (64 - shift_amount));
+  int32_t width = end_bit - start_bit + 1;
+
+  uint64_t selection_mask = 0;
+  if (width < 64) {
+    selection_mask = (static_cast<uint64_t>(1) << width) - 1;
+  } else {
+    selection_mask = static_cast<uint64_t>(static_cast<int64_t>(-1));
+  }
+  selection_mask = selection_mask << (63 - end_bit);
+
+  uint64_t selected_val = rotated_val & selection_mask;
+
+  if (!zero_remaining) {
+    // Merged the unselected bits from the original value
+    selected_val = (dst & ~selection_mask) | selected_val;
+  }
+
+  return selected_val;
+}
+
 void Simulator::set_last_debugger_input(char* input) {
   DeleteArray(last_debugger_input_);
   last_debugger_input_ = input;
@@ -4915,37 +4948,8 @@ EVALUATE(RLL) {
 EVALUATE(RISBG) {
   DCHECK_OPCODE(RISBG);
   DECODE_RIE_F_INSTRUCTION(r1, r2, i3, i4, i5);
-  // Starting Bit Position is Bits 2-7 of I3 field
-  uint32_t start_bit = i3 & 0x3F;
-  // Ending Bit Position is Bits 2-7 of I4 field
-  uint32_t end_bit = i4 & 0x3F;
-  // Shift Amount is Bits 2-7 of I5 field
-  uint32_t shift_amount = i5 & 0x3F;
-  // Zero out Remaining (unslected) bits if Bit 0 of I4 is 1.
-  bool zero_remaining = (0 != (i4 & 0x80));
-
-  uint64_t src_val = get_register(r2);
-
-  // Rotate Left by Shift Amount first
-  uint64_t rotated_val =
-      (src_val << shift_amount) | (src_val >> (64 - shift_amount));
-  int32_t width = end_bit - start_bit + 1;
-
-  uint64_t selection_mask = 0;
-  if (width < 64) {
-    selection_mask = (static_cast<uint64_t>(1) << width) - 1;
-  } else {
-    selection_mask = static_cast<uint64_t>(static_cast<int64_t>(-1));
-  }
-  selection_mask = selection_mask << (63 - end_bit);
-
-  uint64_t selected_val = rotated_val & selection_mask;
-
-  if (!zero_remaining) {
-    // Merged the unselected bits from the original value
-    selected_val = (get_register(r1) & ~selection_mask) | selected_val;
-  }
-
+  uint64_t selected_val =
+      ComputeRisbResult(get_register(r2), get_register(r1), i3, i4, i5);
   // Condition code is set by treating result as 64-bit signed int
   SetS390ConditionCode<int64_t>(selected_val, 0);
   set_register(r1, selected_val);
@@ -10972,9 +10976,12 @@ EVALUATE(RXSBG) {
 }
 
 EVALUATE(RISBGN) {
-  UNIMPLEMENTED();
-  USE(instr);
-  return 0;
+  DCHECK_OPCODE(RISBGN);
+  DECODE_RIE_F_INSTRUCTION(r1, r2, i3, i4, i5);
+  uint64_t selected_val =
+      ComputeRisbResult(get_register(r2), get_register(r1), i3, i4, i5);
+  set_register(r1, selected_val);
+  return length;
 }
 
 EVALUATE(RISBHG) {
