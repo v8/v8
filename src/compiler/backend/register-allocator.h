@@ -503,8 +503,7 @@ enum GrowthDirection { kFront, kFrontOrBack };
 // - Allocates its elements in the Zone.
 // - Has O(1) random access.
 // - Inserts at the front are O(1) (asymptotically).
-// - Can be split efficiently into two halves, and merged again efficiently
-//   if those were not modified in the meantime.
+// - Can be split efficiently into two halves.
 // - Has empty storage at the front and back, such that split halves both
 //   can perform inserts without reallocating.
 template <typename T>
@@ -641,43 +640,6 @@ class DoubleEndedSplitVector {
     USE(old_size);
 
     return split_off;
-  }
-
-  // Appends the elements from `other` after the end of `this`.
-  // In particular if `other` is directly adjacent to `this`, it does not
-  // allocate or copy.
-  void Append(Zone* zone, DoubleEndedSplitVector<T> other) {
-    if (data_end_ == other.data_begin_) {
-      // The `other`s elements are directly adjacent to ours, so just extend
-      // our storage to encompass them.
-      // This could happen if `other` comes from an earlier `this->SplitAt()`.
-      // For the usage here in the register allocator, this is always the case.
-      DCHECK_EQ(other.storage_begin_, other.data_begin_);
-      DCHECK_EQ(data_end_, storage_end_);
-      data_end_ = other.data_end_;
-      storage_end_ = other.storage_end_;
-      return;
-    }
-
-    // General case: Copy into newly allocated vector.
-    // TODO(dlehmann): One could check if `this` or `other` has enough capacity
-    // such that one can avoid the allocation, but currently we never reach
-    // this path anyway.
-    DoubleEndedSplitVector<T> result;
-    size_t merged_size = this->size() + other.size();
-    result.GrowAt<kFront>(zone, merged_size);
-
-    result.data_begin_ -= merged_size;
-    std::copy(this->begin(), this->end(), result.data_begin_);
-    std::copy(other.begin(), other.end(), result.data_begin_ + this->size());
-    DCHECK_EQ(result.data_begin_ + merged_size, result.data_end_);
-
-    *this = std::move(result);
-
-#ifdef DEBUG
-    Verify();
-#endif
-    DCHECK_EQ(size(), merged_size);
   }
 
  private:

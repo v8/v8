@@ -402,42 +402,6 @@ TEST_F(DoubleEndedSplitVectorTest, SplitAtMiddle) {
   EXPECT_EQ(vec[0], 0);
 }
 
-TEST_F(DoubleEndedSplitVectorTest, AppendCheap) {
-  DoubleEndedSplitVector<int> vec;
-
-  vec.insert(zone(), vec.end(), 0);
-  vec.insert(zone(), vec.end(), 1);
-  vec.insert(zone(), vec.end(), 2);
-
-  DoubleEndedSplitVector<int> split_off = vec.SplitAt(vec.begin() + 1);
-
-  // `Append`s of just split vectors should not allocate.
-  size_t memory_before = zone()->allocation_size();
-  vec.Append(zone(), split_off);
-  size_t used_memory = zone()->allocation_size() - memory_before;
-  EXPECT_EQ(used_memory, 0u);
-
-  EXPECT_EQ(vec[0], 0);
-  EXPECT_EQ(vec[1], 1);
-  EXPECT_EQ(vec[2], 2);
-}
-
-TEST_F(DoubleEndedSplitVectorTest, AppendGeneralCase) {
-  DoubleEndedSplitVector<int> vec;
-  vec.insert(zone(), vec.end(), 0);
-  vec.insert(zone(), vec.end(), 1);
-
-  DoubleEndedSplitVector<int> other;
-  other.insert(zone(), other.end(), 2);
-
-  // May allocate.
-  vec.Append(zone(), other);
-
-  EXPECT_EQ(vec[0], 0);
-  EXPECT_EQ(vec[1], 1);
-  EXPECT_EQ(vec[2], 2);
-}
-
 class UnhandledLiveRangeQueueTest : public TestWithZone {
  protected:
   using Queue = LinearScanAllocator::UnhandledLiveRangeQueue;
