@@ -1110,7 +1110,23 @@ void Builtins::Generate_RunMicrotasksTrampoline(MacroAssembler* masm) {
 }
 
 void Builtins::Generate_JSBuiltinEntryTrampoline(MacroAssembler* masm) {
-  __ Trap();
+  // C++ parameters passed by Invoke() in execution.cc:
+  //   x0: root_register_value
+  //   x1: builtin_entry
+  //   x2..x5: arg0..arg3
+  // Setup the context (use the caller context from the isolate).
+  __ Ldr(kContextRegister, __ AsMemOperand(IsolateFieldId::kContext));
+#ifdef DEBUG
+  __ Mov(x10, Context::kNoContext);
+  __ Str(x10, __ AsMemOperand(IsolateFieldId::kContext));
+#endif  // DEBUG
+  // x17 is required for BTI (`bti c`) landing pads on tail calls.
+  __ Mov(x17, x1);
+  __ Mov(x0, x2);
+  __ Mov(x1, x3);
+  __ Mov(x2, x4);
+  __ Mov(x3, x5);
+  __ Jump(x17);
 }
 
 static void LeaveInterpreterFrame(MacroAssembler* masm, Register scratch1,
