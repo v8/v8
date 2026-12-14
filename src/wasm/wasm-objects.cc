@@ -692,6 +692,7 @@ void SetInstanceMemory(Tagged<WasmTrustedInstanceData> trusted_instance_data,
   // corruption primitive could have modified it since then.
   SBXCHECK_GE(byte_length, memory.min_memory_size);
   SBXCHECK_EQ(memory.is_shared, backing_store->is_shared());
+  SBXCHECK_EQ(memory.is_memory64(), backing_store->is_wasm_memory64());
 
   // For shared memories, store the address of the atomic byte_length_ so that
   // JIT bounds checks and memory.size can observe dynamic growth atomically.
@@ -1001,13 +1002,16 @@ int32_t WasmMemoryObject::Grow(Isolate* isolate,
   size_t old_size = backing_store->byte_length(std::memory_order_seq_cst);
   DCHECK_EQ(0, old_size % wasm::kWasmPageSize);
   size_t old_pages = old_size / wasm::kWasmPageSize;
-  size_t max_pages = memory_object->is_memory64() ? wasm::max_mem64_pages()
-                                                  : wasm::max_mem32_pages();
-  if (memory_object->has_maximum_pages()) {
-    max_pages = std::min(max_pages,
-                         static_cast<size_t>(memory_object->maximum_pages()));
+  size_t max_pages = backing_store->is_wasm_memory64()
+                         ? wasm::max_mem64_pages()
+                         : wasm::max_mem32_pages();
+  // Read once from the in-sandbox WasmMemoryObject to avoid a TOCTOU race
+  // between checking for a maximum and using the value.
+  int declared_max_pages = memory_object->maximum_pages();
+  if (declared_max_pages >= 0) {
+    max_pages = std::min(max_pages, static_cast<size_t>(declared_max_pages));
   }
-  DCHECK_GE(max_pages, old_pages);
+  SBXCHECK_GE(max_pages, old_pages);
   if (mode == GrowMode::kGrowTo ? pages > max_pages
                                 : pages > max_pages - old_pages) {
     return -1;
@@ -1111,10 +1115,7 @@ int32_t WasmMemoryObject::Grow(Isolate* isolate,
   size_t new_capacity = std::min(max_pages, std::max(new_pages, min_growth));
   DCHECK_LE(new_pages, new_capacity);
   std::unique_ptr<BackingStore> new_backing_store =
-      backing_store->CopyWasmMemory(isolate, new_pages, new_capacity,
-                                    memory_object->is_memory64()
-                                        ? WasmMemoryFlag::kWasmMemory64
-                                        : WasmMemoryFlag::kWasmMemory32);
+      backing_store->CopyWasmMemory(isolate, new_pages, new_capacity);
   if (!new_backing_store) {
     // Crash on out-of-memory if the correctness fuzzer is running.
     if (v8_flags.correctness_fuzzer_suppressions) {

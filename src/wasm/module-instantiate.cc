@@ -2317,9 +2317,12 @@ bool InstanceBuilder::ProcessImportedMemories(
     uint32_t imported_cur_pages =
         static_cast<uint32_t>(backing_store->byte_length() / kWasmPageSize);
     const WasmMemory* memory = &module_->memories[memory_index];
-    if (memory->address_type != memory_object->address_type()) {
+    AddressType imported_address_type = backing_store->is_wasm_memory64()
+                                            ? AddressType::kI64
+                                            : AddressType::kI32;
+    if (memory->address_type != imported_address_type) {
       thrower_->LinkError("cannot import %s memory as %s",
-                          AddressTypeToStr(memory_object->address_type()),
+                          AddressTypeToStr(imported_address_type),
                           AddressTypeToStr(memory->address_type));
       return false;
     }
