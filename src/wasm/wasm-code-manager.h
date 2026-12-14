@@ -570,8 +570,6 @@ class V8_EXPORT_PRIVATE WasmCode final {
   std::atomic<uint32_t> ref_count_bitfield_{1};
 };
 
-WasmCode::Kind GetCodeKind(const WasmCompilationResult& result);
-
 // Return a textual description of the kind.
 const char* GetWasmCodeKindAsString(WasmCode::Kind);
 
@@ -1004,16 +1002,9 @@ class V8_EXPORT_PRIVATE NativeModule final {
   void TryLoadSourceMap(Isolate* isolate);
 
   std::unique_ptr<WasmCode> AddCodeWithCodeSpace(
-      int index, const CodeDesc& desc, int stack_slots, int ool_spill_count,
-      uint32_t tagged_parameter_slots,
-      base::Vector<const uint8_t> trapping_instructions_data,
-      base::Vector<const uint8_t> source_position_table,
-      base::Vector<const uint8_t> inlining_positions,
-      base::Vector<const uint8_t> deopt_data, WasmCode::Kind kind,
-      ExecutionTier tier, ForDebugging for_debugging,
-      base::Vector<const EffectHandlerEntry> effect_handlers,
-      bool frame_has_feedback_slot, base::Vector<uint8_t> code_space,
-      const JumpTablesRef& jump_tables_ref, bool register_jit_allocation);
+      const WasmCompilationResult& result, uint64_t signature_hash,
+      base::Vector<uint8_t> code_space, const JumpTablesRef& jump_tables_ref,
+      bool register_jit_allocation);
 
   WasmCode* CreateEmptyJumpTableLocked(int jump_table_size, JumpTableType type);
 
