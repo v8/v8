@@ -76,10 +76,13 @@ void ProfilerListener::CodeCreateEvent(CodeTag tag,
   CodeEventsContainer evt_rec(CodeEventRecord::Type::kCodeCreation);
   CodeCreateEventRecord* rec = &evt_rec.CodeCreateEventRecord_;
   rec->instruction_start = code->InstructionStart();
-  rec->entry =
-      CodeEntryStorage::Create(tag, GetName(shared->DebugNameCStr().get()),
-                               GetName(InferScriptName(*script_name, *shared)),
-                               LineAndColumn{}, nullptr);
+  bool is_shared_cross_origin =
+      IsScript(shared->script()) &&
+      Cast<Script>(shared->script())->origin_options().IsSharedCrossOrigin();
+  rec->entry = CodeEntryStorage::Create(
+      tag, GetName(shared->DebugNameCStr().get()),
+      GetName(InferScriptName(*script_name, *shared)), LineAndColumn{}, nullptr,
+      is_shared_cross_origin);
   rec->entry->FillFunctionInfo(*shared);
   rec->instruction_size = code->InstructionSize();
   weak_code_registry_.Track(rec->entry, code);

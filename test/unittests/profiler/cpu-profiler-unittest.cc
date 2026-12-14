@@ -2358,6 +2358,7 @@ void CheckFunctionDetails(v8::Isolate* isolate, const v8::CpuProfileNode* node,
             ->Equals(context, node->GetScriptResourceName())
             .FromJust());
   CHECK_EQ(0, strcmp(script_name, node->GetScriptResourceNameStr()));
+  CHECK_EQ(is_shared_cross_origin, node->IsScriptSharedCrossOrigin());
   CHECK_EQ(script_id, node->GetScriptId());
   CHECK_EQ(line, node->GetLineNumber());
   CHECK_EQ(column, node->GetColumnNumber());
