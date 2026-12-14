@@ -178,6 +178,45 @@
   # into primary zones, but upstream test262 links.js still expects them as links.
   'intl402/Temporal/ZonedDateTime/links': [FAIL],
 
+  # https://crbug.com/562608147
+  'intl402/Temporal/PlainDate/from/islamic': [FAIL],
+  'intl402/Temporal/PlainDateTime/from/islamic': [FAIL],
+  'intl402/Temporal/PlainMonthDay/from/islamic': [FAIL],
+  'intl402/Temporal/PlainYearMonth/from/islamic': [FAIL],
+  'intl402/Temporal/ZonedDateTime/from/islamic': [FAIL],
+
+  # https://crbug.com/494306044
+  'built-ins/Temporal/Duration/from/argument-duration-out-of-range': [FAIL],
+  'built-ins/Temporal/Duration/from/argument-string-invalid': [FAIL],
+  'built-ins/Temporal/Instant/from/argument-string-invalid': [FAIL],
+  'built-ins/Temporal/PlainDate/from/argument-string-invalid': [FAIL],
+  'built-ins/Temporal/PlainDate/prototype/toPlainDateTime/argument-string-time-designator-required-for-disambiguation': [FAIL],
+  'built-ins/Temporal/PlainDate/prototype/toZonedDateTime/argument-string-time-designator-required-for-disambiguation': [FAIL],
+  'built-ins/Temporal/PlainDateTime/from/argument-string-invalid': [FAIL],
+  'built-ins/Temporal/PlainDateTime/from/calendarresolvefields-error-ordering': [FAIL],
+  'built-ins/Temporal/PlainDateTime/prototype/withPlainTime/argument-string-time-designator-required-for-disambiguation': [FAIL],
+  'built-ins/Temporal/PlainMonthDay/from/fields-string': [FAIL],
+  'built-ins/Temporal/PlainMonthDay/prototype/equals/argument-string-invalid': [FAIL],
+  'built-ins/Temporal/PlainTime/compare/argument-string-time-designator-required-for-disambiguation': [FAIL],
+  'built-ins/Temporal/PlainTime/from/argument-string-invalid': [FAIL],
+  'built-ins/Temporal/PlainTime/from/argument-string-time-designator-required-for-disambiguation': [FAIL],
+  'built-ins/Temporal/PlainTime/prototype/equals/argument-string-time-designator-required-for-disambiguation': [FAIL],
+  'built-ins/Temporal/PlainTime/prototype/since/argument-string-time-designator-required-for-disambiguation': [FAIL],
+  'built-ins/Temporal/PlainTime/prototype/until/argument-string-time-designator-required-for-disambiguation': [FAIL],
+  'built-ins/Temporal/PlainYearMonth/compare/argument-string-invalid': [FAIL],
+  'built-ins/Temporal/PlainYearMonth/from/argument-string-invalid': [FAIL],
+  'built-ins/Temporal/PlainYearMonth/from/calendarresolvefields-error-ordering': [FAIL],
+  'built-ins/Temporal/PlainYearMonth/prototype/equals/argument-string-invalid': [FAIL],
+  'built-ins/Temporal/PlainYearMonth/prototype/since/argument-string-invalid': [FAIL],
+  'built-ins/Temporal/PlainYearMonth/prototype/until/argument-string-invalid': [FAIL],
+  'built-ins/Temporal/ZonedDateTime/from/calendarresolvefields-error-ordering': [FAIL],
+  'built-ins/Temporal/ZonedDateTime/prototype/withPlainTime/argument-string-time-designator-required-for-disambiguation': [FAIL],
+  'intl402/Temporal/PlainDate/from/calendar-invalid-era-empty-string': [FAIL],
+  'intl402/Temporal/PlainDateTime/from/calendar-invalid-era-empty-string': [FAIL],
+  'intl402/Temporal/PlainMonthDay/from/calendar-invalid-era-empty-string': [FAIL],
+  'intl402/Temporal/PlainYearMonth/from/calendar-invalid-era-empty-string': [FAIL],
+  'intl402/Temporal/ZonedDateTime/from/calendar-invalid-era-empty-string': [FAIL],
+
   # End Temporal test expectations
 
   # https://crbug.com/42204243
@@ -508,7 +547,11 @@
   'staging/sm/String/string-upper-lower-mapping': [FAIL],
 
   # UnicodeSets require i18n data
+  'built-ins/RegExp/unicodeSets/character-class-complement-ignorecase': [FAIL],
+  'built-ins/RegExp/unicodeSets/class-string-disjunction-ignorecase': [FAIL],
   'built-ins/RegExp/unicodeSets/generated/rgi-emoji-17.0': [FAIL],
+  'built-ins/RegExp/unicodeSets/property-escape-complement-ignorecase': [FAIL],
+  'built-ins/RegExp/unicodeSets/property-escape-ignorecase-simple-case-folding': [FAIL],
 }],  # not i18n
 
 
