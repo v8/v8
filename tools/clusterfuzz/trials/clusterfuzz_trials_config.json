@@ -40,6 +40,7 @@
     {"app_args": "--no-liftoff", "app_name": "d8", "probability": 0.1},
     {"app_args": "--no-maglev", "app_name": "d8", "probability": 0.05},
     {"app_args": "--no-sparkplug", "app_name": "d8", "probability": 0.05},
+    {"app_args": "--sparkplug-reg-cache", "app_name": "d8", "probability": 0.1},
     {"app_args": "--no-turbofan", "app_name": "d8", "probability": 0.05},
     {"app_args": "--no-wasm-tier-up --no-wasm-dynamic-tiering", "app_name": "d8", "probability": 0.1},
     {"app_args": "--regexp-interpret-all", "app_name": "d8", "probability": 0.1},
