@@ -697,6 +697,12 @@ class BaseTestRunner(object):
 
     return False
 
+  @property
+  def _cet_shadow_stack_enabled(self):
+    return bool((self.build_config.cet_shadow_stack and
+                 utils.IsCetShadowStackSupported()) or
+                '--force-cet-shadow-stack' in self.options.extra_flags)
+
   def _get_statusfile_variables(self, context):
     """Returns all attributes accessible in status files.
 
@@ -709,6 +715,8 @@ class BaseTestRunner(object):
             '--sim-arm64-optional-features=all' in self.options.extra_flags,
         "byteorder":
             sys.byteorder,
+        "cet_shadow_stack_enabled":
+            self._cet_shadow_stack_enabled,
         "num_fuzzer":
             False,
         "deopt_fuzzer":

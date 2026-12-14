@@ -164,6 +164,7 @@ class V8_EXPORT_PRIVATE CpuFeatures : public AllStatic {
   static void SetUnsupported(CpuFeatureSet f_set) { supported_.Remove(f_set); }
 
   static bool SupportsSimd128();
+  static bool SupportsCetSS() { return supports_cetss_; }
 
   static inline bool SupportsOptimizer();
 

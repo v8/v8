@@ -1,6 +1,7 @@
 {
   "arch": "x64",
   "asan": false,
+  "cet_shadow_stack": false,
   "cfi": false,
   "component_build": false,
   "dcheck_always_on": false,

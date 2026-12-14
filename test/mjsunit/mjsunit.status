@@ -156,6 +156,14 @@
   # CRASH. See unittests.status for details (v8:13945).
   'verify-check-false': [FAIL, NO_VARIANTS, ['official_build', CRASH]],
   'verify-assert-false': [NO_VARIANTS, ['mode == release and dcheck_always_on == False', PASS], ['mode == debug', FAIL]],
+  # Verify d8 enforces Intel CET shadow stack with --force-cet-shadow-stack
+  # and fails on non-CET configurations.
+  'verify-cet-shadow-stack': [
+      NO_VARIANTS,
+      ['cet_shadow_stack_enabled', PASS],
+      ['not cet_shadow_stack_enabled', FAIL],
+      ['not cet_shadow_stack_enabled and official_build', CRASH],
+  ],
   # --hole-fuzzing is only available on Linux.
   'compiler/constant-field-hole-crash': [FAIL, NO_VARIANTS, ['official_build', CRASH], ['system != linux', SKIP]],
   'maglev/constant-field-hole-crash': [FAIL, NO_VARIANTS, ['official_build', CRASH], ['system != linux', SKIP]],

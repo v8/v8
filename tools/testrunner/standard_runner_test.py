@@ -375,6 +375,7 @@ class StandardRunnerTest(TestRunnerTest):
     result.stdout_includes(
         "DEBUG_defined=False, all_arm64_features=False, "
         "arch=ia32, asan=True, byteorder=little, "
+        "cet_shadow_stack=False, cet_shadow_stack_enabled=False, "
         "cfi=True, code_comments=False, component_build=False, "
         "dcheck_always_on=True, debug_code=False, debugging_features=False, "
         "deopt_fuzzer=False, device_type=None, "
@@ -395,6 +396,46 @@ class StandardRunnerTest(TestRunnerTest):
     result.has_returncode(0)
     # TODO(machenbach): Test some more implications of the auto-detected
     # options, e.g. that the right env variables are set.
+
+  def testCetShadowStackEnabledFromExtraFlags(self):
+    """--force-cet-shadow-stack in extra flags sets cet_shadow_stack_enabled."""
+    result = self.run_tests(
+        '--extra-flags=--force-cet-shadow-stack',
+        '--progress=verbose',
+        '--variants=default',
+        'sweet/bananas',
+    )
+    result.stdout_includes('cet_shadow_stack_enabled=True')
+    result.stdout_includes('sweet/bananas default: PASS')
+    result.has_returncode(0)
+
+  def testCetShadowStackEnabledRequiresHostSupport(self):
+    """cet_shadow_stack_enabled stays False without host CET support."""
+    with patch(
+        'testrunner.local.utils.IsCetShadowStackSupported', return_value=False):
+      result = self.run_tests(
+          '--progress=verbose',
+          '--variants=default',
+          'sweet/bananas',
+          config_overrides=dict(cet_shadow_stack=True),
+      )
+    result.stdout_includes('cet_shadow_stack=True')
+    result.stdout_includes('cet_shadow_stack_enabled=False')
+    result.has_returncode(0)
+
+  def testCetShadowStackEnabledFromBuildAndHost(self):
+    """cet_shadow_stack_enabled is True when both build and host support CET."""
+    with patch(
+        'testrunner.local.utils.IsCetShadowStackSupported', return_value=True):
+      result = self.run_tests(
+          '--progress=verbose',
+          '--variants=default',
+          'sweet/bananas',
+          config_overrides=dict(cet_shadow_stack=True),
+      )
+    result.stdout_includes('cet_shadow_stack=True')
+    result.stdout_includes('cet_shadow_stack_enabled=True')
+    result.has_returncode(0)
 
   def testLimitedPreloading(self):
     result = self.run_tests('--progress=verbose', '--variants=default', '-j1',

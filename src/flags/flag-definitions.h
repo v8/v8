@@ -3818,6 +3818,11 @@ DEFINE_BOOL(cet_compatible, true, "Generate Intel CET compatible code")
 DEFINE_BOOL_READONLY(cet_compatible, false,
                      "Generate Intel CET compatible code")
 #endif  // V8_ENABLE_CET_SHADOW_STACK
+DEFINE_BOOL(force_cet_shadow_stack, false,
+            "fail if Intel CET shadow stack support is not available")
+#ifdef V8_ENABLE_CET_SHADOW_STACK
+DEFINE_IMPLICATION(force_cet_shadow_stack, cet_compatible)
+#endif  // V8_ENABLE_CET_SHADOW_STACK
 
 // mksnapshot.cc
 DEFINE_STRING(embedded_src, nullptr,
@@ -4359,6 +4364,7 @@ DISALLOW_UNSAFE_FLAG(abort_on_bad_builtin_profile_data)
 DISALLOW_UNSAFE_FLAG(abort_on_uncaught_exception)
 DISALLOW_UNSAFE_FLAG(abort_on_far_code_range)
 DISALLOW_UNSAFE_FLAG(force_memory_protection_keys)
+DISALLOW_UNSAFE_FLAG(force_cet_shadow_stack)
 DISALLOW_UNSAFE_FLAG(expose_trigger_failure)
 DISALLOW_UNSAFE_FLAG(redirect_code_traces)
 #if V8_ENABLE_WEBASSEMBLY

@@ -292,6 +292,8 @@ void V8::Initialize() {
   Simulator::InitializeOncePerProcess();
 #endif
   CpuFeatures::Probe(false);
+  CHECK_IMPLIES(v8_flags.force_cet_shadow_stack,
+                CpuFeatures::SupportsCetSS() && v8_flags.cet_compatible);
   ElementsAccessor::InitializeOncePerProcess();
   Bootstrapper::InitializeOncePerProcess();
   CallDescriptors::InitializeOncePerProcess();
