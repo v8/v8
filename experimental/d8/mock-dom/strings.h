@@ -42,6 +42,7 @@ class StringImpl {
   bool empty() const { return length() == 0; }
   // Only valid for 8-bit strings.
   std::string_view view8() const { return chars8_; }
+  const char* c_str8() const { return chars8_.c_str(); }
   // Only valid for 16-bit strings.
   std::u16string_view view16() const { return chars16_; }
   uint16_t at(uint32_t i) const {
@@ -115,6 +116,7 @@ class String {
   std::string_view view8() const {
     return impl_ ? impl_->view8() : std::string_view();
   }
+  const char* c_str8() const { return impl_ ? impl_->c_str8() : ""; }
   bool EqualsAscii(std::string_view ascii) const {
     return impl_ ? impl_->EqualsAscii(ascii) : ascii.empty();
   }

@@ -18,6 +18,7 @@
 #include "include/v8-promise.h"
 #include "src/base/logging.h"
 #include "src/base/platform/time.h"
+#include "src/base/small-vector.h"
 
 namespace v8 {
 namespace mock_dom {
@@ -503,7 +504,22 @@ void Event::set_string(const char* name, String value) {
 // --- Node --------------------------------------------------------------------
 
 Node::Node(Document* document, Interface interface, Type type, uint16_t flags)
-    : EventTarget(interface), type_(type), flags_(flags), document_(document) {}
+    : EventTarget(interface),
+      type_(type),
+      flags_(flags | kSubtreeLayoutDirty),
+      document_(document) {}
+
+void Node::MarkSubtreeLayoutDirty() {
+  for (Node* n = this; n;) {
+    if (n->has_flag(kSubtreeLayoutDirty)) break;
+    n->set_flag(kSubtreeLayoutDirty, true);
+    if (n->IsShadowRoot()) {
+      n = static_cast<ShadowRoot*>(n)->host();
+    } else {
+      n = n->parent();
+    }
+  }
+}
 
 void Node::Trace(Visitor* visitor) const {
   EventTarget::Trace(visitor);
@@ -829,6 +845,8 @@ Node* Node::Clone(Isolate* isolate, Document* document, bool deep) const {
 void CharacterData::SetData(Isolate* isolate, const String& data) {
   String old = data_;
   data_ = data.is_null() ? String::Empty() : data;
+  set_flag(kSubtreeLayoutDirty, true);
+  if (ContainerNode* p = parent()) p->MarkSubtreeLayoutDirty();
   document()->InvalidateLayout();
   if (Element* owner = parent_element()) owner->MarkStyleSheetDirty();
   if (IsolateData::Get()->observer_registration_count) {
@@ -958,13 +976,72 @@ void NotifyInserted(Isolate* isolate, Node* root) {
       });
 }
 
-void NotifyRemoved(Isolate* isolate, Node* root, bool was_in_shadow_tree) {
+void DropHostLightDomCachedLayoutImpl(
+    Element* host, base::SmallVector<const void*, 4>* visited_hosts);
+
+void DropCachedLayoutSubtreeImpl(
+    Node* root, base::SmallVector<const void*, 4>* visited_hosts) {
+  ForEachShadowIncludingDescendant(root, false, [&](Node* node, bool) {
+    if (!node->IsElement()) return;
+    Element* element = static_cast<Element*>(node);
+    DropCachedLayout(element);
+    if (element->HasTag("slot")) {
+      if (ShadowRoot* shadow = element->ContainingShadowRoot()) {
+        // Follow nested <slot>-to-<slot> forwarding up to the enclosing host's
+        // light DOM so unslotting an outer <slot> also evicts its assigned
+        // light-DOM subtrees.
+        DropHostLightDomCachedLayoutImpl(shadow->host(), visited_hosts);
+      }
+    }
+  });
+}
+
+void DropHostLightDomCachedLayoutImpl(
+    Element* host, base::SmallVector<const void*, 4>* visited_hosts) {
+  for (const void* seen : *visited_hosts) {
+    if (seen == host) return;
+  }
+  visited_hosts->push_back(host);
+  for (Node* child = host->first(); child; child = child->next_sibling()) {
+    DropCachedLayoutSubtreeImpl(child, visited_hosts);
+  }
+}
+
+void DropCachedLayoutSubtree(Node* root) {
+  if (!root->document() || !root->document()->layout_data) return;
+  base::SmallVector<const void*, 4> visited_hosts;
+  DropCachedLayoutSubtreeImpl(root, &visited_hosts);
+}
+
+void DropHostLightDomCachedLayout(Element* host) {
+  if (!host->document() || !host->document()->layout_data) return;
+  base::SmallVector<const void*, 4> visited_hosts;
+  DropHostLightDomCachedLayoutImpl(host, &visited_hosts);
+}
+
+void NotifyRemoved(Isolate* isolate, Node* root,
+                   ShadowRoot* removed_from_shadow) {
   Document* document = root->document();
+  bool dropped_host_light_dom = false;
   ForEachShadowIncludingDescendant(
-      root, was_in_shadow_tree, [&](Node* node, bool in_shadow) {
+      root, removed_from_shadow != nullptr, [&](Node* node, bool in_shadow) {
         node->set_flag(Node::kIsConnected, false);
+        // Keep disconnected subtrees marked dirty so mutations while detached
+        // can never place a dirty child beneath a clean ancestor.
+        node->set_flag(Node::kSubtreeLayoutDirty, true);
         if (!node->IsElement()) return;
         Element* element = static_cast<Element*>(node);
+        DropCachedLayout(element);
+        // RemoveInternal() detached |root| before calling NotifyRemoved(), so
+        // <slot> elements that belonged directly to |removed_from_shadow| now
+        // report ContainingShadowRoot() == nullptr, whereas <slot> elements
+        // inside nested shadow roots still report their own ShadowRoot and must
+        // not evict removed_from_shadow->host()'s light DOM.
+        if (removed_from_shadow && !dropped_host_light_dom &&
+            element->HasTag("slot") && !element->ContainingShadowRoot()) {
+          dropped_host_light_dom = true;
+          DropHostLightDomCachedLayout(removed_from_shadow->host());
+        }
         if (element->HasTag("style") || element->HasTag("link")) {
           InvalidateAllStyles(document);
         }
@@ -986,7 +1063,11 @@ void NotifyRemoved(Isolate* isolate, Node* root, bool was_in_shadow_tree) {
 void AdoptSubtree(Node* root, Document* document) {
   ForEachShadowIncludingDescendant(root, false, [&](Node* node, bool) {
     if (node->IsDocument()) return;
-    if (node->document() != document) DropCachedStyle(node);
+    if (node->document() != document) {
+      DropCachedStyle(node);
+      DropCachedLayout(node);
+      node->set_flag(Node::kSubtreeLayoutDirty, true);
+    }
     node->AdoptInto(document);
   });
 }
@@ -1021,6 +1102,8 @@ void ContainerNode::InsertInternal(Isolate* isolate, Node* node, Node* child) {
     // Siblings and their descendants can be affected through sibling
     // combinators and :nth-child(), the parent through :empty.
     InvalidateStyle(this);
+    MarkSubtreeLayoutDirty();
+    node->set_flag(kSubtreeLayoutDirty, true);
     NotifyInserted(isolate, node);
   }
 }
@@ -1031,6 +1114,7 @@ void ContainerNode::RemoveInternal(Isolate* isolate, Node* child) {
   if (child->is_connected()) {
     InvalidateStyle(child);
     InvalidateStyle(this);
+    MarkSubtreeLayoutDirty();
   } else {
     // |child| may have been disconnected as part of an ancestor removal whose
     // style eviction is still deferred in dirty_roots; detaching it here would
@@ -1040,7 +1124,10 @@ void ContainerNode::RemoveInternal(Isolate* isolate, Node* child) {
   Node* prev = child->prev_.Get();
   Node* next = child->next_.Get();
   bool was_connected = child->is_connected();
-  bool was_in_shadow_tree = was_connected && ContainingShadowRoot() != nullptr;
+  ShadowRoot* removed_from_shadow =
+      was_connected ? (IsShadowRoot() ? static_cast<ShadowRoot*>(this)
+                                      : ContainingShadowRoot())
+                    : nullptr;
   if (prev) {
     prev->next_ = next;
   } else {
@@ -1059,7 +1146,7 @@ void ContainerNode::RemoveInternal(Isolate* isolate, Node* child) {
   if (IsolateData::Get()->observer_registration_count) {
     QueueChildListMutation(isolate, this, nullptr, child, prev, next);
   }
-  if (was_connected) NotifyRemoved(isolate, child, was_in_shadow_tree);
+  if (was_connected) NotifyRemoved(isolate, child, removed_from_shadow);
 }
 
 bool ContainerNode::InsertBefore(Isolate* isolate, Node* node, Node* child,
@@ -1317,6 +1404,8 @@ void Element::AttributeChanged(Isolate* isolate, const AtomicString& name,
   static const AtomicString* href_atom = new AtomicString("href");
   static const AtomicString* media_atom = new AtomicString("media");
   static const AtomicString* rel_atom = new AtomicString("rel");
+  static const AtomicString* slot_atom = new AtomicString("slot");
+  static const AtomicString* name_atom = new AtomicString("name");
 
   if (name == *id_atom) {
     bool in_id_map = is_connected() && !ContainingShadowRoot();
@@ -1328,6 +1417,19 @@ void Element::AttributeChanged(Isolate* isolate, const AtomicString& name,
   } else if (name == *style_atom) {
     if (rare_data_ && rare_data_->style) {
       rare_data_->style->SetCssTextFromAttribute(new_value);
+    }
+  } else if (name == *slot_atom) {
+    if (is_connected()) {
+      DropCachedLayoutSubtree(this);
+      // An unslotted child can already be dirty while its host is clean, so
+      // dirty the host directly instead of relying on style invalidation.
+      if (ContainerNode* p = parent()) p->MarkSubtreeLayoutDirty();
+    }
+  } else if (name == *name_atom && HasTag("slot")) {
+    if (is_connected()) {
+      if (ShadowRoot* shadow = ContainingShadowRoot()) {
+        DropHostLightDomCachedLayout(shadow->host());
+      }
     }
   }
   if (is_connected()) {
@@ -1380,7 +1482,10 @@ ShadowRoot* Element::AttachShadow(Isolate* isolate, bool open) {
   rare->shadow_root =
       MakeGarbageCollected<ShadowRoot>(isolate, document(), this, open);
   rare->shadow_root->set_flag(kIsConnected, is_connected());
-  if (is_connected()) DidChangeState();
+  if (is_connected()) {
+    DropHostLightDomCachedLayout(this);
+    DidChangeState();
+  }
   return rare->shadow_root.Get();
 }
 
@@ -1496,6 +1601,7 @@ void Element::DidChangeState() {
   // sibling combinators, its following siblings.
   ContainerNode* container = parent();
   InvalidateStyle(container ? static_cast<Node*>(container) : this);
+  MarkSubtreeLayoutDirty();
   document()->InvalidateLayout();
 }
 

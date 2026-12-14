@@ -26,6 +26,7 @@ namespace {
 // InvalidateAllStyles(). Kept global intentionally so cross-document
 // constructed/adopted stylesheets also observe invalidation.
 uint64_t g_style_epoch = 0;
+uint64_t g_next_style_id = 0;
 
 bool IsSpace(char c) { return IsHtmlSpace(c); }
 
@@ -555,9 +556,8 @@ void ParseDeclarations(std::string_view text,
   }
 }
 
-std::optional<double> ParseCSSLength(const std::string& text,
-                                     double percent_base, double font_size,
-                                     Viewport viewport) {
+std::optional<double> ParseCSSLength(std::string_view text, double percent_base,
+                                     double font_size, Viewport viewport) {
   std::string_view trimmed = StripHtmlSpace(text);
   if (trimmed.empty()) return std::nullopt;
   return LengthParser(trimmed, percent_base, font_size, viewport).Parse();
@@ -870,6 +870,8 @@ CSSStyleSheet* SheetOf(Isolate* isolate, Element* element) {
 uint64_t StyleKey(const Document* document) {
   return document->layout_key() + g_style_epoch;
 }
+
+uint64_t StyleEpoch() { return g_style_epoch; }
 
 // --- The cascade -------------------------------------------------------------
 
@@ -1314,6 +1316,7 @@ class StyleEngine {
 
     auto owned = std::make_shared<ComputedStyle>();
     ComputedStyle* style = owned.get();
+    style->style_id = ++g_next_style_id;
     style->parent_ = parent_style;
     style->viewport_ = Viewport::Of(window);
 
@@ -1477,6 +1480,8 @@ class StyleEngine {
         style->margin_left_auto = value == "auto";
       } else if (id == LengthId::kMarginRight) {
         style->margin_right_auto = value == "auto";
+      } else if (id == LengthId::kMinHeight) {
+        style->has_min_height = true;
       }
       ComputedStyle::ParsedLength& parsed = style->lengths_[i];
       if (value.find('%') != std::string::npos) {
@@ -1665,6 +1670,7 @@ std::optional<double> ComputedStyle::Length(LengthId id,
 namespace {
 
 void DropStyles(DocumentStyleData* data, Node* root) {
+  root->MarkSubtreeLayoutDirty();
   // Only drop scopes for disconnected shadow roots; connected shadow scopes
   // remain valid (keeping StyleSheetContents alive for :host rules on the host)
   // until InvalidateAllStyles() or g_style_epoch changes.
@@ -1674,6 +1680,7 @@ void DropStyles(DocumentStyleData* data, Node* root) {
   }
   for (Node* node = root; node; node = node->NextInPreOrder(root)) {
     if (!node->IsElement()) continue;
+    node->set_flag(Node::kSubtreeLayoutDirty, true);
     data->styles.erase(node);
     if (ShadowRoot* shadow = static_cast<Element*>(node)->shadow_root()) {
       if (!shadow->is_connected() && data->scopes.erase(shadow)) {
@@ -1701,6 +1708,9 @@ void InvalidateStyle(Node* root) {
     data->styles_dirty = true;
     data->dirty_roots.clear();
     data->dirty_set.clear();
+    Document* document =
+        root->IsDocument() ? static_cast<Document*>(root) : root->document();
+    document->InvalidateFullLayout();
     return;
   }
   if (data->dirty_set.insert(root).second) data->dirty_roots.emplace_back(root);
@@ -1726,6 +1736,7 @@ void InvalidateAllStyles(Document* document) {
   // sheets also observe the invalidation and RuleSetFor() never bumps the
   // epoch mid-cascade.
   ++g_style_epoch;
+  document->InvalidateFullLayout();
   DocumentStyleData* data = StyleDataOf(document);
   if (!data) return;
   data->styles_dirty = true;

@@ -293,6 +293,12 @@ class Node : public EventTarget {
     kHasRareData = 1 << 5,
     kIsTemplateContent = 1 << 6,
     kHasObservers = 1 << 7,
+    // Set on new nodes, restored on disconnect/adopt (so every disconnected
+    // node is always dirty), and propagated upward through
+    // parent()/ShadowRoot::host() on DOM, text, attribute, or style mutations;
+    // cleared during non-measuring layout so a clean node guarantees no
+    // un-laid-out mutations anywhere in its subtree.
+    kSubtreeLayoutDirty = 1 << 8,
   };
 
   Node(Document* document, Interface interface, Type type, uint16_t flags);
@@ -316,6 +322,7 @@ class Node : public EventTarget {
   void set_flag(Flags flag, bool value) {
     flags_ = value ? (flags_ | flag) : (flags_ & ~flag);
   }
+  void MarkSubtreeLayoutDirty();
 
   Document* document() const { return document_.Get(); }
   ContainerNode* parent() const { return parent_.Get(); }
@@ -646,12 +653,16 @@ class Document final : public ContainerNode {
   uint64_t tree_version() const { return tree_version_; }
   void IncrementTreeVersion() { ++tree_version_; }
   // Bumped on attribute, inline style and text changes. Together with the
-  // tree version it keys the geometry cache below.
+  // tree version it keys incremental layout passes.
   void InvalidateLayout() { ++style_version_; }
+  // Forces the next layout pass to drop all cached boxes and subtrees rather
+  // than reusing clean subtrees incrementally (e.g. on stylesheet changes).
+  void InvalidateFullLayout() { ++full_layout_version_; }
   uint64_t layout_key() const { return tree_version_ + style_version_; }
-  // Geometry computed by layout.cc for the current layout_key(): x, y,
-  // width, height per element.
-  // Caches owned by css.cc and layout.cc, valid for one layout_key().
+  uint64_t full_layout_version() const { return full_layout_version_; }
+  // Style and layout caches owned by css.cc and layout.cc. layout_data retains
+  // boxes and clean subtrees across layout_key() changes and clears completely
+  // only when full_layout_version() or StyleEpoch() changes.
   std::shared_ptr<void> style_data;
   std::shared_ptr<void> layout_data;
   Member<AdoptedStyleSheets> adopted_style_sheets;
@@ -672,6 +683,7 @@ class Document final : public ContainerNode {
   Member<Document> template_contents_owner_;
   uint64_t tree_version_ = 0;
   uint64_t style_version_ = 0;
+  uint64_t full_layout_version_ = 0;
   // Elements are connected while they are in the map, which keeps them alive.
   // Weak: connected elements are kept alive by the tree and leave the map
   // when they are disconnected.
@@ -892,8 +904,12 @@ void InvalidateStyleIfCached(Node* root);
 void DropCachedStyle(Node* node);
 void InvalidateAllStyles(Document* document);
 
+// Layout cache eviction, implemented in layout.cc.
+void DropCachedLayout(Node* node);
+
 // Adopts |root| and its shadow-including descendants into |document|,
-// dropping any cached styles they still had in their previous document.
+// dropping any cached styles and layout they still had in their previous
+// document.
 void AdoptSubtree(Node* root, Document* document);
 
 // Splits |text| on HTML whitespace and appends the tokens to |out|.

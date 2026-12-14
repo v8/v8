@@ -218,6 +218,7 @@ void CSSStyleDeclaration::DidMutate(Isolate* isolate) {
   attribute_is_stale_ = true;
   if (element_) {
     InvalidateStyle(element_.Get());
+    element_->MarkSubtreeLayoutDirty();
     element_->document()->InvalidateLayout();
   }
   if (element_ && IsolateData::Get()->observer_registration_count) {

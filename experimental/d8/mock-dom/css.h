@@ -205,6 +205,11 @@ CSSStyleSheet* SheetOf(Isolate* isolate, Element* style_or_link);
 // Changes whenever anything that style or layout depends on may have changed
 // for |document|: the tree, attributes, text, inline styles or stylesheets.
 uint64_t StyleKey(const Document* document);
+// Bumped on CSSOM stylesheet mutations (insertRule/deleteRule/SetText) and
+// document-wide style invalidations (InvalidateAllStyles); layout.cc compares
+// this to trigger a full layout cache clear instead of incremental subtree
+// reuse.
+uint64_t StyleEpoch();
 
 // The result of the cascade for one element.
 class ComputedStyle {
@@ -248,11 +253,15 @@ class ComputedStyle {
   bool pre = false;               // white-space: pre / pre-wrap
   bool margin_left_auto = false;
   bool margin_right_auto = false;
+  bool has_min_height = false;
   double font_size = 16;
   double line_height = 18.4;
   double char_width = 8;
   double flex_grow = 0;
   double flex_shrink = 1;
+  // Monotonic identifier unique to each computed style instance, used by
+  // layout caching to detect style changes without ABA pointer reuse.
+  uint64_t style_id = 0;
 
   // Resolves a length-valued property. |percent_base| may be NaN, in which
   // case percentages do not resolve.
@@ -300,9 +309,8 @@ class ComputedStyle {
 const ComputedStyle* ComputedStyleFor(Element* element);
 
 // Parses a CSS length (px, em, rem, %, vw, vh, calc(), ...).
-std::optional<double> ParseCSSLength(const std::string& text,
-                                     double percent_base, double font_size,
-                                     Viewport viewport);
+std::optional<double> ParseCSSLength(std::string_view text, double percent_base,
+                                     double font_size, Viewport viewport);
 
 }  // namespace mock_dom
 }  // namespace v8
