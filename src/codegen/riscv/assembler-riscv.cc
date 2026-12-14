@@ -954,6 +954,17 @@ void Assembler::TryCLi(Register rd, int64_t imm12) {
   }
 }
 
+void Assembler::TryCJr(Register rs) {
+  // c.jr requires a non-zero source register; jr(zero_reg) keeps its full
+  // form. Never reloc-tracked and no link register is written, so shrinking
+  // it cannot break a patch point or a safepoint.
+  if (CpuFeatures::IsSupported(RVC) && rs != zero_reg) {
+    c_jr(rs);
+  } else {
+    jr(rs);
+  }
+}
+
 void Assembler::GeneralLi(Register rd, int64_t imm) {
   // 64-bit imm is put in the register rd.
   // In most cases the imm is 32 bit and 2 instructions are generated. If a

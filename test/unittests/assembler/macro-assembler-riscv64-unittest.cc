@@ -180,9 +180,14 @@ TEST_F(MacroAssemblerTest, BranchAndLinkLongBackwardJalBoundary) {
 
     const int padding = kJalBackwardRange - (masm.pc_offset() - target.pos());
     CHECK_GE(padding, 0);
-    CHECK_EQ(0, padding % kInstrSize);
+    // Instructions may be compressed to 2 bytes (e.g. Ret() -> c.jr), so the
+    // distance to the target is only guaranteed to be a multiple of 2.
+    CHECK_EQ(0, padding % kShortInstrSize);
     for (int i = 0; i < padding / kInstrSize; ++i) {
       masm.addi(zero_reg, zero_reg, 0);  // addi x0, x0, 0
+    }
+    if (padding % kInstrSize == kShortInstrSize) {
+      masm.c_nop();  // Fill the 2-byte gap left by a compressed instruction.
     }
     CHECK_EQ(target.pos() + kJalBackwardRange, masm.pc_offset());
 

@@ -557,6 +557,11 @@ TEST_F(DisasmRiscvTest, PSEUDO) {
   } else {
     COMPARE(RV_li(t6, -12), "ff400f93       li        t6, -12");
   }
+  if (CpuFeatures::IsSupported(RVC)) {
+    COMPARE(TryCJr(a1), "00008582       jr        a1");
+  } else {
+    COMPARE(TryCJr(a1), "00058067       jr        a1");
+  }
 #else
   COMPARE(RV_li(t6, -12), "ff400f93       li        t6, -12");
 #endif

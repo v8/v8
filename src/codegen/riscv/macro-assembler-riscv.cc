@@ -5059,7 +5059,11 @@ void MacroAssembler::Jump(Register target, Condition cond, Register rs,
   DCHECK_WITH_MSG(t0 != target,
                   "don't use x5 as target for jumps to avoid RAS pollution");
   if (cond == cc_always) {
+#if V8_TARGET_ARCH_RISCV64
+    TryCJr(target);
+#else
     jr(target);
+#endif
   } else {
     BlockPoolsScope block_pools(this);
     BRANCH_ARGS_CHECK(cond, rs, rt);

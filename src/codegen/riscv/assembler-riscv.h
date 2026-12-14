@@ -483,6 +483,11 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase,
   void TryCSlli(Register rd, uint8_t shamt);
   // Loads a 12-bit immediate into rd using c.li if compressible, else addi.
   void TryCLi(Register rd, int64_t imm12);
+  // Plain register jump/return (jalr zero_reg, rs, 0) emitted as the 2-byte
+  // c.jr form when RVC is available. Only for zero-offset, no-link jumps:
+  // auipc+jr patch pairs and the conditional-jump skip sequence must keep the
+  // full-width jr. Equivalent to jr(rs) for any rs.
+  void TryCJr(Register rs);
   // Loads an immediate, always using 8 instructions, regardless of the value,
   // so that it can be modified later.
   void li_constant(Register rd, int64_t imm);
