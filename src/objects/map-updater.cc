@@ -444,8 +444,8 @@ void MapUpdater::GeneralizeField(DirectHandle<Map> map,
                                  PropertyConstness new_constness,
                                  Representation new_representation,
                                  DirectHandle<FieldType> new_field_type) {
-  GeneralizeField(isolate_, map, modify_index, new_constness,
-                  new_representation, new_field_type);
+  GeneralizeFieldImpl(isolate_, map, modify_index, new_constness,
+                      new_representation, new_field_type);
 
   DCHECK(*old_descriptors_ == old_map_->instance_descriptors() ||
          *old_descriptors_ == integrity_source_map_->instance_descriptors());
@@ -1275,6 +1275,7 @@ void MapUpdater::UpdateFieldType(Isolate* isolate, DirectHandle<Map> map,
                                  PropertyConstness new_constness,
                                  Representation new_representation,
                                  DirectHandle<FieldType> new_type) {
+  isolate->map_updater_access()->AssertHeld();
   CHECK(AllowJSObjectModification::IsAllowed(isolate));
   // We store raw pointers in the queue, so no allocations are allowed.
   DisallowGarbageCollection no_gc;
@@ -1352,19 +1353,32 @@ void MapUpdater::UpdateFieldType(Isolate* isolate, DirectHandle<Map> map,
         !cur_new_representation.Equals(details.representation()) ||
         !FieldType::Equals(descriptors->GetFieldType(descriptor),
                            *cur_new_type)) {
-      GeneralizeField(isolate, direct_handle(current, isolate), descriptor,
-                      cur_new_constness, cur_new_representation, cur_new_type);
+      GeneralizeFieldImpl(isolate, direct_handle(current, isolate), descriptor,
+                          cur_new_constness, cur_new_representation,
+                          cur_new_type);
     }
   }
 }
 
-// TODO(jgruber): Lock the map-updater mutex.
 // static
 void MapUpdater::GeneralizeField(Isolate* isolate, DirectHandle<Map> map,
                                  InternalIndex modify_index,
                                  PropertyConstness new_constness,
                                  Representation new_representation,
                                  DirectHandle<FieldType> new_field_type) {
+  ParkedMutexGuard mutex_guard(isolate->main_thread_local_isolate(),
+                               isolate->map_updater_access());
+  GeneralizeFieldImpl(isolate, map, modify_index, new_constness,
+                      new_representation, new_field_type);
+}
+
+// static
+void MapUpdater::GeneralizeFieldImpl(Isolate* isolate, DirectHandle<Map> map,
+                                     InternalIndex modify_index,
+                                     PropertyConstness new_constness,
+                                     Representation new_representation,
+                                     DirectHandle<FieldType> new_field_type) {
+  isolate->map_updater_access()->AssertHeld();
   CHECK(!map->is_deprecated());
 
   // Check if we actually need to generalize the field type at all.
