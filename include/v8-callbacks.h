@@ -256,21 +256,20 @@ using LogEventCallback = void (*)(const char* name,
                                   int /* LogEventStatus */ status);
 
 // --- Crashkeys Callback ---
-enum class V8_DEPRECATE_SOON("Use V8::SetCrashKeyCallbacks instead")
-    CrashKeyId {
-      kIsolateAddress,
-      kReadonlySpaceFirstPageAddress,
-      kMapSpaceFirstPageAddress V8_ENUM_DEPRECATE_SOON("Map space got removed"),
-      kOldSpaceFirstPageAddress,
-      kCodeRangeBaseAddress,
-      kCodeSpaceFirstPageAddress,
-      kDumpType,
-      kSnapshotChecksumCalculated,
-      kSnapshotChecksumExpected,
-    };
+enum class V8_DEPRECATED("Use V8::SetCrashKeyCallbacks instead") CrashKeyId {
+  kIsolateAddress,
+  kReadonlySpaceFirstPageAddress,
+  kMapSpaceFirstPageAddress V8_ENUM_DEPRECATED("Map space got removed"),
+  kOldSpaceFirstPageAddress,
+  kCodeRangeBaseAddress,
+  kCodeSpaceFirstPageAddress,
+  kDumpType,
+  kSnapshotChecksumCalculated,
+  kSnapshotChecksumExpected,
+};
 
 START_ALLOW_USE_DEPRECATED()
-using AddCrashKeyCallback V8_DEPRECATE_SOON(
+using AddCrashKeyCallback V8_DEPRECATED(
     "Use V8::SetCrashKeyCallbacks instead") =
     void (*)(CrashKeyId id, const std::string& value);
 END_ALLOW_USE_DEPRECATED()
@@ -287,10 +286,10 @@ using AllocateCrashKeyCallback = CrashKey (*)(const char key[],
                                               CrashKeySize size);
 using SetCrashKeyCallback = void (*)(CrashKey key, std::string_view value);
 
-using AllocateCrashKeyStringCallback V8_DEPRECATE_SOON(
+using AllocateCrashKeyStringCallback V8_DEPRECATED(
     "Use AllocateCrashKeyCallback with V8::SetCrashKeyCallbacks instead") =
     std::function<CrashKey(const char key[], CrashKeySize size)>;
-using SetCrashKeyStringCallback V8_DEPRECATE_SOON(
+using SetCrashKeyStringCallback V8_DEPRECATED(
     "Use SetCrashKeyCallback with V8::SetCrashKeyCallbacks instead") =
     std::function<void(CrashKey key, const std::string_view value)>;
 
@@ -385,9 +384,6 @@ using FailedAccessCheckCallback = void (*)(Local<Object> target,
                                            AccessType type, Local<Value> data);
 
 // --- WebAssembly compilation callbacks ---
-using ExtensionCallback V8_DEPRECATED(
-    "Use WasmModuleCallback or WasmInstanceCallback instead") =
-    bool (*)(const FunctionCallbackInfo<Value>&);
 using WasmModuleCallback = bool (*)(Isolate* isolate, Local<Value> source);
 using WasmInstanceCallback = bool (*)(Isolate* isolate, Local<Value> source);
 

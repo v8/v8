@@ -19625,7 +19625,7 @@ TEST_F(ApiTest, RegExp) {
     ExpectTrue("ex instanceof SyntaxError");
   }
 
-  // RegExp::Exec / RegExp::ExecV2.
+  // RegExp::Exec.
   {
     v8::Local<v8::RegExp> regexp =
         v8::RegExp::New(context.local(), v8_str("a.c"), {}).ToLocalChecked();
@@ -19635,15 +19635,6 @@ TEST_F(ApiTest, RegExp) {
     v8::Local<v8::Value> result1 =
         regexp->Exec(context.local(), v8_str("abd")).ToLocalChecked();
     CHECK(result1->IsNull());
-
-    START_ALLOW_USE_DEPRECATED();
-    v8::Local<v8::Value> deprecated_result0 =
-        regexp->ExecV2(context.local(), v8_str("abc")).ToLocalChecked();
-    CHECK(deprecated_result0->IsArray());
-    v8::Local<v8::Value> deprecated_result1 =
-        regexp->ExecV2(context.local(), v8_str("abd")).ToLocalChecked();
-    CHECK(deprecated_result1->IsNull());
-    END_ALLOW_USE_DEPRECATED();
   }
 }
 

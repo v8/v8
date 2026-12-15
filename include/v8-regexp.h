@@ -77,11 +77,6 @@ class V8_EXPORT RegExp : public Object {
    */
   V8_WARN_UNUSED_RESULT MaybeLocal<Value> Exec(Local<Context> context,
                                                Local<String> subject);
-  V8_DEPRECATED("Use Exec instead")
-  V8_WARN_UNUSED_RESULT MaybeLocal<Value> ExecV2(Local<Context> context,
-                                                 Local<String> subject) {
-    return Exec(context, subject);
-  }
 
   /**
    * Returns the value of the source property: a string representing
