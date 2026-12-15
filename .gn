@@ -61,3 +61,5 @@ exec_script_allowlist = build_dotfile_settings.exec_script_allowlist + [
                           "//build_overrides/build.gni",
                           "//gni/cluster_build.gni",
                         ]
+
+expand_directory_allowlist = build_dotfile_settings.expand_directory_allowlist
