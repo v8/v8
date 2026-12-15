@@ -98,7 +98,7 @@ namespace {
 
 MachineType MachineTypeFor(maglev::ValueRepresentation repr) {
   switch (repr) {
-    case maglev::ValueRepresentation::kTagged:
+    case maglev::ValueRepresentation::kAnyTagged:
     case maglev::ValueRepresentation::kTaggedSigned:
     case maglev::ValueRepresentation::kTaggedPointer:
       return MachineType::AnyTagged();
@@ -898,7 +898,7 @@ class GraphBuildingNodeProcessor {
       DCHECK_NOT_NULL(maglev_value);
       V<Any> ts_idx = Map(maglev_value);
       switch (maglev_value->value_representation()) {
-        case maglev::ValueRepresentation::kTagged:
+        case maglev::ValueRepresentation::kAnyTagged:
         case maglev::ValueRepresentation::kTaggedSigned:
         case maglev::ValueRepresentation::kTaggedPointer:
           // Already tagged, we just forward the value into the phi's Variable.
@@ -1047,7 +1047,7 @@ class GraphBuildingNodeProcessor {
         // generator-related predecessor.
         V<Any> additional_input;
         switch (phi->value_representation()) {
-          case maglev::ValueRepresentation::kTagged:
+          case maglev::ValueRepresentation::kAnyTagged:
           case maglev::ValueRepresentation::kTaggedSigned:
           case maglev::ValueRepresentation::kTaggedPointer:
             additional_input = dummy_object_input_;
@@ -7151,7 +7151,7 @@ class GraphBuildingNodeProcessor {
   RegisterRepresentation RegisterRepresentationFor(
       maglev::ValueRepresentation value_rep) {
     switch (value_rep) {
-      case maglev::ValueRepresentation::kTagged:
+      case maglev::ValueRepresentation::kAnyTagged:
       case maglev::ValueRepresentation::kTaggedSigned:
       case maglev::ValueRepresentation::kTaggedPointer:
         return RegisterRepresentation::Tagged();

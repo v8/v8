@@ -224,7 +224,7 @@ constexpr ValueRepresentation ValueRepresentationFromUse(
   switch (repr) {
     case UseRepresentation::kTagged:
     case UseRepresentation::kTaggedForNumberToString:
-      return ValueRepresentation::kTagged;
+      return ValueRepresentation::kAnyTagged;
     case UseRepresentation::kInt32:
     case UseRepresentation::kTruncatedInt32:
       return ValueRepresentation::kInt32;
@@ -4066,7 +4066,7 @@ ProcessResult MaglevGraphOptimizer::VisitBranchIfToBooleanTrue(
       node->change_input(0, value);
       node->OverwriteWith<BranchIfHoleyFloat64ToBooleanTrue>();
       return ProcessResult::kRevisit;
-    case ValueRepresentation::kTagged:
+    case ValueRepresentation::kAnyTagged:
     case ValueRepresentation::kTaggedSigned:
     case ValueRepresentation::kTaggedPointer:
       break;

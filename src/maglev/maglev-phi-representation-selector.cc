@@ -367,7 +367,7 @@ MaglevPhiRepresentationSelector::ProcessPhi(Phi* node) {
     return default_result;
   }
 
-  if (input_reprs.contains_any({ValueRepresentation::kTagged,
+  if (input_reprs.contains_any({ValueRepresentation::kAnyTagged,
                                 ValueRepresentation::kTaggedSigned,
                                 ValueRepresentation::kTaggedPointer}) ||
       input_reprs.contains(ValueRepresentation::kIntPtr) ||
@@ -566,7 +566,7 @@ Opcode GetOpcodeForConversion(ValueRepresentation from, ValueRepresentation to,
         case ValueRepresentation::kHoleyFloat64:
           return Opcode::kChangeInt32ToHoleyFloat64;
         case ValueRepresentation::kInt32:
-        case ValueRepresentation::kTagged:
+        case ValueRepresentation::kAnyTagged:
         case ValueRepresentation::kTaggedSigned:
         case ValueRepresentation::kTaggedPointer:
         case ValueRepresentation::kIntPtr:
@@ -586,7 +586,7 @@ Opcode GetOpcodeForConversion(ValueRepresentation from, ValueRepresentation to,
         case ValueRepresentation::kHoleyFloat64:
           return Opcode::kChangeUint32ToHoleyFloat64;
         case ValueRepresentation::kUint32:
-        case ValueRepresentation::kTagged:
+        case ValueRepresentation::kAnyTagged:
         case ValueRepresentation::kTaggedSigned:
         case ValueRepresentation::kTaggedPointer:
         case ValueRepresentation::kIntPtr:
@@ -613,7 +613,7 @@ Opcode GetOpcodeForConversion(ValueRepresentation from, ValueRepresentation to,
           return Opcode::kChangeFloat64ToHoleyFloat64;
 
         case ValueRepresentation::kFloat64:
-        case ValueRepresentation::kTagged:
+        case ValueRepresentation::kAnyTagged:
         case ValueRepresentation::kTaggedSigned:
         case ValueRepresentation::kTaggedPointer:
         case ValueRepresentation::kIntPtr:
@@ -637,7 +637,7 @@ Opcode GetOpcodeForConversion(ValueRepresentation from, ValueRepresentation to,
           return Opcode::kUnsafeHoleyFloat64ToFloat64;
 
         case ValueRepresentation::kHoleyFloat64:
-        case ValueRepresentation::kTagged:
+        case ValueRepresentation::kAnyTagged:
         case ValueRepresentation::kTaggedSigned:
         case ValueRepresentation::kTaggedPointer:
         case ValueRepresentation::kIntPtr:
@@ -646,7 +646,7 @@ Opcode GetOpcodeForConversion(ValueRepresentation from, ValueRepresentation to,
           UNREACHABLE();
       }
 
-    case ValueRepresentation::kTagged:
+    case ValueRepresentation::kAnyTagged:
     case ValueRepresentation::kTaggedSigned:
     case ValueRepresentation::kTaggedPointer:
     case ValueRepresentation::kIntPtr:
@@ -749,7 +749,7 @@ void MaglevPhiRepresentationSelector::UntagInputWithHoistedUntagging(
                 block, {untagged});
       }
       break;
-    case ValueRepresentation::kTagged:
+    case ValueRepresentation::kAnyTagged:
     case ValueRepresentation::kTaggedSigned:
     case ValueRepresentation::kTaggedPointer:
     case ValueRepresentation::kUint32:
@@ -979,7 +979,7 @@ void MaglevPhiRepresentationSelector::UntagBackedgePhiInput(
                                          NodeType::kNumberOrUndefined));
       break;
     }
-    case ValueRepresentation::kTagged:
+    case ValueRepresentation::kAnyTagged:
     case ValueRepresentation::kTaggedSigned:
     case ValueRepresentation::kTaggedPointer:
     case ValueRepresentation::kIntPtr:
@@ -1195,7 +1195,7 @@ ProcessResult MaglevPhiRepresentationSelector::UpdateUntaggingOfPhi(
         case ValueRepresentation::kUint32:
         case ValueRepresentation::kIntPtr:
         case ValueRepresentation::kRawPtr:
-        case ValueRepresentation::kTagged:
+        case ValueRepresentation::kAnyTagged:
         case ValueRepresentation::kTaggedSigned:
         case ValueRepresentation::kTaggedPointer:
         case ValueRepresentation::kNone:
@@ -1333,7 +1333,7 @@ ProcessResult MaglevPhiRepresentationSelector ::UpdateNodePhiInput(
     NumberToString* node, Phi* phi, int input_index,
     const ProcessingState* state) {
   switch (phi->value_representation()) {
-    case ValueRepresentation::kTagged:
+    case ValueRepresentation::kAnyTagged:
     case ValueRepresentation::kTaggedSigned:
     case ValueRepresentation::kTaggedPointer:
       return ProcessResult::kContinue;
@@ -1403,7 +1403,7 @@ ProcessResult MaglevPhiRepresentationSelector::UpdateNodePhiInput(
     case ValueRepresentation::kHoleyFloat64:
       node->OverwriteWith<CheckHoleyFloat64IsSmi>();
       return ProcessResult::kContinue;
-    case ValueRepresentation::kTagged:
+    case ValueRepresentation::kAnyTagged:
     case ValueRepresentation::kTaggedSigned:
     case ValueRepresentation::kTaggedPointer:
       // Tagged representations are handled at the beginning of this function.
@@ -1429,7 +1429,7 @@ ProcessResult MaglevPhiRepresentationSelector::UpdateNodePhiInput(
       // We need to check that the phi is not the hole nan.
       node->OverwriteWith<CheckHoleyFloat64NotHoleOrUndefined>();
       return ProcessResult::kContinue;
-    case ValueRepresentation::kTagged:
+    case ValueRepresentation::kAnyTagged:
     case ValueRepresentation::kTaggedSigned:
     case ValueRepresentation::kTaggedPointer:
       // {phi} wasn't untagged, so we don't need to do anything.
@@ -1491,7 +1491,7 @@ ProcessResult MaglevPhiRepresentationSelector::UpdateNodePhiInput(
       return ProcessResult::kContinue;
     }
 
-    case ValueRepresentation::kTagged:
+    case ValueRepresentation::kAnyTagged:
     case ValueRepresentation::kTaggedSigned:
     case ValueRepresentation::kTaggedPointer:
       // {phi} wasn't untagged, so we don't need to do anything.
@@ -1534,7 +1534,7 @@ ProcessResult MaglevPhiRepresentationSelector::UpdateNodePhiInput(
       node->OverwriteWith<BranchIfHoleyFloat64ToBooleanTrue>();
       return ProcessResult::kContinue;
 
-    case ValueRepresentation::kTagged:
+    case ValueRepresentation::kAnyTagged:
     case ValueRepresentation::kTaggedSigned:
     case ValueRepresentation::kTaggedPointer:
       return ProcessResult::kContinue;
@@ -1597,7 +1597,7 @@ ProcessResult MaglevPhiRepresentationSelector::UpdateNodePhiInputForToBoolean(
       return ProcessResult::kContinue;
     }
 
-    case ValueRepresentation::kTagged:
+    case ValueRepresentation::kAnyTagged:
     case ValueRepresentation::kTaggedSigned:
     case ValueRepresentation::kTaggedPointer:
       // The current phi isn't tagged, but it's possible for one of its input to
@@ -1853,7 +1853,7 @@ ValueNode* MaglevPhiRepresentationSelector::EnsurePhiTagged(
             block, pos, {phi}, ModeForRetaggingKind(kind));
       }
       break;
-    case ValueRepresentation::kTagged:
+    case ValueRepresentation::kAnyTagged:
     case ValueRepresentation::kTaggedSigned:
     case ValueRepresentation::kTaggedPointer:
       // Already handled at the begining of this function.

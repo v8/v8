@@ -633,7 +633,7 @@ class ExceptionHandlerTrampolineBuilder {
       DCHECK(!source->Is<Identity>());
 
       switch (source->properties().value_representation()) {
-        case ValueRepresentation::kTagged:
+        case ValueRepresentation::kAnyTagged:
         case ValueRepresentation::kTaggedSigned:
         case ValueRepresentation::kTaggedPointer:
           direct_moves->RecordMove(
@@ -1450,7 +1450,7 @@ class MaglevFrameTranslationBuilder {
       case ValueRepresentation::kIntPtr:
         translation_array_builder_->StoreIntPtrRegister(operand.GetRegister());
         break;
-      case ValueRepresentation::kTagged:
+      case ValueRepresentation::kAnyTagged:
       case ValueRepresentation::kTaggedSigned:
       case ValueRepresentation::kTaggedPointer:
         translation_array_builder_->StoreRegister(operand.GetRegister());
@@ -1482,7 +1482,7 @@ class MaglevFrameTranslationBuilder {
       case ValueRepresentation::kIntPtr:
         translation_array_builder_->StoreIntPtrStackSlot(stack_slot);
         break;
-      case ValueRepresentation::kTagged:
+      case ValueRepresentation::kAnyTagged:
       case ValueRepresentation::kTaggedSigned:
       case ValueRepresentation::kTaggedPointer:
         translation_array_builder_->StoreStackSlot(stack_slot);

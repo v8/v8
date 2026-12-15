@@ -871,7 +871,7 @@ ProcessResult MaglevPrintingVisitor::Process(Phi* phi,
   PrintPaddedId(os_, max_node_id_, has_regalloc_data(), phi);
   os_ << "φ";
   switch (phi->value_representation()) {
-    case ValueRepresentation::kTagged:
+    case ValueRepresentation::kAnyTagged:
       os_ << "ᵀ";
       break;
     case ValueRepresentation::kTaggedSigned:
@@ -1085,7 +1085,7 @@ ProcessResult MaglevPrintingVisitor::Process(ControlNode* control_node,
                                               has_regalloc_data());
         os_ << " → " << GetCurrentGraphLabeller()->NodeId(phi) << ": φ";
         switch (phi->value_representation()) {
-          case ValueRepresentation::kTagged:
+          case ValueRepresentation::kAnyTagged:
             os_ << "ᵀ";
             break;
           case ValueRepresentation::kTaggedSigned:

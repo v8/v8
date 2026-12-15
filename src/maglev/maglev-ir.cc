@@ -836,7 +836,7 @@ NodeType ValueNode::GetStaticType(compiler::JSHeapBroker* broker) {
       }
       return type;
     }
-    case ValueRepresentation::kTagged:
+    case ValueRepresentation::kAnyTagged:
     case ValueRepresentation::kTaggedSigned:
     case ValueRepresentation::kTaggedPointer:
       break;
@@ -977,7 +977,7 @@ ValueRepresentation ToValueRepresentation(MachineType type) {
     case MachineRepresentation::kTagged:
     case MachineRepresentation::kTaggedSigned:
     case MachineRepresentation::kTaggedPointer:
-      return ValueRepresentation::kTagged;
+      return ValueRepresentation::kAnyTagged;
     case MachineRepresentation::kFloat64:
       return ValueRepresentation::kFloat64;
     case MachineRepresentation::kWord64:
@@ -1022,7 +1022,7 @@ void NodeBase::CheckInputIs(int i, Opcode expected) const {
 
 void GeneratorStore::VerifyInputs() const {
   for (int i = 0; i < input_count(); i++) {
-    CheckInputIs(i, ValueRepresentation::kTagged);
+    CheckInputIs(i, ValueRepresentation::kAnyTagged);
   }
 }
 
@@ -1035,7 +1035,7 @@ void Phi::VerifyInputs() const {
     }                                                \
     break;
 
-    CASE_REPR(Tagged)
+    CASE_REPR(AnyTagged)
     CASE_REPR(TaggedSigned)
     CASE_REPR(TaggedPointer)
     CASE_REPR(Int32)
@@ -1063,7 +1063,7 @@ void CallBuiltin::VerifyInputs() const {
   int count = input_count();
   // Verify context.
   if (descriptor.HasContextParameter()) {
-    CheckInputIs(count - 1, ValueRepresentation::kTagged);
+    CheckInputIs(count - 1, ValueRepresentation::kAnyTagged);
     count--;
   }
 

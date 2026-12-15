@@ -368,7 +368,7 @@ ReduceResult MaglevReducer<BaseT>::ConvertInputTo(
   // If the reducer base does not track KNA, it must convert its own input.
   if constexpr (ReducerBaseWithKNA<BaseT>) {
     switch (expected) {
-      case ValueRepresentation::kTagged:
+      case ValueRepresentation::kAnyTagged:
       // TODO(496266449): Enforce kTaggedSigned / kTaggedPointer once consumer
       // inputs are annotated.
       case ValueRepresentation::kTaggedSigned:
@@ -1582,7 +1582,7 @@ ReduceResult MaglevReducer<BaseT>::GetTaggedValue(
       return alternative.set_tagged(
           AddNewNodeNoInputConversion<IntPtrToNumber>({value}));
 
-    case ValueRepresentation::kTagged:
+    case ValueRepresentation::kAnyTagged:
     case ValueRepresentation::kTaggedSigned:
     case ValueRepresentation::kTaggedPointer:
     case ValueRepresentation::kRawPtr:
@@ -1609,7 +1609,7 @@ ReduceResult MaglevReducer<BaseT>::GetInt32(ValueNode* value,
   auto& alternative = node_info->alternative();
 
   switch (value->properties().value_representation()) {
-    case ValueRepresentation::kTagged:
+    case ValueRepresentation::kAnyTagged:
     case ValueRepresentation::kTaggedSigned:
     case ValueRepresentation::kTaggedPointer: {
       if (can_be_heap_number) {
@@ -1913,7 +1913,7 @@ ReduceResult MaglevReducer<BaseT>::GetTruncatedInt32ForToNumber(
   }
 
   switch (representation) {
-    case ValueRepresentation::kTagged:
+    case ValueRepresentation::kAnyTagged:
     case ValueRepresentation::kTaggedSigned:
     case ValueRepresentation::kTaggedPointer: {
       NodeType old_type;
@@ -2006,7 +2006,7 @@ ReduceResult MaglevReducer<BaseT>::GetFloat64ForToNumber(
   };
 
   switch (value->properties().value_representation()) {
-    case ValueRepresentation::kTagged:
+    case ValueRepresentation::kAnyTagged:
     case ValueRepresentation::kTaggedSigned:
     case ValueRepresentation::kTaggedPointer: {
       // The conversion only has to cope with inputs that the caller allows it
@@ -2652,7 +2652,7 @@ MaybeReduceResult MaglevReducer<BaseT>::TryFoldToBoolean(ValueNode* value) {
     case ValueRepresentation::kIntPtr:
       return AddNewNodeNoInputConversion<IntPtrToBoolean>({value}, flip);
 
-    case ValueRepresentation::kTagged:
+    case ValueRepresentation::kAnyTagged:
     case ValueRepresentation::kTaggedSigned:
     case ValueRepresentation::kTaggedPointer:
       break;
@@ -3378,7 +3378,7 @@ ReduceResult MaglevReducer<BaseT>::BuildCheckSmi(ValueNode* object) {
     case ValueRepresentation::kHoleyFloat64:
       AddNewNodeNoInputConversion<CheckHoleyFloat64IsSmi>({object});
       break;
-    case ValueRepresentation::kTagged:
+    case ValueRepresentation::kAnyTagged:
     case ValueRepresentation::kTaggedSigned:
     case ValueRepresentation::kTaggedPointer:
       AddNewNodeNoInputConversion<CheckSmi>({object});
@@ -5056,7 +5056,7 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceMathAbs(
     case ValueRepresentation::kInt32:
       if (!CanSpeculateCall()) return {};
       return AddNewNode<Int32AbsWithOverflow>({arg});
-    case ValueRepresentation::kTagged:
+    case ValueRepresentation::kAnyTagged:
     case ValueRepresentation::kTaggedSigned:
     case ValueRepresentation::kTaggedPointer:
       switch (CheckTypes(arg, {NodeType::kSmi, NodeType::kNumberOrOddball})) {
@@ -5110,7 +5110,7 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceMathSign(
   switch (arg->value_representation()) {
     case ValueRepresentation::kInt32:
       return BuildInt32Sign(arg);
-    case ValueRepresentation::kTagged:
+    case ValueRepresentation::kAnyTagged:
     case ValueRepresentation::kTaggedSigned:
     case ValueRepresentation::kTaggedPointer: {
       bool is_smi;
@@ -5795,7 +5795,7 @@ ReduceResult MaglevReducer<BaseT>::GetInt32ElementIndex(ValueNode* object) {
   switch (object->properties().value_representation()) {
     case ValueRepresentation::kIntPtr:
       return AddNewNodeNoInputConversion<CheckedIntPtrToInt32>({object});
-    case ValueRepresentation::kTagged:
+    case ValueRepresentation::kAnyTagged:
     case ValueRepresentation::kTaggedSigned:
     case ValueRepresentation::kTaggedPointer:
       NodeType old_type;
@@ -6652,7 +6652,7 @@ ReduceResult MaglevReducer<BaseT>::GetSmiValue(
     case ValueRepresentation::kIntPtr:
       return alternative.set_tagged(
           AddNewNodeNoInputConversion<CheckedSmiTagIntPtr>({value}));
-    case ValueRepresentation::kTagged:
+    case ValueRepresentation::kAnyTagged:
     case ValueRepresentation::kTaggedSigned:
     case ValueRepresentation::kTaggedPointer:
     case ValueRepresentation::kRawPtr:

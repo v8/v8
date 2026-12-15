@@ -1785,7 +1785,7 @@ class Elider {
         // Constant for simplicity.
         ValueNode* dummy_cst;
         switch (node->value_representation()) {
-          case ValueRepresentation::kTagged:
+          case ValueRepresentation::kAnyTagged:
           case ValueRepresentation::kTaggedSigned:
             dummy_cst = data_.graph->GetSmiConstant(0);
             break;

@@ -51,7 +51,7 @@ namespace {
 
 const char* RepresentationSuperscript(ValueRepresentation repr) {
   switch (repr) {
-    case ValueRepresentation::kTagged:
+    case ValueRepresentation::kAnyTagged:
       return "\\u1D40";
     case ValueRepresentation::kTaggedSigned:
       return "\\u1D40\\u02E2";

@@ -1345,7 +1345,7 @@ ValueNode* MaglevGraphBuilder::GetUint8ClampedForToNumber(ValueNode* value) {
       // corner cases.
       return AddNewNodeNoInputConversion<CheckedNumberOrOddballToUint8Clamped>(
           {AddNewNodeNoInputConversion<IntPtrToNumber>({value})});
-    case ValueRepresentation::kTagged:
+    case ValueRepresentation::kAnyTagged:
     case ValueRepresentation::kTaggedSigned:
     case ValueRepresentation::kTaggedPointer: {
       if (SmiConstant* constant = value->TryCast<SmiConstant>()) {
@@ -4989,7 +4989,7 @@ ReduceResult MaglevGraphBuilder::GetUint32ElementIndex(ValueNode* object) {
   // GetInt32ElementIndex, making this an Int32 Phi use.
 
   switch (object->properties().value_representation()) {
-    case ValueRepresentation::kTagged:
+    case ValueRepresentation::kAnyTagged:
     case ValueRepresentation::kTaggedSigned:
     case ValueRepresentation::kTaggedPointer: {
       // TODO(victorgomes): Consider creating a CheckedObjectToUnsignedIndex.
@@ -11112,7 +11112,7 @@ MaybeReduceResult MaglevGraphBuilder::TryReduceNumberParseInt(
     case ValueRepresentation::kInt32:
     case ValueRepresentation::kIntPtr:
       return arg;
-    case ValueRepresentation::kTagged:
+    case ValueRepresentation::kAnyTagged:
     case ValueRepresentation::kTaggedSigned:
     case ValueRepresentation::kTaggedPointer:
       switch (CheckTypes(arg, {NodeType::kSmi})) {
@@ -13969,7 +13969,7 @@ ReduceResult MaglevGraphBuilder::BuildToNumberOrToNumeric(
       return SetAccumulator(AddNewNode<UnsafeHoleyFloat64ToFloat64>({value}));
     }
 
-    case ValueRepresentation::kTagged:
+    case ValueRepresentation::kAnyTagged:
     case ValueRepresentation::kTaggedSigned:
     case ValueRepresentation::kTaggedPointer:
       // We'll insert the required checks depending on the feedback.
@@ -15711,7 +15711,7 @@ MaglevGraphBuilder::BranchResult MaglevGraphBuilder::BuildBranchIfToBooleanTrue(
     case ValueRepresentation::kIntPtr:
       return reducer_.BuildBranchIfIntPtrToBooleanTrue(builder, node);
 
-    case ValueRepresentation::kTagged:
+    case ValueRepresentation::kAnyTagged:
     case ValueRepresentation::kTaggedSigned:
     case ValueRepresentation::kTaggedPointer:
       break;

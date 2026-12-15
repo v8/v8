@@ -90,12 +90,12 @@ class NodeInfo {
     AlternativeNodes() { store_.fill(nullptr); }
 
 #define ALTERNATIVES(V)                                       \
-  V(tagged, Tagged, Tagged)                                   \
+  V(tagged, Tagged, AnyTagged)                                \
   V(int32, Int32, Int32)                                      \
   V(truncated_int32_to_number, TruncatedInt32ToNumber, Int32) \
   V(float64, Float64, Float64)                                \
   V(holey_float64, HoleyFloat64, HoleyFloat64)                \
-  V(checked_value, CheckedValue, Tagged)
+  V(checked_value, CheckedValue, AnyTagged)
 
     enum Kind {
 #define KIND(name, Name, repr) k##Name,

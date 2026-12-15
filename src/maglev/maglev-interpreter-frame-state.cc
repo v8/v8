@@ -667,7 +667,7 @@ ValueNode* FromHoleyFloat64ToTagged(Graph* graph, NodeType node_type,
 ValueNode* NonTaggedToTagged(Graph* graph, NodeType node_type, ValueNode* value,
                              BasicBlock* predecessor) {
   switch (value->properties().value_representation()) {
-    case ValueRepresentation::kTagged:
+    case ValueRepresentation::kAnyTagged:
     case ValueRepresentation::kTaggedSigned:
     case ValueRepresentation::kTaggedPointer:
       UNREACHABLE();

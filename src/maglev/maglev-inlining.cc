@@ -515,7 +515,7 @@ ProcessResult ReturnedValueRepresentationSelector::Process(
     case ValueRepresentation::kIntPtr:
       node->OverwriteWith<IntPtrToNumber>();
       break;
-    case ValueRepresentation::kTagged:
+    case ValueRepresentation::kAnyTagged:
     case ValueRepresentation::kTaggedSigned:
     case ValueRepresentation::kTaggedPointer:
     case ValueRepresentation::kRawPtr:
