@@ -32,6 +32,7 @@
 #include "src/objects/js-interceptor-map-inl.h"
 #include "src/objects/keys.h"
 #include "src/objects/lookup-inl.h"
+#include "src/objects/map-inl.h"
 #include "src/objects/primitive-heap-object.h"
 #include "src/objects/property-array-inl.h"
 #include "src/objects/prototype-inl.h"
@@ -310,6 +311,23 @@ int JSObject::GetHeaderSize(Tagged<Map> map) {
   InstanceType instance_type = map->instance_type();
   return instance_type == JS_OBJECT_TYPE ? JSObject::kHeaderSize
                                          : GetHeaderSize(instance_type);
+}
+
+// static
+std::optional<int> JSObject::TryReadSizeFromMapConcurrently(
+    Tagged<HeapObject> object, Tagged<Map> map) {
+  DCHECK(IsJSObjectMap(map));
+  const int raw_size = map->instance_size(kAcquireLoad);
+  // Between loading `map` and reading its `instance_size` here, `object` may
+  // have migrated to a different map that keeps the full size while in-object
+  // slack tracking shrank `map` in-place. Because slack tracking updates
+  // `instance_size` with a release store and `raw_size` was read with an
+  // acquire load, a relaxed reload of `object->map()` here is guaranteed to
+  // observe any migration that happened before `map` shrank.
+  if (object->map() == map) [[likely]] {
+    return raw_size;
+  }
+  return std::nullopt;
 }
 
 // static

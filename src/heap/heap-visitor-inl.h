@@ -9,6 +9,7 @@
 // Include the non-inl header before the rest of the headers.
 
 #include <optional>
+#include <tuple>
 #include <type_traits>
 
 #include "src/base/logging.h"
@@ -21,7 +22,7 @@
 #include "src/objects/free-space-inl.h"
 #include "src/objects/heap-number.h"
 #include "src/objects/js-array-buffer-inl.h"
-#include "src/objects/js-objects.h"
+#include "src/objects/js-objects-inl.h"
 #include "src/objects/js-weak-refs-inl.h"
 #include "src/objects/literal-objects-inl.h"
 #include "src/objects/map.h"
@@ -268,7 +269,8 @@ TRUSTED_VISITOR_ID_LIST(VISIT)
       Tagged<Map> map, Tagged<TypeName> object,                               \
       MaybeObjectSize maybe_object_size) {                                    \
     return static_cast<ConcreteVisitor*>(this)                                \
-        ->template VisitJSObjectSubclass<TypeName, TypeName::BodyDescriptor>( \
+        ->template VisitJSObjectSubclass<VisitorId::kVisit##TypeName,         \
+                                         TypeName, TypeName::BodyDescriptor>( \
             map, object, maybe_object_size);                                  \
   }
 
@@ -316,7 +318,8 @@ size_t HeapVisitor<ConcreteVisitor>::VisitJSObjectFast(
     Tagged<Map> map, Tagged<JSObject> object,
     MaybeObjectSize maybe_object_size) {
   return static_cast<ConcreteVisitor*>(this)
-      ->template VisitJSObjectSubclass<JSObject, JSObject::FastBodyDescriptor>(
+      ->template VisitJSObjectSubclass<VisitorId::kVisitJSObjectFast, JSObject,
+                                       JSObject::FastBodyDescriptor>(
           map, object, maybe_object_size);
 }
 
@@ -326,8 +329,9 @@ size_t HeapVisitor<ConcreteVisitor>::VisitJSApiObject(
     MaybeObjectSize maybe_object_size) {
   return static_cast<ConcreteVisitor*>(this)
       ->template VisitJSObjectSubclass<
-          JSObject, JSAPIObjectWithEmbedderSlots::BodyDescriptor>(
-          map, object, maybe_object_size);
+          VisitorId::kVisitJSApiObject, JSObject,
+          JSAPIObjectWithEmbedderSlots::BodyDescriptor>(map, object,
+                                                        maybe_object_size);
 }
 
 template <typename ConcreteVisitor>
@@ -362,7 +366,7 @@ size_t HeapVisitor<ConcreteVisitor>::VisitStruct(
 }
 
 template <typename ConcreteVisitor>
-template <typename T, typename TBodyDescriptor>
+template <VisitorId visitor_id, typename T, typename TBodyDescriptor>
 size_t HeapVisitor<ConcreteVisitor>::VisitJSObjectSubclass(
     Tagged<Map> map, Tagged<T> object, MaybeObjectSize maybe_object_size) {
   // JSObject types are subject to slack tracking. At the end of slack tracking
@@ -372,13 +376,24 @@ size_t HeapVisitor<ConcreteVisitor>::VisitJSObjectSubclass(
   // Map.
 
   ConcreteVisitor* visitor = static_cast<ConcreteVisitor*>(this);
-  visitor->template VisitMapPointerIfNeeded<VisitorId::kVisitJSObject>(object,
-                                                                       map);
 
-  const size_t size =
-      ConcreteVisitor::UsePrecomputedObjectSize()
-          ? maybe_object_size.AssumeSize()
-          : static_cast<uint32_t>(TBodyDescriptor::SizeOf(map, object));
+  size_t size;
+  if constexpr (ConcreteVisitor::UsePrecomputedObjectSize()) {
+    size = maybe_object_size.AssumeSize();
+  } else if constexpr (ConcreteVisitor::EnableConcurrentVisitation()) {
+    if (std::optional<int> raw_size =
+            JSObject::TryReadSizeFromMapConcurrently(object, map)) [[likely]] {
+      DCHECK_NE(*raw_size, kVariableSizeSentinel);
+      size = static_cast<uint32_t>(*raw_size);
+    } else {
+      std::tie(map, size) =
+          ReloadJSObjectMapAndSizeConcurrent(object, visitor_id);
+    }
+  } else {
+    size = static_cast<uint32_t>(TBodyDescriptor::SizeOf(map, object));
+  }
+
+  visitor->template VisitMapPointerIfNeeded<visitor_id>(object, map);
 
   int visitation_size = static_cast<int>(size);
 

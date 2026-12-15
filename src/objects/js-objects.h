@@ -732,6 +732,13 @@ V8_OBJECT class JSObject : public JSReceiver {
   static V8_EXPORT_PRIVATE int GetHeaderSize(InstanceType instance_type);
   static inline int GetHeaderSize(Tagged<Map> map);
 
+  // Reads a JSObject's instance size from `map` concurrently with in-object
+  // slack tracking (see `MapUpdater::CompleteInobjectSlackTracking`). Returns
+  // the size in bytes if `object->map()` still equals `map`, or std::nullopt if
+  // the object's map changed and the caller must reload it.
+  static V8_INLINE std::optional<int> TryReadSizeFromMapConcurrently(
+      Tagged<HeapObject> object, Tagged<Map> map);
+
   static inline bool MayHaveEmbedderFields(Tagged<Map> map);
   inline bool MayHaveEmbedderFields() const;
 

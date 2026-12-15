@@ -30,6 +30,19 @@ void FatalVisitorFallthrough(Tagged<HeapObject> object, Tagged<Map> map,
   UNREACHABLE();
 }
 
+std::pair<Tagged<Map>, size_t> ReloadJSObjectMapAndSizeConcurrent(
+    Tagged<HeapObject> object, VisitorId visitor_id) {
+  while (true) {
+    Tagged<Map> map = object->map(kAcquireLoad);
+    DCHECK_EQ(map->visitor_id(), visitor_id);
+    if (std::optional<int> raw_size =
+            JSObject::TryReadSizeFromMapConcurrently(object, map)) [[likely]] {
+      DCHECK_NE(*raw_size, kVariableSizeSentinel);
+      return {map, static_cast<uint32_t>(*raw_size)};
+    }
+  }
+}
+
 template <class T>
 struct WeakListVisitor;
 

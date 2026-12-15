@@ -8,11 +8,13 @@
 #include "src/heap/live-object-range.h"
 // Include the non-inl header before the rest of the headers.
 
+#include <optional>
+
 #include "src/heap/heap-inl.h"
 #include "src/heap/normal-page-inl.h"
 #include "src/objects/instance-type-inl.h"
+#include "src/objects/js-objects-inl.h"
 #include "src/objects/map-inl.h"
-#include "src/sandbox/check.h"
 
 namespace v8::internal {
 
@@ -127,20 +129,15 @@ LiveObjectRange<kConcurrencyMode>::iterator::ReadMapAndSize(
       if (!IsJSObjectMap(map)) {
         return {map, object->SafeSizeFromMap(map)};
       }
-      const int raw_size = map->instance_size(kAcquireLoad);
-      SBXCHECK_NE(raw_size, kVariableSizeSentinel);
-      // Between loading `map` above and reading its `instance_size` here,
-      // `object` may have migrated to a different map that keeps the full size
-      // while in-object slack tracking shrank `map` in-place. Because slack
-      // tracking updates `instance_size` with a release store and `raw_size`
-      // was read with an acquire load, a relaxed reload of `object->map` here
-      // is guaranteed to observe any migration that happened before `map`
-      // shrank.
-      Tagged<Map> confirmed_map = object->map(kAcquireLoad);
-      if (V8_LIKELY(confirmed_map == map)) {
-        return {map, SafeHeapObjectSize(static_cast<uint32_t>(raw_size))};
+      if (std::optional<int> raw_size =
+              JSObject::TryReadSizeFromMapConcurrently(object, map))
+          [[likely]] {
+        // Size must be non-zero to guarantee forward progress and avoid an
+        // infinite loop in `AdvanceToNextMarkedObject()`.
+        CHECK_NE(*raw_size, kVariableSizeSentinel);
+        return {map, SafeHeapObjectSize(static_cast<uint32_t>(*raw_size))};
       }
-      map = confirmed_map;
+      map = object->map(kAcquireLoad);
     }
   }
 }

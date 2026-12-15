@@ -477,10 +477,10 @@ void MapUpdater::CompleteInobjectSlackTracking(Isolate* isolate,
       int old_visitor_id = Map::GetVisitorId(map);
       int new_unused = map->UnusedPropertyFields() - slack;
 #endif
-      // Synchronize with the concurrent sweeper (see
-      // `LiveObjectRange::iterator::ReadMapAndSize`): if the sweeper observes
-      // this shrunk `instance_size` via an acquire load, a subsequent reload of
-      // an object's map is guaranteed to see any map migration that happened
+      // Synchronize with concurrent readers (see
+      // `JSObject::TryReadSizeFromMapConcurrently`): if a reader observes this
+      // shrunk `instance_size` via an acquire load, a subsequent reload of an
+      // object's map is guaranteed to see any map migration that happened
       // before slack tracking completed.
       DCHECK(IsJSObjectMap(map));
       map->set_instance_size(map->InstanceSizeFromSlack(slack), kReleaseStore);

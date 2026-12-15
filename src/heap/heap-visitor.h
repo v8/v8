@@ -5,6 +5,8 @@
 #ifndef V8_HEAP_HEAP_VISITOR_H_
 #define V8_HEAP_HEAP_VISITOR_H_
 
+#include <utility>
+
 #include "src/base/logging.h"
 #include "src/execution/local-isolate.h"
 #include "src/objects/contexts.h"
@@ -362,7 +364,8 @@ class HeapVisitor : public ObjectVisitorWithCageBases {
   V8_INLINE size_t VisitFreeSpace(Tagged<Map> map, Tagged<FreeSpace> object,
                                   MaybeObjectSize maybe_object_size);
 
-  template <typename T, typename TBodyDescriptor = typename T::BodyDescriptor>
+  template <VisitorId visitor_id, typename T,
+            typename TBodyDescriptor = typename T::BodyDescriptor>
   V8_INLINE size_t VisitJSObjectSubclass(Tagged<Map> map, Tagged<T> object,
                                          MaybeObjectSize maybe_object_size);
 
@@ -481,6 +484,12 @@ class NewSpaceVisitor : public ConcurrentHeapVisitor<ConcreteVisitor> {
 // Out-of-line fatal handler for impossible fallthrough past HeapVisitor::Visit.
 [[noreturn]] V8_NOINLINE V8_EXPORT_PRIVATE void FatalVisitorFallthrough(
     Tagged<HeapObject> object, Tagged<Map> map, VisitorId visitor_id);
+
+// Out-of-line slow path for HeapVisitor::VisitJSObjectSubclass when a
+// concurrently visited JSObject's map changes before its size is confirmed.
+V8_EXPORT_PRIVATE V8_NOINLINE V8_PRESERVE_MOST std::pair<Tagged<Map>, size_t>
+ReloadJSObjectMapAndSizeConcurrent(Tagged<HeapObject> object,
+                                   VisitorId visitor_id);
 
 class WeakObjectRetainer;
 
