@@ -1379,14 +1379,13 @@ struct ValueBase : public PcForErrors<ValidationTag::validate> {
 template <typename Value>
 struct Merge {
   uint32_t arity = 0;
+  // Tracks whether this merge was ever reached. Uses precise reachability, like
+  // Reachability::kReachable.
+  bool reached;
   union {  // Either multiple values or a single value.
     Value* array;
     Value first;
   } vals = {nullptr};  // Initialize {array} with {nullptr}.
-
-  // Tracks whether this merge was ever reached. Uses precise reachability, like
-  // Reachability::kReachable.
-  bool reached;
 
   explicit Merge(bool reached = false) : reached(reached) {}
 
@@ -1421,11 +1420,12 @@ template <typename Value, typename ValidationTag>
 struct ControlBase : public PcForErrors<ValidationTag::validate> {
   ControlKind kind = kControlBlock;
   Reachability reachability = kReachable;
+  bool might_throw = false;
+  uint32_t stack_depth = 0;  // Stack height at the beginning of the construct.
 
   // For try-table.
   base::Vector<CatchCase> catch_cases;
 
-  uint32_t stack_depth = 0;  // Stack height at the beginning of the construct.
   uint32_t init_stack_depth = 0;  // Height of "locals initialization" stack
                                   // at the beginning of the construct.
   int32_t previous_catch = -1;  // Depth of the innermost catch containing this
@@ -1434,8 +1434,6 @@ struct ControlBase : public PcForErrors<ValidationTag::validate> {
   // Values merged into the start or end of this control construct.
   Merge<Value> start_merge;
   Merge<Value> end_merge;
-
-  bool might_throw = false;
 
   MOVE_ONLY_NO_DEFAULT_CONSTRUCTOR(ControlBase);
 
