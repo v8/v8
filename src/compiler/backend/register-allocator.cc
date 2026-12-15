@@ -4446,7 +4446,8 @@ void LinearScanAllocator::SplitAndSpillIntersecting(LiveRange* current) {
         ++it;
         continue;
       }
-      DCHECK(range->End() > current->Start());
+      DCHECK_LT(current->Start(), range->NextStart());
+      DCHECK_LT(range->NextStart(), range->End());
       if (range->TopLevel()->IsFixed()) {
         ++it;
         continue;
@@ -4454,7 +4455,12 @@ void LinearScanAllocator::SplitAndSpillIntersecting(LiveRange* current) {
 
       LifetimePosition next_intersection = range->FirstIntersection(current);
       if (next_intersection.IsValid()) {
-        UsePosition* next_pos = range->NextRegisterPosition(current->Start());
+        DCHECK_GE(next_intersection, range->NextStart());
+        // Search from range->NextStart() to find the next register use in the
+        // remaining intervals. Starting at current->Start() can match a use at
+        // the end of the preceding interval. Starting at next_intersection
+        // skips register uses inside a lifetime hole of current.
+        UsePosition* next_pos = range->NextRegisterPosition(range->NextStart());
         if (next_pos == nullptr) {
           SpillAfter(range, split_pos);
         } else {

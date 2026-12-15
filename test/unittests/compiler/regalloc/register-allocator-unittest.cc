@@ -1009,6 +1009,34 @@ TEST_F(RegisterAllocatorTest,
   Allocate();
 }
 
+TEST_F(RegisterAllocatorTest, EvictInactiveRangeWithRegisterUseInCurrentHole) {
+  SetNumRegs(1, 1);
+
+  StartBlock();  // B0 -> {B1, B3}: keep `a` and `b` spilled at B0 end.
+  VReg b = Parameter(Slot(-1));
+  VReg a = Parameter(Slot(-2));
+  EndBlock(Branch(Imm(), 1, 3));
+
+  StartBlock();  // B1 -> {B2, B4}: reload `b` into Reg(0) for B1/B3/B4.
+  EndBlock(Branch(Reg(b), 1, 3));
+
+  StartBlock();  // B2: `b` has a hole; `a` steals Reg(0) with a hole over B3.
+  VReg d = Define(Reg());
+  EmitI(Reg(a));
+  Return(Slot(d));
+  EndBlock(Last());
+
+  StartBlock();  // B3 (pred B0, `b` spilled): register use inside `a`'s hole.
+  Return(Reg(b));
+  EndBlock(Last());
+
+  StartBlock();  // B4 (pred B1): `a` and `b` intersect at B4_start.
+  EmitI(Slot(a), Slot(b));
+  EndBlock(Last());
+
+  Allocate();
+}
+
 }  // namespace
 }  // namespace compiler
 }  // namespace internal
