@@ -213,6 +213,7 @@ class EscapeAnalysisTracker : public ZoneObject {
     }
 
     void SetEscaped(Node* node) {
+      node = tracker_->ResolveReplacement(node);
       if (VirtualObject* object = tracker_->virtual_objects_.Get(node)) {
         if (object->HasEscaped()) return;
         TRACE("Setting %s#%d to escaped because of use by %s#%d\n",
@@ -242,9 +243,12 @@ class EscapeAnalysisTracker : public ZoneObject {
     }
 
     void SetReplacement(Node* replacement) {
+      // Do not cache {virtual_objects_.Get(replacement)} on {current_node()}:
+      // {virtual_objects_} is populated solely on Allocate/FinishRegion nodes
+      // and queried on replacement-resolved nodes so a transient replacement
+      // chain cannot leave a stale VirtualObject association on a replaced
+      // node.
       replacement_ = replacement;
-      vobject_ =
-          replacement ? tracker_->virtual_objects_.Get(replacement) : nullptr;
       if (replacement) {
         TRACE("Set %s#%d as replacement.\n", replacement->op()->mnemonic(),
               replacement->id());
@@ -281,6 +285,10 @@ class EscapeAnalysisTracker : public ZoneObject {
     }
 
     ~Scope() {
+      DCHECK_IMPLIES(vobject_ != nullptr,
+                     current_node()->opcode() == IrOpcode::kAllocate ||
+                         current_node()->opcode() == IrOpcode::kFinishRegion);
+      DCHECK_IMPLIES(vobject_ != nullptr, replacement_ == nullptr);
       if (replacement_ != tracker_->replacements_[current_node()] ||
           vobject_ != tracker_->virtual_objects_.Get(current_node())) {
         reduction()->set_value_changed();
@@ -993,8 +1001,7 @@ Node* EscapeAnalysisResult::GetReplacementOf(Node* node) {
   // the replacement have to be updated.
   if (replacement) {
     DCHECK_NULL(tracker_->GetReplacementOf(replacement));
-    DCHECK_EQ(tracker_->virtual_objects_.Get(node),
-              tracker_->virtual_objects_.Get(replacement));
+    DCHECK_NULL(tracker_->virtual_objects_.Get(node));
   }
   return replacement;
 }
@@ -1006,6 +1013,9 @@ Node* EscapeAnalysisResult::GetVirtualObjectField(const VirtualObject* vobject,
 }
 
 const VirtualObject* EscapeAnalysisResult::GetVirtualObject(Node* node) {
+  if (Node* replacement = GetReplacementOf(node)) {
+    node = replacement;
+  }
   return tracker_->virtual_objects_.Get(node);
 }
 
