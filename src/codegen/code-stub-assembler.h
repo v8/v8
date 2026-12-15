@@ -2533,9 +2533,9 @@ class V8_EXPORT_PRIVATE CodeStubAssembler
 
   // Copies |element_count| elements from |from_array| starting from element
   // |first_element| to |to_array| of |capacity| size respecting both array's
-  // elements kinds. When copying tagged elements without write barriers,
-  // |to_array| must be freshly allocated / unpublished (disjoint from
-  // |from_array|).
+  // elements kinds. When copying same-size elements without write barriers or
+  // hole conversion, |to_array| must be freshly allocated / unpublished
+  // (disjoint from |from_array|).
   // |convert_holes| tells the function whether to convert holes to undefined.
   // |var_holes_converted| can be used to signify that the conversion happened
   // (i.e. that there were holes). If |convert_holes_to_undefined| is

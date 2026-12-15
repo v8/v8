@@ -1683,19 +1683,7 @@ TNode<HeapObject> CodeStubAssembler::AllocateRaw(TNode<IntPtrT> size_in_bytes,
 
   bool needs_double_alignment = flags & AllocationFlag::kDoubleAlignment;
 
-  {
-    Label next(this);
-    GotoIf(IsRegularHeapObjectSize(size_in_bytes), &next);
-
-    TNode<Smi> runtime_flags = SmiConstant(
-        Smi::FromInt(needs_double_alignment ? kDoubleAligned : kTaggedAligned));
-    result = CallRuntime(
-        Runtime::kAllocateInYoungGeneration, NoContextConstant(),
-        SmiTag(WordShr(size_in_bytes, kTaggedSizeLog2)), runtime_flags);
-    Goto(&out);
-
-    BIND(&next);
-  }
+  GotoIfNot(IsRegularHeapObjectSize(size_in_bytes), &runtime_call);
 
   TVARIABLE(IntPtrT, adjusted_size, size_in_bytes);
 
@@ -7142,9 +7130,6 @@ void CodeStubAssembler::CopyFixedArrayElements(
       !needs_write_barrier &&
       (kTaggedSize == kDoubleSize ||
        IsDoubleElementsKind(from_kind) == IsDoubleElementsKind(to_kind));
-  TNode<UintPtrT> double_hole =
-      Is64() ? ReinterpretCast<UintPtrT>(Int64Constant(kHoleNanInt64))
-             : ReinterpretCast<UintPtrT>(Int32Constant(kHoleNanLower32));
 
   // If copying might trigger a GC, we pre-initialize the FixedArray such that
   // it's always in a consistent state.
@@ -7167,18 +7152,15 @@ void CodeStubAssembler::CopyFixedArrayElements(
                             RootIndex::kTheHoleValue);
   }
 
-#ifdef V8_COMPRESS_POINTERS
-  if (!from_double_elements && !to_double_elements && !needs_write_barrier &&
-      convert_holes == HoleConversionMode::kDontConvert &&
+  if (from_double_elements == to_double_elements && !needs_write_barrier &&
+      convert_holes == HoleConversionMode::kDontConvert && Is64() &&
       UnalignedLoadSupported(MachineRepresentation::kWord64) &&
       UnalignedStoreSupported(MachineRepresentation::kWord64)) {
-    static_assert(kTaggedSize == kInt32Size);
-    static_assert(kSystemPointerSize == kInt64Size);
+    static_assert(kDoubleSize == kInt64Size);
     DCHECK_NULL(var_holes_converted);
-    // Copy compressed tagged elements forward using 2x-unrolled Word64
-    // loads/stores (4 elements = 16 bytes per iteration). {to_array} is always
-    // freshly allocated and unpublished on this path (disjoint from
-    // {from_array}).
+    // Copy raw bits forward: for doubles this skips per-element hole checks
+    // and preserves hole/undefined sNaNs; {to_array} is freshly allocated and
+    // unpublished (disjoint from {from_array}).
     CSA_DCHECK(this,
                Word32Or(TaggedNotEqual(from_array, to_array),
                         IntPtrOrSmiEqual(element_count,
@@ -7190,11 +7172,15 @@ void CodeStubAssembler::CopyFixedArrayElements(
                                    IntPtrConstant(first_element_offset));
     TNode<IntPtrT> byte_length =
         ElementOffsetFromIndex(element_count, from_kind, 0);
-    CopyElementBytesForward(dst, src, byte_length, kTaggedSize);
+    const int element_size = from_double_elements ? kDoubleSize : kTaggedSize;
+    CopyElementBytesForward(dst, src, byte_length, element_size);
     Comment("] CopyFixedArrayElements");
     return;
   }
-#endif  // V8_COMPRESS_POINTERS
+
+  TNode<UintPtrT> double_hole =
+      Is64() ? ReinterpretCast<UintPtrT>(Int64Constant(kHoleNanInt64))
+             : ReinterpretCast<UintPtrT>(Int32Constant(kHoleNanLower32));
 
   TNode<IntPtrT> first_from_element_offset =
       ElementOffsetFromIndex(first_element, from_kind, 0);
