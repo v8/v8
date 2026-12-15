@@ -528,9 +528,6 @@ class TFPipelineData {
 
   // RuntimeCallStats that is only available during job execution but not
   // finalization.
-  // TODO(delphick): Currently even during execution this can be nullptr, due to
-  // JSToWasmWrapperCompilationUnit::Execute. Once a table can be extracted
-  // there, this method can DCHECK that it is never nullptr.
   RuntimeCallStats* runtime_call_stats() const { return runtime_call_stats_; }
   void set_runtime_call_stats(RuntimeCallStats* stats) {
     runtime_call_stats_ = stats;

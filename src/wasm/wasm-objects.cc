@@ -37,6 +37,7 @@
 #include "src/utils/utils.h"
 #include "src/wasm/canonical-types.h"
 #include "src/wasm/code-space-access.h"
+#include "src/wasm/function-compiler.h"
 #include "src/wasm/module-compiler.h"
 #include "src/wasm/module-decoder.h"
 #include "src/wasm/module-instantiate.h"
@@ -1862,9 +1863,7 @@ DirectHandle<Code> WasmExportedFunction::GetWrapper(
     return isolate->builtins()->code_handle(Builtin::kJSToWasmWrapper);
   }
   // Otherwise compile a wrapper.
-  DirectHandle<Code> compiled =
-      wasm::JSToWasmWrapperCompilationUnit::CompileJSToWasmWrapper(isolate,
-                                                                   sig);
+  DirectHandle<Code> compiled = wasm::CompileJSToWasmWrapper(isolate, sig);
   // This should have added an entry in the per-isolate cache.
   DCHECK_EQ(*compiled,
             wasm::WasmExportWrapperCache::Get(isolate, sig->index()));

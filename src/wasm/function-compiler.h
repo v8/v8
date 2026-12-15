@@ -14,7 +14,7 @@
 #include "src/base/unique-array.h"
 #include "src/codegen/assembler.h"
 #include "src/codegen/code-desc.h"
-#include "src/codegen/compiler.h"
+#include "src/handles/handles.h"
 #include "src/wasm/baseline/liftoff-bailout-reasons.h"
 #include "src/wasm/compilation-environment.h"
 #include "src/wasm/effect-handler.h"
@@ -135,34 +135,10 @@ class V8_EXPORT_PRIVATE WasmCompilationUnit final {
 ASSERT_TRIVIALLY_COPYABLE(WasmCompilationUnit);
 static_assert(sizeof(WasmCompilationUnit) <= 2 * kSystemPointerSize);
 
-// TODO(jkummerow): Most of this could move into the .cc file.
-class V8_EXPORT_PRIVATE JSToWasmWrapperCompilationUnit final {
- public:
-  JSToWasmWrapperCompilationUnit(Isolate* isolate, const CanonicalSig* sig);
-  ~JSToWasmWrapperCompilationUnit();
-
-  // Allow move construction and assignment, for putting units in a std::vector.
-  JSToWasmWrapperCompilationUnit(JSToWasmWrapperCompilationUnit&&)
-      V8_NOEXCEPT = default;
-  JSToWasmWrapperCompilationUnit& operator=(JSToWasmWrapperCompilationUnit&&)
-      V8_NOEXCEPT = default;
-
-  void Execute();
-  DirectHandle<Code> Finalize();
-
-  // Run a compilation unit synchronously.
-  static DirectHandle<Code> CompileJSToWasmWrapper(Isolate* isolate,
-                                                   const CanonicalSig* sig);
-
- private:
-  // Wrapper compilation is bound to an isolate. Concurrent accesses to the
-  // isolate (during the "Execute" phase) must be audited carefully, i.e. we
-  // should only access immutable information (like the root table). The isolate
-  // is guaranteed to be alive when this unit executes.
-  Isolate* isolate_;
-  const CanonicalSig* sig_;
-  std::unique_ptr<OptimizedCompilationJob> job_;
-};
+// Compiles a JS-to-Wasm wrapper synchronously and installs it in the isolate's
+// {WasmExportWrapperCache}.
+DirectHandle<Code> CompileJSToWasmWrapper(Isolate* isolate,
+                                          const CanonicalSig* sig);
 
 inline bool CanUseGenericJsToWasmWrapper(const CanonicalSig* sig) {
 #if (V8_TARGET_ARCH_X64 || V8_TARGET_ARCH_ARM64 || V8_TARGET_ARCH_IA32 ||  \

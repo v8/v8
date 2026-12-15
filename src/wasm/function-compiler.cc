@@ -6,15 +6,12 @@
 
 #include <optional>
 
-#include "src/codegen/compiler.h"
-#include "src/codegen/optimized-compilation-info.h"
 #include "src/compiler/turboshaft/wasm-turboshaft-compiler.h"
 #include "src/compiler/wasm-compiler.h"
 #include "src/handles/handles-inl.h"
 #include "src/logging/counters-scopes.h"
 #include "src/logging/log.h"
 #include "src/objects/code-inl.h"
-#include "src/tracing/trace-event.h"
 #include "src/wasm/baseline/liftoff-compiler.h"
 #include "src/wasm/compilation-environment-inl.h"
 #include "src/wasm/turboshaft-graph-interface.h"
@@ -22,6 +19,7 @@
 #include "src/wasm/wasm-debug.h"
 #include "src/wasm/wasm-engine.h"
 #include "src/wasm/wasm-export-wrapper-cache.h"
+#include "src/wasm/wasm-objects.h"
 
 namespace v8::internal::wasm {
 
@@ -188,72 +186,27 @@ void WasmCompilationUnit::CompileWasmFunction(NativeModule* native_module,
   }
 }
 
-JSToWasmWrapperCompilationUnit::JSToWasmWrapperCompilationUnit(
-    Isolate* isolate, const CanonicalSig* sig)
-    : isolate_(isolate),
-      sig_(sig),
-      job_(v8_flags.wasm_jitless
-               ? nullptr
-               : compiler::NewJSToWasmCompilationJob(isolate, sig)) {
-  if (!v8_flags.wasm_jitless) {
-    OptimizedCompilationInfo* info =
-        static_cast<compiler::turboshaft::TurboshaftCompilationJob*>(job_.get())
-            ->compilation_info();
-    if (info->trace_turbo_graph()) {
-      // Make sure that code tracer is initialized on the main thread if tracing
-      // is enabled.
-      isolate->GetCodeTracer();
-    }
-  }
-}
-
-JSToWasmWrapperCompilationUnit::~JSToWasmWrapperCompilationUnit() = default;
-
-void JSToWasmWrapperCompilationUnit::Execute() {
-  TRACE_EVENT(TRACE_DISABLED_BY_DEFAULT("v8.wasm.detailed"),
-              "wasm.CompileJSToWasmWrapper");
-  if (!v8_flags.wasm_jitless) {
-    CompilationJob::Status status = job_->ExecuteJob(nullptr);
-    CHECK_EQ(status, CompilationJob::SUCCEEDED);
-  }
-}
-
-DirectHandle<Code> JSToWasmWrapperCompilationUnit::Finalize() {
-#if V8_ENABLE_DRUMBRAKE
-  if (v8_flags.wasm_jitless) {
-    return isolate_->builtins()->code_handle(
-        Builtin::kJSToWasmInterpreterWrapper);
-  }
-#endif  // V8_ENABLE_DRUMBRAKE
-
-  CompilationJob::Status status = job_->FinalizeJob(isolate_);
-  CHECK_EQ(status, CompilationJob::SUCCEEDED);
-  OptimizedCompilationInfo* info =
-      static_cast<compiler::turboshaft::TurboshaftCompilationJob*>(job_.get())
-          ->compilation_info();
-  DirectHandle<Code> code = info->code();
-  if (isolate_->IsLoggingCodeCreation()) {
-    DirectHandle<String> name = isolate_->factory()->NewStringFromAsciiChecked(
-        info->GetDebugName().get());
-    PROFILE(isolate_, CodeCreateEvent(LogEventListener::CodeTag::kStub,
-                                      Cast<AbstractCode>(code), name));
+DirectHandle<Code> CompileJSToWasmWrapper(Isolate* isolate,
+                                          const CanonicalSig* sig) {
+  DCHECK(!v8_flags.wasm_jitless);
+#ifdef V8_ENABLE_TURBOFAN
+  DirectHandle<Code> code = compiler::CompileJSToWasmWrapper(isolate, sig);
+  if (isolate->IsLoggingCodeCreation()) {
+    DirectHandle<String> name = isolate->factory()->NewStringFromAsciiChecked(
+        WasmExportedFunction::GetDebugName(sig).get());
+    PROFILE(isolate, CodeCreateEvent(LogEventListener::CodeTag::kStub,
+                                     Cast<AbstractCode>(code), name));
   }
   // Install the compiled wrapper in the cache now.
-  WasmExportWrapperCache::Put(isolate_, sig_->index(), code);
-  Counters* counters = isolate_->counters();
+  WasmExportWrapperCache::Put(isolate, sig->index(), code);
+  Counters* counters = isolate->counters();
   counters->wasm_generated_code_size()->Increment(code->body_size());
   counters->wasm_reloc_size()->Increment(code->relocation_size());
   counters->wasm_compiled_export_wrapper()->Increment(1);
   return code;
-}
-
-// static
-DirectHandle<Code> JSToWasmWrapperCompilationUnit::CompileJSToWasmWrapper(
-    Isolate* isolate, const CanonicalSig* sig) {
-  // Run the compilation unit synchronously.
-  JSToWasmWrapperCompilationUnit unit(isolate, sig);
-  unit.Execute();
-  return unit.Finalize();
+#else
+  UNREACHABLE();
+#endif
 }
 
 }  // namespace v8::internal::wasm

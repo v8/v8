@@ -32,6 +32,7 @@
 #include "src/sandbox/check.h"
 #include "src/strings/unicode-inl.h"
 #include "src/trap-handler/trap-handler.h"
+#include "src/wasm/function-compiler.h"
 #include "src/wasm/module-compiler.h"
 #include "src/wasm/module-instantiate.h"
 #include "src/wasm/signature-hashing.h"
@@ -531,8 +532,7 @@ RUNTIME_FUNCTION(Runtime_TierUpJSToWasmWrapper) {
     DirectHandle<WasmTrustedInstanceData> trusted_data_handle{trusted_data,
                                                               isolate};
     DirectHandle<Code> new_wrapper_code =
-        wasm::JSToWasmWrapperCompilationUnit::CompileJSToWasmWrapper(isolate,
-                                                                     sig);
+        wasm::CompileJSToWasmWrapper(isolate, sig);
 
     // Compilation must have installed the wrapper into the cache.
     DCHECK_EQ(*new_wrapper_code,

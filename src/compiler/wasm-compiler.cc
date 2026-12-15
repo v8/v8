@@ -500,12 +500,22 @@ void BuildInlinedJSToWasmWrapper(Zone* zone, MachineGraph* mcgraph,
   builder.BuildJSToWasmWrapper(frame_state, implicit_arg, call_target);
 }
 
-std::unique_ptr<OptimizedCompilationJob> NewJSToWasmCompilationJob(
-    Isolate* isolate, const wasm::CanonicalSig* sig) {
+DirectHandle<Code> CompileJSToWasmWrapper(Isolate* isolate,
+                                          const wasm::CanonicalSig* sig) {
+  DCHECK(!v8_flags.wasm_jitless);
+
+  WasmDetailedTraceScope trace_scope("wasm.CompileJSToWasmWrapper");
   wasm::WrapperCompilationInfo info{.code_kind = CodeKind::JS_TO_WASM_FUNCTION};
-  return Pipeline::NewWasmTurboshaftWrapperCompilationJob(
-      isolate, sig, info, WasmExportedFunction::GetDebugName(sig),
-      WasmAssemblerOptions());
+  std::unique_ptr<turboshaft::TurboshaftCompilationJob> job =
+      Pipeline::NewWasmTurboshaftWrapperCompilationJob(
+          isolate, sig, info, WasmExportedFunction::GetDebugName(sig),
+          WasmAssemblerOptions());
+
+  CHECK_EQ(job->ExecuteJob(isolate->counters()->runtime_call_stats(), nullptr),
+           CompilationJob::SUCCEEDED);
+  CHECK_EQ(job->FinalizeJob(isolate), CompilationJob::SUCCEEDED);
+
+  return job->compilation_info()->code();
 }
 
 wasm::WasmCompilationResult CompileWasmImportCallWrapper(
