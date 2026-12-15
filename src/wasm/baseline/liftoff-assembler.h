@@ -887,8 +887,6 @@ class LiftoffAssembler : public MacroAssembler {
   inline void SpillDivRegisters() {}
 #endif
 
-  inline void emit_trace_instruction(uint32_t markid);
-
   // i32 binops.
   inline void emit_i32_add(Register dst, Register lhs, Register rhs);
   inline void emit_i32_addi(Register dst, Register lhs, int32_t imm);

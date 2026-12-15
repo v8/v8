@@ -134,7 +134,6 @@ enum InstructionType {
 enum Prefixes {
   ESCAPE_PREFIX = 0x0F,
   EVEX_PREFIX = 0x62,
-  SEGMENT_FS_OVERRIDE_PREFIX = 0x64,
   OPERAND_SIZE_OVERRIDE_PREFIX = 0x66,
   ADDRESS_SIZE_OVERRIDE_PREFIX = 0x67,
   VEX3_PREFIX = 0xC4,
@@ -330,7 +329,6 @@ class DisassemblerX64 {
   uint8_t rex_ = 0;
   uint8_t operand_size_ = 0;    // 0x66 or (without group 3 prefix) 0x0.
   uint8_t group_1_prefix_ = 0;  // 0xF2, 0xF3, or (without group 1 prefix) 0.
-  uint8_t segment_prefix_ = 0;  // 0x64 or (without group 2 prefix) 0.
   uint8_t address_size_prefix_ = 0;  // 0x67 or (without group 4 prefix) 0.
   uint8_t vex_byte0_ = 0;            // 0xC4 or 0xC5.
   uint8_t vex_byte1_ = 0;
@@ -3249,8 +3247,6 @@ int DisassemblerX64::InstructionDecode(v8::base::Vector<char> out_buffer,
       data += 2;
       current = *data;
       break;  // REX2 is the last prefix.
-    } else if (current == SEGMENT_FS_OVERRIDE_PREFIX) {
-      segment_prefix_ = current;
     } else if (current == ADDRESS_SIZE_OVERRIDE_PREFIX) {
       address_size_prefix_ = current;
     } else {  // Not a prefix - an opcode.
@@ -3287,12 +3283,6 @@ int DisassemblerX64::InstructionDecode(v8::base::Vector<char> out_buffer,
       data++;
     } else {
       data += TwoByteOpcodeInstruction(data - 1) - 1;
-    }
-  } else if (segment_prefix_ != 0 && address_size_prefix_ != 0) {
-    if (*data == 0x90 && *(data + 1) == 0x90 && *(data + 2) == 0x90) {
-      AppendToBuffer("sscmark");
-      processed = true;
-      data += 3;
     }
   } else {
     const InstructionDesc& idesc = instruction_table_->Get(current);

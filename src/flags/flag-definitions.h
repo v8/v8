@@ -984,12 +984,6 @@ DEFINE_INT(efficiency_mode_delay_turbofan_multiply, 3,
            "Delay tier-up to turbofan to a certain invocation count multipier "
            "while in efficiency mode.")
 
-// Flag to select wasm trace mark type
-DEFINE_STRING(
-    wasm_trace_native, nullptr,
-    "Select which native code sequence to use for wasm trace instruction: "
-    "default or cpuid")
-
 #ifdef V8_JITLESS
 #define V8_JITLESS_BOOL true
 DEFINE_BOOL_READONLY(jitless, true,

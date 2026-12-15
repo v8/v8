@@ -1495,7 +1495,6 @@ struct ControlBase : public PcForErrors<ValidationTag::validate> {
   INTERFACE_NON_CONSTANT_FUNCTIONS(F)
 
 #define INTERFACE_META_FUNCTIONS(F)    \
-  F(TraceInstruction, uint32_t value)  \
   F(StartFunction)                     \
   F(StartFunctionBody, Control* block) \
   F(FinishFunction)                    \
@@ -1778,10 +1777,6 @@ struct ControlBase : public PcForErrors<ValidationTag::validate> {
   F(StringFromCodePoint, const Value& code_point, Value* result)               \
   F(StringHash, const Value& string, Value* result)
 
-// This is a global constant invalid instruction trace, to be pointed at by
-// the current instruction trace pointer in the default case
-const std::pair<uint32_t, uint32_t> invalid_instruction_trace = {0, 0};
-
 // A fast vector implementation, without implicit bounds checks (see
 // https://crbug.com/1358853).
 template <typename T>
@@ -1906,22 +1901,7 @@ class WasmDecoder : public Decoder {
         module_(module),
         enabled_(enabled),
         detected_(detected),
-        sig_(sig) {
-    current_inst_trace_ = &invalid_instruction_trace;
-    if (V8_UNLIKELY(module_ && !module_->inst_traces.empty())) {
-      auto last_trace = module_->inst_traces.end() - 1;
-      auto first_inst_trace =
-          std::lower_bound(module_->inst_traces.begin(), last_trace,
-                           std::make_pair(buffer_offset, 0),
-                           [](const std::pair<uint32_t, uint32_t>& a,
-                              const std::pair<uint32_t, uint32_t>& b) {
-                             return a.first < b.first;
-                           });
-      if (V8_UNLIKELY(first_inst_trace != last_trace)) {
-        current_inst_trace_ = &*first_inst_trace;
-      }
-    }
-  }
+        sig_(sig) {}
 
   Zone* zone() const { return zone_; }
 
@@ -3141,7 +3121,6 @@ class WasmDecoder : public Decoder {
   const WasmEnabledFeatures enabled_;
   WasmDetectedFeatures* detected_;
   const FunctionSig* sig_;
-  const std::pair<uint32_t, uint32_t>* current_inst_trace_;
 };
 
 // Only call this in contexts where {current_code_reachable_and_ok_} is known to
@@ -3408,59 +3387,30 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
       CALL_INTERFACE_IF_OK_AND_REACHABLE(StartFunctionBody, c);
     }
 
-    if (V8_LIKELY(this->current_inst_trace_->first == 0)) {
-      // Decode the function body.
-      while (this->pc_ < this->end_) {
-        // Most operations only grow the stack by at least one element (unary
-        // and binary operations, local.get, constants, ...). Thus check that
-        // there is enough space for those operations centrally, and avoid any
-        // bounds checks in those operations.
-        stack_.EnsureMoreCapacity(1, this->zone_);
-        uint8_t first_byte = *this->pc_;
-        WasmOpcode opcode = static_cast<WasmOpcode>(first_byte);
-        CALL_INTERFACE_IF_OK_AND_REACHABLE(NextInstruction, opcode);
-        int len;
-        // Allowing two of the most common decoding functions to get inlined
-        // appears to be the sweet spot.
-        // Handling _all_ opcodes via a giant switch-statement has been tried
-        // and found to be slower than calling through the handler table.
-        if (opcode == kExprLocalGet) {
-          len = WasmFullDecoder::DecodeLocalGet(this, opcode);
-        } else if (opcode == kExprI32Const) {
-          len = WasmFullDecoder::DecodeI32Const(this, opcode);
-        } else {
-          OpcodeHandler handler = GetOpcodeHandler(first_byte);
-          len = (*handler)(this, opcode);
-        }
-        this->pc_ += len;
-      }
-
-    } else {
-      // Decode the function body.
-      while (this->pc_ < this->end_) {
-        DCHECK(this->current_inst_trace_->first == 0 ||
-               this->current_inst_trace_->first >= this->pc_offset());
-        if (V8_UNLIKELY(this->current_inst_trace_->first ==
-                        this->pc_offset())) {
-          TRACE("Emit trace at 0x%x with ID[0x%x]\n", this->pc_offset(),
-                this->current_inst_trace_->second);
-          CALL_INTERFACE_IF_OK_AND_REACHABLE(TraceInstruction,
-                                             this->current_inst_trace_->second);
-          this->current_inst_trace_++;
-        }
-
-        // Most operations only grow the stack by at least one element (unary
-        // and binary operations, local.get, constants, ...). Thus check that
-        // there is enough space for those operations centrally, and avoid any
-        // bounds checks in those operations.
-        stack_.EnsureMoreCapacity(1, this->zone_);
-        uint8_t first_byte = *this->pc_;
-        WasmOpcode opcode = static_cast<WasmOpcode>(first_byte);
-        CALL_INTERFACE_IF_OK_AND_REACHABLE(NextInstruction, opcode);
+    // Decode the function body.
+    while (this->pc_ < this->end_) {
+      // Most operations only grow the stack by at least one element (unary
+      // and binary operations, local.get, constants, ...). Thus check that
+      // there is enough space for those operations centrally, and avoid any
+      // bounds checks in those operations.
+      stack_.EnsureMoreCapacity(1, this->zone_);
+      uint8_t first_byte = *this->pc_;
+      WasmOpcode opcode = static_cast<WasmOpcode>(first_byte);
+      CALL_INTERFACE_IF_OK_AND_REACHABLE(NextInstruction, opcode);
+      int len;
+      // Allowing two of the most common decoding functions to get inlined
+      // appears to be the sweet spot.
+      // Handling _all_ opcodes via a giant switch-statement has been tried
+      // and found to be slower than calling through the handler table.
+      if (opcode == kExprLocalGet) {
+        len = WasmFullDecoder::DecodeLocalGet(this, opcode);
+      } else if (opcode == kExprI32Const) {
+        len = WasmFullDecoder::DecodeI32Const(this, opcode);
+      } else {
         OpcodeHandler handler = GetOpcodeHandler(first_byte);
-        int len = (*handler)(this, opcode);
-        this->pc_ += len;
+        len = (*handler)(this, opcode);
       }
+      this->pc_ += len;
     }
 
     // Even without validation, compilation could fail because of bailouts,

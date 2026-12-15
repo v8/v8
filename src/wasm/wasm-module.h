@@ -885,9 +885,6 @@ struct V8_EXPORT_PRIVATE WasmModule {
   mutable std::unordered_map<uint32_t, std::vector<uint32_t>>
       feedback_slots_to_wire_byte_offsets;
 
-  // Pairs of module offsets and mark id.
-  std::vector<std::pair<uint32_t, uint32_t>> inst_traces;
-
   // TODO(jkummerow): Rename.
   mutable TypeFeedbackStorage type_feedback;
 

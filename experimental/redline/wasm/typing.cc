@@ -186,7 +186,6 @@ class RecordingInterface {
   explicit RecordingInterface(redline::wasm::RecordingState* state)
       : state_(state) {}
 
-  void TraceInstruction(FullDecoder*, uint32_t) {}
   void StartFunction(FullDecoder*) {}
 
   void StartFunctionBody(FullDecoder* decoder, Control*) {

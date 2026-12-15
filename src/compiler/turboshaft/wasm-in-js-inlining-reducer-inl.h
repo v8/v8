@@ -1044,7 +1044,6 @@ class WasmInJsInliningInterface {
   BAILOUT_WASM_OP(StringHash)
 
   // Misc. proposals:
-  BAILOUT_WASM_OP(TraceInstruction)
   BAILOUT_WASM_OP(WideOp2)
   BAILOUT_WASM_OP(WideOp4)
 

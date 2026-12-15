@@ -30,8 +30,6 @@ ArchInstResource InstructionScheduler::GetInstructionResource(
 int InstructionScheduler::GetTargetInstructionFlags(
     const Instruction* instr) const {
   switch (instr->arch_opcode()) {
-    case kX64TraceInstruction:
-      return kHasSideEffect;
     case kX64Add:
     case kX64Add32:
     case kX64Add64_3:

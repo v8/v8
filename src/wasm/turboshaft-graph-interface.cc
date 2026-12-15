@@ -998,10 +998,6 @@ class TurboshaftGraphBuildingInterface
     }
   }
 
-  void TraceInstruction(FullDecoder* decoder, uint32_t markid) {
-    // TODO(14108): Implement.
-  }
-
   void I32Const(FullDecoder* decoder, Value* result, int32_t value) {
     result->op = __ Word32Constant(value);
   }

@@ -954,8 +954,6 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
   //    pc_offset
   void AlignForJCCErratum(int inst_size);
 
-  void emit_trace_instruction(Immediate markid);
-
   // Aligns code to something that's optimal for a jump target for the platform.
   void CodeTargetAlign();
   void SwitchTargetAlign() { CodeTargetAlign(); }

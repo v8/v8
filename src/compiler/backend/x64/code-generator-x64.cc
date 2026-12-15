@@ -1903,10 +1903,6 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
     MaybeEmitVZeroUpper(masm(), instructions());
   }
   switch (arch_opcode) {
-    case kX64TraceInstruction: {
-      __ emit_trace_instruction(i.InputImmediate(0));
-      break;
-    }
     case kArchCallCodeObject: {
       // We need to manually manage the sandboxing mode here and cannot let
       // CallBuiltin do that since we assume that the last instruction emitted

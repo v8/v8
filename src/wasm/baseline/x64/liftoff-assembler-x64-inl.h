@@ -1384,10 +1384,6 @@ void LiftoffAssembler::LoadSpillAddress(Register dst, int offset,
   leaq(dst, liftoff::GetStackSlot(offset));
 }
 
-void LiftoffAssembler::emit_trace_instruction(uint32_t markid) {
-  Assembler::emit_trace_instruction(Immediate(markid));
-}
-
 void LiftoffAssembler::emit_i32_add(Register dst, Register lhs, Register rhs) {
   if (lhs != dst) {
     leal(dst, Operand(lhs, rhs, times_1, 0));

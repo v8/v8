@@ -80,11 +80,6 @@
                    "inline the Smi fast path of embedded feedback "            \
                    "operations into JS baseline code")                         \
                                                                                \
-  /* Instruction Tracing tool convention (early prototype, might change) */    \
-  /* Tool convention: https://github.com/WebAssembly/tool-conventions */       \
-  /* V8 side owner: jabraham */                                                \
-  WASM_FEATURE(instruction_tracing, "instruction tracing section")             \
-                                                                               \
   /* Shared-Everything Threads proposal. */                                    \
   /* https://github.com/WebAssembly/shared-everything-threads */               \
   /* V8 side owner: manoskouk */                                               \

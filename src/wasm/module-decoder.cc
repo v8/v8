@@ -64,8 +64,6 @@ const char* SectionName(SectionCode code) {
       return kExternalDebugInfoString;
     case kBuildIdSectionCode:
       return kBuildIdString;
-    case kInstTraceSectionCode:
-      return kInstTraceString;
     case kBranchHintsSectionCode:
       return kBranchHintsString;
     case kCompilationPrioritySectionCode:
