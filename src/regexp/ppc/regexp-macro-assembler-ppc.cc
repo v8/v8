@@ -153,8 +153,7 @@ void RegExpMacroAssemblerPPC::AdvanceRegister(int reg, int by) {
   DCHECK_GT(num_registers_, reg);
   if (by != 0) {
     __ LoadU64(r3, register_location(reg));
-    __ mov(r0, Operand(by));
-    __ add(r3, r3, r0);
+    __ AddS64(r3, r3, Operand(by));
     __ StoreU64(r3, register_location(reg));
   }
 }
