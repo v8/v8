@@ -450,11 +450,10 @@ void RegExpMacroAssemblerPPC::CheckNotCharacter(unsigned c,
 
 void RegExpMacroAssemblerPPC::CheckCharacterAfterAnd(uint32_t c, uint32_t mask,
                                                      Label* on_equal) {
-  __ mov(r0, Operand(mask));
   if (c == 0) {
-    __ and_(r3, current_character(), r0, SetRC);
+    __ AndU64(r3, current_character(), Operand(mask), SetRC);
   } else {
-    __ and_(r3, current_character(), r0);
+    __ AndU64(r3, current_character(), Operand(mask), LeaveRC);
     __ CmpU64(r3, Operand(c), cr0);
   }
   BranchOrBacktrack(eq, on_equal, cr0);
