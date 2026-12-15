@@ -143,7 +143,7 @@ bool BranchElimination::TryEliminateBranchWithPhiCondition(Node* branch,
                                                            Node* phi,
                                                            Node* merge) {
   // If the condition of the branch comes from two constant values,
-  // then try to merge the branches successors into its predecessors,
+  // then try to merge the branch's successors into its predecessors,
   // and eliminate the (branch, phi, merge) nodes.
   //
   //  pred0   pred1
@@ -203,16 +203,11 @@ bool BranchElimination::TryEliminateBranchWithPhiCondition(Node* branch,
     return false;
   }
 
-  // Merge the branches successors into its predecessors.
-  for (Edge edge : branch_true->use_edges()) {
-    edge.UpdateTo(predecessor_true);
-  }
-  for (Edge edge : branch_false->use_edges()) {
-    edge.UpdateTo(predecessor_false);
-  }
+  // Merge the branch's successors into its predecessors using Replace so
+  // downstream users are revisited (e.g., if a predecessor is Dead).
+  Replace(branch_true, predecessor_true);
+  Replace(branch_false, predecessor_false);
 
-  branch_true->Kill();
-  branch_false->Kill();
   branch->Kill();
   phi->Kill();
   merge->Kill();
