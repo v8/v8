@@ -178,13 +178,6 @@
   # into primary zones, but upstream test262 links.js still expects them as links.
   'intl402/Temporal/ZonedDateTime/links': [FAIL],
 
-  # https://crbug.com/562608147
-  'intl402/Temporal/PlainDate/from/islamic': [FAIL],
-  'intl402/Temporal/PlainDateTime/from/islamic': [FAIL],
-  'intl402/Temporal/PlainMonthDay/from/islamic': [FAIL],
-  'intl402/Temporal/PlainYearMonth/from/islamic': [FAIL],
-  'intl402/Temporal/ZonedDateTime/from/islamic': [FAIL],
-
   # https://crbug.com/494306044
   'built-ins/Temporal/Duration/from/argument-duration-out-of-range': [FAIL],
   'built-ins/Temporal/Duration/from/argument-string-invalid': [FAIL],
