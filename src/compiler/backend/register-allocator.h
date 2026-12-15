@@ -874,9 +874,9 @@ class V8_EXPORT_PRIVATE LiveRange : public NON_EXPORTED_BASE(ZoneObject) {
 
   void set_spilled(bool value) { bits_ = SpilledField::update(bits_, value); }
 
-  UseIntervalVector::iterator FirstSearchIntervalForPosition(
-      LifetimePosition position);
-  void AdvanceLastProcessedMarker(UseIntervalVector::iterator to_start_of,
+  UseIntervalVector::const_iterator FirstSearchIntervalForPosition(
+      LifetimePosition position) const;
+  void AdvanceLastProcessedMarker(UseIntervalVector::const_iterator to_start_of,
                                   LifetimePosition but_not_past);
 
 #ifdef DEBUG
@@ -920,8 +920,9 @@ class V8_EXPORT_PRIVATE LiveRange : public NON_EXPORTED_BASE(ZoneObject) {
   // `SplitAt`, as it needs access to a vector iterator.
   LiveRange* next_;
 
-  // This is used as a cache in `FirstSearchIntervalForPosition`.
-  UseIntervalVector::iterator current_interval_;
+  // Monotonically advancing cache used in `FirstSearchIntervalForPosition`
+  // (reset only when `intervals_` is mutated).
+  UseIntervalVector::const_iterator current_interval_;
   // This is used as a cache in `RegisterFromFirstHint` during register
   // allocation.
   size_t current_hint_position_index_ = 0;

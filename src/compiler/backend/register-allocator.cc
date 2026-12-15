@@ -330,21 +330,30 @@ InstructionOperand LiveRange::GetAssignedOperand() const {
   return TopLevel()->GetSpillRangeOperand();
 }
 
-UseIntervalVector::iterator LiveRange::FirstSearchIntervalForPosition(
-    LifetimePosition position) {
-  DCHECK_NE(current_interval_, intervals_.end());
+UseIntervalVector::const_iterator LiveRange::FirstSearchIntervalForPosition(
+    LifetimePosition position) const {
+  DCHECK_LE(intervals_.begin(), current_interval_);
+  DCHECK_LT(current_interval_, intervals_.end());
   if (current_interval_->start() > position) {
-    current_interval_ = std::lower_bound(
-        intervals_.begin(), intervals_.end(), position,
+    // Do not rewind `current_interval_`: linear scan advances monotonically,
+    // and out-of-order lookups (e.g. `AddToInactive` re-adding deferred fixed
+    // ranges or `FirstIntersection` with an earlier range) would force the next
+    // forward scan to re-walk all prior intervals.
+    DCHECK_GT(current_interval_->end(), position);
+    UseIntervalVector::const_iterator it = std::lower_bound(
+        intervals_.begin(), current_interval_, position,
         [](const UseInterval& interval, LifetimePosition position) {
           return interval.end() < position;
         });
+    DCHECK_GE(it->end(), position);
+    return it;
   }
   return current_interval_;
 }
 
 void LiveRange::AdvanceLastProcessedMarker(
-    UseIntervalVector::iterator to_start_of, LifetimePosition but_not_past) {
+    UseIntervalVector::const_iterator to_start_of,
+    LifetimePosition but_not_past) {
   DCHECK_LE(intervals_.begin(), to_start_of);
   DCHECK_LT(to_start_of, intervals_.end());
   DCHECK_NE(current_interval_, intervals_.end());
@@ -527,7 +536,7 @@ bool LiveRange::CanCover(LifetimePosition position) const {
 bool LiveRange::Covers(LifetimePosition position) {
   if (!CanCover(position)) return false;
   bool covers = false;
-  UseIntervalVector::iterator interval =
+  UseIntervalVector::const_iterator interval =
       FirstSearchIntervalForPosition(position);
   while (interval != intervals().end() && interval->start() <= position) {
     // The list of `UseInterval`s shall be sorted.
@@ -552,8 +561,8 @@ bool LiveRange::Covers(LifetimePosition position) {
 LifetimePosition LiveRange::NextEndAfter(LifetimePosition position) {
   // NOTE: A binary search was measured to be slower, e.g., on the binary from
   // https://crbug.com/v8/9529.
-  UseIntervalVector::iterator interval = std::find_if(
-      FirstSearchIntervalForPosition(position), intervals_.end(),
+  UseIntervalVector::const_iterator interval = std::find_if(
+      FirstSearchIntervalForPosition(position), intervals().end(),
       [=](const UseInterval& interval) { return interval.end() >= position; });
   DCHECK_NE(interval, intervals().end());
   return interval->end();
@@ -563,8 +572,8 @@ LifetimePosition LiveRange::NextStartAfter(LifetimePosition position) {
   DCHECK(HasRegisterAssigned());
   // NOTE: A binary search was measured to be slower, e.g., on the binary from
   // https://crbug.com/v8/9529.
-  UseIntervalVector::iterator interval =
-      std::find_if(FirstSearchIntervalForPosition(position), intervals_.end(),
+  UseIntervalVector::const_iterator interval =
+      std::find_if(FirstSearchIntervalForPosition(position), intervals().end(),
                    [=](const UseInterval& interval) {
                      return interval.start() >= position;
                    });
@@ -582,7 +591,8 @@ LifetimePosition LiveRange::FirstIntersection(LiveRange* other) {
   LifetimePosition min_end = std::min(End(), other->End());
   UseIntervalVector::iterator b = other->intervals_.begin();
   LifetimePosition advance_last_processed_up_to = b->start();
-  UseIntervalVector::iterator a = FirstSearchIntervalForPosition(b->start());
+  UseIntervalVector::const_iterator a =
+      FirstSearchIntervalForPosition(b->start());
   while (a != intervals().end() && b != other->intervals().end()) {
     if (a->start() > min_end || b->start() > min_end) break;
     LifetimePosition cur_intersection = a->Intersect(*b);
