@@ -2077,6 +2077,7 @@ void BytecodeGenerator::AllocateTopLevelRegisters() {
 }
 
 void BytecodeGenerator::BuildGeneratorPrologue() {
+  static_assert(Bytecodes::kSwitchOnGeneratorStateIsFirstBytecode);
   DCHECK_GT(info()->literal()->suspend_count(), 0);
   generator_jump_table_ =
       builder()->AllocateJumpTable(info()->literal()->suspend_count(), 0);
@@ -6117,6 +6118,8 @@ void BytecodeGenerator::BuildSuspendPoint(int position) {
   if (builder()->RemainderOfBlockIsDead()) {
     return;
   }
+  static_assert(Bytecodes::kSwitchOnGeneratorStateIsFirstBytecode);
+  DCHECK_NOT_NULL(generator_jump_table_);
   const int suspend_id = suspend_count_++;
 
   RegisterList registers = register_allocator()->AllLiveRegisters();
