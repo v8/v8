@@ -1348,26 +1348,11 @@ ProcessResult MaglevGraphOptimizer::VisitStoreFixedHoleyDoubleArrayElement(
   return ProcessResult::kContinue;
 }
 
-ProcessResult MaglevGraphOptimizer::VisitInitializeFixedHoleyDoubleArrayElement(
-    InitializeFixedHoleyDoubleArrayElement* node,
-    const ProcessingState& state) {
-  return ProcessResult::kContinue;
-}
-
 ProcessResult MaglevGraphOptimizer::VisitStoreFixedDoubleArrayElement(
     StoreFixedDoubleArrayElement* node, const ProcessingState& state) {
   REMOVE_AND_RETURN_IF_DONE(
       reducer_.AbortIfInvalidFixedArrayIndex<FixedDoubleArray>(
           node->IndexInput().node()));
-  // A reduction can have replaced the value with one that carries the hole or
-  // undefined NaN since the store chose not to canonicalize.
-  ValueNode* value = node->ValueInput().node();
-  if (value->MayBeHoleOrUndefinedNan()) {
-    node->change_input(
-        StoreFixedDoubleArrayElement::kValueIndex,
-        reducer_.AddNewNodeNoInputConversion<Float64ToSilencedFloat64>(
-            {value}));
-  }
   return ProcessResult::kContinue;
 }
 
@@ -1394,6 +1379,11 @@ ProcessResult MaglevGraphOptimizer::VisitStoreUint32(
 ProcessResult MaglevGraphOptimizer::VisitStoreFloat64(
     StoreFloat64* node, const ProcessingState& state) {
   // TODO(b/424157317): Optimize.
+  return ProcessResult::kContinue;
+}
+
+ProcessResult MaglevGraphOptimizer::VisitUnsafeStoreHoleyFloat64(
+    UnsafeStoreHoleyFloat64* node, const ProcessingState& state) {
   return ProcessResult::kContinue;
 }
 
@@ -2898,12 +2888,6 @@ ProcessResult MaglevGraphOptimizer::VisitUnsafeFloat64ToHoleyFloat64(
   if (node->ValueInput().node()->MayBeHoleOrUndefinedNan()) {
     return OverwriteWith(Opcode::kChangeFloat64ToHoleyFloat64);
   }
-  return ProcessResult::kContinue;
-}
-
-ProcessResult MaglevGraphOptimizer::VisitFloat64ToSilencedFloat64(
-    Float64ToSilencedFloat64* node, const ProcessingState& state) {
-  // TODO(b/424157317): Optimize.
   return ProcessResult::kContinue;
 }
 

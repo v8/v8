@@ -322,10 +322,10 @@ class AnalyzerPrePass {
   V(StoreFixedArrayElementNoWriteBarrier)     \
   V(StoreFixedArrayElementWithWriteBarrier)   \
   V(StoreFixedDoubleArrayElement)             \
-  V(InitializeFixedHoleyDoubleArrayElement)   \
   V(StoreInt32)                               \
   V(StoreUint32)                              \
   V(StoreFloat64)                             \
+  V(UnsafeStoreHoleyFloat64)                  \
   V(AssertEscapeAnalysisElided)               \
   V(CheckMaps)                                \
   V(CheckMapsWithMigration)                   \
@@ -611,15 +611,14 @@ class CandidateAnalyzer {
     return ProcessFixedArrayStore<FixedDoubleArray>(node);
   }
 
-  ProcessResult Process(InitializeFixedHoleyDoubleArrayElement* node,
-                        const ProcessingState&) {
+  ProcessResult Process(StoreFloat64* node, const ProcessingState&) {
     TRACE("Process " << PRINT_NODE(node));
     ProcessFieldStore(node, node->ObjectInput().node(), node->offset(),
                       node->ValueInput().node());
     return ProcessResult::kContinue;
   }
 
-  ProcessResult Process(StoreFloat64* node, const ProcessingState&) {
+  ProcessResult Process(UnsafeStoreHoleyFloat64* node, const ProcessingState&) {
     TRACE("Process " << PRINT_NODE(node));
     ProcessFieldStore(node, node->ObjectInput().node(), node->offset(),
                       node->ValueInput().node());
@@ -1665,11 +1664,6 @@ class Elider {
     return RemoveIfElidedBase(node->ElementsInput().node(), node);
   }
 
-  ProcessResult Process(InitializeFixedHoleyDoubleArrayElement* node,
-                        const ProcessingState&) {
-    return RemoveIfElidedBase(node->ObjectInput().node(), node);
-  }
-
   ProcessResult Process(StoreInt32* node, const ProcessingState&) {
     return RemoveIfElidedBase(node->ObjectInput().node(), node);
   }
@@ -1679,6 +1673,10 @@ class Elider {
   }
 
   ProcessResult Process(StoreFloat64* node, const ProcessingState&) {
+    return RemoveIfElidedBase(node->ObjectInput().node(), node);
+  }
+
+  ProcessResult Process(UnsafeStoreHoleyFloat64* node, const ProcessingState&) {
     return RemoveIfElidedBase(node->ObjectInput().node(), node);
   }
 

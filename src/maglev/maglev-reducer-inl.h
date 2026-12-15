@@ -922,9 +922,9 @@ ReduceResult MaglevReducer<BaseT>::ConvertForField(ValueNode* value,
 
     case vobj::FieldType::kHoleyFloat64:
       // Only HoleyFloat64Constant may carry hole/undefined NaNs. A dynamic
-      // HoleyFloat64 hole means `undefined`, but
-      // InitializeFixedHoleyDoubleArrayElement stores raw bits and would turn
-      // it into an array hole.
+      // HoleyFloat64 hole means `undefined`, and UnsafeStoreHoleyFloat64 does
+      // not convert hole NaNs to undefined NaNs; it stores raw bits and would
+      // turn it into an array hole.
       DCHECK_IMPLIES(value->is_holey_float64(),
                      value->Is<HoleyFloat64Constant>());
       return GetHoleyFloat64(value);
@@ -1003,14 +1003,24 @@ ReduceResult MaglevReducer<BaseT>::BuildInitializeStore(
     case vobj::FieldType::kUint32:
       return AddNewNodeNoInputConversion<StoreUint32>({object, value},
                                                       desc.offset);
-    case vobj::FieldType::kFloat64:
-      return AddNewNodeNoInputConversion<StoreFloat64>(
-          {object, value}, desc.offset, /*is_initializing=*/true);
+    case vobj::FieldType::kFloat64: {
+      StoreFloat64Mode mode;
+      if (object->object()->object_layout() ==
+          &VirtualFixedDoubleArrayShape::kObjectLayout) {
+        mode = StoreFloat64Mode::kInitializingSilenced;
+      } else {
+        DCHECK_EQ(object->object()->object_layout(),
+                  &VirtualHeapNumberShape::kObjectLayout);
+        mode = StoreFloat64Mode::kInitializing;
+      }
+      return AddNewNodeNoInputConversion<StoreFloat64>({object, value},
+                                                       desc.offset, mode);
+    }
     case vobj::FieldType::kHoleyFloat64:
       DCHECK_EQ(object->object()->object_layout(),
                 &VirtualHoleyFixedDoubleArrayShape::kObjectLayout);
-      return AddNewNodeNoInputConversion<
-          InitializeFixedHoleyDoubleArrayElement>({object, value}, desc.offset);
+      return AddNewNodeNoInputConversion<UnsafeStoreHoleyFloat64>(
+          {object, value}, desc.offset);
     case vobj::FieldType::kNone:
       UNREACHABLE();
   }
@@ -4252,9 +4262,6 @@ MaglevReducer<BaseT>::TryFoldFloat64BinaryOperationForToNumber(
       } else {
         GET_VALUE_OR_ABORT(left, GetFloat64(left));
       }
-      if (left->MayBeHoleOrUndefinedNan()) {
-        GET_VALUE_OR_ABORT(left, AddNewNode<Float64ToSilencedFloat64>({left}));
-      }
       return left;
     }
     if (kOperation == Operation::kExponentiate && cst_right == 2.0) {
@@ -4328,9 +4335,6 @@ MaybeReduceResult MaglevReducer<BaseT>::TryFoldFloat64Min(ValueNode* lhs,
   DCHECK(ValueRepresentationIs(rhs->value_representation(),
                                ValueRepresentation::kFloat64));
   if (lhs == rhs) {
-    if (lhs->MayBeHoleOrUndefinedNan()) {
-      GET_VALUE_OR_ABORT(lhs, AddNewNode<Float64ToSilencedFloat64>({lhs}));
-    }
     return lhs;
   }
 
@@ -4369,9 +4373,6 @@ MaybeReduceResult MaglevReducer<BaseT>::TryFoldFloat64Max(ValueNode* lhs,
   DCHECK(ValueRepresentationIs(rhs->value_representation(),
                                ValueRepresentation::kFloat64));
   if (lhs == rhs) {
-    if (lhs->MayBeHoleOrUndefinedNan()) {
-      GET_VALUE_OR_ABORT(lhs, AddNewNode<Float64ToSilencedFloat64>({lhs}));
-    }
     return lhs;
   }
 
@@ -6943,9 +6944,8 @@ VirtualObject* MaglevReducer<BaseT>::CreateFixedDoubleArray(
   uint32_t length = values.length();
   DCHECK_NE(length, 0);  // Use kEmptyFixedArray instead.
   if constexpr (Shape::kBodyFieldType == vobj::FieldType::kFloat64) {
-    DCHECK(std::ranges::all_of(values, [](ValueNode* v) {
-      return v->is_float64() && !v->MayBeHoleOrUndefinedNan();
-    }));
+    DCHECK(std::ranges::all_of(values,
+                               [](ValueNode* v) { return v->is_float64(); }));
   } else {
     // Only constants may carry hole or undefined NaNs, see ConvertForField.
     DCHECK(std::ranges::all_of(values, [](ValueNode* v) {

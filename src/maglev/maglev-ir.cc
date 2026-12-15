@@ -632,7 +632,6 @@ bool ValueNode::MayBeHoleOrUndefinedNan() const {
     case Opcode::kChangeUint32ToFloat64:
     case Opcode::kChangeUint32ToHoleyFloat64:
     case Opcode::kChangeFloat64ToHoleyFloat64:
-    case Opcode::kFloat64ToSilencedFloat64:
     case Opcode::kCheckedHoleyFloat64ToFloat64:
       return false;
 
@@ -641,6 +640,9 @@ bool ValueNode::MayBeHoleOrUndefinedNan() const {
     // NaN produced out of non-NaN operands is the default quiet NaN. This says
     // nothing about the operations implemented as a call into C, which can
     // hand back the NaN they were given.
+    // Note: Turbolev relies on Turboshaft's MachineOptimizationReducer keeping
+    // `signalling_nan_possible = true` so these operations are not folded away
+    // after Maglev chose to skip silencing at a FixedDoubleArray sink.
     case Opcode::kFloat64Add:
     case Opcode::kFloat64SpeculateSafeAdd:
     case Opcode::kFloat64Subtract:
@@ -659,7 +661,7 @@ bool ValueNode::MayBeHoleOrUndefinedNan() const {
     case Opcode::kReturnedValue:
     case Opcode::kUnsafeHoleyFloat64ToFloat64:
     case Opcode::kUnsafeFloat64ToHoleyFloat64:
-      return input_node(0)->MayBeHoleOrUndefinedNan();
+      return input_node(0)->UnwrapAliases()->MayBeHoleOrUndefinedNan();
 
     // Reads of memory that anyone can write the patterns into, and operations
     // on the bits rather than on the value: negating 0x7FF7'FFFF'FFF7'FFFF
@@ -1104,16 +1106,11 @@ void UnsafeFloat64ToHoleyFloat64::VerifyInputs() const {
   CHECK(!input_node(0)->UnwrapAliases()->MayBeHoleOrUndefinedNan());
 }
 
-void StoreFixedDoubleArrayElement::VerifyInputs() const {
+void UnsafeStoreHoleyFloat64::VerifyInputs() const {
   Base::VerifyInputs();
-  CHECK(!ValueInput().node()->UnwrapAliases()->MayBeHoleOrUndefinedNan());
-}
-
-void InitializeFixedHoleyDoubleArrayElement::VerifyInputs() const {
-  Base::VerifyInputs();
-  // Only HoleyFloat64Constant may carry hole/undefined NaNs. A dynamic
-  // HoleyFloat64 hole means `undefined`, which this raw store would turn into
-  // an array hole.
+  // This store does not convert hole NaNs to undefined NaNs, so only
+  // HoleyFloat64Constant may carry hole/undefined NaNs. A dynamic HoleyFloat64
+  // hole means `undefined`, which this raw store would turn into an array hole.
   const ValueNode* value = ValueInput().node()->UnwrapAliases();
   CHECK(value->Is<HoleyFloat64Constant>() || !value->MayBeHoleOrUndefinedNan());
 }
@@ -3853,13 +3850,16 @@ void StoreFixedDoubleArrayElementT<
     Derived, value_input_rep>::SetValueLocationConstraints() {
   UseRegister(ElementsInput());
   UseRegister(IndexInput());
-#ifdef V8_ENABLE_UNDEFINED_DOUBLE
   if constexpr (value_input_rep == ValueRepresentation::kHoleyFloat64) {
+#ifdef V8_ENABLE_UNDEFINED_DOUBLE
     UseAndClobberRegister(ValueInput());
     this->set_temporaries_needed(1);
     return;
-  }
 #endif  // V8_ENABLE_UNDEFINED_DOUBLE
+  } else if (ValueInput().node()->UnwrapAliases()->MayBeHoleOrUndefinedNan()) {
+    UseAndClobberRegister(ValueInput());
+    return;
+  }
   UseRegister(ValueInput());
 }
 template <typename Derived, ValueRepresentation value_input_rep>
@@ -3874,16 +3874,18 @@ void StoreFixedDoubleArrayElementT<Derived, value_input_rep>::GenerateCode(
     __ CompareInt32AndAssert(index, 0, kUnsignedGreaterThanEqual,
                              AbortReason::kUnexpectedNegativeValue);
   }
-#ifdef V8_ENABLE_UNDEFINED_DOUBLE
   if constexpr (value_input_rep == ValueRepresentation::kHoleyFloat64) {
+#ifdef V8_ENABLE_UNDEFINED_DOUBLE
     MaglevAssembler::TemporaryRegisterScope temps(masm);
     Register scratch = temps.Acquire();
     Label done;
     __ JumpIfNotHoleNan(value, scratch, &done);
     __ Move(value, UndefinedNan());
     __ bind(&done);
-  }
 #endif  // V8_ENABLE_UNDEFINED_DOUBLE
+  } else if (ValueInput().node()->UnwrapAliases()->MayBeHoleOrUndefinedNan()) {
+    __ Float64SilenceNan(value);
+  }
   __ StoreFixedDoubleArrayElement(elements, index, value);
 }
 
@@ -6253,6 +6255,12 @@ void CheckedSmiTagHoleyFloat64::GenerateCode(MaglevAssembler* masm,
 template <typename Derived, ValueRepresentation value_input_rep>
 void StoreFloat64T<Derived, value_input_rep>::SetValueLocationConstraints() {
   UseRegister(ObjectInput());
+  if constexpr (value_input_rep == ValueRepresentation::kFloat64) {
+    if (static_cast<const Derived*>(this)->needs_nan_silencing()) {
+      UseAndClobberRegister(ValueInput());
+      return;
+    }
+  }
   UseRegister(ValueInput());
 }
 template <typename Derived, ValueRepresentation value_input_rep>
@@ -6262,6 +6270,13 @@ void StoreFloat64T<Derived, value_input_rep>::GenerateCode(
   DoubleRegister value = ToDoubleRegister(ValueInput());
 
   __ AssertNotSmi(object);
+  if constexpr (value_input_rep == ValueRepresentation::kFloat64) {
+    if (static_cast<const Derived*>(this)->needs_nan_silencing()) {
+      __ Float64SilenceNan(value);
+    }
+  }
+  // For kHoleyFloat64 (UnsafeStoreHoleyFloat64), intentionally store raw bits
+  // without converting hole NaNs to undefined NaNs, so holes stay holes.
   __ StoreFloat64(FieldMemOperand(object, offset()), value);
 }
 
@@ -9682,11 +9697,24 @@ void LoadFixedArrayElement::PrintParams(std::ostream& os) const {
 template <typename Derived, ValueRepresentation value_input_rep>
 void StoreFloat64T<Derived, value_input_rep>::PrintParams(
     std::ostream& os) const {
-  os << "(0x" << std::hex << offset() << std::dec << ")";
+  os << "(0x" << std::hex << offset() << std::dec;
+  if constexpr (value_input_rep == ValueRepresentation::kFloat64) {
+    switch (static_cast<const Derived*>(this)->mode()) {
+      case StoreFloat64Mode::kDefault:
+        break;
+      case StoreFloat64Mode::kInitializing:
+        os << ", initializing";
+        break;
+      case StoreFloat64Mode::kInitializingSilenced:
+        os << ", initializing silenced";
+        break;
+    }
+  }
+  os << ")";
 }
 
 template class StoreFloat64T<StoreFloat64, ValueRepresentation::kFloat64>;
-template class StoreFloat64T<InitializeFixedHoleyDoubleArrayElement,
+template class StoreFloat64T<UnsafeStoreHoleyFloat64,
                              ValueRepresentation::kHoleyFloat64>;
 
 template <typename Derived, ValueRepresentation value_input_rep>

@@ -391,7 +391,6 @@ class ExceptionHandlerInfo;
   V(UnsafeNumberOrOddballToHoleyFloat64)      \
   V(UnsafeHoleyFloat64ToFloat64)              \
   V(UnsafeFloat64ToHoleyFloat64)              \
-  V(Float64ToSilencedFloat64)                 \
   IF_UD(V, HoleyFloat64IsUndefinedOrHole)     \
   IF_NOT_UD(V, HoleyFloat64IsHole)            \
   V(LogicalNot)                               \
@@ -492,10 +491,10 @@ class ExceptionHandlerInfo;
   V(StoreFixedDoubleArrayElement)             \
   V(StoreFixedDoubleArrayHole)                \
   V(StoreFixedHoleyDoubleArrayElement)        \
-  V(InitializeFixedHoleyDoubleArrayElement)   \
   V(StoreInt32)                               \
   V(StoreUint32)                              \
   V(StoreFloat64)                             \
+  V(UnsafeStoreHoleyFloat64)                  \
   V(StoreIntTypedArrayElement)                \
   V(StoreDoubleTypedArrayElement)             \
   V(StoreIntConstantTypedArrayElement)        \
@@ -732,7 +731,7 @@ constexpr bool IsSimpleFieldStore(Opcode opcode) {
   return opcode == Opcode::kStoreTaggedFieldWithWriteBarrier ||
          opcode == Opcode::kStoreTaggedFieldNoWriteBarrier ||
          opcode == Opcode::kStoreFloat64 ||
-         opcode == Opcode::kInitializeFixedHoleyDoubleArrayElement ||
+         opcode == Opcode::kUnsafeStoreHoleyFloat64 ||
          opcode == Opcode::kStoreInt32 || opcode == Opcode::kStoreUint32 ||
          opcode == Opcode::kUpdateJSArrayLength ||
          opcode == Opcode::kStoreFixedArrayElementWithWriteBarrier ||
@@ -768,6 +767,7 @@ constexpr bool PreservesTaggedKeyedProperties(Opcode opcode) {
          opcode == Opcode::kStoreFixedDoubleArrayElement ||
          opcode == Opcode::kStoreFixedDoubleArrayHole ||
          opcode == Opcode::kStoreFixedHoleyDoubleArrayElement ||
+         opcode == Opcode::kUnsafeStoreHoleyFloat64 ||
          opcode == Opcode::kTransitionElementsKind ||
          opcode == Opcode::kTransitionElementsKindOrCheckMap ||
          IsTypedArrayStore(opcode);
@@ -814,7 +814,7 @@ constexpr bool CanBeStoreToNonEscapedObject(Opcode opcode) {
     case Opcode::kStoreTaggedFieldNoWriteBarrier:
     case Opcode::kStoreContextSlotWithWriteBarrier:
     case Opcode::kStoreFloat64:
-    case Opcode::kInitializeFixedHoleyDoubleArrayElement:
+    case Opcode::kUnsafeStoreHoleyFloat64:
       return true;
     default:
       return false;
@@ -4683,21 +4683,6 @@ class UnsafeHoleyFloat64ToFloat64
   int MaxCallStackArgs() const { return 0; }
   void SetValueLocationConstraints();
   void GenerateCode(MaglevAssembler*, const ProcessingState&);
-};
-
-class Float64ToSilencedFloat64
-    : public FixedInputValueNodeT<1, Float64ToSilencedFloat64> {
- public:
-  explicit Float64ToSilencedFloat64(uint64_t bitfield) : Base(bitfield) {}
-
-  static constexpr OpProperties kProperties = OpProperties::Float64();
-  DECLARE_UNOP(Float64)
-
-  int MaxCallStackArgs() const { return 0; }
-  void SetValueLocationConstraints();
-  void GenerateCode(MaglevAssembler*, const ProcessingState&);
-
-  auto options() const { return std::tuple{}; }
 };
 
 class UnsafeFloat64ToHoleyFloat64
@@ -9142,15 +9127,13 @@ class StoreFixedDoubleArrayElement
                                            ValueRepresentation::kFloat64> {
  public:
   explicit StoreFixedDoubleArrayElement(uint64_t bitfield) : Base(bitfield) {}
-
-  void VerifyInputs() const;
 };
 
 // Writes the hole into an element, marking it absent. This is the only way a
 // hole gets into an existing double array on purpose, which is what lets
 // StoreFixedDoubleArrayElement mean "stores a number". The only other node
-// that writes holes is InitializeFixedHoleyDoubleArrayElement, and only as an
-// initializing store of HoleyFloat64Constant(hole_nan) into a freshly allocated
+// that writes holes is UnsafeStoreHoleyFloat64, and only as an initializing
+// store of HoleyFloat64Constant(hole_nan) into a freshly allocated
 // FixedDoubleArray backing store.
 class StoreFixedDoubleArrayHole
     : public FixedInputNodeT<2, StoreFixedDoubleArrayHole> {
@@ -9561,8 +9544,8 @@ class StoreUint32
 };
 
 // Raw 64 bit field store parameterized by input representation. Unlike
-// StoreFixedHoleyDoubleArrayElement, InitializeFixedHoleyDoubleArrayElement
-// stores hole NaNs as is without silencing them to undefined, so it can
+// StoreFixedHoleyDoubleArrayElement, UnsafeStoreHoleyFloat64 does not convert
+// hole NaNs to undefined NaNs; it stores the raw bits as is, so it can
 // initialize holes in FixedDoubleArray backing stores.
 template <typename Derived, ValueRepresentation value_input_rep>
 class StoreFloat64T : public FixedInputNodeT<2, Derived> {
@@ -9590,31 +9573,40 @@ class StoreFloat64T : public FixedInputNodeT<2, Derived> {
   const int offset_;
 };
 
+enum class StoreFloat64Mode : uint8_t {
+  kDefault,
+  kInitializing,
+  kInitializingSilenced,
+};
+
 class StoreFloat64
     : public StoreFloat64T<StoreFloat64, ValueRepresentation::kFloat64> {
  public:
   explicit StoreFloat64(uint64_t bitfield, int offset,
-                        bool is_initializing = false)
-      : Base(IsInitializingField::update(bitfield, is_initializing), offset) {}
+                        StoreFloat64Mode mode = StoreFloat64Mode::kDefault)
+      : Base(ModeField::update(bitfield, mode), offset) {}
 
-  // TODO(crbug.com/582696367): Remove once Turbolev escape analysis replaces
-  // Maglev escape analysis.
-  bool is_initializing() const {
-    return IsInitializingField::decode(bitfield());
+  StoreFloat64Mode mode() const { return ModeField::decode(bitfield()); }
+  bool is_initializing() const { return mode() != StoreFloat64Mode::kDefault; }
+  bool needs_nan_silencing() const {
+    return mode() == StoreFloat64Mode::kInitializingSilenced &&
+           ValueInput().node()->UnwrapAliases()->MayBeHoleOrUndefinedNan();
   }
 
  private:
-  using IsInitializingField = NextBitField<bool, 1>;
+  using ModeField = NextBitField<StoreFloat64Mode, 2>;
 };
 
 // Initializes an element of a freshly allocated holey FixedDoubleArray. Unlike
-// StoreFixedHoleyDoubleArrayElement it keeps the bits, so a hole NaN stays a
-// hole.
-class InitializeFixedHoleyDoubleArrayElement
-    : public StoreFloat64T<InitializeFixedHoleyDoubleArrayElement,
+// StoreFixedHoleyDoubleArrayElement, this does NOT convert hole NaNs to
+// undefined NaNs: it writes the raw bits as is, so a hole NaN stays a hole (and
+// a dynamic HoleyFloat64 hole representing `undefined` would become an array
+// hole; see VerifyInputs).
+class UnsafeStoreHoleyFloat64
+    : public StoreFloat64T<UnsafeStoreHoleyFloat64,
                            ValueRepresentation::kHoleyFloat64> {
  public:
-  explicit InitializeFixedHoleyDoubleArrayElement(uint64_t bitfield, int offset)
+  explicit UnsafeStoreHoleyFloat64(uint64_t bitfield, int offset)
       : Base(bitfield, offset) {}
 
   void VerifyInputs() const;
@@ -10021,7 +10013,7 @@ inline bool IsInlinedAllocationInitializingStore(const Node* node) {
     // Only emitted by MaglevReducer::BuildInitializeStore.
     case Opcode::kStoreInt32:
     case Opcode::kStoreUint32:
-    case Opcode::kInitializeFixedHoleyDoubleArrayElement:
+    case Opcode::kUnsafeStoreHoleyFloat64:
       return true;
     default:
       return false;

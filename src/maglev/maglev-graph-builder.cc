@@ -4028,10 +4028,6 @@ ReduceResult MaglevGraphBuilder::BuildStoreFixedDoubleArrayElement(
     }
     value = AddNewNodeNoInputConversion<UnsafeHoleyFloat64ToFloat64>({value});
   }
-  if (value->MayBeHoleOrUndefinedNan()) {
-    GET_VALUE_OR_ABORT(value, AddNewNode<Float64ToSilencedFloat64>({value}));
-  }
-  CHECK(!value->MayBeHoleOrUndefinedNan());
   return AddNewNode<StoreFixedDoubleArrayElement>({elements, index, value});
 }
 
@@ -13454,9 +13450,6 @@ MaybeReduceResult MaglevGraphBuilder::TryReduceConstructArrayConstructor(
       }
       DCHECK(NodeTypeIs(GetType(v), NodeType::kNumber));
       GET_VALUE_OR_ABORT(v, GetFloat64(v));
-      if (v->MayBeHoleOrUndefinedNan()) {
-        GET_VALUE_OR_ABORT(v, AddNewNode<Float64ToSilencedFloat64>({v}));
-      }
     }
   }
 

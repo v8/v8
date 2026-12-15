@@ -2306,8 +2306,15 @@ void TranslatedState::MaterializeFixedDoubleArray(TranslatedFrame* frame,
       Cast<FixedDoubleArray>(isolate()->factory()->NewFixedDoubleArray(length));
   CHECK_GT(length, 0);
   for (uint32_t i = 0; i < length; i++) {
-    CHECK(!frame->values_[*value_index].IsCapturedObject());
-    Float64 value = frame->values_[*value_index].GetDoubleValue();
+    TranslatedValue& element = frame->values_[*value_index];
+    CHECK(!element.IsCapturedObject());
+    Float64 value = element.GetDoubleValue();
+    if (element.kind() == TranslatedValue::kDouble && value.is_nan()) {
+      // Classic TurboFan never elides FixedDoubleArrays, so a kDouble slot here
+      // is always a Maglev/Turbolev plain Float64 number (never a hole or
+      // undefined). Canonicalize NaNs before writing raw bits.
+      value = Float64::quiet_nan();
+    }
     array->set_raw(i, value);
     (*value_index)++;
   }
