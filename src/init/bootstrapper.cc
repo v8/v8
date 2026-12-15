@@ -2199,10 +2199,9 @@ void Genesis::InitializeGlobal(DirectHandle<JSGlobalObject> global_object,
     SimpleInstallFunction(
         isolate_, isolate_->initial_object_prototype(), "propertyIsEnumerable",
         Builtin::kObjectPrototypePropertyIsEnumerable, 1, kDontAdapt);
-    DirectHandle<JSFunction> object_to_string = SimpleInstallFunction(
-        isolate_, isolate_->initial_object_prototype(), "toString",
-        Builtin::kObjectPrototypeToString, 0, kAdapt);
-    native_context()->set_object_to_string(*object_to_string);
+    SimpleInstallFunction(isolate_, isolate_->initial_object_prototype(),
+                          "toString", Builtin::kObjectPrototypeToString, 0,
+                          kAdapt);
     DirectHandle<JSFunction> object_value_of = SimpleInstallFunction(
         isolate_, isolate_->initial_object_prototype(), "valueOf",
         Builtin::kObjectPrototypeValueOf, 0, kAdapt);

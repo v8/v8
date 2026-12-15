@@ -5178,8 +5178,9 @@ MaybeLocal<String> v8::Object::ObjectProtoToString(Local<Context> context) {
                                      RCCId::kAPI_Object_ObjectProtoToString};
   i::Isolate* i_isolate = api_scope.i_isolate();
   auto self = Utils::OpenDirectHandle(this);
+  i::DirectHandle<i::Object> args[] = {self};
   return api_scope.EscapeMaybe(i::Cast<i::String>(i::Execution::CallBuiltin(
-      i_isolate, i_isolate->object_to_string(), self, {})));
+      i_isolate, i::Builtin::kObjectToString, base::VectorOf(args))));
 }
 
 Local<String> v8::Object::GetConstructorName() {

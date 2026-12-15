@@ -662,7 +662,10 @@ MaybeDirectHandle<String> Object::NoSideEffectsToMaybeString(
       // version of Error.prototype.toString independent of the actually
       // installed toString method.
       return NoSideEffectsErrorToString(isolate, receiver);
-    } else if (*to_string == *isolate->object_to_string()) {
+    } else if (IsJSFunction(*to_string) &&
+               Cast<JSFunction>(*to_string)->shared()->HasBuiltinId() &&
+               Cast<JSFunction>(*to_string)->shared()->builtin_id() ==
+                   Builtin::kObjectPrototypeToString) {
       DirectHandle<Object> ctor = JSReceiver::GetDataProperty(
           isolate, receiver, isolate->factory()->constructor_string());
       if (IsJSFunctionOrBoundFunctionOrWrappedFunction(*ctor)) {

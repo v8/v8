@@ -198,8 +198,8 @@ if (typeof Worker !== 'undefined') {
   });
 
   // 3c. Direct JSWrappedFunction::GetName(..., kDontThrow) call in
-  // NoSideEffectsToMaybeString (formatting a plain {constructor: wf} in the
-  // same realm so Object.prototype.toString matches isolate->object_to_string).
+  // NoSideEffectsToMaybeString (formatting a plain {constructor: wf} whose
+  // Object.prototype.toString uses Builtin::kObjectPrototypeToString).
   assertWorkerTerminates(function() {
     const sr = new ShadowRealm();
     const wf = sr.evaluate('function innerFn() {}; innerFn');
