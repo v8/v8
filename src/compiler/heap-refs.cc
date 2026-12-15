@@ -1821,6 +1821,7 @@ OptionalObjectRef NameDictionaryRef::TryGetValue(JSHeapBroker* broker,
 
 OptionalObjectRef NameDictionaryRef::TryGetConstantDataProperty(
     JSHeapBroker* broker, NameRef expected_key, InternalIndex index) const {
+  DCHECK(v8_flags.dict_property_const_folding);
   if constexpr (!V8_DICT_PROPERTY_CONST_TRACKING_BOOL) {
     return {};
   }

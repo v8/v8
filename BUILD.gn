@@ -435,7 +435,7 @@ declare_args() {
 
   # Track PropertyConstness on non-global dictionary PropertyDetails.
   # Sets -DV8_DICT_PROPERTY_CONST_TRACKING
-  v8_dict_property_const_tracking = false
+  v8_dict_property_const_tracking = true
 
   # Experimental feature for keeping prototypes in dictionary mode and tracking
   # prototype validity cell / compiler dependencies on dictionary properties.

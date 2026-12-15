@@ -504,7 +504,7 @@ def build_config_content(cpu, icu):
         ("debug_code", "false"),
         ("DEBUG_defined", "false"),
         ("debugging_features", "false"),
-        ("dict_property_const_tracking", "false"),
+        ("dict_property_const_tracking", "true"),
         ("dict_prototypes", "false"),
         ("direct_handle", "false"),
         ("disassembler", "false"),

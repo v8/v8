@@ -4472,6 +4472,7 @@ MaybeReduceResult MaglevGraphBuilder::TryBuildLoadConstantDictionaryProperty(
     ValueNode* lookup_start_object, ValueNode* receiver, ValueNode* load_source,
     compiler::NameRef name, const compiler::PropertyAccessInfo& access_info) {
   DCHECK(access_info.IsDictionaryDataField());
+  if (!v8_flags.dict_property_const_folding) return MaybeReduceResult::Fail();
   compiler::OptionalJSObjectRef constant_holder = access_info.holder();
   if (!constant_holder.has_value() && receiver == lookup_start_object) {
     if (auto c = TryGetConstant<JSObject>(lookup_start_object)) {

@@ -878,6 +878,9 @@ DEFINE_BOOL_READONLY(dict_property_const_tracking,
 DEFINE_BOOL_READONLY(dict_prototypes, V8_DICT_PROTOTYPES_BOOL,
                      "Keep prototypes in dictionary mode and track prototype "
                      "validity cell dependencies on dictionary properties")
+DEFINE_BOOL(dict_property_const_folding, false,
+            "Constant-fold kConst dictionary properties in optimizers")
+DEFINE_WEAK_IMPLICATION(future, dict_property_const_folding)
 
 DEFINE_BOOL(script_context_cells, true,
             "Use context cells in script contexts, ie, const tracking let and "

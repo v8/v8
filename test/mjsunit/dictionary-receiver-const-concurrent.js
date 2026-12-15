@@ -5,6 +5,7 @@
 // Flags: --allow-natives-syntax --concurrent-recompilation
 // Flags: --stress-gc-during-compilation --maglev
 // Flags: --optimize-on-next-call-optimizes-to-maglev
+// Flags: --dict-property-const-folding
 
 if (!%IsDictPropertyConstTrackingEnabled()) quit();
 

@@ -1002,7 +1002,7 @@ void KeyedStoreGenericAssembler::EmitGenericPropertyStore(
     if (!IsAnyDefineOwn()) {
       BIND(&dictionary_found);
       {
-        Label check_const(this), overwrite(this), done(this);
+        Label check_const(this), overwrite(this), store_value(this), done(this);
         TNode<Uint32T> details =
             LoadDetailsByKeyIndex(properties, var_name_index.value());
         JumpIfDataProperty(details, &check_const,
@@ -1023,7 +1023,10 @@ void KeyedStoreGenericAssembler::EmitGenericPropertyStore(
         BIND(&check_const);
         {
           if constexpr (V8_DICT_PROPERTY_CONST_TRACKING_BOOL) {
-            GotoIfNot(IsPropertyDetailsConst(details), &overwrite);
+            Label if_const(this, Label::kDeferred);
+            Branch(IsPropertyDetailsConst(details), &if_const, &overwrite);
+
+            BIND(&if_const);
             TNode<Object> prev_value =
                 LoadValueByKeyIndex(properties, var_name_index.value());
             GotoIf(TaggedEqual(prev_value, p->value()), &done);
@@ -1037,9 +1040,7 @@ void KeyedStoreGenericAssembler::EmitGenericPropertyStore(
                                    PropertyConstness::kMutable)))));
               StoreDetailsByKeyIndex<NameDictionary>(
                   properties, var_name_index.value(), new_details);
-              StoreValueByKeyIndex<NameDictionary>(
-                  properties, var_name_index.value(), p->value());
-              Goto(&done);
+              Goto(&store_value);
             }
           } else {
             Goto(&overwrite);
@@ -1049,6 +1050,11 @@ void KeyedStoreGenericAssembler::EmitGenericPropertyStore(
         BIND(&overwrite);
         {
           CheckForAssociatedProtector(name, slow);
+          Goto(&store_value);
+        }
+
+        BIND(&store_value);
+        {
           StoreValueByKeyIndex<NameDictionary>(
               properties, var_name_index.value(), p->value());
           Goto(&done);

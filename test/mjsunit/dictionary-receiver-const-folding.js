@@ -4,6 +4,7 @@
 
 // Flags: --allow-natives-syntax --maglev
 // Flags: --optimize-on-next-call-optimizes-to-maglev
+// Flags: --dict-property-const-folding
 
 function createDictNamespace(propCount) {
   const ns = {};

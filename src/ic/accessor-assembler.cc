@@ -1530,8 +1530,10 @@ void AccessorAssembler::HandleStoreICHandlerCase(
           GotoIf(IsSetWord32(details, kTypeAndReadOnlyMask), miss);
 
           if constexpr (V8_DICT_PROPERTY_CONST_TRACKING_BOOL) {
-            Label overwrite(this);
-            GotoIfNot(IsPropertyDetailsConst(details), &overwrite);
+            Label if_const(this, Label::kDeferred), overwrite(this);
+            Branch(IsPropertyDetailsConst(details), &if_const, &overwrite);
+
+            BIND(&if_const);
             TNode<Object> prev_value =
                 LoadValueByKeyIndex(properties, var_name_index.value());
             GotoIf(TaggedEqual(prev_value, p->value()), &done);
@@ -2027,8 +2029,10 @@ void AccessorAssembler::HandleStoreICProtoHandler(
         GotoIf(IsSetWord32(details, kTypeAndReadOnlyMask), miss);
 
         if constexpr (V8_DICT_PROPERTY_CONST_TRACKING_BOOL) {
-          Label overwrite(this);
-          GotoIfNot(IsPropertyDetailsConst(details), &overwrite);
+          Label if_const(this, Label::kDeferred), overwrite(this);
+          Branch(IsPropertyDetailsConst(details), &if_const, &overwrite);
+
+          BIND(&if_const);
           TNode<Object> prev_value =
               LoadValueByKeyIndex(properties, name_index);
           GotoIf(TaggedEqual(prev_value, p->value()), &done);

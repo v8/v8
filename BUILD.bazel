@@ -304,7 +304,7 @@ v8_flag(
 
 v8_flag(
     name = "v8_dict_property_const_tracking",
-    default = False,
+    default = True,
 )
 
 v8_flag(
