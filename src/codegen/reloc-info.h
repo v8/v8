@@ -122,7 +122,7 @@ class RelocInfo {
     WASM_STUB_CALL,
     WASM_CODE_POINTER_TABLE_ENTRY,
     WASM_CANONICAL_SIG_ID,
-    WASM_CODE_POINTER,
+    WASM_EFFECT_HANDLER_SLICE,
 
     EXTERNAL_REFERENCE,  // The address of an external C++ function.
     INTERNAL_REFERENCE,  // An address inside the same function.
@@ -220,8 +220,8 @@ class RelocInfo {
   static constexpr bool IsWasmCanonicalSigId(Mode mode) {
     return mode == WASM_CANONICAL_SIG_ID;
   }
-  static constexpr bool IsWasmCodePointer(Mode mode) {
-    return mode == WASM_CODE_POINTER;
+  static constexpr bool IsWasmEffectHandlerSlice(Mode mode) {
+    return mode == WASM_EFFECT_HANDLER_SLICE;
   }
   static constexpr bool IsWasmCodePointerTableEntry(Mode mode) {
     return mode == WASM_CODE_POINTER_TABLE_ENTRY;
@@ -303,7 +303,7 @@ class RelocInfo {
   Address wasm_stub_call_address() const;
   V8_EXPORT_PRIVATE uint32_t wasm_canonical_sig_id() const;
   V8_INLINE WasmCodePointer wasm_code_pointer_table_entry() const;
-  V8_INLINE Address wasm_code_pointer() const;
+  V8_INLINE Address wasm_effect_handler_slice() const;
 
   uint32_t wasm_call_tag() const;
 
@@ -446,7 +446,7 @@ class WritableRelocInfo : public RelocInfo {
   V8_INLINE void set_wasm_code_pointer_table_entry(
       WasmCodePointer,
       ICacheFlushMode icache_flush_mode = FLUSH_ICACHE_IF_NEEDED);
-  V8_INLINE void set_wasm_code_pointer(Address);
+  V8_INLINE void set_wasm_effect_handler_slice(Address);
 
   void set_target_address(
       Isolate* isolate, Tagged<InstructionStream> host, Address target,

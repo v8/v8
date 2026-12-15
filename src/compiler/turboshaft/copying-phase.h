@@ -1050,7 +1050,7 @@ class GraphVisitor : public OutputGraphAssembler<GraphVisitor<AfterNext>,
                     op.effect_handlers.size());
         for (int i = 0; i < op.effect_handlers.length(); ++i) {
           output_handlers[i].tag_and_kind = op.effect_handlers[i].tag_and_kind;
-          output_handlers[i].sig = op.effect_handlers[i].sig;
+          output_handlers[i].cont_sig = op.effect_handlers[i].cont_sig;
           if (!op.effect_handlers[i].is_switch()) {
             output_handlers[i].block =
                 MapToNewGraph(op.effect_handlers[i].block);

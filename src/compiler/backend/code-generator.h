@@ -420,19 +420,13 @@ class V8_EXPORT_PRIVATE CodeGenerator final : public GapResolver::Assembler {
 
 #if V8_ENABLE_WEBASSEMBLY
   struct EffectHandlerInfo {
-    wasm::EffectHandlerTagIndex tag_and_kind;
-    Label* handler;
-    int pc_offset;
-    wasm::CanonicalTypeIndex sig;
+    Label* handler = nullptr;
+    wasm::EffectHandlerTagIndex tag_and_kind{};
+    int pc_offset = -1;
+    // Canonical signature of the suspended continuation (Invalid for switch).
+    wasm::CanonicalTypeIndex cont_sig = wasm::CanonicalTypeIndex::Invalid();
 
     bool is_switch() const { return tag_and_kind.is_switch(); }
-
-    EffectHandlerInfo(wasm::EffectHandlerTagIndex tag_index, Label* handler,
-                      int pc_offset, wasm::CanonicalTypeIndex sig)
-        : tag_and_kind(tag_index),
-          handler(handler),
-          pc_offset(pc_offset),
-          sig(sig) {}
   };
 #endif
 

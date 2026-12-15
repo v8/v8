@@ -79,6 +79,7 @@ V8_INLINE void SwitchStacks(Isolate* isolate, StackMemory* from,
 
   SBXCHECK_EQ(from->jmpbuf()->state, JumpBuffer::Active);
   DCHECK_EQ(from, isolate->isolate_data()->active_stack());
+  DCHECK_NULL(from->effect_handlers());
 
   from->jmpbuf()->state = new_state_of_old_stack;
   if constexpr (new_state_of_old_stack == JumpBuffer::Inactive) {
@@ -91,6 +92,14 @@ V8_INLINE void SwitchStacks(Isolate* isolate, StackMemory* from,
   }
   SBXCHECK_EQ(to->jmpbuf()->state, expected_target_state);
   to->jmpbuf()->state = JumpBuffer::Active;
+  if constexpr (is_resume) {
+    DCHECK_NULL(to->effect_handlers());
+  } else {
+    // {to} is leaving the Inactive resume state (return, suspend-to, or
+    // cross-stack exception unwind), so its effect handler slice no longer
+    // applies.
+    to->set_effect_handlers(nullptr);
+  }
   isolate->isolate_data()->set_active_stack(to);
   DisallowGarbageCollection no_gc;
   if constexpr (is_resume) {
@@ -177,9 +186,11 @@ V8_INLINE void SwitchStacksForWasmFXSwitch(Isolate* isolate, StackMemory* from,
                                            Address fp, Address pc) {
   SBXCHECK_EQ(from->jmpbuf()->state, JumpBuffer::Active);
   DCHECK_EQ(from, isolate->isolate_data()->active_stack());
+  DCHECK_NULL(from->effect_handlers());
   DCHECK(!isolate->thread_local_top()->is_on_central_stack_flag_);
   DCHECK_EQ(parent->jmpbuf()->state, JumpBuffer::Inactive);
   SBXCHECK_EQ(to->jmpbuf()->state, JumpBuffer::Suspended);
+  DCHECK_NULL(to->effect_handlers());
   DCHECK(!to->jmpbuf()->is_on_central_stack);
   DCHECK_NOT_NULL(handler_child);
   DCHECK_EQ(handler_child->jmpbuf()->parent, parent);

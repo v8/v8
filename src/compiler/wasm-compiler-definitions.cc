@@ -129,7 +129,7 @@ CallDescriptor* GetContinuationResumeDescriptor(Zone* zone) {
 CallDescriptor* GetInlineWasmFXResumeCallDescriptor(Zone* zone) {
   MachineType target_type = MachineType::Pointer();
   LinkageLocation target_loc = LinkageLocation::ForAnyRegister(target_type);
-  LocationSignature::Builder locations(zone, 1, 2);
+  LocationSignature::Builder locations(zone, 1, 3);
   // WasmFXReturn jumps back to return_label with the result buffer in
   // WasmFXReturnDescriptor::GetRegisterParameter(0).
   locations.AddReturn(LinkageLocation::ForRegister(
@@ -143,6 +143,11 @@ CallDescriptor* GetInlineWasmFXResumeCallDescriptor(Zone* zone) {
       LinkageLocation::ForRegister(rbx.code(), MachineType::Pointer()));
   locations.AddParam(
       LinkageLocation::ForRegister(r15.code(), MachineType::Pointer()));
+  // effect_handlers is dead after wasm_resume_wasmfx_stack so it does not need
+  // to be C-callee-saved; r9 matches kCArgRegs[5] on SysV (and is spilled to
+  // the stack before kCArgRegs[3] is overwritten on Win64).
+  locations.AddParam(
+      LinkageLocation::ForRegister(r9.code(), MachineType::Pointer()));
   return zone->New<CallDescriptor>(             // --
       CallDescriptor::Kind::kCallWasmFunction,  // kind
       kInvalidEntrypointTag,                    // tag

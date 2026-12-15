@@ -2897,8 +2897,7 @@ struct ConstantOp : FixedArityOperationT<0, ConstantOp> {
     kRelocatableWasmCall,
     kRelocatableWasmStubCall,
     kRelocatableWasmIndirectCallTarget,
-    kRelocatableWasmCanonicalSignatureId,
-    kRelocatableWasmCodePointer
+    kRelocatableWasmCanonicalSignatureId
   };
 
   Kind kind;
@@ -2950,7 +2949,6 @@ struct ConstantOp : FixedArityOperationT<0, ConstantOp> {
       case Kind::kTrustedHeapObject:
       case Kind::kRelocatableWasmCall:
       case Kind::kRelocatableWasmStubCall:
-      case Kind::kRelocatableWasmCodePointer:
         return RegisterRepresentation::WordPtr();
       case Kind::kRelocatableWasmIndirectCallTarget:
         return RegisterRepresentation::Word32();
@@ -3056,8 +3054,7 @@ struct ConstantOp : FixedArityOperationT<0, ConstantOp> {
            kind == Kind::kRelocatableWasmCall ||
            kind == Kind::kRelocatableWasmStubCall ||
            kind == Kind::kRelocatableWasmCanonicalSignatureId ||
-           kind == Kind::kRelocatableWasmIndirectCallTarget ||
-           kind == Kind::kRelocatableWasmCodePointer;
+           kind == Kind::kRelocatableWasmIndirectCallTarget;
   }
 
   auto options() const { return std::tuple{kind, storage}; }
@@ -3074,7 +3071,6 @@ struct ConstantOp : FixedArityOperationT<0, ConstantOp> {
       case Kind::kRelocatableWasmStubCall:
       case Kind::kRelocatableWasmIndirectCallTarget:
       case Kind::kRelocatableWasmCanonicalSignatureId:
-      case Kind::kRelocatableWasmCodePointer:
         return HashWithOptions(storage.integral);
       case Kind::kFloat32:
         return HashWithOptions(storage.float32.get_bits());
@@ -3106,7 +3102,6 @@ struct ConstantOp : FixedArityOperationT<0, ConstantOp> {
       case Kind::kRelocatableWasmStubCall:
       case Kind::kRelocatableWasmCanonicalSignatureId:
       case Kind::kRelocatableWasmIndirectCallTarget:
-      case Kind::kRelocatableWasmCodePointer:
         return storage.integral == other.storage.integral;
       case Kind::kFloat32:
         // Using a bit_cast to uint32_t in order to return false when comparing
@@ -3141,8 +3136,7 @@ struct ConstantOp : FixedArityOperationT<0, ConstantOp> {
     return kind == Kind::kRelocatableWasmCall ||
            kind == Kind::kRelocatableWasmStubCall ||
            kind == Kind::kRelocatableWasmCanonicalSignatureId ||
-           kind == Kind::kRelocatableWasmIndirectCallTarget ||
-           kind == Kind::kRelocatableWasmCodePointer;
+           kind == Kind::kRelocatableWasmIndirectCallTarget;
   }
 };
 
@@ -4745,11 +4739,12 @@ struct CallOp : OperationT<CallOp> {
 };
 
 struct EffectHandler {
-  wasm::EffectHandlerTagIndex tag_and_kind;
   Block* block;
+  wasm::EffectHandlerTagIndex tag_and_kind;
 #if V8_ENABLE_WEBASSEMBLY
   // TODO(thibaudm): Move the whole struct behind the guard.
-  wasm::CanonicalTypeIndex sig;
+  // Canonical signature of the suspended continuation (Invalid for switch).
+  wasm::CanonicalTypeIndex cont_sig;
 #endif
 
   bool is_switch() const { return tag_and_kind.is_switch(); }

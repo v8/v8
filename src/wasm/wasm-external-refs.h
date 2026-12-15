@@ -21,7 +21,7 @@ class Isolate;
 namespace wasm {
 
 class StackMemory;
-class WasmCode;
+struct EffectHandlerEntry;
 
 using Address = uintptr_t;
 
@@ -208,7 +208,8 @@ void suspend_stack(Isolate* isolate, wasm::StackMemory* to, Address sp,
 void resume_jspi_stack(Isolate* isolate, wasm::StackMemory* to, Address sp,
                        Address fp, Address pc, Address suspender);
 void resume_wasmfx_stack(Isolate* isolate, wasm::StackMemory* to, Address sp,
-                         Address fp, Address pc);
+                         Address fp, Address pc,
+                         const wasm::EffectHandlerEntry* effect_handlers);
 Address suspend_wasmfx_stack(Isolate* isolate, Address sp, Address fp,
                              Address pc, uintptr_t tag_index, Address cont_raw,
                              Address arg_buffer);
@@ -219,7 +220,6 @@ Address switch_wasmfx_stack(Isolate* isolate, Address sp, Address fp,
 void return_jspi_stack(Isolate* isolate, wasm::StackMemory* to);
 void return_wasmfx_stack(Isolate* isolate, wasm::StackMemory* to);
 void retire_stack(Isolate* isolate, wasm::StackMemory* stack);
-void wasmfx_set_wasm_code(wasm::StackMemory* stack, WasmCode* code);
 void cont_bind(Address cont_raw, wasm::StackMemory* stack, int num_args,
                uint32_t new_sig);
 

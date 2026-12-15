@@ -1692,6 +1692,12 @@ class V8_EXPORT_PRIVATE InstructionSelector final
   int param_instructions_start_ = -1;
 #endif  // V8_ENABLE_WEBASSEMBLY && V8_ENABLE_SANDBOX
 
+#if V8_ENABLE_WEBASSEMBLY
+  // Next starting entry index in WasmCode::effect_handlers() to reserve when
+  // VisitCall lowers a handled WasmFXResume* call.
+  uint32_t next_effect_handler_entry_index_ = 0;
+#endif  // V8_ENABLE_WEBASSEMBLY
+
 // CCMP branch-cascade fusion is compiled only where a ccmp emission path
 // exists: ARM64 (native) and x64 with APX (runtime-gated on APX availability).
 #if V8_TARGET_ARCH_ARM64 || defined(V8_ENABLE_APX_F)

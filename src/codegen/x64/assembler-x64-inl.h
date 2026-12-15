@@ -689,13 +689,13 @@ void WritableRelocInfo::set_target_external_reference(
   }
 }
 
-Address RelocInfo::wasm_code_pointer() const {
-  DCHECK(rmode_ == RelocInfo::WASM_CODE_POINTER);
+Address RelocInfo::wasm_effect_handler_slice() const {
+  DCHECK(rmode_ == RelocInfo::WASM_EFFECT_HANDLER_SLICE);
   return ReadUnalignedValue<Address>(pc_);
 }
 
-void WritableRelocInfo::set_wasm_code_pointer(Address target) {
-  DCHECK(rmode_ == RelocInfo::WASM_CODE_POINTER);
+void WritableRelocInfo::set_wasm_effect_handler_slice(Address target) {
+  DCHECK(rmode_ == RelocInfo::WASM_EFFECT_HANDLER_SLICE);
   jit_allocation_.WriteUnalignedValue(pc_, target);
 }
 

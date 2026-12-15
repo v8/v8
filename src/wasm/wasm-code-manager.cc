@@ -403,9 +403,17 @@ void WasmCode::Validate() const {
       case RelocInfo::EXTERNAL_REFERENCE:
       case RelocInfo::CONST_POOL:
       case RelocInfo::VENEER_POOL:
-      case RelocInfo::WASM_CODE_POINTER:
         // These are OK to appear.
         break;
+      case RelocInfo::WASM_EFFECT_HANDLER_SLICE: {
+        Address slice_ptr = it.rinfo()->wasm_effect_handler_slice();
+        Address start = reinterpret_cast<Address>(effect_handlers().begin());
+        Address end = reinterpret_cast<Address>(effect_handlers().end());
+        DCHECK_GE(slice_ptr, start);
+        DCHECK_LT(slice_ptr, end);
+        DCHECK_EQ((slice_ptr - start) % sizeof(EffectHandlerEntry), 0);
+        break;
+      }
       default:
         FATAL("Unexpected mode: %d", mode);
     }
@@ -1113,18 +1121,17 @@ void NativeModule::LogWasmCodes(Isolate* isolate, DirectHandle<Script> script) {
   }
 }
 
-void NativeModule::ApplyRelocations(WritableJitAllocation& jit_allocation,
-                                    base::Vector<uint8_t> dst_code_bytes,
-                                    base::Vector<const uint8_t> reloc_info,
-                                    const CodeDesc& desc,
-                                    const JumpTablesRef& jump_tables,
-                                    WasmCode* reserved_code) const {
+void NativeModule::ApplyRelocations(
+    WritableJitAllocation& jit_allocation, base::Vector<uint8_t> dst_code_bytes,
+    base::Vector<const uint8_t> reloc_info, const CodeDesc& desc,
+    const JumpTablesRef& jump_tables,
+    base::Vector<const EffectHandlerEntry> effect_handlers) const {
   intptr_t delta = dst_code_bytes.begin() - desc.buffer;
   int mode_mask =
       RelocInfo::kApplyMask | RelocInfo::ModeMask(RelocInfo::WASM_CALL) |
       RelocInfo::ModeMask(RelocInfo::WASM_STUB_CALL) |
       RelocInfo::ModeMask(RelocInfo::WASM_CODE_POINTER_TABLE_ENTRY) |
-      RelocInfo::ModeMask(RelocInfo::WASM_CODE_POINTER);
+      RelocInfo::ModeMask(RelocInfo::WASM_EFFECT_HANDLER_SLICE);
   Address code_start = reinterpret_cast<Address>(dst_code_bytes.begin());
   Address constant_pool_start = code_start + desc.constant_pool_offset;
 
@@ -1148,9 +1155,11 @@ void NativeModule::ApplyRelocations(WritableJitAllocation& jit_allocation,
           it.rinfo()->wasm_code_pointer_table_entry().value();
       WasmCodePointer target = GetCodePointerHandle(function_index);
       it.rinfo()->set_wasm_code_pointer_table_entry(target, SKIP_ICACHE_FLUSH);
-    } else if (RelocInfo::IsWasmCodePointer(mode)) {
-      it.rinfo()->set_wasm_code_pointer(
-          reinterpret_cast<Address>(reserved_code));
+    } else if (RelocInfo::IsWasmEffectHandlerSlice(mode)) {
+      size_t entry_index = it.rinfo()->wasm_effect_handler_slice();
+      CHECK_LT(entry_index, effect_handlers.size());
+      it.rinfo()->set_wasm_effect_handler_slice(
+          reinterpret_cast<Address>(effect_handlers.begin() + entry_index));
     } else {
       it.rinfo()->apply(delta);
     }
@@ -1321,9 +1330,37 @@ std::unique_ptr<WasmCode> NativeModule::AddCodeWithCodeSpace(
   const int jump_table_info_offset = desc.jump_table_info_offset;
   const int instr_size = desc.instr_size;
 
-  // Reserve memory for WasmCode. We need the pointer for the reloc info.
-  WasmCode* reserved_code =
-      static_cast<WasmCode*>(operator new(sizeof(WasmCode)));
+  // Liftoff code will not be relocated or serialized, thus do not store any
+  // relocation information.
+  base::Vector<const uint8_t> stored_reloc_info =
+      result.result_tier == ExecutionTier::kLiftoff
+          ? base::Vector<const uint8_t>{}
+          : reloc_info;
+
+  std::unique_ptr<WasmCode> unique_code{
+      new WasmCode{this,
+                   result.func_index,
+                   dst_code_bytes,
+                   static_cast<int>(result.frame_slot_count),
+                   static_cast<int>(result.ool_spill_count),
+                   result.tagged_parameter_slots,
+                   safepoint_table_offset,
+                   handler_table_offset,
+                   constant_pool_offset,
+                   code_comments_offset,
+                   jump_table_info_offset,
+                   instr_size,
+                   result.trapping_instructions_data.as_span(),
+                   stored_reloc_info,
+                   result.source_positions.as_span(),
+                   result.inlining_positions.as_span(),
+                   result.deopt_data.as_span(),
+                   GetCodeKind(result),
+                   result.result_tier,
+                   result.for_debugging,
+                   signature_hash,
+                   result.effect_handlers.as_span(),
+                   result.frame_has_feedback_slot}};
 
   {
     Address code_addr = reinterpret_cast<Address>(dst_code_bytes.begin());
@@ -1338,40 +1375,11 @@ std::unique_ptr<WasmCode> NativeModule::AddCodeWithCodeSpace(
     jit_allocation.CopyCode(0, desc.buffer, desc.instr_size);
 
     ApplyRelocations(jit_allocation, dst_code_bytes, reloc_info, desc,
-                     jump_tables, reserved_code);
+                     jump_tables, unique_code->effect_handlers());
   }
 
   // Flush the i-cache after relocation.
   FlushInstructionCache(dst_code_bytes.begin(), dst_code_bytes.size());
-
-  // Liftoff code will not be relocated or serialized, thus do not store any
-  // relocation information.
-  if (result.result_tier == ExecutionTier::kLiftoff) reloc_info = {};
-
-  std::unique_ptr<WasmCode> unique_code{
-      new (reserved_code) WasmCode{this,
-                                   result.func_index,
-                                   dst_code_bytes,
-                                   static_cast<int>(result.frame_slot_count),
-                                   static_cast<int>(result.ool_spill_count),
-                                   result.tagged_parameter_slots,
-                                   safepoint_table_offset,
-                                   handler_table_offset,
-                                   constant_pool_offset,
-                                   code_comments_offset,
-                                   jump_table_info_offset,
-                                   instr_size,
-                                   result.trapping_instructions_data.as_span(),
-                                   reloc_info,
-                                   result.source_positions.as_span(),
-                                   result.inlining_positions.as_span(),
-                                   result.deopt_data.as_span(),
-                                   GetCodeKind(result),
-                                   result.result_tier,
-                                   result.for_debugging,
-                                   signature_hash,
-                                   result.effect_handlers.as_span(),
-                                   result.frame_has_feedback_slot}};
 
   unique_code->MaybePrint();
   unique_code->Validate();
@@ -1459,12 +1467,15 @@ WasmCode* NativeModule::PublishCodeLocked(std::unique_ptr<WasmCode> owned_code,
   }
 
   WasmCode* code = owned_code.get();
-  // Establish a release-acquire relationship with find_wasmfx_handler_stack.
-  // Although hardware synchronization is guaranteed transitively via the
-  // instruction cache flushing barriers (or x64 TSO) when publishing JIT code,
-  // C++ compilers and TSan do not understand this JIT-to-C++ data flow and
-  // report a false positive data race.
-  TSAN_RELEASE(code);
+  if (!code->effect_handlers().empty()) {
+    // Establish a release-acquire relationship with find_wasmfx_handler_stack
+    // (which acquires target_trusted_data->native_module()). Although hardware
+    // synchronization is guaranteed transitively via the instruction cache
+    // flushing barriers (or x64 TSO) when publishing JIT code, C++ compilers
+    // and TSan do not understand this JIT-to-C++ data flow and report a false
+    // positive data race.
+    TSAN_RELEASE(this);
+  }
   new_owned_code_.emplace_back(std::move(owned_code));
   DCHECK_NULL(owned_code);
 

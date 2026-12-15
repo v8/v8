@@ -879,14 +879,33 @@ constexpr auto WasmToJSWrapperDescriptor::return_double_registers() {
 
 #if V8_ENABLE_WEBASSEMBLY
 constexpr auto WasmFXResumeDescriptor::registers() {
-  return RegisterArray(wasm::kGpParamRegisters[0], wasm::kGpParamRegisters[1]);
+  return RegisterArray(wasm::kGpParamRegisters[0], wasm::kGpParamRegisters[1],
+                       wasm::kGpParamRegisters[2]);
 }
 constexpr auto WasmFXResumeThrowDescriptor::registers() {
+#if defined(V8_TARGET_ARCH_IA32)
   return RegisterArray(wasm::kGpParamRegisters[0], wasm::kGpParamRegisters[1],
-                       wasm::kGpParamRegisters[2], wasm::kGpParamRegisters[3]);
+                       wasm::kGpParamRegisters[2], wasm::kGpParamRegisters[3],
+                       edi);
+#elif defined(V8_TARGET_ARCH_ARM)
+  // Use r5 instead of r4 because Generate_WasmFXResumeThrow uses r4 as scratch
+  // before passing effect_handlers to SwitchStacks.
+  return RegisterArray(wasm::kGpParamRegisters[0], wasm::kGpParamRegisters[1],
+                       wasm::kGpParamRegisters[2], wasm::kGpParamRegisters[3],
+                       r5);
+#elif defined(V8_TARGET_ARCH_S390X)
+  return RegisterArray(wasm::kGpParamRegisters[0], wasm::kGpParamRegisters[1],
+                       wasm::kGpParamRegisters[2], wasm::kGpParamRegisters[3],
+                       r7);
+#else
+  return RegisterArray(wasm::kGpParamRegisters[0], wasm::kGpParamRegisters[1],
+                       wasm::kGpParamRegisters[2], wasm::kGpParamRegisters[3],
+                       wasm::kGpParamRegisters[4]);
+#endif
 }
 constexpr auto WasmFXResumeThrowRefDescriptor::registers() {
-  return RegisterArray(wasm::kGpParamRegisters[0], wasm::kGpParamRegisters[1]);
+  return RegisterArray(wasm::kGpParamRegisters[0], wasm::kGpParamRegisters[1],
+                       wasm::kGpParamRegisters[2]);
 }
 constexpr auto WasmFXSuspendDescriptor::registers() {
   // Reg 0 is the context register.

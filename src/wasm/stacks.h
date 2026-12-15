@@ -29,7 +29,7 @@ class ThreadLocalTop;
 namespace v8::internal::wasm {
 
 class StackMemory;
-class WasmCode;
+struct EffectHandlerEntry;
 
 struct JumpBuffer {
   Address sp;
@@ -263,11 +263,10 @@ class V8_EXPORT_PRIVATE StackMemory
   }
   CanonicalTypeIndex signature_id() { return signature_id_; }
   void set_signature_id(CanonicalTypeIndex id) { signature_id_ = id; }
-  constexpr static uint32_t wasm_code_offset() {
-    return OFFSET_OF(StackMemory, wasm_code_);
+  const EffectHandlerEntry* effect_handlers() const { return effect_handlers_; }
+  void set_effect_handlers(const EffectHandlerEntry* handlers) {
+    effect_handlers_ = handlers;
   }
-  WasmCode* wasm_code() const { return wasm_code_; }
-  void set_wasm_code(WasmCode* code) { wasm_code_ = code; }
   constexpr static uint32_t arg_buffer_offset() {
     return OFFSET_OF(StackMemory, arg_buffer_);
   }
@@ -311,6 +310,26 @@ class V8_EXPORT_PRIVATE StackMemory
   size_t size_;
   bool owned_;
   JumpBuffer jmpbuf_;
+  // Effect handler slice of the {resume*} site that switched out of this stack
+  // (pointing into that site's WasmCode::meta_data_), or nullptr if the site
+  // has no handlers. Placed next to {jmpbuf_} for cache locality on switch and
+  // suspend lookups.
+  //
+  // Only non-null while this stack is {Inactive} with either a WASM frame
+  // directly on top (x64 inlined resume) or a WASM_STACK_EXIT frame on top
+  // (out-of-line resume / resume_throw / resume_throw_ref): set in
+  // {wasm::resume_wasmfx_stack} from the slice argument passed by the resume
+  // site, and cleared on every {Inactive -> Active} transition in
+  // {wasm::SwitchStacks} (return, suspend-to, cross-stack exception unwind) as
+  // well as in {StackMemory::Reset()}. {switch} keeps it on purpose, since the
+  // prompt's top frame stays in place.
+  // Because the slice belongs to that WASM frame (top frame on x64 inlined
+  // resume, or immediate caller of WASM_STACK_EXIT):
+  //  - the handler PC is "return PC of that frame + handler_delta";
+  //  - that frame keeps the owning WasmCode alive via
+  //    WasmEngine::ReportLiveCodeFromStackForGC, so no reference is held here.
+  // See docs/wasm/stack-switching.md for the full sandbox safety invariants.
+  const EffectHandlerEntry* effect_handlers_ = nullptr;
   // Stable ID.
   int id_;
   // Index of this stack in the global Isolate::wasm_stacks() vector. This
@@ -340,14 +359,6 @@ class V8_EXPORT_PRIVATE StackMemory
   // continuation objects are corrupted inside the sandbox. Continuations are
   // not castable so the canonical signature index must match exactly.
   CanonicalTypeIndex signature_id_{kInvalidCanonicalIndex};
-  // Pointer to the WasmCode that executed the resume instruction that switched
-  // out of this stack. Used to quickly find the effect handler table during
-  // suspend.
-  // The GC keeps this code alive via the stack's top Wasm frame, so we don't
-  // need to track it explicitly here.
-  // The pointer is cleared when we return/suspend back to this stack to avoid
-  // keeping a dangling pointer if the frame is popped.
-  WasmCode* wasm_code_ = nullptr;
 
   // Generational state for optimizing minor GC root iteration on suspended
   // stacks.

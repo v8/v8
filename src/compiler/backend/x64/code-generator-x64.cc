@@ -1965,8 +1965,10 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
                 CallDescriptor::kNeedsFrameState));
             Register target_stack = i.InputRegister(1);
             Register arg_buffer = i.InputRegister(2);
+            Register effect_handlers = i.InputRegister(3);
             DCHECK_EQ(target_stack, rbx);
             DCHECK_EQ(arg_buffer, r15);
+            DCHECK_EQ(effect_handlers, r9);
             static_assert(!AreAliased(rbx, r15, kCArgRegs[0], kCArgRegs[1],
                                       kCArgRegs[2], kCArgRegs[3],
                                       kScratchRegister, rax, rsp, rbp));
@@ -1976,20 +1978,31 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
             // so resume_wasmfx_stack records the exact Wasm frame SP in
             // from->jmpbuf().
             __ movq(kCArgRegs[2], rsp);
-            __ PrepareCallCFunction(5);
+            __ PrepareCallCFunction(6);
             __ Move(kCArgRegs[0], ExternalReference::isolate_address());
             __ movq(kCArgRegs[1], target_stack);
             // kCArgRegs[2] already holds the original rsp.
-            __ movq(kCArgRegs[3], rbp);
 #ifdef V8_TARGET_OS_WIN
+            // r9 == kCArgRegs[3] on Win64, so store effect_handlers before
+            // loading rbp into kCArgRegs[3].
+            static_assert(kCArgRegs[3] == r9);
+            __ movq(MemOperand(rsp, 5 * kSystemPointerSize), effect_handlers);
+            __ movq(kCArgRegs[3], rbp);
             __ leaq(kScratchRegister, MemOperand(&return_label, 0));
             __ movq(MemOperand(rsp, 4 * kSystemPointerSize), kScratchRegister);
 #else
+            __ movq(kCArgRegs[3], rbp);
             __ leaq(kCArgRegs[4], MemOperand(&return_label, 0));
+            // effect_handlers is already in r9 == kCArgRegs[5].
+            USE(effect_handlers);
+            static_assert(kCArgRegs[5] == r9);
+            static_assert(!AreAliased(r9, kCArgRegs[0], kCArgRegs[1],
+                                      kCArgRegs[2], kCArgRegs[3], kCArgRegs[4],
+                                      kScratchRegister));
 #endif
             // resume_wasmfx_stack has DisallowGarbageCollection and cannot
             // throw, so skip writing kFastCCallCaller{PC,FP}.
-            __ CallCFunction(ExternalReference::wasm_resume_wasmfx_stack(), 5,
+            __ CallCFunction(ExternalReference::wasm_resume_wasmfx_stack(), 6,
                              SetIsolateDataSlots::kNo);
 
             // Forward target_stack and arg_buffer in the registers expected by

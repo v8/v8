@@ -3106,7 +3106,7 @@ void LoadTargetJumpBuffer(MacroAssembler* masm, Register target_stack,
 
 // Updates the stack limit and central stack info, and validates the switch.
 void SwitchStacks(MacroAssembler* masm, ExternalReference fn,
-                  Register old_stack, Label* saved_pc, Register maybe_suspender,
+                  Register old_stack, Label* saved_pc, Register maybe_extra_arg,
                   const std::initializer_list<Register> keep) {
   for (auto reg : keep) {
     __ Push(reg);
@@ -3115,11 +3115,12 @@ void SwitchStacks(MacroAssembler* masm, ExternalReference fn,
   {
     bool is_return = fn == ExternalReference::wasm_return_jspi_stack() ||
                      fn == ExternalReference::wasm_return_wasmfx_stack();
-    int num_args = is_return ? 2 : maybe_suspender.is_valid() ? 6 : 5;
+    DCHECK_IMPLIES(is_return, maybe_extra_arg == no_reg);
+    int num_args = is_return ? 2 : maybe_extra_arg.is_valid() ? 6 : 5;
     __ PrepareCallCFunction(num_args);
     FrameScope scope(masm, StackFrame::MANUAL);
-    if (maybe_suspender.is_valid()) {
-      __ str(maybe_suspender, MemOperand(sp, kSystemPointerSize));
+    if (maybe_extra_arg.is_valid()) {
+      __ str(maybe_extra_arg, MemOperand(sp, kSystemPointerSize));
     }
     __ Move(kCArgRegs[1], old_stack);
     if (!is_return) {
@@ -3506,9 +3507,11 @@ void Builtins::Generate_WasmFXResume(MacroAssembler* masm) {
   __ EnterFrame(StackFrame::WASM_STACK_EXIT);
   Register target_stack = WasmFXResumeDescriptor::GetRegisterParameter(0);
   Register arg_buffer = WasmFXResumeDescriptor::GetRegisterParameter(1);
+  Register effect_handlers = WasmFXResumeDescriptor::GetRegisterParameter(2);
   Label return_;
   SwitchStacks(masm, ExternalReference::wasm_resume_wasmfx_stack(),
-               target_stack, &return_, no_reg, {target_stack, arg_buffer});
+               target_stack, &return_, effect_handlers,
+               {target_stack, arg_buffer});
   DCHECK(!AreAliased(r1, arg_buffer, target_stack));
   LoadJumpBuffer(masm, target_stack, true, r1);
   __ Trap();
@@ -3526,6 +3529,8 @@ void Builtins::Generate_WasmFXResumeThrow(MacroAssembler* masm) {
   Register array = WasmFXResumeThrowDescriptor::GetRegisterParameter(2);
   Register trusted_instance_data =
       WasmFXResumeThrowDescriptor::GetRegisterParameter(3);
+  Register effect_handlers =
+      WasmFXResumeThrowDescriptor::GetRegisterParameter(4);
   // If the target stack is in a suspended state, switch to it and throw the
   // exception from there.
   // If the stack has not been started yet, switching to it is invalid as it
@@ -3541,7 +3546,7 @@ void Builtins::Generate_WasmFXResumeThrow(MacroAssembler* masm) {
   __ b(eq, &retire_and_throw);
   Label return_;
   SwitchStacks(masm, ExternalReference::wasm_resume_wasmfx_stack(),
-               target_stack, &return_, no_reg,
+               target_stack, &return_, effect_handlers,
                {target_stack, tag, array, trusted_instance_data});
   // Switch to the target stack without restoring the PC.
   LoadJumpBuffer(masm, target_stack, false, r5);
@@ -3579,6 +3584,8 @@ void Builtins::Generate_WasmFXResumeThrowRef(MacroAssembler* masm) {
   Register target_stack =
       WasmFXResumeThrowRefDescriptor::GetRegisterParameter(0);
   Register exnref = WasmFXResumeThrowRefDescriptor::GetRegisterParameter(1);
+  Register effect_handlers =
+      WasmFXResumeThrowRefDescriptor::GetRegisterParameter(2);
   // If the target stack is in a suspended state, switch to it and throw the
   // exception from there.
   // If the stack has not been started yet, switching to it is invalid as it
@@ -3593,7 +3600,7 @@ void Builtins::Generate_WasmFXResumeThrowRef(MacroAssembler* masm) {
   __ b(eq, &retire_and_throw);
   Label return_;
   SwitchStacks(masm, ExternalReference::wasm_resume_wasmfx_stack(),
-               target_stack, &return_, no_reg, {target_stack, exnref});
+               target_stack, &return_, effect_handlers, {target_stack, exnref});
   // Switch to the target stack without restoring the PC.
   LoadJumpBuffer(masm, target_stack, false, r5);
   __ Push(exnref);

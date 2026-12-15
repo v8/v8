@@ -456,3 +456,58 @@ instance = builder.instantiate( {m: {
   instance.exports.call_next_as_cont();
   assertPromiseResult(promise);
 })();
+
+// Verify that handled resume sites preserve distinct source positions even
+// though InstructionSelector emits a leading kArchNop for the slice constant.
+(function TestHandledResumeSourcePositions() {
+  print(arguments.callee.name);
+  let b = new WasmModuleBuilder();
+  let sig_v_v = b.addType(kSig_v_v);
+  let cont_idx = b.addCont(sig_v_v);
+  let tag = b.addTag(kSig_v_v);
+  let trap =
+      b.addFunction('trap', sig_v_v).addBody([kExprUnreachable]).exportFunc();
+  let resume_branch = [
+    kExprBlock, kWasmRef, cont_idx,
+      kExprLocalGet, 1,
+      kExprResume, cont_idx, 1, kOnSuspend, tag, 0,
+      kExprReturn,
+    kExprEnd,
+    kExprDrop,
+  ];
+  b.addFunction('run', kSig_v_i)
+      .addLocals(wasmRefNullType(cont_idx), 1)
+      .addBody([
+        kExprRefFunc, trap.index,
+        kExprContNew, cont_idx,
+        kExprLocalSet, 1,
+        kExprLocalGet, 0,
+        kExprIf, kWasmVoid, ...resume_branch,
+        kExprElse, ...resume_branch,
+        kExprEnd,
+      ])
+      .exportFunc();
+
+  let instance = b.instantiate();
+  let prev = Error.prepareStackTrace;
+  Error.prepareStackTrace = (error, frames) => frames;
+  try {
+    function getCallerPos(branch) {
+      try {
+        instance.exports.run(branch);
+        assertUnreachable();
+      } catch (e) {
+        assertInstanceof(e, WebAssembly.RuntimeError);
+        assertEquals('trap', e.stack[0].getFunctionName());
+        assertEquals('run', e.stack[1].getFunctionName());
+        return e.stack[1].getPosition();
+      }
+    }
+    let pos0 = getCallerPos(0);
+    let pos1 = getCallerPos(1);
+    assertNotEquals(pos0, pos1);
+    assertTrue(pos0 > pos1);
+  } finally {
+    Error.prepareStackTrace = prev;
+  }
+})();

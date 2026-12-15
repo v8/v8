@@ -1272,15 +1272,17 @@ CodeGenerator::GenerateWasmEffectHandlers() {
           effect_handlers_.size());
   for (size_t i = 0; i < effect_handlers_.size(); ++i) {
     const EffectHandlerInfo& info = effect_handlers_[i];
-    DCHECK_GE(info.pc_offset, 0);
-    uint32_t handler_offset = 0;
+    // Verify every slot reserved by InstructionSelector was populated.
+    CHECK_GE(info.pc_offset, 0);
+    int32_t handler_delta = 0;
     if (!info.tag_and_kind.is_switch()) {
       DCHECK(info.handler->is_bound());
       DCHECK_GE(info.handler->pos(), 0);
-      handler_offset = static_cast<uint32_t>(info.handler->pos());
+      int64_t delta = static_cast<int64_t>(info.handler->pos()) -
+                      static_cast<int64_t>(info.pc_offset);
+      handler_delta = base::checked_cast<int32_t>(delta);
     }
-    entries[i] = {static_cast<uint32_t>(info.pc_offset), info.tag_and_kind,
-                  handler_offset, info.sig};
+    entries[i] = {info.tag_and_kind, handler_delta, info.cont_sig};
   }
   return entries;
 }
@@ -1306,26 +1308,44 @@ void CodeGenerator::RecordCallPosition(Instruction* instr) {
   int index = static_cast<int>(instr->InputCount()) - 1;
 #if V8_ENABLE_WEBASSEMBLY
   if (instr->HasCallDescriptorFlag(CallDescriptor::kHasEffectHandler)) {
+    uint32_t entry_index =
+        static_cast<uint32_t>(i.ToConstant(instr->InputAt(index--)).ToInt32());
     int num_handlers = i.ToConstant(instr->InputAt(index)).ToInt32();
+    // A zero-entry slice would silently point at the next site's entries.
+    CHECK_GT(num_handlers, 0);
+    size_t slice_end = size_t{entry_index} + num_handlers;
+    if (slice_end > effect_handlers_.size()) {
+      effect_handlers_.resize(slice_end);
+    }
+    // {handler_delta} is computed relative to pc_offset_for_safepoint(), which
+    // matches the call's return address on every architecture (including
+    // x64/ia32's push+jmp for BypassesReturnAddressPrediction builtins and the
+    // recorded safepoint PC on PPC/RISC-V/MIPS64/LoongArch).
+    int call_return_pc_offset = masm()->pc_offset_for_safepoint();
     // Start from the first handler, order matters.
-    for (int handler_idx = index - 3 * num_handlers; handler_idx < index;
-         handler_idx += 3) {
+    constexpr int kInputsPerHandler = 3;
+    size_t out_idx = entry_index;
+    for (int handler_idx = index - kInputsPerHandler * num_handlers;
+         handler_idx < index; handler_idx += kInputsPerHandler, ++out_idx) {
+      CHECK_EQ(effect_handlers_[out_idx].pc_offset, -1);
       wasm::EffectHandlerTagIndex tag_index = wasm::EffectHandlerTagIndex(
           i.ToConstant(instr->InputAt(handler_idx + 2)).ToInt32());
-
+      if (handler_idx + kInputsPerHandler >= index) {
+        tag_index.set_is_last(true);
+      }
+      Label* handler_label = nullptr;
+      wasm::CanonicalTypeIndex cont_sig = wasm::CanonicalTypeIndex::Invalid();
       if (!tag_index.is_switch()) {
-        wasm::CanonicalTypeIndex sig{static_cast<uint32_t>(
+        cont_sig = wasm::CanonicalTypeIndex{static_cast<uint32_t>(
             i.ToConstant(instr->InputAt(handler_idx + 1)).ToInt32())};
         RpoNumber handler_rpo =
             i.ToConstant(instr->InputAt(handler_idx)).ToRpoNumber();
-        effect_handlers_.emplace_back(tag_index, GetLabel(handler_rpo),
-                                      masm()->pc_offset(), sig);
-      } else {
-        effect_handlers_.emplace_back(tag_index, nullptr, masm()->pc_offset(),
-                                      wasm::CanonicalTypeIndex::Invalid());
+        handler_label = GetLabel(handler_rpo);
       }
+      effect_handlers_[out_idx] = {handler_label, tag_index,
+                                   call_return_pc_offset, cont_sig};
     }
-    index = index - 3 * num_handlers - 1;
+    index = index - kInputsPerHandler * num_handlers - 1;
   }
 #endif
   if (instr->HasCallDescriptorFlag(CallDescriptor::kHasExceptionHandler)) {

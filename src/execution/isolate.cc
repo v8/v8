@@ -3011,6 +3011,9 @@ Tagged<Object> Isolate::UnwindAndFindHandler() {
         isolate_data_.set_active_stack(active_stack);
         isolate_data()->set_active_suspender(suspender);
       }
+      // Every Active stack (including after unwinding or unstarted
+      // resume_throw*) has no active effect handler slice.
+      DCHECK_NULL(active_stack->effect_handlers());
     }
     // The unwinder is running on the central stack. If the target frame is in a
     // secondary stack, update the central stack flags and the stack limit.

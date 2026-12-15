@@ -32,6 +32,7 @@
 #include "src/wasm/effect-handler.h"
 #include "src/wasm/stacks-inl.h"
 #include "src/wasm/wasm-code-manager.h"
+#include "src/wasm/wasm-engine-globals.h"
 #include "src/wasm/wasm-objects-inl.h"
 
 namespace v8::internal::wasm {
@@ -1096,7 +1097,8 @@ void resume_jspi_stack(Isolate* isolate, wasm::StackMemory* to, Address sp,
 }
 
 void resume_wasmfx_stack(Isolate* isolate, wasm::StackMemory* to, Address sp,
-                         Address fp, Address pc) {
+                         Address fp, Address pc,
+                         const wasm::EffectHandlerEntry* effect_handlers) {
   DisallowGarbageCollection no_gc;
   wasm::StackMemory* from = isolate->isolate_data()->active_stack();
   to->set_current_continuation({});
@@ -1106,16 +1108,33 @@ void resume_wasmfx_stack(Isolate* isolate, wasm::StackMemory* to, Address sp,
     PrintF("Switch from stack %d to %d (resume)\n", from->id(), to->id());
   }
   ResumeStack(isolate, from, to, sp, fp, pc);
+  from->set_effect_handlers(effect_handlers);
 }
 
 namespace {
+#ifdef DEBUG
+void VerifyEffectHandlerSlice(Address target_pc,
+                              const wasm::EffectHandlerEntry* e) {
+  // The slice must belong to the WasmCode containing the resume call's return
+  // address; otherwise {target_pc + handler_delta} and {entry_tag_index} would
+  // be mismatched.
+  wasm::WasmCodeRefScope code_ref_scope;
+  wasm::WasmCode* code = wasm::GetWasmCodeManager()->LookupCode(target_pc);
+  DCHECK_LE(code->effect_handlers().begin(), e);
+  DCHECK_LT(e, code->effect_handlers().end());
+  if (!e->tag_and_kind.is_switch()) {
+    DCHECK(code->contains(target_pc + static_cast<intptr_t>(e->handler_delta)));
+  }
+}
+#endif
+
 struct HandlerStackResult {
   // The ancestor stack owning the matching effect handler (null if unhandled).
   wasm::StackMemory* handler = nullptr;
   // Direct child of {handler} along the active stack chain (tail to detach).
   wasm::StackMemory* handler_child = nullptr;
   // Expected continuation signature for suspend handlers (Invalid for switch).
-  CanonicalTypeIndex sig = CanonicalTypeIndex::Invalid();
+  CanonicalTypeIndex cont_sig = CanonicalTypeIndex::Invalid();
 };
 
 HandlerStackResult find_wasmfx_handler_stack(wasm::StackMemory* from,
@@ -1140,63 +1159,63 @@ HandlerStackResult find_wasmfx_handler_stack(wasm::StackMemory* from,
   // Unlike exception handling, we don't need to look at each frame. Only the
   // top frame of each stack can have an effect handler.
   while (true) {
-    // The top frame of an inactive WasmFX parent stack is either a WASM frame
-    // directly (for inlined resume) or a WASM_STACK_EXIT builtin frame (for
-    // out-of-line resume / resume_throw / resume_throw_ref).
+    DCHECK_EQ(to->jmpbuf()->state, wasm::JumpBuffer::Inactive);
     Address top_fp = to->jmpbuf()->fp;
-    StackFrame::Type type = StackFrame::MarkerToType(base::Memory<intptr_t>(
-        top_fp + CommonFrameConstants::kContextOrFrameTypeOffset));
-    Address target_pc, target_sp, target_fp;
-    if (type == StackFrame::WASM) {
-      target_pc = to->jmpbuf()->pc;
-      target_sp = to->jmpbuf()->sp;
-      target_fp = top_fp;
-    } else if (type == StackFrame::WASM_STACK_EXIT) {
-      // The caller frame is the WASM frame that contains the handler table.
-      target_pc = StackFrame::ReadPC(reinterpret_cast<Address*>(
-          top_fp + CommonFrameConstants::kCallerPCOffset));
-      target_sp = top_fp + CommonFrameConstants::kCallerSPOffset;
-      target_fp =
-          base::Memory<Address>(top_fp + CommonFrameConstants::kCallerFPOffset);
-      type = StackFrame::MarkerToType(base::Memory<intptr_t>(
-          target_fp + CommonFrameConstants::kContextOrFrameTypeOffset));
-      CHECK_EQ(type, StackFrame::WASM);
-    } else {
+    // Get the per-resume-site effect handler slice (nullptr if 0 handlers).
+    const wasm::EffectHandlerEntry* entry = to->effect_handlers();
+    if (entry == nullptr) {
       // Only a WasmFX or JSPI frame can appear at the top of a stack. If this
       // is a JSPI frame, we are about to suspend past JS frames which is not
       // allowed, stop the search.
-      CHECK_EQ(type, StackFrame::WASM_JSPI);
-      break;
-    }
-
-    // Get the handler table and search for a matching tag.
-    WasmCode* wasm_code = to->wasm_code();
-    DCHECK_NOT_NULL(wasm_code);
-    // Establish a release-acquire relationship with
-    // NativeModule::PublishCodeLocked. Although hardware synchronization is
-    // guaranteed transitively via the instruction cache flushing barriers (or
-    // x64 TSO) when publishing JIT code, C++ compilers and TSan do not
-    // understand this JIT-to-C++ data flow and report a false positive data
-    // race.
-    TSAN_ACQUIRE(wasm_code);
-    base::Vector<const wasm::EffectHandlerEntry> effect_handlers =
-        wasm_code->effect_handlers();
-    if (!effect_handlers.empty()) {
-      Address instruction_start = wasm_code->instruction_start();
-      DCHECK_GE(target_pc, instruction_start);
-      uintptr_t target_pc_offset = target_pc - instruction_start;
-      DCHECK_LE(target_pc_offset, wasm_code->instructions_size());
+      StackFrame::Type top_type =
+          StackFrame::MarkerToType(base::Memory<intptr_t>(
+              top_fp + CommonFrameConstants::kContextOrFrameTypeOffset));
+      if (V8_UNLIKELY(top_type != StackFrame::WASM &&
+                      top_type != StackFrame::WASM_STACK_EXIT)) {
+        CHECK_EQ(top_type, StackFrame::WASM_JSPI);
+        break;
+      }
+    } else {
+      // By Invariant 1 (docs/wasm/stack-switching.md), effect_handlers_ is
+      // non-null only while the top frame is WASM (x64 inlined resume) or
+      // WASM_STACK_EXIT (out-of-line resume*), never WASM_JSPI.
+      intptr_t top_marker = base::Memory<intptr_t>(
+          top_fp + CommonFrameConstants::kContextOrFrameTypeOffset);
+      const bool is_direct_wasm_frame =
+          top_marker == StackFrame::TypeToMarker(StackFrame::WASM);
+      Address target_fp;
+      if (is_direct_wasm_frame) {
+        target_fp = top_fp;
+      } else {
+        DCHECK_EQ(StackFrame::MarkerToType(top_marker),
+                  StackFrame::WASM_STACK_EXIT);
+        // The caller frame is the WASM frame that contains the handler.
+        target_fp = base::Memory<Address>(
+            top_fp + CommonFrameConstants::kCallerFPOffset);
+        DCHECK_EQ(
+            StackFrame::MarkerToType(base::Memory<intptr_t>(
+                target_fp + CommonFrameConstants::kContextOrFrameTypeOffset)),
+            StackFrame::WASM);
+      }
 
       Tagged<Object> trusted_instance_data_obj(base::Memory<Address>(
           target_fp + WasmFrameConstants::kWasmInstanceDataOffset));
       Tagged<WasmTrustedInstanceData> target_trusted_data =
           TrustedCast<WasmTrustedInstanceData>(trusted_instance_data_obj);
+      // Establish a release-acquire relationship with
+      // NativeModule::PublishCodeLocked (which releases {this}).
+      // Although hardware synchronization is guaranteed transitively via the
+      // instruction cache flushing barriers (or x64 TSO) when publishing JIT
+      // code, C++ compilers and TSan do not understand this JIT-to-C++ data
+      // flow and report a false positive data race.
+      TSAN_ACQUIRE(target_trusted_data->native_module());
       const bool same_instance = target_trusted_data == caller_trusted_data;
-      std::optional<Tagged<FixedArray>> tags_table;
-      for (const wasm::EffectHandlerEntry& entry : effect_handlers) {
-        if (entry.pc_offset != target_pc_offset) continue;
-        if (entry.tag_and_kind.is_switch() != is_switch) continue;
-        const uint32_t entry_tag_index = entry.tag_and_kind.index();
+      Tagged<FixedArray> tags_table;
+      bool is_last = false;
+      for (const wasm::EffectHandlerEntry* e = entry; !is_last; ++e) {
+        is_last = e->tag_and_kind.is_last();
+        if (e->tag_and_kind.is_switch() != is_switch) continue;
+        const uint32_t entry_tag_index = e->tag_and_kind.index();
         if (same_instance && entry_tag_index == tag_index) {
           // Fast path: same instance and same tag index trivially imply both
           // identical tag identity and identical canonical tag signature.
@@ -1205,36 +1224,66 @@ HandlerStackResult find_wasmfx_handler_stack(wasm::StackMemory* from,
             wanted_tag = caller_trusted_data->tags_table()->get(
                 static_cast<uint32_t>(tag_index));
           }
-          if (!tags_table.has_value()) {
+          if (tags_table.is_null()) {
             tags_table = target_trusted_data->tags_table();
           }
-          if ((*tags_table)->get(entry_tag_index) != *wanted_tag) continue;
+          if (tags_table->get(entry_tag_index) != *wanted_tag) continue;
           const wasm::WasmModule* caller_module = caller_trusted_data->module();
-          const wasm::WasmModule* target_module =
-              wasm_code->native_module()->module();
-          DCHECK_EQ(target_module, target_trusted_data->module());
+          const wasm::WasmModule* target_module = target_trusted_data->module();
           // Verify that the suspender's and handler's canonical tag signatures
           // match. WasmTagObject::canonical_type_index, WasmTagObject::tag_,
           // and tags_table live in the sandbox and could be corrupted to match
           // a tag identity across conflicting signatures, causing type
-          // confusion or OOB access on the raw off-heap arg_buffer.
+          // confusion or OOB access on the raw off-heap arg_buffer. Both
+          // modules are loaded from trusted-space WasmTrustedInstanceData,
+          // outside the sandbox.
           SBXCHECK_EQ(caller_module->canonical_sig_id(
                           caller_module->tags[tag_index].sig_index),
                       target_module->canonical_sig_id(
                           target_module->tags[entry_tag_index].sig_index));
         }
         if (!is_switch) {
-          to->jmpbuf()->pc = instruction_start + entry.handler_offset;
-          to->jmpbuf()->sp = target_sp;
-          to->jmpbuf()->fp = target_fp;
+          // {target_pc} is the return address of the resume* site that owns {e}
+          // (authenticated by ReadPC under CFI for out-of-line WASM_STACK_EXIT
+          // frames); {handler_delta} is compile-time metadata relative to
+          // exactly that address (pc_offset_for_safepoint()).
+          if (is_direct_wasm_frame) {
+            Address target_pc = to->jmpbuf()->pc;
+#ifdef DEBUG
+            VerifyEffectHandlerSlice(target_pc, e);
+#endif
+            to->jmpbuf()->pc =
+                target_pc + static_cast<intptr_t>(e->handler_delta);
+          } else {
+            Address target_pc = StackFrame::ReadPC(reinterpret_cast<Address*>(
+                top_fp + CommonFrameConstants::kCallerPCOffset));
+#ifdef DEBUG
+            VerifyEffectHandlerSlice(target_pc, e);
+#endif
+            Address target_sp = top_fp + CommonFrameConstants::kCallerSPOffset;
+            to->jmpbuf()->pc =
+                target_pc + static_cast<intptr_t>(e->handler_delta);
+            to->jmpbuf()->sp = target_sp;
+            to->jmpbuf()->fp = target_fp;
+          }
+        } else {
+          DCHECK(!e->cont_sig.valid());
+#ifdef DEBUG
+          Address target_pc =
+              is_direct_wasm_frame
+                  ? to->jmpbuf()->pc
+                  : StackFrame::ReadPC(reinterpret_cast<Address*>(
+                        top_fp + CommonFrameConstants::kCallerPCOffset));
+          VerifyEffectHandlerSlice(target_pc, e);
+#endif
         }
-        return {to, child, entry.sig};
+        return {to, child, e->cont_sig};
       }
     }
-    if (to->jmpbuf()->is_on_central_stack) {
-      // We are about to skip JS/C++ frames.
-      break;
-    }
+
+    // Suspending past JS/C++ frames is disallowed, so stop after scanning the
+    // central stack.
+    if (to->jmpbuf()->is_on_central_stack) break;
     child = to;
     to = to->jmpbuf()->parent;
   }
@@ -1261,8 +1310,7 @@ Address suspend_wasmfx_stack(Isolate* isolate, Address sp, Address fp,
   DCHECK(from->param_types().empty());
   from->set_arg_buffer(arg_buffer);
   from->set_current_continuation(cont);
-  from->set_signature_id(result.sig);
-  to->set_wasm_code(nullptr);
+  from->set_signature_id(result.cont_sig);
   isolate->isolate_data()->set_wasmfx_arg_buffer(arg_buffer);
 
   if (v8_flags.trace_wasm_stack_switching) {
@@ -1301,6 +1349,9 @@ Address switch_wasmfx_stack(Isolate* isolate, Address sp, Address fp,
   from->set_arg_buffer(arg_buffer);
   from->set_current_continuation(cont);
   from->set_signature_id(CanonicalTypeIndex{sig_index});
+  // {parent}'s top frame (WASM for inlined resume, or WASM_STACK_EXIT) stays in
+  // place and now delimits {target_stack}, so {parent->effect_handlers()} is
+  // intentionally preserved.
   wasm::SwitchStacksForWasmFXSwitch(isolate, from, parent, result.handler_child,
                                     target_stack, sp, fp, pc);
   // Both {from} and {target_stack} are secondary stacks, so Windows TEB bounds
@@ -1329,16 +1380,11 @@ void return_jspi_stack(Isolate* isolate, wasm::StackMemory* to) {
 }
 
 void return_wasmfx_stack(Isolate* isolate, wasm::StackMemory* to) {
-  to->set_wasm_code(nullptr);
   return_stack(isolate, to);
 }
 
 void retire_stack(Isolate* isolate, wasm::StackMemory* stack) {
   isolate->RetireWasmStack(stack);
-}
-
-void wasmfx_set_wasm_code(wasm::StackMemory* stack, WasmCode* code) {
-  stack->set_wasm_code(code);
 }
 
 void cont_bind(Address cont_raw, wasm::StackMemory* stack, int num_args,

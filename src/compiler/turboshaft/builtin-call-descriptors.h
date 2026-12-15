@@ -1885,8 +1885,8 @@ struct BuiltinCallDescriptor {
 
   struct WasmFXResume : public Descriptor<WasmFXResume> {
     static constexpr auto kFunction = Builtin::kWasmFXResume;
-    // Target stack and arg buffer.
-    using arguments_t = std::tuple<V<WordPtr>, V<WordPtr>>;
+    // Target stack, arg buffer, and effect handler slice (or nullptr).
+    using arguments_t = std::tuple<V<WordPtr>, V<WordPtr>, V<WordPtr>>;
     // Return values buffer.
     using results_t = std::tuple<V<WordPtr>>;
 
@@ -1898,9 +1898,10 @@ struct BuiltinCallDescriptor {
 
   struct WasmFXResumeThrow : public Descriptor<WasmFXResumeThrow> {
     static constexpr auto kFunction = Builtin::kWasmFXResumeThrow;
-    // Target stack, tag, exception array and instance.
-    using arguments_t = std::tuple<V<WordPtr>, V<WasmExceptionTag>,
-                                   V<FixedArray>, V<WasmTrustedInstanceData>>;
+    // Target stack, tag, exception array, instance, and effect handler slice.
+    using arguments_t =
+        std::tuple<V<WordPtr>, V<WasmExceptionTag>, V<FixedArray>,
+                   V<WasmTrustedInstanceData>, V<WordPtr>>;
     // Return values buffer.
     using results_t = std::tuple<V<WordPtr>>;
 
@@ -1912,8 +1913,8 @@ struct BuiltinCallDescriptor {
 
   struct WasmFXResumeThrowRef : public Descriptor<WasmFXResumeThrowRef> {
     static constexpr auto kFunction = Builtin::kWasmFXResumeThrowRef;
-    // Target stack, and exnref.
-    using arguments_t = std::tuple<V<WordPtr>, V<Object>>;
+    // Target stack, exnref, and effect handler slice (or nullptr).
+    using arguments_t = std::tuple<V<WordPtr>, V<Object>, V<WordPtr>>;
     // Return values buffer.
     using results_t = std::tuple<V<WordPtr>>;
 

@@ -483,6 +483,10 @@ class V8_EXPORT_PRIVATE WasmCode final {
                        0);
     DCHECK_EQ(effect_handlers_size_ / sizeof(EffectHandlerEntry),
               effect_handlers.size());
+    // Ensure scanning from any valid slice start always terminates inside the
+    // table (also covers deserialized WasmCode).
+    CHECK(effect_handlers.empty() ||
+          effect_handlers.back().tag_and_kind.is_last());
   }
 
   std::unique_ptr<const uint8_t[]> ConcatenateBytes(
@@ -1033,14 +1037,16 @@ class V8_EXPORT_PRIVATE NativeModule final {
                             Address target);
 
   // Apply relocations to newly copied code in {dst_code_bytes}.
-  // {reserved_code} is the pre-allocated memory for the {WasmCode} object,
-  // needed for self-referential WASM_CODE_POINTER relocations. Does not require
+  // {effect_handlers} is the {EffectHandlerEntry} array in
+  // {WasmCode::meta_data_}, needed to resolve and bounds-check
+  // {WASM_EFFECT_HANDLER_SLICE} relocations. Does not require
   // {allocation_mutex_}.
-  void ApplyRelocations(WritableJitAllocation& jit_allocation,
-                        base::Vector<uint8_t> dst_code_bytes,
-                        base::Vector<const uint8_t> reloc_info,
-                        const CodeDesc& desc, const JumpTablesRef& jump_tables,
-                        WasmCode* reserved_code) const;
+  void ApplyRelocations(
+      WritableJitAllocation& jit_allocation,
+      base::Vector<uint8_t> dst_code_bytes,
+      base::Vector<const uint8_t> reloc_info, const CodeDesc& desc,
+      const JumpTablesRef& jump_tables,
+      base::Vector<const EffectHandlerEntry> effect_handlers) const;
 
   // Called by the {WasmCodeAllocator} to register a new code space.
   void AddCodeSpaceLocked(base::AddressRegion);

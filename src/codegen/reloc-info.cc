@@ -389,8 +389,8 @@ const char* RelocInfo::RelocModeName(RelocInfo::Mode rmode) {
       return "wasm canonical signature id";
     case WASM_CODE_POINTER_TABLE_ENTRY:
       return "wasm code pointer table entry";
-    case WASM_CODE_POINTER:
-      return "wasm code pointer";
+    case WASM_EFFECT_HANDLER_SLICE:
+      return "wasm effect handler slice";
     case NUMBER_OF_MODES:
     case PC_JUMP:
       UNREACHABLE();
@@ -536,7 +536,7 @@ void RelocInfo::Verify(Isolate* isolate) {
     case NO_INFO:
     case WASM_CANONICAL_SIG_ID:
     case WASM_CODE_POINTER_TABLE_ENTRY:
-    case WASM_CODE_POINTER:
+    case WASM_EFFECT_HANDLER_SLICE:
       break;
     case NUMBER_OF_MODES:
     case PC_JUMP:

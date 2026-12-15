@@ -4256,21 +4256,6 @@ class TurboshaftGraphBuildingInterface
                 const Value& cont_ref, const ContIndexImmediate& imm) {
     V<WordPtr> stack = CheckContAndGetStack(cont_ref, imm);
 
-    V<WordPtr> active_stack =
-        __ LoadIsolateField<IsolateFieldId::kActiveStack>();
-    V<WordPtr> wasm_code = __ RelocatableWasmCodePointer();
-#if V8_ENABLE_SANDBOX_HARDWARE_SUPPORT
-    // We don't have write access to the stack metadata from generated code, so
-    // perform the write from an external C call.
-    auto csig = FixedSizeSignature<MachineType>::Params(MachineType::Pointer(),
-                                                        MachineType::Pointer());
-    __ CallC(&csig, ExternalReference::wasmfx_set_wasm_code(),
-             {active_stack, wasm_code});
-#else
-    __ StoreOffHeap(active_stack, wasm_code, MemoryRepresentation::UintPtr(),
-                    wasm::StackMemory::wasm_code_offset());
-#endif
-
     base::Vector<compiler::turboshaft::EffectHandler> asm_handlers =
         __ output_graph()
             .graph_zone()
@@ -4297,9 +4282,9 @@ class TurboshaftGraphBuildingInterface
         const ContType* cont_type = decoder->module_->cont_type(ht.ref_index());
         CanonicalTypeIndex sig_index =
             decoder->module_->canonical_type_id(cont_type->contfun_typeindex());
-        asm_handlers[i].sig = sig_index;
+        asm_handlers[i].cont_sig = sig_index;
       } else {
-        asm_handlers[i].sig = CanonicalTypeIndex::Invalid();
+        asm_handlers[i].cont_sig = CanonicalTypeIndex::Invalid();
       }
     }
     return {stack, asm_handlers};
@@ -4337,6 +4322,9 @@ class TurboshaftGraphBuildingInterface
     });
     current_resume_handlers_ = asm_handlers;
     asm_.set_effect_handlers_for_next_call(asm_handlers);
+    // InstructionSelector::VisitCall replaces the placeholder 0 with a
+    // relocatable WASM_EFFECT_HANDLER_SLICE constant when {asm_handlers} is
+    // non-empty.
 #if V8_TARGET_ARCH_X64
     // Keep resume as a regular CallOp targeting Builtin::kWasmFXResume so all
     // Turboshaft passes and InstructionSelector::VisitCall treat it uniformly;
@@ -4349,7 +4337,7 @@ class TurboshaftGraphBuildingInterface
             __ output_graph().graph_zone()),
         compiler::CanThrow{true}, compiler::LazyDeoptOnThrow{false},
         __ output_graph().graph_zone());
-    OpIndex call_args[] = {stack, arg_buffer};
+    OpIndex call_args[] = {stack, arg_buffer, __ IntPtrConstant(0)};
     V<WordPtr> result_buffer =
         V<WordPtr>::Cast(CallAndMaybeCatchException<HandleEffects::kYes>(
             decoder, callee, base::VectorOf(call_args), ts_descriptor,
@@ -4359,7 +4347,8 @@ class TurboshaftGraphBuildingInterface
     V<WordPtr> result_buffer =
         CallBuiltinThroughJumptable<BuiltinCallDescriptor::WasmFXResume,
                                     HandleEffects::kYes>(
-            decoder, {stack, arg_buffer}, CheckForException::kCatchInThisFrame);
+            decoder, {stack, arg_buffer, __ IntPtrConstant(0)},
+            CheckForException::kCatchInThisFrame);
 #endif
     asm_.clear_effect_handlers();
     // Keep the continuation object alive to ensure that the external stack
@@ -4416,7 +4405,8 @@ class TurboshaftGraphBuildingInterface
         CallBuiltinThroughJumptable<BuiltinCallDescriptor::WasmFXResumeThrow,
                                     HandleEffects::kYes>(
             decoder,
-            {stack, tag, array, instance_cache_.trusted_instance_data()},
+            {stack, tag, array, instance_cache_.trusted_instance_data(),
+             __ IntPtrConstant(0)},
             CheckForException::kCatchInThisFrame);
     asm_.clear_effect_handlers();
     // Keep the continuation object alive to ensure that the external stack
@@ -4439,7 +4429,8 @@ class TurboshaftGraphBuildingInterface
     V<WordPtr> result_buffer =
         CallBuiltinThroughJumptable<BuiltinCallDescriptor::WasmFXResumeThrowRef,
                                     HandleEffects::kYes>(
-            decoder, {stack, exn.op}, CheckForException::kCatchInThisFrame);
+            decoder, {stack, exn.op, __ IntPtrConstant(0)},
+            CheckForException::kCatchInThisFrame);
     asm_.clear_effect_handlers();
     // Keep the continuation object alive to ensure that the external stack
     // pointer is not freed prematurely.

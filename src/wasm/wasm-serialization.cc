@@ -515,7 +515,8 @@ void NativeModuleSerializer::WriteCode(
     for (size_t i = 0; i < effect_handlers.size(); ++i) {
       EffectHandlerEntry entry = effect_handlers[i];
       if (!entry.tag_and_kind.is_switch()) {
-        entry.sig.index = CanonicalSigIdToModuleLocalTypeId(entry.sig.index);
+        entry.cont_sig.index =
+            CanonicalSigIdToModuleLocalTypeId(entry.cont_sig.index);
       }
       translated[i] = entry;
     }
@@ -541,7 +542,7 @@ void NativeModuleSerializer::WriteCode(
       RelocInfo::ModeMask(RelocInfo::WASM_STUB_CALL) |
       RelocInfo::ModeMask(RelocInfo::WASM_CANONICAL_SIG_ID) |
       RelocInfo::ModeMask(RelocInfo::WASM_CODE_POINTER_TABLE_ENTRY) |
-      RelocInfo::ModeMask(RelocInfo::WASM_CODE_POINTER) |
+      RelocInfo::ModeMask(RelocInfo::WASM_EFFECT_HANDLER_SLICE) |
       RelocInfo::ModeMask(RelocInfo::EXTERNAL_REFERENCE) |
       RelocInfo::ModeMask(RelocInfo::INTERNAL_REFERENCE) |
       RelocInfo::ModeMask(RelocInfo::INTERNAL_REFERENCE_ENCODED);
@@ -585,8 +586,17 @@ void NativeModuleSerializer::WriteCode(
         iter.rinfo()->set_wasm_code_pointer_table_entry(
             WasmCodePointer{function_index}, SKIP_ICACHE_FLUSH);
       } break;
-      case RelocInfo::WASM_CODE_POINTER: {
-        iter.rinfo()->set_wasm_code_pointer(0);
+      case RelocInfo::WASM_EFFECT_HANDLER_SLICE: {
+        DCHECK(!effect_handlers.empty());
+        Address slice_ptr = orig_iter.rinfo()->wasm_effect_handler_slice();
+        Address table_start =
+            reinterpret_cast<Address>(effect_handlers.begin());
+        DCHECK_GE(slice_ptr, table_start);
+        DCHECK_EQ((slice_ptr - table_start) % sizeof(EffectHandlerEntry), 0);
+        size_t entry_index =
+            (slice_ptr - table_start) / sizeof(EffectHandlerEntry);
+        DCHECK_LT(entry_index, effect_handlers.size());
+        iter.rinfo()->set_wasm_effect_handler_slice(entry_index);
         break;
       }
       case RelocInfo::EXTERNAL_REFERENCE: {
@@ -1037,7 +1047,8 @@ NativeModuleDeserializer::TranslateEffectHandlersToCanonical(
   const WasmModule* module = native_module_->module();
   for (EffectHandlerEntry& entry : result) {
     if (!entry.tag_and_kind.is_switch()) {
-      entry.sig = module->canonical_sig_id(ModuleTypeIndex{entry.sig.index});
+      entry.cont_sig =
+          module->canonical_sig_id(ModuleTypeIndex{entry.cont_sig.index});
     }
   }
   return result;
@@ -1058,7 +1069,7 @@ void NativeModuleDeserializer::CopyAndRelocate(
               RelocInfo::ModeMask(RelocInfo::WASM_STUB_CALL) |
               RelocInfo::ModeMask(RelocInfo::WASM_CANONICAL_SIG_ID) |
               RelocInfo::ModeMask(RelocInfo::WASM_CODE_POINTER_TABLE_ENTRY) |
-              RelocInfo::ModeMask(RelocInfo::WASM_CODE_POINTER) |
+              RelocInfo::ModeMask(RelocInfo::WASM_EFFECT_HANDLER_SLICE) |
               RelocInfo::ModeMask(RelocInfo::EXTERNAL_REFERENCE) |
               RelocInfo::ModeMask(RelocInfo::INTERNAL_REFERENCE) |
               RelocInfo::ModeMask(RelocInfo::INTERNAL_REFERENCE_ENCODED);
@@ -1102,9 +1113,13 @@ void NativeModuleDeserializer::CopyAndRelocate(
         iter.rinfo()->set_wasm_code_pointer_table_entry(target,
                                                         SKIP_ICACHE_FLUSH);
       } break;
-      case RelocInfo::WASM_CODE_POINTER: {
-        iter.rinfo()->set_wasm_code_pointer(
-            reinterpret_cast<Address>(unit.code.get()));
+      case RelocInfo::WASM_EFFECT_HANDLER_SLICE: {
+        base::Vector<const EffectHandlerEntry> effect_handlers =
+            unit.code->effect_handlers();
+        size_t entry_index = iter.rinfo()->wasm_effect_handler_slice();
+        CHECK_LT(entry_index, effect_handlers.size());
+        iter.rinfo()->set_wasm_effect_handler_slice(
+            reinterpret_cast<Address>(effect_handlers.begin() + entry_index));
         break;
       }
       case RelocInfo::EXTERNAL_REFERENCE: {
