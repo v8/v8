@@ -3301,8 +3301,12 @@ Tagged<Object> Isolate::UnwindAndFindHandler() {
         // position of the exception handler. The special builtin below will
         // take care of continuing to dispatch at that position. Also restore
         // the correct context for the handler from the interpreter register.
-        Tagged<Context> context =
-            Cast<Context>(js_frame->ReadInterpreterRegister(context_reg));
+        Tagged<Object> raw_context =
+            js_frame->ReadInterpreterRegister(context_reg);
+        // The context slot of a StandardFrame shares its offset with the frame
+        // type marker of a TypedFrame, so it must never contain a Smi marker.
+        SBXCHECK(IsHeapObject(raw_context));
+        Tagged<Context> context = Cast<Context>(raw_context);
         DCHECK(IsContext(context));
 
         if (frame->is_baseline()) {

@@ -1379,6 +1379,11 @@ void Builtins::Generate_InterpreterEntryTrampoline(
   FrameScope frame_scope(masm, StackFrame::MANUAL);
   __ pushq(rbp);  // Caller's frame pointer.
   __ movq(rbp, rsp);
+#ifdef V8_ENABLE_SANDBOX
+  // Ensure the pushed context has the cage base bits set so an uncaged Smi
+  // cannot forge a StackFrame::Type marker at kContextOffset.
+  __ orq(kContextRegister, kPtrComprCageBaseRegister);
+#endif                                       // V8_ENABLE_SANDBOX
   __ Push(kContextRegister);                 // Callee's context.
   __ Push(kJavaScriptCallTargetRegister);    // Callee's JS function.
   __ Push(kJavaScriptCallArgCountRegister);  // Actual argument count.
@@ -2179,9 +2184,14 @@ void Builtins::Generate_BaselineOutOfLinePrologue(MacroAssembler* masm) {
     ASM_CODE_COMMENT_STRING(masm, "Frame Setup");
     __ EnterFrame(StackFrame::BASELINE);
 
-    __ Push(descriptor.GetRegisterParameter(
-        BaselineOutOfLinePrologueDescriptor::kCalleeContext));  // Callee's
-                                                                // context.
+    Register callee_context = descriptor.GetRegisterParameter(
+        BaselineOutOfLinePrologueDescriptor::kCalleeContext);
+#ifdef V8_ENABLE_SANDBOX
+    // Ensure the pushed context has the cage base bits set so an uncaged Smi
+    // cannot forge a StackFrame::Type marker at kContextOffset.
+    __ orq(callee_context, kPtrComprCageBaseRegister);
+#endif                        // V8_ENABLE_SANDBOX
+    __ Push(callee_context);  // Callee's context.
     Register callee_js_function = descriptor.GetRegisterParameter(
         BaselineOutOfLinePrologueDescriptor::kClosure);
     DCHECK_EQ(callee_js_function, kJavaScriptCallTargetRegister);

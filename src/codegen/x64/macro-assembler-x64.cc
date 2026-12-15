@@ -4945,6 +4945,11 @@ void MacroAssembler::Prologue() {
   pushq(rbp);  // Caller's frame pointer.
   movq(rbp, rsp);
   AssertFpAligned();
+#ifdef V8_ENABLE_SANDBOX
+  // Ensure the pushed context has the cage base bits set so an uncaged Smi
+  // cannot forge a StackFrame::Type marker at kContextOffset.
+  orq(kContextRegister, kPtrComprCageBaseRegister);
+#endif                                    // V8_ENABLE_SANDBOX
   Push(kContextRegister);                 // Callee's context.
   Push(kJSFunctionRegister);              // Callee's JS function.
   Push(kJavaScriptCallArgCountRegister);  // Actual argument count.
