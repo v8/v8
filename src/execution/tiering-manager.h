@@ -35,6 +35,15 @@ class TieringManager {
   // After this request, the next JumpLoop will perform OSR.
   void RequestOsrAtNextOpportunity(Tagged<JSFunction> function);
 
+  // Resets stale osr_urgency (capped to `target_osr_urgency`, typically the
+  // finalized Maglev OSR loop's depth so enclosing unoptimized outer loops can
+  // still OSR into Maglev) and sets the Maglev->TurboFan interrupt budget when
+  // transitioning into Maglev OSR before TurboFan has been requested or
+  // compiled. Returns true if the state was updated (TurboFan OSR should not
+  // start yet).
+  bool TryResetOsrStateForMaglevOsr(Tagged<JSFunction> function,
+                                    int target_osr_urgency = 0);
+
   // For use when a JSFunction is available.
   static int InterruptBudgetFor(
       Isolate* isolate, Tagged<JSFunction> function,

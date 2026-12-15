@@ -32,6 +32,7 @@
 #include "src/execution/frames-inl.h"
 #include "src/execution/isolate-inl.h"
 #include "src/execution/local-isolate.h"
+#include "src/execution/tiering-manager.h"
 #include "src/execution/vm-state-inl.h"
 #include "src/flags/flags.h"
 #include "src/handles/global-handles-inl.h"
@@ -973,7 +974,8 @@ class OptimizedOSRCodeCache : public AllStatic {
 
   static void Insert(Isolate* isolate, Tagged<JSFunction> function,
                      BytecodeOffset osr_offset, Tagged<Code> code,
-                     bool is_function_context_specializing) {
+                     bool is_function_context_specializing,
+                     int* loop_depth_out = nullptr) {
     CHECK(IsOSR(osr_offset));
     const CodeKind kind = code->kind();
     if (!CodeKindIsStoredInOptimizedCodeCache(kind)) return;
@@ -987,6 +989,9 @@ class OptimizedOSRCodeCache : public AllStatic {
     interpreter::BytecodeArrayIterator it(bytecode, osr_offset.ToInt());
     // Bytecode may be different, so make sure we're at a valid OSR entry.
     SBXCHECK(it.CurrentBytecodeIsValidOSREntry());
+    if (loop_depth_out != nullptr) {
+      *loop_depth_out = it.GetImmediateOperand(1);
+    }
     feedback_vector->SetOptimizedOsrCode(isolate, it.GetSlotOperand(2), code);
   }
 };
@@ -1306,8 +1311,16 @@ MaybeHandle<Code> CompileMaglev(Isolate* isolate, Handle<JSFunction> function,
 
   // Remember that the function is currently being processed.
   function->SetTieringInProgress(isolate, true, osr_offset);
-  function->SetInterruptBudget(isolate, BudgetModification::kRaise,
-                               CodeKind::MAGLEV);
+  // For concurrent Maglev OSR, the function is still running in
+  // Ignition/Sparkplug; reset to the active tier's budget so InterruptBudgetFor
+  // selects the Maglev OSR in-progress budget rather than retaining a larger
+  // Maglev->TurboFan budget from an earlier inner-loop OSR.
+  if (IsOSR(osr_offset)) {
+    function->SetInterruptBudget(isolate, BudgetModification::kReset);
+  } else {
+    function->SetInterruptBudget(isolate, BudgetModification::kRaise,
+                                 CodeKind::MAGLEV);
+  }
 
   return {};
 #else   // V8_ENABLE_MAGLEV
@@ -5261,6 +5274,7 @@ void Compiler::FinalizeMaglevCompilationJob(maglev::MaglevCompilationJob* job,
   if (status == CompilationJob::SUCCEEDED) {
     DirectHandle<SharedFunctionInfo> shared(function->shared(), isolate);
     DirectHandle<Code> code = job->code().ToHandleChecked();
+    int osr_loop_depth = 0;
     {
       // Disallow GC until the finalized code is installed so a GC cannot
       // deoptimize and clear it before linking into JSDispatchTable or OSR
@@ -5280,7 +5294,8 @@ void Compiler::FinalizeMaglevCompilationJob(maglev::MaglevCompilationJob* job,
       DCHECK(code->is_maglevved());
       if (IsOSR(osr_offset)) {
         OptimizedOSRCodeCache::Insert(isolate, *function, osr_offset, *code,
-                                      job->specialize_to_function_context());
+                                      job->specialize_to_function_context(),
+                                      &osr_loop_depth);
       } else if (!job->specialize_to_function_context()) {
         shared->set_function_context_independent_compiled(true);
       }
@@ -5298,6 +5313,16 @@ void Compiler::FinalizeMaglevCompilationJob(maglev::MaglevCompilationJob* job,
         isolate, function, job->is_osr(), job->prepare_in_ms(),
         job->execute_in_ms(), job->finalize_in_ms());
     function->SetTieringInProgress(isolate, false, osr_offset);
+    if (IsOSR(osr_offset)) {
+      // Maglev OSR code is now cached (MaybeHasMaglevOsrCodeBit is set, so
+      // Ignition/Sparkplug will still enter it regardless of osr_urgency).
+      // Reset osr_urgency to the finalized loop's depth (0 for outermost loops)
+      // and give Maglev OSR a TurboFan budget: this keeps the finalized loop
+      // from prematurely triggering TurboFan OSR while still allowing an
+      // enclosing unoptimized outer loop to OSR into Maglev promptly.
+      isolate->tiering_manager()->TryResetOsrStateForMaglevOsr(*function,
+                                                               osr_loop_depth);
+    }
   } else {
     AbortMaglevCompilationJob(isolate, function, osr_offset,
                               job->bailout_reason_);

@@ -13,6 +13,7 @@
 #include "src/execution/arguments-inl.h"
 #include "src/execution/frames-inl.h"
 #include "src/execution/isolate-inl.h"
+#include "src/execution/tiering-manager.h"
 #include "src/interpreter/bytecode-flags-and-tokens.h"
 #include "src/objects/abstract-code-inl.h"
 #include "src/objects/js-array-buffer-inl.h"
@@ -802,10 +803,23 @@ Tagged<Object> CompileOptimizedOSRFromMaglev(Isolate* isolate,
     return Smi::zero();
   }
 
+  if (V8_UNLIKELY(!function->has_feedback_vector())) {
+    return Smi::zero();
+  }
+
   if (V8_UNLIKELY(isolate->EfficiencyModeEnabled() ||
                   isolate->BatterySaverModeEnabled())) {
     function->feedback_vector()->reset_osr_urgency();
     function->SetInterruptBudget(isolate, BudgetModification::kRaise);
+    return Smi::zero();
+  }
+
+  // Maglev OSR frames can enter with a stale non-zero osr_urgency incremented
+  // while executing in Ignition/Sparkplug (e.g., from another loop in the same
+  // function). Unless TurboFan has been requested/available or OSR is forced,
+  // reset osr_urgency and set the Maglev->TurboFan budget before starting
+  // TurboFan OSR.
+  if (isolate->tiering_manager()->TryResetOsrStateForMaglevOsr(*function)) {
     return Smi::zero();
   }
 

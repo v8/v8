@@ -2299,6 +2299,9 @@
 ['gc_fuzzer or deopt_fuzzer', {
   # Not working with gc stress:
   'maglev/osr-to-tf': [SKIP],
+  'maglev/osr-from-ml-waits-for-tf-budget': [SKIP],
+  'maglev/osr-no-concurrent-recompilation': [SKIP],
+  'maglev/osr-to-tf-no-concurrent-recompilation': [SKIP],
 
   # BUG(v8:12725) Skipped until issue is fixed to reduce noise on alerts.
   'ignition/regress-672027': [SKIP],

@@ -215,8 +215,9 @@ int InterruptBudgetFor(Isolate* isolate, std::optional<CodeKind> code_kind,
   const std::optional<CodeKind> existing_request =
       function->GetRequestedOptimizationIfAny(isolate);
 
-  bool maybe_ml_osr =
-      maglev::IsMaglevOsrEnabled() && existing_request == CodeKind::MAGLEV;
+  bool maybe_ml_osr = maglev::IsMaglevOsrEnabled() &&
+                      TiersUpToMaglev(code_kind) &&
+                      existing_request == CodeKind::MAGLEV;
   bool maybe_tf_osr =
       v8_flags.use_osr &&
       (existing_request == CodeKind::TURBOFAN_JS ||
@@ -353,6 +354,43 @@ void TieringManager::RequestOsrAtNextOpportunity(Tagged<JSFunction> function) {
   TryRequestOsrAtNextOpportunity(isolate_, function);
 }
 
+bool TieringManager::TryResetOsrStateForMaglevOsr(Tagged<JSFunction> function,
+                                                  int target_osr_urgency) {
+  DisallowGarbageCollection no_gc;
+  if (V8_UNLIKELY(v8_flags.always_osr || !function->has_feedback_vector())) {
+    return false;
+  }
+  Tagged<FeedbackVector> fv = function->feedback_vector();
+  if (V8_UNLIKELY(fv->osr_urgency() >= FeedbackVector::kMaxOsrUrgency) ||
+      function->IsTurbofanRequested(isolate_) ||
+      function->HasAvailableCodeKind(isolate_, CodeKind::TURBOFAN_JS)) {
+    return false;
+  }
+  Tagged<SharedFunctionInfo> shared = function->shared();
+  int new_urgency =
+      std::clamp(target_osr_urgency, 0, FeedbackVector::kMaxOsrUrgency - 1);
+  if (new_urgency > 0 &&
+      V8_UNLIKELY(shared->optimization_disabled(CodeKind::MAGLEV) ||
+                  shared->maglev_compilation_failed() ||
+                  function->tiering_in_progress() ||
+                  (v8_flags.allow_natives_syntax &&
+                   ManualOptimizationTable::IsMarkedForManualOptimization(
+                       isolate_, function)))) {
+    new_urgency = 0;
+  }
+  if (V8_UNLIKELY(v8_flags.trace_osr) && fv->osr_urgency() != new_urgency) {
+    CodeTracer::Scope scope(isolate_->GetCodeTracer());
+    PrintF(scope.file(),
+           "[OSR - resetting osr urgency on Maglev OSR. function: %s, "
+           "old urgency: %d, new urgency: %d]\n",
+           function->DebugNameCStr().get(), fv->osr_urgency(), new_urgency);
+  }
+  fv->set_osr_urgency(new_urgency);
+  function->SetInterruptBudget(isolate_, BudgetModification::kReset,
+                               CodeKind::MAGLEV);
+  return true;
+}
+
 void TieringManager::MaybeOptimizeFrame(Tagged<JSFunction> function,
                                         CodeKind current_code_kind) {
   const bool tiering_in_progress = function->tiering_in_progress();
@@ -398,14 +436,19 @@ void TieringManager::MaybeOptimizeFrame(Tagged<JSFunction> function,
 
   const bool maglev_osr = maglev::IsMaglevOsrEnabled();
   const CodeKinds available_kinds = function->GetAvailableCodeKinds(isolate_);
+  // When executing in Maglev (including Maglev OSR), a pending non-OSR Maglev
+  // request on the function must not be treated as a request to tier up further
+  // to TurboFan.
   const bool waiting_for_tierup =
       (current_code_kind < CodeKind::TURBOFAN_JS &&
-       (available_kinds & CodeKindFlag::TURBOFAN_JS)) ||
+       ((available_kinds & CodeKindFlag::TURBOFAN_JS) ||
+        function->IsTurbofanRequested(isolate_))) ||
       (maglev_osr && current_code_kind < CodeKind::MAGLEV &&
-       (available_kinds & CodeKindFlag::MAGLEV));
+       ((available_kinds & CodeKindFlag::MAGLEV) ||
+        function->IsMaglevRequested(isolate_)));
   // Baseline OSR uses a separate mechanism and must not be considered here,
   // therefore we limit to kOptimizedJSFunctionCodeKindsMask.
-  if (function->IsOptimizationRequested(isolate_) || waiting_for_tierup) {
+  if (waiting_for_tierup) {
     if (V8_UNLIKELY(maglev_osr && current_code_kind == CodeKind::MAGLEV &&
                     (!v8_flags.osr_from_maglev ||
                      isolate_->EfficiencyModeEnabled() ||
@@ -422,9 +465,7 @@ void TieringManager::MaybeOptimizeFrame(Tagged<JSFunction> function,
     return;
   }
 
-  const std::optional<CodeKind> existing_request =
-      function->GetRequestedOptimizationIfAny(isolate_);
-  DCHECK(existing_request != CodeKind::TURBOFAN_JS);
+  DCHECK(!function->IsTurbofanRequested(isolate_));
   DCHECK(!function->HasAvailableCodeKind(isolate_, CodeKind::TURBOFAN_JS));
   OptimizationDecision d =
       ShouldOptimize(function->feedback_vector(), current_code_kind);
@@ -434,7 +475,7 @@ void TieringManager::MaybeOptimizeFrame(Tagged<JSFunction> function,
   if (V8_UNLIKELY(!isolate_->EfficiencyModeEnabled() && !maglev_osr &&
                   d.should_optimize() && d.code_kind == CodeKind::MAGLEV)) {
     bool is_marked_for_maglev_optimization =
-        existing_request == CodeKind::MAGLEV ||
+        function->IsMaglevRequested(isolate_) ||
         (available_kinds & CodeKindFlag::MAGLEV);
     if (is_marked_for_maglev_optimization) {
       d = ShouldOptimize(function->feedback_vector(), CodeKind::MAGLEV);
@@ -704,8 +745,17 @@ void TieringManager::OnInterruptTick(DirectHandle<JSFunction> function,
 
   // Make sure to set the interrupt budget after maybe starting an optimization,
   // so that the interrupt budget size takes into account tiering state.
+  // When interrupting from Maglev OSR, the function's non-OSR active tier may
+  // still be unoptimized; pass CodeKind::MAGLEV so we pick the TurboFan budget,
+  // unless non-OSR TurboFan is already active (in which case keep TURBOFAN_JS).
   DCHECK(had_feedback_vector);
-  function->SetInterruptBudget(isolate_, BudgetModification::kRaise);
+  std::optional<CodeKind> override_active_tier;
+  if (code_kind == CodeKind::MAGLEV &&
+      !function->ActiveTierIsTurbofan(isolate_)) {
+    override_active_tier = CodeKind::MAGLEV;
+  }
+  function->SetInterruptBudget(isolate_, BudgetModification::kRaise,
+                               override_active_tier);
 }
 
 }  // namespace internal

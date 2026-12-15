@@ -439,6 +439,9 @@ Tagged<Object> BytecodeBudgetInterruptWithStackCheck(Isolate* isolate,
   DirectHandle<JSFunction> function = args.at<JSFunction>(0);
   TRACE_EVENT("v8.execute", "V8.BytecodeBudgetInterruptWithStackCheck");
 
+  const bool was_osr_tiering_in_progress =
+      function->has_feedback_vector() && function->osr_tiering_in_progress();
+
   // Check for stack interrupts here so that we can fold the interrupt check
   // into bytecode budget interrupts.
   StackLimitCheck check(isolate);
@@ -452,6 +455,16 @@ Tagged<Object> BytecodeBudgetInterruptWithStackCheck(Isolate* isolate,
     if (!IsUndefined(return_value)) {
       return return_value;
     }
+  }
+
+  if (V8_LIKELY(!v8_flags.always_osr) && was_osr_tiering_in_progress &&
+      function->has_feedback_vector() && !function->osr_tiering_in_progress() &&
+      function->feedback_vector()->maybe_has_optimized_osr_code()) {
+    // An OSR job for this function just finalized during HandleInterrupts().
+    // Raise the interrupt budget without incrementing osr_urgency so entering
+    // newly cached Maglev OSR code does not immediately trigger TurboFan OSR.
+    function->SetInterruptBudget(isolate, BudgetModification::kRaise);
+    return ReadOnlyRoots(isolate).undefined_value();
   }
 
   isolate->tiering_manager()->OnInterruptTick(function, code_kind);
