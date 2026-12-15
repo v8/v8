@@ -7437,15 +7437,10 @@ void BytecodeGenerator::VisitCall(Call* expr) {
     // strings and function closure, and loading language and
     // position.
 
-    // Move the first arg.
+    // Move the first arg or the %reflect_apply arguments array, from which
+    // ResolvePossiblyDirectEval extracts own element 0 on a direct eval.
     if (use_reflect_apply) {
-      int feedback_slot_index =
-          feedback_index(feedback_spec()->AddKeyedLoadICSlot());
-      Register args_array = args[2];
-      builder()
-          ->LoadLiteral(Smi::FromInt(0))
-          .LoadKeyedProperty(args_array, feedback_slot_index)
-          .StoreAccumulatorInRegister(runtime_call_args[1]);
+      builder()->MoveRegister(args[2], runtime_call_args[1]);
     } else {
       DCHECK_GE(receiver_arg_count, 0);
       builder()->MoveRegister(args[receiver_arg_count], runtime_call_args[1]);
@@ -7465,7 +7460,8 @@ void BytecodeGenerator::VisitCall(Call* expr) {
       eval_calls_.emplace_back(expr, scope_with_context);
     }
     int eval_flags = ResolveEvalFlags::Encode(
-        language_mode(), private_name_lookup_skips_outer_class);
+        language_mode(), private_name_lookup_skips_outer_class,
+        use_reflect_apply);
     builder()
         ->MoveRegister(callee, runtime_call_args[0])
         .MoveRegister(Register::function_closure(), runtime_call_args[2])

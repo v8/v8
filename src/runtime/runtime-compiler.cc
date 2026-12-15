@@ -16,6 +16,7 @@
 #include "src/interpreter/bytecode-flags-and-tokens.h"
 #include "src/objects/abstract-code-inl.h"
 #include "src/objects/js-array-buffer-inl.h"
+#include "src/objects/js-array-inl.h"
 #include "src/objects/objects-inl.h"
 #include "src/objects/shared-function-info.h"
 #include "src/runtime/runtime-utils.h"
@@ -945,11 +946,18 @@ RUNTIME_FUNCTION(Runtime_ResolvePossiblyDirectEval) {
       interpreter::ResolveEvalFlags::LanguageModeBit::decode(eval_flags);
   bool private_name_lookup_skips_outer_class = interpreter::ResolveEvalFlags::
       PrivateNameLookupSkipsOuterClassBit::decode(eval_flags);
+  Handle<Object> source = args.at(1);
+  if (interpreter::ResolveEvalFlags::SourceIsArgsArrayBit::decode(eval_flags)) {
+    // Use an own-property lookup so an empty spread arguments array yields
+    // undefined instead of reading index 0 from the prototype chain.
+    LookupIterator it(isolate, args.at<JSArray>(1), 0, LookupIterator::OWN);
+    ASSIGN_RETURN_FAILURE_ON_EXCEPTION(isolate, source,
+                                       Object::GetProperty(&it));
+  }
   DirectHandle<SharedFunctionInfo> outer_info(args.at<JSFunction>(2)->shared(),
                                               isolate);
-  return CompileGlobalEval(isolate, args.at<Object>(1), outer_info,
-                           language_mode, args.smi_value_at(4),
-                           args.smi_value_at(5),
+  return CompileGlobalEval(isolate, source, outer_info, language_mode,
+                           args.smi_value_at(4), args.smi_value_at(5),
                            private_name_lookup_skips_outer_class);
 }
 
