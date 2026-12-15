@@ -10,6 +10,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <optional>
+#include <utility>
 #include <vector>
 
 #include "include/cppgc/platform.h"
@@ -176,9 +178,19 @@ class V8_EXPORT_PRIVATE StatsCollector final {
                                            ScopeId, ConcurrentScopeId>;
 
    public:
+    // Extra arguments (`args`) are forwarded to `StartTraceImpl` and support
+    // the following forms:
+    //   - No extra args: emits a plain trace scope.
+    //   - `(std::optional<uint64_t> trace_id, bool is_flow_termination = false,
+    //       Args&&... kv_args)`: attaches a process-scoped Perfetto flow edge
+    //     (`TerminatingFlow` if `is_flow_termination` is true, otherwise
+    //     `Flow`) when `trace_id` has a value, followed by any optional
+    //     key-value annotations.
+    //   - `(const char* k1, Value1&& v1, Rest&&... rest)`: attaches key-value
+    //     annotations without a flow edge.
     template <typename... Args>
     InternalScope(StatsCollector* stats_collector, ScopeIdType scope_id,
-                  Args... args)
+                  Args&&... args)
         : stats_collector_(stats_collector),
           start_time_(v8::base::TimeTicks::Now()),
           scope_id_(scope_id) {
@@ -191,7 +203,7 @@ class V8_EXPORT_PRIVATE StatsCollector final {
                 scope_category == kMutatorThread
                     ? static_cast<int>(kNumHistogramScopeIds)
                     : static_cast<int>(kNumHistogramConcurrentScopeIds));
-      StartTrace(args...);
+      StartTrace(std::forward<Args>(args)...);
     }
 
     ~InternalScope() {
@@ -213,15 +225,24 @@ class V8_EXPORT_PRIVATE StatsCollector final {
     inline constexpr static const char* TraceCategory();
 
     template <typename... Args>
-    inline void StartTrace(Args... args);
+    inline void StartTrace(Args&&... args);
     inline void StopTrace();
 
-    inline void StartTraceImpl();
-    template <typename Value1>
-    inline void StartTraceImpl(const char* k1, Value1 v1);
-    template <typename Value1, typename Value2>
-    inline void StartTraceImpl(const char* k1, Value1 v1, const char* k2,
-                               Value2 v2);
+    // Handles scopes with no extra arguments or with a leading flow `trace_id`
+    // (wrapping it in `perfetto::Flow` or `perfetto::TerminatingFlow` when
+    // present), plus any trailing key-value trace annotations.
+    template <typename... Args>
+    inline void StartTraceImpl(std::optional<uint64_t> trace_id = std::nullopt,
+                               bool is_flow_termination = false,
+                               Args&&... args);
+    // Handles scopes with key-value trace annotations and no flow edge.
+    // Selected over the overload above because `const char*` is not convertible
+    // to `std::optional<uint64_t>`.
+    template <typename Value1, typename... Rest>
+    inline void StartTraceImpl(const char* k1, Value1&& v1, Rest&&... rest);
+    // Emits the underlying `TRACE_EVENT_BEGIN` with the resolved arguments.
+    template <typename... Args>
+    inline void StartTraceEvent(Args&&... args);
     inline void StopTraceImpl();
 
     inline void IncreaseScopeTime();
@@ -275,6 +296,21 @@ class V8_EXPORT_PRIVATE StatsCollector final {
                 perfetto::DynamicString(note));
   }
 
+  static void EnabledNote(perfetto::StaticString note,
+                          std::optional<uint64_t> trace_id = std::nullopt,
+                          bool is_flow_termination = false) {
+    if (trace_id.has_value()) {
+      if (is_flow_termination) {
+        TRACE_EVENT("cppgc", note,
+                    perfetto::TerminatingFlow::ProcessScoped(*trace_id));
+      } else {
+        TRACE_EVENT("cppgc", note, perfetto::Flow::ProcessScoped(*trace_id));
+      }
+    } else {
+      TRACE_EVENT("cppgc", note);
+    }
+  }
+
   explicit StatsCollector(Platform*);
   StatsCollector(const StatsCollector&) = delete;
   StatsCollector& operator=(const StatsCollector&) = delete;
@@ -323,6 +359,8 @@ class V8_EXPORT_PRIVATE StatsCollector final {
   v8::base::TimeDelta marking_time() const;
 
   double GetRecentAllocationSpeedInBytesPerMs() const;
+
+  size_t CurrentEpoch() const { return current_.epoch; }
 
   const Event& GetPreviousEventForTesting() const { return previous_; }
 
@@ -440,14 +478,14 @@ template <StatsCollector::TraceCategory trace_category,
           StatsCollector::ScopeContext scope_category>
 template <typename... Args>
 void StatsCollector::InternalScope<trace_category, scope_category>::StartTrace(
-    Args... args) {
+    Args&&... args) {
   // Top level scopes that contribute to histogram should always be enabled.
   DCHECK_IMPLIES(static_cast<int>(scope_id_) <
                      (scope_category == kMutatorThread
                           ? static_cast<int>(kNumHistogramScopeIds)
                           : static_cast<int>(kNumHistogramConcurrentScopeIds)),
                  trace_category == StatsCollector::TraceCategory::kEnabled);
-  StartTraceImpl(args...);
+  StartTraceImpl(std::forward<Args>(args)...);
 }
 
 template <StatsCollector::TraceCategory trace_category,
@@ -459,35 +497,44 @@ void StatsCollector::InternalScope<trace_category,
 
 template <StatsCollector::TraceCategory trace_category,
           StatsCollector::ScopeContext scope_category>
-void StatsCollector::InternalScope<trace_category,
-                                   scope_category>::StartTraceImpl() {
-  TRACE_EVENT_BEGIN(
-      TraceCategory(),
-      perfetto::StaticString(
-          GetScopeName(scope_id_, stats_collector_->current_.collection_type)));
+template <typename... Args>
+void StatsCollector::InternalScope<trace_category, scope_category>::
+    StartTraceImpl(std::optional<uint64_t> trace_id, bool is_flow_termination,
+                   Args&&... args) {
+  if (trace_id.has_value()) {
+    if (is_flow_termination) {
+      StartTraceEvent(perfetto::TerminatingFlow::ProcessScoped(*trace_id),
+                      std::forward<Args>(args)...);
+    } else {
+      StartTraceEvent(perfetto::Flow::ProcessScoped(*trace_id),
+                      std::forward<Args>(args)...);
+    }
+  } else {
+    StartTraceEvent(std::forward<Args>(args)...);
+  }
 }
 
 template <StatsCollector::TraceCategory trace_category,
           StatsCollector::ScopeContext scope_category>
-template <typename Value1>
+template <typename Value1, typename... Rest>
 void StatsCollector::InternalScope<
-    trace_category, scope_category>::StartTraceImpl(const char* k1, Value1 v1) {
-  TRACE_EVENT_BEGIN(TraceCategory(),
-                    perfetto::StaticString(GetScopeName(
-                        scope_id_, stats_collector_->current_.collection_type)),
-                    k1, v1);
+    trace_category, scope_category>::StartTraceImpl(const char* k1, Value1&& v1,
+                                                    Rest&&... rest) {
+  StartTraceEvent(k1, std::forward<Value1>(v1), std::forward<Rest>(rest)...);
 }
 
 template <StatsCollector::TraceCategory trace_category,
           StatsCollector::ScopeContext scope_category>
-template <typename Value1, typename Value2>
+template <typename... Args>
 void StatsCollector::InternalScope<
-    trace_category, scope_category>::StartTraceImpl(const char* k1, Value1 v1,
-                                                    const char* k2, Value2 v2) {
+    trace_category, scope_category>::StartTraceEvent(Args&&... args) {
   TRACE_EVENT_BEGIN(TraceCategory(),
                     perfetto::StaticString(GetScopeName(
                         scope_id_, stats_collector_->current_.collection_type)),
-                    k1, v1, k2, v2);
+                    std::forward<Args>(args)...);
+#if !defined(V8_USE_PERFETTO)
+  ((void)args, ...);
+#endif
 }
 
 template <StatsCollector::TraceCategory trace_category,

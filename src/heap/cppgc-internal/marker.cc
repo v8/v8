@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 #include "absl/container/flat_hash_set.h"
 #include "include/cppgc/heap-consistency.h"
@@ -345,12 +346,14 @@ class WeakCallbackJobTask final : public cppgc::JobTask {
                       LivenessBroker& broker)
       : marker_(marker),
         callback_worklist_(callback_worklist),
-        broker_(broker) {}
+        broker_(broker),
+        trace_id_(reinterpret_cast<uint64_t>(this) ^
+                  marker->heap().stats_collector()->CurrentEpoch()) {}
 
   void Run(JobDelegate* delegate) override {
     StatsCollector::EnabledConcurrentScope stats_scope(
         marker_->heap().stats_collector(),
-        StatsCollector::kConcurrentWeakCallback);
+        StatsCollector::kConcurrentWeakCallback, trace_id_);
     MarkingWorklists::WeakCallbackWorklist::Local local(*callback_worklist_);
     MarkingWorklists::WeakCallbackItem item;
     while (local.Pop(&item)) {
@@ -363,10 +366,13 @@ class WeakCallbackJobTask final : public cppgc::JobTask {
                     callback_worklist_->Size() + worker_count);
   }
 
+  uint64_t trace_id() const { return trace_id_; }
+
  private:
   MarkerBase* marker_;
   MarkingWorklists::WeakCallbackWorklist* callback_worklist_;
   LivenessBroker& broker_;
+  const uint64_t trace_id_;
 };
 
 void MarkerBase::ProcessCrossThreadWeaknessIfNeeded() {
@@ -409,13 +415,16 @@ void MarkerBase::ProcessWeakness() {
   // slice for processing.
   LivenessBroker broker = LivenessBrokerFactory::Create();
   std::unique_ptr<cppgc::JobHandle> job_handle{nullptr};
+  std::optional<uint64_t> weak_callback_job_trace_id;
   if (heap().marking_support() ==
       cppgc::Heap::MarkingType::kIncrementalAndConcurrent) {
-    job_handle = platform_->PostJob(
-        cppgc::TaskPriority::kUserBlocking,
-        std::make_unique<WeakCallbackJobTask>(
-            this, marking_worklists_.parallel_weak_callback_worklist(),
-            broker));
+    auto job = std::make_unique<WeakCallbackJobTask>(
+        this, marking_worklists_.parallel_weak_callback_worklist(), broker);
+    weak_callback_job_trace_id.emplace(job->trace_id());
+    StatsCollector::EnabledNote("CppGC.WeakCallbackJobStarted",
+                                *weak_callback_job_trace_id);
+    job_handle =
+        platform_->PostJob(cppgc::TaskPriority::kUserBlocking, std::move(job));
   }
 
   // Process same-thread roots.
@@ -472,6 +481,9 @@ void MarkerBase::ProcessWeakness() {
 
   if (job_handle) {
     job_handle->Join();
+    StatsCollector::EnabledNote("CppGC.WeakCallbackJobJoined",
+                                *weak_callback_job_trace_id,
+                                /*is_flow_termination=*/true);
   } else {
     MarkingWorklists::WeakCallbackItem item;
     MarkingWorklists::WeakCallbackWorklist::Local& local =
