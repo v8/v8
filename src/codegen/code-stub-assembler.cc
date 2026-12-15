@@ -19761,9 +19761,17 @@ TNode<UintPtrT> CodeStubAssembler::LoadVariableLengthJSTypedArrayByteLength(
 
 TNode<Uint8T> CodeStubAssembler::ElementsKindToElementByteShift(
     TNode<Int32T> elements_kind) {
+  int32_t const_kind;
+  if (TryToInt32Constant(elements_kind, &const_kind)) {
+    DCHECK(base::IsInRange(const_kind, FIRST_FIXED_TYPED_ARRAY_ELEMENTS_KIND,
+                           LAST_RAB_GSAB_FIXED_TYPED_ARRAY_ELEMENTS_KIND));
+    return UncheckedCast<Uint8T>(Uint32Constant(
+        ElementsKindToShiftSize(static_cast<ElementsKind>(const_kind))));
+  }
   CSA_DCHECK(this, IsElementsKindInRange(
                        elements_kind, FIRST_FIXED_TYPED_ARRAY_ELEMENTS_KIND,
                        LAST_RAB_GSAB_FIXED_TYPED_ARRAY_ELEMENTS_KIND));
+
   TNode<Uint32T> index = Unsigned(Int32Sub(
       elements_kind, Int32Constant(FIRST_FIXED_TYPED_ARRAY_ELEMENTS_KIND)));
 
