@@ -306,6 +306,11 @@ void Script::set_origin_options(ScriptOriginOptions origin_options) {
   set_flags(flags().with_origin_options(origin_options.Flags()));
 }
 
+bool Script::IsOpaqueAndNotSharedCrossOrigin() {
+  ScriptOriginOptions options = origin_options();
+  return options.IsOpaque() && !options.IsSharedCrossOrigin();
+}
+
 Tagged<UnionOf<ArrayList, Undefined>> Script::compiled_lazy_function_positions()
     const {
   return compiled_lazy_function_positions_.load();

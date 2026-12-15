@@ -1163,9 +1163,24 @@ class CallSiteBuilder {
   // Determines whether the given stack frame should be displayed in a stack
   // trace.
   bool IsVisibleInStackTrace(DirectHandle<JSFunction> function) {
+    PoisonIfOpaque(function);
     return ShouldIncludeFrame(function) && IsNotHidden(function) &&
            function->native_context()->HasSameSecurityTokenAs(
                isolate_->raw_native_context());
+  }
+
+  // Opaque scripts run in the embedder's native context, so security token
+  // checks do not hide their frames. Like strict mode frames, poison them and
+  // all deeper frames, even if the opaque frame itself is skipped (e.g. by
+  // Error.captureStackTrace), matching how legacy caller/arguments stop at
+  // opaque frames.
+  void PoisonIfOpaque(DirectHandle<JSFunction> function) {
+    if (encountered_strict_function_) return;
+    Tagged<Object> script = function->shared()->script();
+    if (IsScript(script) &&
+        Cast<Script>(script)->IsOpaqueAndNotSharedCrossOrigin()) {
+      encountered_strict_function_ = true;
+    }
   }
 
   // This mechanism excludes a number of uninteresting frames from the stack
@@ -1282,6 +1297,11 @@ class CallSiteBuilder {
   const Handle<Object> caller_;
   bool skip_next_frame_;
   bool skipped_prev_frame_ = false;
+  // Set once a frame was visited whose function and receiver (and those of all
+  // deeper frames) must not be exposed via CallSite.getFunction()/getThis():
+  // a strict mode or API function, or a function from an opaque script.
+  // TODO(ishell): rename to poison_deeper_frames_ since it's no longer
+  // strict-mode specific.
   bool encountered_strict_function_ = false;
   Handle<FixedArray> elements_;
 };

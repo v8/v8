@@ -25,6 +25,7 @@
 #include "src/objects/object-conversions-inl.h"
 #include "src/objects/property-details.h"
 #include "src/objects/prototype.h"
+#include "src/objects/script-inl.h"
 
 namespace v8 {
 namespace internal {
@@ -494,8 +495,16 @@ Handle<JSObject> Accessors::FunctionGetArguments(JavaScriptFrame* frame,
 
 static inline bool AllowAccessToFunction(Tagged<Context> current_context,
                                          Tagged<JSFunction> function) {
-  return current_context->native_context()->HasSameSecurityTokenAs(
-      function->context()->native_context());
+  if (!current_context->native_context()->HasSameSecurityTokenAs(
+          function->context()->native_context())) {
+    return false;
+  }
+  // Opaque scripts run in the embedder's native context, so the security token
+  // check above passes. Treat their functions as inaccessible to avoid leaking
+  // them or their arguments via legacy caller/arguments.
+  Tagged<Object> script = function->shared()->script();
+  return !IsScript(script) ||
+         !Cast<Script>(script)->IsOpaqueAndNotSharedCrossOrigin();
 }
 
 // static
