@@ -30,40 +30,12 @@ namespace maglev {
 
 namespace {
 
-// The scope's captured nodes become inputs of the cloned deopt frame, so they
-// need a deopt use each. Without it, reducing the current node can drop their
-// last regular use, letting dead node sweeping remove a node that the frame
-// still references.
-void AddDeoptUseToScopeData(const DeoptFrame::FrameData& data) {
-  switch (data.tag()) {
-    case DeoptFrame::FrameType::kInterpretedFrame:
-    case DeoptFrame::FrameType::kInlinedArgumentsFrame:
-      // These frames are never created as deopt scope.
-      UNREACHABLE();
-    case DeoptFrame::FrameType::kConstructInvokeStubFrame:
-      data.get<DeoptFrame::ConstructInvokeStubFrameData>()
-          .receiver->AddDeoptUse();
-      data.get<DeoptFrame::ConstructInvokeStubFrameData>()
-          .context->AddDeoptUse();
-      break;
-    case DeoptFrame::FrameType::kBuiltinContinuationFrame:
-      data.get<DeoptFrame::BuiltinContinuationFrameData>()
-          .context->AddDeoptUse();
-      for (ValueNode* node :
-           data.get<DeoptFrame::BuiltinContinuationFrameData>().parameters) {
-        node->AddDeoptUse();
-      }
-      break;
-  }
-}
-
 DeoptFrame* GetDeoptFrameForLazyDeoptHelper(
     Zone* zone, MaglevReducer<MaglevGraphOptimizer>::LazyDeoptFrameScope* scope,
     DeoptFrame* parent) {
   if (scope == nullptr) return parent;
   DeoptFrame* new_parent =
       GetDeoptFrameForLazyDeoptHelper(zone, scope->parent(), parent);
-  AddDeoptUseToScopeData(scope->data());
   return zone->New<DeoptFrame>(scope->data(), new_parent);
 }
 
@@ -92,7 +64,6 @@ DeoptFrame* MaglevGraphOptimizer::GetDeoptFrameForEagerDeopt() {
   if (eager_scope != nullptr) {
     frame = GetDeoptFrameForLazyDeoptHelper(graph()->zone(),
                                             eager_scope->parent(), frame);
-    AddDeoptUseToScopeData(eager_scope->data());
     frame = graph()->zone()->New<DeoptFrame>(eager_scope->data(), frame);
   }
   return frame;
@@ -485,19 +456,9 @@ MaglevGraphOptimizer::MaglevGraphOptimizer(
     : reducer_(this, graph),
       kna_processor_(kna_processor),
       ranges_(ranges),
-      block_range_refinements_(graph->zone()),
-      removed_identities_(graph->zone()) {}
+      block_range_refinements_(graph->zone()) {}
 
-void MaglevGraphOptimizer::PostProcessGraph(Graph* graph) {
-  // Only drop the Identity's forwarding use when nothing references it
-  // anymore, otherwise the unwrapped node would be left without a use and
-  // could be swept by dead node elimination.
-  for (Identity* identity : removed_identities_) {
-    if (identity->is_used()) continue;
-    identity->input_node(0)->remove_use();
-  }
-  removed_identities_.clear();
-}
+void MaglevGraphOptimizer::PostProcessGraph(Graph* graph) {}
 
 BlockProcessResult MaglevGraphOptimizer::PreProcessBasicBlock(
     BasicBlock* block) {
@@ -1618,18 +1579,6 @@ ProcessResult MaglevGraphOptimizer::VisitTransitionAndStoreArrayElement(
 
 ProcessResult MaglevGraphOptimizer::VisitIdentity(
     Identity* node, const ProcessingState& state) {
-  // If a non-eager inlined function returns a tagged value, the call is
-  // substituted with an Identity. The node is then removed from the graph here.
-  // All references to it will be removed in this graph optimizer pass, except
-  // frame state uses. The forwarding use can thus only be dropped once it is
-  // certain that no frame state references this Identity, which is done lazily
-  // at the end of the pass.
-  //
-  // TODO(b/542023485): This is only needed because use counts are an
-  // overapproximation. Once they are exact, this can simply return kContinue
-  // and let dead node elimination sweep the Identity once its use count reaches
-  // zero, which makes the deferral below unnecessary.
-  removed_identities_.push_back(node);
   return ProcessResult::kRemove;
 }
 

@@ -22,6 +22,11 @@ class Graph;
 // TODO(victorgomes): Add more verification.
 class MaglevGraphVerifier {
  public:
+#ifdef DEBUG
+  V8_EXPORT_PRIVATE static void Verify(MaglevCompilationInfo* compilation_info,
+                                       Graph* graph, MaglevPhase phase);
+#endif  // DEBUG
+
   explicit MaglevGraphVerifier(MaglevCompilationInfo* compilation_info,
                                MaglevPhase phase)
       : seen_(compilation_info->zone()),
@@ -30,6 +35,9 @@ class MaglevGraphVerifier {
         idom_(compilation_info->zone()),
         rpo_number_(compilation_info->zone()),
         phase_(phase),
+        // At kAnyUseMarking, PhiInputTaggingSinkingProcessor may sink a tagging
+        // conversion into an edge-split block below a still-unswept dead user,
+        // so skip verifying sweepable dead nodes until DeadNodeSweeping runs.
         verify_sweepable_dead_nodes_(phase != MaglevPhase::kAnyUseMarking) {
     if (compilation_info->has_graph_labeller()) {
       graph_labeller_ = compilation_info->graph_labeller();
@@ -74,6 +82,7 @@ class MaglevGraphVerifier {
     if (graph_labeller_ != nullptr) {
       CHECK_GE(graph_labeller_->NodeId(node), 0);
     }
+    CHECK_NE(phase_, MaglevPhase::kDeadNodeSweeping);
     node->VerifyInputs();
     if (v8_flags.maglev_verify_dominance) {
       MarkDefined(node);
@@ -149,6 +158,7 @@ class MaglevGraphVerifier {
       CHECK_GE(graph_labeller_->NodeId(node), 0);
     }
     if (phase_ == MaglevPhase::kDeadNodeSweeping) {
+      CHECK(!DeadNodeSweepingProcessor::IsSweepableDeadNode(node));
       VerifyPostDeadNodeSweeping(node);
     }
     VerifyInputOpcodes(node);
@@ -160,7 +170,22 @@ class MaglevGraphVerifier {
   // Keep node-independent checks out of Process<NodeT> (and out-of-line) to
   // avoid instantiating and inlining them for every Maglev node type.
   V8_NOINLINE void VerifyPostDeadNodeSweeping(NodeBase* node) {
-    if (node->properties().can_lazy_deopt()) {
+    CHECK(!node->Is<Identity>());
+    CHECK(!node->Is<ReturnedValue>());
+    for (Input input : node->inputs()) {
+      CHECK(input.node()->is_used());
+    }
+    const NodeBase* const_node = node;
+    if (const_node->properties().has_eager_deopt_info()) {
+      const_node->eager_deopt_info()->ForEachInput([](ValueNode* slot) {
+        if (slot != nullptr) CHECK(slot->is_used());
+      });
+    }
+    if (const_node->properties().can_lazy_deopt()) {
+      const ValueNode* value_node = const_node->TryCast<ValueNode>();
+      const_node->lazy_deopt_info()->ForEachInput([&](ValueNode* slot) {
+        if (slot != nullptr && slot != value_node) CHECK(slot->is_used());
+      });
       VerifyLazyDeoptFrameMaterialization(node->lazy_deopt_info());
     }
   }
@@ -271,8 +296,16 @@ class MaglevGraphVerifier {
     return true;
   }
 
+  ValueNode* UnwrapDetachedIdentities(ValueNode* value) {
+    while (value->Is<Identity>() && !def_block_.contains(value)) {
+      value = value->input(0).node();
+    }
+    return value;
+  }
+
   // Whether `value` dominates a use in `use_block`.
   bool ValueDominatesUse(ValueNode* value, BasicBlock* use_block) {
+    value = UnwrapDetachedIdentities(value);
     auto def_it = def_block_.find(value);
     if (def_it == def_block_.end()) {
       return !RequiresDefinition(value);
@@ -286,6 +319,7 @@ class MaglevGraphVerifier {
   // Block-level dominance for phi inputs, which read the live-out value of a
   // predecessor and so ignore intra-block ordering.
   bool ValueBlockDominatesUse(ValueNode* value, BasicBlock* use_block) {
+    value = UnwrapDetachedIdentities(value);
     auto def_it = def_block_.find(value);
     if (def_it == def_block_.end()) {
       return !RequiresDefinition(value);
@@ -399,9 +433,6 @@ class MaglevGraphVerifier {
   base::SmallVector<AllocationFoldingProcessor::ReservationState, 16>
       alloc_exit_states_;
   AllocationFoldingProcessor::ReservationState alloc_state_;
-  // AnyUseMarkingProcessor can leave the graph in an inconsistent state where
-  // some dead nodes are still in the graph but their dead inputs aren't. We
-  // just relax the "domination checks" part of the verification in that case.
   bool verify_sweepable_dead_nodes_;
 };
 

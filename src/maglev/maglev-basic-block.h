@@ -90,7 +90,7 @@ class BasicBlock {
 
   // Removes |node| if it is among the last |max_lookback| nodes of the block,
   // clearing its owner. Returns whether |node| was found and removed.
-  bool TryRemoveFromEnd(Node* node, size_t max_lookback = 16);
+  V8_EXPORT_PRIVATE bool TryRemoveFromEnd(Node* node, size_t max_lookback = 16);
 
   void OverwriteControlWithAbort(AbortReason reason);
 

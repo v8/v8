@@ -6,11 +6,8 @@
 
 #include <vector>
 
-#include "absl/container/flat_hash_set.h"
 #include "src/compiler/js-heap-broker-inl.h"
 #include "src/heap/local-factory-inl.h"
-#include "src/maglev/maglev-deopt-frame-visitor.h"
-#include "src/maglev/maglev-graph-printer.h"
 #include "src/maglev/maglev-ir-inl.h"
 #include "src/maglev/maglev-ir.h"
 #include "src/objects/function-kind.h"
@@ -26,32 +23,6 @@
 #endif
 
 namespace v8::internal::maglev {
-
-// TODO(crbug.com/542023485): Remove in the follow-up CL once
-// ValueNode::use_count_ is replaced by reachability (AnyUseMarkingProcessor
-// will unwrap deopt frames in place).
-void Graph::UnwrapDeoptFrames() {
-  absl::flat_hash_set<const DeoptFrame*> visited_frames;
-  DeoptFrame* last_eager_top_frame = nullptr;
-  auto noop = [](ValueNode*) {};
-  for (BasicBlock* block : blocks_) {
-    if (block->is_dead()) continue;
-    block->ForEachNodeAndControl([&](NodeBase* node) {
-      if (node->properties().has_eager_deopt_info()) {
-        EagerDeoptInfo* info = node->eager_deopt_info();
-        if (&info->top_frame() != last_eager_top_frame) {
-          last_eager_top_frame = &info->top_frame();
-          DeoptInfoVisitor<EagerDeoptInfo>::VisitDeduplicated(
-              info, visited_frames, noop);
-        }
-      }
-      if (node->properties().can_lazy_deopt()) {
-        DeoptInfoVisitor<LazyDeoptInfo>::VisitDeduplicated(
-            node->lazy_deopt_info(), visited_frames, noop);
-      }
-    });
-  }
-}
 
 HeapConstant* Graph::GetHeapNumberConstant(double constant) {
   uint64_t bits = Float64(constant).get_bits();

@@ -115,10 +115,6 @@ class V8_EXPORT_PRIVATE MaglevGraphOptimizer {
   // the narrowed ranges for the rest of the current block.
   ZoneMap<ValueNode*, Range> block_range_refinements_;
 
-  // Identities removed from the graph, whose forwarding use is dropped in
-  // PostProcessGraph. See VisitIdentity.
-  ZoneVector<Identity*> removed_identities_;
-
   NodeBase* current_node_;
 
   NodeBase* current_node() const {

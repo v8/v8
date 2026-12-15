@@ -6,7 +6,6 @@
 
 #include <optional>
 
-#include "absl/container/flat_hash_set.h"
 #include "src/base/container-utils.h"
 #include "src/base/iterator.h"
 #include "src/compiler/js-heap-broker.h"
@@ -242,59 +241,14 @@ bool EscapeAnalysisData::HasEscaped(Allocation* alloc) {
 
 namespace {
 
-void AddUsesToInputs(VirtualObject* vobj) {
-  // Because VirtualObjects could be recursive (or mutually recursive), we use
-  // {seen} to prevent infinite loop while visiting inputs of VirtualObjects.
-
-  // TODO(dmercadier): Use Zone structures for {seen} and {worklist} and
-  // allocate them in a way that the memory can be reused every time we call
-  // AddUsesToInputs (eg, make this function a member of EscapeAnalysisData and
-  // make {seen} and {worklist} members there as well).
-  absl::flat_hash_set<VirtualObject*> seen;
-  base::SmallVector<VirtualObject*, 8> worklist;
-  worklist.push_back(vobj);
-
-  while (!worklist.empty()) {
-    VirtualObject* curr = worklist.back();
-    worklist.pop_back();
-
-    if (!seen.insert(curr).second) continue;
-
-    for (int i = 0; i < curr->slot_count(); i++) {
-      ValueNode* input = curr->get_by_index(i);
-      if (VirtualObject* nested = input->TryCast<VirtualObject>()) {
-        worklist.push_back(nested);
-      } else {
-        input->add_use();
-      }
-    }
-  }
-}
-
-ValueNode* GetUpdatedValueAndAddDeoptUse(
+ValueNode* GetUpdatedValue(
     ValueNode* value,
     const std::unordered_map<ValueNode*, VirtualObject*>& vobj_map,
     EscapeAnalysisData& data) {
   ValueNode* resolved = data.ResolveBase(value)->UnwrapAliases();
   DCHECK(!resolved->Is<TrustedConstant>());
-
-  // If {resolved} is an elided allocation, replace it directly with its
-  // snapshot VirtualObject and add uses to its inputs.
   auto it = vobj_map.find(resolved);
-  if (it != vobj_map.end()) {
-    AddUsesToInputs(it->second);
-    return it->second;
-  }
-
-  // We didn't increment use-count when cloning the DeoptFrame (because the
-  // VirtualObjects weren't ready yet), so we need to do it now.
-  // TODO(dmercadier): we can't decrement use-count of the original DeoptFrame
-  // because it could be cloned multiple times, which would lead to wrongly
-  // decrementing multiple times. Figure out a way to get accurate use-counts
-  // after escape analysis.
-  resolved->add_use();
-
-  return resolved;
+  return it != vobj_map.end() ? it->second : resolved;
 }
 
 void UpdateFrameState(
@@ -305,7 +259,7 @@ void UpdateFrameState(
     UpdateFrameState(frame_state->parent(), vobj_map, data);
   }
   frame_state->ForEachValue([&](ValueNode*& value) {
-    value = GetUpdatedValueAndAddDeoptUse(value, vobj_map, data);
+    value = GetUpdatedValue(value, vobj_map, data);
   });
 }
 
@@ -1850,8 +1804,7 @@ class Elider {
       }
 
       TRACE("> overwriting with Identity");
-      node->template OverwriteWith<Identity>();
-      node->change_input(0, replacement);
+      node->OverwriteWithIdentityTo(replacement);
       return ProcessResult::kRevisit;
     }
 

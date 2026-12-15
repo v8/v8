@@ -116,8 +116,17 @@ void NodeCloner::Map(ValueNode* from, ValueNode* to) { value_map_[from] = to; }
 
 ValueNode* NodeCloner::Lookup(ValueNode* value) const {
   if (value == nullptr) return nullptr;
-  auto it = value_map_.find(value);
-  return it != value_map_.end() ? it->second : value;
+  if (auto it = value_map_.find(value); it != value_map_.end()) {
+    return it->second;
+  }
+  // A detached Identity (removed from its block by MaglevGraphOptimizer, e.g.
+  // inside MaglevInliner::Run) is never visited by CloneNodeInto, so unwrap
+  // aliases and look up the underlying node before falling back.
+  if (ValueNode* unwrapped = value->UnwrapAliases(); unwrapped != value) {
+    auto it = value_map_.find(unwrapped);
+    return it != value_map_.end() ? it->second : unwrapped;
+  }
+  return value;
 }
 
 void NodeCloner::CloneNodeInto(Node* src, BasicBlock* block) {
@@ -212,13 +221,8 @@ void NodeCloner::RemapDeoptInfo(NodeBase* src, NodeBase* clone) {
 }
 
 DeoptFrame* NodeCloner::CloneDeoptFrame(const DeoptFrame& src, bool is_lazy) {
-  // Each value that the frame references gets a deopt use, like in the graph
-  // builder. The use counts keep the values alive through dead node sweeping.
-  DeoptFrame* clone = src.Clone(zone(), [&](ValueNode* value) {
-    ValueNode* mapped = Lookup(value);
-    if (mapped != nullptr) mapped->AddDeoptUse();
-    return mapped;
-  });
+  DeoptFrame* clone =
+      src.Clone(zone(), [&](ValueNode* value) { return Lookup(value); });
   ForceEscapeClonedDeoptMaterializedValues(clone, is_lazy);
   return clone;
 }

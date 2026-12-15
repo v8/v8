@@ -25,8 +25,7 @@ The complete mid-tier compilation pipeline is orchestrated by **`MaglevCompiler:
   2. MaglevInliner::Run() (if --maglev-non-eager-inlining)
      (Greedily inlines call sites from priority queue; after each batch runs:
       MaglevGraphOptimizer + ReachableExceptionHandlerTracker +
-      RecomputeKnownNodeAspectsProcessor + RemoveUnreachableBlocks(),
-      then graph_->UnwrapDeoptFrames() at the end of Run())
+      RecomputeKnownNodeAspectsProcessor + RemoveUnreachableBlocks())
                     |
                     v
   3. Two-Pass Truncation (if --maglev-truncation && may_have_truncation())
@@ -39,14 +38,18 @@ The complete mid-tier compilation pipeline is orchestrated by **`MaglevCompiler:
        MaglevPhiRepresentationSelector&>
                     |
                     v
-  5. Deopt Frame Unwrapping & Use Marking
-     - graph->UnwrapDeoptFrames()
+  5. Post-Hoc Liveness, Escape Analysis & Allocation Folding
      - ReturnedValueRepresentationSelector
-     - AnyUseMarkingProcessor + RegallocNodeInfoAllocationProcessor
+     - DeoptCheckpointRemovalProcessor
+     - PhiInputTaggingSinkingProcessor
+     - AnyUseMarkingProcessor (or AnyUseMarkingAndMaglevEscapeAnalysisProcessor
+       when graph->has_allocations())
+     - AllocationFoldingProcessor (separate pass when graph->has_allocations())
                     |
                     v
-  6. Pre-Regalloc Processors (5 combined passes)
+  6. Pre-Regalloc Processors (6 combined passes)
      - DeadNodeSweepingProcessor
+     - RegallocNodeInfoAllocationProcessor
      - ValueLocationConstraintProcessor
      - MaxCallDepthProcessor
      - LiveRangeAndNextUseProcessor
@@ -72,25 +75,29 @@ The complete mid-tier compilation pipeline is orchestrated by **`MaglevCompiler:
      * **`MaglevGraphOptimizer`**: Uses `MaglevReducer` and updated node types/constants to fold checks, arithmetic, and loads exposed by inlining.
      * **`ReachableExceptionHandlerTracker`**: Tracks which `catch` handler blocks can still be reached by throwing nodes.
      * **`RecomputeKnownNodeAspectsProcessor`**: Recomputes `KnownNodeAspects` across the merged caller+callee CFG.
-   * Calls `graph_->RemoveUnreachableBlocks()` if constant-folded branches made blocks dead, and calls `graph_->UnwrapDeoptFrames()` at the end of `MaglevInliner::Run()`.
+   * Calls `graph_->RemoveUnreachableBlocks()` if constant-folded branches made blocks dead.
 3. **Two-Pass Float64/Int32 Truncation (`src/maglev/maglev-truncation.h`)**:
    When `--maglev-truncation` is enabled and the graph contains bitwise or truncating operations (`graph->may_have_truncation()`):
    * **Pass 1 (`GraphBackwardProcessor<PropagateTruncationProcessor>`)**: Walks the graph backward. Every `ValueNode` starts with `can_truncate_to_int32() == true`. Non-truncating consumers (including `eager_deopt_info` and `lazy_deopt_info` frames) clear `can_truncate_to_int32(false)` on their inputs. For additive chains (`Float64Add`, `Float64Subtract`, `Float64SpeculateSafeAdd`, `Int32AddWithOverflow`, `Int32SubtractWithOverflow`), `GetMaxExactValue(node)` sums static input ranges to verify that no intermediate sum can exceed **`kMaxExactlyRepresentableValue`** ($2^{53}$, where IEEE-754 rounding diverges from modular 32-bit addition).
    * **Pass 2 (`GraphProcessor<TruncationProcessor>`)**: Walks the graph forward, replacing `Float64` binary operations (where `can_truncate_to_int32()` is true and inputs are `Int32`-convertible), `Float64SpeculateSafeAdd`, and `Int32*WithOverflow` nodes with fast wrapping `Int32Add` / `Int32Subtract` / `Int32Multiply` nodes.
 4. **Phi Representation Selection (`MaglevPhiRepresentationSelector` in `src/maglev/maglev-phi-representation-selector.h`)**:
-   * (In the Turbolev frontend pipeline, `TurbolevFrontendPipeline::PrePhiUntaggingPhase` first runs `RecomputePhiUseHintsProcessor` alongside `MaglevGraphOptimizer` and `RecomputeKnownNodeAspectsProcessor` before phi untagging.)
+   * (In the Turbolev frontend pipeline, `TurbolevFrontendPipeline::PrePhiUntaggingPhase` runs `MaglevGraphOptimizer`, `ReachableExceptionHandlerTracker`, `RecomputeKnownNodeAspectsProcessor`, `BoundsCheckEliminationProcessor`, and `RecomputePhiUseHintsProcessor` in a single `GraphMultiProcessor` pass — `NodeMultiProcessor` automatically forwards optimizer-inserted nodes to downstream processors in program order — then removes unreachable blocks before phi untagging.)
    * By default, `MaglevGraphBuilder` creates all `Phi` nodes with `ValueRepresentation::kAnyTagged`.
    * In `PreProcessBasicBlock`, `MaglevPhiRepresentationSelector::ProcessPhi` inspects each `Phi`'s incoming inputs (`UntaggingKind`: `kSmiConstant`, `kHeapNumberConstant`, `kUndefinedConstant`, `kConversion`, `kUntaggedPhi`, `kKnownSmi`, `kKnownNumber`, `kSelfBackedge`, `kSpeculativePhiBackedge`, `kSpeculativeAny`, `kSpeculativeOSRValue`) and its recorded `use_repr_hints()`.
    * When profitable, `ConvertTaggedPhiTo(phi, repr, ...)` converts the `Phi` in-place to an untagged representation (**`kInt32`**, **`kUint32`**, **`kFloat64`**, or **`kHoleyFloat64`**) and unboxes its incoming inputs in predecessor blocks.
    * For downstream nodes that previously untagged the `Phi` (e.g., `CheckedSmiUntag(phi)`), `UpdateUntaggingOfPhi` overwrites the now-redundant conversion node in-place with **`Identity`** (`OverwriteWithIdentityTo(phi)`), or replaces it with an untagged-to-untagged conversion (e.g., `ChangeInt32ToFloat64`).
    * Conversely, if a consumer still needs a `Tagged` value from an untagged `Phi` (or in a deopt frame), `EnsurePhiTagged` inserts a re-tagging node (`Int32ToNumber`, `CheckedSmiTagInt32`, `Float64ToTagged`, `HoleyFloat64ToTagged`) and caches it in a `turboshaft::SnapshotTable<ValueNode*> phi_taggings_` keyed by the `Phi` so dominated blocks reuse the same boxed value.
-5. **Deopt Frame Unwrapping, Returned Value Selection, and Use Marking**:
-   * **`graph->UnwrapDeoptFrames()`**: Walks live nodes' eager and lazy deopt frames (deduplicating shared frame chains via `DeoptInfoVisitor::VisitDeduplicated`) and replaces any `Identity` node references (created by `MaglevPhiRepresentationSelector` or `MaglevGraphOptimizer`) with their underlying unwrapped `ValueNode*`.
-   * **`ReturnedValueRepresentationSelector`**: Unwraps `ReturnedValue` nodes. (Note: `maglev::EscapeAnalysis::Run` in `src/maglev/turbolev-escape-analysis.cc`, gated by `--turbolev-escape-analysis`, runs only in `TurbolevFrontendPipeline`, not in standalone `MaglevCompiler::Compile`.)
-   * **`AnyUseMarkingProcessor`** and **`RegallocNodeInfoAllocationProcessor`**: Marks live nodes by walking inputs and deopt frames backward, runs Maglev escape analysis, and allocates `RegallocValueNodeInfo` / `RegallocNodeInfo` on every remaining node. When the graph contains `Allocation` nodes, **`AllocationFoldingProcessor`** runs between escape analysis and `RegallocNodeInfoAllocationProcessor` to fold allocations across checks and branches (`FoldedAllocation`), coalesce contiguous straight-line runs (`SubAllocation`), and elide write barriers for stores into the active young allocation group.
-6. **The 5 Pre-Regalloc Processors (`src/maglev/maglev-pre-regalloc-codegen-processors.h`)**:
+5. **Post-Hoc Liveness, Maglev Escape Analysis & Allocation Folding (`src/maglev/maglev-post-hoc-optimizations-processors.h`)**:
+   `ValueNode` tracks liveness with a 2-bit `UseStateField` (`kUnknown`, `kUnused`, `kSingleUse`, `kMultipleUses`) in `NodeBase::bitfield_`, and `Allocation` tracks build-time escape state with `ForcedEscapingField` and `EscapedDuringBuildField`. Combined into `GraphMultiProcessor` pass(es):
+   * **`ReturnedValueRepresentationSelector`**: Converts `ReturnedValue` nodes into pure tagging conversions. (Note: `maglev::EscapeAnalysis::Run` in `src/maglev/turbolev-escape-analysis.cc`, gated by `--turbolev-escape-analysis`, runs only in `TurbolevFrontendPipeline`, not in standalone `MaglevCompiler::Compile`.)
+   * **`DeoptCheckpointRemovalProcessor`**: Drops post-phi-untagging deopt checkpoints (`CheckpointedJump` -> `Jump`, `JumpLoop::DropDeoptCheckpoint()`) so unused checkpoints do not retain dead values.
+   * **`PhiInputTaggingSinkingProcessor`**: Sinks single-use non-deopting tagging conversions for tagged phi inputs into edge-split blocks (enforced via `kNeedsLivenessInPostProcess` to run after liveness is finalized).
+   * **`AnyUseMarkingAndMaglevEscapeAnalysisProcessor`** (extending **`AnyUseMarkingProcessor`**): Clears `is_used()` on visited `ValueNode`s, unwraps `Identity` inputs and live `DeoptFrame` / `VirtualObject` slots via `VisitDeduplicated`, marks transitive live `ValueNode`s from required IR nodes and live deopt frames, revives initializing stores of escaped allocations, and classifies `Allocation`s as escaped or elided.
+   * **`AllocationFoldingProcessor`** (when `graph->has_allocations()`): Runs after escape analysis to fold allocations across checks and branches (`FoldedAllocation`), coalesce contiguous straight-line runs (`SubAllocation`), and elide write barriers for stores into the active young allocation group.
+6. **The 6 Pre-Regalloc Processors (`src/maglev/maglev-pre-regalloc-codegen-processors.h`)**:
    Combined into a single `GraphMultiProcessor` pass:
-   * **`DeadNodeSweepingProcessor`**: Deletes nodes with `!is_required_when_unused() && !is_used()`.
+   * **`DeadNodeSweepingProcessor`**: Deletes sweepable dead nodes (`IsSweepableDeadNode`): unused pure `ValueNode`s (`!is_required_when_unused() && !is_used()`), dead `Phi`s, unused `ArgumentsElements`, elided or dead `Allocation` nodes, and stores into elided allocations.
+   * **`RegallocNodeInfoAllocationProcessor`**: Pre-allocates `RegallocValueNodeInfo` on live `Phi`s (for forward-jump input locations) and allocates `RegallocValueNodeInfo` / `RegallocNodeInfo` on surviving nodes for register allocation.
    * **`ValueLocationConstraintProcessor`**: Calls `node->SetValueLocationConstraints()` on every node to configure `UnallocatedOperand` policies for inputs, outputs, and temporaries.
    * **`MaxCallDepthProcessor`**: Computes `max_call_stack_args_` (adding `kAllocatableGeneralRegisterCount + kAllocatableDoubleRegisterCount` for nodes with `needs_register_snapshot()`) and `max_deopted_stack_size_` across all deopt frames for stack check sizing.
    * **`LiveRangeAndNextUseProcessor`**: Assigns sequential `NodeIdT` IDs, builds `InputLocation` next-use chains, extends live ranges of outer values across loop backedges (`JumpLoop::set_used_nodes`), and computes loop `reload_hints_` / `spill_hints_`.
@@ -209,7 +216,7 @@ Constructing a fresh `CompactInterpreterFrameState` before every single `CheckMa
 * **`VirtualObjectList` Snapshotting**:
   Because `VirtualObject`s (from inlined allocations or fast literals) can have their fields mutated in place during abstract interpretation, each `VirtualObject` forms an immutable functional linked list versioned in `VirtualObjectList`. Each `InterpretedDeoptFrame` captures `last_virtual_object`, pinning the exact snapshot of all virtual object field values at that checkpoint.
 * **`CheckpointedJump` (`OpProperties::DeoptCheckpoint()`)**:
-  Passes that run *after* graph building (such as `MaglevPhiRepresentationSelector` when hoisting untagging conversions into loop preheaders) may need to insert new eager-deopting nodes at the end of a basic block where no eager-deopting node previously existed. When `need_checkpointed_loop_entry()` is true (`--maglev-speculative-hoist-phi-untagging`), `MaglevGraphBuilder` emits a **`CheckpointedJump`** (instead of a plain `Jump`) on loop entry edges. `CheckpointedJump` has `has_eager_deopt_info() == true` (`AttachedDeoptInfo::kCheckpoint`) but `can_eager_deopt() == false`: it emits an ordinary unconditional jump at codegen time, while preserving the `EagerDeoptInfo` checkpoint so later passes can attach hoisted checks to it.
+  Passes that run *after* graph building (such as `MaglevPhiRepresentationSelector` when hoisting untagging conversions into loop preheaders) may need to insert new eager-deopting nodes at the end of a basic block where no eager-deopting node previously existed. When `need_checkpointed_loop_entry()` is true (`--maglev-speculative-hoist-phi-untagging`), `MaglevGraphBuilder` emits a **`CheckpointedJump`** (instead of a plain `Jump`) on loop entry edges. `CheckpointedJump` has `has_eager_deopt_info() == true` (`AttachedDeoptInfo::kCheckpoint`) but `can_eager_deopt() == false`, preserving the `EagerDeoptInfo` checkpoint through phi untagging before `DeoptCheckpointRemovalProcessor` rewrites it in-place to an ordinary `Jump` ahead of liveness marking and codegen.
 
 ### 3. `LazyDeoptResultLocationScope`
 Unlike an eager deopt (which restarts execution *at* the current bytecode instruction), a **lazy deopt** occurs *after* a call returns, when the call itself has already completed and produced its return value in the return register (`kReturnRegister0`). The deoptimizer must know which Ignition virtual register (or the accumulator) in the `InterpretedDeoptFrame` should receive that return value instead of reading an old pre-call value from the frame state.

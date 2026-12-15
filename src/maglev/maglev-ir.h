@@ -1472,7 +1472,7 @@ class OpProperties {
 
  public:
   static const size_t kUsedSize = kNeedsRegisterSnapshotBit::kLastUsedBit + 1;
-  static const size_t kSize = 16;
+  static const size_t kSize = 15;
   static_assert(kUsedSize <= kSize);
 
   constexpr bool is_deferred_call() const {
@@ -2127,8 +2127,8 @@ class KnownNodeAspects;
 class NodeBase : public ZoneObject {
  private:
   // Bitfield specification.
-  // [opcode:16][input_count:16][properties:16][extras:16]
-  using OpcodeField = base::BitField64<Opcode, 0, 16>;
+  // [opcode:12][input_count:16][properties:15][extras:21]
+  using OpcodeField = base::BitField64<Opcode, 0, 12>;
   static_assert(OpcodeField::is_valid(kLastOpcode));
   using InputCountField = OpcodeField::Next<size_t, 16>;
   using OpPropertiesField =
@@ -2140,7 +2140,7 @@ class NodeBase : public ZoneObject {
  protected:
   // Reserved for intermediate superclasses such as ValueNode.
   using LastNodeBaseField = NumDoubleTemporariesNeededField;
-  using ReservedFields = LastNodeBaseField::Next<uint8_t, 2>;
+  using ReservedFields = LastNodeBaseField::Next<uint8_t, 4>;
   // Subclasses may use the remaining bitfield bits.
   template <class T, int size>
   using NextBitField = ReservedFields::Next<T, size>;
@@ -2195,17 +2195,16 @@ class NodeBase : public ZoneObject {
     clone->state_ = kNull;
 #endif
     clone->owner_ = nullptr;
-    // Inputs have been byte-copied from `src`, so they currently point at
-    // the source's input nodes WITHOUT having added a use to those nodes
-    // for the clone. Zero them so the caller can use set_input(), which
-    // will manage use counts correctly.
+    // Inputs have been byte-copied from `src`; zero them so the caller can
+    // assign remapped inputs cleanly via set_input().
     for (int i = 0; i < clone->input_count(); ++i) {
       *(clone->input_base() - i) = nullptr;
     }
-    // For ValueNode clones, the byte copy also duplicates `use_count_`
-    // from the source. Reset it: the clone has no users yet.
     if constexpr (std::is_base_of_v<ValueNode, Derived>) {
-      clone->reset_use();
+      clone->reset_use_state();
+    }
+    if constexpr (std::is_same_v<Allocation, Derived>) {
+      clone->clear_escaped_during_build();
     }
     return clone;
   }
@@ -2260,7 +2259,8 @@ class NodeBase : public ZoneObject {
   inline void set_input(int index, ValueNode* node);
   inline void change_input(int index, ValueNode* node);
   inline void clear_input(int index);
-  inline void move_input(int to, int from);  // It does not update use counts.
+  // Shifts an existing input slot without re-running set_input.
+  inline void move_input(int to, int from);
   ValueNode* input_node(int index) { return *input_ptr(index); }
   const ValueNode* input_node(int index) const { return *input_ptr(index); }
   InputLocation* input_location(int index) {
@@ -2713,43 +2713,53 @@ class alignas(8) Node : public NodeBase {
 // All non-control nodes with a result.
 class ValueNode : public Node {
  private:
+  enum class UseState : uint8_t {
+    // Default state before AnyUseMarkingProcessor runs (exact count unknown).
+    kUnknown = 0,
+    kUnused = 1,
+    kSingleUse = 2,
+    kMultipleUses = 3,
+  };
   using TaggedResultNeedsDecompressField =
       NodeBase::LastNodeBaseField::Next<bool, 1>;
   using CanTruncateToInt32Field =
       TaggedResultNeedsDecompressField::Next<bool, 1>;
-  static_assert(CanTruncateToInt32Field::kShift +
-                    CanTruncateToInt32Field::kSize ==
+  using UseStateField = CanTruncateToInt32Field::Next<UseState, 2>;
+  static_assert(UseStateField::kShift + UseStateField::kSize ==
                 ReservedFields::kShift + ReservedFields::kSize);
+
+  friend class NodeBase;
+  friend class AnyUseMarkingProcessor;
+
+  constexpr UseState use_state() const {
+    return UseStateField::decode(bitfield());
+  }
+  void reset_use_state() {
+    set_bitfield(UseStateField::update(bitfield(), UseState::kUnknown));
+  }
+  void mark_unused() {
+    set_bitfield(UseStateField::update(bitfield(), UseState::kUnused));
+  }
+  void mark_single_use() {
+    DCHECK_EQ(use_state(), UseState::kUnused);
+    set_bitfield(UseStateField::update(bitfield(), UseState::kSingleUse));
+  }
+  void mark_has_multiple_uses() {
+    DCHECK(use_state() == UseState::kSingleUse ||
+           use_state() == UseState::kMultipleUses);
+    set_bitfield(UseStateField::update(bitfield(), UseState::kMultipleUses));
+  }
 
  protected:
   using LastNodeBaseField = void;
   using ReservedFields = void;
 
  public:
-  int use_count() const {
-    DCHECK(!unused_inputs_were_visited());
-    return use_count_;
+  constexpr bool is_used() const { return use_state() != UseState::kUnused; }
+  constexpr bool has_single_use() const {
+    DCHECK_NE(use_state(), UseState::kUnknown);
+    return use_state() == UseState::kSingleUse;
   }
-  bool is_used() const { return use_count_ > 0; }
-  bool unused_inputs_were_visited() const { return use_count_ == -1; }
-  void add_use() {
-    // Make sure a saturated use count won't overflow. Note that this is a CHECK
-    // rather than a DCHECK: hitting this requires building a huge maglev graph
-    // with a huge amount of deopt, and hitting this in a legitimate graph seems
-    // highly unlikely. If we see this CHECK failing, then we should instead use
-    // a proper saturated counter (like turboshaft::SaturatedUint8).
-    CHECK_LT(use_count_, kMaxInt);
-    use_count_++;
-  }
-  inline void remove_use();
-  void reset_use() { use_count_ = 0; }
-  // Avoid revisiting nodes when processing an unused node's inputs, by marking
-  // it as visited.
-  void mark_unused_inputs_visited() {
-    DCHECK_EQ(use_count_, 0);
-    use_count_ = -1;
-  }
-  void AddDeoptUse();
   inline VirtualObject* TryGetVirtualObject();
   inline VirtualObject* TryGetDeoptVirtualObject();
 
@@ -2893,9 +2903,6 @@ class ValueNode : public Node {
   // Unwrap identities, conversions, and single-input non-loop phis.
   ValueNode* Unwrap();
 
-  ValueNode* UnwrapIdentitiesAndUpdateUseCountForDeopt();
-  ValueNode* UnwrapAndUpdateUseCountForDeopt();
-
   RegallocValueNodeInfo* regalloc_info() const {
     DCHECK_EQ(state_, kRegallocInfo);
     return static_cast<RegallocValueNodeInfo*>(regalloc_info_);
@@ -2906,15 +2913,20 @@ class ValueNode : public Node {
 #undef DEFINE_IS_ROOT_OBJECT
 
  protected:
-  explicit ValueNode(uint64_t bitfield) : Node(bitfield), use_count_(0) {}
-  int use_count_;
+  explicit ValueNode(uint64_t bitfield) : Node(bitfield) {}
 
  private:
-  friend class NodeBase;  // Preserve `use_count_` in placement-new
-                          // OverwriteWith.
   V8_EXPORT_PRIVATE ValueNode* UnwrapAliasesSlow();
   V8_EXPORT_PRIVATE ValueNode* UnwrapSlow();
 };
+
+#if V8_HOST_ARCH_64_BIT
+#ifdef DEBUG
+static_assert(sizeof(ValueNode) == 24);
+#else
+static_assert(sizeof(ValueNode) == 16);
+#endif
+#endif
 
 inline void NodeBase::initialize_input_null(int index) {
   // Should already be null in debug, make sure it's null on release too.
@@ -2922,25 +2934,15 @@ inline void NodeBase::initialize_input_null(int index) {
   *input_ptr(index) = nullptr;
 }
 
-void NodeBase::change_input(int index, ValueNode* node) {
+inline void NodeBase::change_input(int index, ValueNode* node) {
   DCHECK_NE(input(index).node(), nullptr);
   if (input(index).node() == node) return;
-  // After the AnyUseMarkingProcessor the use count can be -1.
-  if (input(index).node()->is_used()) {
-    input(index).node()->remove_use();
-  } else {
-    DCHECK_EQ(input(index).node()->use_count(), -1);
-  }
-
-#ifdef DEBUG
   *input_ptr(index) = nullptr;
-#endif
   set_input(index, node);
 }
 
 inline void NodeBase::clear_input(int index) {
   DCHECK_NOT_NULL(input_node(index));
-  input_node(index)->remove_use();
   *input_ptr(index) = nullptr;
 }
 
@@ -2978,34 +2980,6 @@ inline ValueNode* ValueNode::Unwrap() {
     return node->UnwrapSlow();
   }
   return node;
-}
-
-// Unwraps aliases on the current node and, if unwrapping succeeds,
-// decrements its use-count and increments the use-count of the unwrapped node.
-inline ValueNode* ValueNode::UnwrapIdentitiesAndUpdateUseCountForDeopt() {
-  ValueNode* unwrapped = UnwrapAliases();
-  if (unwrapped != this) {
-    // TODO(dmercadier): instead of a simple `remove_use` here, we could instead
-    // recursively remove uses in VirtualObjects (basically doing the oppositve
-    // of AddDeoptUse).
-    this->remove_use();
-    unwrapped->AddDeoptUse();
-  }
-  return unwrapped;
-}
-
-// Unwraps the current node and, if unwrapping succeeds, decrements its
-// use-count and increments the use-count of the unwrapped node.
-inline ValueNode* ValueNode::UnwrapAndUpdateUseCountForDeopt() {
-  ValueNode* unwrapped = Unwrap();
-  if (unwrapped != this) {
-    // TODO(dmercadier): instead of a simple `remove_use` here, we could instead
-    // recursively remove uses in VirtualObjects (basically doing the oppositve
-    // of AddDeoptUse).
-    this->remove_use();
-    unwrapped->AddDeoptUse();
-  }
-  return unwrapped;
 }
 
 namespace detail {
@@ -5378,15 +5352,11 @@ class InitialValue : public FixedInputValueNodeT<0, InitialValue> {
   void GenerateCode(MaglevAssembler*, const ProcessingState&);
   void PrintParams(std::ostream&) const;
 
-  bool is_unused() const { return UnusedField::decode(bitfield()); }
-  void mark_unused() { set_bitfield(UnusedField::update(bitfield(), true)); }
-
   auto options() const { return std::tuple{source(), type()}; }
 
  private:
   const interpreter::Register source_;
   NodeType type_;
-  using UnusedField = NextBitField<bool, 1>;
 };
 
 class RegisterInput : public FixedInputValueNodeT<0, RegisterInput> {
@@ -5973,8 +5943,6 @@ class VirtualObject : public FixedInputValueNodeT<0, VirtualObject> {
   compiler::OptionalMapRef TryGetMapFromSlot(
       compiler::JSHeapBroker* broker) const;
 
-  void AddDeoptUse();
-
   uint32_t id() const { return id_; }
 
   size_t size() const {
@@ -5983,9 +5951,9 @@ class VirtualObject : public FixedInputValueNodeT<0, VirtualObject> {
     return header_size() + body_fields * body_field_size();
   }
 
-  // Unwraps aliases only; post-graph-building passes (e.g.
-  // TurbolevEscapeAnalysis::AddUsesToInputs and serialization) require the
-  // exact slot node including conversions.
+  // Unwraps aliases only; post-graph-building passes (e.g. deopt input
+  // visitors and serialization) require the exact slot node including
+  // conversions.
   ValueNode* get_by_index(uint32_t i) const {
     SBXCHECK_LT(i, slot_count());
     return slots_[i] ? slots_[i]->UnwrapAliases() : nullptr;
@@ -6569,8 +6537,8 @@ class Allocation : public FixedInputValueNodeT<0, Allocation> {
     set_bitfield(ForcedEscapingField::update(bitfield(), true));
   }
   // Conservative build-time escape bit set by NodeBase::set_input (and cleared
-  // by BuildInlinedAllocation) for MaglevGraphBuilder::IsEscaping (spread/apply
-  // forwarding); ignored by post-hoc escape analysis.
+  // by BuildInitializeStore) for MaglevGraphBuilder::IsEscaping; ignored by
+  // post-hoc AnyUseMarkingProcessor.
   bool escaped_during_build() const {
     return EscapedDuringBuildField::decode(bitfield());
   }
@@ -6616,7 +6584,6 @@ class Allocation : public FixedInputValueNodeT<0, Allocation> {
 inline void NodeBase::set_input(int index, ValueNode* node) {
   DCHECK_NOT_NULL(node);
   DCHECK_NULL(input(index).node());
-  node->add_use();
   if (V8_UNLIKELY(node->Is<Allocation>())) {
     node->Cast<Allocation>()->mark_escaped_during_build();
   } else {
@@ -6628,12 +6595,6 @@ inline void NodeBase::set_input(int index, ValueNode* node) {
         node->UnwrapAliases()->Cast<Allocation>()->escaped_during_build());
   }
   *input_ptr(index) = node;
-}
-
-void ValueNode::remove_use() {
-  // Make sure a saturated use count won't drop below zero.
-  DCHECK_GT(use_count_, 0);
-  use_count_--;
 }
 
 // Returns the VirtualObject for an already-elided allocation: either a
@@ -6653,9 +6614,9 @@ inline VirtualObject* ValueNode::TryGetVirtualObject() {
 }
 
 // Like TryGetVirtualObject, but also returns the VirtualObject of an
-// unanalysed Allocation. Before escape analysis runs, deopt input
-// visitors must conservatively descend into every Allocation's
-// VirtualObject in case the allocation is later elided.
+// unanalysed, non-forced-escaping Allocation. Before escape analysis runs,
+// deopt input visitors must conservatively descend into candidate
+// Allocations' VirtualObjects in case an allocation is later elided.
 inline VirtualObject* ValueNode::TryGetDeoptVirtualObject() {
   ValueNode* unwrapped = UnwrapAliases();
   if (VirtualObject* vo = unwrapped->TryCast<VirtualObject>()) {
@@ -6725,7 +6686,7 @@ inline void VirtualObject::ForEachNestedRuntimeInput(
         // Subtle: this modifies the location of the caller's `value` in-place.
         // TODO(jgruber): Change the behavior of all related ForEach functions
         // such that they don't do anything besides iteration.
-        value = value->UnwrapIdentitiesAndUpdateUseCountForDeopt();
+        value = value->UnwrapAliases();
         if (IsConstantNode(value->opcode())) {
           // No location assigned to constants.
           return true;
@@ -12783,16 +12744,6 @@ constexpr inline int SizeOfNodeForOpcode(Opcode op) {
 #undef CASE
   }
   UNREACHABLE();
-}
-
-template <typename NodeT>
-inline bool IsDead(NodeT* node) {
-  if constexpr (IsValueNode(Node::opcode_of<NodeT>) &&
-                (!NodeT::kProperties.is_required_when_unused() ||
-                 std::is_same_v<ArgumentsElements, NodeT>)) {
-    return !node->is_used();
-  }
-  return false;
 }
 
 template <typename Function>

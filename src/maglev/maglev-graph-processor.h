@@ -660,6 +660,20 @@ concept VisitsInsertedNodes = requires {
   } -> std::convertible_to<bool>;
 } && std::remove_reference_t<P>::kVisitInsertedNodes;
 
+template <typename P>
+concept ComputesLiveness = requires {
+  {
+    std::remove_reference_t<P>::kComputesLiveness
+  } -> std::convertible_to<bool>;
+} && std::remove_reference_t<P>::kComputesLiveness;
+
+template <typename P>
+concept NeedsLivenessInPostProcess = requires {
+  {
+    std::remove_reference_t<P>::kNeedsLivenessInPostProcess
+  } -> std::convertible_to<bool>;
+} && std::remove_reference_t<P>::kNeedsLivenessInPostProcess;
+
 }  // namespace detail
 
 template <typename Processor, typename... Processors>
@@ -783,6 +797,11 @@ class NodeMultiProcessor<Processor, Processors...>
       !(detail::SupportsInsertedNodes<Processor> &&
         (detail::SupportsInsertedNodes<Processors> || ...)),
       "GraphMultiProcessor supports at most one node-inserting processor");
+  static_assert(
+      !detail::NeedsLivenessInPostProcess<Processor> ||
+          (detail::ComputesLiveness<Processors> || ...),
+      "Processors with kNeedsLivenessInPostProcess must precede a processor "
+      "with kComputesLiveness (PostProcessGraph runs in reverse order)");
 
   static constexpr bool kTrackInsertedNodes =
       sizeof...(Processors) > 0 && detail::SupportsInsertedNodes<Processor> &&

@@ -171,8 +171,8 @@ class DeoptInfoVisitor {
   template <typename Function>
   static void VisitSingleFrame(DeoptFrameT& frame, Function&& f) {
     auto updated_f = [&](ValueNodeT node) {
-      if constexpr (std::is_same_v<ValueNodeT, ValueNode*&>) {
-        ValueNode* unwrapped = node->UnwrapAndUpdateUseCountForDeopt();
+      ValueNode* unwrapped = node->Unwrap();
+      if constexpr (!std::is_const_v<DeoptInfoT>) {
         if (unwrapped != node) {
           // Deliberately blanket-escape any slot where mutable unwrapping
           // exposes an Allocation (Identity, conversion, or single-input Phi):
@@ -186,7 +186,7 @@ class DeoptInfoVisitor {
           node = unwrapped;
         }
       } else {
-        node = node->Unwrap();
+        node = unwrapped;
       }
       if (VirtualObjectT* vobject = node->TryGetDeoptVirtualObject()) {
         return vobject->ForEachNestedRuntimeInput(

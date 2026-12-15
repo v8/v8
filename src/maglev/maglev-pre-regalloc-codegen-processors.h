@@ -20,7 +20,20 @@ namespace v8::internal::maglev {
 
 class RegallocNodeInfoAllocationProcessor {
  public:
-  void PreProcessGraph(Graph* graph) { zone_ = graph->zone(); }
+  void PreProcessGraph(Graph* graph) {
+    zone_ = graph->zone();
+    // Pre-allocate regalloc info for live Phis so forward jumps can access
+    // target phi input locations in LiveRangeAndNextUseProcessor before
+    // visiting the target block.
+    for (BasicBlock* block : graph->blocks()) {
+      if (block->is_dead() || !block->has_phi()) continue;
+      for (Phi* phi : *block->phis()) {
+        if (!phi->is_used()) continue;
+        phi->set_regalloc_info(zone_->New<RegallocValueNodeInfo>(
+            zone_, phi->input_count(), phi->GetMachineRepresentation()));
+      }
+    }
+  }
   void PostProcessGraph(Graph* graph) {}
   BlockProcessResult PostProcessBasicBlock(BasicBlock* block) {
     return BlockProcessResult::kContinue;
@@ -30,21 +43,27 @@ class RegallocNodeInfoAllocationProcessor {
   }
   void PostPhiProcessing() {}
 
-  ProcessResult Process(ValueNode* node, const ProcessingState& state) {
-    node->set_regalloc_info(zone_->New<RegallocValueNodeInfo>(
-        zone_, node->input_count(), node->GetMachineRepresentation()));
-    return ProcessResult::kContinue;
-  }
-
   ProcessResult Process(NodeBase* node, const ProcessingState& state) {
-    node->set_regalloc_info(
-        zone_->New<RegallocNodeInfo>(zone_, node->input_count()));
+    if (node->Is<Phi>()) {
+      DCHECK(node->Cast<Phi>()->is_used());
+      return ProcessResult::kContinue;
+    }
+    if (ValueNode* val = node->TryCast<ValueNode>()) {
+      val->set_regalloc_info(zone_->New<RegallocValueNodeInfo>(
+          zone_, val->input_count(), val->GetMachineRepresentation()));
+    } else {
+      node->set_regalloc_info(
+          zone_->New<RegallocNodeInfo>(zone_, node->input_count()));
+    }
     return ProcessResult::kContinue;
   }
 
  private:
   Zone* zone_;
 };
+
+static_assert(
+    detail::HasOnlyNodeBaseProcess<RegallocNodeInfoAllocationProcessor>);
 
 class ValueLocationConstraintProcessor {
  public:

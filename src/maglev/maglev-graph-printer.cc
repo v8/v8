@@ -864,9 +864,6 @@ void MaybePrintProvenance(std::ostream& os, std::vector<BasicBlock*> targets,
 
 ProcessResult MaglevPrintingVisitor::Process(Phi* phi,
                                              const ProcessingState& state) {
-  if (!print_sweepable_dead_phis() && IsDead(phi)) {
-    return ProcessResult::kContinue;
-  }
   PrintVerticalArrows(os_, targets_);
   PrintPaddedId(os_, max_node_id_, has_regalloc_data(), phi);
   os_ << "φ";
@@ -930,11 +927,10 @@ ProcessResult MaglevPrintingVisitor::Process(Phi* phi,
       os_ << ", live range: [" << node_info->live_range().start << "-"
           << node_info->live_range().end << "]";
     }
-  } else if (phi->unused_inputs_were_visited()) {
+  }
+  if (!phi->is_used()) {
     // This node is dead, node sweeper will remove it.
-    os_ << "🪦";
-  } else {
-    os_ << ", " << phi->use_count() << " uses";
+    os_ << " 🪦";
   }
   os_ << "\n";
 
@@ -1076,7 +1072,6 @@ ProcessResult MaglevPrintingVisitor::Process(ControlNode* control_node,
       os_ << "  with gap moves:\n";
       int pid = state.block()->predecessor_id();
       for (Phi* phi : *target->phis()) {
-        if (!print_sweepable_dead_phis() && IsDead(phi)) continue;
         PrintVerticalArrows(os_, targets_);
         PrintPadding(os_, max_node_id_, -1);
         os_ << (has_fallthrough ? "│" : " ");

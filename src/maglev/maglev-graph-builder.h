@@ -1616,11 +1616,6 @@ class MaglevGraphBuilder {
 
   bool IsEscaping(Allocation* allocation);
 
-  void AddDeoptUse(ValueNode* node);
-  void AddMaterializedDeoptUse(ValueNode* node);
-
-  void AddDeoptUseToScopeData(const DeoptFrame::FrameData& data);
-
   DeoptFrame* RecursivelyWrapDeoptFrameWithContinuations(
       const DeoptFrame& frame,
       const MaglevGraphBuilder::LazyDeoptFrameScope* parent_scope);

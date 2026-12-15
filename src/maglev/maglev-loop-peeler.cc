@@ -41,7 +41,7 @@ bool IsSkippableInPeel(Node* node) {
 
 // Substitutes Phi references inside a deopt-info's frame chain. For each
 // ValueNode reference that is a key in `replacements` (the keys are always
-// Phis), replaces it with the mapped value, updating use counts. Used by the
+// Phis), replaces it with the mapped value. Used by the
 // peeler to redirect downstream deopt-frame references from loop header
 // phis to the peel-exit-merge (PEM) phis. Goes through every input the
 // visitor exposes — closure, frame_state values, inlined arguments,
@@ -55,8 +55,6 @@ void RewireDeoptFramePhiRefs(DeoptInfoT* info, const PhiMap& replacements) {
     auto it = replacements.find(phi);
     if (it == replacements.end()) return;
     slot = it->second;
-    phi->remove_use();
-    slot->add_use();
   });
 }
 

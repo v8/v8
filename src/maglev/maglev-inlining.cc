@@ -190,9 +190,6 @@ bool MaglevInliner::Run() {
     ChooseNextCallSite()->caller_details.known_node_aspects.reset();
   }
   if (!result) return false;
-
-  // Clear conversion, identities and ReturnedValues uses from deopt frames.
-  graph_->UnwrapDeoptFrames();
   return true;
 }
 
@@ -335,10 +332,6 @@ MaglevInliner::InliningResult MaglevInliner::BuildInlineFunction(
   // Set the inner graph builder to build in the truncated call block.
   inner_graph_builder.set_current_block(call_block);
 
-  // TODO(victorgomes): Fix use count. BuildInlineFunction uses the nodes from
-  // caller_details.arguments as input instead of the call_node inputs. But we
-  // remove the uses from the call node_inputs when overwriting the returned
-  // value.
   ReduceResult result = inner_graph_builder.BuildInlineFunction(
       caller_deopt_frame->GetSourcePosition(), context, function,
       call_node->NewTargetInput().node()->Unwrap());
@@ -481,9 +474,6 @@ void MaglevInliner::UpdatePredecessorsOf(BasicBlock* block,
 
 ProcessResult ReturnedValueRepresentationSelector::Process(
     ReturnedValue* node, const ProcessingState& state) {
-  if (!node->is_used()) {
-    return ProcessResult::kRemove;
-  }
   // TODO(victorgomes): Use KNA to create better conversion nodes?
   ValueNode* input = node->input(0).node()->UnwrapAliases();
   switch (input->value_representation()) {

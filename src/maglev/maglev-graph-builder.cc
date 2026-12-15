@@ -1048,10 +1048,6 @@ DeoptFrame* MaglevGraphBuilder::AddInlinedArgumentsToDeoptFrame(
     deopt_frame = zone()->New<InlinedArgumentsDeoptFrame>(
         *unit, BytecodeOffset(iterator_.current_offset()), closure, args,
         deopt_frame);
-    AddDeoptUse(closure);
-    for (ValueNode* arg : deopt_frame->as_inlined_arguments().arguments()) {
-      AddDeoptUse(arg);
-    }
   }
   return deopt_frame;
 }
@@ -1089,8 +1085,6 @@ DeoptFrame* MaglevGraphBuilder::RecursivelyWrapDeoptFrameWithContinuations(
     return zone()->New<DeoptFrame>(frame);
   }
 
-  AddDeoptUseToScopeData(parent_scope->data());
-
   return zone()->New<DeoptFrame>(parent_scope->data(),
                                  RecursivelyWrapDeoptFrameWithContinuations(
                                      frame, parent_scope->parent()));
@@ -1108,14 +1102,8 @@ DeoptFrame* MaglevGraphBuilder::GetLatestCheckpointedFrame() {
         GetClosure(), BytecodeOffset(iterator_.current_offset()),
         GetCurrentSourcePosition(), GetCallerDeoptFrame());
 
-    latest_checkpointed_frame_->as_interpreted().frame_state()->ForEachValue(
-        *compilation_unit_,
-        [&](ValueNode* node, interpreter::Register) { AddDeoptUse(node); });
-    AddDeoptUse(latest_checkpointed_frame_->as_interpreted().closure());
-
     EagerDeoptFrameScope* deopt_scope = reducer_.current_eager_deopt_scope();
     if (deopt_scope != nullptr) {
-      AddDeoptUseToScopeData(deopt_scope->data());
       latest_checkpointed_frame_ = zone()->New<DeoptFrame>(
           deopt_scope->data(),
           RecursivelyWrapDeoptFrameWithContinuations(
@@ -1146,28 +1134,6 @@ MaglevGraphBuilder::GetDeoptFrameForLazyDeopt(bool can_throw) {
                            interpreter::Register::virtual_accumulator(), 1);
   }
   return std::make_tuple(top_frame, result_location, result_size);
-}
-
-void MaglevGraphBuilder::AddDeoptUseToScopeData(
-    const DeoptFrame::FrameData& data) {
-  switch (data.tag()) {
-    case DeoptFrame::FrameType::kInterpretedFrame:
-    case DeoptFrame::FrameType::kInlinedArgumentsFrame:
-      // These frames are never created as deopt scope.
-      UNREACHABLE();
-    case DeoptFrame::FrameType::kConstructInvokeStubFrame:
-      AddDeoptUse(
-          data.get<DeoptFrame::ConstructInvokeStubFrameData>().receiver);
-      AddDeoptUse(data.get<DeoptFrame::ConstructInvokeStubFrameData>().context);
-      break;
-    case DeoptFrame::FrameType::kBuiltinContinuationFrame:
-      AddDeoptUse(data.get<DeoptFrame::BuiltinContinuationFrameData>().context);
-      for (ValueNode* node :
-           data.get<DeoptFrame::BuiltinContinuationFrameData>().parameters) {
-        AddDeoptUse(node);
-      }
-      break;
-  }
 }
 
 DeoptFrame* MaglevGraphBuilder::GetDeoptFrameForLazyDeoptHelper(
@@ -1224,17 +1190,18 @@ DeoptFrame* MaglevGraphBuilder::GetDeoptFrameForLazyDeoptHelper(
                                                   current_interpreter_frame_),
         GetClosure(), BytecodeOffset(iterator_.current_offset()),
         GetCurrentSourcePosition(), GetCallerDeoptFrame());
-    ret->frame_state()->ForEachValue(
-        *compilation_unit_, [this](ValueNode* node, interpreter::Register reg) {
-          // Receiver and closure values have to be materialized, even if
-          // they don't otherwise escape.
-          if (reg == interpreter::Register::receiver()) {
-            AddMaterializedDeoptUse(node);
-          } else {
-            AddDeoptUse(node);
-          }
-        });
-    AddMaterializedDeoptUse(ret->closure());
+    // Receiver and closure values have to be materialized, even if they don't
+    // otherwise escape.
+    if (Allocation* alloc =
+            current_interpreter_frame_.get(interpreter::Register::receiver())
+                ->UnwrapAliases()
+                ->TryCast<Allocation>()) {
+      alloc->ForceEscaping();
+    }
+    if (Allocation* alloc =
+            ret->closure()->UnwrapAliases()->TryCast<Allocation>()) {
+      alloc->ForceEscaping();
+    }
     return ret;
   }
 
@@ -1242,8 +1209,6 @@ DeoptFrame* MaglevGraphBuilder::GetDeoptFrameForLazyDeoptHelper(
   // the accumulator
   DCHECK(interpreter::Bytecodes::WritesOrClobbersAccumulator(
       iterator_.current_bytecode()));
-
-  AddDeoptUseToScopeData(scope->data());
 
   // Mark the accumulator dead in parent frames since we know that the
   // continuation will write it.
@@ -1261,7 +1226,7 @@ InterpretedDeoptFrame* MaglevGraphBuilder::GetDeoptFrameForEntryStackCheck() {
   DCHECK(!is_inline());
 
   // Neither closure nor receiver should be an Allocation at the entry
-  // stack check. See AddMaterializedDeoptUse for context.
+  // stack check.
   DCHECK(!GetClosure()->Is<Allocation>());
   DCHECK(!current_interpreter_frame_.get(interpreter::Register::receiver())
               ->Is<Allocation>());
@@ -1275,10 +1240,6 @@ InterpretedDeoptFrame* MaglevGraphBuilder::GetDeoptFrameForEntryStackCheck() {
       GetClosure(), BytecodeOffset(bailout_for_entrypoint()),
       GetCurrentSourcePosition(), nullptr);
 
-  entry_stack_check_frame_->frame_state()->ForEachValue(
-      *compilation_unit_,
-      [&](ValueNode* node, interpreter::Register) { AddDeoptUse(node); });
-  AddDeoptUse(entry_stack_check_frame_->closure());
   return entry_stack_check_frame_;
 }
 
@@ -18279,19 +18240,6 @@ ReduceResult MaglevGraphBuilder::BuildLoadMap(ValueNode* object) {
                               NodeType::kAnyHeapObject);
 }
 
-
-void MaglevGraphBuilder::AddDeoptUse(ValueNode* node) {
-  if (node == nullptr) return;
-  node->AddDeoptUse();
-}
-
-void MaglevGraphBuilder::AddMaterializedDeoptUse(ValueNode* node) {
-  if (node == nullptr) return;
-  AddDeoptUse(node);
-  if (Allocation* alloc = node->UnwrapAliases()->TryCast<Allocation>()) {
-    alloc->ForceEscaping();
-  }
-}
 
 void MaglevGraphBuilder::CalculatePredecessorCounts() {
   // Add 1 after the end of the bytecode so we can always write to the offset

@@ -295,6 +295,12 @@ struct RangeAnalysisPhase {
     }
 
     if (V8_UNLIKELY(v8_flags.maglev_range_verification)) {
+      // Runs mutating liveness marking (unwrapping inputs and deopt frames,
+      // which may force-escape an unanalysed allocation under Maglev EA) so
+      // MaglevRangeVerificationProcessor only emits AssertRange* for live
+      // nodes. PostHocPhase recomputes final liveness afterward.
+      maglev::GraphProcessor<maglev::AnyUseMarkingProcessor> liveness;
+      liveness.ProcessGraph(graph);
       maglev::GraphProcessor<maglev::MaglevRangeVerificationProcessor> verifier(
           graph, &ranges);
       verifier.ProcessGraph(graph);
@@ -363,14 +369,13 @@ struct PostHocPhase {
   DECL_TURBOLEV_PHASE_CONSTANTS(AnyUseMarking)
 
   PhaseResult Run(maglev::Graph* graph) {
-    if (!v8_flags.turbolev_escape_analysis) {
-      // Unwrap deopt frames before escape analysis.
-      graph->UnwrapDeoptFrames();
+    if (graph->may_have_unreachable_blocks()) {
+      graph->RemoveUnreachableBlocks();
     }
-    // Escape analysis.
     if (v8_flags.turbolev_escape_analysis) {
       maglev::GraphMultiProcessor<maglev::ReturnedValueRepresentationSelector,
                                   maglev::DeoptCheckpointRemovalProcessor,
+                                  maglev::PhiInputTaggingSinkingProcessor,
                                   maglev::AnyUseMarkingProcessor>
           processor;
       processor.ProcessGraph(graph);
@@ -378,6 +383,7 @@ struct PostHocPhase {
       maglev::GraphMultiProcessor<
           maglev::ReturnedValueRepresentationSelector,
           maglev::DeoptCheckpointRemovalProcessor,
+          maglev::PhiInputTaggingSinkingProcessor,
           maglev::AnyUseMarkingAndMaglevEscapeAnalysisProcessor>
           processor;
       processor.ProcessGraph(graph);

@@ -127,7 +127,7 @@ class Graph final : public ZoneObject {
   }
   void set_blocks(ZoneVector<BasicBlock*> blocks) { blocks_ = blocks; }
 
-  void RemoveUnreachableBlocks();
+  V8_EXPORT_PRIVATE void RemoveUnreachableBlocks();
 
   // Constant-folds |block|'s BranchControlNode into an unconditional Jump to
   // the taken target, unlinks |block| from the non-taken successor, and marks
@@ -211,8 +211,6 @@ class Graph final : public ZoneObject {
   MaglevCallSiteCandidates& inlineable_calls() { return inlineable_calls_; }
 
   MaglevPeelableLoops& peelable_loops() { return peelable_loops_; }
-
-  void UnwrapDeoptFrames();
 
   // Running JS2, 99.99% of the cases, we have less than 2 dependencies.
   using SmallAllocationVector = SmallZoneVector<Allocation*, 2>;

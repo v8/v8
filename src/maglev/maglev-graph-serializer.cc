@@ -347,12 +347,12 @@ class JSONMaglevGraphWriter {
     }
 
     const bool has_regalloc_data = !graph_->compilation_info()->is_turbolev() &&
-                                   phase >= MaglevPhase::kAnyUseMarking;
+                                   phase >= MaglevPhase::kDeadNodeSweeping;
 
     using CustomEntry = std::pair<int, std::string>;
     std::vector<CustomEntry> properties_data;
     std::vector<CustomEntry> representations_data;
-    std::vector<CustomEntry> use_count_data;
+    std::vector<CustomEntry> liveness_data;
     std::vector<CustomEntry> regalloc_data;
     std::vector<CustomEntry> types_data;
     std::vector<CustomEntry> ranges_data;
@@ -454,28 +454,27 @@ class JSONMaglevGraphWriter {
 
         {
           std::ostringstream os;
-          if (val->unused_inputs_were_visited()) {
-            os << "dead";
+          if (const Allocation* alloc = val->TryCast<Allocation>()) {
+            if ((alloc->HasBeenAnalysed() && alloc->HasBeenElided()) ||
+                !val->is_used()) {
+              os << "elided/dead";
+            } else {
+              os << "used";
+            }
+            if (alloc->forced_escaping()) {
+              os << " (forced escaping)";
+            }
+          } else if (!val->is_used()) {
+            if (val->opcode() != Opcode::kArgumentsElements &&
+                val->properties().is_required_when_unused()) {
+              os << "unused (required)";
+            } else {
+              os << "dead";
+            }
           } else {
-            os << val->use_count() << " uses";
-            if (!val->is_used()) {
-              if (val->opcode() != Opcode::kAllocation &&
-                  val->properties().is_required_when_unused()) {
-                os << " (required)";
-              } else {
-                os << " (dead)";
-              }
-            }
-            if (const Allocation* alloc = val->TryCast<Allocation>()) {
-              if (alloc->forced_escaping()) {
-                os << " (forced escaping)";
-              }
-              if (alloc->HasBeenAnalysed() && alloc->HasBeenElided()) {
-                os << " (elided)";
-              }
-            }
+            os << "used";
           }
-          use_count_data.emplace_back(id, os.str());
+          liveness_data.emplace_back(id, os.str());
         }
 
         if (has_regalloc_data) {
@@ -552,7 +551,7 @@ class JSONMaglevGraphWriter {
         }
       } else {
         if (IsStoreToNonEscapedObject(node)) {
-          use_count_data.emplace_back(id, "elided");
+          liveness_data.emplace_back(id, "elided");
         }
         if (has_regalloc_data && node->has_id()) {
           std::ostringstream os;
@@ -637,7 +636,7 @@ class JSONMaglevGraphWriter {
 
     emit_custom_data("Properties", "operations", properties_data);
     emit_custom_data("Representations", "operations", representations_data);
-    emit_custom_data("Use Count", "operations", use_count_data);
+    emit_custom_data("Liveness", "operations", liveness_data);
     if (has_regalloc_data) {
       emit_custom_data("Regalloc", "operations", regalloc_data);
     }

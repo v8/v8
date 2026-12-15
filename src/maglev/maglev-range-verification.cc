@@ -35,7 +35,7 @@ void MaglevRangeVerificationProcessor::EmitRangeAssertion(ValueNode* node,
                                                           Range range) {
   DCHECK(!IsConstantNode(node->opcode()));
 
-  if (node->use_count() == 0 && !node->properties().is_required_when_unused()) {
+  if (!node->is_used() && !node->properties().is_required_when_unused()) {
     return;
   }
 

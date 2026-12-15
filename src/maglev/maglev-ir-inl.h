@@ -181,18 +181,15 @@ NodeT* NodeBase::OverwriteWith(Args&&... args) {
   DCHECK(state_ == kNull || state_ == kOwner);
   State saved_state = state_;
 #endif
-  // Placement-new re-initializes base subobjects; preserve owner/state and
-  // (for ValueNodes) existing use_count_ so downstream users stay tracked.
+  // Placement-new re-initializes base subobjects; preserve owner/state.
   // ValueNode bitfield flags (can_truncate_to_int32,
-  // decompresses_tagged_result) are intentionally reset: false is conservative
-  // for truncation, and decompression marking only runs after regalloc info
-  // allocation (disallowed by the state_ DCHECK above).
+  // decompresses_tagged_result) are reset to false (conservative for
+  // truncation; decompression marking only runs after regalloc info allocation,
+  // disallowed by the state_ DCHECK above), and use_state is reset to kUnknown
+  // (so is_used() stays true, which post-marking overwrites like
+  // AllocationFoldingProcessor rely on).
   BasicBlock* saved_owner = owner_;
   int old_input_count = input_count();
-  [[maybe_unused]] int saved_use_count = 0;
-  if constexpr (std::is_base_of_v<ValueNode, NodeT>) {
-    saved_use_count = Cast<ValueNode>()->use_count_;
-  }
   // If overwriting reclaimed prefix metadata bytes (e.g., RegisterSnapshot)
   // for additional input slots, zero the newly added slots so set_input() sees
   // null.
@@ -207,9 +204,6 @@ NodeT* NodeBase::OverwriteWith(Args&&... args) {
 #ifdef DEBUG
   static_cast<NodeBase*>(new_node)->state_ = saved_state;
 #endif
-  if constexpr (std::is_base_of_v<ValueNode, NodeT>) {
-    static_cast<ValueNode*>(new_node)->use_count_ = saved_use_count;
-  }
   return new_node;
 }
 
@@ -218,11 +212,14 @@ void NodeBase::OverwriteWithIdentityTo(ValueNode* node) {
   // overwriting only requires at least 1 existing input and no prefix
   // preservation.
   DCHECK_GE(input_count(), 1);
-  // Remove use of all inputs first.
+  DCHECK_NOT_NULL(node);
   ClearInputs();
   set_opcode(Opcode::kIdentity);
   set_properties(StaticPropertiesForOpcode(Opcode::kIdentity));
   bitfield_ = InputCountField::update(bitfield_, 1);
+  // Use set_input so replacing a node that may already have escaping users
+  // (e.g. an inlined call in OverwriteWithReturnValue) conservatively marks an
+  // Allocation as escaped during graph building.
   set_input(0, node);
 }
 

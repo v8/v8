@@ -12,7 +12,7 @@ namespace v8::internal::maglev {
 // WARNING: Phases in this list should be sorted by when they appear in the
 // pipeline. This is then used by the printer/verifier to print/verify
 // invariants that only hold (or don't hold) after some specific phases. For
-// instance, after the AnyUseMarking phase, nodes have regalloc data that the
+// instance, after the DeadNodeSweeping phase, nodes have regalloc data that the
 // printer can print.
 enum MaglevPhase {
   kNone,

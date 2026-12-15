@@ -223,7 +223,7 @@ StraightForwardRegisterAllocator::StraightForwardRegisterAllocator(
     //    live OSR-in values.
     for (auto val : graph_->osr_values()) {
       // If an OSR value has no uses, then the node was removed from the graph.
-      if (val->is_unused()) continue;
+      if (!val->is_used()) continue;
       if (val->result().operand().IsAllocated() &&
           val->stack_slot() >= tagged_stack_slots) {
         tagged_stack_slots = val->stack_slot() + 1;

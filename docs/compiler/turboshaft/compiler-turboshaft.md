@@ -71,9 +71,9 @@ When `--turbolev` is enabled (`PipelineImpl::CreateGraphWithMaglev()` in `src/co
 7. **`EscapeAnalysisPhase` + `PostOptimizerPhase` (when `--turbolev-escape-analysis`)**:
    Runs `maglev::EscapeAnalysis::Run(graph, compilation_info, temp_zone)` (`src/maglev/turbolev-escape-analysis.h`) to scalar-replace captured `Allocation` objects and synthesize `Phi` nodes for their fields at control merges, followed by another **`PostOptimizerPhase`** to fold newly exposed constants and field values.
 8. **`PostHocPhase` (`AnyUseMarking`)**:
-   If `!v8_flags.turbolev_escape_analysis`, calls `graph->UnwrapDeoptFrames()` to strip `Identity` wrappers from all deopt frames (when escape analysis is enabled, it already unwraps deopt frames). Then runs `ReturnedValueRepresentationSelector` and `AnyUseMarkingProcessor` to compute transitive `use_count`s across nodes and deopt frames.
+   Removes unreachable blocks if needed, then runs a `GraphMultiProcessor` combining `ReturnedValueRepresentationSelector`, `DeoptCheckpointRemovalProcessor`, `PhiInputTaggingSinkingProcessor`, and either `AnyUseMarkingProcessor` (when `--turbolev-escape-analysis`) or `AnyUseMarkingAndMaglevEscapeAnalysisProcessor` (otherwise) to drop unused checkpoints, unwrap `Identity` inputs and live `DeoptFrame`s / `VirtualObject`s, mark live `ValueNode`s, classify allocations, and sink single-use phi input taggings.
 9. **`DeadNodeSweepingPhase` (`DeadNodeSweeping`)**:
-   Runs `GraphProcessor<DeadNodeSweepingProcessor>` to remove unused pure nodes (`!is_required_when_unused() && !is_used()`) and unused `Phi`s left behind by earlier passes and escape analysis.
+   Runs `GraphProcessor<DeadNodeSweepingProcessor>` to remove unused pure nodes (`!is_used()`), unused `ArgumentsElements`, elided or dead `Allocation` nodes, and unused `Phi`s (including dead cyclic loop `Phi`s).
 
 After `TurbolevFrontendPipeline::Run()` returns the optimized `maglev::Graph*`, `PipelineImpl::CreateGraphWithMaglev()` invokes **`TurbolevGraphBuildingPhase`** (`src/compiler/turboshaft/turbolev-graph-builder.cc`), which walks the Maglev CFG and emits the corresponding Turboshaft operations into `PipelineData::graph()`.
 

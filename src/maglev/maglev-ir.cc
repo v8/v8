@@ -92,37 +92,6 @@ CONVERSION_NODE_LIST(ASSERT_IS_CONV)
 
 }  // namespace
 
-void ValueNode::AddDeoptUse() {
-  DCHECK(!Is<VirtualObject>());
-  if (Allocation* alloc = TryCast<Allocation>()) {
-    // After escape analysis, any remaining Allocation has escaped and
-    // its VirtualObject is no longer used for deopt.
-    if (!alloc->HasBeenAnalysed()) {
-      alloc->object()->AddDeoptUse();
-    }
-    alloc->add_use();
-  } else {
-    add_use();
-  }
-}
-
-void VirtualObject::AddDeoptUse() {
-  // Only called on initial VirtualObjects before escape analysis, which are
-  // never mutated after creation and therefore cannot contain cycles.
-  ForEachSlot([&](ValueNode* value, vobj::Field desc) -> bool {
-    if (Allocation* nested_allocation = value->TryCast<Allocation>()) {
-      DCHECK(!nested_allocation->HasBeenAnalysed());
-      nested_allocation->object()->AddDeoptUse();
-    } else if (!IsConstantNode(value->opcode()) &&
-               value->opcode() != Opcode::kArgumentsElements &&
-               value->opcode() != Opcode::kArgumentsLength &&
-               value->opcode() != Opcode::kRestLength) {
-      value->AddDeoptUse();
-    }
-    return true;
-  });
-}
-
 #ifdef DEBUG
 
 void NodeBase::CheckCanOverwriteWith(Opcode new_opcode,
@@ -142,9 +111,7 @@ void NodeBase::CheckCanOverwriteWith(Opcode new_opcode,
   // would shift.
 
   DCHECK_EQ(IsControlNode(new_opcode), IsControlNode(opcode()));
-  DCHECK_IMPLIES(IsValueNode(new_opcode), IsValueNode(opcode()));
-  DCHECK_IMPLIES(IsValueNode(opcode()) && !IsValueNode(new_opcode),
-                 !Cast<ValueNode>()->is_used());
+  DCHECK_EQ(IsValueNode(new_opcode), IsValueNode(opcode()));
 
   OpProperties old_properties = properties();
   int old_input_count = input_count();
@@ -362,27 +329,24 @@ void PrintResult(std::ostream& os, const ValueNode* node,
       os << ", live range: [" << node_info->live_range().start << "-"
          << node_info->live_range().end << "]";
     }
-  } else {
-    if (node->unused_inputs_were_visited()) {
-      // This node is dead, node sweeper will remove it.
-      os << "🪦";
-    } else {
-      os << ", " << node->use_count() << " uses";
-      if (const Allocation* alloc = node->TryCast<Allocation>()) {
-        if (alloc->forced_escaping()) {
-          os << " (forced escaping)";
-        }
-        if (alloc->HasBeenAnalysed() && alloc->HasBeenElided()) {
-          os << " 🪦";
-        }
-      } else if (!node->is_used()) {
-        if (node->properties().is_required_when_unused()) {
-          os << ", but required";
-        } else {
-          os << " 🪦";
-        }
-      }
+  }
+  if (const Allocation* alloc = node->TryCast<Allocation>()) {
+    if (alloc->forced_escaping()) {
+      os << " (forced escaping)";
     }
+    if ((alloc->HasBeenAnalysed() && alloc->HasBeenElided()) ||
+        !node->is_used()) {
+      os << " 🪦";
+    }
+  } else if (!node->is_used()) {
+    if (node->opcode() != Opcode::kArgumentsElements &&
+        node->properties().is_required_when_unused()) {
+      os << ", unused, but required";
+    } else {
+      os << " 🪦";
+    }
+  }
+  if (!has_regalloc_data) {
     // Don't print to tagged nodes, nor to nodes that we bypass the flag.
     if (!node->is_tagged() && !node->Is<Float64Constant>() &&
         !node->Is<ChangeInt32ToFloat64>()) {
