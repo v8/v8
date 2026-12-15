@@ -707,4 +707,13 @@ TEST_F(FlagDefinitionsTest, HeapSizeFlagsIgnoredInHash) {
   EXPECT_EQ(base_hash, FlagList::Hash());
 }
 
+TEST_F(FlagDefinitionsTest, ExposeGcIgnoredInHash) {
+  SaveFlags save_flags;
+  const uint32_t base_hash = FlagList::Hash();
+  v8_flags.expose_gc.Set(true);
+  EXPECT_EQ(base_hash, FlagList::Hash());
+  v8_flags.expose_gc_as.Set("collect");
+  EXPECT_EQ(base_hash, FlagList::Hash());
+}
+
 }  // namespace v8::internal

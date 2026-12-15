@@ -729,6 +729,9 @@ uint32_t ComputeFlagListHash() {
     // code caching.
     if (flag.PointsTo(&v8_flags.random_seed)) continue;
     if (flag.PointsTo(&v8_flags.predictable)) continue;
+    // --expose-gc only adds the gc() extension and permits testing GCs.
+    if (flag.PointsTo(&v8_flags.expose_gc)) continue;
+    if (flag.PointsTo(&v8_flags.expose_gc_as)) continue;
 
     // These flags are not relevant for code caching and are often set by
     // embedders to tune memory usage.
