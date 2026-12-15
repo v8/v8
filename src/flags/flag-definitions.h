@@ -1429,29 +1429,33 @@ DEFINE_STRING(trace_turbo_file_prefix, "turbo",
 DEFINE_STRING(trace_turbo_cfg_file, nullptr,
               "trace turbo cfg graph (for C1 visualizer) to a given file name")
 DEFINE_BOOL(trace_turbo_types, true, "trace TurboFan's types")
-DEFINE_BOOL(trace_turbo_scheduler, false, "trace TurboFan's scheduler")
-DEFINE_BOOL(trace_turbo_reduction, false, "trace TurboFan's various reducers")
-DEFINE_BOOL(trace_turbo_bailouts, false, "trace TurboFan's various bailouts")
+DEFINE_DEVELOPER_FLAG(trace_turbo_scheduler, "trace TurboFan's scheduler")
+DEFINE_DEVELOPER_FLAG(trace_turbo_reduction,
+                      "trace TurboFan's various reducers")
+DEFINE_DEVELOPER_FLAG(trace_turbo_bailouts, "trace TurboFan's various bailouts")
 #ifdef V8_ENABLE_SLOW_TRACING
-#define DEFINE_SLOW_TRACING_BOOL DEFINE_BOOL
+#define DEFINE_SLOW_TRACING_DEVELOPER_FLAG(name, comment) \
+  DEFINE_DEVELOPER_FLAG(name, comment)
 #else
-#define DEFINE_SLOW_TRACING_BOOL DEFINE_BOOL_READONLY
+#define DEFINE_SLOW_TRACING_DEVELOPER_FLAG(name, comment) \
+  DEFINE_BOOL_READONLY(name, false, comment)
 #endif  // V8_ENABLE_SLOW_TRACING
-DEFINE_SLOW_TRACING_BOOL(trace_turbo_trimming, false,
-                         "trace TurboFan's graph trimmer")
-DEFINE_SLOW_TRACING_BOOL(trace_turbo_jt, false,
-                         "trace TurboFan's jump threading")
-DEFINE_SLOW_TRACING_BOOL(trace_turbo_ceq, false,
-                         "trace TurboFan's control equivalence")
-DEFINE_SLOW_TRACING_BOOL(trace_turbo_loop, false,
-                         "trace TurboFan's loop optimizations")
-DEFINE_SLOW_TRACING_BOOL(trace_turbo_alloc, false,
-                         "trace TurboFan's register allocator")
-DEFINE_SLOW_TRACING_BOOL(trace_all_uses, false, "trace all use positions")
-DEFINE_SLOW_TRACING_BOOL(trace_representation, false,
-                         "trace representation types")
-DEFINE_BOOL(
-    trace_turbo_stack_accesses, false,
+DEFINE_SLOW_TRACING_DEVELOPER_FLAG(trace_turbo_trimming,
+                                   "trace TurboFan's graph trimmer")
+DEFINE_SLOW_TRACING_DEVELOPER_FLAG(trace_turbo_jt,
+                                   "trace TurboFan's jump threading")
+DEFINE_SLOW_TRACING_DEVELOPER_FLAG(trace_turbo_ceq,
+                                   "trace TurboFan's control equivalence")
+DEFINE_SLOW_TRACING_DEVELOPER_FLAG(trace_turbo_loop,
+                                   "trace TurboFan's loop optimizations")
+DEFINE_SLOW_TRACING_DEVELOPER_FLAG(trace_turbo_alloc,
+                                   "trace TurboFan's register allocator")
+DEFINE_SLOW_TRACING_DEVELOPER_FLAG(trace_all_uses, "trace all use positions")
+DEFINE_SLOW_TRACING_DEVELOPER_FLAG(trace_representation,
+                                   "trace representation types")
+#undef DEFINE_SLOW_TRACING_DEVELOPER_FLAG
+DEFINE_DEVELOPER_FLAG(
+    trace_turbo_stack_accesses,
     "trace stack load/store counters for optimized code in run-time (x64 only)")
 
 // When fuzzing and concurrent compilation is enabled, disable Turbofan/Maglev
@@ -1655,8 +1659,8 @@ DEFINE_IMPLICATION(experimental_turbo_instruction_scheduling,
                    turbo_instruction_scheduling)
 DEFINE_BOOL(turbo_stress_instruction_scheduling, false,
             "randomly schedule instructions to stress dependency tracking")
-DEFINE_BOOL(trace_turbo_instruction_scheduling, false,
-            "trace TurboShaft's instruction scheduler")
+DEFINE_DEVELOPER_FLAG(trace_turbo_instruction_scheduling,
+                      "trace TurboShaft's instruction scheduler")
 DEFINE_IMPLICATION(turbo_stress_instruction_scheduling,
                    experimental_turbo_instruction_scheduling)
 DEFINE_BOOL(turbo_store_elimination, true,

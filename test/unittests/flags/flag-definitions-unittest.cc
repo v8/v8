@@ -716,4 +716,64 @@ TEST_F(FlagDefinitionsTest, ExposeGcIgnoredInHash) {
   EXPECT_EQ(base_hash, FlagList::Hash());
 }
 
+TEST_F(FlagDefinitionsTest, TurboTracingFlagsAreDeveloperOnly) {
+  auto check_implies_developer_only = [](auto& flag) {
+    SaveFlags save_flags;
+    flag.Set(true);
+    FlagList::EnforceFlagImplications();
+    CHECK(flag);
+    CHECK(v8_flags.developer_only_features);
+  };
+  check_implies_developer_only(v8_flags.trace_turbo_scheduler);
+  check_implies_developer_only(v8_flags.trace_turbo_reduction);
+  check_implies_developer_only(v8_flags.trace_turbo_bailouts);
+  check_implies_developer_only(v8_flags.trace_turbo_stack_accesses);
+  check_implies_developer_only(v8_flags.trace_turbo_instruction_scheduling);
+#ifdef V8_ENABLE_SLOW_TRACING
+  check_implies_developer_only(v8_flags.trace_turbo_trimming);
+  check_implies_developer_only(v8_flags.trace_turbo_jt);
+  check_implies_developer_only(v8_flags.trace_turbo_ceq);
+  check_implies_developer_only(v8_flags.trace_turbo_loop);
+  check_implies_developer_only(v8_flags.trace_turbo_alloc);
+  check_implies_developer_only(v8_flags.trace_all_uses);
+  check_implies_developer_only(v8_flags.trace_representation);
+#endif  // V8_ENABLE_SLOW_TRACING
+
+  {
+    SaveFlags save_flags;
+    // Disable concurrent recompilation so fuzzing_and_concurrent_recompilation
+    // does not mask --disallow-developer-only-features.
+    const char* str =
+        "--fuzzing --no-concurrent-recompilation "
+        "--disallow-developer-only-features --trace-turbo-scheduler "
+        "--trace-turbo-reduction --trace-turbo-bailouts "
+        "--trace-turbo-stack-accesses --trace-turbo-instruction-scheduling"
+#ifdef V8_ENABLE_SLOW_TRACING
+        " --trace-turbo-trimming --trace-turbo-jt --trace-turbo-ceq "
+        "--trace-turbo-loop --trace-turbo-alloc --trace-all-uses "
+        "--trace-representation"
+#endif  // V8_ENABLE_SLOW_TRACING
+        ;
+    CHECK_EQ(0, FlagList::SetFlagsFromString(str, strlen(str)));
+    FlagList::ResolveContradictionsWhenFuzzing();
+    FlagList::EnforceFlagImplications();
+    CHECK(!v8_flags.fuzzing_and_concurrent_recompilation);
+    CHECK(v8_flags.disallow_developer_only_features);
+    CHECK(!v8_flags.trace_turbo_scheduler);
+    CHECK(!v8_flags.trace_turbo_reduction);
+    CHECK(!v8_flags.trace_turbo_bailouts);
+    CHECK(!v8_flags.trace_turbo_stack_accesses);
+    CHECK(!v8_flags.trace_turbo_instruction_scheduling);
+#ifdef V8_ENABLE_SLOW_TRACING
+    CHECK(!v8_flags.trace_turbo_trimming);
+    CHECK(!v8_flags.trace_turbo_jt);
+    CHECK(!v8_flags.trace_turbo_ceq);
+    CHECK(!v8_flags.trace_turbo_loop);
+    CHECK(!v8_flags.trace_turbo_alloc);
+    CHECK(!v8_flags.trace_all_uses);
+    CHECK(!v8_flags.trace_representation);
+#endif  // V8_ENABLE_SLOW_TRACING
+  }
+}
+
 }  // namespace v8::internal
