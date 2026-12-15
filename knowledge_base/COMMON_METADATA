@@ -14,4 +14,8 @@ agentic_review {
     path_expression: "src/.*/(?:x64|ia32|arm64|arm)/.*\\.(?:cc|h)"
     rules: "knowledge_base/rules/general/official-architectures-only.md"
   }
+  capability_groups {
+    path_expression: "test/mjsunit/.*\\.m?js"
+    rules: "knowledge_base/rules/general/test-rigor.md"
+  }
 }
