@@ -24,6 +24,7 @@
 #include "src/objects/name.h"
 #include "src/objects/smi.h"
 #include "src/objects/tagged.h"
+#include "src/sandbox/check.h"
 #include "src/sandbox/cppheap-pointer.h"
 #include "src/sandbox/external-pointer.h"
 #include "src/strings/unicode-decoder.h"
@@ -157,20 +158,20 @@ V8_OBJECT class String : public Name {
     // Return the one byte content of the string. Only use if IsOneByte()
     // returns true.
     base::Vector<const uint8_t> ToOneByteVector() const {
-      DCHECK_EQ(ONE_BYTE, state_);
+      SBXCHECK_EQ(ONE_BYTE, state_);
       return base::Vector<const uint8_t>(onebyte_start, length_);
     }
     // Return the two-byte content of the string. Only use if IsTwoByte()
     // returns true.
     base::Vector<const base::uc16> ToUC16Vector() const {
-      DCHECK_EQ(TWO_BYTE, state_);
+      SBXCHECK_EQ(TWO_BYTE, state_);
       return base::Vector<const base::uc16>(twobyte_start, length_);
     }
 
     base::uc16 Get(uint32_t i) const {
       DCHECK(i < length_);
-      DCHECK(state_ != NON_FLAT);
       if (state_ == ONE_BYTE) return onebyte_start[i];
+      SBXCHECK_EQ(TWO_BYTE, state_);
       return twobyte_start[i];
     }
 
@@ -203,7 +204,16 @@ V8_OBJECT class String : public Name {
                            V8_LIFETIME_BOUND);
     explicit FlatContent(
         const DisallowGarbageCollection& no_gc V8_LIFETIME_BOUND)
-        : onebyte_start(nullptr), length_(0), state_(NON_FLAT), no_gc_(no_gc) {}
+        : onebyte_start(nullptr),
+          length_(0),
+          state_(NON_FLAT),
+          no_gc_(no_gc)
+#ifdef ENABLE_SLOW_DCHECKS
+          ,
+          checksum_(kChecksumVerificationDisabled)
+#endif
+    {
+    }
 
     union {
       const uint8_t* onebyte_start;

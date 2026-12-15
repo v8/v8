@@ -1491,9 +1491,8 @@ bool ExceedsMaxIcuFormattedDigits(DirectHandle<String> string) {
   return string->length() > kMaxIcuFormattedDigits;
 }
 
-template <typename StringHandle>
-int32_t SignedStringLength(StringHandle string) {
-  uint32_t unsigned_length = string->length();
+int32_t SignedStringLength(const String::FlatContent& flat) {
+  uint32_t unsigned_length = flat.length();
   static_assert(String::kMaxLength < std::numeric_limits<int32_t>::max());
   SBXCHECK_LE(unsigned_length, String::kMaxLength);
   return static_cast<int32_t>(unsigned_length);
@@ -1509,7 +1508,7 @@ icu::number::FormattedNumber FormatDecimalString(
   }
   DisallowGarbageCollection no_gc;
   const String::FlatContent& flat = string->GetFlatContent(no_gc);
-  int32_t length = SignedStringLength(string);
+  int32_t length = SignedStringLength(flat);
   if (flat.IsOneByte()) {
     const char* char_buffer =
         reinterpret_cast<const char*>(flat.ToOneByteVector().begin());
@@ -1553,7 +1552,7 @@ Maybe<icu::number::FormattedNumber> IcuFormatNumber(
     big_int_string = String::Flatten(isolate, big_int_string);
     DisallowGarbageCollection no_gc;
     const String::FlatContent& flat = big_int_string->GetFlatContent(no_gc);
-    int32_t length = SignedStringLength(big_int_string);
+    int32_t length = SignedStringLength(flat);
     DCHECK(flat.IsOneByte());
     const char* char_buffer =
         reinterpret_cast<const char*>(flat.ToOneByteVector().begin());
@@ -1569,7 +1568,7 @@ Maybe<icu::number::FormattedNumber> IcuFormatNumber(
       }
       DisallowGarbageCollection no_gc;
       const String::FlatContent& flat = string->GetFlatContent(no_gc);
-      int32_t length = SignedStringLength(string);
+      int32_t length = SignedStringLength(flat);
       if (flat.IsOneByte()) {
         const char* char_buffer =
             reinterpret_cast<const char*>(flat.ToOneByteVector().begin());
@@ -1794,7 +1793,7 @@ Maybe<icu::Formattable> IntlMathematicalValue::ToFormattable(
   {
     DisallowGarbageCollection no_gc;
     const String::FlatContent& flat = string->GetFlatContent(no_gc);
-    int32_t length = SignedStringLength(string);
+    int32_t length = SignedStringLength(flat);
     if (flat.IsOneByte()) {
       icu::Formattable result(
           {reinterpret_cast<const char*>(flat.ToOneByteVector().begin()),

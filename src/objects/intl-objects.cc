@@ -160,11 +160,12 @@ namespace v8::internal {
 
 namespace {
 
-// Performs a SBXCHECK-ed conversion from V8 length to ICU length (int32_t).
+// Performs a SBXCHECK-ed conversion from V8 string length to ICU length
+// (int32_t).
 int32_t to_icu_length(uint32_t value) {
-  int32_t result = static_cast<int32_t>(value);
-  SBXCHECK_LE(0, result);
-  return result;
+  static_assert(String::kMaxLength <= std::numeric_limits<int32_t>::max());
+  SBXCHECK_LE(value, String::kMaxLength);
+  return static_cast<int32_t>(value);
 }
 
 // Performs a SBXCHECK-ed conversion from ICU length (int32_t) to V8 length.
@@ -286,12 +287,25 @@ inline uint32_t FindFirstUpperOrNonAscii(Tagged<String> s, uint32_t length) {
   return length;
 }
 
+inline uint32_t FindFirstUpperOrNonAscii(base::Vector<const uint16_t> s) {
+  const uint32_t length = static_cast<uint32_t>(s.size());
+  for (uint32_t index = 0; index < length; ++index) {
+    uint16_t ch = s[index];
+    if (V8_UNLIKELY(IsAsciiUpper(ch) || ch & ~0x7F)) {
+      return index;
+    }
+  }
+  return length;
+}
+
 const UChar* GetUCharBufferFromFlat(const String::FlatContent& flat,
                                     std::unique_ptr<base::uc16[]>* dest,
                                     uint32_t length) {
   DCHECK(flat.IsFlat());
+  DCHECK_LE(length, flat.length());
   if (flat.IsOneByte()) {
     if (!*dest) {
+      SBXCHECK_LE(length, String::kMaxLength);
       dest->reset(NewArray<base::uc16>(length));
       CopyChars(dest->get(), flat.ToOneByteVector().begin(), length);
     }
@@ -360,17 +374,11 @@ icu::UnicodeString Intl::ToICUUnicodeString(Isolate* isolate,
   constexpr unsigned int kShortStringSize = 80;
   UChar short_string_buffer[kShortStringSize];
   const UChar* uchar_buffer = nullptr;
-  const String::FlatContent& flat = string->GetFlatContent(no_gc);
+  const String::FlatContent flat = string->GetFlatContent(no_gc);
   // We read the length from the heap, so it may be untrusted (in the sandbox
   // attacker model) and we therefore need to use an unsigned int here when
   // comparing it against the kShortStringSize.
-  uint32_t length = string->length();
-  if (flat.IsOneByte() && length <= kShortStringSize) {
-    CopyChars(short_string_buffer, flat.ToOneByteVector().begin(), length);
-    uchar_buffer = short_string_buffer;
-  } else {
-    uchar_buffer = GetUCharBufferFromFlat(flat, &sap, length);
-  }
+  uint32_t length = flat.length();
   // As the length is untrusted, we should also double-check the offset here.
   // Technically it's fine for the offset to go out-of-bounds since it will
   // only cause an OOB read (not write) outside the sandbox, but we still want
@@ -378,6 +386,12 @@ icu::UnicodeString Intl::ToICUUnicodeString(Isolate* isolate,
   // allocate temporary buffers inside the sandbox, then there would be no need
   // for additional bounds checks here (since we're using 32-bit sizes/offsets).
   SBXCHECK_LE(offset, length);
+  if (flat.IsOneByte() && length <= kShortStringSize) {
+    CopyChars(short_string_buffer, flat.ToOneByteVector().begin(), length);
+    uchar_buffer = short_string_buffer;
+  } else {
+    uchar_buffer = GetUCharBufferFromFlat(flat, &sap, length);
+  }
   return icu::UnicodeString(uchar_buffer + offset,
                             to_icu_length(length - offset));
 }
@@ -389,15 +403,10 @@ icu::StringPiece ToICUStringPiece(Isolate* isolate, DirectHandle<String> string,
   DCHECK(string->IsFlat());
   DisallowGarbageCollection no_gc;
 
-  const String::FlatContent& flat = string->GetFlatContent(no_gc);
+  const String::FlatContent flat = string->GetFlatContent(no_gc);
   if (!flat.IsOneByte()) return icu::StringPiece();
 
-  uint32_t length = string->length();
-  const char* char_buffer =
-      reinterpret_cast<const char*>(flat.ToOneByteVector().begin());
-  if (!String::IsAscii(char_buffer, length)) {
-    return icu::StringPiece();
-  }
+  uint32_t length = flat.length();
   // As the length is untrusted, we should also double-check the offset here.
   // Technically it's fine for the offset to go out-of-bounds since it will
   // only cause an OOB read (not write) outside the sandbox, but we still want
@@ -405,6 +414,11 @@ icu::StringPiece ToICUStringPiece(Isolate* isolate, DirectHandle<String> string,
   // allocate temporary buffers inside the sandbox, then there would be no need
   // for additional bounds checks here (since we're using 32-bit sizes/offsets).
   SBXCHECK_LE(offset, length);
+  const char* char_buffer =
+      reinterpret_cast<const char*>(flat.ToOneByteVector().begin());
+  if (!String::IsAscii(char_buffer, length)) {
+    return icu::StringPiece();
+  }
   return icu::StringPiece(char_buffer + offset, to_icu_length(length - offset));
 }
 
@@ -466,8 +480,9 @@ Tagged<String> Intl::ConvertOneByteToLower(Tagged<String> src,
 
   DisallowGarbageCollection no_gc;
 
-  const uint32_t length = src->length();
   String::FlatContent src_flat = src->GetFlatContent(no_gc);
+  const uint32_t length = src_flat.length();
+  DCHECK_LE(length, dst->length());
   uint8_t* dst_data = Cast<SeqOneByteString>(dst)->GetChars(no_gc);
 
   if (src_flat.IsOneByte()) {
@@ -486,10 +501,11 @@ Tagged<String> Intl::ConvertOneByteToLower(Tagged<String> src,
     }
   } else {
     DCHECK(src_flat.IsTwoByte());
-    uint32_t index_to_first_unprocessed = FindFirstUpperOrNonAscii(src, length);
+    base::Vector<const uint16_t> src_vec = src_flat.ToUC16Vector();
+    uint32_t index_to_first_unprocessed = FindFirstUpperOrNonAscii(src_vec);
     if (index_to_first_unprocessed == length) return src;
 
-    const uint16_t* src_data = src_flat.ToUC16Vector().begin();
+    const uint16_t* src_data = src_vec.begin();
     CopyChars(dst_data, src_data, index_to_first_unprocessed);
     for (uint32_t index = index_to_first_unprocessed; index < length; ++index) {
       // Truncating cast of two-byte src character to one-byte value. For valid
@@ -537,12 +553,14 @@ MaybeHandle<String> Intl::ConvertToLower(Isolate* isolate,
 
 MaybeDirectHandle<String> Intl::ConvertToUpper(Isolate* isolate,
                                                DirectHandle<String> s) {
-  uint32_t length = s->length();
-  if (s->IsOneByteRepresentation() && length > 0) {
-    uint32_t prefix;
+  if (s->IsOneByteRepresentation()) {
+    uint32_t length = 0;
+    uint32_t prefix = 0;
     {
       DisallowGarbageCollection no_gc;
       String::FlatContent flat = s->GetFlatContent(no_gc);
+      length = flat.length();
+      if (length == 0) return isolate->factory()->empty_string();
       if (flat.IsOneByte()) {
         prefix = FastAsciiCasePrefixLength<unibrow::ToUppercase>(
             reinterpret_cast<const char*>(flat.ToOneByteVector().begin()),
@@ -561,13 +579,14 @@ MaybeDirectHandle<String> Intl::ConvertToUpper(Isolate* isolate,
     {
       DisallowGarbageCollection no_gc;
       String::FlatContent flat = s->GetFlatContent(no_gc);
+      DCHECK_EQ(flat.length(), length);
       uint8_t* dest = result->GetChars(no_gc);
       if (flat.IsOneByte()) {
         base::Vector<const uint8_t> src = flat.ToOneByteVector();
-        std::memcpy(result->GetChars(no_gc), src.begin(), prefix);
+        std::memcpy(dest, src.begin(), prefix);
         uint32_t ascii_prefix_length =
             FastAsciiConvert<unibrow::ToUppercase>(
-                reinterpret_cast<char*>(result->GetChars(no_gc)) + prefix,
+                reinterpret_cast<char*>(dest) + prefix,
                 reinterpret_cast<const char*>(src.begin()) + prefix,
                 length - prefix) +
             prefix;
@@ -600,6 +619,7 @@ MaybeDirectHandle<String> Intl::ConvertToUpper(Isolate* isolate,
         isolate->factory()->NewRawOneByteString(length + sharp_s_count));
     DisallowGarbageCollection no_gc;
     String::FlatContent flat = s->GetFlatContent(no_gc);
+    DCHECK_EQ(flat.length(), length);
     if (flat.IsOneByte()) {
       ToUpperWithSharpS(flat.ToOneByteVector(), result);
     } else {
@@ -1567,14 +1587,13 @@ std::optional<UCollationResult> TryFastCompareStrings(
   DCHECK(!SharedStringAccessGuardIfNeeded::IsNeeded(*string1));
   DCHECK(!SharedStringAccessGuardIfNeeded::IsNeeded(*string2));
 
-  const uint32_t length1 = string1->length();
-  const uint32_t length2 = string2->length();
-  uint32_t common_length = std::min(length1, length2);
-
   FastCompareStringsData d;
   DisallowGarbageCollection no_gc;
-  const String::FlatContent& flat1 = string1->GetFlatContent(no_gc);
-  const String::FlatContent& flat2 = string2->GetFlatContent(no_gc);
+  const String::FlatContent flat1 = string1->GetFlatContent(no_gc);
+  const String::FlatContent flat2 = string2->GetFlatContent(no_gc);
+  const uint32_t length1 = flat1.length();
+  const uint32_t length2 = flat2.length();
+  uint32_t common_length = std::min(length1, length2);
   if (!FastCompareStringFlatContent(flat1, flat2, common_length, &d)) {
     DCHECK_EQ(d.l1_result, UCollationResult::UCOL_EQUAL);
     return d.FastCompareFailed(processed_until_out);
@@ -2946,7 +2965,6 @@ MaybeDirectHandle<String> Intl::Normalize(Isolate* isolate,
     }
   }
 
-  int32_t length = to_icu_length(string->length());
   string = String::Flatten(isolate, string);
 
 #ifdef V8_ENABLE_ICU4X_NORMALIZER
@@ -2958,7 +2976,6 @@ MaybeDirectHandle<String> Intl::Normalize(Isolate* isolate,
 #endif  // V8_ENABLE_ICU4X_NORMALIZER
 
   icu::UnicodeString result;
-  std::unique_ptr<base::uc16[]> sap;
   UErrorCode status = U_ZERO_ERROR;
   icu::UnicodeString input = ToICUUnicodeString(isolate, string);
   // Getting a singleton. Should not free it.
@@ -2970,7 +2987,7 @@ MaybeDirectHandle<String> Intl::Normalize(Isolate* isolate,
   int32_t normalized_prefix_length =
       normalizer->spanQuickCheckYes(input, status);
   // Quick return if the input is already normalized.
-  if (length == normalized_prefix_length) return string;
+  if (input.length() == normalized_prefix_length) return string;
   icu::UnicodeString unnormalized =
       input.tempSubString(normalized_prefix_length);
   // Read-only alias of the normalized prefix.
