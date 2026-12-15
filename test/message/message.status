@@ -93,6 +93,7 @@
   # Wasm interpreter, or that explicitly require compilation.
 
   'wasm-bundle-reprl-leave-debugging': [SKIP],
+  'wasm-bundle-reprl-native-module-cache': [SKIP],
   'wasm-debug-trace-minimal': [SKIP],
 
   # Tests that require compilation

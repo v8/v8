@@ -443,13 +443,29 @@ std::shared_ptr<NativeModule> NativeModuleCache::Update(
 
 void NativeModuleCache::Erase(NativeModule* native_module) {
   if (!v8_flags.wasm_native_module_cache) return;
+  base::Vector<const uint8_t> wire_bytes = native_module->wire_bytes();
   // Happens in some tests where bytes are set directly.
-  if (native_module->wire_bytes().empty()) return;
+  if (wire_bytes.empty()) return;
   base::MutexGuard lock(&mutex_);
-  size_t prefix_hash = PrefixHash(native_module->wire_bytes());
-  map_.erase(Key{prefix_hash, native_module->enabled_features(),
-                 native_module->compile_imports(),
-                 native_module->wire_bytes()});
+  size_t prefix_hash = PrefixHash(wire_bytes);
+  auto it = map_.find(Key{prefix_hash, native_module->enabled_features(),
+                          native_module->compile_imports(), wire_bytes});
+  // Only erase if this entry's key points into {native_module}'s wire bytes,
+  // not a newer module or placeholder for the same bytes (e.g. after {Clear}).
+  if (it != map_.end() && it->first.bytes.begin() == wire_bytes.begin()) {
+    DCHECK(!it->second.has_value() || it->second->expired());
+    map_.erase(it);
+    cache_cv_.NotifyAll();
+  }
+}
+
+void NativeModuleCache::Clear() {
+  if (!v8_flags.wasm_native_module_cache) return;
+  base::MutexGuard lock(&mutex_);
+  // Only drop completed module entries; preserve in-progress {nullopt}
+  // placeholders owned by active compilations.
+  std::erase_if(map_,
+                [](const auto& entry) { return entry.second.has_value(); });
   cache_cv_.NotifyAll();
 }
 
@@ -1678,6 +1694,10 @@ void WasmEngine::StreamingCompilationFailed(
     const CompileTimeImports& compile_imports) {
   native_module_cache_.StreamingCompilationFailed(prefix_hash, enabled_features,
                                                   compile_imports);
+}
+
+void WasmEngine::ClearNativeModuleCacheForTesting() {
+  native_module_cache_.Clear();
 }
 
 void WasmEngine::FreeNativeModule(NativeModule* native_module) {

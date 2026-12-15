@@ -3828,6 +3828,7 @@ void Shell::ResetIsolateStateForReprl(Isolate* isolate) {
   v8::debug::SetDebugDelegate(isolate, nullptr);
 #if V8_ENABLE_WEBASSEMBLY
   v8::debug::LeaveDebuggingForIsolate(isolate);
+  i::wasm::GetWasmEngine()->ClearNativeModuleCacheForTesting();
 #endif  // V8_ENABLE_WEBASSEMBLY
 #ifdef V8_ENABLE_SPARKPLUG
   i_isolate->baseline_batch_compiler()->FlushForTesting();
