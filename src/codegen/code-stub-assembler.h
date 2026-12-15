@@ -845,6 +845,21 @@ class V8_EXPORT_PRIVATE CodeStubAssembler
   template <class A>
   TNode<A> SelectConstant(TNode<BoolT> condition, TNode<A> true_value,
                           TNode<A> false_value) {
+    if constexpr (std::is_convertible_v<TNode<A>, TNode<Word32T>>) {
+      if (IsWord32SelectSupported()) {
+        return UncheckedCast<A>(
+            Word32Select(condition, true_value, false_value));
+      }
+    } else if constexpr (std::is_convertible_v<TNode<A>, TNode<WordT>>) {
+      if (IsWordSelectSupported()) {
+        return UncheckedCast<A>(WordSelect(condition, true_value, false_value));
+      }
+    } else if constexpr (std::is_convertible_v<TNode<A>, TNode<Word64T>>) {
+      if (IsWord64SelectSupported()) {
+        return UncheckedCast<A>(
+            Word64Select(condition, true_value, false_value));
+      }
+    }
     return Select<A>(
         condition, [=] { return true_value; }, [=] { return false_value; });
   }
