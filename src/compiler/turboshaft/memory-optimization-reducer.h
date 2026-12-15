@@ -23,12 +23,12 @@ namespace v8::internal::compiler::turboshaft {
 
 #include "src/compiler/turboshaft/define-assembler-macros.inc"
 
-const TSCallDescriptor* CreateAllocateBuiltinDescriptor(Zone* zone,
-                                                        Isolate* isolate);
+V8_EXPORT_PRIVATE const TSCallDescriptor* CreateAllocateBuiltinDescriptor(
+    Zone* zone, Isolate* isolate);
 
 #if V8_ENABLE_WEBASSEMBLY
-const TSCallDescriptor* CreateAllocateWasmSharedBuiltinDescriptor(
-    Zone* zone, Isolate* isolate);
+V8_EXPORT_PRIVATE const TSCallDescriptor*
+CreateAllocateWasmSharedBuiltinDescriptor(Zone* zone, Isolate* isolate);
 #endif
 
 inline bool ValueNeedsWriteBarrier(const Graph* graph, const Operation& value,
@@ -202,7 +202,7 @@ struct MemoryAnalyzer {
     return std::nullopt;
   }
 
-  void Run();
+  V8_EXPORT_PRIVATE void Run();
 
   void Process(const Operation& op);
   void ProcessBlockTerminator(const Operation& op);

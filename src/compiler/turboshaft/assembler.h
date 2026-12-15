@@ -836,7 +836,8 @@ struct LoopLabelForHelper<std::tuple<V<Ts>...>> {
 template <typename T>
 using LoopLabelFor = detail::LoopLabelForHelper<T>::type;
 
-Handle<Code> BuiltinCodeHandle(Builtin builtin, Isolate* isolate);
+V8_EXPORT_PRIVATE Handle<Code> BuiltinCodeHandle(Builtin builtin,
+                                                 Isolate* isolate);
 V8_EXPORT_PRIVATE void CanonicalizeEmbeddedBuiltinsConstantIfNeededImpl(
     Isolate* isolate, Handle<HeapObject> object);
 

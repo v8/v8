@@ -6,7 +6,9 @@
 
 #include "src/compiler/turboshaft/operations.h"
 #include "src/execution/isolate-data.h"
+#include "src/flags/flags.h"
 #include "src/roots/roots.h"
+#include "test/common/flag-utils.h"
 #include "test/unittests/compiler/turboshaft/reducer-test.h"
 
 namespace v8::internal::compiler::turboshaft {
@@ -105,5 +107,29 @@ TEST_F(MemoryOptimizationReducerTest,
     EXPECT_TRUE(needs_barrier("non_root_load", iso));
   }
 }
+
+#if V8_ENABLE_WEBASSEMBLY
+TEST_F(MemoryOptimizationReducerTest, WasmAllocationFolding) {
+  if (!v8_flags.enable_allocation_folding) return;
+
+  for (bool fold : {true, false}) {
+    FlagScope<bool> scope(&v8_flags.turbo_allocation_folding, fold);
+    TestInstance test = CreateFromGraph(
+        0,
+        [](TestInstance& t) {
+          V<HeapObject> first = t.Asm().FinishInitialization(
+              t.Asm().Allocate(16, AllocationType::kYoung, kTaggedAligned));
+          V<HeapObject> second = t.Asm().FinishInitialization(
+              t.Asm().Allocate(16, AllocationType::kYoung, kTaggedAligned));
+          t.Asm().Return(t.Asm().TaggedEqual(first, second));
+        },
+        TurboshaftPipelineKind::kWasm);
+
+    test.Run<MemoryOptimizationReducer>();
+    EXPECT_EQ(test.CountOp(Opcode::kAllocate), 0u);
+    EXPECT_EQ(test.CountOp(Opcode::kCall), fold ? 1u : 2u);
+  }
+}
+#endif  // V8_ENABLE_WEBASSEMBLY
 
 }  // namespace v8::internal::compiler::turboshaft

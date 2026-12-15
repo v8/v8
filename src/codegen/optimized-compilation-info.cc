@@ -118,6 +118,8 @@ void OptimizedCompilationInfo::ConfigureFlags() {
 #endif  // ENABLE_GDB_JIT_INTERFACE && DEBUG
       break;
     case CodeKind::WASM_FUNCTION:
+      if (v8_flags.turbo_allocation_folding) set_allocation_folding();
+      [[fallthrough]];
     case CodeKind::WASM_TO_CAPI_FUNCTION:
       set_switch_jump_table();
       break;
