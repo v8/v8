@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <fstream>
 
+#include "src/base/numerics/safe_conversions.h"
 #include "src/snapshot/embedded/embedded-data-inl.h"
 #include "src/snapshot/embedded/embedded-data.h"
 
@@ -21,7 +22,8 @@ Cluster::Cluster(uint32_t density, uint32_t size, Builtin target,
   sorter_->builtin_cluster_map_[target] = this;
 }
 
-BuiltinsSorter::BuiltinsSorter() {}
+BuiltinsSorter::BuiltinsSorter(BuiltinsCallGraph* call_graph)
+    : call_graph_profile_(call_graph) {}
 
 BuiltinsSorter::~BuiltinsSorter() {
   for (Cluster* cls : clusters_) {
@@ -52,7 +54,8 @@ void BuiltinsSorter::InitializeClusters() {
   for (uint32_t i = 0; i < static_cast<uint32_t>(builtin_size_.size()); i++) {
     Builtin id = Builtins::FromInt(i);
     Builtins::Kind kind = Builtins::KindOf(id);
-    if (kind == Builtins::Kind::ASM || kind == Builtins::Kind::CPP) {
+    if (kind == Builtins::Kind::CPP ||
+        (kind == Builtins::Kind::ASM && asm_callers_.count(id) == 0)) {
       // CHECK there is no data for execution count for non TurboFan compiled
       // builtin.
       CHECK_EQ(builtin_density_map_[id], 0);
@@ -181,7 +184,7 @@ void BuiltinsSorter::ProcessBlockCountLineInfo(
   CHECK(std::getline(line_stream, caller_name, ','));
   Builtin caller_id = name2id[caller_name];
 
-  BuiltinsCallGraph* profiler = BuiltinsCallGraph::Get();
+  BuiltinsCallGraph* profiler = call_graph_profile_;
 
   char* end = nullptr;
   errno = 0;
@@ -212,6 +215,15 @@ void BuiltinsSorter::ProcessBlockCountLineInfo(
       // If the line of block density make sense (means it contain call to
       // other builtins in this block).
       for (const auto& callee_id : block_callees->at(block_id)) {
+        if (Builtins::KindOf(callee_id) == Builtins::Kind::ASM) {
+          // The edge is added in AddAsmBuiltinsToCallGraph, once the counts
+          // of all calling blocks are known.
+          if (normalized_count > 0) {
+            asm_callers_[callee_id][caller_id] += normalized_count;
+          }
+          continue;
+        }
+
         if (caller_density != 0) {
           outgoing_prob = normalized_count * 100 / caller_density;
         } else {
@@ -301,6 +313,32 @@ void BuiltinsSorter::InitializeCallGraph(const char* profiling_file,
       ProcessBlockCountLineInfo(line_stream, name2id);
     } else if (token == kBuiltinDensityMarker) {
       ProcessBuiltinDensityLineInfo(line_stream, name2id);
+    }
+  }
+  AddAsmBuiltinsToCallGraph();
+}
+
+void BuiltinsSorter::AddAsmBuiltinsToCallGraph() {
+  for (const auto& [callee, callers] : asm_callers_) {
+    uint64_t total = 0;
+    for (const auto& [caller, count] : callers) total += count;
+    // The sum may exceed the density of any profiled builtin.
+    bool inserted = builtin_density_map_
+                        .emplace(callee, base::saturated_cast<uint32_t>(total))
+                        .second;
+    CHECK(inserted);
+
+    for (const auto& [caller, count] : callers) {
+      uint32_t caller_density = builtin_density_map_.at(caller);
+      // As for profiled callees, a caller density of 0 is a normalization
+      // artifact.
+      int32_t outgoing_prob =
+          caller_density != 0
+              ? base::saturated_cast<int32_t>(count * 100 / caller_density)
+              : 100;
+      int32_t incoming_prob = static_cast<int32_t>(count * 100 / total);
+      call_graph_[caller].emplace(
+          callee, CallProbability(incoming_prob, outgoing_prob));
     }
   }
 }

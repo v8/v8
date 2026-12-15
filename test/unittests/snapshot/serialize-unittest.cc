@@ -8797,5 +8797,55 @@ TEST(BuiltinsSorterTest, MergeBestPredecessorsCycle) {
   EXPECT_EQ(cls_b->targets_, (std::vector<Builtin>{b, a, c}));
 }
 
+TEST(BuiltinsSorterTest, AsmBuiltins) {
+  const Builtin hot_caller = Builtin::kStringEqual;
+  const Builtin other_caller = Builtin::kStringLessThan;
+  const Builtin callee = Builtin::kCall_ReceiverIsAny;
+  const Builtin uncalled = Builtin::kJSEntry;
+  ASSERT_EQ(Builtins::KindOf(callee), Builtins::Kind::ASM);
+  ASSERT_EQ(Builtins::KindOf(uncalled), Builtins::Kind::ASM);
+
+  BuiltinsCallGraph call_graph;
+  call_graph.AddBuiltinCall(hot_caller, callee, 1);
+  call_graph.AddBuiltinCall(hot_caller, callee, 2);
+  call_graph.AddBuiltinCall(other_caller, callee, 1);
+
+  BuiltinsSorter sorter(&call_graph);
+  sorter.builtin_size_.assign(Builtins::kBuiltinCount, 128);
+  sorter.builtin_density_map_[hot_caller] = 500;
+  sorter.builtin_density_map_[other_caller] = 1000;
+
+  std::unordered_map<std::string, Builtin> name2id;
+  for (Builtin b : {hot_caller, other_caller}) {
+    name2id.emplace(Builtins::name(b), b);
+  }
+  auto add_block_count = [&](Builtin caller, int block, int count) {
+    std::ostringstream line;
+    line << Builtins::name(caller) << "," << block << "," << count;
+    std::istringstream line_stream(line.str());
+    sorter.ProcessBlockCountLineInfo(line_stream, name2id);
+  };
+  add_block_count(hot_caller, 1, 300);
+  add_block_count(hot_caller, 2, 100);
+  add_block_count(other_caller, 1, 100);
+  sorter.AddAsmBuiltinsToCallGraph();
+
+  // The density is the summed count of all calling blocks.
+  EXPECT_EQ(sorter.builtin_density_map_[callee], 500u);
+  EXPECT_EQ(sorter.call_graph_[hot_caller][callee].incoming_, 80);
+  EXPECT_EQ(sorter.call_graph_[hot_caller][callee].outgoing_, 80);
+  EXPECT_EQ(sorter.call_graph_[other_caller][callee].incoming_, 20);
+  EXPECT_EQ(sorter.call_graph_[other_caller][callee].outgoing_, 10);
+
+  sorter.InitializeClusters();
+  EXPECT_EQ(sorter.builtin_cluster_map_.count(uncalled), 0u);
+
+  sorter.MergeBestPredecessors();
+  Cluster* cluster = sorter.builtin_cluster_map_[hot_caller];
+  EXPECT_EQ(sorter.builtin_cluster_map_[callee], cluster);
+  EXPECT_EQ(cluster->targets_, (std::vector<Builtin>{hot_caller, callee}));
+  EXPECT_EQ(cluster->density_, 500u);
+}
+
 }  // namespace internal
 }  // namespace v8
