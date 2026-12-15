@@ -140,8 +140,9 @@ MarkerBase::IncrementalMarkingTask::Post(cppgc::TaskRunner* runner,
 void MarkerBase::IncrementalMarkingTask::Run() {
   if (handle_.IsCanceled()) return;
 
-  StatsCollector::EnabledScope stats_scope(marker_->heap().stats_collector(),
-                                           StatsCollector::kIncrementalMark);
+  StatsCollector::EnabledScope stats_scope(
+      marker_->heap().stats_collector(), StatsCollector::kIncrementalMark,
+      marker_->incremental_marking_trace_id().value());
 
   if (marker_->IncrementalMarkingStep(stack_state_)) {
     // Incremental marking is done so should finalize GC.
@@ -209,11 +210,19 @@ void MarkerBase::IncrementalMarkingAllocationObserver::
 
 void MarkerBase::StartMarking() {
   DCHECK(!is_marking_);
+  const bool is_incremental =
+      config_.marking_type != MarkingConfig::MarkingType::kAtomic;
+  if (is_incremental) {
+    DCHECK(!incremental_marking_trace_id_.has_value());
+    incremental_marking_trace_id_.emplace(
+        reinterpret_cast<uint64_t>(this) ^
+        heap().stats_collector()->CurrentEpoch());
+  }
   StatsCollector::EnabledScope stats_scope(
       heap().stats_collector(),
-      config_.marking_type == MarkingConfig::MarkingType::kAtomic
-          ? StatsCollector::kAtomicMark
-          : StatsCollector::kIncrementalMark);
+      is_incremental ? StatsCollector::kIncrementalMark
+                     : StatsCollector::kAtomicMark,
+      incremental_marking_trace_id_);
 
   heap().stats_collector()->NotifyMarkingStarted(
       config_.collection_type, config_.marking_type, config_.is_forced_gc);
@@ -248,8 +257,10 @@ void MarkerBase::HandleNotFullyConstructedObjects() {
 }
 
 void MarkerBase::EnterAtomicPause(StackState stack_state) {
-  StatsCollector::EnabledScope top_stats_scope(heap().stats_collector(),
-                                               StatsCollector::kAtomicMark);
+  StatsCollector::EnabledScope top_stats_scope(
+      heap().stats_collector(), StatsCollector::kAtomicMark,
+      incremental_marking_trace_id_, /*is_flow_termination=*/true);
+  incremental_marking_trace_id_.reset();
   StatsCollector::EnabledScope stats_scope(heap().stats_collector(),
                                            StatsCollector::kMarkAtomicPrologue);
 
@@ -577,8 +588,9 @@ bool MarkerBase::IncrementalMarkingStep(StackState stack_state) {
 }
 
 void MarkerBase::AdvanceMarkingOnAllocation() {
-  StatsCollector::EnabledScope stats_scope(heap().stats_collector(),
-                                           StatsCollector::kIncrementalMark);
+  StatsCollector::EnabledScope stats_scope(
+      heap().stats_collector(), StatsCollector::kIncrementalMark,
+      incremental_marking_trace_id_.value());
   StatsCollector::EnabledScope nested_scope(heap().stats_collector(),
                                             StatsCollector::kMarkOnAllocation);
   AdvanceMarkingOnAllocationImpl();

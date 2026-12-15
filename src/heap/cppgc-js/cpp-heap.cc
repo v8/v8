@@ -956,11 +956,14 @@ bool CppHeap::AdvanceMarking(v8::base::TimeDelta max_duration,
     return true;
   }
   is_in_v8_marking_step_ = true;
+  DCHECK_NOT_NULL(marker_);
+  DCHECK_IMPLIES(in_atomic_pause_,
+                 !marker_->incremental_marking_trace_id().has_value());
   cppgc::internal::StatsCollector::EnabledScope stats_scope(
       stats_collector(),
       in_atomic_pause_ ? cppgc::internal::StatsCollector::kAtomicMark
-                       : cppgc::internal::StatsCollector::kIncrementalMark);
-  DCHECK_NOT_NULL(marker_);
+                       : cppgc::internal::StatsCollector::kIncrementalMark,
+      marker_->incremental_marking_trace_id());
   if (in_atomic_pause_) {
     marker_->NotifyConcurrentMarkingOfWorkIfNeeded(
         cppgc::TaskPriority::kUserBlocking);
