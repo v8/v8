@@ -180,6 +180,11 @@ class RecomputeKnownNodeAspectsProcessor {
   void PostPhiProcessing() {}
 
   void ProcessThrowingNode(NodeBase* node, bool mark_handler_reachable = true) {
+    ProcessThrowingNode(node, mark_handler_reachable, known_node_aspects());
+  }
+
+  void ProcessThrowingNode(NodeBase* node, bool mark_handler_reachable,
+                           KnownNodeAspects& kna) {
     DCHECK(node->properties().can_throw());
     ExceptionHandlerInfo* info = node->exception_handler_info();
     if (info->HasExceptionHandler() && !info->ShouldLazyDeopt()) {
@@ -201,7 +206,7 @@ class RecomputeKnownNodeAspectsProcessor {
         ValueNode* value = throw_if_hole->ValueInput().node();
         if (auto* load = value->TryCast<LoadContextSlotNoCells>();
             load && load->maybe_assigned() == kNotAssigned) {
-          ValueNode*& slot = known_node_aspects().GetContextCachedValue(
+          ValueNode*& slot = kna.GetContextCachedValue(
               load->input(0).node(), load->offset(), kNotAssigned);
           if (slot == value) {
             cached_load = load;
@@ -209,10 +214,10 @@ class RecomputeKnownNodeAspectsProcessor {
           }
         }
       }
-      Merge(/*pred=*/nullptr, exception_handler);
+      Merge(/*pred=*/nullptr, exception_handler, kna);
       if (cached_load) {
-        known_node_aspects().GetContextCachedValue(
-            cached_load->input(0).node(), cached_load->offset(), kNotAssigned) =
+        kna.GetContextCachedValue(cached_load->input(0).node(),
+                                  cached_load->offset(), kNotAssigned) =
             cached_load;
       }
     }
@@ -391,17 +396,20 @@ class RecomputeKnownNodeAspectsProcessor {
   }
 
   void Merge(BasicBlock* pred, BasicBlock* block) {
+    Merge(pred, block, *known_node_aspects_);
+  }
+
+  void Merge(BasicBlock* pred, BasicBlock* block, const KnownNodeAspects& kna) {
     if (block->is_edge_split_block()) {
       DCHECK_EQ(block->predecessor(), pred);
-      bool inserted =
-          edge_split_kna_.emplace(block, known_node_aspects_->Clone()).second;
+      bool inserted = edge_split_kna_.emplace(block, kna.Clone()).second;
       CHECK(inserted);
       return;
     }
     // If we don't have state, this must be a fallthrough basic block.
     if (!block->has_state()) return;
-    RecordIncomingPhiTypes(pred, block, *known_node_aspects_);
-    block->state()->MergeNodeAspects(zone(), *known_node_aspects_);
+    RecordIncomingPhiTypes(pred, block, kna);
+    block->state()->MergeNodeAspects(zone(), kna);
   }
 
   // Like Merge, but consume known_node_aspects_ instead of copying it.

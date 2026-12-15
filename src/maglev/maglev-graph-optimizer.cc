@@ -248,7 +248,8 @@ Subgraph<MaglevGraphOptimizer>::Subgraph(
   reducer_->SetNewNodePosition(BasicBlockPosition::End());
 
   // Active KNA = clone of parent, so refinements inside the subgraph don't
-  // leak back. Restored to parent_kna_ in the destructor.
+  // leak back. Restored in the destructor if empty, or by TakePendingSplice()
+  // once the splice is applied.
   reducer_->set_known_node_aspects(saved_kna_->Clone());
 
   // We need to set a context, since this is unconditioned in the frame state.
@@ -292,46 +293,60 @@ Subgraph<MaglevGraphOptimizer>::~Subgraph() {
     }
   };
 
-  if (!is_empty) {
-    if (parent_ != nullptr) {
-      // Nested subgraph: splice directly into the enclosing subgraph, which
-      // continues building from our exit.
+  DCHECK_NE(&reducer_->known_node_aspects(), saved_kna_.get());
+
+  if (parent_ != nullptr) {
+    // Nested subgraph.
+    if (is_empty) {
+      reducer_->set_current_block(saved_block_);
+      reducer_->SetNewNodePosition(saved_position_);
+      reducer_->set_known_node_aspects(std::move(saved_kna_));
+    } else {
+      // Splice directly into the enclosing subgraph and continue from
+      // exit_block (keeping exit_block's KNA active; saved_kna_ is returned to
+      // the pool by ~Subgraph()).
+      DCHECK_NE(saved_kna_.get(), parent_->saved_kna_.get());
       connect(saved_block_);
       parent_->blocks_.insert(parent_->blocks_.end(), blocks_.begin(),
                               blocks_.end());
       reducer_->set_current_block(exit_block);
       reducer_->SetNewNodePosition(BasicBlockPosition::End());
-      // KNA stays as exit_block's merged aspects (set during Bind); our
-      // saved_kna_ is automatically returned to the pool by ~Subgraph().
-      DCHECK_NE(saved_kna_.get(), parent_->saved_kna_.get());
-      DCHECK_NE(saved_kna_.get(), &reducer_->known_node_aspects());
-      return;
     }
-    if (reducer_->pending_splice_.has_value()) {
-      // Sequential sibling within the same reduced node: chain onto the pending
-      // splice so it remains a single splice with one insertion point.
-      auto& pending = *reducer_->pending_splice_;
-      connect(pending.exit);
-      pending.all_blocks.insert(pending.all_blocks.end(), blocks_.begin(),
-                                blocks_.end());
-      pending.exit = exit_block;
-    } else {
-      reducer_->RecordPendingSplice(entry_block, exit_block, blocks_);
-    }
+    return;
   }
+
+  // Top-level subgraph: always restore the pre-splice block, position, and
+  // stashed pre-splice nodes.
+  if (is_empty) {
+    reducer_->set_known_node_aspects(std::move(saved_kna_));
+  } else if (reducer_->pending_splice_.has_value()) {
+    // Sequential sibling within the same reduced node: chain onto the pending
+    // splice so it remains a single splice with one insertion point. Active KNA
+    // stays as exit_block's aspects; pending.pre_splice_kna already holds the
+    // original pre-splice block's KNA (saved_kna_ here is the previous exit's
+    // KNA and is returned to the pool by ~Subgraph()).
+    auto& pending = *reducer_->pending_splice_;
+    connect(pending.exit);
+    pending.all_blocks.insert(pending.all_blocks.end(), blocks_.begin(),
+                              blocks_.end());
+    pending.exit = exit_block;
+  } else {
+    // First non-empty top-level subgraph: stash the pre-splice block's KNA on
+    // PendingSplice so TakePendingSplice() restores it before the spliced
+    // blocks are walked, while active KNA tracks exit_block for any
+    // post-subgraph nodes.
+    reducer_->RecordPendingSplice(entry_block, exit_block, std::move(blocks_),
+                                  std::move(saved_kna_));
+  }
+
   reducer_->set_current_block(saved_block_);
   reducer_->SetNewNodePosition(saved_position_);
-  DCHECK_NE(&reducer_->known_node_aspects(), saved_kna_.get());
-  reducer_->set_known_node_aspects(std::move(saved_kna_));
-
-  if (parent_ == nullptr) {
-    DCHECK(reducer_->new_nodes_at_.empty());
-    DCHECK(reducer_->new_nodes_at_end_.empty());
-    std::swap(stashed_nodes_at_, reducer_->new_nodes_at_);
-    std::swap(stashed_nodes_at_end_, reducer_->new_nodes_at_end_);
-    // Defer flushing to PostProcessBasicBlock so NodeMultiProcessor can forward
-    // pre-splice nodes first.
-  }
+  DCHECK(reducer_->new_nodes_at_.empty());
+  DCHECK(reducer_->new_nodes_at_end_.empty());
+  std::swap(stashed_nodes_at_, reducer_->new_nodes_at_);
+  std::swap(stashed_nodes_at_end_, reducer_->new_nodes_at_end_);
+  // Defer flushing to PostProcessBasicBlock so NodeMultiProcessor can forward
+  // pre-splice nodes first.
 }
 
 void Subgraph<MaglevGraphOptimizer>::MergeIntoLabel(Label* label,
@@ -604,9 +619,17 @@ ProcessResult MaglevGraphOptimizer::ReplaceWith(ValueNode* node) {
     // reachable through this reduction if a node emitted while lowering can
     // still throw to it (e.g. lowering to `if (c) { throw } return Bar`).
     // Otherwise it is now dead and must not be force-kept reachable.
+    // While a splice is pending, merge the pre-splice KNA rather than the
+    // subgraph exit's KNA so post-subgraph refinements cannot leak into the
+    // catch handler for any pre-splice throwing node (throwing nodes inside the
+    // spliced blocks are visited later with their own KNA).
+    KnownNodeAspects& throwing_kna =
+        reducer_.HasPendingSplice() ? *reducer_.pending_splice().pre_splice_kna
+                                    : kna_processor_.known_node_aspects();
     kna_processor_.ProcessThrowingNode(
         current_node(),
-        /*mark_handler_reachable=*/reducer_.period_added_throwing_node());
+        /*mark_handler_reachable=*/reducer_.period_added_throwing_node(),
+        throwing_kna);
   }
   ValueNode* current_value = current_node()->Cast<ValueNode>();
   TRACE(TraceColor::kDarkGreen << "Replacing " << PrintNodeLabel(current_value)

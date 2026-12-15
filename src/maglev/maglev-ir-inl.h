@@ -213,6 +213,7 @@ void NodeBase::OverwriteWithIdentityTo(ValueNode* node) {
   // preservation.
   DCHECK_GE(input_count(), 1);
   DCHECK_NOT_NULL(node);
+  DCHECK_NE(this, node);
   ClearInputs();
   set_opcode(Opcode::kIdentity);
   set_properties(StaticPropertiesForOpcode(Opcode::kIdentity));

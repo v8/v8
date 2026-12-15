@@ -1695,20 +1695,29 @@ class MaglevReducer {
     BasicBlock* entry;
     BasicBlock* exit;
     ZoneVector<BasicBlock*> all_blocks;
+    KnownNodeAspects::Ptr pre_splice_kna;
   };
   void RecordPendingSplice(BasicBlock* entry, BasicBlock* exit,
-                           ZoneVector<BasicBlock*> all_blocks) {
+                           ZoneVector<BasicBlock*> all_blocks,
+                           KnownNodeAspects::Ptr pre_splice_kna) {
     DCHECK(!pending_splice_.has_value());
-    pending_splice_ = PendingSplice{entry, exit, all_blocks};
+    DCHECK_NOT_NULL(pre_splice_kna);
+    pending_splice_.emplace(PendingSplice{entry, exit, std::move(all_blocks),
+                                          std::move(pre_splice_kna)});
   }
   bool HasPendingSplice() const { return pending_splice_.has_value(); }
   const PendingSplice& pending_splice() const {
     DCHECK(pending_splice_.has_value());
     return *pending_splice_;
   }
+  // Consumes the pending splice and restores the stashed pre-splice KNA.
   PendingSplice TakePendingSplice() {
     DCHECK(pending_splice_.has_value());
-    return *std::exchange(pending_splice_, {});
+    PendingSplice splice = std::move(*pending_splice_);
+    pending_splice_.reset();
+    DCHECK_NOT_NULL(splice.pre_splice_kna);
+    set_known_node_aspects(std::move(splice.pre_splice_kna));
+    return splice;
   }
   void FlushNodesToBlock();
 

@@ -924,6 +924,7 @@ class CommonSubexpressionEliminationProcessor {
         },
         node->options());
     if (equivalent) {
+      DCHECK_NE(equivalent, node);
       // Value nodes forward their uses to the equivalent via an Identity;
       // checks have no result, so a plain removal suffices.
       if constexpr (std::is_base_of_v<ValueNode, NodeT>) {
