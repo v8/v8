@@ -1779,7 +1779,7 @@ DEFINE_BOOL_READONLY(wasm_deinterleave_loads, false,
                      "enable deinterleaving loads for Webassembly SIMD")
 #endif  // V8_TARGET_ARCH_ARM64
 
-DEFINE_BOOL(turbolev, false,
+DEFINE_BOOL(turbolev, true,
             "use Turbolev (≈ Maglev + Turboshaft combined) as the 4th tier "
             "compiler instead of Turbofan")
 // ArrayDestructure bytecode is only supported in Turbolev, not Turbofan.

@@ -1567,9 +1567,10 @@ void FlagList::ResolveContradictionsWhenFuzzing() {
   CONTRADICTION(stress_lazy, sandbox_testing);
 
   // --hole-fuzzing intentionally leaks Hole values into JS expressions,
-  // violating TurboFan's Type::NonInternal() invariant checked by
-  // --assert-types.
+  // violating the type invariants checked by --assert-types and
+  // --maglev-assert-types.
   CONTRADICTION(assert_types, hole_fuzzing);
+  CONTRADICTION(maglev_assert_types, hole_fuzzing);
 
   // List of flags that shouldn't be used when --fuzzing or
   // --correctness-fuzzer-suppressions is passed. These flags will be reset
