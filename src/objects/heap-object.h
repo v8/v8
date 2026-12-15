@@ -213,6 +213,13 @@ V8_OBJECT class HeapObject {
     requires((std::is_arithmetic_v<T> || std::is_enum_v<T>) &&
              !std::is_floating_point_v<T>);
 
+  // Atomically writes a field using release memory ordering. Can only be used
+  // with integral types whose size is <= kTaggedSize (to guarantee alignment).
+  template <class T>
+  inline void Release_WriteField(size_t offset, T value)
+    requires((std::is_arithmetic_v<T> || std::is_enum_v<T>) &&
+             !std::is_floating_point_v<T>);
+
   //
   // SandboxedPointer_t field accessors.
   //

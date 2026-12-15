@@ -281,6 +281,8 @@ V8_OBJECT class JSFunction : public JSFunctionOrBoundFunctionOrWrappedFunction {
 
   inline bool IsLoggingRequested(Isolate* isolate) const;
   inline bool IsOptimizationRequested(Isolate* isolate) const;
+  static inline bool IsOptimizationRequested(Isolate* isolate,
+                                             JSDispatchHandle handle);
   inline bool IsMaglevRequested(Isolate* isolate) const;
   inline bool IsTurbofanRequested(Isolate* isolate) const;
   V8_INLINE std::optional<CodeKind> GetRequestedOptimizationIfAny(
@@ -358,9 +360,9 @@ V8_OBJECT class JSFunction : public JSFunctionOrBoundFunctionOrWrappedFunction {
 
   // Resets function to clear compiled data after bytecode has been flushed.
   inline bool NeedsResetDueToFlushedBytecode(Isolate* isolate);
-  inline bool NeedsResetDueToFlushedBytecode(Isolate* isolate,
-                                             Tagged<SharedFunctionInfo> sfi,
-                                             Tagged<Code> code);
+  static inline bool NeedsResetDueToFlushedBytecode(
+      Isolate* isolate, Tagged<SharedFunctionInfo> sfi, Tagged<Code> code,
+      JSDispatchHandle dispatch_handle);
   inline void ResetIfCodeFlushed(
       Isolate* isolate,
       std::optional<

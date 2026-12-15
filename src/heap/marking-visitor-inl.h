@@ -413,7 +413,7 @@ size_t MarkingVisitorBase<ConcreteVisitor>::VisitJSFunction(
   // We're not flushing the Code, so mark it as alive.
   // Here we can see JSFunctions that aren't fully initialized (e.g. during
   // deserialization) so we need to check for the null handle.
-  JSDispatchHandle handle(js_function->dispatch_handle());
+  JSDispatchHandle handle = js_function->dispatch_handle(kAcquireLoad);
   if (handle != kNullJSDispatchHandle) {
     // See `ProcessStrongHeapObject()` for synchronization details.
     Tagged<Code> code = heap_->isolate()->js_dispatch_table().GetCode(handle);
@@ -424,38 +424,28 @@ size_t MarkingVisitorBase<ConcreteVisitor>::VisitJSFunction(
       DCHECK(IsCode(code));
       MarkObject(js_function, code, target_worklist.value());
     }
-  }
 
-  // TODO(mythria): Consider updating the check for ShouldFlushBaselineCode to
-  // also include cases where there is old bytecode even when there is no
-  // baseline code and remove this check here.
-  if (IsByteCodeFlushingEnabled(code_flush_mode_)) {
-    // At this point the JSFunction is fully initialized which is guaranteed by
-    // the marking protocol. However, due to deserialization we may observe
-    // fields still as `Smi::uninitialized_deserialization_value()` which is not
-    // a valid bailout condition for the `TrustedCast()`.
+    // TODO(mythria): Consider updating the check for ShouldFlushBaselineCode to
+    // also include cases where there is old bytecode even when there is no
+    // baseline code and remove this check here.
+    if (IsByteCodeFlushingEnabled(code_flush_mode_)) {
+      // At this point the JSFunction is fully initialized which is guaranteed
+      // by the marking protocol. However, due to deserialization we may observe
+      // fields still as `Smi::uninitialized_deserialization_value()` which is
+      // not a valid bailout condition for the `TrustedCast()`.
 
-    // The SFI itself is synchronized via acq/rel pair here.
-    Tagged<Object> maybe_sfi =
-        js_function->shared_function_info_.Acquire_Load();
-    Tagged<SharedFunctionInfo> sfi;
-    if (!TryCast(maybe_sfi, &sfi)) {
-      DCHECK_EQ(maybe_sfi,
-                Tagged<Smi>(Smi::uninitialized_deserialization_value()));
-    }
-    // Code is synchronized via acq/release pair here and in the dispatch table
-    // if enabled.
-    Tagged<Union<Smi, Code>> maybe_code =
-        js_function->raw_code(heap_->isolate(), kAcquireLoad);
-    Tagged<Code> code;
-    if (!TryCast(maybe_code, &code)) {
-      DCHECK_EQ(maybe_code,
-                Tagged<Smi>(Smi::uninitialized_deserialization_value()));
-    }
-    if (!sfi.is_null() && !code.is_null() &&
-        js_function->NeedsResetDueToFlushedBytecode(heap_->isolate(), sfi,
-                                                    code)) {
-      local_weak_objects_->flushed_js_functions_local.Push(js_function);
+      // The SFI itself is synchronized via acq/rel pair here.
+      Tagged<Object> maybe_sfi =
+          js_function->shared_function_info_.Acquire_Load();
+      Tagged<SharedFunctionInfo> sfi;
+      if (!TryCast(maybe_sfi, &sfi)) {
+        DCHECK_EQ(maybe_sfi,
+                  Tagged<Smi>(Smi::uninitialized_deserialization_value()));
+      }
+      if (!sfi.is_null() && JSFunction::NeedsResetDueToFlushedBytecode(
+                                heap_->isolate(), sfi, code, handle)) {
+        local_weak_objects_->flushed_js_functions_local.Push(js_function);
+      }
     }
   }
 
