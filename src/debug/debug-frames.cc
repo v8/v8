@@ -31,6 +31,14 @@ FrameInspector::FrameInspector(CommonFrame* frame, int inlined_frame_index,
   summary.EnsureSourcePositionsAvailable();
 
   is_constructor_ = summary.is_constructor();
+  if (!is_constructor_ && inlined_frame_index == 0 && frame->is_javascript() &&
+      summary.IsJavaScript()) {
+    // The summary only approximates whether the outermost function was
+    // invoked as a constructor (see IsConstructorApproximate()), so also
+    // check for a call from an optimized caller with an inlined construct
+    // stub.
+    is_constructor_ = JavaScriptFrame::cast(frame)->IsConstructor();
+  }
   source_position_ = summary.SourcePosition();
   script_ = Cast<Script>(summary.script());
   receiver_ = summary.receiver();

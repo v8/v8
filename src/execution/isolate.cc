@@ -1572,7 +1572,9 @@ void CaptureAsyncStackTrace(Isolate* isolate, CallSiteBuilder* builder) {
 template <typename Visitor>
 void VisitStack(Isolate* isolate, Visitor* visitor,
                 StackTrace::StackTraceOptions options = StackTrace::kDetailed,
-                AllowAllocation allow_allocation = AllowAllocation{true}) {
+                AllowAllocation allow_allocation = AllowAllocation{true},
+                CommonFrame::CheckConstructCall check_construct_call =
+                    CommonFrame::CheckConstructCall{false}) {
   DisallowJavascriptExecution no_js(isolate);
   for (StackFrameIterator it(isolate); !it.done(); it.Advance()) {
     StackFrame* frame = it.frame();
@@ -1597,8 +1599,8 @@ void VisitStack(Isolate* isolate, Visitor* visitor,
       {
         // A standard frame may include many summarized frames (due to
         // inlining).
-        FrameSummaries summaries =
-            CommonFrame::cast(frame)->Summarize(allow_allocation);
+        FrameSummaries summaries = CommonFrame::cast(frame)->Summarize(
+            allow_allocation, check_construct_call);
         for (auto& summary : base::Reversed(summaries.frames)) {
           // Skip frames from other origins when asked to do so.
           if (!(options & StackTrace::kExposeFramesAcrossSecurityOrigins) &&
@@ -1986,7 +1988,9 @@ DirectHandle<StackTraceInfo> Isolate::CaptureDetailedStackTrace(
   TRACE_EVENT_BEGIN(TRACE_DISABLED_BY_DEFAULT("v8.stack_trace"),
                     perfetto::StaticString(__func__), "maxFrameCount", limit);
   StackFrameBuilder builder(this, static_cast<uint32_t>(limit));
-  VisitStack(this, &builder, options);
+  // StackFrameInfo records whether each frame is a constructor call.
+  VisitStack(this, &builder, options, AllowAllocation{true},
+             CommonFrame::CheckConstructCall{true});
   auto frames = builder.Build();
   TRACE_EVENT_END(TRACE_DISABLED_BY_DEFAULT("v8.stack_trace"), "frameCount",
                   frames->length().value());

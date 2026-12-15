@@ -2780,6 +2780,12 @@ bool IsConstructCallFromOptimizedCaller(Isolate* isolate, Address pc) {
 
 }  // namespace
 
+bool CommonFrameWithJSLinkage::IsConstructorApproximate() const {
+  Address fp = caller_fp();
+  if (fp == kNullAddress) return false;
+  return IsConstructFrame(fp);
+}
+
 bool CommonFrameWithJSLinkage::IsConstructor() const {
   Address fp = caller_fp();
   if (fp == kNullAddress) return false;
@@ -2807,7 +2813,7 @@ FrameSummaries CommonFrameWithJSLinkage::Summarize(
 #endif  // V8_ENABLE_WEBASSEMBLY
   FrameSummary::JavaScriptFrameSummary summary(
       isolate(), receiver(), function(), *Cast<AbstractCode>(code), offset,
-      check_construct_call ? IsConstructor() : false);
+      check_construct_call ? IsConstructorApproximate() : false);
   return FrameSummaries(summary);
 }
 
@@ -2889,7 +2895,7 @@ void JavaScriptFrame::PrintTop(Isolate* isolate, FILE* file, bool print_args,
   while (!it.done()) {
     if (it.frame()->is_javascript()) {
       JavaScriptFrame* frame = it.frame();
-      if (frame->IsConstructor()) PrintF(file, "new ");
+      if (frame->IsConstructorApproximate()) PrintF(file, "new ");
       Tagged<JSFunction> function = frame->function();
       int code_offset = 0;
       Tagged<AbstractCode> code;
@@ -3376,7 +3382,7 @@ FrameSummaries OptimizedJSFrame::Summarize(
       FrameSummary::JavaScriptFrameSummary summary(
           isolate(), receiver(), function(), *abstract_code,
           kFunctionEntryBytecodeOffset,
-          check_construct_call ? IsConstructor() : false);
+          check_construct_call ? IsConstructorApproximate() : false);
       summaries.frames.push_back(summary);
       return summaries;
     }
@@ -3402,7 +3408,8 @@ FrameSummaries OptimizedJSFrame::Summarize(
     DisallowGarbageCollection no_gc;
     DeoptimizationFrameTranslation::Iterator it(
         data->FrameTranslation(), data->TranslationIndex(deopt_index).value());
-    bool is_constructor = check_construct_call ? IsConstructor() : false;
+    bool is_constructor =
+        check_construct_call ? IsConstructorApproximate() : false;
     int remaining = it.EnterBeginOpcode().total_frame_count;
 
     while (remaining > 0) {
@@ -3504,7 +3511,8 @@ FrameSummaries OptimizedJSFrame::SummarizeFull(
 
   // We create the summary in reverse order because the frames
   // in the deoptimization translation are ordered bottom-to-top.
-  bool is_constructor = check_construct_call ? IsConstructor() : false;
+  bool is_constructor =
+      check_construct_call ? IsConstructorApproximate() : false;
   for (auto it = translated.begin(); it != translated.end(); it++) {
     if (TranslatedFrame::IsJavaScriptFrame(it->kind())) {
       // The translation commands are ordered and the function is always
@@ -3814,7 +3822,7 @@ FrameSummaries UnoptimizedJSFrame::Summarize(
       Cast<AbstractCode>(GetBytecodeArray()), isolate());
   FrameSummary::JavaScriptFrameSummary summary(
       isolate(), receiver(), function, *abstract_code, GetBytecodeOffset(),
-      check_construct_call ? IsConstructor() : false);
+      check_construct_call ? IsConstructorApproximate() : false);
   return FrameSummaries(summary);
 }
 
@@ -4426,7 +4434,7 @@ void JavaScriptFrame::Print(StringStream* accumulator, PrintMode mode,
   accumulator->PrintSecurityTokenIfChanged(isolate(), function);
   PrintIndex(accumulator, mode, index);
   PrintFrameKind(accumulator);
-  if (IsConstructor()) accumulator->Add("new ");
+  if (IsConstructorApproximate()) accumulator->Add("new ");
   accumulator->PrintFunction(isolate(), function, receiver);
   accumulator->Add(" [%p]", function);
 
