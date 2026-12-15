@@ -204,11 +204,11 @@ SourcePositionTableBuilder::SourcePositionTableBuilder(
       previous_() {
 }
 
-void SourcePositionTableBuilder::AddPosition(size_t code_offset,
-                                             SourcePosition source_position,
-                                             bool is_statement,
-                                             bool is_breakable) {
-  if (Omit()) return;
+void SourcePositionTableBuilder::AddPositionSlow(size_t code_offset,
+                                                 SourcePosition source_position,
+                                                 bool is_statement,
+                                                 bool is_breakable) {
+  DCHECK(!Omit());
   DCHECK(source_position.IsKnown());
   int offset = static_cast<int>(code_offset);
   AddEntry({offset, source_position.raw(), is_statement, is_breakable});

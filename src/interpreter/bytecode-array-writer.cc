@@ -73,12 +73,8 @@ template EXPORT_TEMPLATE_DEFINE(V8_EXPORT_PRIVATE)
 template <typename IsolateT>
 DirectHandle<TrustedByteArray> BytecodeArrayWriter::ToSourcePositionTable(
     IsolateT* isolate) {
-  DCHECK(!source_position_table_builder_.Lazy());
-  DirectHandle<TrustedByteArray> source_position_table =
-      source_position_table_builder_.Omit()
-          ? isolate->factory()->empty_trusted_byte_array()
-          : source_position_table_builder_.ToSourcePositionTable(isolate);
-  return source_position_table;
+  DCHECK(!source_position_table_builder_.Omit());
+  return source_position_table_builder_.ToSourcePositionTable(isolate);
 }
 
 template EXPORT_TEMPLATE_DEFINE(V8_EXPORT_PRIVATE)
