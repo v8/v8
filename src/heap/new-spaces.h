@@ -144,7 +144,7 @@ class SemiSpace final : public Space {
  private:
   bool AllocateFreshPage();
 
-  void RewindPages(int num_pages);
+  void RewindPages(size_t num_pages);
 
   // Iterates all pages and properly initializes page flags for this space.
   void FixPagesFlags();

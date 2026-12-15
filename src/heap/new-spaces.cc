@@ -86,29 +86,26 @@ void SemiSpace::ShrinkCapacityTo(size_t capacity) {
   const size_t quarantined_pages =
       id_ == kToSpace ? quarantined_pages_count_ : 0;
   // Quarantined pages are not accounted against the capacity of the space.
-  const int pages_available_for_allocation =
-      static_cast<int>(memory_chunk_list_.size() - quarantined_pages);
-  const int num_pages = static_cast<int>((capacity / NormalPage::kPageSize)) -
-                        pages_available_for_allocation;
-  if (num_pages >= 0) {
+  const size_t pages_available_for_allocation =
+      memory_chunk_list_.size() - quarantined_pages;
+  const size_t target_pages = capacity / NormalPage::kPageSize;
+  if (target_pages >= pages_available_for_allocation) {
     // The space is already smaller than it needs to be.
     return;
   }
 
-  RewindPages(-num_pages);
+  RewindPages(pages_available_for_allocation - target_pages);
 
   DCHECK_EQ(capacity + quarantined_pages * NormalPage::kPageSize,
             CommittedMemory());
-  DCHECK_EQ(
-      static_cast<int>(capacity / NormalPage::kPageSize) + quarantined_pages,
-      memory_chunk_list_.size());
+  DCHECK_EQ(target_pages + quarantined_pages, memory_chunk_list_.size());
 }
 
 void SemiSpace::Uncommit() {
   DCHECK_EQ(CommittedMemory(),
             memory_chunk_list_.size() * NormalPage::kPageSize);
   if (!memory_chunk_list_.Empty()) {
-    RewindPages(static_cast<int>(memory_chunk_list_.size()));
+    RewindPages(memory_chunk_list_.size());
   }
   current_page_ = nullptr;
   current_capacity_ = 0;
@@ -140,8 +137,8 @@ bool SemiSpace::AllocateFreshPage() {
   return true;
 }
 
-void SemiSpace::RewindPages(int num_pages) {
-  DCHECK_GT(num_pages, 0);
+void SemiSpace::RewindPages(size_t num_pages) {
+  DCHECK_GT(num_pages, 0u);
   DCHECK(last_page());
   AccountUncommitted(num_pages * NormalPage::kPageSize);
   size_t uncommitted_physical_memory = 0;
