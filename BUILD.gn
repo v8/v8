@@ -2542,195 +2542,222 @@ if (v8_enable_webassembly) {
 }
 
 if (v8_use_metagen) {
-  # The checked-in translation unit metagen parses. It includes
-  # src/objects/all-objects.h, whose feature-specific groups use the same
-  # defines as their V8 sources.
-  _metagen_driver_file = "tools/metagen/parse-driver.cc"
   _metagen_out_dir = "$target_gen_dir/metagen"
-
-  # metagen's libclang Python bindings and native library. They are inputs
-  # so that a package roll re-runs metagen.
-  #
-  # The paths start with `//` because llvm-libclang is in the third_party
-  # directory of the checkout root, which in Chromium is not V8's own.
-  if (v8_metagen_libclang_so != "") {
-    # With a system libclang the llvm-libclang package does not exist, so none
-    # of its files are inputs.
-    _metagen_libclang_files = []
-  } else {
-    _metagen_libclang_files = [
-      "//third_party/llvm-libclang/bindings/python/clang/cindex.py",
-      "//third_party/llvm-libclang/bindings/python/clang/__init__.py",
-    ]
-    if (host_os == "mac") {
-      _metagen_libclang_files +=
-          [ "//third_party/llvm-libclang/lib/libclang.dylib" ]
-    } else if (host_os == "win") {
-      _metagen_libclang_files +=
-          [ "//third_party/llvm-libclang/bin/libclang.dll" ]
-    } else {
-      _metagen_libclang_files +=
-          [ "//third_party/llvm-libclang/lib/libclang.so" ]
-    }
+  _metagen_visibility = [
+    ":*",
+    "tools/debug_helper/:*",
+  ]
+  _metagen_output_files = [
+    "instance-types.h",
+    "layouts.json",
+  ]
+  if (v8_enable_memory_corruption_api) {
+    _metagen_output_files += [ "sandbox-field-offsets.cc" ]
   }
 
-  # The clang toolchain's resource dir contains the builtin headers
-  # include/{stddef.h,stdarg.h,...}.
-  _metagen_clang_resource_dir = "$clang_base_path/lib/clang/$clang_version"
-
-  # The headers are parsed with v8_base_without_compiler's flags.
-  _metagen_flags_target = ":v8_base_without_compiler"
-  _metagen_flags_target_name = get_label_info(_metagen_flags_target, "name")
-
-  # The target's ninja file changes when its flags change. metagen adds it
-  # to the depfile.
-  _metagen_flags_target_ninja =
-      get_label_info(_metagen_flags_target, "target_out_dir") +
-      "/$_metagen_flags_target_name.ninja"
-
-  # Runs in every toolchain that builds V8. Each toolchain parses with its
-  # own compile flags (see --flags-toolchain below): secondary toolchains may
-  # build a different V8 configuration than the default one, e.g. 32-bit
-  # x86/arm in v8_verify_builtins_compatibility and v8_multi_arch_build, or
-  # flipped pointer compression in clang_x64_fuzzer_experiments. Torque
-  # rejects a layouts.json whose pointer/tagged sizes do not match its target.
-  action("run_metagen") {
-    visibility = [
-      ":*",
-      "tools/debug_helper/:*",
-    ]
-
-    script = "tools/metagen/metagen.py"
-
-    # The script obtains the parse flags through `gn desc`, so make the build
-    # configuration an explicit input. In particular, changing a feature
-    # define must re-run metagen even though the action command is
-    # unchanged.
-    deps = [ ":v8_dump_build_config" ]
-
-    if (v8_generate_external_defines_header) {
-      # v8config.h includes the generated v8-gn.h in this configuration.
-      deps += [ ":gen_v8_gn" ]
+  # Reuse default_toolchain's metagen outputs for Linux host_toolchain builds
+  # targeting Android or Fuchsia on the same CPU architecture (e.g. Android x64
+  # or Fuchsia x64 on Linux x64) without a custom default toolchain or V8
+  # simulator override, where both toolchains produce identical outputs and
+  # copying avoids running libclang twice.
+  if (current_toolchain == host_toolchain &&
+      current_toolchain != default_toolchain && custom_toolchain == "" &&
+      current_cpu == target_cpu && v8_current_cpu == v8_target_cpu &&
+      current_os == "linux" &&
+      (target_os == "android" || target_os == "fuchsia")) {
+    copy("run_metagen") {
+      visibility = _metagen_visibility
+      _default_metagen_dir = get_label_info(":run_metagen($default_toolchain)",
+                                            "target_gen_dir") + "/metagen"
+      sources =
+          process_file_template(_metagen_output_files,
+                                "$_default_metagen_dir/{{source_file_part}}")
+      outputs = [ "$_metagen_out_dir/{{source_file_part}}" ]
+      deps = [ ":run_metagen($default_toolchain)" ]
     }
+  } else {
+    # The checked-in translation unit metagen parses. It includes
+    # src/objects/all-objects.h, whose feature-specific groups use the same
+    # defines as their V8 sources.
+    _metagen_driver_file = "tools/metagen/parse-driver.cc"
 
-    # We don't depend on other generators (torque, bytecode-builtins-list,
-    # perfetto), since their outputs are explicitly excluded during the
-    # metagen parse. See V8_METAGEN_GENERATION_PASS and undefining
-    # V8_USE_PERFETTO.
-
-    inputs = [
-               "tools/metagen/clang_bootstrap.py",
-               "tools/metagen/compile_flags.py",
-               "tools/metagen/parse.py",
-               "tools/metagen/cursors.py",
-               "tools/metagen/instance_types.py",
-               "tools/metagen/layout_extract.py",
-               "tools/metagen/layout_ir.py",
-               "tools/metagen/metagen.py",
-               "tools/metagen/sandbox_offsets.py",
-               _metagen_driver_file,
-
-               # The header that the driver includes. Listed so that adding an
-               # include to it re-runs metagen. PRESUBMIT.py checks that it
-               # includes every heap object header.
-               "src/objects/all-objects.h",
-               "$root_out_dir/v8_build_config.json",
-
-               # Stands for all builtin headers, which GN cannot glob. A
-               # toolchain roll changes stddef.h along with the others.
-               "$_metagen_clang_resource_dir/include/stddef.h",
-             ] + _metagen_libclang_files
-
-    # metagen only writes an output if its content changed.
-    # TODO(jgruber): Add a non-critical diagnostics target that requests
-    # --enable-layout-positions when C++ source positions are consumed.
-    outputs = [
-      "$_metagen_out_dir/instance-types.h",
-      "$_metagen_out_dir/layouts.json",
-    ]
-    if (v8_enable_memory_corruption_api) {
-      outputs += [ "$_metagen_out_dir/sandbox-field-offsets.cc" ]
-    }
-
-    # Metagen generates its own depfile.
-    # TODO(jgruber): Could be renamed to run-metagen.d.
-    depfile = "$_metagen_out_dir/instance-types.h.d"
-
-    args = [
-      "--depfile",
-      rebase_path(depfile, root_build_dir),
-      "--driver",
-      rebase_path(_metagen_driver_file, root_build_dir),
-      "--v8-root",
-      rebase_path(".", root_build_dir),
-      "--build-dir",
-      ".",  # The action runs with cwd=root_build_dir.
-
-      # metagen cannot find this by walking up from the build dir. On
-      # ChromeOS the build dir is outside the checkout.
-      "--source-root",
-      rebase_path("//", root_build_dir),
-      "--out",
-      rebase_path(_metagen_out_dir, root_build_dir),
-
-      # Metagen reads the compile flags from this target. Passed as a string,
-      # not a dep, to avoid a cycle.
-      "--flags-from-target",
-      get_label_info(_metagen_flags_target, "label_no_toolchain"),
-      "--flags-toolchain",
-      current_toolchain,
-
-      # GN does not allow its generated ninja files as explicit action inputs.
-      # Have metagen add the file containing the queried flags to its depfile.
-      "--flags-dependency",
-      rebase_path(_metagen_flags_target_ninja, root_build_dir),
-
-      # With a resource dir instead of an include dir, clang orders the
-      # builtin headers itself: after libc++ and before the Windows SDK's
-      # stddef.h and intrinsics.
-      "--clang-resource-dir",
-      rebase_path(_metagen_clang_resource_dir, root_build_dir),
-    ]
-
-    if (is_win) {
-      args += [ "--driver-mode=cl" ]
-    } else {
-      args += [ "--driver-mode=gcc" ]
-    }
-
+    # metagen's libclang Python bindings and native library. They are inputs
+    # so that a package roll re-runs metagen.
+    #
+    # The paths start with `//` because llvm-libclang is in the third_party
+    # directory of the checkout root, which in Chromium is not V8's own.
     if (v8_metagen_libclang_so != "") {
-      # This platform has no llvm-libclang package. Use the system libclang
-      # and the separately provided cindex bindings. The top of this file
-      # asserts that both args are set.
-      args += [
-        "--libclang-so",
-        v8_metagen_libclang_so,
-        "--libclang-bindings-dir",
-        v8_metagen_libclang_bindings_dir,
-
-        # clang's major version. metagen warns if libclang is older.
-        "--expect-libclang-major",
-        clang_version,
-      ]
+      # With a system libclang the llvm-libclang package does not exist, so none
+      # of its files are inputs.
+      _metagen_libclang_files = []
     } else {
-      args += [
-        "--libclang-dir",
-        rebase_path("//third_party/llvm-libclang", root_build_dir),
+      _metagen_libclang_files = [
+        "//third_party/llvm-libclang/bindings/python/clang/cindex.py",
+        "//third_party/llvm-libclang/bindings/python/clang/__init__.py",
       ]
+      if (host_os == "mac") {
+        _metagen_libclang_files +=
+            [ "//third_party/llvm-libclang/lib/libclang.dylib" ]
+      } else if (host_os == "win") {
+        _metagen_libclang_files +=
+            [ "//third_party/llvm-libclang/bin/libclang.dll" ]
+      } else {
+        _metagen_libclang_files +=
+            [ "//third_party/llvm-libclang/lib/libclang.so" ]
+      }
     }
 
-    if (v8_enable_memory_corruption_api) {
-      args += [ "--emit-sandbox-field-offsets" ]
-    }
+    # The clang toolchain's resource dir contains the builtin headers
+    # include/{stddef.h,stdarg.h,...}.
+    _metagen_clang_resource_dir = "$clang_base_path/lib/clang/$clang_version"
 
-    if (is_win) {
-      # `gn desc` does not report the SDK and UCRT include dirs, because the
-      # toolchain adds them to the compile command and not to cflags. Pass
-      # them as build/modules/BUILD.gn does, so that an SDK roll re-runs
-      # metagen. The `--extra-flag=` form is needed because the flags start
-      # with a dash (-imsvc<dir>), which argparse would read as an option.
-      foreach(flag, current_win_toolchain_data.include_flags_imsvc_list) {
-        args += [ "--extra-flag=$flag" ]
+    # The headers are parsed with v8_base_without_compiler's flags.
+    _metagen_flags_target = ":v8_base_without_compiler"
+    _metagen_flags_target_name = get_label_info(_metagen_flags_target, "name")
+
+    # The target's ninja file changes when its flags change. metagen adds it
+    # to the depfile.
+    _metagen_flags_target_ninja =
+        get_label_info(_metagen_flags_target, "target_out_dir") +
+        "/$_metagen_flags_target_name.ninja"
+
+    # Runs in every toolchain that builds V8 except when the copy branch above
+    # reuses default_toolchain's outputs. Each toolchain parses with its own
+    # compile flags (see --flags-toolchain below): secondary toolchains may
+    # build a different V8 configuration than the default one, e.g. 32-bit
+    # x86/arm in v8_verify_builtins_compatibility and v8_multi_arch_build, or
+    # flipped pointer compression in clang_x64_fuzzer_experiments. Torque
+    # rejects a layouts.json whose pointer/tagged sizes do not match its target.
+    action("run_metagen") {
+      visibility = _metagen_visibility
+
+      script = "tools/metagen/metagen.py"
+
+      # The script obtains the parse flags through `gn desc`, so make the build
+      # configuration an explicit input. In particular, changing a feature
+      # define must re-run metagen even though the action command is
+      # unchanged.
+      deps = [ ":v8_dump_build_config" ]
+
+      if (v8_generate_external_defines_header) {
+        # v8config.h includes the generated v8-gn.h in this configuration.
+        deps += [ ":gen_v8_gn" ]
+      }
+
+      # We don't depend on other generators (torque, bytecode-builtins-list,
+      # perfetto), since their outputs are explicitly excluded during the
+      # metagen parse. See V8_METAGEN_GENERATION_PASS and undefining
+      # V8_USE_PERFETTO.
+
+      inputs = [
+                 "tools/metagen/clang_bootstrap.py",
+                 "tools/metagen/compile_flags.py",
+                 "tools/metagen/parse.py",
+                 "tools/metagen/cursors.py",
+                 "tools/metagen/instance_types.py",
+                 "tools/metagen/layout_extract.py",
+                 "tools/metagen/layout_ir.py",
+                 "tools/metagen/metagen.py",
+                 "tools/metagen/sandbox_offsets.py",
+                 _metagen_driver_file,
+
+                 # The header that the driver includes. Listed so that adding an
+                 # include to it re-runs metagen. PRESUBMIT.py checks that it
+                 # includes every heap object header.
+                 "src/objects/all-objects.h",
+                 "$root_out_dir/v8_build_config.json",
+
+                 # Stands for all builtin headers, which GN cannot glob. A
+                 # toolchain roll changes stddef.h along with the others.
+                 "$_metagen_clang_resource_dir/include/stddef.h",
+               ] + _metagen_libclang_files
+
+      # metagen only writes an output if its content changed.
+      # TODO(jgruber): Add a non-critical diagnostics target that requests
+      # --enable-layout-positions when C++ source positions are consumed.
+      outputs = process_file_template(_metagen_output_files,
+                                      "$_metagen_out_dir/{{source_file_part}}")
+
+      # Metagen generates its own depfile.
+      # TODO(jgruber): Could be renamed to run-metagen.d.
+      depfile = "$_metagen_out_dir/instance-types.h.d"
+
+      args = [
+        "--depfile",
+        rebase_path(depfile, root_build_dir),
+        "--driver",
+        rebase_path(_metagen_driver_file, root_build_dir),
+        "--v8-root",
+        rebase_path(".", root_build_dir),
+        "--build-dir",
+        ".",  # The action runs with cwd=root_build_dir.
+
+        # metagen cannot find this by walking up from the build dir. On
+        # ChromeOS the build dir is outside the checkout.
+        "--source-root",
+        rebase_path("//", root_build_dir),
+        "--out",
+        rebase_path(_metagen_out_dir, root_build_dir),
+
+        # Metagen reads the compile flags from this target. Passed as a string,
+        # not a dep, to avoid a cycle.
+        "--flags-from-target",
+        get_label_info(_metagen_flags_target, "label_no_toolchain"),
+        "--flags-toolchain",
+        current_toolchain,
+
+        # GN does not allow its generated ninja files as explicit action inputs.
+        # Have metagen add the file containing the queried flags to its depfile.
+        "--flags-dependency",
+        rebase_path(_metagen_flags_target_ninja, root_build_dir),
+
+        # With a resource dir instead of an include dir, clang orders the
+        # builtin headers itself: after libc++ and before the Windows SDK's
+        # stddef.h and intrinsics.
+        "--clang-resource-dir",
+        rebase_path(_metagen_clang_resource_dir, root_build_dir),
+      ]
+
+      if (is_win) {
+        args += [ "--driver-mode=cl" ]
+      } else {
+        args += [ "--driver-mode=gcc" ]
+      }
+
+      if (v8_metagen_libclang_so != "") {
+        # This platform has no llvm-libclang package. Use the system libclang
+        # and the separately provided cindex bindings. The top of this file
+        # asserts that both args are set.
+        args += [
+          "--libclang-so",
+          v8_metagen_libclang_so,
+          "--libclang-bindings-dir",
+          v8_metagen_libclang_bindings_dir,
+
+          # clang's major version. metagen warns if libclang is older.
+          "--expect-libclang-major",
+          clang_version,
+        ]
+      } else {
+        args += [
+          "--libclang-dir",
+          rebase_path("//third_party/llvm-libclang", root_build_dir),
+        ]
+      }
+
+      if (v8_enable_memory_corruption_api) {
+        args += [ "--emit-sandbox-field-offsets" ]
+      }
+
+      if (is_win) {
+        # `gn desc` does not report the SDK and UCRT include dirs, because the
+        # toolchain adds them to the compile command and not to cflags. Pass
+        # them as build/modules/BUILD.gn does, so that an SDK roll re-runs
+        # metagen. The `--extra-flag=` form is needed because the flags start
+        # with a dash (-imsvc<dir>), which argparse would read as an option.
+        foreach(flag, current_win_toolchain_data.include_flags_imsvc_list) {
+          args += [ "--extra-flag=$flag" ]
+        }
       }
     }
   }
