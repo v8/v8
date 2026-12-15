@@ -1154,8 +1154,10 @@ struct MemoryAccessImmediate {
       offset = (pc[1] & 0x7f) | (static_cast<uint32_t>(pc[2]) << 7);
       length = 3;
     } else {
-      ConstructSlow<ValidationTag>(decoder, pc, max_alignment,
-                                   acquire_release_enabled, kind);
+      // Return a fresh object by value so {this} does not escape into the
+      // out-of-line call, keeping fast-path fields in registers.
+      *this = ConstructSlow<ValidationTag>(decoder, pc, acquire_release_enabled,
+                                           kind);
     }
     if (!VALIDATE(alignment <= max_alignment)) {
       DecodeError<ValidationTag>(
@@ -1167,31 +1169,32 @@ struct MemoryAccessImmediate {
   }
 
  private:
+  MemoryAccessImmediate() = default;
+
   template <typename ValidationTag>
-  V8_NOINLINE V8_PRESERVE_MOST void ConstructSlow(Decoder* decoder,
-                                                  const uint8_t* pc,
-                                                  uint32_t max_alignment,
-                                                  bool acquire_release_enabled,
-                                                  Kind kind) {
+  V8_NOINLINE V8_PRESERVE_MOST static MemoryAccessImmediate ConstructSlow(
+      Decoder* decoder, const uint8_t* pc, bool acquire_release_enabled,
+      Kind kind) {
+    MemoryAccessImmediate result;
     // Default to sequential consistency. This will be overwritten if the
     // acquire_release bit is set.
-    memory_order = AtomicMemoryOrder::kSeqCst;
+    result.memory_order = AtomicMemoryOrder::kSeqCst;
 
     uint32_t alignment_length;
-    std::tie(alignment, alignment_length) =
+    std::tie(result.alignment, alignment_length) =
         decoder->read_u32v<ValidationTag>(pc, "alignment");
-    length = alignment_length;
-    if (alignment & 0x40) {
-      alignment &= ~0x40;
+    result.length = alignment_length;
+    if (result.alignment & 0x40) {
+      result.alignment &= ~0x40;
       uint32_t mem_index_length;
-      std::tie(mem_index, mem_index_length) =
-          decoder->read_u32v<ValidationTag>(pc + length, "memory index");
-      length += mem_index_length;
+      std::tie(result.mem_index, mem_index_length) =
+          decoder->read_u32v<ValidationTag>(pc + result.length, "memory index");
+      result.length += mem_index_length;
     } else {
-      mem_index = 0;
+      result.mem_index = 0;
     }
 
-    if (alignment & 0x10) {
+    if (result.alignment & 0x10) {
       if (!acquire_release_enabled) {
         DecodeError<ValidationTag>(decoder, pc,
                                    "invalid memory ordering: acquire-release "
@@ -1201,47 +1204,48 @@ struct MemoryAccessImmediate {
             decoder, pc,
             "memory ordering immediate invalid on non-atomic operation");
       } else {
-        alignment &= ~0x10;
+        result.alignment &= ~0x10;
         uint8_t order_imm =
-            decoder->read_u8<ValidationTag>(pc + length, "memory order");
-        length++;
+            decoder->read_u8<ValidationTag>(pc + result.length, "memory order");
+        result.length++;
         if (kind == kAtomicRMW) {
           uint8_t read_order = order_imm & 0x0F;
           uint8_t write_order = order_imm >> 4;
           if (!VALIDATE(read_order == write_order)) {
-            DecodeError<ValidationTag>(decoder, pc + length - 1,
+            DecodeError<ValidationTag>(decoder, pc + result.length - 1,
                                        "mismatched read and write memory "
                                        "ordering: %u != %u",
                                        read_order, write_order);
           }
           if (!VALIDATE(read_order <=
                         static_cast<uint8_t>(AtomicMemoryOrder::kAcqRel))) {
-            DecodeError<ValidationTag>(decoder, pc + length - 1,
+            DecodeError<ValidationTag>(decoder, pc + result.length - 1,
                                        "invalid memory ordering %u",
                                        read_order);
           }
-          memory_order = static_cast<AtomicMemoryOrder>(read_order);
+          result.memory_order = static_cast<AtomicMemoryOrder>(read_order);
         } else {
           if (!VALIDATE((order_imm & 0xF0) == 0)) {
-            DecodeError<ValidationTag>(decoder, pc + length - 1,
+            DecodeError<ValidationTag>(decoder, pc + result.length - 1,
                                        "invalid memory ordering immediate %#x",
                                        order_imm);
           }
           uint8_t order = order_imm & 0x0F;
           if (!VALIDATE(order <=
                         static_cast<uint8_t>(AtomicMemoryOrder::kAcqRel))) {
-            DecodeError<ValidationTag>(decoder, pc + length - 1,
+            DecodeError<ValidationTag>(decoder, pc + result.length - 1,
                                        "invalid memory ordering %u", order);
           }
-          memory_order = static_cast<AtomicMemoryOrder>(order);
+          result.memory_order = static_cast<AtomicMemoryOrder>(order);
         }
       }
     }
 
     uint32_t offset_length;
-    std::tie(offset, offset_length) =
-        decoder->read_u64v<ValidationTag>(pc + length, "offset");
-    length += offset_length;
+    std::tie(result.offset, offset_length) =
+        decoder->read_u64v<ValidationTag>(pc + result.length, "offset");
+    result.length += offset_length;
+    return result;
   }
 };
 
@@ -4223,7 +4227,16 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
   }
 
   DECODE(Select) {
-    auto [tval, fval, cond] = Pop(kWasmBottom, kWasmBottom, kWasmI32);
+    // Pop operands directly instead of passing {kWasmBottom} to {Pop()}, so
+    // reachable selects skip {ValidateStackValueSlow}.
+    EnsureStackArguments(3);
+    DCHECK_LE(control_.back().stack_depth, stack_size());
+    DCHECK_GE(stack_size() - control_.back().stack_depth, 3);
+    stack_.pop(3);
+    Value tval = stack_.end()[0];
+    Value fval = stack_.end()[1];
+    Value cond = stack_.end()[2];
+    ValidateStackValue(2, cond, kWasmI32);
     ValueType result_type = tval.type;
     if (result_type == kWasmBottom) {
       result_type = fval.type;
@@ -8075,7 +8088,8 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
     for (Value& value : values) Push(value);
   }
 
-  Value* PushValueTypes(const base::Vector<const ValueType> types) {
+  V8_NOINLINE V8_PRESERVE_MOST Value* PushValueTypes(
+      const base::Vector<const ValueType> types) {
     size_t count = types.size();
     stack_.EnsureMoreCapacity(static_cast<int>(count), this->zone_);
     for (size_t i = 0; i < count; ++i) {
@@ -8088,7 +8102,13 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
     return PushValueTypes(sig->parameters());
   }
 
-  Value* PushReturns(const FunctionSig* sig) {
+  V8_INLINE Value* PushReturns(const FunctionSig* sig) {
+    size_t count = sig->return_count();
+    // A single return value can be pushed without growing the stack, because
+    // the central decoding loop ensures capacity for one more value, and
+    // callers do not push other values before the returns.
+    if (count == 0) return stack_.end();
+    if (V8_LIKELY(count == 1)) return Push(sig->GetReturn(0));
     return PushValueTypes(sig->returns());
   }
 
@@ -8130,8 +8150,22 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
 
   V8_INLINE void ValidateStackValue(int index, Value value,
                                     ValueType expected) {
-    if (!VALIDATE(IsSubtypeOf(value.type, expected, this->module_) ||
-                  value.type == kWasmBottom || expected == kWasmBottom)) {
+    DCHECK_NE(kWasmBottom, expected);
+    if constexpr (ValidationTag::validate) {
+      // Most values match {expected} trivially; outline general subtyping and
+      // error handling to keep call sites small.
+      if (V8_UNLIKELY(!IsTrivialSubtypeOf(value.type, expected))) {
+        return ValidateStackValueSlow(index, value, expected);
+      }
+    }
+    DCHECK(IsSubtypeOf(value.type, expected, this->module_));
+  }
+
+  V8_NOINLINE void ValidateStackValueSlow(int index, Value value,
+                                          ValueType expected) {
+    if (!VALIDATE(value.type == kWasmBottom ||
+                  IsSubtypeOfImpl(value.type, expected, this->module_,
+                                  this->module_))) {
       PopTypeError(index, value, expected);
     }
   }
