@@ -5901,6 +5901,13 @@ InternalFieldData object_data = InternalFieldData{22};
 v8::StartupData SerializeInternalFields(v8::Local<v8::Object> holder, int index,
                                         void* data) {
   CHECK_EQ(data, &serialize_internal_fields_data);
+  // Context embedder data must remain intact while JSObject internal fields
+  // are serialized.
+  v8::Local<v8::Context> context =
+      holder->GetCreationContextChecked(v8::Isolate::GetCurrent());
+  CHECK_NULL(context->GetAlignedPointerFromEmbedderData(0, kRawDataTag));
+  CHECK_EQ(&context_data,
+           context->GetAlignedPointerFromEmbedderData(1, kRawDataTag));
   InternalFieldData* field = static_cast<InternalFieldData*>(
       holder->GetAlignedPointerFromInternalField(index, kRawDataTag));
   if (index == 0) {

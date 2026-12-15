@@ -78,20 +78,6 @@ class EmbedderDataSlot
   V8_INLINE EmbedderDataSlot(Tagged<NativeContext> context, int entry_index);
   V8_INLINE EmbedderDataSlot(Tagged<JSObject> object, int embedder_field_index);
 
-  // Opaque type used for storing raw embedder data.
-#ifdef V8_COMPRESS_POINTERS
-  using RawData = uint64_t;
-#else
-  struct RawData {
-    Address pointer;
-    Address tagged;
-    constexpr RawData() : pointer(0), tagged(0) {}
-    constexpr RawData(Address pointer, Address tagged)
-        : pointer(pointer), tagged(tagged) {}
-    constexpr RawData(Address addr) : pointer(addr), tagged(0) {}
-  };
-#endif
-
   V8_INLINE void Initialize(Tagged<Object> initial_value);
 
   V8_INLINE Tagged<Object> load_tagged() const;
@@ -139,27 +125,6 @@ class EmbedderDataSlot
   static V8_INLINE V8_WARN_UNUSED_RESULT bool store_aligned_pointer(
       Isolate* isolate, DirectHandle<T> host, int entry_or_embedder_field_index,
       void* ptr, ExternalPointerTag tag);
-
-  V8_INLINE bool MustClearDuringSerialization(
-      const DisallowGarbageCollection& no_gc);
-
-  // IMPORTANT: load_raw and store_raw are strictly intended for temporary
-  // in-place save-and-restore of an object's embedder slots during snapshot
-  // serialization (see ContextSerializer::SerializeObjectWithEmbedderFields).
-  // They must NEVER be used to copy or duplicate embedder slot contents across
-  // different objects or slots, as doing so would duplicate raw
-  // CppHeapPointerHandles without updating the CppHeapPointerTable.
-  V8_INLINE RawData load_raw(IsolateForPointerCompression isolate,
-                             const DisallowGarbageCollection& no_gc) const;
-
-  // IMPORTANT: load_raw and store_raw are strictly intended for temporary
-  // in-place save-and-restore of an object's embedder slots during snapshot
-  // serialization (see ContextSerializer::SerializeObjectWithEmbedderFields).
-  // They must NEVER be used to copy or duplicate embedder slot contents across
-  // different objects or slots, as doing so would duplicate raw
-  // CppHeapPointerHandles without updating the CppHeapPointerTable.
-  V8_INLINE void store_raw(IsolateForPointerCompression isolate, RawData data,
-                           const DisallowGarbageCollection& no_gc);
 
  private:
   static V8_INLINE void clear_cpp_heap_pointer_field(Address slot_address);

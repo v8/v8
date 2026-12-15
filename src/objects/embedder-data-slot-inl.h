@@ -53,7 +53,6 @@ Tagged<Object> EmbedderDataSlot::load_tagged() const {
 
 void EmbedderDataSlot::store_smi(Tagged<Smi> value) {
   ObjectSlot(address() + kTaggedPayloadOffset).Relaxed_Store(value);
-  // See store_raw() for the reasons behind two stores.
   clear_cpp_heap_pointer_field(address());
 }
 
@@ -70,7 +69,6 @@ void EmbedderDataSlot::store_tagged(Tagged<NativeContext> context,
   ObjectSlot(tagged_addr).Relaxed_Store(value);
   WriteBarrier::ForValue(&*context, MaybeObjectSlot(tagged_addr), value,
                          UPDATE_WRITE_BARRIER);
-  // See store_raw() for the reasons behind two stores.
   clear_cpp_heap_pointer_field(FIELD_ADDR(context, slot_offset));
 }
 
@@ -87,7 +85,6 @@ void EmbedderDataSlot::store_tagged(Tagged<JSObject> object,
   ObjectSlot(FIELD_ADDR(object, slot_offset + kTaggedPayloadOffset))
       .Relaxed_Store(value);
   WRITE_BARRIER(object, slot_offset + kTaggedPayloadOffset, value);
-  // See store_raw() for the reasons behind two stores.
   clear_cpp_heap_pointer_field(FIELD_ADDR(object, slot_offset));
 }
 
@@ -220,74 +217,6 @@ bool EmbedderDataSlot::store_aligned_pointer(Isolate* isolate,
   EmbedderDataSlot slot(*host, entry_or_embedder_field_index);
   return slot.store_aligned_pointer(isolate, *host, wrapper,
                                     kEmbedderDataSlotTag);
-}
-
-EmbedderDataSlot::RawData EmbedderDataSlot::load_raw(
-    IsolateForPointerCompression isolate,
-    const DisallowGarbageCollection& no_gc) const {
-  // We don't care about atomicity of access here because embedder slots
-  // are accessed this way only by serializer from the main thread when
-  // GC is not active (concurrent marker may still look at the tagged part
-  // of the embedder slot but read-only access is ok).
-#ifdef V8_COMPRESS_POINTERS
-  // TODO(ishell, v8:8875): When pointer compression is enabled 8-byte size
-  // fields (external pointers, doubles and BigInt data) are only kTaggedSize
-  // aligned so we have to use unaligned pointer friendly way of accessing them
-  // in order to avoid undefined behavior in C++ code.
-  return base::ReadUnalignedValue<EmbedderDataSlot::RawData>(address());
-#else
-  return RawData{
-      CppHeapPointerSlot(address() + kCppHeapPointerOffset).load(),
-      ObjectSlot(address() + kTaggedPayloadOffset).Relaxed_Load().ptr()};
-#endif
-}
-
-void EmbedderDataSlot::store_raw(IsolateForPointerCompression isolate,
-                                 EmbedderDataSlot::RawData value,
-                                 const DisallowGarbageCollection& no_gc) {
-#ifdef V8_COMPRESS_POINTERS
-  static_assert(kSmiShiftSize == 0);
-  static_assert(SmiValuesAre31Bits());
-  static_assert(kTaggedSize == kInt32Size);
-
-  // We have to do two 32-bit stores here because
-  // 1) tagged part modifications must be atomic to be properly synchronized
-  //    with the concurrent marker.
-  // 2) atomicity of full pointer store is not guaranteed for embedder slots
-  //    since the address of the slot may not be kSystemPointerSize aligned
-  //    (only kTaggedSize alignment is guaranteed).
-  // TODO(ishell, v8:8875): revisit this once the allocation alignment
-  // inconsistency is fixed.
-  Address lo = static_cast<intptr_t>(static_cast<int32_t>(value));
-  ObjectSlot(address() + kTaggedPayloadOffset).Relaxed_Store(Tagged<Smi>(lo));
-  Tagged_t hi = static_cast<Tagged_t>(value >> 32);
-  // The raw part of the payload does not contain a valid tagged value, so we
-  // need to use a raw store operation for it here.
-  AsAtomicTagged::Relaxed_Store(
-      reinterpret_cast<AtomicTagged_t*>(address() + kCppHeapPointerOffset), hi);
-#else
-  ObjectSlot(address() + kTaggedPayloadOffset)
-      .Relaxed_Store(Tagged<Object>(value.tagged));
-  CppHeapPointerSlot(address() + kCppHeapPointerOffset).store(value.pointer);
-#endif
-}
-
-bool EmbedderDataSlot::MustClearDuringSerialization(
-    const DisallowGarbageCollection& no_gc) {
-  // Serialization must avoid writing external pointer handles.  If we were to
-  // accidentally write an external pointer handle, that ends up deserializing
-  // as a dangling pointer.  For consistency it would be nice to avoid writing
-  // external pointers also in the wide-pointer case, but as we can't
-  // distinguish between Smi values and pointers we just leave them be.
-#ifdef V8_COMPRESS_POINTERS
-  auto* location = reinterpret_cast<CppHeapPointerHandle*>(
-      address() + kCppHeapPointerOffset);
-  return base::AsAtomic32::Relaxed_Load(location) != kNullCppHeapPointerHandle;
-#else   // !V8_COMPRESS_POINTERS
-  Address raw_value =
-      CppHeapPointerSlot(address() + kCppHeapPointerOffset).load();
-  return raw_value != kNullAddress;
-#endif  // !V8_COMPRESS_POINTERS
 }
 
 }  // namespace internal

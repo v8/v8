@@ -280,63 +280,46 @@ void ContextSerializer::SerializeObjectWithEmbedderFields(
 
   auto raw_obj = *data_holder;
 
-  std::vector<EmbedderDataSlot::RawData> original_embedder_values;
   std::vector<StartupData> serialized_data;
-  std::vector<bool> should_clear_slot;
+  serialized_data.reserve(embedder_fields_count);
 
-  // 1) Iterate embedder fields. Hold onto the original value of the fields.
-  //    Ignore references to heap objects since these are to be handled by the
-  //    serializer. For aligned pointers, call the serialize callback. Hold
-  //    onto the result.
+  // 1) Iterate embedder fields. Ignore references to heap objects since these
+  //    are to be handled by the serializer. For aligned pointers, call the
+  //    serialize callback and hold onto the result.
   for (int i = 0; i < embedder_fields_count; i++) {
     EmbedderDataSlot slot(raw_obj, i);
-    original_embedder_values.emplace_back(slot.load_raw(isolate(), no_gc));
     Tagged<Object> object = slot.load_tagged();
     if (IsHeapObject(object)) {
       DCHECK(IsValidHeapObject(isolate()->heap(), Cast<HeapObject>(object)));
       serialized_data.push_back({nullptr, 0});
-      should_clear_slot.push_back(false);
     } else {
       StartupData data =
           wrapper(i, object == Smi::zero(), user_callback, api_obj);
       serialized_data.push_back(data);
-      bool clear_slot =
-          !DataIsEmpty(data) || slot.MustClearDuringSerialization(no_gc);
-      should_clear_slot.push_back(clear_slot);
     }
   }
 
-  // 2) Prevent embedder fields that are not V8 objects from ending up in the
-  //    blob.  This is done separately to step 1 so as to not interleave with
-  //    embedder callbacks.
-  for (int i = 0; i < embedder_fields_count; i++) {
-    if (should_clear_slot[i]) {
-      EmbedderDataSlot(raw_obj, i).store_raw(isolate(), kNullAddress, no_gc);
-    }
-  }
-
-  // 3) Serialize the object. References from embedder fields to heap objects or
-  //    smis are serialized regularly.
+  // 2) Serialize the object. References from embedder fields to heap objects or
+  //    smis are serialized regularly, while CppHeapPointer slots (which hold
+  //    aligned pointers) are serialized as null by
+  //    ObjectSerializer::VisitCppHeapPointer, so no in-place clearing of
+  //    embedder slots is needed.
   {
     ObjectSerializer(this, data_holder, &sink_).Serialize(SlotType::kAnySlot);
     // Reload raw pointer.
     raw_obj = *data_holder;
   }
 
-  // 4) Obtain back reference for the serialized object.
+  // 3) Obtain back reference for the serialized object.
   const SerializerReference* reference =
       reference_map()->LookupReference(raw_obj);
   DCHECK_NOT_NULL(reference);
   DCHECK(reference->is_back_reference());
 
-  // 5) Write data returned by the embedder callbacks into a separate sink,
-  //    headed by the back reference. Restore the original embedder fields.
+  // 4) Write data returned by the embedder callbacks into a separate sink,
+  //    headed by the back reference.
   for (int i = 0; i < embedder_fields_count; i++) {
     StartupData data = serialized_data[i];
-    if (!should_clear_slot[i]) continue;
-    // Restore original values from cleared fields.
-    EmbedderDataSlot(raw_obj, i)
-        .store_raw(isolate(), original_embedder_values[i], no_gc);
     if (DataIsEmpty(data)) continue;
     embedder_fields_sink_.Put(
         IsNativeContext(raw_obj) ? kContextDataHolder : kNewObject,
@@ -350,7 +333,7 @@ void ContextSerializer::SerializeObjectWithEmbedderFields(
     delete[] data.data;
   }
 
-  // 6) The content of the separate sink is appended eventually to the trusted
+  // 5) The content of the separate sink is appended eventually to the trusted
   //    section, so that the deserializer calls the callbacks at the end, when
   //    the deserialized objects are in a consistent state. See
   //    ContextSerializer::Serialize.
