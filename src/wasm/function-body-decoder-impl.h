@@ -3314,15 +3314,22 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
     return this->pc_offset() - locals_offset_;
   }
 
+  // Initialization of non-defaultable locals only needs to be tracked for
+  // validation; when running without validation (since the function was
+  // already validated), locals are known to be initialized before use.
+  bool tracks_uninit_locals() const {
+    return ValidationTag::validate && has_nondefaultable_locals_;
+  }
+
   bool is_local_initialized(uint32_t local_index) {
     DCHECK_GT(this->num_locals_, local_index);
-    if (!has_nondefaultable_locals_) return true;
+    if (!tracks_uninit_locals()) return true;
     return initialized_locals_[local_index];
   }
 
   void set_local_initialized(uint32_t local_index) {
     DCHECK_GT(this->num_locals_, local_index);
-    if (!has_nondefaultable_locals_) return;
+    if (!tracks_uninit_locals()) return;
     // This implicitly covers defaultable locals too (which are always
     // initialized).
     if (is_local_initialized(local_index)) return;
@@ -3331,11 +3338,12 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
   }
 
   uint32_t locals_initialization_stack_depth() const {
+    if (!tracks_uninit_locals()) return 0;
     return static_cast<uint32_t>(locals_initializers_stack_.size());
   }
 
   void RollbackLocalsInitialization(Control* c) {
-    if (!has_nondefaultable_locals_) return;
+    if (!tracks_uninit_locals()) return;
     uint32_t previous_stack_height = c->init_stack_depth;
     while (locals_initializers_stack_.size() > previous_stack_height) {
       uint32_t local_index = locals_initializers_stack_.back();
@@ -3345,6 +3353,7 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
   }
 
   void InitializeInitializedLocalsTracking(int non_defaultable_locals) {
+    if constexpr (!ValidationTag::validate) return;
     has_nondefaultable_locals_ = non_defaultable_locals > 0;
     if (!has_nondefaultable_locals_) return;
     initialized_locals_ =
@@ -3478,7 +3487,7 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
   // Entries for defaultable locals are meaningless; we have a byte for each
   // local because we expect that the effort required to densify this bit
   // vector would more than offset the memory savings.
-  bool* initialized_locals_;
+  bool* initialized_locals_ = nullptr;
   // Keeps track of initializing assignments to non-defaultable locals that
   // happened, so they can be discarded at the end of the current block.
   // Contains no duplicates, so the size of this stack is bounded (and pre-
@@ -3494,7 +3503,7 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
 
   // Performance optimization: bail out of any functions dealing with non-
   // defaultable locals early when there are no such locals anyway.
-  bool has_nondefaultable_locals_ = true;
+  bool has_nondefaultable_locals_ = false;
 
   // Depth of the current try block.
   int32_t current_catch_ = -1;
@@ -5378,13 +5387,28 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
   // insert a number of unreachable values underneath the current values equal
   // to the difference, and return that number.
   V8_INLINE int EnsureStackArguments(int count) {
-    uint32_t limit = control_.back().stack_depth;
-    if (V8_LIKELY(stack_.size() >= count + limit)) return 0;
+    if constexpr (!ValidationTag::validate) {
+      // When running without validation (since the function was already
+      // validated), reachable code always has enough values on the stack.
+      if (V8_LIKELY(current_code_reachable_and_ok_)) {
+        DCHECK_LE(control_.back().stack_depth, stack_size());
+        DCHECK_GE(stack_size() - control_.back().stack_depth, count);
+        return 0;
+      }
+    } else {
+      uint32_t limit = control_.back().stack_depth;
+      if (V8_LIKELY(stack_.size() >= count + limit)) return 0;
+    }
     return EnsureStackArguments_Slow(count);
   }
 
   V8_NOINLINE V8_PRESERVE_MOST int EnsureStackArguments_Slow(int count) {
     uint32_t limit = control_.back().stack_depth;
+    if constexpr (!ValidationTag::validate) {
+      // Without validation, the size check is done here instead of in the
+      // inlined {EnsureStackArguments}.
+      if (stack_.size() >= count + limit) return 0;
+    }
     if (!VALIDATE(control_.back().unreachable())) {
       NotEnoughArgumentsError(count, stack_.size() - limit);
     }
@@ -8170,14 +8194,7 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
 
   V8_INLINE Value Pop() {
     DCHECK(!control_.empty());
-    uint32_t limit = control_.back().stack_depth;
-    if (V8_UNLIKELY(stack_size() <= limit)) {
-      // Popping past the current control start in reachable code.
-      if (!VALIDATE(control_.back().unreachable())) {
-        NotEnoughArgumentsError(1, 0);
-      }
-      return UnreachableValue(this->pc_);
-    }
+    EnsureStackArguments(1);
     Value top_of_stack = stack_.back();
     stack_.pop();
     return top_of_stack;
