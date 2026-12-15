@@ -760,17 +760,19 @@ class ConcurrentSweepTask final : public cppgc::JobTask,
   ConcurrentSweepTask(HeapBase& heap, SpaceStates* space_states,
                       SweepingState* empty_normal_pages,
                       SweepingState* empty_large_pages,
-                      FreeMemoryHandling free_memory_handling)
+                      FreeMemoryHandling free_memory_handling,
+                      uint64_t trace_id)
       : heap_(heap),
         space_states_(space_states),
         empty_normal_pages_(empty_normal_pages),
         empty_large_pages_(empty_large_pages),
         free_memory_handling_(free_memory_handling),
-        sticky_bits_(heap.sticky_bits()) {}
+        sticky_bits_(heap.sticky_bits()),
+        trace_id_(trace_id) {}
 
   void Run(cppgc::JobDelegate* delegate) final {
     StatsCollector::EnabledConcurrentScope stats_scope(
-        heap_.stats_collector(), StatsCollector::kConcurrentSweep);
+        heap_.stats_collector(), StatsCollector::kConcurrentSweep, trace_id_);
 
     // Sweep empty normal pages first. These pages can be reused across all
     // regular spaces.
@@ -847,6 +849,7 @@ class ConcurrentSweepTask final : public cppgc::JobTask,
   std::atomic_bool is_completed_{false};
   const FreeMemoryHandling free_memory_handling_;
   const StickyBits sticky_bits_;
+  const uint64_t trace_id_;
 };
 
 // This visitor starts sweeping.
@@ -958,8 +961,12 @@ class Sweeper::SweeperImpl final {
   ~SweeperImpl() { CancelAllSweepingTasks(); }
 
   void Start(SweepingConfig config) {
-    StatsCollector::EnabledScope stats_scope(stats_collector_,
-                                             StatsCollector::kAtomicSweep);
+    trace_id_ =
+        (reinterpret_cast<uint64_t>(this) ^ stats_collector_->CurrentEpoch())
+        << 1;
+    background_trace_id_ = trace_id_ + 1;
+    StatsCollector::EnabledScope stats_scope(
+        stats_collector_, StatsCollector::kAtomicSweep, trace_id_);
     is_in_progress_ = true;
     config_ = config;
 
@@ -1065,7 +1072,7 @@ class Sweeper::SweeperImpl final {
     }
 
     StatsCollector::EnabledScope incremental_sweep_scope(
-        stats_collector_, StatsCollector::kIncrementalSweep);
+        stats_collector_, StatsCollector::kIncrementalSweep, trace_id_);
     StatsCollector::DisabledScope sweep_on_allocation_scope(
         stats_collector_, StatsCollector::kSweepOnAllocation);
     MutatorThreadSweepingScope sweeping_in_progress(*this);
@@ -1118,7 +1125,7 @@ class Sweeper::SweeperImpl final {
     }
 
     StatsCollector::EnabledScope incremental_sweep_scope(
-        stats_collector_, StatsCollector::kIncrementalSweep);
+        stats_collector_, StatsCollector::kIncrementalSweep, trace_id_);
     StatsCollector::DisabledScope sweep_on_allocation_scope(
         stats_collector_, StatsCollector::kSweepOnAllocation);
     MutatorThreadSweepingScope sweeping_in_progress(*this);
@@ -1195,8 +1202,8 @@ class Sweeper::SweeperImpl final {
         stats_scope.emplace(stats_collector_,
                             StatsCollector::kIncrementalSweep);
       }
-      StatsCollector::EnabledScope inner_scope(stats_collector_,
-                                               StatsCollector::kSweepFinish);
+      StatsCollector::EnabledScope inner_scope(
+          stats_collector_, StatsCollector::kSweepFinish, trace_id_);
       if (concurrent_sweeper_handle_ && concurrent_sweeper_handle_->IsValid() &&
           concurrent_sweeper_handle_->UpdatePriorityEnabled()) {
         concurrent_sweeper_handle_->UpdatePriority(kBackgroundBoostedPriority);
@@ -1248,7 +1255,7 @@ class Sweeper::SweeperImpl final {
     // done.
     {
       StatsCollector::EnabledScope stats_scope(
-          stats_collector_, StatsCollector::kSweepFinishIfOutOfWork);
+          stats_collector_, StatsCollector::kSweepFinishIfOutOfWork, trace_id_);
       FinalizeSweep();
     }
     NotifyDone();
@@ -1301,6 +1308,8 @@ class Sweeper::SweeperImpl final {
     DCHECK(!is_in_progress_);
     DCHECK(notify_done_pending_);
     notify_done_pending_ = false;
+    StatsCollector::EnabledNote("CppGC.SweepingFinished", trace_id_,
+                                /*is_flow_termination=*/true);
     stats_collector_->NotifySweepingCompleted(config_.sweeping_type);
     if (config_.free_memory_handling == FreeMemoryHandling::kReleaseMemory) {
       heap_.heap()->page_backend()->ReleasePooledPages();
@@ -1326,7 +1335,7 @@ class Sweeper::SweeperImpl final {
 
     {
       StatsCollector::EnabledScope stats_scope(
-          stats_collector_, StatsCollector::kIncrementalSweep);
+          stats_collector_, StatsCollector::kIncrementalSweep, trace_id_);
 
       MutatorThreadSweeper sweeper(
           heap_.heap(), stats_collector_, kSweepWithoutSpaceAssignment,
@@ -1550,11 +1559,14 @@ class Sweeper::SweeperImpl final {
     DCHECK_GE(config_.sweeping_type,
               SweepingConfig::SweepingType::kIncrementalAndConcurrent);
 
+    StatsCollector::EnabledNote("CppGC.ConcurrentSweepingStarted",
+                                background_trace_id_);
     concurrent_sweeper_handle_ = platform_->PostJob(
         kBackgroundRegularPriority,
         std::make_unique<ConcurrentSweepTask>(
             *heap_.heap(), &space_states_, &empty_normal_pages_,
-            &empty_large_pages_, config_.free_memory_handling));
+            &empty_large_pages_, config_.free_memory_handling,
+            background_trace_id_));
   }
 
   void CancelAllSweepingTasks() {
@@ -1566,6 +1578,9 @@ class Sweeper::SweeperImpl final {
     }
     if (concurrent_sweeper_handle_ && concurrent_sweeper_handle_->IsValid()) {
       concurrent_sweeper_handle_->Cancel();
+      StatsCollector::EnabledNote("CppGC.ConcurrentSweepingFinished",
+                                  background_trace_id_,
+                                  /*is_flow_termination=*/true);
     }
   }
 
@@ -1625,6 +1640,8 @@ class Sweeper::SweeperImpl final {
   // Indicates whether whether the sweeper (or its finalization) is currently
   // running on the main thread.
   bool is_sweeping_on_mutator_thread_ = false;
+  uint64_t trace_id_ = 0;
+  uint64_t background_trace_id_ = 0;
 };
 
 Sweeper::Sweeper(HeapBase& heap)
