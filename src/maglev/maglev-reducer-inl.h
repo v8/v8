@@ -1387,12 +1387,13 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceArrayPrototypeAt(
         ValueNode* index = GetValueOrZeroIfUndefined(args[0]);
         if (!index->Is<Int32Constant>() ||
             index->Cast<Int32Constant>()->value() != 0) {
-          ValueNode* zero = GetInt32Constant(0);
+          GET_VALUE_OR_ABORT(index, GetInt32(index));
           GET_VALUE_OR_ABORT(index,
                              SelectInt32(
                                  [&](auto& branch) -> BranchResult {
-                                   return BuildBranchIfInt32LessThan(
-                                       branch, &index, &zero);
+                                   return BuildBranchIfInt32Compare(
+                                       branch, Operation::kLessThan, index,
+                                       GetInt32Constant(0));
                                  },
                                  [&]() -> ReduceResult {
                                    return AddNewNode<Int32Add>({index, length});
@@ -4626,36 +4627,9 @@ template <typename CondFn>
 ReduceResult MaglevReducer<BaseT>::Select(
     CondFn cond, base::FunctionRef<ReduceResult()> if_true,
     base::FunctionRef<ReduceResult()> if_false) {
-  return SelectImpl(cond, if_true, if_false,
-                    [](ValueNode* value) -> ReduceResult { return value; });
-}
-
-template <typename BaseT>
-template <typename CondFn>
-ReduceResult MaglevReducer<BaseT>::SelectInt32(
-    CondFn cond, base::FunctionRef<ReduceResult()> if_true,
-    base::FunctionRef<ReduceResult()> if_false) {
-  return SelectImpl(cond, if_true, if_false,
-                    [&](ValueNode* value) -> ReduceResult {
-                      return GetInt32(value, /*can_be_heap_number=*/true);
-                    });
-}
-
-template <typename BaseT>
-template <typename CondFn, typename FinishFn>
-ReduceResult MaglevReducer<BaseT>::SelectImpl(
-    CondFn cond, base::FunctionRef<ReduceResult()> if_true,
-    base::FunctionRef<ReduceResult()> if_false, FinishFn finish) {
   Subgraph<BaseT> sg(this, /*variable_count=*/1);
   using Variable = typename Subgraph<BaseT>::Variable;
   using Label = typename Subgraph<BaseT>::Label;
-
-  // `finish` must run before `sg` is destroyed, so that its nodes and known
-  // node aspects belong to the subgraph.
-  auto finish_arm = [&](ReduceResult result) -> ReduceResult {
-    if (!result.IsDoneWithValue()) return result;
-    return finish(result.value());
-  };
 
   Label else_branch(&sg, /*predecessor_count=*/1);
 
@@ -4665,9 +4639,9 @@ ReduceResult MaglevReducer<BaseT>::SelectImpl(
     case BranchResult::kAbort:
       return ReduceResult::DoneWithAbort();
     case BranchResult::kAlwaysTrue:
-      return finish_arm(if_true());
+      return if_true();
     case BranchResult::kAlwaysFalse:
-      return finish_arm(if_false());
+      return if_false();
     case BranchResult::kDefault:
       break;
   }
@@ -4689,7 +4663,17 @@ ReduceResult MaglevReducer<BaseT>::SelectImpl(
   sg.GotoOrTrim(&done);
 
   RETURN_IF_ABORT(sg.TrimPredecessorsAndBind(&done));
-  return finish(sg.get(v));
+  return sg.get(v);
+}
+
+template <typename BaseT>
+template <typename CondFn>
+ReduceResult MaglevReducer<BaseT>::SelectInt32(
+    CondFn cond, base::FunctionRef<ReduceResult()> if_true,
+    base::FunctionRef<ReduceResult()> if_false) {
+  ValueNode* result;
+  GET_VALUE_OR_ABORT(result, Select(cond, if_true, if_false));
+  return GetInt32(result, /*can_be_heap_number=*/true);
 }
 
 template <typename BaseT>
@@ -4718,23 +4702,6 @@ BranchResult MaglevReducer<BaseT>::BuildBranchIfInt32Compare(BranchBuilder& b,
     }
   }
   return b.template Build<BranchIfInt32Compare>({lhs, rhs}, op);
-}
-
-template <typename BaseT>
-BranchResult MaglevReducer<BaseT>::BuildBranchIfInt32LessThan(BranchBuilder& b,
-                                                              ValueNode** lhs,
-                                                              ValueNode** rhs) {
-  // The conversions are emitted here rather than by the caller, so that they
-  // are part of the subgraph that the branch belongs to.
-  // TODO(jgruber): Convert in the caller once Subgraph splicing saves and
-  // restores the known node aspects correctly.
-  ReduceResult int32_lhs = GetInt32(*lhs);
-  if (int32_lhs.IsDoneWithAbort()) return BranchResult::kAbort;
-  ReduceResult int32_rhs = GetInt32(*rhs);
-  if (int32_rhs.IsDoneWithAbort()) return BranchResult::kAbort;
-  *lhs = int32_lhs.value();
-  *rhs = int32_rhs.value();
-  return BuildBranchIfInt32Compare(b, Operation::kLessThan, *lhs, *rhs);
 }
 
 template <typename BaseT>
