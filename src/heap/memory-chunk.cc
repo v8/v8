@@ -10,8 +10,8 @@
 #include "src/heap/code-range.h"
 #include "src/heap/memory-chunk-inl.h"
 
-#if !CONTIGUOUS_COMPRESSED_READ_ONLY_SPACE_BOOL
-#include "src/heap/read-only-spaces.h"
+#if defined(V8_ENABLE_SANDBOX) && !CONTIGUOUS_COMPRESSED_READ_ONLY_SPACE_BOOL
+#include "src/sandbox/hardware-support.h"
 #endif
 
 #ifdef THREAD_SANITIZER
@@ -124,11 +124,19 @@ bool MemoryChunk::SandboxSafeInReadOnlySpace() const {
   // It also helps making TSAN happy, since it doesn't like the way we
   // initialize the MemoryChunks.
   // (See BasePage::SynchronizedHeapLoad).
-  if (!InReadOnlySpace()) {
-    return false;
+  const BasePage* metadata;
+  {
+    // OutsideSandboxOrInReadonlySpace() is called inside SBXCHECK(), which
+    // activates DisallowSandboxAccess. Allow reading the untrusted header here
+    // and verify against the out-of-sandbox BasePage below.
+    AllowSandboxAccess sandbox_access(
+        "Read untrusted MemoryChunk header for read-only space check");
+    if (!InReadOnlySpace()) {
+      return false;
+    }
+    metadata = Metadata();
   }
-  SBXCHECK_EQ(static_cast<const ReadOnlyPage*>(Metadata())->ChunkAddress(),
-              address());
+  SBXCHECK(metadata->IsReadOnlyPage());
   return true;
 #endif  // !CONTIGUOUS_COMPRESSED_READ_ONLY_SPACE_BOOL
 }
