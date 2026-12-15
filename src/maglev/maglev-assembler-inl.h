@@ -393,8 +393,8 @@ template <typename NodeT>
 inline void MaglevAssembler::CompareUInt32AndEmitEagerDeoptIf(
     Register reg, int imm, Condition cond, DeoptimizeReason reason,
     NodeT* node) {
-  Cmp(reg, imm);
-  EmitEagerDeoptIf(cond, reason, node);
+  RecordComment("-- Jump to eager deopt");
+  CompareInt32AndJumpIf(reg, imm, cond, GetDeoptLabel(node, reason));
 }
 #endif
 
