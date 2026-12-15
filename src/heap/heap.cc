@@ -492,8 +492,8 @@ size_t Heap::Available() {
   }
 
   const size_t max_size = limits()->max_old_generation_size();
-  const size_t allocated = memory_allocator()->Size();
-  total += max_size < allocated ? 0 : max_size - allocated;
+  const size_t old_gen_capacity = OldGenerationCapacity();
+  total += max_size < old_gen_capacity ? 0 : max_size - old_gen_capacity;
   return total;
 }
 

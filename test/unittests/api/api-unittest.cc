@@ -17531,8 +17531,9 @@ TEST_F(ApiTest, GetHeapSpaceStatistics) {
   }
   i::Heap* heap = this->i_isolate()->heap();
   const size_t max_size = heap->MaxOldGenerationSize();
-  const size_t allocated = heap->memory_allocator()->Size();
-  total_available_size += max_size < allocated ? 0 : max_size - allocated;
+  const size_t old_gen_capacity = heap->OldGenerationCapacity();
+  total_available_size +=
+      max_size < old_gen_capacity ? 0 : max_size - old_gen_capacity;
 
   CHECK_EQ(total_size, heap_statistics.total_heap_size());
   CHECK_EQ(total_used_size, heap_statistics.used_heap_size());
