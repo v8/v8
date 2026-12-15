@@ -434,10 +434,10 @@ V8_CLANG_NO_SANITIZE("alignment")
 V8_INLINE bool OverlappingCompare(const Char* lhs, const Char* rhs,
                                   size_t count) {
   static_assert(sizeof(Char) == 1);
-  return *reinterpret_cast<const IntType*>(lhs) ==
-             *reinterpret_cast<const IntType*>(rhs) &&
-         *reinterpret_cast<const IntType*>(lhs + count - sizeof(IntType)) ==
-             *reinterpret_cast<const IntType*>(rhs + count - sizeof(IntType));
+  return base::ReadUnalignedValue<IntType>(lhs) ==
+             base::ReadUnalignedValue<IntType>(rhs) &&
+         base::ReadUnalignedValue<IntType>(lhs + count - sizeof(IntType)) ==
+             base::ReadUnalignedValue<IntType>(rhs + count - sizeof(IntType));
 }
 
 template <typename Char>

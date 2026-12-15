@@ -11,6 +11,7 @@
 #include <iterator>
 
 #include "src/parsing/token.h"
+#include "src/utils/utils.h"
 
 namespace v8 {
 namespace internal {
@@ -47,9 +48,12 @@ namespace internal {
 #endif
 
 struct PerfectKeywordHashTableEntry {
-  const char* name;
+  static constexpr int kSize = 16;
+  alignas(kSize) char name[kSize - sizeof(Token::Value)];
   Token::Value value;
 };
+static_assert(sizeof(PerfectKeywordHashTableEntry) ==
+              PerfectKeywordHashTableEntry::kSize);
 enum {
   TOTAL_KEYWORDS = 52,
   MIN_WORD_LENGTH = 2,
@@ -69,17 +73,22 @@ class PerfectKeywordHash {
 };
 
 inline unsigned int PerfectKeywordHash::Hash(const char* str, int len) {
-  DCHECK_LT(str[1] + 1, 129);
-  DCHECK_LT(str[0], 129);
-  static const unsigned char asso_values[129] = {
-      65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65,
-      65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65,
-      65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65,
-      65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65,
-      65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65,
-      65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 33, 0,  24, 18, 17,
-      0,  31, 65, 15, 33, 65, 0,  25, 24, 14, 1,  65, 0,  10, 3,  36, 4,
-      23, 26, 13, 1,  65, 65, 65, 65, 65, 65};
+  static const unsigned char asso_values[] = {
+      65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65,
+      65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65,
+      65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65,
+      65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65,
+      65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65,
+      65, 65, 65, 65, 65, 65, 65, 33, 0,  24, 18, 17, 0,  31, 65, 15, 33, 65,
+      0,  25, 24, 14, 1,  65, 0,  10, 3,  36, 4,  23, 26, 13, 1,  65, 65, 65,
+      65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65,
+      65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65,
+      65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65,
+      65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65,
+      65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65,
+      65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65,
+      65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65,
+      65, 65, 65, 65, 65};
   return len + asso_values[static_cast<unsigned char>(str[1] + 1)] +
          asso_values[static_cast<unsigned char>(str[0])];
 }
@@ -231,10 +240,15 @@ inline Token::Value PerfectKeywordHash::GetToken(const char* str, int len) {
     if (len == kPerfectKeywordLengthTable[key]) {
       const char* s = kPerfectKeywordHashTable[key].name;
 
-      while (*s != 0) {
-        if (*s++ != *str++) return Token::kIdentifier;
-      }
-      return kPerfectKeywordHashTable[key].value;
+      static_assert(MIN_WORD_LENGTH >= sizeof(uint16_t));
+      static_assert(MAX_WORD_LENGTH <= 2 * sizeof(uint64_t));
+      const size_t length = static_cast<size_t>(len);
+      const bool equal = length >= sizeof(uint64_t)
+                             ? OverlappingCompare<uint64_t>(str, s, length)
+                         : length >= sizeof(uint32_t)
+                             ? OverlappingCompare<uint32_t>(str, s, length)
+                             : OverlappingCompare<uint16_t>(str, s, length);
+      if (equal) return kPerfectKeywordHashTable[key].value;
     }
   }
   return Token::kIdentifier;

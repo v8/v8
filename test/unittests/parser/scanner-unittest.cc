@@ -9,6 +9,7 @@
 
 #include "src/handles/handles-inl.h"
 #include "src/objects/objects-inl.h"
+#include "src/parsing/keywords-gen.h"
 #include "src/parsing/parse-info.h"
 #include "src/parsing/scanner-character-streams.h"
 #include "test/unittests/test-utils.h"
@@ -346,6 +347,30 @@ TEST_F(ScannerTest, PeekAheadAheadAwaitExpression) {
   CHECK_TOK(tokens[1], scanner->peek());
   CHECK_TOK(tokens[2], scanner->PeekAhead());
   CHECK_TOK(tokens[3], scanner->PeekAheadAhead());
+}
+
+TEST_F(ScannerTest, PerfectKeywordHash) {
+  int keyword_count = 0;
+  for (const PerfectKeywordHashTableEntry& entry : kPerfectKeywordHashTable) {
+    const int length = static_cast<int>(strlen(entry.name));
+    if (length == 0) continue;
+    keyword_count++;
+
+    // Use an exactly sized heap buffer so that ASan detects reads past the
+    // end of the input.
+    auto buffer = std::make_unique<char[]>(length);
+    memcpy(buffer.get(), entry.name, length);
+    CHECK_TOK(entry.value, PerfectKeywordHash::GetToken(buffer.get(), length));
+
+    // A mismatch at any position must be detected. No keyword contains '_'.
+    for (int i = 0; i < length; i++) {
+      buffer[i] = '_';
+      CHECK_TOK(Token::kIdentifier,
+                PerfectKeywordHash::GetToken(buffer.get(), length));
+      buffer[i] = entry.name[i];
+    }
+  }
+  CHECK_EQ(TOTAL_KEYWORDS, keyword_count);
 }
 
 }  // namespace internal
