@@ -359,6 +359,9 @@ Handle<Script> FactoryBase<Impl>::NewScriptWithId(
     DirectHandle<UnionOf<String, Undefined>> source, int script_id,
     ScriptEventType script_event_type) {
   DCHECK(IsString(*source) || IsUndefined(*source));
+  if (IsString(*source)) {
+    source = String::Flatten(isolate(), Cast<String>(source));
+  }
   // Create and initialize script object.
   Handle<Script> script = indirect_handle(
       New<Script, AllocationType::kOld>(source, script_id), isolate());

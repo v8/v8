@@ -12,10 +12,14 @@
 #include "include/libplatform/libplatform.h"
 #include "include/v8-function.h"
 #include "include/v8-platform.h"
+#include "include/v8-script.h"
 #include "include/v8-template.h"
+#include "src/api/api-inl.h"
 #include "src/base/platform/platform.h"
 #include "src/base/platform/semaphore.h"
+#include "src/heap/local-heap-inl.h"
 #include "src/init/v8.h"
+#include "test/common/flag-utils.h"
 #include "test/unittests/test-utils.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -208,6 +212,91 @@ TEST_F(IsolateTest, DebugTraceMinimal) {
       "<none> in =:4:1\n"
       "$\n";
   EXPECT_EQ(output, expected_output);
+}
+
+TEST_F(IsolateTest, DebugTraceMinimalNonFlatCodeCacheSource) {
+  if (!i::v8_flags.concurrent_cache_deserialization) GTEST_SKIP();
+  FLAG_VALUE_SCOPE(compilation_cache, false);
+  FLAG_VALUE_SCOPE(code_cache_source_hash_sha256, false);
+  i::CrashKeyStore crash_key_store;
+  HandleScope handle_scope(isolate());
+
+  Local<FunctionTemplate> print_stack = FunctionTemplate::New(
+      isolate(), [](const FunctionCallbackInfo<Value>& info) {
+        internal::Isolate* i_isolate =
+            reinterpret_cast<internal::Isolate*>(info.GetIsolate());
+        i_isolate->ReportStackAsCrashKey();
+      });
+
+  Local<Context> context = Context::New(isolate());
+  Context::Scope context_scope(context);
+  context->Global()
+      ->Set(context, String::NewFromUtf8Literal(isolate(), "printStack"),
+            print_stack->GetFunction(context).ToLocalChecked())
+      .Check();
+
+  const char* part1 = "var padding = 123456;\n";
+  const char* part2 = "printStack();\n";
+  std::string full_src = std::string(part1) + part2;
+
+  ScriptOrigin origin(String::NewFromUtf8Literal(isolate(), "test.js"));
+
+  std::unique_ptr<ScriptCompiler::CachedData> cached_data;
+  {
+    Local<String> source =
+        String::NewFromUtf8(isolate(), full_src.c_str()).ToLocalChecked();
+    ScriptCompiler::Source script_source(source, origin);
+    Local<Script> script =
+        ScriptCompiler::Compile(context, &script_source).ToLocalChecked();
+    cached_data.reset(
+        ScriptCompiler::CreateCodeCache(script->GetUnboundScript()));
+    ASSERT_NE(cached_data, nullptr);
+  }
+
+  // Deserialize off-thread so FinishOffThreadDeserialize attaches the
+  // embedder-provided source via Script::SetSource in both debug and release
+  // builds.
+  class DeserializeThread final : public base::Thread {
+   public:
+    explicit DeserializeThread(ScriptCompiler::ConsumeCodeCacheTask* task)
+        : Thread(Options("DeserializeThread")), task_(task) {}
+    void Run() override { task_->Run(); }
+    std::unique_ptr<ScriptCompiler::ConsumeCodeCacheTask> TakeTask() {
+      return std::move(task_);
+    }
+
+   private:
+    std::unique_ptr<ScriptCompiler::ConsumeCodeCacheTask> task_;
+  };
+
+  DeserializeThread deserialize_thread(ScriptCompiler::StartConsumingCodeCache(
+      isolate(), std::make_unique<ScriptCompiler::CachedData>(
+                     cached_data->data, cached_data->length,
+                     ScriptCompiler::CachedData::BufferNotOwned)));
+  ASSERT_TRUE(deserialize_thread.Start());
+  i_isolate()->main_thread_local_heap()->ExecuteWhileParked(
+      [&]() { deserialize_thread.Join(); });
+
+  // Deserialize using an identical non-flat ConsString source.
+  Local<String> cons_source = String::Concat(
+      isolate(), String::NewFromUtf8(isolate(), part1).ToLocalChecked(),
+      String::NewFromUtf8(isolate(), part2).ToLocalChecked());
+  ASSERT_FALSE(Utils::OpenDirectHandle(*cons_source)->IsFlat());
+
+  ScriptCompiler::Source cached_source(cons_source, origin,
+                                       cached_data.release(),
+                                       deserialize_thread.TakeTask().release());
+  Local<Script> deserialized =
+      ScriptCompiler::Compile(context, &cached_source,
+                              ScriptCompiler::kConsumeCodeCache)
+          .ToLocalChecked();
+  ASSERT_FALSE(cached_source.GetCachedData()->rejected);
+
+  deserialized->Run(context).ToLocalChecked();
+
+  EXPECT_TRUE(crash_key_store.HasKey("v8-oom-stack"));
+  EXPECT_EQ(crash_key_store.ValueForKey("v8-oom-stack"),
+            "<none> in test.js:2:1\n$\n");
 }
 
 TEST_F(IsolateTest, DebugTraceMaxLength) {

@@ -13,6 +13,7 @@
 #include "src/objects/scope-info.h"
 #include "src/objects/shared-function-info.h"
 #include "src/objects/smi-inl.h"
+#include "src/objects/string-inl.h"
 #include "src/objects/struct-inl.h"
 #include "src/objects/tagged-field-inl.h"
 #include "src/roots/roots-inl.h"
@@ -47,6 +48,7 @@ Script::Script(const AllocationWitness& witness,
       script_or_modules_(witness.roots().empty_array_list()),
 #endif
       source_hash_(witness.roots().undefined_value()) {
+  DCHECK(IsUndefined(source) || Cast<String>(source)->IsFlat());
 }
 
 Script::Script(const AllocationWitness& witness, Tagged<Script> old_script,
@@ -79,6 +81,7 @@ Script::Script(const AllocationWitness& witness, Tagged<Script> old_script,
       script_or_modules_(witness, script_or_modules),
 #endif
       source_hash_(witness.roots().undefined_value()) {
+  DCHECK(source->IsFlat());
 }
 
 Tagged<UnionOf<String, Undefined>> Script::source() const {
@@ -86,6 +89,7 @@ Tagged<UnionOf<String, Undefined>> Script::source() const {
 }
 void Script::set_source(Tagged<UnionOf<String, Undefined>> value,
                         WriteBarrierMode mode) {
+  DCHECK(IsUndefined(value) || Cast<String>(value)->IsFlat());
   source_.store(this, value, mode);
 }
 

@@ -3812,6 +3812,7 @@ void AllocationSiteCache::Verify() const {
 void Script::ScriptVerify(Isolate* isolate) {
   CHECK(Is<Script>(this));
   Object::VerifyPointer(isolate, source());
+  CHECK(IsUndefined(source()) || Cast<String>(source())->IsFlat());
   Object::VerifyPointer(isolate, name());
   Object::VerifyPointer(isolate, line_ends());
   Object::VerifyPointer(isolate, eval_from_shared_or_wrapped_arguments());

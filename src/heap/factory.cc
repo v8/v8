@@ -1874,6 +1874,7 @@ void Factory::ProcessNewScript(DirectHandle<Script> script,
 
 Handle<Script> Factory::CloneScript(DirectHandle<Script> script,
                                     DirectHandle<String> source) {
+  source = String::Flatten(isolate(), source);
   int script_id = isolate()->GetNextScriptId();
 #ifdef V8_SCRIPTORMODULE_LEGACY_LIFETIME
   DirectHandle<ArrayList> list = ArrayList::New(isolate(), 0);

@@ -243,6 +243,7 @@ void Script::InitLineEndsInternal(IsolateT* isolate,
 
 void Script::SetSource(Isolate* isolate, DirectHandle<Script> script,
                        DirectHandle<String> source) {
+  source = String::Flatten(isolate, source);
   script->set_source(*source);
   if (isolate->NeedsSourcePositionsAndLineEnds()) {
     InitLineEnds(isolate, script);
@@ -424,6 +425,7 @@ bool GetPositionInfoSlow(const Tagged<Script> script, int position,
     return false;
   }
   auto source = Cast<String>(script->source());
+  DCHECK(source->IsFlat());
   const auto flat = source->GetFlatContent(no_gc);
   return flat.IsOneByte()
              ? GetPositionInfoSlowImpl(flat.ToOneByteVector(), position, info)

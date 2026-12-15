@@ -12,6 +12,7 @@
 #include "src/objects/allocation-site.h"
 #include "src/objects/bytecode-array-inl.h"
 #include "src/objects/objects.h"
+#include "src/objects/string-inl.h"
 #include "src/objects/trusted-object-inl.h"
 #include "src/sandbox/bytecode-verifier.h"
 #include "src/snapshot/code-serializer.h"
@@ -31,6 +32,7 @@ MaybeDirectHandle<SharedFunctionInfo>
 ObjectDeserializer::DeserializeSharedFunctionInfo(
     Isolate* isolate, const SerializedCodeData* data,
     DirectHandle<String> source) {
+  source = String::Flatten(isolate, source);
   ObjectDeserializer d(isolate, data);
 
   d.AddAttachedObject(source);
