@@ -1405,6 +1405,10 @@
   'regress/wasm/regress-590583446': [SKIP],
   'wasm/esm/module-import-source-jitless': [SKIP],
 
+  # TODO(403330009): The Wasm interpreter does not clear pending_message_ on
+  # catch.
+  'regress/wasm/regress-403330009': [SKIP],
+
  }],  # variant == jitless
 
 ['has_wasm_interpreter and variant == jitless and arch == arm64', {

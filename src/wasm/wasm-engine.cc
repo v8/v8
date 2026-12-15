@@ -767,7 +767,11 @@ void WasmEngine::AsyncInstantiate(
     // We have to move the exception to the promise chain.
     DirectHandle<JSAny> exception(Cast<JSAny>(isolate->exception()), isolate);
     isolate->clear_exception();
+    if (!isolate->debug()->is_active()) {
+      isolate->clear_pending_message();
+    }
     resolver->OnInstantiationFailed(exception);
+    isolate->clear_pending_message();
   } else {
     DCHECK(thrower.error());
     resolver->OnInstantiationFailed(thrower.Reify());

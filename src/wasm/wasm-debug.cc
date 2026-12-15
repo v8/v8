@@ -1479,6 +1479,7 @@ bool CheckBreakPoint(Isolate* isolate, DirectHandle<BreakPoint> break_point,
                             throw_on_side_effect)
            .ToHandle(&result)) {
     isolate->clear_exception();
+    isolate->clear_pending_message();
     return false;
   }
   return Object::BooleanValue(*result, isolate);

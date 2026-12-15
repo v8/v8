@@ -22,6 +22,7 @@ extern runtime WasmFunctionTableGet(Context, WasmTrustedInstanceData, Smi, Smi):
     JSAny;
 extern runtime WasmFunctionTableSet(
     Context, WasmTrustedInstanceData, Smi, Smi, Object): JSAny;
+extern runtime Throw(Context, Object): never;
 extern runtime ThrowRangeError(Context, Smi): never;
 extern runtime ThrowWasmError(Context, Smi): never;
 extern runtime WasmThrowRangeError(Context, Smi): never;
@@ -446,7 +447,7 @@ builtin WasmRethrow(exception: Object): JSAny {
 
 builtin WasmThrowRef(exception: Object): JSAny {
   if (exception == kWasmNull) tail ThrowWasmTrapRethrowNull();
-  tail runtime::WasmReThrow(LoadContextFromFrame(), exception);
+  tail runtime::Throw(LoadContextFromFrame(), exception);
 }
 
 // We need this for frames that do not have the instance in the parameters.

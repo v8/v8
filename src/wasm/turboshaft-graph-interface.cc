@@ -3879,9 +3879,23 @@ class TurboshaftGraphBuildingInterface
     __ Unreachable();
   }
 
-  void Rethrow(FullDecoder* decoder, Control* block) {
-    CallBuiltinThroughJumptable<BuiltinCallDescriptor::WasmRethrow>(
-        decoder, {block->exception}, CheckForException::kCatchInThisFrame);
+  void ClearPendingMessage() {
+    V<WordPtr> pending_message_address =
+        __ IsolateField(IsolateFieldId::kPendingMessage);
+    __ StoreOffHeap(pending_message_address,
+                    __ BitcastHeapObjectToWordPtr(
+                        __ RootConstant(RootIndex::kTheHoleValue)),
+                    MemoryRepresentation::UintPtr());
+  }
+
+  void Rethrow(FullDecoder* decoder, Control* block, RethrowKind kind) {
+    if (kind == RethrowKind::kExplicit) {
+      CallBuiltinThroughJumptable<BuiltinCallDescriptor::WasmThrowRef>(
+          decoder, {block->exception}, CheckForException::kCatchInThisFrame);
+    } else {
+      CallBuiltinThroughJumptable<BuiltinCallDescriptor::WasmRethrow>(
+          decoder, {block->exception}, CheckForException::kCatchInThisFrame);
+    }
     __ Unreachable();
   }
 
@@ -3964,6 +3978,7 @@ class TurboshaftGraphBuildingInterface
       __ Bind(if_catch);
       UnpackWasmException(decoder, block->exception, values);
     }
+    ClearPendingMessage();
   }
 
   void Delegate(FullDecoder* decoder, uint32_t depth, Control* block) {
@@ -4011,6 +4026,12 @@ class TurboshaftGraphBuildingInterface
 
     BindBlockAndGeneratePhis(decoder, block->false_or_loop_or_catch_block,
                              nullptr, &block->exception);
+    // Only clear the pending message for an explicit `catch_all`. An implicit
+    // catch-all at the end of a `try`/`catch` immediately rethrows to continue
+    // unwinding and must preserve the original pending message.
+    if (block->is_try_catchall()) {
+      ClearPendingMessage();
+    }
   }
 
   void TryTable(FullDecoder* decoder, Control* block) { Try(decoder, block); }
@@ -4031,6 +4052,7 @@ class TurboshaftGraphBuildingInterface
         values.back().op =
             __ AnnotateWasmType(block->exception, values.back().type);
       }
+      ClearPendingMessage();
       BrOrRet(decoder, catch_case.br_imm.depth);
       return;
     }
@@ -4116,13 +4138,18 @@ class TurboshaftGraphBuildingInterface
       }
     }
 
+    ClearPendingMessage();
     BrOrRet(decoder, catch_case.br_imm.depth);
 
     bool is_last = &catch_case == &block->catch_cases.back();
     if (is_last && !decoder->HasCatchAll(block)) {
       BindBlockAndGeneratePhis(decoder, block->false_or_loop_or_catch_block,
                                nullptr, &block->exception);
-      ThrowRef(decoder, block->exception);
+      // Unmatched exception: rethrow without clearing the pending message or
+      // firing a new throw event.
+      CallBuiltinThroughJumptable<BuiltinCallDescriptor::WasmRethrow>(
+          decoder, {block->exception}, CheckForException::kCatchInThisFrame);
+      __ Unreachable();
     }
   }
 

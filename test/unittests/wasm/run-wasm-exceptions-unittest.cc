@@ -478,6 +478,100 @@ UNINITIALIZED_WASM_EXEC_TEST(TestStackOverflowNotCaught) {
   r.CheckCallViaJSTraps();
 }
 
+TEST_F(RunWasmExceptionsTest, ValidateClearsPendingMessage) {
+  Isolate* i_isolate = InitIsolateOnce();
+  v8::Isolate* isolate = v8_isolate();
+  v8::HandleScope scope(isolate);
+  v8::Local<v8::Context> context = isolate->GetCurrentContext();
+  // Run without an active v8::TryCatch so Isolate::clear_exception() does not
+  // clear pending_message_ indirectly via TryCatch::Reset().
+  const char* source = R"(
+    const bytes = new Uint8Array([0x00, 0x61, 0x73, 0x6d,
+                                  0x01, 0x00, 0x00, 0x00]);
+    const iter = {
+      [Symbol.iterator]() { return this; },
+      next() { return {value: 1, done: false}; },
+      return() {
+        WebAssembly.validate(bytes, {builtins: {length: Symbol()}});
+        return {done: true};
+      },
+    };
+    try {
+      new WeakSet(iter);
+    } catch (e) {
+      e instanceof TypeError;
+    }
+  )";
+  v8::Local<v8::Script> script =
+      v8::Script::Compile(
+          context, v8::String::NewFromUtf8(isolate, source).ToLocalChecked())
+          .ToLocalChecked();
+  v8::Local<v8::Value> result = script->Run(context).ToLocalChecked();
+  EXPECT_TRUE(result->IsTrue());
+  EXPECT_FALSE(i_isolate->has_pending_message());
+}
+
+TEST_F(RunWasmExceptionsTest, AsyncApisClearPendingMessage) {
+  Isolate* i_isolate = InitIsolateOnce();
+  v8::Isolate* isolate = v8_isolate();
+  v8::HandleScope scope(isolate);
+  // Install a streaming callback before creating a fresh context so
+  // WebAssembly.compileStreaming is exposed, and install a deferred resolve
+  // callback (like d8's D8WasmAsyncResolvePromiseCallback) that does not
+  // synchronously call JSPromise::Reject / MoveMessageToPromise.
+  isolate->SetWasmStreamingCallback(
+      [](const v8::FunctionCallbackInfo<v8::Value>&) {});
+  isolate->SetWasmAsyncResolvePromiseCallback(
+      [](v8::Isolate*, v8::Local<v8::Context>, v8::Local<v8::Promise::Resolver>,
+         v8::Local<v8::Value>, v8::WasmAsyncSuccess) {});
+  v8::Local<v8::Context> context = v8::Context::New(isolate);
+  v8::Context::Scope context_scope(context);
+  // Run without an active v8::TryCatch so Isolate::clear_exception() does not
+  // clear pending_message_ indirectly via TryCatch::Reset().
+  const char* source = R"(
+    const bytes = new Uint8Array([0x00, 0x61, 0x73, 0x6d,
+                                  0x01, 0x00, 0x00, 0x00]);
+    // Module with one import whose lookup throws during SyncInstantiate.
+    const importBytes = new Uint8Array([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      0x01, 0x04, 0x01, 0x60, 0x00, 0x00,
+      0x02, 0x07, 0x01, 0x01, 0x6d, 0x01, 0x66, 0x00, 0x00,
+    ]);
+    const importMod = new WebAssembly.Module(importBytes);
+    const badOpts = {builtins: {length: Symbol()}};
+    const throwingImports = {get m() { throw new Error('boom'); }};
+    function check(fn) {
+      let completed = false;
+      const iter = {
+        [Symbol.iterator]() { return this; },
+        next() { return {value: 1, done: false}; },
+        return() {
+          fn();
+          completed = true;
+          return {done: true};
+        },
+      };
+      try {
+        new WeakSet(iter);
+        return false;
+      } catch (e) {
+        return completed && e instanceof TypeError;
+      }
+    }
+    check(() => WebAssembly.compile(bytes, badOpts)) &&
+    check(() => WebAssembly.compileStreaming(null, badOpts)) &&
+    check(() => WebAssembly.instantiate(bytes, {}, badOpts)) &&
+    check(() => WebAssembly.instantiate(importMod, throwingImports));
+  )";
+  v8::Local<v8::Script> script =
+      v8::Script::Compile(
+          context, v8::String::NewFromUtf8(isolate, source).ToLocalChecked())
+          .ToLocalChecked();
+  v8::Local<v8::Value> result = script->Run(context).ToLocalChecked();
+  EXPECT_TRUE(result->IsTrue());
+  EXPECT_FALSE(i_isolate->has_pending_message());
+}
+
 #undef WASM_EXEC_TEST_SUITE
 #undef WASM_UNINITIALIZED_EXEC_TEST_SUITE
 

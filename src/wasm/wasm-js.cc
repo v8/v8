@@ -17,6 +17,7 @@
 #include "src/base/logging.h"
 #include "src/base/unique-array.h"
 #include "src/builtins/builtins-utils-inl.h"
+#include "src/debug/debug.h"
 #include "src/execution/execution.h"
 #include "src/execution/isolate.h"
 #include "src/execution/messages.h"
@@ -759,7 +760,15 @@ void WebAssemblyCompileImpl(const v8::FunctionCallbackInfo<v8::Value>& info) {
     DirectHandle<JSAny> exception(Cast<JSAny>(i_isolate->exception()),
                                   i_isolate);
     i_isolate->clear_exception();
+    // Clear pending_message_ unless the debugger is active (in which case a
+    // synchronous RejectPromise callback can attach it via
+    // MoveMessageToPromise), and unconditionally clear it afterward in case
+    // the callback is deferred or skipped.
+    if (!i_isolate->debug()->is_active()) {
+      i_isolate->clear_pending_message();
+    }
     resolver->OnCompilationFailed(exception);
+    i_isolate->clear_pending_message();
     return;
   }
   wasm::GetWasmEngine()->AsyncCompile(
@@ -833,7 +842,15 @@ void StartAsyncCompilationWithResolver(
     DirectHandle<JSAny> exception(Cast<JSAny>(i_isolate->exception()),
                                   i_isolate);
     i_isolate->clear_exception();
+    // Clear pending_message_ unless the debugger is active (in which case a
+    // synchronous RejectPromise callback can attach it via
+    // MoveMessageToPromise), and unconditionally clear it afterward in case
+    // the callback is deferred or skipped.
+    if (!i_isolate->debug()->is_active()) {
+      i_isolate->clear_pending_message();
+    }
     resolver->OnCompilationFailed(exception);
+    i_isolate->clear_pending_message();
     return;
   }
 
@@ -934,6 +951,7 @@ void WebAssemblyValidateImpl(const v8::FunctionCallbackInfo<v8::Value>& info) {
   if (isolate->has_exception()) {
     if (isolate->is_execution_terminating()) return;
     isolate->clear_exception();
+    isolate->clear_pending_message();
     return_value.Set(false);
     return;
   }
@@ -1359,7 +1377,11 @@ void WebAssemblyInstantiateImpl(
     DirectHandle<JSAny> exception(Cast<JSAny>(i_isolate->exception()),
                                   i_isolate);
     i_isolate->clear_exception();
+    if (!i_isolate->debug()->is_active()) {
+      i_isolate->clear_pending_message();
+    }
     compilation_resolver->OnCompilationFailed(exception);
+    i_isolate->clear_pending_message();
     return;
   }
 

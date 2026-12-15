@@ -153,7 +153,7 @@ class ValidationHintsInterface
     RecordCallInLoop();
   }
   void ThrowRef(FullDecoder*, Value*) { RecordCallInLoop(); }
-  void Rethrow(FullDecoder*, Control*) { RecordCallInLoop(); }
+  void Rethrow(FullDecoder*, Control*, RethrowKind) { RecordCallInLoop(); }
   void CatchException(FullDecoder*, const TagIndexImmediate&, Control*,
                       base::Vector<Value>) {
     RecordCallInLoop();

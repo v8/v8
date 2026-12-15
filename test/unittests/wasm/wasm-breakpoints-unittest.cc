@@ -1095,6 +1095,79 @@ TEST_F(WasmBreakpointsTest, WasmDebugBreaksIgnoredWhenBreakDisabledOrRestart) {
   v8::debug::LeaveDebuggingForIsolate(v8_isolate);
 }
 
+TEST_F(WasmBreakpointsTest, ThrowingBreakpointConditionClearsPendingMessage) {
+  WasmRunner<void> runner(TestExecutionTier::kLiftoff);
+  runner.Build({WASM_NOP});
+  runner.SwitchToDebug();
+
+  Isolate* isolate = runner.isolate();
+  v8::Isolate* v8_isolate = reinterpret_cast<v8::Isolate*>(isolate);
+  DirectHandle<WasmInstanceObject> instance =
+      runner.builder().instance_object();
+  DirectHandle<Script> script(instance->module_object()->script(), isolate);
+  int func_offset =
+      runner.builder().GetFunctionAt(runner.function_index())->code.offset();
+
+  debug::DebugDelegate delegate;
+  v8::debug::SetDebugDelegate(v8_isolate, &delegate);
+  v8::debug::EnterDebuggingForIsolate(v8_isolate);
+
+  v8::HandleScope v8_scope(v8_isolate);
+  v8::Local<v8::Context> context = v8_isolate->GetCurrentContext();
+  v8::Local<v8::Function> wasm_fn =
+      Utils::ToLocal(runner.builder().WrapCode(runner.function_index()));
+  CHECK(context->Global()
+            ->Set(context,
+                  v8::String::NewFromUtf8Literal(v8_isolate, "wasm_fn"),
+                  wasm_fn)
+            .FromJust());
+  const char* source = R"(
+    (function() {
+      let completed = false;
+      const iter = {
+        [Symbol.iterator]() { return this; },
+        next() { return {value: 1, done: false}; },
+        return() {
+          wasm_fn();
+          completed = true;
+          return {done: true};
+        },
+      };
+      try {
+        new WeakSet(iter);
+        return false;
+      } catch (e) {
+        return completed && e instanceof TypeError;
+      }
+    })
+  )";
+  v8::Local<v8::Function> test_fn =
+      v8::Script::Compile(
+          context, v8::String::NewFromUtf8(v8_isolate, source).ToLocalChecked())
+          .ToLocalChecked()
+          ->Run(context)
+          .ToLocalChecked()
+          .As<v8::Function>();
+
+  // Test both a syntax-error condition (fails in Compiler::GetFunctionFromEval)
+  // and a runtime-throwing condition (skips reporting in ReportPendingMessages
+  // because of the outer JS catch handler).
+  for (const char* condition :
+       {"(", "(() => { throw new Error('cond'); })()"}) {
+    int code_offset = func_offset + 1;
+    Handle<BreakPoint> bp = isolate->factory()->NewBreakPoint(
+        1, isolate->factory()->NewStringFromAsciiChecked(condition));
+    CHECK(WasmScript::SetBreakPoint(script, &code_offset, bp));
+    v8::Local<v8::Value> result =
+        test_fn->Call(context, context->Global(), 0, nullptr).ToLocalChecked();
+    EXPECT_TRUE(result->IsTrue());
+    CHECK(WasmScript::ClearBreakPoint(script, code_offset, bp));
+  }
+
+  v8::debug::SetDebugDelegate(v8_isolate, nullptr);
+  v8::debug::LeaveDebuggingForIsolate(v8_isolate);
+}
+
 #undef WASM_EXEC_TEST_SUITE
 
 }  // namespace wasm

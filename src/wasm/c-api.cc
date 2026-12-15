@@ -1852,6 +1852,7 @@ i::DirectHandle<i::JSReceiver> GetProperException(
     // If converting the {maybe_exception} to string threw another exception,
     // just give up and leave {string} as the empty string.
     isolate->clear_exception();
+    isolate->clear_pending_message();
   }
   // {NewError} cannot fail when its input is a plain String, so we always
   // get an Error object here.
@@ -1931,6 +1932,7 @@ WASM_EXPORT auto Func::call(const vec<Val>& args, vec<Val>& results) const
   if (isolate->has_exception()) {
     i::DirectHandle<i::Object> exception(isolate->exception(), isolate);
     isolate->clear_exception();
+    isolate->clear_pending_message();
     return implement<Trap>::type::make(store,
                                        GetProperException(isolate, exception));
   }
@@ -2443,15 +2445,17 @@ WASM_EXPORT own<Instance> Instance::make(Store* store_abs,
       return own<Instance>();
     } else if (isolate->has_exception()) {
       i::DirectHandle<i::Object> maybe_exception(isolate->exception(), isolate);
+      isolate->clear_exception();
+      isolate->clear_pending_message();
       *trap = implement<Trap>::type::make(
           store, GetProperException(isolate, maybe_exception));
-      isolate->clear_exception();
       return own<Instance>();
     }
   } else if (instance_obj.is_null()) {
     // If no {trap} output is specified, silently swallow all errors.
     thrower.Reset();
     isolate->clear_exception();
+    isolate->clear_pending_message();
     return own<Instance>();
   }
   return implement<Instance>::type::make(store, instance_obj.ToHandleChecked());

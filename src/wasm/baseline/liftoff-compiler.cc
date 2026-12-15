@@ -2043,6 +2043,14 @@ class LiftoffCompiler {
     PushControl(block);
   }
 
+  void ClearPendingMessage() {
+    CODE_COMMENT("clear pending message");
+    Register the_hole = __ GetUnusedRegister(kGpReg, {}).gp();
+    __ LoadFullPointer(the_hole, kRootRegister,
+                       IsolateData::root_slot_offset(RootIndex::kTheHoleValue));
+    __ StoreRootRelative(IsolateData::pending_message_offset(), the_hole);
+  }
+
   // Load the property in {kReturnRegister0}.
   LiftoffRegister GetExceptionProperty(const VarState& exception,
                                        RootIndex root_index) {
@@ -2181,14 +2189,16 @@ class LiftoffCompiler {
       GetExceptionValues(decoder, __ cache_state()->stack_state.back(),
                          imm.tag);
     }
+    ClearPendingMessage();
     if (!block->try_info->in_handler) {
       block->try_info->in_handler = true;
       num_exceptions_++;
     }
   }
 
-  void Rethrow(FullDecoder* decoder, const VarState& exception) {
-    CallBuiltin(Builtin::kWasmRethrow, MakeSig::Params(kRef), {exception},
+  void Rethrow(FullDecoder* decoder, const VarState& exception,
+               Builtin builtin = Builtin::kWasmRethrow) {
+    CallBuiltin(builtin, MakeSig::Params(kRef), {exception},
                 decoder->position());
   }
 
@@ -2219,11 +2229,14 @@ class LiftoffCompiler {
     }
   }
 
-  void Rethrow(FullDecoder* decoder, Control* try_block) {
+  void Rethrow(FullDecoder* decoder, Control* try_block, RethrowKind kind) {
     int index = try_block->try_info->catch_state.stack_height() - 1;
     auto& exception = __ cache_state()->stack_state[index];
-    Rethrow(decoder, exception);
-    int pc_offset = __ pc_offset();
+    Builtin builtin = kind == RethrowKind::kExplicit ? Builtin::kWasmThrowRef
+                                                     : Builtin::kWasmRethrow;
+    Rethrow(decoder, exception, builtin);
+    int pc_offset = __ pc_offset_for_safepoint();
+    RegisterDebugSideTableEntry(decoder, DebugSideTableBuilder::kDidSpill);
     MaybeOSR();
     EmitLandingPad(decoder, pc_offset);
   }
@@ -2233,6 +2246,12 @@ class LiftoffCompiler {
     DCHECK_EQ(decoder->control_at(0), block);
     __ bind(&block->try_info->catch_label);
     __ cache_state()->Split(block->try_info->catch_state);
+    // Only clear the pending message for an explicit `catch_all`. An implicit
+    // catch-all at the end of a `try`/`catch` immediately rethrows to continue
+    // unwinding and must preserve the original pending message.
+    if (block->is_try_catchall()) {
+      ClearPendingMessage();
+    }
     if (!block->try_info->in_handler) {
       block->try_info->in_handler = true;
       num_exceptions_++;
@@ -2261,6 +2280,7 @@ class LiftoffCompiler {
       if (catch_case.kind == kCatchAll) {
         __ DropValues(1);
       }
+      ClearPendingMessage();
       BrOrRet(decoder, catch_case.br_imm.depth);
       return;
     }
@@ -2386,6 +2406,7 @@ class LiftoffCompiler {
       __ Fill(reg, exn.offset(), kRefNull);
       __ PushRegister(kRefNull, reg);
     }
+    ClearPendingMessage();
     // There is an extra copy of the exception at this point, below the unpacked
     // values (if any). It will be dropped in the branch below.
     BrOrRet(decoder, catch_case.br_imm.depth);
@@ -2393,15 +2414,20 @@ class LiftoffCompiler {
     if (is_last && !decoder->HasCatchAll(block)) {
       __ bind(&block->try_info->catch_label);
       __ cache_state()->Steal(block->try_info->catch_state);
-      ThrowRef(decoder, nullptr);
+      // Unmatched exception: rethrow without clearing the pending message or
+      // firing a new throw event.
+      ThrowRef(decoder, Builtin::kWasmRethrow);
     }
   }
 
   void ThrowRef(FullDecoder* decoder, Value*) {
     // Like Rethrow, but pops the exception from the stack.
+    ThrowRef(decoder, Builtin::kWasmThrowRef);
+  }
+
+  void ThrowRef(FullDecoder* decoder, Builtin builtin) {
     VarState exn = __ PopVarState();
-    CallBuiltin(Builtin::kWasmThrowRef, MakeSig::Params(kRef), {exn},
-                decoder->position());
+    CallBuiltin(builtin, MakeSig::Params(kRef), {exn}, decoder->position());
     int pc_offset = __ pc_offset_for_safepoint();
     RegisterDebugSideTableEntry(decoder, DebugSideTableBuilder::kDidSpill);
     MaybeOSR();

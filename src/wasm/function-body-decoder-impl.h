@@ -990,6 +990,13 @@ class BranchTableIterator {
   const uint32_t table_count_;  // the count of entries, not including default.
 };
 
+enum class RethrowKind : uint8_t {
+  // User-initiated legacy `rethrow` instruction inside a catch block.
+  kExplicit,
+  // Implicit rethrow at the end of a legacy `try`/`catch` without `catch_all`.
+  kImplicit,
+};
+
 struct CatchCase {
   CatchKind kind;
   // The union contains a TagIndexImmediate iff kind == kCatch or kind ==
@@ -1595,7 +1602,7 @@ struct ControlBase : public PcForErrors<ValidationTag::validate> {
     const Value& input1, Value* result)                                        \
   F(Throw, const TagIndexImmediate& imm, const Value args[])                   \
   F(ThrowRef, Value* value)                                                    \
-  F(Rethrow, Control* block)                                                   \
+  F(Rethrow, Control* block, RethrowKind kind)                                 \
   F(CatchException, const TagIndexImmediate& imm, Control* block,              \
     base::Vector<Value> caught_values)                                         \
   F(Delegate, uint32_t depth, Control* block)                                  \
@@ -3712,7 +3719,7 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
       this->error("rethrow not targeting catch or catch-all");
       return 0;
     }
-    CALL_INTERFACE_IF_OK_AND_REACHABLE(Rethrow, c);
+    CALL_INTERFACE_IF_OK_AND_REACHABLE(Rethrow, c, RethrowKind::kExplicit);
     MarkMightThrow();
     EndControl();
     return 1 + imm.length;
@@ -4139,7 +4146,8 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
         bool might_throw = c->might_throw;
         if (might_throw) {
           CALL_INTERFACE_IF_OK_AND_PARENT_REACHABLE(CatchAll, c);
-          CALL_INTERFACE_IF_OK_AND_REACHABLE(Rethrow, c);
+          CALL_INTERFACE_IF_OK_AND_REACHABLE(Rethrow, c,
+                                             RethrowKind::kImplicit);
         }
         EndControl();
         PopControl();
