@@ -1049,8 +1049,6 @@ Instruction* InstructionSelector::EmitWithContinuation(
     InstructionOperand* temps, FlagsContinuation* cont) {
   OperandGenerator g(this);
 
-  opcode = cont->Encode(opcode);
-
   continuation_inputs_.resize(0);
   for (size_t i = 0; i < input_count; i++) {
     continuation_inputs_.push_back(inputs[i]);
@@ -1080,19 +1078,23 @@ Instruction* InstructionSelector::EmitWithContinuation(
   } else if (cont->IsSet()) {
     continuation_outputs_.push_back(g.DefineAsRegister(cont->result()));
   } else if (cont->IsSelect()) {
+#if V8_TARGET_ARCH_X64 || V8_TARGET_ARCH_ARM64
+    AddInputsToSelectContinuation(opcode, cont);
+#endif  // V8_TARGET_ARCH_X64 || V8_TARGET_ARCH_ARM64
     // The {Select} should put one of two values into the output register,
     // depending on the result of the condition. The two result values are in
-    // the last two input slots, the {false_value} in {input_count - 2}, and the
-    // true_value in {input_count - 1}. The other inputs are used for the
-    // condition.
-    AddOutputToSelectContinuation(&g, static_cast<int>(input_count) - 2,
-                                  cont->result());
+    // the last two input slots. The other inputs are used for the condition.
+    AddOutputToSelectContinuation(
+        &g, static_cast<int>(continuation_inputs_.size()) - 2, cont->result());
   } else if (cont->IsTrap() || cont->IsConditionalTrap()) {
     int trap_id = static_cast<int>(cont->trap_id());
     continuation_inputs_.push_back(g.UseImmediate(trap_id));
   } else {
     DCHECK(cont->IsNone());
   }
+
+  // Appending the select inputs may negate the condition.
+  opcode = cont->Encode(opcode);
 
   size_t const emit_inputs_size = continuation_inputs_.size();
   auto* emit_inputs =

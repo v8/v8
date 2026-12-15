@@ -918,10 +918,7 @@ void VisitBinopImpl(InstructionSelector* selector, OpIndex binop_idx,
                     ImmediateMode operand_mode, FlagsContinuation* cont) {
   DCHECK(!cont->IsConditionalTrap() && !cont->IsConditionalBranch());
   Arm64OperandGenerator g(selector);
-  constexpr uint32_t kMaxFlagSetInputs = 3;
-  constexpr uint32_t kMaxSelectInputs = 2;
-  constexpr uint32_t kMaxInputs = kMaxFlagSetInputs + kMaxSelectInputs;
-  InstructionOperand inputs[kMaxInputs];
+  InstructionOperand inputs[3];
   size_t input_count = 0;
   InstructionOperand outputs[1];
   size_t output_count = 0;
@@ -975,13 +972,7 @@ void VisitBinopImpl(InstructionSelector* selector, OpIndex binop_idx,
     outputs[output_count++] = g.DefineAsRegister(binop_idx);
   }
 
-  if (cont->IsSelect()) {
-    // Keep the values live until the end so that we can use operations that
-    // write registers to generate the condition, without accidently
-    // overwriting the inputs.
-    inputs[input_count++] = g.UseRegisterAtEnd(cont->true_value());
-    inputs[input_count++] = g.UseRegisterAtEnd(cont->false_value());
-  } else if (cont->IsBranch() && cont->hint() != BranchHint::kNone) {
+  if (cont->IsBranch() && cont->hint() != BranchHint::kNone) {
     opcode |= BranchHintField::encode(true);
   }
   DCHECK_NE(0u, input_count);
@@ -3498,15 +3489,7 @@ namespace {
 void VisitCompare(InstructionSelector* selector, InstructionCode opcode,
                   InstructionOperand left, InstructionOperand right,
                   FlagsContinuation* cont) {
-  if (cont->IsSelect()) {
-    Arm64OperandGenerator g(selector);
-    InstructionOperand inputs[] = {
-        left, right, g.UseRegisterOrImmediateZero(cont->true_value()),
-        g.UseRegisterOrImmediateZero(cont->false_value())};
-    selector->EmitWithContinuation(opcode, 0, nullptr, 4, inputs, cont);
-  } else {
-    selector->EmitWithContinuation(opcode, left, right, cont);
-  }
+  selector->EmitWithContinuation(opcode, left, right, cont);
 }
 
 // This function checks whether we can convert:
@@ -3781,8 +3764,7 @@ bool TryEmitTst(InstructionSelector* selector, OpIndex left, OpIndex right,
     left = right;
   }
 
-  if (constant_op == nullptr || !constant_op->IsIntegral() ||
-      cont->IsSelect()) {
+  if (constant_op == nullptr || !constant_op->IsIntegral()) {
     return false;
   }
 
@@ -7870,6 +7852,32 @@ void InstructionSelector::VisitSimd128LoadPairDeinterleave(OpIndex node) {
 }
 
 #endif  // V8_ENABLE_SIMD128
+
+void InstructionSelector::AddInputsToSelectContinuation(
+    InstructionCode opcode, FlagsContinuation* cont) {
+  // The select reads the flags, which these instructions do not set.
+  const ArchOpcode arch_opcode = ArchOpcodeField::decode(opcode);
+  CHECK(arch_opcode != kArm64CompareAndBranch32 &&
+        arch_opcode != kArm64CompareAndBranch &&
+        arch_opcode != kArm64TestAndBranch32 &&
+        arch_opcode != kArm64TestAndBranch);
+  Arm64OperandGenerator g(this);
+  if (continuation_outputs_.empty() && continuation_temps_.empty()) {
+    // The instruction writes no registers, so the select result may reuse the
+    // register of a select value.
+    continuation_inputs_.push_back(
+        g.UseRegisterOrImmediateZero(cont->true_value()));
+    continuation_inputs_.push_back(
+        g.UseRegisterOrImmediateZero(cont->false_value()));
+  } else {
+    // The instruction writes registers before the select reads the values.
+    // Keep the values live until the end of the instruction.
+    continuation_inputs_.push_back(
+        g.UseRegisterAtEndOrImmediateZero(cont->true_value()));
+    continuation_inputs_.push_back(
+        g.UseRegisterAtEndOrImmediateZero(cont->false_value()));
+  }
+}
 
 void InstructionSelector::AddOutputToSelectContinuation(OperandGenerator* g,
                                                         int first_input_index,

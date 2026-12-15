@@ -330,6 +330,64 @@ void CheckToUint32Result(uint32_t expected, DirectHandle<Object> result) {
   }
 }
 
+// arm64 fuses the overflow check into the select, x64 selects on the
+// materialized overflow bit.
+#if V8_TARGET_ARCH_ARM64 || V8_TARGET_ARCH_X64
+TEST_F(CodeStubAssemblerRunTest, WordSelectOnOverflow) {
+  Isolate* isolate(i_isolate());
+  Factory* factory = isolate->factory();
+  using Int32Binop = TNode<PairT<Int32T, BoolT>> (CodeAssembler::*)(
+      TNode<Int32T>, TNode<Int32T>);
+  using IntPtrBinop = TNode<PairT<IntPtrT, BoolT>> (CodeAssembler::*)(
+      TNode<IntPtrT>, TNode<IntPtrT>);
+  const double k2Pow62 = static_cast<double>(int64_t{1} << 62);
+  struct {
+    Int32Binop int32_binop;
+    IntPtrBinop intptr_binop;
+    double lhs;
+    double rhs;
+    bool overflows;
+  } const cases[] = {
+      {&CodeAssembler::Int32AddWithOverflow, nullptr, 3, 4, false},
+      {&CodeAssembler::Int32AddWithOverflow, nullptr, kMaxInt, 1, true},
+      {&CodeAssembler::Int32SubWithOverflow, nullptr, 3, 4, false},
+      {&CodeAssembler::Int32SubWithOverflow, nullptr, kMinInt, 1, true},
+      {&CodeAssembler::Int32MulWithOverflow, nullptr, 3, 4, false},
+      {&CodeAssembler::Int32MulWithOverflow, nullptr, 0x10000, 0x10000, true},
+      {nullptr, &CodeAssembler::IntPtrAddWithOverflow, 3, 4, false},
+      {nullptr, &CodeAssembler::IntPtrAddWithOverflow, k2Pow62, k2Pow62, true},
+      {nullptr, &CodeAssembler::IntPtrSubWithOverflow, 3, 4, false},
+      {nullptr, &CodeAssembler::IntPtrSubWithOverflow, -2 * k2Pow62, 1, true},
+      {nullptr, &CodeAssembler::IntPtrMulWithOverflow, 3, 4, false},
+      {nullptr, &CodeAssembler::IntPtrMulWithOverflow, k2Pow62, 2, true},
+  };
+  for (const auto& c : cases) {
+    const int kNumParams = 2;
+    CodeAssemblerTester asm_tester(isolate, JSParameterCount(kNumParams));
+    CodeStubAssembler m(asm_tester.state());
+    {
+      TNode<IntPtrT> lhs = m.ChangeFloat64ToIntPtr(
+          m.LoadHeapNumberValue(m.Parameter<HeapNumber>(1)));
+      TNode<IntPtrT> rhs = m.ChangeFloat64ToIntPtr(
+          m.LoadHeapNumberValue(m.Parameter<HeapNumber>(2)));
+      TNode<BoolT> overflow =
+          c.int32_binop != nullptr
+              ? m.Projection<1>((m.*c.int32_binop)(
+                    m.TruncateIntPtrToInt32(lhs), m.TruncateIntPtrToInt32(rhs)))
+              : m.Projection<1>((m.*c.intptr_binop)(lhs, rhs));
+      TNode<WordT> result =
+          m.WordSelect(overflow, m.IntPtrConstant(111), m.IntPtrConstant(222));
+      m.Return(m.SmiTag(m.Signed(result)));
+    }
+    FunctionTester ft(isolate, asm_tester.GenerateCode(), kNumParams);
+    DirectHandle<Object> result =
+        ft.Call(factory->NewHeapNumber(c.lhs), factory->NewHeapNumber(c.rhs))
+            .ToHandleChecked();
+    EXPECT_EQ(c.overflows ? 111 : 222, Smi::ToInt(*result));
+  }
+}
+#endif  // V8_TARGET_ARCH_ARM64 || V8_TARGET_ARCH_X64
+
 TEST_F(CodeStubAssemblerRunTest, ToUint32) {
   Isolate* isolate(i_isolate());
   Factory* factory = isolate->factory();

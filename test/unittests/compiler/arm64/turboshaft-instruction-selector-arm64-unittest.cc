@@ -7494,6 +7494,23 @@ TEST_F(TurboshaftInstructionSelectorTest, Word32SelectWithZero) {
   EXPECT_EQ(kNotEqual, s[0]->flags_condition());
 }
 
+TEST_F(TurboshaftInstructionSelectorTest, Word32SelectOnTstWithImmediate) {
+  StreamBuilder m(this, MachineType::Int32(), MachineType::Int32(),
+                  MachineType::Int32(), MachineType::Int32());
+  // The constant cannot be encoded as an immediate of a compare.
+  const int32_t kPowerOfTwo = 1 << 24;
+  OpIndex cond = m.Uint32LessThan(m.Parameter(0), m.Int32Constant(kPowerOfTwo));
+  m.Return(m.Word32CMove(cond, m.Parameter(1), m.Parameter(2)));
+  Stream s = m.Build();
+  ASSERT_EQ(1U, s.size());
+  EXPECT_EQ(kArm64Tst32, s[0]->arch_opcode());
+  ASSERT_EQ(4U, s[0]->InputCount());
+  EXPECT_EQ(~(kPowerOfTwo - 1), s.ToInt32(s[0]->InputAt(1)));
+  EXPECT_EQ(1U, s[0]->OutputCount());
+  EXPECT_EQ(kFlags_select, s[0]->flags_mode());
+  EXPECT_EQ(kEqual, s[0]->flags_condition());
+}
+
 TEST_F(TurboshaftInstructionSelectorTest, Word32SelectIsZeroExtended) {
   StreamBuilder m(this, MachineType::Uint64(), MachineType::Int32(),
                   MachineType::Int32());

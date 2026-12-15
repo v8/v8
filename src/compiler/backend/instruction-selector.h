@@ -1433,6 +1433,13 @@ class V8_EXPORT_PRIVATE InstructionSelector final
   // operations.
   void EmitMoveParamToFPR(turboshaft::OpIndex node, int index);
 
+#if V8_TARGET_ARCH_X64 || V8_TARGET_ARCH_ARM64
+  // Appends the select values of {cont} to the continuation inputs. {opcode}
+  // is the instruction that computes the condition. On other backends, the
+  // emitters append the values.
+  void AddInputsToSelectContinuation(InstructionCode opcode,
+                                     FlagsContinuation* cont);
+#endif  // V8_TARGET_ARCH_X64 || V8_TARGET_ARCH_ARM64
   void AddOutputToSelectContinuation(OperandGenerator* g, int first_input_index,
                                      turboshaft::OpIndex node);
 

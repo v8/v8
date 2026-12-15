@@ -3431,21 +3431,11 @@ void VisitCompareWithMemoryOperand(InstructionSelector* selector,
   DCHECK(selector->IsLoadOrLoadImmutable(left));
   X64OperandGenerator g(selector);
   size_t input_count = 0;
-  InstructionOperand inputs[6];
+  InstructionOperand inputs[4];
   AddressingMode addressing_mode =
       g.GetEffectiveAddressMemoryOperand(left, inputs, &input_count);
   opcode |= AddressingModeField::encode(addressing_mode);
   inputs[input_count++] = right;
-  if (cont->IsSelect()) {
-    if (opcode == kUnorderedEqual) {
-      cont->Negate();
-      inputs[input_count++] = g.UseRegister(cont->true_value());
-      inputs[input_count++] = g.Use(cont->false_value());
-    } else {
-      inputs[input_count++] = g.UseRegister(cont->false_value());
-      inputs[input_count++] = g.Use(cont->true_value());
-    }
-  }
 
   selector->EmitWithContinuation(opcode, 0, nullptr, input_count, inputs, cont);
 }
@@ -3454,20 +3444,6 @@ void VisitCompareWithMemoryOperand(InstructionSelector* selector,
 void VisitCompare(InstructionSelector* selector, InstructionCode opcode,
                   InstructionOperand left, InstructionOperand right,
                   FlagsContinuation* cont) {
-  if (cont->IsSelect()) {
-    X64OperandGenerator g(selector);
-    InstructionOperand inputs[4] = {left, right};
-    if (cont->condition() == kUnorderedEqual) {
-      cont->Negate();
-      inputs[2] = g.UseRegister(cont->true_value());
-      inputs[3] = g.Use(cont->false_value());
-    } else {
-      inputs[2] = g.UseRegister(cont->false_value());
-      inputs[3] = g.Use(cont->true_value());
-    }
-    selector->EmitWithContinuation(opcode, 0, nullptr, 4, inputs, cont);
-    return;
-  }
   selector->EmitWithContinuation(opcode, left, right, cont);
 }
 
@@ -4127,7 +4103,7 @@ void InstructionSelector::VisitWordCompareZero(OpIndex user, OpIndex value,
         OpIndex node = projection->input();
         if (const OverflowCheckedBinopOp* binop =
                 this->TryCast<OverflowCheckedBinopOp>(node);
-            binop && CanDoBranchIfOverflowFusion(node)) {
+            binop && !cont->IsSelect() && CanDoBranchIfOverflowFusion(node)) {
           const bool is64 = binop->rep == WordRepresentation::Word64();
           cont->OverwriteAndNegateIfEqual(kOverflow);
           switch (binop->kind) {
@@ -6495,6 +6471,26 @@ void InstructionSelector::VisitSetStackPointer(OpIndex node) {
 MACHINE_SIMD128_OP_LIST(VISIT_UNSUPPORTED_OP)
 MACHINE_SIMD256_OP_LIST(VISIT_UNSUPPORTED_OP)
 #endif
+
+void InstructionSelector::AddInputsToSelectContinuation(
+    InstructionCode opcode, FlagsContinuation* cont) {
+  // AssembleArchSelect expects the select result as the only output, and the
+  // select values are not kept live past writes to other registers.
+  CHECK(continuation_outputs_.empty());
+  CHECK(continuation_temps_.empty());
+  X64OperandGenerator g(this);
+  // The result register initially holds the value selected when the condition
+  // does not hold.
+  OpIndex initial_value = cont->false_value();
+  OpIndex moved_value = cont->true_value();
+  if (cont->condition() == kUnorderedEqual) {
+    // kUnorderedNotEqual needs fewer conditional moves.
+    cont->Negate();
+    std::swap(initial_value, moved_value);
+  }
+  continuation_inputs_.push_back(g.UseRegister(initial_value));
+  continuation_inputs_.push_back(g.Use(moved_value));
+}
 
 void InstructionSelector::AddOutputToSelectContinuation(OperandGenerator* g,
                                                         int first_input_index,
