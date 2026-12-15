@@ -18,6 +18,7 @@
 #include "src/builtins/builtins.h"
 #include "src/codegen/interface-descriptors.h"
 #include "src/common/scoped-modification.h"
+#include "src/compiler/common-utils.h"
 #include "src/compiler/frame-states.h"
 #include "src/compiler/processed-feedback.h"
 #include "src/maglev/maglev-cse.h"
@@ -5932,6 +5933,29 @@ ReduceResult MaglevReducer<BaseT>::BuildLoadJSDataViewDataPointer(
   RecordKnownProperty(js_data_view, PropertyKey::ArrayBufferViewDataPointer(),
                       result, constness, compiler::AccessMode::kLoad);
   return result;
+}
+
+template <typename BaseT>
+MaybeReduceResult MaglevReducer<BaseT>::TryFoldStringConcat(ValueNode* left,
+                                                            ValueNode* right) {
+  compiler::OptionalStringRef lhs = TryGetConstant<String>(left);
+  if (lhs && lhs->length() == 0) return right;
+  compiler::OptionalStringRef rhs = TryGetConstant<String>(right);
+  if (rhs && rhs->length() == 0) return left;
+
+  if (!lhs || !rhs || !lhs->IsContentAccessible() ||
+      !rhs->IsContentAccessible()) {
+    return {};
+  }
+
+  Handle<String> result;
+  if (!compiler::utils::ConcatenateStrings(lhs->object(), rhs->object(),
+                                           broker())
+           .ToHandle(&result)) {
+    return {};
+  }
+  return GetConstant(MakeRefAssumeMemoryFence(
+      broker(), broker()->CanonicalPersistentHandle(result)));
 }
 
 template <typename BaseT>

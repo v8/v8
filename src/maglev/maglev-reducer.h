@@ -1571,6 +1571,8 @@ class MaglevReducer {
   ReduceResult BuildAssumeMapForElements(ValueNode* elements,
                                          ElementsKind kind);
 
+  // Both inputs must already be strings.
+  MaybeReduceResult TryFoldStringConcat(ValueNode* left, ValueNode* right);
   MaybeReduceResult TryReduceStringLength(ValueNode* string);
   MaybeReduceResult TryReduceConstantStringAt(ValueNode* receiver,
                                               ValueNode* index,

@@ -30,7 +30,6 @@
 #include "src/compiler-dispatcher/optimizing-compile-dispatcher.h"
 #include "src/compiler/access-info.h"
 #include "src/compiler/bytecode-liveness-map.h"
-#include "src/compiler/common-utils.h"
 #include "src/compiler/compilation-dependencies.h"
 #include "src/compiler/feedback-source.h"
 #include "src/compiler/frame-states.h"
@@ -2018,36 +2017,10 @@ MaybeReduceResult MaglevGraphBuilder::TryBuildStringConcat(ValueNode* left,
 
 ReduceResult MaglevGraphBuilder::BuildStringConcat(ValueNode* left,
                                                    ValueNode* right) {
-  if (RootConstant* root_constant = left->TryCast<RootConstant>()) {
-    if (root_constant->index() == RootIndex::kempty_string) {
-      RETURN_IF_ABORT(BuildCheckString(right));
-      SetAccumulator(right);
-      return ReduceResult::Done();
-    }
-  }
-  if (RootConstant* root_constant = right->TryCast<RootConstant>()) {
-    if (root_constant->index() == RootIndex::kempty_string) {
-      RETURN_IF_ABORT(BuildCheckString(left));
-      SetAccumulator(left);
-      return ReduceResult::Done();
-    }
-  }
-  auto left_cst = TryGetStringConstant(left);
-  auto right_cst = TryGetStringConstant(right);
-  Handle<String> left_string;
-  Handle<String> right_string;
-  if (left_cst.ToHandle(&left_string) && right_cst.ToHandle(&right_string)) {
-    Handle<String> concatenated;
-    if (compiler::utils::ConcatenateStrings(left_string, right_string, broker())
-            .ToHandle(&concatenated)) {
-      ValueNode* string_node = graph()->GetConstant(MakeRefAssumeMemoryFence(
-          broker(), broker()->CanonicalPersistentHandle(concatenated)));
-      SetAccumulator(string_node);
-      return ReduceResult::Done();
-    }
-  }
   RETURN_IF_ABORT(BuildCheckString(left));
   RETURN_IF_ABORT(BuildCheckString(right));
+  PROCESS_AND_RETURN_IF_DONE(reducer_.TryFoldStringConcat(left, right),
+                             SetAccumulator);
   PROCESS_AND_RETURN_IF_DONE(TryBuildNewConsString(left, right),
                              SetAccumulator);
   return SetAccumulator(AddNewNode<StringConcat>({left, right}));
@@ -17928,22 +17901,6 @@ std::optional<uint32_t> MaglevGraphBuilder::TryGetUint32Constant(
 std::optional<Float64> MaglevGraphBuilder::TryGetFloat64Constant(
     ValueNode* value, NodeType assumed_input_type) {
   return reducer_.TryGetFloat64Constant(value, assumed_input_type);
-}
-
-MaybeHandle<String> MaglevGraphBuilder::TryGetStringConstant(ValueNode* value) {
-  if (HeapConstant* constant = value->TryCast<HeapConstant>()) {
-    if (constant->object().IsString() &&
-        constant->object().AsString().IsContentAccessible()) {
-      return handle(Cast<String>(*constant->object().object()),
-                    local_isolate());
-    }
-  } else if (RootConstant* root = value->TryCast<RootConstant>()) {
-    Handle<Object> handle = local_isolate_->root_handle(root->index());
-    if (IsString(*handle)) {
-      return Cast<String>(handle);
-    }
-  }
-  return {};
 }
 
 template <Builtin kBuiltin>

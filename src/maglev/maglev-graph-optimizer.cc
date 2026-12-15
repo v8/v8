@@ -3014,7 +3014,8 @@ ProcessResult MaglevGraphOptimizer::VisitStringToUpperCaseIntl(
 
 ProcessResult MaglevGraphOptimizer::VisitStringConcat(
     StringConcat* node, const ProcessingState& state) {
-  // TODO(b/424157317): Optimize.
+  REPLACE_AND_RETURN_IF_DONE(reducer_.TryFoldStringConcat(
+      node->LeftInput().node(), node->RightInput().node()));
   return ProcessResult::kContinue;
 }
 
@@ -3837,7 +3838,8 @@ ProcessResult MaglevGraphOptimizer::VisitCreateFastArrayElements(
 
 ProcessResult MaglevGraphOptimizer::VisitNewConsString(
     NewConsString* node, const ProcessingState& state) {
-  // TODO(b/424157317): Optimize.
+  REPLACE_AND_RETURN_IF_DONE(reducer_.TryFoldStringConcat(
+      node->FirstInput().node(), node->SecondInput().node()));
   return ProcessResult::kContinue;
 }
 
