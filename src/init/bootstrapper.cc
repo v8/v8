@@ -5716,6 +5716,17 @@ void Genesis::InitializeGlobal_js_iterator_includes() {
                         Builtin::kIteratorPrototypeIncludes, 1, kDontAdapt);
 }
 
+void Genesis::InitializeGlobal_js_await_dictionary() {
+  if (!v8_flags.js_await_dictionary) return;
+
+  DirectHandle<JSFunction> promise_fun(native_context()->promise_function(),
+                                       isolate());
+  InstallFunctionWithBuiltinId(isolate(), promise_fun, "allKeyed",
+                               Builtin::kPromiseAllKeyed, 1, kAdapt);
+  InstallFunctionWithBuiltinId(isolate(), promise_fun, "allSettledKeyed",
+                               Builtin::kPromiseAllSettledKeyed, 1, kAdapt);
+}
+
 void Genesis::InitializeGlobal_js_iterator_chunking() {
   if (!v8_flags.js_iterator_chunking) return;
   DirectHandle<JSObject> iterator_helper_prototype(

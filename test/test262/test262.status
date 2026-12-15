@@ -836,57 +836,6 @@
 # End roll-watcher patch
 ####
 
-
-
-####
-# Roll-watcher patch
-[ALWAYS, {
-  'built-ins/Promise/allKeyed/extensible': [SKIP],
-  'built-ins/Promise/allKeyed/length': [SKIP],
-  'built-ins/Promise/allKeyed/name': [SKIP],
-  'built-ins/Promise/allKeyed/not-a-constructor': [SKIP],
-  'built-ins/Promise/allKeyed/prop-desc': [SKIP],
-  'built-ins/Promise/allKeyed/proto': [SKIP],
-  'built-ins/Promise/allSettledKeyed/extensible': [SKIP],
-  'built-ins/Promise/allSettledKeyed/length': [SKIP],
-  'built-ins/Promise/allSettledKeyed/name': [SKIP],
-  'built-ins/Promise/allSettledKeyed/not-a-constructor': [SKIP],
-  'built-ins/Promise/allSettledKeyed/prop-desc': [SKIP],
-  'built-ins/Promise/allSettledKeyed/proto': [SKIP],
-}],
-# End roll-watcher patch
-####
-
-####
-# Roll-watcher patch
-[ALWAYS, {
-  'built-ins/Promise/allKeyed/arg-is-function': [SKIP],
-  'built-ins/Promise/allKeyed/arg-not-object-reject': [SKIP],
-  'built-ins/Promise/allKeyed/arg-not-object-reject-bigint': [SKIP],
-  'built-ins/Promise/allKeyed/key-order-preserved': [SKIP],
-  'built-ins/Promise/allKeyed/non-enumerable-properties-ignored': [SKIP],
-  'built-ins/Promise/allKeyed/prototype-keys-ignored': [SKIP],
-  'built-ins/Promise/allKeyed/reject-deferred': [SKIP],
-  'built-ins/Promise/allKeyed/reject-immed': [SKIP],
-  'built-ins/Promise/allKeyed/resolve-not-callable-reject-with-typeerror': [SKIP],
-  'built-ins/Promise/allKeyed/resolves-empty-object': [SKIP],
-  'built-ins/Promise/allKeyed/symbol-keys': [SKIP],
-  'built-ins/Promise/allSettledKeyed/arg-is-function': [SKIP],
-  'built-ins/Promise/allSettledKeyed/arg-not-object-reject': [SKIP],
-  'built-ins/Promise/allSettledKeyed/arg-not-object-reject-bigint': [SKIP],
-  'built-ins/Promise/allSettledKeyed/key-order-preserved': [SKIP],
-  'built-ins/Promise/allSettledKeyed/non-enumerable-properties-ignored': [SKIP],
-  'built-ins/Promise/allSettledKeyed/prototype-keys-ignored': [SKIP],
-  'built-ins/Promise/allSettledKeyed/resolve-not-callable-reject-with-typeerror': [SKIP],
-  'built-ins/Promise/allSettledKeyed/resolved-all-fulfilled': [SKIP],
-  'built-ins/Promise/allSettledKeyed/resolved-all-mixed': [SKIP],
-  'built-ins/Promise/allSettledKeyed/resolved-all-rejected': [SKIP],
-  'built-ins/Promise/allSettledKeyed/resolves-empty-object': [SKIP],
-  'built-ins/Promise/allSettledKeyed/symbol-keys': [SKIP],
-}],
-# End roll-watcher patch
-####
-
 ####
 # Roll-watcher patch
 [ALWAYS, {
@@ -928,72 +877,6 @@
   'language/module-code/ambiguous-export-bindings/namespace-unambiguous-if-import-source-and-export': [SKIP],
   'language/module-code/source-phase-import/reexport-source-binding-named-import': [SKIP],
   'language/module-code/source-phase-import/reexport-source-binding-namespace-get': [SKIP],
-}],
-# End roll-watcher patch
-####
-
-####
-# Roll-watcher patch
-[ALWAYS, {
-  'built-ins/Promise/allKeyed/capability-executor-not-callable': [SKIP],
-  'built-ins/Promise/allKeyed/ctx-ctor-constructed': [SKIP],
-  'built-ins/Promise/allKeyed/ctx-ctor-throws': [SKIP],
-  'built-ins/Promise/allKeyed/getownproperty-not-enumerable': [SKIP],
-  'built-ins/Promise/allKeyed/getownproperty-returns-undefined': [SKIP],
-  'built-ins/Promise/allKeyed/getownproperty-throws': [SKIP],
-  'built-ins/Promise/allKeyed/invoke-resolve-error-reject': [SKIP],
-  'built-ins/Promise/allKeyed/invoke-resolve-get-error-reject': [SKIP],
-  'built-ins/Promise/allKeyed/invoke-then-error-reject': [SKIP],
-  'built-ins/Promise/allKeyed/invoke-then-get-error-reject': [SKIP],
-  'built-ins/Promise/allKeyed/ownkeys-throws': [SKIP],
-  'built-ins/Promise/allKeyed/reject-last': [SKIP],
-  'built-ins/Promise/allKeyed/reject-second': [SKIP],
-  'built-ins/Promise/allKeyed/resolve-before-loop-exit': [SKIP],
-  'built-ins/Promise/allSettledKeyed/capability-executor-not-callable': [SKIP],
-  'built-ins/Promise/allSettledKeyed/ctx-ctor-constructed': [SKIP],
-  'built-ins/Promise/allSettledKeyed/ctx-ctor-throws': [SKIP],
-  'built-ins/Promise/allSettledKeyed/getownproperty-not-enumerable': [SKIP],
-  'built-ins/Promise/allSettledKeyed/getownproperty-returns-undefined': [SKIP],
-  'built-ins/Promise/allSettledKeyed/getownproperty-throws': [SKIP],
-  'built-ins/Promise/allSettledKeyed/invoke-resolve-error-reject': [SKIP],
-  'built-ins/Promise/allSettledKeyed/invoke-resolve-get-error-reject': [SKIP],
-  'built-ins/Promise/allSettledKeyed/invoke-then-error-reject': [SKIP],
-  'built-ins/Promise/allSettledKeyed/invoke-then-get-error-reject': [SKIP],
-  'built-ins/Promise/allSettledKeyed/ownkeys-throws': [SKIP],
-  'built-ins/Promise/allSettledKeyed/resolve-before-loop-exit': [SKIP],
-}],
-# End roll-watcher patch
-####
-
-####
-# Roll-watcher patch
-[ALWAYS, {
-  'built-ins/Promise/allKeyed/capability-resolve-throws-reject': [SKIP],
-  'built-ins/Promise/allKeyed/get-value-not-called-for-non-enumerable': [SKIP],
-  'built-ins/Promise/allKeyed/get-value-throws-reject': [SKIP],
-  'built-ins/Promise/allKeyed/invoke-resolve-custom': [SKIP],
-  'built-ins/Promise/allKeyed/invoke-resolve-get-once': [SKIP],
-  'built-ins/Promise/allKeyed/invoke-resolve-return': [SKIP],
-  'built-ins/Promise/allKeyed/invoke-then-not-callable-reject': [SKIP],
-  'built-ins/Promise/allKeyed/non-enumerable-properties-only': [SKIP],
-  'built-ins/Promise/allKeyed/reject-first': [SKIP],
-  'built-ins/Promise/allKeyed/resolve-element-function-properties': [SKIP],
-  'built-ins/Promise/allKeyed/resolve-from-same-thenable': [SKIP],
-  'built-ins/Promise/allKeyed/resolve-missing-reject-with-typeerror': [SKIP],
-  'built-ins/Promise/allKeyed/result-property-descriptors': [SKIP],
-  'built-ins/Promise/allSettledKeyed/capability-resolve-throws-reject': [SKIP],
-  'built-ins/Promise/allSettledKeyed/element-function-properties': [SKIP],
-  'built-ins/Promise/allSettledKeyed/get-value-not-called-for-non-enumerable': [SKIP],
-  'built-ins/Promise/allSettledKeyed/get-value-throws-reject': [SKIP],
-  'built-ins/Promise/allSettledKeyed/invoke-resolve-custom': [SKIP],
-  'built-ins/Promise/allSettledKeyed/invoke-resolve-get-once': [SKIP],
-  'built-ins/Promise/allSettledKeyed/invoke-resolve-return': [SKIP],
-  'built-ins/Promise/allSettledKeyed/invoke-then-not-callable-reject': [SKIP],
-  'built-ins/Promise/allSettledKeyed/non-enumerable-properties-only': [SKIP],
-  'built-ins/Promise/allSettledKeyed/reject-from-same-thenable': [SKIP],
-  'built-ins/Promise/allSettledKeyed/resolve-from-same-thenable': [SKIP],
-  'built-ins/Promise/allSettledKeyed/resolve-missing-reject-with-typeerror': [SKIP],
-  'built-ins/Promise/allSettledKeyed/result-property-descriptors': [SKIP],
 }],
 # End roll-watcher patch
 ####

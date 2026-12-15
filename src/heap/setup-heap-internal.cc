@@ -1629,6 +1629,18 @@ void Heap::CreateInitialMutableObjects() {
     info = CreateSharedFunctionInfo(
         isolate_, Builtin::kPromiseAnyRejectElementClosure, 1);
     set_promise_any_reject_element_closure_shared_fun(*info);
+
+    info = CreateSharedFunctionInfo(
+        isolate_, Builtin::kPromiseAllKeyedResolveElementClosure, 1);
+    set_promise_all_keyed_resolve_element_closure_shared_fun(*info);
+
+    info = CreateSharedFunctionInfo(
+        isolate_, Builtin::kPromiseAllSettledKeyedResolveElementClosure, 1);
+    set_promise_all_settled_keyed_resolve_element_closure_shared_fun(*info);
+
+    info = CreateSharedFunctionInfo(
+        isolate_, Builtin::kPromiseAllSettledKeyedRejectElementClosure, 1);
+    set_promise_all_settled_keyed_reject_element_closure_shared_fun(*info);
   }
 
   // ProxyRevoke:

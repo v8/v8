@@ -167,6 +167,9 @@
                                                                                \
   JS_FEATURE(js_iterator_chunking, "iterator chunking")                        \
                                                                                \
+  /* https://crbug.com/540020490 */                                            \
+  JS_FEATURE(js_await_dictionary, "await dictionary")                          \
+                                                                               \
   /* https://crbug.com/408032143 */                                            \
   JS_FEATURE(js_nonextensible_applies_to_private,                              \
              "non-extensibility includes private fields")                      \

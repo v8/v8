@@ -2079,6 +2079,9 @@ constexpr int kGearboxGenericBuiltinIdOffset = -2;
   V(AsyncGeneratorAwait)                             \
   V(AsyncModuleEvaluate)                             \
   V(PromiseAll)                                      \
+  V(PromiseAllKeyed)                                 \
+  V(PromiseAllSettled)                               \
+  V(PromiseAllSettledKeyed)                          \
   V(PromiseAny)                                      \
   V(PromiseConstructor)                              \
   V(PromiseConstructorLazyDeoptContinuation)         \

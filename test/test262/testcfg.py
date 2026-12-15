@@ -68,6 +68,7 @@ FEATURE_FLAGS = {
     'import-bytes': '--js-import-bytes',
     'iterator-includes': '--js-iterator-includes',
     'iterator-chunking': '--js-iterator-chunking',
+    'await-dictionary': '--js-await-dictionary',
 }
 
 SKIPPED_FEATURES = set([])

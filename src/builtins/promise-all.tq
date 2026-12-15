@@ -13,14 +13,17 @@ const kPromiseBuiltinsPromiseContextLength: constexpr int31
 // together with the values array. Since all closures for a single Promise.all
 // call use the same context, we need to store the indices for the individual
 // closures somewhere else (we put them into the identity hash field of the
-// closures).
-macro CreatePromiseAllResolveElementContext(
+// closures). The generic version of the macro is used for creating subtypes
+// of this context.
+macro CreatePromiseAllResolveElementContext<
+    C : type extends PromiseAllResolveElementContext>(
     implicit context: Context)(capability: PromiseCapability,
-    nativeContext: NativeContext): PromiseAllResolveElementContext {
-  const resolveContext = %RawDownCast<
-      PromiseAllResolveElementContext>(AllocateSyntheticFunctionContext(
-      nativeContext,
-      PromiseAllResolveElementContextSlots::kPromiseAllResolveElementLength));
+    nativeContext: NativeContext, slots: intptr): C {
+  static_assert(
+      slots >=
+      PromiseAllResolveElementContextSlots::kPromiseAllResolveElementLength);
+  const resolveContext =
+      %RawDownCast<C>(AllocateSyntheticFunctionContext(nativeContext, slots));
   InitContextSlot(
       resolveContext,
       PromiseAllResolveElementContextSlots::
@@ -36,6 +39,14 @@ macro CreatePromiseAllResolveElementContext(
       PromiseAllResolveElementContextSlots::kPromiseAllResolveElementValuesSlot,
       kEmptyFixedArray);
   return resolveContext;
+}
+
+macro CreatePromiseAllResolveElementContext(
+    implicit context: Context)(capability: PromiseCapability,
+    nativeContext: NativeContext): PromiseAllResolveElementContext {
+  return CreatePromiseAllResolveElementContext<PromiseAllResolveElementContext>(
+      capability, nativeContext,
+      PromiseAllResolveElementContextSlots::kPromiseAllResolveElementLength);
 }
 
 macro CreatePromiseAllResolveElementFunction(
@@ -142,11 +153,11 @@ struct PromiseAllSettledRejectElementFunctor {
   }
 }
 
-transitioning macro PerformPromiseAllElement<F1: type, F2: type>(
+transitioning macro PerformPromiseAllElement<
+    C : type extends PromiseAllResolveElementContext, F1: type, F2: type>(
     implicit context: Context)(nativeContext: NativeContext,
     constructor: Constructor, capability: PromiseCapability,
-    promiseResolveFunction: JSAny,
-    resolveElementContext: PromiseAllResolveElementContext, index: Smi,
+    promiseResolveFunction: JSAny, resolveElementContext: C, index: Smi,
     nextValue: JSAny, createResolveElementFunctor: F1,
     createRejectElementFunctor: F2, methodName: constexpr string): void {
   // Check if we reached the limit.
