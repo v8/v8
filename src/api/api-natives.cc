@@ -5,6 +5,7 @@
 #include "src/api/api-natives.h"
 
 #include "src/api/api-inl.h"
+#include "src/common/assert-scope.h"
 #include "src/common/globals.h"
 #include "src/common/message-template.h"
 #include "src/execution/isolate-inl.h"
@@ -378,17 +379,29 @@ MaybeDirectHandle<Object> GetInstancePrototype(
     Isolate* isolate, DirectHandle<Object> function_template) {
   // Enter a new scope.  Recursion could otherwise create a lot of handles.
   HandleScope scope(isolate);
+  DirectHandle<FunctionTemplateInfo> checked_template;
+  CHECK(TryCast(function_template, &checked_template));
   DirectHandle<JSFunction> parent_instance;
-  ASSIGN_RETURN_ON_EXCEPTION(
-      isolate, parent_instance,
-      InstantiateFunction(isolate,
-                          Cast<FunctionTemplateInfo>(function_template)));
-  Handle<Object> instance_prototype;
-  // TODO(cbruni): decide what to do here.
-  ASSIGN_RETURN_ON_EXCEPTION(
-      isolate, instance_prototype,
-      JSReceiver::GetProperty(isolate, parent_instance,
-                              isolate->factory()->prototype_string()));
+  ASSIGN_RETURN_ON_EXCEPTION(isolate, parent_instance,
+                             InstantiateFunction(isolate, checked_template));
+  DisallowJavascriptExecution no_js(isolate);
+  DirectHandle<Object> instance_prototype;
+  if (IsJSFunctionWithPrototype(*parent_instance)) {
+    instance_prototype =
+        JSFunction::GetFunctionPrototype(isolate, parent_instance);
+  } else {
+    // Allow own data "prototype" properties (e.g. SetIntrinsicDataProperty with
+    // RemovePrototype()), without invoking JS getters or prototype-chain
+    // lookups.
+    LookupIterator it(isolate, parent_instance,
+                      isolate->factory()->prototype_string(),
+                      LookupIterator::OWN_SKIP_INTERCEPTOR);
+    if (it.state() == LookupIterator::DATA) {
+      instance_prototype = it.GetDataValue();
+    } else {
+      instance_prototype = isolate->factory()->undefined_value();
+    }
+  }
   return scope.CloseAndEscape(instance_prototype);
 }
 }  // namespace
@@ -412,15 +425,16 @@ MaybeHandle<JSFunction> InstantiateFunction(
   if (!info->remove_prototype()) {
     DirectHandle<Object> prototype_templ(info->GetPrototypeTemplate(), isolate);
     if (IsUndefined(*prototype_templ)) {
-      DirectHandle<Object> protoype_provider_templ(
+      DirectHandle<Object> prototype_provider_templ(
           info->GetPrototypeProviderTemplate(), isolate);
-      if (IsUndefined(*protoype_provider_templ)) {
+      if (IsUndefined(*prototype_provider_templ)) {
         prototype = isolate->factory()->NewJSObject(
             direct_handle(native_context->object_function(), isolate));
       } else {
         ASSIGN_RETURN_ON_EXCEPTION(
             isolate, prototype,
-            GetInstancePrototype(isolate, protoype_provider_templ));
+            GetInstancePrototype(isolate, prototype_provider_templ));
+        CHECK(IsJSObject(*prototype));
       }
     } else {
       ASSIGN_RETURN_ON_EXCEPTION(
