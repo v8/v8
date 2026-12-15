@@ -14,7 +14,8 @@ class Graph;
 
 // Clones nodes for passes that duplicate parts of the graph, e.g. loop peeling.
 // Maps each value to its clone, and remaps the inputs and deopt frames of later
-// clones through that mapping.
+// clones through that mapping. Cloning Allocation nodes requires a
+// post-graph-building graph prior to escape analysis and allocation folding.
 class NodeCloner {
  public:
   explicit NodeCloner(Graph* graph);
@@ -44,6 +45,7 @@ class NodeCloner {
   using ValueMap = ZoneAbslFlatHashMap<ValueNode*, ValueNode*>;
 
   void Map(ValueNode* from, ValueNode* to);
+  Allocation* CloneAllocation(Allocation* src);
 
   // Wires up {clone}, a raw copy of {src}: remaps its inputs, gives it its own
   // deopt frames and exception handler info, and registers it with the graph

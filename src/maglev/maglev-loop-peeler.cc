@@ -5,6 +5,7 @@
 #include "src/maglev/maglev-loop-peeler.h"
 
 #include "src/base/logging.h"
+#include "src/maglev/maglev-deopt-frame-visitor.h"
 #include "src/maglev/maglev-graph-labeller.h"
 #include "src/maglev/maglev-interpreter-frame-state.h"
 #include "src/maglev/maglev-ir-inl.h"
@@ -37,6 +38,58 @@ int LoopHeaderBytecodeOffset(BasicBlock* block) {
 bool IsSkippableInPeel(Node* node) {
   return node->Is<HandleNoHeapWritesInterrupt>() ||
          node->Is<ReduceInterruptBudgetForLoop>();
+}
+
+// Read-only check for whether any value referenced by `info` (either directly
+// in a DeoptFrame or nested inside an unanalysed Allocation's VirtualObject)
+// satisfies `pred`, without mutating frames or forcing escapes. Checking raw
+// frame entries handles top-level constant-only unanalysed Allocations that
+// disappear when descending into their VirtualObject; nested constant-only
+// Allocations inside an outer Allocation are covered by the caller's direct
+// Allocation slot scan.
+template <typename DeoptInfoT, typename Predicate>
+bool DeoptInfoHasValue(const DeoptInfoT* info, Predicate&& pred) {
+  bool found = false;
+  for (const DeoptFrame* frame = &info->top_frame(); frame != nullptr && !found;
+       frame = frame->parent()) {
+    frame->ForEachValue([&](ValueNode* raw) {
+      if (found) return;
+      DCHECK_NOT_NULL(raw);
+      if (pred(raw)) {
+        found = true;
+        return;
+      }
+      ValueNode* node = raw->Unwrap();
+      if (node != raw && pred(node)) {
+        found = true;
+        return;
+      }
+      if (const VirtualObject* vobject = node->TryGetDeoptVirtualObject()) {
+        vobject->ForEachNestedRuntimeInput(
+            [&](ValueNode* nested) {
+              if (!found && pred(nested)) found = true;
+            },
+            VirtualObject::ForEachSlotIterationMode::kForDeopt);
+      }
+    });
+  }
+  return found;
+}
+
+// Rewrites old header-phi slots on an Allocation's VirtualObject. Needed in
+// addition to RewireDeoptFramePhiRefs for allocations without deopt uses and
+// forced-escaping allocations skipped by TryGetDeoptVirtualObject.
+void RewireAllocationVirtualObjectPhis(Allocation* alloc,
+                                       const PhiMap& replacements) {
+  alloc->object()->ForEachSlot([&](ValueNode*& slot, const vobj::Field&) {
+    if (Phi* phi = slot->UnwrapAliases()->TryCast<Phi>()) {
+      auto it = replacements.find(phi);
+      if (it != replacements.end()) {
+        slot = it->second;
+      }
+    }
+    return true;
+  });
 }
 
 // Substitutes Phi references inside a deopt-info's frame chain. For each
@@ -327,21 +380,34 @@ bool MaglevLoopPeeler::IsCloneable(LoopInfo& loop) const {
     if (b->is_dead()) continue;
     bool uses_body_value = false;
     b->ForEachNodeAndControl([&](NodeBase* n) {
+      if (uses_body_value) return;
       for (int i = 0; i < n->input_count(); ++i) {
-        if (is_body_value(n->input(i).node())) uses_body_value = true;
+        if (is_body_value(n->input(i).node())) {
+          uses_body_value = true;
+          return;
+        }
+      }
+      if (Allocation* alloc = n->TryCast<Allocation>()) {
+        alloc->object()->ForEachSlot([&](ValueNode* slot, const vobj::Field&) {
+          if (is_body_value(slot)) uses_body_value = true;
+          return !uses_body_value;
+        });
+        if (uses_body_value) return;
       }
       // Deopt frames also reference body values; a downstream frame-state
       // reference to a body value breaks dominance on the body-skipped path
-      // just like a regular input would.
+      // just like a regular input would. Use a read-only scan so IsCloneable
+      // never mutates frames or forces escapes on bailed-out loops.
       if (n->properties().has_eager_deopt_info()) {
-        n->eager_deopt_info()->ForEachInput([&](ValueNode*& slot) {
-          if (is_body_value(slot)) uses_body_value = true;
-        });
+        if (DeoptInfoHasValue(n->eager_deopt_info(), is_body_value)) {
+          uses_body_value = true;
+          return;
+        }
       }
       if (n->properties().can_lazy_deopt()) {
-        n->lazy_deopt_info()->ForEachInput([&](ValueNode*& slot) {
-          if (is_body_value(slot)) uses_body_value = true;
-        });
+        if (DeoptInfoHasValue(n->lazy_deopt_info(), is_body_value)) {
+          uses_body_value = true;
+        }
       }
     });
     if (uses_body_value) {
@@ -650,11 +716,12 @@ void MaglevLoopPeeler::BuildPeelExitMerge(PeelContext& ctx) {
       DCHECK(!phi->is_exception_phi());
       // The peeled-path value of a header phi is its pre-header input — exactly
       // what CloneBodySubgraph seeds into the cloner for the header phis.
-      DCHECK_EQ(ctx.cloner.Lookup(phi), phi->forward_edge());
+      ValueNode* pre_header_val = phi->forward_edge()->UnwrapAliases();
+      DCHECK_EQ(ctx.cloner.Lookup(phi), pre_header_val);
       Phi* pem_phi = NodeBase::New<Phi>(zone(), 2 * exit_edge_count, pem_state,
                                         phi->owner(), phi->type());
       for (int idx = 0; idx < exit_edge_count; ++idx) {
-        pem_phi->set_input(2 * idx, phi->forward_edge());
+        pem_phi->set_input(2 * idx, pre_header_val);
         pem_phi->set_input(2 * idx + 1, phi);
       }
       pem_state->phis()->Add(pem_phi);
@@ -1044,6 +1111,9 @@ void MaglevLoopPeeler::RewireDownstreamPhiRefs(PeelContext& ctx) {
     DCHECK(!block->is_dead());
     block->ForEachNodeAndControl([&](NodeBase* n) {
       RewireNodeInputs(n, replacements);
+      if (Allocation* alloc = n->TryCast<Allocation>()) {
+        RewireAllocationVirtualObjectPhis(alloc, replacements);
+      }
       if (n->properties().has_eager_deopt_info()) {
         RewireDeoptFramePhiRefs(n->eager_deopt_info(), replacements);
       }
@@ -1059,6 +1129,9 @@ void MaglevLoopPeeler::RewireDownstreamPhiRefs(PeelContext& ctx) {
   for (BasicBlock* block : graph_->blocks()) {
     if (block->is_dead() || ctx.loop.body_set.contains(block)) continue;
     block->ForEachNodeAndControl([&](NodeBase* n) {
+      if (Allocation* alloc = n->TryCast<Allocation>()) {
+        RewireAllocationVirtualObjectPhis(alloc, ctx.header_phi_to_pem_phi);
+      }
       if (n->properties().has_eager_deopt_info()) {
         RewireDeoptFramePhiRefs(n->eager_deopt_info(),
                                 ctx.header_phi_to_pem_phi);

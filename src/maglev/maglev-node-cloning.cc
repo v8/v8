@@ -20,6 +20,12 @@ void ForceEscapeIfAllocation(ValueNode* value) {
   }
 }
 
+// Cloning can substitute a pre-loop Allocation (via a loop header phi's
+// forward input) directly into a materialized-only deopt slot (lazy closure or
+// receiver, or builtin-continuation receiver) where graph building previously
+// saw a Phi and did not mark the allocation forced_escaping(). Force-escape
+// any such Allocation so VerifyLazyDeoptFrameMaterialization holds even if the
+// header phi is dead after the loop.
 void ForceEscapeClonedDeoptMaterializedValues(const DeoptFrame* top_frame,
                                               bool is_lazy) {
   for (const DeoptFrame* frame = top_frame; frame != nullptr;
@@ -48,15 +54,27 @@ void ForceEscapeClonedDeoptMaterializedValues(const DeoptFrame* top_frame,
 }
 
 // Whether {node} takes part in graph-level bookkeeping that a clone would not
-// be part of, e.g. the allocation tracking of an Allocation.
+// be part of, e.g. context allocation tracking.
 // TODO(victorgomes): This might be too conservative. To investigate.
-// Opcodes get added here as their side tables (escape/elide maps for
-// allocations, context allocation tracking, etc.) are understood.
+// Opcodes get removed here as their side tables are handled by NodeCloner.
 bool NodeHasUntrackableSideState(Node* node) {
   switch (node->opcode()) {
-    // TODO(victorgomes): Allocation folding is disabled on turbolev, check if
-    // we need to bail for these nodes.
-    case Opcode::kAllocation:
+    case Opcode::kAllocation: {
+      // NodeCloner only runs after graph building and prior to escape analysis
+      // and allocation folding, so Allocations are always unanalysed and
+      // unfolded here.
+#ifdef DEBUG
+      const Allocation* alloc = node->Cast<Allocation>();
+      DCHECK(!alloc->HasBeenAnalysed());
+      DCHECK_EQ(alloc->reservation_size(), static_cast<int>(alloc->size()));
+      DCHECK_EQ(alloc->bump_size(), static_cast<int>(alloc->size()));
+#endif  // DEBUG
+      return false;
+    }
+    case Opcode::kFoldedAllocation:
+    case Opcode::kSubAllocation:
+      // Allocation folding runs after NodeCloner passes.
+      UNREACHABLE();
     // TODO(victorgomes): support AllocateElementsArray — peeling a loop that
     // contains it would let the array be allocated only once.
     case Opcode::kAllocateElementsArray:
@@ -117,14 +135,14 @@ void NodeCloner::Map(ValueNode* from, ValueNode* to) { value_map_[from] = to; }
 ValueNode* NodeCloner::Lookup(ValueNode* value) const {
   if (value == nullptr) return nullptr;
   if (auto it = value_map_.find(value); it != value_map_.end()) {
-    return it->second;
+    return it->second->UnwrapAliases();
   }
   // A detached Identity (removed from its block by MaglevGraphOptimizer, e.g.
   // inside MaglevInliner::Run) is never visited by CloneNodeInto, so unwrap
   // aliases and look up the underlying node before falling back.
   if (ValueNode* unwrapped = value->UnwrapAliases(); unwrapped != value) {
     auto it = value_map_.find(unwrapped);
-    return it != value_map_.end() ? it->second : unwrapped;
+    return it != value_map_.end() ? it->second->UnwrapAliases() : unwrapped;
   }
   return value;
 }
@@ -141,7 +159,9 @@ void NodeCloner::CloneNodeInto(Node* src, BasicBlock* block) {
   switch (src->opcode()) {
 #define CLONE_CASE(Name)                                           \
   case Opcode::k##Name:                                            \
-    if constexpr (Opcode::k##Name != Opcode::kPhi) {               \
+    if constexpr (Opcode::k##Name == Opcode::kAllocation) {        \
+      clone = CloneAllocation(src->Cast<Allocation>());            \
+    } else if constexpr (Opcode::k##Name != Opcode::kPhi) {        \
       clone = NodeBase::CloneRaw<Name>(src->Cast<Name>(), zone()); \
     }                                                              \
     break;
@@ -189,6 +209,46 @@ ControlNode* NodeCloner::CloneControlNode(ControlNode* src) {
       UNREACHABLE();
   }
   InitClone(src, clone);
+  return clone;
+}
+
+Allocation* NodeCloner::CloneAllocation(Allocation* src) {
+  DCHECK(!src->HasBeenAnalysed());
+  DCHECK_EQ(src->reservation_size(), static_cast<int>(src->size()));
+  DCHECK_EQ(src->bump_size(), static_cast<int>(src->size()));
+  DCHECK(graph_->has_allocations());
+  VirtualObject* src_vobj = src->object();
+  VirtualObject* clone_vobj = NodeBase::New<VirtualObject>(
+      zone(), 0, graph_->NewObjectId(), zone(), src_vobj->object_layout(),
+      src_vobj->map(), src_vobj->slot_count());
+  Allocation* clone =
+      NodeBase::New<Allocation>(zone(), 0, clone_vobj, src->allocation_type());
+  if (src->forced_escaping()) {
+    clone->ForceEscaping();
+  }
+  clone_vobj->set_allocation(clone);
+  if (const auto* ctx_data = src_vobj->specialization_context_data()) {
+    clone_vobj->set_specialization_context_data(ctx_data);
+  }
+
+  src_vobj->ForEachSlot([&](ValueNode* value, vobj::Field desc) {
+    DCHECK_NE(value, VirtualObject::kUninitializedSlotValue);
+    ValueNode* mapped = Lookup(value);
+    clone_vobj->set(desc.offset, mapped);
+#ifdef DEBUG
+    // Mirror MaglevReducer::BuildInitializeStore_Tagged so
+    // allocations_elide_map stays consistent for VerifyEscapeAnalysis.
+    if (desc.type == vobj::FieldType::kTagged) {
+      if (Allocation* inner = mapped->TryCast<Allocation>()) {
+        DCHECK_NE(desc.offset, offsetof(HeapObject, map_));
+        graph_->allocations_elide_map()
+            .try_emplace(inner, zone())
+            .first->second.push_back(clone);
+      }
+    }
+#endif  // DEBUG
+    return true;
+  });
   return clone;
 }
 
