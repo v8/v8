@@ -709,11 +709,8 @@ void SharedFunctionInfo::SetScopeInfo(Tagged<ScopeInfo> scope_info,
     name = Cast<UnionOf<Smi, String>>(name_or_scope_info);
   }
   DCHECK(IsString(name) || name == kNoSharedNameSentinel);
-  // ScopeInfo can get promoted to read-only space. Now that we reuse them after
-  // flushing bytecode, we'll actually reinstall read-only scopeinfos on
-  // SharedFunctionInfos if they required a context. The read-only scopeinfos
-  // should already be fully initialized though, and hence will already have the
-  // right FunctionName (and InferredName if relevant).
+  // Avoid redundant writes when reinstalling an already-initialized ScopeInfo
+  // (e.g. after flushing bytecode or for built-in read-only ScopeInfos).
   if (scope_info->FunctionName() != name) {
     scope_info->SetFunctionName(name);
   }

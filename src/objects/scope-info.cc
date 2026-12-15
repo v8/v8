@@ -12,6 +12,7 @@
 #include "src/ast/scopes.h"
 #include "src/ast/variables.h"
 #include "src/heap/factory-inl.h"
+#include "src/heap/heap-layout-inl.h"
 #include "src/heap/local-factory-inl.h"
 #include "src/init/bootstrapper.h"
 #include "src/objects/module-inl.h"
@@ -916,6 +917,7 @@ bool ScopeInfo::HasSharedFunctionName() const {
 }
 
 void ScopeInfo::SetFunctionName(Tagged<UnionOf<Smi, String>> name) {
+  DCHECK(!HeapLayout::InReadOnlySpace(this));
   DCHECK(HasFunctionName());
   DCHECK(IsString(name) || name == SharedFunctionInfo::kNoSharedNameSentinel);
   DCHECK_IMPLIES(HasContextAllocatedFunctionName(), IsInternalizedString(name));
@@ -923,6 +925,7 @@ void ScopeInfo::SetFunctionName(Tagged<UnionOf<Smi, String>> name) {
 }
 
 void ScopeInfo::SetInferredFunctionName(Tagged<String> name) {
+  DCHECK(!HeapLayout::InReadOnlySpace(this));
   DCHECK(HasInferredFunctionName());
   set_inferred_function_name(name);
 }

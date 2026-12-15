@@ -206,6 +206,10 @@ class Committee final {
     DCHECK_IMPLIES(
         IsFunctionTemplateRareData(o),
         maybe_host.has_value() && IsFunctionTemplateInfo(maybe_host.value()));
+    DCHECK_IMPLIES(
+        IsScopeInfo(o),
+        maybe_host.has_value() && (IsSharedFunctionInfo(maybe_host.value()) ||
+                                   IsScopeInfo(maybe_host.value())));
     return true;
   }
 
@@ -300,7 +304,10 @@ class Committee final {
     return o->should_promote_to_read_only() ? kPromote : kReject;
   }
 
-  DEF_PROMO_CANDIDATE(ScopeInfo)
+  // ScopeInfo stays mutable unless its owning SharedFunctionInfo (or child
+  // ScopeInfo) is promoted to RO space. Script-backed SFIs are rejected below,
+  // so user-script ScopeInfos remain mutable for SetName and script merging.
+  DEF_MATCH_HOST_CANDIDATE(ScopeInfo)
   static PromoRecommendation GetPromoRecommendationSharedFunctionInfo(
       Committee* committee, Isolate* isolate, Tagged<SharedFunctionInfo> o) {
     // Only internal SFIs are guaranteed to remain immutable.
