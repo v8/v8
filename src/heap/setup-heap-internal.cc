@@ -58,7 +58,7 @@
 #include "src/utils/allocation.h"
 
 #if V8_ENABLE_WEBASSEMBLY
-#include "src/wasm/wasm-objects.h"
+#include "src/wasm/wasm-objects-inl.h"
 #endif  // V8_ENABLE_WEBASSEMBLY
 
 namespace v8 {
@@ -1287,6 +1287,12 @@ bool Heap::CreateReadOnlyObjects() {
     }
     set_preallocated_number_string_table(*preallocated_number_string_table);
   }
+
+#ifdef V8_ENABLE_WEBASSEMBLY
+  // Single read-only exception tag backing WebAssembly.JSTag across all realms.
+  set_wasm_js_exception_tag(
+      *factory->New<WasmExceptionTag, AllocationType::kReadOnly>(0));
+#endif  // V8_ENABLE_WEBASSEMBLY
 
   auto make_hole = [this, roots, factory]() {
     USE(factory);

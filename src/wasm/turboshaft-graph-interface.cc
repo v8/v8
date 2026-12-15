@@ -3947,15 +3947,8 @@ class TurboshaftGraphBuildingInterface
       Label<> no_catch_merge(&asm_);
 
       IF (UNLIKELY(caught_tag_undefined)) {
-        V<Object> tag_object = __ Load(
-            instance_cache_.native_context(), LoadOp::Kind::TaggedBase(),
-            MemoryRepresentation::TaggedPointer(),
-            NativeContext::OffsetOfElementAt(Context::WASM_JS_TAG_INDEX));
-        V<Object> js_tag = __ Load(tag_object, LoadOp::Kind::TaggedBase(),
-                                   MemoryRepresentation::TaggedPointer(),
-                                   offsetof(WasmTagObject, tag_));
-        GOTO_IF(__ TaggedEqual(expected_tag, js_tag), if_catch,
-                block->exception);
+        GOTO_IF(__ IsRootConstant(expected_tag, RootIndex::kWasmJSExceptionTag),
+                if_catch, block->exception);
         GOTO(no_catch_merge);
       } ELSE {
         IF (__ TaggedEqual(caught_tag, expected_tag)) {
@@ -4090,15 +4083,8 @@ class TurboshaftGraphBuildingInterface
       Label<> no_catch_merge(&asm_);
 
       IF (UNLIKELY(caught_tag_undefined)) {
-        V<Object> tag_object = __ Load(
-            instance_cache_.native_context(), LoadOp::Kind::TaggedBase(),
-            MemoryRepresentation::TaggedPointer(),
-            NativeContext::OffsetOfElementAt(Context::WASM_JS_TAG_INDEX));
-        V<Object> js_tag = __ Load(tag_object, LoadOp::Kind::TaggedBase(),
-                                   MemoryRepresentation::TaggedPointer(),
-                                   offsetof(WasmTagObject, tag_));
-        GOTO_IF(__ TaggedEqual(expected_tag, js_tag), if_catch,
-                block->exception);
+        GOTO_IF(__ IsRootConstant(expected_tag, RootIndex::kWasmJSExceptionTag),
+                if_catch, block->exception);
         GOTO(no_catch_merge);
       } ELSE {
         IF (__ TaggedEqual(caught_tag, expected_tag)) {

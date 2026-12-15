@@ -2124,13 +2124,6 @@ class LiftoffCompiler {
       __ LoadFullPointer(
           undefined.gp(), kRootRegister,
           IsolateData::root_slot_offset(RootIndex::kUndefinedValue));
-      LiftoffRegister js_tag = pinned.set(__ GetUnusedRegister(kGpReg, pinned));
-      LOAD_TAGGED_PTR_INSTANCE_FIELD(js_tag.gp(), NativeContext, pinned);
-      __ LoadTaggedPointer(
-          js_tag.gp(), js_tag.gp(), no_reg,
-          NativeContext::SlotOffset(Context::WASM_JS_TAG_INDEX));
-      __ LoadTaggedPointer(js_tag.gp(), js_tag.gp(), no_reg,
-                           offsetof(WasmTagObject, tag_) - kHeapObjectTag);
       {
         LiftoffAssembler::CacheState initial_state(zone_);
         LiftoffAssembler::CacheState end_state(zone_);
@@ -2160,8 +2153,18 @@ class LiftoffCompiler {
         __ cache_state()->Split(initial_state);
         {
           FREEZE_STATE(state_merged_explicitly);
-          __ emit_cond_jump(kNotEqual, &uncaught, kRefNull, imm_tag,
-                            js_tag.gp(), state_merged_explicitly);
+          Register js_tag = undefined.gp();
+#if V8_STATIC_ROOTS_BOOL
+          __ LoadConstant(LiftoffRegister(js_tag),
+                          WasmValue(static_cast<uint32_t>(
+                              StaticReadOnlyRoot::kWasmJSExceptionTag)));
+#else
+          __ LoadFullPointer(
+              js_tag, kRootRegister,
+              IsolateData::root_slot_offset(RootIndex::kWasmJSExceptionTag));
+#endif
+          __ emit_cond_jump(kNotEqual, &uncaught, kRefNull, imm_tag, js_tag,
+                            state_merged_explicitly);
         }
         // Case 2: A JS exception, and the expected tag is JSTag.
         // TODO(thibaudm): Can we avoid some state splitting/stealing by
@@ -2327,13 +2330,6 @@ class LiftoffCompiler {
       __ LoadFullPointer(
           undefined.gp(), kRootRegister,
           IsolateData::root_slot_offset(RootIndex::kUndefinedValue));
-      LiftoffRegister js_tag = pinned.set(__ GetUnusedRegister(kGpReg, pinned));
-      LOAD_TAGGED_PTR_INSTANCE_FIELD(js_tag.gp(), NativeContext, pinned);
-      __ LoadTaggedPointer(
-          js_tag.gp(), js_tag.gp(), no_reg,
-          NativeContext::SlotOffset(Context::WASM_JS_TAG_INDEX));
-      __ LoadTaggedPointer(js_tag.gp(), js_tag.gp(), no_reg,
-                           offsetof(WasmTagObject, tag_) - kHeapObjectTag);
       {
         LiftoffAssembler::CacheState initial_state(zone_);
         LiftoffAssembler::CacheState end_state(zone_);
@@ -2364,8 +2360,18 @@ class LiftoffCompiler {
         __ cache_state()->Split(initial_state);
         {
           FREEZE_STATE(state_merged_explicitly);
-          __ emit_cond_jump(kNotEqual, &uncaught, kRefNull, imm_tag,
-                            js_tag.gp(), state_merged_explicitly);
+          Register js_tag = undefined.gp();
+#if V8_STATIC_ROOTS_BOOL
+          __ LoadConstant(LiftoffRegister(js_tag),
+                          WasmValue(static_cast<uint32_t>(
+                              StaticReadOnlyRoot::kWasmJSExceptionTag)));
+#else
+          __ LoadFullPointer(
+              js_tag, kRootRegister,
+              IsolateData::root_slot_offset(RootIndex::kWasmJSExceptionTag));
+#endif
+          __ emit_cond_jump(kNotEqual, &uncaught, kRefNull, imm_tag, js_tag,
+                            state_merged_explicitly);
         }
         // Case 2: A JS exception, and the expected tag is JSTag.
         // TODO(thibaudm): Can we avoid some state splitting/stealing by

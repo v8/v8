@@ -322,8 +322,7 @@ RUNTIME_FUNCTION(Runtime_WasmThrow) {
   isolate->set_context(context);
   DirectHandle<WasmExceptionTag> tag(Cast<WasmExceptionTag>(args[0]), isolate);
   DirectHandle<FixedArray> values(Cast<FixedArray>(args[1]), isolate);
-  auto js_tag = Cast<WasmTagObject>(context->wasm_js_tag());
-  if (*tag == js_tag->tag()) {
+  if (*tag == ReadOnlyRoots(isolate).wasm_js_exception_tag()) {
     return isolate->Throw(values->get(0));
   } else {
     DirectHandle<WasmExceptionPackage> exception =

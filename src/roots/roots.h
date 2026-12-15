@@ -280,6 +280,7 @@ class RootVisitor;
   V(HashSeedWrapper, hash_seed, HashSeed)                                      \
   V(FixedArray, preallocated_number_string_table,                              \
     PreallocatedNumberStringTable)                                             \
+  IF_WASM(V, WasmExceptionTag, wasm_js_exception_tag, WasmJSExceptionTag)      \
   IF_WASM(V, WasmNull, wasm_null, WasmNull)
 
 // TODO(saelo): ideally, these would be read-only roots (and then become part

@@ -2211,8 +2211,7 @@ BUILTIN(WebAssemblyException) {
   DirectHandle<WasmTagObject> tag_object = Cast<WasmTagObject>(arg0);
   DirectHandle<WasmExceptionTag> tag(Cast<WasmExceptionTag>(tag_object->tag()),
                                      isolate);
-  auto js_tag = Cast<WasmTagObject>(isolate->context()->wasm_js_tag());
-  if (*tag == js_tag->tag()) {
+  if (*tag == ReadOnlyRoots(isolate).wasm_js_exception_tag()) {
     thrower.TypeError("Argument 0 cannot be WebAssembly.JSTag");
     return js_api_scope.AssertException();
   }
@@ -3212,7 +3211,9 @@ void WasmJs::PrepareForSnapshot(Isolate* isolate) {
     SetupConstructor(isolate, tag_constructor,
                      Context::WASM_TAG_CONSTRUCTOR_INDEX, WASM_TAG_OBJECT_TYPE,
                      WasmTagObject::kHeaderSize, "WebAssembly.Tag");
-    auto js_tag = WasmExceptionTag::New(isolate, 0);
+    // All realms share the same underlying WasmExceptionTag for
+    // WebAssembly.JSTag, while each realm gets its own WasmTagObject wrapper.
+    DirectHandle<WasmExceptionTag> js_tag = f->wasm_js_exception_tag();
     // Note the canonical_type_index is reset in WasmJs::Install s.t.
     // type_canonicalizer bookkeeping remains valid.
     static constexpr wasm::CanonicalTypeIndex kInitialCanonicalTypeIndex{0};
