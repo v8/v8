@@ -77,6 +77,7 @@
 #include "src/snapshot/shared-heap-serializer.h"
 #include "src/snapshot/snapshot-compression.h"
 #include "src/snapshot/snapshot.h"
+#include "src/snapshot/sort-builtins.h"
 #include "src/snapshot/startup-deserializer.h"
 #include "src/snapshot/startup-serializer.h"
 #include "src/strings/owning-external-string-resource.h"
@@ -8711,5 +8712,90 @@ TEST_F(SerializeTest, DeserializeProtectedPointerFromStartupObjectCache) {
 }
 
 }  // namespace serialize_unittest
+
+TEST(BuiltinsSorterTest, FindBestPredecessorOf) {
+  BuiltinsSorter sorter;
+  const Builtin callee = Builtins::FromInt(0);
+  const Builtin low_prob_caller = Builtins::FromInt(1);
+  const Builtin oversized_caller = Builtins::FromInt(2);
+  const Builtin density_drop_caller = Builtins::FromInt(3);
+  const Builtin zero_density_caller = Builtins::FromInt(4);
+  const Builtin unknown_prob_caller = Builtins::FromInt(5);
+  const Builtin valid_caller = Builtins::FromInt(6);
+
+  auto add_cluster = [&](Builtin b, uint32_t density, uint32_t size) {
+    Cluster* c = new Cluster(density, size, b, &sorter);
+    sorter.clusters_.push_back(c);
+    return c;
+  };
+  // Returns the predecessor found when `callers` are the only callers.
+  auto find = [&](std::initializer_list<std::pair<Builtin, int32_t>> callers) {
+    sorter.call_graph_.clear();
+    for (const auto& [caller, prob] : callers) {
+      sorter.call_graph_[caller][callee] = CallProbability(prob, prob);
+    }
+    return sorter.FindBestPredecessorOf(callee);
+  };
+
+  Cluster* callee_cls = add_cluster(callee, 10, 1000);
+  add_cluster(low_prob_caller, 50, 1000);
+  add_cluster(oversized_caller, 50, 1 * MB);
+  add_cluster(density_drop_caller, 1000, 100);
+  add_cluster(zero_density_caller, 0, 1000);
+  add_cluster(unknown_prob_caller, 50, 1000);
+  Cluster* valid_cls = add_cluster(valid_caller, 50, 1000);
+
+  EXPECT_EQ(find({}), Builtin::kNoBuiltinId);
+  EXPECT_EQ(find({{valid_caller, 50}}), valid_caller);
+  EXPECT_EQ(find({{valid_caller, 50}, {low_prob_caller, 5}}), valid_caller);
+
+  // Each check rejects the most likely predecessor.
+  EXPECT_EQ(find({{low_prob_caller, 5}}), Builtin::kNoBuiltinId);
+  EXPECT_EQ(find({{oversized_caller, 90}}), Builtin::kNoBuiltinId);
+  EXPECT_EQ(find({{density_drop_caller, 90}}), Builtin::kNoBuiltinId);
+  EXPECT_EQ(find({{zero_density_caller, 90}}), Builtin::kNoBuiltinId);
+
+  // There is no fallback to a less likely predecessor.
+  EXPECT_EQ(find({{valid_caller, 50}, {oversized_caller, 90}}),
+            Builtin::kNoBuiltinId);
+
+  // Edges with unknown probability and self-edges are not candidates.
+  EXPECT_EQ(find({{unknown_prob_caller, -1}}), Builtin::kNoBuiltinId);
+  EXPECT_EQ(find({{valid_caller, 50}, {unknown_prob_caller, -1}}),
+            valid_caller);
+  EXPECT_EQ(find({{valid_caller, 50}, {callee, 90}}), valid_caller);
+
+  // A predecessor in the same cluster is rejected.
+  valid_cls->Merge(callee_cls);
+  EXPECT_EQ(sorter.builtin_cluster_map_[callee], valid_cls);
+  EXPECT_EQ(find({{valid_caller, 50}}), Builtin::kNoBuiltinId);
+}
+
+TEST(BuiltinsSorterTest, MergeBestPredecessorsCycle) {
+  BuiltinsSorter sorter;
+  const Builtin a = Builtins::FromInt(0);
+  const Builtin b = Builtins::FromInt(1);
+  const Builtin c = Builtins::FromInt(2);
+
+  Cluster* cls_a = new Cluster(100, 1000, a, &sorter);
+  Cluster* cls_b = new Cluster(50, 1000, b, &sorter);
+  Cluster* cls_c = new Cluster(25, 1000, c, &sorter);
+  sorter.clusters_ = {cls_a, cls_b, cls_c};
+  sorter.builtin_density_order_ = {{100, a}, {50, b}, {25, c}};
+  sorter.call_graph_[a][b] = CallProbability(90, 90);
+  sorter.call_graph_[b][a] = CallProbability(90, 90);
+  sorter.call_graph_[a][c] = CallProbability(90, 90);
+
+  // a is merged into b's cluster. b must then not be merged into itself, and
+  // c must be merged into a's current cluster.
+  sorter.MergeBestPredecessors();
+  EXPECT_EQ(sorter.builtin_cluster_map_[a], cls_b);
+  EXPECT_EQ(sorter.builtin_cluster_map_[b], cls_b);
+  EXPECT_EQ(sorter.builtin_cluster_map_[c], cls_b);
+  EXPECT_TRUE(cls_a->targets_.empty());
+  EXPECT_TRUE(cls_c->targets_.empty());
+  EXPECT_EQ(cls_b->targets_, (std::vector<Builtin>{b, a, c}));
+}
+
 }  // namespace internal
 }  // namespace v8
