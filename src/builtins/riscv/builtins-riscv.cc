@@ -1021,7 +1021,25 @@ void Builtins::Generate_RunMicrotasksTrampoline(MacroAssembler* masm) {
 }
 
 void Builtins::Generate_JSBuiltinEntryTrampoline(MacroAssembler* masm) {
-  __ Trap();
+  // C++ parameters passed by Invoke() in execution.cc:
+  //   a0: root_register_value
+  //   a1: builtin_entry
+  //   a2: arg0
+  //   a3: arg1
+  //   a4: arg2
+  //   a5: arg3
+  // Setup the context (use the caller context from the isolate).
+  __ LoadWord(kContextRegister, __ AsMemOperand(IsolateFieldId::kContext));
+#ifdef DEBUG
+  __ li(t0, Operand(Context::kNoContext));
+  __ StoreWord(t0, __ AsMemOperand(IsolateFieldId::kContext));
+#endif  // DEBUG
+  __ Move(t1, a1);
+  __ Move(a0, a2);
+  __ Move(a1, a3);
+  __ Move(a2, a4);
+  __ Move(a3, a5);
+  __ Jump(t1);
 }
 
 static void LeaveInterpreterFrame(MacroAssembler* masm, Register scratch1,
