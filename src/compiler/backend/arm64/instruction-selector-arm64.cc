@@ -770,22 +770,28 @@ bool TryMatchAnyExtend(Arm64OperandGenerator* g, InstructionSelector* selector,
   return false;
 }
 
-// Matches the address base + index of a load or store whose index is x << k
-// or (x << k) + c, for k the shift of a scaled register offset. The offset c
-// is added to the base instead, so that the access scales x itself:
+// Matches a load or store whose index is x << k or (x << k) + c:
+//   lsl idx, x, #k
+//   add idx, idx, #c
+//   ldr dst, [base, idx]
+// If k is the shift of a scaled register offset, c is added to the base
+// instead, so that the access scales x itself:
 //   add tmp, base, #c
 //   ldr dst, [tmp, x, lsl #k]
 // A zero-extended 32-bit x is extended by the access, as is an index that is
 // only a zero-extended 32-bit value:
 //   ldr dst, [base, w, uxtw]
+// For any other k, or if c is not an add or sub immediate, the shift is folded
+// into an add and c becomes the immediate offset (kMode_MRI, which has no
+// shift operand):
+//   add tmp, base, x, lsl #k
+//   ldr dst, [tmp, #c]
 // Returns the addressing mode, or kMode_None if nothing matches.
-AddressingMode TryMatchLoadStoreShift(Arm64OperandGenerator* g,
-                                      InstructionSelector* selector,
-                                      MemoryRepresentation rep, OpIndex node,
-                                      OpIndex base, OpIndex index,
-                                      InstructionOperand* base_op,
-                                      InstructionOperand* index_op,
-                                      InstructionOperand* shift_immediate_op) {
+AddressingMode TryMatchLoadStoreShift(
+    Arm64OperandGenerator* g, InstructionSelector* selector,
+    MemoryRepresentation rep, OpIndex node, OpIndex base, OpIndex index,
+    ImmediateMode immediate_mode, InstructionOperand* base_op,
+    InstructionOperand* index_op, InstructionOperand* shift_immediate_op) {
   if (!selector->CanCover(node, index)) return kMode_None;
   if (const ChangeOp* change =
           selector->Get(index).TryCast<Opmask::kChangeUint32ToUint64>()) {
@@ -799,24 +805,40 @@ AddressingMode TryMatchLoadStoreShift(Arm64OperandGenerator* g,
   }
   OpIndex shifted = index;
   int64_t offset = 0;
-  // Match index = (x << k) + c, with c an add or sub immediate.
+  // Match index = (x << k) + c.
   if (const WordBinopOp* add =
           selector->Get(index).TryCast<Opmask::kWord64Add>()) {
     if (!selector->MatchSignedIntegralConstant(add->right(), &offset) ||
-        !is_int32(offset) ||
-        !(g->CanBeImmediate(offset, kArithmeticImm) ||
-          g->CanBeImmediate(-offset, kArithmeticImm)) ||
-        !selector->CanCover(index, add->left())) {
+        !is_int32(offset)) {
       return kMode_None;
     }
+    // The shift may have other uses. The access only needs x.
     shifted = add->left();
   }
-  // Match x << k, with k the log2 of the access size.
   const ShiftOp* shift = selector->Get(shifted).TryCast<Opmask::kShiftLeft>();
   if (shift == nullptr || shift->rep != RegisterRepresentation::WordPtr()) {
     return kMode_None;
   }
-  if (!g->CanBeLoadStoreShiftImmediate(shift->right(), rep)) return kMode_None;
+  const bool is_add_sub_immediate = g->CanBeImmediate(offset, kArithmeticImm) ||
+                                    g->CanBeImmediate(-offset, kArithmeticImm);
+  if (!g->CanBeLoadStoreShiftImmediate(shift->right(), rep) ||
+      !is_add_sub_immediate) {
+    // k is not the scale of the access, or c cannot be added to the base.
+    // Emit add tmp, base, x, lsl #k and access [tmp, #c].
+    uint64_t shift_by;
+    if (offset == 0 || !g->CanBeImmediate(offset, immediate_mode) ||
+        !selector->MatchUnsignedIntegralConstant(shift->right(), &shift_by) ||
+        shift_by >= 64) {
+      return kMode_None;
+    }
+    *base_op = g->TempRegister();
+    selector->Emit(
+        kArm64Add | AddressingModeField::encode(kMode_Operand2_R_LSL_I),
+        *base_op, g->UseRegister(base), g->UseRegister(shift->left()),
+        g->TempImmediate(static_cast<int32_t>(shift_by)));
+    *index_op = g->TempImmediate(static_cast<int32_t>(offset));
+    return kMode_MRI;
+  }
 
   if (offset == 0) {
     *base_op = g->UseRegister(base);
@@ -1294,11 +1316,11 @@ void EmitLoad(InstructionSelector* selector, OpIndex node,
       opcode |= AddressingModeField::encode(kMode_MRR);
     }
   } else {
-    AddressingMode mode =
-        TryMatchLoadStoreShift(&g, selector, rep, node, base, index, &inputs[0],
-                               &inputs[1], &inputs[2]);
+    AddressingMode mode = TryMatchLoadStoreShift(
+        &g, selector, rep, node, base, index, immediate_mode, &inputs[0],
+        &inputs[1], &inputs[2]);
     if (mode != kMode_None) {
-      input_count = 3;
+      input_count = mode == kMode_MRI ? 2 : 3;
       opcode |= AddressingModeField::encode(mode);
     } else {
       input_count = 2;
@@ -1745,10 +1767,11 @@ void InstructionSelector::VisitStore(OpIndex node) {
     inputs[input_count++] = g.UseImmediate(index);
     opcode |= AddressingModeField::encode(kMode_MRI);
   } else if (AddressingMode mode = TryMatchLoadStoreShift(
-                 &g, this, store_rep, node, base, index, &inputs[input_count],
-                 &inputs[input_count + 1], &inputs[input_count + 2]);
+                 &g, this, store_rep, node, base, index, immediate_mode,
+                 &inputs[input_count], &inputs[input_count + 1],
+                 &inputs[input_count + 2]);
              mode != kMode_None) {
-    input_count += 3;
+    input_count += mode == kMode_MRI ? 2 : 3;
     opcode |= AddressingModeField::encode(mode);
   } else {
     inputs[input_count++] = g.UseRegister(base);

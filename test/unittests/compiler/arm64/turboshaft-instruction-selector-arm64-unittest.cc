@@ -8294,7 +8294,7 @@ TEST_P(TurboshaftInstructionSelectorMemoryAccessTest,
        ShiftedIndexWithOtherUses) {
   const MemoryAccess memacc = GetParam();
   const int shift = memacc.memory_rep.SizeInBytesLog2();
-  // The shift is also stored, so it is not folded into the access.
+  // The shift is also stored. The access still scales x itself.
   {
     StreamBuilder m(this, memacc.memory_rep.ToMachineType(),
                     MachineType::Pointer(), MachineType::Int64());
@@ -8308,11 +8308,14 @@ TEST_P(TurboshaftInstructionSelectorMemoryAccessTest,
     ASSERT_EQ(4U, s.size());
     EXPECT_EQ(kArm64Lsl, s[0]->arch_opcode());
     EXPECT_EQ(kArm64Add, s[2]->arch_opcode());
+    EXPECT_EQ(s.ToVreg(m.Parameter(0)), s.ToVreg(s[2]->InputAt(0)));
+    EXPECT_EQ(8, s.ToInt64(s[2]->InputAt(1)));
     EXPECT_EQ(memacc.ldr_opcode, s[3]->arch_opcode());
-    EXPECT_EQ(kMode_MRR, s[3]->addressing_mode());
-    ASSERT_EQ(2U, s[3]->InputCount());
-    EXPECT_EQ(s.ToVreg(m.Parameter(0)), s.ToVreg(s[3]->InputAt(0)));
-    EXPECT_EQ(s.ToVreg(s[2]->Output()), s.ToVreg(s[3]->InputAt(1)));
+    EXPECT_EQ(kMode_Operand2_R_LSL_I, s[3]->addressing_mode());
+    ASSERT_EQ(3U, s[3]->InputCount());
+    EXPECT_EQ(s.ToVreg(s[2]->Output()), s.ToVreg(s[3]->InputAt(0)));
+    EXPECT_EQ(s.ToVreg(m.Parameter(1)), s.ToVreg(s[3]->InputAt(1)));
+    EXPECT_EQ(shift, s.ToInt32(s[3]->InputAt(2)));
   }
   {
     StreamBuilder m(this, MachineType::Int32(), MachineType::Pointer(),
@@ -8328,11 +8331,162 @@ TEST_P(TurboshaftInstructionSelectorMemoryAccessTest,
     ASSERT_EQ(4U, s.size());
     EXPECT_EQ(kArm64Lsl, s[0]->arch_opcode());
     EXPECT_EQ(kArm64Add, s[2]->arch_opcode());
+    EXPECT_EQ(s.ToVreg(m.Parameter(0)), s.ToVreg(s[2]->InputAt(0)));
     EXPECT_EQ(memacc.str_opcode, s[3]->arch_opcode());
-    EXPECT_EQ(kMode_MRR, s[3]->addressing_mode());
-    ASSERT_EQ(3U, s[3]->InputCount());
-    EXPECT_EQ(s.ToVreg(m.Parameter(0)), s.ToVreg(s[3]->InputAt(1)));
-    EXPECT_EQ(s.ToVreg(s[2]->Output()), s.ToVreg(s[3]->InputAt(2)));
+    EXPECT_EQ(kMode_Operand2_R_LSL_I, s[3]->addressing_mode());
+    ASSERT_EQ(4U, s[3]->InputCount());
+    EXPECT_EQ(s.ToVreg(s[2]->Output()), s.ToVreg(s[3]->InputAt(1)));
+    EXPECT_EQ(s.ToVreg(m.Parameter(1)), s.ToVreg(s[3]->InputAt(2)));
+    EXPECT_EQ(shift, s.ToInt32(s[3]->InputAt(3)));
+  }
+  // The add is also stored, so it stays the index.
+  {
+    StreamBuilder m(this, memacc.memory_rep.ToMachineType(),
+                    MachineType::Pointer(), MachineType::Int64());
+    OpIndex index =
+        m.Word64Add(m.Word64ShiftLeft(m.Parameter(1), m.Int32Constant(shift)),
+                    m.Int64Constant(8));
+    m.Store(MemoryRepresentation::Uint64(), m.Parameter(0), m.Int64Constant(0),
+            index, kNoWriteBarrier);
+    m.Return(
+        m.Load(memacc.memory_rep, memacc.result_rep, m.Parameter(0), index));
+    Stream s = m.Build();
+    const Instruction* load = s[s.size() - 1];
+    EXPECT_EQ(memacc.ldr_opcode, load->arch_opcode());
+    EXPECT_EQ(kMode_MRR, load->addressing_mode());
+    ASSERT_EQ(2U, load->InputCount());
+    EXPECT_EQ(s.ToVreg(m.Parameter(0)), s.ToVreg(load->InputAt(0)));
+  }
+}
+
+TEST_P(TurboshaftInstructionSelectorMemoryAccessTest,
+       OtherShiftedIndexAndOffset) {
+  const MemoryAccess memacc = GetParam();
+  // A shift that is not the scale of the access. Offset 8 is a load/store
+  // immediate for every access size.
+  const int shift = memacc.memory_rep.SizeInBytesLog2() + 1;
+  // add tmp, base, x, lsl #k; [tmp, #8]
+  {
+    StreamBuilder m(this, memacc.memory_rep.ToMachineType(),
+                    MachineType::Pointer(), MachineType::Int64());
+    OpIndex index =
+        m.Word64Add(m.Word64ShiftLeft(m.Parameter(1), m.Int32Constant(shift)),
+                    m.Int64Constant(8));
+    m.Return(
+        m.Load(memacc.memory_rep, memacc.result_rep, m.Parameter(0), index));
+    Stream s = m.Build();
+    ASSERT_EQ(2U, s.size());
+    EXPECT_EQ(kArm64Add, s[0]->arch_opcode());
+    EXPECT_EQ(kMode_Operand2_R_LSL_I, s[0]->addressing_mode());
+    ASSERT_EQ(3U, s[0]->InputCount());
+    EXPECT_EQ(s.ToVreg(m.Parameter(0)), s.ToVreg(s[0]->InputAt(0)));
+    EXPECT_EQ(s.ToVreg(m.Parameter(1)), s.ToVreg(s[0]->InputAt(1)));
+    EXPECT_EQ(shift, s.ToInt32(s[0]->InputAt(2)));
+    EXPECT_EQ(memacc.ldr_opcode, s[1]->arch_opcode());
+    EXPECT_EQ(kMode_MRI, s[1]->addressing_mode());
+    ASSERT_EQ(2U, s[1]->InputCount());
+    EXPECT_EQ(s.ToVreg(s[0]->Output()), s.ToVreg(s[1]->InputAt(0)));
+    EXPECT_EQ(8, s.ToInt32(s[1]->InputAt(1)));
+  }
+  {
+    StreamBuilder m(this, MachineType::Int32(), MachineType::Pointer(),
+                    MachineType::Int64(), memacc.memory_rep.ToMachineType());
+    OpIndex index =
+        m.Word64Add(m.Word64ShiftLeft(m.Parameter(1), m.Int32Constant(shift)),
+                    m.Int64Constant(8));
+    m.Store(memacc.memory_rep, m.Parameter(0), index, m.Parameter(2),
+            kNoWriteBarrier);
+    m.Return(m.Int32Constant(0));
+    Stream s = m.Build();
+    ASSERT_EQ(2U, s.size());
+    EXPECT_EQ(kArm64Add, s[0]->arch_opcode());
+    EXPECT_EQ(kMode_Operand2_R_LSL_I, s[0]->addressing_mode());
+    EXPECT_EQ(shift, s.ToInt32(s[0]->InputAt(2)));
+    EXPECT_EQ(memacc.str_opcode, s[1]->arch_opcode());
+    EXPECT_EQ(kMode_MRI, s[1]->addressing_mode());
+    ASSERT_EQ(3U, s[1]->InputCount());
+    EXPECT_EQ(s.ToVreg(s[0]->Output()), s.ToVreg(s[1]->InputAt(1)));
+    EXPECT_EQ(8, s.ToInt32(s[1]->InputAt(2)));
+  }
+  // An offset that is a sub immediate but not a load/store immediate stays in
+  // the index.
+  {
+    StreamBuilder m(this, memacc.memory_rep.ToMachineType(),
+                    MachineType::Pointer(), MachineType::Int64());
+    OpIndex index =
+        m.Word64Add(m.Word64ShiftLeft(m.Parameter(1), m.Int32Constant(shift)),
+                    m.Int64Constant(-300));
+    m.Return(
+        m.Load(memacc.memory_rep, memacc.result_rep, m.Parameter(0), index));
+    Stream s = m.Build();
+    const Instruction* load = s[s.size() - 1];
+    EXPECT_EQ(memacc.ldr_opcode, load->arch_opcode());
+    EXPECT_EQ(kMode_MRR, load->addressing_mode());
+  }
+}
+
+TEST_P(TurboshaftInstructionSelectorMemoryAccessTest,
+       ScaledIndexAndLoadStoreOnlyOffset) {
+  const MemoryAccess memacc = GetParam();
+  const int shift = memacc.memory_rep.SizeInBytesLog2();
+  // Every one-byte load/store immediate is also an add or sub immediate.
+  if (shift == 0) return;
+  // A scaled load/store immediate that is not an add or sub immediate.
+  const int offset = 4096 + (1 << shift);
+  // add tmp, base, x, lsl #k; [tmp, #c]
+  StreamBuilder m(this, memacc.memory_rep.ToMachineType(),
+                  MachineType::Pointer(), MachineType::Int64());
+  OpIndex index =
+      m.Word64Add(m.Word64ShiftLeft(m.Parameter(1), m.Int32Constant(shift)),
+                  m.Int64Constant(offset));
+  m.Return(m.Load(memacc.memory_rep, memacc.result_rep, m.Parameter(0), index));
+  Stream s = m.Build();
+  ASSERT_EQ(2U, s.size());
+  EXPECT_EQ(kArm64Add, s[0]->arch_opcode());
+  EXPECT_EQ(kMode_Operand2_R_LSL_I, s[0]->addressing_mode());
+  ASSERT_EQ(3U, s[0]->InputCount());
+  EXPECT_EQ(s.ToVreg(m.Parameter(0)), s.ToVreg(s[0]->InputAt(0)));
+  EXPECT_EQ(s.ToVreg(m.Parameter(1)), s.ToVreg(s[0]->InputAt(1)));
+  EXPECT_EQ(shift, s.ToInt32(s[0]->InputAt(2)));
+  EXPECT_EQ(memacc.ldr_opcode, s[1]->arch_opcode());
+  EXPECT_EQ(kMode_MRI, s[1]->addressing_mode());
+  ASSERT_EQ(2U, s[1]->InputCount());
+  EXPECT_EQ(s.ToVreg(s[0]->Output()), s.ToVreg(s[1]->InputAt(0)));
+  EXPECT_EQ(offset, s.ToInt32(s[1]->InputAt(1)));
+}
+
+TEST_P(TurboshaftInstructionSelectorMemoryAccessTest,
+       SharedShiftedIndexWithOffsets) {
+  const MemoryAccess memacc = GetParam();
+  const int shift = memacc.memory_rep.SizeInBytesLog2();
+  // Two accesses share x << k. Both scale x themselves, so no shift is left:
+  //   add tmp, base, #c; [tmp, x, lsl #k]
+  StreamBuilder m(this, MachineType::Int32(), MachineType::Pointer(),
+                  MachineType::Int64(), memacc.memory_rep.ToMachineType());
+  OpIndex shifted = m.Word64ShiftLeft(m.Parameter(1), m.Int32Constant(shift));
+  const int offsets[] = {16, 32};
+  for (int offset : offsets) {
+    m.Store(memacc.memory_rep, m.Parameter(0),
+            m.Word64Add(shifted, m.Int64Constant(offset)), m.Parameter(2),
+            kNoWriteBarrier);
+  }
+  m.Return(m.Int32Constant(0));
+  Stream s = m.Build();
+  ASSERT_EQ(4U, s.size());
+  for (int i = 0; i < 2; i++) {
+    SCOPED_TRACE(i);
+    const Instruction* add = s[2 * i];
+    const Instruction* store = s[2 * i + 1];
+    EXPECT_EQ(kArm64Add, add->arch_opcode());
+    EXPECT_EQ(kMode_None, add->addressing_mode());
+    EXPECT_EQ(s.ToVreg(m.Parameter(0)), s.ToVreg(add->InputAt(0)));
+    EXPECT_EQ(offsets[i], s.ToInt32(add->InputAt(1)));
+    EXPECT_EQ(memacc.str_opcode, store->arch_opcode());
+    EXPECT_EQ(kMode_Operand2_R_LSL_I, store->addressing_mode());
+    ASSERT_EQ(4U, store->InputCount());
+    EXPECT_EQ(s.ToVreg(add->Output()), s.ToVreg(store->InputAt(1)));
+    EXPECT_EQ(s.ToVreg(m.Parameter(1)), s.ToVreg(store->InputAt(2)));
+    EXPECT_EQ(shift, s.ToInt32(store->InputAt(3)));
   }
 }
 
