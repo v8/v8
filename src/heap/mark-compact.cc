@@ -224,16 +224,11 @@ class MarkingVerifier final : public ObjectVisitorWithCageBases,
       CHECK(current >= next_object_must_be_here_or_later);
       VisitObject(heap_->isolate(), object, this);
       next_object_must_be_here_or_later = current + size.value();
-      // The object is either part of a black area of black allocation or a
-      // regular black object.
       const MarkingBitmap* bitmap = page->marking_bitmap();
-      CHECK(bitmap->AllBitsSetInRange(MarkingBitmap::AddressToIndex(current),
-                                      MarkingBitmap::LimitAddressToIndex(
-                                          next_object_must_be_here_or_later)) ||
-            bitmap->AllBitsClearInRange(
-                MarkingBitmap::AddressToIndex(current) + 1,
-                MarkingBitmap::LimitAddressToIndex(
-                    next_object_must_be_here_or_later)));
+      CHECK(bitmap->AllBitsClearInRange(
+          MarkingBitmap::AddressToIndex(current) + 1,
+          MarkingBitmap::LimitAddressToIndex(
+              next_object_must_be_here_or_later)));
       current = next_object_must_be_here_or_later;
     }
   }
@@ -270,8 +265,7 @@ class MarkingVerifier final : public ObjectVisitorWithCageBases,
     }
 
     CHECK(HeapLayout::InReadOnlySpace(heap_object) ||
-          (v8_flags.black_allocated_pages &&
-           TrustedHeapLayout::InBlackAllocatedPage(heap_object)) ||
+          TrustedHeapLayout::InBlackAllocatedPage(heap_object) ||
           marking_state_->IsMarked(heap_object));
   }
 
@@ -3983,8 +3977,7 @@ void MarkCompactCollector::ClearNonTrivialWeakReferences() {
         // The value of the weak reference is alive.
         RecordSlot(slot.heap_object, HeapObjectSlot(location), value);
       } else {
-        DCHECK_IMPLIES(v8_flags.black_allocated_pages,
-                       !TrustedHeapLayout::InBlackAllocatedPage(value));
+        DCHECK(!TrustedHeapLayout::InBlackAllocatedPage(value));
         Tagged<Map> dead_map;
         if (!TryCast<Map>(value, &dead_map) ||
             !SpecialClearMapSlot(slot.heap_object, dead_map, slot.slot)) {
@@ -5033,8 +5026,7 @@ void MarkCompactCollector::EvacuatePagesInParallel() {
       LargePage* current = *(it++);
       Tagged<HeapObject> object = current->GetObject();
       // The black-allocated flag was already cleared in SweepLargeSpace().
-      DCHECK_IMPLIES(v8_flags.black_allocated_pages,
-                     !TrustedHeapLayout::InBlackAllocatedPage(object));
+      DCHECK(!TrustedHeapLayout::InBlackAllocatedPage(object));
       if (marking_state_->IsMarked(object)) {
         heap_->lo_space()->PromoteNewLargeObject(current);
         current->set_will_be_promoted(true);

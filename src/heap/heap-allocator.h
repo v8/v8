@@ -112,14 +112,6 @@ class V8_EXPORT_PRIVATE HeapAllocator final {
   void VerifyLinearAllocationAreas() const;
 #endif  // DEBUG
 
-  // Mark/Unmark all LABs except for new and shared space. Use for black
-  // allocation.
-  void MarkLinearAllocationAreasBlack();
-
-  // Mark/Unmark linear allocation areas in shared heap black. Used for black
-  // allocation.
-  void MarkSharedLinearAllocationAreasBlack();
-
   // Free linear allocation areas and reset free-lists.
   void FreeLinearAllocationAreasAndResetFreeLists();
   void FreeSharedLinearAllocationAreasAndResetFreeLists();

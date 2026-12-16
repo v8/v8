@@ -308,7 +308,6 @@ MarkingHelper::LivenessMode MarkingHelper::GetLivenessMode(
   if (chunk->IsBlackAllocatedOrWritableShared()) [[unlikely]] {
     if (chunk->IsBlackAllocated()) {
       DCHECK(!chunk->InYoungGeneration());
-      DCHECK(v8_flags.black_allocated_pages);
       return MarkingHelper::LivenessMode::kAlwaysLive;
     }
     DCHECK(chunk->InWritableSharedSpace());

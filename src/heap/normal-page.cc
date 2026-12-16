@@ -73,32 +73,6 @@ void NormalPage::MarkNeverAllocateForTesting() {
   reinterpret_cast<PagedSpace*>(owner())->free_list()->EvictFreeListItems(this);
 }
 
-void NormalPage::CreateBlackArea(Address start, Address end) {
-  DCHECK(!v8_flags.black_allocated_pages);
-  DCHECK_NE(NEW_SPACE, owner_identity());
-  DCHECK(heap()->incremental_marking()->black_allocation());
-  DCHECK_EQ(NormalPage::FromAddress(start), this);
-  DCHECK_LT(start, end);
-  DCHECK_EQ(NormalPage::FromAddress(end - 1), this);
-  marking_bitmap()->SetRange<AccessMode::ATOMIC>(
-      MarkingBitmap::AddressToIndex(start),
-      MarkingBitmap::LimitAddressToIndex(end));
-  IncrementLiveBytesAtomically(static_cast<intptr_t>(end - start));
-}
-
-void NormalPage::DestroyBlackArea(Address start, Address end) {
-  DCHECK(!v8_flags.black_allocated_pages);
-  DCHECK_NE(NEW_SPACE, owner_identity());
-  DCHECK(heap()->incremental_marking()->black_allocation());
-  DCHECK_EQ(NormalPage::FromAddress(start), this);
-  DCHECK_LT(start, end);
-  DCHECK_EQ(NormalPage::FromAddress(end - 1), this);
-  marking_bitmap()->ClearRange<AccessMode::ATOMIC>(
-      MarkingBitmap::AddressToIndex(start),
-      MarkingBitmap::LimitAddressToIndex(end));
-  IncrementLiveBytesAtomically(-static_cast<intptr_t>(end - start));
-}
-
 void NormalPage::ClearBlackAllocation() {
   ClearFlagUnlocked(MemoryChunk::BLACK_ALLOCATED);
   set_is_black_allocated(false);

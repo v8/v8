@@ -141,7 +141,7 @@ void FreeListCategory::Relink(FreeList* owner) {
 
 constexpr unsigned int FreeList::categories_min[kNumberOfCategories];
 
-FreeList::FreeList() { Reset(); }
+FreeList::FreeList() { ResetCache(); }
 
 Tagged<FreeSpace> FreeList::TryFindNodeIn(FreeListCategoryType type,
                                           size_t minimum_size,
@@ -305,19 +305,7 @@ Tagged<FreeSpace> FreeList::Allocate(const Heap* heap, size_t size_in_bytes,
 // ------------------------------------------------
 // Generic FreeList methods (non alloc/free related)
 
-void FreeList::Reset() {
-  ResetCache();
-  ForAllFreeListCategories(
-      [this](FreeListCategory* category) { category->Reset(this); });
-  for (int i = kFirstCategory; i < kNumberOfCategories; i++) {
-    categories_[i] = nullptr;
-  }
-  wasted_bytes_ = 0;
-  available_ = 0;
-}
-
 void FreeList::ResetForNonBlackAllocatedPages(const Isolate* isolate) {
-  DCHECK(v8_flags.black_allocated_pages);
   ResetCache();
   ForAllFreeListCategories([this, isolate](FreeListCategory* category) {
     if (!category->is_empty()) {

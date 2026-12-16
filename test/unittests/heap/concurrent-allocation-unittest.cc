@@ -445,19 +445,11 @@ TEST_F(ConcurrentAllocationUninitializedTest, ConcurrentBlackAllocation) {
        i++) {
     Address address = objects[i];
     Tagged<HeapObject> object = HeapObject::FromAddress(address);
-    if (v8_flags.black_allocated_pages) {
-      EXPECT_TRUE(heap->marking_state()->IsUnmarked(object));
-      if (i < kWhiteIterations * kObjectsAllocatedPerIteration) {
-        EXPECT_FALSE(TrustedHeapLayout::InBlackAllocatedPage(object));
-      } else {
-        EXPECT_TRUE(TrustedHeapLayout::InBlackAllocatedPage(object));
-      }
+    EXPECT_TRUE(heap->marking_state()->IsUnmarked(object));
+    if (i < kWhiteIterations * kObjectsAllocatedPerIteration) {
+      EXPECT_FALSE(TrustedHeapLayout::InBlackAllocatedPage(object));
     } else {
-      if (i < kWhiteIterations * kObjectsAllocatedPerIteration) {
-        EXPECT_TRUE(heap->marking_state()->IsUnmarked(object));
-      } else {
-        EXPECT_TRUE(heap->marking_state()->IsMarked(object));
-      }
+      EXPECT_TRUE(TrustedHeapLayout::InBlackAllocatedPage(object));
     }
   }
 }

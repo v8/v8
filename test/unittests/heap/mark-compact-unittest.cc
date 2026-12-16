@@ -225,39 +225,6 @@ TEST_F(MarkCompactTest, DoNotEvacuatePinnedPages) {
   }
 }
 
-TEST_F(MarkCompactTest, Regress5829) {
-  if (!v8_flags.incremental_marking) return;
-  ManualGCScope manual_gc_scope(i_isolate());
-  v8::HandleScope sc(v8_isolate());
-  Isolate* isolate = i_isolate();
-  Heap* heap = isolate->heap();
-  SealCurrentObjects();
-  IncrementalMarking* marking = heap->incremental_marking();
-  if (heap->sweeping_in_progress()) {
-    heap->EnsureSweepingCompleted(Heap::SweepingForcedFinalizationMode::kV8Only,
-                                  CompleteSweepingReason::kTesting);
-  }
-  EXPECT_TRUE(marking->IsMarking() || marking->IsStopped());
-  if (marking->IsStopped()) {
-    heap->StartIncrementalMarking(GCFlag::kNoFlags,
-                                  GarbageCollectionReason::kTesting);
-  }
-  ASSERT_TRUE(marking->IsMarking());
-  EXPECT_TRUE(marking->black_allocation());
-  DirectHandle<FixedArray> array =
-      isolate->factory()->NewFixedArray(10, AllocationType::kOld);
-  Address old_end = array->address() + array->Size();
-  // Right trim the array without clearing the mark bits.
-  array->set_length(9);
-  heap->CreateFillerObjectAt(old_end - kTaggedSize, kTaggedSize);
-  heap->FreeMainThreadLinearAllocationAreas();
-  NormalPage* page = NormalPage::FromAddress(array->address());
-  for (auto object_and_size :
-       LiveObjectRange<ConcurrencyMode::kSynchronous>(page)) {
-    EXPECT_FALSE(IsFreeSpaceOrFiller(object_and_size.first));
-  }
-}
-
 TEST_F(MarkCompactTest, IncrementalMarkingUsingTasks) {
   if (!v8_flags.incremental_marking) return;
   FLAG_VALUE_SCOPE(stress_concurrent_allocation, false);

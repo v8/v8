@@ -102,8 +102,6 @@ class V8_EXPORT_PRIVATE IncrementalMarking final {
 
   bool IsBelowActivationThresholds() const;
 
-  void MarkBlackBackground(Tagged<HeapObject> obj, int object_size);
-
   void MarkRootsForTesting();
 
   // Performs incremental marking step for unit tests.
@@ -182,9 +180,6 @@ class V8_EXPORT_PRIVATE IncrementalMarking final {
   std::unique_ptr<IncrementalMarkingJob> incremental_marking_job_;
   Observer new_generation_observer_;
   Observer old_generation_observer_;
-  base::Mutex background_live_bytes_mutex_;
-  std::unordered_map<MutablePage*, intptr_t, base::hash<MutablePage*>>
-      background_live_bytes_;
   std::shared_ptr<::heap::base::IncrementalMarkingSchedule> schedule_;
   std::optional<uint64_t> current_trace_id_;
 

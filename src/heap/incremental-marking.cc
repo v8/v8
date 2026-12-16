@@ -107,14 +107,6 @@ IncrementalMarking::IncrementalMarking(Heap* heap, WeakObjects* weak_objects)
       new_generation_observer_(this, kYoungGenerationAllocationObserverStep),
       old_generation_observer_(this, kOldGenerationAllocationObserverStep) {}
 
-void IncrementalMarking::MarkBlackBackground(Tagged<HeapObject> obj,
-                                             int object_size) {
-  CHECK(marking_state()->TryMark(obj));
-  base::MutexGuard guard(&background_live_bytes_mutex_);
-  background_live_bytes_[MutablePage::FromHeapObject(isolate(), obj)] +=
-      static_cast<intptr_t>(object_size);
-}
-
 bool IncrementalMarking::IsEnabled() const {
   // Incremental marking requires that the attached CppHeap supports
   // conservative stack scanning (to avoid stale markbits in cppgc if we later
@@ -282,31 +274,19 @@ void IncrementalMarking::StartBlackAllocation() {
   DCHECK(!black_allocation_);
   DCHECK(IsMarking());
   black_allocation_ = true;
-  if (v8_flags.black_allocated_pages) {
-    heap()->allocator()->FreeLinearAllocationAreasAndResetFreeLists();
-  } else {
-    heap()->allocator()->MarkLinearAllocationAreasBlack();
-  }
+  heap()->allocator()->FreeLinearAllocationAreasAndResetFreeLists();
   if (isolate()->is_shared_space_isolate()) {
     isolate()->global_safepoint()->IterateSharedSpaceAndClientIsolates(
         [](Isolate* client) {
-          if (v8_flags.black_allocated_pages) {
-            client->heap()->FreeSharedLinearAllocationAreasAndResetFreeLists();
-          } else {
-            client->heap()->MarkSharedLinearAllocationAreasBlack();
-          }
+          client->heap()->FreeSharedLinearAllocationAreasAndResetFreeLists();
         });
   }
   heap()->safepoint()->IterateLocalHeaps([](LocalHeap* local_heap) {
-    if (v8_flags.black_allocated_pages) {
-      // The freelists of the underlying spaces must anyway be empty after the
-      // first call to FreeLinearAllocationAreasAndResetFreeLists(). However,
-      // don't call FreeLinearAllocationAreas(), since it also frees the
-      // shared-space areas.
-      local_heap->FreeLinearAllocationAreasAndResetFreeLists();
-    } else {
-      local_heap->MarkLinearAllocationAreasBlack();
-    }
+    // The freelists of the underlying spaces must anyway be empty after the
+    // first call to FreeLinearAllocationAreasAndResetFreeLists(). However,
+    // don't call FreeLinearAllocationAreas(), since it also frees the
+    // shared-space areas.
+    local_heap->FreeLinearAllocationAreasAndResetFreeLists();
   });
   StartPointerTableBlackAllocation();
   if (v8_flags.trace_incremental_marking) {
@@ -426,15 +406,6 @@ bool IncrementalMarking::Stop() {
   is_compacting_ = false;
   FinishBlackAllocation();
 
-  // Merge live bytes counters of background threads
-  for (const auto& pair : background_live_bytes_) {
-    MutablePage* memory_chunk = pair.first;
-    intptr_t live_bytes = pair.second;
-    if (live_bytes) {
-      memory_chunk->IncrementLiveBytesAtomically(live_bytes);
-    }
-  }
-  background_live_bytes_.clear();
   schedule_.reset();
 
   return true;

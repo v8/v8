@@ -86,13 +86,6 @@ AllocationResult MainAllocator::AllocateRawForceAlignmentForTesting(
              : result;
 }
 
-bool MainAllocator::IsBlackAllocationEnabled() const {
-  // Use the space heap to check whether black allocation is enabled. For shared
-  // space this might be different from the LocalHeap's heap.
-  return identity() != NEW_SPACE && !in_gc() &&
-         space_heap()->incremental_marking()->black_allocation();
-}
-
 void MainAllocator::AddAllocationObserver(AllocationObserver* observer) {
   // Adding an allocation observer may decrease the inline allocation limit, so
   // we check here that we don't have an existing LAB.
@@ -224,25 +217,6 @@ void MainAllocator::MakeLinearAllocationAreaIterable() {
     space_heap()->CreateFillerObjectAt(
         current_top, static_cast<int>(current_limit - current_top),
         GetExecutability(identity()));
-  }
-}
-
-void MainAllocator::MarkLinearAllocationAreaBlack() {
-  DCHECK(IsBlackAllocationEnabled());
-  Address current_top = top();
-  Address current_limit = limit();
-  if (current_top != kNullAddress && current_top != current_limit) {
-    NormalPage::FromAllocationAreaAddress(current_top)
-        ->CreateBlackArea(current_top, current_limit);
-  }
-}
-
-void MainAllocator::UnmarkLinearAllocationArea() {
-  Address current_top = top();
-  Address current_limit = limit();
-  if (current_top != kNullAddress && current_top != current_limit) {
-    NormalPage::FromAllocationAreaAddress(current_top)
-        ->DestroyBlackArea(current_top, current_limit);
   }
 }
 
@@ -596,21 +570,17 @@ bool PagedSpaceAllocatorPolicy::RefillLab(int size_in_bytes,
 
   // If there is not enough memory in the compaction space left, try to steal
   // a page from the corresponding "regular" page space.
-  // Don't do this though when black allocated pages are enabled and incremental
-  // marking is in progress, because otherwise evacuating into a black allocated
-  // page will cause the marker to miss the object.
-  const bool incremental_marking_with_black_allocated_pages_is_running =
-      v8_flags.black_allocated_pages &&
-      space_heap()->incremental_marking()->IsMarking();
-  if (!incremental_marking_with_black_allocated_pages_is_running &&
+  // Don't do this though when incremental marking is in progress, because
+  // otherwise evacuating into a black allocated page will cause the marker to
+  // miss the object.
+  if (!space_heap()->incremental_marking()->IsMarking() &&
       space_->is_compaction_space()) {
     DCHECK_NE(NEW_SPACE, allocator_->identity());
     PagedSpace* main_space = space_heap()->paged_space(allocator_->identity());
     NormalPage* page = main_space->RemovePageSafe(size_in_bytes);
     if (page != nullptr) {
       // Make sure we don't evacuate into a black allocated page.
-      DCHECK_IMPLIES(v8_flags.black_allocated_pages,
-                     !page->is_black_allocated());
+      DCHECK(!page->is_black_allocated());
       space_->AddPage(page);
       if (TryAllocationFromFreeList(static_cast<size_t>(size_in_bytes),
                                     origin)) {
@@ -690,18 +660,6 @@ bool PagedSpaceAllocatorPolicy::ContributeToSweeping(uint32_t max_pages) {
   return true;
 }
 
-void PagedSpaceAllocatorPolicy::SetLinearAllocationArea(Address top,
-                                                        Address limit) {
-  allocator_->ResetLab(top, limit);
-  if (v8_flags.black_allocated_pages) return;
-  if (top != kNullAddress && top != limit) {
-    NormalPage* page = NormalPage::FromAllocationAreaAddress(top);
-    if (allocator_->IsBlackAllocationEnabled()) {
-      page->CreateBlackArea(top, limit);
-    }
-  }
-}
-
 bool PagedSpaceAllocatorPolicy::TryAllocationFromFreeList(
     size_t size_in_bytes, AllocationOrigin origin) {
   PagedSpace::ConcurrentAllocationMutex guard(space_);
@@ -748,7 +706,7 @@ bool PagedSpaceAllocatorPolicy::TryAllocationFromFreeList(
   if (limit != end) {
     space_->Free(limit, end - limit);
   }
-  SetLinearAllocationArea(start, limit);
+  allocator_->ResetLab(start, limit);
   space_->AddRangeToActiveSystemPages(page, start, limit);
 
   return true;
@@ -772,14 +730,6 @@ void PagedSpaceAllocatorPolicy::FreeLinearAllocationAreaUnsynchronized() {
   Address current_limit = allocator_->limit();
 
   allocator_->AdvanceAllocationObservers();
-
-  if (!v8_flags.black_allocated_pages) {
-    if (current_top != current_limit &&
-        allocator_->IsBlackAllocationEnabled()) {
-      NormalPage::FromAddress(current_top)
-          ->DestroyBlackArea(current_top, current_limit);
-    }
-  }
 
   allocator_->ResetLab(kNullAddress, kNullAddress);
   DCHECK_GE(current_limit, current_top);

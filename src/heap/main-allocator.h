@@ -83,8 +83,6 @@ class PagedSpaceAllocatorPolicy final : public AllocatorPolicy {
 
   bool TryExpandAndAllocate(size_t size_in_bytes, AllocationOrigin origin);
 
-  void SetLinearAllocationArea(Address top, Address limit);
-
   void FreeLinearAllocationAreaUnsynchronized();
 
   PagedSpace* const space_;
@@ -177,8 +175,6 @@ class MainAllocator {
 
   V8_EXPORT_PRIVATE void MakeLinearAllocationAreaIterable();
 
-  V8_EXPORT_PRIVATE void MarkLinearAllocationAreaBlack();
-  V8_EXPORT_PRIVATE void UnmarkLinearAllocationArea();
   V8_EXPORT_PRIVATE void FreeLinearAllocationAreaAndResetFreeList();
 
   V8_EXPORT_PRIVATE Address AlignTopForTesting(AllocationAlignment alignment,
@@ -243,8 +239,6 @@ class MainAllocator {
                         AllocationAlignment alignment, AllocationOrigin origin);
 
   void MarkLabStartInitialized();
-
-  bool IsBlackAllocationEnabled() const;
 
   LinearAreaOriginalData& linear_area_original_data() {
     return linear_area_original_data_.value();

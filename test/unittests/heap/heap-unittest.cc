@@ -1016,7 +1016,6 @@ struct CompactionDisabler {
 }  // namespace
 
 TEST_F(HeapTest, BlackAllocatedPages) {
-  if (!v8_flags.black_allocated_pages) return;
   if (!v8_flags.incremental_marking) return;
 
   // Disable compaction to test that the FreeListCategories of black allocated
@@ -3490,7 +3489,7 @@ TEST_F(HeapTest, TransitionArrayShrinksDuringAllocToOnePropertyFound) {
     }
   }
   RunJS("var root = new F;");
-  DirectHandle<JSObject> root = RunJS<JSObject>("root");
+  Handle<JSObject> root = RunJS<JSObject>("root");
 
   // Count number of live transitions before marking.
   int transitions_before =
@@ -3504,7 +3503,12 @@ TEST_F(HeapTest, TransitionArrayShrinksDuringAllocToOnePropertyFound) {
   v8_flags.gc_global.Set(true);
   heap()->set_allocation_timeout(0);
   Object::SetProperty(i_isolate(), root, prop_name, twenty_three).Check();
-  InvokeMajorGC();
+  {
+    // We need to invoke GC without stack, otherwise some objects may not be
+    // reclaimed because of conservative stack scanning.
+    DisableConservativeStackScanningScopeForTesting no_stack_scanning(heap());
+    InvokeMajorGC();
+  }
 
   // Count number of live transitions after marking. Note that one transition
   // is left, because 'o' still holds an instance of one transition target.
@@ -6307,72 +6311,7 @@ TEST_F(HeapTest, Regress631969) {
   InvokeMajorGC();
 }
 
-TEST_F(HeapTest, ContinuousRightTrimFixedArrayInBlackArea) {
-  if (v8_flags.black_allocated_pages) return;
-  if (!v8_flags.incremental_marking) return;
-  ManualGCScope manual_gc_scope(i_isolate());
-  v8::HandleScope scope(v8_isolate());
-  Heap* heap = this->heap();
-  Isolate* isolate = i_isolate();
-  InvokeMajorGC();
-
-  IncrementalMarking* marking = heap->incremental_marking();
-  if (heap->sweeping_in_progress()) {
-    heap->EnsureSweepingCompleted(Heap::SweepingForcedFinalizationMode::kV8Only,
-                                  CompleteSweepingReason::kTesting);
-  }
-  EXPECT_TRUE(marking->IsMarking() || marking->IsStopped());
-  if (marking->IsStopped()) {
-    heap->StartIncrementalMarking(GCFlag::kNoFlags,
-                                  GarbageCollectionReason::kTesting);
-  }
-  EXPECT_TRUE(marking->IsMarking());
-  EXPECT_TRUE(marking->black_allocation());
-
-  // Ensure that we allocate a new page, set up a bump pointer area, and
-  // perform the allocation in a black area.
-  SimulateFullSpace(heap->old_space());
-  isolate->factory()->NewFixedArray(10, AllocationType::kOld);
-
-  // Allocate the fixed array that will be trimmed later.
-  DirectHandle<FixedArray> array =
-      isolate->factory()->NewFixedArray(100, AllocationType::kOld);
-  Address start_address = array->address();
-  Address end_address = start_address + array->Size();
-  NormalPage* page = NormalPage::FromAddress(start_address);
-  NonAtomicMarkingState* marking_state = heap->non_atomic_marking_state();
-  EXPECT_TRUE(marking_state->IsMarked(*array));
-  EXPECT_TRUE(page->marking_bitmap()->AllBitsSetInRange(
-      MarkingBitmap::AddressToIndex(start_address),
-      MarkingBitmap::LimitAddressToIndex(end_address)));
-  EXPECT_TRUE(heap->old_space()->Contains(*array));
-
-  // Trim it once by one word to check that the trimmed area gets unmarked.
-  Address previous = end_address - kTaggedSize;
-  isolate->heap()->RightTrimArray(*array, 99, 100);
-
-  Tagged<HeapObject> filler = HeapObject::FromAddress(previous);
-  EXPECT_TRUE(IsFreeSpaceOrFiller(filler));
-
-  // Trim 10 times by one, two, and three word.
-  for (uint32_t i = 1; i <= 3; i++) {
-    for (int j = 0; j < 10; j++) {
-      previous -= kTaggedSize * i;
-      const uint32_t old_capacity = array->capacity().value();
-      EXPECT_GE(old_capacity, i);
-      const uint32_t new_capacity = old_capacity - i;
-      isolate->heap()->RightTrimArray(*array, new_capacity, old_capacity);
-      filler = HeapObject::FromAddress(previous);
-      EXPECT_TRUE(IsFreeSpaceOrFiller(filler));
-      EXPECT_TRUE(marking_state->IsUnmarked(filler));
-    }
-  }
-
-  InvokeAtomicMajorGC();
-}
-
 TEST_F(HeapTest, RightTrimFixedArrayWithBlackAllocatedPages) {
-  if (!v8_flags.black_allocated_pages) return;
   if (!v8_flags.incremental_marking) return;
   ManualGCScope manual_gc_scope(i_isolate());
   v8::HandleScope scope(v8_isolate());
@@ -6394,7 +6333,7 @@ TEST_F(HeapTest, RightTrimFixedArrayWithBlackAllocatedPages) {
   EXPECT_TRUE(marking->black_allocation());
 
   // Ensure that we allocate a new page, set up a bump pointer area, and
-  // perform the allocation in a black area.
+  // perform the allocation on a black allocated page.
   SimulateFullSpace(heap->old_space());
   isolate->factory()->NewFixedArray(10, AllocationType::kOld);
 

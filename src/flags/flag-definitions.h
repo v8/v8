@@ -3865,15 +3865,6 @@ DEFINE_BOOL(text_is_readable, true,
             "Whether the .text section of binary can be read")
 DEFINE_NEG_NEG_IMPLICATION(text_is_readable, partial_constant_pool)
 
-#ifdef V8_ENABLE_BLACK_ALLOCATED_PAGES
-#define V8_ENABLE_BLACK_ALLOCATED_PAGES_BOOL true
-#else
-#define V8_ENABLE_BLACK_ALLOCATED_PAGES_BOOL false
-#endif
-DEFINE_BOOL_READONLY(
-    black_allocated_pages, V8_ENABLE_BLACK_ALLOCATED_PAGES_BOOL,
-    "allocate non-young objects during incremental marking on separate pages")
-
 DEFINE_BOOL(
     handle_weak_ref_weakly_in_minor_gc, true,
     "Enables weak handling of WeakRef and FinalizationRegistry in minor GCs.")

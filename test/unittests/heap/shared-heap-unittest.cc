@@ -1280,7 +1280,7 @@ TEST_F(SharedHeapTest,
 
 TEST_F(SharedHeapTest,
        SharedUntrustedToSharedTrustedWriteBarrierBlackAllocated) {
-  if (!v8_flags.incremental_marking || !v8_flags.black_allocated_pages) return;
+  if (!v8_flags.incremental_marking) return;
   Isolate* isolate = i_isolate();
   ManualGCScope manual_gc_scope(isolate);
   HandleScope scope(isolate);

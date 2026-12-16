@@ -36,7 +36,7 @@ To avoid long stop-the-world pauses on large heaps, marking is interleaved with 
 ### 1. Incremental Marking (Main Thread)
 * Triggered when old-generation memory usage crosses a dynamic threshold computed by `HeapLimit` / `MemoryReducer`.
 * The main thread performs small marking increments (`IncrementalMarking::AdvanceWithDeadline`) driven by **allocation observers** on `MainAllocator` (proportional to bytes allocated) and task-runner steps.
-* **Black Allocation (`v8_flags.black_allocated_pages`)**: Once incremental marking starts, pages allocated in tenured spaces (`OldSpace`, `CodeSpace`, `TrustedSpace`) are marked with `IsBlackAllocated` so newly allocated objects are born black and do not need individual markbit updates.
+* **Black Allocation**: Once incremental marking starts, pages allocated in tenured spaces (`OldSpace`, `CodeSpace`, `TrustedSpace`) are marked with `IsBlackAllocated` so newly allocated objects are born black and do not need individual markbit updates.
 
 ### 2. Concurrent Marking (Background Worker Threads)
 * `ConcurrentMarking` spawns V8 job tasks that pop grey objects from thread-local segments of `MarkingWorklists` and scan their `BodyDescriptor` fields concurrently while the main thread executes JavaScript.

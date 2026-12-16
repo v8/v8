@@ -315,34 +315,13 @@ void HeapAllocator::VerifyLinearAllocationAreas() const {
 }
 #endif  // DEBUG
 
-void HeapAllocator::MarkLinearAllocationAreasBlack() {
-  DCHECK(!v8_flags.black_allocated_pages);
-  old_space_allocator_->MarkLinearAllocationAreaBlack();
-  trusted_space_allocator_->MarkLinearAllocationAreaBlack();
-  code_space_allocator_->MarkLinearAllocationAreaBlack();
-}
-
-
-void HeapAllocator::MarkSharedLinearAllocationAreasBlack() {
-  DCHECK(!v8_flags.black_allocated_pages);
-  if (shared_space_allocator_) {
-    shared_space_allocator_->MarkLinearAllocationAreaBlack();
-  }
-  if (shared_trusted_space_allocator_) {
-    shared_trusted_space_allocator_->MarkLinearAllocationAreaBlack();
-  }
-}
-
-
 void HeapAllocator::FreeLinearAllocationAreasAndResetFreeLists() {
-  DCHECK(v8_flags.black_allocated_pages);
   old_space_allocator_->FreeLinearAllocationAreaAndResetFreeList();
   trusted_space_allocator_->FreeLinearAllocationAreaAndResetFreeList();
   code_space_allocator_->FreeLinearAllocationAreaAndResetFreeList();
 }
 
 void HeapAllocator::FreeSharedLinearAllocationAreasAndResetFreeLists() {
-  DCHECK(v8_flags.black_allocated_pages);
   if (shared_space_allocator_) {
     shared_space_allocator_->FreeLinearAllocationAreaAndResetFreeList();
   }

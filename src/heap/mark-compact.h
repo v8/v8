@@ -405,7 +405,6 @@ class MarkCompactCollector final {
   // True if we are collecting slots to perform evacuation from evacuation
   // candidates.
   bool compacting_ = false;
-  bool black_allocation_ = false;
   bool have_code_to_deoptimize_ = false;
   bool parallel_marking_ = false;
 

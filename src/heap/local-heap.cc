@@ -475,16 +475,6 @@ void LocalHeap::MakeLinearAllocationAreasIterable() {
   heap_allocator_.MakeLinearAllocationAreasIterable();
 }
 
-void LocalHeap::MarkLinearAllocationAreasBlack() {
-  heap_allocator_.MarkLinearAllocationAreasBlack();
-}
-
-void LocalHeap::MarkSharedLinearAllocationAreasBlack() {
-  if (heap_allocator_.shared_space_allocator()) {
-    heap_allocator_.shared_space_allocator()->MarkLinearAllocationAreaBlack();
-  }
-}
-
 void LocalHeap::FreeLinearAllocationAreasAndResetFreeLists() {
   heap_allocator_.FreeLinearAllocationAreasAndResetFreeLists();
 }

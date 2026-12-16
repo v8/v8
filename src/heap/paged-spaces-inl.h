@@ -94,11 +94,7 @@ bool PagedSpace::Contains(Tagged<Object> o) const {
 
 void PagedSpace::ClearAllocatorState() {
   accounting_stats_.ClearSize();
-  if (v8_flags.black_allocated_pages) {
-    free_list_.ResetForNonBlackAllocatedPages(Isolate::FromHeap(heap()));
-  } else {
-    free_list_.Reset();
-  }
+  free_list_.ResetForNonBlackAllocatedPages(Isolate::FromHeap(heap()));
 }
 
 template <bool during_sweep>

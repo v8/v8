@@ -175,7 +175,6 @@ class V8_EXPORT_PRIVATE FreeList {
   // Returns a page containing an entry for a given type, or nullptr otherwise.
   NormalPage* GetPageForSize(size_t size_in_bytes);
 
-  void Reset();
   void ResetForNonBlackAllocatedPages(const Isolate* isolate);
 
   // Return the number of bytes available on the free list.

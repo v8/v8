@@ -519,9 +519,6 @@ declare_args() {
   # ReadOnlySpace.
   v8_enable_extensible_ro_snapshot = true
 
-  # Black allocate objects on separate pages.
-  v8_enable_black_allocated_pages = true
-
   # Use the experimental TSA-based definition for some builtins.
   v8_enable_experimental_tsa_builtins = false
 
@@ -1739,9 +1736,6 @@ config("features") {
   }
   if (v8_enable_local_off_stack_check) {
     defines += [ "V8_ENABLE_LOCAL_OFF_STACK_CHECK" ]
-  }
-  if (v8_enable_black_allocated_pages) {
-    defines += [ "V8_ENABLE_BLACK_ALLOCATED_PAGES" ]
   }
   if (v8_enable_experimental_tsa_builtins) {
     defines += [ "V8_ENABLE_EXPERIMENTAL_TSA_BUILTINS" ]
