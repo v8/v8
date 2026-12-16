@@ -6484,6 +6484,8 @@ void CodeStubAssembler::FillFixedArrayWithValue(ElementsKind kind,
 
   // Determine the value to initialize the {array} based on the
   // {value_root_index} and the elements {kind}.
+  if (from_index == to_index) return;
+
   if (IsDoubleElementsKind(kind)) {
     if (value_root_index == RootIndex::kTheHoleValue) {
       BuildFastArrayForEach(
@@ -6506,6 +6508,68 @@ void CodeStubAssembler::FillFixedArrayWithValue(ElementsKind kind,
 #endif
     }
   } else {
+#ifdef V8_COMPRESS_POINTERS
+    if (UnalignedStoreSupported(MachineRepresentation::kWord64)) {
+      static_assert(kTaggedSize == kInt32Size);
+      static_assert(kSystemPointerSize == kInt64Size);
+      static_assert(OFFSET_OF_DATA_START(FixedArray) ==
+                    OFFSET_OF_DATA_START(FixedDoubleArray));
+      static_assert(OFFSET_OF_DATA_START(FixedArray) % kInt64Size == 0);
+      constexpr int first_element_offset =
+          OFFSET_OF_DATA_START(FixedArray) - kHeapObjectTag;
+
+#if V8_STATIC_ROOTS_BOOL
+      Tagged_t compressed = StaticReadOnlyRootsPointerTable[static_cast<size_t>(
+          value_root_index)];
+      TNode<Word64T> packed_value = Uint64Constant(
+          (static_cast<uint64_t>(compressed) << 32) | compressed);
+#else
+      TNode<Object> value = LoadRoot(value_root_index);
+      TNode<Uint64T> low = ChangeUint32ToUint64(
+          Unsigned(TruncateIntPtrToInt32(BitcastTaggedToWord(value))));
+      TNode<Word64T> packed_value =
+          Word64Or(Word64Shl(low, Uint64Constant(32)), low);
+#endif  // V8_STATIC_ROOTS_BOOL
+
+      TNode<IntPtrT> start_offset = ElementOffsetFromIndex(from_index, kind, 0);
+      TNode<IntPtrT> end_offset = ElementOffsetFromIndex(to_index, kind, 0);
+
+      intptr_t start_off;
+      intptr_t end_off;
+      if (TryToIntPtrConstant(start_offset, &start_off) &&
+          TryToIntPtrConstant(end_offset, &end_off)) {
+        intptr_t byte_length = end_off - start_off;
+        DCHECK_GE(byte_length, 0);
+        DCHECK_EQ(byte_length % kTaggedSize, 0);
+        if (byte_length <= kElementLoopUnrollThreshold * kTaggedSize) {
+          intptr_t off = first_element_offset + start_off;
+          intptr_t end = first_element_offset + end_off;
+          for (; off + kInt64Size <= end; off += kInt64Size) {
+            StoreNoWriteBarrier(MachineRepresentation::kWord64, array,
+                                IntPtrConstant(off), packed_value);
+          }
+          if (off < end) {
+            StoreNoWriteBarrier(MachineRepresentation::kWord32, array,
+                                IntPtrConstant(off),
+                                TruncateInt64ToInt32(Signed(packed_value)));
+          }
+          return;
+        }
+      }
+
+      // Pack two compressed read-only roots per Word64. A safepoint can occur
+      // between allocation and fill (see
+      // AllocateUninitializedJSArrayWithElements), so {array} may be scanned
+      // concurrently. FillElementBytesForward only emits 8-byte-aligned Word64
+      // stores, which preserves 32-bit slot atomicity.
+      TNode<IntPtrT> dst = IntPtrAdd(
+          BitcastTaggedToWord(array),
+          IntPtrAdd(start_offset, IntPtrConstant(first_element_offset)));
+      TNode<IntPtrT> byte_length = IntPtrSub(end_offset, start_offset);
+      FillElementBytesForward(dst, byte_length, packed_value, kTaggedSize);
+      return;
+    }
+#endif  // V8_COMPRESS_POINTERS
     TNode<Object> value = LoadRoot(value_root_index);
     BuildFastArrayForEach(
         array, kind, from_index, to_index,
@@ -6681,8 +6745,10 @@ void CodeStubAssembler::CopyElementBytesForward(TNode<IntPtrT> dst,
                                                 TNode<IntPtrT> src,
                                                 TNode<IntPtrT> byte_length,
                                                 int element_size) {
-  DCHECK(kInlineShortElementCopies);
+  DCHECK(Is64() && UnalignedLoadSupported(MachineRepresentation::kWord64) &&
+         UnalignedStoreSupported(MachineRepresentation::kWord64));
   DCHECK(element_size == 4 || element_size == 8);
+  CSA_DCHECK(this, IntPtrGreaterThanOrEqual(byte_length, IntPtrConstant(0)));
   TVARIABLE(RawPtrT, var_src, ReinterpretCast<RawPtrT>(src));
   TVARIABLE(RawPtrT, var_dst, ReinterpretCast<RawPtrT>(dst));
   TNode<RawPtrT> end_16 = RawPtrAdd(
@@ -6728,6 +6794,73 @@ void CodeStubAssembler::CopyElementBytesForward(TNode<IntPtrT> dst,
       TNode<Uint32T> v = Load<Uint32T>(var_src.value(), IntPtrConstant(0));
       StoreNoWriteBarrier(MachineRepresentation::kWord32, var_dst.value(),
                           IntPtrConstant(0), v);
+      Goto(&after_4);
+    }
+    BIND(&after_4);
+  }
+}
+
+void CodeStubAssembler::FillElementBytesForward(TNode<IntPtrT> dst,
+                                                TNode<IntPtrT> byte_length,
+                                                TNode<Word64T> packed_value,
+                                                int element_size) {
+  DCHECK(Is64() && UnalignedStoreSupported(MachineRepresentation::kWord64));
+  DCHECK(element_size == 4 || element_size == 8);
+  CSA_DCHECK(this, IntPtrGreaterThanOrEqual(byte_length, IntPtrConstant(0)));
+  TVARIABLE(RawPtrT, var_dst, ReinterpretCast<RawPtrT>(dst));
+  TVARIABLE(IntPtrT, var_byte_length, byte_length);
+  if (element_size == 4) {
+    // Align {dst} to 8 bytes so that all Word64 stores below are aligned.
+    Label aligned(this);
+    GotoIf(WordIsAligned(dst, kInt64Size), &aligned);
+    GotoIf(IntPtrEqual(byte_length, IntPtrConstant(0)), &aligned);
+    StoreNoWriteBarrier(MachineRepresentation::kWord32, var_dst.value(),
+                        IntPtrConstant(0),
+                        TruncateInt64ToInt32(Signed(packed_value)));
+    var_dst = RawPtrAdd(var_dst.value(), IntPtrConstant(4));
+    var_byte_length = IntPtrSub(byte_length, IntPtrConstant(4));
+    Goto(&aligned);
+    BIND(&aligned);
+  }
+  byte_length = var_byte_length.value();
+  TNode<RawPtrT> end_16 = RawPtrAdd(
+      var_dst.value(), Signed(WordAnd(byte_length, IntPtrConstant(~15))));
+
+  Label loop_16(this, {&var_dst});
+  Label after_16(this);
+  Goto(&loop_16);
+  BIND(&loop_16);
+  {
+    GotoIf(UintPtrGreaterThanOrEqual(var_dst.value(), end_16), &after_16);
+    StoreNoWriteBarrier(MachineRepresentation::kWord64, var_dst.value(),
+                        IntPtrConstant(0), packed_value);
+    StoreNoWriteBarrier(MachineRepresentation::kWord64, var_dst.value(),
+                        IntPtrConstant(8), packed_value);
+    var_dst = RawPtrAdd(var_dst.value(), IntPtrConstant(16));
+    Goto(&loop_16);
+  }
+
+  BIND(&after_16);
+  Label after_8(this);
+  GotoIf(WordEqual(WordAnd(byte_length, IntPtrConstant(8)), IntPtrConstant(0)),
+         &after_8);
+  {
+    StoreNoWriteBarrier(MachineRepresentation::kWord64, var_dst.value(),
+                        IntPtrConstant(0), packed_value);
+    var_dst = RawPtrAdd(var_dst.value(), IntPtrConstant(8));
+    Goto(&after_8);
+  }
+  BIND(&after_8);
+
+  if (element_size == 4) {
+    Label after_4(this);
+    GotoIf(
+        WordEqual(WordAnd(byte_length, IntPtrConstant(4)), IntPtrConstant(0)),
+        &after_4);
+    {
+      StoreNoWriteBarrier(MachineRepresentation::kWord32, var_dst.value(),
+                          IntPtrConstant(0),
+                          TruncateInt64ToInt32(Signed(packed_value)));
       Goto(&after_4);
     }
     BIND(&after_4);
@@ -7033,6 +7166,35 @@ void CodeStubAssembler::CopyFixedArrayElements(
     FillFixedArrayWithValue(to_kind, to_array, element_count, capacity,
                             RootIndex::kTheHoleValue);
   }
+
+#ifdef V8_COMPRESS_POINTERS
+  if (!from_double_elements && !to_double_elements && !needs_write_barrier &&
+      convert_holes == HoleConversionMode::kDontConvert &&
+      UnalignedLoadSupported(MachineRepresentation::kWord64) &&
+      UnalignedStoreSupported(MachineRepresentation::kWord64)) {
+    static_assert(kTaggedSize == kInt32Size);
+    static_assert(kSystemPointerSize == kInt64Size);
+    DCHECK_NULL(var_holes_converted);
+    // Copy compressed tagged elements forward using 2x-unrolled Word64
+    // loads/stores (4 elements = 16 bytes per iteration). {to_array} is always
+    // freshly allocated and unpublished on this path (disjoint from
+    // {from_array}).
+    CSA_DCHECK(this,
+               Word32Or(TaggedNotEqual(from_array, to_array),
+                        IntPtrOrSmiEqual(element_count,
+                                         IntPtrOrSmiConstant<TIndex>(0))));
+    TNode<IntPtrT> src = IntPtrAdd(
+        BitcastTaggedToWord(from_array),
+        ElementOffsetFromIndex(first_element, from_kind, first_element_offset));
+    TNode<IntPtrT> dst = IntPtrAdd(BitcastTaggedToWord(to_array),
+                                   IntPtrConstant(first_element_offset));
+    TNode<IntPtrT> byte_length =
+        ElementOffsetFromIndex(element_count, from_kind, 0);
+    CopyElementBytesForward(dst, src, byte_length, kTaggedSize);
+    Comment("] CopyFixedArrayElements");
+    return;
+  }
+#endif  // V8_COMPRESS_POINTERS
 
   TNode<IntPtrT> first_from_element_offset =
       ElementOffsetFromIndex(first_element, from_kind, 0);

@@ -2440,6 +2440,10 @@ class V8_EXPORT_PRIVATE CodeStubAssembler
                                        TNode<Object> originalArray,
                                        TNode<Number> len);
 
+  // Initializes [{from_index}, {to_index}) in {array} with the read-only root
+  // {value_root_index} (the_hole or undefined). Under pointer compression, may
+  // emit Word64 stores; these are 8-byte aligned unless the range is a small
+  // constant, in which case {array} must be freshly allocated / unpublished.
   template <typename TIndex>
   void FillFixedArrayWithValue(ElementsKind kind, TNode<FixedArrayBase> array,
                                TNode<TIndex> from_index, TNode<TIndex> to_index,
@@ -2529,7 +2533,9 @@ class V8_EXPORT_PRIVATE CodeStubAssembler
 
   // Copies |element_count| elements from |from_array| starting from element
   // |first_element| to |to_array| of |capacity| size respecting both array's
-  // elements kinds.
+  // elements kinds. When copying tagged elements without write barriers,
+  // |to_array| must be freshly allocated / unpublished (disjoint from
+  // |from_array|).
   // |convert_holes| tells the function whether to convert holes to undefined.
   // |var_holes_converted| can be used to signify that the conversion happened
   // (i.e. that there were holes). If |convert_holes_to_undefined| is
@@ -2558,6 +2564,12 @@ class V8_EXPORT_PRIVATE CodeStubAssembler
   // The regions may overlap if |dst| is below |src|.
   void CopyElementBytesForward(TNode<IntPtrT> dst, TNode<IntPtrT> src,
                                TNode<IntPtrT> byte_length, int element_size);
+
+  // Fills |byte_length| bytes at |dst| with |packed_value| inline, iterating
+  // forward. |packed_value| must hold two identical 32-bit values when
+  // |element_size| is 4. All Word64 stores are 8-byte aligned.
+  void FillElementBytesForward(TNode<IntPtrT> dst, TNode<IntPtrT> byte_length,
+                               TNode<Word64T> packed_value, int element_size);
 
   // Efficiently copy elements from one array to another. The ElementsKind
   // needs to be the same. Copy from src_elements at
