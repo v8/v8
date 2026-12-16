@@ -1088,11 +1088,6 @@ void Template::SetPrivate(v8::Local<Private> name, v8::Local<Data> value) {
   Set(Local<Name>::Cast(name), value, v8::DontEnum);
 }
 
-void Template::SetPrivate(v8::Local<Private> name, v8::Local<Data> value,
-                          v8::PropertyAttribute attribute) {
-  Set(Local<Name>::Cast(name), value, attribute);
-}
-
 void Template::SetAccessorProperty(v8::Local<v8::Name> name,
                                    v8::Local<FunctionTemplate> getter,
                                    v8::Local<FunctionTemplate> setter,
