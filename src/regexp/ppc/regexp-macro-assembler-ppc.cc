@@ -485,8 +485,7 @@ void RegExpMacroAssemblerPPC::CheckNotCharacterAfterMinusAnd(
 void RegExpMacroAssemblerPPC::CheckCharacterInRange(base::uc16 from,
                                                     base::uc16 to,
                                                     Label* on_in_range) {
-  __ mov(r0, Operand(from));
-  __ sub(r3, current_character(), r0);
+  __ SubS64(r3, current_character(), Operand(from));
   __ CmpU64(r3, Operand(to - from));
   BranchOrBacktrack(le, on_in_range);  // Unsigned lower-or-same condition.
 }
