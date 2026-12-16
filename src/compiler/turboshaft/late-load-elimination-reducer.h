@@ -1222,7 +1222,7 @@ class V8_EXPORT_PRIVATE LateLoadEliminationReducer : public Next {
         return Asm().Load(Asm().MapToNewGraph(load.base()),
                           Asm().MapToNewGraph(load.index()), load.kind,
                           loaded_rep, result_rep, load.offset,
-                          load.element_size_log2);
+                          load.element_size_log2, load.gc_reordering);
       }
     }
     return Next::ReduceInputGraphLoad(ig_index, load);

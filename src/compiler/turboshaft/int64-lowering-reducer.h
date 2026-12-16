@@ -388,7 +388,7 @@ class Int64LoweringReducer : public Next {
   OpIndex REDUCE(Load)(OpIndex base, OptionalOpIndex index, LoadOp::Kind kind,
                        MemoryRepresentation loaded_rep,
                        RegisterRepresentation result_rep, int32_t offset,
-                       uint8_t element_scale) {
+                       uint8_t element_scale, GCReordering gc_reordering) {
     if (kind.is_atomic()) {
       if (loaded_rep == MemoryRepresentation::Int64() ||
           loaded_rep == MemoryRepresentation::Uint64()) {
@@ -401,13 +401,14 @@ class Int64LoweringReducer : public Next {
         }
         // Manually subtract the pointer tag if present.
         offset -= kind.tagged_base;
+        DCHECK_EQ(gc_reordering, GCReordering::kAllowed);
         return __ AtomicWord32PairLoad(base, index, offset);
       }
       if (result_rep == RegisterRepresentation::Word64()) {
-        return __ MakeTuple(
-            __ Load(base, index, kind, loaded_rep,
-                    RegisterRepresentation::Word32(), offset, element_scale),
-            __ Word32Constant(0));
+        return __ MakeTuple(__ Load(base, index, kind, loaded_rep,
+                                    RegisterRepresentation::Word32(), offset,
+                                    element_scale, gc_reordering),
+                            __ Word32Constant(0));
       }
     }
     if (loaded_rep == MemoryRepresentation::Int64() ||
@@ -417,13 +418,13 @@ class Int64LoweringReducer : public Next {
       return __ MakeTuple(
           Next::ReduceLoad(base, index, kind, MemoryRepresentation::Int32(),
                            RegisterRepresentation::Word32(), offset,
-                           element_scale),
+                           element_scale, gc_reordering),
           Next::ReduceLoad(base, index, kind, MemoryRepresentation::Int32(),
                            RegisterRepresentation::Word32(), high_offset,
-                           element_scale));
+                           element_scale, gc_reordering));
     }
     return Next::ReduceLoad(base, index, kind, loaded_rep, result_rep, offset,
-                            element_scale);
+                            element_scale, gc_reordering);
   }
 
   V<None> REDUCE(Store)(OpIndex base, OptionalOpIndex index, OpIndex value,

@@ -30,9 +30,9 @@ class StoreLoadVerificationReducer : public Next {
   V<Any> REDUCE(Load)(OpIndex base, OptionalOpIndex index, LoadOp::Kind kind,
                       MemoryRepresentation loaded_rep,
                       RegisterRepresentation result_rep, int32_t offset,
-                      uint8_t element_size_log2) {
+                      uint8_t element_size_log2, GCReordering gc_reordering) {
     V<Any> loaded = Next::ReduceLoad(base, index, kind, loaded_rep, result_rep,
-                                     offset, element_size_log2);
+                                     offset, element_size_log2, gc_reordering);
 
     if (v8_flags.turboshaft_verify_load_store_taggedness) {
       AbortIfWrongRepresentation(loaded, loaded_rep, "load");

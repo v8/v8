@@ -715,7 +715,8 @@ void WasmWrapperTSGraphBuilder<Assembler>::BuildWasmStackEntryWrapper() {
         type.is_ref()
             ? MemoryRepresentation::AnyUncompressedTagged()
             : MemoryRepresentation::FromMachineType(type.machine_type());
-    args[index + 1] = __ LoadOffHeap(arg_buffer, offset, rep);
+    args[index + 1] =
+        __ LoadOffHeap(arg_buffer, offset, rep, GCReordering::kDisallowed);
   });
 
   base::Vector<OpIndex> returns =
@@ -735,7 +736,8 @@ void WasmWrapperTSGraphBuilder<Assembler>::BuildWasmStackEntryWrapper() {
         type.is_ref()
             ? MemoryRepresentation::AnyUncompressedTagged()
             : MemoryRepresentation::FromMachineType(type.machine_type());
-    __ StoreOffHeap(result_buffer, returns[index], rep, offset);
+    __ StoreOffHeap(result_buffer, returns[index], rep, offset,
+                    GCReordering::kDisallowed);
   });
 
   CallBuiltin<WasmFXReturnDescriptor>(Builtin::kWasmFXReturn,

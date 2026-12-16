@@ -3005,33 +3005,40 @@ class AssemblerOpInterface : public Next {
   OpIndex Load(OpIndex base, OptionalOpIndex index, LoadOp::Kind kind,
                MemoryRepresentation loaded_rep,
                RegisterRepresentation result_rep, int32_t offset = 0,
-               uint8_t element_size_log2 = 0) {
+               uint8_t element_size_log2 = 0,
+               GCReordering gc_reordering = GCReordering::kAllowed) {
     return ReduceIfReachableLoad(base, index, kind, loaded_rep, result_rep,
-                                 offset, element_size_log2);
+                                 offset, element_size_log2, gc_reordering);
   }
 
   OpIndex Load(OpIndex base, OptionalOpIndex index, LoadOp::Kind kind,
                MemoryRepresentation loaded_rep, int32_t offset = 0,
-               uint8_t element_size_log2 = 0) {
+               uint8_t element_size_log2 = 0,
+               GCReordering gc_reordering = GCReordering::kAllowed) {
     return Load(base, index, kind, loaded_rep,
                 loaded_rep.ToRegisterRepresentation(), offset,
-                element_size_log2);
+                element_size_log2, gc_reordering);
   }
   OpIndex Load(OpIndex base, LoadOp::Kind kind, MemoryRepresentation loaded_rep,
-               int32_t offset = 0) {
-    return Load(base, OpIndex::Invalid(), kind, loaded_rep, offset);
+               int32_t offset = 0,
+               GCReordering gc_reordering = GCReordering::kAllowed) {
+    return Load(base, OpIndex::Invalid(), kind, loaded_rep, offset, 0,
+                gc_reordering);
   }
-  OpIndex LoadOffHeap(OpIndex address, MemoryRepresentation rep) {
-    return LoadOffHeap(address, 0, rep);
+  OpIndex LoadOffHeap(OpIndex address, MemoryRepresentation rep,
+                      GCReordering gc_reordering = GCReordering::kAllowed) {
+    return LoadOffHeap(address, 0, rep, gc_reordering);
   }
-  OpIndex LoadOffHeap(OpIndex address, int32_t offset,
-                      MemoryRepresentation rep) {
-    return Load(address, LoadOp::Kind::RawAligned(), rep, offset);
+  OpIndex LoadOffHeap(OpIndex address, int32_t offset, MemoryRepresentation rep,
+                      GCReordering gc_reordering = GCReordering::kAllowed) {
+    return Load(address, LoadOp::Kind::RawAligned(), rep, offset,
+                gc_reordering);
   }
   OpIndex LoadOffHeap(OpIndex address, OptionalOpIndex index, int32_t offset,
-                      MemoryRepresentation rep) {
+                      MemoryRepresentation rep,
+                      GCReordering gc_reordering = GCReordering::kAllowed) {
     return Load(address, index, LoadOp::Kind::RawAligned(), rep, offset,
-                rep.SizeInBytesLog2());
+                rep.SizeInBytesLog2(), gc_reordering);
   }
 
   // Loads the value stored in the given IsolateData field (as opposed to
@@ -3235,14 +3242,18 @@ class AssemblerOpInterface : public Next {
   }
 
   void StoreOffHeap(OpIndex address, OpIndex value, MemoryRepresentation rep,
-                    int32_t offset = 0) {
+                    int32_t offset = 0,
+                    GCReordering gc_reordering = GCReordering::kAllowed) {
     Store(address, value, StoreOp::Kind::RawAligned(), rep,
-          WriteBarrierKind::kNoWriteBarrier, offset);
+          WriteBarrierKind::kNoWriteBarrier, offset,
+          gc_reordering == GCReordering::kDisallowed);
   }
   void StoreOffHeap(OpIndex address, OptionalOpIndex index, OpIndex value,
-                    MemoryRepresentation rep, int32_t offset) {
+                    MemoryRepresentation rep, int32_t offset,
+                    GCReordering gc_reordering = GCReordering::kAllowed) {
     Store(address, index, value, StoreOp::Kind::RawAligned(), rep,
-          WriteBarrierKind::kNoWriteBarrier, offset, rep.SizeInBytesLog2());
+          WriteBarrierKind::kNoWriteBarrier, offset, rep.SizeInBytesLog2(),
+          gc_reordering == GCReordering::kDisallowed);
   }
 
   template <typename Rep = Any>

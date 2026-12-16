@@ -557,7 +557,8 @@ void WasmShuffleAnalyzer::ProcessReplaceLane(
         ElementSizeInBytes(Simd128ReplaceLaneOp::element_rep(replace_op.kind));
     if (load->saturated_use_count.Is(1) &&
         load->loaded_rep.SizeInBytes() == replace_bytes &&
-        !load->kind.tagged_base && !load->kind.is_atomic()) {
+        !load->kind.tagged_base && !load->kind.is_atomic() &&
+        load->gc_reordering == GCReordering::kAllowed) {
       AddLoadLaneCandidate(load, replace_op);
     }
   }
@@ -758,7 +759,9 @@ bool WasmShuffleAnalyzer::CouldLoadPair(const LoadOp& load0,
   DCHECK_NE(load0, load1);
   // Before adding a candidate, ensure that the loads can be scheduled together
   // and that the accesses are consecutive.
-  if (load0.kind != load1.kind) {
+  if (load0.kind != load1.kind ||
+      load0.gc_reordering == GCReordering::kDisallowed ||
+      load1.gc_reordering == GCReordering::kDisallowed) {
     return false;
   }
 

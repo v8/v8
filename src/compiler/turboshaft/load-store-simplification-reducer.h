@@ -70,11 +70,11 @@ class LoadStoreSimplificationReducer : public Next,
   OpIndex REDUCE(Load)(OpIndex base, OptionalOpIndex index, LoadOp::Kind kind,
                        MemoryRepresentation loaded_rep,
                        RegisterRepresentation result_rep, int32_t offset,
-                       uint8_t element_size_log2) {
+                       uint8_t element_size_log2, GCReordering gc_reordering) {
     SimplifyLoadStore(base, index, kind, offset, element_size_log2,
                       loaded_rep.SizeInBytesLog2(), !kind.tagged_base);
     return Next::ReduceLoad(base, index, kind, loaded_rep, result_rep, offset,
-                            element_size_log2);
+                            element_size_log2, gc_reordering);
   }
 
   OpIndex REDUCE(Store)(OpIndex base, OptionalOpIndex index, OpIndex value,

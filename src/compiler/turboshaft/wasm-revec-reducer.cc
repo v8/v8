@@ -230,7 +230,11 @@ class StoreLoadInfo {
     if constexpr (std::is_same_v<Op, StoreOp>) {
       // TODO(v8:12716) If one store has a full write barrier and the other has
       // no write barrier, consider combining them with a full write barrier.
-      if (op_->write_barrier != rhs.op_->write_barrier) return {};
+      if (op_->write_barrier != rhs.op_->write_barrier ||
+          op_->maybe_initializing_or_transitioning !=
+              rhs.op_->maybe_initializing_or_transitioning) {
+        return {};
+      }
     }
 
     return OffsetDiff(offset_, rhs.offset_);
@@ -1207,8 +1211,11 @@ PackNode* SLPTree::BuildTreeRec(const NodeGroup& node_group,
       const LoadOp& load0 = op0.Cast<LoadOp>();
       const LoadOp& load1 = op1.Cast<LoadOp>();
       if (load0.loaded_rep != MemoryRepresentation::Simd128() ||
-          load1.loaded_rep != MemoryRepresentation::Simd128()) {
-        TRACE("Failed due to non-simd load representation!\n");
+          load1.loaded_rep != MemoryRepresentation::Simd128() ||
+          load0.gc_reordering != load1.gc_reordering) {
+        TRACE(
+            "Failed due to non-simd load representation or mismatched "
+            "gc_reordering!\n");
         return nullptr;
       }
       StoreLoadInfo<LoadOp> info0(&graph_, &load0);
@@ -1454,6 +1461,13 @@ PackNode* SLPTree::BuildTreeRec(const NodeGroup& node_group,
           if (SimdShuffle::TryMatchSplat<4>(shuffle0, &index) &&
               graph_.Get(op0.input(index >> 2)).opcode == Opcode::kLoad) {
             OpIndex load_index = op0.input(index >> 2);
+            if (graph_.Get(load_index).Cast<LoadOp>().gc_reordering ==
+                GCReordering::kDisallowed) {
+              TRACE(
+                  "Load with GCReordering::kDisallowed cannot be lowered to "
+                  "k32Splat\n");
+              return nullptr;
+            }
             // The vector load-transform is emitted when the reducer visits
             // the load itself (see WasmRevecReducer::REDUCE_INPUT_GRAPH
             // (Load)), not when it visits the shuffle, so it can never be
@@ -1478,6 +1492,13 @@ PackNode* SLPTree::BuildTreeRec(const NodeGroup& node_group,
                      graph_.Get(op0.input(index >> 1)).opcode ==
                          Opcode::kLoad) {
             OpIndex load_index = op0.input(index >> 1);
+            if (graph_.Get(load_index).Cast<LoadOp>().gc_reordering ==
+                GCReordering::kDisallowed) {
+              TRACE(
+                  "Load with GCReordering::kDisallowed cannot be lowered to "
+                  "k64Splat\n");
+              return nullptr;
+            }
             // The vector load-transform is emitted when the reducer visits
             // the load itself (see WasmRevecReducer::REDUCE_INPUT_GRAPH
             // (Load)), not when it visits the shuffle, so it can never be

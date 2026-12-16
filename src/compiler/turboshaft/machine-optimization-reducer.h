@@ -2317,10 +2317,10 @@ class MachineOptimizationReducer : public Next {
   OpIndex REDUCE(Load)(OpIndex base_idx, OptionalOpIndex index,
                        LoadOp::Kind kind, MemoryRepresentation loaded_rep,
                        RegisterRepresentation result_rep, int32_t offset,
-                       uint8_t element_scale) {
+                       uint8_t element_scale, GCReordering gc_reordering) {
     LABEL_BLOCK(no_change) {
       return Next::ReduceLoad(base_idx, index, kind, loaded_rep, result_rep,
-                              offset, element_scale);
+                              offset, element_scale, gc_reordering);
     }
     if (ShouldSkipOptimizationStep()) goto no_change;
 #if V8_TARGET_ARCH_32_BIT
@@ -2411,11 +2411,11 @@ class MachineOptimizationReducer : public Next {
       // We go through the Load stack again, which might merge {index} into
       // {offset}, or just do other optimizations on this Load.
       return __ Load(base_idx, index, kind, loaded_rep, result_rep, offset,
-                     element_scale);
+                     element_scale, gc_reordering);
     }
 
     return Next::ReduceLoad(base_idx, index, kind, loaded_rep, result_rep,
-                            offset, element_scale);
+                            offset, element_scale, gc_reordering);
   }
 
 #if V8_ENABLE_WEBASSEMBLY
