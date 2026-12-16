@@ -1138,9 +1138,17 @@ void LiftoffAssembler::AtomicCompareExchange(
   if (offset_reg != no_reg) pinned.set(offset_reg);
   Register expected_reg = expected.gp();
   Register temp0 = pinned.set(GetUnusedRegister(kGpReg, pinned)).gp();
-  Register temp1 = pinned.set(GetUnusedRegister(kGpReg, pinned)).gp();
+  Register temp1 = no_reg;
   Register temp2 = pinned.set(GetUnusedRegister(kGpReg, pinned)).gp();
-  Register temp3 = pinned.set(GetUnusedRegister(kGpReg, pinned)).gp();
+  Register temp3 = no_reg;
+  if (type.value() != StoreType::kI64Store) {
+    // Everyone but I64Store needs |temp1|.
+    temp1 = pinned.set(GetUnusedRegister(kGpReg, pinned)).gp();
+    if (type.value() != StoreType::kI32Store) {
+      // Everyone but I{64,32}Store needs |temp3|.
+      temp3 = pinned.set(GetUnusedRegister(kGpReg, pinned)).gp();
+    }
+  }
   MemOperand dst_op =
       liftoff::GetMemOp(this, dst_addr, offset_reg, offset_imm, i64_offset);
   Daddu(temp0, dst_op.rm(), dst_op.offset());
