@@ -4264,7 +4264,10 @@ class TurboshaftGraphBuildingInterface
     for (size_t i = 0; i < handlers.size(); ++i) {
       DCHECK_LT(handlers[i].tag.index, decoder->module_->tags.size());
       asm_handlers[i].tag_and_kind.encode(
-          handlers[i].kind == wasm::SwitchKind::kSwitch, handlers[i].tag.index);
+          handlers[i].kind, handlers[i].tag.index,
+          handlers[i].tag.index < decoder->module_->num_imported_tags
+              ? wasm::EffectHandlerTagIndex::TagOrigin::kImported
+              : wasm::EffectHandlerTagIndex::TagOrigin::kDefined);
       asm_handlers[i].block = __ NewBlock();
       if (handlers[i].kind == kOnSuspend) {
         // For each handler, save the signature index of the suspended

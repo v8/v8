@@ -11,6 +11,7 @@
 
 #if V8_ENABLE_WEBASSEMBLY
 #include "src/wasm/value-type.h"
+#include "src/wasm/wasm-constants.h"
 #include "src/wasm/wasm-limits.h"
 #endif  // V8_ENABLE_WEBASSEMBLY
 
@@ -19,19 +20,30 @@ namespace internal {
 namespace wasm {
 
 struct EffectHandlerTagIndex {
+  enum class TagOrigin : uint8_t { kDefined, kImported };
+
   using IsSwitchField = base::BitField<bool, 0, 1>;
   using IsLastField = IsSwitchField::Next<bool, 1>;
-  using IndexField = IsLastField::Next<uint32_t, 30>;
+  // True iff tag_index < module->num_imported_tags; optimization hint so
+  // same-instance handler scans can skip non-matching defined tags without
+  // loading tags_table (not a security boundary).
+  using IsImportedField = IsLastField::Next<bool, 1>;
+  using IndexField = IsImportedField::Next<uint32_t, 29>;
   uint32_t tag_and_kind;
 
   bool is_switch() const { return IsSwitchField::decode(tag_and_kind); }
   bool is_last() const { return IsLastField::decode(tag_and_kind); }
+  bool is_imported() const { return IsImportedField::decode(tag_and_kind); }
   uint32_t index() const { return IndexField::decode(tag_and_kind); }
 
-  void encode(bool is_switch, uint32_t tag_index) {
-    tag_and_kind =
-        IsSwitchField::encode(is_switch) | IndexField::encode(tag_index);
+#if V8_ENABLE_WEBASSEMBLY
+  void encode(SwitchKind kind, uint32_t tag_index, TagOrigin origin) {
+    tag_and_kind = IsSwitchField::encode(kind == SwitchKind::kSwitch) |
+                   IsLastField::encode(false) |
+                   IsImportedField::encode(origin == TagOrigin::kImported) |
+                   IndexField::encode(tag_index);
   }
+#endif  // V8_ENABLE_WEBASSEMBLY
 
   void set_is_last(bool is_last) {
     tag_and_kind = IsLastField::update(tag_and_kind, is_last);

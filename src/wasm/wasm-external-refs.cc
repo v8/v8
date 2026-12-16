@@ -1137,10 +1137,57 @@ struct HandlerStackResult {
   CanonicalTypeIndex cont_sig = CanonicalTypeIndex::Invalid();
 };
 
-HandlerStackResult find_wasmfx_handler_stack(wasm::StackMemory* from,
-                                             Address caller_exit_fp,
-                                             uintptr_t tag_index,
-                                             bool is_switch) {
+V8_INLINE void SetHandlerJumpBuffer(wasm::StackMemory* to, Address top_fp,
+                                    Address target_fp,
+                                    bool is_direct_wasm_frame,
+                                    const wasm::EffectHandlerEntry* e,
+                                    wasm::SwitchKind kind) {
+  DCHECK_EQ(e->tag_and_kind.is_switch(), kind == wasm::SwitchKind::kSwitch);
+  DCHECK_EQ(is_direct_wasm_frame, top_fp == target_fp);
+  if (kind != wasm::SwitchKind::kSwitch) {
+    // {target_pc} is the return address of the resume* site that owns {e}
+    // (authenticated by ReadPC under CFI for out-of-line WASM_STACK_EXIT
+    // frames); {handler_delta} is compile-time metadata relative to exactly
+    // that address (pc_offset_for_safepoint()).
+    if (is_direct_wasm_frame) {
+      Address target_pc = to->jmpbuf()->pc;
+#ifdef DEBUG
+      VerifyEffectHandlerSlice(target_pc, e);
+#endif
+      to->jmpbuf()->pc = target_pc + static_cast<intptr_t>(e->handler_delta);
+    } else {
+      Address target_pc = StackFrame::ReadPC(reinterpret_cast<Address*>(
+          top_fp + CommonFrameConstants::kCallerPCOffset));
+#ifdef DEBUG
+      VerifyEffectHandlerSlice(target_pc, e);
+#endif
+      Address target_sp = top_fp + CommonFrameConstants::kCallerSPOffset;
+      to->jmpbuf()->pc = target_pc + static_cast<intptr_t>(e->handler_delta);
+      to->jmpbuf()->sp = target_sp;
+      to->jmpbuf()->fp = target_fp;
+    }
+  } else {
+    DCHECK(!e->cont_sig.valid());
+#ifdef DEBUG
+    Address target_pc =
+        is_direct_wasm_frame
+            ? to->jmpbuf()->pc
+            : StackFrame::ReadPC(reinterpret_cast<Address*>(
+                  top_fp + CommonFrameConstants::kCallerPCOffset));
+    VerifyEffectHandlerSlice(target_pc, e);
+#endif
+  }
+}
+
+// Cold out-of-line slow path for multi-stack walks, cross-instance matches,
+// aliased imported tags, out-of-line resume_throw* frames on x64, and JSPI /
+// 0-handler frames. Marked V8_PRESERVE_MOST so {find_wasmfx_handler_stack}
+// (and its inlined callers) avoids spilling caller-saved registers when
+// delegating here.
+V8_NOINLINE V8_PRESERVE_MOST HandlerStackResult
+FindWasmFXHandlerStackSlow(wasm::StackMemory* from, Address caller_exit_fp,
+                           uintptr_t tag_index, wasm::SwitchKind kind) {
+  const bool is_switch = kind == wasm::SwitchKind::kSwitch;
   Address caller_fp = base::Memory<Address>(
       caller_exit_fp + CommonFrameConstants::kCallerFPOffset);
   DCHECK_EQ(StackFrame::MarkerToType(base::Memory<intptr_t>(
@@ -1216,10 +1263,23 @@ HandlerStackResult find_wasmfx_handler_stack(wasm::StackMemory* from,
         is_last = e->tag_and_kind.is_last();
         if (e->tag_and_kind.is_switch() != is_switch) continue;
         const uint32_t entry_tag_index = e->tag_and_kind.index();
+        DCHECK_EQ(
+            e->tag_and_kind.is_imported(),
+            entry_tag_index < target_trusted_data->module()->num_imported_tags);
         if (same_instance && entry_tag_index == tag_index) {
           // Fast path: same instance and same tag index trivially imply both
           // identical tag identity and identical canonical tag signature.
         } else {
+          // Optimization, not a security check. In an uncorrupted heap a
+          // module-defined tag owns a fresh WasmExceptionTag
+          // (InstanceBuilder::InitializeTags) and differs from every other slot
+          // of the same tags_table, so a differing index cannot match. Even if
+          // in-sandbox corruption aliases an imported tag with a defined tag
+          // via WasmTagObject::tag_ or corrupted tags_table entries, skipping a
+          // defined-tag entry remains sandbox-safe (at worst continuing to an
+          // outer checked handler or trapping). Entries are only selected on
+          // the same-instance/same-index path or after the SBXCHECK below.
+          if (same_instance && !e->tag_and_kind.is_imported()) continue;
           if (!wanted_tag.has_value()) {
             wanted_tag = caller_trusted_data->tags_table()->get(
                 static_cast<uint32_t>(tag_index));
@@ -1242,41 +1302,8 @@ HandlerStackResult find_wasmfx_handler_stack(wasm::StackMemory* from,
                       target_module->canonical_sig_id(
                           target_module->tags[entry_tag_index].sig_index));
         }
-        if (!is_switch) {
-          // {target_pc} is the return address of the resume* site that owns {e}
-          // (authenticated by ReadPC under CFI for out-of-line WASM_STACK_EXIT
-          // frames); {handler_delta} is compile-time metadata relative to
-          // exactly that address (pc_offset_for_safepoint()).
-          if (is_direct_wasm_frame) {
-            Address target_pc = to->jmpbuf()->pc;
-#ifdef DEBUG
-            VerifyEffectHandlerSlice(target_pc, e);
-#endif
-            to->jmpbuf()->pc =
-                target_pc + static_cast<intptr_t>(e->handler_delta);
-          } else {
-            Address target_pc = StackFrame::ReadPC(reinterpret_cast<Address*>(
-                top_fp + CommonFrameConstants::kCallerPCOffset));
-#ifdef DEBUG
-            VerifyEffectHandlerSlice(target_pc, e);
-#endif
-            Address target_sp = top_fp + CommonFrameConstants::kCallerSPOffset;
-            to->jmpbuf()->pc =
-                target_pc + static_cast<intptr_t>(e->handler_delta);
-            to->jmpbuf()->sp = target_sp;
-            to->jmpbuf()->fp = target_fp;
-          }
-        } else {
-          DCHECK(!e->cont_sig.valid());
-#ifdef DEBUG
-          Address target_pc =
-              is_direct_wasm_frame
-                  ? to->jmpbuf()->pc
-                  : StackFrame::ReadPC(reinterpret_cast<Address*>(
-                        top_fp + CommonFrameConstants::kCallerPCOffset));
-          VerifyEffectHandlerSlice(target_pc, e);
-#endif
-        }
+        SetHandlerJumpBuffer(to, top_fp, target_fp, is_direct_wasm_frame, e,
+                             kind);
         return {to, child, e->cont_sig};
       }
     }
@@ -1289,6 +1316,129 @@ HandlerStackResult find_wasmfx_handler_stack(wasm::StackMemory* from,
   }
   return {};
 }
+
+// Inline fast path for direct-parent, same-instance effect handler lookup.
+// Avoids loading tags_table, WasmModule, or canonical_sig_id when the tag
+// index and kind match directly, and scans past non-matching defined-tag
+// entries (falling back to {FindWasmFXHandlerStackSlow} on kind-matching
+// imported tags, slice end, cross-instance calls, or multi-stack walks). See
+// docs/wasm/stack-switching.md for the sandbox invariants.
+V8_INLINE bool TryFindWasmFXHandlerStackFast(wasm::StackMemory* from,
+                                             Address caller_exit_fp,
+                                             uintptr_t tag_index,
+                                             wasm::SwitchKind kind,
+                                             HandlerStackResult* out) {
+  DCHECK_LT(tag_index, wasm::kV8MaxWasmImports + wasm::kV8MaxWasmTags);
+  // {suspend} and {switch} trap inline on the central stack, so {from} is
+  // always a secondary stack with a non-null parent.
+  wasm::StackMemory* to = from->jmpbuf()->parent;
+  const wasm::EffectHandlerEntry* entry = to->effect_handlers();
+  if (V8_UNLIKELY(entry == nullptr)) {
+    return false;
+  }
+  DCHECK_EQ(to->jmpbuf()->state, wasm::JumpBuffer::Inactive);
+  Address top_fp = to->jmpbuf()->fp;
+#if V8_TARGET_ARCH_X64
+  // On x64, WasmFXResume is inlined directly into its WASM frame; rare
+  // out-of-line resume_throw* frames (WASM_STACK_EXIT) fall back to slow path.
+  constexpr bool kDirectWasmFrame = true;
+  intptr_t top_marker = base::Memory<intptr_t>(
+      top_fp + CommonFrameConstants::kContextOrFrameTypeOffset);
+  if (V8_UNLIKELY(top_marker != StackFrame::TypeToMarker(StackFrame::WASM))) {
+    return false;
+  }
+  Address target_fp = top_fp;
+#else
+  // On other architectures, Invariant 1 guarantees a non-null slice implies a
+  // WASM_STACK_EXIT top frame whose caller is WASM.
+  constexpr bool kDirectWasmFrame = false;
+  DCHECK_EQ(base::Memory<intptr_t>(
+                top_fp + CommonFrameConstants::kContextOrFrameTypeOffset),
+            StackFrame::TypeToMarker(StackFrame::WASM_STACK_EXIT));
+  Address target_fp =
+      base::Memory<Address>(top_fp + CommonFrameConstants::kCallerFPOffset);
+  DCHECK_EQ(base::Memory<intptr_t>(
+                target_fp + CommonFrameConstants::kContextOrFrameTypeOffset),
+            StackFrame::TypeToMarker(StackFrame::WASM));
+#endif
+  Address caller_fp = base::Memory<Address>(
+      caller_exit_fp + CommonFrameConstants::kCallerFPOffset);
+  DCHECK_EQ(base::Memory<intptr_t>(
+                caller_fp + CommonFrameConstants::kContextOrFrameTypeOffset),
+            StackFrame::TypeToMarker(StackFrame::WASM));
+  // Both slots hold full pointers to trusted-space WasmTrustedInstanceData
+  // read from WASM frames on the machine stack (nothing here can allocate).
+  // Equal pointers mean both frames share one tags_table and {entry} was
+  // compiled for that instance's module.
+  Address caller_instance_raw = base::Memory<Address>(
+      caller_fp + WasmFrameConstants::kWasmInstanceDataOffset);
+  Address target_instance_raw = base::Memory<Address>(
+      target_fp + WasmFrameConstants::kWasmInstanceDataOffset);
+  if (V8_UNLIKELY(caller_instance_raw != target_instance_raw)) {
+    return false;
+  }
+  // Pairs with TSAN_RELEASE(this) in NativeModule::PublishCodeLocked.
+  TSAN_ACQUIRE(
+      TrustedCast<WasmTrustedInstanceData>(Tagged<Object>(caller_instance_raw))
+          ->native_module());
+#ifdef DEBUG
+  Tagged<WasmTrustedInstanceData> trusted_data =
+      TrustedCast<WasmTrustedInstanceData>(Tagged<Object>(caller_instance_raw));
+  DCHECK_LT(tag_index, trusted_data->module()->tags.size());
+#endif
+  const bool is_switch = kind == wasm::SwitchKind::kSwitch;
+  constexpr uint32_t kKindAndIndexMask =
+      wasm::EffectHandlerTagIndex::IsSwitchField::kMask |
+      wasm::EffectHandlerTagIndex::IndexField::kMask;
+  const uint32_t expected_tag_and_kind =
+      wasm::EffectHandlerTagIndex::IsSwitchField::encode(is_switch) |
+      wasm::EffectHandlerTagIndex::IndexField::encode_unchecked(
+          static_cast<uint32_t>(tag_index));
+  for (const wasm::EffectHandlerEntry* e = entry;; ++e) {
+    DCHECK_EQ(
+        e->tag_and_kind.is_imported(),
+        e->tag_and_kind.index() < trusted_data->module()->num_imported_tags);
+    if ((e->tag_and_kind.raw_value() & kKindAndIndexMask) ==
+        expected_tag_and_kind) {
+      // Same instance + same tag index guarantees both tag identity and
+      // canonical tag signature equality tautologically, so no tags_table,
+      // WasmModule, or canonical_sig_id loads are needed.
+      SetHandlerJumpBuffer(to, top_fp, target_fp, kDirectWasmFrame, e, kind);
+      *out = {to, from, e->cont_sig};
+      return true;
+    }
+    // Stop at the end of the slice or any imported tag of the requested kind
+    // with a different index (which might alias {tag_index} and must be checked
+    // via tags_table in the slow path; a different-kind entry can never match
+    // regardless of tag aliasing). Skipping non-matching defined tags is an
+    // optimization (fresh WasmExceptionTag in InstanceBuilder::InitializeTags)
+    // that remains sandbox-safe even under in-sandbox tag aliasing: it can only
+    // miss a handler (outer checked handler or trap), never select a mistyped
+    // one.
+    constexpr uint32_t kStopFastScanMask =
+        wasm::EffectHandlerTagIndex::IsLastField::kMask |
+        wasm::EffectHandlerTagIndex::IsImportedField::kMask;
+    if (V8_UNLIKELY((e->tag_and_kind.raw_value() & kStopFastScanMask) != 0)) {
+      if (e->tag_and_kind.is_last() ||
+          e->tag_and_kind.is_switch() == is_switch) {
+        return false;
+      }
+    }
+  }
+}
+
+V8_INLINE bool find_wasmfx_handler_stack(wasm::StackMemory* from,
+                                         Address caller_exit_fp,
+                                         uintptr_t tag_index,
+                                         wasm::SwitchKind kind,
+                                         HandlerStackResult* out) {
+  if (V8_LIKELY(TryFindWasmFXHandlerStackFast(from, caller_exit_fp, tag_index,
+                                              kind, out))) {
+    return true;
+  }
+  *out = FindWasmFXHandlerStackSlow(from, caller_exit_fp, tag_index, kind);
+  return out->handler != nullptr;
+}
 }  // namespace
 
 Address suspend_wasmfx_stack(Isolate* isolate, Address sp, Address fp,
@@ -1300,10 +1450,12 @@ Address suspend_wasmfx_stack(Isolate* isolate, Address sp, Address fp,
   // The {stack_obj} field was already initialized by the generated code.
   DCHECK(!from->stack_obj().is_null());
   DCHECK_EQ(cont->stack_obj(), from->stack_obj());
-  HandlerStackResult result =
-      find_wasmfx_handler_stack(from, fp, tag_index, false);
+  HandlerStackResult result;
+  if (V8_UNLIKELY(!find_wasmfx_handler_stack(
+          from, fp, tag_index, wasm::SwitchKind::kOnSuspend, &result))) {
+    return kNullAddress;
+  }
   wasm::StackMemory* to = result.handler;
-  if (to == nullptr) return kNullAddress;
 
   DCHECK(from->Contains(arg_buffer));
   DCHECK_EQ(from->num_bound_args(), 0);
@@ -1331,10 +1483,12 @@ Address switch_wasmfx_stack(Isolate* isolate, Address sp, Address fp,
   // The {stack_obj} field was already initialized by the generated code.
   DCHECK(!from->stack_obj().is_null());
   DCHECK_EQ(cont->stack_obj(), from->stack_obj());
-  HandlerStackResult result =
-      find_wasmfx_handler_stack(from, fp, tag_index, true);
+  HandlerStackResult result;
+  if (V8_UNLIKELY(!find_wasmfx_handler_stack(
+          from, fp, tag_index, wasm::SwitchKind::kSwitch, &result))) {
+    return kNullAddress;
+  }
   wasm::StackMemory* parent = result.handler;
-  if (!parent) return kNullAddress;
 
   if (v8_flags.trace_wasm_stack_switching) {
     PrintF("Switch from stack %d to %d, parent %d\n", from->id(),
