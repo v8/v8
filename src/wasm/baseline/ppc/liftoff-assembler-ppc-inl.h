@@ -1384,15 +1384,13 @@ void LiftoffAssembler::FillStackSlotsWithZero(int start, int size) {
   DCHECK_EQ(0, size % 8);
   RecordUsedSpillOffset(start + size);
 
-  // We need a zero reg. Always use r0 for that, and push it before to restore
-  // its value afterwards.
+  UseScratchRegisterScope temps(this);
+  Register scratch = temps.Acquire();
+  mov(scratch, Operand::Zero());
 
   if (size <= 36) {
     // Special straight-line code for up to nine words. Generates one
     // instruction per word.
-    UseScratchRegisterScope temps(this);
-    Register scratch = temps.Acquire();
-    mov(scratch, Operand::Zero());
     uint32_t remainder = size;
     for (; remainder >= kStackSlotSize; remainder -= kStackSlotSize) {
       StoreU64(scratch, liftoff::GetStackSlot(start + remainder));
@@ -1409,10 +1407,9 @@ void LiftoffAssembler::FillStackSlotsWithZero(int start, int size) {
     mtctr(r4);
 
     SubS64(r4, fp, Operand(start + size + kSystemPointerSize));
-    mov(r0, Operand::Zero());
 
     bind(&loop);
-    StoreU64WithUpdate(r0, MemOperand(r4, kSystemPointerSize));
+    StoreU64WithUpdate(scratch, MemOperand(r4, kSystemPointerSize));
     bdnz(&loop);
 
     pop(r4);
