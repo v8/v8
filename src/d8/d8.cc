@@ -6254,10 +6254,9 @@ std::optional<std::string> ReadFileFromDisk(
         base::Fclose(file);
         FATAL("Input file too large (%zu bytes)", unsigned_hint);
       }
-      // Read `unsigned_hint + 1` (capped) so unmodified regular files hit
-      // EOF in a single fread() without a second read syscall.
-      next_chunk_size =
-          std::clamp(unsigned_hint + 1, kDefaultChunkSize, kMaxChunkSize);
+      // Read `unsigned_hint + 1` in one go, so unmodified regular files need
+      // a single allocation and hit EOF in a single fread().
+      next_chunk_size = unsigned_hint + 1;
     }
   } else {
     clearerr(file);
@@ -6284,6 +6283,33 @@ std::optional<std::string> ReadFileFromDisk(
       break;
     }
     next_chunk_size = kMaxChunkSize;
+  }
+  base::Fclose(file);
+  return result;
+}
+
+// Fast path for readbuffer(): reads a file of known size directly into a new
+// uninitialized ArrayBuffer, avoiding intermediate buffers and copies. Returns
+// an empty handle if the size is not known up front (e.g. /proc files) or does
+// not match the file contents (concurrent resize); callers then fall back to
+// the chunked reader.
+MaybeLocal<v8::ArrayBuffer> TryReadFileIntoArrayBuffer(Isolate* isolate,
+                                                       const char* name) {
+  FILE* file = base::OS::FOpen(name, "rb");
+  if (file == nullptr) return {};
+  long size_hint =  // NOLINT(runtime/int)
+      fseek(file, 0, SEEK_END) == 0 ? ftell(file) : -1;
+  rewind(file);
+  MaybeLocal<v8::ArrayBuffer> result;
+  if (size_hint > 0) {
+    size_t size = static_cast<size_t>(size_hint);
+    Local<v8::ArrayBuffer> buffer = v8::ArrayBuffer::New(
+        isolate, size, BackingStoreInitializationMode::kUninitialized);
+    // The fgetc() detects files that grew since the size was determined.
+    if (fread(buffer->Data(), 1, size, file) == size && fgetc(file) == EOF &&
+        !ferror(file)) {
+      result = buffer;
+    }
   }
   base::Fclose(file);
   return result;
@@ -6341,6 +6367,13 @@ void Shell::ReadBuffer(const v8::FunctionCallbackInfo<v8::Value>& info) {
   Isolate* isolate = info.GetIsolate();
   SafeUtf8Value filename(isolate, info[0]);
   if (!filename) return;
+
+  if (Local<v8::ArrayBuffer> buffer;
+      options.read_from_tcp_port < 0 &&
+      TryReadFileIntoArrayBuffer(isolate, *filename).ToLocal(&buffer)) {
+    info.GetReturnValue().Set(buffer);
+    return;
+  }
 
   std::optional<base::UniqueArray<char>> data = ReadChars(*filename);
   if (!data) {
