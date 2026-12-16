@@ -898,6 +898,12 @@ class V8_EXPORT_PRIVATE MaglevAssembler : public MacroAssembler {
                                      Label* if_false,
                                      Label::Distance false_distance,
                                      bool fallthrough_when_false);
+  // Hides MacroAssembler::CompareTaggedAndBranch on the backends that have
+  // one; Maglev code jumps to a label through CompareTaggedAndJumpIf.
+  inline void CompareTaggedAndBranch(Register r1, Tagged<Smi> value,
+                                     Condition cond, BasicBlock* if_true,
+                                     BasicBlock* if_false,
+                                     BasicBlock* next_block);
   inline void CompareInt32AndAssert(Register r1, Register r2, Condition cond,
                                     AbortReason reason);
   inline void CompareInt32AndAssert(Register r1, int32_t value, Condition cond,

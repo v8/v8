@@ -6849,16 +6849,58 @@ void StringEqual::GenerateCode(MaglevAssembler* masm,
   __ bind(&done);
 }
 
+namespace {
+
+// A tagged equality compare with a Smi constant input reads it as an
+// immediate instead of materializing it in a register. Only equality: it
+// commutes, so the constant can be either input.
+void UseRegisterOrSmiImmediateForEquality(Input left, Input right) {
+  if (right.node()->Is<SmiConstant>()) {
+    UseRegister(left);
+    UseAny(right);
+  } else if (left.node()->Is<SmiConstant>()) {
+    UseAny(left);
+    UseRegister(right);
+  } else {
+    UseRegister(left);
+    UseRegister(right);
+  }
+}
+
+struct SmiImmediateCompare {
+  Register reg;
+  Tagged<Smi> value;
+};
+
+// The register operand and immediate of a tagged equality compare whose other
+// input is a Smi constant, or nullopt when neither input is one.
+std::optional<SmiImmediateCompare> TryGetSmiImmediateForEquality(Input left,
+                                                                 Input right) {
+  if (auto* constant = right.node()->TryCast<SmiConstant>()) {
+    return SmiImmediateCompare{ToRegister(left), constant->value()};
+  }
+  if (auto* constant = left.node()->TryCast<SmiConstant>()) {
+    return SmiImmediateCompare{ToRegister(right), constant->value()};
+  }
+  return std::nullopt;
+}
+
+}  // namespace
+
 void TaggedEqual::SetValueLocationConstraints() {
-  UseRegister(LeftInput());
-  UseRegister(RightInput());
+  UseRegisterOrSmiImmediateForEquality(LeftInput(), RightInput());
   DefineAsRegister(this);
 }
 void TaggedEqual::GenerateCode(MaglevAssembler* masm,
                                const ProcessingState& state) {
   Label done, if_equal;
-  __ CmpTagged(ToRegister(LeftInput()), ToRegister(RightInput()));
-  __ JumpIf(kEqual, &if_equal, Label::Distance::kNear);
+  if (auto imm = TryGetSmiImmediateForEquality(LeftInput(), RightInput())) {
+    __ CompareTaggedAndJumpIf(imm->reg, imm->value, kEqual, &if_equal,
+                              Label::Distance::kNear);
+  } else {
+    __ CmpTagged(ToRegister(LeftInput()), ToRegister(RightInput()));
+    __ JumpIf(kEqual, &if_equal, Label::Distance::kNear);
+  }
   __ LoadRoot(ToRegister(result()), RootIndex::kFalseValue);
   __ Jump(&done);
   __ bind(&if_equal);
@@ -6867,15 +6909,19 @@ void TaggedEqual::GenerateCode(MaglevAssembler* masm,
 }
 
 void TaggedNotEqual::SetValueLocationConstraints() {
-  UseRegister(LeftInput());
-  UseRegister(RightInput());
+  UseRegisterOrSmiImmediateForEquality(LeftInput(), RightInput());
   DefineAsRegister(this);
 }
 void TaggedNotEqual::GenerateCode(MaglevAssembler* masm,
                                   const ProcessingState& state) {
   Label done, if_equal;
-  __ CmpTagged(ToRegister(LeftInput()), ToRegister(RightInput()));
-  __ JumpIf(kEqual, &if_equal, Label::Distance::kNear);
+  if (auto imm = TryGetSmiImmediateForEquality(LeftInput(), RightInput())) {
+    __ CompareTaggedAndJumpIf(imm->reg, imm->value, kEqual, &if_equal,
+                              Label::Distance::kNear);
+  } else {
+    __ CmpTagged(ToRegister(LeftInput()), ToRegister(RightInput()));
+    __ JumpIf(kEqual, &if_equal, Label::Distance::kNear);
+  }
   __ LoadRoot(ToRegister(result()), RootIndex::kTrueValue);
   __ Jump(&done);
   __ bind(&if_equal);
@@ -9189,11 +9235,15 @@ void BranchIfFloat64Compare::GenerateCode(MaglevAssembler* masm,
 }
 
 void BranchIfReferenceEqual::SetValueLocationConstraints() {
-  UseRegister(LeftInput());
-  UseRegister(RightInput());
+  UseRegisterOrSmiImmediateForEquality(LeftInput(), RightInput());
 }
 void BranchIfReferenceEqual::GenerateCode(MaglevAssembler* masm,
                                           const ProcessingState& state) {
+  if (auto imm = TryGetSmiImmediateForEquality(LeftInput(), RightInput())) {
+    __ CompareTaggedAndBranch(imm->reg, imm->value, kEqual, if_true(),
+                              if_false(), state.next_block());
+    return;
+  }
   Register left = ToRegister(LeftInput());
   Register right = ToRegister(RightInput());
   __ CmpTagged(left, right);

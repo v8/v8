@@ -1548,7 +1548,7 @@ inline void MaglevAssembler::CompareSmiAndJumpIf(Register r1, Tagged<Smi> value,
                                                  Condition cond, Label* target,
                                                  Label::Distance distance) {
   AssertSmi(r1);
-  CompareTaggedAndBranch(r1, Immediate(value), cond, target);
+  CompareTaggedAndJumpIf(r1, value, cond, target, distance);
 }
 
 inline void MaglevAssembler::CompareSmiAndAssert(Register r1, Tagged<Smi> value,
@@ -1574,7 +1574,7 @@ inline void MaglevAssembler::CompareTaggedAndJumpIf(Register r1,
                                                     Condition cond,
                                                     Label* target,
                                                     Label::Distance distance) {
-  CompareTaggedAndBranch(r1, Immediate(value), cond, target);
+  MacroAssembler::CompareTaggedAndBranch(r1, Immediate(value), cond, target);
 }
 
 inline void MaglevAssembler::CompareTaggedAndJumpIf(Register r1,

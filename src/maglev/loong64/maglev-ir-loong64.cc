@@ -1294,8 +1294,8 @@ void LoadDictionaryField::GenerateCode(MaglevAssembler* masm,
   int key_offset = NameDictionary::OffsetOfElementAt(
       entry_index + NameDictionary::kEntryKeyIndex);
   __ LoadTaggedField(scratch, properties, key_offset);
-  __ CompareTaggedAndBranch(deferred_fallback, kNotEqual, scratch,
-                            Operand(name().object()));
+  __ CompareTaggedAndJumpIf(scratch, name().object(), kNotEqual,
+                            deferred_fallback);
 
   __ LoadTaggedField(scratch, properties,
                      NameDictionary::OffsetOfElementAt(
