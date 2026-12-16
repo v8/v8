@@ -2968,8 +2968,9 @@ void LiftoffAssembler::emit_i8x16_shuffle(LiftoffRegister dst,
 #endif
   UseScratchRegisterScope temps(this);
   Register scratch = temps.Acquire();
+  Register scratch2 = temps.Acquire();
   I8x16Shuffle(dst.simd128(), lhs.simd128(), rhs.simd128(), vals[1], vals[0],
-               r0, scratch, kScratchSimd128Reg);
+               scratch, scratch2, kScratchSimd128Reg);
 }
 
 void LiftoffAssembler::emit_v128_anytrue(LiftoffRegister dst,
