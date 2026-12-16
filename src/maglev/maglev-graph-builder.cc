@@ -321,9 +321,7 @@ class MaglevGraphBuilder::MaglevSubGraphBuilder::BorrowParentKnownNodeAspects {
 
 BranchResult MaglevGraphBuilder::BytecodeBranchBuilder::FromBool(
     bool value) const {
-  BranchType type_if_need_to_jump =
-      (value ? BranchType::kBranchIfTrue : BranchType::kBranchIfFalse);
-  builder_->MarkBranchDeadAndJumpIfNeeded(jump_type_ == type_if_need_to_jump);
+  builder_->MarkBranchDeadAndJumpIfNeeded(ShouldJump(value));
   return BranchResult::kDefault;
 }
 
@@ -565,8 +563,7 @@ ReduceResult Subgraph<MaglevGraphBuilder>::Branch(
     std::initializer_list<Variable*> vars, FCond cond, FTrue if_true,
     FFalse if_false) {
   Label else_branch(this, 1);
-  MaglevReducer<MaglevGraphBuilder>::BranchBuilder builder(
-      this, BranchType::kBranchIfFalse, &else_branch);
+  MaglevReducer<MaglevGraphBuilder>::BranchBuilder builder(this, &else_branch);
   BranchResult branch_result = cond(builder);
   switch (branch_result) {
     case BranchResult::kAlwaysTrue:
@@ -15522,6 +15519,13 @@ MaglevGraphBuilder::BranchResult MaglevGraphBuilder::BuildBranchIfRootConstant(
       }
       return builder.template Build<BranchIfFloat64ToBooleanTrue>(
           {node->Cast<Float64ToBoolean>()->ValueInput().node()});
+    case Opcode::kToBoolean:
+      return BuildBranchIfToBooleanTrue(
+          builder, node->Cast<ToBoolean>()->ValueInput().node());
+    case Opcode::kToBooleanLogicalNot:
+      builder.SwapTargets();
+      return BuildBranchIfToBooleanTrue(
+          builder, node->Cast<ToBooleanLogicalNot>()->ValueInput().node());
     case Opcode::kTestUndetectable:
       return builder.template Build<BranchIfUndetectable>(
           {node->Cast<TestUndetectable>()->ValueInput().node()},
@@ -15568,6 +15572,8 @@ MaglevGraphBuilder::BranchResult MaglevGraphBuilder::BuildBranchIfUndefined(
 template <typename BranchBuilderT>
 MaglevGraphBuilder::BranchResult MaglevGraphBuilder::BuildBranchIfToBooleanTrue(
     BranchBuilderT& builder, ValueNode* node) {
+  node = node->Unwrap();
+
   // If this is a known boolean, use the non-ToBoolean version.
   NodeType old_type;
   switch (CheckType(node, NodeType::kBoolean, &old_type)) {

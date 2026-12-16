@@ -4634,7 +4634,7 @@ ReduceResult MaglevReducer<BaseT>::Select(
 
   Label else_branch(&sg, /*predecessor_count=*/1);
 
-  BranchBuilder builder(&sg, BranchType::kBranchIfFalse, &else_branch);
+  BranchBuilder builder(&sg, &else_branch);
   BranchResult br = cond(builder);
   switch (br) {
     case BranchResult::kAbort:
@@ -4685,9 +4685,9 @@ BranchResult MaglevReducer<BaseT>::BranchBuilder::Build(
   ReduceResult r =
       this->jump_type_ == BranchType::kBranchIfFalse
           ? sub_->template GotoIfFalse<ControlNodeT>(
-                label_, control_inputs, std::forward<Args>(args)...)
+                else_label_, control_inputs, std::forward<Args>(args)...)
           : sub_->template GotoIfTrue<ControlNodeT>(
-                label_, control_inputs, std::forward<Args>(args)...);
+                else_label_, control_inputs, std::forward<Args>(args)...);
   if (r.IsDoneWithAbort()) return this->Abort();
   return BranchResult::kDefault;
 }
