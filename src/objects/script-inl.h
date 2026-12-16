@@ -299,14 +299,14 @@ void Script::set_is_repl_mode(bool value) {
   set_flags(flags().with_is_repl_mode(value));
 }
 
-ScriptOriginOptions Script::origin_options() {
+ScriptOriginOptions Script::origin_options() const {
   return ScriptOriginOptions(flags().origin_options());
 }
 void Script::set_origin_options(ScriptOriginOptions origin_options) {
   set_flags(flags().with_origin_options(origin_options.Flags()));
 }
 
-bool Script::IsOpaqueAndNotSharedCrossOrigin() {
+bool Script::IsOpaqueAndNotSharedCrossOrigin() const {
   ScriptOriginOptions options = origin_options();
   return options.IsOpaque() && !options.IsSharedCrossOrigin();
 }

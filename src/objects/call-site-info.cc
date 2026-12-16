@@ -153,7 +153,7 @@ int CallSiteInfo::GetLineNumber(DirectHandle<CallSiteInfo> info) {
   if (GetScript(isolate, info).ToHandle(&script)) {
     int position = GetSourcePosition(info);
     int line_number = Script::GetLineNumber(script, position) + 1;
-    if (script->HasSourceURLComment()) {
+    if (script->HasSourceURLCommentForStackTrace()) {
       line_number -= script->line_offset();
     }
     return line_number;
@@ -173,7 +173,7 @@ int CallSiteInfo::GetColumnNumber(DirectHandle<CallSiteInfo> callsite_info) {
     Script::PositionInfo position_info;
     Script::GetPositionInfo(script, position, &position_info);
     int column_number = position_info.column + 1;
-    if (script->HasSourceURLComment() &&
+    if (script->HasSourceURLCommentForStackTrace() &&
         position_info.line == script->line_offset()) {
       column_number -= script->column_offset();
     }
@@ -231,7 +231,7 @@ Tagged<Object> CallSiteInfo::GetScriptName() const {
 
 Tagged<Object> CallSiteInfo::GetScriptNameOrSourceURL() const {
   if (auto script = GetScript()) {
-    return script.value()->GetNameOrSourceURL();
+    return script.value()->GetNameOrSourceURLForStackTrace();
   }
   return ReadOnlyRoots(Isolate::Current()).null_value();
 }
@@ -270,7 +270,8 @@ namespace {
 
 void AppendEvalOrigin(Isolate* isolate, DirectHandle<Script> script,
                       IncrementalStringBuilder* builder) {
-  DirectHandle<Object> source_url(script->GetNameOrSourceURL(), isolate);
+  DirectHandle<Object> source_url(script->GetNameOrSourceURLForStackTrace(),
+                                  isolate);
   if (IsString(*source_url)) {
     builder->AppendString(Cast<String>(source_url));
     return;
@@ -301,8 +302,8 @@ void AppendEvalOrigin(Isolate* isolate, DirectHandle<Script> script,
     ++nesting;
     if (eval_script->has_eval_origin()) {
       // Eval script originated from another eval.
-      DirectHandle<Object> eval_source_url(eval_script->GetNameOrSourceURL(),
-                                           isolate);
+      DirectHandle<Object> eval_source_url(
+          eval_script->GetNameOrSourceURLForStackTrace(), isolate);
       if (IsString(*eval_source_url)) {
         builder->AppendString(Cast<String>(eval_source_url));
         break;
@@ -345,7 +346,8 @@ MaybeDirectHandle<PrimitiveHeapObject> CallSiteInfo::GetEvalOrigin(
       !script->has_eval_origin()) {
     return isolate->factory()->undefined_value();
   }
-  DirectHandle<Object> source_url(script->GetNameOrSourceURL(), isolate);
+  DirectHandle<Object> source_url(script->GetNameOrSourceURLForStackTrace(),
+                                  isolate);
   if (IsString(*source_url)) return Cast<String>(source_url);
 
   IncrementalStringBuilder builder(isolate);
