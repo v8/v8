@@ -8,6 +8,7 @@
 #include <stdio.h>
 
 #include <memory>
+#include <optional>
 #include <set>
 
 #include "src/codegen/assembler.h"
@@ -1433,6 +1434,10 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
   void vnori_b(VRegister vd, VRegister vj, uint32_t ui8);
   void vldi(VRegister vd, int32_t i13);
   void vpermi_w(VRegister vd, VRegister vj, uint32_t ui8);
+
+  // Try to encode |v| into the si13 field of vldi instruction. The result is
+  // the si13.
+  static std::optional<int16_t> EncodeVldiImmediate(const int64_t (&v)[2]);
 
   // Check the code size generated from label to here.
   int SizeOfCodeGeneratedSince(Label* label) {

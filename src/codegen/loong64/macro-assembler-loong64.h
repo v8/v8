@@ -972,6 +972,7 @@ class V8_EXPORT_PRIVATE MacroAssembler : public MacroAssemblerBase {
   void Vstelm_d(VRegister vd, const MemOperand& dst, uint8_t laneidx,
                 int* trap_pc = NULL);
   void Vmove(VRegister dst, VRegister src);
+  void Vmove(VRegister dst, const int64_t (&vals)[2]);
   void LoadSplat(LSXSize, VRegister dst, MemOperand src, int* trap_pc = NULL);
   void ExtAddPairwise(LSXDataType type, VRegister dst, VRegister src);
   void LoadLane(LSXSize sz, VRegister dst, uint8_t laneidx, MemOperand src,

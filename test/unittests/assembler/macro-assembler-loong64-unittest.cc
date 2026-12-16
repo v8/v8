@@ -4,9 +4,11 @@
 
 #include <stdlib.h>
 
+#include <cstdint>
 #include <iostream>
 #include <memory>
 
+#include "src/base/bits.h"
 #include "src/base/utils/random-number-generator.h"
 #include "src/codegen/assembler-inl.h"
 #include "src/codegen/loong64/assembler-loong64-inl.h"
@@ -2843,6 +2845,66 @@ TEST_F(MacroAssemblerTest, Popcnt) {
     f.Call(&tc[i], 0, 0, 0, 0);
     CHECK_EQ(tc[i].expected_a, tc[i].result_a);
     CHECK_EQ(tc[i].expected_b, tc[i].result_b);
+  }
+}
+
+TEST_F(MacroAssemblerTest, VmoveConst) {
+  if (!CpuFeatures::IsSupported(LSX)) return;
+
+  Isolate* isolate = i_isolate();
+  HandleScope scope(isolate);
+
+  struct TestCase {
+    int64_t vals[2];
+    int expected_n_instr;
+  };
+
+  const TestCase tc[] = {
+      {{INT64_C(0), INT64_C(0)}, 1},
+      {{INT64_C(-1), INT64_C(-1)}, 1},
+      {{INT64_C(1), INT64_C(1)}, 1},
+      {{INT64_C(0x00ff00ff00ff00ff), INT64_C(0x00ff00ff00ff00ff)}, 1},
+      {{base::bit_cast<int64_t>(0.25), base::bit_cast<int64_t>(0.25)}, 1},
+      {{static_cast<int64_t>(base::bit_cast<uint32_t>(0.25f)),
+        static_cast<int64_t>(base::bit_cast<uint32_t>(0.25f))},
+       1},
+      {{INT64_C(0x0000001100000011), INT64_C(0x0000001100000011)}, 1},
+      {{INT64_C(0x0000110000001100), INT64_C(0x0000110000001100)}, 1},
+      {{INT64_C(0x0011000000110000), INT64_C(0x0011000000110000)}, 1},
+      {{INT64_C(0x1100000011000000), INT64_C(0x1100000011000000)}, 1},
+      {{INT64_C(0x000011ff000011ff), INT64_C(0x000011ff000011ff)}, 1},
+      {{INT64_C(0x0011ffff0011ffff), INT64_C(0x0011ffff0011ffff)}, 1},
+      {{(static_cast<int64_t>(base::bit_cast<uint32_t>(0.25f)) << 32) |
+            base::bit_cast<uint32_t>(0.25f),
+        (static_cast<int64_t>(base::bit_cast<uint32_t>(0.25f)) << 32) |
+            base::bit_cast<uint32_t>(0.25f)},
+       1},
+      {{INT64_C(0x0111011101110111), INT64_C(0x0111011101110111)}, 1},
+      {{INT64_C(0x1100110011001100), INT64_C(0x1100110011001100)}, 1},
+      {{INT64_C(0x0123456789abcdef), INT64_C(0x0123456789abcdef)}, 5},
+      {{INT64_C(0x0123456789abcdef), INT64_C(0x5555555555555555)}, 10},
+  };
+
+  for (const TestCase& c : tc) {
+    MacroAssembler masm(isolate, v8::internal::CodeObjectRequired{true});
+    CpuFeatureScope lsx_scope(&masm, LSX);
+
+    const int start = masm.pc_offset();
+    __ Vmove(vr0, c.vals);
+    CHECK_EQ((masm.pc_offset() - start) / kInstrSize, c.expected_n_instr);
+    __ vst(vr0, a0, 0);
+    __ jirl(zero_reg, ra, 0);
+
+    CodeDesc desc;
+    masm.GetCode(isolate, &desc);
+    Handle<Code> code =
+        Factory::CodeBuilder(isolate, desc, CodeKind::FOR_TESTING).Build();
+    auto f = GeneratedCode<F3>::FromCode(isolate, *code);
+
+    int64_t result[2] = {-1, -1};
+    f.Call(result, 0, 0, 0, 0);
+    CHECK_EQ(result[0], c.vals[0]);
+    CHECK_EQ(result[1], c.vals[1]);
   }
 }
 
