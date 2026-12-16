@@ -331,6 +331,7 @@ class RangeProcessor {
 
   BlockProcessResult PreProcessBasicBlock(BasicBlock* block) {
     current_block_ = block;
+    last_joined_exception_handler_ = nullptr;
     ranges_.MarkBlockProcessed(block);
     if (block->has_phi()) {
       ProcessPhis(block);
@@ -616,7 +617,13 @@ class RangeProcessor {
         BasicBlock* exception_handler =
             node->exception_handler_info()->catch_block();
         DCHECK(exception_handler->is_exception_handler_block());
-        ranges_.Join(exception_handler, current_block_);
+        // Within a block, exit_overrides only narrows monotonically (and
+        // per-block constraints are fixed at block entry), so re-joining into
+        // the same catch block cannot widen overrides or drop constraints.
+        if (exception_handler != last_joined_exception_handler_) {
+          last_joined_exception_handler_ = exception_handler;
+          ranges_.Join(exception_handler, current_block_);
+        }
       }
     }
     return ProcessResult::kContinue;
@@ -657,6 +664,7 @@ class RangeProcessor {
  private:
   NodeRanges& ranges_;
   BasicBlock* current_block_ = nullptr;
+  BasicBlock* last_joined_exception_handler_ = nullptr;
   bool is_done_ = false;
 
   Range Get(ValueNode* node) {
