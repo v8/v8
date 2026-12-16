@@ -593,11 +593,6 @@ class RangeProcessor {
 
   template <typename NodeT>
   ProcessResult Process(NodeT* node, const ProcessingState&) {
-    if constexpr (!IsConstantNode(Node::opcode_of<NodeT>) &&
-                  NodeT::kProperties.value_representation() ==
-                      ValueRepresentation::kInt32) {
-      UnionUpdate(node, Range::Int32());
-    }
     if constexpr (NodeT::kProperties.can_throw()) {
       ExceptionHandlerInfo* info = node->exception_handler_info();
       if (info->HasExceptionHandler() && !info->ShouldLazyDeopt()) {

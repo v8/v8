@@ -759,21 +759,31 @@ NodeType GetStaticTypeFor(compiler::JSHeapBroker* broker, NodeT* node) {
 
 template <typename NodeT>
 Range GetStaticRangeFor(const NodeT* node) {
+  Range range = Range::All();
   if constexpr (ValueNodeWithRange<NodeT>) {
-    return node->range();
+    range = node->range();
   } else if constexpr (NodeT::kProperties.is_conversion()) {
-    return node->input_node(0)->GetStaticRange();
-  } else if constexpr (NodeT::kProperties.value_representation() ==
-                       ValueRepresentation::kInt32) {
-    return Range::Int32();
+    range = node->input_node(0)->GetStaticRange();
+  }
+  // Value-preserving conversions and Checked*Float64ToIndex forward input
+  // ranges that may exceed the node's representation. Fall back to the full
+  // representation range on an empty intersection (unreachable or
+  // always-deopting input) because callers such as MaglevReducer::UpdateRange
+  // require non-empty ranges.
+  if constexpr (NodeT::kProperties.value_representation() ==
+                ValueRepresentation::kInt32) {
+    Range clamped = Range::Intersect(range, Range::Int32());
+    return clamped.is_empty() ? Range::Int32() : clamped;
   } else if constexpr (NodeT::kProperties.value_representation() ==
                        ValueRepresentation::kUint32) {
-    return Range::Uint32();
+    Range clamped = Range::Intersect(range, Range::Uint32());
+    return clamped.is_empty() ? Range::Uint32() : clamped;
   } else if constexpr (NodeT::kProperties.value_representation() ==
                        ValueRepresentation::kTaggedSigned) {
-    return Range::Smi();
+    Range clamped = Range::Intersect(range, Range::Smi());
+    return clamped.is_empty() ? Range::Smi() : clamped;
   } else {
-    return Range::All();
+    return range;
   }
 }
 }  // namespace
