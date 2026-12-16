@@ -6707,7 +6707,6 @@ class LiftoffCompiler {
     auto& index_slot = __ cache_state()->stack_state.back();
     DCHECK_EQ(i64_offset ? kI64 : kI32, index_slot.kind());
     uintptr_t offset = imm.offset;
-    LiftoffRegList outer_pinned;
     Register index = no_reg;
 
     if (IndexStaticallyInBoundsAndAligned(imm.memory, index_slot, type.size(),
@@ -6723,12 +6722,16 @@ class LiftoffCompiler {
       CODE_COMMENT("atomic store");
     }
     Register addr = pinned.set(GetMemoryStart(imm.mem_index, pinned));
+    // Preserve `index` on Liftoff's value stack across AtomicStore when tracing
+    // so backends that clobber `src` (x64/ia32 xchg) or fixed registers (ARM
+    // i64 AtomicOp64) preserve or spill it via normal cache_state() tracking.
     if (V8_UNLIKELY(v8_flags.trace_wasm_memory) && index != no_reg) {
-      outer_pinned.set(index);
+      __ PushRegister(kIntPtrKind, LiftoffRegister{index});
     }
     __ AtomicStore(addr, index, offset, value, type, nullptr, imm.memory_order,
-                   outer_pinned, i64_offset);
+                   {}, i64_offset);
     if (V8_UNLIKELY(v8_flags.trace_wasm_memory)) {
+      if (index != no_reg) index = __ PopToRegister().gp();
       TraceMemoryOperation(true, imm.mem_index, type.mem_rep(), index, offset,
                            decoder->position());
     }
@@ -6760,8 +6763,16 @@ class LiftoffCompiler {
     RegClass rc = reg_class_for(kind);
     LiftoffRegister value = pinned.set(__ GetUnusedRegister(rc, pinned));
     uint32_t trapping_load_pc = 0;
+    // Preserve `index` on Liftoff's value stack across AtomicLoad when tracing
+    // (e.g. ARM i64 AtomicLoad clobbers fixed r8/r9).
+    if (V8_UNLIKELY(v8_flags.trace_wasm_memory) && index != no_reg) {
+      __ PushRegister(kIntPtrKind, LiftoffRegister{index});
+    }
     __ AtomicLoad(value, addr, index, offset, type, &trapping_load_pc,
                   imm.memory_order, pinned, i64_offset);
+    if (V8_UNLIKELY(v8_flags.trace_wasm_memory) && index != no_reg) {
+      index = __ PopToRegister(LiftoffRegList{value}).gp();
+    }
     if (index != no_reg && imm.memory->bounds_checks == kTrapHandler) {
       DCHECK_NE(trapping_load_pc, 0);
       RegisterTrappingInstruction(decoder, trapping_load_pc);
