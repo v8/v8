@@ -1184,8 +1184,7 @@ void RegExpMacroAssemblerPPC::WriteCurrentPositionToRegister(int reg,
   if (cp_offset == 0) {
     __ StoreU64(current_input_offset(), register_location(reg));
   } else {
-    __ mov(r0, Operand(cp_offset * char_size()));
-    __ add(r3, current_input_offset(), r0);
+    __ AddS64(r3, current_input_offset(), Operand(cp_offset * char_size()));
     __ StoreU64(r3, register_location(reg));
   }
 }
