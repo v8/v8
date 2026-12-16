@@ -1015,13 +1015,19 @@ class FieldValuesTracker : public CandidateAnalyzer {
         }
       }
 
-      // Check representation mismatch
+      // Check representation mismatch.
+      // TODO(496266449): Narrow merged tagged Phi representations once Phi
+      // narrowing lands instead of normalizing all tagged reprs to kAnyTagged.
       DCHECK_GT(predecessors.size(), 0);
+      auto normalize_repr = [](ValueRepresentation repr) {
+        return IsTagged(repr) ? ValueRepresentation::kAnyTagged : repr;
+      };
       ValueRepresentation first_pred_repr =
-          predecessors[0]->value_representation();
+          normalize_repr(predecessors[0]->value_representation());
       bool representation_mismatch = false;
       for (int i = 1; i < predecessor_count; i++) {
-        if (first_pred_repr != predecessors[i]->value_representation()) {
+        if (first_pred_repr !=
+            normalize_repr(predecessors[i]->value_representation())) {
           representation_mismatch = true;
           break;
         }
@@ -1105,7 +1111,7 @@ class FieldValuesTracker : public CandidateAnalyzer {
       for (int i = 0; i < predecessor_count; i++) {
         phi->set_input(i, predecessors[i]);
       }
-      phi->change_representation(predecessors[0]->value_representation());
+      phi->change_representation(first_pred_repr);
       TRACE(">> Created new phi: " << PRINT_NODE(phi));
       need_revisit = true;
       RegisterNewPhi(phi, block, key);
@@ -1772,7 +1778,8 @@ class Elider {
       ValueNode* replacement = data_.GetFieldValue(key);
 
       if (replacement == nullptr ||
-          replacement->value_representation() != node->value_representation() ||
+          !ValueRepresentationIs(replacement->value_representation(),
+                                 node->value_representation()) ||
           replacement->Is<TrustedConstant>()) {
         // We have to be in unreachable code: the representations mismatch, or
         // a tagged load reads a trusted pointer field. Replacing by a DeadValue
