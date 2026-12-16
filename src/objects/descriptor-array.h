@@ -91,7 +91,7 @@ static_assert(kMaxNumberOfDescriptors <=
 //   Header:
 //     [16:0  bits]: number_of_all_descriptors (including slack)
 //     [32:16 bits]: number_of_descriptors
-//     [64:32 bits]: raw_gc_state (used by GC)
+//     [64:32 bits]: flags (DescriptorArray::Flags)
 //     [kEnumCacheOffset]: enum cache
 //     [kLookupTableOffset]: lookup table (behind #ifdef
 //          V8_ADD_DESCRIPTOR_ARRAY_LOOKUP_TABLE)

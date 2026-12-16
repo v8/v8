@@ -14,7 +14,7 @@ To minimize memory overhead when hidden classes branch into trees, consecutive `
 
 A `DescriptorArray` (`InstanceType::DESCRIPTOR_ARRAY_TYPE`) is a custom variable-length heap object that maps `InternalizedString` or `Symbol` property keys to `PropertyDetails` and descriptor values.
 
-### Header Layout and Concurrent GC State
+### Header Layout
 
 ```text
 +-----------------------------------------------------------------------+
@@ -22,7 +22,7 @@ A `DescriptorArray` (`InstanceType::DESCRIPTOR_ARRAY_TYPE`) is a custom variable
 +-----------------------------------+-----------------------------------+
 | number_of_all_descriptors (u16)   | number_of_descriptors (u16)       |
 +-----------------------------------+-----------------------------------+
-| raw_gc_state (u32, epoch & marked counts for concurrent marking)      |
+| flags (u32, DescriptorArray::Flags)                                   |
 +-----------------------------------------------------------------------+
 | enum_cache (Tagged<EnumCache>: keys FixedArray + indices FixedArray)  |
 +-----------------------------------------------------------------------+
@@ -35,9 +35,7 @@ A `DescriptorArray` (`InstanceType::DESCRIPTOR_ARRAY_TYPE`) is a custom variable
 - **`number_of_all_descriptors` (`uint16_t`)**: Total capacity of the array in entries (up to `kMaxNumberOfDescriptors = 1020`, leaving `kInvalidEnumCacheSentinel = 1023` to fit in the 10-bit `Map::BitField3::NumberOfOwnDescriptorsBits`).
 - **`number_of_descriptors` (`uint16_t`)**: Number of active descriptors currently populated inside the array.
 - **Descriptor Slack (`number_of_slack_descriptors()`)**: `number_of_all_descriptors() - number_of_descriptors()`. When V8 grows a shared `DescriptorArray` along a linear transition chain (`TransitionsAccessor::Insert`), it allocates extra slack entries (`NumberOfSlackDescriptors`) so subsequent property additions can append in-place (`DescriptorArray::Append`) without reallocating and copying the entire `DescriptorArray` on every property addition. Unused slack slots have `Undefined` keys/details/values.
-- **`flags_` / `raw_gc_state` (`uint32_t`)**:
-  - **Concurrent GC Marking State (`DescriptorArrayMarkingState`)**: Because multiple `Map`s share a single `DescriptorArray` (where Map A may only use the first 2 descriptors while Map B uses 5), the GC cannot simply mark all `number_of_descriptors` entries when visiting Map A; doing so would artificially keep alive `FieldType` maps or constants belonging only to dead child Map B. Instead, the GC uses a 32-bit atomic state (`Epoch` + `Marked` descriptor watermarks) to incrementally mark only the prefix `0 .. map->NumberOfOwnDescriptors()` reachable from live `Map`s.
-  - **`FastIterableState` (`FastIterableBits`)**: Tracks whether the object's descriptors are eligible for fast-path iteration (such as `JSON.stringify` fast path: `kJsonFast`, `kJsonSlow`, `kUnknown`).
+- **`flags_` (`uint32_t` / `DescriptorArray::Flags`)**: Tracks `FastIterableState` (`FastIterableBits`), indicating whether the object's descriptors are eligible for fast-path iteration (such as `JSON.stringify` fast path: `kJsonFast`, `kJsonSlow`, `kUnknown`).
 - **`enum_cache` (`TaggedMember<EnumCache>`)**: Caches `keys` (a `FixedArray` of enumerable string keys in insertion order) and `indices` (a `FixedArray` of corresponding field indices) to accelerate `for..in` loops and `Object.keys()`.
 
 ### 3-Slot Descriptor Entry Layout
@@ -139,7 +137,7 @@ Each slot in the side-step array holds either a `Weak<Map>` / `Weak<Cell>`, `Sid
 
 ## Key Source Files
 
-- `src/objects/descriptor-array.h` & `src/objects/descriptor-array-inl.h`: `DescriptorArray`, `EnumCache`, `DescriptorArrayMarkingState`, and linear/binary search.
+- `src/objects/descriptor-array.h` & `src/objects/descriptor-array-inl.h`: `DescriptorArray`, `EnumCache`, and linear/binary search.
 - `src/objects/property-details.h`: `PropertyDetails` bitfields (`PropertyKind`, `PropertyLocation`, `PropertyConstness`, `Representation`, `FieldIndex`, `DescriptorPointer`).
 - `src/objects/field-type.h` & `src/objects/field-type.cc`: `FieldType::None()`, `FieldType::Any()`, and `FieldType::Class(map)`.
 - `src/objects/transitions.h` & `src/objects/transitions.cc`: `TransitionsAccessor`, `TransitionArray`, and `SideStepTransition`.
