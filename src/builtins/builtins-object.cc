@@ -168,6 +168,10 @@ Tagged<Object> ObjectLookupAccessor(Isolate* isolate,
               it.GetHolder<JSDeferredModuleNamespace>();
           JSDeferredModuleNamespace::EvaluateModuleSync(isolate, holder);
           RETURN_FAILURE_IF_EXCEPTION(isolate);
+          // No TDZ check is needed: EvaluateModuleSync throws unless the
+          // module (and its dependencies) can be evaluated synchronously to
+          // completion, so all its exports are initialized at this point.
+          // Exports are data properties, so there is no getter or setter.
           return ReadOnlyRoots(isolate).undefined_value();
         }
         continue;
@@ -182,6 +186,14 @@ Tagged<Object> ObjectLookupAccessor(Isolate* isolate,
               isolate, holder_realm, Cast<AccessorPair>(maybe_pair), component);
         }
         DCHECK(IsAccessorInfo(*maybe_pair));
+        if (IsJSModuleNamespace(*it.GetHolder<Object>())) {
+          // Module namespace exports are exposed as data properties, but
+          // [[GetOwnProperty]] must throw a ReferenceError for exports that
+          // are still uninitialized (in TDZ).
+          // https://tc39.es/ecma262/#sec-module-namespace-exotic-objects-getownproperty-p
+          MAYBE_RETURN(JSModuleNamespace::GetPropertyAttributes(&it),
+                       ReadOnlyRoots(isolate).exception());
+        }
         return ReadOnlyRoots(isolate).undefined_value();
       }
     }
