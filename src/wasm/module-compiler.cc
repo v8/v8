@@ -15,6 +15,7 @@
 #include "src/api/api-inl.h"
 #include "src/base/bits.h"
 #include "src/base/enum-set.h"
+#include "src/base/numerics/checked_math.h"
 #include "src/base/platform/mutex.h"
 #include "src/base/platform/semaphore.h"
 #include "src/base/platform/time.h"
@@ -660,6 +661,8 @@ class CompilationStateImpl {
 
   size_t NumOutstandingCompilations(CompilationPhase phase) const;
 
+  int num_worker_threads() const { return num_worker_threads_; }
+
   void SetError();
 
   void WaitForBlockingCompileJob();
@@ -760,6 +763,10 @@ class CompilationStateImpl {
   // The compilation id to identify trace events linked to this compilation.
   static constexpr int kInvalidCompilationID = -1;
   int compilation_id_ = kInvalidCompilationID;
+
+  // Cached platform worker count to avoid repeated platform queries (which can
+  // acquire a lock in DCHECK builds) in TriggerTierUp.
+  const int num_worker_threads_;
 
   // Features detected to be used in this module. Features can be detected
   // as a module is being compiled.
@@ -1580,7 +1587,7 @@ void TransitiveTypeFeedbackProcessor::ProcessFunction(int func_index) {
 
 void TriggerTierUp(Isolate* isolate,
                    Tagged<WasmTrustedInstanceData> trusted_instance_data,
-                   int func_index) {
+                   int func_index, AllowBackpressure allow_backpressure) {
   NativeModule* native_module = trusted_instance_data->native_module();
   CompilationStateImpl* compilation_state =
       Impl(native_module->compilation_state());
@@ -1588,14 +1595,55 @@ void TriggerTierUp(Isolate* isolate,
                                    kNotForDebugging, kAlreadyValidated};
 
   const WasmModule* module = native_module->module();
+  uint32_t next_budget = static_cast<uint32_t>(v8_flags.wasm_tiering_budget);
+  bool defer_first_time = false;
+  // Under background compilation backlog, reset the function's tiering budget
+  // to a larger value scaled proportionally to queue load per worker and defer
+  // first-time triggers once the queue is saturated (>= 2 units per worker).
+  // Already-queued hot functions still bump priority on their next trigger.
+  // Skip tiny test/fuzzer budgets (e.g. --jit-fuzzing sets budget = 1).
+  constexpr int kMinBudgetForBackpressure = 100'000;
+  if (allow_backpressure.value() && v8_flags.wasm_num_compilation_tasks > 0 &&
+      v8_flags.wasm_tiering_budget >= kMinBudgetForBackpressure) {
+    const size_t outstanding = compilation_state->NumOutstandingCompilations(
+        CompilationPhase::kNonblocking);
+    if (outstanding > 0) {
+      const int workers =
+          std::max(1, std::min(compilation_state->num_worker_threads(),
+                               v8_flags.wasm_num_compilation_tasks.value()));
+      // Consider the queue saturated once at least 2 units per worker are
+      // queued; scale the reset tiering budget linearly with queue load.
+      const uint64_t saturation_threshold =
+          uint64_t{2} * static_cast<uint64_t>(workers);
+      const uint64_t base_budget =
+          static_cast<uint64_t>(v8_flags.wasm_tiering_budget);
+      // Cap the backpressure multiplier at 16x (matching
+      // kStaleLiftoffBudgetFactor in Runtime_WasmTriggerTierUp) so tight
+      // Liftoff loops still service interrupts promptly, and clamp to kMaxInt
+      // because CheckTierUp triggers on a signed negative int32.
+      constexpr uint64_t kMaxBackpressureFactor = 16;
+      const uint64_t max_budget =
+          std::min<uint64_t>(base_budget * kMaxBackpressureFactor, kMaxInt);
+      const base::CheckedNumeric<uint64_t> scaled =
+          (base::CheckedNumeric<uint64_t>(saturation_threshold) + outstanding) *
+          base_budget / saturation_threshold;
+      next_budget = static_cast<uint32_t>(
+          std::min<uint64_t>(scaled.ValueOrDefault(max_budget), max_budget));
+      if (outstanding >= saturation_threshold) {
+        defer_first_time = true;
+      }
+    }
+  }
+
   int priority;
   {
     base::MutexGuard mutex_guard(&module->type_feedback.mutex);
     int array_index = wasm::defined_function_index(module, func_index);
     trusted_instance_data->tiering_budget_array()[array_index].store(
-        v8_flags.wasm_tiering_budget, std::memory_order_relaxed);
+        next_budget, std::memory_order_relaxed);
     int& stored_priority =
         module->type_feedback.feedback_for_function[func_index].tierup_priority;
+    if (defer_first_time && stored_priority == 0) return;
     if (stored_priority < kMaxInt) ++stored_priority;
     priority = stored_priority;
   }
@@ -3686,6 +3734,7 @@ CompilationStateImpl::CompilationStateImpl(
       native_module_weak_(native_module),
       compilation_unit_queues_(native_module->num_imported_functions(),
                                native_module->num_defined_functions()),
+      num_worker_threads_(V8::GetCurrentPlatform()->NumberOfWorkerThreads()),
       detected_features_(detected_features) {}
 
 void CompilationStateImpl::InitCompileJob() {

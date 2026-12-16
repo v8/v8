@@ -771,7 +771,8 @@ RUNTIME_FUNCTION(Runtime_WasmTriggerTierUpForTesting) {
   }
   // Ignore tier-up requests when running in JITless mode.
   if (!v8_flags.wasm_jitless) {
-    wasm::TriggerTierUp(isolate, trusted_data, func_index);
+    wasm::TriggerTierUp(isolate, trusted_data, func_index,
+                        wasm::AllowBackpressure{false});
   }
   return ReadOnlyRoots(isolate).undefined_value();
 }

@@ -85,7 +85,9 @@ class ProfileGenerator {
                      : feedback_it->second.tierup_priority;
       DCHECK_LE(0, prio);
       // The remaining budget can exceed the initial budget for Liftoff
-      // activations that outlived the publication of top-tier code.
+      // activations that outlived the publication of top-tier code, or when
+      // queue backpressure resets the tiering budget to a larger value in
+      // TriggerTierUp.
       uint32_t remaining_budget =
           tiering_budget_array_[defined_index].load(std::memory_order_relaxed);
 
