@@ -1,6 +1,6 @@
 ---
 name: v8/test-rigor
-description: Flag V8-specific mjsunit test flaws such as organic warmup loops, redundant Maglev flags or duplicates, unobserved async rejections, and dead-path traps.
+description: Flag V8-specific mjsunit test flaws such as organic warmup loops, redundant Maglev flags or duplicates, and dead-path traps.
 rubric: testing
 severity: should_fix
 ---
@@ -12,16 +12,17 @@ V8-specific flaws when directly visible in the diff:
   to trigger feedback allocation, optimization, OSR, interrupts, or GC with
   deterministic intrinsics (`%PrepareFunctionForOptimization`,
   `%OptimizeFunctionOnNextCall`, `%OptimizeOsr`, `%ExhaustInterruptBudget`,
-  `gc()`). Do not flag tests that deliberately avoid `--allow-natives-syntax` or
-  that test tier-up or budget heuristics directly.
+  `gc()`). When recommending `%PrepareFunctionForOptimization` before
+  `%OptimizeFunctionOnNextCall`, suggest at least two warmup calls so feedback
+  slots that require a pre-initialization step (such as object/array literal
+  boilerplates) are populated before optimization. Do not flag tests that
+  deliberately avoid `--allow-natives-syntax` or that test tier-up or budget
+  heuristics directly.
 - **Maglev duplication and variant flags.** In `%OptimizeFunctionOnNextCall`
   regression tests, omit `--optimize-on-next-call-optimizes-to-maglev` (and
   unnecessary `--no-turbofan`) and do not duplicate a test solely for Maglev;
   testrunner variants already run those tests under Maglev. Exempt tests that
   explicitly assert Maglev-specific behavior (such as `isMaglevved`).
-- **Unobserved async failures.** Pass top-level promises and async IIFEs to
-  `assertPromiseResult` or `assertThrowsAsync` so rejections do not pass
-  silently in `mjsunit`.
 - **V8-specific dead-path traps.** Flag inputs that bypass the modified path due
   to V8 semantics, such as an earlier call on the same closure widening feedback
   (use a fresh closure), an uncalled lazy function staying as preparse data
@@ -31,7 +32,7 @@ V8-specific flaws when directly visible in the diff:
 
 **Why.** Organic warmup loops drift with tier-up budgets and time out on debug,
 sanitizer, and simulator bots, while redundant variant flags shrink coverage and
-unobserved rejections or V8 execution shortcuts let broken builds pass silently.
+V8 execution shortcuts let broken builds pass silently.
 
 ## Example (warmup loop)
 
