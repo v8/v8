@@ -559,8 +559,10 @@ Instruction* VisitWordCompare(InstructionSelector* selector, OpIndex node,
             return VisitCompare(selector, opcode, g.UseRegister(left),
                                 g.UseImmediate(right), cont);
           } else {
-              return VisitCompare(selector, opcode, g.UseRegister(left),
-                                  g.UseRegister(right), cont);
+            // A zero needs no register: the branch compares against the
+            // zero register.
+            return VisitCompare(selector, opcode, g.UseRegister(left),
+                                g.UseRegisterOrImmediateZero(right), cont);
           }
           break;
         case kSignedLessThan:
@@ -576,6 +578,13 @@ Instruction* VisitWordCompare(InstructionSelector* selector, OpIndex node,
       }
     }
   } else {
+    // A Smi zero is not an integral immediate, but an equality branch can
+    // still compare against the zero register.
+    if (!cont->IsSet() &&
+        (cont->condition() == kEqual || cont->condition() == kNotEqual)) {
+      return VisitCompare(selector, opcode, g.UseRegister(left),
+                          g.UseRegisterOrImmediateZero(right), cont);
+    }
     return VisitCompare(selector, opcode, g.UseRegister(left),
                         g.UseRegister(right), cont);
   }

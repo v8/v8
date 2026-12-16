@@ -1674,6 +1674,29 @@ TEST_F(TurboshaftInstructionSelectorTest, Word64EqualWithZero) {
   }
 }
 
+// A branch on a 64-bit comparison with zero compares against the zero register
+// instead of materializing the constant.
+TEST_F(TurboshaftInstructionSelectorTest, BranchOnWord64EqualWithZero) {
+  StreamBuilder m(this, MachineType::Int32(), MachineType::Int64());
+  Block *a = m.NewBlock(), *b = m.NewBlock();
+  OpIndex cond =
+      m.Emit(TSBinop::kWord64Equal, m.Parameter(0), m.Int64Constant(0));
+  m.Branch(V<Word32>::Cast(cond), a, b);
+  m.Bind(a);
+  m.Return(m.Int32Constant(1));
+  m.Bind(b);
+  m.Return(m.Int32Constant(0));
+  Stream s = m.Build();
+  ASSERT_EQ(1U, s.size());
+  EXPECT_EQ(kRiscvCmp, s[0]->arch_opcode());
+  EXPECT_EQ(kFlags_branch, s[0]->flags_mode());
+  EXPECT_EQ(kEqual, s[0]->flags_condition());
+  ASSERT_EQ(4U, s[0]->InputCount());
+  EXPECT_TRUE(s[0]->InputAt(0)->IsUnallocated());
+  ASSERT_EQ(InstructionOperand::IMMEDIATE, s[0]->InputAt(1)->kind());
+  EXPECT_EQ(0, s.ToInt64(s[0]->InputAt(1)));
+}
+
 // Word32 equality/inequality is lowered to a single kRiscvCmp32Eq (subw +
 // zero test) instead of two Shl64 + kRiscvCmp.
 TEST_F(TurboshaftInstructionSelectorTest, Word32EqualUsesSub32) {
