@@ -4,6 +4,7 @@
 
 #include "src/maglev/maglev-loop-peeler.h"
 
+#include "src/base/iterator.h"
 #include "src/base/logging.h"
 #include "src/maglev/maglev-deopt-frame-visitor.h"
 #include "src/maglev/maglev-graph-labeller.h"
@@ -1103,44 +1104,29 @@ void MaglevLoopPeeler::RewireDownstreamPhiRefs(PeelContext& ctx) {
       ->backedge_known_node_aspects()
       ->RemapLoopHeaderPhis(replacements);
 
-  // Rewrite all references inside the loop body blocks from the old header
-  // phis to their loop phis in a single walk. Body blocks are never dead:
-  // CloneBodySubgraph and CloneLoopBodyControl already clone every body block
-  // unconditionally, so a dead one would have broken earlier.
-  for (BasicBlock* block : ctx.loop.body) {
-    DCHECK(!block->is_dead());
+  // Walk backward to the loop header so downstream blocks are rewired to the
+  // PEM phis before the loop body walk rewrites in-body aliases and conversions
+  // to loop_phi. Blocks earlier in RPO than the loop header cannot hold old
+  // header phis in deopt frames or Allocation VirtualObjects (enclosing-loop
+  // phi inputs are covered by OverwriteWithIdentityTo below).
+  for (BasicBlock* block : base::Reversed(graph_->blocks())) {
+    const bool in_body = ctx.loop.body_set.contains(block);
+    DCHECK_IMPLIES(in_body, !block->is_dead());
+    if (block->is_dead()) continue;
+    const PhiMap& map = in_body ? replacements : ctx.header_phi_to_pem_phi;
     block->ForEachNodeAndControl([&](NodeBase* n) {
-      RewireNodeInputs(n, replacements);
+      if (in_body) RewireNodeInputs(n, map);
       if (Allocation* alloc = n->TryCast<Allocation>()) {
-        RewireAllocationVirtualObjectPhis(alloc, replacements);
+        RewireAllocationVirtualObjectPhis(alloc, map);
       }
       if (n->properties().has_eager_deopt_info()) {
-        RewireDeoptFramePhiRefs(n->eager_deopt_info(), replacements);
+        RewireDeoptFramePhiRefs(n->eager_deopt_info(), map);
       }
       if (n->properties().can_lazy_deopt()) {
-        RewireDeoptFramePhiRefs(n->lazy_deopt_info(), replacements);
+        RewireDeoptFramePhiRefs(n->lazy_deopt_info(), map);
       }
     });
-  }
-
-  // Downstream deopt frames reference the old header phi (soon an Identity to
-  // the PEM phi). Later passes can't move deopt-frame uses off an Identity, so
-  // point them straight at the PEM phi to keep it live.
-  for (BasicBlock* block : graph_->blocks()) {
-    if (block->is_dead() || ctx.loop.body_set.contains(block)) continue;
-    block->ForEachNodeAndControl([&](NodeBase* n) {
-      if (Allocation* alloc = n->TryCast<Allocation>()) {
-        RewireAllocationVirtualObjectPhis(alloc, ctx.header_phi_to_pem_phi);
-      }
-      if (n->properties().has_eager_deopt_info()) {
-        RewireDeoptFramePhiRefs(n->eager_deopt_info(),
-                                ctx.header_phi_to_pem_phi);
-      }
-      if (n->properties().can_lazy_deopt()) {
-        RewireDeoptFramePhiRefs(n->lazy_deopt_info(),
-                                ctx.header_phi_to_pem_phi);
-      }
-    });
+    if (block == ctx.loop.header()) break;
   }
 
   // Every header phi is being replaced, so drop them all at once rather than
