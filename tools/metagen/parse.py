@@ -257,9 +257,7 @@ def parse_driver(v8_root: str,
   # leading '-' or '/' as an option.
   driver_path = os.path.join(
       ".", os.path.relpath(os.path.abspath(driver_path), parse_cwd))
-  options = (
-      cindex.TranslationUnit.PARSE_DETAILED_PROCESSING_RECORD
-      | cindex.TranslationUnit.PARSE_SKIP_FUNCTION_BODIES)
+  options = cindex.TranslationUnit.PARSE_SKIP_FUNCTION_BODIES
   index = cindex.Index.create()
   parse_flags = list(flags)
   # libclang resolves relative paths in flags (-I, --sysroot, ...) and in

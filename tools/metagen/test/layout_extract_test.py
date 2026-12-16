@@ -132,9 +132,7 @@ class HeapObject {
 }  // namespace v8
 """
 
-_PARSE_OPTIONS = (
-    cindex.TranslationUnit.PARSE_DETAILED_PROCESSING_RECORD
-    | cindex.TranslationUnit.PARSE_SKIP_FUNCTION_BODIES)
+_PARSE_OPTIONS = cindex.TranslationUnit.PARSE_SKIP_FUNCTION_BODIES
 
 _INDEX = cindex.Index.create()
 
