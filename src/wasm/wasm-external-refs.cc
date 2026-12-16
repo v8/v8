@@ -1137,28 +1137,6 @@ struct HandlerStackResult {
   CanonicalTypeIndex cont_sig = CanonicalTypeIndex::Invalid();
 };
 
-V8_INLINE Address UnwrapCallerWasmFP(Address fp, wasm::SwitchKind kind) {
-#if V8_TARGET_ARCH_X64
-  // On x64, frameless WasmFXSuspend passes the caller WASM frame directly,
-  // while out-of-line WasmFXSwitch still pushes WASM_STACK_EXIT.
-  if (kind == wasm::SwitchKind::kOnSuspend) {
-    DCHECK_EQ(StackFrame::MarkerToType(base::Memory<intptr_t>(
-                  fp + CommonFrameConstants::kContextOrFrameTypeOffset)),
-              StackFrame::WASM);
-    return fp;
-  }
-#endif
-  DCHECK_EQ(StackFrame::MarkerToType(base::Memory<intptr_t>(
-                fp + CommonFrameConstants::kContextOrFrameTypeOffset)),
-            StackFrame::WASM_STACK_EXIT);
-  Address caller_fp =
-      base::Memory<Address>(fp + CommonFrameConstants::kCallerFPOffset);
-  DCHECK_EQ(StackFrame::MarkerToType(base::Memory<intptr_t>(
-                caller_fp + CommonFrameConstants::kContextOrFrameTypeOffset)),
-            StackFrame::WASM);
-  return caller_fp;
-}
-
 V8_INLINE void SetHandlerJumpBuffer(wasm::StackMemory* to, Address top_fp,
                                     Address target_fp,
                                     bool is_direct_wasm_frame,
@@ -1207,10 +1185,14 @@ V8_INLINE void SetHandlerJumpBuffer(wasm::StackMemory* to, Address top_fp,
 // (and its inlined callers) avoids spilling caller-saved registers when
 // delegating here.
 V8_NOINLINE V8_PRESERVE_MOST HandlerStackResult
-FindWasmFXHandlerStackSlow(wasm::StackMemory* from, Address fp,
+FindWasmFXHandlerStackSlow(wasm::StackMemory* from, Address caller_exit_fp,
                            uintptr_t tag_index, wasm::SwitchKind kind) {
   const bool is_switch = kind == wasm::SwitchKind::kSwitch;
-  Address caller_fp = UnwrapCallerWasmFP(fp, kind);
+  Address caller_fp = base::Memory<Address>(
+      caller_exit_fp + CommonFrameConstants::kCallerFPOffset);
+  DCHECK_EQ(StackFrame::MarkerToType(base::Memory<intptr_t>(
+                caller_fp + CommonFrameConstants::kContextOrFrameTypeOffset)),
+            StackFrame::WASM);
   Tagged<Object> caller_instance_obj(base::Memory<Address>(
       caller_fp + WasmFrameConstants::kWasmInstanceDataOffset));
   Tagged<WasmTrustedInstanceData> caller_trusted_data =
@@ -1342,7 +1324,8 @@ FindWasmFXHandlerStackSlow(wasm::StackMemory* from, Address fp,
 // imported tags, slice end, cross-instance calls, or multi-stack walks). See
 // docs/wasm/stack-switching.md for the sandbox invariants.
 V8_INLINE bool TryFindWasmFXHandlerStackFast(wasm::StackMemory* from,
-                                             Address fp, uintptr_t tag_index,
+                                             Address caller_exit_fp,
+                                             uintptr_t tag_index,
                                              wasm::SwitchKind kind,
                                              HandlerStackResult* out) {
   DCHECK_LT(tag_index, wasm::kV8MaxWasmImports + wasm::kV8MaxWasmTags);
@@ -1378,7 +1361,11 @@ V8_INLINE bool TryFindWasmFXHandlerStackFast(wasm::StackMemory* from,
                 target_fp + CommonFrameConstants::kContextOrFrameTypeOffset),
             StackFrame::TypeToMarker(StackFrame::WASM));
 #endif
-  Address caller_fp = UnwrapCallerWasmFP(fp, kind);
+  Address caller_fp = base::Memory<Address>(
+      caller_exit_fp + CommonFrameConstants::kCallerFPOffset);
+  DCHECK_EQ(base::Memory<intptr_t>(
+                caller_fp + CommonFrameConstants::kContextOrFrameTypeOffset),
+            StackFrame::TypeToMarker(StackFrame::WASM));
   // Both slots hold full pointers to trusted-space WasmTrustedInstanceData
   // read from WASM frames on the machine stack (nothing here can allocate).
   // Equal pointers mean both frames share one tags_table and {entry} was
@@ -1440,26 +1427,23 @@ V8_INLINE bool TryFindWasmFXHandlerStackFast(wasm::StackMemory* from,
   }
 }
 
-V8_INLINE bool find_wasmfx_handler_stack(wasm::StackMemory* from, Address fp,
+V8_INLINE bool find_wasmfx_handler_stack(wasm::StackMemory* from,
+                                         Address caller_exit_fp,
                                          uintptr_t tag_index,
                                          wasm::SwitchKind kind,
                                          HandlerStackResult* out) {
-  if (V8_LIKELY(
-          TryFindWasmFXHandlerStackFast(from, fp, tag_index, kind, out))) {
+  if (V8_LIKELY(TryFindWasmFXHandlerStackFast(from, caller_exit_fp, tag_index,
+                                              kind, out))) {
     return true;
   }
-  *out = FindWasmFXHandlerStackSlow(from, fp, tag_index, kind);
+  *out = FindWasmFXHandlerStackSlow(from, caller_exit_fp, tag_index, kind);
   return out->handler != nullptr;
 }
 }  // namespace
 
-// Note: x64 frameless WasmFXSuspend calls this with SetIsolateDataSlots::kNo,
-// so this function (and find_wasmfx_handler_stack) must not GC, throw, or
-// iterate frames.
 Address suspend_wasmfx_stack(Isolate* isolate, Address sp, Address fp,
                              Address pc, uintptr_t tag_index, Address cont_raw,
                              Address arg_buffer) {
-  DisallowGarbageCollection no_gc;
   Tagged<Object> cont_obj(cont_raw);
   auto cont = Cast<WasmContinuationObject>(cont_obj);
   wasm::StackMemory* from = isolate->isolate_data()->active_stack();

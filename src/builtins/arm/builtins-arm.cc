@@ -3636,7 +3636,7 @@ void Builtins::Generate_WasmFXSuspend(MacroAssembler* masm) {
   Register cont = WasmFXSuspendDescriptor::GetRegisterParameter(1);
   Register arg_buffer = WasmFXSuspendDescriptor::GetRegisterParameter(2);
   Label resume;
-  __ Push(cont);
+  __ Push(cont, kContextRegister);
   {
     FrameScope scope(masm, StackFrame::MANUAL);
     __ PrepareCallCFunction(7);
@@ -3652,7 +3652,7 @@ void Builtins::Generate_WasmFXSuspend(MacroAssembler* masm) {
   Register target_stack = r1;
   __ Move(target_stack, kReturnRegister0);
   cont = kReturnRegister0;
-  __ Pop(cont);
+  __ Pop(cont, kContextRegister);
 
   Label ok;
   __ cmp(target_stack, Operand(0));
