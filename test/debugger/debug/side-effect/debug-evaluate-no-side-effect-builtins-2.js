@@ -109,7 +109,7 @@ function listener(event, exec_state, event_data, data) {
     success("a", `weak_map.get(weak_key)`);
     success(true, `weak_map.get([]) === undefined`);
     success(true, `weak_map.has(weak_key)`);
-    fail(`new WeakMap([[[], {}]])`);
+    success(undefined, `new WeakMap([[[], {}]])`);
     fail(`weak_map.delete("a")`);
     fail(`weak_map.set("x", "y")`);
 
@@ -117,7 +117,7 @@ function listener(event, exec_state, event_data, data) {
     success(undefined, `new WeakSet()`);
     success("[object WeakSet]", `weak_set.toString()`);
     success(true, `weak_set.has(weak_key)`);
-    fail(`new WeakSet([[], {}])`);
+    success(undefined, `new WeakSet([[], {}])`);
     fail(`weak_set.add([])`);
     fail(`weak_set.delete("a")`);
 
