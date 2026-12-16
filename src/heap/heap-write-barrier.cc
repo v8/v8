@@ -168,11 +168,8 @@ void WriteBarrier::MarkingSlow(Isolate* isolate, Tagged<HeapObject> host,
   const bool is_shared_external_pointer =
       IsSharedExternalPointerType(slot.tag_range());
   if (is_shared_external_pointer) [[unlikely]] {
-    if (!isolate->owns_shareable_data() &&
-        !HeapLayout::InWritableSharedSpace(host)) {
-      return;
-    }
-    if (!IsAnyMarking(isolate)) {
+    DCHECK(HeapLayout::InWritableSharedSpace(host));
+    if (!IsSharedMarking(isolate)) {
       return;
     }
   } else if (!IsLocalMarking(isolate)) {

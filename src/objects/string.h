@@ -1316,7 +1316,6 @@ V8_OBJECT class ExternalString : public UncachedExternalString {
   DECL_VERIFIER(ExternalString)
 
   inline void InitPointerTableFields(Isolate* isolate);
-  inline void VisitExternalPointers(ObjectVisitor* visitor);
 
   // Return whether the external string data pointer is not cached.
   inline bool is_uncached() const;

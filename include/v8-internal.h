@@ -693,16 +693,9 @@ enum ExternalPointerTag : uint16_t {
   // "substitution-safe", i.e. still operate safely if external pointers of the
   // same type are swapped by an attacker. See comment above for more details.
 
-  // Shared external pointers are owned by the shared Isolate and stored in the
-  // shared external pointer table associated with that Isolate, where they can
-  // be accessed from multiple threads at the same time. The objects referenced
-  // in this way must therefore always be thread-safe.
-  kFirstSharedExternalPointerTag,
-  kExternalStringResourceDataTag = kFirstSharedExternalPointerTag,
-  kLastSharedExternalPointerTag = kExternalStringResourceDataTag,
-
   // External pointers using these tags are kept in a per-Isolate external
   // pointer table and can only be accessed when this Isolate is active.
+  kExternalStringResourceDataTag,
   kNativeContextMicrotaskQueueTag,
 
   // Placeholders for embedder data.
@@ -845,13 +838,7 @@ constexpr ExternalPointerTagRange kAnySharedManagedExternalPointerTagRange(
 // external pointer table.
 V8_INLINE static constexpr bool IsSharedExternalPointerType(
     ExternalPointerTagRange tag_range) {
-  // This range should only be used together with
-  // kAnySharedManagedExternalPointerTagRange in this predicate. Therefore
-  // it is defined in this scope.
-  constexpr ExternalPointerTagRange kAnySharedExternalPointerTagRange(
-      kFirstSharedExternalPointerTag, kLastSharedExternalPointerTag);
-  return kAnySharedExternalPointerTagRange.Contains(tag_range) ||
-         kAnySharedManagedExternalPointerTagRange.Contains(tag_range);
+  return kAnySharedManagedExternalPointerTagRange.Contains(tag_range);
 }
 
 // True if the external pointer may live in a read-only object, in which case

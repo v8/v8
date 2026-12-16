@@ -393,19 +393,18 @@ class ReadStringVisitor : public TqObjectVisitor {
       // of this field is provided by the debugger (from PDB symbols). If the
       // offset is not available (zero), fall back to using Isolate::FromHeap()
       // which may fail if the offset differs between builds.
-      Isolate* isolate;
+      Address isolate_address;
       if (heap_addresses_.isolate_heap_member_offset != 0) {
         // Read the Isolate* pointer from Heap::isolate_ field.
-        Address isolate_address = GetOrFinish(ReadValue<Address>(
+        isolate_address = GetOrFinish(ReadValue<Address>(
             heap + heap_addresses_.isolate_heap_member_offset));
-        isolate = reinterpret_cast<Isolate*>(isolate_address);
       } else {
-        isolate = Isolate::FromHeap(reinterpret_cast<Heap*>(heap));
+        isolate_address = reinterpret_cast<Address>(
+            Isolate::FromHeap(reinterpret_cast<Heap*>(heap)));
       }
-      Address external_pointer_table_address_address =
-          isolate->shared_external_pointer_table_address_address();
-      Address external_pointer_table_address = GetOrFinish(
-          ReadValue<Address>(external_pointer_table_address_address));
+      Address external_pointer_table_address =
+          isolate_address + Internals::kIsolateExternalPointerTableOffset +
+          Internals::kExternalEntityTableBasePointerOffset;
       Address external_pointer_table =
           GetOrFinish(ReadValue<Address>(external_pointer_table_address));
       int32_t index =

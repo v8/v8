@@ -2311,11 +2311,6 @@ class V8_EXPORT_PRIVATE Isolate final : private HiddenFactory {
     return shared_external_pointer_space_;
   }
 
-  Address shared_external_pointer_table_address_address() {
-    return reinterpret_cast<Address>(
-        &isolate_data_.shared_external_pointer_table_);
-  }
-
   CppHeapPointerTable& cpp_heap_pointer_table() {
     return isolate_data_.cpp_heap_pointer_table_;
   }

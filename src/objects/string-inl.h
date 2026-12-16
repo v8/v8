@@ -1470,11 +1470,6 @@ void ExternalString::InitPointerTableFields(Isolate* isolate) {
   resource_data_.Init(address(), isolate, kNullAddress);
 }
 
-void ExternalString::VisitExternalPointers(ObjectVisitor* visitor) {
-  if (is_uncached()) return;
-  visitor->VisitExternalPointer(this, ExternalPointerSlot(&resource_data_));
-}
-
 ExternalStringResourceWrapper* ExternalString::resource_wrapper(
     Isolate* isolate) const {
   return reinterpret_cast<ExternalStringResourceWrapper*>(
