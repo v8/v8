@@ -285,10 +285,11 @@ class Builtins {
     return
 #if V8_TARGET_ARCH_IA32
         builtin == Builtin::kWasmFXResume ||
+        builtin == Builtin::kWasmFXSuspend ||
 #endif
         builtin == Builtin::kWasmFXResumeThrow ||
         builtin == Builtin::kWasmFXResumeThrowRef ||
-        builtin == Builtin::kWasmFXSuspend || builtin == Builtin::kWasmFXSwitch;
+        builtin == Builtin::kWasmFXSwitch;
 #else
     return false;
 #endif

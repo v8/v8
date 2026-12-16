@@ -4274,7 +4274,6 @@ void Builtins::Generate_WasmFXSuspend(MacroAssembler* masm) {
   Register arg_buffer = WasmFXSuspendDescriptor::GetRegisterParameter(2);
   Label resume;
   __ Push(cont);
-  __ Push(kContextRegister);
   {
     FrameScope scope(masm, StackFrame::MANUAL);
     DCHECK(!AreAliased(edi, tag_index, cont, arg_buffer));
@@ -4293,7 +4292,6 @@ void Builtins::Generate_WasmFXSuspend(MacroAssembler* masm) {
   }
   Register target_stack = edi;
   __ mov(target_stack, kReturnRegister0);
-  __ Pop(kContextRegister);
   cont = kReturnRegister0;
   __ Pop(cont);
 

@@ -244,6 +244,11 @@ class V8_EXPORT_PRIVATE CodeGenerator final : public GapResolver::Assembler {
   void AssembleArchTrap(Instruction* instr, FlagsCondition condition);
   void AssembleArchConditionalTrap(Instruction* instr,
                                    FlagsCondition condition);
+#if V8_TARGET_ARCH_X64
+  void AssembleInlineWasmFXResume(Instruction* instr);
+  void AssembleFramelessWasmFXSuspend(Instruction* instr, Address wasm_code,
+                                      RelocInfo::Mode rmode);
+#endif  // V8_TARGET_ARCH_X64
 #endif  // V8_ENABLE_WEBASSEMBLY
 #if V8_TARGET_ARCH_X64
   void AssembleArchBinarySearchSwitchRange(
