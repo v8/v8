@@ -10,10 +10,8 @@
 #include "src/base/small-vector.h"
 #include "src/base/vector.h"
 #include "src/codegen/assembler.h"
-#include "src/codegen/compiler.h"
 #include "src/codegen/interface-descriptors-inl.h"
 #include "src/codegen/machine-type.h"
-#include "src/codegen/optimized-compilation-info.h"
 #include "src/compiler/access-builder.h"
 #include "src/compiler/backend/code-generator.h"
 #include "src/compiler/backend/instruction-selector.h"
@@ -31,7 +29,6 @@
 #include "src/compiler/pipeline.h"
 #include "src/compiler/turbofan-graph-visualizer.h"
 #include "src/compiler/turbofan-graph.h"
-#include "src/compiler/turboshaft/wasm-turboshaft-compiler.h"
 #include "src/compiler/wasm-call-descriptors.h"
 #include "src/compiler/wasm-compiler-definitions.h"
 #include "src/compiler/wasm-graph-assembler.h"
@@ -505,17 +502,10 @@ DirectHandle<Code> CompileJSToWasmWrapper(Isolate* isolate,
   DCHECK(!v8_flags.wasm_jitless);
 
   WasmDetailedTraceScope trace_scope("wasm.CompileJSToWasmWrapper");
-  wasm::WrapperCompilationInfo info{.code_kind = CodeKind::JS_TO_WASM_FUNCTION};
-  std::unique_ptr<turboshaft::TurboshaftCompilationJob> job =
-      Pipeline::NewWasmTurboshaftWrapperCompilationJob(
-          isolate, sig, info, WasmExportedFunction::GetDebugName(sig),
-          WasmAssemblerOptions());
-
-  CHECK_EQ(job->ExecuteJob(isolate->counters()->runtime_call_stats(), nullptr),
-           CompilationJob::SUCCEEDED);
-  CHECK_EQ(job->FinalizeJob(isolate), CompilationJob::SUCCEEDED);
-
-  return job->compilation_info()->code();
+  std::unique_ptr<char[]> debug_name = WasmExportedFunction::GetDebugName(sig);
+  return Pipeline::GenerateWasmHeapWrapper(
+      isolate, sig, CodeKind::JS_TO_WASM_FUNCTION, debug_name.get(),
+      WasmAssemblerOptions());
 }
 
 wasm::WasmCompilationResult CompileWasmImportCallWrapper(
@@ -540,7 +530,7 @@ wasm::WasmCompilationResult CompileWasmImportCallWrapper(
   PrintSignature(base::VectorOf(func_name, kMaxNameLen) + name_prefix_len, sig,
                  '-');
 
-  auto result = Pipeline::GenerateCodeForWasmNativeStubFromTurboshaft(
+  auto result = Pipeline::GenerateWasmNativeWrapper(
       sig,
       wasm::WrapperCompilationInfo{CodeKind::WASM_TO_JS_FUNCTION, kind,
                                    expected_arity, suspend},
@@ -571,10 +561,9 @@ wasm::WasmCompilationResult CompileWasmStackEntryWrapper(
   int name_prefix_len =
       SNPrintF(base::ArrayVector(func_name), "wasm-continuation-");
   PrintSignature(base::ArrayVector(func_name) + name_prefix_len, sig, '-');
-  wasm::WasmCompilationResult result =
-      Pipeline::GenerateCodeForWasmNativeStubFromTurboshaft(
-          sig, wasm::WrapperCompilationInfo{CodeKind::WASM_STACK_ENTRY},
-          func_name, WasmStubAssemblerOptions());
+  wasm::WasmCompilationResult result = Pipeline::GenerateWasmNativeWrapper(
+      sig, wasm::WrapperCompilationInfo{CodeKind::WASM_STACK_ENTRY}, func_name,
+      WasmStubAssemblerOptions());
 
   if (V8_UNLIKELY(v8_flags.trace_wasm_compilation_times)) {
     base::TimeDelta time = base::TimeTicks::Now() - start_time;
@@ -591,7 +580,7 @@ wasm::WasmCompilationResult CompileWasmCapiCallWrapper(
     const wasm::CanonicalSig* sig) {
   WasmDetailedTraceScope trace_scope("wasm.CompileWasmCapiFunction");
 
-  return Pipeline::GenerateCodeForWasmNativeStubFromTurboshaft(
+  return Pipeline::GenerateWasmNativeWrapper(
       sig, wasm::WrapperCompilationInfo{CodeKind::WASM_TO_CAPI_FUNCTION},
       "WasmCapiCall", WasmStubAssemblerOptions());
 }
@@ -600,7 +589,7 @@ wasm::WasmCompilationResult CompileWasmJSFastCallWrapper(
     const wasm::CanonicalSig* sig, DirectHandle<JSReceiver> callable) {
   WasmDetailedTraceScope trace_scope("wasm.CompileWasmJSFastCallWrapper");
 
-  return Pipeline::GenerateCodeForWasmNativeStubFromTurboshaft(
+  return Pipeline::GenerateWasmNativeWrapper(
       sig,
       wasm::WrapperCompilationInfo{CodeKind::WASM_TO_JS_FUNCTION,
                                    wasm::ImportCallKind::kWasmToJSFastApi, 0,
@@ -614,23 +603,13 @@ Handle<Code> CompileCWasmEntry(Isolate* isolate,
 
   // Build a name in the form "c-wasm-entry:<params>:<returns>".
   constexpr size_t kMaxNameLen = 128;
-  constexpr size_t kNamePrefixLen = 13;
-  auto name_buffer = std::unique_ptr<char[]>(new char[kMaxNameLen]);
-  memcpy(name_buffer.get(), "c-wasm-entry:", kNamePrefixLen);
-  PrintSignature(
-      base::VectorOf(name_buffer.get(), kMaxNameLen) + kNamePrefixLen, sig);
+  char func_name[kMaxNameLen];
+  int name_prefix_len = SNPrintF(base::ArrayVector(func_name), "c-wasm-entry:");
+  PrintSignature(base::ArrayVector(func_name) + name_prefix_len, sig);
 
-  // Run the compilation job synchronously.
-  std::unique_ptr<turboshaft::TurboshaftCompilationJob> job(
-      Pipeline::NewWasmTurboshaftWrapperCompilationJob(
-          isolate, sig, wasm::WrapperCompilationInfo{CodeKind::C_WASM_ENTRY},
-          std::move(name_buffer), AssemblerOptions::Default(isolate)));
-
-  CHECK_NE(job->ExecuteJob(isolate->counters()->runtime_call_stats(), nullptr),
-           CompilationJob::FAILED);
-  CHECK_NE(job->FinalizeJob(isolate), CompilationJob::FAILED);
-
-  return job->compilation_info()->code();
+  return Pipeline::GenerateWasmHeapWrapper(isolate, sig, CodeKind::C_WASM_ENTRY,
+                                           func_name,
+                                           AssemblerOptions::Default(isolate));
 }
 
 AssemblerOptions WasmAssemblerOptions() {
