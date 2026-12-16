@@ -181,6 +181,53 @@ SimdShuffle::TryGetCanonicalMask(
   return {};
 }
 
+std::optional<SimdShuffle::CanonicalShuffleSequence>
+SimdShuffle::TryGetCanonicalDeinterleaveSequence(
+    const SimdShuffle::CanonicalShuffle canonical) {
+  using Canonical = CanonicalShuffle;
+  constexpr Canonical kU = Canonical::kUnknown;
+  constexpr Canonical kE8 = Canonical::kS8x16Even;
+  constexpr Canonical kO8 = Canonical::kS8x16Odd;
+  constexpr Canonical kE16 = Canonical::kS16x8Even;
+  constexpr Canonical kO16 = Canonical::kS16x8Odd;
+  switch (canonical) {
+    case Canonical::kS8x8DeinterleaveEvenEven:
+      return CanonicalShuffleSequence{{kE8, kE8, kU}, 2};
+    case Canonical::kS8x8DeinterleaveOddEven:
+      return CanonicalShuffleSequence{{kO8, kE8, kU}, 2};
+    case Canonical::kS8x8DeinterleaveEvenOdd:
+      return CanonicalShuffleSequence{{kE8, kO8, kU}, 2};
+    case Canonical::kS8x8DeinterleaveOddOdd:
+      return CanonicalShuffleSequence{{kO8, kO8, kU}, 2};
+    case Canonical::kS16x4DeinterleaveEvenEven:
+      return CanonicalShuffleSequence{{kE16, kE16, kU}, 2};
+    case Canonical::kS16x4DeinterleaveOddEven:
+      return CanonicalShuffleSequence{{kO16, kE16, kU}, 2};
+    case Canonical::kS16x4DeinterleaveEvenOdd:
+      return CanonicalShuffleSequence{{kE16, kO16, kU}, 2};
+    case Canonical::kS16x4DeinterleaveOddOdd:
+      return CanonicalShuffleSequence{{kO16, kO16, kU}, 2};
+    case Canonical::kS8x4DeinterleaveEvenEvenEven:
+      return CanonicalShuffleSequence{{kE8, kE8, kE8}, 3};
+    case Canonical::kS8x4DeinterleaveOddEvenEven:
+      return CanonicalShuffleSequence{{kO8, kE8, kE8}, 3};
+    case Canonical::kS8x4DeinterleaveEvenOddEven:
+      return CanonicalShuffleSequence{{kE8, kO8, kE8}, 3};
+    case Canonical::kS8x4DeinterleaveOddOddEven:
+      return CanonicalShuffleSequence{{kO8, kO8, kE8}, 3};
+    case Canonical::kS8x4DeinterleaveEvenEvenOdd:
+      return CanonicalShuffleSequence{{kE8, kE8, kO8}, 3};
+    case Canonical::kS8x4DeinterleaveOddEvenOdd:
+      return CanonicalShuffleSequence{{kO8, kE8, kO8}, 3};
+    case Canonical::kS8x4DeinterleaveEvenOddOdd:
+      return CanonicalShuffleSequence{{kE8, kO8, kO8}, 3};
+    case Canonical::kS8x4DeinterleaveOddOddOdd:
+      return CanonicalShuffleSequence{{kO8, kO8, kO8}, 3};
+    default:
+      return {};
+  }
+}
+
 SimdShuffle::CanonicalShuffle SimdShuffle::TryMatchCanonical(
     const ShuffleArray<kSimd128Size>& shuffle, bool is_swizzle) {
   return TryMatchCanonicalImpl<kSimd128Size>(shuffle, is_swizzle);

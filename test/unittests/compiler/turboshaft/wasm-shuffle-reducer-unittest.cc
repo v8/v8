@@ -1139,6 +1139,282 @@ TEST_F(ReducerTest, ShuffleShuffle) {
   }
 }
 
+#if V8_TARGET_ARCH_ARM64
+TEST_F(ReducerTest, DecomposeDeinterleaveShuffles) {
+  using Canonical = SimdShuffle::CanonicalShuffle;
+  struct TestCase {
+    Canonical shuffle;
+    uint8_t demanded_bytes;
+    std::array<Canonical, 3> patterns;
+    uint8_t pattern_count;
+    bool reverse_inputs = false;
+    bool same_input = false;
+  };
+  constexpr Canonical kU = Canonical::kUnknown;
+  constexpr Canonical kE8 = Canonical::kS8x16Even;
+  constexpr Canonical kO8 = Canonical::kS8x16Odd;
+  constexpr Canonical kE16 = Canonical::kS16x8Even;
+  constexpr Canonical kO16 = Canonical::kS16x8Odd;
+  constexpr std::array test_cases = {
+      TestCase{Canonical::kS8x8DeinterleaveEvenEven, 8, {kE8, kE8, kU}, 2},
+      TestCase{
+          Canonical::kS8x8DeinterleaveEvenEven, 8, {kE8, kE8, kU}, 2, true},
+      TestCase{Canonical::kS8x8DeinterleaveOddEven, 8, {kO8, kE8, kU}, 2},
+      TestCase{Canonical::kS8x8DeinterleaveEvenOdd, 8, {kE8, kO8, kU}, 2},
+      TestCase{Canonical::kS8x8DeinterleaveOddOdd, 8, {kO8, kO8, kU}, 2},
+      TestCase{Canonical::kS8x8DeinterleaveEvenEven,
+               8,
+               {kE8, kE8, kU},
+               2,
+               false,
+               true},
+      // Also cover reducing these patterns further to four bytes. These were
+      // the old instruction-selector S128Deinterleave4 test cases.
+      TestCase{Canonical::kS8x8DeinterleaveEvenEven, 4, {kE8, kE8, kU}, 2},
+      TestCase{Canonical::kS8x8DeinterleaveOddEven, 4, {kO8, kE8, kU}, 2},
+      TestCase{Canonical::kS8x8DeinterleaveEvenOdd, 4, {kE8, kO8, kU}, 2},
+      TestCase{Canonical::kS8x8DeinterleaveOddOdd, 4, {kO8, kO8, kU}, 2},
+      TestCase{Canonical::kS16x4DeinterleaveEvenEven, 8, {kE16, kE16, kU}, 2},
+      TestCase{
+          Canonical::kS16x4DeinterleaveEvenEven, 8, {kE16, kE16, kU}, 2, true},
+      TestCase{Canonical::kS16x4DeinterleaveOddEven, 8, {kO16, kE16, kU}, 2},
+      TestCase{Canonical::kS16x4DeinterleaveEvenOdd, 8, {kE16, kO16, kU}, 2},
+      TestCase{Canonical::kS16x4DeinterleaveOddOdd, 8, {kO16, kO16, kU}, 2},
+      TestCase{Canonical::kS16x4DeinterleaveEvenEven,
+               8,
+               {kE16, kE16, kU},
+               2,
+               false,
+               true},
+      TestCase{Canonical::kS16x4DeinterleaveOddEven, 4, {kO16, kE16, kU}, 2},
+      TestCase{Canonical::kS16x4DeinterleaveEvenOdd, 4, {kE16, kO16, kU}, 2},
+      TestCase{Canonical::kS16x4DeinterleaveOddOdd, 4, {kO16, kO16, kU}, 2},
+      TestCase{
+          Canonical::kS16x4DeinterleaveOddEven, 4, {kO16, kE16, kU}, 2, true},
+      TestCase{Canonical::kS8x8DeinterleaveEvenEven,
+               4,
+               {kE8, kE8, kU},
+               2,
+               false,
+               true},
+      TestCase{Canonical::kS8x8DeinterleaveOddEven,
+               4,
+               {kO8, kE8, kU},
+               2,
+               false,
+               true},
+      TestCase{Canonical::kS8x8DeinterleaveEvenOdd,
+               4,
+               {kE8, kO8, kU},
+               2,
+               false,
+               true},
+      TestCase{Canonical::kS8x8DeinterleaveOddOdd,
+               4,
+               {kO8, kO8, kU},
+               2,
+               false,
+               true},
+      TestCase{Canonical::kS8x4DeinterleaveEvenEvenEven, 4, {kE8, kE8, kE8}, 3},
+      TestCase{Canonical::kS8x4DeinterleaveEvenEvenEven,
+               4,
+               {kE8, kE8, kE8},
+               3,
+               false,
+               true},
+      TestCase{Canonical::kS8x4DeinterleaveEvenEvenEven,
+               4,
+               {kE8, kE8, kE8},
+               3,
+               true},
+      TestCase{Canonical::kS8x4DeinterleaveOddEvenEven, 4, {kO8, kE8, kE8}, 3},
+      TestCase{Canonical::kS8x4DeinterleaveEvenOddEven, 4, {kE8, kO8, kE8}, 3},
+      TestCase{Canonical::kS8x4DeinterleaveOddOddEven, 4, {kO8, kO8, kE8}, 3},
+      TestCase{Canonical::kS8x4DeinterleaveEvenEvenOdd, 4, {kE8, kE8, kO8}, 3},
+      TestCase{Canonical::kS8x4DeinterleaveOddEvenOdd, 4, {kO8, kE8, kO8}, 3},
+      TestCase{Canonical::kS8x4DeinterleaveEvenOddOdd, 4, {kE8, kO8, kO8}, 3},
+      TestCase{Canonical::kS8x4DeinterleaveOddOddOdd, 4, {kO8, kO8, kO8}, 3},
+  };
+
+  for (const TestCase& test_case : test_cases) {
+    SCOPED_TRACE(static_cast<int>(test_case.shuffle));
+    SCOPED_TRACE(static_cast<int>(test_case.demanded_bytes));
+    auto shuffle = SimdShuffle::TryGetCanonicalMask(test_case.shuffle);
+    ASSERT_TRUE(shuffle.has_value());
+    for (uint8_t& index : *shuffle) {
+      if (index >= 2 * kSimd128Size) index = 0;
+    }
+    if (test_case.reverse_inputs) {
+      for (uint8_t i = 0; i < test_case.demanded_bytes; ++i) {
+        (*shuffle)[i] ^= kSimd128Size;
+      }
+    }
+    bool uses_left = false;
+    bool uses_right = false;
+    for (uint8_t i = 0; i < test_case.demanded_bytes; ++i) {
+      uses_left |= (*shuffle)[i] < kSimd128Size;
+      uses_right |= (*shuffle)[i] >= kSimd128Size;
+    }
+    const bool is_swizzle = test_case.same_input || !(uses_left && uses_right);
+    auto test = CreateFromGraph(1, [&](auto& Asm) {
+      auto left =
+          __ Simd128Splat(__ Word32Constant(1), Simd128SplatOp::Kind::kI32x4);
+      auto right =
+          __ Simd128Splat(__ Word32Constant(2), Simd128SplatOp::Kind::kI32x4);
+      OpIndex result =
+          __ Simd128Shuffle(left, test_case.same_input ? left : right,
+                            Simd128ShuffleOp::Kind::kI8x16, *shuffle);
+      __ Return(__ Simd128ExtractLane(result,
+                                      Simd128ExtractLaneOp::Kind::kI8x16U,
+                                      test_case.demanded_bytes - 1));
+    });
+
+    test.Run<WasmShuffleReducer>();
+    const ReturnOp* ret =
+        test.graph().Get(test.graph().LastOperation()).TryCast<ReturnOp>();
+    ASSERT_TRUE(ret);
+    ASSERT_EQ(ret->return_values().size(), 1u);
+    const Simd128ExtractLaneOp* extract = test.graph()
+                                              .Get(ret->return_values()[0])
+                                              .TryCast<Simd128ExtractLaneOp>();
+    ASSERT_TRUE(extract);
+    const Simd128ShuffleOp* stage =
+        test.graph().Get(extract->input()).TryCast<Simd128ShuffleOp>();
+    ASSERT_TRUE(stage);
+    for (uint8_t i = test_case.pattern_count; i > 0; --i) {
+      auto expected =
+          SimdShuffle::TryGetCanonicalMask(test_case.patterns[i - 1]);
+      ASSERT_TRUE(expected.has_value());
+      const uint8_t stage_bytes =
+          kSimd128Size >> (i - 1 +
+                           (is_swizzle && test_case.demanded_bytes == 4 &&
+                            test_case.pattern_count == 2));
+      EXPECT_TRUE(std::equal(stage->shuffle.begin(),
+                             stage->shuffle.begin() + stage_bytes,
+                             expected->begin()));
+      EXPECT_EQ(stage->kind, DemandedBytes::Low(stage_bytes).GetShuffleKind());
+      if (i == 1) {
+        auto splat_value = [&](OpIndex index) {
+          const Simd128SplatOp* splat =
+              test.graph().Get(index).TryCast<Simd128SplatOp>();
+          CHECK_NOT_NULL(splat);
+          const ConstantOp* constant =
+              test.graph().Get(splat->input()).TryCast<ConstantOp>();
+          CHECK_NOT_NULL(constant);
+          return constant->word32();
+        };
+        EXPECT_EQ(splat_value(stage->left()),
+                  test_case.reverse_inputs ? 2u : 1u);
+        EXPECT_EQ(splat_value(stage->right()),
+                  is_swizzle ? (test_case.reverse_inputs ? 2u : 1u)
+                             : (test_case.reverse_inputs ? 1u : 2u));
+        break;
+      }
+      EXPECT_EQ(stage->left(), stage->right());
+      stage = test.graph().Get(stage->left()).TryCast<Simd128ShuffleOp>();
+      ASSERT_TRUE(stage);
+    }
+  }
+}
+
+TEST_F(ReducerTest, DeinterleaveShufflesReuseGeneratedPrefix) {
+  auto test = CreateFromGraph(1, [](auto& Asm) {
+    auto left =
+        __ Simd128Splat(__ Word32Constant(1), Simd128SplatOp::Kind::kI32x4);
+    auto right =
+        __ Simd128Splat(__ Word32Constant(2), Simd128SplatOp::Kind::kI32x4);
+    constexpr std::array<uint8_t, kSimd128Size> even_even_even = {
+        0, 8, 16, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    constexpr std::array<uint8_t, kSimd128Size> even_even_odd = {
+        4, 12, 20, 28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    OpIndex first = Asm.Capture(
+        __ Simd128Shuffle(left, right, Simd128ShuffleOp::Kind::kI8x16,
+                          even_even_even),
+        "first");
+    OpIndex second = Asm.Capture(
+        __ Simd128Shuffle(left, right, Simd128ShuffleOp::Kind::kI8x16,
+                          even_even_odd),
+        "second");
+    OpIndex first_lane =
+        __ Simd128ExtractLane(first, Simd128ExtractLaneOp::Kind::kI8x16U, 3);
+    OpIndex second_lane =
+        __ Simd128ExtractLane(second, Simd128ExtractLaneOp::Kind::kI8x16U, 3);
+    __ Return(__ Word32Add(first_lane, second_lane));
+  });
+
+  test.Run<WasmShuffleReducer>();
+  auto get_final_shuffle = [&](const char* capture) {
+    for (OpIndex index : test.GetCapture(capture).generated_output) {
+      const Simd128ShuffleOp* shuffle =
+          test.graph().Get(index).TryCast<Simd128ShuffleOp>();
+      if (shuffle && shuffle->kind == Simd128ShuffleOp::Kind::kI8x4) {
+        return shuffle;
+      }
+    }
+    return static_cast<const Simd128ShuffleOp*>(nullptr);
+  };
+  const Simd128ShuffleOp* first = get_final_shuffle("first");
+  const Simd128ShuffleOp* second = get_final_shuffle("second");
+  ASSERT_TRUE(first);
+  ASSERT_TRUE(second);
+  EXPECT_EQ(test.CountOp(Opcode::kSimd128Shuffle), 4u);
+  EXPECT_EQ(first->left(), first->right());
+  EXPECT_EQ(second->left(), second->right());
+  EXPECT_EQ(first->left(), second->left());
+}
+
+TEST_F(ReducerTest, DeinterleaveShufflesDoNotReuseAcrossSiblingBlocks) {
+  auto test = CreateFromGraph(1, [](auto& Asm) {
+    Block* left_block = __ NewBlock();
+    Block* right_block = __ NewBlock();
+    auto left_input =
+        __ Simd128Splat(__ Word32Constant(1), Simd128SplatOp::Kind::kI32x4);
+    auto right_input =
+        __ Simd128Splat(__ Word32Constant(2), Simd128SplatOp::Kind::kI32x4);
+    __ Branch(
+        __ TaggedEqual(Asm.GetParameter(0), __ SmiConstant(Smi::FromInt(0))),
+        left_block, right_block);
+
+    constexpr std::array<uint8_t, kSimd128Size> shuffle = {
+        0, 8, 16, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    __ Bind(left_block);
+    OpIndex left =
+        Asm.Capture(__ Simd128Shuffle(left_input, right_input,
+                                      Simd128ShuffleOp::Kind::kI8x16, shuffle),
+                    "left");
+    __ Return(
+        __ Simd128ExtractLane(left, Simd128ExtractLaneOp::Kind::kI32x4, 0));
+
+    __ Bind(right_block);
+    OpIndex right =
+        Asm.Capture(__ Simd128Shuffle(left_input, right_input,
+                                      Simd128ShuffleOp::Kind::kI8x16, shuffle),
+                    "right");
+    __ Return(
+        __ Simd128ExtractLane(right, Simd128ExtractLaneOp::Kind::kI32x4, 0));
+  });
+
+  test.Run<WasmShuffleReducer>();
+  auto get_final_shuffle = [&](const char* capture) {
+    for (OpIndex index : test.GetCapture(capture).generated_output) {
+      const Simd128ShuffleOp* shuffle =
+          test.graph().Get(index).TryCast<Simd128ShuffleOp>();
+      if (shuffle && shuffle->kind == Simd128ShuffleOp::Kind::kI8x4) {
+        return shuffle;
+      }
+    }
+    return static_cast<const Simd128ShuffleOp*>(nullptr);
+  };
+  const Simd128ShuffleOp* left = get_final_shuffle("left");
+  const Simd128ShuffleOp* right = get_final_shuffle("right");
+  ASSERT_TRUE(left);
+  ASSERT_TRUE(right);
+  EXPECT_EQ(test.CountOp(Opcode::kSimd128Shuffle), 6u);
+  EXPECT_NE(left, right);
+  EXPECT_NE(left->left(), right->left());
+}
+#endif  // V8_TARGET_ARCH_ARM64
+
 TEST_F(ReducerTest, ShuffleTwoShuffles) {
   // The test graph builds a shuffle which shuffles two shuffles.
   // The below tuple consists of:
