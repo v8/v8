@@ -250,17 +250,6 @@ ExternalReference ExternalReference::Create(ApiFunction* fun, Type type) {
 }
 
 // static
-ExternalReference ExternalReference::Create(
-    Isolate* isolate, ApiFunction* fun, Type type, Address* c_functions,
-    const CFunctionInfo* const* c_signatures, unsigned num_functions) {
-#ifdef V8_USE_SIMULATOR_WITH_GENERIC_C_CALLS
-  isolate->simulator_data()->RegisterFunctionsAndSignatures(
-      c_functions, c_signatures, num_functions);
-#endif  //  V8_USE_SIMULATOR_WITH_GENERIC_C_CALLS
-  return ExternalReference(Redirect(fun->address(), type));
-}
-
-// static
 ExternalReference ExternalReference::Create(Runtime::FunctionId id) {
   return Create(Runtime::FunctionForId(id));
 }

@@ -2440,21 +2440,19 @@ FastApiCallParameters const& FastApiCallParametersOf(const Operator* op) {
 std::ostream& operator<<(std::ostream& os, FastApiCallParameters const& p) {
   FastApiCallFunction c_function = p.c_function();
   os << c_function.address << ":" << c_function.signature << ", ";
-  return os << p.feedback() << ", " << p.descriptor();
+  return os << p.feedback();
 }
 
 size_t hash_value(FastApiCallParameters const& p) {
   FastApiCallFunction c_function = p.c_function();
   size_t hash = base::hash_combine(c_function.address, c_function.signature);
-  return base::hash_combine(hash, FeedbackSource::Hash()(p.feedback()),
-                            p.descriptor());
+  return base::hash_combine(hash, FeedbackSource::Hash()(p.feedback()));
 }
 
 bool operator==(FastApiCallParameters const& lhs,
                 FastApiCallParameters const& rhs) {
   return lhs.c_function() == rhs.c_function() &&
-         lhs.feedback() == rhs.feedback() &&
-         lhs.descriptor() == rhs.descriptor();
+         lhs.feedback() == rhs.feedback();
 }
 
 const Operator* SimplifiedOperatorBuilder::NewDoubleElements() {
@@ -2661,21 +2659,16 @@ const Operator* SimplifiedOperatorBuilder::TransitionAndStoreNonNumberElement(
 }
 
 const Operator* SimplifiedOperatorBuilder::FastApiCall(
-    FastApiCallFunction c_function, FeedbackSource const& feedback,
-    CallDescriptor* descriptor) {
+    FastApiCallFunction c_function, FeedbackSource const& feedback) {
   CHECK_NOT_NULL(c_function.signature);
   const CFunctionInfo* signature = c_function.signature;
   const int c_arg_count = signature->ArgumentCount();
-  // Arguments for CallApiCallbackOptimizedXXX builtin (including context)
-  // plus JS arguments (including receiver).
-  int slow_arg_count = static_cast<int>(descriptor->ParameterCount());
 
-  int value_input_count =
-      FastApiCallNode::ArityForArgc(c_arg_count, slow_arg_count);
+  int value_input_count = FastApiCallNode::ArityForArgc(c_arg_count);
   return zone()->New<Operator1<FastApiCallParameters>>(
       IrOpcode::kFastApiCall, Operator::kNoProperties, "FastApiCall",
       value_input_count, 1, 1, 1, 1, 2,
-      FastApiCallParameters(c_function, feedback, descriptor));
+      FastApiCallParameters(c_function, feedback));
 }
 
 // static
@@ -2684,15 +2677,6 @@ int FastApiCallNode::FastCallArgumentCount(Node* node) {
   const CFunctionInfo* signature = p.c_function().signature;
   CHECK_NOT_NULL(signature);
   return signature->ArgumentCount();
-}
-
-// static
-int FastApiCallNode::SlowCallArgumentCount(Node* node) {
-  FastApiCallParameters p = FastApiCallParametersOf(node->op());
-  CallDescriptor* descriptor = p.descriptor();
-  CHECK_NOT_NULL(descriptor);
-  return kSlowCodeTarget + static_cast<int>(descriptor->ParameterCount()) +
-         kFrameState;
 }
 
 #undef PURE_OP_LIST

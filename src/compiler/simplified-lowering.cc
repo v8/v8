@@ -2251,13 +2251,8 @@ class RepresentationSelector {
     // UseInfo::AnyTagged(). All the other argument types must match.
     const CFunctionInfo* c_signature = op_params.c_function().signature;
     const int c_arg_count = c_signature->ArgumentCount();
-    CallDescriptor* call_descriptor = op_params.descriptor();
-    // Arguments for CallApiCallbackOptimizedXXX builtin (including context)
-    // plus JS arguments (including receiver).
-    int slow_arg_count = static_cast<int>(call_descriptor->ParameterCount());
     const int value_input_count = node->op()->ValueInputCount();
-    CHECK_EQ(FastApiCallNode::ArityForArgc(c_arg_count, slow_arg_count),
-             value_input_count);
+    CHECK_EQ(FastApiCallNode::ArityForArgc(c_arg_count), value_input_count);
 
     FastApiCallNode n(node);
 
@@ -2272,16 +2267,9 @@ class RepresentationSelector {
     // Callback data for fast call.
     DCHECK_EQ(n.CallbackDataIndex(), cursor);
     ProcessInput<T>(node, cursor++, UseInfo::AnyTagged());
-
-    // The call code for the slow call.
+    // Context for fast call.
+    DCHECK_EQ(n.ContextIndex(), cursor);
     ProcessInput<T>(node, cursor++, UseInfo::AnyTagged());
-    // For the slow builtin parameters (indexes [1, ..., params]), propagate
-    // representation information from call descriptor.
-    for (int i = 1; i <= slow_arg_count; i++) {
-      ProcessInput<T>(node, cursor++,
-                      TruncatingUseInfoFromRepresentation(
-                          call_descriptor->GetInputType(i).representation()));
-    }
     // Visit frame state input as tagged.
     DCHECK_EQ(n.FrameStateIndex(), cursor);
     ProcessInput<T>(node, cursor++, UseInfo::AnyTagged());

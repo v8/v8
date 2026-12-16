@@ -662,15 +662,13 @@ class FastApiCallReducerAssembler : public JSCallReducerAssembler {
       JSCallReducer* reducer, Node* node,
       const FunctionTemplateInfoRef function_template_info,
       FastApiCallFunction c_function, Node* receiver,
-      const SharedFunctionInfoRef shared, Node* target, const int arity,
-      Node* effect)
+      const SharedFunctionInfoRef shared, Node* target, Node* effect)
       : JSCallReducerAssembler(reducer, node),
         c_function_(c_function),
         function_template_info_(function_template_info),
         receiver_(receiver),
         shared_(shared),
-        target_(target),
-        arity_(arity) {
+        target_(target) {
     DCHECK_EQ(IrOpcode::kJSCall, node->opcode());
     InitializeEffectControl(effect, NodeProperties::GetControlInput(node));
   }
@@ -680,21 +678,12 @@ class FastApiCallReducerAssembler : public JSCallReducerAssembler {
 
     // C arguments include the receiver at index 0. Thus C index 1 corresponds
     // to the JS argument 0, etc.
-    // All functions in c_candidate_functions_ have the same number of
-    // arguments, so extract c_argument_count from the first function.
     const int c_argument_count =
         static_cast<int>(c_function_.signature->ArgumentCount());
     CHECK_GE(c_argument_count, kReceiver);
 
-    const int slow_arg_count =
-        // Arguments for CallApiCallbackOptimizedXXX builtin including
-        // context, see CallApiCallbackOptimizedDescriptor.
-        kSlowBuiltinParams +
-        // JS arguments.
-        kReceiver + arity_;
-
     const int value_input_count =
-        FastApiCallNode::ArityForArgc(c_argument_count, slow_arg_count);
+        FastApiCallNode::ArityForArgc(c_argument_count);
 
     base::SmallVector<Node*, kInlineSize> inputs(value_input_count +
                                                  kEffectAndControl);
@@ -711,45 +700,6 @@ class FastApiCallReducerAssembler : public JSCallReducerAssembler {
         inputs[cursor++] = UndefinedConstant();
       }
     }
-
-    // Here we add the arguments for the slow call, which will be
-    // reconstructed at a later phase. Those are effectively the same
-    // arguments as for the fast call, but we want to have them as
-    // separate inputs, so that SimplifiedLowering can provide the best
-    // possible UseInfos for each of them. The inputs to FastApiCall
-    // look like:
-    // [receiver, ... C arguments, callback data,
-    //  slow call code, external constant for function, argc,
-    //  FunctionTemplateInfo, holder, receiver, ... JS arguments,
-    //  context, new frame state].
-    bool no_profiling =
-        broker()->dependencies()->DependOnNoProfilingProtector();
-    Callable call_api_callback = Builtins::CallableFor(
-        isolate(), no_profiling ? Builtin::kCallApiCallbackOptimizedNoProfiling
-                                : Builtin::kCallApiCallbackOptimized);
-    CallInterfaceDescriptor cid = call_api_callback.descriptor();
-    DCHECK_EQ(cid.GetParameterCount() + (cid.HasContextParameter() ? 1 : 0),
-              kSlowBuiltinParams);
-
-    CallDescriptor* call_descriptor =
-        Linkage::GetStubCallDescriptor(graph()->zone(), cid, arity_ + kReceiver,
-                                       CallDescriptor::kNeedsFrameState);
-    const ZoneVector<CFunctionInfoWithDetails> overloads =
-        function_template_info_.c_functions_with_signatures(broker());
-    const size_t overloads_count = overloads.size();
-    ZoneVector<Address> c_functions(overloads_count, graph()->zone());
-    ZoneVector<const CFunctionInfo*> c_signatures(overloads_count,
-                                                  graph()->zone());
-    for (size_t i = 0; i < overloads_count; ++i) {
-      c_functions[i] = overloads[i].address;
-      c_signatures[i] = overloads[i].signature;
-    }
-
-    ApiFunction api_function(function_template_info_.callback(broker()));
-    ExternalReference function_reference = ExternalReference::Create(
-        isolate(), &api_function, ExternalReference::DIRECT_API_CALL,
-        c_functions.data(), c_signatures.data(),
-        static_cast<unsigned>(overloads_count));
 
     // LINT.IfChange
     // TODO(crbug.com/418936518): Support deopt for functions with return value.
@@ -773,15 +723,6 @@ class FastApiCallReducerAssembler : public JSCallReducerAssembler {
     // variant passes callback data directly.
     inputs[cursor++] =
         Constant(function_template_info_.callback_data(broker()).value());
-
-    inputs[cursor++] = HeapConstant(call_api_callback.code());
-    inputs[cursor++] = ExternalConstant(function_reference);
-    inputs[cursor++] = NumberConstant(arity_);
-    inputs[cursor++] = HeapConstant(function_template_info_.object());
-    inputs[cursor++] = receiver_;
-    for (int i = 0; i < arity_; ++i) {
-      inputs[cursor++] = Argument(i);
-    }
     inputs[cursor++] = ContextInput();
     inputs[cursor++] = continuation_frame_state;
 
@@ -790,25 +731,20 @@ class FastApiCallReducerAssembler : public JSCallReducerAssembler {
 
     DCHECK_EQ(cursor, value_input_count + kEffectAndControl);
 
-    return FastApiCall(call_descriptor, inputs.begin(), inputs.size());
+    return FastApiCall(inputs.begin(), inputs.size());
   }
 
  private:
   static constexpr int kEffectAndControl = 2;
-
-  // Api function address, argc, FunctionTemplateInfo, context.
-  // See CallApiCallbackOptimizedDescriptor.
-  static constexpr int kSlowBuiltinParams = 4;
   static constexpr int kReceiver = 1;
 
-  // Enough for creating FastApiCall node with two JS arguments.
+  // Enough for creating FastApiCall node with up to 10 JS arguments.
   static constexpr int kInlineSize = 16;
 
-  TNode<Object> FastApiCall(CallDescriptor* descriptor, Node** inputs,
-                            size_t inputs_size) {
-    return AddNode<Object>(graph()->NewNode(
-        simplified()->FastApiCall(c_function_, feedback(), descriptor),
-        static_cast<int>(inputs_size), inputs));
+  TNode<Object> FastApiCall(Node** inputs, size_t inputs_size) {
+    return AddNode<Object>(
+        graph()->NewNode(simplified()->FastApiCall(c_function_, feedback()),
+                         static_cast<int>(inputs_size), inputs));
   }
 
   FastApiCallFunction c_function_;
@@ -816,7 +752,6 @@ class FastApiCallReducerAssembler : public JSCallReducerAssembler {
   Node* const receiver_;
   const SharedFunctionInfoRef shared_;
   Node* const target_;
-  const int arity_;
 };
 
 TNode<Number> JSCallReducerAssembler::SpeculativeToNumber(
@@ -4653,8 +4588,7 @@ Reduction JSCallReducer::ReduceCallApiFunction(Node* node,
       (!fast_api_call::NeedsEagerFrameState(c_function.signature) ||
        p.speculation_mode() == SpeculationMode::kAllowSpeculation)) {
     FastApiCallReducerAssembler a(this, node, function_template_info,
-                                  c_function, receiver, shared, target, argc,
-                                  effect);
+                                  c_function, receiver, shared, target, effect);
     Node* fast_call_subgraph = a.ReduceFastApiCall();
 
     return Replace(fast_call_subgraph);

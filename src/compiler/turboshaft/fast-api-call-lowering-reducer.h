@@ -17,6 +17,9 @@
 #include "src/compiler/turboshaft/operations.h"
 #include "src/compiler/turboshaft/phase.h"
 #include "src/compiler/turboshaft/representations.h"
+#ifdef V8_USE_SIMULATOR_WITH_GENERIC_C_CALLS
+#include "src/execution/simulator-base.h"
+#endif  // V8_USE_SIMULATOR_WITH_GENERIC_C_CALLS
 
 namespace v8::internal::compiler::turboshaft {
 
@@ -40,10 +43,14 @@ class FastApiCallLoweringReducer : public Next {
     const int c_arg_count = c_signature->ArgumentCount();
     DCHECK_EQ(c_arg_count, arguments.size());
 
-    Label<> handle_error(this);
-    Label<Word32> done(this);
-    Variable result = __ NewVariable(RegisterRepresentation::FromCTypeInfo(
-        c_signature->ReturnInfo(), c_signature->GetInt64Representation()));
+#ifdef V8_USE_SIMULATOR_WITH_GENERIC_C_CALLS
+    if (Isolate* isolate = __ data()->isolate()) {
+      Address c_functions[] = {c_function.address};
+      const CFunctionInfo* const c_signatures[] = {c_signature};
+      isolate->simulator_data()->RegisterFunctionsAndSignatures(
+          c_functions, c_signatures, 1);
+    }
+#endif  // V8_USE_SIMULATOR_WITH_GENERIC_C_CALLS
 
     OpIndex callee = __ ExternalConstant(ExternalReference::Create(
         c_function.address, ExternalReference::FAST_C_CALL));
@@ -55,80 +62,63 @@ class FastApiCallLoweringReducer : public Next {
           arguments[i], type, eager_frame_state, parameters->feedback));
       if (__ generating_unreachable_operations()) {
         // AdaptFastCallArgument unconditionally deopted.
-        break;
+        return OpIndex::Invalid();
       }
     }
 
-    // While adapting the arguments, we might have noticed an inconsistency that
-    // led to unconditionally deoptimizing. If this happens, then we don't emit
-    // the call.
-    if (V8_LIKELY(!__ generating_unreachable_operations())) {
-      MachineSignature::Builder builder(
-          __ graph_zone(), 1,
-          c_arg_count + (c_signature->HasOptions() ? 1 : 0));
+    MachineSignature::Builder builder(
+        __ graph_zone(), 1, c_arg_count + (c_signature->HasOptions() ? 1 : 0));
 
-      builder.AddReturn(MachineType::TypeForCType(c_signature->ReturnInfo()));
+    builder.AddReturn(MachineType::TypeForCType(c_signature->ReturnInfo()));
 
-      for (int i = 0; i < c_arg_count; ++i) {
-        CTypeInfo type = c_signature->ArgumentInfo(i);
-        MachineType machine_type = MachineType::TypeForCType(type);
-        builder.AddParam(machine_type);
-      }
+    for (int i = 0; i < c_arg_count; ++i) {
+      CTypeInfo type = c_signature->ArgumentInfo(i);
+      MachineType machine_type = MachineType::TypeForCType(type);
+      builder.AddParam(machine_type);
+    }
 
-      OpIndex stack_slot;
-      if (c_signature->HasOptions()) {
-        const int kAlign = alignof(v8::FastApiCallbackOptions);
-        const int kSize = sizeof(v8::FastApiCallbackOptions);
-        // If this check fails, you've probably added new fields to
-        // v8::FastApiCallbackOptions, which means you'll need to write code
-        // that initializes and reads from them too.
-        static_assert(kSize == sizeof(uintptr_t) * 2);
-        stack_slot = __ StackSlot(kSize, kAlign);
+    OpIndex stack_slot;
+    if (c_signature->HasOptions()) {
+      const int kAlign = alignof(v8::FastApiCallbackOptions);
+      const int kSize = sizeof(v8::FastApiCallbackOptions);
+      // If this check fails, you've probably added new fields to
+      // v8::FastApiCallbackOptions, which means you'll need to write code
+      // that initializes and reads from them too.
+      static_assert(kSize == sizeof(uintptr_t) * 2);
+      stack_slot = __ StackSlot(kSize, kAlign);
 
-        // isolate
-        __ StoreOffHeap(
-            stack_slot,
-            __ ExternalConstant(ExternalReference::isolate_address()),
-            MemoryRepresentation::UintPtr(),
-            offsetof(v8::FastApiCallbackOptions, isolate));
-        // data = data_argument
-        OpIndex data_argument_to_pass = __ AdaptLocalArgument(data_argument);
-        constexpr size_t data_offset =
-            offsetof(v8::FastApiCallbackOptions, data);
-        __ StoreOffHeap(stack_slot, data_argument_to_pass,
-                        MemoryRepresentation::UintPtr(), data_offset);
+      // isolate
+      __ StoreOffHeap(stack_slot,
+                      __ ExternalConstant(ExternalReference::isolate_address()),
+                      MemoryRepresentation::UintPtr(),
+                      offsetof(v8::FastApiCallbackOptions, isolate));
+      // data = data_argument
+      OpIndex data_argument_to_pass = __ AdaptLocalArgument(data_argument);
+      constexpr size_t data_offset = offsetof(v8::FastApiCallbackOptions, data);
+      __ StoreOffHeap(stack_slot, data_argument_to_pass,
+                      MemoryRepresentation::UintPtr(), data_offset);
 
-        args.push_back(stack_slot);
-        builder.AddParam(MachineType::Pointer());
-      }
+      args.push_back(stack_slot);
+      builder.AddParam(MachineType::Pointer());
+    }
 
-      // Build the actual call.
-      // For Wasm Fast API Call wrappers, we don't have a frame state, and
-      // avoid the need for it by calling the WasmPropagateException builtin
-      // below.
-      const TSCallDescriptor* call_descriptor = TSCallDescriptor::Create(
-          Linkage::GetSimplifiedCDescriptor(
-              __ graph_zone(), builder.Get(),
-              frame_state.valid() ? CallDescriptor::kNeedsFrameState
-                                  : CallDescriptor::kNoFlags),
-          CanThrow{true}, LazyDeoptOnThrow{false}, __ graph_zone());
-      OpIndex c_call_result = WrapFastCall(call_descriptor, callee, frame_state,
-                                           context, base::VectorOf(args));
+    // Build the actual call.
+    // For Wasm Fast API Call wrappers, we don't have a frame state, and
+    // avoid the need for it by calling the WasmPropagateException builtin
+    // below.
+    const TSCallDescriptor* call_descriptor = TSCallDescriptor::Create(
+        Linkage::GetSimplifiedCDescriptor(__ graph_zone(), builder.Get(),
+                                          frame_state.valid()
+                                              ? CallDescriptor::kNeedsFrameState
+                                              : CallDescriptor::kNoFlags),
+        CanThrow{true}, LazyDeoptOnThrow{false}, __ graph_zone());
+    OpIndex c_call_result = WrapFastCall(call_descriptor, callee, frame_state,
+                                         context, base::VectorOf(args));
 
-      Label<> trigger_exception(this);
-
-      V<Object> exception =
-          __ template LoadIsolateField<IsolateFieldId::kException>();
-      GOTO_IF_NOT(
-          LIKELY(__ TaggedEqual(
-              exception, __ template LoadRoot<RootIndex::kTheHoleValue>())),
-          trigger_exception);
-
-      V<Any> fast_call_result = ConvertReturnValue(c_signature, c_call_result);
-      __ SetVariable(result, fast_call_result);
-
-      GOTO(done, FastApiCallOp::kSuccessValue);
-      BIND(trigger_exception);
+    V<Object> exception =
+        __ template LoadIsolateField<IsolateFieldId::kException>();
+    IF_NOT (LIKELY(__ TaggedEqual(
+                exception, __ template LoadRoot<RootIndex::kTheHoleValue>()))) {
       if (frame_state.valid()) {
         __ template CallRuntime<typename runtime::PropagateException>(
             frame_state, context, {}, LazyDeoptOnThrow{false});
@@ -145,19 +135,10 @@ class FastApiCallLoweringReducer : public Next {
         UNREACHABLE();
 #endif  // V8_ENABLE_WEBASSEMBLY
       }
-
       __ Unreachable();
     }
 
-    if (BIND(handle_error)) {
-      __ SetVariable(result, DefaultReturnValue(c_signature));
-      // We pass Tagged<Smi>(0) as the value here, although this should never be
-      // visible when calling code reacts to `kFailureValue` properly.
-      GOTO(done, FastApiCallOp::kFailureValue);
-    }
-
-    BIND(done, state);
-    return __ MakeTuple(state, __ GetVariable(result));
+    return ConvertReturnValue(c_signature, c_call_result);
   }
 
  private:
@@ -313,40 +294,6 @@ class FastApiCallLoweringReducer : public Next {
       default:
         UNREACHABLE();
     }
-  }
-
-  V<Any> DefaultReturnValue(const CFunctionInfo* c_signature) {
-    switch (c_signature->ReturnInfo().GetType()) {
-      case CTypeInfo::Type::kVoid:
-        return __ template LoadRoot<RootIndex::kUndefinedValue>();
-      case CTypeInfo::Type::kBool:
-      case CTypeInfo::Type::kInt32:
-      case CTypeInfo::Type::kUint32:
-        return __ Word32Constant(0);
-      case CTypeInfo::Type::kInt64:
-      case CTypeInfo::Type::kUint64: {
-        CFunctionInfo::Int64Representation repr =
-            c_signature->GetInt64Representation();
-        if (repr == CFunctionInfo::Int64Representation::kBigInt) {
-          return __ Word64Constant(int64_t{0});
-        }
-        DCHECK_EQ(repr, CFunctionInfo::Int64Representation::kNumber);
-        return __ Float64Constant(0);
-      }
-      case CTypeInfo::Type::kFloat32:
-        return __ Float32Constant(0);
-      case CTypeInfo::Type::kFloat64:
-        return __ Float64Constant(0);
-      case CTypeInfo::Type::kPointer:
-        return __ template LoadRoot<RootIndex::kUndefinedValue>();
-      case CTypeInfo::Type::kAny:
-      case CTypeInfo::Type::kSeqOneByteString:
-      case CTypeInfo::Type::kV8Value:
-      case CTypeInfo::Type::kApiObject:
-      case CTypeInfo::Type::kUint8:
-        UNREACHABLE();
-    }
-    UNREACHABLE();
   }
 
   V<Any> ConvertReturnValue(const CFunctionInfo* c_signature, OpIndex result) {

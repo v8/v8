@@ -7306,9 +7306,6 @@ struct FastApiCallParameters : public NON_EXPORTED_BASE(ZoneObject) {
 };
 
 struct FastApiCallOp : OperationT<FastApiCallOp> {
-  static constexpr uint32_t kSuccessValue = 1;
-  static constexpr uint32_t kFailureValue = 0;
-
   const FastApiCallParameters* parameters;
   base::Vector<const RegisterRepresentation> out_reps;
   LazyDeoptOnThrow lazy_deopt_on_throw;
@@ -7446,10 +7443,9 @@ struct FastApiCallOp : OperationT<FastApiCallOp> {
                      arguments, parameters, out_reps);
   }
 
-  // out_reps[0] is always word32.
   auto options() const {
-    DCHECK_EQ(out_reps[0], RegisterRepresentation::Word32());
-    return std::tuple{parameters, out_reps[1], lazy_deopt_on_throw};
+    DCHECK_EQ(out_reps.size(), 1);
+    return std::tuple{parameters, out_reps[0], lazy_deopt_on_throw};
   }
 };
 

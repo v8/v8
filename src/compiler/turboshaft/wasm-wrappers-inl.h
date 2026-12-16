@@ -1003,29 +1003,15 @@ void WasmWrapperTSGraphBuilder<Assembler>::BuildJSFastApiCallWrapper(
   // It doesn't really matter what we put into {out_reps}, because we have the
   // FastApiCallLoweringReducer in the assembler stack, and it lowers the node
   // on the fly while ignoring the {out_reps} parameter.
-  base::SmallVector<RegisterRepresentation, 2> out_reps;
-  out_reps.push_back(RegisterRepresentation::Word32());
+  base::SmallVector<RegisterRepresentation, 1> out_reps;
   CTypeInfo return_type = c_function.signature->ReturnInfo();
   out_reps.push_back(RegisterRepresentation::FromCTypeInfo(
       return_type, params->c_signature()->GetInt64Representation()));
 
-  V<Tuple<Word32, Any>> fast_call_result =
+  OpIndex value =
       __ FastApiCall(OpIndex::Invalid(), OptionalV<EagerFrameState>::Nullopt(),
                      api_data_argument, native_context, base::VectorOf(args),
                      params, base::VectorOf(out_reps));
-
-  // Projection<0> indicates parameter conversion errors. For Wasm, we only
-  // choose to use Fast API Calls when parameter conversion cannot fail, so
-  // we don't need to check for that here.
-  if (v8_flags.debug_code) {
-    V<Word32> success = __ template Projection<0>(fast_call_result);
-    uint32_t kFailure = compiler::turboshaft::FastApiCallOp::kFailureValue;
-    IF (UNLIKELY(__ Word32Equal(success, kFailure))) {
-      __ Unreachable();
-    }
-  }
-
-  OpIndex value = __ template Projection<1>(fast_call_result, out_reps.back());
 
   this->BuildSwitchBackFromCentralStack(old_sp, old_limit);
   __ Return(value);

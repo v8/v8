@@ -2332,174 +2332,16 @@ OpIndex GraphBuilder::Process(
       FastApiCallFunction c_function = params.c_function();
       const int c_arg_count = params.argument_count();
 
-      base::SmallVector<OpIndex, 16> slow_call_arguments;
       DCHECK_EQ(node->op()->ValueInputCount(),
-                c_arg_count + FastApiCallNode::kCallbackData +
-                    n.SlowCallArgumentCount());
-      OpIndex slow_call_callee = Map(n.SlowCallArgument(0));
-      for (int i = 1; i < n.SlowCallArgumentCount(); ++i) {
-        slow_call_arguments.push_back(Map(n.SlowCallArgument(i)));
-      }
-      V<LazyFrameState> frame_state =
-          V<LazyFrameState>::Cast(slow_call_arguments.back());
+                FastApiCallNode::ArityForArgc(c_arg_count));
+      V<LazyFrameState> frame_state = Map(n.FrameState());
 
-      auto convert_fallback_return = [this](Variable value,
-                                            CFunctionInfo::Int64Representation
-                                                int64_rep,
-                                            CTypeInfo::Type return_type,
-                                            V<Object> result) {
-#define ELSE_UNREACHABLE                                    \
-  ELSE {                                                    \
-    __ RuntimeAbort(AbortReason::kFastCallFallbackInvalid); \
-  }
-        switch (return_type) {
-          case CTypeInfo::Type::kVoid:
-            __ SetVariable(value, __ UndefinedConstant());
-            return;
-          case CTypeInfo::Type::kBool:
-            // Check that the return value is actually a boolean.
-            IF (LIKELY(__ Word32BitwiseOr(
-                    __ TaggedEqual(result, __ TrueConstant()),
-                    __ TaggedEqual(result, __ FalseConstant())))) {
-              __ SetVariable(
-                  value, __ ConvertJSPrimitiveToUntagged(
-                             V<Boolean>::Cast(result),
-                             ConvertJSPrimitiveToUntaggedOp::UntaggedKind::kBit,
-                             ConvertJSPrimitiveToUntaggedOp::InputAssumptions::
-                                 kBoolean));
-            }
-            ELSE_UNREACHABLE
-            return;
-          case CTypeInfo::Type::kInt32:
-            IF (LIKELY(__ ObjectIsNumber(result))) {
-              __ SetVariable(
-                  value,
-                  __ ConvertJSPrimitiveToUntagged(
-                      V<Number>::Cast(result),
-                      ConvertJSPrimitiveToUntaggedOp::UntaggedKind::kInt32,
-                      ConvertJSPrimitiveToUntaggedOp::InputAssumptions::
-                          kNumberOrOddball));
-            }
-            ELSE_UNREACHABLE
-            return;
-          case CTypeInfo::Type::kUint32:
-            IF (LIKELY(__ ObjectIsNumber(result))) {
-              __ SetVariable(
-                  value,
-                  __ ConvertJSPrimitiveToUntagged(
-                      V<Number>::Cast(result),
-                      ConvertJSPrimitiveToUntaggedOp::UntaggedKind::kUint32,
-                      ConvertJSPrimitiveToUntaggedOp::InputAssumptions::
-                          kNumberOrOddball));
-            }
-            ELSE_UNREACHABLE
-            return;
-          case CTypeInfo::Type::kInt64:
-            if (int64_rep == CFunctionInfo::Int64Representation::kBigInt) {
-              IF (LIKELY(__ ObjectIsBigInt(result))) {
-                __ SetVariable(
-                    value,
-                    __ TruncateJSPrimitiveToUntagged(
-                        V<BigInt>::Cast(result),
-                        TruncateJSPrimitiveToUntaggedOp::UntaggedKind::kInt64,
-                        TruncateJSPrimitiveToUntaggedOp::InputAssumptions::
-                            kBigInt));
-              }
-              ELSE_UNREACHABLE
-            } else {
-              DCHECK_EQ(int64_rep, CFunctionInfo::Int64Representation::kNumber);
-              IF (LIKELY(__ ObjectIsNumber(result))) {
-                V<turboshaft::Tuple<Word64, Word32>> tuple =
-                    __ TryTruncateFloat64ToInt64(
-                        V<Float64>::Cast(__ ConvertJSPrimitiveToUntagged(
-                            V<Number>::Cast(result),
-                            ConvertJSPrimitiveToUntaggedOp::UntaggedKind::
-                                kFloat64,
-                            ConvertJSPrimitiveToUntaggedOp::InputAssumptions::
-                                kNumberOrOddball)));
-                IF (__ Word32Equal(__ template Projection<1>(tuple),
-                                   TryChangeOp::kSuccessValue)) {
-                  __ SetVariable(value, __ ChangeInt64ToFloat64(
-                                            __ template Projection<0>(tuple)));
-                }
-                ELSE_UNREACHABLE
-              }
-              ELSE_UNREACHABLE
-            }
-            return;
-          case CTypeInfo::Type::kUint64:
-            if (int64_rep == CFunctionInfo::Int64Representation::kBigInt) {
-              IF (LIKELY(__ ObjectIsBigInt(result))) {
-                __ SetVariable(
-                    value,
-                    __ TruncateJSPrimitiveToUntagged(
-                        V<BigInt>::Cast(result),
-                        // Truncation from BigInt to int64 and uint64 is the
-                        // same.
-                        TruncateJSPrimitiveToUntaggedOp::UntaggedKind::kInt64,
-                        TruncateJSPrimitiveToUntaggedOp::InputAssumptions::
-                            kBigInt));
-              }
-              ELSE_UNREACHABLE
-            } else {
-              DCHECK_EQ(int64_rep, CFunctionInfo::Int64Representation::kNumber);
-              IF (LIKELY(__ ObjectIsNumber(result))) {
-                V<turboshaft::Tuple<Word64, Word32>> tuple =
-                    __ TryTruncateFloat64ToUint64(
-                        V<Float64>::Cast(__ ConvertJSPrimitiveToUntagged(
-                            V<Number>::Cast(result),
-                            ConvertJSPrimitiveToUntaggedOp::UntaggedKind::
-                                kFloat64,
-                            ConvertJSPrimitiveToUntaggedOp::InputAssumptions::
-                                kNumberOrOddball)));
-                IF (__ Word32Equal(__ template Projection<1>(tuple),
-                                   TryChangeOp::kSuccessValue)) {
-                  __ SetVariable(value, __ ChangeUint64ToFloat64(
-                                            __ template Projection<0>(tuple)));
-                }
-                ELSE_UNREACHABLE
-              }
-              ELSE_UNREACHABLE
-            }
-            return;
-          case CTypeInfo::Type::kFloat32:
-          case CTypeInfo::Type::kFloat64:
-            IF (LIKELY(__ ObjectIsNumber(result))) {
-              V<Float64> f = V<Float64>::Cast(__ ConvertJSPrimitiveToUntagged(
-                  V<Number>::Cast(result),
-                  ConvertJSPrimitiveToUntaggedOp::UntaggedKind::kFloat64,
-                  ConvertJSPrimitiveToUntaggedOp::InputAssumptions::
-                      kNumberOrOddball));
-              if (return_type == CTypeInfo::Type::kFloat32) {
-                __ SetVariable(value, __ TruncateFloat64ToFloat32(f));
-              } else {
-                __ SetVariable(value, f);
-              }
-            }
-            ELSE_UNREACHABLE
-            return;
-          case CTypeInfo::Type::kPointer:
-            __ SetVariable(value, result);
-            return;
-          case CTypeInfo::Type::kAny:
-          case CTypeInfo::Type::kSeqOneByteString:
-          case CTypeInfo::Type::kV8Value:
-          case CTypeInfo::Type::kApiObject:
-          case CTypeInfo::Type::kUint8:
-            UNREACHABLE();
-        }
-        UNREACHABLE();
-
-#undef ELSE_UNREACHABLE
-      };
-
-      // Prepare FastCallApiOp parameters.
+      // Prepare FastApiCallOp parameters.
       base::SmallVector<OpIndex, 16> arguments;
       for (int i = 0; i < c_arg_count; ++i) {
         arguments.push_back(Map(NodeProperties::GetValueInput(node, i)));
       }
       V<Object> data_argument = Map(n.CallbackData());
-
       V<Context> context = Map(n.Context());
 
       const bool needs_eager_frame_state =
@@ -2512,51 +2354,19 @@ OpIndex GraphBuilder::Process(
       const FastApiCallParameters* parameters = FastApiCallParameters::Create(
           c_function, params.feedback(), __ graph_zone());
 
-      // There is one return in addition to the return value of the C function,
-      // which indicates if a fast API call actually happened.
       CTypeInfo return_type = parameters->c_signature()->ReturnInfo();
-      int return_count = 2;
 
       // Allocate the out_reps vector in the zone, so that it lives through the
       // whole compilation.
       const base::Vector<RegisterRepresentation> out_reps =
-          graph_zone->AllocateVector<RegisterRepresentation>(return_count);
-      out_reps[0] = RegisterRepresentation::Word32();
-      out_reps[1] = RegisterRepresentation::FromCTypeInfo(
+          graph_zone->AllocateVector<RegisterRepresentation>(1);
+      out_reps[0] = RegisterRepresentation::FromCTypeInfo(
           return_type, parameters->c_signature()->GetInt64Representation());
 
       ThrowingScope throwing_scope(this, block, is_final_control);
-      V<Tuple<Word32, Any>> fast_call_result =
-          __ FastApiCall(frame_state, eager_frame_state, data_argument, context,
-                         base::VectorOf(arguments), parameters, out_reps);
-
-      V<Word32> result_state = __ template Projection<0>(fast_call_result);
-      V<Any> result_value =
-          __ template Projection<1>(fast_call_result, out_reps[1]);
-      Variable result = __ NewVariable(out_reps[1]);
-      __ SetVariable(result, result_value);
-
-      IF (UNLIKELY(
-              __ Word32Equal(result_state, FastApiCallOp::kFailureValue))) {
-        // We need to generate a fallback (both fast and slow call) in case
-        // the generated code might fail, e.g. when a number is out of range for
-        // an [EnforceRange] parameter and an error must be thrown.
-        // None of this usually holds true for Wasm functions with
-        // primitive types only, so we avoid generating an extra branch here.
-
-        V<Object> fallback_result = V<Object>::Cast(__ Call(
-            slow_call_callee, frame_state, base::VectorOf(slow_call_arguments),
-            TSCallDescriptor::Create(params.descriptor(), CanThrow{true},
-                                     LazyDeoptOnThrow{false},
-                                     __ graph_zone())));
-
-        convert_fallback_return(
-            result, parameters->c_signature()->GetInt64Representation(),
-            return_type.GetType(), fallback_result);
-      }
-      V<Any> value = __ GetVariable(result);
-
-      return value;
+      return __ FastApiCall(frame_state, eager_frame_state, data_argument,
+                            context, base::VectorOf(arguments), parameters,
+                            out_reps);
     }
 
     case IrOpcode::kRuntimeAbort:
