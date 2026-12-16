@@ -121,6 +121,7 @@
 ['not temporal', {
   # Needs temporal:
   'date-format/temporal-cjk-format': [SKIP],
+  'date-format/timezone-legacy-non-iana': [SKIP],
 }],  # 'not temporal'
 
 ################################################################################

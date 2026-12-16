@@ -300,9 +300,6 @@
   # https://crbug.com/414844450
   'intl402/DurationFormat/prototype/format/digital-style-with-hours-display-auto-with-zero-hour': [FAIL],
 
-  # https://crbug.com/475214795
-  'intl402/DateTimeFormat/timezone-legacy-non-iana': [FAIL],
-
   # https://crbug.com/481634945
   'intl402/DateTimeFormat/prototype/formatToParts/era': [FAIL],
 
@@ -401,6 +398,11 @@
   'language/comments/S7.4_A6': [PASS, SLOW],
   'staging/sm/Date/dst-offset-caching-*': [PASS, SLOW],
 }],  # ALWAYS
+
+['not temporal', {
+  # https://crbug.com/475214795
+  'intl402/DateTimeFormat/timezone-legacy-non-iana': [FAIL],
+}],  # 'not temporal'
 
 ['not i18n', {
   # Unicode canonicalization is not available with i18n turned off.

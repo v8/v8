@@ -23,12 +23,15 @@
 #include "src/objects/js-date-time-format-inl.h"
 #ifdef V8_TEMPORAL_SUPPORT
 #include "src/objects/js-temporal-objects-inl.h"
+#include "src/objects/js-temporal-zoneinfo64.h"
 #if __has_include("temporal/AnyCalendarKind.hpp")
 #include "temporal/AnyCalendarKind.hpp"
 #include "temporal/Instant.hpp"
+#include "temporal/TimeZone.hpp"
 #else
 #include "temporal_rs/AnyCalendarKind.hpp"
 #include "temporal_rs/Instant.hpp"
+#include "temporal_rs/TimeZone.hpp"
 #endif
 #endif  // V8_TEMPORAL_SUPPORT
 #include "src/objects/managed-inl.h"
@@ -2141,6 +2144,15 @@ std::unique_ptr<icu::TimeZone> JSDateTimeFormat::CreateTimeZone(
     return tz;
   }
   std::string time_zone = time_zone_string->ToStdString();
+#ifdef V8_TEMPORAL_SUPPORT
+  std::optional<temporal_rs::TemporalError> error =
+      temporal_rs::TimeZone::try_from_identifier_str_with_provider(
+          time_zone, ZoneInfo64Provider::Singleton().Provider())
+          .err();
+  if (error.has_value() && error->kind == temporal_rs::ErrorKind::Range) {
+    return std::unique_ptr<icu::TimeZone>();
+  }
+#endif  // V8_TEMPORAL_SUPPORT
   std::string canonicalized = CanonicalizeTimeZoneID(time_zone);
   if (canonicalized.empty()) return std::unique_ptr<icu::TimeZone>();
   std::unique_ptr<icu::TimeZone> tz(
