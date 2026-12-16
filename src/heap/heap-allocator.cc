@@ -34,6 +34,10 @@ void HeapAllocator::Setup() {
   max_regular_code_object_size_ = MemoryChunkLayout::MaxRegularCodeObjectSize();
 
   for (int i = FIRST_SPACE; i <= LAST_SPACE; ++i) {
+    if (!local_heap_->is_main_thread() &&
+        (i == NEW_SPACE || i == NEW_LO_SPACE)) {
+      continue;
+    }
     spaces_[i] = heap_->space(i);
   }
 
@@ -85,6 +89,7 @@ AllocationResult HeapAllocator::AllocateRawLargeInternal(
   AllocationResult allocation_result;
   switch (allocation) {
     case AllocationType::kYoung:
+      CHECK_NOT_NULL(new_lo_space());
       allocation_result =
           new_lo_space()->AllocateRaw(local_heap_, size_in_bytes, hint);
       break;
@@ -97,6 +102,7 @@ AllocationResult HeapAllocator::AllocateRawLargeInternal(
           code_lo_space()->AllocateRaw(local_heap_, size_in_bytes, hint);
       break;
     case AllocationType::kSharedOld:
+      CHECK_NOT_NULL(shared_lo_space());
       allocation_result =
           shared_lo_space()->AllocateRaw(local_heap_, size_in_bytes, hint);
       break;
@@ -105,6 +111,7 @@ AllocationResult HeapAllocator::AllocateRawLargeInternal(
           trusted_lo_space()->AllocateRaw(local_heap_, size_in_bytes, hint);
       break;
     case AllocationType::kSharedTrusted:
+      CHECK_NOT_NULL(shared_trusted_lo_space());
       allocation_result = shared_trusted_lo_space()->AllocateRaw(
           local_heap_, size_in_bytes, hint);
       break;

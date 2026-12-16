@@ -4076,9 +4076,10 @@ template <typename IsolateT>
 void DescriptorArray::EnsureLookupTable(IsolateT* isolate,
                                         DirectHandle<DescriptorArray> array) {
   if (!IsUndefined(array->lookup_table())) return;
-  AllocationType allocation = HeapLayout::InYoungGeneration(*array)
-                                  ? AllocationType::kYoung
-                                  : AllocationType::kOld;
+  AllocationType allocation = (std::is_same_v<IsolateT, LocalIsolate> ||
+                               !HeapLayout::InYoungGeneration(*array))
+                                  ? AllocationType::kOld
+                                  : AllocationType::kYoung;
 
   DirectHandle<DescriptorLookupTable> table =
       DescriptorLookupTable::NewUninitialized(
@@ -5297,7 +5298,8 @@ HandleType<Derived> HashTable<Derived, Shape>::EnsureCapacity(
   int capacity = table->Capacity();
   int new_nof = table->NumberOfElements() + n;
 
-  bool use_old_space = allocation == AllocationType::kOld ||
+  bool use_old_space = std::is_same_v<IsolateT, LocalIsolate> ||
+                       allocation == AllocationType::kOld ||
                        ((capacity > kMinCapacityForOldGrowth) &&
                         !HeapLayout::InYoungGeneration(*table));
   HandleType<Derived> new_table = HashTable::New(
@@ -5320,7 +5322,8 @@ HashTable<Derived, Shape>::TryEnsureCapacity(IsolateT* isolate,
   int capacity = table->Capacity();
   int new_nof = table->NumberOfElements() + n;
 
-  bool use_old_space = allocation == AllocationType::kOld ||
+  bool use_old_space = std::is_same_v<IsolateT, LocalIsolate> ||
+                       allocation == AllocationType::kOld ||
                        ((capacity > kMinCapacityForOldGrowth) &&
                         !HeapLayout::InYoungGeneration(*table));
   HandleType<Derived> new_table;

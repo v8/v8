@@ -228,7 +228,10 @@ class V8_EXPORT_PRIVATE HeapAllocator final {
   Heap* const heap_;
   YoungPendingAllocations* young_pending_allocations_ = nullptr;
   int max_regular_code_object_size_ = 0;
-  Space* spaces_[LAST_SPACE + 1];
+  // `spaces_[NEW_SPACE]` and `spaces_[NEW_LO_SPACE]` remain nullptr on
+  // background `HeapAllocator`s since young-generation allocation is only
+  // supported on the main thread.
+  Space* spaces_[LAST_SPACE + 1] = {};
   ReadOnlySpace* read_only_space_ = nullptr;
 
   std::optional<MainAllocator> new_space_allocator_;

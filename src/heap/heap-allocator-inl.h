@@ -140,6 +140,7 @@ HeapAllocator::AllocateRaw(int size_in_bytes, AllocationOrigin origin,
         SafeHeapObjectSize(size_in_bytes);
     switch (type) {
       case AllocationType::kYoung:
+        CHECK(new_space_allocator_.has_value());
         allocation = new_space_allocator_->AllocateRaw(regular_size_in_bytes,
                                                        alignment, origin, hint);
         break;

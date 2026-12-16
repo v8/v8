@@ -591,6 +591,8 @@ class NameToIndexShape : public BaseShape<Tagged<Name>> {
   static const uint32_t kHashBits = 0;
 };
 
+EXTERN_DECLARE_HASH_TABLE(NameToIndexHashTable, NameToIndexShape)
+
 V8_OBJECT class V8_EXPORT_PRIVATE NameToIndexHashTable
     : public HashTable<NameToIndexHashTable, NameToIndexShape> {
  public:
