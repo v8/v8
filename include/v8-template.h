@@ -219,10 +219,6 @@ using NamedPropertyGetterCallback = Intercepted (*)(
 using NamedPropertySetterCallback =
     Intercepted (*)(Local<Name> property, Local<Value> value,
                     const PropertyCallbackInfo<Boolean>& info);
-// TODO(https://crbug.com/348660658): deprecate and remove.
-using NamedPropertySetterCallbackV2  //
-    V8_DEPRECATED("Use NamedPropertySetterCallback instead.") =
-        NamedPropertySetterCallback;
 
 /**
  * Intercepts all requests that query the attributes of the property,
@@ -318,10 +314,6 @@ using NamedPropertyEnumeratorCallback =
 using NamedPropertyDefinerCallback =
     Intercepted (*)(Local<Name> property, const PropertyDescriptor& desc,
                     const PropertyCallbackInfo<Boolean>& info);
-// TODO(https://crbug.com/348660658): deprecate and remove.
-using NamedPropertyDefinerCallbackV2  //
-    V8_DEPRECATED("Use NamedPropertyDefinerCallback instead.") =
-        NamedPropertyDefinerCallback;
 
 /**
  * Interceptor for [[GetOwnProperty]] requests on an object.

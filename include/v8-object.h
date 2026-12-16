@@ -204,10 +204,6 @@ using AccessorNameGetterCallback =
 using AccessorNameSetterCallback =
     void (*)(Local<Name> property, Local<Value> value,
              const PropertyCallbackInfo<Boolean>& info);
-// TODO(https://crbug.com/348660658): deprecate and remove.
-using AccessorNameSetterCallbackV2  //
-    V8_DEPRECATED("Use AccessorNameSetterCallback instead.") =
-        AccessorNameSetterCallback;
 
 /**
  * Property filter bits. They can be or'ed to build a composite filter.
