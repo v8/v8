@@ -37,6 +37,7 @@
 #ifndef V8_CODEGEN_X64_ASSEMBLER_X64_H_
 #define V8_CODEGEN_X64_ASSEMBLER_X64_H_
 
+#include <compare>
 #include <deque>
 #include <map>
 #include <memory>
@@ -610,17 +611,27 @@ class ConstPool {
   void Clear();
 
  private:
+  // Key entries by both bit pattern and relocation mode so a shared inline
+  // immediate slot's relocation is neither dropped nor applied to unrelated
+  // loads (such as raw integer literals sharing bits with an external ref).
+  struct EntryKey {
+    uint64_t data;
+    RelocInfo::Mode mode;
+
+    auto operator<=>(const EntryKey&) const = default;
+  };
+
   // Adds a shared entry to entries_. Returns true if this is not the first time
   // we add this entry, false otherwise.
-  bool AddSharedEntry(uint64_t data, int offset);
+  bool AddSharedEntry(EntryKey key, int offset);
 
   // Check if the instruction is a rip-relative move.
   bool IsMoveRipRelative(Address instr);
 
   Assembler* assm_;
 
-  // Values, pc offsets of entries.
-  std::multimap<uint64_t, int> entries_;
+  // (Value, relocation mode) keys mapped to pc offsets of entries.
+  std::multimap<EntryKey, int> entries_;
 
   // Number of bytes taken up by the displacement of rip-relative addressing.
   static constexpr int kRipRelativeDispSize = 4;  // 32-bit displacement.
