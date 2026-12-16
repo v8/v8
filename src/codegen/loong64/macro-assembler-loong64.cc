@@ -5304,7 +5304,14 @@ void MacroAssembler::StubPrologue(StackFrame::Type type) {
   PushCommonFrame(scratch);
 }
 
-void MacroAssembler::Prologue() { PushStandardFrame(a1); }
+void MacroAssembler::Prologue() {
+#ifdef V8_ENABLE_SANDBOX
+  // Ensure the pushed context is inside the pointer compression cage so an
+  // uncaged Smi cannot forge a StackFrame::Type marker at kContextOffset.
+  DecompressTagged(kContextRegister, kContextRegister);
+#endif  // V8_ENABLE_SANDBOX
+  PushStandardFrame(a1);
+}
 
 void MacroAssembler::EnterFrame(StackFrame::Type type) {
   ASM_CODE_COMMENT(this);

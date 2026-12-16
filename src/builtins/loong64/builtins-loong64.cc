@@ -1076,6 +1076,11 @@ void Builtins::Generate_BaselineOutOfLinePrologue(MacroAssembler* masm) {
       UseScratchRegisterScope temps(masm);
       ResetJSFunctionAge(masm, callee_js_function, temps.Acquire());
     }
+#ifdef V8_ENABLE_SANDBOX
+    // Ensure the pushed context is inside the pointer compression cage so an
+    // uncaged Smi cannot forge a StackFrame::Type marker at kContextOffset.
+    __ DecompressTagged(callee_context, callee_context);
+#endif  // V8_ENABLE_SANDBOX
     __ Push(callee_context, callee_js_function);
     DCHECK_EQ(callee_js_function, kJavaScriptCallTargetRegister);
     DCHECK_EQ(callee_js_function, kJSFunctionRegister);
@@ -1300,6 +1305,11 @@ void Builtins::Generate_InterpreterEntryTrampoline(
 
   __ bind(&push_stack_frame);
   FrameScope frame_scope(masm, StackFrame::MANUAL);
+#ifdef V8_ENABLE_SANDBOX
+  // Ensure the pushed context is inside the pointer compression cage so an
+  // uncaged Smi cannot forge a StackFrame::Type marker at kContextOffset.
+  __ DecompressTagged(kContextRegister, kContextRegister);
+#endif  // V8_ENABLE_SANDBOX
   __ PushStandardFrame(closure);
 
   // Load initial bytecode offset.

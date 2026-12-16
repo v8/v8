@@ -283,6 +283,11 @@ void MaglevAssembler::Prologue(Graph* graph) {
   // TODO(leszeks): Consider eliding this frame if we don't make any calls
   // that could clobber these registers.
   // Push the context and the JSFunction.
+#ifdef V8_ENABLE_SANDBOX
+  // Ensure the pushed context is inside the pointer compression cage so an
+  // uncaged Smi cannot forge a StackFrame::Type marker at kContextOffset.
+  DecompressTagged(kContextRegister, kContextRegister);
+#endif  // V8_ENABLE_SANDBOX
   Push(kContextRegister, kJSFunctionRegister);
   // Push the actual argument count and a _possible_ stack slot.
   Push(kJavaScriptCallArgCountRegister);
