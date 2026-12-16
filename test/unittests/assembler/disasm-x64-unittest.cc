@@ -2016,6 +2016,62 @@ TEST_F(DisasmX64Test, DisasmX64CheckOutputAPX) {
   // Shift NDD with Operand
   COMPARE_INSTR("shlq rax,[rbx],0x6", shlq(rax, Operand(rbx, 0), Immediate(6)));
   COMPARE_INSTR("shlq rax,[rbx],cl", shlq_cl(rax, Operand(rbx, 0)));
+
+  // --- EVEX map 4 with r8..r15 (REX-range registers, no R4/X4/B4/V4) ---
+
+  COMPARE_INSTR("push2q r8,r15", push2q(r8, r15));
+  COMPARE_INSTR("pop2q r15,r8", pop2q(r15, r8));
+  COMPARE_INSTR("ccmpzq r9,r10", ccmpq(r9, r10, {}, equal));
+  COMPARE_INSTR("ccmpzq r11,[r12+r13*4+0x8]",
+                ccmpq(r11, Operand(r12, r13, times_4, 8), {}, equal));
+  COMPARE_INSTR("ctestzq r14,r8", ctestq(r8, r14, {}, equal));
+  COMPARE_INSTR("cmovzq r8,r9,r10", cmovq(equal, r8, r9, r10));
+  COMPARE_INSTR("addq r15,r14,r13", addq(r15, r14, r13));
+  COMPARE_INSTR("addq r8,rax,[r9+r12*2+0x8]",
+                addq(r8, rax, Operand(r9, r12, times_2, 8)));
+  COMPARE_INSTR("subq rax,r12,[rsp+r13*1+0x10]",
+                subq(rax, r12, Operand(rsp, r13, times_1, 16)));
+  COMPARE_INSTR("shlq r11,r12,0x6", shlq(r11, r12, Immediate(6)));
+
+  // --- EVEX map 4 with r16..r31 ---
+  // Register operands use R4 (reg), B4 (rm) and V4 (ndd); memory operands use
+  // B4 for the base and X4 (~EVEX.U) for the index.
+
+  COMPARE_INSTR("push2q r16,r17", push2q(r16, r17));
+  COMPARE_INSTR("push2pq r31,rcx", push2pq(r31, rcx));
+  COMPARE_INSTR("pop2q r16,r17", pop2q(r16, r17));
+  COMPARE_INSTR("pop2pq rbx,r31", pop2pq(rbx, r31));
+
+  COMPARE_INSTR("ccmpzq r16,r17", ccmpq(r16, r17, {}, equal));
+  COMPARE_INSTR("ccmpzq r24,0xc", ccmpq(r24, Immediate(12), {}, equal));
+  COMPARE_INSTR("ccmpzq r16,[r17+r20*4+0x8]",
+                ccmpq(r16, Operand(r17, r20, times_4, 8), {}, equal));
+  COMPARE_INSTR("ccmpzq [r25+r12*1+0x10],rcx",
+                ccmpq(Operand(r25, r12, times_1, 16), rcx, {}, equal));
+  COMPARE_INSTR("ctestzq r17,r31", ctestq(r31, r17, {}, equal));
+
+  COMPARE_INSTR("setzuz r16", setzucc(equal, r16));
+
+  COMPARE_INSTR("cmovzq r16,r17,r18", cmovq(equal, r16, r17, r18));
+  COMPARE_INSTR("cmovzq r31,rdx,[r24+r20*8+0x8]",
+                cmovq(equal, r31, rdx, Operand(r24, r20, times_8, 8)));
+  COMPARE_INSTR("cfcmovzq r16,r17", cfcmovq(equal, r16, r17));
+  COMPARE_INSTR("cfcmovzq [r17],r18", cfcmovq(equal, Operand(r17, 0), r18));
+
+  COMPARE_INSTR("addq r16,r17,r18", addq(r16, r17, r18));
+  COMPARE_INSTR("addq r31,r30,[r29+r28*2+0x8]",
+                addq(r31, r30, Operand(r29, r28, times_2, 8)));
+  COMPARE_INSTR("subl r20,rdx,r23", subl(r20, rdx, r23));
+  COMPARE_INSTR("andq rax,r19,rcx", andq(rax, r19, rcx));
+  COMPARE_INSTR("orq r16,rdx,r17", orq(r16, rdx, r17));
+  COMPARE_INSTR("xorq r16,r17,0x3", xorq(r16, r17, Immediate(3)));
+  COMPARE_INSTR("addq r24,[r16+0x8],0x3",
+                addq(r24, Operand(r16, 8), Immediate(3)));
+  COMPARE_INSTR("imulq r16,r17,r18", imulq(r16, r17, r18));
+  COMPARE_INSTR("negq r16,r17", negq(r16, r17));
+  COMPARE_INSTR("notq r31,[r20]", notq(r31, Operand(r20, 0)));
+  COMPARE_INSTR("shlq r16,r17,0x6", shlq(r16, r17, Immediate(6)));
+  COMPARE_INSTR("sarq r16,r17,cl", sarq_cl(r16, r17));
 }
 #endif  // V8_ENABLE_APX_F
 
@@ -2056,6 +2112,15 @@ TEST_F(DisasmX64Test, DisasmX64CheckOutputAVX10FP16) {
                 vaddph(xmm19, xmm18, Operand(r12, r13, times_2, 64)));
   COMPARE_INSTR("vaddph ymm19,ymm18,[r12+r13*2+0x80]",
                 vaddph(ymm19, ymm18, Operand(r12, r13, times_2, 128)));
+#ifdef V8_ENABLE_APX_F
+  // EGPR base/index: EVEX.B4 (byte1 bit 3) and EVEX.X4 (~EVEX.U).
+  COMPARE_INSTR("vaddph xmm3,xmm2,[r17+r20*4+0x40]",
+                vaddph(xmm3, xmm2, Operand(r17, r20, times_4, 64)));
+  COMPARE_INSTR("vaddph ymm19,ymm18,[r31+0x80]",
+                vaddph(ymm19, ymm18, Operand(r31, 128)));
+  COMPARE_INSTR("vaddph xmm3,xmm2,[rbx+r28*2+0x40]",
+                vaddph(xmm3, xmm2, Operand(rbx, r28, times_2, 64)));
+#endif  // V8_ENABLE_APX_F
   Label xmm_label, ymm_label;
   t.assm_.bind(&xmm_label);
   COMPARE_INSTR("vaddph xmm3,xmm2,[rip+0xfffffff6]",
