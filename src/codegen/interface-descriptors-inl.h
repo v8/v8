@@ -893,6 +893,13 @@ constexpr auto WasmFXResumeThrowDescriptor::registers() {
   return RegisterArray(wasm::kGpParamRegisters[0], wasm::kGpParamRegisters[1],
                        wasm::kGpParamRegisters[2], wasm::kGpParamRegisters[3],
                        r5);
+#elif defined(V8_TARGET_ARCH_PPC64)
+  // Use r8 instead of kGpParamRegisters[4](r7) because
+  // Generate_WasmFXResumeThrow uses it as scratch before passing
+  // effect_handlers to SwitchStacks.
+  return RegisterArray(wasm::kGpParamRegisters[0], wasm::kGpParamRegisters[1],
+                       wasm::kGpParamRegisters[2], wasm::kGpParamRegisters[3],
+                       r8);
 #elif defined(V8_TARGET_ARCH_S390X)
   return RegisterArray(wasm::kGpParamRegisters[0], wasm::kGpParamRegisters[1],
                        wasm::kGpParamRegisters[2], wasm::kGpParamRegisters[3],
