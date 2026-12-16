@@ -317,7 +317,6 @@ def _index_classes(tu, v8_root: str) -> ParseResult:
   # `tu.cursor.walk_preorder()` visits every cursor in the TU, most of them
   # inside function declarations, and is about 10x slower.
   _DESCEND_KINDS = frozenset((
-      cindex.CursorKind.TRANSLATION_UNIT,
       cindex.CursorKind.NAMESPACE,
       cindex.CursorKind.CLASS_DECL,
       cindex.CursorKind.STRUCT_DECL,
@@ -332,8 +331,6 @@ def _index_classes(tu, v8_root: str) -> ParseResult:
                   cindex.CursorKind.CLASS_TEMPLATE)
   _ALIAS_KINDS = (cindex.CursorKind.TYPEDEF_DECL,
                   cindex.CursorKind.TYPE_ALIAS_DECL)
-  _NAMESPACE_KINDS = (cindex.CursorKind.TRANSLATION_UNIT,
-                      cindex.CursorKind.NAMESPACE)
   templates_idx: dict[str, list[cindex.Cursor]] = {}
   raw_candidates: dict[str, cindex.Cursor] = {}
   aliases: dict[str, cindex.Cursor] = {}
@@ -343,7 +340,7 @@ def _index_classes(tu, v8_root: str) -> ParseResult:
 
   def _walk(cur, parent_kind):
     k = cur.kind
-    if k in _ALIAS_KINDS and parent_kind in _NAMESPACE_KINDS:
+    if k in _ALIAS_KINDS and parent_kind == cindex.CursorKind.NAMESPACE:
       if cursors.qualified_name(cur) == f"v8::internal::{cur.spelling}":
         aliases.setdefault(cur.spelling, cur)
     if k in _TEMPLATE_KINDS and cur.is_definition():
@@ -363,7 +360,12 @@ def _index_classes(tu, v8_root: str) -> ParseResult:
       for child in cur.get_children():
         _walk(child, k)
 
-  _walk(tu.cursor, None)
+  # Heap object classes and the templates in their base chains are all in
+  # namespace v8. Skip the rest of the TU, most of which is the standard
+  # library.
+  for child in tu.cursor.get_children():
+    if child.kind == cindex.CursorKind.NAMESPACE and child.spelling == "v8":
+      _walk(child, None)
 
   def _reaches_heap_object(cur: cindex.Cursor) -> bool:
     return cur.spelling == cursors.HEAP_OBJECT_ROOT or (
