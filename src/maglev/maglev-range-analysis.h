@@ -419,8 +419,25 @@ class RangeProcessor {
     NarrowAfterCheck(input, Range::Intersect(Get(input), Range(node->value())));
     return ProcessResult::kContinue;
   }
-  ProcessResult Process(TruncateCheckedNumberOrOddballToInt32* node) {
-    UnionUpdateInt32(node, Get(node->input_node(0)));
+  // Out-of-range values wrap modulo 2^32 instead of deopting, so only keep
+  // the input range when it already fits in Int32.
+  ProcessResult Process(TruncateCheckedNumberOrOddballToInt32* node,
+                        const ProcessingState&) {
+    UnionUpdateTruncatingInt32(node, Get(node->input_node(0)));
+    return ProcessResult::kContinue;
+  }
+  ProcessResult Process(TruncateUnsafeNumberOrOddballToInt32* node,
+                        const ProcessingState&) {
+    UnionUpdateTruncatingInt32(node, Get(node->input_node(0)));
+    return ProcessResult::kContinue;
+  }
+  ProcessResult Process(TruncateFloat64ToInt32* node, const ProcessingState&) {
+    UnionUpdateTruncatingInt32(node, Get(node->input_node(0)));
+    return ProcessResult::kContinue;
+  }
+  ProcessResult Process(TruncateHoleyFloat64ToInt32* node,
+                        const ProcessingState&) {
+    UnionUpdateTruncatingInt32(node, Get(node->input_node(0)));
     return ProcessResult::kContinue;
   }
   ProcessResult Process(Int32Increment* node, const ProcessingState&) {
