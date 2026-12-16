@@ -58,6 +58,10 @@ bool Script::HasSourceURLComment() const {
   return IsString(source_url()) && Cast<String>(source_url())->length() != 0;
 }
 
+bool Script::HasSourceURLCommentForStackTrace() const {
+  return !IsOpaqueAndNotSharedCrossOrigin() && HasSourceURLComment();
+}
+
 bool Script::HasSourceMappingURLComment() const {
   return IsString(source_mapping_url()) &&
          Cast<String>(source_mapping_url())->length() != 0;
@@ -617,6 +621,11 @@ Tagged<Object> Script::GetNameOrSourceURL() {
   // Keep in sync with ScriptNameOrSourceURL in messages.js.
   if (!IsUndefined(source_url())) return source_url();
   return name();
+}
+
+Tagged<Object> Script::GetNameOrSourceURLForStackTrace() {
+  if (IsOpaqueAndNotSharedCrossOrigin()) return name();
+  return GetNameOrSourceURL();
 }
 
 // static

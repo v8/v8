@@ -711,5 +711,94 @@ TEST_F(APIExceptionTest, OpaqueScriptFunctionsHiddenFromCallerAndArguments) {
                   ->BooleanValue(isolate()));
 }
 
+TEST_F(APIExceptionTest, OpaqueScriptStackTraceDoesNotLeakSourceURL) {
+  HandleScope scope(isolate());
+  Local<Context> context = Context::New(isolate());
+  Context::Scope context_scope(context);
+
+  auto run = [&](const char* name, bool is_shared_cross_origin, bool is_opaque,
+                 const char* source, int line_offset = 0,
+                 int column_offset = 0) {
+    ScriptOrigin origin(NewString(name), line_offset, column_offset,
+                        is_shared_cross_origin, /*script_id=*/-1,
+                        /*source_map_url=*/Local<Value>(), is_opaque);
+    Script::Compile(context, NewString(source), &origin)
+        .ToLocalChecked()
+        ->Run(context)
+        .ToLocalChecked();
+  };
+  run("http://attacker.example/page.js", true, false,
+      "function capture() {\n"
+      "  const prev = Error.prepareStackTrace;\n"
+      "  Error.prepareStackTrace = (e, frames) => frames.map(f => [\n"
+      "      f.getScriptNameOrSourceURL(), f.getEvalOrigin(), f.toString()]);\n"
+      "  const frames = new Error().stack;\n"
+      "  Error.prepareStackTrace = prev;\n"
+      "  return new Error().stack + JSON.stringify(frames);\n"
+      "}\n"
+      "function captureLineCol() {\n"
+      "  const prev = Error.prepareStackTrace;\n"
+      "  Error.prepareStackTrace = (e, frames) =>\n"
+      "      [frames[1].getLineNumber(), frames[1].getColumnNumber()];\n"
+      "  const pos = new Error().stack;\n"
+      "  Error.prepareStackTrace = prev;\n"
+      "  return pos;\n"
+      "}\n"
+      "var page = [];\n"
+      "var debugEval = [];\n"
+      "var opaque = [];\n"
+      "var positions = {};\n");
+  // Control: non-opaque and debug-evaluate scripts still report sourceURL and
+  // subtract script offsets when a sourceURL comment is present.
+  run("http://attacker.example/lib.js", true, false,
+      "positions.page = captureLineCol(); page.push(capture());\n"
+      "//# sourceURL=PAGE_SOURCE_URL.js\n",
+      10, 20);
+  run("debug-evaluate.js", true, true,
+      "positions.debug = captureLineCol(); debugEval.push(capture());\n"
+      "//# sourceURL=DEBUG_SOURCE_URL.js\n",
+      10, 20);
+  // Direct frame, eval with its own sourceURL, and an eval-origin chain
+  // through an eval script with a sourceURL.
+  run("http://victim.example/auth.js", false, true,
+      "function direct() { opaque.push(capture()); }\n"
+      "direct();\n"
+      "eval('opaque.push(capture());\\n//# sourceURL=SECRET_EVAL.js');\n"
+      "eval('function inner() { eval(\"opaque.push(capture())\"); }\\n' +\n"
+      "     'inner();\\n//# sourceURL=SECRET_OUTER_EVAL.js');\n"
+      "//# sourceURL=SECRET_SCRIPT.js\n");
+  // Opaque scripts compiled with non-zero offsets must not subtract offsets
+  // when a sourceURL comment is present (both coordinate consistency with
+  // Script::name() and avoiding a 1-bit presence oracle).
+  run("http://victim.example/offset-with.js", false, true,
+      "positions.cur = captureLineCol(); "
+      "positions.opaqueWith = positions.cur;\n"
+      "//# sourceURL=SECRET_OFFSET.js\n",
+      10, 20);
+  run("http://victim.example/offset-without.js", false, true,
+      "positions.cur = captureLineCol(); "
+      "positions.opaqueWithout = positions.cur;\n",
+      10, 20);
+
+  EXPECT_TRUE(RunJS("page.length === 1 && "
+                    "page[0].includes('PAGE_SOURCE_URL.js') && "
+                    "positions.page[0] === 1 && positions.page[1] === 18")
+                  ->BooleanValue(isolate()));
+  EXPECT_TRUE(RunJS("debugEval.length === 1 && "
+                    "debugEval[0].includes('DEBUG_SOURCE_URL.js') && "
+                    "positions.debug[0] === 1 && positions.debug[1] === 19")
+                  ->BooleanValue(isolate()));
+  EXPECT_TRUE(RunJS("opaque.length === 3 && "
+                    "opaque.every(s => s.includes('victim.example/auth.js'))")
+                  ->BooleanValue(isolate()));
+  EXPECT_TRUE(RunJS("opaque.every(s => !s.includes('SECRET'))")
+                  ->BooleanValue(isolate()));
+  EXPECT_TRUE(RunJS("positions.opaqueWith[0] === 11 && "
+                    "positions.opaqueWith[1] === 37 && "
+                    "positions.opaqueWithout[0] === 11 && "
+                    "positions.opaqueWithout[1] === 37")
+                  ->BooleanValue(isolate()));
+}
+
 }  // namespace
 }  // namespace v8

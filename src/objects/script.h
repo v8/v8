@@ -258,14 +258,14 @@ V8_OBJECT class Script : public Struct {
   // [origin_options]: optional attributes set by the embedder via ScriptOrigin,
   // and used by the embedder to make decisions about the script. V8 just passes
   // this through. Encoded in the 'flags' field.
-  inline v8::ScriptOriginOptions origin_options();
+  inline v8::ScriptOriginOptions origin_options() const;
   inline void set_origin_options(ScriptOriginOptions origin_options);
 
   // Opaque scripts are cross-origin scripts loaded without CORS (Cross-Origin
   // Resource Sharing) approval: the page may run them but must not read their
   // contents. Debug-evaluate scripts are opaque but shared cross-origin and
   // remain inspectable.
-  inline bool IsOpaqueAndNotSharedCrossOrigin();
+  inline bool IsOpaqueAndNotSharedCrossOrigin() const;
 
   inline Tagged<UnionOf<ArrayList, Undefined>>
   compiled_lazy_function_positions() const;
@@ -306,6 +306,10 @@ V8_OBJECT class Script : public Struct {
   // If the script has a non-empty sourceURL comment.
   bool HasSourceURLComment() const;
 
+  // The //# sourceURL= comment of an opaque script is data from the response
+  // body and must not be exposed to JS-visible stack traces.
+  bool HasSourceURLCommentForStackTrace() const;
+
   // If the script has a non-empty sourceMappingURL comment.
   bool HasSourceMappingURLComment() const;
 
@@ -315,6 +319,10 @@ V8_OBJECT class Script : public Struct {
   bool IsMaybeUnfinalized(Isolate* isolate) const;
 
   Tagged<Object> GetNameOrSourceURL();
+  // Like GetNameOrSourceURL(), but falls back to name() for opaque scripts so
+  // the response-body //# sourceURL= comment is not exposed to JS-visible stack
+  // traces.
+  Tagged<Object> GetNameOrSourceURLForStackTrace();
   static DirectHandle<String> GetScriptHash(Isolate* isolate,
                                             DirectHandle<Script> script,
                                             bool forceForInspector);
