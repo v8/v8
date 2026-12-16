@@ -7570,4 +7570,198 @@ TEST(StepOverEnterFunctions) {
       RunStepOverEnterFunctions(true));
 }
 
+TEST(CachedRecursiveStrictDirectEvalContextSync) {
+  LocalContext env;
+  v8::Isolate* isolate = env.isolate();
+  v8::HandleScope scope(isolate);
+
+  class RecursiveEvalListener : public v8::debug::DebugDelegate {
+   public:
+    explicit RecursiveEvalListener(v8::Isolate* isolate) : isolate_(isolate) {}
+
+    void BreakProgramRequested(v8::Local<v8::Context> paused_context,
+                               const std::vector<v8::debug::BreakpointId>&,
+                               v8::debug::BreakReasons) override {
+      hit_count_++;
+      auto it = v8::debug::StackTraceIterator::Create(isolate_);
+      // [0] static block or helper (n=0)
+      CHECK(!it->Done());
+      it->Advance();
+      // [1] eval frame (n=0)
+      CHECK(!it->Done());
+      v8::Local<v8::Function> inner_eval_fn = it->GetFunction();
+      CHECK(!inner_eval_fn.IsEmpty());
+
+      // Advance past outer(n=0) and inner call (n=1) to eval frame (n=1).
+      it->Advance();  // [2] outer (n=0)
+      CHECK(!it->Done());
+      if (skip_intermediate_frame_) {
+        it->Advance();  // [3] static block (n=1)
+        CHECK(!it->Done());
+      }
+      it->Advance();  // eval frame (n=1)
+      CHECK(!it->Done());
+
+      v8::Local<v8::Function> outer_eval_fn = it->GetFunction();
+      CHECK(!outer_eval_fn.IsEmpty());
+      // Verify the compilation cache reused the exact same eval JSFunction
+      // (whose context slot was overwritten by the n=0 activation).
+      if (i::v8_flags.compilation_cache) {
+        CHECK(inner_eval_fn->SameValue(outer_eval_fn));
+      }
+
+      bool saw_v_equals_1 = false;
+      bool saw_unavailable_x = false;
+      for (auto scopes = it->GetScopeIterator(); !scopes->Done();
+           scopes->Advance()) {
+        v8::Local<v8::Object> obj = scopes->GetObject();
+        CHECK(!obj.IsEmpty());
+        v8::Local<v8::String> v_key =
+            v8::String::NewFromUtf8Literal(isolate_, "v");
+        if (obj->HasOwnProperty(paused_context, v_key).FromMaybe(false)) {
+          v8::Local<v8::Value> v_prop;
+          CHECK(obj->Get(paused_context, v_key).ToLocal(&v_prop));
+          CHECK_EQ(1, v_prop->Int32Value(paused_context).FromJust());
+          saw_v_equals_1 = true;
+        }
+        v8::Local<v8::String> x_key =
+            v8::String::NewFromUtf8Literal(isolate_, "x");
+        if (obj->HasOwnProperty(paused_context, x_key).FromMaybe(false)) {
+          // `for (let x of ...)` has not pushed its BlockContext yet; reading
+          // `x` must hit the value-unavailable accessor instead of reading
+          // from the offset-colliding outer BlockContext.
+          v8::TryCatch try_catch(isolate_);
+          v8::Local<v8::Value> x_prop;
+          CHECK(!obj->Get(paused_context, x_key).ToLocal(&x_prop));
+          CHECK(try_catch.HasCaught());
+          saw_unavailable_x = true;
+        }
+      }
+      CHECK(saw_v_equals_1);
+
+      if (expect_unavailable_x_) {
+        CHECK(saw_unavailable_x);
+      }
+      if (evaluate_v_) {
+        v8::Local<v8::Value> v_val;
+        CHECK(it->Evaluate(v8::String::NewFromUtf8Literal(isolate_, "v"), false)
+                  .ToLocal(&v_val));
+        CHECK_EQ(1, v_val->Int32Value(paused_context).FromJust());
+      }
+    }
+
+    int hit_count() const { return hit_count_; }
+    void set_skip_intermediate_frame(bool skip) {
+      skip_intermediate_frame_ = skip;
+    }
+    void set_expect_unavailable_x(bool expect) {
+      expect_unavailable_x_ = expect;
+    }
+    void set_evaluate_v(bool evaluate_v) { evaluate_v_ = evaluate_v; }
+
+   private:
+    v8::Isolate* isolate_;
+    int hit_count_ = 0;
+    bool skip_intermediate_frame_ = true;
+    bool expect_unavailable_x_ = false;
+    bool evaluate_v_ = true;
+  };
+
+  RecursiveEvalListener delegate(isolate);
+
+  // Install a native callback that attaches the debug delegate ONLY after both
+  // recursive direct-eval calls have executed with the eval compilation cache
+  // enabled, so the inner activation overwrites the shared eval JSFunction's
+  // context before debugging begins.
+  v8::Local<v8::Function> attach_fn =
+      v8::Function::New(
+          env.local(),
+          [](const v8::FunctionCallbackInfo<v8::Value>& info) {
+            auto* d = reinterpret_cast<RecursiveEvalListener*>(
+                info.DataV2().As<v8::External>()->Value(kDataTag));
+            v8::debug::SetDebugDelegate(info.GetIsolate(), d);
+          },
+          v8::External::New(isolate, &delegate, kDataTag))
+          .ToLocalChecked();
+  CHECK(env.local()
+            ->Global()
+            ->Set(env.local(),
+                  v8::String::NewFromUtf8Literal(isolate, "attachDebug"),
+                  attach_fn)
+            .FromJust());
+
+  // Case 1: Strict direct eval with `#p = 1` forcing a CLASS_SCOPE
+  // BlockContext. UnwindToCurrentScopeContext() must unwind CLASS_SCOPE to
+  // activation n=1's own FunctionContext via ScopeInfo matching even though
+  // the shared eval JSFunction's context was overwritten by n=0.
+  delegate.set_skip_intermediate_frame(true);
+  delegate.set_expect_unavailable_x(false);
+  delegate.set_evaluate_v(true);
+  CompileRun(
+      "function runRecursiveEval(n) {\n"
+      "  'use strict';\n"
+      "  let v = n;\n"
+      "  (() => v)();\n"
+      "  return eval('new class { #p = 1; static { if (v > 0) "
+      "runRecursiveEval(v - 1); else { attachDebug(); debugger; } } }();');\n"
+      "}\n"
+      "runRecursiveEval(1);\n");
+  CHECK_EQ(1, delegate.hit_count());
+
+  v8::debug::SetDebugDelegate(isolate, nullptr);
+  CheckDebuggerUnloaded();
+
+  // Case 2: Strict direct eval pausing in a `for (let x of ...)` header whose
+  // unpushed BLOCK_SCOPE start offset (20) matches the caller's enclosing
+  // BLOCK_SCOPE offset (20), while the shared eval JSFunction's context was
+  // overwritten by activation m=0. Exercises ContextBelongsToCurrentScript()
+  // falling through to `eval_from_scope_info()` while InPausedFunctionScopes()
+  // is true. On M158, ScopeIterator::AdvanceScope() still skips hidden
+  // `for-of` block scopes (before IsDebuggerVisibleParent), so `x` is not
+  // surfaced, while `saw_v_equals_1` still verifies that AdvanceScope() does
+  // not consume the offset-colliding caller BlockContext.
+  delegate.set_skip_intermediate_frame(false);
+  delegate.set_expect_unavailable_x(false);
+  delegate.set_evaluate_v(false);
+  CompileRun(
+      "function runRecursiveForOfEval(n) {\n"
+      "  'use strict';\n"
+      "  eval('function step(m) {  { let v = m; (() => v)(); ' +\n"
+      "       'eval(\"                    for (let x of ' +\n"
+      "       '(m > 0 ? (step(m - 1), [1]) : ' +\n"
+      "       '(attachDebug(), (function h() { debugger; })(), [1]))) ' +\n"
+      "       '{ (() => x)(); }\"); } } step(n);');\n"
+      "}\n"
+      "runRecursiveForOfEval(1);\n");
+  CHECK_EQ(2, delegate.hit_count());
+
+  v8::debug::SetDebugDelegate(isolate, nullptr);
+  CheckDebuggerUnloaded();
+
+  // Case 3: Cached recursive strict direct eval declaring an uncaptured local
+  // variable (`localInEval = 42`), so EVAL_SCOPE is not skipped by
+  // ScopeIterator::ShouldIgnore() and InInnerScope() is initially true during
+  // DebugEvaluate::ContextBuilder, pausing in a helper before recursing.
+  // Evaluating `v` on the outer eval(n=1) frame must resolve against activation
+  // n=1's context (v === 1), not the cached eval JSFunction's overwritten
+  // context (v === 0).
+  delegate.set_skip_intermediate_frame(false);
+  delegate.set_expect_unavailable_x(false);
+  delegate.set_evaluate_v(true);
+  CompileRun(
+      "function runRecursiveLocalEval(n) {\n"
+      "  'use strict';\n"
+      "  let v = n;\n"
+      "  (() => v)();\n"
+      "  return eval('let localInEval = 42; ' +\n"
+      "              '(v > 0 ? runRecursiveLocalEval(v - 1) : ' +\n"
+      "              '(attachDebug(), (function h() { debugger; })()));');\n"
+      "}\n"
+      "runRecursiveLocalEval(1);\n");
+  CHECK_EQ(3, delegate.hit_count());
+
+  v8::debug::SetDebugDelegate(isolate, nullptr);
+  CheckDebuggerUnloaded();
+}
+
 }  // namespace
