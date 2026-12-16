@@ -1350,12 +1350,13 @@ void RegExpMacroAssemblerPPC::SafeCall(Label* to, Condition cond,
 }
 
 void RegExpMacroAssemblerPPC::SafeReturn() {
-  __ pop(r0);
   UseScratchRegisterScope temps(masm_.get());
   Register scratch = temps.Acquire();
+  Register scratch2 = temps.Acquire();
+  __ pop(scratch2);
   __ mov(scratch, Operand(masm_->CodeObject()));
-  __ add(r0, r0, scratch);
-  __ mtlr(r0);
+  __ add(scratch2, scratch2, scratch);
+  __ mtlr(scratch2);
   __ blr();
 }
 
