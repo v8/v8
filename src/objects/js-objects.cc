@@ -609,9 +609,10 @@ V8_WARN_UNUSED_RESULT Maybe<bool> FastAssign(
         // 4a ii 2. Perform ? CreateDataProperty(target, nextKey, propValue).
         // This is an OWN lookup, so constructing a named-mode LookupIterator
         // from {next_key} is safe.
-        CHECK(JSReceiver::CreateDataProperty(isolate, target, next_key,
-                                             prop_value, Just(kThrowOnError))
-                  .FromJust());
+        Maybe<bool> status = JSReceiver::CreateDataProperty(
+            isolate, target, next_key, prop_value, Just(kThrowOnError));
+        if (status.IsNothing()) return status;
+        CHECK(status.FromJust());
       }
     }
     if (mode == PropertiesEnumerationMode::kEnumerationOrder) {
@@ -710,9 +711,10 @@ Maybe<bool> JSReceiver::SetOrCopyDataProperties(
       } else {
         // 4a ii 2. Perform ! CreateDataProperty(target, nextKey, propValue).
         PropertyKey key(isolate, next_key);
-        CHECK(JSReceiver::CreateDataProperty(isolate, target, key, prop_value,
-                                             Just(kThrowOnError))
-                  .FromJust());
+        Maybe<bool> status = JSReceiver::CreateDataProperty(
+            isolate, target, key, prop_value, Just(kThrowOnError));
+        if (status.IsNothing()) return status;
+        CHECK(status.FromJust());
       }
     }
   }
