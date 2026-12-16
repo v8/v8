@@ -12,6 +12,7 @@ This module uses `clang.cindex` at import time, so
 
 from __future__ import annotations
 
+import functools
 import os
 
 import clang.cindex as cindex
@@ -91,12 +92,20 @@ _TEMPLATE_PARAM_KINDS = (
 )
 
 
-def _template_params(cursor: cindex.Cursor) -> list[str]:
-  return [
-      ch.spelling
-      for ch in cursor.get_children()
-      if ch.kind in _TEMPLATE_PARAM_KINDS
-  ]
+# resolve_logical_base visits a class once for each class that derives from
+# it. The two functions below list all members of the class to find a few
+# of them, so their results are cached.
+@functools.cache
+def _template_params(cursor: cindex.Cursor) -> tuple[str, ...]:
+  return tuple(ch.spelling
+               for ch in cursor.get_children()
+               if ch.kind in _TEMPLATE_PARAM_KINDS)
+
+
+@functools.cache
+def _base_specifiers(cursor: cindex.Cursor) -> tuple[cindex.Cursor, ...]:
+  return tuple(ch for ch in cursor.get_children()
+               if ch.kind == cindex.CursorKind.CXX_BASE_SPECIFIER)
 
 
 def _resolve_type_to_class_name(t: cindex.Type) -> str | None:
@@ -142,9 +151,7 @@ def resolve_logical_base(
     return None
   seen.add(sig)
 
-  for child in cursor.get_children():
-    if child.kind != cindex.CursorKind.CXX_BASE_SPECIFIER:
-      continue
+  for child in _base_specifiers(cursor):
     bt = child.type
     base_decl = bt.get_declaration()
     base_decl_name = base_decl.spelling
