@@ -476,8 +476,7 @@ void RegExpMacroAssemblerPPC::CheckNotCharacterAfterMinusAnd(
     base::uc16 c, base::uc16 minus, base::uc16 mask, Label* on_not_equal) {
   DCHECK_GT(String::kMaxUtf16CodeUnit, minus);
   __ subi(r3, current_character(), Operand(minus));
-  __ mov(r0, Operand(mask));
-  __ and_(r3, r3, r0);
+  __ AndU64(r3, r3, Operand(mask), SetRC);
   __ CmpU64(r3, Operand(c));
   BranchOrBacktrack(ne, on_not_equal);
 }
