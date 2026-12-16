@@ -144,14 +144,23 @@ static constexpr auto canonical_shuffle_list = std::to_array<CanonicalPair>({
 
 // A single matcher for both full- and half-size shuffles, where the half-size
 // only shuffles are padded with the sentinel value. Half-size shuffles
-// only match the first half of each shuffle pattern.
+// only match the first half of each shuffle pattern. When `is_swizzle` is true,
+// both inputs are the same, so pattern lanes selecting from the second input
+// match the corresponding lane of the first.
 template <size_t N>
   requires(N == kSimd128QuarterSize || N == kSimd128HalfSize ||
            N == kSimd128Size)
 SimdShuffle::CanonicalShuffle TryMatchCanonicalImpl(
-    const SimdShuffle::ShuffleArray<N>& shuffle) {
+    const SimdShuffle::ShuffleArray<N>& shuffle, bool is_swizzle) {
+  auto match_lane = [is_swizzle](uint8_t expected, uint8_t actual) {
+    if (is_swizzle && expected != kShuffleSentinel) {
+      expected &= kSimd128Size - 1;
+    }
+    return expected == actual;
+  };
   for (const auto& [lanes, canonical] : canonical_shuffle_list) {
-    if (std::equal(lanes.begin(), lanes.begin() + N, shuffle.begin())) {
+    if (std::equal(lanes.begin(), lanes.begin() + N, shuffle.begin(),
+                   match_lane)) {
       return canonical;
     }
   }
@@ -173,18 +182,18 @@ SimdShuffle::TryGetCanonicalMask(
 }
 
 SimdShuffle::CanonicalShuffle SimdShuffle::TryMatchCanonical(
-    const ShuffleArray<kSimd128Size>& shuffle) {
-  return TryMatchCanonicalImpl<kSimd128Size>(shuffle);
+    const ShuffleArray<kSimd128Size>& shuffle, bool is_swizzle) {
+  return TryMatchCanonicalImpl<kSimd128Size>(shuffle, is_swizzle);
 }
 
 SimdShuffle::CanonicalShuffle SimdShuffle::TryMatchCanonical(
-    const ShuffleArray<kSimd128HalfSize>& shuffle) {
-  return TryMatchCanonicalImpl<kSimd128HalfSize>(shuffle);
+    const ShuffleArray<kSimd128HalfSize>& shuffle, bool is_swizzle) {
+  return TryMatchCanonicalImpl<kSimd128HalfSize>(shuffle, is_swizzle);
 }
 
 SimdShuffle::CanonicalShuffle SimdShuffle::TryMatchCanonical(
-    const ShuffleArray<kSimd128QuarterSize>& shuffle) {
-  return TryMatchCanonicalImpl<kSimd128QuarterSize>(shuffle);
+    const ShuffleArray<kSimd128QuarterSize>& shuffle, bool is_swizzle) {
+  return TryMatchCanonicalImpl<kSimd128QuarterSize>(shuffle, is_swizzle);
 }
 
 bool SimdShuffle::TryMatchIdentity(const uint8_t* shuffle) {

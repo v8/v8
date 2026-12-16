@@ -328,11 +328,12 @@ class V8_EXPORT_PRIVATE SimdShuffle {
   using ShuffleArray = std::array<uint8_t, N>;
 
   static CanonicalShuffle TryMatchCanonical(
-      const ShuffleArray<kSimd128Size>& shuffle);
+      const ShuffleArray<kSimd128Size>& shuffle, bool is_swizzle = false);
   static CanonicalShuffle TryMatchCanonical(
-      const ShuffleArray<kSimd128HalfSize>& shuffle);
+      const ShuffleArray<kSimd128HalfSize>& shuffle, bool is_swizzle = false);
   static CanonicalShuffle TryMatchCanonical(
-      const ShuffleArray<kSimd128QuarterSize>& shuffle);
+      const ShuffleArray<kSimd128QuarterSize>& shuffle,
+      bool is_swizzle = false);
 
   // Matches a CanonicalShuffle to a byte mask
   static std::optional<ShuffleArray<kSimd128Size>> TryGetCanonicalMask(

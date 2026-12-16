@@ -4932,6 +4932,109 @@ INSTANTIATE_TEST_SUITE_P(TurboshaftInstructionSelectorTest,
                          TurboshaftInstructionSelectorS128ShuffleTest,
                          ::testing::ValuesIn(kShuffles));
 
+// Two-input patterns that only select from one input.
+const S128ShuffleInst kSwizzles[] = {
+    {"kArm64S128ZipLeft",
+     kArm64S128ZipLeft,
+     8,
+     {{0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7}}},
+    {"kArm64S128ZipRight",
+     kArm64S128ZipRight,
+     16,
+     {{8, 9, 8, 9, 10, 11, 10, 11, 12, 13, 12, 13, 14, 15, 14, 15}}},
+    {"kArm64S128UnzipLeft",
+     kArm64S128UnzipLeft,
+     32,
+     {{0, 1, 2, 3, 8, 9, 10, 11, 0, 1, 2, 3, 8, 9, 10, 11}}},
+    {"kArm64S128UnzipRight",
+     kArm64S128UnzipRight,
+     8,
+     {{1, 3, 5, 7, 9, 11, 13, 15, 1, 3, 5, 7, 9, 11, 13, 15}}},
+    {"kArm64S128TransposeLeft",
+     kArm64S128TransposeLeft,
+     16,
+     {{0, 1, 0, 1, 4, 5, 4, 5, 8, 9, 8, 9, 12, 13, 12, 13}}},
+    {"kArm64S128TransposeRight",
+     kArm64S128TransposeRight,
+     32,
+     {{4, 5, 6, 7, 4, 5, 6, 7, 12, 13, 14, 15, 12, 13, 14, 15}}},
+};
+
+using TurboshaftInstructionSelectorS128SwizzleTest =
+    TurboshaftInstructionSelectorTestWithParam<S128ShuffleInst>;
+
+TEST_P(TurboshaftInstructionSelectorS128SwizzleTest, CanonicalTest) {
+  const S128ShuffleInst inst = GetParam();
+  const MachineType type = MachineType::Simd128();
+  // Either both inputs are the same, or only the second one is selected from.
+  for (bool same_input : {true, false}) {
+    std::array<uint8_t, kSimd128Size> shuffle = inst.shuffle;
+    if (!same_input) {
+      for (uint8_t& lane : shuffle) lane += kSimd128Size;
+    }
+    StreamBuilder m(this, type, type, type);
+    OpIndex input = m.Parameter(same_input ? 0 : 1);
+    m.Return(m.Simd128Shuffle(same_input ? input : m.Parameter(0), input,
+                              Simd128ShuffleOp::Kind::kI8x16, shuffle.data()));
+    Stream s = m.Build();
+    ASSERT_EQ(1U, s.size());
+    EXPECT_EQ(inst.arch_opcode, s[0]->arch_opcode());
+    EXPECT_EQ(inst.lane_size,
+              LaneSizeBits(LaneSizeField::decode(s[0]->opcode())));
+    EXPECT_EQ(s.ToVreg(input), s.ToVreg(s[0]->InputAt(0)));
+    EXPECT_EQ(s.ToVreg(input), s.ToVreg(s[0]->InputAt(1)));
+    EXPECT_EQ(1U, s[0]->OutputCount());
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(TurboshaftInstructionSelectorTest,
+                         TurboshaftInstructionSelectorS128SwizzleTest,
+                         ::testing::ValuesIn(kSwizzles));
+
+TEST_F(TurboshaftInstructionSelectorTest, NarrowSwizzle) {
+  const MachineType type = MachineType::Simd128();
+  const struct {
+    Simd128ShuffleOp::Kind kind;
+    ArchOpcode arch_opcode;
+    std::array<uint8_t, kSimd128HalfSize> shuffle;
+  } kCases[] = {
+      {Simd128ShuffleOp::Kind::kI8x8,
+       kArm64S128ZipLeft,
+       {{0, 0, 1, 1, 2, 2, 3, 3}}},
+      {Simd128ShuffleOp::Kind::kI8x8,
+       kArm64S128ZipRight,
+       {{8, 8, 9, 9, 10, 10, 11, 11}}},
+      {Simd128ShuffleOp::Kind::kI8x4, kArm64S128ZipLeft, {{0, 0, 1, 1}}},
+  };
+  for (const auto& test : kCases) {
+    StreamBuilder m(this, type, type);
+    m.Return(m.Simd128Shuffle(m.Parameter(0), m.Parameter(0), test.kind,
+                              test.shuffle.data()));
+    Stream s = m.Build();
+    ASSERT_EQ(1U, s.size());
+    EXPECT_EQ(test.arch_opcode, s[0]->arch_opcode());
+    EXPECT_EQ(8, LaneSizeBits(LaneSizeField::decode(s[0]->opcode())));
+    EXPECT_EQ(s.ToVreg(m.Parameter(0)), s.ToVreg(s[0]->InputAt(0)));
+    EXPECT_EQ(s.ToVreg(m.Parameter(0)), s.ToVreg(s[0]->InputAt(1)));
+  }
+}
+
+TEST_F(TurboshaftInstructionSelectorTest, DeinterleaveSwizzle) {
+  const MachineType type = MachineType::Simd128();
+  const uint8_t shuffle[] = {0, 4, 8, 12, 0, 4, 8, 12};
+  StreamBuilder m(this, type, type);
+  m.Return(m.Simd128Shuffle(m.Parameter(0), m.Parameter(0),
+                            Simd128ShuffleOp::Kind::kI8x8, shuffle));
+  Stream s = m.Build();
+  ASSERT_EQ(2U, s.size());
+  EXPECT_EQ(kArm64S128UnzipLeft, s[0]->arch_opcode());
+  EXPECT_EQ(s.ToVreg(m.Parameter(0)), s.ToVreg(s[0]->InputAt(0)));
+  EXPECT_EQ(s.ToVreg(m.Parameter(0)), s.ToVreg(s[0]->InputAt(1)));
+  EXPECT_EQ(kArm64S128UnzipLeft, s[1]->arch_opcode());
+  EXPECT_EQ(s.ToVreg(s[0]->Output()), s.ToVreg(s[1]->InputAt(0)));
+  EXPECT_EQ(s.ToVreg(s[0]->Output()), s.ToVreg(s[1]->InputAt(1)));
+}
+
 namespace {
 
 struct S128HalfShuffleInst {
@@ -5310,6 +5413,14 @@ const DupAndShuffleInst kDupAndShuffles[] = {
      0,
      true,
      {{2, 3, 6, 7, 10, 11, 14, 15, 0, 1, 0, 1, 0, 1, 0, 1}}},
+    {"Dup 5 and swizzle ZipLeft",
+     kArm64S128ZipLeft,
+     3,
+     0,
+     8,
+     5,
+     true,
+     {{0, 0, 1, 1, 2, 2, 3, 3, 5, 5, 5, 5, 5, 5, 5, 5}}},
     {"Dup 8 and UnzipRight",
      kArm64S128UnzipRight,
      3,

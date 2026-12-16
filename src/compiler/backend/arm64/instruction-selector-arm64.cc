@@ -7188,11 +7188,14 @@ std::optional<ShuffleTriplet> TryMapCanonicalShuffleToShuffleTriplet(
 template <size_t ShuffleSize>
 bool TryCanonicalShuffle(InstructionSelector* selector, OpIndex node,
                          OpIndex input0, OpIndex input1,
-                         std::array<uint8_t, ShuffleSize> shuffle)
+                         std::array<uint8_t, ShuffleSize> shuffle,
+                         bool is_swizzle = false)
   requires(ShuffleSize == kSimd128Size || ShuffleSize == kSimd128HalfSize ||
            ShuffleSize == kSimd128QuarterSize)
 {
-  const CanonicalShuffle canonical = SimdShuffle::TryMatchCanonical(shuffle);
+  DCHECK_IMPLIES(is_swizzle, input0 == input1);
+  const CanonicalShuffle canonical =
+      SimdShuffle::TryMatchCanonical(shuffle, is_swizzle);
 
   if (canonical == CanonicalShuffle::kUnknown) return false;
 
@@ -7498,7 +7501,9 @@ void InstructionSelector::VisitI8x4Shuffle(OpIndex node) {
     return;
   }
 
-  if (TryCanonicalShuffle(this, node, input0, input1, shuffle)) return;
+  if (TryCanonicalShuffle(this, node, input0, input1, shuffle, is_swizzle)) {
+    return;
+  }
 
   if (SimdShuffle::TryMatch16x2Shuffle(shuffle.data(), shuffle16x2.data())) {
     EmitShuffle2<16>(this, node, input0, input1, shuffle16x2);
@@ -7538,6 +7543,14 @@ void InstructionSelector::VisitI8x8Shuffle(OpIndex node) {
     }
     return;
   }
+
+  // Two-input patterns with identical operands. Checked after the 64x1 and
+  // 32x2 cases so that splats still select dup.
+  if (is_swizzle &&
+      TryCanonicalShuffle(this, node, input0, input1, shuffle, is_swizzle)) {
+    return;
+  }
+
   std::array<uint8_t, 4> shuffle16x4;
   if (SimdShuffle::TryMatch16x4Shuffle(shuffle.data(), shuffle16x4.data())) {
     if (SimdShuffle::TryMatchSplat<4>(shuffle16x4, &index)) {
@@ -7608,6 +7621,14 @@ void InstructionSelector::VisitI8x16Shuffle(OpIndex node) {
     }
     return;
   }
+
+  // Two-input patterns with identical operands. Checked after the 64x2 case
+  // so that splats still select dup.
+  if (is_swizzle &&
+      TryCanonicalShuffle(this, node, input0, input1, shuffle, is_swizzle)) {
+    return;
+  }
+
   std::array<uint8_t, 4> shuffle32x4;
   uint8_t from = 0;
   uint8_t to = 0;
@@ -7660,7 +7681,7 @@ void InstructionSelector::VisitI8x16Shuffle(OpIndex node) {
   std::array<uint8_t, kSimd128HalfSize> bottom_shuffle;
   std::copy_n(shuffle.begin(), kSimd128HalfSize, bottom_shuffle.begin());
   std::optional<InstructionCode> instr_opcode = TryMapCanonicalShuffleToInstr(
-      SimdShuffle::TryMatchCanonical(bottom_shuffle));
+      SimdShuffle::TryMatchCanonical(bottom_shuffle, is_swizzle));
 
   std::array<uint8_t, 8> shuffle16x8;
   if (SimdShuffle::TryMatch16x8Shuffle(shuffle.data(), shuffle16x8.data())) {
