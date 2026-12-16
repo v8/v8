@@ -4069,8 +4069,9 @@ void LoadJumpBuffer(MacroAssembler* masm, Register stack, bool load_pc,
 
 // Updates the stack limit and central stack info, and validates the switch.
 void SwitchStacks(MacroAssembler* masm, ExternalReference fn,
-                  Register old_stack, Label* saved_pc, Register maybe_suspender,
-                  Register tmp, const std::initializer_list<Register> keep) {
+                  Register old_stack, Label* saved_pc,
+                  Register maybe_extra_arg, Register tmp,
+                  const std::initializer_list<Register> keep) {
   ASM_CODE_COMMENT(masm);
   for (auto reg : keep) {
     __ Push(reg);
@@ -4080,10 +4081,11 @@ void SwitchStacks(MacroAssembler* masm, ExternalReference fn,
     DCHECK(old_stack.is_valid());
     bool is_return = fn == ExternalReference::wasm_return_jspi_stack() ||
                      fn == ExternalReference::wasm_return_wasmfx_stack();
+    DCHECK_IMPLIES(is_return, maybe_extra_arg == no_reg);
     int num_args = is_return ? 2 : 5;
-    if (maybe_suspender.is_valid()) {
+    if (maybe_extra_arg.is_valid()) {
       num_args++;
-      __ Move(kCArgRegs[num_args - 1], maybe_suspender);
+      __ Move(kCArgRegs[num_args - 1], maybe_extra_arg);
       DCHECK_NE(kCArgRegs[num_args - 1], old_stack);
     }
     // Move {old_stack} first in case it aliases kCArgRegs[0].
@@ -4314,13 +4316,15 @@ void Builtins::Generate_WasmFXResume(MacroAssembler* masm) {
   __ EnterFrame(StackFrame::WASM_STACK_EXIT);
   DEFINE_PINNED(target_stack, WasmFXResumeDescriptor::GetRegisterParameter(0));
   DEFINE_PINNED(arg_buffer, WasmFXResumeDescriptor::GetRegisterParameter(1))
+  DEFINE_PINNED(effect_handlers,
+                WasmFXResumeDescriptor::GetRegisterParameter(2));
   Label return_;
   DEFINE_REG(scratch);
   SwitchStacks(masm, ExternalReference::wasm_resume_wasmfx_stack(),
-               target_stack, &return_, no_reg, scratch,
+               target_stack, &return_, effect_handlers, scratch,
                {target_stack, arg_buffer});
   // kSimulatorBreakArgument is t6
-  DCHECK(!AreAliased(scratch, arg_buffer, target_stack));
+  DCHECK(!AreAliased(scratch, arg_buffer, target_stack, effect_handlers));
   LoadJumpBuffer(masm, target_stack, true, scratch);
   __ Trap();
   __ bind(&return_);
@@ -4338,6 +4342,8 @@ void Builtins::Generate_WasmFXResumeThrow(MacroAssembler* masm) {
   Register array = WasmFXResumeThrowDescriptor::GetRegisterParameter(2);
   Register trusted_instance_data =
       WasmFXResumeThrowDescriptor::GetRegisterParameter(3);
+  Register effect_handlers =
+      WasmFXResumeThrowDescriptor::GetRegisterParameter(4);
   // If the target stack is in a suspended state, switch to it and throw the
   // exception from there.
   // If the stack has not been started yet, switching to it is invalid as it
@@ -4353,7 +4359,7 @@ void Builtins::Generate_WasmFXResumeThrow(MacroAssembler* masm) {
 
   Label return_;
   SwitchStacks(masm, ExternalReference::wasm_resume_wasmfx_stack(),
-               target_stack, &return_, no_reg, scratch,
+               target_stack, &return_, effect_handlers, scratch,
                {target_stack, tag, array, trusted_instance_data});
   // Switch to the target stack without restoring the PC.
   LoadJumpBuffer(masm, target_stack, false, scratch);
@@ -4386,6 +4392,8 @@ void Builtins::Generate_WasmFXResumeThrowRef(MacroAssembler* masm) {
   Register target_stack =
       WasmFXResumeThrowRefDescriptor::GetRegisterParameter(0);
   Register exnref = WasmFXResumeThrowRefDescriptor::GetRegisterParameter(1);
+  Register effect_handlers =
+      WasmFXResumeThrowRefDescriptor::GetRegisterParameter(2);
   // If the target stack is in a suspended state, switch to it and throw the
   // exception from there.
   // If the stack has not been started yet, switching to it is invalid as it
@@ -4393,14 +4401,15 @@ void Builtins::Generate_WasmFXResumeThrowRef(MacroAssembler* masm) {
   // exception from the current stack.
   // Both blocks exit with the exnref pushed on the stack.
   Register scratch = t0;
-  DCHECK(!AreAliased(scratch, exnref, target_stack));
+  DCHECK(!AreAliased(scratch, exnref, target_stack, effect_handlers));
   __ LoadWord(scratch, MemOperand(target_stack, wasm::kStackFpOffset));
   Label throw_;
   Label retire_and_throw;
   __ Branch(&retire_and_throw, eq, scratch, Operand(kNullAddress));
   Label return_;
   SwitchStacks(masm, ExternalReference::wasm_resume_wasmfx_stack(),
-               target_stack, &return_, no_reg, scratch, {target_stack, exnref});
+               target_stack, &return_, effect_handlers, scratch,
+               {target_stack, exnref});
   // Switch to the target stack without restoring the PC.
   LoadJumpBuffer(masm, target_stack, false, scratch);
   __ Push(exnref);
