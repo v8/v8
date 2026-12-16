@@ -37,6 +37,7 @@
 #include "src/maglev/maglev-post-hoc-optimizations-processors.h"
 #include "src/maglev/maglev-pre-regalloc-codegen-processors.h"
 #include "src/maglev/maglev-regalloc.h"
+#include "src/maglev/maglev-representation-verifier.h"
 #include "src/maglev/maglev-truncation.h"
 #include "src/objects/code-inl.h"
 #include "src/objects/js-function.h"
@@ -254,6 +255,15 @@ bool MaglevCompiler::Compile(LocalIsolate* local_isolate,
     }
     PrintAndVerify(graph, v8_flags.print_maglev_graphs,
                    MaglevPhase::kAnyUseMarking);
+  }
+
+  if (v8_flags.verify_maglev_representation) {
+    TRACE_EVENT(TRACE_DISABLED_BY_DEFAULT("v8.compile"),
+                "V8.Maglev.RepresentationVerification");
+    GraphProcessor<MaglevRepresentationVerifier> verifier(graph);
+    verifier.ProcessGraph(graph);
+    PrintAndVerify(graph, v8_flags.print_maglev_graphs,
+                   MaglevPhase::kRepresentationVerification);
   }
 
   {

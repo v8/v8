@@ -5371,6 +5371,7 @@ v8_header_set("v8_internal_headers") {
       "src/maglev/maglev-regalloc-node-info.h",
       "src/maglev/maglev-regalloc.h",
       "src/maglev/maglev-register-frame-array.h",
+      "src/maglev/maglev-representation-verifier.h",
       "src/maglev/maglev-tracer.h",
       "src/maglev/maglev-truncation.h",
       "src/maglev/maglev.h",
@@ -6196,6 +6197,7 @@ if (!v8_enable_maglev) {
     "src/maglev/maglev-node-type.cc",
     "src/maglev/maglev-phi-representation-selector.cc",
     "src/maglev/maglev-range-verification.cc",
+    "src/maglev/maglev-representation-verifier.cc",
     "src/maglev/maglev-truncation.cc",
     "src/maglev/turbolev-escape-analysis.cc",
   ]
@@ -7015,6 +7017,7 @@ v8_cluster_source_set("v8_base_without_compiler") {
       "src/maglev/maglev-pipeline-statistics.cc",
       "src/maglev/maglev-range-verification.cc",
       "src/maglev/maglev-regalloc.cc",
+      "src/maglev/maglev-representation-verifier.cc",
       "src/maglev/maglev-truncation.cc",
       "src/maglev/maglev.cc",
       "src/maglev/turbolev-escape-analysis.cc",

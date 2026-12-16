@@ -27,6 +27,7 @@ enum MaglevPhase {
   kEscapeAnalysis,
   kRangeAnalysis,
   kAnyUseMarking,
+  kRepresentationVerification,
   kDeadNodeSweeping,
   kDuringRegAlloc,
   kRegAlloc,
@@ -59,6 +60,8 @@ inline const char* PhaseName(MaglevPhase phase) {
       return "Range analysis";
     case kAnyUseMarking:
       return "AnyUseMarking";
+    case kRepresentationVerification:
+      return "Representation verification";
     case kDeadNodeSweeping:
       return "Dead nodes sweeping";
     case kDuringRegAlloc:

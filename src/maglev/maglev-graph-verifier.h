@@ -35,10 +35,13 @@ class MaglevGraphVerifier {
         idom_(compilation_info->zone()),
         rpo_number_(compilation_info->zone()),
         phase_(phase),
-        // At kAnyUseMarking, PhiInputTaggingSinkingProcessor may sink a tagging
-        // conversion into an edge-split block below a still-unswept dead user,
-        // so skip verifying sweepable dead nodes until DeadNodeSweeping runs.
-        verify_sweepable_dead_nodes_(phase != MaglevPhase::kAnyUseMarking) {
+        // At kAnyUseMarking (and kRepresentationVerification before
+        // DeadNodeSweeping in Maglev), PhiInputTaggingSinkingProcessor may
+        // sink a tagging conversion into an edge-split block below a
+        // still-unswept dead user, so skip verifying sweepable dead nodes
+        // until DeadNodeSweeping runs.
+        verify_sweepable_dead_nodes_(phase < MaglevPhase::kAnyUseMarking ||
+                                     phase >= MaglevPhase::kDeadNodeSweeping) {
     if (compilation_info->has_graph_labeller()) {
       graph_labeller_ = compilation_info->graph_labeller();
     }

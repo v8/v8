@@ -969,6 +969,16 @@ ProcessResult MaglevGraphOptimizer::VisitAssertInt32(
   return ProcessResult::kContinue;
 }
 
+ProcessResult MaglevGraphOptimizer::VisitAssertTaggedSigned(
+    AssertTaggedSigned* node, const ProcessingState& state) {
+  return ProcessResult::kContinue;
+}
+
+ProcessResult MaglevGraphOptimizer::VisitAssertTaggedPointer(
+    AssertTaggedPointer* node, const ProcessingState& state) {
+  return ProcessResult::kContinue;
+}
+
 ProcessResult MaglevGraphOptimizer::VisitCheckDynamicValue(
     CheckDynamicValue* node, const ProcessingState& state) {
   // TODO(b/424157317): Optimize.

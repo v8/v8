@@ -3486,6 +3486,8 @@ filegroup(
         "src/maglev/maglev-reducer.h",
         "src/maglev/maglev-regalloc-node-info.h",
         "src/maglev/maglev-register-frame-array.h",
+        "src/maglev/maglev-representation-verifier.cc",
+        "src/maglev/maglev-representation-verifier.h",
         "src/maglev/maglev-tracer.h",
         "src/maglev/maglev-truncation.cc",
         "src/maglev/maglev-truncation.h",

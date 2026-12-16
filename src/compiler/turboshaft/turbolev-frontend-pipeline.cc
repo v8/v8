@@ -34,6 +34,7 @@
 #include "src/maglev/maglev-post-hoc-optimizations-processors.h"
 #include "src/maglev/maglev-range-analysis.h"
 #include "src/maglev/maglev-range-verification.h"
+#include "src/maglev/maglev-representation-verifier.h"
 #include "src/maglev/maglev-truncation.h"
 #include "src/maglev/turbolev-escape-analysis.h"
 
@@ -392,6 +393,17 @@ struct PostHocPhase {
   }
 };
 
+struct RepresentationVerificationPhase {
+  DECL_TURBOLEV_PHASE_CONSTANTS(RepresentationVerification)
+
+  PhaseResult Run(maglev::Graph* graph) {
+    maglev::GraphProcessor<maglev::MaglevRepresentationVerifier> verifier(
+        graph);
+    verifier.ProcessGraph(graph);
+    return PhaseResult::kContinue;
+  }
+};
+
 struct DeadNodeSweepingPhase {
   DECL_TURBOLEV_PHASE_CONSTANTS(DeadNodeSweeping)
 
@@ -476,6 +488,9 @@ std::optional<maglev::Graph*> TurbolevFrontendPipeline::Run() {
     RUN_MAYBE_ABORT(PostOptimizerPhase, nullptr);
   }
   RUN_MAYBE_ABORT(PostHocPhase);
+  if (v8_flags.verify_maglev_representation) {
+    RUN_MAYBE_ABORT(RepresentationVerificationPhase);
+  }
   RUN_MAYBE_ABORT(DeadNodeSweepingPhase);
   if (V8_UNLIKELY(v8_flags.print_turbolev_inline_functions)) {
     PrintInliningTreeDebugInfo();

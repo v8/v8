@@ -776,6 +776,9 @@ DEFINE_STRING(maglev_filter, "*", "optimization filter for the maglev compiler")
 DEFINE_STRING(maglev_print_filter, "*",
               "filter for maglev's tracing/printing options")
 DEFINE_VERIFICATION_FLAG(maglev_assert, "insert extra assertion in maglev code")
+DEFINE_VERIFICATION_FLAG(verify_maglev_representation,
+                         "verify value representation in Maglev and Turbolev")
+DEFINE_WEAK_IMPLICATION(maglev_assert, verify_maglev_representation)
 DEFINE_DEBUG_BOOL(maglev_assert_stack_size, true,
                   "insert stack size checks before every IR node")
 DEFINE_VERIFICATION_FLAG(maglev_assert_types,

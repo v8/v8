@@ -6092,6 +6092,45 @@ class GraphBuildingNodeProcessor {
     return maglev::ProcessResult::kContinue;
   }
 
+  maglev::ProcessResult Process(maglev::AssertTaggedSigned* node,
+                                const maglev::ProcessingState&) {
+    V<Object> value = Map(node->ValueInput());
+    IF_NOT (LIKELY(__ IsSmi(value))) {
+#ifdef DEBUG
+      if (v8_flags.turboshaft_enable_debug_features &&
+          maglev::GetCurrentGraphLabeller() != nullptr) {
+        __ DebugPrint("n" +
+                          std::to_string(
+                              maglev::GetCurrentGraphLabeller()->NodeId(node)) +
+                          ": AssertTaggedSigned: expected Smi, got value ",
+                      value);
+      }
+#endif  // DEBUG
+      __ RuntimeAbort(AbortReason::kOperandIsNotASmi);
+    }
+    return maglev::ProcessResult::kContinue;
+  }
+
+  maglev::ProcessResult Process(maglev::AssertTaggedPointer* node,
+                                const maglev::ProcessingState&) {
+    V<Object> value = Map(node->ValueInput());
+    IF (UNLIKELY(__ IsSmi(value))) {
+#ifdef DEBUG
+      if (v8_flags.turboshaft_enable_debug_features &&
+          maglev::GetCurrentGraphLabeller() != nullptr) {
+        __ DebugPrint(
+            "n" +
+                std::to_string(
+                    maglev::GetCurrentGraphLabeller()->NodeId(node)) +
+                ": AssertTaggedPointer: expected HeapObject, got value ",
+            value);
+      }
+#endif  // DEBUG
+      __ RuntimeAbort(AbortReason::kOperandIsASmi);
+    }
+    return maglev::ProcessResult::kContinue;
+  }
+
   maglev::ProcessResult Process(maglev::AssertRangeInt32* node,
                                 const maglev::ProcessingState&) {
     CHECK(node->range().IsInt32());

@@ -1962,6 +1962,28 @@ void AssertInt32::GenerateCode(MaglevAssembler* masm,
                            ToCondition(condition_), reason_);
 }
 
+void AssertTaggedSigned::SetValueLocationConstraints() {
+  UseRegister(ValueInput());
+}
+void AssertTaggedSigned::GenerateCode(MaglevAssembler* masm,
+                                      const ProcessingState& state) {
+  Label ok;
+  __ JumpIfSmi(ToRegister(ValueInput()), &ok);
+  __ Abort(AbortReason::kOperandIsNotASmi);
+  __ bind(&ok);
+}
+
+void AssertTaggedPointer::SetValueLocationConstraints() {
+  UseRegister(ValueInput());
+}
+void AssertTaggedPointer::GenerateCode(MaglevAssembler* masm,
+                                       const ProcessingState& state) {
+  Label ok;
+  __ JumpIfNotSmi(ToRegister(ValueInput()), &ok);
+  __ Abort(AbortReason::kOperandIsASmi);
+  __ bind(&ok);
+}
+
 void CheckUint32IsSmi::SetValueLocationConstraints() {
   UseRegister(ValueInput());
 }

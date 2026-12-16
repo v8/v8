@@ -446,6 +446,8 @@ class ExceptionHandlerInfo;
   V(AssertInt32)                              \
   V(AssertRangeInt32)                         \
   V(AssertRangeFloat64)                       \
+  V(AssertTaggedSigned)                       \
+  V(AssertTaggedPointer)                      \
   V(CheckDynamicValue)                        \
   V(CheckInt32IsSmi)                          \
   V(CheckUint32IsSmi)                         \
@@ -2789,6 +2791,14 @@ class ValueNode : public Node {
     return IsDoubleRepresentation(properties().value_representation());
   }
   constexpr bool is_tagged() const { return properties().is_tagged(); }
+  constexpr bool is_tagged_signed() const {
+    return properties().value_representation() ==
+           ValueRepresentation::kTaggedSigned;
+  }
+  constexpr bool is_tagged_pointer() const {
+    return properties().value_representation() ==
+           ValueRepresentation::kTaggedPointer;
+  }
   constexpr bool is_int32() const {
     return (properties().value_representation() == ValueRepresentation::kInt32);
   }
@@ -7103,6 +7113,38 @@ class AssertRangeFloat64 : public FixedInputNodeT<1, AssertRangeFloat64> {
 
  private:
   Range range_;
+};
+
+class AssertTaggedSigned : public FixedInputNodeT<1, AssertTaggedSigned> {
+ public:
+  explicit AssertTaggedSigned(uint64_t bitfield) : Base(bitfield) {}
+
+  DECLARE_UNOP(TaggedSigned)
+
+#ifdef V8_COMPRESS_POINTERS
+  void MarkTaggedInputsAsDecompressing() {
+    // Don't need to decompress to check Smi bits.
+  }
+#endif
+
+  void SetValueLocationConstraints();
+  void GenerateCode(MaglevAssembler*, const ProcessingState&);
+};
+
+class AssertTaggedPointer : public FixedInputNodeT<1, AssertTaggedPointer> {
+ public:
+  explicit AssertTaggedPointer(uint64_t bitfield) : Base(bitfield) {}
+
+  DECLARE_UNOP(TaggedPointer)
+
+#ifdef V8_COMPRESS_POINTERS
+  void MarkTaggedInputsAsDecompressing() {
+    // Don't need to decompress to check Smi bits.
+  }
+#endif
+
+  void SetValueLocationConstraints();
+  void GenerateCode(MaglevAssembler*, const ProcessingState&);
 };
 
 class CheckHomomorphicMap : public FixedInputNodeT<1, CheckHomomorphicMap> {
