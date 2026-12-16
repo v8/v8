@@ -945,6 +945,7 @@ class LiftoffCompiler {
         next_dead_breakpoint_ptr_(options.dead_breakpoints.begin()),
         next_dead_breakpoint_end_(options.dead_breakpoints.end()),
         handlers_(zone),
+        encountered_call_instructions_(zone),
         max_steps_(options.max_steps),
         deopt_info_bytecode_offset_(options.deopt_info_bytecode_offset),
         deopt_location_kind_(options.deopt_location_kind) {
@@ -11800,7 +11801,7 @@ class LiftoffCompiler {
   // Holds the call target, or for "call_indirect" and "call_ref" the sentinels
   // {FunctionTypeFeedback::kCallIndirect} / {FunctionTypeFeedback::kCallRef}.
   // After compilation, this is transferred into {WasmModule::type_feedback}.
-  std::vector<uint32_t> encountered_call_instructions_;
+  SmallZoneVector<uint32_t, 32> encountered_call_instructions_;
 
   // Pointer to information passed from the fuzzer. The pointer will be
   // embedded in generated code, which will update the value at runtime.
