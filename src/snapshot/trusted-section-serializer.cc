@@ -91,6 +91,11 @@ void TrustedSectionSerializer::FinishSection(
   sink_.Append(trailing_data);
   // The external references are read before the untrusted section, so they
   // precede Payload() in the trusted section, which is padded as a whole.
+  if (!external_references_.empty()) {
+    static constexpr size_t kEstimatedBytesPerExternalRef = 4;
+    external_references_sink_.Reserve(4 + external_references_.size() *
+                                              kEstimatedBytesPerExternalRef);
+  }
   external_references_sink_.PutUint30(
       base::checked_cast<uint32_t>(external_references_.size()),
       "ExternalReferenceCount");

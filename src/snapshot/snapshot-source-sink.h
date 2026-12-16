@@ -155,6 +155,7 @@ class V8_EXPORT_PRIVATE SnapshotByteSink {
 
   const std::vector<uint8_t>* data() const { return &data_; }
   uint8_t* MutableData() { return data_.data(); }
+  void Reserve(size_t size) { data_.reserve(size); }
   void Resize(size_t size) { data_.resize(size); }
 
  private:

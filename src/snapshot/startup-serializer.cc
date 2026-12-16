@@ -71,6 +71,11 @@ StartupSerializer::StartupSerializer(
       trusted_serializer_(isolate, this) {
   InitializeCodeAddressMap();
 
+  static constexpr size_t kInitialUntrustedSinkCapacity = 12 * KB;
+  static constexpr size_t kInitialTrustedSinkCapacity = 1 * KB;
+  sink_.Reserve(kInitialUntrustedSinkCapacity);
+  trusted_serializer_.sink()->Reserve(kInitialTrustedSinkCapacity);
+
   // This serializes any external reference which don't encode to their own
   // index. This is so that the deserializer can verify that any entries that
   // were deduplicated during serialization are also deduplicated in the
