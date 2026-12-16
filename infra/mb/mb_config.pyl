@@ -743,8 +743,6 @@
     'debug_x64_asan_no_lsan_static_undefined_double': [
       'debug', 'static', 'remoteexec', 'v8_enable_slow_dchecks',
       'v8_optimized_debug', 'x64', 'asan', 'v8_enable_undefined_double'],
-    'debug_x64_asan_undefined_double': [
-      'debug_bot', 'x64', 'asan', 'v8_enable_undefined_double'],
     'debug_x64_conservative_stack_scanning': [
       'debug_bot', 'x64', 'conservative_stack_scanning'],
     'debug_x64_coverage': [
@@ -782,8 +780,6 @@
       'debug_bot', 'x64', 'v8_enable_single_generation'],
     'debug_x64_trybot': [
       'debug_trybot', 'x64'],
-    'debug_x64_undefined_double': [
-      'debug_bot', 'x64', 'v8_enable_undefined_double'],
     'debug_x64_dict_tracking_trybot': [
       'debug_trybot', 'x64', 'v8_enable_dict_property_const_tracking'],
     'debug_x64_trybot_custom': [
