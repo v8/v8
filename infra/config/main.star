@@ -83,12 +83,6 @@ luci.project(
             groups = ["all"],
         ),
         acl.entry(
-            [acl.SCHEDULER_OWNER],
-            groups = [
-                "project-v8-sheriffs",
-            ],
-        ),
-        acl.entry(
             [acl.LOGDOG_WRITER],
             groups = ["luci-logdog-chromium-writers"],
         ),
@@ -109,6 +103,14 @@ luci.project(
         luci.binding(
             roles = "role/configs.validator",
             users = [V8_TRY_ACCOUNT],
+        ),
+        # Sheriffs can pause, resume, abort and trigger all jobs, but can't
+        # supply custom trigger payloads (e.g. properties or commits). This
+        # project-level binding is inherited by all realms, including the
+        # highly-privileged ci-hp realm. Don't use role/scheduler.owner here.
+        luci.binding(
+            roles = "role/scheduler.operator",
+            groups = "project-v8-sheriffs",
         ),
         luci.binding(
             roles = "role/swarming.poolOwner",
@@ -191,11 +193,13 @@ def pool(*, name, users = None, groups = None, projects = None, bucket_realms = 
             users = users,
         )
 
-# Allow this AoD group to use all pools and trigger all builders
+# Allow this AoD group to use all pools and trigger all builders.
+# NOTE: Bindings in @root are inherited by all realms, including the
+# highly-privileged ci-hp and pools/highly-privileged realms. Don't add any
+# other principals here, but bind them explicitly to the realms they need.
 pool(
     name = "@root",
     bucket_realms = ["@root"],
-    users = [V8_CI_ACCOUNT],
     groups = "google/v8-infra-users-highly-privileged@twosync.google.com",
 )
 
