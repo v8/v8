@@ -108,12 +108,20 @@ struct LiftoffOptions {
   int32_t* max_steps = nullptr;
   uint32_t deopt_info_bytecode_offset = std::numeric_limits<uint32_t>::max();
   LocationKindForDeopt deopt_location_kind = LocationKindForDeopt::kNone;
+  // If false, omit the source position table during compilation; it is then
+  // regenerated on demand via {GenerateLiftoffSourcePositionTable}.
+  bool generate_source_positions = true;
 };
 
 V8_EXPORT_PRIVATE WasmCompilationResult ExecuteLiftoffCompilation(
     CompilationEnv*, const FunctionBody&, const LiftoffOptions&);
 
 V8_EXPORT_PRIVATE std::unique_ptr<DebugSideTable> GenerateLiftoffDebugSideTable(
+    const WasmCode*);
+
+// Regenerate the source position table for Liftoff code compiled with lazy
+// source positions.
+V8_EXPORT_PRIVATE base::UniqueArray<uint8_t> GenerateLiftoffSourcePositionTable(
     const WasmCode*);
 
 }  // namespace wasm

@@ -37,6 +37,7 @@
 #include "src/snapshot/embedded/embedded-data-inl.h"
 #include "src/tracing/trace-event.h"
 #include "src/utils/ostreams.h"
+#include "src/wasm/baseline/liftoff-compiler.h"
 #include "src/wasm/code-space-access.h"
 #include "src/wasm/compilation-environment.h"
 #include "src/wasm/function-compiler.h"
@@ -223,6 +224,7 @@ std::unique_ptr<const uint8_t[]> WasmCode::ConcatenateBytes(
     std::initializer_list<base::Vector<const uint8_t>> vectors) {
   size_t total_size = 0;
   for (auto& vec : vectors) total_size += vec.size();
+  if (total_size == 0) return nullptr;
   // Use default-initialization (== no initialization).
   std::unique_ptr<uint8_t[]> result{new uint8_t[total_size]};
   uint8_t* ptr = result.get();
@@ -307,10 +309,7 @@ void WasmCode::LogCode(Isolate* isolate, const char* source_url,
 
   // Record source positions before adding code, otherwise when code is added,
   // there are no source positions to associate with the added code.
-  if (!source_positions().empty()) {
-    LOG_CODE_EVENT(isolate, WasmCodeLinePosInfoRecordEvent(instruction_start(),
-                                                           source_positions()));
-  }
+  LOG_CODE_EVENT(isolate, WasmCodeLinePosInfoRecordEvent(this));
 
   int code_offset = 0;
   if (!IsAnonymous()) {
@@ -572,9 +571,17 @@ const char* GetWasmCodeKindAsString(WasmCode::Kind kind) {
 }
 
 WasmCode::~WasmCode() {
+  if (has_lazy_source_positions()) {
+    native_module_->RemoveLazySourcePositionsIfPresent(this);
+  }
   if (has_trap_handler_index()) {
     trap_handler::ReleaseHandlerData(trap_handler_index());
   }
+}
+
+base::Vector<const uint8_t> WasmCode::GetOrGenerateLazySourcePositions() const {
+  DCHECK(has_lazy_source_positions());
+  return native_module_->GetOrGenerateLazySourcePositions(this);
 }
 
 void WasmCode::DecRefOnPotentiallyDeadCode() {
@@ -1170,6 +1177,7 @@ WasmCode* NativeModule::AddCodeForTesting(const WasmCompilationResult& result,
                                           uint64_t signature_hash) {
   DCHECK(result.succeeded());
   DCHECK_EQ(kAnonymousFuncIndex, result.func_index);
+  DCHECK(!result.lazy_source_positions);
 
   base::Vector<uint8_t> dst_code_bytes;
   JumpTablesRef jump_tables;
@@ -1360,7 +1368,8 @@ std::unique_ptr<WasmCode> NativeModule::AddCodeWithCodeSpace(
                    result.for_debugging,
                    signature_hash,
                    result.effect_handlers.as_span(),
-                   result.frame_has_feedback_slot}};
+                   result.frame_has_feedback_slot,
+                   result.lazy_source_positions}};
 
   {
     Address code_addr = reinterpret_cast<Address>(dst_code_bytes.begin());
@@ -1383,8 +1392,31 @@ std::unique_ptr<WasmCode> NativeModule::AddCodeWithCodeSpace(
 
   unique_code->MaybePrint();
   unique_code->Validate();
+  if (V8_UNLIKELY(v8_flags.stress_lazy_source_positions &&
+                  unique_code->has_lazy_source_positions())) {
+    unique_code->source_positions();
+  }
 
   return unique_code;
+}
+
+base::Vector<const uint8_t> NativeModule::GetOrGenerateLazySourcePositions(
+    const WasmCode* code) {
+  {
+    base::MutexGuard guard(&lazy_source_positions_mutex_);
+    auto it = lazy_source_positions_.find(code);
+    if (it != lazy_source_positions_.end()) return it->second.as_span();
+  }
+  // Regenerate outside the lock; if another thread raced us, keep its table.
+  base::UniqueArray<uint8_t> table = GenerateLiftoffSourcePositionTable(code);
+  base::MutexGuard guard(&lazy_source_positions_mutex_);
+  return lazy_source_positions_.try_emplace(code, std::move(table))
+      .first->second.as_span();
+}
+
+void NativeModule::RemoveLazySourcePositionsIfPresent(const WasmCode* code) {
+  base::MutexGuard guard(&lazy_source_positions_mutex_);
+  lazy_source_positions_.erase(code);
 }
 
 WasmCode* NativeModule::PublishCode(UnpublishedWasmCode unpublished_code) {
@@ -2128,6 +2160,16 @@ NativeModule::~NativeModule() {
   static_assert(offsetof(NativeModule, code_allocator_) >
                     offsetof(NativeModule, owned_code_),
                 "code_allocator_ must be declared after owned_code_");
+  // {WasmCode} destructors lock {lazy_source_positions_mutex_} and erase from
+  // {lazy_source_positions_}, so both must outlive all owners of {WasmCode}.
+  static_assert(offsetof(NativeModule, lazy_source_positions_mutex_) <
+                offsetof(NativeModule, lazy_source_positions_));
+  static_assert(offsetof(NativeModule, lazy_source_positions_) <
+                offsetof(NativeModule, compilation_state_));
+  static_assert(offsetof(NativeModule, lazy_source_positions_) <
+                offsetof(NativeModule, owned_code_));
+  static_assert(offsetof(NativeModule, lazy_source_positions_) <
+                offsetof(NativeModule, new_owned_code_));
 
   // Cancel all background compilation before resetting any field of the
   // NativeModule or freeing anything.
@@ -2918,7 +2960,7 @@ NamesProvider* NativeModule::GetNamesProvider() {
 }
 
 size_t NativeModule::EstimateCurrentMemoryConsumption() const {
-  UPDATE_WHEN_CLASS_CHANGES(NativeModule, 520);
+  UPDATE_WHEN_CLASS_CHANGES(NativeModule, 552);
   size_t result = sizeof(NativeModule);
 
   std::shared_ptr<base::UniqueArray<const uint8_t>> wire_bytes =
@@ -2965,6 +3007,16 @@ size_t NativeModule::EstimateCurrentMemoryConsumption() const {
     }
     if (names_provider_) {
       result += names_provider_->EstimateCurrentMemoryConsumption();
+    }
+  }
+
+  {
+    base::MutexGuard lock(&lazy_source_positions_mutex_);
+    // Rough approximation: one control byte per slot.
+    result += lazy_source_positions_.capacity() *
+              (sizeof(decltype(lazy_source_positions_)::value_type) + 1);
+    for (const auto& [code, table] : lazy_source_positions_) {
+      result += ContentSize(table);
     }
   }
 

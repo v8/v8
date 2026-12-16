@@ -1819,15 +1819,19 @@ void V8FileLogger::CodeLinePosInfoRecordEvent(
 }
 
 #if V8_ENABLE_WEBASSEMBLY
-void V8FileLogger::WasmCodeLinePosInfoRecordEvent(
-    Address code_start, base::Vector<const uint8_t> source_position_table) {
+void V8FileLogger::WasmCodeLinePosInfoRecordEvent(const wasm::WasmCode* code) {
   JitLogger* gdb_jit_logger = nullptr;
 #ifdef ENABLE_GDB_JIT_INTERFACE
   gdb_jit_logger = gdb_jit_logger_.get();
 #endif
+  // Avoid (potentially lazily regenerating) source positions if no logger
+  // consumes them.
+  if (!jit_logger_ && !gdb_jit_logger) return;
+  base::Vector<const uint8_t> source_positions = code->source_positions();
+  if (source_positions.empty()) return;
   CodeLinePosInfoRecordEventHelper(
-      isolate_, jit_logger_.get(), gdb_jit_logger, code_start,
-      source_position_table, JitCodeEvent::WASM_CODE,
+      isolate_, jit_logger_.get(), gdb_jit_logger, code->instruction_start(),
+      source_positions, JitCodeEvent::WASM_CODE,
       SourcePositionTableIterator::kJavaScriptOnly);
 }
 #endif  // V8_ENABLE_WEBASSEMBLY

@@ -104,6 +104,10 @@ WasmCompilationResult WasmCompilationUnit::ExecuteCompilation(
             options.for_debugging == kNotForDebugging) {
           options.for_debugging = kForDebugging;
         }
+        if (options.for_debugging == kNotForDebugging &&
+            v8_flags.enable_lazy_source_positions) {
+          options.generate_source_positions = false;
+        }
         result = ExecuteLiftoffCompilation(env, func_body, options);
         if (result.succeeded()) break;
       } else {

@@ -96,6 +96,7 @@ struct WasmCompilationResult {
   Kind kind = kFunction;
   ForDebugging for_debugging = kNotForDebugging;
   bool frame_has_feedback_slot = false;
+  bool lazy_source_positions = false;
   LiftoffBailoutReason bailout_reason = kNoReason;
 };
 

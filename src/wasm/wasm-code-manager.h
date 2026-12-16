@@ -214,10 +214,15 @@ class V8_EXPORT_PRIVATE WasmCode final {
     return {trapping_instructions_data().end(), reloc_info_size_};
   }
   base::Vector<const uint8_t> source_positions() const V8_LIFETIME_BOUND {
+    if (V8_UNLIKELY(has_lazy_source_positions())) {
+      return GetOrGenerateLazySourcePositions();
+    }
     return {reloc_info().end(), source_positions_size_};
   }
   base::Vector<const uint8_t> inlining_positions() const V8_LIFETIME_BOUND {
-    return {source_positions().end(), inlining_positions_size_};
+    // Do not use {source_positions()}, which might regenerate lazy positions.
+    return {reloc_info().end() + source_positions_size_,
+            inlining_positions_size_};
   }
   base::Vector<const uint8_t> deopt_data() const V8_LIFETIME_BOUND {
     return {inlining_positions().end(), deopt_data_size_};
@@ -415,6 +420,12 @@ class V8_EXPORT_PRIVATE WasmCode final {
     return FrameHasFeedbackSlotField::decode(flags_);
   }
 
+  // Returns {true} for Liftoff code whose source position table was omitted
+  // during compilation and is regenerated on demand.
+  bool has_lazy_source_positions() const {
+    return HasLazySourcePositionsField::decode(flags_);
+  }
+
   size_t EstimateCurrentMemoryConsumption() const;
 
   // Tries to get a reasonable name. Lazily looks up the name section, and falls
@@ -440,7 +451,8 @@ class V8_EXPORT_PRIVATE WasmCode final {
            ExecutionTier tier, ForDebugging for_debugging,
            uint64_t signature_hash,
            base::Vector<const EffectHandlerEntry> effect_handlers,
-           bool frame_has_feedback_slot = false)
+           bool frame_has_feedback_slot = false,
+           bool has_lazy_source_positions = false)
       : native_module_(native_module),
         instructions_(instructions.begin()),
         signature_hash_(signature_hash),
@@ -471,7 +483,14 @@ class V8_EXPORT_PRIVATE WasmCode final {
             effect_handlers.size() * sizeof(EffectHandlerEntry))),
         flags_(KindField::encode(kind) | ExecutionTierField::encode(tier) |
                ForDebuggingField::encode(for_debugging) |
-               FrameHasFeedbackSlotField::encode(frame_has_feedback_slot)) {
+               FrameHasFeedbackSlotField::encode(frame_has_feedback_slot) |
+               HasLazySourcePositionsField::encode(has_lazy_source_positions)) {
+    DCHECK_IMPLIES(has_lazy_source_positions,
+                   kind == kWasmFunction && index != kAnonymousFuncIndex &&
+                       tier == ExecutionTier::kLiftoff &&
+                       for_debugging == kNotForDebugging &&
+                       source_position_table.empty() &&
+                       native_module != nullptr);
     DCHECK_LE(safepoint_table_offset, unpadded_binary_size);
     DCHECK_LE(handler_table_offset, unpadded_binary_size);
     DCHECK_LE(code_comments_offset, unpadded_binary_size);
@@ -508,6 +527,11 @@ class V8_EXPORT_PRIVATE WasmCode final {
   // Register trapping instruction information with the trap handler. Sets
   // trap_handler_index.
   void RegisterTrapHandlerData();
+
+  // Slow path for {source_positions}: Look up or regenerate the source
+  // position table in the {NativeModule}.
+  V8_NOINLINE base::Vector<const uint8_t> GetOrGenerateLazySourcePositions()
+      const;
 
   // Slow path for {DecRef}: The code becomes potentially dead. Schedule it
   // for consideration in the next Code GC cycle.
@@ -550,12 +574,13 @@ class V8_EXPORT_PRIVATE WasmCode final {
   int trap_handler_index_ = -1;
   const uint32_t effect_handlers_size_;
 
-  const uint8_t flags_;  // Bit field, see below.
+  const uint16_t flags_;  // Bit field, see below.
   // Bits encoded in {flags_}:
-  using KindField = base::BitField8<Kind, 0, 3>;
+  using KindField = base::BitField16<Kind, 0, 3>;
   using ExecutionTierField = KindField::Next<ExecutionTier, 2>;
   using ForDebuggingField = ExecutionTierField::Next<ForDebugging, 2>;
   using FrameHasFeedbackSlotField = ForDebuggingField::Next<bool, 1>;
+  using HasLazySourcePositionsField = FrameHasFeedbackSlotField::Next<bool, 1>;
 
   // WasmCode is ref counted. Counters are held by:
   //   1) The jump table / code table.
@@ -1010,6 +1035,13 @@ class V8_EXPORT_PRIVATE NativeModule final {
       base::Vector<uint8_t> code_space, const JumpTablesRef& jump_tables_ref,
       bool register_jit_allocation);
 
+  // Look up the cached source position table for {code} (which must have lazy
+  // source positions), or regenerate and cache it.
+  base::Vector<const uint8_t> GetOrGenerateLazySourcePositions(
+      const WasmCode* code);
+  // Called when {code} (which has lazy source positions) dies.
+  void RemoveLazySourcePositionsIfPresent(const WasmCode* code);
+
   WasmCode* CreateEmptyJumpTableLocked(int jump_table_size, JumpTableType type);
 
   WasmCode* CreateEmptyJumpTableInRegionLocked(int jump_table_size,
@@ -1110,6 +1142,17 @@ class V8_EXPORT_PRIVATE NativeModule final {
   // Lazy compile stub table, containing entries to jump to the
   // {WasmCompileLazy} builtin, passing the function index.
   WasmCode* lazy_compile_table_ = nullptr;
+
+  // Regenerated source position tables of code with lazy source positions,
+  // protected by {lazy_source_positions_mutex_}. Declared before all owners of
+  // {WasmCode} objects ({compilation_state_}, {owned_code_},
+  // {new_owned_code_}), so that {WasmCode} destructors can remove entries.
+  // Values must own a stable out-of-line heap buffer (no inline storage) and
+  // must never be overwritten until {~WasmCode()}, so spans returned by
+  // {GetOrGenerateLazySourcePositions} remain valid across concurrent rehashes.
+  mutable base::Mutex lazy_source_positions_mutex_;
+  absl::flat_hash_map<const WasmCode*, base::UniqueArray<uint8_t>>
+      lazy_source_positions_;
 
   // The compilation state keeps track of compilation tasks for this module.
   // Note that its destructor blocks until all tasks are finished/aborted and
