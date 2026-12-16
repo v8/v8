@@ -170,10 +170,6 @@
   /* https://crbug.com/540020490 */                                            \
   JS_FEATURE(js_await_dictionary, "await dictionary")                          \
                                                                                \
-  /* https://crbug.com/408032143 */                                            \
-  JS_FEATURE(js_nonextensible_applies_to_private,                              \
-             "non-extensibility includes private fields")                      \
-                                                                               \
   /* V8 side owner: leszeks */                                                 \
   INTERNAL_FEATURE(always_specialize_for_script_context,                       \
                    "always specialize for script contexts in optimized code")  \
@@ -233,6 +229,10 @@
                                                                                \
   JS_FEATURE(js_regexp_buffer_boundaries,                                      \
              "RegExp \\A \\z \\Z buffer boundary assertions")                  \
+                                                                               \
+  /* https://crbug.com/408032143 */                                            \
+  JS_FEATURE(js_nonextensible_applies_to_private,                              \
+             "non-extensibility includes private fields")                      \
                                                                                \
   /* Legacy exception handling proposal. */                                    \
   /* https://github.com/WebAssembly/exception-handling */                      \

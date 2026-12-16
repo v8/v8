@@ -4,6 +4,7 @@
 
 // Flags: --allow-natives-syntax --js-defer-import-eval --turbofan
 // Flags: --no-turbolev --no-optimize-on-next-call-optimizes-to-maglev
+// Flags: --no-js-nonextensible-applies-to-private
 
 // A stale module namespace prototype map can get a fresh PrototypeInfo whose
 // module_namespace is undefined. MapRef::GetNamespaceModule must not assume
