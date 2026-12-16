@@ -706,6 +706,11 @@ constexpr std::tuple<WasmOpcode, std::array<Simd128, 3>, int, bool>
          {kSimdQuietNanF64WithPayload1, kSimdQuietNanF64WithPayload2,
           Simd128::Splat(int64_t{1})},
          7 % SimdCrossCompilerDeterminismTest::kMaxPreconsumedLiftoffRegs,
+         true},
+        {kExprI32x4DotI8x16I7x16AddS,
+         {Simd128::Splat(int8_t{-128}), Simd128::Splat(int8_t{-128}),
+          Simd128::Splat(int32_t{42})},
+         0,
          true}};
 
 V8_FUZZ_TEST_F(SimdCrossCompilerDeterminismTest, TestTernOp)

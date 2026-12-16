@@ -4054,14 +4054,29 @@ void LiftoffAssembler::emit_i32x4_dot_i8x16_i7x16_add_s(LiftoffRegister dst,
                                                         LiftoffRegister lhs,
                                                         LiftoffRegister rhs,
                                                         LiftoffRegister acc) {
-  UseScratchRegisterScope scope(this);
-  VRegister tmp1 = scope.AcquireV(kFormat8H);
-  VRegister tmp2 = scope.AcquireV(kFormat8H);
-  Smull(tmp1, lhs.fp().V8B(), rhs.fp().V8B());
-  Smull2(tmp2, lhs.fp().V16B(), rhs.fp().V16B());
-  Addp(tmp1, tmp1, tmp2);
-  Saddlp(tmp1.V4S(), tmp1);
-  Add(dst.fp().V4S(), tmp1.V4S(), acc.fp().V4S());
+  // Match TurboFan's DOTPROD dispatch so both tiers agree on int16 overflow.
+  if (CpuFeatures::IsSupported(DOTPROD)) {
+    CpuFeatureScope scope(this, DOTPROD);
+    if (dst != acc) {
+      DCHECK_NE(dst, lhs);
+      DCHECK_NE(dst, rhs);
+      Mov(dst.fp().V4S(), acc.fp().V4S());
+    }
+    Sdot(dst.fp().V4S(), lhs.fp().V16B(), rhs.fp().V16B());
+  } else {
+    UseScratchRegisterScope scope(this);
+    VRegister tmp1 = scope.AcquireV(kFormat8H);
+    VRegister tmp2 = scope.AcquireV(kFormat8H);
+    Smull(tmp1, lhs.fp().V8B(), rhs.fp().V8B());
+    Smull2(tmp2, lhs.fp().V16B(), rhs.fp().V16B());
+    Addp(tmp1, tmp1, tmp2);
+    if (dst == acc) {
+      Sadalp(dst.fp().V4S(), tmp1);
+    } else {
+      Saddlp(tmp1.V4S(), tmp1);
+      Add(dst.fp().V4S(), tmp1.V4S(), acc.fp().V4S());
+    }
+  }
 }
 
 void LiftoffAssembler::emit_i32x4_abs(LiftoffRegister dst,

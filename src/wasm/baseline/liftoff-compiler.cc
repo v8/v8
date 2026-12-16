@@ -6178,8 +6178,9 @@ class LiftoffCompiler {
         LiftoffRegister acc = pinned.set(__ PopToRegister(pinned));
         LiftoffRegister rhs = pinned.set(__ PopToRegister(pinned));
         LiftoffRegister lhs = pinned.set(__ PopToRegister(pinned));
-#if V8_TARGET_ARCH_X64 || V8_TARGET_ARCH_IA32
-        // x86 platforms save a move when dst == acc, so prefer that.
+#if V8_TARGET_ARCH_X64 || V8_TARGET_ARCH_IA32 || V8_TARGET_ARCH_ARM64
+        // x86 and arm64 platforms save an instruction when dst == acc, so
+        // prefer that.
         LiftoffRegister dst = (acc == lhs || acc == rhs)
                                   ? __ GetUnusedRegister(res_rc, pinned)
                                   : __ GetUnusedRegister(res_rc, {acc}, pinned);
