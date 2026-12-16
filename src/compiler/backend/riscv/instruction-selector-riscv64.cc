@@ -100,28 +100,44 @@ struct ExtendingLoadMatcher {
     // When loading a 64-bit value and shifting by 32, we should
     // just load and sign-extend the interesting 4 bytes instead.
     // This happens, for example, when we're loading and untagging SMIs.
-    const Operation& lhs = selector_->Get(shift.left());
     int64_t constant_rhs;
-
-    if (lhs.Is<LoadOp>() &&
-        selector_->MatchIntegralWord64Constant(shift.right(), &constant_rhs) &&
-        constant_rhs == 32 && selector_->CanCover(node, shift.left())) {
-      RiscvOperandGenerator g(selector_);
-      const LoadOp& load = lhs.Cast<LoadOp>();
-      base_ = load.base();
-      opcode_ = kRiscvLw;
-      if (load.index().has_value()) {
-        int64_t index_constant;
-        if (selector_->MatchIntegralWord64Constant(load.index().value(),
-                                                   &index_constant)) {
-          DCHECK_EQ(load.element_size_log2, 0);
-          immediate_ = index_constant + 4;
-          matches_ = g.CanBeImmediate(immediate_, kRiscvLw);
-        }
-      } else {
-        immediate_ = load.offset + 4;
+    if (!selector_->MatchIntegralWord64Constant(shift.right(), &constant_rhs) ||
+        constant_rhs != 32 || !selector_->CanCover(node, shift.left())) {
+      return;
+    }
+    OpIndex load_index = shift.left();
+    // The Smi is usually loaded as a tagged value and cast to a word before it
+    // is shifted.
+    if (const TaggedBitcastOp* bitcast =
+            selector_->Get(load_index).TryCast<TaggedBitcastOp>()) {
+      if (bitcast->from != RegisterRepresentation::Tagged() ||
+          bitcast->to != RegisterRepresentation::Word64() ||
+          !selector_->CanCover(load_index, bitcast->input())) {
+        return;
+      }
+      load_index = bitcast->input();
+    }
+    const LoadOp* load = selector_->Get(load_index).TryCast<LoadOp>();
+    // The upper half is only at offset 4 if the load reads all 8 bytes, which
+    // a compressed tagged load does not.
+    if (load == nullptr || load->loaded_rep.SizeInBytes() != 8 ||
+        load->kind.is_atomic() || load->kind.with_trap_handler) {
+      return;
+    }
+    RiscvOperandGenerator g(selector_);
+    base_ = load->base();
+    opcode_ = kRiscvLw;
+    if (load->index().has_value()) {
+      int64_t index_constant;
+      if (selector_->MatchIntegralWord64Constant(load->index().value(),
+                                                 &index_constant)) {
+        DCHECK_EQ(load->element_size_log2, 0);
+        immediate_ = index_constant + 4;
         matches_ = g.CanBeImmediate(immediate_, kRiscvLw);
       }
+    } else {
+      immediate_ = load->offset + 4;
+      matches_ = g.CanBeImmediate(immediate_, kRiscvLw);
     }
   }
 };
@@ -1667,7 +1683,10 @@ void InstructionSelector::VisitTruncateInt64ToInt32(OpIndex node) {
   auto value = op.input(0);
   if (CanCover(node, value)) {
     const Operation& input_op = Get(value);
-    if (input_op.Is<Opmask::kWord64ShiftRightArithmetic>()) {
+    if (const ShiftOp* shift = input_op.TryCast<ShiftOp>();
+        shift != nullptr && shift->rep == WordRepresentation::Word64() &&
+        (shift->kind == ShiftOp::Kind::kShiftRightArithmetic ||
+         shift->kind == ShiftOp::Kind::kShiftRightArithmeticShiftOutZeros)) {
       auto shift_value = input_op.input(1);
       if (CanCover(value, input_op.input(0)) &&
           TryEmitExtendingLoad(this, value, node)) {

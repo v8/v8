@@ -1748,6 +1748,66 @@ TEST_F(TurboshaftInstructionSelectorTest, LoadAndShiftRight) {
   }
 }
 
+TEST_F(TurboshaftInstructionSelectorTest, LoadSmiAndUntag) {
+  // A Smi field is loaded as a tagged value, cast to a word and shifted.
+  auto untag = [](StreamBuilder& m, int32_t index) {
+    OpIndex load = m.Load(MachineType::TaggedSigned(), m.Parameter(0),
+                          m.Int64Constant(index));
+    OpIndex word = m.TaggedBitcast(load, RegisterRepresentation::Tagged(),
+                                   RegisterRepresentation::Word64(),
+                                   TaggedBitcastOp::Kind::kSmi);
+    return m.Word64ShiftRightArithmeticShiftOutZeros(word, 32);
+  };
+  const int32_t kIndex = 23;
+  {
+    StreamBuilder m(this, MachineType::Int64(), MachineType::Pointer());
+    // Make sure we don't fold the shift into the following add:
+    m.Return(m.Emit(TSBinop::kWord64Add, untag(m, kIndex), m.Parameter(0)));
+    Stream s = m.Build();
+    if (COMPRESS_POINTERS_BOOL) {
+      // A compressed field has no upper half to load.
+      for (size_t i = 0; i < s.size(); ++i) {
+        EXPECT_NE(kRiscvLw, s[i]->arch_opcode());
+      }
+    } else {
+      ASSERT_EQ(2U, s.size());
+      EXPECT_EQ(kRiscvLw, s[0]->arch_opcode());
+      EXPECT_EQ(kMode_MRI, s[0]->addressing_mode());
+      ASSERT_EQ(2U, s[0]->InputCount());
+      EXPECT_EQ(s.ToVreg(m.Parameter(0)), s.ToVreg(s[0]->InputAt(0)));
+      EXPECT_EQ(kIndex + 4, s.ToInt32(s[0]->InputAt(1)));
+      EXPECT_EQ(kRiscvAdd64, s[1]->arch_opcode());
+    }
+  }
+  if (COMPRESS_POINTERS_BOOL) return;
+  {
+    // The truncation to 32 bits is folded as well.
+    StreamBuilder m(this, MachineType::Int32(), MachineType::Pointer());
+    m.Return(m.TruncateWord64ToWord32(untag(m, kIndex)));
+    Stream s = m.Build();
+    ASSERT_EQ(1U, s.size());
+    EXPECT_EQ(kRiscvLw, s[0]->arch_opcode());
+    EXPECT_EQ(kMode_MRI, s[0]->addressing_mode());
+    ASSERT_EQ(2U, s[0]->InputCount());
+    EXPECT_EQ(kIndex + 4, s.ToInt32(s[0]->InputAt(1)));
+  }
+  {
+    // A Smi with another use is loaded in full.
+    StreamBuilder m(this, MachineType::Int64(), MachineType::Pointer());
+    OpIndex load = m.Load(MachineType::TaggedSigned(), m.Parameter(0),
+                          m.Int64Constant(kIndex));
+    OpIndex word = m.TaggedBitcast(load, RegisterRepresentation::Tagged(),
+                                   RegisterRepresentation::Word64(),
+                                   TaggedBitcastOp::Kind::kSmi);
+    OpIndex sar = m.Word64ShiftRightArithmeticShiftOutZeros(word, 32);
+    m.Return(m.Emit(TSBinop::kWord64Add, sar, word));
+    Stream s = m.Build();
+    for (size_t i = 0; i < s.size(); ++i) {
+      EXPECT_NE(kRiscvLw, s[i]->arch_opcode());
+    }
+  }
+}
+
 // TEST_F(TurboshaftInstructionSelectorTest, Word32ReverseBytes) {
 //   {
 //     StreamBuilder m(this, MachineType::Int32(), MachineType::Int32());
