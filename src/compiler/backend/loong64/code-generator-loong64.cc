@@ -2701,12 +2701,6 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
                 i.InputSimd128Register(1));
       break;
     }
-    case kLoong64S128AllOnes: {
-      CpuFeatureScope lsx_scope(masm(), LSX);
-      Simd128Register dst = i.OutputSimd128Register();
-      __ vseq_d(dst, dst, dst);
-      break;
-    }
     case kLoong64S128Zero: {
       CpuFeatureScope lsx_scope(masm(), LSX);
       Simd128Register dst = i.OutputSimd128Register();
@@ -2809,17 +2803,12 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
     }
     case kLoong64S128Const: {
       CpuFeatureScope lsx_scope(masm(), LSX);
-      UseScratchRegisterScope temps(masm());
-      Register TmpReg = temps.Acquire();
       Simd128Register dst = i.OutputSimd128Register();
-      uint64_t imm1 = make_uint64(i.InputUint32(1), i.InputUint32(0));
-      uint64_t imm2 = make_uint64(i.InputUint32(3), i.InputUint32(2));
-      __ li(TmpReg, imm1);
-      __ vreplgr2vr_d(dst, TmpReg);
-      if (imm1 != imm2) {
-        __ li(TmpReg, imm2);
-        __ vinsgr2vr_d(dst, TmpReg, 1);
-      }
+      const int64_t vals[2] = {
+          static_cast<int64_t>(make_uint64(i.InputUint32(1), i.InputUint32(0))),
+          static_cast<int64_t>(
+              make_uint64(i.InputUint32(3), i.InputUint32(2)))};
+      __ Vmove(dst, vals);
       break;
     }
     case kLoong64V128AnyTrue: {
@@ -5784,7 +5773,7 @@ void CodeGenerator::AssembleMove(InstructionOperand* source,
           LocationOperand::cast(destination)->representation();
       MachineRepresentation rep =
           ElementSizeInBytes(dst_rep) < ElementSizeInBytes(src_rep) ? dst_rep
-                                                                   : src_rep;
+                                                                    : src_rep;
       UseScratchRegisterScope temps(masm());
       FPURegister temp = temps.AcquireFp();
       if (rep == MachineRepresentation::kSimd128) {

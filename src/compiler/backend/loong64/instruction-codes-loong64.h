@@ -180,7 +180,6 @@ namespace compiler {
   V(Loong64Dbar)                                     \
   V(Loong64S128Const)                                \
   V(Loong64S128Zero)                                 \
-  V(Loong64S128AllOnes)                              \
   V(Loong64I32x4Splat)                               \
   V(Loong64I32x4ExtractLane)                         \
   V(Loong64I32x4ReplaceLane)                         \

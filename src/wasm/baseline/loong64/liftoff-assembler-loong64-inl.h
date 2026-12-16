@@ -2944,12 +2944,9 @@ void LiftoffAssembler::emit_f64x2_le(LiftoffRegister dst, LiftoffRegister lhs,
 void LiftoffAssembler::emit_s128_const(LiftoffRegister dst,
                                        const uint8_t imms[16]) {
   VRegister dstReg = dst.fp().toV();
-  uint64_t vals[2];
+  int64_t vals[2];
   memcpy(vals, imms, sizeof(vals));
-  li(kScratchReg, vals[0]);
-  vinsgr2vr_d(dstReg, kScratchReg, 0);
-  li(kScratchReg, vals[1]);
-  vinsgr2vr_d(dstReg, kScratchReg, 1);
+  Vmove(dstReg, vals);
 }
 
 void LiftoffAssembler::emit_s128_not(LiftoffRegister dst, LiftoffRegister src) {
