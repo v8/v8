@@ -83,7 +83,11 @@ class SlotAccessorForHeapObject {
   // writes). Returns the number of slots written (which is one).
   int Write(Tagged<MaybeObject> value, int slot_offset, WriteBarrierMode mode) {
     MaybeObjectSlot current_slot = slot() + slot_offset;
-    current_slot.Relaxed_Store(value);
+    // Release semantics pair with concurrent marking's acquire loads (e.g.
+    // JSFunction::shared_function_info_). We only need this for a small set of
+    // fields, but do it unconditionally because this did not regress
+    // deserialization performance on benchmarks while conditional versions did.
+    current_slot.Release_Store(value);
 #ifdef V8_STATIC_ROOTS_BOOL
     if (mode != SKIP_WRITE_BARRIER && FastInReadOnlySpaceOrSmallSmi(value)) {
       // TODO(jgruber): Remove this once WriteBarrier::ForValue() contains the
