@@ -900,15 +900,7 @@ void MaglevPhiRepresentationSelector::UntagBackedgePhiInput(
   // untagging).
   DCHECK(phi->merge_state()->is_loop_with_peeled_iteration());
   DCHECK(phi->is_backedge_offset(input_index));
-
-  if (input_phi == phi) {
-    // The backedge is the phi itself, which means that it's already been
-    // untagged. Nothing to do.
-    DCHECK(!input_phi->is_tagged());
-    DCHECK_EQ(input_phi->value_representation(), repr);
-    return;
-  }
-
+  DCHECK_NE(input_phi, phi);
   DCHECK(input_phi->is_tagged());
 
   BasicBlock* backedge = phi->predecessor_at(input_index);
@@ -1035,7 +1027,6 @@ void MaglevPhiRepresentationSelector::ConvertTaggedPhiTo(
   DCHECK(repr == ValueRepresentation::kInt32 ||
          repr == ValueRepresentation::kFloat64 ||
          repr == ValueRepresentation::kHoleyFloat64);
-  phi->change_representation(repr);
 
   for (int input_index = 0; input_index < phi->input_count(); input_index++) {
     ValueNode* input = phi->input(input_index).node();
@@ -1083,8 +1074,7 @@ void MaglevPhiRepresentationSelector::ConvertTaggedPhiTo(
         break;
       case UntaggingKind::kSelfBackedge:
         // Nothing to do.
-        DCHECK_EQ(input->value_representation(), repr);
-        DCHECK(input->Is<Phi>());
+        DCHECK_EQ(input, phi);
         DCHECK(phi->is_backedge_offset(input_index));
         break;
       case UntaggingKind::kSpeculativePhiBackedge:
@@ -1103,6 +1093,9 @@ void MaglevPhiRepresentationSelector::ConvertTaggedPhiTo(
         UNREACHABLE();
     }
   }
+  // Keep {phi} tagged while untagging its inputs so GetStaticType() stays
+  // consistent with ProcessPhi (e.g. for a single-input Phi wrapping {phi}).
+  phi->change_representation(repr);
 #ifdef DEBUG
   eager_deopt_frame_ = nullptr;
 #endif  // DEBUG
