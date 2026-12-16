@@ -7018,24 +7018,26 @@ class LiftoffCompiler {
     Register index_reg =
         BoundsCheckMem(decoder, imm.memory, kInt32Size, imm.offset, full_index,
                        pinned, kDoForceCheck, kCheckAlignment);
-    pinned.set(index_reg);
 
-    uintptr_t offset = imm.offset;
-    Register addr = index_reg;
-    if (__ cache_state()->is_used(LiftoffRegister(index_reg))) {
-      addr = pinned.set(__ GetUnusedRegister(kGpReg, pinned)).gp();
-    }
+    Register mem_start =
+        GetMemoryStart(imm.mem_index, pinned | LiftoffRegList{index_reg});
+    pinned.set(mem_start);
+
+    // Allocate `addr` disjoint from `num_waiters_to_wake` and `mem_start` (in
+    // `pinned`) and from live `cache_state()` registers. Intentionally omit
+    // `index_reg` from `pinned`: if `GetUnusedRegister` returns `index_reg`
+    // (free or after spilling its `cache_state()` uses), its physical value is
+    // still intact for the computation below.
+    Register addr = __ GetUnusedRegister(kGpReg, pinned).gp();
     if (imm.memory->is_memory64()) {
-      if (addr != index_reg) __ Move(addr, index_reg, kIntPtrKind);
+      __ emit_ptrsize_add(addr, index_reg, mem_start);
     } else {
       __ emit_u32_to_uintptr(addr, index_reg);
+      __ emit_ptrsize_add(addr, addr, mem_start);
     }
-    if (offset) {
+    if (uintptr_t offset = imm.offset) {
       __ emit_ptrsize_addi(addr, addr, offset);
     }
-
-    Register mem_start = GetMemoryStart(imm.mem_index, pinned);
-    __ emit_ptrsize_add(addr, addr, mem_start);
 
     LiftoffRegister result =
         GenerateCCall(kI32,
