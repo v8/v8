@@ -765,11 +765,13 @@ Range GetStaticRangeFor(const NodeT* node) {
     return node->input_node(0)->GetStaticRange();
   } else if constexpr (NodeT::kProperties.value_representation() ==
                        ValueRepresentation::kInt32) {
-    // TODO(victorgomes): we could be more precise for Int32 operations.
     return Range::Int32();
   } else if constexpr (NodeT::kProperties.value_representation() ==
                        ValueRepresentation::kUint32) {
     return Range::Uint32();
+  } else if constexpr (NodeT::kProperties.value_representation() ==
+                       ValueRepresentation::kTaggedSigned) {
+    return Range::Smi();
   } else {
     return Range::All();
   }
