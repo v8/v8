@@ -925,6 +925,20 @@ class FieldValuesTracker : public CandidateAnalyzer {
                          bool is_loop_fixpoint_check = false) {
     TRACE("> CreateSnapshotFor " << BLOCK_ID(block));
     DCHECK(field_values().IsSealed());
+    if (block->is_loop() && block->predecessor_count() == 1) {
+      // A loop header with a single predecessor has no forward entry edge; its
+      // only predecessor is the backedge (a resumable loop reachable only via a
+      // resume edge, or an unreachable loop). Start from an empty snapshot on
+      // every visit instead of adopting the backedge snapshot on a revisit,
+      // which would leak allocations and field values defined in the loop body
+      // into the header without dominating it.
+      DCHECK(block->state()->is_resumable_loop() || block->IsUnreachable());
+      DCHECK_EQ(block->predecessor_at(0), block->backedge_predecessor());
+      DCHECK(!new_phis().contains(block));
+      data_.merged_predecessor_count = 0;
+      field_values().StartNewSnapshot({});
+      return false;
+    }
     base::SmallVector<Snapshot, 4> predecessors_snapshots;
     block->ForEachPredecessor([&](BasicBlock* pred) {
       MaybeSnapshot pred_snapshot = block_snapshots_[pred];
