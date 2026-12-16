@@ -918,11 +918,22 @@ class V8_EXPORT_PRIVATE Bytecodes final : public AllStatic {
            bytecode == Bytecode::kInvokeIntrinsic;
   }
 
+  // Prefix scaling bytecodes are packed at the start of the Bytecode enum
+  // (0..3) so both C++ and generated code can test them with a single unsigned
+  // comparison.
+  static constexpr Bytecode kFirstPrefixScalingBytecode = Bytecode::kWide;
+  static constexpr Bytecode kLastPrefixScalingBytecode =
+      Bytecode::kDebugBreakExtraWide;
+
   // Returns true if the bytecode is a scaling prefix bytecode.
   static constexpr bool IsPrefixScalingBytecode(Bytecode bytecode) {
-    return bytecode == Bytecode::kExtraWide || bytecode == Bytecode::kWide ||
-           bytecode == Bytecode::kDebugBreakExtraWide ||
-           bytecode == Bytecode::kDebugBreakWide;
+    static_assert(static_cast<int>(Bytecode::kWide) == 0);
+    static_assert(static_cast<int>(Bytecode::kExtraWide) == 1);
+    static_assert(static_cast<int>(Bytecode::kDebugBreakWide) == 2);
+    static_assert(static_cast<int>(Bytecode::kDebugBreakExtraWide) == 3);
+    static_assert(kFirstPrefixScalingBytecode == Bytecode::kWide);
+    static_assert(kLastPrefixScalingBytecode == Bytecode::kDebugBreakExtraWide);
+    return bytecode <= kLastPrefixScalingBytecode;
   }
 
   static constexpr bool IsCompareWithEmbeddedFeedback(Bytecode bytecode) {

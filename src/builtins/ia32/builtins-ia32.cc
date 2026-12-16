@@ -547,6 +547,37 @@ static void AssertCodeIsBaseline(MacroAssembler* masm, Register code,
   __ Assert(equal, AbortReason::kExpectedBaselineData);
 }
 
+namespace {
+
+// Verifies that the bytecode at |bytecode_offset| (0-based index into the
+// bytecode bytes) in |bytecode_array| equals |expected_bytecode|, skipping any
+// prefix scaling bytecode (matching BytecodeArrayIterator). Clobbers |scratch|.
+void AssertBytecodeEqual(MacroAssembler* masm, Register bytecode_array,
+                         Register bytecode_offset, Register scratch,
+                         interpreter::Bytecode expected_bytecode) {
+  if (!v8_flags.debug_code) return;
+  ASM_CODE_COMMENT(masm);
+  DCHECK(!AreAliased(bytecode_array, bytecode_offset, scratch));
+  DCHECK(!interpreter::Bytecodes::IsPrefixScalingBytecode(expected_bytecode));
+  static_assert(static_cast<int>(
+                    interpreter::Bytecodes::kFirstPrefixScalingBytecode) == 0);
+
+  Label check_bytecode;
+  __ movzx_b(scratch, Operand(bytecode_array, bytecode_offset, times_1,
+                              BytecodeArray::kHeaderSize - kHeapObjectTag));
+  // Skip prefix scaling bytecodes.
+  __ cmp(scratch, Immediate(static_cast<int>(
+                      interpreter::Bytecodes::kLastPrefixScalingBytecode)));
+  __ j(above, &check_bytecode, Label::kNear);
+  __ movzx_b(scratch, Operand(bytecode_array, bytecode_offset, times_1,
+                              BytecodeArray::kHeaderSize - kHeapObjectTag + 1));
+  __ bind(&check_bytecode);
+  __ cmp(scratch, Immediate(static_cast<int>(expected_bytecode)));
+  __ Assert(equal, AbortReason::kInvalidBytecode);
+}
+
+}  // namespace
+
 static void GetSharedFunctionInfoBytecodeOrBaseline(
     MacroAssembler* masm, Register sfi, Register bytecode, Register scratch1,
     Label* is_baseline, Label* is_unavailable) {
@@ -5329,10 +5360,6 @@ void Builtins::Generate_InterpreterOnStackReplacement_ToBaseline(
   Label start;
   __ bind(&start);
 
-  // Spill the accumulator register; note that we're not within a frame, so we
-  // have to make sure to pop it before doing any GC-visible calls.
-  __ push(kInterpreterAccumulatorRegister);
-
   // Get function from the frame.
   Register closure = eax;
   __ mov(closure, MemOperand(ebp, StandardFrameConstants::kFunctionOffset));
@@ -5395,6 +5422,12 @@ void Builtins::Generate_InterpreterOnStackReplacement_ToBaseline(
   // Get bytecode array from the stack frame.
   __ mov(kInterpreterBytecodeArrayRegister,
          MemOperand(ebp, InterpreterFrameConstants::kBytecodeArrayFromFp));
+  // We only expect to be called from JumpLoop, which clobbers the accumulator,
+  // so we don't need to spill/preserve it.
+  AssertBytecodeEqual(masm, kInterpreterBytecodeArrayRegister,
+                      kInterpreterBytecodeOffsetRegister,
+                      kInterpreterAccumulatorRegister,
+                      interpreter::Bytecode::kJumpLoop);
   {
     FrameScope scope(masm, StackFrame::INTERNAL);
     __ PrepareCallCFunction(3, eax);
@@ -5407,31 +5440,27 @@ void Builtins::Generate_InterpreterOnStackReplacement_ToBaseline(
   }
   __ LoadCodeInstructionStart(code_obj, code_obj);
   __ add(code_obj, kReturnRegister0);
-  __ pop(kInterpreterAccumulatorRegister);
 
   DCHECK_EQ(feedback_cell, no_reg);
   closure = ecx;
   __ mov(closure, MemOperand(ebp, StandardFrameConstants::kFunctionOffset));
   ResetJSFunctionAge(masm, closure, closure);
+  // Load undefined into the accumulator so it holds a valid tagged value.
+  __ LoadRoot(kInterpreterAccumulatorRegister, RootIndex::kUndefinedValue);
   Generate_OSREntry(masm, code_obj);
   __ Trap();  // Unreachable.
 
   __ bind(&install_baseline_code);
-  // Pop/re-push the accumulator so that it's spilled within the below frame
-  // scope, to keep the stack valid.
-  __ pop(kInterpreterAccumulatorRegister);
   // Restore the clobbered context register.
   __ mov(kContextRegister,
          Operand(ebp, StandardFrameConstants::kContextOffset));
   {
     FrameScope scope(masm, StackFrame::INTERNAL);
-    __ Push(kInterpreterAccumulatorRegister);
     // Reload closure.
     closure = eax;
     __ mov(closure, MemOperand(ebp, StandardFrameConstants::kFunctionOffset));
     __ Push(closure);
     __ CallRuntime(Runtime::kInstallBaselineCode, 1);
-    __ Pop(kInterpreterAccumulatorRegister);
   }
   // Retry from the start after installing baseline code.
   __ jmp(&start);
