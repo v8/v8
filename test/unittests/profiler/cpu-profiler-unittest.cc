@@ -5029,6 +5029,156 @@ TEST_F(CpuProfilerTest, FastApiCPUProfiler) {
         // defined(V8_ENABLE_TURBOFAN)
 }
 
+TEST_F(CpuProfilerTest, FastApiReentryCPUProfiler) {
+#if !defined(V8_LITE_MODE) && defined(V8_ENABLE_TURBOFAN)
+  if (i::v8_flags.jitless || i::v8_flags.disable_optimizing_compilers) return;
+
+  FLAG_SCOPE(turbofan);
+  FLAG_SCOPE(turbo_fast_api_calls);
+  FLAG_SCOPE(allow_natives_syntax);
+#if V8_ENABLE_MAGLEV
+  FLAG_VALUE_SCOPE(maglev, false);
+  FLAG_VALUE_SCOPE(optimize_on_next_call_optimizes_to_maglev, false);
+  FLAG_VALUE_SCOPE(maglev_as_top_tier, false);
+#endif
+  FLAG_VALUE_SCOPE(turbolev, false);
+  FLAG_VALUE_SCOPE(turbolev_future, false);
+  FLAG_VALUE_SCOPE(force_slow_path, false);
+  FLAG_VALUE_SCOPE(deopt_every_n_times, 0);
+
+  LocalContext env;
+  v8::Isolate* isolate = env.isolate();
+  v8::HandleScope scope(isolate);
+
+  static constexpr v8::ExternalPointerTypeTag kReentryStateTag = 20;
+
+  struct ReentryState {
+    v8::Global<v8::Function> inner_fn;
+    ProfilerEventsProcessor* processor = nullptr;
+    bool called_fast = false;
+    bool called_slow = false;
+    bool sampled_inner = false;
+
+    static void FastCallback(v8::Local<v8::Object> receiver_obj, int arg,
+                             v8::FastApiCallbackOptions& options) {
+      v8::Isolate* isolate = options.isolate;
+      v8::HandleScope handle_scope(isolate);
+      auto* state = reinterpret_cast<ReentryState*>(
+          v8::External::Cast(*options.data)->Value(kReentryStateTag));
+      state->called_fast = true;
+      // Sample directly inside the fast API call (top frame is InFastCCall).
+      state->processor->AddCurrentStack(true);
+      // Re-enter JS; inner() will trigger another sample across the EntryFrame.
+      v8::Local<v8::Context> context = isolate->GetCurrentContext();
+      state->inner_fn.Get(isolate)
+          ->Call(context, v8::Undefined(isolate), 0, nullptr)
+          .ToLocalChecked();
+    }
+
+#ifdef V8_USE_SIMULATOR_WITH_GENERIC_C_CALLS
+    static v8::AnyCType FastCallbackPatch(v8::AnyCType receiver,
+                                          v8::AnyCType arg,
+                                          v8::AnyCType options) {
+      v8::AnyCType ret;
+      FastCallback(receiver.object_value, arg.int32_value,
+                   *options.options_value);
+      return ret;
+    }
+#endif  // V8_USE_SIMULATOR_WITH_GENERIC_C_CALLS
+
+    static void SlowCallback(const v8::FunctionCallbackInfo<v8::Value>& info) {
+      auto* state = reinterpret_cast<ReentryState*>(
+          v8::External::Cast(*info.Data())->Value(kReentryStateTag));
+      state->called_slow = true;
+    }
+
+    static void TakeSample(const v8::FunctionCallbackInfo<v8::Value>& info) {
+      auto* state = reinterpret_cast<ReentryState*>(
+          v8::External::Cast(*info.Data())->Value(kReentryStateTag));
+      state->processor->AddCurrentStack(true);
+      state->sampled_inner = true;
+    }
+  };
+
+  ReentryState state;
+  v8::Local<v8::External> state_ext =
+      v8::External::New(isolate, &state, kReentryStateTag);
+#ifdef V8_USE_SIMULATOR_WITH_GENERIC_C_CALLS
+  static v8::CFunction c_func = v8::CFunction::Make(
+      ReentryState::FastCallback, ReentryState::FastCallbackPatch);
+#else
+  static v8::CFunction c_func = v8::CFunction::Make(ReentryState::FastCallback);
+#endif
+
+  v8::Local<v8::FunctionTemplate> api_func_templ = v8::FunctionTemplate::New(
+      isolate, ReentryState::SlowCallback, state_ext,
+      v8::Local<v8::Signature>(), 1, v8::ConstructorBehavior::kThrow,
+      v8::SideEffectType::kHasSideEffect, &c_func);
+  v8::Local<v8::ObjectTemplate> receiver_templ =
+      v8::ObjectTemplate::New(isolate);
+  receiver_templ->Set(isolate, "api_func", api_func_templ);
+  v8::Local<v8::Object> receiver_obj =
+      receiver_templ->NewInstance(env.local()).ToLocalChecked();
+  env->Global()->Set(env.local(), v8_str("receiver"), receiver_obj).Check();
+
+  v8::Local<v8::Function> take_sample_fn =
+      v8::Function::New(env.local(), ReentryState::TakeSample, state_ext)
+          .ToLocalChecked();
+  env->Global()->Set(env.local(), v8_str("takeSample"), take_sample_fn).Check();
+
+  CompileRun(
+      "function inner() { takeSample(); }\n"
+      "function foo() { receiver.api_func(1); }\n"
+      "function outer() { foo(); }\n"
+      "%NeverOptimizeFunction(inner);\n"
+      "%NeverOptimizeFunction(outer);\n"
+      "%PrepareFunctionForOptimization(foo);\n"
+      "foo(); foo();\n"
+      "%OptimizeFunctionOnNextCall(foo);\n");
+
+  state.inner_fn.Reset(isolate, GetFunction(env.local(), "inner"));
+  v8::Local<v8::Function> outer_fn = GetFunction(env.local(), "outer");
+
+  v8::CpuProfiler* cpu_profiler =
+      v8::CpuProfiler::New(isolate, v8::kDebugNaming, v8::kEagerLogging);
+  v8::Local<v8::String> profile_name = v8_str("fast_api_reentry");
+  cpu_profiler->StartProfiling(profile_name);
+  state.processor =
+      reinterpret_cast<i::CpuProfiler*>(cpu_profiler)->processor();
+
+  outer_fn->Call(env.local(), v8::Undefined(isolate), 0, nullptr)
+      .ToLocalChecked();
+
+  v8::CpuProfile* profile = cpu_profiler->StopProfiling(profile_name);
+  CHECK_NOT_NULL(profile);
+  CHECK(state.called_slow);
+  CHECK(state.called_fast);
+  CHECK(state.sampled_inner);
+
+  const v8::CpuProfileNode* root = profile->GetTopDownRoot();
+  const v8::CpuProfileNode* outer_node = GetChild(env.local(), root, "outer");
+  const v8::CpuProfileNode* foo_node = GetChild(env.local(), outer_node, "foo");
+#if !defined(USE_SIMULATOR)
+  // Sample taken directly in the fast API callback. On simulator builds,
+  // kFastApiCallTarget stores the redirected simulator trampoline address
+  // rather than the raw C++ callback address registered in the profiler code
+  // map (see FastApiCPUProfiler).
+  const v8::CpuProfileNode* api_func_node =
+      GetChild(env.local(), foo_node, "api_func");
+  CHECK_EQ(api_func_node->GetSourceType(), v8::CpuProfileNode::kCallback);
+#endif  // !defined(USE_SIMULATOR)
+  // Sample taken inside re-entrant JS must unwind past the EntryFrame into
+  // foo and outer rather than truncating at the EntryFrame.
+  const v8::CpuProfileNode* inner_node =
+      GetChild(env.local(), foo_node, "inner");
+  CHECK_NOT_NULL(inner_node);
+  CHECK_NULL(FindChild(env.local(), root, "inner"));
+
+  profile->Delete();
+  cpu_profiler->Dispose();
+#endif  // !defined(V8_LITE_MODE) && defined(V8_ENABLE_TURBOFAN)
+}
+
 TEST_F(CpuProfilerTest, BytecodeFlushEventsEagerLogging) {
 #if !defined(V8_LITE_MODE) && defined(V8_ENABLE_TURBOFAN)
   v8_flags.turbofan.Set(false);
@@ -5940,6 +6090,131 @@ TEST_F(CpuProfilerTest, WasmSecondaryStackSampleBounds) {
   }
 }
 #endif  // V8_ENABLE_WEBASSEMBLY
+
+TEST_F(CpuProfilerTest, EntryFrameWithFastCCallCaller) {
+  LocalContext env;
+  Isolate* isolate = i_isolate();
+
+  constexpr size_t kStackSize = 2048;
+  alignas(Address) std::array<uint8_t, kStackSize> stack{};
+  const Address stack_base = reinterpret_cast<Address>(stack.data());
+  const Address sp = stack_base + 128;
+  const Address entry_fp = stack_base + 512;
+  const Address fast_call_fp = stack_base + 1024;
+  const Address caller_fp = stack_base + 1536;
+  const Address js_entry_sp = stack_base + kStackSize;
+  const Address entry_pc =
+      isolate->builtins()->code(Builtin::kJSEntry)->instruction_start();
+  const Address fast_call_pc =
+      isolate->builtins()->code(Builtin::kIllegal)->instruction_start();
+  const Address caller_pc =
+      isolate->builtins()->code(Builtin::kEmptyFunction)->instruction_start();
+  const Address tagged_sentinel =
+      ReadOnlyRoots(isolate).undefined_value().ptr();
+
+  auto init_entry_frame = [&]() {
+    stack.fill(0);
+    base::Memory<Address>(entry_fp +
+                          CommonFrameConstants::kContextOrFrameTypeOffset) =
+        StackFrame::TypeToMarker(StackFrame::ENTRY);
+  };
+
+  auto init_js_frame = [&](Address fp, Address next_fp, Address next_pc) {
+    base::Memory<Address>(
+        fp + CommonFrameConstants::kContextOrFrameTypeOffset) = tagged_sentinel;
+    base::Memory<Address>(fp + StandardFrameConstants::kFunctionOffset) =
+        tagged_sentinel;
+    base::Memory<Address>(fp + CommonFrameConstants::kCallerFPOffset) = next_fp;
+    base::Memory<Address>(fp + CommonFrameConstants::kCallerPCOffset) = next_pc;
+  };
+
+  // Case 1: EntryFrame with valid saved fast C call caller FP/PC unwinds into
+  // the outer fast C call frame (with InFastCCall() == true) and then into its
+  // caller frame.
+  {
+    init_entry_frame();
+    base::Memory<Address>(entry_fp +
+                          EntryFrameConstants::kNextFastCallFrameFPOffset) =
+        fast_call_fp;
+    base::Memory<Address>(entry_fp +
+                          EntryFrameConstants::kNextFastCallFramePCOffset) =
+        fast_call_pc;
+    init_js_frame(fast_call_fp, caller_fp, caller_pc);
+    init_js_frame(caller_fp, kNullAddress, kNullAddress);
+
+    StackFrameIteratorForProfilerForTesting it(isolate, entry_pc, entry_fp, sp,
+                                               kNullAddress, js_entry_sp);
+    CHECK(!it.done());
+    CHECK_EQ(it.frame()->fp(), fast_call_fp);
+    CHECK(it.frame()->InFastCCall());
+    CHECK_EQ(it.frame()->unauthenticated_pc(), fast_call_pc);
+
+    it.Advance();
+    CHECK(!it.done());
+    CHECK_EQ(it.frame()->fp(), caller_fp);
+    CHECK(!it.frame()->InFastCCall());
+    CHECK_EQ(it.frame()->unauthenticated_pc(), caller_pc);
+
+    it.Advance();
+    CHECK(it.done());
+  }
+
+  // Case 2: EntryFrame interrupted between pushing fast C call FP and PC
+  // (null PC slot) terminates cleanly without hitting DCHECKs.
+  {
+    init_entry_frame();
+    base::Memory<Address>(entry_fp +
+                          EntryFrameConstants::kNextFastCallFrameFPOffset) =
+        fast_call_fp;
+    base::Memory<Address>(entry_fp +
+                          EntryFrameConstants::kNextFastCallFramePCOffset) =
+        kNullAddress;
+    init_js_frame(fast_call_fp, kNullAddress, kNullAddress);
+
+    StackFrameIteratorForProfilerForTesting it(isolate, entry_pc, entry_fp, sp,
+                                               kNullAddress, js_entry_sp);
+    CHECK(it.done());
+  }
+
+  // Case 3: EntryFrame with a backwards fast C call FP (<= entry_fp)
+  // terminates cleanly.
+  {
+    init_entry_frame();
+    const Address backwards_fp = entry_fp - 64;
+    base::Memory<Address>(entry_fp +
+                          EntryFrameConstants::kNextFastCallFrameFPOffset) =
+        backwards_fp;
+    base::Memory<Address>(entry_fp +
+                          EntryFrameConstants::kNextFastCallFramePCOffset) =
+        fast_call_pc;
+
+    StackFrameIteratorForProfilerForTesting it(isolate, entry_pc, entry_fp, sp,
+                                               kNullAddress, js_entry_sp);
+    CHECK(it.done());
+  }
+
+  // Case 4: EntryFrame interrupted in JSEntry prologue before
+  // kNextFastCallFrameFPOffset is pushed (slot lies below low_bound_).
+  {
+    init_entry_frame();
+    base::Memory<Address>(entry_fp +
+                          EntryFrameConstants::kNextFastCallFrameFPOffset) =
+        fast_call_fp;
+    base::Memory<Address>(entry_fp +
+                          EntryFrameConstants::kNextFastCallFramePCOffset) =
+        fast_call_pc;
+    init_js_frame(fast_call_fp, kNullAddress, kNullAddress);
+    const Address prologue_sp =
+        entry_fp + StandardFrameConstants::kFunctionOffset;
+    DCHECK_LT(entry_fp + EntryFrameConstants::kNextFastCallFrameFPOffset,
+              prologue_sp);
+
+    StackFrameIteratorForProfilerForTesting it(
+        isolate, entry_pc, entry_fp, prologue_sp, kNullAddress, js_entry_sp);
+    CHECK_EQ(it.top_frame_type(), StackFrame::ENTRY);
+    CHECK(it.done());
+  }
+}
 
 }  // namespace
 }  // namespace cpu_profiler_unittest
