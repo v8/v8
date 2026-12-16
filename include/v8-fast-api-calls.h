@@ -763,32 +763,38 @@ static constexpr CTypeInfo kTypeInfoFloat64 =
  * returns true on success. `type_info` will be used for conversions.
  */
 template <CTypeInfo::Identifier type_info_id, typename T>
-bool V8_EXPORT V8_WARN_UNUSED_RESULT TryToCopyAndConvertArrayToCppBuffer(
-    Local<Array> src, T* dst, uint32_t max_length);
+V8_DEPRECATE_SOON("Use v8::Array::TryCopyElements instead.")
+bool V8_EXPORT V8_WARN_UNUSED_RESULT
+    TryToCopyAndConvertArrayToCppBuffer(Local<Array> src, T* dst,
+                                        uint32_t max_length);
 
 template <>
-bool V8_EXPORT V8_WARN_UNUSED_RESULT
-TryToCopyAndConvertArrayToCppBuffer<CTypeInfoBuilder<int32_t>::Build().GetId(),
-                                    int32_t>(Local<Array> src, int32_t* dst,
-                                             uint32_t max_length);
+V8_DEPRECATE_SOON("Use v8::Array::TryCopyElements instead.")
+bool V8_EXPORT V8_WARN_UNUSED_RESULT TryToCopyAndConvertArrayToCppBuffer<
+    CTypeInfoBuilder<int32_t>::Build().GetId(), int32_t>(Local<Array> src,
+                                                         int32_t* dst,
+                                                         uint32_t max_length);
 
 template <>
-bool V8_EXPORT V8_WARN_UNUSED_RESULT
-TryToCopyAndConvertArrayToCppBuffer<CTypeInfoBuilder<uint32_t>::Build().GetId(),
-                                    uint32_t>(Local<Array> src, uint32_t* dst,
-                                              uint32_t max_length);
+V8_DEPRECATE_SOON("Use v8::Array::TryCopyElements instead.")
+bool V8_EXPORT V8_WARN_UNUSED_RESULT TryToCopyAndConvertArrayToCppBuffer<
+    CTypeInfoBuilder<uint32_t>::Build().GetId(), uint32_t>(Local<Array> src,
+                                                           uint32_t* dst,
+                                                           uint32_t max_length);
 
 template <>
-bool V8_EXPORT V8_WARN_UNUSED_RESULT
-TryToCopyAndConvertArrayToCppBuffer<CTypeInfoBuilder<float>::Build().GetId(),
-                                    float>(Local<Array> src, float* dst,
-                                           uint32_t max_length);
+V8_DEPRECATE_SOON("Use v8::Array::TryCopyElements instead.")
+bool V8_EXPORT V8_WARN_UNUSED_RESULT TryToCopyAndConvertArrayToCppBuffer<
+    CTypeInfoBuilder<float>::Build().GetId(), float>(Local<Array> src,
+                                                     float* dst,
+                                                     uint32_t max_length);
 
 template <>
-bool V8_EXPORT V8_WARN_UNUSED_RESULT
-TryToCopyAndConvertArrayToCppBuffer<CTypeInfoBuilder<double>::Build().GetId(),
-                                    double>(Local<Array> src, double* dst,
-                                            uint32_t max_length);
+V8_DEPRECATE_SOON("Use v8::Array::TryCopyElements instead.")
+bool V8_EXPORT V8_WARN_UNUSED_RESULT TryToCopyAndConvertArrayToCppBuffer<
+    CTypeInfoBuilder<double>::Build().GetId(), double>(Local<Array> src,
+                                                       double* dst,
+                                                       uint32_t max_length);
 
 constexpr v8::ExternalPointerTypeTag kFastAPIPointerTag =
     V8_EXTERNAL_POINTER_TAG_COUNT - 1;

@@ -4,6 +4,12 @@
 
 #include "src/d8/d8.h"
 
+#include <array>
+#include <limits>
+#include <span>
+#include <type_traits>
+
+#include "include/v8-container.h"
 #include "include/v8-fast-api-calls.h"
 #include "include/v8-function.h"
 #include "include/v8-template.h"
@@ -263,7 +269,9 @@ class FastCApiObject {
                            ->Value();
         sum += value;
       } else if (element->IsUndefined()) {
-        // Hole: ignore the element.
+        if constexpr (std::is_floating_point_v<Type>) {
+          sum += std::numeric_limits<Type>::quiet_NaN();
+        }
       } else {
         isolate->ThrowError("unexpected element type in JSArray");
         return sum;
@@ -297,17 +305,16 @@ class FastCApiObject {
       return 0;
     }
 
-    Type buffer[1024];
-    bool result = TryToCopyAndConvertArrayToCppBuffer<
-        CTypeInfoBuilder<Type>::Build().GetId(), Type>(array, buffer, 1024);
-    if (!result) {
+    std::array<Type, 1024> buffer;
+    std::span<Type> dst = std::span<Type>(buffer).first(length);
+    if (!array->TryCopyElements(dst)) {
       return AddAllSequenceJSArrayHelper(options.isolate, array);
     }
     DCHECK_EQ(array->Length(), length);
 
     Type sum = 0;
-    for (uint32_t i = 0; i < length; ++i) {
-      sum += buffer[i];
+    for (Type elem : dst) {
+      sum += elem;
     }
 
     return sum;
