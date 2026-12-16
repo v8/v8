@@ -347,8 +347,7 @@ void LiftoffAssembler::CheckTierUp(int defined_func_index, int budget_used,
   push(budget);
   MemOperand budget_addr(budget_array, budget_arr_offset);
   LoadS32(budget, budget_addr);
-  mov(r0, Operand(budget_used));
-  sub(budget, budget, r0, LeaveOE, SetRC);
+  SubS32(budget, budget, Operand(budget_used), SetRC);
   StoreU32(budget, budget_addr);
   pop(budget);
   blt(ool_label, cr0);
