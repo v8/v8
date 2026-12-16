@@ -479,11 +479,12 @@ void LiftoffAssembler::CheckTierUp(int defined_func_index, int budget_used,
   Register budget = temps.AcquireW();
   MemOperand budget_addr{budget_array, budget_arr_offset};
   ldr(budget, budget_addr);
-  // Make sure that the {budget_used} can be used as an immediate for SUB.
-  if (budget_used > 0xFFF000) {
+  // Make sure that {budget_used} can be encoded as a single SUB immediate
+  // (exact up to 0xFFF, rounded to the nearest 4096 above 0xFFF).
+  if (budget_used >= 0xFFF000) {
     budget_used = 0xFFF000;  // 16'773'120
   } else if (budget_used > 0xFFF) {
-    budget_used &= 0xFFF000;
+    budget_used = (budget_used + 0x800) & 0xFFF000;
   }
   DCHECK(IsImmAddSub(budget_used));
   AddSub(budget, budget, Operand{budget_used}, SetFlags, SUB);

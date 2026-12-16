@@ -724,6 +724,16 @@ class LiftoffCompiler {
   //   tiering unaffected.
   static constexpr int kTierUpCostForCheck = 20;
   static constexpr int kTierUpCostForFunctionEntry = 1000;
+  // Charging a capped per-call cost orders tier-up top-down (callers
+  // tier up before tiny leaves and inline them) while keeping leaves at
+  // baseline speed so un-inlinable polymorphic leaves do not starve.
+  // kMaxTierUpCallBonus caps the combined entry+call cost near 8192
+  // (1000 + 7200 = 8200), while capping the return body cost avoids
+  // premature tier-up of huge loop-free/switch functions on cold returns
+  // (loop backedges remain uncapped).
+  static constexpr int kTierUpCostPerCall = 1500;
+  static constexpr int kMaxTierUpCallBonus = 7200;
+  static constexpr int kMaxTierUpReturnBodyCost = 4096;
 
   struct ElseState {
     explicit ElseState(Zone* zone) : label(zone), state(zone) {}
@@ -3791,10 +3801,22 @@ class LiftoffCompiler {
     SaveAndUnfreezeCacheState saved_state_;
   };
 
+  // Computes the tier-up budget cost charged at a return or tail call.
+  // Tail calls pass `extra_calls = 1` because TierupCheckOnTailCall runs
+  // before CallDirect/CallIndirectImpl/CallRefImpl (which only increment
+  // `num_calls_` for non-tail calls).
+  int ReturnTierUpCost(int extra_calls) const {
+    int64_t calls = int64_t{num_calls_} + extra_calls;
+    int call_bonus = static_cast<int>(
+        std::min<int64_t>(kMaxTierUpCallBonus, calls * kTierUpCostPerCall));
+    int body_cost = std::min(__ pc_offset(), kMaxTierUpReturnBodyCost);
+    return kTierUpCostForFunctionEntry + call_bonus + body_cost;
+  }
+
   void TierupCheckOnTailCall(FullDecoder* decoder) {
     if (!dynamic_tiering()) return;
     TierupCheck(decoder, decoder->position(),
-                __ pc_offset() + kTierUpCostForFunctionEntry);
+                ReturnTierUpCost(/*extra_calls=*/1));
   }
 
   void DoReturn(FullDecoder* decoder, uint32_t /* drop values */) {
@@ -3824,8 +3846,7 @@ class LiftoffCompiler {
       return;
     }
     if (dynamic_tiering()) {
-      TierupCheck(decoder, decoder->position(),
-                  __ pc_offset() + kTierUpCostForFunctionEntry);
+      TierupCheck(decoder, decoder->position(), ReturnTierUpCost(0));
     }
     size_t num_returns = decoder->sig_->return_count();
     if (num_returns > 0) __ MoveToReturnLocations(decoder->sig_, descriptor_);
@@ -10751,6 +10772,7 @@ class LiftoffCompiler {
       if (!CheckSupportedType(decoder, ret, "return")) return;
     }
 
+    if (call_jump_mode == CallJumpMode::kCall) ++num_calls_;
     bool needs_indirect_call = imm.index < env_->module->num_imported_functions;
     auto call_descriptor = compiler::GetWasmCallDescriptor(
         zone_, imm.sig,
@@ -10833,6 +10855,7 @@ class LiftoffCompiler {
     for (ValueKind ret : sig.returns()) {
       if (!CheckSupportedType(decoder, ret, "return")) return;
     }
+    if (call_jump_mode == CallJumpMode::kCall) ++num_calls_;
     const WasmTable* table = imm.table_imm.table;
 
     if (deopt_info_bytecode_offset_ == decoder->pc_offset() &&
@@ -11248,6 +11271,7 @@ class LiftoffCompiler {
     for (ValueKind ret : sig.returns()) {
       if (!CheckSupportedType(decoder, ret, "return")) return;
     }
+    if (call_jump_mode == CallJumpMode::kCall) ++num_calls_;
     compiler::CallDescriptor* call_descriptor = compiler::GetWasmCallDescriptor(
         zone_, type_sig, compiler::WasmCallKind::kWasmIndirectFunction);
     call_descriptor = GetLoweredCallDescriptor(zone_, call_descriptor);
@@ -11813,6 +11837,11 @@ class LiftoffCompiler {
   // {FunctionTypeFeedback::kCallIndirect} / {FunctionTypeFeedback::kCallRef}.
   // After compilation, this is transferred into {WasmModule::type_feedback}.
   SmallZoneVector<uint32_t, 32> encountered_call_instructions_;
+
+  // Running count of non-tail call instructions decoded so far in this
+  // function, used by ReturnTierUpCost (tracked independently of
+  // --wasm-inlining).
+  int num_calls_ = 0;
 
   // Pointer to information passed from the fuzzer. The pointer will be
   // embedded in generated code, which will update the value at runtime.
