@@ -587,8 +587,7 @@ ValueNode* FromInt32ToTagged(Graph* graph, NodeType node_type, ValueNode* value,
     // For known Smis, we can tag without a check.
     tagged = Node::New<UnsafeSmiTagInt32>(graph->zone(), {value});
   } else {
-    tagged = Node::New<Int32ToNumber>(graph->zone(), {value},
-                                      NumberConversionMode::kCanonicalizeSmi);
+    tagged = Node::New<Int32ToNumber>(graph->zone(), {value});
   }
 
   predecessor->nodes().push_back(tagged);
@@ -638,8 +637,7 @@ ValueNode* FromFloat64ToTagged(Graph* graph, NodeType node_type,
   DCHECK(!value->is_conversion());
 
   // Create a tagged version, and insert it at the end of the predecessor.
-  ValueNode* tagged = Node::New<Float64ToTagged>(
-      graph->zone(), {value}, NumberConversionMode::kCanonicalizeSmi);
+  ValueNode* tagged = Node::New<Float64ToTagged>(graph->zone(), {value});
 
   predecessor->nodes().push_back(tagged);
   tagged->set_owner(predecessor);
@@ -654,8 +652,7 @@ ValueNode* FromHoleyFloat64ToTagged(Graph* graph, NodeType node_type,
   DCHECK(!value->is_conversion());
 
   // Create a tagged version, and insert it at the end of the predecessor.
-  ValueNode* tagged = Node::New<HoleyFloat64ToTagged>(
-      graph->zone(), {value}, NumberConversionMode::kCanonicalizeSmi);
+  ValueNode* tagged = Node::New<HoleyFloat64ToTagged>(graph->zone(), {value});
 
   predecessor->nodes().push_back(tagged);
   tagged->set_owner(predecessor);

@@ -478,29 +478,16 @@ ProcessResult ReturnedValueRepresentationSelector::Process(
   ValueNode* input = node->input(0).node()->UnwrapAliases();
   switch (input->value_representation()) {
     case ValueRepresentation::kInt32:
-      node->OverwriteWith<Int32ToNumber>()->SetMode(
-          NumberConversionMode::kCanonicalizeSmi);
+      node->OverwriteWith<Int32ToNumber>();
       break;
     case ValueRepresentation::kUint32:
       node->OverwriteWith<Uint32ToNumber>();
       break;
     case ValueRepresentation::kFloat64:
       node->OverwriteWith<Float64ToTagged>();
-      // Note: it's important to use kCanonicalizeSmi here so that CheckSmis can
-      // be replaced by CheckSmiSizedInt32 while having the guarantee that
-      // re-tagged version of this node will indeed be Smis (and not Smi-sized
-      // HeapNumbers).
-      node->Cast<Float64ToTagged>()->SetMode(
-          NumberConversionMode::kCanonicalizeSmi);
       break;
     case ValueRepresentation::kHoleyFloat64:
       node->OverwriteWith<HoleyFloat64ToTagged>();
-      // Note: it's important to use kCanonicalizeSmi here so that CheckSmis can
-      // be replaced by CheckSmiSizedInt32 while having the guarantee that
-      // re-tagged version of this node will indeed be Smis (and not Smi-sized
-      // HeapNumbers).
-      node->Cast<HoleyFloat64ToTagged>()->SetMode(
-          NumberConversionMode::kCanonicalizeSmi);
       break;
     case ValueRepresentation::kIntPtr:
       node->OverwriteWith<IntPtrToNumber>();

@@ -2165,9 +2165,9 @@ ProcessResult MaglevGraphOptimizer::VisitLoadTaggedField(
       if (!NodeTypeCanBe(node->type(), NodeType::kSmi) &&
           NodeTypeCanBe(node->type(), NodeType::kHeapNumber) &&
           NodeTypeCanBe(cached->GetStaticType(broker()), NodeType::kSmi)) {
-        // Tagging or retagging an untagged Smi-admitting value uses
-        // kCanonicalizeSmi, which can turn a Smi-ranged HeapNumber into a Smi
-        // after downstream uses omitted Smi checks.
+        // Tagging or retagging an untagged Smi-admitting value can canonicalize
+        // a Smi-ranged HeapNumber into a Smi after downstream uses omitted Smi
+        // checks.
         // TODO(496266449): Remove once `kTagged` is split into `kTaggedSigned`
         // and `kTaggedPointer` and Smi vs. HeapNumber is moved out of NodeType.
         return ProcessResult::kContinue;
@@ -2738,9 +2738,13 @@ ProcessResult MaglevGraphOptimizer::VisitCheckedNumberOrOddballToUint8Clamped(
 
 ProcessResult MaglevGraphOptimizer::VisitInt32ToNumber(
     Int32ToNumber* node, const ProcessingState& state) {
-  if (node->conversion_mode() != NumberConversionMode::kForceHeapNumber) {
-    RETURN_IF_SUCCESS(TrySmiTag<UnsafeSmiTagInt32>(node->input_node(0)));
-  }
+  RETURN_IF_SUCCESS(TrySmiTag<UnsafeSmiTagInt32>(node->input_node(0)));
+  return ProcessResult::kContinue;
+}
+
+ProcessResult MaglevGraphOptimizer::VisitInt32ToHeapNumber(
+    Int32ToHeapNumber* node, const ProcessingState& state) {
+  // Never fold to UnsafeSmiTagInt32: callers expect a HeapNumber.
   return ProcessResult::kContinue;
 }
 
@@ -2788,9 +2792,19 @@ ProcessResult MaglevGraphOptimizer::VisitFloat64ToTagged(
   return ProcessResult::kContinue;
 }
 
+ProcessResult MaglevGraphOptimizer::VisitFloat64ToHeapNumber(
+    Float64ToHeapNumber* node, const ProcessingState& state) {
+  return ProcessResult::kContinue;
+}
+
 ProcessResult MaglevGraphOptimizer::VisitHoleyFloat64ToTagged(
     HoleyFloat64ToTagged* node, const ProcessingState& state) {
   // TODO(b/424157317): Optimize.
+  return ProcessResult::kContinue;
+}
+
+ProcessResult MaglevGraphOptimizer::VisitHoleyFloat64ToHeapNumberOrUndefined(
+    HoleyFloat64ToHeapNumberOrUndefined* node, const ProcessingState& state) {
   return ProcessResult::kContinue;
 }
 
@@ -4397,7 +4411,8 @@ ProcessResult MaglevGraphOptimizer::VisitTruncateHoleyFloat64AsSafeIntToInt32(
 ProcessResult MaglevGraphOptimizer::VisitTruncateCheckedNumberAsSafeIntToInt32(
     TruncateCheckedNumberAsSafeIntToInt32* node, const ProcessingState& state) {
   // TODO(b/424157317): Optimize.
-  if (node->input_node(0)->Is<Int32ToNumber>()) {
+  if (node->input_node(0)->Is<Int32ToNumber>() ||
+      node->input_node(0)->Is<Int32ToHeapNumber>()) {
     return ReplaceWith(node->input_node(0)->input_node(0));
   }
   return OverwriteWithIfType(node->input_node(0), NodeType::kNumber,
@@ -4409,7 +4424,8 @@ ProcessResult MaglevGraphOptimizer::VisitTruncateCheckedNumberAsSafeIntToInt32(
 ProcessResult MaglevGraphOptimizer::VisitTruncateUnsafeNumberAsSafeIntToInt32(
     TruncateUnsafeNumberAsSafeIntToInt32* node, const ProcessingState& state) {
   // TODO(b/424157317): Optimize.
-  if (node->input_node(0)->Is<Int32ToNumber>()) {
+  if (node->input_node(0)->Is<Int32ToNumber>() ||
+      node->input_node(0)->Is<Int32ToHeapNumber>()) {
     return ReplaceWith(node->input_node(0)->input_node(0));
   }
   return ProcessResult::kContinue;

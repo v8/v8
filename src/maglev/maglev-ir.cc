@@ -181,16 +181,6 @@ std::ostream& operator<<(std::ostream& os, UseRepresentation repr) {
   UNREACHABLE();
 }
 
-std::ostream& operator<<(std::ostream& os, NumberConversionMode mode) {
-  switch (mode) {
-    case NumberConversionMode::kForceHeapNumber:
-      return os << "kForceHeapNumber";
-    case NumberConversionMode::kCanonicalizeSmi:
-      return os << "kCanonicalizeSmi";
-  }
-  UNREACHABLE();
-}
-
 std::ostream& operator<<(std::ostream& os, const StringEqualInputMode mode) {
   switch (mode) {
     case StringEqualInputMode::kOnlyStrings:
@@ -6042,16 +6032,26 @@ void Int32ToNumber::GenerateCode(MaglevAssembler* masm,
       },
       object, value, input_output_alias ? res : Register::no_reg(), done, this);
 
-  if (force_heap_number()) {
-    __ Jump(allocate_heap_number);
-  } else {
-    __ SmiTagInt32AndJumpIfFail(res, value, allocate_heap_number);
+  __ SmiTagInt32AndJumpIfFail(res, value, allocate_heap_number);
 
-    if (input_output_alias) {
-      __ Move(object, res);
-    }
+  if (input_output_alias) {
+    __ Move(object, res);
   }
   __ bind(*done);
+}
+
+void Int32ToHeapNumber::SetValueLocationConstraints() {
+  UseRegister(ValueInput());
+  DefineAsRegister(this);
+}
+void Int32ToHeapNumber::GenerateCode(MaglevAssembler* masm,
+                                     const ProcessingState& state) {
+  Register object = ToRegister(result());
+  Register value = ToRegister(ValueInput());
+  MaglevAssembler::TemporaryRegisterScope temps(masm);
+  DoubleRegister double_value = temps.AcquireScratchDouble();
+  __ Int32ToDouble(double_value, value);
+  __ AllocateHeapNumber(register_snapshot(), object, double_value);
 }
 
 void Uint32ToNumber::SetValueLocationConstraints() {
@@ -6121,6 +6121,64 @@ void IntPtrToNumber::GenerateCode(MaglevAssembler* masm,
   __ bind(*done);
 }
 
+namespace {
+
+void GenerateHoleyFloat64ToHeapNumberOrUndefined(
+    MaglevAssembler* masm, DoubleRegister value, Register result,
+    const RegisterSnapshot& snapshot) {
+  ZoneLabelRef done(masm);
+  // Using return as scratch register.
+  __ JumpIfHoleNan(
+      value, result,
+      __ MakeDeferredCode(
+          [](MaglevAssembler* masm, Register result, ZoneLabelRef done) {
+            // TODO(leszeks): Evaluate whether this is worth deferring.
+            __ LoadRoot(result, RootIndex::kUndefinedValue);
+            __ Jump(*done);
+          },
+          result, done));
+#ifdef V8_ENABLE_UNDEFINED_DOUBLE
+  Label not_undefined;
+  __ JumpIfNotUndefinedNan(value, result, &not_undefined);
+  __ LoadRoot(result, RootIndex::kUndefinedValue);
+  __ Jump(*done, Label::kNear);
+  __ bind(&not_undefined);
+#endif  // V8_ENABLE_UNDEFINED_DOUBLE
+  __ AllocateHeapNumber(snapshot, result, value);
+  __ bind(*done);
+}
+
+}  // namespace
+
+void HoleyFloat64ToTagged::SetValueLocationConstraints() {
+  UseRegister(ValueInput());
+  DefineAsRegister(this);
+}
+void HoleyFloat64ToTagged::GenerateCode(MaglevAssembler* masm,
+                                        const ProcessingState& state) {
+  DoubleRegister value = ToDoubleRegister(ValueInput());
+  Register result_reg = ToRegister(result());
+  Label box, done;
+  __ TryTruncateDoubleToInt32(result_reg, value, &box);
+  __ SmiTagInt32AndJumpIfFail(result_reg, &box);
+  __ Jump(&done, Label::kNear);
+  __ bind(&box);
+  GenerateHoleyFloat64ToHeapNumberOrUndefined(masm, value, result_reg,
+                                              register_snapshot());
+  __ bind(&done);
+}
+
+void HoleyFloat64ToHeapNumberOrUndefined::SetValueLocationConstraints() {
+  UseRegister(ValueInput());
+  DefineAsRegister(this);
+}
+void HoleyFloat64ToHeapNumberOrUndefined::GenerateCode(
+    MaglevAssembler* masm, const ProcessingState& state) {
+  GenerateHoleyFloat64ToHeapNumberOrUndefined(
+      masm, ToDoubleRegister(ValueInput()), ToRegister(result()),
+      register_snapshot());
+}
+
 void Float64ToTagged::SetValueLocationConstraints() {
   UseRegister(ValueInput());
   DefineAsRegister(this);
@@ -6130,53 +6188,23 @@ void Float64ToTagged::GenerateCode(MaglevAssembler* masm,
   DoubleRegister value = ToDoubleRegister(ValueInput());
   Register object = ToRegister(result());
   Label box, done;
-  if (canonicalize_smi()) {
-    __ TryTruncateDoubleToInt32(object, value, &box);
-    __ SmiTagInt32AndJumpIfFail(object, &box);
-    __ Jump(&done, Label::kNear);
-    __ bind(&box);
-  }
+  __ TryTruncateDoubleToInt32(object, value, &box);
+  __ SmiTagInt32AndJumpIfFail(object, &box);
+  __ Jump(&done, Label::kNear);
+  __ bind(&box);
   __ AllocateHeapNumber(register_snapshot(), object, value);
-  if (canonicalize_smi()) {
-    __ bind(&done);
-  }
+  __ bind(&done);
 }
 
-void HoleyFloat64ToTagged::SetValueLocationConstraints() {
+void Float64ToHeapNumber::SetValueLocationConstraints() {
   UseRegister(ValueInput());
   DefineAsRegister(this);
 }
-void HoleyFloat64ToTagged::GenerateCode(MaglevAssembler* masm,
-                                        const ProcessingState& state) {
-  ZoneLabelRef done(masm);
+void Float64ToHeapNumber::GenerateCode(MaglevAssembler* masm,
+                                       const ProcessingState& state) {
   DoubleRegister value = ToDoubleRegister(ValueInput());
   Register object = ToRegister(result());
-  Label box;
-  if (canonicalize_smi()) {
-    __ TryTruncateDoubleToInt32(object, value, &box);
-    __ SmiTagInt32AndJumpIfFail(object, &box);
-    __ Jump(*done, Label::kNear);
-    __ bind(&box);
-  }
-  // Using return as scratch register.
-  __ JumpIfHoleNan(
-      value, ToRegister(result()),
-      __ MakeDeferredCode(
-          [](MaglevAssembler* masm, Register object, ZoneLabelRef done) {
-            // TODO(leszeks): Evaluate whether this is worth deferring.
-            __ LoadRoot(object, RootIndex::kUndefinedValue);
-            __ Jump(*done);
-          },
-          object, done));
-#ifdef V8_ENABLE_UNDEFINED_DOUBLE
-  Label not_undefined;
-  __ JumpIfNotUndefinedNan(value, ToRegister(result()), &not_undefined);
-  __ LoadRoot(object, RootIndex::kUndefinedValue);
-  __ Jump(*done, Label::kNear);
-  __ bind(&not_undefined);
-#endif  // V8_ENABLE_UNDEFINED_DOUBLE
   __ AllocateHeapNumber(register_snapshot(), object, value);
-  __ bind(*done);
 }
 
 void Float64RoundToFloat32::SetValueLocationConstraints() {

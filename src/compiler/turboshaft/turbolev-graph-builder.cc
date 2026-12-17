@@ -916,16 +916,10 @@ class GraphBuildingNodeProcessor {
                          __ ConvertUint32ToNumber(V<Word32>::Cast(ts_idx)));
           break;
         case maglev::ValueRepresentation::kFloat64:
-          __ SetVariable(
-              var,
-              Float64ToTagged(V<Float64>::Cast(ts_idx),
-                              maglev::NumberConversionMode::kCanonicalizeSmi));
+          __ SetVariable(var, Float64ToTagged(V<Float64>::Cast(ts_idx)));
           break;
         case maglev::ValueRepresentation::kHoleyFloat64:
-          __ SetVariable(var,
-                         HoleyFloat64ToTagged(
-                             V<Float64>::Cast(ts_idx),
-                             maglev::NumberConversionMode::kCanonicalizeSmi));
+          __ SetVariable(var, HoleyFloat64ToTagged(V<Float64>::Cast(ts_idx)));
           break;
         case maglev::ValueRepresentation::kIntPtr:
           __ SetVariable(var,
@@ -5270,16 +5264,12 @@ class GraphBuildingNodeProcessor {
   }
   maglev::ProcessResult Process(maglev::Int32ToNumber* node,
                                 const maglev::ProcessingState& state) {
-    V<Number> number;
-    switch (node->conversion_mode()) {
-      case maglev::NumberConversionMode::kCanonicalizeSmi:
-        number = __ ConvertInt32ToNumber(Map(node->ValueInput()));
-        break;
-      case maglev::NumberConversionMode::kForceHeapNumber:
-        number = __ ConvertInt32ToHeapNumber(Map(node->ValueInput()));
-        break;
-    }
-    SetMap(node, number);
+    SetMap(node, __ ConvertInt32ToNumber(Map(node->ValueInput())));
+    return maglev::ProcessResult::kContinue;
+  }
+  maglev::ProcessResult Process(maglev::Int32ToHeapNumber* node,
+                                const maglev::ProcessingState& state) {
+    SetMap(node, __ ConvertInt32ToHeapNumber(Map(node->ValueInput())));
     return maglev::ProcessResult::kContinue;
   }
   maglev::ProcessResult Process(maglev::Uint32ToNumber* node,
@@ -5296,14 +5286,23 @@ class GraphBuildingNodeProcessor {
 
   maglev::ProcessResult Process(maglev::Float64ToTagged* node,
                                 const maglev::ProcessingState& state) {
-    SetMap(node,
-           Float64ToTagged(Map(node->ValueInput()), node->conversion_mode()));
+    SetMap(node, Float64ToTagged(Map(node->ValueInput())));
+    return maglev::ProcessResult::kContinue;
+  }
+  maglev::ProcessResult Process(maglev::Float64ToHeapNumber* node,
+                                const maglev::ProcessingState& state) {
+    SetMap(node, Float64ToHeapNumber(Map(node->ValueInput())));
     return maglev::ProcessResult::kContinue;
   }
   maglev::ProcessResult Process(maglev::HoleyFloat64ToTagged* node,
                                 const maglev::ProcessingState& state) {
-    SetMap(node, HoleyFloat64ToTagged(Map(node->ValueInput()),
-                                      node->conversion_mode()));
+    SetMap(node, HoleyFloat64ToTagged(Map(node->ValueInput())));
+    return maglev::ProcessResult::kContinue;
+  }
+  maglev::ProcessResult Process(
+      maglev::HoleyFloat64ToHeapNumberOrUndefined* node,
+      const maglev::ProcessingState& state) {
+    SetMap(node, HoleyFloat64ToHeapNumberOrUndefined(Map(node->ValueInput())));
     return maglev::ProcessResult::kContinue;
   }
 
@@ -7143,61 +7142,51 @@ class GraphBuildingNodeProcessor {
                                          GetArrayTypeFromElementsKind(kind));
   }
 
-  V<Number> Float64ToTagged(V<Float64> input,
-                            maglev::NumberConversionMode conversion_mode) {
-    // Float64ToTagged's conversion mode is used to control whether integer
-    // floats should be converted to Smis or to HeapNumbers: kCanonicalizeSmi
-    // means that they can be converted to Smis, and otherwise they should
-    // remain HeapNumbers.
-    ConvertUntaggedToJSPrimitiveOp::JSPrimitiveKind kind =
-        conversion_mode == maglev::NumberConversionMode::kCanonicalizeSmi
-            ? ConvertUntaggedToJSPrimitiveOp::JSPrimitiveKind::kNumber
-            : ConvertUntaggedToJSPrimitiveOp::JSPrimitiveKind::kHeapNumber;
-    return V<Number>::Cast(__ ConvertUntaggedToJSPrimitive(
-        input, kind, RegisterRepresentation::Float64(),
+  V<Number> Float64ToTagged(V<Float64> input) {
+    return __ ConvertFloat64ToNumber(input,
+                                     CheckForMinusZeroMode::kCheckForMinusZero);
+  }
+
+  V<HeapNumber> Float64ToHeapNumber(V<Float64> input) {
+    return V<HeapNumber>::Cast(__ ConvertUntaggedToJSPrimitive(
+        input, ConvertUntaggedToJSPrimitiveOp::JSPrimitiveKind::kHeapNumber,
+        RegisterRepresentation::Float64(),
         ConvertUntaggedToJSPrimitiveOp::InputInterpretation::kDouble,
         CheckForMinusZeroMode::kCheckForMinusZero));
   }
 
-  V<NumberOrUndefined> HoleyFloat64ToTagged(
-      V<Float64> input, maglev::NumberConversionMode conversion_mode) {
-    Label<NumberOrUndefined> done(this);
-    if (conversion_mode == maglev::NumberConversionMode::kCanonicalizeSmi) {
-      // ConvertUntaggedToJSPrimitive cannot at the same time canonicalize smis
-      // and handle holes. We thus manually insert a smi check when the
-      // conversion_mode is CanonicalizeSmi.
-      IF (__ Float64IsSmi(input)) {
-        V<Word32> as_int32 = __ TruncateFloat64ToInt32OverflowUndefined(input);
-        V<Smi> as_smi = V<Smi>::Cast(__ ConvertUntaggedToJSPrimitive(
-            as_int32, ConvertUntaggedToJSPrimitiveOp::JSPrimitiveKind::kSmi,
-            RegisterRepresentation::Word32(),
-            ConvertUntaggedToJSPrimitiveOp::InputInterpretation::kSigned,
-            CheckForMinusZeroMode::kDontCheckForMinusZero));
-        GOTO(done, as_smi);
-      }
-    }
-    V<NumberOrUndefined> as_obj =
-        V<NumberOrUndefined>::Cast(__ ConvertUntaggedToJSPrimitive(
-            input,
-            ConvertUntaggedToJSPrimitiveOp::JSPrimitiveKind::
-                kHeapNumberOrUndefined,
-            RegisterRepresentation::Float64(),
+  V<HeapNumberOrUndefined> HoleyFloat64ToHeapNumberOrUndefined(
+      V<Float64> input) {
+    return V<HeapNumberOrUndefined>::Cast(__ ConvertUntaggedToJSPrimitive(
+        input,
+        ConvertUntaggedToJSPrimitiveOp::JSPrimitiveKind::kHeapNumberOrUndefined,
+        RegisterRepresentation::Float64(),
 #ifdef V8_ENABLE_UNDEFINED_DOUBLE
-            ConvertUntaggedToJSPrimitiveOp::InputInterpretation::
-                kDoubleOrUndefinedOrHole,
+        ConvertUntaggedToJSPrimitiveOp::InputInterpretation::
+            kDoubleOrUndefinedOrHole,
 #else
-            ConvertUntaggedToJSPrimitiveOp::InputInterpretation::kDoubleOrHole,
+        ConvertUntaggedToJSPrimitiveOp::InputInterpretation::kDoubleOrHole,
 #endif  // V8_ENABLE_UNDEFINED_DOUBLE
-            CheckForMinusZeroMode::kCheckForMinusZero));
-    if (done.has_incoming_jump()) {
-      GOTO(done, as_obj);
-      BIND(done, result);
-      return result;
-    } else {
-      // Avoid creating a new block if {as_obj} is the only possible return
-      // value.
-      return as_obj;
+        CheckForMinusZeroMode::kCheckForMinusZero));
+  }
+
+  V<NumberOrUndefined> HoleyFloat64ToTagged(V<Float64> input) {
+    Label<NumberOrUndefined> done(this);
+    // ConvertUntaggedToJSPrimitive cannot at the same time canonicalize smis
+    // and handle holes. We thus manually insert a smi check here.
+    IF (__ Float64IsSmi(input)) {
+      V<Word32> as_int32 = __ TruncateFloat64ToInt32OverflowUndefined(input);
+      V<Smi> as_smi = V<Smi>::Cast(__ ConvertUntaggedToJSPrimitive(
+          as_int32, ConvertUntaggedToJSPrimitiveOp::JSPrimitiveKind::kSmi,
+          RegisterRepresentation::Word32(),
+          ConvertUntaggedToJSPrimitiveOp::InputInterpretation::kSigned,
+          CheckForMinusZeroMode::kDontCheckForMinusZero));
+      GOTO(done, as_smi);
     }
+    V<NumberOrUndefined> as_obj = HoleyFloat64ToHeapNumberOrUndefined(input);
+    GOTO(done, as_obj);
+    BIND(done, result);
+    return result;
   }
 
   void FixLoopPhis(maglev::BasicBlock* loop) {

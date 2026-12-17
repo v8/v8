@@ -1562,8 +1562,8 @@ ReduceResult MaglevReducer<BaseT>::GetTaggedValue(
         return alternative.set_tagged(
             AddNewNodeNoInputConversion<UnsafeSmiTagInt32>({value}));
       }
-      return alternative.set_tagged(AddNewNodeNoInputConversion<Int32ToNumber>(
-          {value}, NumberConversionMode::kCanonicalizeSmi));
+      return alternative.set_tagged(
+          AddNewNodeNoInputConversion<Int32ToNumber>({value}));
     }
     case ValueRepresentation::kUint32: {
       if (NodeTypeIsSmi(node_info->type())) {
@@ -1579,8 +1579,7 @@ ReduceResult MaglevReducer<BaseT>::GetTaggedValue(
             AddNewNodeNoInputConversion<UnsafeSmiTagFloat64>({value}));
       }
       return alternative.set_tagged(
-          AddNewNodeNoInputConversion<Float64ToTagged>(
-              {value}, NumberConversionMode::kCanonicalizeSmi));
+          AddNewNodeNoInputConversion<Float64ToTagged>({value}));
     }
     case ValueRepresentation::kHoleyFloat64: {
       if (node_info->is_smi()) {
@@ -1588,8 +1587,7 @@ ReduceResult MaglevReducer<BaseT>::GetTaggedValue(
             AddNewNodeNoInputConversion<UnsafeSmiTagHoleyFloat64>({value}));
       }
       return alternative.set_tagged(
-          AddNewNodeNoInputConversion<HoleyFloat64ToTagged>(
-              {value}, NumberConversionMode::kCanonicalizeSmi));
+          AddNewNodeNoInputConversion<HoleyFloat64ToTagged>({value}));
     }
 
     case ValueRepresentation::kIntPtr:
@@ -6629,13 +6627,7 @@ ReduceResult MaglevReducer<BaseT>::GetSmiValue(
   auto& alternative = node_info->alternative();
 
   if (ValueNode* alt = alternative.tagged()) {
-#ifdef DEBUG
-    if (HoleyFloat64ToTagged* conversion_node =
-            alt->TryCast<HoleyFloat64ToTagged>()) {
-      DCHECK_EQ(conversion_node->conversion_mode(),
-                NumberConversionMode::kCanonicalizeSmi);
-    }
-#endif  // DEBUG
+    DCHECK_IMPLIES(alt->is_conversion(), !alt->is_tagged_pointer());
     return BuildCheckSmi(alt);
   }
 
@@ -7499,10 +7491,10 @@ ReduceResult MaglevReducer<BaseT>::BuildCheckRegExpLastIndex(
   MaybeReduceResult known_last_index =
       TryReuseKnownPropertyLoad(regexp, broker()->lastIndex_string());
   // Fast RegExp builtins re-read `lastIndex` from memory and require the field
-  // itself to hold a Smi, whereas a tagged SSA value (e.g. a Phi later untagged
-  // with kCanonicalizeSmi) can pass a numeric Smi check while memory holds a
-  // non-canonical HeapNumber(0.0). Only reuse cached values guaranteed to have
-  // been stored Smi-canonicalized.
+  // itself to hold a Smi, whereas a tagged SSA value (e.g. a Phi later
+  // untagged and retagged with Smi canonicalization) can pass a numeric Smi
+  // check while memory holds a non-canonical HeapNumber(0.0). Only reuse cached
+  // values guaranteed to have been stored Smi-canonicalized.
   // TODO(496266449): Revisit once `kTagged` is split into `kTaggedSigned` and
   // `kTaggedPointer`.
   if (known_last_index.IsDoneWithValue() &&

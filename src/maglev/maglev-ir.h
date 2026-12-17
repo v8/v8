@@ -235,50 +235,53 @@ class ExceptionHandlerInfo;
   V(AssumeMap)                          \
   V(AssumeType)
 
-#define CONVERSION_NODE_LIST(V)         \
-  V(ChangeInt32ToFloat64)               \
-  V(ChangeInt32ToHoleyFloat64)          \
-  V(ChangeIntPtrToFloat64)              \
-  V(ChangeUint32ToFloat64)              \
-  V(ChangeUint32ToHoleyFloat64)         \
-  V(ChangeFloat64ToHoleyFloat64)        \
-  V(CheckedFloat64ToInt32)              \
-  V(CheckedFloat64ToUint32)             \
-  V(CheckedFloat64ToSmiSizedInt32)      \
-  V(CheckedHoleyFloat64ToSmiSizedInt32) \
-  V(CheckedHoleyFloat64ToInt32)         \
-  V(CheckedHoleyFloat64ToUint32)        \
-  V(CheckedHoleyFloat64ToFloat64)       \
-  V(CheckedInt32ToUint32)               \
-  V(CheckedIntPtrToInt32)               \
-  V(CheckedIntPtrToUint32)              \
-  V(CheckedObjectToIndex)               \
-  V(CheckedNumberToInt32)               \
-  V(CheckedNumberToFloat64)             \
-  V(CheckedSmiSizedInt32)               \
-  V(CheckedSmiTagFloat64)               \
-  V(CheckedSmiTagHoleyFloat64)          \
-  V(CheckedSmiTagInt32)                 \
-  V(CheckedSmiTagIntPtr)                \
-  V(CheckedSmiTagUint32)                \
-  V(CheckedSmiUntag)                    \
-  V(CheckedUint32ToInt32)               \
-  V(Float64ToTagged)                    \
-  V(HoleyFloat64ToTagged)               \
-  V(Int32ToNumber)                      \
-  V(IntPtrToNumber)                     \
-  V(ReturnedValue)                      \
-  V(Uint32ToNumber)                     \
-  V(UnsafeFloat64ToInt32)               \
-  V(UnsafeHoleyFloat64ToInt32)          \
-  V(UnsafeInt32ToUint32)                \
-  V(UnsafeNumberToFloat64)              \
-  V(UnsafeSmiTagInt32)                  \
-  V(UnsafeSmiTagFloat64)                \
-  V(UnsafeSmiTagHoleyFloat64)           \
-  V(UnsafeSmiTagIntPtr)                 \
-  V(UnsafeSmiTagUint32)                 \
-  V(UnsafeSmiUntag)                     \
+#define CONVERSION_NODE_LIST(V)          \
+  V(ChangeInt32ToFloat64)                \
+  V(ChangeInt32ToHoleyFloat64)           \
+  V(ChangeIntPtrToFloat64)               \
+  V(ChangeUint32ToFloat64)               \
+  V(ChangeUint32ToHoleyFloat64)          \
+  V(ChangeFloat64ToHoleyFloat64)         \
+  V(CheckedFloat64ToInt32)               \
+  V(CheckedFloat64ToUint32)              \
+  V(CheckedFloat64ToSmiSizedInt32)       \
+  V(CheckedHoleyFloat64ToSmiSizedInt32)  \
+  V(CheckedHoleyFloat64ToInt32)          \
+  V(CheckedHoleyFloat64ToUint32)         \
+  V(CheckedHoleyFloat64ToFloat64)        \
+  V(CheckedInt32ToUint32)                \
+  V(CheckedIntPtrToInt32)                \
+  V(CheckedIntPtrToUint32)               \
+  V(CheckedObjectToIndex)                \
+  V(CheckedNumberToInt32)                \
+  V(CheckedNumberToFloat64)              \
+  V(CheckedSmiSizedInt32)                \
+  V(CheckedSmiTagFloat64)                \
+  V(CheckedSmiTagHoleyFloat64)           \
+  V(CheckedSmiTagInt32)                  \
+  V(CheckedSmiTagIntPtr)                 \
+  V(CheckedSmiTagUint32)                 \
+  V(CheckedSmiUntag)                     \
+  V(CheckedUint32ToInt32)                \
+  V(Float64ToHeapNumber)                 \
+  V(Float64ToTagged)                     \
+  V(HoleyFloat64ToHeapNumberOrUndefined) \
+  V(HoleyFloat64ToTagged)                \
+  V(Int32ToHeapNumber)                   \
+  V(Int32ToNumber)                       \
+  V(IntPtrToNumber)                      \
+  V(ReturnedValue)                       \
+  V(Uint32ToNumber)                      \
+  V(UnsafeFloat64ToInt32)                \
+  V(UnsafeHoleyFloat64ToInt32)           \
+  V(UnsafeInt32ToUint32)                 \
+  V(UnsafeNumberToFloat64)               \
+  V(UnsafeSmiTagInt32)                   \
+  V(UnsafeSmiTagFloat64)                 \
+  V(UnsafeSmiTagHoleyFloat64)            \
+  V(UnsafeSmiTagIntPtr)                  \
+  V(UnsafeSmiTagUint32)                  \
+  V(UnsafeSmiUntag)                      \
   V(UnsafeUint32ToInt32)
 
 #define VALUE_NODE_LIST(V)                    \
@@ -4409,7 +4412,7 @@ class Float64Round : public FixedInputValueNodeT<1, Float64Round> {
         properties | OpProperties::ConversionNode();                   \
     DECLARE_INPUTS(Value)                                              \
     DECLARE_INPUT_TYPES(from_repr)                                     \
-    NodeType type() { return NodeType::k##node_type; }                 \
+    constexpr NodeType type() const { return NodeType::k##node_type; } \
     __VA_ARGS__                                                        \
                                                                        \
     int MaxCallStackArgs() const { return 0; }                         \
@@ -4417,47 +4420,12 @@ class Float64Round : public FixedInputValueNodeT<1, Float64Round> {
     void GenerateCode(MaglevAssembler*, const ProcessingState&);       \
   };
 
-enum class NumberConversionMode { kCanonicalizeSmi, kForceHeapNumber };
-std::ostream& operator<<(std::ostream& os, NumberConversionMode mode);
-
-#define DEFINE_TO_TAGGED(name, from_repr, node_type)                      \
-  class name : public FixedInputValueNodeT<1, name> {                     \
-   public:                                                                \
-    /* TODO(454485895): Consider removing kForceHeapNumber since    */    \
-    /* it is now unused.                                            */    \
-                                                                          \
-    explicit name(uint64_t bitfield, NumberConversionMode mode)           \
-        : Base(ConversionModeBitField::update(bitfield, mode)) {}         \
-                                                                          \
-    static constexpr OpProperties kProperties =                           \
-        OpProperties::CanAllocate() | OpProperties::DeferredCall() |      \
-        OpProperties::ConversionNode();                                   \
-    DECLARE_INPUTS(Value)                                                 \
-    DECLARE_INPUT_TYPES(from_repr)                                        \
-    constexpr NodeType type() const { return NodeType::k##node_type; }    \
-    void SetMode(NumberConversionMode mode) {                             \
-      set_bitfield(ConversionModeBitField::update(bitfield(), mode));     \
-    }                                                                     \
-    NumberConversionMode conversion_mode() const {                        \
-      return ConversionModeBitField::decode(bitfield());                  \
-    }                                                                     \
-                                                                          \
-    int MaxCallStackArgs() const { return 0; }                            \
-    void SetValueLocationConstraints();                                   \
-    void GenerateCode(MaglevAssembler*, const ProcessingState&);          \
-    auto options() const { return std::tuple{conversion_mode()}; }        \
-                                                                          \
-   private:                                                               \
-    bool canonicalize_smi() {                                             \
-      return ConversionModeBitField::decode(bitfield()) ==                \
-             NumberConversionMode::kCanonicalizeSmi;                      \
-    }                                                                     \
-    bool force_heap_number() {                                            \
-      return ConversionModeBitField::decode(bitfield()) ==                \
-             NumberConversionMode::kForceHeapNumber;                      \
-    }                                                                     \
-    using ConversionModeBitField = NextBitField<NumberConversionMode, 1>; \
-  };
+#define DEFINE_TO_TAGGED(name, from_repr, to_repr, node_type) \
+  DEFINE_CONVERSION(name, from_repr,                          \
+                    OpProperties::CanAllocate() |             \
+                        OpProperties::DeferredCall() |        \
+                        OpProperties::to_repr(),              \
+                    node_type)
 
 #define DEFINE_PURE_CONV(name, from_repr, to_repr, node_type, ...)        \
   DEFINE_CONVERSION(name, from_repr, OpProperties ::to_repr(), node_type, \
@@ -4467,11 +4435,6 @@ std::ostream& operator<<(std::ostream& os, NumberConversionMode mode);
   DEFINE_CONVERSION(name, from_repr,                                       \
                     OpProperties ::to_repr() | OpProperties::EagerDeopt(), \
                     node_type, __VA_ARGS__)
-
-#define DEFINE_TO_NUMBER(name, from_repr) \
-  DEFINE_CONVERSION(                      \
-      name, from_repr,                    \
-      OpProperties::CanAllocate() | OpProperties::DeferredCall(), Number)
 
 // (NodeName, FromRepr, ToRepr, NodeType)
 DEFINE_PURE_CONV(ChangeInt32ToFloat64, Int32, Float64, Number)
@@ -4518,14 +4481,19 @@ DEFINE_CHECKED_CONV(CheckedSmiUntag, AnyTagged, Int32, Smi,
 DEFINE_CHECKED_CONV(CheckedUint32ToInt32, Uint32, Int32, Number)
 
 // TODO(victorgomes): Shouldn't these actually be prefixed by Change?
-DEFINE_TO_NUMBER(IntPtrToNumber, IntPtr)
-DEFINE_TO_NUMBER(Uint32ToNumber, Uint32)
+DEFINE_TO_TAGGED(IntPtrToNumber, IntPtr, AnyTaggedValue, Number)
+DEFINE_TO_TAGGED(Uint32ToNumber, Uint32, AnyTaggedValue, Number)
 
 // TODO(victorgomes): Shouldn't Float64ToTagged actually be called
 // Float64ToNumber?
-DEFINE_TO_TAGGED(Float64ToTagged, Float64, Number)
-DEFINE_TO_TAGGED(HoleyFloat64ToTagged, HoleyFloat64, NumberOrOddball)
-DEFINE_TO_TAGGED(Int32ToNumber, Int32, Number)
+DEFINE_TO_TAGGED(Float64ToTagged, Float64, AnyTaggedValue, Number)
+DEFINE_TO_TAGGED(HoleyFloat64ToTagged, HoleyFloat64, AnyTaggedValue,
+                 NumberOrOddball)
+DEFINE_TO_TAGGED(Int32ToNumber, Int32, AnyTaggedValue, Number)
+DEFINE_TO_TAGGED(Float64ToHeapNumber, Float64, TaggedPointerValue, HeapNumber)
+DEFINE_TO_TAGGED(HoleyFloat64ToHeapNumberOrUndefined, HoleyFloat64,
+                 TaggedPointerValue, NumberOrUndefined)
+DEFINE_TO_TAGGED(Int32ToHeapNumber, Int32, TaggedPointerValue, HeapNumber)
 
 // CheckedSmiSizedInt32 is a check disguised as a conversion node so we can use
 // it to override untagging conversions.
@@ -4536,7 +4504,6 @@ DEFINE_CHECKED_CONV(CheckedSmiSizedInt32, Int32, Int32, Smi)
 #undef DONT_DECOMPRESS_INPUTS
 #undef DEFINE_PURE_CONV
 #undef DEFINE_CHECKED_CONV
-#undef DEFINE_TO_NUMBER
 #undef DEFINE_TO_TAGGED
 #undef DEFINE_CONVERSION
 
