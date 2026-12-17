@@ -2928,14 +2928,6 @@
 }],  # variant == stress_concurrent_allocation
 
 ##############################################################################
-['variant == maglev', {
-  # TODO(v8:7700): These tests assume that optimization always succeed.
-  # Change this when maglev support all bytecodes.
-  'interrupt-budget-override': [SKIP],
-  'never-optimize': [SKIP],
-}],  # variant == maglev
-
-##############################################################################
 ['variant != default', {
   # BUG(https://crbug.com/420932895): Very slow in many configurations.
   'random-bit-correlations': [SKIP],

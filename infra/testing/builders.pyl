@@ -358,8 +358,6 @@
       {'name': 'v8testing', 'variant': 'turbofan_random_rescheduling', 'shards': 2},
       {'name': 'v8testing', 'variant': 'scavenger_chaos_mode', 'shards': 3},
       {'name': 'mjsunit', 'variant': 'stress_maglev_tests_with_turbofan', 'shards': 2},
-      # Maglev -- move to extra once more architectures are supported.
-      {'name': 'v8testing', 'variant': 'maglev', 'shards': 2},
       {'name': 'v8testing', 'variant': 'maglev_future', 'shards': 2},
       {'name': 'v8testing', 'variant': 'stress_maglev', 'shards': 2},
       {'name': 'v8testing', 'variant': 'stress_maglev_non_eager_inlining', 'shards': 2},
@@ -494,12 +492,6 @@
         'shards': 2
       },
       {
-        'name': 'd8testing',
-        'variant': 'maglev',
-        'test_args': ['--gc-stress'],
-        'shards': 2
-      },
-      {
         'name': 'mjsunit',
         'variant': 'conservative_stack_scanning',
         'test_args': ['--gc-stress'],
@@ -564,8 +556,6 @@
       {'name': 'v8testing', 'variant': 'stress_instruction_scheduling'},
       {'name': 'v8testing', 'variant': 'turbofan_random_rescheduling'},
       {'name': 'mjsunit', 'variant': 'stress_maglev_tests_with_turbofan'},
-      # Maglev -- move to extra once more architectures are supported.
-      {'name': 'v8testing', 'variant': 'maglev'},
       {'name': 'v8testing', 'variant': 'maglev_future'},
       {'name': 'v8testing', 'variant': 'stress_maglev'},
       {'name': 'v8testing', 'variant': 'stress_maglev_non_eager_inlining'},
@@ -696,8 +686,6 @@
       {'name': 'v8testing', 'variant': 'turbofan_random_rescheduling'},
       {'name': 'v8testing', 'variant': 'scavenger_chaos_mode'},
       {'name': 'mjsunit', 'variant': 'stress_maglev_tests_with_turbofan'},
-      # Maglev -- move to extra once more architectures are supported.
-      {'name': 'v8testing', 'variant': 'maglev'},
       {'name': 'v8testing', 'variant': 'maglev_future'},
       {'name': 'v8testing', 'variant': 'stress_maglev'},
       {'name': 'v8testing', 'variant': 'stress_maglev_non_eager_inlining'},
@@ -1095,8 +1083,6 @@
     'tests': [
       {'name': 'v8testing'},
       {'name': 'mjsunit', 'variant': 'stress_maglev_tests_with_turbofan'},
-      # Maglev -- move to extra once more architectures are supported.
-      {'name': 'v8testing', 'variant': 'maglev'},
       {'name': 'v8testing', 'variant': 'maglev_future'},
       {'name': 'v8testing', 'variant': 'stress_maglev'},
       {'name': 'v8testing', 'variant': 'stress_maglev_non_eager_inlining'},
@@ -1114,8 +1100,6 @@
     'tests': [
       {'name': 'v8testing', 'shards': 2},
       {'name': 'mjsunit', 'variant': 'stress_maglev_tests_with_turbofan'},
-      # Maglev -- move to extra once more architectures are supported.
-      {'name': 'v8testing', 'variant': 'maglev'},
       {'name': 'v8testing', 'variant': 'maglev_future'},
       {'name': 'v8testing', 'variant': 'stress_maglev'},
       {'name': 'v8testing', 'variant': 'stress_maglev_non_eager_inlining'},
@@ -1135,8 +1119,6 @@
     'tests': [
       {'name': 'v8testing'},
       {'name': 'mjsunit', 'variant': 'stress_maglev_tests_with_turbofan'},
-      # Maglev -- move to extra once more architectures are supported.
-      {'name': 'v8testing', 'variant': 'maglev'},
       {'name': 'v8testing', 'variant': 'maglev_future'},
       {'name': 'v8testing', 'variant': 'stress_maglev'},
       {'name': 'v8testing', 'variant': 'stress_maglev_non_eager_inlining'},
@@ -1372,8 +1354,6 @@
       {'name': 'v8testing', 'variant': 'turbofan_random_rescheduling'},
       {'name': 'v8testing', 'variant': 'scavenger_chaos_mode'},
       {'name': 'mjsunit', 'variant': 'stress_maglev_tests_with_turbofan'},
-      # Maglev -- move to extra once more architectures are supported.
-      {'name': 'v8testing', 'variant': 'maglev'},
       {'name': 'v8testing', 'variant': 'maglev_future'},
       {'name': 'v8testing', 'variant': 'stress_maglev'},
       {'name': 'v8testing', 'variant': 'stress_maglev_non_eager_inlining'},
@@ -1477,8 +1457,6 @@
       {'name': 'v8testing', 'variant': 'turbofan_random_rescheduling', 'shards': 2},
       {'name': 'v8testing', 'variant': 'scavenger_chaos_mode', 'shards': 2},
       {'name': 'mjsunit', 'variant': 'stress_maglev_tests_with_turbofan', 'shards': 2},
-      # Maglev -- move to extra once more architectures are supported.
-      {'name': 'v8testing', 'variant': 'maglev', 'shards': 2},
       {'name': 'v8testing', 'variant': 'maglev_future', 'shards': 2},
       {'name': 'v8testing', 'variant': 'stress_maglev', 'shards': 2},
       {'name': 'v8testing', 'variant': 'stress_maglev_non_eager_inlining', 'shards': 2},
@@ -1650,12 +1628,6 @@
         'variant': 'slow_path',
         'test_args': ['--gc-stress'],
         'shards': 2,
-      },
-      {
-        'name': 'd8testing',
-        'variant': 'maglev',
-        'test_args': ['--gc-stress'],
-        'shards': 2
       },
       {
         'name': 'mjsunit',
@@ -1975,8 +1947,6 @@
       {'name': 'v8testing'},
       {'name': 'v8testing', 'variant': 'extra'},
       {'name': 'mjsunit', 'variant': 'stress_maglev_tests_with_turbofan'},
-      # Maglev -- move to extra once more architectures are supported.
-      {'name': 'v8testing', 'variant': 'maglev'},
       {'name': 'v8testing', 'variant': 'maglev_future'},
       {'name': 'v8testing', 'variant': 'stress_maglev'},
       {'name': 'v8testing', 'variant': 'stress_maglev_non_eager_inlining'},
@@ -1995,8 +1965,6 @@
       {'name': 'v8testing'},
       {'name': 'v8testing', 'variant': 'extra'},
       {'name': 'mjsunit', 'variant': 'stress_maglev_tests_with_turbofan'},
-      # Maglev -- move to extra once more architectures are supported.
-      {'name': 'v8testing', 'variant': 'maglev'},
       {'name': 'v8testing', 'variant': 'maglev_future'},
       {'name': 'v8testing', 'variant': 'stress_maglev'},
       {'name': 'v8testing', 'variant': 'stress_maglev_non_eager_inlining'},
@@ -2015,8 +1983,6 @@
       {'name': 'v8testing', 'shards': 2},
       {'name': 'v8testing', 'variant': 'extra', 'shards': 2},
       {'name': 'mjsunit', 'variant': 'stress_maglev_tests_with_turbofan'},
-      # Maglev -- move to extra once more architectures are supported.
-      {'name': 'v8testing', 'variant': 'maglev'},
       {'name': 'v8testing', 'variant': 'maglev_future'},
       {'name': 'v8testing', 'variant': 'stress_maglev'},
       {'name': 'v8testing', 'variant': 'stress_maglev_non_eager_inlining'},
