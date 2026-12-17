@@ -101,14 +101,14 @@ vars = {
   'chromium_speedometer_git': 'https://chromium.googlesource.com/external/github.com/WebKit/Speedometer.git',
 
   # GN CIPD package version.
-  'gn_version': 'git_revision:ab7d3c45b71051611fd01912f418e6504c9084d4',
+  'gn_version': 'git_revision:3592282f644d1cad80a621d2789de2b6cf6ce16a',
 
   # ninja CIPD package version
   # https://chrome-infra-packages.appspot.com/p/infra/3pp/tools/ninja
   'ninja_version': 'version:3@1.12.1.chromium.4',
 
   # siso CIPD package version
-  'siso_version': 'git_revision:782973d21f2f503d7ba827fd5dfab40a726122d2',
+  'siso_version': 'git_revision:6d0fd8fbce946f044965a12fee63060cc927afe7',
 
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling Fuchsia sdk
@@ -118,12 +118,12 @@ vars = {
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling partition_alloc_version
   # and whatever else without interference from each other.
-  'partition_alloc_version': 'b5f000d1229da33320461567a9d64e097ac211dc',
+  'partition_alloc_version': '7882929898ab28da5efcdf01d7af421c695955a6',
 
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling android_sdk_build-tools_version
   # and whatever else without interference from each other.
-  'android_sdk_build-tools_version': 'version_37.0.0',
+  'android_sdk_build-tools_version': 'version:37.0.0',
   # Three lines of non-changing comments so that
   # the commit queue can handle CLs rolling android_sdk_emulator_version
   # and whatever else without interference from each other.
@@ -189,9 +189,9 @@ deps = {
     'condition': 'checkout_agents_internal',
   },
   'build':
-    Var('chromium_url') + '/chromium/src/build.git' + '@' + '8813ac029ed88d65c06b3cf6dea0a497be6d5462',
+    Var('chromium_url') + '/chromium/src/build.git' + '@' + '544f1b2a17e0cb18bc0a8945691a54b35146400b',
   'buildtools':
-    Var('chromium_url') + '/chromium/src/buildtools.git' + '@' + '60e93db155d70aacfee288d6d32953fa721bd73f',
+    Var('chromium_url') + '/chromium/src/buildtools.git' + '@' + 'a86b2cf0f78f849bb134d87a3a5215332a5b2bca',
   'buildtools/linux64': {
     'packages': [
       {
@@ -292,7 +292,7 @@ deps = {
     'dep_type': 'cipd',
   },
   'third_party/catapult': {
-    'url': Var('chromium_url') + '/catapult.git' + '@' + '98ffd31c85eaeea4876298f4c9a882e81e6f50e2',
+    'url': Var('chromium_url') + '/catapult.git' + '@' + 'fd53639e09fdbdc8e7e1ca64a52b303a9eb73862',
     'condition': 'checkout_android',
   },
   'third_party/clang-format/script':
@@ -310,13 +310,13 @@ deps = {
     'condition': 'checkout_android',
   },
   'third_party/depot_tools':
-    Var('chromium_url') + '/chromium/tools/depot_tools.git' + '@' + 'be8aec34dad7e6c813e9f62e657c187b5936b30d',
+    Var('chromium_url') + '/chromium/tools/depot_tools.git' + '@' + '6c365a2e3ff5e78c24a658d46fd88f355773c0e3',
   'third_party/dragonbox/src':
     Var('chromium_url') + '/external/github.com/jk-jeon/dragonbox.git' + '@' + 'beeeef91cf6fef89a4d4ba5e95d47ca64ccb3a44',
   'third_party/fp16/src':
     Var('chromium_url') + '/external/github.com/Maratyszcza/FP16.git' + '@' + '782eea126dc5c755827be751a099eb01826175cf',
   'third_party/fast_float/src':
-    Var('chromium_url') + '/external/github.com/fastfloat/fast_float.git' + '@' + '7b546290044a3ad1f44ca7a36f42356048cc4f57',
+    Var('chromium_url') + '/external/github.com/fastfloat/fast_float.git' + '@' + 'dd25733fc73159330a883da357632ca517e17703',
   'third_party/fuchsia-gn-sdk': {
     'url': Var('chromium_url') + '/chromium/src/third_party/fuchsia-gn-sdk.git' + '@' + '8488f5b23e737d08f2888cf0bb0d55fe7d313092',
     'condition': 'checkout_fuchsia',
@@ -346,7 +346,7 @@ deps = {
   'third_party/fuzztest/src':
     Var('chromium_url') + '/external/github.com/google/fuzztest.git' + '@' + '021facadab85bfcb714f09ca2213a7cd46462c4f',
   'third_party/googletest/src':
-    Var('chromium_url') + '/external/github.com/google/googletest.git' + '@' + 'fcf5529f043a9f445af921815a8013577a69ed75',
+    Var('chromium_url') + '/external/github.com/google/googletest.git' + '@' + '784e0bed096412f1ce2e623283478ad0019411a8',
   'third_party/highway/src':
     Var('chromium_url') + '/external/github.com/google/highway.git' + '@' + '2607d3b5b0113992fe84d3848859eae13b3b52c1',
   'third_party/icu':
@@ -366,17 +366,17 @@ deps = {
   'third_party/jsoncpp/src':
     Var('chromium_url') + '/external/github.com/open-source-parsers/jsoncpp.git'+ '@' + '93acc7b155048f1a66c43235cc205519f1e7a6ea',
   'third_party/libc++/src':
-    Var('chromium_url') + '/external/github.com/llvm/llvm-project/libcxx.git' + '@' + 'b6522ccd5442c63ddc0c1567bb064613a69cfaf2',
+    Var('chromium_url') + '/external/github.com/llvm/llvm-project/libcxx.git' + '@' + '2be29ad5ade36a71ad604e71ffd277ca3ea85c6a',
   'third_party/libc++abi/src':
     Var('chromium_url') + '/external/github.com/llvm/llvm-project/libcxxabi.git' + '@' + '2c724179b05bf30cbde94b8220485d0b0912f977',
   'third_party/libpfm4':
-    Var('chromium_url') + '/chromium/src/third_party/libpfm4.git' + '@' + 'bccee5335c4a2c2d1518593819f4c442a80400b0',
+    Var('chromium_url') + '/chromium/src/third_party/libpfm4.git' + '@' + 'c56df2572ecbc376acaeae2dd87c862e46fbaf3a',
   'third_party/libpfm4/src':
-    Var('chromium_url') + '/external/git.code.sf.net/p/perfmon2/libpfm4.git' + '@' + '20eecc66c1864b39cc4f6fbe5b20a7b8cf616ddb',
+    Var('chromium_url') + '/external/git.code.sf.net/p/perfmon2/libpfm4.git' + '@' + 'd0e44b94c79a0ae1709ac7af13341e2ca6d7adc4',
   'third_party/libunwind/src':
     Var('chromium_url') + '/external/github.com/llvm/llvm-project/libunwind.git' + '@' + '9e44ea2ff4f53a60c2a3d2b6f511d7bab9ab12f0',
   'third_party/llvm-libc/src':
-    Var('chromium_url') + '/external/github.com/llvm/llvm-project/libc.git' + '@' + '7dd886f6dc3afb74555c8ed1fca56f3d828cd367',
+    Var('chromium_url') + '/external/github.com/llvm/llvm-project/libc.git' + '@' + 'a98b53c7297322b5575d2486097dac6ea1773afa',
   'third_party/llvm-build/Release+Asserts': {
     'dep_type': 'gcs',
     'bucket': 'chromium-browser-clang',
@@ -563,9 +563,9 @@ deps = {
     'condition': 'not build_with_chromium',
   },
   'third_party/perfetto':
-    Var('chromium_url') + '/external/github.com/google/perfetto.git' + '@' + '2958b870fd87b61c46ea50025cfdf5a5cecd8f64',
+    Var('chromium_url') + '/external/github.com/google/perfetto.git' + '@' + 'ec7b6f732927b42ee1c42961fa3beda30a83e721',
   'third_party/protobuf':
-    Var('chromium_url') + '/chromium/src/third_party/protobuf.git' + '@' + '3d654be66bfd49018b823e3c93a7660535175712',
+    Var('chromium_url') + '/chromium/src/third_party/protobuf.git' + '@' + '53756afeb78acc1b66356a2a92b7d777cca70a35',
   'third_party/re2/src':
     Var('chromium_url') + '/external/github.com/google/re2.git' + '@' + 'f8d59480c652c6ced3de7de5a54f43769c6feb1a',
   'third_party/requests': {
@@ -573,11 +573,11 @@ deps = {
       'condition': 'checkout_android',
   },
   'tools/rust':
-    Var('chromium_url') + '/chromium/src/tools/rust' + '@' + '5c306afeefcedba65b2980abbb312c3d7422bd4e',
+    Var('chromium_url') + '/chromium/src/tools/rust' + '@' + 'f485d6e59ede56a8f2804dfbf043cfcebe52a03b',
   'tools/win':
     Var('chromium_url') + '/chromium/src/tools/win' + '@' + '3e4f38b01ed7dc8380cf62a69edfba4754f07789',
   'third_party/rust':
-    Var('chromium_url') + '/chromium/src/third_party/rust' + '@' + '6f685d45ea13dc9069668f5949da5b4a2ae34da8',
+    Var('chromium_url') + '/chromium/src/third_party/rust' + '@' + 'f042d9de9c403e1a19b112e77ade00a0200a2ff1',
   'third_party/rust-toolchain': {
     'dep_type': 'gcs',
     'bucket': 'chromium-browser-clang',
@@ -688,7 +688,7 @@ deps = {
     'dep_type': 'cipd',
   },
   'third_party/zlib':
-    Var('chromium_url') + '/chromium/src/third_party/zlib.git'+ '@' + '2bc27e9ae6db9657f61fe645a7b1c7c922ba195a',
+    Var('chromium_url') + '/chromium/src/third_party/zlib.git'+ '@' + '2ca6c6d74020a2b02b80741c68843ff121490186',
   'tools/clang':
     Var('chromium_url') + '/chromium/src/tools/clang.git' + '@' + 'ca49ebae3b3edfae1b09a9cf78a9767fa63def89',
   'tools/protoc_wrapper':
@@ -698,11 +698,11 @@ deps = {
     'condition': 'checkout_android',
   },
   'third_party/abseil-cpp': {
-    'url': Var('chromium_url') + '/chromium/src/third_party/abseil-cpp.git' + '@' + '15cb70d30d92e58522fd48e09479e27e906250c8',
+    'url': Var('chromium_url') + '/chromium/src/third_party/abseil-cpp.git' + '@' + 'f633142267b2f4562824ea6946027a6585d02939',
     'condition': 'not build_with_chromium',
   },
   'third_party/boringssl/src': {
-    'url': Var('boringssl_url') + '/boringssl.git' + '@' + 'c549b3ba72862c763a9297cbc5e0792054a788d8',
+    'url': Var('boringssl_url') + '/boringssl.git' + '@' + '7ed38a89a1a489d77f5d1de84c68b0e14d427f4b',
     'condition': 'checkout_boringssl and not build_with_chromium',
   },
   'third_party/nasm': {
