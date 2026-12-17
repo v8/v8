@@ -8,6 +8,7 @@
 #include <optional>
 #include <vector>
 
+#include "src/base/strong-alias.h"
 #include "src/builtins/builtins.h"
 #include "src/codegen/source-position.h"
 #include "src/deoptimizer/deoptimize-reason.h"
@@ -228,8 +229,12 @@ class Deoptimizer : public Malloced {
                                        BytecodeOffset osr_offset,
                                        CodeKind code_kind);
 
+  using RequireHeapObject =
+      base::StrongAlias<struct RequireHeapObjectTag, bool>;
+
   void QueueValueForMaterialization(Address output_address, Tagged<Object> obj,
-                                    const TranslatedFrame::iterator& iterator);
+                                    const TranslatedFrame::iterator& iterator,
+                                    RequireHeapObject require_heap_object);
   void QueueFeedbackVectorForMaterialization(
       Address output_address, const TranslatedFrame::iterator& iterator);
 
@@ -343,6 +348,7 @@ class Deoptimizer : public Malloced {
   struct ValueToMaterialize {
     Address output_slot_address_;
     TranslatedFrame::iterator value_;
+    bool require_heap_object_ = false;
   };
   std::vector<ValueToMaterialize> values_to_materialize_;
   std::vector<ValueToMaterialize> feedback_vector_to_materialize_;

@@ -204,13 +204,23 @@ class FrameWriter {
 
   Tagged<Object> PushTranslatedValue(const TranslatedFrame::iterator& iterator,
                                      const char* debug_hint = "") {
+    return PushTranslatedValue(iterator, Deoptimizer::RequireHeapObject(false),
+                               debug_hint);
+  }
+
+  Tagged<Object> PushTranslatedValue(
+      const TranslatedFrame::iterator& iterator,
+      Deoptimizer::RequireHeapObject require_heap_object,
+      const char* debug_hint = "") {
     CHECK_GE(top_offset_, kSystemPointerSize);
     top_offset_ -= kSystemPointerSize;
-    return WriteTranslatedValueAt(top_offset_, iterator, debug_hint);
+    return WriteTranslatedValueAt(top_offset_, iterator, require_heap_object,
+                                  debug_hint);
   }
 
   void PushTranslatedContext(const TranslatedFrame::iterator& iterator) {
-    Tagged<Object> obj = PushTranslatedValue(iterator, "context");
+    Tagged<Object> obj = PushTranslatedValue(
+        iterator, Deoptimizer::RequireHeapObject(true), "context");
     // The context slot of a StandardFrame shares its offset with the frame
     // type marker of a TypedFrame, so it must never contain a Smi marker.
     SBXCHECK(IsHeapObject(obj));
@@ -236,7 +246,9 @@ class FrameWriter {
         top_offset_ - parameters_count * kSystemPointerSize;
     for (int i = 0; i < parameters_count; ++i, ++iterator) {
       const unsigned slot_offset = final_top_offset + i * kSystemPointerSize;
-      WriteTranslatedValueAt(slot_offset, iterator, "stack parameter");
+      WriteTranslatedValueAt(slot_offset, iterator,
+                             Deoptimizer::RequireHeapObject(false),
+                             "stack parameter");
     }
     top_offset_ = final_top_offset;
   }
@@ -260,7 +272,8 @@ class FrameWriter {
 
   Tagged<Object> WriteTranslatedValueAt(
       unsigned offset, const TranslatedFrame::iterator& iterator,
-      const char* debug_hint) {
+      Deoptimizer::RequireHeapObject require_heap_object,
+      const char* debug_hint = "") {
     Tagged<Object> obj = iterator->GetRawValue();
     frame_->SetFrameSlot(offset, obj.ptr());
     if (trace_scope_ != nullptr) {
@@ -268,7 +281,7 @@ class FrameWriter {
       PrintF(trace_scope_->file(), " (input #%d)\n", iterator.input_index());
     }
     deoptimizer_->QueueValueForMaterialization(output_address(offset), obj,
-                                               iterator);
+                                               iterator, require_heap_object);
     return obj;
   }
 
@@ -3279,7 +3292,12 @@ void Deoptimizer::MaterializeHeapObjects() {
 
   for (auto& materialization : values_to_materialize_) {
     DirectHandle<Object> value = materialization.value_->GetValue();
-    SBXCHECK(IsHeapObject(*value));
+    // Matches PushTranslatedContext: GetValue() legitimately unboxes a
+    // previously materialized Smi-valued HeapNumber to a Smi, so only require a
+    // HeapObject for slots that cannot hold a Smi (such as a StandardFrame's
+    // context slot at kContextOrFrameTypeOffset).
+    SBXCHECK_IMPLIES(materialization.require_heap_object_,
+                     IsHeapObject(*value));
 
     if (verbose_tracing_enabled()) {
       PrintF(trace_scope()->file(),
@@ -3324,9 +3342,11 @@ void Deoptimizer::ProcessDeoptReason(DeoptimizeReason reason) {
 
 void Deoptimizer::QueueValueForMaterialization(
     Address output_address, Tagged<Object> obj,
-    const TranslatedFrame::iterator& iterator) {
+    const TranslatedFrame::iterator& iterator,
+    RequireHeapObject require_heap_object) {
   if (obj == ReadOnlyRoots(isolate_).arguments_marker()) {
-    values_to_materialize_.push_back({output_address, iterator});
+    values_to_materialize_.push_back(
+        {output_address, iterator, require_heap_object.value()});
   }
 }
 
