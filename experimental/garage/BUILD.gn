@@ -157,7 +157,7 @@ if (_garage_has_rust) {
       ":garage_lib",
       "//build/rust/std:test_support",
     ]
-    data_deps = [ "//:d8" ]
+    data_deps = [ "../../:d8" ]
     rustenv = _garage_rustenv
   }
 
