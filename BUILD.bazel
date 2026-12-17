@@ -615,6 +615,16 @@ selects.config_setting_group(
     ],
 )
 
+# Link Android liblog only when logging to logcat rather than stdout, since the
+# NDK does not ship a static liblog.a for statically linked binaries.
+selects.config_setting_group(
+    name = "is_android_with_liblog",
+    match_all = [
+        "@v8//bazel/config:is_android",
+        ":is_not_v8_android_log_stdout",
+    ],
+)
+
 v8_custom_config(name = "default")
 
 v8_config(
@@ -4434,14 +4444,11 @@ filegroup(
     srcs = [
         "src/init/setup-isolate-deserialize.cc",
     ] + select({
-        "@v8//bazel/config:v8_target_arm": [
-            "google3/snapshots/arm/noicu/embedded.S",
-            "google3/snapshots/arm/noicu/snapshot.cc",
-        ],
-        "@v8//bazel/config:v8_target_ia32": [
-            "google3/snapshots/ia32/noicu/embedded.S",
-            "google3/snapshots/ia32/noicu/snapshot.cc",
-        ],
+        # 32-bit mksnapshot requires a 32-bit binary (e.g. run under emulation);
+        # embedders targeting 32-bit architectures supply snapshot files via a
+        # separate library.
+        "@v8//bazel/config:v8_target_arm": [],
+        "@v8//bazel/config:v8_target_ia32": [],
         "//conditions:default": [":noicu/generated_snapshot_files"],
     }),
 )
@@ -4451,14 +4458,8 @@ filegroup(
     srcs = [
         "src/init/setup-isolate-deserialize.cc",
     ] + select({
-        "@v8//bazel/config:v8_target_arm": [
-            "google3/snapshots/arm/icu/embedded.S",
-            "google3/snapshots/arm/icu/snapshot.cc",
-        ],
-        "@v8//bazel/config:v8_target_ia32": [
-            "google3/snapshots/ia32/icu/embedded.S",
-            "google3/snapshots/ia32/icu/snapshot.cc",
-        ],
+        "@v8//bazel/config:v8_target_arm": [],
+        "@v8//bazel/config:v8_target_ia32": [],
         "//conditions:default": [":icu/generated_snapshot_files"],
     }),
 )
@@ -5136,7 +5137,7 @@ v8_binary(
     features = ["-use_header_modules"],
     icu_defines = ["V8_INTL_SUPPORT"],
     linkopts = select({
-        "@v8//bazel/config:is_android": ["-llog"],
+        ":is_android_with_liblog": ["-llog"],
         "//conditions:default": [],
     }),
     deps = [
@@ -5165,7 +5166,7 @@ v8_binary(
         ":icu/v8_initializers_files",
     ],
     linkopts = select({
-        "@v8//bazel/config:is_android": ["-llog"],
+        ":is_android_with_liblog": ["-llog"],
         "//conditions:default": [],
     }),
     noicu_deps = [":v8_libshared_noicu"],
