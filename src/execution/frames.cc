@@ -112,13 +112,14 @@ class StackHandlerIterator {
  public:
   StackHandlerIterator(const StackFrame* frame, StackHandler* handler)
       : limit_(frame->fp()), handler_(handler) {
+    DCHECK(!frame->InFastCCall());
 #if V8_ENABLE_WEBASSEMBLY
 #if !V8_ENABLE_DRUMBRAKE && !USE_SIMULATOR
     // Make sure the handler has already been unwound to this frame. With stack
     // switching this is not equivalent to the inequality below, because the
     // frame and the handler could be in different stacks.
     DCHECK_IMPLIES(frame->isolate()->wasm_stacks().empty(),
-                   frame->InFastCCall() || frame->sp() <= AddressOf(handler));
+                   frame->sp() <= AddressOf(handler));
 #endif  // !V8_ENABLE_DRUMBRAKE || !USE_SIMULATOR
 
     // For CWasmEntry frames, the handler was registered by the last C++
