@@ -99,7 +99,6 @@ ALL_VARIANT_FLAGS = {
         "--precise-object-pinning", "--scavenger-precise-object-pinning"
     ],
     # Turboshaft with Maglev as a frontend
-    "turbolev": ["--turbolev"],
     "turbolev_future": ["--turbolev-future"],
     "stress_turbolev_future": [
         "--turbolev-future",
@@ -282,7 +281,6 @@ INCOMPATIBLE_FLAGS_PER_VARIANT = {
         "--stress-concurrent-inlining",
     ],
     "stress_maglev_tests_with_turbofan": ["--jitless"],
-    "turbolev": ["--jitless"],
     "turbolev_future": ["--jitless", "--no-turbolev"],
     "stress_turbolev_future": ["--jitless", "--no-turbolev"],
     "always_sparkplug": ["--jitless"],

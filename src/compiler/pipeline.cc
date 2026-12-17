@@ -853,7 +853,7 @@ PipelineCompilationJob::Status PipelineCompilationJob::ExecuteJobImpl(
       return AbortOptimization(BailoutReason::kCancelled);
     }
 
-    if (V8_UNLIKELY(v8_flags.turbolev)) {
+    if (v8_flags.turbolev) {
       if (!turboshaft_pipeline.CreateGraphWithMaglev(state_->linkage)) {
         return AbortOptimization(BailoutReason::kTurbofanGraphBuildingFailed);
       }
@@ -3122,7 +3122,7 @@ MaybeHandle<Code> Pipeline::GenerateCodeForTesting(
     turboshaft_data.InitializeBrokerAndDependencies(data.broker_ptr(),
                                                     data.dependencies());
 
-    if (V8_UNLIKELY(v8_flags.turbolev)) {
+    if (v8_flags.turbolev) {
       if (!turboshaft_pipeline.CreateGraphWithMaglev(&linkage)) return {};
     } else {
       if (!pipeline.CreateGraph(&linkage)) return {};
