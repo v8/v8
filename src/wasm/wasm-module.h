@@ -526,40 +526,36 @@ class CallSiteFeedback {
   CallSiteFeedback() : index_or_count_(-1), frequency_or_ool_(0) {}
   CallSiteFeedback(int function_index, int call_count)
       : index_or_count_(function_index), frequency_or_ool_(call_count) {}
-  CallSiteFeedback(PolymorphicCase* polymorphic_cases, int num_cases)
-      : index_or_count_(-num_cases),
-        frequency_or_ool_(reinterpret_cast<intptr_t>(polymorphic_cases)) {}
+  explicit CallSiteFeedback(
+      base::UniqueArray<PolymorphicCase> polymorphic_cases) {
+    DCHECK_GE(polymorphic_cases.size(), size_t{2});
+    DCHECK_LE(polymorphic_cases.size(), size_t{kMaxInt});
+    index_or_count_ = -static_cast<int>(polymorphic_cases.size());
+    frequency_or_ool_ =
+        reinterpret_cast<intptr_t>(polymorphic_cases.ReleaseData().release());
+    DCHECK_NOT_NULL(polymorphic_storage());
+  }
 
-  // Copying and assignment: prefer moving, as it's cheaper.
-  // The code below makes sure external polymorphic storage is copied and/or
-  // freed as appropriate.
-  CallSiteFeedback(const CallSiteFeedback& other) V8_NOEXCEPT { *this = other; }
-  CallSiteFeedback(CallSiteFeedback&& other) V8_NOEXCEPT { *this = other; }
-  CallSiteFeedback& operator=(const CallSiteFeedback& other) V8_NOEXCEPT {
-    index_or_count_ = other.index_or_count_;
-    if (other.is_polymorphic()) {
-      int num_cases = other.num_cases();
-      PolymorphicCase* polymorphic = new PolymorphicCase[num_cases];
-      for (int i = 0; i < num_cases; i++) {
-        polymorphic[i].function_index = other.function_index(i);
-        polymorphic[i].absolute_call_frequency = other.call_count(i);
-      }
-      frequency_or_ool_ = reinterpret_cast<intptr_t>(polymorphic);
-    } else {
-      frequency_or_ool_ = other.frequency_or_ool_;
-    }
-    has_non_inlineable_targets_ = other.has_non_inlineable_targets_;
-    is_megamorphic_ = other.is_megamorphic_;
-    return *this;
+  // Move-only to avoid accidental copies of external polymorphic storage.
+  CallSiteFeedback(const CallSiteFeedback&) = delete;
+  CallSiteFeedback& operator=(const CallSiteFeedback&) = delete;
+
+  CallSiteFeedback(CallSiteFeedback&& other) V8_NOEXCEPT
+      : index_or_count_(other.index_or_count_),
+        has_non_inlineable_targets_(other.has_non_inlineable_targets_),
+        is_megamorphic_(other.is_megamorphic_),
+        frequency_or_ool_(other.frequency_or_ool_) {
+    other.ClearAfterMove();
   }
   CallSiteFeedback& operator=(CallSiteFeedback&& other) V8_NOEXCEPT {
     if (this != &other) {
+      if (is_polymorphic()) delete[] polymorphic_storage();
       index_or_count_ = other.index_or_count_;
+      has_non_inlineable_targets_ = other.has_non_inlineable_targets_;
+      is_megamorphic_ = other.is_megamorphic_;
       frequency_or_ool_ = other.frequency_or_ool_;
-      other.frequency_or_ool_ = 0;
+      other.ClearAfterMove();
     }
-    has_non_inlineable_targets_ = other.has_non_inlineable_targets_;
-    is_megamorphic_ = other.is_megamorphic_;
     return *this;
   }
 
@@ -602,6 +598,14 @@ class CallSiteFeedback {
   bool is_monomorphic() const { return index_or_count_ >= 0; }
   bool is_polymorphic() const { return index_or_count_ <= -2; }
   bool is_invalid() const { return index_or_count_ == -1 && !is_megamorphic_; }
+  // Resets fields to the invalid state without freeing polymorphic storage;
+  // only call after ownership has been moved out.
+  void ClearAfterMove() {
+    index_or_count_ = -1;
+    has_non_inlineable_targets_ = false;
+    is_megamorphic_ = false;
+    frequency_or_ool_ = 0;
+  }
   const PolymorphicCase* polymorphic_storage() const {
     DCHECK(is_polymorphic());
     return reinterpret_cast<PolymorphicCase*>(frequency_or_ool_);

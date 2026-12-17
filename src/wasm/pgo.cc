@@ -132,14 +132,13 @@ void DeserializeTypeFeedback(Decoder& decoder, const WasmModule* module) {
         int call_count = decoder.consume_i32v("call count");
         feedback = CallSiteFeedback{called_function_index, call_count};
       } else {  // polymorphic
-        auto* polymorphic = new CallSiteFeedback::PolymorphicCase[num_cases];
-        for (int i = 0; i < num_cases; ++i) {
-          polymorphic[i].function_index =
-              decoder.consume_i32v("function index");
-          polymorphic[i].absolute_call_frequency =
-              decoder.consume_i32v("call count");
+        auto polymorphic = base::UniqueArray<
+            CallSiteFeedback::PolymorphicCase>::NewForOverwrite(num_cases);
+        for (CallSiteFeedback::PolymorphicCase& entry : polymorphic) {
+          entry.function_index = decoder.consume_i32v("function index");
+          entry.absolute_call_frequency = decoder.consume_i32v("call count");
         }
-        feedback = CallSiteFeedback{polymorphic, num_cases};
+        feedback = CallSiteFeedback{std::move(polymorphic)};
       }
     }
     // Deserialize {call_targets}.

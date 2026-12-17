@@ -817,6 +817,7 @@ v8_cluster_source_set("v8_unittests_sources") {
       "wasm/backing-store-unittest.cc",
       "wasm/basic-block-calculator-unittest.cc",
       "wasm/c-wasm-entry-unittest.cc",
+      "wasm/call-site-feedback-unittest.cc",
       "wasm/compilation-cache-unittest.cc",
       "wasm/compilation-hints-unittest.cc",
       "wasm/decoder-unittest.cc",

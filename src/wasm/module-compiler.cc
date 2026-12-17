@@ -1331,7 +1331,7 @@ class FeedbackMaker {
 
   void AddResult(CallSiteFeedback feedback) {
     DCHECK_LT(seen_calls_, result_.size());
-    result_[seen_calls_] = feedback;
+    result_[seen_calls_] = std::move(feedback);
     ++seen_calls_;
   }
 
@@ -1356,13 +1356,14 @@ class FeedbackMaker {
                func_index_, seen_calls_, cache_usage_);
       }
       DCHECK_LE(cache_usage_, kMaxPolymorphism);
-      CallSiteFeedback::PolymorphicCase* polymorphic =
-          new CallSiteFeedback::PolymorphicCase[cache_usage_];
+      auto polymorphic =
+          base::UniqueArray<CallSiteFeedback::PolymorphicCase>::NewForOverwrite(
+              cache_usage_);
       for (int i = 0; i < cache_usage_; i++) {
         polymorphic[i].function_index = targets_cache_[i];
         polymorphic[i].absolute_call_frequency = counts_cache_[i];
       }
-      AddResult(CallSiteFeedback{polymorphic, cache_usage_});
+      AddResult(CallSiteFeedback{std::move(polymorphic)});
     }
     result_[seen_calls_ - 1].set_has_non_inlineable_targets(
         has_non_inlineable_targets_);
