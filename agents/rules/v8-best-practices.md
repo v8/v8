@@ -153,3 +153,9 @@ When proposing a fix, ensure the code adheres to V8 standards:
   pointing to freed memory. Use
   `StringView(reinterpret_cast<const uint8_t*>(lit), sizeof(lit) - 1)` or bind a
   local `String16` variable that outlives the `StringView` consumer.
+- **Keep `ValueMirror` / `RemoteObject` independent of property slots:** For the
+  same `WrapOptions`, `RemoteObject` (`type`, `subtype`, `className`,
+  `description`, preview) depends only on the value, not how it was reached
+  (e.g. `[[Prototype]]`). Do not add modes, flags, or `create*` variants keyed
+  on property name or parent, or patch `setDescription()`/`setClassName()` in
+  `InjectedScript`; property-specific labels belong in the frontend.
