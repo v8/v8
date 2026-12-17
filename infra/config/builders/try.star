@@ -84,6 +84,7 @@ try_builder(
     executable = "recipe:v8/bazel",
     dimensions = {"host_class": "bazel", "os": "Ubuntu", "cpu": "x86-64"},
     execution_timeout = 3600,
+    properties = {"incremental_cache": True},
 )
 
 try_builder(
