@@ -1515,14 +1515,13 @@ DirectHandle<WasmTrustedInstanceData> WasmTrustedInstanceData::New(
           ? isolate->factory()->NewProtectedFixedArray(num_memories)
           : empty_protected_fixed_array;
 
-  // Use the same memory estimate as the (untrusted) Managed in
-  // WasmModuleObject. This is not security critical, and we at least always
-  // read the memory estimation of *some* NativeModule here.
-  size_t estimated_size =
-      module_object->managed_native_module()->estimated_size();
+  // The instance keeps its WasmModuleObject alive, and the module object's
+  // CppGCManaged already accounts for the NativeModule's memory. Accounting for
+  // it here as well would count the same memory again for every instance.
+  constexpr size_t kEstimatedSize = 0;
   DirectHandle<TrustedManaged<wasm::NativeModule>>
       trusted_managed_native_module = TrustedManaged<wasm::NativeModule>::From(
-          isolate, estimated_size, native_module);
+          isolate, kEstimatedSize, native_module);
 
   // Now allocate the WasmTrustedInstanceData.
   // During this step, no more allocations should happen because the instance is

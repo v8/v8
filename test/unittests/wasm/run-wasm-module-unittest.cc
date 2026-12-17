@@ -1170,6 +1170,55 @@ TEST_F(RunWasmModuleTest, FailedInitGlobalsAndTablesUnpublishesInstance) {
   Cleanup();
 }
 
+// The NativeModule's memory is accounted for by the WasmModuleObject. Instances
+// of that module must not account for it again.
+TEST_F(RunWasmModuleTest, InstancesDoNotAccountForNativeModuleMemory) {
+  {
+    v8::internal::AccountingAllocator allocator;
+    Zone zone(&allocator, ZONE_NAME);
+
+    WasmModuleBuilder* builder = zone.New<WasmModuleBuilder>(&zone);
+    WasmFunctionBuilder* f = builder->AddFunction(TestSignatures::i_v());
+    ExportAsMain(f);
+    uint8_t code[] = {WASM_I32V_1(11)};
+    EMIT_CODE_WITH_END(f, code);
+    ZoneBuffer buffer(&zone);
+    builder->WriteTo(&buffer);
+
+    Isolate* isolate = WasmExecutionTestBase::InitIsolateOnce();
+    HandleScope scope(isolate);
+    ErrorThrower thrower(isolate, "InstancesDoNotAccountForNativeModuleMemory");
+    Heap* heap = isolate->heap();
+    const uint64_t external_memory_initial = heap->external_memory();
+    DirectHandle<WasmModuleObject> module_object =
+        testing::CompileForTesting(
+            isolate, &thrower, base::VectorOf(buffer.begin(), buffer.size()))
+            .ToHandleChecked();
+    // Compiling the module accounts for the NativeModule's memory.
+    const uint64_t external_memory_with_module = heap->external_memory();
+    CHECK_GT(external_memory_with_module, external_memory_initial);
+    const uint64_t module_size =
+        external_memory_with_module - external_memory_initial;
+
+    constexpr int kNumInstances = 4;
+    DirectHandleVector<WasmInstanceObject> instances(isolate);
+    for (int i = 0; i < kNumInstances; ++i) {
+      instances.push_back(
+          GetWasmEngine()
+              ->SyncInstantiate(isolate, &thrower, module_object, {})
+              .ToHandleChecked());
+    }
+    CHECK(!thrower.error());
+    // {module_object} and {instances} keep the module and all instances alive,
+    // so external memory can only have grown.
+    const uint64_t external_memory_with_instances = heap->external_memory();
+    CHECK_GE(external_memory_with_instances, external_memory_with_module);
+    CHECK_LT(external_memory_with_instances - external_memory_with_module,
+             module_size);
+  }
+  Cleanup();
+}
+
 #undef EMIT_CODE_WITH_END
 
 }  // namespace test_run_wasm_module
