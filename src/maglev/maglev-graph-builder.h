@@ -1614,6 +1614,8 @@ class MaglevGraphBuilder {
   ReduceResult ConvertForStoring(ValueNode* node, ElementsKind kind);
 
   bool IsEscaping(Allocation* allocation);
+  void MarkSloppyDeoptParametersEscaped(const DeoptFrame& top_frame);
+  void ForceEscapeInlinedArguments();
 
   DeoptFrame* RecursivelyWrapDeoptFrameWithContinuations(
       const DeoptFrame& frame,
@@ -1904,6 +1906,8 @@ class MaglevGraphBuilder {
   LocalIsolate* const local_isolate_;
   MaglevCompilationUnit* const compilation_unit_;
   MaglevCallerDetails* caller_details_;
+  // Whether MarkSloppyDeoptParametersEscaped has walked the caller's frames.
+  bool caller_deopt_frames_marked_escaped_ = false;
   InliningTreeDebugInfo* current_inlining_tree_debug_info_ = nullptr;
 
   // Cache the heap broker since we access it a bunch.
@@ -2162,6 +2166,13 @@ void MaglevGraphBuilder::MarkPossibleSideEffect(NodeT* node) {
 
   // Don't do anything for nodes without side effects.
   if constexpr (!NodeT::kProperties.can_write()) return;
+
+  // Only nodes that can call user JS matter here, and those can throw.
+  if constexpr (NodeT::kProperties.can_throw()) {
+    if (graph_->has_allocations()) {
+      MarkSloppyDeoptParametersEscaped(node->lazy_deopt_info()->top_frame());
+    }
+  }
 
   if (is_loop_effect_tracking()) {
     if constexpr (IsElementsArrayWrite(Node::opcode_of<NodeT>)) {

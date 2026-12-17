@@ -7559,6 +7559,74 @@ void ForceEscapeIfAllocation(ValueNode* value) {
 }
 }  // namespace
 
+// Side-effecting lazy deopts may invoke JS that inspects active sloppy normal
+// JS function parameters via Function.prototype.arguments. Mark them as
+// escaped during build so TryGetNonEscapingAllocation does not assume they are
+// unmutated if they escape later and are not elided; elision remains sound
+// because ArgumentsFromDeoptInfo deopts on materialized objects.
+void MaglevGraphBuilder::MarkSloppyDeoptParametersEscaped(
+    const DeoptFrame& top_frame) {
+  DCHECK(graph_->has_allocations());
+  auto mark = [](ValueNode* node) {
+    if (Allocation* alloc = node->TryCast<Allocation>()) {
+      alloc->mark_escaped_during_build();
+    }
+  };
+  const DeoptFrame* caller_frame = GetCallerDeoptFrame();
+  for (const DeoptFrame* frame = &top_frame; frame != nullptr;
+       frame = frame->parent()) {
+    if (frame == caller_frame) {
+      // Caller frames are immutable and the mark is never cleared, so one walk
+      // per builder suffices.
+      if (caller_deopt_frames_marked_escaped_) return;
+      caller_deopt_frames_marked_escaped_ = true;
+    }
+    switch (frame->type()) {
+      case DeoptFrame::FrameType::kInterpretedFrame: {
+        const InterpretedDeoptFrame& interpreted = frame->as_interpreted();
+        if (!interpreted.unit()
+                 .shared_function_info()
+                 .IsSloppyNormalJSFunction()) {
+          break;
+        }
+        interpreted.frame_state()->ForEachParameter(
+            interpreted.unit(),
+            [&](ValueNode* node, interpreter::Register reg) {
+              if (!reg.is_receiver()) mark(node);
+            });
+        break;
+      }
+      case DeoptFrame::FrameType::kInlinedArgumentsFrame: {
+        const InlinedArgumentsDeoptFrame& inlined_args =
+            frame->as_inlined_arguments();
+        if (!inlined_args.unit()
+                 .shared_function_info()
+                 .IsSloppyNormalJSFunction()) {
+          break;
+        }
+        for (ValueNode* arg : inlined_args.arguments()) {
+          mark(arg);
+        }
+        break;
+      }
+      case DeoptFrame::FrameType::kConstructInvokeStubFrame:
+      case DeoptFrame::FrameType::kBuiltinContinuationFrame:
+        break;
+    }
+  }
+}
+
+// Runtime arguments-object fallbacks read inlined arguments from the deopt
+// frame via GetCallerArguments; force-escape them so graph-building queries
+// treat them as potentially mutated and escape analysis avoids deopt loops.
+// TODO(jgruber): TurbolevEscapeAnalysis does not check forced_escaping().
+void MaglevGraphBuilder::ForceEscapeInlinedArguments() {
+  if (!is_inline()) return;
+  for (ValueNode* arg : caller_details_->arguments) {
+    ForceEscapeIfAllocation(arg);
+  }
+}
+
 ReduceResult MaglevGraphBuilder::BuildInlineFunction(
     SourcePosition call_site_position, ValueNode* context, ValueNode* function,
     ValueNode* new_target) {
@@ -14906,6 +14974,7 @@ ReduceResult MaglevGraphBuilder::VisitCreateMappedArguments() {
   // Generic fallback.
   SetAccumulator(
       BuildCallRuntime(Runtime::kNewSloppyArguments, {GetClosure()}).value());
+  ForceEscapeInlinedArguments();
   return ReduceResult::Done();
 }
 
@@ -14917,6 +14986,7 @@ ReduceResult MaglevGraphBuilder::VisitCreateUnmappedArguments() {
   // Generic fallback.
   SetAccumulator(
       BuildCallRuntime(Runtime::kNewStrictArguments, {GetClosure()}).value());
+  ForceEscapeInlinedArguments();
   return ReduceResult::Done();
 }
 
@@ -14928,6 +14998,7 @@ ReduceResult MaglevGraphBuilder::VisitCreateRestParameter() {
   // Generic fallback.
   SetAccumulator(
       BuildCallRuntime(Runtime::kNewRestParameter, {GetClosure()}).value());
+  ForceEscapeInlinedArguments();
   return ReduceResult::Done();
 }
 
