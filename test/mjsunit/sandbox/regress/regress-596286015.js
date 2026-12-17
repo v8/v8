@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-// Flags: --sandbox-testing --expose-gc --allow-natives-syntax
+// Flags: --sandbox-testing --expose-gc --allow-natives-syntax --no-turbolev
 
 const u64 = new BigUint64Array([0x0000414141414141n]);
 const target_float = new Float64Array(u64.buffer)[0];
