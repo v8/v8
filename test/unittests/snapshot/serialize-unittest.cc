@@ -4607,6 +4607,8 @@ void SerializedCallbackReplacement(
   info.GetReturnValue().Set(v8_num(info.GetIsolate(), 1337));
 }
 
+int named_setter_value = 0;
+
 v8::Intercepted NamedPropertyGetterForSerialization(
     v8::Local<v8::Name> name, const v8::PropertyCallbackInfo<v8::Value>& info) {
   CHECK(i::ValidateCallbackInfo(info));
@@ -4614,6 +4616,19 @@ v8::Intercepted NamedPropertyGetterForSerialization(
   v8::Local<v8::Context> context = isolate->GetCurrentContext();
   if (name->Equals(context, v8_str(isolate, "x")).FromJust()) {
     info.GetReturnValue().Set(v8_num(isolate, 2016));
+    return v8::Intercepted::kYes;
+  }
+  return v8::Intercepted::kNo;
+}
+
+v8::Intercepted NamedPropertySetterForSerialization(
+    v8::Local<v8::Name> name, v8::Local<v8::Value> value,
+    const v8::PropertyCallbackInfo<v8::Boolean>& info) {
+  CHECK(i::ValidateCallbackInfo(info));
+  v8::Isolate* isolate = info.GetIsolate();
+  v8::Local<v8::Context> context = isolate->GetCurrentContext();
+  if (name->Equals(context, v8_str(isolate, "x")).FromJust()) {
+    named_setter_value = value->Int32Value(context).FromJust();
     return v8::Intercepted::kYes;
   }
   return v8::Intercepted::kNo;
@@ -4646,6 +4661,7 @@ const intptr_t original_external_references[] = {
     reinterpret_cast<intptr_t>(&serializable_one_byte_resource),
     reinterpret_cast<intptr_t>(&serializable_two_byte_resource),
     reinterpret_cast<intptr_t>(&MessageCallbackForSerialization),
+    reinterpret_cast<intptr_t>(&NamedPropertySetterForSerialization),
     0};
 
 const intptr_t replaced_external_references[] = {
@@ -4657,6 +4673,7 @@ const intptr_t replaced_external_references[] = {
     reinterpret_cast<intptr_t>(&replacement_one_byte_resource),
     reinterpret_cast<intptr_t>(&replacement_two_byte_resource),
     reinterpret_cast<intptr_t>(&MessageCallbackForSerialization),
+    reinterpret_cast<intptr_t>(&NamedPropertySetterForSerialization),
     0};
 
 const intptr_t short_external_references[] = {
@@ -6853,7 +6870,8 @@ TEST_F(UninitializedSerializeTest,
           v8::ObjectTemplate::New(isolate);
 
       NamedPropertyHandlerConfiguration config(
-          NamedPropertyGetterForSerialization, {}, {}, {}, {}, {}, {},
+          NamedPropertyGetterForSerialization,
+          NamedPropertySetterForSerialization, {}, {}, {}, {}, {},
           v8_str(isolate, "test"),  // Stop it from being promoted to RO space.
           PropertyHandlerFlags::kHasNoSideEffect);
 
@@ -6863,6 +6881,9 @@ TEST_F(UninitializedSerializeTest,
           v8::Context::New(isolate, nullptr, global_template);
       v8::Context::Scope context_scope(context);
       ExpectInt32(isolate, "x", 2016);
+      named_setter_value = 0;
+      CompileRun(isolate, "x = 10;");
+      CHECK_EQ(named_setter_value, 10);
       creator.SetDefaultContext(context);
     }
 
@@ -6892,6 +6913,14 @@ TEST_F(UninitializedSerializeTest,
           i_isolate->global_object()->GetNamedInterceptor()));
 
       ExpectInt32(isolate, "x", 2016);  // Check deserialized getter.
+      // Check deserialized setter (both runtime path and StoreIC fast path).
+      named_setter_value = 0;
+      CompileRun(isolate, "x = 42;");
+      CHECK_EQ(named_setter_value, 42);
+      CompileRun(isolate,
+                 "function setX(v) { x = v; }"
+                 "for (let i = 0; i < 20; i++) setX(100 + i);");
+      CHECK_EQ(named_setter_value, 119);
       // Check the unset interceptors.
       CompileRun(isolate,
                  "Object.defineProperty(globalThis, 'test', {"
@@ -6899,6 +6928,79 @@ TEST_F(UninitializedSerializeTest,
                  "})");
       ExpectFalse(isolate, "delete globalThis.test");
       ExpectTrue(isolate, "Object.keys(globalThis).includes('test')");
+    }
+
+    isolate->Dispose();
+  }
+  delete[] blob.data;
+  FreeCurrentEmbeddedBlob();
+}
+
+TEST_F(UninitializedSerializeTest,
+       SnapshotCreatorSerializeInterceptorInReadOnlySpace) {
+  DisableEmbeddedBlobRefcounting();
+  v8::StartupData blob;
+
+  {
+    SnapshotCreatorParams testing_params(original_external_references);
+    v8::SnapshotCreator creator(testing_params.create_params);
+    v8::Isolate* isolate = creator.GetIsolate();
+
+    {
+      v8::HandleScope handle_scope(isolate);
+
+      v8::Local<v8::ObjectTemplate> global_template =
+          v8::ObjectTemplate::New(isolate);
+
+      NamedPropertyHandlerConfiguration config(
+          NamedPropertyGetterForSerialization,
+          NamedPropertySetterForSerialization);
+
+      global_template->SetHandler(config);
+
+      v8::Local<v8::Context> context =
+          v8::Context::New(isolate, nullptr, global_template);
+      v8::Context::Scope context_scope(context);
+      ExpectInt32(isolate, "x", 2016);
+      named_setter_value = 0;
+      CompileRun(isolate, "x = 10;");
+      CHECK_EQ(named_setter_value, 10);
+      creator.SetDefaultContext(context);
+    }
+
+    blob =
+        creator.CreateBlob(v8::SnapshotCreator::FunctionCodeHandling::kClear);
+  }
+
+  {
+    v8::Isolate::CreateParams params;
+    params.snapshot_blob = &blob;
+    params.array_buffer_allocator = array_buffer_allocator();
+    params.external_references = original_external_references;
+    // Test-appropriate equivalent of v8::Isolate::New.
+    v8::Isolate* isolate = TestSerializer::NewIsolate(params);
+    {
+      v8::Isolate::Scope isolate_scope(isolate);
+      v8::HandleScope handle_scope(isolate);
+
+      v8::Local<v8::Context> context = v8::Context::New(isolate);
+      v8::Context::Scope context_scope(context);
+
+      // Check that the InterceptorInfo was promoted to RO space.
+      i::Isolate* i_isolate = reinterpret_cast<i::Isolate*>(isolate);
+      CHECK(i_isolate->global_object()->map()->has_named_interceptor());
+      CHECK(HeapLayout::InReadOnlySpace(
+          i_isolate->global_object()->GetNamedInterceptor()));
+
+      ExpectInt32(isolate, "x", 2016);  // Check deserialized getter.
+      // Check deserialized setter (both runtime path and StoreIC fast path).
+      named_setter_value = 0;
+      CompileRun(isolate, "x = 42;");
+      CHECK_EQ(named_setter_value, 42);
+      CompileRun(isolate,
+                 "function setX(v) { x = v; }"
+                 "for (let i = 0; i < 20; i++) setX(100 + i);");
+      CHECK_EQ(named_setter_value, 119);
     }
 
     isolate->Dispose();

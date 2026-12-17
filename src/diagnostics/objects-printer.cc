@@ -1401,6 +1401,9 @@ void InterceptorInfo::InterceptorInfoPrint(std::ostream& os) {
       os << "\n - getter (redirected): " << AS_PTR(named_getter_raw(isolate));
     }
     os << "\n - setter: " << AS_PTR(named_setter(isolate));
+    if (USE_SIMULATOR_BOOL) {
+      os << "\n - setter (redirected): " << AS_PTR(named_setter_raw(isolate));
+    }
     os << "\n - query: " << AS_PTR(named_query(isolate));
     os << "\n - descriptor: " << AS_PTR(named_descriptor(isolate));
     os << "\n - deleter: " << AS_PTR(named_deleter(isolate));

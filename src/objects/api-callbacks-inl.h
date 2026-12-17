@@ -264,6 +264,7 @@ void InterceptorInfo::RemoveCallbackRedirectionForSerialization(
   CHECK(USE_SIMULATOR_BOOL);
   if (is_named()) {
     remove_named_getter_redirection(isolate);
+    remove_named_setter_redirection(isolate);
   }
 }
 void InterceptorInfo::RestoreCallbackRedirectionAfterDeserialization(
@@ -271,6 +272,7 @@ void InterceptorInfo::RestoreCallbackRedirectionAfterDeserialization(
   CHECK(USE_SIMULATOR_BOOL);
   if (is_named()) {
     init_named_getter_redirection(isolate);
+    init_named_setter_redirection(isolate);
   }
 }
 
