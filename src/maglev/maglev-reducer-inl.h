@@ -15,6 +15,7 @@
 #include "src/base/division-by-constant.h"
 #include "src/base/ieee754.h"
 #include "src/base/logging.h"
+#include "src/base/numbers/double.h"
 #include "src/builtins/builtins.h"
 #include "src/codegen/interface-descriptors.h"
 #include "src/common/scoped-modification.h"
@@ -4407,12 +4408,28 @@ MaglevReducer<BaseT>::TryFoldFloat64BinaryOperationForToNumber(
       }
       return left;
     }
-    if (kOperation == Operation::kExponentiate && cst_right == 2.0) {
-      return AddNewNode<Float64Multiply>({left, left});
-    }
     // TODO(dmercadier): Consider more strength reductions like x * 2 ==> x + x.
     // See REDUCE(FloatBinop) in machine-optimization-reducer.h.
-    return {};
+    switch (kOperation) {
+      case Operation::kExponentiate:
+        if (cst_right == 2.0) {
+          return AddNewNode<Float64Multiply>({left, left});
+        }
+        return {};
+      case Operation::kDivide: {
+        if (!std::isnormal(cst_right) ||
+            !base::bits::IsPowerOfTwo(base::Double(cst_right).Significand())) {
+          return {};
+        }
+        const double reciprocal = 1.0 / cst_right;
+        // A subnormal reciprocal could be flushed to zero.
+        if (!std::isnormal(reciprocal)) return {};
+        return AddNewNode<Float64Multiply>(
+            {left, GetFloat64Constant(reciprocal)});
+      }
+      default:
+        return {};
+    }
   }
   const double left_scalar = cst_left->get_scalar();
   switch (kOperation) {
