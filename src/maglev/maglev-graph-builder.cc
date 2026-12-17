@@ -7734,6 +7734,12 @@ ReduceResult MaglevGraphBuilder::BuildInlineFunction(
     StartNewBlock(inline_exit_offset(), /*predecessor*/ nullptr);
   }
 
+  if (V8_UNLIKELY(should_abort_compilation_)) {
+    // We will abort the compilation at the end.
+    TRACE("== Finished inlining (abort) " << shared.object());
+    return reducer_.BuildAbort(AbortReason::kMaglevGraphBuildingFailed);
+  }
+
   TRACE("== Finished inlining " << shared.object());
 
   // Pull the returned accumulator value out of the inlined function's final
