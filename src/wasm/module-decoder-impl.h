@@ -2916,8 +2916,14 @@ class ModuleDecoderImpl : public Decoder {
         type = kWasmFuncRef;
       } else {
         if (tracer_) tracer_->Description(" element type:");
+        const uint8_t* type_position = pc();
         type = consume_value_type(module_.get());
         if (V8_UNLIKELY(failed())) return {};
+        if (V8_UNLIKELY(!type.is_ref())) {
+          error(type_position,
+                "Only reference types can be used as element segment types");
+          return {};
+        }
       }
     } else {
       if (!backwards_compatible_mode) {
