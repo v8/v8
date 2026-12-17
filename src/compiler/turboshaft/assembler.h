@@ -3309,7 +3309,10 @@ class AssemblerOpInterface : public Next {
       kind = kind.Immutable();
     }
     if (access.shared_base) kind = kind.SharedBase();
-    V<Rep> value = Load(object, kind, rep, access.offset);
+    GCReordering gc_reordering = access.mutable_by_gc
+                                     ? GCReordering::kDisallowed
+                                     : GCReordering::kAllowed;
+    V<Rep> value = Load(object, kind, rep, access.offset, gc_reordering);
 #ifdef V8_COMPRESS_POINTERS
     if (is_external_pointer_handle) {
       value = V<Rep>::CastIfNeeded(LoadExternalPointer(

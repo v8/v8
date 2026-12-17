@@ -134,6 +134,9 @@ struct FieldAccess {
                                         // decoding.
   bool is_immutable = false;  // Whether this field is known to be immutable for
                               // the purpose of loads.
+  bool mutable_by_gc = false;  // Whether GC can mutate this field in-place
+                               // (e.g. Map::bit_field3_), preventing reordering
+                               // or elimination of loads across GC safepoints.
   SharedFlag shared_base = SharedFlag{false};  // Whether the base is a shared
                                                // tagged object.
 

@@ -367,10 +367,11 @@ void LateLoadEliminationAnalyzer::ProcessLoad(OpIndex op_idx,
   }
 #endif  // V8_ENABLE_WEBASSEMBLY
 
-  if (!load.kind.load_eliminable) {
+  if (!load.kind.load_eliminable ||
+      load.gc_reordering == GCReordering::kDisallowed) {
     // We don't optimize Loads/Stores to addresses that could be accessed
-    // non-canonically.
-    TRACE(">> Not load-eliminable; skipping");
+    // non-canonically or mutated across GC safepoints.
+    TRACE(">> Not load-eliminable or GC reordering disallowed; skipping");
     return;
   }
 

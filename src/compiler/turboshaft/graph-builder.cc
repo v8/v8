@@ -1847,7 +1847,11 @@ OpIndex GraphBuilder::Process(
         rep = MemoryRepresentation::Uint32();
       }
 #endif  // V8_COMPRESS_POINTERS
-      OpIndex value = __ Load(Map(object), kind, rep, access.offset);
+      GCReordering gc_reordering = access.mutable_by_gc
+                                       ? GCReordering::kDisallowed
+                                       : GCReordering::kAllowed;
+      OpIndex value =
+          __ Load(Map(object), kind, rep, access.offset, gc_reordering);
 #ifdef V8_COMPRESS_POINTERS
       if (is_external_pointer_handle) {
         value = __ LoadExternalPointer(value, access.external_pointer_tag);

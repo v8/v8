@@ -3145,8 +3145,9 @@ struct ConstantOp : FixedArityOperationT<0, ConstantOp> {
 // Controls whether a memory access may be reordered across allocations / GC
 // safepoints (when `kDisallowed`, the op uses `CanDoRawHeapAccess()` to produce
 // `after_raw_heap_access` and consume `before_raw_heap_access`), e.g. accessing
-// untracked off-heap buffers holding raw tagged references or retired WasmFX
-// stacks that a memory-reducing major GC may unmap.
+// untracked off-heap buffers holding raw tagged references, retired WasmFX
+// stacks that a memory-reducing major GC may unmap, or heap fields mutated
+// in-place by GC (such as Map::bit_field3_).
 enum class GCReordering : uint8_t { kAllowed = 0, kDisallowed = 1 };
 
 // Load `loaded_rep` from: base + offset + index * 2^element_size_log2.

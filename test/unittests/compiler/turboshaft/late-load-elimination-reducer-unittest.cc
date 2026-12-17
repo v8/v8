@@ -28,6 +28,7 @@
 #include "src/compiler/turboshaft/representations.h"
 #include "src/compiler/turboshaft/required-optimization-reducer.h"
 #include "src/compiler/turboshaft/runtime-call-descriptors.h"
+#include "src/compiler/turboshaft/value-numbering-reducer.h"
 #include "src/compiler/turboshaft/variable-reducer.h"
 #include "src/flags/flags.h"
 #include "src/objects/code.h"
@@ -1199,6 +1200,29 @@ TEST_F(LateLoadEliminationReducerTest,
     EXPECT_TRUE(test.GetCapture("if_map").IsEmpty());
     EXPECT_TRUE(test.GetCapture("else_map_after_store").IsEmpty());
   }
+}
+
+TEST_F(LateLoadEliminationReducerTest, MapBitField3NotEliminatedOrGVNd) {
+  auto test = CreateFromGraph(1, [](auto& Asm) {
+    V<Map> map = V<Map>::Cast(Asm.GetParameter(0));
+
+    V<Word32> C(load1) =
+        __ template LoadField<Word32>(map, AccessBuilder::ForMapBitField3());
+    V<Word32> C(load2) =
+        __ template LoadField<Word32>(map, AccessBuilder::ForMapBitField3());
+
+    __ Return(__ Word32Add(load1, load2));
+  });
+
+  test.Run<LateLoadEliminationReducer, ValueNumberingReducer>();
+
+  const LoadOp* load1 = test.GetCapturedAs<LoadOp>("load1");
+  const LoadOp* load2 = test.GetCapturedAs<LoadOp>("load2");
+  ASSERT_NE(load1, nullptr);
+  ASSERT_NE(load2, nullptr);
+  EXPECT_EQ(load1->gc_reordering, GCReordering::kDisallowed);
+  EXPECT_EQ(load2->gc_reordering, GCReordering::kDisallowed);
+  EXPECT_NE(load1, load2);
 }
 
 #if V8_ENABLE_WEBASSEMBLY

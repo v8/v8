@@ -927,6 +927,10 @@ FieldAccess AccessBuilder::ForMapBitField3() {
                         MachineType::Int32(),
                         kNoWriteBarrier,
                         "MapBitField3"};
+  // GC can mutate bit_field3 in-place during allocations (e.g.
+  // TrimDescriptorArray sets owns_descriptors), so loads must not be reordered
+  // or eliminated across GC.
+  access.mutable_by_gc = true;
   return access;
 }
 
