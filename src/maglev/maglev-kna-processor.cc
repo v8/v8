@@ -28,6 +28,7 @@ ProcessResult RecomputeKnownNodeAspectsProcessor::OnContradiction() {
           current_node()->opcode() == Opcode::kAssumeMap ||
           current_node()->opcode() == Opcode::kLoadTaggedField ||
           current_node()->opcode() == Opcode::kStoreMap ||
+          current_node()->opcode() == Opcode::kTransitionElementsKind ||
           current_node()->opcode() == Opcode::kReturnedValue ||
           current_node()->opcode() == Opcode::kIdentity);
     return AbortAndTruncate();
