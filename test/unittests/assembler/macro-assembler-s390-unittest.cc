@@ -142,6 +142,200 @@ TEST_F(MacroAssemblerTest, DeoptExitSizeIsFixed) {
   }
 }
 
+TEST_F(MacroAssemblerTest, JumpIfEqualAndLessThan) {
+  auto buffer = AllocateAssemblerBuffer();
+  MacroAssembler masm(isolate(), AssemblerOptions{}, CodeObjectRequired{false},
+                      buffer->CreateView());
+  __ set_root_array_available(false);
+
+  // r2: input value, r3: mode (0 = JumpIfEqual, 1 = JumpIfLessThan,
+  // 2 = JumpIfUnsignedLessThan)
+  Label is_equal, is_less, is_unsigned_less, done;
+  Label test_less, test_unsigned_less;
+
+  __ CmpS32(r3, Operand(0));
+  __ bne(&test_less);
+  __ JumpIfEqual(r2, 42, &is_equal);
+  __ lgfi(r2, Operand(0));
+  __ b(&done);
+  __ bind(&is_equal);
+  __ lgfi(r2, Operand(1));
+  __ b(&done);
+
+  __ bind(&test_less);
+  __ CmpS32(r3, Operand(1));
+  __ bne(&test_unsigned_less);
+  __ JumpIfLessThan(r2, 0, &is_less);
+  __ lgfi(r2, Operand(0));
+  __ b(&done);
+  __ bind(&is_less);
+  __ lgfi(r2, Operand(1));
+  __ b(&done);
+
+  __ bind(&test_unsigned_less);
+  __ JumpIfUnsignedLessThan(r2, 100, &is_unsigned_less);
+  __ lgfi(r2, Operand(0));
+  __ b(&done);
+  __ bind(&is_unsigned_less);
+  __ lgfi(r2, Operand(1));
+
+  __ bind(&done);
+  __ Ret();
+
+  CodeDesc desc;
+  masm.GetCode(isolate(), &desc);
+  buffer->MakeExecutable();
+  auto f =
+      GeneratedCode<int, int64_t, int>::FromBuffer(isolate(), buffer->start());
+
+  // The comparisons are 32-bit, so the upper 32 bits of the input register
+  // must be ignored.
+  constexpr int64_t kUpperBits = 1LL << 32;
+
+  // JumpIfEqual (mode 0)
+  CHECK_EQ(1, f.Call(42, 0));
+  CHECK_EQ(0, f.Call(41, 0));
+  CHECK_EQ(0, f.Call(43, 0));
+  CHECK_EQ(0, f.Call(-42, 0));
+  CHECK_EQ(1, f.Call(kUpperBits + 42, 0));
+
+  // JumpIfLessThan (mode 1)
+  CHECK_EQ(1, f.Call(-1, 1));
+  CHECK_EQ(1, f.Call(-100, 1));
+  CHECK_EQ(0, f.Call(0, 1));
+  CHECK_EQ(0, f.Call(1, 1));
+  CHECK_EQ(0, f.Call(kUpperBits + 1, 1));
+  CHECK_EQ(1, f.Call(kUpperBits | 0xFFFFFFFF, 1));
+
+  // JumpIfUnsignedLessThan (mode 2)
+  CHECK_EQ(1, f.Call(0, 2));
+  CHECK_EQ(1, f.Call(99, 2));
+  CHECK_EQ(0, f.Call(100, 2));
+  CHECK_EQ(0, f.Call(-1, 2));
+  CHECK_EQ(1, f.Call(kUpperBits + 99, 2));
+  CHECK_EQ(0, f.Call(kUpperBits + 100, 2));
+}
+
+TEST_F(MacroAssemblerTest, SwitchTable) {
+  auto buffer = AllocateAssemblerBuffer();
+  MacroAssembler masm(isolate(), AssemblerOptions{}, CodeObjectRequired{false},
+                      buffer->CreateView());
+  __ set_root_array_available(false);
+
+  Label case0, case1, case2, case3, done;
+  Label* labels[] = {&case0, &case1, &case2, &case3};
+
+  // Base value = 10, num cases = 4 (covers 10, 11, 12, 13).
+  // Note: s390 MacroAssembler::Switch hardcodes r1 internally as scratch.
+  __ Switch(r1, r2, 10, labels, 4);
+
+  // Fallthrough (out of bounds)
+  __ lgfi(r2, Operand(-1));
+  __ b(&done);
+
+  __ bind(&case0);
+  __ lgfi(r2, Operand(100));
+  __ b(&done);
+
+  __ bind(&case1);
+  __ lgfi(r2, Operand(200));
+  __ b(&done);
+
+  __ bind(&case2);
+  __ lgfi(r2, Operand(300));
+  __ b(&done);
+
+  __ bind(&case3);
+  __ lgfi(r2, Operand(400));
+
+  __ bind(&done);
+  __ Ret();
+
+  CodeDesc desc;
+  masm.GetCode(isolate(), &desc);
+  buffer->MakeExecutable();
+  auto f = GeneratedCode<int, int64_t>::FromBuffer(isolate(), buffer->start());
+
+  CHECK_EQ(100, f.Call(10));
+  CHECK_EQ(200, f.Call(11));
+  CHECK_EQ(300, f.Call(12));
+  CHECK_EQ(400, f.Call(13));
+  CHECK_EQ(-1, f.Call(9));
+  CHECK_EQ(-1, f.Call(14));
+  CHECK_EQ(-1, f.Call(-1));
+}
+
+TEST_F(MacroAssemblerTest, SwitchTableZeroBase) {
+  auto buffer = AllocateAssemblerBuffer();
+  MacroAssembler masm(isolate(), AssemblerOptions{}, CodeObjectRequired{false},
+                      buffer->CreateView());
+  __ set_root_array_available(false);
+
+  Label case0, case1, case2, done;
+  Label* labels[] = {&case0, &case1, &case2};
+
+  // Base value = 0, so no subtraction is emitted (covers 0, 1, 2).
+  // Note: s390 MacroAssembler::Switch hardcodes r1 internally as scratch.
+  __ Switch(r1, r2, 0, labels, 3);
+
+  // Fallthrough (out of bounds)
+  __ lgfi(r2, Operand(-1));
+  __ b(&done);
+
+  __ bind(&case0);
+  __ lgfi(r2, Operand(100));
+  __ b(&done);
+
+  __ bind(&case1);
+  __ lgfi(r2, Operand(200));
+  __ b(&done);
+
+  __ bind(&case2);
+  __ lgfi(r2, Operand(300));
+
+  __ bind(&done);
+  __ Ret();
+
+  CodeDesc desc;
+  masm.GetCode(isolate(), &desc);
+  buffer->MakeExecutable();
+  auto f = GeneratedCode<int, int64_t>::FromBuffer(isolate(), buffer->start());
+
+  CHECK_EQ(100, f.Call(0));
+  CHECK_EQ(200, f.Call(1));
+  CHECK_EQ(300, f.Call(2));
+  CHECK_EQ(-1, f.Call(3));
+  CHECK_EQ(-1, f.Call(-1));
+}
+
+TEST_F(MacroAssemblerTest, BranchOnCount) {
+  auto buffer = AllocateAssemblerBuffer();
+  MacroAssembler masm(isolate(), AssemblerOptions{}, CodeObjectRequired{false},
+                      buffer->CreateView());
+  __ set_root_array_available(false);
+
+  // BranchOnCount requires count >= 1. brctg decrements first then branches
+  // if count != 0, so count = 0 would wrap around to 2^64 - 1.
+  // r2 = count, r3 = accumulator
+  Label loop;
+  __ lgfi(r3, Operand(0));
+  __ bind(&loop);
+  __ AddS64(r3, r2);
+  __ BranchOnCount(r2, &loop);
+  __ mov(r2, r3);
+  __ Ret();
+
+  CodeDesc desc;
+  masm.GetCode(isolate(), &desc);
+  buffer->MakeExecutable();
+  auto f =
+      GeneratedCode<int64_t, int64_t>::FromBuffer(isolate(), buffer->start());
+
+  CHECK_EQ(15, f.Call(5));
+  CHECK_EQ(55, f.Call(10));
+  CHECK_EQ(1, f.Call(1));
+}
+
 #undef __
 
 }  // namespace internal
