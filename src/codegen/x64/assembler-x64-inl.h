@@ -52,12 +52,6 @@ void Assembler::emit_rex_64(XMMRegister reg, XMMRegister rm_reg) {
   emit(0x48 | (reg.code() & 0x8) >> 1 | rm_reg.code() >> 3);
 }
 
-void Assembler::emit_rex_64(Register reg, Operand op) {
-  DCheckNotExtendedGpr(reg);
-  DCheckNotExtendedGpr(op);
-  emit(0x48 | reg.high_bit() << 2 | op.rex());
-}
-
 void Assembler::emit_rex_64(XMMRegister reg, Operand op) {
   // Legacy REX cannot encode xmm16-31.
   DCHECK(!reg.bit4());
@@ -101,13 +95,6 @@ void Assembler::emit_optional_rex_32(Register reg, Register rm_reg) {
   DCheckNotExtendedGpr(reg);
   DCheckNotExtendedGpr(rm_reg);
   uint8_t rex_bits = reg.high_bit() << 2 | rm_reg.high_bit();
-  if (rex_bits != 0) emit(0x40 | rex_bits);
-}
-
-void Assembler::emit_optional_rex_32(Register reg, Operand op) {
-  DCheckNotExtendedGpr(reg);
-  DCheckNotExtendedGpr(op);
-  uint8_t rex_bits = reg.high_bit() << 2 | op.rex();
   if (rex_bits != 0) emit(0x40 | rex_bits);
 }
 
@@ -185,19 +172,8 @@ void Assembler::emit_rex2_prefix(Register reg, Register rm_reg, Rex2MapID m,
        rm_reg.high_bit());
 }
 
-void Assembler::emit_rex2_prefix(Register reg, Operand op, Rex2MapID m,
-                                 Rex2W w) {
-  emit(0xD5);
-  emit(m | reg.bit4() << 6 | op.rex2() << 4 | w | reg.high_bit() << 2 |
-       op.rex());
-}
-
 void Assembler::emit_rex2_64(Register reg, Register rm_reg, Rex2MapID m) {
   emit_rex2_prefix(reg, rm_reg, m, kRex2W1);
-}
-
-void Assembler::emit_rex2_64(Register reg, Operand op, Rex2MapID m) {
-  emit_rex2_prefix(reg, op, m, kRex2W1);
 }
 
 void Assembler::emit_rex2_64(Register reg, Rex2MapID m) {
@@ -210,10 +186,6 @@ void Assembler::emit_rex2_64(Operand op, Rex2MapID m) {
 
 void Assembler::emit_rex2_32(Register reg, Register rm_reg, Rex2MapID m) {
   emit_rex2_prefix(reg, rm_reg, m, kRex2W0);
-}
-
-void Assembler::emit_rex2_32(Register reg, Operand op, Rex2MapID m) {
-  emit_rex2_prefix(reg, op, m, kRex2W0);
 }
 
 void Assembler::emit_rex2_32(Register reg, Rex2MapID m) {

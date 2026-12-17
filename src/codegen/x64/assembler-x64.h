@@ -836,20 +836,20 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
   // - Instructions on 64-bit (quadword) operands/registers use 'q'.
   // - Instructions on operands/registers with pointer size use 'p'.
 
-#define DECLARE_INSTRUCTION(instruction)    \
-  template <typename... Ps>                 \
-  void instruction##_tagged(Ps... ps) {     \
-    emit_##instruction(ps..., kTaggedSize); \
-  }                                         \
-                                            \
-  template <typename... Ps>                 \
-  void instruction##l(Ps... ps) {           \
-    emit_##instruction(ps..., kInt32Size);  \
-  }                                         \
-                                            \
-  template <typename... Ps>                 \
-  void instruction##q(Ps... ps) {           \
-    emit_##instruction(ps..., kInt64Size);  \
+#define DECLARE_INSTRUCTION(instruction)          \
+  template <typename... Ps>                       \
+  V8_INLINE void instruction##_tagged(Ps... ps) { \
+    emit_##instruction(ps..., kTaggedSize);       \
+  }                                               \
+                                                  \
+  template <typename... Ps>                       \
+  V8_INLINE void instruction##l(Ps... ps) {       \
+    emit_##instruction(ps..., kInt32Size);        \
+  }                                               \
+                                                  \
+  template <typename... Ps>                       \
+  V8_INLINE void instruction##q(Ps... ps) {       \
+    emit_##instruction(ps..., kInt64Size);        \
   }
   ASSEMBLER_INSTRUCTION_LIST(DECLARE_INSTRUCTION)
 #undef DECLARE_INSTRUCTION
@@ -3304,7 +3304,14 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
   // The high bit of reg is used for REX.R, the high bit of op's base
   // register is used for REX.B, and the high bit of op's index register
   // is used for REX.X.  REX.W is set.
-  inline void emit_rex_64(Register reg, Operand op);
+  // The five {Register, Operand} REX helpers below are defined here rather than
+  // in assembler-x64-inl.h because inline {emit_mov} calls them from callers
+  // that omit assembler-x64-inl.h (e.g. macro-assembler-x64.cc).
+  inline void emit_rex_64(Register reg, Operand op) {
+    DCheckNotExtendedGpr(reg);
+    DCheckNotExtendedGpr(op);
+    emit(0x48 | reg.high_bit() << 2 | op.rex());
+  }
   inline void emit_rex_64(XMMRegister reg, Operand op);
 
   // Emits a REX prefix that encodes a 64-bit operand size and
@@ -3348,7 +3355,12 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
   // register is used for REX.B, and the high bit of op's index register
   // is used for REX.X.  REX.W is cleared.  If no REX bits are set, nothing
   // is emitted.
-  inline void emit_optional_rex_32(Register reg, Operand op);
+  inline void emit_optional_rex_32(Register reg, Operand op) {
+    DCheckNotExtendedGpr(reg);
+    DCheckNotExtendedGpr(op);
+    uint8_t rex_bits = reg.high_bit() << 2 | op.rex();
+    if (rex_bits != 0) emit(0x40 | rex_bits);
+  }
 
   // As for emit_optional_rex_32(Register, Register), except that
   // the registers are XMM registers.
@@ -3390,12 +3402,18 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
                                Rex2W w);
   // As emit_rex2_prefix(Register, Register, Rex2MapID, Rex2W), but encodes
   // the REX2.X3/B3/X4/B4 extension bits from an Operand.
-  inline void emit_rex2_prefix(Register reg, Operand op, Rex2MapID m, Rex2W w);
+  inline void emit_rex2_prefix(Register reg, Operand op, Rex2MapID m, Rex2W w) {
+    emit(0xD5);
+    emit(m | reg.bit4() << 6 | op.rex2() << 4 | w | reg.high_bit() << 2 |
+         op.rex());
+  }
 
   // Emits a REX2 prefix with W=1 (64-bit operand size).
   // High bit of reg goes to REX2.R3/R4, high bit of rm_reg goes to REX2.B3/B4.
   inline void emit_rex2_64(Register reg, Register rm_reg, Rex2MapID m);
-  inline void emit_rex2_64(Register reg, Operand op, Rex2MapID m);
+  inline void emit_rex2_64(Register reg, Operand op, Rex2MapID m) {
+    emit_rex2_prefix(reg, op, m, kRex2W1);
+  }
   // As emit_rex2_64(Register, Register, Rex2MapID), but encodes a single
   // register in the rm field (reg field uses rax as an unused placeholder).
   inline void emit_rex2_64(Register reg, Rex2MapID m);
@@ -3404,7 +3422,9 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
   // Emits a REX2 prefix with W=0 (32-bit operand size).
   // High bit of reg goes to REX2.R3/R4, high bit of rm_reg goes to REX2.B3/B4.
   inline void emit_rex2_32(Register reg, Register rm_reg, Rex2MapID m);
-  inline void emit_rex2_32(Register reg, Operand op, Rex2MapID m);
+  inline void emit_rex2_32(Register reg, Operand op, Rex2MapID m) {
+    emit_rex2_prefix(reg, op, m, kRex2W0);
+  }
   // As emit_rex2_32(Register, Register, Rex2MapID), but encodes a single
   // register in the rm field (reg field uses rax as an unused placeholder).
   inline void emit_rex2_32(Register reg, Rex2MapID m);
@@ -3754,14 +3774,14 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
   // 1- or 4-byte offset for a memory operand.  Also encodes
   // the second operand of the operation, a register or operation
   // subcode, into the reg field of the ModR/M byte.
-  void emit_operand(Register reg, Operand adr) {
+  inline void emit_operand(Register reg, Operand adr) {
     emit_operand(reg.low_bits(), adr);
   }
 
   // Emit the ModR/M byte, and optionally the SIB byte and
   // 1- or 4-byte offset for a memory operand.
   // Also used to encode a three-bit opcode extension into the ModR/M byte.
-  void emit_operand(int rm, Operand adr);
+  inline void emit_operand(int code, Operand adr);
 
   // Emit a RIP-relative operand.
   // Also used to encode a three-bit opcode extension into the ModR/M byte.
@@ -4243,9 +4263,9 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
 
   void emit_lea(Register V8_REG_OUT dst, Operand src, int size);
 
-  void emit_mov(Register V8_REG_OUT dst, Operand src, int size);
+  V8_INLINE void emit_mov(Register V8_REG_OUT dst, Operand src, int size);
   void emit_mov(Register V8_REG_OUT dst, Register src, int size);
-  void emit_mov(Operand dst, Register src, int size);
+  V8_INLINE void emit_mov(Operand dst, Register src, int size);
   void emit_mov(Register V8_REG_OUT dst, Immediate value, int size);
   void emit_mov(Operand dst, Immediate value, int size);
   void emit_mov(Register V8_REG_OUT dst, Immediate64 value, int size);
@@ -4546,6 +4566,63 @@ class EnsureSpace {
   int space_before_;
 #endif
 };
+
+inline void Assembler::emit_operand(int code, Operand adr) {
+  // Redirect to {emit_label_operand} if {adr} contains a label.
+  if (adr.is_label_operand()) {
+    emit_label_operand(code, adr.label().label, adr.label().addend);
+    return;
+  }
+
+  const size_t length = adr.memory().len;
+  V8_ASSUME(1 <= length && length <= 6);
+
+  // Compute the opcode extension to be encoded in the ModR/M byte.
+  V8_ASSUME(0 <= code && code <= 7);
+  DCHECK_EQ((adr.memory().buf[0] & 0x38), 0);
+  uint8_t opcode_extension = code << 3;
+
+  // Use an optimized routine for copying the 1-6 bytes into the assembler
+  // buffer. We execute up to two read and write instructions, while also
+  // minimizing the number of branches.
+  Address src = reinterpret_cast<Address>(adr.memory().buf);
+  Address dst = reinterpret_cast<Address>(pc_);
+  if (length > 4) {
+    // Length is 5 or 6.
+    // Copy range [0, 3] and [len-2, len-1] (might overlap).
+    uint32_t lower_four_bytes = ReadUnalignedValue<uint32_t>(src);
+    lower_four_bytes |= opcode_extension;
+    uint16_t upper_two_bytes = ReadUnalignedValue<uint16_t>(src + length - 2);
+    WriteUnalignedValue<uint16_t>(dst + length - 2, upper_two_bytes);
+    WriteUnalignedValue<uint32_t>(dst, lower_four_bytes);
+  } else {
+    // Length is in [1, 3].
+    uint8_t first_byte = ReadUnalignedValue<uint8_t>(src);
+    first_byte |= opcode_extension;
+    if (length != 1) {
+      // Copy bytes [len-2, len-1].
+      uint16_t upper_two_bytes = ReadUnalignedValue<uint16_t>(src + length - 2);
+      WriteUnalignedValue<uint16_t>(dst + length - 2, upper_two_bytes);
+    }
+    WriteUnalignedValue<uint8_t>(dst, first_byte);
+  }
+
+  pc_ += length;
+}
+
+V8_INLINE void Assembler::emit_mov(Register dst, Operand src, int size) {
+  EnsureSpace ensure_space(this);
+  emit_rex2_or_rex(dst, src, size);
+  emit(0x8B);
+  emit_operand(dst, src);
+}
+
+V8_INLINE void Assembler::emit_mov(Operand dst, Register src, int size) {
+  EnsureSpace ensure_space(this);
+  emit_rex2_or_rex(src, dst, size);
+  emit(0x89);
+  emit_operand(src, dst);
+}
 
 }  // namespace internal
 }  // namespace v8

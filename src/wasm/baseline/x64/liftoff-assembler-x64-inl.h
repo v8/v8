@@ -89,8 +89,10 @@ inline Operand GetMemOp(LiftoffAssembler* assm, Register addr,
   return GetMemOp_Slow(assm, addr, offset_reg, offset_imm, scale_factor);
 }
 
-inline void LoadFromStack(LiftoffAssembler* assm, LiftoffRegister dst,
-                          Operand src, ValueKind kind) {
+// Force-inline so callers with known base registers (e.g. Fill using rbp) can
+// fold Operand construction into the inlined movl/movq emitters.
+V8_INLINE void LoadFromStack(LiftoffAssembler* assm, LiftoffRegister dst,
+                             Operand src, ValueKind kind) {
   switch (kind) {
     case kI16:
       assm->movw(dst.gp(), src);

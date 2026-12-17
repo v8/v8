@@ -820,49 +820,6 @@ void Assembler::GrowBuffer() {
   DCHECK(!buffer_overflow());
 }
 
-void Assembler::emit_operand(int code, Operand adr) {
-  // Redirect to {emit_label_operand} if {adr} contains a label.
-  if (adr.is_label_operand()) {
-    emit_label_operand(code, adr.label().label, adr.label().addend);
-    return;
-  }
-
-  const size_t length = adr.memory().len;
-  V8_ASSUME(1 <= length && length <= 6);
-
-  // Compute the opcode extension to be encoded in the ModR/M byte.
-  V8_ASSUME(0 <= code && code <= 7);
-  DCHECK_EQ((adr.memory().buf[0] & 0x38), 0);
-  uint8_t opcode_extension = code << 3;
-
-  // Use an optimized routine for copying the 1-6 bytes into the assembler
-  // buffer. We execute up to two read and write instructions, while also
-  // minimizing the number of branches.
-  Address src = reinterpret_cast<Address>(adr.memory().buf);
-  Address dst = reinterpret_cast<Address>(pc_);
-  if (length > 4) {
-    // Length is 5 or 6.
-    // Copy range [0, 3] and [len-2, len-1] (might overlap).
-    uint32_t lower_four_bytes = ReadUnalignedValue<uint32_t>(src);
-    lower_four_bytes |= opcode_extension;
-    uint16_t upper_two_bytes = ReadUnalignedValue<uint16_t>(src + length - 2);
-    WriteUnalignedValue<uint16_t>(dst + length - 2, upper_two_bytes);
-    WriteUnalignedValue<uint32_t>(dst, lower_four_bytes);
-  } else {
-    // Length is in [1, 3].
-    uint8_t first_byte = ReadUnalignedValue<uint8_t>(src);
-    first_byte |= opcode_extension;
-    if (length != 1) {
-      // Copy bytes [len-2, len-1].
-      uint16_t upper_two_bytes = ReadUnalignedValue<uint16_t>(src + length - 2);
-      WriteUnalignedValue<uint16_t>(dst + length - 2, upper_two_bytes);
-    }
-    WriteUnalignedValue<uint8_t>(dst, first_byte);
-  }
-
-  pc_ += length;
-}
-
 void Assembler::emit_label_operand(int code, Label* label, int addend) {
   DCHECK(addend == 0 || (is_int8(addend) && label->is_bound()));
   V8_ASSUME(0 <= code && code <= 7);
@@ -1852,13 +1809,6 @@ void Assembler::movw(Operand dst, Immediate imm) {
   emit(static_cast<uint8_t>(imm.value_ >> 8));
 }
 
-void Assembler::emit_mov(Register dst, Operand src, int size) {
-  EnsureSpace ensure_space(this);
-  emit_rex2_or_rex(dst, src, size);
-  emit(0x8B);
-  emit_operand(dst, src);
-}
-
 void Assembler::emit_mov(Register dst, Register src, int size) {
   EnsureSpace ensure_space(this);
   emit_rex2_or_rex(dst, src, size);
@@ -1870,13 +1820,6 @@ void Assembler::emit_mov(Register dst, Register src, int size) {
     xdata_encoder_->onMovRbpRsp();
   }
 #endif
-}
-
-void Assembler::emit_mov(Operand dst, Register src, int size) {
-  EnsureSpace ensure_space(this);
-  emit_rex2_or_rex(src, dst, size);
-  emit(0x89);
-  emit_operand(src, dst);
 }
 
 void Assembler::emit_mov(Register dst, Immediate value, int size) {
