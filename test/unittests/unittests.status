@@ -238,6 +238,7 @@
   'StreamingCompilationTest.*': [SKIP],
   'WasmBreakpointsTest.*': [SKIP],
   'WasmCodegenTest.*': [SKIP],
+  'WasmCodeLookupCacheTest.*': [SKIP],
   'WasmImportWrapperCacheTest.*': [SKIP],
   'WasmMetricsTest.*': [SKIP],
   'WasmSerialization*': [SKIP],
