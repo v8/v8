@@ -2574,8 +2574,13 @@ void MacroAssembler::ResolveWasmCodePointer(Register target,
 
   Add(target, scratch, target);
 
-  Ldr(scratch,
-      MemOperand(target, wasm::WasmCodePointerTable::kOffsetOfSignatureHash));
+  static_assert(sizeof(wasm::WasmCodePointerTableEntry) ==
+                2 * kSystemPointerSize);
+  static_assert(wasm::WasmCodePointerTable::kOffsetOfSignatureHash ==
+                kSystemPointerSize);
+  // Load entrypoint (`target`) and signature hash (`scratch`) in one paired
+  // load. Push/Pop below preserves `target` if it is reused for the hash.
+  Ldp(target, scratch, MemOperand(target));
   bool has_second_tmp = temps.CanAcquire();
   Register signature_hash_register = has_second_tmp ? temps.AcquireX() : target;
   if (!has_second_tmp) {
@@ -2590,9 +2595,8 @@ void MacroAssembler::ResolveWasmCodePointer(Register target,
 #else
   static_assert(sizeof(wasm::WasmCodePointerTableEntry) == 8);
   Add(target, scratch, Operand(target, LSL, 3));
-#endif
-
   Ldr(target, MemOperand(target));
+#endif
 }
 
 void MacroAssembler::CallWasmCodePointer(Register target,
