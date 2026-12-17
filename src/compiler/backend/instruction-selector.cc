@@ -361,12 +361,18 @@ bool InstructionSelector::CanCoverTrappingLoad(OpIndex user,
                                                OpIndex node) const {
   DCHECK(CanCover(user, node));
   const Graph* graph = this->turboshaft_graph();
+  OpEffects node_effects = graph->Get(node).Effects();
   for (OpIndex next = graph->NextIndex(node); next.valid();
        next = graph->NextIndex(next)) {
     if (next == user) break;
-    const Operation& op = graph->Get(next);
-    OpEffects effects = op.Effects();
-    if (effects.produces.control_flow || effects.required_when_unused) {
+    OpEffects effects = graph->Get(next).Effects();
+    // Moving a trapping load past {next} is unsound if {next} depends on
+    // effects produced by {node} (e.g. a non-trapping load whose null or bounds
+    // check was eliminated by {node}, which consumes control_flow), or if
+    // {next} can itself trap, change control flow, or has observable side
+    // effects.
+    if (CannotSwapOperations(node_effects, effects) ||
+        effects.produces.control_flow || effects.required_when_unused) {
       return false;
     }
   }

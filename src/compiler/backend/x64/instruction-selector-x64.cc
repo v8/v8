@@ -6370,8 +6370,11 @@ void InstructionSelector::VisitI64x2Abs(OpIndex node) {
 bool InstructionSelector::CanOptimizeF64x2PromoteLowF32x4(OpIndex node) {
   const Simd128UnaryOp& op = Cast<Opmask::kSimd128F64x2PromoteLowF32x4>(node);
   V<Simd128> input = op.input();
-  return Is<Opmask::kSimd128LoadTransform64Zero>(input) &&
-         CanCover(node, input);
+  const Simd128LoadTransformOp* load_transform =
+      TryCast<Opmask::kSimd128LoadTransform64Zero>(input);
+  return load_transform != nullptr && CanCover(node, input) &&
+         (!load_transform->load_kind.with_trap_handler ||
+          CanCoverTrappingLoad(node, input));
 }
 
 void InstructionSelector::VisitF64x2PromoteLowF32x4(OpIndex node) {
