@@ -543,11 +543,15 @@ void SignalHandler::FillRegisterState(void* context, RegisterState* state) {
 #elif V8_OS_IOS
 
 #if V8_TARGET_ARCH_ARM64
-  // Building for the iOS device.
-  state->pc = reinterpret_cast<void*>(mcontext->__ss.__pc);
-  state->sp = reinterpret_cast<void*>(mcontext->__ss.__sp);
-  state->fp = reinterpret_cast<void*>(mcontext->__ss.__fp);
-  state->lr = reinterpret_cast<void*>(mcontext->__ss.__lr);
+  // Building for the iOS device (use accessors for arm64e compatibility).
+  state->pc =
+      reinterpret_cast<void*>(arm_thread_state64_get_pc(mcontext->__ss));
+  state->sp =
+      reinterpret_cast<void*>(arm_thread_state64_get_sp(mcontext->__ss));
+  state->fp =
+      reinterpret_cast<void*>(arm_thread_state64_get_fp(mcontext->__ss));
+  state->lr =
+      reinterpret_cast<void*>(arm_thread_state64_get_lr(mcontext->__ss));
 #elif V8_TARGET_ARCH_X64
   // Building for the iOS simulator.
   state->pc = reinterpret_cast<void*>(mcontext->__ss.__rip);
