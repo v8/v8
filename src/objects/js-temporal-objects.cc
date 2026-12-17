@@ -2219,6 +2219,23 @@ temporal_rs::TimeZone SystemTimeZoneIdentifier() {
 temporal_rs::TimeZone SystemTimeZoneIdentifier() { return UTCTimeZone(); }
 #endif  //  V8_INTL_SUPPORT
 
+namespace {
+
+// I128Nanoseconds is sign-magnitude (see GetI128FromBigInt), not two's
+// complement.
+temporal_rs::I128Nanoseconds I128NanosecondsFromInt128(absl::int128 ns) {
+  const bool negative = ns < 0;
+  const absl::uint128 magnitude =
+      negative ? -absl::uint128(ns) : absl::uint128(ns);
+  uint64_t high = absl::Uint128High64(magnitude);
+  DCHECK_EQ(high & kU64HighBitMask, 0);
+  if (negative) high |= kU64HighBitMask;
+  return temporal_rs::I128Nanoseconds{.high = high,
+                                      .low = absl::Uint128Low64(magnitude)};
+}
+
+}  // namespace
+
 // https://tc39.es/proposal-temporal/#sec-temporal-systemutcepochnanoseconds
 temporal_rs::I128Nanoseconds SystemUTCEpochNanoseconds(Isolate* isolate) {
   DirectHandle<NativeContext> context = isolate->native_context();
@@ -2229,9 +2246,7 @@ temporal_rs::I128Nanoseconds SystemUTCEpochNanoseconds(Isolate* isolate) {
             isolate, context->temporal_get_epoch_nanoseconds_callback());
     v8::Local<v8::Context> api_context = v8::Utils::ToLocal(context);
     int64_t ns_int = callback(api_context);
-    absl::int128 ns = ns_int;
-    return temporal_rs::I128Nanoseconds{.high = absl::Uint128High64(ns),
-                                        .low = absl::Uint128Low64(ns)};
+    return I128NanosecondsFromInt128(ns_int);
   }
 
   double ms =
@@ -2243,8 +2258,7 @@ temporal_rs::I128Nanoseconds SystemUTCEpochNanoseconds(Isolate* isolate) {
   absl::int128 ns = absl::int128(static_cast<int64_t>(intPart)) * 1'000'000;
   ns += static_cast<int64_t>(std::round(fracPart * 1'000'000));
 
-  return temporal_rs::I128Nanoseconds{.high = absl::Uint128High64(ns),
-                                      .low = absl::Uint128Low64(ns)};
+  return I128NanosecondsFromInt128(ns);
 }
 
 // Gets a ZonedDateTime in the ISO calendar representing system time, using

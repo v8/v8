@@ -22655,6 +22655,28 @@ void Verify(v8::Isolate* isolate, Local<v8::Object> obj) {
 
 }  // namespace
 
+#ifdef V8_TEMPORAL_SUPPORT
+// regression: Temporal.Now must accept a system time before 1970.
+TEST_F(ApiTest, TemporalNowBefore1970) {
+  LocalContext env;
+  v8::HandleScope scope(isolate());
+  env.local()->SetTemporalHostSystemUTCEpochNanosecondsCallback(
+      [](Local<Context>) -> int64_t { return -3'599'165'000'000; });
+  ExpectString("Temporal.Now.instant().toString()", "1969-12-31T23:00:00.835Z");
+  ExpectString("String(Temporal.Now.instant().epochNanoseconds)",
+               "-3599165000000");
+  ExpectString("Temporal.Now.plainDateISO('UTC').toString()", "1969-12-31");
+  ExpectString("Temporal.Now.zonedDateTimeISO('UTC').toString()",
+               "1969-12-31T23:00:00.835+00:00[UTC]");
+
+  env.local()->SetTemporalHostSystemUTCEpochNanosecondsCallback(
+      [](Local<Context>) -> int64_t { return 1'000'000'001; });
+  ExpectString("Temporal.Now.instant().toString()",
+               "1970-01-01T00:00:01.000000001Z");
+  env.local()->SetTemporalHostSystemUTCEpochNanosecondsCallback(nullptr);
+}
+#endif  // V8_TEMPORAL_SUPPORT
+
 THREADED_TEST(ApiTest, ObjectNew) {
   LocalContext env;
   v8::Isolate* isolate = env.isolate();
