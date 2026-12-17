@@ -7,6 +7,7 @@
 #ifdef V8_ENABLE_GENERATED_CODE_VALIDATOR
 
 #include "src/base/logging.h"
+#include "src/base/ring-buffer.h"
 #include "src/builtins/builtins.h"
 #include "src/codegen/x64/register-x64.h"
 #include "src/objects/code-inl.h"
@@ -30,12 +31,12 @@ struct FdInstrFormatter {
 
 }  // namespace
 
-#define VALIDATOR_CHECK(condition, message)                \
-  do {                                                     \
-    if (V8_UNLIKELY(!(condition))) {                       \
-      violations_reporter_.ReportViolationWithInstruction( \
-          pc, FdInstrFormatter::Format(instr), (message)); \
-    }                                                      \
+#define VALIDATOR_CHECK_WITH_INSTRUCTION(condition, message) \
+  do {                                                       \
+    if (V8_UNLIKELY(!(condition))) {                         \
+      violations_reporter_.ReportViolationWithInstruction(   \
+          pc, FdInstrFormatter::Format(instr), (message));   \
+    }                                                        \
   } while (false)
 
 class InstructionHandler {
@@ -49,14 +50,29 @@ class InstructionHandler {
   using Utils = GeneratedCodeValidator::Utils;
   using State = GeneratedCodeValidator::State;
   using BoolValue = State::BoolValue;
-  using Node = GeneratedCodeValidator::ControlFlowGraph<FdInstr>::Node;
+  using JumpTableType = GeneratedCodeValidator::JumpTableType;
+  using JumpTable = GeneratedCodeValidator::JumpTable;
+  using AccessedJumpTable = GeneratedCodeValidator::AccessedJumpTable;
+  using Graph = GeneratedCodeValidator::ControlFlowGraph<FdInstr>;
+  using Node = Graph::Node;
+
+  // Longest prefix preceding `jmp` in a jump-table sequence is `leaq` +
+  // `movsxlq` + `addq` = 3 instructions.
+  static constexpr uint8_t kMaxJumpTablePrefixLength = 3;
+
+  struct DecodedInstruction {
+    const uint8_t* pc;
+    FdInstr instr;
+  };
 
  public:
   InstructionHandler(Isolate* isolate, Tagged<Code> code,
                      ViolationsReporter& violations_reporter)
       : isolate_(isolate),
         code_(code),
-        violations_reporter_(violations_reporter) {}
+        violations_reporter_(violations_reporter) {
+    DCHECK_NE(code_->kind(), CodeKind::REGEXP);
+  }
 
   void CheckStateDataFlowIndependent(const uint8_t* pc, const FdInstr& instr) {
     static_assert(kMaxOperands == (sizeof(instr.operands) / sizeof(FdOp)));
@@ -65,12 +81,9 @@ class InstructionHandler {
 
   State UpdateState(const Node& node) {
     State state = node.input_state();
-    // REGEXP code doesn't follow the V8 ABI and instead uses standard C ABI.
-    if (code_->kind() != CodeKind::REGEXP) {
-      const FdInstr& instr = node.instr();
-      UpdateCageBaseRegisterState(instr, state);
-      UpdateRootRegisterState(instr, state);
-    }
+    const FdInstr& instr = node.instr();
+    UpdateCageBaseRegisterState(instr, state);
+    UpdateRootRegisterState(instr, state);
     return state;
   }
 
@@ -78,11 +91,8 @@ class InstructionHandler {
     const uint8_t* pc = node.pc();
     const FdInstr& instr = node.instr();
     const State& state = node.input_state();
-    // REGEXP code doesn't follow the V8 ABI and instead uses standard C ABI.
-    if (code_->kind() != CodeKind::REGEXP) {
-      CheckNoWritesToCageBaseRegister(pc, instr, state);
-      CheckNoWritesToRootRegister(pc, instr, state);
-    }
+    CheckNoWritesToCageBaseRegister(pc, instr, state);
+    CheckNoWritesToRootRegister(pc, instr, state);
   }
 
  private:
@@ -177,10 +187,11 @@ class InstructionHandler {
         if (!IsCageBaseReg(instr, 0)) {
           return;
         }
-        VALIDATOR_CHECK(state.is_cage_base_reg_valid_ == BoolValue::kFalse,
-                        "Instruction overwrites a valid cage base register");
+        VALIDATOR_CHECK_WITH_INSTRUCTION(
+            state.is_cage_base_reg_valid_ == BoolValue::kFalse,
+            "Instruction overwrites a valid cage base register");
         if (IsValidCageBaseRegInitialization(instr)) {
-          VALIDATOR_CHECK(
+          VALIDATOR_CHECK_WITH_INSTRUCTION(
               state.is_root_reg_valid_ == BoolValue::kTrue,
               "Cage base register initialization uses invalid root register");
           return;
@@ -194,7 +205,7 @@ class InstructionHandler {
 
     // Check that no operand is the cage base register.
     for (int i = 0; i < kMaxOperands; i++) {
-      VALIDATOR_CHECK(
+      VALIDATOR_CHECK_WITH_INSTRUCTION(
           !IsCageBaseReg(instr, i),
           std::format("Instruction accesses cage bage register at operand {0}",
                       i));
@@ -237,8 +248,9 @@ class InstructionHandler {
         if (!IsRootReg(instr, 0)) {
           return;
         }
-        VALIDATOR_CHECK(state.is_root_reg_valid_ == BoolValue::kFalse,
-                        "Instruction overwrites a valid root register");
+        VALIDATOR_CHECK_WITH_INSTRUCTION(
+            state.is_root_reg_valid_ == BoolValue::kFalse,
+            "Instruction overwrites a valid root register");
         if (IsValidRootRegInitialization(instr)) {
           return;
         }
@@ -251,7 +263,7 @@ class InstructionHandler {
 
     // Check that no operand is the cage base register or the root register.
     for (int i = 0; i < kMaxOperands; i++) {
-      VALIDATOR_CHECK(
+      VALIDATOR_CHECK_WITH_INSTRUCTION(
           !IsRootReg(instr, i),
           std::format("Instruction accesses root register at operand {0}", i));
     }
@@ -263,10 +275,10 @@ class InstructionHandler {
   // or reserved for OS/runtime thread-local storage (TLS) and can be used to
   // escape the sandbox.
   void CheckNoSegmentRegisters(const uint8_t* pc, const FdInstr& instr) {
-    VALIDATOR_CHECK(FD_SEGMENT(&instr) == FD_REG_NONE,
-                    "Instruction uses a segment register");
+    VALIDATOR_CHECK_WITH_INSTRUCTION(FD_SEGMENT(&instr) == FD_REG_NONE,
+                                     "Instruction uses a segment register");
     for (int i = 0; i < kMaxOperands; ++i) {
-      VALIDATOR_CHECK(
+      VALIDATOR_CHECK_WITH_INSTRUCTION(
           !(FD_OP_TYPE(&instr, i) == FD_OT_REG &&
             FD_OP_REG_TYPE(&instr, i) == FD_RT_SEG),
           std::format("Instruction uses a segment register at operand {0}", i));
@@ -328,92 +340,279 @@ class InstructionHandler {
     }
   }
 
+ public:
+  struct ControlFlowInfo {
+    base::SmallVector<const uint8_t*, 2> successors;
+    std::optional<AccessedJumpTable> jump_table;
+  };
+
+  // TODO(523128533): Handle indirect calls and tail calls.
+  ControlFlowInfo AnalyzeControlFlow(const uint8_t* pc, const FdInstr& instr,
+                                     const uint8_t* next_pc) {
+    bool falls_through = true;
+    const uint8_t* jump_target = nullptr;
+    std::optional<AccessedJumpTable> jump_table;
+    switch (FD_TYPE(&instr)) {
+      // Unconditional jumps.
+      case FDI_JMP:
+        falls_through = false;
+        if (FD_OP_TYPE(&instr, 0) == FD_OT_OFF) {
+          jump_target = pc + FD_SIZE(&instr) + FD_OP_IMM(&instr, 0);
+        } else {
+          jump_table = TryMatchJumpTable(pc, instr);
+          // TODO(523128533): Handle non-jump-table indirect jumps.
+        }
+        break;
+      case FDI_JMPF:
+        // TODO(523128533): Handle indirect jumps.
+        falls_through = false;
+        break;
+      // Conditional direct jumps.
+      case FDI_JA:
+      case FDI_JBE:
+      case FDI_JC:
+      case FDI_JCXZ:
+      case FDI_JG:
+      case FDI_JGE:
+      case FDI_JL:
+      case FDI_JLE:
+      case FDI_JNC:
+      case FDI_JNO:
+      case FDI_JNP:
+      case FDI_JNS:
+      case FDI_JNZ:
+      case FDI_JO:
+      case FDI_JP:
+      case FDI_JS:
+      case FDI_JZ:
+      case FDI_LOOP:
+      case FDI_LOOPNZ:
+      case FDI_LOOPZ:
+        DCHECK_EQ(FD_OP_TYPE(&instr, 0), FD_OT_OFF);
+        jump_target = pc + FD_SIZE(&instr) + FD_OP_IMM(&instr, 0);
+        break;
+      // Return instructions.
+      case FDI_RET:
+      case FDI_RETF:
+      case FDI_IRET:
+      case FDI_UIRET:
+      case FDI_ERETS:
+      case FDI_ERETU:
+      case FDI_SYSRET:
+      case FDI_SYSEXIT:
+      case FDI_RSM:
+      case FDI_SEAMRET:
+        falls_through = false;
+        break;
+      // Call instructions are treated as non-control-flow to keep the graph
+      // intra-procedural.
+      // TODO(523128533): Properly handle calls, including handling of register
+      // values across calls.
+      case FDI_CALL:
+      case FDI_CALLF:
+        DCHECK(falls_through);
+        break;
+      default:
+        break;
+    }
+    base::SmallVector<const uint8_t*, 2> successors;
+    if (falls_through && next_pc != nullptr) {
+      successors.push_back(next_pc);
+    }
+    if (jump_target != nullptr && (!falls_through || jump_target != next_pc)) {
+      successors.push_back(jump_target);
+    }
+    recent_instructions_.Push({pc, instr});
+    return {std::move(successors), jump_table};
+  }
+
+ private:
+  const DecodedInstruction* GetPreviousContiguous(
+      size_t reverse_index, const uint8_t* expected_end_pc) const {
+    const DecodedInstruction* entry = recent_instructions_.Get(reverse_index);
+    if (entry == nullptr ||
+        entry->pc + FD_SIZE(&entry->instr) != expected_end_pc) {
+      return nullptr;
+    }
+    return entry;
+  }
+
+  static bool IsReg64(const FdInstr& instr, int op_idx) {
+    return FD_OP_TYPE(&instr, op_idx) == FD_OT_REG &&
+           FD_OP_REG_TYPE(&instr, op_idx) == FD_RT_GPL &&
+           FD_OP_SIZE(&instr, op_idx) == kSystemPointerSize;
+  }
+
+  // LINT.IfChange(TryMatchJumpTable)
+  static std::optional<const uint8_t*> TryMatchLeaRip(
+      const DecodedInstruction* entry, int table_reg) {
+    if (entry == nullptr) {
+      // Bail out if there is no contiguous instruction at the expected `leaq`
+      // position.
+      return std::nullopt;
+    }
+    const FdInstr& instr = entry->instr;
+    if (FD_TYPE(&instr) == FDI_LEA &&
+        FD_ADDRSIZE(&instr) == kSystemPointerSize && IsReg64(instr, 0) &&
+        FD_OP_REG(&instr, 0) == table_reg &&
+        FD_OP_TYPE(&instr, 1) == FD_OT_MEM &&
+        FD_OP_BASE(&instr, 1) == FD_REG_IP &&
+        FD_OP_INDEX(&instr, 1) == FD_REG_NONE) {
+      return entry->pc + FD_SIZE(&instr) + FD_OP_DISP(&instr, 1);
+    }
+    // Bail out if the instruction is not `leaq <table_reg>, [rip + disp32]`.
+    return std::nullopt;
+  }
+
+  static bool HasPrefixBeforeOpcode(const uint8_t* pc, const FdInstr& instr,
+                                    uint8_t prefix, uint8_t opcode) {
+    const size_t size = FD_SIZE(&instr);
+    for (size_t i = 0; i < size; ++i) {
+      if (pc[i] == opcode) {
+        return false;
+      }
+      if (pc[i] == prefix) {
+        return true;
+      }
+    }
+    UNREACHABLE();
+  }
+
+  std::optional<AccessedJumpTable> TryMatchJumpTable(
+      const uint8_t* pc, const FdInstr& instr) const {
+    DCHECK_EQ(FD_TYPE(&instr), FDI_JMP);
+    DCHECK_NE(FD_OP_TYPE(&instr, 0), FD_OT_OFF);
+
+    // `fadec` decodes `JMP r/m64` (`FF /4`) with Intel's `F64` semantics,
+    // reporting `FD_OP_SIZE == 8` even when a `0x66` operand-size override
+    // prefix is present, whereas AMD64 executes `66 FF /4` as a 16-bit jump.
+    // Reject any `0x66` prefix before the `0xFF` opcode.
+    static constexpr uint8_t kOperandSizeOverridePrefix = 0x66;
+    static constexpr uint8_t kIndirectJmpOpcode = 0xFF;
+    if (HasPrefixBeforeOpcode(pc, instr, kOperandSizeOverridePrefix,
+                              kIndirectJmpOpcode)) {
+      return std::nullopt;
+    }
+
+    // Pattern 1 (`MacroAssembler::Switch` and non-builtin
+    // `CodeGenerator::AssembleArchTableSwitch`):
+    //   leaq <table_reg>, [rip + disp32]
+    //   jmp  [<table_reg> + <idx_reg> * 8]
+    if (FD_OP_TYPE(&instr, 0) == FD_OT_MEM) {
+      const int table_reg = FD_OP_BASE(&instr, 0);
+      const int index_reg = FD_OP_INDEX(&instr, 0);
+      if (FD_ADDRSIZE(&instr) == kSystemPointerSize &&
+          FD_OP_SIZE(&instr, 0) == kSystemPointerSize &&
+          table_reg != FD_REG_NONE && table_reg != FD_REG_IP &&
+          index_reg != FD_REG_NONE && table_reg != index_reg &&
+          FD_OP_SCALE(&instr, 0) == kSystemPointerSizeLog2 &&
+          FD_OP_DISP(&instr, 0) == 0) {
+        const DecodedInstruction* prev1 = GetPreviousContiguous(0, pc);
+        if (std::optional<const uint8_t*> table_addr =
+                TryMatchLeaRip(prev1, table_reg)) {
+          return AccessedJumpTable{.table = {.address = *table_addr,
+                                             .type = JumpTableType::kAbsolute},
+                                   .prefix_start_pc = prev1->pc,
+                                   .index_reg = index_reg};
+        }
+      }
+      // Bail out if the memory `jmp` operand is not `[<table_reg> + <idx_reg> *
+      // 8]` (with distinct GPRs) preceded by `leaq <table_reg>, [rip +
+      // disp32]`.
+      return std::nullopt;
+    }
+
+    // Pattern 2 (table-relative 32-bit offsets; builtin
+    // `CodeGenerator::AssembleArchTableSwitch`):
+    //   leaq    <table_reg>, [rip + disp32]
+    //   movsxlq <offset_reg>, [<table_reg> + <idx_reg> * 4]
+    //   addq    <offset_reg>, <table_reg>
+    //   jmp     <offset_reg>
+    static constexpr int kInt32SizeLog2 = 2;
+    if (IsReg64(instr, 0)) {
+      const int target_reg = FD_OP_REG(&instr, 0);
+      const DecodedInstruction* prev1 = GetPreviousContiguous(0, pc);
+      if (prev1 == nullptr) {
+        // Bail out if there is no contiguous instruction immediately before
+        // `jmp`.
+        return std::nullopt;
+      }
+      const FdInstr& add_instr = prev1->instr;
+      if (FD_TYPE(&add_instr) != FDI_ADD || !IsReg64(add_instr, 0) ||
+          FD_OP_REG(&add_instr, 0) != target_reg || !IsReg64(add_instr, 1)) {
+        // Bail out if the instruction preceding `jmp <target_reg>` is not a
+        // 64-bit register-to-register `addq` writing to `<target_reg>`.
+        return std::nullopt;
+      }
+      const int add_rhs_reg = FD_OP_REG(&add_instr, 1);
+      if (add_rhs_reg == target_reg) {
+        // Bail out if `addq` adds a register to itself: `<offset_reg>` and
+        // `<table_reg>` must be distinct so `movsxlq` does not clobber
+        // `<table_reg>`.
+        return std::nullopt;
+      }
+
+      const DecodedInstruction* prev2 = GetPreviousContiguous(1, prev1->pc);
+      if (prev2 == nullptr) {
+        // Bail out if there is no contiguous instruction immediately before
+        // `addq`.
+        return std::nullopt;
+      }
+      const FdInstr& movsx_instr = prev2->instr;
+      if (FD_TYPE(&movsx_instr) != FDI_MOVSX ||
+          FD_ADDRSIZE(&movsx_instr) != kSystemPointerSize ||
+          !IsReg64(movsx_instr, 0) ||
+          FD_OP_TYPE(&movsx_instr, 1) != FD_OT_MEM ||
+          FD_OP_SIZE(&movsx_instr, 1) != kInt32Size ||
+          FD_OP_SCALE(&movsx_instr, 1) != kInt32SizeLog2 ||
+          FD_OP_DISP(&movsx_instr, 1) != 0 ||
+          FD_OP_INDEX(&movsx_instr, 1) == FD_REG_NONE) {
+        // Bail out if the instruction preceding `addq` is not `movsxlq
+        // <offset_reg>, [<table_reg> + <idx_reg> * 4]`.
+        return std::nullopt;
+      }
+      const int offset_reg = FD_OP_REG(&movsx_instr, 0);
+      const int table_reg = FD_OP_BASE(&movsx_instr, 1);
+      const int index_reg = FD_OP_INDEX(&movsx_instr, 1);
+      if (table_reg == index_reg) {
+        // Bail out if `<table_reg>` and `<idx_reg>` alias, as the preceding
+        // `leaq` into `<table_reg>` would have overwritten `<idx_reg>`.
+        return std::nullopt;
+      }
+      // Verify that `addq` adds `<table_reg>` (verified below via
+      // `TryMatchLeaRip` to hold the RIP-relative table address) into
+      // `<offset_reg>` (the table-relative 32-bit offset loaded by `movsxlq`).
+      if (offset_reg == target_reg && table_reg == add_rhs_reg) {
+        const DecodedInstruction* prev3 = GetPreviousContiguous(2, prev2->pc);
+        if (std::optional<const uint8_t*> table_addr =
+                TryMatchLeaRip(prev3, table_reg)) {
+          return AccessedJumpTable{.table = {.address = *table_addr,
+                                             .type = JumpTableType::kRelative},
+                                   .prefix_start_pc = prev3->pc,
+                                   .index_reg = index_reg};
+        }
+      }
+      // Bail out if `addq` does not combine `<table_reg>` and `<offset_reg>` or
+      // is not preceded by `leaq <table_reg>, [rip + disp32]`.
+      return std::nullopt;
+    }
+
+    // Bail out if `jmp` does not match any supported jump-table dispatch
+    // pattern.
+    return std::nullopt;
+  }
+  // clang-format off
+  // LINT.ThenChange(
+  //   /src/codegen/x64/macro-assembler-x64.cc:SwitchJumpTable,
+  //   /src/compiler/backend/x64/code-generator-x64.cc:TableSwitch)
+  // clang-format on
+
   Isolate* const isolate_;
   const Tagged<Code> code_;
   ViolationsReporter& violations_reporter_;
+  base::RingBuffer<DecodedInstruction, kMaxJumpTablePrefixLength>
+      recent_instructions_;
 };
-
-namespace {
-
-// TODO(523128533): Handle jump tables, indirect calls, and tail calls.
-base::SmallVector<const uint8_t*, 2> GetSuccessors(const uint8_t* pc,
-                                                   const FdInstr& instr,
-                                                   const uint8_t* next_pc) {
-  bool falls_through = true;
-  const uint8_t* jump_target = nullptr;
-  switch (FD_TYPE(&instr)) {
-    // Unconditional jumps.
-    case FDI_JMP:
-      falls_through = false;
-      if (FD_OP_TYPE(&instr, 0) == FD_OT_OFF) {
-        jump_target = pc + FD_SIZE(&instr) + FD_OP_IMM(&instr, 0);
-      } else {
-        // TODO(523128533): Handle jump tables and indirect jumps.
-      }
-      break;
-    case FDI_JMPF:
-      // TODO(523128533): Handle indirect jumps.
-      falls_through = false;
-      break;
-    // Conditional direct jumps.
-    case FDI_JA:
-    case FDI_JBE:
-    case FDI_JC:
-    case FDI_JCXZ:
-    case FDI_JG:
-    case FDI_JGE:
-    case FDI_JL:
-    case FDI_JLE:
-    case FDI_JNC:
-    case FDI_JNO:
-    case FDI_JNP:
-    case FDI_JNS:
-    case FDI_JNZ:
-    case FDI_JO:
-    case FDI_JP:
-    case FDI_JS:
-    case FDI_JZ:
-    case FDI_LOOP:
-    case FDI_LOOPNZ:
-    case FDI_LOOPZ:
-      DCHECK_EQ(FD_OP_TYPE(&instr, 0), FD_OT_OFF);
-      jump_target = pc + FD_SIZE(&instr) + FD_OP_IMM(&instr, 0);
-      break;
-    // Return instructions.
-    case FDI_RET:
-    case FDI_RETF:
-    case FDI_IRET:
-    case FDI_UIRET:
-    case FDI_ERETS:
-    case FDI_ERETU:
-    case FDI_SYSRET:
-    case FDI_SYSEXIT:
-    case FDI_RSM:
-    case FDI_SEAMRET:
-      falls_through = false;
-      break;
-    // Call instructions are treated as non-control-flow to keep the graph
-    // intra-procedural.
-    // TODO(523128533): Properly handle calls, including handling of register
-    // values across calls.
-    case FDI_CALL:
-    case FDI_CALLF:
-      DCHECK(falls_through);
-      break;
-    default:
-      break;
-  }
-  base::SmallVector<const uint8_t*, 2> successors;
-  if (falls_through && next_pc != nullptr) {
-    successors.push_back(next_pc);
-  }
-  if (jump_target != nullptr && (!falls_through || jump_target != next_pc)) {
-    successors.push_back(jump_target);
-  }
-  return successors;
-}
-
-}  // namespace
 
 // static
 size_t GeneratedCodeValidator::EstimateInstructionCount(Tagged<Code> code) {
@@ -430,7 +629,7 @@ void GeneratedCodeValidator::ValidateImpl(Isolate* isolate, Tagged<Code> code) {
   InstructionHandler instruction_handler(isolate, code, reporter);
   ControlFlowGraph<FdInstr> graph(code);
 
-  InstructionIteratorSkippingData it(code);
+  InstructionIteratorSkippingData it(code, reporter);
 
   while (!it.IsDone()) {
     const uint8_t* pc = it.GetCurrent();
@@ -451,14 +650,22 @@ void GeneratedCodeValidator::ValidateImpl(Isolate* isolate, Tagged<Code> code) {
     instruction_handler.CheckStateDataFlowIndependent(pc, instr);
     it.Advance(res);
     const uint8_t* next_pc = it.IsDone() ? nullptr : it.GetCurrent();
-    graph.AddNode(pc, instr, GetSuccessors(pc, instr, next_pc));
+    auto [successors, jump_table] =
+        instruction_handler.AnalyzeControlFlow(pc, instr, next_pc);
+    graph.AddNode(pc, instr, std::move(successors), jump_table);
   }
 
+  std::vector<JumpTable> resolved_jump_tables =
+      graph.ResolveJumpTables(reporter);
+  VerifyJumpTables(it.skipped_jump_tables(), resolved_jump_tables, reporter);
+  if (reporter.has_violations()) {
+    return;
+  }
   graph.Validate(instruction_handler);
 }
 
 }  // namespace v8::internal
 
-#undef VALIDATOR_CHECK
+#undef VALIDATOR_CHECK_WITH_INSTRUCTION
 
 #endif  // V8_ENABLE_GENERATED_CODE_VALIDATOR

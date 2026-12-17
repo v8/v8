@@ -4348,6 +4348,11 @@ void CodeGenerator::AssembleArchTableSwitch(Instruction* instr) {
   __ B(fallthrough, hs);
 
   Label* const jump_table = AddJumpTable(cases);
+  // Prevent constant or veneer pool emission inside the dispatch sequence so
+  // the generated code validator can match it contiguously.
+  MacroAssembler::BlockPoolsScope no_pool_inbetween(
+      masm(), (PatchingAssembler::kAdrFarPatchableNInstrs + 3) * kInstrSize);
+  // LINT.IfChange(TableSwitch)
   Register addr = scope.AcquireX();
   __ Adr(addr, jump_table, MacroAssembler::kAdrFar);
   Register offset = scope.AcquireX();
@@ -4357,6 +4362,10 @@ void CodeGenerator::AssembleArchTableSwitch(Instruction* instr) {
   // to 'addr' to reconstruct the absolute address.
   __ Add(addr, addr, offset);
   __ Br(addr);
+  // clang-format off
+  // LINT.ThenChange(
+  //   /src/sandbox/generated-code-validator-arm64.cc:TryMatchJumpTable)
+  // clang-format on
 }
 
 void CodeGenerator::AssembleJumpTable(base::Vector<Label*> targets) {

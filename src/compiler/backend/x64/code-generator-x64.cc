@@ -8638,6 +8638,7 @@ void CodeGenerator::AssembleArchTableSwitch(Instruction* instr) {
   Label* const table = AddJumpTable(cases);
   __ cmpl(input, Immediate(case_count));
   __ j(above_equal, GetLabel(i.InputRpo(1)));
+  // LINT.IfChange(TableSwitch)
   __ leaq(kScratchRegister, Operand(table));
 
   if (V8_UNLIKELY(Builtins::IsBuiltinId(masm_.builtin()))) {
@@ -8657,6 +8658,10 @@ void CodeGenerator::AssembleArchTableSwitch(Instruction* instr) {
     // jmp [table + index*8]
     __ jmp(Operand(kScratchRegister, input, times_8, 0), /*notrack=*/true);
   }
+  // clang-format off
+  // LINT.ThenChange(
+  //   /src/sandbox/generated-code-validator-x64.cc:TryMatchJumpTable)
+  // clang-format on
 }
 
 void CodeGenerator::AssembleArchSelect(Instruction* instr,

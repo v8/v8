@@ -5130,12 +5130,17 @@ void PatchingAssembler::PatchAdrFar(int64_t target_offset) {
   // Patch to load the correct address.
   Register rd = Register::XRegFromCode(rd_code);
   Register scratch = Register::XRegFromCode(scratch_code);
+  // LINT.IfChange(PatchAdrFar)
   // Addresses are only 48 bits.
   adr(rd, target_offset & 0xFFFF);
   movz(scratch, (target_offset >> 16) & 0xFFFF, 16);
   movk(scratch, (target_offset >> 32) & 0xFFFF, 32);
   DCHECK_EQ(target_offset >> 48, 0);
   add(rd, rd, scratch);
+  // clang-format off
+  // LINT.ThenChange(
+  //   /src/sandbox/generated-code-validator-arm64.cc:TryMatchAdr)
+  // clang-format on
 }
 
 void PatchingAssembler::PatchSubSp(uint32_t immediate) {

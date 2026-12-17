@@ -1044,6 +1044,7 @@ void MacroAssembler::Adr(const Register& rd, Label* label, AdrHint hint) {
   DCHECK(allow_macro_instructions());
   DCHECK(!rd.IsZero());
 
+  // LINT.IfChange(Adr)
   if (hint == kAdrNear) {
     adr(rd, label);
     return;
@@ -1072,6 +1073,10 @@ void MacroAssembler::Adr(const Register& rd, Label* label, AdrHint hint) {
     }
     movz(scratch, 0);
   }
+  // clang-format off
+  // LINT.ThenChange(
+  //   /src/sandbox/generated-code-validator-arm64.cc:TryMatchAdr)
+  // clang-format on
 }
 
 void MacroAssembler::B(Label* label, BranchType type, Register reg, int bit) {
@@ -1243,9 +1248,19 @@ void MacroAssembler::Switch(Register scratch, Register value,
   }
   Cmp(value, Immediate(num_labels));
   B(&fallthrough, hs);
-  Adr(table, &jump_table);
-  Ldr(table, MemOperand(table, value, LSL, kSystemPointerSizeLog2));
-  Br(table);
+  {
+    // Prevent constant or veneer pool emission inside the dispatch sequence so
+    // the generated code validator can match it contiguously.
+    BlockPoolsScope no_pool_inbetween(this, 3 * kInstrSize);
+    // LINT.IfChange(SwitchJumpTable)
+    Adr(table, &jump_table);
+    Ldr(table, MemOperand(table, value, LSL, kSystemPointerSizeLog2));
+    Br(table);
+    // clang-format off
+    // LINT.ThenChange(
+    //   /src/sandbox/generated-code-validator-arm64.cc:TryMatchJumpTable)
+    // clang-format on
+  }
   // Emit the jump table inline, under the assumption that it's not too big.
   // Make sure there are no veneer pool entries in the middle of the table.
   const int jump_table_size = num_labels * kSystemPointerSize;

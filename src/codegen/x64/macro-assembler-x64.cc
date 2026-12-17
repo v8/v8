@@ -3195,6 +3195,7 @@ void MacroAssembler::Switch(Register scratch, Register reg, int case_value_base,
   }
   cmpq(reg, Immediate(num_labels));
   j(above_equal, &fallthrough);
+  // LINT.IfChange(SwitchJumpTable)
   leaq(table, MemOperand(&jump_table));
 #ifdef V8_ENABLE_CET_IBT
   // Add the notrack prefix to disable landing pad enforcement.
@@ -3202,6 +3203,10 @@ void MacroAssembler::Switch(Register scratch, Register reg, int case_value_base,
 #else
   jmp(MemOperand(table, reg, times_8, 0));
 #endif
+  // clang-format off
+  // LINT.ThenChange(
+  //   /src/sandbox/generated-code-validator-x64.cc:TryMatchJumpTable)
+  // clang-format on
   // Emit the jump table inline, under the assumption that it's not too big.
   Align(kSystemPointerSize);
   bind(&jump_table);

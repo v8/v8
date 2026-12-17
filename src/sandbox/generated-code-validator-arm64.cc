@@ -7,7 +7,9 @@
 #ifdef V8_ENABLE_GENERATED_CODE_VALIDATOR
 
 #include "src/base/logging.h"
+#include "src/base/ring-buffer.h"
 #include "src/builtins/builtins.h"
+#include "src/codegen/arm64/assembler-arm64.h"
 #include "src/codegen/arm64/instructions-arm64.h"
 #include "src/codegen/arm64/register-arm64.h"
 #include "src/objects/code-inl.h"
@@ -106,12 +108,12 @@ static bool Da64OpEquals(const Da64Op& op1, const Da64Op& op2) {
 
 }  // namespace
 
-#define VALIDATOR_CHECK(condition, message)                 \
-  do {                                                      \
-    if (V8_UNLIKELY(!(condition))) {                        \
-      violations_reporter_.ReportViolationWithInstruction(  \
-          pc, Da64InstFormatter::Format(instr), (message)); \
-    }                                                       \
+#define VALIDATOR_CHECK_WITH_INSTRUCTION(condition, message) \
+  do {                                                       \
+    if (V8_UNLIKELY(!(condition))) {                         \
+      violations_reporter_.ReportViolationWithInstruction(   \
+          pc, Da64InstFormatter::Format(instr), (message));  \
+    }                                                        \
   } while (false)
 
 class InstructionHandler {
@@ -125,7 +127,21 @@ class InstructionHandler {
   using Utils = GeneratedCodeValidator::Utils;
   using State = GeneratedCodeValidator::State;
   using BoolValue = State::BoolValue;
-  using Node = GeneratedCodeValidator::ControlFlowGraph<Da64Inst>::Node;
+  using JumpTableType = GeneratedCodeValidator::JumpTableType;
+  using JumpTable = GeneratedCodeValidator::JumpTable;
+  using AccessedJumpTable = GeneratedCodeValidator::AccessedJumpTable;
+  using Graph = GeneratedCodeValidator::ControlFlowGraph<Da64Inst>;
+  using Node = Graph::Node;
+
+  // Longest prefix preceding `br` in a jump-table sequence is
+  // `Adr(..., kAdrFar)` (4 instructions) + `ldrsw` + `add` = 6 instructions.
+  static constexpr uint8_t kMaxJumpTablePrefixLength =
+      PatchingAssembler::kAdrFarPatchableNInstrs + 2;
+
+  struct DecodedInstruction {
+    const uint8_t* pc;
+    Da64Inst instr;
+  };
 
  public:
   InstructionHandler(Isolate* isolate, Tagged<Code> code,
@@ -134,6 +150,7 @@ class InstructionHandler {
         violations_reporter_(violations_reporter),
         expected_root_reg_value_(
             ExternalReference::isolate_root(isolate).raw()) {
+    DCHECK_NE(code_->kind(), CodeKind::REGEXP);
     CHECK_NE(expected_root_reg_value_, kNullAddress);
   }
 
@@ -144,12 +161,9 @@ class InstructionHandler {
 
   State UpdateState(const Node& node) {
     State state = node.input_state();
-    // REGEXP code doesn't follow the V8 ABI and instead uses standard C ABI.
-    if (code_->kind() != CodeKind::REGEXP) {
-      const Da64Inst& instr = node.instr();
-      UpdateCageBaseRegisterState(instr, state);
-      UpdateRootRegisterState(instr, state);
-    }
+    const Da64Inst& instr = node.instr();
+    UpdateCageBaseRegisterState(instr, state);
+    UpdateRootRegisterState(instr, state);
     return state;
   }
 
@@ -157,11 +171,8 @@ class InstructionHandler {
     const uint8_t* pc = node.pc();
     const Da64Inst& instr = node.instr();
     const State& state = node.input_state();
-    // REGEXP code doesn't follow the V8 ABI and instead uses standard C ABI.
-    if (code_->kind() != CodeKind::REGEXP) {
-      CheckNoWritesToCageBaseRegister(pc, instr, state);
-      CheckNoWritesToRootRegister(pc, instr, state);
-    }
+    CheckNoWritesToCageBaseRegister(pc, instr, state);
+    CheckNoWritesToRootRegister(pc, instr, state);
   }
 
  private:
@@ -275,10 +286,11 @@ class InstructionHandler {
         if (!IsCageBaseReg(instr.ops[0])) {
           return;
         }
-        VALIDATOR_CHECK(state.is_cage_base_reg_valid_ == BoolValue::kFalse,
-                        "Instruction overwrites a valid cage base register");
+        VALIDATOR_CHECK_WITH_INSTRUCTION(
+            state.is_cage_base_reg_valid_ == BoolValue::kFalse,
+            "Instruction overwrites a valid cage base register");
         if (IsValidCageBaseRegInitialization(instr)) {
-          VALIDATOR_CHECK(
+          VALIDATOR_CHECK_WITH_INSTRUCTION(
               state.is_root_reg_valid_ == BoolValue::kTrue,
               "Cage base register initialization uses invalid root register");
           return;
@@ -292,7 +304,7 @@ class InstructionHandler {
 
     // Check that no operand is the cage base register.
     for (int i = 0; i < kMaxOperands; i++) {
-      VALIDATOR_CHECK(
+      VALIDATOR_CHECK_WITH_INSTRUCTION(
           !IsCageBaseReg(instr.ops[i]) && !IsCageBaseWritebackReg(instr.ops[i]),
           std::format("Instruction accesses cage bage register at operand {0}",
                       i));
@@ -335,8 +347,9 @@ class InstructionHandler {
           is_validated = true;
           break;
         }
-        VALIDATOR_CHECK(state.is_root_reg_valid_ == BoolValue::kFalse,
-                        "Instruction overwrites a valid root register");
+        VALIDATOR_CHECK_WITH_INSTRUCTION(
+            state.is_root_reg_valid_ == BoolValue::kFalse,
+            "Instruction overwrites a valid root register");
         if (IsValidRootRegInitialization(instr, state)) {
           is_validated = true;
         }
@@ -378,8 +391,9 @@ class InstructionHandler {
           is_validated = true;
           break;
         }
-        VALIDATOR_CHECK(state.is_root_reg_valid_ == BoolValue::kFalse,
-                        "Instruction overwrites a valid root register");
+        VALIDATOR_CHECK_WITH_INSTRUCTION(
+            state.is_root_reg_valid_ == BoolValue::kFalse,
+            "Instruction overwrites a valid root register");
         was_init = true;
         if (IsValidRootRegInitialization(instr, state)) {
           is_validated = true;
@@ -392,8 +406,9 @@ class InstructionHandler {
         break;
     }
 
-    VALIDATOR_CHECK(!(expecting_init && !was_init),
-                    "Root register initialization interrupted");
+    VALIDATOR_CHECK_WITH_INSTRUCTION(
+        !(expecting_init && !was_init),
+        "Root register initialization interrupted");
 
     if (is_validated) {
       return;
@@ -401,7 +416,7 @@ class InstructionHandler {
 
     // Check that no operand is the cage base register or the root register.
     for (int i = 0; i < kMaxOperands; i++) {
-      VALIDATOR_CHECK(
+      VALIDATOR_CHECK_WITH_INSTRUCTION(
           !IsRootReg(instr.ops[i]) && !IsRootWritebackReg(instr.ops[i]),
           std::format("Instruction accesses root register at operand {0}", i));
     }
@@ -418,10 +433,11 @@ class InstructionHandler {
         DA64I_MSR_DIT,     DA64I_MSR_TCO,    DA64I_MSR_DAIFSet,
         DA64I_MSR_DAIFClr, DA64I_MSR_SVCRSM, DA64I_MSR_SVCRZA,
         DA64I_MSR_SVCRSMZA};
-    VALIDATOR_CHECK(std::find(std::begin(prohibited_instructions),
-                              std::end(prohibited_instructions),
-                              instr.mnem) == std::end(prohibited_instructions),
-                    "Instruction writes to prohibited system registers");
+    VALIDATOR_CHECK_WITH_INSTRUCTION(
+        std::find(std::begin(prohibited_instructions),
+                  std::end(prohibited_instructions),
+                  instr.mnem) == std::end(prohibited_instructions),
+        "Instruction writes to prohibited system registers");
   }
 
   static bool IsExpectedReg(const Da64Op& op, int expected_reg) {
@@ -541,85 +557,356 @@ class InstructionHandler {
     }
   }
 
+ public:
+  struct ControlFlowInfo {
+    base::SmallVector<const uint8_t*, 2> successors;
+    std::optional<AccessedJumpTable> jump_table;
+  };
+
+  // TODO(523128533): Handle indirect calls and tail calls.
+  ControlFlowInfo AnalyzeControlFlow(const uint8_t* pc, const Da64Inst& instr,
+                                     const uint8_t* next_pc) {
+    bool falls_through = true;
+    const uint8_t* jump_target = nullptr;
+    std::optional<AccessedJumpTable> jump_table;
+    switch (instr.mnem) {
+      // Unconditional direct branch.
+      case DA64I_B:
+        falls_through = false;
+        jump_target = pc + static_cast<int64_t>(instr.imm64);
+        break;
+      // Conditional direct branches.
+      case DA64I_BCOND:
+      case DA64I_BCCOND:
+        DCHECK_EQ(instr.ops[0].type, DA_OP_COND);
+        if (instr.ops[0].cond == DA_AL || instr.ops[0].cond == DA_NV) {
+          falls_through = false;
+        }
+        jump_target = pc + static_cast<int64_t>(instr.imm64);
+        break;
+      case DA64I_CBZ:
+      case DA64I_CBNZ:
+      case DA64I_TBZ:
+      case DA64I_TBNZ:
+        jump_target = pc + static_cast<int64_t>(instr.imm64);
+        break;
+      // Indirect branches.
+      case DA64I_BR:
+        falls_through = false;
+        jump_table = TryMatchJumpTable(pc, instr);
+        // TODO(523128533): Handle ARM64 Sparkplug `BaselineAssembler::Switch`
+        // (inline table of `B` instructions) and non-jump-table indirect jumps.
+        break;
+      case DA64I_BRAA:
+      case DA64I_BRAB:
+      case DA64I_BRAAZ:
+      case DA64I_BRABZ:
+        // TODO(523128533): Handle indirect jumps.
+        falls_through = false;
+        break;
+      // Return instructions.
+      case DA64I_RET:
+      case DA64I_RETAA:
+      case DA64I_RETAB:
+      case DA64I_ERET:
+      case DA64I_ERETAA:
+      case DA64I_ERETAB:
+      case DA64I_DRPS:
+        falls_through = false;
+        break;
+      // Call instructions are treated as non-control-flow to keep the graph
+      // intra-procedural.
+      // TODO(523128533): Properly handle calls, including handling of register
+      // values across calls.
+      case DA64I_BL:
+      case DA64I_BLR:
+      case DA64I_BLRAA:
+      case DA64I_BLRAB:
+      case DA64I_BLRAAZ:
+      case DA64I_BLRABZ:
+        DCHECK(falls_through);
+        break;
+      default:
+        break;
+    }
+    base::SmallVector<const uint8_t*, 2> successors;
+    if (falls_through && next_pc != nullptr) {
+      successors.push_back(next_pc);
+    }
+    if (jump_target != nullptr && (!falls_through || jump_target != next_pc)) {
+      successors.push_back(jump_target);
+    }
+    recent_instructions_.Push({pc, instr});
+    return {std::move(successors), jump_table};
+  }
+
+ private:
+  const DecodedInstruction* GetContiguousRecent(size_t reverse_index,
+                                                const uint8_t* jump_pc) const {
+    const DecodedInstruction* entry = recent_instructions_.Get(reverse_index);
+    if (entry == nullptr ||
+        entry->pc + (reverse_index + 1) * kInstrSize != jump_pc) {
+      return nullptr;
+    }
+    return entry;
+  }
+
+  static bool IsExpectedReg64(const Da64Op& op, uint8_t reg) {
+    return IsExpectedOperand(
+        op, {.type = DA_OP_REGGP, .reg = reg, .reggp = {.sf = 1}});
+  }
+
+  static bool IsAdrFarNop(const Da64Inst& instr) {
+    static constexpr uint8_t kAdrFarNopReg = Assembler::ADR_FAR_NOP;
+    return instr.mnem == DA64I_ORR_SHIFT &&
+           IsExpectedReg64(instr.ops[0], kAdrFarNopReg) &&
+           IsExpectedReg64(instr.ops[1], kZeroRegCode) &&
+           IsExpectedOperand(
+               instr.ops[2],
+               {.type = DA_OP_REGGPEXT,
+                .reg = kAdrFarNopReg,
+                .reggpext = {.sf = 1, .ext = DA_EXT_LSL, .shift = 0}});
+  }
+
+  struct AdrMatch {
+    const uint8_t* table_address;
+    const uint8_t* start_pc;
+  };
+
+  // Matches `MacroAssembler::Adr` sequences used to materialize a jump-table
+  // address. Intentionally omits `MacroAssembler::Adr`'s bound backward
+  // `> 1MB` path (`adr` + `Add`), since jump tables are always bound after
+  // their dispatch sequence.
+  // LINT.IfChange(TryMatchAdr)
+  std::optional<AdrMatch> TryMatchAdr(const uint8_t* jump_pc,
+                                      size_t start_reverse_index,
+                                      uint8_t table_reg) const {
+    DCHECK_NE(table_reg, kZeroRegCode);
+    const DecodedInstruction* prev1 =
+        GetContiguousRecent(start_reverse_index, jump_pc);
+    if (prev1 == nullptr) {
+      // Bail out if there is no contiguous instruction at the end of the
+      // expected `Adr` sequence.
+      return std::nullopt;
+    }
+    const Da64Inst& instr1 = prev1->instr;
+
+    // Case 1: `kAdrNear` or bound `kAdrFar` within +-1MB:
+    //   adr <table_reg>, #offset
+    if (instr1.mnem == DA64I_ADR && IsExpectedReg64(instr1.ops[0], table_reg)) {
+      DCHECK_EQ(instr1.ops[1].type, DA_OP_RELADDR);
+      return AdrMatch{
+          .table_address = prev1->pc + static_cast<int64_t>(instr1.imm64),
+          .start_pc = prev1->pc};
+    }
+
+    // Case 2: Unpatched `kAdrFar` (`MacroAssembler::Adr` for unbound forward
+    // label within +-1MB):
+    //   adr  <table_reg>, #offset
+    //   nop  (ADR_FAR_NOP)
+    //   nop  (ADR_FAR_NOP)
+    //   movz <scratch>, #0
+    static constexpr Da64Op kMovzZeroOp = {.type = DA_OP_UIMMSHIFT,
+                                           .immshift = {.mask = 0, .shift = 0},
+                                           .uimm16 = 0};
+    if (instr1.mnem == DA64I_MOVZ && instr1.ops[0].type == DA_OP_REGGP &&
+        instr1.ops[0].reggp.sf == 1 && instr1.ops[0].reg != table_reg &&
+        instr1.ops[0].reg != kZeroRegCode &&
+        IsExpectedOperand(instr1.ops[1], kMovzZeroOp)) {
+      const DecodedInstruction* prev2 =
+          GetContiguousRecent(start_reverse_index + 1, jump_pc);
+      const DecodedInstruction* prev3 =
+          GetContiguousRecent(start_reverse_index + 2, jump_pc);
+      const DecodedInstruction* prev4 =
+          GetContiguousRecent(start_reverse_index + 3, jump_pc);
+      if (prev2 != nullptr && prev3 != nullptr && prev4 != nullptr &&
+          IsAdrFarNop(prev2->instr) && IsAdrFarNop(prev3->instr) &&
+          prev4->instr.mnem == DA64I_ADR &&
+          IsExpectedReg64(prev4->instr.ops[0], table_reg)) {
+        DCHECK_EQ(prev4->instr.ops[1].type, DA_OP_RELADDR);
+        return AdrMatch{.table_address = prev4->pc + static_cast<int64_t>(
+                                                         prev4->instr.imm64),
+                        .start_pc = prev4->pc};
+      }
+      // Bail out if the instructions preceding `movz <scratch>, #0` do not form
+      // the unpatched `adr` + `nop` + `nop` sequence.
+      return std::nullopt;
+    }
+
+    // Case 3: Far-patched `kAdrFar` (`PatchingAssembler::PatchAdrFar`):
+    //   adr  <table_reg>, #low16
+    //   movz <scratch>, #mid16, lsl #16
+    //   movk <scratch>, #high16, lsl #32
+    //   add  <table_reg>, <table_reg>, <scratch>
+    if (instr1.mnem == DA64I_ADD_SHIFT &&
+        IsExpectedReg64(instr1.ops[0], table_reg) &&
+        IsExpectedReg64(instr1.ops[1], table_reg) &&
+        instr1.ops[2].type == DA_OP_REGGPEXT &&
+        instr1.ops[2].reggpext.sf == 1 &&
+        instr1.ops[2].reggpext.ext == DA_EXT_LSL &&
+        instr1.ops[2].reggpext.shift == 0) {
+      const uint8_t scratch_reg = instr1.ops[2].reg;
+      if (scratch_reg == table_reg || scratch_reg == kZeroRegCode) {
+        // Bail out if `<scratch>` aliases `<table_reg>` or is `xzr`, as
+        // `movz`/`movk` would either overwrite `<table_reg>` or be discarded.
+        return std::nullopt;
+      }
+      const DecodedInstruction* prev2 =
+          GetContiguousRecent(start_reverse_index + 1, jump_pc);
+      const DecodedInstruction* prev3 =
+          GetContiguousRecent(start_reverse_index + 2, jump_pc);
+      const DecodedInstruction* prev4 =
+          GetContiguousRecent(start_reverse_index + 3, jump_pc);
+      if (prev2 != nullptr && prev3 != nullptr && prev4 != nullptr &&
+          prev2->instr.mnem == DA64I_MOVK &&
+          IsExpectedReg64(prev2->instr.ops[0], scratch_reg) &&
+          prev2->instr.ops[1].type == DA_OP_UIMMSHIFT &&
+          prev2->instr.ops[1].immshift.mask == 0 &&
+          prev2->instr.ops[1].immshift.shift == 32 &&
+          prev3->instr.mnem == DA64I_MOVZ &&
+          IsExpectedReg64(prev3->instr.ops[0], scratch_reg) &&
+          prev3->instr.ops[1].type == DA_OP_UIMMSHIFT &&
+          prev3->instr.ops[1].immshift.mask == 0 &&
+          prev3->instr.ops[1].immshift.shift == 16 &&
+          prev4->instr.mnem == DA64I_ADR &&
+          IsExpectedReg64(prev4->instr.ops[0], table_reg) &&
+          (prev4->instr.imm64 & ~uint64_t{0xFFFF}) == 0) {
+        DCHECK_EQ(prev4->instr.ops[1].type, DA_OP_RELADDR);
+        int64_t offset =
+            static_cast<int64_t>(prev4->instr.imm64) |
+            (static_cast<int64_t>(prev3->instr.ops[1].uimm16) << 16) |
+            (static_cast<int64_t>(prev2->instr.ops[1].uimm16) << 32);
+        return AdrMatch{.table_address = prev4->pc + offset,
+                        .start_pc = prev4->pc};
+      }
+    }
+
+    // Bail out if the preceding instructions do not match `kAdrNear` or
+    // unpatched/patched `kAdrFar`.
+    return std::nullopt;
+  }
+  // clang-format off
+  // LINT.ThenChange(
+  //   /src/codegen/arm64/macro-assembler-arm64.cc:Adr,
+  //   /src/codegen/arm64/assembler-arm64.cc:PatchAdrFar)
+  // clang-format on
+
+  // LINT.IfChange(TryMatchJumpTable)
+  std::optional<AccessedJumpTable> TryMatchJumpTable(
+      const uint8_t* pc, const Da64Inst& instr) const {
+    DCHECK_EQ(instr.mnem, DA64I_BR);
+    DCHECK_EQ(instr.ops[0].type, DA_OP_REGGP);
+    DCHECK_EQ(instr.ops[0].reggp.sf, 1);
+    const uint8_t target_reg = instr.ops[0].reg;
+    if (target_reg == kZeroRegCode) {
+      return std::nullopt;
+    }
+
+    const DecodedInstruction* prev1 = GetContiguousRecent(0, pc);
+    if (prev1 == nullptr) {
+      // Bail out if there is no contiguous instruction immediately before `br`.
+      return std::nullopt;
+    }
+    const Da64Inst& instr1 = prev1->instr;
+
+    // Pattern 1 (`MacroAssembler::Switch`):
+    //   adr <table_reg>, #offset
+    //   ldr <target_reg>, [<table_reg>, <idx_reg>, lsl #3]
+    //   br  <target_reg>
+    if (instr1.mnem == DA64I_LDR_REG &&
+        IsExpectedReg64(instr1.ops[0], target_reg) &&
+        instr1.ops[1].type == DA_OP_MEMREG && instr1.ops[1].memreg.sc == 1 &&
+        instr1.ops[1].memreg.ext == DA_EXT_UXTX &&
+        instr1.ops[1].memreg.shift == kSystemPointerSizeLog2) {
+      const uint8_t table_reg = instr1.ops[1].reg;
+      const uint8_t index_reg = instr1.ops[1].memreg.offreg;
+      if (table_reg == kZeroRegCode || index_reg == kZeroRegCode ||
+          table_reg == index_reg) {
+        // Bail out if `<table_reg>` is `sp` (code 31), `<idx_reg>` is `xzr`, or
+        // `<table_reg>` and `<idx_reg>` alias (as the preceding `adr` into
+        // `<table_reg>` would have overwritten `<idx_reg>`).
+        return std::nullopt;
+      }
+      const DecodedInstruction* prev2 = GetContiguousRecent(1, pc);
+      if (prev2 != nullptr && prev2->instr.mnem == DA64I_ADR &&
+          IsExpectedReg64(prev2->instr.ops[0], table_reg)) {
+        DCHECK_EQ(prev2->instr.ops[1].type, DA_OP_RELADDR);
+        return AccessedJumpTable{
+            .table = {.address =
+                          prev2->pc + static_cast<int64_t>(prev2->instr.imm64),
+                      .type = JumpTableType::kAbsolute},
+            .prefix_start_pc = prev2->pc,
+            .index_reg = index_reg};
+      }
+      // Bail out if the instruction preceding `ldr` is not `adr <table_reg>`.
+      return std::nullopt;
+    }
+
+    // Pattern 2 (`CodeGenerator::AssembleArchTableSwitch`):
+    //   Adr(<table_reg>, &table, ...)
+    //   ldrsw <offset_reg>, [<table_reg>, <idx_reg>, lsl #2]
+    //   add   <target_reg>, <table_reg>, <offset_reg>
+    //   br    <target_reg>
+    if (instr1.mnem == DA64I_ADD_SHIFT &&
+        IsExpectedReg64(instr1.ops[0], target_reg) &&
+        instr1.ops[1].type == DA_OP_REGGP && instr1.ops[1].reggp.sf == 1 &&
+        instr1.ops[2].type == DA_OP_REGGPEXT &&
+        instr1.ops[2].reggpext.sf == 1 &&
+        instr1.ops[2].reggpext.ext == DA_EXT_LSL &&
+        instr1.ops[2].reggpext.shift == 0) {
+      const uint8_t table_reg = instr1.ops[1].reg;
+      const uint8_t offset_reg = instr1.ops[2].reg;
+      if (table_reg == kZeroRegCode || offset_reg == kZeroRegCode ||
+          table_reg == offset_reg) {
+        // Bail out if `<table_reg>` or `<offset_reg>` is `xzr`/`sp` or they
+        // alias (as `ldrsw` into `<offset_reg>` would clobber `<table_reg>`
+        // before `add`).
+        return std::nullopt;
+      }
+      const DecodedInstruction* prev2 = GetContiguousRecent(1, pc);
+      if (prev2 != nullptr && prev2->instr.mnem == DA64I_LDRSW_REG &&
+          IsExpectedReg64(prev2->instr.ops[0], offset_reg) &&
+          prev2->instr.ops[1].type == DA_OP_MEMREG &&
+          prev2->instr.ops[1].reg == table_reg &&
+          prev2->instr.ops[1].memreg.sc == 1 &&
+          prev2->instr.ops[1].memreg.ext == DA_EXT_UXTX &&
+          prev2->instr.ops[1].memreg.shift == kWRegSizeLog2) {
+        const uint8_t index_reg = prev2->instr.ops[1].memreg.offreg;
+        if (index_reg == kZeroRegCode || table_reg == index_reg) {
+          // Bail out if `<idx_reg>` is `xzr` or aliases `<table_reg>` (as the
+          // preceding `Adr` into `<table_reg>` would have overwritten
+          // `<idx_reg>`).
+          return std::nullopt;
+        }
+        if (std::optional<AdrMatch> adr_match = TryMatchAdr(pc, 2, table_reg)) {
+          return AccessedJumpTable{
+              .table = {.address = adr_match->table_address,
+                        .type = JumpTableType::kRelative},
+              .prefix_start_pc = adr_match->start_pc,
+              .index_reg = index_reg};
+        }
+      }
+      // Bail out if the instructions preceding `add` are not `ldrsw` + `Adr`
+      // loading from `<table_reg>`.
+      return std::nullopt;
+    }
+
+    // Bail out if `br` does not match any supported jump-table dispatch
+    // pattern.
+    return std::nullopt;
+  }
+  // clang-format off
+  // LINT.ThenChange(
+  //   /src/codegen/arm64/macro-assembler-arm64.cc:SwitchJumpTable,
+  //   /src/compiler/backend/arm64/code-generator-arm64.cc:TableSwitch)
+  // clang-format on
+
   const Tagged<Code> code_;
   ViolationsReporter& violations_reporter_;
   const Address expected_root_reg_value_;
+  base::RingBuffer<DecodedInstruction, kMaxJumpTablePrefixLength>
+      recent_instructions_;
 };
-
-namespace {
-
-// TODO(523128533): Handle jump tables, indirect calls, and tail calls.
-base::SmallVector<const uint8_t*, 2> GetSuccessors(const uint8_t* pc,
-                                                   const Da64Inst& instr,
-                                                   const uint8_t* next_pc) {
-  bool falls_through = true;
-  const uint8_t* jump_target = nullptr;
-  switch (instr.mnem) {
-    // Unconditional direct branch.
-    case DA64I_B:
-      falls_through = false;
-      jump_target = pc + static_cast<int64_t>(instr.imm64);
-      break;
-    // Conditional direct branches.
-    case DA64I_BCOND:
-    case DA64I_BCCOND:
-      DCHECK_EQ(instr.ops[0].type, DA_OP_COND);
-      if (instr.ops[0].cond == DA_AL || instr.ops[0].cond == DA_NV) {
-        falls_through = false;
-      }
-      jump_target = pc + static_cast<int64_t>(instr.imm64);
-      break;
-    case DA64I_CBZ:
-    case DA64I_CBNZ:
-    case DA64I_TBZ:
-    case DA64I_TBNZ:
-      jump_target = pc + static_cast<int64_t>(instr.imm64);
-      break;
-    // Indirect branches.
-    case DA64I_BR:
-    case DA64I_BRAA:
-    case DA64I_BRAB:
-    case DA64I_BRAAZ:
-    case DA64I_BRABZ:
-      // TODO(523128533): Handle jump tables and indirect jumps.
-      falls_through = false;
-      break;
-    // Return instructions.
-    case DA64I_RET:
-    case DA64I_RETAA:
-    case DA64I_RETAB:
-    case DA64I_ERET:
-    case DA64I_ERETAA:
-    case DA64I_ERETAB:
-    case DA64I_DRPS:
-      falls_through = false;
-      break;
-    // Call instructions are treated as non-control-flow to keep the graph
-    // intra-procedural.
-    // TODO(523128533): Properly handle calls, including handling of register
-    // values across calls.
-    case DA64I_BL:
-    case DA64I_BLR:
-    case DA64I_BLRAA:
-    case DA64I_BLRAB:
-    case DA64I_BLRAAZ:
-    case DA64I_BLRABZ:
-      DCHECK(falls_through);
-      break;
-    default:
-      break;
-  }
-  base::SmallVector<const uint8_t*, 2> successors;
-  if (falls_through && next_pc != nullptr) {
-    successors.push_back(next_pc);
-  }
-  if (jump_target != nullptr && (!falls_through || jump_target != next_pc)) {
-    successors.push_back(jump_target);
-  }
-  return successors;
-}
-
-}  // namespace
 
 // static
 size_t GeneratedCodeValidator::EstimateInstructionCount(Tagged<Code> code) {
@@ -634,7 +921,7 @@ void GeneratedCodeValidator::ValidateImpl(Isolate* isolate, Tagged<Code> code) {
   InstructionHandler instruction_handler(isolate, code, reporter);
   ControlFlowGraph<Da64Inst> graph(code);
 
-  InstructionIteratorSkippingData it(code);
+  InstructionIteratorSkippingData it(code, reporter);
 
   while (!it.IsDone()) {
     const uint8_t* pc = it.GetCurrent();
@@ -652,14 +939,22 @@ void GeneratedCodeValidator::ValidateImpl(Isolate* isolate, Tagged<Code> code) {
     instruction_handler.CheckStateDataFlowIndependent(pc, instr);
     it.Advance(kInstrSize);
     const uint8_t* next_pc = it.IsDone() ? nullptr : it.GetCurrent();
-    graph.AddNode(pc, instr, GetSuccessors(pc, instr, next_pc));
+    auto [successors, jump_table] =
+        instruction_handler.AnalyzeControlFlow(pc, instr, next_pc);
+    graph.AddNode(pc, instr, std::move(successors), jump_table);
   }
 
+  std::vector<JumpTable> resolved_jump_tables =
+      graph.ResolveJumpTables(reporter);
+  VerifyJumpTables(it.skipped_jump_tables(), resolved_jump_tables, reporter);
+  if (reporter.has_violations()) {
+    return;
+  }
   graph.Validate(instruction_handler);
 }
 
 }  // namespace v8::internal
 
-#undef VALIDATOR_CHECK
+#undef VALIDATOR_CHECK_WITH_INSTRUCTION
 
 #endif  // V8_ENABLE_GENERATED_CODE_VALIDATOR

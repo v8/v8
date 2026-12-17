@@ -5,6 +5,7 @@
 #ifndef V8_BASE_RING_BUFFER_H_
 #define V8_BASE_RING_BUFFER_H_
 
+#include <cstddef>
 #include <cstdint>
 
 namespace v8::base {
@@ -13,6 +14,7 @@ template <typename T, uint8_t _SIZE = 10>
 class RingBuffer final {
  public:
   static constexpr uint8_t kSize = _SIZE;
+  static_assert(kSize > 0);
 
   constexpr RingBuffer() = default;
 
@@ -34,6 +36,18 @@ class RingBuffer final {
   constexpr void Clear() {
     pos_ = 0;
     is_full_ = false;
+  }
+
+  // Returns the element pushed `reverse_index` steps ago (0 is the most
+  // recently pushed element, 1 is the previous element, etc.), or `nullptr` if
+  // fewer than `reverse_index + 1` elements have been pushed.
+  constexpr const T* Get(size_t reverse_index) const {
+    if (reverse_index >= Size()) {
+      return nullptr;
+    }
+    const size_t index =
+        (static_cast<size_t>(pos_) + kSize - 1 - reverse_index) % kSize;
+    return &elements_[index];
   }
 
   template <typename Callback>
