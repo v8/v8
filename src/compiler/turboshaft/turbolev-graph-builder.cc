@@ -603,6 +603,7 @@ class GraphBuildingNodeProcessor {
         assembler_(data, graph, graph, temp_zone),
         maglev_compilation_unit_(maglev_compilation_unit),
         node_mapping_(temp_zone),
+        phi_constant_mapping_(temp_zone),
         regs_to_vars_(temp_zone),
         loop_single_edge_predecessors_(temp_zone),
         generator_analyzer_(temp_zone),
@@ -616,8 +617,11 @@ class GraphBuildingNodeProcessor {
       block_mapping_[block->id()] =
           block->is_loop() ? __ NewLoopHeader() : __ NewBlock();
     }
-    // Constants are not in a block in Maglev but are in Turboshaft. We bind the
-    // 1st block now, so that Constants can then be emitted.
+    // Bind the 1st block now so that entry-block setup operations (Parameters,
+    // shared constants like undefined/native_context, and OSR budget reset) can
+    // be emitted before visiting blocks. Maglev constants themselves are
+    // emitted lazily in Map() (and right before Jump for forward Phi inputs)
+    // so they don't stay live from the entry block across the whole function.
     const maglev::BasicBlock* first_maglev_block = graph->blocks().front();
     __ SetMaglevInputBlock(first_maglev_block);
     __ Bind(Map(first_maglev_block));
@@ -720,13 +724,13 @@ class GraphBuildingNodeProcessor {
     Block* turboshaft_block = Map(maglev_block);
 
     if (__ current_block() != nullptr) {
-      // We must be in the first block of the graph, inserted by Turboshaft in
-      // PreProcessGraph so that constants can be bound in a block. No need to
-      // do anything else: we don't emit a Goto so that the actual 1st block of
-      // the Maglev graph gets inlined into this first block of the Turboshaft
-      // graph, which, in addition to saving a Goto, saves the need to clone the
-      // destination into the current block later, and also ensures that
-      // Parameters are always in the 1st block.
+      // We must be in the first block of the graph, bound by Turboshaft in
+      // PreProcessGraph for entry-block setup (Parameters, shared constants,
+      // and OSR budget reset). No need to do anything else: we don't emit a
+      // Goto so that the actual 1st block of the Maglev graph gets inlined into
+      // this first block of the Turboshaft graph, which, in addition to saving
+      // a Goto, saves the need to clone the destination into the current block
+      // later, and also ensures that Parameters are always in the 1st block.
       DCHECK_EQ(__ output_graph().block_count(), 1);
       DCHECK_EQ(maglev_block->id(), 0);
       DCHECK_EQ(__ current_block(), Map(maglev_block));
@@ -1066,8 +1070,8 @@ class GraphBuildingNodeProcessor {
             // Maglev doesn't have IntPtr / RawPtr Phis.
             UNREACHABLE();
         }
-        loop_phis_first_input_.push_back(
-            MakePhiMaybePermuteInputs(phi, input_count, additional_input));
+        loop_phis_first_input_.push_back(MakePhiMaybePermuteInputs(
+            phi, input_count, maglev_loop_header, additional_input));
       }
     }
 
@@ -1183,58 +1187,62 @@ class GraphBuildingNodeProcessor {
     on_generator_switch_loop_ = false;
   }
 
-  maglev::ProcessResult Process(maglev::HeapConstant* node,
-                                const maglev::ProcessingState& state) {
-    SetMap(node, __ HeapConstant(node->object().object()));
-    return maglev::ProcessResult::kContinue;
+  // NodeProcessorBase::Process skips constant nodes before calling
+  // DispatchNodeBase, because constants are emitted lazily in Map() (and right
+  // before Jump for forward Phi inputs). These overloads are only needed so
+  // that DispatchNodeBase's switch over NODE_BASE_LIST compiles.
+#define CONSTANT_PROCESS(Name)                                    \
+  maglev::ProcessResult Process(maglev::Name* node,               \
+                                const maglev::ProcessingState&) { \
+    UNREACHABLE();                                                \
   }
-  maglev::ProcessResult Process(maglev::RootConstant* node,
-                                const maglev::ProcessingState& state) {
-    SetMap(node, __ HeapConstant(MakeRef(broker_, node->DoReify(local_isolate_))
-                                     .AsHeapObject()
-                                     .object()));
-    return maglev::ProcessResult::kContinue;
+  CONSTANT_VALUE_NODE_LIST(CONSTANT_PROCESS)
+#undef CONSTANT_PROCESS
+
+  V<Any> EmitConstantNode(const maglev::HeapConstant* node) {
+    return __ HeapConstant(node->object().object());
   }
-  maglev::ProcessResult Process(maglev::Int32Constant* node,
-                                const maglev::ProcessingState& state) {
-    SetMap(node, __ Word32Constant(node->value()));
-    return maglev::ProcessResult::kContinue;
+  V<Any> EmitConstantNode(const maglev::RootConstant* node) {
+    return __ HeapConstant(MakeRef(broker_, node->DoReify(local_isolate_))
+                               .AsHeapObject()
+                               .object());
   }
-  maglev::ProcessResult Process(maglev::Uint32Constant* node,
-                                const maglev::ProcessingState& state) {
-    SetMap(node, __ Word32Constant(node->value()));
-    return maglev::ProcessResult::kContinue;
+  V<Any> EmitConstantNode(const maglev::Int32Constant* node) {
+    return __ Word32Constant(node->value());
   }
-  maglev::ProcessResult Process(maglev::IntPtrConstant* node,
-                                const maglev::ProcessingState& state) {
-    SetMap(node, __ WordPtrConstant(node->value()));
-    return maglev::ProcessResult::kContinue;
+  V<Any> EmitConstantNode(const maglev::Uint32Constant* node) {
+    return __ Word32Constant(node->value());
   }
-  maglev::ProcessResult Process(maglev::Float64Constant* node,
-                                const maglev::ProcessingState& state) {
-    SetMap(node, __ Float64Constant(node->value()));
-    return maglev::ProcessResult::kContinue;
+  V<Any> EmitConstantNode(const maglev::IntPtrConstant* node) {
+    return __ WordPtrConstant(node->value());
   }
-  maglev::ProcessResult Process(maglev::HoleyFloat64Constant* node,
-                                const maglev::ProcessingState& state) {
-    SetMap(node, __ Float64Constant(node->value()));
-    return maglev::ProcessResult::kContinue;
+  V<Any> EmitConstantNode(const maglev::Float64Constant* node) {
+    return __ Float64Constant(node->value());
   }
-  maglev::ProcessResult Process(maglev::SmiConstant* node,
-                                const maglev::ProcessingState& state) {
-    SetMap(node, __ SmiConstant(node->value()));
-    return maglev::ProcessResult::kContinue;
+  V<Any> EmitConstantNode(const maglev::HoleyFloat64Constant* node) {
+    return __ Float64Constant(node->value());
   }
-  maglev::ProcessResult Process(maglev::TaggedIndexConstant* node,
-                                const maglev::ProcessingState& state) {
-    SetMap(node,
-           __ TaggedIndexConstant(static_cast<int32_t>(node->value().value())));
-    return maglev::ProcessResult::kContinue;
+  V<Any> EmitConstantNode(const maglev::SmiConstant* node) {
+    return __ SmiConstant(node->value());
   }
-  maglev::ProcessResult Process(maglev::TrustedConstant* node,
-                                const maglev::ProcessingState& state) {
-    SetMap(node, __ TrustedHeapConstant(node->object().object()));
-    return maglev::ProcessResult::kContinue;
+  V<Any> EmitConstantNode(const maglev::TaggedIndexConstant* node) {
+    return __ TaggedIndexConstant(static_cast<int32_t>(node->value().value()));
+  }
+  V<Any> EmitConstantNode(const maglev::TrustedConstant* node) {
+    return __ TrustedHeapConstant(node->object().object());
+  }
+
+  V<Any> EmitConstant(const maglev::NodeBase* node) {
+    DCHECK_NOT_NULL(__ current_block());
+    switch (node->opcode()) {
+#define CASE(Name)              \
+  case maglev::Opcode::k##Name: \
+    return EmitConstantNode(node->Cast<maglev::Name>());
+      CONSTANT_VALUE_NODE_LIST(CASE)
+#undef CASE
+      default:
+        UNREACHABLE();
+    }
   }
   maglev::ProcessResult Process(maglev::InitialValue* node,
                                 const maglev::ProcessingState& state) {
@@ -1349,17 +1357,19 @@ class GraphBuildingNodeProcessor {
         DCHECK_EQ(input_count, 2);
         DCHECK_EQ(state.block()->predecessor_count(), 2);
         DCHECK(loop_phis_first_input_.empty());
-        first_phi_input = Map(node->input(0));
+        first_phi_input =
+            MapPhiInput(node->input(0), state.block()->predecessor_at(0), 0);
       }
       SetMap(node, __ PendingLoopPhi(first_phi_input, rep));
     } else {
-      SetMap(node, MakePhiMaybePermuteInputs(node, input_count));
+      SetMap(node, MakePhiMaybePermuteInputs(node, input_count, state.block()));
     }
     return maglev::ProcessResult::kContinue;
   }
 
   V<Any> MakePhiMaybePermuteInputs(
       maglev::ValueNode* maglev_node, int maglev_input_count,
+      const maglev::BasicBlock* maglev_block,
       OptionalV<Any> additional_input = OptionalV<Any>::Nullopt()) {
     DCHECK(!predecessor_permutation_.empty());
 
@@ -1372,7 +1382,8 @@ class GraphBuildingNodeProcessor {
     for (int i = 0; i < maglev_input_count; ++i) {
       if (predecessor_permutation_[i] != Block::kInvalidPredecessorIndex) {
         inputs[predecessor_permutation_[i]] =
-            MapPhiInput(maglev_node->input(i), predecessor_permutation_[i]);
+            MapPhiInput(maglev_node->input(i), maglev_block->predecessor_at(i),
+                        predecessor_permutation_[i]);
       }
     }
 
@@ -4141,7 +4152,25 @@ class GraphBuildingNodeProcessor {
 
   maglev::ProcessResult Process(maglev::Jump* node,
                                 const maglev::ProcessingState& state) {
-    BuildJump(node->target());
+    maglev::BasicBlock* target = node->target();
+    if (target->has_phi()) {
+      const maglev::BasicBlock* pred = state.block();
+      int predecessor_id = node->predecessor_id();
+      DCHECK(!target->is_exception_handler_block());
+      DCHECK_EQ(target->predecessor_at(predecessor_id), pred);
+      for (const maglev::Phi* phi : *target->phis()) {
+        const maglev::ValueNode* in = phi->input(predecessor_id).node();
+        DCHECK_NOT_NULL(in);
+        if (maglev::IsConstantNode(in->opcode())) {
+          auto [it, inserted] =
+              phi_constant_mapping_.try_emplace({pred, in}, V<Any>::Invalid());
+          if (inserted) {
+            it->second = EmitConstant(in);
+          }
+        }
+      }
+    }
+    BuildJump(target);
     return maglev::ProcessResult::kContinue;
   }
   maglev::ProcessResult Process(maglev::CheckpointedJump* node,
@@ -4154,8 +4183,11 @@ class GraphBuildingNodeProcessor {
     if (header_switch_input_.valid()) {
       __ SetVariable(header_switch_input_, loop_default_generator_value_);
     }
-    __ Goto(Map(node->target()));
+    // Fix loop phis before emitting the backedge Goto so the backedge block
+    // stays open for Map() to emit constant backedge inputs directly into it
+    // (matching CopyingPhase::AssembleOutputGraphGoto).
     FixLoopPhis(node->target());
+    __ Goto(Map(node->target()));
     return maglev::ProcessResult::kContinue;
   }
 
@@ -7170,21 +7202,17 @@ class GraphBuildingNodeProcessor {
 
   void FixLoopPhis(maglev::BasicBlock* loop) {
     DCHECK(loop->is_loop());
+    DCHECK(!__ generating_unreachable_operations());
     if (!loop->has_phi()) return;
     for (maglev::Phi* maglev_phi : *loop->phis()) {
-      // Note that we've already emitted the backedge Goto, which means that
-      // we're currently not in a block, which means that we need to pass
-      // can_be_invalid=false to `Map`, otherwise it will think that we're
-      // currently emitting unreachable operations and return
-      // OpIndex::Invalid().
-      constexpr bool kIndexCanBeInvalid = false;
-      OpIndex phi_index = Map(maglev_phi, kIndexCanBeInvalid);
+      OpIndex phi_index = Map(maglev_phi);
+      // Evaluate the backedge input before taking a reference to the
+      // PendingLoopPhiOp, as emitting a constant may grow OperationBuffer.
+      OpIndex backedge_input = Map(maglev_phi->backedge());
       PendingLoopPhiOp& pending_phi =
           __ output_graph().Get(phi_index).Cast<PendingLoopPhiOp>();
       __ output_graph().Replace<PhiOp>(
-          phi_index,
-          base::VectorOf({pending_phi.first(),
-                          Map(maglev_phi->backedge(), kIndexCanBeInvalid)}),
+          phi_index, base::VectorOf({pending_phi.first(), backedge_input}),
           pending_phi.rep);
     }
   }
@@ -7413,10 +7441,20 @@ class GraphBuildingNodeProcessor {
     }
   }
 
-  OpIndex MapPhiInput(const maglev::Input input, int input_index) {
-    return MapPhiInput(input.node(), input_index);
+  V<Any> MapPhiConstantInput(const maglev::BasicBlock* pred,
+                             const maglev::NodeBase* node) {
+    DCHECK(maglev::IsConstantNode(node->opcode()));
+    V<Any> result = phi_constant_mapping_.at({pred, node});
+    CHECK(result.valid());
+    return result;
   }
-  OpIndex MapPhiInput(const maglev::NodeBase* node, int input_index) {
+
+  OpIndex MapPhiInput(const maglev::Input input, const maglev::BasicBlock* pred,
+                      int input_index) {
+    return MapPhiInput(input.node(), pred, input_index);
+  }
+  OpIndex MapPhiInput(const maglev::NodeBase* node,
+                      const maglev::BasicBlock* pred, int input_index) {
     if (V8_UNLIKELY(node == maglev_generator_context_node_)) {
       OpIndex generator_context = __ GetVariable(generator_context_);
       if (__ current_block()->Contains(generator_context)) {
@@ -7430,27 +7468,26 @@ class GraphBuildingNodeProcessor {
       }
       return generator_context;
     }
+    if (maglev::IsConstantNode(node->opcode())) {
+      return MapPhiConstantInput(pred, node);
+    }
     return Map(node);
   }
 
   template <typename T>
-  V<T> Map(const maglev::Input input, bool can_be_invalid = true) {
-    return V<T>::Cast(Map(input.node(), can_be_invalid));
+  V<T> Map(const maglev::Input input) {
+    return V<T>::Cast(Map(input.node()));
   }
-  OpIndex Map(const maglev::Input input, bool can_be_invalid = true) {
-    return Map(input.node(), can_be_invalid);
-  }
-  OpIndex Map(const maglev::NodeBase* node, bool can_be_invalid = true) {
-    // If {can_be_invalid} is true (which it should be in most cases) and we're
-    // currently in unreachable code, then `OpIndex::Invalid` is returned. The
-    // only case where `can_be_invalid` is false is FixLoopPhis: this is called
-    // after having emitted the backedge Goto, which means that we are in
-    // unreachable code, but we know that the mappings should still exist.
-    if (can_be_invalid && __ generating_unreachable_operations()) {
+  OpIndex Map(const maglev::Input input) { return Map(input.node()); }
+  OpIndex Map(const maglev::NodeBase* node) {
+    if (__ generating_unreachable_operations()) {
       return OpIndex::Invalid();
     }
     if (V8_UNLIKELY(node == maglev_generator_context_node_)) {
       return __ GetVariable(generator_context_);
+    }
+    if (maglev::IsConstantNode(node->opcode())) {
+      return EmitConstant(node);
     }
     auto it = node_mapping_.find(node);
     CHECK(it != node_mapping_.end() && it->second.valid());
@@ -7500,6 +7537,9 @@ class GraphBuildingNodeProcessor {
   AssemblerT assembler_;
   maglev::MaglevCompilationUnit* maglev_compilation_unit_;
   ZoneAbslFlatHashMap<const maglev::NodeBase*, OpIndex> node_mapping_;
+  ZoneAbslFlatHashMap<
+      std::pair<const maglev::BasicBlock*, const maglev::NodeBase*>, V<Any>>
+      phi_constant_mapping_;
   base::Vector<Block*> block_mapping_;
   ZoneAbslFlatHashMap<int, Variable> regs_to_vars_;
 
@@ -7617,6 +7657,11 @@ class NodeProcessorBase : public GraphBuildingNodeProcessor {
 
   maglev::ProcessResult Process(maglev::NodeBase* node,
                                 const maglev::ProcessingState& state) {
+    if (maglev::IsConstantNode(node->opcode())) {
+      // Constants are emitted lazily at their use sites in Map() (and right
+      // before Jump for forward Phi inputs).
+      return maglev::ProcessResult::kContinue;
+    }
     TRACE("> " << maglev::PrintNodeLabel(node) << " : "
                << maglev::PrintNode(node));
 
