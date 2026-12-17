@@ -159,3 +159,8 @@ When proposing a fix, ensure the code adheres to V8 standards:
   (e.g. `[[Prototype]]`). Do not add modes, flags, or `create*` variants keyed
   on property name or parent, or patch `setDescription()`/`setClassName()` in
   `InjectedScript`; property-specific labels belong in the frontend.
+- **Pin inspector objects across re-entrant calls:** Anything that can run JS,
+  pause, or call the embedder can destroy the session, its agents, contexts, or
+  injected scripts. Hold `KeepSessionAliveScope` and `shared_ptr`s or look them
+  up again by ID, iterate over snapshots of IDs, and re-`initialize()` an
+  `InjectedScript::Scope` after JS ran.

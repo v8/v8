@@ -13,6 +13,7 @@ buganizer_public: {
 agentic_review {
   capability_groups {
     path_expression: "src/inspector/.*\\.(?:cc|h)"
+    rules: "knowledge_base/rules/inspector/lifetime-and-reentrancy.md"
     rules: "knowledge_base/rules/inspector/side-effect-and-termination.md"
     rules: "knowledge_base/rules/inspector/value-mirror-slot-independence.md"
   }
