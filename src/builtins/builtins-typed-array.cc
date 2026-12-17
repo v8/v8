@@ -803,17 +803,13 @@ BUILTIN(Uint8ArrayPrototypeSetFromBase64) {
 
   // 1. Let into be the this value.
   // 2. Perform ? ValidateUint8Array(into, write).
-  DirectHandle<JSTypedArray> uint8array;
-  ASSIGN_RETURN_FAILURE_ON_EXCEPTION(
-      isolate, uint8array,
-      JSTypedArray::Validate(isolate, args.receiver(), method_name,
-                             TypedArrayAccessMode::kWrite));
-  if (!IsUint8JSTypedArray(*uint8array)) {
+  CHECK_RECEIVER(Uint8JSTypedArray, uint8array, method_name);
+  if (V8_UNLIKELY(uint8array->buffer()->is_immutable())) {
     THROW_NEW_ERROR_RETURN_FAILURE(
         isolate,
-        NewTypeError(MessageTemplate::kIncompatibleMethodReceiver,
-                     isolate->factory()->NewStringFromAsciiChecked(method_name),
-                     uint8array));
+        NewTypeError(
+            MessageTemplate::kTypedArrayImmutableBufferErrorOperation,
+            isolate->factory()->NewStringFromAsciiChecked(method_name)));
   }
 
   // 3. If string is not a String, throw a TypeError exception.
@@ -1133,17 +1129,13 @@ BUILTIN(Uint8ArrayPrototypeSetFromHex) {
 
   // 1. Let into be the this value.
   // 2. Perform ? ValidateUint8Array(into, write).
-  DirectHandle<JSTypedArray> uint8array;
-  ASSIGN_RETURN_FAILURE_ON_EXCEPTION(
-      isolate, uint8array,
-      JSTypedArray::Validate(isolate, args.receiver(), method_name,
-                             TypedArrayAccessMode::kWrite));
-  if (!IsUint8JSTypedArray(*uint8array)) {
+  CHECK_RECEIVER(Uint8JSTypedArray, uint8array, method_name);
+  if (V8_UNLIKELY(uint8array->buffer()->is_immutable())) {
     THROW_NEW_ERROR_RETURN_FAILURE(
         isolate,
-        NewTypeError(MessageTemplate::kIncompatibleMethodReceiver,
-                     isolate->factory()->NewStringFromAsciiChecked(method_name),
-                     uint8array));
+        NewTypeError(
+            MessageTemplate::kTypedArrayImmutableBufferErrorOperation,
+            isolate->factory()->NewStringFromAsciiChecked(method_name)));
   }
 
   // 3. If string is not a String, throw a TypeError exception.
