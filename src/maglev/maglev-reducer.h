@@ -1185,7 +1185,8 @@ class MaglevReducer {
                                         ValueNode* done);
   VirtualObject* CreateJSStringIterator(compiler::MapRef map,
                                         ValueNode* string);
-  VirtualObject* CreateJSMapIterator(compiler::MapRef map, ValueNode* table);
+  VirtualObject* CreateJSCollectionIterator(compiler::MapRef map,
+                                            ValueNode* table);
   VirtualObject* CreateJSStringWrapper(ValueNode* value);
   VirtualObject* CreateJSPromiseObject();
   VirtualObject* CreateAsyncResumeTask(ValueNode* generator, ValueNode* value,
@@ -1402,6 +1403,7 @@ class MaglevReducer {
   V(GlobalIsFinite)                            \
   V(GlobalIsNaN)                               \
   V(MapPrototypeEntries)                       \
+  V(MapPrototypeGetSize)                       \
   V(MapPrototypeHas)                           \
   V(MapPrototypeKeys)                          \
   V(MapPrototypeValues)                        \
@@ -1429,6 +1431,9 @@ class MaglevReducer {
   V(RegExpPrototypeExec)                       \
   V(RegExpPrototypeTest)                       \
   V(ReturnReceiver)                            \
+  V(SetPrototypeEntries)                       \
+  V(SetPrototypeGetSize)                       \
+  V(SetPrototypeValues)                        \
   V(StringFromCharCode)                        \
   V(StringPrototypeCharAt)                     \
   V(StringPrototypeCharCodeAt)                 \
@@ -1499,8 +1504,11 @@ class MaglevReducer {
 
   MaybeReduceResult TryBuildLoadJSCollectionTable(CallArguments& args,
                                                   InstanceType instance_type);
-  MaybeReduceResult TryReduceMapIteratorCreation(CallArguments& args,
-                                                 IterationKind iteration_kind);
+  MaybeReduceResult TryReduceCollectionIteratorCreation(
+      compiler::JSFunctionRef target, CallArguments& args,
+      InstanceType instance_type, compiler::MapRef iterator_map);
+  MaybeReduceResult TryReduceCollectionPrototypeSize(
+      CallArguments& args, InstanceType instance_type);
 
   MaybeReduceResult TryReducePromiseThenImpl(const char* trace_name,
                                              CallArguments& args,

@@ -6320,7 +6320,7 @@ struct VirtualJSStringIteratorShape : VirtualJSObjectShape {
 #undef FIELD_LIST
 };
 
-struct VirtualJSMapIteratorShape : VirtualJSObjectShape {
+struct VirtualJSCollectionIteratorShape : VirtualJSObjectShape {
   using T = JSCollectionIterator;
 #define FIELD_LIST(V)                                     \
   V(table, offsetof(T, table_), vobj::FieldType::kTagged) \
@@ -11197,11 +11197,13 @@ class CallBuiltin : public VarargsValueNodeT<0, CallBuiltin> {
   V(MapPrototypeDelete, NodeType::kBoolean)                                  \
   V(MapPrototypeHas, NodeType::kBoolean)                                     \
   V(MapPrototypeEntries, NodeType::kAnyHeapObject)                           \
+  V(MapPrototypeGetSize, NodeType::kSmi)                                     \
   V(MapPrototypeKeys, NodeType::kAnyHeapObject)                              \
   V(MapPrototypeSet, NodeType::kAnyHeapObject)                               \
   V(MapPrototypeValues, NodeType::kAnyHeapObject)                            \
   V(SetPrototypeAdd, NodeType::kAnyHeapObject)                               \
   V(SetPrototypeEntries, NodeType::kAnyHeapObject)                           \
+  V(SetPrototypeGetSize, NodeType::kSmi)                                     \
   V(SetPrototypeValues, NodeType::kAnyHeapObject)                            \
   V(SetPrototypeClear, NodeType::kUndefined)                                 \
   V(SetPrototypeForEach, NodeType::kUndefined)                               \

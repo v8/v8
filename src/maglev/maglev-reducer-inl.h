@@ -33,6 +33,7 @@
 #endif
 #include "src/objects/js-regexp-inl.h"
 #include "src/objects/objects-inl.h"
+#include "src/objects/ordered-hash-table.h"
 #include "src/utils/utils.h"
 
 #define TRACE(...)                        \
@@ -7251,10 +7252,11 @@ VirtualObject* MaglevReducer<BaseT>::CreateJSStringIterator(
 }
 
 template <typename BaseT>
-VirtualObject* MaglevReducer<BaseT>::CreateJSMapIterator(compiler::MapRef map,
-                                                         ValueNode* table) {
-  using Shape = VirtualJSMapIteratorShape;
+VirtualObject* MaglevReducer<BaseT>::CreateJSCollectionIterator(
+    compiler::MapRef map, ValueNode* table) {
+  using Shape = VirtualJSCollectionIteratorShape;
   static_assert(sizeof(JSMapIterator) == 5 * kTaggedSize);
+  static_assert(sizeof(JSSetIterator) == 5 * kTaggedSize);
   int slot_count = Shape::header_slot_count;
   VirtualObject* vobj = NodeBase::New<VirtualObject>(
       zone(), 0, NewObjectId(), zone(), &Shape::kObjectLayout, map, slot_count);
@@ -7951,12 +7953,18 @@ MaybeReduceResult MaglevReducer<BaseT>::TryBuildLoadJSCollectionTable(
   if (args.receiver_mode() == ConvertReceiverMode::kNullOrUndefined) {
     return {};
   }
+  const bool allow_speculation = CanSpeculateCall();
   ValueNode* receiver = GetValueOrUndefined(args.receiver());
-  MapInference<MaglevReducer<BaseT>> inference(this, receiver);
+  using Inference = MapInference<MaglevReducer<BaseT>>;
+  Inference inference = allow_speculation
+                            ? Inference(this, receiver)
+                            : Inference(this, receiver, Inference::kOnlyFresh);
   auto possible_receiver_maps = inference.TryGetPossibleMaps();
   if (!possible_receiver_maps) return {};
   if (possible_receiver_maps->is_empty()) {
-    return EmitUnconditionalDeopt(DeoptimizeReason::kWrongMap);
+    return allow_speculation
+               ? EmitUnconditionalDeopt(DeoptimizeReason::kWrongMap)
+               : MaybeReduceResult{};
   }
   if (!std::all_of(possible_receiver_maps->begin(),
                    possible_receiver_maps->end(),
@@ -7965,33 +7973,54 @@ MaybeReduceResult MaglevReducer<BaseT>::TryBuildLoadJSCollectionTable(
                    })) {
     return {};
   }
+  DCHECK(NodeTypeIs(GetType(receiver), NodeType::kAnyHeapObject));
   RETURN_IF_ABORT(inference.InsertMapChecks(zone()));
   return BuildLoadTaggedField(receiver, offsetof(JSCollection, table_),
                               NodeType::kAnyHeapObject);
 }
 
 template <typename BaseT>
-MaybeReduceResult MaglevReducer<BaseT>::TryReduceMapIteratorCreation(
-    CallArguments& args, IterationKind iteration_kind) {
+MaybeReduceResult MaglevReducer<BaseT>::TryReduceCollectionIteratorCreation(
+    compiler::JSFunctionRef target, CallArguments& args,
+    InstanceType instance_type, compiler::MapRef iterator_map) {
   if (!CanSpeculateCall()) return {};
+  // All callers into TryReduceBuiltin guard that target belongs to
+  // target_native_context (MaglevGraphBuilder::TryReduceBuiltin,
+  // MaglevGraphOptimizer::VisitCall, and CallKnownBuiltin creation).
+  DCHECK(target.native_context(broker()).equals(
+      broker()->target_native_context()));
   ValueNode* table;
-  GET_VALUE_OR_BAIL(table, TryBuildLoadJSCollectionTable(args, JS_MAP_TYPE));
-
-  compiler::NativeContextRef nc = broker()->target_native_context();
-  compiler::MapRef iterator_map =
-      iteration_kind == IterationKind::kEntries
-          ? nc.map_key_value_iterator_map(broker())
-          : (iteration_kind == IterationKind::kKeys
-                 ? nc.map_key_iterator_map(broker())
-                 : nc.map_value_iterator_map(broker()));
-  VirtualObject* iterator = CreateJSMapIterator(iterator_map, table);
+  GET_VALUE_OR_BAIL(table, TryBuildLoadJSCollectionTable(args, instance_type));
+  VirtualObject* iterator = CreateJSCollectionIterator(iterator_map, table);
   return BuildInlinedAllocation(iterator);
+}
+
+template <typename BaseT>
+MaybeReduceResult MaglevReducer<BaseT>::TryReduceCollectionPrototypeSize(
+    CallArguments& args, InstanceType instance_type) {
+  // Getters do not have call feedback for CanSpeculateCall;
+  // TryBuildLoadJSCollectionTable restricts to fresh known maps when
+  // speculation is disallowed so no new map check is emitted.
+  ValueNode* table;
+  GET_VALUE_OR_BAIL(table, TryBuildLoadJSCollectionTable(args, instance_type));
+  static_assert(OrderedHashMap::NumberOfElementsOffset() ==
+                OrderedHashSet::NumberOfElementsOffset());
+  return BuildLoadTaggedField(table, OrderedHashMap::NumberOfElementsOffset(),
+                              NodeType::kSmi);
 }
 
 template <typename BaseT>
 MaybeReduceResult MaglevReducer<BaseT>::TryReduceMapPrototypeEntries(
     ValueNode* context, compiler::JSFunctionRef target, CallArguments& args) {
-  return TryReduceMapIteratorCreation(args, IterationKind::kEntries);
+  return TryReduceCollectionIteratorCreation(
+      target, args, JS_MAP_TYPE,
+      broker()->target_native_context().map_key_value_iterator_map(broker()));
+}
+
+template <typename BaseT>
+MaybeReduceResult MaglevReducer<BaseT>::TryReduceMapPrototypeGetSize(
+    ValueNode* context, compiler::JSFunctionRef target, CallArguments& args) {
+  return TryReduceCollectionPrototypeSize(args, JS_MAP_TYPE);
 }
 
 template <typename BaseT>
@@ -8013,19 +8042,45 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceMapPrototypeHas(
 template <typename BaseT>
 MaybeReduceResult MaglevReducer<BaseT>::TryReduceMapPrototypeKeys(
     ValueNode* context, compiler::JSFunctionRef target, CallArguments& args) {
-  return TryReduceMapIteratorCreation(args, IterationKind::kKeys);
+  return TryReduceCollectionIteratorCreation(
+      target, args, JS_MAP_TYPE,
+      broker()->target_native_context().map_key_iterator_map(broker()));
 }
 
 template <typename BaseT>
 MaybeReduceResult MaglevReducer<BaseT>::TryReduceMapPrototypeValues(
     ValueNode* context, compiler::JSFunctionRef target, CallArguments& args) {
-  return TryReduceMapIteratorCreation(args, IterationKind::kValues);
+  return TryReduceCollectionIteratorCreation(
+      target, args, JS_MAP_TYPE,
+      broker()->target_native_context().map_value_iterator_map(broker()));
 }
 
 template <typename BaseT>
 MaybeReduceResult MaglevReducer<BaseT>::TryReduceReturnReceiver(
     ValueNode* context, compiler::JSFunctionRef target, CallArguments& args) {
   return GetValueOrUndefined(args.receiver());
+}
+
+template <typename BaseT>
+MaybeReduceResult MaglevReducer<BaseT>::TryReduceSetPrototypeEntries(
+    ValueNode* context, compiler::JSFunctionRef target, CallArguments& args) {
+  return TryReduceCollectionIteratorCreation(
+      target, args, JS_SET_TYPE,
+      broker()->target_native_context().set_key_value_iterator_map(broker()));
+}
+
+template <typename BaseT>
+MaybeReduceResult MaglevReducer<BaseT>::TryReduceSetPrototypeGetSize(
+    ValueNode* context, compiler::JSFunctionRef target, CallArguments& args) {
+  return TryReduceCollectionPrototypeSize(args, JS_SET_TYPE);
+}
+
+template <typename BaseT>
+MaybeReduceResult MaglevReducer<BaseT>::TryReduceSetPrototypeValues(
+    ValueNode* context, compiler::JSFunctionRef target, CallArguments& args) {
+  return TryReduceCollectionIteratorCreation(
+      target, args, JS_SET_TYPE,
+      broker()->target_native_context().set_value_iterator_map(broker()));
 }
 
 template <typename BaseT>
