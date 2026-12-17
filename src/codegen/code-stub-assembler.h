@@ -859,6 +859,12 @@ class V8_EXPORT_PRIVATE CodeStubAssembler
         return UncheckedCast<A>(
             Word64Select(condition, true_value, false_value));
       }
+    } else if constexpr (std::is_convertible_v<TNode<A>, TNode<Smi>>) {
+      if (IsWordSelectSupported()) {
+        return UncheckedCast<A>(BitcastWordToTaggedSigned(WordSelect(
+            condition, BitcastTaggedToWordForTagAndSmiBits(true_value),
+            BitcastTaggedToWordForTagAndSmiBits(false_value))));
+      }
     }
     return Select<A>(
         condition, [=] { return true_value; }, [=] { return false_value; });
