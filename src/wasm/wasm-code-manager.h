@@ -1286,6 +1286,12 @@ class V8_EXPORT_PRIVATE WasmCodeManager final {
 
   void AssignRange(base::AddressRegion, NativeModule*);
 
+  // Monotonically increasing epoch bumped in `TryAllocate` whenever a new Wasm
+  // code space is reserved.
+  uint64_t code_space_epoch() const {
+    return code_space_epoch_.load(std::memory_order_relaxed);
+  }
+
   const size_t max_committed_code_space_;
 
   std::atomic<size_t> total_committed_code_space_{0};
@@ -1312,6 +1318,11 @@ class V8_EXPORT_PRIVATE WasmCodeManager final {
   // calls as the branch predictor can only predict indirect call targets within
   // a certain range around the call instruction.
   std::atomic<Address> next_code_space_hint_;
+
+  // Bumped in `TryAllocate` whenever a new Wasm code space is reserved.
+  // Keep as the last member so cache-line alignment and tail padding isolate it
+  // from adjacent fields in `WasmCodeManager` and `GlobalWasmState`.
+  alignas(PROCESSOR_CACHE_LINE_SIZE) std::atomic<uint64_t> code_space_epoch_{0};
 };
 
 // {WasmCodeRefScope}s form a perfect stack. New {WasmCode} pointers generated
@@ -1355,9 +1366,14 @@ class WasmCodeLookupCache final {
   };
 
   void Flush();
-  CacheEntry* GetCacheEntry(Address pc);
+  CacheEntry* GetCacheEntry(const WasmCodeManager* code_manager, Address pc);
 
   static const int kWasmCodeLookupCacheSize = 1024;
+  // `WasmCodeManager::code_space_epoch_` for which `cache_` is valid. Placed
+  // before `cache_` for compact offset addressing. Non-atomic: only accessed by
+  // the thread executing or stack-walking this isolate (including a shared-heap
+  // GC thread at a global safepoint); never touched by concurrent `Flush()`.
+  uint64_t code_space_epoch_ = 0;
   CacheEntry cache_[kWasmCodeLookupCacheSize];
 };
 

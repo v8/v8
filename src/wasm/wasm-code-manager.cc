@@ -2366,6 +2366,10 @@ VirtualMemory WasmCodeManager::TryAllocate(size_t size) {
 
   ThreadIsolation::RegisterJitPage(mem.address(), mem.size());
 
+  // Invalidate isolates' `WasmCodeLookupCache` entries that may hold stale
+  // negative lookups for addresses reused by this reservation.
+  code_space_epoch_.fetch_add(1, std::memory_order_relaxed);
+
   return mem;
 }
 
@@ -3057,12 +3061,12 @@ WasmCode* WasmCodeManager::LookupCode(Isolate* isolate, Address pc) const {
   // Since kNullAddress is used as a sentinel value, we should not try
   // to look it up in the cache.
   if (pc == kNullAddress) return nullptr;
-  return isolate->wasm_code_look_up_cache()->GetCacheEntry(pc)->code;
+  return isolate->wasm_code_look_up_cache()->GetCacheEntry(this, pc)->code;
 }
 
 std::pair<WasmCode*, SafepointEntry&> WasmCodeManager::LookupCodeAndSafepoint(
     Isolate* isolate, Address pc) {
-  auto* entry = isolate->wasm_code_look_up_cache()->GetCacheEntry(pc);
+  auto* entry = isolate->wasm_code_look_up_cache()->GetCacheEntry(this, pc);
   WasmCode* code = entry->code;
   DCHECK_NOT_NULL(code);
   // For trapping instructions we usually do not emit a safepoint because the
@@ -3139,9 +3143,17 @@ void WasmCodeLookupCache::Flush() {
 }
 
 WasmCodeLookupCache::CacheEntry* WasmCodeLookupCache::GetCacheEntry(
-    Address pc) {
+    const WasmCodeManager* code_manager, Address pc) {
   static_assert(base::bits::IsPowerOfTwo(kWasmCodeLookupCacheSize));
   DCHECK(pc != kNullAddress);
+  uint64_t epoch = code_manager->code_space_epoch();
+  if (V8_UNLIKELY(epoch != code_space_epoch_)) {
+    // A newly reserved Wasm code space may reuse addresses previously cached
+    // as non-Wasm. Flushing before the lookup ensures stale negative entries
+    // cannot survive and a miss cannot be stamped with a newer epoch.
+    Flush();
+    code_space_epoch_ = epoch;
+  }
   uint32_t hash = ComputeAddressHash(pc);
   uint32_t index = hash & (kWasmCodeLookupCacheSize - 1);
   CacheEntry* entry = &cache_[index];
@@ -3160,7 +3172,7 @@ WasmCodeLookupCache::CacheEntry* WasmCodeLookupCache::GetCacheEntry(
     // yet.
 #ifdef DEBUG
     wasm::WasmCodeRefScope code_ref_scope;
-    DCHECK_EQ(entry->code, wasm::GetWasmCodeManager()->LookupCode(pc));
+    DCHECK_EQ(entry->code, code_manager->LookupCode(pc));
 #endif  // DEBUG
   } else {
     // For WebAssembly frames we perform a lookup in the handler table.
@@ -3169,7 +3181,7 @@ WasmCodeLookupCache::CacheEntry* WasmCodeLookupCache::GetCacheEntry(
     // currently being executed.
     wasm::WasmCodeRefScope code_ref_scope;
     entry->pc.store(pc, std::memory_order_release);
-    entry->code = wasm::GetWasmCodeManager()->LookupCode(pc);
+    entry->code = code_manager->LookupCode(pc);
     entry->safepoint_entry.Reset();
   }
   return entry;
