@@ -38,6 +38,7 @@
 #define V8_CODEGEN_X64_ASSEMBLER_X64_H_
 
 #include <compare>
+#include <cstring>
 #include <deque>
 #include <map>
 #include <memory>
@@ -482,15 +483,29 @@ class V8_EXPORT_PRIVATE Operand {
   V8_INLINE constexpr void set_disp8(int disp) {
     V8_ASSUME(memory_.len == 1 || memory_.len == 2);
     DCHECK(is_int8(disp));
-    memory_.buf[memory_.len] = disp;
-    memory_.len += sizeof(int8_t);
+    // Use constant offsets into {memory_.buf} so LLVM can scalarize the Operand
+    // into registers even when the base register is not constant.
+    if (memory_.len == 1) {
+      memory_.buf[1] = disp;
+      memory_.len = 2;
+    } else {
+      memory_.buf[2] = disp;
+      memory_.len = 3;
+    }
   }
 
   V8_INLINE void set_disp32(int disp) {
     V8_ASSUME(memory_.len == 1 || memory_.len == 2);
-    Address p = reinterpret_cast<Address>(&memory_.buf[memory_.len]);
-    WriteUnalignedValue(p, disp);
-    memory_.len += sizeof(int32_t);
+    // Use constant offsets into {memory_.buf} so _FORTIFY_SOURCE can prove the
+    // 4-byte copy is in bounds instead of emitting __memcpy_chk and spilling
+    // the Operand to the stack when the base register is not constant.
+    if (memory_.len == 1) {
+      memcpy(&memory_.buf[1], &disp, sizeof(disp));
+      memory_.len = 5;
+    } else {
+      memcpy(&memory_.buf[2], &disp, sizeof(disp));
+      memory_.len = 6;
+    }
   }
 
   union {
