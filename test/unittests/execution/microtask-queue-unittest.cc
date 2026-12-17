@@ -837,6 +837,119 @@ TEST_P(MicrotaskQueueTest, CacheInvalidatedOnSetMicrotaskQueue) {
   context()->Enter();
 }
 
+TEST_P(MicrotaskQueueTest, SetMicrotaskQueueMovesContextMicrotasks) {
+  MicrotaskQueue* mq1 = MicrotaskQueue::New(isolate());
+  MicrotaskQueue* mq2 = MicrotaskQueue::New(isolate());
+  MicrotaskQueue* mq3 = MicrotaskQueue::New(isolate());
+  mq1->set_microtasks_policy(MicrotasksPolicy::kExplicit);
+  mq2->set_microtasks_policy(MicrotasksPolicy::kExplicit);
+  mq3->set_microtasks_policy(MicrotasksPolicy::kExplicit);
+  cppgc::Persistent<MicrotaskQueue> keep_mq1(mq1);
+  cppgc::Persistent<MicrotaskQueue> keep_mq2(mq2);
+  cppgc::Persistent<MicrotaskQueue> keep_mq3(mq3);
+
+  std::vector<std::string> log;
+  auto install_record = [&](Local<v8::Context> ctx) {
+    v8::Context::Scope scope(ctx);
+    Local<v8::FunctionTemplate> record_tpl = v8::FunctionTemplate::New(
+        v8_isolate(),
+        [](const v8::FunctionCallbackInfo<v8::Value>& info) {
+          auto* out = static_cast<std::vector<std::string>*>(
+              info.Data().As<v8::External>()->Value(
+                  v8::kExternalPointerTypeTagDefault));
+          v8::String::Utf8Value s(info.GetIsolate(), info[0]);
+          out->emplace_back(*s);
+        },
+        v8::External::New(v8_isolate(), &log,
+                          v8::kExternalPointerTypeTagDefault));
+    ctx->Global()
+        ->Set(ctx, NewString("record"),
+              record_tpl->GetFunction(ctx).ToLocalChecked())
+        .Check();
+  };
+  auto eval_in = [&](Local<v8::Context> ctx, const char* src) {
+    v8::Context::Scope scope(ctx);
+    v8::Local<v8::String> code =
+        v8::String::NewFromUtf8(v8_isolate(), src).ToLocalChecked();
+    v8::Script::Compile(ctx, code).ToLocalChecked()->Run(ctx).ToLocalChecked();
+  };
+
+  // Exit the test fixture's context so SetMicrotaskQueue sees 0 entered
+  // contexts.
+  context()->Exit();
+
+  Local<v8::Context> ctx_a = v8::Context::New(
+      v8_isolate(), nullptr, MaybeLocal<ObjectTemplate>(), MaybeLocal<Value>(),
+      DeserializeInternalFieldsCallback(), mq1);
+  Local<v8::Context> ctx_b = v8::Context::New(
+      v8_isolate(), nullptr, MaybeLocal<ObjectTemplate>(), MaybeLocal<Value>(),
+      DeserializeInternalFieldsCallback(), mq1);
+  install_record(ctx_a);
+  install_record(ctx_b);
+
+  // Advance mq1's ring-buffer start_ so subsequent enqueues wrap around
+  // capacity_ (kMinimumCapacity == 8).
+  for (int i = 0; i < 6; ++i) {
+    mq1->EnqueueMicrotask(*NewMicrotask([]() {}));
+  }
+  EXPECT_EQ(6, mq1->RunMicrotasks(isolate()));
+  EXPECT_GT(mq1->start(), 0);
+
+  // Enqueue a mix of tasks on mq1 exceeding the remaining tail of capacity_ so
+  // the ring buffer wraps around: ctx_a (PromiseReaction, AsyncResume,
+  // PromiseResolveThenable, CallableTask), ctx_b (PromiseReaction), and raw
+  // CallbackTasks.
+  eval_in(ctx_b, "Promise.resolve().then(() => record('b1'));");
+  eval_in(ctx_a, "Promise.resolve().then(() => record('a:reaction'));");
+  mq1->EnqueueMicrotask(*NewMicrotask([&]() { log.emplace_back("cb1"); }));
+  eval_in(ctx_a, "(async () => { await 0; record('a:async'); })();");
+  eval_in(ctx_a,
+          "Promise.resolve({ then(r) { record('a:thenable'); r(); } });");
+  eval_in(ctx_b, "Promise.resolve().then(() => record('b2'));");
+  {
+    v8::Context::Scope scope(ctx_a);
+    v8::Local<v8::String> code = v8::String::NewFromUtf8Literal(
+        v8_isolate(), "() => record('a:callable')");
+    v8::Local<v8::Value> fn = v8::Script::Compile(ctx_a, code)
+                                  .ToLocalChecked()
+                                  ->Run(ctx_a)
+                                  .ToLocalChecked();
+    mq1->EnqueueMicrotask(v8_isolate(), fn.As<v8::Function>());
+  }
+  mq1->EnqueueMicrotask(*NewMicrotask([&]() { log.emplace_back("cb2"); }));
+
+  // Move ctx_a across two hops (mq1 -> mq2 -> mq3) before draining. Only
+  // ctx_a's Promise/async tasks move; CallableTask and CallbackTask stay in
+  // mq1.
+  ctx_a->SetMicrotaskQueue(mq2);
+  EXPECT_EQ(5, mq1->size());
+  EXPECT_EQ(3, mq2->size());
+  ctx_a->SetMicrotaskQueue(mq3);
+  EXPECT_EQ(0, mq2->size());
+  EXPECT_EQ(3, mq3->size());
+  // Setting the same queue is a no-op.
+  ctx_a->SetMicrotaskQueue(mq3);
+  EXPECT_EQ(3, mq3->size());
+
+  // Draining mq1 runs ctx_b, CallableTasks, and CallbackTasks in FIFO order.
+  EXPECT_EQ(5, mq1->RunMicrotasks(isolate()));
+  EXPECT_EQ(std::vector<std::string>({"b1", "cb1", "b2", "a:callable", "cb2"}),
+            log);
+
+  // Draining mq2 runs nothing.
+  EXPECT_EQ(0, mq2->RunMicrotasks(isolate()));
+
+  // Draining mq3 runs all three migrated ctx_a Promise/async tasks in FIFO
+  // order.
+  log.clear();
+  EXPECT_EQ(3, mq3->RunMicrotasks(isolate()));
+  EXPECT_EQ(std::vector<std::string>({"a:reaction", "a:async", "a:thenable"}),
+            log);
+
+  // Re-enter the fixture context for TearDown.
+  context()->Enter();
+}
+
 #ifdef V8_COMPRESS_POINTERS
 TEST_P(MicrotaskQueueTest, CacheSafeUnderHandleAliasingAndGC) {
   microtask_queue()->set_microtasks_policy(MicrotasksPolicy::kExplicit);

@@ -2,6 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include "src/base/strong-alias.h"
 #include "src/builtins/builtins-utils-gen.h"
 #include "src/codegen/code-stub-assembler-inl.h"
 #include "src/execution/microtask-queue.h"
@@ -40,10 +41,14 @@ class MicrotaskQueueBuiltinsAssembler : public CodeStubAssembler {
   TNode<IntPtrT> CalculateRingBufferStartOffsetWithoutCapacityMask(
       TNode<IntPtrT> start);
 
-  void PrepareForContext(TNode<Context> microtask_context,
+  using CheckQueueMatches = base::StrongAlias<class CheckQueueMatchesTag, bool>;
+
+  void PrepareForContext(TNode<RawPtrT> running_microtask_queue,
+                         TNode<Context> microtask_context,
                          TNode<IntPtrT> baseline_entered_context_count,
-                         Label* bailout);
-  void RunSingleMicrotask(TNode<Context> current_context,
+                         Label* bailout, CheckQueueMatches check_queue_matches);
+  void RunSingleMicrotask(TNode<RawPtrT> running_microtask_queue,
+                          TNode<Context> current_context,
                           TNode<IntPtrT> baseline_entered_context_count,
                           TNode<Microtask> microtask);
   void IncrementFinishedMicrotaskCount(TNode<RawPtrT> microtask_queue);
@@ -121,8 +126,9 @@ TNode<IntPtrT> MicrotaskQueueBuiltinsAssembler::
 }
 
 void MicrotaskQueueBuiltinsAssembler::PrepareForContext(
-    TNode<Context> native_context,
-    TNode<IntPtrT> baseline_entered_context_count, Label* bailout) {
+    TNode<RawPtrT> running_microtask_queue, TNode<Context> native_context,
+    TNode<IntPtrT> baseline_entered_context_count, Label* bailout,
+    CheckQueueMatches check_queue_matches) {
   CSA_DCHECK(this, IsNativeContext(native_context));
 
   // Fast path: if the NativeContext matches the non-empty entry cached on
@@ -155,6 +161,12 @@ void MicrotaskQueueBuiltinsAssembler::PrepareForContext(
   }
 
   BIND(&queue_ok);
+  if (check_queue_matches.value()) {
+    // Promise and async microtasks run on their NativeContext's MicrotaskQueue.
+    CSA_DCHECK(this, WordEqual(Load<RawPtrT>(IsolateField(
+                                   IsolateFieldId::kCurrentMicrotaskQueue)),
+                               running_microtask_queue));
+  }
   Label switch_context(this, Label::kDeferred), done_context(this);
   TNode<Object> last_entered_context =
       LoadFullTagged(IsolateField(IsolateFieldId::kLastEnteredContext));
@@ -212,7 +224,7 @@ void MicrotaskQueueBuiltinsAssembler::ClearContinuationPreservedEmbedderData() {
 #endif  // V8_ENABLE_CONTINUATION_PRESERVED_EMBEDDER_DATA
 
 void MicrotaskQueueBuiltinsAssembler::RunSingleMicrotask(
-    TNode<Context> current_context,
+    TNode<RawPtrT> running_microtask_queue, TNode<Context> current_context,
     TNode<IntPtrT> baseline_entered_context_count, TNode<Microtask> microtask) {
   CSA_DCHECK(this, TaggedIsNotSmi(microtask));
   CSA_DCHECK(this, Word32BinaryNot(IsExecutionTerminating()));
@@ -253,7 +265,11 @@ void MicrotaskQueueBuiltinsAssembler::RunSingleMicrotask(
     // Enter the context of the {microtask}.
     TNode<NativeContext> microtask_context = LoadObjectField<NativeContext>(
         microtask, offsetof(CallableTask, context_));
-    PrepareForContext(microtask_context, baseline_entered_context_count, &done);
+    // CallableTask may be enqueued on a caller/embedder queue different from
+    // the callback's creation realm (e.g. cross-realm queueMicrotask).
+    PrepareForContext(running_microtask_queue, microtask_context,
+                      baseline_entered_context_count, &done,
+                      CheckQueueMatches{false});
 
     TNode<JSReceiver> callable = LoadObjectField<JSReceiver>(
         microtask, offsetof(CallableTask, callable_));
@@ -318,7 +334,9 @@ void MicrotaskQueueBuiltinsAssembler::RunSingleMicrotask(
     TNode<NativeContext> microtask_context =
         LoadNativeContext(LoadObjectField<Context>(
             microtask, offsetof(PromiseResolveThenableJobTask, context_)));
-    PrepareForContext(microtask_context, baseline_entered_context_count, &done);
+    PrepareForContext(running_microtask_queue, microtask_context,
+                      baseline_entered_context_count, &done,
+                      CheckQueueMatches{true});
 
     const TNode<Object> promise_to_resolve = LoadObjectField(
         microtask,
@@ -375,7 +393,9 @@ void MicrotaskQueueBuiltinsAssembler::RunSingleMicrotask(
     TNode<NativeContext> microtask_context =
         LoadNativeContext(LoadObjectField<Context>(
             microtask, offsetof(PromiseReactionJobTask, context_)));
-    PrepareForContext(microtask_context, baseline_entered_context_count, &done);
+    PrepareForContext(running_microtask_queue, microtask_context,
+                      baseline_entered_context_count, &done,
+                      CheckQueueMatches{true});
 
     const TNode<Object> argument =
         LoadObjectField(microtask, offsetof(PromiseReactionJobTask, argument_));
@@ -433,7 +453,9 @@ void MicrotaskQueueBuiltinsAssembler::RunSingleMicrotask(
     TNode<NativeContext> microtask_context =
         LoadNativeContext(LoadObjectField<Context>(
             microtask, offsetof(PromiseReactionJobTask, context_)));
-    PrepareForContext(microtask_context, baseline_entered_context_count, &done);
+    PrepareForContext(running_microtask_queue, microtask_context,
+                      baseline_entered_context_count, &done,
+                      CheckQueueMatches{true});
 
     const TNode<Object> argument =
         LoadObjectField(microtask, offsetof(PromiseReactionJobTask, argument_));
@@ -498,7 +520,9 @@ void MicrotaskQueueBuiltinsAssembler::RunSingleMicrotask(
 
     TNode<NativeContext> microtask_context =
         GetCreationContextUnchecked(generator);
-    PrepareForContext(microtask_context, baseline_entered_context_count, &done);
+    PrepareForContext(running_microtask_queue, microtask_context,
+                      baseline_entered_context_count, &done,
+                      CheckQueueMatches{true});
 
     TVARIABLE(Object, var_exception);
     Label if_exception(this, Label::kDeferred);
@@ -962,8 +986,8 @@ TF_BUILTIN(RunMicrotasks, MicrotaskQueueBuiltinsAssembler) {
   SetMicrotaskQueueSize(microtask_queue, new_size);
   SetMicrotaskQueueStart(microtask_queue, new_start);
 
-  RunSingleMicrotask(current_context, baseline_entered_context_count,
-                     microtask);
+  RunSingleMicrotask(microtask_queue, current_context,
+                     baseline_entered_context_count, microtask);
   IncrementFinishedMicrotaskCount(microtask_queue);
   Goto(&loop);
 

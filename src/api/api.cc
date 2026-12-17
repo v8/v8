@@ -7308,17 +7308,21 @@ void Context::SetMicrotaskQueue(v8::MicrotaskQueue* queue) {
   Utils::ApiCheck(i::IsNativeContext(*context),
                   "v8::Context::SetMicrotaskQueue",
                   "Must be called on a native context");
+  Utils::ApiCheck(queue != nullptr, "v8::Context::SetMicrotaskQueue",
+                  "Microtask queue must not be null");
+  i::MicrotaskQueue* old_mq = context->microtask_queue();
   i::HandleScopeImplementer* impl = i_isolate->handle_scope_implementer();
-  Utils::ApiCheck(!context->microtask_queue()->IsRunningMicrotasks(),
+  Utils::ApiCheck(!old_mq->IsRunningMicrotasks(),
                   "v8::Context::SetMicrotaskQueue",
                   "Must not be running microtasks");
-  Utils::ApiCheck(context->microtask_queue()->GetMicrotasksScopeDepth() == 0,
+  Utils::ApiCheck(old_mq->GetMicrotasksScopeDepth() == 0,
                   "v8::Context::SetMicrotaskQueue",
                   "Must not have microtask scope pushed");
   Utils::ApiCheck(impl->EnteredContextCount() == 0,
                   "v8::Context::SetMicrotaskQueue()",
                   "Cannot set Microtask Queue with an entered context");
-  auto* mq = static_cast<i::MicrotaskQueue*>(queue);
+  i::MicrotaskQueue* mq = static_cast<i::MicrotaskQueue*>(queue);
+  old_mq->MoveMicrotasksForContext(*context, mq);
   context->set_microtask_queue(i_isolate, mq);
   if (i_isolate->current_microtask_native_context() == *context) {
     i_isolate->ClearCurrentMicrotaskQueueCache();
