@@ -4700,6 +4700,27 @@ MaybeReduceResult MaglevGraphBuilder::TryBuildNamedAccess(
     compiler::FeedbackSource const& feedback_source,
     compiler::AccessMode access_mode,
     GenericAccessFunc&& build_generic_access) {
+  auto try_build_megamorphic_access = [&]() -> MaybeReduceResult {
+    if (!feedback.maps().empty() || receiver != lookup_start_object) return {};
+    switch (access_mode) {
+      case compiler::AccessMode::kLoad:
+        return BuildCallBuiltinWithTaggedInputs<Builtin::kLoadIC_Megamorphic>(
+            {receiver, GetConstant(feedback.name())}, feedback_source);
+      case compiler::AccessMode::kStore:
+        DCHECK(IsSetNamedICKind(feedback.slot_kind()));
+        return BuildCallBuiltinWithTaggedInputs<Builtin::kStoreIC_Megamorphic>(
+            {receiver, GetConstant(feedback.name()), GetAccumulator()},
+            feedback_source);
+      case compiler::AccessMode::kHas:
+        return BuildCallBuiltinWithTaggedInputs<
+            Builtin::kKeyedHasIC_Megamorphic>(
+            {receiver, GetConstant(feedback.name())});
+      case compiler::AccessMode::kDefine:
+      case compiler::AccessMode::kStoreInLiteral:
+        return {};
+    }
+  };
+
   compiler::ZoneRefSet<Map> inferred_maps;
 
   bool has_deprecated_map_without_migration_target = false;
@@ -4712,7 +4733,7 @@ MaybeReduceResult MaglevGraphBuilder::TryBuildNamedAccess(
       if (!function.has_instance_prototype(broker()) ||
           function.PrototypeRequiresRuntimeLookup(broker()) ||
           access_mode != compiler::AccessMode::kLoad) {
-        return {};
+        return try_build_megamorphic_access();
       }
       compiler::HeapObjectRef prototype =
           broker()->dependencies()->DependOnPrototypeProperty(function);
@@ -4736,23 +4757,7 @@ MaybeReduceResult MaglevGraphBuilder::TryBuildNamedAccess(
       inferred_maps = *possible_maps;
     } else {
       // If we have no known maps, make the access megamorphic.
-      switch (access_mode) {
-        case compiler::AccessMode::kLoad:
-          return BuildCallBuiltinWithTaggedInputs<Builtin::kLoadIC_Megamorphic>(
-              {receiver, GetConstant(feedback.name())}, feedback_source);
-        case compiler::AccessMode::kStore:
-          return BuildCallBuiltinWithTaggedInputs<
-              Builtin::kStoreIC_Megamorphic>(
-              {receiver, GetConstant(feedback.name()), GetAccumulator()},
-              feedback_source);
-        case compiler::AccessMode::kHas:
-          return BuildCallBuiltinWithTaggedInputs<
-              Builtin::kKeyedHasIC_Megamorphic>(
-              {receiver, GetConstant(feedback.name())});
-        case compiler::AccessMode::kDefine:
-        case compiler::AccessMode::kStoreInLiteral:
-          return {};
-      }
+      return try_build_megamorphic_access();
     }
   } else {
     // TODO(leszeks): This is doing duplicate work with BuildCheckMaps,
@@ -4783,7 +4788,7 @@ MaybeReduceResult MaglevGraphBuilder::TryBuildNamedAccess(
         compiler::OptionalPropertyCellRef cell =
             native_context.global_object(broker()).GetPropertyCell(
                 broker(), feedback.name(), access_mode);
-        if (!cell.has_value()) return {};
+        if (!cell.has_value()) return try_build_megamorphic_access();
         // Note: The map check generated below ensures that we will deopt
         // when/if GlobalIsDetached becomes true.
         auto check_maps = [&]() {
@@ -4792,13 +4797,12 @@ MaybeReduceResult MaglevGraphBuilder::TryBuildNamedAccess(
                                 has_deprecated_map_without_migration_target);
         };
         if (access_mode == compiler::AccessMode::kLoad) {
-          return TryBuildPropertyCellLoad(*cell, check_maps);
+          RETURN_IF_DONE(TryBuildPropertyCellLoad(*cell, check_maps));
         } else if (access_mode == compiler::AccessMode::kStore) {
           DCHECK_EQ(receiver, lookup_start_object);
-          return TryBuildPropertyCellStore(*cell, check_maps);
-        } else {
-          return {};
+          RETURN_IF_DONE(TryBuildPropertyCellStore(*cell, check_maps));
         }
+        return try_build_megamorphic_access();
       }
     }
   }
@@ -4826,7 +4830,7 @@ MaybeReduceResult MaglevGraphBuilder::TryBuildNamedAccess(
   compiler::AccessInfoFactory access_info_factory(broker(), zone());
   if (!access_info_factory.FinalizePropertyAccessInfos(
           access_infos_for_feedback, access_mode, &access_infos)) {
-    return {};
+    return try_build_megamorphic_access();
   }
 
   // Check for monomorphic case.
@@ -4848,15 +4852,20 @@ MaybeReduceResult MaglevGraphBuilder::TryBuildNamedAccess(
     }
 
     // Generate the actual property
-    return TryBuildPropertyAccess(receiver, lookup_start_object,
-                                  feedback.name(), access_info, access_mode,
-                                  feedback_source);
+    RETURN_IF_DONE(TryBuildPropertyAccess(receiver, lookup_start_object,
+                                          feedback.name(), access_info,
+                                          access_mode, feedback_source));
+    return try_build_megamorphic_access();
   } else {
+    auto build_fallback = [&]() -> ReduceResult {
+      RETURN_IF_DONE(try_build_megamorphic_access());
+      return build_generic_access();
+    };
     // TODO(victorgomes): Unify control flow logic with
     // TryBuildPolymorphicElementAccess.
     return TryBuildPolymorphicPropertyAccess(
         receiver, lookup_start_object, feedback, feedback_source, access_mode,
-        access_infos, build_generic_access);
+        access_infos, build_fallback);
   }
 }
 
