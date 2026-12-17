@@ -6483,11 +6483,13 @@ MaybeReduceResult MaglevGraphBuilder::TryBuildProxyPropertyAccess(
       BuildCheckMaps(proxy_handler, base::VectorOf({expected_handler_map})));
 
   // 3. Emit the inlined load of the trap method from the proxy handler.
-  handler_access_info.RecordDependencies(broker()->dependencies());
-
   MaybeReduceResult maybe_trap =
-      TryBuildPropertyLoad(proxy_handler, proxy_handler, trap_name,
-                           handler_access_info, feedback_source);
+      TryReuseKnownPropertyLoad(proxy_handler, trap_name);
+  if (!maybe_trap.IsDone()) {
+    handler_access_info.RecordDependencies(broker()->dependencies());
+    maybe_trap = TryBuildPropertyLoad(proxy_handler, proxy_handler, trap_name,
+                                      handler_access_info, feedback_source);
+  }
   RETURN_IF_ABORT(maybe_trap);
   if (!maybe_trap.IsDone()) {
     return build_generic_access();
