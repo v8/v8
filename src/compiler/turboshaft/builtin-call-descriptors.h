@@ -1868,8 +1868,10 @@ struct BuiltinCallDescriptor {
 
     static constexpr bool kNeedsFrameState = false;
     static constexpr bool kNeedsContext = true;
-    static constexpr Operator::Properties kProperties = Operator::kNoWrite;
-    static constexpr OpEffects kEffects = base_effects.CanThrowOrTrap();
+    static constexpr Operator::Properties kProperties = Operator::kNoProperties;
+    // Updates WasmFastApiCallData::cached_map even when it does not throw.
+    static constexpr OpEffects kEffects =
+        base_effects.CanReadMemory().CanWriteHeapMemory().CanThrowOrTrap();
   };
 
   struct WasmPropagateException : public Descriptor<WasmPropagateException> {
