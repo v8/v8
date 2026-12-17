@@ -239,7 +239,12 @@ inline Register EnsureNoAlias(Assembler* assm, Register reg,
 inline void S128NarrowOp(LiftoffAssembler* assm, NeonDataType dt,
                          NeonDataType sdt, LiftoffRegister dst,
                          LiftoffRegister lhs, LiftoffRegister rhs) {
-  if (dst == lhs) {
+  if (lhs == rhs) {
+    // Narrow once and duplicate the low half; this also avoids clobbering rhs
+    // when dst == lhs == rhs.
+    assm->vqmovn(dt, sdt, dst.low_fp(), liftoff::GetSimd128Register(lhs));
+    assm->vmov(dst.high_fp(), dst.low_fp());
+  } else if (dst == lhs) {
     assm->vqmovn(dt, sdt, dst.low_fp(), liftoff::GetSimd128Register(lhs));
     assm->vqmovn(dt, sdt, dst.high_fp(), liftoff::GetSimd128Register(rhs));
   } else {
