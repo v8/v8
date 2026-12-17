@@ -164,3 +164,7 @@ When proposing a fix, ensure the code adheres to V8 standards:
   injected scripts. Hold `KeepSessionAliveScope` and `shared_ptr`s or look them
   up again by ID, iterate over snapshots of IDs, and re-`initialize()` an
   `InjectedScript::Scope` after JS ran.
+- **Respect inspector trust boundaries:** Gate isolate-wide CDP features on
+  `V8Inspector::kFullyTrusted`, resolve contexts, objects, scripts, and call
+  frames within the session's `contextGroupId`, and never store raw C++ pointers
+  in in-sandbox objects.
