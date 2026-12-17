@@ -874,7 +874,11 @@ MaybeReduceResult MaglevReducer<BaseT>::TryGetConstantContextValue(
         slot_value.IsUndefined()) {
       return {};
     }
-    DCHECK(!slot_value.IsContextCell());
+    if (slot_value.IsContextCell()) {
+      // An immutable context slot cannot hold a ContextCell on a reachable
+      // path, but a mismatched constant context can reach here in dead code.
+      return {};
+    }
   }
 
   return GetConstant(slot_value);
