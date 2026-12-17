@@ -103,8 +103,6 @@ void WrapperConfigManager::RegisterDefaultConfigs() {
                      "Acquire_Load",
                      "Relaxed_Load",
                      "SeqCst_Load",
-                     "Acquire_Load_No_Unpack",
-                     "Relaxed_Load_Map_Word",
                      "Relaxed_Load_Raw",
                      "to_storage_type",
                      "to_return_type",
@@ -112,7 +110,8 @@ void WrapperConfigManager::RegisterDefaultConfigs() {
                      "AsAtomicPtr",
                      "tagged_to_full",
                      "full_to_tagged",
-                     "RawToTagged"};
+                     "RawToTagged",
+                     "FromMap"};
 
   // 1. TaggedMember (V8 wrapper member variable)
   {
@@ -129,8 +128,8 @@ void WrapperConfigManager::RegisterDefaultConfigs() {
     Config.LoadOps.push_back({"operator->", -1});
     Config.LoadOps.push_back({"implicit_cast", -1});
     Config.LoadOps.push_back({"constructor", 0});
-    Config.LoadOps.push_back({"SeqCst_Swap", 1});
-    Config.LoadOps.push_back({"SeqCst_CompareAndSwap", 2});
+    Config.LoadOps.push_back({"SeqCst_Swap", -1});
+    Config.LoadOps.push_back({"SeqCst_CompareAndSwap", -1});
 
     // Stores: .store(), atomic stores, stores w/o barrier, swap/CAS, assignment
     Config.StoreOps.push_back({"store", 1});
@@ -181,7 +180,31 @@ void WrapperConfigManager::RegisterDefaultConfigs() {
     Configs[Config.WrapperTypeName] = Config;
   }
 
-  // 2. Handle, IndirectHandle, DirectHandle, MaybeObjectHandle, MaybeHandle,
+  // 1.8 MapWord (single-word wrapper holding a Tagged<Map> or forwarding ptr;
+  // unwrap so MapWord::value_ does not merge unrelated HeapObject maps)
+  {
+    WrapperConfig Config;
+    Config.WrapperTypeName = "MapWord";
+
+    Config.LoadOps.push_back({"ToMap", -1});
+    Config.LoadOps.push_back({"ToForwardingAddress", -1});
+    Config.LoadOps.push_back({"ptr", -1});
+    Config.LoadOps.push_back({"constructor", 0});
+
+    Configs[Config.WrapperTypeName] = Config;
+  }
+
+  // 1.9 PersistentHandles (forwards handle-slot creation straight from arg 0 so
+  // PersistentHandles::GetHandle(Address) does not unify unrelated heap types)
+  {
+    WrapperConfig Config;
+    Config.WrapperTypeName = "PersistentHandles";
+
+    Config.LoadOps.push_back({"NewHandle", 0});
+    Config.LoadOps.push_back({"GetHandle", 0});
+
+    Configs[Config.WrapperTypeName] = Config;
+  }
   // MaybeDirectHandle, MaybeObjectDirectHandle, AllocationResult, Local, MaybeLocal,
   // TNode, SloppyTNode, OptionalRef, Optional (V8 pointer/value wrappers)
   for (const std::string& Name :
@@ -233,8 +256,8 @@ void WrapperConfigManager::RegisterDefaultConfigs() {
        {"atomic", "atomic_ref", "AtomicValue", "StrongAlias", "SlotBase",
         "FullObjectSlot", "MaybeObjectSlot", "ObjectSlot",
         "OffHeapFullObjectSlot", "AtomicSlot", "ExternalPointerMember",
-        "TrustedPointerMember", "JSDispatchHandleMember", "Effect",
-        "Control"}) {
+        "TrustedPointerMember", "JSDispatchHandleMember", "SmiBitFieldMember",
+        "Effect", "Control"}) {
     WrapperConfig Config;
     Config.WrapperTypeName = Name;
 
@@ -242,8 +265,6 @@ void WrapperConfigManager::RegisterDefaultConfigs() {
     Config.LoadOps.push_back({"Acquire_Load", -1});
     Config.LoadOps.push_back({"Relaxed_Load", -1});
     Config.LoadOps.push_back({"SeqCst_Load", -1});
-    Config.LoadOps.push_back({"Acquire_Load_No_Unpack", -1});
-    Config.LoadOps.push_back({"Relaxed_Load_Map_Word", -1});
     Config.LoadOps.push_back({"Relaxed_Load_Raw", -1});
     Config.LoadOps.push_back({"load_map", -1});
     Config.LoadOps.push_back({"Value", -1});

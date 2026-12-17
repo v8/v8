@@ -1185,6 +1185,37 @@ body {
   color: #0f766e;
 }
 
+.unsandboxed-range-pill {
+  padding: 0 6px;
+  border-radius: 3px;
+  background-color: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.42);
+  color: #34d399;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.unsandboxed-range-pill.sandbox-only {
+  background-color: rgba(148, 163, 184, 0.12);
+  border: 1px dashed rgba(148, 163, 184, 0.45);
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+:root[data-theme="light"] .unsandboxed-range-pill {
+  background-color: rgba(5, 150, 105, 0.12);
+  border-color: rgba(5, 150, 105, 0.38);
+  color: #047857;
+}
+
+:root[data-theme="light"] .unsandboxed-range-pill.sandbox-only {
+  background-color: rgba(100, 116, 139, 0.1);
+  border-color: rgba(100, 116, 139, 0.4);
+  color: #64748b;
+}
+
 .contributed-range-pill {
   padding: 0 6px;
   border-radius: 3px;
@@ -1329,6 +1360,70 @@ body {
   padding-left: 14px;
   border-left: 1px dashed var(--border-strong);
   margin-left: 7px;
+}
+
+.operand-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.operand-chip {
+  padding: 0 6px;
+  border-radius: 3px;
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 17px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.operand-chip:hover,
+.operand-chip.expanded {
+  background-color: var(--bg-hover);
+  border-color: var(--accent-cyan);
+  color: var(--text-primary);
+}
+
+.expanded-operand-group {
+  margin: 2px 0 4px 20px;
+  padding-left: 10px;
+  border-left: 2px solid var(--accent-cyan);
+}
+
+.expanded-operand-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 4px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.operand-focus-btn {
+  padding: 0 5px;
+  border-radius: 3px;
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--accent-cyan);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.operand-focus-btn:hover {
+  border-color: var(--accent-cyan);
+  background-color: var(--bg-hover);
+}
+
+.expanded-operand-status {
+  padding: 2px 6px;
+  font-size: 11px;
+  color: var(--text-muted);
 }
 
 /* Monaco Editor Custom Line & Inline Decorations */

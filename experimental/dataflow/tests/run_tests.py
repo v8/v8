@@ -752,7 +752,11 @@ template <typename T, int kOffset>
 class TaggedField {
  public:
   static T load(const void* host) { return T{}; }
+  static T load(const void* host, int offset) { return T{}; }
   static T Acquire_Load(PtrComprCageBase cage_base, const void* host) { return T{}; }
+  static T Acquire_Load_No_Unpack(const void* host, int offset = 0) { return T{}; }
+  static T Relaxed_Load_Map_Word(const void* host) { return T{}; }
+  static void Relaxed_Store_Map_Word(void* host, T value) {}
   static void store(void* host, T value) {}
   static T Release_CompareAndSwap(void* host, T old_val, T new_val) { return old_val; }
 };
@@ -1064,6 +1068,273 @@ int CalledPublicApiEntry(unsigned short api_called_param) {
 }
 }  // namespace v8
 
+bool OpaqueExprSibling(bool flag, double lhs, double rhs) {
+  if (flag) return false;
+  return lhs <= rhs;
+}
+
+bool MockRangeContains(bool empty, int lo, int hi) {
+  if (empty) return false;
+  if (lo > hi) return false;
+  return 0 <= lo && hi <= 100;
+}
+
+int AddOffsetInHelper(int base_arg) { return base_arg + 10; }
+
+struct MultiSpecA {};
+struct MultiSpecB {};
+template <typename Tag>
+struct MultiSpecReducer {
+  int Load(int multi_spec_offset) { return multi_spec_offset; }
+};
+struct MultiSpecForwarder {
+  MultiSpecReducer<MultiSpecB> reducer;
+  int Forward(int fwd_offset) { return reducer.Load(fwd_offset); }
+};
+
+enum class MockBuiltin : int { kFirst = 0, kCount = 12 };
+MockBuiltin& operator++(MockBuiltin& b) {
+  b = static_cast<MockBuiltin>(static_cast<int>(b) + 1);
+  return b;
+}
+struct MockBuiltins {
+  static constexpr int kBuiltinCount = 12;
+  static constexpr MockBuiltin kLast =
+      static_cast<MockBuiltin>(kBuiltinCount - 1);
+};
+
+struct MockBitFieldPair {
+  using SignBits = v8::base::BitField<bool, 0, 1, unsigned int>;
+  using LengthBits = v8::base::BitField<unsigned int, 1, 24, unsigned int>;
+  unsigned int bitfield_ = 0;
+  void set_sign(bool new_sign) {
+    bitfield_ = SignBits::update(bitfield_, new_sign);
+  }
+  void set_length(unsigned int new_length) {
+    bitfield_ = LengthBits::update(bitfield_, new_length);
+  }
+  unsigned int length() const { return LengthBits::decode(bitfield_); }
+};
+
+struct MockUnrelatedBitFieldRecord {
+  using EntryOffsetBits = v8::base::BitField<int, 0, 28, unsigned int>;
+  enum Mode { kModeA = 0, kModeB = 1 };
+  int count_;
+  Mode mode_;
+  unsigned long raw_addr_;
+  MockUnrelatedBitFieldRecord(int count, Mode mode, unsigned long raw_addr)
+      : count_(count), mode_(mode), raw_addr_(raw_addr) {}
+  static int EncodeEntry(int entry_val) {
+    return static_cast<int>(EntryOffsetBits::encode(entry_val));
+  }
+  static int DecodeRaw(unsigned int raw_entry) {
+    return EntryOffsetBits::decode(raw_entry);
+  }
+};
+
+struct MockPackedWordRecord {
+  using SlotBits = v8::base::BitField<unsigned int, 0, 8, unsigned int>;
+  unsigned int value_;
+  explicit MockPackedWordRecord(unsigned int raw) : value_(raw) {}
+  unsigned int slot() const { return SlotBits::decode(value_); }
+};
+
+template <int Bits>
+struct MockBitWidthConst {
+  static constexpr unsigned int kNumValues = 1u << Bits;
+  static constexpr unsigned int kMax = kNumValues - 1;
+};
+
+struct MockMap {};
+template <typename T>
+struct Tagged {
+  T* p = nullptr;
+  Tagged() = default;
+  explicit Tagged(unsigned long raw) : p(reinterpret_cast<T*>(raw)) {}
+  unsigned long ptr() const { return reinterpret_cast<unsigned long>(p); }
+};
+struct MapWord {
+  unsigned long value_ = 0;
+  MapWord() = default;
+  explicit MapWord(unsigned long v) : value_(v) {}
+  static MapWord FromMap(Tagged<MockMap> m) { return MapWord(m.ptr()); }
+  Tagged<MockMap> ToMap() const { return Tagged<MockMap>(value_); }
+};
+Tagged<MockMap> MakeUnrelatedMap();
+Tagged<MockMap> MakeTargetMap();
+Tagged<MockMap> MakeStoredMapWordMap();
+struct MockMapWordHolder {
+  using MapField = v8::internal::TaggedField<MapWord, 0>;
+  Tagged<MockMap> map_;
+  Tagged<MockMap> relaxed_map() const {
+    return MapField::Relaxed_Load_Map_Word(this).ToMap();
+  }
+  Tagged<MockMap> acquire_map() const {
+    return MapField::Acquire_Load_No_Unpack(this).ToMap();
+  }
+  void set_relaxed_map(Tagged<MockMap> m) {
+    MapField::Relaxed_Store_Map_Word(this, MapWord::FromMap(m));
+  }
+};
+MockMapWordHolder* MakeHostObject();
+
+struct MockCyclicDigits {
+  unsigned int len_ = 0;
+  unsigned int len() const { return len_; }
+};
+unsigned int RunCyclicMul(MockCyclicDigits& d, unsigned int seed_len) {
+  d.len_ = seed_len;
+  unsigned int k = d.len();
+  unsigned int doubled = 2 * k;
+  d.len_ = doubled;
+  return d.len();
+}
+
+struct MockDefaultedRegister {
+  static constexpr int kInvalid = 2147483647;
+  constexpr explicit MockDefaultedRegister(int index = kInvalid)
+      : index_(index) {}
+  int index_;
+};
+
+struct MockName {};
+struct MockSfi {};
+struct PersistentHandles {
+  unsigned long* GetHandle(unsigned long value) {
+    slot_ = value;
+    return &slot_;
+  }
+  template <typename T>
+  Tagged<T> NewHandle(Tagged<T> obj) {
+    return Tagged<T>(*GetHandle(obj.ptr()));
+  }
+  unsigned long slot_ = 0;
+};
+Tagged<MockName> MakeMockName();
+Tagged<MockSfi> MakeMockSfi();
+
+template <typename Tag>
+struct MockTemplateDefaultInit {
+  MockTemplateDefaultInit* parent = nullptr;
+  const unsigned int depth = parent ? parent->depth + 1 : 0;
+};
+constexpr int IdentityConst(int v) { return v; }
+#define PAIR_ITEMS(X) IdentityConst(100 + X), IdentityConst(100 + (X + 1))
+static constexpr int kMacroAddTable[4] = {PAIR_ITEMS(1), PAIR_ITEMS(3)};
+template <unsigned int Shift>
+struct MockNestedConst {
+  static constexpr unsigned int kBase = 1u << Shift;
+  static constexpr unsigned int kMaxCap = IdentityConst(static_cast<int>(kBase - 2));
+};
+
+#include "include/v8-internal.h"
+int ReadInternalIncludeTag(v8::internal::MockInternalTagRange r) {
+  int internal_tag_out = r.first;
+  return internal_tag_out;
+}
+
+template <typename Derived, typename U>
+class BitFieldGroup {
+ public:
+  using GroupType = Derived;
+  template <typename T, int size>
+  using First = v8::base::BitField<T, 0, size, U>;
+  constexpr BitFieldGroup() = default;
+  constexpr BitFieldGroup(U v) : value_(v) {}
+  template <typename Bit>
+  constexpr auto get() const {
+    return Bit::decode(value_);
+  }
+  template <typename Bit, typename V>
+  constexpr Derived with(V value) const {
+    return Derived(Bit::update(value_, value));
+  }
+ private:
+  U value_ = 0;
+};
+struct MockBitsGroup : BitFieldGroup<MockBitsGroup, unsigned char> {
+  using BitFieldGroup::BitFieldGroup;
+  using FlagBit = v8::base::BitField<bool, 0, 1, unsigned char>;
+  using KindBits = v8::base::BitField<unsigned int, 1, 3, unsigned char>;
+  constexpr bool flag() const { return this->template get<FlagBit>(); }
+  constexpr unsigned int kind() const { return this->template get<KindBits>(); }
+  constexpr MockBitsGroup with_flag(bool v) const {
+    return this->template with<FlagBit>(v);
+  }
+  constexpr MockBitsGroup with_kind(unsigned int v) const {
+    return this->template with<KindBits>(v);
+  }
+};
+struct MockBitGroupHolder {
+  MockBitsGroup bits_;
+};
+
+#define MOCK_SUB_ONE(x) ((x) - 1u)
+unsigned int EvalMacroSubOne(unsigned int macro_n) {
+  unsigned int macro_sub_out = MOCK_SUB_ONE(macro_n);
+  return macro_sub_out;
+}
+template <int A, int B>
+inline constexpr bool kMockVarTemplateEq = A == B;
+template <typename T>
+struct MockSnapshotTable {
+  struct SnapshotData;
+};
+template <typename T>
+struct MockSnapshotTable<T>::SnapshotData {
+  SnapshotData* parent;
+  const unsigned int depth = parent ? parent->depth + 1 : 0;
+  explicit SnapshotData(SnapshotData* p) : parent(p) {}
+};
+constexpr int MockConstId(int v) { return v; }
+template <int N>
+struct MockIntTag {};
+template <int K>
+struct MockCompileTimeExprs {
+  static_assert(MockConstId(K + 1) > 0, "");
+  template <typename U>
+  using AliasSum = MockIntTag<MockConstId(K + 1)>;
+};
+#define MOCK_STATIC_ASSERT_ALIGN(x) static_assert(MockConstId((x) + 7) > 0, "");
+struct MockMacroStaticAsserts {
+  MOCK_STATIC_ASSERT_ALIGN(16) MOCK_STATIC_ASSERT_ALIGN(32)
+};
+struct ObjectSlot {
+  explicit ObjectSlot(unsigned long addr) : addr_(addr) {}
+  void Relaxed_Store(int val) { (void)val; }
+  unsigned long addr_;
+};
+void StoreViaComputedObjectSlot(unsigned long base_addr, int slot_payload) {
+  ObjectSlot(base_addr + 8).Relaxed_Store(slot_payload);
+}
+struct MockSiblingLambdaMatcher {
+  static bool Apply(bool (*fn)(int), int v) { return fn(v); }
+  static bool MatchPair(int v) {
+    bool first = Apply([](int c) { return c != 34 && c != 10; }, v);
+    bool second = Apply([](int c) { return c != 39 && c != 10; }, v);
+    return first || second;
+  }
+};
+Tagged<MockMap> RoundTripThroughAddr(Tagged<MockMap> in_map) {
+  unsigned long raw_bits = in_map.ptr();
+  return Tagged<MockMap>(raw_bits);
+}
+
+int SharedOutgoingHelper(int helper_param) { return helper_param; }
+void RecordExpectedSink(int expected_sink_param) { (void)expected_sink_param; }
+void RecordUnrelatedSink(int unrelated_sink_param) {
+  (void)unrelated_sink_param;
+}
+void OutgoingCallerEntry(int outgoing_seed) {
+  int checked = SharedOutgoingHelper(outgoing_seed);
+  (void)checked;
+  RecordExpectedSink(outgoing_seed);
+}
+void OutgoingUnrelatedCaller(int other_seed) {
+  int other_checked = SharedOutgoingHelper(other_seed);
+  RecordUnrelatedSink(other_checked);
+}
+
 int RunVisitorCases(Zone* zone, v8::internal::Isolate* isolate) {
   int seed_tagged = 101;
   int seed_sandboxed = 202;
@@ -1154,6 +1425,11 @@ int RunVisitorCases(Zone* zone, v8::internal::Isolate* isolate) {
   trusted_bc.set_frame_size(16);
   int trusted_frame_bytes = trusted_bc.frame_size() + 8;
   int combined_taint_bytes = sandbox_size_bytes + trusted_frame_bytes;
+  int mixed_sandbox_offset = 42;
+  if (trusted_frame_bytes < 10) mixed_sandbox_offset = trusted_frame_bytes;
+  if (trusted_frame_bytes > 10) mixed_sandbox_offset = sandbox_size_bytes;
+  int mixed_sandbox_plus = mixed_sandbox_offset + 4;
+  (void)mixed_sandbox_plus;
 
   MockRegisterFrameArray<int> reg_arr_int;
   MockRegisterFrameArray<double> reg_arr_dbl;
@@ -1187,12 +1463,126 @@ int RunVisitorCases(Zone* zone, v8::internal::Isolate* isolate) {
     bounded_loop_sink = bounded_idx;
   }
   int api_internal_call_res = v8::CalledPublicApiEntry(5);
+  bool opaque_sibling_res = OpaqueExprSibling(seed_mode > 0, 1.0, 2.0);
+  bool range_contains_res = MockRangeContains(false, -5, 150) ||
+                            MockRangeContains(false, 10, 50);
+  int cmp_small = 5;
+  int cmp_large = 20;
+  bool cmp_lt_true = cmp_small < cmp_large;
+  bool cmp_lt_false = cmp_large < cmp_small;
+  bool logic_and_false = cmp_lt_true && cmp_lt_false;
+  bool logic_or_true = cmp_lt_false || cmp_lt_true;
+  int ctx_sum_small = AddOffsetInHelper(5);
+  int ctx_sum_large = AddOffsetInHelper(500);
+  MultiSpecReducer<MultiSpecA> multi_a;
+  int multi_res_a = multi_a.Load(10) + multi_a.Load(20);
+  MultiSpecForwarder multi_b;
+  int multi_res_b = multi_b.Forward(9000);
 
-  return out_mode + range_elem + lambda_res + box_out + target_out + member_acquire_out + converted_value.val_ + *root_val + ro_val + rt_val + call_result + other_call_result + reassigned_var + default_arg_out + explicit_arg_out + computed_field_offset + masked_low_bits + combined_taint_bytes + reg_arr_int.first_reg_ + reg_arr_dbl.first_reg_ + combined_array_sink + reducer_load_out + loop_sink + unbounded_sink + bounded_loop_sink + api_internal_call_res;
+  int builtin_loop_out = 0;
+  for (MockBuiltin b = MockBuiltin::kFirst; b <= MockBuiltins::kLast; ++b) {
+    builtin_loop_out = static_cast<int>(b);
+  }
+  MockBitFieldPair bf_pair;
+  bf_pair.set_sign(true);
+  bf_pair.set_sign(false);
+  unsigned int bf_len_seed = 42;
+  bf_pair.set_length(bf_len_seed);
+  unsigned int bf_len_out = bf_pair.length();
+
+  int unrelated_count = 777;
+  unsigned long unrelated_addr = 8888;
+  MockUnrelatedBitFieldRecord rec(unrelated_count, MockUnrelatedBitFieldRecord::kModeB, unrelated_addr);
+  (void)rec;
+  int encoded_entry = MockUnrelatedBitFieldRecord::EncodeEntry(123);
+  int decoded_entry = MockUnrelatedBitFieldRecord::DecodeRaw(static_cast<unsigned int>(encoded_entry));
+  unsigned int raw_packed_seed = 99;
+  MockPackedWordRecord packed_rec(raw_packed_seed);
+  unsigned int decoded_packed_slot = packed_rec.slot();
+  (void)decoded_packed_slot;
+
+  unsigned int width4_max = MockBitWidthConst<4>::kMax;
+  unsigned int width8_max = MockBitWidthConst<8>::kMax;
+
+  MapWord unrelated_mw = MapWord::FromMap(MakeUnrelatedMap());
+  Tagged<MockMap> unrelated_map_out = unrelated_mw.ToMap();
+  MapWord target_mw = MapWord::FromMap(MakeTargetMap());
+  Tagged<MockMap> target_map_out = target_mw.ToMap();
+  Tagged<MockMap> addr_roundtrip_map = RoundTripThroughAddr(MakeTargetMap());
+  MockMapWordHolder* map_holder = MakeHostObject();
+  map_holder->set_relaxed_map(MakeStoredMapWordMap());
+  Tagged<MockMap> loaded_relaxed_map = map_holder->relaxed_map();
+  Tagged<MockMap> loaded_acquire_map = map_holder->acquire_map();
+  int dyn_map_off = 4;
+  Tagged<MockMap> dynamic_zero_offset_load =
+      v8::internal::TaggedField<Tagged<MockMap>, 0>::load(map_holder, dyn_map_off);
+  (void)unrelated_map_out;
+  (void)target_map_out;
+  (void)addr_roundtrip_map;
+  (void)loaded_relaxed_map;
+  (void)loaded_acquire_map;
+  (void)dynamic_zero_offset_load;
+
+  MockCyclicDigits cyclic_digits;
+  unsigned int cyclic_mul_out = RunCyclicMul(cyclic_digits, 3);
+  MockDefaultedRegister default_reg;
+  MockDefaultedRegister explicit_reg(17);
+  int explicit_reg_out = explicit_reg.index_;
+  PersistentHandles ph;
+  Tagged<MockName> ph_name = ph.NewHandle(MakeMockName());
+  Tagged<MockSfi> ph_sfi = ph.NewHandle(MakeMockSfi());
+  MockTemplateDefaultInit<MultiSpecA> tdi_a;
+  MockTemplateDefaultInit<MultiSpecB> tdi_b;
+  int macro_table_elem = kMacroAddTable[0];
+  unsigned int nested_const_a = MockNestedConst<4>::kMaxCap;
+  unsigned int nested_const_b = MockNestedConst<6>::kMaxCap;
+  v8::internal::MockInternalTagRange internal_range{5};
+  int internal_tag_res = ReadInternalIncludeTag(internal_range);
+  MockBitGroupHolder bg_holder;
+  bg_holder.bits_ = bg_holder.bits_.with_flag(true).with_kind(5);
+  unsigned int bg_kind_out = bg_holder.bits_.kind();
+  unsigned int macro_sub_res = EvalMacroSubOne(100);
+  bool vt_eq_a = kMockVarTemplateEq<1, 1>;
+  bool vt_eq_b = kMockVarTemplateEq<1, 2>;
+  bool vt_eq_c = kMockVarTemplateEq<2, 3>;
+  MockSnapshotTable<int>::SnapshotData snap_int(nullptr);
+  MockSnapshotTable<long>::SnapshotData snap_long(nullptr);
+  MockCompileTimeExprs<2>::AliasSum<int> alias_sum_2;
+  MockCompileTimeExprs<4>::AliasSum<int> alias_sum_4;
+  StoreViaComputedObjectSlot(64, 7);
+  bool lambda_pair_match = MockSiblingLambdaMatcher::MatchPair(65);
+  (void)snap_int;
+  (void)snap_long;
+  (void)alias_sum_2;
+  (void)alias_sum_4;
+  (void)lambda_pair_match;
+  (void)macro_sub_res;
+  (void)vt_eq_a;
+  (void)vt_eq_b;
+  (void)vt_eq_c;
+  (void)cyclic_mul_out;
+  (void)default_reg;
+  (void)explicit_reg_out;
+  (void)ph_name;
+  (void)ph_sfi;
+  (void)tdi_a;
+  (void)tdi_b;
+  (void)macro_table_elem;
+  (void)nested_const_a;
+  (void)nested_const_b;
+  (void)internal_tag_res;
+  (void)bg_kind_out;
+  OutgoingCallerEntry(1);
+  OutgoingUnrelatedCaller(2);
+
+  return out_mode + range_elem + lambda_res + box_out + target_out + member_acquire_out + converted_value.val_ + *root_val + ro_val + rt_val + call_result + other_call_result + reassigned_var + default_arg_out + explicit_arg_out + computed_field_offset + masked_low_bits + combined_taint_bytes + reg_arr_int.first_reg_ + reg_arr_dbl.first_reg_ + combined_array_sink + reducer_load_out + loop_sink + unbounded_sink + bounded_loop_sink + api_internal_call_res + builtin_loop_out + static_cast<int>(bf_len_out) + decoded_entry + static_cast<int>(width4_max + width8_max);
 }
 """
         with open(src_path, "w") as f:
             f.write(code)
+        os.makedirs(os.path.join(tmpdir, "include"), exist_ok=True)
+        with open(os.path.join(tmpdir, "include", "v8-internal.h"), "w") as f:
+            f.write("namespace v8 { namespace internal { struct MockInternalTagRange { int first; }; } }\n")
         cc_json = [{
             "directory": tmpdir,
             "command": f"clang++ -std=c++17 -I{tmpdir} -c {src_path}",
@@ -1428,6 +1818,23 @@ int RunVisitorCases(Zone* zone, v8::internal::Isolate* isolate) {
             if not t16_leaves or t16_leaves.get("value_range") != {"min": 36, "max": 36, "display": "[36]"}:
                 print(f"ERROR: Expected value_range [36] on computed_field_offset (from-leaves), got: {t16_leaves.get('value_range') if t16_leaves else None}")
                 return False
+            t16_children = t16_leaves.get("children", [])
+            t16_ops = t16_children[0].get("operands", []) if len(t16_children) == 1 else []
+            if (
+                len(t16_children) != 1
+                or t16_children[0].get("node", {}).get("name") != "* [28] + kHeaderSize [8]"
+                or t16_children[0].get("value_range") != {"min": 36, "max": 36, "display": "[36]"}
+                or len(t16_ops) != 2
+                or t16_ops[0].get("name") != "*"
+                or t16_ops[0].get("value_range") != {"min": 28, "max": 28, "display": "[28]"}
+            ):
+                print(f"ERROR: Expected arithmetic root '* [28] + kHeaderSize [8]' with operands on computed_field_offset, got: {t16_children}")
+                return False
+            t16_mul = rpc(2101, "query/from-leaves", {"nodeId": t16_ops[0]["id"]})
+            t16_mul_leaves = [c.get("node", {}).get("name") for c in (t16_mul.get("children", []) if t16_mul else [])]
+            if not t16_mul or t16_mul.get("value_range") != {"min": 28, "max": 28, "display": "[28]"} or "7" not in t16_mul_leaves or "4" not in t16_mul_leaves:
+                print(f"ERROR: Expected expanding '*' operand by nodeId to yield leaves 7 and 4 with range [28], got range={t16_mul.get('value_range') if t16_mul else None}, leaves={t16_mul_leaves}")
+                return False
 
             t17_in = rpc(22, "query/incoming", {"file": src_path, "line": line_of("int masked_low_bits ="), "column": 7})
             if not t17_in or t17_in.get("value_range") != {"min": 3, "max": 3, "display": "[3]"}:
@@ -1449,14 +1856,22 @@ int RunVisitorCases(Zone* zone, v8::internal::Isolate* isolate) {
             if not t18_combined or t18_combined.get("heap_taint") != "sandbox" or t18_combined.get("value_range") != {"min": 8, "max": 1044, "display": "[8, 1044]"}:
                 print(f"ERROR: Expected combined heap_taint='sandbox' and value_range [8, 1044] on combined_taint_bytes, got: {t18_combined}")
                 return False
-            for leaf_c in t18_combined.get("children", []):
-                lname = leaf_c.get("node", {}).get("name")
-                if lname == "10" and not leaf_c.get("clobbered_by_heap"):
-                    print(f"ERROR: Expected sandbox leaf '10' to have clobbered_by_heap=True, got: {leaf_c}")
-                    return False
-                if lname == "16" and leaf_c.get("clobbered_by_heap"):
-                    print(f"ERROR: Expected trusted leaf '16' NOT to be clobbered_by_heap, got: {leaf_c}")
-                    return False
+            t18_combined_ops = t18_combined["children"][0].get("operands", []) if len(t18_combined.get("children", [])) == 1 else []
+            if [op.get("name") for op in t18_combined_ops] != ["sandbox_size_bytes", "trusted_frame_bytes"]:
+                print(f"ERROR: Expected '+' root with sandbox_size_bytes and trusted_frame_bytes operands on combined_taint_bytes, got: {t18_combined.get('children')}")
+                return False
+            t18_sandbox_fl = rpc(2501, "query/from-leaves", {"nodeId": t18_combined_ops[0]["id"]})
+            t18_sandbox_ops = t18_sandbox_fl["children"][0].get("operands", [])
+            t18_sandbox_words = rpc(2502, "query/from-leaves", {"nodeId": t18_sandbox_ops[0]["id"]})
+            t18_trusted_fl = rpc(2503, "query/from-leaves", {"nodeId": t18_combined_ops[1]["id"]})
+            t18_trusted_ops = t18_trusted_fl["children"][0].get("operands", [])
+            t18_trusted_frame = rpc(2504, "query/from-leaves", {"nodeId": t18_trusted_ops[0]["id"]})
+            if not any(c.get("node", {}).get("name") == "10" and c.get("clobbered_by_heap") for c in t18_sandbox_words.get("children", [])):
+                print(f"ERROR: Expected sandbox leaf '10' to have clobbered_by_heap=True, got: {t18_sandbox_words}")
+                return False
+            if not any(c.get("node", {}).get("name") == "16" and not c.get("clobbered_by_heap") for c in t18_trusted_frame.get("children", [])):
+                print(f"ERROR: Expected trusted leaf '16' NOT to be clobbered_by_heap, got: {t18_trusted_frame}")
+                return False
 
             # 16. Dead parameter marking (UncalledHelperWithDeadParam::dead_param has zero incoming ArgPass edges)
             t19_dead = rpc(26, "query/from-leaves", {"file": src_path, "line": line_of("int dead_derived = dead_param + 1;"), "column": 7})
@@ -1474,7 +1889,14 @@ int RunVisitorCases(Zone* zone, v8::internal::Isolate* isolate) {
             # 18. Template specialization splitting across CRTP MockTaggedArrayBase<D, ElementT>::get()
             t21_spec = rpc(28, "query/from-leaves", {"file": src_path, "line": line_of("int combined_array_sink ="), "column": 7})
             top_leaves21 = t21_spec.get("children", []) if t21_spec else []
-            flex_leaves21 = [c for c in top_leaves21 if c.get("node", {}).get("name") == "flexible_array_member_data_"]
+            ops21 = top_leaves21[0].get("operands", []) if len(top_leaves21) == 1 else []
+            if [op.get("name") for op in ops21] != ["fixed_elem_read", "list_elem_read"]:
+                print(f"ERROR: Expected '+' root with fixed_elem_read and list_elem_read operands for combined_array_sink, got: {top_leaves21}")
+                return False
+            flex_leaves21 = []
+            for idx21, op21 in enumerate(ops21):
+                sub21 = rpc(2801 + idx21, "query/from-leaves", {"nodeId": op21["id"]})
+                flex_leaves21.extend(c for c in (sub21.get("children", []) if sub21 else []) if c.get("node", {}).get("name") == "flexible_array_member_data_")
             if len(flex_leaves21) != 2:
                 print(f"ERROR: Expected exactly 2 flexible_array_member_data_ leaves for combined_array_sink (excluding MockUnusedArray), got {len(flex_leaves21)}: {[c.get('node') for c in flex_leaves21]}")
                 return False
@@ -1550,7 +1972,317 @@ int RunVisitorCases(Zone* zone, v8::internal::Isolate* isolate) {
                 print(f"ERROR: Expected live [0, 65535] with heap_taint='embedder' and both '5' and 'api_called_param' leaves on include/ API parameter sink (from-leaves), got: taint={t24_called_leaves.get('heap_taint') if t24_called_leaves else None}, range={t24_called_leaves.get('value_range') if t24_called_leaves else None}, names={names24}")
                 return False
 
-            print("SUCCESS: All 25 visitor, offset field, atomic-utils, ASSIGN_RETURN_ON_EXCEPTION, read-only root, foo_return elision, call-site context sensitivity, use-site resolution, self-child elimination, default argument value, integral value range, heap taint, dead parameter, template expression deduplication, template specialization splitting, unary increment, and public API include/ assertions passed!")
+            # 22. Dropped opaque childless 'expr' siblings widen ranges to type bounds instead of collapsing to remaining literal branches
+            t25_inc = rpc(36, "query/incoming", {"file": src_path, "line": line_of("bool opaque_sibling_res ="), "column": 8})
+            t25_leaves = rpc(37, "query/from-leaves", {"file": src_path, "line": line_of("bool opaque_sibling_res ="), "column": 8})
+            if not t25_inc or t25_inc.get("value_range") != {"min": 0, "max": 1, "display": "[0, 1]"}:
+                print(f"ERROR: Expected widened [0, 1] on opaque_sibling_res (incoming), got: {t25_inc.get('value_range') if t25_inc else None}")
+                return False
+            if not t25_leaves or t25_leaves.get("value_range") != {"min": 0, "max": 1, "display": "[0, 1]"}:
+                print(f"ERROR: Expected widened [0, 1] on opaque_sibling_res (from-leaves), got: {t25_leaves.get('value_range') if t25_leaves else None}")
+                return False
+
+            # 23. Integral comparison and logical operator lowering, comparison roots in from-leaves, source-order operands, and interval evaluation
+            t26_contains = rpc(38, "query/from-leaves", {"file": src_path, "line": line_of("bool range_contains_res ="), "column": 8})
+            names26 = flatten_names(t26_contains)
+            top_leaves26 = [c.get("node", {}).get("name", "") for c in (t26_contains.get("children", []) if t26_contains else [])]
+            if (
+                not t26_contains
+                or t26_contains.get("value_range") != {"min": 0, "max": 1, "display": "[0, 1]"}
+                or "&&" not in names26
+                or "0 <= lo [-5, 10]" not in top_leaves26
+                or "hi [50, 150] <= 100" not in top_leaves26
+                or "-5" in top_leaves26
+                or "150" in top_leaves26
+            ):
+                print(f"ERROR: Expected [0, 1] with comparison root leaves on range_contains_res, got range={t26_contains.get('value_range') if t26_contains else None}, top_leaves={top_leaves26}")
+                return False
+            cmp_line = line_of("bool cmp_lt_true =")
+            cmp_col = lines[cmp_line - 1].index("<") + 1
+            t26_cmp_direct = rpc(43, "query/from-leaves", {"file": src_path, "line": cmp_line, "column": cmp_col})
+            direct_leaves26 = [c.get("node", {}).get("name", "") for c in (t26_cmp_direct.get("children", []) if t26_cmp_direct else [])]
+            if not t26_cmp_direct or t26_cmp_direct.get("value_range") != {"min": 1, "max": 1, "display": "[1]"} or "5" not in direct_leaves26 or "20" not in direct_leaves26:
+                print(f"ERROR: Expected querying '<' directly to expand operand leaves 5 and 20 with range [1], got range={t26_cmp_direct.get('value_range') if t26_cmp_direct else None}, leaves={direct_leaves26}")
+                return False
+            for req_id, snippet, expected in [
+                (39, "bool cmp_lt_true =", {"min": 1, "max": 1, "display": "[1]"}),
+                (40, "bool cmp_lt_false =", {"min": 0, "max": 0, "display": "[0]"}),
+                (41, "bool logic_and_false =", {"min": 0, "max": 0, "display": "[0]"}),
+                (42, "bool logic_or_true =", {"min": 1, "max": 1, "display": "[1]"}),
+            ]:
+                for method_offset, method in [(0, "query/incoming"), (100, "query/from-leaves")]:
+                    res = rpc(req_id + method_offset, method, {"file": src_path, "line": line_of(snippet), "column": 8})
+                    if not res or res.get("value_range") != expected:
+                        print(f"ERROR: Expected {expected} for '{snippet}' ({method}), got: {res.get('value_range') if res else None}")
+                        return False
+            t26_lt_true_leaves = rpc(139, "query/from-leaves", {"file": src_path, "line": cmp_line, "column": 8})
+            lt_true_children = t26_lt_true_leaves.get("children", []) if t26_lt_true_leaves else []
+            if len(lt_true_children) != 1 or lt_true_children[0].get("node", {}).get("name") != "cmp_small [5] < cmp_large [20]" or lt_true_children[0].get("contributed_range") != {"min": 1, "max": 1, "display": "[1]"}:
+                print(f"ERROR: Expected single comparison root 'cmp_small [5] < cmp_large [20]' with contributed_range [1], got: {lt_true_children}")
+                return False
+
+            # 24. Operand expansion via nodeId + callStack preserves enclosing caller context
+            t27_ctx = rpc(44, "query/from-leaves", {"file": src_path, "line": line_of("int ctx_sum_small ="), "column": 7})
+            t27_ops = t27_ctx["children"][0].get("operands", []) if t27_ctx and len(t27_ctx.get("children", [])) == 1 else []
+            if not t27_ops or not t27_ops[0].get("call_stack"):
+                print(f"ERROR: Expected base_arg operand with call_stack on ctx_sum_small, got: {t27_ctx}")
+                return False
+            t27_scoped = rpc(45, "query/from-leaves", {"nodeId": t27_ops[0]["id"], "callStack": t27_ops[0]["call_stack"]})
+            t27_unscoped = rpc(46, "query/from-leaves", {"nodeId": t27_ops[0]["id"]})
+            if not t27_scoped or t27_scoped.get("value_range") != {"min": 5, "max": 5, "display": "[5]"}:
+                print(f"ERROR: Expected callStack-scoped operand range [5], got: {t27_scoped.get('value_range') if t27_scoped else None}")
+                return False
+            if not t27_unscoped or t27_unscoped.get("value_range") != {"min": 5, "max": 500, "display": "[5, 500]"}:
+                print(f"ERROR: Expected unscoped operand range [5, 500], got: {t27_unscoped.get('value_range') if t27_unscoped else None}")
+                return False
+
+            # 25. Top-level location queries on template parameters merge all live specializations
+            ms_line = line_of("int Load(int multi_spec_offset)")
+            ms_col = lines[ms_line - 1].index("multi_spec_offset") + 1
+            for req_id, method in [(47, "query/from-leaves"), (48, "query/incoming")]:
+                t28 = rpc(req_id, method, {"file": src_path, "line": ms_line, "column": ms_col})
+                if not t28 or t28.get("value_range") != {"min": 10, "max": 9000, "display": "[10, 9000]"}:
+                    print(f"ERROR: Expected merged range [10, 9000] on MultiSpecReducer::Load ({method}), got: {t28.get('value_range') if t28 else None}")
+                    return False
+
+            # 26. Loop-bound expression flowing into overloaded ++ keeps its inclusive contributed range
+            t29 = rpc(49, "query/from-leaves", {"file": src_path, "line": line_of("int builtin_loop_out ="), "column": 7})
+            bound_leaves = [c for c in (t29.get("children", []) if t29 else []) if "kBuiltinCount" in c.get("node", {}).get("name", "")]
+            if not bound_leaves or bound_leaves[0].get("contributed_range") != {"min": 11, "max": 11, "display": "[11]"}:
+                print(f"ERROR: Expected kBuiltinCount - 1 contributed_range [11], got: {bound_leaves}")
+                return False
+
+            # 27. BitField::update(previous, value) must not leak sibling bitfields stored in previous
+            t30 = rpc(50, "query/from-leaves", {"file": src_path, "line": line_of("unsigned int bf_len_out ="), "column": 16})
+            t30_names = {c.get("node", {}).get("name") for c in (t30.get("children", []) if t30 else [])}
+            if "42" not in t30_names or "true" in t30_names or "false" in t30_names:
+                print(f"ERROR: Unexpected leaves for MockBitFieldPair::length() (sibling bitfield leak): {t30_names}")
+                return False
+
+            # 28. Raw writes to unrelated fields must not flush into a record's BitField typedef
+            t31 = rpc(51, "query/from-leaves", {"file": src_path, "line": line_of("int decoded_entry ="), "column": 7})
+            t31_names = {c.get("node", {}).get("name") for c in (t31.get("children", []) if t31 else [])}
+            if "123" not in t31_names or "777" in t31_names or "8888" in t31_names or "kModeB" in t31_names:
+                print(f"ERROR: Unrelated record fields leaked into EntryOffsetBits: {t31_names}")
+                return False
+            t31_pos = rpc(56, "query/from-leaves", {"file": src_path, "line": line_of("unsigned int decoded_packed_slot ="), "column": 16})
+            t31_pos_names = {c.get("node", {}).get("name") for c in (t31_pos.get("children", []) if t31_pos else [])}
+            if "99" not in t31_pos_names:
+                print(f"ERROR: Raw write to backing bitfield word failed to flow into SlotBits: {t31_pos_names}")
+                return False
+
+            # 29. Static constexpr member initializers across template instantiations must not merge binop nodes
+            t32 = rpc(52, "query/from-leaves", {"file": src_path, "line": line_of("unsigned int width8_max ="), "column": 16})
+            t32_children = t32.get("children", []) if t32 else []
+            if len(t32_children) != 1 or t32_children[0].get("value_range") != {"min": 255, "max": 255, "display": "[255]"} or len(t32_children[0].get("operands", [])) != 2:
+                print(f"ERROR: Expected isolated 2-operand binop [255] for MockBitWidthConst<8>::kMax, got: {t32_children}")
+                return False
+
+            # 30. MapWord unwrapping prevents map merging and non-numeric Tagged<Map> drops synthetic Address ranges
+            t33 = rpc(53, "query/from-leaves", {"file": src_path, "line": line_of("Tagged<MockMap> target_map_out ="), "column": 19})
+            t33_names = {c.get("node", {}).get("name") for c in (t33.get("children", []) if t33 else [])}
+            if "MakeUnrelatedMap()" in t33_names:
+                print(f"ERROR: MapWord merged unrelated map source into target_map_out: {t33_names}")
+                return False
+            t34 = rpc(54, "query/from-leaves", {"file": src_path, "line": line_of("Tagged<MockMap> addr_roundtrip_map ="), "column": 19})
+            for c in (t34.get("children", []) if t34 else []):
+                if c.get("contributed_range") is not None:
+                    print(f"ERROR: Expected no numeric contributed_range on Tagged<MockMap>, got: {c}")
+                    return False
+
+            # 31. query/outgoing scopes Return edges to matching ArgPass call sites
+            out_line = line_of("void OutgoingCallerEntry(int outgoing_seed)")
+            out_col = lines[out_line - 1].index("outgoing_seed") + 1
+            t35 = rpc(55, "query/outgoing", {"file": src_path, "line": out_line, "column": out_col})
+            t35_names = set()
+            def collect_out_names(node):
+                if not node:
+                    return
+                t35_names.add(node.get("node", {}).get("name"))
+                for ch in node.get("children", []):
+                    collect_out_names(ch)
+            collect_out_names(t35)
+            if "expected_sink_param" not in t35_names or "unrelated_sink_param" in t35_names:
+                print(f"ERROR: query/outgoing leaked across callers or missed direct sink: {t35_names}")
+                return False
+
+            # 32. Static offset-0 TaggedField map-word ops resolve to the record's zero-offset field (map_), not the receiver
+            for req_id, snippet in [
+                (57, "Tagged<MockMap> loaded_relaxed_map ="),
+                (58, "Tagged<MockMap> loaded_acquire_map ="),
+            ]:
+                t_mw = rpc(req_id, "query/from-leaves", {"file": src_path, "line": line_of(snippet), "column": 19})
+                mw_names = {c.get("node", {}).get("name") for c in (t_mw.get("children", []) if t_mw else [])}
+                if "MakeStoredMapWordMap()" not in mw_names or "MakeHostObject()" in mw_names:
+                    print(f"ERROR: Expected map_ field flow from MakeStoredMapWordMap() (not MakeHostObject()) for '{snippet}', got: {mw_names}")
+                    return False
+            t_dyn = rpc(59, "query/from-leaves", {"file": src_path, "line": line_of("Tagged<MockMap> dynamic_zero_offset_load ="), "column": 19})
+            dyn_names = {c.get("node", {}).get("name") for c in (t_dyn.get("children", []) if t_dyn else [])}
+            if "MakeStoredMapWordMap()" in dyn_names:
+                print(f"ERROR: Dynamic-offset TaggedField<T, 0>::load wrongly aliased zero-offset map_: {dyn_names}")
+                return False
+
+            # 33. Cyclic binary operator operand widens instead of self-duplicating (2 * k must not become [4])
+            t_cyc = rpc(60, "query/from-leaves", {"file": src_path, "line": line_of("unsigned int cyclic_mul_out ="), "column": 16})
+            mul_nodes = [c for c in (t_cyc.get("children", []) if t_cyc else []) if "*" in c.get("node", {}).get("name", "")]
+            if not mul_nodes or mul_nodes[0].get("value_range") == {"min": 4, "max": 4, "display": "[4]"}:
+                print(f"ERROR: Cyclic 2 * k wrongly collapsed to [4]: {mul_nodes}")
+                return False
+
+            # 34. Constructor whose parameters all have default values still wires explicit call-site arguments
+            t_reg = rpc(61, "query/from-leaves", {"file": src_path, "line": line_of("int explicit_reg_out ="), "column": 7})
+            reg_names = {c.get("node", {}).get("name") for c in (t_reg.get("children", []) if t_reg else [])}
+            if "17" not in reg_names:
+                print(f"ERROR: Explicit arg to all-defaulted constructor was dropped: {reg_names}")
+                return False
+
+            # 35. PersistentHandles::NewHandle forwards arg 0 without merging unrelated heap types
+            t_ph = rpc(62, "query/from-leaves", {"file": src_path, "line": line_of("Tagged<MockSfi> ph_sfi ="), "column": 19})
+            ph_names = {c.get("node", {}).get("name") for c in (t_ph.get("children", []) if t_ph else [])}
+            if "MakeMockSfi()" not in ph_names or "MakeMockName()" in ph_names:
+                print(f"ERROR: PersistentHandles merged unrelated types or dropped source: {ph_names}")
+                return False
+
+            # 36. Out-of-function VarDecl and FieldDecl initializers keep distinct operator nodes across macro items and template instantiations
+            db_check = sqlite3.connect(os.path.join(tmpdir, ".dataflow.db"))
+            try:
+                for snippet, op in [
+                    ("const unsigned int depth = parent ? parent->depth + 1 : 0;", "+"),
+                    ("static constexpr int kMacroAddTable[4] = {PAIR_ITEMS(1), PAIR_ITEMS(3)};", "+"),
+                    ("static constexpr unsigned int kMaxCap = IdentityConst(static_cast<int>(kBase - 2));", "-"),
+                ]:
+                    ln = line_of(snippet)
+                    max_deg = db_check.execute(
+                        "SELECT MAX(cnt) FROM (SELECT COUNT(*) AS cnt FROM edges e JOIN nodes n ON e.to_id=n.id WHERE n.line=? AND n.name=? GROUP BY e.to_id)",
+                        (ln, op),
+                    ).fetchone()[0]
+                    if max_deg is None or max_deg > 2:
+                        print(f"ERROR: Merged operator '{op}' (max in-degree {max_deg}) at line {ln}: {snippet}")
+                        return False
+            finally:
+                db_check.close()
+
+            # 37. include/v8-internal.h is not classified as embedder-tainted public API
+            t_int = rpc(63, "query/from-leaves", {"file": src_path, "line": line_of("int internal_tag_out ="), "column": 7})
+            if not t_int or t_int.get("heap_taint") == "embedder":
+                print(f"ERROR: include/v8-internal.h field wrongly received embedder taint: {t_int}")
+                return False
+
+            # 38. BitFieldGroup annotates field storage width and isolates sibling bit updates
+            t_bg_field = rpc(64, "query/from-leaves", {"file": src_path, "line": line_of("MockBitsGroup bits_;"), "column": 17})
+            if not t_bg_field or t_bg_field.get("value_range") != {"min": 0, "max": 255, "display": "[0, 255]"}:
+                print(f"ERROR: Expected [0, 255] on BitFieldGroup backing field bits_, got: {t_bg_field.get('value_range') if t_bg_field else None}")
+                return False
+            t_bg_kind = rpc(65, "query/from-leaves", {"file": src_path, "line": line_of("unsigned int bg_kind_out ="), "column": 16})
+            bg_names = {c.get("node", {}).get("name") for c in (t_bg_kind.get("children", []) if t_bg_kind else [])}
+            if "5" not in bg_names or "true" in bg_names:
+                print(f"ERROR: BitFieldGroup kind() leaked sibling flag bit or missed write: {bg_names}")
+                return False
+
+            # 39. Macro-expanded non-commutative binary ops keep LHS before RHS
+            t_msub = rpc(66, "query/from-leaves", {"file": src_path, "line": line_of("unsigned int macro_sub_out ="), "column": 16})
+            msub_children = t_msub.get("children", []) if t_msub else []
+            if len(msub_children) != 1 or not msub_children[0].get("node", {}).get("name", "").startswith("macro_n") or msub_children[0].get("value_range") != {"min": 99, "max": 99, "display": "[99]"}:
+                print(f"ERROR: Macro-expanded subtraction inverted operands: {msub_children}")
+                return False
+
+            # 40. Variable template specializations keep distinct operator nodes
+            db_vt = sqlite3.connect(os.path.join(tmpdir, ".dataflow.db"))
+            try:
+                vt_ln = line_of("inline constexpr bool kMockVarTemplateEq = A == B;")
+                vt_deg = db_vt.execute(
+                    "SELECT MAX(cnt) FROM (SELECT COUNT(*) AS cnt FROM edges e JOIN nodes n ON e.to_id=n.id WHERE n.line=? AND n.name='==' GROUP BY e.to_id)",
+                    (vt_ln,),
+                ).fetchone()[0]
+                if vt_deg is not None and vt_deg > 2:
+                    print(f"ERROR: Variable template specializations merged '==' (max in-degree {vt_deg})")
+                    return False
+
+                # 41. Context-scoped ExprNodeCache keeps shared non-dependent literal AST nodes isolated per instantiation
+                snap_ln = line_of("const unsigned int depth = parent ? parent->depth + 1 : 0;")
+                snap_plus_nodes = db_vt.execute(
+                    "SELECT n.id, COUNT(e.from_id) FROM nodes n LEFT JOIN edges e ON e.to_id=n.id WHERE n.line=? AND n.name='+' GROUP BY n.id",
+                    (snap_ln,),
+                ).fetchall()
+                if len(snap_plus_nodes) != 3 or any(deg != 2 for _, deg in snap_plus_nodes):
+                    print(f"ERROR: Expected 3 '+' nodes (pattern + 2 specializations) with in-degree 2 on SnapshotData::depth, got {snap_plus_nodes}")
+                    return False
+                snap_lit_out = db_vt.execute(
+                    "SELECT n.id, COUNT(e.to_id) FROM nodes n JOIN edges e ON e.from_id=n.id WHERE n.line=? AND n.name='1' GROUP BY n.id",
+                    (snap_ln,),
+                ).fetchall()
+                if len(snap_lit_out) != 3 or any(deg != 1 for _, deg in snap_lit_out):
+                    print(f"ERROR: Expected 3 distinct literal '1' nodes each feeding 1 '+' on SnapshotData::depth, got {snap_lit_out}")
+                    return False
+
+                # 42. static_assert and type alias declarations do not emit operator nodes
+                for snippet in (
+                    'static_assert(MockConstId(K + 1) > 0, "");',
+                    "using AliasSum = MockIntTag<MockConstId(K + 1)>;",
+                    "MOCK_STATIC_ASSERT_ALIGN(16) MOCK_STATIC_ASSERT_ALIGN(32)",
+                ):
+                    ct_ln = line_of(snippet)
+                    ct_ops = db_vt.execute(
+                        "SELECT id, name FROM nodes WHERE line=? AND name='+'",
+                        (ct_ln,),
+                    ).fetchall()
+                    if ct_ops:
+                        print(f"ERROR: Compile-time declaration '{snippet}' emitted '+' nodes: {ct_ops}")
+                        return False
+
+                # 43. Wrapper StoreOp on temporary address-arithmetic slot does not assign payload to '+'
+                slot_ln = line_of("ObjectSlot(base_addr + 8).Relaxed_Store(slot_payload);")
+                slot_assign = db_vt.execute(
+                    "SELECT e.from_id, e.to_id, e.kind FROM edges e JOIN nodes n ON e.to_id=n.id WHERE n.line=? AND n.name='+' AND e.kind=1",
+                    (slot_ln,),
+                ).fetchall()
+                if slot_assign:
+                    print(f"ERROR: ObjectSlot::Relaxed_Store assigned payload onto '+' operator node: {slot_assign}")
+                    return False
+
+                # 44. Sibling lambdas in the same function receive distinct USRs and operator nodes
+                l1_ln = line_of("bool first = Apply([](int c) { return c != 34 && c != 10; }, v);")
+                l2_ln = line_of("bool second = Apply([](int c) { return c != 39 && c != 10; }, v);")
+                for label, l_ln in (("first", l1_ln), ("second", l2_ln)):
+                    l_ops = db_vt.execute(
+                        "SELECT n.id, COUNT(e.from_id) FROM nodes n LEFT JOIN edges e ON e.to_id=n.id WHERE n.line=? AND n.name='!=' GROUP BY n.id",
+                        (l_ln,),
+                    ).fetchall()
+                    if len(l_ops) != 2 or any(deg != 2 for _, deg in l_ops):
+                        print(f"ERROR: Sibling lambda ({label}) expected 2 '!=' nodes with in-degree 2, got {l_ops}")
+                        return False
+            finally:
+                db_vt.close()
+
+            # 45. Unsandboxed value range drops intrinsic heap:sandbox paths while preserving untainted and trusted paths (including through downstream operators)
+            mixed_ln = line_of("int mixed_sandbox_plus = mixed_sandbox_offset + 4;")
+            for req_id, method in ((4501, "query/from-leaves"), (4502, "query/incoming")):
+                mixed_res = rpc(req_id, method, {"file": src_path, "line": mixed_ln, "column": 28})
+                if (
+                    not mixed_res
+                    or mixed_res.get("heap_taint") != "sandbox"
+                    or mixed_res.get("value_range") != {"min": 0, "max": 1020, "display": "[0, 1020]"}
+                    or mixed_res.get("unsandboxed_value_range") != {"min": 8, "max": 42, "display": "[8, 42]"}
+                ):
+                    print(f"ERROR: {method} mixed_sandbox_offset unsandboxed_value_range mismatch: {mixed_res}")
+                    return False
+                mixed_plus = rpc(req_id + 10, method, {"file": src_path, "line": mixed_ln, "column": 7})
+                if (
+                    not mixed_plus
+                    or mixed_plus.get("heap_taint") != "sandbox"
+                    or mixed_plus.get("value_range") != {"min": 4, "max": 1024, "display": "[4, 1024]"}
+                    or mixed_plus.get("unsandboxed_value_range") != {"min": 12, "max": 46, "display": "[12, 46]"}
+                ):
+                    print(f"ERROR: {method} mixed_sandbox_plus unsandboxed_value_range mismatch: {mixed_plus}")
+                    return False
+            if "unsandboxed_value_range" in t18_sandbox or "unsandboxed_value_range" in t18_combined:
+                print(f"ERROR: Sandbox-dependent expression should omit unsandboxed_value_range: {t18_sandbox}, {t18_combined}")
+                return False
+            if "unsandboxed_value_range" in t18_trusted:
+                print(f"ERROR: Non-sandbox trusted expression should omit unsandboxed_value_range: {t18_trusted}")
+                return False
+
+            print("SUCCESS: All 45 visitor, offset field, atomic-utils, ASSIGN_RETURN_ON_EXCEPTION, read-only root, foo_return elision, call-site context sensitivity, use-site resolution, self-child elimination, default argument value, integral value range, heap taint, dead parameter, template expression deduplication, template specialization splitting, unary increment, and public API include/ assertions passed!")
             return True
         finally:
             proc.terminate()

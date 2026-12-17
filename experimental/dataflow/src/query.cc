@@ -3,9 +3,11 @@
 // found in the LICENSE file.
 
 #include "query.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <deque>
 #include <iostream>
 #include <limits>
 #include <queue>
@@ -282,8 +284,8 @@ ValueRange GetIntrinsicRange(const Node* N) {
     std::string WidthStr = BaseType.substr(colon_pos + 3);
     char* endptr = nullptr;
     long width = std::strtol(WidthStr.c_str(), &endptr, 10);
-    if (endptr != WidthStr.c_str() && width > 0 && width <= 63) {
-      int64_t max_val = (width == 63)
+    if (endptr != WidthStr.c_str() && width > 0 && width <= 64) {
+      int64_t max_val = (width >= 63)
                             ? std::numeric_limits<int64_t>::max()
                             : static_cast<int64_t>((1ULL << width) - 1);
       return ValueRange::Interval(0, max_val);
@@ -293,6 +295,56 @@ ValueRange GetIntrinsicRange(const Node* N) {
 
   // 4. Fallback to C++ integral type bounds
   return LookupCxxIntegralTypeRange(BaseType);
+}
+
+// Rejects raw pointers and V8 object-pointer wrappers that cannot hold a
+// tagged integer (Smi), so intermediate Address/uintptr_t conversions do not
+// attach synthetic integer ranges like [0, 2^63-1] to heap object references.
+bool IsNonNumericObjectType(const std::string& RawType) {
+  std::string T = StripHeapTaintSuffix(RawType);
+  auto Trim = [](std::string& S) {
+    size_t First = S.find_first_not_of(" \t\r\n");
+    if (First == std::string::npos) {
+      S.clear();
+      return;
+    }
+    size_t Last = S.find_last_not_of(" \t\r\n");
+    S = S.substr(First, Last - First + 1);
+  };
+  Trim(T);
+  while (!T.empty() && T.back() == '&') {
+    T.pop_back();
+    Trim(T);
+  }
+  while (true) {
+    if (T.rfind("const ", 0) == 0) {
+      T.erase(0, 6);
+    } else if (T.rfind("volatile ", 0) == 0) {
+      T.erase(0, 9);
+    } else {
+      break;
+    }
+    Trim(T);
+  }
+  if (T.empty()) return false;
+  if (T.back() == '*') return true;
+  size_t Lt = T.find('<');
+  if (Lt == std::string::npos) return false;
+  std::string Outer = T.substr(0, Lt);
+  size_t Scope = Outer.rfind("::");
+  if (Scope != std::string::npos) {
+    Outer = Outer.substr(Scope + 2);
+  }
+  if (Outer != "Tagged" && Outer != "TaggedMember" &&
+      Outer != "ProtectedTaggedMember" && Outer != "Handle" &&
+      Outer != "DirectHandle" && Outer != "IndirectHandle" &&
+      Outer != "MaybeHandle" && Outer != "MaybeDirectHandle" &&
+      Outer != "MaybeIndirectHandle") {
+    return false;
+  }
+  return T.find("Smi") == std::string::npos &&
+         T.find("Object") == std::string::npos &&
+         T.find("UnionOf") == std::string::npos;
 }
 
 ValueRange ClampRangeToType(const ValueRange& R, const ValueRange& TypeR) {
@@ -311,14 +363,49 @@ bool IsUnaryOpName(const std::string& Name) {
          Name == "--";
 }
 
+bool IsComparisonOpName(const std::string& Name) {
+  return Name == "<" || Name == "<=" || Name == ">" || Name == ">=" ||
+         Name == "==" || Name == "!=";
+}
+
+bool IsLogicalOpName(const std::string& Name) {
+  return Name == "&&" || Name == "||";
+}
+
 bool IsBinaryOpName(const std::string& Name) {
   return Name == "+" || Name == "-" || Name == "*" || Name == "/" ||
          Name == "%" || Name == "<<" || Name == ">>" || Name == "&" ||
-         Name == "|" || Name == "^" || Name == "min()" || Name == "max()";
+         Name == "|" || Name == "^" || Name == "min()" || Name == "max()" ||
+         IsComparisonOpName(Name) || IsLogicalOpName(Name);
+}
+
+void SortBinaryOpEdgesBySourceLoc(const Node* N, std::vector<Edge>& InEdges) {
+  if (!N || N->Kind != NodeKind::Expression || !IsBinaryOpName(N->Name) ||
+      InEdges.size() <= 1) {
+    return;
+  }
+  std::stable_sort(InEdges.begin(), InEdges.end(),
+                   [](const Edge& A, const Edge& B) {
+                     if (A.Loc.File != B.Loc.File) {
+                       return A.Loc.File < B.Loc.File;
+                     }
+                     if (A.Loc.Line != B.Loc.Line) {
+                       return A.Loc.Line < B.Loc.Line;
+                     }
+                     return A.Loc.Column < B.Loc.Column;
+                   });
 }
 
 bool IsOperatorExprName(const std::string& Name) {
   return IsUnaryOpName(Name) || IsBinaryOpName(Name);
+}
+
+// Keep logical ops (&&, ||, !) and loop counter steps (++, --) transparent,
+// stopping query/from-leaves at arithmetic, bitwise, and comparison nodes.
+bool IsOperatorLeafNode(const Node* N) {
+  if (!N || N->Kind != NodeKind::Expression) return false;
+  return (IsBinaryOpName(N->Name) && !IsLogicalOpName(N->Name)) ||
+         N->Name == "-" || N->Name == "~";
 }
 
 ValueRange EvalUnaryOp(const std::string& Op, const ValueRange& A,
@@ -370,6 +457,63 @@ ValueRange EvalBinaryOp(const std::string& Op, const ValueRange& A,
       return ClampRangeToType(ValueRange::Interval(0, B.Max), TypeR);
     }
     return TypeR;
+  }
+
+  if (IsLogicalOpName(Op)) {
+    ValueRange BoolR = ClampRangeToType(ValueRange::Interval(0, 1), TypeR);
+    auto IsAlwaysFalse = [](const ValueRange& R) {
+      return R.HasValue && R.Min == 0 && R.Max == 0;
+    };
+    auto IsAlwaysTrue = [](const ValueRange& R) {
+      return R.HasValue && (R.Min > 0 || R.Max < 0);
+    };
+    if (Op == "&&") {
+      if (IsAlwaysFalse(A) || IsAlwaysFalse(B)) return ValueRange::Exact(0);
+      if (IsAlwaysTrue(A) && IsAlwaysTrue(B)) return ValueRange::Exact(1);
+      return BoolR;
+    }
+    if (IsAlwaysTrue(A) || IsAlwaysTrue(B)) return ValueRange::Exact(1);
+    if (IsAlwaysFalse(A) && IsAlwaysFalse(B)) return ValueRange::Exact(0);
+    return BoolR;
+  }
+  if (IsComparisonOpName(Op)) {
+    ValueRange BoolR = ClampRangeToType(ValueRange::Interval(0, 1), TypeR);
+    if (!A.HasValue || !B.HasValue) return BoolR;
+    if (Op == "<") {
+      if (A.Max < B.Min) return ValueRange::Exact(1);
+      if (A.Min >= B.Max) return ValueRange::Exact(0);
+      return BoolR;
+    }
+    if (Op == "<=") {
+      if (A.Max <= B.Min) return ValueRange::Exact(1);
+      if (A.Min > B.Max) return ValueRange::Exact(0);
+      return BoolR;
+    }
+    if (Op == ">") {
+      if (A.Min > B.Max) return ValueRange::Exact(1);
+      if (A.Max <= B.Min) return ValueRange::Exact(0);
+      return BoolR;
+    }
+    if (Op == ">=") {
+      if (A.Min >= B.Max) return ValueRange::Exact(1);
+      if (A.Max < B.Min) return ValueRange::Exact(0);
+      return BoolR;
+    }
+    if (Op == "==") {
+      if (A.IsConstant() && B.IsConstant() && A.Min == B.Min) {
+        return ValueRange::Exact(1);
+      }
+      if (A.Max < B.Min || B.Max < A.Min) return ValueRange::Exact(0);
+      return BoolR;
+    }
+    if (Op == "!=") {
+      if (A.IsConstant() && B.IsConstant() && A.Min == B.Min) {
+        return ValueRange::Exact(0);
+      }
+      if (A.Max < B.Min || B.Max < A.Min) return ValueRange::Exact(1);
+      return BoolR;
+    }
+    return BoolR;
   }
 
   if (!A.HasValue || !B.HasValue) return TypeR;
@@ -492,6 +636,9 @@ ValueRange CombineNodeRangeFromOperandRanges(
     bool HasIncompleteSources) {
   if (!N) return ValueRange::Unknown();
   ValueRange TypeR = GetIntrinsicRange(N);
+  if (!TypeR.HasValue && IsNonNumericObjectType(N->Type)) {
+    return ValueRange::Unknown();
+  }
   if (HasIncompleteSources) return TypeR;
 
   if (N->Kind == NodeKind::Literal || N->Type.rfind(" = ") != std::string::npos) {
@@ -521,7 +668,8 @@ ValueRange CombineNodeRangeFromOperandRanges(
       return EvalBinaryOp(N->Name, OperandRanges[0], OperandRanges[1], TypeR);
     }
     if (OperandRanges.size() == 1 && IsBinaryOpName(N->Name) &&
-        N->Name != "-") {
+        N->Name != "-" && !IsComparisonOpName(N->Name) &&
+        !IsLogicalOpName(N->Name)) {
       return EvalBinaryOp(N->Name, OperandRanges[0], OperandRanges[0], TypeR);
     }
     if (IsOperatorExprName(N->Name)) {
@@ -566,6 +714,18 @@ bool IsSelfIncDecSource(Database& Db, Node::Id VarId, Node::Id SrcId,
     OutBoundIds->clear();
   }
   return HasSelfEdge;
+}
+
+bool IsLoopBoundEdgeForIncDec(Database& Db, Node::Id IncDecId, Node::Id SrcId) {
+  bool HasCounterVar = false;
+  for (const auto& OutE : Db.GetOutgoingEdges(IncDecId)) {
+    if (OutE.Kind != EdgeKind::Assignment || OutE.To == 0) continue;
+    if (IsSelfIncDecSource(Db, OutE.To, IncDecId)) {
+      if (OutE.To == SrcId) return false;
+      HasCounterVar = true;
+    }
+  }
+  return HasCounterVar;
 }
 
 void GetSelfIncDecFlags(Database& Db, const Node* N,
@@ -618,6 +778,10 @@ void GetSelfIncDecFlags(Database& Db, const Node* N,
 
 bool IsPublicIncludeFile(const std::string& File) {
   if (File.empty()) return false;
+  if (File.find("v8-internal.h") != std::string::npos ||
+      File.find("/internal/") != std::string::npos) {
+    return false;
+  }
   if (File.rfind("include/", 0) == 0) return true;
   if (File.rfind("third_party/", 0) == 0 ||
       File.find("/third_party/") != std::string::npos) {
@@ -816,6 +980,118 @@ void ComputeNodeValueRange(Database& Db, QueryResultNode* Result,
         CombineNodeRangeFromOperandRanges(N, ChildRanges, Incomplete);
   }
   Result->Taint = Taint;
+  // Recompute the node's range treating intrinsic HeapTaint::InSandbox nodes as
+  // absent (bottom), skipping excluded inputs at merges while dropping operator
+  // evaluations whose required operand has no non-sandbox path.
+  if (GetEffectiveIntrinsicTaint(Db, N, ForceIntrinsicRange) ==
+      HeapTaint::InSandbox) {
+    Result->UnsandboxedRange = std::nullopt;
+  } else if (Taint != HeapTaint::InSandbox) {
+    Result->UnsandboxedRange = Result->Range;
+  } else {
+    std::vector<ValueRange> UnsbxChildRanges;
+    std::vector<ValueRange> UnsbxBaseChildRanges;
+    bool MissingRequiredOperand = false;
+    bool IsIncDecOp = IsOpExpr && (N->Name == "++" || N->Name == "--");
+    size_t NumChildren = Result->Children.size();
+    for (size_t i = 0; i < NumChildren; ++i) {
+      const auto& C = Result->Children[i];
+      if (!C) continue;
+      if (!IsOpExpr && HasLiveChild && C->IsDead) {
+        continue;
+      }
+      bool IsSelfIncDec =
+          std::find(SelfIncDecChildren.begin(), SelfIncDecChildren.end(),
+                    C.get()) != SelfIncDecChildren.end();
+      if (!IsOpExpr && !IsSelfIncDec && HasNonCycleChild &&
+          !SubtreeHasNonCycleLeaf(C.get())) {
+        continue;
+      }
+      if (!C->UnsandboxedRange.has_value()) {
+        if (IsIncDecOp) {
+          if (i + 1 == NumChildren) {
+            MissingRequiredOperand = true;
+          }
+          UnsbxChildRanges.push_back(ValueRange::Unknown());
+        } else if (IsOpExpr) {
+          MissingRequiredOperand = true;
+        }
+        continue;
+      }
+      UnsbxChildRanges.push_back(*C->UnsandboxedRange);
+      if (!IsSelfIncDec) {
+        UnsbxBaseChildRanges.push_back(*C->UnsandboxedRange);
+      }
+    }
+    if (MissingRequiredOperand) {
+      Result->UnsandboxedRange = std::nullopt;
+    } else if (!IsOpExpr && UnsbxChildRanges.empty()) {
+      Result->UnsandboxedRange =
+          Incomplete ? std::optional<ValueRange>(
+                           CombineNodeRangeFromOperandRanges(N, {}, true))
+                     : std::nullopt;
+    } else if ((HasSelfInc || HasSelfDec) && !UnsbxBaseChildRanges.empty()) {
+      ValueRange TypeR = GetIntrinsicRange(N);
+      int64_t TypeMin = TypeR.HasValue ? TypeR.Min : -2147483648LL;
+      int64_t TypeMax = TypeR.HasValue ? TypeR.Max : 2147483647LL;
+      bool ApplySelfInc = false;
+      bool ApplySelfDec = false;
+      for (QueryResultNode* SelfC : SelfIncDecChildren) {
+        bool IsInc = (SelfC->TargetNode->Name == "++");
+        int64_t B = 0;
+        if (GetIntrinsicLoopBound(SelfC->TargetNode, B)) {
+          if (IsInc) {
+            TypeMax = B;
+            ApplySelfInc = true;
+          } else {
+            TypeMin = B;
+            ApplySelfDec = true;
+          }
+          continue;
+        }
+        bool FoundBoundChild = false;
+        for (const auto& SubC : SelfC->Children) {
+          if (SubC && SubC->TargetNode && SubC->TargetNode->ID != N->ID) {
+            FoundBoundChild = true;
+            if (SubC->UnsandboxedRange.has_value()) {
+              if (IsInc) {
+                ApplySelfInc = true;
+                if (SubC->UnsandboxedRange->HasValue) {
+                  TypeMax = SubC->UnsandboxedRange->Max;
+                }
+              } else {
+                ApplySelfDec = true;
+                if (SubC->UnsandboxedRange->HasValue) {
+                  TypeMin = SubC->UnsandboxedRange->Min;
+                }
+              }
+            }
+            break;
+          }
+        }
+        if (!FoundBoundChild) {
+          if (IsInc) {
+            ApplySelfInc = true;
+          } else {
+            ApplySelfDec = true;
+          }
+        }
+      }
+      ValueRange BaseR = CombineNodeRangeFromOperandRanges(
+          N, UnsbxBaseChildRanges, Incomplete);
+      if (BaseR.HasValue && (ApplySelfInc || ApplySelfDec)) {
+        int64_t lo = ApplySelfDec ? std::min(BaseR.Min, TypeMin) : BaseR.Min;
+        int64_t hi = ApplySelfInc ? std::max(BaseR.Max, TypeMax) : BaseR.Max;
+        Result->UnsandboxedRange =
+            ClampRangeToType(ValueRange::Interval(lo, hi), TypeR);
+      } else {
+        Result->UnsandboxedRange = BaseR;
+      }
+    } else {
+      Result->UnsandboxedRange =
+          CombineNodeRangeFromOperandRanges(N, UnsbxChildRanges, Incomplete);
+    }
+  }
 }
 
 }  // namespace
@@ -860,6 +1136,15 @@ llvm::json::Value QueryResultNode::ToJson(
     };
     Obj["value_range"] = std::move(RangeObj);
   }
+  if (Taint == HeapTaint::InSandbox && UnsandboxedRange.has_value() &&
+      UnsandboxedRange->HasValue) {
+    llvm::json::Object UnsbxRangeObj{
+        {"min", UnsandboxedRange->Min},
+        {"max", UnsandboxedRange->Max},
+        {"display", UnsandboxedRange->ToDisplayString()},
+    };
+    Obj["unsandboxed_value_range"] = std::move(UnsbxRangeObj);
+  }
   if (Taint != HeapTaint::None) {
     Obj["heap_taint"] = HeapTaintToString(Taint);
   }
@@ -879,6 +1164,49 @@ llvm::json::Value QueryResultNode::ToJson(
   }
   if (IsDead) {
     Obj["is_dead"] = true;
+  }
+  if (!Operands.empty()) {
+    llvm::json::Array OpsArr;
+    for (const auto& Op : Operands) {
+      if (!Op.TargetNode) continue;
+      llvm::json::Object OpLocObj{
+          {"file", Translator.ToAbsolute(Op.TargetNode->Loc.File)},
+          {"line", static_cast<int64_t>(Op.TargetNode->Loc.Line)},
+          {"column", static_cast<int64_t>(Op.TargetNode->Loc.Column)},
+      };
+      llvm::json::Object OpObj{
+          {"id", std::to_string(Op.TargetNode->ID)},
+          {"kind", NodeKindToString(Op.TargetNode->Kind)},
+          {"name", Op.TargetNode->Name},
+          {"type", StripHeapTaintSuffix(Op.TargetNode->Type)},
+          {"location", std::move(OpLocObj)},
+      };
+      if (Op.Range.HasValue) {
+        OpObj["value_range"] = llvm::json::Object{
+            {"min", Op.Range.Min},
+            {"max", Op.Range.Max},
+            {"display", Op.Range.ToDisplayString()},
+        };
+      }
+      if (Op.Taint != HeapTaint::None) {
+        OpObj["heap_taint"] = HeapTaintToString(Op.Taint);
+      }
+      if (!Op.CallStack.empty()) {
+        llvm::json::Array StackArr;
+        for (const auto& Frame : Op.CallStack) {
+          StackArr.push_back(llvm::json::Object{
+              {"file", Translator.ToAbsolute(Frame.File)},
+              {"line", static_cast<int64_t>(Frame.Line)},
+              {"column", static_cast<int64_t>(Frame.Column)},
+          });
+        }
+        OpObj["call_stack"] = std::move(StackArr);
+      }
+      OpsArr.push_back(std::move(OpObj));
+    }
+    if (!OpsArr.empty()) {
+      Obj["operands"] = std::move(OpsArr);
+    }
   }
 
   llvm::json::Object FlowLocObj{
@@ -916,6 +1244,12 @@ llvm::json::Value QueryResultNode::ToJson(
   return llvm::json::Value(std::move(Obj));
 }
 
+static std::vector<const Node*> CollectQueryTargetPeers(Database& Db,
+                                                        const Node* Target);
+static void DeduplicateChildrenByNodeId(
+    Database& Db, std::vector<std::shared_ptr<QueryResultNode>>& Vec,
+    const Node* ParentNode);
+
 std::shared_ptr<QueryResultNode> QueryEngine::QueryIncoming(
     const std::string& File, unsigned Line, unsigned Col) {
   std::string RelFile = Translator.ToRelative(File);
@@ -934,8 +1268,36 @@ std::shared_ptr<QueryResultNode> QueryEngine::QueryIncoming(
   SourceLocation InitialFlowLoc = (Line > Target->Loc.Line)
                                       ? SourceLocation{RelFile, Line, Col}
                                       : SourceLocation();
-  return TraverseIncoming(Target, EdgeKind::Unknown, InitialFlowLoc,
-                          VisitedDepths, 0, MinReachedDepth, Memo);
+  std::vector<const Node*> Targets = CollectQueryTargetPeers(Db, Target);
+  if (Targets.size() == 1) {
+    return TraverseIncoming(Targets[0], EdgeKind::Unknown, InitialFlowLoc,
+                            VisitedDepths, 0, MinReachedDepth, Memo);
+  }
+  auto Combined = std::make_shared<QueryResultNode>();
+  Combined->TargetNode = Targets[0];
+  Combined->FlowKind = EdgeKind::Unknown;
+  Combined->FlowLoc = InitialFlowLoc;
+  bool AnyIncomplete = false;
+  bool AllDead = true;
+  for (const Node* Peer : Targets) {
+    int PeerMinDepth = std::numeric_limits<int>::max();
+    auto PeerRes = TraverseIncoming(Peer, EdgeKind::Unknown, InitialFlowLoc,
+                                    VisitedDepths, 0, PeerMinDepth, Memo);
+    if (!PeerRes) continue;
+    if (PeerRes->IsTruncated) Combined->IsTruncated = true;
+    if (PeerRes->HasIncompleteRange || IsApiExposedNode(Db, Peer)) {
+      AnyIncomplete = true;
+    }
+    if (!PeerRes->IsDead) AllDead = false;
+    for (auto& Child : PeerRes->Children) {
+      Combined->Children.push_back(std::move(Child));
+    }
+  }
+  Combined->HasIncompleteRange = AnyIncomplete;
+  Combined->IsDead = AllDead && !Combined->Children.empty();
+  ComputeNodeValueRange(Db, Combined.get(), AnyIncomplete);
+  DeduplicateChildrenByNodeId(Db, Combined->Children, Targets[0]);
+  return Combined;
 }
 
 std::shared_ptr<QueryResultNode> QueryEngine::QueryOutgoing(
@@ -967,11 +1329,7 @@ std::shared_ptr<QueryResultNode> QueryEngine::QueryOutgoing(
 
   std::cerr << "[QueryEngine] QueryOutgoing: Found target node: " << Target->ID
             << std::endl;
-  std::unordered_map<Node::Id, int> VisitedDepths;
-  std::unordered_map<Node::Id, std::shared_ptr<QueryResultNode>> Memo;
-  int MinReachedDepth = std::numeric_limits<int>::max();
-  auto Result = TraverseOutgoing(Target, EdgeKind::Unknown, SourceLocation(),
-                                 VisitedDepths, 0, MinReachedDepth, Memo);
+  auto Result = TraverseOutgoing(Target);
   std::unordered_set<const QueryResultNode*> VisitedTaint;
   auto PropagateOutgoingTaint = [&](auto& self, QueryResultNode* Node,
                                     HeapTaint Upstream) -> void {
@@ -1015,19 +1373,19 @@ static bool IsValidAllocationExprLeaf(Database& Db, const Node* N) {
   return false;
 }
 
+static bool IsOpaqueExpressionArtifact(Database& Db, const Node* N) {
+  if (!N || N->Kind != NodeKind::Expression) return false;
+  if (N->Name == "call()") return true;
+  return N->Name == "expr" && !IsValidAllocationExprLeaf(Db, N);
+}
+
 static bool IsDeadExpressionArtifact(
     Database& Db, const std::shared_ptr<QueryResultNode>& N) {
   if (!N || !N->TargetNode || !N->Children.empty() || N->IsCycle ||
       N->IsTruncated) {
     return false;
   }
-  if (N->TargetNode->Kind != NodeKind::Expression) return false;
-  if (N->TargetNode->Name == "call()") return true;
-  if (N->TargetNode->Name == "expr" &&
-      !IsValidAllocationExprLeaf(Db, N->TargetNode)) {
-    return true;
-  }
-  return false;
+  return IsOpaqueExpressionArtifact(Db, N->TargetNode);
 }
 
 static bool IsDeadSyntheticNode(const std::shared_ptr<QueryResultNode>& N) {
@@ -1037,14 +1395,18 @@ static bool IsDeadSyntheticNode(const std::shared_ptr<QueryResultNode>& N) {
 static bool HasLiveCoLocatedParameter(Database& Db, const Node* N);
 
 static void PruneDeadChildrenIfLiveExists(
-    Database& Db, std::vector<std::shared_ptr<QueryResultNode>>& Vec) {
+    Database& Db, std::vector<std::shared_ptr<QueryResultNode>>& Vec,
+    bool* DroppedOpaqueArtifact = nullptr) {
   if (Vec.empty()) return;
 
   // Always strip childless "call()" and non-allocation "expr" artifacts,
-  // even if Vec.size() == 1.
+  // even if Vec.size() == 1, while telling callers an input was omitted so
+  // value-range joins widen instead of collapsing to the remaining branches.
   size_t WriteIdx = 0;
   for (size_t i = 0; i < Vec.size(); ++i) {
-    if (Vec[i] && !IsDeadExpressionArtifact(Db, Vec[i])) {
+    if (Vec[i] && IsDeadExpressionArtifact(Db, Vec[i])) {
+      if (DroppedOpaqueArtifact) *DroppedOpaqueArtifact = true;
+    } else if (Vec[i]) {
       if (WriteIdx != i) Vec[WriteIdx] = std::move(Vec[i]);
       ++WriteIdx;
     }
@@ -1101,7 +1463,7 @@ static std::string GetNodeCoordKey(const Node* N, bool IncludeType = true) {
 
 static void UnwrapSameAsParentAndPruneDeadChildren(
     Database& Db, std::vector<std::shared_ptr<QueryResultNode>>& Vec,
-    const Node* ParentNode = nullptr) {
+    const Node* ParentNode = nullptr, bool* DroppedOpaqueArtifact = nullptr) {
   if (ParentNode && !Vec.empty()) {
     std::string ParentCoordKey = GetNodeCoordKey(ParentNode, false);
     for (int Pass = 0; Pass < 2; ++Pass) {
@@ -1116,6 +1478,9 @@ static void UnwrapSameAsParentAndPruneDeadChildren(
              GetNodeCoordKey(C->TargetNode, false) == ParentCoordKey);
         if (IsSameAsParent) {
           Changed = true;
+          if (C->HasIncompleteRange && DroppedOpaqueArtifact) {
+            *DroppedOpaqueArtifact = true;
+          }
           for (const auto& GrandChild : C->Children) {
             if (GrandChild) Expanded.push_back(GrandChild);
           }
@@ -1128,7 +1493,7 @@ static void UnwrapSameAsParentAndPruneDeadChildren(
     }
   }
 
-  PruneDeadChildrenIfLiveExists(Db, Vec);
+  PruneDeadChildrenIfLiveExists(Db, Vec, DroppedOpaqueArtifact);
 }
 
 static void DeduplicateChildrenByNodeId(
@@ -1392,6 +1757,32 @@ static bool HasLiveCoLocatedParameter(Database& Db, const Node* N) {
   return false;
 }
 
+// For top-level location queries on a template parameter, merge all live
+// co-located instantiations with the same name so callers aren't dropped when
+// another instantiation happens to have more 1-hop incoming edges.
+static std::vector<const Node*> CollectQueryTargetPeers(Database& Db,
+                                                        const Node* Target) {
+  if (!Target) return {};
+  if (Target->Kind != NodeKind::Parameter || Target->Name.empty() ||
+      !Target->Loc.IsValid() || Target->Loc.Line == 0) {
+    return {Target};
+  }
+  std::vector<const Node*> AllPeers;
+  std::vector<const Node*> LivePeers;
+  for (const auto& Sib : Db.FindNodesAtLocation(
+           Target->Loc.File, Target->Loc.Line, Target->Loc.Column)) {
+    if (Sib.Kind != NodeKind::Parameter || Sib.Name != Target->Name) continue;
+    const Node* Peer = Db.GetNode(Sib.ID);
+    if (!Peer) continue;
+    AllPeers.push_back(Peer);
+    if (!IsDeadParameterNode(Db, Peer)) {
+      LivePeers.push_back(Peer);
+    }
+  }
+  if (!LivePeers.empty()) return LivePeers;
+  return !AllPeers.empty() ? AllPeers : std::vector<const Node*>{Target};
+}
+
 // Ignore edges from a raw backing integer field (e.g. PropertyDetails::value_)
 // into a BitField sub-node of the same class/file (emitted by compiler-generated
 // copy constructors or copy assignments `this->value_ = other.value_`).
@@ -1428,6 +1819,9 @@ std::shared_ptr<QueryResultNode> QueryEngine::TraverseIncoming(
     Result->IsCycle = true;
     Result->Range = GetIntrinsicRange(N);
     Result->Taint = GetEffectiveIntrinsicTaint(Db, N, CallStack.empty());
+    Result->UnsandboxedRange = (Result->Taint == HeapTaint::InSandbox)
+                                   ? std::nullopt
+                                   : std::optional<ValueRange>(Result->Range);
     MinReachedDepth = std::min(MinReachedDepth, visit_it->second);
     return Result;  // Return dummy pruned boundary representation
   }
@@ -1447,19 +1841,25 @@ std::shared_ptr<QueryResultNode> QueryEngine::TraverseIncoming(
       CachedResult->FlowLoc = FlowLoc;
       CachedResult->Children = fast_it->second->Children;
       CachedResult->Range = fast_it->second->Range;
+      CachedResult->UnsandboxedRange = fast_it->second->UnsandboxedRange;
       CachedResult->Taint = fast_it->second->Taint;
       CachedResult->IsDead = fast_it->second->IsDead;
+      CachedResult->HasIncompleteRange = fast_it->second->HasIncompleteRange;
       return CachedResult;
     }
   }
 
-  const auto& InEdges = Db.GetIncomingEdges(N->ID);
+  std::vector<Edge> InEdges = Db.GetIncomingEdges(N->ID);
+  SortBinaryOpEdgesBySourceLoc(N, InEdges);
 
   if (!InEdges.empty() &&
       (Depth >= 45 || VisitedDepths.size() >= 60 || Memo.size() >= 6000)) {
     Result->IsTruncated = true;
     Result->Range = GetIntrinsicRange(N);
     Result->Taint = GetEffectiveIntrinsicTaint(Db, N, CallStack.empty());
+    Result->UnsandboxedRange = (Result->Taint == HeapTaint::InSandbox)
+                                   ? std::nullopt
+                                   : std::optional<ValueRange>(Result->Range);
     return Result;
   }
 
@@ -1492,8 +1892,10 @@ std::shared_ptr<QueryResultNode> QueryEngine::TraverseIncoming(
     CachedResult->FlowLoc = FlowLoc;
     CachedResult->Children = memo_it->second->Children;
     CachedResult->Range = memo_it->second->Range;
+    CachedResult->UnsandboxedRange = memo_it->second->UnsandboxedRange;
     CachedResult->Taint = memo_it->second->Taint;
     CachedResult->IsDead = memo_it->second->IsDead;
+    CachedResult->HasIncompleteRange = memo_it->second->HasIncompleteRange;
     return CachedResult;
   }
 
@@ -1595,6 +1997,7 @@ std::shared_ptr<QueryResultNode> QueryEngine::TraverseIncoming(
               std::make_shared<QueryResultNode>(*GrandChild));
         }
         if (Child->IsTruncated) Result->IsTruncated = true;
+        if (Child->HasIncompleteRange) Result->HasIncompleteRange = true;
       } else {
         Result->Children.push_back(std::move(Child));
       }
@@ -1603,8 +2006,12 @@ std::shared_ptr<QueryResultNode> QueryEngine::TraverseIncoming(
   }
   bool IsUnmatchedApiEntry =
       (MatchedCallIdx < 0 && IsApiExposedNode(Db, N));
-  UnwrapSameAsParentAndPruneDeadChildren(Db, Result->Children, N);
-  if (!Result->IsDead && !IsUnmatchedApiEntry && !Result->Children.empty()) {
+  bool DroppedOpaqueArtifact = false;
+  UnwrapSameAsParentAndPruneDeadChildren(Db, Result->Children, N,
+                                         &DroppedOpaqueArtifact);
+  if (DroppedOpaqueArtifact) Result->HasIncompleteRange = true;
+  if (!Result->IsDead && !IsUnmatchedApiEntry && !Result->HasIncompleteRange &&
+      !Result->Children.empty()) {
     if (N->Kind == NodeKind::Expression && IsOperatorExprName(N->Name)) {
       for (const auto& C : Result->Children) {
         if (C && C->IsDead) {
@@ -1625,7 +2032,8 @@ std::shared_ptr<QueryResultNode> QueryEngine::TraverseIncoming(
       }
     }
   }
-  ComputeNodeValueRange(Db, Result.get(), IsUnmatchedApiEntry);
+  ComputeNodeValueRange(Db, Result.get(),
+                        IsUnmatchedApiEntry || Result->HasIncompleteRange);
   DeduplicateChildrenByNodeId(Db, Result->Children, N);
 
   VisitedDepths.erase(N->ID);
@@ -1634,93 +2042,357 @@ std::shared_ptr<QueryResultNode> QueryEngine::TraverseIncoming(
   return Result;
 }
 
-std::shared_ptr<QueryResultNode> QueryEngine::TraverseOutgoing(
-    const Node* N, EdgeKind FlowKind, const SourceLocation& FlowLoc,
-    std::unordered_map<Node::Id, int>& VisitedDepths, int Depth,
-    int& MinReachedDepth,
-    std::unordered_map<Node::Id, std::shared_ptr<QueryResultNode>>& Memo) {
-  if (!N || (Depth > 0 && IsBogusArtifactNode(Db, N))) return nullptr;
+static bool MatchReturnLocInCandidates(
+    const std::vector<SourceLocation>& Candidates, const SourceLocation& ArgLoc,
+    SourceLocation& OutBestLoc) {
+  if (!ArgLoc.IsValid() || Candidates.empty()) return false;
 
-  auto Result = std::make_shared<QueryResultNode>();
-  Result->TargetNode = N;
-  Result->FlowKind = FlowKind;
-  Result->FlowLoc = FlowLoc;
-  Result->Range = GetIntrinsicRange(N);
-  Result->Taint = GetEffectiveIntrinsicTaint(Db, N, true);
-  Result->IsDead = IsDeadParameterNode(Db, N);
-
-  // Path-local cycle detection
-  auto visit_it = VisitedDepths.find(N->ID);
-  if (visit_it != VisitedDepths.end()) {
-    Result->IsCycle = true;
-    MinReachedDepth = std::min(MinReachedDepth, visit_it->second);
-    return Result;  // Return dummy pruned boundary representation
+  // Symmetric to MatchArgLocInCandidates: the call's Return edge sits at or
+  // shortly before the ArgPass location in source order.
+  bool FoundPrimary = false;
+  for (const auto& Loc : Candidates) {
+    if (Loc.File != ArgLoc.File) continue;
+    bool IsAtOrBefore =
+        (ArgLoc.Line > Loc.Line && ArgLoc.Line <= Loc.Line + 8) ||
+        (ArgLoc.Line == Loc.Line && ArgLoc.Column >= Loc.Column);
+    if (IsAtOrBefore) {
+      if (!FoundPrimary || Loc.Line > OutBestLoc.Line ||
+          (Loc.Line == OutBestLoc.Line && Loc.Column > OutBestLoc.Column)) {
+        OutBestLoc = Loc;
+        FoundPrimary = true;
+      }
+    }
   }
+  if (FoundPrimary) return true;
 
-  // Global memoization cache hit
-  auto memo_it = Memo.find(N->ID);
-  if (memo_it != Memo.end()) {
-    auto CachedResult = std::make_shared<QueryResultNode>();
-    CachedResult->TargetNode = N;
-    CachedResult->FlowKind = FlowKind;
-    CachedResult->FlowLoc = FlowLoc;
-    CachedResult->Children = memo_it->second->Children;
-    CachedResult->Range = memo_it->second->Range;
-    CachedResult->Taint = memo_it->second->Taint;
-    CachedResult->IsDead = memo_it->second->IsDead;
-    return CachedResult;
+  bool FoundFallback = false;
+  int BestDist = std::numeric_limits<int>::max();
+  for (const auto& Loc : Candidates) {
+    if (Loc.File != ArgLoc.File) continue;
+    int LineDiff =
+        std::abs(static_cast<int>(ArgLoc.Line) - static_cast<int>(Loc.Line));
+    if (LineDiff <= 2) {
+      int ColDiff = std::abs(static_cast<int>(ArgLoc.Column) -
+                             static_cast<int>(Loc.Column));
+      int Dist = LineDiff * 10000 + ColDiff;
+      if (!FoundFallback || Dist < BestDist) {
+        BestDist = Dist;
+        OutBestLoc = Loc;
+        FoundFallback = true;
+      }
+    }
   }
+  return FoundFallback;
+}
 
-  const auto& OutEdges = Db.GetOutgoingEdges(N->ID);
-  if (Depth >= 45 || VisitedDepths.size() >= 60 || Memo.size() >= 6000) {
-    Result->IsTruncated = !OutEdges.empty();
-    return Result;
-  }
-
-  VisitedDepths[N->ID] = Depth;
-  int SubtreeMinDepth = std::numeric_limits<int>::max();
-
-  int NextDepth = IsElidableNode(N) ? Depth : (Depth + 1);
-  size_t OutExpanded = 0;
+static int FindMatchingOutgoingCallStackIndex(
+    Database& Db, const std::vector<Edge>& OutEdges,
+    const std::vector<SourceLocation>& CallStack,
+    SourceLocation& OutBestRetLoc) {
+  if (CallStack.empty()) return -1;
+  std::vector<SourceLocation> ReturnLocs;
   for (const auto& e : OutEdges) {
-    if (Memo.size() >= 6000) {
-      Result->IsTruncated = true;
-      break;
-    }
-    if (++OutExpanded > 64) {
-      Result->IsTruncated = true;
-      break;
-    }
+    if (e.Kind != EdgeKind::Return || !e.Loc.IsValid()) continue;
     const Node* Sink = Db.GetNode(e.To);
-    if (Sink) {
-      int ChildMinDepth = std::numeric_limits<int>::max();
-      auto Child = TraverseOutgoing(Sink, e.Kind, e.Loc, VisitedDepths,
-                                    NextDepth, ChildMinDepth, Memo);
-      if (Child) {
-        if (IsElidableNode(Sink)) {
-          for (const auto& GrandChild : Child->Children) {
-            auto Cloned = std::make_shared<QueryResultNode>(*GrandChild);
-            if (Cloned->FlowKind == EdgeKind::Implicit &&
-                e.Kind != EdgeKind::Unknown) {
-              Cloned->FlowKind = e.Kind;
-              if (e.Loc.IsValid()) Cloned->FlowLoc = e.Loc;
-            }
-            Result->Children.push_back(std::move(Cloned));
-          }
-          if (Child->IsTruncated) Result->IsTruncated = true;
-        } else {
-          Result->Children.push_back(std::move(Child));
+    if (Sink && Sink->Name.find("_return") == std::string::npos) {
+      ReturnLocs.push_back(e.Loc);
+    }
+  }
+  if (ReturnLocs.empty()) return -1;
+  for (int idx = static_cast<int>(CallStack.size()) - 1; idx >= 0; --idx) {
+    if (MatchReturnLocInCandidates(ReturnLocs, CallStack[idx], OutBestRetLoc)) {
+      return idx;
+    }
+  }
+  return -1;
+}
+
+std::shared_ptr<QueryResultNode> QueryEngine::TraverseOutgoing(
+    const Node* Root) {
+  if (!Root) return nullptr;
+
+  constexpr int kMaxDepth = 45;
+  constexpr int kMaxRawDepth = 60;
+  constexpr size_t kMaxStates = 6000;
+  constexpr size_t kMaxOutPerNode = 64;
+
+  struct OutLink {
+    EdgeKind Kind = EdgeKind::Unknown;
+    SourceLocation Loc;
+    int ChildStateIdx = -1;
+    const Node* CycleNode = nullptr;
+  };
+  struct OutgoingState {
+    const Node* TargetNode = nullptr;
+    std::vector<SourceLocation> CallStack;
+    int Depth = 0;
+    int RawDepth = 0;
+    int ParentIdx = -1;
+    bool IsTruncated = false;
+    std::vector<OutLink> Links;
+  };
+  struct StateKey {
+    Node::Id Id;
+    uint64_t StackHash;
+    bool operator==(const StateKey& Other) const {
+      return Id == Other.Id && StackHash == Other.StackHash;
+    }
+  };
+  struct StateKeyHash {
+    size_t operator()(const StateKey& K) const {
+      return static_cast<size_t>(K.Id ^ (K.StackHash * 0x9e3779b97f4a7c15ULL));
+    }
+  };
+
+  std::vector<OutgoingState> States;
+  States.reserve(256);
+  States.push_back(OutgoingState{Root, {}, 0, 0, -1, false, {}});
+
+  std::unordered_map<StateKey, int, StateKeyHash> VisitedStates;
+  VisitedStates[{Root->ID, 0}] = 0;
+
+  auto IsAncestor = [&](int StateIdx, Node::Id CandidateId) {
+    for (int P = StateIdx; P != -1; P = States[P].ParentIdx) {
+      if (States[P].TargetNode->ID == CandidateId) return true;
+    }
+    return false;
+  };
+
+  // 0-1 BFS visits states in non-decreasing semantic depth order so one deep
+  // callee cannot exhaust the global state budget before direct sinks run.
+  std::deque<int> Queue;
+  Queue.push_back(0);
+  while (!Queue.empty()) {
+    int Idx = Queue.front();
+    Queue.pop_front();
+
+    const Node* N = States[Idx].TargetNode;
+    const int Depth = States[Idx].Depth;
+    const int RawDepth = States[Idx].RawDepth;
+    const std::vector<SourceLocation> CallStack = States[Idx].CallStack;
+
+    std::vector<Edge> SortedEdges = Db.GetOutgoingEdges(N->ID);
+    if (SortedEdges.empty()) continue;
+
+    std::sort(SortedEdges.begin(), SortedEdges.end(),
+              [](const Edge& A, const Edge& B) {
+                if (A.Loc.File != B.Loc.File) return A.Loc.File < B.Loc.File;
+                if (A.Loc.Line != B.Loc.Line) return A.Loc.Line < B.Loc.Line;
+                if (A.Loc.Column != B.Loc.Column) {
+                  return A.Loc.Column < B.Loc.Column;
+                }
+                if (A.To != B.To) return A.To < B.To;
+                return static_cast<int>(A.Kind) < static_cast<int>(B.Kind);
+              });
+
+    // Only edges leaving a *_return hub toward a non-_return node exit a callee
+    // back to a call site; intra-procedural `return expr;` edges target
+    // *_return and must leave CallStack intact.
+    const bool IsReturnHub = (N->Name.find("_return") != std::string::npos);
+    const bool FilterReturns = IsReturnHub && !CallStack.empty();
+    auto IsInterproceduralReturn = [&](const Edge& e) {
+      if (!FilterReturns || e.Kind != EdgeKind::Return) return false;
+      const Node* Sink = Db.GetNode(e.To);
+      return Sink && Sink->Name.find("_return") == std::string::npos;
+    };
+
+    SourceLocation MatchedRetLoc;
+    int MatchedCallIdx = FilterReturns
+                             ? FindMatchingOutgoingCallStackIndex(
+                                   Db, SortedEdges, CallStack, MatchedRetLoc)
+                             : -1;
+
+    if (Depth >= kMaxDepth || RawDepth >= kMaxRawDepth) {
+      for (const auto& e : SortedEdges) {
+        if (IsInterproceduralReturn(e) &&
+            (MatchedCallIdx < 0 || e.Loc.File != MatchedRetLoc.File ||
+             e.Loc.Line != MatchedRetLoc.Line ||
+             e.Loc.Column != MatchedRetLoc.Column)) {
+          continue;
+        }
+        States[Idx].IsTruncated = true;
+        break;
+      }
+      continue;
+    }
+
+    const int NextDepth = IsElidableNode(N) ? Depth : (Depth + 1);
+    size_t OutExpanded = 0;
+    for (const auto& e : SortedEdges) {
+      const bool IsInterprocRet = IsInterproceduralReturn(e);
+      if (IsInterprocRet) {
+        if (MatchedCallIdx < 0 || e.Loc.File != MatchedRetLoc.File ||
+            e.Loc.Line != MatchedRetLoc.Line ||
+            e.Loc.Column != MatchedRetLoc.Column) {
+          continue;
         }
       }
-      SubtreeMinDepth = std::min(SubtreeMinDepth, ChildMinDepth);
+      const Node* Sink = Db.GetNode(e.To);
+      if (!Sink || IsBogusArtifactNode(Db, Sink)) continue;
+
+      if (++OutExpanded > kMaxOutPerNode) {
+        States[Idx].IsTruncated = true;
+        break;
+      }
+      if (IsAncestor(Idx, Sink->ID)) {
+        States[Idx].Links.push_back(OutLink{e.Kind, e.Loc, -1, Sink});
+        continue;
+      }
+
+      std::vector<SourceLocation> NextStack;
+      if (Sink->Kind == NodeKind::Field) {
+        // Storing into a field escapes the active call frame.
+      } else if (IsInterprocRet && MatchedCallIdx >= 0) {
+        NextStack.assign(CallStack.begin(), CallStack.begin() + MatchedCallIdx);
+      } else if (e.Kind == EdgeKind::ArgPass &&
+                 Sink->Kind == NodeKind::Parameter && e.Loc.IsValid()) {
+        if (CallStack.size() >= 32) {
+          NextStack.assign(CallStack.end() - 31, CallStack.end());
+        } else {
+          NextStack = CallStack;
+        }
+        NextStack.push_back(e.Loc);
+      } else {
+        NextStack = CallStack;
+      }
+
+      StateKey Key{Sink->ID, ComputeCallStackHash(NextStack)};
+      auto [it, Inserted] =
+          VisitedStates.emplace(Key, static_cast<int>(States.size()));
+      if (Inserted) {
+        if (States.size() >= kMaxStates) {
+          VisitedStates.erase(it);
+          States[Idx].IsTruncated = true;
+          break;
+        }
+        int ChildIdx = static_cast<int>(States.size());
+        States.push_back(OutgoingState{Sink,
+                                       std::move(NextStack),
+                                       NextDepth,
+                                       RawDepth + 1,
+                                       Idx,
+                                       false,
+                                       {}});
+        if (NextDepth == Depth) {
+          Queue.push_front(ChildIdx);
+        } else {
+          Queue.push_back(ChildIdx);
+        }
+        States[Idx].Links.push_back(OutLink{e.Kind, e.Loc, ChildIdx, nullptr});
+      } else {
+        States[Idx].Links.push_back(
+            OutLink{e.Kind, e.Loc, it->second, nullptr});
+      }
     }
   }
-  DeduplicateChildrenByNodeId(Db, Result->Children, N);
 
-  VisitedDepths.erase(N->ID);
-  Memo[N->ID] = Result;
-  MinReachedDepth = std::min(MinReachedDepth, SubtreeMinDepth);
-  return Result;
+  struct ElidedMemoEntry {
+    std::vector<std::shared_ptr<QueryResultNode>> Children;
+    bool IsTruncated = false;
+  };
+  std::unordered_map<int, std::shared_ptr<QueryResultNode>> BuiltNodes;
+  std::unordered_map<int, ElidedMemoEntry> BuiltElided;
+  std::unordered_set<Node::Id> ActivePath;
+
+  auto MakeBaseNode = [&](const Node* N, EdgeKind FlowKind,
+                          const SourceLocation& FlowLoc) {
+    auto Res = std::make_shared<QueryResultNode>();
+    Res->TargetNode = N;
+    Res->FlowKind = FlowKind;
+    Res->FlowLoc = FlowLoc;
+    Res->Range = GetIntrinsicRange(N);
+    Res->Taint = GetEffectiveIntrinsicTaint(Db, N, true);
+    Res->IsDead = IsDeadParameterNode(Db, N);
+    return Res;
+  };
+
+  auto AppendMaterialized =
+      [&](auto& self, int StateIdx, EdgeKind FlowKind,
+          const SourceLocation& FlowLoc, bool AllowElide,
+          std::vector<std::shared_ptr<QueryResultNode>>& OutChildren,
+          bool& OutTruncated) -> void {
+    const OutgoingState& S = States[StateIdx];
+    const Node* N = S.TargetNode;
+    if (ActivePath.find(N->ID) != ActivePath.end()) {
+      auto Cycle = MakeBaseNode(N, FlowKind, FlowLoc);
+      Cycle->IsCycle = true;
+      OutChildren.push_back(std::move(Cycle));
+      return;
+    }
+
+    if (AllowElide && IsElidableNode(N)) {
+      auto eit = BuiltElided.find(StateIdx);
+      if (eit != BuiltElided.end()) {
+        for (const auto& GrandChild : eit->second.Children) {
+          auto Cloned = std::make_shared<QueryResultNode>(*GrandChild);
+          if (Cloned->FlowKind == EdgeKind::Implicit &&
+              FlowKind != EdgeKind::Unknown) {
+            Cloned->FlowKind = FlowKind;
+            if (FlowLoc.IsValid()) Cloned->FlowLoc = FlowLoc;
+          }
+          OutChildren.push_back(std::move(Cloned));
+        }
+        if (eit->second.IsTruncated) OutTruncated = true;
+        return;
+      }
+
+      ActivePath.insert(N->ID);
+      ElidedMemoEntry Entry;
+      Entry.IsTruncated = S.IsTruncated;
+      for (const auto& Link : S.Links) {
+        if (Link.CycleNode) continue;
+        self(self, Link.ChildStateIdx, Link.Kind, Link.Loc, true,
+             Entry.Children, Entry.IsTruncated);
+      }
+      ActivePath.erase(N->ID);
+      DeduplicateChildrenByNodeId(Db, Entry.Children, N);
+      for (const auto& GrandChild : Entry.Children) {
+        auto Cloned = std::make_shared<QueryResultNode>(*GrandChild);
+        if (Cloned->FlowKind == EdgeKind::Implicit &&
+            FlowKind != EdgeKind::Unknown) {
+          Cloned->FlowKind = FlowKind;
+          if (FlowLoc.IsValid()) Cloned->FlowLoc = FlowLoc;
+        }
+        OutChildren.push_back(std::move(Cloned));
+      }
+      if (Entry.IsTruncated) OutTruncated = true;
+      BuiltElided[StateIdx] = std::move(Entry);
+      return;
+    }
+
+    auto bit = BuiltNodes.find(StateIdx);
+    if (bit != BuiltNodes.end()) {
+      auto Cached = MakeBaseNode(N, FlowKind, FlowLoc);
+      Cached->Children = bit->second->Children;
+      Cached->IsTruncated = bit->second->IsTruncated;
+      OutChildren.push_back(std::move(Cached));
+      return;
+    }
+
+    auto Res = MakeBaseNode(N, FlowKind, FlowLoc);
+    Res->IsTruncated = S.IsTruncated;
+    ActivePath.insert(N->ID);
+    for (const auto& Link : S.Links) {
+      if (Link.CycleNode) {
+        auto Cycle = MakeBaseNode(Link.CycleNode, Link.Kind, Link.Loc);
+        Cycle->IsCycle = true;
+        Res->Children.push_back(std::move(Cycle));
+        continue;
+      }
+      self(self, Link.ChildStateIdx, Link.Kind, Link.Loc, true, Res->Children,
+           Res->IsTruncated);
+    }
+    ActivePath.erase(N->ID);
+    DeduplicateChildrenByNodeId(Db, Res->Children, N);
+    BuiltNodes[StateIdx] = Res;
+    OutChildren.push_back(std::move(Res));
+  };
+
+  std::vector<std::shared_ptr<QueryResultNode>> Roots;
+  bool IgnoredTruncated = false;
+  AppendMaterialized(AppendMaterialized, 0, EdgeKind::Unknown, SourceLocation(),
+                     false, Roots, IgnoredTruncated);
+  return Roots.empty() ? nullptr : Roots[0];
 }
 
 bool QueryEngine::IsElidableNode(const Node* N) {
@@ -1745,26 +2417,57 @@ std::shared_ptr<QueryResultNode> QueryEngine::QueryFromLeaves(
   std::string RelFile = Translator.ToRelative(File);
   const Node* Target = Db.FindNodeByLocation(RelFile, Line, Col);
   if (!Target) return nullptr;
+  SourceLocation InitialFlowLoc = (Line > Target->Loc.Line)
+                                      ? SourceLocation{RelFile, Line, Col}
+                                      : SourceLocation();
+  return QueryFromLeavesImpl(CollectQueryTargetPeers(Db, Target),
+                             InitialFlowLoc);
+}
+
+std::shared_ptr<QueryResultNode> QueryEngine::QueryFromLeavesById(
+    Node::Id TargetId, const std::vector<SourceLocation>& InitialCallStack) {
+  const Node* Target = Db.GetNode(TargetId);
+  if (!Target) return nullptr;
+  return QueryFromLeavesImpl({Target}, SourceLocation(), InitialCallStack);
+}
+
+std::shared_ptr<QueryResultNode> QueryEngine::QueryFromLeavesImpl(
+    const std::vector<const Node*>& Targets,
+    const SourceLocation& InitialFlowLoc,
+    const std::vector<SourceLocation>& InitialCallStack) {
+  if (Targets.empty() || !Targets[0]) return nullptr;
+  const Node* PrimaryTarget = Targets[0];
+  std::unordered_set<Node::Id> TargetIds;
+  for (const Node* T : Targets) {
+    if (T) TargetIds.insert(T->ID);
+  }
+  auto IsTarget = [&](Node::Id Id) {
+    return TargetIds.find(Id) != TargetIds.end();
+  };
 
   std::cerr << "[QueryEngine] QueryFromLeaves: Found target node: "
-            << Target->ID << std::endl;
+            << PrimaryTarget->ID << " (" << Targets.size() << " peer(s))"
+            << std::endl;
 
   // Single linear backward traversal computes both the LeafNodes set AND
   // the exact BackwardReachable / ForwardAdj / BackwardSources sets.
   std::unordered_set<Node::Id> BackwardReachable;
   std::unordered_map<Node::Id, std::vector<Edge>> ForwardAdj;
   std::unordered_map<Node::Id, std::vector<Node::Id>> BackwardSources;
+  std::unordered_set<Node::Id> IncompleteRangeNodes;
+  std::unordered_map<Node::Id, std::vector<SourceLocation>> NodeCallStacks;
   std::unordered_map<Node::Id, bool> MemoizedValidUpstream;
   std::unordered_map<Node::Id, int> NodeVisitCount;
   std::unordered_map<Node::Id, int> BackwardVisitedDepths;
-  int RootMinReachedDepth = std::numeric_limits<int>::max();
   std::set<Node::Id> LeafNodes;
-  SourceLocation InitialFlowLoc = (Line > Target->Loc.Line)
-                                      ? SourceLocation{RelFile, Line, Col}
-                                      : SourceLocation();
-  FindLeafNodes(Target, InitialFlowLoc, BackwardReachable, ForwardAdj,
-                BackwardSources, MemoizedValidUpstream, NodeVisitCount,
-                BackwardVisitedDepths, 0, RootMinReachedDepth, LeafNodes);
+  for (const Node* T : Targets) {
+    if (!T) continue;
+    int RootMinReachedDepth = std::numeric_limits<int>::max();
+    FindLeafNodes(T, InitialFlowLoc, BackwardReachable, ForwardAdj,
+                  BackwardSources, IncompleteRangeNodes, NodeCallStacks,
+                  MemoizedValidUpstream, NodeVisitCount, BackwardVisitedDepths,
+                  0, RootMinReachedDepth, LeafNodes, InitialCallStack);
+  }
 
   std::cerr << "[QueryEngine] QueryFromLeaves: Found " << LeafNodes.size()
             << " allocation/source leaves across " << BackwardReachable.size()
@@ -1838,9 +2541,9 @@ std::shared_ptr<QueryResultNode> QueryEngine::QueryFromLeaves(
     int64_t TypeMax = TypeR.HasValue ? TypeR.Max : 2147483647LL;
     std::vector<Node::Id> IncBoundIds;
     std::vector<Node::Id> DecBoundIds;
-    GetSelfIncDecFlags(
-        Db, N, (Id == Target->ID) ? InitialFlowLoc : SourceLocation(),
-        HasSelfInc, HasSelfDec, TypeMax, TypeMin, &IncBoundIds, &DecBoundIds);
+    GetSelfIncDecFlags(Db, N, IsTarget(Id) ? InitialFlowLoc : SourceLocation(),
+                       HasSelfInc, HasSelfDec, TypeMax, TypeMin, &IncBoundIds,
+                       &DecBoundIds);
     for (Node::Id BoundId : IncBoundIds) {
       ValueRange BR = self(self, BoundId);
       if (BR.HasValue) {
@@ -1854,7 +2557,9 @@ std::shared_ptr<QueryResultNode> QueryEngine::QueryFromLeaves(
       }
     }
     ActiveRangeStack.erase(Id);
-    if (!Dead && !IsApiLeaf && HasSrcs) {
+    bool IsIncomplete = IsApiLeaf || IncompleteRangeNodes.find(Id) !=
+                                         IncompleteRangeNodes.end();
+    if (!Dead && !IsIncomplete && HasSrcs) {
       if (IsOpExpr) {
         Dead = AnySrcDead;
       } else {
@@ -1869,8 +2574,8 @@ std::shared_ptr<QueryResultNode> QueryEngine::QueryFromLeaves(
         (!IsOpExpr && !AllSrcDead && !ChosenLiveOpRanges.empty())
             ? ChosenLiveOpRanges
             : ChosenOpRanges;
-    ValueRange R = CombineNodeRangeFromOperandRanges(
-        N, EffectiveOpRanges, IsApiLeaf);
+    ValueRange R =
+        CombineNodeRangeFromOperandRanges(N, EffectiveOpRanges, IsIncomplete);
     if (R.HasValue && GetIntrinsicHeapTaint(N) != HeapTaint::InSandbox) {
       if (HasSelfInc || HasSelfDec) {
         int64_t lo = HasSelfDec ? std::min(R.Min, TypeMin) : R.Min;
@@ -1901,33 +2606,339 @@ std::shared_ptr<QueryResultNode> QueryEngine::QueryFromLeaves(
     ComputeSubgraphRange(ComputeSubgraphRange, Id);
   }
 
+  // Compute the least fixed point of nodes reachable without traversing any
+  // intrinsic HeapTaint::InSandbox node (or dead-only branches when a live
+  // incoming source exists on a merge node), then propagate intervals over
+  // BackwardSources dropping excluded (std::nullopt) paths.
+  std::unordered_map<Node::Id, std::vector<Node::Id>> ReverseDeps;
+  std::unordered_map<Node::Id, size_t> RemainingOpDeps;
+  std::unordered_map<Node::Id, bool> NodeHasLiveSrc;
+  std::unordered_set<Node::Id> UnsandboxedReachable;
+  std::vector<Node::Id> ReachQueue;
+  auto IsIntrinsicSandbox = [&](Node::Id Id, const Node* N) {
+    bool IsApiLeaf =
+        (LeafNodes.find(Id) != LeafNodes.end() && IsApiExposedNode(Db, N));
+    return GetEffectiveIntrinsicTaint(Db, N, IsApiLeaf) == HeapTaint::InSandbox;
+  };
+  for (Node::Id Id : BackwardReachable) {
+    const Node* N = Db.GetNode(Id);
+    if (!N || IsIntrinsicSandbox(Id, N)) continue;
+    bool IsLiteralOrConst = (N->Kind == NodeKind::Literal ||
+                             N->Type.rfind(" = ") != std::string::npos);
+    bool IsOpExpr =
+        (N->Kind == NodeKind::Expression && IsOperatorExprName(N->Name));
+    bool IsApiLeaf =
+        (LeafNodes.find(Id) != LeafNodes.end() && IsApiExposedNode(Db, N));
+    bool IsIncomplete = IsApiLeaf || IncompleteRangeNodes.find(Id) !=
+                                         IncompleteRangeNodes.end();
+    auto src_it = BackwardSources.find(Id);
+    bool HasSrcs = (src_it != BackwardSources.end() && !src_it->second.empty());
+    if (IsLiteralOrConst || !HasSrcs || (!IsOpExpr && IsIncomplete)) {
+      if (UnsandboxedReachable.insert(Id).second) {
+        ReachQueue.push_back(Id);
+      }
+      continue;
+    }
+    if (!IsOpExpr) {
+      bool HasLive = false;
+      for (Node::Id SrcId : src_it->second) {
+        if (!NodeDead[SrcId]) {
+          HasLive = true;
+          break;
+        }
+      }
+      NodeHasLiveSrc[Id] = HasLive;
+      std::unordered_set<Node::Id> SeenSrcs;
+      for (Node::Id SrcId : src_it->second) {
+        if (HasLive && NodeDead[SrcId]) continue;
+        if (SeenSrcs.insert(SrcId).second) {
+          ReverseDeps[SrcId].push_back(Id);
+        }
+      }
+    } else if (N->Name == "++" || N->Name == "--") {
+      Node::Id PrimarySrc = src_it->second.back();
+      RemainingOpDeps[Id] = 1;
+      ReverseDeps[PrimarySrc].push_back(Id);
+    } else {
+      std::unordered_set<Node::Id> SeenSrcs;
+      for (Node::Id SrcId : src_it->second) {
+        if (SeenSrcs.insert(SrcId).second) {
+          ReverseDeps[SrcId].push_back(Id);
+        }
+      }
+      RemainingOpDeps[Id] = SeenSrcs.size();
+    }
+  }
+  for (size_t qi = 0; qi < ReachQueue.size(); ++qi) {
+    Node::Id U = ReachQueue[qi];
+    auto dep_it = ReverseDeps.find(U);
+    if (dep_it == ReverseDeps.end()) continue;
+    for (Node::Id V : dep_it->second) {
+      if (UnsandboxedReachable.find(V) != UnsandboxedReachable.end()) continue;
+      auto rem_it = RemainingOpDeps.find(V);
+      if (rem_it != RemainingOpDeps.end()) {
+        if (--rem_it->second != 0) continue;
+      }
+      UnsandboxedReachable.insert(V);
+      ReachQueue.push_back(V);
+    }
+  }
+
+  std::unordered_map<Node::Id, std::optional<ValueRange>> UnsandboxedNodeRanges;
+  std::unordered_set<Node::Id> ActiveUnsbxStack;
+  auto ComputeSubgraphUnsandboxedRange =
+      [&](auto& self, Node::Id Id) -> std::optional<ValueRange> {
+    auto it = UnsandboxedNodeRanges.find(Id);
+    if (it != UnsandboxedNodeRanges.end()) return it->second;
+    if (UnsandboxedReachable.find(Id) == UnsandboxedReachable.end()) {
+      UnsandboxedNodeRanges[Id] = std::nullopt;
+      return std::nullopt;
+    }
+    const Node* N = Db.GetNode(Id);
+    if (!N) return std::nullopt;
+    ValueRange TypeR = GetIntrinsicRange(N);
+    if (N->Kind == NodeKind::Literal ||
+        N->Type.rfind(" = ") != std::string::npos) {
+      UnsandboxedNodeRanges[Id] = TypeR;
+      return TypeR;
+    }
+    bool HasSelfInc = false;
+    bool HasSelfDec = false;
+    int64_t TypeMin = TypeR.HasValue ? TypeR.Min : -2147483648LL;
+    int64_t TypeMax = TypeR.HasValue ? TypeR.Max : 2147483647LL;
+    std::vector<Node::Id> IncBoundIds;
+    std::vector<Node::Id> DecBoundIds;
+    GetSelfIncDecFlags(Db, N, IsTarget(Id) ? InitialFlowLoc : SourceLocation(),
+                       HasSelfInc, HasSelfDec, TypeMax, TypeMin, &IncBoundIds,
+                       &DecBoundIds);
+    if (NodeTaints[Id] != HeapTaint::InSandbox && !HasSelfInc && !HasSelfDec) {
+      UnsandboxedNodeRanges[Id] = NodeRanges[Id];
+      return NodeRanges[Id];
+    }
+    if (ActiveUnsbxStack.find(Id) != ActiveUnsbxStack.end()) {
+      return std::nullopt;
+    }
+    ActiveUnsbxStack.insert(Id);
+    bool IsOpExpr =
+        (N->Kind == NodeKind::Expression && IsOperatorExprName(N->Name));
+    bool IsIncDecOp = IsOpExpr && (N->Name == "++" || N->Name == "--");
+    bool HasLiveSrc = NodeHasLiveSrc[Id];
+    std::vector<ValueRange> OpRanges;
+    std::vector<ValueRange> BaseOpRanges;
+    std::vector<Node::Id> SelfIncDecSrcIds;
+    bool MissingRequiredOperand = false;
+    auto src_it = BackwardSources.find(Id);
+    if (src_it != BackwardSources.end() && !src_it->second.empty()) {
+      size_t NumSrcs = src_it->second.size();
+      for (size_t i = 0; i < NumSrcs; ++i) {
+        Node::Id SrcId = src_it->second[i];
+        if (!IsOpExpr && HasLiveSrc && NodeDead[SrcId]) continue;
+        bool IsSelfIncDec = !IsOpExpr && IsSelfIncDecSource(Db, Id, SrcId);
+        if (IsSelfIncDec) {
+          SelfIncDecSrcIds.push_back(SrcId);
+        }
+        std::optional<ValueRange> SR = self(self, SrcId);
+        if (!SR.has_value()) {
+          if (IsIncDecOp) {
+            if (i + 1 == NumSrcs) MissingRequiredOperand = true;
+            OpRanges.push_back(ValueRange::Unknown());
+          } else if (IsOpExpr) {
+            MissingRequiredOperand = true;
+          }
+          continue;
+        }
+        OpRanges.push_back(*SR);
+        if (!IsSelfIncDec) {
+          BaseOpRanges.push_back(*SR);
+        }
+      }
+    }
+    bool ApplySelfInc = HasSelfInc;
+    if (!IncBoundIds.empty()) {
+      ApplySelfInc = false;
+      for (Node::Id BoundId : IncBoundIds) {
+        std::optional<ValueRange> BR = self(self, BoundId);
+        if (BR.has_value()) {
+          ApplySelfInc = true;
+          if (BR->HasValue) TypeMax = BR->Max;
+        }
+      }
+    }
+    bool ApplySelfDec = HasSelfDec;
+    if (!DecBoundIds.empty()) {
+      ApplySelfDec = false;
+      for (Node::Id BoundId : DecBoundIds) {
+        std::optional<ValueRange> BR = self(self, BoundId);
+        if (BR.has_value()) {
+          ApplySelfDec = true;
+          if (BR->HasValue) TypeMin = BR->Min;
+        }
+      }
+    }
+    ActiveUnsbxStack.erase(Id);
+    bool IsApiLeaf =
+        (LeafNodes.find(Id) != LeafNodes.end() && IsApiExposedNode(Db, N));
+    bool IsIncomplete = IsApiLeaf || IncompleteRangeNodes.find(Id) !=
+                                         IncompleteRangeNodes.end();
+    bool HasSrcs = (src_it != BackwardSources.end() && !src_it->second.empty());
+    if (MissingRequiredOperand ||
+        (!IsOpExpr && HasSrcs && OpRanges.empty() && !IsIncomplete)) {
+      UnsandboxedNodeRanges[Id] = std::nullopt;
+      return std::nullopt;
+    }
+    const std::vector<ValueRange>& EffectiveOpRanges =
+        (!BaseOpRanges.empty()) ? BaseOpRanges : OpRanges;
+    ValueRange R =
+        CombineNodeRangeFromOperandRanges(N, EffectiveOpRanges, IsIncomplete);
+    if (R.HasValue && (ApplySelfInc || ApplySelfDec)) {
+      int64_t lo = ApplySelfDec ? std::min(R.Min, TypeMin) : R.Min;
+      int64_t hi = ApplySelfInc ? std::max(R.Max, TypeMax) : R.Max;
+      R = ClampRangeToType(ValueRange::Interval(lo, hi), TypeR);
+    }
+    UnsandboxedNodeRanges[Id] = R;
+    for (Node::Id SelfSrcId : SelfIncDecSrcIds) {
+      const Node* SelfSrc = Db.GetNode(SelfSrcId);
+      if (!SelfSrc || !R.HasValue) continue;
+      ValueRange SelfTypeR = GetIntrinsicRange(SelfSrc);
+      if (SelfSrc->Name == "++") {
+        UnsandboxedNodeRanges[SelfSrcId] = ClampRangeToType(
+            ValueRange::Interval(std::min(SatAdd(R.Min, 1), R.Max), R.Max),
+            SelfTypeR);
+      } else if (SelfSrc->Name == "--") {
+        UnsandboxedNodeRanges[SelfSrcId] = ClampRangeToType(
+            ValueRange::Interval(R.Min, std::max(SatSub(R.Max, 1), R.Min)),
+            SelfTypeR);
+      }
+    }
+    return R;
+  };
+  for (Node::Id Id : ReachQueue) {
+    ComputeSubgraphUnsandboxedRange(ComputeSubgraphUnsandboxedRange, Id);
+  }
+  // Retry once for any reachable node that temporarily observed nullopt on an
+  // active cycle back-edge before its cycle entry resolved.
+  std::vector<Node::Id> PendingCycleNodes;
+  for (Node::Id Id : ReachQueue) {
+    auto it = UnsandboxedNodeRanges.find(Id);
+    if (it != UnsandboxedNodeRanges.end() && !it->second.has_value()) {
+      PendingCycleNodes.push_back(Id);
+    }
+  }
+  for (Node::Id Id : PendingCycleNodes) {
+    UnsandboxedNodeRanges.erase(Id);
+  }
+  for (Node::Id Id : PendingCycleNodes) {
+    if (!ComputeSubgraphUnsandboxedRange(ComputeSubgraphUnsandboxedRange, Id)
+             .has_value()) {
+      UnsandboxedNodeRanges[Id] = NodeRanges[Id];
+    }
+  }
+
   auto Result = std::make_shared<QueryResultNode>();
   auto VirtualTarget = std::make_shared<Node>();
   VirtualTarget->ID = 0;
   VirtualTarget->Kind = NodeKind::Variable;
-  VirtualTarget->Name = "[Flipped] Flow from Leaves to: " + Target->Name;
-  VirtualTarget->Type = Target->Type;
-  VirtualTarget->Loc = Target->Loc;
+  VirtualTarget->Name = "[Flipped] Flow from Leaves to: " + PrimaryTarget->Name;
+  VirtualTarget->Type = PrimaryTarget->Type;
+  VirtualTarget->Loc = PrimaryTarget->Loc;
 
   Result->OwnedTargetNode = VirtualTarget;
   Result->TargetNode = VirtualTarget.get();
   Result->FlowKind = EdgeKind::Unknown;
   Result->FlowLoc = SourceLocation();
-  Result->Range = ComputeSubgraphRange(ComputeSubgraphRange, Target->ID);
-  Result->Taint = NodeTaints[Target->ID];
-  Result->IsDead = NodeDead[Target->ID];
+  std::vector<ValueRange> TargetRanges;
+  std::vector<ValueRange> LiveTargetRanges;
+  HeapTaint CombinedTaint = HeapTaint::None;
+  bool AllTargetsDead = true;
+  for (const Node* T : Targets) {
+    if (!T) continue;
+    ValueRange TR = ComputeSubgraphRange(ComputeSubgraphRange, T->ID);
+    TargetRanges.push_back(TR);
+    CombinedTaint = CombineHeapTaint(CombinedTaint, NodeTaints[T->ID]);
+    if (!NodeDead[T->ID]) {
+      AllTargetsDead = false;
+      LiveTargetRanges.push_back(TR);
+    }
+  }
+  auto UnionTargetRanges = [&](const std::vector<ValueRange>& Ranges) {
+    if (Ranges.size() == 1) return Ranges[0];
+    ValueRange TypeR = GetIntrinsicRange(PrimaryTarget);
+    int64_t Lo = std::numeric_limits<int64_t>::max();
+    int64_t Hi = std::numeric_limits<int64_t>::min();
+    for (const auto& R : Ranges) {
+      if (!R.HasValue) return TypeR;
+      Lo = std::min(Lo, R.Min);
+      Hi = std::max(Hi, R.Max);
+    }
+    return (Lo <= Hi) ? ClampRangeToType(ValueRange::Interval(Lo, Hi), TypeR)
+                      : TypeR;
+  };
+  Result->Range = UnionTargetRanges(!LiveTargetRanges.empty() ? LiveTargetRanges
+                                                              : TargetRanges);
+  std::vector<ValueRange> UnsbxTargetRanges;
+  for (const Node* T : Targets) {
+    if (!T) continue;
+    if (!AllTargetsDead && NodeDead[T->ID]) continue;
+    auto uit = UnsandboxedNodeRanges.find(T->ID);
+    if (uit != UnsandboxedNodeRanges.end() && uit->second.has_value()) {
+      UnsbxTargetRanges.push_back(*uit->second);
+    }
+  }
+  if (!UnsbxTargetRanges.empty()) {
+    Result->UnsandboxedRange = UnionTargetRanges(UnsbxTargetRanges);
+  }
+  Result->Taint = CombinedTaint;
+  Result->IsDead = AllTargetsDead;
+
+  // Stop displayed leaf roots at arithmetic, bitwise, and comparison operators
+  // (unless the operator itself is the queried target), keeping their upstream
+  // operand subgraphs strictly for computing NodeRanges, NodeTaints, and
+  // NodeDead above.
+  std::unordered_set<Node::Id> DisplayReachable;
+  std::unordered_set<Node::Id> OperatorRoots;
+  std::vector<Node::Id> DisplayQueue;
+  for (const Node* T : Targets) {
+    if (T && DisplayReachable.insert(T->ID).second) {
+      DisplayQueue.push_back(T->ID);
+    }
+  }
+  while (!DisplayQueue.empty()) {
+    Node::Id CurId = DisplayQueue.back();
+    DisplayQueue.pop_back();
+    const Node* CurNode = Db.GetNode(CurId);
+    if (!IsTarget(CurId) && IsOperatorLeafNode(CurNode)) {
+      OperatorRoots.insert(CurId);
+      continue;
+    }
+    auto src_it = BackwardSources.find(CurId);
+    if (src_it == BackwardSources.end()) continue;
+    for (Node::Id SrcId : src_it->second) {
+      if (DisplayReachable.insert(SrcId).second) {
+        DisplayQueue.push_back(SrcId);
+      }
+    }
+  }
+  std::set<Node::Id> DisplayLeaves;
+  for (Node::Id LeafId : LeafNodes) {
+    if (DisplayReachable.find(LeafId) != DisplayReachable.end()) {
+      DisplayLeaves.insert(LeafId);
+    }
+  }
+  for (Node::Id OpId : OperatorRoots) {
+    DisplayLeaves.insert(OpId);
+  }
 
   std::unordered_map<Node::Id, std::shared_ptr<QueryResultNode>> Memo;
-  for (Node::Id LeafId : LeafNodes) {
+  for (Node::Id LeafId : DisplayLeaves) {
     const Node* LeafNode = Db.GetNode(LeafId);
     if (LeafNode) {
       std::unordered_map<Node::Id, int> ForwardVisitedDepths;
       int MinReachedDepth = std::numeric_limits<int>::max();
-      TraverseOutgoingPruned(LeafNode, Target, EdgeKind::Unknown,
+      TraverseOutgoingPruned(LeafNode, TargetIds, EdgeKind::Unknown,
                              SourceLocation(), ForwardVisitedDepths, 0,
-                             MinReachedDepth, BackwardReachable, ForwardAdj,
-                             NodeRanges, NodeTaints, NodeDead, LeafNodes, Memo,
-                             Result->Children);
+                             MinReachedDepth, DisplayReachable, ForwardAdj,
+                             NodeRanges, UnsandboxedNodeRanges, NodeTaints,
+                             NodeDead, DisplayLeaves, Memo, Result->Children);
     }
   }
   DeduplicateChildrenByNodeId(Db, Result->Children);
@@ -1939,21 +2950,27 @@ std::shared_ptr<QueryResultNode> QueryEngine::QueryFromLeaves(
     if (!LeafChild || !LeafChild->TargetNode) continue;
     const Node* LeafNode = LeafChild->TargetNode;
     Node::Id LeafId = LeafNode->ID;
+    bool IsOperatorRoot = (OperatorRoots.find(LeafId) != OperatorRoots.end());
 
     std::unordered_set<Node::Id> ReachableFromLeaf;
     std::vector<Node::Id> Queue;
     ReachableFromLeaf.insert(LeafId);
     Queue.push_back(LeafId);
-    HeapTaint PathTaint = GetEffectiveIntrinsicTaint(Db, LeafNode, true);
+    HeapTaint PathTaint = IsOperatorRoot
+                              ? NodeTaints[LeafId]
+                              : GetEffectiveIntrinsicTaint(Db, LeafNode, true);
     while (!Queue.empty()) {
       Node::Id CurrId = Queue.back();
       Queue.pop_back();
       auto adj_it = ForwardAdj.find(CurrId);
       if (adj_it == ForwardAdj.end()) continue;
       for (const auto& E : adj_it->second) {
-        if (BackwardReachable.find(E.To) == BackwardReachable.end()) continue;
+        if (DisplayReachable.find(E.To) == DisplayReachable.end() ||
+            OperatorRoots.find(E.To) != OperatorRoots.end()) {
+          continue;
+        }
         if (ReachableFromLeaf.insert(E.To).second) {
-          if (E.To != Target->ID) {
+          if (!IsTarget(E.To)) {
             const Node* NextNode = Db.GetNode(E.To);
             if (NextNode) {
               PathTaint =
@@ -1965,7 +2982,7 @@ std::shared_ptr<QueryResultNode> QueryEngine::QueryFromLeaves(
       }
     }
 
-    bool ReachesUnclobbered = (LeafId == Target->ID);
+    bool ReachesUnclobbered = IsTarget(LeafId);
     if (!ReachesUnclobbered) {
       std::unordered_set<Node::Id> UnclobberedVisited;
       std::vector<Node::Id> UQueue;
@@ -1974,7 +2991,7 @@ std::shared_ptr<QueryResultNode> QueryEngine::QueryFromLeaves(
       while (!UQueue.empty()) {
         Node::Id CurrId = UQueue.back();
         UQueue.pop_back();
-        if (CurrId == Target->ID) {
+        if (IsTarget(CurrId)) {
           ReachesUnclobbered = true;
           break;
         }
@@ -1982,7 +2999,7 @@ std::shared_ptr<QueryResultNode> QueryEngine::QueryFromLeaves(
         if (adj_it == ForwardAdj.end()) continue;
         for (const auto& E : adj_it->second) {
           if (ReachableFromLeaf.find(E.To) == ReachableFromLeaf.end()) continue;
-          if (E.To != Target->ID) {
+          if (!IsTarget(E.To)) {
             const Node* NextNode = Db.GetNode(E.To);
             if (NextNode &&
                 GetIntrinsicHeapTaint(NextNode) == HeapTaint::InSandbox) {
@@ -1996,7 +3013,7 @@ std::shared_ptr<QueryResultNode> QueryEngine::QueryFromLeaves(
       }
     }
 
-    bool ReachesLive = !NodeDead[LeafId] && (LeafId == Target->ID);
+    bool ReachesLive = !NodeDead[LeafId] && IsTarget(LeafId);
     if (!NodeDead[LeafId] && !ReachesLive) {
       std::unordered_set<Node::Id> LiveVisited;
       std::vector<Node::Id> LQueue;
@@ -2005,7 +3022,7 @@ std::shared_ptr<QueryResultNode> QueryEngine::QueryFromLeaves(
       while (!LQueue.empty()) {
         Node::Id CurrId = LQueue.back();
         LQueue.pop_back();
-        if (CurrId == Target->ID) {
+        if (IsTarget(CurrId)) {
           ReachesLive = true;
           break;
         }
@@ -2013,7 +3030,7 @@ std::shared_ptr<QueryResultNode> QueryEngine::QueryFromLeaves(
         if (adj_it == ForwardAdj.end()) continue;
         for (const auto& E : adj_it->second) {
           if (ReachableFromLeaf.find(E.To) == ReachableFromLeaf.end()) continue;
-          if (E.To != Target->ID && NodeDead[E.To]) {
+          if (!IsTarget(E.To) && NodeDead[E.To]) {
             continue;
           }
           if (LiveVisited.insert(E.To).second) {
@@ -2037,7 +3054,18 @@ std::shared_ptr<QueryResultNode> QueryEngine::QueryFromLeaves(
       const Node* N = Db.GetNode(Id);
       if (!N) return ValueRange::Unknown();
       ValueRange TypeR = GetIntrinsicRange(N);
-      if (Id == LeafId || N->Kind == NodeKind::Literal ||
+      if (!TypeR.HasValue && IsNonNumericObjectType(N->Type)) {
+        LeafRanges[Id] = ValueRange::Unknown();
+        return ValueRange::Unknown();
+      }
+      if (Id == LeafId) {
+        auto rit = NodeRanges.find(Id);
+        ValueRange LeafR =
+            (IsOperatorRoot && rit != NodeRanges.end()) ? rit->second : TypeR;
+        LeafRanges[Id] = LeafR;
+        return LeafR;
+      }
+      if (N->Kind == NodeKind::Literal ||
           N->Type.rfind(" = ") != std::string::npos) {
         LeafRanges[Id] = TypeR;
         return TypeR;
@@ -2058,14 +3086,41 @@ std::shared_ptr<QueryResultNode> QueryEngine::QueryFromLeaves(
           (N->Kind == NodeKind::Expression && IsBinaryOpName(N->Name));
       bool IsUnOp = (N->Kind == NodeKind::Expression && IsUnaryOpName(N->Name));
       if (IsUnOp && !UnwrappedSrcs.empty()) {
+        Node::Id ChosenSrc = 0;
         for (Node::Id SrcId : UnwrappedSrcs) {
-          if (ReachableFromLeaf.find(SrcId) != ReachableFromLeaf.end()) {
-            R = EvalUnaryOp(N->Name, self(self, SrcId), TypeR);
+          if (ReachableFromLeaf.find(SrcId) == ReachableFromLeaf.end()) {
+            continue;
+          }
+          if (ChosenSrc == 0) ChosenSrc = SrcId;
+          if (ActiveLeafStack.find(SrcId) == ActiveLeafStack.end()) {
+            ChosenSrc = SrcId;
             break;
           }
         }
-      } else if (IsBinOp && !UnwrappedSrcs.empty()) {
-        if (UnwrappedSrcs.size() == 1 && N->Name != "-") {
+        if (ChosenSrc != 0) {
+          ValueRange SrcR = self(self, ChosenSrc);
+          if ((N->Name == "++" || N->Name == "--") &&
+              IsLoopBoundEdgeForIncDec(Db, N->ID, ChosenSrc)) {
+            // Loop-bound ArgPass edges encode the loop limit rather than the
+            // pre-step counter value; honor any recorded inclusive constant
+            // bound instead of shifting the limit by +/-1.
+            int64_t LoopBound = 0;
+            if (SrcR.HasValue && GetIntrinsicLoopBound(N, LoopBound)) {
+              SrcR = (N->Name == "++")
+                         ? ValueRange::Interval(std::min(SrcR.Min, LoopBound),
+                                                std::min(SrcR.Max, LoopBound))
+                         : ValueRange::Interval(std::max(SrcR.Min, LoopBound),
+                                                std::max(SrcR.Max, LoopBound));
+            }
+            R = ClampRangeToType(SrcR, TypeR);
+          } else {
+            R = EvalUnaryOp(N->Name, SrcR, TypeR);
+          }
+        }
+      } else if (IsBinOp && !UnwrappedSrcs.empty() &&
+                 IncompleteRangeNodes.find(Id) == IncompleteRangeNodes.end()) {
+        if (UnwrappedSrcs.size() == 1 && N->Name != "-" &&
+            !IsComparisonOpName(N->Name) && !IsLogicalOpName(N->Name)) {
           Node::Id S0 = UnwrappedSrcs[0];
           ValueRange R0 =
               (ReachableFromLeaf.find(S0) != ReachableFromLeaf.end())
@@ -2133,9 +3188,8 @@ std::shared_ptr<QueryResultNode> QueryEngine::QueryFromLeaves(
         std::vector<Node::Id> IncBoundIds;
         std::vector<Node::Id> DecBoundIds;
         GetSelfIncDecFlags(
-            Db, N, (Id == Target->ID) ? InitialFlowLoc : SourceLocation(),
-            HasSelfInc, HasSelfDec, TypeMax, TypeMin, &IncBoundIds,
-            &DecBoundIds);
+            Db, N, IsTarget(Id) ? InitialFlowLoc : SourceLocation(), HasSelfInc,
+            HasSelfDec, TypeMax, TypeMin, &IncBoundIds, &DecBoundIds);
         for (Node::Id BoundId : IncBoundIds) {
           auto bit = NodeRanges.find(BoundId);
           if (bit != NodeRanges.end() && bit->second.HasValue) {
@@ -2159,8 +3213,86 @@ std::shared_ptr<QueryResultNode> QueryEngine::QueryFromLeaves(
       LeafRanges[Id] = R;
       return R;
     };
-    LeafChild->ContributedRange =
-        ComputeLeafNodeRange(ComputeLeafNodeRange, Target->ID);
+    std::vector<ValueRange> ReachedTargetRanges;
+    for (const Node* T : Targets) {
+      if (T && ReachableFromLeaf.find(T->ID) != ReachableFromLeaf.end()) {
+        ReachedTargetRanges.push_back(
+            ComputeLeafNodeRange(ComputeLeafNodeRange, T->ID));
+      }
+    }
+    LeafChild->ContributedRange = UnionTargetRanges(ReachedTargetRanges);
+    if (IsOperatorRoot) {
+      std::vector<Node::Id> OperandIds;
+      auto src_it = BackwardSources.find(LeafId);
+      if (src_it != BackwardSources.end()) {
+        OperandIds = src_it->second;
+      }
+      if (IsBinaryOpName(LeafNode->Name) &&
+          IncompleteRangeNodes.find(LeafId) != IncompleteRangeNodes.end()) {
+        std::vector<Edge> RawInEdges = Db.GetIncomingEdges(LeafId);
+        SortBinaryOpEdgesBySourceLoc(LeafNode, RawInEdges);
+        std::vector<Node::Id> FullIds;
+        for (const auto& e : RawInEdges) {
+          if (e.From == 0 || e.From == LeafId) continue;
+          if (std::find(FullIds.begin(), FullIds.end(), e.From) ==
+              FullIds.end()) {
+            FullIds.push_back(e.From);
+          }
+        }
+        if (FullIds.size() > OperandIds.size()) {
+          OperandIds = std::move(FullIds);
+        }
+      }
+      auto LookupOperandRange = [&](Node::Id OpId, const Node* OpNode) {
+        auto rit = NodeRanges.find(OpId);
+        return (rit != NodeRanges.end()) ? rit->second
+                                         : GetIntrinsicRange(OpNode);
+      };
+      if (!OperandIds.empty()) {
+        for (Node::Id OpId : OperandIds) {
+          const Node* OpNode = Db.GetNode(OpId);
+          if (!OpNode) continue;
+          auto tit = NodeTaints.find(OpId);
+          auto sit = NodeCallStacks.find(OpId);
+          LeafChild->Operands.push_back(OperandInfo{
+              OpNode,
+              LookupOperandRange(OpId, OpNode),
+              (tit != NodeTaints.end()) ? tit->second : HeapTaint::None,
+              (sit != NodeCallStacks.end()) ? sit->second
+                                            : std::vector<SourceLocation>{},
+          });
+        }
+        auto FormatOperand = [&](Node::Id OpId) {
+          const Node* OpNode = Db.GetNode(OpId);
+          std::string Label = OpNode ? OpNode->Name : "?";
+          ValueRange OpR = LookupOperandRange(OpId, OpNode);
+          if (OpR.HasValue && !(OpNode && OpNode->Kind == NodeKind::Literal)) {
+            Label += " " + OpR.ToDisplayString();
+          }
+          return Label;
+        };
+        std::string Formatted;
+        if (OperandIds.size() == 2 && IsBinaryOpName(LeafNode->Name)) {
+          std::string Lhs = FormatOperand(OperandIds[0]);
+          std::string Rhs = FormatOperand(OperandIds[1]);
+          if (LeafNode->Name == "min()" || LeafNode->Name == "max()") {
+            Formatted =
+                LeafNode->Name.substr(0, 3) + "(" + Lhs + ", " + Rhs + ")";
+          } else {
+            Formatted = Lhs + " " + LeafNode->Name + " " + Rhs;
+          }
+        } else if (OperandIds.size() == 1 &&
+                   (LeafNode->Name == "-" || LeafNode->Name == "~")) {
+          Formatted = LeafNode->Name + FormatOperand(OperandIds[0]);
+        }
+        if (!Formatted.empty()) {
+          auto Labeled = std::make_shared<Node>(*LeafNode);
+          Labeled->Name = std::move(Formatted);
+          LeafChild->OwnedTargetNode = Labeled;
+          LeafChild->TargetNode = Labeled.get();
+        }
+      }
+    }
   }
 
   return Result;
@@ -2171,6 +3303,8 @@ bool QueryEngine::FindLeafNodes(
     std::unordered_set<Node::Id>& BackwardReachable,
     std::unordered_map<Node::Id, std::vector<Edge>>& ForwardAdj,
     std::unordered_map<Node::Id, std::vector<Node::Id>>& BackwardSources,
+    std::unordered_set<Node::Id>& IncompleteRangeNodes,
+    std::unordered_map<Node::Id, std::vector<SourceLocation>>& NodeCallStacks,
     std::unordered_map<Node::Id, bool>& MemoizedValidUpstream,
     std::unordered_map<Node::Id, int>& NodeVisitCount,
     std::unordered_map<Node::Id, int>& VisitedDepths, int Depth,
@@ -2187,6 +3321,23 @@ bool QueryEngine::FindLeafNodes(
   if (visit_it != VisitedDepths.end()) {
     MinReachedDepth = std::min(MinReachedDepth, visit_it->second);
     return false;
+  }
+
+  // Keep the longest shared enclosing call-stack prefix across visits of this
+  // node so lazy operand expansion preserves caller context without narrowing
+  // away sibling call paths merged into the same node.
+  auto [stack_it, inserted] = NodeCallStacks.emplace(Current->ID, CallStack);
+  if (!inserted) {
+    auto& Existing = stack_it->second;
+    size_t CommonLen = 0;
+    size_t MaxLen = std::min(Existing.size(), CallStack.size());
+    while (CommonLen < MaxLen &&
+           Existing[CommonLen].File == CallStack[CommonLen].File &&
+           Existing[CommonLen].Line == CallStack[CommonLen].Line &&
+           Existing[CommonLen].Column == CallStack[CommonLen].Column) {
+      ++CommonLen;
+    }
+    Existing.resize(CommonLen);
   }
 
   bool NeedsSameFileLineCheck =
@@ -2213,7 +3364,8 @@ bool QueryEngine::FindLeafNodes(
     return false;
   }
 
-  const auto& InEdges = Db.GetIncomingEdges(Current->ID);
+  std::vector<Edge> InEdges = Db.GetIncomingEdges(Current->ID);
+  SortBinaryOpEdgesBySourceLoc(Current, InEdges);
 
   if (!InEdges.empty() &&
       (Depth >= 45 || VisitedDepths.size() >= 60 ||
@@ -2284,19 +3436,7 @@ bool QueryEngine::FindLeafNodes(
   };
 
   auto IsDeadExprNode = [&](const Node* N) {
-    if (IsBogusArtifactNode(Db, N)) return true;
-    if (N->Kind != NodeKind::Expression) return false;
-    if (N->Name == "call()") return true;
-    if (N->Name == "expr" && !IsValidAllocationExprLeaf(Db, N)) {
-      return true;
-    }
-    return false;
-  };
-
-  auto IsDeadExprSource = [&](const Node* Source) {
-    if (IsBogusArtifactNode(Db, Source)) return true;
-    if (!IsDeadExprNode(Source)) return false;
-    return Db.GetIncomingEdges(Source->ID).empty();
+    return IsBogusArtifactNode(Db, N) || IsOpaqueExpressionArtifact(Db, N);
   };
 
   SourceLocation MatchedArgLoc;
@@ -2316,23 +3456,7 @@ bool QueryEngine::FindLeafNodes(
         e.Loc.File == FlowLoc.File && e.Loc.Line > FlowLoc.Line) {
       return false;
     }
-    if (Source->Kind != NodeKind::Literal) {
-      if ((MemoizedValidUpstream.size() >= 6000 || NodeVisitCount.size() >= 6000) &&
-          InEdges.size() > 2 && !IsOperatorExprName(Current->Name)) {
-        return false;
-      }
-      if (MatchedCallIdx < 0 && e.Kind != EdgeKind::Implicit) {
-        if (InEdges.size() > 32 && e.Loc.File != Current->Loc.File &&
-            (!FlowLoc.IsValid() || e.Loc.File != FlowLoc.File) &&
-            UnmatchedExpanded >= 24) {
-          return false;
-        }
-        if (++UnmatchedExpanded > 48) {
-          return false;
-        }
-      }
-    }
-    if (IsDeadExprSource(Source)) return false;
+    if (IsBogusArtifactNode(Db, Source)) return false;
     NextStackPtr = &CallStack;
     if (MatchedCallIdx >= 0) {
       if (e.Kind == EdgeKind::ArgPass) {
@@ -2351,9 +3475,35 @@ bool QueryEngine::FindLeafNodes(
       } else {
         return false;
       }
-    } else if (e.Kind == EdgeKind::Return &&
-               Current->Name.find("_return") == std::string::npos &&
-               Source->Name.find("_return") != std::string::npos) {
+    }
+    if (IsOpaqueExpressionArtifact(Db, Source) &&
+        Db.GetIncomingEdges(Source->ID).empty()) {
+      IncompleteRangeNodes.insert(Current->ID);
+      return false;
+    }
+    if (Source->Kind != NodeKind::Literal) {
+      if ((MemoizedValidUpstream.size() >= 6000 ||
+           NodeVisitCount.size() >= 6000) &&
+          InEdges.size() > 2 && !IsOperatorExprName(Current->Name)) {
+        IncompleteRangeNodes.insert(Current->ID);
+        return false;
+      }
+      if (MatchedCallIdx < 0 && e.Kind != EdgeKind::Implicit) {
+        if (InEdges.size() > 32 && e.Loc.File != Current->Loc.File &&
+            (!FlowLoc.IsValid() || e.Loc.File != FlowLoc.File) &&
+            UnmatchedExpanded >= 24) {
+          IncompleteRangeNodes.insert(Current->ID);
+          return false;
+        }
+        if (++UnmatchedExpanded > 48) {
+          IncompleteRangeNodes.insert(Current->ID);
+          return false;
+        }
+      }
+    }
+    if (MatchedCallIdx < 0 && e.Kind == EdgeKind::Return &&
+        Current->Name.find("_return") == std::string::npos &&
+        Source->Name.find("_return") != std::string::npos) {
       SourceLocation CallSiteLoc = e.Loc.IsValid() ? e.Loc : Current->Loc;
       if (CallSiteLoc.IsValid()) {
         if (CallStack.size() >= 32) {
@@ -2383,11 +3533,16 @@ bool QueryEngine::FindLeafNodes(
         }
         int ChildMinDepth = std::numeric_limits<int>::max();
         if (FindLeafNodes(Source, e.Loc, BackwardReachable, ForwardAdj,
-                          BackwardSources, MemoizedValidUpstream,
-                          NodeVisitCount, VisitedDepths, Depth, ChildMinDepth,
-                          LeafNodes, *NextStackPtr)) {
+                          BackwardSources, IncompleteRangeNodes, NodeCallStacks,
+                          MemoizedValidUpstream, NodeVisitCount, VisitedDepths,
+                          Depth, ChildMinDepth, LeafNodes, *NextStackPtr)) {
           AddForwardEdge(Source->ID, Current->ID, e.Kind, e.Loc);
           ReachedValidSource = true;
+        } else if ((IsOpaqueExpressionArtifact(Db, Source) ||
+                    IncompleteRangeNodes.find(Source->ID) !=
+                        IncompleteRangeNodes.end()) &&
+                   ChildMinDepth >= Depth) {
+          IncompleteRangeNodes.insert(Current->ID);
         }
         SubtreeMinDepth = std::min(SubtreeMinDepth, ChildMinDepth);
       }
@@ -2414,6 +3569,9 @@ bool QueryEngine::FindLeafNodes(
   VisitedDepths[Current->ID] = Depth;
   int SubtreeMinDepth = std::numeric_limits<int>::max();
 
+  const bool IsNonIncDecOp = Current->Kind == NodeKind::Expression &&
+                             IsOperatorExprName(Current->Name) &&
+                             Current->Name != "++" && Current->Name != "--";
   bool HasUnvisitedSource = false;
   bool HadRejectedNonReturnSource = false;
   for (const auto& e : InEdges) {
@@ -2423,17 +3581,28 @@ bool QueryEngine::FindLeafNodes(
       std::vector<SourceLocation> ModifiedStack;
       const std::vector<SourceLocation>* NextStackPtr = &CallStack;
       if (!ShouldTraverseEdge(e, Source, ModifiedStack, NextStackPtr)) {
+        if (IsNonIncDecOp) {
+          IncompleteRangeNodes.insert(Current->ID);
+        }
         continue;
       }
       int ChildMinDepth = std::numeric_limits<int>::max();
       if (FindLeafNodes(Source, e.Loc, BackwardReachable, ForwardAdj,
-                        BackwardSources, MemoizedValidUpstream, NodeVisitCount,
-                        VisitedDepths, Depth + 1, ChildMinDepth, LeafNodes,
-                        *NextStackPtr)) {
+                        BackwardSources, IncompleteRangeNodes, NodeCallStacks,
+                        MemoizedValidUpstream, NodeVisitCount, VisitedDepths,
+                        Depth + 1, ChildMinDepth, LeafNodes, *NextStackPtr)) {
         AddForwardEdge(Source->ID, Current->ID, e.Kind, e.Loc);
         HasUnvisitedSource = true;
-      } else if (Source->Name.find("_return") == std::string::npos) {
-        HadRejectedNonReturnSource = true;
+      } else {
+        if (IsNonIncDecOp || ((IsOpaqueExpressionArtifact(Db, Source) ||
+                               IncompleteRangeNodes.find(Source->ID) !=
+                                   IncompleteRangeNodes.end()) &&
+                              ChildMinDepth >= Depth + 1)) {
+          IncompleteRangeNodes.insert(Current->ID);
+        }
+        if (Source->Name.find("_return") == std::string::npos) {
+          HadRejectedNonReturnSource = true;
+        }
       }
       SubtreeMinDepth = std::min(SubtreeMinDepth, ChildMinDepth);
     }
@@ -2473,12 +3642,14 @@ bool QueryEngine::FindLeafNodes(
 }
 
 void QueryEngine::TraverseOutgoingPruned(
-    const Node* N, const Node* Target, EdgeKind FlowKind,
-    const SourceLocation& FlowLoc,
+    const Node* N, const std::unordered_set<Node::Id>& TargetIds,
+    EdgeKind FlowKind, const SourceLocation& FlowLoc,
     std::unordered_map<Node::Id, int>& VisitedDepths, int Depth,
     int& MinReachedDepth, const std::unordered_set<Node::Id>& BackwardReachable,
     const std::unordered_map<Node::Id, std::vector<Edge>>& ForwardAdj,
     const std::unordered_map<Node::Id, ValueRange>& NodeRanges,
+    const std::unordered_map<Node::Id, std::optional<ValueRange>>&
+        UnsandboxedNodeRanges,
     const std::unordered_map<Node::Id, HeapTaint>& NodeTaints,
     const std::unordered_map<Node::Id, bool>& NodeDead,
     const std::set<Node::Id>& LeafNodes,
@@ -2502,8 +3673,9 @@ void QueryEngine::TraverseOutgoingPruned(
   const std::vector<Edge>& OutEdges =
       (adj_it != ForwardAdj.end()) ? adj_it->second : EmptyEdges;
 
+  bool IsCurrentTarget = (TargetIds.find(N->ID) != TargetIds.end());
   bool IsLeafRoot = (Depth == 0 && LeafNodes.find(N->ID) != LeafNodes.end());
-  if (N->ID != Target->ID && !IsLeafRoot && IsElidableNode(N)) {
+  if (!IsCurrentTarget && !IsLeafRoot && IsElidableNode(N)) {
     auto elide_it = Memo.find(N->ID);
     if (elide_it != Memo.end()) {
       for (const auto& C : elide_it->second->Children) {
@@ -2524,11 +3696,13 @@ void QueryEngine::TraverseOutgoingPruned(
     std::vector<std::shared_ptr<QueryResultNode>> ElidedChildren;
     for (const auto& e : OutEdges) {
       const Node* ChildNode = Db.GetNode(e.To);
-      if (ChildNode) {
+      if (ChildNode && (TargetIds.find(ChildNode->ID) != TargetIds.end() ||
+                        !IsOperatorLeafNode(ChildNode))) {
         int ChildMinDepth = std::numeric_limits<int>::max();
-        TraverseOutgoingPruned(ChildNode, Target, e.Kind, e.Loc, VisitedDepths,
-                               Depth, ChildMinDepth, BackwardReachable,
-                               ForwardAdj, NodeRanges, NodeTaints, NodeDead,
+        TraverseOutgoingPruned(ChildNode, TargetIds, e.Kind, e.Loc,
+                               VisitedDepths, Depth, ChildMinDepth,
+                               BackwardReachable, ForwardAdj, NodeRanges,
+                               UnsandboxedNodeRanges, NodeTaints, NodeDead,
                                LeafNodes, Memo, ElidedChildren);
         SubtreeMinDepth = std::min(SubtreeMinDepth, ChildMinDepth);
       }
@@ -2567,6 +3741,7 @@ void QueryEngine::TraverseOutgoingPruned(
     CachedChild->FlowLoc = FlowLoc;
     CachedChild->Children = memo_it->second->Children;
     CachedChild->Range = memo_it->second->Range;
+    CachedChild->UnsandboxedRange = memo_it->second->UnsandboxedRange;
     CachedChild->Taint = memo_it->second->Taint;
     CachedChild->IsDead = memo_it->second->IsDead;
     OutputChildren.push_back(std::move(CachedChild));
@@ -2583,6 +3758,10 @@ void QueryEngine::TraverseOutgoingPruned(
   auto range_it = NodeRanges.find(N->ID);
   Child->Range = (range_it != NodeRanges.end()) ? range_it->second
                                                 : GetIntrinsicRange(N);
+  auto unsbx_it = UnsandboxedNodeRanges.find(N->ID);
+  if (unsbx_it != UnsandboxedNodeRanges.end()) {
+    Child->UnsandboxedRange = unsbx_it->second;
+  }
   auto taint_it = NodeTaints.find(N->ID);
   Child->Taint = (taint_it != NodeTaints.end()) ? taint_it->second
                                                 : GetIntrinsicHeapTaint(N);
@@ -2590,14 +3769,16 @@ void QueryEngine::TraverseOutgoingPruned(
   Child->IsDead = (dead_it != NodeDead.end()) ? dead_it->second
                                               : IsDeadParameterNode(Db, N);
 
-  if (N->ID != Target->ID) {
+  if (!IsCurrentTarget) {
     for (const auto& e : OutEdges) {
       const Node* ChildNode = Db.GetNode(e.To);
-      if (ChildNode) {
+      if (ChildNode && (TargetIds.find(ChildNode->ID) != TargetIds.end() ||
+                        !IsOperatorLeafNode(ChildNode))) {
         int ChildMinDepth = std::numeric_limits<int>::max();
-        TraverseOutgoingPruned(ChildNode, Target, e.Kind, e.Loc, VisitedDepths,
-                               Depth + 1, ChildMinDepth, BackwardReachable,
-                               ForwardAdj, NodeRanges, NodeTaints, NodeDead,
+        TraverseOutgoingPruned(ChildNode, TargetIds, e.Kind, e.Loc,
+                               VisitedDepths, Depth + 1, ChildMinDepth,
+                               BackwardReachable, ForwardAdj, NodeRanges,
+                               UnsandboxedNodeRanges, NodeTaints, NodeDead,
                                LeafNodes, Memo, Child->Children);
         SubtreeMinDepth = std::min(SubtreeMinDepth, ChildMinDepth);
       }
@@ -2609,7 +3790,7 @@ void QueryEngine::TraverseOutgoingPruned(
 
   // Prune dead-end cycle branches whose only path to Target went through an
   // already-visited ancestor on the active forward path.
-  if (N->ID != Target->ID && Child->Children.empty()) {
+  if (!IsCurrentTarget && Child->Children.empty()) {
     if (SubtreeMinDepth >= Depth) {
       Memo[N->ID] = nullptr;
     }

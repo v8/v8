@@ -6,6 +6,7 @@
 #define QUERY_H
 
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -19,6 +20,13 @@
 
 namespace dfg {
 
+struct OperandInfo {
+  const Node* TargetNode = nullptr;
+  ValueRange Range;
+  HeapTaint Taint = HeapTaint::None;
+  std::vector<SourceLocation> CallStack;
+};
+
 struct QueryResultNode {
   const Node* TargetNode = nullptr;
   std::shared_ptr<Node> OwnedTargetNode;
@@ -29,11 +37,14 @@ struct QueryResultNode {
   bool IsCached = false;
   bool IsTruncated = false;
   ValueRange Range;
+  std::optional<ValueRange> UnsandboxedRange;
   HeapTaint Taint = HeapTaint::None;
   ValueRange ContributedRange;
   HeapTaint PathTaint = HeapTaint::None;
   bool ClobberedByHeap = false;
   bool IsDead = false;
+  bool HasIncompleteRange = false;
+  std::vector<OperandInfo> Operands;
 
   llvm::json::Value ToJson(const PathTranslator& Translator) const;
   llvm::json::Value ToJson(const PathTranslator& Translator,
@@ -56,10 +67,18 @@ class QueryEngine {
   // Query outgoing flow forward starting from leaf allocation sites to this target
   std::shared_ptr<QueryResultNode> QueryFromLeaves(const std::string& File,
                                                    unsigned Line, unsigned Col);
+  std::shared_ptr<QueryResultNode> QueryFromLeavesById(
+      Node::Id TargetId,
+      const std::vector<SourceLocation>& InitialCallStack = {});
 
  private:
   Database& Db;
   const PathTranslator& Translator;
+
+  std::shared_ptr<QueryResultNode> QueryFromLeavesImpl(
+      const std::vector<const Node*>& Targets,
+      const SourceLocation& InitialFlowLoc,
+      const std::vector<SourceLocation>& InitialCallStack = {});
 
   std::shared_ptr<QueryResultNode> TraverseIncoming(
       const Node* N, EdgeKind FlowKind, const SourceLocation& FlowLoc,
@@ -68,11 +87,7 @@ class QueryEngine {
       std::unordered_map<Node::Id, std::shared_ptr<QueryResultNode>>& Memo,
       const std::vector<SourceLocation>& CallStack = {});
 
-  std::shared_ptr<QueryResultNode> TraverseOutgoing(
-      const Node* N, EdgeKind FlowKind, const SourceLocation& FlowLoc,
-      std::unordered_map<Node::Id, int>& VisitedDepths, int Depth,
-      int& MinReachedDepth,
-      std::unordered_map<Node::Id, std::shared_ptr<QueryResultNode>>& Memo);
+  std::shared_ptr<QueryResultNode> TraverseOutgoing(const Node* Root);
 
   bool IsElidableNode(const Node* N);
 
@@ -81,6 +96,8 @@ class QueryEngine {
       std::unordered_set<Node::Id>& BackwardReachable,
       std::unordered_map<Node::Id, std::vector<Edge>>& ForwardAdj,
       std::unordered_map<Node::Id, std::vector<Node::Id>>& BackwardSources,
+      std::unordered_set<Node::Id>& IncompleteRangeNodes,
+      std::unordered_map<Node::Id, std::vector<SourceLocation>>& NodeCallStacks,
       std::unordered_map<Node::Id, bool>& MemoizedValidUpstream,
       std::unordered_map<Node::Id, int>& NodeVisitCount,
       std::unordered_map<Node::Id, int>& VisitedDepths, int Depth,
@@ -88,13 +105,15 @@ class QueryEngine {
       const std::vector<SourceLocation>& CallStack = {});
 
   void TraverseOutgoingPruned(
-      const Node* N, const Node* Target, EdgeKind FlowKind,
-      const SourceLocation& FlowLoc,
+      const Node* N, const std::unordered_set<Node::Id>& TargetIds,
+      EdgeKind FlowKind, const SourceLocation& FlowLoc,
       std::unordered_map<Node::Id, int>& VisitedDepths, int Depth,
       int& MinReachedDepth,
       const std::unordered_set<Node::Id>& BackwardReachable,
       const std::unordered_map<Node::Id, std::vector<Edge>>& ForwardAdj,
       const std::unordered_map<Node::Id, ValueRange>& NodeRanges,
+      const std::unordered_map<Node::Id, std::optional<ValueRange>>&
+          UnsandboxedNodeRanges,
       const std::unordered_map<Node::Id, HeapTaint>& NodeTaints,
       const std::unordered_map<Node::Id, bool>& NodeDead,
       const std::set<Node::Id>& LeafNodes,

@@ -209,6 +209,49 @@ std::string Server::HandleRequest(const std::string& RequestStr) {
       return CreateErrorResponse(Id, -32602, "Invalid params");
     }
 
+    std::shared_ptr<QueryResultNode> Result;
+    if (Method == "query/from-leaves") {
+      if (auto NodeIdStr = Params->getString("nodeId")) {
+        Node::Id TargetId = 0;
+        if (NodeIdStr->getAsInteger(10, TargetId)) {
+          return CreateErrorResponse(Id, -32602, "Invalid nodeId");
+        }
+        std::vector<SourceLocation> InitialCallStack;
+        if (const auto* StackVal = Params->get("callStack")) {
+          const auto* StackArr = StackVal->getAsArray();
+          if (!StackArr) {
+            return CreateErrorResponse(Id, -32602, "Invalid callStack");
+          }
+          constexpr size_t kMaxCallStackDepth = 32;
+          size_t StartIdx = StackArr->size() > kMaxCallStackDepth
+                                ? StackArr->size() - kMaxCallStackDepth
+                                : 0;
+          InitialCallStack.reserve(StackArr->size() - StartIdx);
+          for (size_t i = StartIdx; i < StackArr->size(); ++i) {
+            const auto* FrameObj = (*StackArr)[i].getAsObject();
+            if (!FrameObj) {
+              return CreateErrorResponse(Id, -32602, "Invalid callStack frame");
+            }
+            std::string FrameFile =
+                FrameObj->getString("file").value_or("").str();
+            int64_t FrameLine = FrameObj->getInteger("line").value_or(0);
+            int64_t FrameCol = FrameObj->getInteger("column").value_or(0);
+            if (FrameFile.empty() || FrameLine <= 0 || FrameCol <= 0) {
+              return CreateErrorResponse(Id, -32602, "Invalid callStack frame");
+            }
+            InitialCallStack.push_back(SourceLocation{
+                Translator->ToRelative(FrameFile),
+                static_cast<unsigned>(FrameLine),
+                static_cast<unsigned>(FrameCol),
+            });
+          }
+        }
+        Result = Queries->QueryFromLeavesById(TargetId, InitialCallStack);
+        return CreateSuccessResponse(
+            Id, Result ? Result->ToJson(*Translator) : nullptr);
+      }
+    }
+
     std::string File = Params->getString("file").value_or("").str();
     unsigned Line = Params->getInteger("line").value_or(0);
     unsigned Column = Params->getInteger("column").value_or(0);
@@ -217,7 +260,6 @@ std::string Server::HandleRequest(const std::string& RequestStr) {
       return CreateErrorResponse(Id, -32602, "Invalid file, line, or column");
     }
 
-    std::shared_ptr<QueryResultNode> Result;
     if (Method == "query/incoming") {
       Result = Queries->QueryIncoming(File, Line, Column);
     } else if (Method == "query/outgoing") {

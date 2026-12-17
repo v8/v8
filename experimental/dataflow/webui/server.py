@@ -46,12 +46,12 @@ EDGE_KINDS = {
 CURATED_PRESETS = [
     {
         "id": "maglev_load_tagged_field_offset",
-        "title": "1. MaglevReducer::BuildLoadTaggedField (offset [0, 8188] ← FieldIndex)",
-        "subtitle": "Traces uint32_t offset [0, 8188] from PropertyDetails::FieldIndexField * kTaggedSize & object header constants",
+        "title": "1. MaglevReducer::BuildLoadTaggedField (offset [0, 2^31-1] ← FieldIndex / NameDictionary)",
+        "subtitle": "Traces uint32_t offset across MaglevReducer instantiations (FieldIndex [0, 8191], NameDictionary offsets, and object headers)",
         "method": "query/from-leaves",
         "file": "src/maglev/maglev-reducer-inl.h",
-        "line": 578,
-        "column": 35,
+        "line": 636,
+        "column": 33,
         "symbol": "offset",
     },
     {
@@ -60,8 +60,8 @@ CURATED_PRESETS = [
         "subtitle": "Traces info.parameter_count() to uint16_t BytecodeArray::parameter_count() in V8 Trusted Space",
         "method": "query/from-leaves",
         "file": "src/maglev/maglev-register-frame-array.h",
-        "line": 33,
-        "column": 14,
+        "line": 32,
+        "column": 21,
         "symbol": "parameter_count",
     },
     {
@@ -70,14 +70,14 @@ CURATED_PRESETS = [
         "subtitle": "Traces exception handler offset through HandlerTable::GetRangeHandler & 28-bit RangeHandlerBit::decode()",
         "method": "query/from-leaves",
         "file": "src/maglev/maglev-graph-builder.cc",
-        "line": 841,
+        "line": 879,
         "column": 17,
         "symbol": "offset",
     },
     {
         "id": "field_index_for_details_offset",
         "title": "4. FieldIndex::ForDetails (offset [0, 8188] ← PropertyDetails)",
-        "subtitle": "Traces int offset = details.field_offset() * kTaggedSize with 10-bit FieldIndexField [0, 1023] & sandbox taint",
+        "subtitle": "Traces int offset = details.field_offset() * kTaggedSize with 11-bit OffsetInWordsField [0, 2047] & sandbox taint",
         "method": "query/from-leaves",
         "file": "src/objects/field-index-inl.h",
         "line": 101,
@@ -96,11 +96,11 @@ CURATED_PRESETS = [
     },
     {
         "id": "code_builtin_id_trusted",
-        "title": "6. Code::builtin_id (value [-1, 2527] [trusted] ← Builtin)",
+        "title": "6. Code::builtin_id (value [-1, 2537] [trusted] ← Builtin)",
         "subtitle": "Traces int16_t kBuiltinIdOffset field reads/writes on TrustedObject Code across mksnapshot & compiler",
         "method": "query/from-leaves",
         "file": "src/objects/code-inl.h",
-        "line": 905,
+        "line": 904,
         "column": 7,
         "symbol": "value",
     },
@@ -127,10 +127,10 @@ CURATED_PRESETS = [
     {
         "id": "isolate_throw_outgoing",
         "title": "9. Isolate::Throw (raw_exception → pending exception & debugger sinks)",
-        "subtitle": "Traces outgoing Tagged<Object> raw_exception into Isolate::set_pending_exception & Debug::OnThrow",
+        "subtitle": "Traces outgoing Tagged<Object> raw_exception into Isolate::set_exception & Debug::OnThrow",
         "method": "query/outgoing",
         "file": "src/execution/isolate.cc",
-        "line": 2745,
+        "line": 2778,
         "column": 46,
         "symbol": "raw_exception",
     },
@@ -158,6 +158,8 @@ def prune_incoming_cycles(node):
     }
     if "value_range" in node:
         res["value_range"] = node["value_range"]
+    if "unsandboxed_value_range" in node:
+        res["unsandboxed_value_range"] = node["unsandboxed_value_range"]
     if "heap_taint" in node:
         res["heap_taint"] = node["heap_taint"]
     if "contributed_range" in node:
@@ -168,6 +170,8 @@ def prune_incoming_cycles(node):
         res["clobbered_by_heap"] = node["clobbered_by_heap"]
     if "is_dead" in node:
         res["is_dead"] = bool(node["is_dead"])
+    if "operands" in node:
+        res["operands"] = node["operands"]
     return res
 
 
@@ -234,6 +238,13 @@ def build_dag_and_metrics(root, workspace_root, max_dag_nodes=600):
         if floc.get("file"):
             floc["rel_file"] = rel_path(floc["file"])
             unique_files.add(floc["rel_file"])
+        for op in item.get("operands") or []:
+            op_loc = op.get("location") or {}
+            if op_loc.get("file"):
+                op_loc["rel_file"] = rel_path(op_loc["file"])
+            for frame in op.get("call_stack") or []:
+                if frame.get("file"):
+                    frame["rel_file"] = rel_path(frame["file"])
 
         nid = n.get("id") or f"{n.get('name','')}_{loc.get('rel_file','')}_{loc.get('line',0)}_{loc.get('column',0)}"
         item["canonical_id"] = str(nid)
@@ -296,11 +307,13 @@ def build_dag_and_metrics(root, workspace_root, max_dag_nodes=600):
                     "kind": n.get("kind", ""),
                     "type": n.get("type", ""),
                     "value_range": item.get("value_range"),
+                    "unsandboxed_value_range": item.get("unsandboxed_value_range"),
                     "contributed_range": item.get("contributed_range") or item.get("value_range"),
                     "heap_taint": item.get("heap_taint"),
                     "path_taint": item.get("path_taint") or item.get("heap_taint"),
                     "clobbered_by_heap": bool(item.get("clobbered_by_heap", False)),
                     "is_dead": bool(item.get("is_dead", False)),
+                    "operands": item.get("operands") or [],
                     "file": (floc.get("rel_file") if floc.get("line", 0) > 0 else loc.get("rel_file")) or "",
                     "line": (floc.get("line") if floc.get("line", 0) > 0 else loc.get("line")) or 0,
                     "column": (floc.get("column") if floc.get("line", 0) > 0 else loc.get("column")) or 0,
@@ -343,6 +356,7 @@ def build_dag_and_metrics(root, workspace_root, max_dag_nodes=600):
                 "kind": n.get("kind", "Expression"),
                 "type": n.get("type", ""),
                 "value_range": curr.get("value_range"),
+                "unsandboxed_value_range": curr.get("unsandboxed_value_range"),
                 "heap_taint": curr.get("heap_taint"),
                 "flow_kind": curr.get("flow_kind", "Root"),
                 "file": eff_file,
@@ -990,6 +1004,7 @@ class DataflowRequestHandler(SimpleHTTPRequestHandler):
         req_file = body.get("file", "")
         line = int(body.get("line", 0))
         column = int(body.get("column", 0))
+        node_id = body.get("nodeId")
         prune_cycles = bool(body.get("pruneCycles", True))
 
         if not req_file or line <= 0 or column <= 0:
@@ -1004,18 +1019,43 @@ class DataflowRequestHandler(SimpleHTTPRequestHandler):
             return
         rel_file = os.path.relpath(abs_file, ws_real)
 
-        decl_rel_file, snapped_line, snapped_col, snapped_node = BRIDGE.resolve_nearest_node(rel_file, line, column)
-        decl_abs_file = os.path.join(BRIDGE.workspace_root, decl_rel_file)
-
-        t0 = time.time()
-        rpc_res = BRIDGE.rpc(
-            method,
-            {
+        if node_id is not None and method == "query/from-leaves":
+            decl_rel_file, snapped_line, snapped_col, snapped_node = rel_file, line, column, None
+            rpc_params = {"nodeId": str(node_id)}
+            raw_stack = body.get("callStack")
+            if raw_stack is not None:
+                if not isinstance(raw_stack, list):
+                    self._send_json({"error": "Invalid callStack"}, status=400)
+                    return
+                validated_stack = []
+                for frame in raw_stack:
+                    if not isinstance(frame, dict):
+                        self._send_json({"error": "Invalid callStack frame"}, status=400)
+                        return
+                    f_file = frame.get("file", "")
+                    f_line = int(frame.get("line", 0))
+                    f_col = int(frame.get("column", 0))
+                    if not f_file or f_line <= 0 or f_col <= 0:
+                        self._send_json({"error": "Invalid callStack frame"}, status=400)
+                        return
+                    f_cand = f_file if os.path.isabs(f_file) else os.path.join(ws_real, f_file)
+                    f_abs = os.path.realpath(f_cand)
+                    if not f_abs.startswith(ws_real + "/"):
+                        self._send_json({"error": "Access denied: callStack path outside workspace root"}, status=403)
+                        return
+                    validated_stack.append({"file": f_abs, "line": f_line, "column": f_col})
+                rpc_params["callStack"] = validated_stack
+        else:
+            decl_rel_file, snapped_line, snapped_col, snapped_node = BRIDGE.resolve_nearest_node(rel_file, line, column)
+            decl_abs_file = os.path.join(BRIDGE.workspace_root, decl_rel_file)
+            rpc_params = {
                 "file": decl_abs_file,
                 "line": snapped_line,
                 "column": snapped_col,
-            },
-        )
+            }
+
+        t0 = time.time()
+        rpc_res = BRIDGE.rpc(method, rpc_params)
         query_ms = round((time.time() - t0) * 1000.0, 2)
 
         root = rpc_res.get("result")

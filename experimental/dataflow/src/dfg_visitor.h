@@ -9,6 +9,7 @@
 #include <array>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <string>
 
 #include "clang/AST/ASTConsumer.h"
@@ -78,12 +79,23 @@ class DfgVisitor : public clang::RecursiveASTVisitor<DfgVisitor> {
   // Traverse methods to track context and build parameter
   // definition-to-declaration bridges
   bool TraverseDecl(clang::Decl* D);
+  bool TraverseVarDecl(clang::VarDecl* VD);
+  bool TraverseVarTemplateSpecializationDecl(
+      clang::VarTemplateSpecializationDecl* VTSD);
+  bool TraverseFieldDecl(clang::FieldDecl* FD);
   bool TraverseFunctionDecl(clang::FunctionDecl* FD);
   bool TraverseCXXMethodDecl(clang::CXXMethodDecl* MD);
   bool TraverseCXXConstructorDecl(clang::CXXConstructorDecl* CD);
   bool TraverseCXXDestructorDecl(clang::CXXDestructorDecl* DD);
   bool TraverseCXXConversionDecl(clang::CXXConversionDecl* CD);
   bool TraverseCXXForRangeStmt(clang::CXXForRangeStmt* FRS);
+  // In-class initializers are already lowered by TraverseFieldDecl under the
+  // FieldDecl's canonical context; skip re-walking them at each init site.
+  bool TraverseCXXDefaultInitExpr(clang::CXXDefaultInitExpr*) { return true; }
+  // Compile-time assertions and type aliases carry no runtime dataflow and
+  // lack per-expansion USRs across template instantiations and macros.
+  bool TraverseStaticAssertDecl(clang::StaticAssertDecl*) { return true; }
+  bool TraverseTypeAliasDecl(clang::TypeAliasDecl*) { return true; }
 
   // Structural AST body field resolution utilities (for BitField & container getters/setters)
   const clang::FieldDecl* FindBackingField(clang::CXXMethodDecl* MD);
@@ -109,6 +121,7 @@ class DfgVisitor : public clang::RecursiveASTVisitor<DfgVisitor> {
 
   struct BitFieldInfo {
     bool IsValid = false;
+    bool IsMemberCall = false;
     std::string OpName;  // "encode", "update", or "decode"
     int64_t Shift = 0;
     int64_t Size = 0;
@@ -129,6 +142,7 @@ class DfgVisitor : public clang::RecursiveASTVisitor<DfgVisitor> {
     const clang::FunctionDecl* Function = nullptr;
     unsigned CurrentStmtIndex = 0;
     std::unordered_map<const clang::Expr*, unsigned> ExprToId;
+    llvm::DenseMap<const clang::Expr*, Node::Id> ExprNodeCache;
     llvm::DenseMap<const clang::VarDecl*, const clang::FieldDecl*>
         LocalVarToBackingField;
     llvm::DenseMap<const clang::Expr*, std::vector<size_t>> ExprBitFieldWrites;
@@ -156,6 +170,33 @@ class DfgVisitor : public clang::RecursiveASTVisitor<DfgVisitor> {
 
   std::vector<FunctionContext> ContextStack;
 
+  // Tracks enclosing Decl when lowering initializers outside any function body
+  // (e.g. static constexpr members of class template specializations) so AST
+  // expression node IDs stay unique per instantiation instead of colliding on
+  // source location.
+  struct InitDeclContext {
+    const clang::Decl* Decl = nullptr;
+    unsigned CurrentStmtIndex = 0;
+    std::unordered_map<const clang::Expr*, unsigned> ExprToId;
+    llvm::DenseMap<const clang::Expr*, Node::Id> ExprNodeCache;
+  };
+
+  class [[nodiscard]] InitDeclContextScope {
+   public:
+    InitDeclContextScope(DfgVisitor* Visitor, const clang::Decl* D)
+        : Visitor(Visitor) {
+      InitDeclContext Ctx;
+      Ctx.Decl = D;
+      Visitor->InitDeclStack.push_back(std::move(Ctx));
+    }
+    ~InitDeclContextScope() { Visitor->InitDeclStack.pop_back(); }
+
+   private:
+    DfgVisitor* Visitor;
+  };
+
+  std::vector<InitDeclContext> InitDeclStack;
+
   OffsetFieldAccess ExtractOffsetFieldAccess(clang::CallExpr* CE);
   Node::Id GetOrCreateOffsetFieldNode(const OffsetFieldAccess& Access);
 
@@ -165,6 +206,9 @@ class DfgVisitor : public clang::RecursiveASTVisitor<DfgVisitor> {
   Node::Id GetOrCreateTypedefBitFieldNode(const BitFieldInfo& Info);
   void FlushBitFieldWriteToField(PendingBitFieldWrite& Write,
                                  const clang::FieldDecl* Field);
+  bool RecordFieldUsesBitField(const clang::CXXRecordDecl* ParentRD,
+                               const clang::FieldDecl* Field,
+                               const clang::TypedefNameDecl* TD);
   void FlushRawWordWriteToRecordBitFields(clang::Expr* RhsExpr, Node::Id RhsId,
                                           const clang::FieldDecl* Field,
                                           EdgeKind Kind,
@@ -232,7 +276,19 @@ class DfgVisitor : public clang::RecursiveASTVisitor<DfgVisitor> {
   llvm::DenseMap<const clang::Decl*, std::string> UsrCache;
   llvm::DenseMap<const void*, std::string> TypeCache;
   llvm::DenseMap<const clang::Decl*, Node::Id> DeclNodeCache;
-  llvm::DenseMap<const clang::Expr*, Node::Id> ExprNodeCache;
+  // Used only when lowering expressions outside both FunctionContext and
+  // InitDeclContext; scoped expressions cache on their owning context so
+  // non-dependent AST nodes shared across template instantiations never alias.
+  llvm::DenseMap<const clang::Expr*, Node::Id> FallbackExprNodeCache;
+  llvm::DenseMap<const clang::Expr*, Node::Id>& CurrentExprNodeCache() {
+    if (!ContextStack.empty()) {
+      return ContextStack.back().ExprNodeCache;
+    }
+    if (!InitDeclStack.empty()) {
+      return InitDeclStack.back().ExprNodeCache;
+    }
+    return FallbackExprNodeCache;
+  }
   llvm::DenseMap<const clang::Expr*, int64_t> ForLoopIncConstantBound;
   llvm::DenseMap<const clang::Expr*, clang::Expr*> ForLoopIncBoundExpr;
 
@@ -241,6 +297,11 @@ class DfgVisitor : public clang::RecursiveASTVisitor<DfgVisitor> {
       GetterToField;
   llvm::DenseMap<const clang::CXXMethodDecl*, const clang::FieldDecl*>
       SetterToField;
+  using RecordBitFieldMap =
+      llvm::DenseMap<const clang::TypedefNameDecl*,
+                     llvm::DenseSet<const clang::FieldDecl*>>;
+  llvm::DenseMap<const clang::CXXRecordDecl*, RecordBitFieldMap>
+      RecordBitFieldBackingFields;
   const clang::CXXRecordDecl* CachedReadOnlyRootsRD = nullptr;
   bool SearchedReadOnlyRootsRD = false;
 

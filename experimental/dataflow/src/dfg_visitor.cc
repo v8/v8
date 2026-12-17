@@ -209,6 +209,31 @@ llvm::StringRef DfgVisitor::GetUSRForDecl(const clang::Decl* D) {
       }
     }
   }
+  if (!Usr.empty()) {
+    // Clang's generated USRs do not reliably disambiguate distinct lambdas
+    // declared within the same enclosing function, so qualify declarations
+    // owned by lambda closure classes with each closure's location and ABI
+    // mangling number.
+    const auto* SelfRD = llvm::dyn_cast<clang::CXXRecordDecl>(D);
+    const clang::DeclContext* DC = SelfRD ? SelfRD : D->getDeclContext();
+    for (; DC; DC = DC->getParent()) {
+      const auto* RD = llvm::dyn_cast<clang::CXXRecordDecl>(DC);
+      if (!RD || !RD->isLambda()) continue;
+      RD = RD->getCanonicalDecl();
+      SourceLocation LambdaLoc = GetSourceLocation(RD->getLocation());
+      if (!LambdaLoc.File.empty()) {
+        Usr += "@lambda@" + LambdaLoc.File + ":" +
+               std::to_string(LambdaLoc.Line) + ":" +
+               std::to_string(LambdaLoc.Column);
+        if (!LambdaLoc.MacroSpelling.empty()) {
+          Usr += "@" + LambdaLoc.MacroSpelling;
+        }
+      }
+      if (unsigned ManglingNum = RD->getLambdaManglingNumber()) {
+        Usr += "#" + std::to_string(ManglingNum);
+      }
+    }
+  }
   auto insert_result = UsrCache.insert({D, std::move(Usr)});
   return insert_result.first->second;
 }
@@ -312,6 +337,38 @@ static HeapTaint ClassifyFieldHeapTaint(const clang::FieldDecl* FD) {
   return HeapTaint::None;
 }
 
+static clang::QualType GetBitFieldGroupUnderlyingType(clang::QualType QT,
+                                                      unsigned Depth = 0) {
+  if (Depth > 4 || QT.isNull()) return clang::QualType();
+  QT = QT.getNonReferenceType().getUnqualifiedType();
+  const auto* RD = QT->getAsCXXRecordDecl();
+  if (!RD || !RD->hasDefinition()) return clang::QualType();
+  RD = RD->getDefinition();
+  if (const auto* CTSD =
+          llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(RD)) {
+    if (CTSD->getIdentifier()) {
+      llvm::StringRef Name = CTSD->getName();
+      const auto& Args = CTSD->getTemplateArgs();
+      if (Name == "BitFieldGroup" && Args.size() >= 2 &&
+          Args[1].getKind() == clang::TemplateArgument::Type) {
+        return Args[1].getAsType();
+      }
+      if ((Name == "atomic" || Name == "atomic_ref" || Name == "AtomicValue" ||
+           Name == "SmiBitFieldMember") &&
+          Args.size() >= 1 &&
+          Args[0].getKind() == clang::TemplateArgument::Type) {
+        return GetBitFieldGroupUnderlyingType(Args[0].getAsType(), Depth + 1);
+      }
+    }
+  }
+  for (const auto& Base : RD->bases()) {
+    clang::QualType Under =
+        GetBitFieldGroupUnderlyingType(Base.getType(), Depth + 1);
+    if (!Under.isNull()) return Under;
+  }
+  return clang::QualType();
+}
+
 Node::Id DfgVisitor::GetOrCreateNodeForDecl(clang::ValueDecl* D) {
   if (!D) return 0;
   auto it = DeclNodeCache.find(D);
@@ -393,6 +450,17 @@ Node::Id DfgVisitor::GetOrCreateNodeForDecl(clang::ValueDecl* D) {
       unsigned BitWidth = FD->getBitWidthValue();
       if (BitWidth > 0) {
         N.Type += " : " + std::to_string(BitWidth);
+      }
+    } else {
+      clang::QualType GroupUnder =
+          GetBitFieldGroupUnderlyingType(FD->getType());
+      if (!GroupUnder.isNull() && !GroupUnder->isDependentType() &&
+          GroupUnder->isIntegralType(*Context)) {
+        unsigned BitWidth =
+            static_cast<unsigned>(Context->getTypeSize(GroupUnder));
+        if (BitWidth > 0 && BitWidth <= 64) {
+          N.Type += " : " + std::to_string(BitWidth);
+        }
       }
     }
     N.Type += HeapTaintTypeSuffix(ClassifyFieldHeapTaint(FD));
@@ -545,19 +613,31 @@ const WrapperConfig* DfgVisitor::FindWrapperConfig(clang::QualType T) {
 }
 
 Node::Id DfgVisitor::GetExprASTId(clang::Expr* E) {
-  if (ContextStack.empty()) {
+  const clang::Decl* OwnerDecl = nullptr;
+  std::unordered_map<const clang::Expr*, unsigned>* ExprMap = nullptr;
+  unsigned* StmtCounter = nullptr;
+  if (!ContextStack.empty()) {
+    auto& ActiveCtx = ContextStack.back();
+    OwnerDecl = ActiveCtx.Function;
+    ExprMap = &ActiveCtx.ExprToId;
+    StmtCounter = &ActiveCtx.CurrentStmtIndex;
+  } else if (!InitDeclStack.empty()) {
+    auto& ActiveInit = InitDeclStack.back();
+    OwnerDecl = ActiveInit.Decl;
+    ExprMap = &ActiveInit.ExprToId;
+    StmtCounter = &ActiveInit.CurrentStmtIndex;
+  } else {
     return 0;
   }
-  auto& ActiveCtx = ContextStack.back();
   unsigned index = 0;
-  auto it = ActiveCtx.ExprToId.find(E);
-  if (it != ActiveCtx.ExprToId.end()) {
+  auto it = ExprMap->find(E);
+  if (it != ExprMap->end()) {
     index = it->second;
   } else {
-    index = ActiveCtx.CurrentStmtIndex++;
-    ActiveCtx.ExprToId[E] = index;
+    index = (*StmtCounter)++;
+    (*ExprMap)[E] = index;
   }
-  std::string ParentUSR = GetUSRForDecl(ActiveCtx.Function).str();
+  std::string ParentUSR = GetUSRForDecl(OwnerDecl).str();
   if (ParentUSR.empty()) {
     ParentUSR = "unknown_function";
   }
@@ -582,16 +662,43 @@ Node::Id DfgVisitor::GetExprASTId(clang::Expr* E) {
 }
 
 Node::Id DfgVisitor::GetNodeIdForExpr(clang::Expr* E) {
+  for (clang::Expr* Cur = E; Cur;) {
+    if (auto* DIE = llvm::dyn_cast<clang::CXXDefaultInitExpr>(Cur)) {
+      if (clang::FieldDecl* FD = DIE->getField()) {
+        // TraverseFieldDecl already lowers the in-class initializer under the
+        // FieldDecl's canonical USR; avoid re-lowering its shared AST subtrees
+        // with different enclosing constructor statement indices.
+        return GetOrCreateNodeForDecl(FD);
+      }
+      break;
+    }
+    if (auto* CE = llvm::dyn_cast<clang::CastExpr>(Cur)) {
+      if (CE->getCastKind() == clang::CK_IntegralToPointer) break;
+      Cur = CE->getSubExpr();
+    } else if (auto* PE = llvm::dyn_cast<clang::ParenExpr>(Cur)) {
+      Cur = PE->getSubExpr();
+    } else if (auto* BTE = llvm::dyn_cast<clang::CXXBindTemporaryExpr>(Cur)) {
+      Cur = BTE->getSubExpr();
+    } else if (auto* EWC = llvm::dyn_cast<clang::ExprWithCleanups>(Cur)) {
+      Cur = EWC->getSubExpr();
+    } else if (auto* MTE =
+                   llvm::dyn_cast<clang::MaterializeTemporaryExpr>(Cur)) {
+      Cur = MTE->getSubExpr();
+    } else {
+      break;
+    }
+  }
   E = PeelExpr(E);
   if (!E) return 0;
 
-  auto it = ExprNodeCache.find(E);
-  if (it != ExprNodeCache.end()) {
+  auto& ExprCache = CurrentExprNodeCache();
+  auto it = ExprCache.find(E);
+  if (it != ExprCache.end()) {
     return it->second;
   }
 
   Node::Id ID = GetNodeIdForExprImpl(E);
-  ExprNodeCache[E] = ID;
+  CurrentExprNodeCache()[E] = ID;
   return ID;
 }
 
@@ -812,8 +919,6 @@ Node::Id DfgVisitor::GetNodeIdForExprImpl(clang::Expr* E) {
           if (MCE->getNumArgs() <= 1 &&
               (methodName == "load" || methodName == "Acquire_Load" ||
                methodName == "Relaxed_Load" || methodName == "SeqCst_Load" ||
-               methodName == "Acquire_Load_No_Unpack" ||
-               methodName == "Relaxed_Load_Map_Word" ||
                methodName == "Relaxed_Load_Raw" || methodName == "load_map" ||
                methodName == "ptr_location" || methodName == "location" ||
                methodName == "ptr")) {
@@ -826,6 +931,11 @@ Node::Id DfgVisitor::GetNodeIdForExprImpl(clang::Expr* E) {
             }
             const WrapperOp* Op = Config->FindLoadOp(methodName);
             if (Op) {
+              if (Op->ValueArgIndex >= 0 &&
+                  MCE->getNumArgs() >
+                      static_cast<unsigned>(Op->ValueArgIndex)) {
+                return GetNodeIdForExpr(MCE->getArg(Op->ValueArgIndex));
+              }
               return GetNodeIdForExpr(Receiver);
             }
           }
@@ -1103,7 +1213,7 @@ Node::Id DfgVisitor::GetNodeIdForExprImpl(clang::Expr* E) {
     N.Loc = CallNameLoc;
     EmitNode(std::move(N));
     if (IsOverloadedIncDec) {
-      ExprNodeCache[E] = ID;
+      CurrentExprNodeCache()[E] = ID;
       auto* OCE = llvm::cast<clang::CXXOperatorCallExpr>(CE);
       Node::Id SubId = GetNodeIdForExpr(OCE->getArg(0));
       if (SubId != 0 && SubId != ID) {
@@ -1133,12 +1243,12 @@ Node::Id DfgVisitor::GetNodeIdForExprImpl(clang::Expr* E) {
         }
       }
     } else if (BfInfo.IsValid) {
-      ExprNodeCache[E] = ID;
+      CurrentExprNodeCache()[E] = ID;
       EnsureBitFieldCallProcessed(CE);
     } else if (FD && FD->isInStdNamespace() && FD->getIdentifier() &&
                (FD->getName() == "min" || FD->getName() == "max") &&
                CE->getNumArgs() == 2) {
-      ExprNodeCache[E] = ID;
+      CurrentExprNodeCache()[E] = ID;
       for (unsigned i = 0; i < 2; ++i) {
         clang::Expr* Arg = CE->getArg(i);
         Node::Id ArgId = GetNodeIdForExpr(Arg);
@@ -1215,7 +1325,7 @@ Node::Id DfgVisitor::GetNodeIdForExprImpl(clang::Expr* E) {
       }
       N.Loc = OpLoc;
       EmitNode(std::move(N));
-      ExprNodeCache[E] = ID;
+      CurrentExprNodeCache()[E] = ID;
       Node::Id SubId = GetNodeIdForExpr(UO->getSubExpr());
       if (SubId != 0 && SubId != ID) {
         Edge SubEdge;
@@ -1248,9 +1358,17 @@ Node::Id DfgVisitor::GetNodeIdForExprImpl(clang::Expr* E) {
       return ID;
     }
   } else if (auto* BO = llvm::dyn_cast<clang::BinaryOperator>(E)) {
+    bool IsArithmeticOrBitwiseOp = BO->isAdditiveOp() ||
+                                   BO->isMultiplicativeOp() ||
+                                   BO->isShiftOp() || BO->isBitwiseOp();
+    bool IsIntegralComparisonOp =
+        BO->isComparisonOp() && !BO->getLHS()->getType().isNull() &&
+        BO->getLHS()->getType()->isIntegralOrEnumerationType() &&
+        !BO->getRHS()->getType().isNull() &&
+        BO->getRHS()->getType()->isIntegralOrEnumerationType();
     if (!BO->isAssignmentOp() &&
-        (BO->isAdditiveOp() || BO->isMultiplicativeOp() || BO->isShiftOp() ||
-         BO->isBitwiseOp()) &&
+        (IsArithmeticOrBitwiseOp || IsIntegralComparisonOp ||
+         BO->isLogicalOp()) &&
         !BO->getType().isNull() &&
         BO->getType()->isIntegralOrEnumerationType()) {
       std::string opStr = BO->getOpcodeStr().str();
@@ -1265,7 +1383,7 @@ Node::Id DfgVisitor::GetNodeIdForExprImpl(clang::Expr* E) {
       N.Kind = NodeKind::Expression;
       N.Name = opStr;
       N.Type = GetTypeString(BO->getType()).str();
-      if (!BO->isValueDependent()) {
+      if (!BO->isTypeDependent() && !BO->isValueDependent()) {
         clang::Expr::EvalResult Eval;
         if (BO->EvaluateAsInt(Eval, *Context)) {
           llvm::SmallString<32> ValBuf;
@@ -1275,16 +1393,17 @@ Node::Id DfgVisitor::GetNodeIdForExprImpl(clang::Expr* E) {
       }
       N.Loc = OpLoc;
       EmitNode(std::move(N));
-      ExprNodeCache[E] = ID;
+      CurrentExprNodeCache()[E] = ID;
 
+      SourceLocation LLoc = GetSourceLocation(BO->getLHS()->getBeginLoc());
+      if (LLoc.File.empty()) LLoc = OpLoc;
       Node::Id LHSId = GetNodeIdForExpr(BO->getLHS());
       if (LHSId != 0 && LHSId != ID) {
         Edge LEdge;
         LEdge.From = LHSId;
         LEdge.To = ID;
         LEdge.Kind = EdgeKind::ArgPass;
-        SourceLocation LLoc = GetSourceLocation(BO->getLHS()->getBeginLoc());
-        LEdge.Loc = !LLoc.File.empty() ? LLoc : OpLoc;
+        LEdge.Loc = LLoc;
         EmitEdge(std::move(LEdge));
       }
       Node::Id RHSId = GetNodeIdForExpr(BO->getRHS());
@@ -1294,7 +1413,20 @@ Node::Id DfgVisitor::GetNodeIdForExprImpl(clang::Expr* E) {
         REdge.To = ID;
         REdge.Kind = EdgeKind::ArgPass;
         SourceLocation RLoc = GetSourceLocation(BO->getRHS()->getBeginLoc());
-        REdge.Loc = !RLoc.File.empty() ? RLoc : OpLoc;
+        if (RLoc.File.empty()) RLoc = OpLoc;
+        // Ensure RHS sorts strictly after LHS in SortBinaryOpEdgesBySourceLoc,
+        // including inside macro expansions where both operands share one
+        // expansion column or cross macro definition files.
+        bool RIsAfterL =
+            RLoc.File > LLoc.File ||
+            (RLoc.File == LLoc.File &&
+             (RLoc.Line > LLoc.Line ||
+              (RLoc.Line == LLoc.Line && RLoc.Column > LLoc.Column)));
+        if (!RIsAfterL && !LLoc.File.empty()) {
+          RLoc = LLoc;
+          RLoc.Column += 1;
+        }
+        REdge.Loc = RLoc;
         EmitEdge(std::move(REdge));
       }
       return ID;
@@ -1593,6 +1725,9 @@ bool DfgVisitor::VisitBinaryOperator(clang::BinaryOperator* BO) {
         if (!Writes.empty()) {
           for (size_t idx : Writes) {
             FlushBitFieldWriteToField(Ctx.PendingWrites[idx], LHSField);
+          }
+          if (!GetBitFieldGroupUnderlyingType(LHSField->getType()).isNull()) {
+            return true;
           }
         }
       }
@@ -1984,8 +2119,7 @@ bool DfgVisitor::VisitCallExpr(clang::CallExpr* CE) {
   }
   if (!IsInstanceMember && CE->getNumArgs() >= 2 &&
       (name == "Release_Store" || name == "Relaxed_Store" ||
-       name == "SeqCst_Store" || name == "Release_Store_Map_Word" ||
-       name == "Relaxed_Store_Map_Word" || name == "Release_CompareAndSwap" ||
+       name == "SeqCst_Store" || name == "Release_CompareAndSwap" ||
        name == "Relaxed_CompareAndSwap" ||
        name == "AcquireRelease_CompareAndSwap" ||
        name == "SeqCst_CompareAndSwap" || name == "SeqCst_Swap" ||
@@ -2035,8 +2169,7 @@ bool DfgVisitor::VisitCallExpr(clang::CallExpr* CE) {
     Receiver = PeelExpr(Receiver);
     if (IsInstanceMember && CE->getNumArgs() <= 1 &&
         (name == "load" || name == "Acquire_Load" || name == "Relaxed_Load" ||
-         name == "SeqCst_Load" || name == "Acquire_Load_No_Unpack" ||
-         name == "Relaxed_Load_Map_Word" || name == "Relaxed_Load_Raw" ||
+         name == "SeqCst_Load" || name == "Relaxed_Load_Raw" ||
          name == "load_map" || name == "ptr_location" || name == "location" ||
          name == "ptr")) {
       return true;
@@ -2115,6 +2248,49 @@ bool DfgVisitor::VisitCallExpr(clang::CallExpr* CE) {
               }
             }
           }
+        }
+        // Temporary slot wrappers built from address arithmetic (such as
+        // ObjectSlot(addr + offset).Relaxed_Store(val)) store through that
+        // address rather than assigning the payload to the operator node.
+        clang::Expr* TargetExpr = Receiver;
+        while (TargetExpr) {
+          TargetExpr = PeelExpr(TargetExpr);
+          auto* Construct =
+              llvm::dyn_cast_or_null<clang::CXXConstructExpr>(TargetExpr);
+          if (!Construct) break;
+          if (const WrapperConfig* TargetCfg =
+                  FindWrapperConfig(Construct->getType())) {
+            const WrapperOp* LoadCtor = TargetCfg->FindLoadOp("constructor");
+            if (LoadCtor && LoadCtor->ValueArgIndex >= 0 &&
+                Construct->getNumArgs() >
+                    static_cast<unsigned>(LoadCtor->ValueArgIndex) &&
+                !Construct->getArg(LoadCtor->ValueArgIndex)
+                     ->isDefaultArgument()) {
+              TargetExpr = Construct->getArg(LoadCtor->ValueArgIndex);
+              continue;
+            }
+          }
+          if (Construct->getConstructor() &&
+              Construct->getConstructor()->isCopyOrMoveConstructor() &&
+              Construct->getNumArgs() >= 1 &&
+              !Construct->getArg(0)->isDefaultArgument()) {
+            TargetExpr = Construct->getArg(0);
+            continue;
+          }
+          break;
+        }
+        bool IsNonAssignableTarget =
+            TargetExpr && ((llvm::isa<clang::BinaryOperator>(TargetExpr) &&
+                            !llvm::cast<clang::BinaryOperator>(TargetExpr)
+                                 ->isAssignmentOp()) ||
+                           llvm::isa<clang::UnaryOperator>(TargetExpr) ||
+                           llvm::isa<clang::IntegerLiteral>(TargetExpr) ||
+                           llvm::isa<clang::CXXBoolLiteralExpr>(TargetExpr) ||
+                           llvm::isa<clang::CharacterLiteral>(TargetExpr) ||
+                           llvm::isa<clang::FloatingLiteral>(TargetExpr) ||
+                           llvm::isa<clang::StringLiteral>(TargetExpr));
+        if (IsNonAssignableTarget) {
+          return true;
         }
         Node::Id fieldId = GetNodeIdForExpr(Receiver);
         Node::Id valId = GetNodeIdForExpr(ValExpr);
@@ -2654,7 +2830,20 @@ bool DfgVisitor::VisitCallExpr(clang::CallExpr* CE) {
 bool DfgVisitor::VisitCXXConstructExpr(clang::CXXConstructExpr* CE) {
   clang::CXXConstructorDecl* CD = CE->getConstructor();
   if (!CD) return true;
-  if (CD->isDefaultConstructor() || CD->isCopyOrMoveConstructor()) {
+  if (CD->isCopyOrMoveConstructor()) {
+    return true;
+  }
+  // Clang marks constructors whose parameters all carry default arguments
+  // (e.g. Register(int index = kInvalidIndex)) as default constructors; still
+  // wire call sites that pass at least one explicit argument.
+  bool HasExplicitArg = false;
+  for (unsigned i = 0; i < CE->getNumArgs(); ++i) {
+    if (!CE->getArg(i)->isDefaultArgument()) {
+      HasExplicitArg = true;
+      break;
+    }
+  }
+  if (CD->isDefaultConstructor() && !HasExplicitArg) {
     return true;
   }
   if (FindWrapperConfig(CE->getType()) != nullptr) {
@@ -2813,8 +3002,9 @@ bool DfgVisitor::TraverseDecl(clang::Decl* D) {
     if (auto* CTSD =
             llvm::dyn_cast_or_null<clang::ClassTemplateSpecializationDecl>(
                 FD->getDeclContext())) {
-      if (CTSD->getName() == "BitField" ||
-          CTSD->getName() == "BitSetComputer") {
+      if (CTSD->getIdentifier() && (CTSD->getName() == "BitField" ||
+                                    CTSD->getName() == "BitSetComputer" ||
+                                    CTSD->getName() == "BitFieldGroup")) {
         return true;
       }
     }
@@ -3191,6 +3381,32 @@ bool DfgVisitor::TraverseFunctionDecl(clang::FunctionDecl* FD) {
   });
 }
 
+bool DfgVisitor::TraverseVarDecl(clang::VarDecl* VD) {
+  std::optional<InitDeclContextScope> InitScope;
+  if (VD && ContextStack.empty() && VD->hasInit()) {
+    InitScope.emplace(this, VD);
+  }
+  return clang::RecursiveASTVisitor<DfgVisitor>::TraverseVarDecl(VD);
+}
+
+bool DfgVisitor::TraverseVarTemplateSpecializationDecl(
+    clang::VarTemplateSpecializationDecl* VTSD) {
+  std::optional<InitDeclContextScope> InitScope;
+  if (VTSD && ContextStack.empty() && VTSD->hasInit()) {
+    InitScope.emplace(this, VTSD);
+  }
+  return clang::RecursiveASTVisitor<
+      DfgVisitor>::TraverseVarTemplateSpecializationDecl(VTSD);
+}
+
+bool DfgVisitor::TraverseFieldDecl(clang::FieldDecl* FD) {
+  std::optional<InitDeclContextScope> InitScope;
+  if (FD && ContextStack.empty() && FD->hasInClassInitializer()) {
+    InitScope.emplace(this, FD);
+  }
+  return clang::RecursiveASTVisitor<DfgVisitor>::TraverseFieldDecl(FD);
+}
+
 bool DfgVisitor::TraverseCXXMethodDecl(clang::CXXMethodDecl* MD) {
   if (IsReadOnlyRootGetter(MD)) {
     return true;
@@ -3198,8 +3414,8 @@ bool DfgVisitor::TraverseCXXMethodDecl(clang::CXXMethodDecl* MD) {
   if (auto* ParentRD = MD->getParent()) {
     llvm::StringRef ParentName = ParentRD->getName();
     if (ParentName == "BitField" || ParentName == "BitSetComputer" ||
-        ParentName == "AsAtomicImpl" || ParentName == "AsAtomicPointerImpl" ||
-        ParentName == "cast_helper") {
+        ParentName == "BitFieldGroup" || ParentName == "AsAtomicImpl" ||
+        ParentName == "AsAtomicPointerImpl" || ParentName == "cast_helper") {
       return true;
     }
   }
@@ -3271,7 +3487,7 @@ bool DfgVisitor::TraverseCXXConstructorDecl(clang::CXXConstructorDecl* CD) {
                   InitExpr, RHS, Member, EdgeKind::Initialization,
                   GetSourceLocation(Init->getSourceLocation()));
             }
-            if (LHS != 0 && RHS != 0) {
+            if (LHS != 0 && RHS != 0 && LHS != RHS) {
               Edge E;
               E.From = RHS;
               E.To = LHS;
@@ -3525,6 +3741,19 @@ bool DfgVisitor::VisitReturnStmt(clang::ReturnStmt* RS) {
   N.Loc = FuncLoc;
   EmitNode(std::move(N));
 
+  // Do not flow an unshifted BitFieldGroup::with<Bit>(val) slice node into a
+  // return value typed as the packed BitFieldGroup struct; the sub-word write
+  // is flushed to Bit's dedicated bitfield node instead.
+  if (auto* RetCE = llvm::dyn_cast_or_null<clang::CallExpr>(
+          PeelExpr(RS->getRetValue()))) {
+    BitFieldInfo RetBf = ExtractBitFieldInfo(RetCE);
+    if (RetBf.IsValid && RetBf.IsMemberCall && RetBf.OpName == "update" &&
+        !GetBitFieldGroupUnderlyingType(CanonicalFD->getReturnType())
+             .isNull()) {
+      return true;
+    }
+  }
+
   if (RHS != 0 && ReturnNodeId != 0) {
     Edge E;
     E.From = RHS;
@@ -3682,8 +3911,9 @@ class BackingFieldVisitor
       if (auto* CTSD =
               llvm::dyn_cast_or_null<clang::ClassTemplateSpecializationDecl>(
                   FD->getDeclContext())) {
-        if (CTSD->getName() == "BitField" ||
-            CTSD->getName() == "BitSetComputer") {
+        if (CTSD->getIdentifier() && (CTSD->getName() == "BitField" ||
+                                      CTSD->getName() == "BitSetComputer" ||
+                                      CTSD->getName() == "BitFieldGroup")) {
           return true;
         }
       }
@@ -4019,8 +4249,11 @@ const clang::FieldDecl* DfgVisitor::ResolveSetterBackingField(
   return Field;
 }
 
+enum class HostRecordMode { kSkipHeapObjectBase, kAllowHeapObjectBase };
+
 static const clang::CXXRecordDecl* ExtractRecordFromHostExpr(
-    clang::Expr* HostExpr, clang::FunctionDecl* CurrentFunction) {
+    clang::Expr* HostExpr, clang::FunctionDecl* CurrentFunction,
+    HostRecordMode Mode = HostRecordMode::kSkipHeapObjectBase) {
   if (HostExpr) {
     clang::QualType T = HostExpr->IgnoreParenImpCasts()->getType();
     T = T.getNonReferenceType();
@@ -4039,8 +4272,10 @@ static const clang::CXXRecordDecl* ExtractRecordFromHostExpr(
       }
     }
     if (const clang::CXXRecordDecl* RD = T->getAsCXXRecordDecl()) {
-      if (RD->getName() != "HeapObject" && RD->getName() != "Object" &&
-          RD->getName() != "HeapObjectLayout") {
+      bool SkipBase = (Mode == HostRecordMode::kSkipHeapObjectBase &&
+                       (RD->getName() == "HeapObject" ||
+                        RD->getName() == "HeapObjectLayout"));
+      if (!SkipBase && RD->getName() != "Object") {
         return RD->getCanonicalDecl();
       }
     }
@@ -4092,6 +4327,22 @@ static const clang::ValueDecl* FindOffsetVarInHierarchy(
   return nullptr;
 }
 
+static clang::FieldDecl* FindZeroOffsetField(const clang::CXXRecordDecl* RD) {
+  if (!RD) return nullptr;
+  RD = RD->getDefinition();
+  if (!RD) return nullptr;
+  for (const auto& Base : RD->bases()) {
+    if (clang::FieldDecl* F =
+            FindZeroOffsetField(Base.getType()->getAsCXXRecordDecl())) {
+      return F;
+    }
+  }
+  for (clang::FieldDecl* F : RD->fields()) {
+    return F;
+  }
+  return nullptr;
+}
+
 DfgVisitor::OffsetFieldAccess DfgVisitor::ExtractOffsetFieldAccess(
     clang::CallExpr* CE) {
   OffsetFieldAccess Access;
@@ -4113,7 +4364,7 @@ DfgVisitor::OffsetFieldAccess DfgVisitor::ExtractOffsetFieldAccess(
               Args[0].getKind() == clang::TemplateArgument::Type &&
               Args[1].getKind() == clang::TemplateArgument::Integral) {
             int64_t Offset = Args[1].getAsIntegral().getSExtValue();
-            if (Offset > 0 && CE->getNumArgs() >= 1) {
+            if (Offset >= 0 && CE->getNumArgs() >= 1) {
               llvm::StringRef Op = MD->getName();
               bool IsLoad = (Op == "load" || Op == "Relaxed_Load" ||
                              Op == "Acquire_Load" || Op == "SeqCst_Load" ||
@@ -4130,18 +4381,49 @@ DfgVisitor::OffsetFieldAccess DfgVisitor::ExtractOffsetFieldAccess(
                               Op == "SeqCst_CompareAndSwap" ||
                               Op == "SeqCst_Swap" || Op == "Relaxed_Swap");
               if (IsLoad || IsStore) {
-                clang::Expr* HostExpr = CE->getArg(0);
-                // In 2-arg load(PtrComprCageBase, host) or 3-arg store, check if arg 0 is cage_base
+                unsigned HostArgIdx = 0;
+                // In 2-arg load(PtrComprCageBase, host) or 3-arg store, check
+                // if arg 0 is cage_base.
                 if (CE->getNumArgs() >= 2) {
                   std::string Arg0Type =
                       CE->getArg(0)->getType().getAsString();
                   if (Arg0Type.find("CageBase") != std::string::npos ||
                       Arg0Type.find("Isolate") != std::string::npos) {
-                    HostExpr = CE->getArg(1);
+                    HostArgIdx = 1;
                   }
                 }
+                // TaggedField defaults kFieldOffset to 0 when callers supply a
+                // runtime offset argument; only treat offset 0 as a static
+                // field access (such as HeapObject::MapField) when no runtime
+                // offset is passed.
+                bool HasDynamicOffsetArg = false;
+                if (Offset == 0) {
+                  if (IsLoad) {
+                    HasDynamicOffsetArg =
+                        CE->getNumArgs() > HostArgIdx + 1 &&
+                        !CE->getArg(HostArgIdx + 1)->isDefaultArgument();
+                  } else {
+                    bool IsCas = (Op == "Release_CompareAndSwap" ||
+                                  Op == "Relaxed_CompareAndSwap" ||
+                                  Op == "AcquireRelease_CompareAndSwap" ||
+                                  Op == "SeqCst_CompareAndSwap");
+                    HasDynamicOffsetArg =
+                        !IsCas && CE->getNumArgs() > HostArgIdx + 2 &&
+                        !CE->getArg(HostArgIdx + 1)->getType().isNull() &&
+                        CE->getArg(HostArgIdx + 1)
+                            ->getType()
+                            ->isIntegralOrEnumerationType();
+                  }
+                }
+                if (HasDynamicOffsetArg) {
+                  return Access;
+                }
+                clang::Expr* HostExpr = CE->getArg(HostArgIdx);
                 const clang::CXXRecordDecl* HolderRD =
-                    ExtractRecordFromHostExpr(HostExpr, CurrentFunction);
+                    ExtractRecordFromHostExpr(
+                        HostExpr, CurrentFunction,
+                        Offset == 0 ? HostRecordMode::kAllowHeapObjectBase
+                                    : HostRecordMode::kSkipHeapObjectBase);
                 if (HolderRD) {
                   Access.IsValid = true;
                   Access.IsStore = IsStore;
@@ -4247,9 +4529,14 @@ DfgVisitor::OffsetFieldAccess DfgVisitor::ExtractOffsetFieldAccess(
 
 Node::Id DfgVisitor::GetOrCreateOffsetFieldNode(
     const OffsetFieldAccess& Access) {
-  if (!Access.IsValid || !Access.HolderRD || Access.Offset <= 0) return 0;
+  if (!Access.IsValid || !Access.HolderRD || Access.Offset < 0) return 0;
 
   const clang::CXXRecordDecl* OwnerRD = Access.HolderRD->getCanonicalDecl();
+  if (Access.Offset == 0) {
+    if (clang::FieldDecl* ZeroField = FindZeroOffsetField(OwnerRD)) {
+      return GetOrCreateNodeForDecl(ZeroField);
+    }
+  }
   const clang::ValueDecl* OffsetVar = Access.OffsetVar;
   if (!OffsetVar) {
     OffsetVar = FindOffsetVarInHierarchy(OwnerRD, Access.Offset, *Context,
@@ -4301,18 +4588,68 @@ DfgVisitor::BitFieldInfo DfgVisitor::ExtractBitFieldInfo(clang::CallExpr* CE) {
   if (!CE) return Info;
   clang::FunctionDecl* FD = CE->getDirectCallee();
   auto* MD = llvm::dyn_cast_or_null<clang::CXXMethodDecl>(FD);
-  if (!MD || !MD->isStatic()) return Info;
+  if (!MD || !MD->getIdentifier()) return Info;
 
   llvm::StringRef Op = MD->getName();
-  if (Op != "encode" && Op != "update" && Op != "decode") {
-    return Info;
-  }
-
-  auto* CTSD = llvm::dyn_cast_or_null<clang::ClassTemplateSpecializationDecl>(
-      MD->getParent());
-  if (!CTSD ||
-      (CTSD->getName() != "BitField" && CTSD->getName() != "BitSetComputer")) {
-    return Info;
+  const clang::ClassTemplateSpecializationDecl* CTSD = nullptr;
+  if (MD->isStatic()) {
+    if (Op != "encode" && Op != "update" && Op != "decode") {
+      return Info;
+    }
+    CTSD = llvm::dyn_cast_or_null<clang::ClassTemplateSpecializationDecl>(
+        MD->getParent());
+    if (!CTSD || !CTSD->getIdentifier() ||
+        (CTSD->getName() != "BitField" &&
+         CTSD->getName() != "BitSetComputer")) {
+      return Info;
+    }
+    Info.OpName = Op.str();
+  } else {
+    if (Op != "get" && Op != "with" && Op != "with_unchecked") {
+      return Info;
+    }
+    if (!llvm::isa<clang::CXXMemberCallExpr>(CE)) return Info;
+    const auto* GroupCTSD =
+        llvm::dyn_cast_or_null<clang::ClassTemplateSpecializationDecl>(
+            MD->getParent());
+    if (!GroupCTSD || !GroupCTSD->getIdentifier() ||
+        GroupCTSD->getName() != "BitFieldGroup") {
+      return Info;
+    }
+    // Prefer the call-site explicit template argument to preserve TypedefType
+    // sugar (e.g. IsCallableBit) before Clang canonicalizes specialization
+    // args.
+    clang::QualType BitQT;
+    if (clang::Expr* Callee = CE->getCallee()) {
+      if (auto* ME = llvm::dyn_cast<clang::MemberExpr>(
+              Callee->IgnoreParenImpCasts())) {
+        if (ME->getNumTemplateArgs() >= 1 &&
+            ME->getTemplateArgs()[0].getArgument().getKind() ==
+                clang::TemplateArgument::Type) {
+          BitQT = ME->getTemplateArgs()[0].getArgument().getAsType();
+        }
+      }
+    }
+    if (BitQT.isNull()) {
+      if (const auto* FTSI = MD->getTemplateSpecializationInfo()) {
+        if (FTSI->TemplateArguments && FTSI->TemplateArguments->size() >= 1 &&
+            FTSI->TemplateArguments->get(0).getKind() ==
+                clang::TemplateArgument::Type) {
+          BitQT = FTSI->TemplateArguments->get(0).getAsType();
+        }
+      }
+    }
+    if (BitQT.isNull()) return Info;
+    if (const auto* TT = BitQT->getAs<clang::TypedefType>()) {
+      Info.TypedefDecl = TT->getDecl();
+    }
+    CTSD = llvm::dyn_cast_or_null<clang::ClassTemplateSpecializationDecl>(
+        BitQT->getAsCXXRecordDecl());
+    if (!CTSD || !CTSD->getIdentifier() || CTSD->getName() != "BitField") {
+      return Info;
+    }
+    Info.IsMemberCall = true;
+    Info.OpName = (Op == "get") ? "decode" : "update";
   }
 
   const auto& Args = CTSD->getTemplateArgs();
@@ -4324,7 +4661,6 @@ DfgVisitor::BitFieldInfo DfgVisitor::ExtractBitFieldInfo(clang::CallExpr* CE) {
   }
 
   Info.IsValid = true;
-  Info.OpName = Op.str();
   Info.FieldType = Args[0].getAsType();
   if (CTSD->getName() == "BitSetComputer") {
     // BitSetComputer<T, kBitsPerItem, kBitsPerWord, U>
@@ -4400,11 +4736,13 @@ const clang::FieldDecl* DfgVisitor::ExtractBackingFieldFromExpr(
 
   if (auto* CE = llvm::dyn_cast<clang::CallExpr>(E)) {
     BitFieldInfo Bf = ExtractBitFieldInfo(CE);
-    if (Bf.IsValid &&
-        (Bf.OpName == "update" ||
-         (Bf.OpName == "encode" && CE->getNumArgs() == 3)) &&
-        CE->getNumArgs() >= 1) {
-      return ExtractBackingFieldFromExpr(CE->getArg(0), Depth + 1);
+    if (Bf.IsValid && (Bf.OpName == "update" ||
+                       (Bf.OpName == "encode" && CE->getNumArgs() == 3))) {
+      clang::Expr* PrevExpr =
+          Bf.IsMemberCall ? llvm::cast<clang::CXXMemberCallExpr>(CE)
+                                ->getImplicitObjectArgument()
+                          : (CE->getNumArgs() >= 1 ? CE->getArg(0) : nullptr);
+      return ExtractBackingFieldFromExpr(PrevExpr, Depth + 1);
     }
     if (auto* FD = CE->getDirectCallee()) {
       if (CE->getNumArgs() >= 1 &&
@@ -4521,12 +4859,104 @@ void DfgVisitor::FlushBitFieldWriteToField(PendingBitFieldWrite& Write,
   }
 }
 
+namespace {
+
+class RecordBitFieldUsageCollector
+    : public clang::RecursiveASTVisitor<RecordBitFieldUsageCollector> {
+ public:
+  using RecordCallFn =
+      std::function<void(clang::CallExpr*, const clang::FieldDecl*)>;
+  using ExtractFieldFn = std::function<const clang::FieldDecl*(clang::Expr*)>;
+
+  RecordBitFieldUsageCollector(RecordCallFn OnCall, ExtractFieldFn ExtractField)
+      : OnCall(std::move(OnCall)), ExtractField(std::move(ExtractField)) {}
+
+  bool shouldVisitTemplateInstantiations() const { return true; }
+
+  void SetTargetField(const clang::FieldDecl* F) { TargetField = F; }
+
+  bool VisitCallExpr(clang::CallExpr* CE) {
+    OnCall(CE, TargetField);
+    return true;
+  }
+
+  bool VisitBinaryOperator(clang::BinaryOperator* BO) {
+    if (!BO->isAssignmentOp()) return true;
+    const clang::FieldDecl* F = ExtractField(BO->getLHS());
+    if (!F) return true;
+    const clang::FieldDecl* PrevTarget = TargetField;
+    TargetField = F->getCanonicalDecl();
+    TraverseStmt(BO->getRHS());
+    TargetField = PrevTarget;
+    return false;
+  }
+
+ private:
+  RecordCallFn OnCall;
+  ExtractFieldFn ExtractField;
+  const clang::FieldDecl* TargetField = nullptr;
+};
+
+}  // namespace
+
+bool DfgVisitor::RecordFieldUsesBitField(const clang::CXXRecordDecl* ParentRD,
+                                         const clang::FieldDecl* Field,
+                                         const clang::TypedefNameDecl* TD) {
+  if (!ParentRD || !Field || !TD) return false;
+  auto [CacheIt, Inserted] = RecordBitFieldBackingFields.try_emplace(ParentRD);
+  if (Inserted) {
+    RecordBitFieldMap& UsageMap = CacheIt->second;
+    RecordBitFieldUsageCollector Collector(
+        [this, &UsageMap](clang::CallExpr* CE,
+                          const clang::FieldDecl* TargetField) {
+          BitFieldInfo Info = ExtractBitFieldInfo(CE);
+          if (!Info.IsValid || !Info.TypedefDecl) return;
+          const clang::TypedefNameDecl* CanonTD =
+              Info.TypedefDecl->getCanonicalDecl();
+          if (TargetField) {
+            UsageMap[CanonTD].insert(TargetField);
+          }
+          if ((Info.OpName == "decode" || Info.OpName == "update" ||
+               (Info.OpName == "encode" && CE->getNumArgs() == 3)) &&
+              CE->getNumArgs() >= 1) {
+            if (const clang::FieldDecl* F =
+                    ExtractBackingFieldFromExpr(CE->getArg(0))) {
+              UsageMap[CanonTD].insert(F->getCanonicalDecl());
+            }
+          }
+        },
+        [this](clang::Expr* E) { return ExtractBackingFieldFromExpr(E); });
+    for (const clang::CXXMethodDecl* MD : ParentRD->methods()) {
+      const clang::FunctionDecl* Def = nullptr;
+      if (!MD->hasBody(Def)) continue;
+      if (const auto* CD = llvm::dyn_cast<clang::CXXConstructorDecl>(Def)) {
+        for (const clang::CXXCtorInitializer* Init : CD->inits()) {
+          if (!Init->isAnyMemberInitializer() || !Init->getAnyMember() ||
+              !Init->getInit()) {
+            continue;
+          }
+          Collector.SetTargetField(Init->getAnyMember()->getCanonicalDecl());
+          Collector.TraverseStmt(Init->getInit());
+          Collector.SetTargetField(nullptr);
+        }
+      }
+      Collector.TraverseStmt(Def->getBody());
+    }
+  }
+  auto It = CacheIt->second.find(TD->getCanonicalDecl());
+  if (It == CacheIt->second.end()) return false;
+  return It->second.contains(Field->getCanonicalDecl());
+}
+
 void DfgVisitor::FlushRawWordWriteToRecordBitFields(
     clang::Expr* RhsExpr, Node::Id RhsId, const clang::FieldDecl* Field,
     EdgeKind Kind, const SourceLocation& Loc) {
   if (!RhsExpr || RhsId == 0 || !Field) return;
   clang::QualType FieldQT = Field->getType();
-  if (FieldQT.isNull() || !FieldQT->isIntegralOrEnumerationType()) return;
+  if (FieldQT.isNull() || !FieldQT->isIntegralType(*Context) ||
+      FieldQT->isEnumeralType()) {
+    return;
+  }
   clang::QualType RhsQT = RhsExpr->getType();
   if (RhsQT.isNull() || !RhsQT->isIntegralOrEnumerationType() ||
       RhsExpr->isTypeDependent() || RhsExpr->isValueDependent()) {
@@ -4573,6 +5003,14 @@ void DfgVisitor::FlushRawWordWriteToRecordBitFields(
     if (Args.size() >= 4 &&
         Args[3].getKind() == clang::TemplateArgument::Type) {
       Info.BaseType = Args[3].getAsType();
+      if (!Info.BaseType.isNull() && Info.BaseType->isIntegralType(*Context) &&
+          Context->getTypeSize(FieldQT) !=
+              Context->getTypeSize(Info.BaseType)) {
+        continue;
+      }
+    }
+    if (!RecordFieldUsesBitField(ParentRD, Field, TD)) {
+      continue;
     }
     Info.TypedefDecl = TD;
 
@@ -4625,8 +5063,12 @@ bool DfgVisitor::EnsureBitFieldCallProcessed(clang::CallExpr* CE) {
   }
 
   if (Info.OpName == "decode") {
-    if (CE->getNumArgs() >= 1) {
-      const clang::FieldDecl* F = ExtractBackingFieldFromExpr(CE->getArg(0));
+    clang::Expr* BaseWordExpr =
+        Info.IsMemberCall ? llvm::cast<clang::CXXMemberCallExpr>(CE)
+                                ->getImplicitObjectArgument()
+                          : (CE->getNumArgs() >= 1 ? CE->getArg(0) : nullptr);
+    if (BaseWordExpr) {
+      const clang::FieldDecl* F = ExtractBackingFieldFromExpr(BaseWordExpr);
       if (F) {
         Node::Id FieldBitId = GetOrCreateBitFieldNode(F, Info);
         if (FieldBitId != 0 && CallId != 0) {
@@ -4637,14 +5079,15 @@ bool DfgVisitor::EnsureBitFieldCallProcessed(clang::CallExpr* CE) {
           E.Loc = CallLoc;
           EmitEdge(std::move(E));
         }
-      } else {
-        Node::Id ArgId = GetNodeIdForExpr(CE->getArg(0));
+      } else if (!(Info.IsMemberCall && Info.TypedefDecl &&
+                   llvm::isa<clang::CXXThisExpr>(PeelExpr(BaseWordExpr)))) {
+        Node::Id ArgId = GetNodeIdForExpr(BaseWordExpr);
         if (ArgId != 0 && CallId != 0 && ArgId != CallId) {
           Edge E;
           E.From = ArgId;
           E.To = CallId;
           E.Kind = EdgeKind::ArgPass;
-          E.Loc = GetSourceLocation(CE->getArg(0)->getBeginLoc());
+          E.Loc = GetSourceLocation(BaseWordExpr->getBeginLoc());
           if (E.Loc.File.empty()) E.Loc = CallLoc;
           EmitEdge(std::move(E));
         }
@@ -4664,20 +5107,18 @@ bool DfgVisitor::EnsureBitFieldCallProcessed(clang::CallExpr* CE) {
     return true;
   }
 
-  if ((Info.OpName == "update" && CE->getNumArgs() >= 2) ||
+  if ((Info.OpName == "update" &&
+       CE->getNumArgs() >= (Info.IsMemberCall ? 1u : 2u)) ||
       (Info.OpName == "encode" && CE->getNumArgs() == 3)) {
-    // BitField::update(previous, value) or
-    // BitSetComputer::encode(previous, item, value)
-    clang::Expr* PrevExpr = CE->getArg(0);
-    Node::Id PrevId = GetNodeIdForExpr(PrevExpr);
-    if (PrevId != 0 && CallId != 0 && PrevId != CallId) {
-      Edge E;
-      E.From = PrevId;
-      E.To = CallId;
-      E.Kind = EdgeKind::ArgPass;
-      E.Loc = GetSourceLocation(PrevExpr->getBeginLoc());
-      EmitEdge(std::move(E));
-    }
+    // BitField::update(previous, value), BitFieldGroup::with<Bit>(value), and
+    // BitSetComputer::encode(previous, item, value) replace only Info's bit
+    // slice with value. Do not wire `previous` into CallId, because CallId is
+    // typed to Info's bit width and flushed to Info's bitfield node; sibling
+    // writes carried in `previous` are collected separately below.
+    clang::Expr* PrevExpr = Info.IsMemberCall
+                                ? llvm::cast<clang::CXXMemberCallExpr>(CE)
+                                      ->getImplicitObjectArgument()
+                                : CE->getArg(0);
     clang::Expr* ValExpr = CE->getArg(CE->getNumArgs() - 1);
     Node::Id ValId = GetNodeIdForExpr(ValExpr);
     if (ValId != 0 && CallId != 0) {
@@ -4692,11 +5133,11 @@ bool DfgVisitor::EnsureBitFieldCallProcessed(clang::CallExpr* CE) {
     size_t wIdx = Ctx.PendingWrites.size();
     Ctx.PendingWrites.push_back({Info, CallId, CallLoc, false});
 
-    std::vector<size_t> Combined = CollectBitFieldWrites(CE->getArg(0));
+    std::vector<size_t> Combined = CollectBitFieldWrites(PrevExpr);
     Combined.push_back(wIdx);
     Ctx.ExprBitFieldWrites[PeelExpr(CE)] = Combined;
 
-    if (const clang::FieldDecl* F = ExtractBackingFieldFromExpr(CE->getArg(0))) {
+    if (const clang::FieldDecl* F = ExtractBackingFieldFromExpr(PrevExpr)) {
       for (size_t idx : Combined) {
         FlushBitFieldWriteToField(Ctx.PendingWrites[idx], F);
       }

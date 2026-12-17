@@ -37,6 +37,7 @@ const state = {
   activeStepIndex: 0,
   collapsedTreeIds: new Set(),
   expandedBranchLimits: new Map(), // tree_id -> max children limit
+  expandedOperands: new Map(), // `${tree_id}:${opIndex}` -> { loading, open, error, data }
   taintFilter: 'all',
   rangeFilter: 'all',
 
@@ -199,10 +200,13 @@ async function initMonaco() {
             const tids = state.canonicalToTreeIds.get(hit.id);
             const firstTNode = state.treeById.get(tids[0]);
             if (firstTNode) {
+              const effRange = getEffectiveRange(firstTNode);
+              const unsbxInfo = getUnsandboxedRangeDisplay(firstTNode);
+              const unsbxSuffix = unsbxInfo ? ` · \`${unsbxInfo.text}\`` : '';
               const rangeSuffix =
-                firstTNode.value_range && firstTNode.value_range.display
-                  ? ` · Value Range: \`${firstTNode.value_range.display}\``
-                  : '';
+                effRange && effRange.display
+                  ? ` · Value Range: \`${effRange.display}\`${unsbxSuffix}`
+                  : unsbxSuffix;
               mdLines.push(
                 `---\n**In Active Trace**: Flow Kind \`${firstTNode.flow_kind}\` (Depth ${firstTNode.depth})${rangeSuffix}`
               );
@@ -980,6 +984,10 @@ async function runDataflowQuery(method, file, line, column, opts = {}) {
         file,
         line,
         column,
+        ...(opts.nodeId ? { nodeId: String(opts.nodeId) } : {}),
+        ...(opts.callStack && opts.callStack.length > 0
+          ? { callStack: opts.callStack }
+          : {}),
         pruneCycles: state.pruneCycles,
       }),
     });
@@ -1059,6 +1067,7 @@ function indexQueryTree(root) {
   state.canonicalToTreeIds.clear();
   state.collapsedTreeIds.clear();
   state.expandedBranchLimits.clear();
+  state.expandedOperands.clear();
 
   function walk(node) {
     state.treeById.set(node.tree_id, node);
@@ -1191,22 +1200,28 @@ function renderStepperBar() {
 
     const crumb = document.createElement('button');
     crumb.className = `step-crumb ${idx === state.activeStepIndex ? 'active' : ''}`;
+    const effRange = getEffectiveRange(tnode);
     const rangeHtml =
-      tnode.value_range && tnode.value_range.display
-        ? `<span class="value-range-pill">${esc(tnode.value_range.display)}</span>`
+      effRange && effRange.display
+        ? `<span class="value-range-pill">${esc(effRange.display)}</span>`
         : '';
-    const taintKind = normalizeTaintKind(tnode.heap_taint);
+    const taintKind = normalizeTaintKind(getEffectiveTaint(tnode));
     const taintHtml = taintKind
       ? `<span class="heap-taint-pill taint-${esc(taintKind)}" title="${esc(formatTaintTitle(taintKind, false))}">${esc(formatTaintLabel(taintKind, false))}</span>`
       : '';
     const deadHtml = tnode.is_dead
       ? `<span class="dead-node-pill" title="Dead parameter / uncalled function (no incoming call sites in index)">DEAD</span>`
       : '';
+    const unsbxInfo = getUnsandboxedRangeDisplay(tnode);
+    const unsbxHtml = unsbxInfo
+      ? `<span class="unsandboxed-range-pill${unsbxInfo.sandboxOnly ? ' sandbox-only' : ''}" title="${esc(unsbxInfo.title)}">${esc(unsbxInfo.text)}</span>`
+      : '';
     crumb.innerHTML = `
       <span class="step-idx">${idx + 1}</span>
       <span>${esc(n.name || 'expr')}</span>
       ${deadHtml}
       ${rangeHtml}
+      ${unsbxHtml}
       ${taintHtml}
       <span style="opacity:0.7">${esc(basename(loc.file))}:${loc.line}</span>
     `;
@@ -1322,12 +1337,17 @@ function applyEditorDecorations() {
         const stepTotal = state.activePath.length;
         annotatedLines.add(loc.line);
 
+        const selectedRange = getEffectiveRange(selectedNode);
+        const selectedUnsbx = getUnsandboxedRangeDisplay(selectedNode);
         const rangeLabel =
-          selectedNode.value_range && selectedNode.value_range.display
-            ? ` ${selectedNode.value_range.display}`
-            : '';
-        const taintLabel = selectedNode.heap_taint
-          ? ` [${formatTaintLabel(selectedNode.heap_taint, false)}]`
+          selectedRange && selectedRange.display
+            ? ` ${selectedRange.display}${selectedUnsbx ? ' (' + selectedUnsbx.text + ')' : ''}`
+            : selectedUnsbx
+              ? ` (${selectedUnsbx.text})`
+              : '';
+        const selectedTaint = getEffectiveTaint(selectedNode);
+        const taintLabel = selectedTaint
+          ? ` [${formatTaintLabel(selectedTaint, false)}]`
           : '';
         const deadLabel = selectedNode.is_dead ? ' [DEAD]' : '';
         newDecorations.push({
@@ -1360,12 +1380,17 @@ function applyEditorDecorations() {
       if (loc.file === state.currentFile && loc.line > 0 && !annotatedLines.has(loc.line)) {
         annotatedLines.add(loc.line);
         const n = tnode.node || {};
+        const stepRange = getEffectiveRange(tnode);
+        const stepUnsbx = getUnsandboxedRangeDisplay(tnode);
         const rangeLabel =
-          tnode.value_range && tnode.value_range.display
-            ? ` ${tnode.value_range.display}`
-            : '';
-        const taintLabel = tnode.heap_taint
-          ? ` [${formatTaintLabel(tnode.heap_taint, false)}]`
+          stepRange && stepRange.display
+            ? ` ${stepRange.display}${stepUnsbx ? ' (' + stepUnsbx.text + ')' : ''}`
+            : stepUnsbx
+              ? ` (${stepUnsbx.text})`
+              : '';
+        const stepTaint = getEffectiveTaint(tnode);
+        const taintLabel = stepTaint
+          ? ` [${formatTaintLabel(stepTaint, false)}]`
           : '';
         const deadLabel = tnode.is_dead ? ' [DEAD]' : '';
         newDecorations.push({
@@ -1441,6 +1466,56 @@ function formatTaintTitle(taint, isPath = false) {
     : 'Tainted by V8 In-Sandbox Heap Read (Untrusted)';
 }
 
+function isExcludingSandbox() {
+  return state.taintFilter === 'exclude-sandbox';
+}
+
+function getEffectiveRange(item) {
+  if (!item) return null;
+  if (isExcludingSandbox() && normalizeTaintKind(item.heap_taint) === 'sandbox') {
+    return item.unsandboxed_value_range || null;
+  }
+  return item.value_range || null;
+}
+
+function getEffectiveTaint(item) {
+  if (!item || !item.heap_taint) return null;
+  if (isExcludingSandbox() && normalizeTaintKind(item.heap_taint) === 'sandbox') {
+    return null;
+  }
+  return item.heap_taint;
+}
+
+function getUnsandboxedRangeDisplay(item, includeSandboxOnly = item && item.depth === 0) {
+  if (!item || normalizeTaintKind(item.heap_taint) !== 'sandbox') return null;
+  if (!item.value_range || !item.value_range.display) return null;
+  if (isExcludingSandbox()) {
+    if (item.unsandboxed_value_range && item.unsandboxed_value_range.display) {
+      return null;
+    }
+    if (!includeSandboxOnly) return null;
+    return {
+      text: 'no-sbx: none',
+      title: 'All contributing integral paths pass through heap:sandbox reads',
+      sandboxOnly: true,
+    };
+  }
+  if (item.unsandboxed_value_range && item.unsandboxed_value_range.display) {
+    const display = item.unsandboxed_value_range.display;
+    return {
+      text: `no-sbx: ${display}`,
+      title: `Estimated Integral Value Range excluding heap:sandbox inputs: ${display}`,
+      sandboxOnly: false,
+    };
+  }
+  if (!includeSandboxOnly) return null;
+  return {
+    text: 'no-sbx: none',
+    title: 'All contributing integral paths pass through heap:sandbox reads',
+    sandboxOnly: true,
+  };
+}
+
 function matchesLeafTaintFilter(tnode, taintFilter) {
   if (!taintFilter || taintFilter === 'all') return true;
   const own = normalizeTaintKind(tnode.heap_taint);
@@ -1466,6 +1541,8 @@ function matchesLeafTaintFilter(tnode, taintFilter) {
       return !own && !path;
     case 'untainted-leaf':
       return !own;
+    case 'exclude-sandbox':
+      return own !== 'sandbox' && path !== 'sandbox';
     default:
       return true;
   }
@@ -1524,6 +1601,183 @@ function matchesLeafRangeFilter(tnode, rangeFilter, rootRange) {
   }
 }
 
+function serializeCallStack(frames) {
+  return (frames || [])
+    .filter((f) => f && f.rel_file && f.line > 0 && f.column > 0)
+    .map((f) => ({ file: f.rel_file, line: f.line, column: f.column }));
+}
+
+function registerExpandedOperandSubtree(root, prefix, parentTreeId) {
+  function walk(node, isTopChild, localParentId, depth) {
+    const newId = `${prefix}${node.tree_id}`;
+    node.tree_id = newId;
+    node.parent_tree_id = isTopChild ? parentTreeId : localParentId;
+    node.depth = depth;
+    state.treeById.set(newId, node);
+    const cid = node.canonical_id;
+    if (!state.canonicalToTreeIds.has(cid)) {
+      state.canonicalToTreeIds.set(cid, []);
+    }
+    state.canonicalToTreeIds.get(cid).push(newId);
+    if ((depth >= 3 && (node.children || []).length > 0) || node.is_cached) {
+      state.collapsedTreeIds.add(newId);
+    }
+    for (const c of node.children || []) {
+      walk(c, false, newId, depth + 1);
+    }
+  }
+  for (const child of root.children || []) {
+    walk(child, true, parentTreeId, 1);
+  }
+}
+
+async function toggleOperandExpansion(tnode, op, opIndex) {
+  const key = `${tnode.tree_id}:${opIndex}`;
+  const existing = state.expandedOperands.get(key);
+  if (existing) {
+    if (existing.loading) return;
+    existing.open = !existing.open;
+    renderTreeView();
+    return;
+  }
+
+  const loc = op.location || {};
+  const relFile = loc.rel_file || '';
+  if (!relFile || !loc.line || !loc.column) return;
+
+  const entry = { loading: true, open: true, error: null, data: null };
+  state.expandedOperands.set(key, entry);
+  renderTreeView();
+
+  const callStack = serializeCallStack(op.call_stack);
+  const queryRef = state.queryData;
+  try {
+    const res = await fetch('/api/query', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        method: 'query/from-leaves',
+        file: relFile,
+        line: loc.line,
+        column: loc.column,
+        nodeId: String(op.id),
+        ...(callStack.length > 0 ? { callStack } : {}),
+        pruneCycles: state.pruneCycles,
+      }),
+    });
+    const data = await res.json();
+    if (state.queryData !== queryRef) return;
+    if (!res.ok || !data.root) {
+      entry.error = 'No upstream flow found';
+    } else {
+      registerExpandedOperandSubtree(
+        data.root,
+        `op_${tnode.tree_id}_${opIndex}_`,
+        tnode.tree_id
+      );
+      entry.data = data;
+    }
+  } catch (err) {
+    if (state.queryData !== queryRef) return;
+    entry.error = 'Failed to load operand leaves';
+  } finally {
+    entry.loading = false;
+    if (state.queryData === queryRef) {
+      renderTreeView();
+    }
+  }
+}
+
+function appendExpandedOperandGroupsDOM(wrapper, tnode, renderChildNode) {
+  const operands = tnode.operands || [];
+  for (let i = 0; i < operands.length; i++) {
+    const op = operands[i];
+    const entry = state.expandedOperands.get(`${tnode.tree_id}:${i}`);
+    if (!entry || !entry.open) continue;
+
+    const group = document.createElement('div');
+    group.className = 'expanded-operand-group';
+
+    const header = document.createElement('div');
+    header.className = 'expanded-operand-header';
+    const rangeText =
+      op.value_range && op.value_range.display ? ` ${op.value_range.display}` : '';
+    const children =
+      entry.data && entry.data.root ? entry.data.root.children || [] : [];
+    const countText = entry.data ? ` · ${children.length} leaves` : '';
+    const title = document.createElement('span');
+    title.textContent = `↳ ${op.name}${rangeText}${countText}`;
+    header.appendChild(title);
+
+    const loc = op.location || {};
+    if (loc.rel_file && loc.line > 0 && loc.column > 0) {
+      const focusBtn = document.createElement('button');
+      focusBtn.type = 'button';
+      focusBtn.className = 'operand-focus-btn';
+      focusBtn.textContent = 'Focus';
+      focusBtn.title = `Run full origin query rooted at ${op.name}`;
+      focusBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        runDataflowQuery('query/from-leaves', loc.rel_file, loc.line, loc.column, {
+          nodeId: op.id,
+          callStack: serializeCallStack(op.call_stack),
+        });
+      });
+      header.appendChild(focusBtn);
+    }
+    group.appendChild(header);
+
+    if (entry.loading) {
+      const status = document.createElement('div');
+      status.className = 'expanded-operand-status';
+      status.textContent = 'Loading operand leaves…';
+      group.appendChild(status);
+    } else if (entry.error) {
+      const status = document.createElement('div');
+      status.className = 'expanded-operand-status';
+      status.textContent = entry.error;
+      group.appendChild(status);
+    } else if (children.length === 0) {
+      const status = document.createElement('div');
+      status.className = 'expanded-operand-status';
+      status.textContent = 'No upstream leaves';
+      group.appendChild(status);
+    } else {
+      const limitKey = `op_limit_${tnode.tree_id}:${i}`;
+      const limit = state.expandedBranchLimits.get(limitKey) || 25;
+      for (const c of children.slice(0, limit)) {
+        const sub = renderChildNode(c);
+        if (sub) group.appendChild(sub);
+      }
+      const remaining = children.length - Math.min(children.length, limit);
+      if (remaining > 0) {
+        const more = document.createElement('div');
+        more.className = 'tree-node-row tree-more-branches-row';
+        more.textContent = `▸ … +${remaining} more operand leaves (click to expand)`;
+        more.addEventListener('click', (e) => {
+          e.stopPropagation();
+          state.expandedBranchLimits.set(
+            limitKey,
+            remaining <= 200 ? children.length : limit + 200
+          );
+          renderTreeView();
+        });
+        group.appendChild(more);
+      }
+    }
+    wrapper.appendChild(group);
+  }
+}
+
+function renderTreeLeafOnlyItem(tnode, activePathSet) {
+  const wrapper = document.createElement('div');
+  wrapper.appendChild(createTreeRowDOM(tnode, activePathSet, false));
+  appendExpandedOperandGroupsDOM(wrapper, tnode, (c) =>
+    renderTreeLeafOnlyItem(c, activePathSet)
+  );
+  return wrapper;
+}
+
 // Render Hierarchical Tree View
 function renderTreeView() {
   const container = document.getElementById('flow-tree-root');
@@ -1542,7 +1796,7 @@ function renderTreeView() {
   const hasAnyFilter = Boolean(filterText) || hasLeafFilter;
   const leavesOnly = document.getElementById('leaves-only-checkbox').checked;
   const activePathSet = new Set(state.activePath);
-  const rootRange = state.queryData.root.value_range || null;
+  const rootRange = getEffectiveRange(state.queryData.root);
   const isFromLeaves =
     state.queryData.method === 'query/from-leaves' ||
     state.queryData.root.canonical_id === '0';
@@ -1557,7 +1811,9 @@ function renderTreeView() {
       if (filterText && !matchesTreeFilter(tnode, filterText)) continue;
       matchedCount++;
       if (state.treeById.has(lf.tree_id)) {
-        container.appendChild(createTreeRowDOM(state.treeById.get(lf.tree_id), activePathSet, false));
+        container.appendChild(
+          renderTreeLeafOnlyItem(state.treeById.get(lf.tree_id), activePathSet)
+        );
       }
     }
     summaryEl.textContent = hasAnyFilter
@@ -1583,6 +1839,13 @@ function renderTreeView() {
     }
 
     // For query/incoming or query/outgoing: check if any terminal node in subtree matches
+    if (
+      taintFilter === 'exclude-sandbox' &&
+      tnode.depth > 0 &&
+      normalizeTaintKind(tnode.heap_taint) === 'sandbox'
+    ) {
+      return false;
+    }
     const children = tnode.children || [];
     if (children.length === 0) {
       if (hasLeafFilter) {
@@ -1610,9 +1873,16 @@ function renderTreeView() {
     summaryEl.textContent = `Tree (${m.totalTreeNodes.toLocaleString()} nodes · ${m.terminalLeavesCount} leaves)`;
   }
 
-  function buildSubtreeDOM(tnode, ancestorCanonicalIds = new Set(), ancestorTextMatched = false) {
-    const selfTextMatched = filterText ? matchesTreeFilter(tnode, filterText) : false;
-    if (hasAnyFilter && !subtreeMatchesLeafAndTextFilters(tnode, ancestorTextMatched)) {
+  function buildSubtreeDOM(
+    tnode,
+    ancestorCanonicalIds = new Set(),
+    ancestorTextMatched = false,
+    applyFilters = true
+  ) {
+    const activeFilter = applyFilters && hasAnyFilter;
+    const selfTextMatched =
+      applyFilters && filterText ? matchesTreeFilter(tnode, filterText) : false;
+    if (activeFilter && !subtreeMatchesLeafAndTextFilters(tnode, ancestorTextMatched)) {
       return null;
     }
     const wrapper = document.createElement('div');
@@ -1620,13 +1890,13 @@ function renderTreeView() {
       !tnode.is_cached || !ancestorCanonicalIds.has(tnode.canonical_id);
     const allChildren = canExpandCached ? getEffectiveTreeChildren(tnode) : [];
     const nextTextMatched = ancestorTextMatched || selfTextMatched;
-    const matchingChildren = hasAnyFilter
+    const matchingChildren = activeFilter
       ? allChildren.filter((c) => subtreeMatchesLeafAndTextFilters(c, nextTextMatched))
       : allChildren;
     const hasChildren = matchingChildren.length > 0;
     const isCollapsed =
       state.collapsedTreeIds.has(tnode.tree_id) &&
-      (!filterText || tnode.is_cached);
+      (!(applyFilters && filterText) || tnode.is_cached);
 
     const row = createTreeRowDOM(tnode, activePathSet, hasChildren, isCollapsed, () => {
       if (state.collapsedTreeIds.has(tnode.tree_id)) {
@@ -1637,6 +1907,9 @@ function renderTreeView() {
       renderTreeView();
     });
     wrapper.appendChild(row);
+    appendExpandedOperandGroupsDOM(wrapper, tnode, (c) =>
+      buildSubtreeDOM(c, new Set(), false, false)
+    );
 
     if (hasChildren && !isCollapsed) {
       const nextAncestors = new Set(ancestorCanonicalIds);
@@ -1646,12 +1919,12 @@ function renderTreeView() {
       const childContainer = document.createElement('div');
       childContainer.className = 'tree-children';
 
-      const defaultLimit = hasAnyFilter ? 100 : 40;
+      const defaultLimit = activeFilter ? 100 : 40;
       const limit = state.expandedBranchLimits.get(tnode.tree_id) || defaultLimit;
       const slice = matchingChildren.slice(0, limit);
       const renderedIds = new Set();
       for (const c of slice) {
-        const sub = buildSubtreeDOM(c, nextAncestors, nextTextMatched);
+        const sub = buildSubtreeDOM(c, nextAncestors, nextTextMatched, applyFilters);
         if (sub) {
           childContainer.appendChild(sub);
           renderedIds.add(c.tree_id);
@@ -1662,7 +1935,7 @@ function renderTreeView() {
         for (let i = limit; i < matchingChildren.length; i++) {
           const c = matchingChildren[i];
           if (activePathSet.has(c.tree_id) && !renderedIds.has(c.tree_id)) {
-            const sub = buildSubtreeDOM(c, nextAncestors, nextTextMatched);
+            const sub = buildSubtreeDOM(c, nextAncestors, nextTextMatched, applyFilters);
             if (sub) {
               childContainer.appendChild(sub);
               renderedIds.add(c.tree_id);
@@ -1698,6 +1971,8 @@ function matchesTreeFilter(tnode, q) {
   const n = tnode.node || {};
   const loc = getEffectiveLoc(tnode);
   const vr = (tnode.value_range && tnode.value_range.display) || '';
+  const uvr =
+    (tnode.unsandboxed_value_range && tnode.unsandboxed_value_range.display) || '';
   const cr = (tnode.contributed_range && tnode.contributed_range.display) || '';
   const ht = tnode.heap_taint || '';
   const pt = tnode.path_taint || '';
@@ -1705,6 +1980,7 @@ function matchesTreeFilter(tnode, q) {
     (n.name || '').toLowerCase().includes(q) ||
     (n.type || '').toLowerCase().includes(q) ||
     vr.toLowerCase().includes(q) ||
+    uvr.toLowerCase().includes(q) ||
     cr.toLowerCase().includes(q) ||
     ht.toLowerCase().includes(q) ||
     pt.toLowerCase().includes(q) ||
@@ -1765,15 +2041,27 @@ function createTreeRowDOM(tnode, activePathSet, hasChildren, isCollapsed = false
     row.appendChild(dpill);
   }
 
-  if (tnode.value_range && tnode.value_range.display) {
+  const effRange = getEffectiveRange(tnode);
+  if (effRange && effRange.display) {
     const rpill = document.createElement('span');
     rpill.className = 'value-range-pill';
-    rpill.title = `Estimated Integral Value Range: ${tnode.value_range.display}`;
-    rpill.textContent = tnode.value_range.display;
+    rpill.title = isExcludingSandbox() && normalizeTaintKind(tnode.heap_taint) === 'sandbox'
+      ? `Estimated Integral Value Range excluding heap:sandbox inputs: ${effRange.display}`
+      : `Estimated Integral Value Range: ${effRange.display}`;
+    rpill.textContent = effRange.display;
     row.appendChild(rpill);
   }
 
-  const ownDisplay = (tnode.value_range && tnode.value_range.display) || '';
+  const unsbxInfo = getUnsandboxedRangeDisplay(tnode);
+  if (unsbxInfo) {
+    const upill = document.createElement('span');
+    upill.className = `unsandboxed-range-pill${unsbxInfo.sandboxOnly ? ' sandbox-only' : ''}`;
+    upill.title = unsbxInfo.title;
+    upill.textContent = unsbxInfo.text;
+    row.appendChild(upill);
+  }
+
+  const ownDisplay = (effRange && effRange.display) || '';
   const contribDisplay = (tnode.contributed_range && tnode.contributed_range.display) || '';
   if (tnode.clobbered_by_heap) {
     const cpill = document.createElement('span');
@@ -1789,20 +2077,52 @@ function createTreeRowDOM(tnode, activePathSet, hasChildren, isCollapsed = false
     row.appendChild(cpill);
   }
 
-  if (tnode.heap_taint) {
-    const tkind = normalizeTaintKind(tnode.heap_taint);
+  const effTaint = getEffectiveTaint(tnode);
+  if (effTaint) {
+    const tkind = normalizeTaintKind(effTaint);
     const tpill = document.createElement('span');
     tpill.className = `heap-taint-pill taint-${tkind}`;
     tpill.title = formatTaintTitle(tkind, false);
     tpill.textContent = formatTaintLabel(tkind, false);
     row.appendChild(tpill);
-  } else if (tnode.path_taint) {
+  } else if (
+    tnode.path_taint &&
+    !(isExcludingSandbox() && normalizeTaintKind(tnode.path_taint) === 'sandbox')
+  ) {
     const pkind = normalizeTaintKind(tnode.path_taint);
     const ppill = document.createElement('span');
     ppill.className = `heap-taint-pill path-taint taint-${pkind}`;
     ppill.title = formatTaintTitle(pkind, true);
     ppill.textContent = formatTaintLabel(pkind, true);
     row.appendChild(ppill);
+  }
+
+  if (tnode.operands && tnode.operands.length > 0) {
+    const chips = document.createElement('span');
+    chips.className = 'operand-chips';
+    tnode.operands.forEach((op, idx) => {
+      const opLoc = op.location || {};
+      if (op.kind === 'Literal' || !opLoc.rel_file || !opLoc.line || !opLoc.column) {
+        return;
+      }
+      const entry = state.expandedOperands.get(`${tnode.tree_id}:${idx}`);
+      const isOpen = Boolean(entry && entry.open);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `operand-chip${isOpen ? ' expanded' : ''}`;
+      const rangeStr =
+        op.value_range && op.value_range.display ? ` ${op.value_range.display}` : '';
+      btn.textContent = `${isOpen ? '▾' : '▸'} ${op.name}${rangeStr}`;
+      btn.title = `Expand leaves for input ${op.name}${rangeStr} (${basename(opLoc.rel_file)}:${opLoc.line})`;
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleOperandExpansion(tnode, op, idx);
+      });
+      chips.appendChild(btn);
+    });
+    if (chips.childElementCount > 0) {
+      row.appendChild(chips);
+    }
   }
 
   if (tnode.flow_kind && tnode.flow_kind !== 'Root') {
@@ -2031,9 +2351,17 @@ function renderDagGraph() {
     subText.setAttribute('font-family', "'JetBrains Mono', monospace");
     subText.setAttribute('font-size', '10.5');
     const locLabel = n.file ? `${basename(n.file)}:${n.line}` : 'root';
-    const rangeTag = n.value_range && n.value_range.display ? ` · ${n.value_range.display}` : '';
-    const taintTag = n.heap_taint
-      ? ` · ${formatTaintLabel(n.heap_taint, false)}`
+    const dagRange = getEffectiveRange(n);
+    const unsbxInfo = getUnsandboxedRangeDisplay(n, Boolean(n.is_root));
+    const rangeTag =
+      dagRange && dagRange.display
+        ? ` · ${dagRange.display}${unsbxInfo ? ' (' + unsbxInfo.text + ')' : ''}`
+        : unsbxInfo
+          ? ` · ${unsbxInfo.text}`
+          : '';
+    const dagTaint = getEffectiveTaint(n);
+    const taintTag = dagTaint
+      ? ` · ${formatTaintLabel(dagTaint, false)}`
       : '';
     subText.textContent = `${locLabel} · ${n.flow_kind}${rangeTag}${taintTag}`;
     g.appendChild(subText);
@@ -2249,6 +2577,9 @@ function bindUIControls() {
     taintFilterEl.addEventListener('change', (e) => {
       setFilterSelectsUI(e.target.value, state.rangeFilter);
       renderTreeView();
+      renderStepperBar();
+      applyEditorDecorations();
+      renderDagGraph();
       syncBrowserHistory({ replace: true });
     });
   }
