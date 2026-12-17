@@ -117,6 +117,8 @@ std::string Status::Message() const {
       return "BINDINGS: dictionary value expected";
     case Error::BINDINGS_INVALID_BASE64_STRING:
       return "BINDINGS: invalid base64 string";
+    case Error::BINDINGS_FINITE_DOUBLE_VALUE_EXPECTED:
+      return "BINDINGS: finite double value expected";
   }
   // Some compilers can't figure out that we can't get here.
   return "INVALID ERROR CODE";

@@ -303,7 +303,6 @@ public:
   {% endfor %}
 
   void flush();
-  void sendRawNotification(std::unique_ptr<Serializable>);
  private:
   FrontendChannel* frontend_channel_;
 };

@@ -79,6 +79,7 @@ enum class Error {
   BINDINGS_BINARY_VALUE_EXPECTED = 0x36,
   BINDINGS_DICTIONARY_VALUE_EXPECTED = 0x37,
   BINDINGS_INVALID_BASE64_STRING = 0x38,
+  BINDINGS_FINITE_DOUBLE_VALUE_EXPECTED = 0x39,
 };
 
 // A status value with position that can be copied. The default status

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <string>
 
 namespace v8_crdtp {
@@ -220,24 +221,50 @@ std::unique_ptr<Serializable> ObjectSerializer::Finish() {
 
 bool ProtocolTypeTraits<double>::Deserialize(DeserializerState* state,
                                              double* value) {
+  UnrestrictedDouble result;
+  if (!ProtocolTypeTraits<UnrestrictedDouble>::Deserialize(state, &result)) {
+    return false;
+  }
+  if (!std::isfinite(result.value)) {
+    state->RegisterError(Error::BINDINGS_FINITE_DOUBLE_VALUE_EXPECTED);
+    return false;
+  }
+  *value = result.value;
+  return true;
+}
+
+void ProtocolTypeTraits<double>::Serialize(double value,
+                                           std::vector<uint8_t>* bytes) {
+  assert(std::isfinite(value));
+  if (!std::isfinite(value)) {
+    bytes->push_back(cbor::EncodeNull());
+    return;
+  }
+  cbor::EncodeDouble(value, bytes);
+}
+
+bool ProtocolTypeTraits<UnrestrictedDouble>::Deserialize(
+    DeserializerState* state,
+    UnrestrictedDouble* value) {
   // Double values that round-trip through JSON may end up getting represented
   // as an int32 (SIGNED, UNSIGNED) on the wire in CBOR. Therefore, we also
   // accept an INT32 here.
   if (state->tokenizer()->TokenTag() == cbor::CBORTokenTag::INT32) {
-    *value = state->tokenizer()->GetInt32();
+    value->value = state->tokenizer()->GetInt32();
     return true;
   }
   if (state->tokenizer()->TokenTag() != cbor::CBORTokenTag::DOUBLE) {
     state->RegisterError(Error::BINDINGS_DOUBLE_VALUE_EXPECTED);
     return false;
   }
-  *value = state->tokenizer()->GetDouble();
+  value->value = state->tokenizer()->GetDouble();
   return true;
 }
 
-void ProtocolTypeTraits<double>::Serialize(double value,
-                                           std::vector<uint8_t>* bytes) {
-  cbor::EncodeDouble(value, bytes);
+void ProtocolTypeTraits<UnrestrictedDouble>::Serialize(
+    UnrestrictedDouble value,
+    std::vector<uint8_t>* bytes) {
+  cbor::EncodeDouble(value.value, bytes);
 }
 
 class IncomingDeferredMessage : public DeferredMessage {

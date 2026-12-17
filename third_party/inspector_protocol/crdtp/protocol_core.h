@@ -75,10 +75,28 @@ struct ProtocolTypeTraits<int32_t> {
   static void Serialize(int value, std::vector<uint8_t>* bytes);
 };
 
+// Restricts double values to std::isfinite() during deserialization and
+// serialization. Use UnrestrictedDouble if non-finite values (NaN, +/-Inf)
+// must be permitted.
 template <>
 struct ProtocolTypeTraits<double> {
   static bool Deserialize(DeserializerState* state, double* value);
   static void Serialize(double value, std::vector<uint8_t>* bytes);
+};
+
+// Wrapper for double values whose ProtocolTypeTraits permits non-finite values
+// (NaN and +/-Inf) during deserialization and serialization.
+struct UnrestrictedDouble {
+  double value = 0.0;
+
+  constexpr UnrestrictedDouble() = default;
+  constexpr explicit UnrestrictedDouble(double value) : value(value) {}
+};
+
+template <>
+struct ProtocolTypeTraits<UnrestrictedDouble> {
+  static bool Deserialize(DeserializerState* state, UnrestrictedDouble* value);
+  static void Serialize(UnrestrictedDouble value, std::vector<uint8_t>* bytes);
 };
 
 class ContainerSerializer {

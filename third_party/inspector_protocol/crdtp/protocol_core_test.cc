@@ -4,8 +4,11 @@
 
 #include "protocol_core.h"
 
+#include <cmath>
+#include <limits>
 #include <memory>
 #include <string_view>
+#include <type_traits>
 
 #include "cbor.h"
 #include "dispatch.h"
@@ -113,6 +116,269 @@ TEST(TestBasicDouble, ParserAllowsAllowsDoubleEncodedAsInt) {
   auto obj = TestTypeBasicDouble::ReadFrom(encoded).value();
   ASSERT_THAT(obj, Not(testing::IsNull()));
   EXPECT_THAT(obj->GetValue(), Eq(42));
+}
+
+TEST(TestBasicDouble, RoundtripsFiniteValues) {
+  const double kFiniteValues[] = {
+      0.0,
+      -0.0,
+      1.5,
+      -3.141592653589793,
+      std::numeric_limits<double>::min(),
+      std::numeric_limits<double>::max(),
+      std::numeric_limits<double>::lowest(),
+      std::numeric_limits<double>::denorm_min(),
+  };
+  for (double val : kFiniteValues) {
+    TestTypeBasicDouble obj1;
+    obj1.SetValue(val);
+    auto obj2 = Roundtrip(obj1);
+    ASSERT_THAT(obj2, Not(testing::IsNull()));
+    EXPECT_THAT(obj2->GetValue(), Eq(val));
+  }
+}
+
+TEST(TestBasicDouble, RejectsNonFiniteValuesOnDeserialize) {
+  const double kNonFiniteValues[] = {
+      std::numeric_limits<double>::infinity(),
+      -std::numeric_limits<double>::infinity(),
+      std::numeric_limits<double>::quiet_NaN(),
+      -std::numeric_limits<double>::quiet_NaN(),
+      std::numeric_limits<double>::signaling_NaN(),
+  };
+  for (double val : kNonFiniteValues) {
+    std::vector<uint8_t> encoded;
+    crdtp::cbor::EnvelopeEncoder envelope;
+    envelope.EncodeStart(&encoded);
+    encoded.push_back(crdtp::cbor::EncodeIndefiniteLengthMapStart());
+    crdtp::cbor::EncodeString8(crdtp::SpanFrom("value"), &encoded);
+    const size_t value_pos = encoded.size();
+    crdtp::cbor::EncodeDouble(val, &encoded);
+    encoded.push_back(crdtp::cbor::EncodeStop());
+    envelope.EncodeStop(&encoded);
+
+    auto result = TestTypeBasicDouble::ReadFrom(encoded);
+    EXPECT_THAT(
+        result.status(),
+        StatusIs(Error::BINDINGS_FINITE_DOUBLE_VALUE_EXPECTED, value_pos));
+
+    // Also verify ProtocolTypeTraits<double>::Deserialize directly leaves
+    // the output unchanged on failure.
+    std::vector<uint8_t> raw_double;
+    crdtp::cbor::EncodeDouble(val, &raw_double);
+    DeserializerState state(std::move(raw_double));
+    double out = 123.5;
+    EXPECT_FALSE(ProtocolTypeTraits<double>::Deserialize(&state, &out));
+    EXPECT_THAT(state.status(),
+                StatusIs(Error::BINDINGS_FINITE_DOUBLE_VALUE_EXPECTED, 0));
+    EXPECT_EQ(
+        state.ErrorMessage(MakeSpan("Test")),
+        "Failed to deserialize Test - BINDINGS: finite double value expected "
+        "at position 0");
+    EXPECT_THAT(out, Eq(123.5));
+  }
+}
+
+TEST(TestBasicDouble, RejectsNonDoubleValuesOnDeserialize) {
+  std::vector<uint8_t> encoded;
+  crdtp::cbor::EnvelopeEncoder envelope;
+  envelope.EncodeStart(&encoded);
+  encoded.push_back(crdtp::cbor::EncodeIndefiniteLengthMapStart());
+  crdtp::cbor::EncodeString8(crdtp::SpanFrom("value"), &encoded);
+  const size_t value_pos = encoded.size();
+  encoded.push_back(crdtp::cbor::EncodeNull());
+  encoded.push_back(crdtp::cbor::EncodeStop());
+  envelope.EncodeStop(&encoded);
+
+  auto result = TestTypeBasicDouble::ReadFrom(encoded);
+  EXPECT_THAT(result.status(),
+              StatusIs(Error::BINDINGS_DOUBLE_VALUE_EXPECTED, value_pos));
+}
+
+TEST(TestBasicDoubleDeathTest, SerializeNonFiniteValues) {
+  const double kNonFiniteValues[] = {
+      std::numeric_limits<double>::infinity(),
+      -std::numeric_limits<double>::infinity(),
+      std::numeric_limits<double>::quiet_NaN(),
+      -std::numeric_limits<double>::quiet_NaN(),
+  };
+  for (double val : kNonFiniteValues) {
+#if defined(NDEBUG)
+    std::vector<uint8_t> bytes;
+    ProtocolTypeTraits<double>::Serialize(val, &bytes);
+    EXPECT_THAT(bytes, testing::ElementsAre(cbor::EncodeNull()));
+
+    TestTypeBasicDouble obj;
+    obj.SetValue(val);
+    std::vector<uint8_t> encoded;
+    obj.AppendSerialized(&encoded);
+    auto result = TestTypeBasicDouble::ReadFrom(std::move(encoded));
+    EXPECT_EQ(result.status().error, Error::BINDINGS_DOUBLE_VALUE_EXPECTED);
+#else
+    EXPECT_DEATH_IF_SUPPORTED(
+        {
+          std::vector<uint8_t> bytes;
+          ProtocolTypeTraits<double>::Serialize(val, &bytes);
+        },
+        "");
+#endif
+  }
+}
+
+class TestTypeUnrestrictedDouble
+    : public ProtocolObject<TestTypeUnrestrictedDouble> {
+ public:
+  TestTypeUnrestrictedDouble() = default;
+
+  UnrestrictedDouble GetValue() const { return value_; }
+  void SetValue(UnrestrictedDouble value) { value_ = value; }
+
+  const std::optional<UnrestrictedDouble>& GetOptionalValue() const {
+    return optional_value_;
+  }
+  void SetOptionalValue(UnrestrictedDouble value) { optional_value_ = value; }
+
+  const std::vector<UnrestrictedDouble>& GetValues() const { return values_; }
+  void SetValues(std::vector<UnrestrictedDouble> values) {
+    values_ = std::move(values);
+  }
+
+ private:
+  DECLARE_SERIALIZATION_SUPPORT();
+
+  UnrestrictedDouble value_;
+  std::optional<UnrestrictedDouble> optional_value_;
+  std::vector<UnrestrictedDouble> values_;
+};
+
+// clang-format off
+V8_CRDTP_BEGIN_DESERIALIZER(TestTypeUnrestrictedDouble)
+  V8_CRDTP_DESERIALIZE_FIELD_OPT("optional_value", optional_value_),
+  V8_CRDTP_DESERIALIZE_FIELD("value", value_),
+  V8_CRDTP_DESERIALIZE_FIELD_OPT("values", values_),
+V8_CRDTP_END_DESERIALIZER()
+
+V8_CRDTP_BEGIN_SERIALIZER(TestTypeUnrestrictedDouble)
+  V8_CRDTP_SERIALIZE_FIELD("optional_value", optional_value_);
+  V8_CRDTP_SERIALIZE_FIELD("value", value_);
+  V8_CRDTP_SERIALIZE_FIELD("values", values_);
+V8_CRDTP_END_SERIALIZER();
+// clang-format on
+
+TEST(TestUnrestrictedDouble, TypeConstraints) {
+  static_assert(std::is_default_constructible<UnrestrictedDouble>::value, "");
+  static_assert(std::is_constructible<UnrestrictedDouble, double>::value, "");
+  static_assert(!std::is_convertible<double, UnrestrictedDouble>::value, "");
+  static_assert(!std::is_convertible<UnrestrictedDouble, double>::value, "");
+
+  UnrestrictedDouble default_val;
+  EXPECT_THAT(default_val.value, Eq(0.0));
+  UnrestrictedDouble explicit_val(3.5);
+  EXPECT_THAT(explicit_val.value, Eq(3.5));
+}
+
+TEST(TestUnrestrictedDouble, RoundtripsFiniteAndNonFiniteValues) {
+  const double kValues[] = {
+      0.0,
+      -0.0,
+      1.5,
+      -3.141592653589793,
+      std::numeric_limits<double>::min(),
+      std::numeric_limits<double>::max(),
+      std::numeric_limits<double>::lowest(),
+      std::numeric_limits<double>::denorm_min(),
+      std::numeric_limits<double>::infinity(),
+      -std::numeric_limits<double>::infinity(),
+      std::numeric_limits<double>::quiet_NaN(),
+      -std::numeric_limits<double>::quiet_NaN(),
+      std::numeric_limits<double>::signaling_NaN(),
+  };
+  for (double val : kValues) {
+    TestTypeUnrestrictedDouble obj1;
+    obj1.SetValue(UnrestrictedDouble(val));
+    obj1.SetOptionalValue(UnrestrictedDouble(val));
+    auto obj2 = Roundtrip(obj1);
+    ASSERT_THAT(obj2, Not(testing::IsNull()));
+    ASSERT_TRUE(obj2->GetOptionalValue().has_value());
+    if (std::isnan(val)) {
+      EXPECT_TRUE(std::isnan(obj2->GetValue().value));
+      EXPECT_TRUE(std::isnan(obj2->GetOptionalValue()->value));
+    } else {
+      EXPECT_THAT(obj2->GetValue().value, Eq(val));
+      EXPECT_THAT(obj2->GetOptionalValue()->value, Eq(val));
+    }
+  }
+}
+
+TEST(TestUnrestrictedDouble, RoundtripsVectorWithNonFiniteValues) {
+  TestTypeUnrestrictedDouble obj1;
+  obj1.SetValue(UnrestrictedDouble(1.0));
+  obj1.SetValues({
+      UnrestrictedDouble(2.5),
+      UnrestrictedDouble(std::numeric_limits<double>::infinity()),
+      UnrestrictedDouble(-std::numeric_limits<double>::infinity()),
+      UnrestrictedDouble(std::numeric_limits<double>::quiet_NaN()),
+  });
+
+  auto obj2 = Roundtrip(obj1);
+  ASSERT_THAT(obj2, Not(testing::IsNull()));
+  ASSERT_THAT(obj2->GetValues().size(), Eq(4ul));
+  EXPECT_THAT(obj2->GetValues()[0].value, Eq(2.5));
+  EXPECT_THAT(obj2->GetValues()[1].value,
+              Eq(std::numeric_limits<double>::infinity()));
+  EXPECT_THAT(obj2->GetValues()[2].value,
+              Eq(-std::numeric_limits<double>::infinity()));
+  EXPECT_TRUE(std::isnan(obj2->GetValues()[3].value));
+}
+
+TEST(TestUnrestrictedDouble, ParserAllowsDoubleEncodedAsInt) {
+  std::vector<uint8_t> encoded;
+  crdtp::cbor::EnvelopeEncoder envelope;
+  envelope.EncodeStart(&encoded);
+  encoded.push_back(crdtp::cbor::EncodeIndefiniteLengthMapStart());
+  crdtp::cbor::EncodeString8(crdtp::SpanFrom("value"), &encoded);
+  crdtp::cbor::EncodeInt32(42, &encoded);
+  encoded.push_back(crdtp::cbor::EncodeStop());
+  envelope.EncodeStop(&encoded);
+
+  auto obj = TestTypeUnrestrictedDouble::ReadFrom(encoded).value();
+  ASSERT_THAT(obj, Not(testing::IsNull()));
+  EXPECT_THAT(obj->GetValue().value, Eq(42.0));
+}
+
+TEST(TestUnrestrictedDouble, RejectsNonDoubleValues) {
+  std::vector<uint8_t> encoded;
+  crdtp::cbor::EnvelopeEncoder envelope;
+  envelope.EncodeStart(&encoded);
+  encoded.push_back(crdtp::cbor::EncodeIndefiniteLengthMapStart());
+  crdtp::cbor::EncodeString8(crdtp::SpanFrom("value"), &encoded);
+  const size_t value_pos = encoded.size();
+  encoded.push_back(crdtp::cbor::EncodeNull());
+  encoded.push_back(crdtp::cbor::EncodeStop());
+  envelope.EncodeStop(&encoded);
+
+  auto result = TestTypeUnrestrictedDouble::ReadFrom(encoded);
+  EXPECT_THAT(result.status(),
+              StatusIs(Error::BINDINGS_DOUBLE_VALUE_EXPECTED, value_pos));
+}
+
+TEST(TestUnrestrictedDouble, InteropWithRestrictedDouble) {
+  // Finite UnrestrictedDouble deserializes as restricted double.
+  TestTypeUnrestrictedDouble finite_obj;
+  finite_obj.SetValue(UnrestrictedDouble(42.5));
+  auto restricted_obj = RoundtripToType<TestTypeBasicDouble>(finite_obj);
+  ASSERT_THAT(restricted_obj, Not(testing::IsNull()));
+  EXPECT_THAT(restricted_obj->GetValue(), Eq(42.5));
+
+  // Non-finite UnrestrictedDouble is rejected by restricted double.
+  TestTypeUnrestrictedDouble non_finite_obj;
+  non_finite_obj.SetValue(
+      UnrestrictedDouble(std::numeric_limits<double>::quiet_NaN()));
+  std::vector<uint8_t> bytes;
+  non_finite_obj.AppendSerialized(&bytes);
+  auto result = TestTypeBasicDouble::ReadFrom(std::move(bytes));
+  EXPECT_EQ(result.status().error,
+            Error::BINDINGS_FINITE_DOUBLE_VALUE_EXPECTED);
 }
 
 class TestTypeComposite : public ProtocolObject<TestTypeComposite> {

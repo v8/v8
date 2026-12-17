@@ -2,7 +2,7 @@ Name: inspector protocol
 Short Name: inspector_protocol
 URL: https://chromium.googlesource.com/deps/inspector_protocol/
 Version: N/A
-Revision: 6fc5ab2adb44e3c093aafa77ad4cb42291ffe7ea
+Revision: e0ccc8cb9793da4b7c0c0cbeb2eaa2ec6cae0c09
 License: BSD-3-Clause
 License File: LICENSE
 Security Critical: yes

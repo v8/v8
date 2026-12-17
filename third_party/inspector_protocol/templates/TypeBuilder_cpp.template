@@ -128,11 +128,6 @@ void Frontend::flush()
     frontend_channel_->FlushProtocolNotifications();
 }
 
-void Frontend::sendRawNotification(std::unique_ptr<Serializable> notification)
-{
-    frontend_channel_->SendProtocolNotification(std::move(notification));
-}
-
 // --------------------- Dispatcher.
 
 class DomainDispatcherImpl : public protocol::DomainDispatcher {
