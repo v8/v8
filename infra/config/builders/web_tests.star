@@ -40,7 +40,6 @@ luci.cq_group(
         luci.cq_tryjob_verifier(
             builder = "web_tests.try/WebTests Presubmit",
             disable_reuse = True,
-            experiment_percentage = 100,
         ),
     ],
 )
