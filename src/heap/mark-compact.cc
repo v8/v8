@@ -303,37 +303,6 @@ class MarkingVerifier final : public ObjectVisitorWithCageBases,
 
 namespace {
 
-class ExternalStringTableCleanerVisitor final : public RootVisitor {
- public:
-  explicit ExternalStringTableCleanerVisitor(Heap* heap) : heap_(heap) {}
-
-  void VisitRootPointers(Root root, const char* description,
-                         FullObjectSlot start, FullObjectSlot end) final {
-    // Visit all HeapObject pointers in [start, end).
-    DCHECK_EQ(static_cast<int>(root),
-              static_cast<int>(Root::kExternalStringsTable));
-    NonAtomicMarkingState* marking_state = heap_->non_atomic_marking_state();
-    Tagged<Object> the_hole = ReadOnlyRoots(heap_).the_hole_value();
-    for (FullObjectSlot p = start; p < end; ++p) {
-      Tagged<Object> o = *p;
-      if (!IsHeapObject(o)) continue;
-      Tagged<HeapObject> heap_object = Cast<HeapObject>(o);
-      if (MarkingHelper::IsMarkedOrAlwaysLive(heap_, marking_state,
-                                              heap_object)) {
-        continue;
-      }
-      // The original external string may have been internalized.
-      DCHECK(IsExternalString(o) || IsThinString(o));
-      // Set the entry to the_hole_value (as deleted). The resource is disposed
-      // by the ExternalStringResourceWrapper destructor.
-      p.store(the_hole);
-    }
-  }
-
- private:
-  Heap* heap_;
-};
-
 bool IsCppHeapMarkingFinished(
     Heap* heap, MarkingWorklists::Local* local_marking_worklists) {
   const auto* cpp_heap = heap->cpp_heap();
@@ -2905,17 +2874,6 @@ void MarkCompactCollector::ClearNonLiveReferences() {
     }
   }
 
-  auto clear_external_string_table =
-      MakeParallelItem("ClearExternalStringTable", [this](
-                                                       ParallelItem*,
-                                                       JobDelegate* delegate) {
-        TRACE_GC1(heap_->tracer(),
-                  GCTracer::Scope::MC_CLEAR_EXTERNAL_STRING_TABLE, delegate);
-        ExternalStringTableCleanerVisitor external_visitor(heap_);
-        heap_->external_string_table_.Iterate(&external_visitor);
-        heap_->external_string_table_.CleanUp();
-      }).Enqueue(parallel_clearing_job);
-
   auto clear_weak_global_handles =
       MakeParallelItem("ClearWeakGlobalHandles", [this, isolate](
                                                      ParallelItem*,
@@ -3131,16 +3089,10 @@ void MarkCompactCollector::ClearNonLiveReferences() {
         isolate->cpp_heap_pointer_table().SweepAndCompact(
             isolate->heap()->cpp_heap_pointer_space(), isolate->counters());
       })
-      // The external string table needs to be processed first. Dropping
-      // external strings also updates their entries in the external pointer
-      // table.
-      .DependsOn(clear_external_string_table)
       // CollectPhantomCallbackData() accesses the external pointer table for
       // embedder fields.
       .DependsOn(clear_weak_global_handles)
       .Enqueue(parallel_clearing_job);
-#else
-  USE(clear_external_string_table);
 #endif  // V8_COMPRESS_POINTERS
 
 #ifdef V8_ENABLE_SANDBOX
@@ -4370,20 +4322,6 @@ class PointersUpdatingVisitor final : public ObjectVisitorWithCageBases,
   IsolateForSandbox isolate_;
 };
 
-static Tagged<String> UpdateReferenceInExternalStringTableEntry(
-    Heap* heap, FullObjectSlot p) {
-  Tagged<HeapObject> old_string = Cast<HeapObject>(*p);
-  MapWord map_word = old_string->map_word(kRelaxedLoad);
-
-  if (map_word.IsForwardingAddress()) {
-    Tagged<String> new_string =
-        Cast<String>(map_word.ToForwardingAddress(old_string));
-    return new_string;
-  }
-
-  return Cast<String>(*p);
-}
-
 void MarkCompactCollector::EvacuatePrologue() {
   // New space.
   if (NewSpace* new_space = heap_->new_space()) {
@@ -5550,12 +5488,10 @@ void MarkCompactCollector::UpdatePointersAfterEvacuation() {
   {
     TRACE_GC(heap_->tracer(),
              GCTracer::Scope::MC_EVACUATE_UPDATE_POINTERS_TO_NEW_ROOTS);
-    // The external string table is updated at the end.
     PointersUpdatingVisitor updating_visitor(heap_);
     heap_->IterateRootsIncludingClients(
         &updating_visitor,
-        base::EnumSet<SkipRoot>{SkipRoot::kExternalStringTable,
-                                SkipRoot::kConservativeStack,
+        base::EnumSet<SkipRoot>{SkipRoot::kConservativeStack,
                                 SkipRoot::kReadOnlyBuiltins});
   }
 
@@ -5618,10 +5554,6 @@ void MarkCompactCollector::UpdatePointersAfterEvacuation() {
   {
     TRACE_GC(heap_->tracer(),
              GCTracer::Scope::MC_EVACUATE_UPDATE_POINTERS_WEAK);
-    // Update pointers from external string table.
-    heap_->external_string_table_.UpdateReferences(
-        &UpdateReferenceInExternalStringTableEntry);
-
     EvacuationWeakObjectRetainer evacuation_object_retainer;
     heap_->ProcessWeakListRoots(&evacuation_object_retainer);
   }

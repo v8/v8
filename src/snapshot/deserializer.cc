@@ -646,7 +646,6 @@ void PostProcessExternalString(Tagged<ExternalString> string,
                                Isolate* isolate) {
   DisallowGarbageCollection no_gc;
   string->InitResourceDataAfterDeserialization(isolate);
-  isolate->heap()->RegisterExternalString(string);
 }
 
 }  // namespace

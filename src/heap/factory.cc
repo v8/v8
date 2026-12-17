@@ -1247,7 +1247,6 @@ DirectHandle<InternalizedString> Factory::InternalizeExternalString(
   Tagged<StringClass> cast_string = Cast<StringClass>(*string);
   external_string->set_length(cast_string->length());
   external_string->set_raw_hash_field(cast_string->raw_hash_field());
-  isolate()->heap()->RegisterExternalString(external_string);
   return direct_handle(Cast<InternalizedString>(external_string), isolate());
 }
 
@@ -1441,8 +1440,6 @@ MaybeHandle<String> Factory::NewExternalStringFromOneByte(
   wrapper->SetResource(isolate(), resource);
   external_string->SetResourceWrapper(isolate(), wrapper);
 
-  isolate()->heap()->RegisterExternalString(external_string);
-
   return Handle<String>(external_string, isolate());
 }
 
@@ -1467,8 +1464,6 @@ MaybeHandle<String> Factory::NewExternalStringFromTwoByte(
   string->set_raw_hash_field(String::kEmptyHashField);
   wrapper->SetResource(isolate(), resource);
   string->SetResourceWrapper(isolate(), wrapper);
-
-  isolate()->heap()->RegisterExternalString(string);
 
   return Handle<ExternalTwoByteString>(string, isolate());
 }

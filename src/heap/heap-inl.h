@@ -9,12 +9,10 @@
 // Include the non-inl header before the rest of the headers.
 
 #include <atomic>
-#include <optional>
 
 // Clients of this interface shouldn't depend on lots of heap internals.
 // Avoid including anything but `heap.h` from `src/heap` where possible.
 #include "src/base/atomic-utils.h"
-#include "src/base/platform/mutex.h"
 #include "src/common/assert-scope.h"
 #include "src/common/code-memory-access-inl.h"
 #include "src/execution/isolate-data.h"
@@ -225,12 +223,6 @@ Address Heap::AllocateRawOrFail(int size, AllocationType allocation,
       .address();
 }
 
-void Heap::RegisterExternalString(Tagged<String> string) {
-  DCHECK(IsExternalString(string));
-  DCHECK(!IsThinString(string));
-  external_string_table_.AddString(string);
-}
-
 Address Heap::NewSpaceTop() {
   return new_space_ ? allocator()->new_space_allocator()->top() : kNullAddress;
 }
@@ -318,23 +310,6 @@ bool Heap::IsPendingAllocation(Tagged<HeapObject> object) {
 
 bool Heap::IsPendingAllocation(Tagged<Object> object) {
   return IsHeapObject(object) && IsPendingAllocation(Cast<HeapObject>(object));
-}
-
-void Heap::ExternalStringTable::AddString(Tagged<String> string) {
-  std::optional<base::MutexGuard> guard;
-
-  // With --shared-string-table client isolates may insert into the main
-  // isolate's table concurrently.
-  if (v8_flags.shared_string_table &&
-      heap_->isolate()->is_shared_space_isolate()) {
-    guard.emplace(&mutex_);
-  }
-
-  DCHECK(IsExternalString(string));
-  DCHECK(!Contains(string));
-  DCHECK(!HeapLayout::InYoungGeneration(string));
-
-  old_strings_.push_back(string);
 }
 
 Tagged<Boolean> Heap::ToBoolean(bool condition) {

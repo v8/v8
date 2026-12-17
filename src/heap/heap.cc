@@ -290,7 +290,6 @@ Heap::Heap()
     : isolate_(isolate()),
       memory_pressure_level_(MemoryPressureLevel::kNone),
       safepoint_(std::make_unique<IsolateSafepoint>(this)),
-      external_string_table_(this),
       allocation_type_for_in_place_internalizable_strings_(
           v8_flags.shared_string_table ? AllocationType::kSharedOld
                                        : AllocationType::kOld),
@@ -2516,53 +2515,6 @@ void Heap::Scavenge() {
   SetGCState(NOT_IN_GC);
 }
 
-bool Heap::ExternalStringTable::Contains(Tagged<String> string) {
-  for (size_t i = 0; i < old_strings_.size(); ++i) {
-    if (old_strings_[i] == string) return true;
-  }
-  return false;
-}
-
-void Heap::ExternalStringTable::Verify() {
-#ifdef DEBUG
-  std::set<Tagged<String>> visited_map;
-  std::map<MutablePage*, size_t> size_map;
-
-  for (size_t i = 0; i < old_strings_.size(); ++i) {
-    Tagged<String> obj = Cast<String>(Tagged<Object>(old_strings_[i]));
-    MutablePage* mc = MutablePage::FromHeapObject(heap_->isolate(), obj);
-    DCHECK(!mc->Chunk()->InYoungGeneration());
-    DCHECK(!HeapLayout::InYoungGeneration(obj));
-    DCHECK(!IsTheHole(obj));
-    DCHECK(IsExternalString(obj));
-    // Note: we can have repeated elements in the table.
-    DCHECK_EQ(0, visited_map.count(obj));
-    visited_map.insert(obj);
-    size_map[mc] += Cast<ExternalString>(obj)->ExternalPayloadSize();
-  }
-#endif
-}
-
-void Heap::ExternalStringTable::Iterate(RootVisitor* v) {
-  if (!old_strings_.empty()) {
-    v->VisitRootPointers(
-        Root::kExternalStringsTable, nullptr,
-        FullObjectSlot(old_strings_.data()),
-        FullObjectSlot(old_strings_.data() + old_strings_.size()));
-  }
-}
-
-void Heap::ExternalStringTable::UpdateReferences(
-    Heap::ExternalStringTableUpdaterCallback updater_func) {
-  if (!old_strings_.empty()) {
-    FullObjectSlot start(old_strings_.data());
-    FullObjectSlot end(old_strings_.data() + old_strings_.size());
-    for (FullObjectSlot p = start; p < end; ++p) {
-      p.store(updater_func(heap_, p));
-    }
-  }
-}
-
 void Heap::ProcessAllWeakReferences(WeakObjectRetainer* retainer) {
   ProcessNativeContexts(retainer);
   ProcessDirtyJSFinalizationRegistries(retainer);
@@ -4043,14 +3995,6 @@ void Heap::IterateWeakRoots(RootVisitor* v, base::EnumSet<SkipRoot> options) {
     isolate()->string_table()->IterateElements(v);
   }
   v->Synchronize(VisitorSynchronization::kStringTable);
-  if (!options.contains(SkipRoot::kExternalStringTable) &&
-      !options.contains(SkipRoot::kUnserializable)) {
-    // Scavenge collections have special processing for this.
-    // Do not visit for serialization, since the external string table will
-    // be populated from scratch upon deserialization.
-    external_string_table_.Iterate(v);
-  }
-  v->Synchronize(VisitorSynchronization::kExternalStringsTable);
 }
 
 void Heap::IterateSmiRoots(RootVisitor* v) {
@@ -6483,26 +6427,6 @@ void Heap::UpdateTotalGCTime(base::TimeDelta duration) {
 
 uint64_t Heap::GetExternalStringBytesForTesting() const {
   return external_string_bytes_;
-}
-
-void Heap::ExternalStringTable::CleanUp() {
-  size_t last = 0;
-  for (size_t i = 0; i < old_strings_.size(); ++i) {
-    Tagged<Object> o = old_strings_[i];
-    if (IsTheHole(o)) {
-      continue;
-    }
-    // The real external string is already in one of these vectors and was or
-    // will be processed. Re-processing it will add a duplicate to the vector.
-    if (IsThinString(o)) continue;
-    DCHECK(IsExternalString(o));
-    DCHECK(!HeapLayout::InYoungGeneration(o));
-    old_strings_[last++] = o;
-  }
-  old_strings_.resize(last);
-  if (v8_flags.verify_heap) {
-    Verify();
-  }
 }
 
 void Heap::RegisterPageWithOldToNewSlots(MutablePage* page) {

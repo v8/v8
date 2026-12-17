@@ -163,7 +163,6 @@ using InvalidateExternalPointerSlots =
     base::StrongAlias<struct InvalidateExternalPointerSlotsTag, bool>;
 
 enum class SkipRoot {
-  kExternalStringTable,
   kGlobalHandles,
   kTracedHandles,
   kOldGeneration,
@@ -1199,11 +1198,8 @@ class Heap final {
   EmbedderRootsHandler* GetEmbedderRootsHandler() const;
 
   // ===========================================================================
-  // External string table API. ================================================
+  // External string accounting API. ===========================================
   // ===========================================================================
-
-  // Registers an external string.
-  inline void RegisterExternalString(Tagged<String> string);
 
   // Accounts the payload of an external string's resource.
   void IncrementExternalStringBytes(size_t bytes) {
@@ -1707,41 +1703,6 @@ class Heap final {
   class AllocationTrackerForDebugging;
 
   void AttachCppHeap(std::unique_ptr<CppHeap> cpp_heap);
-
-  using ExternalStringTableUpdaterCallback =
-      Tagged<String> (*)(Heap* heap, FullObjectSlot pointer);
-
-  // External strings table is a place where all external strings are
-  // registered.
-  class ExternalStringTable {
-   public:
-    explicit ExternalStringTable(Heap* heap) : heap_(heap) {}
-    ExternalStringTable(const ExternalStringTable&) = delete;
-    ExternalStringTable& operator=(const ExternalStringTable&) = delete;
-
-    // Registers an external string.
-    inline void AddString(Tagged<String> string);
-    bool Contains(Tagged<String> string);
-
-    void Iterate(RootVisitor* visitor);
-    void Update(base::FunctionRef<void(Tagged<HeapObject>)> callback);
-
-    // Restores internal invariant and gets rid of collected strings. Must be
-    // called after each Iterate*() that modified the strings.
-    void CleanUp();
-
-    void UpdateReferences(
-        Heap::ExternalStringTableUpdaterCallback updater_func);
-
-   private:
-    void Verify();
-
-    Heap* const heap_;
-
-    std::vector<TaggedBase> old_strings_;
-    // Used to protect access with --shared-string-table.
-    base::Mutex mutex_;
-  };
 
   static const int kInitialEvalCacheSize = 64;
 
@@ -2323,7 +2284,6 @@ class Heap final {
   GarbageCollector current_or_last_garbage_collector_ =
       GarbageCollector::SCAVENGER;
 
-  ExternalStringTable external_string_table_;
   // Total payload size of all external string resources.
   uint64_t external_string_bytes_ = 0;
 

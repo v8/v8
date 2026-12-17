@@ -1775,9 +1775,9 @@ void ScavengerCollector::CollectGarbage() {
       // That is why we don't set skip_weak = true here and instead visit
       // global handles separately.
       base::EnumSet<SkipRoot> options(
-          {SkipRoot::kExternalStringTable, SkipRoot::kGlobalHandles,
-           SkipRoot::kTracedHandles, SkipRoot::kOldGeneration,
-           SkipRoot::kConservativeStack, SkipRoot::kReadOnlyBuiltins});
+          {SkipRoot::kGlobalHandles, SkipRoot::kTracedHandles,
+           SkipRoot::kOldGeneration, SkipRoot::kConservativeStack,
+           SkipRoot::kReadOnlyBuiltins});
       if (is_using_precise_pinning) {
         options.Add({SkipRoot::kMainThreadHandles, SkipRoot::kStack});
       }

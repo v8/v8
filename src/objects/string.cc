@@ -335,7 +335,6 @@ bool String::MakeExternalWithWrapper(
   Tagged<ExternalTwoByteString> self = Cast<ExternalTwoByteString>(this);
   wrapper->SetResource(isolate, resource);
   self->SetResourceWrapper(isolate, wrapper);
-  isolate->heap()->RegisterExternalString(this);
   // Force regeneration of the hash value.
   if (is_internalized) self->EnsureHash();
   return true;
@@ -429,7 +428,6 @@ bool String::MakeExternalWithWrapper(
   Tagged<ExternalOneByteString> self = Cast<ExternalOneByteString>(this);
   wrapper->SetResource(isolate, resource);
   self->SetResourceWrapper(isolate, wrapper);
-  isolate->heap()->RegisterExternalString(this);
   // Force regeneration of the hash value.
   if (is_internalized) self->EnsureHash();
   return true;

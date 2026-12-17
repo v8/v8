@@ -1046,8 +1046,6 @@ void GCTracer::PrintNVP() const {
           .p("heap.external.weak_global_handles",
              current_scope(Scope::HEAP_EXTERNAL_WEAK_GLOBAL_HANDLES))
           .p("clear", current_scope(Scope::MC_CLEAR))
-          .p("clear.external_string_table",
-             current_scope(Scope::MC_CLEAR_EXTERNAL_STRING_TABLE))
           .p("clear.weak_global_handles",
              current_scope(Scope::MC_CLEAR_WEAK_GLOBAL_HANDLES))
           .p("clear.dependent_code",
