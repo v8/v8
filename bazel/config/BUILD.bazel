@@ -156,6 +156,11 @@ config_setting(
 )
 
 config_setting(
+    name = "is_ios",
+    constraint_values = ["@platforms//os:ios"],
+)
+
+config_setting(
     name = "is_macos",
     constraint_values = ["@platforms//os:macos"],
 )
@@ -171,6 +176,7 @@ string_flag(
     scope = "universal",
     values = [
         "android",
+        "ios",
         "linux",
         "macos",
         "windows",
@@ -206,6 +212,7 @@ config_setting(
     ]
     for os in [
         "android",
+        "ios",
         "linux",
         "macos",
         "windows",
@@ -238,6 +245,7 @@ selects.config_setting_group(
         ":is_linux",
         ":is_android",
         ":is_macos",
+        ":is_ios",
     ],
 )
 
@@ -247,6 +255,7 @@ selects.config_setting_group(
         ":is_windows",
         ":is_linux",
         ":is_macos",
+        ":is_ios",
     ],
 )
 
@@ -256,6 +265,7 @@ selects.config_setting_group(
         ":v8_target_windows",
         ":v8_target_linux",
         ":v8_target_macos",
+        ":v8_target_ios",
     ],
 )
 
@@ -363,6 +373,14 @@ selects.config_setting_group(
 )
 
 selects.config_setting_group(
+    name = "is_compiler_default_on_ios",
+    match_all = [
+        ":is_compiler_default",
+        ":is_ios",
+    ],
+)
+
+selects.config_setting_group(
     name = "is_compiler_default_on_macos",
     match_all = [
         ":is_compiler_default",
@@ -380,6 +398,7 @@ config_setting(
 selects.config_setting_group(
     name = "is_clang",
     match_any = [
+        ":is_compiler_default_on_ios",
         ":is_compiler_default_on_macos",
         ":is_compiler_clang",
     ],

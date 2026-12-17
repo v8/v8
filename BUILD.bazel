@@ -745,6 +745,10 @@ v8_config(
                 "V8_HAVE_TARGET_OS",
                 "V8_TARGET_OS_ANDROID",
             ],
+            "@v8//bazel/config:v8_target_ios": [
+                "V8_HAVE_TARGET_OS",
+                "V8_TARGET_OS_IOS",
+            ],
             "@v8//bazel/config:v8_target_linux": [
                 "V8_HAVE_TARGET_OS",
                 "V8_TARGET_OS_LINUX",
@@ -1159,6 +1163,11 @@ filegroup(
             "src/base/debug/stack_trace_android.cc",
             "src/base/platform/platform-linux.cc",
             "src/base/platform/platform-linux.h",
+        ],
+        "@v8//bazel/config:is_ios": [
+            "src/base/debug/stack_trace_posix.cc",
+            "src/base/ios-headers.h",
+            "src/base/platform/platform-darwin.cc",
         ],
         "@v8//bazel/config:is_macos": [
             "src/base/debug/stack_trace_posix.cc",

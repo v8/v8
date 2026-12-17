@@ -39,7 +39,7 @@
 #include "src/base/platform/platform-posix.h"
 #include "src/base/platform/platform.h"
 
-#if defined(V8_TARGET_OS_IOS)
+#if defined(V8_OS_IOS)
 #include "src/base/ios-headers.h"
 #else
 #include <mach/mach_vm.h>
