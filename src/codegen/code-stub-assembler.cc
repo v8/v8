@@ -2649,10 +2649,6 @@ TNode<Int32T> CodeStubAssembler::LoadMapBitField2(TNode<Map> map) {
       LoadObjectField<Uint8T>(map, offsetof(Map, bit_field2_)));
 }
 
-TNode<Uint32T> CodeStubAssembler::LoadMapBitField3(TNode<Map> map) {
-  return LoadObjectField<Uint32T>(map, offsetof(Map, bit_field3_));
-}
-
 TNode<Uint16T> CodeStubAssembler::LoadMapInstanceType(TNode<Map> map) {
   return LoadObjectField<Uint16T>(map, offsetof(Map, instance_type_));
 }

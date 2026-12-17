@@ -175,6 +175,11 @@ class V8_EXPORT_PRIVATE RawMachineAssembler {
     return load;
   }
 
+  Node* LoadMapBitField3(Node* map) {
+    return AddNode(simplified()->LoadField(AccessBuilder::ForMapBitField3()),
+                   map);
+  }
+
   Node* LoadProtectedPointerFromObject(Node* base, Node* offset) {
 #if V8_ENABLE_SANDBOX
     static_assert(COMPRESS_POINTERS_BOOL);

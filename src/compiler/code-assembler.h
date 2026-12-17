@@ -971,6 +971,7 @@ class V8_EXPORT_PRIVATE CodeAssembler {
                        TNode<IntPtrT> offset);
   Node* LoadProtectedPointerFromObject(TNode<Object> object,
                                        TNode<IntPtrT> offset);
+  TNode<Uint32T> LoadMapBitField3(TNode<Map> map);
 
 #ifdef V8_MAP_PACKING
   Node* PackMapWord(Node* value);

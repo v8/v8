@@ -989,6 +989,10 @@ Node* CodeAssembler::LoadProtectedPointerFromObject(TNode<Object> object,
   return raw_assembler()->LoadProtectedPointerFromObject(object, offset);
 }
 
+TNode<Uint32T> CodeAssembler::LoadMapBitField3(TNode<Map> map) {
+  return UncheckedCast<Uint32T>(raw_assembler()->LoadMapBitField3(map));
+}
+
 #ifdef V8_MAP_PACKING
 Node* CodeAssembler::PackMapWord(Node* value) {
   TNode<IntPtrT> map_word =

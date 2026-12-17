@@ -700,7 +700,7 @@ Cast<JSArrayForFastToString>(
     if (map.prototype != initialArrayPrototype) goto CastError;
 
     // Ensure it's a JSArray which doesn't have any properties except "length".
-    if (!IsJSArrayMap(map) || map.bit_field3.number_of_own_descriptors != 1) {
+    if (!IsJSArrayMap(map) || LoadNumberOfOwnDescriptors(map) != 1) {
       goto CastError;
     }
     dcheck(TaggedEqual(
