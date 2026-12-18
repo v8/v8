@@ -2613,16 +2613,26 @@ void Builtins::Generate_CallFunction(MacroAssembler* masm,
   // -----------------------------------
   __ AssertCallableFunction(a1);
 
-  __ Ld(a2, FieldMemOperand(a1, offsetof(JSFunction, shared_function_info_)));
-
   // Enter the context of the function; ToObject has to run in the function
   // context, and we also need to take the global proxy from the function
   // context in case of conversion.
   __ Ld(cp, FieldMemOperand(a1, offsetof(JSFunction, context_)));
-  // We need to convert the receiver for non-native sloppy mode functions.
   Label done_convert;
-  __ Lwu(a3, FieldMemOperand(a2, offsetof(SharedFunctionInfo, flags_)));
-  __ And(kScratchReg, a3,
+  if (mode != ConvertReceiverMode::kNullOrUndefined) {
+    // JSReceivers never need conversion, so only look at the callee's
+    // language mode for primitive receivers.
+    Label receiver_is_primitive;
+    __ LoadReceiver(a3);
+    __ JumpIfSmi(a3, &receiver_is_primitive);
+    static_assert(LAST_JS_RECEIVER_TYPE == LAST_TYPE);
+    __ GetObjectType(a3, a4, a4);
+    __ Branch(&done_convert, hs, a4, Operand(FIRST_JS_RECEIVER_TYPE));
+    __ bind(&receiver_is_primitive);
+  }
+  // We need to convert the receiver for non-native sloppy mode functions.
+  __ Ld(a2, FieldMemOperand(a1, offsetof(JSFunction, shared_function_info_)));
+  __ Lwu(a4, FieldMemOperand(a2, offsetof(SharedFunctionInfo, flags_)));
+  __ And(kScratchReg, a4,
          Operand(SharedFunctionInfo::Flags::IsNativeBit::kMask |
                  SharedFunctionInfo::Flags::IsStrictBit::kMask));
   __ Branch(&done_convert, ne, kScratchReg, Operand(zero_reg));
@@ -2630,7 +2640,7 @@ void Builtins::Generate_CallFunction(MacroAssembler* masm,
     // ----------- S t a t e -------------
     //  -- a0 : the number of arguments
     //  -- a1 : the function to call (checked to be a JSFunction)
-    //  -- a2 : the shared function info.
+    //  -- a3 : the receiver (a primitive, unless mode is kNullOrUndefined).
     //  -- cp : the function context.
     // -----------------------------------
 
@@ -2639,11 +2649,6 @@ void Builtins::Generate_CallFunction(MacroAssembler* masm,
       __ LoadGlobalProxy(a3);
     } else {
       Label convert_to_object, convert_receiver;
-      __ LoadReceiver(a3);
-      __ JumpIfSmi(a3, &convert_to_object);
-      static_assert(LAST_JS_RECEIVER_TYPE == LAST_TYPE);
-      __ GetObjectType(a3, a4, a4);
-      __ Branch(&done_convert, hs, a4, Operand(FIRST_JS_RECEIVER_TYPE));
       if (mode != ConvertReceiverMode::kNotNullOrUndefined) {
         Label convert_global_proxy;
         __ JumpIfRoot(a3, RootIndex::kUndefinedValue, &convert_global_proxy);
@@ -2671,8 +2676,6 @@ void Builtins::Generate_CallFunction(MacroAssembler* masm,
         __ Pop(a0, a1);
         __ SmiUntag(a0);
       }
-      __ Ld(a2,
-            FieldMemOperand(a1, offsetof(JSFunction, shared_function_info_)));
       __ bind(&convert_receiver);
     }
     __ StoreReceiver(a3);
@@ -2682,7 +2685,6 @@ void Builtins::Generate_CallFunction(MacroAssembler* masm,
   // ----------- S t a t e -------------
   //  -- a0 : the number of arguments
   //  -- a1 : the function to call (checked to be a JSFunction)
-  //  -- a2 : the shared function info.
   //  -- cp : the function context.
   // -----------------------------------
   __ InvokeFunctionCode(a1, no_reg, a0, InvokeType::kJump);

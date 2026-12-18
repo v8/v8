@@ -5140,6 +5140,8 @@ Operand MacroAssembler::ClearedValue() const {
   return Operand(static_cast<int32_t>(i::kClearedWeakValue.ptr()));
 }
 
+// Must preserve s2: InvokeFunctionCode loads the code entry point into it
+// before calling this.
 void MacroAssembler::InvokePrologue(Register expected_parameter_count,
                                     Register actual_parameter_count,
                                     InvokeType type) {
@@ -5306,19 +5308,29 @@ void MacroAssembler::InvokeFunctionCode(
     LoadRoot(a3, RootIndex::kUndefinedValue);
   }
 
-  Register scratch = s1;
-  if (argument_adaption_mode == ArgumentAdaptionMode::kAdapt) {
-    Register expected_parameter_count = a2;
-    LoadParameterCountFromJSDispatchTable(expected_parameter_count,
-                                          dispatch_handle, scratch);
-    InvokePrologue(expected_parameter_count, actual_parameter_count, type);
-  }
-
   // We call indirectly through the code field in the function to
   // allow recompilation to take effect without changing any of the
   // call sites.
-  LoadEntrypointFromJSDispatchTable(kJavaScriptCallCodeStartRegister,
-                                    dispatch_handle, scratch);
+  Register scratch = s1;
+  if (argument_adaption_mode == ArgumentAdaptionMode::kAdapt) {
+    // InvokePrologue clobbers a2 but preserves s2.
+    Register expected_parameter_count = a2;
+    Register entrypoint = s2;
+    LoadEntrypointAndParameterCountFromJSDispatchTable(
+        entrypoint, expected_parameter_count, dispatch_handle, scratch);
+    InvokePrologue(expected_parameter_count, actual_parameter_count, type);
+    if (v8_flags.debug_code) {
+      Register reloaded_entrypoint = expected_parameter_count;
+      LoadEntrypointFromJSDispatchTable(reloaded_entrypoint, dispatch_handle,
+                                        scratch);
+      Check(eq, AbortReason::kWrongFunctionCodeStart, entrypoint,
+            Operand(reloaded_entrypoint));
+    }
+    mov(kJavaScriptCallCodeStartRegister, entrypoint);
+  } else {
+    LoadEntrypointFromJSDispatchTable(kJavaScriptCallCodeStartRegister,
+                                      dispatch_handle, scratch);
+  }
   Label done;
   switch (type) {
     case InvokeType::kCall:
