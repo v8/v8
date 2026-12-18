@@ -7042,6 +7042,7 @@ v8_cluster_source_set("v8_base_without_compiler") {
       "src/maglev/maglev-concurrent-dispatcher.cc",
       "src/maglev/maglev-graph-builder.cc",
       "src/maglev/maglev-graph-labeller.cc",
+      "src/maglev/maglev-graph-mutator.cc",
       "src/maglev/maglev-graph-optimizer.cc",
       "src/maglev/maglev-graph-printer.cc",
       "src/maglev/maglev-graph-serializer.cc",

@@ -23,6 +23,7 @@
 #include "src/maglev/maglev-compilation-unit.h"
 #include "src/maglev/maglev-graph-builder.h"
 #include "src/maglev/maglev-graph-labeller.h"
+#include "src/maglev/maglev-graph-mutator.h"
 #include "src/maglev/maglev-graph-printer.h"
 #include "src/maglev/maglev-graph-processor.h"
 #include "src/maglev/maglev-graph-serializer.h"
@@ -75,7 +76,13 @@ void PrintGraph(Graph* graph, bool condition, MaglevPhase phase) {
 void VerifyGraph(Graph* graph, MaglevPhase phase) {
 #ifdef DEBUG
   MaglevGraphVerifier::Verify(graph->compilation_info(), graph, phase);
-#endif  // DEBUG
+#elif defined(V8_FUZZILLI)
+  // In fuzzing builds, only verify compilations whose graph was mutated so
+  // that the regular fuzzing path stays unchanged.
+  if (graph->compilation_info()->has_graph_mutation_config()) {
+    MaglevGraphVerifier::Verify(graph->compilation_info(), graph, phase);
+  }
+#endif
 }
 
 void PrintAndVerify(Graph* graph, bool printing_condition, MaglevPhase phase) {
@@ -85,14 +92,14 @@ void PrintAndVerify(Graph* graph, bool printing_condition, MaglevPhase phase) {
 
 }  // namespace
 
-#ifdef DEBUG
+#if defined(DEBUG) || defined(V8_FUZZILLI)
 // static
 void MaglevGraphVerifier::Verify(MaglevCompilationInfo* compilation_info,
                                  Graph* graph, MaglevPhase phase) {
   GraphProcessor<MaglevGraphVerifier> verifier(compilation_info, phase);
   verifier.ProcessGraph(graph);
 }
-#endif  // DEBUG
+#endif  // DEBUG || V8_FUZZILLI
 
 // static
 bool MaglevCompiler::Compile(LocalIsolate* local_isolate,
@@ -173,6 +180,13 @@ bool MaglevCompiler::Compile(LocalIsolate* local_isolate,
       MaglevGraphBuilder graph_builder(
           local_isolate, compilation_info->toplevel_compilation_unit(), graph);
       if (!graph_builder.Build()) return false;
+#if defined(V8_FUZZILLI) || defined(V8_REDLINE)
+      if (compilation_info->has_graph_mutation_config()) {
+        MaglevGraphMutator mutator(graph,
+                                   compilation_info->graph_mutation_config());
+        mutator.Run();
+      }
+#endif
       PrintAndVerify(graph, v8_flags.print_maglev_graphs,
                      MaglevPhase::kMaglevGraphBuilding);
     }

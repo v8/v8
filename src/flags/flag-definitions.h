@@ -805,6 +805,8 @@ DEFINE_DEVELOPER_FLAG(trace_maglev_graph_building,
                       "trace maglev graph building")
 DEFINE_DEVELOPER_FLAG(trace_maglev_graph_optimizer,
                       "trace maglev graph optimizer")
+DEFINE_DEVELOPER_FLAG(trace_maglev_graph_mutation,
+                      "trace maglev graph mutations")
 DEFINE_DEVELOPER_FLAG(trace_maglev_loop_speeling, "trace maglev loop SPeeling")
 DEFINE_WEAK_IMPLICATION(trace_maglev_graph_building, trace_maglev_loop_speeling)
 DEFINE_DEVELOPER_FLAG(trace_maglev_inlining, "trace maglev inlining")

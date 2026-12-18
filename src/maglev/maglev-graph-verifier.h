@@ -22,10 +22,10 @@ class Graph;
 // TODO(victorgomes): Add more verification.
 class MaglevGraphVerifier {
  public:
-#ifdef DEBUG
+#if defined(DEBUG) || defined(V8_FUZZILLI)
   V8_EXPORT_PRIVATE static void Verify(MaglevCompilationInfo* compilation_info,
                                        Graph* graph, MaglevPhase phase);
-#endif  // DEBUG
+#endif  // DEBUG || V8_FUZZILLI
 
   explicit MaglevGraphVerifier(MaglevCompilationInfo* compilation_info,
                                MaglevPhase phase)

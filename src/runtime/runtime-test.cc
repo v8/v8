@@ -607,8 +607,67 @@ RUNTIME_FUNCTION(Runtime_OptimizeMaglevOnNextCall) {
       v8_flags.optimize_maglev_optimizes_to_turbofan ? CodeKind::TURBOFAN_JS
                                                      : CodeKind::MAGLEV);
 }
+
+RUNTIME_FUNCTION(Runtime_OptimizeMaglevOnNextCallWithGraphMutation) {
+  HandleScope scope(isolate);
+  CHECK_UNLESS_FUZZING(args.length() >= 2 && args.length() <= 4);
+
+  DirectHandle<Object> function_object = args.at(0);
+  CHECK_UNLESS_FUZZING(IsJSFunction(*function_object));
+  DirectHandle<JSFunction> function_direct = Cast<JSFunction>(function_object);
+  Handle<JSFunction> function = args.at<JSFunction>(0);
+
+  CONVERT_INT32_ARG_FUZZ_SAFE(seed_value, 1);
+  int32_t operator_mask =
+      static_cast<int32_t>(maglev::kAllMaglevGraphMutationOperators);
+  if (args.length() >= 3) {
+    CONVERT_INT32_ARG_FUZZ_SAFE(mask_value, 2);
+    operator_mask = mask_value;
+  }
+  int32_t mutation_count = 1;
+  if (args.length() >= 4) {
+    CONVERT_INT32_ARG_FUZZ_SAFE(count_value, 3);
+    mutation_count = count_value;
+  }
+
+  IsCompiledScope is_compiled_scope(
+      function->shared()->is_compiled_scope(isolate));
+  if (!CanOptimizeFunction(CodeKind::MAGLEV, function_direct, isolate,
+                           &is_compiled_scope)) {
+    return ReadOnlyRoots(isolate).undefined_value();
+  }
+
+  if (!function->is_compiled(isolate)) {
+    DCHECK(function->shared()->HasBytecodeArray());
+    Tagged<Code> code = *BUILTIN_CODE(isolate, InterpreterEntryTrampoline);
+    if (function->shared()->HasBaselineCode()) {
+      code = function->shared()->baseline_code(kAcquireLoad);
+    }
+    function->UpdateCode(isolate, code);
+  }
+  JSFunction::EnsureFeedbackVector(isolate, function_direct,
+                                   &is_compiled_scope);
+
+  maglev::MaglevGraphMutationConfig config;
+  config.seed = static_cast<uint64_t>(static_cast<uint32_t>(seed_value));
+  config.operator_mask = static_cast<uint32_t>(operator_mask);
+  if (mutation_count < 1) mutation_count = 1;
+  config.mutation_count = static_cast<uint32_t>(mutation_count);
+
+  MaybeHandle<Code> maybe_code =
+      Maglev::Compile(isolate, function, BytecodeOffset::None(), config);
+  Handle<Code> code;
+  if (maybe_code.ToHandle(&code)) {
+    function->UpdateOptimizedCode(isolate, *code);
+  }
+  return ReadOnlyRoots(isolate).undefined_value();
+}
 #else
 RUNTIME_FUNCTION(Runtime_OptimizeMaglevOnNextCall) {
+  if (!v8_flags.fuzzing) PrintF("Maglev is not enabled.\n");
+  return ReadOnlyRoots(isolate).undefined_value();
+}
+RUNTIME_FUNCTION(Runtime_OptimizeMaglevOnNextCallWithGraphMutation) {
   if (!v8_flags.fuzzing) PrintF("Maglev is not enabled.\n");
   return ReadOnlyRoots(isolate).undefined_value();
 }

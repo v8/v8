@@ -7,7 +7,10 @@
 
 #ifdef V8_ENABLE_MAGLEV
 
+#include <optional>
+
 #include "src/handles/handles.h"
+#include "src/maglev/maglev-graph-mutation.h"
 
 namespace v8 {
 namespace internal {
@@ -20,9 +23,10 @@ class Maglev : public AllStatic {
  public:
   // TODO(v8:7700): This entry point is only used for testing. Consider
   // removing it once BenchMaglev runtime functions are no longer useful.
-  static MaybeHandle<Code> Compile(Isolate* isolate,
-                                   Handle<JSFunction> function,
-                                   BytecodeOffset osr_offset);
+  static MaybeHandle<Code> Compile(
+      Isolate* isolate, Handle<JSFunction> function, BytecodeOffset osr_offset,
+      std::optional<maglev::MaglevGraphMutationConfig> graph_mutation_config =
+          std::nullopt);
 };
 
 }  // namespace internal

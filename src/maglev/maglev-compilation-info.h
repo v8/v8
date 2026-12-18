@@ -12,6 +12,7 @@
 #include "src/flags/flags.h"
 #include "src/handles/handles.h"
 #include "src/handles/maybe-handles.h"
+#include "src/maglev/maglev-graph-mutation.h"
 #include "src/utils/utils.h"
 #include "src/zone/zone.h"
 
@@ -177,6 +178,17 @@ class MaglevCompilationInfo final {
   bool is_tracing_enabled() const { return is_tracing_enabled_; }
   bool trace_json_enabled() const { return trace_json_enabled_; }
 
+  // Fuzzing-only graph mutation configuration.
+  bool has_graph_mutation_config() const {
+    return graph_mutation_config_.has_value();
+  }
+  const MaglevGraphMutationConfig& graph_mutation_config() const {
+    return *graph_mutation_config_;
+  }
+  void set_graph_mutation_config(MaglevGraphMutationConfig config) {
+    graph_mutation_config_ = config;
+  }
+
   bool has_graph_labeller() const { return !!graph_labeller_; }
   V8_EXPORT_PRIVATE void set_graph_labeller(
       MaglevGraphLabeller* graph_labeller);
@@ -276,6 +288,9 @@ class MaglevCompilationInfo final {
 
   bool is_tracing_enabled_ = false;
   bool trace_json_enabled_ = false;
+
+  // Fuzzing-only Maglev graph mutation configuration (unset by default).
+  std::optional<MaglevGraphMutationConfig> graph_mutation_config_;
 
   std::unique_ptr<MaglevGraphLabeller> graph_labeller_;
 
