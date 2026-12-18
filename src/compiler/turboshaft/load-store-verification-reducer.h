@@ -60,25 +60,22 @@ class StoreLoadVerificationReducer : public Next {
   void AbortIfWrongRepresentation(V<Any> value,
                                   MemoryRepresentation expected_repr,
                                   const char* load_or_store) {
-    if (expected_repr != any_of(MemoryRepresentation::TaggedSigned(),
-                                MemoryRepresentation::TaggedPointer())) {
-      return;
-    }
-
     V<Word32> is_wrong;
     AbortReason reason;
     switch (expected_repr) {
-      case MemoryRepresentation::TaggedSigned(): {
+      case MemoryRepresentation::TaggedSigned():
+      case MemoryRepresentation::UncompressedTaggedSigned(): {
         is_wrong = __ Word32Equal(__ IsSmi(V<Object>::Cast(value)), 0);
         reason = AbortReason::kOperandIsNotASmi;
         break;
       }
       case MemoryRepresentation::TaggedPointer():
+      case MemoryRepresentation::UncompressedTaggedPointer():
         is_wrong = __ IsSmi(V<Object>::Cast(value));
         reason = AbortReason::kOperandIsASmi;
         break;
       default:
-        UNREACHABLE();
+        return;
     }
 
     IF (is_wrong) {

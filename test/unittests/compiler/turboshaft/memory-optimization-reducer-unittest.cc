@@ -132,4 +132,38 @@ TEST_F(MemoryOptimizationReducerTest, WasmAllocationFolding) {
 }
 #endif  // V8_ENABLE_WEBASSEMBLY
 
+TEST_F(MemoryOptimizationReducerTest, DecideObjectIsSmiUncompressedLoads) {
+  base::SmallVector<RegisterRepresentation, 1> reps = {
+      RegisterRepresentation::WordPtr()};
+  TestInstance test =
+      CreateFromGraph(base::VectorOf(reps), [](TestInstance& t) {
+        V<WordPtr> base = t.GetParameter<WordPtr>(0);
+        V<Object> ptr_load =
+            t.Asm().Load(base, LoadOp::Kind::RawAligned(),
+                         MemoryRepresentation::UncompressedTaggedPointer(), 0);
+        V<Object> smi_load =
+            t.Asm().Load(base, LoadOp::Kind::RawAligned(),
+                         MemoryRepresentation::UncompressedTaggedSigned(), 0);
+        V<Object> any_load =
+            t.Asm().Load(base, LoadOp::Kind::RawAligned(),
+                         MemoryRepresentation::AnyUncompressedTagged(), 0);
+        t.Capture(ptr_load, "ptr_load");
+        t.Capture(smi_load, "smi_load");
+        t.Capture(any_load, "any_load");
+        t.Asm().Return(ptr_load);
+      });
+  EXPECT_EQ(
+      DecideObjectIsSmi(test.graph(),
+                        V<Object>::Cast(test.GetCapture("ptr_load").input)),
+      IsSmiDecision::kFalse);
+  EXPECT_EQ(
+      DecideObjectIsSmi(test.graph(),
+                        V<Object>::Cast(test.GetCapture("smi_load").input)),
+      IsSmiDecision::kTrue);
+  EXPECT_EQ(
+      DecideObjectIsSmi(test.graph(),
+                        V<Object>::Cast(test.GetCapture("any_load").input)),
+      IsSmiDecision::kUnknown);
+}
+
 }  // namespace v8::internal::compiler::turboshaft

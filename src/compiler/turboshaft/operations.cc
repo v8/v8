@@ -2567,8 +2567,10 @@ IsSmiDecision DecideObjectIsSmi(const Graph& graph, V<Object> idx, int depth) {
     case Opcode::kLoad: {
       switch (op.Cast<LoadOp>().loaded_rep) {
         case MemoryRepresentation::TaggedPointer():
+        case MemoryRepresentation::UncompressedTaggedPointer():
           return IsSmiDecision::kFalse;
         case MemoryRepresentation::TaggedSigned():
+        case MemoryRepresentation::UncompressedTaggedSigned():
           return IsSmiDecision::kTrue;
         default:
           return IsSmiDecision::kUnknown;
