@@ -186,3 +186,7 @@ When proposing a fix, ensure the code adheres to V8 standards:
   `CustomPreviewBudget` before reserving or iterating, open a `HandleScope` per
   loop iteration, bound depth with `kMaxProtocolDepth`, and return protocol
   errors (not `DCHECK`/`CHECK` failures) for oversized values or bad CDP input.
+- **Treat scope metadata as untrusted in `src/debug/`:** Bound frame and context
+  slot indices with release checks, read context slots only after `HasContext()`
+  and a matching `ContextSlotIndex()`, refuse debugger writes to synthetic
+  variables and TDZ holes, and restart only plain JS frames.
