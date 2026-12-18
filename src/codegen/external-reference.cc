@@ -37,6 +37,7 @@
 #include "src/objects/dictionary-inl.h"
 #include "src/objects/elements-kind.h"
 #include "src/objects/elements.h"
+#include "src/objects/js-objects-inl.h"
 #include "src/objects/module.h"
 #include "src/objects/object-type.h"
 #include "src/objects/objects-inl.h"
@@ -480,19 +481,26 @@ FUNCTION_REFERENCE(delete_handle_scope_extensions,
 FUNCTION_REFERENCE(ephemeron_key_write_barrier_function,
                    WriteBarrier::EphemeronKeyWriteBarrierFromCode)
 
-ExternalPointerHandle AllocateAndInitializeYoungExternalPointerTableEntry(
-    Isolate* isolate, Address pointer) {
+namespace {
+
+void InitializeFastApiExternalObjectValue(Isolate* isolate, Address raw_host,
+                                          Address pointer) {
 #ifdef V8_COMPRESS_POINTERS
-  return isolate->external_pointer_table().AllocateAndInitializeEntry(
-      isolate->heap()->young_external_pointer_space(), pointer,
-      kFastApiExternalTypeTag);
+  DisallowGarbageCollection no_gc;
+  // A young allocation can land in old space. Let init_value select the
+  // table space from the host and publish the handle with a release store.
+  Cast<JSExternalObject>(Tagged<Object>(raw_host))
+      ->init_value(isolate, kFastApiExternalTypeTag,
+                   reinterpret_cast<void*>(pointer));
 #else
-  return 0;
+  UNREACHABLE();
 #endif  // V8_COMPRESS_POINTERS
 }
 
-FUNCTION_REFERENCE(allocate_and_initialize_young_external_pointer_table_entry,
-                   AllocateAndInitializeYoungExternalPointerTableEntry)
+}  // namespace
+
+FUNCTION_REFERENCE(initialize_fast_api_external_object_value,
+                   InitializeFastApiExternalObjectValue)
 
 FUNCTION_REFERENCE(get_date_field_function, JSDate::GetField)
 

@@ -97,8 +97,6 @@ enum class IsolateFieldId : uint8_t;
   V(address_of_track_array_buffer_views_flag,                                  \
     "v8_flags.track_array_buffer_view")                                        \
   V(address_of_uint32_bias, "uint32_bias")                                     \
-  V(allocate_and_initialize_young_external_pointer_table_entry,                \
-    "AllocateAndInitializeYoungExternalPointerTableEntry")                     \
   V(baseline_pc_for_next_executed_bytecode,                                    \
     "BaselinePCForNextExecutedBytecode")                                       \
   V(bytecode_size_table_address, "Bytecodes::bytecode_size_table_address")     \
@@ -145,6 +143,8 @@ enum class IsolateFieldId : uint8_t;
   V(ieee754_sinh_function, "base::ieee754::sinh")                              \
   V(ieee754_tan_function, "base::ieee754::tan")                                \
   V(ieee754_tanh_function, "base::ieee754::tanh")                              \
+  V(initialize_fast_api_external_object_value,                                 \
+    "InitializeFastApiExternalObjectValue")                                    \
   V(insert_remembered_set_function, "Heap::InsertIntoRememberedSetFromCode")   \
   V(invalidate_prototype_chains_function,                                      \
     "JSObject::InvalidatePrototypeChains()")                                   \

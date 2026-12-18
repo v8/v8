@@ -358,22 +358,26 @@ class FastApiCallLoweringReducer : public Next {
                        empty_fixed_array);
 
 #ifdef V8_COMPRESS_POINTERS
+    // Give the wrapper a valid null handle before passing it to C++.
+    // InitializeFastApiExternalObjectValue installs the real handle.
+    __ InitializeField(external,
+                       AccessBuilder::ForJSExternalObjectPointerHandle(),
+                       __ Word32Constant(kNullExternalPointerHandle));
+    V<HeapObject> result_object = __ FinishInitialization(std::move(external));
     OpIndex isolate_ptr =
         __ ExternalConstant(ExternalReference::isolate_address());
-    auto sig = FixedSizeSignature<MachineType>::Returns(MachineType::Uint32())
-                   .Params(MachineType::Pointer(), MachineType::Pointer());
-    V<Word32> handle = __ template CallC<Word32>(
-        &sig,
-        ExternalReference::
-            allocate_and_initialize_young_external_pointer_table_entry(),
-        {isolate_ptr, pointer});
-    __ InitializeField(
-        external, AccessBuilder::ForJSExternalObjectPointerHandle(), handle);
+    auto sig = FixedSizeSignature<MachineType>::Params(
+        MachineType::Pointer(), MachineType::TaggedPointer(),
+        MachineType::Pointer());
+    __ CallC(&sig,
+             ExternalReference::initialize_fast_api_external_object_value(),
+             {isolate_ptr, result_object, pointer});
+    GOTO(done, result_object);
 #else
     __ InitializeField(external, AccessBuilder::ForJSExternalObjectValue(),
                        pointer);
-#endif  // V8_COMPRESS_POINTERS
     GOTO(done, __ FinishInitialization(std::move(external)));
+#endif  // V8_COMPRESS_POINTERS
 
     BIND(done, result);
     return result;
