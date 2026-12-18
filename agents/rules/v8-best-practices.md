@@ -182,3 +182,7 @@ When proposing a fix, ensure the code adheres to V8 standards:
   `CPPGC_STACK_ALLOCATED()` helpers), do not dereference other Oilpan objects in
   destructors, null-check `m_inspector` in `V8Console`/`TaskInfo` callbacks, and
   post a task instead of running JS or sending CDP messages in weak callbacks.
+- **Budget page-controlled serialization:** Charge `ProtocolValueBudget` or
+  `CustomPreviewBudget` before reserving or iterating, open a `HandleScope` per
+  loop iteration, bound depth with `kMaxProtocolDepth`, and return protocol
+  errors (not `DCHECK`/`CHECK` failures) for oversized values or bad CDP input.
