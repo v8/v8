@@ -387,7 +387,7 @@ void Int32Divide::GenerateCode(MaglevAssembler* masm,
          Register right) {
         Label right_is_neg;
         // Truncated value of anything divided by 0 is 0.
-        __ j(not_equal, &right_is_neg);
+        __ j(not_equal, &right_is_neg, Label::kNear);
         __ xorl(rax, rax);
         __ Jump(*done);
 
@@ -510,7 +510,7 @@ void Int32MultiplyWithOverflow::GenerateCode(MaglevAssembler* masm,
   // If the result is zero, check if either lhs or rhs is negative.
   Label end;
   __ Cmp(result, 0);
-  __ j(not_zero, &end);
+  __ j(not_zero, &end, Label::kNear);
   {
     __ orl(saved_left, right);
     __ Cmp(saved_left, 0);
@@ -811,7 +811,7 @@ void Int32AbsWithOverflow::GenerateCode(MaglevAssembler* masm,
   Register value = ToRegister(result());
   Label done;
   __ Cmp(value, 0);
-  __ j(greater_equal, &done);
+  __ j(greater_equal, &done, Label::kNear);
   __ negl(value);
   __ EmitEagerDeoptIf(overflow, DeoptimizeReason::kOverflow, this);
   __ bind(&done);
@@ -1002,7 +1002,7 @@ void Float64MinMaxHelper(MaglevAssembler* masm, DoubleRegister left_and_out,
                          RightIsMinFunction right_is_min_code) {
   Label left_is_min, right_is_min, has_nan, done;
   __ Ucomisd(left_and_out, right);
-  __ j(parity_even, &has_nan);
+  __ j(parity_even, &has_nan, Label::kNear);
   __ j(below, &left_is_min, Label::kNear);
   __ j(above, &right_is_min, Label::kNear);
 
@@ -1014,11 +1014,11 @@ void Float64MinMaxHelper(MaglevAssembler* masm, DoubleRegister left_and_out,
 
   __ bind(&left_is_min);
   left_is_min_code();
-  __ Jump(&done);
+  __ Jump(&done, Label::kNear);
 
   __ bind(&right_is_min);
   right_is_min_code();
-  __ Jump(&done);
+  __ Jump(&done, Label::kNear);
 
   __ bind(&has_nan);
   __ Pcmpeqd(left_and_out, left_and_out);
@@ -1241,7 +1241,7 @@ void Return::GenerateCode(MaglevAssembler* masm, const ProcessingState& state) {
   // arguments.
   Label drop_dynamic_arg_size;
   __ cmpq(actual_params_size, Immediate(formal_params_size));
-  __ j(greater, &drop_dynamic_arg_size);
+  __ j(greater, &drop_dynamic_arg_size, Label::kNear);
 
   // Drop receiver + arguments according to static formal arguments size.
   // With V8_X64_16BYTE_STACK_ALIGNMENT the caller pushed a padding slot above

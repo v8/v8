@@ -586,7 +586,7 @@ void MaglevAssembler::TryTruncateDoubleToInt32(Register dst, DoubleRegister src,
   // Check if {input} is -0.
   Label check_done;
   Cmp(dst, 0);
-  j(not_zero, &check_done);
+  j(not_zero, &check_done, Label::kNear);
 
   // In case of 0, we need to check the high bits for the IEEE -0 pattern.
   Register high_word32_of_input = kScratchRegister;
@@ -617,7 +617,7 @@ void MaglevAssembler::TryTruncateDoubleToUint32(Register dst,
   // Check if {input} is -0.
   Label check_done;
   Cmp(dst, 0);
-  j(not_zero, &check_done);
+  j(not_zero, &check_done, Label::kNear);
 
   // In case of 0, we need to check the high bits for the IEEE -0 pattern.
   Register high_word32_of_input = kScratchRegister;

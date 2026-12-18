@@ -401,7 +401,7 @@ void MaglevAssembler::MaterialiseValueNode(Register dst, ValueNode* value) {
         LoadFloat64(builtin_input_value, src);
         CallBuiltin<Builtin::kNewHeapNumber>(builtin_input_value);
         Move(dst, kReturnRegister0);
-        Jump(&done);
+        Jump(&done, Label::kNear);
         bind(&load_undefined);
         LoadRoot(dst, RootIndex::kUndefinedValue);
         bind(&done);
