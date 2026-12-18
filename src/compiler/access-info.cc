@@ -917,7 +917,14 @@ PropertyAccessInfo AccessorAccessInfoHelper(
       if (!api_holder_ref.has_value()) return PropertyAccessInfo::Invalid(zone);
     }
   }
-  if (access_mode == AccessMode::kLoad) {
+  // Cached properties are never read from a prototype (see
+  // LookupIterator::LookupCachedProperty); the global proxy/object case is
+  // handled separately via PropertyCell.
+  // TODO(victorgomes): !holder.has_value() only checks that the holder is the
+  // lookup start object, not the receiver; also skip cached properties for
+  // super property loads where receiver != lookup_start_object.
+  if (access_mode == AccessMode::kLoad && !holder.has_value()) {
+    DCHECK_EQ(holder_map, receiver_map);
     std::optional<Tagged<Name>> cached_property_name =
         FunctionTemplateInfo::TryGetCachedPropertyName(isolate, *accessor);
     if (cached_property_name.has_value()) {

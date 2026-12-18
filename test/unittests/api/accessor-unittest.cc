@@ -407,6 +407,96 @@ TEST_F(AccessorTest, CachedAccessorOnGlobalObjectReconfigureAndDelete) {
 }
 
 namespace {
+void Return99Callback(const v8::FunctionCallbackInfo<v8::Value>& info) {
+  info.GetReturnValue().Set(99);
+}
+}  // namespace
+
+TEST_F(AccessorTest, CachedAccessorOnPrototypeHomomorphicLoad) {
+  i::v8_flags.allow_natives_syntax.Set(true);
+  v8::Isolate* isolate = this->isolate();
+  v8::HandleScope scope(isolate);
+
+  v8::Local<v8::ObjectTemplate> proto_templ = v8::ObjectTemplate::New(isolate);
+  v8::Local<v8::Private> priv =
+      v8::Private::ForApi(isolate, NewString("Proto#x"));
+  proto_templ->SetAccessorProperty(
+      NewString("x"),
+      v8::FunctionTemplate::NewWithCache(isolate, Return99Callback, priv,
+                                         v8::Local<v8::Value>()));
+
+  v8::Local<v8::Object> proto =
+      proto_templ->NewInstance(context()).ToLocalChecked();
+  CHECK(context()
+            ->Global()
+            ->Set(context(), NewString("proto"), proto)
+            .FromJust());
+
+  // Add padding properties so the private property installed below becomes an
+  // out-of-object fast data field on `proto`, then trigger MakePrototypesFast
+  // via LoadIC on `recv` and assign `recv` a Smi identity hash.
+  RunJS(
+      "for (let i = 0; i < 10; i++) proto['p' + i] = i;"
+      "const recv = Object.create(proto);"
+      "recv.tag = 1;"
+      "function touch(o) { return o.p0; }"
+      "for (let i = 0; i < 10; i++) touch(recv);"
+      "const wm = new WeakMap();"
+      "wm.set(recv, 1);");
+
+  CHECK(proto->SetPrivate(context(), priv, v8::Integer::New(isolate, 42))
+            .FromJust());
+
+  EXPECT_THAT(RunJS("proto.x"), IsInt32(42));
+  EXPECT_THAT(RunJS("recv.x"), IsInt32(99));
+
+  RunJS(
+      "function makeOutOfObject(i, v) {"
+      "  const o = {};"
+      "  for (let j = 0; j < 10; j++) o['p' + j] = j;"
+      "  o.x = v;"
+      "  o.tag = 1;"
+      "  o['u' + i] = i;"
+      "  return o;"
+      "}"
+      "function readX(o) { return o.x; }"
+      "function f(o) {"
+      "  let t = o.tag;"
+      "  return readX(o) + t;"
+      "}"
+      "%PrepareFunctionForOptimization(readX);"
+      "%PrepareFunctionForOptimization(f);"
+      "for (let i = 0; i < 3; i++) f(recv);"
+      "%ClearFunctionFeedback(readX);"
+      "%PrepareFunctionForOptimization(readX);"
+      "const dummy = makeOutOfObject(0, 1);"
+      "dummy.x = 2;"
+      "readX(dummy);"
+      "for (let i = 1; i < 6; i++) readX(makeOutOfObject(i, i));"
+      "function g(o, do_read) {"
+      "  let t = o.tag;"
+      "  if (do_read) return readX(o) + t;"
+      "  return t;"
+      "}"
+      "%PrepareFunctionForOptimization(g);"
+      "for (let i = 0; i < 3; i++) {"
+      "  g(dummy, true);"
+      "  g(recv, false);"
+      "}"
+      "%OptimizeFunctionOnNextCall(f);"
+      "%OptimizeFunctionOnNextCall(g);");
+
+  // Compile `g` while `readX` is still homomorphic (before `f(recv)` deopts and
+  // transitions `readX` to megamorphic).
+  EXPECT_THAT(RunJS("g(dummy, true)"), IsInt32(3));
+  // Exercises TryBuildHomomorphicLoadWithKnownMaps directly on `{recv_map}`.
+  EXPECT_THAT(RunJS("f(recv)"), IsInt32(100));
+  // Exercises TryFoldCheckHomomorphicMap (different PropertyAccessInfo kinds
+  // prevent TryBuildHomomorphicLoadWithKnownMaps from merging).
+  EXPECT_THAT(RunJS("g(recv, true)"), IsInt32(100));
+}
+
+namespace {
 
 // Getter return value should be non-null to trigger lazy property paths.
 void Getter(v8::Local<v8::Name> name,

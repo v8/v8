@@ -1069,6 +1069,9 @@ PropertyAccessInfo JSHeapBroker::GetPropertyAccessInfo(
   AccessInfoFactory factory(this, zone());
   PropertyAccessInfo access_info =
       factory.ComputePropertyAccessInfo(map, name, access_mode, handler);
+  DCHECK_IMPLIES(!access_info.IsInvalid(),
+                 access_info.lookup_start_object_maps().size() == 1 &&
+                     access_info.lookup_start_object_maps()[0].equals(map));
   TRACE(this, "Storing PropertyAccessInfo for "
                   << access_mode << " of property " << name << " on map "
                   << map);
