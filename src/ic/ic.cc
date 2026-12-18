@@ -4480,10 +4480,15 @@ RUNTIME_FUNCTION(Runtime_StoreCallbackProperty) {
 
 namespace {
 
-bool MaybeCanCloneObjectForObjectAssign(DirectHandle<JSReceiver> source,
-                                        DirectHandle<Map> source_map,
-                                        DirectHandle<JSReceiver> target,
-                                        Isolate* isolate) {
+enum class ObjectAssignCloneResult {
+  kCanClone,
+  kCannotClone,
+  kException,
+};
+
+V8_WARN_UNUSED_RESULT ObjectAssignCloneResult CanCloneObjectForObjectAssign(
+    DirectHandle<JSReceiver> source, DirectHandle<Map> source_map,
+    DirectHandle<JSReceiver> target, Isolate* isolate) {
   FastCloneObjectMode clone_mode =
       GetCloneModeForMap(source_map, false, isolate);
   switch (clone_mode) {
@@ -4491,7 +4496,7 @@ bool MaybeCanCloneObjectForObjectAssign(DirectHandle<JSReceiver> source,
     case FastCloneObjectMode::kDifferentMap:
       break;
     case FastCloneObjectMode::kNotSupported:
-      return false;
+      return ObjectAssignCloneResult::kCannotClone;
     case FastCloneObjectMode::kEmptyObject:
     case FastCloneObjectMode::kMaybeSupported:
       // Cannot happen since we should only be called with JSObjects.
@@ -4501,10 +4506,11 @@ bool MaybeCanCloneObjectForObjectAssign(DirectHandle<JSReceiver> source,
   // We need to be sure that there are no setters or other nastiness installed
   // on the Object.prototype which clash with the properties we intende to copy.
   DirectHandle<FixedArray> keys;
-  auto res =
+  ASSIGN_RETURN_ON_EXCEPTION_VALUE(
+      isolate, keys,
       KeyAccumulator::GetKeys(isolate, source, KeyCollectionMode::kOwnOnly,
-                              ONLY_ENUMERABLE, GetKeysConversion::kKeepNumbers);
-  CHECK(res.ToHandle(&keys));
+                              ONLY_ENUMERABLE, GetKeysConversion::kKeepNumbers),
+      ObjectAssignCloneResult::kException);
   const uint32_t keys_len = keys->length().value();
   for (uint32_t i = 0; i < keys_len; ++i) {
     Handle<Object> next_key(keys->get(i), isolate);
@@ -4515,7 +4521,7 @@ bool MaybeCanCloneObjectForObjectAssign(DirectHandle<JSReceiver> source,
         continue;
       case LookupIterator::DATA:
         if (it.property_attributes() & PropertyAttributes::READ_ONLY) {
-          return false;
+          return ObjectAssignCloneResult::kCannotClone;
         }
         continue;
 
@@ -4527,13 +4533,13 @@ bool MaybeCanCloneObjectForObjectAssign(DirectHandle<JSReceiver> source,
       case LookupIterator::WASM_OBJECT:
       case LookupIterator::TYPED_ARRAY_INDEX_NOT_FOUND:
       case LookupIterator::ACCESSOR:
-        return false;
+        return ObjectAssignCloneResult::kCannotClone;
       case LookupIterator::STRING_LOOKUP_START_OBJECT:
         UNREACHABLE();
     }
     UNREACHABLE();
   }
-  return true;
+  return ObjectAssignCloneResult::kCanClone;
 }
 
 }  // namespace
@@ -4595,29 +4601,35 @@ RUNTIME_FUNCTION(Runtime_ObjectAssignTryFastcase) {
     return roots.undefined_value();
   }
 
-  if (MaybeCanCloneObjectForObjectAssign(source, source_map, target, isolate)) {
-    CHECK(target->map()->OnlyHasSimpleProperties());
-    Maybe<bool> res = JSReceiver::SetOrCopyDataProperties(
-        isolate, target, source, PropertiesEnumerationMode::kEnumerationOrder);
-    DCHECK(res.FromJust());
-    USE(res);
-    Handle<Map> clone_target_map = handle(target->map(), isolate);
-    if (clone_target_map->IsInobjectSlackTrackingInProgress()) {
-      return roots.true_value();
-    }
-    if (CanFastCloneObjectToObjectLiteral(source_map, clone_target_map,
-                                          target_map, false, isolate)) {
-      CHECK(target->map()->OnlyHasSimpleProperties());
-      UpdateCache(clone_target_map);
-    } else {
+  switch (CanCloneObjectForObjectAssign(source, source_map, target, isolate)) {
+    case ObjectAssignCloneResult::kException:
+      return roots.exception();
+    case ObjectAssignCloneResult::kCannotClone:
       UpdateCacheNotClonable();
-    }
-    // We already did the copying here. Thus, returning true to cause the
-    // CSA builtin to skip assigning anything.
+      return roots.undefined_value();
+    case ObjectAssignCloneResult::kCanClone:
+      break;
+  }
+
+  CHECK(target->map()->OnlyHasSimpleProperties());
+  Maybe<bool> res = JSReceiver::SetOrCopyDataProperties(
+      isolate, target, source, PropertiesEnumerationMode::kEnumerationOrder);
+  if (res.IsNothing()) return roots.exception();
+  DCHECK(res.FromJust());
+  Handle<Map> clone_target_map = handle(target->map(), isolate);
+  if (clone_target_map->IsInobjectSlackTrackingInProgress()) {
     return roots.true_value();
   }
-  UpdateCacheNotClonable();
-  return roots.undefined_value();
+  if (CanFastCloneObjectToObjectLiteral(source_map, clone_target_map,
+                                        target_map, false, isolate)) {
+    CHECK(target->map()->OnlyHasSimpleProperties());
+    UpdateCache(clone_target_map);
+  } else {
+    UpdateCacheNotClonable();
+  }
+  // We already did the copying here. Thus, returning true to cause the
+  // CSA builtin to skip assigning anything.
+  return roots.true_value();
 }
 
 /**
