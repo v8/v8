@@ -487,7 +487,7 @@ def _json(kv_pairs):
     content += "}\n"
     return content
 
-def build_config_content(cpu, icu):
+def build_config_content(cpu, icu, is_linux = "true"):
     arch = cpu
     if cpu == 'x86':
         arch = 'ia32'
@@ -523,7 +523,7 @@ def build_config_content(cpu, icu):
         ("i18n", icu),
         ("is_android", "false"),
         ("is_ios", "false"),
-        ("is_linux", "true"),
+        ("is_linux", is_linux),
         ("js_shared_memory", "false"),
         ("leaptiering", "true"),
         ("lite_mode", "false"),
@@ -858,13 +858,17 @@ def run_metagen(name, driver, default_driver_mode, driver_mode_flag,
 # dynamically populate the build config.
 def v8_build_config(name, arch):
     cpu = '"' + arch + '"'
+    is_linux = select({
+        "@v8//bazel/config:is_linux": "true",
+        "//conditions:default": "false",
+    })
     native.genrule(
         name = "noicu/" + name,
         outs = ["noicu/" + name + ".json"],
-        cmd = "echo '" + build_config_content(cpu, "false") + "' > \"$@\"",
+        cmd = "echo '" + build_config_content(cpu, "false", is_linux) + "' > \"$@\"",
     )
     native.genrule(
         name = "icu/" + name,
         outs = ["icu/" + name + ".json"],
-        cmd = "echo '" + build_config_content(cpu, "true") + "' > \"$@\"",
+        cmd = "echo '" + build_config_content(cpu, "true", is_linux) + "' > \"$@\"",
     )
