@@ -123,7 +123,6 @@ const uint64_t kLogical64Immediates[] = {
 // ARM64 arithmetic instructions.
 struct AddSub {
   MachInst2 mi;
-  ArchOpcode negate_arch_opcode;
 };
 
 std::ostream& operator<<(std::ostream& os, const AddSub& op) {
@@ -131,14 +130,10 @@ std::ostream& operator<<(std::ostream& os, const AddSub& op) {
 }
 
 const AddSub kAddSubInstructions[] = {
-    {{TSBinop::kWord32Add, "Word32Add", kArm64Add32, MachineType::Int32()},
-     kArm64Sub32},
-    {{TSBinop::kWord64Add, "Word64Add", kArm64Add, MachineType::Int64()},
-     kArm64Sub},
-    {{TSBinop::kWord32Sub, "Int32Sub", kArm64Sub32, MachineType::Int32()},
-     kArm64Add32},
-    {{TSBinop::kWord64Sub, "Word64Sub", kArm64Sub, MachineType::Int64()},
-     kArm64Add}};
+    {{TSBinop::kWord32Add, "Word32Add", kArm64Add32, MachineType::Int32()}},
+    {{TSBinop::kWord64Add, "Word64Add", kArm64Add, MachineType::Int64()}},
+    {{TSBinop::kWord32Sub, "Int32Sub", kArm64Sub32, MachineType::Int32()}},
+    {{TSBinop::kWord64Sub, "Word64Sub", kArm64Sub, MachineType::Int64()}}};
 
 // ARM64 Add/Sub immediates: 12-bit immediate optionally shifted by 12.
 // Below is a combination of a random subset and some edge values.
@@ -520,10 +515,10 @@ TEST_P(TurboshaftInstructionSelectorAddSubTest, NegImmediateOnRight) {
     m.Return(m.Emit(dpi.mi.op, m.Parameter(0), BuildConstant(&m, type, -imm)));
     Stream s = m.Build();
     ASSERT_EQ(1U, s.size());
-    EXPECT_EQ(dpi.negate_arch_opcode, s[0]->arch_opcode());
+    EXPECT_EQ(dpi.mi.arch_opcode, s[0]->arch_opcode());
     ASSERT_EQ(2U, s[0]->InputCount());
     ASSERT_TRUE(s[0]->InputAt(1)->IsImmediate());
-    EXPECT_EQ(imm, s.ToInt32(s[0]->InputAt(1)));
+    EXPECT_EQ(-imm, s.ToInt64(s[0]->InputAt(1)));
     EXPECT_EQ(1U, s[0]->OutputCount());
   }
 }
@@ -832,10 +827,10 @@ TEST_F(TurboshaftInstructionSelectorTest, AddNegImmediateOnLeft) {
     Stream s = m.Build();
 
     ASSERT_EQ(1U, s.size());
-    EXPECT_EQ(kArm64Sub32, s[0]->arch_opcode());
+    EXPECT_EQ(kArm64Add32, s[0]->arch_opcode());
     ASSERT_EQ(2U, s[0]->InputCount());
     ASSERT_TRUE(s[0]->InputAt(1)->IsImmediate());
-    EXPECT_EQ(imm, s.ToInt32(s[0]->InputAt(1)));
+    EXPECT_EQ(-imm, s.ToInt32(s[0]->InputAt(1)));
     EXPECT_EQ(1U, s[0]->OutputCount());
   }
 
@@ -847,10 +842,10 @@ TEST_F(TurboshaftInstructionSelectorTest, AddNegImmediateOnLeft) {
     Stream s = m.Build();
 
     ASSERT_EQ(1U, s.size());
-    EXPECT_EQ(kArm64Sub, s[0]->arch_opcode());
+    EXPECT_EQ(kArm64Add, s[0]->arch_opcode());
     ASSERT_EQ(2U, s[0]->InputCount());
     ASSERT_TRUE(s[0]->InputAt(1)->IsImmediate());
-    EXPECT_EQ(imm, s.ToInt64(s[0]->InputAt(1)));
+    EXPECT_EQ(-imm, s.ToInt64(s[0]->InputAt(1)));
     EXPECT_EQ(1U, s[0]->OutputCount());
   }
 }
@@ -2222,6 +2217,21 @@ TEST_F(TurboshaftInstructionSelectorTest, CcmpBranchCascadeEligible) {
     Stream s = m.Build();
     EXPECT_NE(nullptr, FindFusedCcmpBranch(s));
   }
+  {
+    // Negated immediates in -31..-1 fold into ccmp (MacroAssembler emits ccmn).
+    StreamBuilder m(this, MachineType::Int32(), MachineType::Int32());
+    OpIndex x = m.Parameter(0);
+    Block *t = m.NewBlock(), *b = m.NewBlock(), *f = m.NewBlock();
+    m.Branch(m.Word32Equal(x, m.Int32Constant(-1)), t, b);
+    m.Bind(b);
+    m.Branch(m.Word32Equal(x, m.Int32Constant(-31)), t, f);
+    m.Bind(t);
+    m.Return(m.Int32Constant(11));
+    m.Bind(f);
+    m.Return(m.Int32Constant(22));
+    Stream s = m.Build();
+    EXPECT_NE(nullptr, FindFusedCcmpBranch(s));
+  }
 }
 
 TEST_F(TurboshaftInstructionSelectorTest, CcmpBranchCascadeIneligible) {
@@ -2298,6 +2308,21 @@ TEST_F(TurboshaftInstructionSelectorTest, CcmpBranchCascadeIneligible) {
     Stream s = m.Build();
     EXPECT_EQ(nullptr, FindFusedCcmpBranch(s))
         << "fused constant outside ccmp immediate range";
+  }
+  {
+    StreamBuilder m(this, MachineType::Int32(), MachineType::Int32());
+    OpIndex x = m.Parameter(0);
+    Block *t = m.NewBlock(), *b = m.NewBlock(), *f = m.NewBlock();
+    m.Branch(m.Word32Equal(x, m.Int32Constant(-1)), t, b);
+    m.Bind(b);
+    m.Branch(m.Word32Equal(x, m.Int32Constant(-32)), t, f);
+    m.Bind(t);
+    m.Return(m.Int32Constant(11));
+    m.Bind(f);
+    m.Return(m.Int32Constant(22));
+    Stream s = m.Build();
+    EXPECT_EQ(nullptr, FindFusedCcmpBranch(s))
+        << "negative fused constant outside ccmp immediate range";
   }
   {
     StreamBuilder m(this, MachineType::Int32(), MachineType::Int32());
@@ -8315,10 +8340,10 @@ TEST_P(TurboshaftInstructionSelectorMemoryAccessTest,
         EXPECT_EQ(s.ToVreg(m.Parameter(0)), s.ToVreg(load->InputAt(0)));
       } else {
         ASSERT_EQ(2U, s.size());
-        EXPECT_EQ(offset > 0 ? kArm64Add : kArm64Sub, s[0]->arch_opcode());
+        EXPECT_EQ(kArm64Add, s[0]->arch_opcode());
         ASSERT_EQ(2U, s[0]->InputCount());
         EXPECT_EQ(s.ToVreg(m.Parameter(0)), s.ToVreg(s[0]->InputAt(0)));
-        EXPECT_EQ(std::abs(offset), s.ToInt64(s[0]->InputAt(1)));
+        EXPECT_EQ(offset, s.ToInt64(s[0]->InputAt(1)));
         ASSERT_EQ(1U, s[0]->OutputCount());
         EXPECT_EQ(s.ToVreg(s[0]->Output()), s.ToVreg(load->InputAt(0)));
       }
@@ -8401,10 +8426,10 @@ TEST_P(TurboshaftInstructionSelectorMemoryAccessTest,
         EXPECT_EQ(s.ToVreg(m.Parameter(0)), s.ToVreg(store->InputAt(1)));
       } else {
         ASSERT_EQ(2U, s.size());
-        EXPECT_EQ(offset > 0 ? kArm64Add : kArm64Sub, s[0]->arch_opcode());
+        EXPECT_EQ(kArm64Add, s[0]->arch_opcode());
         ASSERT_EQ(2U, s[0]->InputCount());
         EXPECT_EQ(s.ToVreg(m.Parameter(0)), s.ToVreg(s[0]->InputAt(0)));
-        EXPECT_EQ(std::abs(offset), s.ToInt64(s[0]->InputAt(1)));
+        EXPECT_EQ(offset, s.ToInt64(s[0]->InputAt(1)));
         ASSERT_EQ(1U, s[0]->OutputCount());
         EXPECT_EQ(s.ToVreg(s[0]->Output()), s.ToVreg(store->InputAt(1)));
       }
@@ -8810,7 +8835,7 @@ TEST_F(TurboshaftInstructionSelectorTest, AtomicStoreWithWriteBarrier) {
   m.Return(m.Int32Constant(0));
   Stream s = m.Build(kAllExceptNopInstructions);
   ASSERT_EQ(3U, s.size());
-  EXPECT_EQ(kArm64Sub, s[0]->arch_opcode());
+  EXPECT_EQ(kArm64Add, s[0]->arch_opcode());
   EXPECT_EQ(kArchAtomicStoreWithWriteBarrier, s[1]->arch_opcode());
   EXPECT_EQ(kMode_MRR, s[1]->addressing_mode());
   EXPECT_EQ(RecordWriteModeField::decode(s[1]->opcode()),
@@ -9310,6 +9335,68 @@ TEST_F(TurboshaftInstructionSelectorTest, CmnWithImmediateOnLeft) {
       EXPECT_EQ(cmp.cond, s[0]->flags_condition());
       EXPECT_EQ(imm, s.ToInt32(s[0]->InputAt(1)));
     }
+  }
+}
+
+TEST_F(TurboshaftInstructionSelectorTest, NegatedImmediateCompareAndOverflow) {
+  // Cmp32(x, -1) keeps #-1 immediate (MacroAssembler::Cmp emits cmn w, #1).
+  {
+    StreamBuilder m(this, MachineType::Int32(), MachineType::Int32());
+    m.Return(m.Int32LessThan(m.Parameter(0), m.Int32Constant(-1)));
+    Stream s = m.Build();
+    ASSERT_EQ(1U, s.size());
+    EXPECT_EQ(kArm64Cmp32, s[0]->arch_opcode());
+    ASSERT_TRUE(s[0]->InputAt(1)->IsImmediate());
+    EXPECT_EQ(-1, s.ToInt32(s[0]->InputAt(1)));
+    EXPECT_EQ(kSignedLessThan, s[0]->flags_condition());
+  }
+  // Cmp(-4095, x) commutes operand and condition (MacroAssembler::Cmp emits
+  // cmn x, #4095).
+  {
+    StreamBuilder m(this, MachineType::Int32(), MachineType::Int64());
+    m.Return(m.Int64LessThan(m.Int64Constant(-4095), m.Parameter(0)));
+    Stream s = m.Build();
+    ASSERT_EQ(1U, s.size());
+    EXPECT_EQ(kArm64Cmp, s[0]->arch_opcode());
+    ASSERT_TRUE(s[0]->InputAt(1)->IsImmediate());
+    EXPECT_EQ(-4095, s.ToInt64(s[0]->InputAt(1)));
+    EXPECT_EQ(kSignedGreaterThan, s[0]->flags_condition());
+  }
+  // INT32_MIN cannot be negated as an arithmetic immediate.
+  {
+    StreamBuilder m(this, MachineType::Int32(), MachineType::Int32());
+    m.Return(m.Word32Equal(
+        m.Parameter(0), m.Int32Constant(std::numeric_limits<int32_t>::min())));
+    Stream s = m.Build();
+    ASSERT_EQ(1U, s.size());
+    EXPECT_EQ(kArm64Cmp32, s[0]->arch_opcode());
+    EXPECT_FALSE(s[0]->InputAt(1)->IsImmediate());
+  }
+  // Int32AddCheckOverflow(x, -6) keeps #-6 immediate (MacroAssembler::Adds
+  // emits subs w, w, #6).
+  {
+    StreamBuilder m(this, MachineType::Int32(), MachineType::Int32());
+    OpIndex n = m.Int32AddCheckOverflow(m.Parameter(0), m.Int32Constant(-6));
+    m.Return(m.Projection(n, 1));
+    Stream s = m.Build();
+    ASSERT_EQ(1U, s.size());
+    EXPECT_EQ(kArm64Add32, s[0]->arch_opcode());
+    ASSERT_TRUE(s[0]->InputAt(1)->IsImmediate());
+    EXPECT_EQ(-6, s.ToInt32(s[0]->InputAt(1)));
+    EXPECT_EQ(kOverflow, s[0]->flags_condition());
+  }
+  // Int32SubCheckOverflow(x, -6) keeps #-6 immediate (MacroAssembler::Subs
+  // emits adds w, w, #6).
+  {
+    StreamBuilder m(this, MachineType::Int32(), MachineType::Int32());
+    OpIndex n = m.Int32SubCheckOverflow(m.Parameter(0), m.Int32Constant(-6));
+    m.Return(m.Projection(n, 1));
+    Stream s = m.Build();
+    ASSERT_EQ(1U, s.size());
+    EXPECT_EQ(kArm64Sub32, s[0]->arch_opcode());
+    ASSERT_TRUE(s[0]->InputAt(1)->IsImmediate());
+    EXPECT_EQ(-6, s.ToInt32(s[0]->InputAt(1)));
+    EXPECT_EQ(kOverflow, s[0]->flags_condition());
   }
 }
 

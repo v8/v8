@@ -6,6 +6,7 @@
 
 #include "src/base/bits.h"
 #include "src/base/logging.h"
+#include "src/base/overflowing-math.h"
 #include "src/codegen/assembler-inl.h"
 #include "src/codegen/machine-type.h"
 #include "src/common/globals.h"
@@ -26,7 +27,8 @@ namespace compiler {
 using namespace turboshaft;  // NOLINT(build/namespaces)
 
 enum ImmediateMode {
-  kArithmeticImm,  // 12 bit unsigned immediate shifted left 0 or 12 bits
+  kArithmeticImm,  // 12-bit unsigned immediate shifted left 0 or 12 bits,
+                   // optionally negated
   kShift32Imm,     // 0 - 31
   kShift64Imm,     // 0 - 63
   kLogical32Imm,
@@ -36,7 +38,7 @@ enum ImmediateMode {
   kLoadStoreImm32,
   kLoadStoreImm64,
   kLoadStoreImm128,
-  kConditionalCompareImm,
+  kConditionalCompareImm,  // 5-bit unsigned immediate, optionally negated
   kImm8,   // signed 8-bit immediate
   kUImm8,  // unsigned 8-bit immediate
   kNoImmediate
@@ -158,7 +160,12 @@ class Arm64OperandGenerator final : public OperandGenerator {
         return internal::Assembler::IsImmLogical(
             static_cast<uint64_t>(value), 64, &ignored, &ignored, &ignored);
       case kArithmeticImm:
-        return internal::Assembler::IsImmAddSub(value);
+        // MacroAssembler::Add/Adds/Sub/Subs/Cmp/Cmn rewrite negative
+        // immediates into the complementary instruction with #(-value),
+        // preserving the result and all four NZCV flags for 1 <= -value < 2^24.
+        return internal::Assembler::IsImmAddSub(value) ||
+               internal::Assembler::IsImmAddSub(
+                   base::NegateWithWraparound(value));
       case kLoadStoreImm8:
         return IsLoadStoreImmediate(value, 0);
       case kLoadStoreImm16:
@@ -172,7 +179,11 @@ class Arm64OperandGenerator final : public OperandGenerator {
       case kNoImmediate:
         return false;
       case kConditionalCompareImm:
-        return internal::Assembler::IsImmConditionalCompare(value);
+        // MacroAssembler::Ccmp rewrites negative immediates into ccmn with
+        // #(-value), preserving all four NZCV flags for 1 <= -value <= 31.
+        return internal::Assembler::IsImmConditionalCompare(value) ||
+               internal::Assembler::IsImmConditionalCompare(
+                   base::NegateWithWraparound(value));
       case kShift32Imm:  // Fall through.
       case kShift64Imm:
         // Shift operations only observe the bottom 5 or 6 bits of the value.
@@ -819,8 +830,7 @@ AddressingMode TryMatchLoadStoreShift(
   if (shift == nullptr || shift->rep != RegisterRepresentation::WordPtr()) {
     return kMode_None;
   }
-  const bool is_add_sub_immediate = g->CanBeImmediate(offset, kArithmeticImm) ||
-                                    g->CanBeImmediate(-offset, kArithmeticImm);
+  const bool is_add_sub_immediate = g->CanBeImmediate(offset, kArithmeticImm);
   if (!g->CanBeLoadStoreShiftImmediate(shift->right(), rep) ||
       !is_add_sub_immediate) {
     // k is not the scale of the access, or c cannot be added to the base.
@@ -843,11 +853,11 @@ AddressingMode TryMatchLoadStoreShift(
   if (offset == 0) {
     *base_op = g->UseRegister(base);
   } else {
-    // Emit add/sub tmp, base, #|c| and use tmp as the base.
+    // Emit add tmp, base, #c (MacroAssembler rewrites negative c to sub) and
+    // use tmp as the base.
     *base_op = g->TempRegister();
-    selector->Emit(
-        offset > 0 ? kArm64Add : kArm64Sub, *base_op, g->UseRegister(base),
-        g->TempImmediate(static_cast<int32_t>(offset > 0 ? offset : -offset)));
+    selector->Emit(kArm64Add, *base_op, g->UseRegister(base),
+                   g->TempImmediate(static_cast<int32_t>(offset)));
   }
   *shift_immediate_op = g->UseImmediate(shift->right());
   // x = ChangeUint32ToUint64(w): access [base, w, uxtw #k].
@@ -1022,37 +1032,6 @@ void VisitBinop(InstructionSelector* selector, OpIndex node,
                 ImmediateMode operand_mode) {
   FlagsContinuation cont;
   VisitBinop(selector, node, rep, opcode, operand_mode, &cont);
-}
-
-std::tuple<OpIndex, OpIndex> GetBinopLeftRightCstOnTheRight(
-    InstructionSelector* selector, const WordBinopOp& binop) {
-  OpIndex left = binop.left();
-  OpIndex right = binop.right();
-  if (!selector->Is<ConstantOp>(right) &&
-      WordBinopOp::IsCommutative(binop.kind) &&
-      selector->Is<ConstantOp>(left)) {
-    std::swap(left, right);
-  }
-  return {left, right};
-}
-
-void VisitAddSub(InstructionSelector* selector, OpIndex node, ArchOpcode opcode,
-                 ArchOpcode negate_opcode) {
-  Arm64OperandGenerator g(selector);
-  const WordBinopOp& add_sub = selector->Get(node).Cast<WordBinopOp>();
-  auto [left, right] = GetBinopLeftRightCstOnTheRight(selector, add_sub);
-
-  if (std::optional<int64_t> constant_rhs =
-          g.GetOptionalIntegerConstant(right)) {
-    if (constant_rhs < 0 && constant_rhs > std::numeric_limits<int>::min() &&
-        g.CanBeImmediate(-*constant_rhs, kArithmeticImm)) {
-      selector->Emit(negate_opcode, g.DefineAsRegister(node),
-                     g.UseRegister(left),
-                     g.TempImmediate(static_cast<int32_t>(-*constant_rhs)));
-      return;
-    }
-  }
-  VisitBinop(selector, node, add_sub.rep, opcode, kArithmeticImm);
 }
 
 // For multiplications by immediate of the form x * (2^k + 1), where k > 0,
@@ -2697,7 +2676,8 @@ void InstructionSelector::VisitInt32Add(OpIndex node) {
       TryEmitMultiplyAddInt32(this, node, right, left)) {
     return;
   }
-  VisitAddSub(this, node, kArm64Add32, kArm64Sub32);
+  VisitBinop(this, node, RegisterRepresentation::Word32(), kArm64Add32,
+             kArithmeticImm);
 }
 
 void InstructionSelector::VisitInt64Add(OpIndex node) {
@@ -2710,7 +2690,8 @@ void InstructionSelector::VisitInt64Add(OpIndex node) {
       TryEmitMultiplyAddInt64(this, node, right, left)) {
     return;
   }
-  VisitAddSub(this, node, kArm64Add, kArm64Sub);
+  VisitBinop(this, node, RegisterRepresentation::Word64(), kArm64Add,
+             kArithmeticImm);
 }
 
 void InstructionSelector::VisitInt32Sub(OpIndex node) {
@@ -2721,7 +2702,8 @@ void InstructionSelector::VisitInt32Sub(OpIndex node) {
     return;
   }
 
-  VisitAddSub(this, node, kArm64Sub32, kArm64Add32);
+  VisitBinop(this, node, RegisterRepresentation::Word32(), kArm64Sub32,
+             kArithmeticImm);
 }
 
 void InstructionSelector::VisitInt64Sub(OpIndex node) {
@@ -2732,7 +2714,8 @@ void InstructionSelector::VisitInt64Sub(OpIndex node) {
     return;
   }
 
-  VisitAddSub(this, node, kArm64Sub, kArm64Add);
+  VisitBinop(this, node, RegisterRepresentation::Word64(), kArm64Sub,
+             kArithmeticImm);
 }
 
 namespace {
@@ -3863,7 +3846,11 @@ void VisitWordCompare(InstructionSelector* selector, OpIndex node,
   // If one of the two inputs is an immediate, make sure it's on the right.
   if (!g.CanBeImmediate(right, immediate_mode) &&
       g.CanBeImmediate(left, immediate_mode)) {
-    cont->Commute();
+    uint8_t properties = GetBinopProperties(opcode);
+    DCHECK(CanCommuteField::decode(properties));
+    if (MustCommuteCondField::decode(properties)) {
+      cont->Commute();
+    }
     std::swap(left, right);
   }
 
