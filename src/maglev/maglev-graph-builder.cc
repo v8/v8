@@ -6470,7 +6470,8 @@ MaybeReduceResult MaglevGraphBuilder::TryBuildProxyPropertyAccess(
   ValueNode* proxy_target;
   GET_VALUE_OR_ABORT(
       proxy_target,
-      BuildLoadTaggedField(lookup_start_object, offsetof(JSProxy, target_)));
+      BuildLoadTaggedField(lookup_start_object, offsetof(JSProxy, target_),
+                           NodeType::kJSReceiverOrNull));
   RETURN_IF_ABORT(
       BuildCheckMaps(proxy_target, base::VectorOf({expected_target_map})));
 
@@ -6478,7 +6479,8 @@ MaybeReduceResult MaglevGraphBuilder::TryBuildProxyPropertyAccess(
   ValueNode* proxy_handler;
   GET_VALUE_OR_ABORT(
       proxy_handler,
-      BuildLoadTaggedField(lookup_start_object, offsetof(JSProxy, handler_)));
+      BuildLoadTaggedField(lookup_start_object, offsetof(JSProxy, handler_),
+                           NodeType::kJSReceiverOrNull));
   RETURN_IF_ABORT(
       BuildCheckMaps(proxy_handler, base::VectorOf({expected_handler_map})));
 
@@ -6530,9 +6532,7 @@ MaybeReduceResult MaglevGraphBuilder::TryBuildProxyPropertyAccess(
   if (target_info == nullptr || target_info->possible_maps().size() != 1 ||
       target_info->possible_maps().at(0) != expected_target_map) {
     ValueNode* target_map;
-    GET_VALUE_OR_ABORT(
-        target_map,
-        BuildLoadTaggedField(proxy_target, offsetof(HeapObject, map_)));
+    GET_VALUE_OR_ABORT(target_map, BuildLoadMap(proxy_target));
     return Select(
         [&](BranchBuilder& builder) {
           return BuildBranchIfReferenceEqual(builder, target_map,
@@ -6847,7 +6847,8 @@ ReduceResult MaglevGraphBuilder::VisitLdaModuleVariable() {
     cell_index = -cell_index - 1;
   }
   ValueNode* cell;
-  GET_VALUE(cell, BuildLoadFixedArrayElement(exports_or_imports, cell_index));
+  GET_VALUE(cell, BuildLoadFixedArrayElement(exports_or_imports, cell_index,
+                                             LoadType::kAnyHeapObject));
   ValueNode* value;
   GET_VALUE(value, BuildLoadTaggedField(cell, offsetof(Cell, maybe_value_)));
   SetAccumulator(value);
@@ -6913,7 +6914,8 @@ ReduceResult MaglevGraphBuilder::VisitStaModuleVariable() {
   // The actual array index is (cell_index - 1).
   cell_index -= 1;
   ValueNode* cell;
-  GET_VALUE(cell, BuildLoadFixedArrayElement(exports, cell_index));
+  GET_VALUE(cell, BuildLoadFixedArrayElement(exports, cell_index,
+                                             LoadType::kAnyHeapObject));
   return BuildStoreTaggedField(cell, GetAccumulator(),
                                offsetof(Cell, maybe_value_),
                                StoreTaggedMode::kDefault);
@@ -8603,7 +8605,8 @@ MaybeReduceResult MaglevGraphBuilder::TryReduceGeneratorPrototypeNext(
     ValueNode* context;
     GET_VALUE_OR_ABORT(
         context,
-        BuildLoadTaggedField(receiver, offsetof(JSGeneratorObject, context_)));
+        BuildLoadTaggedField(receiver, offsetof(JSGeneratorObject, context_),
+                             NodeType::kContext));
     ValueNode* context_map;
     GET_VALUE_OR_ABORT(context_map, BuildLoadMap(context));
     ValueNode* native_context;
@@ -8611,7 +8614,8 @@ MaybeReduceResult MaglevGraphBuilder::TryReduceGeneratorPrototypeNext(
         native_context,
         BuildLoadTaggedField(
             context_map,
-            offsetof(Map, constructor_or_back_pointer_or_native_context_)));
+            offsetof(Map, constructor_or_back_pointer_or_native_context_),
+            NodeType::kContext));
     RETURN_IF_ABORT(BuildCheckValueByReference(native_context,
                                                target.native_context(broker()),
                                                DeoptimizeReason::kWrongValue));
@@ -16580,8 +16584,9 @@ ReduceResult MaglevGraphBuilder::VisitResumeGenerator() {
       if (liveness->RegisterIsLive(reg.index())) {
         int array_index = parameter_count_without_receiver() + i;
         ValueNode* value;
-        GET_VALUE_OR_ABORT(value,
-                           BuildLoadFixedArrayElement(array, array_index));
+        GET_VALUE_OR_ABORT(
+            value, BuildLoadFixedArrayElement(array, array_index,
+                                              LoadType::kAnyHeapObject));
         StoreRegister(reg, value);
       }
       continue;
