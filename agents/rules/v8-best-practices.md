@@ -194,3 +194,8 @@ When proposing a fix, ensure the code adheres to V8 standards:
   `kSideEffects` during side-effect checks, check
   `has_scheduled_restart_frame()` inside a `DebugScope`, and keep debugger
   activation out of startup snapshot creation.
+- **Evolve the inspector API and protocol compatibly:** In
+  `include/v8-inspector.h`, give new virtuals of embedder-implemented interfaces
+  a default implementation and change signatures through a forwarding overload;
+  expose debugging features through `include/js_protocol.pdl` and mark new
+  protocol items `experimental`.
