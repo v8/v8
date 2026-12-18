@@ -541,14 +541,8 @@ void MaglevReducer<BaseT>::MarkForInt32Truncation(NodeT* node) {
                 ValueRepresentation::kFloat64) {
     UpdateRange(node);
   }
-  if constexpr (NodeT::template opcode_of<NodeT> ==
-                    Opcode::kInt32AddWithOverflow ||
-                NodeT::template opcode_of<NodeT> ==
-                    Opcode::kInt32SubtractWithOverflow ||
-                NodeT::template opcode_of<NodeT> ==
-                    Opcode::kInt32MultiplyWithOverflow ||
-                NodeT::template opcode_of<NodeT> ==
-                    Opcode::kChangeInt32ToFloat64) {
+  if constexpr (IsTruncatableInt32WithOverflow(Node::opcode_of<NodeT>) ||
+                Node::opcode_of<NodeT> == Opcode::kChangeInt32ToFloat64) {
     node->set_can_truncate_to_int32(true);
   }
 }
@@ -3982,9 +3976,7 @@ MaybeReduceResult MaglevReducer<BaseT>::TryFoldInt32BinaryOperation(
   }
   if (cst_right == Int32Identity<kOperation>()) {
     if (v8_flags.maglev_truncation && IsBitwiseBinaryOperation<kOperation>() &&
-        (left->opcode() == Opcode::kInt32AddWithOverflow ||
-         left->opcode() == Opcode::kInt32SubtractWithOverflow ||
-         left->opcode() == Opcode::kInt32MultiplyWithOverflow)) {
+        IsTruncatableInt32WithOverflow(left->opcode())) {
       // Don't fold the |0 in (a + b)|0 and similar expressions, so that we can
       // track whether removing the overflow checking from the "a + b" operation
       // is fine. This requires differentiating between the users of the "a + b"

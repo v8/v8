@@ -791,6 +791,19 @@ constexpr bool IsTruncatingToInt32(Opcode opcode) {
   }
 }
 
+constexpr bool IsTruncatableInt32WithOverflow(Opcode opcode) {
+  switch (opcode) {
+    case Opcode::kInt32AddWithOverflow:
+    case Opcode::kInt32SubtractWithOverflow:
+    case Opcode::kInt32MultiplyWithOverflow:
+    case Opcode::kInt32IncrementWithOverflow:
+    case Opcode::kInt32DecrementWithOverflow:
+      return true;
+    default:
+      return false;
+  }
+}
+
 constexpr bool CanTriggerTruncationPass(Opcode opcode) {
   if (IsInt32BitwiseBinaryOperationNode(opcode)) return true;
   switch (opcode) {
