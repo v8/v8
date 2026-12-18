@@ -125,7 +125,7 @@ class V8_EXPORT_PRIVATE MaglevGraphOptimizer {
   compiler::JSHeapBroker* broker() const;
 
   std::optional<Range> GetRange(ValueNode* node);
-  bool IsRangeLessEqual(ValueNode* lhs, ValueNode* rhs);
+  bool IsRangeLessThan(ValueNode* lhs, ValueNode* rhs);
   void RecordBoundsCheckRefinement(AssertCondition condition, ValueNode* index,
                                    ValueNode* length);
 

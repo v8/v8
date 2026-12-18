@@ -573,9 +573,9 @@ void MaglevGraphOptimizer::RecordBoundsCheckRefinement(
   block_range_refinements_.insert_or_assign(index, refined);
 }
 
-bool MaglevGraphOptimizer::IsRangeLessEqual(ValueNode* lhs, ValueNode* rhs) {
+bool MaglevGraphOptimizer::IsRangeLessThan(ValueNode* lhs, ValueNode* rhs) {
   if (!ranges_) return false;
-  return ranges_->IsLessEqualConstraint(reducer_.current_block(), lhs, rhs);
+  return ranges_->IsLessThanConstraint(reducer_.current_block(), lhs, rhs);
 }
 
 ProcessResult MaglevGraphOptimizer::OverwriteWith(Opcode opcode) {
@@ -1077,7 +1077,7 @@ ProcessResult MaglevGraphOptimizer::VisitCheckInt32Condition(
       return RemoveCheckOrDeopt(result.value(), node->deoptimize_reason());
     }
     if (node->condition() == AssertCondition::kUnsignedLessThan &&
-        r1->IsUint32() && r2->IsUint32() && IsRangeLessEqual(lhs, rhs)) {
+        r1->IsUint32() && r2->IsUint32() && IsRangeLessThan(lhs, rhs)) {
       return RemoveCurrentNode();
     }
   }
@@ -3199,7 +3199,7 @@ ProcessResult MaglevGraphOptimizer::VisitUpdateJSArrayLength(
       }
     }
     if (r_index->IsUint32() && r_length->IsUint32() &&
-        IsRangeLessEqual(index, length)) {
+        IsRangeLessThan(index, length)) {
       return ReplaceWith(length);
     }
   }
@@ -3281,8 +3281,8 @@ ProcessResult MaglevGraphOptimizer::VisitInt32Min(
   ValueNode* lhs = node->LeftInput().node();
   ValueNode* rhs = node->RightInput().node();
   REPLACE_AND_RETURN_IF_DONE(reducer_.TryFoldInt32Min(lhs, rhs));
-  if (IsRangeLessEqual(lhs, rhs)) return ReplaceWith(lhs);
-  if (IsRangeLessEqual(rhs, lhs)) return ReplaceWith(rhs);
+  if (IsRangeLessThan(lhs, rhs)) return ReplaceWith(lhs);
+  if (IsRangeLessThan(rhs, lhs)) return ReplaceWith(rhs);
   if (auto lhs_range = GetRange(lhs)) {
     if (auto rhs_range = GetRange(rhs)) {
       if (*lhs_range <= *rhs_range) return ReplaceWith(lhs);
@@ -3297,8 +3297,8 @@ ProcessResult MaglevGraphOptimizer::VisitInt32Max(
   ValueNode* lhs = node->LeftInput().node();
   ValueNode* rhs = node->RightInput().node();
   REPLACE_AND_RETURN_IF_DONE(reducer_.TryFoldInt32Max(lhs, rhs));
-  if (IsRangeLessEqual(lhs, rhs)) return ReplaceWith(rhs);
-  if (IsRangeLessEqual(rhs, lhs)) return ReplaceWith(lhs);
+  if (IsRangeLessThan(lhs, rhs)) return ReplaceWith(rhs);
+  if (IsRangeLessThan(rhs, lhs)) return ReplaceWith(lhs);
   if (auto lhs_range = GetRange(lhs)) {
     if (auto rhs_range = GetRange(rhs)) {
       if (*lhs_range <= *rhs_range) return ReplaceWith(rhs);

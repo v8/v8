@@ -7,6 +7,7 @@
 
 #include <bit>
 
+#include "src/base/hashing.h"
 #include "src/base/pointer-with-payload.h"
 #include "src/zone/zone.h"
 
@@ -156,7 +157,7 @@ class HAMT {
   // Leaf nodes contain a key/value pair.
   struct alignas(8) Leaf {
     Key key;
-    Value value;
+    V8_NO_UNIQUE_ADDRESS Value value;
     Hash hash;
     Leaf* next;  // Chaining for hash collisions.
 
@@ -168,6 +169,8 @@ class HAMT {
   HAMT(const HAMT& hamt) V8_NOEXCEPT = default;
   HAMT& operator=(const HAMT&) V8_NOEXCEPT = default;
 
+  bool empty() const { return root_.IsNull(); }
+
   Iterator begin() const { return Iterator(root_); }
   Iterator end() const { return Iterator(Node()); }
 
@@ -177,6 +180,7 @@ class HAMT {
   }
 
   const Value* find(const Key& key) const {
+    if (root_.IsNull()) return nullptr;
     Hash hash = base::hash<Key>()(key);
     return FindHelper(root_, key, hash, 0);
   }

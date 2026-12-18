@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <utility>
 
 #include "src/base/logging.h"
 #include "src/common/operation.h"
@@ -28,32 +29,6 @@
   } while (false)
 
 namespace v8::internal::maglev {
-
-class LessEqualConstraint {
- public:
-  LessEqualConstraint(ValueNode* lhs, ValueNode* rhs)
-      : lhs_(lhs->UnwrapAliases()),
-        rhs_(rhs->UnwrapAliases()),
-        next_(nullptr) {}
-
-  bool is(ValueNode* lhs, ValueNode* rhs) {
-    DCHECK(!lhs->IsAlias());
-    DCHECK(!rhs->IsAlias());
-    return (lhs_ == lhs || lhs_->UnwrapAliases() == lhs) &&
-           (rhs_ == rhs || rhs_->UnwrapAliases() == rhs);
-  }
-
-  using List = base::ThreadedList<LessEqualConstraint>;
-
- private:
-  ValueNode* lhs_;
-  ValueNode* rhs_;
-  LessEqualConstraint* next_;
-
-  LessEqualConstraint** next() { return &next_; }
-  friend List;
-  friend base::ThreadedListTraits<LessEqualConstraint>;
-};
 
 // Stores flow insensitive ranges in global_ and per block narrowings by
 // branches and deopting checks in blocks_, which is reset on every fixpoint
@@ -174,12 +149,14 @@ class NodeRanges {
   void Join(BasicBlock* block, BasicBlock* pred) {
     DCHECK(IsProcessed(pred));
 
-    const RangeMap& pred_map = blocks_[pred->id()].exit_overrides;
+    const BlockState& pred_state = blocks_[pred->id()];
+    const RangeMap& pred_map = pred_state.exit_overrides;
 
     BlockState& state = blocks_[block->id()];
     switch (state.status) {
       case BlockState::Status::kUninitialized:
         state.overrides = pred_map;
+        state.less_than = pred_state.less_than;
         state.status = BlockState::Status::kInitialized;
         if (V8_UNLIKELY(v8_flags.trace_maglev_range_analysis)) {
           TRACE_RANGE("Initializing Block b" << block->id() << " from Block b"
@@ -194,12 +171,16 @@ class NodeRanges {
         state.overrides = state.overrides.intersect(
             zone(), pred_map,
             [](Range r1, Range r2) { return Range::Union(r1, r2); });
+        // A constraint holds at the merge only if it holds on every incoming
+        // edge.
+        state.less_than = state.less_than.intersect(
+            zone(), pred_state.less_than, [](Empty a, Empty) { return a; });
         break;
 
       case BlockState::Status::kProcessed:
-        // Overrides are rebuilt every pass and every Join target, including
-        // exception handlers, comes after all its predecessors in block
-        // order, so a processed block never receives a Join.
+        // Per-block state is propagated in forward block order and every Join
+        // target, including exception handlers, comes after all its
+        // predecessors, so a processed block never receives a Join.
         UNREACHABLE();
     }
 
@@ -224,40 +205,73 @@ class NodeRanges {
     Narrow(block, &blocks_[block->id()].exit_overrides, node, narrowed_range);
   }
 
-  void AddLessEqualConstraint(BasicBlock* block, ValueNode* lhs,
-                              ValueNode* rhs) {
-    blocks_[block->id()].less_equals.Add(
-        zone()->New<LessEqualConstraint>(lhs, rhs));
+  // Records strict signed `lhs < rhs` for Int32 operands over the whole of
+  // `block` (from entry). Must be called only on an initialized, unprocessed
+  // block (after Join on a single-predecessor edge, since there is no
+  // exit-only counterpart and adding after a merge would bypass intersection).
+  void AddLessThanConstraint(BasicBlock* block, ValueNode* lhs,
+                             ValueNode* rhs) {
+    DCHECK(IsInitialized(block));
+    DCHECK(!IsProcessed(block));
+    DCHECK(lhs->UnwrapAliases()->is_int32());
+    DCHECK(rhs->UnwrapAliases()->is_int32());
+    // Unwrap aliases and conversions so constraints survive conversions folded
+    // to Identity in PostOptimizerPhase (e.g. CheckedSmiSizedInt32 on loop
+    // phis) and match across separate untaggings of the same value. Sound for
+    // Int32 operands: although CheckedObjectToIndex coerces array-index
+    // strings, every non-deopting chain from the same root to Int32 yields the
+    // same int32_t.
+    lhs = lhs->Unwrap();
+    rhs = rhs->Unwrap();
+    // Skip self-comparisons and constant bounds: overrides already tracks one
+    // interval per node, whereas storing (const, x) pairs would grow the HAMT
+    // linearly across sequential constant guards and cause quadratic joins.
+    if (lhs == rhs || IsConstantNode(lhs->opcode()) ||
+        IsConstantNode(rhs->opcode())) {
+      return;
+    }
+    BlockState& state = blocks_[block->id()];
+    state.less_than = state.less_than.insert(zone(), {lhs, rhs}, Empty{});
   }
 
-  bool IsLessEqualConstraint(BasicBlock* block, ValueNode* lhs,
-                             ValueNode* rhs) {
+  // Returns true if strict signed `lhs < rhs` is known to hold for Int32
+  // operands throughout `block`.
+  bool IsLessThanConstraint(BasicBlock* block, ValueNode* lhs,
+                            ValueNode* rhs) const {
     if (!IsBlockTracked(block)) return false;
-    lhs = lhs->UnwrapAliases();
-    rhs = rhs->UnwrapAliases();
-    for (LessEqualConstraint* constraint : blocks_[block->id()].less_equals) {
-      if (constraint->is(lhs, rhs)) return true;
-    }
-    return false;
+    DCHECK(IsInitialized(block));
+    DCHECK(lhs->UnwrapAliases()->is_int32());
+    DCHECK(rhs->UnwrapAliases()->is_int32());
+    const LessThanSet& less_than = blocks_[block->id()].less_than;
+    if (less_than.empty()) return false;
+    return less_than.find({lhs->Unwrap(), rhs->Unwrap()}) != nullptr;
   }
 
  private:
+  struct Empty {
+    bool operator==(const Empty&) const = default;
+  };
+  using LessThanSet = HAMT<std::pair<ValueNode*, ValueNode*>, Empty>;
+
   Graph* graph_;
 
   struct BlockState {
-    // A block is kInitialized once it inherits overrides from a predecessor and
-    // kProcessed once it has been visited in the current pass.
+    // A block is kInitialized once it inherits per-block state from a
+    // predecessor and kProcessed once it has been visited in the current pass.
     enum class Status : uint8_t { kUninitialized, kInitialized, kProcessed };
 
-    // This is a very naive way to avoid CheckInt32Condition after a
-    // BranchIfInt32Compare(LessThan).
-    LessEqualConstraint::List less_equals;
+    // Strict signed `lhs < rhs` constraints between Int32 SSA values holding at
+    // block entry (and throughout the block). Keys are normalized on insertion
+    // only (via Unwrap(), whereas `global_` and `overrides` use
+    // UnwrapAliases()), so non-conversion nodes demoted to aliases later only
+    // lose precision.
+    LessThanSet less_than;
     RangeMap overrides;
     RangeMap exit_overrides;
     Status status = Status::kUninitialized;
 
     void Reset() {
-      less_equals.Clear();
+      less_than = LessThanSet();
       overrides = RangeMap();
       exit_overrides = RangeMap();
       status = Status::kUninitialized;
@@ -270,7 +284,7 @@ class NodeRanges {
   ZoneAbslFlatHashMap<ValueNode*, Range> global_;
 
   // Holds per block state indexed by block id, including branch narrowings in
-  // overrides.
+  // overrides and strict less-than constraints in less_than.
   base::Vector<BlockState> blocks_;
 
 #ifdef DEBUG
@@ -302,6 +316,8 @@ class NodeRanges {
       // Don't narrow update constants.
       return;
     }
+    Range current = Lookup(*overrides, node);
+    narrowed_range = Range::Intersect(current, narrowed_range);
     if (narrowed_range.is_empty()) {
       // An empty narrowing means the guarded edge is unreachable or the check
       // always deopts; keep the wider range.
@@ -311,12 +327,19 @@ class NodeRanges {
       return;
     }
 
-    if (narrowed_range == Lookup(*overrides, node)) return;
+    if (narrowed_range != current) {
+      TRACE_RANGE("Narrow update in Block b" << block->id() << ": "
+                                             << PrintNodeBrief(node) << ": "
+                                             << narrowed_range);
+      *overrides = overrides->insert(zone(), node, narrowed_range);
+    }
 
-    TRACE_RANGE("Narrow update in Block b" << block->id() << ": "
-                                           << PrintNodeBrief(node) << ": "
-                                           << narrowed_range);
-    *overrides = overrides->insert(zone(), node, narrowed_range);
+    // Also narrow the underlying Int32 of CheckedSmiSizedInt32 so bounds stay
+    // visible after PostOptimizerPhase folds the check to Identity (e.g.
+    // constant-bound loops, since less_than skips constant operands).
+    if (node->Is<CheckedSmiSizedInt32>()) {
+      Narrow(block, overrides, node->input_node(0), narrowed_range);
+    }
   }
 
   Zone* zone() const { return graph_->zone(); }
@@ -631,16 +654,20 @@ class RangeProcessor {
 
   void ProcessControlNodeFor(BranchIfInt32Compare* node, BasicBlock* succ) {
     DCHECK_EQ(succ->predecessor_count(), 1);
+    DCHECK_NE(node->if_true(), node->if_false());
     ValueNode* lhs = node->input_node(0);
     ValueNode* rhs = node->input_node(1);
     const bool is_true = node->if_true() == succ;
     DCHECK_IMPLIES(!is_true, node->if_false() == succ);
-    NarrowForCondition(BranchCondition(node->operation(), is_true), lhs, rhs,
+    AssertCondition condition = BranchCondition(node->operation(), is_true);
+    NarrowForCondition(condition, lhs, rhs,
                        [this, succ](ValueNode* n, Range range) {
                          ranges_.NarrowUpdate(succ, n, range);
                        });
-    if (node->operation() == Operation::kLessThan && is_true) {
-      ranges_.AddLessEqualConstraint(succ, lhs, rhs);
+    if (condition == AssertCondition::kLessThan) {
+      ranges_.AddLessThanConstraint(succ, lhs, rhs);
+    } else if (condition == AssertCondition::kGreaterThan) {
+      ranges_.AddLessThanConstraint(succ, rhs, lhs);
     }
   }
 

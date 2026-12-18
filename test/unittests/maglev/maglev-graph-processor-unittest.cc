@@ -924,22 +924,77 @@ TEST_F(MaglevGraphProcessorTest, NodeRangesAliasNormalization) {
     EXPECT_EQ(int_range, Range(0, 7));
     EXPECT_EQ(ranges.Get(t.int_block, phi_int), int_range);
 
-    Phi* phi_obj =
-        Node::New<Phi>(zone(), 1, t.non_loop_merge, interpreter::Register(1));
-    phi_obj->set_input(0, t.obj);
-    ASSERT_TRUE(phi_obj->IsAlias());
+    ASSERT_GE(t.graph->blocks().size(), 4u);
+    BasicBlock* b0 = t.graph->blocks()[0];
+    BasicBlock* b1 = t.graph->blocks()[1];
+    BasicBlock* b2 = t.graph->blocks()[2];
+    BasicBlock* b3 = t.graph->blocks()[3];
 
-    ranges.AddLessEqualConstraint(t.int_block, t.int_node, t.obj);
-    EXPECT_TRUE(ranges.IsLessEqualConstraint(t.int_block, phi_int, phi_obj));
+    // Two distinct untaggings of the same tagged root (bypassing reducer CSE
+    // for the second), plus a conversion chain around t.int_node and an
+    // unrelated non-constant Int32 node.
+    ValueNode* rhs1 =
+        t.reducer.AddNewNodeNoInputConversion<UnsafeSmiUntag>({t.obj});
+    ValueNode* rhs2 = Node::New<UnsafeSmiUntag>(zone(), {t.obj});
+    ASSERT_NE(rhs1, rhs2);
+    ValueNode* tagged_int =
+        t.reducer.AddNewNodeNoInputConversion<UnsafeSmiTagInt32>({t.int_node});
+    ValueNode* roundtrip_int =
+        t.reducer.AddNewNodeNoInputConversion<UnsafeSmiUntag>({tagged_int});
+    ValueNode* other_int =
+        t.reducer.AddNewNodeNoInputConversion<Int32BitwiseAnd>(
+            {t.int_node, t.reducer.GetInt32Constant(3)});
+
+    Phi* phi_rhs =
+        Node::New<Phi>(zone(), 1, t.non_loop_merge, interpreter::Register(1));
+    phi_rhs->set_input(0, rhs1);
+    ASSERT_TRUE(phi_rhs->IsAlias());
+
+    // AddLessThanConstraint requires initialized, unprocessed blocks.
+    NodeRanges constraints(t.graph);
+    constraints.MarkBlockProcessed(b0);
+    constraints.Join(b1, b0);
+    constraints.Join(b2, b0);
+
+    // Self-comparisons and constant operands are skipped.
+    constraints.AddLessThanConstraint(b1, t.int_node, t.int_node);
+    EXPECT_FALSE(constraints.IsLessThanConstraint(b1, t.int_node, t.int_node));
+    ValueNode* cst = t.reducer.GetInt32Constant(10);
+    constraints.AddLessThanConstraint(b1, t.int_node, cst);
+    EXPECT_FALSE(constraints.IsLessThanConstraint(b1, t.int_node, cst));
+
+    // Matches across aliases, distinct untaggings, and conversions later
+    // folded to Identity.
+    constraints.AddLessThanConstraint(b1, roundtrip_int, rhs1);
+    constraints.AddLessThanConstraint(b1, t.int_node, other_int);
+    EXPECT_TRUE(constraints.IsLessThanConstraint(b1, phi_int, phi_rhs));
+    EXPECT_TRUE(constraints.IsLessThanConstraint(b1, t.int_node, rhs2));
+    roundtrip_int->OverwriteWithIdentityTo(t.int_node);
+    EXPECT_TRUE(constraints.IsLessThanConstraint(b1, roundtrip_int, rhs2));
+
+    // Join copies on first predecessor and intersects on subsequent ones.
+    constraints.AddLessThanConstraint(b2, t.int_node, rhs2);
+    constraints.MarkBlockProcessed(b1);
+    constraints.MarkBlockProcessed(b2);
+    constraints.Join(b3, b1);
+    EXPECT_TRUE(constraints.IsLessThanConstraint(b3, t.int_node, rhs1));
+    EXPECT_TRUE(constraints.IsLessThanConstraint(b3, t.int_node, other_int));
+    constraints.Join(b3, b2);
+    EXPECT_TRUE(constraints.IsLessThanConstraint(b3, phi_int, rhs1));
+    EXPECT_FALSE(constraints.IsLessThanConstraint(b3, t.int_node, other_int));
 
     Phi* loop_int =
         Node::New<Phi>(zone(), 1, t.loop_merge, interpreter::Register(2));
     loop_int->set_input(0, t.int_node);
+    loop_int->change_representation(ValueRepresentation::kInt32);
     ASSERT_FALSE(loop_int->IsAlias());
-    ranges.AddLessEqualConstraint(t.entry_block, loop_int, t.obj);
+    constraints.AddLessThanConstraint(b3, loop_int, other_int);
     t.loop_merge->clear_is_loop();
     ASSERT_TRUE(loop_int->IsAlias());
-    EXPECT_TRUE(ranges.IsLessEqualConstraint(t.entry_block, t.int_node, t.obj));
+    // Like global_ and overrides, less_than keys are normalized on insertion
+    // only, so a non-conversion node demoted to an alias later conservatively
+    // misses.
+    EXPECT_FALSE(constraints.IsLessThanConstraint(b3, t.int_node, other_int));
   });
 }
 
