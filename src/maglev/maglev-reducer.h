@@ -1590,10 +1590,19 @@ class MaglevReducer {
   ReduceResult BuildLoadJSArrayLength(ValueNode* js_array,
                                       NodeType length_type = NodeType::kSmi);
 
-  template <typename ReducerCb>
-  MaybeReduceResult TryWithFastArrayElements(const char* builtin_name,
-                                             CallArguments& args,
-                                             ReducerCb Reducer);
+  struct FastArrayElementsKinds {
+    std::optional<ElementsKind> tagged_kind;
+    std::optional<ElementsKind> double_kind;
+  };
+
+  MaybeReduceResult TryCheckFastArrayElements(const char* builtin_name,
+                                              CallArguments& args,
+                                              FastArrayElementsKinds* kinds);
+
+  template <typename EmitCb>
+  ReduceResult BuildWithFastArrayElements(ValueNode* receiver,
+                                          FastArrayElementsKinds kinds,
+                                          EmitCb emit);
 
   template <typename ReducerCb>
   MaybeReduceResult TryWithArrayIterationArgs(const char* builtin_name,

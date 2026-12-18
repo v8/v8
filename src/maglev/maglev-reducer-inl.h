@@ -1156,9 +1156,9 @@ ReduceResult MaglevReducer<BaseT>::BuildLoadJSArrayLength(
 }
 
 template <typename BaseT>
-template <typename ReducerCb>
-MaybeReduceResult MaglevReducer<BaseT>::TryWithFastArrayElements(
-    const char* builtin_name, CallArguments& args, ReducerCb Reducer) {
+MaybeReduceResult MaglevReducer<BaseT>::TryCheckFastArrayElements(
+    const char* builtin_name, CallArguments& args,
+    FastArrayElementsKinds* kinds) {
   if (!CanSpeculateCall()) return {};
 
   ValueNode* receiver = args.receiver();
@@ -1166,21 +1166,31 @@ MaybeReduceResult MaglevReducer<BaseT>::TryWithFastArrayElements(
 
   MapInference<MaglevReducer<BaseT>> inference(this, receiver);
   auto possible_maps = inference.TryGetPossibleMaps();
-  if (!possible_maps) {
+  if (!possible_maps || possible_maps->is_empty()) {
     MAGLEV_FAIL("to reduce " << builtin_name << " - receiver map is unknown");
   }
 
-  ElementsKind elements_kind;
-  // TODO(42204525): Support polymorphism. I.e., DOUBLE_ELEMENTS and ELEMENTS
-  // together.
-  if (!CanInlineArrayIteratingBuiltin(broker(), *possible_maps,
-                                      &elements_kind)) {
-    MAGLEV_FAIL("to reduce " << builtin_name
-                             << " - doesn't support fast array iteration or "
-                                "incompatible maps");
+  std::optional<ElementsKind> tagged_kind;
+  std::optional<ElementsKind> double_kind;
+  bool has_holey_elements = false;
+  for (compiler::MapRef map : *possible_maps) {
+    if (!map.supports_fast_array_iteration(broker())) {
+      MAGLEV_FAIL("to reduce " << builtin_name
+                               << " - doesn't support fast array iteration");
+    }
+    ElementsKind kind = map.elements_kind();
+    has_holey_elements |= IsHoleyElementsKind(kind);
+    auto& group = IsDoubleElementsKind(kind) ? double_kind : tagged_kind;
+    if (!group) {
+      group = kind;
+    } else {
+      bool union_ok = UnionElementsKindUptoSize(&*group, kind);
+      DCHECK(union_ok);
+      USE(union_ok);
+    }
   }
 
-  if (IsHoleyElementsKind(elements_kind) &&
+  if (has_holey_elements &&
       !broker()->dependencies()->DependOnNoElementsProtector()) {
     MAGLEV_FAIL("to reduce " << builtin_name
                              << " - invalidated no elements protector");
@@ -1188,52 +1198,92 @@ MaybeReduceResult MaglevReducer<BaseT>::TryWithFastArrayElements(
 
   RETURN_IF_ABORT(inference.InsertMapChecks(zone()));
 
-  ValueNode* length;
-  GET_VALUE_OR_ABORT(length, BuildLoadJSArrayLength(receiver));
+  *kinds = {tagged_kind, double_kind};
+  return ReduceResult::Done();
+}
 
+template <typename BaseT>
+template <typename EmitCb>
+ReduceResult MaglevReducer<BaseT>::BuildWithFastArrayElements(
+    ValueNode* receiver, FastArrayElementsKinds kinds, EmitCb emit) {
+  DCHECK(kinds.tagged_kind || kinds.double_kind);
+  if (!kinds.tagged_kind || !kinds.double_kind) {
+    ElementsKind kind =
+        kinds.tagged_kind ? *kinds.tagged_kind : *kinds.double_kind;
+    ValueNode* elements;
+    GET_VALUE_OR_ABORT(elements, BuildLoadElements(receiver, kind));
+    return emit(kind, elements);
+  }
+
+  // One backing store map check covers all receiver maps. Empty double
+  // arrays use the tagged path if they share the empty FixedArray.
+  DCHECK(!V8_MAP_PACKING_BOOL);
   ValueNode* elements;
-  GET_VALUE_OR_ABORT(elements, BuildLoadElements(receiver, elements_kind));
-
-  ReduceResult res = Reducer(elements_kind, elements, length);
-  return res;
+  GET_VALUE_OR_ABORT(elements, BuildLoadElements(receiver));
+  ValueNode* map;
+  GET_VALUE_OR_ABORT(map,
+                     BuildLoadTaggedField(elements, offsetof(HeapObject, map_),
+                                          NodeType::kAnyHeapObject));
+  return Select(
+      [&](auto& builder) {
+        return builder.template Build<BranchIfRootConstant>(
+            {map}, RootIndex::kFixedDoubleArrayMap);
+      },
+      [&]() -> ReduceResult {
+        if (is_turbolev()) {
+          RETURN_IF_ABORT(
+              BuildAssumeMapForElements(elements, *kinds.double_kind));
+        }
+        return emit(*kinds.double_kind, elements);
+      },
+      [&]() -> ReduceResult {
+        if (is_turbolev()) {
+          RETURN_IF_ABORT(
+              BuildAssumeMapForElements(elements, *kinds.tagged_kind));
+        }
+        return emit(*kinds.tagged_kind, elements);
+      });
 }
 
 template <typename BaseT>
 template <typename ReducerCb>
 MaybeReduceResult MaglevReducer<BaseT>::TryWithArrayIterationArgs(
     const char* builtin_name, CallArguments& args, ReducerCb Reducer) {
-  return TryWithFastArrayElements(
-      builtin_name, args,
-      [&](ElementsKind elements_kind, ValueNode* elements, ValueNode* length) {
-        ValueNode* search_element =
-            args.count() > 0 ? args[0]
-                             : GetRootConstant(RootIndex::kUndefinedValue);
+  FastArrayElementsKinds kinds;
+  RETURN_IF_NOT_DONE_WITHOUT_ABORT(
+      TryCheckFastArrayElements(builtin_name, args, &kinds));
+  ValueNode* receiver = args.receiver();
+  ValueNode* length;
+  GET_VALUE_OR_ABORT(length, BuildLoadJSArrayLength(receiver));
 
-        ValueNode* from_index = GetValueOrZeroIfUndefined(args[1]);
-        if (!from_index->Is<Int32Constant>() ||
-            from_index->Cast<Int32Constant>()->value() != 0) {
-          GET_VALUE_OR_ABORT(from_index, GetInt32(from_index));
-          GET_VALUE_OR_ABORT(
-              from_index,
-              Select(
-                  [&](BranchBuilder& builder) {
-                    return BuildBranchIfInt32Compare(
-                        builder, Operation::kLessThan, from_index,
-                        GetInt32Constant(0));
-                  },
-                  [&]() -> ReduceResult {
-                    ValueNode* adjusted;
-                    GET_VALUE_OR_ABORT(
-                        adjusted, AddNewNode<Int32Add>({length, from_index}));
-                    return BuildInt32Max(adjusted, GetInt32Constant(0));
-                  },
-                  [&]() -> ReduceResult { return from_index; }));
-        }
+  ValueNode* search_element =
+      args.count() > 0 ? args[0] : GetRootConstant(RootIndex::kUndefinedValue);
 
-        GET_VALUE_OR_ABORT(from_index, GetSmiValue(from_index));
+  ValueNode* from_index = GetValueOrZeroIfUndefined(args[1]);
+  if (!from_index->Is<Int32Constant>() ||
+      from_index->Cast<Int32Constant>()->value() != 0) {
+    GET_VALUE_OR_ABORT(from_index, GetInt32(from_index));
+    GET_VALUE_OR_ABORT(
+        from_index,
+        Select(
+            [&](BranchBuilder& builder) {
+              return BuildBranchIfInt32Compare(builder, Operation::kLessThan,
+                                               from_index, GetInt32Constant(0));
+            },
+            [&]() -> ReduceResult {
+              ValueNode* adjusted;
+              GET_VALUE_OR_ABORT(adjusted,
+                                 AddNewNode<Int32Add>({length, from_index}));
+              return BuildInt32Max(adjusted, GetInt32Constant(0));
+            },
+            [&]() -> ReduceResult { return from_index; }));
+  }
 
-        return Reducer(elements_kind, elements, search_element, length,
-                       from_index);
+  GET_VALUE_OR_ABORT(from_index, GetSmiValue(from_index));
+
+  return BuildWithFastArrayElements(
+      receiver, kinds, [&](ElementsKind kind, ValueNode* elements) {
+        return Reducer(kind, elements, search_element, length, from_index);
       });
 }
 
@@ -1415,89 +1465,84 @@ ReduceResult MaglevReducer<BaseT>::BuildAssumeMapForElements(
 template <typename BaseT>
 MaybeReduceResult MaglevReducer<BaseT>::TryReduceArrayPrototypeAt(
     ValueNode* context, compiler::JSFunctionRef target, CallArguments& args) {
-  return TryWithFastArrayElements(
-      "Array.prototype.at", args,
-      [&](ElementsKind elements_kind, ValueNode* elements, ValueNode* length) {
-        ValueNode* index = GetValueOrZeroIfUndefined(args[0]);
-        if (!index->Is<Int32Constant>() ||
-            index->Cast<Int32Constant>()->value() != 0) {
-          GET_VALUE_OR_ABORT(index, GetInt32(index));
-          GET_VALUE_OR_ABORT(index,
-                             SelectInt32(
-                                 [&](auto& branch) -> BranchResult {
-                                   return BuildBranchIfInt32Compare(
-                                       branch, Operation::kLessThan, index,
-                                       GetInt32Constant(0));
-                                 },
-                                 [&]() -> ReduceResult {
-                                   return AddNewNode<Int32Add>({index, length});
-                                 },
-                                 [&]() -> ReduceResult { return index; }));
-        }
+  FastArrayElementsKinds kinds;
+  RETURN_IF_NOT_DONE_WITHOUT_ABORT(
+      TryCheckFastArrayElements("Array.prototype.at", args, &kinds));
+  ValueNode* receiver = args.receiver();
+  ValueNode* length;
+  GET_VALUE_OR_ABORT(length, BuildLoadJSArrayLength(receiver));
 
+  ValueNode* index = GetValueOrZeroIfUndefined(args[0]);
+  if (!index->Is<Int32Constant>() ||
+      index->Cast<Int32Constant>()->value() != 0) {
+    GET_VALUE_OR_ABORT(index, GetInt32(index));
+    GET_VALUE_OR_ABORT(index,
+                       SelectInt32(
+                           [&](auto& branch) -> BranchResult {
+                             return BuildBranchIfInt32Compare(
+                                 branch, Operation::kLessThan, index,
+                                 GetInt32Constant(0));
+                           },
+                           [&]() -> ReduceResult {
+                             return AddNewNode<Int32Add>({index, length});
+                           },
+                           [&]() -> ReduceResult { return index; }));
+  }
+
+  auto load_element = [&](ElementsKind elements_kind,
+                          ValueNode* elements) -> ReduceResult {
+    ValueNode* element;
+    if (elements_kind == HOLEY_DOUBLE_ELEMENTS) {
+      RETURN_IF_ABORT(AbortIfInvalidFixedArrayIndex<FixedDoubleArray>(index));
+      GET_VALUE_OR_ABORT(element, AddNewNode<LoadHoleyFixedDoubleArrayElement>(
+                                      {elements, index}));
+    } else if (elements_kind == PACKED_DOUBLE_ELEMENTS) {
+      GET_VALUE_OR_ABORT(element,
+                         BuildLoadFixedDoubleArrayElement(elements, index));
+    } else {
+      LoadType type = elements_kind == PACKED_SMI_ELEMENTS ? LoadType::kSmi
+                                                           : LoadType::kUnknown;
+      std::optional<ValueNode*> maybe_element;
+      if (auto constant = TryGetInt32Constant(index)) {
+        GET_OPTVALUE_OR_ABORT(maybe_element,
+                              TryBuildLoadFixedArrayElementConstantIndex(
+                                  elements, constant.value(), type));
+      }
+      if (maybe_element) {
+        element = *maybe_element;
+      } else {
+        GET_VALUE_OR_ABORT(element, AddNewNode<LoadFixedArrayElement>(
+                                        {elements, index}, type));
+      }
+    }
+    if (IsHoleyElementsKind(elements_kind)) {
+      GET_VALUE_OR_ABORT(element,
+                         AddNewNode<ConvertHoleToUndefined>({element}));
+    }
+
+    return element;
+  };
+
+  return Select(
+      [&](auto& branch) -> BranchResult {
+        return BuildBranchIfInt32Compare(branch, Operation::kGreaterThanOrEqual,
+                                         index, GetInt32Constant(0));
+      },
+      [&]() {
         return Select(
             [&](auto& branch) -> BranchResult {
-              return BuildBranchIfInt32Compare(branch,
-                                               Operation::kGreaterThanOrEqual,
-                                               index, GetInt32Constant(0));
+              return BuildBranchIfInt32Compare(branch, Operation::kLessThan,
+                                               index, length);
             },
-            [&]() {
-              return Select(
-                  [&](auto& branch) -> BranchResult {
-                    return BuildBranchIfInt32Compare(
-                        branch, Operation::kLessThan, index, length);
-                  },
-                  [&]() -> ReduceResult {
-                    ValueNode* element;
-                    if (elements_kind == HOLEY_DOUBLE_ELEMENTS) {
-                      RETURN_IF_ABORT(
-                          AbortIfInvalidFixedArrayIndex<FixedDoubleArray>(
-                              index));
-                      GET_VALUE_OR_ABORT(
-                          element, AddNewNode<LoadHoleyFixedDoubleArrayElement>(
-                                       {elements, index}));
-                    } else if (elements_kind == PACKED_DOUBLE_ELEMENTS) {
-                      GET_VALUE_OR_ABORT(
-                          element,
-                          BuildLoadFixedDoubleArrayElement(elements, index));
-                    } else {
-                      LoadType type = elements_kind == PACKED_SMI_ELEMENTS
-                                          ? LoadType::kSmi
-                                          : LoadType::kUnknown;
-                      if (auto constant = TryGetInt32Constant(index)) {
-                        std::optional<ValueNode*> maybe_element;
-                        GET_OPTVALUE_OR_ABORT(
-                            maybe_element,
-                            TryBuildLoadFixedArrayElementConstantIndex(
-                                elements, constant.value(), type));
-                        if (maybe_element) {
-                          element = *maybe_element;
-                        } else {
-                          GET_VALUE_OR_ABORT(element,
-                                             AddNewNode<LoadFixedArrayElement>(
-                                                 {elements, index}, type));
-                        }
-                      } else {
-                        GET_VALUE_OR_ABORT(element,
-                                           AddNewNode<LoadFixedArrayElement>(
-                                               {elements, index}, type));
-                      }
-                    }
-                    if (IsHoleyElementsKind(elements_kind)) {
-                      GET_VALUE_OR_ABORT(
-                          element,
-                          AddNewNode<ConvertHoleToUndefined>({element}));
-                    }
-
-                    return element;
-                  },
-                  [&]() -> ReduceResult {
-                    return GetRootConstant(RootIndex::kUndefinedValue);
-                  });
+            [&] {
+              return BuildWithFastArrayElements(receiver, kinds, load_element);
             },
             [&]() -> ReduceResult {
               return GetRootConstant(RootIndex::kUndefinedValue);
             });
+      },
+      [&]() -> ReduceResult {
+        return GetRootConstant(RootIndex::kUndefinedValue);
       });
 }
 
