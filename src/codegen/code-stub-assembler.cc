@@ -10349,7 +10349,7 @@ TNode<String> CodeStubAssembler::NumberToString(TNode<Number> input,
   }
   BIND(&not_smi);
   {
-    result = Float64ToString(float64_input, bailout);
+    result = NonSmiFloat64ToString(float64_input, bailout);
     Goto(&done);
   }
   BIND(&done);
@@ -10440,9 +10440,9 @@ TNode<String> CodeStubAssembler::SmiToString(TNode<Smi> smi_input,
   return result.value();
 }
 
-TNode<String> CodeStubAssembler::Float64ToString(TNode<Float64T> input,
-                                                 Label* bailout) {
-  Comment("Float64ToString");
+TNode<String> CodeStubAssembler::NonSmiFloat64ToString(TNode<Float64T> input,
+                                                       Label* bailout) {
+  Comment("NonSmiFloat64ToString");
   Counters* counters = isolate()->counters();
   TVARIABLE(String, result);
   Label done(this, &result);
@@ -10507,11 +10507,20 @@ TNode<String> CodeStubAssembler::NumberToString(TNode<Number> input) {
 
 TNode<String> CodeStubAssembler::Float64ToString(TNode<Float64T> input) {
   TVARIABLE(String, result);
-  Label runtime(this, Label::kDeferred), done(this, &result);
+  Label not_smi(this), runtime(this, Label::kDeferred), done(this, &result);
 
   GotoIfForceSlowPath(&runtime);
 
-  result = Float64ToString(input, &runtime);
+  // Canonicalize Smi-valued doubles (matching NumberToString) so they hit the
+  // preallocated number string table and SmiStringCache instead of colliding in
+  // DoubleStringCache, whose low^high hash maps exact integers to few slots.
+  // Both TryFloat64ToSmi and DoubleToSmiInteger reject -0.0.
+  TNode<Smi> smi_input = TryFloat64ToSmi(input, &not_smi);
+  result = SmiToString(smi_input, &runtime);
+  Goto(&done);
+
+  BIND(&not_smi);
+  result = NonSmiFloat64ToString(input, &runtime);
   Goto(&done);
 
   BIND(&runtime);

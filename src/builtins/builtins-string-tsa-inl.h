@@ -186,7 +186,7 @@ class StringBuiltinsReducer : public Next {
     return {};
   }
 
-  V<String> Float64ToString(V<Float64> f64, Label<>& bailout) {
+  V<String> NonSmiFloat64ToString(V<Float64> f64, Label<>& bailout) {
     // TODO(nicohartmann): Implement.
     GOTO(bailout);
     return {};
@@ -216,7 +216,7 @@ class StringBuiltinsReducer : public Next {
     GOTO(done, SmiToString(smi_input, bailout));
 
     BIND(if_not_smi);
-    GOTO(done, Float64ToString(float64_input, bailout));
+    GOTO(done, NonSmiFloat64ToString(float64_input, bailout));
 
     BIND(done, return_value);
     return return_value;

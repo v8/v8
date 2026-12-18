@@ -3277,7 +3277,6 @@ class V8_EXPORT_PRIVATE CodeStubAssembler
   TNode<String> SmiToString(TNode<Smi> input, Label* bailout = nullptr);
 
   TNode<String> Float64ToString(TNode<Float64T> input);
-  TNode<String> Float64ToString(TNode<Float64T> input, Label* bailout);
 
   TNode<String> TryMatchPreallocatedNumberString(TNode<Int32T> value,
                                                  Label* bailout);
@@ -5139,6 +5138,10 @@ class V8_EXPORT_PRIVATE CodeStubAssembler
   TNode<Object> TryMatchRootRange(TNode<Int32T> value, unsigned range_start,
                                   RootIndex table_start, unsigned table_size,
                                   Label* out_of_range);
+
+  // Probes DoubleStringCache for a double that is not representable as a Smi;
+  // callers must run TryFloat64ToSmi first so SmiStringCache is not bypassed.
+  TNode<String> NonSmiFloat64ToString(TNode<Float64T> input, Label* bailout);
 
   // Helpers for DoubleStringCache access.
   TNode<IntPtrT> DoubleStringCacheEntryToOffset(TNode<Word32T> entry);
