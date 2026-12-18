@@ -3389,29 +3389,26 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
     }
 
     // Decode the function body.
-    while (this->pc_ < this->end_) {
-      // Most operations only grow the stack by at least one element (unary
-      // and binary operations, local.get, constants, ...). Thus check that
-      // there is enough space for those operations centrally, and avoid any
-      // bounds checks in those operations.
-      stack_.EnsureMoreCapacity(1, this->zone_);
-      uint8_t first_byte = *this->pc_;
-      WasmOpcode opcode = static_cast<WasmOpcode>(first_byte);
-      CALL_INTERFACE_IF_OK_AND_REACHABLE(NextInstruction, opcode);
-      int len;
-      // Allowing two of the most common decoding functions to get inlined
-      // appears to be the sweet spot.
-      // Handling _all_ opcodes via a giant switch-statement has been tried
-      // and found to be slower than calling through the handler table.
-      if (opcode == kExprLocalGet) {
-        len = WasmFullDecoder::DecodeLocalGet(this, opcode);
-      } else if (opcode == kExprI32Const) {
-        len = WasmFullDecoder::DecodeI32Const(this, opcode);
-      } else {
-        OpcodeHandler handler = GetOpcodeHandler(first_byte);
-        len = (*handler)(this, opcode);
+    // Interfaces can implement a const {NeedsNextInstruction()} method to
+    // signal whether {NextInstruction} needs to be called at all. It is
+    // queried once after {StartFunctionBody} (so the result must remain
+    // invariant for the function body). Keep the two loops separate so the
+    // fast loop skips {NextInstruction} (and its per-instruction reachability
+    // check) without a runtime branch inside the loop.
+    bool call_next_instruction = true;
+    if constexpr (requires(const Interface& iface) {
+                    iface.NeedsNextInstruction();
+                  }) {
+      call_next_instruction = interface_.NeedsNextInstruction();
+    }
+    if (V8_LIKELY(!call_next_instruction)) {
+      while (this->pc_ < this->end_) DecodeInstruction();
+    } else {
+      while (this->pc_ < this->end_) {
+        CALL_INTERFACE_IF_OK_AND_REACHABLE(NextInstruction,
+                                           static_cast<WasmOpcode>(*this->pc_));
+        DecodeInstruction();
       }
-      this->pc_ += len;
     }
 
     // Even without validation, compilation could fail because of bailouts,
@@ -3465,6 +3462,30 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
 
   // Depth of the current try block.
   int32_t current_catch_ = -1;
+
+  V8_INLINE void DecodeInstruction() {
+    // Most operations only grow the stack by at least one element (unary
+    // and binary operations, local.get, constants, ...). Thus check that
+    // there is enough space for those operations centrally, and avoid any
+    // bounds checks in those operations.
+    stack_.EnsureMoreCapacity(1, this->zone_);
+    uint8_t first_byte = *this->pc_;
+    WasmOpcode opcode = static_cast<WasmOpcode>(first_byte);
+    int len;
+    // Allowing two of the most common decoding functions to get inlined
+    // appears to be the sweet spot.
+    // Handling _all_ opcodes via a giant switch-statement has been tried
+    // and found to be slower than calling through the handler table.
+    if (opcode == kExprLocalGet) {
+      len = WasmFullDecoder::DecodeLocalGet(this, opcode);
+    } else if (opcode == kExprI32Const) {
+      len = WasmFullDecoder::DecodeI32Const(this, opcode);
+    } else {
+      OpcodeHandler handler = GetOpcodeHandler(first_byte);
+      len = (*handler)(this, opcode);
+    }
+    this->pc_ += len;
+  }
 
   static Value UnreachableValue(const uint8_t* pc) {
     return Value{pc, kWasmBottom};

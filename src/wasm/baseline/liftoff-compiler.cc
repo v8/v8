@@ -1931,6 +1931,15 @@ class LiftoffCompiler {
         [this](Address counter_addr) { __ emit_inc_i32_at(counter_addr); });
   }
 
+  // Returns whether {NextInstruction} needs to be called by the decoder. In
+  // release builds without code comments, it only emits debugging info.
+  bool NeedsNextInstruction() const {
+    return DEBUG_BOOL || for_debugging_ != kNotForDebugging ||
+           v8_flags.code_comments;
+  }
+
+  // In release builds, this is only called if {NeedsNextInstruction()}
+  // returns true.
   void NextInstruction(FullDecoder* decoder, WasmOpcode opcode) {
     TraceCacheState(decoder);
     SLOW_DCHECK(__ ValidateCacheState());
