@@ -314,6 +314,19 @@ class ValueSerializerTest : public TestWithIsolate {
         .ToLocalChecked();
   }
 
+  // Creates an API wrapper object (an instance of a FunctionTemplate) which,
+  // unlike ExampleHostObject, doesn't have internal fields.
+  Local<Object> NewApiWrapperWithoutInternalFields(Local<Context> context) {
+    Local<Object> wrapper = v8::FunctionTemplate::New(isolate())
+                                ->GetFunction(context)
+                                .ToLocalChecked()
+                                ->NewInstance(context)
+                                .ToLocalChecked();
+    CHECK(wrapper->IsApiWrapper());
+    CHECK_EQ(0, wrapper->InternalFieldCount());
+    return wrapper;
+  }
+
   Local<Object> NewDummyUint8Array() {
     const uint8_t data[] = {4, 5, 6};
     Local<ArrayBuffer> ab = ArrayBuffer::New(isolate(), sizeof(data));
@@ -3512,6 +3525,9 @@ TEST_F(ValueSerializerTestWithSharedArrayBufferClone,
 TEST_F(ValueSerializerTest, UnsupportedHostObject) {
   InvalidEncodeTest("new ExampleHostObject()");
   InvalidEncodeTest("({ a: new ExampleHostObject() })");
+  // API wrappers are host objects even if they don't have internal fields.
+  InvalidEncodeTest(
+      NewApiWrapperWithoutInternalFields(serialization_context()));
 }
 
 class ValueSerializerTestWithHostObject : public ValueSerializerTest {
@@ -3771,6 +3787,32 @@ TEST_F(ValueSerializerTestWithHostObject, RoundTripSameObject) {
   ExpectScriptTrue("result.a === result.b");
 }
 
+TEST_F(ValueSerializerTestWithHostObject,
+       RoundTripApiWrapperWithoutInternalFields) {
+  i::DisableHandleChecksForMockingScope mocking_scope;
+
+  // By default API wrappers are host objects even if they don't have internal
+  // fields, and the delegate is not asked whether they are.
+  EXPECT_CALL(serializer_delegate_, IsHostObject(isolate(), _)).Times(0);
+  EXPECT_CALL(serializer_delegate_, WriteHostObject(isolate(), _))
+      .WillOnce([this](Isolate*, Local<Object> object) {
+        EXPECT_TRUE(object->IsApiWrapper());
+        EXPECT_EQ(0, object->InternalFieldCount());
+        WriteExampleHostObjectTag();
+        return Just(true);
+      });
+  EXPECT_CALL(deserializer_delegate_, ReadHostObject(isolate()))
+      .WillOnce([this](Isolate*) {
+        EXPECT_TRUE(ReadExampleHostObjectTag());
+        return NewApiWrapperWithoutInternalFields(deserialization_context());
+      });
+  Local<Value> value = RoundTripTest(
+      NewApiWrapperWithoutInternalFields(serialization_context()));
+  ASSERT_TRUE(value->IsObject());
+  EXPECT_TRUE(Object::Cast(*value)->IsApiWrapper());
+  EXPECT_EQ(0, Object::Cast(*value)->InternalFieldCount());
+}
+
 TEST_F(ValueSerializerTestWithHostObject, DecodeSimpleHostObject) {
   i::DisableHandleChecksForMockingScope mocking_scope;
 
@@ -3793,6 +3835,42 @@ TEST_F(ValueSerializerTestWithHostObject,
   EXPECT_CALL(serializer_delegate_, HasCustomHostObject(isolate()))
       .WillOnce([](Isolate* isolate) { return false; });
   RoundTripTest("({ a: { my_host_object: true }, get b() { return this.a; }})");
+}
+
+TEST_F(ValueSerializerTestWithHostObject, DefaultIsHostObject) {
+  i::DisableHandleChecksForMockingScope mocking_scope;
+
+  // If the delegate has custom host objects but doesn't override
+  // IsHostObject(), the default implementation is used (the fixture forwards
+  // the mocked method to it). It is called for the outer object and for both
+  // of its properties, and treats only the API wrapper as a host object, even
+  // though the wrapper doesn't have internal fields.
+  EXPECT_CALL(serializer_delegate_, HasCustomHostObject(isolate()))
+      .WillOnce([](Isolate* isolate) { return true; });
+  EXPECT_CALL(serializer_delegate_, IsHostObject(isolate(), _)).Times(3);
+  EXPECT_CALL(serializer_delegate_, WriteHostObject(isolate(), _))
+      .WillOnce([this](Isolate*, Local<Object> object) {
+        EXPECT_TRUE(object->IsApiWrapper());
+        EXPECT_EQ(0, object->InternalFieldCount());
+        WriteExampleHostObjectTag();
+        return Just(true);
+      });
+  EXPECT_CALL(deserializer_delegate_, ReadHostObject(isolate()))
+      .WillOnce([this](Isolate*) {
+        EXPECT_TRUE(ReadExampleHostObjectTag());
+        return NewHostObject(deserialization_context(), 0, nullptr);
+      });
+  Local<Context> context = serialization_context();
+  Local<Object> input =
+      EvaluateScriptForInput("({ b: { not_a_host_object: true } })")
+          .As<Object>();
+  input
+      ->CreateDataProperty(context, StringFromUtf8("a"),
+                           NewApiWrapperWithoutInternalFields(context))
+      .ToChecked();
+  RoundTripTest(input);
+  ExpectScriptTrue("result.a instanceof ExampleHostObject");
+  ExpectScriptTrue("result.b.not_a_host_object");
 }
 
 TEST_F(ValueSerializerTestWithHostObject, RoundTripHostJSObject) {

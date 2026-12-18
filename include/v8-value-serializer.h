@@ -88,6 +88,8 @@ class V8_EXPORT ValueSerializer {
     /**
      * The embedder overrides this method to determine if an JS object is a
      * host object and needs to be serialized by the host.
+     *
+     * The default implementation returns Object::IsApiWrapper().
      */
     virtual Maybe<bool> IsHostObject(Isolate* isolate, Local<Object> object);
 

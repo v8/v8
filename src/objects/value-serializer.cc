@@ -1542,7 +1542,7 @@ Maybe<uint32_t> ValueSerializer::WriteJSObjectPropertiesSlow(
 
 Maybe<bool> ValueSerializer::IsHostObject(DirectHandle<JSObject> js_object) {
   if (!has_custom_host_objects_) {
-    return Just<bool>(JSObject::GetEmbedderFieldCount(js_object->map()));
+    return Just(IsJSApiWrapperObject(*js_object));
   }
   DCHECK_NOT_NULL(delegate_);
 
