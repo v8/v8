@@ -2744,20 +2744,16 @@ void CheckHomomorphicMap::GenerateCode(MaglevAssembler* masm,
   Register scratch = temps.Acquire();
   Register scratch2 = temps.Acquire();
 
-  Label done, done_map_load;
+  Label done;
+  // Smis can deopt directly: UpdateHomomorphicIC only caches own-field Smi
+  // handlers and never caches heap_number_map.
+  static_assert(HEAP_NUMBER_TYPE <= LAST_SPECIAL_RECEIVER_TYPE);
   if (check_type() == CheckType::kOmitHeapObjectCheck) {
     __ AssertNotSmi(object);
-    __ LoadMap(map, object);
   } else {
-    Label not_smi;
-    __ JumpIfNotSmi(object, &not_smi);
-    __ Move(map, masm->isolate()->factory()->heap_number_map());
-    __ Jump(&done_map_load);
-
-    __ bind(&not_smi);
-    __ LoadMap(map, object);
-    __ bind(&done_map_load);
+    __ EmitEagerDeoptIfSmi(this, object, DeoptimizeReason::kWrongMap);
   }
+  __ LoadMap(map, object);
 
   uint32_t length = homomorphic_array().length().value();
   // The length is always a power of 2.

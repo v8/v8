@@ -18,9 +18,11 @@
 #include "src/builtins/builtins.h"
 #include "src/codegen/interface-descriptors.h"
 #include "src/common/scoped-modification.h"
+#include "src/compiler/access-info.h"
 #include "src/compiler/common-utils.h"
 #include "src/compiler/frame-states.h"
 #include "src/compiler/processed-feedback.h"
+#include "src/ic/handler-configuration.h"
 #include "src/maglev/maglev-cse.h"
 #include "src/maglev/maglev-ir-inl.h"
 #include "src/maglev/maglev-map-inference.h"
@@ -2453,6 +2455,79 @@ MaybeReduceResult MaglevReducer<BaseT>::TryFoldCheckConstantMaps(
   // well.
 
   return {};
+}
+
+template <typename BaseT>
+MaybeReduceResult MaglevReducer<BaseT>::TryFoldCheckHomomorphicMap(
+    ValueNode* object, compiler::NameRef name, int handler_value) {
+  NodeType object_type = GetType(object);
+  if (IsEmptyNodeType(object_type)) {
+    return BuildAbort(AbortReason::kUnreachable);
+  }
+  if (!NodeTypeCanBe(object_type, NodeType::kJSReceiver)) {
+    return EmitUnconditionalDeopt(DeoptimizeReason::kWrongMap);
+  }
+  if (!NodeTypeIs(object_type, NodeType::kAnyHeapObject)) {
+    return {};
+  }
+
+  MapInference<MaglevReducer<BaseT>> inference(
+      this, object, MapInference<MaglevReducer<BaseT>>::kOnlyFresh);
+  auto possible_maps = inference.TryGetPossibleMaps();
+  if (!possible_maps) return {};
+  if (possible_maps->is_empty()) {
+    return EmitUnconditionalDeopt(DeoptimizeReason::kWrongMap);
+  }
+
+  bool is_inobject = LoadHandler::IsInobjectBits::decode(handler_value);
+  bool is_double = LoadHandler::IsDoubleBits::decode(handler_value);
+  int offset_in_words =
+      LoadHandler::StorageOffsetInWordsBits::decode(handler_value);
+
+  bool any_could_match = false;
+  bool all_match = true;
+  for (compiler::MapRef map : *possible_maps) {
+    if (map.is_deprecated() ||
+        map.instance_type() == JS_SPECIAL_API_OBJECT_TYPE) {
+      // An API object with only an indexed interceptor may still hit the
+      // WeakHomomorphicFixedArray cache at runtime; keep the check to avoid a
+      // deopt loop.
+      return {};
+    }
+    if (map.instance_type() <= LAST_SPECIAL_RECEIVER_TYPE ||
+        map.is_dictionary_map()) {
+      all_match = false;
+      continue;
+    }
+    compiler::PropertyAccessInfo info =
+        broker()->GetPropertyAccessInfo(map, name, compiler::AccessMode::kLoad);
+    // Keep the runtime check for invalid or unmodeled access kinds so newly
+    // added PropertyAccessInfo kinds cannot trigger an unconditional deopt.
+    if (!info.IsDataField() && !info.IsFastDataConstant()) {
+      return {};
+    }
+    if (info.holder().has_value() ||
+        info.field_index().is_inobject() != is_inobject ||
+        info.field_index().offset_in_words() != offset_in_words) {
+      all_match = false;
+      continue;
+    }
+    if (info.field_representation().IsDouble() != is_double) {
+      return {};
+    }
+    any_could_match = true;
+  }
+
+  if (!any_could_match) {
+    return EmitUnconditionalDeopt(DeoptimizeReason::kWrongMap);
+  }
+  if (!all_match) return {};
+
+  // No field dependencies are needed: the subsequent load is an untyped
+  // LoadTaggedField, location and offset are fixed per map, non-double fields
+  // cannot generalize to Double in place (Smi -> Double deprecates the map),
+  // and the is_double path guards Double -> Tagged with a HeapNumber check.
+  return ReduceResult::Done();
 }
 
 template <typename BaseT>

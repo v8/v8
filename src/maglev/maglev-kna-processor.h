@@ -635,6 +635,14 @@ class RecomputeKnownNodeAspectsProcessor {
     return RecordMaps(node->ReceiverInput().node(), node->maps());
   }
 
+  ProcessResult ProcessNode(CheckHomomorphicMap* node) {
+    // Homomorphic IC caches reject Smis and all instance types <=
+    // LAST_SPECIAL_RECEIVER_TYPE, so a passing check guarantees a JSReceiver.
+    static_assert(FIRST_JS_RECEIVER_TYPE <= LAST_SPECIAL_RECEIVER_TYPE);
+    static_assert(LAST_JS_RECEIVER_TYPE == LAST_HEAP_OBJECT_TYPE);
+    return RecordType(node->ObjectInput().node(), NodeType::kJSReceiver);
+  }
+
   ProcessResult ProcessNode(StoreMap* node) {
     compiler::MapRef map = node->map();
     ValueNode* object = node->ValueInput().node();

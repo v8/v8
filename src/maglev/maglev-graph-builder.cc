@@ -4871,6 +4871,48 @@ MaybeReduceResult MaglevGraphBuilder::TryBuildNamedAccess(
   }
 }
 
+MaybeReduceResult MaglevGraphBuilder::TryBuildHomomorphicLoadWithKnownMaps(
+    ValueNode* receiver, ValueNode* lookup_start_object, compiler::NameRef name,
+    compiler::FeedbackSource const& feedback_source) {
+  NodeType object_type = GetType(lookup_start_object);
+  if (IsEmptyNodeType(object_type)) {
+    return reducer_.BuildAbort(AbortReason::kUnreachable);
+  }
+  if (!NodeTypeIs(object_type, NodeType::kAnyHeapObject,
+                  NodeTypeIsVariant::kDefault)) {
+    return {};
+  }
+  MapInference inference(this, lookup_start_object, MapInference::kOnlyFresh);
+  auto possible_maps = inference.TryGetPossibleMaps();
+  if (!possible_maps || possible_maps->is_empty()) return {};
+
+  std::optional<compiler::PropertyAccessInfo> merged_info;
+  for (compiler::MapRef map : *possible_maps) {
+    if (map.is_deprecated() ||
+        map.instance_type() <= LAST_SPECIAL_RECEIVER_TYPE) {
+      return {};
+    }
+    compiler::PropertyAccessInfo info =
+        broker()->GetPropertyAccessInfo(map, name, compiler::AccessMode::kLoad);
+    if ((!info.IsDataField() && !info.IsFastDataConstant()) ||
+        info.holder().has_value()) {
+      return {};
+    }
+    if (!merged_info.has_value()) {
+      merged_info = info;
+    } else if (!merged_info->Merge(&info, compiler::AccessMode::kLoad,
+                                   zone())) {
+      return {};
+    }
+  }
+  DCHECK(merged_info.has_value());
+
+  merged_info->RecordDependencies(broker()->dependencies());
+  return TryBuildPropertyAccess(receiver, lookup_start_object, name,
+                                *merged_info, compiler::AccessMode::kLoad,
+                                feedback_source);
+}
+
 template <typename GenericAccessFunc>
 MaybeReduceResult MaglevGraphBuilder::TryBuildHomomorphicNamedAccess(
     ValueNode* receiver, ValueNode* lookup_start_object,
@@ -4892,9 +4934,28 @@ MaybeReduceResult MaglevGraphBuilder::TryBuildHomomorphicNamedAccess(
     return BuildLoadJSArrayLength(lookup_start_object, NodeType::kNumber);
   }
 
-  RETURN_IF_ABORT(AddNewNode<CheckHomomorphicMap>(
-      {lookup_start_object}, feedback.name(), feedback.homomorphic_array(),
-      handler.value(), GetCheckType(GetType(lookup_start_object))));
+  DCHECK_EQ(access_mode, compiler::AccessMode::kLoad);
+  RETURN_IF_DONE(TryBuildHomomorphicLoadWithKnownMaps(
+      receiver, lookup_start_object, feedback.name(), feedback_source));
+
+  MaybeReduceResult folded = reducer_.TryFoldCheckHomomorphicMap(
+      lookup_start_object, feedback.name(), handler.value());
+  RETURN_IF_ABORT(folded);
+  if (!folded.IsDone()) {
+    // Narrow KNA before emitting the check to capture the pre-check `old_type`
+    // for GetCheckType (and avoid an AssumeType node; KNA recomputation
+    // re-derives kJSReceiver from CheckHomomorphicMap). This cannot contradict
+    // because TryFoldCheckHomomorphicMap already aborted/deopted on empty or
+    // non-JSReceiver types.
+    NodeType old_type;
+    [[maybe_unused]] EnsureTypeResult ensure_result =
+        known_node_aspects().EnsureType(broker(), lookup_start_object,
+                                        NodeType::kJSReceiver, &old_type);
+    DCHECK_NE(ensure_result, EnsureTypeResult::kContradiction);
+    RETURN_IF_ABORT(AddNewNode<CheckHomomorphicMap>(
+        {lookup_start_object}, feedback.name(), feedback.homomorphic_array(),
+        handler.value(), GetCheckType(old_type)));
+  }
 
   ValueNode* holder = lookup_start_object;
   if (!is_inobject) {

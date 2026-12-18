@@ -1002,6 +1002,9 @@ class MaglevReducer {
   MaybeReduceResult TryFoldCheckMaps(ValueNode* object, ValueNode* object_map,
                                      const MapContainer& maps,
                                      KnownMapsMerger<MapContainer>& merger);
+  MaybeReduceResult TryFoldCheckHomomorphicMap(ValueNode* object,
+                                               compiler::NameRef name,
+                                               int handler_value);
   MaybeReduceResult TryFoldTestUndetectable(ValueNode* value);
   template <bool flip>
   MaybeReduceResult TryFoldToBoolean(ValueNode* value);

@@ -1495,6 +1495,9 @@ class MaglevGraphBuilder {
       compiler::FeedbackSource const& feedback_source,
       compiler::AccessMode access_mode,
       GenericAccessFunc&& build_generic_access);
+  MaybeReduceResult TryBuildHomomorphicLoadWithKnownMaps(
+      ValueNode* receiver, ValueNode* lookup_start_object,
+      compiler::NameRef name, compiler::FeedbackSource const& feedback_source);
   template <typename GenericAccessFunc>
   MaybeReduceResult TryBuildHomomorphicNamedAccess(
       ValueNode* receiver, ValueNode* lookup_start_object,

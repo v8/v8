@@ -1145,6 +1145,11 @@ ProcessResult MaglevGraphOptimizer::VisitCheckMaps(
 
 ProcessResult MaglevGraphOptimizer::VisitCheckHomomorphicMap(
     CheckHomomorphicMap* node, const ProcessingState& state) {
+  ValueNode* object = node->ObjectInput().node();
+  REMOVE_AND_RETURN_IF_DONE(reducer_.TryFoldCheckHomomorphicMap(
+      object, node->name(), node->handler_value()));
+  node->set_check_type(MaglevReducer<MaglevGraphOptimizer>::GetCheckType(
+      reducer_.GetType(object)));
   return ProcessResult::kContinue;
 }
 

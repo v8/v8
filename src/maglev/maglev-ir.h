@@ -7219,6 +7219,9 @@ class CheckHomomorphicMap : public FixedInputNodeT<1, CheckHomomorphicMap> {
     return homomorphic_array_;
   }
   CheckType check_type() const { return CheckTypeBitField::decode(bitfield()); }
+  void set_check_type(CheckType check_type) {
+    set_bitfield(CheckTypeBitField::update(bitfield(), check_type));
+  }
 
   auto options() const {
     return std::tuple{name_, homomorphic_array_, handler_value_, check_type()};
