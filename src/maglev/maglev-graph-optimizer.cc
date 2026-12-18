@@ -3998,9 +3998,9 @@ ProcessResult MaglevGraphOptimizer::VisitBranchIfSmi(
 ProcessResult MaglevGraphOptimizer::VisitBranchIfRootConstant(
     BranchIfRootConstant* node, const ProcessingState& state) {
   ValueNode* input = node->input_node(0);
-  if (input->Is<RootConstant>()) {
-    bool match = input->Cast<RootConstant>()->index() == node->root_index();
-    FoldBranch(state.block(), node, match);
+  if (std::optional<bool> result =
+          reducer_.TryFoldReferenceEqual(input, node->root_index())) {
+    FoldBranch(state.block(), node, *result);
     return ProcessResult::kRevisit;
   }
   if (node->root_index() == RootIndex::kTrueValue ||
@@ -4242,10 +4242,9 @@ ProcessResult MaglevGraphOptimizer::VisitBranchIfFloat64IsNan(
 
 ProcessResult MaglevGraphOptimizer::VisitBranchIfReferenceEqual(
     BranchIfReferenceEqual* node, const ProcessingState& state) {
-  ValueNode* left = node->input_node(0);
-  ValueNode* right = node->input_node(1);
-  if (left == right) {
-    FoldBranch(state.block(), node, true);
+  if (std::optional<bool> result = reducer_.TryFoldReferenceEqual(
+          node->input_node(0), node->input_node(1))) {
+    FoldBranch(state.block(), node, *result);
     return ProcessResult::kRevisit;
   }
   return ProcessResult::kContinue;

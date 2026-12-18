@@ -15605,14 +15605,9 @@ MaglevGraphBuilder::BranchResult MaglevGraphBuilder::BuildBranchIfRootConstant(
     builder.SwapTargets();
   }
 
-  if (RootConstant* constant = node->TryCast<RootConstant>()) {
-    return builder.FromBool(constant->index() == root_index);
-  }
-
-  if (root_index == RootIndex::kUndefinedValue) {
-    if (HeapConstant* constant = node->TryCast<HeapConstant>()) {
-      return builder.FromBool(constant->object().IsUndefined());
-    }
+  if (std::optional<bool> result =
+          reducer_.TryFoldReferenceEqual(node, root_index)) {
+    return builder.FromBool(*result);
   }
 
   if (root_index != RootIndex::kTrueValue &&

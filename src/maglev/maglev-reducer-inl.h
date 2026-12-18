@@ -4945,10 +4945,58 @@ BranchResult MaglevReducer<BaseT>::BuildBranchIfUndefinedOrNull(
   return b.template Build<BranchIfUndefinedOrNull>({node});
 }
 
+// Both overloads avoid TryGetConstant<HeapObject> so identity-changing
+// wrappers like CheckedInternalizedString (directly or inside checked_value())
+// are never unwrapped. rhs_index must satisfy
+// RootsTable::IsImmortalImmovable(rhs_index).
+template <typename BaseT>
+std::optional<bool> MaglevReducer<BaseT>::TryFoldReferenceEqual(
+    ValueNode* lhs, RootIndex rhs_index) {
+  DCHECK(RootsTable::IsImmortalImmovable(rhs_index));
+  if (RootConstant* lhs_root = lhs->TryCast<RootConstant>()) {
+    if (lhs_root->index() == rhs_index) return true;
+    return local_isolate()->root(lhs_root->index()) ==
+           local_isolate()->root(rhs_index);
+  }
+  // Immortal-immovable roots are canonicalized to RootConstant by
+  // Graph::GetConstant.
+  if (lhs->Is<HeapConstant>() || lhs->Is<SmiConstant>() ||
+      lhs->Is<Allocation>()) {
+    return false;
+  }
+  return std::nullopt;
+}
+
+template <typename BaseT>
+std::optional<bool> MaglevReducer<BaseT>::TryFoldReferenceEqual(
+    ValueNode* lhs, ValueNode* rhs) {
+  if (lhs == rhs) {
+    return true;
+  }
+  if (RootConstant* rhs_root = rhs->TryCast<RootConstant>()) {
+    return TryFoldReferenceEqual(lhs, rhs_root->index());
+  }
+  if (RootConstant* lhs_root = lhs->TryCast<RootConstant>()) {
+    return TryFoldReferenceEqual(rhs, lhs_root->index());
+  }
+  // SmiConstant and HeapConstant are canonicalized by Graph, and distinct
+  // Allocations never alias.
+  if ((lhs->Is<HeapConstant>() || lhs->Is<SmiConstant>() ||
+       lhs->Is<Allocation>()) &&
+      (rhs->Is<HeapConstant>() || rhs->Is<SmiConstant>() ||
+       rhs->Is<Allocation>())) {
+    return false;
+  }
+  return std::nullopt;
+}
+
 template <typename BaseT>
 template <typename BranchBuilderT>
 BranchResult MaglevReducer<BaseT>::BuildBranchIfReferenceEqual(
     BranchBuilderT& b, ValueNode* lhs, ValueNode* rhs) {
+  if (std::optional<bool> result = TryFoldReferenceEqual(lhs, rhs)) {
+    return b.FromBool(*result);
+  }
   if (RootConstant* root_constant = rhs->TryCast<RootConstant>()) {
     return b.template Build<BranchIfRootConstant>({lhs},
                                                   root_constant->index());
@@ -4956,11 +5004,6 @@ BranchResult MaglevReducer<BaseT>::BuildBranchIfReferenceEqual(
   if (RootConstant* root_constant = lhs->TryCast<RootConstant>()) {
     return b.template Build<BranchIfRootConstant>({rhs},
                                                   root_constant->index());
-  }
-  if (Allocation* alloc_lhs = lhs->TryCast<Allocation>()) {
-    if (Allocation* alloc_rhs = rhs->TryCast<Allocation>()) {
-      return b.FromBool(alloc_lhs == alloc_rhs);
-    }
   }
   return b.template Build<BranchIfReferenceEqual>({lhs, rhs});
 }

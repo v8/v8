@@ -1881,6 +1881,10 @@ class MaglevReducer {
                                                      double cst_right);
   bool TryFoldFloat64CompareOperation(Operation op, double left, double right);
 
+  std::optional<bool> TryFoldReferenceEqual(ValueNode* lhs,
+                                            RootIndex rhs_index);
+  std::optional<bool> TryFoldReferenceEqual(ValueNode* lhs, ValueNode* rhs);
+
   template <Operation kOperation>
   MaybeReduceResult TryFoldFloat64UnaryOperationForToNumber(
       NodeType assumed_input_type, ValueNode* value);
