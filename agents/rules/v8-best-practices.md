@@ -173,3 +173,7 @@ When proposing a fix, ensure the code adheres to V8 standards:
   decide whether a getter is safe to call with
   `v8::debug::IsBuiltinOrApiFunction()` (not `kNoScriptId`), and build internal
   objects with `createDataProperty()`.
+- **No microtasks or thenables under `throwOnSideEffect`:** Evaluate with
+  `v8::MicrotasksScope::kDoNotRunMicrotasks`, do not use `v8::Promise::Resolver`
+  or attach `ProtocolPromiseHandler` callbacks, and with `awaitPromise` or
+  `replMode` only unwrap an already fulfilled `v8::Promise`.

@@ -16,7 +16,7 @@ citations:
       i_isolate->clear_internal_exception();
 ---
 
-**Rule.** In `src/inspector/` and `src/debug/`, preserve two invariants around
+**Rule.** In `src/inspector/` and `src/debug/`, preserve three invariants around
 side-effect checks and execution termination:
 
 1. **Side-effect check mode is per-call and non-reentrant.**
@@ -36,6 +36,11 @@ side-effect checks and execution termination:
    do not `Reset()` or `continue` past a terminated `TryCatch`, and stop calling
    V8 APIs once `isolate->IsExecutionTerminating()` is true (unless explicitly
    calling `CancelTerminateExecution()`).
+3. **Do not run microtasks or resolve thenables under `throwOnSideEffect`.**
+   Use `v8::MicrotasksScope::kDoNotRunMicrotasks`, and do not create a
+   `v8::Promise::Resolver` or attach `ProtocolPromiseHandler` callbacks. With
+   `awaitPromise` or `replMode`, unwrap only an already fulfilled `v8::Promise`
+   and call `v8::debug::ThrowSideEffectError()` otherwise.
 
 Do not flag paths that return immediately on termination or that run after an
 explicit `CancelTerminateExecution()`.
@@ -45,3 +50,5 @@ explicit `CancelTerminateExecution()`.
 while nesting it trips the `DebugInfo::kBreakpoints` invariant. Continuing into
 another V8 API call or resetting `v8::TryCatch` after termination clears the
 pending termination exception and lets user JS keep executing.
+Running microtasks or resolving a thenable runs user JS outside the
+side-effect check.
