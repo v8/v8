@@ -139,15 +139,6 @@ class V8_EXPORT_PRIVATE MarkingBitmap final {
     return static_cast<CellType>(1u) << IndexInCell(index);
   }
 
-  // Retrieves the cell containing the provided markbit index.
-  V8_INLINE static constexpr uint32_t CellAlignIndex(uint32_t index) {
-    return index & ~kBitIndexMask;
-  }
-
-  V8_INLINE static MarkingBitmap* Cast(Address addr) {
-    return reinterpret_cast<MarkingBitmap*>(addr);
-  }
-
   // Gets the MarkBit for an `address` which may be unaligned (include the tag
   // bit).
   V8_INLINE static MarkBit MarkBitFromAddress(MarkingBitmap* bitmap,
@@ -170,24 +161,10 @@ class V8_EXPORT_PRIVATE MarkingBitmap final {
   bool AllBitsClearInRange(MarkBitIndex start_index,
                            MarkBitIndex end_index) const;
 
-  // Returns true if all bits in the range [start_index, end_index) are set.
-  bool AllBitsSetInRange(MarkBitIndex start_index,
-                         MarkBitIndex end_index) const;
-
-  template <AccessMode mode>
   inline void Clear();
 
-  // Sets all bits in the range [start_index, end_index). If the access is
-  // atomic, the cells at the boundary of the range are updated with atomic
-  // compare and swap operation. The inner cells are updated with relaxed write.
-  template <AccessMode mode>
-  inline void SetRange(MarkBitIndex start_index, MarkBitIndex end_index);
-
-  // Clears all bits in the range [start_index, end_index). If the access is
-  // atomic, the cells at the boundary of the range are updated with atomic
-  // compare and swap operation. The inner cells are updated with relaxed write.
-  template <AccessMode mode>
-  inline void ClearRange(MarkBitIndex start_index, MarkBitIndex end_index);
+  // Clears all bits in the range [0, end_index).
+  inline void ClearUntil(MarkBitIndex end_index);
 
   // Returns true if all bits are cleared.
   bool IsClean() const;
@@ -203,8 +180,7 @@ class V8_EXPORT_PRIVATE MarkingBitmap final {
 
   // This method provides a basis for inner-pointer resolution. It expects a
   // page and a maybe_inner_ptr that is contained in that page. It returns the
-  // highest address in the page that is not larger than maybe_inner_ptr, has
-  // its markbit set, and whose previous address (if it exists) does not have
+  // highest address in the page that is not larger than maybe_inner_ptr and has
   // its markbit set. If no such address exists, it returns the page area start.
   // If the page is iterable, the returned address is guaranteed to be the start
   // of a valid object in the page.
@@ -215,26 +191,9 @@ class V8_EXPORT_PRIVATE MarkingBitmap final {
   V8_INLINE static MarkingBitmap* FromAddress(const Isolate* isolate,
                                               Address address);
 
-  // Sets bits in the given cell. The mask specifies bits to set: if a
-  // bit is set in the mask then the corresponding bit is set in the cell.
-  template <AccessMode mode>
-  inline void SetBitsInCell(uint32_t cell_index, MarkBit::CellType mask);
-
-  // Clears bits in the given cell. The mask specifies bits to clear: if a
-  // bit is set in the mask then the corresponding bit is cleared in the cell.
-  template <AccessMode mode>
-  inline void ClearBitsInCell(uint32_t cell_index, MarkBit::CellType mask);
-
-  // Set all bits in the cell range [start_cell_index, end_cell_index). If the
-  // access is atomic then *still* use a relaxed memory ordering.
-  template <AccessMode mode>
-  void SetCellRangeRelaxed(uint32_t start_cell_index, uint32_t end_cell_index);
-
-  template <AccessMode mode>
-  // Clear all bits in the cell range [start_cell_index, end_cell_index). If the
-  // access is atomic then *still* use a relaxed memory ordering.
-  inline void ClearCellRangeRelaxed(uint32_t start_cell_index,
-                                    uint32_t end_cell_index);
+  // Clears all bits in the cell range [start_cell_index, end_cell_index).
+  inline void ClearCellRange(uint32_t start_cell_index,
+                             uint32_t end_cell_index);
 
   CellType cells_[kCellsCount] = {0};
 };

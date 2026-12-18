@@ -336,8 +336,6 @@ class MutablePage : public BasePage {
   // For slot set allocation and setters.
   template <RememberedSetType>
   friend class RememberedSet;
-  // For MarkingBitmapOffset().
-  friend class MarkingBitmap;
   friend class TestWithBitmap;
   // For SlotSetOffset(), MarkingBitmapOffset().
   friend class WriteBarrierCodeStubAssembler;

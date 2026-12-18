@@ -117,11 +117,12 @@ Address ConservativeStackVisitorBase<ConcreteVisitor>::FindBasePtr(
     DCHECK(Is<Map>(map));
     const int size = obj->SizeFromMap(map);
     DCHECK_LT(0, size);
+    const Address next_ptr = base_ptr + ALIGN_TO_ALLOCATION_ALIGNMENT(size);
     if (maybe_inner_ptr < base_ptr + size) {
-      ConcreteVisitor::HandleObjectFound(obj, size, bitmap);
+      ConcreteVisitor::HandleObjectFound(obj, next_ptr, page, bitmap);
       return IsFreeSpaceOrFiller(obj) ? kNullAddress : base_ptr;
     }
-    base_ptr += ALIGN_TO_ALLOCATION_ALIGNMENT(size);
+    base_ptr = next_ptr;
     DCHECK_LT(base_ptr, page->area_end());
   }
 }

@@ -1012,7 +1012,7 @@ class YoungGenerationConservativeStackVisitor
                          return page->marking_bitmap()->IsClean();
                        }));
     for (NormalPage* page : isolate_->heap()->new_space()->from_space()) {
-      page->marking_bitmap()->Clear<AccessMode::NON_ATOMIC>();
+      page->marking_bitmap()->Clear();
     }
   }
 
@@ -1042,13 +1042,15 @@ class YoungGenerationConservativeStackVisitor
     return true;
   }
 
-  static void HandleObjectFound(Tagged<HeapObject> object, size_t object_size,
-                                MarkingBitmap* bitmap) {
-    DCHECK_EQ(object_size, object->Size());
-    Address object_address = object->address();
-    if (object_address + object_size <
-        NormalPage::FromHeapObject(object)->area_end()) {
-      MarkingBitmap::MarkBitFromAddress(bitmap, object_address + object_size)
+  static void HandleObjectFound(Tagged<HeapObject> object,
+                                Address next_object_address,
+                                const NormalPage* page, MarkingBitmap* bitmap) {
+    DCHECK_EQ(
+        next_object_address,
+        object->address() + ALIGN_TO_ALLOCATION_ALIGNMENT(object->Size()));
+    DCHECK_EQ(page, NormalPage::FromHeapObject(object));
+    if (next_object_address < page->area_end()) {
+      MarkingBitmap::MarkBitFromAddress(bitmap, next_object_address)
           .Set<AccessMode::NON_ATOMIC>();
     }
   }

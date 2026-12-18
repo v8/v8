@@ -247,7 +247,7 @@ int MutablePage::ComputeFreeListsLength() {
 }
 
 void MutablePage::ClearLiveness() {
-  marking_bitmap()->Clear<AccessMode::NON_ATOMIC>();
+  marking_bitmap()->Clear();
   SetLiveBytes(0);
 }
 

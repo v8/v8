@@ -16,7 +16,6 @@
 #include "src/heap/heap-visitor-inl.h"
 #include "src/heap/incremental-marking.h"
 #include "src/heap/large-page-inl.h"
-#include "src/heap/live-object-range-inl.h"
 #include "src/heap/memory-chunk-inl.h"
 #include "src/heap/memory-chunk-layout.h"
 #include "src/heap/mutable-page-inl.h"

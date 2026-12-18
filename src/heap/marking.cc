@@ -16,33 +16,6 @@ constexpr MarkBit::CellType kAllBitsSetInCellValue =
     std::numeric_limits<MarkBit::CellType>::max();
 }
 
-bool MarkingBitmap::AllBitsSetInRange(MarkBitIndex start_index,
-                                      MarkBitIndex end_index) const {
-  if (start_index >= end_index) return false;
-  end_index--;
-
-  const CellIndex start_cell_index = IndexToCell(start_index);
-  MarkBit::CellType start_index_mask = IndexInCellMask(start_index);
-  const CellIndex end_cell_index = IndexToCell(end_index);
-  MarkBit::CellType end_index_mask = IndexInCellMask(end_index);
-
-  MarkBit::CellType matching_mask;
-  if (start_cell_index != end_cell_index) {
-    matching_mask = ~(start_index_mask - 1);
-    if ((cells()[start_cell_index] & matching_mask) != matching_mask) {
-      return false;
-    }
-    for (unsigned int i = start_cell_index + 1; i < end_cell_index; i++) {
-      if (cells()[i] != kAllBitsSetInCellValue) return false;
-    }
-    matching_mask = end_index_mask | (end_index_mask - 1);
-    return ((cells()[end_cell_index] & matching_mask) == matching_mask);
-  } else {
-    matching_mask = end_index_mask | (end_index_mask - start_index_mask);
-    return (cells()[end_cell_index] & matching_mask) == matching_mask;
-  }
-}
-
 bool MarkingBitmap::AllBitsClearInRange(MarkBitIndex start_index,
                                         MarkBitIndex end_index) const {
   if (start_index >= end_index) return true;

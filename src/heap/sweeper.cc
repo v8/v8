@@ -528,7 +528,7 @@ void Sweeper::CleanupTypedSlotsInFreeMemory(
 
 void Sweeper::ClearMarkBitsAndHandleLivenessStatistics(NormalPage* page,
                                                        size_t live_bytes) {
-  page->marking_bitmap()->Clear<AccessMode::NON_ATOMIC>();
+  page->marking_bitmap()->Clear();
   // Keep the old live bytes counter of the page until RefillFreeList, where
   // the space size is refined.
   // The allocated_bytes() counter is precisely the total size of objects.

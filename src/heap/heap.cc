@@ -2769,7 +2769,7 @@ bool Heap::CanMoveObjectStart(Tagged<HeapObject> object) {
   }
 
   // Large objects cannot move their start address, and the concurrent sweeper
-  // assumes markbits (black regions) and object starts match up.
+  // assumes markbits and object starts match up.
   const MutablePage* page = MutablePage::FromHeapObject(isolate(), object);
   if (page->is_large() || !page->SweepingDone()) {
     return false;

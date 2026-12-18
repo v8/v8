@@ -5743,8 +5743,7 @@ void ReRecordPage(Heap* heap, Address failed_start, NormalPage* page) {
   // might not have recorded them in first place.
 
   // Remove mark bits in evacuated area.
-  page->marking_bitmap()->ClearRange<AccessMode::NON_ATOMIC>(
-      MarkingBitmap::AddressToIndex(page->area_start()),
+  page->marking_bitmap()->ClearUntil(
       MarkingBitmap::LimitAddressToIndex(failed_start));
 
   // Remove outdated slots.
