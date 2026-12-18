@@ -206,9 +206,10 @@ NodeType NodeTypeFromAccessInfo(compiler::JSHeapBroker* broker,
 void MaglevGraphBuilder::MinimizeContextChainDepth(
     ValueNode** context, size_t* depth, ContextScopeInfo* scope_info) {
   while (*depth > 0) {
-    ValueNode* parent_context = reducer_.TryGetParentContext(*context);
-    if (parent_context == nullptr) return;
-    *context = parent_context;
+    MaybeReduceResult parent_context = reducer_.TryGetParentContext(*context);
+    if (parent_context.IsFail()) return;
+    CHECK(parent_context.IsDoneWithValue());
+    *context = parent_context.value();
     (*depth)--;
     *scope_info = scope_info->OuterScopeInfo(broker());
   }

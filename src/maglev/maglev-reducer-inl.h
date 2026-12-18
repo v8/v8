@@ -806,12 +806,15 @@ MaybeAssignedFlag MaglevReducer<BaseT>::GetContextMaybeAssigned(
 }
 
 template <typename BaseT>
-ValueNode* MaglevReducer<BaseT>::TryGetParentContext(ValueNode* node) {
+MaybeReduceResult MaglevReducer<BaseT>::TryGetParentContext(ValueNode* node) {
   if (CreateFunctionContext* n = node->TryCast<CreateFunctionContext>()) {
     return n->ContextInput().node()->UnwrapAliases();
   }
 
   if (Allocation* alloc = node->TryCast<Allocation>()) {
+    if (alloc->object()->object_layout() != &ContextShape::kObjectLayout) {
+      return BuildAbort(AbortReason::kUnreachable);
+    }
     return alloc->object()
         ->get(Context::OffsetOfElementAt(Context::PREVIOUS_INDEX))
         ->UnwrapAliases();
@@ -828,7 +831,7 @@ ValueNode* MaglevReducer<BaseT>::TryGetParentContext(ValueNode* node) {
     }
   }
 
-  return nullptr;
+  return {};
 }
 
 template <typename BaseT>
@@ -836,9 +839,7 @@ MaybeReduceResult MaglevReducer<BaseT>::TryGetConstantContextValue(
     ValueNode* context, int offset, MaybeAssignedFlag assigned,
     VariableMode mode) {
   if (offset == Context::OffsetOfElementAt(Context::PREVIOUS_INDEX)) {
-    if (ValueNode* parent = TryGetParentContext(context)) {
-      return parent;
-    }
+    RETURN_IF_DONE(TryGetParentContext(context));
   }
 
   auto context_ref = TryGetConstant<Context>(context);
