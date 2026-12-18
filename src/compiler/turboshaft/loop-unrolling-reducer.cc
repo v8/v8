@@ -4,7 +4,9 @@
 
 #include "src/compiler/turboshaft/loop-unrolling-reducer.h"
 
+#include <limits>
 #include <optional>
+#include <type_traits>
 
 #include "src/base/bits.h"
 #include "src/base/logging.h"
@@ -393,6 +395,20 @@ bool Cmp(Int val, Int max, CmpOp cmp_op) {
 }
 
 template <class Int>
+bool AddWillOverflow(Int lhs, Int rhs) {
+  if constexpr (std::is_unsigned_v<Int>) {
+    return lhs > std::numeric_limits<Int>::max() - rhs;
+  } else if constexpr (std::is_same_v<Int, int32_t>) {
+    int32_t unused;
+    return base::bits::SignedAddOverflow32(lhs, rhs, &unused);
+  } else {
+    static_assert(std::is_same_v<Int, int64_t>);
+    int64_t unused;
+    return base::bits::SignedAddOverflow64(lhs, rhs, &unused);
+  }
+}
+
+template <class Int>
 bool SubWillOverflow(Int lhs, Int rhs) {
   if constexpr (std::is_same_v<Int, int32_t> || std::is_same_v<Int, uint32_t>) {
     int32_t unused;
@@ -467,9 +483,13 @@ IterationCount StaticCanonicalForLoopMatcher::CountIterationsImpl(
                    CmpOp::kSignedLessThan, CmpOp::kSignedLessThanOrEqual) &&
         init < max && !SubWillOverflow(max, init) && loop_if_cond_is) {
       // eg, for (int i = 0; i < 42; i += 2)
-      if (binop_cst < 0) {
-        // Will either loop forever or rely on underflow wrap-around to
-        // eventually stop.
+      if (binop_cst < 0 || AddWillOverflow(max, binop_cst)) {
+        // Will either loop forever or rely on under/overflow wrap-around to
+        // eventually stop. We don't compute `max + binop_cst`, but if it
+        // overflows then stepping past `max` can wrap back into the loop
+        // range instead of exiting (e.g. `i <= INT_MAX; i += 1`, or unsigned
+        // `binop_cst` acting as a negative step), invalidating
+        // `(max - init) / binop_cst`. For `<`, this is conservative by 1.
         return {};
       }
       DCHECK(!DivWillOverflow(max - init, binop_cst));
@@ -483,9 +503,11 @@ IterationCount StaticCanonicalForLoopMatcher::CountIterationsImpl(
                          CmpOp::kSignedGreaterThanOrEqual) &&
         init > max && !SubWillOverflow(max, init) && loop_if_cond_is) {
       // eg, for (int i = 42; i > 0; i += -2)
-      if (binop_cst > 0) {
-        // Will either loop forever or rely on overflow wrap-around to
-        // eventually stop.
+      if (binop_cst > 0 || AddWillOverflow(max, binop_cst)) {
+        // Symmetric to the `<`/`<=` case above: if `max + binop_cst`
+        // underflows, stepping past `max` can wrap back into the loop range
+        // instead of exiting, invalidating `(max - init) / binop_cst`. For
+        // `>`, this is conservative by 1.
         return {};
       }
       if (DivWillOverflow(max - init, binop_cst)) return {};

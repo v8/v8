@@ -290,6 +290,31 @@ static const BoundedLoop kUnderOverflowBoundedLoops[] = {
     {std::numeric_limits<int32_t>::min() + 100, Cmp::kInt32LessThanOrEqual,
      std::numeric_limits<int32_t>::max() - 100, Binop::kWord32Add, -1, 201,
      "for (int32_t i = MIN_INT+100; i <= MAX_INT-100; i -= 1)"},
+
+    // Wrapping add past exit interval (signed and unsigned).
+    {0, Cmp::kInt32LessThan, std::numeric_limits<int32_t>::max(),
+     Binop::kWord32Add, 0x40000000, 0,
+     "for (int32_t i = 0; i < INT32_MAX; i += 0x40000000)"},
+    {0, Cmp::kInt32LessThanOrEqual, 0x40000000, Binop::kWord32Add, 0x40000000,
+     0, "for (int32_t i = 0; i <= 0x40000000; i += 0x40000000)"},
+    {0, Cmp::kInt32LessThanOrEqual, std::numeric_limits<int32_t>::max(),
+     Binop::kWord32Add, 1, 0, "for (int32_t i = 0; i <= INT32_MAX; i += 1)"},
+    {-1, Cmp::kInt32GreaterThan, std::numeric_limits<int32_t>::min(),
+     Binop::kWord32Add, -0x40000000, 0,
+     "for (int32_t i = -1; i > INT32_MIN; i += -0x40000000)"},
+    {-1, Cmp::kInt32GreaterThanOrEqual, -0x40000001, Binop::kWord32Add,
+     -0x40000000, 0,
+     "for (int32_t i = -1; i >= -0x40000001; i += -0x40000000)"},
+    {-1, Cmp::kInt32GreaterThanOrEqual, std::numeric_limits<int32_t>::min(),
+     Binop::kWord32Add, -1, 0, "for (int32_t i = -1; i >= INT32_MIN; i += -1)"},
+    {0, Cmp::kUint32LessThan, static_cast<int>(0x80000001u), Binop::kWord32Add,
+     static_cast<int>(0x80000000u), 0,
+     "for (uint32_t i = 0; i < 0x80000001u; i += 0x80000000u)"},
+    {0, Cmp::kUint32LessThanOrEqual, static_cast<int>(0x80000000u),
+     Binop::kWord32Add, static_cast<int>(0x80000000u), 0,
+     "for (uint32_t i = 0; i <= 0x80000000u; i += 0x80000000u)"},
+    {0x7ffffff0, Cmp::kUint32LessThan, 0x7fffffff, Binop::kWord32Add, -1, 0,
+     "for (uint32_t i = 0x7ffffff0u; i < 0x7fffffffu; i += 0xffffffffu)"},
 };
 
 using LoopUnrollingAnalyzerSmallLoopTest =
@@ -420,6 +445,50 @@ TEST_P(LoopUnrollingAnalyzerOverflowTest, LargeLoopIterCount) {
 INSTANTIATE_TEST_SUITE_P(LoopUnrollingAnalyzerTest,
                          LoopUnrollingAnalyzerOverflowTest,
                          ::testing::ValuesIn(kUnderOverflowBoundedLoops));
+
+TEST_F(LoopUnrollingAnalyzerTest, Word64WrappingAdd) {
+  auto test_word64 = [this](uint64_t init, uint64_t max, uint64_t step,
+                            ComparisonOp::Kind cmp_kind, bool swap_operands,
+                            bool expect_unknown) {
+    auto test = CreateFromGraph(0, [&](auto& Asm) {
+      using AssemblerT = std::remove_reference_t<decltype(Asm)>::assembler_t;
+      ScopedVar<Word64, AssemblerT> index(&Asm, init);
+      V<Word64> max_cst = __ Word64Constant(max);
+      WHILE(swap_operands ? __ Comparison(max_cst, index, cmp_kind,
+                                          WordRepresentation::Word64())
+                          : __ Comparison(index, max_cst, cmp_kind,
+                                          WordRepresentation::Word64())) {
+        __ JSLoopStackCheck(__ NoContextConstant(), Asm.BuildFrameState());
+        index = __ Word64Add(index, step);
+      }
+      __ Return(__ Word32Constant(0));
+    });
+
+    LoopUnrollingAnalyzer analyzer(test.zone(), &test.graph(), false);
+    const Block& loop = GetFirstLoop(test.graph());
+    EXPECT_TRUE(test.graph().stack_checks_to_remove().empty());
+    IterationCount iter_count = analyzer.GetIterationCount(&loop);
+    if (expect_unknown) {
+      EXPECT_TRUE(iter_count.IsUnknown());
+    } else {
+      EXPECT_TRUE(iter_count.IsApprox());
+      EXPECT_FALSE(iter_count.IsSmallerThan(
+          LoopUnrollingAnalyzer::kMaxIterForStackCheckRemoval));
+    }
+  };
+
+  test_word64(0, std::numeric_limits<int64_t>::max(), 0x4000000000000000ULL,
+              ComparisonOp::Kind::kSignedLessThan, false, true);
+  test_word64(static_cast<uint64_t>(-1),
+              static_cast<uint64_t>(std::numeric_limits<int64_t>::min()),
+              static_cast<uint64_t>(-0x4000000000000000LL),
+              ComparisonOp::Kind::kSignedLessThan, true, true);
+  test_word64(0x7ffffffffffffff0ULL, 0x7fffffffffffffffULL,
+              0xffffffffffffffffULL, ComparisonOp::Kind::kUnsignedLessThan,
+              false, true);
+  test_word64(0ULL, 0x8000000000000001ULL, 0x8000000000000000ULL,
+              ComparisonOp::Kind::kUnsignedLessThan, false, true);
+}
 
 #ifdef V8_ENABLE_WEBASSEMBLY
 struct BoundedPartialLoop {
