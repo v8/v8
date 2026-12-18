@@ -15,6 +15,7 @@ agentic_review {
     path_expression: "src/inspector/.*\\.(?:cc|h)"
     rules: "knowledge_base/rules/inspector/js-execution-isolation.md"
     rules: "knowledge_base/rules/inspector/lifetime-and-reentrancy.md"
+    rules: "knowledge_base/rules/inspector/oilpan-and-gc-callbacks.md"
     rules: "knowledge_base/rules/inspector/side-effect-and-termination.md"
     rules: "knowledge_base/rules/inspector/trust-boundaries.md"
     rules: "knowledge_base/rules/inspector/value-mirror-slot-independence.md"

@@ -177,3 +177,8 @@ When proposing a fix, ensure the code adheres to V8 standards:
   `v8::MicrotasksScope::kDoNotRunMicrotasks`, do not use `v8::Promise::Resolver`
   or attach `ProtocolPromiseHandler` callbacks, and with `awaitPromise` or
   `replMode` only unwrap an already fulfilled `v8::Promise`.
+- **Oilpan discipline in `src/inspector/`:** Hold Oilpan objects from off-heap
+  code with `cppgc::Persistent`/`WeakPersistent` (raw pointers only in
+  `CPPGC_STACK_ALLOCATED()` helpers), do not dereference other Oilpan objects in
+  destructors, null-check `m_inspector` in `V8Console`/`TaskInfo` callbacks, and
+  post a task instead of running JS or sending CDP messages in weak callbacks.
