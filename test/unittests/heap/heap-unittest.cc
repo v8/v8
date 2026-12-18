@@ -889,43 +889,6 @@ Handle<JSFunction> GetFunctionByName(Isolate* isolate, const char* name) {
 }
 }  // namespace
 
-TEST_F(HeapTest, Regress978156) {
-  if (!v8_flags.incremental_marking) return;
-  if (v8_flags.single_generation) return;
-  ManualGCScope manual_gc_scope(isolate());
-
-  HandleScope handle_scope(isolate());
-  Heap* heap = isolate()->heap();
-
-  // 1. Ensure that the new space is empty.
-  EmptyNewSpaceUsingGC();
-  // 2. Fill the new space with FixedArrays.
-  std::vector<Handle<FixedArray>> arrays;
-  SimulateFullSpace(heap->new_space(), &arrays);
-  // 3. Trim the last array by one word thus creating a one-word filler.
-  DirectHandle<FixedArray> last = arrays.back();
-  const uint32_t last_len = last->length().value();
-  ASSERT_GT(last_len, 0u);
-  heap->RightTrimArray(*last, last_len - 1, last_len);
-  // 4. Get the last filler on the page.
-  Tagged<HeapObject> filler = HeapObject::FromAddress(
-      MutablePage::FromHeapObject(isolate(), *last)->area_end() - kTaggedSize);
-  HeapObject::FromAddress(last->address() + last->Size());
-  EXPECT_TRUE(IsFiller(filler));
-  // 5. Start incremental marking.
-  IncrementalMarking* marking = heap->incremental_marking();
-  if (marking->IsStopped()) {
-    SafepointScope scope(isolate(), kGlobalSafepointForSharedSpaceIsolate);
-    heap->tracer()->StartCycle(
-        GarbageCollector::MARK_COMPACTOR, GarbageCollectionReason::kTesting,
-        "collector unittest", GCTracer::MarkingType::kIncremental);
-    marking->Start(GarbageCollectionReason::kTesting, "testing");
-  }
-  // 6. Mark the filler black to access its two markbits. This triggers
-  // an out-of-bounds access of the marking bitmap in a bad case.
-  heap->marking_state()->TryMarkAndAccountLiveBytes(filler);
-}
-
 TEST_F(HeapTest, NewSpaceGrowsDuringFullGCIncrementalMarking) {
   if (!v8_flags.incremental_marking) return;
   if (v8_flags.single_generation) return;

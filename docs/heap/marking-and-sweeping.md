@@ -87,7 +87,7 @@ After marking completes, **Sweeping** reclaims unreachable (white) objects on no
    * If the main thread needs to allocate in a space before background sweepers have produced enough free-list memory, `Sweeper::ParallelSweepSpace` sweeps one or more pages on demand in parallel with the background workers.
 2. **How `RawSweep` Works on a `NormalPage`**:
    * Walks the page's `MarkingBitmap` word by word.
-   * **Live (Black) Objects**: Advances past `object->Size()`, sums `live_bytes`, and clears the markbits back to `0` for the next GC cycle.
+   * **Live (Black) Objects**: Steps through set markbits (each marking an object start), reads each object's size to advance `free_start` and sum `live_bytes`, and clears the page's markbits back to `0` at the end of sweeping.
    * **Dead (White) Ranges**: Contiguous unmarked memory ranges `[free_start, free_end)` are overwritten with a valid **`FreeSpace` / `Filler`** map header (and zapped with `kZapValue` if `--zap-garbage` is enabled) and linked into the page's `FreeListCategory` buckets according to size.
    * **Remembered-Set & Slot Cleanup**: Any recorded `OLD_TO_NEW` or `OLD_TO_SHARED` slots falling inside dead `[free_start, free_end)` ranges are cleared from the page's `SlotSet` and `TypedSlotSet` (and empty `SlotSet` buckets are freed).
    * **Completely Empty Pages**: If a page has `0` live bytes after sweeping, it is unlinked from the space and returned to the `MemoryAllocator` / OS page pool.
