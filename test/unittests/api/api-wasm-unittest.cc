@@ -1626,16 +1626,13 @@ TEST_F(ApiWasmTest, WasmStreamingDeserializeAbortsWhenExecutionTerminating) {
 }
 #endif  // V8_ENABLE_TURBOFAN
 
-TEST_F(ApiWasmTest, WasmCompileDisallowedInJitless) {
-  if (i::v8_flags.wasm_jitless) return;
+TEST_F(ApiWasmTest, WasmCompileDisallowed) {
   using namespace internal::wasm;  // NOLINT(build/namespaces)
   Isolate::Scope iscope(isolate());
   HandleScope scope(isolate());
   Local<Context> context = Context::New(isolate());
   Context::Scope context_scope(context);
-#ifndef V8_JITLESS
-  FLAG_VALUE_SCOPE(jitless, true);
-#endif
+  FLAG_VALUE_SCOPE(disallow_wasm_codegen, true);
 
   constexpr uint8_t kModuleWithFunctionBytes[] = {
       WASM_MODULE_HEADER, SECTION(Type, ENTRY_COUNT(1), SIG_ENTRY_v_v),

@@ -2452,6 +2452,11 @@ DEFINE_NEG_IMPLICATION(wasm_jitless_if_available_for_testing, turbolev)
 DEFINE_BOOL_READONLY(drumbrake_exnref, false, "")
 #endif  // V8_ENABLE_DRUMBRAKE
 
+// Disallow Wasm code generation in jitless mode unless DrumBrake
+// (--wasm-jitless) is enabled. Must come after all implications setting
+// `wasm_jitless`.
+DEFINE_IMPLICATION(jitless && !wasm_jitless, disallow_wasm_codegen)
+
 DEFINE_BOOL(wasm_allow_mixed_eh_for_testing, false,
             "Allow legacy exception handling instructions to be used with new "
             "exception handling or other new wasm features in the same module")
@@ -3090,6 +3095,8 @@ DEFINE_BOOL(experimental_stack_trace_frames, false,
             "enable experimental frames (API/Builtins) and stack trace layout")
 DEFINE_BOOL(disallow_code_generation_from_strings, false,
             "disallow eval and friends")
+DEFINE_BOOL(disallow_wasm_codegen, false,
+            "disallow WebAssembly code generation")
 DEFINE_BOOL(expose_async_hooks, false, "expose async_hooks object")
 DEFINE_STRING(expose_cputracemark_as, nullptr,
               "expose cputracemark extension under the specified name")

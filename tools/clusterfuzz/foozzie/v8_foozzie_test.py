@@ -551,6 +551,7 @@ class SystemTest(unittest.TestCase):
     # Default comparison doesn't include any specific mock files.
     self.assertNotIn('v8_mock_archs.js', stdout)
     self.assertNotIn('v8_mock_webassembly.js', stdout)
+    self.assertNotIn('--disallow-wasm-codegen', stdout)
 
   def _testDifferentOutputFail(self, expected_path, *args):
     with self.assertRaises(subprocess.CalledProcessError) as ctx:
@@ -637,6 +638,8 @@ class SystemTest(unittest.TestCase):
     # particular lines.
     self.assertIn('v8_mock_webassembly.js', lines[1])
     self.assertIn('v8_mock_webassembly.js', lines[3])
+    self.assertIn('--disallow-wasm-codegen', lines[1])
+    self.assertIn('--disallow-wasm-codegen', lines[3])
 
   def testJitlessAndWasmStruct_FlagPassed(self):
     """We keep passing the --jitless flag when no content rule matches.

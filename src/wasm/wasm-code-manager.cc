@@ -2332,7 +2332,7 @@ VirtualMemory WasmCodeManager::TryAllocate(size_t size) {
 
   // When we start exposing Wasm in jitless mode, then the jitless flag
   // will have to determine whether we set kMapAsJittable or not.
-  DCHECK(!v8_flags.jitless);
+  DCHECK(!v8_flags.jitless && !v8_flags.disallow_wasm_codegen);
   VirtualMemory mem(page_allocator, size,
                     PageAllocator::AllocationHint().WithAddress(
                         reinterpret_cast<void*>(hint)),

@@ -7,5 +7,5 @@
 assertPromiseResult(
     import.source('../incrementer.wasm'), assertUnreachable, e => {
       assertEquals('CompileError', e.name);
-      assertMatches(/jitless/, e.message);
+      assertMatches(/Wasm code generation disallowed/, e.message);
     });

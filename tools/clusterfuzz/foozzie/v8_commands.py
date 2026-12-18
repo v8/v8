@@ -47,6 +47,10 @@ WEBASSEMBLY_MOCKS = BASE_PATH / 'v8_mock_webassembly.js'
 CRASH_CODE_FOR_TESTING = 73
 
 
+def _is_jitless_comparison(options):
+  return '--jitless' in options.first.flags + options.second.flags
+
+
 def _startup_files(options):
   """Default files and optional config-specific mock files."""
   files = [DEFAULT_MOCK]
@@ -55,7 +59,7 @@ def _startup_files(options):
   if options.first.arch != options.second.arch:
     files.append(ARCH_MOCKS)
   # Mock out WebAssembly when comparing with jitless mode.
-  if '--jitless' in options.first.flags + options.second.flags:
+  if _is_jitless_comparison(options):
     files.append(WEBASSEMBLY_MOCKS)
   # Keep the smoke tests last, right before the actual test case.
   return files + [SMOKE_TESTS]
@@ -88,6 +92,10 @@ class Command(object):
     self.common_flags =  DEFAULT_FLAGS[:]
     if options.first.arch != options.second.arch:
       self.common_flags.append('--correctness-fuzzer-cross-arch-suppressions')
+    if _is_jitless_comparison(options):
+      # Disallow Wasm codegen in all configs (including foreign realms that
+      # bypass v8_mock_webassembly.js) to match --jitless behavior.
+      self.common_flags.append('--disallow-wasm-codegen')
     self.common_flags.extend(['--random-seed', str(options.random_seed)])
 
     self.files = _startup_files(options)

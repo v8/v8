@@ -2411,7 +2411,7 @@ AsyncCompileJob::AsyncCompileJob(
       compilation_id_(compilation_id) {
   TRACE_EVENT(TRACE_DISABLED_BY_DEFAULT("v8.wasm.detailed"),
               "wasm.AsyncCompileJob");
-  CHECK(!v8_flags.jitless || v8_flags.wasm_jitless);
+  CHECK(!v8_flags.disallow_wasm_codegen);
 }
 
 void AsyncCompileJob::InitializeIsolateSpecificInfo(Isolate* isolate) {

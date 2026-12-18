@@ -669,8 +669,8 @@ MaybeDirectHandle<WasmModuleObject> WasmEngine::SyncCompile(
     CompileTimeImports compile_imports, ErrorThrower* thrower,
     base::UniqueArray<const uint8_t> bytes, std::string_view source_url,
     MaybeDirectHandle<Map> maybe_map) {
-  if (v8_flags.jitless && !v8_flags.wasm_jitless) {
-    thrower->CompileError("Wasm code generation disallowed in jitless mode");
+  if (v8_flags.disallow_wasm_codegen) {
+    thrower->CompileError("Wasm code generation disallowed");
     return {};
   }
   int compilation_id = next_compilation_id_.fetch_add(1);
