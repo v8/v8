@@ -759,6 +759,8 @@ TF_BUILTIN(AsyncGeneratorReturn, AsyncGeneratorBuiltinsAssembler) {
 
   BIND(&await_exception);
   {
+    // The exception is handled here, so its message must not stay pending.
+    SetPendingMessage(TheHoleConstant());
     GotoIf(IsGeneratorStateClosed(state), &closed_await_exception);
     // Tail call to AsyncGeneratorResumeNext
     AsyncGeneratorAwaitResume(context, generator, var_exception.value(),
