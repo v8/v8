@@ -11,6 +11,7 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -36,6 +37,7 @@
 #include "experimental/redline/base/flags.h"
 #include "experimental/redline/base/json_parser.h"
 #include "experimental/redline/base/log.h"
+#include "experimental/redline/base/subprocess.h"
 #include "experimental/redline/base/time_util.h"
 #include "experimental/redline/base/v8_runtime.h"
 #include "experimental/redline/commands/command.h"
@@ -105,6 +107,14 @@ bool RunOrFail(Checker* checker, ScriptRunner* runner, const char* name,
     return false;
   }
   return true;
+}
+
+// True if DisableCoreDumps (base/subprocess.h) can set the limit of a child:
+// the hard limit of this process is not below that limit.
+bool CanSetCoreDumpLimit() {
+  struct rlimit self = {0, 0};
+  return getrlimit(RLIMIT_CORE, &self) == 0 &&
+         self.rlim_max >= kNoCoreDumpLimit;
 }
 
 // experimental/redline/testdata, found from the location of the binary, or
@@ -5233,6 +5243,33 @@ void RunSalvageChecks(Checker* checker) {
   }
 }
 
+// Online: the REPRL child has the soft core dump limit of DisableCoreDumps
+// (base/subprocess.h), and it keeps the hard limit of Redline. With this soft
+// limit, a crash does not wait for a core dump handler of the system.
+void RunCoreDumpLimitTargetCheck(Checker* checker, ScriptRunner* runner) {
+  if (!CanSetCoreDumpLimit()) {
+    return;
+  }
+  ScriptRunner::Result result;
+  if (!RunOrFail(checker, runner, "core dump limit", "1;", &result)) {
+    return;
+  }
+  struct rlimit self = {0, 0};
+  struct rlimit limit = {0, 0};
+  const bool read =
+      getrlimit(RLIMIT_CORE, &self) == 0 && runner->child().is_running() &&
+      prlimit(runner->child().pid(), RLIMIT_CORE, nullptr, &limit) == 0;
+  checker->Check(
+      "target has the soft core dump limit 1 and keeps the hard limit",
+      read && limit.rlim_cur == kNoCoreDumpLimit &&
+          limit.rlim_max == self.rlim_max,
+      read ? StringPrintf("soft %llu, hard %llu, hard of Redline %llu",
+                          static_cast<unsigned long long>(limit.rlim_cur),
+                          static_cast<unsigned long long>(limit.rlim_max),
+                          static_cast<unsigned long long>(self.rlim_max))
+           : std::string("no limit read"));
+}
+
 // Online: end-to-end exception salvage against d8 behind DefaultPrelude.
 void RunSalvageTargetCheck(Checker* checker, ScriptRunner* runner) {
   const std::string prelude(DefaultPrelude());
@@ -6765,6 +6802,26 @@ void RunTestFlagChecks(Checker* checker) {
     checker->Check("reprl: oversized script fails without spawning a child",
                    rejected, oversized_err);
   }
+
+  // A child of RunSubprocess has the soft core dump limit of
+  // DisableCoreDumps. The parent sets the limit after the start of the child.
+  // Thus the child reads its limit again until it has the value, for 5
+  // seconds at most.
+  if (CanSetCoreDumpLimit()) {
+    const SubprocessResult limits =
+        RunSubprocess({"/bin/sh", "-c",
+                       "i=0; while [ $i -lt 100 ]; do "
+                       "l=$(grep 'Max core file size' /proc/self/limits); "
+                       "set -- $l; [ \"$5\" = 1 ] && break; "
+                       "i=$((i + 1)); sleep 0.05; done; echo \"$l\""},
+                      10'000);
+    unsigned long long soft = 0;
+    const bool parsed = sscanf(limits.stdout_data.c_str(),
+                               "Max core file size %llu", &soft) == 1;
+    checker->Check("subprocess: a child has the soft core dump limit 1",
+                   limits.Succeeded() && parsed && soft == kNoCoreDumpLimit,
+                   limits.stdout_data);
+  }
 }
 
 // Tests the compact donor window, the limits of Fuse and Combine and the
@@ -7795,6 +7852,7 @@ int RunSelftest(const Flags& flags) {
                   result.execution.outcome == Outcome::kFailed,
                   Describe(result.execution));
   }
+  RunCoreDumpLimitTargetCheck(&checker, runner.get());
   RunSalvageTargetCheck(&checker, runner.get());
   RunOnDemandPreludeTargetCheck(&checker, runner.get());
 

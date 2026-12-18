@@ -20,6 +20,7 @@
 #include <mutex>
 
 #include "experimental/redline/base/log.h"
+#include "experimental/redline/base/subprocess.h"
 #include "experimental/redline/base/time_util.h"
 
 namespace redline {
@@ -403,10 +404,7 @@ bool ReprlChild::SpawnProcess(std::string* error, bool* flag_failure) {
   // No core dumps from the target: with crashes being the point of the
   // exercise they would fill the disk. Doing this from the parent keeps
   // core dumps enabled for redline itself.
-  struct rlimit no_core = {0, 0};
-  if (prlimit(pid_, RLIMIT_CORE, &no_core, nullptr) != 0) {
-    REDLINE_WARN(kLog, "prlimit(RLIMIT_CORE) failed: %s", strerror(errno));
-  }
+  DisableCoreDumps(pid_);
 
   // HELO handshake.
   uint64_t startup_deadline = MonotonicNowUs() + options_.startup_timeout_us;
@@ -453,11 +451,19 @@ bool ReprlChild::SpawnProcess(std::string* error, bool* flag_failure) {
 
   // Detect targets that re-enable core dumps themselves.
   struct rlimit core_limit = {0, 0};
-  if (prlimit(pid_, RLIMIT_CORE, nullptr, &core_limit) == 0 &&
-      (core_limit.rlim_cur != 0 || core_limit.rlim_max != 0)) {
-    Kill();
-    *error = "Target raised RLIMIT_CORE; refusing to fuzz it";
-    return false;
+  if (prlimit(pid_, RLIMIT_CORE, nullptr, &core_limit) == 0) {
+    // DisableCoreDumps keeps the hard limit, and the kernel reads only the
+    // soft limit.
+    if (core_limit.rlim_cur > kNoCoreDumpLimit) {
+      Kill();
+      *error = "Target raised RLIMIT_CORE; refusing to fuzz it";
+      return false;
+    }
+    if (core_limit.rlim_cur != kNoCoreDumpLimit) {
+      // The target set its own limit of 0 at its start, for example an old
+      // sanitizer runtime. Set the limit again.
+      DisableCoreDumps(pid_);
+    }
   }
   return true;
 }

@@ -74,6 +74,12 @@ If you do not have remote build execution, remove `use_remoteexec=true` from the
 REPRL (read, eval, print, reset loop) keeps one d8 process alive.
 Redline sends a program, d8 runs it and reports the result, and then d8 waits for the next program.
 
+Redline sets the soft core dump limit (`RLIMIT_CORE`) of each d8 to 1 byte.
+Then a d8 that crashes ends at once, also if `/proc/sys/kernel/core_pattern` is a pipe to a core dump handler.
+For each such crash, the kernel writes the line `RLIMIT_CORE is set to 1, aborting core` to its log.
+Do not start Redline with a hard core limit of 0, for example after `ulimit -c 0`.
+Redline then cannot set the limit, and it writes a warning.
+
 ### 1.1 Use a Fuzzilli d8
 
 Redline also runs a d8 that has `v8_fuzzilli=true` instead of `v8_redline=true`.
