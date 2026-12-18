@@ -73,8 +73,7 @@ class V8_EXPORT_PRIVATE RegExpMacroAssemblerARM64
                             Label* on_match1, Label* on_match2,
                             Label* on_failure) override;
   bool SkipUntilOneOfMaskedUseSimd(int advance_by);
-  bool SkipUntilOneOfMasked3UseSimd(
-      const SkipUntilOneOfMasked3Args& args) override;
+  bool SkipUntilOneOfMasked3UseSimd(int advance_by) override;
   void SkipUntilOneOfMasked3(const SkipUntilOneOfMasked3Args& args) override;
   bool SkipUntilCharOrCharUseSimd(int advance_by) override;
   void SkipUntilCharOrCharSimd(int cp_offset, int advance_by, unsigned char1,

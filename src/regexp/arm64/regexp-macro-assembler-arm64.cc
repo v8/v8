@@ -1214,14 +1214,15 @@ bool RegExpMacroAssemblerARM64::SkipUntilOneOfMaskedUseSimd(int advance_by) {
   return v8_flags.regexp_simd && advance_by * char_size() == 1;
 }
 
-bool RegExpMacroAssemblerARM64::SkipUntilOneOfMasked3UseSimd(
-    const SkipUntilOneOfMasked3Args& args) {
-  return v8_flags.regexp_simd && char_size() == 1;
+bool RegExpMacroAssemblerARM64::SkipUntilOneOfMasked3UseSimd(int advance_by) {
+  // SIMD scans every byte at stride 1; a multi-position Boyer-Moore union table
+  // (advance_by > 1) only inflates false positives without increasing stride.
+  return v8_flags.regexp_simd && char_size() == 1 && advance_by == 1;
 }
 
 void RegExpMacroAssemblerARM64::SkipUntilOneOfMasked3(
     const SkipUntilOneOfMasked3Args& args) {
-  if (!SkipUntilOneOfMasked3UseSimd(args)) {
+  if (!SkipUntilOneOfMasked3UseSimd(args.bc0_advance_by)) {
     RegExpMacroAssembler::SkipUntilOneOfMasked3(args);
     return;
   }

@@ -205,10 +205,7 @@ class RegExpMacroAssembler {
     unsigned bc7_mask;
     Label* fallthrough_jump_target;
   };
-  virtual bool SkipUntilOneOfMasked3UseSimd(
-      const SkipUntilOneOfMasked3Args& args) {
-    return false;
-  }
+  virtual bool SkipUntilOneOfMasked3UseSimd(int advance_by) { return false; }
   virtual void SkipUntilOneOfMasked3(const SkipUntilOneOfMasked3Args& args);
 
   // Dispatches on bits [shift, shift + log2(table_size)) of the current

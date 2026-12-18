@@ -4042,26 +4042,74 @@ bool BoyerMooreLookahead::EmitSkipInstructions(RegExpMacroAssembler* masm) {
   return true;
 }
 
+// Pick the single lookahead position with the lowest estimated match frequency
+// in the sample subject (at most kMaxChars distinct characters and summed
+// frequency below kSize / 2). Used for stride-1 SIMD scans where widening into
+// a multi-position union would only add false positives without increasing the
+// skip distance. Returns false if no position is selective enough or if any
+// position cannot match (letting EmitSkipInstructions emit Backtrack()).
+bool BoyerMooreLookahead::FindBestSinglePosition(int* pos) {
+  static constexpr int kSize = RegExpMacroAssembler::kTableSize;
+  // The largest class size FindWorthwhileInterval accepts.
+  static constexpr int kMaxChars = 16;
+  int best_pos = -1;
+  int best_frequency = kSize / 2;
+  for (int i = 0; i < length_; i++) {
+    int count = Count(i);
+    if (count == 0) {
+      // No character can match at this position; let EmitSkipInstructions emit
+      // Backtrack().
+      return false;
+    }
+    if (count > kMaxChars) continue;
+
+    BoyerMoorePositionInfo::Bitset bitset = bitmaps_->at(i)->raw_bitset();
+    int frequency = 0;
+    int j;
+    while ((j = BitsetFirstSetBit(bitset)) != -1) {
+      DCHECK(bitset[j]);  // Sanity check.
+      frequency += compiler_->frequency_collator()->Frequency(j) + 1;
+      bitset.reset(j);
+    }
+    if (frequency < best_frequency) {
+      best_frequency = frequency;
+      best_pos = i;
+    }
+  }
+  if (best_pos == -1) return false;
+  *pos = best_pos;
+  return true;
+}
+
 bool BoyerMooreLookahead::BuildSkipTable(RegExpMacroAssembler* masm,
                                          int* offset, int* advance_by,
                                          Handle<ByteArray>* table,
                                          Handle<ByteArray>* nibble_table) {
   const int kSize = RegExpMacroAssembler::kTableSize;
   const int kBitsPerByte = 8;
+  const bool use_simd = masm->SkipUntilOneOfMasked3UseSimd(1);
+
   int min_lookahead = 0;
   int max_lookahead = 0;
-  if (!FindWorthwhileInterval(&min_lookahead, &max_lookahead)) return false;
+  if (use_simd) {
+    // SIMD scans every byte at stride 1, so taking a multi-position Boyer-Moore
+    // union strictly increases false positives without increasing stride. Pick
+    // the single most selective lookahead position instead.
+    if (!FindBestSinglePosition(&min_lookahead)) return false;
+    max_lookahead = min_lookahead;
+  } else {
+    if (!FindWorthwhileInterval(&min_lookahead, &max_lookahead)) return false;
+  }
 
   Factory* factory = masm->isolate()->factory();
   Handle<ByteArray> boolean_skip_table =
       factory->NewByteArray(kSize, AllocationType::kOld);
-  // Always build the SIMD nibble table: the SkipUntilOneOfMasked3 lowering that
-  // consumes this table embeds it unconditionally, so (unlike the standalone
-  // SkipUntilBitInTable path) we cannot gate it on SkipUntilBitInTableUseSimd.
-  static_assert(kSize == 128);
-  Handle<ByteArray> nibbles =
-      factory->NewByteArray(kSize / kBitsPerByte, AllocationType::kOld);
   const int skip_distance = max_lookahead + 1 - min_lookahead;
+  Handle<ByteArray> nibbles;
+  if (use_simd || masm->SkipUntilBitInTableUseSimd(skip_distance)) {
+    static_assert(kSize == 128);
+    nibbles = factory->NewByteArray(kSize / kBitsPerByte, AllocationType::kOld);
+  }
   GetSkipTable(min_lookahead, max_lookahead, boolean_skip_table, nibbles);
 
   *offset = max_lookahead;

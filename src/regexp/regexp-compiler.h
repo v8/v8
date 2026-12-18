@@ -249,10 +249,12 @@ class BoyerMooreLookahead : public ZoneObject {
   bool EmitSkipInstructions(RegExpMacroAssembler* masm);
 
   // Exposes the BitInTable skip-scan inputs without emitting: picks the most
-  // discriminating lookahead interval and builds the boolean (and SIMD nibble)
-  // table for it. *offset is the lookahead position to test (the SkipUntil*
-  // cp_offset); *advance_by is the per-iteration stride. Returns false if no
-  // worthwhile interval exists. Used by ChoiceNode::EmitOneOfMasked3Search to
+  // discriminating single lookahead position when |masm| will lower
+  // SkipUntilOneOfMasked3 with stride-1 SIMD, or the best Boyer-Moore interval
+  // otherwise, and builds the boolean (and SIMD nibble when needed) table for
+  // it. *offset is the lookahead position to test (the SkipUntil* cp_offset);
+  // *advance_by is the per-iteration stride. Returns false if no worthwhile
+  // position/interval exists. Used by ChoiceNode::EmitOneOfMasked3Search to
   // build the leading scan of a fused SkipUntilOneOfMasked3.
   bool BuildSkipTable(RegExpMacroAssembler* masm, int* offset, int* advance_by,
                       Handle<ByteArray>* table,
@@ -286,6 +288,7 @@ class BoyerMooreLookahead : public ZoneObject {
   bool caches_node_info_ = true;
 
   bool FindWorthwhileInterval(int* from, int* to);
+  bool FindBestSinglePosition(int* pos);
   int FindBestInterval(int max_number_of_chars, int old_biggest_points,
                        int* from, int* to);
 };
