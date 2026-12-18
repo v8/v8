@@ -140,7 +140,10 @@ class PropagateTruncationProcessor {
       UnsetCanTruncateToInt32ForDeoptInfo(node->lazy_deopt_info());
     }
 
-    if (IsInt32BitwiseBinaryOperationNode(node->opcode())) {
+    // These operations only observe the low 32 bits of their Int32 inputs.
+    if constexpr (IsInt32BitwiseBinaryOperationNode(Node::opcode_of<NodeT>) ||
+                  Node::opcode_of<NodeT> == Opcode::kInt32BitwiseNot ||
+                  Node::opcode_of<NodeT> == Opcode::kInt32CountLeadingZeros) {
       return ProcessResult::kContinue;
     }
 
@@ -189,6 +192,10 @@ class PropagateTruncationProcessor {
     }
     if constexpr (NodeT::kProperties.can_lazy_deopt()) {
       UnsetCanTruncateToInt32ForDeoptInfo(node->lazy_deopt_info());
+    }
+    // Fused from Int32BitwiseAnd(x, mask); only tests the low 32 bits.
+    if constexpr (std::is_same_v<NodeT, BranchIfInt32BitwiseAndNonZero>) {
+      return ProcessResult::kContinue;
     }
     UnsetCanTruncateToInt32Inputs(node);
     return ProcessResult::kContinue;

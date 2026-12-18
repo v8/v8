@@ -807,6 +807,8 @@ constexpr bool IsTruncatableInt32WithOverflow(Opcode opcode) {
 constexpr bool CanTriggerTruncationPass(Opcode opcode) {
   if (IsInt32BitwiseBinaryOperationNode(opcode)) return true;
   switch (opcode) {
+    case Opcode::kInt32BitwiseNot:
+    case Opcode::kInt32CountLeadingZeros:
     case Opcode::kTruncateFloat64ToInt32:
     case Opcode::kTruncateHoleyFloat64ToInt32:
     case Opcode::kCheckedFloat64ToInt32:
