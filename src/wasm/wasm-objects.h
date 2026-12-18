@@ -1293,9 +1293,6 @@ class WasmCapiFunction : public JSFunction {
       DirectHandle<CppGCManagedBase> embedder_data,
       const wasm::CanonicalSig* sig);
 
-  // TODO(clemensb): Remove this accessor.
-  const wasm::CanonicalSig* sig() const;
-
   // Checks whether the given {sig} has the same parameter types as the
   // serialized signature stored within this C-API function object.
   bool MatchesSignature(

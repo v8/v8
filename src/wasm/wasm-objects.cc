@@ -2235,10 +2235,6 @@ bool WasmTagObject::MatchesSignature(wasm::CanonicalTypeIndex expected_index) {
              this->canonical_type_index())} == expected_index;
 }
 
-const wasm::CanonicalSig* WasmCapiFunction::sig() const {
-  return shared()->wasm_capi_function_data()->internal()->sig();
-}
-
 #ifdef DEBUG
 WasmCodePointer WasmDispatchTableData::WrapperCodePointerForDebugging(
     int index) {

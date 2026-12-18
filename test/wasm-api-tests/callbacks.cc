@@ -91,6 +91,8 @@ TEST_F(WasmCapiCallbacksTest, GC) {
   own<Func> stage4 = Func::make(store(), cpp_i_i_sig(), Stage4_GC, isolate);
   EXPECT_EQ(cpp_i_i_sig()->params().size(), stage4->type()->params().size());
   EXPECT_EQ(cpp_i_i_sig()->results().size(), stage4->type()->results().size());
+  EXPECT_EQ(cpp_i_i_sig()->params().size(), stage4->param_arity());
+  EXPECT_EQ(cpp_i_i_sig()->results().size(), stage4->result_arity());
   vec<Extern*> imports = vec<Extern*>::make(stage2(), stage4.get());
   Instantiate(imports);
   vec<Val> args = vec<Val>::make(Val::i32(42));

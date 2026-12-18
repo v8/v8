@@ -43,7 +43,6 @@
 #include "src/objects/managed-inl.h"
 #include "src/wasm/leb-helper.h"
 #include "src/wasm/module-instantiate.h"
-#include "src/wasm/signature-hashing.h"
 #include "src/wasm/wasm-arguments.h"
 #include "src/wasm/wasm-constants.h"
 #include "src/wasm/wasm-engine.h"
@@ -178,7 +177,8 @@ Name GetNameFromWireBytes(const i::wasm::WireBytesRef& ref,
   return name;
 }
 
-own<FuncType> FunctionSigToFuncType(const i::wasm::FunctionSig* sig) {
+template <typename T>
+own<FuncType> FunctionSigToFuncType(const i::Signature<T>* sig) {
   size_t param_count = sig->parameter_count();
   ownvec<ValType> params = ownvec<ValType>::make_uninitialized(param_count);
   for (size_t i = 0; i < param_count; i++) {
@@ -1538,65 +1538,22 @@ struct FuncData {
 
 namespace {
 
-class SignatureHelper : public i::AllStatic {
- public:
-  static const i::wasm::CanonicalTypeIndex Canonicalize(FuncType* type) {
-    std::vector<i::wasm::ValueType> types;
-    types.reserve(type->results().size() + type->params().size());
+i::wasm::CanonicalTypeIndex CanonicalizeSignature(const FuncType* type) {
+  std::vector<i::wasm::ValueType> types;
+  types.reserve(type->results().size() + type->params().size());
 
-    // TODO(jkummerow): Consider making vec<> range-based for-iterable.
-    for (size_t i = 0; i < type->results().size(); i++) {
-      types.push_back(WasmValKindToV8(type->results()[i]->kind()));
-    }
-    for (size_t i = 0; i < type->params().size(); i++) {
-      types.push_back(WasmValKindToV8(type->params()[i]->kind()));
-    }
-
-    i::wasm::FunctionSig non_canonical_sig{type->results().size(),
-                                           type->params().size(), types.data()};
-    return i::wasm::GetTypeCanonicalizer()->AddRecursiveGroup(
-        &non_canonical_sig);
+  // TODO(jkummerow): Consider making vec<> range-based for-iterable.
+  for (size_t i = 0; i < type->results().size(); i++) {
+    types.push_back(WasmValKindToV8(type->results()[i]->kind()));
+  }
+  for (size_t i = 0; i < type->params().size(); i++) {
+    types.push_back(WasmValKindToV8(type->params()[i]->kind()));
   }
 
-  static own<FuncType> FromV8Sig(const i::wasm::CanonicalSig* sig) {
-    int result_arity = static_cast<int>(sig->return_count());
-    int param_arity = static_cast<int>(sig->parameter_count());
-    ownvec<ValType> results = ownvec<ValType>::make_uninitialized(result_arity);
-    ownvec<ValType> params = ownvec<ValType>::make_uninitialized(param_arity);
-
-    for (int i = 0; i < result_arity; ++i) {
-      results[i] = ValType::make(V8ValueTypeToWasm(sig->GetReturn(i)));
-    }
-    for (int i = 0; i < param_arity; ++i) {
-      params[i] = ValType::make(V8ValueTypeToWasm(sig->GetParam(i)));
-    }
-    return FuncType::make(std::move(params), std::move(results));
-  }
-
-  static const i::wasm::CanonicalSig* GetSig(
-      i::DirectHandle<i::JSFunction> function) {
-    return i::Cast<i::WasmCapiFunction>(*function)->sig();
-  }
-
-#if V8_ENABLE_SANDBOX
-  // Wraps {FuncType} so it has the same interface as {v8::internal::Signature}.
-  struct FuncTypeAdapter {
-    const FuncType* type = nullptr;
-    size_t parameter_count() const { return type->params().size(); }
-    size_t return_count() const { return type->results().size(); }
-    i::wasm::ValueType GetParam(size_t i) const {
-      return WasmValKindToV8(type->params()[i]->kind());
-    }
-    i::wasm::ValueType GetReturn(size_t i) const {
-      return WasmValKindToV8(type->results()[i]->kind());
-    }
-  };
-  static uint64_t Hash(FuncType* type) {
-    FuncTypeAdapter adapter{type};
-    return i::wasm::SignatureHasher::Hash(&adapter);
-  }
-#endif
-};
+  i::wasm::FunctionSig non_canonical_sig{type->results().size(),
+                                         type->params().size(), types.data()};
+  return i::wasm::GetTypeCanonicalizer()->AddRecursiveGroup(&non_canonical_sig);
+}
 
 auto make_func(Store* store_abs, std::shared_ptr<FuncData> data) -> own<Func> {
   auto store = impl(store_abs);
@@ -1607,7 +1564,7 @@ auto make_func(Store* store_abs, std::shared_ptr<FuncData> data) -> own<Func> {
   i::DirectHandle<i::CppGCManaged<FuncData>> embedder_data =
       i::CppGCManaged<FuncData>::Create(isolate, sizeof(FuncData), data);
   i::wasm::CanonicalTypeIndex sig_index =
-      SignatureHelper::Canonicalize(data->type.get());
+      CanonicalizeSignature(data->type.get());
   const i::wasm::CanonicalSig* sig =
       i::wasm::GetTypeCanonicalizer()->LookupFunctionSignature(sig_index);
   i::DirectHandle<i::WasmCapiFunction> function = i::WasmCapiFunction::New(
@@ -1615,6 +1572,15 @@ auto make_func(Store* store_abs, std::shared_ptr<FuncData> data) -> own<Func> {
       embedder_data, sig);
   auto func = implement<Func>::type::make(store, function);
   return func;
+}
+
+const i::wasm::CanonicalSig* GetFuncSig(const Func* func) {
+  i::Isolate* isolate = impl(func)->isolate();
+  v8::Isolate::Scope isolate_scope(reinterpret_cast<v8::Isolate*>(isolate));
+  PtrComprCageAccessScope ptr_compr_cage_access_scope(isolate);
+  i::DirectHandle<i::JSFunction> v8_func = impl(func)->v8_object();
+  DCHECK(i::WasmExternalFunction::IsWasmExternalFunction(*v8_func));
+  return v8_func->shared()->wasm_function_data()->internal()->sig();
 }
 
 }  // namespace
@@ -1638,50 +1604,15 @@ WASM_EXPORT auto Func::make(Store* store, const FuncType* type,
 }
 
 WASM_EXPORT auto Func::type() const -> own<FuncType> {
-  i::Isolate* isolate = impl(this)->isolate();
-  v8::Isolate::Scope isolate_scope(reinterpret_cast<v8::Isolate*>(isolate));
-  PtrComprCageAccessScope ptr_compr_cage_access_scope(isolate);
-  i::DirectHandle<i::JSFunction> func = impl(this)->v8_object();
-  if (i::WasmCapiFunction::IsWasmCapiFunction(*func)) {
-    return SignatureHelper::FromV8Sig(SignatureHelper::GetSig(func));
-  }
-  DCHECK(i::WasmExportedFunction::IsWasmExportedFunction(*func));
-  auto function = i::Cast<i::WasmExportedFunction>(func);
-  auto data = function->shared()->wasm_exported_function_data();
-  return FunctionSigToFuncType(
-      data->instance_data()->module()->functions[data->function_index()].sig);
+  return FunctionSigToFuncType(GetFuncSig(this));
 }
 
 WASM_EXPORT auto Func::param_arity() const -> size_t {
-  i::Isolate* isolate = impl(this)->isolate();
-  v8::Isolate::Scope isolate_scope(reinterpret_cast<v8::Isolate*>(isolate));
-  PtrComprCageAccessScope ptr_compr_cage_access_scope(isolate);
-  i::DirectHandle<i::JSFunction> func = impl(this)->v8_object();
-  if (i::WasmCapiFunction::IsWasmCapiFunction(*func)) {
-    return SignatureHelper::GetSig(func)->parameter_count();
-  }
-  DCHECK(i::WasmExportedFunction::IsWasmExportedFunction(*func));
-  auto function = i::Cast<i::WasmExportedFunction>(func);
-  auto data = function->shared()->wasm_exported_function_data();
-  const i::wasm::FunctionSig* sig =
-      data->instance_data()->module()->functions[data->function_index()].sig;
-  return sig->parameter_count();
+  return GetFuncSig(this)->parameter_count();
 }
 
 WASM_EXPORT auto Func::result_arity() const -> size_t {
-  i::Isolate* isolate = impl(this)->isolate();
-  v8::Isolate::Scope isolate_scope(reinterpret_cast<v8::Isolate*>(isolate));
-  PtrComprCageAccessScope ptr_compr_cage_access_scope(isolate);
-  i::DirectHandle<i::JSFunction> func = impl(this)->v8_object();
-  if (i::WasmCapiFunction::IsWasmCapiFunction(*func)) {
-    return SignatureHelper::GetSig(func)->return_count();
-  }
-  DCHECK(i::WasmExportedFunction::IsWasmExportedFunction(*func));
-  auto function = i::Cast<i::WasmExportedFunction>(func);
-  auto data = function->shared()->wasm_exported_function_data();
-  const i::wasm::FunctionSig* sig =
-      data->instance_data()->module()->functions[data->function_index()].sig;
-  return sig->return_count();
+  return GetFuncSig(this)->return_count();
 }
 
 namespace {
@@ -1879,15 +1810,7 @@ WASM_EXPORT auto Func::call(const vec<Val>& args, vec<Val>& results) const
 
   i::DirectHandle<i::WasmExportedFunctionData> function_data{
       i::SbxCast<i::WasmExportedFunctionData>(raw_function_data), isolate};
-  i::DirectHandle<i::WasmTrustedInstanceData> instance_data{
-      function_data->instance_data(), isolate};
-  int function_index = function_data->function_index();
-  const i::wasm::WasmModule* module = instance_data->module();
-  // Caching {sig} would reduce overhead substantially.
-  const i::wasm::CanonicalSig* sig =
-      i::wasm::GetTypeCanonicalizer()->LookupFunctionSignature(
-          module->canonical_sig_id(
-              module->functions[function_index].sig_index));
+  const i::wasm::CanonicalSig* sig = function_data->internal()->sig();
   PrepareFunctionData(isolate, function_data, sig);
   i::DirectHandle<i::Code> wrapper_code(function_data->c_wrapper_code(isolate),
                                         isolate);
@@ -1896,6 +1819,10 @@ WASM_EXPORT auto Func::call(const vec<Val>& args, vec<Val>& results) const
   i::wasm::CWasmArgumentsPacker packer(function_data->packed_args_size());
   PushArgs(sig, args, &packer, store);
 
+  i::DirectHandle<i::WasmTrustedInstanceData> instance_data{
+      function_data->instance_data(), isolate};
+  int function_index = function_data->function_index();
+  const i::wasm::WasmModule* module = instance_data->module();
   i::DirectHandle<i::Object> object_ref;
   if (function_index < static_cast<int>(module->num_imported_functions)) {
     object_ref = i::direct_handle(

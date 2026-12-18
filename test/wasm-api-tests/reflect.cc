@@ -62,21 +62,24 @@ TEST_F(WasmCapiTest, Reflect) {
     EXPECT_EQ(kind, extern_type->kind());
     if (kind == ::wasm::ExternKind::FUNC) {
       ExpectName(kFuncName, export_types[i]->name());
-      const FuncType* type = extern_type->func();
-      const ownvec<ValType>& params = type->params();
-      EXPECT_EQ(4u, params.size());
-      EXPECT_EQ(::wasm::ValKind::I32, params[0]->kind());
-      EXPECT_EQ(::wasm::ValKind::I64, params[1]->kind());
-      EXPECT_EQ(::wasm::ValKind::F32, params[2]->kind());
-      EXPECT_EQ(::wasm::ValKind::F64, params[3]->kind());
-      const ownvec<ValType>& results = type->results();
-      EXPECT_EQ(2u, results.size());
-      EXPECT_EQ(::wasm::ValKind::I32, results[0]->kind());
-      EXPECT_EQ(::wasm::ValKind::EXTERNREF, results[1]->kind());
+      auto check_func_type = [](const FuncType* type) {
+        const ownvec<ValType>& params = type->params();
+        EXPECT_EQ(4u, params.size());
+        EXPECT_EQ(::wasm::ValKind::I32, params[0]->kind());
+        EXPECT_EQ(::wasm::ValKind::I64, params[1]->kind());
+        EXPECT_EQ(::wasm::ValKind::F32, params[2]->kind());
+        EXPECT_EQ(::wasm::ValKind::F64, params[3]->kind());
+        const ownvec<ValType>& results = type->results();
+        EXPECT_EQ(2u, results.size());
+        EXPECT_EQ(::wasm::ValKind::I32, results[0]->kind());
+        EXPECT_EQ(::wasm::ValKind::EXTERNREF, results[1]->kind());
+      };
+      check_func_type(extern_type->func());
 
       const Func* func = exports[i]->func();
       EXPECT_EQ(4u, func->param_arity());
       EXPECT_EQ(2u, func->result_arity());
+      check_func_type(func->type().get());
 
     } else if (kind == ::wasm::ExternKind::GLOBAL) {
       ExpectName(kGlobalName, export_types[i]->name());
