@@ -271,6 +271,12 @@ static_assert(V8_DEFAULT_STACK_SIZE_KB * KB +
 #define V8_ENABLE_NEAR_CODE_RANGE_BOOL false
 #endif
 
+#ifdef V8_ENABLE_BUILTINS_RESHUFFLING
+#define V8_ENABLE_BUILTINS_RESHUFFLING_BOOL true
+#else
+#define V8_ENABLE_BUILTINS_RESHUFFLING_BOOL false
+#endif
+
 // This constant is used for detecting whether the machine has >= 4GB of
 // physical memory by checking the max old space size.
 const size_t kShortBuiltinCallsOldSpaceSizeThreshold = size_t{2} * GB;

@@ -5,6 +5,8 @@
 #ifndef V8_HEAP_CODE_RANGE_H_
 #define V8_HEAP_CODE_RANGE_H_
 
+#include <atomic>
+#include <memory>
 #include <unordered_map>
 #include <vector>
 
@@ -130,8 +132,16 @@ class V8_EXPORT_PRIVATE CodeRange final : public VirtualMemoryCage {
     // For the second, this racing with an Isolate calling RemapEmbeddedBuiltins
     // may result in an already running Isolate that did not have short builtins
     // enabled (due to max old generation size) to switch over to using remapped
-    // builtins, which is also not a correctness issue as the remapped builtins
-    // are byte-equivalent.
+    // builtins, which is also not a correctness issue: the remapped builtins
+    // are semantically equivalent (byte-equivalent when unshuffled, or
+    // reordered with patched builtin-to-builtin call targets when reshuffled).
+    // When reshuffled, RemapEmbeddedBuiltins release-stores
+    // embedded_blob_data_copy_ (containing the matching layout and lookup
+    // tables) before release-storing embedded_blob_code_copy_. Readers that
+    // acquire-load a non-null embedded_blob_code_copy() (e.g.,
+    // EmbeddedData::FromBlob(CodeRange*)) are therefore guaranteed to see the
+    // matching embedded_blob_data_copy() (or nullptr when unshuffled, falling
+    // back to Isolate::CurrentEmbeddedBlobData()).
     //
     // Both these scenarios should be rare. The initial Isolate is usually
     // created by itself, i.e. without contention. Additionally, the first
@@ -139,6 +149,14 @@ class V8_EXPORT_PRIVATE CodeRange final : public VirtualMemoryCage {
     // subsequent Isolates in the same process.
     return embedded_blob_code_copy_.load(std::memory_order_acquire);
   }
+
+#ifdef V8_ENABLE_BUILTINS_RESHUFFLING
+  const uint8_t* embedded_blob_data_copy() const {
+    return embedded_blob_data_copy_.load(std::memory_order_acquire);
+  }
+#else
+  const uint8_t* embedded_blob_data_copy() const { return nullptr; }
+#endif
 
   // Initialize the address space reservation for the code range. The immutable
   // flag specifies if the reservation will live until the end of the process
@@ -157,7 +175,7 @@ class V8_EXPORT_PRIVATE CodeRange final : public VirtualMemoryCage {
   // The builtins code region will be freed with the code range at tear down.
   //
   // When ENABLE_SLOW_DCHECKS is on, the contents of the embedded_blob_code are
-  // compared against the already copied version.
+  // compared against the already copied version (unless reshuffled).
   uint8_t* RemapEmbeddedBuiltins(Isolate* isolate,
                                  const uint8_t* embedded_blob_code,
                                  size_t embedded_blob_code_size);
@@ -169,6 +187,12 @@ class V8_EXPORT_PRIVATE CodeRange final : public VirtualMemoryCage {
   // Used when short builtin calls are enabled, where embedded builtins are
   // copied into the CodeRange so calls can be nearer.
   std::atomic<uint8_t*> embedded_blob_code_copy_{nullptr};
+#ifdef V8_ENABLE_BUILTINS_RESHUFFLING
+  // Non-null when remapped builtins are reshuffled and require a matching
+  // LayoutDescription / BuiltinLookupEntry data copy.
+  std::atomic<const uint8_t*> embedded_blob_data_copy_{nullptr};
+  std::unique_ptr<uint8_t[]> owned_embedded_blob_data_copy_;
+#endif  // V8_ENABLE_BUILTINS_RESHUFFLING
 
   // When sharing a CodeRange among Isolates, calls to RemapEmbeddedBuiltins may
   // race during Isolate::Init.

@@ -606,6 +606,52 @@ selects.config_setting_group(
     ],
 )
 
+# Enable support for randomly reshuffling remapped builtins in the code range.
+v8_string(
+    name = "v8_enable_builtins_reshuffling",
+    default = "none",
+)
+
+config_setting(
+    name = "v8_enable_builtins_reshuffling_is_none",
+    flag_values = {
+        ":v8_enable_builtins_reshuffling": "none",
+    },
+)
+
+config_setting(
+    name = "v8_enable_builtins_reshuffling_is_true",
+    flag_values = {
+        ":v8_enable_builtins_reshuffling": "True",
+    },
+)
+
+selects.config_setting_group(
+    name = "v8_default_builtins_reshuffling",
+    match_all = [
+        ":v8_enable_builtins_reshuffling_is_none",
+        ":is_v8_enable_short_builtin_calls",
+        ":is_not_v8_jitless",
+        "@v8//bazel/config:v8_target_is_not_android",
+    ],
+)
+
+selects.config_setting_group(
+    name = "v8_explicit_builtins_reshuffling",
+    match_all = [
+        ":v8_enable_builtins_reshuffling_is_true",
+        ":is_v8_enable_short_builtin_calls",
+    ],
+)
+
+selects.config_setting_group(
+    name = "enable_builtins_reshuffling",
+    match_any = [
+        ":v8_explicit_builtins_reshuffling",
+        ":v8_default_builtins_reshuffling",
+    ],
+)
+
 # Enable -rdynamic.
 selects.config_setting_group(
     name = "should_add_rdynamic",
@@ -790,6 +836,11 @@ v8_config(
     }) + select({
         ":is_v8_enable_short_builtin_calls": [
             "V8_SHORT_BUILTIN_CALLS",
+        ],
+        "//conditions:default": [],
+    }) + select({
+        ":enable_builtins_reshuffling": [
+            "V8_ENABLE_BUILTINS_RESHUFFLING",
         ],
         "//conditions:default": [],
     }) + select({

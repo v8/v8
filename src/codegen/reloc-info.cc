@@ -200,6 +200,14 @@ RelocIterator::RelocIterator(EmbeddedData* embedded_data, Tagged<Code> code,
                     code->constant_pool(), code->relocation_end(),
                     code->relocation_start(), mode_mask) {}
 
+#ifdef V8_ENABLE_BUILTINS_RESHUFFLING
+RelocIterator::RelocIterator(const EmbeddedData* embedded_data, Builtin builtin,
+                             int mode_mask)
+    : RelocIterator(embedded_data->InstructionStartOf(builtin), kNullAddress,
+                    embedded_data->RelocInfoEndOf(builtin),
+                    embedded_data->RelocInfoStartOf(builtin), mode_mask) {}
+#endif  // V8_ENABLE_BUILTINS_RESHUFFLING
+
 RelocIterator::RelocIterator(base::Vector<uint8_t> instructions,
                              base::Vector<const uint8_t> reloc_info,
                              Address const_pool, int mode_mask)

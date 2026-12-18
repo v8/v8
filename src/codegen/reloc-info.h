@@ -598,6 +598,10 @@ class V8_EXPORT_PRIVATE RelocIterator : public RelocIteratorBase<RelocInfo> {
   // For FinalizeEmbeddedCodeTargets when creating embedded builtins.
   explicit RelocIterator(EmbeddedData* embedded_data, Tagged<Code> code,
                          int mode_mask);
+#ifdef V8_ENABLE_BUILTINS_RESHUFFLING
+  explicit RelocIterator(const EmbeddedData* embedded_data, Builtin builtin,
+                         int mode_mask);
+#endif  // V8_ENABLE_BUILTINS_RESHUFFLING
 
   RelocIterator(RelocIterator&&) V8_NOEXCEPT = default;
   RelocIterator(const RelocIterator&) = delete;

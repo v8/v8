@@ -42,6 +42,31 @@ Address EmbeddedData::MetadataStartOf(Builtin builtin) const {
   return reinterpret_cast<Address>(result);
 }
 
+#ifdef V8_ENABLE_BUILTINS_RESHUFFLING
+const uint8_t* EmbeddedData::RelocInfoStartOf(Builtin builtin) const {
+  DCHECK(Builtins::IsBuiltinId(builtin));
+  const struct LayoutDescription& desc = LayoutDescription(builtin);
+  const uint8_t* result = RawMetadata() + desc.reloc_offset;
+  DCHECK_LE(RawMetadataOffset() + desc.reloc_offset + desc.reloc_length,
+            data_size_);
+  return result;
+}
+
+const uint8_t* EmbeddedData::RelocInfoEndOf(Builtin builtin) const {
+  DCHECK(Builtins::IsBuiltinId(builtin));
+  const struct LayoutDescription& desc = LayoutDescription(builtin);
+  const uint8_t* result = RawMetadata() + desc.reloc_offset + desc.reloc_length;
+  DCHECK_LE(RawMetadataOffset() + desc.reloc_offset + desc.reloc_length,
+            data_size_);
+  return result;
+}
+
+uint32_t EmbeddedData::RelocInfoSizeOf(Builtin builtin) const {
+  DCHECK(Builtins::IsBuiltinId(builtin));
+  const struct LayoutDescription& desc = LayoutDescription(builtin);
+  return desc.reloc_length;
+}
+#endif  // V8_ENABLE_BUILTINS_RESHUFFLING
 uint32_t EmbeddedData::PaddedInstructionSizeOf(Builtin builtin) const {
   uint32_t size = InstructionSizeOf(builtin);
   CHECK_NE(size, 0);

@@ -306,6 +306,10 @@ declare_args() {
   # Sets -DV8_SHORT_BUILTIN_CALLS
   v8_enable_short_builtin_calls = ""
 
+  # Enable support for randomly reshuffling remapped builtins in the code range.
+  # Sets -DV8_ENABLE_BUILTINS_RESHUFFLING
+  v8_enable_builtins_reshuffling = ""
+
   # Enable support for external code range relative to the pointer compression
   # cage.
   # Sets -DV8_EXTERNAL_CODE_SPACE
@@ -792,6 +796,18 @@ if (v8_enable_short_builtin_calls &&
   # guaranteed to be close enough to embedded builtins.
   v8_enable_short_builtin_calls = false
 }
+
+if (v8_enable_builtins_reshuffling == "") {
+  # Builtins reshuffling cannot be used on jitless configurations (where we
+  # might not be able to allocate executable memory) and is disabled by default
+  # on Android and iOS, where we are not currently planning to run these
+  # experiments.
+  v8_enable_builtins_reshuffling =
+      v8_enable_short_builtin_calls && !v8_jitless && target_os != "android" &&
+      target_os != "ios"
+}
+assert(!v8_enable_builtins_reshuffling || v8_enable_short_builtin_calls,
+       "Builtins reshuffling requires short builtin calls")
 
 if (v8_enable_sandbox == "") {
   # TODO(saelo, v8:11880) remove dependency on v8_enable_external_code_space
@@ -1608,6 +1624,9 @@ config("features") {
   }
   if (v8_enable_short_builtin_calls) {
     defines += [ "V8_SHORT_BUILTIN_CALLS" ]
+  }
+  if (v8_enable_builtins_reshuffling) {
+    defines += [ "V8_ENABLE_BUILTINS_RESHUFFLING" ]
   }
   if (v8_enable_external_code_space) {
     defines += [ "V8_EXTERNAL_CODE_SPACE" ]

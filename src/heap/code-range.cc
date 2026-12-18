@@ -7,16 +7,21 @@
 #include <algorithm>
 #include <atomic>
 #include <limits>
+#include <memory>
+#include <optional>
 #include <utility>
 
 #include "src/base/bits.h"
 #include "src/base/lazy-instance.h"
 #include "src/base/once.h"
+#include "src/base/utils/random-number-generator.h"
 #include "src/codegen/constants-arch.h"
+#include "src/codegen/flush-instruction-cache.h"
 #include "src/common/code-memory-access-inl.h"
 #include "src/common/globals.h"
 #include "src/flags/flags.h"
 #include "src/heap/heap-inl.h"
+#include "src/snapshot/embedded/embedded-data.h"
 #include "src/utils/allocation.h"
 #if defined(V8_OS_WIN64)
 #include "src/diagnostics/unwinding-info-win64.h"
@@ -486,6 +491,11 @@ void CodeRange::Free() {
   // DCHECK(!immutable_);
 
   if (IsReserved()) {
+    embedded_blob_code_copy_.store(nullptr, std::memory_order_release);
+#ifdef V8_ENABLE_BUILTINS_RESHUFFLING
+    embedded_blob_data_copy_.store(nullptr, std::memory_order_release);
+    owned_embedded_blob_data_copy_.reset();
+#endif  // V8_ENABLE_BUILTINS_RESHUFFLING
 #if defined(V8_OS_WIN64)
     if (win64_unwindinfo::CanRegisterUnwindInfoForNonABICompliantCodeRange()) {
       win64_unwindinfo::UnregisterNonABICompliantCodeRange(
@@ -524,13 +534,17 @@ uint8_t* CodeRange::RemapEmbeddedBuiltins(Isolate* isolate,
   CHECK_NE(code_region.begin(), kNullAddress);
   CHECK(!code_region.is_empty());
 
+  const bool should_reshuffle =
+      V8_ENABLE_BUILTINS_RESHUFFLING_BOOL && v8_flags.random_reshuffle_builtins;
+
   uint8_t* embedded_blob_code_copy =
       embedded_blob_code_copy_.load(std::memory_order_acquire);
   if (embedded_blob_code_copy) {
     DCHECK(
         code_region.contains(reinterpret_cast<Address>(embedded_blob_code_copy),
                              embedded_blob_code_size));
-    SLOW_DCHECK(memcmp(embedded_blob_code, embedded_blob_code_copy,
+    SLOW_DCHECK(embedded_blob_data_copy() != nullptr ||
+                memcmp(embedded_blob_code, embedded_blob_code_copy,
                        embedded_blob_code_size) == 0);
     return embedded_blob_code_copy;
   }
@@ -597,7 +611,7 @@ uint8_t* CodeRange::RemapEmbeddedBuiltins(Isolate* isolate,
     // Also skip remapping if the code range is sealed, since remapping onto a
     // sealed mapping is disallowed.
     bool source_is_remappable =
-        !is_sealed() &&
+        !should_reshuffle && !is_sealed() &&
         IsAligned(reinterpret_cast<uintptr_t>(embedded_blob_code),
                   commit_page_size);
 #if defined(V8_OS_LINUX)
@@ -619,6 +633,39 @@ uint8_t* CodeRange::RemapEmbeddedBuiltins(Isolate* isolate,
     }
   }
 
+  const uint8_t* code_to_copy = embedded_blob_code;
+#ifdef V8_ENABLE_BUILTINS_RESHUFFLING
+  std::unique_ptr<uint8_t[]> reshuffled_code;
+  if (should_reshuffle) {
+    EmbeddedData src_blob = EmbeddedData::FromBlob(isolate);
+    DCHECK_EQ(src_blob.code(), embedded_blob_code);
+    DCHECK_EQ(src_blob.code_size(), embedded_blob_code_size);
+    std::optional<base::RandomNumberGenerator> rng;
+    if (v8_flags.random_reshuffle_builtins_seed != 0) {
+      rng.emplace(v8_flags.random_reshuffle_builtins_seed);
+    } else if (v8_flags.random_seed != 0) {
+      rng.emplace(v8_flags.random_seed);
+    } else {
+      rng.emplace();
+    }
+    std::vector<Builtin> reordered_builtins(Builtins::kBuiltinCount);
+    for (int i = 0; i < Builtins::kBuiltinCount; i++) {
+      reordered_builtins[i] = Builtins::FromInt(i);
+    }
+    // Fisher-Yates shuffle: pick uniformly from [0, i] to fill slot i.
+    for (int i = Builtins::kBuiltinCount - 1; i > 0; i--) {
+      int j = rng->NextInt(i + 1);
+      std::swap(reordered_builtins[i], reordered_builtins[j]);
+    }
+    reshuffled_code = std::make_unique<uint8_t[]>(embedded_blob_code_size);
+    owned_embedded_blob_data_copy_ = src_blob.CreateReorderedCopy(
+        reshuffled_code.get(), base::VectorOf(reordered_builtins));
+    embedded_blob_data_copy_.store(owned_embedded_blob_data_copy_.get(),
+                                   std::memory_order_release);
+    code_to_copy = reshuffled_code.get();
+  }
+#endif  // V8_ENABLE_BUILTINS_RESHUFFLING
+
   if (V8_HEAP_USE_PTHREAD_JIT_WRITE_PROTECT ||
       V8_HEAP_USE_BECORE_JIT_WRITE_PROTECT || ThreadIsolation::Enabled() ||
       is_sealed()) {
@@ -632,16 +679,14 @@ uint8_t* CodeRange::RemapEmbeddedBuiltins(Isolate* isolate,
 #endif  // defined(V8_TARGET_OS_IOS)
     RwxMemoryWriteScope rwx_write_scope(
         "Enable write access to copy the blob code into the code range");
-    memcpy(embedded_blob_code_copy, embedded_blob_code,
-           embedded_blob_code_size);
+    memcpy(embedded_blob_code_copy, code_to_copy, embedded_blob_code_size);
   } else {
     if (!page_allocator()->SetPermissions(embedded_blob_code_copy, code_size,
                                           PageAllocator::kReadWrite)) {
       V8::FatalProcessOutOfMemory(isolate,
                                   "Re-embedded builtins: set permissions");
     }
-    memcpy(embedded_blob_code_copy, embedded_blob_code,
-           embedded_blob_code_size);
+    memcpy(embedded_blob_code_copy, code_to_copy, embedded_blob_code_size);
 
     if (!page_allocator()->SetPermissions(embedded_blob_code_copy, code_size,
                                           PageAllocator::kReadExecute)) {
@@ -649,6 +694,7 @@ uint8_t* CodeRange::RemapEmbeddedBuiltins(Isolate* isolate,
                                   "Re-embedded builtins: set permissions");
     }
   }
+  FlushInstructionCache(embedded_blob_code_copy, embedded_blob_code_size);
   embedded_blob_code_copy_.store(embedded_blob_code_copy,
                                  std::memory_order_release);
   return embedded_blob_code_copy;

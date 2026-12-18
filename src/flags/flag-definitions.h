@@ -3461,6 +3461,19 @@ DEFINE_BOOL(experimental_flush_embedded_blob_icache, true,
 DEFINE_BOOL(short_builtin_calls, V8_SHORT_BUILTIN_CALLS_BOOL,
             "Put embedded builtins code into the code range for shorter "
             "builtin calls/jumps if system has >=4GB memory")
+DEFINE_BOOL(random_reshuffle_builtins, false,
+            "Randomly reshuffle remapped embedded builtins in the code range")
+DEFINE_UINT(random_reshuffle_builtins_seed, 0,
+            "Seed for randomly reshuffling remapped embedded builtins "
+            "(0, the default, falls back to --random-seed if non-zero, "
+            "otherwise uses system random)")
+#ifdef V8_ENABLE_BUILTINS_RESHUFFLING
+DEFINE_NEG_NEG_IMPLICATION(short_builtin_calls, random_reshuffle_builtins)
+DEFINE_NEG_NEG_IMPLICATION(text_is_readable, random_reshuffle_builtins)
+#else
+DEFINE_GENERIC_IMPLICATION(v8_flags.random_reshuffle_builtins,
+                           v8_flags.random_reshuffle_builtins.Overwrite(false))
+#endif  // V8_ENABLE_BUILTINS_RESHUFFLING
 DEFINE_DEVELOPER_FLAG(trace_code_range_allocation,
                       "Trace code range allocation process.")
 
