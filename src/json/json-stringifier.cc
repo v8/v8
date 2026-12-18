@@ -882,8 +882,11 @@ JsonStringifier::Result JsonStringifier::Serialize_(Handle<JSAny> object,
                                                     bool comma,
                                                     Handle<Object> key) {
   StackLimitCheck interrupt_check(isolate_);
+  // Only handle kNoGC interrupts (e.g. termination) so API/debugger interrupts
+  // cannot execute JS and mutate object state mid-serialization.
   if (interrupt_check.InterruptRequested() &&
-      IsExceptionHole(isolate_->stack_guard()->HandleInterrupts())) {
+      IsExceptionHole(isolate_->stack_guard()->HandleInterrupts(
+          StackGuard::InterruptLevel::kNoGC))) {
     return EXCEPTION;
   }
 
@@ -1182,8 +1185,11 @@ JsonStringifier::Result JsonStringifier::SerializeFixedArrayWithInterruptCheck(
     if (i >= length) return SUCCESS;
     DCHECK_LT(limit, kMaxAllowedFastPackedLength);
     limit = std::min(length, limit + kInterruptLength);
+    // Only handle kNoGC interrupts (e.g. termination) so API/debugger
+    // interrupts cannot execute JS and mutate the array's ElementsKind/length.
     if (interrupt_check.InterruptRequested() &&
-        IsExceptionHole(isolate_->stack_guard()->HandleInterrupts())) {
+        IsExceptionHole(isolate_->stack_guard()->HandleInterrupts(
+            StackGuard::InterruptLevel::kNoGC))) {
       return EXCEPTION;
     }
   }

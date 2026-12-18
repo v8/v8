@@ -1,0 +1,5 @@
+Tests that JsonStringifier does not pause on debugger interrupts mid-serialization.
+Paused in: afterStringify
+testObject: {"a":3.5,"b":2.5}
+Paused in: afterStringify
+testArray: 20000:0.5:0.5
