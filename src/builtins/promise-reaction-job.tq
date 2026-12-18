@@ -92,8 +92,7 @@ transitioning macro ResumeGenerator(
 
 // https://tc39.es/ecma262/#sec-promisereactionjob
 transitioning macro PromiseReactionJob(
-    context: Context, argument: JSAny,
-    handler: Callable|JSGeneratorObject|Undefined,
+    context: Context, argument: JSAny, handler: PromiseReactionHandler,
     promiseOrCapability: JSPromise|PromiseCapability|Undefined,
     reactionType: constexpr PromiseReactionType): JSAny {
   typeswitch (handler) {
@@ -202,16 +201,14 @@ transitioning macro PromiseRejectReactionJobInline(
 }
 
 transitioning builtin PromiseFulfillReactionJob(
-    implicit context: Context)(value: JSAny,
-    handler: Callable|JSGeneratorObject|Undefined,
+    implicit context: Context)(value: JSAny, handler: PromiseReactionHandler,
     promiseOrCapability: JSPromise|PromiseCapability|Undefined): JSAny {
   return PromiseReactionJob(
       context, value, handler, promiseOrCapability, kPromiseReactionFulfill);
 }
 
 transitioning builtin PromiseRejectReactionJob(
-    implicit context: Context)(reason: JSAny,
-    handler: Callable|JSGeneratorObject|Undefined,
+    implicit context: Context)(reason: JSAny, handler: PromiseReactionHandler,
     promiseOrCapability: JSPromise|PromiseCapability|Undefined): JSAny {
   return PromiseReactionJob(
       context, reason, handler, promiseOrCapability, kPromiseReactionReject);

@@ -79,7 +79,7 @@ macro InnerNewJSPromise(implicit context: Context)(): JSPromise {
 
 macro NewPromiseFulfillReactionJobTask(
     implicit context: Context)(handlerContext: Context, argument: Object,
-    handler: Callable|JSGeneratorObject|Undefined,
+    handler: PromiseReactionHandler,
     promiseOrCapability: JSPromise|PromiseCapability|
     Undefined): PromiseFulfillReactionJobTask {
   @if(V8_ENABLE_CONTINUATION_PRESERVED_EMBEDDER_DATA) {
@@ -107,7 +107,7 @@ macro NewPromiseFulfillReactionJobTask(
 
 macro NewPromiseRejectReactionJobTask(
     implicit context: Context)(handlerContext: Context, argument: Object,
-    handler: Callable|JSGeneratorObject|Undefined,
+    handler: PromiseReactionHandler,
     promiseOrCapability: JSPromise|PromiseCapability|
     Undefined): PromiseRejectReactionJobTask {
   @if(V8_ENABLE_CONTINUATION_PRESERVED_EMBEDDER_DATA) {
@@ -308,8 +308,8 @@ transitioning macro NewJSPromise(
 macro NewPromiseReaction(
     implicit context: Context)(next: Zero|PromiseReaction,
     promiseOrCapability: JSPromise|PromiseCapability|Undefined,
-    fulfillHandler: Callable|Undefined,
-    rejectHandler: Callable|Undefined): PromiseReaction {
+    fulfillHandler: PromiseReactionHandler,
+    rejectHandler: PromiseReactionHandler): PromiseReaction {
   @if(V8_ENABLE_CONTINUATION_PRESERVED_EMBEDDER_DATA) {
     return new PromiseReaction{
       map: PromiseReactionMapConstant(),

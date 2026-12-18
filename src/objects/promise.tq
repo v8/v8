@@ -14,6 +14,11 @@ extern class PromiseCapability extends Struct {
   reject: JSAny;
 }
 
+// A promise reaction handler is either a user-visible callable, a
+// JSGeneratorObject (used by `await` to resume the generator directly), or
+// undefined.
+type PromiseReactionHandler = Callable|JSGeneratorObject|Undefined;
+
 // PromiseReaction constants
 type PromiseReactionType extends int31 constexpr 'PromiseReaction::Type';
 const kPromiseReactionFulfill: constexpr PromiseReactionType
