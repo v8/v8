@@ -3983,18 +3983,15 @@ MaybeReduceResult MaglevReducer<BaseT>::TryFoldInt32BinaryOperation(
   if (cst_right == Int32Identity<kOperation>()) {
     if (v8_flags.maglev_truncation && IsBitwiseBinaryOperation<kOperation>() &&
         (left->opcode() == Opcode::kInt32AddWithOverflow ||
-         left->opcode() == Opcode::kInt32SubtractWithOverflow)) {
+         left->opcode() == Opcode::kInt32SubtractWithOverflow ||
+         left->opcode() == Opcode::kInt32MultiplyWithOverflow)) {
       // Don't fold the |0 in (a + b)|0 and similar expressions, so that we can
       // track whether removing the overflow checking from the "a + b" operation
       // is fine. This requires differentiating between the users of the "a + b"
       // node and the users of the "(a + b)|0" node.
 
-      // TODO(marja): To support Int32MultiplyWithOverflow and
-      // Int32DivideWithOverflow, we need to be able to reason about ranges.
-      //
-      // TODO(marja): We can add a limited version of that, to support cases
-      // where one of the operands is a constant and thus we can be sure the
-      // result stays in the safe range.
+      // TODO(marja): To support Int32DivideWithOverflow, we need to be able to
+      // reason about ranges.
       return {};
     }
 
