@@ -2664,10 +2664,11 @@ void Simulator::set_fpu_register(int fpureg, Float64 value) {
 // the special case of accessing the PC register.
 sreg_t Simulator::get_register(int reg) const {
   DCHECK((reg >= 0) && (reg < kNumSimuRegisters));
-  if (reg == 0)
-    return 0;
-  else
-    return registers_[reg] + ((reg == pc) ? Instruction::kPCReadOffset : 0);
+  // set_register() keeps the zero register at 0, so reading it needs no
+  // special case.
+  DCHECK_EQ(registers_[zero_reg], 0);
+  static_assert(Instruction::kPCReadOffset == 0);
+  return registers_[reg];
 }
 
 double Simulator::get_double_from_register_pair(int reg) {
