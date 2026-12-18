@@ -1890,8 +1890,9 @@ TEST_F(DisasmX64Test, DisasmX64CheckOutputAPX) {
 
   // --- CMOVcc NDD (3-operand) ---
 
-  // cmovq with NDD: cmovzq ndd, reg, rm
-  COMPARE_INSTR("cmovzq rax,rdx,rcx", cmovq(equal, rax, rdx, rcx));
+  // cmovq with NDD: cmovzq ndd, reg, rm (ND=1, NF=0)
+  COMPARE("62f4fc1844d1         cmovzq rax,rdx,rcx",
+          cmovq(equal, rax, rdx, rcx));
   COMPARE_INSTR("cmovlq rax,rdx,rcx", cmovq(less, rax, rdx, rcx));
   // cmovl with NDD
   COMPARE_INSTR("cmovzl rax,rdx,rcx", cmovl(equal, rax, rdx, rcx));
@@ -1908,8 +1909,9 @@ TEST_F(DisasmX64Test, DisasmX64CheckOutputAPX) {
   // cfcmov 2-operand (reg, Operand): ND=0, NF=0
   COMPARE_INSTR("cfcmovzq rdx,[rbx]", cfcmovq(equal, rdx, Operand(rbx, 0)));
 
-  // cfcmov 2-operand (Operand, reg): ND=1, NF=0
-  COMPARE_INSTR("cfcmovzq [rbx],rdx", cfcmovq(equal, Operand(rbx, 0), rdx));
+  // cfcmov 2-operand (Operand, reg): ND=0, NF=1
+  COMPARE("62f4fc0c4413         cfcmovzq [rbx],rdx",
+          cfcmovq(equal, Operand(rbx, 0), rdx));
 
   // cfcmov 3-operand NDD (ndd, reg, reg): ND=1, NF=1
   COMPARE_INSTR("cfcmovzq rax,rdx,rcx", cfcmovq(equal, rax, rdx, rcx));

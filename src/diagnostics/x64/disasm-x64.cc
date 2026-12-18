@@ -2856,19 +2856,23 @@ int DisassemblerX64::APXInstruction(uint8_t* data) {
     const char* cc_suffix = conditional_code_suffix[cc];
     bool nf_set = (evex_byte3_ & 0x04) != 0;
 
-    if (!has_nd && nf_set) {
+    if (has_nd && !nf_set) {
+      // ND=1, NF=0: CMOVcc ndd, reg, r/m.
       AppendToBuffer("cmov%s%c %s,%s,", cc_suffix, size_code,
                      NameOfCPURegister(ndd_reg), NameOfCPURegister(regop));
       data += PrintRightOperand(data);
     } else if (!has_nd && !nf_set) {
+      // ND=0, NF=0: CFCMOVcc reg, r/m.
       AppendToBuffer("cfcmov%s%c %s,", cc_suffix, size_code,
                      NameOfCPURegister(regop));
       data += PrintRightOperand(data);
-    } else if (has_nd && !nf_set) {
+    } else if (!has_nd && nf_set) {
+      // ND=0, NF=1: CFCMOVcc r/m, reg.
       AppendToBuffer("cfcmov%s%c ", cc_suffix, size_code);
       data += PrintRightOperand(data);
       AppendToBuffer(",%s", NameOfCPURegister(regop));
     } else {
+      // ND=1, NF=1: CFCMOVcc ndd, reg, r/m.
       AppendToBuffer("cfcmov%s%c %s,%s,", cc_suffix, size_code,
                      NameOfCPURegister(ndd_reg), NameOfCPURegister(regop));
       data += PrintRightOperand(data);

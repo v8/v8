@@ -4378,25 +4378,74 @@ TEST_F(AssemblerX64Test, AssemblerX64APX_F_CMOV) {
                         0x62, 0x54, 0xfc, 0x08, 0x42, 0xe5,
                         // cfcmovnl r12, qword ptr [rsp+0x8]
                         0x62, 0x74, 0xfc, 0x08, 0x4d, 0x64, 0x24, 0x08,
-                        // cmovnl ax, ax, word ptr [rsp+0x8]
-                        0x62, 0xf4, 0x7d, 0x18, 0x4d, 0x44, 0x24, 0x08,
-                        // cmovnl eax, r13d, dword ptr [rsp+0x8]
-                        0x62, 0x74, 0x7c, 0x18, 0x4d, 0x6c, 0x24, 0x08,
-                        // cmovb rax, r12, qword ptr [rsp+0x8]
-                        0x62, 0x74, 0xfc, 0x18, 0x42, 0x64, 0x24, 0x08,
+                        // cfcmovnl word ptr [rsp+0x8], ax
+                        0x62, 0xf4, 0x7d, 0x0c, 0x4d, 0x44, 0x24, 0x08,
+                        // cfcmovnl dword ptr [rsp+0x8], r13d
+                        0x62, 0x74, 0x7c, 0x0c, 0x4d, 0x6c, 0x24, 0x08,
+                        // cfcmovb qword ptr [rsp+0x8], r12
+                        0x62, 0x74, 0xfc, 0x0c, 0x42, 0x64, 0x24, 0x08,
                         // cfcmovbe r10w, r11w, r13w
                         0x62, 0x54, 0x2d, 0x1c, 0x46, 0xdd,
                         // cfcmovbe r11d, r12d, dword ptr [rsp+0x8]
                         0x62, 0x74, 0x24, 0x1c, 0x46, 0x64, 0x24, 0x08,
                         // cfcmovnl rax, r10, qword ptr [rsp+0x8]
                         0x62, 0x74, 0xfc, 0x1c, 0x4d, 0x54, 0x24, 0x08,
-                        // cfcmovbe r13w, r11w
-                        0x62, 0x54, 0x7d, 0x0c, 0x46, 0xdd,
-                        // cfcmovbe dword ptr [rsp+0x8], r12d
-                        0x62, 0x74, 0x7c, 0x0c, 0x46, 0x64, 0x24, 0x08,
-                        // cfcmovnl qword ptr [rsp+0x8], r10
-                        0x62, 0x74, 0xfc, 0x0c, 0x4d, 0x54, 0x24, 0x08};
+                        // cmovbe ax, r11w, r13w
+                        0x62, 0x54, 0x7d, 0x18, 0x46, 0xdd,
+                        // cmovbe eax, r12d, dword ptr [rsp+0x8]
+                        0x62, 0x74, 0x7c, 0x18, 0x46, 0x64, 0x24, 0x08,
+                        // cmovnl rax, r10, qword ptr [rsp+0x8]
+                        0x62, 0x74, 0xfc, 0x18, 0x4d, 0x54, 0x24, 0x08};
   CHECK_EQ(0, memcmp(expected, desc.buffer, sizeof(expected)));
+}
+
+// Executes the CMOVcc NDD and CFCMOVcc store forms and checks their results,
+// since the encoding tests above cannot catch an encoding that the assembler
+// and the disassembler agree on but the hardware does not.
+TEST_F(AssemblerX64Test, AssemblerX64APX_F_CMOV_Semantics) {
+  if (!CpuFeatures::IsSupported(APX_F)) return;
+
+  for (Condition cc : {equal, not_equal}) {
+    const bool taken = cc == equal;
+    auto buffer = AllocateAssemblerBuffer();
+    Assembler masm(AssemblerOptions{}, buffer->CreateView());
+    CpuFeatureScope fscope(&masm, APX_F);
+
+    // Avoid rdi/rsi/rcx/rdx because arg1/arg2 map to them on SysV and Win64.
+    __ movq(rax, Immediate(0x1111));
+    __ movq(r8, Immediate(0x2222));
+    __ movq(r9, Immediate(0x4444));
+    __ cmpq(r8, r8);  // ZF = 1.
+
+    // [arg2 + 8] = cc ? r8 : [arg2 + 8]; rax must not change.
+    __ cfcmovq(cc, Operand(arg2, 8), r8);
+    __ movq(Operand(arg1, 0 * kInt64Size), rax);
+
+    // rax = cc ? r9 : r8; r9 must not change.
+    __ cmovq(cc, rax, r8, r9);
+    __ movq(Operand(arg1, 1 * kInt64Size), rax);
+    __ movq(Operand(arg1, 2 * kInt64Size), r9);
+
+    // r10 = cc ? [arg2] : r8.
+    __ cmovq(cc, r10, r8, Operand(arg2, 0));
+    __ movq(Operand(arg1, 3 * kInt64Size), r10);
+    __ ret(0);
+
+    CodeDesc desc;
+    masm.GetCode(i_isolate(), &desc);
+    buffer->MakeExecutable();
+    uint64_t out[4] = {};
+    uint64_t mem[2] = {0x3333, 0x5555};
+    auto f = GeneratedCode<F4>::FromBuffer(i_isolate(), buffer->start());
+    f.Call(out, mem);
+
+    CHECK_EQ(0x1111u, out[0]);
+    CHECK_EQ(taken ? 0x4444u : 0x2222u, out[1]);
+    CHECK_EQ(0x4444u, out[2]);
+    CHECK_EQ(taken ? 0x3333u : 0x2222u, out[3]);
+    CHECK_EQ(0x3333u, mem[0]);
+    CHECK_EQ(taken ? 0x2222u : 0x5555u, mem[1]);
+  }
 }
 
 TEST_F(AssemblerX64Test, AssemblerX64APX_F_NDD) {
