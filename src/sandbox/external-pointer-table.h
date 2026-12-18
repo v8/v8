@@ -264,6 +264,7 @@ class V8_EXPORT_PRIVATE ExternalPointerTable
   static_assert(kMaxExternalPointers == Base::kMaxCapacity);
 #endif
   static_assert(Base::kSupportsCompaction);
+  static_assert(kLastManagedResourceTag < kExternalPointerZappedEntryTag);
 
  public:
   ExternalPointerTable() = default;
@@ -362,14 +363,19 @@ class V8_EXPORT_PRIVATE ExternalPointerTable
   // SweepAndCompact is the same as EvacuateAndSweepAndCompact, except without
   // the evacuation phase.
   //
-  // Sweep is the same as SweepAndCompact, but assumes that compaction was not
-  // running.
+  // Sweep is a non-compacting sweep for spaces that are not compacting (e.g.
+  // the young space during Scavenge). When max_retained_bytes is non-zero, it
+  // retains up to that many bytes of lowest-index empty segments (bounded by
+  // the number of segments with non-free entries at sweep start so idle pools
+  // decay) to avoid segment allocation and page-fault thrashing across
+  // Scavenges.
   //
   // Returns the number of live entries after sweeping.
   uint32_t EvacuateAndSweepAndCompact(Space* to_space, Space* from_space,
                                       Counters* counters);
   uint32_t SweepAndCompact(Space* space, Counters* counters);
-  uint32_t Sweep(Space* space, Counters* counters);
+  uint32_t Sweep(Space* space, Counters* counters,
+                 size_t max_retained_bytes = 0);
 
   // Verifies that all entries in the given space are valid.
   //

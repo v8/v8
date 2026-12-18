@@ -1834,11 +1834,23 @@ void ScavengerCollector::CollectGarbage() {
     scavengers.clear();
 
 #ifdef V8_COMPRESS_POINTERS
-    // Sweep the external pointer table.
+    // Sweep the external pointer table. Retain empty segments up to a fraction
+    // of semi-space capacity when not under memory pressure so allocation-heavy
+    // mutators avoid repeatedly unmapping and re-faulting 64 KB segments across
+    // Scavenges.
     DCHECK(heap_->concurrent_marking()->IsStopped());
     DCHECK(!heap_->incremental_marking()->IsMarking());
+    size_t max_retained_bytes = 0;
+    if (!heap_->ShouldReduceMemory() &&
+        !heap_->ShouldOptimizeForMemoryUsage()) {
+      static constexpr size_t kMaxRetainedBytes = 2 * MB;
+      size_t semi_space_target_capacity = new_space->TotalCapacity();
+      max_retained_bytes =
+          std::min(kMaxRetainedBytes, semi_space_target_capacity / 4);
+    }
     isolate->external_pointer_table().Sweep(
-        heap_->young_external_pointer_space(), isolate->counters());
+        heap_->young_external_pointer_space(), isolate->counters(),
+        max_retained_bytes);
 #endif  // V8_COMPRESS_POINTERS
 
     surviving_new_large_objects_size =
