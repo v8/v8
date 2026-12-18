@@ -190,3 +190,7 @@ When proposing a fix, ensure the code adheres to V8 standards:
   slot indices with release checks, read context slots only after `HasContext()`
   and a matching `ContextSlotIndex()`, refuse debugger writes to synthetic
   variables and TDZ holes, and restart only plain JS frames.
+- **Keep debugger state consistent:** Do not switch a `DebugInfo` out of
+  `kSideEffects` during side-effect checks, check
+  `has_scheduled_restart_frame()` inside a `DebugScope`, and keep debugger
+  activation out of startup snapshot creation.
