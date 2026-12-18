@@ -1993,6 +1993,11 @@ class ExpressionMutator final : public Mutator {
           if (v == nullptr || under_delete) {
             continue;
           }
+          // Do not replace an identifier with a variable of the same name. The
+          // program text does not change in that case.
+          if (e->Is<Identifier>() && e->Cast<Identifier>()->name == v->name) {
+            continue;
+          }
           replacement = v;
           how = "variable";
           break;

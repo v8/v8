@@ -7596,6 +7596,55 @@ void RunMaterialChecks(Checker* checker) {
   RemoveTree(dir);
 }
 
+// Offline: `Expression` does not replace an identifier with the same variable.
+// The check counts only variable replacements. Another branch of `Expression`
+// can also give the same program text, for example a literal for a literal.
+void RunExpressionMutatorChecks(Checker* checker) {
+  // An earlier check can leave a changed tunable.
+  TunableRegistry::Instance().Reset();
+  std::unique_ptr<MutatorSet> mutators = MutatorSet::CreateDefault();
+  std::unique_ptr<GeneratorSet> generators = GeneratorSet::CreateDefault();
+  Mutator* expr = mutators->Find("Expression");
+  std::string err;
+  ProgramPtr single = Program::Parse("let x = 1;\nx;\n", Lineage{}, &err);
+  ProgramPtr pair =
+      Program::Parse("let x = 1;\nlet y = 2;\nx;\n", Lineage{}, &err);
+  int single_same_name = 0;
+  int pair_same_name = 0;
+  int pair_var_changed = 0;
+  if (expr != nullptr && single != nullptr && pair != nullptr) {
+    for (uint64_t seed = 1; seed <= 200; seed++) {
+      Random r1(seed);
+      std::string detail1;
+      std::unique_ptr<fast::Tree> m1 =
+          ApplyMutation(*expr, *single, nullptr, r1, Environment::Default(),
+                        *generators, 1, &detail1);
+      if (m1 != nullptr && detail1.find("-> variable") != std::string::npos &&
+          fast::Print(m1->root()) == single->source()) {
+        single_same_name++;
+      }
+      Random r2(seed);
+      std::string detail2;
+      std::unique_ptr<fast::Tree> m2 =
+          ApplyMutation(*expr, *pair, nullptr, r2, Environment::Default(),
+                        *generators, 1, &detail2);
+      if (m2 != nullptr && detail2.find("-> variable") != std::string::npos) {
+        if (fast::Print(m2->root()) == pair->source()) {
+          pair_same_name++;
+        } else if (detail2 == "expression `x` -> variable") {
+          pair_var_changed++;
+        }
+      }
+    }
+  }
+  checker->Check(
+      "expression: variable replacement skips the same identifier name",
+      expr != nullptr && single != nullptr && pair != nullptr &&
+          single_same_name == 0 && pair_same_name == 0 && pair_var_changed > 0,
+      StringPrintf("single_noop=%d pair_noop=%d pair_changed=%d",
+                   single_same_name, pair_same_name, pair_var_changed));
+}
+
 int RunSelftest(const Flags& flags) {
   Checker checker;
   std::string error;
@@ -7625,6 +7674,7 @@ int RunSelftest(const Flags& flags) {
   RunImportAllFuzzPhaseCheck(&checker);
   RunImportTimeoutFinalizeCheck(&checker);
   RunMaterialChecks(&checker);
+  RunExpressionMutatorChecks(&checker);
   RunAmplifiedTestChecks(&checker);
   RunBundleStepChecks(&checker);
   RunNodeKindChecks(&checker);
