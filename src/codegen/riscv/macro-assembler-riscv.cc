@@ -610,44 +610,46 @@ void MacroAssembler::PreCheckSkippedWriteBarrier(Register object,
   DCHECK(!AreAliased(object, scratch));
   DCHECK(!AreAliased(value, scratch));
 
-  // The most common case: Static write barrier elimination is allowed on the
-  // last young allocation.
-  {
-    UseScratchRegisterScope temps(this);
-    Register scratch1 = temps.Acquire();
-    addi(scratch, object, -kHeapObjectTag);
-    LoadWord(scratch1, MemOperand(kRootRegister,
-                                  IsolateData::last_young_allocation_offset()));
-    Branch(ok, eq, scratch, Operand(scratch1));
-  }
-
 #if CONTIGUOUS_COMPRESSED_READ_ONLY_SPACE_BOOL
-  JumpIfUnsignedLessThan(value, kContiguousReadOnlyReservationSize, ok);
+  // The value may already be decompressed. Ignore the cage base.
+  And(scratch, value, Operand(kContiguousReadOnlySpaceMask));
+  Branch(ok, eq, scratch, Operand(zero_reg));
 #else   // !CONTIGUOUS_COMPRESSED_READ_ONLY_SPACE_BOOL
-  // Write barier can also be removed if value is in read-only space.
+  // Write barrier can also be removed if value is in read-only space.
   CheckPageFlag(value, scratch, MemoryChunk::kIsInReadOnlyHeapMask, not_equal,
                 ok);
 #endif  // !CONTIGUOUS_COMPRESSED_READ_ONLY_SPACE_BOOL
 
-  Label not_ok;
-
-  // Handle allocation folding: Allow write barrier removal if LAB start <=
-  // object < LAB top.
-  // Recompute the object address here because scratch was clobbered by
-  // CheckPageFlag.
+  Label check_in_young, not_ok;
   {
     UseScratchRegisterScope temps(this);
-    Register scratch1 = temps.Acquire();
+    Register last = temps.Acquire();
     addi(scratch, object, -kHeapObjectTag);
-    LoadWord(scratch1,
+    LoadWord(last, MemOperand(kRootRegister,
+                              IsolateData::last_young_allocation_offset()));
+    Branch(&check_in_young, eq, scratch, Operand(last));
+
+    // A folded object must belong to the most recent allocation:
+    // LAB start <= last < tagged object < LAB top. Use the tagged pointer
+    // for both bounds since object - kHeapObjectTag wraps for a zero host.
+    Branch(&not_ok, uge, last, Operand(object));
+    LoadWord(scratch,
              MemOperand(kRootRegister,
                         IsolateData::new_allocation_info_start_offset()));
-    Branch(&not_ok, ult, scratch, Operand(scratch1));
-    LoadWord(scratch1,
+    Branch(&not_ok, ult, last, Operand(scratch));
+    LoadWord(scratch,
              MemOperand(kRootRegister,
                         IsolateData::new_allocation_info_top_offset()));
-    Branch(ok, ult, scratch, Operand(scratch1));
+    Branch(&not_ok, uge, object, Operand(scratch));
   }
+
+  // Only skip the C++ check if the host is actually on a young-generation page
+  // (when young allocations are routed to old space, last_young_allocation_ or
+  // the new-space LAB may refer to a non-young page and must be checked in
+  // C++).
+  bind(&check_in_young);
+  CheckPageFlag(object, scratch, MemoryChunk::kIsInYoungGenerationMask,
+                not_equal, ok);
 
   // Slow path: Potentially check more cases in C++.
   bind(&not_ok);

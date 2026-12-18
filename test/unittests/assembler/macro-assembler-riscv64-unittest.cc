@@ -39,6 +39,7 @@
 #include "test/common/assembler-tester.h"
 #include "test/common/value-helper.h"
 #include "test/unittests/assembler/test-helper-riscv64.h"
+#include "test/unittests/assembler/write-barrier-test-helper.h"
 #include "test/unittests/test-utils.h"
 
 namespace v8 {
@@ -137,6 +138,30 @@ TEST_F(MacroAssemblerTest, TestCheck) {
   f.Call(18);
   ASSERT_DEATH_IF_SUPPORTED(
       { f.Call(17); }, v8_flags.debug_code ? "abort: no reason" : "");
+}
+
+TEST_F(MacroAssemblerTest, PreCheckSkippedWriteBarrier) {
+  auto buffer = AllocateAssemblerBuffer();
+  MacroAssembler masm(isolate(), AssemblerOptions{}, CodeObjectRequired{false},
+                      buffer->CreateView());
+  Label ok, done;
+  __ Push(kRootRegister, ra);
+  __ Move(kRootRegister, a2);
+  __ PreCheckSkippedWriteBarrier(a0, a1, a3, &ok);
+  __ li(a0, 0);
+  __ Branch(&done);
+  __ bind(&ok);
+  __ li(a0, 1);
+  __ bind(&done);
+  __ Pop(kRootRegister, ra);
+  __ Ret();
+
+  CodeDesc desc;
+  masm.GetCode(isolate(), &desc);
+  buffer->MakeExecutable();
+  auto f = GeneratedCode<int, Address, Address, Address>::FromBuffer(
+      isolate(), buffer->start());
+  TestPreCheckSkippedWriteBarrier(isolate(), f);
 }
 
 // The outer range check treats -1 MiB as out of range, but the long-call

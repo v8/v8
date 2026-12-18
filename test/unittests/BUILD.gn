@@ -310,6 +310,7 @@ v8_cluster_source_set("v8_unittests_sources") {
     "api/v8-value-unittest.cc",
     "assembler/disasm-regex-helper-unittest.cc",
     "assembler/disasm-regex-helper.h",
+    "assembler/write-barrier-test-helper.h",
     "base/address-region-unittest.cc",
     "base/asan-unittest.cc",
     "base/atomic-utils-unittest.cc",
