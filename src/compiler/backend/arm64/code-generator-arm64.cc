@@ -5082,14 +5082,15 @@ void CodeGenerator::AssembleSwap(InstructionOperand* source,
       if (source->IsRegister()) {
         __ Swap(g.ToRegister(source), g.ToRegister(destination));
       } else {
-        VRegister src = g.ToDoubleRegister(source);
-        VRegister dst = g.ToDoubleRegister(destination);
-        if (source->IsFloatRegister() || source->IsDoubleRegister()) {
-          __ Swap(src, dst);
-        } else {
-          DCHECK(source->IsSimd128Register());
-          __ Swap(src.Q(), dst.Q());
-        }
+        DCHECK(source->IsSimd128Register() || source->IsFloatRegister() ||
+               source->IsDoubleRegister());
+        // Always swap the full Q register (matching AssembleMove) so
+        // Assembler::mov emits `mov vD.16b, vN.16b` instead of `mov vD.8b,
+        // vN.8b`; the 128-bit form is eligible for move elimination on ARM64
+        // cores such as Apple Silicon, whereas `.8b` clears the upper 64 bits
+        // and executes on an FP/SIMD pipe.
+        __ Swap(g.ToDoubleRegister(source).Q(),
+                g.ToDoubleRegister(destination).Q());
       }
       return;
     case MoveType::kRegisterToStack: {
@@ -5106,7 +5107,7 @@ void CodeGenerator::AssembleSwap(InstructionOperand* source,
         VRegister src = g.ToDoubleRegister(source);
         if (source->IsFloatRegister() || source->IsDoubleRegister()) {
           VRegister temp = scope.AcquireD();
-          __ Mov(temp, src);
+          __ Mov(temp.Q(), src.Q());
           __ Ldr(src, dst);
           __ Str(temp, dst);
         } else {
