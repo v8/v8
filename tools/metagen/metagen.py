@@ -181,6 +181,12 @@ def main() -> int:
       help="Path to a compile_commands.json with one entry, whose flags "
       "are used for the parse. Written by the Bazel rule. Mutually exclusive "
       "with --build-dir.")
+  p.add_argument(
+      "--expand-xcode-placeholders",
+      action="store_true",
+      help="Expand Bazel's __BAZEL_XCODE_DEVELOPER_DIR__ and "
+      "__BAZEL_XCODE_SDKROOT__ placeholders in --compile-commands using "
+      "DEVELOPER_DIR and SDKROOT from the environment.")
   args = p.parse_args()
 
   def verbose_print(msg: str) -> None:
@@ -235,6 +241,11 @@ def main() -> int:
         "error: --build-dir and --source-root must be given together.",
         file=sys.stderr)
     return 1
+  if args.expand_xcode_placeholders and not args.compile_commands:
+    print(
+        "error: --expand-xcode-placeholders requires --compile-commands.",
+        file=sys.stderr)
+    return 1
 
   driver_path = os.path.abspath(args.driver)
 
@@ -257,7 +268,12 @@ def main() -> int:
     flags_source = f"build_dir={build_dir} (gn desc {flags_target})"
   else:
     cc_json = os.path.abspath(args.compile_commands)
-    raw_flags, parse_cwd = compile_flags.get_compile_args_from_file(cc_json)
+    try:
+      raw_flags, parse_cwd = compile_flags.get_compile_args_from_file(
+          cc_json, expand_xcode_placeholders=args.expand_xcode_placeholders)
+    except RuntimeError as e:
+      print(e, file=sys.stderr)
+      return 1
     flags_source = f"compile_commands={cc_json}"
   cl_mode = args.driver_mode == "cl"
 

@@ -281,6 +281,72 @@ class BazelCompileFlagsTest(unittest.TestCase):
         compile_flags.get_compile_args_from_file(path)
     self.assertIn('one-entry list', str(e.exception))
 
+  def test_xcode_placeholders_left_alone_by_default(self):
+    # Linux-hosted Apple cross-compilers can emit -iframework__BAZEL_XCODE_*
+    # without running under Xcode or setting SDKROOT/DEVELOPER_DIR.
+    with tempfile.TemporaryDirectory() as tmp, \
+         mock.patch.dict(os.environ, {}, clear=True):
+      entry = self.entry(arguments=[
+          'clang++',
+          '-iframework__BAZEL_XCODE_SDKROOT__/System/Library/Frameworks',
+      ])
+      flags, _ = compile_flags.get_compile_args_from_file(
+          self.write(tmp, [entry]))
+    self.assertEqual(
+        flags, ['-iframework__BAZEL_XCODE_SDKROOT__/System/Library/Frameworks'])
+
+  def test_xcode_placeholders_expanded_from_env(self):
+    env = {
+        'DEVELOPER_DIR': '/Applications/Xcode Beta.app/Contents/Developer',
+        'SDKROOT': '/SDKs/iPhoneOS.sdk',
+    }
+    with tempfile.TemporaryDirectory() as tmp, \
+         mock.patch.dict(os.environ, env, clear=True):
+      entry = self.entry(arguments=[
+          'wrapped_clang',
+          '--sysroot',
+          '__BAZEL_XCODE_SDKROOT__',
+          '-isysroot',
+          '__BAZEL_XCODE_SDKROOT__',
+          '-iframework__BAZEL_XCODE_DEVELOPER_DIR__/Platforms',
+      ])
+      flags, _ = compile_flags.get_compile_args_from_file(
+          self.write(tmp, [entry]), expand_xcode_placeholders=True)
+    self.assertEqual(flags, [
+        '--sysroot',
+        '/SDKs/iPhoneOS.sdk',
+        '-isysroot',
+        '/SDKs/iPhoneOS.sdk',
+        '-iframework/Applications/Xcode Beta.app/Contents/Developer/Platforms',
+    ])
+
+  def test_xcode_placeholder_missing_env_raises(self):
+    for placeholder, env_var in (
+        ('__BAZEL_XCODE_SDKROOT__', 'SDKROOT'),
+        ('__BAZEL_XCODE_DEVELOPER_DIR__', 'DEVELOPER_DIR'),
+    ):
+      for env in ({}, {env_var: ''}):
+        with self.subTest(env_var=env_var, env=env), \
+             tempfile.TemporaryDirectory() as tmp, \
+             mock.patch.dict(os.environ, env, clear=True):
+          entry = self.entry(arguments=['wrapped_clang', f'-I{placeholder}'])
+          with self.assertRaises(RuntimeError) as e:
+            compile_flags.get_compile_args_from_file(
+                self.write(tmp, [entry]), expand_xcode_placeholders=True)
+          self.assertIn(env_var, str(e.exception))
+
+  def test_xcode_placeholder_in_dropped_flag_does_not_require_env(self):
+    with tempfile.TemporaryDirectory() as tmp, \
+         mock.patch.dict(os.environ, {}, clear=True):
+      entry = self.entry(arguments=[
+          'wrapped_clang',
+          '-fmodule-map-file=__BAZEL_XCODE_DEVELOPER_DIR__/module.modulemap',
+          '-std=c++20',
+      ])
+      flags, _ = compile_flags.get_compile_args_from_file(
+          self.write(tmp, [entry]), expand_xcode_placeholders=True)
+    self.assertEqual(flags, ['-std=c++20'])
+
 
 if __name__ == '__main__':
   unittest.main()

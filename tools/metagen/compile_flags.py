@@ -245,13 +245,47 @@ def get_compile_args_from_gn_desc(build_dir: str, target_label: str,
   return filtered, os.path.abspath(build_dir)
 
 
-def get_compile_args_from_file(path: str) -> tuple[list[str], str]:
+_XCODE_PLACEHOLDERS = (
+    ("__BAZEL_XCODE_DEVELOPER_DIR__", "DEVELOPER_DIR"),
+    ("__BAZEL_XCODE_SDKROOT__", "SDKROOT"),
+)
+
+
+def _expand_xcode_placeholders(args: list[str]) -> list[str]:
+  """Replace Bazel's Xcode placeholders from the action environment."""
+  replacements: list[tuple[str, str]] = []
+  for placeholder, env_var in _XCODE_PLACEHOLDERS:
+    if not any(placeholder in arg for arg in args):
+      continue
+    value = os.environ.get(env_var)
+    if not value:
+      raise RuntimeError(
+          f"[metagen] {env_var} must be set to expand {placeholder}.")
+    replacements.append((placeholder, value))
+  if not replacements:
+    return args
+  out: list[str] = []
+  for arg in args:
+    for placeholder, value in replacements:
+      arg = arg.replace(placeholder, value)
+    out.append(arg)
+  return out
+
+
+def get_compile_args_from_file(
+    path: str,
+    *,
+    expand_xcode_placeholders: bool = False,
+) -> tuple[list[str], str]:
   """Return the flags of the one-entry compile_commands.json that the
   Bazel rule writes (bazel/defs.bzl).
 
   Returns (flags, cwd). The entry has an `arguments` array, not a
   `command` string, so there is nothing to tokenize. The compiler path
-  and the source file are dropped.
+  and the source file are dropped. When `expand_xcode_placeholders` is
+  True, Bazel's `__BAZEL_XCODE_DEVELOPER_DIR__` and
+  `__BAZEL_XCODE_SDKROOT__` placeholders are replaced using
+  `DEVELOPER_DIR` and `SDKROOT` from the environment.
   """
   with open(path) as f:
     entries = json.load(f)
@@ -266,4 +300,7 @@ def get_compile_args_from_file(path: str) -> tuple[list[str], str]:
         f"[metagen] compile-commands entry has no `arguments` array: "
         f"{entry}. bazel/defs.bzl must emit `arguments`, not `command`.")
   cwd = entry.get("directory") or "."
-  return _filter(args[1:], entry.get("file", "")), cwd
+  flags = _filter(args[1:], entry.get("file", ""))
+  if expand_xcode_placeholders:
+    flags = _expand_xcode_placeholders(flags)
+  return flags, cwd

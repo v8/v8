@@ -577,6 +577,8 @@ def build_config_content(cpu, icu, is_linux = "true"):
 # target triple, ...) from the cc toolchain, and _METAGEN_USER_COPTS.
 # =============================================================================
 
+_METAGEN_EXEC_GROUP = "cpp_compile"
+
 # Flags that are copts of v8_library and so not part of the CcInfo of
 # `:define_flags`.
 _METAGEN_USER_COPTS = {
@@ -659,6 +661,37 @@ def _run_metagen_impl(ctx):
         action_name = "c++-compile",
     )
 
+    # Xcode-backed Apple toolchains run on macOS and emit
+    # __BAZEL_XCODE_{DEVELOPER_DIR,SDKROOT}__ placeholders meant for
+    # wrapped_clang. Forward their execution requirements and environment so
+    # Bazel schedules metagen on a matching macOS worker with DEVELOPER_DIR and
+    # SDKROOT set. Also check requires-darwin because Linux-hosted Apple
+    # cross-compilers can still emit -iframework__BAZEL_XCODE_* flags without
+    # running under Xcode.
+    cc_exec_reqs = cc_common.get_execution_requirements(
+        feature_configuration = feature_configuration,
+        action_name = "c++-compile",
+    )
+    use_xcode = (
+        "requires-darwin" in cc_exec_reqs and
+        any(["__BAZEL_XCODE_" in flag for flag in cc_cmd_line])
+    )
+    action_env = {}
+    action_exec_reqs = {}
+    if use_xcode:
+        action_exec_reqs = {req: "" for req in cc_exec_reqs}
+        action_env = cc_common.get_environment_variables(
+            feature_configuration = feature_configuration,
+            action_name = "c++-compile",
+            variables = compile_variables,
+        )
+
+        # Xcode toolchains may emit only `--sysroot __BAZEL_XCODE_SDKROOT__`;
+        # upstream Clang's Darwin driver also needs `-isysroot` to locate SDK
+        # headers and parse SDKSettings.json.
+        if not any([flag.startswith("-isysroot") for flag in cc_cmd_line]):
+            cc_cmd_line = cc_cmd_line + ["-isysroot", "__BAZEL_XCODE_SDKROOT__"]
+
     # Write a one-entry compile_commands.json for metagen. `directory` is
     # the action's working directory (the execroot). metagen drops the
     # placeholder `probe.cc` and the `-c` and `-o` arguments.
@@ -680,6 +713,8 @@ def _run_metagen_impl(ctx):
     args.add("--driver-mode", driver_mode)
     args.add("--driver", ctx.file.driver.path)
     args.add("--out", out_dir)
+    if use_xcode:
+        args.add("--expand-xcode-placeholders")
 
     # Where libclang comes from. Fail here if the attributes disagree, so
     # that metagen cannot run with the wrong library.
@@ -734,6 +769,9 @@ def _run_metagen_impl(ctx):
         inputs = all_inputs,
         executable = ctx.executable.tool,
         arguments = [args],
+        env = action_env,
+        execution_requirements = action_exec_reqs,
+        exec_group = _METAGEN_EXEC_GROUP,
         mnemonic = "RunMetagen",
         progress_message = "Generating metagen metadata",
     )
@@ -765,10 +803,13 @@ _run_metagen = rule(
         # The C++ file to parse, passed as --driver. The headers it includes
         # are provided by extra_sandbox_files.
         "driver": attr.label(allow_single_file = True, mandatory = True),
-        "libclang_files": attr.label_list(allow_files = True, cfg = "exec"),
+        "libclang_files": attr.label_list(
+            allow_files = True,
+            cfg = config.exec(_METAGEN_EXEC_GROUP),
+        ),
         # Clang's builtin headers (stddef.h etc.), passed to metagen as
-        # -resource-dir=. They belong to the host toolchain and need
-        # cfg = "exec", unlike extra_sandbox_files.
+        # -resource-dir=. They are plain headers and stay on the default exec
+        # configuration rather than following the C++ toolchain's exec group.
         "clang_builtin_headers": attr.label_list(
             allow_files = True,
             cfg = "exec",
@@ -797,9 +838,14 @@ _run_metagen = rule(
         "extra_defines": attr.string_list(),
         "tool": attr.label(
             executable = True,
-            cfg = "exec",
+            cfg = config.exec(_METAGEN_EXEC_GROUP),
             mandatory = True,
         ),
+    },
+    # Run metagen on the C++ toolchain's execution platform so Xcode-backed
+    # builds execute on macOS while Linux-hosted toolchains stay on Linux.
+    exec_groups = {
+        _METAGEN_EXEC_GROUP: exec_group(toolchains = use_cc_toolchain()),
     },
     fragments = ["cpp"],
     # use_cc_toolchain() resolves to the cc toolchain type of the

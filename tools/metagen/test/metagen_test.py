@@ -125,6 +125,32 @@ class DriverModeTest(unittest.TestCase):
         for flag in raw_flags:
           self.assertIn(flag, flags)
 
+  def test_expand_xcode_placeholders_requires_compile_commands(self):
+    stderr = io.StringIO()
+    argv = [
+        'metagen',
+        '--driver=driver.cc',
+        '--out=gen',
+        '--libclang-from-python-env',
+        '--driver-mode=gcc',
+        '--clang-resource-dir=/unused',
+        '--build-dir=out',
+        '--source-root=.',
+        '--expand-xcode-placeholders',
+    ]
+    parse = types.ModuleType('metagen.parse')
+    layout_extract = types.ModuleType('metagen.layout_extract')
+    with mock.patch.object(sys, 'argv', argv), \
+         contextlib.redirect_stderr(stderr), \
+         mock.patch.object(clang_bootstrap, 'bootstrap_from_python_env'), \
+         mock.patch.object(sys.modules['metagen'], 'parse', parse,
+                           create=True), \
+         mock.patch.object(sys.modules['metagen'], 'layout_extract',
+                           layout_extract, create=True):
+      self.assertEqual(metagen.main(), 1)
+    self.assertIn('--expand-xcode-placeholders requires --compile-commands',
+                  stderr.getvalue())
+
 
 if __name__ == '__main__':
   unittest.main()
