@@ -1807,10 +1807,15 @@ inline size_t hash_value(AllocationType kind) {
   return static_cast<uint8_t>(kind);
 }
 
-inline constexpr bool IsSharedAllocationType(AllocationType kind) {
+inline constexpr bool IsWritableSharedAllocationType(AllocationType kind) {
   return kind == AllocationType::kSharedOld ||
          kind == AllocationType::kSharedMap ||
          kind == AllocationType::kSharedTrusted;
+}
+
+inline constexpr bool IsAnySharedAllocationType(AllocationType kind) {
+  return IsWritableSharedAllocationType(kind) ||
+         kind == AllocationType::kReadOnly;
 }
 
 enum class RecordYoungSlot : bool {

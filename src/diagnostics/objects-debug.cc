@@ -1582,6 +1582,8 @@ void String::StringVerify(Isolate* isolate) {
     CHECK(HasHashCode());
     CHECK(!HeapLayout::InYoungGeneration(this));
   }
+  CHECK_IMPLIES(StringShape(this).IsShared(),
+                HeapLayout::InAnySharedSpace(this));
 }
 
 void ConsString::ConsStringVerify(Isolate* isolate) {

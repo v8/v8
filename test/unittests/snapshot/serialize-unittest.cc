@@ -9114,6 +9114,98 @@ TEST_F(SerializeTest, DeserializeProtectedPointerFromStartupObjectCache) {
   CHECK(found);
 }
 
+#if V8_CAN_CREATE_SHARED_HEAP_BOOL && !COMPRESS_POINTERS_IN_MULTIPLE_CAGES_BOOL
+TEST_F(UninitializedSerializeTest, DeserializeSharedSeqStrings) {
+  DisableEmbeddedBlobRefcounting();
+  v8::StartupData blob;
+  {
+    FlagScope<bool> shared_heap(&v8_flags.shared_heap, true);
+    FlagScope<bool> shared_strings(&v8_flags.shared_strings, true);
+    SnapshotCreatorParams testing_params;
+    v8::SnapshotCreator creator(testing_params.create_params);
+    v8::Isolate* isolate = creator.GetIsolate();
+    {
+      v8::HandleScope handle_scope(isolate);
+      v8::Local<v8::Context> context = v8::Context::New(isolate);
+      v8::Context::Scope context_scope(context);
+
+      i::Isolate* i_isolate = reinterpret_cast<i::Isolate*>(isolate);
+      i::DirectHandle<i::String> one_byte =
+          i_isolate->factory()->NewStringFromAsciiChecked(
+              "shared_seq_one_byte_snapshot");
+      i::DirectHandle<i::String> shared_one_byte =
+          i::String::Share(i_isolate, one_byte);
+      CHECK_EQ(shared_one_byte->map()->instance_type(),
+               i::SHARED_SEQ_ONE_BYTE_STRING_TYPE);
+      CHECK(i::HeapLayout::InWritableSharedSpace(*shared_one_byte));
+
+      const base::uc16 two_byte_chars[] = {'s', 0x1234, 'h', 'a',
+                                           'r', 'e',    'd'};
+      i::DirectHandle<i::String> two_byte =
+          i_isolate->factory()
+              ->NewStringFromTwoByte(base::ArrayVector(two_byte_chars))
+              .ToHandleChecked();
+      i::DirectHandle<i::String> shared_two_byte =
+          i::String::Share(i_isolate, two_byte);
+      CHECK_EQ(shared_two_byte->map()->instance_type(),
+               i::SHARED_SEQ_TWO_BYTE_STRING_TYPE);
+      CHECK(i::HeapLayout::InWritableSharedSpace(*shared_two_byte));
+
+      CHECK_EQ(0u,
+               creator.AddData(context, v8::Utils::ToLocal(shared_one_byte)));
+      CHECK_EQ(1u,
+               creator.AddData(context, v8::Utils::ToLocal(shared_two_byte)));
+      creator.SetDefaultContext(context);
+    }
+    blob =
+        creator.CreateBlob(v8::SnapshotCreator::FunctionCodeHandling::kClear);
+  }
+
+  {
+    FlagScope<bool> shared_heap(&v8_flags.shared_heap, true);
+    FlagScope<bool> shared_strings(&v8_flags.shared_strings, true);
+    SnapshotCreatorParams testing_params(nullptr, &blob);
+    v8::Isolate* isolate = v8::Isolate::New(testing_params.create_params);
+    {
+      v8::Isolate::Scope isolate_scope(isolate);
+      v8::HandleScope handle_scope(isolate);
+      v8::Local<v8::Context> context = v8::Context::New(isolate);
+      v8::Context::Scope context_scope(context);
+
+      i::Isolate* i_isolate = reinterpret_cast<i::Isolate*>(isolate);
+      v8::Local<v8::String> s1 =
+          context->GetDataFromSnapshotOnce<v8::String>(0).ToLocalChecked();
+      v8::Local<v8::String> s2 =
+          context->GetDataFromSnapshotOnce<v8::String>(1).ToLocalChecked();
+
+      i::DirectHandle<i::String> is1 = v8::Utils::OpenDirectHandle(*s1);
+      i::DirectHandle<i::String> is2 = v8::Utils::OpenDirectHandle(*s2);
+
+      CHECK_EQ(is1->map()->instance_type(), i::SHARED_SEQ_ONE_BYTE_STRING_TYPE);
+      CHECK(i::HeapLayout::InWritableSharedSpace(*is1));
+      CHECK(is1->IsShared());
+      CHECK(i::IsShared(*is1));
+
+      CHECK_EQ(is2->map()->instance_type(), i::SHARED_SEQ_TWO_BYTE_STRING_TYPE);
+      CHECK(i::HeapLayout::InWritableSharedSpace(*is2));
+      CHECK(is2->IsShared());
+      CHECK(i::IsShared(*is2));
+
+#ifdef VERIFY_HEAP
+      i::HeapVerifier::VerifyHeap(i_isolate->heap());
+#else
+      USE(i_isolate);
+#endif
+    }
+    isolate->Dispose();
+  }
+
+  delete[] blob.data;
+  FreeCurrentEmbeddedBlob();
+}
+#endif  // V8_CAN_CREATE_SHARED_HEAP_BOOL &&
+        // !COMPRESS_POINTERS_IN_MULTIPLE_CAGES_BOOL
+
 }  // namespace serialize_unittest
 
 TEST(BuiltinsSorterTest, FindBestPredecessorOf) {

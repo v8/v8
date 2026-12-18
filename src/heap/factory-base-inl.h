@@ -169,7 +169,7 @@ Handle<HeapNumber> FactoryBase<Impl>::NewHeapNumber(double value) {
       USE_ALLOCATION_ALIGNMENT_HEAP_NUMBER_BOOL ? kDoubleUnaligned
                                                 : kTaggedAligned);
   std::optional<SharedObjectConditionalSafePublishGuard> publish_guard;
-  if constexpr (IsSharedAllocationType(allocation)) {
+  if constexpr (IsWritableSharedAllocationType(allocation)) {
     publish_guard.emplace(witness.object(), allocation);
   }
   return handle(new (witness) HeapNumber(witness, value), isolate());

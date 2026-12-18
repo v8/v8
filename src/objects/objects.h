@@ -793,7 +793,8 @@ class V8_NODISCARD SharedObjectConditionalSafePublishGuard final {
       : object_(object), apply_fence_(apply_fence) {}
   explicit SharedObjectConditionalSafePublishGuard(Tagged<HeapObject> object,
                                                    AllocationType allocation)
-      : object_(object), apply_fence_(IsSharedAllocationType(allocation)) {}
+      : object_(object),
+        apply_fence_(IsWritableSharedAllocationType(allocation)) {}
   ~SharedObjectConditionalSafePublishGuard() {
     if (apply_fence_) {
       std::atomic_thread_fence(std::memory_order_release);

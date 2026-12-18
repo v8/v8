@@ -905,6 +905,15 @@ Handle<HeapObject> Deserializer<IsolateT>::ReadObject(SnapshotSpace space) {
 
   AllocationType allocation = SpaceToAllocation(space);
 
+  // Shared strings must live in shared space (or read-only space).
+  if (v8_flags.shared_strings && IsStringMap(*map) &&
+      InstanceTypeChecker::IsSharedString(*map)) {
+    if (allocation == AllocationType::kOld) {
+      allocation = AllocationType::kSharedOld;
+    }
+    DCHECK(IsAnySharedAllocationType(allocation));
+  }
+
   // When sharing a string table, all in-place internalizable and internalized
   // strings internalized strings are allocated in the shared heap.
   //
@@ -941,7 +950,7 @@ Handle<HeapObject> Deserializer<IsolateT>::ReadObject(SnapshotSpace space) {
   //       previously allocated object has a valid size (see `Allocate`).
 
   const InSharedSpace in_shared_space =
-      InSharedSpace{IsSharedAllocationType(allocation)};
+      InSharedSpace{IsWritableSharedAllocationType(allocation)};
   const InTrustedSpace in_trusted_space =
       InTrustedSpace{space == SnapshotSpace::kTrusted};
   Tagged<HeapObject> raw_obj = Allocate(
@@ -1014,6 +1023,9 @@ Handle<HeapObject> Deserializer<IsolateT>::ReadObject(SnapshotSpace space) {
   }
 #endif  // DEBUG
 
+  // Ensure initialization writes are visible before a shared object escapes.
+  SharedObjectConditionalSafePublishGuard publish_guard(
+      *obj, SharedFlag{in_shared_space.value()});
   return obj;
 }
 

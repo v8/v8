@@ -170,7 +170,7 @@ constexpr AllocationSpace AllocationTypeToGCSpace(AllocationType type) {
 void HeapAllocator::CollectGarbage(AllocationType allocation,
                                    GarbageCollectionReason gc_reason,
                                    GCCallbackFlags gc_callback_flags) {
-  if (IsSharedAllocationType(allocation)) {
+  if (IsWritableSharedAllocationType(allocation)) {
     auto* isolate = heap_->isolate();
     if (isolate->shared_space_isolate() == isolate &&
         local_heap_->is_main_thread()) {
@@ -196,7 +196,7 @@ void HeapAllocator::CollectGarbage(AllocationType allocation,
 }
 
 void HeapAllocator::CollectAllAvailableGarbage(AllocationType allocation) {
-  if (IsSharedAllocationType(allocation)) {
+  if (IsWritableSharedAllocationType(allocation)) {
     auto* isolate = heap_->isolate();
     if (isolate->shared_space_isolate() == isolate &&
         local_heap_->is_main_thread()) {
@@ -476,7 +476,7 @@ bool HeapAllocator::ReachedAllocationTimeout() {
 #endif  // V8_ENABLE_ALLOCATION_TIMEOUT
 
 Heap* HeapAllocator::heap_for_allocation(AllocationType allocation) {
-  if (IsSharedAllocationType(allocation)) {
+  if (IsWritableSharedAllocationType(allocation)) {
     return heap_->isolate()->shared_space_isolate()->heap();
   } else {
     return heap_;

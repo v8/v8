@@ -38,7 +38,8 @@ DirectHandle<Managed<CppType>> Managed<CppType>::From(
     std::shared_ptr<CppType> shared_ptr, AllocationType allocation_type) {
   static constexpr ExternalPointerTag kTag = TagForManaged<CppType>::value;
   static_assert(IsManagedExternalPointerType(kTag));
-  SharedFlag shared = SharedFlag(IsSharedAllocationType(allocation_type));
+  SharedFlag shared =
+      SharedFlag(IsWritableSharedAllocationType(allocation_type));
   auto destructor = new ManagedPtrDestructor(
       estimated_size, new std::shared_ptr<CppType>{std::move(shared_ptr)},
       detail::Destructor<CppType>, shared);
