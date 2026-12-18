@@ -1579,13 +1579,6 @@
 }],  # 'full_debug'
 
 ##############################################################################
-['byteorder == big', {
-  # Emscripten requires little-endian, skip all tests on big endian platforms.
-  # TODO(mips-team): Fix Wasm for big-endian.
-  'wasm/*': [SKIP],
-}],  # 'byteorder == big'
-
-##############################################################################
 # 32-bit platforms
 ['arch in (ia32, arm, riscv32)', {
   # Needs >2GB of available contiguous memory.
@@ -2556,6 +2549,8 @@
   'regress/regress-324028': [SKIP],
   'regress/regress-crbug-1029658': [SKIP],
   'regress/regress-crbug-650933': [SKIP],
+  # Need to verify all wasm tests pass
+  'wasm/*': [SKIP],
 }],  # 'system == aix'
 
 ##############################################################################
