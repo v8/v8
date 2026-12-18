@@ -920,7 +920,7 @@ OpIndex GraphBuilder::Process(
                                             : MemoryRepresentation::Int32()));
           CHECK_EQ(load->result_rep, RegisterRepresentation::WordPtr());
           // In this case we turn the load into a tagged load directly...
-          load->loaded_rep = MemoryRepresentation::UncompressedTaggedPointer();
+          load->loaded_rep = MemoryRepresentation::AnyUncompressedTagged();
           load->result_rep = RegisterRepresentation::Tagged();
           // ... and skip the bitcast.
           return input;

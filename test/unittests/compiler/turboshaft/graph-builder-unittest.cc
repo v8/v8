@@ -26,7 +26,9 @@ namespace v8::internal::compiler::turboshaft {
 class GraphBuilderTest : public TestWithIsolateAndZone {
  protected:
   template <typename BuildFn, typename CheckFn>
-  void BuildAndCheck(MachineSignature* sig, BuildFn&& build, CheckFn&& check) {
+  void BuildAndCheck(
+      MachineSignature* sig, BuildFn&& build, CheckFn&& check,
+      TurboshaftPipelineKind pipeline_kind = TurboshaftPipelineKind::kJS) {
     CallDescriptor* desc = Linkage::GetSimplifiedCDescriptor(zone(), sig);
     TFGraph tf_graph(zone());
     RawMachineAssembler rasm(i_isolate(), &tf_graph, desc);
@@ -38,8 +40,8 @@ class GraphBuilderTest : public TestWithIsolateAndZone {
         testing::UnitTest::GetInstance()->current_test_info();
     OptimizedCompilationInfo info(test_info->name(), zone(),
                                   CodeKind::FOR_TESTING_JS);
-    PipelineData data(&zone_stats, TurboshaftPipelineKind::kJS, i_isolate(),
-                      &info, AssemblerOptions::Default(i_isolate()));
+    PipelineData data(&zone_stats, pipeline_kind, i_isolate(), &info,
+                      AssemblerOptions::Default(i_isolate()));
     data.InitializeGraphComponent(nullptr, Graph::Origin::kCreatedFromTurbofan);
     Linkage linkage(desc);
     Zone phase_zone(zone()->allocator(), "graph-builder-test-phase-zone");
@@ -154,6 +156,42 @@ TEST_F(GraphBuilderTest, AtomicStore) {
         TestAtomicStore(true, order, access_kind);
       }
     }
+  }
+}
+
+TEST_F(GraphBuilderTest, CSABitcastWordToTaggedRawLoad) {
+  for (MachineType load_type :
+       {MachineType::Pointer(), MachineType::IntPtr()}) {
+    MachineSignature::Builder sig_builder(zone(), 1, 1);
+    sig_builder.AddReturn(MachineType::AnyTagged());
+    sig_builder.AddParam(MachineType::Pointer());
+
+    BuildAndCheck(
+        sig_builder.Get(),
+        [&](RawMachineAssembler& rasm) {
+          Node* base = rasm.Parameter(0);
+          Node* load = rasm.Load(load_type, base);
+          // Match CSA's effect-chained graph, where BitcastWordToTagged takes
+          // the Load as both value and effect input.
+          Node* bitcast =
+              rasm.AddNode(rasm.machine()->BitcastWordToTagged(), load, load);
+          rasm.Return(bitcast);
+        },
+        [&](const Graph& graph) {
+          const LoadOp* found_load = nullptr;
+          for (const Operation& op : graph.AllOperations()) {
+            EXPECT_FALSE(op.Is<TaggedBitcastOp>());
+            if (const LoadOp* load = op.TryCast<LoadOp>()) {
+              EXPECT_EQ(found_load, nullptr);
+              found_load = load;
+            }
+          }
+          ASSERT_NE(found_load, nullptr);
+          EXPECT_EQ(found_load->loaded_rep,
+                    MemoryRepresentation::AnyUncompressedTagged());
+          EXPECT_EQ(found_load->result_rep, RegisterRepresentation::Tagged());
+        },
+        TurboshaftPipelineKind::kCSA);
   }
 }
 
