@@ -5,6 +5,8 @@
 #ifndef V8_BASELINE_IA32_BASELINE_ASSEMBLER_IA32_INL_H_
 #define V8_BASELINE_IA32_BASELINE_ASSEMBLER_IA32_INL_H_
 
+#include <iterator>
+
 #include "src/baseline/baseline-assembler.h"
 #include "src/codegen/ia32/register-ia32.h"
 #include "src/codegen/interface-descriptors.h"
@@ -18,7 +20,7 @@ namespace baseline {
 namespace detail {
 
 static constexpr Register kScratchRegisters[] = {ecx, edx, esi, edi};
-static constexpr int kNumScratchRegisters = arraysize(kScratchRegisters);
+static constexpr int kNumScratchRegisters = std::size(kScratchRegisters);
 
 }  // namespace detail
 

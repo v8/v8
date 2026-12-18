@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <type_traits>
@@ -635,7 +636,7 @@ constexpr RegisterOperandMask kRegisterOperandMasks[] = {
     BYTECODE_LIST(MASK, MASK)
 #undef MASK
 };
-static_assert(arraysize(kRegisterOperandMasks) ==
+static_assert(std::size(kRegisterOperandMasks) ==
               interpreter::Bytecodes::kBytecodeCount);
 
 // True if operand `operand_index` of `bc` is read from its stack slot directly.

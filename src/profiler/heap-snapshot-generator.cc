@@ -5,6 +5,7 @@
 #include "src/profiler/heap-snapshot-generator.h"
 
 #include <array>
+#include <iterator>
 #include <optional>
 #include <utility>
 
@@ -2028,7 +2029,7 @@ void V8HeapExplorer::ExtractContextReferences(HeapEntry* entry,
                          context->get(Context::EXTENSION_INDEX, kRelaxedLoad),
                          Context::OffsetOfElementAt(Context::EXTENSION_INDEX));
 
-    for (size_t i = 0; i < arraysize(native_context_names); i++) {
+    for (size_t i = 0; i < std::size(native_context_names); i++) {
       int index = native_context_names[i].index;
       const char* name = native_context_names[i].name;
       SetInternalReference(entry, name, context->get(index, kRelaxedLoad),

@@ -5,6 +5,7 @@
 #include "src/interpreter/interpreter-generator.h"
 
 #include <array>
+#include <iterator>
 #include <tuple>
 
 #include "src/builtins/builtins-constructor-gen.h"
@@ -2061,7 +2062,7 @@ IGNITION_HANDLER(TestTypeOf, InterpreterAssembler) {
   // We just use the final label as the default and properly CSA_DCHECK
   // that the {literal_flag} is valid here; this significantly improves
   // the generated code (compared to having a default label that aborts).
-  unsigned const num_cases = arraysize(cases);
+  unsigned const num_cases = std::size(cases);
   CSA_DCHECK(this, Uint32LessThan(literal_flag, Int32Constant(num_cases)));
   Switch(literal_flag, labels[num_cases - 1], cases, labels, num_cases - 1);
 

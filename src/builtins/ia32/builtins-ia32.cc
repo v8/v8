@@ -4,6 +4,8 @@
 
 #if V8_TARGET_ARCH_IA32
 
+#include <iterator>
+
 #include "src/api/api-arguments.h"
 #include "src/base/bits-iterator.h"
 #include "src/base/iterator.h"
@@ -3195,15 +3197,15 @@ int SaveWasmParams(MacroAssembler* masm) {
   // overwritten in the subsequent runtime call. We don't have any callee-saved
   // registers in wasm, so no need to store anything else.
   static_assert(WasmLiftoffSetupFrameConstants::kNumberOfSavedGpParamRegs + 1 ==
-                    arraysize(wasm::kGpParamRegisters),
+                    std::size(wasm::kGpParamRegisters),
                 "frame size mismatch");
   for (Register reg : wasm::kGpParamRegisters) {
     __ Push(reg);
   }
   static_assert(WasmLiftoffSetupFrameConstants::kNumberOfSavedFpParamRegs ==
-                    arraysize(wasm::kFpParamRegisters),
+                    std::size(wasm::kFpParamRegisters),
                 "frame size mismatch");
-  __ AllocateStackSpace(kSimd128Size * arraysize(wasm::kFpParamRegisters));
+  __ AllocateStackSpace(kSimd128Size * std::size(wasm::kFpParamRegisters));
   int offset = 0;
   for (DoubleRegister reg : wasm::kFpParamRegisters) {
     __ movdqu(Operand(esp, offset), reg);
@@ -3220,7 +3222,7 @@ void RestoreWasmParams(MacroAssembler* masm, int offset) {
     __ movdqu(reg, Operand(esp, offset));
   }
   DCHECK_EQ(0, offset);
-  __ add(esp, Immediate(kSimd128Size * arraysize(wasm::kFpParamRegisters)));
+  __ add(esp, Immediate(kSimd128Size * std::size(wasm::kFpParamRegisters)));
   for (Register reg : base::Reversed(wasm::kGpParamRegisters)) {
     __ Pop(reg);
   }
@@ -3727,8 +3729,8 @@ void JSToWasmWrapperHelper(MacroAssembler* masm, wasm::Promise mode) {
   // The first GP parameter holds the trusted instance data or the import data.
   // This is handled specially.
   constexpr int unpadded_stack_params_offset =
-      (arraysize(wasm::kGpParamRegisters) - 1) * kSystemPointerSize +
-      arraysize(wasm::kFpParamRegisters) * kDoubleSize;
+      (std::size(wasm::kGpParamRegisters) - 1) * kSystemPointerSize +
+      std::size(wasm::kFpParamRegisters) * kDoubleSize;
   constexpr int param_padding =
       unpadded_stack_params_offset & kSystemPointerSize;
   constexpr int stack_params_offset =
@@ -3854,14 +3856,14 @@ void JSToWasmWrapperHelper(MacroAssembler* masm, wasm::Promise mode) {
   __ bind(&finish_stack_params);
 
   int next_offset = stack_params_offset;
-  for (size_t i = arraysize(wasm::kFpParamRegisters) - 1;
-       i < arraysize(wasm::kFpParamRegisters); --i) {
+  for (size_t i = std::size(wasm::kFpParamRegisters) - 1;
+       i < std::size(wasm::kFpParamRegisters); --i) {
     next_offset -= kDoubleSize;
     __ Movsd(wasm::kFpParamRegisters[i], MemOperand(params_start, next_offset));
   }
 
   next_offset -= param_padding;
-  for (size_t i = arraysize(wasm::kGpParamRegisters) - 1; i > 0; --i) {
+  for (size_t i = std::size(wasm::kGpParamRegisters) - 1; i > 0; --i) {
     next_offset -= kSystemPointerSize;
     __ mov(wasm::kGpParamRegisters[i], MemOperand(params_start, next_offset));
   }
@@ -3976,9 +3978,9 @@ void Builtins::Generate_WasmToJsWrapperAsm(MacroAssembler* masm) {
   Register scratch = edi;
   __ pop(scratch);
 
-  int required_stack_space = arraysize(wasm::kFpParamRegisters) * kDoubleSize;
+  int required_stack_space = std::size(wasm::kFpParamRegisters) * kDoubleSize;
   __ sub(esp, Immediate(required_stack_space));
-  for (int i = 0; i < static_cast<int>(arraysize(wasm::kFpParamRegisters));
+  for (int i = 0; i < static_cast<int>(std::size(wasm::kFpParamRegisters));
        ++i) {
     __ Movsd(MemOperand(esp, i * kDoubleSize), wasm::kFpParamRegisters[i]);
   }
@@ -3990,7 +3992,7 @@ void Builtins::Generate_WasmToJsWrapperAsm(MacroAssembler* masm) {
   __ push(eax);
   // Push the GP registers in reverse order so that they are on the stack like
   // in an array, with the first item being at the lowest address.
-  for (size_t i = arraysize(wasm::kGpParamRegisters) - 1; i > 0; --i) {
+  for (size_t i = std::size(wasm::kGpParamRegisters) - 1; i > 0; --i) {
     __ push(wasm::kGpParamRegisters[i]);
   }
   // Reserve a slot for the signature.
@@ -4708,15 +4710,15 @@ void Builtins::Generate_WasmReturnFromSegment(MacroAssembler* masm) {
   for (Register reg : base::Reversed(wasm::kGpReturnRegisters)) {
     __ push(reg);
   }
-  __ sub(esp, Immediate(arraysize(wasm::kFpReturnRegisters) * kSimd128Size));
-  for (size_t i = 0; i < arraysize(wasm::kFpReturnRegisters); i++) {
+  __ sub(esp, Immediate(std::size(wasm::kFpReturnRegisters) * kSimd128Size));
+  for (size_t i = 0; i < std::size(wasm::kFpReturnRegisters); i++) {
     __ Movdqu(Operand(esp, kSimd128Size * i), wasm::kFpReturnRegisters[i]);
   }
 
   {
     FrameScope scope(masm, StackFrame::MANUAL);
-    int saved_size = arraysize(wasm::kGpReturnRegisters) * kSystemPointerSize +
-                     arraysize(wasm::kFpReturnRegisters) * kSimd128Size;
+    int saved_size = std::size(wasm::kGpReturnRegisters) * kSystemPointerSize +
+                     std::size(wasm::kFpReturnRegisters) * kSimd128Size;
     __ mov(ecx, esp);
     Register scratch = edx;
     __ PrepareCallCFunction(2, scratch);
@@ -4728,10 +4730,10 @@ void Builtins::Generate_WasmReturnFromSegment(MacroAssembler* masm) {
   }
   __ mov(ebp, kReturnRegister0);
 
-  for (size_t i = 0; i < arraysize(wasm::kFpReturnRegisters); i++) {
+  for (size_t i = 0; i < std::size(wasm::kFpReturnRegisters); i++) {
     __ Movdqu(wasm::kFpReturnRegisters[i], Operand(esp, kSimd128Size * i));
   }
-  __ add(esp, Immediate(arraysize(wasm::kFpReturnRegisters) * kSimd128Size));
+  __ add(esp, Immediate(std::size(wasm::kFpReturnRegisters) * kSimd128Size));
   for (Register reg : wasm::kGpReturnRegisters) {
     __ pop(reg);
   }

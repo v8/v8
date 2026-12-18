@@ -14,6 +14,7 @@
 
 #include <array>
 #include <atomic>
+#include <iterator>
 #include <vector>
 
 #include "src/base/compiler-specific.h"
@@ -438,10 +439,10 @@ class LogicVRegister {
  public:
   inline LogicVRegister(SimVRegister& other)  // NOLINT
       : register_(other) {
-    for (unsigned i = 0; i < arraysize(saturated_); i++) {
+    for (unsigned i = 0; i < std::size(saturated_); i++) {
       saturated_[i] = kNotSaturated;
     }
-    for (unsigned i = 0; i < arraysize(round_); i++) {
+    for (unsigned i = 0; i < std::size(round_); i++) {
       round_[i] = false;
     }
   }

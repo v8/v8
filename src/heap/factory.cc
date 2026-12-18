@@ -6,6 +6,7 @@
 
 #include <algorithm>  // For copy
 #include <bit>
+#include <iterator>
 #include <memory>     // For shared_ptr<>
 #include <optional>
 #include <string>
@@ -4438,7 +4439,7 @@ Handle<String> Factory::SizeToString(size_t value, bool check_cache) {
     result = DoubleToString(double_value, false, cache_mode);
   } else {
     char arr[kNumberToStringBufferSize];
-    base::Vector<char> buffer(arr, arraysize(arr));
+    base::Vector<char> buffer(arr, std::size(arr));
     // Build the string backwards from the least significant digit.
     int i = buffer.length();
     size_t value_copy = value;

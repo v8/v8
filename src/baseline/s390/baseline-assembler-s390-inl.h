@@ -5,6 +5,8 @@
 #ifndef V8_BASELINE_S390_BASELINE_ASSEMBLER_S390_INL_H_
 #define V8_BASELINE_S390_BASELINE_ASSEMBLER_S390_INL_H_
 
+#include <iterator>
+
 #include "src/baseline/baseline-assembler.h"
 #include "src/codegen/interface-descriptors.h"
 #include "src/codegen/s390/assembler-s390-inl.h"
@@ -17,7 +19,7 @@ namespace baseline {
 namespace detail {
 
 static constexpr Register kScratchRegisters[] = {r8, ip, r1};
-static constexpr int kNumScratchRegisters = arraysize(kScratchRegisters);
+static constexpr int kNumScratchRegisters = std::size(kScratchRegisters);
 
 #ifdef DEBUG
 inline bool Clobbers(Register target, MemOperand op) {

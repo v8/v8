@@ -8,6 +8,7 @@
 
 #include <array>
 #include <functional>
+#include <iterator>
 #include <optional>
 #include <type_traits>
 
@@ -3507,10 +3508,10 @@ TNode<Numeric> CodeStubAssembler::LoadFixedTypedArrayElementAsTagged(
       TYPED_ARRAYS(TYPED_ARRAY_CASE)
 #undef TYPED_ARRAY_CASE
   };
-  static_assert(arraysize(elements_kinds) == arraysize(elements_kind_labels));
+  static_assert(std::size(elements_kinds) == std::size(elements_kind_labels));
 
   Switch(elements_kind, &if_unknown_type, elements_kinds, elements_kind_labels,
-         arraysize(elements_kinds));
+         std::size(elements_kinds));
 
   BIND(&if_unknown_type);
   Unreachable();
@@ -3627,7 +3628,7 @@ TNode<Object> CodeStubAssembler::LoadFixedArrayBaseElementAsTagged(
                      &if_packed_double,
                      // HOLEY_DOUBLE_ELEMENTS
                      &if_holey_double};
-  Switch(elements_kind, &if_dictionary, kinds, labels, arraysize(kinds));
+  Switch(elements_kind, &if_dictionary, kinds, labels, std::size(kinds));
 
   BIND(&if_packed);
   {
@@ -10001,11 +10002,11 @@ TNode<String> ToDirectStringAssembler::TryToDirect(Label* if_bailout) {
     Label* labels[] = {
         &out, &if_iscons, &if_isexternal, &if_issliced, &if_isthin,
     };
-    static_assert(arraysize(values) == arraysize(labels));
+    static_assert(std::size(values) == std::size(labels));
 
     const TNode<Int32T> representation = Word32And(
         var_instance_type_.value(), Int32Constant(kStringRepresentationMask));
-    Switch(representation, if_bailout, values, labels, arraysize(values));
+    Switch(representation, if_bailout, values, labels, std::size(values));
 #endif
   }
 
@@ -13448,8 +13449,8 @@ void CodeStubAssembler::TryLookupElement(
       &if_rab_gsab_typedarray,
   };
   // clang-format on
-  static_assert(arraysize(values) == arraysize(labels));
-  Switch(elements_kind, if_bailout, values, labels, arraysize(values));
+  static_assert(std::size(values) == std::size(labels));
+  Switch(elements_kind, if_bailout, values, labels, std::size(values));
 
   BIND(&if_isobjectorsmi);
   {
@@ -20440,9 +20441,9 @@ TNode<Code> CodeStubAssembler::GetSharedFunctionInfoCode(
         &check_is_wasm_resume,
 #endif  // V8_ENABLE_WEBASSEMBLY
     };
-    static_assert(arraysize(case_values) == arraysize(case_labels));
+    static_assert(std::size(case_values) == std::size(case_labels));
     Switch(data_type, &unknown_data, case_values, case_labels,
-           arraysize(case_labels));
+           std::size(case_labels));
 
     // IsFunctionTemplateInfo: API call
     BIND(&check_is_function_template_info);

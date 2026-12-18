@@ -5,6 +5,7 @@
 #include "src/execution/frames.h"
 
 #include <cstdint>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <sstream>
@@ -2212,7 +2213,7 @@ void TypedFrame::IterateParamsOfGenericWasmToJSWrapper(RootVisitor* v) const {
       int slot_offset = 0;
       // We have to do a reverse lookup in the kGPParamRegisters array. This
       // can be optimized if necessary.
-      for (size_t i = 1; i < arraysize(wasm::kGpParamRegisters); ++i) {
+      for (size_t i = 1; i < std::size(wasm::kGpParamRegisters); ++i) {
         if (wasm::kGpParamRegisters[i].code() == l.AsRegister()) {
           // The first register (the instance) does not get spilled.
           slot_offset = static_cast<int>(i) - 1;
@@ -2234,8 +2235,8 @@ void TypedFrame::IterateParamsOfGenericWasmToJSWrapper(RootVisitor* v) const {
       // instance register).
       size_t slots_per_float64 = kDoubleSize / kSystemPointerSize;
       size_t param_start_offset =
-          arraysize(wasm::kGpParamRegisters) - 1 +
-          (arraysize(wasm::kFpParamRegisters) * slots_per_float64) + 2 +
+          std::size(wasm::kGpParamRegisters) - 1 +
+          (std::size(wasm::kFpParamRegisters) * slots_per_float64) + 2 +
           size_of_sig;
 
       // The wasm-to-js wrapper pushes all but the first gp parameter register
@@ -2244,7 +2245,7 @@ void TypedFrame::IterateParamsOfGenericWasmToJSWrapper(RootVisitor* v) const {
       // size of a double on the stack is two words, then there is an alignment
       // word between the pushed gp registers and the pushed fp registers, so
       // that the whole spill area is double-size aligned.
-      if (arraysize(wasm::kGpParamRegisters) % 2 == (0) &&
+      if (std::size(wasm::kGpParamRegisters) % 2 == (0) &&
           kSystemPointerSize != kDoubleSize) {
         param_start_offset++;
       }

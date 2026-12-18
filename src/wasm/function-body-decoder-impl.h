@@ -15,6 +15,7 @@
 #include <inttypes.h>
 
 #include <bit>
+#include <iterator>
 
 #include "src/base/bounds.h"
 #include "src/base/small-vector.h"
@@ -83,7 +84,7 @@ inline constexpr LoadType GetLoadType(WasmOpcode opcode) {
       LoadType::kI32Load16S, LoadType::kI32Load16U, LoadType::kI64Load8S,
       LoadType::kI64Load8U,  LoadType::kI64Load16S, LoadType::kI64Load16U,
       LoadType::kI64Load32S, LoadType::kI64Load32U};
-  static_assert(arraysize(kLoadTypes) == kMaxOpcode - kMinOpcode + 1);
+  static_assert(std::size(kLoadTypes) == kMaxOpcode - kMinOpcode + 1);
   DCHECK_LE(kMinOpcode, opcode);
   DCHECK_GE(kMaxOpcode, opcode);
   return kLoadTypes[opcode - kMinOpcode];
@@ -99,7 +100,7 @@ inline constexpr StoreType GetStoreType(WasmOpcode opcode) {
       StoreType::kI32Store,  StoreType::kI64Store,   StoreType::kF32Store,
       StoreType::kF64Store,  StoreType::kI32Store8,  StoreType::kI32Store16,
       StoreType::kI64Store8, StoreType::kI64Store16, StoreType::kI64Store32};
-  static_assert(arraysize(kStoreTypes) == kMaxOpcode - kMinOpcode + 1);
+  static_assert(std::size(kStoreTypes) == kMaxOpcode - kMinOpcode + 1);
   DCHECK_LE(kMinOpcode, opcode);
   DCHECK_GE(kMaxOpcode, opcode);
   return kStoreTypes[opcode - kMinOpcode];

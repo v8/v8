@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iomanip>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <set>
@@ -339,7 +340,7 @@ Flag flags[] = {
 #undef FLAG_MODE_META
 };
 
-constexpr size_t kNumFlags = arraysize(flags);
+constexpr size_t kNumFlags = std::size(flags);
 
 base::Vector<Flag> Flags() { return base::ArrayVector(flags); }
 

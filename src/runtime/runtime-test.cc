@@ -7,6 +7,7 @@
 #include <stdio.h>
 
 #include <iomanip>
+#include <iterator>
 #include <memory>
 
 #include "include/v8-function.h"
@@ -310,7 +311,7 @@ RUNTIME_FUNCTION(Runtime_LeakHole) {
   uint32_t index = 0;
   if (args.length() == 1 && !IsUndefined(args[0])) {
     CHECK_UNLESS_FUZZING(Object::ToUint32(args[0], &index));
-    CHECK_UNLESS_FUZZING(index < arraysize(kHoleRoots));
+    CHECK_UNLESS_FUZZING(index < std::size(kHoleRoots));
   }
 
   return ReadOnlyRoots(isolate).object_at(kHoleRoots[index]);

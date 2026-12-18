@@ -9,6 +9,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
 
 #include "src/base/debug/stack_trace.h"
 #include "src/base/platform/platform.h"
@@ -192,8 +193,8 @@ namespace {
 class FailureMessage {
  public:
   explicit FailureMessage(const char* format, va_list arguments) {
-    memset(&message_, 0, arraysize(message_));
-    v8::base::OS::VSNPrintF(&message_[0], arraysize(message_), format,
+    memset(&message_, 0, std::size(message_));
+    v8::base::OS::VSNPrintF(&message_[0], std::size(message_), format,
                             arguments);
   }
 

@@ -37,6 +37,7 @@
 #include "src/codegen/ia32/assembler-ia32.h"
 
 #include <cstring>
+#include <iterator>
 
 #if V8_TARGET_ARCH_IA32
 
@@ -92,7 +93,7 @@ bool OSHasAVXSupport() {
   // Mac OS X up to 10.9 has a bug where AVX transitions were indeed being
   // caused by ISRs, so we detect that here and disable AVX in that case.
   char buffer[128];
-  size_t buffer_size = arraysize(buffer);
+  size_t buffer_size = std::size(buffer);
   int ctl_name[] = {CTL_KERN, KERN_OSRELEASE};
   if (sysctl(ctl_name, 2, buffer, &buffer_size, nullptr, 0) != 0) {
     FATAL("V8 failed to get kernel version");

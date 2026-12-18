@@ -5,6 +5,7 @@
 #ifndef V8_WASM_BASELINE_X64_LIFTOFF_ASSEMBLER_X64_INL_H_
 #define V8_WASM_BASELINE_X64_LIFTOFF_ASSEMBLER_X64_INL_H_
 
+#include <iterator>
 #include <optional>
 
 #include "src/base/overflowing-math.h"
@@ -5337,7 +5338,7 @@ void LiftoffAssembler::CallC(const std::initializer_list<VarState> args,
 #endif
   ParallelMove parallel_move{this};
   for (const VarState& arg : args) {
-    if (reg_args < int{arraysize(kCArgRegs)}) {
+    if (reg_args < int{std::size(kCArgRegs)}) {
       parallel_move.LoadIntoRegister(LiftoffRegister{kCArgRegs[reg_args]}, arg);
       ++reg_args;
     } else {

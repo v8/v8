@@ -29,8 +29,8 @@ class EntryFrameConstants : public AllStatic {
 class WasmLiftoffSetupFrameConstants : public TypedFrameConstants {
  public:
   // Number of gp parameters, without the instance.
-  // Note that {kNumberOfSavedGpParamRegs} = arraysize(wasm::kGpParamRegisters)
-  // - 1, {kNumberOfSavedFpParamRegs} = arraysize(wasm::kFpParamRegisters). Here
+  // Note that {kNumberOfSavedGpParamRegs} = std::size(wasm::kGpParamRegisters)
+  // - 1, {kNumberOfSavedFpParamRegs} = std::size(wasm::kFpParamRegisters). Here
   // we use immediate values instead to avoid circular references (introduced by
   // linkage_location.h, issue: v8:14035) and resultant compilation errors.
   static constexpr int kNumberOfSavedGpParamRegs = 6;

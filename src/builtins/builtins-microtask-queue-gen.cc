@@ -2,6 +2,8 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <iterator>
+
 #include "src/base/strong-alias.h"
 #include "src/builtins/builtins-utils-gen.h"
 #include "src/codegen/code-stub-assembler-inl.h"
@@ -256,9 +258,9 @@ void MicrotaskQueueBuiltinsAssembler::RunSingleMicrotask(
                           &is_promise_reject_reaction_job,
                           &is_promise_resolve_thenable_job,
                           &is_async_resume};
-  static_assert(arraysize(case_values) == arraysize(case_labels), "");
+  static_assert(std::size(case_values) == std::size(case_labels), "");
   Switch(microtask_type, &is_unreachable, case_values, case_labels,
-         arraysize(case_labels));
+         std::size(case_labels));
 
   BIND(&is_callable);
   {

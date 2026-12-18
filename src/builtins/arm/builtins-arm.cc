@@ -4,6 +4,8 @@
 
 #if V8_TARGET_ARCH_ARM
 
+#include <iterator>
+
 #include "src/api/api-arguments.h"
 #include "src/base/iterator.h"
 #include "src/builtins/builtins-descriptors.h"
@@ -2899,9 +2901,9 @@ struct SaveWasmParamsScope {
             fp_param_reg.code() <= highest_fp_reg.code());
     }
 
-    CHECK_EQ(gp_regs.Count(), arraysize(wasm::kGpParamRegisters) + 1);
+    CHECK_EQ(gp_regs.Count(), std::size(wasm::kGpParamRegisters) + 1);
     CHECK_EQ(highest_fp_reg.code() - lowest_fp_reg.code() + 1,
-             arraysize(wasm::kFpParamRegisters));
+             std::size(wasm::kFpParamRegisters));
     CHECK_EQ(gp_regs.Count(),
              WasmLiftoffSetupFrameConstants::kNumberOfSavedGpParamRegs +
                  1 /* instance */ + 1 /* lr */);
@@ -3330,7 +3332,7 @@ void GetContextFromImplicitArg(MacroAssembler* masm, Register data,
 void Builtins::Generate_WasmToJsWrapperAsm(MacroAssembler* masm) {
   // Push registers in reverse order so that they are on the stack like
   // in an array, with the first item being at the lowest address.
-  for (int i = static_cast<int>(arraysize(wasm::kFpParamRegisters)) - 1; i >= 0;
+  for (int i = static_cast<int>(std::size(wasm::kFpParamRegisters)) - 1; i >= 0;
        --i) {
     __ vpush(wasm::kFpParamRegisters[i]);
   }
@@ -3940,8 +3942,8 @@ void JSToWasmWrapperHelper(MacroAssembler* masm, wasm::Promise mode) {
   // The first GP parameter holds the trusted instance data or the import data.
   // This is handled specially.
   constexpr int unpadded_stack_params_offset =
-      (arraysize(wasm::kGpParamRegisters) - 1) * kSystemPointerSize +
-      arraysize(wasm::kFpParamRegisters) * kDoubleSize;
+      (std::size(wasm::kGpParamRegisters) - 1) * kSystemPointerSize +
+      std::size(wasm::kFpParamRegisters) * kDoubleSize;
   constexpr int param_padding =
       unpadded_stack_params_offset & kSystemPointerSize;
   constexpr int stack_params_offset =
@@ -4069,7 +4071,7 @@ void JSToWasmWrapperHelper(MacroAssembler* masm, wasm::Promise mode) {
     }
 
     size_t next_offset = 0;
-    for (size_t i = 1; i < arraysize(wasm::kGpParamRegisters); i++) {
+    for (size_t i = 1; i < std::size(wasm::kGpParamRegisters); i++) {
       // Check that {params_start} does not overlap with any of the parameter
       // registers, so that we don't overwrite it by accident with the loads
       // below.
@@ -4079,7 +4081,7 @@ void JSToWasmWrapperHelper(MacroAssembler* masm, wasm::Promise mode) {
     }
 
     next_offset += param_padding;
-    for (size_t i = 0; i < arraysize(wasm::kFpParamRegisters); i++) {
+    for (size_t i = 0; i < std::size(wasm::kFpParamRegisters); i++) {
       __ vldr(wasm::kFpParamRegisters[i],
               MemOperand(params_start, next_offset));
       next_offset += kDoubleSize;

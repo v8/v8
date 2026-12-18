@@ -20,6 +20,7 @@
 #include <sys/wait.h>
 
 #include <atomic>
+#include <iterator>
 #include <vector>
 
 #include "src/api/api-inl.h"
@@ -260,7 +261,7 @@ void DisassemblePreviousInstruction(struct user_regs_struct& regs,
   // words.
   uint8_t bytes_around_rip[40];             // Five whole words.
   size_t rip_offset = 16 + (regs.rip & 7);  // Somewhere in [16, 23].
-  for (size_t offset = 0; offset < arraysize(bytes_around_rip);
+  for (size_t offset = 0; offset < std::size(bytes_around_rip);
        offset += i::kSystemPointerSize) {
     errno = 0;
     uint64_t data = ptrace(PTRACE_PEEKTEXT, g_support.d8_pid,

@@ -5,6 +5,7 @@
 #ifndef V8_CODEGEN_INTERFACE_DESCRIPTORS_H_
 #define V8_CODEGEN_INTERFACE_DESCRIPTORS_H_
 
+#include <iterator>
 #include <memory>
 
 #include "src/base/logging.h"
@@ -747,9 +748,9 @@ constexpr EmptyDoubleRegisterArray DoubleRegisterArray() { return {}; }
   static constexpr MachineType kMachineTypes[] = {__VA_ARGS__};               \
   static void InitializeTypes(CallInterfaceDescriptorData* data) {            \
     static_assert(                                                            \
-        kReturnCount + kParameterCount == arraysize(kMachineTypes),           \
+        kReturnCount + kParameterCount == std::size(kMachineTypes),           \
         "Parameter names definition is not consistent with parameter types"); \
-    data->InitializeTypes(kMachineTypes, arraysize(kMachineTypes));           \
+    data->InitializeTypes(kMachineTypes, std::size(kMachineTypes));           \
   }
 
 #define DEFINE_PARAMETER_TYPES(...)                                       \

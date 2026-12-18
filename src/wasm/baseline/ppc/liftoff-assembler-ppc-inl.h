@@ -5,6 +5,8 @@
 #ifndef V8_WASM_BASELINE_PPC_LIFTOFF_ASSEMBLER_PPC_INL_H_
 #define V8_WASM_BASELINE_PPC_LIFTOFF_ASSEMBLER_PPC_INL_H_
 
+#include <iterator>
+
 #include "src/base/logging.h"
 #include "src/codegen/assembler.h"
 #include "src/codegen/atomic-memory-order.h"
@@ -3169,7 +3171,7 @@ void LiftoffAssembler::CallC(const std::initializer_list<VarState> args,
   int stack_args = 0;
   ParallelMove parallel_move{this};
   for (const VarState& arg : args) {
-    if (reg_args < int{arraysize(kCArgRegs)}) {
+    if (reg_args < int{std::size(kCArgRegs)}) {
       parallel_move.LoadIntoRegister(LiftoffRegister{kCArgRegs[reg_args]}, arg);
       ++reg_args;
     } else {

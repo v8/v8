@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <iterator>
 #include <optional>
 
 #include "src/base/iterator.h"
@@ -1613,7 +1614,7 @@ class BodyGen {
           kExprArrayNewData,    kExprArrayNewElem,
           kExprArrayNewDefault,  // default op has to be at the end of the list.
       };
-      size_t op_size = arraysize(array_new_op);
+      size_t op_size = std::size(array_new_op);
       if (!can_be_defaultable) --op_size;
       switch (array_new_op[data->get<uint8_t>() % op_size]) {
         case kExprArrayNewElem:
@@ -2431,7 +2432,7 @@ class BodyGen {
         };
         size_t choice =
             data->get<uint8_t>() %
-            (arrays_.size() + structs_.size() + arraysize(generic_types));
+            (arrays_.size() + structs_.size() + std::size(generic_types));
 
         if (choice < arrays_.size()) {
           return HeapType::Index(arrays_[choice], SharedFlag{false},
@@ -2452,7 +2453,7 @@ class BodyGen {
         };
         size_t choice =
             data->get<uint8_t>() %
-            (arrays_.size() + structs_.size() + arraysize(generic_types));
+            (arrays_.size() + structs_.size() + std::size(generic_types));
 
         if (choice < arrays_.size()) {
           return HeapType::Index(arrays_[choice], SharedFlag{false},
@@ -2473,7 +2474,7 @@ class BodyGen {
         };
         const size_t type_count = structs_.size();
         const size_t choice =
-            data->get<uint8_t>() % (type_count + arraysize(generic_types));
+            data->get<uint8_t>() % (type_count + std::size(generic_types));
         return choice >= type_count
                    ? HeapType::Generic(generic_types[choice - type_count],
                                        SharedFlag{false})
@@ -2487,7 +2488,7 @@ class BodyGen {
         };
         const size_t type_count = arrays_.size();
         const size_t choice =
-            data->get<uint8_t>() % (type_count + arraysize(generic_types));
+            data->get<uint8_t>() % (type_count + std::size(generic_types));
         return choice >= type_count
                    ? HeapType::Generic(generic_types[choice - type_count],
                                        SharedFlag{false})
@@ -2499,7 +2500,7 @@ class BodyGen {
                                                  GenericKind::kNoFunc};
         const size_t type_count = functions_.size();
         const size_t choice =
-            data->get<uint8_t>() % (type_count + arraysize(generic_types));
+            data->get<uint8_t>() % (type_count + std::size(generic_types));
         return choice >= type_count
                    ? HeapType::Generic(generic_types[choice - type_count],
                                        SharedFlag{false})
@@ -2713,7 +2714,7 @@ class BodyGen {
     constexpr int generic_types[] = {kAnyRefCode,    kEqRefCode, kArrayRefCode,
                                      kStructRefCode, kNoneCode,  kI31RefCode};
     size_t num_types = structs_.size() + arrays_.size();
-    size_t num_all_types = num_types + arraysize(generic_types);
+    size_t num_all_types = num_types + std::size(generic_types);
     size_t type_choice = data->get<uint8_t>() % num_all_types;
     builder_->EmitWithPrefix(opcode);
     if (type_choice < structs_.size()) {
@@ -4185,7 +4186,7 @@ class BodyGen {
         kWasmFuncRef,
         kWasmExternRef,
     };
-    HeapType type = top_types[data->get<uint8_t>() % arraysize(top_types)];
+    HeapType type = top_types[data->get<uint8_t>() % std::size(top_types)];
     GenerateRef(type, data);
   }
 
@@ -6184,7 +6185,7 @@ base::Vector<uint8_t> GenerateWasmModuleForRevec(
           kExprI16x8UConvertI32x4, kExprI8x16SConvertI16x8,
           kExprI8x16UConvertI16x8};
       f->EmitWithPrefix(
-          kReduceOps[function_range.get<uint8_t>() % arraysize(kReduceOps)]);
+          kReduceOps[function_range.get<uint8_t>() % std::size(kReduceOps)]);
 
       if (i == 0) {
         EmitXorOfI32x4Lanes(f);

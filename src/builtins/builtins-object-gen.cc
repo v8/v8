@@ -4,6 +4,7 @@
 
 #include "src/builtins/builtins-object-gen.h"
 
+#include <iterator>
 #include <optional>
 
 #include "src/builtins/builtins-constructor-gen.h"
@@ -971,7 +972,7 @@ TF_BUILTIN(ObjectToString, ObjectBuiltinsAssembler) {
                     {JS_PROXY_TYPE, &if_proxy},
                     {JS_ERROR_TYPE, &if_error},
                     {JS_PRIMITIVE_WRAPPER_TYPE, &if_value}};
-  size_t const kNumCases = arraysize(kJumpTable);
+  size_t const kNumCases = std::size(kJumpTable);
   Label* case_labels[kNumCases];
   int32_t case_values[kNumCases];
   for (size_t i = 0; i < kNumCases; ++i) {
@@ -979,7 +980,7 @@ TF_BUILTIN(ObjectToString, ObjectBuiltinsAssembler) {
     case_values[i] = kJumpTable[i].value;
   }
   Switch(receiver_instance_type, &if_object, case_values, case_labels,
-         arraysize(case_values));
+         std::size(case_values));
 
   BIND(&if_arguments);
   {

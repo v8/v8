@@ -12,6 +12,7 @@
 
 #include <cmath>
 #include <cstdarg>
+#include <iterator>
 #include <type_traits>
 
 #include "src/base/overflowing-math.h"
@@ -1087,7 +1088,7 @@ const char* Simulator::vreg_names[] = {
     "v22", "v23", "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31"};
 
 const char* Simulator::WRegNameForCode(unsigned code, Reg31Mode mode) {
-  static_assert(arraysize(Simulator::wreg_names) == (kNumberOfRegisters + 1),
+  static_assert(std::size(Simulator::wreg_names) == (kNumberOfRegisters + 1),
                 "Array must be large enough to hold all register names.");
   DCHECK_LT(code, static_cast<unsigned>(kNumberOfRegisters));
   // The modulo operator has no effect here, but it silences a broken GCC
@@ -1102,7 +1103,7 @@ const char* Simulator::WRegNameForCode(unsigned code, Reg31Mode mode) {
 }
 
 const char* Simulator::XRegNameForCode(unsigned code, Reg31Mode mode) {
-  static_assert(arraysize(Simulator::xreg_names) == (kNumberOfRegisters + 1),
+  static_assert(std::size(Simulator::xreg_names) == (kNumberOfRegisters + 1),
                 "Array must be large enough to hold all register names.");
   DCHECK_LT(code, static_cast<unsigned>(kNumberOfRegisters));
   code %= kNumberOfRegisters;
@@ -1115,21 +1116,21 @@ const char* Simulator::XRegNameForCode(unsigned code, Reg31Mode mode) {
 }
 
 const char* Simulator::SRegNameForCode(unsigned code) {
-  static_assert(arraysize(Simulator::sreg_names) == kNumberOfVRegisters,
+  static_assert(std::size(Simulator::sreg_names) == kNumberOfVRegisters,
                 "Array must be large enough to hold all register names.");
   DCHECK_LT(code, static_cast<unsigned>(kNumberOfVRegisters));
   return sreg_names[code % kNumberOfVRegisters];
 }
 
 const char* Simulator::DRegNameForCode(unsigned code) {
-  static_assert(arraysize(Simulator::dreg_names) == kNumberOfVRegisters,
+  static_assert(std::size(Simulator::dreg_names) == kNumberOfVRegisters,
                 "Array must be large enough to hold all register names.");
   DCHECK_LT(code, static_cast<unsigned>(kNumberOfVRegisters));
   return dreg_names[code % kNumberOfVRegisters];
 }
 
 const char* Simulator::VRegNameForCode(unsigned code) {
-  static_assert(arraysize(Simulator::vreg_names) == kNumberOfVRegisters,
+  static_assert(std::size(Simulator::vreg_names) == kNumberOfVRegisters,
                 "Array must be large enough to hold all register names.");
   DCHECK_LT(code, static_cast<unsigned>(kNumberOfVRegisters));
   return vreg_names[code % kNumberOfVRegisters];
@@ -1893,7 +1894,7 @@ void Simulator::PrintSystemRegister(SystemRegister id) {
       static const char* rmode[] = {
           "0b00 (Round to Nearest)", "0b01 (Round towards Plus Infinity)",
           "0b10 (Round towards Minus Infinity)", "0b11 (Round towards Zero)"};
-      DCHECK(fpcr().RMode() < arraysize(rmode));
+      DCHECK(fpcr().RMode() < std::size(rmode));
       fprintf(stream_, "# %sFPCR: %sAHP:%d DN:%d FZ:%d RMode:%s%s\n",
               clr_flag_name, clr_flag_value, fpcr().AHP(), fpcr().DN(),
               fpcr().FZ(), rmode[fpcr().RMode()], clr_normal);

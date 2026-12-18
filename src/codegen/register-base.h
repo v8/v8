@@ -5,6 +5,8 @@
 #ifndef V8_CODEGEN_REGISTER_BASE_H_
 #define V8_CODEGEN_REGISTER_BASE_H_
 
+#include <iterator>
+
 #include "src/base/bits.h"
 #include "src/base/bounds.h"
 #include "src/common/globals.h"
@@ -82,7 +84,7 @@ inline std::ostream& operator<<(std::ostream& os, RegType reg) {
 #define DEFINE_REGISTER_NAMES(RegType, LIST)                                   \
   inline const char* RegisterName(RegType reg) {                               \
     static constexpr const char* Names[] = {LIST(DEFINE_REGISTER_NAMES_NAME)}; \
-    static_assert(arraysize(Names) == RegType::kNumRegisters);                 \
+    static_assert(std::size(Names) == RegType::kNumRegisters);                 \
     return reg.is_valid() ? Names[reg.code()] : "invalid";                     \
   }
 

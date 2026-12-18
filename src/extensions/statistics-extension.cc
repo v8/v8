@@ -4,6 +4,8 @@
 
 #include "src/extensions/statistics-extension.h"
 
+#include <iterator>
+
 #include "include/v8-template.h"
 #include "src/api/api.h"
 #include "src/common/assert-scope.h"
@@ -99,7 +101,7 @@ void StatisticsExtension::GetCounters(
   };  // End counter_list array.
   // clang-format on
 
-  for (size_t i = 0; i < arraysize(counter_list); i++) {
+  for (size_t i = 0; i < std::size(counter_list); i++) {
     AddCounter(info.GetIsolate(), result, counter_list[i].counter,
                counter_list[i].name);
   }
@@ -148,7 +150,7 @@ void StatisticsExtension::GetCounters(
        "trusted_lo_space_commited_bytes"},
   };
 
-  for (size_t i = 0; i < arraysize(numbers); i++) {
+  for (size_t i = 0; i < std::size(numbers); i++) {
     AddNumber(info.GetIsolate(), result, numbers[i].number, numbers[i].name);
   }
 

@@ -6,6 +6,8 @@
 
 #include "src/codegen/arm64/instructions-arm64.h"
 
+#include <iterator>
+
 #include "src/codegen/arm64/assembler-arm64-inl.h"
 #include "src/common/code-memory-access-inl.h"
 
@@ -243,7 +245,7 @@ void NEONFormatDecoder::SetFormatMaps(const NEONFormatMap* format0,
 
 void NEONFormatDecoder::SetFormatMap(unsigned index,
                                      const NEONFormatMap* format) {
-  DCHECK_LT(index, arraysize(formats_));
+  DCHECK_LT(index, std::size(formats_));
   DCHECK_NOT_NULL(format);
   formats_[index] = format;
 }
@@ -282,7 +284,7 @@ VectorFormat NEONFormatDecoder::GetVectorFormat(
       kFormatUndefined, kFormat8B, kFormat16B, kFormat4H, kFormat8H,
       kFormat2S,        kFormat4S, kFormat1D,  kFormat2D, kFormatB,
       kFormatH,         kFormatS,  kFormatD};
-  DCHECK_LT(GetNEONFormat(format_map), arraysize(vform));
+  DCHECK_LT(GetNEONFormat(format_map), std::size(vform));
   return vform[GetNEONFormat(format_map)];
 }
 
@@ -302,7 +304,7 @@ const char* NEONFormatDecoder::NEONFormatAsString(NEONFormat format) {
   static const char* formats[] = {"undefined", "8b", "16b", "4h", "8h",
                                   "2s",        "4s", "1d",  "2d", "b",
                                   "h",         "s",  "d"};
-  DCHECK_LT(format, arraysize(formats));
+  DCHECK_LT(format, std::size(formats));
   return formats[format];
 }
 

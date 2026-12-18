@@ -2,6 +2,8 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <iterator>
+
 #include "src/api/api-natives.h"
 #include "src/api/api.h"
 #include "src/builtins/accessors.h"
@@ -106,7 +108,7 @@ struct ConstantStringInit {
 constexpr std::initializer_list<ConstantStringInit>
     kImportantConstantStringTable{
 #define CONSTANT_STRING_ELEMENT(_, name, contents) \
-  {{contents, arraysize(contents) - 1}, RootIndex::k##name},
+  {{contents, std::size(contents) - 1}, RootIndex::k##name},
         EXTRA_IMPORTANT_INTERNALIZED_STRING_LIST_GENERATOR(
             CONSTANT_STRING_ELEMENT, /* not used */)
             IMPORTANT_INTERNALIZED_STRING_LIST_GENERATOR(
@@ -117,7 +119,7 @@ constexpr std::initializer_list<ConstantStringInit>
 constexpr std::initializer_list<ConstantStringInit>
     kNotImportantConstantStringTable{
 #define CONSTANT_STRING_ELEMENT(_, name, contents) \
-  {{contents, arraysize(contents) - 1}, RootIndex::k##name},
+  {{contents, std::size(contents) - 1}, RootIndex::k##name},
         NOT_IMPORTANT_INTERNALIZED_STRING_LIST_GENERATOR(
             CONSTANT_STRING_ELEMENT, /* not used */)
 #undef CONSTANT_STRING_ELEMENT
@@ -1116,7 +1118,7 @@ bool Heap::CreateReadOnlyObjects() {
   }
 
 #define ENSURE_SINGLE_CHAR_STRINGS_ARE_SINGLE_CHAR(_, name, contents) \
-  static_assert(arraysize(contents) - 1 == 1);
+  static_assert(std::size(contents) - 1 == 1);
   SINGLE_CHARACTER_INTERNALIZED_STRING_LIST_GENERATOR(
       ENSURE_SINGLE_CHAR_STRINGS_ARE_SINGLE_CHAR,
       /* not used */)
@@ -1266,7 +1268,7 @@ bool Heap::CreateReadOnlyObjects() {
                                AllocationType::kReadOnly);
 
     char arr[16];
-    base::Vector<char> buffer(arr, arraysize(arr));
+    base::Vector<char> buffer(arr, std::size(arr));
 
     static_assert(kPreallocatedNumberStringTableSize >= 10);
     for (int i = 0; i < 10; ++i) {

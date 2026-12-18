@@ -6,6 +6,7 @@
 
 #include <cinttypes>
 #include <cstring>
+#include <iterator>
 #include <optional>
 
 #include "include/v8-function.h"
@@ -3099,7 +3100,7 @@ constexpr wasm::ValueType kWasmExceptionTagParams[] = {
     wasm::kWasmExternRef,
 };
 constexpr wasm::FunctionSig kWasmExceptionTagSignature{
-    0, arraysize(kWasmExceptionTagParams), kWasmExceptionTagParams};
+    0, std::size(kWasmExceptionTagParams), kWasmExceptionTagParams};
 }  // namespace
 
 // static

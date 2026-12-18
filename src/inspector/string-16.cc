@@ -9,6 +9,7 @@
 #include <cinttypes>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <limits>
 #include <string>
 
@@ -91,7 +92,7 @@ String16 String16::fromInteger(size_t number) {
 // static
 String16 String16::fromInteger64(int64_t number) {
   char buffer[50];
-  v8::base::OS::SNPrintF(buffer, arraysize(buffer), "%" PRId64 "", number);
+  v8::base::OS::SNPrintF(buffer, std::size(buffer), "%" PRId64 "", number);
   return String16(buffer);
 }
 

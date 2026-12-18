@@ -6,6 +6,7 @@
 #define V8_WASM_BASELINE_LIFTOFF_ASSEMBLER_H_
 
 #include <iosfwd>
+#include <iterator>
 #include <memory>
 
 #include "src/base/bits.h"
@@ -347,7 +348,7 @@ class LiftoffAssembler : public MacroAssembler {
                   register_use_count[reg.high().liftoff_code()]);
         reg = reg.low();
       }
-      DCHECK_GT(arraysize(register_use_count), reg.liftoff_code());
+      DCHECK_GT(std::size(register_use_count), reg.liftoff_code());
       return register_use_count[reg.liftoff_code()];
     }
 

@@ -4,6 +4,7 @@
 
 #include "src/ic/accessor-assembler.h"
 
+#include <iterator>
 #include <optional>
 
 #include "src/ast/ast.h"
@@ -2647,7 +2648,7 @@ void AccessorAssembler::EmitElementLoad(
                        // HOLEY_DOUBLE_ELEMENTS
                        &if_fast_holey_double};
     Switch(elements_kind, unimplemented_elements_kind, kinds, labels,
-           arraysize(kinds));
+           std::size(kinds));
 
     BIND(&if_fast_packed);
     {
@@ -2769,8 +2770,8 @@ void AccessorAssembler::EmitElementLoad(
             const size_t kTypedElementsKindCount =
                 LAST_RAB_GSAB_FIXED_TYPED_ARRAY_ELEMENTS_KIND -
                 FIRST_RAB_GSAB_FIXED_TYPED_ARRAY_ELEMENTS_KIND + 1;
-            DCHECK_EQ(kTypedElementsKindCount, arraysize(elements_kinds));
-            DCHECK_EQ(kTypedElementsKindCount, arraysize(elements_kind_labels));
+            DCHECK_EQ(kTypedElementsKindCount, std::size(elements_kinds));
+            DCHECK_EQ(kTypedElementsKindCount, std::size(elements_kind_labels));
             Switch(elements_kind, miss, elements_kinds, elements_kind_labels,
                    kTypedElementsKindCount);
           }
@@ -2804,8 +2805,8 @@ void AccessorAssembler::EmitElementLoad(
           const size_t kTypedElementsKindCount =
               LAST_FIXED_TYPED_ARRAY_ELEMENTS_KIND -
               FIRST_FIXED_TYPED_ARRAY_ELEMENTS_KIND + 1;
-          DCHECK_EQ(kTypedElementsKindCount, arraysize(elements_kinds));
-          DCHECK_EQ(kTypedElementsKindCount, arraysize(elements_kind_labels));
+          DCHECK_EQ(kTypedElementsKindCount, std::size(elements_kinds));
+          DCHECK_EQ(kTypedElementsKindCount, std::size(elements_kind_labels));
           Switch(elements_kind, miss, elements_kinds, elements_kind_labels,
                  kTypedElementsKindCount);
         }

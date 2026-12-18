@@ -5,6 +5,8 @@
 #ifndef V8_BASELINE_ARM64_BASELINE_ASSEMBLER_ARM64_INL_H_
 #define V8_BASELINE_ARM64_BASELINE_ASSEMBLER_ARM64_INL_H_
 
+#include <iterator>
+
 #include "src/baseline/baseline-assembler.h"
 #include "src/codegen/arm64/macro-assembler-arm64-inl.h"
 #include "src/codegen/interface-descriptors.h"
@@ -42,7 +44,7 @@ class BaselineAssembler::ScratchRegisterScope {
 namespace detail {
 
 constexpr Register kRegCacheRegisters[] = {x22};
-static_assert(arraysize(kRegCacheRegisters) <=
+static_assert(std::size(kRegCacheRegisters) <=
               BaselineAssembler::kMaxRegCacheRegs);
 
 inline BaselineAssembler::RegCachePoolChoice ChooseRegCachePool() {

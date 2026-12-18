@@ -5,6 +5,7 @@
 #include "src/execution/tiering-manager.h"
 
 #include <algorithm>
+#include <iterator>
 #include <optional>
 
 #include "src/base/numerics/safe_conversions.h"
@@ -50,7 +51,7 @@ char const* OptimizationReasonToString(OptimizationReason reason) {
 #undef OPTIMIZATION_REASON_TEXTS
   };
   size_t const index = static_cast<size_t>(reason);
-  DCHECK_LT(index, arraysize(reasons));
+  DCHECK_LT(index, std::size(reasons));
   return reasons[index];
 }
 

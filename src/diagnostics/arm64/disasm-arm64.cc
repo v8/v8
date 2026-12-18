@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include <bitset>
+#include <iterator>
 
 #if V8_TARGET_ARCH_ARM64
 
@@ -1860,7 +1861,7 @@ void DisassemblingDecoder::VisitNEON3Same(Instruction* instr) {
     // size (23) and the U bit (29).
     unsigned index =
         (instr->Bits(15, 11) << 2) | (instr->Bit(23) << 1) | instr->Bit(29);
-    DCHECK_LT(index, arraysize(mnemonics));
+    DCHECK_LT(index, std::size(mnemonics));
     mnemonic = mnemonics[index];
     // Assert that index is not one of the previously handled logical
     // instructions.
@@ -1889,7 +1890,7 @@ void DisassemblingDecoder::VisitNEON3SameHP(Instruction* instr) {
   // size (23) and the U bit (29).
   unsigned index =
       (instr->Bits(13, 11) << 2) | (instr->Bit(23) << 1) | instr->Bit(29);
-  DCHECK_LT(index, arraysize(mnemonics));
+  DCHECK_LT(index, std::size(mnemonics));
   mnemonic = mnemonics[index];
 
   Format(instr, mnemonic, nfd.Substitute(form));

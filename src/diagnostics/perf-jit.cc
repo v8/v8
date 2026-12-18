@@ -27,6 +27,8 @@
 
 #include "src/diagnostics/perf-jit.h"
 
+#include <iterator>
+
 #include "src/common/assert-scope.h"
 #include "src/flags/flags.h"
 
@@ -305,7 +307,7 @@ namespace {
 
 constexpr char kUnknownScriptNameString[] = "<unknown>";
 constexpr size_t kUnknownScriptNameStringLen =
-    arraysize(kUnknownScriptNameString) - 1;
+    std::size(kUnknownScriptNameString) - 1;
 
 namespace {
 base::Vector<const char> GetScriptName(

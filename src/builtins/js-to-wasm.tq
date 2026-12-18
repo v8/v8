@@ -36,18 +36,18 @@ const kWasmSigTypesOffset:
 // problems with PGO.
 // `- 1` because of the instance parameter.
 const kNumGPRegisterParameters:
-    constexpr intptr generates 'arraysize(wasm::kGpParamRegisters) - 1';
+    constexpr intptr generates 'std::size(wasm::kGpParamRegisters) - 1';
 
 // This constant should only be loaded as a `UniqueIntPtrConstant` to avoid
 // problems with PGO.
 const kNumFPRegisterParameters:
-    constexpr intptr generates 'arraysize(wasm::kFpParamRegisters)';
+    constexpr intptr generates 'std::size(wasm::kFpParamRegisters)';
 
 const kNumGPRegisterReturns:
-    constexpr intptr generates 'arraysize(wasm::kGpReturnRegisters)';
+    constexpr intptr generates 'std::size(wasm::kGpReturnRegisters)';
 
 const kNumFPRegisterReturns:
-    constexpr intptr generates 'arraysize(wasm::kFpReturnRegisters)';
+    constexpr intptr generates 'std::size(wasm::kFpReturnRegisters)';
 
 const kWasmI32Type:
     constexpr uint32 generates 'wasm::kWasmI32.raw_bit_field()';

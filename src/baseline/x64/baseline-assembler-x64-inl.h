@@ -5,6 +5,8 @@
 #ifndef V8_BASELINE_X64_BASELINE_ASSEMBLER_X64_INL_H_
 #define V8_BASELINE_X64_BASELINE_ASSEMBLER_X64_INL_H_
 
+#include <iterator>
+
 #include "src/base/macros.h"
 #include "src/baseline/baseline-assembler.h"
 #include "src/codegen/assembler.h"
@@ -23,7 +25,7 @@ namespace detail {
 // Avoid using kScratchRegister(==r10) since the macro-assembler doesn't use
 // this scope and will conflict.
 static constexpr Register kScratchRegisters[] = {r8, r9, r11, r12, r15};
-static constexpr int kNumScratchRegisters = arraysize(kScratchRegisters);
+static constexpr int kNumScratchRegisters = std::size(kScratchRegisters);
 static constexpr int kMaxRegCacheScratchRegisters = 1;
 static constexpr int kMinHandlerScratchRegisters =
     kNumScratchRegisters - kMaxRegCacheScratchRegisters;
@@ -32,7 +34,7 @@ static_assert(kMinHandlerScratchRegisters == 4);
 #ifdef V8_ENABLE_APX_F
 constexpr Register kApxRegCacheRegisters[] = {r16};
 static_assert(kMaxRegCacheScratchRegisters +
-                  static_cast<int>(arraysize(kApxRegCacheRegisters)) <=
+                  static_cast<int>(std::size(kApxRegCacheRegisters)) <=
               BaselineAssembler::kMaxRegCacheRegs);
 #else
 static_assert(kMaxRegCacheScratchRegisters <=

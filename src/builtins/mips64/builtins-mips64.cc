@@ -4,6 +4,8 @@
 
 #if V8_TARGET_ARCH_MIPS64
 
+#include <iterator>
+
 #include "src/api/api-arguments.h"
 #include "src/builtins/builtins-inl.h"
 #include "src/builtins/superspread.h"
@@ -2951,7 +2953,7 @@ constexpr RegList kSavedGpRegs = ([]() constexpr {
   // The instance data has already been stored in the fixed part of the frame.
   saved_gp_regs.clear(kWasmImplicitArgRegister);
   // All set registers were unique.
-  CHECK_EQ(saved_gp_regs.Count(), arraysize(wasm::kGpParamRegisters) - 1);
+  CHECK_EQ(saved_gp_regs.Count(), std::size(wasm::kGpParamRegisters) - 1);
   CHECK_EQ(WasmLiftoffSetupFrameConstants::kNumberOfSavedGpParamRegs,
            saved_gp_regs.Count());
   return saved_gp_regs;
@@ -2963,7 +2965,7 @@ constexpr DoubleRegList kSavedFpRegs = ([]() constexpr {
     saved_fp_regs.set(fp_param_reg);
   }
 
-  CHECK_EQ(saved_fp_regs.Count(), arraysize(wasm::kFpParamRegisters));
+  CHECK_EQ(saved_fp_regs.Count(), std::size(wasm::kFpParamRegisters));
   CHECK_EQ(WasmLiftoffSetupFrameConstants::kNumberOfSavedFpParamRegs,
            saved_fp_regs.Count());
   return saved_fp_regs;
@@ -3267,8 +3269,8 @@ void Builtins::Generate_JSToWasmStressSwitchStacksAsm(MacroAssembler* masm) {
 void Builtins::Generate_WasmToJsWrapperAsm(MacroAssembler* masm) {
   // Push registers in reverse order so that they are on the stack like
   // in an array, with the first item being at the lowest address.
-  constexpr int cnt_fp = arraysize(wasm::kFpParamRegisters);
-  constexpr int cnt_gp = arraysize(wasm::kGpParamRegisters) - 1;
+  constexpr int cnt_fp = std::size(wasm::kFpParamRegisters);
+  constexpr int cnt_gp = std::size(wasm::kGpParamRegisters) - 1;
   int required_stack_space = cnt_fp * kDoubleSize + cnt_gp * kSystemPointerSize;
   __ Dsubu(sp, sp, Operand(required_stack_space));
   for (int i = cnt_fp - 1; i >= 0; i--) {

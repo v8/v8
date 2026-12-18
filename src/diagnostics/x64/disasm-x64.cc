@@ -7,6 +7,7 @@
 #include <cinttypes>
 #include <cstdarg>
 #include <cstdio>
+#include <iterator>
 
 #if V8_TARGET_ARCH_X64
 
@@ -1133,7 +1134,7 @@ int DisassemblerX64::AVXVectorInstruction(uint8_t* data) {
     current += PrintRightEVEXOperand(current, TupleType::kFull);
     uint8_t imm = *current;
     current += 1;
-    if (imm < arraysize(cmp_pseudo_op)) {
+    if (imm < std::size(cmp_pseudo_op)) {
       AppendToBuffer(",(%s)", cmp_pseudo_op[imm]);
     } else {
       AppendToBuffer(",0x%x", imm);
@@ -3723,11 +3724,11 @@ static constexpr const char* const zmm_regs[32] = {
     "zmm16", "zmm17", "zmm18", "zmm19", "zmm20", "zmm21", "zmm22", "zmm23",
     "zmm24", "zmm25", "zmm26", "zmm27", "zmm28", "zmm29", "zmm30", "zmm31"};
 
-static_assert(arraysize(cpu_regs) == 32);
-static_assert(arraysize(byte_cpu_regs) == 32);
-static_assert(arraysize(xmm_regs) == 32);
-static_assert(arraysize(ymm_regs) == 32);
-static_assert(arraysize(zmm_regs) == 32);
+static_assert(std::size(cpu_regs) == 32);
+static_assert(std::size(byte_cpu_regs) == 32);
+static_assert(std::size(xmm_regs) == 32);
+static_assert(std::size(ymm_regs) == 32);
+static_assert(std::size(zmm_regs) == 32);
 
 #undef MAKE_REG_NAME
 

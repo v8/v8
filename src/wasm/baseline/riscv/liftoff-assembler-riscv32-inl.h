@@ -5,6 +5,8 @@
 #ifndef V8_WASM_BASELINE_RISCV_LIFTOFF_ASSEMBLER_RISCV32_INL_H_
 #define V8_WASM_BASELINE_RISCV_LIFTOFF_ASSEMBLER_RISCV32_INL_H_
 
+#include <iterator>
+
 #include "src/heap/mutable-page.h"
 #include "src/wasm/baseline/liftoff-assembler.h"
 #include "src/wasm/baseline/riscv/liftoff-assembler-riscv-inl.h"
@@ -2357,7 +2359,7 @@ void LiftoffAssembler::CallC(const std::initializer_list<VarState> args,
   for (const VarState& arg : args) {
     if (needs_gp_reg_pair(arg.kind())) {
       // All i64 arguments (currently) fully fit in the register parameters.
-      DCHECK_LE(reg_args + 2, arraysize(kCArgRegs));
+      DCHECK_LE(reg_args + 2, std::size(kCArgRegs));
       parallel_move.LoadIntoRegister(
           LiftoffRegister::ForPair(kCArgRegs[reg_args],
                                    kCArgRegs[reg_args + 1]),
@@ -2365,7 +2367,7 @@ void LiftoffAssembler::CallC(const std::initializer_list<VarState> args,
       reg_args += 2;
       continue;
     }
-    if (reg_args < int{arraysize(kCArgRegs)}) {
+    if (reg_args < int{std::size(kCArgRegs)}) {
       parallel_move.LoadIntoRegister(LiftoffRegister{kCArgRegs[reg_args]}, arg);
       ++reg_args;
       continue;

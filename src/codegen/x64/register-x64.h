@@ -5,6 +5,8 @@
 #ifndef V8_CODEGEN_X64_REGISTER_X64_H_
 #define V8_CODEGEN_X64_REGISTER_X64_H_
 
+#include <iterator>
+
 #include "src/codegen/register-base.h"
 
 namespace v8 {
@@ -162,7 +164,7 @@ constexpr int kWindowsHomeStackSlots = 4;
 constexpr Register kCArgRegs[] = {rdi, rsi, rdx, rcx, r8, r9};
 #endif  // V8_TARGET_OS_WIN
 
-constexpr int kRegisterPassedArguments = arraysize(kCArgRegs);
+constexpr int kRegisterPassedArguments = std::size(kCArgRegs);
 
 #define DOUBLE_REGISTERS(V) \
   V(xmm0)                   \

@@ -5,6 +5,8 @@
 #ifndef V8_WASM_BASELINE_MIPS64_LIFTOFF_ASSEMBLER_MIPS64_INL_H_
 #define V8_WASM_BASELINE_MIPS64_LIFTOFF_ASSEMBLER_MIPS64_INL_H_
 
+#include <iterator>
+
 #include "src/codegen/atomic-memory-order.h"
 #include "src/codegen/machine-type.h"
 #include "src/compiler/linkage.h"
@@ -4361,7 +4363,7 @@ void LiftoffAssembler::CallC(const std::initializer_list<VarState> args_list,
   // stack.
 
   // Execute the parallel register move for register parameters.
-  DCHECK_GE(arraysize(kCArgRegs), num_args);
+  DCHECK_GE(std::size(kCArgRegs), num_args);
   const VarState* const args = args_list.begin();
   ParallelMove parallel_move{this};
   for (int reg_arg = 0; reg_arg < num_args; ++reg_arg) {

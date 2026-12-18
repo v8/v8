@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <iterator>
 #include <limits>
 #include <ostream>
 #include <type_traits>
@@ -109,8 +110,8 @@ const Address kIntrinsicEntries[] = {FOR_EACH_INTRINSIC(F)
 #undef F
 
 static_assert(sizeof(Runtime::Function) == 4);
-static_assert(arraysize(kIntrinsicFunctions) == Runtime::kNumFunctions);
-static_assert(arraysize(kIntrinsicEntries) == Runtime::kNumFunctions);
+static_assert(std::size(kIntrinsicFunctions) == Runtime::kNumFunctions);
+static_assert(std::size(kIntrinsicEntries) == Runtime::kNumFunctions);
 
 V8_DECLARE_ONCE(initialize_function_name_map_once);
 static const base::CustomMatcherHashMap* kRuntimeFunctionNameMap;
@@ -140,7 +141,7 @@ struct IntrinsicFunctionIdentifier {
 void InitializeIntrinsicFunctionNames() {
   base::CustomMatcherHashMap* function_name_map =
       new base::CustomMatcherHashMap(IntrinsicFunctionIdentifier::Match);
-  for (size_t i = 0; i < arraysize(kIntrinsicFunctions); ++i) {
+  for (size_t i = 0; i < std::size(kIntrinsicFunctions); ++i) {
     const Runtime::Function* function = &kIntrinsicFunctions[i];
     const char* name = function->name();
     IntrinsicFunctionIdentifier* identifier = new IntrinsicFunctionIdentifier(
@@ -407,7 +408,7 @@ void Runtime::PrintFuzzingNatives(std::ostream& os) {
 Runtime::FunctionId Runtime::Function::function_id() const {
   ptrdiff_t index = this - kIntrinsicFunctions;
   DCHECK_GE(index, 0);
-  DCHECK_LT(index, static_cast<ptrdiff_t>(arraysize(kIntrinsicFunctions)));
+  DCHECK_LT(index, static_cast<ptrdiff_t>(std::size(kIntrinsicFunctions)));
   return static_cast<FunctionId>(index);
 }
 
@@ -435,7 +436,7 @@ const Runtime::Function* Runtime::FunctionForName(const unsigned char* name,
 
 
 const Runtime::Function* Runtime::FunctionForEntry(Address entry) {
-  for (size_t i = 0; i < arraysize(kIntrinsicEntries); ++i) {
+  for (size_t i = 0; i < std::size(kIntrinsicEntries); ++i) {
     if (entry == kIntrinsicEntries[i]) {
       return &(kIntrinsicFunctions[i]);
     }
@@ -453,7 +454,7 @@ const Address* Runtime::RuntimeFunctionTable(Isolate* isolate) {
   // When running with the simulator we need to provide a table which has
   // redirected runtime entry addresses.
   if (!isolate->runtime_state()->redirected_intrinsic_functions()) {
-    size_t function_count = arraysize(kIntrinsicEntries);
+    size_t function_count = std::size(kIntrinsicEntries);
     Address* redirected_functions = new Address[function_count];
     for (size_t i = 0; i < function_count; i++) {
       ExternalReference redirected_entry =

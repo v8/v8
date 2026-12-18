@@ -4,6 +4,7 @@
 
 #include "src/wasm/baseline/liftoff-assembler.h"
 
+#include <iterator>
 #include <optional>
 #include <sstream>
 
@@ -926,7 +927,7 @@ void LiftoffAssembler::PrepareCall(const ValueKindSig* sig,
   if (target && param_regs.has(LiftoffRegister(*target))) {
     // Find another free register. Since all platforms have more cache regs
     // than param regs, this will always succeed.
-    static_assert(arraysize(kGpParamRegisters) <
+    static_assert(std::size(kGpParamRegisters) <
                   kGpCacheRegList.GetNumRegsSet());
     LiftoffRegList free_regs = kGpCacheRegList.MaskOut(param_regs);
     DCHECK(!free_regs.is_empty());

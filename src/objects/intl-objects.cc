@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -205,7 +206,7 @@ constexpr uint8_t kToLower[256] = {
 };
 
 inline constexpr uint8_t ToLatin1Lower(uint8_t ch) {
-  static_assert(std::numeric_limits<decltype(ch)>::max() < arraysize(kToLower));
+  static_assert(std::numeric_limits<decltype(ch)>::max() < std::size(kToLower));
   return kToLower[ch];
 }
 // Ensure callers explicitly truncate uint16_t.
@@ -1268,8 +1269,8 @@ constexpr uint8_t kCollationWeightsL3[256] = {
     1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,
     1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  0,
 };
-constexpr int kCollationWeightsLength = arraysize(kCollationWeightsL1);
-static_assert(kCollationWeightsLength == arraysize(kCollationWeightsL3));
+constexpr int kCollationWeightsLength = std::size(kCollationWeightsL1);
+static_assert(kCollationWeightsLength == std::size(kCollationWeightsL3));
 // clang-format on
 
 // The inlined localeCompare fast path bails on a byte >= 128 in the
