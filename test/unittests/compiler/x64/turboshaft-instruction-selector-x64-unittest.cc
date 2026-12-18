@@ -112,6 +112,35 @@ TEST_F(TurboshaftInstructionSelectorTest, SelectWord64) {
   }
 }
 
+#ifdef V8_ENABLE_APX_F
+TEST_F(TurboshaftInstructionSelectorTest, SelectFloat64EqualApxCmovcc) {
+  FlagScope<bool> apx_cmovcc(&v8_flags.enable_apx_f_cmovcc, true);
+  bool apx_was_supported = CpuFeatures::IsSupported(APX_F);
+  CpuFeatures::SetSupported(APX_F);
+
+  for (MachineType type : {MachineType::Int32(), MachineType::Int64()}) {
+    StreamBuilder m(this, type, MachineType::Float64(), MachineType::Float64(),
+                    type, type);
+    OpIndex cond = m.Float64Equal(m.Parameter(0), m.Parameter(1));
+    if (type == MachineType::Int32()) {
+      m.Return(m.Word32CMove(cond, m.Parameter(2), m.Parameter(3)));
+    } else {
+      m.Return(m.Word64CMove(cond, m.Parameter(2), m.Parameter(3)));
+    }
+    Stream s = m.Build();
+    ASSERT_EQ(1U, s.size());
+    EXPECT_EQ(kFlags_select, s[0]->flags_mode());
+    EXPECT_EQ(kUnorderedNotEqual, s[0]->flags_condition());
+    ASSERT_EQ(4U, s[0]->InputCount());
+    // The second cfcmov reads the moved value after the first one has written
+    // the output, so the moved value must not share the output register.
+    EXPECT_FALSE(s.IsUsedAtStart(s[0]->InputAt(3)));
+  }
+
+  if (!apx_was_supported) CpuFeatures::SetUnsupported(APX_F);
+}
+#endif  // V8_ENABLE_APX_F
+
 namespace {
 struct LoadWithToInt64Extension {
   MachineType type;

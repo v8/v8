@@ -6487,7 +6487,13 @@ void InstructionSelector::AddInputsToSelectContinuation(
     std::swap(initial_value, moved_value);
   }
   continuation_inputs_.push_back(g.UseRegister(initial_value));
-  continuation_inputs_.push_back(g.Use(moved_value));
+  // With APX cmovcc, kUnorderedNotEqual reads the moved value again after the
+  // first cfcmov has written the output, so they must not share a register.
+  bool moved_value_read_after_output =
+      UseApxCmovcc() && cont->condition() == kUnorderedNotEqual;
+  continuation_inputs_.push_back(moved_value_read_after_output
+                                     ? g.UseUnique(moved_value)
+                                     : g.Use(moved_value));
 }
 
 void InstructionSelector::AddOutputToSelectContinuation(OperandGenerator* g,

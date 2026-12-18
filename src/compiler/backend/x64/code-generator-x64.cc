@@ -8682,6 +8682,7 @@ void CodeGenerator::AssembleArchSelect(Instruction* instr,
         __ cfcmovl(cc, i.OutputRegister(), i.InputRegister(false_value_index),
                    i.InputRegister(last_input));
         if (condition == kUnorderedNotEqual) {
+          DCHECK_NE(i.OutputRegister(), i.InputRegister(last_input));
           __ cfcmovl(parity_even, i.OutputRegister(), i.OutputRegister(),
                      i.InputRegister(last_input));
         }
@@ -8714,8 +8715,8 @@ void CodeGenerator::AssembleArchSelect(Instruction* instr,
         __ cfcmovq(cc, i.OutputRegister(), i.InputRegister(false_value_index),
                    i.InputRegister(last_input));
         if (condition == kUnorderedNotEqual) {
-          __ cfcmovq(parity_even, i.OutputRegister(),
-                     i.InputRegister(false_value_index),
+          DCHECK_NE(i.OutputRegister(), i.InputRegister(last_input));
+          __ cfcmovq(parity_even, i.OutputRegister(), i.OutputRegister(),
                      i.InputRegister(last_input));
         }
       } else {
@@ -8730,8 +8731,7 @@ void CodeGenerator::AssembleArchSelect(Instruction* instr,
         __ cfcmovq(cc, i.OutputRegister(), i.InputRegister(false_value_index),
                    i.InputOperand(last_input));
         if (condition == kUnorderedNotEqual) {
-          __ cfcmovq(parity_even, i.OutputRegister(),
-                     i.InputRegister(false_value_index),
+          __ cfcmovq(parity_even, i.OutputRegister(), i.OutputRegister(),
                      i.InputOperand(last_input));
         }
       } else {

@@ -18,6 +18,7 @@
 #include "src/compiler/backend/instruction.h"
 #include "src/compiler/backend/move-optimizer.h"
 #include "src/compiler/linkage.h"
+#include "src/diagnostics/disasm.h"
 #include "src/execution/isolate-inl.h"
 #include "src/execution/simulator.h"
 #include "src/heap/factory.h"
@@ -1223,6 +1224,12 @@ class CodeGeneratorTester {
     generator->AssembleConstructFrame();
   }
 
+  static void AssembleArchSelectForTest(CodeGenerator* generator,
+                                        Instruction* instr,
+                                        FlagsCondition condition) {
+    generator->AssembleArchSelect(instr, condition);
+  }
+
   std::vector<std::pair<LocationOperand, LocationOperand>>::iterator
   GetSpillSlot(InstructionOperand* op) {
     if (op->IsAnyStackSlot()) {
@@ -1768,6 +1775,115 @@ TEST_F(CodeGeneratorTest, TurboFanFrameSlotAlignment) {
     }
   }
 }
+#ifdef V8_ENABLE_APX_F
+namespace {
+
+// Assembles a kUnorderedNotEqual select with APX cmovcc and checks that the
+// second cfcmov keeps the result of the first one when PF == 0. The output
+// register differs from the false value register on purpose.
+void TestAssembleArchSelectUnorderedNotEqualApxCmovcc(
+    Isolate* main_isolate, Zone* zone, MachineRepresentation rep,
+    const char* expected_reg1, const char* expected_reg2,
+    const char* expected_mem1, const char* expected_mem2) {
+  FlagScope<bool> apx_cmovcc(&v8_flags.enable_apx_f_cmovcc, true);
+  bool apx_was_supported = CpuFeatures::IsSupported(APX_F);
+  CpuFeatures::SetSupported(APX_F);
+  CHECK(UseApxCmovcc());
+
+  TestEnvironment env(main_isolate, zone);
+  Isolate* isolate = env.main_isolate();
+  Linkage linkage(env.test_descriptor());
+  Zone local_zone(isolate->allocator(), ZONE_NAME);
+  Frame frame(2, &local_zone);
+  int spill_slot = frame.AllocateSpillSlot(kSystemPointerSize);
+  OptimizedCompilationInfo info("test", &local_zone, CodeKind::FOR_TESTING);
+  CodeGenerator codegen(
+      &local_zone, &frame, &linkage, env.instructions(), &info, isolate,
+      std::optional<OsrHelper>(), kNoSourcePosition, nullptr,
+      AssemblerOptions::Default(isolate), Builtin::kNoBuiltinId, 0, 0);
+  CodeGeneratorTester::AssembleConstructFrameForTest(&codegen);
+
+  InstructionOperand outputs[] = {
+      AllocatedOperand(LocationOperand::REGISTER, rep, rax.code())};
+  InstructionOperand reg_inputs[] = {
+      AllocatedOperand(LocationOperand::REGISTER,
+                       MachineRepresentation::kFloat64, xmm0.code()),
+      AllocatedOperand(LocationOperand::REGISTER,
+                       MachineRepresentation::kFloat64, xmm1.code()),
+      AllocatedOperand(LocationOperand::REGISTER, rep, rdx.code()),
+      AllocatedOperand(LocationOperand::REGISTER, rep, rcx.code())};
+  Instruction* reg_instr =
+      Instruction::New(&local_zone,
+                       kSSEFloat64Cmp | FlagsModeField::encode(kFlags_select) |
+                           FlagsConditionField::encode(kUnorderedNotEqual),
+                       arraysize(outputs), outputs, arraysize(reg_inputs),
+                       reg_inputs, 0, nullptr);
+
+  int start = codegen.masm()->pc_offset();
+  CodeGeneratorTester::AssembleArchSelectForTest(&codegen, reg_instr,
+                                                 kUnorderedNotEqual);
+  int reg_len = codegen.masm()->pc_offset() - start;
+
+  disasm::NameConverter converter;
+  disasm::Disassembler d(converter);
+  std::array<char, 128> out_buffer;
+
+  uint8_t* pc = codegen.masm()->buffer_start() + start;
+  int len1 = d.InstructionDecode(out_buffer, pc);
+  EXPECT_STREQ(expected_reg1, out_buffer.data());
+  int len2 = d.InstructionDecode(out_buffer, pc + len1);
+  EXPECT_STREQ(expected_reg2, out_buffer.data());
+  EXPECT_EQ(reg_len, len1 + len2);
+
+  InstructionOperand mem_inputs[] = {
+      AllocatedOperand(LocationOperand::REGISTER,
+                       MachineRepresentation::kFloat64, xmm0.code()),
+      AllocatedOperand(LocationOperand::REGISTER,
+                       MachineRepresentation::kFloat64, xmm1.code()),
+      AllocatedOperand(LocationOperand::REGISTER, rep, rdx.code()),
+      AllocatedOperand(LocationOperand::STACK_SLOT, rep, spill_slot)};
+  Instruction* mem_instr =
+      Instruction::New(&local_zone,
+                       kSSEFloat64Cmp | FlagsModeField::encode(kFlags_select) |
+                           FlagsConditionField::encode(kUnorderedNotEqual),
+                       arraysize(outputs), outputs, arraysize(mem_inputs),
+                       mem_inputs, 0, nullptr);
+
+  int mem_start = codegen.masm()->pc_offset();
+  CodeGeneratorTester::AssembleArchSelectForTest(&codegen, mem_instr,
+                                                 kUnorderedNotEqual);
+  int mem_len = codegen.masm()->pc_offset() - mem_start;
+
+  uint8_t* mem_pc = codegen.masm()->buffer_start() + mem_start;
+  int mlen1 = d.InstructionDecode(out_buffer, mem_pc);
+  EXPECT_STREQ(expected_mem1, out_buffer.data());
+  int mlen2 = d.InstructionDecode(out_buffer, mem_pc + mlen1);
+  EXPECT_STREQ(expected_mem2, out_buffer.data());
+  EXPECT_EQ(mem_len, mlen1 + mlen2);
+
+  if (!apx_was_supported) CpuFeatures::SetUnsupported(APX_F);
+}
+
+}  // namespace
+
+TEST_F(CodeGeneratorTest, AssembleArchSelectWord32UnorderedNotEqualApxCmovcc) {
+  TestAssembleArchSelectUnorderedNotEqualApxCmovcc(
+      i_isolate(), zone(), MachineRepresentation::kWord32,
+      "62f47c1c45d1         cfcmovnzl rax,rdx,rcx",
+      "62f47c1c4ac1         cfcmovpel rax,rax,rcx",
+      "62f47c1c4555f8       cfcmovnzl rax,rdx,[rbp-0x8]",
+      "62f47c1c4a45f8       cfcmovpel rax,rax,[rbp-0x8]");
+}
+
+TEST_F(CodeGeneratorTest, AssembleArchSelectWord64UnorderedNotEqualApxCmovcc) {
+  TestAssembleArchSelectUnorderedNotEqualApxCmovcc(
+      i_isolate(), zone(), MachineRepresentation::kWord64,
+      "62f4fc1c45d1         cfcmovnzq rax,rdx,rcx",
+      "62f4fc1c4ac1         cfcmovpeq rax,rax,rcx",
+      "62f4fc1c4555f8       cfcmovnzq rax,rdx,[rbp-0x8]",
+      "62f4fc1c4a45f8       cfcmovpeq rax,rax,[rbp-0x8]");
+}
+#endif  // V8_ENABLE_APX_F
 #endif
 
 #if V8_TARGET_ARCH_IA32 || V8_TARGET_ARCH_X64 || V8_TARGET_ARCH_ARM64 || \
