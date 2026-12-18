@@ -13,6 +13,7 @@ buganizer_public: {
 agentic_review {
   capability_groups {
     path_expression: "src/debug/.*\\.(?:cc|h)"
+    rules: "knowledge_base/rules/inspector/js-execution-isolation.md"
     rules: "knowledge_base/rules/inspector/side-effect-and-termination.md"
   }
 }

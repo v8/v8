@@ -168,3 +168,8 @@ When proposing a fix, ensure the code adheres to V8 standards:
   `V8Inspector::kFullyTrusted`, resolve contexts, objects, scripts, and call
   frames within the session's `contextGroupId`, and never store raw C++ pointers
   in in-sandbox objects.
+- **No page JS in interrupts or passive inspection:** Never open
+  `AllowJavascriptExecutionScope` on paths reachable from an API interrupt,
+  decide whether a getter is safe to call with
+  `v8::debug::IsBuiltinOrApiFunction()` (not `kNoScriptId`), and build internal
+  objects with `createDataProperty()`.
