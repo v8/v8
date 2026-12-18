@@ -6369,6 +6369,21 @@ void RunPresetChecks(Checker* checker) {
                        on_demand != nullptr ? (*on_demand)() : -1.0,
                        timeout_factor != nullptr ? (*timeout_factor)() : -1.0,
                        salvage_chance != nullptr ? (*salvage_chance)() : -1.0));
+      // The output of `--dump-config` loads again with `--config`, and it
+      // gives the same configuration.
+      const std::string dump = config.ToJson(FuzzConfig::Detail::kFull);
+      const std::string dump_arg = "--config=" + dump;
+      const char* dump_argv[] = {"redline", "fuzz", dump_arg.c_str()};
+      FuzzConfig again;
+      std::string dump_error;
+      const bool loads_again =
+          FuzzConfig::Load(Flags::Parse(3, dump_argv, 2), &again, &dump_error,
+                           /*for_run=*/false) &&
+          again.ToJson(FuzzConfig::Detail::kFull) == dump;
+      checker->Check(
+          ("presets: the full dump of " + BaseName(path) + " loads again")
+              .c_str(),
+          loads_again, dump_error);
     }
     // The flag --d8-args keeps the d8_extra_args of the preset. A d8_args
     // key in --config removes them.

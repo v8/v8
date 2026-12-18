@@ -1390,11 +1390,9 @@ class RarityPartners final : public ProgramSelector {
     return (shared_ != nullptr ? shared_ : own_)
         ->PickPartner(candidates, anchor, rng);
   }
-  JsonObject Params() const override {
-    JsonObject o = own_->ParamsJson();
-    o.Add("shares_seed_state", shared_ != nullptr);
-    return o;
-  }
+  // Only the parameters that the loader reads, so that the output of
+  // `--dump-config` loads again.
+  JsonObject Params() const override { return own_->ParamsJson(); }
 
  private:
   std::shared_ptr<RarityState> own_;
