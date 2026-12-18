@@ -719,6 +719,16 @@ FieldAccess AccessBuilder::ForJSPrimitiveWrapperValue() {
   return access;
 }
 
+// static
+FieldAccess AccessBuilder::ForJSStringWrapperValue() {
+  FieldAccess access = {
+      kTaggedBase,          offsetof(JSPrimitiveWrapper, value_),
+      MaybeHandle<Name>(),  OptionalMapRef(),
+      Type::String(),       MachineType::TaggedPointer(),
+      kPointerWriteBarrier, "JSStringWrapperValue"};
+  return access;
+}
+
 #ifdef V8_ENABLE_SANDBOX
 // static
 FieldAccess AccessBuilder::ForJSRegExpData() {

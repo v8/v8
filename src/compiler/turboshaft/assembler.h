@@ -3114,14 +3114,18 @@ class AssemblerOpInterface : public Next {
 #endif  // V8_COMPRESS_POINTERS
   }
 
-  V<Object> LoadFixedArrayElement(V<FixedArray> array, int index) {
-    return Load(array, LoadOp::Kind::TaggedBase(),
-                MemoryRepresentation::AnyTagged(),
+  V<Object> LoadFixedArrayElement(
+      V<FixedArray> array, int index,
+      MemoryRepresentation rep = MemoryRepresentation::AnyTagged()) {
+    DCHECK(rep.IsCompressibleTagged());
+    return Load(array, LoadOp::Kind::TaggedBase(), rep,
                 FixedArray::OffsetOfElementAt(index));
   }
-  V<Object> LoadFixedArrayElement(V<FixedArray> array, V<WordPtr> index) {
-    return Load(array, index, LoadOp::Kind::TaggedBase(),
-                MemoryRepresentation::AnyTagged(),
+  V<Object> LoadFixedArrayElement(
+      V<FixedArray> array, V<WordPtr> index,
+      MemoryRepresentation rep = MemoryRepresentation::AnyTagged()) {
+    DCHECK(rep.IsCompressibleTagged());
+    return Load(array, index, LoadOp::Kind::TaggedBase(), rep,
                 FixedArray::OffsetOfElementAt(0), kTaggedSizeLog2);
   }
 

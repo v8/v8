@@ -215,6 +215,9 @@ class V8_EXPORT_PRIVATE AccessBuilder final
   static FieldAccess ForJSIteratorResultValue();
 
   static FieldAccess ForJSPrimitiveWrapperValue();
+  // Provides access to JSPrimitiveWrapper::value() for string wrappers, where
+  // the value is guaranteed to be a String (tagged pointer).
+  static FieldAccess ForJSStringWrapperValue();
 
   // Provides access to JSRegExp::data() field.
   static FieldAccess ForJSRegExpData();

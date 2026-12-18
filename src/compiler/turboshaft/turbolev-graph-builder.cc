@@ -3292,9 +3292,9 @@ class GraphBuildingNodeProcessor {
     IF (__ ObjectIsString(string_or_wrapper)) {
       string = V<String>::Cast(string_or_wrapper);
     } ELSE {
-      string = V<String>::Cast(
-          __ LoadTaggedField(V<JSPrimitiveWrapper>::Cast(string_or_wrapper),
-                             offsetof(JSPrimitiveWrapper, value_)));
+      string =
+          __ LoadField<String>(V<JSPrimitiveWrapper>::Cast(string_or_wrapper),
+                               AccessBuilder::ForJSStringWrapperValue());
     }
     SetMap(node, string);
     return maglev::ProcessResult::kContinue;
@@ -3595,7 +3595,8 @@ class GraphBuildingNodeProcessor {
                                 const maglev::ProcessingState& state) {
     SetMap(node, __ LoadFixedArrayElement(
                      Map(node->ElementsInput()),
-                     __ ChangeUint32ToUintPtr(Map(node->IndexInput()))));
+                     __ ChangeUint32ToUintPtr(Map(node->IndexInput())),
+                     TaggedMemoryRepresentation(node->type())));
     return maglev::ProcessResult::kContinue;
   }
   maglev::ProcessResult Process(maglev::LoadFixedDoubleArrayElement* node,
