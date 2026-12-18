@@ -6088,6 +6088,54 @@ TEST_F(CpuProfilerTest, WasmSecondaryStackSampleBounds) {
     *isolate->c_entry_fp_address() = saved_c_entry_fp;
     EXPECT_EQ(0u, sample_info.frames_count);
   }
+
+  // 6. Mid-transition back to the central stack after active_stack and
+  // is_on_central_stack_flag_ have flipped, while hardware sp is still on a
+  // detached secondary stack (both direct S1 -> S0 and nested S2 -> S1 -> S0).
+  if (parent_stack->IsCentral()) {
+    const Address central_js_entry_sp = parent_stack->base() - 64;
+    const Address detached_secondary_sp = low_stack->base() - 128;
+    ASSERT_TRUE(parent_stack->Contains(central_js_entry_sp));
+    ASSERT_FALSE(parent_stack->Contains(detached_secondary_sp));
+    ASSERT_FALSE(high_stack->Contains(detached_secondary_sp));
+
+    *isolate->js_entry_sp_address() = central_js_entry_sp;
+    isolate->thread_local_top()->is_on_central_stack_flag_ = 1;
+
+    // 6a. Direct secondary -> central transition (active_stack == central S0,
+    // parent == nullptr, sp still on detached secondary S1).
+    isolate->isolate_data()->set_active_stack(parent_stack);
+    {
+      v8::RegisterState regs{};
+      regs.pc = reinterpret_cast<void*>(pc);
+      regs.sp = reinterpret_cast<void*>(detached_secondary_sp);
+      regs.fp = reinterpret_cast<void*>(low_stack->base() - 64);
+
+      EXPECT_FALSE(TickSample::GetStackSample(
+          isolate, &regs, TickSample::kSkipCEntryFrame, frames.data(),
+          frames.size(), &sample_info, nullptr,
+          /*use_simulator_reg_state=*/false));
+      EXPECT_EQ(0u, sample_info.frames_count);
+    }
+
+    // 6b. Nested transition (S1 switched to central for JS and resumed S2;
+    // S2 suspends/returns to S1 so active_stack == S1 with parent == central
+    // S0, while sp is still on detached S2).
+    high_stack->jmpbuf()->parent = parent_stack;
+    isolate->isolate_data()->set_active_stack(high_stack);
+    {
+      v8::RegisterState regs{};
+      regs.pc = reinterpret_cast<void*>(pc);
+      regs.sp = reinterpret_cast<void*>(detached_secondary_sp);
+      regs.fp = reinterpret_cast<void*>(low_stack->base() - 64);
+
+      EXPECT_FALSE(TickSample::GetStackSample(
+          isolate, &regs, TickSample::kSkipCEntryFrame, frames.data(),
+          frames.size(), &sample_info, nullptr,
+          /*use_simulator_reg_state=*/false));
+      EXPECT_EQ(0u, sample_info.frames_count);
+    }
+  }
 }
 #endif  // V8_ENABLE_WEBASSEMBLY
 

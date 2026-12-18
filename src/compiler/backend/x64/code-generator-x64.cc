@@ -1880,6 +1880,110 @@ bool IsFlagSettingCompare(ArchOpcode opcode) {
 }
 }  // namespace
 
+#if V8_ENABLE_WEBASSEMBLY
+void CodeGenerator::AssembleInlineWasmFXResume(Instruction* instr) {
+  X64OperandConverter i(this, instr);
+  DCHECK_EQ(0, frame_access_state()->sp_delta());
+  DCHECK(!instr->HasCallDescriptorFlag(CallDescriptor::kNeedsFrameState));
+  Register target_stack = i.InputRegister(1);
+  Register arg_buffer = i.InputRegister(2);
+  Register effect_handlers = i.InputRegister(3);
+  DCHECK_EQ(target_stack, rbx);
+  DCHECK_EQ(arg_buffer, r15);
+  DCHECK_EQ(effect_handlers, r9);
+  static_assert(!AreAliased(rbx, r15, kCArgRegs[0], kCArgRegs[1], kCArgRegs[2],
+                            kCArgRegs[3], kScratchRegister, rax, rsp, rbp));
+  Label return_label;
+
+  // Save the Wasm frame's rsp before PrepareCallCFunction adjusts it, so
+  // resume_wasmfx_stack records the exact Wasm frame SP in from->jmpbuf().
+  __ movq(kCArgRegs[2], rsp);
+  __ PrepareCallCFunction(6);
+  __ Move(kCArgRegs[0], ExternalReference::isolate_address());
+  __ movq(kCArgRegs[1], target_stack);
+  // kCArgRegs[2] already holds the original rsp.
+#ifdef V8_TARGET_OS_WIN
+  // r9 == kCArgRegs[3] on Win64, so store effect_handlers before loading rbp
+  // into kCArgRegs[3].
+  static_assert(kCArgRegs[3] == r9);
+  __ movq(MemOperand(rsp, 5 * kSystemPointerSize), effect_handlers);
+  __ movq(kCArgRegs[3], rbp);
+  __ leaq(kScratchRegister, MemOperand(&return_label, 0));
+  __ movq(MemOperand(rsp, 4 * kSystemPointerSize), kScratchRegister);
+#else
+  __ movq(kCArgRegs[3], rbp);
+  __ leaq(kCArgRegs[4], MemOperand(&return_label, 0));
+  // effect_handlers is already in r9 == kCArgRegs[5].
+  USE(effect_handlers);
+  static_assert(kCArgRegs[5] == r9);
+  static_assert(!AreAliased(r9, kCArgRegs[0], kCArgRegs[1], kCArgRegs[2],
+                            kCArgRegs[3], kCArgRegs[4], kScratchRegister));
+#endif
+  // resume_wasmfx_stack has DisallowGarbageCollection and cannot throw, so skip
+  // writing kFastCCallCaller{PC,FP}.
+  __ CallCFunction(ExternalReference::wasm_resume_wasmfx_stack(), 6,
+                   SetIsolateDataSlots::kNo);
+
+  // Forward target_stack and arg_buffer in the registers expected by
+  // WasmStackEntryWrapper / WasmFXSuspend / WasmFXSwitch.
+  Register resume_stack_reg = WasmFXResumeDescriptor::GetRegisterParameter(0);
+  Register resume_arg_buf_reg = WasmFXResumeDescriptor::GetRegisterParameter(1);
+  DCHECK(!AreAliased(resume_stack_reg, resume_arg_buf_reg, rbx, r15));
+  __ movq(resume_stack_reg, target_stack);
+  __ movq(resume_arg_buf_reg, arg_buffer);
+
+  // Switch stack and jump to the target PC.
+  __ movq(rsp, MemOperand(resume_stack_reg, wasm::kStackSpOffset));
+  __ movq(rbp, MemOperand(resume_stack_reg, wasm::kStackFpOffset));
+  __ jmp(MemOperand(resume_stack_reg, wasm::kStackPcOffset));
+
+  __ bind(&return_label);
+  // Record safepoint, exception handler, and effect handlers at return_label
+  // (before endbr64) so the recorded PC offset matches from->jmpbuf()->pc
+  // exactly.
+  RecordCallPosition(instr);
+  __ endbr64();
+  DCHECK_EQ(i.OutputRegister(),
+            WasmFXReturnDescriptor::GetRegisterParameter(0));
+  frame_access_state()->ClearSPDelta();
+}
+
+void CodeGenerator::AssembleFramelessWasmFXSuspend(Instruction* instr,
+                                                   Address wasm_code,
+                                                   RelocInfo::Mode rmode) {
+  X64OperandConverter i(this, instr);
+  USE(i);
+  DCHECK_EQ(0, frame_access_state()->sp_delta());
+  DCHECK(!instr->HasCallDescriptorFlag(CallDescriptor::kNeedsFrameState));
+  DCHECK_EQ(i.InputRegister(1),
+            WasmFXSuspendDescriptor::GetRegisterParameter(0));
+  DCHECK_EQ(i.InputRegister(2),
+            WasmFXSuspendDescriptor::GetRegisterParameter(1));
+  DCHECK_EQ(i.InputRegister(3),
+            WasmFXSuspendDescriptor::GetRegisterParameter(2));
+  static_assert(kReturnRegister0 ==
+                WasmFXResumeDescriptor::GetRegisterParameter(1));
+
+  // Jump directly to the shared frameless WasmFXSuspend stub, passing
+  // resume_label in ResumePCRegister() so the Wasm frame stays on top without
+  // pushing a WASM_STACK_EXIT frame or touching the RSB.
+  Label resume_label;
+  __ leaq(WasmFXSuspendDescriptor::ResumePCRegister(),
+          MemOperand(&resume_label, 0));
+  __ near_jmp(wasm_code, rmode);
+
+  __ bind(&resume_label);
+  // Record safepoint and exception handler at resume_label (before endbr64) so
+  // the recorded PC offset matches from->jmpbuf()->pc (and the return address
+  // pushed on the trap path) exactly.
+  RecordCallPosition(instr);
+  __ endbr64();
+  DCHECK_EQ(i.OutputRegister(),
+            WasmFXResumeDescriptor::GetRegisterParameter(1));
+  frame_access_state()->ClearSPDelta();
+}
+#endif  // V8_ENABLE_WEBASSEMBLY
+
 // Assembles an instruction after register allocation, producing machine code.
 CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
     Instruction* instr) {
@@ -1956,75 +2060,12 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
         if (DetermineStubCallMode() == StubCallMode::kCallWasmRuntimeStub) {
           if (RelocInfo::IsWasmStubCall(constant.rmode()) &&
               static_cast<Builtin>(wasm_code) == Builtin::kWasmFXResume) {
-            DCHECK_EQ(0, frame_access_state()->sp_delta());
-            DCHECK(!instr->HasCallDescriptorFlag(
-                CallDescriptor::kNeedsFrameState));
-            Register target_stack = i.InputRegister(1);
-            Register arg_buffer = i.InputRegister(2);
-            Register effect_handlers = i.InputRegister(3);
-            DCHECK_EQ(target_stack, rbx);
-            DCHECK_EQ(arg_buffer, r15);
-            DCHECK_EQ(effect_handlers, r9);
-            static_assert(!AreAliased(rbx, r15, kCArgRegs[0], kCArgRegs[1],
-                                      kCArgRegs[2], kCArgRegs[3],
-                                      kScratchRegister, rax, rsp, rbp));
-            Label return_label;
-
-            // Save the Wasm frame's rsp before PrepareCallCFunction adjusts it,
-            // so resume_wasmfx_stack records the exact Wasm frame SP in
-            // from->jmpbuf().
-            __ movq(kCArgRegs[2], rsp);
-            __ PrepareCallCFunction(6);
-            __ Move(kCArgRegs[0], ExternalReference::isolate_address());
-            __ movq(kCArgRegs[1], target_stack);
-            // kCArgRegs[2] already holds the original rsp.
-#ifdef V8_TARGET_OS_WIN
-            // r9 == kCArgRegs[3] on Win64, so store effect_handlers before
-            // loading rbp into kCArgRegs[3].
-            static_assert(kCArgRegs[3] == r9);
-            __ movq(MemOperand(rsp, 5 * kSystemPointerSize), effect_handlers);
-            __ movq(kCArgRegs[3], rbp);
-            __ leaq(kScratchRegister, MemOperand(&return_label, 0));
-            __ movq(MemOperand(rsp, 4 * kSystemPointerSize), kScratchRegister);
-#else
-            __ movq(kCArgRegs[3], rbp);
-            __ leaq(kCArgRegs[4], MemOperand(&return_label, 0));
-            // effect_handlers is already in r9 == kCArgRegs[5].
-            USE(effect_handlers);
-            static_assert(kCArgRegs[5] == r9);
-            static_assert(!AreAliased(r9, kCArgRegs[0], kCArgRegs[1],
-                                      kCArgRegs[2], kCArgRegs[3], kCArgRegs[4],
-                                      kScratchRegister));
-#endif
-            // resume_wasmfx_stack has DisallowGarbageCollection and cannot
-            // throw, so skip writing kFastCCallCaller{PC,FP}.
-            __ CallCFunction(ExternalReference::wasm_resume_wasmfx_stack(), 6,
-                             SetIsolateDataSlots::kNo);
-
-            // Forward target_stack and arg_buffer in the registers expected by
-            // WasmStackEntryWrapper / WasmFXSuspend / WasmFXSwitch.
-            Register resume_stack_reg =
-                WasmFXResumeDescriptor::GetRegisterParameter(0);
-            Register resume_arg_buf_reg =
-                WasmFXResumeDescriptor::GetRegisterParameter(1);
-            DCHECK(!AreAliased(resume_stack_reg, resume_arg_buf_reg, rbx, r15));
-            __ movq(resume_stack_reg, target_stack);
-            __ movq(resume_arg_buf_reg, arg_buffer);
-
-            // Switch stack and jump to the target PC.
-            __ movq(rsp, MemOperand(resume_stack_reg, wasm::kStackSpOffset));
-            __ movq(rbp, MemOperand(resume_stack_reg, wasm::kStackFpOffset));
-            __ jmp(MemOperand(resume_stack_reg, wasm::kStackPcOffset));
-
-            __ bind(&return_label);
-            // Record safepoint, exception handler, and effect handlers at
-            // return_label (before endbr64) so the recorded PC offset matches
-            // from->jmpbuf()->pc exactly.
-            RecordCallPosition(instr);
-            __ endbr64();
-            DCHECK_EQ(i.OutputRegister(),
-                      WasmFXReturnDescriptor::GetRegisterParameter(0));
-            frame_access_state()->ClearSPDelta();
+            AssembleInlineWasmFXResume(instr);
+            break;
+          }
+          if (RelocInfo::IsWasmStubCall(constant.rmode()) &&
+              static_cast<Builtin>(wasm_code) == Builtin::kWasmFXSuspend) {
+            AssembleFramelessWasmFXSuspend(instr, wasm_code, constant.rmode());
             break;
           }
           if (RelocInfo::IsWasmStubCall(constant.rmode()) &&

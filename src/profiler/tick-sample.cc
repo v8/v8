@@ -306,13 +306,20 @@ bool TickSample::GetStackSample(Isolate* v8_isolate, RegisterState* regs,
     const i::Address c_entry_fp =
         i::Isolate::c_entry_fp(isolate->thread_local_top());
     bool disjoint_sp = has_secondary_wasm_stack && sp > js_entry_sp;
-    for (wasm::StackMemory* s = stack;
-         !disjoint_sp && s != nullptr && s->jmpbuf()->parent != nullptr;
+    wasm::StackMemory* s = stack;
+    for (; !disjoint_sp && s != nullptr && s->jmpbuf()->parent != nullptr;
          s = s->jmpbuf()->parent) {
       disjoint_sp = s->Contains(sp);
       if (c_entry_fp != kNullAddress && s->Contains(c_entry_fp)) {
         c_entry_on_secondary_wasm_stack = true;
       }
+    }
+    // Reject samples caught mid-transition back to the central stack (both
+    // direct S1 -> S0 and nested S2 -> S1 -> S0 after active_stack and
+    // is_on_central_stack_flag_ flip, before hardware sp switches back).
+    if (!disjoint_sp && s != nullptr && s->IsCentral() &&
+        s->Contains(js_entry_sp) && !s->Contains(sp)) {
+      disjoint_sp = true;
     }
     if (disjoint_sp) {
       i::ProfilerStats::Instance()->AddReason(

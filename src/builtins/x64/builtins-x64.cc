@@ -4043,10 +4043,11 @@ void ReturnFromStackSwitchingBuiltin(MacroAssembler* masm, Builtin builtin,
 }
 
 // The sp saved in a stack's jump buffer is 16-byte aligned: SwitchStacks and
-// WasmFXSuspend record rsp right after PrepareCallCFunction aligned it, and
-// inlined WasmFXResume records the Wasm frame's rsp (which is guaranteed
-// 16-byte aligned when V8_X64_16BYTE_STACK_ALIGNMENT is enabled). Code that
-// pads pushes after LoadJumpBuffer(..., false) relies on this.
+// WasmFXSwitch record rsp right after PrepareCallCFunction aligned it, and
+// inlined WasmFXResume / frameless WasmFXSuspend record the Wasm frame's rsp
+// (which is guaranteed 16-byte aligned when V8_X64_16BYTE_STACK_ALIGNMENT is
+// enabled). Code that pads pushes after LoadJumpBuffer(..., false) relies on
+// this.
 void AssertJumpBufferSpAligned(MacroAssembler* masm) {
   if constexpr (V8_X64_16BYTE_STACK_ALIGNMENT_BOOL) {
     if (v8_flags.debug_code) __ CheckStackAlignment();
@@ -4800,6 +4801,33 @@ void Builtins::Generate_WasmFXResumeThrow(MacroAssembler* masm) {
   // Switch to the target stack without restoring the PC.
   LoadJumpBuffer(masm, target_stack, false);
   AssertJumpBufferSpAligned(masm);
+  // If the target stack was suspended via frameless WasmFXSuspend, its top
+  // frame is directly WASM. Push the saved resume PC and enter a
+  // WASM_STACK_EXIT frame so Runtime::kWasmThrow sees the WASM frame at its
+  // exact resume PC (for GC safepoints and try/catch unwinding). Otherwise
+  // (e.g. suspended via WasmFXSwitch), a WASM_STACK_EXIT frame is already on
+  // top.
+  Label already_exit_frame;
+  __ cmpq(MemOperand(rbp, CommonFrameConstants::kContextOrFrameTypeOffset),
+          Immediate(StackFrame::TypeToMarker(StackFrame::WASM_STACK_EXIT)));
+  __ j(equal, &already_exit_frame);
+  if (v8_flags.debug_code) {
+    __ cmpq(MemOperand(rbp, CommonFrameConstants::kContextOrFrameTypeOffset),
+            Immediate(StackFrame::TypeToMarker(StackFrame::WASM)));
+    __ Assert(equal, AbortReason::kStackFrameTypesMustMatch);
+  }
+  __ pushq(MemOperand(target_stack, wasm::kStackPcOffset));
+  __ EnterFrame(StackFrame::WASM_STACK_EXIT);
+  if constexpr (ShouldPadArguments(TypedFrameConstants::kFixedSlotCountFromFp +
+                                   3)) {
+    __ PushTaggedStackPadding();
+  }
+  __ pushq(tag);
+  __ pushq(array);
+  __ pushq(trusted_instance_data);
+  __ jmp(&throw_);
+
+  __ bind(&already_exit_frame);
   if constexpr (ShouldPadArguments(3)) __ PushTaggedStackPadding();
   __ pushq(tag);
   __ pushq(array);
@@ -4847,9 +4875,7 @@ void Builtins::Generate_WasmFXResumeThrowRef(MacroAssembler* masm) {
   // If the stack has not been started yet, switching to it is invalid as it
   // does not have a stack entry frame. Instead, retire it and throw the
   // exception from the current stack.
-  // Both blocks exit with the exnref pushed on the stack.
   __ cmpq(Operand(target_stack, wasm::kStackFpOffset), Immediate(kNullAddress));
-  Label throw_;
   Label retire_and_throw;
   __ j(equal, &retire_and_throw);
   Label return_;
@@ -4857,8 +4883,30 @@ void Builtins::Generate_WasmFXResumeThrowRef(MacroAssembler* masm) {
                target_stack, &return_, effect_handlers, {target_stack, exnref});
   // Switch to the target stack without restoring the PC.
   LoadJumpBuffer(masm, target_stack, false);
-  __ pushq(exnref);
-  __ jmp(&throw_);
+  AssertJumpBufferSpAligned(masm);
+  // WasmThrowRef expects to be tail-called from a WASM frame with the return
+  // address on top of the stack. Leave WASM_STACK_EXIT if present (e.g.
+  // suspended via WasmFXSwitch); otherwise (frameless WasmFXSuspend) the top
+  // frame is already WASM, so push the saved resume PC as the return address.
+  Label leave_exit_frame;
+  Label tail_call_throw_ref;
+  __ cmpq(MemOperand(rbp, CommonFrameConstants::kContextOrFrameTypeOffset),
+          Immediate(StackFrame::TypeToMarker(StackFrame::WASM_STACK_EXIT)));
+  __ j(equal, &leave_exit_frame);
+  if (v8_flags.debug_code) {
+    __ cmpq(MemOperand(rbp, CommonFrameConstants::kContextOrFrameTypeOffset),
+            Immediate(StackFrame::TypeToMarker(StackFrame::WASM)));
+    __ Assert(equal, AbortReason::kStackFrameTypesMustMatch);
+  }
+  __ pushq(MemOperand(target_stack, wasm::kStackPcOffset));
+  __ jmp(&tail_call_throw_ref);
+
+  __ bind(&leave_exit_frame);
+  __ LeaveFrame(StackFrame::WASM_STACK_EXIT);
+
+  __ bind(&tail_call_throw_ref);
+  __ Move(WasmThrowRefDescriptor::GetRegisterParameter(0), exnref);
+  __ TailCallBuiltin(Builtin::kWasmThrowRef);
 
   __ bind(&retire_and_throw);
   __ pushq(exnref);
@@ -4869,13 +4917,11 @@ void Builtins::Generate_WasmFXResumeThrowRef(MacroAssembler* masm) {
     __ Move(kCArgRegs[1], target_stack);
     __ CallCFunction(ExternalReference::wasm_retire_stack(), 2);
   }
-  __ bind(&throw_);
-  // Throw the exnref. The builtin expects to be called from a wasm frame, so
-  // leave this frame first and tail call WasmThrowRef.
+  // Throw the exnref on the current stack. The builtin expects to be called
+  // from a wasm frame, so leave this frame first and tail call WasmThrowRef.
   __ Pop(WasmThrowRefDescriptor::GetRegisterParameter(0));
   __ LeaveFrame(StackFrame::WASM_STACK_EXIT);
   __ TailCallBuiltin(Builtin::kWasmThrowRef);
-  __ Trap();
   __ bind(&return_);
   __ endbr64();
   // Return the arg buffer.
@@ -4886,55 +4932,81 @@ void Builtins::Generate_WasmFXResumeThrowRef(MacroAssembler* masm) {
 }
 
 void Builtins::Generate_WasmFXSuspend(MacroAssembler* masm) {
-  __ EnterFrame(StackFrame::WASM_STACK_EXIT);
+  // Frameless stub jumped to directly from a StackFrame::WASM frame (see
+  // CodeGenerator::AssembleFramelessWasmFXSuspend). rbp/rsp belong to the
+  // caller's WASM frame (no return address pushed; rsp is 16-byte aligned).
+  if constexpr (V8_X64_16BYTE_STACK_ALIGNMENT_BOOL) {
+    if (v8_flags.debug_code) __ CheckStackAlignment();
+  }
   Register tag_index = WasmFXSuspendDescriptor::GetRegisterParameter(0);
   Register cont = WasmFXSuspendDescriptor::GetRegisterParameter(1);
   Register arg_buffer = WasmFXSuspendDescriptor::GetRegisterParameter(2);
-  Label resume;
-  __ Push(cont);
-  __ Push(kContextRegister);
+  Register resume_pc = WasmFXSuspendDescriptor::ResumePCRegister();
+  DCHECK_EQ(cont, rbx);
+  DCHECK_EQ(arg_buffer, r15);
+  DCHECK_EQ(resume_pc, r12);
+#ifdef V8_TARGET_OS_WIN
+  DCHECK_EQ(tag_index, r11);
+  static_assert(!AreAliased(r11, rbx, r15, r12, kCArgRegs[0], kCArgRegs[1],
+                            kCArgRegs[2], kCArgRegs[3], kScratchRegister,
+                            kReturnRegister0, rsp, rbp));
+#else
+  DCHECK_EQ(tag_index, kCArgRegs[4]);
+  USE(tag_index);
+  static_assert(!AreAliased(rbx, r15, r12, kCArgRegs[0], kCArgRegs[1],
+                            kCArgRegs[2], kCArgRegs[3], kCArgRegs[4],
+                            kCArgRegs[5], kScratchRegister, kReturnRegister0,
+                            rsp, rbp));
+#endif
+
   {
     FrameScope scope(masm, StackFrame::MANUAL);
+    // Save the Wasm frame's rsp before PrepareCallCFunction adjusts it, so
+    // suspend_wasmfx_stack records the exact Wasm frame SP in from->jmpbuf().
+    __ movq(kCArgRegs[1], rsp);
     __ PrepareCallCFunction(7);
+    __ Move(kCArgRegs[0], ExternalReference::isolate_address());
+    // kCArgRegs[1] already holds the original rsp.
+    __ movq(kCArgRegs[2], rbp);
+    __ movq(kCArgRegs[3], resume_pc);
 #ifdef V8_TARGET_OS_WIN
     __ movq(MemOperand(rsp, 4 * kSystemPointerSize), tag_index);
     __ movq(MemOperand(rsp, 5 * kSystemPointerSize), cont);
     __ movq(MemOperand(rsp, 6 * kSystemPointerSize), arg_buffer);
 #else
-    DCHECK_NE(kCArgRegs[4], cont);
-    __ Move(kCArgRegs[4], tag_index);
-    __ Move(kCArgRegs[5], cont);
+    // kCArgRegs[4] already holds tag_index.
+    __ movq(kCArgRegs[5], cont);
     __ movq(MemOperand(rsp, 0), arg_buffer);
 #endif
-    __ Move(kCArgRegs[0], ExternalReference::isolate_address());
-    __ Move(kCArgRegs[1], rsp);
-    __ Move(kCArgRegs[2], rbp);
-    __ leaq(kCArgRegs[3], MemOperand(&resume, 0));
-    __ CallCFunction(ExternalReference::wasm_suspend_wasmfx_stack(), 7);
+    // suspend_wasmfx_stack has DisallowGarbageCollection and cannot throw, so
+    // skip writing kFastCCallCaller{PC,FP}.
+    __ CallCFunction(ExternalReference::wasm_suspend_wasmfx_stack(), 7,
+                     SetIsolateDataSlots::kNo);
   }
-  Register target_stack = rbx;
-  __ Move(target_stack, kReturnRegister0);
-  __ Pop(kContextRegister);
-  cont = kReturnRegister0;
-  __ Pop(cont);
 
-  Label ok;
-  // Do not use {JumpIf} for the null check as it emits a {cmpl}.
+  // If suspend_wasmfx_stack returned nullptr, no handler matched.
+  Register target_stack = rcx;
+  __ movq(target_stack, kReturnRegister0);
+  Label trap;
   __ testq(target_stack, target_stack);
-  __ j(not_zero, &ok);
-  // No handler found.
-  __ LeaveFrame(StackFrame::WASM_STACK_EXIT);
-  __ TailCallBuiltin(Builtin::kThrowWasmTrapSuspend);
+  __ j(zero, &trap, Label::kNear);
 
-  __ bind(&ok);
+  // Pass the continuation object to the handler's CatchBlockBegin in
+  // kReturnRegister0.
+  __ movq(kReturnRegister0, cont);
+
+  // Switch stack and jump to the effect handler PC.
   LoadJumpBuffer(masm, target_stack, true);
   __ Trap();
-  __ bind(&resume);
-  __ endbr64();
-  __ Move(kReturnRegister0, WasmFXResumeDescriptor::GetRegisterParameter(1));
-  __ LeaveFrame(StackFrame::WASM_STACK_EXIT);
-  static_assert(WasmFXSuspendDescriptor::GetStackParameterCount() == 0);
-  ReturnFromStackSwitchingBuiltin(masm, Builtin::kWasmFXSuspend, 0);
+
+  __ bind(&trap);
+  // Push resume_pc as the caller Wasm frame's return address (matching the
+  // recorded safepoint and source position, with rsp % 16 == 8) and tail-call
+  // the trap builtin. CET shadow stacks are not supported for Wasm stack
+  // switching yet (switching stacks never switches SSP), so we do not adjust
+  // the shadow stack here or in Generate_WasmFXResumeThrow{,Ref}.
+  __ pushq(resume_pc);
+  __ TailCallBuiltin(Builtin::kThrowWasmTrapSuspend);
 }
 
 void Builtins::Generate_WasmFXSwitch(MacroAssembler* masm) {

@@ -1942,7 +1942,7 @@ struct BuiltinCallDescriptor {
     using results_t = std::tuple<V<WordPtr>>;
 
     static constexpr bool kNeedsFrameState = false;
-    static constexpr bool kNeedsContext = true;
+    static constexpr bool kNeedsContext = false;
     static constexpr Operator::Properties kProperties = Operator::kNoProperties;
     static constexpr OpEffects kEffects =
         base_effects.CanCallAnything().CanDoRawHeapAccess();

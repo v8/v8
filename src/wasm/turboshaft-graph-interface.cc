@@ -4559,7 +4559,6 @@ class TurboshaftGraphBuildingInterface
                const Value args[], Value returns[]) {
     V<Word32> is_on_central_stack =
         __ LoadIsolateField<IsolateFieldId::kIsOnCentralStackFlag>();
-    V<Context> native_context = instance_cache_.native_context();
 
     __ TrapIf(is_on_central_stack, TrapId::kTrapSuspend);
 
@@ -4581,17 +4580,18 @@ class TurboshaftGraphBuildingInterface
                          decoder->module_));
       StoreToWasmFXBuffer(arg_buffer, args[index].op, args[index].type, offset);
     });
-    CallBuiltinThroughJumptable<BuiltinCallDescriptor::WasmFXSuspend>(
-        decoder, native_context,
-        {__ WordPtrConstant(imm.index), cont, arg_buffer},
-        CheckForException::kCatchInThisFrame);
+    V<WordPtr> result_buffer =
+        CallBuiltinThroughJumptable<BuiltinCallDescriptor::WasmFXSuspend>(
+            decoder, {__ WordPtrConstant(imm.index), cont, arg_buffer},
+            CheckForException::kCatchInThisFrame);
 
-    // Unpack tag returns.
+    // Unpack tag returns from the returned arg_buffer so {arg_buffer} does not
+    // need to be spilled across the suspend call.
     IterateWasmFXArgBuffer(sig->returns(), [&](size_t index, int offset) {
       DCHECK(IsSubtypeOf(sig->GetReturn(index), returns[index].type,
                          decoder->module_));
       OpIndex loaded =
-          LoadFromWasmFXBuffer(arg_buffer, offset, sig->GetReturn(index));
+          LoadFromWasmFXBuffer(result_buffer, offset, sig->GetReturn(index));
       returns[index].op =
           AnnotateResultIfReference(loaded, returns[index].type);
     });

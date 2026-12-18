@@ -13,6 +13,7 @@
 #include "include/v8-template.h"
 #include "include/v8-unwinder.h"
 #include "src/api/api.h"
+#include "src/base/platform/platform.h"
 #include "src/flags/flags.h"
 #include "test/common/flag-utils.h"
 #include "test/common/simulator-helper.h"
@@ -99,9 +100,10 @@ class SamplingTestHelper {
     if (!simulator_helper.Init(isolate_)) return;
     simulator_helper.FillRegisters(&state);
 #else
+    void* current_sp = base::Stack::GetCurrentStackPosition();
     state.pc = nullptr;
-    state.fp = &state;
-    state.sp = &state;
+    state.fp = current_sp;
+    state.sp = current_sp;
 #endif
     v8::SampleInfo info;
     isolate_->GetStackSample(state, sample_.data().data(), sample_.size(),
