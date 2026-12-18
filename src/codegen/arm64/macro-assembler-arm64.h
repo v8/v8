@@ -1209,11 +1209,15 @@ class V8_EXPORT_PRIVATE MacroAssembler : public MacroAssemblerBase {
   V8_REG_CLOBBERS_CALLER_SAVED void CallJSDispatchEntry(
       JSDispatchHandle dispatch_handle, uint16_t argument_count);
 #ifdef V8_ENABLE_WEBASSEMBLY
+  // If `signature_mismatch` is non-null, a hash mismatch jumps there instead
+  // of aborting inline; code at that label must abort the process.
   void ResolveWasmCodePointer(V8_REG_INOUT Register target,
-                              uint64_t signature_hash);
+                              uint64_t signature_hash,
+                              V8_ASM_BRANCH Label* signature_mismatch);
   V8_REG_CLOBBERS_CALLER_SAVED void CallWasmCodePointer(
       Register target, uint64_t signature_hash,
-      CallJumpMode call_jump_mode = CallJumpMode::kCall);
+      CallJumpMode call_jump_mode = CallJumpMode::kCall,
+      V8_ASM_BRANCH Label* signature_mismatch = nullptr);
   // Wasm functions can return values in both GP return registers.
   V8_REG_CLOBBERS_CALLER_SAVED
   V8_REG_IMPLICIT_OUT(kReturnRegister0, kReturnRegister1)

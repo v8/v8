@@ -224,6 +224,11 @@ class V8_EXPORT_PRIVATE CodeGenerator final : public GapResolver::Assembler {
                                        size_t frame_state_offset,
                                        size_t immediate_args_count,
                                        OutputFrameStateCombine state_combine);
+#if V8_ENABLE_WEBASSEMBLY
+  // Returns the entry of a lazily created out-of-line abort shared by all Wasm
+  // signature checks in this code object, or nullptr without the sandbox.
+  Label* WasmSignatureMismatchLabel();
+#endif  // V8_ENABLE_WEBASSEMBLY
 
   // ===========================================================================
   // ============= Architecture-specific code generation methods. ==============
@@ -503,6 +508,7 @@ class V8_EXPORT_PRIVATE CodeGenerator final : public GapResolver::Assembler {
 #if V8_ENABLE_WEBASSEMBLY
   ZoneVector<trap_handler::TrappingInstructionData> trapping_instructions_;
   ZoneVector<EffectHandlerInfo> effect_handlers_;
+  OutOfLineCode* ool_wasm_signature_mismatch_ = nullptr;
 #endif  // V8_ENABLE_WEBASSEMBLY
   CodeGenResult result_;
   ZoneVector<int> block_starts_;

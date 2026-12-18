@@ -3895,7 +3895,8 @@ void MacroAssembler::JumpJSFunction(Register function_object,
 
 void MacroAssembler::CallWasmCodePointer(Register target,
                                          uint64_t signature_hash,
-                                         CallJumpMode call_jump_mode) {
+                                         CallJumpMode call_jump_mode,
+                                         Label* signature_mismatch) {
   ASM_CODE_COMMENT(this);
   Move(kScratchRegister, ExternalReference::wasm_code_pointer_table());
 
@@ -3919,7 +3920,6 @@ void MacroAssembler::CallWasmCodePointer(Register target,
         wasm::WasmCodePointerTable::kOffsetOfSignatureHash};
     // cmpq sign-extends the 32-bit immediate.
     cmpq(signature_hash_op, Immediate(static_cast<int32_t>(signature_hash)));
-    SbxCheck(equal, AbortReason::kWasmSignatureMismatch);
   } else {
     // Add `target` and `kScratchRegister` early to free `kScratchRegister`
     // again.
@@ -3928,8 +3928,12 @@ void MacroAssembler::CallWasmCodePointer(Register target,
         target, wasm::WasmCodePointerTable::kOffsetOfSignatureHash};
     Move(kScratchRegister, signature_hash);
     cmpq(kScratchRegister, signature_hash_op);
-    SbxCheck(equal, AbortReason::kWasmSignatureMismatch);
     target_op = Operand{target, 0};
+  }
+  if (signature_mismatch != nullptr) {
+    j(not_equal, signature_mismatch);
+  } else {
+    SbxCheck(equal, AbortReason::kWasmSignatureMismatch);
   }
 #else
   static_assert(sizeof(wasm::WasmCodePointerTableEntry) == 8);

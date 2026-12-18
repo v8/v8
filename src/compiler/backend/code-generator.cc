@@ -1838,6 +1838,27 @@ OutOfLineCode::OutOfLineCode(CodeGenerator* gen)
 
 OutOfLineCode::~OutOfLineCode() = default;
 
+#if V8_ENABLE_WEBASSEMBLY
+namespace {
+class OutOfLineWasmSignatureMismatch final : public OutOfLineCode {
+ public:
+  using OutOfLineCode::OutOfLineCode;
+
+  void Generate() final { masm()->Abort(AbortReason::kWasmSignatureMismatch); }
+};
+}  // namespace
+
+Label* CodeGenerator::WasmSignatureMismatchLabel() {
+  if (!V8_ENABLE_SANDBOX_BOOL) return nullptr;
+  if (ool_wasm_signature_mismatch_ == nullptr) {
+    // Uses the first caller's unwinding state (fine; Abort never returns).
+    ool_wasm_signature_mismatch_ =
+        zone()->New<OutOfLineWasmSignatureMismatch>(this);
+  }
+  return ool_wasm_signature_mismatch_->entry();
+}
+#endif  // V8_ENABLE_WEBASSEMBLY
+
 }  // namespace compiler
 }  // namespace internal
 }  // namespace v8

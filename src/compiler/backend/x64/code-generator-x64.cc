@@ -2090,7 +2090,8 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
 
         __ CallWasmCodePointer(
             i.InputRegister(0),
-            i.InputInt64(instr->WasmSignatureHashInputIndex()));
+            i.InputInt64(instr->WasmSignatureHashInputIndex()),
+            CallJumpMode::kCall, WasmSignatureMismatchLabel());
       }
       RecordCallPosition(instr);
       AssemblePlaceHolderForLazyDeopt(instr);
@@ -2114,7 +2115,7 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
         __ CallWasmCodePointer(
             i.InputRegister(0),
             i.InputInt64(instr->WasmSignatureHashInputIndex()),
-            CallJumpMode::kTailCall);
+            CallJumpMode::kTailCall, WasmSignatureMismatchLabel());
       }
       unwinding_info_writer_.MarkBlockWillExit();
       frame_access_state()->ClearSPDelta();

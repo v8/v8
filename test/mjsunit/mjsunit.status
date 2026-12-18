@@ -903,6 +903,8 @@
   'sandbox/regress-558640961': [SKIP],
   'sandbox/wasm-inlining-sigcheck': [SKIP],
   'sandbox/wasm-signature-verification': [SKIP],
+  'sandbox/wasm-signature-verification-turbofan': [SKIP],
+  'sandbox/wasm-tail-call-signature-verification': [SKIP],
   'sandbox/wasm-table-import': [SKIP],
   'sandbox/wasm-table-sigcheck': [SKIP],
 
