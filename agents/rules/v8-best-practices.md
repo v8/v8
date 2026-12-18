@@ -199,3 +199,7 @@ When proposing a fix, ensure the code adheres to V8 standards:
   a default implementation and change signatures through a forwarding overload;
   expose debugging features through `include/js_protocol.pdl` and mark new
   protocol items `experimental`.
+- **Avoid inspector test traps:** Check that `-expected.txt` shows the behavior
+  under test (e.g. non-empty `setBreakpointByUrl` locations), reference nested
+  functions that get breakpoints, and add `--no-stress-incremental-marking` to
+  tests that take heap snapshots while not paused.
