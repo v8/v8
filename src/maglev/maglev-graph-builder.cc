@@ -11603,11 +11603,12 @@ ReduceResult MaglevGraphBuilder::BuildCallKnownJSFunction(
   ValueNode* tagged_new_target;
   GET_VALUE(tagged_new_target, GetTaggedValue(new_target));
 
-  // Reducible builtins get a CallKnownBuiltin marker node so the optimizer
-  // can attempt reduction post-inlining. If reduction never fires, the node
-  // codegens as a normal JS builtin call (same as the HasBuiltinId branch
-  // of CallKnownJSFunction). Wasm wrappers don't have a Builtin id so they
-  // never take this path.
+  // Builtins reducible by MaglevReducer get a CallKnownBuiltin marker node so
+  // the optimizer can attempt reduction post-inlining (builder-only builtins
+  // cannot be reduced there and would carry an unused EagerDeoptInfo). If
+  // reduction never fires, the node codegens as a normal JS builtin call (same
+  // as the builtin branch of CallKnownJSFunction). Wasm wrappers don't have a
+  // Builtin id so they never take this path.
   if (shared.HasBuiltinId() && IsReducibleBuiltin(shared.builtin_id())) {
     size_t input_count = args.count() + CallKnownBuiltin::kFixedInputCount;
     return AddNewNode<CallKnownBuiltin>(

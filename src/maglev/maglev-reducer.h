@@ -2164,6 +2164,19 @@ class MaglevReducer {
   Subgraph<BaseT>* active_subgraph_ = nullptr;
 };
 
+// Returns true iff MaglevReducer::TryReduceBuiltin handles {builtin} (i.e. it
+// can also be reduced post-inlining by MaglevGraphOptimizer).
+constexpr bool IsReducibleBuiltin(Builtin builtin) {
+  switch (builtin) {
+#define CASE(Name, ...) case Builtin::k##Name:
+    MAGLEV_REDUCER_BUILTIN(CASE)
+#undef CASE
+    return true;
+    default:
+      return false;
+  }
+}
+
 template <typename DerivedT, typename BaseT>
 class SubgraphBase {
  public:

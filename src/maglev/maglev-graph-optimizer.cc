@@ -1685,7 +1685,7 @@ ProcessResult MaglevGraphOptimizer::VisitCall(Call* node,
   ValueNode* new_target = reducer_.GetRootConstant(RootIndex::kUndefinedValue);
   if (shared.HasBuiltinId()) {
     Builtin builtin_id = shared.builtin_id();
-    if (MaglevGraphBuilder::IsReducibleBuiltin(builtin_id)) {
+    if (IsReducibleBuiltin(builtin_id)) {
       CallArguments args(node);
       MaybeReduceResult reduction =
           reducer_.TryReduceBuiltin(builtin_id, node->ContextInput().node(),
@@ -1886,6 +1886,7 @@ ProcessResult MaglevGraphOptimizer::VisitCallKnownJSFunction(
 
 ProcessResult MaglevGraphOptimizer::VisitCallKnownBuiltin(
     CallKnownBuiltin* node, const ProcessingState& state) {
+  DCHECK(IsReducibleBuiltin(node->builtin_id()));
   ValueNode* target = node->TargetInput().node();
   auto target_function = reducer_.TryGetConstant<JSFunction>(target);
   if (!target_function.has_value()) return ProcessResult::kContinue;

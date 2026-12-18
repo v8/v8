@@ -11495,7 +11495,7 @@ class ReturnedValue : public ValueNodeT<ReturnedValue> {
 };
 static_assert(sizeof(ReturnedValue) <= sizeof(CallKnownJSFunction));
 
-// A call to a known JS builtin whose builtin id is in MAGLEV_REDUCED_BUILTIN.
+// A call to a known JS builtin whose builtin id is in MAGLEV_REDUCER_BUILTIN.
 // Carries an EagerDeoptInfo* so the optimizer can speculate.
 class CallKnownBuiltin : public VarargsValueNodeT<4, CallKnownBuiltin> {
  public:

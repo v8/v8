@@ -946,18 +946,6 @@ class MaglevGraphBuilder {
   MAGLEV_GRAPH_BUILDER_REDUCED_BUILTINS(DEFINE_BUILTIN_REDUCER)
 #undef DEFINE_BUILTIN_REDUCER
 
-  static constexpr bool IsReducibleBuiltin(Builtin builtin) {
-    switch (builtin) {
-#define CASE(Name, ...) case Builtin::k##Name:
-      MAGLEV_REDUCER_BUILTIN(CASE)
-      MAGLEV_GRAPH_BUILDER_REDUCED_BUILTINS(CASE)
-#undef CASE
-      return true;
-      default:
-        return false;
-    }
-  }
-
   using InitialCallback = base::FunctionRef<ReduceResult(ValueNode*)>;
   using ProcessElementCallback =
       base::FunctionRef<ReduceResult(ValueNode*, ValueNode*)>;
