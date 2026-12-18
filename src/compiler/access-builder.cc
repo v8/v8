@@ -159,10 +159,10 @@ FieldAccess AccessBuilder::ForJSObjectPropertiesOrHash() {
 // static
 FieldAccess AccessBuilder::ForJSObjectPropertiesOrHashKnownPointer() {
   FieldAccess access = {
-      kTaggedBase,         offsetof(JSObject, properties_or_hash_),
-      MaybeHandle<Name>(), OptionalMapRef(),
-      Type::Any(),         MachineType::AnyTagged(),
-      kFullWriteBarrier,   "JSObjectPropertiesOrHashKnownPointer"};
+      kTaggedBase,          offsetof(JSObject, properties_or_hash_),
+      MaybeHandle<Name>(),  OptionalMapRef(),
+      Type::Any(),          MachineType::TaggedPointer(),
+      kPointerWriteBarrier, "JSObjectPropertiesOrHashKnownPointer"};
   return access;
 }
 

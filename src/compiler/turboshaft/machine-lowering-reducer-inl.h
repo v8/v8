@@ -2133,7 +2133,7 @@ class MachineLoweringReducer : public StringMapChecksReducer<Next> {
       IF (__ IntPtrLessThan(index, 0)) {
         // The field is located in the properties backing store of {object}.
         // The {index} is equal to the negated out of property index plus 1.
-        V<Object> properties = __ template LoadField<Object>(
+        V<HeapObject> properties = __ template LoadField<HeapObject>(
             object, AccessBuilder::ForJSObjectPropertiesOrHashKnownPointer());
 
         V<WordPtr> out_of_object_index = __ WordPtrSub(0, index);
@@ -2162,7 +2162,7 @@ class MachineLoweringReducer : public StringMapChecksReducer<Next> {
 
       // Check if field is in-object or out-of-object.
       IF (__ IntPtrLessThan(double_index, 0)) {
-        V<Object> properties = __ template LoadField<Object>(
+        V<HeapObject> properties = __ template LoadField<HeapObject>(
             object, AccessBuilder::ForJSObjectPropertiesOrHashKnownPointer());
 
         V<WordPtr> out_of_object_index = __ WordPtrSub(0, double_index);
