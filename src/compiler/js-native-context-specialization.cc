@@ -2879,12 +2879,13 @@ Node* JSNativeContextSpecialization::InlinePropertyGetterCall(
     }
     value = InlineApiCall(receiver, frame_state, nullptr, effect, control,
                           constant.AsFunctionTemplateInfo(), FeedbackSource());
+    if (value == nullptr) return nullptr;
   }
   // Remember to rewire the IfException edge if this is inside a try-block.
   if (if_exceptions != nullptr) {
     // Create the appropriate IfException/IfSuccess projections.
     Node* const if_exception =
-        graph()->NewNode(common()->IfException(), *control, *effect);
+        graph()->NewNode(common()->IfException(), *effect, *control);
     Node* const if_success = graph()->NewNode(common()->IfSuccess(), *control);
     if_exceptions->push_back(if_exception);
     *control = if_success;
@@ -2892,7 +2893,7 @@ Node* JSNativeContextSpecialization::InlinePropertyGetterCall(
   return value;
 }
 
-void JSNativeContextSpecialization::InlinePropertySetterCall(
+bool JSNativeContextSpecialization::InlinePropertySetterCall(
     Node* receiver, Node* value, Node* context, Node* frame_state,
     Node** effect, Node** control, ZoneVector<Node*>* if_exceptions,
     PropertyAccessInfo const& access_info) {
@@ -2908,18 +2909,22 @@ void JSNativeContextSpecialization::InlinePropertySetterCall(
         target, receiver, value, feedback, context, frame_state, *effect,
         *control);
   } else {
-    InlineApiCall(receiver, frame_state, value, effect, control,
-                  constant.AsFunctionTemplateInfo(), FeedbackSource());
+    if (InlineApiCall(receiver, frame_state, value, effect, control,
+                      constant.AsFunctionTemplateInfo(),
+                      FeedbackSource()) == nullptr) {
+      return false;
+    }
   }
   // Remember to rewire the IfException edge if this is inside a try-block.
   if (if_exceptions != nullptr) {
     // Create the appropriate IfException/IfSuccess projections.
     Node* const if_exception =
-        graph()->NewNode(common()->IfException(), *control, *effect);
+        graph()->NewNode(common()->IfException(), *effect, *control);
     Node* const if_success = graph()->NewNode(common()->IfSuccess(), *control);
     if_exceptions->push_back(if_exception);
     *control = if_success;
   }
+  return true;
 }
 
 namespace {
@@ -3176,8 +3181,11 @@ JSNativeContextSpecialization::BuildPropertyStore(
 
   // Generate the actual property access.
   if (access_info.IsFastAccessorConstant()) {
-    InlinePropertySetterCall(receiver, value, context, frame_state, &effect,
-                             &control, if_exceptions, access_info);
+    if (!InlinePropertySetterCall(receiver, value, context, frame_state,
+                                  &effect, &control, if_exceptions,
+                                  access_info)) {
+      return {};
+    }
   } else {
     DCHECK(access_info.IsDataField() || access_info.IsFastDataConstant());
     DCHECK(access_mode == AccessMode::kStore ||

@@ -3256,10 +3256,10 @@ Reduction JSCallReducer::ReduceFunctionPrototypeApply(Node* node) {
   if (NodeProperties::IsExceptionalCall(node, &if_exception)) {
     // Create appropriate {IfException} and {IfSuccess} nodes.
     Node* if_exception0 =
-        graph()->NewNode(common()->IfException(), control0, effect0);
+        graph()->NewNode(common()->IfException(), effect0, control0);
     control0 = graph()->NewNode(common()->IfSuccess(), control0);
     Node* if_exception1 =
-        graph()->NewNode(common()->IfException(), control1, effect1);
+        graph()->NewNode(common()->IfException(), effect1, control1);
     control1 = graph()->NewNode(common()->IfSuccess(), control1);
 
     // Join the exception edges.
