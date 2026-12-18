@@ -1959,6 +1959,87 @@ TEST_F(TurboshaftInstructionSelectorTest, CompareAgainstZeroAndTrap) {
     EXPECT_EQ(s.ToVreg(p0), s.ToVreg(s[0]->InputAt(0)));
   }
 }
+
+TEST_F(TurboshaftInstructionSelectorTest, TestAndBranchTrap) {
+  {
+    StreamBuilder m(this, MachineType::Int32(), MachineType::Int32());
+    OpIndex p0 = m.Parameter(0);
+    m.TrapIf(m.Word32BitwiseAnd(p0, m.Int32Constant(1 << 5)),
+             TrapId::kTrapIllegalCast);
+    m.Return(m.Int32Constant(0));
+    Stream s = m.Build();
+    ASSERT_LE(1U, s.size());
+    EXPECT_EQ(kArm64TestAndBranch32, s[0]->arch_opcode());
+    EXPECT_EQ(kFlags_trap, s[0]->flags_mode());
+    EXPECT_EQ(kNotEqual, s[0]->flags_condition());
+    EXPECT_EQ(3U, s[0]->InputCount());
+    EXPECT_EQ(s.ToVreg(p0), s.ToVreg(s[0]->InputAt(0)));
+    EXPECT_EQ(5, s.ToInt32(s[0]->InputAt(1)));
+  }
+  {
+    StreamBuilder m(this, MachineType::Int32(), MachineType::Int32());
+    OpIndex p0 = m.Parameter(0);
+    m.TrapIfNot(m.Word32BitwiseAnd(p0, m.Int32Constant(1)),
+                TrapId::kTrapIllegalCast);
+    m.Return(m.Int32Constant(0));
+    Stream s = m.Build();
+    ASSERT_LE(1U, s.size());
+    EXPECT_EQ(kArm64TestAndBranch32, s[0]->arch_opcode());
+    EXPECT_EQ(kFlags_trap, s[0]->flags_mode());
+    EXPECT_EQ(kEqual, s[0]->flags_condition());
+    EXPECT_EQ(3U, s[0]->InputCount());
+    EXPECT_EQ(s.ToVreg(p0), s.ToVreg(s[0]->InputAt(0)));
+    EXPECT_EQ(0, s.ToInt32(s[0]->InputAt(1)));
+  }
+  {
+    StreamBuilder m(this, MachineType::Int32(), MachineType::Int64());
+    OpIndex p0 = m.Parameter(0);
+    m.TrapIf(m.Word64Equal(
+                 m.Word64BitwiseAnd(p0, m.Int64Constant(uint64_t{1} << 40)),
+                 m.Int64Constant(0)),
+             TrapId::kTrapIllegalCast);
+    m.Return(m.Int32Constant(0));
+    Stream s = m.Build();
+    ASSERT_LE(1U, s.size());
+    EXPECT_EQ(kArm64TestAndBranch, s[0]->arch_opcode());
+    EXPECT_EQ(kFlags_trap, s[0]->flags_mode());
+    EXPECT_EQ(kEqual, s[0]->flags_condition());
+    EXPECT_EQ(3U, s[0]->InputCount());
+    EXPECT_EQ(s.ToVreg(p0), s.ToVreg(s[0]->InputAt(0)));
+    EXPECT_EQ(40, s.ToInt32(s[0]->InputAt(1)));
+  }
+  {
+    StreamBuilder m(this, MachineType::Int32(), MachineType::Int32());
+    OpIndex p0 = m.Parameter(0);
+    m.TrapIf(m.Word32Equal(m.Word32BitwiseAnd(p0, m.Int32Constant(1 << 3)),
+                           m.Int32Constant(1 << 3)),
+             TrapId::kTrapIllegalCast);
+    m.Return(m.Int32Constant(0));
+    Stream s = m.Build();
+    ASSERT_LE(1U, s.size());
+    EXPECT_EQ(kArm64TestAndBranch32, s[0]->arch_opcode());
+    EXPECT_EQ(kFlags_trap, s[0]->flags_mode());
+    EXPECT_EQ(kNotEqual, s[0]->flags_condition());
+    EXPECT_EQ(3U, s[0]->InputCount());
+    EXPECT_EQ(s.ToVreg(p0), s.ToVreg(s[0]->InputAt(0)));
+    EXPECT_EQ(3, s.ToInt32(s[0]->InputAt(1)));
+  }
+  {
+    StreamBuilder m(this, MachineType::Int32(), MachineType::Int32());
+    OpIndex p0 = m.Parameter(0);
+    m.TrapIf(m.Int32LessThan(p0, m.Int32Constant(0)),
+             TrapId::kTrapMemOutOfBounds);
+    m.Return(m.Int32Constant(0));
+    Stream s = m.Build();
+    ASSERT_LE(1U, s.size());
+    EXPECT_EQ(kArm64TestAndBranch32, s[0]->arch_opcode());
+    EXPECT_EQ(kFlags_trap, s[0]->flags_mode());
+    EXPECT_EQ(kNotEqual, s[0]->flags_condition());
+    EXPECT_EQ(3U, s[0]->InputCount());
+    EXPECT_EQ(s.ToVreg(p0), s.ToVreg(s[0]->InputAt(0)));
+    EXPECT_EQ(31, s.ToInt32(s[0]->InputAt(1)));
+  }
+}
 #endif  // V8_ENABLE_WEBASSEMBLY
 
 TEST_F(TurboshaftInstructionSelectorTest, ConditionalBranches) {
