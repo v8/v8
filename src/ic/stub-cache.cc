@@ -11,6 +11,7 @@
 #include "src/heap/heap-inl.h"  // For InYoungGeneration().
 #include "src/ic/ic-inl.h"
 #include "src/logging/counters.h"
+#include "src/objects/cell-inl.h"
 #include "src/objects/tagged-value-inl.h"
 #include "src/sandbox/sandbox-malloc.h"
 
@@ -64,19 +65,33 @@ int StubCache::SecondaryOffsetForTesting(Tagged<Name> name, Tagged<Map> map) {
 namespace {
 
 bool CommonStubCacheChecks(StubCache* stub_cache, Tagged<Name> name,
-                           Tagged<Map> map, Tagged<MaybeObject> handler) {
-  // Validate that the name and handler do not move on scavenge, and that we
-  // can use identity checks instead of structural equality checks.
+                           Tagged<Map> map,
+                           Tagged<MaybeObject> handler_or_value,
+                           Tagged<Object> maybe_validity_cell) {
+  // Validate that the name, handler_or_value, and maybe_validity_cell do not
+  // move on scavenge, and that we can use identity checks instead of structural
+  // equality checks.
   DCHECK(!HeapLayout::InYoungGeneration(name));
-  DCHECK(!HeapLayout::InYoungGeneration(handler));
+  DCHECK(!HeapLayout::InYoungGeneration(handler_or_value));
+  DCHECK(!HeapLayout::InYoungGeneration(maybe_validity_cell));
 #ifdef V8_COMPRESS_POINTERS
-  // If the handler is a heap object, it is expected to live in the regular
-  // cage, not the code cage. No cage information is stored in the cache and
-  // StubCache::Get() assumes that this is true.
-  DCHECK(handler.IsSmi() || handler.IsInMainCageBase());
+  // Objects stored in the cache must live in the main cage.
+  DCHECK(handler_or_value.IsSmi() || handler_or_value.IsInMainCageBase());
+  DCHECK(IsSmi(maybe_validity_cell) ||
+         Tagged<MaybeObject>(maybe_validity_cell).IsInMainCageBase());
 #endif  // V8_COMPRESS_POINTERS
   DCHECK(IsUniqueName(name));
-  if (handler.ptr() != kNullAddress) DCHECK(IC::IsHandler(handler));
+  if (IsSmi(maybe_validity_cell)) {
+    DCHECK_EQ(maybe_validity_cell, Smi::zero());
+    if (handler_or_value.ptr() != kNullAddress) {
+      DCHECK(IC::IsHandler(handler_or_value));
+    }
+  } else {
+    DCHECK(IsCell(maybe_validity_cell));
+    DCHECK_NE(Cast<Cell>(maybe_validity_cell)->maybe_value(),
+              Map::kPrototypeChainInvalid);
+    DCHECK(handler_or_value.IsStrong() && !handler_or_value.IsSmi());
+  }
   return true;
 }
 
@@ -84,15 +99,20 @@ bool CommonStubCacheChecks(StubCache* stub_cache, Tagged<Name> name,
 #endif
 
 void StubCache::Set(Tagged<Name> name, Tagged<Map> map,
-                    Tagged<MaybeObject> handler) {
-  DCHECK(CommonStubCacheChecks(this, name, map, handler));
+                    Tagged<MaybeObject> value, Tagged<Object> validity_cell) {
+  DCHECK(CommonStubCacheChecks(this, name, map, value, validity_cell));
 
   // Compute the primary entry.
   int primary_offset = PrimaryOffset(name, map);
   Entry* primary = entry(primary_, primary_offset);
-  // If the primary entry has useful data in it, we retire it to the
-  // secondary cache before overwriting it.
-  if (!primary->map.IsSmi()) {
+  // If the primary entry holds a live entry, retire it to the secondary cache
+  // before overwriting. Skip invalidated inline entries so they don't evict
+  // useful secondary entries.
+  if (!primary->map.IsSmi() &&
+      (primary->validity_cell.IsSmi() ||
+       Cast<Cell>(
+           StrongTaggedValue::ToObject(isolate(), primary->validity_cell))
+               ->maybe_value() != Map::kPrototypeChainInvalid)) {
     Tagged<Map> old_map =
         Cast<Map>(StrongTaggedValue::ToObject(isolate(), primary->map));
     Tagged<Name> old_name =
@@ -104,22 +124,28 @@ void StubCache::Set(Tagged<Name> name, Tagged<Map> map,
 
   // Update primary cache.
   primary->key = StrongTaggedValue(name);
-  primary->value = TaggedValue(handler);
   primary->map = StrongTaggedValue(map);
+  primary->value = TaggedValue(value);
+  primary->validity_cell = StrongTaggedValue(validity_cell);
   isolate()->counters()->megamorphic_stub_cache_updates()->Increment();
 }
 
 Tagged<MaybeObject> StubCache::Get(Tagged<Name> name, Tagged<Map> map) {
-  DCHECK(CommonStubCacheChecks(this, name, map, Tagged<MaybeObject>()));
+  DCHECK(CommonStubCacheChecks(this, name, map, Tagged<MaybeObject>(),
+                               Smi::zero()));
   int primary_offset = PrimaryOffset(name, map);
   Entry* primary = entry(primary_, primary_offset);
   if (primary->key == name && primary->map == map) {
-    return TaggedValue::ToMaybeObject(isolate(), primary->value);
+    return primary->validity_cell.IsSmi()
+               ? TaggedValue::ToMaybeObject(isolate(), primary->value)
+               : Tagged<MaybeObject>();
   }
   int secondary_offset = SecondaryOffset(name, map);
   Entry* secondary = entry(secondary_, secondary_offset);
   if (secondary->key == name && secondary->map == map) {
-    return TaggedValue::ToMaybeObject(isolate(), secondary->value);
+    return secondary->validity_cell.IsSmi()
+               ? TaggedValue::ToMaybeObject(isolate(), secondary->value)
+               : Tagged<MaybeObject>();
   }
   return Tagged<MaybeObject>();
 }

@@ -98,7 +98,8 @@ class V8_EXPORT_PRIVATE AccessorAssembler : public CodeStubAssembler {
                          TNode<JSAny> lookup_start_object,
                          TNode<Map> lookup_start_object_map, TNode<Name> name,
                          Label* if_handler, TVariable<MaybeObject>* var_handler,
-                         Label* if_miss);
+                         Label* if_miss, Label* if_inline_value = nullptr,
+                         TVariable<JSAnyNotSmi>* var_inline_value = nullptr);
 
   TNode<IntPtrT> StubCachePrimaryOffsetForTesting(TNode<Name> name,
                                                   TNode<Map> map) {
@@ -713,22 +714,12 @@ class V8_EXPORT_PRIVATE AccessorAssembler : public CodeStubAssembler {
 
   // Stub cache access helpers.
 
-  // This enum is used here as a replacement for StubCache::Table to avoid
-  // including stub cache header.
-  enum StubCacheTable : int;
-
   // {map} can also be a validity cell, see GenerateKeyedHasIC_Megamorphic.
   TNode<IntPtrT> StubCachePrimaryOffset(TNode<Name> name,
                                         TNode<HeapObject> map);
   TNode<IntPtrT> StubCachePrimaryOffset(TNode<Name> name, TNode<HeapObject> map,
                                         int table_bits);
   TNode<IntPtrT> StubCacheSecondaryOffset(TNode<Name> name, TNode<Map> map);
-
-  void TryProbeStubCacheTable(StubCache* stub_cache, StubCacheTable table_id,
-                              TNode<IntPtrT> entry_offset, TNode<Object> name,
-                              TNode<Map> map, Label* if_handler,
-                              TVariable<MaybeObject>* var_handler,
-                              Label* if_miss);
 
   void BranchIfPrototypesHaveNoElements(TNode<Map> receiver_map,
                                         Label* definitely_no_elements,

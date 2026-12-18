@@ -3051,10 +3051,15 @@ void AccessorAssembler::GenericPropertyLoad(
       BIND(&stub_cache);
       Comment("stub cache probe for fast property load");
       TVARIABLE(MaybeObject, var_handler);
-      Label found_handler(this, &var_handler), stub_cache_miss(this);
+      TVARIABLE(JSAnyNotSmi, var_inline_value);
+      Label found_handler(this, &var_handler),
+          found_inline_value(this, Label::kDeferred), stub_cache_miss(this);
       TryProbeStubCache(isolate()->load_stub_cache(), lookup_start_object,
                         lookup_start_object_map, name, &found_handler,
-                        &var_handler, &stub_cache_miss);
+                        &var_handler, &stub_cache_miss, &found_inline_value,
+                        &var_inline_value);
+      BIND(&found_inline_value);
+      direct_exit.Return(var_inline_value.value());
       BIND(&found_handler);
       {
         LazyLoadICParameters lazy_p(p);
@@ -3181,11 +3186,6 @@ void AccessorAssembler::GenericPropertyLoad(
 
 //////////////////// Stub cache access helpers.
 
-enum AccessorAssembler::StubCacheTable : int {
-  kPrimary = static_cast<int>(StubCache::kPrimary),
-  kSecondary = static_cast<int>(StubCache::kSecondary)
-};
-
 TNode<IntPtrT> AccessorAssembler::StubCachePrimaryOffset(
     TNode<Name> name, TNode<HeapObject> map) {
   return StubCachePrimaryOffset(name, map, StubCache::kPrimaryTableBits);
@@ -3234,68 +3234,120 @@ TNode<IntPtrT> AccessorAssembler::StubCacheSecondaryOffset(TNode<Name> name,
   return Signed(result);
 }
 
-void AccessorAssembler::TryProbeStubCacheTable(
-    StubCache* stub_cache, StubCacheTable table_id, TNode<IntPtrT> entry_offset,
-    TNode<Object> name, TNode<Map> map, Label* if_handler,
-    TVariable<MaybeObject>* var_handler, Label* if_miss) {
-  StubCache::Table table = static_cast<StubCache::Table>(table_id);
-  // The {table_offset} holds the entry offset times four (due to masking
-  // and shifting optimizations).
-  const int kMultiplier =
-      sizeof(StubCache::Entry) >> StubCache::kCacheIndexShift;
-  entry_offset = IntPtrMul(entry_offset, IntPtrConstant(kMultiplier));
-
-  TNode<ExternalReference> key_base = ExternalConstant(
-      ExternalReference::Create(stub_cache->key_reference(table)));
-
-  // Check that the key in the entry matches the name. The key of an empty
-  // entry is Smi zero, which never equals a name.
-  static_assert(0 == offsetof(StubCache::Entry, key));
-  TNode<Object> cached_key = Load<Object>(key_base, entry_offset);
-  GotoIf(TaggedNotEqual(name, cached_key), if_miss);
-
-  // Check that the map in the entry matches.
-  TNode<Object> cached_map = Load<Object>(
-      key_base,
-      IntPtrAdd(entry_offset, IntPtrConstant(offsetof(StubCache::Entry, map))));
-  GotoIf(TaggedNotEqual(map, cached_map), if_miss);
-
-  TNode<MaybeObject> handler = ReinterpretCast<MaybeObject>(
-      Load(MachineType::AnyTagged(), key_base,
-           IntPtrAdd(entry_offset,
-                     IntPtrConstant(offsetof(StubCache::Entry, value)))));
-
-  // We found the handler.
-  *var_handler = handler;
-  Goto(if_handler);
-}
-
-void AccessorAssembler::TryProbeStubCache(StubCache* stub_cache,
-                                          TNode<JSAny> lookup_start_object,
-                                          TNode<Map> lookup_start_object_map,
-                                          TNode<Name> name, Label* if_handler,
-                                          TVariable<MaybeObject>* var_handler,
-                                          Label* if_miss) {
-  Label try_secondary(this), miss(this);
+void AccessorAssembler::TryProbeStubCache(
+    StubCache* stub_cache, TNode<JSAny> lookup_start_object,
+    TNode<Map> lookup_start_object_map, TNode<Name> name, Label* if_handler,
+    TVariable<MaybeObject>* var_handler, Label* if_miss, Label* if_inline_value,
+    TVariable<JSAnyNotSmi>* var_inline_value) {
+  DCHECK_EQ(if_inline_value == nullptr, var_inline_value == nullptr);
+  DCHECK_IMPLIES(if_inline_value == nullptr,
+                 stub_cache != isolate()->load_stub_cache());
+  TVARIABLE(RawPtrT, var_entry_ptr);
+  Label try_secondary(this), hit(this, &var_entry_ptr),
+      miss(this, Label::kDeferred);
 
   Counters* counters = isolate()->counters();
   IncrementCounter(counters->megamorphic_stub_cache_probes(), 1);
 
-  // Probe the primary table.
-  TNode<IntPtrT> primary_offset =
-      StubCachePrimaryOffset(name, lookup_start_object_map);
-  TryProbeStubCacheTable(stub_cache, kPrimary, primary_offset, name,
-                         lookup_start_object_map, if_handler, var_handler,
-                         &try_secondary);
+  static_assert(offsetof(StubCache::Entry, key) == 0);
+  static_assert(
+      !COMPRESS_POINTERS_BOOL ||
+      (sizeof(StrongTaggedValue) == 4 && offsetof(StubCache::Entry, map) == 4));
+  std::optional<TNode<Word64T>> expected_key_map;
+  if constexpr (COMPRESS_POINTERS_BOOL) {
+    TNode<IntPtrT> key_word = BitcastTaggedToWord(name);
+    TNode<IntPtrT> map_word = BitcastTaggedToWord(lookup_start_object_map);
+#if defined(V8_TARGET_BIG_ENDIAN)
+    expected_key_map = Word64Or(
+        Word64Shl(ReinterpretCast<Word64T>(key_word), Uint64Constant(32)),
+        ChangeUint32ToUint64(Unsigned(TruncateIntPtrToInt32(map_word))));
+#else
+    expected_key_map = Word64Or(
+        ChangeUint32ToUint64(Unsigned(TruncateIntPtrToInt32(key_word))),
+        Word64Shl(ReinterpretCast<Word64T>(map_word), Uint64Constant(32)));
+#endif  // defined(V8_TARGET_BIG_ENDIAN)
+  }
+
+  auto probe_table = [&](StubCache::Table table, TNode<IntPtrT> entry_offset,
+                         Label* on_miss) {
+    constexpr int kMultiplier =
+        sizeof(StubCache::Entry) >> StubCache::kCacheIndexShift;
+    static_assert(base::bits::IsPowerOfTwo(kMultiplier));
+    constexpr int kMultiplierShift = base::bits::WhichPowerOfTwo(kMultiplier);
+    TNode<IntPtrT> byte_offset =
+        Signed(WordShl(entry_offset, IntPtrConstant(kMultiplierShift)));
+
+    TNode<RawPtrT> table_base = ReinterpretCast<RawPtrT>(ExternalConstant(
+        ExternalReference::Create(stub_cache->key_reference(table))));
+    TNode<RawPtrT> entry_ptr = RawPtrAdd(table_base, byte_offset);
+
+    if constexpr (COMPRESS_POINTERS_BOOL) {
+      TNode<Uint64T> cached_key_map = Load<Uint64T>(
+          entry_ptr, IntPtrConstant(offsetof(StubCache::Entry, key)));
+      GotoIf(Word64NotEqual(expected_key_map.value(), cached_key_map), on_miss);
+    } else {
+      GotoIf(TaggedNotEqual(
+                 name, Load<Object>(entry_ptr, IntPtrConstant(offsetof(
+                                                   StubCache::Entry, key)))),
+             on_miss);
+      GotoIf(TaggedNotEqual(
+                 lookup_start_object_map,
+                 Load<Object>(entry_ptr,
+                              IntPtrConstant(offsetof(StubCache::Entry, map)))),
+             on_miss);
+    }
+
+    var_entry_ptr = entry_ptr;
+    Goto(&hit);
+  };
+
+  probe_table(StubCache::kPrimary,
+              StubCachePrimaryOffset(name, lookup_start_object_map),
+              &try_secondary);
 
   BIND(&try_secondary);
+  probe_table(StubCache::kSecondary,
+              StubCacheSecondaryOffset(name, lookup_start_object_map), &miss);
+
+  BIND(&hit);
   {
-    // Probe the secondary table.
-    TNode<IntPtrT> secondary_offset =
-        StubCacheSecondaryOffset(name, lookup_start_object_map);
-    TryProbeStubCacheTable(stub_cache, kSecondary, secondary_offset, name,
-                           lookup_start_object_map, if_handler, var_handler,
-                           &miss);
+    TNode<RawPtrT> entry_ptr = var_entry_ptr.value();
+    TNode<MaybeObject> value = ReinterpretCast<MaybeObject>(
+        Load(MachineType::AnyTagged(), entry_ptr,
+             IntPtrConstant(offsetof(StubCache::Entry, value))));
+    *var_handler = value;
+    if (if_inline_value == nullptr) {
+      CSA_DCHECK(
+          this, TaggedEqual(Load<Object>(entry_ptr,
+                                         IntPtrConstant(offsetof(
+                                             StubCache::Entry, validity_cell))),
+                            SmiConstant(0)));
+      Goto(if_handler);
+    } else {
+      Label check_non_smi(this, Label::kDeferred);
+      // Inline prototype load values are always non-Smi HeapObjects, so a Smi
+      // {value} is guaranteed to be a normal Smi handler and we can skip
+      // loading {validity_cell}.
+      GotoIfNot(TaggedIsSmi(value), &check_non_smi);
+      CSA_DCHECK(
+          this, TaggedEqual(Load<Object>(entry_ptr,
+                                         IntPtrConstant(offsetof(
+                                             StubCache::Entry, validity_cell))),
+                            SmiConstant(0)));
+      Goto(if_handler);
+
+      BIND(&check_non_smi);
+      TNode<Object> validity_cell = Load<Object>(
+          entry_ptr, IntPtrConstant(offsetof(StubCache::Entry, validity_cell)));
+      GotoIf(TaggedEqual(validity_cell, SmiConstant(0)), if_handler);
+      CSA_DCHECK(this, TaggedIsNotSmi(validity_cell));
+      GotoIf(TaggedEqual(LoadCellMaybeValue(CAST(validity_cell)),
+                         PrototypeChainInvalidConstant()),
+             &miss);
+      CSA_DCHECK(this, Word32BinaryNot(IsWeakOrCleared(value)));
+      *var_inline_value = CAST(value);
+      Goto(if_inline_value);
+    }
   }
 
   BIND(&miss);
@@ -3630,9 +3682,13 @@ void AccessorAssembler::LoadIC_Noninlined(const LoadICParameters* p,
 
     BIND(&try_megamorphic);
     {
+      TVARIABLE(JSAnyNotSmi, var_inline_value);
+      Label if_inline_value(this, Label::kDeferred);
       TryProbeStubCache(isolate()->load_stub_cache(), p->lookup_start_object(),
                         lookup_start_object_map, CAST(p->name()), if_handler,
-                        var_handler, miss);
+                        var_handler, miss, &if_inline_value, &var_inline_value);
+      BIND(&if_inline_value);
+      exit_point->Return(var_inline_value.value());
     }
 
     BIND(&try_homomorphic);
@@ -4743,7 +4799,9 @@ void AccessorAssembler::GenerateLoadIC_Megamorphic() {
 
   ExitPoint direct_exit(this);
   TVARIABLE(MaybeObject, var_handler);
-  Label if_handler(this, &var_handler), miss(this, Label::kDeferred);
+  TVARIABLE(JSAnyNotSmi, var_inline_value);
+  Label if_handler(this, &var_handler), if_inline_value(this, Label::kDeferred),
+      miss(this, Label::kDeferred);
 
   CSA_DCHECK(this,
              LogicalAny(
@@ -4776,10 +4834,13 @@ void AccessorAssembler::GenerateLoadIC_Megamorphic() {
   LoadICParameters p =
       MakeLoadICParameters(context, receiver, name, slot, vector);
 
-  TryProbeStubCache(isolate()->load_stub_cache(),
-                    p.receiver_and_lookup_start_object(),
-                    p.receiver_and_lookup_start_object_map(), CAST(name),
-                    &if_handler, &var_handler, &miss);
+  TryProbeStubCache(
+      isolate()->load_stub_cache(), p.receiver_and_lookup_start_object(),
+      p.receiver_and_lookup_start_object_map(), CAST(name), &if_handler,
+      &var_handler, &miss, &if_inline_value, &var_inline_value);
+
+  BIND(&if_inline_value);
+  direct_exit.Return(var_inline_value.value());
 
   BIND(&if_handler);
   LazyLoadICParameters lazy_p(&p);

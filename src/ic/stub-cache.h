@@ -9,16 +9,19 @@
 #include <type_traits>
 
 #include "include/v8-callbacks.h"
+#include "src/base/bits.h"
 #include "src/objects/name.h"
+#include "src/objects/smi.h"
 #include "src/objects/tagged-value.h"
 
 namespace v8 {
 namespace internal {
 
 // The stub cache is used for megamorphic property accesses.
-// It maps (map, name, type) to property access handlers. The cache does not
-// need explicit invalidation when a prototype chain is modified, since the
-// handlers verify the chain.
+// It maps (map, name, type) to property access handlers, or (in the load stub
+// cache) to validity-cell-guarded inlined prototype load results. The cache
+// does not need explicit invalidation when a prototype chain is modified,
+// since handlers and inline entries verify the chain via validity cells.
 
 class SCTableReference {
  public:
@@ -36,21 +39,41 @@ class SCTableReference {
 class V8_EXPORT_PRIVATE StubCache {
  public:
   // An entry is either empty (all fields zero, i.e. Smi::zero()) or holds a
-  // valid name, handler and map. Generated code and Get() only read {value}
-  // after both {key} and {map} matched, which never happens for an empty
-  // entry.
-  struct Entry {
+  // valid name, map, and either a handler (with {validity_cell} == Smi::zero())
+  // or a validity-cell-guarded inlined prototype load result. Generated code
+  // and Get() only read {value} after both {key} and {map} matched, which never
+  // happens for an empty entry.
+  static constexpr size_t kEntrySize = 4 * kTaggedSize;
+  // Align tables to a CPU cache line so each power-of-two Entry stays within a
+  // single cache line and never straddles cache-line boundaries.
+  static constexpr size_t kTableAlignment = PROCESSOR_CACHE_LINE_SIZE;
+  struct alignas(kEntrySize) Entry {
     // {key} is a tagged Name pointer.
     StrongTaggedValue key;
-    // {value} is a tagged heap object reference (weak or strong), equivalent
-    // to a Tagged<MaybeObject>'s payload.
-    TaggedValue value;
-    // {map} is a tagged Map pointer.
+    // {map} is a tagged Map pointer, placed adjacent to {key} so 64-bit
+    // pointer-compressed builds can compare (key, map) in a single 64-bit load.
     StrongTaggedValue map;
+    // Normal handler (Smi or HeapObject/weak) when {validity_cell} ==
+    // Smi::zero(); otherwise a strong non-young main-cage HeapObject inline
+    // prototype load result (never a Smi).
+    TaggedValue value;
+    // Smi::zero() for normal handler entries; otherwise a strong tagged
+    // pointer to the old-space prototype-chain validity Cell guarding {value}.
+    StrongTaggedValue validity_cell;
   };
+  static_assert(sizeof(Entry) == kEntrySize);
+  static_assert(base::bits::IsPowerOfTwo(sizeof(Entry)));
+  static_assert(kTableAlignment % kEntrySize == 0);
+  static_assert(offsetof(Entry, key) == 0);
+  static_assert(offsetof(Entry, map) == kTaggedSize);
 
-  // Access cache for entry hash(name, map).
-  void Set(Tagged<Name> name, Tagged<Map> map, Tagged<MaybeObject> handler);
+  // Access cache for entry hash(name, map). Pass a valid old-space Cell as
+  // {validity_cell} to store an inlined non-Smi prototype load result.
+  void Set(Tagged<Name> name, Tagged<Map> map, Tagged<MaybeObject> value,
+           Tagged<Object> validity_cell = Smi::zero());
+  // Returns the cached handler for (name, map), or an empty MaybeObject on miss
+  // or if the matching entry holds an inlined prototype load result rather than
+  // a handler.
   Tagged<MaybeObject> Get(Tagged<Name> name, Tagged<Map> map);
   // Clear the lookup table (@ mark compact collection).
   void Clear();
@@ -111,8 +134,9 @@ class V8_EXPORT_PRIVATE StubCache {
   // The stub cache has a primary and secondary level.  The two levels have
   // different hashing algorithms in order to avoid simultaneous collisions
   // in both caches.  Unlike a probing strategy (quadratic or otherwise) the
-  // update strategy on updates is fairly clear and simple:  Any existing entry
-  // in the primary cache is moved to the secondary cache, and secondary cache
+  // update strategy on updates is fairly clear and simple:  Any live existing
+  // entry in the primary cache is moved to the secondary cache (already-
+  // invalidated inline entries are discarded instead), and secondary cache
   // entries are overwritten.
 
   // Hash algorithm for the primary table.  This algorithm is replicated in
@@ -140,8 +164,8 @@ class V8_EXPORT_PRIVATE StubCache {
   }
 
  private:
-  Entry primary_[kPrimaryTableSize];
-  Entry secondary_[kSecondaryTableSize];
+  alignas(kTableAlignment) Entry primary_[kPrimaryTableSize];
+  alignas(kTableAlignment) Entry secondary_[kSecondaryTableSize];
   Isolate* isolate_;
 
   friend class Isolate;

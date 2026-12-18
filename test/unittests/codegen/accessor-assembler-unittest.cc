@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "src/base/utils/random-number-generator.h"
+#include "src/ic/handler-configuration-inl.h"
 #include "src/ic/stub-cache.h"
 #include "src/objects/data-handler-inl.h"
 #include "src/objects/objects-inl.h"
@@ -275,6 +276,158 @@ TEST_F(AccessorAssemblerTest, TryProbeStubCache) {
   }
   // Ensure we performed both kind of queries.
   CHECK(queried_existing && queried_non_existing);
+}
+
+TEST_F(AccessorAssemblerTest, TryProbeStubCacheInline) {
+  using Label = CodeStubAssembler::Label;
+  Isolate* isolate = i_isolate();
+  const int kNumParams = 2;
+  CodeAssemblerTester data(isolate, JSParameterCount(kNumParams));
+  AccessorAssembler m(data.state());
+
+  StubCache stub_cache(isolate);
+  stub_cache.Clear();
+
+  // Returns:
+  //   - var_inline_value on valid inline HeapObject hit
+  //   - Smi(1) on normal Smi handler hit
+  //   - Smi(2) on normal non-Smi handler hit
+  //   - Smi(0) on miss (including invalidated validity cell)
+  {
+    auto receiver = m.Parameter<JSObject>(1);
+    auto name = m.Parameter<Name>(2);
+
+    CodeStubAssembler::TVariable<MaybeObject> var_handler(&m);
+    CodeStubAssembler::TVariable<JSAnyNotSmi> var_inline_value(&m);
+    Label if_handler(&m, &var_handler), if_inline(&m, &var_inline_value),
+        if_miss(&m);
+
+    TNode<Map> receiver_map = m.LoadMap(receiver);
+    m.TryProbeStubCache(&stub_cache, receiver, receiver_map, name, &if_handler,
+                        &var_handler, &if_miss, &if_inline, &var_inline_value);
+
+    m.BIND(&if_inline);
+    m.Return(var_inline_value.value());
+
+    m.BIND(&if_handler);
+    m.Return(m.Select<Smi>(
+        m.TaggedIsSmi(var_handler.value()), [&] { return m.SmiConstant(1); },
+        [&] { return m.SmiConstant(2); }));
+
+    m.BIND(&if_miss);
+    m.Return(m.SmiConstant(0));
+  }
+
+  DirectHandle<Code> code = data.GenerateCode();
+  FunctionTester ft(isolate, code, kNumParams);
+
+  Factory* factory = isolate->factory();
+  Handle<Name> name1 = factory->InternalizeUtf8String("inline_prop");
+  Handle<Name> name2 = factory->InternalizeUtf8String("handler_prop");
+  Handle<Name> name3 = factory->InternalizeUtf8String("const_prop");
+  Handle<Name> name4 = factory->InternalizeUtf8String("smi_handler_prop");
+
+  Handle<JSObject> receiver =
+      factory->NewJSObject(isolate->object_function(), AllocationType::kOld);
+  Handle<HeapObject> old_constant =
+      factory->NewJSObject(isolate->object_function(), AllocationType::kOld);
+  Handle<Cell> cell1 = factory->NewCell(Smi::zero());
+  Handle<Cell> cell2 = factory->NewCell(Smi::zero());
+  Handle<Cell> fresh_cell = factory->NewCell(Smi::zero());
+  Handle<Cell> c_cell = factory->NewCell(Smi::zero());
+  Handle<Object> handler = CreateDummyHandler(isolate);
+  Tagged<Smi> smi_handler = LoadHandler::LoadField(
+      JSObject::kHeaderSize / kTaggedSize, true, false, InternalIndex(0));
+
+  // Pre-allocate a pool of candidate names before entering
+  // DisallowGarbageCollection. PrimaryOffset/SecondaryOffset depend on object
+  // addresses, so we select a colliding triple inside the no-GC scope below.
+  // By the pigeonhole principle, 2 * kPrimaryTableSize + 1 names guarantee at
+  // least one primary bucket with >= 3 entries.
+  const int kNumCandidates = 2 * StubCache::kPrimaryTableSize + 1;
+  std::vector<Handle<Name>> candidates;
+  candidates.reserve(kNumCandidates);
+  for (int i = 0; i < kNumCandidates; ++i) {
+    std::string s = "collide_" + std::to_string(i);
+    candidates.push_back(factory->InternalizeUtf8String(s.c_str()));
+  }
+
+  // Ensure that GC does not happen while our stack-local stub cache holds raw
+  // pointers or while computing address-dependent table offsets.
+  DisallowGarbageCollection no_gc;
+
+  std::vector<Handle<Name>> colliding;
+  std::vector<std::vector<Handle<Name>>> buckets(StubCache::kPrimaryTableSize);
+  Tagged<Map> receiver_map = receiver->map();
+  for (Handle<Name> candidate : candidates) {
+    int bucket = StubCache::PrimaryOffsetForTesting(*candidate, receiver_map) >>
+                 StubCache::kCacheIndexShift;
+    auto& entries = buckets[bucket];
+    if (entries.size() == 1 &&
+        StubCache::SecondaryOffsetForTesting(*candidate, receiver_map) ==
+            StubCache::SecondaryOffsetForTesting(*entries[0], receiver_map)) {
+      continue;
+    }
+    entries.push_back(candidate);
+    if (entries.size() == 3) {
+      colliding = entries;
+      break;
+    }
+  }
+  CHECK_EQ(colliding.size(), 3u);
+
+  stub_cache.Set(*name1, receiver->map(),
+                 ReadOnlyRoots(isolate).undefined_value(), *cell1);
+  stub_cache.Set(*name2, receiver->map(), *handler);
+  stub_cache.Set(*name3, receiver->map(), *old_constant, *cell2);
+  stub_cache.Set(*name4, receiver->map(), smi_handler);
+
+  CHECK(stub_cache.Get(*name1, receiver->map()).ptr() == kNullAddress);
+  CHECK_EQ((*handler).ptr(), stub_cache.Get(*name2, receiver->map()).ptr());
+  CHECK(stub_cache.Get(*name3, receiver->map()).ptr() == kNullAddress);
+  CHECK_EQ(Tagged<MaybeObject>(smi_handler),
+           stub_cache.Get(*name4, receiver->map()));
+
+  // Inline hits return the inline JSAnyNotSmi directly; Smi handler returns
+  // Smi(1); non-Smi handler returns Smi(2).
+  CHECK_EQ(ReadOnlyRoots(isolate).undefined_value(),
+           *ft.Call(receiver, name1).ToHandleChecked());
+  CHECK_EQ(Smi::FromInt(2), *ft.Call(receiver, name2).ToHandleChecked());
+  CHECK_EQ(*old_constant, *ft.Call(receiver, name3).ToHandleChecked());
+  CHECK_EQ(Smi::FromInt(1), *ft.Call(receiver, name4).ToHandleChecked());
+
+  // Invalidating cell1 invalidates name1 without affecting either normal
+  // handler entries (name2/name4) or unrelated inline entries (name3).
+  cell1->set_maybe_value(Map::kPrototypeChainInvalid, SKIP_WRITE_BARRIER);
+  CHECK_EQ(Smi::FromInt(0), *ft.Call(receiver, name1).ToHandleChecked());
+  CHECK_EQ(Smi::FromInt(2), *ft.Call(receiver, name2).ToHandleChecked());
+  CHECK_EQ(*old_constant, *ft.Call(receiver, name3).ToHandleChecked());
+  CHECK_EQ(Smi::FromInt(1), *ft.Call(receiver, name4).ToHandleChecked());
+
+  // Re-populating with a fresh valid cell restores inline hits.
+  stub_cache.Set(*name1, receiver->map(), *old_constant, *fresh_cell);
+  CHECK_EQ(*old_constant, *ft.Call(receiver, name1).ToHandleChecked());
+
+  // Verify primary -> secondary retirement and skipping retirement of
+  // invalidated inline entries.
+  stub_cache.Clear();
+  stub_cache.Set(*colliding[0], receiver->map(), smi_handler);
+  stub_cache.Set(*colliding[1], receiver->map(), *old_constant, *c_cell);
+  CHECK_EQ(Smi::FromInt(1), *ft.Call(receiver, colliding[0]).ToHandleChecked());
+  CHECK_EQ(*old_constant, *ft.Call(receiver, colliding[1]).ToHandleChecked());
+
+  // Invalidate primary (colliding[1]), then insert colliding[2]: should
+  // overwrite invalidated primary without retiring it to secondary.
+  c_cell->set_maybe_value(Map::kPrototypeChainInvalid, SKIP_WRITE_BARRIER);
+  stub_cache.Set(*colliding[2], receiver->map(), *handler);
+  int c1_secondary_idx =
+      StubCache::SecondaryOffsetForTesting(*colliding[1], receiver->map()) >>
+      StubCache::kCacheIndexShift;
+  CHECK(stub_cache.first_entry(StubCache::kSecondary)[c1_secondary_idx]
+            .key.IsSmi());
+  CHECK_EQ(Smi::FromInt(1), *ft.Call(receiver, colliding[0]).ToHandleChecked());
+  CHECK_EQ(Smi::FromInt(0), *ft.Call(receiver, colliding[1]).ToHandleChecked());
+  CHECK_EQ(Smi::FromInt(2), *ft.Call(receiver, colliding[2]).ToHandleChecked());
 }
 
 }  // namespace

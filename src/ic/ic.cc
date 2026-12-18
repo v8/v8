@@ -1094,9 +1094,84 @@ StubCache* IC::stub_cache() {
   }
 }
 
+namespace {
+
+enum class InlineStubCacheResult {
+  kInlined,
+  kSkipInvalidated,
+  kFallbackToHandler,
+};
+
+InlineStubCacheResult TrySetInlineLoadStubCache(Isolate* isolate,
+                                                Tagged<Name> name,
+                                                Tagged<Map> map,
+                                                Tagged<MaybeObject> handler) {
+  // Only inline strong LoadHandlers representing prototype-chain loads
+  // (kNonExistent or kConstantFromPrototype) whose value is a non-young
+  // main-cage HeapObject (never a Smi, so hot Smi handlers in StubCache can
+  // dispatch on TaggedIsSmi(value) without loading validity_cell).
+  Tagged<HeapObject> handler_obj;
+  if (!handler.GetHeapObjectIfStrong(&handler_obj) ||
+      !IsLoadHandler(handler_obj)) {
+    return InlineStubCacheResult::kFallbackToHandler;
+  }
+  Tagged<LoadHandler> load_handler = Cast<LoadHandler>(handler_obj);
+
+  Tagged<Object> maybe_cell = load_handler->validity_cell();
+  if (!IsCell(maybe_cell)) return InlineStubCacheResult::kFallbackToHandler;
+  Tagged<Cell> validity_cell = Cast<Cell>(maybe_cell);
+  if (validity_cell->maybe_value() == Map::kPrototypeChainInvalid) {
+    // Skip installing already-invalidated handlers (e.g. from
+    // CopyICToMegamorphicCache) so they don't evict live entries.
+    return InlineStubCacheResult::kSkipInvalidated;
+  }
+  if (HeapLayout::InYoungGeneration(validity_cell)) {
+    return InlineStubCacheResult::kFallbackToHandler;
+  }
+
+  Tagged<Object> maybe_smi_handler = load_handler->smi_handler();
+  if (!IsSmi(maybe_smi_handler)) {
+    return InlineStubCacheResult::kFallbackToHandler;
+  }
+  int smi_value = Cast<Smi>(maybe_smi_handler).value();
+  if (LoadHandler::DoAccessCheckOnLookupStartObjectBits::decode(smi_value) ||
+      LoadHandler::LookupOnLookupStartObjectBits::decode(smi_value) ||
+      map->is_dictionary_map() || map->is_access_check_needed() ||
+      map->has_named_interceptor() || IsPrimitiveMap(map)) {
+    return InlineStubCacheResult::kFallbackToHandler;
+  }
+
+  LoadHandler::Kind kind = LoadHandler::KindBits::decode(smi_value);
+  Tagged<HeapObject> inline_value;
+  if (kind == LoadHandler::Kind::kNonExistent) {
+    inline_value = ReadOnlyRoots(isolate).undefined_value();
+  } else if (kind == LoadHandler::Kind::kConstantFromPrototype) {
+    if (!load_handler->data1().GetHeapObjectIfWeak(&inline_value) ||
+        HeapLayout::InYoungGeneration(inline_value)) {
+      return InlineStubCacheResult::kFallbackToHandler;
+    }
+    DCHECK(!IsSharedFunctionInfo(inline_value));
+  } else {
+    return InlineStubCacheResult::kFallbackToHandler;
+  }
+
+#ifdef V8_COMPRESS_POINTERS
+  if (!Tagged<MaybeObject>(validity_cell).IsInMainCageBase() ||
+      !Tagged<MaybeObject>(inline_value).IsInMainCageBase()) {
+    return InlineStubCacheResult::kFallbackToHandler;
+  }
+#endif  // V8_COMPRESS_POINTERS
+
+  isolate->load_stub_cache()->Set(name, map, inline_value, validity_cell);
+  return InlineStubCacheResult::kInlined;
+}
+
+}  // namespace
+
 void IC::UpdateMegamorphicCache(DirectHandle<Map> map, DirectHandle<Name> name,
                                 const MaybeObjectDirectHandle& handler) {
   if (!IsAnyHas()) {
+    DCHECK(!IsLoadGlobalIC());
     if (LoadHandler::IsFastProxyHandler(*handler)) {
       // Special case for FastProxy: if we are seeing the same map again,
       // this means the inner loadIC or the inner callIC missed. We downgrade
@@ -1104,6 +1179,15 @@ void IC::UpdateMegamorphicCache(DirectHandle<Map> map, DirectHandle<Name> name,
       stub_cache()->Set(
           *name, *map,
           *MaybeObjectDirectHandle(LoadHandler::LoadProxy(isolate())));
+    } else if (IsAnyLoad()) {
+      switch (TrySetInlineLoadStubCache(isolate(), *name, *map, *handler)) {
+        case InlineStubCacheResult::kInlined:
+        case InlineStubCacheResult::kSkipInvalidated:
+          return;
+        case InlineStubCacheResult::kFallbackToHandler:
+          stub_cache()->Set(*name, *map, *handler);
+          return;
+      }
     } else {
       stub_cache()->Set(*name, *map, *handler);
     }
