@@ -3,7 +3,7 @@
 // found in the LICENSE file.
 
 // Flags: --allow-natives-syntax --turbolev --wasm-in-js-inlining-wrapper
-// Flags: --turbofan --no-stress-maglev
+// Flags: --no-stress-maglev
 
 // Reuse the existing lazy deopt tests from the TurboFan (Sea-of-Nodes) inlining
 // pipeline to verify the same scenarios work with Turbolev wrapper inlining.

@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-// Flags: --allow-natives-syntax --turbolev --turbofan
+// Flags: --allow-natives-syntax --turbolev
 
 function cmp_float64(which, a, b) {
   if (which == 0) { return a > b; }

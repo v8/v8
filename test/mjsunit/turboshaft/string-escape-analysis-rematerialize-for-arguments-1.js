@@ -3,7 +3,6 @@
 // found in the LICENSE file.
 
 // Flags: --allow-natives-syntax --turboshaft-string-concat-escape-analysis
-// Flags: --turbofan
 
 function bar() {
   return foo.arguments[0] + foo.arguments[0];

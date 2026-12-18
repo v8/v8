@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-// Flags: --allow-natives-syntax --expose-gc --turbofan --no-concurrent-recompilation
+// Flags: --allow-natives-syntax --expose-gc --no-concurrent-recompilation
 // Flags: --no-assert-types
 
 // This weak ref is for checking whether the closure-allocated object o got

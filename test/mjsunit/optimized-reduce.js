@@ -3,7 +3,6 @@
 // found in the LICENSE file.
 
 // Flags: --allow-natives-syntax --expose-gc --turbo-inline-array-builtins
-// Flags: --turbofan
 
 // Unknown field access leads to eager-deopt unrelated to reduce, should still
 // lead to correct result.

@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-// Flags: --allow-natives-syntax --turbofan --turbolev
+// Flags: --allow-natives-syntax --turbolev
 
 // Math.max(x, x) and Math.min(x, x) reduced by the graph optimizer, with x a
 // tagged Smi. The graph builder must not reduce the calls (speculation is

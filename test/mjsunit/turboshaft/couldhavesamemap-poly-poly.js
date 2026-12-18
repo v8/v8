@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-// Flags: --allow-natives-syntax --turbofan --turbolev
+// Flags: --allow-natives-syntax --turbolev
 
 const funcs = [];
 for (let i = 0; i < 20; i++) {

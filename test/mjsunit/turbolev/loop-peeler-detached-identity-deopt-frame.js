@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-// Flags: --allow-natives-syntax --turbolev --turbofan
+// Flags: --allow-natives-syntax --turbolev
 // Flags: --max-turbolev-eager-inlined-bytecode-size=0 --maglev-verify-dominance
 
 // Detached Identity (removed from its block by MaglevGraphOptimizer during

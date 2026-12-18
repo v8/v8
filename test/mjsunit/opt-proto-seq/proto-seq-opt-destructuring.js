@@ -7,7 +7,7 @@
 // Flags: --allow-natives-syntax
 // Flags: --no-jitless
 // Flags: --no-lazy-feedback-allocation
-// Flags: --maglev --turbofan
+// Flags: --maglev
 
 function test_destructuring(){
   function foo(){};

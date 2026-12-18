@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-// Flags: --allow-natives-syntax --turbolev --turbofan
+// Flags: --allow-natives-syntax --turbolev
 // Flags: --turbolev-non-eager-loop-peeling
 
 // Soundness guard for reusing loop-invariant clones across peeled loop headers.

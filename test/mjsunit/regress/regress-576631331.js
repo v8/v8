@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-// Flags: --bundle --js-defer-import-eval --allow-natives-syntax --turbofan
+// Flags: --bundle --js-defer-import-eval --allow-natives-syntax
 
 // JS_BUNDLE_MODULE:mod1.mjs
 export const exported = 1;

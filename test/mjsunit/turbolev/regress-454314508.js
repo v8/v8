@@ -3,7 +3,7 @@
 // found in the LICENSE file.
 
 // Flags: --allow-natives-syntax --no-lazy-feedback-allocation
-// Flags: --turbolev-non-eager-inlining --turbolev --turbofan
+// Flags: --turbolev-non-eager-inlining --turbolev
 
 function wrap(f, permissive = true) { // The default param is load-bearing
   try {

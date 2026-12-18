@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-// Flags: --allow-natives-syntax --turbolev --turbofan
+// Flags: --allow-natives-syntax --turbolev
 
 // Parameters of generators and async functions compiled with Turbolev must
 // survive every combination of interpreted and optimized suspends and resumes,

@@ -7,7 +7,7 @@
 // materializing the heap objects.
 // Flags: --deopt-every-n-times=1000000000
 // Disable maglev as otherwise this reproducer doesn't cause a lazy deopt.
-// Flags: --allow-natives-syntax --turbofan --no-maglev
+// Flags: --allow-natives-syntax --no-maglev
 
 d8.file.execute('test/mjsunit/wasm/wasm-module-builder.js');
 

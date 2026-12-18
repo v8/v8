@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-// Flags: --allow-natives-syntax --turbolev-future --turbofan
+// Flags: --allow-natives-syntax --turbolev-future
 // Flags: --no-concurrent-osr
 
 // OSR compiles fall back to eager loop peeling by default, composed with

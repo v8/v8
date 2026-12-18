@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 //
-// Flags: --allow-natives-syntax --turbofan --single-threaded
+// Flags: --allow-natives-syntax --single-threaded
 // Flags: --jit-fuzzing --turboshaft-string-concat-escape-analysis
 
 function f0() {}

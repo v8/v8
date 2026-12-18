@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-// Flags: --allow-natives-syntax --turbofan --cache=after-execute
+// Flags: --allow-natives-syntax --cache=after-execute
 
 function f(a = 1) {
   var x = 1;

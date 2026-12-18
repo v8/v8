@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-// Flags: --allow-natives-syntax --turbofan
+// Flags: --allow-natives-syntax
 
 // Regression test for a miscompile of a Word32And followed by a comparison
 // against zero. A 32-bit value is not guaranteed to be sign-extended in its

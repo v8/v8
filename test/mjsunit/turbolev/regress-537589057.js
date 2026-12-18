@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-// Flags: --allow-natives-syntax --turbolev --turbofan --maglev-assert-types
+// Flags: --allow-natives-syntax --turbolev --maglev-assert-types
 
 function foo() {
   for (let i = 0; i < 5; i++) {

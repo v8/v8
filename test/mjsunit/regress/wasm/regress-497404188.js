@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-// Flags: --allow-natives-syntax --turbofan --no-maglev
+// Flags: --allow-natives-syntax --no-maglev
 
 // Regression test for a type confusion in the deoptimizer caused by missing
 // signature comparison in FrameStateFunctionInfo::operator==.

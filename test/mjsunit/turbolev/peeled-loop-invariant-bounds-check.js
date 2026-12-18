@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-// Flags: --allow-natives-syntax --turbolev-future --turbofan
+// Flags: --allow-natives-syntax --turbolev-future
 
 // A peeled loop with loop-invariant typed-array and fixed-array accesses. The
 // bounds checks and typed-array length load in the loop body are redundant

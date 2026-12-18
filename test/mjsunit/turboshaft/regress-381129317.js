@@ -3,7 +3,6 @@
 // found in the LICENSE file.
 
 // Flags: --allow-natives-syntax --turboshaft-string-concat-escape-analysis
-// Flags: --turbofan
 
 // In this test, `bar` will have a FrameState that contains an escaped string
 // concatenation, but it will actually be deduplicated to a reference to the

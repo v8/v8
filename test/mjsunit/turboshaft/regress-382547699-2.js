@@ -3,7 +3,7 @@
 // found in the LICENSE file.
 
 // Flags: --allow-natives-syntax --no-lazy-feedback-allocation
-// Flags: --turbofan --turboshaft-string-concat-escape-analysis
+// Flags: --turboshaft-string-concat-escape-analysis
 
 class SomeError {}
 
