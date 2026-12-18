@@ -4793,12 +4793,14 @@ void Simulator::DecodeRVRFPType() {
     case RO_FADD_S: {
       // TODO(riscv): use rm value (round mode)
       auto fn = [this](float frs1, float frs2) {
-        if (is_invalid_fadd(frs1, frs2)) {
+        float result = frs1 + frs2;
+        // The host also computes NaN for an invalid operation, so there is
+        // nothing to test for unless the result is one.
+        if (V8_UNLIKELY(std::isnan(result)) && is_invalid_fadd(frs1, frs2)) {
           this->set_fflags(kInvalidOperation);
           return std::numeric_limits<float>::quiet_NaN();
-        } else {
-          return frs1 + frs2;
         }
+        return result;
       };
       set_frd(CanonicalizeFPUOp2<float>(fn));
       break;
@@ -4806,12 +4808,14 @@ void Simulator::DecodeRVRFPType() {
     case RO_FSUB_S: {
       // TODO(riscv): use rm value (round mode)
       auto fn = [this](float frs1, float frs2) {
-        if (is_invalid_fsub(frs1, frs2)) {
+        float result = frs1 - frs2;
+        // The host also computes NaN for an invalid operation, so there is
+        // nothing to test for unless the result is one.
+        if (V8_UNLIKELY(std::isnan(result)) && is_invalid_fsub(frs1, frs2)) {
           this->set_fflags(kInvalidOperation);
           return std::numeric_limits<float>::quiet_NaN();
-        } else {
-          return frs1 - frs2;
         }
+        return result;
       };
       set_frd(CanonicalizeFPUOp2<float>(fn));
       break;
@@ -4819,12 +4823,14 @@ void Simulator::DecodeRVRFPType() {
     case RO_FMUL_S: {
       // TODO(riscv): use rm value (round mode)
       auto fn = [this](float frs1, float frs2) {
-        if (is_invalid_fmul(frs1, frs2)) {
+        float result = frs1 * frs2;
+        // The host also computes NaN for an invalid operation, so there is
+        // nothing to test for unless the result is one.
+        if (V8_UNLIKELY(std::isnan(result)) && is_invalid_fmul(frs1, frs2)) {
           this->set_fflags(kInvalidOperation);
           return std::numeric_limits<float>::quiet_NaN();
-        } else {
-          return frs1 * frs2;
         }
+        return result;
       };
       set_frd(CanonicalizeFPUOp2<float>(fn));
       break;
@@ -5080,12 +5086,14 @@ void Simulator::DecodeRVRFPType() {
     case RO_FADD_H: {
       // TODO(riscv): use rm value (round mode)
       auto fn = [this](float frs1, float frs2) {
-        if (is_invalid_fadd(frs1, frs2)) {
+        float result = frs1 + frs2;
+        // The host also computes NaN for an invalid operation, so there is
+        // nothing to test for unless the result is one.
+        if (V8_UNLIKELY(std::isnan(result)) && is_invalid_fadd(frs1, frs2)) {
           this->set_fflags(kInvalidOperation);
           return std::numeric_limits<float>::quiet_NaN();
-        } else {
-          return frs1 + frs2;
         }
+        return result;
       };
       Float16 result = CanonicalizeFPUOp2<Float16>(fn);
       set_hrd(result);
@@ -5094,12 +5102,14 @@ void Simulator::DecodeRVRFPType() {
     case RO_FSUB_H: {
       // TODO(riscv): use rm value (round mode)
       auto fn = [this](float frs1, float frs2) {
-        if (is_invalid_fsub(frs1, frs2)) {
+        float result = frs1 - frs2;
+        // The host also computes NaN for an invalid operation, so there is
+        // nothing to test for unless the result is one.
+        if (V8_UNLIKELY(std::isnan(result)) && is_invalid_fsub(frs1, frs2)) {
           this->set_fflags(kInvalidOperation);
           return std::numeric_limits<float>::quiet_NaN();
-        } else {
-          return frs1 - frs2;
         }
+        return result;
       };
       set_hrd(CanonicalizeFPUOp2<Float16>(fn));
       break;
@@ -5107,12 +5117,14 @@ void Simulator::DecodeRVRFPType() {
     case RO_FMUL_H: {
       // TODO(riscv): use rm value (round mode)
       auto fn = [this](float frs1, float frs2) {
-        if (is_invalid_fmul(frs1, frs2)) {
+        float result = frs1 * frs2;
+        // The host also computes NaN for an invalid operation, so there is
+        // nothing to test for unless the result is one.
+        if (V8_UNLIKELY(std::isnan(result)) && is_invalid_fmul(frs1, frs2)) {
           this->set_fflags(kInvalidOperation);
           return std::numeric_limits<float>::quiet_NaN();
-        } else {
-          return frs1 * frs2;
         }
+        return result;
       };
       set_hrd(CanonicalizeFPUOp2<Float16>(fn));
       break;
@@ -5258,12 +5270,14 @@ void Simulator::DecodeRVRFPType() {
     case RO_FADD_D: {
       // TODO(riscv): use rm value (round mode)
       auto fn = [this](double drs1, double drs2) {
-        if (is_invalid_fadd(drs1, drs2)) {
+        double result = drs1 + drs2;
+        // The host also computes NaN for an invalid operation, so there is
+        // nothing to test for unless the result is one.
+        if (V8_UNLIKELY(std::isnan(result)) && is_invalid_fadd(drs1, drs2)) {
           this->set_fflags(kInvalidOperation);
           return std::numeric_limits<double>::quiet_NaN();
-        } else {
-          return drs1 + drs2;
         }
+        return result;
       };
       set_drd(CanonicalizeFPUOp2<double>(fn));
       break;
@@ -5271,12 +5285,14 @@ void Simulator::DecodeRVRFPType() {
     case RO_FSUB_D: {
       // TODO(riscv): use rm value (round mode)
       auto fn = [this](double drs1, double drs2) {
-        if (is_invalid_fsub(drs1, drs2)) {
+        double result = drs1 - drs2;
+        // The host also computes NaN for an invalid operation, so there is
+        // nothing to test for unless the result is one.
+        if (V8_UNLIKELY(std::isnan(result)) && is_invalid_fsub(drs1, drs2)) {
           this->set_fflags(kInvalidOperation);
           return std::numeric_limits<double>::quiet_NaN();
-        } else {
-          return drs1 - drs2;
         }
+        return result;
       };
       set_drd(CanonicalizeFPUOp2<double>(fn));
       break;
@@ -5284,12 +5300,14 @@ void Simulator::DecodeRVRFPType() {
     case RO_FMUL_D: {
       // TODO(riscv): use rm value (round mode)
       auto fn = [this](double drs1, double drs2) {
-        if (is_invalid_fmul(drs1, drs2)) {
+        double result = drs1 * drs2;
+        // The host also computes NaN for an invalid operation, so there is
+        // nothing to test for unless the result is one.
+        if (V8_UNLIKELY(std::isnan(result)) && is_invalid_fmul(drs1, drs2)) {
           this->set_fflags(kInvalidOperation);
           return std::numeric_limits<double>::quiet_NaN();
-        } else {
-          return drs1 * drs2;
         }
+        return result;
       };
       set_drd(CanonicalizeFPUOp2<double>(fn));
       break;
