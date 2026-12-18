@@ -121,6 +121,71 @@ ValueNode* EscapeAnalysisData::ResolveBase(ValueNode* node,
   }
 }
 
+bool EscapeAnalysisData::IsIncompatibleLoad(const ValueNode* node,
+                                            const Allocation* alloc,
+                                            ValueNode* replacement) const {
+  // Field is missing from keys_mappings or uninitialized/merged to nullptr
+  // on this path (e.g. out-of-bounds offset or field only set on another
+  // branch).
+  if (replacement == nullptr) {
+    return true;
+  }
+
+  // Stored value representation does not match what the load expects.
+  if (!ValueRepresentationIs(replacement->value_representation(),
+                             node->value_representation())) {
+    return true;
+  }
+
+  // Tagged load reads a trusted pointer field (uncompressed WordPtr in
+  // Turboshaft).
+  if (replacement->Is<TrustedConstant>()) {
+    return true;
+  }
+
+  if (const LoadTaggedField* load = node->TryCast<LoadTaggedField>()) {
+    // Stored value's static type is disjoint from what the load expects.
+    if (IsEmptyNodeType(
+            IntersectType(replacement->GetStaticType(broker), load->type()))) {
+      return true;
+    }
+
+    if (load->type() == NodeType::kContext) {
+      // LoadTaggedField with kContext is only emitted for
+      // JSFunction::context_ and JSGeneratorObject::context_ (matching
+      // KnownNodeAspects::UpdateMayHaveAliasingContexts); anything else means
+      // we are in unreachable code (and could otherwise propagate a
+      // kUnknown-typed non-Context value to LoadContextSlot).
+      // Note: ProcessFieldStore does not yet block dead-arm writes to
+      // JSFunction::context_, which can still reach a debug-only DCHECK in
+      // UpdateMayHaveAliasingContexts (to be addressed in a follow-up).
+      const VirtualObject* obj = alloc->object();
+      DCHECK(obj->has_static_map());
+      compiler::MapRef map = *obj->map();
+      const int offset = load->offset();
+      const bool is_valid_context_load =
+          (map.IsJSFunctionMap() && offset == offsetof(JSFunction, context_)) ||
+          (map.IsJSGeneratorObjectMap() &&
+           offset == offsetof(JSGeneratorObject, context_));
+      if (!is_valid_context_load) {
+        return true;
+      }
+    }
+  } else if (node->Is<LoadContextSlot>() ||
+             node->Is<LoadContextSlotNoCells>()) {
+    // LoadContextSlot* only reads slots from a Context; reading from any
+    // other allocation means we are in unreachable code (kept in case a
+    // dead-arm store overwrites Context::PREVIOUS_INDEX).
+    const VirtualObject* obj = alloc->object();
+    DCHECK(obj->has_static_map());
+    if (!obj->map()->IsContextMap()) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 ValueNode* EscapeAnalysisData::ResolveLoadBase(ValueNode* base, int offset,
                                                ValueNode* fallback,
                                                int predecessor_index) {
@@ -157,10 +222,11 @@ ValueNode* EscapeAnalysisData::ResolveLoadBase(ValueNode* base, int offset,
       MarkAsEscaped(alloc);
       return fallback;
     }
-    if (val->Is<TrustedConstant>()) {
-      // Unreachable tagged load of a trusted pointer field. Don't propagate
-      // the TrustedConstant into loaded_values, other fields, or FrameStates;
-      // Elider::ProcessLoad replaces it with DeadValue if {alloc} is elided.
+    if (IsIncompatibleLoad(fallback, alloc, val)) {
+      // Unreachable incompatible load (e.g. type/representation mismatch,
+      // TrustedConstant, or non-context kContext load). Don't propagate {val}
+      // into loaded_values, other fields, or FrameStates; Elider::ProcessLoad
+      // replaces it with DeadValue if {alloc} is elided.
       return fallback;
     }
     return val;
@@ -1768,61 +1834,17 @@ class Elider {
     if (Allocation* alloc = data_.TryGetCandidateInlinedAllocation(base)) {
       TRACE("> will remove because base is candidate: " << PRINT_NODE(alloc));
       ObjectField addr = ObjectField{alloc, offset};
-      if (!keys_mappings().contains(addr)) {
-        // All fields should be initialized. If this field isn't initialized, it
-        // means that this node is unreachable.
-        // TODO(dmercadier): emit an Abort and terminate the current block. For
-        // now I just replace this unreachable node with an identity to a
-        // Constant for simplicity.
-        ValueNode* dummy_cst;
-        switch (node->value_representation()) {
-          case ValueRepresentation::kAnyTagged:
-          case ValueRepresentation::kTaggedSigned:
-            dummy_cst = data_.graph->GetSmiConstant(0);
-            break;
-          case ValueRepresentation::kTaggedPointer:
-            dummy_cst =
-                data_.graph->GetRootConstant(RootIndex::kUndefinedValue);
-            break;
-          case ValueRepresentation::kInt32:
-            dummy_cst = data_.graph->GetInt32Constant(0);
-            break;
-          case ValueRepresentation::kUint32:
-            dummy_cst = data_.graph->GetUint32Constant(0);
-            break;
-          case ValueRepresentation::kFloat64:
-            dummy_cst = data_.graph->GetFloat64Constant(0);
-            break;
-          case ValueRepresentation::kHoleyFloat64:
-            dummy_cst = data_.graph->GetFloat64Constant(0);
-            break;
-          case ValueRepresentation::kIntPtr:
-            dummy_cst = data_.graph->GetIntPtrConstant(0);
-            break;
-          case ValueRepresentation::kRawPtr:
-          case ValueRepresentation::kNone:
-            UNREACHABLE();
-        }
-        node->OverwriteWithIdentityTo(dummy_cst);
-        return ProcessResult::kRevisit;
-      }
-      DCHECK(keys_mappings().contains(addr));
-      Key key = keys_mappings().at(addr);
-      ValueNode* replacement = data_.GetFieldValue(key);
+      Key key = data_.TryGetKeyFor(addr);
+      ValueNode* replacement = key.valid() ? data_.GetFieldValue(key) : nullptr;
 
-      if (replacement == nullptr ||
-          !ValueRepresentationIs(replacement->value_representation(),
-                                 node->value_representation()) ||
-          replacement->Is<TrustedConstant>()) {
-        // We have to be in unreachable code: the representations mismatch, or
-        // a tagged load reads a trusted pointer field. Replacing by a DeadValue
-        // node instead to avoid mismatches in the graph.
-        // Note that this may sound a  bit risky: the mismatch could be because
+      if (data_.IsIncompatibleLoad(node, alloc, replacement)) {
+        // We have to be in unreachable code (see IsIncompatibleLoad). Replacing
+        // by a DeadValue node instead to avoid mismatches in the graph.
+        // Note that this may sound a bit risky: the mismatch could be because
         // of a bug in the escape analysis. However, even if this is the case,
         // inserting a DeadValue will lead to a reliable crash during compiling
-        // (it it reaches the Turbolev graph builder) or at runtime (if it
-        // reaches the MaglevGraphOptimizer, which will replace it by an
-        // Unreachable).
+        // (if it reaches the Turbolev graph builder) or at runtime (if it
+        // reaches the MaglevGraphOptimizer, which calls AbortAndTruncate()).
         node->OverwriteWith(
             Opcode::kDeadValue,
             OpProperties::ForValueRepresentation(node->value_representation()));
