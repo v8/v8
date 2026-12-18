@@ -849,6 +849,12 @@ MaybeReduceResult MaglevReducer<BaseT>::TryGetConstantContextValue(
   if (!maybe_slot_value.has_value()) return {};
 
   compiler::ObjectRef slot_value = maybe_slot_value.value();
+  // The only reachable load from a NativeContext is the JSFunction callee of
+  // CallJSRuntime. Other slots (e.g. non-JSAny read-only roots) are only seen
+  // via a mismatched constant context in dead code.
+  if (context_ref->IsNativeContext() && !slot_value.IsJSFunction()) {
+    return BuildAbort(AbortReason::kUnreachable);
+  }
   if (assigned == kMaybeAssigned) {
     if (!slot_value.IsContextCell() || slot_value.IsUndefinedContextCell()) {
       return {};
@@ -876,8 +882,9 @@ MaybeReduceResult MaglevReducer<BaseT>::TryGetConstantContextValue(
     }
     if (slot_value.IsContextCell()) {
       // An immutable context slot cannot hold a ContextCell on a reachable
-      // path, but a mismatched constant context can reach here in dead code.
-      return {};
+      // path, so this load must be in dead code (e.g. a mismatched constant
+      // context propagated after escape analysis).
+      return BuildAbort(AbortReason::kUnreachable);
     }
   }
 

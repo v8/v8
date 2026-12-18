@@ -2985,9 +2985,10 @@ ReduceResult MaglevGraphBuilder::VisitLdaContextSlotNoCell() {
   int slot_index = iterator_.GetContextSlotOperand(1);
   size_t depth = iterator_.GetUnsignedImmediateOperand(2);
   ValueNode* value;
-  GET_VALUE(value, BuildLoadContextSlot(
-                       context, depth, slot_index, ContextMode::kNoContextCells,
-                       register_scope_infos_[iterator_.GetRegisterOperand(0)]));
+  GET_VALUE_OR_ABORT(
+      value, BuildLoadContextSlot(
+                 context, depth, slot_index, ContextMode::kNoContextCells,
+                 register_scope_infos_[iterator_.GetRegisterOperand(0)]));
   SetAccumulator(value);
   return ReduceResult::Done();
 }
@@ -2996,10 +2997,10 @@ ReduceResult MaglevGraphBuilder::VisitLdaContextSlot() {
   int slot_index = iterator_.GetContextSlotOperand(1);
   size_t depth = iterator_.GetUnsignedImmediateOperand(2);
   ValueNode* value;
-  GET_VALUE(value,
-            BuildLoadContextSlot(
-                context, depth, slot_index, ContextMode::kHasContextCells,
-                register_scope_infos_[iterator_.GetRegisterOperand(0)]));
+  GET_VALUE_OR_ABORT(
+      value, BuildLoadContextSlot(
+                 context, depth, slot_index, ContextMode::kHasContextCells,
+                 register_scope_infos_[iterator_.GetRegisterOperand(0)]));
   SetAccumulator(value);
   return ReduceResult::Done();
 }
@@ -3008,9 +3009,10 @@ ReduceResult MaglevGraphBuilder::VisitLdaImmutableContextSlot() {
   int slot_index = iterator_.GetContextSlotOperand(1);
   size_t depth = iterator_.GetUnsignedImmediateOperand(2);
   ValueNode* value;
-  GET_VALUE(value, BuildLoadContextSlot(
-                       context, depth, slot_index, ContextMode::kNoContextCells,
-                       register_scope_infos_[iterator_.GetRegisterOperand(0)]));
+  GET_VALUE_OR_ABORT(
+      value, BuildLoadContextSlot(
+                 context, depth, slot_index, ContextMode::kNoContextCells,
+                 register_scope_infos_[iterator_.GetRegisterOperand(0)]));
   SetAccumulator(value);
   return ReduceResult::Done();
 }
@@ -3018,9 +3020,9 @@ ReduceResult MaglevGraphBuilder::VisitLdaCurrentContextSlotNoCell() {
   ValueNode* context = GetContext();
   int slot_index = iterator_.GetContextSlotOperand(0);
   ValueNode* value;
-  GET_VALUE(value, BuildLoadContextSlot(context, 0, slot_index,
-                                        ContextMode::kNoContextCells,
-                                        GetCurrentScopeInfo()));
+  GET_VALUE_OR_ABORT(value, BuildLoadContextSlot(context, 0, slot_index,
+                                                 ContextMode::kNoContextCells,
+                                                 GetCurrentScopeInfo()));
 
   SetAccumulator(value);
   return ReduceResult::Done();
@@ -3029,9 +3031,9 @@ ReduceResult MaglevGraphBuilder::VisitLdaCurrentContextSlot() {
   ValueNode* context = GetContext();
   int slot_index = iterator_.GetContextSlotOperand(0);
   ValueNode* value;
-  GET_VALUE(value, BuildLoadContextSlot(context, 0, slot_index,
-                                        ContextMode::kHasContextCells,
-                                        GetCurrentScopeInfo()));
+  GET_VALUE_OR_ABORT(value, BuildLoadContextSlot(context, 0, slot_index,
+                                                 ContextMode::kHasContextCells,
+                                                 GetCurrentScopeInfo()));
 
   SetAccumulator(value);
   return ReduceResult::Done();
@@ -3040,9 +3042,9 @@ ReduceResult MaglevGraphBuilder::VisitLdaImmutableCurrentContextSlot() {
   ValueNode* context = GetContext();
   int slot_index = iterator_.GetContextSlotOperand(0);
   ValueNode* value;
-  GET_VALUE(value, BuildLoadContextSlot(context, 0, slot_index,
-                                        ContextMode::kNoContextCells,
-                                        GetCurrentScopeInfo()));
+  GET_VALUE_OR_ABORT(value, BuildLoadContextSlot(context, 0, slot_index,
+                                                 ContextMode::kNoContextCells,
+                                                 GetCurrentScopeInfo()));
 
   SetAccumulator(value);
   return ReduceResult::Done();
@@ -6761,9 +6763,9 @@ ReduceResult MaglevGraphBuilder::VisitLdaModuleVariable() {
   ValueNode* context = GetContextAtDepth(GetContext(), depth, &scope_info);
 
   ValueNode* module;
-  GET_VALUE(module,
-            LoadAndCacheContextSlot(context, Context::EXTENSION_INDEX,
-                                    ContextMode::kNoContextCells, scope_info));
+  GET_VALUE_OR_ABORT(module, LoadAndCacheContextSlot(
+                                 context, Context::EXTENSION_INDEX,
+                                 ContextMode::kNoContextCells, scope_info));
   ValueNode* exports_or_imports;
   if (cell_index > 0) {
     GET_VALUE(exports_or_imports,
@@ -6837,9 +6839,9 @@ ReduceResult MaglevGraphBuilder::VisitStaModuleVariable() {
   ValueNode* context = GetContextAtDepth(GetContext(), depth, &scope_info);
 
   ValueNode* module;
-  GET_VALUE(module,
-            LoadAndCacheContextSlot(context, Context::EXTENSION_INDEX,
-                                    ContextMode::kNoContextCells, scope_info));
+  GET_VALUE_OR_ABORT(module, LoadAndCacheContextSlot(
+                                 context, Context::EXTENSION_INDEX,
+                                 ContextMode::kNoContextCells, scope_info));
   ValueNode* exports;
   GET_VALUE(exports, BuildLoadTaggedField(
                          module, offsetof(SourceTextModule, regular_exports_),
@@ -6915,10 +6917,11 @@ ReduceResult MaglevGraphBuilder::VisitGetPrivateField() {
   int slot_index = iterator_.GetContextSlotOperand(1);
   size_t depth = iterator_.GetUnsignedImmediateOperand(2);
   ValueNode* name;
-  GET_VALUE(name, BuildLoadContextSlot(
-                      current_context, depth, slot_index,
-                      ContextMode::kNoContextCells,
-                      register_scope_infos_[iterator_.GetRegisterOperand(0)]));
+  GET_VALUE_OR_ABORT(
+      name,
+      BuildLoadContextSlot(
+          current_context, depth, slot_index, ContextMode::kNoContextCells,
+          register_scope_infos_[iterator_.GetRegisterOperand(0)]));
 
   ValueNode* object = LoadRegister(3);
   FeedbackSlot slot = GetSlotOperand(4);
@@ -6966,10 +6969,11 @@ ReduceResult MaglevGraphBuilder::VisitSetPrivateField() {
   int slot_index = iterator_.GetContextSlotOperand(1);
   size_t depth = iterator_.GetUnsignedImmediateOperand(2);
   ValueNode* name;
-  GET_VALUE(name, BuildLoadContextSlot(
-                      current_context, depth, slot_index,
-                      ContextMode::kNoContextCells,
-                      register_scope_infos_[iterator_.GetRegisterOperand(0)]));
+  GET_VALUE_OR_ABORT(
+      name,
+      BuildLoadContextSlot(
+          current_context, depth, slot_index, ContextMode::kNoContextCells,
+          register_scope_infos_[iterator_.GetRegisterOperand(0)]));
 
   ValueNode* object = LoadRegister(3);
   FeedbackSlot slot = GetSlotOperand(4);

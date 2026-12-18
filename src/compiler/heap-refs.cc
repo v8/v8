@@ -1256,6 +1256,13 @@ OptionalObjectRef ContextRef::get(JSHeapBroker* broker, int index) const {
   CHECK_LE(0, index);
   // Length is immutable after initialization.
   if (index >= object()->length(kRelaxedLoad)) return {};
+  // Embedder data slots in NativeContext are not tagged Object slots and must
+  // not be read through Context::get (e.g. from dead code with a mismatched
+  // constant context).
+  if (IsNativeContext() && index >= Context::FIRST_EMBEDDER_DATA_INDEX &&
+      index <= Context::LAST_EMBEDDER_DATA_INDEX) {
+    return {};
+  }
   return TryMakeRef(broker, object()->get(index, kRelaxedLoad));
 }
 
