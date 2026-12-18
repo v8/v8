@@ -1304,17 +1304,29 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceArrayIndexOf(
 }
 
 template <typename BaseT>
-MaybeReduceResult MaglevReducer<BaseT>::TryReduceArrayIsArray(
-    ValueNode* context, compiler::JSFunctionRef target, CallArguments& args) {
-  if (args.count() == 0) return GetBooleanConstant(false);
-
-  ValueNode* node = args[0];
-
-  RETURN_IF_CHECK_TYPE(CheckType(node, NodeType::kJSArray),
+MaybeReduceResult MaglevReducer<BaseT>::TryFoldObjectIsArray(ValueNode* node) {
+  NodeType node_type;
+  RETURN_IF_CHECK_TYPE(CheckType(node, NodeType::kJSArray, &node_type),
                        GetBooleanConstant(true));
 
-  MapInference<MaglevReducer<BaseT>> inference(this, node);
-  if (auto possible_maps = inference.TryGetPossibleMaps()) {
+  // A proxy can wrap an array, and even a callable proxy can be revoked.
+  constexpr NodeType kNeitherArrayNorProxy =
+      UnionType(RemoveType(NodeType::kUnknown, NodeType::kJSReceiver),
+                NodeType::kJSFunction, NodeType::kStringWrapper,
+                NodeType::kJSDataView, NodeType::kJSGeneratorObject);
+  if (NodeTypeIs(node_type, kNeitherArrayNorProxy)) {
+    return GetBooleanConstant(false);
+  }
+
+  if (compiler::OptionalHeapObjectRef constant =
+          TryGetConstant<HeapObject>(node)) {
+    if (constant->IsJSProxy()) return {};
+    return GetBooleanConstant(constant->IsJSArray());
+  }
+
+  // Map transitions preserve whether an object is an array or a proxy, so
+  // even stale maps suffice without a new map check.
+  if (auto possible_maps = known_node_aspects().TryGetPossibleMaps(node)) {
     bool has_array_map = false;
     bool has_proxy_map = false;
     bool has_other_map = false;
@@ -1335,17 +1347,26 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceArrayIsArray(
           node_info->IntersectType(NodeType::kJSArray);
         }
       }
-      RETURN_IF_ABORT(inference.InsertMapChecks(zone()));
       return GetBooleanConstant(has_array_map);
     }
   }
+  return {};
+}
 
+template <typename BaseT>
+MaybeReduceResult MaglevReducer<BaseT>::TryReduceArrayIsArray(
+    ValueNode* context, compiler::JSFunctionRef target, CallArguments& args) {
+  if (args.count() == 0) return GetBooleanConstant(false);
+
+  ValueNode* node = args[0];
+  RETURN_IF_DONE(TryFoldObjectIsArray(node));
   if (is_turbolev()) {
     return AddNewNode<ObjectIsArray>({node});
   }
   // TODO(dmercadier): consider supporting ObjectIsArray in Maglev.
   return {};
 }
+
 template <typename BaseT>
 ReduceResult MaglevReducer<BaseT>::BuildLoadElements(
     ValueNode* object, std::optional<ElementsKind> kind) {

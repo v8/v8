@@ -3930,7 +3930,8 @@ ProcessResult MaglevGraphOptimizer::VisitStringSubstring(
 
 ProcessResult MaglevGraphOptimizer::VisitObjectIsArray(
     ObjectIsArray* node, const ProcessingState& state) {
-  // TODO(b/424157317): Optimize.
+  REPLACE_AND_RETURN_IF_DONE(
+      reducer_.TryFoldObjectIsArray(node->ValueInput().node()));
   return ProcessResult::kContinue;
 }
 

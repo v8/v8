@@ -120,6 +120,11 @@ inline constexpr NodeType UnionType(NodeType left, NodeType right) {
   return static_cast<NodeType>(static_cast<NodeTypeInt>(left) |
                                static_cast<NodeTypeInt>(right));
 }
+template <typename... Rest>
+inline constexpr NodeType UnionType(NodeType first, NodeType second,
+                                    Rest... rest) {
+  return UnionType(UnionType(first, second), rest...);
+}
 inline constexpr NodeType RemoveType(NodeType left, NodeType right) {
   DCHECK(!NodeTypeIsNeverStandalone(left));
   DCHECK(!NodeTypeIsNeverStandalone(right));
