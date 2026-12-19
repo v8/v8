@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 #include <algorithm>
+#include <iterator>
 #include <memory>
 #include <thread>  // NOLINT(build/c++11)
 
@@ -105,7 +106,7 @@ void WasmStreamingCallbackTestFinishWithSuccess(
   std::shared_ptr<WasmStreaming> streaming =
       WasmStreaming::Unpack(info.GetIsolate(), info.Data());
   streaming->OnBytesReceived(kMinimalWasmModuleBytes,
-                             arraysize(kMinimalWasmModuleBytes));
+                             std::size(kMinimalWasmModuleBytes));
   streaming->Finish(WasmStreaming::ModuleCachingCallback{});
 }
 
@@ -141,7 +142,7 @@ void WasmStreamingCallbackTestOnBytesReceived(
 
   // The first bytes of the WebAssembly magic word.
   const uint8_t bytes[]{0x00, 0x61, 0x73};
-  streaming->OnBytesReceived(bytes, arraysize(bytes));
+  streaming->OnBytesReceived(bytes, std::size(bytes));
 }
 
 void WasmStreamingMoreFunctionsCanBeSerializedCallback(
@@ -1263,7 +1264,7 @@ TEST_F(ApiWasmTest, WasmStreamingAbortsWhenExecutionTerminating) {
     ASSERT_TRUE(streaming);
 
     streaming->OnBytesReceived(kNoCodeStartModuleBytes,
-                               arraysize(kNoCodeStartModuleBytes));
+                               std::size(kNoCodeStartModuleBytes));
     {
       // Disallow JS so AsyncCompileJob::DoImmediatelyOrDefer posts a deferred
       // FinishCompilation foreground task.
@@ -1301,7 +1302,7 @@ TEST_F(ApiWasmTest, WasmStreamingAbortsWhenExecutionTerminating) {
     ASSERT_TRUE(streaming);
 
     streaming->OnBytesReceived(kNoCodeStartModuleBytes,
-                               arraysize(kNoCodeStartModuleBytes));
+                               std::size(kNoCodeStartModuleBytes));
     {
       TryCatch try_catch(isolate());
       i_isolate()->TerminateExecution();
@@ -1329,7 +1330,7 @@ TEST_F(ApiWasmTest, WasmStreamingAbortsWhenExecutionTerminating) {
     ASSERT_TRUE(streaming);
 
     streaming->OnBytesReceived(kCodeStartModuleBytes,
-                               arraysize(kCodeStartModuleBytes));
+                               std::size(kCodeStartModuleBytes));
     {
       // Disallow JS so even under --no-wasm-native-module-cache, a fast
       // background compile cannot run FinishCompilation synchronously before
@@ -1381,7 +1382,7 @@ TEST_F(ApiWasmTest, WasmStreamingAbortsWhenExecutionTerminating) {
     ASSERT_TRUE(streaming);
 
     streaming->OnBytesReceived(kUncachedCodeStartModuleBytes,
-                               arraysize(kUncachedCodeStartModuleBytes));
+                               std::size(kUncachedCodeStartModuleBytes));
     {
       TryCatch try_catch(isolate());
       i_isolate()->TerminateExecution();
@@ -1421,7 +1422,7 @@ TEST_F(ApiWasmTest, WasmStreamingAbortsWhenExecutionTerminating) {
             isolate(),
             Isolate::DisallowJavascriptExecutionScope::THROW_ON_FAILURE);
         streaming->OnBytesReceived(kInvalidModuleBytes,
-                                   arraysize(kInvalidModuleBytes));
+                                   std::size(kInvalidModuleBytes));
         streaming->Finish({});
       }
       EXPECT_TRUE(isolate()->HasPendingBackgroundTasks());
@@ -1448,7 +1449,7 @@ TEST_F(ApiWasmTest, WasmStreamingAbortsWhenExecutionTerminating) {
       ASSERT_TRUE(streaming);
 
       streaming->OnBytesReceived(kInvalidModuleBytes,
-                                 arraysize(kInvalidModuleBytes));
+                                 std::size(kInvalidModuleBytes));
       {
         TryCatch try_catch(isolate());
         i_isolate()->TerminateExecution();
@@ -1504,7 +1505,7 @@ TEST_F(ApiWasmTest, WasmStreamingAbortsWhenExecutionTerminating) {
 
     streaming->SetHasCompiledModuleBytes();
     streaming->OnBytesReceived(kCodeStartModuleBytes,
-                               arraysize(kCodeStartModuleBytes));
+                               std::size(kCodeStartModuleBytes));
     {
       TryCatch try_catch(isolate());
       streaming->Finish([&](WasmStreaming::ModuleCachingInterface&) {
@@ -1585,7 +1586,7 @@ TEST_F(ApiWasmTest, WasmStreamingDeserializeAbortsWhenExecutionTerminating) {
 
     streaming->SetHasCompiledModuleBytes();
     streaming->OnBytesReceived(kCachedStartModuleBytes,
-                               arraysize(kCachedStartModuleBytes));
+                               std::size(kCachedStartModuleBytes));
     {
       TryCatch try_catch(isolate());
       if (terminate_before_finish) {

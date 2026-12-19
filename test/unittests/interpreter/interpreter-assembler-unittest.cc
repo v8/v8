@@ -4,6 +4,8 @@
 
 #include "test/unittests/interpreter/interpreter-assembler-unittest.h"
 
+#include <iterator>
+
 #include "src/builtins/builtins-inl.h"
 #include "src/codegen/code-stub-assembler-inl.h"
 #include "src/codegen/interface-descriptors.h"
@@ -132,7 +134,7 @@ InterpreterAssemblerTest::InterpreterAssemblerForTest::IsUnsignedShortOperand(
 #error "Unknown Architecture"
 #endif
     Matcher<c::Node*> bytes[2];
-    for (int i = 0; i < static_cast<int>(arraysize(bytes)); i++) {
+    for (int i = 0; i < static_cast<int>(std::size(bytes)); i++) {
       bytes[i] = IsLoad(
           MachineType::Uint8(),
           c::IsParameter(InterpreterDispatchDescriptor::kBytecodeArray),
@@ -166,7 +168,7 @@ InterpreterAssemblerTest::InterpreterAssemblerForTest::IsSignedShortOperand(
 #error "Unknown Architecture"
 #endif
     Matcher<c::Node*> bytes[2];
-    for (int i = 0; i < static_cast<int>(arraysize(bytes)); i++) {
+    for (int i = 0; i < static_cast<int>(std::size(bytes)); i++) {
       bytes[i] = IsLoad(
           (i == 0) ? MachineType::Int8() : MachineType::Uint8(),
           c::IsParameter(InterpreterDispatchDescriptor::kBytecodeArray),
@@ -200,7 +202,7 @@ InterpreterAssemblerTest::InterpreterAssemblerForTest::IsUnsignedQuadOperand(
 #error "Unknown Architecture"
 #endif
     Matcher<c::Node*> bytes[4];
-    for (int i = 0; i < static_cast<int>(arraysize(bytes)); i++) {
+    for (int i = 0; i < static_cast<int>(std::size(bytes)); i++) {
       bytes[i] = IsLoad(
           MachineType::Uint8(),
           c::IsParameter(InterpreterDispatchDescriptor::kBytecodeArray),
@@ -239,7 +241,7 @@ InterpreterAssemblerTest::InterpreterAssemblerForTest::IsSignedQuadOperand(
 #error "Unknown Architecture"
 #endif
     Matcher<c::Node*> bytes[4];
-    for (int i = 0; i < static_cast<int>(arraysize(bytes)); i++) {
+    for (int i = 0; i < static_cast<int>(std::size(bytes)); i++) {
       bytes[i] = IsLoad(
           (i == 0) ? MachineType::Int8() : MachineType::Uint8(),
           c::IsParameter(InterpreterDispatchDescriptor::kBytecodeArray),

@@ -4,6 +4,8 @@
 
 #include "src/interpreter/bytecode-array-writer.h"
 
+#include <iterator>
+
 #include "src/api/api.h"
 #include "src/codegen/source-position-table.h"
 #include "src/execution/isolate.h"
@@ -152,8 +154,8 @@ TEST_F(BytecodeArrayWriterUnittest, SimpleExample) {
       /*  8 70 S> */ B(Return),
       // clang-format on
   };
-  CHECK_EQ(bytecodes()->size(), arraysize(expected_bytes));
-  for (size_t i = 0; i < arraysize(expected_bytes); ++i) {
+  CHECK_EQ(bytecodes()->size(), std::size(expected_bytes));
+  for (size_t i = 0; i < std::size(expected_bytes); ++i) {
     CHECK_EQ(bytecodes()->at(i), expected_bytes[i]);
   }
 
@@ -162,12 +164,12 @@ TEST_F(BytecodeArrayWriterUnittest, SimpleExample) {
                                 factory()->empty_trusted_byte_array());
   bytecode_array->set_source_position_table(
       *writer()->ToSourcePositionTable(isolate()), kReleaseStore);
-  CHECK_EQ(bytecodes()->size(), arraysize(expected_bytes));
+  CHECK_EQ(bytecodes()->size(), std::size(expected_bytes));
 
   PositionTableEntry expected_positions[] = {{0, 55, true}, {8, 70, true}};
   SourcePositionTableIterator source_iterator(
       bytecode_array->SourcePositionTable());
-  for (size_t i = 0; i < arraysize(expected_positions); ++i) {
+  for (size_t i = 0; i < std::size(expected_positions); ++i) {
     const PositionTableEntry& expected = expected_positions[i];
     CHECK_EQ(source_iterator.code_offset(), expected.code_offset);
     CHECK_EQ(source_iterator.source_position().ScriptOffset(),
@@ -237,8 +239,8 @@ TEST_F(BytecodeArrayWriterUnittest, ComplexExample) {
   Write(Bytecode::kLdaUndefined);
   Write(Bytecode::kReturn, {85, true});
 
-  CHECK_EQ(bytecodes()->size(), arraysize(expected_bytes));
-  for (size_t i = 0; i < arraysize(expected_bytes); ++i) {
+  CHECK_EQ(bytecodes()->size(), std::size(expected_bytes));
+  for (size_t i = 0; i < std::size(expected_bytes); ++i) {
     CHECK_EQ(static_cast<int>(bytecodes()->at(i)),
              static_cast<int>(expected_bytes[i]));
   }
@@ -250,7 +252,7 @@ TEST_F(BytecodeArrayWriterUnittest, ComplexExample) {
       *writer()->ToSourcePositionTable(isolate()), kReleaseStore);
   SourcePositionTableIterator source_iterator(
       bytecode_array->SourcePositionTable());
-  for (size_t i = 0; i < arraysize(expected_positions); ++i) {
+  for (size_t i = 0; i < std::size(expected_positions); ++i) {
     const PositionTableEntry& expected = expected_positions[i];
     CHECK_EQ(source_iterator.code_offset(), expected.code_offset);
     CHECK_EQ(source_iterator.source_position().ScriptOffset(),
@@ -287,8 +289,8 @@ TEST_F(BytecodeArrayWriterUnittest, ElideNoneffectfulBytecodes) {
   Write(Bytecode::kLdar, Register(20).ToOperand(), {70, true});
   Write(Bytecode::kReturn, {75, true});
 
-  CHECK_EQ(bytecodes()->size(), arraysize(expected_bytes));
-  for (size_t i = 0; i < arraysize(expected_bytes); ++i) {
+  CHECK_EQ(bytecodes()->size(), std::size(expected_bytes));
+  for (size_t i = 0; i < std::size(expected_bytes); ++i) {
     CHECK_EQ(static_cast<int>(bytecodes()->at(i)),
              static_cast<int>(expected_bytes[i]));
   }
@@ -300,7 +302,7 @@ TEST_F(BytecodeArrayWriterUnittest, ElideNoneffectfulBytecodes) {
       *writer()->ToSourcePositionTable(isolate()), kReleaseStore);
   SourcePositionTableIterator source_iterator(
       bytecode_array->SourcePositionTable());
-  for (size_t i = 0; i < arraysize(expected_positions); ++i) {
+  for (size_t i = 0; i < std::size(expected_positions); ++i) {
     const PositionTableEntry& expected = expected_positions[i];
     CHECK_EQ(source_iterator.code_offset(), expected.code_offset);
     CHECK_EQ(source_iterator.source_position().ScriptOffset(),
@@ -356,8 +358,8 @@ TEST_F(BytecodeArrayWriterUnittest, DeadcodeElimination) {
   writer()->BindLabel(&after_rethrow);
   Write(Bytecode::kReturn);
 
-  CHECK_EQ(bytecodes()->size(), arraysize(expected_bytes));
-  for (size_t i = 0; i < arraysize(expected_bytes); ++i) {
+  CHECK_EQ(bytecodes()->size(), std::size(expected_bytes));
+  for (size_t i = 0; i < std::size(expected_bytes); ++i) {
     CHECK_EQ(static_cast<int>(bytecodes()->at(i)),
              static_cast<int>(expected_bytes[i]));
   }
@@ -369,7 +371,7 @@ TEST_F(BytecodeArrayWriterUnittest, DeadcodeElimination) {
       *writer()->ToSourcePositionTable(isolate()), kReleaseStore);
   SourcePositionTableIterator source_iterator(
       bytecode_array->SourcePositionTable());
-  for (size_t i = 0; i < arraysize(expected_positions); ++i) {
+  for (size_t i = 0; i < std::size(expected_positions); ++i) {
     const PositionTableEntry& expected = expected_positions[i];
     CHECK_EQ(source_iterator.code_offset(), expected.code_offset);
     CHECK_EQ(source_iterator.source_position().ScriptOffset(),

@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <vector>
 
@@ -954,7 +955,7 @@ TEST_F(ObjectTest, LookupIteratorWithStringLookupStartObject) {
   }
 
   const int non_existent_indices[] = {153, String::kMaxLength + 1};
-  for (size_t i = 0; i < arraysize(non_existent_indices); i++) {
+  for (size_t i = 0; i < std::size(non_existent_indices); i++) {
     // Various operations with indexed properties.
     LookupIterator it(ii, str, non_existent_indices[i]);
     CHECK(!it.IsFound());

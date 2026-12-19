@@ -4,6 +4,8 @@
 
 #include "src/base/address-region.h"
 
+#include <iterator>
+
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace v8::base {
@@ -16,7 +18,7 @@ TEST(AddressRegionTest, Contains) {
     size_t size;
   } test_cases[] = {{153, 771}, {0, 227}, {static_cast<Address>(-447), 447}};
 
-  for (size_t i = 0; i < arraysize(test_cases); i++) {
+  for (size_t i = 0; i < std::size(test_cases); i++) {
     Address start = test_cases[i].start;
     size_t size = test_cases[i].size;
     Address end = start + size;  // exclusive

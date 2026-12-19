@@ -149,7 +149,7 @@ TEST_F(GCHeapTest, ObjectPayloadSize) {
       MakeGarbageCollected<GCed<kObjectSizes[4]>>(GetAllocationHandle());
     }
 
-    size_t aligned_object_sizes[arraysize(kObjectSizes)];
+    size_t aligned_object_sizes[std::size(kObjectSizes)];
     std::transform(std::cbegin(kObjectSizes), std::cend(kObjectSizes),
                    std::begin(aligned_object_sizes), [](size_t size) {
                      return RoundUp(size, kAllocationGranularity);

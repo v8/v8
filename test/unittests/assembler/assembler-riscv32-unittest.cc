@@ -28,6 +28,7 @@
 #include <math.h>
 
 #include <iostream>
+#include <iterator>
 
 #include "src/base/utils/random-number-generator.h"
 #include "src/codegen/assembler-inl.h"
@@ -984,7 +985,7 @@ static const std::vector<std::pair<T, uint32_t>> fclass_test_values() {
 #endif
       std::make_pair(std::numeric_limits<T>::quiet_NaN(), kQuietNaN)};
   return std::vector<std::pair<T, uint32_t>>(&kValues[0],
-                                             &kValues[arraysize(kValues)]);
+                                             &kValues[std::size(kValues)]);
 }
 
 TEST_F(AssemblerRISCV32Test, FCLASS) {
@@ -1498,7 +1499,7 @@ static const std::vector<std::pair<F_TYPE, I_TYPE>> out_of_range_test_values() {
           std::numeric_limits<I_TYPE>::min()),
   };
   return std::vector<std::pair<F_TYPE, I_TYPE>>(&kValues[0],
-                                                &kValues[arraysize(kValues)]);
+                                                &kValues[std::size(kValues)]);
 }
 
 // Test conversion from wider to narrower types w/ out-of-range values or from

@@ -6,6 +6,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <limits>
 
 #include "include/v8-function.h"
@@ -301,40 +302,40 @@ namespace {
 class ThreadLocalStorageTest : public Thread, public ::testing::Test {
  public:
   ThreadLocalStorageTest() : Thread(Options("ThreadLocalStorageTest")) {
-    for (size_t i = 0; i < arraysize(keys_); ++i) {
+    for (size_t i = 0; i < std::size(keys_); ++i) {
       keys_[i] = Thread::CreateThreadLocalKey();
     }
   }
   ~ThreadLocalStorageTest() override {
-    for (size_t i = 0; i < arraysize(keys_); ++i) {
+    for (size_t i = 0; i < std::size(keys_); ++i) {
       Thread::DeleteThreadLocalKey(keys_[i]);
     }
   }
 
   void Run() final {
-    for (size_t i = 0; i < arraysize(keys_); i++) {
+    for (size_t i = 0; i < std::size(keys_); i++) {
       CHECK(!Thread::HasThreadLocal(keys_[i]));
     }
-    for (size_t i = 0; i < arraysize(keys_); i++) {
+    for (size_t i = 0; i < std::size(keys_); i++) {
       Thread::SetThreadLocal(keys_[i], GetValue(i));
     }
-    for (size_t i = 0; i < arraysize(keys_); i++) {
+    for (size_t i = 0; i < std::size(keys_); i++) {
       CHECK(Thread::HasThreadLocal(keys_[i]));
     }
-    for (size_t i = 0; i < arraysize(keys_); i++) {
+    for (size_t i = 0; i < std::size(keys_); i++) {
       CHECK_EQ(GetValue(i), Thread::GetThreadLocal(keys_[i]));
       CHECK_EQ(GetValue(i), Thread::GetExistingThreadLocal(keys_[i]));
     }
-    for (size_t i = 0; i < arraysize(keys_); i++) {
-      Thread::SetThreadLocal(keys_[i], GetValue(arraysize(keys_) - i - 1));
+    for (size_t i = 0; i < std::size(keys_); i++) {
+      Thread::SetThreadLocal(keys_[i], GetValue(std::size(keys_) - i - 1));
     }
-    for (size_t i = 0; i < arraysize(keys_); i++) {
+    for (size_t i = 0; i < std::size(keys_); i++) {
       CHECK(Thread::HasThreadLocal(keys_[i]));
     }
-    for (size_t i = 0; i < arraysize(keys_); i++) {
-      CHECK_EQ(GetValue(arraysize(keys_) - i - 1),
+    for (size_t i = 0; i < std::size(keys_); i++) {
+      CHECK_EQ(GetValue(std::size(keys_) - i - 1),
                Thread::GetThreadLocal(keys_[i]));
-      CHECK_EQ(GetValue(arraysize(keys_) - i - 1),
+      CHECK_EQ(GetValue(std::size(keys_) - i - 1),
                Thread::GetExistingThreadLocal(keys_[i]));
     }
   }

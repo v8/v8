@@ -5,6 +5,7 @@
 #include "src/base/iterator.h"
 
 #include <deque>
+#include <iterator>
 
 #include "test/unittests/test-utils.h"
 
@@ -28,7 +29,7 @@ TEST(IteratorTest, IteratorRangeArray) {
   }
   EXPECT_EQ(10, r1.size());
   EXPECT_FALSE(r1.empty());
-  for (size_t i = 0; i < arraysize(array); ++i) {
+  for (size_t i = 0; i < std::size(array); ++i) {
     EXPECT_EQ(r1[i], array[i]);
   }
   base::iterator_range<int*> r2(&array[0], &array[0]);

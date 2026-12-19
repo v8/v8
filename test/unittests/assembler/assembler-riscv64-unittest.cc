@@ -29,6 +29,7 @@
 
 #include <algorithm>
 #include <iostream>
+#include <iterator>
 #include <type_traits>
 
 #include "src/base/float16.h"
@@ -1706,7 +1707,7 @@ const std::vector<std::pair<double, uint16_t>> fp16_test_values() {
       std::make_pair(0.00006103515625, DoubleToFloat16(0.00006103515625)),
       std::make_pair(static_cast<double>(2051), DoubleToFloat16(2051.0))};
   return std::vector<std::pair<double, uint16_t>>(&kValues[0],
-                                                  &kValues[arraysize(kValues)]);
+                                                  &kValues[std::size(kValues)]);
 }
 
 TEST_F(AssemblerRISCV64Test, RISCV_UTEST_fcvthd) {
@@ -2723,7 +2724,7 @@ static const std::vector<std::pair<T, uint64_t>> fclass_test_values() {
       std::make_pair(std::numeric_limits<T>::signaling_NaN(), kSignalingNaN),
       std::make_pair(std::numeric_limits<T>::quiet_NaN(), kQuietNaN)};
   return std::vector<std::pair<T, uint64_t>>(&kValues[0],
-                                             &kValues[arraysize(kValues)]);
+                                             &kValues[std::size(kValues)]);
 }
 
 TEST_F(AssemblerRISCV64Test, FCLASS) {
@@ -3468,7 +3469,7 @@ static const std::vector<std::pair<F_TYPE, I_TYPE>> out_of_range_test_values() {
           std::numeric_limits<I_TYPE>::min()),
   };
   return std::vector<std::pair<F_TYPE, I_TYPE>>(&kValues[0],
-                                                &kValues[arraysize(kValues)]);
+                                                &kValues[std::size(kValues)]);
 }
 
 // Test conversion from wider to narrower types w/ out-of-range values or from

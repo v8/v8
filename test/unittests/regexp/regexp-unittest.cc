@@ -6,6 +6,7 @@
 #include <array>
 #include <atomic>
 #include <cstdlib>
+#include <iterator>
 #include <memory>
 #include <sstream>
 #include <vector>
@@ -3092,9 +3093,9 @@ const uint16_t kTwoByteSubjectString[] = {
     'a',    'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a',
     'a',    'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', '\0'};
 
-const int kSubjectStringLength = arraysize(kOneByteSubjectString) - 1;
-static_assert(arraysize(kOneByteSubjectString) ==
-              arraysize(kTwoByteSubjectString));
+const int kSubjectStringLength = std::size(kOneByteSubjectString) - 1;
+static_assert(std::size(kOneByteSubjectString) ==
+              std::size(kTwoByteSubjectString));
 
 class OneByteVectorResource : public v8::String::ExternalOneByteStringResource {
  public:

@@ -2,6 +2,8 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <iterator>
+
 #include "include/v8-function.h"
 #include "include/v8-isolate.h"
 #include "include/v8-local-handle.h"
@@ -152,14 +154,14 @@ TEST_F(UnwinderCodePagesTest, Unwind_BuiltinPCInMiddle_Success_CodePagesAPI) {
   JSEntryStubs entry_stubs = isolate->GetJSEntryStubs();
   MemoryRange code_pages[v8::Isolate::kMinCodePagesBufferSize];
   size_t pages_length =
-      isolate->CopyCodePages(arraysize(code_pages), code_pages);
-  CHECK_LE(pages_length, arraysize(code_pages));
+      isolate->CopyCodePages(std::size(code_pages), code_pages);
+  CHECK_LE(pages_length, std::size(code_pages));
   RegisterState register_state;
 
   // {stack} here mocks the stack, where the top of the stack (i.e the lowest
   // addresses) are represented by lower indices.
   uintptr_t stack[3];
-  void* stack_base = stack + arraysize(stack);
+  void* stack_base = stack + std::size(stack);
   // Index on the stack for the topmost fp (i.e the one right before the C++
   // frame).
   const int topmost_fp_index = 0;
@@ -206,11 +208,11 @@ TEST_F(UnwinderCodePagesTest, Unwind_BuiltinPCAtStart_Success_CodePagesAPI) {
   i_isolate->AddCodeRange(reinterpret_cast<Address>(code),
                           code_length * sizeof(uintptr_t));
   size_t pages_length =
-      isolate->CopyCodePages(arraysize(code_pages), code_pages);
-  CHECK_LE(pages_length, arraysize(code_pages));
+      isolate->CopyCodePages(std::size(code_pages), code_pages);
+  CHECK_LE(pages_length, std::size(code_pages));
 
   uintptr_t stack[6];
-  void* stack_base = stack + arraysize(stack);
+  void* stack_base = stack + std::size(stack);
   stack[0] = 101;
   // Return address into JS code. It doesn't matter that this is not actually in
   // JSEntry, because we only check that for the top frame.
@@ -280,7 +282,7 @@ TEST_F(UnwinderCodePagesTest,
   RegisterState register_state;
 
   uintptr_t stack[3];
-  void* stack_base = stack + arraysize(stack);
+  void* stack_base = stack + std::size(stack);
   // Index on the stack for the topmost fp (i.e the one right before the C++
   // frame).
   const int topmost_fp_index = 0;
@@ -316,8 +318,8 @@ TEST_F(UnwinderCodePagesTest,
   // Get code pages from the API now that the code obejct exists and check that
   // our code objects is on one of the pages.
   size_t pages_length =
-      isolate->CopyCodePages(arraysize(code_pages), code_pages);
-  CHECK_LE(pages_length, arraysize(code_pages));
+      isolate->CopyCodePages(std::size(code_pages), code_pages);
+  CHECK_LE(pages_length, std::size(code_pages));
   CHECK(PagesContainsAddress(pages_length, code_pages, pc));
 
   bool unwound = v8::Unwinder::TryUnwindV8Frames(
@@ -349,7 +351,7 @@ TEST_F(UnwinderCodePagesTest, Unwind_JSEntryBeforeFrame_Fail_CodePagesAPI) {
   entry_stubs.js_entry_stub.code.length_in_bytes = 10 * sizeof(uintptr_t);
 
   uintptr_t stack[10];
-  void* stack_base = stack + arraysize(stack);
+  void* stack_base = stack + std::size(stack);
   stack[0] = 101;
   stack[1] = 111;
   stack[2] = 121;
@@ -411,7 +413,7 @@ TEST_F(UnwinderCodePagesTest, Unwind_TwoJSFrames_Success_CodePagesAPI) {
   // Our fake stack has three frames - one C++ frame and two JS frames (on top).
   // The stack grows from high addresses to low addresses.
   uintptr_t stack[5 + kJSEntryFrameSpace];
-  void* stack_base = stack + arraysize(stack);
+  void* stack_base = stack + std::size(stack);
   stack[0] = 101;
   stack[1] = 111;
   stack[2] = reinterpret_cast<uintptr_t>(stack + 5);  // saved FP.
@@ -455,8 +457,8 @@ TEST_F(UnwinderCodePagesTest, Unwind_JSEntry_Fail_CodePagesAPI) {
   JSEntryStubs entry_stubs = isolate->GetJSEntryStubs();
   MemoryRange code_pages[v8::Isolate::kMinCodePagesBufferSize];
   size_t pages_length =
-      isolate->CopyCodePages(arraysize(code_pages), code_pages);
-  CHECK_LE(pages_length, arraysize(code_pages));
+      isolate->CopyCodePages(std::size(code_pages), code_pages);
+  CHECK_LE(pages_length, std::size(code_pages));
   RegisterState register_state;
 
   Tagged<Code> js_entry = *BUILTIN_CODE(i_isolate, JSEntry);
@@ -504,7 +506,7 @@ TEST_F(UnwinderCodePagesTest, Unwind_StackBounds_Basic_CodePagesAPI) {
   CHECK(!unwound);
 
   // Correct the stack base and unwinding should succeed.
-  void* correct_stack_base = stack + arraysize(stack);
+  void* correct_stack_base = stack + std::size(stack);
   unwound =
       v8::Unwinder::TryUnwindV8Frames(entry_stubs, pages_length, code_pages,
                                       &register_state, correct_stack_base);
@@ -529,7 +531,7 @@ TEST_F(UnwinderCodePagesTest, Unwind_StackBounds_WithUnwinding_CodePagesAPI) {
   // Our fake stack has two frames - one C++ frame and one JS frame (on top).
   // The stack grows from high addresses to low addresses.
   uintptr_t stack[9 + kJSEntryFrameSpace];
-  void* stack_base = stack + arraysize(stack);
+  void* stack_base = stack + std::size(stack);
   stack[0] = 101;
   stack[1] = 111;
   stack[2] = 121;
@@ -590,8 +592,8 @@ TEST_F(UnwinderCodePagesTest, PCIsInV8_ValidStateNullPC_Fail_CodePagesAPI) {
 
   MemoryRange code_pages[v8::Isolate::kMinCodePagesBufferSize];
   size_t pages_length =
-      isolate->CopyCodePages(arraysize(code_pages), code_pages);
-  CHECK_LE(pages_length, arraysize(code_pages));
+      isolate->CopyCodePages(std::size(code_pages), code_pages);
+  CHECK_LE(pages_length, std::size(code_pages));
 
   CHECK(!v8::Unwinder::PCIsInV8(pages_length, code_pages, pc));
 }
@@ -618,8 +620,8 @@ TEST_F(UnwinderCodePagesTest, PCIsInV8_InAllCodePages_CodePagesAPI) {
 
   MemoryRange code_pages[v8::Isolate::kMinCodePagesBufferSize];
   size_t pages_length =
-      isolate->CopyCodePages(arraysize(code_pages), code_pages);
-  CHECK_LE(pages_length, arraysize(code_pages));
+      isolate->CopyCodePages(std::size(code_pages), code_pages);
+  CHECK_LE(pages_length, std::size(code_pages));
 
   for (size_t i = 0; i < pages_length; i++) {
     uint8_t* range_start = const_cast<uint8_t*>(
@@ -638,8 +640,8 @@ TEST_F(UnwinderCodePagesTest, PCIsInV8_InJSEntryRange_CodePagesAPI) {
 
   MemoryRange code_pages[v8::Isolate::kMinCodePagesBufferSize];
   size_t pages_length =
-      isolate->CopyCodePages(arraysize(code_pages), code_pages);
-  CHECK_LE(pages_length, arraysize(code_pages));
+      isolate->CopyCodePages(std::size(code_pages), code_pages);
+  CHECK_LE(pages_length, std::size(code_pages));
 
   Tagged<Code> js_entry = *BUILTIN_CODE(i_isolate, JSEntry);
   uint8_t* start = reinterpret_cast<uint8_t*>(js_entry->instruction_start());
@@ -685,8 +687,8 @@ TEST_F(UnwinderCodePagesTest, PCIsInV8_LargeCodeObject_CodePagesAPI) {
 
   MemoryRange code_pages[v8::Isolate::kMinCodePagesBufferSize];
   size_t pages_length =
-      isolate->CopyCodePages(arraysize(code_pages), code_pages);
-  CHECK_LE(pages_length, arraysize(code_pages));
+      isolate->CopyCodePages(std::size(code_pages), code_pages);
+  CHECK_LE(pages_length, std::size(code_pages));
 
   void* pc = start;
   CHECK(v8::Unwinder::PCIsInV8(pages_length, code_pages, pc));
@@ -733,8 +735,8 @@ class UnwinderTestHelper {
     JSEntryStubs entry_stubs = isolate_->GetJSEntryStubs();
     MemoryRange code_pages[v8::Isolate::kMinCodePagesBufferSize];
     size_t pages_length =
-        isolate_->CopyCodePages(arraysize(code_pages), code_pages);
-    CHECK_LE(pages_length, arraysize(code_pages));
+        isolate_->CopyCodePages(std::size(code_pages), code_pages);
+    CHECK_LE(pages_length, std::size(code_pages));
 
     void* stack_base = reinterpret_cast<void*>(0xffffffffffffffffL);
     bool unwound = v8::Unwinder::TryUnwindV8Frames(

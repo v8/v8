@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <iterator>
 #include <memory>
 
 #include "src/api/api-inl.h"
@@ -389,7 +390,7 @@ class ParsingTest : public TestWithContextAndZone {
     ParserFlag* generated_flags = nullptr;
     if (flags == nullptr) {
       flags = default_flags;
-      flags_len = arraysize(default_flags);
+      flags_len = std::size(default_flags);
       if (always_true_flags != nullptr || always_false_flags != nullptr) {
         // Remove always_true/false_flags from default_flags (if present).
         CHECK((always_true_flags != nullptr) == (always_true_len > 0));
@@ -999,7 +1000,7 @@ TEST_F(ParsingTest, ScanKeywords) {
     }
     // Adding characters will make keyword matching fail.
     static const char chars_to_append[] = {'z', '0', '_'};
-    for (int j = 0; j < static_cast<int>(arraysize(chars_to_append)); ++j) {
+    for (int j = 0; j < static_cast<int>(std::size(chars_to_append)); ++j) {
       i::MemMove(buffer, keyword, length);
       buffer[length] = chars_to_append[j];
       auto stream = i::ScannerStream::ForTesting(buffer, length + 1);
@@ -1434,8 +1435,8 @@ TEST_F(ParsingTest, ScopeUsesArgumentsSuperThis) {
   isolate->stack_guard()->SetStackLimit(i::GetCurrentStackPosition() -
                                         128 * 1024);
 
-  for (unsigned j = 0; j < arraysize(surroundings); ++j) {
-    for (unsigned i = 0; i < arraysize(source_data); ++i) {
+  for (unsigned j = 0; j < std::size(surroundings); ++j) {
+    for (unsigned i = 0; i < std::size(source_data); ++i) {
       // Super property is only allowed in constructor and method.
       if (((source_data[i].expected & SUPER_PROPERTY) ||
            (source_data[i].expected == NONE)) &&
@@ -1961,7 +1962,7 @@ TEST_F(ParsingTest, ParserSync) {
   TestParserSync("0b1011", nullptr, 0);
 
   static const ParserFlag flags3[] = {kAllowNatives};
-  TestParserSync("%DebugPrint(123)", flags3, arraysize(flags3));
+  TestParserSync("%DebugPrint(123)", flags3, std::size(flags3));
 }
 
 TEST_F(ParsingTest, StrictOctal) {
@@ -3523,10 +3524,10 @@ TEST_F(ParsingTest, InnerAssignment) {
   int prefix_len = Utf8LengthHelper(prefix);
   int midfix_len = Utf8LengthHelper(midfix);
   int suffix_len = Utf8LengthHelper(suffix);
-  for (unsigned i = 0; i < arraysize(outers); ++i) {
+  for (unsigned i = 0; i < std::size(outers); ++i) {
     const char* outer = outers[i].source;
     int outer_len = Utf8LengthHelper(outer);
-    for (unsigned j = 0; j < arraysize(inners); ++j) {
+    for (unsigned j = 0; j < std::size(inners); ++j) {
       for (unsigned lazy = 0; lazy < 2; ++lazy) {
         if (outers[i].strict && inners[j].with) continue;
         const char* inner = inners[j].source;
@@ -3716,7 +3717,7 @@ TEST_F(ParsingTest, MaybeAssignedParameters) {
 
   const char* suffix = "; f";
 
-  for (unsigned i = 0; i < arraysize(tests); ++i) {
+  for (unsigned i = 0; i < std::size(tests); ++i) {
     bool assigned = tests[i].arg_assigned;
     const char* source = tests[i].source;
     for (unsigned allow_lazy = 0; allow_lazy < 2; ++allow_lazy) {
@@ -4233,7 +4234,7 @@ TEST_F(ParsingTest, MaybeAssignedInsideLoop) {
       {true, "do { function foo() {return j} } while (j)", top},
   };
 
-  for (unsigned i = 0; i < arraysize(module_and_script_tests); ++i) {
+  for (unsigned i = 0; i < std::size(module_and_script_tests); ++i) {
     Input input = module_and_script_tests[i];
     for (unsigned module = 0; module <= 1; ++module) {
       for (unsigned allow_lazy_parsing = 0; allow_lazy_parsing <= 1;
@@ -4244,7 +4245,7 @@ TEST_F(ParsingTest, MaybeAssignedInsideLoop) {
     }
   }
 
-  for (unsigned i = 0; i < arraysize(script_only_tests); ++i) {
+  for (unsigned i = 0; i < std::size(script_only_tests); ++i) {
     Input input = script_only_tests[i];
     for (unsigned allow_lazy_parsing = 0; allow_lazy_parsing <= 1;
          ++allow_lazy_parsing) {
@@ -4292,8 +4293,8 @@ TEST_F(ParsingTest, MaybeAssignedTopLevel) {
       "{ async function foo() {}; }; ",
   };
 
-  for (unsigned i = 0; i < arraysize(prefixes); ++i) {
-    for (unsigned j = 0; j < arraysize(module_and_script_tests); ++j) {
+  for (unsigned i = 0; i < std::size(prefixes); ++i) {
+    for (unsigned j = 0; j < std::size(module_and_script_tests); ++j) {
       std::string source(prefixes[i]);
       source += module_and_script_tests[j];
       std::vector<unsigned> top;
@@ -4307,8 +4308,8 @@ TEST_F(ParsingTest, MaybeAssignedTopLevel) {
     }
   }
 
-  for (unsigned i = 0; i < arraysize(prefixes); ++i) {
-    for (unsigned j = 0; j < arraysize(script_only_tests); ++j) {
+  for (unsigned i = 0; i < std::size(prefixes); ++i) {
+    for (unsigned j = 0; j < std::size(script_only_tests); ++j) {
       std::string source(prefixes[i]);
       source += script_only_tests[j];
       std::vector<unsigned> top;
@@ -4546,7 +4547,7 @@ TEST_F(ParsingTest, ErrorsArrowFunctions) {
   // The test is quite slow, so run it with a reduced set of flags.
   static const ParserFlag flags[] = {kAllowLazy};
   RunParserSyncTest(context_data, statement_data, kError, flags,
-                    arraysize(flags));
+                    std::size(flags));
 
   // In a context where a concise arrow body is parsed with [~In] variant,
   // ensure that an error is reported in both full parser and preparser.
@@ -4554,7 +4555,7 @@ TEST_F(ParsingTest, ErrorsArrowFunctions) {
                                         {nullptr, nullptr}};
   const char* loop_expr_data[] = {"f => 'key' in {}", nullptr};
   RunParserSyncTest(loop_context_data, loop_expr_data, kError, flags,
-                    arraysize(flags));
+                    std::size(flags));
 }
 
 TEST_F(ParsingTest, NoErrorsArrowFunctions) {
@@ -4642,7 +4643,7 @@ TEST_F(ParsingTest, NoErrorsArrowFunctions) {
                                         {nullptr, nullptr}};
   const char* loop_expr_data[] = {"f => ('key' in {})", nullptr};
   RunParserSyncTest(loop_context_data, loop_expr_data, kSuccess, flags,
-                    arraysize(flags));
+                    std::size(flags));
 }
 
 TEST_F(ParsingTest, ArrowFunctionsSloppyParameterNames) {
@@ -5023,7 +5024,7 @@ TEST_F(ParsingTest, BasicImportAttributesParsing) {
   isolate->stack_guard()->SetStackLimit(i::GetCurrentStackPosition() -
                                         128 * 1024);
 
-  for (unsigned i = 0; i < arraysize(kSources); ++i) {
+  for (unsigned i = 0; i < std::size(kSources); ++i) {
     i::DirectHandle<i::String> source =
         factory->NewStringFromAsciiChecked(kSources[i]);
 
@@ -5087,7 +5088,7 @@ TEST_F(ParsingTest, ImportAttributesParsingErrors) {
   isolate->stack_guard()->SetStackLimit(i::GetCurrentStackPosition() -
                                         128 * 1024);
 
-  for (unsigned i = 0; i < arraysize(kErrorSources); ++i) {
+  for (unsigned i = 0; i < std::size(kErrorSources); ++i) {
     i::DirectHandle<i::String> source =
         factory->NewStringFromAsciiChecked(kErrorSources[i]);
 
@@ -8235,7 +8236,7 @@ TEST_F(ParsingTest, BasicImportExportParsing) {
   isolate->stack_guard()->SetStackLimit(i::GetCurrentStackPosition() -
                                         128 * 1024);
 
-  for (unsigned i = 0; i < arraysize(kSources); ++i) {
+  for (unsigned i = 0; i < std::size(kSources); ++i) {
     i::DirectHandle<i::String> source =
         factory->NewStringFromAsciiChecked(kSources[i]);
 
@@ -8287,7 +8288,7 @@ TEST_F(ParsingTest, NamespaceExportParsing) {
   isolate->stack_guard()->SetStackLimit(i::GetCurrentStackPosition() -
                                         128 * 1024);
 
-  for (unsigned i = 0; i < arraysize(kSources); ++i) {
+  for (unsigned i = 0; i < std::size(kSources); ++i) {
     i::DirectHandle<i::String> source =
         factory->NewStringFromAsciiChecked(kSources[i]);
     i::Handle<i::Script> script = factory->NewScript(source);
@@ -8381,7 +8382,7 @@ TEST_F(ParsingTest, ImportExportParsingErrors) {
   isolate->stack_guard()->SetStackLimit(i::GetCurrentStackPosition() -
                                         128 * 1024);
 
-  for (unsigned i = 0; i < arraysize(kErrorSources); ++i) {
+  for (unsigned i = 0; i < std::size(kErrorSources); ++i) {
     i::DirectHandle<i::String> source =
         factory->NewStringFromAsciiChecked(kErrorSources[i]);
 
@@ -8418,7 +8419,7 @@ TEST_F(ParsingTest, ModuleTopLevelFunctionDecl) {
   isolate->stack_guard()->SetStackLimit(i::GetCurrentStackPosition() -
                                         128 * 1024);
 
-  for (unsigned i = 0; i < arraysize(kErrorSources); ++i) {
+  for (unsigned i = 0; i < std::size(kErrorSources); ++i) {
     i::DirectHandle<i::String> source =
         factory->NewStringFromAsciiChecked(kErrorSources[i]);
 
@@ -9951,7 +9952,7 @@ TEST_F(ParsingTest, ObjectRestNegativeTestSlow) {
   // The test is quite slow, so run it with a reduced set of flags.
   static const ParserFlag flags[] = {kAllowLazy};
   RunParserSyncTest(context_data, statement_data, kError, nullptr, 0, flags,
-                    arraysize(flags));
+                    std::size(flags));
 }
 
 TEST_F(ParsingTest, DestructuringAssignmentPositiveTests) {
@@ -12467,12 +12468,12 @@ TEST_F(ParsingTest, NoPessimisticContextAllocation) {
        false},
   };
 
-  for (unsigned inner_ix = 0; inner_ix < arraysize(inner_functions);
+  for (unsigned inner_ix = 0; inner_ix < std::size(inner_functions);
        ++inner_ix) {
     const char* inner_function = inner_functions[inner_ix];
     int inner_function_len = Utf8LengthHelper(inner_function) - 4;
 
-    for (unsigned i = 0; i < arraysize(inners); ++i) {
+    for (unsigned i = 0; i < std::size(inners); ++i) {
       int params_len = Utf8LengthHelper(inners[i].params);
       int source_len = Utf8LengthHelper(inners[i].source);
       int len = prefix_len + inner_function_len + params_len + source_len +
@@ -12668,7 +12669,7 @@ TEST_F(ParsingTest, ForAwaitOf) {
   //              (https://bugs.chromium.org/p/v8/issues/detail?id=2728)
   // RunParserSyncTest(context_data2, var_data, kError, nullptr, 0,
   // always_flags,
-  //                   arraysize(always_flags));
+  //                   std::size(always_flags));
 
   RunParserSyncTest(context_data, lexical_data, kSuccess);
   RunParserSyncTest(context_data2, lexical_data, kSuccess);

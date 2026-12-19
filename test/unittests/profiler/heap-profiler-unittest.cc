@@ -33,6 +33,7 @@
 
 #include <algorithm>
 #include <array>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <sstream>
@@ -3311,7 +3312,7 @@ TEST_F(HeapProfilerTest, CheckCodeNames) {
       "::system / Code / KeyedLoadIC_PolymorphicName (builtin)",
   };
   const v8::HeapGraphNode* node = GetNodeByPath(
-      env.isolate(), snapshot, builtin_path1, arraysize(builtin_path1));
+      env.isolate(), snapshot, builtin_path1, std::size(builtin_path1));
   CHECK(node);
 
   const char* builtin_path2[] = {
@@ -3320,7 +3321,7 @@ TEST_F(HeapProfilerTest, CheckCodeNames) {
       "::system / Code / CompileLazy (builtin)",
   };
   node = GetNodeByPath(env.isolate(), snapshot, builtin_path2,
-                       arraysize(builtin_path2));
+                       std::size(builtin_path2));
   CHECK(node);
   v8::String::Utf8Value node_name(env.isolate(), node->GetName());
   CHECK_EQ(0, strcmp("system / Code / CompileLazy (builtin)", *node_name));
@@ -5236,7 +5237,7 @@ TEST_F(HeapProfilerTest, HeapSnapshotWithWasmInstance) {
   v8::Local<v8::Value> module_args[] = {buf};
   v8::Local<v8::Value> module_object =
       module_class
-          ->CallAsConstructor(context, arraysize(module_args), module_args)
+          ->CallAsConstructor(context, std::size(module_args), module_args)
           .ToLocalChecked();
   auto set_property = [context, isolate](v8::Local<v8::Object> obj,
                                          const char* property_name,
@@ -5253,7 +5254,7 @@ TEST_F(HeapProfilerTest, HeapSnapshotWithWasmInstance) {
   v8::Local<v8::Value> instance_args[] = {module_object};
   v8::Local<v8::Value> instance_object =
       instance_class
-          ->CallAsConstructor(context, arraysize(instance_args), instance_args)
+          ->CallAsConstructor(context, std::size(instance_args), instance_args)
           .ToLocalChecked();
   // Store the instance object as global "instance".
   set_property(context->Global(), "instance", instance_object);

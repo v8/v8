@@ -30,6 +30,7 @@
 #include <stdlib.h>
 
 #include <array>
+#include <iterator>
 
 #include "include/v8-extension.h"
 #include "include/v8-function.h"
@@ -3159,7 +3160,7 @@ TEST_F(DebugTest, DebugBreak) {
 
   // Call all functions with different argument count.
   break_point_hit_count = 0;
-  for (unsigned int i = 0; i < arraysize(argv); i++) {
+  for (unsigned int i = 0; i < std::size(argv); i++) {
     f0->Call(context, env->Global(), i, argv).ToLocalChecked();
     f1->Call(context, env->Global(), i, argv).ToLocalChecked();
     f2->Call(context, env->Global(), i, argv).ToLocalChecked();
@@ -3167,7 +3168,7 @@ TEST_F(DebugTest, DebugBreak) {
   }
 
   // One break for each function called.
-  CHECK_EQ(4 * arraysize(argv), break_point_hit_count);
+  CHECK_EQ(4 * std::size(argv), break_point_hit_count);
 
   // Get rid of the debug event listener.
   v8::debug::SetDebugDelegate(env.isolate(), nullptr);

@@ -35,6 +35,7 @@
 #include <stdlib.h>
 
 #include <cmath>
+#include <iterator>
 #include <memory>
 #include <string>
 
@@ -1288,7 +1289,7 @@ TEST_F(StringsTest, CachedHashOverflow) {
   };
 
   v8::Local<v8::Context> context = v8_context();
-  for (size_t i = 0; i < arraysize(lines); i++) {
+  for (size_t i = 0; i < std::size(lines); i++) {
     const char* line = lines[i];
     printf("%s\n", line);
     v8::Local<v8::Value> result =
@@ -1887,7 +1888,7 @@ TEST_F(StringsTest, HashArrayIndexStrings) {
       {"9007199254740992", false, 0, false, 0},
       {"18446744073709551615", false, 0, false, 0},
       {"18446744073709551616", false, 0, false, 0}};
-  for (int i = 0, n = arraysize(tests); i < n; i++) {
+  for (int i = 0, n = std::size(tests); i < n; i++) {
     TestString(isolate, tests[i]);
   }
 }

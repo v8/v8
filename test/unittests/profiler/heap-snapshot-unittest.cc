@@ -4,6 +4,8 @@
 
 #include <json/json.h>
 
+#include <iterator>
+
 #include "src/objects/hash-table-inl.h"
 #include "src/objects/js-collection-inl.h"
 #include "src/objects/script-inl.h"
@@ -387,7 +389,7 @@ TEST_F(HeapSnapshotTest, StringProperties) {
   Handle<String> two_byte_str =
       factory
           ->NewStringFromTwoByte(base::Vector<const base::uc16>(
-              two_byte_chars, arraysize(two_byte_chars)))
+              two_byte_chars, std::size(two_byte_chars)))
           .ToHandleChecked();
 
   std::vector<uint8_t> long_chars(600, 'a');

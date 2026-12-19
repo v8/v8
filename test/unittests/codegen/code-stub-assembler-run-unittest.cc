@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 #include <cmath>
+#include <iterator>
 #include <optional>
 #include <type_traits>
 
@@ -137,7 +138,7 @@ TEST_F(CodeStubAssemblerRunTest, StoreRawArgument) {
       0xcafebaad'deadd00du,
   };
   // clang-format on
-  static_assert(arraysize(inputs) == kRawArgumentsCount);
+  static_assert(std::size(inputs) == kRawArgumentsCount);
 
   enum Mode {
     kClear,
@@ -155,8 +156,8 @@ TEST_F(CodeStubAssemblerRunTest, StoreRawArgument) {
 
     Label* labels[] = {&if_clear, &if_float64, &if_intptr, &if_int32};
     int32_t modes[] = {kClear, kInputAsFloat64, kInputAsIntPtr, kInputAsInt32};
-    static_assert(kModesCount == arraysize(modes));
-    static_assert(kModesCount == arraysize(labels));
+    static_assert(kModesCount == std::size(modes));
+    static_assert(kModesCount == std::size(labels));
 
     m.Switch(mode, &unreachable, modes, labels, kModesCount);
 
@@ -277,7 +278,7 @@ TEST_F(CodeStubAssemblerRunTest, NumberToString) {
   };
   // clang-format on
 
-  const int test_count = arraysize(inputs);
+  const int test_count = std::size(inputs);
   for (int i = 0; i < test_count; i++) {
     uint32_t smi_cache_length_before_addition =
         factory->smi_string_cache()->capacity();
@@ -429,9 +430,9 @@ TEST_F(CodeStubAssemblerRunTest, ToUint32) {
   };
   // clang-format on
 
-  static_assert(arraysize(inputs) == arraysize(expectations));
+  static_assert(std::size(inputs) == std::size(expectations));
 
-  const int test_count = arraysize(inputs);
+  const int test_count = std::size(inputs);
   for (int i = 0; i < test_count; i++) {
     Handle<Object> input_obj = factory->NewNumber(inputs[i]);
     Handle<HeapNumber> input_num;
@@ -592,7 +593,7 @@ TEST_F(CodeStubAssemblerRunTest, ConvertAndClampRelativeIndex) {
   };
 
   Factory* factory = isolate->factory();
-  for (size_t i = 0; i < arraysize(test_cases); i++) {
+  for (size_t i = 0; i < std::size(test_cases); i++) {
     if (test_cases[i].length > kMaxUIntPtr) {
       // Test cases where length does not fit into uintptr are not valid, so
       // skip them instead of ifdef'ing the test cases above.
@@ -1066,7 +1067,7 @@ void TestNameDictionaryLookup(Isolate* isolate) {
       factory->NewPrivateSymbol(),
   };
 
-  for (size_t i = 0; i < arraysize(keys); i++) {
+  for (size_t i = 0; i < std::size(keys); i++) {
     PropertyAttributes attributes = keys[i]->IsAnyPrivate() ? DONT_ENUM : NONE;
     PropertyDetails fake_details(PropertyKind::kData, attributes,
                                  PropertyCellType::kNoCell);
@@ -1077,7 +1078,7 @@ void TestNameDictionaryLookup(Isolate* isolate) {
             .ToHandleChecked();
   }
 
-  for (size_t i = 0; i < arraysize(keys); i++) {
+  for (size_t i = 0; i < std::size(keys); i++) {
     InternalIndex entry = dictionary->FindEntry(isolate, keys[i]);
     int name_index =
         Dictionary::EntryToIndex(entry) + Dictionary::kEntryKeyIndex;
@@ -1099,7 +1100,7 @@ void TestNameDictionaryLookup(Isolate* isolate) {
       factory->NewPrivateSymbol(),
   };
 
-  for (size_t i = 0; i < arraysize(non_existing_keys); i++) {
+  for (size_t i = 0; i < std::size(non_existing_keys); i++) {
     InternalIndex entry = dictionary->FindEntry(isolate, non_existing_keys[i]);
     CHECK(entry.is_not_found());
 
@@ -1456,7 +1457,7 @@ TEST_F(CodeStubAssemblerRunTest, TryHasOwnProperty) {
     int inobject_properties = 0;
     DirectHandle<Map> map = Map::Create(isolate, inobject_properties);
     Handle<JSObject> object = factory->NewJSObjectFromMap(map);
-    AddProperties(object, names, arraysize(names));
+    AddProperties(object, names, std::size(names));
     CHECK_EQ(JS_OBJECT_TYPE, object->map()->instance_type());
     CHECK_EQ(inobject_properties, object->map()->GetInObjectProperties());
     CHECK(!object->map()->is_dictionary_map());
@@ -1465,10 +1466,10 @@ TEST_F(CodeStubAssemblerRunTest, TryHasOwnProperty) {
 
   {
     // Fast object, all inobject properties.
-    int inobject_properties = arraysize(names) * 2;
+    int inobject_properties = std::size(names) * 2;
     DirectHandle<Map> map = Map::Create(isolate, inobject_properties);
     Handle<JSObject> object = factory->NewJSObjectFromMap(map);
-    AddProperties(object, names, arraysize(names));
+    AddProperties(object, names, std::size(names));
     CHECK_EQ(JS_OBJECT_TYPE, object->map()->instance_type());
     CHECK_EQ(inobject_properties, object->map()->GetInObjectProperties());
     CHECK(!object->map()->is_dictionary_map());
@@ -1477,10 +1478,10 @@ TEST_F(CodeStubAssemblerRunTest, TryHasOwnProperty) {
 
   {
     // Fast object, half inobject properties.
-    int inobject_properties = arraysize(names) / 2;
+    int inobject_properties = std::size(names) / 2;
     DirectHandle<Map> map = Map::Create(isolate, inobject_properties);
     Handle<JSObject> object = factory->NewJSObjectFromMap(map);
-    AddProperties(object, names, arraysize(names));
+    AddProperties(object, names, std::size(names));
     CHECK_EQ(JS_OBJECT_TYPE, object->map()->instance_type());
     CHECK_EQ(inobject_properties, object->map()->GetInObjectProperties());
     CHECK(!object->map()->is_dictionary_map());
@@ -1492,7 +1493,7 @@ TEST_F(CodeStubAssemblerRunTest, TryHasOwnProperty) {
     DirectHandle<JSFunction> function =
         factory->NewFunctionForTesting(factory->empty_string());
     Handle<JSObject> object = factory->NewJSObject(function);
-    AddProperties(object, names, arraysize(names));
+    AddProperties(object, names, std::size(names));
     JSObject::NormalizeProperties(isolate, object, CLEAR_INOBJECT_PROPERTIES, 0,
                                   "test");
 
@@ -1520,7 +1521,7 @@ TEST_F(CodeStubAssemblerRunTest, TryHasOwnProperty) {
     function->initial_map()->set_is_dictionary_map(true);
     function->initial_map()->set_may_have_interesting_properties(true);
     Handle<JSObject> object = factory->NewJSGlobalObject(function);
-    AddProperties(object, names, arraysize(names));
+    AddProperties(object, names, std::size(names));
 
     JSObject::AddProperty(isolate, object, deleted_property_name, object, NONE);
     CHECK(JSObject::DeleteProperty(isolate, object, deleted_property_name,
@@ -1534,7 +1535,7 @@ TEST_F(CodeStubAssemblerRunTest, TryHasOwnProperty) {
 
   {
     for (Handle<JSObject> object : objects) {
-      for (size_t name_index = 0; name_index < arraysize(names); name_index++) {
+      for (size_t name_index = 0; name_index < std::size(names); name_index++) {
         Handle<Name> name = names[name_index];
         CHECK(JSReceiver::HasProperty(isolate, object, name).FromJust());
         ft.CheckTrue(object, name, expect_found);
@@ -1553,7 +1554,7 @@ TEST_F(CodeStubAssemblerRunTest, TryHasOwnProperty) {
         deleted_property_name,
     };
     for (Handle<JSObject> object : objects) {
-      for (size_t key_index = 0; key_index < arraysize(non_existing_names);
+      for (size_t key_index = 0; key_index < std::size(non_existing_names);
            key_index++) {
         Handle<Name> name = non_existing_names[key_index];
         CHECK(!JSReceiver::HasProperty(isolate, object, name).FromJust());
@@ -1653,7 +1654,7 @@ TEST_F(CodeStubAssemblerRunTest, TryGetOwnProperty) {
           factory->NewFunctionForTesting(factory->empty_string())),
       factory->NewPrivateSymbol(),
   };
-  static_assert(arraysize(values) < arraysize(names));
+  static_assert(std::size(values) < std::size(names));
 
   base::RandomNumberGenerator rand_gen(v8_flags.random_seed);
 
@@ -1664,7 +1665,7 @@ TEST_F(CodeStubAssemblerRunTest, TryGetOwnProperty) {
     int inobject_properties = 0;
     DirectHandle<Map> map = Map::Create(isolate, inobject_properties);
     Handle<JSObject> object = factory->NewJSObjectFromMap(map);
-    AddProperties(object, names, arraysize(names), values, arraysize(values),
+    AddProperties(object, names, std::size(names), values, std::size(values),
                   rand_gen.NextInt());
     CHECK_EQ(JS_OBJECT_TYPE, object->map()->instance_type());
     CHECK_EQ(inobject_properties, object->map()->GetInObjectProperties());
@@ -1674,10 +1675,10 @@ TEST_F(CodeStubAssemblerRunTest, TryGetOwnProperty) {
 
   {
     // Fast object, all inobject properties.
-    int inobject_properties = arraysize(names) * 2;
+    int inobject_properties = std::size(names) * 2;
     DirectHandle<Map> map = Map::Create(isolate, inobject_properties);
     Handle<JSObject> object = factory->NewJSObjectFromMap(map);
-    AddProperties(object, names, arraysize(names), values, arraysize(values),
+    AddProperties(object, names, std::size(names), values, std::size(values),
                   rand_gen.NextInt());
     CHECK_EQ(JS_OBJECT_TYPE, object->map()->instance_type());
     CHECK_EQ(inobject_properties, object->map()->GetInObjectProperties());
@@ -1687,10 +1688,10 @@ TEST_F(CodeStubAssemblerRunTest, TryGetOwnProperty) {
 
   {
     // Fast object, half inobject properties.
-    int inobject_properties = arraysize(names) / 2;
+    int inobject_properties = std::size(names) / 2;
     DirectHandle<Map> map = Map::Create(isolate, inobject_properties);
     Handle<JSObject> object = factory->NewJSObjectFromMap(map);
-    AddProperties(object, names, arraysize(names), values, arraysize(values),
+    AddProperties(object, names, std::size(names), values, std::size(values),
                   rand_gen.NextInt());
     CHECK_EQ(JS_OBJECT_TYPE, object->map()->instance_type());
     CHECK_EQ(inobject_properties, object->map()->GetInObjectProperties());
@@ -1703,7 +1704,7 @@ TEST_F(CodeStubAssemblerRunTest, TryGetOwnProperty) {
     DirectHandle<JSFunction> function =
         factory->NewFunctionForTesting(factory->empty_string());
     Handle<JSObject> object = factory->NewJSObject(function);
-    AddProperties(object, names, arraysize(names), values, arraysize(values),
+    AddProperties(object, names, std::size(names), values, std::size(values),
                   rand_gen.NextInt());
     JSObject::NormalizeProperties(isolate, object, CLEAR_INOBJECT_PROPERTIES, 0,
                                   "test");
@@ -1721,7 +1722,7 @@ TEST_F(CodeStubAssemblerRunTest, TryGetOwnProperty) {
   {
     // Global object.
     Handle<JSGlobalObject> object = isolate->global_object();
-    AddProperties(object, names, arraysize(names), values, arraysize(values),
+    AddProperties(object, names, std::size(names), values, std::size(values),
                   rand_gen.NextInt());
 
     JSObject::AddProperty(isolate, object, deleted_property_name, object, NONE);
@@ -1738,7 +1739,7 @@ TEST_F(CodeStubAssemblerRunTest, TryGetOwnProperty) {
 
   {
     for (Handle<JSObject> object : objects) {
-      for (size_t name_index = 0; name_index < arraysize(names); name_index++) {
+      for (size_t name_index = 0; name_index < std::size(names); name_index++) {
         Handle<Name> name = names[name_index];
         DirectHandle<Object> expected_value =
             JSReceiver::GetProperty(isolate, object, name).ToHandleChecked();
@@ -1759,7 +1760,7 @@ TEST_F(CodeStubAssemblerRunTest, TryGetOwnProperty) {
         deleted_property_name,
     };
     for (Handle<JSObject> object : objects) {
-      for (size_t key_index = 0; key_index < arraysize(non_existing_names);
+      for (size_t key_index = 0; key_index < std::size(non_existing_names);
            key_index++) {
         Handle<Name> name = non_existing_names[key_index];
         DirectHandle<Object> expected_value =
@@ -2064,7 +2065,7 @@ TEST_F(CodeStubAssemblerRunTest, AllocateJSObjectFromMap) {
     Handle<FixedArray> empty_fixed_array = factory->empty_fixed_array();
     DirectHandle<PropertyArray> empty_property_array =
         factory->empty_property_array();
-    for (size_t i = 0; i < arraysize(maps); i++) {
+    for (size_t i = 0; i < std::size(maps); i++) {
       Handle<Map> map = maps[i];
       DirectHandle<JSObject> result = Cast<JSObject>(
           ft.Call(map, empty_fixed_array, empty_fixed_array).ToHandleChecked());
@@ -3658,7 +3659,7 @@ TEST_F(CodeStubAssemblerRunTest, IsNumberArrayIndex) {
                       kMaxInt + 1.0,
                       kMaxInt + 10.0};
 
-  for (size_t i = 0; i < arraysize(indices); i++) {
+  for (size_t i = 0; i < std::size(indices); i++) {
     Handle<Object> index = isolate->factory()->NewNumber(indices[i]);
     uint32_t array_index;
     CHECK_EQ(Object::ToArrayIndex(*index, &array_index),
@@ -4197,7 +4198,7 @@ TEST_F(CodeStubAssemblerRunTest, WasmInt32ToHeapNumber) {
   // build a function with the arguments baked in, then generate a no-argument
   // function to call.
   const int kNumParams = 1;
-  for (size_t i = 0; i < arraysize(test_values); ++i) {
+  for (size_t i = 0; i < std::size(test_values); ++i) {
     int32_t test_value = test_values[i];
     CodeAssemblerTester asm_tester(isolate, JSParameterCount(kNumParams));
     CodeStubAssembler m(asm_tester.state());
@@ -4255,7 +4256,7 @@ TEST_F(CodeStubAssemblerRunTest, WasmTaggedNonSmiToInt32) {
 
   FunctionTester ft(isolate, asm_tester.GenerateCode(), kNumParams);
 
-  for (size_t i = 0; i < arraysize(test_values); ++i) {
+  for (size_t i = 0; i < std::size(test_values); ++i) {
     Handle<Object> test_value = test_values[i];
     ft.Call(test_value);
     int32_t expected = NumberToInt32(test_value);
@@ -4283,7 +4284,7 @@ TEST_F(CodeStubAssemblerRunTest, WasmFloat32ToNumber) {
   // build a function with the arguments baked in, then generate a no-argument
   // function to call.
   const int kNumParams = 1;
-  for (size_t i = 0; i < arraysize(test_values); ++i) {
+  for (size_t i = 0; i < std::size(test_values); ++i) {
     double test_value = test_values[i];
     CodeAssemblerTester asm_tester(isolate, JSParameterCount(kNumParams));
     CodeStubAssembler m(asm_tester.state());
@@ -4323,7 +4324,7 @@ TEST_F(CodeStubAssemblerRunTest, WasmFloat64ToNumber) {
   // build a function with the arguments baked in, then generate a no-argument
   // function to call.
   const int kNumParams = 1;
-  for (size_t i = 0; i < arraysize(test_values); ++i) {
+  for (size_t i = 0; i < std::size(test_values); ++i) {
     double test_value = test_values[i];
     CodeAssemblerTester asm_tester(isolate, JSParameterCount(kNumParams));
     CodeStubAssembler m(asm_tester.state());
@@ -4391,7 +4392,7 @@ TEST_F(CodeStubAssemblerRunTest, WasmTaggedToFloat64) {
 
   FunctionTester ft(isolate, asm_tester.GenerateCode(), kNumParams);
 
-  for (size_t i = 0; i < arraysize(test_values); ++i) {
+  for (size_t i = 0; i < std::size(test_values); ++i) {
     Handle<Object> test_value = test_values[i];
     ft.Call(test_value);
     double expected = NumberToFloat64(test_value);

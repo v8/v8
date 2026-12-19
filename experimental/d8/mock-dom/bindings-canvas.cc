@@ -11,6 +11,7 @@
 
 #include <cmath>
 #include <cstdlib>
+#include <iterator>
 
 #include "experimental/d8/mock-dom/bindings.h"
 #include "experimental/d8/mock-dom/isolate-data.h"
@@ -179,7 +180,7 @@ void InstallStateBindings(Isolate* isolate) {
                  StyleSetter<true>);
   DefineAccessor(isolate, kContext, "strokeStyle", StyleGetter<false>,
                  StyleSetter<false>);
-  for (size_t i = 0; i < arraysize(kStringStates); ++i) {
+  for (size_t i = 0; i < std::size(kStringStates); ++i) {
     DefineAccessor(
         isolate, kContext, kStringStates[i].name,
         [](const CallbackInfo& info) {
@@ -195,7 +196,7 @@ void InstallStateBindings(Isolate* isolate) {
         },
         Integer::New(isolate, static_cast<int>(i)));
   }
-  for (size_t i = 0; i < arraysize(kNumberStates); ++i) {
+  for (size_t i = 0; i < std::size(kNumberStates); ++i) {
     DefineAccessor(
         isolate, kContext, kNumberStates[i].name,
         [](const CallbackInfo& info) {
@@ -482,7 +483,7 @@ void InstallDrawingBindings(Isolate* isolate) {
       {"emHeightAscent", [](TextMetrics* m) { return m->font_size * 0.8; }},
       {"emHeightDescent", [](TextMetrics* m) { return m->font_size * 0.2; }},
   };
-  for (size_t i = 0; i < arraysize(kMetrics); ++i) {
+  for (size_t i = 0; i < std::size(kMetrics); ++i) {
     DefineAccessor(
         isolate, Interface::kTextMetrics, kMetrics[i].name,
         [](const CallbackInfo& info) {

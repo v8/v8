@@ -4,6 +4,8 @@
 
 #include "src/parsing/preparser.h"
 
+#include <iterator>
+
 #include "src/api/api-inl.h"
 #include "src/ast/ast.h"
 #include "src/base/strings.h"
@@ -741,9 +743,9 @@ TEST_F(PreParserTest, PreParserScopeAnalysis) {
       {"function t() { return class { #x = 1 }; } new t();"},
   };
 
-  for (unsigned i = 0; i < arraysize(outers); ++i) {
+  for (unsigned i = 0; i < std::size(outers); ++i) {
     struct Outer outer = outers[i];
-    for (unsigned j = 0; j < arraysize(inners); ++j) {
+    for (unsigned j = 0; j < std::size(inners); ++j) {
       struct Inner inner = inners[j];
       if (outer.strict_outer && (inner.skip & SKIP_STRICT_OUTER)) continue;
       if (outer.strict_test_function && (inner.skip & SKIP_STRICT_FUNCTION)) {

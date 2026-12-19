@@ -30,6 +30,7 @@
 #include "src/profiler/cpu-profiler.h"
 
 #include <array>
+#include <iterator>
 #include <limits>
 #include <memory>
 
@@ -832,12 +833,12 @@ TEST_F(CpuProfilerTest, CollectCpuProfile) {
   const v8::CpuProfileNode* foo_node = GetChild(env.local(), start_node, "foo");
 
   const char* bar_branch[] = {"bar", "delay", "loop"};
-  CheckSimpleBranch(env.local(), foo_node, bar_branch, arraysize(bar_branch));
+  CheckSimpleBranch(env.local(), foo_node, bar_branch, std::size(bar_branch));
   const char* baz_branch[] = {"baz", "delay", "loop"};
-  CheckSimpleBranch(env.local(), foo_node, baz_branch, arraysize(baz_branch));
+  CheckSimpleBranch(env.local(), foo_node, baz_branch, std::size(baz_branch));
   const char* delay_branch[] = {"delay", "loop"};
   CheckSimpleBranch(env.local(), foo_node, delay_branch,
-                    arraysize(delay_branch));
+                    std::size(delay_branch));
 
   profile->Delete();
 }
@@ -860,13 +861,13 @@ TEST_F(CpuProfilerTest, CollectCpuProfileCallerLineNumbers) {
   const v8::CpuProfileNode* foo_node = GetChild(start_node, {"foo", 20});
 
   NameLinePair bar_branch[] = {{"bar", 15}, {"delay", 11}, {"loop", 10}};
-  CheckBranch(foo_node, bar_branch, arraysize(bar_branch));
+  CheckBranch(foo_node, bar_branch, std::size(bar_branch));
   NameLinePair baz_branch[] = {{"baz", 17}, {"delay", 12}, {"loop", 10}};
-  CheckBranch(foo_node, baz_branch, arraysize(baz_branch));
+  CheckBranch(foo_node, baz_branch, std::size(baz_branch));
   NameLinePair delay_at22_branch[] = {{"delay", 16}, {"loop", 10}};
-  CheckBranch(foo_node, delay_at22_branch, arraysize(delay_at22_branch));
+  CheckBranch(foo_node, delay_at22_branch, std::size(delay_at22_branch));
   NameLinePair delay_at24_branch[] = {{"delay", 14}, {"loop", 10}};
-  CheckBranch(foo_node, delay_at24_branch, arraysize(delay_at24_branch));
+  CheckBranch(foo_node, delay_at24_branch, std::size(delay_at24_branch));
 
   profile->Delete();
 }
@@ -911,8 +912,8 @@ TEST_F(CpuProfilerTest, HotDeoptNoFrameEntry) {
   v8::Local<v8::Value> args[] = {
       v8::Integer::New(env.isolate(), profiling_interval_ms)};
   ProfilerHelper helper(env.local());
-  v8::CpuProfile* profile = helper.Run(function, args, arraysize(args), 1000);
-  function->Call(env.local(), env->Global(), arraysize(args), args)
+  v8::CpuProfile* profile = helper.Run(function, args, std::size(args), 1000);
+  function->Call(env.local(), env->Global(), std::size(args), args)
       .ToLocalChecked();
 
   const v8::CpuProfileNode* root = profile->GetTopDownRoot();
@@ -1004,7 +1005,7 @@ TEST_F(CpuProfilerTest, SampleWhenFrameIsNotSetup) {
   int32_t duration_ms = 100;
   v8::Local<v8::Value> args[] = {v8::Integer::New(env.isolate(), duration_ms)};
   ProfilerHelper helper(env.local());
-  v8::CpuProfile* profile = helper.Run(function, args, arraysize(args), 1000);
+  v8::CpuProfile* profile = helper.Run(function, args, std::size(args), 1000);
 
   const v8::CpuProfileNode* root = profile->GetTopDownRoot();
   const v8::CpuProfileNode* start_node = GetChild(env.local(), root, "start");
@@ -1099,7 +1100,7 @@ TEST_F(CpuProfilerTest, NativeAccessorUninitializedIC) {
   ProfilerHelper helper(env.local());
   int32_t repeat_count = 1;
   v8::Local<v8::Value> args[] = {v8::Integer::New(isolate, repeat_count)};
-  v8::CpuProfile* profile = helper.Run(function, args, arraysize(args), 0, 100);
+  v8::CpuProfile* profile = helper.Run(function, args, std::size(args), 0, 100);
 
   const v8::CpuProfileNode* root = profile->GetTopDownRoot();
   const v8::CpuProfileNode* start_node = GetChild(env.local(), root, "start");
@@ -1144,7 +1145,7 @@ TEST_F(CpuProfilerTest, NativeAccessorMonomorphicIC) {
     int32_t warm_up_iterations = 3;
     v8::Local<v8::Value> args[] = {
         v8::Integer::New(isolate, warm_up_iterations)};
-    function->Call(env.local(), env->Global(), arraysize(args), args)
+    function->Call(env.local(), env->Global(), std::size(args), args)
         .ToLocalChecked();
     accessors.set_warming_up(false);
   }
@@ -1152,7 +1153,7 @@ TEST_F(CpuProfilerTest, NativeAccessorMonomorphicIC) {
   int32_t repeat_count = 100;
   v8::Local<v8::Value> args[] = {v8::Integer::New(isolate, repeat_count)};
   ProfilerHelper helper(env.local());
-  v8::CpuProfile* profile = helper.Run(function, args, arraysize(args), 0, 100);
+  v8::CpuProfile* profile = helper.Run(function, args, std::size(args), 0, 100);
 
   const v8::CpuProfileNode* root = profile->GetTopDownRoot();
   const v8::CpuProfileNode* start_node = GetChild(env.local(), root, "start");
@@ -1202,7 +1203,7 @@ TEST_F(CpuProfilerTest, NativeMethodUninitializedIC) {
   ProfilerHelper helper(env.local());
   int32_t repeat_count = 1;
   v8::Local<v8::Value> args[] = {v8::Integer::New(isolate, repeat_count)};
-  v8::CpuProfile* profile = helper.Run(function, args, arraysize(args), 0, 100);
+  v8::CpuProfile* profile = helper.Run(function, args, std::size(args), 0, 100);
 
   const v8::CpuProfileNode* root = profile->GetTopDownRoot();
   const v8::CpuProfileNode* start_node = GetChild(env.local(), root, "start");
@@ -1247,7 +1248,7 @@ TEST_F(CpuProfilerTest, NativeMethodMonomorphicIC) {
     int32_t warm_up_iterations = 3;
     v8::Local<v8::Value> args[] = {
         v8::Integer::New(isolate, warm_up_iterations)};
-    function->Call(env.local(), env->Global(), arraysize(args), args)
+    function->Call(env.local(), env->Global(), std::size(args), args)
         .ToLocalChecked();
     callbacks.set_warming_up(false);
   }
@@ -1255,7 +1256,7 @@ TEST_F(CpuProfilerTest, NativeMethodMonomorphicIC) {
   ProfilerHelper helper(env.local());
   int32_t repeat_count = 100;
   v8::Local<v8::Value> args[] = {v8::Integer::New(isolate, repeat_count)};
-  v8::CpuProfile* profile = helper.Run(function, args, arraysize(args), 0, 200);
+  v8::CpuProfile* profile = helper.Run(function, args, std::size(args), 0, 200);
 
   const v8::CpuProfileNode* root = profile->GetTopDownRoot();
   GetChild(env.local(), root, "start");
@@ -1492,7 +1493,7 @@ TEST_F(CpuProfilerTest, FunctionCallSample) {
   ProfilerHelper helper(env.local());
   int32_t duration_ms = 100;
   v8::Local<v8::Value> args[] = {v8::Integer::New(env.isolate(), duration_ms)};
-  v8::CpuProfile* profile = helper.Run(function, args, arraysize(args), 1000);
+  v8::CpuProfile* profile = helper.Run(function, args, std::size(args), 1000);
 
   const v8::CpuProfileNode* root = profile->GetTopDownRoot();
   const v8::CpuProfileNode* start_node = GetChild(env.local(), root, "start");
@@ -1625,7 +1626,7 @@ void CallJsFunction(const v8::FunctionCallbackInfo<v8::Value>& info) {
   v8::Local<v8::Value> argv[] = {info[1]};
   function
       ->Call(info.GetIsolate()->GetCurrentContext(), info.This(),
-             arraysize(argv), argv)
+             std::size(argv), argv)
       .ToLocalChecked();
 }
 
@@ -2080,7 +2081,7 @@ TEST_F(CpuProfilerTest, Inlining2) {
   static const unsigned min_samples = 4000;
   static const unsigned min_ext_samples = 0;
   v8::CpuProfile* profile =
-      helper.Run(function, args, arraysize(args), min_samples, min_ext_samples,
+      helper.Run(function, args, std::size(args), min_samples, min_ext_samples,
                  v8::CpuProfilingMode::kCallerLineNumbers);
   CHECK(profile);
 
@@ -2092,29 +2093,29 @@ TEST_F(CpuProfilerTest, Inlining2) {
                              {"level3", 17},
                              {"level4", 12},
                              {"action", 8}};
-  CheckBranch(start_node, l421_a17, arraysize(l421_a17));
+  CheckBranch(start_node, l421_a17, std::size(l421_a17));
   NameLinePair l422_a17[] = {{"level1", 27},
                              {"level2", 23},
                              {"level3", 17},
                              {"level4", 13},
                              {"action", 8}};
-  CheckBranch(start_node, l422_a17, arraysize(l422_a17));
+  CheckBranch(start_node, l422_a17, std::size(l422_a17));
 
   NameLinePair l421_a18[] = {{"level1", 27},
                              {"level2", 23},
                              {"level3", 17},
                              {"level4", 12},
                              {"action", 9}};
-  CheckBranch(start_node, l421_a18, arraysize(l421_a18));
+  CheckBranch(start_node, l421_a18, std::size(l421_a18));
   NameLinePair l422_a18[] = {{"level1", 27},
                              {"level2", 23},
                              {"level3", 17},
                              {"level4", 13},
                              {"action", 9}};
-  CheckBranch(start_node, l422_a18, arraysize(l422_a18));
+  CheckBranch(start_node, l422_a18, std::size(l422_a18));
 
   NameLinePair action_direct[] = {{"level1", 27}, {"action", 21}};
-  CheckBranch(start_node, action_direct, arraysize(action_direct));
+  CheckBranch(start_node, action_direct, std::size(action_direct));
 
   profile->Delete();
 }
@@ -2179,7 +2180,7 @@ TEST_F(CpuProfilerTest, CrossScriptInliningCallerLineNumbers) {
   static const unsigned min_samples = 1000;
   static const unsigned min_ext_samples = 0;
   v8::CpuProfile* profile =
-      helper.Run(function, args, arraysize(args), min_samples, min_ext_samples,
+      helper.Run(function, args, std::size(args), min_samples, min_ext_samples,
                  v8::CpuProfilingMode::kCallerLineNumbers);
   CHECK(profile);
 
@@ -2188,7 +2189,7 @@ TEST_F(CpuProfilerTest, CrossScriptInliningCallerLineNumbers) {
   CHECK_EQ(0, strcmp("script_b", start_node->GetScriptResourceNameStr()));
 
   NameLinePair l19_a10[] = {{"level1", 11}, {"action", 15}};
-  CheckBranch(start_node, l19_a10, arraysize(l19_a10));
+  CheckBranch(start_node, l19_a10, std::size(l19_a10));
 
   const v8::CpuProfileNode* level1_node =
       GetChild(env.local(), start_node, "level1");
@@ -2276,7 +2277,7 @@ TEST_F(CpuProfilerTest, CrossScriptInliningCallerLineNumbers2) {
   static const unsigned min_samples = 0;
   static const unsigned min_ext_samples = 0;
   v8::CpuProfile* profile =
-      helper.Run(function, args, arraysize(args), min_samples, min_ext_samples,
+      helper.Run(function, args, std::size(args), min_samples, min_ext_samples,
                  v8::CpuProfilingMode::kCallerLineNumbers);
   CHECK(profile);
 
@@ -2564,7 +2565,7 @@ TEST_F(CpuProfilerTest, StartProfilingAfterOsr) {
   v8::Local<v8::Value> args[] = {
       v8::Integer::New(isolate(), profiling_optimized_ms),
       v8::Integer::New(isolate(), profiling_deoptimized_ms)};
-  function->Call(env, env->Global(), arraysize(args), args).ToLocalChecked();
+  function->Call(env, env->Global(), std::size(args), args).ToLocalChecked();
   const v8::CpuProfile* profile = i::ProfilerExtension::last_profile;
   CHECK(profile);
   reinterpret_cast<const i::CpuProfile*>(profile)->Print();
@@ -2718,7 +2719,7 @@ TEST_F(CpuProfilerTest, CollectDeoptEvents) {
   {
     const char* branch[] = {"", "opt_function0", "opt_function0"};
     const char* deopt_reason =
-        GetBranchDeoptReason(env, iprofile, branch, arraysize(branch));
+        GetBranchDeoptReason(env, iprofile, branch, std::size(branch));
     if (deopt_reason != reason(i::DeoptimizeReason::kNotAHeapNumber) &&
         deopt_reason != reason(i::DeoptimizeReason::kNotASmi)) {
       FATAL("%s", deopt_reason);
@@ -2727,7 +2728,7 @@ TEST_F(CpuProfilerTest, CollectDeoptEvents) {
   {
     const char* branch[] = {"", "opt_function1", "opt_function1"};
     const char* deopt_reason =
-        GetBranchDeoptReason(env, iprofile, branch, arraysize(branch));
+        GetBranchDeoptReason(env, iprofile, branch, std::size(branch));
     if (deopt_reason != reason(i::DeoptimizeReason::kLostPrecisionOrNaN) &&
         deopt_reason != reason(i::DeoptimizeReason::kNotASmi)) {
       FATAL("%s", deopt_reason);
@@ -2736,7 +2737,7 @@ TEST_F(CpuProfilerTest, CollectDeoptEvents) {
   {
     const char* branch[] = {"", "opt_function2", "opt_function2"};
     const char* deopt_reason =
-        GetBranchDeoptReason(env, iprofile, branch, arraysize(branch));
+        GetBranchDeoptReason(env, iprofile, branch, std::size(branch));
     if (deopt_reason != reason(i::DeoptimizeReason::kDivisionByZero) &&
         deopt_reason != reason(i::DeoptimizeReason::kNotInt32)) {
       FATAL("%s", deopt_reason);
@@ -2825,7 +2826,7 @@ TEST_F(CpuProfilerTest, DeoptAtFirstLevelInlinedSource) {
 
   const char* branch[] = {"", "test"};
   const ProfileNode* itest_node =
-      GetSimpleBranch(env, profile, branch, arraysize(branch));
+      GetSimpleBranch(env, profile, branch, std::size(branch));
   const std::vector<v8::CpuProfileDeoptInfo>& deopt_infos =
       itest_node->deopt_infos();
   CHECK_EQ(1U, deopt_infos.size());
@@ -2908,7 +2909,7 @@ TEST_F(CpuProfilerTest, DeoptAtSecondLevelInlinedSource) {
 
   const char* branch[] = {"", "test1"};
   const ProfileNode* itest_node =
-      GetSimpleBranch(env, profile, branch, arraysize(branch));
+      GetSimpleBranch(env, profile, branch, std::size(branch));
   const std::vector<v8::CpuProfileDeoptInfo>& deopt_infos =
       itest_node->deopt_infos();
   CHECK_EQ(1U, deopt_infos.size());
@@ -2969,7 +2970,7 @@ TEST_F(CpuProfilerTest, DeoptUntrackedFunction) {
 
   const char* branch[] = {"", "test"};
   const ProfileNode* itest_node =
-      GetSimpleBranch(env, profile, branch, arraysize(branch));
+      GetSimpleBranch(env, profile, branch, std::size(branch));
   CHECK_EQ(0U, itest_node->deopt_infos().size());
 
   iprofiler->DeleteProfile(iprofile);
@@ -3577,7 +3578,7 @@ class UnlockingThread : public v8::internal::SandboxableThread {
                                    v8::Number::New(isolate, yield_probability),
                                    v8::Integer::New(isolate, threadNumber)};
     v8::Local<v8::Function> function = GetFunction(env, "foo");
-    function->Call(env, env->Global(), arraysize(args), args).ToLocalChecked();
+    function->Call(env, env->Global(), std::size(args), args).ToLocalChecked();
     const v8::CpuProfile* profile = profiler->StopProfiling(profile_name);
     const CpuProfileNode* root = profile->GetTopDownRoot();
     for (int32_t number = 0; number < maxThreads_; number++) {
@@ -4892,7 +4893,7 @@ TEST_F(CpuProfilerTest, NoProfilingProtectorCPUProfiler) {
 
   unsigned external_samples = 1000;
   v8::CpuProfile* profile =
-      helper.Run(function, args, arraysize(args), 0, external_samples);
+      helper.Run(function, args, std::size(args), 0, external_samples);
 
   // Check that generated profile has the expected structure.
   const v8::CpuProfileNode* root = profile->GetTopDownRoot();
@@ -4982,7 +4983,7 @@ TEST_F(CpuProfilerTest, FastApiCPUProfiler) {
   // runtime, while still keeping the test stable.
   unsigned external_samples = 1000;
   v8::CpuProfile* profile =
-      helper.Run(function, args, arraysize(args), 0, external_samples);
+      helper.Run(function, args, std::size(args), 0, external_samples);
 
   // Check if the fast and slow callbacks got executed.
   CHECK(receiver.DidCallFast());

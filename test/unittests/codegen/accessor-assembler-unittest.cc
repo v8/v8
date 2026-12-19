@@ -4,6 +4,7 @@
 
 #include "src/ic/accessor-assembler.h"
 
+#include <iterator>
 #include <sstream>
 #include <vector>
 
@@ -75,9 +76,9 @@ void TestStubCacheOffsetCalculation(Isolate* isolate, StubCache::Table table) {
       Map::Create(isolate, 0), factory->sloppy_arguments_elements_map(),
   };
 
-  for (size_t name_index = 0; name_index < arraysize(names); name_index++) {
+  for (size_t name_index = 0; name_index < std::size(names); name_index++) {
     Handle<Name> name = names[name_index];
-    for (size_t map_index = 0; map_index < arraysize(maps); map_index++) {
+    for (size_t map_index = 0; map_index < std::size(maps); map_index++) {
       Handle<Map> map = maps[map_index];
 
       int expected_result;

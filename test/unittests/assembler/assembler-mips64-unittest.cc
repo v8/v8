@@ -26,6 +26,7 @@
 // OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include <iostream>
+#include <iterator>
 
 #include "src/base/utils/random-number-generator.h"
 #include "src/codegen/assembler-inl.h"
@@ -5949,7 +5950,7 @@ TEST_F(AssemblerMips64Test, MSA_bz_bnz) {
 
   TestCaseMsaBranch tz_v[] = {
       {0x0, 0x0}, {0xABC, 0x0}, {0x0, 0xABC}, {0xABC, 0xABC}};
-  for (unsigned i = 0; i < arraysize(tz_v); ++i) {
+  for (unsigned i = 0; i < std::size(tz_v); ++i) {
     run_bz_bnz(
         &tz_v[i],
         [](MacroAssembler& assm, Label& br_target) { __ bz_v(w1, &br_target); },
@@ -5957,7 +5958,7 @@ TEST_F(AssemblerMips64Test, MSA_bz_bnz) {
   }
 
 #define TEST_BZ_DF(input_array, lanes, instruction, int_type)         \
-  for (unsigned i = 0; i < arraysize(input_array); ++i) {             \
+  for (unsigned i = 0; i < std::size(input_array); ++i) {             \
     int j;                                                            \
     int_type* element = reinterpret_cast<int_type*>(&input_array[i]); \
     for (j = 0; j < lanes; ++j) {                                     \
@@ -5999,7 +6000,7 @@ TEST_F(AssemblerMips64Test, MSA_bz_bnz) {
 
   TestCaseMsaBranch tnz_v[] = {
       {0x0, 0x0}, {0xABC, 0x0}, {0x0, 0xABC}, {0xABC, 0xABC}};
-  for (unsigned i = 0; i < arraysize(tnz_v); ++i) {
+  for (unsigned i = 0; i < std::size(tnz_v); ++i) {
     run_bz_bnz(
         &tnz_v[i],
         [](MacroAssembler& assm, Label& br_target) {
@@ -6009,7 +6010,7 @@ TEST_F(AssemblerMips64Test, MSA_bz_bnz) {
   }
 
 #define TEST_BNZ_DF(input_array, lanes, instruction, int_type)        \
-  for (unsigned i = 0; i < arraysize(input_array); ++i) {             \
+  for (unsigned i = 0; i < std::size(input_array); ++i) {             \
     int j;                                                            \
     int_type* element = reinterpret_cast<int_type*>(&input_array[i]); \
     for (j = 0; j < lanes; ++j) {                                     \
@@ -7414,7 +7415,7 @@ TEST_F(AssemblerMips64Test, MSA_move_v) {
            {0xD38FF9D048884FFC, 0x6DC63A57C0943CA7, 0x8520CA2F3E97C426,
             0xA9913868FB819C59}};
 
-  for (unsigned i = 0; i < arraysize(t); ++i) {
+  for (unsigned i = 0; i < std::size(t); ++i) {
     MacroAssembler assm(isolate, v8::internal::CodeObjectRequired{true});
     CpuFeatureScope fscope(&assm, MIPS_SIMD);
 
@@ -7460,7 +7461,7 @@ void AssemblerMips64Test::run_msa_sldi(OperFunc GenerateOperation,
             0xA9913868FB819C59}};
   uint64_t res[2];
 
-  for (unsigned i = 0; i < arraysize(t); ++i) {
+  for (unsigned i = 0; i < std::size(t); ++i) {
     MacroAssembler assm(isolate, v8::internal::CodeObjectRequired{true});
     CpuFeatureScope fscope(&assm, MIPS_SIMD);
     load_elements_of_vector(&assm, &t[i].ws_lo, w0, t0, t1);
@@ -7549,7 +7550,7 @@ TEST_F(AssemblerMips64Test, MSA_cfc_ctc) {
                           0x7EA7AB2AE6AAE923, 0xA10F5D4C24D0F68D,
                           0x6DD14C9441AFA84C, 0xC366373B2D6BF64F,
                           0x6B35FB04925014BD, 0x9E3EA39A4DBA7E61};
-  for (unsigned i = 0; i < arraysize(test_case); i++) {
+  for (unsigned i = 0; i < std::size(test_case); i++) {
     // Setting enable bits and corresponding cause bits could result in
     // exception raised and this prevents that from happening
     test_case[i] = (~test_case[i] & mask_enables) << 5 |
@@ -9822,11 +9823,11 @@ void AssemblerMips64Test::run_msa_mi10(InstFunc GenerateVectorInstructionFunc) {
   T in_test_vector[1024];
   T out_test_vector[1024];
 
-  T* in_array_middle = in_test_vector + arraysize(in_test_vector) / 2;
-  T* out_array_middle = out_test_vector + arraysize(out_test_vector) / 2;
+  T* in_array_middle = in_test_vector + std::size(in_test_vector) / 2;
+  T* out_array_middle = out_test_vector + std::size(out_test_vector) / 2;
 
   v8::base::RandomNumberGenerator rand_gen(v8_flags.random_seed);
-  for (unsigned int i = 0; i < arraysize(in_test_vector); i++) {
+  for (unsigned int i = 0; i < std::size(in_test_vector); i++) {
     in_test_vector[i] = static_cast<T>(rand_gen.NextInt());
     out_test_vector[i] = 0;
   }
@@ -9847,7 +9848,7 @@ void AssemblerMips64Test::run_msa_mi10(InstFunc GenerateVectorInstructionFunc) {
 
   f.Call(in_array_middle, out_array_middle, 0, 0, 0);
 
-  CHECK_EQ(memcmp(in_test_vector, out_test_vector, arraysize(in_test_vector)),
+  CHECK_EQ(memcmp(in_test_vector, out_test_vector, std::size(in_test_vector)),
            0);
 }
 
@@ -10803,12 +10804,12 @@ TEST_F(AssemblerMips64Test, MSA_3R_instructions) {
         verify(type, lanes, mask);                                \
       });
 
-  for (size_t i = 0; i < arraysize(tc); ++i) {
+  for (size_t i = 0; i < std::size(tc); ++i) {
     TEST_CASE(RUN_TEST)
   }
 
 #define RUN_TEST2(instr, verify, type, lanes, mask)                 \
-  for (unsigned i = 0; i < arraysize(tc); i++) {                    \
+  for (unsigned i = 0; i < std::size(tc); i++) {                    \
     for (unsigned j = 0; j < 3; j++) {                              \
       for (unsigned k = 0; k < lanes; k++) {                        \
         type* element = reinterpret_cast<type*>(&tc[i]);            \
@@ -10832,7 +10833,7 @@ TEST_F(AssemblerMips64Test, MSA_3R_instructions) {
   V(srar_w, SRAR_DF, int32_t, kMSALanesWord, UINT32_MAX) \
   V(srar_d, SRAR_DF, int64_t, kMSALanesDword, UINT64_MAX)
 
-  for (size_t i = 0; i < arraysize(tc); ++i) {
+  for (size_t i = 0; i < std::size(tc); ++i) {
     TEST_CASE2(RUN_TEST2)
   }
 
@@ -11041,7 +11042,7 @@ TEST_F(AssemblerMips64Test, MSA_floating_point_quiet_compare) {
               reinterpret_cast<const struct ExpectedResult_MSA3RF*>(exp_res), \
               [](MacroAssembler& assm) { __ instruction(w2, w0, w1); });
 
-  for (uint64_t i = 0; i < arraysize(tc_w); i++) {
+  for (uint64_t i = 0; i < std::size(tc_w); i++) {
     TEST_FP_QUIET_COMPARE_W(fcaf_w, &tc_w[i], &exp_res_fcaf)
     TEST_FP_QUIET_COMPARE_W(fcun_w, &tc_w[i], &exp_res_fcun_w[i])
     TEST_FP_QUIET_COMPARE_W(fceq_w, &tc_w[i], &exp_res_fceq_w[i])
@@ -11054,7 +11055,7 @@ TEST_F(AssemblerMips64Test, MSA_floating_point_quiet_compare) {
     TEST_FP_QUIET_COMPARE_W(fcune_w, &tc_w[i], &exp_res_fcune_w[i])
     TEST_FP_QUIET_COMPARE_W(fcne_w, &tc_w[i], &exp_res_fcne_w[i])
   }
-  for (uint64_t i = 0; i < arraysize(tc_d); i++) {
+  for (uint64_t i = 0; i < std::size(tc_d); i++) {
     TEST_FP_QUIET_COMPARE_D(fcaf_d, &tc_d[i], &exp_res_fcaf)
     TEST_FP_QUIET_COMPARE_D(fcun_d, &tc_d[i], &exp_res_fcun_d[i])
     TEST_FP_QUIET_COMPARE_D(fceq_d, &tc_d[i], &exp_res_fceq_d[i])
@@ -11161,7 +11162,7 @@ TEST_F(AssemblerMips64Test, MSA_floating_point_arithmetic) {
           src1, src2, src3, reinterpret_cast<double*>(&dst_container))), \
       [](MacroAssembler& assm) { __ instr(w2, w0, w1); });
 
-  for (uint64_t i = 0; i < arraysize(tc_w); i++) {
+  for (uint64_t i = 0; i < std::size(tc_w); i++) {
     FP_ARITHMETIC_DF_W(fadd_w, fadd_function, &tc_w[i].ws_1, &tc_w[i].wt_1,
                        &tc_w[i].wd_1)
     FP_ARITHMETIC_DF_W(fsub_w, fsub_function, &tc_w[i].ws_1, &tc_w[i].wt_1,
@@ -11175,7 +11176,7 @@ TEST_F(AssemblerMips64Test, MSA_floating_point_arithmetic) {
     FP_ARITHMETIC_DF_W(fmsub_w, fmsub_function, &tc_w[i].ws_1, &tc_w[i].wt_1,
                        &tc_w[i].wd_1)
   }
-  for (uint64_t i = 0; i < arraysize(tc_d); i++) {
+  for (uint64_t i = 0; i < std::size(tc_d); i++) {
     FP_ARITHMETIC_DF_D(fadd_d, fadd_function, &tc_d[i].ws_lo, &tc_d[i].wt_lo,
                        &tc_d[i].wd_lo)
     FP_ARITHMETIC_DF_D(fsub_d, fsub_function, &tc_d[i].ws_lo, &tc_d[i].wt_lo,
@@ -11261,14 +11262,14 @@ TEST_F(AssemblerMips64Test, MSA_fmin_fmin_a_fmax_fmax_a) {
               reinterpret_cast<const struct ExpectedResult_MSA3RF*>(exp_res), \
               [](MacroAssembler& assm) { __ instruction(w2, w0, w1); });
 
-  for (uint64_t i = 0; i < arraysize(tc_w); i++) {
+  for (uint64_t i = 0; i < std::size(tc_w); i++) {
     TEST_FP_MIN_MAX_W(fmax_w, &tc_w[i], &exp_res_fmax_w[i])
     TEST_FP_MIN_MAX_W(fmax_a_w, &tc_w[i], &exp_res_fmax_a_w[i])
     TEST_FP_MIN_MAX_W(fmin_w, &tc_w[i], &exp_res_fmin_w[i])
     TEST_FP_MIN_MAX_W(fmin_a_w, &tc_w[i], &exp_res_fmin_a_w[i])
   }
 
-  for (uint64_t i = 0; i < arraysize(tc_d); i++) {
+  for (uint64_t i = 0; i < std::size(tc_d); i++) {
     TEST_FP_MIN_MAX_D(fmax_d, &tc_d[i], &exp_res_fmax_d[i])
     TEST_FP_MIN_MAX_D(fmax_a_d, &tc_d[i], &exp_res_fmax_a_d[i])
     TEST_FP_MIN_MAX_D(fmin_d, &tc_d[i], &exp_res_fmin_d[i])
@@ -11378,7 +11379,7 @@ TEST_F(AssemblerMips64Test, MSA_fixed_point_arithmetic) {
   run_msa_3rf((src), (exp_res),                          \
               [](MacroAssembler& assm) { __ instruction(w2, w0, w1); });
 
-  for (uint64_t i = 0; i < arraysize(tc_h); i++) {
+  for (uint64_t i = 0; i < std::size(tc_h); i++) {
     TEST_FIXED_POINT_DF_H(mul_q_h, &tc_h[i], &exp_res_mul_q_h[i])
     TEST_FIXED_POINT_DF_H(madd_q_h, &tc_h[i], &exp_res_madd_q_h[i])
     TEST_FIXED_POINT_DF_H(msub_q_h, &tc_h[i], &exp_res_msub_q_h[i])
@@ -11387,7 +11388,7 @@ TEST_F(AssemblerMips64Test, MSA_fixed_point_arithmetic) {
     TEST_FIXED_POINT_DF_H(msubr_q_h, &tc_h[i], &exp_res_msubr_q_h[i])
   }
 
-  for (uint64_t i = 0; i < arraysize(tc_w); i++) {
+  for (uint64_t i = 0; i < std::size(tc_w); i++) {
     TEST_FIXED_POINT_DF_W(mul_q_w, &tc_w[i], &exp_res_mul_q_w[i])
     TEST_FIXED_POINT_DF_W(madd_q_w, &tc_w[i], &exp_res_madd_q_w[i])
     TEST_FIXED_POINT_DF_W(msub_q_w, &tc_w[i], &exp_res_msub_q_w[i])
@@ -11469,11 +11470,11 @@ TEST_F(AssemblerMips64Test, MSA_fexdo) {
               reinterpret_cast<const struct ExpectedResult_MSA3RF*>(exp_res), \
               [](MacroAssembler& assm) { __ instruction(w2, w0, w1); });
 
-  for (uint64_t i = 0; i < arraysize(tc_w); i++) {
+  for (uint64_t i = 0; i < std::size(tc_w); i++) {
     TEST_FEXDO_H(fexdo_h, &tc_w[i], &exp_res_fexdo_w[i])
   }
 
-  for (uint64_t i = 0; i < arraysize(tc_d); i++) {
+  for (uint64_t i = 0; i < std::size(tc_d); i++) {
     TEST_FEXDO_W(fexdo_w, &tc_d[i], &exp_res_fexdo_d[i])
   }
 
@@ -11548,11 +11549,11 @@ TEST_F(AssemblerMips64Test, MSA_ftq) {
               reinterpret_cast<const struct ExpectedResult_MSA3RF*>(exp_res), \
               [](MacroAssembler& assm) { __ instruction(w2, w0, w1); });
 
-  for (uint64_t i = 0; i < arraysize(tc_w); i++) {
+  for (uint64_t i = 0; i < std::size(tc_w); i++) {
     TEST_FTQ_H(ftq_h, &tc_w[i], &exp_res_ftq_w[i])
   }
 
-  for (uint64_t i = 0; i < arraysize(tc_d); i++) {
+  for (uint64_t i = 0; i < std::size(tc_d); i++) {
     TEST_FTQ_W(ftq_w, &tc_d[i], &exp_res_ftq_d[i])
   }
 

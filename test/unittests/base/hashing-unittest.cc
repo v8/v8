@@ -4,6 +4,7 @@
 
 #include "src/base/hashing.h"
 
+#include <iterator>
 #include <limits>
 #include <set>
 #include <span>
@@ -116,13 +117,13 @@ TYPED_TEST(HashingTest, HashIsOkish) {
 TYPED_TEST(HashingTest, HashValueArrayUsesHashRange) {
   TypeParam values[128];
   this->rng()->NextBytes(&values, sizeof(values));
-  EXPECT_EQ(hash_range(values, values + arraysize(values)), hash_value(values));
+  EXPECT_EQ(hash_range(values, values + std::size(values)), hash_value(values));
 }
 
 TYPED_TEST(HashingTest, HashSpanUsesHashRange) {
   TypeParam values[128];
   this->rng()->NextBytes(&values, sizeof(values));
-  const size_t expected = hash_range(values, values + arraysize(values));
+  const size_t expected = hash_range(values, values + std::size(values));
 
   std::span<TypeParam> dynamic_span(values);
   std::span<const TypeParam> const_dynamic_span(values);

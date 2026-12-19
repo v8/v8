@@ -2,6 +2,8 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <iterator>
+
 #include "include/v8-exception.h"
 #include "include/v8-local-handle.h"
 #include "include/v8-object.h"
@@ -114,7 +116,7 @@ TEST_F(DebugPropertyIteratorTest, SkipsIndicesOnArrays) {
       Number::New(isolate(), 21),
       Number::New(isolate(), 42),
   };
-  auto array = Array::New(isolate(), elements, arraysize(elements));
+  auto array = Array::New(isolate(), elements, std::size(elements));
 
   auto iterator = PropertyIterator::Create(context(), array, true);
   while (!iterator->Done()) {
@@ -130,12 +132,12 @@ TEST_F(DebugPropertyIteratorTest, SkipsIndicesOnObjects) {
       String::NewFromUtf8Literal(isolate(), "42"),
       String::NewFromUtf8Literal(isolate(), "x"),
   };
-  Local<Value> values[arraysize(names)] = {
+  Local<Value> values[std::size(names)] = {
       Number::New(isolate(), 42),
       Number::New(isolate(), 21),
   };
   Local<Object> object =
-      Object::New(isolate(), Null(isolate()), names, values, arraysize(names));
+      Object::New(isolate(), Null(isolate()), names, values, std::size(names));
 
   auto iterator = PropertyIterator::Create(context(), object, true);
   while (!iterator->Done()) {

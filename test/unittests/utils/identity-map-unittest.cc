@@ -4,6 +4,7 @@
 
 #include "src/utils/identity-map.h"
 
+#include <iterator>
 #include <set>
 
 #include "include/v8-isolate.h"
@@ -481,21 +482,21 @@ TEST_F(IdentityMapTest, GetFind_smi_gc_n) {
   int keys[12] = {1,      2,      7,      8,      15,      23,
                   1 + 32, 2 + 32, 7 + 32, 8 + 32, 15 + 32, 23 + 32};
   // Initialize the map first.
-  for (size_t i = 0; i < arraysize(keys); i += 2) {
+  for (size_t i = 0; i < std::size(keys); i += 2) {
     t.TestInsertFind(smi(keys[i]), &keys[i], smi(keys[i + 1]), &keys[i + 1]);
   }
   // Check the above initialization.
-  for (size_t i = 0; i < arraysize(keys); i++) {
+  for (size_t i = 0; i < std::size(keys); i++) {
     t.CheckFind(smi(keys[i]), &keys[i]);
   }
   // Simulate a GC by "moving" the smis in the internal keys array.
   t.SimulateGCByIncrementingSmisBy(kShift);
   // Check that searching for the incremented smis finds the same values.
-  for (size_t i = 0; i < arraysize(keys); i++) {
+  for (size_t i = 0; i < std::size(keys); i++) {
     t.CheckFind(smi(keys[i] + kShift), &keys[i]);
   }
   // Check that searching for the incremented smis gets the same values.
-  for (size_t i = 0; i < arraysize(keys); i++) {
+  for (size_t i = 0; i < std::size(keys); i++) {
     t.CheckFindOrInsert(smi(keys[i] + kShift), &keys[i]);
   }
 }
@@ -506,13 +507,13 @@ TEST_F(IdentityMapTest, Delete_smi_gc_n) {
   int keys[12] = {1,      2,      7,      8,      15,      23,
                   1 + 32, 2 + 32, 7 + 32, 8 + 32, 15 + 32, 23 + 32};
   // Initialize the map first.
-  for (size_t i = 0; i < arraysize(keys); i++) {
+  for (size_t i = 0; i < std::size(keys); i++) {
     t.map.Insert(smi(keys[i]), &keys[i]);
   }
   // Simulate a GC by "moving" the smis in the internal keys array.
   t.SimulateGCByIncrementingSmisBy(kShift);
   // Check that deleting for the incremented smis finds the same values.
-  for (size_t i = 0; i < arraysize(keys); i++) {
+  for (size_t i = 0; i < std::size(keys); i++) {
     t.CheckDelete(smi(keys[i] + kShift), &keys[i]);
   }
 }
@@ -525,17 +526,17 @@ TEST_F(IdentityMapTest, GetFind_smi_num_gc_n) {
                                num(5.5), num(6.6), num(7.7), num(8.8),
                                num(9.9), num(10.1)};
   // Initialize the map first.
-  for (size_t i = 0; i < arraysize(smi_keys); i++) {
+  for (size_t i = 0; i < std::size(smi_keys); i++) {
     t.map.Insert(smi(smi_keys[i]), &smi_keys[i]);
   }
-  for (size_t i = 0; i < arraysize(num_keys); i++) {
+  for (size_t i = 0; i < std::size(num_keys); i++) {
     t.map.Insert(num_keys[i], &num_keys[i]);
   }
   // Check the above initialization.
-  for (size_t i = 0; i < arraysize(smi_keys); i++) {
+  for (size_t i = 0; i < std::size(smi_keys); i++) {
     t.CheckFind(smi(smi_keys[i]), &smi_keys[i]);
   }
-  for (size_t i = 0; i < arraysize(num_keys); i++) {
+  for (size_t i = 0; i < std::size(num_keys); i++) {
     t.CheckFind(num_keys[i], &num_keys[i]);
   }
 
@@ -544,13 +545,13 @@ TEST_F(IdentityMapTest, GetFind_smi_num_gc_n) {
   t.SimulateGCByIncrementingSmisBy(kShift);
 
   // Check that searching for the incremented smis finds the same values.
-  for (size_t i = 0; i < arraysize(smi_keys); i++) {
+  for (size_t i = 0; i < std::size(smi_keys); i++) {
     t.CheckFind(smi(smi_keys[i] + kShift), &smi_keys[i]);
     t.CheckFindOrInsert(smi(smi_keys[i] + kShift), &smi_keys[i]);
   }
 
   // Check that searching for the numbers finds the same values.
-  for (size_t i = 0; i < arraysize(num_keys); i++) {
+  for (size_t i = 0; i < std::size(num_keys); i++) {
     t.CheckFind(num_keys[i], &num_keys[i]);
     t.CheckFindOrInsert(num_keys[i], &num_keys[i]);
   }
@@ -564,10 +565,10 @@ TEST_F(IdentityMapTest, Delete_smi_num_gc_n) {
                                num(5.5), num(6.6), num(7.7), num(8.8),
                                num(9.9), num(10.1)};
   // Initialize the map first.
-  for (size_t i = 0; i < arraysize(smi_keys); i++) {
+  for (size_t i = 0; i < std::size(smi_keys); i++) {
     t.map.Insert(smi(smi_keys[i]), &smi_keys[i]);
   }
-  for (size_t i = 0; i < arraysize(num_keys); i++) {
+  for (size_t i = 0; i < std::size(num_keys); i++) {
     t.map.Insert(num_keys[i], &num_keys[i]);
   }
 
@@ -576,12 +577,12 @@ TEST_F(IdentityMapTest, Delete_smi_num_gc_n) {
   t.SimulateGCByIncrementingSmisBy(kShift);
 
   // Check that deleting for the incremented smis finds the same values.
-  for (size_t i = 0; i < arraysize(smi_keys); i++) {
+  for (size_t i = 0; i < std::size(smi_keys); i++) {
     t.CheckDelete(smi(smi_keys[i] + kShift), &smi_keys[i]);
   }
 
   // Check that deleting the numbers finds the same values.
-  for (size_t i = 0; i < arraysize(num_keys); i++) {
+  for (size_t i = 0; i < std::size(num_keys); i++) {
     t.CheckDelete(num_keys[i], &num_keys[i]);
   }
 }
@@ -622,10 +623,10 @@ TEST_F(IdentityMapTest, Iterator_smi_num) {
                                num(5.5), num(6.6), num(7.7), num(8.8),
                                num(9.9), num(10.1)};
   // Initialize the map.
-  for (size_t i = 0; i < arraysize(smi_keys); i++) {
+  for (size_t i = 0; i < std::size(smi_keys); i++) {
     t.map.Insert(smi(smi_keys[i]), reinterpret_cast<void*>(i));
   }
-  for (size_t i = 0; i < arraysize(num_keys); i++) {
+  for (size_t i = 0; i < std::size(num_keys); i++) {
     t.map.Insert(num_keys[i], reinterpret_cast<void*>(i + 5));
   }
 
@@ -651,10 +652,10 @@ TEST_F(IdentityMapTest, Iterator_smi_num_gc) {
                                num(5.5), num(6.6), num(7.7), num(8.8),
                                num(9.9), num(10.1)};
   // Initialize the map.
-  for (size_t i = 0; i < arraysize(smi_keys); i++) {
+  for (size_t i = 0; i < std::size(smi_keys); i++) {
     t.map.Insert(smi(smi_keys[i]), reinterpret_cast<void*>(i));
   }
-  for (size_t i = 0; i < arraysize(num_keys); i++) {
+  for (size_t i = 0; i < std::size(num_keys); i++) {
     t.map.Insert(num_keys[i], reinterpret_cast<void*>(i + 5));
   }
 
@@ -696,7 +697,7 @@ TEST_F(IdentityMapTest, ExplicitGC) {
                                num(8.9), num(10.4)};
 
   // Insert some objects that should be in new space.
-  for (size_t i = 0; i < arraysize(num_keys); i++) {
+  for (size_t i = 0; i < std::size(num_keys); i++) {
     t.map.Insert(num_keys[i], &num_keys[i]);
   }
 
@@ -704,7 +705,7 @@ TEST_F(IdentityMapTest, ExplicitGC) {
   InvokeMinorGC();
 
   // Check that searching for the numbers finds the same values.
-  for (size_t i = 0; i < arraysize(num_keys); i++) {
+  for (size_t i = 0; i < std::size(num_keys); i++) {
     t.CheckFind(num_keys[i], &num_keys[i]);
     t.CheckFindOrInsert(num_keys[i], &num_keys[i]);
   }

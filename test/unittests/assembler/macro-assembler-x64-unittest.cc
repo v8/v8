@@ -29,6 +29,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <iterator>
 #include <limits>
 
 #include "src/codegen/macro-assembler.h"
@@ -387,7 +388,7 @@ TEST_F(MacroAssemblerX64Test, SmiTag) {
   // Different target registers. Make sure to check that using register rcx
   // is okay even though that is also the src register in the calls to SmiTag.
   Register targets[2] = {r8, rcx};
-  for (size_t i = 0; i < arraysize(targets); i++) {
+  for (size_t i = 0; i < std::size(targets); i++) {
     Register target = targets[i];
     CHECK_NE(rax, target);
     CHECK_NE(rdx, target);

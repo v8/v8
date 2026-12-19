@@ -5,6 +5,7 @@
 #include "src/objects/value-serializer.h"
 
 #include <algorithm>
+#include <iterator>
 #include <string>
 
 #include "include/v8-context.h"
@@ -3625,7 +3626,7 @@ TEST_F(ValueSerializerTestWithHostObject, RoundTripUint32) {
         uint32_t value = 0;
         EXPECT_TRUE(deserializer_->ReadUint32(&value));
         Local<Value> argv[] = {Integer::NewFromUnsigned(isolate(), value)};
-        return NewHostObject(deserialization_context(), arraysize(argv), argv);
+        return NewHostObject(deserialization_context(), std::size(argv), argv);
       });
   Local<Value> value = RoundTripTest("new ExampleHostObject(42)");
   ASSERT_TRUE(value->IsObject());
@@ -3667,7 +3668,7 @@ TEST_F(ValueSerializerTestWithHostObject, RoundTripUint64) {
                                      static_cast<uint32_t>(value_packed >> 32)),
             Integer::NewFromUnsigned(isolate(),
                                      static_cast<uint32_t>(value_packed))};
-        return NewHostObject(deserialization_context(), arraysize(argv), argv);
+        return NewHostObject(deserialization_context(), std::size(argv), argv);
       });
   Local<Value> value = RoundTripTest("new ExampleHostObject(42, 0)");
   ASSERT_TRUE(value->IsObject());
@@ -3703,7 +3704,7 @@ TEST_F(ValueSerializerTestWithHostObject, RoundTripDouble) {
         double value = 0;
         EXPECT_TRUE(deserializer_->ReadDouble(&value));
         Local<Value> argv[] = {Number::New(isolate(), value)};
-        return NewHostObject(deserialization_context(), arraysize(argv), argv);
+        return NewHostObject(deserialization_context(), std::size(argv), argv);
       });
   Local<Value> value = RoundTripTest("new ExampleHostObject(-3.5)");
   ASSERT_TRUE(value->IsObject());

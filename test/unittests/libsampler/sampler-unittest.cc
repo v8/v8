@@ -5,6 +5,8 @@
 
 #include "src/libsampler/sampler.h"
 
+#include <iterator>
+
 #ifdef USE_SIGNALS
 #include <signal.h>
 #endif
@@ -145,7 +147,7 @@ TEST_F(SamplerTest, LibSamplerCollectSample) {
 
   int32_t repeat_count = 100;
   v8::Local<v8::Value> args[] = {v8::Integer::New(isolate(), repeat_count)};
-  RunSampler(context(), function, args, arraysize(args), 100, 100);
+  RunSampler(context(), function, args, std::size(args), 100, 100);
 }
 
 #ifdef USE_SIGNALS

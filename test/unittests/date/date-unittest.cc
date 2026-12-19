@@ -4,6 +4,8 @@
 
 #include "src/date/date.h"
 
+#include <iterator>
+
 #include "src/execution/isolate.h"
 #include "src/handles/global-handles.h"
 #include "src/init/v8.h"
@@ -109,7 +111,7 @@ TEST_F(DateTest, DaylightSavingsTime) {
   int local_offset_ms = -36000000;  // -10 hours.
 
   DateCacheMock* date_cache =
-      new DateCacheMock(local_offset_ms, rules, arraysize(rules));
+      new DateCacheMock(local_offset_ms, rules, std::size(rules));
 
   reinterpret_cast<Isolate*>(isolate())->set_date_cache(date_cache);
 

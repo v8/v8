@@ -5,6 +5,7 @@
 // Bindings for URL, URLSearchParams, DOMParser and XMLSerializer.
 
 #include <algorithm>
+#include <iterator>
 
 #include "experimental/d8/mock-dom/bindings.h"
 #include "experimental/d8/mock-dom/css.h"
@@ -266,7 +267,7 @@ void ReturnIterator(const CallbackInfo& info, int kind) {
 void InstallURLBindings(Isolate* isolate) {
   const Interface kURL = Interface::kURL;
   SetConstructor(isolate, kURL, URLConstructor, 1);
-  for (size_t i = 0; i < arraysize(kURLParts); ++i) {
+  for (size_t i = 0; i < std::size(kURLParts); ++i) {
     DefineAccessor(isolate, kURL, kURLParts[i].name, URLPartGetter,
                    URLPartSetter, Integer::New(isolate, static_cast<int>(i)));
   }

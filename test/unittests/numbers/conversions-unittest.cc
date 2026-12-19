@@ -6,6 +6,8 @@
 
 #include <stdlib.h>
 
+#include <iterator>
+
 #include "src/base/platform/platform.h"
 #include "src/base/vector.h"
 #include "src/execution/isolate.h"
@@ -487,7 +489,7 @@ static IntStringPair int_pairs[] = {{0, "0"},
 TEST_F(ConversionsTest, IntToStringView) {
   std::unique_ptr<char[]> buf(new char[4096]);
 
-  for (size_t i = 0; i < arraysize(int_pairs); i++) {
+  for (size_t i = 0; i < std::size(int_pairs); i++) {
     ASSERT_EQ(
         std::string(IntToStringView(int_pairs[i].integer, {buf.get(), 4096})),
         int_pairs[i].string);
@@ -512,7 +514,7 @@ static DoubleStringPair double_pairs[] = {{0.0, "0"},
 TEST_F(ConversionsTest, DoubleToStringView) {
   std::unique_ptr<char[]> buf(new char[4096]);
 
-  for (size_t i = 0; i < arraysize(double_pairs); i++) {
+  for (size_t i = 0; i < std::size(double_pairs); i++) {
     ASSERT_EQ(std::string(DoubleToStringView(double_pairs[i].number,
                                              {buf.get(), 4096})),
               double_pairs[i].string);
@@ -542,7 +544,7 @@ static DoubleInt32Pair double_int32_pairs[] = {
 };
 
 TEST_F(ConversionsTest, DoubleToInt32) {
-  for (size_t i = 0; i < arraysize(double_int32_pairs); i++) {
+  for (size_t i = 0; i < std::size(double_int32_pairs); i++) {
     ASSERT_EQ(DoubleToInt32(double_int32_pairs[i].number),
               double_int32_pairs[i].integer);
   }
@@ -575,7 +577,7 @@ static DoubleInt64Pair double_int64_pairs[] = {
     {static_cast<double>((1ull << 63) - 1024), (1ull << 63) - 1024}};
 
 TEST_F(ConversionsTest, DoubleToWebIDLInt64) {
-  for (size_t i = 0; i < arraysize(double_int64_pairs); i++) {
+  for (size_t i = 0; i < std::size(double_int64_pairs); i++) {
     ASSERT_EQ(DoubleToWebIDLInt64(double_int64_pairs[i].number),
               double_int64_pairs[i].integer);
   }

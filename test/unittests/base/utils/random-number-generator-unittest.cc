@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <climits>
+#include <iterator>
 
 #include "src/execution/isolate.h"
 #include "src/flags/flags.h"
@@ -270,7 +271,7 @@ using RandomNumberGeneratorIsolateTest = v8::TestWithPlatform;
 static const int64_t kRandomSeeds[] = {-1, 1, 42, 100, 1234567890, 987654321};
 
 TEST_F(RandomNumberGeneratorIsolateTest, RandomSeedFlagIsUsed) {
-  for (unsigned n = 0; n < arraysize(kRandomSeeds); ++n) {
+  for (unsigned n = 0; n < std::size(kRandomSeeds); ++n) {
     FlagScope<int> flag_scope(&v8_flags.random_seed,
                               static_cast<int>(kRandomSeeds[n]));
     v8::IsolateWrapper isolate_wrapper(v8::kNoCounters);

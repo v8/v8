@@ -7,12 +7,14 @@
 // This has to come after windows.h.
 #include <versionhelpers.h>  // For IsWindows8OrGreater().
 
+#include <iterator>
+
 #include "include/v8-external.h"
 #include "include/v8-function.h"
 #include "include/v8-isolate.h"
 #include "include/v8-local-handle.h"
 #include "include/v8-template.h"
-#include "src/base/macros.h"
+#include "src/base/logging.h"
 #include "test/unittests/api/api-test-utils.h"
 
 namespace v8 {
@@ -130,7 +132,7 @@ TEST_F(StackUnwindingWin64UninitializedTest, StackUnwindingWin64) {
 
     int32_t repeat_count = 100;
     v8::Local<v8::Value> args[] = {v8::Integer::New(isolate, repeat_count)};
-    function->Call(env.local(), env.local()->Global(), arraysize(args), args)
+    function->Call(env.local(), env.local()->Global(), std::size(args), args)
         .ToLocalChecked();
   }
   isolate->Exit();

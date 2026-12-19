@@ -4,6 +4,7 @@
 
 #include "src/interpreter/interpreter.h"
 
+#include <iterator>
 #include <tuple>
 
 #include "src/api/api-inl.h"
@@ -238,9 +239,9 @@ static double BinaryOpC(Token::Value op, double lhs, double rhs) {
 TEST_F(InterpreterTest, InterpreterShiftOpsSmi) {
   int lhs_inputs[] = {0, -17, -182, 1073741823, -1};
   int rhs_inputs[] = {5, 2, 1, -1, -2, 0, 31, 32, -32, 64, 37};
-  for (size_t l = 0; l < arraysize(lhs_inputs); l++) {
-    for (size_t r = 0; r < arraysize(rhs_inputs); r++) {
-      for (size_t o = 0; o < arraysize(kShiftOperators); o++) {
+  for (size_t l = 0; l < std::size(lhs_inputs); l++) {
+    for (size_t r = 0; r < std::size(rhs_inputs); r++) {
+      for (size_t o = 0; o < std::size(kShiftOperators); o++) {
         Factory* factory = i_isolate()->factory();
         BytecodeArrayBuilder builder(zone(), 1, 1);
 
@@ -269,9 +270,9 @@ TEST_F(InterpreterTest, InterpreterShiftOpsSmi) {
 TEST_F(InterpreterTest, InterpreterBinaryOpsSmi) {
   int lhs_inputs[] = {3266, 1024, 0, -17, -18000};
   int rhs_inputs[] = {3266, 5, 4, 3, 2, 1, -1, -2};
-  for (size_t l = 0; l < arraysize(lhs_inputs); l++) {
-    for (size_t r = 0; r < arraysize(rhs_inputs); r++) {
-      for (size_t o = 0; o < arraysize(kArithmeticOperators); o++) {
+  for (size_t l = 0; l < std::size(lhs_inputs); l++) {
+    for (size_t r = 0; r < std::size(rhs_inputs); r++) {
+      for (size_t o = 0; o < std::size(kArithmeticOperators); o++) {
         Factory* factory = i_isolate()->factory();
         BytecodeArrayBuilder builder(zone(), 1, 1);
 
@@ -301,9 +302,9 @@ TEST_F(InterpreterTest, InterpreterBinaryOpsHeapNumber) {
   double lhs_inputs[] = {3266.101, 1024.12, 0.01, -17.99, -18000.833, 9.1e17};
   double rhs_inputs[] = {3266.101, 5.999, 4.778, 3.331,  2.643,
                          1.1,      -1.8,  -2.9,  8.3e-27};
-  for (size_t l = 0; l < arraysize(lhs_inputs); l++) {
-    for (size_t r = 0; r < arraysize(rhs_inputs); r++) {
-      for (size_t o = 0; o < arraysize(kArithmeticOperators); o++) {
+  for (size_t l = 0; l < std::size(lhs_inputs); l++) {
+    for (size_t r = 0; r < std::size(rhs_inputs); r++) {
+      for (size_t o = 0; o < std::size(kArithmeticOperators); o++) {
         Factory* factory = i_isolate()->factory();
         BytecodeArrayBuilder builder(zone(), 1, 1);
 
@@ -332,9 +333,9 @@ TEST_F(InterpreterTest, InterpreterBinaryOpsHeapNumber) {
 TEST_F(InterpreterTest, InterpreterBinaryOpsBigInt) {
   // This test only checks that the recorded type feedback is kBigInt.
   AstBigInt inputs[] = {AstBigInt("1"), AstBigInt("-42"), AstBigInt("0xFFFF")};
-  for (size_t l = 0; l < arraysize(inputs); l++) {
-    for (size_t r = 0; r < arraysize(inputs); r++) {
-      for (size_t o = 0; o < arraysize(kArithmeticOperators); o++) {
+  for (size_t l = 0; l < std::size(inputs); l++) {
+    for (size_t r = 0; r < std::size(inputs); r++) {
+      for (size_t o = 0; o < std::size(kArithmeticOperators); o++) {
         // Skip over unsigned right shift.
         if (kArithmeticOperators[o] == Token::kShr) continue;
 
@@ -460,7 +461,7 @@ TEST_F(InterpreterTest, InterpreterStringAdd) {
   };
   ast_factory.Internalize(i_isolate());
 
-  for (size_t i = 0; i < arraysize(test_cases); i++) {
+  for (size_t i = 0; i < std::size(test_cases); i++) {
     BytecodeArrayBuilder builder(zone(), 1, 1);
 
     Register reg(0);
@@ -1670,10 +1671,10 @@ TEST_F(InterpreterTest, InterpreterSmiComparisons) {
                   v8::internal::kMaxInt / 4,
                   v8::internal::kMaxInt / 2};
 
-  for (size_t c = 0; c < arraysize(kComparisonTypes); c++) {
+  for (size_t c = 0; c < std::size(kComparisonTypes); c++) {
     Token::Value comparison = kComparisonTypes[c];
-    for (size_t i = 0; i < arraysize(inputs); i++) {
-      for (size_t j = 0; j < arraysize(inputs); j++) {
+    for (size_t i = 0; i < std::size(inputs); i++) {
+      for (size_t j = 0; j < std::size(inputs); j++) {
         FeedbackVectorSpec feedback_spec(zone());
         BytecodeArrayBuilder builder(zone(), 1, 1, &feedback_spec);
 
@@ -1712,10 +1713,10 @@ TEST_F(InterpreterTest, InterpreterHeapNumberComparisons) {
                      0.1000001,
                      1e99,
                      -1e-99};
-  for (size_t c = 0; c < arraysize(kComparisonTypes); c++) {
+  for (size_t c = 0; c < std::size(kComparisonTypes); c++) {
     Token::Value comparison = kComparisonTypes[c];
-    for (size_t i = 0; i < arraysize(inputs); i++) {
-      for (size_t j = 0; j < arraysize(inputs); j++) {
+    for (size_t i = 0; i < std::size(inputs); i++) {
+      for (size_t j = 0; j < std::size(inputs); j++) {
         AstValueFactory ast_factory(zone(), i_isolate()->ast_string_constants(),
                                     HashSeed(i_isolate()));
 
@@ -1754,10 +1755,10 @@ TEST_F(InterpreterTest, InterpreterBigIntComparisons) {
   // This test only checks that the recorded type feedback is kBigInt.
   AstBigInt inputs[] = {AstBigInt("0"), AstBigInt("-42"),
                         AstBigInt("0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF")};
-  for (size_t c = 0; c < arraysize(kComparisonTypes); c++) {
+  for (size_t c = 0; c < std::size(kComparisonTypes); c++) {
     Token::Value comparison = kComparisonTypes[c];
-    for (size_t i = 0; i < arraysize(inputs); i++) {
-      for (size_t j = 0; j < arraysize(inputs); j++) {
+    for (size_t i = 0; i < std::size(inputs); i++) {
+      for (size_t j = 0; j < std::size(inputs); j++) {
         AstValueFactory ast_factory(zone(), i_isolate()->ast_string_constants(),
                                     HashSeed(i_isolate()));
 
@@ -1794,10 +1795,10 @@ TEST_F(InterpreterTest, InterpreterBigIntComparisons) {
 TEST_F(InterpreterTest, InterpreterStringComparisons) {
   std::string inputs[] = {"A", "abc", "z", "", "Foo!", "Foo"};
 
-  for (size_t c = 0; c < arraysize(kComparisonTypes); c++) {
+  for (size_t c = 0; c < std::size(kComparisonTypes); c++) {
     Token::Value comparison = kComparisonTypes[c];
-    for (size_t i = 0; i < arraysize(inputs); i++) {
-      for (size_t j = 0; j < arraysize(inputs); j++) {
+    for (size_t i = 0; i < std::size(inputs); i++) {
+      for (size_t j = 0; j < std::size(inputs); j++) {
         AstValueFactory ast_factory(zone(), i_isolate()->ast_string_constants(),
                                     HashSeed(i_isolate()));
 
@@ -1860,10 +1861,10 @@ TEST_F(InterpreterTest, InterpreterMixedComparisons) {
 
   enum StringType { kInternalizedStringConstant, kComputedString };
 
-  for (size_t c = 0; c < arraysize(kComparisonTypes); c++) {
+  for (size_t c = 0; c < std::size(kComparisonTypes); c++) {
     Token::Value comparison = kComparisonTypes[c];
-    for (size_t i = 0; i < arraysize(inputs); i++) {
-      for (size_t j = 0; j < arraysize(inputs); j++) {
+    for (size_t i = 0; i < std::size(inputs); i++) {
+      for (size_t j = 0; j < std::size(inputs); j++) {
         // We test the case where either the lhs or the rhs is a string...
         for (WhichSideString which_side : {kLhsIsString, kRhsIsString}) {
           // ... and the case when the string is internalized or computed.
@@ -1951,8 +1952,8 @@ TEST_F(InterpreterTest, InterpreterStrictNotEqual) {
 
   // Test passing different types.
   const char* inputs[] = {"-1.77", "-40.333", "0.01", "55.77e5", "2.01"};
-  for (size_t i = 0; i < arraysize(inputs); i++) {
-    for (size_t j = 0; j < arraysize(inputs); j++) {
+  for (size_t i = 0; i < std::size(inputs); i++) {
+    for (size_t j = 0; j < std::size(inputs); j++) {
       double lhs = StringToDouble(inputs[i], NO_CONVERSION_FLAG);
       double rhs = StringToDouble(inputs[j], NO_CONVERSION_FLAG);
       Handle<Object> lhs_obj = factory->NewNumber(lhs);
@@ -1968,8 +1969,8 @@ TEST_F(InterpreterTest, InterpreterStrictNotEqual) {
 
   // Test passing string types.
   const char* inputs_str[] = {"A", "abc", "z", "", "Foo!", "Foo"};
-  for (size_t i = 0; i < arraysize(inputs_str); i++) {
-    for (size_t j = 0; j < arraysize(inputs_str); j++) {
+  for (size_t i = 0; i < std::size(inputs_str); i++) {
+    for (size_t j = 0; j < std::size(inputs_str); j++) {
       Handle<Object> lhs_obj =
           factory->NewStringFromAsciiChecked(inputs_str[i]);
       Handle<Object> rhs_obj =
@@ -1991,8 +1992,8 @@ TEST_F(InterpreterTest, InterpreterStrictNotEqual) {
                             0.1000001,
                             1e99,
                             -1e-99};
-  for (size_t i = 0; i < arraysize(inputs_number); i++) {
-    for (size_t j = 0; j < arraysize(inputs_number); j++) {
+  for (size_t i = 0; i < std::size(inputs_number); i++) {
+    for (size_t j = 0; j < std::size(inputs_number); j++) {
       Handle<Object> lhs_obj = factory->NewNumber(inputs_number[i]);
       Handle<Object> rhs_obj = factory->NewNumber(inputs_number[j]);
 
@@ -2037,7 +2038,7 @@ TEST_F(InterpreterTest, InterpreterCompareTypeOf) {
 #undef LITERAL_FLAG
   };
 
-  for (size_t l = 0; l < arraysize(kLiterals); l++) {
+  for (size_t l = 0; l < std::size(kLiterals); l++) {
     LiteralFlag literal_flag = kLiterals[l];
     if (literal_flag == LiteralFlag::kOther) continue;
 
@@ -2049,7 +2050,7 @@ TEST_F(InterpreterTest, InterpreterCompareTypeOf) {
     InterpreterTester tester(i_isolate(), bytecode_array);
     auto callable = tester.GetCallable<Handle<Object>>();
 
-    for (size_t i = 0; i < arraysize(inputs); i++) {
+    for (size_t i = 0; i < std::size(inputs); i++) {
       DirectHandle<Object> return_value =
           callable(inputs[i].first).ToHandleChecked();
       CHECK(IsBoolean(*return_value));
@@ -2066,7 +2067,7 @@ TEST_F(InterpreterTest, InterpreterInstanceOf) {
   Handle<i::JSObject> instance = factory->NewJSObject(func);
   Handle<i::Object> other = factory->NewNumber(3.3333);
   Handle<i::Object> cases[] = {Cast<i::Object>(instance), other};
-  for (size_t i = 0; i < arraysize(cases); i++) {
+  for (size_t i = 0; i < std::size(cases); i++) {
     bool expected_value = (i == 0);
     FeedbackVectorSpec feedback_spec(zone());
     BytecodeArrayBuilder builder(zone(), 1, 1, &feedback_spec);
@@ -2100,7 +2101,7 @@ TEST_F(InterpreterTest, InterpreterTestIn) {
       factory->NewJSArray(0, i::ElementsKind::PACKED_SMI_ELEMENTS);
   // Check for these properties on the array object
   const char* properties[] = {"length", "fuzzle", "x", "0"};
-  for (size_t i = 0; i < arraysize(properties); i++) {
+  for (size_t i = 0; i < std::size(properties); i++) {
     AstValueFactory ast_factory(zone(), i_isolate()->ast_string_constants(),
                                 HashSeed(i_isolate()));
 
@@ -2164,7 +2165,7 @@ TEST_F(InterpreterTest, InterpreterUnaryNotNonBoolean) {
   };
   ast_factory.Internalize(i_isolate());
 
-  for (size_t i = 0; i < arraysize(object_type_tuples); i++) {
+  for (size_t i = 0; i < std::size(object_type_tuples); i++) {
     BytecodeArrayBuilder builder(zone(), 1, 0);
 
     LoadLiteralForTest(&builder, object_type_tuples[i].first);
@@ -2189,7 +2190,7 @@ TEST_F(InterpreterTest, InterpreterTypeof) {
       std::make_pair("return typeof global_unallocated;", "undefined"),
   };
 
-  for (size_t i = 0; i < arraysize(typeof_vals); i++) {
+  for (size_t i = 0; i < std::size(typeof_vals); i++) {
     std::string source(InterpreterTester::SourceForBody(typeof_vals[i].first));
     InterpreterTester tester(i_isolate(), source.c_str());
 
@@ -2246,7 +2247,7 @@ TEST_F(InterpreterTest, InterpreterRegExpLiterals) {
                      factory->NewStringFromStaticChars("AbC")),
   };
 
-  for (size_t i = 0; i < arraysize(literals); i++) {
+  for (size_t i = 0; i < std::size(literals); i++) {
     std::string source(InterpreterTester::SourceForBody(literals[i].first));
     InterpreterTester tester(i_isolate(), source.c_str());
     auto callable = tester.GetCallable<>();
@@ -2272,7 +2273,7 @@ TEST_F(InterpreterTest, InterpreterArrayLiterals) {
       std::make_pair("var t = 't'; return [[t, t + 'est'], [1 + t]][0][1];\n",
                      factory->NewStringFromStaticChars("test"))};
 
-  for (size_t i = 0; i < arraysize(literals); i++) {
+  for (size_t i = 0; i < std::size(literals); i++) {
     std::string source(InterpreterTester::SourceForBody(literals[i].first));
     InterpreterTester tester(i_isolate(), source.c_str());
     auto callable = tester.GetCallable<>();
@@ -2321,7 +2322,7 @@ TEST_F(InterpreterTest, InterpreterObjectLiterals) {
                      handle(Smi::FromInt(987), i_isolate())),
   };
 
-  for (size_t i = 0; i < arraysize(literals); i++) {
+  for (size_t i = 0; i < std::size(literals); i++) {
     std::string source(InterpreterTester::SourceForBody(literals[i].first));
     InterpreterTester tester(i_isolate(), source.c_str());
     auto callable = tester.GetCallable<>();
@@ -2406,7 +2407,7 @@ TEST_F(InterpreterTest, InterpreterContextVariables) {
                      handle(Smi::FromInt(100), i_isolate())),
   };
 
-  for (size_t i = 0; i < arraysize(context_vars); i++) {
+  for (size_t i = 0; i < std::size(context_vars); i++) {
     std::string source(
         InterpreterTester::SourceForBody(context_vars[i].first.c_str()));
     InterpreterTester tester(i_isolate(), source.c_str());
@@ -2427,7 +2428,7 @@ TEST_F(InterpreterTest, InterpreterContextParameters) {
                      handle(Smi::FromInt(1), i_isolate())),
   };
 
-  for (size_t i = 0; i < arraysize(context_params); i++) {
+  for (size_t i = 0; i < std::size(context_params); i++) {
     std::string source = "function " + InterpreterTester::function_name() +
                          "(arg1, arg2, arg3) {" + context_params[i].first + "}";
     InterpreterTester tester(i_isolate(), source.c_str());
@@ -2462,7 +2463,7 @@ TEST_F(InterpreterTest, InterpreterOuterContextVariables) {
       "}"
       "var f = new Outer().getInnerFunc();");
 
-  for (size_t i = 0; i < arraysize(context_vars); i++) {
+  for (size_t i = 0; i < std::size(context_vars); i++) {
     std::string source = header + context_vars[i].first + footer;
     InterpreterTester tester(i_isolate(), source.c_str(), "*");
     auto callable = tester.GetCallable<>();
@@ -2487,7 +2488,7 @@ TEST_F(InterpreterTest, InterpreterComma) {
       std::make_pair("var a = 10; return b = a, b = b+1, b + 10;\n",
                      handle(Smi::FromInt(21), i_isolate()))};
 
-  for (size_t i = 0; i < arraysize(literals); i++) {
+  for (size_t i = 0; i < std::size(literals); i++) {
     std::string source(InterpreterTester::SourceForBody(literals[i].first));
     InterpreterTester tester(i_isolate(), source.c_str());
     auto callable = tester.GetCallable<>();
@@ -2512,7 +2513,7 @@ TEST_F(InterpreterTest, InterpreterLogicalOr) {
       std::make_pair("var a = '0', b = 10; return (a == 0) || b;\n",
                      factory->true_value())};
 
-  for (size_t i = 0; i < arraysize(literals); i++) {
+  for (size_t i = 0; i < std::size(literals); i++) {
     std::string source(InterpreterTester::SourceForBody(literals[i].first));
     InterpreterTester tester(i_isolate(), source.c_str());
     auto callable = tester.GetCallable<>();
@@ -2542,7 +2543,7 @@ TEST_F(InterpreterTest, InterpreterLogicalAnd) {
       std::make_pair("var x = 1, y = 3; return (x == 1) && (3 == 3) || y;\n",
                      factory->true_value())};
 
-  for (size_t i = 0; i < arraysize(literals); i++) {
+  for (size_t i = 0; i < std::size(literals); i++) {
     std::string source(InterpreterTester::SourceForBody(literals[i].first));
     InterpreterTester tester(i_isolate(), source.c_str());
     auto callable = tester.GetCallable<>();
@@ -2565,7 +2566,7 @@ TEST_F(InterpreterTest, InterpreterTryCatch) {
                      handle(Smi::FromInt(6), i_isolate())),
   };
 
-  for (size_t i = 0; i < arraysize(catches); i++) {
+  for (size_t i = 0; i < std::size(catches); i++) {
     std::string source(InterpreterTester::SourceForBody(catches[i].first));
     InterpreterTester tester(i_isolate(), source.c_str());
     auto callable = tester.GetCallable<>();
@@ -2620,7 +2621,7 @@ TEST_F(InterpreterTest, InterpreterTryFinally) {
   const char* try_wrapper =
       "(function() { try { return 'R' + f() } catch(e) { return 'E' + e }})()";
 
-  for (size_t i = 0; i < arraysize(finallies); i++) {
+  for (size_t i = 0; i < std::size(finallies); i++) {
     std::string source(InterpreterTester::SourceForBody(finallies[i].first));
     InterpreterTester tester(i_isolate(), source.c_str());
     tester.GetCallable<>();
@@ -2649,7 +2650,7 @@ TEST_F(InterpreterTest, InterpreterThrow) {
   const char* try_wrapper =
       "(function() { try { f(); } catch(e) { return e; }})()";
 
-  for (size_t i = 0; i < arraysize(throws); i++) {
+  for (size_t i = 0; i < std::size(throws); i++) {
     std::string source(InterpreterTester::SourceForBody(throws[i].first));
     InterpreterTester tester(i_isolate(), source.c_str());
     tester.GetCallable<>();
@@ -2707,7 +2708,7 @@ TEST_F(InterpreterTest, InterpreterCountOperators) {
                      handle(Smi::FromInt(1), i_isolate())),
   };
 
-  for (size_t i = 0; i < arraysize(count_ops); i++) {
+  for (size_t i = 0; i < std::size(count_ops); i++) {
     std::string source(InterpreterTester::SourceForBody(count_ops[i].first));
     InterpreterTester tester(i_isolate(), source.c_str());
     auto callable = tester.GetCallable<>();
@@ -2733,7 +2734,7 @@ TEST_F(InterpreterTest, InterpreterGlobalCountOperators) {
                      handle(Smi::FromInt(200), i_isolate())),
   };
 
-  for (size_t i = 0; i < arraysize(count_ops); i++) {
+  for (size_t i = 0; i < std::size(count_ops); i++) {
     InterpreterTester tester(i_isolate(), count_ops[i].first);
     auto callable = tester.GetCallable<>();
 
@@ -2759,7 +2760,7 @@ TEST_F(InterpreterTest, InterpreterCompoundExpressions) {
                      Handle<Object>(Smi::FromInt(26), i_isolate())),
   };
 
-  for (size_t i = 0; i < arraysize(compound_expr); i++) {
+  for (size_t i = 0; i < std::size(compound_expr); i++) {
     std::string source(
         InterpreterTester::SourceForBody(compound_expr[i].first));
     InterpreterTester tester(i_isolate(), source.c_str());
@@ -2780,7 +2781,7 @@ TEST_F(InterpreterTest, InterpreterGlobalCompoundExpressions) {
                      Handle<Object>(Smi::FromInt(80), i_isolate())),
   };
 
-  for (size_t i = 0; i < arraysize(compound_expr); i++) {
+  for (size_t i = 0; i < std::size(compound_expr); i++) {
     InterpreterTester tester(i_isolate(), compound_expr[i].first);
     auto callable = tester.GetCallable<>();
 
@@ -2825,7 +2826,7 @@ TEST_F(InterpreterTest, InterpreterCreateArguments) {
   };
 
   // Test passing no arguments.
-  for (size_t i = 0; i < arraysize(create_args); i++) {
+  for (size_t i = 0; i < std::size(create_args); i++) {
     InterpreterTester tester(i_isolate(), create_args[i].first);
     auto callable = tester.GetCallable<>();
     DirectHandle<Object> return_val = callable().ToHandleChecked();
@@ -2833,7 +2834,7 @@ TEST_F(InterpreterTest, InterpreterCreateArguments) {
   }
 
   // Test passing one argument.
-  for (size_t i = 0; i < arraysize(create_args); i++) {
+  for (size_t i = 0; i < std::size(create_args); i++) {
     InterpreterTester tester(i_isolate(), create_args[i].first);
     auto callable = tester.GetCallable<Handle<Object>>();
     DirectHandle<Object> return_val =
@@ -2846,7 +2847,7 @@ TEST_F(InterpreterTest, InterpreterCreateArguments) {
   }
 
   // Test passing three argument.
-  for (size_t i = 0; i < arraysize(create_args); i++) {
+  for (size_t i = 0; i < std::size(create_args); i++) {
     Handle<Object> args[3] = {
         handle(Smi::FromInt(40), i_isolate()),
         handle(Smi::FromInt(60), i_isolate()),
@@ -2882,7 +2883,7 @@ TEST_F(InterpreterTest, InterpreterConditional) {
                      handle(Smi::FromInt(5), i_isolate())),
   };
 
-  for (size_t i = 0; i < arraysize(conditional); i++) {
+  for (size_t i = 0; i < std::size(conditional); i++) {
     std::string source(InterpreterTester::SourceForBody(conditional[i].first));
     InterpreterTester tester(i_isolate(), source.c_str());
     auto callable = tester.GetCallable<>();
@@ -2923,7 +2924,7 @@ TEST_F(InterpreterTest, InterpreterDelete) {
       std::make_pair("return delete 'test';", factory->ToBoolean(true))};
 
   // Test delete in sloppy mode
-  for (size_t i = 0; i < arraysize(test_delete); i++) {
+  for (size_t i = 0; i < std::size(test_delete); i++) {
     std::string source(InterpreterTester::SourceForBody(test_delete[i].first));
     InterpreterTester tester(i_isolate(), source.c_str());
     auto callable = tester.GetCallable<>();
@@ -2933,7 +2934,7 @@ TEST_F(InterpreterTest, InterpreterDelete) {
   }
 
   // Test delete in strict mode
-  for (size_t i = 0; i < arraysize(test_delete); i++) {
+  for (size_t i = 0; i < std::size(test_delete); i++) {
     std::string strict_test =
         "'use strict'; " + std::string(test_delete[i].first);
     std::string source(InterpreterTester::SourceForBody(strict_test.c_str()));
@@ -2971,7 +2972,7 @@ TEST_F(InterpreterTest, InterpreterDeleteSloppyUnqualifiedIdentifier) {
                      "return sloppy_b;",
                      factory->ToBoolean(true))};
 
-  for (size_t i = 0; i < arraysize(test_delete); i++) {
+  for (size_t i = 0; i < std::size(test_delete); i++) {
     std::string source(InterpreterTester::SourceForBody(test_delete[i].first));
     InterpreterTester tester(i_isolate(), source.c_str());
     auto callable = tester.GetCallable<>();
@@ -3035,7 +3036,7 @@ TEST_F(InterpreterTest, InterpreterGlobalDelete) {
                      "f();",
                      factory->ToBoolean(true))};
 
-  for (size_t i = 0; i < arraysize(test_global_delete); i++) {
+  for (size_t i = 0; i < std::size(test_global_delete); i++) {
     InterpreterTester tester(i_isolate(), test_global_delete[i].first);
     auto callable = tester.GetCallable<>();
 
@@ -3127,7 +3128,7 @@ TEST_F(InterpreterTest, InterpreterBasicLoops) {
                      "return b;\n",
                      Handle<Object>(Smi::FromInt(30), i_isolate()))};
 
-  for (size_t i = 0; i < arraysize(loops); i++) {
+  for (size_t i = 0; i < std::size(loops); i++) {
     std::string source(InterpreterTester::SourceForBody(loops[i].first));
     InterpreterTester tester(i_isolate(), source.c_str());
     auto callable = tester.GetCallable<>();
@@ -3311,7 +3312,7 @@ TEST_F(InterpreterTest, InterpreterForIn) {
       }
     }
 
-    for (size_t i = 0; i < arraysize(for_in_samples); i++) {
+    for (size_t i = 0; i < std::size(for_in_samples); i++) {
       std::ostringstream body_os;
       body_os << wide_os.str() << for_in_samples[i].first;
       std::string body(body_os.str());
@@ -3423,7 +3424,7 @@ TEST_F(InterpreterTest, InterpreterForOf) {
        factory->NewStringFromStaticChars("dcba")},
   };
 
-  for (size_t i = 0; i < arraysize(for_of); i++) {
+  for (size_t i = 0; i < std::size(for_of); i++) {
     InterpreterTester tester(i_isolate(), for_of[i].first);
     auto callable = tester.GetCallable<>();
     DirectHandle<Object> return_val = callable().ToHandleChecked();
@@ -3498,7 +3499,7 @@ TEST_F(InterpreterTest, InterpreterSwitch) {
                      handle(Smi::FromInt(5), i_isolate())),
   };
 
-  for (size_t i = 0; i < arraysize(switch_ops); i++) {
+  for (size_t i = 0; i < std::size(switch_ops); i++) {
     std::string source(InterpreterTester::SourceForBody(switch_ops[i].first));
     InterpreterTester tester(i_isolate(), source.c_str());
     auto callable = tester.GetCallable<>();
@@ -3530,7 +3531,7 @@ TEST_F(InterpreterTest, InterpreterSloppyThis) {
                      factory->undefined_value()),
   };
 
-  for (size_t i = 0; i < arraysize(sloppy_this); i++) {
+  for (size_t i = 0; i < std::size(sloppy_this); i++) {
     InterpreterTester tester(i_isolate(), sloppy_this[i].first);
     auto callable = tester.GetCallable<>();
 
@@ -3695,7 +3696,7 @@ TEST_F(InterpreterTest, InterpreterAssignmentInExpressions) {
   };
 
   const int arg_value = 40;
-  for (size_t i = 0; i < arraysize(samples); i++) {
+  for (size_t i = 0; i < std::size(samples); i++) {
     InterpreterTester tester(i_isolate(), samples[i].first);
     auto callable = tester.GetCallable<Handle<Object>>();
     DirectHandle<Object> return_val =
@@ -3734,7 +3735,7 @@ TEST_F(InterpreterTest, InterpreterToName) {
        factory->NewNumberFromInt(10)},
   };
 
-  for (size_t i = 0; i < arraysize(to_name_tests); i++) {
+  for (size_t i = 0; i < std::size(to_name_tests); i++) {
     std::string source(
         InterpreterTester::SourceForBody(to_name_tests[i].first));
     InterpreterTester tester(i_isolate(), source.c_str());
@@ -3767,7 +3768,7 @@ TEST_F(InterpreterTest, TemporaryRegisterAllocation) {
        factory->NewNumberFromInt(71)},
   };
 
-  for (size_t i = 0; i < arraysize(reg_tests); i++) {
+  for (size_t i = 0; i < std::size(reg_tests); i++) {
     InterpreterTester tester(i_isolate(), reg_tests[i].first);
     auto callable = tester.GetCallable<>();
 
@@ -3799,7 +3800,7 @@ TEST_F(InterpreterTest, InterpreterLookupSlot) {
        handle(Smi::FromInt(20), i_isolate())},
   };
 
-  for (size_t i = 0; i < arraysize(lookup_slot); i++) {
+  for (size_t i = 0; i < std::size(lookup_slot); i++) {
     std::string script = std::string(function_prologue) +
                          std::string(lookup_slot[i].first) +
                          std::string(function_epilogue);
@@ -3835,7 +3836,7 @@ TEST_F(InterpreterTest, InterpreterLookupContextSlot) {
                       "return x;", handle(Smi::zero(), i_isolate())),
   };
 
-  for (size_t i = 0; i < arraysize(lookup_slot); i++) {
+  for (size_t i = 0; i < std::size(lookup_slot); i++) {
     std::string body = std::string(std::get<0>(lookup_slot[i])) +
                        std::string(inner_function_prologue) +
                        std::string(std::get<1>(lookup_slot[i])) +
@@ -3873,7 +3874,7 @@ TEST_F(InterpreterTest, InterpreterLookupGlobalSlot) {
                       handle(Smi::zero(), i_isolate())),
   };
 
-  for (size_t i = 0; i < arraysize(lookup_slot); i++) {
+  for (size_t i = 0; i < std::size(lookup_slot); i++) {
     std::string body = std::string(std::get<0>(lookup_slot[i])) +
                        std::string(inner_function_prologue) +
                        std::string(std::get<1>(lookup_slot[i])) +
@@ -3902,7 +3903,7 @@ TEST_F(InterpreterTest, InterpreterCallLookupSlot) {
        handle(Smi::FromInt(30), i_isolate())},
   };
 
-  for (size_t i = 0; i < arraysize(call_lookup); i++) {
+  for (size_t i = 0; i < std::size(call_lookup); i++) {
     std::string source(InterpreterTester::SourceForBody(call_lookup[i].first));
     InterpreterTester tester(i_isolate(), source.c_str());
     auto callable = tester.GetCallable<>();
@@ -3941,7 +3942,7 @@ TEST_F(InterpreterTest, InterpreterLookupSlotWide) {
        handle(Smi::FromInt(20), i_isolate())},
   };
 
-  for (size_t i = 0; i < arraysize(lookup_slot); i++) {
+  for (size_t i = 0; i < std::size(lookup_slot); i++) {
     std::string script = std::string(function_prologue) + lookup_slot[i].first +
                          std::string(function_epilogue);
 
@@ -3979,7 +3980,7 @@ TEST_F(InterpreterTest, InterpreterDeleteLookupSlot) {
       {"'use strict'; return delete obj.val;", factory->true_value()},
   };
 
-  for (size_t i = 0; i < arraysize(delete_lookup_slot); i++) {
+  for (size_t i = 0; i < std::size(delete_lookup_slot); i++) {
     std::string script = std::string(function_prologue) +
                          std::string(delete_lookup_slot[i].first) +
                          std::string(function_epilogue);
@@ -4063,7 +4064,7 @@ TEST_F(InterpreterTest, InterpreterEval) {
        factory->NewStringFromStaticChars("object")},
   };
 
-  for (size_t i = 0; i < arraysize(eval); i++) {
+  for (size_t i = 0; i < std::size(eval); i++) {
     std::string source(InterpreterTester::SourceForBody(eval[i].first));
     InterpreterTester tester(i_isolate(), source.c_str());
     auto callable = tester.GetCallable<>();
@@ -4084,7 +4085,7 @@ TEST_F(InterpreterTest, InterpreterEvalParams) {
        handle(Smi::FromInt(30), i_isolate())},
   };
 
-  for (size_t i = 0; i < arraysize(eval_params); i++) {
+  for (size_t i = 0; i < std::size(eval_params); i++) {
     std::string source = "function " + InterpreterTester::function_name() +
                          "(p1) {" + eval_params[i].first + "}";
     InterpreterTester tester(i_isolate(), source.c_str());
@@ -4111,7 +4112,7 @@ TEST_F(InterpreterTest, InterpreterEvalGlobal) {
        factory->NewStringFromStaticChars("undefined")},
   };
 
-  for (size_t i = 0; i < arraysize(eval_global); i++) {
+  for (size_t i = 0; i < std::size(eval_global); i++) {
     InterpreterTester tester(i_isolate(), eval_global[i].first, "test");
     auto callable = tester.GetCallable<>();
 
@@ -4158,7 +4159,7 @@ TEST_F(InterpreterTest, InterpreterEvalVariableDecl) {
       // TODO(mythria): Add tests with const declarations.
   };
 
-  for (size_t i = 0; i < arraysize(eval_global); i++) {
+  for (size_t i = 0; i < std::size(eval_global); i++) {
     InterpreterTester tester(i_isolate(), eval_global[i].first, "*");
     auto callable = tester.GetCallable<>();
 
@@ -4178,7 +4179,7 @@ TEST_F(InterpreterTest, InterpreterEvalFunctionDecl) {
        handle(Smi::FromInt(40), i_isolate())},
   };
 
-  for (size_t i = 0; i < arraysize(eval_func_decl); i++) {
+  for (size_t i = 0; i < std::size(eval_func_decl); i++) {
     InterpreterTester tester(i_isolate(), eval_func_decl[i].first, "*");
     auto callable = tester.GetCallable<>();
 
@@ -4344,7 +4345,7 @@ TEST_F(InterpreterTest, InterpreterWithStatement) {
        handle(Smi::FromInt(42), i_isolate())},
   };
 
-  for (size_t i = 0; i < arraysize(with_stmt); i++) {
+  for (size_t i = 0; i < std::size(with_stmt); i++) {
     std::string source(InterpreterTester::SourceForBody(with_stmt[i].first));
     InterpreterTester tester(i_isolate(), source.c_str());
     auto callable = tester.GetCallable<>();
@@ -4403,7 +4404,7 @@ TEST_F(InterpreterTest, InterpreterClassLiterals) {
        handle(Smi::FromInt(106), i_isolate())},
   };
 
-  for (size_t i = 0; i < arraysize(examples); ++i) {
+  for (size_t i = 0; i < std::size(examples); ++i) {
     std::string source(InterpreterTester::SourceForBody(examples[i].first));
     InterpreterTester tester(i_isolate(), source.c_str(), "*");
     auto callable = tester.GetCallable<>();
@@ -4461,7 +4462,7 @@ TEST_F(InterpreterTest, InterpreterClassAndSuperClass) {
        handle(Smi::FromInt(10), i_isolate())},
   };
 
-  for (size_t i = 0; i < arraysize(examples); ++i) {
+  for (size_t i = 0; i < std::size(examples); ++i) {
     std::string source(InterpreterTester::SourceForBody(examples[i].first));
     InterpreterTester tester(i_isolate(), source.c_str(), "*");
     auto callable = tester.GetCallable<>();
@@ -4502,7 +4503,7 @@ TEST_F(InterpreterTest, InterpreterConstDeclaration) {
   };
 
   // Tests for sloppy mode.
-  for (size_t i = 0; i < arraysize(const_decl); i++) {
+  for (size_t i = 0; i < std::size(const_decl); i++) {
     std::string source(InterpreterTester::SourceForBody(const_decl[i].first));
     InterpreterTester tester(i_isolate(), source.c_str());
     auto callable = tester.GetCallable<>();
@@ -4512,7 +4513,7 @@ TEST_F(InterpreterTest, InterpreterConstDeclaration) {
   }
 
   // Tests for strict mode.
-  for (size_t i = 0; i < arraysize(const_decl); i++) {
+  for (size_t i = 0; i < std::size(const_decl); i++) {
     std::string strict_body =
         "'use strict'; " + std::string(const_decl[i].first);
     std::string source(InterpreterTester::SourceForBody(strict_body.c_str()));
@@ -4539,7 +4540,7 @@ TEST_F(InterpreterTest, InterpreterConstDeclarationLookupSlots) {
   };
 
   // Tests for sloppy mode.
-  for (size_t i = 0; i < arraysize(const_decl); i++) {
+  for (size_t i = 0; i < std::size(const_decl); i++) {
     std::string source(InterpreterTester::SourceForBody(const_decl[i].first));
     InterpreterTester tester(i_isolate(), source.c_str());
     auto callable = tester.GetCallable<>();
@@ -4549,7 +4550,7 @@ TEST_F(InterpreterTest, InterpreterConstDeclarationLookupSlots) {
   }
 
   // Tests for strict mode.
-  for (size_t i = 0; i < arraysize(const_decl); i++) {
+  for (size_t i = 0; i < std::size(const_decl); i++) {
     std::string strict_body =
         "'use strict'; " + std::string(const_decl[i].first);
     std::string source(InterpreterTester::SourceForBody(strict_body.c_str()));
@@ -4592,7 +4593,7 @@ TEST_F(InterpreterTest, InterpreterConstInLookupContextChain) {
       {"try { outerConst = 30 } catch(e) { return -1; }",
        handle(Smi::FromInt(-1), i_isolate())}};
 
-  for (size_t i = 0; i < arraysize(const_decl); i++) {
+  for (size_t i = 0; i < std::size(const_decl); i++) {
     std::string script = std::string(prologue) +
                          std::string(const_decl[i].first) +
                          std::string(epilogue);
@@ -4621,7 +4622,7 @@ TEST_F(InterpreterTest, InterpreterIllegalConstDeclaration) {
   };
 
   // Tests for sloppy mode.
-  for (size_t i = 0; i < arraysize(const_decl); i++) {
+  for (size_t i = 0; i < std::size(const_decl); i++) {
     std::string source(InterpreterTester::SourceForBody(const_decl[i].first));
     InterpreterTester tester(i_isolate(), source.c_str());
     v8::Local<v8::String> message = tester.CheckThrowsReturnMessage()->Get();
@@ -4630,7 +4631,7 @@ TEST_F(InterpreterTest, InterpreterIllegalConstDeclaration) {
   }
 
   // Tests for strict mode.
-  for (size_t i = 0; i < arraysize(const_decl); i++) {
+  for (size_t i = 0; i < std::size(const_decl); i++) {
     std::string strict_body =
         "'use strict'; " + std::string(const_decl[i].first);
     std::string source(InterpreterTester::SourceForBody(strict_body.c_str()));
@@ -4653,7 +4654,7 @@ TEST_F(InterpreterTest, InterpreterGenerators) {
        factory->NewNumberFromInt(42)},
   };
 
-  for (size_t i = 0; i < arraysize(tests); i++) {
+  for (size_t i = 0; i < std::size(tests); i++) {
     std::string source(InterpreterTester::SourceForBody(tests[i].first));
     InterpreterTester tester(i_isolate(), source.c_str());
     auto callable = tester.GetCallable<>();
@@ -5105,7 +5106,7 @@ TEST_F(InterpreterTest, UnoptimizedFrameSlotAlignment) {
                     base::VectorOf(args, 1))
         .ToHandleChecked();
   }
-  CHECK_EQ(callback_count, static_cast<int>(arraysize(sources) * 2));
+  CHECK_EQ(callback_count, static_cast<int>(std::size(sources) * 2));
 }
 
 TEST_F(InterpreterTest, JumpLoopOsrToBaselineClobbersAccumulator) {

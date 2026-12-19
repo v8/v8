@@ -28,6 +28,7 @@
 // Tests of profiles generator and utilities.
 
 #include <array>
+#include <iterator>
 
 #include "include/v8-function.h"
 #include "include/v8-profiler.h"
@@ -146,7 +147,7 @@ TEST_F(ProfileGeneratorTest, ProfileTreeAddPathFromEnd) {
 
   CodeEntry* path[] = {nullptr, &entry3, nullptr, &entry2,
                        nullptr, nullptr, &entry1, nullptr};
-  std::vector<CodeEntry*> path_vec(path, path + arraysize(path));
+  std::vector<CodeEntry*> path_vec(path, path + std::size(path));
   tree.AddPathFromEnd(path_vec);
   CHECK(!helper.Walk(&entry2));
   CHECK(!helper.Walk(&entry3));
@@ -176,7 +177,7 @@ TEST_F(ProfileGeneratorTest, ProfileTreeAddPathFromEnd) {
   CHECK_EQ(2u, node3->self_ticks());
 
   CodeEntry* path2[] = {&entry2, &entry2, &entry1};
-  std::vector<CodeEntry*> path2_vec(path2, path2 + arraysize(path2));
+  std::vector<CodeEntry*> path2_vec(path2, path2 + std::size(path2));
   tree.AddPathFromEnd(path2_vec);
   CHECK(!helper.Walk(&entry2));
   CHECK(!helper.Walk(&entry3));
@@ -223,7 +224,7 @@ TEST_F(ProfileGeneratorTest, ProfileTreeCalculateTotalTicks) {
 
   CodeEntry entry1(i::LogEventListener::CodeTag::kFunction, "aaa");
   CodeEntry* e1_path[] = {&entry1};
-  std::vector<CodeEntry*> e1_path_vec(e1_path, e1_path + arraysize(e1_path));
+  std::vector<CodeEntry*> e1_path_vec(e1_path, e1_path + std::size(e1_path));
 
   ProfileTree single_child_tree(i_isolate());
   single_child_tree.AddPathFromEnd(e1_path_vec);
@@ -238,7 +239,7 @@ TEST_F(ProfileGeneratorTest, ProfileTreeCalculateTotalTicks) {
   CodeEntry entry2(i::LogEventListener::CodeTag::kFunction, "bbb");
   CodeEntry* e2_e1_path[] = {&entry2, &entry1};
   std::vector<CodeEntry*> e2_e1_path_vec(e2_e1_path,
-                                         e2_e1_path + arraysize(e2_e1_path));
+                                         e2_e1_path + std::size(e2_e1_path));
 
   ProfileTree flat_tree(i_isolate());
   ProfileTreeTestHelper flat_helper(&flat_tree);
@@ -260,10 +261,10 @@ TEST_F(ProfileGeneratorTest, ProfileTreeCalculateTotalTicks) {
   CHECK_EQ(2u, node1->self_ticks());
 
   CodeEntry* e2_path[] = {&entry2};
-  std::vector<CodeEntry*> e2_path_vec(e2_path, e2_path + arraysize(e2_path));
+  std::vector<CodeEntry*> e2_path_vec(e2_path, e2_path + std::size(e2_path));
   CodeEntry entry3(i::LogEventListener::CodeTag::kFunction, "ccc");
   CodeEntry* e3_path[] = {&entry3};
-  std::vector<CodeEntry*> e3_path_vec(e3_path, e3_path + arraysize(e3_path));
+  std::vector<CodeEntry*> e3_path_vec(e3_path, e3_path + std::size(e3_path));
 
   ProfileTree wide_tree(i_isolate());
   ProfileTreeTestHelper wide_helper(&wide_tree);

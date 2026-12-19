@@ -5,6 +5,7 @@
 #include <stdlib.h>
 
 #include <initializer_list>
+#include <iterator>
 #include <utility>
 
 #include "src/base/logging.h"
@@ -722,8 +723,8 @@ Handle<Code> CreateDummyOptimizedCode(Isolate* isolate) {
   uint8_t buffer[1];
   CodeDesc desc;
   desc.buffer = buffer;
-  desc.buffer_size = arraysize(buffer);
-  desc.instr_size = arraysize(buffer);
+  desc.buffer_size = std::size(buffer);
+  desc.instr_size = std::size(buffer);
   return Factory::CodeBuilder(isolate, desc, CodeKind::TURBOFAN_JS)
       .set_is_turbofanned()
       .set_empty_source_position_table()
@@ -891,7 +892,7 @@ void TestGeneralizeField(Isolate* isolate, const CRFTData& from,
   // transition tree.
   static_assert(kPropCount > 4);
   int indices[] = {0, 2, kPropCount - 1};
-  for (int i = 0; i < static_cast<int>(arraysize(indices)); i++) {
+  for (int i = 0; i < static_cast<int>(std::size(indices)); i++) {
     TestGeneralizeField(isolate, -1, indices[i], from, to, expected,
                         expected_alert);
   }
@@ -901,7 +902,7 @@ void TestGeneralizeField(Isolate* isolate, const CRFTData& from,
     // transition tree. "None -> anything" representation changes make sense
     // only for "attached" maps.
     int indices2[] = {0, kPropCount - 1};
-    for (int i = 0; i < static_cast<int>(arraysize(indices2)); i++) {
+    for (int i = 0; i < static_cast<int>(std::size(indices2)); i++) {
       TestGeneralizeField(isolate, indices2[i], 2, from, to, expected,
                           expected_alert);
     }
@@ -2462,7 +2463,7 @@ TEST_F(FieldTypeTrackingTest, ElementsKindTransitionFromMapOwningDescriptor) {
 
   for (auto& direction :
        {UpdateDirectionCheck::kFwd, UpdateDirectionCheck::kBwd}) {
-    for (size_t i = 0; i < arraysize(configs); i++) {
+    for (size_t i = 0; i < std::size(configs); i++) {
       TestMultipleElementsKindTransitions(isolate, &configs[i], direction);
     }
   }
@@ -2512,7 +2513,7 @@ TEST_F(FieldTypeTrackingTest,
 
   for (auto& direction :
        {UpdateDirectionCheck::kFwd, UpdateDirectionCheck::kBwd}) {
-    for (size_t i = 0; i < arraysize(configs); i++) {
+    for (size_t i = 0; i < std::size(configs); i++) {
       TestMultipleElementsKindTransitions(isolate, &configs[i], direction);
     }
   }

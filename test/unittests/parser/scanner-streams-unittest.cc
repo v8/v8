@@ -2,6 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <iterator>
 #include <utility>
 #include <vector>
 
@@ -220,8 +221,8 @@ TEST_F(ScannerStreamsTest, Utf8StreamMaxNonSurrogateCharCode) {
 
 TEST_F(ScannerStreamsTest, Utf8StreamBOM) {
   // Construct test string w/ UTF-8 BOM (byte order mark)
-  char data[3 + arraysize(unicode_utf8)] = {"\xef\xbb\xbf"};
-  strncpy(data + 3, unicode_utf8, arraysize(unicode_utf8));
+  char data[3 + std::size(unicode_utf8)] = {"\xef\xbb\xbf"};
+  strncpy(data + 3, unicode_utf8, std::size(unicode_utf8));
 
   const char* chunks[] = {data, "\0"};
   ChunkSource chunk_source(chunks);
@@ -253,8 +254,8 @@ TEST_F(ScannerStreamsTest, Utf8StreamBOM) {
 TEST_F(ScannerStreamsTest, Utf8SplitBOM) {
   // Construct chunks with a BOM split into two chunks.
   char partial_bom[] = "\xef\xbb";
-  char data[1 + arraysize(unicode_utf8)] = {"\xbf"};
-  strncpy(data + 1, unicode_utf8, arraysize(unicode_utf8));
+  char data[1 + std::size(unicode_utf8)] = {"\xbf"};
+  strncpy(data + 1, unicode_utf8, std::size(unicode_utf8));
 
   {
     const char* chunks[] = {partial_bom, data, "\0"};
@@ -303,7 +304,7 @@ TEST_F(ScannerStreamsTest, Utf8AdvanceUntil) {
   // Test utf-8 advancing until a certain char.
 
   const char line_term = '\n';
-  const size_t kLen = arraysize(unicode_utf8);
+  const size_t kLen = std::size(unicode_utf8);
   char data[kLen + 1];
   strncpy(data, unicode_utf8, kLen);
   data[kLen - 1] = line_term;
@@ -365,7 +366,7 @@ TEST_F(ScannerStreamsTest, Utf8AdvanceUntilOverChunkBoundaries) {
   // Split the test string at each byte and pass it to the stream. This way,
   // we'll have a split at each possible boundary.
   size_t len = strlen(unicode_utf8);
-  char buffer[arraysize(unicode_utf8) + 4];
+  char buffer[std::size(unicode_utf8) + 4];
   for (size_t i = 1; i < len; i++) {
     // Copy source string into buffer, splitting it at i.
     // Then add three chunks, 0..i-1, i..strlen-1, empty.
@@ -394,7 +395,7 @@ TEST_F(ScannerStreamsTest, Utf8ChunkBoundaries) {
   // Split the test string at each byte and pass it to the stream. This way,
   // we'll have a split at each possible boundary.
   size_t len = strlen(unicode_utf8);
-  char buffer[arraysize(unicode_utf8) + 3];
+  char buffer[std::size(unicode_utf8) + 3];
   for (size_t i = 1; i < len; i++) {
     // Copy source string into buffer, splitting it at i.
     // Then add three chunks, 0..i-1, i..strlen-1, empty.
@@ -421,7 +422,7 @@ TEST_F(ScannerStreamsTest, Utf8ChunkBoundaries) {
 TEST_F(ScannerStreamsTest, Utf8SingleByteChunks) {
   // Have each byte as a single-byte chunk.
   size_t len = strlen(unicode_utf8);
-  char buffer[arraysize(unicode_utf8) + 4];
+  char buffer[std::size(unicode_utf8) + 4];
   for (size_t i = 1; i < len - 1; i++) {
     // Copy source string into buffer, make a single-byte chunk at i.
     memcpy(buffer, unicode_utf8, i);
@@ -732,12 +733,12 @@ TEST_F(ScannerStreamsTest, CharacterStreams) {
 
   // 4k large buffer.
   char buffer[4096 + 1];
-  for (unsigned i = 0; i < arraysize(buffer); i++) {
+  for (unsigned i = 0; i < std::size(buffer); i++) {
     buffer[i] = static_cast<char>(i & 0x7F);
   }
-  buffer[arraysize(buffer) - 1] = '\0';
-  TestCharacterStreams(buffer, arraysize(buffer) - 1);
-  TestCharacterStreams(buffer, arraysize(buffer) - 1, 576, 3298);
+  buffer[std::size(buffer) - 1] = '\0';
+  TestCharacterStreams(buffer, std::size(buffer) - 1);
+  TestCharacterStreams(buffer, std::size(buffer) - 1, 576, 3298);
 }
 
 // Regression test for crbug.com/651333. Read invalid utf-8.
@@ -749,7 +750,7 @@ TEST_F(ScannerStreamsTest, Regress651333) {
 
   // Run the test for all sub-strings 0..N of bytes, to make sure we hit the
   // error condition in and at chunk boundaries.
-  for (size_t len = 0; len < arraysize(bytes); len++) {
+  for (size_t len = 0; len < std::size(bytes); len++) {
     // Read len bytes from bytes, and compare against the expected unicode
     // characters. Expect kBadChar ( == Unicode replacement char == code point
     // 65533) instead of the incorrectly coded Latin1 char.
@@ -807,7 +808,7 @@ TEST_F(ScannerStreamsTest, Regress6377) {
       {0xFF, 97},
       {0xD800, 0xDC00, 97, 0xFF},
   };
-  CHECK_EQ(unicode_expected.size(), arraysize(cases));
+  CHECK_EQ(unicode_expected.size(), std::size(cases));
   TestChunkStreamAgainstReference(cases, unicode_expected);
 }
 
@@ -827,7 +828,7 @@ TEST_F(ScannerStreamsTest, Regress6836) {
       {0x58, 0xFFFD},
       {0x58, 0xFFFD},
   };
-  CHECK_EQ(unicode_expected.size(), arraysize(cases));
+  CHECK_EQ(unicode_expected.size(), std::size(cases));
   TestChunkStreamAgainstReference(cases, unicode_expected);
 }
 
@@ -854,7 +855,7 @@ TEST_F(ScannerStreamsTest, TestOverlongAndInvalidSequences) {
       {0x58, 0xFFFD, 0xFFFD, 0xFFFD, 0x59},
       {0x58, 0xFFFD, 0xFFFD, 0xFFFD, 0xFFFD, 0x59},
   };
-  CHECK_EQ(unicode_expected.size(), arraysize(cases));
+  CHECK_EQ(unicode_expected.size(), std::size(cases));
   TestChunkStreamAgainstReference(cases, unicode_expected);
 }
 

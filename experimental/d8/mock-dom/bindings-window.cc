@@ -7,6 +7,7 @@
 
 #include <cmath>
 #include <cstdlib>
+#include <iterator>
 #include <map>
 
 #include "experimental/d8/mock-dom/bindings.h"
@@ -55,7 +56,7 @@ void InstallLocationBindings(Isolate* isolate) {
       {"search", [](const ParsedURL& u) { return u.Search(); }},
       {"origin", [](const ParsedURL& u) { return u.Origin(); }},
   };
-  for (size_t i = 0; i < arraysize(kParts); ++i) {
+  for (size_t i = 0; i < std::size(kParts); ++i) {
     DefineAccessor(
         isolate, kLocation, kParts[i].name,
         [](const CallbackInfo& info) {
@@ -1186,7 +1187,7 @@ void InstallWindowMembers(Isolate* isolate) {
       {"screenTop", [](Window*) -> double { return 0; }},
       {"length", [](Window*) -> double { return 0; }},
   };
-  for (size_t i = 0; i < arraysize(kNumbers); ++i) {
+  for (size_t i = 0; i < std::size(kNumbers); ++i) {
     DefineGlobalAccessor(
         isolate, kNumbers[i].name,
         [](const CallbackInfo& info) {

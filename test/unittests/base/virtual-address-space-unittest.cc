@@ -4,6 +4,8 @@
 
 #include "src/base/virtual-address-space.h"
 
+#include <iterator>
+
 #include "src/base/emulated-virtual-address-subspace.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -34,7 +36,7 @@ void TestBasicPageAllocation(v8::VirtualAddressSpace* space) {
 
   std::vector<Address> allocations;
   size_t alignment = space->allocation_granularity();
-  for (size_t i = 0; i < arraysize(allocation_sizes); i++) {
+  for (size_t i = 0; i < std::size(allocation_sizes); i++) {
     size_t size = allocation_sizes[i] * KB;
     if (!IsAligned(size, space->allocation_granularity())) continue;
     Address allocation =
@@ -68,7 +70,7 @@ void TestPageAllocationAlignment(v8::VirtualAddressSpace* space) {
   const size_t alignments[] = {1, 2, 4, 8, 16, 32, 64};
   const size_t size = space->allocation_granularity();
 
-  for (size_t i = 0; i < arraysize(alignments); i++) {
+  for (size_t i = 0; i < std::size(alignments); i++) {
     size_t alignment = alignments[i] * space->allocation_granularity();
     Address allocation =
         space->AllocatePages(VirtualAddressSpace::kNoHint, size, alignment,

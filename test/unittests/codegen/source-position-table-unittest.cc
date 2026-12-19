@@ -4,6 +4,7 @@
 
 #include "src/codegen/source-position-table.h"
 
+#include <iterator>
 #include <vector>
 
 #include "test/unittests/test-utils.h"
@@ -35,7 +36,7 @@ static int offsets[] = {0,   1,   2,    3,    4,     30,      31,  32,
                         129, 250, 1000, 9999, 12000, 31415926};
 
 TEST_F(SourcePositionTableTest, EncodeStatement) {
-  for (size_t i = 0; i < arraysize(offsets); i++) {
+  for (size_t i = 0; i < std::size(offsets); i++) {
     builder()->AddPosition(offsets[i], toPos(offsets[i]), true);
   }
 
@@ -45,7 +46,7 @@ TEST_F(SourcePositionTableTest, EncodeStatement) {
 }
 
 TEST_F(SourcePositionTableTest, EncodeStatementDuplicates) {
-  for (size_t i = 0; i < arraysize(offsets); i++) {
+  for (size_t i = 0; i < std::size(offsets); i++) {
     builder()->AddPosition(offsets[i], toPos(offsets[i]), true);
     builder()->AddPosition(offsets[i], toPos(offsets[i] + 1), true);
   }
@@ -56,7 +57,7 @@ TEST_F(SourcePositionTableTest, EncodeStatementDuplicates) {
 }
 
 TEST_F(SourcePositionTableTest, EncodeExpression) {
-  for (size_t i = 0; i < arraysize(offsets); i++) {
+  for (size_t i = 0; i < std::size(offsets); i++) {
     builder()->AddPosition(offsets[i], toPos(offsets[i]), false);
   }
   CHECK(!builder()->ToSourcePositionTable(isolate()).is_null());
@@ -65,7 +66,7 @@ TEST_F(SourcePositionTableTest, EncodeExpression) {
 TEST_F(SourcePositionTableTest, EncodeAscendingPositive) {
   int code_offset = 0;
   int source_position = 0;
-  for (size_t i = 0; i < arraysize(offsets); i++) {
+  for (size_t i = 0; i < std::size(offsets); i++) {
     code_offset += offsets[i];
     source_position += offsets[i];
     if (i % 2) {
@@ -82,7 +83,7 @@ TEST_F(SourcePositionTableTest, EncodeAscendingNegative) {
   int code_offset = 0;
   // Start with a big source position, then decrement it.
   int source_position = 1 << 26;
-  for (size_t i = 0; i < arraysize(offsets); i++) {
+  for (size_t i = 0; i < std::size(offsets); i++) {
     code_offset += offsets[i];
     source_position -= offsets[i];
     if (i % 2) {

@@ -6,6 +6,7 @@
 // off elements (classList, style, dataset, attributes).
 
 #include <cmath>
+#include <iterator>
 
 #include "experimental/d8/mock-dom/bindings.h"
 #include "experimental/d8/mock-dom/css.h"
@@ -680,7 +681,7 @@ void InstallRectBindings(Isolate* isolate) {
       {"right", [](DOMRect* r) { return r->x + r->width; }},
       {"bottom", [](DOMRect* r) { return r->y + r->height; }},
   };
-  for (size_t i = 0; i < arraysize(kMembers); ++i) {
+  for (size_t i = 0; i < std::size(kMembers); ++i) {
     DefineAccessor(
         isolate, kRect, kMembers[i].name,
         [](const CallbackInfo& info) {
@@ -919,7 +920,7 @@ void InstallElementCoreBindings(Isolate* isolate) {
       {"scrollHeight",
        [](Element* e) { return LayoutBoxFor(e).scroll_height; }},
   };
-  for (size_t i = 0; i < arraysize(kMetrics); ++i) {
+  for (size_t i = 0; i < std::size(kMetrics); ++i) {
     DefineAccessor(
         isolate, kElement, kMetrics[i].name,
         [](const CallbackInfo& info) {
@@ -1435,7 +1436,7 @@ void InstallHTMLElementBindings(Isolate* isolate) {
                 (parent ? BoundingClientRect(parent).x : 0);
        }},
   };
-  for (size_t i = 0; i < arraysize(kMetrics); ++i) {
+  for (size_t i = 0; i < std::size(kMetrics); ++i) {
     DefineAccessor(
         isolate, kHTMLElement, kMetrics[i].name,
         [](const CallbackInfo& info) {
@@ -1446,7 +1447,7 @@ void InstallHTMLElementBindings(Isolate* isolate) {
         nullptr, Integer::New(isolate, static_cast<int>(i)));
   }
 
-  for (size_t i = 0; i < arraysize(kReflectedAttributes); ++i) {
+  for (size_t i = 0; i < std::size(kReflectedAttributes); ++i) {
     DefineAccessor(isolate, kReflectedAttributes[i].interface,
                    kReflectedAttributes[i].property, ReflectedGetter,
                    ReflectedSetter, Integer::New(isolate, static_cast<int>(i)));
@@ -1814,7 +1815,7 @@ void InstallMiscElementBindings(Isolate* isolate) {
       {"hash", [](const ParsedURL& u) { return u.Hash(); }},
       {"origin", [](const ParsedURL& u) { return u.Origin(); }},
   };
-  for (size_t i = 0; i < arraysize(kParts); ++i) {
+  for (size_t i = 0; i < std::size(kParts); ++i) {
     DefineAccessor(
         isolate, Interface::kHTMLAnchorElement, kParts[i].name,
         [](const CallbackInfo& info) {

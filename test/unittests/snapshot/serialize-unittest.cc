@@ -28,6 +28,7 @@
 #include <signal.h>
 #include <sys/stat.h>
 
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -3421,7 +3422,7 @@ TEST_F(SerializeTest, CodeSerializerExternalString) {
 
   // Obtain external internalized two-byte string.
   const char16_t kTwoByte[] = u"two_byte 🤓";
-  std::vector<uint16_t> two_byte(kTwoByte, kTwoByte + arraysize(kTwoByte) - 1);
+  std::vector<uint16_t> two_byte(kTwoByte, kTwoByte + std::size(kTwoByte) - 1);
   Handle<String> two_byte_string =
       isolate->factory()
           ->NewStringFromTwoByte(base::VectorOf(two_byte))

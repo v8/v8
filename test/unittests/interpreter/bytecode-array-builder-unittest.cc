@@ -4,6 +4,7 @@
 
 #include "src/interpreter/bytecode-array-builder.h"
 
+#include <iterator>
 #include <limits>
 
 #include "src/ast/scopes.h"
@@ -581,7 +582,7 @@ TEST_F(BytecodeArrayBuilderTest, AllBytecodesGenerated) {
   builder.IncBlockCounter(0);
 
   // Bind labels for long jumps at the very end.
-  for (size_t i = 0; i < arraysize(end); i++) {
+  for (size_t i = 0; i < std::size(end); i++) {
     builder.Bind(&end[i]);
   }
 

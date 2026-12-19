@@ -31,6 +31,7 @@
 #include <climits>
 #include <csignal>
 #include <format>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -427,7 +428,7 @@ THREADED_TEST(ApiTest, ReceiverSignature) {
       "fun_instance", "sub_fun_instance", "direct_instance", "plain",
       "unrelated",    "inherited",        "inherited_direct"};
   unsigned bad_signature_start_offset = 3;
-  for (unsigned i = 0; i < arraysize(test_objects); i++) {
+  for (unsigned i = 0; i < std::size(test_objects); i++) {
     std::array<char, 200> source;
     v8::base::SNPrintF(source, "var test_object = %s; test_object",
                        test_objects[i]);
@@ -1509,7 +1510,7 @@ THREADED_PROFILED_TEST(ApiTest, FastReturnValues) {
   v8::Local<v8::Value> value;
   // check int32_t and uint32_t
   int32_t int_values[] = {0, 234, -723, i::Smi::kMinValue, i::Smi::kMaxValue};
-  for (size_t i = 0; i < arraysize(int_values); i++) {
+  for (size_t i = 0; i < std::size(int_values); i++) {
     for (int modifier = -1; modifier <= 1; modifier++) {
       int int_value = v8::base::AddWithWraparound(int_values[i], modifier);
       // check int32_t
@@ -1541,7 +1542,7 @@ THREADED_PROFILED_TEST(ApiTest, FastReturnValues) {
   // check oddballs
   ReturnValueOddball oddballs[] = {kNullReturnValue, kUndefinedReturnValue,
                                    kEmptyStringReturnValue};
-  for (size_t i = 0; i < arraysize(oddballs); i++) {
+  for (size_t i = 0; i < std::size(oddballs); i++) {
     fast_return_value_void = oddballs[i];
     value = TestFastReturnValues<void>();
     switch (fast_return_value_void) {
@@ -3231,7 +3232,7 @@ TEST_F(ApiTest, InternalFieldsSubclassing) {
                    kMaxNofProperties + 2,
                    kMaxNofProperties * 2,
                    kMaxNofProperties * 2};
-    for (size_t i = 0; i < arraysize(sizes); i++) {
+    for (size_t i = 0; i < std::size(sizes); i++) {
       int nof_properties = sizes[i];
       bool in_object_only = nof_properties <= kMaxNofProperties;
       std::ostringstream src;
@@ -3289,7 +3290,7 @@ THREADED_TEST(ApiTest, InternalFieldsOfRegularObjects) {
   v8::HandleScope scope(isolate);
 
   const char* sources[] = {"new Object()", "{ a: 'a property' }", "arguments"};
-  for (size_t i = 0; i < arraysize(sources); ++i) {
+  for (size_t i = 0; i < std::size(sources); ++i) {
     std::array<char, 128> source;
     v8::base::SNPrintF(source, "(function() { return %s })()", sources[i]);
     v8::Local<v8::Object> obj = CompileRun(source.data()).As<v8::Object>();
@@ -9411,7 +9412,7 @@ THREADED_TEST(ApiTest, OverlongSequencesAndSurrogates) {
       {0x58, 0xFFFD, 0xFFFD, 0x59},
       {0x58, 0xFFFD, 0xFFFD, 0xFFFD, 0x59},
   };
-  CHECK_EQ(unicode_expected.size(), arraysize(cases));
+  CHECK_EQ(unicode_expected.size(), std::size(cases));
   TestUtf8DecodingAgainstReference(context.isolate(), cases, unicode_expected);
 }
 
@@ -16397,7 +16398,7 @@ TEST_F(ApiTest, ErrorLevelWarning) {
   error_level_message_count = 0;
   isolate->AddMessageListenerWithErrorLevel(ErrorLevelListener,
                                             v8::Isolate::kMessageAll);
-  for (size_t i = 0; i < arraysize(levels); i++) {
+  for (size_t i = 0; i < std::size(levels); i++) {
     i::MessageLocation location(script, 0, 0);
     i::DirectHandle<i::String> msg(
         i_isolate->factory()->InternalizeString("test"));
@@ -16409,7 +16410,7 @@ TEST_F(ApiTest, ErrorLevelWarning) {
     i::MessageHandler::ReportMessage(i_isolate, &location, message);
   }
   isolate->RemoveMessageListeners(ErrorLevelListener);
-  DCHECK_EQ(arraysize(levels), error_level_message_count);
+  DCHECK_EQ(std::size(levels), error_level_message_count);
 }
 
 v8::PromiseRejectEvent reject_event = v8::kPromiseRejectWithNoHandler;
@@ -19111,7 +19112,7 @@ TEST_F(ApiTest, ContainsOnlyOneByte) {
           .ToLocalChecked();
   USE(two_byte);
   USE(cons_strings);
-  for (size_t i = 0; i < arraysize(cons_strings); i++) {
+  for (size_t i = 0; i < std::size(cons_strings); i++) {
     // Base assumptions.
     string = cons_strings[i];
     CHECK(string->IsOneByte() && string->ContainsOnlyOneByte());
@@ -22900,11 +22901,11 @@ THREADED_TEST(ApiTest, ObjectNew) {
     Local<v8::Name> names[3] = {v8_str("a"), v8_str("b"), v8_str("c")};
     Local<v8::Value> values[3] = {v8_num(1), v8_num(2), v8_num(3)};
     Local<v8::Object> obj = v8::Object::New(isolate, v8::Null(isolate), names,
-                                            values, arraysize(values));
+                                            values, std::size(values));
     Verify(isolate, obj);
     Local<Array> keys = obj->GetOwnPropertyNames(env.local()).ToLocalChecked();
-    CHECK_EQ(arraysize(names), keys->Length());
-    for (uint32_t i = 0; i < arraysize(names); ++i) {
+    CHECK_EQ(std::size(names), keys->Length());
+    for (uint32_t i = 0; i < std::size(names); ++i) {
       CHECK(names[i]->SameValue(keys->Get(env.local(), i).ToLocalChecked()));
       CHECK(values[i]->SameValue(
           obj->Get(env.local(), names[i]).ToLocalChecked()));
@@ -22916,12 +22917,12 @@ THREADED_TEST(ApiTest, ObjectNew) {
     Local<v8::Name> names[3] = {v8_str("x"), v8_str("y"), v8_str("z")};
     Local<v8::Value> values[3] = {v8_num(1), v8_num(2), v8_num(3)};
     Local<v8::Object> obj =
-        v8::Object::New(isolate, proto, names, values, arraysize(values));
+        v8::Object::New(isolate, proto, names, values, std::size(values));
     CHECK(obj->GetPrototype()->SameValue(proto));
     Verify(isolate, obj);
     Local<Array> keys = obj->GetOwnPropertyNames(env.local()).ToLocalChecked();
-    CHECK_EQ(arraysize(names), keys->Length());
-    for (uint32_t i = 0; i < arraysize(names); ++i) {
+    CHECK_EQ(std::size(names), keys->Length());
+    for (uint32_t i = 0; i < std::size(names); ++i) {
       CHECK(names[i]->SameValue(keys->Get(env.local(), i).ToLocalChecked()));
       CHECK(values[i]->SameValue(
           obj->Get(env.local(), names[i]).ToLocalChecked()));
@@ -22932,7 +22933,7 @@ THREADED_TEST(ApiTest, ObjectNew) {
     Local<v8::Name> names[3] = {v8_str("a"), v8_str("a"), v8_str("a")};
     Local<v8::Value> values[3] = {v8_num(1), v8_num(2), v8_num(3)};
     Local<v8::Object> obj = v8::Object::New(isolate, v8::Null(isolate), names,
-                                            values, arraysize(values));
+                                            values, std::size(values));
     Verify(isolate, obj);
     Local<Array> keys = obj->GetOwnPropertyNames(env.local()).ToLocalChecked();
     CHECK_EQ(1, keys->Length());
@@ -22945,11 +22946,11 @@ THREADED_TEST(ApiTest, ObjectNew) {
     Local<v8::Name> names[2] = {v8_str("0"), v8_str("1")};
     Local<v8::Value> values[2] = {v8_num(0), v8_num(1)};
     Local<v8::Object> obj = v8::Object::New(isolate, v8::Null(isolate), names,
-                                            values, arraysize(values));
+                                            values, std::size(values));
     Verify(isolate, obj);
     Local<Array> keys = obj->GetOwnPropertyNames(env.local()).ToLocalChecked();
-    CHECK_EQ(arraysize(names), keys->Length());
-    for (uint32_t i = 0; i < arraysize(names); ++i) {
+    CHECK_EQ(std::size(names), keys->Length());
+    for (uint32_t i = 0; i < std::size(names); ++i) {
       CHECK(v8::Number::New(isolate, i)
                 ->SameValue(keys->Get(env.local(), i).ToLocalChecked()));
       CHECK(values[i]->SameValue(obj->Get(env.local(), i).ToLocalChecked()));
@@ -22960,10 +22961,10 @@ THREADED_TEST(ApiTest, ObjectNew) {
     Local<v8::Name> names[2] = {v8_str("0"), v8_str("x")};
     Local<v8::Value> values[2] = {v8_num(42), v8_num(24)};
     Local<v8::Object> obj = v8::Object::New(isolate, v8::Null(isolate), names,
-                                            values, arraysize(values));
+                                            values, std::size(values));
     Verify(isolate, obj);
     Local<Array> keys = obj->GetOwnPropertyNames(env.local()).ToLocalChecked();
-    CHECK_EQ(arraysize(names), keys->Length());
+    CHECK_EQ(std::size(names), keys->Length());
     // 0 -> 42
     CHECK(v8_num(0)->SameValue(keys->Get(env.local(), 0).ToLocalChecked()));
     CHECK(
@@ -22978,18 +22979,18 @@ THREADED_TEST(ApiTest, ObjectNew) {
     size_t const kLength = 10 * 1024;
     Local<v8::Name> names[kLength];
     Local<v8::Value> values[kLength];
-    for (size_t i = 0; i < arraysize(names); ++i) {
+    for (size_t i = 0; i < std::size(names); ++i) {
       std::ostringstream ost;
       ost << "a" << i;
       names[i] = v8_str(ost.str().c_str());
       values[i] = v8_num(static_cast<double>(i));
     }
     Local<v8::Object> obj = v8::Object::New(isolate, v8::Null(isolate), names,
-                                            values, arraysize(names));
+                                            values, std::size(names));
     Verify(isolate, obj);
     Local<Array> keys = obj->GetOwnPropertyNames(env.local()).ToLocalChecked();
-    CHECK_EQ(arraysize(names), keys->Length());
-    for (uint32_t i = 0; i < arraysize(names); ++i) {
+    CHECK_EQ(std::size(names), keys->Length());
+    for (uint32_t i = 0; i < std::size(names); ++i) {
       CHECK(names[i]->SameValue(keys->Get(env.local(), i).ToLocalChecked()));
       CHECK(values[i]->SameValue(
           obj->Get(env.local(), names[i]).ToLocalChecked()));
@@ -23084,12 +23085,12 @@ class ApiCallOptimizationChecker {
   void RunAll() {
     SignatureType signature_types[] = {kNoSignature, kSignatureOnReceiver,
                                        kSignatureOnPrototype};
-    for (unsigned i = 0; i < arraysize(signature_types); i++) {
+    for (unsigned i = 0; i < std::size(signature_types); i++) {
       SignatureType signature_type = signature_types[i];
       for (int j = 0; j < 2; j++) {
         bool global = j == 0;
         int key =
-            signature_type + arraysize(signature_types) * (global ? 1 : 0);
+            signature_type + std::size(signature_types) * (global ? 1 : 0);
         Run(signature_type, global, key);
       }
     }
@@ -27777,7 +27778,7 @@ TEST_F(ApiTest, ObjectTemplateArrayProtoIntrinsics) {
       {"prop_values", "Array.prototype[Symbol.iterator]"},
   };
 
-  for (unsigned i = 0; i < arraysize(intrinsics_comparisons); i++) {
+  for (unsigned i = 0; i < std::size(intrinsics_comparisons); i++) {
     std::array<char, 64> test_string;
 
     v8::base::SNPrintF(test_string, "typeof obj1.%s",
@@ -29263,7 +29264,7 @@ TEST_F(ApiTest, BigIntAPI) {
     CHECK_EQ(lossless, false);
     CHECK_EQ(bi->WordCount(), 2);
     int real_sign_bit;
-    int word_count = arraysize(words2);
+    int word_count = std::size(words2);
     bi->ToWordsArray(&real_sign_bit, &word_count, words2);
     CHECK_EQ(real_sign_bit, sign_bit);
     CHECK_EQ(word_count, 2);

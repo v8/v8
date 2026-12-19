@@ -4,6 +4,7 @@
 
 #include "src/base/region-allocator.h"
 
+#include <iterator>
 #include <limits>
 
 #include "test/unittests/test-utils.h"
@@ -291,7 +292,7 @@ TEST(RegionAllocatorTest, Fragmentation) {
                   {7, 5},   // xxx.x.xxx
                   {3, 3},   // xxxxx.xxx
                   {5, 1}};  // xxxxxxxxx
-  CHECK_EQ(kPageCount, arraysize(testcase));
+  CHECK_EQ(kPageCount, std::size(testcase));
 
   CHECK_EQ(ra.all_regions_.size(), kPageCount);
   for (size_t i = 0; i < kPageCount; i++) {

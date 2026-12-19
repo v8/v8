@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <iostream>
+#include <iterator>
 #include <memory>
 
 #include "src/base/bits.h"
@@ -171,7 +172,7 @@ TEST_F(MacroAssemblerTest, BYTESWAP) {
       Factory::CodeBuilder(isolate, desc, CodeKind::FOR_TESTING).Build();
   auto f = GeneratedCode<F3>::FromCode(isolate, *code);
 
-  for (size_t i = 0; i < arraysize(test_values); i++) {
+  for (size_t i = 0; i < std::size(test_values); i++) {
     int32_t in_s4 = static_cast<int32_t>(test_values[i]);
     uint32_t in_u4 = static_cast<uint32_t>(test_values[i]);
 
@@ -521,7 +522,7 @@ static const std::vector<uint32_t> ffint_ftintrz_uint32_test_values() {
   static const uint32_t kValues[] = {0x00000000, 0x00000001, 0x00FFFF00,
                                      0x7FFFFFFF, 0x80000000, 0x80000001,
                                      0x80FFFF00, 0x8FFFFFFF, 0xFFFFFFFF};
-  return std::vector<uint32_t>(&kValues[0], &kValues[arraysize(kValues)]);
+  return std::vector<uint32_t>(&kValues[0], &kValues[std::size(kValues)]);
 }
 
 static const std::vector<int32_t> ffint_ftintrz_int32_test_values() {
@@ -531,7 +532,7 @@ static const std::vector<int32_t> ffint_ftintrz_int32_test_values() {
       static_cast<int32_t>(0x80000000), static_cast<int32_t>(0x80000001),
       static_cast<int32_t>(0x80FFFF00), static_cast<int32_t>(0x8FFFFFFF),
       static_cast<int32_t>(0xFFFFFFFF)};
-  return std::vector<int32_t>(&kValues[0], &kValues[arraysize(kValues)]);
+  return std::vector<int32_t>(&kValues[0], &kValues[std::size(kValues)]);
 }
 
 static const std::vector<uint64_t> ffint_ftintrz_uint64_test_values() {
@@ -539,7 +540,7 @@ static const std::vector<uint64_t> ffint_ftintrz_uint64_test_values() {
       0x0000000000000000, 0x0000000000000001, 0x0000FFFFFFFF0000,
       0x7FFFFFFFFFFFFFFF, 0x8000000000000000, 0x8000000000000001,
       0x8000FFFFFFFF0000, 0x8FFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF};
-  return std::vector<uint64_t>(&kValues[0], &kValues[arraysize(kValues)]);
+  return std::vector<uint64_t>(&kValues[0], &kValues[std::size(kValues)]);
 }
 
 static const std::vector<int64_t> ffint_ftintrz_int64_test_values() {
@@ -552,7 +553,7 @@ static const std::vector<int64_t> ffint_ftintrz_int64_test_values() {
                                     static_cast<int64_t>(0x8000FFFFFFFF0000),
                                     static_cast<int64_t>(0x8FFFFFFFFFFFFFFF),
                                     static_cast<int64_t>(0xFFFFFFFFFFFFFFFF)};
-  return std::vector<int64_t>(&kValues[0], &kValues[arraysize(kValues)]);
+  return std::vector<int64_t>(&kValues[0], &kValues[std::size(kValues)]);
 }
 // clang-format on
 
@@ -705,7 +706,7 @@ static const std::vector<int64_t> overflow_int64_test_values() {
                                     static_cast<int64_t>(0x00006FFFFFFFFFFF),
                                     static_cast<int64_t>(0xFFFFFFFFFFFFFFFF)};
   // clang-format on
-  return std::vector<int64_t>(&kValues[0], &kValues[arraysize(kValues)]);
+  return std::vector<int64_t>(&kValues[0], &kValues[std::size(kValues)]);
 }
 
 TEST_F(MacroAssemblerTest, OverflowInstructions) {
@@ -959,18 +960,18 @@ static const std::vector<uint64_t> unsigned_test_values() {
       0x8000000080008000, 0x0000000000000001, 0xFFFFFFFFFFFFFFFF,
   };
   // clang-format on
-  return std::vector<uint64_t>(&kValues[0], &kValues[arraysize(kValues)]);
+  return std::vector<uint64_t>(&kValues[0], &kValues[std::size(kValues)]);
 }
 
 static const std::vector<int32_t> unsigned_test_offset() {
   static const int32_t kValues[] = {// value, offset
                                     -132 * KB, -21 * KB, 0, 19 * KB, 135 * KB};
-  return std::vector<int32_t>(&kValues[0], &kValues[arraysize(kValues)]);
+  return std::vector<int32_t>(&kValues[0], &kValues[std::size(kValues)]);
 }
 
 static const std::vector<int32_t> unsigned_test_offset_increment() {
   static const int32_t kValues[] = {-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5};
-  return std::vector<int32_t>(&kValues[0], &kValues[arraysize(kValues)]);
+  return std::vector<int32_t>(&kValues[0], &kValues[std::size(kValues)]);
 }
 
 TEST_F(MacroAssemblerTest, Ld_b) {
@@ -1393,7 +1394,7 @@ static const std::vector<uint64_t> sltu_test_values() {
       0xFFFFFFFFFFFFFFFF,
   };
   // clang-format on
-  return std::vector<uint64_t>(&kValues[0], &kValues[arraysize(kValues)]);
+  return std::vector<uint64_t>(&kValues[0], &kValues[std::size(kValues)]);
 }
 
 template <typename Func>

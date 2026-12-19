@@ -2,6 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <iterator>
 #include <optional>
 
 #include "src/api/api.h"
@@ -124,7 +125,7 @@ TEST_F(ConcurrentJsArrayTest, ArrayWithCowElements) {
       "xs[--i][1] = 42;",  "delete xs[--i][1];", "xs[--i].push(42);",
       "xs[--i].pop();",    "xs[--i][1] = 1.5;",  "xs[--i][1] = {};",
   };
-  static const int kNumMutators = arraysize(kMutators);
+  static const int kNumMutators = std::size(kMutators);
 
   for (int i = kNumArrays - 1; i >= 0; i--) {
     RunJS(kMutators[i % kNumMutators]);

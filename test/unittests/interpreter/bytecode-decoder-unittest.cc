@@ -5,6 +5,7 @@
 #include "src/interpreter/bytecode-decoder.h"
 
 #include <iomanip>
+#include <iterator>
 #include <vector>
 
 #include "src/execution/isolate.h"
@@ -79,7 +80,7 @@ TEST_F(BytecodeDecoderTest, DecodeBytecodeAndOperands) {
   Handle<TrustedFixedArray> constant_pool =
       factory()->NewTrustedFixedArray(2000);
 
-  for (size_t i = 0; i < arraysize(cases); ++i) {
+  for (size_t i = 0; i < std::size(cases); ++i) {
     // Generate reference string by prepending formatted bytes.
     std::stringstream expected_ss;
     std::ios default_format(nullptr);

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <iterator>
 #include <vector>
 
 #include "include/libplatform/libplatform.h"
@@ -147,7 +148,7 @@ TEST_F(SandboxTest, PageAllocation) {
   sandbox.Initialize(platform(), &root_vas);
 
   const size_t kAllocatinSizesInPages[] = {1, 1, 2, 3, 5, 8, 13, 21, 34};
-  constexpr int kNumAllocations = arraysize(kAllocatinSizesInPages);
+  constexpr int kNumAllocations = std::size(kAllocatinSizesInPages);
 
   VirtualAddressSpace* vas = sandbox.address_space();
   size_t allocation_granularity = vas->allocation_granularity();

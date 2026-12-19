@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 
 #include "src/codegen/machine-type.h"
 #include "src/codegen/optimized-compilation-info.h"
@@ -41,7 +42,7 @@ constexpr MachineType kTypes[] = {
 #endif
     MachineType::Int32(), MachineType::Float32(), MachineType::Float64()};
 
-static constexpr int kNumTypes = arraysize(kTypes);
+static constexpr int kNumTypes = std::size(kTypes);
 
 class InputProvider {
  public:
