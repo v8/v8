@@ -1048,8 +1048,8 @@ class CallSiteBuilder {
       skipped_prev_frame_ = true;
       return;
     }
+    UpdateStrictFramePoisoning(function);
     int flags = CallSiteInfo::kIsAsync;
-    if (IsStrictFrame(function)) flags |= CallSiteInfo::kIsStrict;
 
     DirectHandle<JSAny> receiver(generator_object->receiver(), isolate_);
     DirectHandle<BytecodeArray> code(
@@ -1065,6 +1065,11 @@ class CallSiteBuilder {
       skipped_prev_frame_ = true;
       return;
     }
+    // Intentionally omit UpdateStrictFramePoisoning(combinator): Promise
+    // combinator frames (e.g. Promise.all) are synthetic async stack trace
+    // frames that must remain accessible via CallSite.getFunction() despite
+    // being strict native builtins, while still inheriting
+    // `encountered_strict_function_` in AppendFrame.
     int flags =
         CallSiteInfo::kIsAsync | CallSiteInfo::kIsSourcePositionComputed;
 
@@ -1091,7 +1096,7 @@ class CallSiteBuilder {
 
     int flags = 0;
     DirectHandle<JSFunction> function = summary.function();
-    if (IsStrictFrame(function)) flags |= CallSiteInfo::kIsStrict;
+    UpdateStrictFramePoisoning(function);
     if (summary.is_constructor()) flags |= CallSiteInfo::kIsConstructor;
 
     AppendFrame(Cast<UnionOf<JSAny, Hole>>(summary.receiver()), function,
@@ -1139,6 +1144,10 @@ class CallSiteBuilder {
     DirectHandle<Smi> function(Smi::FromInt(static_cast<int>(builtin)),
                                isolate_);
     int flags = CallSiteInfo::kIsBuiltin;
+    // Builtin frames represent Wasm-inlined native JS builtins (which are
+    // strict), so poison them and all frames below them to match uninlined
+    // builtin calls.
+    encountered_strict_function_ = true;
     AppendFrame(Cast<UnionOf<JSAny, Hole>>(summary.receiver()), function, code,
                 summary.code_offset(), flags);
   }
@@ -1152,21 +1161,24 @@ class CallSiteBuilder {
   }
 
  private:
-  // Poison stack frames below the first strict mode frame.
-  // The stack trace API should not expose receivers and function
-  // objects on frames deeper than the top-most one with a strict mode
-  // function.
-  bool IsStrictFrame(DirectHandle<JSFunction> function) {
+  // Poison stack frames at and below the first strict mode or API frame.
+  // The stack trace API should not expose receivers and function objects on
+  // frames deeper than the top-most one with a strict mode or API function.
+  // API functions are treated like strict native builtins here even though
+  // their SharedFunctionInfo keeps sloppy language mode so CallFunction still
+  // boxes primitive/undefined receivers before entering CallFunctionTemplate.
+  void UpdateStrictFramePoisoning(DirectHandle<JSFunction> function) {
     if (!encountered_strict_function_) {
       encountered_strict_function_ =
           is_strict(function->shared()->language_mode()) ||
           function->shared()->IsApiFunction();
     }
-    return encountered_strict_function_;
   }
 
   // Determines whether the given stack frame should be displayed in a stack
   // trace.
+  // TODO(ishell): Consider poisoning hidden API frames under
+  // --no-experimental-stack-trace-frames if necessary.
   bool IsVisibleInStackTrace(DirectHandle<JSFunction> function) {
     PoisonIfOpaque(function);
     return ShouldIncludeFrame(function) && IsNotHidden(function) &&
@@ -1241,7 +1253,7 @@ class CallSiteBuilder {
       return true;
     }
     int flags = deferred_flag;
-    if (IsStrictFrame(function)) flags |= CallSiteInfo::kIsStrict;
+    UpdateStrictFramePoisoning(function);
 
     Tagged<Code> code = frame->LookupCode();
     int pc_offset = static_cast<int>(frame->pc() - code->instruction_start());
@@ -1255,6 +1267,7 @@ class CallSiteBuilder {
                    DirectHandle<UnionOf<Smi, JSFunction>> function,
                    DirectHandle<Union<Code, BytecodeArray, Undefined>> code_obj,
                    int offset, int flags) {
+    if (encountered_strict_function_) flags |= CallSiteInfo::kIsStrict;
 #ifdef V8_ENABLE_TDZ_HOLE
     DCHECK(!IsTheHole(*receiver_or_instance));
 #endif
