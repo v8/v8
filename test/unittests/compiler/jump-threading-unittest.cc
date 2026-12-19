@@ -304,6 +304,48 @@ TEST_F(JumpThreadingTest, FwMoves3b) {
   VerifyForwarding(&code, kBlockCount, expected);
 }
 
+TEST_F(JumpThreadingTest, FwGapJumpRedundantMoves) {
+  constexpr size_t kBlockCount = 4;
+  TestCode code(i_isolate(), zone(), kBlockCount);
+
+  auto reg = [](int id) {
+    return AllocatedOperand(LocationOperand::REGISTER,
+                            MachineRepresentation::kWord32, id);
+  };
+
+  // B0: START = [r11 = r10, eliminated], END = nullptr.
+  int j0 = code.JumpWithGapMove(3, 10);
+  code.sequence_.InstructionAt(j0)
+      ->GetParallelMove(Instruction::START)
+      ->AddMove(reg(12), reg(13))
+      ->Eliminate();
+
+  // B1: START = [r11 = r10, redundant self-move r15 = r15], END = nullptr.
+  // Must hash equal to B0 and forward to B0.
+  int j1 = code.JumpWithGapMove(3, 10);
+  MoveOperands* self_move = code.sequence_.InstructionAt(j1)
+                                ->GetParallelMove(Instruction::START)
+                                ->AddMove(reg(14), reg(15));
+  self_move->set_source(reg(15));
+  CHECK(self_move->IsRedundant());
+
+  // B2: Same START moves as B0, but empty non-null END ParallelMove.
+  // Not forwarded: nullptr and an empty ParallelMove compare unequal.
+  int j2 = code.JumpWithGapMove(3, 10);
+  code.sequence_.InstructionAt(j2)
+      ->GetParallelMove(Instruction::START)
+      ->AddMove(reg(12), reg(13))
+      ->Eliminate();
+  code.sequence_.InstructionAt(j2)->GetOrCreateParallelMove(Instruction::END,
+                                                            zone());
+
+  // B3
+  code.End();
+
+  static int expected[] = {0, 0, 2, 3};
+  VerifyForwarding(&code, kBlockCount, expected);
+}
+
 TEST_F(JumpThreadingTest, FwOther2) {
   constexpr size_t kBlockCount = 2;
   TestCode code(i_isolate(), zone(), kBlockCount);

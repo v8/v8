@@ -348,6 +348,15 @@ bool ParallelMove::Equals(const ParallelMove& that) const {
   return true;
 }
 
+size_t ParallelMove::hash_value() const {
+  base::Hasher hasher;
+  hasher.Add(size());
+  for (const MoveOperands* move : *this) {
+    hasher.Add(*move);
+  }
+  return hasher.hash();
+}
+
 void ParallelMove::Eliminate() {
   for (MoveOperands* move : *this) {
     move->Eliminate();

@@ -3,7 +3,12 @@
 // found in the LICENSE file.
 
 #include "src/compiler/backend/jump-threading.h"
+
+#include <optional>
+
+#include "src/base/hashing.h"
 #include "src/compiler/backend/code-generator-impl.h"
+#include "src/zone/zone-containers.h"
 
 namespace v8 {
 namespace internal {
@@ -55,70 +60,80 @@ struct JumpThreadingState {
   RpoNumber onstack() { return RpoNumber::FromInt(-2); }
 };
 
-struct GapJumpRecord {
-  explicit GapJumpRecord(Zone* zone) : zone_(zone), gap_jump_records_(zone) {}
+// Tracks jump-only blocks with non-redundant gap moves during
+// ComputeForwarding() so later blocks with identical gap moves and target can
+// forward to the first one seen.
+class GapJumpRecord {
+ public:
+  explicit GapJumpRecord(Zone* zone) : gap_jump_records_(zone) {}
 
-  struct Record {
-    RpoNumber block;
-    Instruction* instr;
-  };
-
-  struct RpoNumberHash {
-    std::size_t operator()(const RpoNumber& key) const {
-      return std::hash<int>()(key.ToInt());
-    }
-  };
-
-  bool CanForwardGapJump(Instruction* instr, RpoNumber instr_block,
-                         RpoNumber target_block, RpoNumber* forward_to) {
+  // Records {instr} if no equal gap jump to {target_block} has been seen;
+  // otherwise returns the first such block to forward to.
+  std::optional<RpoNumber> TryForwardGapJump(const Instruction* instr,
+                                             RpoNumber instr_block,
+                                             RpoNumber target_block) {
     DCHECK_EQ(instr->arch_opcode(), kArchJmp);
-    bool can_forward = false;
-    auto search = gap_jump_records_.find(target_block);
-    if (search != gap_jump_records_.end()) {
-      for (Record& record : search->second) {
-        Instruction* record_instr = record.instr;
-        DCHECK_EQ(record_instr->arch_opcode(), kArchJmp);
-        bool is_same_instr = true;
-        for (int i = Instruction::FIRST_GAP_POSITION;
-             i <= Instruction::LAST_GAP_POSITION; i++) {
-          Instruction::GapPosition pos =
-              static_cast<Instruction::GapPosition>(i);
-          ParallelMove* record_move = record_instr->GetParallelMove(pos);
-          ParallelMove* instr_move = instr->GetParallelMove(pos);
-          if (record_move == nullptr && instr_move == nullptr) continue;
-          if (((record_move == nullptr) != (instr_move == nullptr)) ||
-              !record_move->Equals(*instr_move)) {
-            is_same_instr = false;
-            break;
-          }
-        }
-        if (is_same_instr) {
-          // Found an instruction same as the recorded one.
-          *forward_to = record.block;
-          can_forward = true;
-          break;
-        }
-      }
-      if (!can_forward) {
-        // No recorded instruction has been found for this target block,
-        // so create a new record with the given instruction.
-        search->second.push_back({instr_block, instr});
-      }
-    } else {
-      // This is the first explored gap jump to target block.
-      auto ins =
-          gap_jump_records_.insert({target_block, ZoneVector<Record>(zone_)});
-      if (ins.second) {
-        ins.first->second.reserve(4);
-        ins.first->second.push_back({instr_block, instr});
-      }
-    }
-    return can_forward;
+    auto [it, inserted] =
+        gap_jump_records_.emplace(instr, target_block, instr_block);
+    if (inserted) return std::nullopt;
+    return it->block;
   }
 
-  Zone* zone_;
-  ZoneUnorderedMap<RpoNumber, ZoneVector<Record>, RpoNumberHash>
-      gap_jump_records_;
+ private:
+  struct Record {
+    Record(const Instruction* instr, RpoNumber target_block, RpoNumber block)
+        : instr(instr),
+          hash(ComputeHash(target_block, instr)),
+          target_block(target_block),
+          block(block) {}
+
+    static constexpr Instruction::GapPosition kGapPositions[] = {
+        Instruction::START, Instruction::END};
+    static_assert(Instruction::FIRST_GAP_POSITION == Instruction::START &&
+                  Instruction::LAST_GAP_POSITION == Instruction::END &&
+                  Instruction::START + 1 == Instruction::END);
+
+    bool operator==(const Record& other) const {
+      if (target_block != other.target_block || hash != other.hash) {
+        return false;
+      }
+      // Compare both lazily-allocated gap move slots (START and END). Treat a
+      // nullptr slot and an empty ParallelMove as unequal (matches
+      // ComputeHash).
+      for (Instruction::GapPosition pos : kGapPositions) {
+        const ParallelMove* a = instr->GetParallelMove(pos);
+        const ParallelMove* b = other.instr->GetParallelMove(pos);
+        if (a == b) continue;
+        if (a == nullptr || b == nullptr || !a->Equals(*b)) return false;
+      }
+      return true;
+    }
+
+    struct Hash {
+      size_t operator()(const Record& r) const { return r.hash; }
+    };
+
+    static size_t ComputeHash(RpoNumber target_block,
+                              const Instruction* instr) {
+      base::Hasher hasher;
+      hasher.Add(target_block.ToInt());
+      for (Instruction::GapPosition pos : kGapPositions) {
+        const ParallelMove* pm = instr->GetParallelMove(pos);
+        hasher.Add(pm != nullptr);
+        if (pm != nullptr) hasher.Add(*pm);
+      }
+      return hasher.hash();
+    }
+
+    const Instruction* instr;
+    size_t hash;
+    RpoNumber target_block;
+    // Payload (excluded from key): storing {block} inline in a flat hash set
+    // avoids map-pair padding (24 B vs 32 B/slot) while keeping {hash} cached.
+    RpoNumber block;
+  };
+
+  ZoneAbslFlatHashSet<Record, Record::Hash> gap_jump_records_;
 };
 
 }  // namespace
@@ -159,16 +174,16 @@ bool JumpThreading::ComputeForwarding(Zone* local_zone,
             // frame: skipping it drops the frame transition, and forwarding
             // another block into it (e.g. a loop backedge into B0) re-executes
             // frame construction.
-            RpoNumber forward_to;
             if (!(block->must_deconstruct_frame() ||
-                  block->must_construct_frame()) &&
-                record.CanForwardGapJump(instr, block->rpo_number(),
-                                         code->InputRpo(instr, 0),
-                                         &forward_to)) {
-              DCHECK(forward_to.IsValid());
-              fw = forward_to;
-              TRACE("\n  merge B%d into B%d", block->rpo_number().ToInt(),
-                    forward_to.ToInt());
+                  block->must_construct_frame())) {
+              if (std::optional<RpoNumber> forward_to =
+                      record.TryForwardGapJump(instr, block->rpo_number(),
+                                               code->InputRpo(instr, 0))) {
+                DCHECK(forward_to->IsValid());
+                fw = *forward_to;
+                TRACE("\n  merge B%d into B%d", block->rpo_number().ToInt(),
+                      forward_to->ToInt());
+              }
             }
           }
           TRACE("\n");
