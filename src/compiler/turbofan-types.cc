@@ -5,6 +5,7 @@
 #include "src/compiler/turbofan-types.h"
 
 #include <iomanip>
+#include <iterator>
 
 #include "src/compiler/js-heap-broker.h"
 #include "src/numbers/conversions-inl.h"
@@ -1098,7 +1099,7 @@ void BitsetType::Print(std::ostream& os, bitset bits) {
 
   bool is_first = true;
   os << "(";
-  for (int i(arraysize(named_bitsets) - 1); bits != 0 && i >= 0; --i) {
+  for (int i(std::size(named_bitsets) - 1); bits != 0 && i >= 0; --i) {
     bitset subset = named_bitsets[i];
     if ((bits & subset) == subset) {
       if (!is_first) os << " | ";

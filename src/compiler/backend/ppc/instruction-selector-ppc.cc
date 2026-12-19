@@ -2,6 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <iterator>
 #include <optional>
 
 #include "src/base/iterator.h"
@@ -137,8 +138,8 @@ void VisitBinop(InstructionSelector* selector, OpIndex node,
 
   DCHECK_NE(0u, input_count);
   DCHECK_NE(0u, output_count);
-  DCHECK_GE(arraysize(inputs), input_count);
-  DCHECK_GE(arraysize(outputs), output_count);
+  DCHECK_GE(std::size(inputs), input_count);
+  DCHECK_GE(std::size(outputs), output_count);
 
   selector->EmitWithContinuation(opcode, output_count, outputs, input_count,
                                  inputs, cont);
@@ -403,7 +404,7 @@ void VisitStoreCommon(InstructionSelector* selector, OpIndex node,
     }
     inputs[input_count++] = g.UseUniqueRegister(value);
     InstructionOperand temps[] = {g.TempRegister(), g.TempRegister()};
-    size_t const temp_count = arraysize(temps);
+    size_t const temp_count = std::size(temps);
     InstructionCode code;
 
     if (write_barrier_kind == kSkippedWriteBarrier) {
@@ -764,7 +765,7 @@ void InstructionSelector::VisitStackPointerGreaterThan(
                                         : OperandGenerator::kRegister;
 
   InstructionOperand inputs[] = {g.UseRegisterWithMode(value, register_mode)};
-  static constexpr int input_count = arraysize(inputs);
+  static constexpr int input_count = std::size(inputs);
 
   EmitWithContinuation(opcode, output_count, outputs, input_count, inputs,
                        temp_count, temps, cont);
@@ -2023,7 +2024,7 @@ void InstructionSelector::VisitBitcastWord32PairToFloat64(OpIndex node) {
 
   InstructionOperand temps[] = {g.TempRegister()};
   Emit(kPPC_DoubleFromWord32Pair, g.DefineAsRegister(node), g.UseRegister(hi),
-       g.UseRegister(lo), arraysize(temps), temps);
+       g.UseRegister(lo), std::size(temps), temps);
 }
 
 void InstructionSelector::VisitFloat64InsertLowWord32(OpIndex node) {
@@ -2170,7 +2171,7 @@ void InstructionSelector::VisitTaggedAtomicExchange(OpIndex node) {
   inputs[input_count++] = g.UseUniqueRegister(index);
   inputs[input_count++] = g.UseUniqueRegister(value);
   InstructionOperand temps[] = {g.TempRegister(), g.TempRegister()};
-  size_t const temp_count = arraysize(temps);
+  size_t const temp_count = std::size(temps);
   InstructionOperand outputs[1];
   outputs[0] = g.UseUniqueRegister(node);
   InstructionCode code = kAtomicExchangeWithWriteBarrier |
@@ -2554,7 +2555,7 @@ SIMD_VISIT_REPLACE_LANE(I8x16, I, LaneSize::kL8)
     const Operation& op = this->Get(node);                                    \
     InstructionOperand temps[] = {g.TempRegister()};                          \
     Emit(kPPC_##Opcode, g.DefineAsRegister(node), g.UseRegister(op.input(0)), \
-         g.UseRegister(op.input(1)), arraysize(temps), temps);                \
+         g.UseRegister(op.input(1)), std::size(temps), temps);                \
   }
 SIMD_BINOP_LIST(SIMD_VISIT_BINOP)
 #undef SIMD_VISIT_BINOP

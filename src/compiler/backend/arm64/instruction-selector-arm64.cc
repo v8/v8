@@ -2,6 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <iterator>
 #include <optional>
 
 #include "src/base/bits.h"
@@ -632,7 +633,7 @@ bool TryEmitExtendingLoad(InstructionSelector* selector, OpIndex node) {
     DCHECK(is_int32(m.immediate()));
     inputs[1] = g.TempImmediate(static_cast<int32_t>(m.immediate()));
     InstructionOperand outputs[] = {g.DefineAsRegister(node)};
-    selector->Emit(opcode, arraysize(outputs), outputs, arraysize(inputs),
+    selector->Emit(opcode, std::size(outputs), outputs, std::size(inputs),
                    inputs);
     return true;
   }
@@ -1009,8 +1010,8 @@ void VisitBinopImpl(InstructionSelector* selector, OpIndex binop_idx,
   }
   DCHECK_NE(0u, input_count);
   DCHECK((output_count != 0) || IsComparisonField::decode(properties));
-  DCHECK_GE(arraysize(inputs), input_count);
-  DCHECK_GE(arraysize(outputs), output_count);
+  DCHECK_GE(std::size(inputs), input_count);
+  DCHECK_GE(std::size(outputs), output_count);
 
   selector->EmitWithContinuation(opcode, output_count, outputs, input_count,
                                  inputs, cont);
@@ -1466,7 +1467,7 @@ void InstructionSelector::VisitMemoryCopy(OpIndex node) {
   outputs[1] = g.DefineSameAsInputForVreg(out2, 1);
   outputs[2] = g.DefineSameAsInputForVreg(out3, 2);
 
-  Emit(kArm64Cpy, arraysize(outputs), outputs, arraysize(inputs), inputs);
+  Emit(kArm64Cpy, std::size(outputs), outputs, std::size(inputs), inputs);
 }
 
 void InstructionSelector::VisitMemoryFill(OpIndex node) {
@@ -1488,7 +1489,7 @@ void InstructionSelector::VisitMemoryFill(OpIndex node) {
   outputs[0] = g.DefineSameAsFirstForVreg(out1);
   outputs[1] = g.DefineSameAsInputForVreg(out2, 2);
 
-  Emit(kArm64Set, arraysize(outputs), outputs, arraysize(inputs), inputs);
+  Emit(kArm64Set, std::size(outputs), outputs, std::size(inputs), inputs);
 }
 #endif  // V8_ENABLE_WEBASSEMBLY
 
@@ -1882,7 +1883,7 @@ static void VisitCompareChain(InstructionSelector* selector, OpIndex left_node,
   inputs[input_count++] =
       g.TempImmediate(static_cast<int32_t>(cont->num_conditional_compares()));
 
-  DCHECK_GE(arraysize(inputs), input_count);
+  DCHECK_GE(std::size(inputs), input_count);
 
   selector->EmitWithContinuation(opcode, 0, nullptr, input_count, inputs, cont);
 }
@@ -2342,7 +2343,7 @@ void InstructionSelector::VisitStackPointerGreaterThan(
                                         : OperandGenerator::kRegister;
 
   InstructionOperand inputs[] = {g.UseRegisterWithMode(value, register_mode)};
-  static constexpr int input_count = arraysize(inputs);
+  static constexpr int input_count = std::size(inputs);
 
   EmitWithContinuation(opcode, output_count, outputs, input_count, inputs,
                        temp_count, temps, cont);
@@ -3093,8 +3094,8 @@ void InstructionSelector::VisitTruncateFloat64ToFloat16RawBits(OpIndex node) {
   InstructionOperand inputs[] = {g.UseRegister(op.input())};
   InstructionOperand outputs[] = {g.DefineAsRegister(node)};
   InstructionOperand temps[] = {g.TempDoubleRegister()};
-  Emit(kArm64Float64ToFloat16RawBits, arraysize(outputs), outputs,
-       arraysize(inputs), inputs, arraysize(temps), temps);
+  Emit(kArm64Float64ToFloat16RawBits, std::size(outputs), outputs,
+       std::size(inputs), inputs, std::size(temps), temps);
 }
 
 void InstructionSelector::VisitChangeFloat16RawBitsToFloat64(OpIndex node) {
@@ -3103,8 +3104,8 @@ void InstructionSelector::VisitChangeFloat16RawBitsToFloat64(OpIndex node) {
   InstructionOperand inputs[] = {g.UseRegister(op.input())};
   InstructionOperand outputs[] = {g.DefineAsRegister(node)};
   InstructionOperand temps[] = {g.TempDoubleRegister()};
-  Emit(kArm64Float16RawBitsToFloat64, arraysize(outputs), outputs,
-       arraysize(inputs), inputs, arraysize(temps), temps);
+  Emit(kArm64Float16RawBitsToFloat64, std::size(outputs), outputs,
+       std::size(inputs), inputs, std::size(temps), temps);
 }
 
 void InstructionSelector::VisitTryTruncateFloat32ToUint64(OpIndex node) {
@@ -4144,12 +4145,12 @@ void VisitAtomicExchange(InstructionSelector* selector, OpIndex node,
   }
   if (CpuFeatures::IsSupported(LSE)) {
     InstructionOperand temps[] = {g.TempRegister()};
-    selector->Emit(code, arraysize(outputs), outputs, arraysize(inputs), inputs,
-                   arraysize(temps), temps);
+    selector->Emit(code, std::size(outputs), outputs, std::size(inputs), inputs,
+                   std::size(temps), temps);
   } else {
     InstructionOperand temps[] = {g.TempRegister(), g.TempRegister()};
-    selector->Emit(code, arraysize(outputs), outputs, arraysize(inputs), inputs,
-                   arraysize(temps), temps);
+    selector->Emit(code, std::size(outputs), outputs, std::size(inputs), inputs,
+                   std::size(temps), temps);
   }
 }
 
@@ -4179,12 +4180,12 @@ void VisitAtomicCompareExchange(InstructionSelector* selector, OpIndex node,
   }
   if (CpuFeatures::IsSupported(LSE)) {
     InstructionOperand temps[] = {g.TempRegister()};
-    selector->Emit(code, arraysize(outputs), outputs, arraysize(inputs), inputs,
-                   arraysize(temps), temps);
+    selector->Emit(code, std::size(outputs), outputs, std::size(inputs), inputs,
+                   std::size(temps), temps);
   } else {
     InstructionOperand temps[] = {g.TempRegister(), g.TempRegister()};
-    selector->Emit(code, arraysize(outputs), outputs, arraysize(inputs), inputs,
-                   arraysize(temps), temps);
+    selector->Emit(code, std::size(outputs), outputs, std::size(inputs), inputs,
+                   std::size(temps), temps);
   }
 }
 
@@ -4255,8 +4256,8 @@ void VisitAtomicLoad(InstructionSelector* selector, OpIndex node,
 
   code |=
       AddressingModeField::encode(kMode_MRR) | AtomicWidthField::encode(width);
-  selector->Emit(code, arraysize(outputs), outputs, arraysize(inputs), inputs,
-                 arraysize(temps), temps);
+  selector->Emit(code, std::size(outputs), outputs, std::size(inputs), inputs,
+                 std::size(temps), temps);
 }
 
 AtomicStoreParameters AtomicStoreParametersOf(InstructionSelector* selector,
@@ -4356,7 +4357,7 @@ void VisitAtomicStore(InstructionSelector* selector, OpIndex node,
   }
 
   code |= AddressingModeField::encode(kMode_MRR);
-  selector->Emit(code, 0, nullptr, arraysize(inputs), inputs, temp_count,
+  selector->Emit(code, 0, nullptr, std::size(inputs), inputs, temp_count,
                  temps);
 }
 
@@ -4381,13 +4382,13 @@ void VisitAtomicBinop(InstructionSelector* selector, OpIndex node,
 
   if (CpuFeatures::IsSupported(LSE)) {
     InstructionOperand temps[] = {g.TempRegister()};
-    selector->Emit(code, arraysize(outputs), outputs, arraysize(inputs), inputs,
-                   arraysize(temps), temps);
+    selector->Emit(code, std::size(outputs), outputs, std::size(inputs), inputs,
+                   std::size(temps), temps);
   } else {
     InstructionOperand temps[] = {g.TempRegister(), g.TempRegister(),
                                   g.TempRegister()};
-    selector->Emit(code, arraysize(outputs), outputs, arraysize(inputs), inputs,
-                   arraysize(temps), temps);
+    selector->Emit(code, std::size(outputs), outputs, std::size(inputs), inputs,
+                   std::size(temps), temps);
   }
 }
 
@@ -7740,7 +7741,7 @@ void InstructionSelector::VisitSimd128LoadPairDeinterleave(OpIndex node) {
       EmitAddBeforeLoadOrStore(this, node, &opcode),
       g.TempImmediate(0),
   };
-  Emit(opcode, arraysize(outputs), outputs, arraysize(inputs), inputs);
+  Emit(opcode, std::size(outputs), outputs, std::size(inputs), inputs);
 }
 
 #endif  // V8_ENABLE_SIMD128

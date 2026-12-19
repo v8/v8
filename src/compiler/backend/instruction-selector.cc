@@ -4,6 +4,7 @@
 
 #include "src/compiler/backend/instruction-selector.h"
 
+#include <iterator>
 #include <limits>
 #include <optional>
 
@@ -227,7 +228,7 @@ Instruction* InstructionSelector::Emit(InstructionCode opcode,
                                        InstructionOperand* temps) {
   size_t output_count = output.IsInvalid() ? 0 : 1;
   InstructionOperand inputs[] = {a, b};
-  size_t input_count = arraysize(inputs);
+  size_t input_count = std::size(inputs);
   return Emit(opcode, output_count, &output, input_count, inputs, temp_count,
               temps);
 }
@@ -240,7 +241,7 @@ Instruction* InstructionSelector::Emit(InstructionCode opcode,
                                        InstructionOperand* temps) {
   size_t output_count = output.IsInvalid() ? 0 : 1;
   InstructionOperand inputs[] = {a, b, c};
-  size_t input_count = arraysize(inputs);
+  size_t input_count = std::size(inputs);
   return Emit(opcode, output_count, &output, input_count, inputs, temp_count,
               temps);
 }
@@ -251,7 +252,7 @@ Instruction* InstructionSelector::Emit(
     size_t temp_count, InstructionOperand* temps) {
   size_t output_count = output.IsInvalid() ? 0 : 1;
   InstructionOperand inputs[] = {a, b, c, d};
-  size_t input_count = arraysize(inputs);
+  size_t input_count = std::size(inputs);
   return Emit(opcode, output_count, &output, input_count, inputs, temp_count,
               temps);
 }
@@ -262,7 +263,7 @@ Instruction* InstructionSelector::Emit(
     InstructionOperand e, size_t temp_count, InstructionOperand* temps) {
   size_t output_count = output.IsInvalid() ? 0 : 1;
   InstructionOperand inputs[] = {a, b, c, d, e};
-  size_t input_count = arraysize(inputs);
+  size_t input_count = std::size(inputs);
   return Emit(opcode, output_count, &output, input_count, inputs, temp_count,
               temps);
 }
@@ -274,7 +275,7 @@ Instruction* InstructionSelector::Emit(
     InstructionOperand* temps) {
   size_t output_count = output.IsInvalid() ? 0 : 1;
   InstructionOperand inputs[] = {a, b, c, d, e, f};
-  size_t input_count = arraysize(inputs);
+  size_t input_count = std::size(inputs);
   return Emit(opcode, output_count, &output, input_count, inputs, temp_count,
               temps);
 }
@@ -286,7 +287,7 @@ Instruction* InstructionSelector::Emit(
     InstructionOperand h, size_t temp_count, InstructionOperand* temps) {
   size_t output_count = output.IsInvalid() ? 0 : 1;
   InstructionOperand inputs[] = {a, b, c, d, e, f, g, h};
-  size_t input_count = arraysize(inputs);
+  size_t input_count = std::size(inputs);
   return Emit(opcode, output_count, &output, input_count, inputs, temp_count,
               temps);
 }
@@ -1030,7 +1031,7 @@ Instruction* InstructionSelector::EmitWithContinuation(
     InstructionCode opcode, InstructionOperand a, InstructionOperand b,
     FlagsContinuation* cont) {
   InstructionOperand inputs[] = {a, b};
-  return EmitWithContinuation(opcode, 0, nullptr, arraysize(inputs), inputs,
+  return EmitWithContinuation(opcode, 0, nullptr, std::size(inputs), inputs,
                               cont);
 }
 
@@ -1038,7 +1039,7 @@ Instruction* InstructionSelector::EmitWithContinuation(
     InstructionCode opcode, InstructionOperand a, InstructionOperand b,
     InstructionOperand c, FlagsContinuation* cont) {
   InstructionOperand inputs[] = {a, b, c};
-  return EmitWithContinuation(opcode, 0, nullptr, arraysize(inputs), inputs,
+  return EmitWithContinuation(opcode, 0, nullptr, std::size(inputs), inputs,
                               cont);
 }
 
@@ -1956,7 +1957,7 @@ void InstructionSelector::VisitLoadTrustedPointer(OpIndex node) {
                                  g.UseImmediate(op.tag_range.last)};
   InstructionOperand outputs[] = {g.DefineAsRegister(node)};
   InstructionOperand temps[] = {g.TempRegister()};
-  Emit(code, 1, outputs, arraysize(inputs), inputs, 1, temps);
+  Emit(code, 1, outputs, std::size(inputs), inputs, 1, temps);
 }
 #endif
 

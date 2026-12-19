@@ -5,6 +5,7 @@
 #ifndef V8_COMPILER_BACKEND_RISCV_INSTRUCTION_SELECTOR_RISCV_H_
 #define V8_COMPILER_BACKEND_RISCV_INSTRUCTION_SELECTOR_RISCV_H_
 
+#include <iterator>
 #include <optional>
 
 #include "src/base/bits.h"
@@ -300,8 +301,8 @@ static void VisitBinop(InstructionSelector* selector, OpIndex node,
 
   DCHECK_NE(0u, input_count);
   DCHECK_EQ(1u, output_count);
-  DCHECK_GE(arraysize(inputs), input_count);
-  DCHECK_GE(arraysize(outputs), output_count);
+  DCHECK_GE(std::size(inputs), input_count);
+  DCHECK_GE(std::size(outputs), output_count);
 
   selector->EmitWithContinuation(opcode, output_count, outputs, input_count,
                                  inputs, cont);
@@ -467,12 +468,12 @@ static Instruction* VisitCompare(InstructionSelector* selector,
     if (right.IsImmediate()) {
       InstructionOperand temps[1] = {g.TempRegister()};
       return selector->EmitWithContinuation(opcode, 0, nullptr, input_count,
-                                            inputs, arraysize(temps), temps,
+                                            inputs, std::size(temps), temps,
                                             cont);
     } else {
       InstructionOperand temps[2] = {g.TempRegister(), g.TempRegister()};
       return selector->EmitWithContinuation(opcode, 0, nullptr, input_count,
-                                            inputs, arraysize(temps), temps,
+                                            inputs, std::size(temps), temps,
                                             cont);
     }
   }
@@ -641,7 +642,7 @@ void EmitWord32CompareZero(InstructionSelector* selector, OpIndex value,
     inputs[input_count++] = g.UseRegisterAtEnd(cont->false_value());
   }
   selector->EmitWithContinuation(kRiscvCmpZero32, 0, nullptr, input_count,
-                                 inputs, arraysize(temps), temps, cont);
+                                 inputs, std::size(temps), temps, cont);
 }
 #endif
 
@@ -1617,7 +1618,7 @@ void InstructionSelector::VisitI32x4DotI8x16I7x16AddS(OpIndex node) {
   auto input2 = g.UseUniqueRegister(op.input(2));
   opcode |= EncodeRegisterConstraint(RiscvRegisterConstraint::kNoInput2Overlap);
   Emit(opcode, g.DefineAsRegister(node), input0, input1, input2,
-       arraysize(temps), temps);
+       std::size(temps), temps);
 }
 
 void InstructionSelector::VisitI8x16Shuffle(OpIndex node) {
@@ -1632,7 +1633,7 @@ void InstructionSelector::VisitI8x16Shuffle(OpIndex node) {
   RiscvOperandGenerator g(this);
   // uint8_t shuffle32x4[4];
   // ArchOpcode opcode;
-  // if (TryMatchArchShuffle(shuffle, arch_shuffles, arraysize(arch_shuffles),
+  // if (TryMatchArchShuffle(shuffle, arch_shuffles, std::size(arch_shuffles),
   //                         is_swizzle, &opcode)) {
   //   VisitRRR(this, opcode, node);
   //   return;
@@ -1823,8 +1824,8 @@ void InstructionSelector::VisitTruncateFloat64ToFloat16RawBits(OpIndex node) {
   InstructionOperand inputs[] = {g.UseRegister(op.input())};
   InstructionOperand outputs[] = {g.DefineAsRegister(node)};
   InstructionOperand temps[] = {g.TempDoubleRegister()};
-  Emit(kRiscvFloat64ToFloat16RawBits, arraysize(outputs), outputs,
-       arraysize(inputs), inputs, arraysize(temps), temps);
+  Emit(kRiscvFloat64ToFloat16RawBits, std::size(outputs), outputs,
+       std::size(inputs), inputs, std::size(temps), temps);
 }
 
 void InstructionSelector::VisitChangeFloat16RawBitsToFloat64(OpIndex node) {
@@ -1833,8 +1834,8 @@ void InstructionSelector::VisitChangeFloat16RawBitsToFloat64(OpIndex node) {
   InstructionOperand inputs[] = {g.UseRegister(op.input())};
   InstructionOperand outputs[] = {g.DefineAsRegister(node)};
   InstructionOperand temps[] = {g.TempDoubleRegister()};
-  Emit(kRiscvFloat16RawBitsToFloat64, arraysize(outputs), outputs,
-       arraysize(inputs), inputs, arraysize(temps), temps);
+  Emit(kRiscvFloat16RawBitsToFloat64, std::size(outputs), outputs,
+       std::size(inputs), inputs, std::size(temps), temps);
 }
 
 // static

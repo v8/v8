@@ -153,7 +153,7 @@ For operations in `TURBOSHAFT_JS_THROWING_OPERATION_LIST` whose output represent
 #define THROWING_OP_BOILERPLATE(...)                                         \
   static constexpr RegisterRepresentation kOutputRepsStorage[]{__VA_ARGS__}; \
   static constexpr base::Vector<const RegisterRepresentation> kOutReps =     \
-      base::VectorOf(kOutputRepsStorage, arraysize(kOutputRepsStorage));     \
+      base::VectorOf(kOutputRepsStorage, std::size(kOutputRepsStorage));     \
   base::Vector<const RegisterRepresentation> outputs_rep() const {           \
     return {};                                                               \
   }                                                                          \

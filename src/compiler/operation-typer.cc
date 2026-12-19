@@ -4,6 +4,8 @@
 
 #include "src/compiler/operation-typer.h"
 
+#include <iterator>
+
 #include "src/compiler/common-operator.h"
 #include "src/compiler/js-heap-broker.h"
 #include "src/compiler/turbofan-types.h"
@@ -93,7 +95,7 @@ Type OperationTyper::WeakenRange(Type previous_range, Type current_range) {
                                             1125899906842623.0,
                                             kMaxAdditiveSafeIntegerFeedback,
                                             kMaxAdditiveSafeInteger};
-  static_assert(arraysize(kWeakenMinLimits) == arraysize(kWeakenMaxLimits));
+  static_assert(std::size(kWeakenMinLimits) == std::size(kWeakenMaxLimits));
 
   double current_min = current_range.Min();
   double new_min = current_min;

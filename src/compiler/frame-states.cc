@@ -4,6 +4,7 @@
 
 #include "src/compiler/frame-states.h"
 
+#include <iterator>
 #include <optional>
 
 #include "src/base/hashing.h"
@@ -325,7 +326,7 @@ FrameState CreateGenericLazyDeoptContinuationFrameState(
     JSGraph* graph, SharedFunctionInfoRef shared, Node* target, Node* context,
     Node* receiver, Node* outer_frame_state) {
   Node* stack_parameters[]{receiver};
-  const int stack_parameter_count = arraysize(stack_parameters);
+  const int stack_parameter_count = std::size(stack_parameters);
   return CreateJavaScriptBuiltinContinuationFrameState(
       graph, shared, Builtin::kGenericLazyDeoptContinuation, target, context,
       stack_parameters, stack_parameter_count, outer_frame_state,

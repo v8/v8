@@ -5,6 +5,8 @@
 #ifndef V8_DEOPTIMIZER_FRAME_DESCRIPTION_H_
 #define V8_DEOPTIMIZER_FRAME_DESCRIPTION_H_
 
+#include <type_traits>
+
 #include "src/base/memory.h"
 #include "src/base/platform/memory.h"
 #include "src/codegen/register.h"
@@ -27,7 +29,7 @@ namespace internal {
 class RegisterValues {
  public:
   intptr_t GetRegister(unsigned n) const {
-    V8_ASSUME(n < arraysize(registers_));
+    V8_ASSUME(n < std::extent_v<decltype(registers_)>);
     return registers_[n];
   }
 
@@ -37,17 +39,17 @@ class RegisterValues {
   void SetDoubleRegister(unsigned n, Float64 value);
 
   Simd128 GetSimd128Register(unsigned n) const {
-    V8_ASSUME(n < arraysize(simd128_registers_));
+    V8_ASSUME(n < std::extent_v<decltype(simd128_registers_)>);
     return simd128_registers_[n];
   }
 
   void SetRegister(unsigned n, intptr_t value) {
-    V8_ASSUME(n < arraysize(registers_));
+    V8_ASSUME(n < std::extent_v<decltype(registers_)>);
     registers_[n] = value;
   }
 
   void SetSimd128Register(unsigned n, Simd128 value) {
-    V8_ASSUME(n < arraysize(simd128_registers_));
+    V8_ASSUME(n < std::extent_v<decltype(simd128_registers_)>);
     simd128_registers_[n] = value;
   }
 

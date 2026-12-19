@@ -4,6 +4,7 @@
 
 #include "src/compiler/load-elimination.h"
 
+#include <iterator>
 #include <optional>
 
 #include "src/compiler/access-builder.h"
@@ -182,7 +183,7 @@ LoadElimination::AbstractElements::Kill(Node* object, Node* index,
           that->elements_[that->next_index_++] = element2;
         }
       }
-      that->next_index_ %= arraysize(elements_);
+      that->next_index_ %= std::size(elements_);
       return that;
     }
   }
@@ -192,11 +193,11 @@ LoadElimination::AbstractElements::Kill(Node* object, Node* index,
 bool LoadElimination::AbstractElements::Equals(
     AbstractElements const* that) const {
   if (this == that) return true;
-  for (size_t i = 0; i < arraysize(elements_); ++i) {
+  for (size_t i = 0; i < std::size(elements_); ++i) {
     Element this_element = this->elements_[i];
     if (this_element.object == nullptr) continue;
     for (size_t j = 0;; ++j) {
-      if (j == arraysize(elements_)) return false;
+      if (j == std::size(elements_)) return false;
       Element that_element = that->elements_[j];
       if (this_element.object == that_element.object &&
           this_element.index == that_element.index &&
@@ -205,11 +206,11 @@ bool LoadElimination::AbstractElements::Equals(
       }
     }
   }
-  for (size_t i = 0; i < arraysize(elements_); ++i) {
+  for (size_t i = 0; i < std::size(elements_); ++i) {
     Element that_element = that->elements_[i];
     if (that_element.object == nullptr) continue;
     for (size_t j = 0;; ++j) {
-      if (j == arraysize(elements_)) return false;
+      if (j == std::size(elements_)) return false;
       Element this_element = this->elements_[j];
       if (that_element.object == this_element.object &&
           that_element.index == this_element.index &&
@@ -237,7 +238,7 @@ LoadElimination::AbstractElements::Merge(AbstractElements const* that,
       }
     }
   }
-  copy->next_index_ %= arraysize(elements_);
+  copy->next_index_ %= std::size(elements_);
   return copy;
 }
 

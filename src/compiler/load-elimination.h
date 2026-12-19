@@ -5,6 +5,8 @@
 #ifndef V8_COMPILER_LOAD_ELIMINATION_H_
 #define V8_COMPILER_LOAD_ELIMINATION_H_
 
+#include <iterator>
+
 #include "src/base/compiler-specific.h"
 #include "src/codegen/machine-type.h"
 #include "src/common/globals.h"
@@ -51,7 +53,7 @@ class V8_EXPORT_PRIVATE LoadElimination final
   class AbstractElements final : public ZoneObject {
    public:
     explicit AbstractElements(Zone* zone) {
-      for (size_t i = 0; i < arraysize(elements_); ++i) {
+      for (size_t i = 0; i < std::size(elements_); ++i) {
         elements_[i] = Element();
       }
     }
@@ -67,7 +69,7 @@ class V8_EXPORT_PRIVATE LoadElimination final
       AbstractElements* that = zone->New<AbstractElements>(*this);
       that->elements_[that->next_index_] =
           Element(object, index, value, representation);
-      that->next_index_ = (that->next_index_ + 1) % arraysize(elements_);
+      that->next_index_ = (that->next_index_ + 1) % std::size(elements_);
       return that;
     }
     Node* Lookup(Node* object, Node* index,

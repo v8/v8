@@ -5,6 +5,7 @@
 #include "src/compiler/turbofan-typer.h"
 
 #include <iomanip>
+#include <iterator>
 
 #include "src/base/flags.h"
 #include "src/base/logging.h"
@@ -1669,7 +1670,7 @@ Type Typer::Visitor::Weaken(Node* node, Type current_type, Type previous_type) {
                                             140737488355327.0,
                                             281474976710655.0,
                                             562949953421311.0};
-  static_assert(arraysize(kWeakenMinLimits) == arraysize(kWeakenMaxLimits));
+  static_assert(std::size(kWeakenMinLimits) == std::size(kWeakenMaxLimits));
 
   // If the types have nothing to do with integers, return the types.
   Type const integer = typer_->cache_->kInteger;

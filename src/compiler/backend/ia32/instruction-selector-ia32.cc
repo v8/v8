@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <type_traits>
@@ -601,7 +602,7 @@ void VisitROWithTemp(InstructionSelector* selector, OpIndex node,
   OpIndex input = selector->Get(node).input(0);
   InstructionOperand temps[] = {g.TempRegister()};
   selector->Emit(opcode, g.DefineAsRegister(node), g.Use(input),
-                 arraysize(temps), temps);
+                 std::size(temps), temps);
 }
 
 void VisitROWithTempSimd(InstructionSelector* selector, OpIndex node,
@@ -610,7 +611,7 @@ void VisitROWithTempSimd(InstructionSelector* selector, OpIndex node,
   OpIndex input = selector->Get(node).input(0);
   InstructionOperand temps[] = {g.TempSimd128Register()};
   selector->Emit(opcode, g.DefineAsRegister(node), g.UseUniqueRegister(input),
-                 arraysize(temps), temps);
+                 std::size(temps), temps);
 }
 
 void VisitRR(InstructionSelector* selector, OpIndex node,
@@ -643,10 +644,10 @@ void VisitFloatUnop(InstructionSelector* selector, OpIndex node, OpIndex input,
   // No need for unique because inputs are float but temp is general.
   if (selector->IsSupported(AVX)) {
     selector->Emit(opcode, g.DefineAsRegister(node), g.UseRegister(input),
-                   arraysize(temps), temps);
+                   std::size(temps), temps);
   } else {
     selector->Emit(opcode, g.DefineSameAsFirst(node), g.UseRegister(input),
-                   arraysize(temps), temps);
+                   std::size(temps), temps);
   }
 }
 
@@ -743,7 +744,7 @@ void VisitRROSimdShift(InstructionSelector* selector, OpIndex node,
     InstructionOperand operand1 = g.UseUniqueRegister(op.input(1));
     InstructionOperand temps[] = {g.TempSimd128Register(), g.TempRegister()};
     selector->Emit(opcode, g.DefineSameAsFirst(node), operand0, operand1,
-                   arraysize(temps), temps);
+                   std::size(temps), temps);
   }
 }
 
@@ -770,13 +771,13 @@ void VisitI8x16Shift(InstructionSelector* selector, OpIndex node,
     } else {
       InstructionOperand temps[] = {g.TempRegister()};
       selector->Emit(opcode, output, g.UseRegister(op.input()),
-                     g.UseImmediate(op.shift()), arraysize(temps), temps);
+                     g.UseImmediate(op.shift()), std::size(temps), temps);
     }
   } else {
     InstructionOperand operand0 = g.UseUniqueRegister(op.input());
     InstructionOperand operand1 = g.UseUniqueRegister(op.shift());
     InstructionOperand temps[] = {g.TempRegister(), g.TempSimd128Register()};
-    selector->Emit(opcode, output, operand0, operand1, arraysize(temps), temps);
+    selector->Emit(opcode, output, operand0, operand1, std::size(temps), temps);
   }
 }
 #endif  // V8_ENABLE_SIMD128
@@ -1003,7 +1004,7 @@ void VisitAtomicExchange(InstructionSelector* selector, OpIndex node,
           ? g.DefineAsFixed(node, edx)
           : g.DefineSameAsFirst(node)};
   InstructionCode code = opcode | AddressingModeField::encode(addressing_mode);
-  selector->Emit(code, 1, outputs, arraysize(inputs), inputs, temps.size(),
+  selector->Emit(code, 1, outputs, std::size(inputs), inputs, temps.size(),
                  temps.data());
 }
 
@@ -1047,7 +1048,7 @@ void VisitStoreCommon(InstructionSelector* selector,
     DCHECK_LT(input_count, 4);
     inputs[input_count++] = g.UseUniqueRegister(value);
     InstructionOperand temps[] = {g.TempRegister()};
-    size_t const temp_count = arraysize(temps);
+    size_t const temp_count = std::size(temps);
     InstructionCode code;
     if (write_barrier_kind == kSkippedWriteBarrier) {
       code = is_atomic ? kArchAtomicStoreSkippedWriteBarrier
@@ -1232,8 +1233,8 @@ void VisitBinop(InstructionSelector* selector, OpIndex node,
 
   DCHECK_NE(0u, input_count);
   DCHECK_EQ(1u, output_count);
-  DCHECK_GE(arraysize(inputs), input_count);
-  DCHECK_GE(arraysize(outputs), output_count);
+  DCHECK_GE(std::size(inputs), input_count);
+  DCHECK_GE(std::size(outputs), output_count);
 
   selector->EmitWithContinuation(opcode, output_count, outputs, input_count,
                                  inputs, cont);
@@ -1312,7 +1313,7 @@ void InstructionSelector::VisitStackPointerGreaterThan(
     } else {
       InstructionOperand inputs[] = {
           g.UseRegisterWithMode(value, register_mode)};
-      static constexpr int input_count = arraysize(inputs);
+      static constexpr int input_count = std::size(inputs);
       EmitWithContinuation(opcode, output_count, outputs, input_count, inputs,
                            temp_count, temps, cont);
     }
@@ -1342,7 +1343,7 @@ void VisitMulHigh(InstructionSelector* selector, OpIndex node,
   const WordBinopOp& op = selector->Cast<WordBinopOp>(node);
   InstructionOperand temps[] = {g.TempRegister(eax)};
   selector->Emit(opcode, g.DefineAsFixed(node, edx), g.UseFixed(op.left(), eax),
-                 g.UseUniqueRegister(op.right()), arraysize(temps), temps);
+                 g.UseUniqueRegister(op.right()), std::size(temps), temps);
 }
 
 void VisitDiv(InstructionSelector* selector, OpIndex node, ArchOpcode opcode) {
@@ -1350,7 +1351,7 @@ void VisitDiv(InstructionSelector* selector, OpIndex node, ArchOpcode opcode) {
   const WordBinopOp& op = selector->Cast<WordBinopOp>(node);
   InstructionOperand temps[] = {g.TempRegister(edx)};
   selector->Emit(opcode, g.DefineAsFixed(node, eax), g.UseFixed(op.left(), eax),
-                 g.UseUnique(op.right()), arraysize(temps), temps);
+                 g.UseUnique(op.right()), std::size(temps), temps);
 }
 
 void VisitMod(InstructionSelector* selector, OpIndex node, ArchOpcode opcode) {
@@ -1358,7 +1359,7 @@ void VisitMod(InstructionSelector* selector, OpIndex node, ArchOpcode opcode) {
   const WordBinopOp& op = selector->Cast<WordBinopOp>(node);
   InstructionOperand temps[] = {g.TempRegister(eax)};
   selector->Emit(opcode, g.DefineAsFixed(node, edx), g.UseFixed(op.left(), eax),
-                 g.UseUnique(op.right()), arraysize(temps), temps);
+                 g.UseUnique(op.right()), std::size(temps), temps);
 }
 
 // {Displacement} is either OpIndex or int32_t.
@@ -1374,7 +1375,7 @@ void EmitLea(InstructionSelector* selector, OpIndex result, OpIndex index,
                                     displacement_mode, inputs, &input_count);
 
   DCHECK_NE(0u, input_count);
-  DCHECK_GE(arraysize(inputs), input_count);
+  DCHECK_GE(std::size(inputs), input_count);
 
   InstructionOperand outputs[1];
   outputs[0] = g.DefineAsRegister(result);
@@ -1769,7 +1770,7 @@ void InstructionSelector::VisitRoundUint32ToFloat32(OpIndex node) {
   IA32OperandGenerator g(this);
   InstructionOperand temps[] = {g.TempRegister()};
   Emit(kIA32Uint32ToFloat32, g.DefineAsRegister(node),
-       g.Use(Cast<ChangeOp>(node).input()), arraysize(temps), temps);
+       g.Use(Cast<ChangeOp>(node).input()), std::size(temps), temps);
 }
 
 void InstructionSelector::VisitFloat64Mod(OpIndex node) {
@@ -1777,7 +1778,7 @@ void InstructionSelector::VisitFloat64Mod(OpIndex node) {
   auto [left, right] = Inputs<FloatBinopOp>(node);
   InstructionOperand temps[] = {g.TempRegister(eax), g.TempRegister()};
   Emit(kIA32Float64Mod, g.DefineSameAsFirst(node), g.UseRegister(left),
-       g.UseRegister(right), arraysize(temps), temps);
+       g.UseRegister(right), std::size(temps), temps);
 }
 
 void InstructionSelector::VisitFloat32Max(OpIndex node) {
@@ -1785,7 +1786,7 @@ void InstructionSelector::VisitFloat32Max(OpIndex node) {
   auto [left, right] = Inputs<FloatBinopOp>(node);
   InstructionOperand temps[] = {g.TempRegister()};
   Emit(kIA32Float32Max, g.DefineSameAsFirst(node), g.UseRegister(left),
-       g.Use(right), arraysize(temps), temps);
+       g.Use(right), std::size(temps), temps);
 }
 
 void InstructionSelector::VisitFloat64Max(OpIndex node) {
@@ -1793,7 +1794,7 @@ void InstructionSelector::VisitFloat64Max(OpIndex node) {
   auto [left, right] = Inputs<FloatBinopOp>(node);
   InstructionOperand temps[] = {g.TempRegister()};
   Emit(kIA32Float64Max, g.DefineSameAsFirst(node), g.UseRegister(left),
-       g.Use(right), arraysize(temps), temps);
+       g.Use(right), std::size(temps), temps);
 }
 
 void InstructionSelector::VisitFloat32Min(OpIndex node) {
@@ -1801,7 +1802,7 @@ void InstructionSelector::VisitFloat32Min(OpIndex node) {
   auto [left, right] = Inputs<FloatBinopOp>(node);
   InstructionOperand temps[] = {g.TempRegister()};
   Emit(kIA32Float32Min, g.DefineSameAsFirst(node), g.UseRegister(left),
-       g.Use(right), arraysize(temps), temps);
+       g.Use(right), std::size(temps), temps);
 }
 
 void InstructionSelector::VisitFloat64Min(OpIndex node) {
@@ -1809,7 +1810,7 @@ void InstructionSelector::VisitFloat64Min(OpIndex node) {
   auto [left, right] = Inputs<FloatBinopOp>(node);
   InstructionOperand temps[] = {g.TempRegister()};
   Emit(kIA32Float64Min, g.DefineSameAsFirst(node), g.UseRegister(left),
-       g.Use(right), arraysize(temps), temps);
+       g.Use(right), std::size(temps), temps);
 }
 
 void InstructionSelector::VisitFloat64RoundTiesAway(OpIndex node) {
@@ -1847,7 +1848,7 @@ void InstructionSelector::EmitPrepareArguments(
     // Prepare for C function call.
     if (call_descriptor->IsCFunctionCall()) {
       InstructionOperand temps[] = {g.TempRegister()};
-      size_t const temp_count = arraysize(temps);
+      size_t const temp_count = std::size(temps);
       Emit(kArchPrepareCallCFunction | MiscField::encode(static_cast<int>(
                                            call_descriptor->ParameterCount())),
            0, nullptr, 0, nullptr, temp_count, temps);
@@ -2124,8 +2125,8 @@ void VisitAtomicBinOp(InstructionSelector* selector, OpIndex node,
                                    ? g.UseByteRegister(node)
                                    : g.TempRegister()};
   InstructionCode code = opcode | AddressingModeField::encode(addressing_mode);
-  selector->Emit(code, arraysize(outputs), outputs, arraysize(inputs), inputs,
-                 arraysize(temp), temp);
+  selector->Emit(code, std::size(outputs), outputs, std::size(inputs), inputs,
+                 std::size(temp), temp);
 }
 
 void VisitPairAtomicBinOp(InstructionSelector* selector, OpIndex node,
@@ -2162,7 +2163,7 @@ void VisitPairAtomicBinOp(InstructionSelector* selector, OpIndex node,
   } else {
     temps[temp_count++] = g.TempRegister(edx);
   }
-  selector->Emit(code, output_count, outputs, arraysize(inputs), inputs,
+  selector->Emit(code, output_count, outputs, std::size(inputs), inputs,
                  temp_count, temps);
 }
 
@@ -2516,7 +2517,7 @@ void InstructionSelector::VisitWord32AtomicCompareExchange(OpIndex node) {
       g.GetEffectiveIndexOperand(index, &addressing_mode)};
   InstructionOperand outputs[] = {g.DefineAsFixed(node, eax)};
   InstructionCode code = opcode | AddressingModeField::encode(addressing_mode);
-  Emit(code, 1, outputs, arraysize(inputs), inputs);
+  Emit(code, 1, outputs, std::size(inputs), inputs);
 }
 
 void InstructionSelector::VisitTaggedAtomicCompareExchange(OpIndex node) {
@@ -2536,7 +2537,7 @@ void InstructionSelector::VisitTaggedAtomicCompareExchange(OpIndex node) {
   InstructionOperand outputs[] = {g.DefineAsFixed(node, eax)};
   InstructionOperand temps[] = {g.TempRegister()};
   InstructionCode code = opcode | AddressingModeField::encode(addressing_mode);
-  Emit(code, 1, outputs, arraysize(inputs), inputs, arraysize(temps), temps);
+  Emit(code, 1, outputs, std::size(inputs), inputs, std::size(temps), temps);
 }
 
 void InstructionSelector::VisitWord32AtomicBinaryOperation(
@@ -2633,7 +2634,7 @@ void InstructionSelector::VisitWord32AtomicPairStore(OpIndex node) {
     };
     InstructionCode code = kIA32Word32ReleasePairStore |
                            AddressingModeField::encode(addressing_mode);
-    Emit(code, 0, nullptr, arraysize(inputs), inputs);
+    Emit(code, 0, nullptr, std::size(inputs), inputs);
   } else {
     DCHECK_EQ(order, AtomicMemoryOrder::kSeqCst);
 
@@ -2646,10 +2647,10 @@ void InstructionSelector::VisitWord32AtomicPairStore(OpIndex node) {
     // exchange, the output of which is stored in edx:eax, which should be saved
     // and restored at the end of the instruction.
     InstructionOperand temps[] = {g.TempRegister(eax), g.TempRegister(edx)};
-    const int num_temps = arraysize(temps);
+    const int num_temps = std::size(temps);
     InstructionCode code = kIA32Word32SeqCstPairStore |
                            AddressingModeField::encode(addressing_mode);
-    Emit(code, 0, nullptr, arraysize(inputs), inputs, num_temps, temps);
+    Emit(code, 0, nullptr, std::size(inputs), inputs, num_temps, temps);
   }
 }
 
@@ -2712,7 +2713,7 @@ void InstructionSelector::VisitWord32AtomicPairCompareExchange(OpIndex node) {
   } else {
     temps[temp_count++] = g.TempRegister(edx);
   }
-  Emit(code, output_count, outputs, arraysize(inputs), inputs, temp_count,
+  Emit(code, output_count, outputs, std::size(inputs), inputs, temp_count,
        temps);
 }
 
@@ -2957,7 +2958,7 @@ void InstructionSelector::VisitI64x2ShrS(OpIndex node) {
   } else {
     InstructionOperand temps[] = {g.TempSimd128Register(), g.TempRegister()};
     Emit(kIA32I64x2ShrS, dst, g.UseUniqueRegister(op.input()),
-         g.UseRegister(op.shift()), arraysize(temps), temps);
+         g.UseRegister(op.shift()), std::size(temps), temps);
   }
 }
 
@@ -2967,7 +2968,7 @@ void InstructionSelector::VisitI64x2Mul(OpIndex node) {
   InstructionOperand temps[] = {g.TempSimd128Register(),
                                 g.TempSimd128Register()};
   Emit(kIA32I64x2Mul, g.DefineAsRegister(node), g.UseUniqueRegister(left),
-       g.UseUniqueRegister(right), arraysize(temps), temps);
+       g.UseUniqueRegister(right), std::size(temps), temps);
 }
 
 void InstructionSelector::VisitF32x4Splat(OpIndex node) {
@@ -2988,7 +2989,7 @@ void InstructionSelector::VisitI32x4SConvertF32x4(OpIndex node) {
   InstructionOperand dst =
       IsSupported(AVX) ? g.DefineAsRegister(node) : g.DefineSameAsFirst(node);
   Emit(kIA32I32x4SConvertF32x4, dst,
-       g.UseRegister(Cast<Simd128UnaryOp>(node).input()), arraysize(temps),
+       g.UseRegister(Cast<Simd128UnaryOp>(node).input()), std::size(temps),
        temps);
 }
 
@@ -2999,7 +3000,7 @@ void InstructionSelector::VisitI32x4UConvertF32x4(OpIndex node) {
   InstructionCode opcode =
       IsSupported(AVX) ? kAVXI32x4UConvertF32x4 : kSSEI32x4UConvertF32x4;
   Emit(opcode, g.DefineSameAsFirst(node),
-       g.UseRegister(Cast<Simd128UnaryOp>(node).input()), arraysize(temps),
+       g.UseRegister(Cast<Simd128UnaryOp>(node).input()), std::size(temps),
        temps);
 }
 
@@ -3160,7 +3161,7 @@ void InstructionSelector::VisitV128AnyTrue(OpIndex node) {
   IA32OperandGenerator g(this);
   InstructionOperand temps[] = {g.TempRegister()};
   Emit(kIA32S128AnyTrue, g.DefineAsRegister(node),
-       g.UseRegister(Cast<Simd128TestOp>(node).input()), arraysize(temps),
+       g.UseRegister(Cast<Simd128TestOp>(node).input()), std::size(temps),
        temps);
 }
 
@@ -3170,7 +3171,7 @@ void InstructionSelector::VisitV128AnyTrue(OpIndex node) {
     InstructionOperand temps[] = {g.TempRegister(), g.TempSimd128Register()}; \
     Emit(kIA32##Opcode, g.DefineAsRegister(node),                             \
          g.UseUniqueRegister(Cast<Simd128TestOp>(node).input()),              \
-         arraysize(temps), temps);                                            \
+         std::size(temps), temps);                                            \
   }
 SIMD_ALLTRUE_LIST(VISIT_SIMD_ALLTRUE)
 #undef VISIT_SIMD_ALLTRUE
@@ -3225,7 +3226,7 @@ void InstructionSelector::VisitI16x8BitMask(OpIndex node) {
   IA32OperandGenerator g(this);
   InstructionOperand temps[] = {g.TempSimd128Register()};
   Emit(kIA32I16x8BitMask, g.DefineAsRegister(node),
-       g.UseUniqueRegister(Cast<Simd128TestOp>(node).input()), arraysize(temps),
+       g.UseUniqueRegister(Cast<Simd128TestOp>(node).input()), std::size(temps),
        temps);
 }
 
@@ -3434,7 +3435,7 @@ void InstructionSelector::VisitI8x16Shuffle(OpIndex node) {
       imms[imm_count++] = offset;
     }
   } else if (TryMatchArchShuffle(shuffle, arch_shuffles,
-                                 arraysize(arch_shuffles), is_swizzle,
+                                 std::size(arch_shuffles), is_swizzle,
                                  &arch_shuffle)) {
     opcode = use_avx ? arch_shuffle->avx_opcode : arch_shuffle->opcode;
     src0_needs_reg = !use_avx || arch_shuffle->src0_needs_reg;
@@ -3572,7 +3573,7 @@ void InstructionSelector::VisitI8x16Swizzle(OpIndex node) {
   InstructionOperand temps[] = {g.TempRegister()};
   Emit(op,
        IsSupported(AVX) ? g.DefineAsRegister(node) : g.DefineSameAsFirst(node),
-       g.UseRegister(left), g.UseRegister(right), arraysize(temps), temps);
+       g.UseRegister(left), g.UseRegister(right), std::size(temps), temps);
 }
 
 namespace {
@@ -3640,7 +3641,7 @@ void VisitExtAddPairwise(InstructionSelector* selector, OpIndex node,
                                : g.DefineSameAsFirst(node);
   if (need_temp) {
     InstructionOperand temps[] = {g.TempRegister()};
-    selector->Emit(opcode, dst, operand0, arraysize(temps), temps);
+    selector->Emit(opcode, dst, operand0, std::size(temps), temps);
   } else {
     selector->Emit(opcode, dst, operand0);
   }
@@ -3671,7 +3672,7 @@ void InstructionSelector::VisitI8x16Popcnt(OpIndex node) {
   InstructionOperand temps[] = {g.TempSimd128Register(), g.TempRegister()};
   Emit(kIA32I8x16Popcnt, dst,
        g.UseUniqueRegister(Cast<Simd128UnaryOp>(node).input()),
-       arraysize(temps), temps);
+       std::size(temps), temps);
 }
 
 void InstructionSelector::VisitF64x2ConvertLowI32x4U(OpIndex node) {
@@ -3680,7 +3681,7 @@ void InstructionSelector::VisitF64x2ConvertLowI32x4U(OpIndex node) {
   InstructionOperand dst =
       IsSupported(AVX) ? g.DefineAsRegister(node) : g.DefineSameAsFirst(node);
   Emit(kIA32F64x2ConvertLowI32x4U, dst,
-       g.UseRegister(Cast<Simd128UnaryOp>(node).input()), arraysize(temps),
+       g.UseRegister(Cast<Simd128UnaryOp>(node).input()), std::size(temps),
        temps);
 }
 
@@ -3691,10 +3692,10 @@ void InstructionSelector::VisitI32x4TruncSatF64x2SZero(OpIndex node) {
   if (IsSupported(AVX)) {
     // Requires dst != src.
     Emit(kIA32I32x4TruncSatF64x2SZero, g.DefineAsRegister(node),
-         g.UseUniqueRegister(op.input()), arraysize(temps), temps);
+         g.UseUniqueRegister(op.input()), std::size(temps), temps);
   } else {
     Emit(kIA32I32x4TruncSatF64x2SZero, g.DefineSameAsFirst(node),
-         g.UseRegister(op.input()), arraysize(temps), temps);
+         g.UseRegister(op.input()), std::size(temps), temps);
   }
 }
 
@@ -3704,7 +3705,7 @@ void InstructionSelector::VisitI32x4TruncSatF64x2UZero(OpIndex node) {
   InstructionOperand dst =
       IsSupported(AVX) ? g.DefineAsRegister(node) : g.DefineSameAsFirst(node);
   Emit(kIA32I32x4TruncSatF64x2UZero, dst,
-       g.UseRegister(Cast<Simd128UnaryOp>(node).input()), arraysize(temps),
+       g.UseRegister(Cast<Simd128UnaryOp>(node).input()), std::size(temps),
        temps);
 }
 
@@ -3728,10 +3729,10 @@ void InstructionSelector::VisitI32x4RelaxedTruncF32x4U(OpIndex node) {
   // No need for unique because inputs are float but temp is general.
   if (IsSupported(AVX)) {
     Emit(kIA32I32x4TruncF32x4U, g.DefineAsRegister(node),
-         g.UseRegister(op.input()), arraysize(temps), temps);
+         g.UseRegister(op.input()), std::size(temps), temps);
   } else {
     Emit(kIA32I32x4TruncF32x4U, g.DefineSameAsFirst(node),
-         g.UseRegister(op.input()), arraysize(temps), temps);
+         g.UseRegister(op.input()), std::size(temps), temps);
   }
 }
 
@@ -3859,7 +3860,7 @@ void InstructionSelector::VisitI32x4DotI8x16I7x16AddS(OpIndex node) {
   InstructionOperand temps[] = {g.TempSimd128Register()};
   Emit(kIA32I32x4DotI8x16I7x16AddS, g.DefineSameAsInput(node, 2),
        g.UseUniqueRegister(op.first()), g.UseUniqueRegister(op.second()),
-       g.UseUniqueRegister(op.third()), arraysize(temps), temps);
+       g.UseUniqueRegister(op.third()), std::size(temps), temps);
 }
 #endif  // V8_ENABLE_SIMD128
 

@@ -2,6 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <iterator>
 #include <optional>
 
 #include "src/base/logging.h"
@@ -794,8 +795,8 @@ void VisitUnaryOp(InstructionSelector* selector, OpIndex node,
 
   DCHECK_NE(0u, input_count);
   DCHECK_NE(0u, output_count);
-  DCHECK_GE(arraysize(inputs), input_count);
-  DCHECK_GE(arraysize(outputs), output_count);
+  DCHECK_GE(std::size(inputs), input_count);
+  DCHECK_GE(std::size(outputs), output_count);
 
   selector->EmitWithContinuation(opcode, output_count, outputs, input_count,
                                  inputs, cont);
@@ -853,8 +854,8 @@ void VisitBinOp(InstructionSelector* selector, OpIndex node,
 
   DCHECK_NE(0u, input_count);
   DCHECK_NE(0u, output_count);
-  DCHECK_GE(arraysize(inputs), input_count);
-  DCHECK_GE(arraysize(outputs), output_count);
+  DCHECK_GE(std::size(inputs), input_count);
+  DCHECK_GE(std::size(outputs), output_count);
 
   selector->EmitWithContinuation(opcode, output_count, outputs, input_count,
                                  inputs, cont);
@@ -936,7 +937,7 @@ static void VisitGeneralStore(
     DCHECK_LT(input_count, 4);
     inputs[input_count++] = g.UseUniqueRegister(value);
     InstructionOperand temps[] = {g.TempRegister(), g.TempRegister()};
-    size_t const temp_count = arraysize(temps);
+    size_t const temp_count = std::size(temps);
     InstructionCode code;
 
     if (write_barrier_kind == kSkippedWriteBarrier) {
@@ -1093,7 +1094,7 @@ void InstructionSelector::VisitStackPointerGreaterThan(
                                         : OperandGenerator::kRegister;
 
   InstructionOperand inputs[] = {g.UseRegisterWithMode(value, register_mode)};
-  static constexpr int input_count = arraysize(inputs);
+  static constexpr int input_count = std::size(inputs);
 
   EmitWithContinuation(opcode, output_count, outputs, input_count, inputs,
                        temp_count, temps, cont);
@@ -2343,7 +2344,7 @@ void InstructionSelector::VisitBitcastWord32PairToFloat64(OpIndex node) {
 
   InstructionOperand temps[] = {g.TempRegister()};
   Emit(kS390_DoubleFromWord32Pair, g.DefineAsRegister(node), g.UseRegister(hi),
-       g.UseRegister(lo), arraysize(temps), temps);
+       g.UseRegister(lo), std::size(temps), temps);
 }
 
 bool InstructionSelector::ZeroExtendsWord32ToWord64NoPhis(OpIndex node) {
@@ -2427,7 +2428,7 @@ static void VisitAtomicStore(InstructionSelector* selector, OpIndex node) {
   InstructionOperand temps[] = {g.TempRegister()};
   InstructionCode code = kS390_AtomicStoreCompressTagged |
                          AddressingModeField::encode(addressing_mode);
-  selector->Emit(code, 0, nullptr, input_count, inputs, arraysize(temps),
+  selector->Emit(code, 0, nullptr, input_count, inputs, std::size(temps),
                  temps);
 }
 
@@ -2546,7 +2547,7 @@ void InstructionSelector::VisitTaggedAtomicExchange(OpIndex node) {
   inputs[input_count++] = g.UseUniqueRegister(index);
   inputs[input_count++] = g.UseUniqueRegister(value);
   InstructionOperand temps[] = {g.TempRegister(), g.TempRegister()};
-  size_t const temp_count = arraysize(temps);
+  size_t const temp_count = std::size(temps);
   InstructionOperand outputs[1];
   outputs[0] = g.DefineAsRegister(node);
   InstructionCode code = kAtomicExchangeWithWriteBarrier |
@@ -2966,7 +2967,7 @@ SIMD_BINOP_LIST(SIMD_VISIT_BINOP)
     const Operation& op = this->Get(node);                                   \
     Emit(kS390_##Opcode, g.DefineAsRegister(node),                           \
          g.UseUniqueRegister(op.input(0)), g.UseUniqueRegister(op.input(1)), \
-         arraysize(temps), temps);                                           \
+         std::size(temps), temps);                                           \
   }
 SIMD_BINOP_UNIQUE_REGISTER_LIST(SIMD_VISIT_BINOP_UNIQUE_REGISTER)
 #undef SIMD_VISIT_BINOP_UNIQUE_REGISTER
@@ -2989,7 +2990,7 @@ SIMD_UNOP_LIST(SIMD_VISIT_UNOP)
     InstructionOperand temps[] = {g.TempSimd128Register()};          \
     const Operation& op = this->Get(node);                           \
     Emit(kS390_##Opcode, g.DefineAsRegister(node),                   \
-         g.UseUniqueRegister(op.input(0)), arraysize(temps), temps); \
+         g.UseUniqueRegister(op.input(0)), std::size(temps), temps); \
   }
 SIMD_UNOP_UNIQUE_REGISTER_LIST(SIMD_VISIT_UNOP_UNIQUE_REGISTER)
 #undef SIMD_VISIT_UNOP_UNIQUE_REGISTER
@@ -3332,7 +3333,7 @@ void InstructionSelector::VisitI32x4DotI8x16I7x16AddS(OpIndex node) {
   const Simd128TernaryOp& op = Cast<Simd128TernaryOp>(node);
   Emit(kS390_I32x4DotI8x16AddS, g.DefineAsRegister(node),
        g.UseUniqueRegister(op.input(0)), g.UseUniqueRegister(op.input(1)),
-       g.UseUniqueRegister(op.input(2)), arraysize(temps), temps);
+       g.UseUniqueRegister(op.input(2)), std::size(temps), temps);
 }
 
 void InstructionSelector::VisitTruncateFloat32ToInt32(OpIndex node) {

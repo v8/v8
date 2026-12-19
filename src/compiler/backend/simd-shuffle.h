@@ -5,6 +5,8 @@
 #ifndef V8_COMPILER_BACKEND_SIMD_SHUFFLE_H_
 #define V8_COMPILER_BACKEND_SIMD_SHUFFLE_H_
 
+#include <iterator>
+
 #include "src/base/macros.h"
 #include "src/common/globals.h"
 #include "src/compiler/backend/instruction-codes.h"
@@ -477,10 +479,10 @@ class V8_EXPORT_PRIVATE SimdShuffle {
     size_t num_entries;
     if constexpr (simd_size == kSimd128Size) {
       table = arch_shuffles128;
-      num_entries = arraysize(arch_shuffles128);
+      num_entries = std::size(arch_shuffles128);
     } else {
       table = arch_shuffles256;
-      num_entries = arraysize(arch_shuffles256);
+      num_entries = std::size(arch_shuffles256);
     }
 
     for (size_t i = 0; i < num_entries; ++i) {

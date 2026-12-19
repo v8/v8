@@ -5,6 +5,7 @@
 #include "src/compiler/scheduler.h"
 
 #include <iomanip>
+#include <iterator>
 #include <optional>
 
 #include "src/base/iterator.h"
@@ -460,7 +461,7 @@ class CFGBuilder : public ZoneObject {
 
   void ConnectCall(Node* call) {
     BasicBlock* successor_blocks[2];
-    CollectSuccessorBlocks(call, successor_blocks, arraysize(successor_blocks));
+    CollectSuccessorBlocks(call, successor_blocks, std::size(successor_blocks));
 
     // Consider the exception continuation to be deferred.
     successor_blocks[1]->set_deferred(true);
@@ -476,7 +477,7 @@ class CFGBuilder : public ZoneObject {
   void ConnectBranch(Node* branch) {
     BasicBlock* successor_blocks[2];
     CollectSuccessorBlocks(branch, successor_blocks,
-                           arraysize(successor_blocks));
+                           std::size(successor_blocks));
 
     BranchHint hint_from_profile = BranchHint::kNone;
     if (const ProfileDataFromFile* profile_data = scheduler_->profile_data()) {

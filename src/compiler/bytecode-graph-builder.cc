@@ -5,6 +5,7 @@
 #include "src/compiler/bytecode-graph-builder.h"
 
 #include <algorithm>
+#include <iterator>
 #include <optional>
 
 #include "src/ast/ast.h"
@@ -130,7 +131,7 @@ class BytecodeGraphBuilder {
   template <class... Args>
   Node* NewNode(const Operator* op, Node* n0, Args... nodes) {
     Node* buffer[] = {n0, nodes...};
-    return MakeNode(op, arraysize(buffer), buffer);
+    return MakeNode(op, std::size(buffer), buffer);
   }
 
   // Helpers to create new control nodes.
@@ -4814,7 +4815,7 @@ Node* BytecodeGraphBuilder::MergeControl(Node* control, Node* other) {
     // Control node is a singleton, introduce a merge.
     const Operator* op = common()->Merge(inputs);
     Node* merge_inputs[] = {control, other};
-    control = graph()->NewNode(op, arraysize(merge_inputs), merge_inputs, true);
+    control = graph()->NewNode(op, std::size(merge_inputs), merge_inputs, true);
   }
   return control;
 }

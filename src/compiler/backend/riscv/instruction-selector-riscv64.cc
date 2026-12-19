@@ -2,6 +2,8 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <iterator>
+
 #include "src/base/bits.h"
 #include "src/base/logging.h"
 #include "src/codegen/assembler-inl.h"
@@ -136,7 +138,7 @@ bool TryEmitExtendingLoad(InstructionSelector* selector, OpIndex node,
     DCHECK(is_int32(m.immediate()));
     inputs[1] = g.TempImmediate(static_cast<int32_t>(m.immediate()));
     InstructionOperand outputs[] = {g.DefineAsRegister(output_node)};
-    selector->Emit(opcode, arraysize(outputs), outputs, arraysize(inputs),
+    selector->Emit(opcode, std::size(outputs), outputs, std::size(inputs),
                    inputs);
     return true;
   }
@@ -748,7 +750,7 @@ void InstructionSelector::VisitStore(OpIndex node) {
                                 : g.UseUniqueRegister(index);
     inputs[input_count++] = g.UseUniqueRegister(value);
     InstructionOperand temps[] = {g.TempRegister(), g.TempRegister()};
-    size_t const temp_count = arraysize(temps);
+    size_t const temp_count = std::size(temps);
 
     if (rep == MachineRepresentation::kTrustedPointer) {
       DCHECK(write_barrier_kind == kTrustedPointerWriteBarrier ||
@@ -2031,7 +2033,7 @@ void VisitAtomicStore(InstructionSelector* selector, OpIndex node,
     }
     inputs[input_count++] = g.UseUniqueRegister(value);
     InstructionOperand temps[] = {g.TempRegister(), g.TempRegister()};
-    size_t const temp_count = arraysize(temps);
+    size_t const temp_count = std::size(temps);
 
     if (write_barrier_kind == kSkippedWriteBarrier) {
       code = kArchAtomicStoreSkippedWriteBarrier;
@@ -2172,7 +2174,7 @@ void InstructionSelector::VisitStackPointerGreaterThan(
                                         : OperandGenerator::kRegister;
 
   InstructionOperand inputs[] = {g.UseRegisterWithMode(value, register_mode)};
-  static constexpr int input_count = arraysize(inputs);
+  static constexpr int input_count = std::size(inputs);
 
   EmitWithContinuation(opcode, output_count, outputs, input_count, inputs,
                        temp_count, temps, cont);
@@ -2574,8 +2576,8 @@ void VisitAtomicCompareExchange(InstructionSelector* selector, OpIndex node,
   if (access_kind == MemoryAccessKind::kTrapping) {
     code |= AccessModeField::encode(kMemoryAccessTrapping);
   }
-  selector->Emit(code, arraysize(outputs), outputs, input_count, inputs,
-                 arraysize(temps), temps);
+  selector->Emit(code, std::size(outputs), outputs, input_count, inputs,
+                 std::size(temps), temps);
 }
 
 void InstructionSelector::VisitWord32AtomicExchange(OpIndex node) {

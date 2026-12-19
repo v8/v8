@@ -5,9 +5,10 @@
 #include "src/compiler/opcodes.h"
 
 #include <algorithm>
+#include <iterator>
 #include <ostream>
 
-#include "src/base/macros.h"
+#include "src/base/logging.h"
 
 namespace v8 {
 namespace internal {
@@ -28,7 +29,7 @@ char const* const kMnemonics[] = {
 char const* IrOpcode::Mnemonic(Value value) {
   DCHECK_LE(0, static_cast<int>(value));
   DCHECK_LE(static_cast<int>(value), IrOpcode::Value::kLast);
-  size_t const n = std::min<size_t>(value, arraysize(kMnemonics) - 1);
+  size_t const n = std::min<size_t>(value, std::size(kMnemonics) - 1);
   return kMnemonics[n];
 }
 

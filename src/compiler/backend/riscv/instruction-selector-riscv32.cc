@@ -2,6 +2,8 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <iterator>
+
 #include "src/base/bits.h"
 #include "src/codegen/assembler-inl.h"
 #include "src/codegen/machine-type.h"
@@ -264,7 +266,7 @@ void InstructionSelector::VisitStore(OpIndex node) {
     inputs[input_count++] = g.UseUniqueRegister(store_view.index().value());
     inputs[input_count++] = g.UseUniqueRegister(value);
     InstructionOperand temps[] = {g.TempRegister(), g.TempRegister()};
-    size_t const temp_count = arraysize(temps);
+    size_t const temp_count = std::size(temps);
 
     InstructionCode code;
     if (write_barrier_kind == kSkippedWriteBarrier) {
@@ -751,7 +753,7 @@ void InstructionSelector::VisitStackPointerGreaterThan(
                                         : OperandGenerator::kRegister;
 
   InstructionOperand inputs[] = {g.UseRegisterWithMode(value, register_mode)};
-  static constexpr int input_count = arraysize(inputs);
+  static constexpr int input_count = std::size(inputs);
 
   EmitWithContinuation(opcode, output_count, outputs, input_count, inputs,
                        temp_count, temps, cont);
@@ -874,7 +876,7 @@ void InstructionSelector::VisitTaggedAtomicExchange(OpIndex node) {
   outputs[0] = g.DefineAsRegister(node);
   InstructionOperand temps[] = {g.TempRegister(), g.TempRegister()};
   InstructionCode code = opcode | AddressingModeField::encode(addressing_mode);
-  Emit(code, 1, outputs, input_count, inputs, arraysize(temps), temps);
+  Emit(code, 1, outputs, input_count, inputs, std::size(temps), temps);
 }
 
 void InstructionSelector::VisitWord32Equal(OpIndex node) {
@@ -1111,8 +1113,8 @@ void InstructionSelector::VisitTaggedAtomicCompareExchange(OpIndex node) {
                                 g.TempRegister()};
   InstructionCode code = kAtomicCompareExchangeWithWriteBarrier |
                          AddressingModeField::encode(kMode_MRR);
-  Emit(code, arraysize(outputs), outputs, arraysize(inputs), inputs,
-       arraysize(temps), temps);
+  Emit(code, std::size(outputs), outputs, std::size(inputs), inputs,
+       std::size(temps), temps);
 }
 
 void InstructionSelector::VisitWord32AtomicBinaryOperation(
@@ -1300,7 +1302,7 @@ void InstructionSelector::VisitWord32AtomicPairLoad(OpIndex node) {
   } else {
     temps[temp_count++] = g.TempRegister(a1);
   }
-  Emit(code, output_count, outputs, arraysize(inputs), inputs, temp_count,
+  Emit(code, output_count, outputs, std::size(inputs), inputs, temp_count,
        temps);
 }
 
@@ -1319,7 +1321,7 @@ void InstructionSelector::VisitWord32AtomicPairStore(OpIndex node) {
   InstructionOperand temps[] = {g.TempRegister(a0), g.TempRegister(),
                                 g.TempRegister()};
   Emit(kRiscvWord32AtomicPairStore | AddressingModeField::encode(kMode_MRI), 0,
-       nullptr, arraysize(inputs), inputs, arraysize(temps), temps);
+       nullptr, std::size(inputs), inputs, std::size(temps), temps);
 }
 
 void VisitPairAtomicBinop(InstructionSelector* selector, OpIndex node,
@@ -1356,7 +1358,7 @@ void VisitPairAtomicBinop(InstructionSelector* selector, OpIndex node,
   } else {
     temps[temp_count++] = g.TempRegister(a1);
   }
-  selector->Emit(code, output_count, outputs, arraysize(inputs), inputs,
+  selector->Emit(code, output_count, outputs, std::size(inputs), inputs,
                  temp_count, temps);
 }
 
@@ -1418,7 +1420,7 @@ void InstructionSelector::VisitWord32AtomicPairCompareExchange(OpIndex node) {
   } else {
     temps[temp_count++] = g.TempRegister(a1);
   }
-  Emit(code, output_count, outputs, arraysize(inputs), inputs, temp_count,
+  Emit(code, output_count, outputs, std::size(inputs), inputs, temp_count,
        temps);
 }
 

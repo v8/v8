@@ -2,6 +2,8 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <iterator>
+
 #include "src/base/overflowing-math.h"
 #include "src/codegen/assembler-inl.h"
 #include "src/codegen/callable.h"
@@ -4275,8 +4277,8 @@ void CodeGenerator::AssembleConstructFrame() {
       for (Register reg : base::Reversed(regs_to_save)) {
         __ push(reg);
       }
-      __ sub(esp, Immediate(arraysize(wasm::kFpParamRegisters) * kSimd128Size));
-      for (size_t i = 0; i < arraysize(wasm::kFpParamRegisters); i++) {
+      __ sub(esp, Immediate(std::size(wasm::kFpParamRegisters) * kSimd128Size));
+      for (size_t i = 0; i < std::size(wasm::kFpParamRegisters); i++) {
         __ Movdqu(Operand(esp, kSimd128Size * i), wasm::kFpParamRegisters[i]);
       }
       __ mov(WasmHandleStackOverflowDescriptor::GapRegister(),
@@ -4301,10 +4303,10 @@ void CodeGenerator::AssembleConstructFrame() {
       // So either way, we can just ignore any references and record an empty
       // safepoint here.
       RecordSafepointWithoutTaggedSlots();
-      for (size_t i = 0; i < arraysize(wasm::kFpParamRegisters); i++) {
+      for (size_t i = 0; i < std::size(wasm::kFpParamRegisters); i++) {
         __ Movdqu(wasm::kFpParamRegisters[i], Operand(esp, kSimd128Size * i));
       }
-      __ add(esp, Immediate(arraysize(wasm::kFpParamRegisters) * kSimd128Size));
+      __ add(esp, Immediate(std::size(wasm::kFpParamRegisters) * kSimd128Size));
       for (Register reg : regs_to_save) {
         __ pop(reg);
       }

@@ -5,6 +5,7 @@
 #include "src/compiler/js-call-reducer.h"
 
 #include <functional>
+#include <iterator>
 #include <optional>
 
 #include "src/api/api.h"
@@ -1577,7 +1578,7 @@ FrameState SortContinueFromSnapshotEagerFrameState(
       params.jsgraph, params.shared,
       Builtin::kArraySortContinueFromSnapshotEagerDeoptContinuation,
       params.target, params.context, checkpoint_params,
-      arraysize(checkpoint_params), params.outer_frame_state,
+      std::size(checkpoint_params), params.outer_frame_state,
       ContinuationFrameStateMode::EAGER);
 }
 
@@ -1589,7 +1590,7 @@ FrameState SortContinueFromSnapshotLazyFrameState(
       params.jsgraph, params.shared,
       Builtin::kArraySortContinueFromSnapshotLazyDeoptContinuation,
       params.target, params.context, checkpoint_params,
-      arraysize(checkpoint_params), params.outer_frame_state,
+      std::size(checkpoint_params), params.outer_frame_state,
       ContinuationFrameStateMode::LAZY);
 }
 
@@ -1603,7 +1604,7 @@ FrameState SortContinueFromSnapshotAfterCallbackEagerFrameState(
       Builtin::
           kArraySortContinueFromSnapshotAfterCallbackEagerDeoptContinuation,
       params.target, params.context, checkpoint_params,
-      arraysize(checkpoint_params), params.outer_frame_state,
+      std::size(checkpoint_params), params.outer_frame_state,
       ContinuationFrameStateMode::EAGER);
 }
 
@@ -1629,7 +1630,7 @@ FrameState ForEachLoopLazyFrameState(const ForEachFrameStateParams& params,
                                params.this_arg, k, params.original_length};
   return CreateJavaScriptBuiltinContinuationFrameState(
       params.jsgraph, params.shared, builtin, params.target, params.context,
-      checkpoint_params, arraysize(checkpoint_params), params.outer_frame_state,
+      checkpoint_params, std::size(checkpoint_params), params.outer_frame_state,
       ContinuationFrameStateMode::LAZY);
 }
 
@@ -1640,7 +1641,7 @@ FrameState ForEachLoopEagerFrameState(const ForEachFrameStateParams& params,
                                params.this_arg, k, params.original_length};
   return CreateJavaScriptBuiltinContinuationFrameState(
       params.jsgraph, params.shared, builtin, params.target, params.context,
-      checkpoint_params, arraysize(checkpoint_params), params.outer_frame_state,
+      checkpoint_params, std::size(checkpoint_params), params.outer_frame_state,
       ContinuationFrameStateMode::EAGER);
 }
 
@@ -1979,7 +1980,7 @@ FrameState ReducePreLoopLazyFrameState(const ReduceFrameStateParams& params,
   Node* checkpoint_params[] = {receiver, callback, k, original_length};
   return CreateJavaScriptBuiltinContinuationFrameState(
       params.jsgraph, params.shared, builtin, params.target, params.context,
-      checkpoint_params, arraysize(checkpoint_params), params.outer_frame_state,
+      checkpoint_params, std::size(checkpoint_params), params.outer_frame_state,
       ContinuationFrameStateMode::LAZY);
 }
 
@@ -1994,7 +1995,7 @@ FrameState ReducePreLoopEagerFrameState(const ReduceFrameStateParams& params,
   Node* checkpoint_params[] = {receiver, callback, original_length};
   return CreateJavaScriptBuiltinContinuationFrameState(
       params.jsgraph, params.shared, builtin, params.target, params.context,
-      checkpoint_params, arraysize(checkpoint_params), params.outer_frame_state,
+      checkpoint_params, std::size(checkpoint_params), params.outer_frame_state,
       ContinuationFrameStateMode::EAGER);
 }
 
@@ -2008,7 +2009,7 @@ FrameState ReduceLoopLazyFrameState(const ReduceFrameStateParams& params,
   Node* checkpoint_params[] = {receiver, callback, k, original_length};
   return CreateJavaScriptBuiltinContinuationFrameState(
       params.jsgraph, params.shared, builtin, params.target, params.context,
-      checkpoint_params, arraysize(checkpoint_params), params.outer_frame_state,
+      checkpoint_params, std::size(checkpoint_params), params.outer_frame_state,
       ContinuationFrameStateMode::LAZY);
 }
 
@@ -2024,7 +2025,7 @@ FrameState ReduceLoopEagerFrameState(const ReduceFrameStateParams& params,
                                accumulator};
   return CreateJavaScriptBuiltinContinuationFrameState(
       params.jsgraph, params.shared, builtin, params.target, params.context,
-      checkpoint_params, arraysize(checkpoint_params), params.outer_frame_state,
+      checkpoint_params, std::size(checkpoint_params), params.outer_frame_state,
       ContinuationFrameStateMode::EAGER);
 }
 
@@ -2155,7 +2156,7 @@ FrameState MapPreLoopLazyFrameState(const MapFrameStateParams& params) {
   return CreateJavaScriptBuiltinContinuationFrameState(
       params.jsgraph, params.shared,
       Builtin::kArrayMapPreLoopLazyDeoptContinuation, params.target,
-      params.context, checkpoint_params, arraysize(checkpoint_params),
+      params.context, checkpoint_params, std::size(checkpoint_params),
       params.outer_frame_state, ContinuationFrameStateMode::LAZY);
 }
 
@@ -2167,7 +2168,7 @@ FrameState MapLoopLazyFrameState(const MapFrameStateParams& params,
   return CreateJavaScriptBuiltinContinuationFrameState(
       params.jsgraph, params.shared,
       Builtin::kArrayMapLoopLazyDeoptContinuation, params.target,
-      params.context, checkpoint_params, arraysize(checkpoint_params),
+      params.context, checkpoint_params, std::size(checkpoint_params),
       params.outer_frame_state, ContinuationFrameStateMode::LAZY);
 }
 
@@ -2179,7 +2180,7 @@ FrameState MapLoopEagerFrameState(const MapFrameStateParams& params,
   return CreateJavaScriptBuiltinContinuationFrameState(
       params.jsgraph, params.shared,
       Builtin::kArrayMapLoopEagerDeoptContinuation, params.target,
-      params.context, checkpoint_params, arraysize(checkpoint_params),
+      params.context, checkpoint_params, std::size(checkpoint_params),
       params.outer_frame_state, ContinuationFrameStateMode::EAGER);
 }
 
@@ -2278,7 +2279,7 @@ FrameState FilterLoopLazyFrameState(const FilterFrameStateParams& params,
   return CreateJavaScriptBuiltinContinuationFrameState(
       params.jsgraph, params.shared,
       Builtin::kArrayFilterLoopLazyDeoptContinuation, params.target,
-      params.context, checkpoint_params, arraysize(checkpoint_params),
+      params.context, checkpoint_params, std::size(checkpoint_params),
       params.outer_frame_state, ContinuationFrameStateMode::LAZY);
 }
 
@@ -2301,7 +2302,7 @@ FrameState FilterLoopEagerPostCallbackFrameState(
   return CreateJavaScriptBuiltinContinuationFrameState(
       params.jsgraph, params.shared,
       Builtin::kArrayFilterLoopLazyDeoptContinuation, params.target,
-      params.context, checkpoint_params, arraysize(checkpoint_params),
+      params.context, checkpoint_params, std::size(checkpoint_params),
       params.outer_frame_state, ContinuationFrameStateMode::EAGER);
 }
 
@@ -2317,7 +2318,7 @@ FrameState FilterLoopEagerFrameState(const FilterFrameStateParams& params,
   return CreateJavaScriptBuiltinContinuationFrameState(
       params.jsgraph, params.shared,
       Builtin::kArrayFilterLoopEagerDeoptContinuation, params.target,
-      params.context, checkpoint_params, arraysize(checkpoint_params),
+      params.context, checkpoint_params, std::size(checkpoint_params),
       params.outer_frame_state, ContinuationFrameStateMode::EAGER);
 }
 
@@ -2435,7 +2436,7 @@ FrameState FindLoopLazyFrameState(const FindFrameStateParams& params,
                                params.this_arg, k, params.original_length};
   return CreateJavaScriptBuiltinContinuationFrameState(
       params.jsgraph, params.shared, builtin, params.target, params.context,
-      checkpoint_params, arraysize(checkpoint_params), params.outer_frame_state,
+      checkpoint_params, std::size(checkpoint_params), params.outer_frame_state,
       ContinuationFrameStateMode::LAZY);
 }
 
@@ -2448,7 +2449,7 @@ FrameState FindLoopEagerFrameState(const FindFrameStateParams& params,
                                params.this_arg, k, params.original_length};
   return CreateJavaScriptBuiltinContinuationFrameState(
       params.jsgraph, params.shared, builtin, params.target, params.context,
-      checkpoint_params, arraysize(checkpoint_params), params.outer_frame_state,
+      checkpoint_params, std::size(checkpoint_params), params.outer_frame_state,
       ContinuationFrameStateMode::EAGER);
 }
 
@@ -2464,7 +2465,7 @@ FrameState FindLoopAfterCallbackLazyFrameState(
                                params.original_length, if_found_value};
   return CreateJavaScriptBuiltinContinuationFrameState(
       params.jsgraph, params.shared, builtin, params.target, params.context,
-      checkpoint_params, arraysize(checkpoint_params), params.outer_frame_state,
+      checkpoint_params, std::size(checkpoint_params), params.outer_frame_state,
       ContinuationFrameStateMode::LAZY);
 }
 
@@ -2551,7 +2552,7 @@ FrameState EverySomeLoopLazyFrameState(const EverySomeFrameStateParams& params,
                                params.this_arg, k, params.original_length};
   return CreateJavaScriptBuiltinContinuationFrameState(
       params.jsgraph, params.shared, builtin, params.target, params.context,
-      checkpoint_params, arraysize(checkpoint_params), params.outer_frame_state,
+      checkpoint_params, std::size(checkpoint_params), params.outer_frame_state,
       ContinuationFrameStateMode::LAZY);
 }
 
@@ -2565,7 +2566,7 @@ FrameState EverySomeLoopEagerFrameState(const EverySomeFrameStateParams& params,
                                params.this_arg, k, params.original_length};
   return CreateJavaScriptBuiltinContinuationFrameState(
       params.jsgraph, params.shared, builtin, params.target, params.context,
-      checkpoint_params, arraysize(checkpoint_params), params.outer_frame_state,
+      checkpoint_params, std::size(checkpoint_params), params.outer_frame_state,
       ContinuationFrameStateMode::EAGER);
 }
 
@@ -2773,7 +2774,7 @@ FrameState PromiseConstructorLazyFrameState(
   return CreateJavaScriptBuiltinContinuationFrameState(
       jsgraph, params.shared, Builtin::kPromiseConstructorLazyDeoptContinuation,
       params.target, params.context, checkpoint_params,
-      arraysize(checkpoint_params), constructor_frame_state,
+      std::size(checkpoint_params), constructor_frame_state,
       ContinuationFrameStateMode::LAZY);
 }
 
@@ -2789,7 +2790,7 @@ FrameState PromiseConstructorLazyWithCatchFrameState(
   return CreateJavaScriptBuiltinContinuationFrameState(
       params.jsgraph, params.shared,
       Builtin::kPromiseConstructorLazyDeoptContinuation, params.target,
-      params.context, checkpoint_params, arraysize(checkpoint_params),
+      params.context, checkpoint_params, std::size(checkpoint_params),
       constructor_frame_state, ContinuationFrameStateMode::LAZY_WITH_CATCH);
 }
 
@@ -7354,7 +7355,7 @@ Reduction JSCallReducer::ReduceGeneratorPrototypeNext(Node* node) {
   Node* frame_state = CreateJavaScriptBuiltinContinuationFrameState(
       jsgraph(), MakeRef(broker(), outer_shared),
       Builtin::kGeneratorPrototypeNextLazyDeoptContinuation, n.target(),
-      context, lazy_deopt_parameters, arraysize(lazy_deopt_parameters),
+      context, lazy_deopt_parameters, std::size(lazy_deopt_parameters),
       n.frame_state(), ContinuationFrameStateMode::LAZY_WITH_CATCH);
 
   Node* result = e_receiverisrunning = if_receiverisrunning = graph()->NewNode(
@@ -8154,7 +8155,7 @@ FrameState CreateStringCreateLazyDeoptContinuationFrameState(
     Node* outer_frame_state) {
   Node* const receiver = graph->TdzHoleConstant();
   Node* stack_parameters[]{receiver};
-  const int stack_parameter_count = arraysize(stack_parameters);
+  const int stack_parameter_count = std::size(stack_parameters);
   return CreateJavaScriptBuiltinContinuationFrameState(
       graph, shared, Builtin::kStringCreateLazyDeoptContinuation, target,
       context, stack_parameters, stack_parameter_count, outer_frame_state,

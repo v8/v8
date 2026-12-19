@@ -4,6 +4,7 @@
 
 #include "src/compiler/js-native-context-specialization.h"
 
+#include <iterator>
 #include <optional>
 
 #include "src/api/api.h"
@@ -302,7 +303,7 @@ Reduction JSNativeContextSpecialization::ReduceJSAsyncFunctionReject(
   Node* parameters[] = {promise};
   frame_state = CreateStubBuiltinContinuationFrameState(
       jsgraph(), Builtin::kAsyncFunctionLazyDeoptContinuation, context,
-      parameters, arraysize(parameters), frame_state,
+      parameters, std::size(parameters), frame_state,
       ContinuationFrameStateMode::LAZY);
 
   // Disable the additional debug event for the rejection since a
@@ -338,7 +339,7 @@ Reduction JSNativeContextSpecialization::ReduceJSAsyncFunctionResolve(
   Node* parameters[] = {promise};
   frame_state = CreateStubBuiltinContinuationFrameState(
       jsgraph(), Builtin::kAsyncFunctionLazyDeoptContinuation, context,
-      parameters, arraysize(parameters), frame_state,
+      parameters, std::size(parameters), frame_state,
       ContinuationFrameStateMode::LAZY);
 
   effect = graph()->NewNode(javascript()->ResolvePromise(), promise, value,
@@ -939,7 +940,7 @@ Reduction JSNativeContextSpecialization::ReduceJSPromiseResolve(Node* node) {
   Node* parameters[] = {promise};
   frame_state = CreateStubBuiltinContinuationFrameState(
       jsgraph(), Builtin::kAsyncFunctionLazyDeoptContinuation, context,
-      parameters, arraysize(parameters), frame_state,
+      parameters, std::size(parameters), frame_state,
       ContinuationFrameStateMode::LAZY);
 
   effect = graph()->NewNode(javascript()->ResolvePromise(), promise, value,
@@ -1979,7 +1980,7 @@ Reduction JSNativeContextSpecialization::ReduceJSGetIterator(Node* node) {
   Node* lazy_deopt_parameters[] = {receiver, call_slot, call_feedback};
   Node* lazy_deopt_frame_state = CreateStubBuiltinContinuationFrameState(
       jsgraph(), Builtin::kGetIteratorWithFeedbackLazyDeoptContinuation,
-      context, lazy_deopt_parameters, arraysize(lazy_deopt_parameters),
+      context, lazy_deopt_parameters, std::size(lazy_deopt_parameters),
       frame_state, ContinuationFrameStateMode::LAZY);
   Node* load_property =
       graph()->NewNode(load_op, receiver, n.feedback_vector(), context,
@@ -2034,7 +2035,7 @@ Reduction JSNativeContextSpecialization::ReduceJSGetIterator(Node* node) {
   Node* parameters[] = {receiver, load_property, call_slot, call_feedback};
   Node* eager_deopt_frame_state = CreateStubBuiltinContinuationFrameState(
       jsgraph(), Builtin::kCallIteratorWithFeedback, context, parameters,
-      arraysize(parameters), frame_state, ContinuationFrameStateMode::EAGER);
+      std::size(parameters), frame_state, ContinuationFrameStateMode::EAGER);
   Node* deopt_checkpoint = graph()->NewNode(
       common()->Checkpoint(), eager_deopt_frame_state, effect, control);
   effect = deopt_checkpoint;
@@ -3478,7 +3479,7 @@ JSNativeContextSpecialization::BuildPrototypeProxyElementAccess(
     Node* lazy_deopt_parameters[] = {proxy_target, index};
     Node* call_frame_state = CreateStubBuiltinContinuationFrameState(
         jsgraph(), Builtin::kProxyGetPropertyTrapResultLazyDeoptContinuation,
-        context, lazy_deopt_parameters, arraysize(lazy_deopt_parameters),
+        context, lazy_deopt_parameters, std::size(lazy_deopt_parameters),
         frame_state, ContinuationFrameStateMode::LAZY);
     value = effect = control = graph()->NewNode(
         jsgraph()->javascript()->Call(JSCallNode::ArityForArgc(3),
@@ -3497,7 +3498,7 @@ JSNativeContextSpecialization::BuildPrototypeProxyElementAccess(
                                      language_mode_smi};
     Node* call_frame_state = CreateStubBuiltinContinuationFrameState(
         jsgraph(), Builtin::kProxySetPropertyTrapResultLazyDeoptContinuation,
-        context, lazy_deopt_parameters, arraysize(lazy_deopt_parameters),
+        context, lazy_deopt_parameters, std::size(lazy_deopt_parameters),
         frame_state, ContinuationFrameStateMode::LAZY);
     call = effect = control = graph()->NewNode(
         jsgraph()->javascript()->Call(JSCallNode::ArityForArgc(4),

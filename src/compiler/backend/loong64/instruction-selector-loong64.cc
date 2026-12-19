@@ -2,6 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <iterator>
 #include <optional>
 
 #include "src/base/bits.h"
@@ -323,7 +324,7 @@ bool TryEmitExtendingLoad(InstructionSelector* selector, OpIndex node,
     DCHECK(is_int32(m.immediate()));
     inputs[1] = g.TempImmediate(static_cast<int32_t>(m.immediate()));
     InstructionOperand outputs[] = {g.DefineAsRegister(output_node)};
-    selector->Emit(opcode, arraysize(outputs), outputs, arraysize(inputs),
+    selector->Emit(opcode, std::size(outputs), outputs, std::size(inputs),
                    inputs);
     return true;
   }
@@ -414,8 +415,8 @@ static void VisitBinop(InstructionSelector* selector, turboshaft::OpIndex node,
 
   DCHECK_NE(0u, input_count);
   DCHECK_EQ(1u, output_count);
-  DCHECK_GE(arraysize(inputs), input_count);
-  DCHECK_GE(arraysize(outputs), output_count);
+  DCHECK_GE(std::size(inputs), input_count);
+  DCHECK_GE(std::size(outputs), output_count);
 
   selector->EmitWithContinuation(opcode, output_count, outputs, input_count,
                                  inputs, cont);
@@ -2705,14 +2706,14 @@ void VisitAtomicStore(InstructionSelector* selector, OpIndex node,
                                    g.UseRegisterAtEndOrImmediateZero(value)};
     selector->Emit(code | AddressingModeField::encode(kMode_MRI) |
                        AtomicWidthField::encode(width),
-                   0, nullptr, arraysize(inputs), inputs, temp_count, temps);
+                   0, nullptr, std::size(inputs), inputs, temp_count, temps);
   } else {
     InstructionOperand inputs[] = {g.UseUniqueRegister(base),
                                    g.UseUniqueRegister(index),
                                    g.UseRegisterAtEndOrImmediateZero(value)};
     selector->Emit(code | AddressingModeField::encode(kMode_MRR) |
                        AtomicWidthField::encode(width),
-                   0, nullptr, arraysize(inputs), inputs, temp_count, temps);
+                   0, nullptr, std::size(inputs), inputs, temp_count, temps);
   }
 }
 
@@ -2755,7 +2756,7 @@ void VisitAtomicExchange(InstructionSelector* selector, OpIndex node,
   if (access_kind == MemoryAccessKind::kTrapping) {
     code |= AccessModeField::encode(kMemoryAccessTrapping);
   }
-  selector->Emit(code, arraysize(outputs), outputs, arraysize(inputs), inputs,
+  selector->Emit(code, std::size(outputs), outputs, std::size(inputs), inputs,
                  temp_count, temps);
 }
 
@@ -2788,8 +2789,8 @@ void VisitAtomicCompareExchange(InstructionSelector* selector, OpIndex node,
   if (access_kind == MemoryAccessKind::kTrapping) {
     code |= AccessModeField::encode(kMemoryAccessTrapping);
   }
-  selector->Emit(code, arraysize(outputs), outputs, arraysize(inputs), inputs,
-                 arraysize(temps), temps);
+  selector->Emit(code, std::size(outputs), outputs, std::size(inputs), inputs,
+                 std::size(temps), temps);
 }
 
 void VisitAtomicBinop(InstructionSelector* selector, OpIndex node,
@@ -3927,7 +3928,7 @@ void InstructionSelector::VisitI8x16Shuffle(OpIndex node) {
   InstructionOperand temps[] = {g.TempSimd128Register()};
   uint8_t shuffle32x4[4];
   ArchOpcode opcode;
-  if (TryMatchArchShuffle(shuffle, arch_shuffles, arraysize(arch_shuffles),
+  if (TryMatchArchShuffle(shuffle, arch_shuffles, std::size(arch_shuffles),
                           is_swizzle, &opcode)) {
     Emit(opcode, g.DefineAsRegister(node), g.UseRegister(input0),
          g.UseRegister(input1));
@@ -3940,7 +3941,7 @@ void InstructionSelector::VisitI8x16Shuffle(OpIndex node) {
     Emit(kLoong64S32x4Shuffle, g.DefineAsRegister(node),
          g.UseUniqueRegister(input0), g.UseUniqueRegister(input1),
          g.UseImmediate(SimdShuffle::Pack4Lanes(shuffle32x4)),
-         arraysize(temps2), temps2);
+         std::size(temps2), temps2);
     return;
   }
   Emit(kLoong64I8x16Shuffle, g.DefineAsRegister(node),
@@ -3948,7 +3949,7 @@ void InstructionSelector::VisitI8x16Shuffle(OpIndex node) {
        g.UseImmediate(SimdShuffle::Pack4Lanes(shuffle)),
        g.UseImmediate(SimdShuffle::Pack4Lanes(shuffle + 4)),
        g.UseImmediate(SimdShuffle::Pack4Lanes(shuffle + 8)),
-       g.UseImmediate(SimdShuffle::Pack4Lanes(shuffle + 12)), arraysize(temps),
+       g.UseImmediate(SimdShuffle::Pack4Lanes(shuffle + 12)), std::size(temps),
        temps);
 }
 
@@ -3962,7 +3963,7 @@ void InstructionSelector::VisitI8x16Swizzle(OpIndex node) {
   // modify output before do the calculation.
   Emit(kLoong64I8x16Swizzle, g.DefineAsRegister(node),
        g.UseUniqueRegister(op.input(0)), g.UseUniqueRegister(op.input(1)),
-       arraysize(temps), temps);
+       std::size(temps), temps);
 }
 
 void InstructionSelector::VisitF32x4Pmin(OpIndex node) {
@@ -3989,7 +3990,7 @@ void InstructionSelector::VisitF64x2Pmax(OpIndex node) {
     InstructionOperand temps[] = {g.TempSimd128Register()};                    \
     Emit(kLoong64ExtMulLow | MiscField::encode(TYPE),                          \
          g.DefineAsRegister(node), g.UseRegister(op.input(0)),                 \
-         g.UseRegister(op.input(1)), arraysize(temps), temps);                 \
+         g.UseRegister(op.input(1)), std::size(temps), temps);                 \
   }                                                                            \
   void InstructionSelector::Visit##OPCODE1##ExtMulHigh##OPCODE2(               \
       OpIndex node) {                                                          \
@@ -3999,7 +4000,7 @@ void InstructionSelector::VisitF64x2Pmax(OpIndex node) {
     InstructionOperand temps[] = {g.TempSimd128Register()};                    \
     Emit(kLoong64ExtMulHigh | MiscField::encode(TYPE),                         \
          g.DefineAsRegister(node), g.UseRegister(op.input(0)),                 \
-         g.UseRegister(op.input(1)), arraysize(temps), temps);                 \
+         g.UseRegister(op.input(1)), std::size(temps), temps);                 \
   }
 
 VISIT_EXT_MUL(I64x2, I32x4S, LSXS32)

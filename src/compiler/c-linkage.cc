@@ -2,6 +2,8 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <iterator>
+
 #include "src/codegen/assembler-inl.h"
 #include "src/codegen/macro-assembler.h"
 #include "src/compiler/globals.h"
@@ -312,7 +314,7 @@ CallDescriptor* Linkage::GetSimplifiedCDescriptor(
 
 #ifdef PARAM_REGISTERS
   const v8::internal::Register kParamRegisters[] = {PARAM_REGISTERS};
-  const int kParamRegisterCount = static_cast<int>(arraysize(kParamRegisters));
+  const int kParamRegisterCount = static_cast<int>(std::size(kParamRegisters));
 #else
   const v8::internal::Register* kParamRegisters = nullptr;
   const int kParamRegisterCount = 0;
@@ -320,7 +322,7 @@ CallDescriptor* Linkage::GetSimplifiedCDescriptor(
 
 #ifdef FP_PARAM_REGISTERS
   const DoubleRegister kFPParamRegisters[] = {FP_PARAM_REGISTERS};
-  const size_t kFPParamRegisterCount = arraysize(kFPParamRegisters);
+  const size_t kFPParamRegisterCount = std::size(kFPParamRegisters);
 #else
   const DoubleRegister* kFPParamRegisters = nullptr;
   const size_t kFPParamRegisterCount = 0;

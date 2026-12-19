@@ -10,6 +10,7 @@
 #include <compare>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <tuple>
@@ -486,7 +487,7 @@ inline constexpr bool MayThrow(Opcode opcode) {
 #define THROWING_OP_BOILERPLATE(...)                                         \
   static constexpr RegisterRepresentation kOutputRepsStorage[]{__VA_ARGS__}; \
   static constexpr base::Vector<const RegisterRepresentation> kOutReps =     \
-      base::VectorOf(kOutputRepsStorage, arraysize(kOutputRepsStorage));     \
+      base::VectorOf(kOutputRepsStorage, std::size(kOutputRepsStorage));     \
   base::Vector<const RegisterRepresentation> outputs_rep() const {           \
     return {};                                                               \
   }                                                                          \
@@ -520,7 +521,7 @@ class InputsRepFactory {
   constexpr static const MaybeRegisterRepresentation* ToMaybeRepPointer(
       RegisterRepresentation rep) {
     size_t index = static_cast<size_t>(rep.value()) * 2;
-    DCHECK_LT(index, arraysize(rep_map));
+    DCHECK_LT(index, std::size(rep_map));
     return &rep_map[index];
   }
 
