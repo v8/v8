@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
+#include <initializer_list>
 #include <set>
 #include <unordered_set>
 #include <vector>
@@ -17,6 +19,9 @@
 #include "src/maglev/maglev-graph.h"
 #include "src/maglev/maglev-ir.h"
 #include "src/maglev/maglev-node-cloning.h"
+#include "src/maglev/maglev-node-type.h"
+#include "src/maglev/maglev-range.h"
+#include "src/objects/smi.h"
 #include "src/utils/utils.h"
 
 #if defined(V8_REDLINE)
@@ -179,6 +184,97 @@ int CountNonPhiUses(Graph* graph, NodeBase* target) {
   return count;
 }
 
+// Strict mutation mode: only apply rewires/conversions whose static type and
+// range preconditions are proven by the graph builder. This keeps the mutator
+// from introducing invalid Unsafe* conversions or rewiring control/bounds/
+// loop-sensitive inputs; crashes from strict mode are stronger candidates for
+// valid-IR bugs.
+bool StrictMutationEnabled() { return v8_flags.strict_maglev_graph_mutation; }
+
+bool IsStrictRewireForbidden(Opcode opcode) {
+  const char* name = OpcodeToString(opcode);
+  for (const char* part : {
+           "Check", "Overflow", "Bounds", "Branch", "Jump", "Switch",
+           "Return", "Deopt", "Element", "Load", "Store", "Phi", "Call",
+           "Allocation", "Transition", "Grow",
+       }) {
+    if (std::strstr(name, part) != nullptr) return true;
+  }
+  return false;
+}
+
+bool StrictSameOrNarrowerType(ValueNode* current, ValueNode* candidate,
+                              compiler::JSHeapBroker* broker) {
+  NodeType current_type = current->GetStaticType(broker);
+  NodeType candidate_type = candidate->GetStaticType(broker);
+  if (current_type == NodeType::kNone || candidate_type == NodeType::kNone ||
+      current_type == NodeType::kUnknown ||
+      candidate_type == NodeType::kUnknown) {
+    return false;
+  }
+  return NodeTypeIs(candidate_type, current_type);
+}
+
+bool StrictRewireSafe(Node* consumer, ValueNode* current, ValueNode* candidate,
+                      compiler::JSHeapBroker* broker) {
+  if (!StrictMutationEnabled()) return true;
+  if (IsStrictRewireForbidden(consumer->opcode())) return false;
+  if (IsStrictRewireForbidden(candidate->opcode())) return false;
+  return StrictSameOrNarrowerType(current, candidate, broker);
+}
+
+bool StrictSwapSafe(ValueNode* a, ValueNode* b,
+                    compiler::JSHeapBroker* broker) {
+  if (!StrictMutationEnabled()) return true;
+  return StrictSameOrNarrowerType(a, b, broker) &&
+         StrictSameOrNarrowerType(b, a, broker);
+}
+
+bool StrictDuplicateSafe(ValueNode* value) {
+  if (!StrictMutationEnabled()) return true;
+  return !IsStrictRewireForbidden(value->opcode());
+}
+
+enum class ConversionKind {
+  kSafe,
+  kFloat64ToInt32,
+  kHoleyFloat64ToInt32,
+  kInt32ToUint32,
+  kUint32ToInt32,
+  kSmiTag,
+  kSmiUntag,
+  kNumberToFloat64,
+};
+
+bool StrictConversionSafe(const ConversionKind kind, ValueNode* producer,
+                          compiler::JSHeapBroker* broker) {
+  if (!StrictMutationEnabled()) return true;
+  NodeType type = producer->GetStaticType(broker);
+  Range range = producer->GetStaticRange();
+  switch (kind) {
+    case ConversionKind::kSafe:
+      return true;
+    case ConversionKind::kFloat64ToInt32:
+    case ConversionKind::kHoleyFloat64ToInt32:
+      return NodeTypeIs(type, NodeType::kNumber) &&
+             Range::Int32().contains(range);
+    case ConversionKind::kInt32ToUint32:
+      return NodeTypeIs(type, NodeType::kNumber) &&
+             Range::Uint32().contains(range);
+    case ConversionKind::kUint32ToInt32:
+      return NodeTypeIs(type, NodeType::kNumber) &&
+             Range::Int32().contains(range);
+    case ConversionKind::kSmiTag:
+      return NodeTypeIs(type, NodeType::kNumber) &&
+             Range::Smi().contains(range);
+    case ConversionKind::kSmiUntag:
+      return NodeTypeIs(type, NodeType::kSmi);
+    case ConversionKind::kNumberToFloat64:
+      return NodeTypeIs(type, NodeType::kNumber);
+  }
+  return false;
+}
+
 bool MutateInputRewire(Graph* graph, MutationRandom* rng,
                        Opcode* applied_opcode) {
   GraphContents contents;
@@ -212,6 +308,9 @@ bool MutateInputRewire(Graph* graph, MutationRandom* rng,
       if (!IsAvailableBefore(contents, value, entry.block, entry.index)) {
         continue;
       }
+      if (!StrictRewireSafe(node, current, value.value, graph->broker())) {
+        continue;
+      }
       replacements.push_back(value);
     }
     if (replacements.empty()) continue;
@@ -243,6 +342,7 @@ bool MutateCommutativeSwap(Graph* graph, MutationRandom* rng,
     ValueNode* a = node->input_node(0);
     ValueNode* b = node->input_node(1);
     if (a == nullptr || b == nullptr || a == b) continue;
+    if (!StrictSwapSafe(a, b, graph->broker())) continue;
     node->change_input(0, b);
     node->change_input(1, a);
     *applied_opcode = node->opcode();
@@ -267,6 +367,7 @@ bool MutateDuplicateAndRewire(Graph* graph, MutationRandom* rng,
       continue;
     }
     if (!NodeCloner::CanClone(value)) continue;
+    if (!StrictDuplicateSafe(value)) continue;
     candidates.push_back(entry);
   }
   if (candidates.empty()) return false;
@@ -336,6 +437,7 @@ ValueNode* CreateConversion(Zone* zone, ValueNode* input) {
 struct ConversionEntry {
   ValueRepresentation input;
   ValueRepresentation output;
+  ConversionKind kind;
   ValueNode* (*create)(Zone*, ValueNode*);
 };
 
@@ -343,34 +445,39 @@ struct ConversionEntry {
 // maglev-ir.h). Checked conversions need deopt frames and are not used here.
 const ConversionEntry kConversionEntries[] = {
     {ValueRepresentation::kInt32, ValueRepresentation::kFloat64,
-     CreateConversion<ChangeInt32ToFloat64>},
+     ConversionKind::kSafe, CreateConversion<ChangeInt32ToFloat64>},
     {ValueRepresentation::kInt32, ValueRepresentation::kHoleyFloat64,
-     CreateConversion<ChangeInt32ToHoleyFloat64>},
+     ConversionKind::kSafe, CreateConversion<ChangeInt32ToHoleyFloat64>},
     {ValueRepresentation::kUint32, ValueRepresentation::kFloat64,
-     CreateConversion<ChangeUint32ToFloat64>},
+     ConversionKind::kSafe, CreateConversion<ChangeUint32ToFloat64>},
     {ValueRepresentation::kUint32, ValueRepresentation::kHoleyFloat64,
-     CreateConversion<ChangeUint32ToHoleyFloat64>},
+     ConversionKind::kSafe, CreateConversion<ChangeUint32ToHoleyFloat64>},
     {ValueRepresentation::kFloat64, ValueRepresentation::kHoleyFloat64,
-     CreateConversion<ChangeFloat64ToHoleyFloat64>},
+     ConversionKind::kSafe, CreateConversion<ChangeFloat64ToHoleyFloat64>},
     {ValueRepresentation::kFloat64, ValueRepresentation::kInt32,
+     ConversionKind::kFloat64ToInt32,
      CreateConversion<UnsafeFloat64ToInt32>},
     {ValueRepresentation::kHoleyFloat64, ValueRepresentation::kInt32,
+     ConversionKind::kHoleyFloat64ToInt32,
      CreateConversion<UnsafeHoleyFloat64ToInt32>},
     {ValueRepresentation::kInt32, ValueRepresentation::kUint32,
+     ConversionKind::kInt32ToUint32,
      CreateConversion<UnsafeInt32ToUint32>},
     {ValueRepresentation::kUint32, ValueRepresentation::kInt32,
+     ConversionKind::kUint32ToInt32,
      CreateConversion<UnsafeUint32ToInt32>},
     {ValueRepresentation::kInt32, ValueRepresentation::kTaggedSigned,
-     CreateConversion<UnsafeSmiTagInt32>},
+     ConversionKind::kSmiTag, CreateConversion<UnsafeSmiTagInt32>},
     {ValueRepresentation::kFloat64, ValueRepresentation::kTaggedSigned,
-     CreateConversion<UnsafeSmiTagFloat64>},
+     ConversionKind::kSmiTag, CreateConversion<UnsafeSmiTagFloat64>},
     {ValueRepresentation::kHoleyFloat64, ValueRepresentation::kTaggedSigned,
-     CreateConversion<UnsafeSmiTagHoleyFloat64>},
+     ConversionKind::kSmiTag, CreateConversion<UnsafeSmiTagHoleyFloat64>},
     {ValueRepresentation::kUint32, ValueRepresentation::kTaggedSigned,
-     CreateConversion<UnsafeSmiTagUint32>},
+     ConversionKind::kSmiTag, CreateConversion<UnsafeSmiTagUint32>},
     {ValueRepresentation::kAnyTagged, ValueRepresentation::kInt32,
-     CreateConversion<UnsafeSmiUntag>},
+     ConversionKind::kSmiUntag, CreateConversion<UnsafeSmiUntag>},
     {ValueRepresentation::kAnyTagged, ValueRepresentation::kFloat64,
+     ConversionKind::kNumberToFloat64,
      CreateConversion<UnsafeNumberToFloat64>},
 };
 
@@ -432,6 +539,10 @@ bool MutateInsertConversion(Graph* graph, MutationRandom* rng,
       if (!ValueRepresentationIs(producer_repr, conversion->input)) continue;
       if (!IsAvailableBefore(contents, value, consumer_entry.block,
                              consumer_entry.index)) {
+        continue;
+      }
+      if (!StrictConversionSafe(conversion->kind, value.value,
+                                graph->broker())) {
         continue;
       }
       producers.push_back(value);
