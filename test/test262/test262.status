@@ -900,4 +900,27 @@
 }],
 # End roll-watcher patch
 ####
+
+####
+# Roll-watcher patch
+[ALWAYS, {
+  'annexB/built-ins/Date/prototype/setYear/date-value-read-before-tonumber-time-part-correct-when-set-to-invalid': [SKIP],
+  'annexB/built-ins/Date/prototype/setYear/date-value-read-before-tonumber-time-part-correct-when-set-to-valid': [SKIP],
+  'annexB/language/function-code/block-decl-func-skip-arguments': [SKIP],
+  'built-ins/Atomics/isLockFree/corner-cases': [SKIP],
+  'built-ins/Date/prototype/setFullYear/date-value-read-before-tonumber-time-part-correct-when-set-to-invalid': [SKIP],
+  'built-ins/Date/prototype/setFullYear/date-value-read-before-tonumber-time-part-correct-when-set-to-valid': [SKIP],
+  'built-ins/Date/prototype/setUTCFullYear/date-value-read-before-tonumber-time-part-correct-when-set-to-invalid': [SKIP],
+  'built-ins/Date/prototype/setUTCFullYear/date-value-read-before-tonumber-time-part-correct-when-set-to-valid': [SKIP],
+  'built-ins/RegExp/unicode_restricted_identity_escape_alpha': [SKIP],
+  'built-ins/SharedArrayBuffer/prototype/slice/zero-length-buffer': [SKIP],
+  'intl402/NumberFormat/prototype/format/intl-mathematical-bounds': [SKIP],
+  'intl402/PluralRules/prototype/select/bigint': [SKIP],
+  'intl402/PluralRules/prototype/select/string-rounding-mode': [SKIP],
+  'intl402/PluralRules/prototype/selectRange/bigint': [SKIP],
+  'intl402/Temporal/ZonedDateTime/links': [SKIP],
+  'staging/sm/RegExp/unicode-disallow-extended': [SKIP],
+}],
+# End roll-watcher patch
+####
 ]

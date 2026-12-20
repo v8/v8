@@ -77,6 +77,10 @@ error-stack-accessor
 # https://github.com/tc39/proposal-iterator-join
 Iterator.prototype.join
 
+# RegExp Buffer Boundaries
+# https://github.com/tc39/proposal-regexp-buffer-boundaries
+regexp-buffer-boundaries
+
 ## Standard language features
 #
 # Language features that have been included in a published version of the
