@@ -191,7 +191,7 @@ deps = {
   'build':
     Var('chromium_url') + '/chromium/src/build.git' + '@' + 'e3cdc6745ba518ac2ff0016524460d94bbbdba7a',
   'buildtools':
-    Var('chromium_url') + '/chromium/src/buildtools.git' + '@' + 'bfe14dda30073b6bef4d77e8826a038051e06953',
+    Var('chromium_url') + '/chromium/src/buildtools.git' + '@' + '0aab737b17a6bea01494f6eb70def07292b9fe81',
   'buildtools/linux64': {
     'packages': [
       {
@@ -366,7 +366,7 @@ deps = {
   'third_party/jsoncpp/src':
     Var('chromium_url') + '/external/github.com/open-source-parsers/jsoncpp.git'+ '@' + '93acc7b155048f1a66c43235cc205519f1e7a6ea',
   'third_party/libc++/src':
-    Var('chromium_url') + '/external/github.com/llvm/llvm-project/libcxx.git' + '@' + '0e89c48eee963ee411cbc0f0667b2599d5c48d5f',
+    Var('chromium_url') + '/external/github.com/llvm/llvm-project/libcxx.git' + '@' + '25376a99683434f1b07498708f9b6f7044acc5e9',
   'third_party/libc++abi/src':
     Var('chromium_url') + '/external/github.com/llvm/llvm-project/libcxxabi.git' + '@' + '2c724179b05bf30cbde94b8220485d0b0912f977',
   'third_party/libpfm4':
@@ -563,7 +563,7 @@ deps = {
     'condition': 'not build_with_chromium',
   },
   'third_party/perfetto':
-    Var('chromium_url') + '/external/github.com/google/perfetto.git' + '@' + '157021668b262c50a008e3d7ce5413053da58c6d',
+    Var('chromium_url') + '/external/github.com/google/perfetto.git' + '@' + '2e4e59d488f22f91e68145d506704b8beea26ab3',
   'third_party/protobuf':
     Var('chromium_url') + '/chromium/src/third_party/protobuf.git' + '@' + 'd629759ef10d27f1bf71994242b0c69b9d7e9bf8',
   'third_party/re2/src':
