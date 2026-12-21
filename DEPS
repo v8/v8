@@ -189,7 +189,7 @@ deps = {
     'condition': 'checkout_agents_internal',
   },
   'build':
-    Var('chromium_url') + '/chromium/src/build.git' + '@' + 'e3cdc6745ba518ac2ff0016524460d94bbbdba7a',
+    Var('chromium_url') + '/chromium/src/build.git' + '@' + '84455db6f1af5d6432f3706c77345d10e1d7b265',
   'buildtools':
     Var('chromium_url') + '/chromium/src/buildtools.git' + '@' + '0aab737b17a6bea01494f6eb70def07292b9fe81',
   'buildtools/linux64': {
@@ -376,7 +376,7 @@ deps = {
   'third_party/libunwind/src':
     Var('chromium_url') + '/external/github.com/llvm/llvm-project/libunwind.git' + '@' + '9e44ea2ff4f53a60c2a3d2b6f511d7bab9ab12f0',
   'third_party/llvm-libc/src':
-    Var('chromium_url') + '/external/github.com/llvm/llvm-project/libc.git' + '@' + '94e8c6d68dd86e522ac0feeac5db9fd68010a616',
+    Var('chromium_url') + '/external/github.com/llvm/llvm-project/libc.git' + '@' + '975f1d1203078de0cafad9c422063da0c5195cc9',
   'third_party/llvm-build/Release+Asserts': {
     'dep_type': 'gcs',
     'bucket': 'chromium-browser-clang',
@@ -563,9 +563,9 @@ deps = {
     'condition': 'not build_with_chromium',
   },
   'third_party/perfetto':
-    Var('chromium_url') + '/external/github.com/google/perfetto.git' + '@' + '2e4e59d488f22f91e68145d506704b8beea26ab3',
+    Var('chromium_url') + '/external/github.com/google/perfetto.git' + '@' + '0bce4defaa90ae591916d80a5dd937ee83e8a17d',
   'third_party/protobuf':
-    Var('chromium_url') + '/chromium/src/third_party/protobuf.git' + '@' + 'd629759ef10d27f1bf71994242b0c69b9d7e9bf8',
+    Var('chromium_url') + '/chromium/src/third_party/protobuf.git' + '@' + '0f496e5832184a6a4b4a9ab48cba8c8d6544491f',
   'third_party/re2/src':
     Var('chromium_url') + '/external/github.com/google/re2.git' + '@' + 'f8d59480c652c6ced3de7de5a54f43769c6feb1a',
   'third_party/requests': {
