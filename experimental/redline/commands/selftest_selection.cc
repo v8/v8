@@ -1725,6 +1725,76 @@ void CheckEdgeCases(Checker* checker) {
     checker->Check("parser: for-await with 'using' identifier vs declaration",
                    for_await_using_ok, err.message);
 
+    // Keep `for (using \u006ff of ...)` escaped and parse unescaped as LHS.
+    auto using_of_decl =
+        fast::Parser::ParseScript("for (using \\u006ff of []) {}", opts, &err);
+    const std::string using_of_printed =
+        using_of_decl != nullptr ? fast::Print(using_of_decl->root()) : "";
+    auto using_of_lhs =
+        fast::Parser::ParseScript("for (using of of [0]) {}", opts, &err);
+    const bool using_of_lhs_is_id =
+        using_of_lhs != nullptr && using_of_lhs->root()->body.size() == 1 &&
+        using_of_lhs->root()->body[0]->Is<fast::ForOfStatement>() &&
+        using_of_lhs->root()
+            ->body[0]
+            ->Cast<fast::ForOfStatement>()
+            ->left->Is<fast::Identifier>();
+    auto using_of_cfor =
+        fast::Parser::ParseScript("for (using of = 1; ; ) {}", opts, &err);
+    const bool using_of_cfor_ok =
+        using_of_cfor != nullptr && using_of_cfor->root()->body.size() == 1 &&
+        using_of_cfor->root()->body[0]->Is<fast::ForStatement>() &&
+        using_of_cfor->root()
+            ->body[0]
+            ->Cast<fast::ForStatement>()
+            ->init->Is<fast::VariableDeclaration>();
+    auto await_using_of = fast::Parser::ParseScript(
+        "async function f() { for (await using of of []) {} }", opts, &err);
+    const std::string await_using_printed =
+        await_using_of != nullptr ? fast::Print(await_using_of->root()) : "";
+    const bool using_of_ok =
+        using_of_printed.find("for (using \\u006ff of [])") !=
+            std::string::npos &&
+        using_of_lhs_is_id && using_of_cfor_ok &&
+        await_using_printed.find("for (await using of of [])") !=
+            std::string::npos;
+    checker->Check("printer: for-of using declaration escapes `of` identifier",
+                   using_of_ok,
+                   using_of_ok ? ""
+                               : StringPrintf("printed=`%s` lhs=%d cfor=%d",
+                                              using_of_printed.c_str(),
+                                              using_of_lhs_is_id ? 1 : 0,
+                                              using_of_cfor_ok ? 1 : 0));
+
+    // Preserve parentheses around assignment targets for `NamedEvaluation`.
+    auto paren_lhs = fast::Parser::ParseScript(
+        "(a) = function() {}; ((a)) = function() {}; "
+        "(a) ??= function() {}; a /* c */ = function() {}; "
+        "[(a) = function() {}] = []; ({a: (a) = function() {}} = {});",
+        opts, &err);
+    auto paren_copy = paren_lhs != nullptr ? paren_lhs->Copy() : nullptr;
+    const std::string paren_printed =
+        paren_copy != nullptr ? fast::Print(paren_copy->root()) : "";
+    const bool bad_arrow_rejected =
+        fast::Parser::ParseScript("((a) = 1) => {}", opts, nullptr) ==
+            nullptr &&
+        fast::Parser::ParseScript("([(a) = 1]) => {}", opts, nullptr) ==
+            nullptr;
+    const bool paren_ok =
+        paren_printed.find("(a) = function()") != std::string::npos &&
+        paren_printed.find("(a) ??= function()") != std::string::npos &&
+        paren_printed.find("\na = function()") != std::string::npos &&
+        paren_printed.find("[(a) = function() {}] = []") != std::string::npos &&
+        paren_printed.find("a: (a) = function() {}") != std::string::npos &&
+        bad_arrow_rejected;
+    checker->Check(
+        "printer: parenthesized assignment targets stay parenthesized",
+        paren_ok,
+        paren_ok
+            ? ""
+            : StringPrintf("bad_arrow=%d printed=`%s`",
+                           bad_arrow_rejected ? 1 : 0, paren_printed.c_str()));
+
     std::string deep = "let x = 0";
     for (int i = 0; i < 1300; i++) {
       deep += " + 1";

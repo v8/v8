@@ -650,6 +650,8 @@ struct LogicalExpression : Expression {
 struct AssignmentExpression : Expression {
   NODE_BOILERPLATE(AssignmentExpression, Expression)
   AssignOp op = AssignOp::kAssign;
+  // Keeps `(x) = fn` distinct from `x = fn` for `NamedEvaluation`.
+  bool parenthesized_left = false;
   Expression* left = nullptr;  // Identifier, MemberExpression or pattern
   Expression* right = nullptr;
 };
@@ -764,6 +766,9 @@ struct RestElement : Expression {
 
 struct AssignmentPattern : Expression {
   NODE_BOILERPLATE(AssignmentPattern, Expression)
+  // Keeps `[(x) = fn] = []` distinct from `[x = fn] = []` for
+  // `NamedEvaluation`.
+  bool parenthesized_left = false;
   Expression* left = nullptr;
   Expression* right = nullptr;
 };

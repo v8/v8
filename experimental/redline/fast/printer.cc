@@ -758,7 +758,21 @@ class Printer {
     bool saved = no_in_;
     no_in_ = true;
     if (left->Is<VariableDeclaration>()) {
-      PrintVariableDeclaration(left->Cast<VariableDeclaration>(), false);
+      auto* decl = left->Cast<VariableDeclaration>();
+      // Escape `of` in `for (using \u006ff of ...)` to keep it a declaration.
+      if (for_of && decl->declaration_kind == VariableKind::kUsing &&
+          decl->declarations.size() == 1 &&
+          decl->declarations[0]->init == nullptr &&
+          decl->declarations[0]->target->Is<Identifier>() &&
+          decl->declarations[0]->target->Cast<Identifier>()->name == "of") {
+        SpanScope decl_span(this, decl);
+        Emit("using ");
+        SpanScope item_span(this, decl->declarations[0]);
+        SpanScope target_span(this, decl->declarations[0]->target);
+        Emit("\\u006ff");
+      } else {
+        PrintVariableDeclaration(decl, false);
+      }
     } else {
       // `for (async of ...)` is forbidden, but `for ((async) of ...)` is
       // fine; the caller tells us whether this is a for-of head.
@@ -1039,12 +1053,14 @@ class Printer {
         property->key->Is<Identifier>()) {
       // `{a}` or `{a = 1}` (in patterns).
       if (auto* with_default = property->value->As<AssignmentPattern>()) {
-        if (auto* id = with_default->left->As<Identifier>()) {
-          if (id->name == property->key->Cast<Identifier>()->name) {
-            Emit(id->name);
-            Emit(" = ");
-            PrintExpression(with_default->right, kPrecAssign);
-            return;
+        if (!with_default->parenthesized_left) {
+          if (auto* id = with_default->left->As<Identifier>()) {
+            if (id->name == property->key->Cast<Identifier>()->name) {
+              Emit(id->name);
+              Emit(" = ");
+              PrintExpression(with_default->right, kPrecAssign);
+              return;
+            }
           }
         }
       } else if (auto* id = property->value->As<Identifier>()) {
@@ -1113,7 +1129,13 @@ class Printer {
       case NodeKind::kAssignmentPattern: {
         SpanScope span(this, pattern);
         auto* p = pattern->Cast<AssignmentPattern>();
-        PrintPattern(p->left);
+        if (p->parenthesized_left && p->left->Is<Identifier>()) {
+          Emit('(');
+          PrintPattern(p->left);
+          Emit(')');
+        } else {
+          PrintPattern(p->left);
+        }
         Emit(" = ");
         PrintExpression(p->right, kPrecAssign);
         break;
@@ -1506,7 +1528,13 @@ class Printer {
       }
       case NodeKind::kAssignmentExpression: {
         auto* a = e->Cast<AssignmentExpression>();
-        PrintPattern(a->left);
+        if (a->parenthesized_left && a->left->Is<Identifier>()) {
+          Emit('(');
+          PrintPattern(a->left);
+          Emit(')');
+        } else {
+          PrintPattern(a->left);
+        }
         Emit(' ');
         Emit(OperatorText(a->op));
         Emit(' ');

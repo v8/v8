@@ -668,13 +668,8 @@ bool Parser::IsUsingDeclarationStart() {
     return false;
   }
   if (next.value == "of" && !next.has_escape) {
-    // `for (using of x)` iterates with the identifier `using`, but V8 (and
-    // the spec) accept `using of = 1` as a declaration of `of` in C-style
-    // for loops and plain statements, and `for (using of of x)` declares `of`.
-    Token next2 = PeekNext2();
-    return next2.type == Tok::kAssign ||
-           (next2.type == Tok::kName && !next2.has_escape &&
-            next2.value == "of");
+    // Unescaped `using of` is a declaration only when `=` follows it.
+    return PeekNext2().type == Tok::kAssign;
   }
   return true;
 }
@@ -2276,9 +2271,12 @@ Expression* Parser::ParseAssignment(bool no_in) {
     Fail("Invalid left-hand side in assignment", left->start);
     return nullptr;
   }
+  const bool parenthesized_left =
+      left->Is<Identifier>() && left->end != prev_end();
   Advance();  // operator
   AssignmentExpression* assignment = New<AssignmentExpression>(left->start);
   assignment->op = op;
+  assignment->parenthesized_left = parenthesized_left;
   assignment->left = left;
   assignment->right = ParseAssignment(no_in);
   if (assignment->right == nullptr) {
@@ -3537,11 +3535,13 @@ Expression* Parser::ToPattern(Expression* expression, bool binding) {
     }
     case NodeKind::kAssignmentExpression: {
       auto* assignment = expression->Cast<AssignmentExpression>();
-      if (assignment->op != AssignOp::kAssign) {
+      if (assignment->op != AssignOp::kAssign ||
+          (binding && assignment->parenthesized_left)) {
         break;
       }
       AssignmentPattern* pattern = New<AssignmentPattern>(assignment->start);
       pattern->end = assignment->end;
+      pattern->parenthesized_left = assignment->parenthesized_left;
       pattern->left = ToPattern(assignment->left, binding);
       if (pattern->left == nullptr) {
         return nullptr;
