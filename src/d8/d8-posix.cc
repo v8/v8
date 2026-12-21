@@ -25,6 +25,7 @@
 #include "include/v8-template.h"
 #include "src/api/api.h"
 #include "src/base/unique-array.h"
+#include "src/flags/flags.h"
 
 namespace v8 {
 
@@ -735,6 +736,12 @@ void Shell::FileExists(const v8::FunctionCallbackInfo<v8::Value>& info) {
   }
   SafeUtf8Value file_name(isolate, info[0]);
   if (!file_name) return;
+
+  // File existence (e.g. /proc/self/fd/* or v8.prof) can differ between runs.
+  if (i::v8_flags.correctness_fuzzer_suppressions) {
+    info.GetReturnValue().Set(false);
+    return;
+  }
 
   struct stat stat_buf;
   bool exists = (stat(*file_name, &stat_buf) == 0);

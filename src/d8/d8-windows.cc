@@ -16,6 +16,7 @@
 #include "src/base/platform/platform.h"
 #include "src/base/unique-array.h"
 #include "src/d8/d8.h"
+#include "src/flags/flags.h"
 
 namespace v8 {
 
@@ -59,6 +60,12 @@ void Shell::FileExists(const v8::FunctionCallbackInfo<v8::Value>& info) {
   }
   SafeUtf8Value file_name(isolate, info[0]);
   if (!file_name) return;
+
+  // File existence (e.g. v8.prof) can differ between runs.
+  if (i::v8_flags.correctness_fuzzer_suppressions) {
+    info.GetReturnValue().Set(false);
+    return;
+  }
 
   std::wstring wide_name = v8::base::OS::ConvertUtf8StringToUtf16(*file_name);
   DWORD attr = GetFileAttributesW(wide_name.c_str());

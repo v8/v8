@@ -1670,7 +1670,28 @@ MaybeLocal<Module> Shell::FetchModuleTree(Local<Module> referrer,
             isolate, module_specifier.c_str() + strlen(kDataURLPrefix));
       }
     } else if (IsAbsolutePath(module_specifier)) {
-      if (module_type == ModuleType::kBytes) {
+      if (i::v8_flags.correctness_fuzzer_suppressions &&
+          module_type != ModuleType::kJavaScript) {
+        // Non-JS module imports expose file contents (e.g. /proc/self/maps),
+        // which can differ between runs. Return deterministic empty values for
+        // correctness fuzzing while leaving data: URLs, --bundle entries, and
+        // JS modules unchanged.
+        switch (module_type) {
+          case ModuleType::kBytes:
+            raw_file.emplace();
+            break;
+          case ModuleType::kJSON:
+            source_text = String::NewFromUtf8Literal(isolate, "{}");
+            break;
+          case ModuleType::kText:
+            source_text = String::Empty(isolate);
+            break;
+          case ModuleType::kJavaScript:
+          case ModuleType::kWebAssembly:
+          case ModuleType::kInvalid:
+            UNREACHABLE();
+        }
+      } else if (module_type == ModuleType::kBytes) {
         raw_file = ReadFileData(isolate, module_specifier.c_str(), false);
       } else {
         source_text = ReadFile(isolate, module_specifier.c_str(), false);
@@ -4046,6 +4067,14 @@ void Shell::ReadFile(const v8::FunctionCallbackInfo<v8::Value>& info) {
       return;
     }
   }
+  // File contents (e.g. /proc/self/maps) can differ between runs, so return a
+  // deterministic empty string for correctness fuzzing. Check after converting
+  // arguments and handling "binary" to preserve ToString behavior and return
+  // types.
+  if (i::v8_flags.correctness_fuzzer_suppressions) {
+    info.GetReturnValue().Set(String::Empty(isolate));
+    return;
+  }
   Local<String> source;
   if (!ReadFile(isolate, *file_name).ToLocal(&source)) return;
   info.GetReturnValue().Set(source);
@@ -6414,6 +6443,13 @@ void Shell::ReadBuffer(const v8::FunctionCallbackInfo<v8::Value>& info) {
   Isolate* isolate = info.GetIsolate();
   SafeUtf8Value filename(isolate, info[0]);
   if (!filename) return;
+
+  // File contents (e.g. /proc/self/maps) can differ between runs, so return a
+  // deterministic empty buffer for correctness fuzzing.
+  if (i::v8_flags.correctness_fuzzer_suppressions) {
+    info.GetReturnValue().Set(ArrayBuffer::New(isolate, 0));
+    return;
+  }
 
   if (Local<v8::ArrayBuffer> buffer;
       options.read_from_tcp_port < 0 &&
