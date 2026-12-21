@@ -745,7 +745,7 @@
       {'name': 'v8testing', 'variant': 'slow_path', 'shards': 2},
       {'name': 'v8testing', 'variant': 'stress_concurrent_allocation', 'shards': 2},
       {'name': 'v8testing', 'variant': 'conservative_stack_scanning', 'shards': 2},
-      {'name': 'v8testing', 'variant': 'scavenger_chaos_mode'},
+      {'name': 'v8testing', 'variant': 'scavenger_chaos_mode', 'shards': 2},
     ],
   },
   'v8_linux64_tsan_dbg': {
