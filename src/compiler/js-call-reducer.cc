@@ -5453,8 +5453,10 @@ Reduction JSCallReducer::ReduceJSCall(Node* node,
       return ReduceArrayIncludes(node);
     case Builtin::kArraySome:
       return ReduceArraySome(node, shared);
-    case Builtin::kArrayPrototypeAt:
-      return ReduceArrayPrototypeAt(node);
+    // Disabled in TurboFan to avoid duplicate reports for crbug.com/596279455
+    // now that Turbolev is the default.
+    // case Builtin::kArrayPrototypeAt:
+    //   return ReduceArrayPrototypeAt(node);
     case Builtin::kArrayPrototypePush:
       return ReduceArrayPrototypePush(node);
     case Builtin::kArrayPrototypePop:
