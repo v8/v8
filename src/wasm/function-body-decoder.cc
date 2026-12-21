@@ -519,18 +519,71 @@ class ValidationHintsInterface
 
 }  // namespace
 
+void ValidationScratch::MaybeResetZone(Zone* zone,
+                                       size_t max_retained_zone_size) {
+#ifdef DEBUG
+  DCHECK(zone_ == nullptr || zone_ == zone);
+#endif
+  if (zone->allocation_size() > max_retained_zone_size) {
+    Reset();
+    zone->Reset();
+  }
+}
+
 DecodeResult ValidateFunctionBody(Zone* zone, WasmEnabledFeatures enabled,
                                   const WasmModule* module,
                                   WasmDetectedFeatures* detected,
                                   const FunctionBody& body,
-                                  FunctionBodyHints* hints_out) {
-  WasmFullDecoder<Decoder::FullValidationTag, ValidationHintsInterface> decoder(
-      zone, module, enabled, detected, body);
+                                  FunctionBodyHints* hints_out,
+                                  ValidationScratch* scratch) {
+  using ValidationDecoder =
+      WasmFullDecoder<Decoder::FullValidationTag, ValidationHintsInterface>;
+  using Value = ValidationHintsInterface::Value;
+  using Control = ValidationHintsInterface::Control;
+  ValidationDecoder::ScratchBuffers buffers;
+  if (scratch != nullptr) {
+#ifdef DEBUG
+    DCHECK(scratch->zone_ == nullptr || scratch->zone_ == zone);
+    DCHECK_EQ(scratch->stack_begin_ == nullptr,
+              scratch->control_begin_ == nullptr);
+    if (scratch->stack_begin_ != nullptr) {
+      DCHECK_EQ(scratch->value_size_, sizeof(Value));
+      DCHECK_EQ(scratch->control_size_, sizeof(Control));
+      DCHECK(zone->Contains(scratch->stack_begin_));
+      DCHECK(zone->Contains(scratch->control_begin_));
+      size_t stack_bytes =
+          static_cast<size_t>(static_cast<char*>(scratch->stack_capacity_end_) -
+                              static_cast<char*>(scratch->stack_begin_));
+      size_t control_bytes = static_cast<size_t>(
+          static_cast<char*>(scratch->control_capacity_end_) -
+          static_cast<char*>(scratch->control_begin_));
+      DCHECK_GE(zone->allocation_size(), stack_bytes + control_bytes);
+    }
+    scratch->zone_ = zone;
+#endif
+    buffers = {static_cast<Value*>(scratch->stack_begin_),
+               static_cast<Value*>(scratch->stack_capacity_end_),
+               static_cast<Control*>(scratch->control_begin_),
+               static_cast<Control*>(scratch->control_capacity_end_)};
+  }
+  ValidationDecoder decoder(buffers, zone, module, enabled, detected, body);
   decoder.Decode();
   if (hints_out != nullptr && decoder.ok()) {
     *hints_out = decoder.interface().hints();
   }
-  return decoder.toResult(nullptr);
+  DecodeResult result = decoder.toResult(nullptr);
+  if (scratch != nullptr) {
+    ValidationDecoder::ScratchBuffers released = decoder.ReleaseBuffers();
+    scratch->stack_begin_ = released.stack_begin;
+    scratch->stack_capacity_end_ = released.stack_capacity_end;
+    scratch->control_begin_ = released.control_begin;
+    scratch->control_capacity_end_ = released.control_capacity_end;
+#ifdef DEBUG
+    scratch->value_size_ = sizeof(Value);
+    scratch->control_size_ = sizeof(Control);
+#endif
+  }
+  return result;
 }
 
 unsigned OpcodeLength(const uint8_t* pc, const uint8_t* end) {

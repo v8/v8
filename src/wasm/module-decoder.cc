@@ -4,6 +4,8 @@
 
 #include "src/wasm/module-decoder.h"
 
+#include <algorithm>
+
 #include "src/base/unique-array.h"
 #include "src/execution/isolate-inl.h"
 #include "src/logging/counters.h"
@@ -469,39 +471,63 @@ class ValidateFunctionsTask : public JobTask {
 
     WasmDetectedFeatures detected_features;
     Zone zone(GetWasmEngine()->allocator(), "Wasm ValidateFunctionsTask");
+    ValidationScratch scratch;
     do {
-      // Get the index of the next function to validate.
+      // Claim a dynamic batch of functions per atomic op: larger batches while
+      // plenty of work remains reduce contention on {next_function_} and
+      // {ShouldYield} polling, while tapering down to 1 near the tail (and for
+      // small modules) avoids leaving other workers idle.
       // {fetch_add} might overrun {after_last_function_} by a bit. Since the
       // number of functions is limited to a value much smaller than the
       // integer range, overflow is near impossible to happen.
       static_assert(kV8MaxWasmTotalFunctions < kMaxInt / 2);
-      int func_index = next_function_.fetch_add(1, std::memory_order_relaxed);
-      if (V8_UNLIKELY(func_index >= after_last_function_)) {
+      int approx_remaining =
+          after_last_function_ - next_function_.load(std::memory_order_relaxed);
+      if (V8_UNLIKELY(approx_remaining <= 0)) {
         UpdateDetectedFeatures(detected_features);
         return;
       }
-      DCHECK_LE(0, func_index);
-
-      zone.Reset();
-      WasmDetectedFeatures per_function_detected_features;
-      if (!ValidateFunction(func_index, &zone,
-                            &per_function_detected_features)) {
-        // No need to validate any more functions.
-        next_function_.store(after_last_function_, std::memory_order_relaxed);
+      int batch_size = std::clamp(approx_remaining / 32, 1, kMaxBatchSize);
+      int batch_start =
+          next_function_.fetch_add(batch_size, std::memory_order_relaxed);
+      if (V8_UNLIKELY(batch_start >= after_last_function_)) {
+        UpdateDetectedFeatures(detected_features);
         return;
       }
-      detected_features |= per_function_detected_features;
+      DCHECK_LE(0, batch_start);
+      int batch_end = std::min(batch_start + batch_size, after_last_function_);
+
+      for (int func_index = batch_start; func_index < batch_end; ++func_index) {
+        scratch.MaybeResetZone(&zone, kMaxRetainedZoneSize);
+        WasmDetectedFeatures per_function_detected_features;
+        if (V8_UNLIKELY(!ValidateFunction(func_index, &zone, &scratch,
+                                          &per_function_detected_features))) {
+          // No need to validate any more functions.
+          next_function_.store(after_last_function_, std::memory_order_relaxed);
+          return;
+        }
+        detected_features |= per_function_detected_features;
+      }
     } while (!delegate->ShouldYield());
     UpdateDetectedFeatures(detected_features);
   }
 
-  size_t GetMaxConcurrency(size_t /* worker_count */) const override {
+  size_t GetMaxConcurrency(size_t worker_count) const override {
     int next_func = next_function_.load(std::memory_order_relaxed);
-    return std::max(0, after_last_function_ - next_func);
+    size_t remaining =
+        static_cast<size_t>(std::max(0, after_last_function_ - next_func));
+    // Include active {worker_count} for in-flight batches (matching
+    // {ValidateFunctionsStreamingJob}), capped at the total number of
+    // functions since dynamic batching tapers down to 1 function per worker.
+    return std::min(worker_count + remaining,
+                    static_cast<size_t>(module_->num_defined_functions));
   }
 
  private:
-  bool ValidateFunction(int func_index, Zone* zone,
+  static constexpr int kMaxBatchSize = 16;
+  static constexpr size_t kMaxRetainedZoneSize = 64 * KB;
+
+  bool ValidateFunction(int func_index, Zone* zone, ValidationScratch* scratch,
                         WasmDetectedFeatures* detected_features) {
     const WasmFunction& function = module_->functions[func_index];
     DCHECK_LT(0, function.code.offset());
@@ -509,8 +535,9 @@ class ValidateFunctionsTask : public JobTask {
                       wire_bytes_.begin() + function.code.offset(),
                       wire_bytes_.begin() + function.code.end_offset()};
     FunctionBodyHints hints;
-    DecodeResult validation_result = ValidateFunctionBody(
-        zone, enabled_features_, module_, detected_features, body, &hints);
+    DecodeResult validation_result =
+        ValidateFunctionBody(zone, enabled_features_, module_,
+                             detected_features, body, &hints, scratch);
     if (V8_UNLIKELY(validation_result.failed())) {
       SetError(func_index, std::move(validation_result).error());
       return false;

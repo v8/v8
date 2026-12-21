@@ -1787,13 +1787,39 @@ class FastZoneVector {
   explicit FastZoneVector(int initial_size, Zone* zone) {
     Grow(initial_size, zone);
   }
+  // Reuses an existing uninitialized buffer [begin, capacity_end) allocated
+  // from {zone} (e.g., returned by {ReleaseBuffer}), or falls back to
+  // allocating {initial_size} elements from {zone} if {begin == nullptr}.
+  FastZoneVector(T* begin, T* capacity_end, int initial_size, Zone* zone) {
+    if (begin != nullptr) {
+      DCHECK_LT(begin, capacity_end);
+      begin_ = begin;
+      end_ = begin;
+      capacity_end_ = capacity_end;
+    } else {
+      Grow(initial_size, zone);
+    }
+  }
 
 #ifdef DEBUG
   ~FastZoneVector() {
-    // Check that {Reset} was called on this vector.
+    // Check that {Reset} or {ReleaseBuffer} was called on this vector.
     DCHECK_NULL(begin_);
   }
 #endif
+
+  void ReleaseBuffer(T** begin_out, T** capacity_end_out) {
+    if constexpr (!std::is_trivially_destructible_v<T>) {
+      for (T* ptr = begin_; ptr != end_; ++ptr) {
+        ptr->~T();
+      }
+    }
+    *begin_out = begin_;
+    *capacity_end_out = capacity_end_;
+    begin_ = nullptr;
+    end_ = nullptr;
+    capacity_end_ = nullptr;
+  }
 
   void Reset(Zone* zone) {
     if (begin_ == nullptr) return;
@@ -3196,6 +3222,34 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
         stack_(16, zone),
         control_(16, zone) {}
 
+  struct ScratchBuffers {
+    Value* stack_begin = nullptr;
+    Value* stack_capacity_end = nullptr;
+    Control* control_begin = nullptr;
+    Control* control_capacity_end = nullptr;
+  };
+
+  template <typename... InterfaceArgs>
+  WasmFullDecoder(const ScratchBuffers& scratch, Zone* zone,
+                  const WasmModule* module, WasmEnabledFeatures enabled,
+                  WasmDetectedFeatures* detected, const FunctionBody& body,
+                  InterfaceArgs&&... interface_args)
+      : WasmDecoder<ValidationTag, decoding_mode>(
+            zone, module, enabled, detected, body.sig, body.start, body.end,
+            body.offset),
+        interface_(std::forward<InterfaceArgs>(interface_args)...),
+        stack_(scratch.stack_begin, scratch.stack_capacity_end, 16, zone),
+        control_(scratch.control_begin, scratch.control_capacity_end, 16,
+                 zone) {}
+
+  ScratchBuffers ReleaseBuffers() {
+    ScratchBuffers buffers;
+    stack_.ReleaseBuffer(&buffers.stack_begin, &buffers.stack_capacity_end);
+    control_.ReleaseBuffer(&buffers.control_begin,
+                           &buffers.control_capacity_end);
+    return buffers;
+  }
+
   ~WasmFullDecoder() {
     control_.Reset(this->zone_);
     stack_.Reset(this->zone_);
@@ -4299,8 +4353,8 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
 
     // Cache the branch targets during the iteration, so that we can set
     // all branch targets as reachable after the {CALL_INTERFACE} call.
-    SmallZoneVector<bool, 32> br_targets(control_.size(), this->zone());
-    std::uninitialized_fill(br_targets.begin(), br_targets.end(), false);
+    const uint32_t depth = control_depth();
+    BitVector br_targets(static_cast<int>(depth), this->zone());
 
     uint32_t arity = 0;
 
@@ -4308,18 +4362,19 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
       const uint32_t index = br_table_iterator.cur_index();
       const uint8_t* pos = br_table_iterator.pc();
       const uint32_t target = br_table_iterator.next();
-      if (!VALIDATE(target < control_depth())) {
+      if (!VALIDATE(target < depth)) {
         this->DecodeError(pos, "invalid branch depth: %u", target);
         return 0;
       }
       // Avoid redundant branch target checks.
-      if (br_targets[target]) continue;
-      br_targets[target] = true;
+      if (br_targets.Contains(target)) continue;
+      br_targets.Add(target);
 
-      if (ValidationTag::validate) {
+      if constexpr (ValidationTag::validate) {
+        Control* target_ctrl = control_at(target);
         if (index == 0) {
-          arity = control_at(target)->br_merge()->arity;
-        } else if (!VALIDATE(control_at(target)->br_merge()->arity == arity)) {
+          arity = target_ctrl->br_merge()->arity;
+        } else if (!VALIDATE(target_ctrl->br_merge()->arity == arity)) {
           this->DecodeError(
               pos, "br_table: label arity inconsistent with previous arity %d",
               arity);
@@ -4327,7 +4382,7 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
         }
         if (!VALIDATE(
                 (TypeCheckBranch<PushBranchValues::kNo, RewriteStackTypes::kNo>(
-                    control_at(target))))) {
+                    target_ctrl)))) {
           return 0;
         }
       }
@@ -4337,8 +4392,8 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
     if (V8_LIKELY(current_code_reachable_and_ok_)) {
       CALL_INTERFACE(BrTable, imm, key);
 
-      for (uint32_t i = 0; i < control_depth(); ++i) {
-        control_at(i)->br_merge()->reached |= br_targets[i];
+      for (int target : br_targets) {
+        control_at(target)->br_merge()->reached = true;
       }
     }
     EndControl();

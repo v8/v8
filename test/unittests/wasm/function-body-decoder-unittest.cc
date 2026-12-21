@@ -7817,6 +7817,66 @@ TEST_F(FunctionBodyDecoderTest, FunctionBodyHints) {
   }
 }
 
+TEST_F(FunctionBodyDecoderTest, ValidationScratchReuseAndDeepBrTable) {
+  TestModuleBuilder builder;
+  WasmDetectedFeatures detected;
+  ValidationScratch scratch;
+
+  auto validate = [&](const FunctionSig* sig,
+                      const std::vector<uint8_t>& body_bytes) {
+    FunctionBody body{sig, 0, body_bytes.data(),
+                      body_bytes.data() + body_bytes.size()};
+    FunctionBodyHints hints;
+    return ValidateFunctionBody(zone(), WasmEnabledFeatures::All(),
+                                builder.module(), &detected, body, &hints,
+                                &scratch);
+  };
+
+  std::vector<uint8_t> simple = {0, WASM_I32V_1(42), kExprEnd};
+  EXPECT_TRUE(validate(TestSignatures::i_v(), simple).ok());
+  size_t size_after_first = zone()->allocation_size();
+  EXPECT_GT(size_after_first, 0u);
+
+  // Subsequent small function reuses the scratch buffers without allocating.
+  EXPECT_TRUE(validate(TestSignatures::i_v(), simple).ok());
+  EXPECT_EQ(size_after_first, zone()->allocation_size());
+
+  // Deep nesting (> 64 blocks) grows control buffer and exercises multi-word
+  // BitVector tracking in DecodeBrTable.
+  constexpr uint8_t kDepth = 70;
+  std::vector<uint8_t> deep = {0};
+  for (uint8_t i = 0; i < kDepth; ++i) {
+    deep.push_back(kExprBlock);
+    deep.push_back(kVoidCode);
+  }
+  deep.push_back(kExprI32Const);
+  deep.push_back(0);
+  deep.push_back(kExprBrTable);
+  deep.push_back(2);       // table_count = 2
+  deep.push_back(0);       // target 0 (word 0)
+  deep.push_back(kDepth);  // target 70 (word 1, function block)
+  deep.push_back(65);      // default target 65 (word 1)
+  for (uint8_t i = 0; i < kDepth; ++i) deep.push_back(kExprEnd);
+  deep.push_back(kExprEnd);
+  EXPECT_TRUE(validate(TestSignatures::v_v(), deep).ok());
+  size_t size_after_deep = zone()->allocation_size();
+  EXPECT_GT(size_after_deep, size_after_first);
+
+  // Invalid function leaves scratch reusable without extra zone allocations.
+  std::vector<uint8_t> invalid = {0, WASM_I64V_1(1), kExprEnd};
+  EXPECT_FALSE(validate(TestSignatures::i_v(), invalid).ok());
+  EXPECT_TRUE(validate(TestSignatures::i_v(), simple).ok());
+  EXPECT_EQ(size_after_deep, zone()->allocation_size());
+
+  // MaybeResetZone resets both scratch and zone together, and next validation
+  // cleanly reallocates.
+  scratch.MaybeResetZone(zone(), 0);
+  size_t size_after_reset = zone()->allocation_size();
+  EXPECT_LT(size_after_reset, size_after_first);
+  EXPECT_TRUE(validate(TestSignatures::i_v(), simple).ok());
+  EXPECT_GT(zone()->allocation_size(), size_after_reset);
+}
+
 #undef B1
 #undef B2
 #undef B3

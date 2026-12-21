@@ -1579,9 +1579,12 @@ class ModuleDecoderImpl : public Decoder {
     function->code = {offset, length};
     constexpr uint32_t kSmallFunctionThreshold = 50;
     if (length < kSmallFunctionThreshold) {
-      ++module_->num_small_functions;
+      // Only a single thread decodes function bodies for a module.
+      uint32_t count =
+          module_->num_small_functions.load(std::memory_order_relaxed);
+      module_->num_small_functions.store(count + 1, std::memory_order_relaxed);
     }
-    if (tracer_) {
+    if (V8_UNLIKELY(tracer_ != nullptr)) {
       tracer_->FunctionBody(function, pc_ - (pc_offset() - offset));
     }
   }
