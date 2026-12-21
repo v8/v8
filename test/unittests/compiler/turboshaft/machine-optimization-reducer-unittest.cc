@@ -815,4 +815,77 @@ TEST_F(MachineOptimizationReducerTest, EqualZeroOnShiftRightOutZeros) {
   }
 }
 
+TEST_F(MachineOptimizationReducerTest, TaggedPointerLoadSmiCheckAndCompare) {
+  struct Case {
+    MemoryRepresentation mem_rep;
+    bool is_uncompressed;
+    bool should_fold;
+  };
+  constexpr Case kCases[] = {
+      {MemoryRepresentation::TaggedPointer(), false, true},
+      {MemoryRepresentation::UncompressedTaggedPointer(), true, true},
+      {MemoryRepresentation::AnyTagged(), false, false},
+      {MemoryRepresentation::AnyUncompressedTagged(), true, false},
+      {MemoryRepresentation::TaggedSigned(), false, false},
+      {MemoryRepresentation::UncompressedTaggedSigned(), true, false},
+  };
+  auto check_folded_to_zero = [](TestInstance& test, const char* name,
+                                 bool should_fold) {
+    const ConstantOp* constant = test.GetCapture(name).GetFirst<ConstantOp>();
+    if (should_fold) {
+      ASSERT_NE(constant, nullptr) << name;
+      EXPECT_EQ(constant->kind, ConstantOp::Kind::kWord32) << name;
+      EXPECT_EQ(constant->word32(), 0u) << name;
+    } else {
+      EXPECT_EQ(constant, nullptr) << name;
+    }
+  };
+  constexpr Tagged<Smi> kSmis[] = {Smi::zero(), Smi::FromInt(-1)};
+  for (const Case& c : kCases) {
+    base::SmallVector<RegisterRepresentation, 1> reps = {
+        c.is_uncompressed ? RegisterRepresentation::WordPtr()
+                          : RegisterRepresentation::Tagged()};
+    for (Tagged<Smi> smi_val : kSmis) {
+      auto test = CreateFromGraph(base::VectorOf(reps), [c, smi_val](auto& t) {
+        V<Object> loaded =
+            c.is_uncompressed
+                ? t.Asm().Load(t.template GetParameter<WordPtr>(0),
+                               LoadOp::Kind::RawAligned(), c.mem_rep, 0)
+                : t.Asm().Load(t.template GetParameter<HeapObject>(0),
+                               LoadOp::Kind::TaggedBase(), c.mem_rep, 0);
+        V<Word32> is_smi = t.Asm().IsSmi(loaded);
+        V<Smi> smi = t.Asm().SmiConstant(smi_val);
+        V<Word32> eq_smi = t.Asm().TaggedEqual(loaded, smi);
+        V<Word32> smi_eq = t.Asm().TaggedEqual(smi, loaded);
+        t.Capture(is_smi, "is_smi");
+        t.Capture(eq_smi, "eq_smi");
+        t.Capture(smi_eq, "smi_eq");
+        t.Asm().Return(t.Asm().Word32BitwiseOr(
+            is_smi, t.Asm().Word32BitwiseOr(eq_smi, smi_eq)));
+      });
+      test.Run<MachineOptimizationReducer>();
+      check_folded_to_zero(test, "is_smi", c.should_fold);
+      check_folded_to_zero(test, "eq_smi", c.should_fold);
+      check_folded_to_zero(test, "smi_eq", c.should_fold);
+    }
+  }
+
+  // Ensure both operand orders fold when both inputs are ConstantOps
+  // (HeapConstant vs. SmiConstant).
+  for (Tagged<Smi> smi_val : kSmis) {
+    auto const_test = CreateFromGraph(0, [smi_val](auto& t) {
+      V<HeapObject> heap_const = t.Asm().HeapConstant(t.factory().null_value());
+      V<Smi> smi_const = t.Asm().SmiConstant(smi_val);
+      V<Word32> heap_eq_smi = t.Asm().TaggedEqual(heap_const, smi_const);
+      V<Word32> smi_eq_heap = t.Asm().TaggedEqual(smi_const, heap_const);
+      t.Capture(heap_eq_smi, "heap_eq_smi");
+      t.Capture(smi_eq_heap, "smi_eq_heap");
+      t.Asm().Return(t.Asm().Word32BitwiseOr(heap_eq_smi, smi_eq_heap));
+    });
+    const_test.Run<MachineOptimizationReducer>();
+    check_folded_to_zero(const_test, "heap_eq_smi", true);
+    check_folded_to_zero(const_test, "smi_eq_heap", true);
+  }
+}
+
 }  // namespace v8::internal::compiler::turboshaft

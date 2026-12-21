@@ -1193,6 +1193,11 @@ class MachineOptimizationReducer : public Next {
     if (matcher_.MatchHeapConstant(idx)) return true;
     if (matcher_.Is<AllocateOp>(idx)) return true;
     if (matcher_.Is<Opmask::kTaggedBitcastHeapObject>(idx)) return true;
+    if (const LoadOp* load = matcher_.TryCast<LoadOp>(idx)) {
+      return load->loaded_rep ==
+             any_of(MemoryRepresentation::TaggedPointer(),
+                    MemoryRepresentation::UncompressedTaggedPointer());
+    }
 
     // A Phi whose inputs are all HeapObject is itself a HeapObject.
     if (const PhiOp* phi = matcher_.TryCast<Opmask::kTaggedPhi>(idx)) {
@@ -2774,20 +2779,21 @@ class MachineOptimizationReducer : public Next {
                     TryCompareEqualHeapConstants(left, right)) {
               return __ Word32Constant(*result);
             }
-            if ((TryMatchHeapObject(left) &&
-                 matcher_.Is<Opmask::kSmiConstant>(right)) ||
-                (TryMatchHeapObject(right) &&
-                 matcher_.Is<Opmask::kSmiConstant>(left))) {
-              // Comparing a HeapObject with a Smi always returns false.
-              return __ Word32Constant(0);
-            }
             break;
           }
           default:
             UNREACHABLE();
         }
       }
-      if (rep.IsWord()) {
+      if (rep == RegisterRepresentation::Tagged()) {
+        if ((matcher_.Is<Opmask::kSmiConstant>(right) &&
+             TryMatchHeapObject(left)) ||
+            (matcher_.Is<Opmask::kSmiConstant>(left) &&
+             TryMatchHeapObject(right))) {
+          // Comparing a HeapObject with a Smi always returns false.
+          return __ Word32Constant(0);
+        }
+      } else if (rep.IsWord()) {
         WordRepresentation rep_w{rep};
         // (x == 0) == 0  =>  x  if x is 0 or 1
         if (rep_w == WordRepresentation::Word32() &&
