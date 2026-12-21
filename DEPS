@@ -189,9 +189,9 @@ deps = {
     'condition': 'checkout_agents_internal',
   },
   'build':
-    Var('chromium_url') + '/chromium/src/build.git' + '@' + '84455db6f1af5d6432f3706c77345d10e1d7b265',
+    Var('chromium_url') + '/chromium/src/build.git' + '@' + '4a478b158045a61d2bde9adb4c78870d84e80ac8',
   'buildtools':
-    Var('chromium_url') + '/chromium/src/buildtools.git' + '@' + '0aab737b17a6bea01494f6eb70def07292b9fe81',
+    Var('chromium_url') + '/chromium/src/buildtools.git' + '@' + '65db8915122ab22f6c717738e6cdc96f6e2e921b',
   'buildtools/linux64': {
     'packages': [
       {
@@ -310,7 +310,7 @@ deps = {
     'condition': 'checkout_android',
   },
   'third_party/depot_tools':
-    Var('chromium_url') + '/chromium/tools/depot_tools.git' + '@' + '9c3cbc719d934c8f248ad21103c06abf6997404f',
+    Var('chromium_url') + '/chromium/tools/depot_tools.git' + '@' + '45a373a86b62e9e1f2ddb851e93307b582945a7d',
   'third_party/dragonbox/src':
     Var('chromium_url') + '/external/github.com/jk-jeon/dragonbox.git' + '@' + 'beeeef91cf6fef89a4d4ba5e95d47ca64ccb3a44',
   'third_party/fp16/src':
@@ -366,7 +366,7 @@ deps = {
   'third_party/jsoncpp/src':
     Var('chromium_url') + '/external/github.com/open-source-parsers/jsoncpp.git'+ '@' + '93acc7b155048f1a66c43235cc205519f1e7a6ea',
   'third_party/libc++/src':
-    Var('chromium_url') + '/external/github.com/llvm/llvm-project/libcxx.git' + '@' + '25376a99683434f1b07498708f9b6f7044acc5e9',
+    Var('chromium_url') + '/external/github.com/llvm/llvm-project/libcxx.git' + '@' + '31388c916a1f6c19de8deae2dcd19acf35b772c1',
   'third_party/libc++abi/src':
     Var('chromium_url') + '/external/github.com/llvm/llvm-project/libcxxabi.git' + '@' + '2c724179b05bf30cbde94b8220485d0b0912f977',
   'third_party/libpfm4':
@@ -563,7 +563,7 @@ deps = {
     'condition': 'not build_with_chromium',
   },
   'third_party/perfetto':
-    Var('chromium_url') + '/external/github.com/google/perfetto.git' + '@' + '0bce4defaa90ae591916d80a5dd937ee83e8a17d',
+    Var('chromium_url') + '/external/github.com/google/perfetto.git' + '@' + '5e067578284f31d4b43fbdbb3c3a050668eccaa6',
   'third_party/protobuf':
     Var('chromium_url') + '/chromium/src/third_party/protobuf.git' + '@' + '0f496e5832184a6a4b4a9ab48cba8c8d6544491f',
   'third_party/re2/src':
@@ -577,7 +577,7 @@ deps = {
   'tools/win':
     Var('chromium_url') + '/chromium/src/tools/win' + '@' + '3e4f38b01ed7dc8380cf62a69edfba4754f07789',
   'third_party/rust':
-    Var('chromium_url') + '/chromium/src/third_party/rust' + '@' + '300dab92e4f59dbda4c04d9a865123e16c8d3870',
+    Var('chromium_url') + '/chromium/src/third_party/rust' + '@' + 'f490cab66aa1269764e2e1dab72e1d1a2ed168d8',
   'third_party/rust-toolchain': {
     'dep_type': 'gcs',
     'bucket': 'chromium-browser-clang',
