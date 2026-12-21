@@ -220,6 +220,49 @@ TEST_F(DisasmX64Test, REX2ExtendedGPRs) {
   }
 }
 
+// With mod == 0 and a SIB byte, base[2:0] == 5 selects scaled-index + disp32
+// with no base register regardless of REX.B, REX2.B3/B4, or EVEX.B3/B4
+// (rbp, r13, r21, and r29).
+TEST_F(DisasmX64Test, SIBMod0Base5) {
+  struct TestCase {
+    std::vector<uint8_t> bytes;
+    const char* expected;
+  };
+  TestCase cases[] = {
+      // base = rbp (5)
+      {{0x48, 0x8b, 0x04, 0x85, 0x11, 0x22, 0x33, 0x44},
+       "REX.W movq rax,[rax*4+0x44332211]"},
+      // base = r13 (13, REX.B = 1)
+      {{0x49, 0x8b, 0x04, 0x85, 0x11, 0x22, 0x33, 0x44},
+       "REX.W movq rax,[rax*4+0x44332211]"},
+      // base = r21 (21, REX2.B4 = 1)
+      {{0xd5, 0x18, 0x8b, 0x04, 0x85, 0x11, 0x22, 0x33, 0x44},
+       "movq rax,[rax*4+0x44332211]"},
+      // base = r29 (29, REX2.B4 = 1, REX2.B3 = 1)
+      {{0xd5, 0x19, 0x8b, 0x04, 0x85, 0x11, 0x22, 0x33, 0x44},
+       "movq rax,[rax*4+0x44332211]"},
+      // base = r21 (21, EVEX.B4 = 1)
+      {{0x62, 0xfc, 0x4d, 0x18, 0x81, 0x04, 0x85, 0x53, 0x07, 0x49, 0x0f, 0x45,
+        0x12},
+       "addw rsi,[rax*4+0xf490753],0x1245"},
+      // base = r29 (29, EVEX.B3 = 1 [encoded 0], EVEX.B4 = 1)
+      {{0x62, 0xdc, 0x4d, 0x18, 0x81, 0x04, 0x85, 0x53, 0x07, 0x49, 0x0f, 0x45,
+        0x12},
+       "addw rsi,[rax*4+0xf490753],0x1245"},
+  };
+
+  disasm::NameConverter converter;
+  disasm::Disassembler disassembler(converter);
+  std::array<char, 128> out_buffer;
+  for (TestCase& c : cases) {
+    int len = disassembler.InstructionDecode(out_buffer, c.bytes.data());
+    EXPECT_EQ(len, static_cast<int>(c.bytes.size())) << out_buffer.data();
+    std::string actual(out_buffer.data());
+    size_t text = actual.find_first_not_of(' ', actual.find(' '));
+    EXPECT_EQ(actual.substr(text), c.expected);
+  }
+}
+
 TEST_F(DisasmX64Test, DisasmX64) {
   HandleScope handle_scope(isolate());
   uint8_t buffer[8192];

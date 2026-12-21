@@ -698,13 +698,14 @@ int DisassemblerX64::PrintRightOperandHelper(
           // rsp and r12 base.
           AppendToBuffer("[%s]", NameOfCPURegister(base));
           return 2;
-        } else if (base == 5) {
-          // base == rbp means no base register (when mod == 0).
+        } else if ((base & 7) == 5) {
+          // SIB base == 5 (rbp/r13/r21/r29) means no base register (when
+          // mod == 0).
           int32_t disp = Imm32(modrmp + 2);
           AppendToBuffer("[%s*%d%s0x%x]", NameOfCPURegister(index), 1 << scale,
                          disp < 0 ? "-" : "+", disp < 0 ? -disp : disp);
           return 6;
-        } else if (index != 4 && base != 5) {
+        } else if (index != 4) {
           // [base+index*scale]
           AppendToBuffer("[%s+%s*%d]", NameOfCPURegister(base),
                          NameOfCPURegister(index), 1 << scale);
