@@ -38,15 +38,16 @@
 #define V8_CODEGEN_X64_ASSEMBLER_X64_H_
 
 #include <bit>
-#include <compare>
 #include <cstddef>
 #include <cstring>
 #include <deque>
-#include <map>
 #include <memory>
+#include <utility>
 #include <vector>
 
+#include "absl/container/flat_hash_map.h"
 #include "src/base/export-template.h"
+#include "src/base/small-map.h"
 #include "src/codegen/assembler.h"
 #include "src/codegen/cpu-features.h"
 #include "src/codegen/jump-table-info.h"
@@ -595,74 +596,47 @@ inline bool operator!=(Operand op, XMMRegister r) { return true; }
 
 #define ASSEMBLER_CMOV_INSTRUCTION_LIST(V) V(cfcmov)
 
-// Partial Constant Pool
-// Different from complete constant pool (like arm does), partial constant pool
-// only takes effects for shareable constants in order to reduce code size.
-// Partial constant pool does not emit constant pool entries at the end of each
-// code object. Instead, it keeps the first shareable constant inlined in the
-// instructions and uses rip-relative memory loadings for the same constants in
-// subsequent instructions. These rip-relative memory loadings will target at
-// the position of the first inlined constant. For example:
+// Partial constant pool for x64.
+// Unlike a full constant pool (as on Arm), which emits entries out of line,
+// x64 keeps the first load of a shareable 64-bit constant inline. Subsequent
+// loads with the same value and RelocInfo::Mode emit a 7-byte RIP-relative
+// load that reads from that first inline immediate. For example:
 //
-//  REX.W movq r10,0x7f9f75a32c20   ; 10 bytes
-//  …
-//  REX.W movq r10,0x7f9f75a32c20   ; 10 bytes
-//  …
+//   movq r10, 0x7f9f75a32c20      ; 10 bytes
+//   ...
+//   movq r10, 0x7f9f75a32c20      ; 10 bytes
 //
-// turns into
+// turns into:
 //
-//  REX.W movq r10,0x7f9f75a32c20   ; 10 bytes
-//  …
-//  REX.W movq r10,[rip+0xffffff96] ; 7 bytes
-//  …
-
+//   movq r10, 0x7f9f75a32c20      ; 10 bytes
+//   ...
+//   movq r10, [rip + 0xffffff96]  ; 7 bytes
 class ConstPool {
  public:
-  explicit ConstPool(Assembler* assm) : assm_(assm) {}
-  // Returns true when partial constant pool is valid for this entry.
-  bool TryRecordEntry(intptr_t data, RelocInfo::Mode mode);
-  bool IsEmpty() const { return entries_.empty(); }
-
-  void PatchEntries();
-  // Discard any pending pool entries.
-  void Clear();
+  // Returns the Label for the constant {data, mode}, or nullptr if the pool is
+  // disabled or does not handle {mode}. On the first occurrence, the returned
+  // Label is unbound and must be bound immediately (never linked). Subsequent
+  // calls may move entries and invalidate earlier pointers.
+  Label* TryGetOrCreateLabel(int64_t data,
+                             RelocInfo::Mode mode) V8_LIFETIME_BOUND;
 
  private:
   // Key entries by both bit pattern and relocation mode so a shared inline
   // immediate slot's relocation is neither dropped nor applied to unrelated
   // loads (such as raw integer literals sharing bits with an external ref).
   struct EntryKey {
-    uint64_t data;
+    int64_t data;
     RelocInfo::Mode mode;
 
-    auto operator<=>(const EntryKey&) const = default;
+    bool operator==(const EntryKey&) const = default;
+
+    template <typename H>
+    friend H AbslHashValue(H h, const EntryKey& key) {
+      return H::combine(std::move(h), key.data, key.mode);
+    }
   };
 
-  // Adds a shared entry to entries_. Returns true if this is not the first time
-  // we add this entry, false otherwise.
-  bool AddSharedEntry(EntryKey key, int offset);
-
-  // Check if the instruction is a rip-relative move.
-  bool IsMoveRipRelative(Address instr);
-
-  Assembler* assm_;
-
-  // (Value, relocation mode) keys mapped to pc offsets of entries.
-  std::multimap<EntryKey, int> entries_;
-
-  // Number of bytes taken up by the displacement of rip-relative addressing.
-  static constexpr int kRipRelativeDispSize = 4;  // 32-bit displacement.
-  // Distance between the address of the displacement in the rip-relative move
-  // instruction and the head address of the instruction.
-  static constexpr int kMoveRipRelativeDispOffset =
-      3;  // REX Opcode ModRM Displacement
-  // Distance between the address of the imm64 in the 'movq reg, imm64'
-  // instruction and the head address of the instruction.
-  static constexpr int kMoveImm64Offset = 2;  // REX Opcode imm64
-  // A mask for rip-relative move instruction.
-  static constexpr uint32_t kMoveRipRelativeMask = 0x00C7FFFB;
-  // The bits for a rip-relative move instruction after mask.
-  static constexpr uint32_t kMoveRipRelativeInstr = 0x00058B48;
+  base::SmallMap<absl::flat_hash_map<EntryKey, Label>, 8> entries_;
 };
 
 namespace regexp {
@@ -3229,12 +3203,6 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
 
   void WriteBuiltinJumpTableEntry(Label* label, int table_pos);
 
-  // Patch entries for partial constant pool.
-  void PatchConstPool();
-
-  // Check if use partial constant pool for this rmode.
-  static bool UseConstPoolFor(RelocInfo::Mode rmode);
-
   // Check if there is less than kGap bytes available in the buffer.
   // If this is the case, we need to grow the buffer before emitting
   // an instruction or relocation information.
@@ -4476,8 +4444,6 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
   std::deque<int> internal_reference_positions_;
 
   ConstPool constpool_;
-
-  friend class ConstPool;
 
   JumpTableInfoWriter builtin_jump_table_info_writer_;
 

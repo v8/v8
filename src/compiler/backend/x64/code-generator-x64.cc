@@ -9089,7 +9089,6 @@ void CodeGenerator::FinishCode() {
   DCHECK_IMPLIES(masm()->emitted_ymm_instruction(),
                  instructions()->UsesSimd256Registers());
 #endif
-  masm()->PatchConstPool();
 }
 
 void CodeGenerator::PrepareForDeoptimizationExits(

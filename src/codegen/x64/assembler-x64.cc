@@ -403,93 +403,23 @@ void Assembler::PatchInHeapNumberRequest(Address pc,
 }
 
 // Partial Constant Pool.
-bool ConstPool::AddSharedEntry(EntryKey key, int offset) {
-  auto existing = entries_.find(key);
-  if (existing == entries_.end()) {
-    entries_.emplace(key, offset + kMoveImm64Offset);
-    return false;
-  }
-
-  // Make sure this is called with strictly ascending offsets.
-  DCHECK_GT(offset + kMoveImm64Offset, existing->second);
-
-  entries_.emplace(key, offset + kMoveRipRelativeDispOffset);
-  return true;
-}
-
-bool ConstPool::TryRecordEntry(intptr_t data, RelocInfo::Mode mode) {
-  if (!v8_flags.partial_constant_pool) return false;
+Label* ConstPool::TryGetOrCreateLabel(int64_t data, RelocInfo::Mode mode) {
+  if (!v8_flags.partial_constant_pool) return nullptr;
   DCHECK_WITH_MSG(
       v8_flags.text_is_readable,
       "The partial constant pool requires a readable .text section");
-  if (!RelocInfo::IsShareableRelocMode(mode)) return false;
 
   // Currently, partial constant pool only handles the following kinds of
   // RelocInfo.
   if (mode != RelocInfo::NO_INFO && mode != RelocInfo::EXTERNAL_REFERENCE &&
       mode != RelocInfo::OFF_HEAP_TARGET) {
-    return false;
+    return nullptr;
   }
+  static_assert(RelocInfo::IsShareableRelocMode(RelocInfo::NO_INFO));
+  static_assert(RelocInfo::IsShareableRelocMode(RelocInfo::EXTERNAL_REFERENCE));
+  static_assert(RelocInfo::IsShareableRelocMode(RelocInfo::OFF_HEAP_TARGET));
 
-  uint64_t raw_data = static_cast<uint64_t>(data);
-  int offset = assm_->pc_offset();
-  return AddSharedEntry({raw_data, mode}, offset);
-}
-
-bool ConstPool::IsMoveRipRelative(Address instr) {
-  return (ReadUnalignedValue<uint32_t>(instr) & kMoveRipRelativeMask) ==
-         kMoveRipRelativeInstr;
-}
-
-void ConstPool::Clear() { entries_.clear(); }
-
-void ConstPool::PatchEntries() {
-  auto iter = entries_.begin();
-  if (iter == entries_.end()) return;
-
-  // Read off the first key/offset pair before starting the loop proper.
-  std::pair<EntryKey, int> first_entry_of_range = *iter;
-  while (++iter != entries_.end()) {
-    // Check if we've entered a new set of keys.
-    if (first_entry_of_range.first != iter->first) {
-      // Make sure that this iterator is both the (exclusive) end of the
-      // previous key's equal range, and the start of this key's equal
-      // range.
-      DCHECK_EQ(entries_.equal_range(first_entry_of_range.first).second, iter);
-      DCHECK_EQ(entries_.equal_range(iter->first).first, iter);
-      first_entry_of_range = *iter;
-      continue;
-    }
-    int constant_entry_offset = first_entry_of_range.second;
-
-    DCHECK_GT(constant_entry_offset, 0);
-    DCHECK_LT(constant_entry_offset, iter->second);
-    int32_t disp32 =
-        constant_entry_offset - (iter->second + kRipRelativeDispSize);
-    Address disp_addr = assm_->addr_at(iter->second);
-
-    // Check if the instruction is actually a rip-relative move.
-    DCHECK(IsMoveRipRelative(disp_addr - kMoveRipRelativeDispOffset));
-    // The displacement of the rip-relative move should be 0 before patching.
-    DCHECK(ReadUnalignedValue<uint32_t>(disp_addr) == 0);
-    WriteUnalignedValue(disp_addr, disp32);
-  }
-  Clear();
-}
-
-void Assembler::PatchConstPool() {
-  // There is nothing to do if there are no pending entries.
-  if (constpool_.IsEmpty()) {
-    return;
-  }
-  constpool_.PatchEntries();
-}
-
-bool Assembler::UseConstPoolFor(RelocInfo::Mode rmode) {
-  if (!v8_flags.partial_constant_pool) return false;
-  return (rmode == RelocInfo::NO_INFO ||
-          rmode == RelocInfo::EXTERNAL_REFERENCE ||
-          rmode == RelocInfo::OFF_HEAP_TARGET);
+  return &entries_[{data, mode}];
 }
 
 // -----------------------------------------------------------------------------
@@ -497,7 +427,7 @@ bool Assembler::UseConstPoolFor(RelocInfo::Mode rmode) {
 
 Assembler::Assembler(const AssemblerOptions& options,
                      std::unique_ptr<AssemblerBuffer> buffer)
-    : AssemblerBase(options, std::move(buffer)), constpool_(this) {
+    : AssemblerBase(options, std::move(buffer)) {
   reloc_info_writer.Reposition(buffer_start_ + buffer_->size(), pc_);
   if (CpuFeatures::IsSupported(SSE4_2)) {
     EnableCpuFeature(SSE4_1);
@@ -531,9 +461,6 @@ void Assembler::GetCode(LocalIsolate* isolate, CodeDesc* desc,
   // metadata table builders (safepoint, handler, constant pool, code
   // comments).
   DataAlign(InstructionStream::kMetadataAlignment);
-
-  PatchConstPool();
-  DCHECK(constpool_.IsEmpty());
 
   const int code_comments_size = WriteCodeComments();
   const int builtin_jump_table_info_size = WriteBuiltinJumpTableInfos();
@@ -1853,17 +1780,18 @@ void Assembler::emit_mov(Operand dst, Immediate value, int size) {
 
 void Assembler::emit_mov(Register dst, Immediate64 value, int size) {
   DCHECK_EQ(size, kInt64Size);
-  if (constpool_.TryRecordEntry(value.value_, value.rmode_)) {
-    // Emit rip-relative move with offset = 0
-    Label label;
-    emit_mov(dst, Operand(&label, 0), size);
-    bind(&label);
-  } else {
-    EnsureSpace ensure_space(this);
-    emit_rex2_or_rex(dst, size);
-    emit(0xB8 | dst.low_bits());
-    emit(value);
+  Label* label = constpool_.TryGetOrCreateLabel(value.value_, value.rmode_);
+  if (label && label->is_bound()) {
+    // Load the already-emitted 64-bit immediate via RIP-relative addressing.
+    emit_mov(dst, Operand(label), size);
+    return;
   }
+  EnsureSpace ensure_space(this);
+  emit_rex2_or_rex(dst, size);
+  emit(0xB8 | dst.low_bits());
+  // Bind right before the 64-bit immediate so subsequent loads can address it.
+  if (label) bind(label);
+  emit(value);
 }
 
 void Assembler::movq_imm64(Register dst, int64_t value) {
