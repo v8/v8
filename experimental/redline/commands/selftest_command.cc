@@ -43,6 +43,7 @@
 #include "experimental/redline/commands/command.h"
 #include "experimental/redline/commands/flags_command.h"
 #include "experimental/redline/commands/selftest_checker.h"
+#include "experimental/redline/commands/selftest_coverage.h"
 #include "experimental/redline/commands/selftest_modules.h"
 #include "experimental/redline/commands/selftest_selection.h"
 #include "experimental/redline/commands/selftest_self_diff.h"
@@ -7824,6 +7825,7 @@ int RunSelftest(const Flags& flags) {
   RunWasmModuleEditChecks(&checker);
   RunWasmInvalidChecks(&checker);
   RunWasmOpcodeCoverageChecks(&checker);
+  RunCoverageChecks(&checker);
   std::string testdata = flags.GetString("testdata", DefaultTestdataDir());
   if (testdata.empty()) {
     checker.Check("selection: locate experimental/redline/testdata", false,
