@@ -285,16 +285,18 @@ Run all selected reviewers concurrently, passing each reviewer only its own
      `test/mjsunit/regress/`; `assertEquals(expected, found)` order; never
      include `d8.file.execute('test/mjsunit/mjsunit.js')`; minimal leaf flags
      over `--fuzzing`/`--jit-fuzzing`/`--experimental-fuzzing`; no hardcoded
-     tier flags (`--no-liftoff`, `--turboshaft`, `--maglev`) already covered by
-     test variants unless testing tier-up/OSR (`assertOptimized()` requires
-     `--maglev`/`--turbolev`/`--turbofan`); `--allow-natives-syntax` with no
-     space after `%` (`%Foo()`); `--stack-size=100` on stack-exhaustion tests;
-     sandbox tests (`--sandbox-testing` / `Sandbox.`) resolve in-sandbox field
-     offsets and instance type IDs dynamically where possible via
-     `Sandbox.getFieldOffset` / `Sandbox.getInstanceTypeIdFor` or named-field
-     helpers rather than hardcoded numeric offsets; no CPU-burning warmup loops
-     or fuzzer boilerplate (`__f_0`, `__v_0`, `__wrapTC`, swallowed
-     `catch (e) {}`).
+     compiler/tier flags (`--no-liftoff`, `--liftoff-only`, `--turboshaft`,
+     `--turbofan`, `--maglev`, `--optimize-on-next-call-optimizes-to-maglev`) or
+     redundant manual multi-tier loops / `%WasmTierUpFunction` calls already
+     covered by test variants unless testing tier-up/OSR/deopt
+     (`assertOptimized()` requires `--maglev`/`--turbolev`/`--turbofan`);
+     `--allow-natives-syntax` with no space after `%` (`%Foo()`);
+     `--stack-size=100` on stack-exhaustion tests; sandbox tests
+     (`--sandbox-testing` / `Sandbox.`) resolve in-sandbox field offsets and
+     instance type IDs dynamically where possible via `Sandbox.getFieldOffset` /
+     `Sandbox.getInstanceTypeIdFor` or named-field helpers rather than hardcoded
+     numeric offsets; no CPU-burning warmup loops or fuzzer boilerplate
+     (`__f_0`, `__v_0`, `__wrapTC`, swallowed `catch (e) {}`).
 
 8. `style-comments`:
 

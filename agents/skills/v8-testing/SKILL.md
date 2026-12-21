@@ -35,6 +35,12 @@ tools/run-tests.py --progress dots --exit-after-n-failures=5 --outdir=out/x64.op
 # Run a specific test suite (e.g., unittests)
 tools/run-tests.py --progress dots --exit-after-n-failures=5 --outdir=out/x64.optdebug unittests
 
+# Run an mjsunit test across specific compiler/tier variants instead of hardcoding
+# compiler flags or manual tier-up calls in the test file (e.g., `stress` runs
+# Wasm with `--no-liftoff`, `nooptimization` runs Ignition/Liftoff-only, and
+# `stress_maglev` optimizes `%OptimizeFunctionOnNextCall` with Maglev)
+tools/run-tests.py --progress dots --outdir=out/x64.optdebug --variants=default,nooptimization,stress mjsunit/wasm/my-test
+
 # Run unittests matching a glob via the test runner (preserves per-test process isolation)
 tools/run-tests.py --progress dots --exit-after-n-failures=5 --outdir=out/x64.optdebug 'unittests/Torque*'
 

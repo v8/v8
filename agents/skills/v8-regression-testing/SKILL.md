@@ -147,33 +147,38 @@ Avoid default fuzzer variable and function names (`__f_0`, `__v_10`, `v17`,
   (When executing the test manually via `d8`, pass `test/mjsunit/mjsunit.js` on
   the command line instead).
 
-### 4. Deterministic Optimization Control
+### 4. Deterministic Optimization Control (When Needed)
 
 - Avoid spinning CPU-burning loops (e.g., `for (let i = 0; i < 100000; i++)`) to
   trigger JIT tier-up, unless the bug specifically relates to loop-scaling or
   profiling feedback.
-- Use V8 intrinsic compiler controls to force deterministic optimization:
+- When a JS optimizing-compiler test requires warming feedback and triggering
+  optimization explicitly, use V8's runtime intrinsics with
+  `// Flags: --allow-natives-syntax`:
   - `%PrepareFunctionForOptimization(foo);`
   - `%OptimizeFunctionOnNextCall(foo);`
-- Make sure `--allow-natives-syntax` is included in the Flags header when using
-  percent (`%`) intrinsics.
-- **`%OptimizeFunctionOnNextCall` and Maglev Variants**: Test runner variants
-  run tests both with and without `--optimize-on-next-call-optimizes-to-maglev`
-  (e.g., `default` vs. `stress_maglev` / `maglev_no_turbofan`). For generic
-  regression tests using `%OptimizeFunctionOnNextCall`, even when testing a
-  Maglev regression, omit `--optimize-on-next-call-optimizes-to-maglev` from
-  `// Flags:` in the test file and verify that the test fails without the fix
-  under `--variants=stress_maglev` (or by passing
-  `--optimize-on-next-call-optimizes-to-maglev` on the command line).
+- Keep `%OptimizeFunctionOnNextCall` compiler-agnostic: omit
+  `--optimize-on-next-call-optimizes-to-maglev` from `// Flags:` even for Maglev
+  regressions, and verify failure under `--variants=stress_maglev` (test
+  variants already run with and without that flag).
 
 ### 5. Rely on Test Runner Variants for Execution Coverage
 
-- V8's test runner automatically executes test suites across different variants
-  (such as baseline execution, optimizing tiers, and stress modes).
-- Avoid manually forcing execution across multiple tiers or duplicating
-  invocations solely to cover different compiler pipelines, unless the test
-  specifically exercises tier-up dynamics, on-stack replacement, or
-  deoptimization transitions between them.
+- V8's test runner (`tools/testrunner/local/variants.py`) automatically executes
+  test suites across compiler and tier variants (such as `default`,
+  `nooptimization` [Ignition / Liftoff-only], `stress` \[Wasm `--no-liftoff`\],
+  `stress_maglev`, `maglev_no_turbofan`, `future`, and `always_sparkplug`).
+- Omit hardcoded compiler-selection flags from `// Flags:` (`--no-liftoff`,
+  `--liftoff-only`, `--turbofan`, `--maglev`, `--turboshaft`,
+  `--optimize-on-next-call-optimizes-to-maglev`), as they are redundant with
+  variants and can also exclude the test from other variants via
+  `INCOMPATIBLE_FLAGS_PER_VARIANT`.
+- Avoid manual multi-tier loops or `%WasmTierUpFunction` calls (and
+  `--allow-natives-syntax`) solely to run a function in both baseline and
+  optimizing compilers; rely on variants (verifying locally with
+  `--variants=stress`, `--variants=nooptimization`, `--variants=stress_maglev`,
+  etc.) unless the test specifically exercises tier-up dynamics, OSR,
+  deoptimization, or feedback-driven tier transitions.
 
 ### 6. Component-Specific Subdirectories
 

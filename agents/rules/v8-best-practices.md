@@ -44,15 +44,25 @@ When proposing a fix, ensure the code adheres to V8 standards:
   owning class rather than duplicating low-level steps across callers.
 - **Mandatory Reproducer Rule**: Unless waived by the user, every bug fix
   (crash, correctness, or security) MUST include a regression test where every
-  test case exercises the modified path and fails without the fix (for Maglev
-  `%OptimizeFunctionOnNextCall` tests, omit
-  `--optimize-on-next-call-optimizes-to-maglev` from `// Flags:` and verify
-  failure under `--variants=stress_maglev`). Also add concise tests (preferring
-  `mjsunit`, including `%` runtime functions) for new features, cleanly testable
-  behavior/optimization effects, or touched/added paths that lack existing
-  coverage and can be tested. Do NOT add new tests (or bloated C++ `unittests` /
-  brittle change-detector checks) for refactorings or optimizations without such
-  testable effects when existing tests already cover the affected paths.
+  test case exercises the modified path and fails without the fix. Also add
+  concise tests (preferring `mjsunit`, including `%` runtime functions when
+  needed) for new features, cleanly testable behavior/optimization effects, or
+  touched/added paths that lack existing coverage and can be tested. Do NOT add
+  new tests (or bloated C++ `unittests` / brittle change-detector checks) for
+  refactorings or optimizations without such testable effects when existing
+  tests already cover the affected paths.
+- **Rely on Test Variants Over Forced Compilers**: V8's test runner
+  (`tools/run-tests.py`) automatically runs tests across compiler and tier
+  variants (e.g., `default`, `nooptimization`, `stress` \[Wasm `--no-liftoff`\],
+  `stress_maglev`, `maglev_no_turbofan`, `future`, `always_sparkplug`). Keep
+  `mjsunit` tests free of hardcoded compiler-selection flags (`--no-liftoff`,
+  `--liftoff-only`, `--turbofan`, `--maglev`, `--turboshaft`,
+  `--optimize-on-next-call-optimizes-to-maglev`) and avoid manual multi-tier
+  loops or `%WasmTierUpFunction` calls just to exercise multiple compilers;
+  verify locally with the relevant `--variants=...` instead. Only force a
+  compiler or tier transition when the test specifically targets tier-up, OSR,
+  deoptimization, or JS optimizing-compiler behavior that requires warming
+  feedback (`%PrepareFunctionForOptimization` + `%OptimizeFunctionOnNextCall`).
 - **Documentation and Comments Explain Why**: In code you add or change, add a
   brief rationale comment for local decisions (tuned constants, fast-path vs.
   slow-path splits, non-obvious caps and invariants), linking
