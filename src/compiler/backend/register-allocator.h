@@ -268,7 +268,6 @@ class RegisterAllocationData final : public ZoneObject {
     return fixed_simd128_live_ranges_;
   }
   ZoneVector<SparseBitVector*>& live_in_sets() { return live_in_sets_; }
-  ZoneVector<SparseBitVector*>& live_out_sets() { return live_out_sets_; }
   InstructionSequence* code() const { return code_; }
   // This zone is for data structures only needed during register allocation
   // phases.
@@ -320,7 +319,6 @@ class RegisterAllocationData final : public ZoneObject {
   const RegisterConfiguration* const config_;
   PhiMap phi_map_;
   ZoneVector<SparseBitVector*> live_in_sets_;
-  ZoneVector<SparseBitVector*> live_out_sets_;
   ZoneVector<TopLevelLiveRange*> live_ranges_;
   ZoneVector<TopLevelLiveRange*> fixed_live_ranges_;
   ZoneVector<TopLevelLiveRange*> fixed_float_live_ranges_;
@@ -1240,8 +1238,6 @@ class LiveRangeBuilder final : public ZoneObject {
 
   // Phase 3: compute liveness of all virtual register.
   void BuildLiveRanges();
-  static SparseBitVector* ComputeLiveOut(const InstructionBlock* block,
-                                         RegisterAllocationData* data);
 
  private:
   static constexpr int kNumberOfFixedRangesPerRegister =
@@ -1266,6 +1262,7 @@ class LiveRangeBuilder final : public ZoneObject {
 #endif
 
   // Liveness analysis support.
+  SparseBitVector* ComputeLiveOut(const InstructionBlock* block);
   void AddInitialIntervals(const InstructionBlock* block,
                            SparseBitVector* live_out);
   void ProcessInstructions(const InstructionBlock* block,
@@ -1308,6 +1305,7 @@ class LiveRangeBuilder final : public ZoneObject {
   }
   RegisterAllocationData* const data_;
   ZoneMap<InstructionOperand*, UsePosition*> phi_hints_;
+  ZoneVector<SparseBitVector*> live_out_sets_;
 };
 
 class BundleBuilder final : public ZoneObject {

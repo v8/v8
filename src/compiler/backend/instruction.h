@@ -1790,7 +1790,6 @@ class V8_EXPORT_PRIVATE InstructionBlock final
   Predecessors& predecessors() { return predecessors_; }
   const Predecessors& predecessors() const { return predecessors_; }
   size_t PredecessorCount() const { return predecessors_.size(); }
-  size_t PredecessorIndexOf(RpoNumber rpo_number) const;
 
   using Successors = ZoneVector<RpoNumber>;
   Successors& successors() { return successors_; }

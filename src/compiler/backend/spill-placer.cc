@@ -4,6 +4,8 @@
 
 #include "src/compiler/backend/spill-placer.h"
 
+#include <algorithm>
+
 #include "src/base/bits-iterator.h"
 #include "src/compiler/backend/register-allocator.h"
 
@@ -140,6 +142,9 @@ class SpillPlacer::Entry {
   }
   uint64_t Definition() const { return GetValuesInState<kDefinition>(); }
   void SetDefinition(uint64_t mask) { UpdateValuesToState<kDefinition>(mask); }
+  bool IsUnmarked() const {
+    return GetValuesInState<kUnmarked>() == ~uint64_t{0};
+  }
 
  private:
   // Possible states for every value, at every block.
@@ -229,11 +234,17 @@ void SpillPlacer::CommitSpills() {
 
 void SpillPlacer::ClearData() {
   assigned_indices_ = 0;
-  for (int i = 0; i < data()->code()->InstructionBlockCount(); ++i) {
-    new (&entries_[i]) Entry();
-  }
+  DCHECK_NOT_NULL(entries_);
+  DCHECK_LE(first_block_, last_block_);
+  // Only entries in [first_block_, last_block_] are written during setup and
+  // CommitSpills(); entries outside that range remain unmarked.
+  std::fill(entries_ + first_block_.ToInt(), entries_ + last_block_.ToInt() + 1,
+            Entry());
   first_block_ = RpoNumber::Invalid();
   last_block_ = RpoNumber::Invalid();
+  SLOW_DCHECK(std::all_of(entries_,
+                          entries_ + data()->code()->InstructionBlockCount(),
+                          [](const Entry& e) { return e.IsUnmarked(); }));
 }
 
 void SpillPlacer::ExpandBoundsToInclude(RpoNumber block) {

@@ -654,15 +654,6 @@ InstructionBlock::InstructionBlock(Zone* zone, RpoNumber rpo_number,
       must_deconstruct_frame_(false),
       omitted_by_jump_threading_(false) {}
 
-size_t InstructionBlock::PredecessorIndexOf(RpoNumber rpo_number) const {
-  size_t j = 0;
-  for (InstructionBlock::Predecessors::const_iterator i = predecessors_.begin();
-       i != predecessors_.end(); ++i, ++j) {
-    if (*i == rpo_number) break;
-  }
-  return j;
-}
-
 static RpoNumber GetRpo(const BasicBlock* block) {
   if (block == nullptr) return RpoNumber::Invalid();
   return RpoNumber::FromInt(block->rpo_number());

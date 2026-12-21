@@ -1140,7 +1140,6 @@ RegisterAllocationData::RegisterAllocationData(
       config_(config),
       phi_map_(allocation_zone()),
       live_in_sets_(code->InstructionBlockCount(), nullptr, allocation_zone()),
-      live_out_sets_(code->InstructionBlockCount(), nullptr, allocation_zone()),
       live_ranges_(code->VirtualRegisterCount(), nullptr, allocation_zone()),
       fixed_live_ranges_(kNumberOfFixedRangesPerRegister *
                              this->config()->num_general_registers(),
@@ -1702,37 +1701,29 @@ void ConstraintBuilder::ResolvePhis(const InstructionBlock* block) {
 
 LiveRangeBuilder::LiveRangeBuilder(RegisterAllocationData* data,
                                    Zone* local_zone)
-    : data_(data), phi_hints_(local_zone) {}
+    : data_(data),
+      phi_hints_(local_zone),
+      live_out_sets_(data->code()->InstructionBlockCount(), nullptr,
+                     local_zone) {
+  for (SparseBitVector*& live_out : live_out_sets_) {
+    live_out = allocation_zone()->New<SparseBitVector>(allocation_zone());
+  }
+}
 
 SparseBitVector* LiveRangeBuilder::ComputeLiveOut(
-    const InstructionBlock* block, RegisterAllocationData* data) {
+    const InstructionBlock* block) {
+  // Compute live out for the given block, except not including backward
+  // successor edges. Phi inputs from forward successors were already pushed
+  // into live_out_sets_ during ProcessPhis() in reverse RPO order.
   size_t block_index = block->rpo_number().ToSize();
-  SparseBitVector* live_out = data->live_out_sets()[block_index];
-  if (live_out == nullptr) {
-    // Compute live out for the given block, except not including backward
-    // successor edges.
-    Zone* zone = data->allocation_zone();
-    const InstructionSequence* code = data->code();
+  SparseBitVector* live_out = live_out_sets_[block_index];
 
-    live_out = zone->New<SparseBitVector>(zone);
-
-    // Process all successor blocks.
-    for (const RpoNumber& succ : block->successors()) {
-      // Add values live on entry to the successor.
-      if (succ <= block->rpo_number()) continue;
-      SparseBitVector* live_in = data->live_in_sets()[succ.ToSize()];
-      if (live_in != nullptr) live_out->Union(*live_in);
-
-      // All phi input operands corresponding to this successor edge are live
-      // out from this block.
-      const InstructionBlock* successor = code->InstructionBlockAt(succ);
-      size_t index = successor->PredecessorIndexOf(block->rpo_number());
-      DCHECK(index < successor->PredecessorCount());
-      for (PhiInstruction* phi : successor->phis()) {
-        live_out->Add(phi->operands()[index]);
-      }
-    }
-    data->live_out_sets()[block_index] = live_out;
+  // Process all successor blocks.
+  for (const RpoNumber& succ : block->successors()) {
+    // Add values live on entry to the successor.
+    if (succ <= block->rpo_number()) continue;
+    SparseBitVector* live_in = live_in_sets()[succ.ToSize()];
+    if (live_in != nullptr) live_out->Union(*live_in);
   }
   return live_out;
 }
@@ -2165,6 +2156,7 @@ void LiveRangeBuilder::ProcessInstructions(const InstructionBlock* block,
 
 void LiveRangeBuilder::ProcessPhis(const InstructionBlock* block,
                                    SparseBitVector* live) {
+  if (block->phis().empty()) return;
   for (PhiInstruction* phi : block->phis()) {
     // The live range interval already ends at the first instruction of the
     // block.
@@ -2283,6 +2275,18 @@ void LiveRangeBuilder::ProcessPhis(const InstructionBlock* block,
                UsePosition::HintTypeForOperand(*hint), block->IsDeferred());
     MapPhiHint(hint, use_pos);
   }
+
+  // All phi input operands are live out from the corresponding forward
+  // predecessor, which BuildLiveRanges() visits later in reverse RPO order.
+  for (size_t i = 0; i < block->PredecessorCount(); ++i) {
+    RpoNumber pred = block->predecessors()[i];
+    if (pred >= block->rpo_number()) continue;
+    SparseBitVector* pred_live_out = live_out_sets_[pred.ToSize()];
+    for (PhiInstruction* phi : block->phis()) {
+      DCHECK_EQ(phi->operands().size(), block->PredecessorCount());
+      pred_live_out->Add(phi->operands()[i]);
+    }
+  }
 }
 
 void LiveRangeBuilder::ProcessLoopHeader(const InstructionBlock* block,
@@ -2313,7 +2317,7 @@ void LiveRangeBuilder::BuildLiveRanges() {
     data_->tick_counter()->TickAndMaybeEnterSafepoint();
     InstructionBlock* block =
         code()->InstructionBlockAt(RpoNumber::FromInt(block_id));
-    SparseBitVector* live = ComputeLiveOut(block, data());
+    SparseBitVector* live = ComputeLiveOut(block);
     // Initially consider all live_out values live for the entire block. We
     // will shorten these intervals if necessary.
     AddInitialIntervals(block, live);

@@ -74,7 +74,6 @@ bool IsParallelMovePresent(int instr_index, Instruction::GapPosition gap_pos,
   return found_match;
 }
 
-
 class RegisterAllocatorTest : public InstructionSequenceTest {
  public:
   void Allocate() {
@@ -768,6 +767,51 @@ TEST_F(RegisterAllocatorTest, ValidMultipleDeferredBlockSpills) {
 
   EXPECT_EQ(0,
             GetParallelMoveCount(start_of_b6, Instruction::START, sequence()));
+}
+
+TEST_F(RegisterAllocatorTest, SpillPlacerMultipleBatches) {
+  // Exceed SpillPlacer's 64-range batch size across independent diamonds, with
+  // untouched blocks before first_block_ and after last_block_ of the first
+  // batch to exercise ClearData() and its SLOW_DCHECK.
+  constexpr int kNumRanges = 66;
+  int after_def_indices[kNumRanges];
+  int call_indices[kNumRanges];
+
+  StartBlock();  // Untouched leading block before first_block_.
+  EmitNop();
+  EndBlock();
+
+  for (int i = 0; i < kNumRanges; ++i) {
+    StartBlock();
+    VReg var = EmitOI(Reg(0));
+    after_def_indices[i] = static_cast<int>(sequence()->instructions().size());
+    EndBlock(Branch(Reg(var), 1, 2));
+
+    StartBlock();
+    EndBlock(Jump(2));
+
+    StartBlock(true);
+    call_indices[i] = static_cast<int>(sequence()->instructions().size());
+    EmitCall(Slot(-1), Slot(var));
+    EndBlock();
+
+    StartBlock();
+    EmitI(Reg(var, 0));
+    EndBlock();
+  }
+
+  StartBlock();
+  Return(EmitOI(Reg(0)));
+  EndBlock();
+
+  Allocate();
+
+  for (int i : {0, 64, kNumRanges - 1}) {
+    EXPECT_EQ(0, GetParallelMoveCount(after_def_indices[i], Instruction::START,
+                                      sequence()));
+    EXPECT_TRUE(IsParallelMovePresent(call_indices[i], Instruction::START,
+                                      sequence(), Reg(0), Slot()));
+  }
 }
 
 namespace {
