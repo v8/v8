@@ -430,6 +430,17 @@ bool DivWillOverflow(Int dividend, Int divisor) {
   }
 }
 
+template <class Int>
+IterationCount ApproxIterationCount(Int quotient) {
+  DCHECK_GE(quotient, 0);
+  if constexpr (sizeof(Int) > sizeof(size_t)) {
+    if (static_cast<uint64_t>(quotient) > std::numeric_limits<size_t>::max()) {
+      return {};
+    }
+  }
+  return IterationCount::Approx(static_cast<size_t>(quotient));
+}
+
 }  // namespace
 
 // Returns true if the loop
@@ -493,9 +504,7 @@ IterationCount StaticCanonicalForLoopMatcher::CountIterationsImpl(
         return {};
       }
       DCHECK(!DivWillOverflow(max - init, binop_cst));
-      Int quotient = (max - init) / binop_cst;
-      DCHECK_GE(quotient, 0);
-      return IterationCount::Approx(quotient);
+      return ApproxIterationCount((max - init) / binop_cst);
     }
     if (cmp_op == any_of(CmpOp::kUnsignedGreaterThan,
                          CmpOp::kUnsignedGreaterThanOrEqual,
@@ -511,9 +520,7 @@ IterationCount StaticCanonicalForLoopMatcher::CountIterationsImpl(
         return {};
       }
       if (DivWillOverflow(max - init, binop_cst)) return {};
-      Int quotient = (max - init) / binop_cst;
-      DCHECK_GE(quotient, 0);
-      return IterationCount::Approx(quotient);
+      return ApproxIterationCount((max - init) / binop_cst);
     }
     if (cmp_op == CmpOp::kEqual && !SubWillOverflow(max, init) &&
         !loop_if_cond_is) {
@@ -538,9 +545,7 @@ IterationCount StaticCanonicalForLoopMatcher::CountIterationsImpl(
         return {};
       }
 
-      Int quotient = (max - init) / binop_cst;
-      DCHECK_GE(quotient, 0);
-      return IterationCount::Approx(quotient);
+      return ApproxIterationCount((max - init) / binop_cst);
     }
   }
 

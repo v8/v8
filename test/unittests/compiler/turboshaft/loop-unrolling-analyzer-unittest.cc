@@ -490,6 +490,29 @@ TEST_F(LoopUnrollingAnalyzerTest, Word64WrappingAdd) {
               ComparisonOp::Kind::kUnsignedLessThan, false, true);
 }
 
+TEST_F(LoopUnrollingAnalyzerTest, Word64LargeIterCount) {
+  auto test = CreateFromGraph(0, [&](auto& Asm) {
+    using AssemblerT = std::remove_reference_t<decltype(Asm)>::assembler_t;
+    ScopedVar<Word64, AssemblerT> index(&Asm, 0ULL);
+    WHILE(__ Uint64LessThan(index, 1ULL << 32)) {
+      __ JSLoopStackCheck(__ NoContextConstant(), Asm.BuildFrameState());
+      index = __ Word64Add(index, 1ULL);
+    }
+    __ Return(__ Word32Constant(0));
+  });
+
+  LoopUnrollingAnalyzer analyzer(test.zone(), &test.graph(), false);
+  const Block& loop = GetFirstLoop(test.graph());
+  EXPECT_TRUE(test.graph().stack_checks_to_remove().empty());
+  IterationCount iter_count = analyzer.GetIterationCount(&loop);
+  EXPECT_FALSE(iter_count.IsSmallerThan(
+      LoopUnrollingAnalyzer::kMaxIterForStackCheckRemoval));
+  EXPECT_EQ(iter_count.IsApprox(),
+            (1ULL << 32) <= std::numeric_limits<size_t>::max());
+  EXPECT_EQ(iter_count.IsUnknown(),
+            (1ULL << 32) > std::numeric_limits<size_t>::max());
+}
+
 #ifdef V8_ENABLE_WEBASSEMBLY
 struct BoundedPartialLoop {
   int init;
