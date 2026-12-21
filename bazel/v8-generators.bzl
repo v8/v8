@@ -87,14 +87,21 @@ def v8_tool_impl(ctx):
     [binary] = ctx.attr.binary
     return [V8ToolInfo(files_to_run = binary[DefaultInfo].files_to_run)]
 
-def _v8_torque_pointer_compression_transition_impl(_settings, attr):
+def _v8_torque_pointer_compression_transition_impl(settings, attr):
+    # Preserve the existing setting (e.g. "none") when the exec configuration
+    # already resolves to the requested pointer compression mode, so Torque
+    # shares the default exec configuration instead of rebuilding dependencies.
+    if attr.pointer_compression == attr.exec_pointer_compression:
+        return {
+            "//:v8_enable_pointer_compression": settings["//:v8_enable_pointer_compression"],
+        }
     return {
         "//:v8_enable_pointer_compression": str(attr.pointer_compression),
     }
 
 _v8_torque_pointer_compression_transition = transition(
     implementation = _v8_torque_pointer_compression_transition_impl,
-    inputs = [],
+    inputs = ["//:v8_enable_pointer_compression"],
     outputs = ["//:v8_enable_pointer_compression"],
 )
 
@@ -106,6 +113,7 @@ _v8_torque_tool = rule(
             executable = True,
             cfg = _v8_torque_pointer_compression_transition,
         ),
+        "exec_pointer_compression": attr.bool(mandatory = True),
         "pointer_compression": attr.bool(mandatory = True),
     },
 )
@@ -150,6 +158,10 @@ def v8_torque_files(
             _v8_torque_tool(
                 name = tool_name + layout,
                 binary = ":" + prefix + "/torque",
+                exec_pointer_compression = select({
+                    ":is_v8_enable_pointer_compression": True,
+                    "//conditions:default": False,
+                }),
                 pointer_compression = pointer_compression,
                 tags = ["manual"],
                 visibility = ["//visibility:private"],

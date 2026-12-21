@@ -7,12 +7,6 @@ def _libcxx_repository_impl(ctx):
     # Symlink the source directories
     ctx.symlink(workspace_root.get_child("third_party").get_child("libc++"), "libc++")
     ctx.symlink(workspace_root.get_child("third_party").get_child("libc++abi"), "libc++abi")
-    ctx.symlink(workspace_root.get_child("third_party").get_child("llvm-libc"), "llvm-libc")
-
-    # Symlink config files
-    buildtools_libcxx = workspace_root.get_child("buildtools").get_child("third_party").get_child("libc++")
-    ctx.symlink(buildtools_libcxx.get_child("__config_site"), "buildtools_libc++/__config_site")
-    ctx.symlink(buildtools_libcxx.get_child("__assertion_handler"), "buildtools_libc++/__assertion_handler")
 
     # Get the external repository path for include flags
     # In bzlmod, repo names may have prefixes, so we need to determine the actual path
@@ -21,7 +15,10 @@ def _libcxx_repository_impl(ctx):
     # Create the BUILD file
     # NOTE: We don't use 'includes' attribute here because it creates relative paths
     # that conflict with the toolchain's absolute paths, breaking #include_next.
-    # The toolchain provides the libc++ include paths via -isystem flags.
+    # The toolchain provides the libc++, libc++abi, and llvm-libc include paths
+    # via -isystem flags and cxx_builtin_include_directories in MODULE.bazel, so
+    # we also omit them from 'hdrs' to avoid symlinking thousands of unused
+    # headers into every downstream CppCompile sandbox.
     build_content = '''
 load("@rules_cc//cc:defs.bzl", "cc_library")
 
@@ -52,13 +49,8 @@ cc_library(
         "libc++abi/src/src/cxa_noexception.cpp",
         "libc++abi/src/src/stdlib_new_delete.cpp",
     ]),
-    hdrs = glob([
-        "libc++abi/src/include/**/*.h",
-        "libc++/src/include/**/*",
-        "libc++/src/src/include/*.h",
+    textual_hdrs = glob([
         "libc++abi/src/src/demangle/*.def",
-        "llvm-libc/src/**/*.h",
-        "buildtools_libc++/*",
     ]),
     copts = LIBCXX_COPTS + [
         "-DLIBCXXABI_SILENT_TERMINATE",
@@ -79,11 +71,6 @@ cc_library(
         "libc++/src/src/include/*.h",
         "libc++/src/src/include/ryu/*.h",
     ]) + glob(["libc++/src/src/support/**/*.ipp"], allow_empty = True),
-    hdrs = glob([
-        "libc++/src/include/**/*",
-        "llvm-libc/src/**/*.h",
-        "buildtools_libc++/*",
-    ]),
     copts = LIBCXX_COPTS + [
         "-DLIBCXX_BUILDING_LIBCXXABI",
         "-iquote", "{REPO_PATH}/libc++/src/src",

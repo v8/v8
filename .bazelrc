@@ -11,6 +11,13 @@ build --action_env=CXX
 build --action_env=PATH
 build --copt=-std=c++20
 
+# Optimize the host Torque generator: MODULE.bazel's custom cc_toolchain_config
+# defines no opt feature, so exec-configured tools otherwise compile at -O0 and
+# Torque becomes a slow single-threaded bottleneck. Keep this scoped to Torque
+# rather than enabling -O2 for all exec targets (which would also optimize all
+# of v8_libshared when compiling mksnapshot).
+build --host_per_file_copt=src/torque/.*@-O2
+
 # Use Clang compiler
 build:clang --action_env=BAZEL_COMPILER=clang
 build:clang --action_env=CC=clang

@@ -377,6 +377,59 @@ _mksnapshot_transition = transition(
     ],
 )
 
+_MksnapshotToolInfo = provider(
+    doc = "The configured mksnapshot executable and its runfiles.",
+    fields = {
+        "files_to_run": "The original binary's FilesToRunProvider.",
+    },
+)
+
+def _mksnapshot_exec_transition_impl(settings, attr):
+    # Reset target CPU/OS back to "none" when they match the exec platform so
+    # native builds reuse the default exec configuration instead of rebuilding
+    # shared host dependencies (libc++, abseil, v8_libbase, generators).
+    target_cpu = settings["@v8//bazel/config:v8_target_cpu"]
+    if target_cpu == attr.exec_cpu:
+        target_cpu = "none"
+
+    target_os = settings["@v8//bazel/config:v8_target_os"]
+    if target_os == attr.exec_os:
+        target_os = "none"
+
+    return {
+        "@v8//bazel/config:v8_target_cpu": target_cpu,
+        "@v8//bazel/config:v8_target_os": target_os,
+    }
+
+_mksnapshot_exec_transition = transition(
+    implementation = _mksnapshot_exec_transition_impl,
+    inputs = [
+        "@v8//bazel/config:v8_target_cpu",
+        "@v8//bazel/config:v8_target_os",
+    ],
+    outputs = [
+        "@v8//bazel/config:v8_target_cpu",
+        "@v8//bazel/config:v8_target_os",
+    ],
+)
+
+def _mksnapshot_tool_impl(ctx):
+    [binary] = ctx.attr.binary
+    return [_MksnapshotToolInfo(files_to_run = binary[DefaultInfo].files_to_run)]
+
+_v8_mksnapshot_tool = rule(
+    implementation = _mksnapshot_tool_impl,
+    attrs = {
+        "binary": attr.label(
+            mandatory = True,
+            executable = True,
+            cfg = _mksnapshot_exec_transition,
+        ),
+        "exec_cpu": attr.string(mandatory = True),
+        "exec_os": attr.string(mandatory = True),
+    },
+)
+
 def _mksnapshot(ctx):
     prefix = ctx.attr.prefix
     suffix = ctx.attr.suffix
@@ -397,7 +450,7 @@ def _mksnapshot(ctx):
             "--embedded_src",
             outs[1].path,
         ] + ctx.attr.args,
-        executable = ctx.executable.tool,
+        executable = ctx.attr.tool[_MksnapshotToolInfo].files_to_run,
         progress_message = "Running mksnapshot",
     )
     return [DefaultInfo(files = depset(outs))]
@@ -408,8 +461,7 @@ _v8_mksnapshot = rule(
         "args": attr.string_list(),
         "tool": attr.label(
             mandatory = True,
-            allow_files = True,
-            executable = True,
+            providers = [_MksnapshotToolInfo],
             cfg = "exec",
         ),
         "default_target_cpu": attr.string(mandatory = True),
@@ -448,26 +500,26 @@ def v8_mksnapshot(name, args, suffix = ""):
         "@v8//bazel/config:v8_target_windows": "win",
         "//conditions:default": "",
     })
-    _v8_mksnapshot(
-        name = "noicu/" + name,
-        args = args,
-        prefix = "noicu",
-        tool = ":noicu/mksnapshot" + suffix,
-        suffix = suffix,
-        default_target_cpu = default_target_cpu,
-        default_target_os = default_target_os,
-        target_os = target_os,
-    )
-    _v8_mksnapshot(
-        name = "icu/" + name,
-        args = args,
-        prefix = "icu",
-        tool = ":icu/mksnapshot" + suffix,
-        suffix = suffix,
-        default_target_cpu = default_target_cpu,
-        default_target_os = default_target_os,
-        target_os = target_os,
-    )
+    for prefix in ["noicu", "icu"]:
+        tool_name = prefix + "/" + name + "_tool"
+        _v8_mksnapshot_tool(
+            name = tool_name,
+            binary = ":" + prefix + "/mksnapshot" + suffix,
+            exec_cpu = default_target_cpu,
+            exec_os = default_target_os,
+            tags = ["manual"],
+            visibility = ["//visibility:private"],
+        )
+        _v8_mksnapshot(
+            name = prefix + "/" + name,
+            args = args,
+            prefix = prefix,
+            tool = ":" + tool_name,
+            suffix = suffix,
+            default_target_cpu = default_target_cpu,
+            default_target_os = default_target_os,
+            target_os = target_os,
+        )
 
 def _quote(val):
     if val[0] == '"' and val[-1] == '"':
