@@ -5834,6 +5834,15 @@ class ObjectLayout {
     return header_slot_count + offset_to_header / FieldSizeOf(body_field_type);
   }
 
+  const Field* TryGetHeaderFieldAtOffset(int offset) const {
+    DCHECK_GE(offset, 0);
+    DCHECK_LT(offset, header_size);
+    DCHECK_EQ(offset % kInt32Size, 0);
+    int32_t slot = offset_to_slot_map[offset / kInt32Size];
+    if (slot == Field::kNoSlotIndex) return nullptr;
+    return &header_fields[slot];
+  }
+
  private:
   base::Vector<const int32_t> offset_to_slot_map;
 };
@@ -5868,8 +5877,8 @@ constexpr auto ExtendFieldArray(const std::array<T, N>& arr,
 static constexpr int kOffsetToSlotMapElementSize = kInt32Size;
 template <size_t kHeaderSize, size_t N>
 constexpr auto MakeOffsetToSlotMap(const std::array<Field, N>& fields) {
-  std::array<int32_t, kHeaderSize / kOffsetToSlotMapElementSize> xs{
-      Field::kNoSlotIndex};
+  std::array<int32_t, kHeaderSize / kOffsetToSlotMapElementSize> xs;
+  xs.fill(Field::kNoSlotIndex);
   for (const Field& field : fields) {
     xs[field.offset / kOffsetToSlotMapElementSize] = field.slot_index;
   }

@@ -203,6 +203,8 @@ struct EscapeAnalysisData {
 
   bool IsIncompatibleLoad(const ValueNode* node, const Allocation* alloc,
                           ValueNode* replacement) const;
+  bool IsIncompatibleStore(const Node* node, const Allocation* alloc,
+                           int offset) const;
 
   ValueNode* ResolveLoadBase(Input base_input, int offset, ValueNode* fallback,
                              int predecessor_index = -1) {

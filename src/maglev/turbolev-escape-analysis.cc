@@ -156,9 +156,6 @@ bool EscapeAnalysisData::IsIncompatibleLoad(const ValueNode* node,
       // KnownNodeAspects::UpdateMayHaveAliasingContexts); anything else means
       // we are in unreachable code (and could otherwise propagate a
       // kUnknown-typed non-Context value to LoadContextSlot).
-      // Note: ProcessFieldStore does not yet block dead-arm writes to
-      // JSFunction::context_, which can still reach a debug-only DCHECK in
-      // UpdateMayHaveAliasingContexts (to be addressed in a follow-up).
       const VirtualObject* obj = alloc->object();
       DCHECK(obj->has_static_map());
       compiler::MapRef map = *obj->map();
@@ -173,14 +170,32 @@ bool EscapeAnalysisData::IsIncompatibleLoad(const ValueNode* node,
     }
   } else if (node->Is<LoadContextSlot>() ||
              node->Is<LoadContextSlotNoCells>()) {
-    // LoadContextSlot* only reads slots from a Context; reading from any
-    // other allocation means we are in unreachable code (kept in case a
-    // dead-arm store overwrites Context::PREVIOUS_INDEX).
-    const VirtualObject* obj = alloc->object();
-    DCHECK(obj->has_static_map());
-    if (!obj->map()->IsContextMap()) {
-      return true;
-    }
+    DCHECK(alloc->object()->has_static_map());
+    DCHECK(alloc->object()->map()->IsContextMap());
+  }
+
+  return false;
+}
+
+bool EscapeAnalysisData::IsIncompatibleStore(const Node* node,
+                                             const Allocation* alloc,
+                                             int offset) const {
+  if (IsInlinedAllocationInitializingStore(node)) {
+    return false;
+  }
+
+  DCHECK_GE(offset, 0);
+  const vobj::ObjectLayout* layout = alloc->object()->object_layout();
+  if (offset >= layout->header_size) {
+    // Only header fields can be kConstAfterInit; body fields are always
+    // mutable.
+    return false;
+  }
+
+  // Fields marked kConstAfterInit are immutable after initialization; a later
+  // store at the same offset must be in unreachable code.
+  if (const vobj::Field* field = layout->TryGetHeaderFieldAtOffset(offset)) {
+    return field->constness == vobj::FieldConstness::kConstAfterInit;
   }
 
   return false;
@@ -519,7 +534,7 @@ class CandidateAnalyzer {
     return ProcessResult::kContinue;
   }
 
-  void ProcessFieldStore(NodeBase* node, ValueNode* base, int offset,
+  void ProcessFieldStore(const Node* node, ValueNode* base, int offset,
                          ValueNode* value) {
     TRACE("ProcessFieldStore: base=" << NODE_ID(base) << " offset=" << offset
                                      << " value=" << NODE_ID(value));
@@ -527,8 +542,6 @@ class CandidateAnalyzer {
     if (Allocation* alloc = data_.TryGetCandidateInlinedAllocation(base)) {
       TRACE(" > base is actually candidate:" << NODE_ID(base)
                                              << " => recording");
-      Key key = data_.GetOrCreateKey(alloc, offset);
-
       if (Allocation* value_alloc =
               data_.TryGetCandidateInlinedAllocation(value)) {
         TRACE(" > Value is candidate:" << NODE_ID(value_alloc)
@@ -536,6 +549,14 @@ class CandidateAnalyzer {
         data_.RecordDependentAllocation(alloc, value_alloc);
       }
 
+      if (data_.IsIncompatibleStore(node, alloc, offset)) {
+        // Dependencies are recorded above in case {alloc} later escapes
+        // (leaving the store in the graph referencing {value_alloc}).
+        TRACE(" > skipping incompatible store");
+        return;
+      }
+
+      Key key = data_.GetOrCreateKey(alloc, offset);
       DCHECK_NOT_NULL(key.data().base);
       DCHECK_NOT_NULL(value);
       field_values().Set(key, value);
