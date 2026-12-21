@@ -16,6 +16,10 @@ struct MaglevGraphMutationConfig {
   // Bitmask of enabled mutation operators (see MaglevGraphMutationOperator).
   uint32_t operator_mask = 0;
   uint32_t mutation_count = 1;
+  // Validate each candidate mutation before applying it (static type/range
+  // compatibility and structural restrictions). Invalid candidates are
+  // discarded and another mutation is sampled.
+  bool strict = false;
 };
 
 enum class MaglevGraphMutationOperator : uint32_t {

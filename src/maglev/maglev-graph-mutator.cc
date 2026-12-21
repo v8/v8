@@ -189,7 +189,14 @@ int CountNonPhiUses(Graph* graph, NodeBase* target) {
 // from introducing invalid Unsafe* conversions or rewiring control/bounds/
 // loop-sensitive inputs; crashes from strict mode are stronger candidates for
 // valid-IR bugs.
-bool StrictMutationEnabled() { return v8_flags.strict_maglev_graph_mutation; }
+bool StrictMutationEnabled(bool config_strict) {
+  // The runtime intrinsic enables strict validation in its config. The flag
+  // remains supported for direct/legacy callers.
+  return config_strict || v8_flags.strict_maglev_graph_mutation;
+}
+
+constexpr int kMaxMutationAttempts = 16;
+constexpr int kMaxCandidateAttempts = 16;
 
 bool IsStrictRewireForbidden(Opcode opcode) {
   const char* name = OpcodeToString(opcode);
@@ -216,22 +223,22 @@ bool StrictSameOrNarrowerType(ValueNode* current, ValueNode* candidate,
 }
 
 bool StrictRewireSafe(Node* consumer, ValueNode* current, ValueNode* candidate,
-                      compiler::JSHeapBroker* broker) {
-  if (!StrictMutationEnabled()) return true;
+                      compiler::JSHeapBroker* broker, bool strict) {
+  if (!strict) return true;
   if (IsStrictRewireForbidden(consumer->opcode())) return false;
   if (IsStrictRewireForbidden(candidate->opcode())) return false;
   return StrictSameOrNarrowerType(current, candidate, broker);
 }
 
 bool StrictSwapSafe(ValueNode* a, ValueNode* b,
-                    compiler::JSHeapBroker* broker) {
-  if (!StrictMutationEnabled()) return true;
+                    compiler::JSHeapBroker* broker, bool strict) {
+  if (!strict) return true;
   return StrictSameOrNarrowerType(a, b, broker) &&
          StrictSameOrNarrowerType(b, a, broker);
 }
 
-bool StrictDuplicateSafe(ValueNode* value) {
-  if (!StrictMutationEnabled()) return true;
+bool StrictDuplicateSafe(ValueNode* value, bool strict) {
+  if (!strict) return true;
   return !IsStrictRewireForbidden(value->opcode());
 }
 
@@ -247,8 +254,8 @@ enum class ConversionKind {
 };
 
 bool StrictConversionSafe(const ConversionKind kind, ValueNode* producer,
-                          compiler::JSHeapBroker* broker) {
-  if (!StrictMutationEnabled()) return true;
+                          compiler::JSHeapBroker* broker, bool strict) {
+  if (!strict) return true;
   NodeType type = producer->GetStaticType(broker);
   Range range = producer->GetStaticRange();
   switch (kind) {
@@ -276,7 +283,7 @@ bool StrictConversionSafe(const ConversionKind kind, ValueNode* producer,
 }
 
 bool MutateInputRewire(Graph* graph, MutationRandom* rng,
-                       Opcode* applied_opcode) {
+                       Opcode* applied_opcode, bool strict) {
   GraphContents contents;
   CollectGraph(graph, &contents);
 
@@ -290,7 +297,7 @@ bool MutateInputRewire(Graph* graph, MutationRandom* rng,
   }
   if (candidates.empty()) return false;
 
-  for (int attempt = 0; attempt < 8; ++attempt) {
+  for (int attempt = 0; attempt < kMaxCandidateAttempts; ++attempt) {
     const NodeEntry& entry = rng->Pick(candidates);
     Node* node = entry.node;
     int slot = rng->Below(node->input_count());
@@ -308,7 +315,8 @@ bool MutateInputRewire(Graph* graph, MutationRandom* rng,
       if (!IsAvailableBefore(contents, value, entry.block, entry.index)) {
         continue;
       }
-      if (!StrictRewireSafe(node, current, value.value, graph->broker())) {
+      if (!StrictRewireSafe(node, current, value.value, graph->broker(),
+                            strict)) {
         continue;
       }
       replacements.push_back(value);
@@ -324,7 +332,7 @@ bool MutateInputRewire(Graph* graph, MutationRandom* rng,
 }
 
 bool MutateCommutativeSwap(Graph* graph, MutationRandom* rng,
-                           Opcode* applied_opcode) {
+                           Opcode* applied_opcode, bool strict) {
   GraphContents contents;
   CollectGraph(graph, &contents);
 
@@ -337,12 +345,12 @@ bool MutateCommutativeSwap(Graph* graph, MutationRandom* rng,
   }
   if (candidates.empty()) return false;
 
-  for (int attempt = 0; attempt < 8; ++attempt) {
+  for (int attempt = 0; attempt < kMaxCandidateAttempts; ++attempt) {
     Node* node = rng->Pick(candidates).node;
     ValueNode* a = node->input_node(0);
     ValueNode* b = node->input_node(1);
     if (a == nullptr || b == nullptr || a == b) continue;
-    if (!StrictSwapSafe(a, b, graph->broker())) continue;
+    if (!StrictSwapSafe(a, b, graph->broker(), strict)) continue;
     node->change_input(0, b);
     node->change_input(1, a);
     *applied_opcode = node->opcode();
@@ -352,7 +360,7 @@ bool MutateCommutativeSwap(Graph* graph, MutationRandom* rng,
 }
 
 bool MutateDuplicateAndRewire(Graph* graph, MutationRandom* rng,
-                              Opcode* applied_opcode) {
+                              Opcode* applied_opcode, bool strict) {
   GraphContents contents;
   CollectGraph(graph, &contents);
 
@@ -367,12 +375,12 @@ bool MutateDuplicateAndRewire(Graph* graph, MutationRandom* rng,
       continue;
     }
     if (!NodeCloner::CanClone(value)) continue;
-    if (!StrictDuplicateSafe(value)) continue;
+    if (!StrictDuplicateSafe(value, strict)) continue;
     candidates.push_back(entry);
   }
   if (candidates.empty()) return false;
 
-  for (int attempt = 0; attempt < 8; ++attempt) {
+  for (int attempt = 0; attempt < kMaxCandidateAttempts; ++attempt) {
     const NodeEntry& entry = rng->Pick(candidates);
     ValueNode* src = entry.node->Cast<ValueNode>();
     if (CountNonPhiUses(graph, src) == 0) continue;
@@ -487,7 +495,7 @@ struct SlotCandidate {
 };
 
 bool MutateInsertConversion(Graph* graph, MutationRandom* rng,
-                            Opcode* applied_opcode) {
+                            Opcode* applied_opcode, bool strict) {
   GraphContents contents;
   CollectGraph(graph, &contents);
 
@@ -512,7 +520,7 @@ bool MutateInsertConversion(Graph* graph, MutationRandom* rng,
   }
   if (slot_candidates.empty()) return false;
 
-  for (int attempt = 0; attempt < 8; ++attempt) {
+  for (int attempt = 0; attempt < kMaxCandidateAttempts; ++attempt) {
     const SlotCandidate& slot_candidate = rng->Pick(slot_candidates);
     const NodeEntry& consumer_entry = *slot_candidate.entry;
     Node* consumer = consumer_entry.node;
@@ -542,7 +550,7 @@ bool MutateInsertConversion(Graph* graph, MutationRandom* rng,
         continue;
       }
       if (!StrictConversionSafe(conversion->kind, value.value,
-                                graph->broker())) {
+                                graph->broker(), strict)) {
         continue;
       }
       producers.push_back(value);
@@ -571,16 +579,16 @@ bool MutateInsertConversion(Graph* graph, MutationRandom* rng,
 }
 
 bool ApplyOperator(Graph* graph, MaglevGraphMutationOperator op,
-                   MutationRandom* rng, Opcode* applied_opcode) {
+                   MutationRandom* rng, Opcode* applied_opcode, bool strict) {
   switch (op) {
     case MaglevGraphMutationOperator::kInputRewire:
-      return MutateInputRewire(graph, rng, applied_opcode);
+      return MutateInputRewire(graph, rng, applied_opcode, strict);
     case MaglevGraphMutationOperator::kCommutativeSwap:
-      return MutateCommutativeSwap(graph, rng, applied_opcode);
+      return MutateCommutativeSwap(graph, rng, applied_opcode, strict);
     case MaglevGraphMutationOperator::kDuplicateAndRewire:
-      return MutateDuplicateAndRewire(graph, rng, applied_opcode);
+      return MutateDuplicateAndRewire(graph, rng, applied_opcode, strict);
     case MaglevGraphMutationOperator::kInsertConversion:
-      return MutateInsertConversion(graph, rng, applied_opcode);
+      return MutateInsertConversion(graph, rng, applied_opcode, strict);
   }
   return false;
 }
@@ -620,13 +628,17 @@ void MaglevGraphMutator::Run() {
   if (mutation_count > 4) mutation_count = 4;
 
   MutationRandom rng(config_.seed);
+  const bool strict = StrictMutationEnabled(config_.strict);
 #if defined(V8_FUZZILLI) || defined(V8_REDLINE)
   std::set<uint32_t> mutation_coverage_hashes;
 #endif
 
   for (uint32_t i = 0; i < mutation_count; ++i) {
     bool applied = false;
-    for (int attempt = 0; attempt < 8 && !applied; ++attempt) {
+    // Invalid candidates are rejected before mutation; keep sampling other
+    // candidates/operators until a valid mutation is found or we give up.
+    for (int attempt = 0; attempt < kMaxMutationAttempts && !applied;
+         ++attempt) {
       std::vector<MaglevGraphMutationOperator> enabled_operators;
       for (MaglevGraphMutationOperator op : kOperators) {
         if (operator_mask & static_cast<uint32_t>(op)) {
@@ -637,7 +649,7 @@ void MaglevGraphMutator::Run() {
 
       MaglevGraphMutationOperator op = rng.Pick(enabled_operators);
       Opcode applied_opcode = Opcode::kDeadValue;
-      if (ApplyOperator(graph_, op, &rng, &applied_opcode)) {
+      if (ApplyOperator(graph_, op, &rng, &applied_opcode, strict)) {
         applied = true;
 #if defined(V8_FUZZILLI) || defined(V8_REDLINE)
         mutation_coverage_hashes.insert(

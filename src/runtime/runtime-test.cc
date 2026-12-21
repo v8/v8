@@ -653,6 +653,11 @@ RUNTIME_FUNCTION(Runtime_OptimizeMaglevOnNextCallWithGraphMutation) {
   config.operator_mask = static_cast<uint32_t>(operator_mask);
   if (mutation_count < 1) mutation_count = 1;
   config.mutation_count = static_cast<uint32_t>(mutation_count);
+  // Validate each candidate mutation before applying it and retry other
+  // candidates when a mutation would produce invalid IR. This keeps
+  // %OptimizeMaglevOnNextCallWithGraphMutation from feeding malformed graphs
+  // (which no JavaScript program could produce) into Maglev.
+  config.strict = true;
 
   MaybeHandle<Code> maybe_code =
       Maglev::Compile(isolate, function, BytecodeOffset::None(), config);
