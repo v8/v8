@@ -11618,7 +11618,11 @@ ReduceResult MaglevGraphBuilder::BuildCallKnownJSFunction(
   // reduction never fires, the node codegens as a normal JS builtin call (same
   // as the builtin branch of CallKnownJSFunction). Wasm wrappers don't have a
   // Builtin id so they never take this path.
-  if (shared.HasBuiltinId() && IsReducibleBuiltin(shared.builtin_id())) {
+  // Use a single load since an uncompiled eager inner function's SFI can
+  // concurrently transition from kCompileLazy (which is not reducible).
+  if (std::optional<Builtin> builtin = shared.TryGetBuiltinId();
+      builtin.has_value() && IsReducibleBuiltin(*builtin)) {
+    DCHECK_NE(*builtin, Builtin::kCompileLazy);
     size_t input_count = args.count() + CallKnownBuiltin::kFixedInputCount;
     return AddNewNode<CallKnownBuiltin>(
         input_count,
@@ -11630,8 +11634,8 @@ ReduceResult MaglevGraphBuilder::BuildCallKnownJSFunction(
           }
           return ReduceResult::Done();
         },
-        shared.builtin_id(), dispatch_handle, shared, tagged_function,
-        tagged_context, tagged_receiver, tagged_new_target, feedback_source);
+        *builtin, dispatch_handle, shared, tagged_function, tagged_context,
+        tagged_receiver, tagged_new_target, feedback_source);
   }
 
   return reducer().BuildCallKnownJSFunction(

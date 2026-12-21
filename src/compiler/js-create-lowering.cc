@@ -963,16 +963,16 @@ Reduction JSCreateLowering::ReduceJSCreateClosure(Node* node) {
   // This will likely first require GC support though.
   Node* feedback_cell_node = jsgraph()->ConstantNoHole(feedback_cell, broker());
   Node* dispatch_handle;
-  if (shared.HasBuiltinId()) {
+  // Skip kCompileLazy: an uncompiled eager inner function's SFI temporarily
+  // holds it and has no static builtin dispatch handle.
+  if (std::optional<Builtin> builtin = shared.TryGetBuiltinId();
+      builtin.has_value() && *builtin != Builtin::kCompileLazy) {
     // This uses a smi constant to store the static dispatch handle, since
     // currently we expect dispatch handles to be encoded as numbers in the
     // deopt metadata.
     // TODO(olivf): Dispatch handles should be supported in deopt metadata.
     dispatch_handle = jsgraph()->SmiConstant(
-        jsgraph()
-            ->isolate()
-            ->builtin_dispatch_handle(shared.builtin_id())
-            .value());
+        jsgraph()->isolate()->builtin_dispatch_handle(*builtin).value());
   } else {
     DCHECK(feedback_cell.object()->dispatch_handle() != kNullJSDispatchHandle);
     dispatch_handle = effect = graph()->NewNode(

@@ -2180,6 +2180,7 @@
   'compiler/regress-519664497': [SKIP],
   'maglev/regress-588321630': [SKIP],
   'maglev/regress-590928508': [SKIP],
+  'maglev/regress-598547288': [SKIP],
   'sandbox/regress/regress-575053489': [SKIP],
   'sandbox/regress/regress-585341230': [SKIP],
   'sandbox/regress/regress-594607650': [SKIP],

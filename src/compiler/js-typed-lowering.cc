@@ -2175,37 +2175,42 @@ Reduction JSTypedLowering::ReduceJSCall(Node* node) {
           node, common()->Call(Linkage::GetJSCallDescriptor(
                     graph()->zone(), false, JSParameterCount(formal_count),
                     expected_formal_parameter_count, flags)));
-    } else if (shared->HasBuiltinId() &&
-               Builtins::IsCpp(shared->builtin_id())) {
-      // Patch {node} to a direct CEntry call.
-      ReduceBuiltin(jsgraph(), node, shared->builtin_id(), arity, flags);
-    } else if (shared->HasBuiltinId()) {
-      Builtin builtin = shared->builtin_id();
-      DCHECK(Builtins::HasJSLinkage(builtin));
+    } else if (std::optional<Builtin> maybe_builtin = shared->TryGetBuiltinId();
+               maybe_builtin.has_value() &&
+               *maybe_builtin != Builtin::kCompileLazy) {
+      // Skip kCompileLazy above: an uncompiled eager inner function's SFI
+      // temporarily holds it and should go through the regular JS call path.
+      Builtin builtin = *maybe_builtin;
+      if (Builtins::IsCpp(builtin)) {
+        // Patch {node} to a direct CEntry call.
+        ReduceBuiltin(jsgraph(), node, builtin, arity, flags);
+      } else {
+        DCHECK(Builtins::HasJSLinkage(builtin));
 
-      // This SBXCHECK is a defense-in-depth measure to ensure that we always
-      // generate valid calls here (with matching signatures).
-      SBXCHECK_GE(JSParameterCount(arity),
-                  Builtins::GetFormalParameterCount(builtin));
+        // This SBXCHECK is a defense-in-depth measure to ensure that we always
+        // generate valid calls here (with matching signatures).
+        SBXCHECK_GE(JSParameterCount(arity),
+                    Builtins::GetFormalParameterCount(builtin));
 
-      // Patch {node} to a direct code object call.
-      Callable callable = Builtins::CallableFor(isolate(), builtin);
+        // Patch {node} to a direct code object call.
+        Callable callable = Builtins::CallableFor(isolate(), builtin);
 
-      const CallInterfaceDescriptor& descriptor = callable.descriptor();
-      auto call_descriptor = Linkage::GetStubCallDescriptor(
-          graph()->zone(), descriptor, 1 + arity, flags);
-      Node* stub_code = jsgraph()->HeapConstantNoHole(callable.code());
-      node->RemoveInput(n.FeedbackVectorIndex());
-      node->InsertInput(graph()->zone(), 0, stub_code);  // Code object.
-      node->InsertInput(graph()->zone(), 2, new_target);
-      node->InsertInput(graph()->zone(), 3,
-                        jsgraph()->ConstantNoHole(JSParameterCount(arity)));
+        const CallInterfaceDescriptor& descriptor = callable.descriptor();
+        auto call_descriptor = Linkage::GetStubCallDescriptor(
+            graph()->zone(), descriptor, 1 + arity, flags);
+        Node* stub_code = jsgraph()->HeapConstantNoHole(callable.code());
+        node->RemoveInput(n.FeedbackVectorIndex());
+        node->InsertInput(graph()->zone(), 0, stub_code);  // Code object.
+        node->InsertInput(graph()->zone(), 2, new_target);
+        node->InsertInput(graph()->zone(), 3,
+                          jsgraph()->ConstantNoHole(JSParameterCount(arity)));
 #ifdef V8_JS_LINKAGE_INCLUDES_DISPATCH_HANDLE
-      node->InsertInput(
-          graph()->zone(), 4,
-          jsgraph()->ConstantNoHole(kPlaceholderDispatchHandle.value()));
+        node->InsertInput(
+            graph()->zone(), 4,
+            jsgraph()->ConstantNoHole(kPlaceholderDispatchHandle.value()));
 #endif
-      NodeProperties::ChangeOp(node, common()->Call(call_descriptor));
+        NodeProperties::ChangeOp(node, common()->Call(call_descriptor));
+      }
     } else {
       // Patch {node} to a direct call.
       node->RemoveInput(n.FeedbackVectorIndex());

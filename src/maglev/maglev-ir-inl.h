@@ -119,15 +119,19 @@ CallKnownJSFunction::CallKnownJSFunction(
     bool can_inline_js_to_wasm_wrapper)
     : Base(CanInlineJSToWasmWrapperField::update(
           bitfield, can_inline_js_to_wasm_wrapper)),
-      builtin_id_(shared_function_info.HasBuiltinId()
-                      ? shared_function_info.builtin_id()
-                      : Builtin::kNoBuiltinId),
+      builtin_id_(shared_function_info.TryGetBuiltinId().value_or(
+          Builtin::kNoBuiltinId)),
       dispatch_handle_(dispatch_handle),
       shared_function_info_(shared_function_info),
       expected_parameter_count_(
           Isolate::Current()->js_dispatch_table().GetParameterCount(
               dispatch_handle)),
       feedback_source_(feedback_source) {
+  // An uncompiled eager inner function's SFI temporarily holds kCompileLazy;
+  // call it through its dispatch handle instead of as a JS builtin.
+  if (builtin_id_ == Builtin::kCompileLazy) {
+    builtin_id_ = Builtin::kNoBuiltinId;
+  }
   set_input(kTargetIndex, closure);
   set_input(kContextIndex, context);
   set_input(kReceiverIndex, receiver);

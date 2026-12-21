@@ -686,6 +686,9 @@ V8_OBJECT class SharedFunctionInfo : public HeapObject {
 #endif  // V8_ENABLE_WEBASSEMBLY
 
   // builtin corresponds to the auto-generated Builtin enum.
+  // Reads untrusted_function_data in a single acquire load, so it is safe to
+  // call concurrently with SetTrustedData.
+  inline std::optional<Builtin> TryGetBuiltinId() const;
   inline bool HasBuiltinId() const;
   DECL_PRIMITIVE_ACCESSORS(builtin_id, Builtin)
 

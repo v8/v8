@@ -1196,19 +1196,25 @@ DEF_GETTER(SharedFunctionInfo, wasm_resume_data, Tagged<WasmResumeData>) {
 
 #endif  // V8_ENABLE_WEBASSEMBLY
 
-bool SharedFunctionInfo::HasBuiltinId() const {
+std::optional<Builtin> SharedFunctionInfo::TryGetBuiltinId() const {
   Tagged<Object> data = GetUntrustedData();
-  return IsSmi(data) && Builtins::IsBuiltinId(Smi::ToInt(data));
+  if (!IsSmi(data)) return std::nullopt;
+  int id = Smi::ToInt(data);
+  if (!Builtins::IsBuiltinId(id)) return std::nullopt;
+  return Builtins::FromInt(id);
+}
+
+bool SharedFunctionInfo::HasBuiltinId() const {
+  return TryGetBuiltinId().has_value();
 }
 
 Builtin SharedFunctionInfo::builtin_id() const {
-  DCHECK(HasBuiltinId());
-  int id = Smi::ToInt(GetUntrustedData());
+  std::optional<Builtin> id = TryGetBuiltinId();
   // The builtin id is read from the heap and so must be assumed to be
   // untrusted in the sandbox attacker model. As it is considered trusted by
   // e.g. `GetCode` (when fetching the code for this SFI), we validate it here.
-  SBXCHECK(Builtins::IsBuiltinId(id));
-  return Builtins::FromInt(id);
+  SBXCHECK(id.has_value());
+  return *id;
 }
 
 void SharedFunctionInfo::set_builtin_id(Builtin builtin) {

@@ -2158,6 +2158,7 @@ ScopeInfoRef ScopeInfoRef::OuterScopeInfo(JSHeapBroker* broker) const {
   return MakeRefAssumeMemoryFence(broker, object()->OuterScopeInfo());
 }
 
+HEAP_ACCESSOR_C(SharedFunctionInfo, std::optional<Builtin>, TryGetBuiltinId)
 HEAP_ACCESSOR_C(SharedFunctionInfo, Builtin, builtin_id)
 
 BytecodeArrayRef SharedFunctionInfoRef::GetBytecodeArray(

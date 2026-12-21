@@ -5389,10 +5389,9 @@ Reduction JSCallReducer::ReduceJSCall(Node* node,
     return Changed(node);
   }
 
-  // Check for known builtin functions.
-
-  Builtin builtin =
-      shared.HasBuiltinId() ? shared.builtin_id() : Builtin::kNoBuiltinId;
+  // Check for known builtin functions. Use a single load since an uncompiled
+  // eager inner function's SFI can concurrently transition from kCompileLazy.
+  Builtin builtin = shared.TryGetBuiltinId().value_or(Builtin::kNoBuiltinId);
   switch (builtin) {
     case Builtin::kArrayConstructor:
       return ReduceArrayConstructor(node);

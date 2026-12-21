@@ -1324,6 +1324,11 @@ class V8_EXPORT_PRIVATE SharedFunctionInfoRef : public HeapObjectRef {
 
   IndirectHandle<SharedFunctionInfo> object() const;
 
+  // Reads the builtin ID in a single acquire load. Callers reachable from
+  // CreateClosure must account for Builtin::kCompileLazy, which an uncompiled
+  // eager inner function's SFI temporarily holds until its BytecodeArray or
+  // UncompiledData is installed.
+  std::optional<Builtin> TryGetBuiltinId() const;
   Builtin builtin_id() const;
   int context_header_size() const;
   int context_parameters_start() const;
