@@ -4341,31 +4341,11 @@ class TurboshaftGraphBuildingInterface
     // InstructionSelector::VisitCall replaces the placeholder 0 with a
     // relocatable WASM_EFFECT_HANDLER_SLICE constant when {asm_handlers} is
     // non-empty.
-#if V8_TARGET_ARCH_X64
-    // Keep resume as a regular CallOp targeting Builtin::kWasmFXResume so all
-    // Turboshaft passes and InstructionSelector::VisitCall treat it uniformly;
-    // code-generator-x64.cc intercepts this stub target and emits the stack
-    // switch inline.
-    V<WordPtr> callee =
-        __ RelocatableWasmBuiltinCallTarget(Builtin::kWasmFXResume);
-    const TSCallDescriptor* ts_descriptor = TSCallDescriptor::Create(
-        compiler::GetInlineWasmFXResumeCallDescriptor(
-            __ output_graph().graph_zone()),
-        compiler::CanThrow{true}, compiler::LazyDeoptOnThrow{false},
-        __ output_graph().graph_zone());
-    OpIndex call_args[] = {stack, arg_buffer, __ IntPtrConstant(0)};
-    V<WordPtr> result_buffer =
-        V<WordPtr>::Cast(CallAndMaybeCatchException<HandleEffects::kYes>(
-            decoder, callee, base::VectorOf(call_args), ts_descriptor,
-            CheckForException::kCatchInThisFrame,
-            BuiltinCallDescriptor::WasmFXResume::kEffects));
-#else
     V<WordPtr> result_buffer =
         CallBuiltinThroughJumptable<BuiltinCallDescriptor::WasmFXResume,
                                     HandleEffects::kYes>(
             decoder, {stack, arg_buffer, __ IntPtrConstant(0)},
             CheckForException::kCatchInThisFrame);
-#endif
     asm_.clear_effect_handlers();
     // Keep the continuation object alive to ensure that the external stack
     // pointer is not freed prematurely.

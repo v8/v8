@@ -4046,10 +4046,9 @@ void ReturnFromStackSwitchingBuiltin(MacroAssembler* masm, Builtin builtin,
 
 // The sp saved in a stack's jump buffer is 16-byte aligned: SwitchStacks and
 // WasmFXSwitch record rsp right after PrepareCallCFunction aligned it, and
-// inlined WasmFXResume / frameless WasmFXSuspend record the Wasm frame's rsp
-// (which is guaranteed 16-byte aligned when V8_X64_16BYTE_STACK_ALIGNMENT is
-// enabled). Code that pads pushes after LoadJumpBuffer(..., false) relies on
-// this.
+// frameless WasmFXResume / WasmFXSuspend record the Wasm frame's rsp (which is
+// guaranteed 16-byte aligned when V8_X64_16BYTE_STACK_ALIGNMENT is enabled).
+// Code that pads pushes after LoadJumpBuffer(..., false) relies on this.
 void AssertJumpBufferSpAligned(MacroAssembler* masm) {
   if constexpr (V8_X64_16BYTE_STACK_ALIGNMENT_BOOL) {
     if (v8_flags.debug_code) __ CheckStackAlignment();
@@ -4772,7 +4771,69 @@ void Builtins::Generate_WasmReject(MacroAssembler* masm) {
 }
 
 void Builtins::Generate_WasmFXResume(MacroAssembler* masm) {
-  // On x64, WasmFX resume is inlined in CodeGenerator (kArchCallWasmFunction).
+  // Frameless stub jumped to directly from a StackFrame::WASM frame (see
+  // CodeGenerator::AssembleFramelessWasmFXCall). rbp/rsp belong to the
+  // caller's WASM frame (no return address pushed; rsp is 16-byte aligned).
+  if constexpr (V8_X64_16BYTE_STACK_ALIGNMENT_BOOL) {
+    if (v8_flags.debug_code) __ CheckStackAlignment();
+  }
+  static_assert(WasmFXResumeDescriptor::GetStackParameterCount() == 0);
+  Register target_stack = WasmFXResumeDescriptor::GetRegisterParameter(0);
+  Register arg_buffer = WasmFXResumeDescriptor::GetRegisterParameter(1);
+  Register effect_handlers = WasmFXResumeDescriptor::GetRegisterParameter(2);
+  Register return_pc = WasmFXResumeDescriptor::ReturnPCRegister();
+  DCHECK_EQ(target_stack, rbx);
+  DCHECK_EQ(arg_buffer, r15);
+  DCHECK_EQ(effect_handlers, r9);
+#ifdef V8_TARGET_OS_WIN
+  DCHECK_EQ(return_pc, r11);
+  static_assert(!AreAliased(rbx, r15, r11, kCArgRegs[0], kCArgRegs[1],
+                            kCArgRegs[2], kCArgRegs[3], kScratchRegister,
+                            kReturnRegister0, rsp, rbp));
+#else
+  DCHECK_EQ(return_pc, kCArgRegs[4]);
+  static_assert(kCArgRegs[4] == r8 && kCArgRegs[5] == r9);
+  static_assert(!AreAliased(rbx, r15, kCArgRegs[0], kCArgRegs[1], kCArgRegs[2],
+                            kCArgRegs[3], kCArgRegs[4], kCArgRegs[5],
+                            kScratchRegister, kReturnRegister0, rsp, rbp));
+#endif
+
+  {
+    FrameScope scope(masm, StackFrame::MANUAL);
+    // Save the Wasm frame's rsp before PrepareCallCFunction adjusts it, so
+    // resume_wasmfx_stack records the exact Wasm frame SP in from->jmpbuf().
+    __ movq(kCArgRegs[2], rsp);
+    __ PrepareCallCFunction(6);
+    __ Move(kCArgRegs[0], ExternalReference::isolate_address());
+    __ movq(kCArgRegs[1], target_stack);
+    // kCArgRegs[2] already holds the original rsp.
+#ifdef V8_TARGET_OS_WIN
+    // r9 == kCArgRegs[3] on Win64, so store effect_handlers before loading rbp
+    // into kCArgRegs[3].
+    static_assert(kCArgRegs[3] == r9);
+    __ movq(MemOperand(rsp, 5 * kSystemPointerSize), effect_handlers);
+    __ movq(kCArgRegs[3], rbp);
+    __ movq(MemOperand(rsp, 4 * kSystemPointerSize), return_pc);
+#else
+    __ movq(kCArgRegs[3], rbp);
+    // return_pc is already in r8 == kCArgRegs[4] and effect_handlers is
+    // already in r9 == kCArgRegs[5].
+    USE(return_pc);
+    USE(effect_handlers);
+#endif
+    // resume_wasmfx_stack has DisallowGarbageCollection and cannot throw, so
+    // skip writing kFastCCallCaller{PC,FP}.
+    __ CallCFunction(ExternalReference::wasm_resume_wasmfx_stack(), 6,
+                     SetIsolateDataSlots::kNo);
+  }
+
+  // Forward target_stack (already in
+  // WasmFXResumeDescriptor::GetRegisterParameter(0)) and arg_buffer (in
+  // kReturnRegister0) to WasmStackEntryWrapper / WasmFXSuspend / WasmFXSwitch.
+  __ movq(kReturnRegister0, arg_buffer);
+
+  // Switch stack and jump to the target PC.
+  LoadJumpBuffer(masm, target_stack, true);
   __ Trap();
 }
 
@@ -4935,7 +4996,7 @@ void Builtins::Generate_WasmFXResumeThrowRef(MacroAssembler* masm) {
 
 void Builtins::Generate_WasmFXSuspend(MacroAssembler* masm) {
   // Frameless stub jumped to directly from a StackFrame::WASM frame (see
-  // CodeGenerator::AssembleFramelessWasmFXSuspend). rbp/rsp belong to the
+  // CodeGenerator::AssembleFramelessWasmFXCall). rbp/rsp belong to the
   // caller's WASM frame (no return address pushed; rsp is 16-byte aligned).
   if constexpr (V8_X64_16BYTE_STACK_ALIGNMENT_BOOL) {
     if (v8_flags.debug_code) __ CheckStackAlignment();
@@ -5062,7 +5123,7 @@ void Builtins::Generate_WasmFXSwitch(MacroAssembler* masm) {
   Register target_stack = WasmFXResumeDescriptor::GetRegisterParameter(0);
   __ Move(target_stack, kReturnRegister0);
 
-  Register arg_buffer = WasmFXResumeDescriptor::GetRegisterParameter(1);
+  Register arg_buffer = kReturnRegister0;
   __ Pop(arg_buffer);        // Retrieve pushed arg buffer.
   __ Pop(kScratchRegister);  // Discard saved context.
 
@@ -5071,7 +5132,7 @@ void Builtins::Generate_WasmFXSwitch(MacroAssembler* masm) {
   __ Trap();
   __ bind(&resume);
   __ endbr64();
-  __ Move(kReturnRegister0, WasmFXResumeDescriptor::GetRegisterParameter(1));
+  // arg_buffer is already in kReturnRegister0.
   __ LeaveFrame(StackFrame::WASM_STACK_EXIT);
   ReturnFromStackSwitchingBuiltin(
       masm, Builtin::kWasmFXSwitch,

@@ -1096,6 +1096,8 @@ void resume_jspi_stack(Isolate* isolate, wasm::StackMemory* to, Address sp,
   ResumeStack(isolate, from, to, sp, fp, pc);
 }
 
+// Note: x64 frameless WasmFXResume calls this with SetIsolateDataSlots::kNo, so
+// this function must not GC, throw, or iterate frames.
 void resume_wasmfx_stack(Isolate* isolate, wasm::StackMemory* to, Address sp,
                          Address fp, Address pc,
                          const wasm::EffectHandlerEntry* effect_handlers) {
@@ -1242,7 +1244,7 @@ FindWasmFXHandlerStackSlow(wasm::StackMemory* from, Address fp,
       }
     } else {
       // By Invariant 1 (docs/wasm/stack-switching.md), effect_handlers_ is
-      // non-null only while the top frame is WASM (x64 inlined resume) or
+      // non-null only while the top frame is WASM (x64 frameless resume) or
       // WASM_STACK_EXIT (out-of-line resume*), never WASM_JSPI.
       intptr_t top_marker = base::Memory<intptr_t>(
           top_fp + CommonFrameConstants::kContextOrFrameTypeOffset);
@@ -1356,7 +1358,7 @@ V8_INLINE bool TryFindWasmFXHandlerStackFast(wasm::StackMemory* from,
   DCHECK_EQ(to->jmpbuf()->state, wasm::JumpBuffer::Inactive);
   Address top_fp = to->jmpbuf()->fp;
 #if V8_TARGET_ARCH_X64
-  // On x64, WasmFXResume is inlined directly into its WASM frame; rare
+  // On x64, frameless WasmFXResume keeps its WASM frame directly on top; rare
   // out-of-line resume_throw* frames (WASM_STACK_EXIT) fall back to slow path.
   constexpr bool kDirectWasmFrame = true;
   intptr_t top_marker = base::Memory<intptr_t>(
@@ -1519,8 +1521,8 @@ Address switch_wasmfx_stack(Isolate* isolate, Address sp, Address fp,
   from->set_arg_buffer(arg_buffer);
   from->set_current_continuation(cont);
   from->set_signature_id(CanonicalTypeIndex{sig_index});
-  // {parent}'s top frame (WASM for inlined resume, or WASM_STACK_EXIT) stays in
-  // place and now delimits {target_stack}, so {parent->effect_handlers()} is
+  // {parent}'s top frame (WASM for frameless resume, or WASM_STACK_EXIT) stays
+  // in place and now delimits {target_stack}, so {parent->effect_handlers()} is
   // intentionally preserved.
   wasm::SwitchStacksForWasmFXSwitch(isolate, from, parent, result.handler_child,
                                     target_stack, sp, fp, pc);

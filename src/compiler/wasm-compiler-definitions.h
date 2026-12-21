@@ -133,10 +133,6 @@ extern template EXPORT_TEMPLATE_DECLARE(V8_EXPORT_PRIVATE)
                                           const Signature<wasm::ValueType>*,
                                           WasmCallKind, bool);
 
-#if V8_TARGET_ARCH_X64
-CallDescriptor* GetInlineWasmFXResumeCallDescriptor(Zone* zone);
-#endif  // V8_TARGET_ARCH_X64
-
 template <typename T>
 LocationSignature* BuildLocations(Zone* zone, const Signature<T>* sig,
                                   bool extra_callable_param,

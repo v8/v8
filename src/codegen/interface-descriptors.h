@@ -941,6 +941,11 @@ class WasmFXResumeDescriptor final
 
   static constexpr int kMaxRegisterParams = 3;
   static constexpr inline auto registers();
+#if V8_TARGET_ARCH_X64
+  // Frameless x64 WasmFXResume receives the caller's return label in a register
+  // disjoint from all parameter registers (SysV kCArgRegs[4], or r11 on Win64).
+  static constexpr inline Register ReturnPCRegister();
+#endif  // V8_TARGET_ARCH_X64
 };
 
 class WasmFXResumeThrowDescriptor final

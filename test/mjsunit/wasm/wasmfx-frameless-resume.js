@@ -7,7 +7,7 @@
 d8.file.execute('test/mjsunit/wasm/wasm-module-builder.js');
 
 // Test 1: A GC object live ONLY in an effect handler (not on the normal return
-// path) must be kept in the safepoint map at an inlined resume site. Returning
+// path) must be kept in the safepoint map at a frameless resume site. Returning
 // the struct reference itself prevents WasmLoadElimination from replacing the
 // read with the untagged i32 input.
 (function TestLiveRefOnlyInEffectHandler() {
@@ -176,7 +176,7 @@ d8.file.execute('test/mjsunit/wasm/wasm-module-builder.js');
 })();
 
 // Test 4: Both WasmLoadElimination (mutable GC struct field) and
-// LateLoadElimination (mutable Wasm global) must invalidate across inlined
+// LateLoadElimination (mutable Wasm global) must invalidate across frameless
 // resume on both normal-return and effect-handler paths. The continuation is
 // allocated before the pre-loads so no CallOp (such as cont.new) runs between
 // the pre-loads and kExprResume.

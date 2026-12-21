@@ -3998,7 +3998,7 @@ void Builtins::Generate_WasmFXSwitch(MacroAssembler* masm) {
 
 void Builtins::Generate_WasmFXReturn(MacroAssembler* masm) {
   Register arg_buffer = WasmFXReturnDescriptor::GetRegisterParameter(0);
-  Register active_stack = r2;
+  Register active_stack = r3;
   DCHECK_NE(arg_buffer, active_stack);
   __ LoadRootRelative(active_stack, IsolateData::active_stack_offset());
   Register parent = r4;

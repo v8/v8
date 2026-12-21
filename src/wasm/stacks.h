@@ -316,14 +316,14 @@ class V8_EXPORT_PRIVATE StackMemory
   // suspend lookups.
   //
   // Only non-null while this stack is {Inactive} with either a WASM frame
-  // directly on top (x64 inlined resume) or a WASM_STACK_EXIT frame on top
+  // directly on top (x64 frameless resume) or a WASM_STACK_EXIT frame on top
   // (out-of-line resume / resume_throw / resume_throw_ref): set in
   // {wasm::resume_wasmfx_stack} from the slice argument passed by the resume
   // site, and cleared on every {Inactive -> Active} transition in
   // {wasm::SwitchStacks} (return, suspend-to, cross-stack exception unwind) as
   // well as in {StackMemory::Reset()}. {switch} keeps it on purpose, since the
   // prompt's top frame stays in place.
-  // Because the slice belongs to that WASM frame (top frame on x64 inlined
+  // Because the slice belongs to that WASM frame (top frame on x64 frameless
   // resume, or immediate caller of WASM_STACK_EXIT):
   //  - the handler PC is "return PC of that frame + handler_delta";
   //  - that frame keeps the owning WasmCode alive via

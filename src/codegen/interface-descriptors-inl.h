@@ -879,9 +879,29 @@ constexpr auto WasmToJSWrapperDescriptor::return_double_registers() {
 
 #if V8_ENABLE_WEBASSEMBLY
 constexpr auto WasmFXResumeDescriptor::registers() {
+#if V8_TARGET_ARCH_X64
+  // On x64, WasmFXResume is a frameless stub jumped to directly from the Wasm
+  // frame (with return_label in ReturnPCRegister(): r8 on SysV, r11 on Win64):
+  // - target_stack: rbx (C-callee-saved on both SysV and Win64).
+  // - arg_buffer: r15 (C-callee-saved on both SysV and Win64, avoids r12 SIB
+  //   byte on argument stores).
+  // - effect_handlers: r9 (matches SysV kCArgRegs[5]; spilled to the stack
+  //   before kCArgRegs[3] is overwritten on Win64).
+  return RegisterArray(rbx, r15, r9);
+#else
   return RegisterArray(wasm::kGpParamRegisters[0], wasm::kGpParamRegisters[1],
                        wasm::kGpParamRegisters[2]);
+#endif
 }
+#if V8_TARGET_ARCH_X64
+constexpr Register WasmFXResumeDescriptor::ReturnPCRegister() {
+#ifdef V8_TARGET_OS_WIN
+  return r11;
+#else
+  return r8;
+#endif
+}
+#endif  // V8_TARGET_ARCH_X64
 constexpr auto WasmFXResumeThrowDescriptor::registers() {
 #if defined(V8_TARGET_ARCH_IA32)
   return RegisterArray(wasm::kGpParamRegisters[0], wasm::kGpParamRegisters[1],
@@ -950,7 +970,9 @@ constexpr auto WasmFXSwitchDescriptor::registers() {
 #endif
 }
 constexpr auto WasmFXReturnDescriptor::registers() {
-  return RegisterArray(wasm::kGpParamRegisters[0]);
+  // WasmFXReturn jumps directly to the resumer's return PC, where frameless
+  // WasmFXResume expects the result buffer in kReturnRegister0.
+  return RegisterArray(kReturnRegister0);
 }
 #endif
 
