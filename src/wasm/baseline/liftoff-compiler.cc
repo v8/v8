@@ -3873,8 +3873,10 @@ class LiftoffCompiler {
 #endif
     VarState local_slot = __ cache_state()->stack_state[imm.index];
     // Copying an existing local preserves its kind, so {has_ref_values_} was
-    // already updated when the local was initialized.
-    int offset = __ NextSpillOffset(local_slot.kind());
+    // already updated when the local was initialized. Because {imm.index} is
+    // valid, {stack_state} is guaranteed to be non-empty.
+    int offset = LiftoffAssembler::NextSpillOffset(
+        local_slot.kind(), __ cache_state()->stack_state.back().offset());
     if (V8_LIKELY(local_slot.is_reg())) {
       __ cache_state()->inc_used(local_slot.reg());
     } else if (local_slot.is_stack()) {

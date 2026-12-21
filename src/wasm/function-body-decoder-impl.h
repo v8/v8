@@ -1862,6 +1862,11 @@ class FastZoneVector {
     Grow(slots_needed, zone);
   }
 
+  V8_INLINE void EnsureOneMoreSlot(Zone* zone) {
+    DCHECK_LE(end_, capacity_end_);
+    if (V8_UNLIKELY(end_ == capacity_end_)) Grow(1, zone);
+  }
+
  private:
   V8_NOINLINE V8_PRESERVE_MOST void Grow(int slots_needed, Zone* zone) {
     size_t new_capacity =
@@ -3367,7 +3372,7 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
       DCHECK(control_.empty());
       constexpr uint32_t kStackDepth = 0;
       constexpr uint32_t kInitStackDepth = 0;
-      control_.EnsureMoreCapacity(1, this->zone_);
+      control_.EnsureOneMoreSlot(this->zone_);
       control_.emplace_back(this->zone_, kControlBlock, kStackDepth,
                             kInitStackDepth, this->pc_, kReachable);
       Control* c = &control_.back();
@@ -3464,11 +3469,11 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
   int32_t current_catch_ = -1;
 
   V8_INLINE void DecodeInstruction() {
-    // Most operations only grow the stack by at least one element (unary
+    // Most operations only grow the stack by at most one element (unary
     // and binary operations, local.get, constants, ...). Thus check that
     // there is enough space for those operations centrally, and avoid any
     // bounds checks in those operations.
-    stack_.EnsureMoreCapacity(1, this->zone_);
+    stack_.EnsureOneMoreSlot(this->zone_);
     uint8_t first_byte = *this->pc_;
     WasmOpcode opcode = static_cast<WasmOpcode>(first_byte);
     int len;
@@ -3910,7 +3915,7 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
         push_count += sig->parameter_count();
       }
       if (catch_case.kind == kCatchRef || catch_case.kind == kCatchAllRef) {
-        stack_.EnsureMoreCapacity(1, this->zone_);
+        stack_.EnsureOneMoreSlot(this->zone_);
         Push(ValueType::Ref(kWasmExnRef));
         push_count += 1;
       }
@@ -4157,7 +4162,7 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
             push_count = sig->parameter_count();
           }
           if (catch_case.kind == kCatchRef || catch_case.kind == kCatchAllRef) {
-            stack_.EnsureMoreCapacity(1, this->zone_);
+            stack_.EnsureOneMoreSlot(this->zone_);
             Push(ValueType::Ref(kWasmExnRef));
             push_count += 1;
           }
@@ -4350,7 +4355,7 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
     return 1;
   }
 
-  DECODE(I32Const) {
+  V8_INLINE DECODE(I32Const) {
     ImmI32Immediate imm(this, this->pc_ + 1, validate);
     Value* value = Push(kWasmI32);
     CALL_INTERFACE_IF_OK_AND_REACHABLE(I32Const, value, imm.value);
@@ -5488,7 +5493,7 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
 
     uint32_t init_stack_depth = this->locals_initialization_stack_depth();
     Reachability reachability = control_.back().innerReachability();
-    control_.EnsureMoreCapacity(1, this->zone_);
+    control_.EnsureOneMoreSlot(this->zone_);
     control_.emplace_back(this->zone_, kind, inner_stack_depth,
                           init_stack_depth, this->pc_, reachability);
     Control* new_block = &control_.back();
@@ -8058,9 +8063,9 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
 
   V8_INLINE Value* Push(Value value) {
     DCHECK_IMPLIES(this->ok(), value.type != kWasmVoid);
-    // {stack_.EnsureMoreCapacity} should have been called before, either in the
-    // central decoding loop, or individually if more than one element is
-    // pushed.
+    // Capacity should have been reserved before, either via
+    // {stack_.EnsureOneMoreSlot} in the central decoding loop, or via
+    // {stack_.EnsureMoreCapacity} if more than one element is pushed.
     stack_.push(value);
     return &stack_.back();
   }
@@ -8073,7 +8078,7 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
     DCHECK(merge == &c->start_merge || merge == &c->end_merge);
     stack_.shrink_to(c->stack_depth);
     if (merge->arity == 1) {
-      // {stack_.EnsureMoreCapacity} should have been called before in the
+      // {stack_.EnsureOneMoreSlot} should have been called before in the
       // central decoding loop.
       Push(merge->vals.first);
     } else {
