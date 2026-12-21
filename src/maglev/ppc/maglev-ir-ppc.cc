@@ -220,12 +220,9 @@ void CheckedIntPtrToInt32::SetValueLocationConstraints() {
 void CheckedIntPtrToInt32::GenerateCode(MaglevAssembler* masm,
                                         const ProcessingState& state) {
   Register input_reg = ToRegister(ValueInput());
-  Label* deopt = __ GetDeoptLabel(this, DeoptimizeReason::kNotInt32);
-
-  __ CmpS64(input_reg, Operand(std::numeric_limits<int32_t>::max()));
-  __ bgt(deopt);
-  __ CmpS64(input_reg, Operand(std::numeric_limits<int32_t>::min()));
-  __ blt(deopt);
+  // The input fits in an Int32 if it equals its sign-extended low word.
+  __ TestIfInt32(input_reg);
+  __ EmitEagerDeoptIf(ne, DeoptimizeReason::kNotInt32, this);
 }
 
 void CheckFloat64SameValue::SetValueLocationConstraints() {
