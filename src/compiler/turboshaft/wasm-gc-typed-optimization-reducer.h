@@ -13,6 +13,7 @@
 
 #include "src/compiler/turboshaft/assembler.h"
 #include "src/compiler/turboshaft/operations.h"
+#include "src/compiler/turboshaft/opmasks.h"
 #include "src/compiler/turboshaft/phase.h"
 #include "src/compiler/turboshaft/snapshot-table-opindex.h"
 #include "src/compiler/wasm-graph-assembler.h"
@@ -697,7 +698,98 @@ class WasmGCTypedOptimizationReducer : public Next {
     goto no_change;
   }
 
+  V<Word> REDUCE(WordBinop)(V<Word> left, V<Word> right, WordBinopOp::Kind kind,
+                            WordRepresentation rep) {
+    LABEL_BLOCK(no_change) {
+      return Next::ReduceWordBinop(left, right, kind, rep);
+    }
+    if (ShouldSkipOptimizationStep()) goto no_change;
+
+    // Fold signed range-check bitops against ArrayLengthOp (always < 2^30,
+    // hence non-negative) into canonical unsigned comparisons before
+    // WasmLoweringReducer lowers ArrayLengthOp to an untyped Int32 load:
+    //   (idx <s 0)   | (len <=s idx)  => !(idx <u  len)
+    //   (idx <=s -1) | (len <s  idx)  => !(idx <=u len)
+    //   (0 <=s idx)  & (idx <s  len)  =>   idx <u  len
+    //   (-1 <s idx)  & (idx <=s len)  =>   idx <=u len
+    // (and commuted operands).
+    if (rep == WordRepresentation::Word32() &&
+        (kind == WordBinopOp::Kind::kBitwiseOr ||
+         kind == WordBinopOp::Kind::kBitwiseAnd)) {
+      if (OptionalV<Word32> folded = TryFoldSignedRangeCheckBitop(
+              V<Word32>::Cast(left), V<Word32>::Cast(right), kind);
+          folded.has_value()) {
+        return folded.value();
+      }
+    }
+    goto no_change;
+  }
+
  private:
+  OptionalV<Word32> TryFoldSignedRangeCheckBitop(V<Word32> left,
+                                                 V<Word32> right,
+                                                 WordBinopOp::Kind kind) {
+    const ComparisonOp* lhs_cmp =
+        __ matcher().template TryCast<Opmask::kWord32Comparison>(left);
+    const ComparisonOp* rhs_cmp =
+        __ matcher().template TryCast<Opmask::kWord32Comparison>(right);
+    if (lhs_cmp == nullptr || rhs_cmp == nullptr) return {};
+    using CmpKind = ComparisonOp::Kind;
+    const bool is_or = kind == WordBinopOp::Kind::kBitwiseOr;
+    auto try_fold = [&](const ComparisonOp* zero_cmp,
+                        const ComparisonOp* len_cmp) -> OptionalV<Word32> {
+      // OR:  (idx <s 0 | idx <=s -1) | (len <=s idx | len <s idx)
+      // AND: (0 <=s idx | -1 <s idx) & (idx <s len  | idx <=s len)
+      V<Word32> zero_side =
+          is_or ? zero_cmp->right<Word32>() : zero_cmp->left<Word32>();
+      V<Word32> idx =
+          is_or ? zero_cmp->left<Word32>() : zero_cmp->right<Word32>();
+      int32_t bound = 0;
+      if (!__ matcher().MatchIntegralWord32Constant(zero_side, &bound)) {
+        return {};
+      }
+      const bool valid_zero_cmp =
+          (zero_cmp->kind == CmpKind::kSignedLessThan &&
+           bound == (is_or ? 0 : -1)) ||
+          (zero_cmp->kind == CmpKind::kSignedLessThanOrEqual &&
+           bound == (is_or ? -1 : 0));
+      if (!valid_zero_cmp) return {};
+
+      V<Word32> len_idx =
+          is_or ? len_cmp->right<Word32>() : len_cmp->left<Word32>();
+      V<Word32> len =
+          is_or ? len_cmp->left<Word32>() : len_cmp->right<Word32>();
+      if (len_idx != idx) return {};
+      if (len_cmp->kind != CmpKind::kSignedLessThan &&
+          len_cmp->kind != CmpKind::kSignedLessThanOrEqual) {
+        return {};
+      }
+      // Folding signed range checks into a single unsigned comparison requires
+      // `len >= 0` (otherwise negative `len` makes `idx <u len` true for
+      // non-negative `idx` that should fail `idx <s len`). WasmArray lengths
+      // are guaranteed non-negative (< 2^30), and we must match ArrayLengthOp
+      // here before WasmLoweringReducer lowers it to an untyped Int32 load.
+      static_assert(WasmArray::MaxLength(kUInt8Size) < (1 << 30));
+      if (!__ matcher().template Is<ArrayLengthOp>(len)) return {};
+      const bool is_ult =
+          len_cmp->kind ==
+          (is_or ? CmpKind::kSignedLessThanOrEqual : CmpKind::kSignedLessThan);
+      // Keep canonical `idx <u len` polarity (negated with `Word32Equal` for
+      // OR-forms rather than flipping to `len <=u idx`) so downstream
+      // ValueNumberingReducer + BranchEliminationReducer can eliminate
+      // follow-up Wasm array bounds checks (`idx <u len`). This costs no extra
+      // instruction: MachineOptimizationReducer folds `Word32Equal(cmp, 0)` on
+      // branches/traps and VisitWordCompareZero fuses it when materialized.
+      V<Word32> cmp = is_ult ? __ Uint32LessThan(idx, len)
+                             : __ Uint32LessThanOrEqual(idx, len);
+      return is_or ? __ Word32Equal(cmp, 0) : cmp;
+    };
+    if (OptionalV<Word32> res = try_fold(lhs_cmp, rhs_cmp); res.has_value()) {
+      return res;
+    }
+    return try_fold(rhs_cmp, lhs_cmp);
+  }
+
   Graph& graph_ = __ modifiable_input_graph();
   const wasm::WasmModule* module_ = __ data()->wasm_module();
   WasmGCTypeAnalyzer analyzer_{__ data(), graph_, __ phase_zone(),

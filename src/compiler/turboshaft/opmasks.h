@@ -271,6 +271,9 @@ using kWord64Equal = ComparisonMask::For<ComparisonOp::Kind::kEqual,
                                          WordRepresentation::Word64()>;
 using ComparisonKindMask = MaskBuilder<ComparisonOp, FIELD(ComparisonOp, kind)>;
 using kComparisonEqual = ComparisonKindMask::For<ComparisonOp::Kind::kEqual>;
+using ComparisonRepMask = MaskBuilder<ComparisonOp, FIELD(ComparisonOp, rep)>;
+using kWord32Comparison =
+    ComparisonRepMask::For<RegisterRepresentation::Word32()>;
 
 using ChangeOpMask =
     MaskBuilder<ChangeOp, FIELD(ChangeOp, kind), FIELD(ChangeOp, assumption),
