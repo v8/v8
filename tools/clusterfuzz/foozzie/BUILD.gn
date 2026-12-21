@@ -17,7 +17,6 @@ if (v8_correctness_fuzzer) {
       "v8_fuzz_flags_regexp.json",
       "v8_mock.js",
       "v8_mock_archs.js",
-      "v8_mock_webassembly.js",
       "v8_smoke_tests.js",
       "v8_suppressions.js",
       "v8_suppressions.py",

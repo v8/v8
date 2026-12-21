@@ -550,7 +550,6 @@ class SystemTest(unittest.TestCase):
     self.assertIn('v8_suppressions.js', stdout)
     # Default comparison doesn't include any specific mock files.
     self.assertNotIn('v8_mock_archs.js', stdout)
-    self.assertNotIn('v8_mock_webassembly.js', stdout)
     self.assertNotIn('--disallow-wasm-codegen', stdout)
 
   def _testDifferentOutputFail(self, expected_path, *args):
@@ -630,38 +629,15 @@ class SystemTest(unittest.TestCase):
         'failure_output_second.txt', cut_verbose_output(e.output, 3))
 
   def testJitless(self):
-    """Test that webassembly is mocked out when comparing with jitless."""
+    """Test that Wasm codegen is disallowed when comparing with jitless."""
     stdout = run_foozzie(
         'build1', second_config='jitless')
     lines = stdout.split('\n')
     # TODO(machenbach): Don't depend on the command-lines being printed in
     # particular lines.
-    self.assertIn('v8_mock_webassembly.js', lines[1])
-    self.assertIn('v8_mock_webassembly.js', lines[3])
     self.assertIn('--disallow-wasm-codegen', lines[1])
     self.assertIn('--disallow-wasm-codegen', lines[3])
-
-  def testJitlessAndWasmStruct_FlagPassed(self):
-    """We keep passing the --jitless flag when no content rule matches.
-
-    The flag passed to one run of build3 causes an output difference.
-    """
-    with self.assertRaises(subprocess.CalledProcessError) as ctx:
-      run_foozzie('build3', second_config='jitless')
-    self.assertIn('jitless flag passed', ctx.exception.stdout)
-    self.assertNotIn('Adjusted flags and experiments based on the test case',
-                     ctx.exception.stdout)
-
-  def testJitlessAndWasmStruct_FlagDropped(self):
-    """We drop the --jitless flag when the content rule matches."""
-    stdout = run_foozzie(
-        'build3',
-        second_config='jitless',
-        filename='fuzz-wasm-struct-123.js')
-    self.assertIn('Adjusted flags and experiments based on the test case',
-                  stdout)
-    self.assertIn(
-        'Dropped second config using --jitless based on content rule.', stdout)
+    self.assertIn('--disallow-wasm-codegen', lines[5])
 
   def testAvoidCrossArchComparison(self):
     """We turn a cross-arch into a same-arch comparison if a directive is in
