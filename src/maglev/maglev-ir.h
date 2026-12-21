@@ -225,7 +225,9 @@ class ExceptionHandlerInfo;
   V(ObjectIsArray)                  \
   V(RegExpDataQuickCheckRejects)    \
   V(RegExpExecQuickCheckRejects)    \
-  V(ProcessWasmArgument)
+  V(ProcessWasmArgument)            \
+  V(TurboshaftInt32Constant)        \
+  V(TurboshaftFloat64Constant)
 
 #define TURBOLEV_NON_VALUE_NODE_LIST(V) \
   V(TransitionAndStoreArrayElement)     \
@@ -8004,6 +8006,52 @@ class AssertEscapeAnalysisElided
 
   void SetValueLocationConstraints();
   void GenerateCode(MaglevAssembler*, const ProcessingState&);
+};
+
+// Testing/fuzzing intrinsics (%TurboshaftInt32Constant /
+// %TurboshaftFloat64Constant) lowered to Word32Constant / Float64Constant in
+// Turbolev. Kept in TURBOLEV_VALUE_NODE_LIST (not CONSTANT_VALUE_NODE_LIST)
+// and without range() so Maglev cannot constant-fold or deduce their value.
+// NotIdempotent prevents Maglev CSE from deduplicating two equal calls and
+// folding comparisons between them.
+class TurboshaftInt32Constant
+    : public FixedInputValueNodeT<0, TurboshaftInt32Constant> {
+ public:
+  explicit TurboshaftInt32Constant(uint64_t bitfield, int32_t value)
+      : Base(bitfield), value_(value) {}
+
+  static constexpr OpProperties kProperties = OpProperties::Pure() |
+                                              OpProperties::NotIdempotent() |
+                                              OpProperties::Int32();
+
+  int32_t value() const { return value_; }
+
+  void SetValueLocationConstraints();
+  void GenerateCode(MaglevAssembler*, const ProcessingState&);
+  void PrintParams(std::ostream&) const;
+
+ private:
+  const int32_t value_;
+};
+
+class TurboshaftFloat64Constant
+    : public FixedInputValueNodeT<0, TurboshaftFloat64Constant> {
+ public:
+  explicit TurboshaftFloat64Constant(uint64_t bitfield, Float64 value)
+      : Base(bitfield), value_(value) {}
+
+  static constexpr OpProperties kProperties = OpProperties::Pure() |
+                                              OpProperties::NotIdempotent() |
+                                              OpProperties::Float64();
+
+  Float64 value() const { return value_; }
+
+  void SetValueLocationConstraints();
+  void GenerateCode(MaglevAssembler*, const ProcessingState&);
+  void PrintParams(std::ostream&) const;
+
+ private:
+  const Float64 value_;
 };
 
 class MajorGCForCompilerTesting

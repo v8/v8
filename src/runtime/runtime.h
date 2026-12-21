@@ -679,6 +679,8 @@ constexpr bool CanTriggerGC(T... properties) {
   F(TraceEnter, 0, 1)                                                    \
   F(TraceExit, 1, 1)                                                     \
   F(TurbofanStaticAssert, 1, 1)                                          \
+  F(TurboshaftInt32Constant, 1, 1)                                       \
+  F(TurboshaftFloat64Constant, 1, 1)                                     \
   F(AssertEscapeAnalysisElided, 1, 1)                                    \
   F(TypedArraySpeciesProtector, 0, 1)                                    \
   F(WaitForBackgroundOptimization, 0, 1)                                 \

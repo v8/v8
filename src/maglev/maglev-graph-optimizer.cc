@@ -1323,6 +1323,16 @@ ProcessResult MaglevGraphOptimizer::VisitTurbofanStaticAssert(
   return ProcessResult::kContinue;
 }
 
+ProcessResult MaglevGraphOptimizer::VisitTurboshaftInt32Constant(
+    TurboshaftInt32Constant*, const ProcessingState&) {
+  return ProcessResult::kContinue;
+}
+
+ProcessResult MaglevGraphOptimizer::VisitTurboshaftFloat64Constant(
+    TurboshaftFloat64Constant*, const ProcessingState&) {
+  return ProcessResult::kContinue;
+}
+
 ProcessResult MaglevGraphOptimizer::VisitAssertPeeled(AssertPeeled*,
                                                       const ProcessingState&) {
   return ProcessResult::kContinue;

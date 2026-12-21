@@ -643,6 +643,8 @@ bool ValueNode::MayBeHoleOrUndefinedNan() const {
 
     case Opcode::kFloat64Constant:
       return Cast<Float64Constant>()->value().is_signalling_nan();
+    case Opcode::kTurboshaftFloat64Constant:
+      return Cast<TurboshaftFloat64Constant>()->value().is_signalling_nan();
     case Opcode::kHoleyFloat64Constant:
       return Cast<HoleyFloat64Constant>()->value().is_signalling_nan();
 
@@ -9494,6 +9496,10 @@ void Int32Constant::PrintParams(std::ostream& os) const {
   os << "(" << value() << ")";
 }
 
+void TurboshaftInt32Constant::PrintParams(std::ostream& os) const {
+  os << "(" << value() << ")";
+}
+
 void Uint32Constant::PrintParams(std::ostream& os) const {
   os << "(" << value() << ")";
 }
@@ -9532,6 +9538,10 @@ void Float64Constant::PrintParams(std::ostream& os) const {
 }
 
 void HoleyFloat64Constant::PrintParams(std::ostream& os) const {
+  PrintFloat64(os, value());
+}
+
+void TurboshaftFloat64Constant::PrintParams(std::ostream& os) const {
   PrintFloat64(os, value());
 }
 

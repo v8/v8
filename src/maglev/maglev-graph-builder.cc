@@ -12651,6 +12651,20 @@ ReduceResult MaglevGraphBuilder::VisitCallRuntime() {
           {current_interpreter_frame_.get(args[0])}));
       SetAccumulator(GetRootConstant(RootIndex::kUndefinedValue));
       return ReduceResult::Done();
+    case Runtime::kTurboshaftInt32Constant: {
+      if (!is_turbolev()) break;
+      std::optional<int32_t> cst =
+          TryGetInt32Constant(current_interpreter_frame_.get(args[0]));
+      if (!cst) break;
+      return SetAccumulator(AddNewNode<TurboshaftInt32Constant>({}, *cst));
+    }
+    case Runtime::kTurboshaftFloat64Constant: {
+      if (!is_turbolev()) break;
+      std::optional<Float64> cst = TryGetFloat64Constant(
+          current_interpreter_frame_.get(args[0]), NodeType::kNumber);
+      if (!cst) break;
+      return SetAccumulator(AddNewNode<TurboshaftFloat64Constant>({}, *cst));
+    }
     case Runtime::kAssertPeeled:
       if (!is_turbolev()) break;
       RETURN_IF_ABORT(AddNewNode<AssertPeeled>({}, true));

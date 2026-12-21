@@ -259,6 +259,8 @@ bool IsEnabledForFuzzingImpl(Runtime::FunctionId id) {
       case Runtime::kSetAllocationTimeout:
       case Runtime::kSetDispatchTableGCInterval:
       case Runtime::kSimulateNewspaceFull:
+      case Runtime::kTurboshaftFloat64Constant:
+      case Runtime::kTurboshaftInt32Constant:
       case Runtime::kWaitForBackgroundOptimization:
       case Runtime::kSetBatterySaverMode:
       case Runtime::kSetPriorityBestEffort:

@@ -5968,6 +5968,18 @@ class GraphBuildingNodeProcessor {
     return maglev::ProcessResult::kContinue;
   }
 
+  maglev::ProcessResult Process(maglev::TurboshaftInt32Constant* node,
+                                const maglev::ProcessingState&) {
+    SetMap(node, __ Word32Constant(node->value()));
+    return maglev::ProcessResult::kContinue;
+  }
+
+  maglev::ProcessResult Process(maglev::TurboshaftFloat64Constant* node,
+                                const maglev::ProcessingState&) {
+    SetMap(node, __ Float64Constant(node->value()));
+    return maglev::ProcessResult::kContinue;
+  }
+
   maglev::ProcessResult Process(maglev::AssertPeeled* node,
                                 const maglev::ProcessingState&) {
     // The loop peeler removes this marker when it peels the surrounding loop,
