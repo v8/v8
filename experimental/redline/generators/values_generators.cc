@@ -1794,6 +1794,41 @@ bool GenGcNative(GenContext& ctx, CodeGen& cg, Statements* out) {
   return true;
 }
 
+// Returns a numeric literal. Replaces `NaN` or `Infinity` with `0` when the
+// scope can shadow that name.
+Expression* Float64Literal(CodeGen& cg) {
+  Expression* value = cg.Number();
+  auto* lit = value->As<NumericLiteral>();
+  if (lit == nullptr || (!std::isnan(lit->value) && !std::isinf(lit->value))) {
+    return value;
+  }
+  const std::string_view name = std::isnan(lit->value) ? "NaN" : "Infinity";
+  return cg.ImplicitGlobalAllowed(name) ? value : mk::Num(cg.tree(), 0.0);
+}
+
+REDLINE_TUNABLE(
+    kTurboshaftConstantDeclFloat64Chance,
+    "generators.TurboshaftConstantDecl.float64_chance", 0.5, 0, 1,
+    "probability that TurboshaftConstantDecl emits %TurboshaftFloat64Constant "
+    "instead of %TurboshaftInt32Constant");
+
+// Emits `let v = %TurboshaftInt32Constant(i)` or
+// `let v = %TurboshaftFloat64Constant(n)`. Both intrinsics hide a constant
+// from Maglev when `is_turbolev()` is true. Otherwise they call the runtime.
+bool GenTurboshaftConstantDecl(GenContext& ctx, CodeGen& cg, Statements* out) {
+  if (!ctx.natives) {
+    return false;
+  }
+  const bool as_float =
+      ctx.rng().Chance(kTurboshaftConstantDeclFloat64Chance());
+  Expression* call =
+      as_float ? mk::Native(T(ctx), "TurboshaftFloat64Constant",
+                            {Float64Literal(cg)})
+               : mk::Native(T(ctx), "TurboshaftInt32Constant", {cg.Int32()});
+  Push(out, cg.Declare(call, JsType::kNumber));
+  return true;
+}
+
 // `%VerifyType(v)` on a visible value, after Fuzzilli's
 // TurbofanVerifyTypeGenerator (V8CommonProfile.swift:232 at the comparison
 // commit). It checks the type that Turbofan inferred for v.
@@ -1827,6 +1862,10 @@ bool NativeArgumentsFor(CodeGen& cg, std::string_view name,
   } else if (name == "AllocateHeapNumberWithValue") {
     Expression* value = VariableOfTypes(ctx, {JsType::kNumber});
     *args = {value != nullptr ? value : cg.Number()};
+  } else if (name == "TurboshaftInt32Constant") {
+    *args = {cg.Int32()};
+  } else if (name == "TurboshaftFloat64Constant") {
+    *args = {Float64Literal(cg)};
   } else if (name == "SetAllocationTimeout") {
     *args = AllocationTimeoutArguments(ctx);
   } else if (name == "SetDispatchTableGCInterval") {
@@ -1934,6 +1973,9 @@ void AddValueGenerators(const AddGeneratorFn& add) {
   add("SpecialValueDecl",
       "let v = %GetHoleNaN() / %ConstructThinString(s) / %WasmStruct() ...", 1,
       kNoRequirement, GenSpecialValueDecl);
+  add("TurboshaftConstantDecl",
+      "let v = %TurboshaftInt32Constant(i) / %TurboshaftFloat64Constant(n)", 1,
+      kNoRequirement, GenTurboshaftConstantDecl);
 }
 
 }  // namespace redline

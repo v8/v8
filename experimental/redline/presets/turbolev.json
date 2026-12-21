@@ -3,8 +3,8 @@
   "randomize_d8_flags": true,
   "d8_flag_profile": "turbolev",
   "stages": {"mutate": {"focus_chain": 0.3}},
-  "selection": {"seeds": {"strategy": "rarity"}, "partners": {"strategy": "rarity-partner"}, "mutators": {"strategy": "adaptive", "params": {"weights": {"JitCompound": 0.5}}},
+  "selection": {"seeds": {"strategy": "rarity"}, "partners": {"strategy": "rarity-partner"}, "mutators": {"strategy": "adaptive", "params": {"weights": {"JitCompound": 0.5, "TurboshaftConstant": 1}}},
     "generators": {"strategy": "adaptive", "params": {"weights": {
-      "JitOptimize": 8, "JitTricky": 4, "Deopt": 3, "LazyDeopt": 3, "OsrLoop": 3, "ElementsKind": 4, "ShapeChange": 3}}}},
+      "JitOptimize": 8, "JitTricky": 4, "Deopt": 3, "LazyDeopt": 3, "OsrLoop": 3, "ElementsKind": 4, "ShapeChange": 3, "TurboshaftConstantDecl": 3}}}},
   "tunables": {"prelude.on_demand": 1, "explore.timeout_factor": 1, "salvage.chance": 0}
 }

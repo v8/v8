@@ -4125,8 +4125,10 @@ GEN(With) {
       body.push_back(cg.Stmt(mk::Id(t, key->name)));
     }
   }
+  GenContext inner = ctx.Inner(false, false);
+  inner.in_dynamic = true;
   Statements rest =
-      InnerBody(ctx, cg, false, false, kWithMaxStatements.AsInt());
+      cg.Body(inner, 1 + r.SmallCount(kWithMaxStatements.AsInt() - 1));
   body.insert(body.end(), rest.begin(), rest.end());
   w->body = mk::Block(t, std::move(body));
   Push(out, w);
@@ -7690,6 +7692,26 @@ GenContext MakeGenContext(Builder& builder, const Builder::Slot& slot,
   ctx.slot = slot;
   ctx.syntax = builder.ContextAtSlot(slot);
   ctx.visible = builder.VisibleAtSlot(slot);
+  if (slot.owner != nullptr) {
+    const fast::Scope* scope = builder.scopes().ScopeOf(slot.owner);
+    ctx.in_dynamic = scope == nullptr || scope->is_dynamic();
+  }
+  return ctx;
+}
+
+GenContext MakeGenContextForNode(Builder& builder, fast::Node* node,
+                                 const GeneratorSet& generators,
+                                 const Environment& env) {
+  GenContext ctx(builder, generators, env);
+  if (fast::Statement* enclosing = builder.EnclosingStatement(node)) {
+    ctx.slot = builder.SlotOf(enclosing);
+  }
+  ctx.syntax = builder.ContextAt(node);
+  ctx.visible = builder.VisibleAt(node);
+  if (node != nullptr) {
+    const fast::Scope* scope = builder.scopes().ScopeOf(node);
+    ctx.in_dynamic = scope == nullptr || scope->is_dynamic();
+  }
   return ctx;
 }
 

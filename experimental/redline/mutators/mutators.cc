@@ -178,23 +178,12 @@ bool Uses(Builder& b, Node* root, const std::vector<Binding*>& bindings) {
 // Builds a generation context at a statement slot.
 GenContext ContextForSlot(Builder& b, const Builder::Slot& slot,
                           MutationContext& ctx) {
-  GenContext gen(b, *ctx.generators, *ctx.env);
-  gen.slot = slot;
-  gen.syntax = b.ContextAtSlot(slot);
-  gen.visible = b.VisibleAtSlot(slot);
-  return gen;
+  return MakeGenContext(b, slot, *ctx.generators, *ctx.env);
 }
 
 // Builds a generation context at an arbitrary node.
 GenContext ContextForNode(Builder& b, Node* node, MutationContext& ctx) {
-  GenContext gen(b, *ctx.generators, *ctx.env);
-  Statement* enclosing = b.EnclosingStatement(node);
-  if (enclosing != nullptr) {
-    gen.slot = b.SlotOf(enclosing);
-  }
-  gen.syntax = b.ContextAt(node);
-  gen.visible = b.VisibleAt(node);
-  return gen;
+  return MakeGenContextForNode(b, node, *ctx.generators, *ctx.env);
 }
 
 Node* ReplaceAnchored(Builder& b, Node* old_node, Node* new_node) {
@@ -4583,6 +4572,173 @@ class CallSiteStressMutator final : public Mutator {
   bool natives_ = true;
 };
 
+REDLINE_TUNABLE(
+    kTurboshaftConstantMutatorFloat64Chance,
+    "mutators.TurboshaftConstant.float64_chance", 0.5, 0, 1,
+    "probability that an int32 literal gets %TurboshaftFloat64Constant "
+    "instead of %TurboshaftInt32Constant");
+REDLINE_TUNABLE(
+    kTurboshaftConstantMutatorInFunctionChance,
+    "mutators.TurboshaftConstant.in_function_chance", 0.8, 0, 1,
+    "probability to pick a numeric constant inside a function when one "
+    "exists");
+
+// True if `name` is one of the Turboshaft constant intrinsics.
+bool IsTurboshaftConstantNative(std::string_view name) {
+  return name == "TurboshaftInt32Constant" ||
+         name == "TurboshaftFloat64Constant";
+}
+
+// True if `name` resolves to the global binding at `node` without a dynamic
+// enclosing scope. Returns false when `ScopeOf` returns null.
+bool IsUnshadowedGlobalName(Builder& b, const Node* node,
+                            std::string_view name) {
+  if (node == nullptr) {
+    return false;
+  }
+  const fast::Scope* scope = b.scopes().ScopeOf(node);
+  return scope != nullptr && !scope->is_dynamic() &&
+         scope->Lookup(name) == nullptr;
+}
+
+// True if `lit` prints as a numeric token or an unshadowed global number.
+bool IsUnshadowedNumericLiteral(Builder& b, const NumericLiteral* lit) {
+  if (!lit->raw.empty() || std::isfinite(lit->value)) {
+    return true;
+  }
+  return IsUnshadowedGlobalName(b, lit,
+                                std::isnan(lit->value) ? "NaN" : "Infinity");
+}
+
+// True if `e` is a numeric constant that `TurboshaftConstantMutator` can wrap.
+// Writes its numeric value to `value`.
+bool ExtractNumericConstant(Builder& b, Expression* e, double* value) {
+  Node* parent = b.ParentOf(e);
+  if (parent == nullptr) {
+    return false;
+  }
+  Node* outer = parent;
+  while (auto* unary =
+             outer != nullptr ? outer->As<UnaryExpression>() : nullptr) {
+    if (unary->op != UnaryOp::kMinus && unary->op != UnaryOp::kPlus) {
+      break;
+    }
+    outer = b.ParentOf(outer);
+  }
+  if (auto* native =
+          outer != nullptr ? outer->As<NativeCallExpression>() : nullptr;
+      native != nullptr && IsTurboshaftConstantNative(native->name)) {
+    return false;
+  }
+  if (auto* construct = parent->As<NewExpression>();
+      construct != nullptr && construct->callee == e) {
+    return false;
+  }
+  const bool negated_by_parent =
+      parent->Is<UnaryExpression>() &&
+      parent->Cast<UnaryExpression>()->op == UnaryOp::kMinus;
+  if (auto* lit = e->As<NumericLiteral>()) {
+    if (negated_by_parent || !IsUnshadowedNumericLiteral(b, lit)) {
+      return false;
+    }
+    *value = lit->value;
+    return true;
+  }
+  if (auto* id = e->As<Identifier>()) {
+    if (id->name != "NaN" && id->name != "Infinity") {
+      return false;
+    }
+    if ((negated_by_parent && id->name == "Infinity") ||
+        b.scopes().BindingOf(id) != nullptr ||
+        !IsUnshadowedGlobalName(b, id, id->name)) {
+      return false;
+    }
+    *value = id->name == "NaN" ? std::numeric_limits<double>::quiet_NaN()
+                               : std::numeric_limits<double>::infinity();
+    return true;
+  }
+  if (auto* unary = e->As<UnaryExpression>(); unary != nullptr &&
+                                              unary->op == UnaryOp::kMinus &&
+                                              unary->argument != nullptr) {
+    if (auto* lit = unary->argument->As<NumericLiteral>()) {
+      if (!IsUnshadowedNumericLiteral(b, lit)) {
+        return false;
+      }
+      *value = -lit->value;
+      return true;
+    }
+    if (auto* id = unary->argument->As<Identifier>();
+        id != nullptr && id->name == "Infinity" &&
+        b.scopes().BindingOf(id) == nullptr &&
+        IsUnshadowedGlobalName(b, id, id->name)) {
+      *value = -std::numeric_limits<double>::infinity();
+      return true;
+    }
+  }
+  return false;
+}
+
+// Wraps an existing numeric constant in `%TurboshaftInt32Constant` or
+// `%TurboshaftFloat64Constant` so Maglev does not fold it before Turbolev.
+class TurboshaftConstantMutator final : public Mutator {
+ public:
+  explicit TurboshaftConstantMutator(bool natives = true)
+      : Mutator("TurboshaftConstant",
+                "wraps a numeric constant in %TurboshaftInt32Constant or "
+                "%TurboshaftFloat64Constant",
+                0, false),
+        natives_(natives) {}
+
+  void SetNatives(bool natives) override { natives_ = natives; }
+
+  bool Mutate(Builder& b, MutationContext& ctx) override {
+    if (!natives_) {
+      return false;
+    }
+    struct Candidate {
+      Expression* expr;
+      double value;
+    };
+    std::vector<Candidate> all;
+    std::vector<Candidate> in_function;
+    for (Expression* e : b.ValueExpressions()) {
+      double value = 0.0;
+      if (!ExtractNumericConstant(b, e, &value)) {
+        continue;
+      }
+      Candidate candidate{e, value};
+      all.push_back(candidate);
+      if (b.EnclosingFunction(e) != nullptr) {
+        in_function.push_back(candidate);
+      }
+    }
+    if (all.empty()) {
+      return false;
+    }
+    Random& r = b.rng();
+    const std::vector<Candidate>& pool =
+        (!in_function.empty() &&
+         r.Chance(kTurboshaftConstantMutatorInFunctionChance()))
+            ? in_function
+            : all;
+    const Candidate picked = pool[r.Index(pool.size())];
+    const bool use_float = !IsInt32Number(picked.value) ||
+                           r.Chance(kTurboshaftConstantMutatorFloat64Chance());
+    const char* name =
+        use_float ? "TurboshaftFloat64Constant" : "TurboshaftInt32Constant";
+    std::string old = Describe(picked.expr);
+    NativeCallExpression* wrapped = mk::Native(b.tree(), name, {picked.expr});
+    if (ReplaceAnchored(b, picked.expr, wrapped) == nullptr) {
+      return false;
+    }
+    ctx.detail = std::string("wrapped `") + old + "` in %" + name;
+    return true;
+  }
+
+ private:
+  bool natives_ = true;
+};
+
 }  // namespace
 
 // --- MutatorSet
@@ -4655,6 +4811,7 @@ std::unique_ptr<MutatorSet> MutatorSet::CreateDefault() {
   add(std::make_unique<WasmModuleEditMutator>());
   add(std::make_unique<WasmInvalidMutator>());
   add(std::make_unique<ModuleGraphMutator>());
+  add(std::make_unique<TurboshaftConstantMutator>());
   std::string error;
   if (!set->SetSelector(
           std::make_unique<WeightedSelector<Mutator>>(

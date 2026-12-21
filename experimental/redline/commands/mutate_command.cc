@@ -563,9 +563,8 @@ int RunBench(const Flags& flags, bool audit) {
             std::vector<fast::Node*> members;
             if (!slots.empty()) {
               Builder::MemberSlot member_slot = rng.Pick(slots);
-              GenContext ctx(builder, *generators, env);
-              ctx.syntax = builder.ContextAt(member_slot.owner);
-              ctx.visible = builder.VisibleAt(member_slot.owner);
+              GenContext ctx = MakeGenContextForNode(builder, member_slot.owner,
+                                                     *generators, env);
               ctx.member_owner = member_slot.owner;
               ctx.member_out = &members;
               g->stats().invocations++;

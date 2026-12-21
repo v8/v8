@@ -5661,6 +5661,537 @@ foo(obj);
   TunableRegistry::Instance().Reset();
 }
 
+// Extracts a numeric literal value from `arg` for Turboshaft constant checks.
+bool ReadConstantArg(const fast::Expression* arg, double* value) {
+  if (arg == nullptr) {
+    return false;
+  }
+  if (auto* lit = arg->As<fast::NumericLiteral>()) {
+    *value = lit->value;
+    return true;
+  }
+  if (auto* id = arg->As<fast::Identifier>()) {
+    if (id->name == "NaN") {
+      *value = std::numeric_limits<double>::quiet_NaN();
+      return true;
+    }
+    if (id->name == "Infinity") {
+      *value = std::numeric_limits<double>::infinity();
+      return true;
+    }
+  }
+  if (auto* unary = arg->As<fast::UnaryExpression>();
+      unary != nullptr && unary->op == fast::UnaryOp::kMinus) {
+    if (auto* lit = unary->argument->As<fast::NumericLiteral>()) {
+      *value = -lit->value;
+      return true;
+    }
+    if (auto* id = unary->argument->As<fast::Identifier>();
+        id != nullptr && id->name == "Infinity") {
+      *value = -std::numeric_limits<double>::infinity();
+      return true;
+    }
+  }
+  return false;
+}
+
+void CheckTurboshaftConstants(Checker* checker) {
+  const Environment& env = Environment::Default();
+  std::string v8_err;
+  const bool v8_ok = InitializeV8(FuzzConfig().v8_flags, &v8_err);
+  std::unique_ptr<SyntaxChecker> syntax =
+      v8_ok ? std::make_unique<SyntaxChecker>() : nullptr;
+  TunableRegistry& reg = TunableRegistry::Instance();
+
+  auto has_native = [&](std::string_view name) {
+    return std::any_of(env.natives().begin(), env.natives().end(),
+                       [&](const NativeFunction& f) {
+                         return f.name == name && f.args == 1 &&
+                                f.arg_type == JsType::kNumber;
+                       });
+  };
+  const bool natives_ok = has_native("TurboshaftInt32Constant") &&
+                          has_native("TurboshaftFloat64Constant");
+  checker->Check("turboshaft constants: environment lists both intrinsics",
+                 natives_ok,
+                 natives_ok ? ""
+                            : "missing TurboshaftInt32Constant or "
+                              "TurboshaftFloat64Constant");
+
+  const bool int32_pred_ok =
+      IsInt32Number(0.0) && !IsInt32Number(-0.0) && IsInt32Number(42.0) &&
+      IsInt32Number(-7.0) &&
+      IsInt32Number(static_cast<double>(std::numeric_limits<int32_t>::max())) &&
+      IsInt32Number(static_cast<double>(std::numeric_limits<int32_t>::min())) &&
+      !IsInt32Number(2147483648.0) && !IsInt32Number(-2147483649.0) &&
+      !IsInt32Number(1.5) &&
+      !IsInt32Number(std::numeric_limits<double>::quiet_NaN()) &&
+      !IsInt32Number(std::numeric_limits<double>::infinity()) &&
+      !IsInt32Number(-std::numeric_limits<double>::infinity());
+  checker->Check("turboshaft constants: IsInt32Number matches V8 int32 doubles",
+                 int32_pred_ok,
+                 int32_pred_ok ? "" : "unexpected IsInt32Number result");
+
+  std::unique_ptr<GeneratorSet> generators = GeneratorSet::CreateDefault();
+  std::unique_ptr<MutatorSet> mutators = MutatorSet::CreateDefault();
+  Generator* gen = generators->Find("TurboshaftConstantDecl");
+  Mutator* mut = mutators->Find("TurboshaftConstant");
+
+  // Check `NativeArgumentsFor` shapes both intrinsics as constant literals.
+  bool native_args_ok = true;
+  std::string err;
+  Random rng(kSeed + 4101);
+  for (int i = 0; i < 200 && native_args_ok; ++i) {
+    auto tree = std::make_unique<fast::Tree>();
+    tree->set_root(tree->New<fast::Program>());
+    Builder b(tree.get(), &rng, &env);
+    GenContext ctx(b, *generators, env);
+    CodeGen cg(ctx);
+    std::vector<fast::Expression*> iargs;
+    double iv = 0.0;
+    if (!NativeArgumentsFor(cg, "TurboshaftInt32Constant", &iargs) ||
+        iargs.size() != 1 || !ReadConstantArg(iargs[0], &iv) ||
+        !IsInt32Number(iv)) {
+      native_args_ok = false;
+      err = "invalid TurboshaftInt32Constant native argument";
+      break;
+    }
+    std::vector<fast::Expression*> fargs;
+    double fv = 0.0;
+    if (!NativeArgumentsFor(cg, "TurboshaftFloat64Constant", &fargs) ||
+        fargs.size() != 1 || !ReadConstantArg(fargs[0], &fv)) {
+      native_args_ok = false;
+      err = "invalid TurboshaftFloat64Constant native argument";
+      break;
+    }
+  }
+  checker->Check(
+      "turboshaft constants: NativeArgumentsFor emits constant literals",
+      native_args_ok, err);
+
+  // Check `TurboshaftConstantDecl` outputs, typing, and `ctx.natives = false`.
+  bool gen_ok = gen != nullptr && v8_ok;
+  if (!v8_ok) {
+    err = v8_err;
+  }
+  bool saw_int = false;
+  bool saw_float = false;
+  bool saw_negative_int = false;
+  for (int i = 0; i < 200 && gen_ok; ++i) {
+    auto tree = std::make_unique<fast::Tree>();
+    tree->set_root(tree->New<fast::Program>());
+    Builder b(tree.get(), &rng, &env);
+    Builder::Slot slot{&tree->root()->body, 0, tree->root()};
+    GenContext ctx = MakeGenContext(b, slot, *generators, env);
+    std::vector<fast::Statement*> out;
+    ctx.out = &out;
+    if (!gen->Generate(ctx, &out) || out.size() != 1) {
+      gen_ok = false;
+      err = "TurboshaftConstantDecl did not emit one statement";
+      break;
+    }
+    b.InsertAll(slot, out);
+    const std::string src = fast::Print(tree->root());
+    if (!syntax->Accepts(src, &err)) {
+      gen_ok = false;
+      break;
+    }
+    fast::ParseError perr;
+    std::unique_ptr<fast::Tree> parsed =
+        fast::Parser::ParseScript(src, fast::ParseOptions(), &perr);
+    if (parsed == nullptr) {
+      gen_ok = false;
+      err = perr.message;
+      break;
+    }
+    Builder pb(parsed.get(), &rng, &env);
+    int found = 0;
+    fast::Walk(parsed->root(), [&](fast::Node* node) {
+      auto* call = node->As<fast::NativeCallExpression>();
+      if (call == nullptr) {
+        return true;
+      }
+      ++found;
+      double val = 0.0;
+      if (call->arguments.size() != 1 ||
+          !ReadConstantArg(call->arguments[0], &val) ||
+          pb.GuessExpressionType(call) != JsType::kNumber) {
+        gen_ok = false;
+        err = "bad call or inferred type: " + src;
+        return false;
+      }
+      if (call->name == "TurboshaftInt32Constant") {
+        if (!IsInt32Number(val)) {
+          gen_ok = false;
+          err = "non-int32 argument: " + src;
+          return false;
+        }
+        saw_int = true;
+        if (val < 0) {
+          saw_negative_int = true;
+        }
+      } else if (call->name == "TurboshaftFloat64Constant") {
+        saw_float = true;
+      } else {
+        gen_ok = false;
+        err = "unexpected native: " + src;
+        return false;
+      }
+      return true;
+    });
+    if (gen_ok && found != 1) {
+      gen_ok = false;
+      err = "expected one native call: " + src;
+    }
+  }
+  if (gen_ok && (!saw_int || !saw_float || !saw_negative_int)) {
+    gen_ok = false;
+    err = StringPrintf("saw_int=%d saw_float=%d saw_neg=%d", saw_int, saw_float,
+                       saw_negative_int);
+  }
+  checker->Check(
+      "turboshaft constants: TurboshaftConstantDecl emits typed constants",
+      gen_ok, err);
+
+  bool no_natives_ok = gen != nullptr;
+  if (no_natives_ok) {
+    auto tree = std::make_unique<fast::Tree>();
+    tree->set_root(tree->New<fast::Program>());
+    Builder b(tree.get(), &rng, &env);
+    GenContext ctx(b, *generators, env);
+    ctx.natives = false;
+    std::vector<fast::Statement*> out;
+    ctx.out = &out;
+    no_natives_ok = !gen->Generate(ctx, &out) && out.empty();
+  }
+  checker->Check(
+      "turboshaft constants: TurboshaftConstantDecl skips when natives=false",
+      no_natives_ok, no_natives_ok ? "" : "emitted output with natives=false");
+
+  // Check shadowed, TDZ, and dynamic scopes block `NaN` and `Infinity`.
+  err.clear();
+  bool shadow_ok =
+      gen != nullptr &&
+      reg.Set("generators.TurboshaftConstantDecl.float64_chance", 1.0, &err);
+  if (shadow_ok) {
+    auto prog = Program::Parse(
+        "function f(NaN, Infinity) { let x = 0; }\n"
+        "function g() { let z = 0; let NaN = 's'; let Infinity = 's'; }\n"
+        "with ({NaN: 's', Infinity: 's'}) { let y = 0; }\n",
+        Lineage{}, &err);
+    shadow_ok = prog != nullptr;
+    for (int i = 0; i < 300 && shadow_ok; ++i) {
+      std::unique_ptr<fast::Tree> tree = prog->CopyTree();
+      Builder b(tree.get(), &rng, &env);
+      for (const Builder::Slot& slot : b.InsertionSlots()) {
+        if (slot.owner == tree->root()) {
+          continue;
+        }
+        GenContext ctx = MakeGenContext(b, slot, *generators, env);
+        std::vector<fast::Statement*> out;
+        ctx.out = &out;
+        if (gen->Generate(ctx, &out)) {
+          for (fast::Statement* s : out) {
+            std::string text = fast::Print(s);
+            if (text.find("NaN") != std::string::npos ||
+                text.find("Infinity") != std::string::npos) {
+              shadow_ok = false;
+              err = "emitted shadowed identifier: " + text;
+              break;
+            }
+          }
+        }
+      }
+    }
+    if (shadow_ok) {
+      // Check freshly generated `with` blocks and detached slot owners.
+      std::unique_ptr<GeneratorSet> with_gens = GeneratorSet::CreateDefault();
+      for (const std::string& gname : with_gens->Names()) {
+        with_gens->SetWeight(gname,
+                             gname == "TurboshaftConstantDecl" ? 1.0 : 0.0);
+      }
+      Generator* with_gen = with_gens->Find("With");
+      auto outer_prog = Program::Parse("let o = {};\n", Lineage{}, &err);
+      shadow_ok = with_gen != nullptr && outer_prog != nullptr;
+      bool saw_with_float = false;
+      for (int i = 0; i < 300 && shadow_ok; ++i) {
+        std::unique_ptr<fast::Tree> tree = outer_prog->CopyTree();
+        Builder b(tree.get(), &rng, &env);
+        Builder::Slot slot{&tree->root()->body, tree->root()->body.size(),
+                           tree->root()};
+        GenContext ctx = MakeGenContext(b, slot, *with_gens, env);
+        std::vector<fast::Statement*> out;
+        ctx.out = &out;
+        if (with_gen->Generate(ctx, &out)) {
+          for (fast::Statement* s : out) {
+            fast::Walk(s, [&](fast::Node* node) {
+              auto* call = node->As<fast::NativeCallExpression>();
+              if (call == nullptr || call->arguments.empty()) {
+                return true;
+              }
+              if (call->name == "TurboshaftFloat64Constant") {
+                saw_with_float = true;
+                std::string arg = fast::Print(call->arguments[0]);
+                if (arg.find("NaN") != std::string::npos ||
+                    arg.find("Infinity") != std::string::npos) {
+                  shadow_ok = false;
+                  err = "emitted identifier in new with block: " + arg;
+                  return false;
+                }
+              }
+              return true;
+            });
+            if (!shadow_ok) {
+              break;
+            }
+          }
+        }
+      }
+      if (shadow_ok && !saw_with_float) {
+        shadow_ok = false;
+        err = "With generator did not emit TurboshaftFloat64Constant";
+      }
+      if (shadow_ok) {
+        std::unique_ptr<fast::Tree> tree = outer_prog->CopyTree();
+        Builder b(tree.get(), &rng, &env);
+        auto* orphan = tree->New<fast::BlockStatement>();
+        GenContext ctx(b, *generators, env);
+        ctx.slot.owner = orphan;
+        CodeGen cg(ctx);
+        if (cg.ImplicitGlobalAllowed("NaN")) {
+          shadow_ok = false;
+          err = "ImplicitGlobalAllowed allowed detached slot owner";
+        }
+      }
+      if (shadow_ok) {
+        // Check `MakeGenContextForNode` inside braceless `with` and arrows
+        // with direct `eval`, where `slot.owner` can miss the dynamic scope.
+        const char* const kDynamicNodeCases[] = {
+            "with (o) x = {};\n",
+            "with (o) (class {});\n",
+            "const f = () => (eval(s), {});\n",
+        };
+        for (const char* code : kDynamicNodeCases) {
+          auto dprog = Program::Parse(code, Lineage{}, &err);
+          if (dprog == nullptr) {
+            shadow_ok = false;
+            break;
+          }
+          std::unique_ptr<fast::Tree> dtree = dprog->CopyTree();
+          Builder db(dtree.get(), &rng, &env);
+          std::vector<Builder::MemberSlot> mslots = db.MemberSlots();
+          if (mslots.empty()) {
+            shadow_ok = false;
+            err = std::string("expected member slot in ") + code;
+            break;
+          }
+          GenContext dctx =
+              MakeGenContextForNode(db, mslots[0].owner, *generators, env);
+          CodeGen dcg(dctx);
+          if (!dctx.in_dynamic || dcg.ImplicitGlobalAllowed("NaN") ||
+              dcg.ImplicitGlobalAllowed("Infinity")) {
+            shadow_ok = false;
+            err = std::string("missed dynamic scope at node in ") + code;
+            break;
+          }
+        }
+      }
+    }
+  }
+  reg.Reset();
+  checker->Check(
+      "turboshaft constants: float64 generator avoids shadowed NaN/Infinity",
+      shadow_ok, err);
+
+  // Check `TurboshaftConstant` mutator weight, wrapping, and guard rules.
+  auto apply_mut = [&](const std::string& code, std::string* out_src) -> bool {
+    std::string perr;
+    auto prog = Program::Parse(code, Lineage{}, &perr);
+    if (prog == nullptr || mut == nullptr) {
+      return false;
+    }
+    std::unique_ptr<fast::Tree> mutated =
+        ApplyMutation(*mut, *prog, nullptr, rng, env, *generators, 1, nullptr);
+    if (mutated == nullptr) {
+      return false;
+    }
+    *out_src = fast::Print(mutated->root());
+    return true;
+  };
+
+  bool mut_weight_ok = mut != nullptr && mut->weight() == 0.0;
+  checker->Check("turboshaft constants: mutator defaults to weight 0",
+                 mut_weight_ok,
+                 mut_weight_ok ? "" : "expected default weight 0");
+
+  err.clear();
+  bool mut_ok = mut != nullptr && v8_ok;
+  if (!v8_ok) {
+    err = v8_err;
+  }
+  std::string out_src;
+  if (mut_ok) {
+    mut_ok = reg.Set("mutators.TurboshaftConstant.float64_chance", 0.0, &err);
+  }
+  if (mut_ok &&
+      (!apply_mut("let x = -2147483648;\n", &out_src) ||
+       out_src != "let x = %TurboshaftInt32Constant(-2147483648);\n")) {
+    mut_ok = false;
+    err = "unexpected INT32_MIN wrap: " + out_src;
+  }
+  if (mut_ok) {
+    mut_ok = reg.Set("mutators.TurboshaftConstant.float64_chance", 1.0, &err);
+  }
+  if (mut_ok && (!apply_mut("let x = 42;\n", &out_src) ||
+                 out_src != "let x = %TurboshaftFloat64Constant(42);\n")) {
+    mut_ok = false;
+    err = "unexpected int32-as-float64 wrap: " + out_src;
+  }
+  if (mut_ok) {
+    mut_ok = reg.Set("mutators.TurboshaftConstant.float64_chance", 0.0, &err);
+  }
+  const char* const kFloatOnlyCases[] = {
+      "let x = -0;\n",         "let x = 1.5;\n",
+      "let x = 2147483648;\n", "let x = NaN;\n",
+      "let x = Infinity;\n",   "let x = -Infinity;\n",
+      "let x = 1e309;\n",      "function f(Infinity) { return 1e309; }\n",
+  };
+  for (const char* code : kFloatOnlyCases) {
+    if (mut_ok &&
+        (!apply_mut(code, &out_src) ||
+         out_src.find("%TurboshaftFloat64Constant(") == std::string::npos ||
+         out_src.find("%TurboshaftInt32Constant(") != std::string::npos ||
+         !syntax->Accepts(out_src, &err))) {
+      mut_ok = false;
+      err = std::string("unexpected float-only wrap for ") + code + ": " +
+            out_src;
+    }
+  }
+  const char* const kValidContextCases[] = {
+      "let x = (-7) ** 2;\n",
+      "let x = 0?.x;\n",
+      "let o = {NaN};\n",
+      "let x = new (0).x();\n",
+  };
+  for (const char* code : kValidContextCases) {
+    if (mut_ok &&
+        (!apply_mut(code, &out_src) ||
+         (out_src.find("%TurboshaftInt32Constant(") == std::string::npos &&
+          out_src.find("%TurboshaftFloat64Constant(") == std::string::npos) ||
+         !syntax->Accepts(out_src, &err))) {
+      mut_ok = false;
+      err = std::string("invalid wrap for ") + code + ": " + out_src;
+    }
+  }
+  const char* const kNoOpCases[] = {
+      "let x = 'hi';\n",
+      "let x = 1n;\n",
+      "let x = %TurboshaftInt32Constant(4);\n",
+      "let x = %TurboshaftInt32Constant(-5);\n",
+      "let x = %TurboshaftInt32Constant(+5);\n",
+      "let x = %TurboshaftFloat64Constant(1.5);\n",
+      "let x = %TurboshaftFloat64Constant(-NaN);\n",
+      "let o = {0: 'a'};\n",
+      "function f(NaN, Infinity) { return [NaN, Infinity, -Infinity]; }\n",
+      ("function f() { return [NaN, Infinity]; let NaN = 's'; "
+       "let Infinity = 's'; }\n"),
+      "with (o) { let x = NaN; let y = -Infinity; }\n",
+      "let x = new 0();\n",
+  };
+  for (const char* code : kNoOpCases) {
+    if (mut_ok && apply_mut(code, &out_src)) {
+      mut_ok = false;
+      err = std::string("unexpected wrap for ") + code + ": " + out_src;
+    }
+  }
+  if (mut_ok) {
+    // Check synthetic non-finite `NumericLiteral` nodes with empty `raw`.
+    fast::ParseError perr;
+    std::unique_ptr<fast::Tree> tree = fast::Parser::ParseScript(
+        "function f(NaN, Infinity) { return [0, 1, -2]; }\n"
+        "function g() { return [0, 1, -2]; let NaN = 's'; "
+        "let Infinity = 's'; }\n",
+        fast::ParseOptions(), &perr);
+    if (tree == nullptr) {
+      mut_ok = false;
+      err = perr.message;
+    } else {
+      fast::Walk(tree->root(), [](fast::Node* node) {
+        if (auto* lit = node->As<fast::NumericLiteral>()) {
+          lit->raw = {};
+          lit->value = lit->value == 0.0
+                           ? std::numeric_limits<double>::quiet_NaN()
+                           : std::numeric_limits<double>::infinity();
+        }
+        return true;
+      });
+      Builder b(tree.get(), &rng, &env);
+      MutationContext mctx;
+      mctx.env = &env;
+      mctx.generators = generators.get();
+      if (mut->Mutate(b, mctx)) {
+        mut_ok = false;
+        err =
+            "wrapped shadowed synthetic literal: " + fast::Print(tree->root());
+      }
+    }
+  }
+  if (mut_ok) {
+    mut->SetNatives(false);
+    const bool blocked = !apply_mut("let x = 4;\n", &out_src);
+    mut->SetNatives(true);
+    if (!blocked) {
+      mut_ok = false;
+      err = "mutator wrapped with SetNatives(false): " + out_src;
+    }
+  }
+  if (mut_ok) {
+    mut_ok =
+        reg.Set("mutators.TurboshaftConstant.in_function_chance", 1.0, &err);
+  }
+  for (int i = 0; i < 10 && mut_ok; ++i) {
+    if (!apply_mut("const a = 1; function f() { return 2; }\n", &out_src) ||
+        out_src.find("return %TurboshaftInt32Constant(2);") ==
+            std::string::npos) {
+      mut_ok = false;
+      err = "did not prefer in-function literal: " + out_src;
+    }
+  }
+  if (mut_ok) {
+    const std::string focus_code =
+        "function a() { return 1; } function b() { return 2; }\n";
+    auto prog = Program::Parse(focus_code, Lineage{}, &err);
+    uint32_t b_id = 0;
+    if (prog != nullptr) {
+      std::unique_ptr<fast::Tree> copy = prog->CopyTree();
+      fast::Walk(copy->root(), [&](fast::Node* node) {
+        if (auto* fn = node->As<fast::FunctionDeclaration>();
+            fn != nullptr && fn->name != nullptr && fn->name->name == "b") {
+          b_id = fn->id;
+        }
+        return true;
+      });
+    }
+    mut_ok = prog != nullptr && b_id != 0;
+    for (int i = 0; i < 10 && mut_ok; ++i) {
+      std::unique_ptr<fast::Tree> mutated =
+          ApplyMutation(*mut, *prog, nullptr, rng, env, *generators, 1, nullptr,
+                        nullptr, b_id);
+      if (mutated == nullptr ||
+          fast::Print(mutated->root())
+                  .find("return %TurboshaftInt32Constant(2);") ==
+              std::string::npos) {
+        mut_ok = false;
+        err = "focus_root_ did not restrict wrap to function b";
+      }
+    }
+  }
+  reg.Reset();
+  checker->Check(
+      "turboshaft constants: mutator wraps constants and respects guards",
+      mut_ok, err);
+}
+
 void CheckBoundedCallArguments(Checker* checker) {
   std::string params;
   for (int i = 0; i < 512; i++) {
@@ -6288,6 +6819,7 @@ void RunSelectionChecks(Checker* checker, const std::string& testdata_dir,
   CheckWasmModule(checker);
   CheckWasmBytesLiteral(checker);
   CheckEs2025Closures(checker);
+  CheckTurboshaftConstants(checker);
   CheckBoundedCallArguments(checker);
 }
 

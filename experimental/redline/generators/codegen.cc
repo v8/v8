@@ -6,7 +6,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
+#include <limits>
 #include <string>
 
 #include "experimental/redline/core/tunable.h"
@@ -52,6 +54,13 @@ bool IsIdentifierName(std::string_view name) {
   return true;
 }
 
+bool IsInt32Number(double value) {
+  return std::isfinite(value) && !(value == 0.0 && std::signbit(value)) &&
+         value >= static_cast<double>(std::numeric_limits<int32_t>::min()) &&
+         value <= static_cast<double>(std::numeric_limits<int32_t>::max()) &&
+         value == static_cast<double>(static_cast<int32_t>(value));
+}
+
 // --- GenContext
 // ----------------------------------------------------------------
 
@@ -65,6 +74,7 @@ GenContext GenContext::Nested(bool is_function, bool is_arrow, bool is_async,
   nested.max_depth = max_depth;
   nested.expr_depth = expr_depth;
   nested.natives = natives;
+  nested.in_dynamic = in_dynamic;
   nested.out = nullptr;
   if (is_function) {
     nested.syntax.in_function = true;
@@ -98,6 +108,7 @@ GenContext GenContext::Inner(bool in_loop, bool in_switch) const {
   inner.max_depth = max_depth;
   inner.expr_depth = expr_depth;
   inner.natives = natives;
+  inner.in_dynamic = in_dynamic;
   inner.out = nullptr;
   inner.cannot_throw = cannot_throw;  // the inner block runs here too
   if (in_loop) {
@@ -145,6 +156,43 @@ fast::Expression* CodeGen::Integer() {
     default:
       return mk::Num(
           tree(), static_cast<double>(r.Range(0, kLiteralLargeIntMax.AsInt())));
+  }
+}
+
+fast::Expression* CodeGen::Int32() {
+  Random& r = rng();
+  switch (r.Index(5)) {
+    case 0:
+      return mk::Num(
+          tree(), static_cast<double>(r.Range(0, kLiteralSmallIntMax.AsInt())));
+    case 1:
+      return mk::Num(
+          tree(), static_cast<double>(r.Range(kLiteralMediumIntMin.AsInt(),
+                                              kLiteralMediumIntMax.AsInt())));
+    case 2: {
+      size_t count = 0;
+      for (double v : env().numbers()) {
+        if (IsInt32Number(v)) {
+          ++count;
+        }
+      }
+      if (count == 0) {
+        return mk::Num(tree(), 1.0);
+      }
+      size_t target = r.Index(count);
+      for (double v : env().numbers()) {
+        if (IsInt32Number(v) && target-- == 0) {
+          return mk::Num(tree(), v);
+        }
+      }
+      return mk::Num(tree(), 1.0);
+    }
+    case 3:
+      return mk::Num(
+          tree(), static_cast<double>(r.Range(0, kLiteralLargeIntMax.AsInt())));
+    default:
+      return mk::Num(tree(),
+                     static_cast<double>(static_cast<int32_t>(r.Next())));
   }
 }
 
@@ -2176,18 +2224,18 @@ bool CodeGen::ImplicitGlobalAllowed(std::string_view name) {
   // No binding of this name can be in scope. The assignment must create a
   // property of the global object. It must not store to a constant or into
   // the TDZ of a lexical binding.
+  if (ctx_.in_dynamic) {
+    return false;
+  }
   for (const redline::Variable& v : ctx_.visible) {
     if (v.name == name) {
       return false;
     }
   }
-  if (!ctx_.slot.valid()) {
-    return true;
-  }
-  fast::ScopeAnalysis& analysis = ctx_.builder.scopes();
-  for (const fast::Scope* scope = analysis.ScopeOf(ctx_.slot.owner);
-       scope != nullptr; scope = scope->parent) {
-    if (scope->by_name.contains(name) || scope->is_dynamic()) {
+  if (ctx_.slot.owner != nullptr) {
+    const fast::Scope* scope = ctx_.builder.scopes().ScopeOf(ctx_.slot.owner);
+    if (scope == nullptr || scope->is_dynamic() ||
+        scope->Lookup(name) != nullptr) {
       return false;
     }
   }

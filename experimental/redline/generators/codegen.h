@@ -29,6 +29,7 @@ class CodeGen {
 
   fast::Expression* Literal(JsType type = JsType::kUnknown);
   fast::Expression* Integer();  // small or interesting integer
+  fast::Expression* Int32();    // exact signed 32-bit integer, never `-0`
   fast::Expression* Number();
   fast::Expression* String();
   fast::Expression* Boolean();
@@ -167,6 +168,8 @@ class CodeGen {
                                           int max_args = 3);
   // Wraps an expression in a statement.
   fast::Statement* Stmt(fast::Expression* e) { return mk::ExprStmt(tree(), e); }
+  // True if `name` has no binding in scope and no enclosing dynamic scope.
+  bool ImplicitGlobalAllowed(std::string_view name);
 
   // Operator tables.
   static fast::BinaryOp RandomArithmeticOp(Random& rng);
@@ -202,15 +205,15 @@ class CodeGen {
   // uses `name`. With `hoists` (a `var`), the statements of the tree block
   // count even inside nested generated code.
   bool NameIsFreeHere(std::string_view name, bool hoists);
-  // True if `x = v;` with this name creates a global property: no binding
-  // of the name is in scope, and no scope is dynamic.
-  bool ImplicitGlobalAllowed(std::string_view name);
 
   GenContext& ctx_;
 };
 
 // True for names usable as `obj.name` without quoting.
 bool IsIdentifierName(std::string_view name);
+
+// True if `value` is an exact signed 32-bit integer, excluding `-0`.
+bool IsInt32Number(double value);
 
 }  // namespace redline
 

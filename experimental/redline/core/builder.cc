@@ -1505,6 +1505,14 @@ JsType Builder::GuessExpression(Builder* builder, const Environment* env,
       }
       return JsType::kUnknown;
     }
+    case NodeKind::kNativeCallExpression: {
+      std::string_view name = e->Cast<NativeCallExpression>()->name;
+      if (name == "TurboshaftInt32Constant" ||
+          name == "TurboshaftFloat64Constant") {
+        return JsType::kNumber;
+      }
+      return JsType::kUnknown;
+    }
     default:
       return JsType::kUnknown;
   }

@@ -520,6 +520,8 @@ Environment::Environment() {
       {"GetHoleNaN", 0, T::kUnknown},
       {"GetUndefinedNaN", 0, T::kUnknown},
       {"AllocateHeapNumberWithValue", 1, T::kNumber},
+      {"TurboshaftInt32Constant", 1, T::kNumber},
+      {"TurboshaftFloat64Constant", 1, T::kNumber},
       {"ConstructThinString", 1, T::kString},
       {"ConstructInternalizedString", 1, T::kString},
       {"MajorGCForCompilerTesting", 0, T::kUnknown},
