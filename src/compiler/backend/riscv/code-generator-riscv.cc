@@ -4892,7 +4892,9 @@ void AssembleBranchToLabels(CodeGenerator* gen, MacroAssembler* masm,
         __ Branch(tlabel, cc, i.OutputRegister(), Operand(kScratchReg));
       } else if (!is_overflow) {
         __ Branch(tlabel);
+        return;
       }
+      if (!fallthru) __ Branch(flabel);  // no fallthru to flabel.
       return;
     }
     DCHECK(instr->InputAt(1)->IsRegister());
