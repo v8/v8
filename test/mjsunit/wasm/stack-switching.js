@@ -675,3 +675,73 @@ instance = builder.instantiate( {m: {
   assertEquals(1, e.resume_on_t1(inst2.exports.s0));
   assertEquals(1, e.resume_on_d2(inst3.exports.s0));
 })();
+
+(function TestNullDereferenceTrapMessages() {
+  print(arguments.callee.name);
+  let null_builder = new WasmModuleBuilder();
+  let sig_v_v = null_builder.addType(kSig_v_v);
+  let cont_v = null_builder.addCont(sig_v_v);
+  let sig_v_c = null_builder.addType(makeSig([wasmRefNullType(cont_v)], []));
+  let cont_c = null_builder.addCont(sig_v_c);
+  let sig_e_v = null_builder.addType(makeSig([], [kWasmExnRef]));
+  let tag = null_builder.addTag(kSig_v_v);
+  // Load nulls from mutable globals so Turboshaft emits trap-handler null
+  // checks rather than folding statically null constants to explicit traps.
+  let g_func = null_builder.addGlobal(wasmRefNullType(sig_v_v), true, false);
+  let g_cont = null_builder.addGlobal(wasmRefNullType(cont_v), true, false);
+  let g_cont_c = null_builder.addGlobal(wasmRefNullType(cont_c), true, false);
+
+  null_builder.addFunction("cont_new", kSig_v_v)
+      .addBody([
+        kExprGlobalGet, g_func.index,
+        kExprContNew, cont_v,
+        kExprDrop,
+      ]).exportFunc();
+  null_builder.addFunction("cont_bind", kSig_v_v)
+      .addBody([
+        kExprGlobalGet, g_cont.index,
+        kExprContBind, cont_v, cont_v,
+        kExprDrop,
+      ]).exportFunc();
+  null_builder.addFunction("resume", kSig_v_v)
+      .addBody([
+        kExprGlobalGet, g_cont.index,
+        kExprResume, cont_v, 0,
+      ]).exportFunc();
+  null_builder.addFunction("resume_throw", kSig_v_v)
+      .addBody([
+        kExprGlobalGet, g_cont.index,
+        kExprResumeThrow, cont_v, tag, 0,
+      ]).exportFunc();
+  null_builder.addFunction("resume_throw_ref", kSig_v_v)
+      .addBody([
+        kExprBlock, sig_e_v,
+          kExprTryTable, kWasmVoid, 1, kCatchAllRef, 0,
+            kExprThrow, tag,
+          kExprEnd,
+          kExprUnreachable,
+        kExprEnd,
+        kExprGlobalGet, g_cont.index,
+        kExprResumeThrowRef, cont_v, 0,
+      ]).exportFunc();
+  let switch_null_body = null_builder.addFunction("switch_null_body", sig_v_v)
+      .addBody([
+        kExprGlobalGet, g_cont_c.index,
+        kExprSwitch, cont_c, tag,
+      ]);
+  null_builder.addDeclarativeElementSegment([switch_null_body.index]);
+  null_builder.addFunction("switch_null", kSig_v_v)
+      .addBody([
+        kExprRefFunc, switch_null_body.index,
+        kExprContNew, cont_v,
+        kExprResume, cont_v, 1, kOnSwitch, tag,
+      ]).exportFunc();
+
+  let e = null_builder.instantiate().exports;
+  assertTraps(kTrapNullDereference, e.cont_new);
+  assertTraps(kTrapNullDereference, e.cont_bind);
+  assertTraps(kTrapNullDereference, e.resume);
+  assertTraps(kTrapNullDereference, e.resume_throw);
+  assertTraps(kTrapNullDereference, e.resume_throw_ref);
+  assertTraps(kTrapNullDereference, e.switch_null);
+})();

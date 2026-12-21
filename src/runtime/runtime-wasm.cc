@@ -200,7 +200,11 @@ MessageTemplate DetermineTrapHandlerMessage(Isolate* isolate) {
   if (op == wasm::kGCPrefix || op == wasm::kExprRefAsNonNull ||
       op == wasm::kExprCallRef || op == wasm::kExprReturnCallRef ||
       // Calling imported string function with null can trigger a signal.
-      op == wasm::kExprCallFunction || op == wasm::kExprReturnCall) {
+      op == wasm::kExprCallFunction || op == wasm::kExprReturnCall ||
+      // WasmFX implicit null checks.
+      op == wasm::kExprContNew || op == wasm::kExprContBind ||
+      op == wasm::kExprResume || op == wasm::kExprResumeThrow ||
+      op == wasm::kExprResumeThrowRef || op == wasm::kExprSwitch) {
     message = MessageTemplate::kWasmTrapNullDereference;
   } else if (op == wasm::kAtomicPrefix) {
     op = wasm::Decoder{wire_bytes}

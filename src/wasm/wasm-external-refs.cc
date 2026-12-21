@@ -1473,7 +1473,7 @@ Address suspend_wasmfx_stack(Isolate* isolate, Address sp, Address fp,
   }
   wasm::StackMemory* to = result.handler;
 
-  DCHECK(from->Contains(arg_buffer));
+  DCHECK_IMPLIES(arg_buffer != kNullAddress, from->Contains(arg_buffer));
   DCHECK_EQ(from->num_bound_args(), 0);
   DCHECK(from->param_types().empty());
   from->set_arg_buffer(arg_buffer);

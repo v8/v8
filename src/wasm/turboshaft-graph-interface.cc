@@ -4142,25 +4142,35 @@ class TurboshaftGraphBuildingInterface
 
   void ContNew(FullDecoder* decoder, const ContIndexImmediate& imm,
                const Value& func_ref, Value* result) {
-    __ TrapIf(__ IsNull(func_ref.get<Object>(), func_ref.type),
-              TrapId::kTrapNullDereference);
+    V<WasmFuncRef> non_null_func = NullCheck<WasmFuncRef>(func_ref);
     CanonicalTypeIndex canonical_sig_id =
         decoder->module_->canonical_type_id(imm.cont_type->contfun_typeindex());
-    result->op = __ WasmCallRuntime(
-        decoder->zone(), Runtime::kWasmAllocateContinuation,
-        {instance_cache_.trusted_instance_data(), func_ref.op,
-         __ TagSmi(
-             __ RelocatableWasmCanonicalSignatureId(canonical_sig_id.index))},
-        __ NoContextConstant());
+    result->op = __ AnnotateWasmType(
+        V<Object>::Cast(__ WasmCallRuntime(
+            decoder->zone(), Runtime::kWasmAllocateContinuation,
+            {instance_cache_.trusted_instance_data(), non_null_func,
+             __ TagSmi(__ RelocatableWasmCanonicalSignatureId(
+                 canonical_sig_id.index))},
+            __ NoContextConstant())),
+        result->type);
   }
 
   V<WordPtr> CheckContAndGetStack(Value cont_ref,
                                   const ContIndexImmediate& imm) {
-    // 1. Null check.
-    __ TrapIf(__ IsNull(cont_ref.get<Object>(), cont_ref.type),
-              TrapId::kTrapNullDereference);
+    // 1. Null check (implicit via trap handler when available, skipped for
+    // non-nullable continuation references).
+    LoadOp::Kind stack_obj_load_kind = LoadOp::Kind::TaggedBase();
+    if (cont_ref.type.is_nullable()) {
+      DCHECK(cont_ref.type.use_wasm_null());
+      if (null_check_strategy_ == compiler::NullCheckStrategy::kTrapHandler) {
+        stack_obj_load_kind = LoadOp::Kind::TrapOnNull();
+      } else {
+        cont_ref.op = __ AssertNotNull(cont_ref.get<Object>(), cont_ref.type,
+                                       TrapId::kTrapNullDereference);
+      }
+    }
     V<WasmStackObject> stack_obj =
-        __ Load(cont_ref.op, LoadOp::Kind::TaggedBase(),
+        __ Load(cont_ref.op, stack_obj_load_kind.Immutable(),
                 MemoryRepresentation::TaggedPointer(),
                 offsetof(WasmContinuationObject, stack_obj_));
     V<WordPtr> stack = __ LoadExternalPointerFromObject(
@@ -4218,9 +4228,6 @@ class TurboshaftGraphBuildingInterface
         decoder->module_->signature(orig_imm.cont_type->contfun_typeindex());
     const FunctionSig* output_sig =
         decoder->module_->signature(new_imm.cont_type->contfun_typeindex());
-    V<WordPtr> arg_buffer = __ Load(stack, LoadOp::Kind::RawAligned(),
-                                    MemoryRepresentation::UintPtr(),
-                                    StackMemory::arg_buffer_offset());
     uint32_t delta = static_cast<uint32_t>(input_sig->parameters().size() -
                                            output_sig->parameters().size());
 
@@ -4228,18 +4235,25 @@ class TurboshaftGraphBuildingInterface
     // out-of-sandbox StackMemory* (avoiding an in-sandbox double-fetch).
     V<WasmContinuationObject> cont = AllocateContinuationObject(stack);
 
-    // Store the bound arguments before publishing them via `wasm_cont_bind`.
-    // Both the buffer stores and the C call disallow GC reordering so no
-    // allocation/GC or trap can be scheduled between them.
-    IterateWasmFXArgBuffer(
-        input_sig->parameters(), [&](size_t index, int offset) {
-          if (index < delta) {
-            DCHECK(IsSubtypeOf(args[index].type, input_sig->GetParam(index),
-                               decoder->module_));
-            StoreToWasmFXBuffer(arg_buffer, args[index].op, args[index].type,
-                                offset);
-          }
-        });
+    // Load `arg_buffer` after `AllocateContinuationObject` (avoiding spilling
+    // it across the allocation slow path) and store the bound arguments before
+    // publishing them via `wasm_cont_bind`. Both the buffer stores and the C
+    // call disallow GC reordering so no allocation/GC or trap can be scheduled
+    // between them.
+    if (delta > 0) {
+      V<WordPtr> arg_buffer = __ Load(stack, LoadOp::Kind::RawAligned(),
+                                      MemoryRepresentation::UintPtr(),
+                                      StackMemory::arg_buffer_offset());
+      IterateWasmFXArgBuffer(
+          input_sig->parameters(), [&](size_t index, int offset) {
+            if (index < delta) {
+              DCHECK(IsSubtypeOf(args[index].type, input_sig->GetParam(index),
+                                 decoder->module_));
+              StoreToWasmFXBuffer(arg_buffer, args[index].op, args[index].type,
+                                  offset);
+            }
+          });
+    }
     auto sig = FixedSizeSignature<MachineType>::Params(
         MachineType::TaggedPointer(), MachineType::UintPtr(),
         MachineType::Int32(), MachineType::Uint32());
@@ -4249,7 +4263,7 @@ class TurboshaftGraphBuildingInterface
              {cont, stack, __ Word32Constant(delta),
               __ RelocatableWasmCanonicalSignatureId(new_csig_index.index)},
              OpEffects().CanCallAnything().CanDoRawHeapAccess());
-    result->op = cont;
+    result->op = __ AnnotateWasmType(cont, result->type);
   }
 
   std::pair<V<WordPtr>, base::Vector<compiler::turboshaft::EffectHandler>>
@@ -4484,18 +4498,23 @@ class TurboshaftGraphBuildingInterface
     auto [return_size, return_alignment] =
         GetBufferSizeAndAlignmentFor(return_sig->parameters());
 
-    V<WordPtr> result_buffer = __ StackSlot(return_size, return_alignment);
+    V<WordPtr> result_buffer =
+        return_size == 0 ? __ UintPtrConstant(0)
+                         : __ StackSlot(return_size, return_alignment);
 
-    CallBuiltinThroughJumptable<BuiltinCallDescriptor::WasmFXSwitch>(
-        decoder, native_context,
-        {__ WordPtrConstant(tag_imm.index), cont, stack, result_buffer,
-         __ RelocatableWasmCanonicalSignatureId(return_csig_index.index)},
-        CheckForException::kCatchInThisFrame);
+    V<WordPtr> returned_buffer =
+        CallBuiltinThroughJumptable<BuiltinCallDescriptor::WasmFXSwitch>(
+            decoder, native_context,
+            {__ WordPtrConstant(tag_imm.index), cont, stack, result_buffer,
+             __ RelocatableWasmCanonicalSignatureId(return_csig_index.index)},
+            CheckForException::kCatchInThisFrame);
     // Keep the continuation object alive to ensure that the external stack
     // pointer is not freed prematurely.
     __ Retain(V<Object>::Cast(cont_ref.op));
 
-    UnpackResumeReturns(return_sig->parameters(), returns, result_buffer);
+    // Unpack returns from the returned arg buffer so `result_buffer` does not
+    // need to be spilled across the switch call.
+    UnpackResumeReturns(return_sig->parameters(), returns, returned_buffer);
   }
 
   void BeginEffectHandlers(FullDecoder* decoder) {
@@ -4571,9 +4590,12 @@ class TurboshaftGraphBuildingInterface
         GetBufferSizeAndAlignmentFor(sig->parameters());
     auto [return_size, return_alignment] =
         GetBufferSizeAndAlignmentFor(sig->returns());
-    OpIndex arg_buffer =
-        __ StackSlot(std::max(arg_size, return_size),
-                     std::max(arg_alignment, return_alignment));
+    int buffer_size = std::max(arg_size, return_size);
+    V<WordPtr> arg_buffer =
+        buffer_size == 0
+            ? __ UintPtrConstant(0)
+            : __ StackSlot(buffer_size,
+                           std::max(arg_alignment, return_alignment));
 
     IterateWasmFXArgBuffer(sig->parameters(), [&](size_t index, int offset) {
       DCHECK(IsSubtypeOf(args[index].type, sig->GetParam(index),
@@ -4587,14 +4609,7 @@ class TurboshaftGraphBuildingInterface
 
     // Unpack tag returns from the returned arg_buffer so {arg_buffer} does not
     // need to be spilled across the suspend call.
-    IterateWasmFXArgBuffer(sig->returns(), [&](size_t index, int offset) {
-      DCHECK(IsSubtypeOf(sig->GetReturn(index), returns[index].type,
-                         decoder->module_));
-      OpIndex loaded =
-          LoadFromWasmFXBuffer(result_buffer, offset, sig->GetReturn(index));
-      returns[index].op =
-          AnnotateResultIfReference(loaded, returns[index].type);
-    });
+    UnpackResumeReturns(sig->returns(), returns, result_buffer);
   }
 
   void AtomicNotify(FullDecoder* decoder, const MemoryAccessImmediate& imm,

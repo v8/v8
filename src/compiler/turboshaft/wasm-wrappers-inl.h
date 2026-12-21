@@ -727,8 +727,10 @@ void WasmWrapperTSGraphBuilder<Assembler>::BuildWasmStackEntryWrapper() {
   auto [size, alignment] = GetBufferSizeAndAlignmentFor(sig_->returns());
   // The stack is not freed immediately on return, so the pointer stays valid
   // until its use in the parent stack.
-  OpIndex result_buffer =
-      __ StackSlot(size, std::max(2 * kSystemPointerSize, alignment));
+  V<WordPtr> result_buffer =
+      size == 0
+          ? __ UintPtrConstant(0)
+          : __ StackSlot(size, std::max(2 * kSystemPointerSize, alignment));
   IterateWasmFXArgBuffer(sig_->returns(), [&](size_t index, int offset) {
     CanonicalValueType type = sig_->GetReturn(index);
     // On-stack refs are uncompressed.
