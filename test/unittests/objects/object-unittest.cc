@@ -5,8 +5,11 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <vector>
 
+#include "absl/container/flat_hash_set.h"
 #include "src/api/api-inl.h"
+#include "src/base/utils/random-number-generator.h"
 #include "src/codegen/compiler.h"
 #include "src/objects/contexts.h"
 #include "src/objects/field-index-inl.h"
@@ -1135,6 +1138,118 @@ TEST_F(ObjectTest, JSDataObjectBuilderTryBuildFastObject) {
           [&](int index) { return *owned_vals[index]; })
           .ToHandleChecked();
   CHECK_EQ(*owned_hn, owned_built->RawFastPropertyAt(double_field_index));
+}
+
+namespace {
+
+void CheckObjectHasherSwissTableCollisions(
+    const char* name, const std::vector<Tagged<Object>>& keys) {
+  SCOPED_TRACE(name);
+  size_t collisions = 0;
+  struct CountingKeyEqual {
+    size_t* collisions;
+    bool operator()(Tagged<Object> a, Tagged<Object> b) const {
+      bool equal = Object::KeyEqualSafe{}(a, b);
+      if (!equal) ++(*collisions);
+      return equal;
+    }
+  };
+
+  absl::flat_hash_set<Tagged<Object>, Object::Hasher, CountingKeyEqual> set(
+      0, Object::Hasher{}, CountingKeyEqual{&collisions});
+
+  // Count unequal KeyEqual calls (hash collisions along the probe chain;
+  // counting only unequal comparisons ignores debug-mode self-checks in
+  // SwissTable::emplace_at). With a well-mixed hash this stays well below 1
+  // collision per operation; with H1 or H2 collapse it blows up to O(N^2).
+  for (Tagged<Object> key : keys) {
+    EXPECT_TRUE(set.insert(key).second);
+  }
+  EXPECT_LT(collisions, keys.size());
+
+  collisions = 0;
+  for (Tagged<Object> key : keys) {
+    EXPECT_TRUE(set.contains(key));
+  }
+  EXPECT_LT(collisions, keys.size());
+}
+
+std::vector<Tagged<Object>> MakeStridedTaggedObjects(Address base,
+                                                     Address stride,
+                                                     size_t count) {
+  std::vector<Tagged<Object>> keys;
+  keys.reserve(count);
+  for (size_t i = 0; i < count; ++i) {
+    keys.push_back(Tagged<Object>(base + i * stride + kHeapObjectTag));
+  }
+  return keys;
+}
+
+}  // namespace
+
+TEST(Object, HasherSwissTableCollisions) {
+  // Regression test for https://crbug.com/598876207: Object::Hasher is used
+  // with Abseil SwissTable containers (e.g. KeyToValues in
+  // MarkTransitiveClosureLinear). Verify that inserting and looking up distinct
+  // tagged addresses across realistic layouts does not cause excessive
+  // collisions.
+  constexpr size_t kNumObjects = 4096;
+#ifdef V8_COMPRESS_POINTERS
+  constexpr Address kCageBase = Address{0x1234} << 32;
+#else
+  constexpr Address kCageBase = 0;
+#endif  // V8_COMPRESS_POINTERS
+  constexpr Address kBase = kCageBase + 0x00100000;
+
+  // 1. Tight kTaggedSize stride (e.g. small objects packed in a LAB).
+  CheckObjectHasherSwissTableCollisions(
+      "tagged_stride",
+      MakeStridedTaggedObjects(kBase, kTaggedSize, kNumObjects));
+
+  // 2. Dense intra-page 16-byte stride (varying only low-mid bits).
+  CheckObjectHasherSwissTableCollisions(
+      "dense_16b_stride", MakeStridedTaggedObjects(kBase, 16, kNumObjects));
+
+  // 3. Cross-page 256 KiB stride (identical low 18 bits, e.g. LargePages or
+  //    matching offsets across normal pages).
+  CheckObjectHasherSwissTableCollisions(
+      "cross_page_256k_stride",
+      MakeStridedTaggedObjects(kBase, Address{1} << 18, kNumObjects));
+
+  // 4. Pseudo-random aligned addresses spread across the 4 GiB range.
+  {
+    base::RandomNumberGenerator rng(42);
+    std::vector<uint64_t> samples =
+        rng.NextSample(uint64_t{1} << (32 - kTaggedSizeLog2), kNumObjects);
+    std::vector<Tagged<Object>> keys;
+    keys.reserve(kNumObjects);
+    for (uint64_t s : samples) {
+      keys.push_back(Tagged<Object>(
+          kCageBase + (static_cast<Address>(s) << kTaggedSizeLog2) +
+          kHeapObjectTag));
+    }
+    CheckObjectHasherSwissTableCollisions("random_4gb", keys);
+  }
+
+  // 5. Sequential Smis.
+  {
+    std::vector<Tagged<Object>> keys;
+    keys.reserve(kNumObjects);
+    for (size_t i = 0; i < kNumObjects; ++i) {
+      keys.push_back(Smi::FromInt(static_cast<int>(i)));
+    }
+    CheckObjectHasherSwissTableCollisions("sequential_smis", keys);
+  }
+
+#ifdef V8_COMPRESS_POINTERS
+  // Object::Hasher must remain consistent with TaggedImpl::operator==, which
+  // compares compressed Tagged_t values.
+  Object::Hasher hasher;
+  constexpr Address kLow = 0x12345679;
+  Tagged<Object> a(kLow);
+  Tagged<Object> b((Address{0x1} << 32) | kLow);
+  EXPECT_EQ(hasher(a), hasher(b));
+#endif  // V8_COMPRESS_POINTERS
 }
 
 }  // namespace internal

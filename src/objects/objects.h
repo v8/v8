@@ -13,6 +13,7 @@
 #include "src/base/bits.h"
 #include "src/base/build_config.h"
 #include "src/base/flags.h"
+#include "src/base/hashing.h"
 #include "src/base/logging.h"
 #include "src/base/memory.h"
 #include "src/base/sanitizer/tsan.h"
@@ -522,10 +523,14 @@ class Object : public AllStatic {
   // Layout description.
   static const int kHeaderSize = 0;  // Object does not take up any space.
 
-  // For use with std::unordered_set.
+  // For use with std::unordered_{set,map} and absl::flat_hash_{set,map}.
+  // Mixes the compressed tagged value into a full size_t hash so both high bits
+  // (used by SwissTable MultiplyHigh bucket indexing) and low bits (used by H2)
+  // have full entropy.
   struct Hasher {
     size_t operator()(const Tagged<Object> o) const {
-      return std::hash<v8::internal::Address>{}(static_cast<Tagged_t>(o.ptr()));
+      return base::hash<v8::internal::Address>{}(
+          static_cast<Tagged_t>(o.ptr()));
     }
   };
 
