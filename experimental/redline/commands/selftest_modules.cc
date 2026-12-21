@@ -14,8 +14,11 @@
 #include <vector>
 
 #include "experimental/redline/base/file_util.h"
+#include "experimental/redline/base/flags.h"
 #include "experimental/redline/base/log.h"
+#include "experimental/redline/base/subprocess.h"
 #include "experimental/redline/base/v8_runtime.h"
+#include "experimental/redline/commands/command.h"
 #include "experimental/redline/core/ast_builder.h"
 #include "experimental/redline/core/builder.h"
 #include "experimental/redline/core/environment.h"
@@ -1228,6 +1231,55 @@ void RunModulesOfflineChecks(Checker* checker) {
         clique_ok && lattice_ok && fan_ok,
         StringPrintf("clique=%d lattice=%d fan=%d", clique_ok, lattice_ok,
                      fan_ok));
+  }
+
+  {
+    const char* const mod_argv[] = {
+        "parse", "--module", "--quiet",
+        "--source=import './a.mjs'; export const x = await 1;"};
+    const char* const bundle_argv[] = {
+        "parse", "--bundle", "--quiet",
+        "--source=// JS_BUNDLE_MODULE_ENTRYPOINT:e.mjs\nexport default 1;\n"};
+    const char* const auto_argv[] = {
+        "parse", "--quiet",
+        "--source=// JS_BUNDLE_MODULE_ENTRYPOINT:e.mjs\nexport default 1;\n"};
+    const int mod_rc = kParseCommand.run(Flags::Parse(4, mod_argv, 1));
+    const int bundle_rc = kParseCommand.run(Flags::Parse(4, bundle_argv, 1));
+    const int auto_rc = kParseCommand.run(Flags::Parse(3, auto_argv, 1));
+    fast::ParseError scope_err;
+    auto mod_tree = fast::Parser::ParseModule("export const x = await 1;\n",
+                                              fast::ParseOptions(), &scope_err);
+    auto mod_scopes = mod_tree != nullptr
+                          ? fast::ScopeAnalysis::Analyze(mod_tree.get())
+                          : nullptr;
+    const bool mod_scope_ok =
+        mod_scopes != nullptr && mod_scopes->root() != nullptr &&
+        mod_scopes->root()->kind == fast::ScopeKind::kModule &&
+        mod_scopes->root()->is_async && mod_scopes->root()->strict;
+    char exe_buf[4096];
+    const ssize_t exe_len =
+        readlink("/proc/self/exe", exe_buf, sizeof(exe_buf) - 1);
+    int both_rc = -1;
+    int plain_bundle_rc = -1;
+    if (exe_len > 0) {
+      const std::string self_exe(exe_buf, static_cast<size_t>(exe_len));
+      SubprocessResult both_res = RunSubprocess(
+          {self_exe, "parse", "--module", "--bundle", "--quiet", "--source=1"},
+          10000);
+      SubprocessResult plain_res = RunSubprocess(
+          {self_exe, "parse", "--bundle", "--quiet", "--source=let x = 1;"},
+          10000);
+      both_rc = both_res.started ? both_res.exit_code : -1;
+      plain_bundle_rc = plain_res.started ? plain_res.exit_code : -1;
+    }
+    checker->Check(
+        "modules: `redline parse` supports --module, --bundle, and auto-detect",
+        mod_rc == kExitOk && bundle_rc == kExitOk && auto_rc == kExitOk &&
+            mod_scope_ok && both_rc == kExitUsage &&
+            plain_bundle_rc == kExitFailure,
+        StringPrintf("module=%d bundle=%d auto=%d scope=%d both=%d plain=%d",
+                     mod_rc, bundle_rc, auto_rc, mod_scope_ok ? 1 : 0, both_rc,
+                     plain_bundle_rc));
   }
 }
 

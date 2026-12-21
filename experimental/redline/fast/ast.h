@@ -314,6 +314,7 @@ struct Program : Node {
   std::vector<Statement*> body;
   std::vector<BundleModule*> modules;
   bool strict = false;  // has a "use strict" directive
+  bool is_module = false;
   bool is_bundle() const { return !modules.empty(); }
 };
 

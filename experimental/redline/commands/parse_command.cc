@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "experimental/redline/base/file_util.h"
@@ -44,6 +45,9 @@ const char kUsage[] =
     "  --no-fixpoint      skip the print/reparse/print check\n"
     "  --no-natives       reject %Native() calls\n"
     "  --strict           parse as strict mode code\n"
+    "  --module           parse as an ECMAScript module (not with --bundle)\n"
+    "  --bundle           parse as a d8 --bundle source (auto-detected by\n"
+    "                     default when neither flag is set)\n"
     "  --scopes           dump the scope analysis (scopes, bindings, refs)\n"
     "  --rename[=all]     rename all variables (or also functions/classes)\n"
     "                     to fresh names before printing\n"
@@ -65,15 +69,32 @@ struct ScopeFlags {
   fast::RenameScope rename_scope = fast::RenameScope::kVariables;
 };
 
+enum class ParseMode { kScript, kModule, kBundle };
+
+std::unique_ptr<fast::Tree> ParseWithMode(std::string_view source,
+                                          ParseMode mode,
+                                          const fast::ParseOptions& options,
+                                          fast::ParseError* error) {
+  switch (mode) {
+    case ParseMode::kScript:
+      return fast::Parser::ParseScript(source, options, error);
+    case ParseMode::kModule:
+      return fast::Parser::ParseModule(source, options, error);
+    case ParseMode::kBundle:
+      return fast::Parser::ParseBundle(source, options, error);
+  }
+  return nullptr;
+}
+
 Outcome ProcessOne(const std::string& name, const std::string& source,
-                   const fast::ParseOptions& parse_options,
+                   ParseMode mode, const fast::ParseOptions& parse_options,
                    const fast::PrintOptions& print_options, bool do_print,
                    bool do_fixpoint, const ScopeFlags& scope_flags) {
   Outcome outcome;
   fast::ParseError error;
   Stopwatch stopwatch;
   std::unique_ptr<fast::Tree> tree =
-      fast::Parser::ParseScript(source, parse_options, &error);
+      ParseWithMode(source, mode, parse_options, &error);
   outcome.parse_ms = static_cast<double>(stopwatch.ElapsedUs()) / 1000.0;
   if (!tree) {
     outcome.message = error.ToString();
@@ -124,7 +145,7 @@ Outcome ProcessOne(const std::string& name, const std::string& source,
                             : fast::Print(tree->root(), plain);
     fast::ParseError reparse_error;
     std::unique_ptr<fast::Tree> second =
-        fast::Parser::ParseScript(first, parse_options, &reparse_error);
+        ParseWithMode(first, mode, parse_options, &reparse_error);
     if (!second) {
       outcome.fixpoint = false;
       outcome.message =
@@ -163,6 +184,15 @@ Outcome ProcessOne(const std::string& name, const std::string& source,
 }
 
 int RunParse(const Flags& flags) {
+  const bool as_module = flags.GetBool("module", false);
+  const bool as_bundle = flags.GetBool("bundle", false);
+  if (as_module && as_bundle) {
+    REDLINE_ERROR(kLog, "cannot set both --module and --bundle");
+    return kExitUsage;
+  }
+  const ParseMode mode = as_module   ? ParseMode::kModule
+                         : as_bundle ? ParseMode::kBundle
+                                     : ParseMode::kScript;
   fast::ParseOptions parse_options;
   parse_options.allow_natives_syntax = !flags.GetBool("no-natives", false);
   parse_options.strict = flags.GetBool("strict", false);
@@ -205,8 +235,9 @@ int RunParse(const Flags& flags) {
   uint64_t total_nodes = 0;
   double total_parse_ms = 0;
   for (const auto& [name, source] : inputs) {
-    Outcome outcome = ProcessOne(name, source, parse_options, print_options,
-                                 do_print, do_fixpoint, scope_flags);
+    Outcome outcome =
+        ProcessOne(name, source, mode, parse_options, print_options, do_print,
+                   do_fixpoint, scope_flags);
     total_nodes += outcome.nodes;
     total_parse_ms += outcome.parse_ms;
     if (!outcome.parsed) {

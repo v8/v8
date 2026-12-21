@@ -190,8 +190,14 @@ class ScopeBuilder {
 
   void Build(Tree* tree) {
     Program* program = tree->root();
-    Scope* root = NewScope(ScopeKind::kScript, program);
+    const ScopeKind root_kind = (!program->is_bundle() && program->is_module)
+                                    ? ScopeKind::kModule
+                                    : ScopeKind::kScript;
+    Scope* root = NewScope(root_kind, program);
     root->strict = program->strict;
+    if (root_kind == ScopeKind::kModule) {
+      root->is_async = true;
+    }
     analysis_->root_ = root;
     if (program->is_bundle()) {
       for (BundleModule* mod : program->modules) {

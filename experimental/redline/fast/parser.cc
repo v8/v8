@@ -724,6 +724,7 @@ Program* Parser::ParseProgram() {
     return nullptr;
   }
   program->strict = strict;
+  program->is_module = options_.is_module;
   program->end = static_cast<int32_t>(source_.size());
   return program;
 }
