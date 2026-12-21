@@ -6451,11 +6451,18 @@ struct ContextShape : VirtualHeapObjectShape {
   static constexpr bool kInstancesHaveStaticSize = false;
   static constexpr vobj::FieldType kBodyFieldType = vobj::FieldType::kTagged;
 
-#define FIELD_LIST(V) \
-  V(length, offsetof(Context, length_), vobj::FieldType::kTagged)
+#define FIELD_LIST(V)                                                \
+  V(length, offsetof(Context, length_), vobj::FieldType::kTagged,    \
+    vobj::FieldConstness::kConstAfterInit)                           \
+  V(scope_info, Context::kScopeInfoOffset, vobj::FieldType::kTagged, \
+    vobj::FieldConstness::kConstAfterInit)                           \
+  V(previous, Context::kPreviousOffset, vobj::FieldType::kTagged,    \
+    vobj::FieldConstness::kConstAfterInit)
 
   DEF_SHAPE(VirtualHeapObjectShape, FIELD_LIST);
 #undef FIELD_LIST
+  static_assert(kHeaderSize ==
+                Context::OffsetOfElementAt(Context::MIN_CONTEXT_SLOTS));
 };
 
 struct VirtualSloppyArgumentsElementsShape : VirtualFixedArrayShape {

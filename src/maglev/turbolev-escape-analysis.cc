@@ -413,6 +413,7 @@ class AnalyzerPrePass {
   V(CheckMapsWithMigration)                   \
   V(CheckMapsWithMigrationAndDeopt)           \
   V(AssumeMap)                                \
+  V(AssumeType)                               \
   V(LoadTaggedField)                          \
   V(LoadContextSlotNoCells)                   \
   V(LoadContextSlot)                          \
@@ -793,6 +794,11 @@ class CandidateAnalyzer {
   }
 
   ProcessResult Process(AssumeMap*, const ProcessingState&) {
+    // Shouldn't make its input escape.
+    return ProcessResult::kContinue;
+  }
+
+  ProcessResult Process(AssumeType*, const ProcessingState&) {
     // Shouldn't make its input escape.
     return ProcessResult::kContinue;
   }
@@ -1844,6 +1850,14 @@ class Elider {
   ProcessResult Process(AssumeMap* node, const ProcessingState&) {
     if (data_.TryGetCandidateInlinedAllocation(node->ObjectInput().node())) {
       TRACE("> Input has been removed, so removing AssumeMaps");
+      return ProcessResult::kRemove;
+    }
+    return ProcessResult::kContinue;
+  }
+
+  ProcessResult Process(AssumeType* node, const ProcessingState&) {
+    if (data_.TryGetCandidateInlinedAllocation(node->input_node(0))) {
+      TRACE("> Input has been removed, so removing AssumeType");
       return ProcessResult::kRemove;
     }
     return ProcessResult::kContinue;

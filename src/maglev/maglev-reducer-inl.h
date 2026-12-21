@@ -7116,10 +7116,10 @@ VirtualObject* MaglevReducer<BaseT>::CreateContext(
   using Shape = ContextShape;
   SBXCHECK_GE(length, Context::MIN_CONTEXT_SLOTS);
   DCHECK_EQ(Context::SizeFor(length) % FieldSizeOf(Shape::kBodyFieldType), 0);
-  DCHECK_EQ(Shape::header_slot_count + length,
+  int slot_count =
+      Shape::header_slot_count + (length - Context::MIN_CONTEXT_SLOTS);
+  DCHECK_EQ(slot_count,
             Context::SizeFor(length) / FieldSizeOf(Shape::kBodyFieldType));
-
-  int slot_count = Shape::header_slot_count + length;
   VirtualObject* vobj = NodeBase::New<VirtualObject>(
       zone(), 0, NewObjectId(), zone(), &Shape::kObjectLayout, map, slot_count);
 
