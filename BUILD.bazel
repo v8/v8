@@ -5012,9 +5012,18 @@ cc_library(
     srcs = ["third_party/simdutf/simdutf.cpp"],
     hdrs = ["third_party/simdutf/simdutf.h"],
     strip_include_prefix = "third_party/simdutf",
+    # TODO(crbug.com/483020951): Remove -Wno-array-bounds once simdutf is
+    # patched upstream (https://github.com/simdutf/simdutf/issues/938); matches
+    # third_party/simdutf/BUILD.gn.
     copts = select({
-        "@v8//bazel/config:is_clang": ["-std=c++20"],
-        "@v8//bazel/config:is_gcc": ["-std=c++20"],
+        "@v8//bazel/config:is_clang": [
+            "-std=c++20",
+            "-Wno-array-bounds",
+        ],
+        "@v8//bazel/config:is_gcc": [
+            "-std=c++20",
+            "-Wno-array-bounds",
+        ],
         "@v8//bazel/config:is_windows": ["/std:c++20"],
         "//conditions:default": [],
     }),
