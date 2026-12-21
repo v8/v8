@@ -29,6 +29,7 @@ using wasm::AppendI32Const;
 using wasm::AppendI64Const;
 using wasm::AppendOp;
 using wasm::CustomSectionInsert;
+using wasm::EncodeCodeEntry;
 using wasm::EncodeExportEntry;
 using wasm::EncodeFuncTypeBody;
 using wasm::EncodeHeapType;
@@ -83,6 +84,7 @@ using wasm::kOpLocalTee;
 using wasm::kOpMemoryCopy;
 using wasm::kOpMemoryFill;
 using wasm::kOpMemoryInit;
+using wasm::kOpNop;
 using wasm::kOpRefCast;
 using wasm::kOpRefCastDescEq;
 using wasm::kOpRefFunc;
@@ -1099,6 +1101,97 @@ bool BuildSubtypeAndFeatureGapEdit(const ModuleAnalysis& analysis,
     }
     if (ok) {
       *plan = std::move(attempt);
+      return true;
+    }
+  }
+  return false;
+}
+
+bool BuildTableMemoryStartGapEdit(const ModuleAnalysis& analysis,
+                                  const GapEditLimits& limits, Random& rng,
+                                  ModuleEditPlan* plan, std::string* detail) {
+  const bool has_start = std::any_of(
+      analysis.sections.begin(), analysis.sections.end(),
+      [](const SectionInfo& s) { return s.id == wasm::kSectionStart; });
+  enum class Kind : uint8_t { kAddTable, kAddMemory, kToggleStart };
+  std::vector<Kind> choices;
+  if (analysis.num_tables <
+      static_cast<uint32_t>(std::max(1, limits.max_tables))) {
+    choices.push_back(Kind::kAddTable);
+  }
+  if (analysis.num_memories <
+      static_cast<uint32_t>(std::max(1, limits.max_memories))) {
+    choices.push_back(Kind::kAddMemory);
+  }
+  const bool can_add_nop_func =
+      analysis.num_types <
+          static_cast<uint32_t>(std::max(1, limits.max_types)) &&
+      analysis.num_defined_functions <
+          static_cast<uint32_t>(std::max(1, limits.max_defined_functions));
+  if (has_start || can_add_nop_func) {
+    choices.push_back(Kind::kToggleStart);
+  }
+  if (choices.empty()) {
+    return false;
+  }
+
+  switch (rng.Pick(choices)) {
+    case Kind::kAddTable: {
+      std::vector<uint8_t> entry;
+      const ValueType elem = ValueType::AbstractRef(
+          rng.Coin() ? ValueTypeKind::kFuncRef : ValueTypeKind::kExternRef,
+          true);
+      if (!EncodeValueType(elem, &entry)) {
+        return false;
+      }
+      const uint64_t initial = static_cast<uint64_t>(rng.Range(0, 4));
+      const bool has_max = rng.Coin();
+      const uint64_t maximum =
+          has_max ? initial + static_cast<uint64_t>(rng.Range(0, 4)) : 0;
+      const bool is_64bit = rng.Coin();
+      EncodeLimits(has_max, /*is_shared=*/false, is_64bit, initial, maximum,
+                   &entry);
+      plan->appends.push_back(
+          VectorSectionAppend{wasm::kSectionTable, 1, std::move(entry)});
+      *detail = "add-table";
+      return true;
+    }
+    case Kind::kAddMemory: {
+      std::vector<uint8_t> entry;
+      const uint64_t initial = static_cast<uint64_t>(rng.Range(0, 1));
+      const uint64_t maximum = initial + static_cast<uint64_t>(rng.Range(0, 2));
+      const bool is_64bit = rng.Coin();
+      EncodeLimits(/*has_maximum=*/true, /*is_shared=*/false, is_64bit, initial,
+                   maximum, &entry);
+      plan->appends.push_back(
+          VectorSectionAppend{wasm::kSectionMemory, 1, std::move(entry)});
+      *detail = "add-memory";
+      return true;
+    }
+    case Kind::kToggleStart: {
+      if (has_start && (!can_add_nop_func || rng.Coin())) {
+        plan->removals.push_back(wasm::kSectionStart);
+        *detail = "remove-start";
+        return true;
+      }
+      // Append a new empty function so the `start` section cannot trap or loop.
+      const uint32_t sig_idx = analysis.num_types;
+      AppendFuncType({}, {}, plan);
+      std::vector<uint8_t> func_entry;
+      EncodeU32Leb(sig_idx, &func_entry);
+      plan->appends.push_back(VectorSectionAppend{wasm::kSectionFunction, 1,
+                                                  std::move(func_entry)});
+      std::vector<uint8_t> code;
+      AppendOp(kOpNop, &code);
+      AppendEnd(&code);
+      std::vector<uint8_t> code_entry;
+      if (!EncodeCodeEntry({}, code, &code_entry)) {
+        return false;
+      }
+      plan->appends.push_back(
+          VectorSectionAppend{wasm::kSectionCode, 1, std::move(code_entry)});
+      plan->set_start_function = analysis.num_functions;
+      *detail = "set-start";
       return true;
     }
   }

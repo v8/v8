@@ -53,6 +53,10 @@ REDLINE_TUNABLE(kMaxTags, "mutators.WasmModuleEdit.max_tags", 32, 1, 512,
                 "most tags in a module before tag appends stop");
 REDLINE_TUNABLE(kMaxExports, "mutators.WasmModuleEdit.max_exports", 128, 1,
                 2048, "most exports in a module before export appends stop");
+REDLINE_TUNABLE(kMaxTables, "mutators.WasmModuleEdit.max_tables", 16, 1, 256,
+                "most tables in a module before table appends stop");
+REDLINE_TUNABLE(kMaxMemories, "mutators.WasmModuleEdit.max_memories", 8, 1, 64,
+                "most memories in a module before memory appends stop");
 REDLINE_TUNABLE(kCustomSectionWeight,
                 "mutators.WasmModuleEdit.custom_section_weight", 0.0, 0.0,
                 100.0,
@@ -66,11 +70,17 @@ REDLINE_TUNABLE(kSubtypeGapWeight, "mutators.WasmModuleEdit.subtype_gap_weight",
                 0.0, 0.0, 100.0,
                 "weight of subtyping, legacy EH, and GC const edits in "
                 "WasmModuleEdit");
+REDLINE_TUNABLE(kTableMemoryStartWeight,
+                "mutators.WasmModuleEdit.table_memory_start_weight", 0.0, 0.0,
+                100.0,
+                "weight of table, memory, and start section edits in "
+                "WasmModuleEdit");
 
 enum class EditKind : uint8_t {
   kCustomSectionGap = 0,
   kStringRefGap = 1,
   kSubtypeGap = 2,
+  kTableMemoryStartGap = 3,
 };
 
 }  // namespace
@@ -81,14 +91,15 @@ WasmModuleEditMutator::WasmModuleEditMutator()
               false) {}
 
 bool WasmModuleEditMutator::Mutate(Builder& b, MutationContext& ctx) {
-  const std::array<double, 3> raw_weights = {
+  const std::array<double, 4> raw_weights = {
       kCustomSectionWeight(),
       kStringRefWeight(),
       kSubtypeGapWeight(),
+      kTableMemoryStartWeight(),
   };
-  std::vector<double> active_weights(3, 0.0);
+  std::vector<double> active_weights(4, 0.0);
   double total = 0.0;
-  for (size_t i = 0; i < 3; ++i) {
+  for (size_t i = 0; i < 4; ++i) {
     if (raw_weights[i] > 0.0) {
       active_weights[i] = raw_weights[i];
       total += raw_weights[i];
@@ -133,6 +144,8 @@ bool WasmModuleEditMutator::Mutate(Builder& b, MutationContext& ctx) {
         kMaxDataSegments.AsInt(),
         kMaxTags.AsInt(),
         kMaxExports.AsInt(),
+        kMaxTables.AsInt(),
+        kMaxMemories.AsInt(),
     };
     bool built = false;
     if (kind == EditKind::kCustomSectionGap) {
@@ -141,15 +154,19 @@ bool WasmModuleEditMutator::Mutate(Builder& b, MutationContext& ctx) {
     } else if (kind == EditKind::kStringRefGap) {
       built = wasm_module_edit::BuildStringRefGapEdit(*analysis, limits, r,
                                                       &plan, &detail);
-    } else {
+    } else if (kind == EditKind::kSubtypeGap) {
       built = wasm_module_edit::BuildSubtypeAndFeatureGapEdit(
           *analysis, limits, r, numbers, &plan, &detail);
+    } else {
+      built = wasm_module_edit::BuildTableMemoryStartGapEdit(*analysis, limits,
+                                                             r, &plan, &detail);
     }
     if (!built) {
       continue;
     }
     if (plan.appends.empty() && plan.replacements.empty() &&
-        plan.stringref_appends.empty() && plan.custom_sections.empty()) {
+        plan.removals.empty() && plan.stringref_appends.empty() &&
+        plan.custom_sections.empty() && !plan.set_start_function.has_value()) {
       continue;
     }
     std::vector<uint8_t> new_module;

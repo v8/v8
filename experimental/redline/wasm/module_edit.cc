@@ -402,7 +402,8 @@ bool ApplyModuleSectionEdits(std::span<const uint8_t> module_bytes,
   }
   if (plan.appends.empty() && plan.replacements.empty() &&
       plan.removals.empty() && plan.stringref_appends.empty() &&
-      plan.custom_sections.empty() && !plan.ensure_data_count) {
+      plan.custom_sections.empty() && !plan.ensure_data_count &&
+      !plan.set_start_function.has_value()) {
     return SetError(error, "empty module edit plan");
   }
 
@@ -552,6 +553,23 @@ bool ApplyModuleSectionEdits(std::span<const uint8_t> module_bytes,
     } else {
       new_sections[SectionOrderRank(kSectionStringRef)] = {
           kSectionStringRef, std::move(sr_payload)};
+    }
+  }
+
+  if (plan.set_start_function.has_value()) {
+    auto st_it = existing_index.find(kSectionStart);
+    if (st_it != existing_index.end() &&
+        (replacement_payloads.contains(st_it->second) ||
+         removed_sections[st_it->second])) {
+      return SetError(error, "cannot both set and replace/remove start");
+    }
+    std::vector<uint8_t> st_payload;
+    EncodeU32Leb(*plan.set_start_function, &st_payload);
+    if (st_it != existing_index.end()) {
+      replacement_payloads[st_it->second] = std::move(st_payload);
+    } else {
+      new_sections[SectionOrderRank(kSectionStart)] = {kSectionStart,
+                                                       std::move(st_payload)};
     }
   }
 

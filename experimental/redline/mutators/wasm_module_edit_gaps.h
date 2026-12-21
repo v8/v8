@@ -2,8 +2,8 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-// Valid WebAssembly module edits for decoder, subtyping, stringref, and
-// metadata custom-section coverage gaps.
+// Valid WebAssembly module edits for decoder, subtyping, stringref, metadata
+// custom-section, table, memory, and start-section coverage gaps.
 
 #ifndef V8_EXPERIMENTAL_REDLINE_MUTATORS_WASM_MODULE_EDIT_GAPS_H_
 #define V8_EXPERIMENTAL_REDLINE_MUTATORS_WASM_MODULE_EDIT_GAPS_H_
@@ -28,6 +28,8 @@ struct GapEditLimits {
   int max_data_segments = 64;
   int max_tags = 32;
   int max_exports = 128;
+  int max_tables = 16;
+  int max_memories = 8;
 };
 
 // Appends valid custom metadata sections (`metadata.code.branch_hint`, `name`,
@@ -49,6 +51,13 @@ bool BuildSubtypeAndFeatureGapEdit(const wasm::ModuleAnalysis& analysis,
                                    std::span<const double> numbers,
                                    wasm::ModuleEditPlan* plan,
                                    std::string* detail);
+
+// Appends a table or memory entry, or sets or removes the `start` section
+// using a new empty function.
+bool BuildTableMemoryStartGapEdit(const wasm::ModuleAnalysis& analysis,
+                                  const GapEditLimits& limits, Random& rng,
+                                  wasm::ModuleEditPlan* plan,
+                                  std::string* detail);
 
 }  // namespace wasm_module_edit
 }  // namespace redline

@@ -71,6 +71,9 @@ struct ModuleEditPlan {
   // (using the post-edit data segment count). Existing `kSectionDataCount`
   // sections always update when `kSectionData` grows.
   bool ensure_data_count = false;
+  // Sets `kSectionStart` to this function index. Replaces an existing section
+  // or inserts a new one in canonical order.
+  std::optional<uint32_t> set_start_function;
 };
 
 // Applies `plan` to `module_bytes` and writes the new wire bytes to

@@ -112,6 +112,18 @@ REDLINE_TUNABLE(kWasmSeedImportsFromExportsChance,
                 "generators.WasmModule.seed_imports_from_exports_chance", 0.0,
                 0.0, 1.0,
                 "probability to seed Wasm imports from visible module exports");
+REDLINE_TUNABLE(kWasmStringRefProb,
+                "generators.WasmModule.stringref_probability", 0.0, 0.0, 1.0,
+                "probability to emit a stringref section and helper function");
+REDLINE_TUNABLE(kWasmNoExnRefProb, "generators.WasmModule.noexnref_probability",
+                0.0, 0.0, 1.0,
+                "probability to emit a nullexnref global when EH is enabled");
+REDLINE_TUNABLE(
+    kWasmElemDropProb, "generators.WasmModule.elem_drop_probability", 0.0, 0.0,
+    1.0, "probability to emit a droppable element segment and elem.drop");
+REDLINE_TUNABLE(kWasmUnreachableProb,
+                "generators.WasmModule.unreachable_probability", 0.0, 0.0, 1.0,
+                "probability to emit a guarded unreachable statement");
 
 namespace {
 
@@ -658,10 +670,19 @@ class WasmBuilder {
     // Track whether a passive `funcref` element segment exists.
     if (m.table && !table_entries.empty()) {
       passive_elem_seg_ = 1;  // Active segment is 0, passive segment is 1.
+      if (kWasmElemDropProb() > 0.0) {
+        // Passive segment 2 stays unused by `table.init` for `elem.drop`.
+        droppable_elem_seg_ = 2;
+      }
     }
 
     // Emit sections in canonical order: Type, Import, Func, Table, Mem, Tag.
-    // Next emit Global, Export, Start, Elem, DataCount, Code, and Data.
+    // Next emit StringRef, Global, Export, Start, Elem, DataCount, Code, and
+    // Data.
+    emit_stringref_ =
+        kWasmStringRefProb() > 0.0 && r_.Chance(kWasmStringRefProb());
+    emit_noexnref_ =
+        has_eh_ && kWasmNoExnRefProb() > 0.0 && r_.Chance(kWasmNoExnRefProb());
     std::vector<uint8_t>& b = m.bytes;
     b.insert(b.end(), {0x00, 0x61, 0x73, 0x6D});  // Magic header.
     b.insert(b.end(), {0x01, 0x00, 0x00, 0x00});  // Version 1.
@@ -672,6 +693,7 @@ class WasmBuilder {
     EmitTableSection(b);
     EmitMemorySection(b, m);
     EmitTagSection(b);
+    EmitStringRefSection(b);
     EmitGlobalSection(b);
     EmitExportSection(b, m, num_funcs);
     EmitStartSection(b);
@@ -701,6 +723,9 @@ class WasmBuilder {
   bool has_gc_ = false;
   bool has_simd_ = false;
   bool has_eh_ = false;
+  bool emit_stringref_ = false;
+  bool emit_noexnref_ = false;
+  uint32_t stringref_sig_idx_ = 0;
   bool has_js_string_ = false;
 
   std::vector<RecGroup> rec_groups_;
@@ -748,6 +773,7 @@ class WasmBuilder {
   uint32_t callee_type_idx_ = 0;
   WasmSignature callee_sig_;
   int passive_elem_seg_ = -1;
+  int droppable_elem_seg_ = -1;
 
   // Tags when `has_eh_` is true.
   std::vector<TagDef> tags_;
@@ -1162,7 +1188,9 @@ class WasmBuilder {
 
   void EmitTypeSection(std::vector<uint8_t>& b) {
     std::vector<uint8_t> sec;
-    EncodeU32(sec, static_cast<uint32_t>(rec_groups_.size()));
+    EncodeU32(sec, static_cast<uint32_t>(rec_groups_.size() +
+                                         (emit_stringref_ ? 1 : 0)));
+    uint32_t total_types = 0;
     for (const RecGroup& rg : rec_groups_) {
       if (rg.force_rec || rg.defs.size() > 1) {
         sec.push_back(0x4E);
@@ -1171,6 +1199,11 @@ class WasmBuilder {
       for (const TypeDefEntry& td : rg.defs) {
         EmitTypeDef(sec, td);
       }
+      total_types += static_cast<uint32_t>(rg.defs.size());
+    }
+    if (emit_stringref_) {
+      stringref_sig_idx_ = total_types;
+      sec.insert(sec.end(), {0x60, 0x00, 0x00});
     }
     EmitSection(b, 1, sec);
   }
@@ -1268,13 +1301,17 @@ class WasmBuilder {
   }
 
   void EmitFunctionSection(std::vector<uint8_t>& b, size_t num_funcs) {
-    if (num_funcs == 0) {
+    const size_t total = num_funcs + (emit_stringref_ ? 1 : 0);
+    if (total == 0) {
       return;
     }
     std::vector<uint8_t> sec;
-    EncodeU32(sec, static_cast<uint32_t>(num_funcs));
+    EncodeU32(sec, static_cast<uint32_t>(total));
     for (size_t i = 0; i < num_funcs; ++i) {
       EncodeU32(sec, func_type_idx_[i]);
+    }
+    if (emit_stringref_) {
+      EncodeU32(sec, stringref_sig_idx_);
     }
     EmitSection(b, 3, sec);
   }
@@ -1380,19 +1417,38 @@ class WasmBuilder {
     EmitConst(sec, type);
   }
 
+  void EmitStringRefSection(std::vector<uint8_t>& b) {
+    if (!emit_stringref_) {
+      return;
+    }
+    // Emit section 14 (`StringRef`) with immediate mode and 2 string literals.
+    const std::vector<uint8_t> sec = {0x00, 0x02, 0x00, 0x04,
+                                      'w',  'a',  's',  'm'};
+    EmitSection(b, 14, sec);
+  }
+
   void EmitGlobalSection(std::vector<uint8_t>& b) {
     const size_t defined = globals_.size() - num_imported_globals_;
-    if (defined == 0) {
+    const size_t extra = (emit_stringref_ ? 1 : 0) + (emit_noexnref_ ? 1 : 0);
+    if (defined + extra == 0) {
       return;
     }
     std::vector<uint8_t> sec;
-    EncodeU32(sec, static_cast<uint32_t>(defined));
+    EncodeU32(sec, static_cast<uint32_t>(defined + extra));
     for (size_t i = num_imported_globals_; i < globals_.size(); ++i) {
       const Global& g = globals_[i];
       EncodeValType(sec, g.type);
       sec.push_back(g.mut ? 0x01 : 0x00);
       EmitGlobalInitExpr(sec, g.type);
       sec.push_back(0x0B);
+    }
+    if (emit_stringref_) {
+      // Immutable `stringref` global with `string.const 1`.
+      sec.insert(sec.end(), {0x67, 0x00, 0xFB, 0x82, 0x01, 0x01, 0x0B});
+    }
+    if (emit_noexnref_) {
+      // Immutable `nullexnref` global with `ref.null noexn`.
+      sec.insert(sec.end(), {0x74, 0x00, 0xD0, 0x74, 0x0B});
     }
     EmitSection(b, 6, sec);
   }
@@ -1451,8 +1507,8 @@ class WasmBuilder {
     }
     std::vector<uint8_t> sec;
     // Emit 2 segments: active segment 0 for table 0, plus passive segment 1 for
-    // `table.init` and `array.new_elem`.
-    EncodeU32(sec, 2);
+    // `table.init` and `array.new_elem`. Add segment 2 when `elem.drop` runs.
+    EncodeU32(sec, droppable_elem_seg_ >= 0 ? 3 : 2);
 
     // Segment 0: active segment for table 0 at offset 0.
     sec.push_back(0x00);
@@ -1478,6 +1534,13 @@ class WasmBuilder {
     for (size_t i = 0; i < passive_len; ++i) {
       EncodeU32(sec, table_entries[i % table_entries.size()]);
     }
+    if (droppable_elem_seg_ >= 0) {
+      // Segment 2: passive `funcref` segment for `elem.drop`.
+      sec.push_back(0x01);
+      sec.push_back(0x00);
+      EncodeU32(sec, 1);
+      EncodeU32(sec, table_entries[0]);
+    }
 
     EmitSection(b, 9, sec);
   }
@@ -1494,15 +1557,25 @@ class WasmBuilder {
 
   void EmitCodeSection(std::vector<uint8_t>& b, const WasmModule& m,
                        size_t num_funcs) {
-    if (num_funcs == 0) {
+    const size_t total = num_funcs + (emit_stringref_ ? 1 : 0);
+    if (total == 0) {
       return;
     }
     std::vector<uint8_t> sec;
-    EncodeU32(sec, static_cast<uint32_t>(num_funcs));
+    EncodeU32(sec, static_cast<uint32_t>(total));
     for (size_t i = 0; i < num_funcs; ++i) {
       std::vector<uint8_t> code = BuildFunctionBody(i, m);
       EncodeU32(sec, static_cast<uint32_t>(code.size()));
       sec.insert(sec.end(), code.begin(), code.end());
+    }
+    if (emit_stringref_) {
+      // Internal helper covering `string.const`, `wtf8`, `wtf16`, and `iter`.
+      const std::vector<uint8_t> helper = {
+          0x00, 0xFB, 0x82, 0x01, 0x00, 0xFB, 0x90, 0x01, 0x1A,
+          0xFB, 0x82, 0x01, 0x00, 0xFB, 0x98, 0x01, 0x1A, 0xFB,
+          0x82, 0x01, 0x00, 0xFB, 0xA0, 0x01, 0x1A, 0x0B};
+      EncodeU32(sec, static_cast<uint32_t>(helper.size()));
+      sec.insert(sec.end(), helper.begin(), helper.end());
     }
     EmitSection(b, 10, sec);
   }
@@ -1806,6 +1879,12 @@ class WasmBuilder {
 
     while (fs.budget > 1) {
       BuildStmt(code, fs, max_depth, m);
+    }
+
+    if (!fs.is_start && kWasmUnreachableProb() > 0.0 &&
+        r_.Chance(kWasmUnreachableProb())) {
+      // Emit `if (0) { unreachable }` so the opcode stays valid with no trap.
+      code.insert(code.end(), {0x41, 0x00, 0x04, 0x40, 0x00, 0x0B});
     }
 
     if (has_result) {
@@ -2338,6 +2417,10 @@ class WasmBuilder {
       EmitNumericOp(code, 15);  // `table.grow`.
       EncodeU32(code, tab_idx);
       ConsumeResult(code, td.is_table64 ? WasmType::kI64 : WasmType::kI32, fs);
+    } else if (tab_idx == 0 && droppable_elem_seg_ >= 0 &&
+               r_.Chance(kWasmElemDropProb())) {
+      EmitNumericOp(code, 13);  // `elem.drop`.
+      EncodeU32(code, static_cast<uint32_t>(droppable_elem_seg_));
     } else if (tab_idx == 0 && passive_elem_seg_ >= 0) {
       // `table.init` from passive segment 1 into table 0.
       if (td.is_table64) {
