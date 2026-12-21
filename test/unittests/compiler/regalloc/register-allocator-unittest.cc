@@ -1010,6 +1010,34 @@ TEST_F(RegisterAllocatorTest, DeferredFixedConflictSplitsAtPrevGap) {
   Allocate();
 }
 
+TEST_F(RegisterAllocatorTest, DeferredFixedConflictRetiresInactiveRange) {
+  const int ret_reg = kReturnRegister0.code();
+
+  StartBlock();  // B0 (non-deferred) -> {B1, B3}
+  VReg v = EmitOI(Reg(ret_reg));
+  EndBlock(Branch(Imm(), 1, 3));
+
+  StartBlock();  // B1 (non-deferred) -> {B2, B4}: `v` is not live here.
+  EndBlock(Branch(Imm(), 1, 3));
+
+  StartBlock(true);  // B2 (deferred): first of two consecutive deferred blocks.
+  EmitNop();
+  EndBlock(Last());
+
+  StartBlock(true);  // B3 (deferred handler): blocks `ret_reg` from Gap::START.
+  current_block()->MarkHandler();
+  VReg ex = EmitOI(Reg(ret_reg));
+  EmitI(Reg(ex), Reg(v));
+  Return(Imm());
+  EndBlock(Last());
+
+  StartBlock();  // B4 (non-deferred)
+  Return(Imm());
+  EndBlock(Last());
+
+  Allocate();
+}
+
 TEST_F(RegisterAllocatorTest,
        OversubscribedUsedAtEndBlockedAtInstructionStart) {
   SetNumRegs(2, 1);

@@ -542,53 +542,6 @@ TEST_F(UnhandledLiveRangeQueueTest, InsertPopAndErase) {
   EXPECT_EQ(popped[11], r90);
 }
 
-TEST_F(UnhandledLiveRangeQueueTest, UnionTransitionWithNextStart) {
-  Queue queue(zone());
-  TopLevelLiveRange* range =
-      TestRangeBuilder(zone()).Id(1).Add(0, 4).Add(10, 14).Build();
-
-  // Unhandled -> popped -> spilled without register -> unspilled ->
-  // re-inserted -> popped -> assigned register -> inactive next_start_ ->
-  // spilled -> unspilled -> re-inserted -> erased.
-  AllocatedOperand spill_slot(LocationOperand::STACK_SLOT,
-                              MachineRepresentation::kTagged, 0);
-  range->SetSpillOperand(&spill_slot);
-
-  queue.insert(range);
-  VerifyQueue(queue);
-  EXPECT_EQ(queue.top(), range);
-  queue.pop();
-  EXPECT_FALSE(range->IsInUnhandledQueue());
-
-  range->Spill();
-  EXPECT_FALSE(range->IsInUnhandledQueue());
-  range->Unspill();
-  EXPECT_FALSE(range->IsInUnhandledQueue());
-
-  queue.insert(range);
-  VerifyQueue(queue);
-  queue.pop();
-  EXPECT_FALSE(range->IsInUnhandledQueue());
-
-  range->set_assigned_register(0);
-  EXPECT_FALSE(range->IsInUnhandledQueue());
-  EXPECT_EQ(range->NextStart(), LifetimePosition::Invalid());
-  EXPECT_EQ(range->NextStartAfter(LifetimePosition::FromInt(5)),
-            LifetimePosition::FromInt(10));
-  EXPECT_EQ(range->NextStart(), LifetimePosition::FromInt(10));
-
-  range->Spill();
-  EXPECT_FALSE(range->IsInUnhandledQueue());
-  range->Unspill();
-  EXPECT_FALSE(range->IsInUnhandledQueue());
-
-  queue.insert(range);
-  VerifyQueue(queue);
-  queue.erase(range);
-  EXPECT_FALSE(range->IsInUnhandledQueue());
-  EXPECT_TRUE(queue.empty());
-}
-
 TEST_F(UnhandledLiveRangeQueueTest, EraseLateStartRanges) {
   Queue queue(zone());
   constexpr int kNumEarlyRanges = 4096;

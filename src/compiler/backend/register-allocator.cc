@@ -201,7 +201,6 @@ void LiveRange::set_assigned_register(int reg) {
   DCHECK_NE(reg, kUnassignedRegister);
   DCHECK(!IsInUnhandledQueue());
   bits_ = AssignedRegisterField::update(bits_, reg);
-  next_start_ = LifetimePosition::Invalid();
 }
 
 void LiveRange::Unspill() {
@@ -217,7 +216,6 @@ void LiveRange::Spill() {
   DCHECK(!IsInUnhandledQueue());
   set_spilled(true);
   bits_ = AssignedRegisterField::update(bits_, kUnassignedRegister);
-  unhandled_queue_index_ = kNotInUnhandledQueue;
 }
 
 RegisterKind LiveRange::kind() const {
@@ -336,9 +334,8 @@ UseIntervalVector::const_iterator LiveRange::FirstSearchIntervalForPosition(
   DCHECK_LT(current_interval_, intervals_.end());
   if (current_interval_->start() > position) {
     // Do not rewind `current_interval_`: linear scan advances monotonically,
-    // and out-of-order lookups (e.g. `AddToInactive` re-adding deferred fixed
-    // ranges or `FirstIntersection` with an earlier range) would force the next
-    // forward scan to re-walk all prior intervals.
+    // and out-of-order lookups (e.g. `FirstIntersection` with an earlier range)
+    // would force the next forward scan to re-walk all prior intervals.
     DCHECK_GT(current_interval_->end(), position);
     UseIntervalVector::const_iterator it = std::lower_bound(
         intervals_.begin(), current_interval_, position,
@@ -558,7 +555,7 @@ bool LiveRange::Covers(LifetimePosition position) {
   return covers;
 }
 
-LifetimePosition LiveRange::NextEndAfter(LifetimePosition position) {
+LifetimePosition LiveRange::NextEndAfter(LifetimePosition position) const {
   // NOTE: A binary search was measured to be slower, e.g., on the binary from
   // https://crbug.com/v8/9529.
   UseIntervalVector::const_iterator interval = std::find_if(
@@ -568,8 +565,7 @@ LifetimePosition LiveRange::NextEndAfter(LifetimePosition position) {
   return interval->end();
 }
 
-LifetimePosition LiveRange::NextStartAfter(LifetimePosition position) {
-  DCHECK(HasRegisterAssigned());
+LifetimePosition LiveRange::NextStartAfter(LifetimePosition position) const {
   // NOTE: A binary search was measured to be slower, e.g., on the binary from
   // https://crbug.com/v8/9529.
   UseIntervalVector::const_iterator interval =
@@ -578,8 +574,7 @@ LifetimePosition LiveRange::NextStartAfter(LifetimePosition position) {
                      return interval.start() >= position;
                    });
   DCHECK_NE(interval, intervals().end());
-  next_start_ = interval->start();
-  return next_start_;
+  return interval->start();
 }
 
 LifetimePosition LiveRange::FirstIntersection(LiveRange* other) {
@@ -3267,8 +3262,6 @@ void LinearScanAllocator::ComputeStateFromManyPredecessors(
                             std::function<bool(TopLevelLiveRange*)> filter,
                             RangeRegisterSmallMap& to_be_live,
                             bool* taken_registers) {
-    bool check_aliasing =
-        kFPAliasing == AliasingKind::kCombine && check_fp_aliasing();
     for (const auto& val : counts) {
       if (!filter(val.first)) continue;
       if (val.second.count >= majority) {
@@ -3279,9 +3272,9 @@ void LinearScanAllocator::ComputeStateFromManyPredecessors(
         int num_codes = num_allocatable_registers();
         const int* codes = allocatable_register_codes();
         MachineRepresentation rep = val.first->representation();
-        if (check_aliasing && (rep == MachineRepresentation::kFloat32 ||
-                               rep == MachineRepresentation::kSimd128 ||
-                               rep == MachineRepresentation::kSimd256)) {
+        if (check_fp_aliasing() && (rep == MachineRepresentation::kFloat32 ||
+                                    rep == MachineRepresentation::kSimd128 ||
+                                    rep == MachineRepresentation::kSimd256)) {
           GetFPRegisterSet(rep, &num_regs, &num_codes, &codes);
         }
         for (int idx = 0; idx < num_regs; idx++) {
@@ -3290,13 +3283,13 @@ void LinearScanAllocator::ComputeStateFromManyPredecessors(
           if (uses > register_max || (conflict && uses == register_max)) {
             reg = idx;
             register_max = uses;
-            conflict = check_aliasing ? CheckConflict(rep, reg, to_be_live)
-                                      : taken_registers[reg];
+            conflict = check_fp_aliasing() ? CheckConflict(rep, reg, to_be_live)
+                                           : taken_registers[reg];
           }
         }
         if (conflict) {
           reg = kUnassignedRegister;
-        } else if (!check_aliasing) {
+        } else if (!check_fp_aliasing()) {
           taken_registers[reg] = true;
         }
         TRACE("Reset %d as live due vote %zu in %s\n", val.first->vreg(),
@@ -3354,21 +3347,20 @@ void LinearScanAllocator::UpdateDeferredFixedRanges(InstructionBlock* block) {
     auto add_to_inactive = [this, max](LiveRange* range) {
       AddToInactive(range);
       // Splits other if it conflicts with range. Other is placed in unhandled
-      // for later reallocation.
-      auto split_conflicting = [this, max](LiveRange* range, LiveRange* other,
-                                           std::function<void(LiveRange*)>
-                                               update_caches) {
-        if (other->TopLevel()->IsFixed()) return;
+      // for later reallocation. Returns true if other was split.
+      auto split_conflicting = [this, max](LiveRange* range,
+                                           LiveRange* other) -> bool {
+        if (other->TopLevel()->IsFixed()) return false;
         int reg = range->assigned_register();
-        if (kFPAliasing != AliasingKind::kCombine || !check_fp_aliasing()) {
+        if (!check_fp_aliasing()) {
           if (other->assigned_register() != reg) {
-            return;
+            return false;
           }
         } else {
           if (!data()->config()->AreAliases(range->representation(), reg,
                                             other->representation(),
                                             other->assigned_register())) {
-            return;
+            return false;
           }
         }
         // The inactive range might conflict, so check whether we need to
@@ -3380,7 +3372,7 @@ void LinearScanAllocator::UpdateDeferredFixedRanges(InstructionBlock* block) {
           // There is no conflict or the conflict is outside of the current
           // stretch of deferred code. In either case we can ignore the
           // inactive range.
-          return;
+          return false;
         }
         // They overlap. Split at the preceding gap position and reschedule for
         // allocation so any connecting move coincides with the split start.
@@ -3395,30 +3387,37 @@ void LinearScanAllocator::UpdateDeferredFixedRanges(InstructionBlock* block) {
         split_off->set_controlflow_hint(other->assigned_register());
         DCHECK_NE(split_off, other);
         AddToUnhandled(split_off);
-        update_caches(other);
+        return true;
       };
       // Now check for conflicts in active and inactive ranges. We might have
       // conflicts in inactive, as we do not do this check on every block
       // boundary but only on deferred/non-deferred changes but inactive
       // live ranges might become live on any block boundary.
       for (auto active : active_live_ranges()) {
-        split_conflicting(range, active, [this](LiveRange* updated) {
+        if (split_conflicting(range, active)) {
           next_active_ranges_change_ =
-              std::min(updated->End(), next_active_ranges_change_);
-        });
+              std::min(active->End(), next_active_ranges_change_);
+        }
       }
       for (int reg = 0; reg < num_registers(); ++reg) {
-        if ((kFPAliasing != AliasingKind::kCombine || !check_fp_aliasing()) &&
-            reg != range->assigned_register()) {
+        if (!check_fp_aliasing() && reg != range->assigned_register()) {
           continue;
         }
-        SlowDCheckInactiveLiveRangesIsSorted(reg);
-        for (auto inactive : inactive_live_ranges(reg)) {
-          if (inactive->NextStart() > max) break;
-          split_conflicting(range, inactive, [this](LiveRange* updated) {
-            next_inactive_ranges_change_ =
-                std::min(updated->End(), next_inactive_ranges_change_);
-          });
+        SlowDCheckInactiveLiveRangesIsSorted(reg, LifetimePosition::Invalid());
+        for (auto it = inactive_live_ranges(reg).begin();
+             it != inactive_live_ranges(reg).end();) {
+          if (it->next_start > max) break;
+          LiveRange* inactive = it->range;
+          // If the split removed all intervals from `it->next_start` onward,
+          // `inactive` already ended before this block boundary; retire it now
+          // to preserve `it->next_start < inactive->End()`.
+          if (split_conflicting(range, inactive) &&
+              inactive->End() <= it->next_start) {
+            it = InactiveToHandled(it);
+          } else {
+            DCHECK_GT(inactive->End(), it->next_start);
+            ++it;
+          }
         }
       }
     };
@@ -3438,7 +3437,7 @@ void LinearScanAllocator::UpdateDeferredFixedRanges(InstructionBlock* block) {
           }
         }
       }
-      if (kFPAliasing == AliasingKind::kCombine && check_fp_aliasing()) {
+      if (check_fp_aliasing()) {
         for (TopLevelLiveRange* current : data()->fixed_float_live_ranges()) {
           if (current != nullptr) {
             if (current->IsDeferredFixed()) {
@@ -3469,7 +3468,7 @@ void LinearScanAllocator::UpdateDeferredFixedRanges(InstructionBlock* block) {
     for (int reg = 0; reg < num_registers(); ++reg) {
       for (auto it = inactive_live_ranges(reg).begin();
            it != inactive_live_ranges(reg).end();) {
-        if ((*it)->TopLevel()->IsDeferredFixed()) {
+        if (it->range->TopLevel()->IsDeferredFixed()) {
           it = inactive_live_ranges(reg).erase(it);
         } else {
           ++it;
@@ -3538,7 +3537,7 @@ void LinearScanAllocator::AllocateRegisters() {
         AddToInactive(current);
       }
     }
-    if (kFPAliasing == AliasingKind::kCombine && check_fp_aliasing()) {
+    if (check_fp_aliasing()) {
       for (TopLevelLiveRange* current : data()->fixed_float_live_ranges()) {
         if (current != nullptr) {
           if (current->IsDeferredFixed()) continue;
@@ -3789,16 +3788,24 @@ void LinearScanAllocator::AddToActive(LiveRange* range) {
 void LinearScanAllocator::AddToInactive(LiveRange* range) {
   TRACE("Add live range %d:%d to inactive\n", range->TopLevel()->vreg(),
         range->relative_id());
-  next_inactive_ranges_change_ = std::min(
-      next_inactive_ranges_change_, range->NextStartAfter(range->Start()));
+  // `range->Start()` equals `range->NextStartAfter(range->Start())` without
+  // searching `intervals_` when re-adding deferred fixed ranges.
+  AddToInactive(range, range->Start());
+}
+
+void LinearScanAllocator::AddToInactive(LiveRange* range,
+                                        LifetimePosition next_start) {
   DCHECK(range->HasRegisterAssigned());
+  DCHECK_LT(next_start, range->End());
+  next_inactive_ranges_change_ =
+      std::min(next_inactive_ranges_change_, next_start);
   // Keep `inactive_live_ranges` sorted.
-  inactive_live_ranges(range->assigned_register())
-      .insert(std::upper_bound(
-                  inactive_live_ranges(range->assigned_register()).begin(),
-                  inactive_live_ranges(range->assigned_register()).end(), range,
-                  InactiveLiveRangeOrdering()),
-              1, range);
+  InactiveLiveRangeQueue& queue =
+      inactive_live_ranges(range->assigned_register());
+  InactiveLiveRange entry{next_start, range};
+  queue.insert(std::upper_bound(queue.begin(), queue.end(), entry,
+                                InactiveLiveRangeOrdering()),
+               1, entry);
 }
 
 void LinearScanAllocator::AddToUnhandled(LiveRange* range) {
@@ -3822,48 +3829,35 @@ ZoneVector<LiveRange*>::iterator LinearScanAllocator::ActiveToInactive(
     const ZoneVector<LiveRange*>::iterator it, LifetimePosition position) {
   LiveRange* range = *it;
   TRACE("Moving live range %d:%d from active to inactive\n",
-        (range)->TopLevel()->vreg(), range->relative_id());
+        range->TopLevel()->vreg(), range->relative_id());
   LifetimePosition next_active = range->NextStartAfter(position);
-  next_inactive_ranges_change_ =
-      std::min(next_inactive_ranges_change_, next_active);
-  DCHECK(range->HasRegisterAssigned());
-  // Keep `inactive_live_ranges` sorted.
-  inactive_live_ranges(range->assigned_register())
-      .insert(std::upper_bound(
-                  inactive_live_ranges(range->assigned_register()).begin(),
-                  inactive_live_ranges(range->assigned_register()).end(), range,
-                  InactiveLiveRangeOrdering()),
-              1, range);
+  DCHECK_GT(next_active, position);
+  AddToInactive(range, next_active);
   return active_live_ranges().erase(it);
 }
 
 LinearScanAllocator::InactiveLiveRangeQueue::iterator
 LinearScanAllocator::InactiveToHandled(InactiveLiveRangeQueue::iterator it) {
-  LiveRange* range = *it;
+  LiveRange* range = it->range;
   TRACE("Moving live range %d:%d from inactive to handled\n",
         range->TopLevel()->vreg(), range->relative_id());
-  int reg = range->assigned_register();
-  // This must keep the order of `inactive_live_ranges` intact since one of its
-  // callers `SplitAndSpillIntersecting` relies on it being sorted.
-  return inactive_live_ranges(reg).erase(it);
+  // This must keep the order of `inactive_live_ranges` intact since callers
+  // rely on it being sorted.
+  return inactive_live_ranges(range->assigned_register()).erase(it);
 }
 
 LinearScanAllocator::InactiveLiveRangeQueue::iterator
 LinearScanAllocator::InactiveToActive(InactiveLiveRangeQueue::iterator it,
                                       LifetimePosition position) {
-  LiveRange* range = *it;
+  LiveRange* range = it->range;
   active_live_ranges().push_back(range);
   TRACE("Moving live range %d:%d from inactive to active\n",
         range->TopLevel()->vreg(), range->relative_id());
   next_active_ranges_change_ =
       std::min(next_active_ranges_change_, range->NextEndAfter(position));
-  int reg = range->assigned_register();
-  // Remove the element without copying O(n) subsequent elements.
-  // The order of `inactive_live_ranges` is established afterwards by sorting in
-  // `ForwardStateTo`, which is the only caller.
-  std::swap(*it, inactive_live_ranges(reg).back());
-  inactive_live_ranges(reg).pop_back();
-  return it;
+  // Keep the remaining tail of `inactive_live_ranges` sorted so
+  // `ForwardStateTo` does not need to re-sort the whole queue.
+  return inactive_live_ranges(range->assigned_register()).erase(it);
 }
 
 void LinearScanAllocator::ForwardStateTo(LifetimePosition position) {
@@ -3887,29 +3881,39 @@ void LinearScanAllocator::ForwardStateTo(LifetimePosition position) {
   if (position >= next_inactive_ranges_change_) {
     next_inactive_ranges_change_ = LifetimePosition::MaxPosition();
     for (int reg = 0; reg < num_registers(); ++reg) {
-      for (auto it = inactive_live_ranges(reg).begin();
-           it != inactive_live_ranges(reg).end();) {
-        LiveRange* cur_inactive = *it;
+      InactiveLiveRangeQueue& queue = inactive_live_ranges(reg);
+      // Since `queue` is sorted by `next_start` and
+      // `next_start < range->End()`, entries with `next_start > position`
+      // neither end, cover `position`, nor need advancing.
+      while (!queue.empty()) {
+        auto it = queue.begin();
+        if (it->next_start > position) {
+          next_inactive_ranges_change_ =
+              std::min(next_inactive_ranges_change_, it->next_start);
+          break;
+        }
+        LiveRange* cur_inactive = it->range;
         if (cur_inactive->End() <= position) {
-          it = InactiveToHandled(it);
+          InactiveToHandled(it);
         } else if (cur_inactive->Covers(position)) {
-          it = InactiveToActive(it, position);
+          InactiveToActive(it, position);
         } else {
-          next_inactive_ranges_change_ = std::min(
-              next_inactive_ranges_change_,
-              // This modifies `cur_inactive.next_start_` and thus
-              // invalidates the ordering of `inactive_live_ranges(reg)`.
-              cur_inactive->NextStartAfter(position));
-          ++it;
+          it->next_start = cur_inactive->NextStartAfter(position);
+          DCHECK_GT(it->next_start, position);
+          DCHECK_LT(it->next_start, cur_inactive->End());
+          // The tail `[it + 1, queue.end())` is still sorted, so rotate `*it`
+          // into its new position to keep `queue` sorted without a trailing
+          // `std::sort`.
+          auto pos = std::upper_bound(it + 1, queue.end(), *it,
+                                      InactiveLiveRangeOrdering());
+          std::rotate(it, it + 1, pos);
         }
       }
-      std::sort(inactive_live_ranges(reg).begin(),
-                inactive_live_ranges(reg).end(), InactiveLiveRangeOrdering());
     }
   }
 
   for (int reg = 0; reg < num_registers(); ++reg) {
-    SlowDCheckInactiveLiveRangesIsSorted(reg);
+    SlowDCheckInactiveLiveRangesIsSorted(reg, position);
   }
 }
 
@@ -3980,7 +3984,7 @@ void LinearScanAllocator::FindFreeRegistersForRange(
 
   for (LiveRange* cur_active : active_live_ranges()) {
     int cur_reg = cur_active->assigned_register();
-    if (kFPAliasing != AliasingKind::kCombine || !check_fp_aliasing()) {
+    if (!check_fp_aliasing()) {
       positions[cur_reg] = LifetimePosition::GapFromInstructionIndex(0);
       TRACE("Register %s is free until pos %d (1) due to %d\n",
             RegisterName(cur_reg, cur_active->representation()),
@@ -4003,22 +4007,22 @@ void LinearScanAllocator::FindFreeRegistersForRange(
   }
 
   for (int cur_reg = 0; cur_reg < num_registers(); ++cur_reg) {
-    SlowDCheckInactiveLiveRangesIsSorted(cur_reg);
-    for (LiveRange* cur_inactive : inactive_live_ranges(cur_reg)) {
+    SlowDCheckInactiveLiveRangesIsSorted(cur_reg, range->Start());
+    for (const InactiveLiveRange& entry : inactive_live_ranges(cur_reg)) {
+      LiveRange* cur_inactive = entry.range;
       DCHECK_GT(cur_inactive->End(), range->Start());
       DCHECK_EQ(cur_inactive->assigned_register(), cur_reg);
       // No need to carry out intersections, when this register won't be
       // interesting to this range anyway.
       // TODO(mtrofin): extend to aliased ranges, too.
-      if ((kFPAliasing != AliasingKind::kCombine || !check_fp_aliasing()) &&
-          (positions[cur_reg] <= cur_inactive->NextStart() ||
-           range->End() <= cur_inactive->NextStart())) {
+      if ((!check_fp_aliasing() && positions[cur_reg] <= entry.next_start) ||
+          range->End() <= entry.next_start) {
         break;
       }
       LifetimePosition next_intersection =
           cur_inactive->FirstIntersection(range);
       if (!next_intersection.IsValid()) continue;
-      if (kFPAliasing != AliasingKind::kCombine || !check_fp_aliasing()) {
+      if (!check_fp_aliasing()) {
         positions[cur_reg] = std::min(positions[cur_reg], next_intersection);
         TRACE("Register %s is free until pos %d (2)\n",
               RegisterName(cur_reg, cur_inactive->representation()),
@@ -4231,7 +4235,7 @@ void LinearScanAllocator::AllocateBlockedReg(LiveRange* current) {
     int cur_reg = range->assigned_register();
     bool is_fixed_or_cant_spill =
         range->TopLevel()->IsFixed() || !range->CanBeSpilled(current->Start());
-    if (kFPAliasing != AliasingKind::kCombine || !check_fp_aliasing()) {
+    if (!check_fp_aliasing()) {
       if (is_fixed_or_cant_spill) {
         block_pos[cur_reg] = use_pos[cur_reg] =
             LifetimePosition::GapFromInstructionIndex(0);
@@ -4262,8 +4266,9 @@ void LinearScanAllocator::AllocateBlockedReg(LiveRange* current) {
   }
 
   for (int cur_reg = 0; cur_reg < num_registers(); ++cur_reg) {
-    SlowDCheckInactiveLiveRangesIsSorted(cur_reg);
-    for (LiveRange* range : inactive_live_ranges(cur_reg)) {
+    SlowDCheckInactiveLiveRangesIsSorted(cur_reg, current->Start());
+    for (const InactiveLiveRange& entry : inactive_live_ranges(cur_reg)) {
+      LiveRange* range = entry.range;
       DCHECK(range->End() > current->Start());
       DCHECK_EQ(range->assigned_register(), cur_reg);
       bool is_fixed = range->TopLevel()->IsFixed();
@@ -4271,16 +4276,17 @@ void LinearScanAllocator::AllocateBlockedReg(LiveRange* current) {
       // Don't perform costly intersections if they are guaranteed to not update
       // block_pos or use_pos.
       // TODO(mtrofin): extend to aliased ranges, too.
-      if ((kFPAliasing != AliasingKind::kCombine || !check_fp_aliasing())) {
+      if (current->End() <= entry.next_start) break;
+      if (!check_fp_aliasing()) {
         DCHECK_LE(use_pos[cur_reg], block_pos[cur_reg]);
-        if (block_pos[cur_reg] <= range->NextStart()) break;
-        if (!is_fixed && use_pos[cur_reg] <= range->NextStart()) continue;
+        if (block_pos[cur_reg] <= entry.next_start) break;
+        if (!is_fixed && use_pos[cur_reg] <= entry.next_start) continue;
       }
 
       LifetimePosition next_intersection = range->FirstIntersection(current);
       if (!next_intersection.IsValid()) continue;
 
-      if (kFPAliasing != AliasingKind::kCombine || !check_fp_aliasing()) {
+      if (!check_fp_aliasing()) {
         if (is_fixed) {
           block_pos[cur_reg] = std::min(block_pos[cur_reg], next_intersection);
           use_pos[cur_reg] = std::min(block_pos[cur_reg], use_pos[cur_reg]);
@@ -4409,7 +4415,7 @@ void LinearScanAllocator::SplitAndSpillIntersecting(LiveRange* current) {
   for (auto it = active_live_ranges().begin();
        it != active_live_ranges().end();) {
     LiveRange* range = *it;
-    if (kFPAliasing != AliasingKind::kCombine || !check_fp_aliasing()) {
+    if (!check_fp_aliasing()) {
       if (range->assigned_register() != reg) {
         ++it;
         continue;
@@ -4447,21 +4453,22 @@ void LinearScanAllocator::SplitAndSpillIntersecting(LiveRange* current) {
   }
 
   for (int cur_reg = 0; cur_reg < num_registers(); ++cur_reg) {
-    if (kFPAliasing != AliasingKind::kCombine || !check_fp_aliasing()) {
+    if (!check_fp_aliasing()) {
       if (cur_reg != reg) continue;
     }
-    SlowDCheckInactiveLiveRangesIsSorted(cur_reg);
+    SlowDCheckInactiveLiveRangesIsSorted(cur_reg, current->Start());
     for (auto it = inactive_live_ranges(cur_reg).begin();
          it != inactive_live_ranges(cur_reg).end();) {
-      LiveRange* range = *it;
-      if (kFPAliasing == AliasingKind::kCombine && check_fp_aliasing() &&
+      if (current->End() <= it->next_start) break;
+      LiveRange* range = it->range;
+      if (check_fp_aliasing() &&
           !data()->config()->AreAliases(current->representation(), reg,
                                         range->representation(), cur_reg)) {
         ++it;
         continue;
       }
-      DCHECK_LT(current->Start(), range->NextStart());
-      DCHECK_LT(range->NextStart(), range->End());
+      DCHECK_LT(current->Start(), it->next_start);
+      DCHECK_LT(it->next_start, range->End());
       if (range->TopLevel()->IsFixed()) {
         ++it;
         continue;
@@ -4469,12 +4476,12 @@ void LinearScanAllocator::SplitAndSpillIntersecting(LiveRange* current) {
 
       LifetimePosition next_intersection = range->FirstIntersection(current);
       if (next_intersection.IsValid()) {
-        DCHECK_GE(next_intersection, range->NextStart());
-        // Search from range->NextStart() to find the next register use in the
+        DCHECK_GE(next_intersection, it->next_start);
+        // Search from it->next_start to find the next register use in the
         // remaining intervals. Starting at current->Start() can match a use at
         // the end of the preceding interval. Starting at next_intersection
         // skips register uses inside a lifetime hole of current.
-        UsePosition* next_pos = range->NextRegisterPosition(range->NextStart());
+        UsePosition* next_pos = range->NextRegisterPosition(it->next_start);
         if (next_pos == nullptr) {
           SpillAfter(range, split_pos);
         } else {

@@ -823,21 +823,18 @@ class V8_EXPORT_PRIVATE LiveRange : public NON_EXPORTED_BASE(ZoneObject) {
   bool ShouldBeAllocatedBefore(const LiveRange* other) const;
   bool CanCover(LifetimePosition position) const;
   bool Covers(LifetimePosition position);
-  LifetimePosition NextStartAfter(LifetimePosition position);
-  LifetimePosition NextEndAfter(LifetimePosition position);
+  LifetimePosition NextStartAfter(LifetimePosition position) const;
+  LifetimePosition NextEndAfter(LifetimePosition position) const;
   LifetimePosition FirstIntersection(LiveRange* other);
-  LifetimePosition NextStart() const {
-    DCHECK(HasRegisterAssigned());
-    return next_start_;
-  }
 
   uint32_t unhandled_queue_index() const {
     DCHECK(!HasRegisterAssigned());
     return unhandled_queue_index_;
   }
   bool IsInUnhandledQueue() const {
-    return !HasRegisterAssigned() &&
-           unhandled_queue_index_ != kNotInUnhandledQueue;
+    DCHECK_IMPLIES(unhandled_queue_index_ != kNotInUnhandledQueue,
+                   !HasRegisterAssigned());
+    return unhandled_queue_index_ != kNotInUnhandledQueue;
   }
 
 #ifdef DEBUG
@@ -925,23 +922,9 @@ class V8_EXPORT_PRIVATE LiveRange : public NON_EXPORTED_BASE(ZoneObject) {
   // allocation.
   size_t current_hint_position_index_ = 0;
 
-  // `HasRegisterAssigned()` is the active-member discriminant for this union:
-  // `next_start_` is active while `HasRegisterAssigned()` (used in
-  // `inactive_live_ranges_`), and `unhandled_queue_index_` is active while
-  // `!HasRegisterAssigned()` (used in `unhandled_live_ranges_`). Transitions
-  // happen in `set_assigned_register()` and `Spill()`. Sharing storage avoids
-  // growing `LiveRange` and `TopLevelLiveRange`.
-  static_assert(sizeof(LifetimePosition) == sizeof(uint32_t));
-  static_assert(alignof(LifetimePosition) == alignof(uint32_t));
-  static_assert(std::is_trivially_copyable_v<LifetimePosition>);
-  static_assert(std::is_trivially_destructible_v<LifetimePosition>);
-  union {
-    // Next interval start, relative to the current linear scan position.
-    LifetimePosition next_start_;
-    // Index in `LinearScanAllocator::UnhandledLiveRangeQueue`, or
-    // `kNotInUnhandledQueue` when not in the queue.
-    uint32_t unhandled_queue_index_;
-  };
+  // Index in `LinearScanAllocator::UnhandledLiveRangeQueue`, or
+  // `kNotInUnhandledQueue` when not in the queue.
+  uint32_t unhandled_queue_index_;
 
   // Just a cache for `Start()` and `End()` that improves locality
   // (i.e., one less pointer indirection).
@@ -1337,7 +1320,9 @@ class RegisterAllocator : public ZoneObject {
     return allocatable_register_codes_;
   }
   // Returns true iff. we must check float register aliasing.
-  bool check_fp_aliasing() const { return check_fp_aliasing_; }
+  bool check_fp_aliasing() const {
+    return kFPAliasing == AliasingKind::kCombine && check_fp_aliasing_;
+  }
 
   // TODO(mtrofin): explain why splitting in gap START is always OK.
   LifetimePosition GetSplitPositionForInstruction(const LiveRange* range,
@@ -1454,15 +1439,26 @@ class LinearScanAllocator final : public RegisterAllocator {
     ZoneVector<LiveRange*> buffer_;
   };
 
+  // Entry in `InactiveLiveRangeQueue`, storing `next_start` inline to avoid
+  // chasing `LiveRange` pointers during scans. Invariant: `next_start` is an
+  // interval start of `range` with `next_start < range->End()`. After
+  // `ForwardStateTo(p)`, `range` has no interval in `[p, next_start)` and
+  // `next_start > p`; `AddToInactive` seeds `range->Start()`, which may be
+  // `<= p` until the next `ForwardStateTo`.
+  struct InactiveLiveRange {
+    LifetimePosition next_start;
+    LiveRange* range;
+  };
+
   struct InactiveLiveRangeOrdering {
-    bool operator()(const LiveRange* a, const LiveRange* b) const {
-      return a->NextStart() < b->NextStart();
+    bool operator()(const InactiveLiveRange& a,
+                    const InactiveLiveRange& b) const {
+      return a.next_start < b.next_start;
     }
   };
 
   // Sorted by `InactiveLiveRangeOrdering`.
-  // TODO(dlehmann): Try `std::priority_queue`/`std::make_heap` instead.
-  using InactiveLiveRangeQueue = ZoneVector<LiveRange*>;
+  using InactiveLiveRangeQueue = ZoneVector<InactiveLiveRange>;
   UnhandledLiveRangeQueue& unhandled_live_ranges() {
     return unhandled_live_ranges_;
   }
@@ -1476,10 +1472,32 @@ class LinearScanAllocator final : public RegisterAllocator {
   // switched to a sorted vector.
   // Insert this to ensure we don't violate the sorted assumption, and to
   // document where we actually rely on inactive live ranges being sorted.
-  void SlowDCheckInactiveLiveRangesIsSorted(int reg) {
+  // Also checks the per-entry invariants of `InactiveLiveRange`.
+  void SlowDCheckInactiveLiveRangesIsSorted(int reg, LifetimePosition pos) {
     SLOW_DCHECK(std::is_sorted(inactive_live_ranges(reg).begin(),
                                inactive_live_ranges(reg).end(),
                                InactiveLiveRangeOrdering()));
+    SLOW_DCHECK(std::all_of(
+        inactive_live_ranges(reg).begin(), inactive_live_ranges(reg).end(),
+        [reg, pos](const InactiveLiveRange& entry) {
+          if (!entry.range->HasRegisterAssigned() ||
+              entry.range->assigned_register() != reg ||
+              entry.next_start >= entry.range->End()) {
+            return false;
+          }
+          if (pos.IsValid()) {
+            if (entry.next_start <= pos) return false;
+            if (entry.next_start != entry.range->NextStartAfter(pos)) {
+              return false;
+            }
+            // No interval covers `pos` iff the first interval ending at or
+            // after `pos` either ended right at `pos` or starts at
+            // `entry.next_start`.
+            LifetimePosition next_end = entry.range->NextEndAfter(pos);
+            if (next_end != pos && next_end <= entry.next_start) return false;
+          }
+          return true;
+        }));
   }
 
   void SetLiveRangeAssignedRegister(LiveRange* range, int reg);
@@ -1487,6 +1505,7 @@ class LinearScanAllocator final : public RegisterAllocator {
   // Helper methods for updating the life range lists.
   void AddToActive(LiveRange* range);
   void AddToInactive(LiveRange* range);
+  void AddToInactive(LiveRange* range, LifetimePosition next_start);
   void AddToUnhandled(LiveRange* range);
   ZoneVector<LiveRange*>::iterator ActiveToHandled(
       ZoneVector<LiveRange*>::iterator it);
