@@ -855,8 +855,7 @@ Statement* Parser::ParseImportDeclaration() {
     }
     return Finish(decl);
   }
-  if (CheckName("defer") && !PeekNext().newline_before &&
-      PeekNext().type == Tok::kMul) {
+  if (CheckName("defer") && PeekNext().type == Tok::kMul) {
     Advance();  // defer
     decl->phase = ImportPhase::kDefer;
     if (!Expect(Tok::kMul) || !ExpectName("as")) {
@@ -869,9 +868,9 @@ Statement* Parser::ParseImportDeclaration() {
       return nullptr;
     }
     decl->specifiers.push_back(Finish(spec));
-  } else if (CheckName("source") && !PeekNext().newline_before &&
-             PeekNext().type == Tok::kName && PeekNext2().type == Tok::kName &&
-             !PeekNext2().has_escape && PeekNext2().value == "from") {
+  } else if (CheckName("source") && PeekNext().type == Tok::kName &&
+             PeekNext2().type == Tok::kName && !PeekNext2().has_escape &&
+             PeekNext2().value == "from") {
     Advance();  // source
     decl->phase = ImportPhase::kSource;
     ImportSpecifier* spec = New<ImportSpecifier>(start_pos());
@@ -2706,8 +2705,18 @@ Expression* Parser::ParseNewExpression() {
   if (Check(Tok::kNew)) {
     callee = ParseNewExpression();
   } else if (Check(Tok::kImport)) {
-    Fail("Cannot use new with import", start_pos());
-    return nullptr;
+    // Allow `new import.meta`. Reject `new import(...)` and phase calls.
+    bool is_import_meta = false;
+    if (PeekNext().type == Tok::kPeriod) {
+      Token next2 = PeekNext2();
+      is_import_meta = next2.type == Tok::kName && !next2.has_escape &&
+                       next2.value == "meta";
+    }
+    if (!is_import_meta) {
+      Fail("Cannot use new with import", start_pos());
+      return nullptr;
+    }
+    callee = ParseImportExpressionOrMeta();
   } else {
     callee = ParsePrimary();
   }

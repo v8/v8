@@ -121,6 +121,42 @@ void RunModulesOfflineChecks(Checker* checker) {
           sp_printed.find("import.source(") != std::string::npos,
       parse_err.message);
 
+  // `new import.meta` parses, while `new import(...)` and phase calls fail.
+  fast::ParseError meta_err;
+  const bool new_meta_ok =
+      fast::Parser::ParseModule("new import.meta(); new import.meta.x;",
+                                fast::ParseOptions(), &meta_err) != nullptr &&
+      fast::Parser::ParseModule("new import('./a.mjs');", fast::ParseOptions(),
+                                nullptr) == nullptr &&
+      fast::Parser::ParseModule("new import.source('./a.wasm');",
+                                fast::ParseOptions(), nullptr) == nullptr &&
+      fast::Parser::ParseModule("new import.defer('./a.mjs');",
+                                fast::ParseOptions(), nullptr) == nullptr &&
+      fast::Parser::ParseModule("new import.\\u006deta();",
+                                fast::ParseOptions(), nullptr) == nullptr;
+  checker->Check("modules: new import.meta parses and new import fails",
+                 new_meta_ok, new_meta_ok ? "" : meta_err.message);
+
+  // Line terminators are valid inside `import source` and `import defer`.
+  fast::ParseError nl_err;
+  std::unique_ptr<fast::Tree> nl_tree = fast::Parser::ParseModule(
+      "import\nsource\ny from './w.wasm';\n"
+      "import\ndefer\n* as ns from './m.mjs';\n"
+      "import\nsource\nfrom './d.mjs';\n"
+      "import\ndefer\nfrom './d.mjs';\n",
+      fast::ParseOptions(), &nl_err);
+  const std::string nl_printed =
+      nl_tree != nullptr ? fast::Print(nl_tree->root()) : std::string();
+  const bool nl_ok =
+      nl_tree != nullptr &&
+      nl_printed.find("import source y from") != std::string::npos &&
+      nl_printed.find("import defer * as ns from") != std::string::npos &&
+      nl_printed.find("import source from") != std::string::npos &&
+      nl_printed.find("import defer from") != std::string::npos;
+  checker->Check(
+      "modules: import source and defer accept line terminators", nl_ok,
+      nl_ok ? "" : (nl_tree == nullptr ? nl_err.message : nl_printed));
+
   // 2. Scope isolation, BindingKind::kImport, and Requirements / Builder.
   bool scope_ok = false;
   bool ctx_ok = false;
