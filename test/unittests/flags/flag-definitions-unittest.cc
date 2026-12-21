@@ -776,4 +776,11 @@ TEST_F(FlagDefinitionsTest, TurboTracingFlagsAreDeveloperOnly) {
   }
 }
 
+TEST_F(FlagDefinitionsTest, ScavengerHighSurvivalPromotionIgnoredInHash) {
+  SaveFlags save_flags;
+  const uint32_t base_hash = FlagList::Hash();
+  v8_flags.scavenger_high_survival_promotion.Set(false);
+  EXPECT_EQ(base_hash, FlagList::Hash());
+}
+
 }  // namespace v8::internal

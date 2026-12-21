@@ -742,7 +742,8 @@ uint32_t ComputeFlagListHash() {
         flag.PointsTo(&v8_flags.max_semi_space_size) ||
         flag.PointsTo(&v8_flags.max_heap_size) ||
         flag.PointsTo(&v8_flags.initial_old_space_size) ||
-        flag.PointsTo(&v8_flags.initial_heap_size)) {
+        flag.PointsTo(&v8_flags.initial_heap_size) ||
+        flag.PointsTo(&v8_flags.scavenger_high_survival_promotion)) {
       continue;
     }
 
