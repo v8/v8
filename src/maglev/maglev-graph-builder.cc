@@ -4073,7 +4073,12 @@ compiler::OptionalJSObjectRef MaglevGraphBuilder::TryGetConstantDataFieldHolder(
   }
   if (compiler::OptionalJSObjectRef c =
           TryGetConstant<JSObject>(lookup_start_object)) {
-    return c.value();
+    // The constant's compile-time map can differ from the known runtime maps
+    // (e.g. after a map transition or on a dead path).
+    if (base::contains(access_info.lookup_start_object_maps(),
+                       c->map(broker()))) {
+      return c.value();
+    }
   }
   return {};
 }
