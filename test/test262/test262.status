@@ -174,10 +174,6 @@
   # b/434224293
   'intl402/DateTimeFormat/prototype/formatToParts/compare-to-temporal-lunisolar': [FAIL],
 
-  # https://crbug.com/594760142 - TZDB 2026d+ split CST6CDT/EST5EDT/MST7MDT/PST8PDT
-  # into primary zones, but upstream test262 links.js still expects them as links.
-  'intl402/Temporal/ZonedDateTime/links': [FAIL],
-
   # https://crbug.com/494306044
   'built-ins/Temporal/Duration/from/argument-duration-out-of-range': [FAIL],
   'built-ins/Temporal/Duration/from/argument-string-invalid': [FAIL],
@@ -312,6 +308,11 @@
   'intl402/Locale/prototype/firstDayOfWeek/valid-options': [FAIL],
   'intl402/Locale/prototype/numberingSystem/canonicalize-case': [FAIL],
 
+  # https://crbug.com/599326758
+  'intl402/PluralRules/prototype/select/bigint': [FAIL],
+  'intl402/PluralRules/prototype/select/string-rounding-mode': [FAIL],
+  'intl402/PluralRules/prototype/selectRange/bigint': [FAIL],
+
   ######################## NEEDS INVESTIGATION ###########################
 
   # https://bugs.chromium.org/p/v8/issues/detail?id=7833
@@ -319,9 +320,6 @@
   'built-ins/Atomics/wait/undefined-index-defaults-to-zero': [SKIP],
 
   ##################### DELIBERATE INCOMPATIBILITIES #####################
-
-  # https://github.com/tc39/ecma262/pull/889
-  'annexB/language/function-code/block-decl-func-skip-arguments': [FAIL],
 
   # https://tc39.es/ecma262/#sec-web-compat-blockdeclarationinstantiation
   'annexB/language/function-code/block-decl-nested-blocks-with-fun-decl': [FAIL],
@@ -359,11 +357,6 @@
 
   # https://github.com/tc39/test262/pull/3987
   'language/module-code/import-attributes/allow-nlt-before-with': [FAIL],
-
-  # https://crbug.com/517575874: Outdated expectations for \A, \z, \Z in
-  # Unicode mode (valid assertions per proposal-regexp-buffer-boundaries).
-  'built-ins/RegExp/unicode_restricted_identity_escape_alpha': [FAIL],
-  'staging/sm/RegExp/unicode-disallow-extended': [FAIL],
 
   ############################ SKIPPED TESTS #############################
 
@@ -906,20 +899,13 @@
 [ALWAYS, {
   'annexB/built-ins/Date/prototype/setYear/date-value-read-before-tonumber-time-part-correct-when-set-to-invalid': [SKIP],
   'annexB/built-ins/Date/prototype/setYear/date-value-read-before-tonumber-time-part-correct-when-set-to-valid': [SKIP],
-  'annexB/language/function-code/block-decl-func-skip-arguments': [SKIP],
   'built-ins/Atomics/isLockFree/corner-cases': [SKIP],
   'built-ins/Date/prototype/setFullYear/date-value-read-before-tonumber-time-part-correct-when-set-to-invalid': [SKIP],
   'built-ins/Date/prototype/setFullYear/date-value-read-before-tonumber-time-part-correct-when-set-to-valid': [SKIP],
   'built-ins/Date/prototype/setUTCFullYear/date-value-read-before-tonumber-time-part-correct-when-set-to-invalid': [SKIP],
   'built-ins/Date/prototype/setUTCFullYear/date-value-read-before-tonumber-time-part-correct-when-set-to-valid': [SKIP],
-  'built-ins/RegExp/unicode_restricted_identity_escape_alpha': [SKIP],
   'built-ins/SharedArrayBuffer/prototype/slice/zero-length-buffer': [SKIP],
   'intl402/NumberFormat/prototype/format/intl-mathematical-bounds': [SKIP],
-  'intl402/PluralRules/prototype/select/bigint': [SKIP],
-  'intl402/PluralRules/prototype/select/string-rounding-mode': [SKIP],
-  'intl402/PluralRules/prototype/selectRange/bigint': [SKIP],
-  'intl402/Temporal/ZonedDateTime/links': [SKIP],
-  'staging/sm/RegExp/unicode-disallow-extended': [SKIP],
 }],
 # End roll-watcher patch
 ####
