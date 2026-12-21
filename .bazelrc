@@ -23,6 +23,42 @@ build:clang --action_env=BAZEL_COMPILER=clang
 build:clang --action_env=CC=clang
 build:clang --action_env=CXX=clang++
 
+# Remote Build Execution (RBE) for Linux x64. Requires a Linux x64 host because
+# --host_platform is pinned to the RBE platform (locally fetched repositories,
+# the bundled toolchain, and the sandboxed,local fallback assume Linux x64).
+# Callers must pass --remote_instance_name and credentials (e.g.
+# --google_default_credentials=true on LUCI bots, or --credential_helper=... on
+# a developer workstation).
+build:remote --remote_executor=grpcs://remotebuildexecution.googleapis.com
+# Chrome RBE instances do not grant actionCacheWriter (UpdateActionResult), so
+# do not attempt to upload outputs of locally executed spawns (`local = 1`,
+# `no-remote`, or the `sandboxed,local` fallback).
+build:remote --remote_upload_local_results=false
+build:remote --remote_timeout=300
+
+# TODO(crbug.com/42203461): Add --remote_cache_compression once
+# tools/bazel/bazel.sha1 is bumped to a Bazel release containing
+# https://github.com/bazelbuild/bazel/pull/30000 (Bazel 9.3.3 rejects RBE's
+# uncompressed committed_size on zstd uploads).
+
+build:remote --spawn_strategy=remote,sandboxed,local
+# Default remote concurrency tuned for bots (also safe on workstations since
+# local fallback stays bounded by --local_resources); override with --jobs=N.
+build:remote --jobs=200
+build:remote --extra_toolchains=@llvm_toolchain_remote//:cc_toolchain_k8
+build:remote --extra_execution_platforms=@llvm_toolchain_remote//:rbe_linux_x64
+build:remote --host_platform=@llvm_toolchain_remote//:rbe_linux_x64
+build:remote --platforms=@llvm_toolchain_remote//:rbe_linux_x64
+# Override the inherited --action_env=CC/CXX/PATH flags above (which take
+# precedence over --incompatible_strict_action_env, already on by default in
+# Bazel 9) so host checkout paths do not leak into remote cache keys.
+build:remote --action_env=CC=clang
+build:remote --action_env=CXX=clang++
+build:remote --action_env=PATH=/usr/local/bin:/usr/bin:/bin
+# The siso-chromium/linux container has no system python3; use the shell
+# bootstrap so rules_python's hermetic interpreter runs directly.
+build:remote --@rules_python//python/config_settings:bootstrap_impl=script
+
 # V8 debug config
 build:debug --compilation_mode=dbg
 build:debug --config=v8_enable_debugging_features
