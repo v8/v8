@@ -223,6 +223,55 @@ bool Contains(const std::string_view (&list)[N], std::string_view name) {
   return std::find(std::begin(list), std::end(list), name) != std::end(list);
 }
 
+// True if any `// JS_BUNDLE_SCRIPT` part in a bundle has a dynamic scope.
+// `d8 --bundle` shares the global scope across parts, so sloppy script `eval`
+// can change name resolution in every part.
+bool BundleHasDynamicScript(const ScopeAnalysis& scopes, bool is_bundle) {
+  if (!is_bundle) {
+    return false;
+  }
+  for (const Scope* root : scopes.roots()) {
+    if (root->kind == fast::ScopeKind::kScript && root->is_dynamic()) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// True if any `// JS_BUNDLE_SCRIPT` part declares a harness global.
+bool BundleScriptShadowsHarnessGlobal(const ScopeAnalysis& scopes,
+                                      bool is_bundle) {
+  if (!is_bundle) {
+    return false;
+  }
+  for (const Scope* root : scopes.roots()) {
+    if (root->kind != fast::ScopeKind::kScript) {
+      continue;
+    }
+    for (std::string_view global : kHarnessGlobals) {
+      if (root->Lookup(global) != nullptr) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+// True if any `// JS_BUNDLE_SCRIPT` part declares `name` at its top level.
+bool HasBundleScriptBinding(const ScopeAnalysis& scopes, bool is_bundle,
+                            std::string_view name) {
+  if (!is_bundle) {
+    return false;
+  }
+  for (const Scope* root : scopes.roots()) {
+    if (root->kind == fast::ScopeKind::kScript &&
+        root->Lookup(name) != nullptr) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // True if `name` has `kNamePrefix` and then only digits: a name of a harness.
 bool IsHarnessName(std::string_view name) {
   if (!name.starts_with(kNamePrefix) || name.size() == kNamePrefix.size()) {
@@ -435,7 +484,8 @@ class PurityChecker {
   // can change how its names resolve.
   const Scope* FunctionScope(Node* fn) const {
     const Scope* scope = scopes_.ScopeOf(fn);
-    if (scope == nullptr || scope->is_dynamic() || scope->dynamic_inside) {
+    if (scope == nullptr || scope->is_dynamic() || scope->dynamic_inside ||
+        BundleHasDynamicScript(scopes_, b_.tree()->root()->is_bundle())) {
       return nullptr;
     }
     return scope;
@@ -680,6 +730,10 @@ class PurityChecker {
         if (Contains(kDeniedGlobals, id->name)) {
           return Fail("global");
         }
+        if (HasBundleScriptBinding(scopes_, b_.tree()->root()->is_bundle(),
+                                   id->name)) {
+          return Fail("callee");
+        }
         return Contains(kPureGlobalFunctions, id->name) || Fail("callee");
       }
       Node* fn = FunctionOfBinding(binding);
@@ -701,7 +755,9 @@ class PurityChecker {
       }
       const Binding* binding = scopes_.BindingOf(id);
       if (binding == nullptr) {
-        if (root != member->object) {
+        if (root != member->object ||
+            HasBundleScriptBinding(scopes_, b_.tree()->root()->is_bundle(),
+                                   id->name)) {
           return Fail("callee");
         }
         return CheckStaticCall(id->name, method, call->arguments);
@@ -845,6 +901,10 @@ class PurityChecker {
           if (Contains(kDeniedGlobals, id->name)) {
             return Fail("global");
           }
+          if (HasBundleScriptBinding(scopes_, b_.tree()->root()->is_bundle(),
+                                     id->name)) {
+            return Fail("callee");
+          }
           break;
         }
         if (!IsLocal(binding)) {
@@ -869,7 +929,8 @@ class PurityChecker {
                 return false;
               }
             } else if (binding->kind == BindingKind::kFunction ||
-                       binding->kind == BindingKind::kClass) {
+                       binding->kind == BindingKind::kClass ||
+                       binding->kind == BindingKind::kImport) {
               return Fail("callee");
             }
           }
@@ -955,11 +1016,16 @@ bool CanCopy(Builder& b, const Expression* expression, int* nodes) {
       if (id->name == "arguments" || id->name == "eval") {
         return false;
       }
-      // The harness cannot clone a function or a class.
+      // The harness cannot clone a function, class, or imported binding.
       const Binding* binding = b.scopes().BindingOf(id);
-      return binding == nullptr || (binding->kind != BindingKind::kFunction &&
-                                    binding->kind != BindingKind::kClass &&
-                                    FunctionOfBinding(binding) == nullptr);
+      if (binding == nullptr) {
+        return !HasBundleScriptBinding(b.scopes(),
+                                       b.tree()->root()->is_bundle(), id->name);
+      }
+      return binding->kind != BindingKind::kFunction &&
+             binding->kind != BindingKind::kClass &&
+             binding->kind != BindingKind::kImport &&
+             FunctionOfBinding(binding) == nullptr;
     }
     case NodeKind::kUnaryExpression: {
       auto* unary = expression->Cast<fast::UnaryExpression>();
@@ -1020,8 +1086,13 @@ bool CanCopy(Builder& b, const Expression* expression, int* nodes) {
 }
 
 // True if code after `statement` runs 1 time at most, at the top level of the
-// script. `slot` gets the position after `statement`.
+// script or bundle part. `slot` gets the position after `statement`.
 bool IsAnchor(Builder& b, Statement* statement, Builder::Slot* slot) {
+  if (Node* parent = b.ParentOf(statement);
+      parent != nullptr && (parent->Is<fast::ExportNamedDeclaration>() ||
+                            parent->Is<fast::ExportDefaultDeclaration>())) {
+    statement = parent->Cast<Statement>();
+  }
   switch (statement->kind) {
     case NodeKind::kReturnStatement:
     case NodeKind::kThrowStatement:
@@ -1040,13 +1111,20 @@ bool IsAnchor(Builder& b, Statement* statement, Builder::Slot* slot) {
       case NodeKind::kCatchClause:
       case NodeKind::kLabeledStatement:
         break;
+      case NodeKind::kBundleModule:
+        if (n->Cast<fast::BundleModule>()->part_kind ==
+            fast::BundlePartKind::kRawModule) {
+          return false;
+        }
+        break;
       default:
         return false;
     }
   }
   *slot = b.SlotOf(statement);
   if (!slot->valid() || !(slot->owner->Is<fast::Program>() ||
-                          slot->owner->Is<fast::BlockStatement>())) {
+                          slot->owner->Is<fast::BlockStatement>() ||
+                          slot->owner->Is<fast::BundleModule>())) {
     return false;
   }
   slot->index++;
@@ -1056,7 +1134,8 @@ bool IsAnchor(Builder& b, Statement* statement, Builder::Slot* slot) {
       return false;
     }
   }
-  return true;
+  return !BundleScriptShadowsHarnessGlobal(b.scopes(),
+                                           b.tree()->root()->is_bundle());
 }
 
 // A call of the candidate whose arguments the harness can copy.
@@ -2062,7 +2141,9 @@ bool VerifySelfDiffReport(fast::Tree* tree, const SelfDiffReport& report) {
   Random rng(0);
   Builder b(tree, &rng);
   const Scope* harness_scope = b.scopes().ScopeOf(harness);
-  if (harness_scope == nullptr || harness_scope->is_dynamic()) {
+  if (harness_scope == nullptr || harness_scope->is_dynamic() ||
+      BundleHasDynamicScript(b.scopes(), tree->root()->is_bundle()) ||
+      BundleScriptShadowsHarnessGlobal(b.scopes(), tree->root()->is_bundle())) {
     return false;
   }
   for (std::string_view global : kHarnessGlobals) {
@@ -2143,6 +2224,14 @@ bool InsertSelfDiffHarness(Builder& b, SelfDiffTier tier) {
 
 std::string SelfDiffRejectReasonForTest(Builder& b, std::string_view name) {
   const Binding* binding = b.scopes().root()->Lookup(name);
+  if (binding == nullptr && b.tree()->root()->is_bundle()) {
+    for (const Scope* root : b.scopes().roots()) {
+      binding = root->Lookup(name);
+      if (binding != nullptr) {
+        break;
+      }
+    }
+  }
   Node* fn = binding != nullptr ? FunctionOfBinding(binding) : nullptr;
   if (fn == nullptr) {
     return "binding";

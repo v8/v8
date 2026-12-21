@@ -344,6 +344,7 @@ class SelfDiffSession {
     return respawn_after_isolate_mutation_;
   }
   bool prelude_mutates_isolate() const { return prelude_mutates_isolate_; }
+  bool allow_bundles() const { return allow_bundles_; }
 
   std::string ScriptFor(std::string_view source) const {
     return ScriptWithPrelude(options_.fuzz.prelude, on_demand_prelude_.get(),
@@ -623,6 +624,7 @@ class SelfDiffSession {
   D8FlagBlacklist flag_blacklist_;
   bool respawn_after_isolate_mutation_ = false;
   bool prelude_mutates_isolate_ = false;
+  bool allow_bundles_ = false;
 
   std::mutex scan_mutex_;
   uint64_t last_scan_us_ = 0;
@@ -774,6 +776,10 @@ void SelfDiffWorker::SweepFile(const std::string& path) {
     session_->MarkSweepDone(path, before_stamp);
     return;
   }
+  if (fast::StartsWithBundleMarker(source) && !session_->allow_bundles()) {
+    session_->MarkSweepDone(path, before_stamp);
+    return;
+  }
   std::unique_ptr<fast::Tree> base_tree = ParseSource(source);
   if (base_tree == nullptr) {
     session_->MarkSweepDeferred(path, before_stamp);
@@ -884,6 +890,9 @@ bool SelfDiffSession::Initialize(std::string* error) {
       TunableRegistry::Instance().Find("target.respawn_after_isolate_mutation");
   respawn_after_isolate_mutation_ = respawn != nullptr && (*respawn)() != 0;
   prelude_mutates_isolate_ = CallsIsolateMutatingNative(options_.fuzz.prelude);
+  allow_bundles_ = std::any_of(
+      options_.fuzz.target.args.begin(), options_.fuzz.target.args.end(),
+      [](const std::string& arg) { return arg == "--bundle"; });
   for (int i = 0; i < options_.fuzz.jobs; i++) {
     auto worker = std::make_unique<SelfDiffWorker>(this, i, options_.fuzz.seed);
     if (!worker->Start(error)) {

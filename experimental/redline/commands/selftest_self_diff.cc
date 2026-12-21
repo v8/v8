@@ -280,6 +280,9 @@ std::string Instrumented(const std::string& source, uint64_t seed,
   return fast::Print(tree->root());
 }
 
+bool Verifies(const std::string& source, const std::string& id,
+              const std::string& fn = "f");
+
 // Verifies that `InsertSelfDiffHarness` emits one tier request for each
 // `SelfDiffTier`.
 void CheckInsertForTier(Checker* checker) {
@@ -309,6 +312,111 @@ void CheckInsertForTier(Checker* checker) {
       "SelfDiff: InsertSelfDiffHarness requests Maglev or the top tier",
       details.empty() && checked > 0,
       details.empty() ? StringPrintf("%d harnesses", checked) : details);
+
+  const std::vector<std::pair<const char*, const char*>> valid_bundles = {
+      {"plain",
+       "// JS_BUNDLE_MODULE_ENTRYPOINT:entry.mjs\n"
+       "function f(a, b) { return a + b; }\n"},
+      {"export_fn",
+       "// JS_BUNDLE_MODULE_ENTRYPOINT:entry.mjs\n"
+       "export function f(x) { return x + 1; }\n"},
+      {"export_default",
+       "// JS_BUNDLE_MODULE_ENTRYPOINT:entry.mjs\n"
+       "export default function f(x) { return x + 1; }\n"},
+      {"export_const",
+       "// JS_BUNDLE_MODULE_ENTRYPOINT:entry.mjs\n"
+       "export const f = (x) => x + 1;\n"},
+      {"export_call",
+       "// JS_BUNDLE_MODULE_ENTRYPOINT:entry.mjs\n"
+       "function f(x) { return x + 1; }\nexport default f(2);\n"},
+      {"module_part",
+       "// JS_BUNDLE_MODULE:dep.mjs\n"
+       "export function f(x) { return x + 1; }\n"},
+      {"script_part",
+       "// JS_BUNDLE_SCRIPT\n"
+       "function f(x) { return x + 1; }\n"},
+  };
+  std::string v8_err;
+  const bool v8_ok = InitializeV8(FuzzConfig().v8_flags, &v8_err);
+  std::unique_ptr<SyntaxChecker> syntax =
+      v8_ok ? std::make_unique<SyntaxChecker>() : nullptr;
+  std::string bundle_err;
+  std::string plain_out;
+  for (const auto& [label, src] : valid_bundles) {
+    bool unique = false;
+    const std::string out =
+        Instrumented(src, 1, SelfDiffTier::kMaglev, &unique);
+    std::string syn_err;
+    if (out.empty() || !unique ||
+        out.find("// JS_BUNDLE_") == std::string::npos ||
+        (syntax != nullptr && !syntax->Accepts(out, &syn_err))) {
+      bundle_err += StringPrintf("%s(len=%zu u=%d syn=%s) ", label, out.size(),
+                                 unique ? 1 : 0, syn_err.c_str());
+    }
+    if (std::string_view(label) == "plain") {
+      plain_out = out;
+    }
+    if (std::string_view(label) == "export_fn") {
+      const size_t exp_pos = out.find("export function f");
+      const size_t opt_pos = out.find("%OptimizeMaglevOnNextCall");
+      if (exp_pos == std::string::npos || opt_pos == std::string::npos ||
+          opt_pos < exp_pos) {
+        bundle_err += "export_fn_order ";
+      }
+    }
+  }
+  const std::string raw_out = Instrumented(
+      "// JS_BUNDLE_MODULE:data.json\n{\"f\": 1}\n", 1, SelfDiffTier::kMaglev);
+  const std::string shadow_out = Instrumented(
+      "// JS_BUNDLE_SCRIPT\nvar JSON = 1;\n"
+      "// JS_BUNDLE_MODULE_ENTRYPOINT:e.mjs\n"
+      "function f(x) { return x + 1; }\n",
+      1, SelfDiffTier::kMaglev);
+  const std::string dyn_out = Instrumented(
+      "// JS_BUNDLE_SCRIPT\neval('1');\n"
+      "// JS_BUNDLE_MODULE_ENTRYPOINT:e.mjs\n"
+      "function f(x) { return x + 1; }\n",
+      1, SelfDiffTier::kMaglev);
+  auto reject_reason = [](const std::string& src) {
+    std::string err;
+    auto prog = ParseProgram(src, &err);
+    if (prog == nullptr) {
+      return std::string("parse");
+    }
+    auto tree = prog->CopyTree();
+    Random rng(1);
+    Builder b(tree.get(), &rng, &Environment::Default());
+    return SelfDiffRejectReasonForTest(b, "f");
+  };
+  const std::string imp_reason = reject_reason(
+      "// JS_BUNDLE_MODULE:b.mjs\nexport function g(x) { return x; }\n"
+      "// JS_BUNDLE_MODULE_ENTRYPOINT:e.mjs\nimport { g } from './b.mjs';\n"
+      "export function f(a) { return a.map(g); }\n");
+  const std::string script_cb_reason = reject_reason(
+      "// JS_BUNDLE_SCRIPT\nfunction g(x) { return x; }\n"
+      "// JS_BUNDLE_MODULE_ENTRYPOINT:e.mjs\n"
+      "export function f(a) { return a.map(g); }\n");
+  std::string plain_id;
+  if (const size_t p = plain_out.find("id: \""); p != std::string::npos) {
+    const size_t q = plain_out.find('"', p + 5);
+    if (q != std::string::npos) {
+      plain_id = plain_out.substr(p + 5, q - (p + 5));
+    }
+  }
+  const bool verify_plain = !plain_id.empty() && Verifies(plain_out, plain_id);
+  const bool verify_shadow =
+      !plain_id.empty() &&
+      Verifies("// JS_BUNDLE_SCRIPT\nvar JSON = 1;\n" + plain_out, plain_id);
+  checker->Check(
+      "SelfDiff: InsertSelfDiffHarness handles bundle modules and guards",
+      v8_ok && bundle_err.empty() && raw_out.empty() && shadow_out.empty() &&
+          dyn_out.empty() && imp_reason == "callee" &&
+          script_cb_reason == "callee" && verify_plain && !verify_shadow,
+      StringPrintf("v8=%d raw=%zu sh=%zu dyn=%zu imp=%s cb=%s vp=%d vs=%d %s",
+                   v8_ok ? 1 : 0, raw_out.size(), shadow_out.size(),
+                   dyn_out.size(), imp_reason.c_str(), script_cb_reason.c_str(),
+                   verify_plain ? 1 : 0, verify_shadow ? 1 : 0,
+                   bundle_err.c_str()));
 }
 
 void CheckPurityFilter(Checker* checker) {
@@ -522,7 +630,7 @@ void CheckScan(Checker* checker) {
 // True if `VerifySelfDiffReport()` accepts a report of the harness `id` for
 // the function `fn` in the program `source`.
 bool Verifies(const std::string& source, const std::string& id,
-              const std::string& fn = "f") {
+              const std::string& fn) {
   std::string error;
   std::shared_ptr<Program> program = ParseProgram(source, &error);
   if (program == nullptr) {
@@ -2127,6 +2235,60 @@ void CheckSelfDiffCommand(Checker* checker, const TargetOptions& target) {
         "SelfDiff d8: SIGTERM stops redline selfdiff cleanly with exit 0 and "
         "no remaining child process",
         sig_ok, sig_details);
+  }
+
+  // Bundle corpus files run only when `--bundle` is in target flags.
+  {
+    const std::string corpus_b = dir + "/corpus_bundle";
+    const std::string out_off = dir + "/out_bundle_off";
+    const std::string out_on = dir + "/out_bundle_on";
+    std::string error;
+    const bool setup_ok =
+        MakeDirectories(corpus_b, &error) &&
+        WriteStringToFile(corpus_b + "/000001.js",
+                          "// JS_BUNDLE_MODULE_ENTRYPOINT:e.mjs\n"
+                          "export function f(x) { return x + 1; }\n",
+                          &error);
+    TargetOptions off_target = target;
+    std::erase(off_target.args, "--bundle");
+    TargetOptions on_target = off_target;
+    on_target.args.push_back("--bundle");
+    std::vector<std::string> off_args =
+        BaseSelfDiffCommandArgs(off_target, corpus_b, out_off);
+    off_args.push_back("--duration=0");
+    std::vector<std::string> on_args =
+        BaseSelfDiffCommandArgs(on_target, corpus_b, out_on);
+    on_args.push_back("--duration=0");
+    const ProcessResult off_proc =
+        setup_ok ? RunProcess(self_exe, off_args,
+                              TargetOptions::InheritedEnvironment(),
+                              kCommandTimeoutUs)
+                 : ProcessResult();
+    const ProcessResult on_proc =
+        setup_ok ? RunProcess(self_exe, on_args,
+                              TargetOptions::InheritedEnvironment(),
+                              kCommandTimeoutUs)
+                 : ProcessResult();
+    std::string off_text, on_text;
+    const bool read_ok =
+        off_proc.started && off_proc.exit_code == kExitOk && on_proc.started &&
+        on_proc.exit_code == kExitOk &&
+        ReadFileToString(out_off + "/events.jsonl", &off_text, &error) &&
+        ReadFileToString(out_on + "/events.jsonl", &on_text, &error);
+    const std::vector<JsonValue> off_stats = EventsNamed(off_text, "stats");
+    const std::vector<JsonValue> on_stats = EventsNamed(on_text, "stats");
+    const bool off_ok = !off_stats.empty() &&
+                        off_stats.back().GetInt("sweep_executions", -1) == 0 &&
+                        off_stats.back().GetInt("invalid", -1) == 0;
+    const bool on_ok = !on_stats.empty() &&
+                       on_stats.back().GetInt("sweep_files_pure", -1) == 1 &&
+                       on_stats.back().GetInt("sweep_executions", 0) >= 1 &&
+                       on_stats.back().GetInt("invalid", -1) == 0;
+    checker->Check(
+        "SelfDiff d8: bundle corpus files run only when --bundle is enabled",
+        setup_ok && read_ok && off_ok && on_ok,
+        StringPrintf("read=%d off=%d on=%d", read_ok ? 1 : 0, off_ok ? 1 : 0,
+                     on_ok ? 1 : 0));
   }
 
   RemoveTree(dir);
