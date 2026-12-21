@@ -7702,6 +7702,79 @@ void RunExpressionMutatorChecks(Checker* checker) {
                    single_same_name, pair_same_name, pair_var_changed));
 }
 
+void RunRoundtripOfflineChecks(Checker* checker) {
+  char tmpl[] = "/tmp/redline-selftest-roundtrip.XXXXXX";
+  char* tmp = mkdtemp(tmpl);
+  char exe_buf[4096];
+  const ssize_t exe_len =
+      readlink("/proc/self/exe", exe_buf, sizeof(exe_buf) - 1);
+  if (tmp == nullptr || exe_len <= 0) {
+    if (tmp != nullptr) {
+      rmdir(tmp);
+    }
+    checker->Check("roundtrip: metadata and module edge cases", false,
+                   "temp dir or /proc/self/exe failed");
+    return;
+  }
+  const std::string dir = tmp;
+  const std::string self_exe(exe_buf, static_cast<size_t>(exe_len));
+  const std::string events = dir + "/events.jsonl";
+  std::string err;
+  const std::vector<std::pair<std::string, std::string>> files = {
+      {"divider.js", "/*---*/\n/*----*/\n/*-----*/\nlet x = 1;\n"},
+      {"flag_mod.js", "// Flags: --module\nexport const a = 1;\n"},
+      {"indented.js",
+       "/*---\nflags:\n  - module\nincludes:\n  - assert.js\n---*/\n"
+       "export const b = 2;\n"},
+      {"unindented.js",
+       "/*---\nflags:\n- module\nincludes:\n- assert.js\n---*/\n"
+       "export const c = 3;\n"},
+      {"crlf_raw.js", "// NO HARNESS\r\n/*---\nflags: [raw]\n---*/\r\n1;\r\n"},
+  };
+  bool write_ok = true;
+  for (const auto& [name, content] : files) {
+    write_ok = write_ok && WriteStringToFile(dir + "/" + name, content, &err);
+  }
+  SubprocessResult res =
+      write_ok ? RunSubprocess({self_exe, "roundtrip", "--dir=" + dir,
+                                "--no-run", "--jobs=1", "--events=" + events},
+                               30000)
+               : SubprocessResult();
+  std::string ev_text;
+  const bool read_ok =
+      res.Succeeded() && ReadFileToString(events, &ev_text, &err);
+  int ok_count = 0;
+  bool has_signal_fields = read_ok;
+  size_t pos = 0;
+  while (read_ok && pos < ev_text.size()) {
+    size_t end = ev_text.find('\n', pos);
+    if (end == std::string::npos) {
+      end = ev_text.size();
+    }
+    JsonValue obj;
+    if (JsonValue::Parse(std::string_view(ev_text).substr(pos, end - pos), &obj,
+                         &err) &&
+        obj.GetString("verdict", "") == "ok") {
+      ok_count++;
+      has_signal_fields = has_signal_fields && obj.Has("original_exit_code") &&
+                          obj.Has("original_signal") &&
+                          obj.Has("printed_signal");
+    }
+    pos = end + 1;
+  }
+  for (const auto& [name, content] : files) {
+    std::remove((dir + "/" + name).c_str());
+  }
+  std::remove(events.c_str());
+  rmdir(dir.c_str());
+  checker->Check(
+      "roundtrip: divider comments, multiline YAML flags, and modules parse",
+      write_ok && res.Succeeded() &&
+          ok_count == static_cast<int>(files.size()) && has_signal_fields,
+      StringPrintf("rc=%d ok=%d/%zu sig=%d err=%s", res.exit_code, ok_count,
+                   files.size(), has_signal_fields ? 1 : 0, err.c_str()));
+}
+
 int RunSelftest(const Flags& flags) {
   Checker checker;
   std::string error;
@@ -7736,6 +7809,7 @@ int RunSelftest(const Flags& flags) {
   RunBundleStepChecks(&checker);
   RunNodeKindChecks(&checker);
   RunPresetChecks(&checker);
+  RunRoundtripOfflineChecks(&checker);
   RunModulesOfflineChecks(&checker);
   // Run before `RunSelectionChecks`, which compiles Wasm via the public API
   // and leaves live native modules in V8.

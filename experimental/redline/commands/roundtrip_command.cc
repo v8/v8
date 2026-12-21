@@ -29,6 +29,7 @@
 #include <mutex>
 #include <random>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -108,7 +109,7 @@ enum class Verdict {
   kFlaky,                // original is not deterministic itself
   kTimeout,              // original times out; nothing to compare
   kEnvError,             // d8 could not run the original (bad flags, ...)
-  kSkipped,              // module / unreadable
+  kSkipped,              // unreadable
   kCount
 };
 
@@ -176,16 +177,20 @@ struct FileResult {
   double print_ms = 0;
   double run_ms = 0;
   bool original_exit_zero = false;
+  int original_exit_code = -1;
+  int original_signal = 0;
+  int printed_signal = 0;
 };
 
 // --- test metadata ---------------------------------------------------------
 
 struct TestMeta {
-  std::vector<std::string> flags;  // from "// Flags:" lines
-  std::vector<std::string> files;  // from "// Files:" lines
+  std::vector<std::string> flags;     // from "// Flags:" lines
+  std::vector<std::string> files;     // from "// Files:" lines
+  std::vector<std::string> includes;  // from test262 "includes:"
   bool is_module = false;
   bool only_strict = false;  // test262 "onlyStrict"
-  bool raw = false;          // test262 "raw"
+  bool raw = false;          // test262 "raw" or "// NO HARNESS"
 };
 
 std::vector<std::string> SplitWhitespace(std::string_view text) {
@@ -224,8 +229,16 @@ TestMeta ExtractMeta(const std::string& source, const std::string& path) {
       continue;
     }
     line = line.substr(first);
+    while (!line.empty() &&
+           (line.back() == ' ' || line.back() == '\t' || line.back() == '\r')) {
+      line.remove_suffix(1);
+    }
     if (line.starts_with("// Flags:")) {
       for (std::string& flag : SplitWhitespace(line.substr(9))) {
+        if (flag == "--module") {
+          meta.is_module = true;
+          continue;
+        }
         meta.flags.push_back(std::move(flag));
       }
     } else if (line.starts_with("// Files:")) {
@@ -234,29 +247,94 @@ TestMeta ExtractMeta(const std::string& source, const std::string& path) {
       }
     } else if (line.starts_with("// MODULE")) {
       meta.is_module = true;
+    } else if (line == "// NO HARNESS") {
+      meta.raw = true;
     }
   }
-  // test262 front matter.
+  // test262 front matter (inline `[a, b]` or multiline `- a` YAML list).
   size_t fm_start = source.find("/*---");
   if (fm_start != std::string::npos) {
-    size_t fm_end = source.find("---*/", fm_start);
+    size_t fm_end = source.find("---*/", fm_start + 5);
     if (fm_end != std::string::npos) {
-      std::string_view fm(source.data() + fm_start, fm_end - fm_start);
-      size_t flags_pos = fm.find("flags:");
-      if (flags_pos != std::string_view::npos) {
-        size_t line_end = fm.find('\n', flags_pos);
-        std::string_view flags_line =
-            fm.substr(flags_pos, line_end == std::string_view::npos
-                                     ? std::string_view::npos
-                                     : line_end - flags_pos);
-        if (flags_line.find("module") != std::string_view::npos) {
-          meta.is_module = true;
+      enum class ListKind { kNone, kFlags, kIncludes };
+      auto apply_item = [&](ListKind kind, std::string_view token) {
+        if (kind == ListKind::kFlags) {
+          if (token == "module") {
+            meta.is_module = true;
+          } else if (token == "onlyStrict") {
+            meta.only_strict = true;
+          } else if (token == "raw") {
+            meta.raw = true;
+          }
+        } else if (kind == ListKind::kIncludes) {
+          meta.includes.emplace_back(token);
         }
-        if (flags_line.find("onlyStrict") != std::string_view::npos) {
-          meta.only_strict = true;
+      };
+      std::string_view fm(source.data() + fm_start + 5, fm_end - fm_start - 5);
+      size_t fm_pos = 0;
+      ListKind active_list = ListKind::kNone;
+      while (fm_pos < fm.size()) {
+        size_t line_end = fm.find('\n', fm_pos);
+        if (line_end == std::string_view::npos) {
+          line_end = fm.size();
         }
-        if (flags_line.find("raw") != std::string_view::npos) {
-          meta.raw = true;
+        std::string_view fm_line = fm.substr(fm_pos, line_end - fm_pos);
+        if (!fm_line.empty() && fm_line.back() == '\r') {
+          fm_line.remove_suffix(1);
+        }
+        fm_pos = line_end + 1;
+        if (active_list != ListKind::kNone) {
+          size_t indent = fm_line.find_first_not_of(" \t");
+          if (indent == std::string_view::npos) {
+            continue;
+          }
+          if (fm_line[indent] != '-' ||
+              (indent + 1 < fm_line.size() && fm_line[indent + 1] != ' ' &&
+               fm_line[indent + 1] != '\t')) {
+            active_list = ListKind::kNone;
+          } else {
+            std::string_view item = fm_line.substr(indent + 1);
+            size_t item_start = item.find_first_not_of(" \t");
+            size_t item_end = item.find_last_not_of(" \t");
+            if (item_start != std::string_view::npos) {
+              apply_item(active_list,
+                         item.substr(item_start, item_end - item_start + 1));
+            }
+            continue;
+          }
+        }
+        ListKind key_kind = ListKind::kNone;
+        std::string_view rest;
+        if (fm_line.starts_with("flags:")) {
+          key_kind = ListKind::kFlags;
+          rest = fm_line.substr(6);
+        } else if (fm_line.starts_with("includes:")) {
+          key_kind = ListKind::kIncludes;
+          rest = fm_line.substr(9);
+        }
+        if (key_kind != ListKind::kNone) {
+          size_t start = rest.find_first_not_of(" \t");
+          if (start == std::string_view::npos) {
+            active_list = key_kind;
+            continue;
+          }
+          rest = rest.substr(start);
+          size_t i = 0;
+          while (i < rest.size()) {
+            while (i < rest.size() &&
+                   (rest[i] == '[' || rest[i] == ']' || rest[i] == ',' ||
+                    rest[i] == ' ' || rest[i] == '\t')) {
+              i++;
+            }
+            size_t tok_start = i;
+            while (i < rest.size() && rest[i] != ']' && rest[i] != ',' &&
+                   rest[i] != ' ' && rest[i] != '\t') {
+              i++;
+            }
+            if (i > tok_start) {
+              apply_item(key_kind, rest.substr(tok_start, i - tok_start));
+            }
+          }
         }
       }
     }
@@ -516,10 +594,10 @@ bool Harness::Run() {
   }
   if (clean_work_dir) {
     for (int i = 0; i < jobs; i++) {
-      std::remove(
-          StringPrintf("%s/%d.a.js", options_.work_dir.c_str(), i).c_str());
-      std::remove(
-          StringPrintf("%s/%d.b.js", options_.work_dir.c_str(), i).c_str());
+      for (const char* ext : {"a.js", "b.js", "a.mjs", "b.mjs"}) {
+        std::remove(StringPrintf("%s/%d.%s", options_.work_dir.c_str(), i, ext)
+                        .c_str());
+      }
     }
     rmdir(options_.work_dir.c_str());
   }
@@ -549,7 +627,10 @@ void Harness::Worker(int worker_id) {
           .Add("parse_ms", result.parse_ms)
           .Add("print_ms", result.print_ms)
           .Add("run_ms", result.run_ms)
-          .Add("original_exit_zero", result.original_exit_zero);
+          .Add("original_exit_zero", result.original_exit_zero)
+          .Add("original_exit_code", result.original_exit_code)
+          .Add("original_signal", result.original_signal)
+          .Add("printed_signal", result.printed_signal);
       events_.Write(record);
     }
     size_t done = done_.fetch_add(1) + 1;
@@ -625,22 +706,26 @@ FileResult Harness::ProcessFile(size_t index, SyntaxChecker* checker,
   }
   result.bytes = source.size();
   TestMeta meta = ExtractMeta(source, path);
-  if (meta.is_module) {
-    result.verdict = Verdict::kSkipped;
-    result.detail = "module";
-    return result;
-  }
-  // test262 onlyStrict tests are run with a "use strict" prologue.
+  // test262 onlyStrict scripts run with a "use strict" prologue.
   std::string effective_source = source;
-  if (meta.only_strict && !meta.raw) {
+  if (meta.only_strict && !meta.raw && !meta.is_module) {
     effective_source = "\"use strict\";\n" + source;
   }
+  auto v8_accepts_source = [&](std::string_view text, std::string* msg) {
+    return meta.is_module ? checker->AcceptsModule(text, msg)
+                          : checker->Accepts(text, msg);
+  };
+  auto fast_parse = [&](std::string_view text, const fast::ParseOptions& opts,
+                        fast::ParseError* err) {
+    return meta.is_module ? fast::Parser::ParseModule(text, opts, err)
+                          : fast::Parser::ParseScript(text, opts, err);
+  };
 
   // 1. V8's verdict on the original.
   bool v8_accepts = true;
   std::string v8_message;
   if (checker != nullptr) {
-    v8_accepts = checker->Accepts(effective_source, &v8_message);
+    v8_accepts = v8_accepts_source(effective_source, &v8_message);
   }
 
   // 2. Ours.
@@ -648,7 +733,7 @@ FileResult Harness::ProcessFile(size_t index, SyntaxChecker* checker,
   fast::ParseError parse_error;
   Stopwatch stopwatch;
   std::unique_ptr<fast::Tree> tree =
-      fast::Parser::ParseScript(effective_source, parse_options, &parse_error);
+      fast_parse(effective_source, parse_options, &parse_error);
   result.parse_ms = static_cast<double>(stopwatch.ElapsedUs()) / 1000.0;
   if (!tree) {
     if (!v8_accepts) {
@@ -683,7 +768,7 @@ FileResult Harness::ProcessFile(size_t index, SyntaxChecker* checker,
   result.print_ms = static_cast<double>(stopwatch.ElapsedUs()) / 1000.0;
   fast::ParseError reparse_error;
   std::unique_ptr<fast::Tree> second =
-      fast::Parser::ParseScript(printed, parse_options, &reparse_error);
+      fast_parse(printed, parse_options, &reparse_error);
   if (!second) {
     result.verdict = Verdict::kReparseError;
     result.detail = reparse_error.ToString();
@@ -699,7 +784,7 @@ FileResult Harness::ProcessFile(size_t index, SyntaxChecker* checker,
   }
 
   // 4. V8's verdict on the printed program.
-  if (checker != nullptr && !checker->Accepts(printed, &v8_message)) {
+  if (checker != nullptr && !v8_accepts_source(printed, &v8_message)) {
     result.verdict = Verdict::kPrintedRejectedByV8;
     result.detail = v8_message;
     KeepFailure(path, source, printed, result, nullptr, nullptr);
@@ -712,10 +797,11 @@ FileResult Harness::ProcessFile(size_t index, SyntaxChecker* checker,
   }
 
   // 5. Behavioural comparison on d8.
+  const char* ext = meta.is_module ? "mjs" : "js";
   std::string path_a =
-      StringPrintf("%s/%d.a.js", options_.work_dir.c_str(), worker_id);
+      StringPrintf("%s/%d.a.%s", options_.work_dir.c_str(), worker_id, ext);
   std::string path_b =
-      StringPrintf("%s/%d.b.js", options_.work_dir.c_str(), worker_id);
+      StringPrintf("%s/%d.b.%s", options_.work_dir.c_str(), worker_id, ext);
   if (!WriteStringToFile(path_a, effective_source, &error) ||
       !WriteStringToFile(path_b, printed, &error)) {
     result.verdict = Verdict::kEnvError;
@@ -730,8 +816,18 @@ FileResult Harness::ProcessFile(size_t index, SyntaxChecker* checker,
   for (const std::string& flag : meta.flags) {
     argv.push_back(flag);
   }
-  for (const std::string& preload : options_.preload) {
-    argv.push_back(preload);
+  if (!meta.raw) {
+    for (const std::string& preload : options_.preload) {
+      argv.push_back(preload);
+    }
+    for (const std::string& inc : meta.includes) {
+      std::string inc_path = inc == "detachArrayBuffer.js"
+                                 ? "test/test262/" + inc
+                                 : "test/test262/data/harness/" + inc;
+      if (FileExists(inc_path)) {
+        argv.push_back(std::move(inc_path));
+      }
+    }
   }
   for (const std::string& file : meta.files) {
     if (file.empty() || file[0] == '/' || FileExists(file)) {
@@ -739,6 +835,9 @@ FileResult Harness::ProcessFile(size_t index, SyntaxChecker* checker,
     } else {
       argv.push_back(options_.files_base + "/" + file);
     }
+  }
+  if (meta.is_module) {
+    argv.push_back("--module");
   }
   argv.push_back(path_a);
   RunSummary a = RunD8(argv, path_a, path_b, &result.run_ms);
@@ -757,10 +856,20 @@ FileResult Harness::ProcessFile(size_t index, SyntaxChecker* checker,
     return result;
   }
   result.original_exit_zero = a.exit_code == 0;
+  result.original_exit_code = a.exit_code;
+  result.original_signal = a.signal;
   argv.back() = path_b;
   RunSummary b = RunD8(argv, path_a, path_b, &result.run_ms);
+  result.printed_signal = b.timed_out ? 0 : b.signal;
+  auto has_crash_signal = [](const RunSummary& s) {
+    return !s.timed_out && s.signal != 0;
+  };
   if (a == b) {
     result.verdict = Verdict::kOk;
+    if (has_crash_signal(a)) {
+      result.detail = a.Describe();
+      KeepFailure(path, source, printed, result, &a, &b);
+    }
     return result;
   }
   // Re-run both: is the test deterministic at all?
@@ -770,6 +879,9 @@ FileResult Harness::ProcessFile(size_t index, SyntaxChecker* checker,
     result.verdict = Verdict::kFlaky;
     result.detail = "original differs from itself: " + a.Describe() + " vs " +
                     a2.Describe();
+    if (has_crash_signal(a) || has_crash_signal(b) || has_crash_signal(a2)) {
+      KeepFailure(path, source, printed, result, &a, &b);
+    }
     return result;
   }
   argv.back() = path_b;
@@ -778,6 +890,10 @@ FileResult Harness::ProcessFile(size_t index, SyntaxChecker* checker,
     result.verdict = Verdict::kFlaky;
     result.detail =
         "printed differs from itself: " + b.Describe() + " vs " + b2.Describe();
+    if (has_crash_signal(a) || has_crash_signal(b) || has_crash_signal(a2) ||
+        has_crash_signal(b2)) {
+      KeepFailure(path, source, printed, result, &a, &b);
+    }
     return result;
   }
   result.verdict = Verdict::kBehaviourMismatch;
