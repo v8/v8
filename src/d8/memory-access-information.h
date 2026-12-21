@@ -22,18 +22,23 @@ struct MemoryAccessInformation {
 
   Kind kind;
 
-  // For kRead kind, one of the two following fields will be set.
+  // For kRead kind, one of the following destination fields will be set
+  // (for instructions writing two GP registers, such as mul/div/mulx,
+  // result_reg2 is also set).
 
-  // Pointer into the `user_regs_struct`.
+  // Pointer(s) into the `user_regs_struct`.
   reg_value_type* result_reg = nullptr;
+  reg_value_type* result_reg2 = nullptr;
   // Index of the XMM register (0-15) if it's an XMM register.
   int xmm_reg_index = -1;
   // Index of the mask register (0-7) if it's an AVX-512 mask register.
   int k_reg_index = -1;
 
   int access_width = 8;
-  // Width of the destination register. Differs from access_width only for
-  // sign/zero-extending moves (e.g. movsxbl: byte source, 32-bit destination).
+  // Width of the destination register. Differs from access_width for
+  // sign/zero-extending moves (e.g. movsxbl: byte source, 32-bit destination)
+  // and 8-bit single-operand mul/imul/div/idiv (byte source, 16-bit AX
+  // destination).
   int dest_width = 8;
   Extension extension = kNoExtend;
 };

@@ -32,6 +32,63 @@ int width_from_suffix(char c) {
       return 8;
   }
 }
+
+bool IsSizeSuffix(char c) {
+  return c == 'b' || c == 'w' || c == 'l' || c == 'q';
+}
+
+bool IsSingleOperandMulDiv(const char* insn_pos, size_t mnem_len) {
+  if (mnem_len == 4) {
+    return (memcmp(insn_pos, "mul", 3) == 0 ||
+            memcmp(insn_pos, "div", 3) == 0) &&
+           IsSizeSuffix(insn_pos[3]);
+  }
+  if (mnem_len == 5) {
+    return (memcmp(insn_pos, "imul", 4) == 0 ||
+            memcmp(insn_pos, "idiv", 4) == 0) &&
+           IsSizeSuffix(insn_pos[4]);
+  }
+  return false;
+}
+
+bool IsSingleOperandNotNeg(const char* insn_pos, size_t mnem_len) {
+  return mnem_len == 4 &&
+         (memcmp(insn_pos, "not", 3) == 0 || memcmp(insn_pos, "neg", 3) == 0) &&
+         IsSizeSuffix(insn_pos[3]);
+}
+
+reg_value_type* ParseGPRegister(const char* op, struct user_regs_struct& regs) {
+  auto match_reg = [&](std::initializer_list<const char*> aliases) {
+    for (const char* alias : aliases) {
+      size_t len = strlen(alias);
+      if (memcmp(op, alias, len) == 0 &&
+          (op[len] == ',' || op[len] == ' ' || op[len] == '\0')) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  // clang-format off
+  if (match_reg({"rax", "eax", "ax", "al", "ah"})) return &regs.rax;
+  if (match_reg({"rcx", "ecx", "cx", "cl", "ch"})) return &regs.rcx;
+  if (match_reg({"rdx", "edx", "dx", "dl", "dh"})) return &regs.rdx;
+  if (match_reg({"rbx", "ebx", "bx", "bl", "bh"})) return &regs.rbx;
+  if (match_reg({"rsp", "esp", "sp", "spl"})) return &regs.rsp;
+  if (match_reg({"rbp", "ebp", "bp", "bpl"})) return &regs.rbp;
+  if (match_reg({"rsi", "esi", "si", "sil"})) return &regs.rsi;
+  if (match_reg({"rdi", "edi", "di", "dil"})) return &regs.rdi;
+  if (match_reg({"r8", "r8d", "r8w", "r8b"})) return &regs.r8;
+  if (match_reg({"r9", "r9d", "r9w", "r9b"})) return &regs.r9;
+  if (match_reg({"r10", "r10d", "r10w", "r10b"})) return &regs.r10;
+  if (match_reg({"r11", "r11d", "r11w", "r11b"})) return &regs.r11;
+  if (match_reg({"r12", "r12d", "r12w", "r12b"})) return &regs.r12;
+  if (match_reg({"r13", "r13d", "r13w", "r13b"})) return &regs.r13;
+  if (match_reg({"r14", "r14d", "r14w", "r14b"})) return &regs.r14;
+  if (match_reg({"r15", "r15d", "r15w", "r15b"})) return &regs.r15;
+  // clang-format on
+  return nullptr;
+}
 }  // namespace
 
 MemoryAccessInformation ParseMemoryAccessInformationFromInstruction(
@@ -101,13 +158,44 @@ MemoryAccessInformation ParseMemoryAccessInformationFromInstruction(
               .result_reg = nullptr,
               .xmm_reg_index = -1,
               .access_width = access_width,
+              .dest_width = dest_width,
               .extension = extension};
     }
     return {.kind = MemoryAccessInformation::kCmp,
             .result_reg = nullptr,
             .xmm_reg_index = -1,
             .access_width = access_width,
+            .dest_width = dest_width,
             .extension = extension};
+  }
+
+  const char* comma1 = strchr(space_pos + 1, ',');
+  if (comma1 == nullptr) {
+    if (IsSingleOperandMulDiv(insn_pos, mnem_len)) {
+      // Single-operand mul/imul/div/idiv reads memory and writes its result
+      // into implicit destination registers: AX for 8-bit operations (leaving
+      // RDX untouched), or DX:AX / EDX:EAX / RDX:RAX for 16/32/64-bit
+      // operations.
+      CHECK(space_pos[1] == '[' && space_pos[strlen(space_pos) - 1] == ']');
+      return {.kind = MemoryAccessInformation::kRead,
+              .result_reg = &regs.rax,
+              .result_reg2 = (suffix == 'b') ? nullptr : &regs.rdx,
+              .xmm_reg_index = -1,
+              .access_width = access_width,
+              .dest_width = (suffix == 'b') ? 2 : dest_width,
+              .extension = extension};
+    }
+    if (IsSingleOperandNotNeg(insn_pos, mnem_len)) {
+      // Single-operand not/neg performs an in-place memory read-modify-write
+      // with no register destination.
+      CHECK(space_pos[1] == '[' && space_pos[strlen(space_pos) - 1] == ']');
+      return {.kind = MemoryAccessInformation::kWrite,
+              .result_reg = nullptr,
+              .xmm_reg_index = -1,
+              .access_width = access_width,
+              .dest_width = dest_width,
+              .extension = extension};
+    }
   }
 
   if (memcmp(insn_pos, "lddqu", 5) == 0 || memcmp(insn_pos, "vlddqu", 6) == 0) {
@@ -121,7 +209,8 @@ MemoryAccessInformation ParseMemoryAccessInformationFromInstruction(
     }
     return false;
   };
-  if (!match_mnem({"mov",    "sub",    "add",   "vmov", "or",     "xor",
+  if (!match_mnem({"mov",    "sub",    "add",   "imul", "mulx",   "muls",
+                   "mulp",   "divs",   "divp",  "vmov", "or",     "xor",
                    "and",    "vcmp",   "vpcmp", "pcmp", "vadd",   "vsub",
                    "vmul",   "vdiv",   "padd",  "psub", "pmul",   "vor",
                    "vxor",   "vand",   "por",   "pxor", "pand",   "vpbroadcast",
@@ -131,7 +220,6 @@ MemoryAccessInformation ParseMemoryAccessInformationFromInstruction(
     FATAL("Not a recognized instruction: %s\n", insn_pos);
   }
 
-  const char* comma1 = strchr(space_pos + 1, ',');
   CHECK_NOT_NULL(comma1);
   const char* comma2 = strchr(comma1 + 1, ',');
   const char* comma3 = comma2 ? strchr(comma2 + 1, ',') : nullptr;
@@ -175,44 +263,27 @@ MemoryAccessInformation ParseMemoryAccessInformationFromInstruction(
             .result_reg = nullptr,
             .xmm_reg_index = -1,
             .access_width = access_width,
+            .dest_width = dest_width,
             .extension = extension};
   }
 
   const char* op = space_pos + 1;
-  auto match_reg = [&](std::initializer_list<const char*> aliases) {
-    for (const char* alias : aliases) {
-      size_t len = strlen(alias);
-      if (memcmp(op, alias, len) == 0 &&
-          (op[len] == ',' || op[len] == ' ' || op[len] == '\0')) {
-        return true;
-      }
-    }
-    return false;
-  };
-
-  reg_value_type* matched_reg = nullptr;
-  // clang-format off
-  if (match_reg({"rax", "eax", "ax", "al", "ah"})) matched_reg = &regs.rax;
-  else if (match_reg({"rcx", "ecx", "cx", "cl", "ch"})) matched_reg = &regs.rcx;
-  else if (match_reg({"rdx", "edx", "dx", "dl", "dh"})) matched_reg = &regs.rdx;
-  else if (match_reg({"rbx", "ebx", "bx", "bl", "bh"})) matched_reg = &regs.rbx;
-  else if (match_reg({"rsp", "esp", "sp", "spl"})) matched_reg = &regs.rsp;
-  else if (match_reg({"rbp", "ebp", "bp", "bpl"})) matched_reg = &regs.rbp;
-  else if (match_reg({"rsi", "esi", "si", "sil"})) matched_reg = &regs.rsi;
-  else if (match_reg({"rdi", "edi", "di", "dil"})) matched_reg = &regs.rdi;
-  else if (match_reg({"r8", "r8d", "r8w", "r8b"})) matched_reg = &regs.r8;
-  else if (match_reg({"r9", "r9d", "r9w", "r9b"})) matched_reg = &regs.r9;
-  else if (match_reg({"r10", "r10d", "r10w", "r10b"})) matched_reg = &regs.r10;
-  else if (match_reg({"r11", "r11d", "r11w", "r11b"})) matched_reg = &regs.r11;
-  else if (match_reg({"r12", "r12d", "r12w", "r12b"})) matched_reg = &regs.r12;
-  else if (match_reg({"r13", "r13d", "r13w", "r13b"})) matched_reg = &regs.r13;
-  else if (match_reg({"r14", "r14d", "r14w", "r14b"})) matched_reg = &regs.r14;
-  else if (match_reg({"r15", "r15d", "r15w", "r15b"})) matched_reg = &regs.r15;
-  // clang-format on
-
+  reg_value_type* matched_reg = ParseGPRegister(op, regs);
   if (matched_reg != nullptr) {
+    reg_value_type* second_reg = nullptr;
+    if (mnem_len == 5 && memcmp(insn_pos, "mulx", 4) == 0) {
+      // BMI2 mulx writes both the first (high) and second (low) destination
+      // registers; if both name the same register, only the high half is kept.
+      CHECK(suffix == 'l' || suffix == 'q');
+      CHECK_NOT_NULL(comma2);
+      CHECK_NULL(comma3);
+      second_reg = ParseGPRegister(comma1 + 1, regs);
+      CHECK_NOT_NULL(second_reg);
+      if (second_reg == matched_reg) second_reg = nullptr;
+    }
     return {.kind = MemoryAccessInformation::kRead,
             .result_reg = matched_reg,
+            .result_reg2 = second_reg,
             .xmm_reg_index = -1,
             .access_width = access_width,
             .dest_width = dest_width,

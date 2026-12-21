@@ -161,13 +161,20 @@ uint64_t MutateValue(uint64_t val, int width) {
 void MutateRegister(reg_value_type* reg_ptr,
                     const MemoryAccessInformation& access_info) {
   uint64_t read_value = static_cast<uint64_t>(*reg_ptr);
+  // For kNoExtend (e.g. 8-bit mulb/divb writing 16-bit AX), mutate the full
+  // destination width; for sign/zero-extending moves, mutate only the narrow
+  // source access width before extending.
+  int mutate_width =
+      (access_info.extension == MemoryAccessInformation::kNoExtend)
+          ? access_info.dest_width
+          : access_info.access_width;
   // This function only handles general-purpose registers, which are at most 8
   // bytes on x64. Wider vector registers are handled in a separate code path.
-  CHECK_LE(access_info.access_width, 8);
+  CHECK_LE(mutate_width, 8);
 
-  uint64_t mutated_val = MutateValue(read_value, access_info.access_width);
+  uint64_t mutated_val = MutateValue(read_value, mutate_width);
 
-  int bit_width = access_info.access_width * 8;
+  int bit_width = mutate_width * 8;
   uint64_t mask =
       (bit_width == 64) ? ~uint64_t{0} : ((uint64_t{1} << bit_width) - 1);
   uint64_t mutated_bits = mutated_val & mask;
@@ -466,6 +473,9 @@ void MutateReadValue(struct user_regs_struct& regs,
 
   CHECK_NOT_NULL(access_info.result_reg);
   MutateRegister(access_info.result_reg, access_info);
+  if (access_info.result_reg2 != nullptr) {
+    MutateRegister(access_info.result_reg2, access_info);
+  }
 
   CHECK_EQ(0, ptrace(PTRACE_SETREGS, g_support.d8_pid, /* unused addr = */ 0,
                      &regs));

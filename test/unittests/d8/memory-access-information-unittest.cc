@@ -163,6 +163,196 @@ TEST(MemoryAccessInformationTest, ParseInstructionWidthAndExtension) {
         ParseMemoryAccessInformationFromInstruction("repne cmpsb", regs);
     EXPECT_EQ(MemoryAccessInformation::kWrite, info.kind);
   }
+
+  // Test single-operand mul/imul/div/idiv instructions with implicit RAX/RDX.
+  {
+    MemoryAccessInformation info =
+        ParseMemoryAccessInformationFromInstruction("mulq [r10+0x8]", regs);
+    EXPECT_EQ(MemoryAccessInformation::kRead, info.kind);
+    EXPECT_EQ(&regs.rax, info.result_reg);
+    EXPECT_EQ(&regs.rdx, info.result_reg2);
+    EXPECT_EQ(8, info.access_width);
+    EXPECT_EQ(8, info.dest_width);
+    EXPECT_EQ(MemoryAccessInformation::kNoExtend, info.extension);
+  }
+  {
+    MemoryAccessInformation info =
+        ParseMemoryAccessInformationFromInstruction("mull [rbx]", regs);
+    EXPECT_EQ(MemoryAccessInformation::kRead, info.kind);
+    EXPECT_EQ(&regs.rax, info.result_reg);
+    EXPECT_EQ(&regs.rdx, info.result_reg2);
+    EXPECT_EQ(4, info.access_width);
+    EXPECT_EQ(4, info.dest_width);
+    EXPECT_EQ(MemoryAccessInformation::kZeroExtend, info.extension);
+  }
+  {
+    MemoryAccessInformation info =
+        ParseMemoryAccessInformationFromInstruction("mulw [rbx]", regs);
+    EXPECT_EQ(MemoryAccessInformation::kRead, info.kind);
+    EXPECT_EQ(&regs.rax, info.result_reg);
+    EXPECT_EQ(&regs.rdx, info.result_reg2);
+    EXPECT_EQ(2, info.access_width);
+    EXPECT_EQ(2, info.dest_width);
+    EXPECT_EQ(MemoryAccessInformation::kNoExtend, info.extension);
+  }
+  {
+    MemoryAccessInformation info =
+        ParseMemoryAccessInformationFromInstruction("mulb [rbx]", regs);
+    EXPECT_EQ(MemoryAccessInformation::kRead, info.kind);
+    EXPECT_EQ(&regs.rax, info.result_reg);
+    EXPECT_EQ(nullptr, info.result_reg2);
+    EXPECT_EQ(1, info.access_width);
+    EXPECT_EQ(2, info.dest_width);
+    EXPECT_EQ(MemoryAccessInformation::kNoExtend, info.extension);
+  }
+  {
+    MemoryAccessInformation info =
+        ParseMemoryAccessInformationFromInstruction("imulq [r11]", regs);
+    EXPECT_EQ(MemoryAccessInformation::kRead, info.kind);
+    EXPECT_EQ(&regs.rax, info.result_reg);
+    EXPECT_EQ(&regs.rdx, info.result_reg2);
+    EXPECT_EQ(8, info.access_width);
+    EXPECT_EQ(8, info.dest_width);
+  }
+  {
+    MemoryAccessInformation info =
+        ParseMemoryAccessInformationFromInstruction("divl [rsi+0x4]", regs);
+    EXPECT_EQ(MemoryAccessInformation::kRead, info.kind);
+    EXPECT_EQ(&regs.rax, info.result_reg);
+    EXPECT_EQ(&regs.rdx, info.result_reg2);
+    EXPECT_EQ(4, info.access_width);
+    EXPECT_EQ(4, info.dest_width);
+    EXPECT_EQ(MemoryAccessInformation::kZeroExtend, info.extension);
+  }
+  {
+    MemoryAccessInformation info =
+        ParseMemoryAccessInformationFromInstruction("idivb [rdi]", regs);
+    EXPECT_EQ(MemoryAccessInformation::kRead, info.kind);
+    EXPECT_EQ(&regs.rax, info.result_reg);
+    EXPECT_EQ(nullptr, info.result_reg2);
+    EXPECT_EQ(1, info.access_width);
+    EXPECT_EQ(2, info.dest_width);
+    EXPECT_EQ(MemoryAccessInformation::kNoExtend, info.extension);
+  }
+
+  // Test single-operand not/neg memory read-modify-write instructions.
+  {
+    MemoryAccessInformation info =
+        ParseMemoryAccessInformationFromInstruction("notq [rbx]", regs);
+    EXPECT_EQ(MemoryAccessInformation::kWrite, info.kind);
+    EXPECT_EQ(nullptr, info.result_reg);
+    EXPECT_EQ(nullptr, info.result_reg2);
+    EXPECT_EQ(8, info.access_width);
+    EXPECT_EQ(8, info.dest_width);
+  }
+  {
+    MemoryAccessInformation info =
+        ParseMemoryAccessInformationFromInstruction("negl [rsi+0x4]", regs);
+    EXPECT_EQ(MemoryAccessInformation::kWrite, info.kind);
+    EXPECT_EQ(nullptr, info.result_reg);
+    EXPECT_EQ(nullptr, info.result_reg2);
+    EXPECT_EQ(4, info.access_width);
+    EXPECT_EQ(4, info.dest_width);
+    EXPECT_EQ(MemoryAccessInformation::kZeroExtend, info.extension);
+  }
+  {
+    MemoryAccessInformation info =
+        ParseMemoryAccessInformationFromInstruction("notb [rdi]", regs);
+    EXPECT_EQ(MemoryAccessInformation::kWrite, info.kind);
+    EXPECT_EQ(nullptr, info.result_reg);
+    EXPECT_EQ(nullptr, info.result_reg2);
+    EXPECT_EQ(1, info.access_width);
+    EXPECT_EQ(1, info.dest_width);
+    EXPECT_EQ(MemoryAccessInformation::kNoExtend, info.extension);
+  }
+
+  // Test two- and three-operand imul instructions.
+  {
+    MemoryAccessInformation info = ParseMemoryAccessInformationFromInstruction(
+        "imulq rcx,[rbx+0x8]", regs);
+    EXPECT_EQ(MemoryAccessInformation::kRead, info.kind);
+    EXPECT_EQ(&regs.rcx, info.result_reg);
+    EXPECT_EQ(nullptr, info.result_reg2);
+    EXPECT_EQ(8, info.access_width);
+    EXPECT_EQ(8, info.dest_width);
+    EXPECT_EQ(MemoryAccessInformation::kNoExtend, info.extension);
+  }
+  {
+    MemoryAccessInformation info = ParseMemoryAccessInformationFromInstruction(
+        "imull edx,[rbx+0x8],0x10", regs);
+    EXPECT_EQ(MemoryAccessInformation::kRead, info.kind);
+    EXPECT_EQ(&regs.rdx, info.result_reg);
+    EXPECT_EQ(nullptr, info.result_reg2);
+    EXPECT_EQ(4, info.access_width);
+    EXPECT_EQ(4, info.dest_width);
+    EXPECT_EQ(MemoryAccessInformation::kZeroExtend, info.extension);
+  }
+
+  // Test BMI2 mulx instructions with two explicit GP destination registers.
+  {
+    MemoryAccessInformation info = ParseMemoryAccessInformationFromInstruction(
+        "mulxq r8,r9,[r10+0x8]", regs);
+    EXPECT_EQ(MemoryAccessInformation::kRead, info.kind);
+    EXPECT_EQ(&regs.r8, info.result_reg);
+    EXPECT_EQ(&regs.r9, info.result_reg2);
+    EXPECT_EQ(8, info.access_width);
+    EXPECT_EQ(8, info.dest_width);
+    EXPECT_EQ(MemoryAccessInformation::kNoExtend, info.extension);
+  }
+  {
+    MemoryAccessInformation info =
+        ParseMemoryAccessInformationFromInstruction("mulxl r8,r8,[r10]", regs);
+    EXPECT_EQ(MemoryAccessInformation::kRead, info.kind);
+    EXPECT_EQ(&regs.r8, info.result_reg);
+    EXPECT_EQ(nullptr, info.result_reg2);
+    EXPECT_EQ(4, info.access_width);
+    EXPECT_EQ(4, info.dest_width);
+    EXPECT_EQ(MemoryAccessInformation::kZeroExtend, info.extension);
+  }
+
+  // Test SSE scalar/packed mul/div instructions reading memory.
+  {
+    MemoryAccessInformation info =
+        ParseMemoryAccessInformationFromInstruction("mulsd xmm0,[rbx]", regs);
+    EXPECT_EQ(MemoryAccessInformation::kRead, info.kind);
+    EXPECT_EQ(0, info.xmm_reg_index);
+  }
+  {
+    MemoryAccessInformation info =
+        ParseMemoryAccessInformationFromInstruction("mulpd xmm1,[rbx]", regs);
+    EXPECT_EQ(MemoryAccessInformation::kRead, info.kind);
+    EXPECT_EQ(1, info.xmm_reg_index);
+  }
+  {
+    MemoryAccessInformation info =
+        ParseMemoryAccessInformationFromInstruction("divss xmm2,[rsi]", regs);
+    EXPECT_EQ(MemoryAccessInformation::kRead, info.kind);
+    EXPECT_EQ(2, info.xmm_reg_index);
+  }
+  {
+    MemoryAccessInformation info =
+        ParseMemoryAccessInformationFromInstruction("divps xmm3,[rsi]", regs);
+    EXPECT_EQ(MemoryAccessInformation::kRead, info.kind);
+    EXPECT_EQ(3, info.xmm_reg_index);
+  }
+
+  // Test cmpxchg preserves sub-register dest_width for MutateRegister.
+  {
+    MemoryAccessInformation info =
+        ParseMemoryAccessInformationFromInstruction("cmpxchgb [rbx],cl", regs);
+    EXPECT_EQ(MemoryAccessInformation::kCmpxchg, info.kind);
+    EXPECT_EQ(1, info.access_width);
+    EXPECT_EQ(1, info.dest_width);
+    EXPECT_EQ(MemoryAccessInformation::kNoExtend, info.extension);
+  }
+  {
+    MemoryAccessInformation info =
+        ParseMemoryAccessInformationFromInstruction("cmpxchgw [rbx],cx", regs);
+    EXPECT_EQ(MemoryAccessInformation::kCmpxchg, info.kind);
+    EXPECT_EQ(2, info.access_width);
+    EXPECT_EQ(2, info.dest_width);
+    EXPECT_EQ(MemoryAccessInformation::kNoExtend, info.extension);
+  }
 }
 
 }  // namespace
