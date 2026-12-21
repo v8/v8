@@ -37,7 +37,9 @@
 #ifndef V8_CODEGEN_X64_ASSEMBLER_X64_H_
 #define V8_CODEGEN_X64_ASSEMBLER_X64_H_
 
+#include <bit>
 #include <compare>
+#include <cstddef>
 #include <cstring>
 #include <deque>
 #include <map>
@@ -674,9 +676,11 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
   // The relocation writer's position must be kGap bytes above the end of
   // the generated instructions. This leaves enough space for the
   // longest possible x64 instruction, 15 bytes, and the longest possible
-  // relocation information encoding, RelocInfoWriter::kMaxLength == 16.
+  // relocation information encoding, RelocInfoWriter::kMaxSize == 15.
   // (There is a 15 byte limit on x64 instruction length that rules out some
-  // otherwise valid instructions.)
+  // otherwise valid instructions.) It also covers fixed-width 8-byte stores
+  // starting at the ModR/M byte in emit_operand when the buffer allows writes
+  // past pc_ (ModR/M offset + 8 <= kGap - RelocInfoWriter::kMaxSize).
   // This allows for a single, fast space check per instruction.
   static constexpr int kGap = 32;
   static_assert(AssemblerBase::kMinimalBufferSize >= 2 * kGap);
@@ -3783,9 +3787,16 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
   // Also used to encode a three-bit opcode extension into the ModR/M byte.
   inline void emit_operand(int code, Operand adr);
 
+  // Exact-length slow path used for buffers that disallow writes past {pc_}
+  // (e.g., external patching buffers) where writing past {pc_ + length} could
+  // clobber live bytes.
+  V8_NOINLINE V8_PRESERVE_MOST void emit_operand_exact(uint64_t bytes,
+                                                       size_t length);
+
   // Emit a RIP-relative operand.
   // Also used to encode a three-bit opcode extension into the ModR/M byte.
-  V8_NOINLINE void emit_label_operand(int rm, Label* label, int addend = 0);
+  V8_NOINLINE V8_PRESERVE_MOST void emit_label_operand(int rm, Label* label,
+                                                       int addend = 0);
 
   // Emit a ModR/M byte with registers coded in the reg and rm_reg fields.
   void emit_modrm(Register reg, Register rm_reg) {
@@ -4569,45 +4580,40 @@ class EnsureSpace {
 
 inline void Assembler::emit_operand(int code, Operand adr) {
   // Redirect to {emit_label_operand} if {adr} contains a label.
-  if (adr.is_label_operand()) {
+  if (V8_UNLIKELY(adr.is_label_operand())) {
     emit_label_operand(code, adr.label().label, adr.label().addend);
     return;
   }
 
   const size_t length = adr.memory().len;
   V8_ASSUME(1 <= length && length <= 6);
-
-  // Compute the opcode extension to be encoded in the ModR/M byte.
   V8_ASSUME(0 <= code && code <= 7);
   DCHECK_EQ((adr.memory().buf[0] & 0x38), 0);
-  uint8_t opcode_extension = code << 3;
 
-  // Use an optimized routine for copying the 1-6 bytes into the assembler
-  // buffer. We execute up to two read and write instructions, while also
-  // minimizing the number of branches.
-  Address src = reinterpret_cast<Address>(adr.memory().buf);
-  Address dst = reinterpret_cast<Address>(pc_);
-  if (length > 4) {
-    // Length is 5 or 6.
-    // Copy range [0, 3] and [len-2, len-1] (might overlap).
-    uint32_t lower_four_bytes = ReadUnalignedValue<uint32_t>(src);
-    lower_four_bytes |= opcode_extension;
-    uint16_t upper_two_bytes = ReadUnalignedValue<uint16_t>(src + length - 2);
-    WriteUnalignedValue<uint16_t>(dst + length - 2, upper_two_bytes);
-    WriteUnalignedValue<uint32_t>(dst, lower_four_bytes);
+  // Load the first 8 bytes of {MemoryOperand} into a register and shift past
+  // {is_label_operand} and {rex} so {buf[0..5]} sits in the low 48 bits,
+  // avoiding stack spills and store-to-load forwarding stalls.
+  static_assert(std::endian::native == std::endian::little);
+  static_assert(offsetof(Operand::MemoryOperand, buf) == 2);
+  static_assert(sizeof(Operand::MemoryOperand::buf) == 6);
+  static_assert(offsetof(Operand::MemoryOperand, len) == 8);
+  uint64_t raw;
+  memcpy(&raw, &adr.memory(), sizeof(raw));
+  uint64_t bytes = (raw >> 16) | static_cast<uint64_t>(code << 3);
+
+  uint8_t* dst = pc_;
+  // When the buffer allows scratch writes past pc_, EnsureSpace guarantees at
+  // least kGap == 32 unused bytes before reloc_info_writer.pos(), so a single
+  // 8-byte unaligned store avoids branching on {length}. External/patching
+  // buffers take the exact-length path to avoid clobbering live bytes past
+  // {dst + length}.
+  if (V8_LIKELY(buffer_allows_writes_past_pc())) {
+    DCHECK_GE(available_space(), static_cast<int>(sizeof(bytes)));
+    WriteUnalignedValue<uint64_t>(reinterpret_cast<Address>(dst), bytes);
+    pc_ = dst + length;
   } else {
-    // Length is in [1, 3].
-    uint8_t first_byte = ReadUnalignedValue<uint8_t>(src);
-    first_byte |= opcode_extension;
-    if (length != 1) {
-      // Copy bytes [len-2, len-1].
-      uint16_t upper_two_bytes = ReadUnalignedValue<uint16_t>(src + length - 2);
-      WriteUnalignedValue<uint16_t>(dst + length - 2, upper_two_bytes);
-    }
-    WriteUnalignedValue<uint8_t>(dst, first_byte);
+    emit_operand_exact(bytes, length);
   }
-
-  pc_ += length;
 }
 
 V8_INLINE void Assembler::emit_mov(Register dst, Operand src, int size) {

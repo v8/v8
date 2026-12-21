@@ -273,9 +273,16 @@ class AssemblerBuffer {
   virtual int size() const = 0;
   // Return a grown copy of this buffer. The contained data is uninitialized.
   // The data in {this} will still be read afterwards (until {this} is
-  // destructed), but not written.
+  // destructed), but not written. Implementations must preserve the value of
+  // {allows_writes_past_pc()}.
   virtual std::unique_ptr<AssemblerBuffer> Grow(int new_size)
       V8_WARN_UNUSED_RESULT = 0;
+  // Returns true if unused bytes past {pc_} before the relocation info area are
+  // exclusive scratch memory that emitters may overwrite (e.g., via fixed-width
+  // stores within the platform's gap headroom). External buffers over live code
+  // must return false. Implementations must preserve this value across
+  // {Grow()}.
+  virtual bool allows_writes_past_pc() const { return false; }
 };
 
 // Describes a HeapObject slot containing a pointer to another HeapObject. Such
@@ -404,6 +411,9 @@ class V8_EXPORT_PRIVATE AssemblerBase : public Malloced {
 
   uint8_t* buffer_start() const { return buffer_->start(); }
   int buffer_size() const { return buffer_->size(); }
+  bool buffer_allows_writes_past_pc() const {
+    return buffer_allows_writes_past_pc_;
+  }
   int instruction_size() const { return pc_offset(); }
 
   std::unique_ptr<AssemblerBuffer> ReleaseBuffer() {
@@ -587,6 +597,9 @@ class V8_EXPORT_PRIVATE AssemblerBase : public Malloced {
   // Indicates whether the constant pool can be accessed, which is only possible
   // if the pp register points to the current code object's constant pool.
   bool constant_pool_available_;
+
+  // Cached from {buffer_->allows_writes_past_pc()}; invariant across {Grow()}.
+  const bool buffer_allows_writes_past_pc_;
 
   JumpOptimizationInfo* jump_optimization_info_;
 

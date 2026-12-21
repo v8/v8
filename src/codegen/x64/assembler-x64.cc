@@ -794,6 +794,8 @@ void Assembler::GrowBuffer() {
   // Set up new buffer.
   std::unique_ptr<AssemblerBuffer> new_buffer = buffer_->Grow(new_size);
   DCHECK_EQ(new_size, new_buffer->size());
+  DCHECK_EQ(buffer_allows_writes_past_pc(),
+            new_buffer->allows_writes_past_pc());
   uint8_t* new_start = new_buffer->start();
 
   // Copy the data.
@@ -818,6 +820,12 @@ void Assembler::GrowBuffer() {
   }
 
   DCHECK(!buffer_overflow());
+}
+
+void Assembler::emit_operand_exact(uint64_t bytes, size_t length) {
+  V8_ASSUME(1 <= length && length <= 6);
+  memcpy(pc_, &bytes, length);
+  pc_ += length;
 }
 
 void Assembler::emit_label_operand(int code, Label* label, int addend) {

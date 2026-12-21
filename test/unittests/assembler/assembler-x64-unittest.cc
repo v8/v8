@@ -4643,6 +4643,67 @@ TEST_F(AssemblerX64Test, PartialConstPoolSeparatesRelocModes) {
   } while (std::next_permutation(modes.begin(), modes.end()));
 }
 
+TEST_F(AssemblerX64Test, ExternalBufferOperandNoTrailingOverwrite) {
+  // Verify that emitting Operand-based instructions into a buffer that
+  // disallows writes past pc_ (such as ExternalAssemblerBuffer) never
+  // overwrites trailing bytes and produces identical encodings to a default
+  // buffer that allows writes past pc_, across all x64 memory operand lengths
+  // (1, 2, 3, 5, 6) and bound label operands.
+  constexpr uint8_t kSentinel = 0xA5;
+  const Operand operands[] = {
+      Operand(rbx, 0),                         // len 1: ModR/M
+      Operand(rbx, 16),                        // len 2: ModR/M + disp8
+      Operand(rbx, rcx, times_2, 16),          // len 3: ModR/M + SIB + disp8
+      Operand(rbx, 0x12345678),                // len 5: ModR/M + disp32
+      Operand(rbx, rcx, times_2, 0x12345678),  // len 6: ModR/M + SIB + disp32
+  };
+  auto check_sequence = [&](Operand ext_op, Operand default_op, Assembler& masm,
+                            Assembler& default_masm,
+                            const uint8_t (&buffer)[128]) {
+    CHECK(!masm.buffer_allows_writes_past_pc());
+    CHECK(default_masm.buffer_allows_writes_past_pc());
+    __ movq(rax, ext_op);
+    default_masm.movq(rax, default_op);
+    for (size_t i = masm.pc_offset(); i < sizeof(buffer); ++i) {
+      CHECK_EQ(kSentinel, buffer[i]);
+    }
+    __ movl(ext_op, rdx);
+    default_masm.movl(default_op, rdx);
+    for (size_t i = masm.pc_offset(); i < sizeof(buffer); ++i) {
+      CHECK_EQ(kSentinel, buffer[i]);
+    }
+    __ addq(rax, ext_op);
+    default_masm.addq(rax, default_op);
+    int after_addq = masm.pc_offset();
+    for (size_t i = after_addq; i < sizeof(buffer); ++i) {
+      CHECK_EQ(kSentinel, buffer[i]);
+    }
+    CHECK_EQ(default_masm.pc_offset(), after_addq);
+    CHECK_EQ(0, memcmp(default_masm.buffer_start(), buffer, after_addq));
+  };
+  for (const Operand& op : operands) {
+    uint8_t buffer[128];
+    memset(buffer, kSentinel, sizeof(buffer));
+    Assembler masm(AssemblerOptions{},
+                   ExternalAssemblerBuffer(buffer, sizeof(buffer)));
+    Assembler default_masm(AssemblerOptions{});
+    check_sequence(op, op, masm, default_masm, buffer);
+  }
+  {
+    uint8_t buffer[128];
+    memset(buffer, kSentinel, sizeof(buffer));
+    Assembler masm(AssemblerOptions{},
+                   ExternalAssemblerBuffer(buffer, sizeof(buffer)));
+    Assembler default_masm(AssemblerOptions{});
+    Label label;
+    Label default_label;
+    __ bind(&label);
+    default_masm.bind(&default_label);
+    check_sequence(Operand(&label), Operand(&default_label), masm, default_masm,
+                   buffer);
+  }
+}
+
 #undef __
 
 }  // namespace internal

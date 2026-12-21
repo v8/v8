@@ -111,6 +111,8 @@ class DefaultAssemblerBuffer : public AssemblerBuffer {
     return std::make_unique<DefaultAssemblerBuffer>(new_size);
   }
 
+  bool allows_writes_past_pc() const override { return true; }
+
  private:
   base::UniqueArray<uint8_t> buffer_;
 };
@@ -183,16 +185,16 @@ constexpr int AssemblerBase::kDefaultBufferSize;
 
 AssemblerBase::AssemblerBase(const AssemblerOptions& options,
                              std::unique_ptr<AssemblerBuffer> buffer)
-    : buffer_(std::move(buffer)),
+    : buffer_(buffer ? std::move(buffer)
+                     : NewAssemblerBuffer(kDefaultBufferSize)),
+      buffer_start_(buffer_->start()),
+      pc_(buffer_start_),
       options_(options),
       enabled_cpu_features_(0),
       predictable_code_size_(false),
       constant_pool_available_(false),
-      jump_optimization_info_(nullptr) {
-  if (!buffer_) buffer_ = NewAssemblerBuffer(kDefaultBufferSize);
-  buffer_start_ = buffer_->start();
-  pc_ = buffer_start_;
-}
+      buffer_allows_writes_past_pc_(buffer_->allows_writes_past_pc()),
+      jump_optimization_info_(nullptr) {}
 
 AssemblerBase::~AssemblerBase() = default;
 

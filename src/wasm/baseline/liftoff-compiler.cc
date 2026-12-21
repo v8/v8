@@ -12061,6 +12061,8 @@ class LiftoffCompilationContext::ArenaAssemblerBuffer final
 
   int size() const override { return size_; }
 
+  bool allows_writes_past_pc() const override { return true; }
+
   std::unique_ptr<AssemblerBuffer> Grow(int new_size) override {
     DCHECK_LT(size(), new_size);
     // Allocate a standalone chunk rather than appending to the context's chunks

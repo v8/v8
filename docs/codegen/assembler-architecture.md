@@ -27,7 +27,7 @@ MacroAssembler               (src/codegen/<arch>/macro-assembler-<arch>.{h,cc})
 ```
 
 ### Tier 1: `AssemblerBase` (`src/codegen/assembler.h`)
-Manages the underlying `AssemblerBuffer` (`buffer_`, defaulting to a 4 KB dynamically growing buffer or an externally provided buffer), tracks the write cursor `pc_` (`pc_offset()`), holds `AssemblerOptions` (such as `builtin_call_jump_mode`, `enable_simulator_code`, `is_wasm`), and stores optional `CodeCommentsWriter` and `JumpOptimizationInfo` state.
+Manages the underlying `AssemblerBuffer` (`buffer_`, defaulting to a 4 KB dynamically growing buffer or an externally provided buffer; `allows_writes_past_pc()` indicates whether unused headroom past `pc_` is scratch space that emitters may overwrite), tracks the write cursor `pc_` (`pc_offset()`), holds `AssemblerOptions` (such as `builtin_call_jump_mode`, `enable_simulator_code`, `is_wasm`), and stores optional `CodeCommentsWriter` and `JumpOptimizationInfo` state.
 
 ### Tier 2: `Assembler` (`src/codegen/<arch>/assembler-<arch>.h`)
 Implements exact 1-to-1 instruction encoding for the target CPU architecture (e.g., `movq`, `addl`, `j(Condition, Label*)` on x64; `ldr`, `add`, `b(Label*, Condition)` on arm64).
