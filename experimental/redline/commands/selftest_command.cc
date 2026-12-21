@@ -5466,15 +5466,39 @@ void RunOnDemandPreludeChecks(Checker* checker) {
     checker->Check(
         "prelude: `$262`, `promiseTestChain` and `Test262Error` get their "
         "statements",
-        has(realm, "var $262 = ") && has(realm, "var __redline_realm = ") &&
+        has(realm, "globalThis.$262 = ") &&
+            has(realm, "var __redline_realm = ") &&
             has(realm, "var __redline_call = ") &&
-            has(chain, "var promiseTestChain = ") && !has(chain, "var $262") &&
+            has(chain, "var promiseTestChain = ") &&
+            !has(chain, "globalThis.$262") &&
             has(error_text, "var Test262Error = ") &&
             has(error_text, "Test262Error.prototype.toString = ") &&
             has(error_text, "Test262Error.thrower = __redline_noop;") &&
-            !has(error_text, "var $262"),
+            !has(error_text, "globalThis.$262"),
         StringPrintf("$262 %zu bytes, Test262Error %zu bytes", realm.size(),
                      error_text.size()));
+
+    std::string v8_err;
+    const bool v8_ok = InitializeV8(FuzzConfig().v8_flags, &v8_err);
+    std::string whole_err;
+    std::string part_err;
+    bool whole_ok = false;
+    bool part_ok = false;
+    const std::string_view let_realm = "let $262 = 1;\n";
+    if (v8_ok) {
+      SyntaxChecker syntax;
+      whole_ok = syntax.Accepts(PrependPrelude(prelude, let_realm), &whole_err);
+      part_ok = syntax.Accepts(
+          ScriptWithPrelude(prelude, on_demand.get(), let_realm), &part_err);
+    }
+    const OnDemandPrelude::Selection let_sel = on_demand->Select(let_realm);
+    checker->Check(
+        "prelude: a program can declare top-level `let $262` without collision",
+        v8_ok && whole_ok && part_ok &&
+            let_sel.fallback == PreludeFallback::kNone,
+        StringPrintf("v8=%d(%s) whole=%d(%s) part=%d(%s) fallback=%s", v8_ok,
+                     v8_err.c_str(), whole_ok, whole_err.c_str(), part_ok,
+                     part_err.c_str(), PreludeFallbackName(let_sel.fallback)));
   }
 
   // 2. The search for names in the text.
@@ -5832,6 +5856,11 @@ void RunOnDemandPreludeTargetCheck(Checker* checker, ScriptRunner* runner) {
        "assert.throws(TypeError, () => { null.x; });\n"},
       {"print(String(new Test262Error('m')), typeof Test262Error.thrower);\n"},
       {"print(typeof $262.global, typeof $262.createRealm().evalScript);\n"},
+      {"let $262 = 7;\nprint($262);\n", true, Outcome::kSucceeded, "7\n",
+       nullptr},
+      {"assertThrowsAsync(Promise.reject(new SyntaxError('x'))).then(() => "
+       "print('ok'));\n",
+       true, Outcome::kSucceeded, "ok\n", nullptr},
       {"\"use strict\";\nundeclared = 1;\nprint(typeof undeclared);\n"},
       {"load('x.js');\nquit();\nprint(typeof d8.file.execute('x.js'));\n", true,
        Outcome::kSucceeded, "undefined\n", nullptr},

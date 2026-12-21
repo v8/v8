@@ -52,7 +52,7 @@ var assertNotNull = function(a) { return a !== null; };
 var assertThrows = function(f) { return __redline_call(f); };
 var assertThrowsEquals = function(f) { return __redline_call(f); };
 var assertThrowsAtRuntime = function(f) { return __redline_call(f); };
-var assertThrowsAsync = function(p) { if (p && p.then) p.then(__redline_noop, __redline_noop); return p; };
+var assertThrowsAsync = function(p) { return p && p.then ? p.then(__redline_noop, __redline_noop) : p; };
 var assertDoesNotThrow = function(f) { return __redline_call(f); };
 var assertEarlyError = function(s) { try { new Function(s); } catch (e) {} };
 var assertException = __redline_call;
@@ -133,7 +133,7 @@ var __redline_realm = function(r, g) {
   try { (g || globalThis).$262 = o; } catch (e) {}
   return o;
 };
-var $262 = __redline_realm(undefined, globalThis);
+globalThis.$262 = __redline_realm(undefined, globalThis);
 var quit = __redline_noop;
 var testRunner = { quit: __redline_noop };
 try { if (typeof d8 === "object" && d8.file) d8.file.execute = __redline_noop; globalThis.load = __redline_noop; } catch (e) {}
@@ -446,6 +446,40 @@ bool OnlyGivesValues(const fast::Statement* statement) {
 constexpr std::string_view kTrustedDeclarations[] = {"promiseTestChain",
                                                      "$262"};
 
+bool IsTrustedDeclaration(std::string_view name) {
+  return std::find(std::begin(kTrustedDeclarations),
+                   std::end(kTrustedDeclarations),
+                   name) != std::end(kTrustedDeclarations);
+}
+
+// If `statement` is `globalThis.NAME = value`, `globalThis` is unbound, and
+// `NAME` is trusted, returns `NAME`. The prelude sets `$262` on `globalThis` so
+// a program can declare a top-level lexical `$262` without a collision.
+std::string_view TrustedGlobalPropertyName(const fast::Statement* statement,
+                                           const fast::ScopeAnalysis& scopes) {
+  const auto* expression = statement->As<fast::ExpressionStatement>();
+  if (expression == nullptr || expression->is_directive) {
+    return {};
+  }
+  const auto* assignment =
+      expression->expression->As<fast::AssignmentExpression>();
+  if (assignment == nullptr || assignment->op != fast::AssignOp::kAssign) {
+    return {};
+  }
+  const auto* target = assignment->left->As<fast::MemberExpression>();
+  if (target == nullptr || target->computed || target->optional) {
+    return {};
+  }
+  const auto* object = target->object->As<fast::Identifier>();
+  const auto* property = target->property->As<fast::Identifier>();
+  if (object == nullptr || object->name != "globalThis" ||
+      scopes.BindingOf(object) != nullptr || property == nullptr ||
+      !IsTrustedDeclaration(property->name)) {
+    return {};
+  }
+  return property->name;
+}
+
 // True if `prelude` has the text of the default prelude. White space at the
 // start and at the end does not count, so a file with this text is also the
 // default prelude.
@@ -569,7 +603,8 @@ std::unique_ptr<OnDemandPrelude> OnDemandPrelude::Build(
                starts.begin()) -
            1;
   };
-  // The names of the default prelude: the bindings of the script scope.
+  // The names of the default prelude: script-scope bindings and trusted
+  // `globalThis` property assignments.
   std::vector<std::string_view> names;
   absl::flat_hash_map<std::string_view, size_t> name_index;
   auto index_of = [&](std::string_view name) {
@@ -598,6 +633,12 @@ std::unique_ptr<OnDemandPrelude> OnDemandPrelude::Build(
     if (!gives[i].empty()) {
       continue;
     }
+    const std::string_view global_name =
+        TrustedGlobalPropertyName(body[i], *scopes);
+    if (!global_name.empty()) {
+      gives[i].push_back(index_of(global_name));
+      continue;
+    }
     const fast::Identifier* extended = ExtendedName(body[i]);
     if (extended == nullptr) {
       continue;
@@ -607,6 +648,14 @@ std::unique_ptr<OnDemandPrelude> OnDemandPrelude::Build(
         DeclaresNewValue(body[statement_of(binding->identifier)], binding)) {
       gives[i].push_back(index_of(binding->name));
       extends[i] = true;
+    }
+  }
+  // Connect unresolved reads to trusted `globalThis` names added outside
+  // `root->bindings`.
+  for (const fast::Identifier* identifier : scopes->unresolved()) {
+    auto it = name_index.find(identifier->name);
+    if (it != name_index.end()) {
+      uses[statement_of(identifier)].push_back(it->second);
     }
   }
   // The statements of each name: the statements that give the name, and all
@@ -643,9 +692,7 @@ std::unique_ptr<OnDemandPrelude> OnDemandPrelude::Build(
       return true;
     }
     return std::all_of(gives[i].begin(), gives[i].end(), [&names](size_t name) {
-      return std::find(std::begin(kTrustedDeclarations),
-                       std::end(kTrustedDeclarations),
-                       names[name]) != std::end(kTrustedDeclarations);
+      return IsTrustedDeclaration(names[name]);
     });
   };
   std::unique_ptr<OnDemandPrelude> result(new OnDemandPrelude());
