@@ -31,6 +31,7 @@ import hashlib
 md5er = hashlib.md5
 
 from contextlib import AbstractContextManager
+import importlib.util
 import io
 import json
 import multiprocessing
@@ -133,8 +134,8 @@ def ClangFormatWorker(command):
     # Run unchecked to only flag timeouts.
     subprocess.run(
         command, stderr=subprocess.PIPE, check=False, timeout=30)
-  except:
-    sys.stdout.write(f'Got a clang-format timeout with {command.pop()}\n')
+  except subprocess.TimeoutExpired:
+    sys.stdout.write(f'Got a clang-format timeout with {command[-1]}\n')
     return 1
   return 0
 
@@ -522,9 +523,20 @@ class ClangFormatProcessor(CacheableSourceFileProcessor):
   def GetProcessorWorker(self):
     return ClangFormatWorker
 
-  def GetProcessorScript(self):
-    arguments = ['--fail-on-incomplete-format', '--Werror', '-n']
-    return join(DEPS_DEPOT_TOOLS_PATH, 'clang_format.py'), arguments
+  def GetProcessorCommand(self):
+    # Load the checkout's wrapper, not an installed clang_format package.
+    wrapper = join(DEPS_DEPOT_TOOLS_PATH, 'clang_format.py')
+    spec = importlib.util.spec_from_file_location('clang_format', wrapper)
+    clang_format = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(clang_format)
+
+    # Resolve the binary once instead of starting Python for each file.
+    try:
+      command = [clang_format.FindClangFormatToolInChromiumTree()]
+    except clang_format.NotFoundError:
+      # Let the wrapper handle its usual PATH fallback.
+      command = [sys.executable, wrapper]
+    return command + ['--fail-on-incomplete-format', '--Werror', '-n']
 
 
 COPYRIGHT_HEADER_PATTERN = re.compile(
