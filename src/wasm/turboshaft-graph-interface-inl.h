@@ -12,7 +12,10 @@
 #include "src/wasm/turboshaft-graph-interface.h"
 // Include the non-inl header before the rest of the headers.
 
+#include <limits>
+
 #include "src/base/logging.h"
+#include "src/flags/flags.h"
 #include "src/wasm/wasm-objects-inl.h"
 
 namespace v8::internal::wasm {
@@ -263,6 +266,46 @@ void WasmGraphBuilderBase<Assembler>::BuildSwitchBackFromCentralStack(
     BuildSetNewStackLimit(real_jslimit, old_limit);
 #endif
     __ SetStackPointer(old_sp);
+  }
+}
+
+template <typename Assembler>
+auto WasmGraphBuilderBase<Assembler>::CanonicalizeNaNForFuzzing(
+    V<compiler::turboshaft::Float32> value)
+    -> V<compiler::turboshaft::Float32> {
+  if (V8_LIKELY(!v8_flags.correctness_fuzzer_suppressions)) return value;
+  ScopedVar<compiler::turboshaft::Float32> result(this, value);
+  IF_NOT (LIKELY(__ Float32Equal(value, value))) {
+    result = __ Float32Constant(std::numeric_limits<float>::quiet_NaN());
+  }
+  return result;
+}
+
+template <typename Assembler>
+auto WasmGraphBuilderBase<Assembler>::CanonicalizeNaNForFuzzing(
+    V<compiler::turboshaft::Float64> value)
+    -> V<compiler::turboshaft::Float64> {
+  if (V8_LIKELY(!v8_flags.correctness_fuzzer_suppressions)) return value;
+  ScopedVar<compiler::turboshaft::Float64> result(this, value);
+  IF_NOT (LIKELY(__ Float64Equal(value, value))) {
+    result = __ Float64Constant(std::numeric_limits<double>::quiet_NaN());
+  }
+  return result;
+}
+
+template <typename Assembler>
+auto WasmGraphBuilderBase<Assembler>::CanonicalizeNaNForFuzzing(
+    OpIndex value, ValueTypeBase type) -> OpIndex {
+  if (V8_LIKELY(!v8_flags.correctness_fuzzer_suppressions)) return value;
+  switch (type.kind()) {
+    case kF32:
+      return CanonicalizeNaNForFuzzing(
+          V<compiler::turboshaft::Float32>::Cast(value));
+    case kF64:
+      return CanonicalizeNaNForFuzzing(
+          V<compiler::turboshaft::Float64>::Cast(value));
+    default:
+      return value;
   }
 }
 

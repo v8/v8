@@ -697,7 +697,7 @@ macro JSToWasmWrapperHelper(
       }
     } else if (paramType == kWasmF64Type) {
       let toRef = locationAllocator.GetFP64Slot();
-      *RefCast<float64>(toRef) = ChangeTaggedToFloat64(param);
+      *RefCast<float64>(toRef) = ChangeTaggedToWasmFloat64(param);
       // TODO(nicohartmann,385155404): When passing a NaN to Wasm, every single
       // bit can be observable when the float64 is reinterpret casted to an
       // integral type. Hence, differences in NaN bit patterns are detected by

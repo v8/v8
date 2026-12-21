@@ -155,6 +155,11 @@ extern macro WasmBuiltinsAssembler::LoadContextFromWasmOrJsFrame():
     NativeContext;
 
 extern macro WasmBuiltinsAssembler::StringToFloat64(String): float64;
+// Converts a tagged value to float64 (calling NonNumberToNumber for
+// non-Numbers) and canonicalizes NaNs under
+// --correctness-fuzzer-suppressions (crbug.com/597906360).
+extern macro WasmBuiltinsAssembler::ChangeTaggedToWasmFloat64(
+    implicit context: Context)(JSAny): float64;
 
 extern macro WasmBuiltinsAssembler::InSharedSpace(HeapObject): bool;
 extern macro WasmBuiltinsAssembler::LoadWasmRefFromSlot(
@@ -197,7 +202,7 @@ builtin WasmTaggedToFloat64(implicit context: Context)(val: JSAny): float64 {
       return kCppQuietNaN64;
     }
   }
-  return ChangeTaggedToFloat64(val);
+  return ChangeTaggedToWasmFloat64(val);
 }
 
 builtin WasmTaggedToFloat32(implicit context: Context)(val: JSAny): float32 {
@@ -214,7 +219,7 @@ builtin WasmTaggedToFloat32(implicit context: Context)(val: JSAny): float32 {
       return kCppQuietNaN32;
     }
   }
-  return TruncateFloat64ToFloat32(ChangeTaggedToFloat64(val));
+  return TruncateFloat64ToFloat32(ChangeTaggedToWasmFloat64(val));
 }
 
 builtin WasmMemoryGrow(memIndex: int32, numPages: int32): int32 {

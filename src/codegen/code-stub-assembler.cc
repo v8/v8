@@ -8357,29 +8357,6 @@ TNode<Int32T> CodeStubAssembler::ChangeTaggedNonSmiToInt32(
       });
 }
 
-TNode<Float64T> CodeStubAssembler::ChangeTaggedToFloat64(TNode<Context> context,
-                                                         TNode<Object> input) {
-  TVARIABLE(Float64T, var_result);
-  Label end(this), not_smi(this);
-
-  GotoIfNot(TaggedIsSmi(input), &not_smi);
-  var_result = SmiToFloat64(CAST(input));
-  Goto(&end);
-
-  BIND(&not_smi);
-  var_result = Select<Float64T>(
-      IsHeapNumber(CAST(input)),
-      [=, this] { return LoadHeapNumberValue(CAST(input)); },
-      [=, this] {
-        return ChangeNumberToFloat64(
-            CAST(CallBuiltin(Builtin::kNonNumberToNumber, context, input)));
-      });
-  Goto(&end);
-
-  BIND(&end);
-  return var_result.value();
-}
-
 TNode<WordT> CodeStubAssembler::TimesSystemPointerSize(TNode<WordT> value) {
   return WordShl(value, kSystemPointerSizeLog2);
 }

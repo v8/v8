@@ -39,7 +39,7 @@ macro HandleF32Returns(
     toRef: &intptr, retVal: JSAny): void {
   if constexpr (kIsFpAlwaysDouble) {
     if (locationAllocator.GetRemainingFPRegs() >= 0) {
-      *RefCast<float64>(toRef) = ChangeTaggedToFloat64(retVal);
+      *RefCast<float64>(toRef) = ChangeTaggedToWasmFloat64(retVal);
     } else {
       *RefCast<float32>(toRef) = WasmTaggedToFloat32(retVal);
     }
@@ -243,7 +243,7 @@ transitioning macro WasmToJSWrapper(data: WasmImportData): WasmToJSResult {
       }
     } else if (retType == kWasmF64Type) {
       let toRef = locationAllocator.GetFP64Slot();
-      *RefCast<float64>(toRef) = ChangeTaggedToFloat64(retVal);
+      *RefCast<float64>(toRef) = ChangeTaggedToWasmFloat64(retVal);
     } else if (retType == kWasmI64Type) {
       if constexpr (Is64()) {
         let toRef = locationAllocator.GetGPSlot();

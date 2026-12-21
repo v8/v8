@@ -2872,8 +2872,6 @@ class V8_EXPORT_PRIVATE CodeStubAssembler
 
   TNode<Int32T> ChangeTaggedNonSmiToInt32(TNode<Context> context,
                                           TNode<HeapObject> input);
-  TNode<Float64T> ChangeTaggedToFloat64(TNode<Context> context,
-                                        TNode<Object> input);
 
   TNode<Int32T> ChangeBoolToInt32(TNode<BoolT> b);
 

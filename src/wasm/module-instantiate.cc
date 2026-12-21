@@ -7,11 +7,13 @@
 #include <inttypes.h>
 #include <stdint.h>
 
+#include <limits>
 #include <optional>
 
 #include "src/codegen/compiler.h"
 #include "src/compiler/fast-api-calls.h"
 #include "src/compiler/wasm-compiler.h"
+#include "src/flags/flags.h"
 #include "src/handles/handle-scope-implementer-inl.h"
 #include "src/heap/parked-scope-inl.h"
 #include "src/logging/counters-scopes.h"
@@ -35,6 +37,7 @@
 #include "src/wasm/wasm-constants.h"
 #include "src/wasm/wasm-engine-globals.h"
 #include "src/wasm/wasm-import-wrapper-cache.h"
+#include "src/wasm/wasm-js.h"
 #include "src/wasm/wasm-module.h"
 #include "src/wasm/wasm-objects-inl.h"
 #include "src/wasm/wasm-opcodes-inl.h"
@@ -2172,9 +2175,11 @@ bool InstanceBuilder::ProcessImportedGlobal(int import_index, int global_index,
     // only be initialized with BigInts. See:
     // https://github.com/WebAssembly/JS-BigInt-integration/issues/12
     WasmValue wasm_value =
-        global.type == kWasmI32   ? WasmValue(DoubleToInt32(number_value))
-        : global.type == kWasmF32 ? WasmValue(DoubleToFloat32(number_value))
-                                  : WasmValue(number_value);
+        global.type == kWasmI32 ? WasmValue(DoubleToInt32(number_value))
+        : global.type == kWasmF32
+            ? WasmValue(
+                  CanonicalizeNaNForFuzzing(DoubleToFloat32(number_value)))
+            : WasmValue(CanonicalizeNaNForFuzzing(number_value));
     WriteGlobalValue(global, wasm_value);
     return true;
   }

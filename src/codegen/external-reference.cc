@@ -804,6 +804,11 @@ ExternalReference ExternalReference::address_of_builtin_subclassing_flag() {
   return ExternalReference(&v8_flags.builtin_subclassing);
 }
 
+ExternalReference
+ExternalReference::address_of_correctness_fuzzer_suppressions_flag() {
+  return ExternalReference(&v8_flags.correctness_fuzzer_suppressions);
+}
+
 ExternalReference ExternalReference::address_of_js_pr_3883_flag() {
   return ExternalReference(&v8_flags.js_pr_3883);
 }

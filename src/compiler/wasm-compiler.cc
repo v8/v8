@@ -4,6 +4,7 @@
 
 #include "src/compiler/wasm-compiler.h"
 
+#include <limits>
 #include <memory>
 #include <optional>
 
@@ -35,6 +36,7 @@
 #include "src/compiler/wasm-inlining-into-js.h"
 #include "src/compiler/write-barrier-kind.h"
 #include "src/execution/simulator-base.h"
+#include "src/flags/flags.h"
 #include "src/heap/factory.h"
 #include "src/logging/counters.h"
 #include "src/objects/code-kind.h"
@@ -450,11 +452,24 @@ class WasmWrapperGraphBuilder {
     for (int i = 0; i < wasm_param_count; ++i) {
       Node* wasm_param = params[i];
 
+      wasm::ValueKind param_kind = wrapper_sig_->GetParam(i).kind();
+      // Canonicalize NaN bits for differential fuzzing (crbug.com/597906360).
+      if (V8_UNLIKELY(v8_flags.correctness_fuzzer_suppressions) &&
+          (param_kind == wasm::kF32 || param_kind == wasm::kF64)) {
+        auto done = gasm_.MakeLabel(MachineRepresentation::kFloat64);
+        gasm_.GotoIf(gasm_.Float64Equal(wasm_param, wasm_param), &done,
+                     wasm_param);
+        gasm_.Goto(&done, gasm_.Float64Constant(
+                              std::numeric_limits<double>::quiet_NaN()));
+        gasm_.Bind(&done);
+        wasm_param = done.PhiAt(0);
+      }
+
       // For Float32 parameters
       // we set UseInfo::CheckedNumberOrOddballAsFloat64 in
       // simplified-lowering and we need to add here a conversion from Float64
       // to Float32.
-      if (wrapper_sig_->GetParam(i).kind() == wasm::kF32) {
+      if (param_kind == wasm::kF32) {
         wasm_param = gasm_.TruncateFloat64ToFloat32(wasm_param);
       }
 

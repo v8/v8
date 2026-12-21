@@ -2725,6 +2725,13 @@ class TurboshaftGraphBuildingInterface
     }
     if (!*assumptions_) *assumptions_ = std::make_unique<AssumptionsJournal>();
     (*assumptions_)->RecordAssumption(index, imported_op);
+    // Non-inlined calls to the import go through the Wasm-to-JS wrapper, which
+    // canonicalizes float NaN results under --correctness-fuzzer-suppressions.
+    // Do the same here to avoid differences between Liftoff and Turboshaft
+    // (crbug.com/597906360).
+    if (imm.sig->return_count() == 1) {
+      result = CanonicalizeNaNForFuzzing(result, imm.sig->GetReturn(0));
+    }
     returns[0].op = result;
     return true;
   }

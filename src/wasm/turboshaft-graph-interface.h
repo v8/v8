@@ -128,6 +128,18 @@ class V8_EXPORT_PRIVATE WasmGraphBuilderBase {
 
   void BuildSwitchBackFromCentralStack(V<WordPtr> old_sp, V<WordPtr> old_limit);
 
+  // Under --correctness-fuzzer-suppressions, canonicalizes NaNs crossing from
+  // JS into Wasm to quiet_NaN(), so differential fuzzing does not observe
+  // varying NaN bit patterns (crbug.com/597906360). Without the flag, the
+  // input is returned unchanged and no code is emitted.
+  V<compiler::turboshaft::Float32> CanonicalizeNaNForFuzzing(
+      V<compiler::turboshaft::Float32> value);
+  V<compiler::turboshaft::Float64> CanonicalizeNaNForFuzzing(
+      V<compiler::turboshaft::Float64> value);
+  // Same as above, dispatching on {type}. Values of non-float types are
+  // returned unchanged.
+  OpIndex CanonicalizeNaNForFuzzing(OpIndex value, ValueTypeBase type);
+
   Assembler& Asm() { return asm_; }
 
   Zone* zone_;

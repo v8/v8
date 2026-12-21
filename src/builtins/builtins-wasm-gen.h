@@ -27,6 +27,12 @@ class WasmBuiltinsAssembler : public CodeStubAssembler {
   TNode<FixedArray> LoadFuncRefsFromInstanceData(
       TNode<WasmTrustedInstanceData>);
 
+  // Converts a tagged value to float64 (calling NonNumberToNumber for
+  // non-Numbers) and canonicalizes NaNs under
+  // --correctness-fuzzer-suppressions (crbug.com/597906360).
+  TNode<Float64T> ChangeTaggedToWasmFloat64(TNode<Context> context,
+                                            TNode<Object> input);
+
   TNode<Float64T> StringToFloat64(TNode<String>);
 
   TNode<BoolT> InSharedSpace(TNode<HeapObject>);

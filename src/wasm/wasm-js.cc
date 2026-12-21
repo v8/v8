@@ -7,6 +7,7 @@
 #include <cinttypes>
 #include <cstring>
 #include <iterator>
+#include <limits>
 #include <optional>
 
 #include "include/v8-function.h"
@@ -48,6 +49,7 @@
 namespace v8 {
 
 using i::wasm::AddressType;
+using i::wasm::CanonicalizeNaNForFuzzing;
 using i::wasm::CompileTimeImport;
 using i::wasm::CompileTimeImports;
 using i::wasm::ErrorThrower;
@@ -1841,7 +1843,8 @@ bool ToF32(Isolate* isolate, DirectHandle<Object> value, float* f32_value) {
   if (!IsUndefined(*value)) {
     DirectHandle<Number> number_value;
     if (!Object::ToNumber(isolate, value).ToHandle(&number_value)) return false;
-    *f32_value = DoubleToFloat32(Object::NumberValue(*number_value));
+    *f32_value = CanonicalizeNaNForFuzzing(
+        DoubleToFloat32(Object::NumberValue(*number_value)));
   }
   return true;
 }
@@ -1850,7 +1853,7 @@ bool ToF64(Isolate* isolate, DirectHandle<Object> value, double* f64_value) {
   if (!IsUndefined(*value)) {
     DirectHandle<Number> number_value;
     if (!Object::ToNumber(isolate, value).ToHandle(&number_value)) return false;
-    *f64_value = Object::NumberValue(*number_value);
+    *f64_value = CanonicalizeNaNForFuzzing(Object::NumberValue(*number_value));
   }
   return true;
 }
@@ -2902,7 +2905,8 @@ void WebAssemblyGlobalSetValueImpl(
       if (!Object::ToNumber(isolate, value).ToHandle(&number_value)) {
         return js_api_scope.AssertException();
       }
-      receiver->SetF32(DoubleToFloat32(Object::NumberValue(*number_value)));
+      receiver->SetF32(CanonicalizeNaNForFuzzing(
+          DoubleToFloat32(Object::NumberValue(*number_value))));
       break;
     }
     case wasm::kF64: {
@@ -2910,7 +2914,8 @@ void WebAssemblyGlobalSetValueImpl(
       if (!Object::ToNumber(isolate, value).ToHandle(&number_value)) {
         return js_api_scope.AssertException();
       }
-      receiver->SetF64(Object::NumberValue(*number_value));
+      receiver->SetF64(
+          CanonicalizeNaNForFuzzing(Object::NumberValue(*number_value)));
       break;
     }
     case wasm::kS128:

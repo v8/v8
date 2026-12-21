@@ -1016,6 +1016,11 @@ void WasmWrapperTSGraphBuilder<Assembler>::BuildJSFastApiCallWrapper(
                      params, base::VectorOf(out_reps));
 
   this->BuildSwitchBackFromCentralStack(old_sp, old_limit);
+  // Canonicalize float NaN results like the generic Wasm-to-JS wrapper does
+  // under --correctness-fuzzer-suppressions (crbug.com/597906360).
+  if (sig_->return_count() == 1) {
+    value = this->CanonicalizeNaNForFuzzing(value, sig_->GetReturn(0));
+  }
   __ Return(value);
 }
 
