@@ -2905,7 +2905,7 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
       ASSEMBLE_SSE_BINOP(divss);
       break;
     case kSSEFloat32Sqrt:
-      ASSEMBLE_SSE_UNOP(sqrtss);
+      ASSEMBLE_SSE_UNOP(Sqrtss);
       break;
     case kSSEFloat32ToFloat64:
       ASSEMBLE_SSE_UNOP(Cvtss2sd);
