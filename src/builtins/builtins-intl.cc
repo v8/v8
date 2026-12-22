@@ -10,10 +10,12 @@
 #include <iterator>
 #include <list>
 #include <memory>
+#include <optional>
 
 #include "src/builtins/builtins-utils-inl.h"
 #include "src/builtins/builtins.h"
 #include "src/date/date.h"
+#include "src/debug/debug.h"
 #include "src/logging/counters.h"
 #include "src/objects/elements.h"
 #include "src/objects/intl-objects.h"
@@ -227,6 +229,13 @@ namespace {
 DirectHandle<JSFunction> CreateBoundFunction(Isolate* isolate,
                                              DirectHandle<JSObject> object,
                                              Builtin builtin, int len) {
+  // Disable temporary object tracking when lazily allocating a bound function
+  // cached on a permanent Intl instance.
+  std::optional<DisableTemporaryObjectTracking> no_temp_tracking;
+  if (!isolate->debug()->IsTemporaryObject(object)) {
+    no_temp_tracking.emplace(isolate->debug());
+  }
+
   DirectHandle<NativeContext> native_context(
       isolate->context()->native_context(), isolate);
   DirectHandle<Context> context = isolate->factory()->NewBuiltinContext(

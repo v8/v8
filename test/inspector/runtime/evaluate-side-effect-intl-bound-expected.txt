@@ -1,0 +1,10 @@
+Tests that lazily bound Intl functions on permanent instances cannot be mutated during side-effect-free evaluate.
+
+Running test: testIntlBoundFunctions
+dtf.format.x = 1: throws (undefined)
+nf.format.x = 1: throws (undefined)
+col.compare.x = 1: throws (undefined)
+typeof dtf.format: ok
+new Intl.DateTimeFormat('en').format.x = 1: ok
+new Intl.NumberFormat('en').format.x = 1: ok
+new Intl.Collator('en').compare.x = 1: ok
