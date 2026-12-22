@@ -267,7 +267,6 @@ class RegisterAllocationData final : public ZoneObject {
   ZoneVector<TopLevelLiveRange*>& fixed_simd128_live_ranges() {
     return fixed_simd128_live_ranges_;
   }
-  ZoneVector<SparseBitVector*>& live_in_sets() { return live_in_sets_; }
   InstructionSequence* code() const { return code_; }
   // This zone is for data structures only needed during register allocation
   // phases.
@@ -318,7 +317,6 @@ class RegisterAllocationData final : public ZoneObject {
   const char* const debug_name_;
   const RegisterConfiguration* const config_;
   PhiMap phi_map_;
-  ZoneVector<SparseBitVector*> live_in_sets_;
   ZoneVector<TopLevelLiveRange*> live_ranges_;
   ZoneVector<TopLevelLiveRange*> fixed_live_ranges_;
   ZoneVector<TopLevelLiveRange*> fixed_float_live_ranges_;
@@ -1230,9 +1228,6 @@ class LiveRangeBuilder final : public ZoneObject {
   InstructionSequence* code() const { return data()->code(); }
   Zone* allocation_zone() const { return data()->allocation_zone(); }
   const RegisterConfiguration* config() const { return data()->config(); }
-  ZoneVector<SparseBitVector*>& live_in_sets() const {
-    return data()->live_in_sets();
-  }
 
 #ifdef DEBUG
   // Verification.
@@ -1288,7 +1283,10 @@ class LiveRangeBuilder final : public ZoneObject {
   }
   RegisterAllocationData* const data_;
   ZoneMap<InstructionOperand*, UsePosition*> phi_hints_;
-  ZoneVector<SparseBitVector*> live_out_sets_;
+  // Holds phi inputs live-out of blocks not yet visited in reverse RPO, and
+  // live-in sets for blocks already visited (excluding values live only through
+  // back edges, which get their interval from ProcessLoopHeader).
+  ZoneVector<SparseBitVector> live_sets_;
 };
 
 class BundleBuilder final : public ZoneObject {
@@ -1662,6 +1660,9 @@ class LiveRangeConnector final : public ZoneObject {
   Zone* code_zone() const { return code()->zone(); }
 
   bool CanEagerlyResolveControlFlow(const InstructionBlock* block) const;
+  void ResolveControlFlowForBlock(const InstructionBlock* block,
+                                  TopLevelLiveRange* live_range,
+                                  const LiveRange* cur_range);
   void ResolveControlFlow(const InstructionBlock* block,
                           const InstructionOperand& cur_op,
                           const InstructionBlock* pred,

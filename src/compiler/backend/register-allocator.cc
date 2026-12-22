@@ -1134,7 +1134,6 @@ RegisterAllocationData::RegisterAllocationData(
       debug_name_(debug_name),
       config_(config),
       phi_map_(allocation_zone()),
-      live_in_sets_(code->InstructionBlockCount(), nullptr, allocation_zone()),
       live_ranges_(code->VirtualRegisterCount(), nullptr, allocation_zone()),
       fixed_live_ranges_(kNumberOfFixedRangesPerRegister *
                              this->config()->num_general_registers(),
@@ -1238,12 +1237,20 @@ RegisterAllocationData::PhiMapValue* RegisterAllocationData::GetPhiMapValueFor(
 }
 
 bool RegisterAllocationData::ExistsUseWithoutDefinition() {
+  const InstructionBlock* entry =
+      code()->InstructionBlockAt(RpoNumber::FromInt(0));
+  DCHECK_EQ(0u, entry->PredecessorCount());
+  DCHECK(entry->phis().empty());
+  LifetimePosition entry_start = LifetimePosition::GapFromInstructionIndex(
+      entry->first_instruction_index());
+  // Nothing is defined in the entry block's first gap (no predecessors or
+  // phis), so a range starting there is live into the function.
   bool found = false;
-  for (int operand_index : *live_in_sets()[0]) {
+  for (const TopLevelLiveRange* range : live_ranges()) {
+    if (range->IsEmpty() || range->Start() != entry_start) continue;
     found = true;
     PrintF("Register allocator error: live v%d reached first block.\n",
-           operand_index);
-    LiveRange* range = GetLiveRangeFor(operand_index);
+           range->vreg());
     PrintF("  (first use is at position %d in instruction %d)\n",
            range->positions().front()->pos().value(),
            range->positions().front()->pos().ToInstructionIndex());
@@ -1743,12 +1750,11 @@ void ConstraintBuilder::ResolvePhis(const InstructionBlock* block) {
 
 LiveRangeBuilder::LiveRangeBuilder(RegisterAllocationData* data,
                                    Zone* local_zone)
-    : data_(data),
-      phi_hints_(local_zone),
-      live_out_sets_(data->code()->InstructionBlockCount(), nullptr,
-                     local_zone) {
-  for (SparseBitVector*& live_out : live_out_sets_) {
-    live_out = allocation_zone()->New<SparseBitVector>(allocation_zone());
+    : data_(data), phi_hints_(local_zone), live_sets_(local_zone) {
+  size_t block_count = data->code()->InstructionBlockCount();
+  live_sets_.reserve(block_count);
+  for (size_t i = 0; i < block_count; ++i) {
+    live_sets_.emplace_back(local_zone);
   }
 }
 
@@ -1756,16 +1762,22 @@ SparseBitVector* LiveRangeBuilder::ComputeLiveOut(
     const InstructionBlock* block) {
   // Compute live out for the given block, except not including backward
   // successor edges. Phi inputs from forward successors were already pushed
-  // into live_out_sets_ during ProcessPhis() in reverse RPO order.
+  // into live_sets_ during ProcessPhis() in reverse RPO order.
   size_t block_index = block->rpo_number().ToSize();
-  SparseBitVector* live_out = live_out_sets_[block_index];
+  SparseBitVector* live_out = &live_sets_[block_index];
 
   // Process all successor blocks.
   for (const RpoNumber& succ : block->successors()) {
     // Add values live on entry to the successor.
     if (succ <= block->rpo_number()) continue;
-    SparseBitVector* live_in = live_in_sets()[succ.ToSize()];
-    if (live_in != nullptr) live_out->Union(*live_in);
+    // live_sets_[succ] omits values that are live only through an enclosing
+    // loop header. That is safe because forward edges cannot bypass a loop
+    // header, so ProcessLoopHeader will still extend those ranges across
+    // `block`.
+    DCHECK_IMPLIES(
+        code()->InstructionBlockAt(succ)->loop_header().IsValid(),
+        code()->InstructionBlockAt(succ)->loop_header() <= block->rpo_number());
+    live_out->Union(live_sets_[succ.ToSize()]);
   }
   return live_out;
 }
@@ -2323,7 +2335,7 @@ void LiveRangeBuilder::ProcessPhis(const InstructionBlock* block,
   for (size_t i = 0; i < block->PredecessorCount(); ++i) {
     RpoNumber pred = block->predecessors()[i];
     if (pred >= block->rpo_number()) continue;
-    SparseBitVector* pred_live_out = live_out_sets_[pred.ToSize()];
+    SparseBitVector* pred_live_out = &live_sets_[pred.ToSize()];
     for (PhiInstruction* phi : block->phis()) {
       DCHECK_EQ(phi->operands().size(), block->PredecessorCount());
       pred_live_out->Add(phi->operands()[i]);
@@ -2344,11 +2356,6 @@ void LiveRangeBuilder::ProcessLoopHeader(const InstructionBlock* block,
   for (int operand_index : *live) {
     TopLevelLiveRange* range = data()->GetLiveRangeFor(operand_index);
     range->EnsureInterval(start, end, allocation_zone());
-  }
-  // Insert all values into the live in sets of all blocks in the loop.
-  for (int i = block->rpo_number().ToInt() + 1; i < block->loop_end().ToInt();
-       ++i) {
-    live_in_sets()[i]->Union(*live);
   }
 }
 
@@ -2371,7 +2378,6 @@ void LiveRangeBuilder::BuildLiveRanges() {
     // Now live is live_in for this block except not including values live
     // out on backward successor edges.
     if (block->IsLoopHeader()) ProcessLoopHeader(block, live);
-    live_in_sets()[block_id] = live;
   }
   // Postprocess the ranges.
   const size_t live_ranges_size = data()->live_ranges().size();
@@ -2437,8 +2443,14 @@ void LiveRangeBuilder::Verify() const {
   for (auto& hint : phi_hints_) {
     DCHECK(hint.second->IsResolved());
   }
+  LifetimePosition entry_start = LifetimePosition::GapFromInstructionIndex(
+      code()
+          ->InstructionBlockAt(RpoNumber::FromInt(0))
+          ->first_instruction_index());
   for (TopLevelLiveRange* current : data()->live_ranges()) {
     DCHECK_NOT_NULL(current);
+    DCHECK_EQ(!current->IsEmpty() && current->Start() == entry_start,
+              live_sets_[0].Contains(current->vreg()));
     if (!current->IsEmpty()) {
       // New LiveRanges should not be split.
       DCHECK_NULL(current->next());
@@ -4858,74 +4870,99 @@ bool LiveRangeConnector::CanEagerlyResolveControlFlow(
   return block->predecessors()[0].IsNext(block->rpo_number());
 }
 
-void LiveRangeConnector::ResolveControlFlow(Zone* local_zone) {
-  ZoneVector<SparseBitVector*>& live_in_sets = data()->live_in_sets();
-  for (const InstructionBlock* block : code()->instruction_blocks()) {
-    if (CanEagerlyResolveControlFlow(block)) continue;
-    SparseBitVector* live = live_in_sets[block->rpo_number().ToInt()];
-    for (int vreg : *live) {
-      data()->tick_counter()->TickAndMaybeEnterSafepoint();
-      TopLevelLiveRange* live_range = data()->live_ranges()[vreg];
-      LifetimePosition cur_start = LifetimePosition::GapFromInstructionIndex(
-          block->first_instruction_index());
-      LiveRange* cur_range = live_range->GetChildCovers(cur_start);
-      DCHECK_NOT_NULL(cur_range);
-      if (cur_range->spilled()) continue;
+void LiveRangeConnector::ResolveControlFlowForBlock(
+    const InstructionBlock* block, TopLevelLiveRange* live_range,
+    const LiveRange* cur_range) {
+  for (const RpoNumber& pred : block->predecessors()) {
+    // Find ranges that may need to be connected.
+    const InstructionBlock* pred_block = code()->InstructionBlockAt(pred);
+    LifetimePosition pred_end =
+        LifetimePosition::InstructionFromInstructionIndex(
+            pred_block->last_instruction_index());
+    // We don't need to perform the O(log n) search if we already know it
+    // will be the same range.
+    if (cur_range->CanCover(pred_end)) continue;
+    LiveRange* pred_range = live_range->GetChildCovers(pred_end);
+    // This search should always succeed because the `vreg` associated to
+    // this `live_range` must be live out in all predecessor blocks.
+    DCHECK_NOT_NULL(pred_range);
+    // Since the `cur_range` did not cover `pred_end` earlier, the found
+    // `pred_range` must be different.
+    DCHECK_NE(cur_range, pred_range);
 
-      for (const RpoNumber& pred : block->predecessors()) {
-        // Find ranges that may need to be connected.
-        const InstructionBlock* pred_block = code()->InstructionBlockAt(pred);
-        LifetimePosition pred_end =
-            LifetimePosition::InstructionFromInstructionIndex(
-                pred_block->last_instruction_index());
-        // We don't need to perform the O(log n) search if we already know it
-        // will be the same range.
-        if (cur_range->CanCover(pred_end)) continue;
-        LiveRange* pred_range = live_range->GetChildCovers(pred_end);
-        // This search should always succeed because the `vreg` associated to
-        // this `live_range` must be live out in all predecessor blocks.
-        DCHECK_NOT_NULL(pred_range);
-        // Since the `cur_range` did not cover `pred_end` earlier, the found
-        // `pred_range` must be different.
-        DCHECK_NE(cur_range, pred_range);
+    InstructionOperand pred_op = pred_range->GetAssignedOperand();
+    InstructionOperand cur_op = cur_range->GetAssignedOperand();
+    if (pred_op.Equals(cur_op)) continue;
 
-        InstructionOperand pred_op = pred_range->GetAssignedOperand();
-        InstructionOperand cur_op = cur_range->GetAssignedOperand();
-        if (pred_op.Equals(cur_op)) continue;
+    if (!pred_op.IsAnyRegister() && cur_op.IsAnyRegister()) {
+      // We're doing a reload.
+      // We don't need to, if:
+      // 1) there's no register use in this block, and
+      // 2) the range ends before the block does, and
+      // 3) we don't have a successor, or the successor is spilled.
+      LifetimePosition block_start =
+          LifetimePosition::GapFromInstructionIndex(block->code_start());
+      LifetimePosition block_end =
+          LifetimePosition::GapFromInstructionIndex(block->code_end());
+      // Note that this is not the successor if we have control flow!
+      // However, in the following condition, we only refer to it if it
+      // begins in the current block, in which case we can safely declare it
+      // to be the successor.
+      const LiveRange* successor = cur_range->next();
+      if (cur_range->End() < block_end &&
+          (successor == nullptr || successor->spilled())) {
+        // verify point 1: no register use. We can go to the end of the
+        // range, since it's all within the block.
 
-        if (!pred_op.IsAnyRegister() && cur_op.IsAnyRegister()) {
-          // We're doing a reload.
-          // We don't need to, if:
-          // 1) there's no register use in this block, and
-          // 2) the range ends before the block does, and
-          // 3) we don't have a successor, or the successor is spilled.
-          LifetimePosition block_start =
-              LifetimePosition::GapFromInstructionIndex(block->code_start());
-          LifetimePosition block_end =
-              LifetimePosition::GapFromInstructionIndex(block->code_end());
-          // Note that this is not the successor if we have control flow!
-          // However, in the following condition, we only refer to it if it
-          // begins in the current block, in which case we can safely declare it
-          // to be the successor.
-          const LiveRange* successor = cur_range->next();
-          if (cur_range->End() < block_end &&
-              (successor == nullptr || successor->spilled())) {
-            // verify point 1: no register use. We can go to the end of the
-            // range, since it's all within the block.
-
-            bool uses_reg = false;
-            for (UsePosition* const* use_pos_it =
-                     cur_range->NextUsePosition(block_start);
-                 use_pos_it != cur_range->positions().end(); ++use_pos_it) {
-              if ((*use_pos_it)->operand()->IsAnyRegister()) {
-                uses_reg = true;
-                break;
-              }
-            }
-            if (!uses_reg) continue;
+        bool uses_reg = false;
+        for (UsePosition* const* use_pos_it =
+                 cur_range->NextUsePosition(block_start);
+             use_pos_it != cur_range->positions().end(); ++use_pos_it) {
+          if ((*use_pos_it)->operand()->IsAnyRegister()) {
+            uses_reg = true;
+            break;
           }
         }
-        ResolveControlFlow(block, cur_op, pred_block, pred_op);
+        if (!uses_reg) continue;
+      }
+    }
+    ResolveControlFlow(block, cur_op, pred_block, pred_op);
+  }
+}
+
+void LiveRangeConnector::ResolveControlFlow(Zone* local_zone) {
+  // Sweep split live ranges in ascending vreg order against the blocks whose
+  // starts fall inside each non-spilled interval.
+  for (TopLevelLiveRange* live_range : data()->live_ranges()) {
+    DCHECK_NOT_NULL(live_range);
+    if (live_range->next() == nullptr) continue;
+    data()->tick_counter()->TickAndMaybeEnterSafepoint();
+
+    for (const LiveRange* cur_range = live_range; cur_range != nullptr;
+         cur_range = cur_range->next()) {
+      if (cur_range->spilled()) continue;
+      for (const UseInterval& interval : cur_range->intervals()) {
+        const InstructionBlock* start_block =
+            GetInstructionBlock(code(), interval.start());
+        RpoNumber rpo = start_block->rpo_number();
+        // Skip start_block if the interval begins after its first gap, or right
+        // at live_range->Start() (which defines the vreg rather than receiving
+        // it as live-in; checked by IntervalPredecessorsCoveredByRange()).
+        if (interval.start() == live_range->Start() ||
+            interval.start() > LifetimePosition::GapFromInstructionIndex(
+                                   start_block->first_instruction_index())) {
+          rpo = rpo.Next();
+        }
+        int last_instr = interval.LastGapIndex();
+        RpoNumber end_rpo =
+            last_instr <= start_block->last_instruction_index()
+                ? start_block->rpo_number()
+                : code()->GetInstructionBlock(last_instr)->rpo_number();
+        for (; rpo <= end_rpo; rpo = rpo.Next()) {
+          const InstructionBlock* block = code()->InstructionBlockAt(rpo);
+          if (CanEagerlyResolveControlFlow(block)) continue;
+          ResolveControlFlowForBlock(block, live_range, cur_range);
+        }
       }
     }
   }

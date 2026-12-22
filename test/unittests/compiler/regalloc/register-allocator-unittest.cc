@@ -1183,6 +1183,16 @@ TEST_F(RegisterAllocatorTest, SameAsInputReusesDuplicateUsedAtStart) {
   EXPECT_FALSE(fp->OutputAt(0)->InterferesWith(*fp->InputAt(1)));
 }
 
+TEST_F(RegisterAllocatorTest, UseWithoutDefinition) {
+  StartBlock();
+  VReg undef(sequence()->NextVirtualRegister());
+  Return(Reg(undef));
+  EndBlock(Last());
+
+  ASSERT_DEATH_IF_SUPPORTED(
+      Allocate(), V8_LOGGING_LEVEL == 0 ? ".*" : "ExistsUseWithoutDefinition");
+}
+
 }  // namespace
 }  // namespace compiler
 }  // namespace internal
