@@ -400,6 +400,21 @@ class V8_EXPORT ArrayBuffer : public ArrayBufferBase {
                                 std::shared_ptr<BackingStore> backing_store);
 
   /**
+   * Attempt to create a new immutable ArrayBuffer initialized with a copy of
+   * |data|. Returns an empty MaybeLocal if |data.size()| exceeds the maximum
+   * allocation size or if backing-store allocation fails.
+   */
+  static MaybeLocal<ArrayBuffer> MaybeNewImmutable(
+      Isolate* isolate, std::span<const uint8_t> data);
+
+  /**
+   * Create a new immutable ArrayBuffer initialized with a copy of |data|.
+   * Crashes with an out-of-memory error if allocation fails.
+   */
+  static Local<ArrayBuffer> NewImmutable(Isolate* isolate,
+                                         std::span<const uint8_t> data);
+
+  /**
    * Returns a new standalone BackingStore that is allocated using the array
    * buffer allocator of the isolate. The allocation can either be zero
    * initialized, or uninitialized. The result can be later passed to

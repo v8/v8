@@ -9477,6 +9477,50 @@ Local<ArrayBuffer> v8::ArrayBuffer::New(
   return Utils::ToLocalUnshared(obj);
 }
 
+MaybeLocal<ArrayBuffer> v8::ArrayBuffer::MaybeNewImmutable(
+    Isolate* isolate, std::span<const uint8_t> data) {
+  i::Isolate* i_isolate = reinterpret_cast<i::Isolate*>(isolate);
+  ApiRuntimeCallStatsScope rcs_scope(i_isolate,
+                                     RCCId::kAPI_ArrayBuffer_MaybeNew);
+  size_t max = i_isolate->array_buffer_allocator()->MaxAllocationSize();
+  DCHECK(max <= ArrayBuffer::kMaxByteLength);
+  if (data.size() > max) return {};
+  EnterV8NoScriptNoExceptionScope api_scope(i_isolate);
+  i::MaybeDirectHandle<i::JSArrayBuffer> result =
+      i_isolate->factory()->NewJSArrayBufferAndBackingStore(
+          data.size(), i::InitializedFlag{false});
+
+  i::DirectHandle<i::JSArrayBuffer> array_buffer;
+  if (!result.ToHandle(&array_buffer)) return {};
+
+  if (!data.empty()) {
+    memcpy(array_buffer->backing_store(), data.data(), data.size());
+  }
+  array_buffer->MakeImmutable(i_isolate);
+  return Utils::ToLocalUnshared(array_buffer);
+}
+
+Local<ArrayBuffer> v8::ArrayBuffer::NewImmutable(
+    Isolate* v8_isolate, std::span<const uint8_t> data) {
+  i::Isolate* i_isolate = reinterpret_cast<i::Isolate*>(v8_isolate);
+  ApiRuntimeCallStatsScope rcs_scope(i_isolate, RCCId::kAPI_ArrayBuffer_New);
+  EnterV8NoScriptNoExceptionScope api_scope(i_isolate);
+  i::MaybeDirectHandle<i::JSArrayBuffer> result =
+      i_isolate->factory()->NewJSArrayBufferAndBackingStore(
+          data.size(), i::InitializedFlag{false});
+
+  i::DirectHandle<i::JSArrayBuffer> array_buffer;
+  if (!result.ToHandle(&array_buffer)) {
+    i::V8::FatalProcessOutOfMemory(i_isolate, "v8::ArrayBuffer::NewImmutable");
+  }
+
+  if (!data.empty()) {
+    memcpy(array_buffer->backing_store(), data.data(), data.size());
+  }
+  array_buffer->MakeImmutable(i_isolate);
+  return Utils::ToLocalUnshared(array_buffer);
+}
+
 std::unique_ptr<v8::BackingStore> v8::ArrayBuffer::NewBackingStore(
     Isolate* v8_isolate, size_t byte_length,
     BackingStoreInitializationMode initialization_mode,

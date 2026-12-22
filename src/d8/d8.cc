@@ -1783,15 +1783,10 @@ MaybeLocal<Module> Shell::FetchModuleTree(Local<Module> referrer,
         source_text.ToLocalChecked());
   } else if (module_type == ModuleType::kBytes) {
     CHECK(raw_file.has_value());
-    Local<v8::ArrayBuffer> buffer =
-        v8::ArrayBuffer::New(isolate, raw_file->size());
-    if (!raw_file->empty()) {
-      memcpy(buffer->GetBackingStore()->Data(), raw_file->data(),
-             raw_file->size());
-    }
-    i::DirectHandle<i::JSArrayBuffer> i_buffer =
-        Utils::OpenDirectHandle(*buffer);
-    i_buffer->MakeImmutable(reinterpret_cast<i::Isolate*>(isolate));
+    Local<v8::ArrayBuffer> buffer = v8::ArrayBuffer::NewImmutable(
+        isolate, std::span<const uint8_t>(
+                     reinterpret_cast<const uint8_t*>(raw_file->data()),
+                     raw_file->size()));
     Local<v8::Uint8Array> uint8_array =
         v8::Uint8Array::New(buffer, 0, raw_file->size());
 

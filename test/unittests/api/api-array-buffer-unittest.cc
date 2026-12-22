@@ -1323,6 +1323,68 @@ TEST_F(ApiArrayBufferTest, ArrayBuffer_ImmutableBackingStore) {
   CHECK(!ab->IsDetachable());
 }
 
+TEST_F(ApiArrayBufferTest, ArrayBuffer_NewImmutable) {
+  LocalContext env;
+  v8::Isolate* isolate = env.isolate();
+  v8::HandleScope scope(isolate);
+
+  std::array<uint8_t, 4> source = {1, 2, 3, 4};
+  Local<v8::ArrayBuffer> ab = v8::ArrayBuffer::NewImmutable(isolate, source);
+  CHECK(ab->IsImmutable());
+  CHECK(!ab->IsDetachable());
+  CHECK_EQ(4u, ab->ByteLength());
+  CHECK(ab->GetBackingStore()->IsImmutable());
+  CHECK(!ab->MutableByteSpan().has_value());
+
+  // Mutating the source span must not affect the immutable ArrayBuffer.
+  source[0] = 99;
+  std::span<const uint8_t> bytes = ab->ByteSpan();
+  CHECK_EQ(4u, bytes.size());
+  CHECK_EQ(1, bytes[0]);
+  CHECK_EQ(2, bytes[1]);
+  CHECK_EQ(3, bytes[2]);
+  CHECK_EQ(4, bytes[3]);
+
+  // CopyArrayBufferBytes must not write into an immutable target.
+  Local<v8::ArrayBuffer> mutable_ab = v8::ArrayBuffer::New(isolate, 4);
+  std::memcpy(mutable_ab->Data(), "ABCD", 4);
+  CHECK_EQ(0u, mutable_ab->CopyArrayBufferBytes(0, 4, ab, 0));
+  CHECK_EQ(1, ab->ByteSpan()[0]);
+
+  // Empty immutable ArrayBuffer.
+  Local<v8::ArrayBuffer> empty_ab = v8::ArrayBuffer::NewImmutable(isolate, {});
+  CHECK(empty_ab->IsImmutable());
+  CHECK(!empty_ab->IsDetachable());
+  CHECK_EQ(0u, empty_ab->ByteLength());
+  CHECK(empty_ab->ByteSpan().empty());
+  CHECK(!empty_ab->MutableByteSpan().has_value());
+}
+
+TEST_F(ApiArrayBufferTest, ArrayBuffer_MaybeNewImmutable) {
+  LocalContext env;
+  v8::Isolate* isolate = env.isolate();
+  v8::HandleScope scope(isolate);
+
+  constexpr std::array<uint8_t, 4> kData = {5, 6, 7, 8};
+  Local<v8::ArrayBuffer> ab =
+      v8::ArrayBuffer::MaybeNewImmutable(isolate, kData).ToLocalChecked();
+  CHECK(ab->IsImmutable());
+  CHECK(!ab->IsDetachable());
+  CHECK_EQ(4u, ab->ByteLength());
+  CHECK(ab->GetBackingStore()->IsImmutable());
+  CHECK_EQ(0, std::memcmp(ab->Data(), kData.data(), kData.size()));
+
+  Local<v8::ArrayBuffer> empty_ab =
+      v8::ArrayBuffer::MaybeNewImmutable(isolate, {}).ToLocalChecked();
+  CHECK(empty_ab->IsImmutable());
+  CHECK(!empty_ab->IsDetachable());
+  CHECK_EQ(0u, empty_ab->ByteLength());
+
+  std::span<const uint8_t> too_large(kData.data(),
+                                     v8::ArrayBuffer::kMaxByteLength + 1);
+  CHECK(v8::ArrayBuffer::MaybeNewImmutable(isolate, too_large).IsEmpty());
+}
+
 TEST_F(ApiArrayBufferTest, ArrayBuffer_CopyArrayBufferBytes) {
   LocalContext env;
   v8::Isolate* isolate = env.isolate();
