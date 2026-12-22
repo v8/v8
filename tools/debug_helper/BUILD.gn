@@ -120,7 +120,9 @@ _debug_helper_remove_configs = [ "//build/config/compiler:no_rtti" ]
 v8_component("v8_debug_helper_internal") {
   testonly = true
 
-  public = [ "debug-helper.h" ]
+  # Expose debug-helper.h through :v8_debug_helper below so that consumers
+  # can compile without waiting for the snapshot and generated heap constants.
+  public = []
   sources = _debug_helper_sources
   public_deps = _debug_helper_public_deps
   deps = _debug_helper_deps
@@ -129,8 +131,9 @@ v8_component("v8_debug_helper_internal") {
   remove_configs = _debug_helper_remove_configs
 }
 
-group("v8_debug_helper") {
+source_set("v8_debug_helper") {
   testonly = true
+  public = [ "debug-helper.h" ]
   public_deps = [ ":v8_debug_helper_internal" ]
   public_configs = [ ":external_config" ]
 }
