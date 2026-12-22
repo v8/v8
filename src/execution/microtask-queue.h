@@ -134,6 +134,7 @@ class V8_EXPORT_PRIVATE MicrotaskQueue final : public v8::MicrotaskQueue {
   static const size_t kSizeOffset;
   static const size_t kStartOffset;
   static const size_t kFinishedMicrotaskCountOffset;
+  static const size_t kIsRunningMicrotasksOffset;
 
   static const intptr_t kMinimumCapacity;
 

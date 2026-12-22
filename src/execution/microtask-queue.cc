@@ -36,6 +36,8 @@ const size_t MicrotaskQueue::kSizeOffset = OFFSET_OF(MicrotaskQueue, size_);
 const size_t MicrotaskQueue::kStartOffset = OFFSET_OF(MicrotaskQueue, start_);
 const size_t MicrotaskQueue::kFinishedMicrotaskCountOffset =
     OFFSET_OF(MicrotaskQueue, finished_microtask_count_);
+const size_t MicrotaskQueue::kIsRunningMicrotasksOffset =
+    OFFSET_OF(MicrotaskQueue, is_running_microtasks_);
 
 const intptr_t MicrotaskQueue::kMinimumCapacity = 8;
 

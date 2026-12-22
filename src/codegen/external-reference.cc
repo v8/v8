@@ -813,6 +813,11 @@ ExternalReference ExternalReference::address_of_js_pr_3883_flag() {
   return ExternalReference(&v8_flags.js_pr_3883);
 }
 
+ExternalReference
+ExternalReference::address_of_async_generator_direct_await_flag() {
+  return ExternalReference(&v8_flags.async_generator_direct_await);
+}
+
 ExternalReference ExternalReference::address_of_runtime_stats_flag() {
   return ExternalReference(&TracingFlags::runtime_stats);
 }

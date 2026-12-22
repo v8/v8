@@ -2956,6 +2956,15 @@ class V8_EXPORT_PRIVATE CodeStubAssembler
   TNode<Object> GetContinuationPreservedEmbedderData();
   void SetContinuationPreservedEmbedderData(TNode<Object> value);
 
+  TNode<HeapObject> LoadCurrentMicrotask();
+
+  // Loads |native_context|'s MicrotaskQueue pointer, hitting the single-entry
+  // cache on IsolateData when possible. Branches to |if_shutdown| if the
+  // context has been shut down (MicrotaskQueue is nullptr).
+  TNode<RawPtrT> LoadCachedMicrotaskQueue(TNode<NativeContext> native_context,
+                                          Label* if_shutdown,
+                                          bool populate_cache = true);
+
 #ifdef DEBUG
   void AssertIsStackOverflowError(TNode<Context> context,
                                   TNode<Object> exception);

@@ -68,6 +68,7 @@ transitioning macro FuflfillPromiseReactionJob(
 
 // https://tc39.es/ecma262/#sec-promisereactionjob
 extern builtin AsyncGeneratorResumeNext(Context, JSAsyncGeneratorObject): JSAny;
+extern macro LoadCurrentMicrotask(): HeapObject;
 
 transitioning macro ResumeGenerator(
     implicit context: Context)(generator: JSGeneratorObject, argument: JSAny,
@@ -82,6 +83,12 @@ transitioning macro ResumeGenerator(
     const asyncGen = %RawDownCast<JSAsyncGeneratorObject>(generator);
     asyncGen.is_awaiting = SmiConstant(0);
   }
+  dcheck(
+      Is<PromiseReactionJobTask>(LoadCurrentMicrotask()) &&
+      UnsafeCast<PromiseReactionJobTask>(LoadCurrentMicrotask()).handler ==
+          generator &&
+      UnsafeCast<PromiseReactionJobTask>(LoadCurrentMicrotask())
+              .promise_or_capability == Undefined);
   generator::CallResumeGeneratorTrampolineAndCatch(
       context, generator, argument);
   if (Is<JSAsyncGeneratorObject>(generator)) {
@@ -97,6 +104,7 @@ transitioning macro PromiseReactionJob(
     reactionType: constexpr PromiseReactionType): JSAny {
   typeswitch (handler) {
     case (generator: JSGeneratorObject): {
+      dcheck(promiseOrCapability == Undefined);
       ResumeGenerator(generator, argument, reactionType);
       return Undefined;
     }

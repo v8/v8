@@ -27,7 +27,6 @@ class MicrotaskQueueBuiltinsAssembler : public CodeStubAssembler {
   explicit MicrotaskQueueBuiltinsAssembler(compiler::CodeAssemblerState* state)
       : CodeStubAssembler(state) {}
 
-  TNode<RawPtrT> GetMicrotaskQueue(TNode<Context> context);
   TNode<RawPtrT> GetMicrotaskRingBuffer(TNode<RawPtrT> microtask_queue);
   TNode<IntPtrT> GetMicrotaskQueueCapacity(TNode<RawPtrT> microtask_queue);
   TNode<IntPtrT> GetMicrotaskQueueSize(TNode<RawPtrT> microtask_queue);
@@ -72,13 +71,6 @@ class MicrotaskQueueBuiltinsAssembler : public CodeStubAssembler {
   void ClearContinuationPreservedEmbedderData();
 #endif
 };
-
-TNode<RawPtrT> MicrotaskQueueBuiltinsAssembler::GetMicrotaskQueue(
-    TNode<Context> native_context) {
-  CSA_DCHECK(this, IsNativeContext(native_context));
-  return LoadCppHeapPointerFromObject(
-      native_context, NativeContext::kMicrotaskQueueOffset, kMicrotaskQueueTag);
-}
 
 TNode<RawPtrT> MicrotaskQueueBuiltinsAssembler::GetMicrotaskRingBuffer(
     TNode<RawPtrT> microtask_queue) {
@@ -133,41 +125,13 @@ void MicrotaskQueueBuiltinsAssembler::PrepareForContext(
     CheckQueueMatches check_queue_matches) {
   CSA_DCHECK(this, IsNativeContext(native_context));
 
-  // Fast path: if the NativeContext matches the non-empty entry cached on
-  // IsolateData, its MicrotaskQueue is known to be non-null (context is not
-  // shutdown), skipping the CppHeapPointerTable lookup on every microtask.
-  Label check_microtask_queue(this, Label::kDeferred), queue_ok(this);
-  TNode<Object> cached_context = LoadFullTagged(
-      IsolateField(IsolateFieldId::kCurrentMicrotaskNativeContext));
-  GotoIfNot(TaggedEqual(cached_context, native_context),
-            &check_microtask_queue);
-  CSA_DCHECK(this, WordNotEqual(Load<RawPtrT>(IsolateField(
-                                    IsolateFieldId::kCurrentMicrotaskQueue)),
-                                IntPtrConstant(0)));
-  Goto(&queue_ok);
-
-  BIND(&check_microtask_queue);
-  {
-    TNode<RawPtrT> microtask_queue = GetMicrotaskQueue(native_context);
-    // Skip the microtask execution if the associated context is shutdown.
-    GotoIf(WordEqual(microtask_queue, IntPtrConstant(0)), bailout);
-    // Only cache non-null MicrotaskQueue pointers so a cache hit guarantees the
-    // context is not shutdown.
-    StoreFullTaggedNoWriteBarrier(
-        IsolateField(IsolateFieldId::kCurrentMicrotaskNativeContext),
-        native_context);
-    StoreNoWriteBarrier(MachineType::PointerRepresentation(),
-                        IsolateField(IsolateFieldId::kCurrentMicrotaskQueue),
-                        microtask_queue);
-    Goto(&queue_ok);
-  }
-
-  BIND(&queue_ok);
+  // Verify the context is not shutdown, hitting the IsolateData cache when
+  // possible.
+  [[maybe_unused]] TNode<RawPtrT> mq = LoadCachedMicrotaskQueue(
+      CAST(native_context), bailout, /*populate_cache=*/true);
   if (check_queue_matches.value()) {
     // Promise and async microtasks run on their NativeContext's MicrotaskQueue.
-    CSA_DCHECK(this, WordEqual(Load<RawPtrT>(IsolateField(
-                                   IsolateFieldId::kCurrentMicrotaskQueue)),
-                               running_microtask_queue));
+    CSA_DCHECK(this, WordEqual(mq, running_microtask_queue));
   }
   Label switch_context(this, Label::kDeferred), done_context(this);
   TNode<Object> last_entered_context =
@@ -779,45 +743,10 @@ TF_BUILTIN(EnqueueMicrotask, MicrotaskQueueBuiltinsAssembler) {
   auto microtask = Parameter<Microtask>(Descriptor::kMicrotask);
   auto context = Parameter<Context>(Descriptor::kContext);
 
-  // Fast path: if the NativeContext matches the one cached on IsolateData,
-  // reuse the cached MicrotaskQueue pointer to avoid the expensive
-  // NativeContext -> CppHeapPointerTable -> MicrotaskQueue chain.
-  TNode<NativeContext> native_context = LoadNativeContext(context);
-  TVARIABLE(RawPtrT, var_microtask_queue);
-  Label load_from_context(this, Label::kDeferred), have_queue(this);
   Label if_shutdown(this, Label::kDeferred);
-  TNode<Object> cached_context = LoadFullTagged(
-      IsolateField(IsolateFieldId::kCurrentMicrotaskNativeContext));
-  GotoIfNot(TaggedEqual(cached_context, native_context), &load_from_context);
-  var_microtask_queue =
-      Load<RawPtrT>(IsolateField(IsolateFieldId::kCurrentMicrotaskQueue));
-  // Only non-null queues are cached. A forged native_context == Smi::zero()
-  // matching an empty cache yields nullptr, which faults on the first access
-  // below.
-  CSA_DCHECK(this,
-             WordNotEqual(var_microtask_queue.value(), IntPtrConstant(0)));
-  Goto(&have_queue);
-
-  BIND(&load_from_context);
-  {
-    TNode<RawPtrT> mq = GetMicrotaskQueue(native_context);
-    // Do not store the microtask or populate the cache if MicrotaskQueue is
-    // not available (context is shutdown). Keeping the cache restricted to
-    // non-null MicrotaskQueue pointers allows PrepareForContext to treat a
-    // cache hit as proof that the context is not shutdown.
-    GotoIf(WordEqual(mq, IntPtrConstant(0)), &if_shutdown);
-    var_microtask_queue = mq;
-    StoreFullTaggedNoWriteBarrier(
-        IsolateField(IsolateFieldId::kCurrentMicrotaskNativeContext),
-        native_context);
-    StoreNoWriteBarrier(MachineType::PointerRepresentation(),
-                        IsolateField(IsolateFieldId::kCurrentMicrotaskQueue),
-                        mq);
-    Goto(&have_queue);
-  }
-
-  BIND(&have_queue);
-  TNode<RawPtrT> microtask_queue = var_microtask_queue.value();
+  TNode<NativeContext> native_context = LoadNativeContext(context);
+  TNode<RawPtrT> microtask_queue = LoadCachedMicrotaskQueue(
+      native_context, &if_shutdown, /*populate_cache=*/true);
 
   TNode<RawPtrT> ring_buffer = GetMicrotaskRingBuffer(microtask_queue);
   TNode<IntPtrT> capacity = GetMicrotaskQueueCapacity(microtask_queue);

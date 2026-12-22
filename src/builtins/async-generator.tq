@@ -1,0 +1,46 @@
+// Copyright 2026 the V8 project authors. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include 'src/builtins/builtins-async-gen.h'
+
+namespace async_generator {
+
+const kAsyncResumeTaskKindYield:
+    constexpr int31 generates 'AsyncResumeTask::kYield';
+const kAsyncResumeTaskKindAsyncFunctionAwait:
+    constexpr int31 generates 'AsyncResumeTask::kAsyncFunctionAwait';
+
+extern macro LoadCurrentMicrotask(): HeapObject;
+
+// Returns true if |generator| was resumed directly as the top-level microtask
+// by RunMicrotasks (so no enclosing JS frames exist in this checkpoint).
+@export
+macro IsResumedByCurrentMicrotask(generator: JSAsyncGeneratorObject): bool {
+  // Executing state prevents synchronous re-entrant resume of |generator|, and
+  // non-callable prevents user JS from installing it as a reaction handler.
+  dcheck(generator.continuation == SmiConstant(kGeneratorExecuting));
+  dcheck(!Is<Callable>(generator));
+  const currentMicrotask = LoadCurrentMicrotask();
+  typeswitch (currentMicrotask) {
+    case (task: PromiseReactionJobTask): {
+      return task.promise_or_capability == Undefined &&
+          task.handler == generator;
+    }
+    case (task: AsyncResumeTask): {
+      dcheck(
+          task.kind == SmiConstant(kAsyncResumeTaskKindYield) ||
+          (task.kind == SmiConstant(kAsyncResumeTaskKindAsyncFunctionAwait) &&
+           Is<JSAsyncFunctionObject>(task.generator)));
+      return false;
+    }
+    case (other: HeapObject): {
+      dcheck(
+          other == Undefined || Is<CallableTask>(other) ||
+          Is<CallbackTask>(other) || Is<PromiseResolveThenableJobTask>(other));
+      return false;
+    }
+  }
+}
+
+}  // namespace async_generator

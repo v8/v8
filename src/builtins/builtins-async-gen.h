@@ -18,6 +18,12 @@ class AsyncBuiltinsAssembler : public PromiseBuiltinsAssembler {
   explicit AsyncBuiltinsAssembler(compiler::CodeAssemblerState* state)
       : PromiseBuiltinsAssembler(state) {}
 
+  // Branches to |if_empty| if |native_context|'s non-shutdown MicrotaskQueue
+  // currently has size 0. Callers must already be executing inside
+  // RunMicrotasks for |native_context|'s queue (asserted via CSA_DCHECK).
+  void BranchIfMicrotaskQueueEmpty(TNode<NativeContext> native_context,
+                                   Label* if_empty, Label* if_not_empty);
+
  protected:
   // Allocates an await context that stores the generator as extension.
   TNode<Context> AllocateAwaitContext(TNode<NativeContext> native_context,

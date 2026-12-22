@@ -1383,6 +1383,108 @@ TEST_P(MicrotaskQueueTest, CacheSafeUnderHandleAliasingAndGC) {
 }
 #endif  // V8_COMPRESS_POINTERS
 
+TEST_P(MicrotaskQueueTest, AsyncGeneratorDirectYieldElisionTickCount) {
+  microtask_queue()->set_microtasks_policy(MicrotasksPolicy::kExplicit);
+
+  auto run_once = [&](bool enable_opt) {
+    FlagScope<bool> opt_scope(&v8_flags.async_generator_direct_await,
+                              enable_opt);
+    RunJS(
+        "var sum = 0;"
+        "(async () => {"
+        "  async function* gen() {"
+        "    for (let i = 0; i < 5; i++) {"
+        "      await 0;"
+        "      yield i;"
+        "    }"
+        "  }"
+        "  for await (const x of gen()) sum += x;"
+        "})();");
+    int ticks = microtask_queue()->RunMicrotasks(isolate());
+    EXPECT_EQ(10, Smi::ToInt(*RunJS<Smi>("sum")));
+    return ticks;
+  };
+
+  int ticks_disabled = run_once(false);
+  int ticks_enabled = run_once(true);
+  if (GetParam().runtime_promise_hook) {
+    // Promise hooks disable the direct-await fast path.
+    EXPECT_EQ(ticks_disabled, ticks_enabled);
+  } else {
+    // Tier 1 elides all 5 kYield microtask ticks when resumed at depth 0.
+    EXPECT_EQ(ticks_disabled - 5, ticks_enabled);
+  }
+}
+
+TEST_P(MicrotaskQueueTest,
+       AsyncGeneratorDirectYieldAfterSetMicrotaskQueueNestedRun) {
+  FlagScope<bool> opt_scope(&v8_flags.async_generator_direct_await, true);
+
+  MicrotaskQueue* mq1 = MicrotaskQueue::New(isolate());
+  MicrotaskQueue* mq2 = MicrotaskQueue::New(isolate());
+  mq1->set_microtasks_policy(MicrotasksPolicy::kExplicit);
+  mq2->set_microtasks_policy(MicrotasksPolicy::kExplicit);
+  cppgc::Persistent<MicrotaskQueue> keep_mq1(mq1);
+  cppgc::Persistent<MicrotaskQueue> keep_mq2(mq2);
+
+  std::vector<std::string> log;
+  auto install_record = [&](Local<v8::Context> ctx) {
+    v8::Context::Scope scope(ctx);
+    Local<v8::FunctionTemplate> record_tpl = v8::FunctionTemplate::New(
+        v8_isolate(),
+        [](const v8::FunctionCallbackInfo<v8::Value>& info) {
+          auto* out = static_cast<std::vector<std::string>*>(
+              info.Data().As<v8::External>()->Value(
+                  v8::kExternalPointerTypeTagDefault));
+          v8::String::Utf8Value s(info.GetIsolate(), info[0]);
+          out->emplace_back(*s);
+        },
+        v8::External::New(v8_isolate(), &log,
+                          v8::kExternalPointerTypeTagDefault));
+    ctx->Global()
+        ->Set(ctx, NewString("record"),
+              record_tpl->GetFunction(ctx).ToLocalChecked())
+        .Check();
+  };
+
+  context()->Exit();
+  Local<v8::Context> sub_ctx = v8::Context::New(
+      v8_isolate(), nullptr, MaybeLocal<ObjectTemplate>(), MaybeLocal<Value>(),
+      DeserializeInternalFieldsCallback(), mq1);
+  install_record(sub_ctx);
+
+  {
+    v8::Context::Scope scope(sub_ctx);
+    v8::Local<v8::String> code = v8::String::NewFromUtf8Literal(
+        v8_isolate(),
+        "async function* gen() { await 0; yield 42; }"
+        "gen().next().then(r => record('yield:' + r.value));");
+    v8::Script::Compile(sub_ctx, code)
+        .ToLocalChecked()
+        ->Run(sub_ctx)
+        .ToLocalChecked();
+  }
+  mq1->EnqueueMicrotask(*NewMicrotask([&]() { log.emplace_back("other"); }));
+
+  // Enqueue a nested mq1 runner on mq2 before migrating sub_ctx so mq2 is
+  // [run_mq1, T_g]; when T_g runs after run_mq1, mq2 is empty and Tier 1
+  // direct yield elision fires cleanly.
+  mq2->EnqueueMicrotask(
+      *NewMicrotask([&]() { EXPECT_EQ(1, mq1->RunMicrotasks(isolate())); }));
+
+  // Move sub_ctx from mq1 to mq2; sub_ctx's pending async resume task migrates
+  // to mq2 while mq1 keeps the unrelated CallbackTask.
+  sub_ctx->SetMicrotaskQueue(mq2);
+  EXPECT_EQ(1, mq1->size());
+  EXPECT_EQ(2, mq2->size());
+
+  int mq2_ticks = mq2->RunMicrotasks(isolate());
+  EXPECT_EQ(GetParam().runtime_promise_hook ? 4 : 3, mq2_ticks);
+  EXPECT_EQ(std::vector<std::string>({"other", "yield:42"}), log);
+
+  context()->Enter();
+}
+
 INSTANTIATE_TEST_SUITE_P(
     , MicrotaskQueueTest,
     ::testing::Values(MicrotaskQueueTestConfig{false, false},

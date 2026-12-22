@@ -600,11 +600,41 @@ TF_BUILTIN(AsyncGeneratorYieldWithAwait, AsyncGeneratorBuiltinsAssembler) {
   const TNode<JSPromise> outer_promise =
       LoadPromiseFromAsyncGeneratorRequest(request);
 
-  // Fast path: for non-thenable values without hooks/debug active, enqueue
-  // a specialized AsyncResumeTask instead of going through Await() which
-  // allocates closures. This saves ~3 heap allocations per yield.
-  Label slow_path(this), enqueue_resume_task(this);
-  BranchIfNonThenable(context, value, &enqueue_resume_task, &slow_path);
+  // Fast path: for non-thenable values without hooks/debug active, either
+  // resolve the request immediately (when unobservable) or enqueue a
+  // specialized AsyncResumeTask instead of going through Await() which
+  // allocates closures.
+  Label slow_path(this), non_thenable(this), enqueue_resume_task(this),
+      direct_resolve(this);
+  BranchIfNonThenable(context, value, &non_thenable, &slow_path);
+
+  BIND(&non_thenable);
+  {
+    // When this generator was resumed directly from RunMicrotasks (no enclosing
+    // JS frames within this checkpoint), the microtask queue is empty, and no
+    // further requests are queued on this generator, resolving the request
+    // immediately is unobservable and skips the AsyncResumeTask microtask tick.
+    GotoIfNot(
+        LoadRuntimeFlag(
+            ExternalReference::address_of_async_generator_direct_await_flag()),
+        &enqueue_resume_task);
+    GotoIfNot(IsUndefined(LoadObjectField(
+                  request, offsetof(AsyncGeneratorRequest, next_))),
+              &enqueue_resume_task);
+    GotoIfForceSlowPath(&enqueue_resume_task);
+    GotoIf(IsPromiseThenProtectorCellInvalid(), &enqueue_resume_task);
+    GotoIfNot(IsResumedByCurrentMicrotask(CAST(generator)),
+              &enqueue_resume_task);
+    BranchIfMicrotaskQueueEmpty(LoadNativeContext(context), &direct_resolve,
+                                &enqueue_resume_task);
+  }
+
+  BIND(&direct_resolve);
+  {
+    CallBuiltin(Builtin::kAsyncGeneratorResolve, context, generator, value,
+                FalseConstant());
+    Return(UndefinedConstant());
+  }
 
   BIND(&enqueue_resume_task);
   {

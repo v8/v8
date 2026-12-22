@@ -1335,6 +1335,7 @@ filegroup(
         "src/builtins/array-unshift.tq",
         "src/builtins/array-with.tq",
         "src/builtins/arraybuffer.tq",
+        "src/builtins/async-generator.tq",
         "src/builtins/base.tq",
         "src/builtins/boolean.tq",
         "src/builtins/builtins-bigint.tq",
