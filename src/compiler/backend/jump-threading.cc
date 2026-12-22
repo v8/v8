@@ -162,6 +162,14 @@ bool JumpThreading::ComputeForwarding(Zone* local_zone,
       TRACE("jt [%d] B%d\n", static_cast<int>(stack.size()),
             block->rpo_number().ToInt());
       RpoNumber fw = block->rpo_number();
+      // Never record or forward a block that constructs a frame: skipping it
+      // drops or strands the prologue, and recording it as a gap-jump or return
+      // merge target lets framed blocks re-execute frame construction (e.g. a
+      // loop backedge into B0).
+      if (block->must_construct_frame()) {
+        state.Forward(fw);
+        continue;
+      }
       for (int i = block->code_start(); i < block->code_end(); ++i) {
         Instruction* instr = code->InstructionAt(i);
         if (!instr->AreMovesRedundant()) {
@@ -170,12 +178,9 @@ bool JumpThreading::ComputeForwarding(Zone* local_zone,
           // can forward to a block with identical gap-moves.
           if (instr->arch_opcode() == kArchJmp) {
             TRACE(" jmp");
-            // Never record or forward a block that constructs or deconstructs a
-            // frame: skipping it drops the frame transition, and forwarding
-            // another block into it (e.g. a loop backedge into B0) re-executes
-            // frame construction.
-            if (!(block->must_deconstruct_frame() ||
-                  block->must_construct_frame())) {
+            // Never record or forward a block that deconstructs a frame:
+            // skipping it drops the epilogue.
+            if (!block->must_deconstruct_frame()) {
               if (std::optional<RpoNumber> forward_to =
                       record.TryForwardGapJump(instr, block->rpo_number(),
                                                code->InputRpo(instr, 0))) {
@@ -197,16 +202,12 @@ bool JumpThreading::ComputeForwarding(Zone* local_zone,
         } else if (instr->arch_opcode() == kArchJmp) {
           // try to forward the jump instruction.
           TRACE("  jmp\n");
-          // If this block constructs or deconstructs the frame, we can't
-          // forward it.
-          if (!(block->must_deconstruct_frame() ||
-                block->must_construct_frame())) {
+          // If this block deconstructs the frame, we can't forward it.
+          if (!block->must_deconstruct_frame()) {
             fw = code->InputRpo(instr, 0);
           }
         } else if (instr->IsRet()) {
           TRACE("  ret\n");
-          CHECK_IMPLIES(block->must_construct_frame(),
-                        block->must_deconstruct_frame());
           // Only handle returns with immediate/constant operands, since
           // they must always be the same for all returns in a function.
           // Dynamic return values might use different registers at
@@ -281,6 +282,11 @@ void JumpThreading::ApplyForwarding(Zone* local_zone,
     bool skip = block_rpo != RpoNumber::FromInt(0) && result_rpo != block_rpo;
 
     if (result_rpo != block_rpo) {
+      // ComputeForwarding() never forwards a block that constructs a frame, and
+      // clears must_deconstruct_frame() on forwarded returns (forwarding a
+      // frameless jump into a block that constructs a frame is valid).
+      DCHECK(!block->must_construct_frame());
+      DCHECK(!block->must_deconstruct_frame());
       // We need the handler and switch target information to be propagated, so
       // that branch targets are annotated as necessary for control flow
       // integrity checks (when enabled).

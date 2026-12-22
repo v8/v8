@@ -1038,6 +1038,76 @@ TEST_F(JumpThreadingTest, RewireRet2) {
   CheckNop(&code, j2);
 }
 
+TEST_F(JumpThreadingTest, RewireRetConstructFrame) {
+  constexpr size_t kBlockCount = 5;
+  TestCode code(i_isolate(), zone(), kBlockCount);
+  auto block = [&](int rpo) {
+    return code.sequence_.InstructionBlockAt(RpoNumber::FromInt(rpo));
+  };
+
+  // B0
+  code.Switch<1, 2, 3, 4>();
+  // B1: must_construct_frame + must_deconstruct_frame (visited first).
+  int r1 = code.Return(0, false, true);
+  block(1)->mark_must_construct_frame();
+  // B2: must_deconstruct_frame only.
+  int r2 = code.Return(0, false, true);
+  // B3: must_construct_frame + must_deconstruct_frame (visited after B2).
+  int r3 = code.Return(0, false, true);
+  block(3)->mark_must_construct_frame();
+  // B4: must_deconstruct_frame only (must still forward to B2).
+  int r4 = code.Return(0, false, true);
+
+  // Blocks with must_construct_frame() must neither be recorded (B1) nor
+  // forwarded (B3), while plain deconstruct-only returns still merge (B4 ->
+  // B2).
+  int forward[] = {0, 1, 2, 3, 2};
+  VerifyForwarding(&code, kBlockCount, forward);
+  ApplyForwarding(&code, kBlockCount, forward);
+
+  CheckRet(&code, r1);
+  CheckRet(&code, r2);
+  CheckRet(&code, r3);
+  CheckNop(&code, r4);
+
+  CHECK(block(1)->must_deconstruct_frame());
+  CHECK(block(2)->must_deconstruct_frame());
+  CHECK(block(3)->must_deconstruct_frame());
+  CHECK(!block(4)->must_deconstruct_frame());
+}
+
+TEST_F(JumpThreadingTest, JumpConstructFrame) {
+  constexpr size_t kBlockCount = 6;
+  TestCode code(i_isolate(), zone(), kBlockCount);
+  auto block = [&](int rpo) {
+    return code.sequence_.InstructionBlockAt(RpoNumber::FromInt(rpo));
+  };
+
+  // B0
+  code.Switch<1, 2, 3, 4>();
+  // B1: must_construct_frame plain jump (must not forward to B5).
+  int j1 = code.Jump(5);
+  block(1)->mark_must_construct_frame();
+  // B2: must_construct_frame gap jump (must not be recorded).
+  int j2 = code.JumpWithGapMove(5);
+  block(2)->mark_must_construct_frame();
+  // B3: identical gap jump (must not merge into B2).
+  int j3 = code.JumpWithGapMove(5);
+  // B4: frameless plain jump into constructing block B1 (valid to forward).
+  int j4 = code.Jump(1);
+  // B5
+  code.End();
+
+  int forward[] = {0, 1, 2, 3, 1, 5};
+  VerifyForwarding(&code, kBlockCount, forward);
+  ApplyForwarding(&code, kBlockCount, forward);
+
+  CheckJump(&code, j1, 5);
+  CheckJump(&code, j2, 5);
+  CheckJump(&code, j3, 5);
+  CheckNop(&code, j4);
+}
+
 TEST_F(JumpThreadingTest, DifferentSizeRet) {
   constexpr size_t kBlockCount = 4;
   TestCode code(i_isolate(), zone(), kBlockCount);
