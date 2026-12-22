@@ -156,7 +156,8 @@ namespace internal {
   V(kBailedOutDueToDependencyChange, "Bailed out due to dependency change")  \
   V(kConcurrentMapDeprecation, "Maps became deprecated during optimization") \
   V(kDetachedNativeContext, "The native context is detached")                \
-  V(kCancelled, "Job got cancelled")
+  V(kCancelled, "Job got cancelled")                                         \
+  V(kOsrEntrypointUnreachable, "OSR entrypoint is unreachable")
 
 #define ERROR_MESSAGES_CONSTANTS(C, T) C,
 enum class BailoutReason : uint8_t {
@@ -199,7 +200,7 @@ inline bool IsTerminalBailoutReasonForTurbofan(BailoutReason reason) {
   switch (reason) {
 #define CASE(name, _) case BailoutReason::name:
     TERMINAL_BAILOUT_MESSAGES_LIST(CASE)
-    TERMINAL_MAGLEV_BAILOUT_MESSAGES_LIST(CASE)
+    TERMINAL_TURBOFAN_BAILOUT_MESSAGES_LIST(CASE)
 #undef CASE
     return true;
     default:

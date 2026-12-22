@@ -855,10 +855,13 @@ PipelineCompilationJob::Status PipelineCompilationJob::ExecuteJobImpl(
 
     if (v8_flags.turbolev) {
       if (!turboshaft_pipeline.CreateGraphWithMaglev(state_->linkage)) {
-        return AbortOptimization(BailoutReason::kTurbofanGraphBuildingFailed);
+        return FAILED;
       }
     } else {
       if (!state_->pipeline.CreateGraph(state_->linkage)) {
+        if (compilation_info_.was_cancelled()) {
+          return AbortOptimization(BailoutReason::kCancelled);
+        }
         return AbortOptimization(BailoutReason::kTurbofanGraphBuildingFailed);
       }
 
@@ -917,6 +920,9 @@ PipelineCompilationJob::Status PipelineCompilationJob::FinalizeJobImpl(
                                            turboshaft::kNoLinkage);
   MaybeHandle<Code> maybe_code = turboshaft_pipeline.FinalizeCode();
   if (!maybe_code.ToHandle(&code)) {
+    if (compilation_info()->was_cancelled()) {
+      return AbortOptimization(BailoutReason::kCancelled);
+    }
     if (compilation_info()->bailout_reason() == BailoutReason::kNoReason) {
       return AbortOptimization(BailoutReason::kTurbofanCodeGenerationFailed);
     }

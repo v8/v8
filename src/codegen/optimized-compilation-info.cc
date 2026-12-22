@@ -159,9 +159,8 @@ void OptimizedCompilationInfo::ReopenAndCanonicalizeHandlesInNewScope(
 
 void OptimizedCompilationInfo::AbortOptimization(BailoutReason reason) {
   DCHECK_NE(reason, BailoutReason::kNoReason);
-  if (bailout_reason_ == BailoutReason::kNoReason) {
-    bailout_reason_ = reason;
-  }
+  if (bailout_reason_ != BailoutReason::kNoReason) return;
+  bailout_reason_ = reason;
   if (IsTerminalBailoutReasonForTurbofan(reason)) {
     set_disable_future_optimization();
   }

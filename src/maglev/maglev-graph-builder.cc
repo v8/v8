@@ -7748,7 +7748,7 @@ ReduceResult MaglevGraphBuilder::BuildInlineFunction(
   }
   inlining_id_ = static_cast<int>(graph()->inlined_functions().size() - 1);
 
-  if (should_abort_compilation_) {
+  if (should_abort_compilation()) {
     // We will abort the compilation at the end.
     return reducer_.BuildAbort(AbortReason::kMaglevGraphBuildingFailed);
   }
@@ -7812,7 +7812,7 @@ ReduceResult MaglevGraphBuilder::BuildInlineFunction(
     StartNewBlock(inline_exit_offset(), /*predecessor*/ nullptr);
   }
 
-  if (V8_UNLIKELY(should_abort_compilation_)) {
+  if (V8_UNLIKELY(should_abort_compilation())) {
     // We will abort the compilation at the end.
     TRACE("== Finished inlining (abort) " << shared.object());
     return reducer_.BuildAbort(AbortReason::kMaglevGraphBuildingFailed);
@@ -8063,9 +8063,8 @@ ReduceResult MaglevGraphBuilder::BuildEagerInlineCall(
       inner_graph_builder.unobserved_context_slot_stores_;
   latest_checkpointed_frame_ = nullptr;
 
-  if (inner_graph_builder.should_abort_compilation()) {
-    should_abort_compilation_ = true;
-  }
+  DCHECK_EQ(inner_graph_builder.compilation_unit()->info(),
+            compilation_unit_->info());
 
   // Propagate frame information back to the caller.
   current_interpreter_frame_.set_known_node_aspects(
@@ -16412,7 +16411,7 @@ ReduceResult MaglevGraphBuilder::VisitSuspendGenerator() {
   const int slot_count = param_count + args.register_count();
   const int input_count = slot_count + GeneratorStore::kFixedInputCount;
   if (input_count > Node::kMaxInputs) {
-    should_abort_compilation_ = true;
+    AbortCompilation(graph_building_failed_reason());
     return reducer_.BuildAbort(AbortReason::kUnreachable);
   }
 
@@ -17110,7 +17109,7 @@ void MaglevGraphBuilder::InitializeScopeInfo() {
 
 bool MaglevGraphBuilder::Build() {
   DCHECK(!is_inline());
-  if (should_abort_compilation_) return false;
+  if (should_abort_compilation()) return false;
 
   compilation_unit_->InitializeSpecializationContextForTopLevel();
 
@@ -17132,6 +17131,7 @@ bool MaglevGraphBuilder::Build() {
               compilation_unit_->shared_function_info().language_mode()) &&
           !compilation_unit_->shared_function_info().native()) {
         if (reducer_.RecordType(v, NodeType::kJSReceiver).IsDoneWithAbort()) {
+          AbortCompilation(graph_building_failed_reason());
           return false;
         }
       }
@@ -17158,6 +17158,7 @@ bool MaglevGraphBuilder::Build() {
     if (AddNewNode<ReduceInterruptBudgetForEntry>({GetFeedbackCell()},
                                                   bytecode().length())
             .IsDoneWithAbort()) {
+      AbortCompilation(graph_building_failed_reason());
       return false;
     }
   }
@@ -17168,7 +17169,7 @@ bool MaglevGraphBuilder::Build() {
   in_prologue_ = false;
 
   BuildBody();
-  return !should_abort_compilation_;
+  return !should_abort_compilation();
 }
 
 void MaglevGraphBuilder::PrewalkBytecode() {
@@ -17367,7 +17368,7 @@ void MaglevGraphBuilder::OsrPrewalk() {
   }
 
   if (!is_reachable[entrypoint_]) {
-    should_abort_compilation_ = true;
+    AbortCompilation(BailoutReason::kOsrEntrypointUnreachable);
     return;
   }
   if (!previous_fallsthrough) {
@@ -17395,7 +17396,7 @@ void MaglevGraphBuilder::OsrPrewalk() {
 
 void MaglevGraphBuilder::BuildBody() {
   OsrPrewalk();
-  if (should_abort_compilation_) return;
+  if (should_abort_compilation()) return;
   int position = 0;
   while (!source_position_iterator_.done() &&
          source_position_iterator_.code_offset() < entrypoint_) {

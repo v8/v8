@@ -198,8 +198,9 @@ class V8_EXPORT_PRIVATE Pipeline {
 
     std::optional<maglev::Graph*> maglev_graph = frontend.Run();
     if (!maglev_graph.has_value()) {
-      data_->info()->AbortOptimization(
-          BailoutReason::kMaglevGraphBuildingFailed);
+      BailoutReason reason = frontend.bailout_reason();
+      DCHECK_NE(reason, BailoutReason::kNoReason);
+      data_->info()->AbortOptimization(reason);
       return false;
     }
 

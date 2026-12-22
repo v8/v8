@@ -221,7 +221,9 @@ class MaglevGraphBuilder {
 
   bool is_turbolev() const { return is_turbolev_; }
 
-  bool should_abort_compilation() const { return should_abort_compilation_; }
+  bool should_abort_compilation() const {
+    return compilation_unit_->info()->has_bailout_reason();
+  }
 
   bool is_tracing() const {
     return v8_flags.trace_maglev_graph_building &&
@@ -1891,7 +1893,7 @@ class MaglevGraphBuilder {
                        predecessor_count_[offset] + diff);
     uint32_t updated_pred_count = predecessor_count_[offset] + diff;
     if (updated_pred_count > NodeBase::kMaxInputs) {
-      should_abort_compilation_ = true;
+      AbortCompilation(graph_building_failed_reason());
       return;
     }
     predecessor_count_[offset] = updated_pred_count;
@@ -2008,7 +2010,14 @@ class MaglevGraphBuilder {
   InterpreterFrameState current_interpreter_frame_;
 
   bool is_turbolev_ = false;
-  bool should_abort_compilation_ = false;
+
+  void AbortCompilation(BailoutReason reason) {
+    compilation_unit_->info()->set_bailout_reason(reason);
+  }
+  BailoutReason graph_building_failed_reason() const {
+    return is_turbolev() ? BailoutReason::kTurbofanGraphBuildingFailed
+                         : BailoutReason::kMaglevGraphBuildingFailed;
+  }
 
   // Bytecode offset at which compilation should start.
   int entrypoint_;

@@ -161,9 +161,10 @@ CompilationJob::Status MaglevCompilationJob::ExecuteJobImpl(
   }
   EndPhaseKind();
   if (!success) {
+    bailout_reason_ = info()->bailout_reason();
+    DCHECK_NE(bailout_reason_, BailoutReason::kNoReason);
     pipeline_statistics_.reset();
     info()->ReleaseBrokerAndZone();
-    bailout_reason_ = BailoutReason::kMaglevGraphBuildingFailed;
     return CompilationJob::FAILED;
   }
   // TODO(v8:7700): Actual return codes.

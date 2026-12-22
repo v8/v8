@@ -430,7 +430,15 @@ auto TurbolevFrontendPipeline::Run(Args&&... args) {
   SYNCHRONIZATION_POINT(Phase::synchronization_point_name());
   // Covers phases that don't go through maglev::GraphProcessor.
   graph_->broker()->local_isolate_or_isolate()->heap()->Safepoint();
+  if (data_.info()->was_cancelled()) {
+    compilation_info_->set_bailout_reason(BailoutReason::kCancelled);
+    return PhaseResult::kAbort;
+  }
   PhaseResult result = phase.Run(graph_, std::forward<Args>(args)...);
+  if (data_.info()->was_cancelled()) {
+    compilation_info_->set_bailout_reason(BailoutReason::kCancelled);
+    return PhaseResult::kAbort;
+  }
   if (result == PhaseResult::kContinue) {
     if (V8_UNLIKELY(ShouldPrintMaglevGraph(Phase::phase))) {
       PrintMaglevGraph(Phase::phase);

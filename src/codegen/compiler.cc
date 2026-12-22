@@ -1218,12 +1218,8 @@ void MaybeMarkMaglevCompilationFailed(DirectHandle<JSFunction> function,
   // The bit lives on the SharedFunctionInfo, so an OSR-only bailout must not
   // disable Maglev for the regular entry point too.
   if (IsOSR(osr_offset)) return;
-  switch (reason) {
-    case BailoutReason::kMaglevGraphBuildingFailed:
-      function->shared()->set_maglev_compilation_failed(true);
-      break;
-    default:
-      break;
+  if (IsTerminalBailoutReasonForMaglev(reason)) {
+    function->shared()->set_maglev_compilation_failed(true);
   }
 }
 
@@ -1355,7 +1351,7 @@ MaybeHandle<Code> GetOrCompileOptimized(
     }
   }
 
-  if (shared->optimization_disabled(CodeKind::MAGLEV)) {
+  if (shared->optimization_disabled(code_kind)) {
     return {};
   }
 

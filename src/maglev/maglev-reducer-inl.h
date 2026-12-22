@@ -2400,8 +2400,8 @@ bool MaglevReducer<BaseT>::CanInlineCall(
     TRACE_CANNOT_INLINE("direct recursion");
     return false;
   }
-  SharedFunctionInfo::Inlineability inlineability =
-      shared.GetInlineability(CodeKind::MAGLEV, broker());
+  SharedFunctionInfo::Inlineability inlineability = shared.GetInlineability(
+      is_turbolev() ? CodeKind::TURBOFAN_JS : CodeKind::MAGLEV, broker());
   if (inlineability != SharedFunctionInfo::Inlineability::kIsInlineable) {
     TRACE_CANNOT_INLINE(inlineability);
     return false;

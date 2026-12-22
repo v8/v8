@@ -309,11 +309,14 @@ void TrySetOsrUrgency(Isolate* isolate, Tagged<JSFunction> function,
                       int osr_urgency) {
   Tagged<SharedFunctionInfo> shared = function->shared();
   if (V8_UNLIKELY(!v8_flags.use_osr)) return;
-  if (V8_UNLIKELY(shared->optimization_disabled(
-          (!v8_flags.maglev ||
-           (v8_flags.turbofan && function->ActiveTierIsMaglev(isolate)))
-              ? CodeKind::TURBOFAN_JS
-              : CodeKind::MAGLEV))) {
+  const bool can_osr_maglev = maglev::IsMaglevOsrEnabled() &&
+                              !function->ActiveTierIsMaglev(isolate) &&
+                              !shared->maglev_compilation_failed() &&
+                              !shared->optimization_disabled(CodeKind::MAGLEV);
+  const bool can_osr_turbofan =
+      v8_flags.turbofan &&
+      !shared->optimization_disabled(CodeKind::TURBOFAN_JS);
+  if (V8_UNLIKELY(!can_osr_maglev && !can_osr_turbofan)) {
     return;
   }
 
@@ -381,9 +384,10 @@ void TieringManager::MaybeOptimizeFrame(Tagged<JSFunction> function,
     return;
   }
 
-  if (V8_UNLIKELY(function->shared()->optimization_disabled(
-          current_code_kind == CodeKind::MAGLEV ? CodeKind::TURBOFAN_JS
-                                                : CodeKind::MAGLEV))) {
+  if (V8_UNLIKELY(
+          current_code_kind == CodeKind::MAGLEV
+              ? function->shared()->optimization_disabled(CodeKind::TURBOFAN_JS)
+              : function->shared()->all_optimization_disabled())) {
     return;
   }
 

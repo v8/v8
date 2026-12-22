@@ -24,6 +24,10 @@ class TurbolevFrontendPipeline {
     return compilation_info_->graph_labeller();
   }
 
+  BailoutReason bailout_reason() const {
+    return compilation_info_->bailout_reason();
+  }
+
  private:
   PipelineData& data_;
   std::unique_ptr<maglev::MaglevCompilationInfo> compilation_info_;

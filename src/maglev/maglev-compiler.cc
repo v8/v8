@@ -314,6 +314,8 @@ bool MaglevCompiler::Compile(LocalIsolate* local_isolate,
   // same in Turboshaft as well.
   if (graph->tagged_stack_slots() + graph->untagged_stack_slots() >
       kMaxStackSlots) {
+    compilation_info->set_bailout_reason(
+        BailoutReason::kMaglevCodeGenerationFailed);
     return false;
   }
 
@@ -330,6 +332,8 @@ bool MaglevCompiler::Compile(LocalIsolate* local_isolate,
       compilation_info->broker()->DetachCanonicalHandles(compilation_info);
     }
     if (!success) {
+      compilation_info->set_bailout_reason(
+          BailoutReason::kMaglevCodeGenerationFailed);
       return false;
     }
 
