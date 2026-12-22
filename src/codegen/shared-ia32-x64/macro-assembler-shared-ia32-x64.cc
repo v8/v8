@@ -906,8 +906,10 @@ void SharedMacroAssemblerBase::I32x4ExtMul(XMMRegister dst, XMMRegister src1,
   } else {
     DCHECK_EQ(dst, src1);
     movaps(scratch, src1);
-    pmullw(dst, src2);
+    // Compute the high product first so dst == src1 == src2 works without
+    // clobbering src2 before reading it.
     is_signed ? pmulhw(scratch, src2) : pmulhuw(scratch, src2);
+    pmullw(dst, src2);
     low ? punpcklwd(dst, scratch) : punpckhwd(dst, scratch);
   }
 }

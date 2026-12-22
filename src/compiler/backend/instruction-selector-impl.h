@@ -85,6 +85,10 @@ class OperandGenerator : public turboshaft::OperationMatcher {
                                      GetVReg(node)));
   }
 
+  // Other USED_AT_START inputs sharing this input's virtual register may be
+  // redirected to the output register (so dst == in[input_index] == in[j]).
+  // Use UseUniqueRegister or UseRegisterAtEnd for inputs read after writing
+  // the output.
   InstructionOperand DefineSameAsInput(turboshaft::OpIndex node,
                                        int input_index) {
     return Define(node, UnallocatedOperand(GetVReg(node), input_index));

@@ -2728,7 +2728,10 @@ void MacroAssembler::MulS32(Register dst, const Operand& src1) {
 
 void MacroAssembler::MulHighS32(Register dst, Register src1,
                                 const MemOperand& src2) {
+  Register result = dst;
+  if (src2.rx() == dst || src2.rb() == dst) dst = r0;
   Generate_MulHigh32(msgf);
+  if (result != dst) llgfr(result, dst);
 }
 
 void MacroAssembler::MulHighS32(Register dst, Register src1, Register src2) {

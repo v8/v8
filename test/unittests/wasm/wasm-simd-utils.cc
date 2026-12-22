@@ -170,6 +170,8 @@ void RunI8x16BinOpTest(TestExecutionTier execution_tier, WasmOpcode opcode,
       }
     }
   }
+  RunSameInputIntBinOpTest<T>(execution_tier, opcode, kExprI8x16Splat,
+                              expected_op);
 }
 
 // Explicit instantiations of uses.
@@ -282,6 +284,8 @@ void RunI16x8BinOpTest(TestExecutionTier execution_tier, WasmOpcode opcode,
       }
     }
   }
+  RunSameInputIntBinOpTest<T>(execution_tier, opcode, kExprI16x8Splat,
+                              expected_op);
 }
 
 // Explicit instantiations of uses.
@@ -392,6 +396,8 @@ void RunI32x4BinOpTest(TestExecutionTier execution_tier, WasmOpcode opcode,
       }
     }
   }
+  RunSameInputIntBinOpTest<int32_t>(execution_tier, opcode, kExprI32x4Splat,
+                                    expected_op);
 }
 
 void RunI32x4ShiftOpTest(TestExecutionTier execution_tier, WasmOpcode opcode,
@@ -475,6 +481,8 @@ void RunI64x2BinOpTest(TestExecutionTier execution_tier, WasmOpcode opcode,
       }
     }
   }
+  RunSameInputIntBinOpTest<int64_t>(execution_tier, opcode, kExprI64x2Splat,
+                                    expected_op);
 }
 
 void RunI64x2ShiftOpTest(TestExecutionTier execution_tier, WasmOpcode opcode,
@@ -757,6 +765,35 @@ std::enable_if_t<std::is_floating_point_v<T>, bool> ShouldSkipTestingConstants(
   return WasmOpcodes::IsRelaxedSimdOpcode(opcode) &&
          (has_nan || zeroes_of_opposite_signs);
 }
+
+template <typename T, typename Bits, typename OpType, typename CheckFn>
+void RunSameInputFloatBinOpTest(TestExecutionTier execution_tier,
+                                WasmOpcode opcode, WasmOpcode splat,
+                                OpType expected_op, CheckFn check_result,
+                                base::Vector<const Bits> nan_bits) {
+  WasmRunner<int32_t, T> r(execution_tier);
+  const WasmGlobal* g = r.builder().AddGlobal(kWasmS128);
+  uint8_t temp = r.AllocateLocal(kWasmS128);
+  r.Build({WASM_LOCAL_SET(temp, WASM_SIMD_UNOP(splat, WASM_LOCAL_GET(0))),
+           WASM_GLOBAL_SET(0, WASM_SIMD_BINOP(opcode, WASM_LOCAL_GET(temp),
+                                              WASM_LOCAL_GET(temp))),
+           WASM_ONE});
+  constexpr int lanes = kSimd128Size / sizeof(T);
+  auto check = [&](T x) {
+    if (!PlatformCanRepresent(x)) return;
+    if (ShouldSkipTestingConstants(opcode, x, x)) return;
+    T expected = expected_op(x, x);
+    if (!PlatformCanRepresent(expected)) return;
+    r.Call(x);
+    Simd128 actual = r.builder().ReadGlobal(*g).to_s128();
+    for (int i = 0; i < lanes; i++) {
+      check_result(x, x, expected,
+                   LANE(reinterpret_cast<const T*>(actual.bytes()), i), true);
+    }
+  };
+  for (T x : compiler::ValueHelper::GetVector<T>()) check(x);
+  for (Bits bits : nan_bits) check(base::bit_cast<T>(bits));
+}
 }  // namespace
 
 void RunF32x4BinOpTest(TestExecutionTier execution_tier, WasmOpcode opcode,
@@ -807,6 +844,9 @@ void RunF32x4BinOpTest(TestExecutionTier execution_tier, WasmOpcode opcode,
       }
     }
   }
+  RunSameInputFloatBinOpTest<float>(execution_tier, opcode, kExprF32x4Splat,
+                                    expected_op, CheckFloatResult,
+                                    base::ArrayVector(nan_test_array));
 }
 
 void RunF32x4CompareOpTest(TestExecutionTier execution_tier, WasmOpcode opcode,
@@ -978,6 +1018,9 @@ void RunF64x2BinOpTest(TestExecutionTier execution_tier, WasmOpcode opcode,
       }
     }
   }
+  RunSameInputFloatBinOpTest<double>(execution_tier, opcode, kExprF64x2Splat,
+                                     expected_op, CheckDoubleResult,
+                                     base::ArrayVector(double_nan_test_array));
 }
 
 void RunF64x2CompareOpTest(TestExecutionTier execution_tier, WasmOpcode opcode,

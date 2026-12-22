@@ -3480,13 +3480,15 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
     case kSSES8x16TransposeLow: {
       XMMRegister dst = i.OutputSimd128Register();
       DCHECK_EQ(dst, i.InputSimd128Register(0));
-      __ psllw(dst, 8);
       if (instr->InputCount() == 1) {
+        __ psllw(dst, 8);
         __ movups(kScratchDoubleReg, dst);
       } else {
         DCHECK_EQ(2, instr->InputCount());
+        // Read input 1 before shifting dst, since they may alias.
         __ movups(kScratchDoubleReg, i.InputOperand(1));
         __ psllw(kScratchDoubleReg, 8);
+        __ psllw(dst, 8);
       }
       __ psrlw(dst, 8);
       __ orps(dst, kScratchDoubleReg);
@@ -3510,13 +3512,15 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
     case kSSES8x16TransposeHigh: {
       XMMRegister dst = i.OutputSimd128Register();
       DCHECK_EQ(dst, i.InputSimd128Register(0));
-      __ psrlw(dst, 8);
       if (instr->InputCount() == 1) {
+        __ psrlw(dst, 8);
         __ movups(kScratchDoubleReg, dst);
       } else {
         DCHECK_EQ(2, instr->InputCount());
+        // Read input 1 before shifting dst, since they may alias.
         __ movups(kScratchDoubleReg, i.InputOperand(1));
         __ psrlw(kScratchDoubleReg, 8);
+        __ psrlw(dst, 8);
       }
       __ psllw(kScratchDoubleReg, 8);
       __ orps(dst, kScratchDoubleReg);

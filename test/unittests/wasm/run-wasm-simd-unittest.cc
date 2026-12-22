@@ -1882,6 +1882,8 @@ void RunExtMulTest(TestExecutionTier execution_tier, WasmOpcode opcode,
       }
     }
   }
+
+  RunSameInputIntBinOpTest<S, T>(execution_tier, opcode, splat, expected_op);
 }
 }  // namespace
 

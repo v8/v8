@@ -7550,13 +7550,15 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
     case kX64S8x16TransposeLow: {
       XMMRegister dst = i.OutputSimd128Register();
       DCHECK_EQ(dst, i.InputSimd128Register(0));
-      __ Psllw(dst, uint8_t{8});
       if (instr->InputCount() == 1) {
+        __ Psllw(dst, uint8_t{8});
         __ Movdqa(kScratchDoubleReg, dst);
       } else {
         DCHECK_EQ(2, instr->InputCount());
+        // Read input 1 before shifting dst, since they may alias.
         ASSEMBLE_SIMD_INSTR(Movdqu, kScratchDoubleReg, 1);
         __ Psllw(kScratchDoubleReg, uint8_t{8});
+        __ Psllw(dst, uint8_t{8});
       }
       __ Psrlw(dst, uint8_t{8});
       __ Por(dst, kScratchDoubleReg);
@@ -7565,13 +7567,15 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
     case kX64S8x16TransposeHigh: {
       XMMRegister dst = i.OutputSimd128Register();
       DCHECK_EQ(dst, i.InputSimd128Register(0));
-      __ Psrlw(dst, uint8_t{8});
       if (instr->InputCount() == 1) {
+        __ Psrlw(dst, uint8_t{8});
         __ Movdqa(kScratchDoubleReg, dst);
       } else {
         DCHECK_EQ(2, instr->InputCount());
+        // Read input 1 before shifting dst, since they may alias.
         ASSEMBLE_SIMD_INSTR(Movdqu, kScratchDoubleReg, 1);
         __ Psrlw(kScratchDoubleReg, uint8_t{8});
+        __ Psrlw(dst, uint8_t{8});
       }
       __ Psllw(kScratchDoubleReg, uint8_t{8});
       __ Por(dst, kScratchDoubleReg);

@@ -1654,6 +1654,53 @@ void ConstraintBuilder::MeetConstraintsBefore(int instr_index) {
     DCHECK_IMPLIES(code()->IsReference(input_vreg) &&
                        !code()->IsReference(second_output->virtual_register()),
                    !second->IsCall());
+    // The END gap move copies {input_vreg} into {second_output}. Because
+    // USED_AT_START inputs may share a register with the output (see
+    // UnallocatedOperand::Lifetime), other USED_AT_START uses of {input_vreg}
+    // can read {second_output} instead, letting {input_vreg} die before
+    // {second} and share the register (e.g. `add r, r`). Restrict to
+    // single-output instructions (multi-output emitters such as arm64 Cpy/Set
+    // are not audited for aliasing) and register-policy tied inputs so flexible
+    // duplicate uses cannot both spill to stack slots.
+    if (second->OutputCount() != 1 || !cur_input->HasRegisterPolicy()) {
+      continue;
+    }
+    // Skip FrameState inputs on kFlags_deoptimize ops (always immediates or
+    // USED_AT_END) so unary deopting SameAsInput ops bail out early.
+    size_t input_count =
+        second->flags_mode() == kFlags_deoptimize
+            ? static_cast<size_t>(
+                  DeoptFrameStateOffsetField::decode(second->opcode()))
+            : second->InputCount();
+    DCHECK_LE(input_count, second->InputCount());
+    if (input_count <= 1) continue;
+    int out_vreg = second_output->virtual_register();
+    MachineRepresentation in_rep = data()->RepresentationFor(input_vreg);
+    MachineRepresentation out_rep = data()->RepresentationFor(out_vreg);
+    // Require either fully equal representations or widening integer
+    // conversions (for example, folded 32-bit overflow checks and
+    // zero-extensions). This avoids GC-reference issues, FP/SIMD mismatches,
+    // or truncated upper bits.
+    // TODO(595344996, dlehmann): Potentially extend to other representations
+    // if workloads benefit. Be careful with narrowing conversions and
+    // tagged/untagged mismatches.
+    if (!(in_rep == out_rep ||
+          (IsIntegral(in_rep) && IsIntegral(out_rep) &&
+           ElementSizeInBytes(in_rep) < ElementSizeInBytes(out_rep)))) {
+      continue;
+    }
+    DCHECK(!second->IsCall());  // Calls define fixed outputs, not SameAsInput.
+    for (size_t j = 0; j < input_count; j++) {
+      InstructionOperand* input = second->InputAt(j);
+      if (!input->IsUnallocated()) continue;  // Immediate or fixed input.
+      UnallocatedOperand* use = UnallocatedOperand::cast(input);
+      // Skip slot-policy uses: {out_vreg}'s spill slot is only initialized
+      // after {second} (at instr_index + 1), not by the END gap move.
+      if (use->virtual_register() == input_vreg && use->IsUsedAtStart() &&
+          !use->HasSlotPolicy()) {
+        *use = UnallocatedOperand(*use, out_vreg);
+      }
+    }
   }
 }
 

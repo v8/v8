@@ -14,10 +14,12 @@
 #include <map>
 #include <type_traits>
 
+#include "src/base/logging.h"
 #include "src/base/macros.h"
 #include "src/common/globals.h"
 #include "src/wasm/compilation-environment.h"
 #include "src/wasm/wasm-opcodes.h"
+#include "test/common/value-helper.h"
 #include "test/common/wasm/wasm-macro-gen.h"
 #include "test/unittests/wasm/wasm-runner.h"
 #ifdef V8_ENABLE_WASM_SIMD256_REVEC
@@ -133,6 +135,30 @@ using DoubleUnOp = double (*)(double);
 using DoubleBinOp = double (*)(double, double);
 using DoubleCompareOp = int64_t (*)(double, double);
 using ConvertToIntOp = int32_t (*)(double, bool);
+
+// Exercises op(x, x) with a single SSA input so SameAsInput outputs alias the
+// second USED_AT_START operand in the register allocator.
+template <typename S, typename T = S, typename OpType>
+void RunSameInputIntBinOpTest(TestExecutionTier execution_tier,
+                              WasmOpcode opcode, WasmOpcode splat,
+                              OpType expected_op) {
+  WasmRunner<int32_t, S> r(execution_tier);
+  const WasmGlobal* g = r.builder().AddGlobal(kWasmS128);
+  uint8_t temp = r.AllocateLocal(kWasmS128);
+  r.Build({WASM_LOCAL_SET(temp, WASM_SIMD_UNOP(splat, WASM_LOCAL_GET(0))),
+           WASM_GLOBAL_SET(0, WASM_SIMD_BINOP(opcode, WASM_LOCAL_GET(temp),
+                                              WASM_LOCAL_GET(temp))),
+           WASM_ONE});
+  constexpr int lanes = kSimd128Size / sizeof(T);
+  for (S x : compiler::ValueHelper::GetVector<S>()) {
+    r.Call(x);
+    T expected = expected_op(x, x);
+    Simd128 actual = r.builder().ReadGlobal(*g).to_s128();
+    for (int i = 0; i < lanes; i++) {
+      CHECK_EQ(expected, LANE(reinterpret_cast<const T*>(actual.bytes()), i));
+    }
+  }
+}
 
 void RunI8x16UnOpTest(TestExecutionTier execution_tier, WasmOpcode opcode,
                       Int8UnOp expected_op);

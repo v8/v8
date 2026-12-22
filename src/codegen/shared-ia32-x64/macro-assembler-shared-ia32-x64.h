@@ -144,9 +144,9 @@ class V8_EXPORT_PRIVATE SharedMacroAssemblerBase : public MacroAssemblerBase {
       CpuFeatureScope avx_scope(this, AVX);
       vpshufb(dst, src, mask);
     } else {
-      // Make sure these are different so that we won't overwrite mask.
-      DCHECK_NE(mask, dst);
       if (dst != src) {
+        // Make sure these are different so that we won't overwrite mask.
+        DCHECK_NE(mask, dst);
         movaps(dst, src);
       }
       CpuFeatureScope sse_scope(this, SSSE3);

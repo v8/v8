@@ -1679,7 +1679,7 @@ void InstructionSelector::VisitInt32Div(OpIndex node) {
 
   auto [left, right] = Inputs<WordBinopOp>(node);
   Emit(kLoong64Div_w, g.DefineSameAsFirst(node), g.UseRegister(left),
-       g.UseRegister(right));
+       g.UseUniqueRegister(right));
 }
 
 void InstructionSelector::VisitUint32Div(OpIndex node) {
@@ -1687,7 +1687,7 @@ void InstructionSelector::VisitUint32Div(OpIndex node) {
 
   auto [left, right] = Inputs<WordBinopOp>(node);
   Emit(kLoong64Div_wu, g.DefineSameAsFirst(node), g.UseRegister(left),
-       g.UseRegister(right));
+       g.UseUniqueRegister(right));
 }
 
 void InstructionSelector::VisitInt32Mod(OpIndex node) {
@@ -1707,7 +1707,7 @@ void InstructionSelector::VisitInt64Div(OpIndex node) {
 
   auto [left, right] = Inputs<WordBinopOp>(node);
   Emit(kLoong64Div_d, g.DefineSameAsFirst(node), g.UseRegister(left),
-       g.UseRegister(right));
+       g.UseUniqueRegister(right));
 }
 
 void InstructionSelector::VisitUint64Div(OpIndex node) {
@@ -1715,7 +1715,7 @@ void InstructionSelector::VisitUint64Div(OpIndex node) {
 
   auto [left, right] = Inputs<WordBinopOp>(node);
   Emit(kLoong64Div_du, g.DefineSameAsFirst(node), g.UseRegister(left),
-       g.UseRegister(right));
+       g.UseUniqueRegister(right));
 }
 
 void InstructionSelector::VisitInt64Mod(OpIndex node) {

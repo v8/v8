@@ -157,7 +157,8 @@ class V8_EXPORT_PRIVATE InstructionOperand {
 
 using InstructionOperandVector = ZoneVector<InstructionOperand>;
 
-std::ostream& operator<<(std::ostream&, const InstructionOperand&);
+V8_EXPORT_PRIVATE std::ostream& operator<<(std::ostream&,
+                                           const InstructionOperand&);
 
 #define INSTRUCTION_OPERAND_CASTS(OperandType, OperandKind)      \
                                                                  \
