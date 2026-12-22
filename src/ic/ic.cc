@@ -4480,15 +4480,10 @@ RUNTIME_FUNCTION(Runtime_StoreCallbackProperty) {
 
 namespace {
 
-enum class ObjectAssignCloneResult {
-  kCanClone,
-  kCannotClone,
-  kException,
-};
-
-V8_WARN_UNUSED_RESULT ObjectAssignCloneResult CanCloneObjectForObjectAssign(
-    DirectHandle<JSReceiver> source, DirectHandle<Map> source_map,
-    DirectHandle<JSReceiver> target, Isolate* isolate) {
+bool CanCloneObjectForObjectAssign(DirectHandle<Map> source_map,
+                                   DirectHandle<JSReceiver> target,
+                                   DirectHandle<Map> target_map,
+                                   Isolate* isolate) {
   FastCloneObjectMode clone_mode =
       GetCloneModeForMap(source_map, false, isolate);
   switch (clone_mode) {
@@ -4496,32 +4491,42 @@ V8_WARN_UNUSED_RESULT ObjectAssignCloneResult CanCloneObjectForObjectAssign(
     case FastCloneObjectMode::kDifferentMap:
       break;
     case FastCloneObjectMode::kNotSupported:
-      return ObjectAssignCloneResult::kCannotClone;
+      return false;
     case FastCloneObjectMode::kEmptyObject:
     case FastCloneObjectMode::kMaybeSupported:
       // Cannot happen since we should only be called with JSObjects.
       UNREACHABLE();
   }
 
+  // Ensure Object.prototype cannot intercept element stores via setters or
+  // read-only elements. Elements are not encoded in source_map, so this must
+  // hold regardless of whether the current source instance has elements. Any
+  // subsequent transition of Object.prototype into a frozen or slow-elements
+  // state invalidates kObjectAssignValidityCell via InvalidatePrototypeChains.
+  DCHECK_EQ(*target_map, isolate->object_function()->initial_map());
+  if (!Protectors::IsNoElementsIntact(isolate) &&
+      target_map->ShouldCheckForReadOnlyElementsInPrototypeChain(isolate)) {
+    return false;
+  }
+
   // We need to be sure that there are no setters or other nastiness installed
-  // on the Object.prototype which clash with the properties we intende to copy.
-  DirectHandle<FixedArray> keys;
-  ASSIGN_RETURN_ON_EXCEPTION_VALUE(
-      isolate, keys,
-      KeyAccumulator::GetKeys(isolate, source, KeyCollectionMode::kOwnOnly,
-                              ONLY_ENUMERABLE, GetKeysConversion::kKeepNumbers),
-      ObjectAssignCloneResult::kException);
-  const uint32_t keys_len = keys->length().value();
-  for (uint32_t i = 0; i < keys_len; ++i) {
-    Handle<Object> next_key(keys->get(i), isolate);
-    PropertyKey key(isolate, next_key);
+  // on Object.prototype which clash with the named properties we intend to
+  // copy. GetCloneModeForMap already verified that source_map only has simple
+  // enumerable data descriptors (and no private names).
+  DirectHandle<DescriptorArray> descriptors(source_map->instance_descriptors(),
+                                            isolate);
+  for (InternalIndex i : source_map->IterateOwnDescriptors()) {
+    DCHECK(!descriptors->GetKey(i)->IsAnyPrivateName());
+    DCHECK(descriptors->GetDetails(i).IsEnumerable());
+    DCHECK_EQ(descriptors->GetDetails(i).kind(), PropertyKind::kData);
+    PropertyKey key(isolate, direct_handle(descriptors->GetKey(i), isolate));
     LookupIterator it(isolate, target, key);
     switch (it.state()) {
       case LookupIterator::NOT_FOUND:
         continue;
       case LookupIterator::DATA:
         if (it.property_attributes() & PropertyAttributes::READ_ONLY) {
-          return ObjectAssignCloneResult::kCannotClone;
+          return false;
         }
         continue;
 
@@ -4533,13 +4538,13 @@ V8_WARN_UNUSED_RESULT ObjectAssignCloneResult CanCloneObjectForObjectAssign(
       case LookupIterator::WASM_OBJECT:
       case LookupIterator::TYPED_ARRAY_INDEX_NOT_FOUND:
       case LookupIterator::ACCESSOR:
-        return ObjectAssignCloneResult::kCannotClone;
+        return false;
       case LookupIterator::STRING_LOOKUP_START_OBJECT:
         UNREACHABLE();
     }
     UNREACHABLE();
   }
-  return ObjectAssignCloneResult::kCanClone;
+  return true;
 }
 
 }  // namespace
@@ -4601,14 +4606,9 @@ RUNTIME_FUNCTION(Runtime_ObjectAssignTryFastcase) {
     return roots.undefined_value();
   }
 
-  switch (CanCloneObjectForObjectAssign(source, source_map, target, isolate)) {
-    case ObjectAssignCloneResult::kException:
-      return roots.exception();
-    case ObjectAssignCloneResult::kCannotClone:
-      UpdateCacheNotClonable();
-      return roots.undefined_value();
-    case ObjectAssignCloneResult::kCanClone:
-      break;
+  if (!CanCloneObjectForObjectAssign(source_map, target, target_map, isolate)) {
+    UpdateCacheNotClonable();
+    return roots.undefined_value();
   }
 
   CHECK(target->map()->OnlyHasSimpleProperties());
