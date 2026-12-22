@@ -4510,55 +4510,68 @@ class LiftoffCompiler {
                         trap.frozen());
     }
 
+    // If the end offset is larger than the smallest memory, dynamically check
+    // the end offset against the actual memory size, which is not known at
+    // compile time. Otherwise, only one check is required (see below) and we
+    // can subtract the constant directly from {mem_size}.
+    const bool check_end_offset = end_offset > memory->min_memory_size;
+
     // Note that allocating the registers here before creating the trap label is
     // needed to prevent the tagged bits for the ool safe point to be
     // invalidated!
-    LiftoffRegister end_offset_reg =
-        pinned.set(__ GetUnusedRegister(kGpReg, pinned));
-    LiftoffRegister mem_size = pinned.set(__ GetUnusedRegister(kGpReg, pinned));
+    Register mem_size = pinned.set(__ GetUnusedRegister(kGpReg, pinned)).gp();
+    Register end_offset_reg =
+        check_end_offset ? pinned.set(__ GetUnusedRegister(kGpReg, pinned)).gp()
+                         : no_reg;
 
     // TODO(13957): Clamp the loaded memory size to a safe value.
     if (memory->index == 0) {
-      LOAD_INSTANCE_FIELD(mem_size.gp(), Memory0SizeOrAddress,
-                          kSystemPointerSize, pinned);
+      LOAD_INSTANCE_FIELD(mem_size, Memory0SizeOrAddress, kSystemPointerSize,
+                          pinned);
     } else {
-      LOAD_PROTECTED_PTR_INSTANCE_FIELD(mem_size.gp(), MemoryBasesAndSizes,
-                                        pinned);
+      LOAD_PROTECTED_PTR_INSTANCE_FIELD(mem_size, MemoryBasesAndSizes, pinned);
       int buffer_offset = OFFSET_OF_DATA_START(ByteArray) - kHeapObjectTag +
                           kSystemPointerSize * (memory->index * 2 + 1);
-      __ LoadFullPointer(mem_size.gp(), mem_size.gp(), buffer_offset);
+      __ LoadFullPointer(mem_size, mem_size, buffer_offset);
     }
     if (memory->is_shared) {
       // mem_size holds the address of the atomic byte_length_; dereference it.
-      __ LoadFullPointer(mem_size.gp(), mem_size.gp(), 0);
+      __ LoadFullPointer(mem_size, mem_size, 0);
     }
 
     // {for_debugging_} needs spill slots in out of line code.
     OolTrapLabel trap =
         AddOutOfLineTrap(decoder, Builtin::kThrowWasmTrapMemOutOfBounds);
 
-    __ LoadConstant(end_offset_reg, WasmValue::ForUintPtr(end_offset));
-
-    // If the end offset is larger than the smallest memory, dynamically check
-    // the end offset against the actual memory size, which is not known at
-    // compile time. Otherwise, only one check is required (see below).
-    if (end_offset > memory->min_memory_size) {
+    // Compute the effective size into {mem_size} (guaranteed >= 0 because
+    // either {end_offset <= memory->min_memory_size} or we check dynamically
+    // below).
+    if (check_end_offset) {
+      __ LoadConstant(LiftoffRegister{end_offset_reg},
+                      WasmValue::ForUintPtr(end_offset));
       __ emit_cond_jump(kUnsignedGreaterThanEqual, trap.label(), kIntPtrKind,
-                        end_offset_reg.gp(), mem_size.gp(), trap.frozen());
+                        end_offset_reg, mem_size, trap.frozen());
+      __ emit_ptrsize_sub(mem_size, mem_size, end_offset_reg);
+    } else if (end_offset != 0) {
+      DCHECK_LE(end_offset,
+                static_cast<uintptr_t>(std::numeric_limits<intptr_t>::max()));
+      if constexpr (kSystemPointerSize == 4) {
+        // Use emit_i32_subi on 32-bit targets so ARM32 can
+        // materialize 9..16-bit non-shifter offsets with movw + sub instead of
+        // movw + movt + add.
+        __ emit_i32_subi(mem_size, mem_size, static_cast<int32_t>(end_offset));
+      } else {
+        __ emit_ptrsize_addi(mem_size, mem_size,
+                             -static_cast<intptr_t>(end_offset));
+      }
     }
-
-    // Just reuse the end_offset register for computing the effective size
-    // (which is >= 0 because of the check above).
-    LiftoffRegister effective_size_reg = end_offset_reg;
-    __ emit_ptrsize_sub(effective_size_reg.gp(), mem_size.gp(),
-                        end_offset_reg.gp());
 
     if (memory->is_memory64()) {
       __ emit_cond_jump(kUnsignedGreaterThanEqual, trap.label(), kIntPtrKind,
-                        index_ptrsize, effective_size_reg.gp(), trap.frozen());
+                        index_ptrsize, mem_size, trap.frozen());
     } else {
-      __ emit_u32_index_bounds_check(index_ptrsize, effective_size_reg.gp(),
-                                     trap.label(), trap.frozen());
+      __ emit_u32_index_bounds_check(index_ptrsize, mem_size, trap.label(),
+                                     trap.frozen());
     }
     return index_ptrsize;
   }
