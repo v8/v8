@@ -1806,12 +1806,10 @@ void InstructionSelector::VisitWord64Or(OpIndex node) {
 
 void InstructionSelector::VisitWord32Xor(OpIndex node) {
   X64OperandGenerator g(this);
-  if (std::optional<uint64_t> constant = TryGetRightWordConstant(this, node)) {
-    if (*constant == static_cast<uint64_t>(-1)) {
-      Emit(kX64Not32, g.DefineSameAsFirst(node),
-           g.UseRegister(Get(node).input(0)));
-      return;
-    }
+  const WordBinopOp& binop = Cast<WordBinopOp>(node);
+  if (MatchIntegralWord32Constant(binop.right(), 0xFFFFFFFFu)) {
+    Emit(kX64Not32, g.DefineSameAsFirst(node), g.UseRegister(binop.left()));
+    return;
   }
   VisitBinop(this, node, kX64Xor32);
 }

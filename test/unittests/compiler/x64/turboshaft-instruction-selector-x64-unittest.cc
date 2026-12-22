@@ -2020,6 +2020,21 @@ TEST_F(TurboshaftInstructionSelectorTest,
   }
 }
 
+TEST_F(TurboshaftInstructionSelectorTest, Word32BitwiseXorWithMinusOne) {
+  StreamBuilder m(this, MachineType::Int32(), MachineType::Int32());
+  OpIndex const p0 = m.Parameter(0);
+  OpIndex const n = m.Word32BitwiseXor(p0, m.Int32Constant(-1));
+  m.Return(n);
+  Stream s = m.Build();
+  ASSERT_EQ(1U, s.size());
+  EXPECT_EQ(kX64Not32, s[0]->arch_opcode());
+  ASSERT_EQ(1U, s[0]->InputCount());
+  EXPECT_EQ(s.ToVreg(p0), s.ToVreg(s[0]->InputAt(0)));
+  ASSERT_EQ(1U, s[0]->OutputCount());
+  EXPECT_TRUE(s.IsSameAsFirst(s[0]->Output()));
+  EXPECT_EQ(s.ToVreg(n), s.ToVreg(s[0]->Output()));
+}
+
 TEST_F(TurboshaftInstructionSelectorTest, Word32BitwiseAndWith0xFF) {
   {
     StreamBuilder m(this, MachineType::Int32(), MachineType::Int32());
