@@ -9373,7 +9373,10 @@ void CodeGenerator::AssembleMove(InstructionOperand* source,
         } else if (rep == MachineRepresentation::kSimd256) {
           CpuFeatureScope avx_scope(masm(), AVX);
           __ vmovups(dst, g.ToSimd256Register(source));
+        } else if (rep == MachineRepresentation::kFloat32) {
+          __ Movss(dst, src);
         } else {
+          DCHECK_EQ(MachineRepresentation::kFloat64, rep);
           __ Movsd(dst, src);
         }
       }
@@ -9402,7 +9405,10 @@ void CodeGenerator::AssembleMove(InstructionOperand* source,
           } else {
             __ vmovups(g.ToSimd256Register(destination), src);
           }
+        } else if (rep == MachineRepresentation::kFloat32) {
+          __ Movss(dst, src);
         } else {
+          DCHECK_EQ(MachineRepresentation::kFloat64, rep);
           __ Movsd(dst, src);
         }
       }
@@ -9437,7 +9443,11 @@ void CodeGenerator::AssembleMove(InstructionOperand* source,
           CpuFeatureScope avx_scope(masm(), AVX);
           __ vmovups(kScratchSimd256Reg, src);
           __ vmovups(dst, kScratchSimd256Reg);
+        } else if (rep == MachineRepresentation::kFloat32) {
+          __ Movss(kScratchDoubleReg, src);
+          __ Movss(dst, kScratchDoubleReg);
         } else {
+          DCHECK_EQ(MachineRepresentation::kFloat64, rep);
           __ Movsd(kScratchDoubleReg, src);
           __ Movsd(dst, kScratchDoubleReg);
         }
@@ -9550,11 +9560,17 @@ void CodeGenerator::AssembleSwap(InstructionOperand* source,
           __ vmovups(kScratchSimd256Reg, src);
           __ vmovups(src, dst);
           __ vmovups(dst, kScratchSimd256Reg);
-        } else {
+        } else if (rep == MachineRepresentation::kFloat32) {
           XMMRegister src = g.ToDoubleRegister(source);
-          __ Movsd(kScratchDoubleReg, src);
-          __ Movsd(src, dst);
-          __ Movsd(dst, kScratchDoubleReg);
+          __ Movss(kScratchDoubleReg, dst);
+          __ Movss(dst, src);
+          __ Movaps(src, kScratchDoubleReg);
+        } else {
+          DCHECK_EQ(MachineRepresentation::kFloat64, rep);
+          XMMRegister src = g.ToDoubleRegister(source);
+          __ Movsd(kScratchDoubleReg, dst);
+          __ Movsd(dst, src);
+          __ Movapd(src, kScratchDoubleReg);
         }
       }
       return;
