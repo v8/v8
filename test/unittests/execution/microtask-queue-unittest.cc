@@ -13,14 +13,20 @@
 #include "include/v8-data.h"
 #include "include/v8-external.h"
 #include "include/v8-function.h"
+#include "include/v8-profiler.h"
+#include "include/v8-template.h"
+#include "src/base/platform/time.h"
 #include "src/debug/debug-interface.h"
 #include "src/heap/factory.h"
+#include "src/libsampler/sampler.h"
 #include "src/objects/foreign.h"
 #include "src/objects/js-array-inl.h"
 #include "src/objects/js-objects-inl.h"
 #include "src/objects/objects-inl.h"
 #include "src/objects/promise-inl.h"
 #include "src/objects/visitors.h"
+#include "src/profiler/cpu-profiler.h"
+#include "src/sandbox/hardware-support.h"
 #include "test/common/flag-utils.h"
 #include "test/unittests/heap/heap-utils.h"
 #include "test/unittests/test-utils.h"
@@ -750,6 +756,317 @@ TEST_P(MicrotaskQueueTest, MicrotasksScope) {
   EXPECT_TRUE(ran);
 }
 
+#if !defined(THREAD_SANITIZER)
+namespace {
+
+void NoopMicrotaskCallback(void*) {}
+void NoopMicrotaskCallbackWithData(v8::Local<v8::Data>) {}
+
+bool ProfileNodeTreeContains(const v8::CpuProfileNode* node, const char* name) {
+  if (strcmp(node->GetFunctionNameStr(), name) == 0) return true;
+  int count = node->GetChildrenCount();
+  for (int i = 0; i < count; ++i) {
+    if (ProfileNodeTreeContains(node->GetChild(i), name)) return true;
+  }
+  return false;
+}
+
+}  // namespace
+#endif  // !defined(THREAD_SANITIZER)
+
+TEST_P(MicrotaskQueueTest, CallbackTaskDoesNotInheritPriorMicrotaskContext) {
+  v8::Local<v8::Context> other_context = v8::Context::New(v8_isolate());
+  DirectHandle<NativeContext> other_native_context =
+      Utils::OpenDirectHandle(*other_context);
+  other_native_context->set_microtask_queue(isolate(), microtask_queue());
+
+  DirectHandle<CallableTask> first_callable;
+  DirectHandle<CallableTask> second_callable;
+  {
+    v8::Context::Scope scope(other_context);
+    DirectHandle<JSFunction> fn1 = RunJS<JSFunction>("(() => {})");
+    DirectHandle<JSFunction> fn2 =
+        RunJS<JSFunction>("(() => { globalThis.ranAfterCallback = true; })");
+    first_callable = factory()->NewCallableTask(fn1, other_native_context);
+    second_callable = factory()->NewCallableTask(fn2, other_native_context);
+  }
+
+  // 1. baseline_entered_context_count > 0 (context() is entered).
+  microtask_queue()->EnqueueMicrotask(*first_callable);
+  v8::Global<v8::Context> observed_entered;
+  v8::Global<v8::Context> observed_incumbent;
+  Enqueue([&]() {
+    observed_entered.Reset(v8_isolate(),
+                           v8_isolate()->GetEnteredOrMicrotaskContext());
+    observed_incumbent.Reset(v8_isolate(), v8_isolate()->GetIncumbentContext());
+  });
+
+  microtask_queue()->RunMicrotasks(isolate());
+  EXPECT_EQ(context(), observed_entered.Get(v8_isolate()));
+  EXPECT_EQ(context(), observed_incumbent.Get(v8_isolate()));
+  EXPECT_NE(other_context, observed_entered.Get(v8_isolate()));
+  EXPECT_NE(other_context, observed_incumbent.Get(v8_isolate()));
+
+  // 2. baseline_entered_context_count == 0 (no outer entered context), covering
+  // RewindEnteredContext's empty-stack branch (kLastEnteredContext = Smi(0))
+  // followed by re-entering other_context for a subsequent microtask.
+  context()->Exit();
+  bool callback_saw_empty_entered = false;
+  bool callback_saw_empty_current = false;
+  microtask_queue()->EnqueueMicrotask(*first_callable);
+  Enqueue([&]() {
+    callback_saw_empty_entered =
+        v8_isolate()->GetEnteredOrMicrotaskContext().IsEmpty();
+    callback_saw_empty_current = v8_isolate()->GetCurrentContext().IsEmpty();
+  });
+  microtask_queue()->EnqueueMicrotask(*second_callable);
+  microtask_queue()->RunMicrotasks(isolate());
+  bool second_callable_ran = false;
+  {
+    v8::Context::Scope scope(other_context);
+    second_callable_ran =
+        IsTrue(*RunJS<Boolean>("globalThis.ranAfterCallback === true"));
+  }
+  context()->Enter();
+  EXPECT_TRUE(callback_saw_empty_entered);
+  EXPECT_TRUE(callback_saw_empty_current);
+  EXPECT_TRUE(second_callable_ran);
+}
+
+TEST_P(MicrotaskQueueTest,
+       PrepareForContextRestoresIsolateContextAfterCallbackTask) {
+#if defined(THREAD_SANITIZER)
+  // TSan does not reliably support SIGPROF stack sampling (v8:9869).
+  GTEST_SKIP() << "Skipped under ThreadSanitizer";
+#else
+  if (!HardwareSandboxingDisabledOrSupportsSignalDeliveryInSandbox()) {
+    GTEST_SKIP() << "Signal delivery in sandbox not supported on this kernel";
+  }
+
+  // Keep pre-warmed pure-JS loops from triggering CompileLazy or
+  // BytecodeBudgetInterrupt ExitFrames (which overwrite Isolate::context())
+  // mid-microtask, without paying for Maglev/TurboFan compilation in slow
+  // non-optimized debug or simulator builds.
+  FLAG_VALUE_SCOPE(flush_bytecode, false);
+  FLAG_VALUE_SCOPE(stress_flush_code, false);
+  FLAG_VALUE_SCOPE(profile_guided_optimization, false);
+  FLAG_VALUE_SCOPE(invocation_count_for_feedback_allocation, 100000000);
+  FLAG_VALUE_SCOPE(invocation_count_for_maglev, 100000000);
+  FLAG_VALUE_SCOPE(invocation_count_for_turbofan, 100000000);
+
+  v8::Local<v8::Context> other_context = v8::Context::New(v8_isolate());
+  Utils::OpenDirectHandle(*other_context)
+      ->native_context()
+      ->set_microtask_queue(isolate(), microtask_queue());
+
+  // Expose a C++ callback in context() so other_context can also clobber
+  // Isolate::context() via an ExitFrame before the fast path runs.
+  v8::Local<v8::Function> noop_in_main =
+      v8::Function::New(context(),
+                        [](const v8::FunctionCallbackInfo<v8::Value>&) {})
+          .ToLocalChecked();
+  other_context->Global()
+      ->Set(other_context,
+            v8::String::NewFromUtf8Literal(v8_isolate(), "noopInMain"),
+            noop_in_main)
+      .FromJust();
+
+#if defined(USE_SIMULATOR)
+  constexpr const char* kBatchIterations = "500";
+#elif defined(DEBUG)
+  constexpr const char* kBatchIterations = "5000";
+#else
+  constexpr const char* kBatchIterations = "100000";
+#endif
+
+  // Use eager logging so code creation events for victimAfterCallback and
+  // victimOnFastPath are recorded once without re-walking the heap if an extra
+  // sampling pass is needed.
+  v8::CpuProfiler* profiler =
+      v8::CpuProfiler::New(v8_isolate(), v8::kDebugNaming, v8::kEagerLogging);
+  profiler->SetSamplingInterval(20);
+
+  DirectHandle<JSFunction> noop_other_fn;
+  DirectHandle<JSFunction> clobber_via_exit_frame_fn;
+  DirectHandle<JSFunction> v2_fn;
+  DirectHandle<JSFunction> v3_fn;
+  {
+    v8::Context::Scope scope(other_context);
+    noop_other_fn = RunJS<JSFunction>("(() => {})");
+    clobber_via_exit_frame_fn = RunJS<JSFunction>("(() => { noopInMain(); })");
+    // Pre-compile to Sparkplug baseline (when available) so no CompileLazy or
+    // tier-up ExitFrame overwrites Isolate::context() during the microtask.
+    std::string v2_src =
+        "function victimAfterCallback(n = " + std::string(kBatchIterations) +
+        ") {\n"
+        "  let acc = 0;\n"
+        "  for (let i = 0; i < n; ++i) acc = (acc + i) & 0xffff;\n"
+        "  return acc;\n"
+        "}\n"
+        "victimAfterCallback(10);\n"
+        "if (%IsSparkplugEnabled()) %CompileBaseline(victimAfterCallback);\n"
+        "victimAfterCallback(10);\n"
+        "victimAfterCallback;";
+    std::string v3_src =
+        "function victimOnFastPath(n = " + std::string(kBatchIterations) +
+        ") {\n"
+        "  let acc = 0;\n"
+        "  for (let i = 0; i < n; ++i) acc = (acc + i) & 0xffff;\n"
+        "  return acc;\n"
+        "}\n"
+        "victimOnFastPath(10);\n"
+        "if (%IsSparkplugEnabled()) %CompileBaseline(victimOnFastPath);\n"
+        "victimOnFastPath(10);\n"
+        "victimOnFastPath;";
+    v2_fn = RunJS<JSFunction>(v2_src.c_str());
+    v3_fn = RunJS<JSFunction>(v3_src.c_str());
+  }
+
+  DirectHandle<NativeContext> other_native_context =
+      Utils::OpenDirectHandle(*other_context);
+  DirectHandle<CallableTask> noop_other_task =
+      factory()->NewCallableTask(noop_other_fn, other_native_context);
+  DirectHandle<CallableTask> clobber_via_exit_frame_task =
+      factory()->NewCallableTask(clobber_via_exit_frame_fn,
+                                 other_native_context);
+  DirectHandle<CallableTask> v2_task =
+      factory()->NewCallableTask(v2_fn, other_native_context);
+  DirectHandle<CallableTask> v3_task =
+      factory()->NewCallableTask(v3_fn, other_native_context);
+  DirectHandle<Foreign> cb_runner =
+      factory()->NewForeign<kMicrotaskCallbackTag>(
+          GetParam().callback_v8_data
+              ? reinterpret_cast<Address>(&NoopMicrotaskCallbackWithData)
+              : reinterpret_cast<Address>(&NoopMicrotaskCallback));
+  DirectHandle<Object> cb_data =
+      GetParam().callback_v8_data
+          ? DirectHandle<Object>(factory()->undefined_value())
+          : DirectHandle<Object>(
+                factory()->NewForeign<kMicrotaskCallbackDataTag>(kNullAddress));
+  DirectHandle<CallbackTask> cb_task =
+      factory()->NewCallbackTask(cb_runner, cb_data);
+
+  v8::Local<v8::String> all_title =
+      v8::String::NewFromUtf8Literal(v8_isolate(), "all_profile");
+  v8::Local<v8::String> main_title =
+      v8::String::NewFromUtf8Literal(v8_isolate(), "main_profile");
+  v8::Local<v8::String> other_title =
+      v8::String::NewFromUtf8Literal(v8_isolate(), "other_profile");
+
+  CpuProfiler* iprofiler = reinterpret_cast<CpuProfiler*>(profiler);
+  constexpr unsigned kMinSamplesPerCase = 5;
+  base::TimeDelta case1_budget = base::TimeDelta::FromSeconds(10);
+  base::TimeDelta case2_budget = base::TimeDelta::FromSeconds(10);
+  bool all_saw_v2 = false;
+  bool all_saw_v3 = false;
+  bool main_saw_v2 = false;
+  bool main_saw_v3 = false;
+  bool other_saw_v2 = false;
+  bool other_saw_v3 = false;
+
+  // sampler->js_sample_count() counts all VMState<JS> samples, including
+  // samples taken in Invoke, RunMicrotasks, or the preceding setup microtasks
+  // outside the target functions. Record an unfiltered profile alongside the
+  // two filtered profiles and repeat until both target functions have actually
+  // been sampled (or an independent per-case 10s budget expires).
+  do {
+    profiler->StartProfiling(
+        all_title,
+        v8::CpuProfilingOptions(v8::kLeafNodeLineNumbers,
+                                v8::CpuProfilingOptions::kNoSampleLimit, 0));
+    profiler->StartProfiling(
+        main_title, v8::CpuProfilingOptions(
+                        v8::kLeafNodeLineNumbers,
+                        v8::CpuProfilingOptions::kNoSampleLimit, 0, context()));
+    profiler->StartProfiling(
+        other_title,
+        v8::CpuProfilingOptions(v8::kLeafNodeLineNumbers,
+                                v8::CpuProfilingOptions::kNoSampleLimit, 0,
+                                other_context));
+
+    sampler::Sampler* sampler =
+        static_cast<SamplingEventsProcessor*>(iprofiler->processor())
+            ->sampler();
+
+    // Case 1: [noop in other_context, CallbackTask, V2] — isolates CallbackTask
+    // rewinding entered contexts and switching Isolate::context() to entry
+    // context(), followed by V2 restoring Isolate::context() to other_context.
+    if (!all_saw_v2 && case1_budget > base::TimeDelta()) {
+      const base::TimeTicks start = base::TimeTicks::Now();
+      const base::TimeTicks case1_deadline = start + case1_budget;
+      sampler->StartCountingSamples();
+      do {
+        microtask_queue()->EnqueueMicrotask(*noop_other_task);
+        microtask_queue()->EnqueueMicrotask(*cb_task);
+        microtask_queue()->EnqueueMicrotask(*v2_task);
+        microtask_queue()->RunMicrotasks(isolate());
+      } while (sampler->js_sample_count() < kMinSamplesPerCase &&
+               base::TimeTicks::Now() < case1_deadline);
+      case1_budget -= (base::TimeTicks::Now() - start);
+    }
+
+    // Case 2: [clobber via ExitFrame in context(), V3] — V3 hits
+    // PrepareForContext fast path (last_entered_context == other_context)
+    // directly after the ExitFrame clobbered Isolate::context() to context().
+    if (!all_saw_v3 && case2_budget > base::TimeDelta()) {
+      const base::TimeTicks start = base::TimeTicks::Now();
+      const base::TimeTicks case2_deadline = start + case2_budget;
+      sampler->StartCountingSamples();
+      do {
+        microtask_queue()->EnqueueMicrotask(*clobber_via_exit_frame_task);
+        microtask_queue()->EnqueueMicrotask(*v3_task);
+        microtask_queue()->RunMicrotasks(isolate());
+      } while (sampler->js_sample_count() < kMinSamplesPerCase &&
+               base::TimeTicks::Now() < case2_deadline);
+      case2_budget -= (base::TimeTicks::Now() - start);
+    }
+
+    // Drain all buffered ticks into every active profile before stopping any
+    // individual profile (StopProfiling only stops the processor on the last
+    // profile).
+    iprofiler->processor()->StopSynchronously();
+
+    v8::CpuProfile* all_profile = profiler->StopProfiling(all_title);
+    v8::CpuProfile* main_profile = profiler->StopProfiling(main_title);
+    v8::CpuProfile* other_profile = profiler->StopProfiling(other_title);
+    EXPECT_NE(nullptr, all_profile);
+    EXPECT_NE(nullptr, main_profile);
+    EXPECT_NE(nullptr, other_profile);
+    if (all_profile != nullptr) {
+      all_saw_v2 |= ProfileNodeTreeContains(all_profile->GetTopDownRoot(),
+                                            "victimAfterCallback");
+      all_saw_v3 |= ProfileNodeTreeContains(all_profile->GetTopDownRoot(),
+                                            "victimOnFastPath");
+      all_profile->Delete();
+    }
+    if (main_profile != nullptr) {
+      main_saw_v2 |= ProfileNodeTreeContains(main_profile->GetTopDownRoot(),
+                                             "victimAfterCallback");
+      main_saw_v3 |= ProfileNodeTreeContains(main_profile->GetTopDownRoot(),
+                                             "victimOnFastPath");
+      main_profile->Delete();
+    }
+    if (other_profile != nullptr) {
+      other_saw_v2 |= ProfileNodeTreeContains(other_profile->GetTopDownRoot(),
+                                              "victimAfterCallback");
+      other_saw_v3 |= ProfileNodeTreeContains(other_profile->GetTopDownRoot(),
+                                              "victimOnFastPath");
+      other_profile->Delete();
+    }
+  } while (((!all_saw_v2 && case1_budget > base::TimeDelta()) ||
+            (!all_saw_v3 && case2_budget > base::TimeDelta())) &&
+           !main_saw_v2 && !main_saw_v3);
+
+  profiler->Dispose();
+  EXPECT_TRUE(all_saw_v2);
+  EXPECT_TRUE(all_saw_v3);
+  EXPECT_FALSE(main_saw_v2);
+  EXPECT_FALSE(main_saw_v3);
+  EXPECT_TRUE(other_saw_v2);
+  EXPECT_TRUE(other_saw_v3);
+#endif  // defined(THREAD_SANITIZER)
+}
+
 TEST_P(MicrotaskQueueTest,
        CacheInvalidatedOnGCAndPopulatedByPrepareForContext) {
   microtask_queue()->set_microtasks_policy(MicrotasksPolicy::kExplicit);
@@ -787,31 +1104,71 @@ TEST_P(MicrotaskQueueTest,
 TEST_P(MicrotaskQueueTest, CacheInvalidatedOnDetachMidRunMicrotasks) {
   microtask_queue()->set_microtasks_policy(MicrotasksPolicy::kExplicit);
 
-  Local<v8::Context> sub_context = v8::Context::New(v8_isolate());
-  Utils::OpenDirectHandle(*sub_context)
-      ->native_context()
-      ->set_microtask_queue(isolate(), microtask_queue());
-
-  DirectHandle<JSArray> ran;
+  // 1. Detach from an API callback inside microtask 0 so microtask 1 enters
+  // PrepareForContext while last_entered_context is still sub_nc, verifying
+  // the shutdown/cache check runs before the last_entered_context fast path.
   {
-    v8::Context::Scope scope(sub_context);
-    ran = RunJS<JSArray>("var ran = [false, false]; ran");
-    RunJS("Promise.resolve().then(() => { ran[0] = true; });");
-    // Enqueue a C++ callback in between that detaches sub_context while
-    // last_entered_context == sub_nc and the cache holds (sub_nc, mq).
-    Enqueue([&sub_context]() { sub_context->DetachGlobal(); });
-    RunJS("Promise.resolve().then(() => { ran[1] = true; });");
+    Local<v8::Context> sub_context = v8::Context::New(v8_isolate());
+    Utils::OpenDirectHandle(*sub_context)
+        ->native_context()
+        ->set_microtask_queue(isolate(), microtask_queue());
+
+    v8::Local<v8::Function> detach_self =
+        v8::Function::New(
+            sub_context,
+            [](const v8::FunctionCallbackInfo<v8::Value>& info) {
+              info.GetIsolate()->GetCurrentContext()->DetachGlobal();
+            })
+            .ToLocalChecked();
+    sub_context->Global()
+        ->Set(sub_context,
+              v8::String::NewFromUtf8Literal(v8_isolate(), "detachSelf"),
+              detach_self)
+        .FromJust();
+
+    DirectHandle<JSArray> ran;
+    {
+      v8::Context::Scope scope(sub_context);
+      ran = RunJS<JSArray>("var ran = [false, false]; ran");
+      RunJS("Promise.resolve().then(() => { ran[0] = true; detachSelf(); });");
+      RunJS("Promise.resolve().then(() => { ran[1] = true; });");
+    }
+
+    microtask_queue()->RunMicrotasks(isolate());
+    EXPECT_TRUE(
+        IsTrue(*Object::GetElement(isolate(), ran, 0).ToHandleChecked()));
+    EXPECT_TRUE(
+        IsFalse(*Object::GetElement(isolate(), ran, 1).ToHandleChecked()));
+    EXPECT_EQ(Smi::zero(), isolate()->current_microtask_native_context());
+    EXPECT_EQ(nullptr, isolate()->isolate_data()->current_microtask_queue());
   }
 
-  // RunMicrotasks executes: microtask 0 (populates cache + sets
-  // last_entered_context = sub_nc), callback (detaches sub_context and clears
-  // cache), microtask 1 (must bail out in PrepareForContext!).
-  microtask_queue()->RunMicrotasks(isolate());
-  EXPECT_TRUE(IsTrue(*Object::GetElement(isolate(), ran, 0).ToHandleChecked()));
-  EXPECT_TRUE(
-      IsFalse(*Object::GetElement(isolate(), ran, 1).ToHandleChecked()));
-  EXPECT_EQ(Smi::zero(), isolate()->current_microtask_native_context());
-  EXPECT_EQ(nullptr, isolate()->isolate_data()->current_microtask_queue());
+  // 2. Detach from a C++ CallbackTask between microtask 0 and microtask 1
+  // (where is_callback rewinds last_entered_context to context() before
+  // DetachGlobal() clears the cache).
+  {
+    Local<v8::Context> sub_context = v8::Context::New(v8_isolate());
+    Utils::OpenDirectHandle(*sub_context)
+        ->native_context()
+        ->set_microtask_queue(isolate(), microtask_queue());
+
+    DirectHandle<JSArray> ran;
+    {
+      v8::Context::Scope scope(sub_context);
+      ran = RunJS<JSArray>("var ran = [false, false]; ran");
+      RunJS("Promise.resolve().then(() => { ran[0] = true; });");
+      Enqueue([&sub_context]() { sub_context->DetachGlobal(); });
+      RunJS("Promise.resolve().then(() => { ran[1] = true; });");
+    }
+
+    microtask_queue()->RunMicrotasks(isolate());
+    EXPECT_TRUE(
+        IsTrue(*Object::GetElement(isolate(), ran, 0).ToHandleChecked()));
+    EXPECT_TRUE(
+        IsFalse(*Object::GetElement(isolate(), ran, 1).ToHandleChecked()));
+    EXPECT_EQ(Smi::zero(), isolate()->current_microtask_native_context());
+    EXPECT_EQ(nullptr, isolate()->isolate_data()->current_microtask_queue());
+  }
 }
 
 TEST_P(MicrotaskQueueTest, CacheInvalidatedOnSetMicrotaskQueue) {

@@ -173,9 +173,9 @@ void MicrotaskQueueBuiltinsAssembler::PrepareForContext(
   TNode<Object> last_entered_context =
       LoadFullTagged(IsolateField(IsolateFieldId::kLastEnteredContext));
 
-  // Fast path: if the context is already active, we don't need to do anything.
-  // This optimization is described in the beginning of
-  // MicrotaskQueue::RunMicrotasks().
+  // Fast path: if the context is already entered, skip rewinding and
+  // re-entering, but still restore Isolate::context() in case a preceding
+  // microtask or exit frame left a different context in that slot.
   GotoIfNot(TaggedEqual(native_context, last_entered_context), &switch_context);
   Goto(&done_context);
 
@@ -185,14 +185,17 @@ void MicrotaskQueueBuiltinsAssembler::PrepareForContext(
     // Rewind to the baseline before entering the new context.
     RewindEnteredContext(baseline_entered_context_count);
     EnterContext(native_context);
-    SetCurrentContext(native_context);
     Goto(&done_context);
   }
 
   BIND(&done_context);
+  // TODO(crbug.com/574600792): Remove SetCurrentContext from the fast path once
+  // CPU profiler ContextFilter checks per-frame contexts instead of
+  // Isolate::context().
+  SetCurrentContext(native_context);
   if (DEBUG_BOOL) {
-    // Postcondition: entered_contexts_.back() == native_context, i.e. the
-    // context the microtask is about to run in is visible to API callers.
+    // Postcondition: entered_contexts_.back() == native_context and
+    // Isolate::context() == native_context.
     TNode<IntPtrT> size =
         Load<IntPtrT>(IsolateField(IsolateFieldId::kEnteredContextCount));
     CSA_CHECK(this, IntPtrGreaterThan(size, IntPtrConstant(0)));
@@ -201,6 +204,7 @@ void MicrotaskQueueBuiltinsAssembler::PrepareForContext(
     TNode<Object> back = LoadFullTagged(
         data, TimesSystemPointerSize(IntPtrSub(size, IntPtrConstant(1))));
     CSA_CHECK(this, TaggedEqual(back, native_context));
+    CSA_CHECK(this, TaggedEqual(GetCurrentContext(), native_context));
   }
 }
 
@@ -300,6 +304,11 @@ void MicrotaskQueueBuiltinsAssembler::RunSingleMicrotask(
 
   BIND(&is_callback);
   {
+    // Rewind any context entered by a preceding microtask so C++ microtask
+    // callbacks observe the entry context rather than a prior microtask's
+    // context.
+    RewindEnteredContext(baseline_entered_context_count);
+
     const TNode<Object> microtask_callback =
         LoadObjectField(microtask, offsetof(CallbackTask, callback_));
     const TNode<Object> microtask_data =
