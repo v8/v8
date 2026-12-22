@@ -40,11 +40,11 @@ inline bool AtomicIsLockFree(double size) {
 // https://tc39.es/ecma262/#sec-atomics.islockfree
 BUILTIN(AtomicsIsLockFree) {
   HandleScope scope(isolate);
-  Handle<Object> size = args.atOrUndefined(isolate, 1);
-  ASSIGN_RETURN_FAILURE_ON_EXCEPTION(isolate, size,
-                                     Object::ToNumber(isolate, size));
-  return *isolate->factory()->ToBoolean(
-      AtomicIsLockFree(Object::NumberValue(*size)));
+  DirectHandle<Object> size = args.atOrUndefined(isolate, 1);
+  double size_value;
+  ASSIGN_RETURN_FAILURE_ON_EXCEPTION(isolate, size_value,
+                                     Object::IntegerValue(isolate, size));
+  return *isolate->factory()->ToBoolean(AtomicIsLockFree(size_value));
 }
 
 // https://tc39.es/ecma262/#sec-validatesharedintegertypedarray

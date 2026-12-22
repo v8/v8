@@ -899,7 +899,6 @@
 [ALWAYS, {
   'annexB/built-ins/Date/prototype/setYear/date-value-read-before-tonumber-time-part-correct-when-set-to-invalid': [SKIP],
   'annexB/built-ins/Date/prototype/setYear/date-value-read-before-tonumber-time-part-correct-when-set-to-valid': [SKIP],
-  'built-ins/Atomics/isLockFree/corner-cases': [SKIP],
   'built-ins/Date/prototype/setFullYear/date-value-read-before-tonumber-time-part-correct-when-set-to-invalid': [SKIP],
   'built-ins/Date/prototype/setFullYear/date-value-read-before-tonumber-time-part-correct-when-set-to-valid': [SKIP],
   'built-ins/Date/prototype/setUTCFullYear/date-value-read-before-tonumber-time-part-correct-when-set-to-invalid': [SKIP],
