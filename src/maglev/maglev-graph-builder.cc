@@ -2735,7 +2735,8 @@ ValueNode* MaglevGraphBuilder::TrySpecializeLoadContextCell(
       broker()->dependencies()->DependOnContextCell(slot_ref, state);
       return AddNewNodeNoInputConversion<LoadFloat64>(
           {GetConstant(slot_ref)},
-          static_cast<int>(offsetof(ContextCell, double_value_)));
+          static_cast<int>(offsetof(ContextCell, double_value_)),
+          PropertyConstness::kMutable);
     case ContextCell::kDetached: {
       RETURN_VALUE(
           AddNewNode<LoadContextSlotNoCells>({context_node}, offset, assigned));
@@ -4203,15 +4204,26 @@ ReduceResult MaglevGraphBuilder::BuildLoadField(
 
   // Do the load.
   if (field_index.is_double()) {
+    PropertyConstness constness = AccessInfoGuaranteedConst(access_info);
     ValueNode* heap_number;
     GET_VALUE_OR_ABORT(
         heap_number,
         AddNewNode<LoadTaggedField>(
             {load_source}, field_index.offset(), NodeType::kHeapNumber,
-            PropertyConstness::kMutable, PropertyKey::DoubleField(name),
-            IsArrayLength::kNo, compiler::OptionalMapRef{}));
+            constness, PropertyKey::DoubleField(name), IsArrayLength::kNo,
+            compiler::OptionalMapRef{}));
+    if (is_turbolev()) {
+      // Record a map hint so LateLoadElimination knows this HeapNumber box
+      // cannot alias non-HeapNumber stores (e.g. offset 4 under pointer
+      // compression). Use AssumeMap instead of stable_field_map, which is
+      // restricted to JSReceiver maps.
+      RETURN_IF_ABORT(AddNewNode<AssumeMap>(
+          {heap_number},
+          compiler::ZoneRefSet<Map>(broker()->heap_number_map())));
+    }
     return AddNewNode<LoadFloat64>(
-        {heap_number}, static_cast<int>(offsetof(HeapNumber, value_)));
+        {heap_number}, static_cast<int>(offsetof(HeapNumber, value_)),
+        constness);
   }
 
   compiler::OptionalMapRef stable_field_map;
@@ -4970,7 +4982,8 @@ MaybeReduceResult MaglevGraphBuilder::TryBuildHomomorphicNamedAccess(
                                            HEAP_NUMBER_TYPE, HEAP_NUMBER_TYPE));
     GET_VALUE_OR_ABORT(
         result, AddNewNode<LoadFloat64>(
-                    {result}, static_cast<int>(offsetof(HeapNumber, value_))));
+                    {result}, static_cast<int>(offsetof(HeapNumber, value_)),
+                    PropertyConstness::kMutable));
   }
   return result;
 }

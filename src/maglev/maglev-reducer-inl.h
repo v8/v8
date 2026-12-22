@@ -5398,7 +5398,8 @@ ReduceResult MaglevReducer<BaseT>::BuildTaggedNumberPredicate(
           ValueNode* f64;
           GET_VALUE_OR_ABORT(
               f64, AddNewNodeNoInputConversion<LoadFloat64>(
-                       {arg}, static_cast<int>(offsetof(HeapNumber, value_))));
+                       {arg}, static_cast<int>(offsetof(HeapNumber, value_)),
+                       PropertyConstness::kMutable));
           return heap_number_predicate(f64);
         },
         [&]() -> ReduceResult { return GetBooleanConstant(false); });
@@ -5759,7 +5760,8 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceNumberIsInteger(
               GET_VALUE_OR_ABORT(
                   f64,
                   AddNewNodeNoInputConversion<LoadFloat64>(
-                      {arg}, static_cast<int>(offsetof(HeapNumber, value_))));
+                      {arg}, static_cast<int>(offsetof(HeapNumber, value_)),
+                      PropertyConstness::kMutable));
               return build_float64_is_integer(f64);
             },
             [&]() -> ReduceResult { return GetBooleanConstant(false); });
@@ -6612,7 +6614,8 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceDatePrototypeGetTime(
   ValueNode* receiver = args.receiver();
   DCHECK_NOT_NULL(receiver);
   return AddNewNode<LoadFloat64>({receiver},
-                                 static_cast<int>(offsetof(JSDate, value_)));
+                                 static_cast<int>(offsetof(JSDate, value_)),
+                                 PropertyConstness::kMutable);
 }
 
 template <typename BaseT>

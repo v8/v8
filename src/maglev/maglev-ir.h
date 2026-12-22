@@ -9000,23 +9000,29 @@ class LoadContextSlot : public FixedInputValueNodeT<1, LoadContextSlot> {
 
 class LoadFloat64 : public FixedInputValueNodeT<1, LoadFloat64> {
  public:
-  explicit LoadFloat64(uint64_t bitfield, int offset)
-      : Base(bitfield), offset_(offset) {}
+  explicit LoadFloat64(uint64_t bitfield, int offset,
+                       PropertyConstness constness)
+      : Base(bitfield | ConstnessField::encode(constness)), offset_(offset) {}
 
   static constexpr OpProperties kProperties =
       OpProperties::CanRead() | OpProperties::Float64();
   DECLARE_UNOP(AnyTagged)
 
   int offset() const { return offset_; }
+  PropertyConstness constness() const {
+    return ConstnessField::decode(bitfield());
+  }
+  bool is_const() const { return constness() == PropertyConstness::kConst; }
 
   void SetValueLocationConstraints();
   void GenerateCode(MaglevAssembler*, const ProcessingState&);
   void PrintParams(std::ostream&) const;
 
-  auto options() const { return std::tuple{offset()}; }
+  auto options() const { return std::tuple{offset(), constness()}; }
 
  private:
   const int offset_;
+  using ConstnessField = NextBitField<PropertyConstness, 1>;
 };
 
 class LoadInt32 : public FixedInputValueNodeT<1, LoadInt32> {
