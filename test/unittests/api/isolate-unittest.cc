@@ -9,8 +9,13 @@
 #include <unordered_map>
 #include <utility>
 
+#include "include/cppgc/persistent.h"
 #include "include/libplatform/libplatform.h"
+#include "include/v8-context.h"
+#include "include/v8-external.h"
 #include "include/v8-function.h"
+#include "include/v8-microtask-queue.h"
+#include "include/v8-persistent-handle.h"
 #include "include/v8-platform.h"
 #include "include/v8-script.h"
 #include "include/v8-template.h"
@@ -143,6 +148,289 @@ TEST_F(IncumbentContextTest, Basic) {
     Context::BackupIncumbentScope backup_incumbent(context_a);
     EXPECT_EQ(global_c, Run(context_a, "funcA()"));
   }
+}
+
+TEST_F(IncumbentContextTest, MicrotaskBarrierBlocksOuterFramesAndScopes) {
+  struct ScopedMicrotasksPolicy {
+    ScopedMicrotasksPolicy(Isolate* isolate, MicrotasksPolicy policy)
+        : isolate(isolate) {
+      isolate->SetMicrotasksPolicy(policy);
+    }
+    ~ScopedMicrotasksPolicy() {
+      isolate->SetMicrotasksPolicy(MicrotasksPolicy::kAuto);
+    }
+    Isolate* isolate;
+  } microtasks_policy_scope(isolate(), MicrotasksPolicy::kExplicit);
+
+  HandleScope handle_scope(isolate());
+  auto Str = [&](const char* s) {
+    return String::NewFromUtf8(isolate(), s).ToLocalChecked();
+  };
+  auto Run = [&](Local<Context> context, const char* script) {
+    Context::Scope scope(context);
+    return Script::Compile(context, Str(script))
+        .ToLocalChecked()
+        ->Run(context)
+        .ToLocalChecked();
+  };
+
+  Global<Object> recorded_incumbent_global;
+  Local<External> record_data = External::New(
+      isolate(), &recorded_incumbent_global, kExternalPointerTypeTagDefault);
+  Local<FunctionTemplate> record_incumbent = FunctionTemplate::New(
+      isolate(),
+      [](const FunctionCallbackInfo<Value>& info) {
+        auto* recorded = static_cast<Global<Object>*>(
+            info.Data().As<External>()->Value(kExternalPointerTypeTagDefault));
+        Local<Context> incumbent_context =
+            info.GetIsolate()->GetIncumbentContext();
+        ASSERT_FALSE(incumbent_context.IsEmpty());
+        recorded->Reset(info.GetIsolate(), incumbent_context->Global());
+      },
+      record_data);
+  Local<FunctionTemplate> perform_checkpoint = FunctionTemplate::New(
+      isolate(), [](const FunctionCallbackInfo<Value>& info) {
+        info.GetIsolate()->PerformMicrotaskCheckpoint();
+      });
+
+  Local<ObjectTemplate> global_template = ObjectTemplate::New(isolate());
+  global_template->Set(isolate(), "recordIncumbent", record_incumbent);
+  global_template->Set(isolate(), "performCheckpoint", perform_checkpoint);
+
+  Local<Context> context_a = Context::New(isolate(), nullptr, global_template);
+  Local<Context> context_b = Context::New(isolate(), nullptr, global_template);
+  Local<Context> context_c = Context::New(isolate(), nullptr, global_template);
+  Local<Object> global_a = context_a->Global();
+  Local<Object> global_b = context_b->Global();
+  Local<Object> global_c = context_c->Global();
+
+  Local<String> security_token = Str("security_token");
+  context_a->SetSecurityToken(security_token);
+  context_b->SetSecurityToken(security_token);
+  context_c->SetSecurityToken(security_token);
+
+  global_a->Set(context_a, Str("b"), global_b).ToChecked();
+  global_a->Set(context_a, Str("c"), global_c).ToChecked();
+  global_b->Set(context_b, Str("c"), global_c).ToChecked();
+  Run(context_c, "function runCheckpointFromC() { performCheckpoint(); }");
+
+  auto DrainFromOuterFrameAndScopeInC = [&]() {
+    Context::Scope scope_c(context_c);
+    Context::BackupIncumbentScope outer_incumbent(context_c);
+    Run(context_c, "runCheckpointFromC()");
+  };
+
+  // 1. Promise reaction with a scriptless bound callback queued in context A
+  // must observe context A rather than an outer JS frame or
+  // BackupIncumbentScope in context C.
+  recorded_incumbent_global.Reset();
+  Run(context_a, "Promise.resolve().then(recordIncumbent.bind(null));");
+  DrainFromOuterFrameAndScopeInC();
+  ASSERT_FALSE(recorded_incumbent_global.IsEmpty());
+  EXPECT_EQ(global_a, recorded_incumbent_global.Get(isolate()));
+
+  recorded_incumbent_global.Reset();
+  Run(context_a, "Promise.resolve().then(recordIncumbent.bind(null));");
+  {
+    Context::Scope scope_c(context_c);
+    Context::BackupIncumbentScope outer_incumbent(context_c);
+    isolate()->PerformMicrotaskCheckpoint();
+  }
+  ASSERT_FALSE(recorded_incumbent_global.IsEmpty());
+  EXPECT_EQ(global_a, recorded_incumbent_global.Get(isolate()));
+
+  // 2. MicrotaskQueue::EnqueueMicrotask(isolate(), bound_record_a) queued in
+  // context A must observe context A.
+  Local<Function> bound_record_a =
+      Run(context_a, "recordIncumbent.bind(null)").As<Function>();
+  recorded_incumbent_global.Reset();
+  {
+    Context::Scope scope_a(context_a);
+    context_a->GetMicrotaskQueue()->EnqueueMicrotask(isolate(), bound_record_a);
+  }
+  DrainFromOuterFrameAndScopeInC();
+  ASSERT_FALSE(recorded_incumbent_global.IsEmpty());
+  EXPECT_EQ(global_a, recorded_incumbent_global.Get(isolate()));
+
+  // 3. Nested BackupIncumbentScope(context_b) inside a C++ microtask callback
+  // takes effect before and after a nested inner_queue->PerformCheckpoint(),
+  // while the nested PerformCheckpoint() establishes its own barrier.
+  struct NestedScopeTaskData {
+    Isolate* isolate;
+    Local<Context> context_b;
+    cppgc::Persistent<MicrotaskQueue> inner_queue;
+    Global<Object>* recorded_incumbent_global;
+    Global<Object> before_nested_checkpoint;
+    Global<Object> during_nested_checkpoint;
+    Global<Object> after_nested_checkpoint;
+  } nested_data{isolate(),
+                context_b,
+                MicrotaskQueue::New(isolate(), MicrotasksPolicy::kExplicit),
+                &recorded_incumbent_global,
+                Global<Object>(),
+                Global<Object>(),
+                Global<Object>()};
+  {
+    Context::Scope scope_a(context_a);
+    nested_data.inner_queue->EnqueueMicrotask(isolate(), bound_record_a);
+  }
+
+  recorded_incumbent_global.Reset();
+  context_a->GetMicrotaskQueue()->EnqueueMicrotask(
+      isolate(),
+      [](Local<Data> data) {
+        auto* state = static_cast<NestedScopeTaskData*>(
+            data.As<External>()->Value(kExternalPointerTypeTagDefault));
+        HandleScope scope(state->isolate);
+        Context::BackupIncumbentScope inner_backup(state->context_b);
+
+        Local<Context> before = state->isolate->GetIncumbentContext();
+        ASSERT_FALSE(before.IsEmpty());
+        state->before_nested_checkpoint.Reset(state->isolate, before->Global());
+
+        state->inner_queue->PerformCheckpoint(state->isolate);
+        ASSERT_FALSE(state->recorded_incumbent_global->IsEmpty());
+        state->during_nested_checkpoint.Reset(
+            state->isolate,
+            state->recorded_incumbent_global->Get(state->isolate));
+
+        Local<Context> after = state->isolate->GetIncumbentContext();
+        ASSERT_FALSE(after.IsEmpty());
+        state->after_nested_checkpoint.Reset(state->isolate, after->Global());
+      },
+      External::New(isolate(), &nested_data, kExternalPointerTypeTagDefault));
+  DrainFromOuterFrameAndScopeInC();
+  EXPECT_EQ(global_b, nested_data.before_nested_checkpoint.Get(isolate()));
+  EXPECT_EQ(global_a, nested_data.during_nested_checkpoint.Get(isolate()));
+  EXPECT_EQ(global_b, nested_data.after_nested_checkpoint.Get(isolate()));
+
+  // 4. Author arrow function in context B queued on a promise in context A
+  // pushes a script-having JS frame and observes context B.
+  Run(context_b, "globalThis.arrowInB = () => c.recordIncumbent();");
+  recorded_incumbent_global.Reset();
+  Run(context_a, "Promise.resolve().then(b.arrowInB);");
+  DrainFromOuterFrameAndScopeInC();
+  ASSERT_FALSE(recorded_incumbent_global.IsEmpty());
+  EXPECT_EQ(global_b, recorded_incumbent_global.Get(isolate()));
+
+  // 5. C++ CallbackTask queued after a JS microtask in context A returns an
+  // empty Local<Context>() when PerformMicrotaskCheckpoint() runs outside any
+  // Context::Scope (even under an outer BackupIncumbentScope), and returns
+  // context B when run inside Context::Scope(context_b) +
+  // BackupIncumbentScope(context_c).
+  struct CallbackTaskData {
+    Isolate* isolate;
+    bool ran = false;
+    bool was_empty = false;
+    Global<Object> incumbent_global;
+  };
+  auto callback_task = [](Local<Data> data) {
+    auto* state = static_cast<CallbackTaskData*>(
+        data.As<External>()->Value(kExternalPointerTypeTagDefault));
+    HandleScope scope(state->isolate);
+    state->ran = true;
+    Local<Context> incumbent = state->isolate->GetIncumbentContext();
+    state->was_empty = incumbent.IsEmpty();
+    if (!incumbent.IsEmpty()) {
+      state->incumbent_global.Reset(state->isolate, incumbent->Global());
+    }
+  };
+
+  ASSERT_TRUE(isolate()->GetCurrentContext().IsEmpty());
+  {
+    CallbackTaskData task_data{isolate(), false, false, Global<Object>()};
+    Run(context_a, "Promise.resolve().then(() => {});");
+    context_a->GetMicrotaskQueue()->EnqueueMicrotask(
+        isolate(), callback_task,
+        External::New(isolate(), &task_data, kExternalPointerTypeTagDefault));
+    Context::BackupIncumbentScope outer_incumbent(context_c);
+    isolate()->PerformMicrotaskCheckpoint();
+    EXPECT_TRUE(task_data.ran);
+    EXPECT_TRUE(task_data.was_empty);
+  }
+
+  {
+    CallbackTaskData task_data{isolate(), false, false, Global<Object>()};
+    Run(context_a, "Promise.resolve().then(() => {});");
+    context_a->GetMicrotaskQueue()->EnqueueMicrotask(
+        isolate(), callback_task,
+        External::New(isolate(), &task_data, kExternalPointerTypeTagDefault));
+    Context::Scope scope_b(context_b);
+    Context::BackupIncumbentScope outer_incumbent(context_c);
+    isolate()->PerformMicrotaskCheckpoint();
+    EXPECT_TRUE(task_data.ran);
+    EXPECT_FALSE(task_data.was_empty);
+    ASSERT_FALSE(task_data.incumbent_global.IsEmpty());
+    EXPECT_EQ(global_b, task_data.incumbent_global.Get(isolate()));
+  }
+}
+
+TEST_F(IncumbentContextTest, FinalizationRegistryCleanupUsesRegistryContext) {
+  HandleScope handle_scope(isolate());
+  auto Str = [&](const char* s) {
+    return String::NewFromUtf8(isolate(), s).ToLocalChecked();
+  };
+  auto Run = [&](Local<Context> context, const char* script) {
+    Context::Scope scope(context);
+    return Script::Compile(context, Str(script))
+        .ToLocalChecked()
+        ->Run(context)
+        .ToLocalChecked();
+  };
+
+  Global<Object> recorded_incumbent_global;
+  Local<External> record_data = External::New(
+      isolate(), &recorded_incumbent_global, kExternalPointerTypeTagDefault);
+  Local<FunctionTemplate> record_incumbent = FunctionTemplate::New(
+      isolate(),
+      [](const FunctionCallbackInfo<Value>& info) {
+        auto* recorded = static_cast<Global<Object>*>(
+            info.Data().As<External>()->Value(kExternalPointerTypeTagDefault));
+        Local<Context> incumbent_context =
+            info.GetIsolate()->GetIncumbentContext();
+        ASSERT_FALSE(incumbent_context.IsEmpty());
+        recorded->Reset(info.GetIsolate(), incumbent_context->Global());
+      },
+      record_data);
+  Local<ObjectTemplate> global_template = ObjectTemplate::New(isolate());
+  global_template->Set(isolate(), "recordIncumbent", record_incumbent);
+
+  Local<Context> context_a = Context::New(isolate(), nullptr, global_template);
+  Local<Context> context_c = Context::New(isolate(), nullptr, global_template);
+  Local<Object> global_a = context_a->Global();
+  Local<Object> global_c = context_c->Global();
+
+  Local<String> security_token = Str("security_token");
+  context_a->SetSecurityToken(security_token);
+  context_c->SetSecurityToken(security_token);
+  global_a->Set(context_a, Str("c"), global_c).ToChecked();
+
+  {
+    HandleScope inner_scope(isolate());
+    Run(context_a,
+        "globalThis.fr = new FinalizationRegistry("
+        "    c.recordIncumbent.bind(null));"
+        "(() => { fr.register({}, 'held'); })();");
+  }
+
+  isolate()->ClearKeptObjects();
+  {
+    i::DisableConservativeStackScanningScopeForTesting no_css(
+        i_isolate()->heap());
+    InvokeMajorGC();
+    InvokeMajorGC();
+  }
+
+  {
+    Context::Scope scope_c(context_c);
+    Context::BackupIncumbentScope outer_incumbent(context_c);
+    while (v8::platform::PumpMessageLoop(internal::V8::GetCurrentPlatform(),
+                                         isolate())) {
+    }
+  }
+
+  ASSERT_FALSE(recorded_incumbent_global.IsEmpty());
+  EXPECT_EQ(global_a, recorded_incumbent_global.Get(isolate()));
 }
 
 TEST_F(TestWithPlatform, IsolateCrashKeys) {

@@ -938,10 +938,14 @@ void Context::Exit() {
 
 Context::BackupIncumbentScope::BackupIncumbentScope(
     Local<Context> backup_incumbent_context)
-    : backup_incumbent_context_(backup_incumbent_context) {
+    : BackupIncumbentScope(i::Isolate::Current(), backup_incumbent_context) {
   DCHECK(!backup_incumbent_context_.IsEmpty());
+}
 
-  i::Isolate* i_isolate = i::Isolate::Current();
+Context::BackupIncumbentScope::BackupIncumbentScope(
+    i::Isolate* i_isolate, Local<Context> backup_incumbent_context)
+    : backup_incumbent_context_(backup_incumbent_context) {
+  DCHECK_EQ(i_isolate, i::Isolate::Current());
 
   js_stack_comparable_address_ =
       i::SimulatorStack::RegisterJSStackComparableAddress(i_isolate);
@@ -955,6 +959,7 @@ Context::BackupIncumbentScope::BackupIncumbentScope(
 
 Context::BackupIncumbentScope::~BackupIncumbentScope() {
   i::Isolate* i_isolate = i::Isolate::Current();
+  DCHECK_EQ(i_isolate->top_backup_incumbent_scope(), this);
 
   i::SimulatorStack::UnregisterJSStackComparableAddress(i_isolate);
 
@@ -12708,6 +12713,11 @@ void InvokeFinalizationRegistryCleanupFromTask(
   // exception handling and microtask running logic in CallDepthScope.
   if (i_isolate->is_execution_terminating()) return;
   Local<v8::Context> api_context = Utils::ToLocal(native_context);
+  // Push the registry's realm onto the backup incumbent stack so outer
+  // BackupIncumbentScopes on the embedder's task-runner stack cannot bleed in
+  // and scriptless cleanup callbacks observe the registry's realm (matching
+  // HTML's HostEnqueueFinalizationRegistryCleanupJob / PrepareToRunCallback).
+  v8::Context::BackupIncumbentScope backup_incumbent_scope(api_context);
   CallDepthScope<true> call_depth_scope(i_isolate, api_context);
   VMState<OTHER> state(i_isolate);
   JSFinalizationRegistry::Cleanup(i_isolate, finalization_registry);

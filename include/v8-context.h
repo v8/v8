@@ -26,6 +26,10 @@ class ObjectTemplate;
 class Value;
 class String;
 
+namespace internal {
+class MicrotaskQueue;
+}  // namespace internal
+
 #ifndef V8_EMBEDDER_DATA_ARRAY_SIZE
 // Defined using gn arg `v8_embedder_data_array_size`.
 #define V8_EMBEDDER_DATA_ARRAY_SIZE 5
@@ -434,6 +438,12 @@ class V8_EXPORT Context : public Data {
 
    private:
     friend class internal::Isolate;
+    friend class internal::MicrotaskQueue;
+
+    // For internal use only. Unlike the public constructor, allows an empty
+    // |backup_incumbent_context| to establish an incumbent lookup barrier.
+    BackupIncumbentScope(internal::Isolate* isolate,
+                         Local<Context> backup_incumbent_context);
 
     uintptr_t JSStackComparableAddressPrivate() const {
       return js_stack_comparable_address_;

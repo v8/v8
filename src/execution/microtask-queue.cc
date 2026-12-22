@@ -10,6 +10,7 @@
 
 #include "include/cppgc/allocation.h"
 #include "include/cppgc/visitor.h"
+#include "include/v8-context.h"
 #include "include/v8-cppgc.h"
 #include "src/api/api-inl.h"
 #include "src/base/logging.h"
@@ -279,6 +280,11 @@ int MicrotaskQueue::RunMicrotasks(Isolate* isolate) {
 
   int processed_microtask_count;
   {
+    // Microtasks run asynchronously after the JS call stack or embedder scope
+    // that triggers the checkpoint, so establish an empty-context barrier to
+    // prevent outer JS frames and enclosing BackupIncumbentScopes from bleeding
+    // into GetIncumbentContext() during microtask execution.
+    v8::Context::BackupIncumbentScope incumbent_barrier(isolate, {});
     HandleScopeImplementer::EnteredContextRewindScope rewind_scope(
         isolate->handle_scope_implementer());
     TRACE_EVENT_BEGIN("v8.execute", "RunMicrotasks");

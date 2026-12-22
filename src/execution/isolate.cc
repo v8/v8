@@ -69,6 +69,7 @@
 #include "src/execution/vm-state-inl.h"
 #include "src/flags/flags.h"
 #include "src/handles/global-handles-inl.h"
+#include "src/handles/handle-scope-implementer-inl.h"
 #include "src/handles/persistent-handles.h"
 #include "src/heap/cppgc-js/cpp-heap.h"
 #include "src/heap/heap-inl.h"
@@ -4619,16 +4620,19 @@ DirectHandle<NativeContext> Isolate::GetIncumbentContextSlow() {
   if (top_backup_incumbent_scope()) {
     v8::Local<v8::Context> incumbent_context =
         top_backup_incumbent_scope()->backup_incumbent_context_;
-    return Utils::OpenDirectHandle(*incumbent_context);
+    // An empty context marks an internal barrier (e.g. RunMicrotasks) that
+    // stops walking into outer scopes and falls through to the entered or
+    // microtask context.
+    if (!incumbent_context.IsEmpty()) {
+      return Utils::OpenDirectHandle(*incumbent_context);
+    }
   }
 
   // Last candidate: the entered context or microtask context.
   // Given that there is no other author function is running, there must be
   // no cross-context function running, then the incumbent realm must match
   // the entry realm.
-  v8::Local<v8::Context> entered_context =
-      reinterpret_cast<v8::Isolate*>(this)->GetEnteredOrMicrotaskContext();
-  return Utils::OpenDirectHandle(*entered_context);
+  return handle_scope_implementer()->LastEnteredContext();
 }
 
 char* Isolate::ArchiveThread(char* to) {
