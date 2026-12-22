@@ -13,6 +13,7 @@
 #include "src/compiler/turboshaft/load-store-simplification-reducer.h"
 #include "src/compiler/turboshaft/phase.h"
 #include "src/compiler/turboshaft/stack-check-lowering-reducer.h"
+#include "src/compiler/turboshaft/store-pair-reducer.h"
 #include "src/compiler/turboshaft/value-numbering-reducer.h"
 
 namespace v8::internal::compiler::turboshaft {
@@ -31,6 +32,9 @@ void WasmDeadCodeEliminationPhase::Run(PipelineData* data, Zone* temp_zone) {
                // methods, but only calls Next::ReduceLoad/Store).
                DuplicationOptimizationReducer,
                InstructionSelectionNormalizationReducer,
+#if V8_TARGET_ARCH_ARM64
+               StorePairReducer,
+#endif
                ValueNumberingReducer>::Run(data, temp_zone);
 }
 

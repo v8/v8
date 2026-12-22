@@ -3912,6 +3912,7 @@ filegroup(
         "src/compiler/turboshaft/stack-check-lowering-reducer.h",
         "src/compiler/turboshaft/load-elimination-phase.cc",
         "src/compiler/turboshaft/load-elimination-phase.h",
+        "src/compiler/turboshaft/store-pair-reducer.h",
         "src/compiler/turboshaft/store-store-elimination-reducer-inl.h",
         "src/compiler/turboshaft/string-escape-analysis-reducer.cc",
         "src/compiler/turboshaft/string-escape-analysis-reducer.h",

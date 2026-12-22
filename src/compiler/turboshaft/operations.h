@@ -326,6 +326,7 @@ using Variable = SnapshotTable<OpIndex, VariableData>::Key;
   V(Load)                                    \
   IF_SANDBOX(V, LoadTrustedPointer)          \
   V(Store)                                   \
+  V(StorePair)                               \
   V(Retain)                                  \
   V(Parameter)                               \
   V(OsrValue)                                \
@@ -3942,6 +3943,73 @@ struct StoreOp : OperationT<StoreOp> {
                       element_size_log2,
                       maybe_initializing_or_transitioning,
                       trusted_pointer_tag()};
+  }
+};
+
+// Stores {first} at {base} + {offset} and {second} directly behind it. Both
+// values have the same size, and neither store needs a write barrier.
+struct StorePairOp : FixedArityOperationT<3, StorePairOp> {
+  MemoryRepresentation first_rep;
+  MemoryRepresentation second_rep;
+  // True if either store is initializing or transitioning, see StoreOp.
+  bool maybe_initializing_or_transitioning;
+  int32_t offset;
+
+  OpEffects Effects() const {
+    OpEffects effects = OpEffects().CanWriteMemory().CanDependOnChecks();
+    if (maybe_initializing_or_transitioning) {
+      effects = effects.CanDoRawHeapAccess();
+    }
+    return effects;
+  }
+  base::Vector<const RegisterRepresentation> outputs_rep() const { return {}; }
+
+  base::Vector<const MaybeRegisterRepresentation> inputs_rep(
+      ZoneVector<MaybeRegisterRepresentation>& storage) const {
+    return InitVectorOf(storage,
+                        {RegisterRepresentation::WordPtr(),
+                         first_rep.ToRegisterRepresentationForStore(),
+                         second_rep.ToRegisterRepresentationForStore()});
+  }
+
+  V<WordPtr> base() const { return input<WordPtr>(0); }
+  OpIndex first() const { return input(1); }
+  OpIndex second() const { return input(2); }
+
+  StorePairOp(V<WordPtr> base, OpIndex first, OpIndex second,
+              MemoryRepresentation first_rep, MemoryRepresentation second_rep,
+              int32_t offset, bool maybe_initializing_or_transitioning)
+      : Base(base, first, second),
+        first_rep(first_rep),
+        second_rep(second_rep),
+        maybe_initializing_or_transitioning(
+            maybe_initializing_or_transitioning),
+        offset(offset) {}
+
+  static constexpr bool IsSupportedRepresentation(MemoryRepresentation rep) {
+    switch (rep) {
+      case MemoryRepresentation::Int32():
+      case MemoryRepresentation::Uint32():
+      case MemoryRepresentation::Int64():
+      case MemoryRepresentation::Uint64():
+      case MemoryRepresentation::AnyTagged():
+      case MemoryRepresentation::TaggedPointer():
+      case MemoryRepresentation::TaggedSigned():
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  void Validate(const Graph& graph) const {
+    DCHECK(IsSupportedRepresentation(first_rep));
+    DCHECK(IsSupportedRepresentation(second_rep));
+    DCHECK_EQ(first_rep.SizeInBytes(), second_rep.SizeInBytes());
+  }
+
+  auto options() const {
+    return std::tuple{first_rep, second_rep, offset,
+                      maybe_initializing_or_transitioning};
   }
 };
 
@@ -11292,6 +11360,8 @@ inline OpEffects Operation::Effects() const {
       return Cast<LoadOp>().Effects();
     case Opcode::kStore:
       return Cast<StoreOp>().Effects();
+    case Opcode::kStorePair:
+      return Cast<StorePairOp>().Effects();
     case Opcode::kCall:
       return Cast<CallOp>().Effects();
     case Opcode::kFindOrderedHashEntry:

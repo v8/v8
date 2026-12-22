@@ -14,6 +14,7 @@
 #include "src/compiler/turboshaft/maglev-assert-types-reducer.h"
 #include "src/compiler/turboshaft/phase.h"
 #include "src/compiler/turboshaft/stack-check-lowering-reducer.h"
+#include "src/compiler/turboshaft/store-pair-reducer.h"
 #include "src/compiler/turboshaft/store-store-elimination-reducer-inl.h"
 #include "src/objects/objects-inl.h"
 
@@ -45,6 +46,9 @@ void CodeEliminationAndSimplificationPhase::Run(PipelineData* data,
                // methods, but only calls Next::ReduceLoad/Store).
                DuplicationOptimizationReducer,
                InstructionSelectionNormalizationReducer,
+#if V8_TARGET_ARCH_ARM64
+               StorePairReducer,
+#endif
                ValueNumberingReducer>::Run(data, temp_zone);
 }
 

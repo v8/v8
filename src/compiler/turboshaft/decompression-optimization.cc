@@ -107,6 +107,17 @@ void DecompressionAnalyzer::ProcessOperation(const Operation& op) {
       }
       break;
     }
+    case Opcode::kStorePair: {
+      auto& store = op.Cast<StorePairOp>();
+      MarkAsNeedsDecompression(store.base());
+      if (!store.first_rep.IsCompressibleTagged()) {
+        MarkAsNeedsDecompression(store.first());
+      }
+      if (!store.second_rep.IsCompressibleTagged()) {
+        MarkAsNeedsDecompression(store.second());
+      }
+      break;
+    }
     case Opcode::kFrameState:
       // The deopt code knows how to handle compressed inputs.
       break;

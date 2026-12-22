@@ -955,6 +955,7 @@ v8_cluster_source_set("v8_unittests_sources") {
       sources += [
         "compiler/arm64/turboshaft-instruction-scheduler-arm64-unittest.cc",
         "compiler/arm64/turboshaft-instruction-selector-arm64-unittest.cc",
+        "compiler/turboshaft/store-pair-reducer-unittest.cc",
       ]
     }
   } else if (v8_current_cpu == "x86") {

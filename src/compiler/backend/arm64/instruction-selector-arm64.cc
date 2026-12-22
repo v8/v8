@@ -1205,6 +1205,7 @@ std::tuple<InstructionCode, ImmediateMode> GetStoreOpcodeAndImmediate(
       // We never store directly to protected pointers from generated code.
       UNREACHABLE();
     case MemoryRepresentation::TrustedPointer():
+      CHECK(!paired);
       return {kArm64StrTrustedPointer, kLoadStoreImm32};
     case MemoryRepresentation::SandboxedPointer():
       CHECK(!paired);
@@ -1597,7 +1598,20 @@ void InstructionSelector::VisitTrappingLoad(OpIndex node) { VisitLoad(node); }
 
 void InstructionSelector::VisitStorePair(OpIndex node) {
   Arm64OperandGenerator g(this);
-  UNIMPLEMENTED();
+  const StorePairOp& store = Cast<StorePairOp>(node);
+  InstructionCode opcode =
+      std::get<0>(GetStoreOpcodeAndImmediate(store.first_rep, true));
+  DCHECK_EQ(opcode,
+            std::get<0>(GetStoreOpcodeAndImmediate(store.second_rep, true)));
+
+  InstructionOperand inputs[4];
+  size_t input_count = 0;
+  inputs[input_count++] = g.UseRegisterOrImmediateZero(store.first());
+  inputs[input_count++] = g.UseRegisterOrImmediateZero(store.second());
+  inputs[input_count++] = g.UseRegister(store.base());
+  inputs[input_count++] = g.UseImmediate(store.offset);
+  opcode |= AddressingModeField::encode(kMode_MRI);
+  Emit(opcode, 0, nullptr, input_count, inputs);
 }
 
 void InstructionSelector::VisitStore(OpIndex node) {

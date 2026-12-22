@@ -8878,6 +8878,36 @@ TEST_F(TurboshaftInstructionSelectorTest, StoreFloat16) {
             stream.ToVreg(stream[1]->InputAt(0)));
 }
 
+TEST_F(TurboshaftInstructionSelectorTest, StorePair) {
+  const struct {
+    MemoryRepresentation rep;
+    ArchOpcode opcode;
+  } kCases[] = {
+      {MemoryRepresentation::Int32(), kArm64StrWPair},
+      {MemoryRepresentation::Int64(), kArm64StrPair},
+      {MemoryRepresentation::AnyTagged(),
+       COMPRESS_POINTERS_BOOL ? kArm64StrWPair : kArm64StrPair},
+  };
+  for (const auto& test : kCases) {
+    const MachineType type = test.rep.ToMachineType();
+    StreamBuilder m(this, MachineType::Int32(), MachineType::Pointer(), type,
+                    type);
+    m.StorePair(m.Parameter(0), m.Parameter(1), m.Parameter(2), test.rep,
+                test.rep, 16, false);
+    m.Return(m.Int32Constant(0));
+    Stream s = m.Build();
+    ASSERT_EQ(1U, s.size());
+    EXPECT_EQ(test.opcode, s[0]->arch_opcode());
+    EXPECT_EQ(kMode_MRI, s[0]->addressing_mode());
+    ASSERT_EQ(4U, s[0]->InputCount());
+    EXPECT_EQ(s.ToVreg(m.Parameter(1)), s.ToVreg(s[0]->InputAt(0)));
+    EXPECT_EQ(s.ToVreg(m.Parameter(2)), s.ToVreg(s[0]->InputAt(1)));
+    EXPECT_EQ(s.ToVreg(m.Parameter(0)), s.ToVreg(s[0]->InputAt(2)));
+    EXPECT_EQ(16, s.ToInt32(s[0]->InputAt(3)));
+    EXPECT_EQ(0U, s[0]->OutputCount());
+  }
+}
+
 // -----------------------------------------------------------------------------
 // Comparison instructions.
 

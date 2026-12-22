@@ -4026,6 +4026,8 @@ void InstructionSelector::VisitNode(OpIndex node) {
       }
       UNREACHABLE();
     }
+    case Opcode::kStorePair:
+      return VisitStorePair(node);
     case Opcode::kTaggedBitcast: {
       const TaggedBitcastOp& cast = op.Cast<TaggedBitcastOp>();
       switch (multi(cast.from, cast.to)) {

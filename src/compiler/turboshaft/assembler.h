@@ -3236,6 +3236,14 @@ class AssemblerOpInterface : public Next {
           maybe_trusted_pointer_tag);
   }
 
+  void StorePair(V<WordPtr> base, OpIndex first, OpIndex second,
+                 MemoryRepresentation first_rep,
+                 MemoryRepresentation second_rep, int32_t offset,
+                 bool maybe_initializing_or_transitioning) {
+    ReduceIfReachableStorePair(base, first, second, first_rep, second_rep,
+                               offset, maybe_initializing_or_transitioning);
+  }
+
   template <typename T>
   void Initialize(Uninitialized<T>& object, OpIndex value,
                   MemoryRepresentation stored_rep,

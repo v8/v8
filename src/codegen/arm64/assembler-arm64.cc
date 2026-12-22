@@ -4542,13 +4542,6 @@ void Assembler::mul(const ZRegister& zd, const ZRegister& zn,
   Emit(SVE2_MUL | SVESize(zd) | Rm(zm) | Rn(zn) | Rd(zd));
 }
 
-bool Assembler::IsImmLSPair(int64_t offset, unsigned size) {
-  bool offset_is_size_multiple =
-      (static_cast<int64_t>(static_cast<uint64_t>(offset >> size) << size) ==
-       offset);
-  return offset_is_size_multiple && is_int7(offset >> size);
-}
-
 bool Assembler::IsImmLLiteral(int64_t offset) {
   int inst_size = static_cast<int>(kInstrSizeLog2);
   bool offset_is_inst_multiple =

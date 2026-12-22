@@ -3466,6 +3466,12 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
                               << size_log2) == offset);
     return offset_is_size_multiple && is_uint12(offset >> size_log2);
   }
+  static constexpr bool IsImmLSPair(int64_t offset, unsigned size_log2) {
+    bool offset_is_size_multiple =
+        (static_cast<int64_t>(static_cast<uint64_t>(offset >> size_log2)
+                              << size_log2) == offset);
+    return offset_is_size_multiple && is_int7(offset >> size_log2);
+  }
   static bool IsImmLLiteral(int64_t offset);
 
   // Move immediates encoding.
@@ -3605,8 +3611,6 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
                                      NEONLoadStoreSingleStructOp op);
   void LoadStoreStructVerify(const VRegister& vt, const MemOperand& addr,
                              Instr op);
-
-  static bool IsImmLSPair(int64_t offset, unsigned size);
 
   void Logical(V8_REG_OUT const Register& rd, const Register& rn,
                const Operand& operand, LogicalOp op);
