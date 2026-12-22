@@ -1371,8 +1371,8 @@ class V8_EXPORT_PRIVATE InstructionSelector final
 #undef DECLARE_GENERATOR_T
 
   // Visit the load node with a value and opcode to replace with.
-  void VisitLoad(turboshaft::OpIndex node, turboshaft::OpIndex value,
-                 InstructionCode opcode);
+  Instruction* VisitLoad(turboshaft::OpIndex node, turboshaft::OpIndex value,
+                         InstructionCode opcode);
 #ifdef V8_ENABLE_SANDBOX
   void VisitLoadTrustedPointer(turboshaft::OpIndex node);
 #endif
@@ -1507,10 +1507,6 @@ class V8_EXPORT_PRIVATE InstructionSelector final
   void VisitSimdPack128To256(turboshaft::OpIndex node);
 #endif  // V8_TARGET_ARCH_X64
 #endif  // V8_ENABLE_SIMD256
-
-#ifdef V8_TARGET_ARCH_X64
-  bool CanOptimizeF64x2PromoteLowF32x4(turboshaft::OpIndex node);
-#endif
 
 #endif  // V8_ENABLE_SIMD128
 

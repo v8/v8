@@ -879,8 +879,8 @@ void InstructionSelector::VisitAbortCSADcheck(OpIndex node) {
   Emit(kArchAbortCSADcheck, g.NoOutput(), g.UseFixed(op.input(0), r3));
 }
 
-void InstructionSelector::VisitLoad(OpIndex node, OpIndex value,
-                                    InstructionCode opcode) {
+Instruction* InstructionSelector::VisitLoad(OpIndex node, OpIndex value,
+                                            InstructionCode opcode) {
   S390OperandGenerator g(this);
   InstructionOperand outputs[] = {g.DefineAsRegister(node)};
   InstructionOperand inputs[3];
@@ -888,7 +888,7 @@ void InstructionSelector::VisitLoad(OpIndex node, OpIndex value,
   AddressingMode mode =
       g.GetEffectiveAddressMemoryOperand(value, inputs, &input_count);
   opcode |= AddressingModeField::encode(mode);
-  Emit(opcode, 1, outputs, input_count, inputs);
+  return Emit(opcode, 1, outputs, input_count, inputs);
 }
 
 void InstructionSelector::VisitLoad(OpIndex node) {

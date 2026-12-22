@@ -906,8 +906,8 @@ void InstructionSelector::VisitLoadTransform(OpIndex node) {
 }
 #endif  // V8_ENABLE_SIMD128
 
-void InstructionSelector::VisitLoad(OpIndex node, OpIndex value,
-                                    InstructionCode opcode) {
+Instruction* InstructionSelector::VisitLoad(OpIndex node, OpIndex value,
+                                            InstructionCode opcode) {
   IA32OperandGenerator g(this);
   InstructionOperand outputs[1];
   outputs[0] = g.DefineAsRegister(node);
@@ -916,7 +916,7 @@ void InstructionSelector::VisitLoad(OpIndex node, OpIndex value,
   AddressingMode mode =
       g.GetEffectiveAddressMemoryOperand(value, inputs, &input_count);
   InstructionCode code = opcode | AddressingModeField::encode(mode);
-  Emit(code, 1, outputs, input_count, inputs);
+  return Emit(code, 1, outputs, input_count, inputs);
 }
 
 void InstructionSelector::VisitLoad(OpIndex node) {
@@ -2824,6 +2824,7 @@ void InstructionSelector::VisitWord32AtomicPairCompareExchange(OpIndex node) {
 
 #define SIMD_UNOP_LIST(V)   \
   V(F64x2ConvertLowI32x4S)  \
+  V(F64x2PromoteLowF32x4)   \
   V(F32x4DemoteF64x2Zero)   \
   V(F32x4Sqrt)              \
   V(F32x4SConvertI32x4)     \
@@ -3768,30 +3769,6 @@ void InstructionSelector::VisitI64x2GeS(OpIndex node) {
 
 void InstructionSelector::VisitI64x2Abs(OpIndex node) {
   VisitRRSimd(this, node, kIA32I64x2Abs, kIA32I64x2Abs);
-}
-
-void InstructionSelector::VisitF64x2PromoteLowF32x4(OpIndex node) {
-  IA32OperandGenerator g(this);
-  InstructionCode code = kIA32F64x2PromoteLowF32x4;
-  // TODO(nicohartmann@): Implement this special case for turboshaft. Note
-  // that this special case may require adaptions in instruction-selector.cc
-  // in `FinishEmittedInstructions`, similar to what exists for TurboFan.
-#if 0
-  OpIndex input = Cast<Simd128UnaryOp>(node).input();
-  LoadTransformMatcher m(input);
-
-  if (m.Is(LoadTransformation::kS128Load64Zero) && CanCover(node, input)) {
-    // Trap handler is not supported on IA32.
-    DCHECK_NE(m.ResolvedValue().kind, MemoryAccessKind::kTrapping);
-    // LoadTransforms cannot be eliminated, so they are visited even if
-    // unused. Mark it as defined so that we don't visit it.
-    MarkAsDefined(input);
-    VisitLoad(node, input, code);
-    return;
-  }
-#endif
-
-  VisitRR(this, node, code);
 }
 
 namespace {

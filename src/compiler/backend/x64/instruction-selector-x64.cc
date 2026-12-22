@@ -1378,8 +1378,8 @@ void InstructionSelector::VisitSimdPack128To256(OpIndex node) {
 #endif  // V8_ENABLE_SIMD256
 #endif  // V8_ENABLE_SIMD128
 
-void InstructionSelector::VisitLoad(OpIndex node, OpIndex value,
-                                    InstructionCode opcode) {
+Instruction* InstructionSelector::VisitLoad(OpIndex node, OpIndex value,
+                                            InstructionCode opcode) {
   X64OperandGenerator g(this);
 #ifdef V8_IS_TSAN
   // On TSAN builds we require one scratch register. Because of this we also
@@ -1408,7 +1408,7 @@ void InstructionSelector::VisitLoad(OpIndex node, OpIndex value,
       code |= SharedBaseField::encode(SharedFlag{true});
     }
   }
-  Emit(code, 1, outputs, input_count, inputs, temp_count, temps);
+  return Emit(code, 1, outputs, input_count, inputs, temp_count, temps);
 }
 
 void InstructionSelector::VisitLoad(OpIndex node) {
@@ -6368,32 +6368,28 @@ void InstructionSelector::VisitI64x2Abs(OpIndex node) {
   }
 }
 
-bool InstructionSelector::CanOptimizeF64x2PromoteLowF32x4(OpIndex node) {
-  const Simd128UnaryOp& op = Cast<Opmask::kSimd128F64x2PromoteLowF32x4>(node);
-  V<Simd128> input = op.input();
-  const Simd128LoadTransformOp* load_transform =
-      TryCast<Opmask::kSimd128LoadTransform64Zero>(input);
-  return load_transform != nullptr && CanCover(node, input) &&
-         (!load_transform->load_kind.with_trap_handler ||
-          CanCoverTrappingLoad(node, input));
-}
-
 void InstructionSelector::VisitF64x2PromoteLowF32x4(OpIndex node) {
-  X64OperandGenerator g(this);
   const Simd128UnaryOp& op = Cast<Simd128UnaryOp>(node);
   DCHECK_EQ(op.input_count, 1);
   InstructionCode code = kX64F64x2PromoteLowF32x4;
-  if (CanOptimizeF64x2PromoteLowF32x4(node)) {
-    V<Simd128> input = op.input();
-    const Simd128LoadTransformOp& load_transform =
-        Cast<Simd128LoadTransformOp>(input);
-    if (load_transform.load_kind.with_trap_handler) {
+  V<Simd128> input = op.input();
+  if (const Simd128LoadTransformOp* load_transform =
+          TryCast<Opmask::kSimd128LoadTransform64Zero>(input);
+      load_transform != nullptr && CanCover(node, input) &&
+      (!load_transform->load_kind.with_trap_handler ||
+       CanCoverTrappingLoad(node, input))) {
+    if (load_transform->load_kind.with_trap_handler) {
       code |= AccessModeField::encode(kMemoryAccessTrapping);
     }
     // LoadTransforms cannot be eliminated, so they are visited even if
     // unused. Mark it as defined so that we don't visit it.
     MarkAsDefined(input);
-    VisitLoad(node, input, code);
+    Instruction* instr = VisitLoad(node, input, code);
+    if (load_transform->load_kind.with_trap_handler) {
+      // Record the folded load's source position so out-of-bounds traps report
+      // the load offset. SetSourcePosition keeps the first entry recorded here.
+      UpdateSourcePosition(instr, input);
+    }
     return;
   }
 
