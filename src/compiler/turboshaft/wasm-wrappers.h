@@ -840,10 +840,8 @@ class WasmWrapperTSGraphBuilder : public wasm::WasmGraphBuilderBase<Assembler> {
         this->GetBuiltinPointerTarget(Builtin::kPerformPromiseThen);
     auto* then_call_desc =
         GetBuiltinCallDescriptor(Builtin::kPerformPromiseThen, __ graph_zone());
-    V<WordPtr> isolate = __ IsolateField(IsolateFieldId::kIsolateAddress);
-    V<Word32> promise_hook_flags = __ Load(
-        isolate, LoadOp::Kind::RawAligned().NotLoadEliminable(),
-        MemoryRepresentation::Uint32(), Isolate::promise_hook_flags_offset());
+    V<Word32> promise_hook_flags =
+        __ template LoadIsolateField<IsolateFieldId::kPromiseHookFlags>();
     // LINT.IfChange(PromiseHookFlags)
 #ifdef V8_ENABLE_PROMISE_HOOKS
     constexpr uint32_t kHookMask =

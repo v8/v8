@@ -1466,11 +1466,6 @@ ExternalReference ExternalReference::cpu_features() {
   return ExternalReference(&CpuFeatures::supported_);
 }
 
-ExternalReference ExternalReference::promise_hook_flags_address(
-    Isolate* isolate) {
-  return ExternalReference(isolate->promise_hook_flags_address());
-}
-
 ExternalReference
 ExternalReference::compare_operation_feedback_transition_table() {
   return ExternalReference(CompareOperationFeedback::GetTransitionMapAddress());

@@ -1596,6 +1596,7 @@ struct IsolateFieldLoadInfo {
   V(Exception, AnyUncompressedTagged, thread_local_top().exception_)           \
   V(IsOnCentralStackFlag, Uint8, thread_local_top().is_on_central_stack_flag_) \
   V(JsLimit, UintPtr, stack_guard()->jslimit(), NotLoadEliminable())           \
+  V(PromiseHookFlags, Uint32, promise_hook_flags(), NotLoadEliminable())       \
   V(RealJsLimit, UintPtr, stack_guard()->real_jslimit(), NotLoadEliminable())  \
   V_UNCHECKED(NoHeapWriteInterruptRequest, Uint8, NotLoadEliminable())
 
@@ -1626,11 +1627,13 @@ struct IsolateFieldValueType {
   static constexpr MemoryRepresentation kRep = IsolateFieldLoadInfoFor(id).rep;
   static_assert(kRep == MemoryRepresentation::UintPtr() ||
                 kRep == MemoryRepresentation::Uint8() ||
+                kRep == MemoryRepresentation::Uint32() ||
                 kRep == MemoryRepresentation::AnyUncompressedTagged());
   using type = std::conditional_t<
       kRep == MemoryRepresentation::UintPtr(), WordPtr,
-      std::conditional_t<kRep == MemoryRepresentation::Uint8(), Word32,
-                         Object>>;
+      std::conditional_t<kRep == MemoryRepresentation::Uint8() ||
+                             kRep == MemoryRepresentation::Uint32(),
+                         Word32, Object>>;
 };
 
 template <IsolateFieldId id>

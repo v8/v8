@@ -1089,8 +1089,11 @@ class Internals {
       kCurrentMicrotaskQueueOffset + kApiSystemPointerSize;
   static const int kAllocationSiteCacheOffset =
       kCurrentMicrotaskNativeContextOffset + kApiSystemPointerSize;
-  static const int kIsolateRootsOffset =
+  // The uint32 flags are padded to system pointer size.
+  static const int kPromiseHookFlagsOffset =
       kAllocationSiteCacheOffset + kApiSystemPointerSize;
+  static const int kIsolateRootsOffset =
+      kPromiseHookFlagsOffset + kApiSystemPointerSize;
 
 #if V8_TARGET_ARCH_PPC64
   static constexpr int kFrameCPSlotCount = 1;

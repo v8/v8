@@ -7325,18 +7325,20 @@ void Isolate::UpdatePromiseHookProtector() {
 
 void Isolate::PromiseHookStateUpdated() {
 #ifdef V8_ENABLE_PROMISE_HOOKS
-  promise_hook_flags_ =
-      (promise_hook_flags_ & PromiseHookFields::HasContextPromiseHook::kMask) |
+  uint32_t flags =
+      (isolate_data_.promise_hook_flags() &
+       PromiseHookFields::HasContextPromiseHook::kMask) |
       PromiseHookFields::HasIsolatePromiseHook::encode(promise_hook_) |
       PromiseHookFields::HasAsyncEventDelegate::encode(async_event_delegate_) |
       PromiseHookFields::IsDebugActive::encode(debug()->is_active());
 #else
-  promise_hook_flags_ =
+  uint32_t flags =
       PromiseHookFields::HasAsyncEventDelegate::encode(async_event_delegate_) |
       PromiseHookFields::IsDebugActive::encode(debug()->is_active());
 #endif  // V8_ENABLE_PROMISE_HOOKS
+  isolate_data_.set_promise_hook_flags(flags);
 
-  if (promise_hook_flags_ != 0) {
+  if (flags != 0) {
     UpdatePromiseHookProtector();
   }
 }

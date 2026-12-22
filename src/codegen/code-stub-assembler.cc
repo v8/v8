@@ -20188,8 +20188,7 @@ TNode<BoolT> CodeStubAssembler::HasAsyncEventDelegate() {
 }
 
 TNode<Uint32T> CodeStubAssembler::PromiseHookFlags() {
-  return Load<Uint32T>(ExternalConstant(
-    ExternalReference::promise_hook_flags_address(isolate())));
+  return Load<Uint32T>(IsolateField(IsolateFieldId::kPromiseHookFlags));
 }
 
 TNode<BoolT> CodeStubAssembler::IsIsolatePromiseHookEnabled(

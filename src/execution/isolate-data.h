@@ -200,6 +200,8 @@ class IsolateData final {
   void set_has_debug_resume_generator_check(bool value) {
     has_debug_resume_generator_check_ = value ? 1 : 0;
   }
+  uint32_t promise_hook_flags() const { return promise_hook_flags_; }
+  void set_promise_hook_flags(uint32_t value) { promise_hook_flags_ = value; }
   int32_t* regexp_static_result_offsets_vector() const {
     return regexp_static_result_offsets_vector_;
   }
@@ -473,6 +475,10 @@ class IsolateData final {
   // Pointer to the direct-mapped AllocationSiteCache owned by Isolate (cleared
   // on every GC prologue) for JSArray elements transition tracking.
   AllocationSiteCache* allocation_site_cache_ = nullptr;
+
+  uint32_t promise_hook_flags_ = 0;
+  V8_NO_UNIQUE_ADDRESS uint8_t
+      roots_table_alignment_padding_[kRootsTableAlignmentPaddingSize];
 
   RootsTable roots_table_;
   ExternalReferenceTable external_reference_table_;

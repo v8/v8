@@ -1928,8 +1928,9 @@ class V8_EXPORT_PRIVATE Isolate final : private HiddenFactory {
 
 #ifdef V8_ENABLE_JAVASCRIPT_PROMISE_HOOKS
   void SetHasContextPromiseHooks(bool context_promise_hook) {
-    promise_hook_flags_ = PromiseHookFields::HasContextPromiseHook::update(
-        promise_hook_flags_, context_promise_hook);
+    isolate_data_.set_promise_hook_flags(
+        PromiseHookFields::HasContextPromiseHook::update(
+            isolate_data_.promise_hook_flags(), context_promise_hook));
     PromiseHookStateUpdated();
   }
 #endif  // V8_ENABLE_JAVASCRIPT_PROMISE_HOOKS
@@ -1937,18 +1938,10 @@ class V8_EXPORT_PRIVATE Isolate final : private HiddenFactory {
   bool HasContextPromiseHooks() const {
 #ifdef V8_ENABLE_JAVASCRIPT_PROMISE_HOOKS
     return PromiseHookFields::HasContextPromiseHook::decode(
-        promise_hook_flags_);
+        isolate_data_.promise_hook_flags());
 #else
     return false;
 #endif  // V8_ENABLE_JAVASCRIPT_PROMISE_HOOKS
-  }
-
-  Address promise_hook_flags_address() {
-    return reinterpret_cast<Address>(&promise_hook_flags_);
-  }
-
-  static constexpr int promise_hook_flags_offset() {
-    return offsetof(Isolate, promise_hook_flags_);
   }
 
   Address async_event_delegate_address() {
@@ -2631,7 +2624,7 @@ class V8_EXPORT_PRIVATE Isolate final : private HiddenFactory {
   bool HasIsolatePromiseHooks() const {
 #ifdef V8_ENABLE_PROMISE_HOOKS
     return PromiseHookFields::HasIsolatePromiseHook::decode(
-        promise_hook_flags_);
+        isolate_data_.promise_hook_flags());
 #else
     return false;
 #endif  // V8_ENABLE_PROMISE_HOOKS
@@ -2639,7 +2632,7 @@ class V8_EXPORT_PRIVATE Isolate final : private HiddenFactory {
 
   bool HasAsyncEventDelegate() const {
     return PromiseHookFields::HasAsyncEventDelegate::decode(
-        promise_hook_flags_);
+        isolate_data_.promise_hook_flags());
   }
 
   void AddCrashKeysForIsolateAndHeapPointers();
@@ -2936,7 +2929,6 @@ class V8_EXPORT_PRIVATE Isolate final : private HiddenFactory {
   cppgc::Persistent<debug::ConsoleDelegate> console_delegate_;
 
   debug::AsyncEventDelegate* async_event_delegate_ = nullptr;
-  uint32_t promise_hook_flags_ = 0;
   uint32_t current_async_task_id_ = 0;
 
   std::unique_ptr<LocalIsolate> main_thread_local_isolate_;

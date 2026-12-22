@@ -57,6 +57,9 @@ namespace v8::internal {
   V(CurrentMicrotaskNativeContext, kSystemPointerSize,                         \
     current_microtask_native_context)                                          \
   V(AllocationSiteCache, kSystemPointerSize, allocation_site_cache)            \
+  V(PromiseHookFlags, kUInt32Size, promise_hook_flags)                         \
+  PADDING_FIELD(kSystemPointerSize, V, RootsTableAlignmentPadding,             \
+                roots_table_alignment_padding)                                 \
   /* Full tables (arbitrary size, potentially slower access). */               \
   V(RootsTable, RootsTable::kEntriesCount* kSystemPointerSize, roots_table)    \
   V(ExternalReferenceTable, ExternalReferenceTable::kSizeInBytes,              \
