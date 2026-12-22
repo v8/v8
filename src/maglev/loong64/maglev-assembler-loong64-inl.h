@@ -909,7 +909,9 @@ inline void MaglevAssembler::Move(Register dst, int32_t i) {
   li(dst, Operand(i));
 }
 inline void MaglevAssembler::Move(Register dst, uint32_t i) {
-  li(dst, Operand(i));
+  // Keep Uint32 constants in the sign-extended form that every other 32-bit
+  // producer leaves behind, matching IsZeroExtendedRepresentation.
+  li(dst, Operand(static_cast<int32_t>(i)));
 }
 inline void MaglevAssembler::Move(Register dst, intptr_t p) {
   li(dst, Operand(p));

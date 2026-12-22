@@ -2064,17 +2064,30 @@ void CheckedInt32ToUint32::GenerateCode(MaglevAssembler* masm,
 void CheckedIntPtrToUint32::SetValueLocationConstraints() {
   UseRegister(ValueInput());
   DefineSameAsFirst(this);
+#ifdef V8_TARGET_ARCH_64_BIT
   set_temporaries_needed(1);
+#endif
 }
 
 void CheckedIntPtrToUint32::GenerateCode(MaglevAssembler* masm,
                                          const ProcessingState& state) {
+  Register value = ToRegister(ValueInput());
+  DCHECK_EQ(value, ToRegister(result()));
+#ifdef V8_TARGET_ARCH_64_BIT
   MaglevAssembler::TemporaryRegisterScope temps(masm);
   Register scratch = temps.Acquire();
-  __ Move(scratch, std::numeric_limits<uint32_t>::max());
+  __ Move(scratch, static_cast<intptr_t>(std::numeric_limits<uint32_t>::max()));
   __ CompareIntPtrAndJumpIf(
-      ToRegister(ValueInput()), scratch, kUnsignedGreaterThan,
+      value, scratch, kUnsignedGreaterThan,
       __ GetDeoptLabel(this, DeoptimizeReason::kNotUint32));
+  if constexpr (!IsZeroExtendedRepresentation(ValueRepresentation::kUint32)) {
+    __ SignExtend32To64Bits(value, value);
+  }
+#else
+  __ CompareInt32AndJumpIf(
+      value, 0, kLessThan,
+      __ GetDeoptLabel(this, DeoptimizeReason::kNotUint32));
+#endif
 }
 
 void UnsafeInt32ToUint32::SetValueLocationConstraints() {

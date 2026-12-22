@@ -332,6 +332,32 @@ TEST_F(MaglevAssemblerTest, SetSlotAddressForFixedArrayElementLargeIndex) {
   as.Jump(&fail);
   FinalizeAndRun(&pass, &fail);
 }
+
+TEST_F(MaglevAssemblerTest, MoveUint32MatchesRepresentation) {
+  constexpr bool kZeroExtended =
+      IsZeroExtendedRepresentation(ValueRepresentation::kUint32);
+  constexpr uint32_t kValues[] = {
+      0u,
+      1u,
+      static_cast<uint32_t>(std::numeric_limits<int32_t>::max()),
+      static_cast<uint32_t>(std::numeric_limits<int32_t>::min()),
+      std::numeric_limits<uint32_t>::max() - 1,
+      std::numeric_limits<uint32_t>::max(),
+  };
+  Label pass, fail;
+  as.CodeEntry();
+  for (uint32_t value : kValues) {
+    as.Move(kReturnRegister0, value);
+    intptr_t expected =
+        kZeroExtended ? static_cast<intptr_t>(value)
+                      : static_cast<intptr_t>(static_cast<int32_t>(value));
+    as.Move(kReturnRegister1, expected);
+    as.CompareIntPtrAndJumpIf(kReturnRegister0, kReturnRegister1, kNotEqual,
+                              &fail);
+  }
+  as.Jump(&pass);
+  FinalizeAndRun(&pass, &fail);
+}
 #endif  // V8_TARGET_ARCH_LOONG64 || V8_TARGET_ARCH_RISCV64
 
 #if V8_TARGET_ARCH_ARM64
