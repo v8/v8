@@ -61,6 +61,7 @@ class Debug::TemporaryObjectsTracker : public HeapObjectAllocationTracker {
   TemporaryObjectsTracker& operator=(const TemporaryObjectsTracker&) = delete;
 
   void AllocationEvent(Address addr, int size) override {
+    base::MutexGuard guard(&mutex_);
     if (disabled) {
       RemoveFromRegions(addr, addr + size);
       return;
@@ -91,6 +92,7 @@ class Debug::TemporaryObjectsTracker : public HeapObjectAllocationTracker {
       // with embedder fields as non temporary.
       return false;
     }
+    base::MutexGuard guard(&mutex_);
     Address addr = obj->address();
     return HasRegionContainingObject(addr, addr + obj->Size());
   }
@@ -176,7 +178,7 @@ class Debug::TemporaryObjectsTracker : public HeapObjectAllocationTracker {
   // (exclusive) address of regions. We index by end address for faster lookup.
   // Map: end address => start address
   std::map<Address, Address> regions_;
-  base::Mutex mutex_;
+  mutable base::Mutex mutex_;
 };
 
 Debug::Debug(Isolate* isolate)
