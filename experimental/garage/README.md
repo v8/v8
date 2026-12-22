@@ -344,6 +344,9 @@ child, and SIGTERM/SIGINT/SIGHUP restore the terminal before dying.
   a deopt to the compilation it came from, and when `garage` refuses to guess.
 - **[docs/development.md](docs/development.md)** — building, testing and
   hacking on `garage` itself.
+- **[plugins/v8-garage](plugins/v8-garage/README.md)** — Jetski / Antigravity
+  plugin that runs `d8` with context-inferred trace flags and opens `garage`
+  in the side pane (`sh experimental/garage/plugins/v8-garage/install.sh`).
 
 Bug reports are much easier to act on with the trace attached — `garage --debug`
 writes diagnostics to `garage.log`, and `E` exports the view you were looking at.

@@ -1,0 +1,1346 @@
+<!--
+  Copyright 2026 the V8 project authors. All rights reserved.
+  Use of this source code is governed by a BSD-style license that can be
+  found in the LICENSE file.
+-->
+<meta charset="utf-8">
+<title>V8 Garage</title>
+<style>
+:root {
+  --g-bg: var(--color-background-primary, #0f1117);
+  --g-bar-bg: var(--color-background-secondary, #161b26);
+  --g-pill-bg: var(--color-background-tertiary, #212836);
+  --g-fg: var(--color-text-primary, #e6edf3);
+  --g-fg-muted: var(--color-text-secondary, #8b949e);
+  --g-border: var(--color-border-primary, #2d3545);
+  --g-accent: var(--color-text-info, #58a6ff);
+  --g-warn: var(--color-text-warning, #d29922);
+  --g-ok: var(--color-text-success, #3fb950);
+  --g-font: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
+  --g-mono: "JetBrains Mono", "Cascadia Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--g-bg);
+  color: var(--g-fg);
+  font-family: var(--g-font);
+  font-size: 12px;
+}
+
+#app {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+}
+
+#toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 8px;
+  background: var(--g-bar-bg);
+  border-bottom: 1px solid var(--g-border);
+  user-select: none;
+}
+
+select, button {
+  font-family: var(--g-font);
+  font-size: 11px;
+  line-height: 1;
+  height: 22px;
+  border-radius: 4px;
+  border: 1px solid var(--g-border);
+  background: var(--g-pill-bg);
+  color: var(--g-fg);
+  padding: 0 7px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+select {
+  max-width: 180px;
+  text-overflow: ellipsis;
+}
+
+button:hover, select:hover {
+  border-color: var(--g-accent);
+}
+
+button:disabled, select:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+button.accent {
+  border-color: var(--g-accent);
+  color: var(--g-accent);
+}
+
+#cmd-pill {
+  flex: 1;
+  min-width: 60px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--g-mono);
+  font-size: 11px;
+  color: var(--g-fg-muted);
+  padding: 3px 6px;
+  border-radius: 4px;
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  text-align: left;
+}
+
+#cmd-pill:hover {
+  background: var(--g-pill-bg);
+  border-color: var(--g-border);
+  color: var(--g-fg);
+}
+
+#warning-banner {
+  display: none;
+  padding: 4px 10px;
+  font-size: 11px;
+  background: rgba(210, 153, 34, 0.14);
+  color: var(--g-warn);
+  border-bottom: 1px solid var(--g-border);
+}
+
+#stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  background: #0d1117;
+  overflow: hidden;
+}
+
+#terminal {
+  width: 100%;
+  height: 100%;
+  padding: 4px 6px;
+  outline: none;
+  overflow: hidden;
+  background: #0d1117;
+  color: #e6edf3;
+  font-family: var(--g-mono);
+  font-size: 12px;
+  line-height: 15px;
+  font-variant-ligatures: none;
+  cursor: default;
+}
+
+#terminal .row {
+  white-space: pre;
+  overflow: hidden;
+  margin: 0;
+  padding: 0;
+}
+
+#terminal .row span {
+  padding: 1px 0;
+}
+
+#measure {
+  position: absolute;
+  visibility: hidden;
+  pointer-events: none;
+  white-space: pre;
+  font-family: var(--g-mono);
+  font-size: 12px;
+  line-height: 15px;
+  font-variant-ligatures: none;
+  top: -9999px;
+  left: -9999px;
+}
+
+#empty-state {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  text-align: center;
+  background: var(--g-bg);
+  color: var(--g-fg-muted);
+  z-index: 5;
+}
+
+#empty-state.hidden {
+  display: none;
+}
+
+#empty-state h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--g-fg);
+}
+
+#empty-state code {
+  font-family: var(--g-mono);
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--g-pill-bg);
+  color: var(--g-fg);
+}
+
+#exited-pill {
+  display: none;
+  font-size: 11px;
+  color: var(--g-warn);
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="toolbar">
+    <select id="session-select" title="Active Garage trace session" disabled>
+      <option value="">No session</option>
+    </select>
+    <select id="compare-select" title="Launch dual-run diff (D) against another session" disabled>
+      <option value="">Diff with…</option>
+    </select>
+    <button id="cmd-pill" title="Click to copy full d8/garage command" disabled>No trace loaded</button>
+    <span id="exited-pill">Exited</span>
+    <button id="reopen-btn" class="accent" style="display:none" title="Reopen the Garage TUI on the already-captured trace">Reopen TUI</button>
+    <button id="attach-btn" class="accent" style="display:none" title="Attach last y/Y copied snippet from Garage to your next chat message">Attach Copied</button>
+    <button id="rerun-btn" title="Re-run d8 and reload a fresh trace in Garage" disabled>Re-run d8</button>
+  </div>
+  <div id="warning-banner"></div>
+  <div id="stage">
+    <div id="terminal" tabindex="0" role="application" aria-label="V8 Garage Terminal"></div>
+    <span id="measure">MMMMMMMMMM</span>
+    <div id="empty-state">
+      <h3>V8 Garage</h3>
+      <div>Ask the agent in chat: <code>show me this in garage</code></div>
+      <div style="max-width: 380px; line-height: 1.45;">
+        The agent will pick the right <code>d8</code> flags (Maglev, Turbolev, Turboshaft, bytecode, deopts, disassembly, or before/after diff) and open the interactive TUI here.
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  // --- Minimal JSON-RPC 2.0 MCP App Bridge over postMessage ---
+  let nextRpcId = 1;
+  const pending = new Map();
+  let hostCapabilities = {};
+
+  function postRpc(msg) {
+    window.parent.postMessage(msg, '*');
+  }
+
+  function sendRequest(method, params) {
+    const id = nextRpcId++;
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      postRpc({ jsonrpc: '2.0', id, method, params: params || {} });
+    });
+  }
+
+  function sendNotification(method, params) {
+    postRpc({ jsonrpc: '2.0', method, params: params || {} });
+  }
+
+  function callServerTool(name, args) {
+    return sendRequest('tools/call', { name, arguments: args || {} }).then((res) => {
+      if (res && res.isError) {
+        const msg = (res.content && res.content[0] && res.content[0].text) || 'Tool call failed';
+        throw new Error(msg);
+      }
+      return (res && res.structuredContent) || {};
+    });
+  }
+
+  // --- Self-contained ANSI cell-grid terminal tailored for V8 Garage ---
+  // Implements the exact VT/CSI/SGR/OSC-52 output vocabulary emitted by
+  // experimental/garage/src/tui.rs and encodes keyboard + SGR-1006 mouse
+  // events back to Garage's input decoder.
+  const DEFAULT_BG = '#0d1117';
+  const DEFAULT_FG = '#e6edf3';
+  const ANSI16 = [
+    '#0d1117', '#ff7b72', '#3fb950', '#d29922',
+    '#58a6ff', '#bc8cff', '#39c5cf', '#d0d7de',
+    '#6e7681', '#ffa198', '#56d364', '#e3b341',
+    '#79c0ff', '#d2a8ff', '#56d4dd', '#ffffff',
+  ];
+
+  function ansi256Color(idx) {
+    if (idx < 0 || idx > 255) return '';
+    if (idx < 16) return ANSI16[idx];
+    if (idx < 232) {
+      const n = idx - 16;
+      const r = Math.floor(n / 36);
+      const g = Math.floor((n % 36) / 6);
+      const b = n % 6;
+      const v = (c) => (c === 0 ? 0 : 55 + c * 40);
+      return `rgb(${v(r)},${v(g)},${v(b)})`;
+    }
+    const gray = 8 + (idx - 232) * 10;
+    return `rgb(${gray},${gray},${gray})`;
+  }
+
+  function isWideCodePoint(cp) {
+    return (
+      (cp >= 0x1100 && cp <= 0x115f) ||
+      (cp >= 0x231a && cp <= 0x231b) ||
+      (cp >= 0x2329 && cp <= 0x232a) ||
+      (cp >= 0x23e9 && cp <= 0x23ec) ||
+      cp === 0x23f0 || cp === 0x23f3 ||
+      (cp >= 0x25fd && cp <= 0x25fe) ||
+      (cp >= 0x2614 && cp <= 0x2615) ||
+      (cp >= 0x2648 && cp <= 0x2653) ||
+      cp === 0x267f || cp === 0x2693 || cp === 0x26a1 ||
+      (cp >= 0x26aa && cp <= 0x26ab) ||
+      (cp >= 0x26bd && cp <= 0x26be) ||
+      (cp >= 0x26c4 && cp <= 0x26c5) ||
+      cp === 0x26ce || cp === 0x26d4 || cp === 0x26ea ||
+      (cp >= 0x26f2 && cp <= 0x26f3) || cp === 0x26f5 ||
+      cp === 0x26fa || cp === 0x26fd || cp === 0x2705 ||
+      (cp >= 0x270a && cp <= 0x270b) || cp === 0x2728 ||
+      cp === 0x274c || cp === 0x274e ||
+      (cp >= 0x2753 && cp <= 0x2755) || cp === 0x2757 ||
+      (cp >= 0x2795 && cp <= 0x2797) || cp === 0x27b0 ||
+      cp === 0x27bf || (cp >= 0x2b1b && cp <= 0x2b1c) ||
+      cp === 0x2b50 || cp === 0x2b55 ||
+      (cp >= 0x2e80 && cp <= 0x303e) ||
+      (cp >= 0x3041 && cp <= 0x33bf) ||
+      (cp >= 0x3400 && cp <= 0x4dbf) ||
+      (cp >= 0x4e00 && cp <= 0xa4cf) ||
+      (cp >= 0xac00 && cp <= 0xd7a3) ||
+      (cp >= 0xf900 && cp <= 0xfaff) ||
+      (cp >= 0xff01 && cp <= 0xff60) ||
+      (cp >= 0xffe0 && cp <= 0xffe6) ||
+      (cp >= 0x1f000 && cp <= 0x1faff) ||
+      (cp >= 0x20000 && cp <= 0x3fffd)
+    );
+  }
+
+  function isZeroWidthCodePoint(cp) {
+    return (
+      cp === 0x00ad ||
+      (cp >= 0x0300 && cp <= 0x036f) ||
+      (cp >= 0x200b && cp <= 0x200f) ||
+      (cp >= 0xfe00 && cp <= 0xfe0f) ||
+      cp === 0xfeff
+    );
+  }
+
+  class GarageTerminal {
+    constructor(containerEl, measureEl, onData, onOsc52) {
+      this.el = containerEl;
+      this.measureEl = measureEl;
+      this.onData = onData;
+      this.onOsc52 = onOsc52;
+      this.cols = 120;
+      this.rows = 38;
+      this.cellW = 7.2;
+      this.cellH = 15;
+      this.cx = 0;
+      this.cy = 0;
+      this.style = { fg: '', bg: '', flags: 0 }; // flags: 1=bold 2=dim 4=italic 8=underline 16=reverse
+      this.styleCssCache = new Map();
+      this.decoder = new TextDecoder('utf-8', { fatal: false });
+      this.state = 0; // 0=GROUND 1=ESC 2=CSI 3=OSC 4=OSC_ESC
+      this.csiBuf = '';
+      this.oscBuf = '';
+      this.syncDepth = 0;
+      this.mouseEnabled = true;
+      this.rafPending = false;
+      this.rowEls = [];
+      this.grid = [];
+      this.dirty = [];
+      this._allocGrid(this.cols, this.rows);
+      this._bindInput();
+    }
+
+    _blankCell() {
+      return { ch: ' ', css: '', cont: false };
+    }
+
+    _allocGrid(cols, rows) {
+      this.cols = Math.max(20, Math.min(400, cols));
+      this.rows = Math.max(4, Math.min(200, rows));
+      this.grid = new Array(this.rows);
+      this.dirty = new Array(this.rows);
+      this.el.textContent = '';
+      this.rowEls = new Array(this.rows);
+      const frag = document.createDocumentFragment();
+      for (let y = 0; y < this.rows; y++) {
+        const row = new Array(this.cols);
+        for (let x = 0; x < this.cols; x++) row[x] = this._blankCell();
+        this.grid[y] = row;
+        this.dirty[y] = true;
+        const div = document.createElement('div');
+        div.className = 'row';
+        div.style.height = this.cellH + 'px';
+        div.style.lineHeight = this.cellH + 'px';
+        this.rowEls[y] = div;
+        frag.appendChild(div);
+      }
+      this.el.appendChild(frag);
+      this.cx = Math.min(this.cx, this.cols - 1);
+      this.cy = Math.min(this.cy, this.rows - 1);
+    }
+
+    reset() {
+      this.decoder = new TextDecoder('utf-8', { fatal: false });
+      this.state = 0;
+      this.csiBuf = '';
+      this.oscBuf = '';
+      this.syncDepth = 0;
+      this.cx = 0;
+      this.cy = 0;
+      this.style = { fg: '', bg: '', flags: 0 };
+      this._clearAll();
+      this.flushNow();
+    }
+
+    _clearAll() {
+      for (let y = 0; y < this.rows; y++) {
+        const row = this.grid[y];
+        for (let x = 0; x < this.cols; x++) {
+          row[x].ch = ' ';
+          row[x].css = '';
+          row[x].cont = false;
+        }
+        this.dirty[y] = true;
+      }
+    }
+
+    measureCell() {
+      const rect = this.measureEl.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        this.cellW = rect.width / 10;
+        this.cellH = Math.max(12, Math.round(rect.height));
+      }
+    }
+
+    fit(stageWidth, stageHeight) {
+      this.measureCell();
+      const padX = 12;
+      const padY = 8;
+      const availW = Math.max(0, stageWidth - padX);
+      const availH = Math.max(0, stageHeight - padY);
+      if (availW < 40 || availH < 20) return false;
+      const cols = Math.max(20, Math.floor(availW / this.cellW));
+      const rows = Math.max(4, Math.floor(availH / this.cellH));
+      if (cols !== this.cols || rows !== this.rows) {
+        this._allocGrid(cols, rows);
+        return true;
+      }
+      return false;
+    }
+
+    _currentCss() {
+      const s = this.style;
+      if (!s.fg && !s.bg && s.flags === 0) return '';
+      const key = `${s.fg}|${s.bg}|${s.flags}`;
+      let css = this.styleCssCache.get(key);
+      if (css !== undefined) return css;
+      let fg = s.fg;
+      let bg = s.bg;
+      if (s.flags & 16) {
+        const tmp = fg || DEFAULT_FG;
+        fg = bg || DEFAULT_BG;
+        bg = tmp;
+      }
+      const parts = [];
+      if (fg) parts.push(`color:${fg}`);
+      if (bg) parts.push(`background:${bg}`);
+      if (s.flags & 1) parts.push('font-weight:700');
+      if (s.flags & 2) parts.push('opacity:0.65');
+      if (s.flags & 4) parts.push('font-style:italic');
+      if (s.flags & 8) parts.push('text-decoration:underline');
+      css = parts.join(';');
+      if (this.styleCssCache.size > 4096) this.styleCssCache.clear();
+      this.styleCssCache.set(key, css);
+      return css;
+    }
+
+    _putChar(ch) {
+      const cp = ch.codePointAt(0);
+      if (cp < 0x20 || (cp >= 0x7f && cp <= 0x9f) || isZeroWidthCodePoint(cp)) return;
+      if (this.cy < 0 || this.cy >= this.rows || this.cx < 0 || this.cx >= this.cols) return;
+      const w = isWideCodePoint(cp) ? 2 : 1;
+      const row = this.grid[this.cy];
+      const css = this._currentCss();
+      if (row[this.cx].cont && this.cx > 0) {
+        row[this.cx - 1].ch = ' ';
+        row[this.cx - 1].cont = false;
+      }
+      if (this.cx + 1 < this.cols && row[this.cx + 1].cont) {
+        row[this.cx + 1].ch = ' ';
+        row[this.cx + 1].cont = false;
+      }
+      row[this.cx].ch = ch;
+      row[this.cx].css = css;
+      row[this.cx].cont = false;
+      if (w === 2 && this.cx + 1 < this.cols) {
+        row[this.cx + 1].ch = ' ';
+        row[this.cx + 1].css = css;
+        row[this.cx + 1].cont = true;
+      }
+      this.dirty[this.cy] = true;
+      this.cx += w;
+    }
+
+    _applySgr(params) {
+      const nums = params === '' ? [0] : params.split(';').map((p) => (p === '' ? 0 : parseInt(p, 10) || 0));
+      for (let i = 0; i < nums.length; i++) {
+        const n = nums[i];
+        if (n === 0) {
+          this.style = { fg: '', bg: '', flags: 0 };
+        } else if (n === 1) {
+          this.style.flags |= 1;
+        } else if (n === 2) {
+          this.style.flags |= 2;
+        } else if (n === 3) {
+          this.style.flags |= 4;
+        } else if (n === 4) {
+          this.style.flags |= 8;
+        } else if (n === 7) {
+          this.style.flags |= 16;
+        } else if (n === 22) {
+          this.style.flags &= ~(1 | 2);
+        } else if (n === 23) {
+          this.style.flags &= ~4;
+        } else if (n === 24) {
+          this.style.flags &= ~8;
+        } else if (n === 27) {
+          this.style.flags &= ~16;
+        } else if (n >= 30 && n <= 37) {
+          this.style.fg = ANSI16[n - 30];
+        } else if (n === 39) {
+          this.style.fg = '';
+        } else if (n >= 40 && n <= 47) {
+          this.style.bg = ANSI16[n - 40];
+        } else if (n === 49) {
+          this.style.bg = '';
+        } else if (n >= 90 && n <= 97) {
+          this.style.fg = ANSI16[8 + (n - 90)];
+        } else if (n >= 100 && n <= 107) {
+          this.style.bg = ANSI16[8 + (n - 100)];
+        } else if (n === 38 || n === 48) {
+          const isBg = n === 48;
+          const mode = nums[i + 1];
+          let color = '';
+          if (mode === 5 && i + 2 < nums.length) {
+            color = ansi256Color(nums[i + 2]);
+            i += 2;
+          } else if (mode === 2 && i + 4 < nums.length) {
+            color = `rgb(${nums[i + 2]},${nums[i + 3]},${nums[i + 4]})`;
+            i += 4;
+          }
+          if (color) {
+            if (isBg) this.style.bg = color;
+            else this.style.fg = color;
+          }
+        }
+      }
+    }
+
+    _handleCsi(raw, finalCh) {
+      const isPrivate = raw.startsWith('?');
+      const params = isPrivate ? raw.slice(1) : raw;
+      if (isPrivate) {
+        if (finalCh === 'h' || finalCh === 'l') {
+          const enable = finalCh === 'h';
+          for (const part of params.split(';')) {
+            const p = parseInt(part, 10);
+            if (p === 1049) {
+              this._clearAll();
+              this.cx = 0;
+              this.cy = 0;
+              this.style = { fg: '', bg: '', flags: 0 };
+            } else if (p === 2026) {
+              if (enable) this.syncDepth++;
+              else if (this.syncDepth > 0) this.syncDepth--;
+            } else if (p === 1000 || p === 1002 || p === 1006) {
+              this.mouseEnabled = enable;
+            }
+          }
+        }
+        return;
+      }
+
+      if (finalCh === 'm') {
+        this._applySgr(params);
+      } else if (finalCh === 'H' || finalCh === 'f') {
+        const parts = params ? params.split(';') : [];
+        const r = (parseInt(parts[0] || '1', 10) || 1) - 1;
+        const c = (parseInt(parts[1] || '1', 10) || 1) - 1;
+        this.cy = Math.max(0, Math.min(this.rows - 1, r));
+        this.cx = Math.max(0, Math.min(this.cols - 1, c));
+      } else if (finalCh === 'J') {
+        const mode = parseInt(params || '0', 10) || 0;
+        if (mode === 2 || mode === 3) {
+          this._clearAll();
+        } else if (mode === 0) {
+          for (let y = this.cy; y < this.rows; y++) {
+            const startX = y === this.cy ? this.cx : 0;
+            for (let x = startX; x < this.cols; x++) {
+              this.grid[y][x] = this._blankCell();
+            }
+            this.dirty[y] = true;
+          }
+        }
+      } else if (finalCh === 'K') {
+        const mode = parseInt(params || '0', 10) || 0;
+        if (this.cy >= 0 && this.cy < this.rows) {
+          const startX = mode === 0 ? this.cx : 0;
+          const endX = mode === 1 ? Math.min(this.cols, this.cx + 1) : this.cols;
+          for (let x = startX; x < endX; x++) {
+            this.grid[this.cy][x] = this._blankCell();
+          }
+          this.dirty[this.cy] = true;
+        }
+      }
+    }
+
+    _handleOsc(payload) {
+      if (payload.startsWith('52;')) {
+        const semi = payload.indexOf(';', 3);
+        if (semi >= 0 && this.onOsc52) {
+          this.onOsc52(payload.slice(semi + 1).trim());
+        }
+      }
+    }
+
+    writeBytes(bytes) {
+      const text = this.decoder.decode(bytes, { stream: true });
+      for (const ch of text) {
+        const code = ch.charCodeAt(0);
+        if (this.state === 0) {
+          if (code === 0x1b) {
+            this.state = 1;
+          } else if (code === 0x0d) {
+            this.cx = 0;
+          } else if (code === 0x0a) {
+            if (this.cy + 1 < this.rows) this.cy++;
+          } else if (code === 0x08) {
+            if (this.cx > 0) this.cx--;
+          } else if (code === 0x09) {
+            this.cx = Math.min(this.cols - 1, (Math.floor(this.cx / 8) + 1) * 8);
+          } else {
+            this._putChar(ch);
+          }
+        } else if (this.state === 1) {
+          if (ch === '[') {
+            this.state = 2;
+            this.csiBuf = '';
+          } else if (ch === ']') {
+            this.state = 3;
+            this.oscBuf = '';
+          } else {
+            this.state = 0;
+          }
+        } else if (this.state === 2) {
+          if (code >= 0x40 && code <= 0x7e) {
+            this._handleCsi(this.csiBuf, ch);
+            this.state = 0;
+            this.csiBuf = '';
+          } else if (this.csiBuf.length < 128) {
+            this.csiBuf += ch;
+          } else {
+            this.state = 0;
+            this.csiBuf = '';
+          }
+        } else if (this.state === 3) {
+          if (code === 0x07) {
+            this._handleOsc(this.oscBuf);
+            this.state = 0;
+            this.oscBuf = '';
+          } else if (code === 0x1b) {
+            this.state = 4;
+          } else if (this.oscBuf.length < 256 * 1024) {
+            this.oscBuf += ch;
+          }
+        } else if (this.state === 4) {
+          if (ch === '\\') {
+            this._handleOsc(this.oscBuf);
+          }
+          this.state = 0;
+          this.oscBuf = '';
+        }
+      }
+      if (this.syncDepth === 0) {
+        this._scheduleFlush();
+      }
+    }
+
+    _scheduleFlush() {
+      if (this.rafPending) return;
+      this.rafPending = true;
+      requestAnimationFrame(() => {
+        this.rafPending = false;
+        this.flushNow();
+      });
+    }
+
+    flushNow() {
+      for (let y = 0; y < this.rows; y++) {
+        if (!this.dirty[y]) continue;
+        this.dirty[y] = false;
+        const row = this.grid[y];
+        const div = this.rowEls[y];
+        const frag = document.createDocumentFragment();
+        let runCss = null;
+        let runText = '';
+        const pushRun = () => {
+          if (!runText) return;
+          if (!runCss) {
+            frag.appendChild(document.createTextNode(runText));
+          } else {
+            const span = document.createElement('span');
+            span.style.cssText = runCss;
+            span.textContent = runText;
+            frag.appendChild(span);
+          }
+          runText = '';
+        };
+        for (let x = 0; x < this.cols; x++) {
+          const cell = row[x];
+          if (cell.cont) continue;
+          if (cell.css !== runCss) {
+            pushRun();
+            runCss = cell.css;
+          }
+          runText += cell.ch;
+        }
+        pushRun();
+        div.textContent = '';
+        div.appendChild(frag);
+      }
+    }
+
+    focus() {
+      this.el.focus();
+    }
+
+    _cellFromMouse(e) {
+      const rect = this.el.getBoundingClientRect();
+      const x = Math.floor((e.clientX - rect.left - 6) / this.cellW);
+      const y = Math.floor((e.clientY - rect.top - 4) / this.cellH);
+      return {
+        cx: Math.max(1, Math.min(this.cols, x + 1)),
+        cy: Math.max(1, Math.min(this.rows, y + 1)),
+      };
+    }
+
+    _encodeKey(e) {
+      if (e.metaKey) return null;
+      const k = e.key;
+      if (k === 'Shift' || k === 'Control' || k === 'Alt' || k === 'Meta') return null;
+
+      let modBits = 0;
+      if (e.shiftKey) modBits |= 1;
+      if (e.altKey) modBits |= 2;
+      if (e.ctrlKey) modBits |= 4;
+      const modParam = modBits ? `;${modBits + 1}` : '';
+
+      if (k === 'Enter') return '\r';
+      if (k === 'Backspace') return e.altKey ? '\x1b\x7f' : '\x7f';
+      if (k === 'Tab') return e.shiftKey ? '\x1b[Z' : '\t';
+      if (k === 'Escape') return '\x1b';
+      if (k === 'ArrowUp') return modParam ? `\x1b[1${modParam}A` : '\x1b[A';
+      if (k === 'ArrowDown') return modParam ? `\x1b[1${modParam}B` : '\x1b[B';
+      if (k === 'ArrowRight') return modParam ? `\x1b[1${modParam}C` : '\x1b[C';
+      if (k === 'ArrowLeft') return modParam ? `\x1b[1${modParam}D` : '\x1b[D';
+      if (k === 'Home') return modParam ? `\x1b[1${modParam}H` : '\x1b[H';
+      if (k === 'End') return modParam ? `\x1b[1${modParam}F` : '\x1b[F';
+      if (k === 'Insert') return `\x1b[2${modParam}~`;
+      if (k === 'Delete') return `\x1b[3${modParam}~`;
+      if (k === 'PageUp') return `\x1b[5${modParam}~`;
+      if (k === 'PageDown') return `\x1b[6${modParam}~`;
+
+      if (e.ctrlKey && k.length === 1) {
+        const lower = k.toLowerCase();
+        if (lower === 'c' && !e.altKey) {
+          const sel = window.getSelection ? window.getSelection().toString() : '';
+          if (sel) return null;
+        }
+        const code = lower.charCodeAt(0);
+        if (code >= 0x61 && code <= 0x7a) {
+          const ctrl = String.fromCharCode(code - 0x60);
+          return e.altKey ? `\x1b${ctrl}` : ctrl;
+        }
+        if (k === ' ') return '\x00';
+      }
+
+      if (k.length === 1) {
+        return e.altKey ? `\x1b${k}` : k;
+      }
+      return null;
+    }
+
+    _bindInput() {
+      this.el.addEventListener('keydown', (e) => {
+        const seq = this._encodeKey(e);
+        if (seq !== null) {
+          e.preventDefault();
+          this.onData(seq);
+        }
+      });
+
+      const sendMouse = (e, cb, suffix) => {
+        if (!this.mouseEnabled || e.shiftKey) return;
+        const { cx, cy } = this._cellFromMouse(e);
+        let bits = cb;
+        if (e.altKey) bits |= 8;
+        if (e.ctrlKey) bits |= 16;
+        this.onData(`\x1b[<${bits};${cx};${cy}${suffix}`);
+      };
+
+      this.el.addEventListener('mousedown', (e) => {
+        this.focus();
+        if (e.shiftKey) return;
+        const btn = e.button === 0 ? 0 : e.button === 1 ? 1 : e.button === 2 ? 2 : -1;
+        if (btn >= 0) {
+          e.preventDefault();
+          sendMouse(e, btn, 'M');
+        }
+      });
+
+      this.el.addEventListener('mouseup', (e) => {
+        if (e.shiftKey) return;
+        const btn = e.button === 0 ? 0 : e.button === 1 ? 1 : e.button === 2 ? 2 : -1;
+        if (btn >= 0) {
+          sendMouse(e, btn, 'm');
+        }
+      });
+
+      let wheelAcc = 0;
+      this.el.addEventListener('wheel', (e) => {
+        if (!this.mouseEnabled) return;
+        e.preventDefault();
+        wheelAcc += e.deltaY;
+        const threshold = 24;
+        if (Math.abs(wheelAcc) >= threshold) {
+          const cb = wheelAcc < 0 ? 64 : 65;
+          wheelAcc = 0;
+          sendMouse(e, cb, 'M');
+        }
+      }, { passive: false });
+    }
+  }
+
+  // --- DOM bindings ---
+  const stageEl = document.getElementById('stage');
+  const termContainer = document.getElementById('terminal');
+  const measureEl = document.getElementById('measure');
+  const emptyStateEl = document.getElementById('empty-state');
+  const sessionSelectEl = document.getElementById('session-select');
+  const compareSelectEl = document.getElementById('compare-select');
+  const cmdPillEl = document.getElementById('cmd-pill');
+  const warningBannerEl = document.getElementById('warning-banner');
+  const attachBtnEl = document.getElementById('attach-btn');
+  const reopenBtnEl = document.getElementById('reopen-btn');
+  const rerunBtnEl = document.getElementById('rerun-btn');
+  const exitedPillEl = document.getElementById('exited-pill');
+
+  let lastCopiedText = '';
+
+  function decodeBase64Utf8(b64) {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    return new TextDecoder('utf-8').decode(bytes);
+  }
+
+  function encodeBytesBase64(str) {
+    const bytes = new TextEncoder().encode(str);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) {
+      bin += String.fromCharCode(bytes[i]);
+    }
+    return btoa(bin);
+  }
+
+  function writeBase64ToTerm(b64) {
+    if (!b64) return;
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    term.writeBytes(bytes);
+  }
+
+  function handleOsc52(b64) {
+    if (!b64 || b64 === '?') return;
+    try {
+      lastCopiedText = decodeBase64Utf8(b64);
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(lastCopiedText).catch(() => {});
+      }
+      const lineCount = lastCopiedText.split('\n').length;
+      if (hostCapabilities && hostCapabilities.updateModelContext) {
+        attachBtnEl.style.display = '';
+        attachBtnEl.textContent = `Attach Copied (${lineCount}L)`;
+      }
+    } catch (_) {}
+  }
+
+  // --- Session & PTY streaming state ---
+  let activeSession = null;
+  let allSessions = [];
+  let cursorSeq = 0;
+  let pollGeneration = 0;
+  let sessionExited = false;
+
+  // Input batcher: keeps at most 1 garage_input RPC in flight alongside 1 garage_poll RPC.
+  let pendingInputStr = '';
+  let pendingResize = null;
+  let pendingForceRedraw = false;
+  let inputFlushTimer = null;
+  let inputInFlight = false;
+
+  function scheduleInputFlush() {
+    if (inputInFlight || inputFlushTimer !== null) return;
+    inputFlushTimer = setTimeout(() => {
+      inputFlushTimer = null;
+      void flushInput();
+    }, 4);
+  }
+
+  async function flushInput() {
+    if (inputInFlight || !activeSession) return;
+    if (!pendingInputStr && !pendingResize && !pendingForceRedraw) return;
+
+    inputInFlight = true;
+    const chunk = pendingInputStr;
+    const resize = pendingResize;
+    const forceRedraw = pendingForceRedraw;
+    pendingInputStr = '';
+    pendingResize = null;
+    pendingForceRedraw = false;
+
+    const payload = {
+      session_id: activeSession.session_id,
+      since_seq: cursorSeq,
+    };
+    if (chunk) {
+      payload.data_b64 = encodeBytesBase64(chunk);
+    }
+    if (resize) {
+      payload.cols = resize.cols;
+      payload.rows = resize.rows;
+    }
+    if (forceRedraw) {
+      payload.force_redraw = true;
+    }
+
+    const gen = pollGeneration;
+    try {
+      const res = await callServerTool('garage_input', payload);
+      if (gen === pollGeneration && res) {
+        applyStreamChunk(res);
+      }
+    } catch (_) {
+      // Ignore transient abort on reload/close.
+    } finally {
+      inputInFlight = false;
+      if (pendingInputStr || pendingResize || pendingForceRedraw) {
+        scheduleInputFlush();
+      }
+    }
+  }
+
+  const term = new GarageTerminal(
+    termContainer,
+    measureEl,
+    (data) => {
+      if (!activeSession || sessionExited) return;
+      pendingInputStr += data;
+      scheduleInputFlush();
+    },
+    handleOsc52,
+  );
+
+  function applyHostContext(ctx) {
+    if (!ctx) return;
+    if (ctx.styles && ctx.styles.variables) {
+      for (const [k, v] of Object.entries(ctx.styles.variables)) {
+        if (typeof v === 'string') {
+          document.documentElement.style.setProperty(k, v);
+        }
+      }
+    }
+  }
+
+  attachBtnEl.addEventListener('click', async () => {
+    if (!lastCopiedText || !hostCapabilities.updateModelContext) return;
+    const label = activeSession ? activeSession.title : 'Garage';
+    const block = `From V8 Garage (${label}):\n\`\`\`\n${lastCopiedText}\n\`\`\``;
+    try {
+      await sendRequest('ui/update-model-context', {
+        content: [{ type: 'text', text: block }],
+      });
+      attachBtnEl.textContent = 'Attached to Chat ✓';
+      setTimeout(() => {
+        if (lastCopiedText) {
+          attachBtnEl.textContent = `Attach Copied (${lastCopiedText.split('\n').length}L)`;
+        }
+      }, 1800);
+    } catch (_) {}
+  });
+
+  function fitAndQueueResize(forceRedraw) {
+    if (stageEl.clientWidth < 40 || stageEl.clientHeight < 20) return;
+    const changed = term.fit(stageEl.clientWidth, stageEl.clientHeight);
+    if (term.cols > 0 && term.rows > 0 && (changed || forceRedraw)) {
+      pendingResize = { cols: term.cols, rows: term.rows };
+      if (forceRedraw) pendingForceRedraw = true;
+      scheduleInputFlush();
+    }
+  }
+
+  const resizeObserver = new ResizeObserver(() => {
+    fitAndQueueResize(false);
+  });
+  resizeObserver.observe(stageEl);
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(() => fitAndQueueResize(true)).catch(() => {});
+  }
+
+  function updateToolbar() {
+    sessionSelectEl.innerHTML = '';
+    compareSelectEl.innerHTML = '<option value="">Diff with…</option>';
+
+    if (!allSessions.length) {
+      sessionSelectEl.innerHTML = '<option value="">No session</option>';
+      sessionSelectEl.disabled = true;
+      compareSelectEl.disabled = true;
+      cmdPillEl.disabled = true;
+      cmdPillEl.textContent = 'No trace loaded';
+      rerunBtnEl.disabled = true;
+      reopenBtnEl.style.display = 'none';
+      emptyStateEl.classList.remove('hidden');
+      warningBannerEl.style.display = 'none';
+      exitedPillEl.style.display = 'none';
+      return;
+    }
+
+    emptyStateEl.classList.add('hidden');
+    sessionSelectEl.disabled = false;
+
+    for (const s of allSessions) {
+      const opt = document.createElement('option');
+      opt.value = s.session_id;
+      opt.textContent = `${s.session_id}: ${s.title}${s.dual_run ? ' [D]' : ''}`;
+      if (activeSession && s.session_id === activeSession.session_id) {
+        opt.selected = true;
+      }
+      sessionSelectEl.appendChild(opt);
+
+      if (activeSession && s.session_id !== activeSession.session_id && s.primary_trace) {
+        const cmpOpt = document.createElement('option');
+        cmpOpt.value = s.session_id;
+        cmpOpt.textContent = `${s.session_id}: ${s.title}`;
+        compareSelectEl.appendChild(cmpOpt);
+      }
+    }
+
+    compareSelectEl.disabled = compareSelectEl.options.length <= 1 || !activeSession || !activeSession.primary_trace;
+    if (activeSession) {
+      cmdPillEl.disabled = false;
+      cmdPillEl.textContent = activeSession.short_command || activeSession.command;
+      cmdPillEl.title = `Click to copy: ${activeSession.command}`;
+      rerunBtnEl.disabled = false;
+      rerunBtnEl.textContent = 'Re-run d8';
+      reopenBtnEl.style.display = sessionExited ? '' : 'none';
+      exitedPillEl.style.display = sessionExited ? '' : 'none';
+      if (activeSession.warning) {
+        warningBannerEl.textContent = activeSession.warning;
+        warningBannerEl.style.display = 'block';
+      } else {
+        warningBannerEl.style.display = 'none';
+      }
+    }
+  }
+
+  function applyStreamChunk(res) {
+    if (!res || !activeSession) return false;
+    if (res.missing) {
+      void recoverFromServer(null, activeSession.conversation_id || null);
+      return false;
+    }
+    if (res.session_id !== activeSession.session_id) return false;
+    const prevSeq = cursorSeq;
+    if (res.reset) {
+      term.reset();
+      cursorSeq = 0;
+    }
+    if (typeof res.seq === 'number' && res.seq > cursorSeq) {
+      if (res.data_b64) {
+        writeBase64ToTerm(res.data_b64);
+      }
+      cursorSeq = res.seq;
+    }
+    if (typeof res.exited === 'boolean' && res.exited !== sessionExited) {
+      sessionExited = res.exited;
+      updateToolbar();
+    }
+    return cursorSeq !== prevSeq || Boolean(res.data_b64);
+  }
+
+  async function recoverFromServer(preferredSessionId, conversationId) {
+    try {
+      const res = await callServerTool('garage_state', {
+        session_id: preferredSessionId || undefined,
+        conversation_id: conversationId || undefined,
+        cols: term.cols || 120,
+        rows: term.rows || 38,
+      });
+      activeSession = null;
+      attachSession(res.session || null, res.sessions || []);
+    } catch (_) {
+      activeSession = null;
+      allSessions = [];
+      updateToolbar();
+    }
+  }
+
+  async function runPollLoop(gen, sessionId) {
+    while (gen === pollGeneration && activeSession && activeSession.session_id === sessionId && !sessionExited) {
+      const t0 = Date.now();
+      try {
+        const res = await callServerTool('garage_poll', {
+          session_id: sessionId,
+          since_seq: cursorSeq,
+          timeout_ms: 12000,
+        });
+        if (gen !== pollGeneration) return;
+        if (res && res.missing) {
+          applyStreamChunk(res);
+          return;
+        }
+        const progressed = applyStreamChunk(res);
+        if (!progressed && Date.now() - t0 < 200) {
+          await new Promise((r) => setTimeout(r, 250));
+        }
+      } catch (_) {
+        if (gen !== pollGeneration) return;
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    }
+  }
+
+  function attachSession(session, sessions) {
+    if (Array.isArray(sessions)) {
+      allSessions = sessions;
+    }
+    if (!session) {
+      activeSession = null;
+      pollGeneration++;
+      updateToolbar();
+      return;
+    }
+
+    const switching = !activeSession || activeSession.session_id !== session.session_id || sessionExited !== Boolean(session.exited);
+    activeSession = session;
+    sessionExited = Boolean(session.exited);
+    updateToolbar();
+
+    if (switching) {
+      pollGeneration++;
+      const gen = pollGeneration;
+      cursorSeq = 0;
+      pendingInputStr = '';
+      term.reset();
+      requestAnimationFrame(() => {
+        fitAndQueueResize(true);
+        term.focus();
+      });
+      void runPollLoop(gen, session.session_id);
+    }
+  }
+
+  // --- Toolbar actions ---
+  sessionSelectEl.addEventListener('change', async () => {
+    const sid = sessionSelectEl.value;
+    if (!sid) return;
+    try {
+      const res = await callServerTool('garage_select_session', {
+        session_id: sid,
+        cols: term.cols || 120,
+        rows: term.rows || 38,
+      });
+      if (res.session) {
+        activeSession = null;
+        attachSession(res.session, res.sessions);
+      }
+    } catch (_) {}
+  });
+
+  compareSelectEl.addEventListener('change', async () => {
+    const otherId = compareSelectEl.value;
+    compareSelectEl.value = '';
+    if (!otherId || !activeSession) return;
+    try {
+      const res = await callServerTool('garage_select_session', {
+        session_id: activeSession.session_id,
+        compare_with_session_id: otherId,
+        cols: term.cols || 120,
+        rows: term.rows || 38,
+      });
+      if (res.session) {
+        attachSession(res.session, res.sessions);
+      }
+    } catch (_) {}
+  });
+
+  reopenBtnEl.addEventListener('click', async () => {
+    if (!activeSession) return;
+    reopenBtnEl.disabled = true;
+    try {
+      const res = await callServerTool('garage_rerun', {
+        session_id: activeSession.session_id,
+        rerun_d8: false,
+        cols: term.cols || 120,
+        rows: term.rows || 38,
+      });
+      if (res.session) {
+        activeSession = null;
+        attachSession(res.session, res.sessions);
+      }
+    } catch (_) {
+      updateToolbar();
+    } finally {
+      reopenBtnEl.disabled = false;
+    }
+  });
+
+  rerunBtnEl.addEventListener('click', async () => {
+    if (!activeSession) return;
+    rerunBtnEl.disabled = true;
+    rerunBtnEl.textContent = 'Running…';
+    try {
+      const res = await callServerTool('garage_rerun', {
+        session_id: activeSession.session_id,
+        rerun_d8: true,
+        cols: term.cols || 120,
+        rows: term.rows || 38,
+      });
+      if (res.session) {
+        activeSession = null;
+        attachSession(res.session, res.sessions);
+      }
+    } catch (_) {
+      updateToolbar();
+    }
+  });
+
+  cmdPillEl.addEventListener('click', () => {
+    if (!activeSession || !activeSession.command) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(activeSession.command).catch(() => {});
+    }
+    const prev = cmdPillEl.textContent;
+    cmdPillEl.textContent = 'Copied command ✓';
+    setTimeout(() => {
+      cmdPillEl.textContent = activeSession ? (activeSession.short_command || prev) : prev;
+    }, 1200);
+  });
+
+  let receivedInitialToolResult = false;
+
+  // --- Incoming postMessage router ---
+  window.addEventListener('message', (event) => {
+    const msg = event.data;
+    if (!msg || typeof msg !== 'object' || msg.jsonrpc !== '2.0') return;
+
+    // Response to one of our requests
+    if (msg.id !== undefined && msg.method === undefined) {
+      const entry = pending.get(msg.id);
+      if (entry) {
+        pending.delete(msg.id);
+        if (msg.error) {
+          entry.reject(new Error(msg.error.message || 'RPC error'));
+        } else {
+          entry.resolve(msg.result);
+        }
+      }
+      return;
+    }
+
+    // Host request
+    if (msg.id !== undefined && typeof msg.method === 'string') {
+      if (msg.method === 'ping' || msg.method === 'ui/resource-teardown') {
+        postRpc({ jsonrpc: '2.0', id: msg.id, result: {} });
+      } else {
+        postRpc({
+          jsonrpc: '2.0',
+          id: msg.id,
+          error: { code: -32601, message: 'Method not found: ' + msg.method },
+        });
+      }
+      return;
+    }
+
+    // Host notification
+    if (typeof msg.method === 'string') {
+      const params = msg.params || {};
+      if (msg.method === 'ui/notifications/host-context-changed') {
+        applyHostContext(params);
+      } else if (msg.method === 'ui/notifications/tool-input') {
+        const args = params.arguments || {};
+        if (args.d8_args || args.trace_files) {
+          cmdPillEl.textContent = 'Running d8…';
+        }
+      } else if (msg.method === 'ui/notifications/tool-result') {
+        receivedInitialToolResult = true;
+        const sc = params.structuredContent;
+        if (sc) {
+          attachSession(sc.session || null, sc.sessions || []);
+        }
+      }
+    }
+  });
+
+  // --- Start handshake ---
+  sendRequest('ui/initialize', {
+    protocolVersion: '2025-11-21',
+    appInfo: { name: 'v8-garage', version: '0.1.0' },
+    appCapabilities: {},
+  })
+    .then((initRes) => {
+      hostCapabilities = (initRes && initRes.hostCapabilities) || {};
+      applyHostContext(initRes && initRes.hostContext);
+      sendNotification('ui/notifications/initialized', {});
+      setTimeout(() => {
+        if (!receivedInitialToolResult && !activeSession) {
+          void recoverFromServer(null, null);
+        }
+      }, 300);
+    })
+    .catch(() => {});
+})();
+</script>
+</body>
+</html>

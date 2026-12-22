@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "v8_garage": {
+      "command": "python3",
+      "args": [
+        "${PLUGIN_ROOT}/server/garage_mcp.py",
+        "--data-dir=${PLUGIN_DATA}"
+      ]
+    }
+  }
+}

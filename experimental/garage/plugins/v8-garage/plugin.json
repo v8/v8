@@ -1,0 +1,28 @@
+{
+  "name": "v8-garage",
+  "displayName": "V8 Garage",
+  "version": "0.1.0",
+  "description": "Interactive V8 compiler trace and IR explorer in Jetski's side pane powered by Garage: inspect Maglev, Turbolev, Turboshaft, TurboFan, bytecode, deopts, disassembly, and structural before/after diffs.",
+  "category": "development",
+  "keywords": [
+    "v8",
+    "garage",
+    "maglev",
+    "turbolev",
+    "turboshaft",
+    "turbofan",
+    "compiler",
+    "ir",
+    "jit",
+    "d8",
+    "bytecode",
+    "disassembly"
+  ],
+  "logo": "assets/logo.svg",
+  "author": "V8 Team",
+  "suggestedPrompts": [
+    "Show me this PoC in garage with Maglev graphs and deopts",
+    "Run this reproducer under --turbolev and open the graphs in garage",
+    "Compare the IR before and after my fix in garage"
+  ]
+}

@@ -779,14 +779,31 @@ impl App {
                     }
                     self.focus = Pane::Sidebar;
                     let offset = (mouse.row - self.sidebar_rect.y) as usize;
-                    let rows = self.rows().len();
-                    if rows == 0 {
+                    let rows = self.rows();
+                    if rows.is_empty() {
                         return;
                     }
-                    let target = (self.sidebar_scroll + offset).min(rows - 1);
+                    let clicked_row = self.sidebar_scroll + offset;
+                    let target = clicked_row.min(rows.len() - 1);
+                    let col = mouse.column - self.sidebar_rect.x;
+                    let hit_arrow = clicked_row < rows.len()
+                        && match rows[target] {
+                            Row::Function { .. } => col <= 1,
+                            Row::Compilation(_) => {
+                                if self.grouped {
+                                    col <= 3
+                                } else {
+                                    col <= 1
+                                }
+                            }
+                            _ => false,
+                        };
                     if target != self.selected {
                         self.selected = target;
                         self.reset_view();
+                    }
+                    if hit_arrow {
+                        self.toggle_expand();
                     }
                 }
                 Some((Pane::Source, _)) => {
@@ -4530,6 +4547,64 @@ Handler Table (size = 0)
         mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 60, 39);
         let vm = app.view_model();
         assert_eq!(app.cursor, vm.len() - 1);
+    }
+
+    #[test]
+    fn click_on_sidebar_arrow_toggles_expand() {
+        let mut app = app_with(TRACE);
+        app.follow = false;
+        with_layout(&mut app);
+
+        // Chronological mode: locate Compilation(0) row (initially collapsed).
+        let comp_row = app
+            .rows()
+            .iter()
+            .position(|r| matches!(r, Row::Compilation(0)))
+            .expect("Compilation(0) row") as u16;
+        let comp_y = app.sidebar_rect.y + comp_row;
+        assert!(!app.compilation_expanded(0));
+        // Clicking on the function name selects without expanding.
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 5, comp_y);
+        assert_eq!(app.selected, comp_row as usize);
+        assert!(!app.compilation_expanded(0));
+        // Clicking on the `▸ ` disclosure arrow (cols 0..=1) expands, and
+        // clicking again collapses.
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 0, comp_y);
+        assert!(app.compilation_expanded(0));
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 1, comp_y);
+        assert!(!app.compilation_expanded(0));
+
+        // Grouped mode: locate Function row (`▸ ` at cols 0..=1), expand it,
+        // then click the indented Compilation row (`  ▸ ` at cols 2..=3).
+        app.grouped = true;
+        let fn_row = app
+            .rows()
+            .iter()
+            .position(|r| matches!(r, Row::Function { .. }))
+            .expect("grouped Function row") as u16;
+        let fn_y = app.sidebar_rect.y + fn_row;
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 0, fn_y);
+        let Row::Function { sfi, .. } = app.rows()[fn_row as usize] else {
+            panic!("expected grouped Function row");
+        };
+        assert!(app.group_expanded(sfi.0));
+        let grouped_comp_row = app
+            .rows()
+            .iter()
+            .position(|r| matches!(r, Row::Compilation(0)))
+            .expect("grouped Compilation(0) row") as u16;
+        let grouped_comp_y = app.sidebar_rect.y + grouped_comp_row;
+        // Clicking the indented compilation's arrow at col 2 expands it.
+        mouse(
+            &mut app,
+            MouseEventKind::Down(MouseButton::Left),
+            2,
+            grouped_comp_y,
+        );
+        assert!(app.compilation_expanded(0));
+        // Clicking below all rows must not toggle the last row.
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 0, 35);
+        assert!(app.compilation_expanded(0));
     }
 
     #[test]
