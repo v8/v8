@@ -7929,5 +7929,221 @@ TEST_F(ApiInterceptorsTest, RegressKeyedStoreICMonomorphicBypassInterceptor) {
   CHECK(CompileRun("obj[1]")->IsUndefined());
 }
 
+namespace {
+
+bool IsModuleProtoInterceptedName(v8::Isolate* isolate, Local<Name> name) {
+  if (!name->IsString()) return false;
+  String::Utf8Value s(isolate, name);
+  return *s != nullptr &&
+         (strcmp(*s, "first") == 0 || strcmp(*s, "mutated") == 0 ||
+          strcmp(*s, "viaInterceptor") == 0);
+}
+
+v8::Intercepted ModuleProtoNonMaskingGetter(
+    Local<Name> name, const v8::PropertyCallbackInfo<Value>& info) {
+  if (!IsModuleProtoInterceptedName(info.GetIsolate(), name)) {
+    return v8::Intercepted::kNo;
+  }
+  info.GetReturnValue().Set(42);
+  return v8::Intercepted::kYes;
+}
+
+v8::Intercepted ModuleProtoNonMaskingQuery(
+    Local<Name> name, const v8::PropertyCallbackInfo<v8::Integer>& info) {
+  if (!IsModuleProtoInterceptedName(info.GetIsolate(), name)) {
+    return v8::Intercepted::kNo;
+  }
+  info.GetReturnValue().Set(static_cast<int32_t>(v8::None));
+  return v8::Intercepted::kYes;
+}
+
+void ModuleProtoNonMaskingEnumerator(
+    const v8::PropertyCallbackInfo<v8::Array>& info) {
+  v8::Isolate* isolate = info.GetIsolate();
+  Local<Value> names[] = {v8_str("first"), v8_str("mutated"),
+                          v8_str("viaInterceptor")};
+  info.GetReturnValue().Set(v8::Array::New(isolate, names, 3));
+}
+
+v8::MaybeLocal<v8::Module> NullModuleResolveCallback(
+    Local<Context> context, Local<String> specifier,
+    Local<v8::FixedArray> import_attributes, Local<v8::Module> referrer) {
+  return v8::MaybeLocal<v8::Module>();
+}
+
+v8::Local<v8::Module>* g_deferred_ns_dep = nullptr;
+
+v8::MaybeLocal<v8::Module> DeferredNsResolveCallback(
+    Local<Context> context, Local<String> specifier,
+    Local<v8::FixedArray> import_attributes, Local<v8::Module> referrer) {
+  CHECK_NOT_NULL(g_deferred_ns_dep);
+  return *g_deferred_ns_dep;
+}
+
+}  // namespace
+
+TEST_F(ApiInterceptorsTest, NonMaskingInterceptorWithModuleNamespacePrototype) {
+  v8::internal::FlagScope<bool> defer_scope(
+      &v8::internal::v8_flags.js_defer_import_eval, true);
+  v8::Isolate* isolate = v8_isolate();
+  v8::HandleScope scope(isolate);
+  LocalContext env;
+  Local<Context> context = env.local();
+
+  Local<FunctionTemplate> ctor = FunctionTemplate::New(isolate);
+  ctor->InstanceTemplate()->SetHandler(v8::NamedPropertyHandlerConfiguration(
+      ModuleProtoNonMaskingGetter, nullptr, ModuleProtoNonMaskingQuery, nullptr,
+      ModuleProtoNonMaskingEnumerator, Local<Value>(),
+      static_cast<v8::PropertyHandlerFlags>(
+          static_cast<int>(v8::PropertyHandlerFlags::kNonMasking) |
+          static_cast<int>(v8::PropertyHandlerFlags::kOnlyInterceptStrings))));
+  Local<Object> api = ctor->GetFunction(context)
+                          .ToLocalChecked()
+                          ->NewInstance(context)
+                          .ToLocalChecked();
+  context->Global()->Set(context, v8_str("api"), api).Check();
+
+  // Subtest A: Plain object -> non-masking API object -> evaluated module
+  // namespace.
+  v8::ScriptOrigin origin(v8_str("m.mjs"), 0, 0, false, -1, Local<Value>(),
+                          false, false, true);
+  v8::ScriptCompiler::Source source(
+      v8_str("export let x = 1; export const named = 2;"), origin);
+  Local<v8::Module> mod =
+      v8::ScriptCompiler::CompileModule(isolate, &source).ToLocalChecked();
+  CHECK(mod->InstantiateModule(context, NullModuleResolveCallback).FromJust());
+  mod->Evaluate(context).ToLocalChecked();
+  context->Global()
+      ->Set(context, v8_str("ns"), mod->GetModuleNamespace())
+      .Check();
+
+  CompileRun(
+      "Object.setPrototypeOf(api, ns);"
+      "const obj = Object.create(api);"
+      "globalThis.obj = obj;"
+      "Object.defineProperty(obj, 'own', {value: 1, enumerable: true});"
+      "const keysA = [];"
+      "for (const k in obj) keysA.push(k);"
+      "var resultA = keysA.join(',') + ':' + ('viaInterceptor' in obj);");
+  ExpectString("resultA", "own,first,mutated,viaInterceptor,named,x:true");
+
+  // Also exercise JSReceiver::GetPropertyAttributes on the same prototype chain
+  // (non-masking interceptor restart, module export, and absent key).
+  Local<Object> obj = context->Global()
+                          ->Get(context, v8_str("obj"))
+                          .ToLocalChecked()
+                          .As<Object>();
+  v8::PropertyAttribute attr = v8::None;
+  CHECK(obj->GetPropertyAttributes(context, v8_str("viaInterceptor"), &attr)
+            .FromJust());
+  CHECK_EQ(v8::None, attr);
+  CHECK(obj->GetPropertyAttributes(context, v8_str("x"), &attr).FromJust());
+  CHECK_EQ(v8::DontDelete, attr);
+  CHECK(!obj->GetPropertyAttributes(context, v8_str("missing"), &attr)
+             .FromJust());
+
+  // Subtest B: Attach the unevaluated deferred module namespace mid-for..in so
+  // KeyAccumulator doesn't evaluate it early. During filtering of "mutated",
+  // deferred evaluation defines `mutObj.mutated = 42`, and
+  // RestartLookupForNonMaskingInterceptors() hits LookupIterator::DATA on
+  // `mutObj`.
+  auto create_deferred_ns = [&](const char* dep_name, const char* dep_src,
+                                const char* main_name, const char* main_src) {
+    v8::ScriptOrigin dep_origin(v8_str(dep_name), 0, 0, false, -1,
+                                Local<Value>(), false, false, true);
+    v8::ScriptCompiler::Source dep_source(v8_str(dep_src), dep_origin);
+    Local<v8::Module> dep =
+        v8::ScriptCompiler::CompileModule(isolate, &dep_source)
+            .ToLocalChecked();
+    g_deferred_ns_dep = &dep;
+
+    v8::ScriptOrigin main_origin(v8_str(main_name), 0, 0, false, -1,
+                                 Local<Value>(), false, false, true);
+    v8::ScriptCompiler::Source main_source(v8_str(main_src), main_origin);
+    Local<v8::Module> main_mod =
+        v8::ScriptCompiler::CompileModule(isolate, &main_source)
+            .ToLocalChecked();
+    CHECK(main_mod->InstantiateModule(context, DeferredNsResolveCallback)
+              .FromJust());
+    main_mod->Evaluate(context).ToLocalChecked();
+    g_deferred_ns_dep = nullptr;
+  };
+
+  create_deferred_ns(
+      "dep.mjs",
+      "Object.defineProperty(globalThis.mutObj, 'mutated', "
+      "{value: 42, enumerable: true}); export let y = 1;",
+      "main.mjs",
+      "import defer * as dns from 'dep.mjs'; globalThis.dns = dns;");
+
+  Local<Object> api2 = ctor->GetFunction(context)
+                           .ToLocalChecked()
+                           ->NewInstance(context)
+                           .ToLocalChecked();
+  context->Global()->Set(context, v8_str("api2"), api2).Check();
+  CompileRun(
+      "Object.setPrototypeOf(api2, null);"
+      "const mutObj = Object.create(api2);"
+      "globalThis.mutObj = mutObj;"
+      "const keysB = [];"
+      "for (const k in mutObj) {"
+      "  keysB.push(k);"
+      "  if (k === 'first') Object.setPrototypeOf(api2, dns);"
+      "}"
+      "var resultB = keysB.join(',');");
+  ExpectString("resultB", "first,mutated,viaInterceptor");
+
+  // Subtest C: Deferred evaluation removes the non-masking interceptor from
+  // the prototype chain so RestartLookupForNonMaskingInterceptors() lands back
+  // on the same module namespace in MODULE_NAMESPACE state (for..in filter).
+  create_deferred_ns(
+      "dep_c.mjs",
+      "Object.setPrototypeOf(globalThis.reparentObj, globalThis.dnsC);"
+      "export let z = 1;",
+      "main_c.mjs",
+      "import defer * as dnsC from 'dep_c.mjs'; globalThis.dnsC = dnsC;");
+
+  Local<Object> api3 = ctor->GetFunction(context)
+                           .ToLocalChecked()
+                           ->NewInstance(context)
+                           .ToLocalChecked();
+  context->Global()->Set(context, v8_str("api3"), api3).Check();
+  CompileRun(
+      "Object.setPrototypeOf(api3, null);"
+      "const reparentObj = Object.create(api3);"
+      "globalThis.reparentObj = reparentObj;"
+      "const keysC = [];"
+      "for (const k in reparentObj) {"
+      "  keysC.push(k);"
+      "  if (k === 'first') Object.setPrototypeOf(api3, dnsC);"
+      "}"
+      "var resultC = keysC.join(',');");
+  ExpectString("resultC", "first");
+
+  // Subtest D: Same-namespace restart via JSReceiver::GetPropertyAttributes.
+  create_deferred_ns(
+      "dep_d.mjs",
+      "Object.setPrototypeOf(globalThis.reparentObj2, globalThis.dnsD);"
+      "export let w = 1;",
+      "main_d.mjs",
+      "import defer * as dnsD from 'dep_d.mjs'; globalThis.dnsD = dnsD;");
+
+  Local<Object> api4 = ctor->GetFunction(context)
+                           .ToLocalChecked()
+                           ->NewInstance(context)
+                           .ToLocalChecked();
+  context->Global()->Set(context, v8_str("api4"), api4).Check();
+  CompileRun(
+      "Object.setPrototypeOf(api4, dnsD);"
+      "const reparentObj2 = Object.create(api4);"
+      "globalThis.reparentObj2 = reparentObj2;");
+  Local<Object> reparent_obj2 = context->Global()
+                                    ->Get(context, v8_str("reparentObj2"))
+                                    .ToLocalChecked()
+                                    .As<Object>();
+  CHECK(!reparent_obj2->GetPropertyAttributes(context, v8_str("mutated"), &attr)
+             .FromJust());
+}
+
 }  // namespace api_interceptors_unittest
 }  // namespace v8

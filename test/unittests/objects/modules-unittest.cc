@@ -2266,4 +2266,80 @@ TEST_F(SyncModuleContextSpecializationTest,
 #endif
 #endif  // defined(V8_ENABLE_MAGLEV) || defined(V8_ENABLE_TURBOFAN)
 
+TEST_F(ModuleTest, ModuleNamespaceGetOwnPropertyNamesOnlyEnumerableTdz) {
+  HandleScope scope(isolate());
+
+  auto instantiate = [&](const char* name, const char* src) {
+    ScriptOrigin origin = ModuleOrigin(NewString(name), isolate());
+    ScriptCompiler::Source source(NewString(src), origin);
+    Local<Module> mod =
+        ScriptCompiler::CompileModule(isolate(), &source).ToLocalChecked();
+    CHECK(mod->InstantiateModule(context(), ResolveCallback).FromJust());
+    return mod;
+  };
+
+  auto expect_tdz_reference_error = [&](Local<Object> ns,
+                                        v8::PropertyFilter filter,
+                                        const char* expected_msg) {
+    v8::TryCatch try_catch(isolate());
+    EXPECT_TRUE(ns->GetOwnPropertyNames(context(), filter).IsEmpty());
+    ASSERT_TRUE(try_catch.HasCaught());
+    Local<Object> ex = try_catch.Exception().As<Object>();
+    EXPECT_TRUE(
+        ex->GetConstructorName()->StrictEquals(NewString("ReferenceError")));
+    String::Utf8Value msg(isolate(), try_catch.Message()->Get());
+    EXPECT_NE(std::string(*msg).find(expected_msg), std::string::npos) << *msg;
+  };
+
+  // Subcase 1: Both element export "0" and named export "y" are in TDZ.
+  {
+    Local<Module> mod =
+        instantiate("tdz-elem-and-named.mjs",
+                    "let z = 2; export { z as \"0\" }; export let y = 1;");
+    Local<Object> ns = mod->GetModuleNamespace().As<Object>();
+
+    // ONLY_ENUMERABLE without SKIP_SYMBOLS must still check TDZ.
+    expect_tdz_reference_error(ns, v8::ONLY_ENUMERABLE,
+                               "Cannot access '0' before initialization");
+
+    // Non-enumerability-checking or non-matching filters must not throw TDZ.
+    Local<v8::Array> all_keys =
+        ns->GetOwnPropertyNames(context(), v8::ALL_PROPERTIES).ToLocalChecked();
+    EXPECT_GE(all_keys->Length(), 2u);
+    Local<v8::Array> skip_strings =
+        ns->GetOwnPropertyNames(
+              context(), static_cast<v8::PropertyFilter>(v8::ONLY_ENUMERABLE |
+                                                         v8::SKIP_STRINGS))
+            .ToLocalChecked();
+    EXPECT_EQ(skip_strings->Length(), 0u);
+    Local<v8::Array> only_configurable =
+        ns->GetOwnPropertyNames(
+              context(), static_cast<v8::PropertyFilter>(v8::ONLY_ENUMERABLE |
+                                                         v8::ONLY_CONFIGURABLE))
+            .ToLocalChecked();
+    EXPECT_EQ(only_configurable->Length(), 0u);
+
+    mod->Evaluate(context()).ToLocalChecked();
+    Local<v8::Array> enum_keys =
+        ns->GetOwnPropertyNames(context(), v8::ONLY_ENUMERABLE)
+            .ToLocalChecked();
+    EXPECT_EQ(enum_keys->Length(), 2u);
+  }
+
+  // Subcase 2: Only named export "y" is in TDZ.
+  {
+    Local<Module> mod = instantiate("tdz-named-only.mjs", "export let y = 1;");
+    Local<Object> ns = mod->GetModuleNamespace().As<Object>();
+
+    expect_tdz_reference_error(ns, v8::ONLY_ENUMERABLE,
+                               "Cannot access 'y' before initialization");
+
+    mod->Evaluate(context()).ToLocalChecked();
+    Local<v8::Array> enum_keys =
+        ns->GetOwnPropertyNames(context(), v8::ONLY_ENUMERABLE)
+            .ToLocalChecked();
+    EXPECT_EQ(enum_keys->Length(), 1u);
+  }
+}
+
 }  // anonymous namespace

@@ -673,57 +673,67 @@ void JSModuleNamespace::MaybeCountMissingDefaultWithStarExport(
       v8::Isolate::kModuleNamespaceMissingDefaultWithStarExport);
 }
 
-Maybe<PropertyAttributes> JSModuleNamespace::GetPropertyAttributes(
-    LookupIterator* it) {
-  DirectHandle<JSModuleNamespace> object = it->GetHolder<JSModuleNamespace>();
-  DirectHandle<String> name = Cast<String>(it->GetName());
-  DCHECK(it->state() == LookupIterator::ACCESSOR ||
-         it->state() == LookupIterator::MODULE_NAMESPACE);
+namespace {
 
+// https://tc39.es/proposal-defer-import-eval/#sec-IsSymbolLikeNamespaceKey
+bool IsSymbolLikeNamespaceKey(Isolate* isolate, Tagged<JSModuleNamespace> ns,
+                              Tagged<Name> name) {
+  if (IsSymbol(name)) return true;
+  return IsJSDeferredModuleNamespace(ns) &&
+         name == ReadOnlyRoots(isolate).then_string();
+}
+
+}  // namespace
+
+// static
+ExceptionStatus JSModuleNamespace::CheckGetOwnProperty(LookupIterator* it) {
+  DCHECK_EQ(it->state(), LookupIterator::MODULE_NAMESPACE);
+  DCHECK(it->IsElement() || !it->name()->IsAnyPrivate());
   Isolate* isolate = it->isolate();
+  DirectHandle<JSModuleNamespace> object = it->GetHolder<JSModuleNamespace>();
+  DCHECK(IsNull(object->map()->prototype()));
 
-  DirectHandle<Object> lookup(object->module()->exports()->Lookup(name),
-                              isolate);
-  if (IsTheHole(*lookup)) return Just(ABSENT);
-
-  DirectHandle<Object> value(Cast<Cell>(lookup)->value(), isolate);
-  if (IsTdzHole(*value)) {
-    isolate->Throw(*isolate->factory()->NewReferenceError(
-        MessageTemplate::kNotDefined, name));
-    return Nothing<PropertyAttributes>();
+  DirectHandle<Name> name = it->GetName();
+  if (IsSymbolLikeNamespaceKey(isolate, *object, *name)) {
+    return ExceptionStatus::kSuccess;
+  }
+  if (IsJSDeferredModuleNamespace(*object) &&
+      !object->module()->IsSCCEvaluatedSuccessfully()) {
+    MAYBE_RETURN(JSDeferredModuleNamespace::EvaluateModuleSync(
+                     isolate, Cast<JSDeferredModuleNamespace>(object)),
+                 ExceptionStatus::kException);
   }
 
-  if (IsJSDeferredModuleNamespace(*object)) [[unlikely]] {
-    return Just(DONT_DELETE);
-  } else {
-    return Just(it->property_attributes());
+  // Throw ReferenceError if the export is uninitialized (TDZ).
+  if (object->GetExport(isolate, Cast<String>(name)).is_null()) {
+    return ExceptionStatus::kException;
   }
+  return ExceptionStatus::kSuccess;
 }
 
 // https://tc39.es/proposal-defer-import-eval/#sec-GetModuleExportsList
-void JSDeferredModuleNamespace::EvaluateModuleSync(
+Maybe<void> JSDeferredModuleNamespace::EvaluateModuleSync(
     Isolate* isolate, DirectHandle<JSDeferredModuleNamespace> holder) {
-  // Callers check isolate->has_exception().
-  USE(Module::EvaluateModuleSync(isolate, handle(holder->module(), isolate)));
+  if (!Module::EvaluateModuleSync(isolate, handle(holder->module(), isolate))) {
+    DCHECK(isolate->has_exception());
+    return Nothing<void>();
+  }
+  return JustVoid();
 }
 
 bool JSDeferredModuleNamespace::TriggersEvaluation(LookupIterator* it) {
   DirectHandle<JSModuleNamespace> ns = it->GetHolder<JSModuleNamespace>();
-  if (IsJSDeferredModuleNamespace(*ns)) {
-    Isolate* isolate = it->isolate();
-    DirectHandle<Name> name = it->GetName();
-    // https://tc39.es/proposal-defer-import-eval/#sec-IsSymbolLikeNamespaceKey
-    if (*name == ReadOnlyRoots(isolate).then_string() || IsSymbol(*name)) {
-      return false;
-    }
-    // Evaluation can only be skipped once the module's whole strongly
-    // connected component evaluated successfully. Until then
-    // EvaluateModuleSync has to run, as it throws if the cycle root of an
-    // already evaluated module is still evaluating asynchronously or failed.
-    return !ns->module()->IsSCCEvaluatedSuccessfully();
+  if (!IsJSDeferredModuleNamespace(*ns)) return false;
+  Isolate* isolate = it->isolate();
+  DirectHandle<Name> name = it->GetName();
+  if (IsSymbolLikeNamespaceKey(isolate, *ns, *name)) {
+    return false;
   }
-
-  return false;
+  // Evaluation can only be skipped once the module's whole strongly
+  // connected component evaluated successfully. Until then
+  // EvaluateModuleSync has to run, as it throws if the cycle root of an
+  // already evaluated module is still evaluating asynchronously or failed.
+  return !ns->module()->IsSCCEvaluatedSuccessfully();
 }
 
 // ES

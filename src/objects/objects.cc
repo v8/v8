@@ -1343,9 +1343,9 @@ MaybeHandle<Object> Object::GetProperty(LookupIterator* it,
       case LookupIterator::MODULE_NAMESPACE: {
         if (JSDeferredModuleNamespace::TriggersEvaluation(it)) {
           Isolate* isolate = it->isolate();
-          JSDeferredModuleNamespace::EvaluateModuleSync(
-              isolate, it->GetHolder<JSDeferredModuleNamespace>());
-          RETURN_EXCEPTION_IF_EXCEPTION(isolate);
+          MAYBE_RETURN(JSDeferredModuleNamespace::EvaluateModuleSync(
+                           isolate, it->GetHolder<JSDeferredModuleNamespace>()),
+                       MaybeHandle<Object>());
         }
         JSModuleNamespace::MaybeCountMissingDefaultWithStarExport(it);
         continue;

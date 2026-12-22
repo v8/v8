@@ -10,8 +10,15 @@ import defer * as ns from './modules-skip-import-defer-1.mjs';
 
 assertEquals(0, globalThis.eval_list.length);
 
-assertEquals(undefined, Object.prototype.__lookupGetter__.call(ns, 'foo'));
+// Symbol-like keys ("then", Symbols) must not trigger deferred evaluation.
+assertEquals(undefined, Object.prototype.__lookupSetter__.call(ns, 'then'));
+assertEquals(
+    undefined, Object.prototype.__lookupSetter__.call(ns, Symbol.toStringTag));
+assertEquals(0, globalThis.eval_list.length);
+
+assertEquals(undefined, Object.prototype.__lookupSetter__.call(ns, 'foo'));
 assertArrayEquals(['defer-1'], globalThis.eval_list);
 
-assertEquals(undefined, Object.prototype.__lookupGetter__.call(ns, 'non-existent'));
+assertEquals(undefined, Object.prototype.__lookupSetter__.call(ns, 'foo'));
+assertEquals(undefined, Object.prototype.__lookupSetter__.call(ns, 'non-existent'));
 assertArrayEquals(['defer-1'], globalThis.eval_list);

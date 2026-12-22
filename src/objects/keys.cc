@@ -858,9 +858,52 @@ Maybe<bool> KeyAccumulator::CollectInterceptorKeys(
   return CollectInterceptorKeysInternal(object, interceptor, type);
 }
 
+namespace {
+
+V8_WARN_UNUSED_RESULT ExceptionStatus CheckModuleNamespaceExports(
+    Isolate* isolate, DirectHandle<JSModuleNamespace> ns,
+    DirectHandle<FixedArray> keys) {
+  const uint32_t len = keys->length().value();
+  for (uint32_t i = 0; i < len; ++i) {
+    Tagged<Object> raw_key = keys->get(i);
+    DirectHandle<String> key =
+        IsString(raw_key)
+            ? direct_handle(Cast<String>(raw_key), isolate)
+            : isolate->factory()->Uint32ToString(
+                  static_cast<uint32_t>(Object::NumberValue(raw_key)));
+    if (ns->GetExport(isolate, key).is_null()) {
+      return ExceptionStatus::kException;
+    }
+  }
+  return ExceptionStatus::kSuccess;
+}
+
+}  // namespace
+
 Maybe<bool> KeyAccumulator::CollectOwnElementIndices(
     DirectHandle<JSObject> object) {
   if (filter_ & SKIP_STRINGS || skip_indices_) return Just(true);
+
+  if (IsJSModuleNamespace(*object) && (filter_ & ONLY_ENUMERABLE)) {
+    DCHECK(object->HasDictionaryElements());
+    DCHECK(!object->HasIndexedInterceptor());
+    if (Cast<NumberDictionary>(object->elements())->NumberOfElements() == 0) {
+      return Just(true);
+    }
+    // Simulate [[GetOwnProperty]] for establishing enumerability, which
+    // throws for uninitialized array-index exports.
+    DirectHandle<FixedArray> element_keys;
+    ASSIGN_RETURN_ON_EXCEPTION_VALUE(
+        isolate_, element_keys,
+        object->GetElementsAccessor()->PrependElementIndices(
+            isolate_, object, isolate_->factory()->empty_fixed_array(),
+            GetKeysConversion::kKeepNumbers, filter_),
+        Nothing<bool>());
+    RETURN_NOTHING_IF_NOT_SUCCESSFUL(CheckModuleNamespaceExports(
+        isolate_, Cast<JSModuleNamespace>(object), element_keys));
+    RETURN_NOTHING_IF_NOT_SUCCESSFUL(AddKeys(element_keys, DO_NOT_CONVERT));
+    return Just(true);
+  }
 
   ElementsAccessor* accessor = object->GetElementsAccessor();
   RETURN_NOTHING_IF_NOT_SUCCESSFUL(
@@ -1050,7 +1093,13 @@ ExceptionStatus CollectKeysFromDictionary(DirectHandle<Dictionary> dictionary,
 
 Maybe<bool> KeyAccumulator::CollectOwnPropertyNames(
     DirectHandle<JSObject> object) {
-  if (filter_ == ENUMERABLE_STRINGS) {
+  // Reuse the enumerable-strings path for JSModuleNamespace whenever
+  // ONLY_ENUMERABLE selects its exports (which are enumerable, writable,
+  // non-configurable strings, while Symbol.toStringTag is non-enumerable), so
+  // CheckModuleNamespaceExports runs even when SKIP_SYMBOLS is not set.
+  if (filter_ == ENUMERABLE_STRINGS ||
+      (IsJSModuleNamespace(*object) && (filter_ & ONLY_ENUMERABLE) &&
+       !(filter_ & (SKIP_STRINGS | ONLY_CONFIGURABLE)))) {
     DirectHandle<FixedArray> enum_keys;
     bool is_from_enum_cache = false;
     if (object->HasFastProperties()) {
@@ -1082,17 +1131,8 @@ Maybe<bool> KeyAccumulator::CollectOwnPropertyNames(
           isolate_, mode_, this, object, object->property_dictionary());
     }
     if (IsJSModuleNamespace(*object)) {
-      // Simulate [[GetOwnProperty]] for establishing enumerability, which
-      // throws for uninitialized exports.
-      const uint32_t enum_keys_len = enum_keys->length().value();
-      for (uint32_t i = 0; i < enum_keys_len; ++i) {
-        DirectHandle<String> key(Cast<String>(enum_keys->get(i)), isolate_);
-        if (Cast<JSModuleNamespace>(object)
-                ->GetExport(isolate(), key)
-                .is_null()) {
-          return Nothing<bool>();
-        }
-      }
+      RETURN_NOTHING_IF_NOT_SUCCESSFUL(CheckModuleNamespaceExports(
+          isolate_, Cast<JSModuleNamespace>(object), enum_keys));
     }
     // This won't leak the enum cache FixedArray even if is_from_enum_cache is
     // true.
@@ -1210,8 +1250,8 @@ Maybe<bool> KeyAccumulator::CollectOwnKeys(DirectHandle<JSObject> object) {
     DirectHandle<JSDeferredModuleNamespace> ns =
         Cast<JSDeferredModuleNamespace>(object);
     if (!ns->module()->IsSCCEvaluatedSuccessfully()) {
-      JSDeferredModuleNamespace::EvaluateModuleSync(isolate_, ns);
-      RETURN_EXCEPTION_IF_EXCEPTION(isolate_);
+      MAYBE_RETURN(JSDeferredModuleNamespace::EvaluateModuleSync(isolate_, ns),
+                   Nothing<bool>());
     }
   }
 

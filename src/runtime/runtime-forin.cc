@@ -151,17 +151,11 @@ MaybeDirectHandle<Object> HasEnumerableProperty(
           return it.GetName();
         }
       }
-      case LookupIterator::MODULE_NAMESPACE: {
-        // It triggers evaluation, because this access is like calling
-        // [[GetOwnProperty]] on deferred namespace object.
-        if (JSDeferredModuleNamespace::TriggersEvaluation(&it)) {
-          DirectHandle<JSDeferredModuleNamespace> holder =
-              it.GetHolder<JSDeferredModuleNamespace>();
-          JSDeferredModuleNamespace::EvaluateModuleSync(isolate, holder);
-          RETURN_EXCEPTION_IF_EXCEPTION(isolate);
+      case LookupIterator::MODULE_NAMESPACE:
+        if (!JSModuleNamespace::CheckGetOwnProperty(&it)) {
+          return MaybeDirectHandle<Object>();
         }
         continue;
-      }
       case LookupIterator::STRING_LOOKUP_START_OBJECT:
         UNREACHABLE();
       case LookupIterator::WASM_OBJECT:
@@ -182,14 +176,10 @@ MaybeDirectHandle<Object> HasEnumerableProperty(
       case LookupIterator::TYPED_ARRAY_INDEX_NOT_FOUND:
         // TypedArray out-of-bounds access.
         return isolate->factory()->undefined_value();
-      case LookupIterator::ACCESSOR: {
-        if (IsJSModuleNamespace(*it.GetHolder<Object>())) {
-          result = JSModuleNamespace::GetPropertyAttributes(&it);
-          if (result.IsNothing()) return MaybeDirectHandle<Object>();
-          DCHECK_EQ(0, result.FromJust() & DONT_ENUM);
-        }
-        return it.GetName();
-      }
+      case LookupIterator::ACCESSOR:
+        DCHECK_IMPLIES(IsJSModuleNamespace(*it.GetHolder<Object>()),
+                       (it.property_attributes() & DONT_ENUM) == 0);
+        [[fallthrough]];
       case LookupIterator::DATA:
         return it.GetName();
       case LookupIterator::NOT_FOUND:

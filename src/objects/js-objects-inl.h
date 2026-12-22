@@ -1099,11 +1099,6 @@ Maybe<bool> JSReceiver::HasPropertyOrElement(Isolate* isolate,
 Maybe<bool> JSReceiver::HasOwnProperty(Isolate* isolate,
                                        DirectHandle<JSReceiver> object,
                                        size_t index) {
-  if (IsJSObject(*object)) {  // Shortcut.
-    LookupIterator it(isolate, object, index, object, LookupIterator::OWN);
-    return HasProperty(&it);
-  }
-
   Maybe<PropertyAttributes> attributes =
       JSReceiver::GetOwnPropertyAttributes(isolate, object, index);
   MAYBE_RETURN(attributes, Nothing<bool>());

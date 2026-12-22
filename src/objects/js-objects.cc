@@ -134,8 +134,9 @@ Maybe<bool> JSReceiver::HasProperty(LookupIterator* it) {
         if (JSDeferredModuleNamespace::TriggersEvaluation(it)) {
           DirectHandle<JSDeferredModuleNamespace> holder =
               it->GetHolder<JSDeferredModuleNamespace>();
-          JSDeferredModuleNamespace::EvaluateModuleSync(it->isolate(), holder);
-          RETURN_EXCEPTION_IF_EXCEPTION(it->isolate());
+          MAYBE_RETURN(JSDeferredModuleNamespace::EvaluateModuleSync(
+                           it->isolate(), holder),
+                       Nothing<bool>());
         }
         JSModuleNamespace::MaybeCountMissingDefaultWithStarExport(it);
         continue;
@@ -154,17 +155,6 @@ Maybe<bool> JSReceiver::HasProperty(LookupIterator* it) {
 Maybe<bool> JSReceiver::HasOwnProperty(Isolate* isolate,
                                        DirectHandle<JSReceiver> object,
                                        DirectHandle<Name> name) {
-  if (IsJSModuleNamespace(*object)) {
-    PropertyDescriptor desc;
-    return JSReceiver::GetOwnPropertyDescriptor(isolate, object, name, &desc);
-  }
-
-  if (IsJSObject(*object)) {  // Shortcut.
-    PropertyKey key(isolate, name);
-    LookupIterator it(isolate, object, key, LookupIterator::OWN);
-    return HasProperty(&it);
-  }
-
   Maybe<PropertyAttributes> attributes =
       JSReceiver::GetOwnPropertyAttributes(isolate, object, name);
   MAYBE_RETURN(attributes, Nothing<bool>());
@@ -1013,6 +1003,8 @@ MaybeHandle<NativeContext> JSReceiver::GetContextForMicrotask(
 
 Maybe<PropertyAttributes> JSReceiver::GetPropertyAttributes(
     LookupIterator* it) {
+  DCHECK_IMPLIES(it->state() == LookupIterator::ACCESSOR,
+                 !IsJSModuleNamespace(*it->GetHolder<Object>()));
   for (;; it->Next()) {
     switch (it->state()) {
       case LookupIterator::TRANSITION:
@@ -1039,22 +1031,22 @@ Maybe<PropertyAttributes> JSReceiver::GetPropertyAttributes(
         return JSObject::GetPropertyAttributesWithFailedAccessCheck(it);
       case LookupIterator::TYPED_ARRAY_INDEX_NOT_FOUND:
         return Just(ABSENT);
-      case LookupIterator::MODULE_NAMESPACE: {
-        if (JSDeferredModuleNamespace::TriggersEvaluation(it)) {
-          DirectHandle<JSDeferredModuleNamespace> holder =
-              it->GetHolder<JSDeferredModuleNamespace>();
-          JSDeferredModuleNamespace::EvaluateModuleSync(it->isolate(), holder);
-          RETURN_EXCEPTION_IF_EXCEPTION(it->isolate());
+      case LookupIterator::MODULE_NAMESPACE:
+        if (!JSModuleNamespace::CheckGetOwnProperty(it)) {
+          return Nothing<PropertyAttributes>();
         }
         continue;
-      }
       case LookupIterator::ACCESSOR:
-        if (IsJSModuleNamespace(*it->GetHolder<Object>())) {
-          return JSModuleNamespace::GetPropertyAttributes(it);
-        } else {
-          return Just(it->property_attributes());
-        }
+        DCHECK_IMPLIES(IsJSModuleNamespace(*it->GetHolder<Object>()),
+                       *it->GetAccessors() ==
+                               *it->isolate()
+                                    ->factory()
+                                    ->module_namespace_property_accessor() &&
+                           it->property_attributes() == DONT_DELETE);
+        return Just(it->property_attributes());
       case LookupIterator::DATA:
+        DCHECK_IMPLIES(IsJSModuleNamespace(*it->GetHolder<Object>()),
+                       !it->IsElement() && IsSymbol(*it->name()));
         return Just(it->property_attributes());
       case LookupIterator::NOT_FOUND:
         return Just(ABSENT);
@@ -1309,8 +1301,9 @@ Maybe<bool> JSReceiver::DeleteProperty(LookupIterator* it,
         if (JSDeferredModuleNamespace::TriggersEvaluation(it)) {
           DirectHandle<JSDeferredModuleNamespace> holder =
               it->GetHolder<JSDeferredModuleNamespace>();
-          JSDeferredModuleNamespace::EvaluateModuleSync(it->isolate(), holder);
-          RETURN_EXCEPTION_IF_EXCEPTION(it->isolate());
+          MAYBE_RETURN(JSDeferredModuleNamespace::EvaluateModuleSync(
+                           it->isolate(), holder),
+                       Nothing<bool>());
         }
         continue;
       }

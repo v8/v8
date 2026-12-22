@@ -7,6 +7,7 @@
 
 #include "include/v8-script.h"
 #include "include/v8-template.h"
+#include "src/common/globals.h"
 #include "src/objects/js-objects.h"
 #include "src/objects/objects.h"
 #include "src/objects/struct.h"
@@ -536,11 +537,14 @@ V8_OBJECT class JSModuleNamespace : public JSSpecialObject {
   // LookupIterator::MODULE_NAMESPACE state.
   static void MaybeCountMissingDefaultWithStarExport(LookupIterator* it);
 
-  // Return the (constant) property attributes for the referenced property,
-  // which is assumed to correspond to an export. If the export is
-  // uninitialized, schedule an exception and return Nothing.
-  static V8_WARN_UNUSED_RESULT Maybe<PropertyAttributes> GetPropertyAttributes(
-      LookupIterator* it);
+  // Checks [[GetOwnProperty]] invariants for a LookupIterator in
+  // LookupIterator::MODULE_NAMESPACE state: triggers deferred module
+  // evaluation if needed and throws ReferenceError if the key is an
+  // uninitialized export. Does not advance [it]; the caller's normal
+  // `for (;; it->Next())` loop advances into the underlying property (or
+  // restarts for non-masking interceptors).
+  static V8_WARN_UNUSED_RESULT ExceptionStatus
+  CheckGetOwnProperty(LookupIterator* it);
 
   static V8_WARN_UNUSED_RESULT Maybe<bool> DefineOwnProperty(
       Isolate* isolate, DirectHandle<JSModuleNamespace> o,
@@ -572,7 +576,7 @@ V8_OBJECT class JSDeferredModuleNamespace : public JSModuleNamespace {
   DECL_PRINTER(JSDeferredModuleNamespace)
   DECL_VERIFIER(JSDeferredModuleNamespace)
 
-  static void EvaluateModuleSync(
+  static V8_WARN_UNUSED_RESULT Maybe<void> EvaluateModuleSync(
       Isolate* isolate, DirectHandle<JSDeferredModuleNamespace> holder);
   static bool TriggersEvaluation(LookupIterator* it);
 
