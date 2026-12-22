@@ -5515,8 +5515,11 @@ bool TryEmitS128Xar(InstructionSelector* selector, OpIndex node) {
     }
   }
   // If we don't find an xor, pass a zero so we perform a rotate and no xor.
+  InstructionOperand zero = g.TempSimd128Register();
+  selector->Emit(kArm64S128Const, zero, g.UseImmediate(0), g.UseImmediate(0),
+                 g.UseImmediate(0), g.UseImmediate(0));
   selector->Emit(kArm64Xar, g.DefineAsRegister(node),
-                 g.UseRegister(shl_op->input()), g.TempImmediate(0),
+                 g.UseRegister(shl_op->input()), zero,
                  g.UseImmediate(shru_const));
   return true;
 }
