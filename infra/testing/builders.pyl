@@ -346,8 +346,20 @@
       {'name': 'benchmarks', 'variant': 'extra', 'shards': 2},
       {'name': 'mozilla'},
       {'name': 'mozilla', 'variant': 'extra'},
-      {'name': 'test262', 'variant': 'default', 'shards': 4},
-      {'name': 'test262', 'variant': 'future', 'shards': 4},
+      # These two Test262 variants and d8 GC stress take nearly twice as long
+      # on Broadwell and often keep the CQ waiting.
+      {
+        'name': 'test262',
+        'variant': 'default',
+        'shards': 4,
+        'swarming_dimensions': {'cpu': 'x86-64-Sapphire_Rapids_GCE'},
+      },
+      {
+        'name': 'test262',
+        'variant': 'future',
+        'shards': 4,
+        'swarming_dimensions': {'cpu': 'x86-64-Sapphire_Rapids_GCE'},
+      },
       {'name': 'v8testing', 'shards': 9},
       {'name': 'v8testing', 'variant': 'extra', 'shards': 6},
       {'name': 'v8testing', 'variant': 'conservative_stack_scanning', 'shards': 3},
@@ -375,6 +387,7 @@
         'suffix': 'gc-stress',
         'test_args': ['--gc-stress'],
         'shards': 10,
+        'swarming_dimensions': {'cpu': 'x86-64-Sapphire_Rapids_GCE'},
       },
       # Jit fuzzing.
       {'name': 'mjsunit', 'variant': 'jit_fuzzing'},
