@@ -5511,6 +5511,201 @@ THREADED_TEST(ApiTest, MessagePrintCurrentStackTraceWithFiltering) {
   CHECK_EQ(stack_trace_string, expected);
 }
 
+THREADED_TEST(ApiTest, MessagePrintCurrentStackTraceEvalAndSourceURLFiltering) {
+  v8::Isolate* isolate = v8::Isolate::GetCurrent();
+  v8::HandleScope scope(isolate);
+  Local<ObjectTemplate> templ = ObjectTemplate::New(isolate);
+  templ->Set(isolate, "getFilteredStack",
+             v8::FunctionTemplate::New(isolate, GetCurrentFilteredStackTrace));
+  LocalContext context(nullptr, templ);
+
+  CompileRunWithOrigin("function leaf() { return getFilteredStack(); }",
+                       "normal.js");
+
+  // 1. eval, new Function, //# sourceURL= spoofing, and scriptless builtins
+  // inside filtered extension.js must all be redacted.
+  v8::ScriptOrigin ext_origin(v8_str("extension.js"), 0, 0, true);
+  Local<Value> eval_trace =
+      v8::Script::Compile(
+          context.local(),
+          v8_str("function extEval() {\n"
+                 "  return eval(\n"
+                 "      'var out; [0].forEach(function evalInExt() {' +\n"
+                 "      '  out = leaf();' +\n"
+                 "      '}); out; //# sourceURL=harmless.js');\n"
+                 "}\n"
+                 "extEval();\n"),
+          &ext_origin)
+          .ToLocalChecked()
+          ->Run(context.local())
+          .ToLocalChecked();
+  v8::String::Utf8Value eval_utf8(isolate, eval_trace);
+  CHECK_EQ(std::string(*eval_utf8),
+           "leaf (normal.js:1:26)\n"
+           "<redacted>\n"
+           "<redacted>\n"
+           "<redacted>\n"
+           "<redacted>\n"
+           "<redacted>");
+
+  Local<Value> fn_trace =
+      v8::Script::Compile(context.local(),
+                          v8_str("function extNewFunction() {\n"
+                                 "  return new Function('return leaf();')();\n"
+                                 "}\n"
+                                 "extNewFunction();\n"
+                                 "//# sourceURL=spoofed.js\n"),
+                          &ext_origin)
+          .ToLocalChecked()
+          ->Run(context.local())
+          .ToLocalChecked();
+  v8::String::Utf8Value fn_utf8(isolate, fn_trace);
+  CHECK_EQ(std::string(*fn_utf8),
+           "leaf (normal.js:1:26)\n"
+           "<redacted>\n"
+           "<redacted>\n"
+           "<redacted>");
+
+  // Nested eval -> new Function chain must walk all the way back to
+  // extension.js so every frame inside it is redacted.
+  Local<Value> nested_eval_trace =
+      v8::Script::Compile(
+          context.local(),
+          v8_str("function extNestedEval() {\n"
+                 "  return eval(\n"
+                 "      'new Function(\"return leaf();\\\\n' +\n"
+                 "      '//# sourceURL=inner.js\")()\\n' +\n"
+                 "      '//# sourceURL=middle.js');\n"
+                 "}\n"
+                 "extNestedEval();\n"),
+          &ext_origin)
+          .ToLocalChecked()
+          ->Run(context.local())
+          .ToLocalChecked();
+  v8::String::Utf8Value nested_eval_utf8(isolate, nested_eval_trace);
+  CHECK_EQ(std::string(*nested_eval_utf8),
+           "leaf (normal.js:1:26)\n"
+           "<redacted>\n"
+           "<redacted>\n"
+           "<redacted>\n"
+           "<redacted>");
+
+  // 2. Empty script name with //# sourceURL=extension.js must still fall back
+  // to sourceURL so it gets redacted.
+  v8::ScriptOrigin empty_name_origin(v8_str(""), 0, 0, true);
+  Local<Value> empty_name_trace =
+      v8::Script::Compile(context.local(),
+                          v8_str("function fromSourceUrl() { return leaf(); }\n"
+                                 "fromSourceUrl();\n"
+                                 "//# sourceURL=extension.js\n"),
+                          &empty_name_origin)
+          .ToLocalChecked()
+          ->Run(context.local())
+          .ToLocalChecked();
+  v8::String::Utf8Value empty_name_utf8(isolate, empty_name_trace);
+  CHECK_EQ(std::string(*empty_name_utf8),
+           "leaf (normal.js:1:26)\n"
+           "<redacted>\n"
+           "<redacted>");
+
+  // 3. Unnamed outer script running eval with //# sourceURL=extension.js must
+  // still redact the eval frames instead of overwriting with the empty outer
+  // script name.
+  Local<Value> unnamed_outer_eval_trace =
+      v8::Script::Compile(
+          context.local(),
+          v8_str("eval('function evalInUnnamed() { return leaf(); }\\n' +\n"
+                 "     'evalInUnnamed();\\n' +\n"
+                 "     '//# sourceURL=extension.js');\n"),
+          &empty_name_origin)
+          .ToLocalChecked()
+          ->Run(context.local())
+          .ToLocalChecked();
+  v8::String::Utf8Value unnamed_outer_eval_utf8(isolate,
+                                                unnamed_outer_eval_trace);
+  CHECK_EQ(std::string(*unnamed_outer_eval_utf8),
+           "leaf (normal.js:1:26)\n"
+           "<redacted>\n"
+           "<redacted>\n"
+           "<anonymous>:1:1");
+
+  // 4. Opaque non-shared script with empty name must not expose //# sourceURL=
+  // to the filter callback (so //# sourceURL=extension.js is suppressed and
+  // does not trigger extension.js redaction).
+  v8::ScriptOrigin opaque_empty_origin(
+      v8_str(""), 0, 0, /*resource_is_shared_cross_origin=*/false, -1,
+      Local<Value>(), /*resource_is_opaque=*/true);
+  Local<Value> opaque_source_url_trace =
+      v8::Script::Compile(
+          context.local(),
+          v8_str("function opaqueSourceUrl() { return leaf(); }\n"
+                 "opaqueSourceUrl();\n"
+                 "//# sourceURL=extension.js\n"),
+          &opaque_empty_origin)
+          .ToLocalChecked()
+          ->Run(context.local())
+          .ToLocalChecked();
+  v8::String::Utf8Value opaque_source_url_utf8(isolate,
+                                               opaque_source_url_trace);
+  CHECK_EQ(std::string(*opaque_source_url_utf8),
+           "leaf (normal.js:1:26)\n"
+           "opaqueSourceUrl (<anonymous>:1:37)\n"
+           "<anonymous>:2:1");
+}
+
+THREADED_TEST(ApiTest, MessagePrintCurrentStackTraceWithAsyncBuiltinFrame) {
+  v8::Isolate* isolate = v8::Isolate::GetCurrent();
+  v8::HandleScope scope(isolate);
+  Local<ObjectTemplate> templ = ObjectTemplate::New(isolate);
+  templ->Set(
+      isolate, "getCurrentStackTrace",
+      v8::FunctionTemplate::New(isolate, GetCurrentStackTraceWithOriginFilter));
+  LocalContext context(nullptr, templ);
+
+  v8::ScriptOrigin unshared_origin(v8_str("unshared.js"));
+  v8::Script::Compile(
+      context.local(),
+      v8_str("var stack;\n"
+             "class SecretReceiver {\n"
+             "  constructor() {\n"
+             "    this.length = 1;\n"
+             "    this[0] = 42;\n"
+             "    this.secretProp = Array.prototype.forEach;\n"
+             "  }\n"
+             "}\n"
+             "const secretObj = new SecretReceiver();\n"
+             "function secretCb() {\n"
+             "  stack = getCurrentStackTrace();\n"
+             "}\n"
+             "function unsharedAsync() {\n"
+             "  return Promise.resolve().then(\n"
+             "      Array.prototype.forEach.bind(secretObj, secretCb));\n"
+             "}\n"),
+      &unshared_origin)
+      .ToLocalChecked()
+      ->Run(context.local())
+      .ToLocalChecked();
+
+  v8::ScriptOrigin shared_origin(v8_str("shared.js"), 0, 0, true);
+  v8::Script::Compile(context.local(),
+                      v8_str("async function caller() {\n"
+                             "  await unsharedAsync();\n"
+                             "}\n"
+                             "caller();\n"),
+                      &shared_origin)
+      .ToLocalChecked()
+      ->Run(context.local())
+      .ToLocalChecked();
+  isolate->PerformMicrotaskCheckpoint();
+
+  Local<Value> result =
+      context->Global()->Get(context.local(), v8_str("stack")).ToLocalChecked();
+  CHECK(result->IsString());
+  v8::String::Utf8Value stack(isolate, result);
+  CHECK_EQ(std::string(*stack),
+           "<redacted>\n<redacted>\nasync caller (shared.js:2:3)");
+}
+
 THREADED_TEST(ApiTest, GetSetProperty) {
   LocalContext context;
   v8::Isolate* isolate = context.isolate();

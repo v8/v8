@@ -53,6 +53,31 @@ DirectHandle<CallSiteInfo> CallSiteInfo::ConstructFromRawData(
 }
 
 // static
+MaybeDirectHandle<Script> CallSiteInfo::GetScriptFromRawData(
+    Isolate* isolate, DirectHandle<FixedArray> frames, int index) {
+  DisallowGarbageCollection no_gc;
+  const int base_index = index * Fields::kCount;
+#if V8_ENABLE_WEBASSEMBLY
+  const int flags = Smi::ToInt(frames->get(base_index + Fields::kFlags));
+  if (flags & kIsWasm) {
+    Tagged<WasmInstanceObject> instance =
+        Cast<WasmInstanceObject>(frames->get(base_index + Fields::kReceiver));
+    return direct_handle(
+        instance->trusted_data(isolate)->module_object()->script(), isolate);
+  }
+  if (flags & kIsBuiltin) {
+    return kNullMaybeHandle;
+  }
+#endif  // V8_ENABLE_WEBASSEMBLY
+  Tagged<Object> script =
+      Cast<JSFunction>(frames->get(base_index + Fields::kFunction))
+          ->shared()
+          ->script();
+  if (IsScript(script)) return direct_handle(Cast<Script>(script), isolate);
+  return kNullMaybeHandle;
+}
+
+// static
 Handle<FixedArray> CallSiteInfo::ExpandDeferredFrames(
     Isolate* isolate, Handle<FixedArray> raw_data) {
   int entry_count = raw_data->length().value() / Fields::kCount;

@@ -193,7 +193,9 @@ class V8_EXPORT Message {
 
   /**
    * The callback can be used to selectively include or redact frames based on
-   * their script names. (true to include a frame)
+   * their script names. (true to include a frame) Script name resolution and
+   * caller-script inheritance for scriptless frames match the origin-aware
+   * overload below.
    */
   V8_DEPRECATED(
       "Use the overload taking "
@@ -207,10 +209,18 @@ class V8_EXPORT Message {
    * ScriptOriginOptions::IsSharedCrossOrigin() value. Return true to print a
    * frame, or false to print "<redacted>" instead.
    *
+   * For eval / Function frames, the callback receives the outermost named user
+   * script in the eval chain (and IsSharedCrossOrigin() is true only if every
+   * script in that chain is shared cross-origin). The embedder-provided script
+   * name is preferred over //# sourceURL= (which is only used as a fallback
+   * when the script name is empty and the script is not opaque non-shared).
+   *
    * A frame without a script, such as a built-in function, is checked using
-   * the nearest caller that has a script. This only changes what the callback
-   * gets, not how the frame is printed. If no caller has a script, the
-   * callback gets an empty script name and false.
+   * the nearest caller in the same synchronous or asynchronous segment that
+   * has a script (synchronous frames never inherit from an async
+   * continuation). This only changes what the callback gets, not how the
+   * frame is printed. If no such caller has a script, the callback gets an
+   * empty script name and false.
    */
   static void PrintCurrentStackTrace(
       Isolate* isolate, std::ostream& out,

@@ -129,6 +129,8 @@ V8_OBJECT class CallSiteInfo : public Struct {
 
   static DirectHandle<CallSiteInfo> ConstructFromRawData(
       Isolate* isolate, DirectHandle<FixedArray> frames, int index);
+  static MaybeDirectHandle<Script> GetScriptFromRawData(
+      Isolate* isolate, DirectHandle<FixedArray> frames, int index);
 
   // Expand a raw stack-capture array that may contain deferred entries
   // (optimized/baseline frames that were not Summarize'd at capture time)

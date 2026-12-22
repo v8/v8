@@ -1154,6 +1154,7 @@ class CallSiteBuilder {
 #endif  // V8_ENABLE_WEBASSEMBLY
 
   bool Full() { return index_ >= limit_; }
+  uint32_t frame_count() const { return index_; }
 
   Handle<FixedArray> Build() {
     return FixedArray::RightTrimOrEmpty(isolate_, elements_,
@@ -1730,9 +1731,12 @@ void VisitStack_ForCallSiteBuilder(Isolate* isolate, CallSiteBuilder* visitor) {
   }
 }
 
-Handle<FixedArray> CaptureSimpleStackTrace(Isolate* isolate, int limit,
-                                           FrameSkipMode mode,
-                                           Handle<Object> caller) {
+// If `sync_frame_count` is given, it receives the number of synchronous frames;
+// all frames after them are async continuations (including suspended JSPI
+// frames, which are not marked with CallSiteInfo::kIsAsync).
+Handle<FixedArray> CaptureSimpleStackTrace(
+    Isolate* isolate, int limit, FrameSkipMode mode, Handle<Object> caller,
+    uint32_t* sync_frame_count = nullptr) {
   TRACE_EVENT_BEGIN(TRACE_DISABLED_BY_DEFAULT("v8.stack_trace"),
                     perfetto::StaticString(__func__), "maxFrameCount", limit);
 
@@ -1742,6 +1746,7 @@ Handle<FixedArray> CaptureSimpleStackTrace(Isolate* isolate, int limit,
 
   CallSiteBuilder builder(isolate, mode, static_cast<uint32_t>(limit), caller);
   VisitStack_ForCallSiteBuilder(isolate, &builder);
+  if (sync_frame_count) *sync_frame_count = builder.frame_count();
 
   // If --async-stack-traces are enabled and the "current microtask" is a
   // PromiseReactionJobTask, we try to enrich the stack trace with async
@@ -3667,29 +3672,96 @@ Tagged<Object> Isolate::ThrowIllegalOperation() {
   return Throw(ReadOnlyRoots(heap()).illegal_access_string());
 }
 
+namespace {
+
+struct StackTraceFilterScriptInfo {
+  v8::Local<v8::String> script_name;
+  bool is_shared_cross_origin = false;
+};
+
+StackTraceFilterScriptInfo ResolveScriptForStackTraceFilter(
+    Isolate* isolate, DirectHandle<Script> script) {
+  DisallowGarbageCollection no_gc;
+  v8::Isolate* v8_isolate = reinterpret_cast<v8::Isolate*>(isolate);
+  if (script.is_null()) {
+    return {v8::String::Empty(v8_isolate), false};
+  }
+
+  // Walk eval / new Function chains back to the outermost user script so
+  // filters match the originating script's name and origin rather than an empty
+  // eval name or an eval-local //# sourceURL=. Track the outermost non-empty
+  // name so an unnamed outer script still falls back to an eval-level
+  // //# sourceURL=. Prefer the embedder-provided script name over
+  // //# sourceURL= to prevent spoofing, and omit response-body //# sourceURL=
+  // for opaque non-shared scripts.
+  auto is_non_empty_string = [](Tagged<Object> obj) {
+    return IsString(obj) && Cast<String>(obj)->length() > 0;
+  };
+  auto get_script_name = [&](Tagged<Script> s) {
+    if (is_non_empty_string(s->name())) return s->name();
+    return s->GetNameOrSourceURLForStackTrace();
+  };
+
+  Tagged<Script> current_script = *script;
+  Tagged<Object> raw_script_name = get_script_name(current_script);
+  bool is_shared_cross_origin =
+      current_script->origin_options().IsSharedCrossOrigin();
+  while (current_script->has_eval_origin() &&
+         current_script->has_eval_from_shared() &&
+         IsScript(current_script->eval_from_shared()->script())) {
+    Tagged<Script> eval_from_script =
+        Cast<Script>(current_script->eval_from_shared()->script());
+    if (!eval_from_script->IsUserJavaScript()) break;
+    current_script = eval_from_script;
+    is_shared_cross_origin =
+        is_shared_cross_origin &&
+        current_script->origin_options().IsSharedCrossOrigin();
+    Tagged<Object> candidate_name = get_script_name(current_script);
+    if (is_non_empty_string(candidate_name)) {
+      raw_script_name = candidate_name;
+    }
+  }
+
+  v8::Local<v8::String> script_name =
+      IsString(raw_script_name) ? v8::Utils::ToLocal(direct_handle(
+                                      Cast<String>(raw_script_name), isolate))
+                                : v8::String::Empty(v8_isolate);
+  return {script_name, is_shared_cross_origin};
+}
+
+}  // namespace
+
 void Isolate::PrintCurrentStackTrace(
     std::ostream& out,
     PrintCurrentStackTraceFilterCallback should_include_frame_callback,
     PrintCurrentStackTraceWithOriginFilterCallback origin_filter_callback) {
   DCHECK(!should_include_frame_callback || !origin_filter_callback);
-  Handle<FixedArray> frames =
-      CaptureSimpleStackTrace(this, static_cast<int>(FixedArray::kMaxLength),
-                              SKIP_NONE, factory()->undefined_value());
+  uint32_t sync_frame_count = 0;
+  Handle<FixedArray> frames = CaptureSimpleStackTrace(
+      this, static_cast<int>(FixedArray::kMaxLength), SKIP_NONE,
+      factory()->undefined_value(), &sync_frame_count);
+  const uint32_t raw_length = frames->length().value();
+  USE(raw_length);
   frames = CallSiteInfo::ExpandDeferredFrames(this, frames);
+  // `sync_frame_count` assumes ExpandDeferredFrames resolves frames 1:1.
+  DCHECK_EQ(frames->length().value(), raw_length);
 
   const uint32_t frame_count =
       frames->length().value() / CallSiteInfo::Fields::kCount;
+  DCHECK_LE(sync_frame_count, frame_count);
   DirectHandleVector<Script> frame_scripts(this);
-  if (origin_filter_callback) {
+  if (should_include_frame_callback || origin_filter_callback) {
     frame_scripts.resize(frame_count);
     DirectHandle<Script> caller_script;
     // A frame without a script uses its nearest caller's script. Callers come
-    // after their callees in `frames`, so fill this in from the end.
+    // after their callees in `frames`, so fill this in from the end, resetting
+    // at the async-to-sync boundary so that synchronous frames never inherit
+    // the script of an async continuation.
     for (uint32_t i = frame_count; i > 0; --i) {
-      DirectHandle<CallSiteInfo> frame =
-          CallSiteInfo::ConstructFromRawData(this, frames, i - 1);
+      if (i == sync_frame_count) caller_script = DirectHandle<Script>::null();
       DirectHandle<Script> script;
-      if (CallSiteInfo::GetScript(this, frame).ToHandle(&script)) {
+      if (CallSiteInfo::GetScriptFromRawData(this, frames, i - 1)
+              .ToHandle(&script)) {
         caller_script = script;
       } else {
         script = caller_script;
@@ -3698,46 +3770,24 @@ void Isolate::PrintCurrentStackTrace(
     }
   }
 
+  v8::Isolate* v8_isolate = reinterpret_cast<v8::Isolate*>(this);
   for (uint32_t i = 0; i < frame_count; ++i) {
-    DirectHandle<CallSiteInfo> frame =
-        CallSiteInfo::ConstructFromRawData(this, frames, i);
-
     bool include_frame = true;
     if (should_include_frame_callback || origin_filter_callback) {
-      Tagged<Object> raw_script_name = ReadOnlyRoots(this).null_value();
-      bool is_shared_cross_origin = false;
+      StackTraceFilterScriptInfo info =
+          ResolveScriptForStackTraceFilter(this, frame_scripts[i]);
       if (origin_filter_callback) {
-        DirectHandle<Script> script = frame_scripts[i];
-        if (!script.is_null()) {
-          raw_script_name = script->GetNameOrSourceURL();
-          is_shared_cross_origin =
-              script->origin_options().IsSharedCrossOrigin();
-        }
-      } else {
-        raw_script_name = frame->GetScriptNameOrSourceURL();
-      }
-
-      v8::Local<v8::String> script_name_local;
-      v8::Isolate* v8_isolate = reinterpret_cast<v8::Isolate*>(this);
-
-      if (IsString(raw_script_name)) {
-        DirectHandle<String> script_name =
-            Handle<String>(Cast<String>(raw_script_name), this);
-        script_name_local = v8::Utils::ToLocal(script_name);
-      } else {
-        script_name_local = v8::String::Empty(v8_isolate);
-      }
-
-      if (origin_filter_callback) {
-        include_frame = origin_filter_callback(v8_isolate, script_name_local,
-                                               is_shared_cross_origin);
+        include_frame = origin_filter_callback(v8_isolate, info.script_name,
+                                               info.is_shared_cross_origin);
       } else {
         include_frame =
-            should_include_frame_callback(v8_isolate, script_name_local);
+            should_include_frame_callback(v8_isolate, info.script_name);
       }
     }
 
     if (include_frame) {
+      DirectHandle<CallSiteInfo> frame =
+          CallSiteInfo::ConstructFromRawData(this, frames, i);
       DirectHandle<String> serialized_frame;
       if (SerializeCallSiteInfo(this, frame, kDontThrow)
               .ToHandle(&serialized_frame)) {
