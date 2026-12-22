@@ -3710,6 +3710,80 @@ THREADED_TEST(ApiInterceptorsTest, NoSideEffectPropertyHandler) {
       isolate, v8_str("(function() { for (var p in obj2) ; })()"),
       v8::debug::EvaluateGlobalMode::kDisableBreaksAndThrowOnSideEffect)
       .ToLocalChecked();
+
+  // Named interceptor setter must still be rejected through the StoreIC fast
+  // path (InvokeNamedInterceptorSetterCallback) even with kHasNoSideEffect.
+  static int setter_calls = 0;
+  setter_calls = 0;
+  Local<FunctionTemplate> ctor_templ = FunctionTemplate::New(
+      isolate, nullptr, v8::Local<v8::Value>(), v8::Local<v8::Signature>(), 0,
+      v8::ConstructorBehavior::kAllow, v8::SideEffectType::kHasNoSideEffect);
+  ctor_templ->InstanceTemplate()->SetHandler(
+      v8::NamedPropertyHandlerConfiguration(
+          EmptyInterceptorGetter,
+          [](Local<Name>, Local<Value>,
+             const v8::PropertyCallbackInfo<Boolean>& info) {
+            setter_calls++;
+            return v8::Intercepted::kYes;
+          },
+          EmptyInterceptorQuery, EmptyInterceptorDeleter,
+          EmptyInterceptorEnumerator, v8::Local<v8::Value>(),
+          v8::PropertyHandlerFlags::kHasNoSideEffect));
+  context->Global()
+      ->Set(context.local(), v8_str("Ctor3"),
+            ctor_templ->GetFunction(context.local()).ToLocalChecked())
+      .FromJust();
+  CompileRun(
+      "function setX(o) { o.x = 1; }"
+      "for (var i = 0; i < 100; i++) setX(new Ctor3());");
+  CHECK_EQ(100, setter_calls);
+  v8::debug::EvaluateGlobal(
+      isolate, v8_str("new Ctor3()"),
+      v8::debug::EvaluateGlobalMode::kDisableBreaksAndThrowOnSideEffect)
+      .ToLocalChecked();
+  CHECK(v8::debug::EvaluateGlobal(
+            isolate, v8_str("setX(new Ctor3())"),
+            v8::debug::EvaluateGlobalMode::kDisableBreaksAndThrowOnSideEffect)
+            .IsEmpty());
+  CHECK_EQ(100, setter_calls);
+
+  // Indexed interceptor deleter must still be rejected even with
+  // kHasNoSideEffect (e.g. via Array.prototype.pop on a temporary instance).
+  static int deleter_calls = 0;
+  deleter_calls = 0;
+  Local<FunctionTemplate> indexed_ctor_templ = FunctionTemplate::New(
+      isolate, nullptr, v8::Local<v8::Value>(), v8::Local<v8::Signature>(), 0,
+      v8::ConstructorBehavior::kAllow, v8::SideEffectType::kHasNoSideEffect);
+  indexed_ctor_templ->InstanceTemplate()->SetHandler(
+      v8::IndexedPropertyHandlerConfiguration(
+          nullptr, nullptr, nullptr,
+          [](uint32_t, const v8::PropertyCallbackInfo<Boolean>&) {
+            deleter_calls++;
+            return v8::Intercepted::kYes;
+          },
+          nullptr, nullptr, nullptr, v8::Local<v8::Data>(),
+          v8::PropertyHandlerFlags::kHasNoSideEffect));
+  context->Global()
+      ->Set(context.local(), v8_str("Ctor4"),
+            indexed_ctor_templ->GetFunction(context.local()).ToLocalChecked())
+      .FromJust();
+  CompileRun(
+      "(function() { var o = new Ctor4(); o.length = 1;"
+      " Array.prototype.pop.call(o); })();");
+  CHECK_EQ(1, deleter_calls);
+  CHECK(v8::debug::EvaluateGlobal(
+            isolate,
+            v8_str("(function() { var o = new Ctor4(); o.length = 1;"
+                   " return Array.prototype.pop.call(o); })()"),
+            v8::debug::EvaluateGlobalMode::kDisableBreaksAndThrowOnSideEffect)
+            .IsEmpty());
+  CHECK(
+      v8::debug::EvaluateGlobal(
+          isolate,
+          v8_str("(function() { var o = new Ctor4(); return delete o[0]; })()"),
+          v8::debug::EvaluateGlobalMode::kDisableBreaksAndThrowOnSideEffect)
+          .IsEmpty());
+  CHECK_EQ(1, deleter_calls);
 }
 
 THREADED_TEST(ApiInterceptorsTest, HiddenPropertiesWithInterceptors) {

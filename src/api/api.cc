@@ -12619,18 +12619,17 @@ v8::Intercepted InvokeNamedInterceptorSetterCallback(
   i::Isolate* i_isolate = reinterpret_cast<i::Isolate*>(info.GetIsolate());
   RCS_SCOPE(i_isolate, RuntimeCallCounterId::kNamedSetterCallback);
 
+  if (i_isolate->should_check_side_effects()) {
+    i_isolate->debug()->FailSideEffectCheckForInterceptor();
+    return {};
+  }
+
   v8::NamedPropertySetterCallback setter;
   {
     DirectHandle<InterceptorInfo> interceptor_info =
         PropertyCallbackArguments::GetInterceptorInfo(info);
     setter = reinterpret_cast<v8::NamedPropertySetterCallback>(
         interceptor_info->named_setter(i_isolate));
-
-    if (i_isolate->should_check_side_effects() &&
-        !i_isolate->debug()->PerformSideEffectCheckForInterceptor(
-            interceptor_info)) {
-      return {};
-    }
   }
   ExternalCallbackScope call_scope(i_isolate, FUNCTION_ADDR(setter),
                                    v8::ExceptionContext::kNamedSetter, &info);

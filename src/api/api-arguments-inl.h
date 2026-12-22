@@ -80,6 +80,17 @@ DirectHandle<JSObject> PropertyCallbackArguments::holder() const {
   ExternalCallbackScope call_scope(ISOLATE, FUNCTION_ADDR(F),                  \
                                    EXCEPTION_CONTEXT, &callback_info);
 
+#define PREPARE_CALLBACK_INFO_INTERCEPTOR_WITH_SIDE_EFFECTS(   \
+    ISOLATE, F, API_RETURN_TYPE, EXCEPTION_CONTEXT)            \
+  if (ISOLATE->should_check_side_effects()) {                  \
+    ISOLATE->debug()->FailSideEffectCheckForInterceptor();     \
+    return {};                                                 \
+  }                                                            \
+  const PropertyCallbackInfo<API_RETURN_TYPE>& callback_info = \
+      GetPropertyCallbackInfo<API_RETURN_TYPE>();              \
+  ExternalCallbackScope call_scope(ISOLATE, FUNCTION_ADDR(F),  \
+                                   EXCEPTION_CONTEXT, &callback_info);
+
 template <typename ArgT>
 FunctionCallbackArguments::FunctionCallbackArguments(
     Isolate* isolate, Tagged<FunctionTemplateInfo> target,
@@ -354,9 +365,8 @@ v8::Intercepted PropertyCallbackArguments::CallNamedSetter(
   slot_at(kReturnValueIndex).store(ReadOnlyRoots(isolate).true_value());
   NamedPropertySetterCallback f = reinterpret_cast<NamedPropertySetterCallback>(
       interceptor->named_setter(isolate));
-  DirectHandle<InterceptorInfo> has_side_effects;
-  PREPARE_CALLBACK_INFO_INTERCEPTOR(isolate, f, v8::Boolean, has_side_effects,
-                                    ExceptionContext::kNamedSetter);
+  PREPARE_CALLBACK_INFO_INTERCEPTOR_WITH_SIDE_EFFECTS(
+      isolate, f, v8::Boolean, ExceptionContext::kNamedSetter);
   v8::Intercepted intercepted =
       f(v8::Utils::ToLocal(name), v8::Utils::ToLocal(value), callback_info);
   return intercepted;
@@ -374,9 +384,8 @@ v8::Intercepted PropertyCallbackArguments::CallNamedDefiner(
   NamedPropertyDefinerCallback f =
       reinterpret_cast<NamedPropertyDefinerCallback>(
           interceptor->named_definer(isolate));
-  DirectHandle<InterceptorInfo> has_side_effects;
-  PREPARE_CALLBACK_INFO_INTERCEPTOR(isolate, f, v8::Boolean, has_side_effects,
-                                    ExceptionContext::kNamedDefiner);
+  PREPARE_CALLBACK_INFO_INTERCEPTOR_WITH_SIDE_EFFECTS(
+      isolate, f, v8::Boolean, ExceptionContext::kNamedDefiner);
   v8::Intercepted intercepted =
       f(v8::Utils::ToLocal(name), desc, callback_info);
   return intercepted;
@@ -394,9 +403,8 @@ v8::Intercepted PropertyCallbackArguments::CallNamedDeleter(
   NamedPropertyDeleterCallback f =
       reinterpret_cast<NamedPropertyDeleterCallback>(
           interceptor->named_deleter(isolate));
-  DirectHandle<InterceptorInfo> has_side_effects;
-  PREPARE_CALLBACK_INFO_INTERCEPTOR(isolate, f, v8::Boolean, has_side_effects,
-                                    ExceptionContext::kNamedDeleter);
+  PREPARE_CALLBACK_INFO_INTERCEPTOR_WITH_SIDE_EFFECTS(
+      isolate, f, v8::Boolean, ExceptionContext::kNamedDeleter);
   v8::Intercepted intercepted = f(v8::Utils::ToLocal(name), callback_info);
   return intercepted;
 }
@@ -483,9 +491,8 @@ v8::Intercepted PropertyCallbackArguments::CallIndexedSetter(
   IndexedPropertySetterCallback f =
       reinterpret_cast<IndexedPropertySetterCallback>(
           interceptor->indexed_setter(isolate));
-  DirectHandle<InterceptorInfo> has_side_effects;
-  PREPARE_CALLBACK_INFO_INTERCEPTOR(isolate, f, v8::Boolean, has_side_effects,
-                                    ExceptionContext::kIndexedSetter);
+  PREPARE_CALLBACK_INFO_INTERCEPTOR_WITH_SIDE_EFFECTS(
+      isolate, f, v8::Boolean, ExceptionContext::kIndexedSetter);
   v8::Intercepted intercepted =
       f(index, v8::Utils::ToLocal(value), callback_info);
   return intercepted;
@@ -503,9 +510,8 @@ v8::Intercepted PropertyCallbackArguments::CallIndexedDefiner(
   IndexedPropertyDefinerCallback f =
       reinterpret_cast<IndexedPropertyDefinerCallback>(
           interceptor->indexed_definer(isolate));
-  DirectHandle<InterceptorInfo> has_side_effects;
-  PREPARE_CALLBACK_INFO_INTERCEPTOR(isolate, f, v8::Boolean, has_side_effects,
-                                    ExceptionContext::kIndexedDefiner);
+  PREPARE_CALLBACK_INFO_INTERCEPTOR_WITH_SIDE_EFFECTS(
+      isolate, f, v8::Boolean, ExceptionContext::kIndexedDefiner);
   v8::Intercepted intercepted = f(index, desc, callback_info);
   return intercepted;
 }
@@ -522,8 +528,8 @@ v8::Intercepted PropertyCallbackArguments::CallIndexedDeleter(
   IndexedPropertyDeleterCallback f =
       reinterpret_cast<IndexedPropertyDeleterCallback>(
           interceptor->indexed_deleter(isolate));
-  PREPARE_CALLBACK_INFO_INTERCEPTOR(isolate, f, v8::Boolean, interceptor,
-                                    ExceptionContext::kIndexedDeleter);
+  PREPARE_CALLBACK_INFO_INTERCEPTOR_WITH_SIDE_EFFECTS(
+      isolate, f, v8::Boolean, ExceptionContext::kIndexedDeleter);
   v8::Intercepted intercepted = f(index, callback_info);
   return intercepted;
 }
@@ -643,6 +649,7 @@ bool PropertyCallbackArguments::CallAccessorSetter(
 
 #undef PREPARE_CALLBACK_INFO_ACCESSOR
 #undef PREPARE_CALLBACK_INFO_INTERCEPTOR
+#undef PREPARE_CALLBACK_INFO_INTERCEPTOR_WITH_SIDE_EFFECTS
 
 }  // namespace internal
 }  // namespace v8

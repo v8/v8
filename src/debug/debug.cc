@@ -4084,16 +4084,22 @@ bool Debug::PerformSideEffectCheckForInterceptor(
     DirectHandle<InterceptorInfo> interceptor_info) {
   RCS_SCOPE(isolate_, RuntimeCallCounterId::kDebugger);
   DCHECK_EQ(isolate_->debug_execution_mode(), DebugInfo::kSideEffects);
+  DCHECK(!interceptor_info.is_null());
 
-  // Empty InterceptorInfo represents operations that do produce side effects.
-  if (!interceptor_info.is_null()) {
-    if (interceptor_info->has_no_side_effect()) return true;
-  }
+  if (interceptor_info->has_no_side_effect()) return true;
+  FailSideEffectCheckForInterceptor();
+  return false;
+}
+
+void Debug::FailSideEffectCheckForInterceptor() {
+  RCS_SCOPE(isolate_, RuntimeCallCounterId::kDebugger);
+  DCHECK_EQ(isolate_->debug_execution_mode(), DebugInfo::kSideEffects);
+
   if (v8_flags.trace_side_effect_free_debug_evaluate) {
     PrintF("[debug-evaluate] API Interceptor may cause side effect.\n");
   }
 
-  return FailSideEffectCheck();
+  FailSideEffectCheck();
 }
 
 void Debug::FailSideEffectCheckForDeferredModuleEvaluation() {
