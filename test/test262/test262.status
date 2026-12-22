@@ -163,13 +163,6 @@
   # Begin Temporal test expectations
   # Temporal work is tracked in b/42201538
 
-  # DateTimeFormat doesn't respect hourCycle for Temporal
-  # b/468559222
-  'intl402/Temporal/Instant/prototype/toLocaleString/hourcycle': [FAIL],
-  'intl402/Temporal/PlainDateTime/prototype/toLocaleString/hourcycle': [FAIL],
-  'intl402/Temporal/PlainTime/prototype/toLocaleString/hourcycle': [FAIL],
-  'intl402/Temporal/ZonedDateTime/prototype/toLocaleString/hourcycle': [FAIL],
-
   # ICU4X and ICU4C do not implement the same algorithm for Chinese
   # b/434224293
   'intl402/DateTimeFormat/prototype/formatToParts/compare-to-temporal-lunisolar': [FAIL],
