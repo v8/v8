@@ -131,7 +131,8 @@ MaglevReducer<BaseT>::EagerDeoptFrameScope::EagerDeoptFrameScope(
                              : reducer->zone()->CloneVector(parameters),
           context, maybe_js_target}),
       parent_(reducer->current_lazy_deopt_scope_),
-      previous_(reducer->current_eager_deopt_scope_) {
+      previous_(reducer->current_eager_deopt_scope_),
+      allow_eager_deopt_(&reducer->eager_deopt_allowed_, true) {
   DCHECK_IMPLIES(nesting == kMustBeOutermost, previous_ == nullptr);
   if constexpr (ReducerBaseWithDeoptFrameScopeHooks<BaseT>) {
     reducer->base_->OnBeginEagerDeoptFrameScope();
@@ -480,6 +481,7 @@ template <typename NodeT>
 void MaglevReducer<BaseT>::AttachDeoptCheckpoint(NodeT* node) {
   if constexpr (NodeT::kProperties.is_deopt_checkpoint()) {
     static_assert(ReducerBaseWithEagerDeopt<BaseT>);
+    CHECK(CanEagerDeopt());
     DeoptFrame* top_frame = base_->GetDeoptFrameForEagerDeopt();
     node->SetEagerDeoptInfo(zone(), top_frame);
   }
@@ -490,6 +492,7 @@ template <typename NodeT>
 void MaglevReducer<BaseT>::AttachEagerDeoptInfo(NodeT* node) {
   if constexpr (NodeT::kProperties.can_eager_deopt()) {
     static_assert(ReducerBaseWithEagerDeopt<BaseT>);
+    CHECK(CanEagerDeopt());
     DeoptFrame* top_frame = base_->GetDeoptFrameForEagerDeopt();
     node->SetEagerDeoptInfo(zone(), top_frame, current_speculation_feedback_);
   }
@@ -895,17 +898,17 @@ ReduceResult MaglevReducer<BaseT>::BuildStoreMap(ValueNode* object,
   RETURN_IF_ABORT(AddNewNode<StoreMap>({object}, map, kind));
   NodeType object_type = StaticTypeForMap(map, broker());
   NodeInfo* node_info = GetOrCreateInfoFor(object);
-  if (map.is_stable()) {
-    if (!node_info->SetPossibleMaps(PossibleMaps{map}, false, object_type,
-                                    broker(), known_node_aspects())) {
-      return EmitUnconditionalDeopt(DeoptimizeReason::kWrongValue);
-    }
+  const bool is_stable = map.is_stable();
+  if (!node_info->SetPossibleMaps(PossibleMaps{map}, !is_stable, object_type,
+                                  broker(), known_node_aspects())) {
+    // Map stores must preserve NodeType, so a contradiction means this path
+    // was already dead. Deopting here would replay the bytecode after its
+    // side effects.
+    return BuildAbort(AbortReason::kUnreachable);
+  }
+  if (is_stable) {
     broker()->dependencies()->DependOnStableMap(map);
   } else {
-    if (!node_info->SetPossibleMaps(PossibleMaps{map}, true, object_type,
-                                    broker(), known_node_aspects())) {
-      return EmitUnconditionalDeopt(DeoptimizeReason::kWrongValue);
-    }
     known_node_aspects().MarkSideEffectsRequireInvalidation();
   }
   return ReduceResult::Done();
@@ -916,7 +919,7 @@ ReduceResult MaglevReducer<BaseT>::ConvertForField(ValueNode* value,
                                                    const vobj::Field& desc) {
   switch (desc.type) {
     case vobj::FieldType::kTagged:
-      // Canonicalizes Smis and deopts on empty types.
+      // Canonicalizes Smis and aborts on empty types.
       return GetTaggedValue(value);
     case vobj::FieldType::kTrustedPointer:
       DCHECK(value->Is<TrustedConstant>());
@@ -3128,10 +3131,7 @@ MaybeReduceResult MaglevReducer<BaseT>::TryBuildFastInstanceOf(
       callable_node = GetConstant(callable);
     }
 
-    // If we reach this point, then we've passed the
-    // ReducerBaseCanBuildCall<BaseT> check, which only holds for the
-    // GraphBuilder, for which CanEagerDeopt is true, which means that we can
-    // emit a CheckMaps.
+    // Emitting CheckMaps requires a valid eager deopt frame.
     DCHECK(CanEagerDeopt());
     RETURN_IF_ABORT(BuildCheckMaps(
         callable_node, base::VectorOf(access_info.lookup_start_object_maps())));

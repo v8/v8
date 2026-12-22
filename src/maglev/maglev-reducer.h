@@ -18,6 +18,7 @@
 #include "src/codegen/bailout-reason.h"
 #include "src/codegen/cpu-features.h"
 #include "src/codegen/source-position.h"
+#include "src/common/scoped-modification.h"
 #include "src/compiler/feedback-source.h"
 #include "src/deoptimizer/deoptimize-reason.h"
 #include "src/maglev/maglev-basic-block.h"
@@ -831,6 +832,20 @@ class MaglevReducer {
     LazyDeoptFrameScope* parent_;
   };
 
+  // After an observable effect we cannot restart the bytecode. Dead paths
+  // may still end in Abort, and a nested eager continuation can provide a
+  // new point to resume from.
+  class V8_NODISCARD DisallowEagerDeoptScope {
+   public:
+    explicit DisallowEagerDeoptScope(MaglevReducer* reducer)
+        : disallow_(&reducer->eager_deopt_allowed_, false) {}
+    DisallowEagerDeoptScope(const DisallowEagerDeoptScope&) = delete;
+    DisallowEagerDeoptScope& operator=(const DisallowEagerDeoptScope&) = delete;
+
+   private:
+    ScopedModification<bool> disallow_;
+  };
+
   // Pushes an eager deopt continuation frame: eager deopts of nodes created
   // while the scope is live resume in the continuation instead of
   // re-executing the current bytecode.
@@ -860,6 +875,7 @@ class MaglevReducer {
     LazyDeoptFrameScope* parent_;
     // The shadowed enclosing scope, restored on destruction.
     EagerDeoptFrameScope* previous_;
+    ScopedModification<bool> allow_eager_deopt_;
   };
 
   LazyDeoptFrameScope* current_lazy_deopt_scope() const {
@@ -871,14 +887,13 @@ class MaglevReducer {
   }
 
   // Whether an eager deopt frame is available at the current position, ie,
-  // whether a reduction is allowed to emit nodes that can eager deopt. This is
-  // always the case while building the graph, but not while optimizing it: a
-  // node that only has lazy deopt info has no eager deopt frame to clone, and
+  // whether a reduction is allowed to emit nodes that can eager deopt. While
+  // optimizing, a node with only lazy info has no eager frame to clone, and
   // its lazy deopt frame cannot be used instead, since that one describes the
   // state *after* the bytecode rather than the state needed to re-execute it.
   bool CanEagerDeopt() const {
     if constexpr (ReducerBaseWithEagerDeopt<BaseT>) {
-      return base_->CanEagerDeopt();
+      return eager_deopt_allowed_ && base_->CanEagerDeopt();
     } else {
       return false;
     }
@@ -2154,6 +2169,7 @@ class MaglevReducer {
   ZoneVector<Node*> new_nodes_at_end_;
 
   bool period_added_throwing_node_ = false;
+  bool eager_deopt_allowed_ = true;
 
   LazyDeoptFrameScope* current_lazy_deopt_scope_ = nullptr;
   EagerDeoptFrameScope* current_eager_deopt_scope_ = nullptr;

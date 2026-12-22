@@ -62,6 +62,9 @@ class MaglevGraphBuilder {
   using MapInference = maglev::MapInference<MaglevGraphBuilder>;
   using CallArguments = ::v8::internal::maglev::CallArguments;
 
+  using DisallowEagerDeoptScope =
+      MaglevReducer<MaglevGraphBuilder>::DisallowEagerDeoptScope;
+
   using EagerDeoptFrameScope =
       MaglevReducer<MaglevGraphBuilder>::EagerDeoptFrameScope;
 
