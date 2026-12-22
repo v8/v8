@@ -1014,7 +1014,7 @@ static MachineRepresentation FilterRepresentation(MachineRepresentation rep) {
     case MachineRepresentation::kBit:
     case MachineRepresentation::kWord8:
     case MachineRepresentation::kWord16:
-      return InstructionSequence::DefaultRepresentation();
+      return MachineRepresentation::kWord32;
     case MachineRepresentation::kFloat16:
       return MachineRepresentation::kFloat32;
     case MachineRepresentation::kWord32:
