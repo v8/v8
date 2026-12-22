@@ -226,8 +226,8 @@ class V8_NODISCARD MaglevGraphBuilder::SaveCallSpeculationScope {
         saved_(builder->current_speculation_feedback()),
         saved_mode_(builder->reducer_.current_speculation_mode()) {
     // Only set the current speculation feedback if speculation is allowed.
-    SpeculationMode mode = MaglevGraphBuilder::GetSpeculationMode(
-        builder_->broker(), feedback_source);
+    SpeculationMode mode =
+        builder_->broker()->GetSpeculationModeForCall(feedback_source);
     if (mode != SpeculationMode::kDisallowSpeculation) {
       builder_->reducer_.set_current_speculation_feedback(feedback_source);
       builder_->reducer_.set_current_speculation_mode(mode);
@@ -250,17 +250,6 @@ class V8_NODISCARD MaglevGraphBuilder::SaveCallSpeculationScope {
   compiler::FeedbackSource saved_;
   SpeculationMode saved_mode_;
 };
-
-// static
-SpeculationMode MaglevGraphBuilder::GetSpeculationMode(
-    compiler::JSHeapBroker* broker, compiler::FeedbackSource feedback_source) {
-  if (!feedback_source.IsValid()) return SpeculationMode::kDisallowSpeculation;
-  compiler::ProcessedFeedback const& processed_feedback =
-      broker->GetFeedbackForCall(feedback_source);
-  return processed_feedback.IsInsufficient()
-             ? SpeculationMode::kDisallowSpeculation
-             : processed_feedback.AsCall().speculation_mode();
-}
 
 MaglevGraphBuilder::LazyDeoptResultLocationScope::LazyDeoptResultLocationScope(
     MaglevGraphBuilder* builder, interpreter::Register result_location,

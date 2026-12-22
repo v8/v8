@@ -948,6 +948,14 @@ ProcessedFeedback const& JSHeapBroker::GetFeedbackForCall(
   return feedback;
 }
 
+SpeculationMode JSHeapBroker::GetSpeculationModeForCall(
+    FeedbackSource const& source) {
+  if (!source.IsValid()) return SpeculationMode::kDisallowSpeculation;
+  ProcessedFeedback const& feedback = GetFeedbackForCall(source);
+  return feedback.IsInsufficient() ? SpeculationMode::kDisallowSpeculation
+                                   : feedback.AsCall().speculation_mode();
+}
+
 ProcessedFeedback const& JSHeapBroker::GetFeedbackForGlobalAccess(
     FeedbackSource const& source) {
   if (HasFeedback(source)) return GetFeedback(source);

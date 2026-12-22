@@ -29,6 +29,7 @@
 #include "src/interpreter/bytecodes.h"
 #include "src/interpreter/interpreter-intrinsics.h"
 #include "src/maglev/maglev-basic-block.h"
+#include "src/maglev/maglev-call-site-info.h"
 #include "src/maglev/maglev-compilation-info.h"
 #include "src/maglev/maglev-compilation-unit.h"
 #include "src/maglev/maglev-graph-labeller.h"
@@ -52,52 +53,6 @@ class MaglevGraphBuilder;
 
 template <typename ReducerT>
 class MapInference;
-
-struct CatchBlockDetails {
-  BasicBlockRef* ref = nullptr;
-  MaglevGraphBuilder* handler_builder = nullptr;
-  bool exception_handler_was_used = false;
-  bool block_already_exists = false;
-  int deopt_frame_distance = 0;
-};
-
-struct MaglevCallerDetails {
-  base::Vector<ValueNode*> arguments;
-  DeoptFrame* deopt_frame;
-  KnownNodeAspects::Ptr known_node_aspects;
-  LoopEffects* loop_effects;
-  ZoneUnorderedMap<KnownNodeAspects::LoadedContextSlotsKey, Node*>
-      unobserved_context_slot_stores;
-  CatchBlockDetails catch_block;
-  int loop_depth;
-  int peeled_iteration_count;
-  bool is_eager_inline;
-  bool is_small_function;
-  float call_frequency;
-  InliningTreeDebugInfo* parent_inlining_tree_debug_info;
-
-  void UnwrapArguments() {
-    for (ValueNode*& arg : arguments) {
-      arg = arg->Unwrap();
-    }
-  }
-
-  void CheckArgumentsAreUnwrapped() const {
-#ifdef DEBUG
-    for (ValueNode* arg : arguments) {
-      DCHECK(!arg->is_conversion() && !arg->Is<Identity>());
-    }
-#endif
-  }
-};
-
-struct MaglevCallSiteInfo {
-  MaglevCallerDetails caller_details;
-  CallKnownJSFunction* generic_call_node;
-  compiler::FeedbackCellRef feedback_cell;
-  float score;
-  int bytecode_length;
-};
 
 class MaglevGraphBuilder {
  public:
@@ -300,9 +255,6 @@ class MaglevGraphBuilder {
 
   template <bool is_possible_map_change = true>
   void ResetBuilderCachedState();
-
-  static SpeculationMode GetSpeculationMode(
-      compiler::JSHeapBroker* broker, compiler::FeedbackSource feedback_source);
 
  private:
   friend class Subgraph<MaglevGraphBuilder>;

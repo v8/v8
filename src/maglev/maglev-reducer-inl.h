@@ -8612,14 +8612,7 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceBuiltin(
 
   const compiler::FeedbackSource saved_feedback = current_speculation_feedback_;
   const SpeculationMode saved_mode = current_speculation_mode_;
-  SpeculationMode mode = SpeculationMode::kDisallowSpeculation;
-  if (feedback_source.IsValid()) {
-    compiler::ProcessedFeedback const& processed_feedback =
-        broker_->GetFeedbackForCall(feedback_source);
-    if (!processed_feedback.IsInsufficient()) {
-      mode = processed_feedback.AsCall().speculation_mode();
-    }
-  }
+  SpeculationMode mode = broker_->GetSpeculationModeForCall(feedback_source);
   if (mode != SpeculationMode::kDisallowSpeculation) {
     current_speculation_feedback_ = feedback_source;
     current_speculation_mode_ = mode;

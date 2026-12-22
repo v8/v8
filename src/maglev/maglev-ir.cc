@@ -50,7 +50,6 @@
 #include "src/maglev/maglev-regalloc-data.h"
 #endif
 #include "src/maglev/maglev-compilation-unit.h"
-#include "src/maglev/maglev-graph-builder.h"
 #include "src/maglev/maglev-graph-labeller.h"
 #include "src/maglev/maglev-graph-processor.h"
 #include "src/maglev/maglev-ir-inl.h"

@@ -5,13 +5,16 @@
 #ifndef V8_MAGLEV_MAGLEV_INLINING_H_
 #define V8_MAGLEV_MAGLEV_INLINING_H_
 
+#include <vector>
+
 #include "src/compiler/heap-refs.h"
 #include "src/compiler/js-heap-broker.h"
+#include "src/flags/flags.h"
 #include "src/maglev/maglev-basic-block.h"
 #include "src/maglev/maglev-compilation-info.h"
 #include "src/maglev/maglev-compilation-unit.h"
-#include "src/maglev/maglev-graph-builder.h"
 #include "src/maglev/maglev-graph-processor.h"
+#include "src/maglev/maglev-graph.h"
 #include "src/maglev/maglev-ir.h"
 #include "src/maglev/maglev-tracer.h"
 
@@ -78,12 +81,6 @@ class MaglevInliner {
   // following `block` (exclusive) are removed from the graph and returned.
   // `block` itself is removed from the graph and not returned.
   std::vector<BasicBlock*> TruncateGraphAt(BasicBlock* block);
-
-  void RegisterNode(MaglevGraphBuilder& builder, Node* node) {
-    if (builder.has_graph_labeller()) {
-      builder.graph_labeller()->RegisterNode(node);
-    }
-  }
 
   bool ShouldPrintMaglevGraph() const {
     if (graph_->compilation_info()->is_turbolev()) {

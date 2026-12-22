@@ -237,6 +237,9 @@ class V8_EXPORT_PRIVATE JSHeapBroker {
   SpeculationMode GetFeedbackForJumpLoop(FeedbackSource const& source);
 
   ProcessedFeedback const& GetFeedbackForCall(FeedbackSource const& source);
+  // Returns kDisallowSpeculation if {source} is invalid (no feedback slot) or
+  // has insufficient feedback.
+  SpeculationMode GetSpeculationModeForCall(FeedbackSource const& source);
   ProcessedFeedback const& GetFeedbackForGlobalAccess(
       FeedbackSource const& source);
   ProcessedFeedback const& GetFeedbackForInstanceOf(

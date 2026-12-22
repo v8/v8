@@ -9,6 +9,8 @@
 
 #include "src/base/logging.h"
 #include "src/execution/local-isolate.h"
+#include "src/maglev/maglev-call-site-info.h"
+#include "src/maglev/maglev-graph-builder.h"
 #include "src/maglev/maglev-graph-optimizer.h"
 #include "src/maglev/maglev-graph-processor.h"
 #include "src/maglev/maglev-ir.h"
