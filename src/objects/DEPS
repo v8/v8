@@ -3,7 +3,6 @@ include_rules = [
   "+icu4x",
   # See `include_dirs` from Chromium's `//third_party/rust/temporal_capi`.
   "+temporal",
-  "+temporal_rs",
 ]
 
 specific_include_rules = {

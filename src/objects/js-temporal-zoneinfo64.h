@@ -5,11 +5,7 @@
 #ifndef V8_OBJECTS_JS_TEMPORAL_ZONEINFO64_H_
 #define V8_OBJECTS_JS_TEMPORAL_ZONEINFO64_H_
 
-#if __has_include("temporal/Provider.d.hpp")
 #include "temporal/Provider.d.hpp"
-#else
-#include "temporal_rs/Provider.d.hpp"
-#endif
 
 #ifdef V8_INTL_SUPPORT
 #include "unicode/udata.h"
@@ -17,10 +13,9 @@
 #include <vector>
 #endif
 
-namespace temporal {}
-namespace temporal_rs {
-using namespace ::temporal;
-}  // namespace temporal_rs
+// Alias ::temporal as temporal_rs to avoid colliding with
+// v8::internal::temporal.
+namespace temporal_rs = ::temporal;
 
 namespace v8::internal {
 
