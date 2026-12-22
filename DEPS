@@ -577,7 +577,7 @@ deps = {
   'tools/win':
     Var('chromium_url') + '/chromium/src/tools/win' + '@' + '3e4f38b01ed7dc8380cf62a69edfba4754f07789',
   'third_party/rust':
-    Var('chromium_url') + '/chromium/src/third_party/rust' + '@' + '06dc29afbb436b5f22a5ae5aa44cf08f969109ba',
+    Var('chromium_url') + '/chromium/src/third_party/rust' + '@' + '8f0f4453171c334bb684d3abe734da6566d19ca1',
   'third_party/rust-toolchain': {
     'dep_type': 'gcs',
     'bucket': 'chromium-browser-clang',

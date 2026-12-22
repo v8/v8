@@ -168,7 +168,6 @@
   'intl402/DateTimeFormat/prototype/formatToParts/compare-to-temporal-lunisolar': [FAIL],
 
   # https://crbug.com/494306044
-  'built-ins/Temporal/Duration/from/argument-duration-out-of-range': [FAIL],
   'built-ins/Temporal/Duration/from/argument-string-invalid': [FAIL],
   'built-ins/Temporal/Instant/from/argument-string-invalid': [FAIL],
   'built-ins/Temporal/PlainDate/from/argument-string-invalid': [FAIL],
