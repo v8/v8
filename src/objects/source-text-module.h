@@ -99,9 +99,6 @@ V8_OBJECT class SourceTextModule : public Module {
       ZoneVector<Handle<SourceTextModule>>* evaluation_list,
       UnorderedModuleSet* seen);
 
-  static bool ReadyForSyncExecution(Isolate* isolate, Handle<Module> module,
-                                    UnorderedModuleSet* seen);
-
   template <Status... kStates>
   using InState = Module::InState<SourceTextModule, kStates...>;
 

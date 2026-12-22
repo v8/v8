@@ -122,7 +122,8 @@ template <template <typename> class Holder, typename ModuleT,
           typename... Handlers>
   requires(std::is_base_of_v<Module, ModuleT> &&
            (std::is_same_v<Holder<ModuleT>, Handle<ModuleT>> ||
-            std::is_same_v<Holder<ModuleT>, DirectHandle<ModuleT>>))
+            std::is_same_v<Holder<ModuleT>, DirectHandle<ModuleT>> ||
+            std::is_same_v<Holder<ModuleT>, Tagged<ModuleT>>))
 decltype(auto) Module::MatchState(Holder<ModuleT> module,
                                   Handlers&&... handlers) {
   static_assert(sizeof...(Handlers) > 0);

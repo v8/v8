@@ -1674,69 +1674,6 @@ void SourceTextModule::GatherAsynchronousTransitiveDependencies(
   }
 }
 
-// https://tc39.es/proposal-defer-import-eval/#sec-ReadyForSyncExecution
-bool SourceTextModule::ReadyForSyncExecution(Isolate* isolate,
-                                             Handle<Module> module,
-                                             UnorderedModuleSet* seen) {
-  if (!seen->insert(module).second) {
-    return true;
-  }
-
-  if (!IsSourceTextModule(*module)) {
-    return MatchState(
-        module,
-        [](DirectHandle<
-            Module::InState<Module, kLinked, kEvaluated, kEvaluatedError>>) {
-          return true;
-        },
-        [](DirectHandle<Module::InState<Module, kEvaluating>>) {
-          return false;
-        });
-  }
-
-  Handle<SourceTextModule> source_text_module = Cast<SourceTextModule>(module);
-  if (IsModuleSCCEvaluated(source_text_module)) {
-    return true;
-  }
-
-  return MatchState(
-      source_text_module,
-      [](DirectHandle<InState<kEvaluating, kEvaluatingAsync>>) {
-        return false;
-      },
-      [](DirectHandle<InState<kEvaluated>> m) {
-        // Its SCC has not finished evaluating, so the cycle root is still
-        // evaluating asynchronously.
-        DCHECK_EQ(m->GetCycleRoot()->status(), kEvaluatingAsync);
-        return false;
-      },
-      [&](DirectHandle<InState<kLinked>> m) {
-        if (m->has_toplevel_await()) {
-          return false;
-        }
-
-        DirectHandle<FixedArray> module_requests(m->info()->module_requests(),
-                                                 isolate);
-        DirectHandle<FixedArray> requested_modules(m->requested_modules(),
-                                                   isolate);
-        const uint32_t requested_modules_len =
-            requested_modules->length().value();
-        for (uint32_t i = 0; i < requested_modules_len; ++i) {
-          DirectHandle<ModuleRequest> module_request(
-              Cast<ModuleRequest>(module_requests->get(i)), isolate);
-          if (module_request->phase() == ModuleImportPhase::kSource) {
-            continue;
-          }
-          Handle<Module> requested_module(
-              Cast<Module>(requested_modules->get(i)), isolate);
-          if (!ReadyForSyncExecution(isolate, requested_module, seen)) {
-            return false;
-          }
-        }
-        return true;
-      });
-}
-
 void SourceTextModule::Reset(
     Isolate* isolate, DirectHandle<InState<kPreLinking, kLinking>> module) {
   Factory* factory = isolate->factory();

@@ -5,7 +5,9 @@
 #include "include/v8-data.h"
 #include "include/v8-external.h"
 #include "include/v8-function.h"
+#include "src/api/api-inl.h"
 #include "src/flags/flags.h"
+#include "src/objects/module.h"
 #include "test/common/flag-utils.h"
 #include "test/unittests/test-utils.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -1219,6 +1221,65 @@ TEST_F(ModuleTest, IsGraphAsyncTopLevelAwait) {
   cycle_self_module_global.Reset();
   cycle_one_module_global.Reset();
   cycle_two_module_global.Reset();
+}
+
+static v8::Global<Module> deep_chain_prev_module;
+MaybeLocal<Module> ResolveCallbackForDeepChain(
+    Local<Context> context, Local<String> specifier,
+    Local<FixedArray> import_attributes, Local<Module> referrer) {
+  Isolate* isolate = Isolate::GetCurrent();
+  String::Utf8Value name(isolate, specifier);
+  CHECK_EQ(0, strcmp(*name, "./prev.js"));
+  return deep_chain_prev_module.Get(isolate);
+}
+
+TEST_F(ModuleTest, ReadyForSyncExecutionDeepGraphLinkedBottomUp) {
+  // Instantiating each module of a chain after the module it imports keeps
+  // instantiation shallow, as it stops at already linked modules, but the
+  // graph of the last module is as deep as the whole chain.
+  constexpr size_t kChainLength = 100000;
+  HandleScope scope(isolate());
+
+  Local<String> origin_name = NewString("m.js");
+  Local<String> link_source = NewString("import './prev.js';");
+  auto compile_and_instantiate = [&](Local<String> source_text) {
+    ScriptCompiler::Source source(source_text,
+                                  ModuleOrigin(origin_name, isolate()));
+    Local<Module> module =
+        ScriptCompiler::CompileModule(isolate(), &source).ToLocalChecked();
+    CHECK(module->InstantiateModule(context(), ResolveCallbackForDeepChain)
+              .FromJust());
+    return module;
+  };
+  auto build_chain = [&](const char* leaf_source) {
+    deep_chain_prev_module.Reset(
+        isolate(), compile_and_instantiate(NewString(leaf_source)));
+    for (size_t i = 1; i < kChainLength; ++i) {
+      HandleScope inner_scope(isolate());
+      Local<Module> next = compile_and_instantiate(link_source);
+      deep_chain_prev_module.Reset(isolate(), next);
+    }
+    Local<Module> root = deep_chain_prev_module.Get(isolate());
+    deep_chain_prev_module.Reset();
+    return root;
+  };
+  auto ready_for_sync_execution = [&](Local<Module> module) {
+    return v8::Utils::OpenDirectHandle(*module)->ReadyForSyncExecution(
+        i_isolate());
+  };
+
+  {
+    HandleScope chain_scope(isolate());
+    CHECK(ready_for_sync_execution(build_chain("")));
+  }
+
+  // Put the top-level await at the bottom of the chain so the whole chain
+  // must be traversed before returning false, regardless of visiting order.
+  {
+    HandleScope chain_scope(isolate());
+    CHECK(
+        !ready_for_sync_execution(build_chain("await new Promise(() => {});")));
+  }
 }
 
 bool resolve_source_return_object_invoked = false;
