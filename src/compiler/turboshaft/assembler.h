@@ -3384,8 +3384,11 @@ class AssemblerOpInterface : public Next {
   V<Type> LoadTaggedField(V<Object> object, int field_offset)
     requires(is_subtype_v<Type, Object>)
   {
-    return Load(object, LoadOp::Kind::TaggedBase(),
-                MemoryRepresentation::AnyTagged(), field_offset);
+    constexpr MemoryRepresentation rep =
+        is_subtype_v<Type, HeapObject> ? MemoryRepresentation::TaggedPointer()
+        : std::is_same_v<Type, Smi>    ? MemoryRepresentation::TaggedSigned()
+                                       : MemoryRepresentation::AnyTagged();
+    return Load(object, LoadOp::Kind::TaggedBase(), rep, field_offset);
   }
 
   template <typename Base>
