@@ -34,9 +34,11 @@
 #include "src/logging/runtime-call-stats-scope.h"
 #include "src/objects/abstract-code-inl.h"
 #include "src/objects/api-callbacks-inl.h"
+#include "src/objects/backing-store.h"
 #include "src/objects/debug-objects-inl.h"
 #include "src/objects/function-kind.h"
 #include "src/objects/hash-table-inl.h"
+#include "src/objects/js-array-buffer-inl.h"
 #include "src/objects/js-generator-inl.h"
 #include "src/objects/js-promise-inl.h"
 #include "src/objects/slots.h"
@@ -94,7 +96,33 @@ class Debug::TemporaryObjectsTracker : public HeapObjectAllocationTracker {
     }
     base::MutexGuard guard(&mutex_);
     Address addr = obj->address();
-    return HasRegionContainingObject(addr, addr + obj->Size());
+    if (!HasRegionContainingObject(addr, addr + obj->Size())) return false;
+    if (Tagged<JSTypedArray> typed_array; TryCast(*obj, &typed_array)) {
+      // A newly allocated TypedArray wrapper (e.g. via new Uint8Array(buf) or
+      // subarray()) can still alias a pre-existing backing store.
+      if (typed_array->is_on_heap()) {
+        Tagged<HeapObject> base = Cast<HeapObject>(typed_array->base_pointer());
+        Address base_addr = base.address();
+        return HasRegionContainingObject(base_addr, base_addr + base->Size());
+      }
+      Tagged<JSArrayBuffer> array_buffer;
+      if (!TryCast(typed_array->buffer(), &array_buffer)) return false;
+      if (array_buffer->is_shared().value() || array_buffer->is_external()) {
+        return false;
+      }
+      if (ArrayBufferExtension* ext = array_buffer->extension()) {
+        std::shared_ptr<BackingStore> bs = ext->backing_store();
+        if (bs && bs->is_wasm_memory()) return false;
+      }
+      // Depending on v8_array_buffer_internal_field_count, JSArrayBuffer may
+      // have embedder fields (e.g. 2 in Node.js and Bazel defaults vs. 0 in
+      // Chromium/V8 GN), so check the region directly after confirming the
+      // buffer is non-shared, non-external, and non-Wasm.
+      Address buf_addr = array_buffer.address();
+      return HasRegionContainingObject(buf_addr,
+                                       buf_addr + array_buffer->Size());
+    }
+    return true;
   }
 
   bool disabled = false;

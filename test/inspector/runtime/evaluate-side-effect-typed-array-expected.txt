@@ -1,0 +1,14 @@
+Tests that side-effect-free evaluate blocks writes through temporary TypedArrays aliasing pre-existing buffers.
+
+Running test: testTypedArrayAliasing
+new Uint8Array(victimBuf)[0] = 42: throws (0)
+victimTA.subarray(1)[0] = 99: throws (0)
+onHeapTA.subarray(0)[0] = 88: throws (0)
+new Uint8Array(wasmMem.buffer)[0] = 55: throws (0)
+new Uint8Array(wasmMemUntouched.buffer)[0] = 66: throws (0)
+new Uint8Array(victimBuf)[0]: ok
+new Uint8Array(4)[0] = 7: ok
+new Uint8Array(4).subarray(0)[0] = 7: ok
+new Uint8Array(1024)[0] = 7: ok
+new Uint8Array(new ArrayBuffer(16))[0] = 7: ok
+new Uint8Array(new ArrayBuffer(16)).subarray(0)[0] = 7: ok
