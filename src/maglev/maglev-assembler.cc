@@ -335,7 +335,7 @@ void MaglevAssembler::MaterialiseValueNode(Register dst, ValueNode* value) {
       return;
     }
     case Opcode::kHoleyFloat64Constant: {
-      Float64 float64_value = value->Cast<HoleyFloat64Constant>()->value();
+      i::Float64 float64_value = value->Cast<HoleyFloat64Constant>()->value();
       if (float64_value.is_undefined_or_hole_nan()) {
         LoadRoot(dst, RootIndex::kUndefinedValue);
         return;

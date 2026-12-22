@@ -843,7 +843,7 @@ inline void MaglevAssembler::Move(Register dst, TrustedPointerTag i) {
 inline void MaglevAssembler::Move(DoubleRegister dst, double n) {
   Fmov(dst, n);
 }
-inline void MaglevAssembler::Move(DoubleRegister dst, Float64 n) {
+inline void MaglevAssembler::Move(DoubleRegister dst, i::Float64 n) {
   Fmov(dst, n.get_scalar());
 }
 inline void MaglevAssembler::Move(Register dst, Handle<HeapObject> obj) {

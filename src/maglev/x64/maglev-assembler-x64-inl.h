@@ -805,7 +805,7 @@ inline void MaglevAssembler::Move(DoubleRegister dst, double n) {
   MacroAssembler::Move(dst, n);
 }
 
-inline void MaglevAssembler::Move(DoubleRegister dst, Float64 n) {
+inline void MaglevAssembler::Move(DoubleRegister dst, i::Float64 n) {
   MacroAssembler::Move(dst, n.get_bits());
 }
 

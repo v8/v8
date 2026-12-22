@@ -307,14 +307,14 @@ class Graph final : public ZoneObject {
 
   Float64Constant* GetFloat64Constant(double constant) {
     return GetFloat64Constant(
-        Float64::FromBits(base::double_to_uint64(constant)));
+        i::Float64::FromBits(base::double_to_uint64(constant)));
   }
 
-  Float64Constant* GetFloat64Constant(Float64 constant) {
+  Float64Constant* GetFloat64Constant(i::Float64 constant) {
     return GetOrAddNewConstantNode(float64_constants_, constant.get_bits());
   }
 
-  HoleyFloat64Constant* GetHoleyFloat64Constant(Float64 constant) {
+  HoleyFloat64Constant* GetHoleyFloat64Constant(i::Float64 constant) {
     return GetOrAddNewConstantNode(holey_float64_constants_,
                                    constant.get_bits());
   }

@@ -131,10 +131,10 @@ class MaglevGraphBuilder {
   Float64Constant* GetFloat64Constant(double constant) {
     return graph()->GetFloat64Constant(constant);
   }
-  Float64Constant* GetFloat64Constant(Float64 constant) {
+  Float64Constant* GetFloat64Constant(i::Float64 constant) {
     return graph()->GetFloat64Constant(constant);
   }
-  HoleyFloat64Constant* GetHoleyFloat64Constant(Float64 constant) {
+  HoleyFloat64Constant* GetHoleyFloat64Constant(i::Float64 constant) {
     return graph()->GetHoleyFloat64Constant(constant);
   }
   RootConstant* GetRootConstant(RootIndex index) {
@@ -645,8 +645,8 @@ class MaglevGraphBuilder {
 
   std::optional<int32_t> TryGetInt32Constant(ValueNode* value);
   std::optional<uint32_t> TryGetUint32Constant(ValueNode* value);
-  std::optional<Float64> TryGetFloat64Constant(ValueNode* value,
-                                               NodeType assumed_input_type);
+  std::optional<i::Float64> TryGetFloat64Constant(ValueNode* value,
+                                                  NodeType assumed_input_type);
 
   // Get an Int32 representation node whose value is equivalent to the given
   // node.
@@ -1351,7 +1351,7 @@ class MaglevGraphBuilder {
       compiler::PropertyAccessInfo const& access_info) {
     return reducer_.TryFoldLoadConstantDataField(holder, access_info);
   }
-  std::optional<Float64> TryFoldLoadConstantDoubleField(
+  std::optional<i::Float64> TryFoldLoadConstantDoubleField(
       compiler::JSObjectRef holder,
       compiler::PropertyAccessInfo const& access_info);
 

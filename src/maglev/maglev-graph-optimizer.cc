@@ -1199,7 +1199,7 @@ ProcessResult MaglevGraphOptimizer::VisitCheckNotUndefined(
 ProcessResult MaglevGraphOptimizer::VisitCheckHoleyFloat64NotHoleOrUndefined(
     CheckHoleyFloat64NotHoleOrUndefined* node, const ProcessingState& state) {
   ValueNode* input = node->input_node(0);
-  if (std::optional<Float64> cst = reducer_.TryGetHoleyFloat64Constant(
+  if (std::optional<i::Float64> cst = reducer_.TryGetHoleyFloat64Constant(
           input, NodeType::kNumberOrOddball)) {
     return RemoveCheckOrDeopt(!cst->is_undefined_or_hole_nan(),
                               DeoptimizeReason::kHoleOrUndefined);
@@ -2605,8 +2605,8 @@ ProcessResult MaglevGraphOptimizer::VisitChangeInt32ToFloat64(
 ProcessResult MaglevGraphOptimizer::VisitChangeInt32ToHoleyFloat64(
     ChangeInt32ToHoleyFloat64* node, const ProcessingState& state) {
   if (auto cst = reducer_.TryGetInt32Constant(node->input_node(0))) {
-    return ReplaceWith(
-        reducer_.GetHoleyFloat64Constant(Float64{static_cast<double>(*cst)}));
+    return ReplaceWith(reducer_.GetHoleyFloat64Constant(
+        i::Float64{static_cast<double>(*cst)}));
   }
   return ProcessResult::kContinue;
 }
@@ -2622,8 +2622,8 @@ ProcessResult MaglevGraphOptimizer::VisitChangeUint32ToFloat64(
 ProcessResult MaglevGraphOptimizer::VisitChangeUint32ToHoleyFloat64(
     ChangeUint32ToHoleyFloat64* node, const ProcessingState& state) {
   if (auto cst = reducer_.TryGetUint32Constant(node->input_node(0))) {
-    return ReplaceWith(
-        reducer_.GetHoleyFloat64Constant(Float64{static_cast<double>(*cst)}));
+    return ReplaceWith(reducer_.GetHoleyFloat64Constant(
+        i::Float64{static_cast<double>(*cst)}));
   }
   return ProcessResult::kContinue;
 }

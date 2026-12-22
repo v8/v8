@@ -981,12 +981,12 @@ class MaglevReducer {
   std::optional<int32_t> TryGetInt32Constant(ValueNode* value);
   std::optional<uint32_t> TryGetUint32Constant(ValueNode* value);
   std::optional<intptr_t> TryGetIntPtrConstant(ValueNode* value);
-  std::optional<Float64> TryGetFloat64Constant(ValueNode* value,
-                                               NodeType assumed_input_type) {
+  std::optional<i::Float64> TryGetFloat64Constant(ValueNode* value,
+                                                  NodeType assumed_input_type) {
     return TryGetFloatConstantImpl<UseRepresentation::kFloat64>(
         value, assumed_input_type);
   }
-  std::optional<Float64> TryGetHoleyFloat64Constant(
+  std::optional<i::Float64> TryGetHoleyFloat64Constant(
       ValueNode* value, NodeType assumed_input_type) {
     return TryGetFloatConstantImpl<UseRepresentation::kHoleyFloat64>(
         value, assumed_input_type);
@@ -1547,12 +1547,12 @@ class MaglevReducer {
       base::FunctionRef<ReduceResult(ValueNode*)> heap_number_predicate);
   MaybeReduceResult TryReduceNumberPredicate(
       CallArguments& args, bool int_result,
-      base::FunctionRef<bool(Float64)> fold_constant,
+      base::FunctionRef<bool(i::Float64)> fold_constant,
       base::FunctionRef<ReduceResult(ValueNode*)> float64_predicate,
       base::FunctionRef<ReduceResult(ValueNode*)> holey_float64_predicate);
   MaybeReduceResult TryReduceGlobalNumberPredicate(
       CallArguments& args, bool finite_result,
-      base::FunctionRef<bool(Float64)> fold_constant,
+      base::FunctionRef<bool(i::Float64)> fold_constant,
       base::FunctionRef<ReduceResult(ValueNode*)> float64_predicate);
   MaybeReduceResult TryReduceBuiltin(
       Builtin builtin_id, ValueNode* context, compiler::JSFunctionRef target,
@@ -1811,10 +1811,10 @@ class MaglevReducer {
   Float64Constant* GetFloat64Constant(double constant) {
     return graph()->GetFloat64Constant(constant);
   }
-  Float64Constant* GetFloat64Constant(Float64 constant) {
+  Float64Constant* GetFloat64Constant(i::Float64 constant) {
     return graph()->GetFloat64Constant(constant);
   }
-  HoleyFloat64Constant* GetHoleyFloat64Constant(Float64 constant) {
+  HoleyFloat64Constant* GetHoleyFloat64Constant(i::Float64 constant) {
     return graph()->GetHoleyFloat64Constant(constant);
   }
   RootConstant* GetRootConstant(RootIndex index) {
@@ -2120,8 +2120,8 @@ class MaglevReducer {
 
  private:
   template <UseRepresentation kUseRepr>
-  std::optional<Float64> TryGetFloatConstantImpl(ValueNode* value,
-                                                 NodeType assumed_input_type);
+  std::optional<i::Float64> TryGetFloatConstantImpl(
+      ValueNode* value, NodeType assumed_input_type);
 
   template <typename NodeT, typename... Args>
   ReduceResult EmitAbruptBlockEnd(std::initializer_list<ValueNode*> inputs,

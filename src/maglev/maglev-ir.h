@@ -4195,15 +4195,15 @@ class Float64Constant : public FixedInputValueNodeT<0, Float64Constant> {
  public:
   using OutputRegister = DoubleRegister;
 
-  explicit Float64Constant(uint64_t bitfield, Float64 value)
+  explicit Float64Constant(uint64_t bitfield, i::Float64 value)
       : Base(bitfield), value_(value) {}
 
   explicit Float64Constant(uint64_t bitfield, uint64_t bitpattern)
-      : Base(bitfield), value_(Float64::FromBits(bitpattern)) {}
+      : Base(bitfield), value_(i::Float64::FromBits(bitpattern)) {}
 
   static constexpr OpProperties kProperties = OpProperties::Float64();
 
-  Float64 value() const { return value_; }
+  i::Float64 value() const { return value_; }
 
   Range range() const {
     double scalar = value_.get_scalar();
@@ -4223,7 +4223,7 @@ class Float64Constant : public FixedInputValueNodeT<0, Float64Constant> {
   DirectHandle<Object> DoReify(LocalIsolate* isolate) const;
 
  private:
-  const Float64 value_;
+  const i::Float64 value_;
 };
 
 class HoleyFloat64Constant
@@ -4231,15 +4231,15 @@ class HoleyFloat64Constant
  public:
   using OutputRegister = DoubleRegister;
 
-  explicit HoleyFloat64Constant(uint64_t bitfield, Float64 value)
+  explicit HoleyFloat64Constant(uint64_t bitfield, i::Float64 value)
       : Base(bitfield), value_(value) {}
 
   explicit HoleyFloat64Constant(uint64_t bitfield, uint64_t bitpattern)
-      : Base(bitfield), value_(Float64::FromBits(bitpattern)) {}
+      : Base(bitfield), value_(i::Float64::FromBits(bitpattern)) {}
 
   static constexpr OpProperties kProperties = OpProperties::HoleyFloat64();
 
-  Float64 value() const { return value_; }
+  i::Float64 value() const { return value_; }
 
   bool ToBoolean(LocalIsolate* local_isolate) const {
     return value_.get_scalar() != 0.0 && !value_.is_nan();
@@ -4253,7 +4253,7 @@ class HoleyFloat64Constant
   DirectHandle<Object> DoReify(LocalIsolate* isolate) const;
 
  private:
-  const Float64 value_;
+  const i::Float64 value_;
 };
 
 class Int32ToUint8Clamped
@@ -7425,14 +7425,14 @@ class CheckValueEqualsInt32 : public FixedInputNodeT<1, CheckValueEqualsInt32> {
 
 class CheckFloat64SameValue : public FixedInputNodeT<1, CheckFloat64SameValue> {
  public:
-  explicit CheckFloat64SameValue(uint64_t bitfield, Float64 value,
+  explicit CheckFloat64SameValue(uint64_t bitfield, i::Float64 value,
                                  DeoptimizeReason reason)
       : Base(bitfield | ReasonField::encode(reason)), value_(value) {}
 
   static constexpr OpProperties kProperties = OpProperties::EagerDeopt();
   DECLARE_UNOP(Float64)
 
-  Float64 value() const { return value_; }
+  i::Float64 value() const { return value_; }
 
   void SetValueLocationConstraints();
   void GenerateCode(MaglevAssembler*, const ProcessingState&);
@@ -7443,7 +7443,7 @@ class CheckFloat64SameValue : public FixedInputNodeT<1, CheckFloat64SameValue> {
   DEOPTIMIZE_REASON_FIELD
 
  private:
-  const Float64 value_;
+  const i::Float64 value_;
 };
 
 class CheckValueEqualsString
@@ -8053,21 +8053,21 @@ class TurboshaftInt32Constant
 class TurboshaftFloat64Constant
     : public FixedInputValueNodeT<0, TurboshaftFloat64Constant> {
  public:
-  explicit TurboshaftFloat64Constant(uint64_t bitfield, Float64 value)
+  explicit TurboshaftFloat64Constant(uint64_t bitfield, i::Float64 value)
       : Base(bitfield), value_(value) {}
 
   static constexpr OpProperties kProperties = OpProperties::Pure() |
                                               OpProperties::NotIdempotent() |
                                               OpProperties::Float64();
 
-  Float64 value() const { return value_; }
+  i::Float64 value() const { return value_; }
 
   void SetValueLocationConstraints();
   void GenerateCode(MaglevAssembler*, const ProcessingState&);
   void PrintParams(std::ostream&) const;
 
  private:
-  const Float64 value_;
+  const i::Float64 value_;
 };
 
 class MajorGCForCompilerTesting
@@ -8590,7 +8590,7 @@ class PolymorphicAccessInfo {
                                  constant);
   }
   static PolymorphicAccessInfo ConstantDouble(
-      const ZoneVector<compiler::MapRef>& maps, Float64 constant) {
+      const ZoneVector<compiler::MapRef>& maps, i::Float64 constant) {
     return PolymorphicAccessInfo(kConstantDouble, maps, constant);
   }
   static PolymorphicAccessInfo DataLoad(
@@ -8712,7 +8712,7 @@ class PolymorphicAccessInfo {
   }
 
   PolymorphicAccessInfo(Kind kind, const ZoneVector<compiler::MapRef>& maps,
-                        Float64 constant)
+                        i::Float64 constant)
       : kind_(kind),
         maps_(maps),
         representation_(Representation::Double()),
@@ -8737,7 +8737,7 @@ class PolymorphicAccessInfo {
   const Representation representation_;
   union {
     const compiler::ObjectRef constant_;
-    const Float64 constant_double_;
+    const i::Float64 constant_double_;
     struct {
       const compiler::OptionalJSObjectRef holder_;
       const FieldIndex field_index_;

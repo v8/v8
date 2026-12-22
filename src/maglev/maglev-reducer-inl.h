@@ -1817,7 +1817,7 @@ std::optional<int32_t> MaglevReducer<BaseT>::TryGetInt32Constant(
       return FastD2I(double_value);
     }
     case Opcode::kHoleyFloat64Constant: {
-      Float64 float64_value = value->Cast<HoleyFloat64Constant>()->value();
+      i::Float64 float64_value = value->Cast<HoleyFloat64Constant>()->value();
       if (float64_value.is_undefined_or_hole_nan()) return {};
       double double_value = float64_value.get_scalar();
       if (!IsInt32Double(double_value)) return {};
@@ -1859,7 +1859,7 @@ std::optional<uint32_t> MaglevReducer<BaseT>::TryGetUint32Constant(
       return FastD2UI(double_value);
     }
     case Opcode::kHoleyFloat64Constant: {
-      Float64 float64_value = value->Cast<HoleyFloat64Constant>()->value();
+      i::Float64 float64_value = value->Cast<HoleyFloat64Constant>()->value();
       if (float64_value.is_undefined_or_hole_nan()) return {};
       double double_value = float64_value.get_scalar();
       if (!IsUint32Double(double_value)) return {};
@@ -2236,7 +2236,7 @@ ReduceResult MaglevReducer<BaseT>::EnsureInt32(ValueNode* value,
 
 template <typename BaseT>
 template <UseRepresentation kUseRepr>
-std::optional<Float64> MaglevReducer<BaseT>::TryGetFloatConstantImpl(
+std::optional<i::Float64> MaglevReducer<BaseT>::TryGetFloatConstantImpl(
     ValueNode* value, NodeType assumed_input_type) {
   static_assert(kUseRepr == UseRepresentation::kFloat64 ||
                 kUseRepr == UseRepresentation::kHoleyFloat64);
@@ -2246,25 +2246,25 @@ std::optional<Float64> MaglevReducer<BaseT>::TryGetFloatConstantImpl(
       if (object.IsHeapNumber()) {
         double cst = object.AsHeapNumber().value();
         if (std::isnan(cst)) {
-          return Float64::quiet_nan();
+          return i::Float64::quiet_nan();
         }
-        return Float64{cst};
+        return i::Float64{cst};
       }
       // Oddballs should be RootConstants.
       DCHECK(!IsOddball(*object.object()));
       return {};
     }
     case Opcode::kInt32Constant:
-      return Float64{
+      return i::Float64{
           static_cast<double>(value->Cast<Int32Constant>()->value())};
     case Opcode::kUint32Constant:
-      return Float64{
+      return i::Float64{
           static_cast<double>(value->Cast<Uint32Constant>()->value())};
     case Opcode::kSmiConstant:
-      return Float64{
+      return i::Float64{
           static_cast<double>(value->Cast<SmiConstant>()->value().value())};
     case Opcode::kFloat64Constant: {
-      Float64 cst = value->Cast<Float64Constant>()->value();
+      i::Float64 cst = value->Cast<Float64Constant>()->value();
       if constexpr (kUseRepr == UseRepresentation::kHoleyFloat64) {
         // A number must not start meaning the hole or undefined, so silence it
         // like ChangeFloat64ToHoleyFloat64 does.
@@ -2284,34 +2284,34 @@ std::optional<Float64> MaglevReducer<BaseT>::TryGetFloatConstantImpl(
           broker()->local_isolate()->root(value->Cast<RootConstant>()->index());
       if (NodeTypeCanBe(assumed_input_type, NodeType::kBoolean) &&
           IsBoolean(root_object)) {
-        return Float64{Cast<Oddball>(root_object)->to_number_raw()};
+        return i::Float64{Cast<Oddball>(root_object)->to_number_raw()};
       }
       if (NodeTypeCanBe(assumed_input_type, NodeType::kUndefined) &&
           IsUndefined(root_object)) {
 #ifdef V8_ENABLE_UNDEFINED_DOUBLE
         // We use the undefined nan and silence it to produce the same result
         // as a computation from non-constants would.
-        auto ud = Float64::undefined_nan();
+        auto ud = i::Float64::undefined_nan();
         if constexpr (kUseRepr != UseRepresentation::kHoleyFloat64) {
           ud = ud.to_quiet_nan();
         }
         return ud;
 #else
-        return Float64::FromBits(base::double_to_uint64(
+        return i::Float64::FromBits(base::double_to_uint64(
             Cast<Oddball>(root_object)->to_number_raw()));
 #endif
       }
       if (NodeTypeCanBe(assumed_input_type, NodeType::kNull) &&
           IsNull(root_object)) {
-        return Float64::FromBits(base::double_to_uint64(
+        return i::Float64::FromBits(base::double_to_uint64(
             Cast<Oddball>(root_object)->to_number_raw()));
       }
       if (IsHeapNumber(root_object)) {
         double cst = Cast<HeapNumber>(root_object)->value();
         if (std::isnan(cst)) {
-          return Float64::quiet_nan();
+          return i::Float64::quiet_nan();
         }
-        return Float64{cst};
+        return i::Float64{cst};
       }
       return {};
     }
@@ -4436,10 +4436,10 @@ MaybeReduceResult MaglevReducer<BaseT>::TryFoldFloat64Min(ValueNode* lhs,
     return lhs;
   }
 
-  std::optional<Float64> lhs_const =
+  std::optional<i::Float64> lhs_const =
       TryGetFloat64Constant(lhs, NodeType::kNumberOrOddball);
   if (!lhs_const) return {};
-  std::optional<Float64> rhs_const =
+  std::optional<i::Float64> rhs_const =
       TryGetFloat64Constant(rhs, NodeType::kNumberOrOddball);
   if (!rhs_const) return {};
 
@@ -4474,11 +4474,11 @@ MaybeReduceResult MaglevReducer<BaseT>::TryFoldFloat64Max(ValueNode* lhs,
     return lhs;
   }
 
-  std::optional<Float64> lhs_const =
+  std::optional<i::Float64> lhs_const =
       TryGetFloat64Constant(lhs, NodeType::kNumberOrOddball);
   if (!lhs_const) return {};
 
-  std::optional<Float64> rhs_const =
+  std::optional<i::Float64> rhs_const =
       TryGetFloat64Constant(rhs, NodeType::kNumberOrOddball);
   if (!rhs_const) return {};
 
@@ -5416,7 +5416,7 @@ ReduceResult MaglevReducer<BaseT>::BuildTaggedNumberPredicate(
 template <typename BaseT>
 MaybeReduceResult MaglevReducer<BaseT>::TryReduceNumberPredicate(
     CallArguments& args, bool int_result,
-    base::FunctionRef<bool(Float64)> fold_constant,
+    base::FunctionRef<bool(i::Float64)> fold_constant,
     base::FunctionRef<ReduceResult(ValueNode*)> float64_predicate,
     base::FunctionRef<ReduceResult(ValueNode*)> holey_float64_predicate) {
   if (args.count() == 0) {
@@ -5454,7 +5454,7 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceNumberPredicate(
   // disabled, TryGetHoleyFloat64Constant with kNumberOrUndefined turns
   // RootConstant(undefined) into a quiet NaN indistinguishable from numeric
   // NaN.
-  if (std::optional<Float64> cst =
+  if (std::optional<i::Float64> cst =
           TryGetHoleyFloat64Constant(arg, NodeType::kNumber)) {
     return GetBooleanConstant(fold_constant(*cst));
   }
@@ -5490,7 +5490,7 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceNumberIsFinite(
     ValueNode* context, compiler::JSFunctionRef target, CallArguments& args) {
   return TryReduceNumberPredicate(
       args, /*int_result=*/true,
-      [](Float64 cst) {
+      [](i::Float64 cst) {
         return !cst.is_nan() && std::isfinite(cst.get_scalar());
       },
       [&](ValueNode* f64) -> ReduceResult { return BuildFloat64IsFinite(f64); },
@@ -5513,7 +5513,7 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceNumberIsNaN(
     ValueNode* context, compiler::JSFunctionRef target, CallArguments& args) {
   return TryReduceNumberPredicate(
       args, /*int_result=*/false,
-      [](Float64 cst) {
+      [](i::Float64 cst) {
         return !cst.is_undefined_or_hole_nan() && cst.is_nan();
       },
       [&](ValueNode* f64) -> ReduceResult {
@@ -5554,7 +5554,7 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceNumberIsNaN(
 template <typename BaseT>
 MaybeReduceResult MaglevReducer<BaseT>::TryReduceGlobalNumberPredicate(
     CallArguments& args, bool finite_result,
-    base::FunctionRef<bool(Float64)> fold_constant,
+    base::FunctionRef<bool(i::Float64)> fold_constant,
     base::FunctionRef<ReduceResult(ValueNode*)> float64_predicate) {
   if (args.count() == 0) {
     // Missing argument is undefined; ToNumber(undefined) is NaN.
@@ -5591,7 +5591,7 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceGlobalNumberPredicate(
     }
   }
 
-  if (std::optional<Float64> cst =
+  if (std::optional<i::Float64> cst =
           TryGetHoleyFloat64Constant(arg, NodeType::kNumberOrOddball)) {
     return GetBooleanConstant(fold_constant(*cst));
   }
@@ -5641,7 +5641,7 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceGlobalIsFinite(
     ValueNode* context, compiler::JSFunctionRef target, CallArguments& args) {
   return TryReduceGlobalNumberPredicate(
       args, /*finite_result=*/true,
-      [](Float64 cst) {
+      [](i::Float64 cst) {
         return !cst.is_nan() && std::isfinite(cst.get_scalar());
       },
       [&](ValueNode* f64) -> ReduceResult {
@@ -5653,7 +5653,8 @@ template <typename BaseT>
 MaybeReduceResult MaglevReducer<BaseT>::TryReduceGlobalIsNaN(
     ValueNode* context, compiler::JSFunctionRef target, CallArguments& args) {
   return TryReduceGlobalNumberPredicate(
-      args, /*finite_result=*/false, [](Float64 cst) { return cst.is_nan(); },
+      args, /*finite_result=*/false,
+      [](i::Float64 cst) { return cst.is_nan(); },
       [&](ValueNode* f64) -> ReduceResult {
         return BuildFloat64IsNan(f64, /*flip=*/false);
       });
@@ -5687,7 +5688,7 @@ MaybeReduceResult MaglevReducer<BaseT>::TryReduceNumberIsInteger(
     }
   }
 
-  if (std::optional<Float64> cst =
+  if (std::optional<i::Float64> cst =
           TryGetHoleyFloat64Constant(arg, NodeType::kNumberOrUndefined)) {
     if (cst->is_nan()) return GetBooleanConstant(false);
     double value = cst->get_scalar();
@@ -6828,7 +6829,7 @@ VirtualObject* MaglevReducer<BaseT>::CreateUninitializedHeapNumber() {
   VirtualObject* vobj = NodeBase::New<VirtualObject>(
       zone(), 0, NewObjectId(), zone(), &Shape::kObjectLayout, map, slot_count);
   vobj->set(offsetof(HeapObject, map_), GetConstant(map));
-  vobj->set(offsetof(HeapNumber, value_), GetFloat64Constant(Float64(0.0)));
+  vobj->set(offsetof(HeapNumber, value_), GetFloat64Constant(i::Float64(0.0)));
   return vobj;
 }
 

@@ -752,7 +752,7 @@ void MaglevPhiRepresentationSelector::UntagSmiConstantInput(
       phi->change_input(
           input_index,
           graph_->GetHoleyFloat64Constant(
-              Float64{static_cast<double>(smi_constant->value().value())}));
+              i::Float64{static_cast<double>(smi_constant->value().value())}));
       break;
     case ValueRepresentation::kUint32:
       UNIMPLEMENTED();
@@ -775,7 +775,7 @@ void MaglevPhiRepresentationSelector::UntagConstantInput(
   } else if (repr == ValueRepresentation::kHoleyFloat64) {
     TRACE_UNTAGGING(TRACE_INPUT_LABEL
                     << ": Making HoleyFloat64 instead of HeapConstant");
-    Float64 f64 = Float64::FromBits(
+    i::Float64 f64 = i::Float64::FromBits(
         base::double_to_uint64(constant->object().AsHeapNumber().value()));
     // We need to silence hole and undefined patterns as their
     // interpretation will now change. Any other signalling NaN has to go too,
@@ -1059,7 +1059,7 @@ void MaglevPhiRepresentationSelector::ConvertTaggedPhiTo(
             TRACE_INPUT_LABEL
             << ": Making undefined-pattern HoleyFloat64 instead of undefined");
         phi->change_input(input_index, graph_->GetHoleyFloat64Constant(
-                                           Float64::undefined_nan()));
+                                           i::Float64::undefined_nan()));
         break;
 #else
         UNREACHABLE();

@@ -714,7 +714,7 @@ inline void MaglevAssembler::Move(DoubleRegister dst, double n) {
   Register scratch = scope.AcquireScratch();
   MacroAssembler::LoadF64(dst, n, scratch);
 }
-inline void MaglevAssembler::Move(DoubleRegister dst, Float64 n) {
+inline void MaglevAssembler::Move(DoubleRegister dst, i::Float64 n) {
   TemporaryRegisterScope scope(this);
   Register scratch = scope.AcquireScratch();
   MacroAssembler::LoadF64(dst, n, scratch);

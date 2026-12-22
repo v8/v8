@@ -4072,7 +4072,7 @@ compiler::OptionalJSObjectRef MaglevGraphBuilder::TryGetConstantDataFieldHolder(
   return {};
 }
 
-std::optional<Float64> MaglevGraphBuilder::TryFoldLoadConstantDoubleField(
+std::optional<i::Float64> MaglevGraphBuilder::TryFoldLoadConstantDoubleField(
     compiler::JSObjectRef holder,
     compiler::PropertyAccessInfo const& access_info) {
   DCHECK(access_info.field_representation().IsDouble());
@@ -4161,7 +4161,7 @@ ReduceResult MaglevGraphBuilder::BuildLoadField(
       TryGetConstantDataFieldHolder(access_info, lookup_start_object);
   if (constant_holder) {
     if (access_info.field_representation().IsDouble()) {
-      std::optional<Float64> constant =
+      std::optional<i::Float64> constant =
           TryFoldLoadConstantDoubleField(constant_holder.value(), access_info);
       if (constant.has_value()) {
         return GetFloat64Constant(constant.value());
@@ -11802,9 +11802,10 @@ ReduceResult MaglevGraphBuilder::BuildCheckNumericalValue(
         AddNewNode<CheckValueEqualsInt32>({node}, ref_value, reason));
   } else {
     DCHECK(ref.IsHeapNumber());
-    Float64 ref_value = Float64::FromBits(ref.AsHeapNumber().value_as_bits());
+    i::Float64 ref_value =
+        i::Float64::FromBits(ref.AsHeapNumber().value_as_bits());
 
-    if (std::optional<Float64> cst =
+    if (std::optional<i::Float64> cst =
             TryGetFloat64Constant(node, NodeType::kNumber)) {
       if (cst->is_nan() && ref_value.is_nan()) {
         return ReduceResult::Done();
@@ -12199,7 +12200,7 @@ MaglevGraphBuilder::TryExtractArgumentsFromElements(
       return build_arguments(
           elements.length(),
           [&](int32_t i, bool& has_hole) -> std::optional<ValueNode*> {
-            Float64 value = elements.GetFromImmutableFixedDoubleArray(i);
+            i::Float64 value = elements.GetFromImmutableFixedDoubleArray(i);
             if (value.is_hole_nan()) {
               has_hole = true;
               return GetRootConstant(RootIndex::kUndefinedValue);
@@ -12653,7 +12654,7 @@ ReduceResult MaglevGraphBuilder::VisitCallRuntime() {
     }
     case Runtime::kTurboshaftFloat64Constant: {
       if (!is_turbolev()) break;
-      std::optional<Float64> cst = TryGetFloat64Constant(
+      std::optional<i::Float64> cst = TryGetFloat64Constant(
           current_interpreter_frame_.get(args[0]), NodeType::kNumber);
       if (!cst) break;
       return SetAccumulator(AddNewNode<TurboshaftFloat64Constant>({}, *cst));
@@ -13352,7 +13353,7 @@ ValueNode* MaglevGraphBuilder::BuildElementsArray(ElementsKind elements_kind,
     // kinds. `new Array()` may pass a packed elements kind, which is fine
     // because the JSArray has length 0 and all holes are past its end.
     base::SmallVector<ValueNode*, 16> values(
-        length, GetHoleyFloat64Constant(Float64::hole_nan()));
+        length, GetHoleyFloat64Constant(i::Float64::hole_nan()));
     return reducer_.CreateFixedDoubleArray<VirtualHoleyFixedDoubleArrayShape>(
         base::VectorOf(values));
   }
@@ -13581,7 +13582,7 @@ MaybeReduceResult MaglevGraphBuilder::TryReduceConstructArrayConstructor(
     for (ValueNode*& v : values) {
 #ifdef V8_ENABLE_UNDEFINED_DOUBLE
       if (is_undefined(v, GetType(v))) {
-        v = graph()->GetHoleyFloat64Constant(Float64::undefined_nan());
+        v = graph()->GetHoleyFloat64Constant(i::Float64::undefined_nan());
         continue;
       }
 #endif
@@ -14495,7 +14496,7 @@ MaglevGraphBuilder::TryReadBoilerplateForFastLiteral(
       if (boilerplate_value.IsHeapNumber()) {
         fast_literal->set(
             offset,
-            reducer_.CreateHeapNumber(GetFloat64Constant(Float64::FromBits(
+            reducer_.CreateHeapNumber(GetFloat64Constant(i::Float64::FromBits(
                 boilerplate_value.AsHeapNumber().value_as_bits()))));
       } else {
         DCHECK(boilerplate_value.IsUninitializedHeapNumber());
@@ -14541,7 +14542,7 @@ MaglevGraphBuilder::TryReadBoilerplateForFastLiteral(
       values.reserve(elements_length);
       bool has_hole = false;
       for (uint32_t i = 0; i < elements_length; i++) {
-        Float64 value =
+        i::Float64 value =
             boilerplate_elements_as_fda.GetFromImmutableFixedDoubleArray(i);
         if (value.is_undefined_or_hole_nan()) {
           has_hole = true;
@@ -18073,7 +18074,7 @@ std::optional<uint32_t> MaglevGraphBuilder::TryGetUint32Constant(
     ValueNode* value) {
   return reducer_.TryGetUint32Constant(value);
 }
-std::optional<Float64> MaglevGraphBuilder::TryGetFloat64Constant(
+std::optional<i::Float64> MaglevGraphBuilder::TryGetFloat64Constant(
     ValueNode* value, NodeType assumed_input_type) {
   return reducer_.TryGetFloat64Constant(value, assumed_input_type);
 }

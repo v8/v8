@@ -1662,7 +1662,7 @@ void AllocateElementsArray::GenerateCode(MaglevAssembler* masm,
     if (IsDoubleElementsKind(elements_kind_)) {
       MaglevAssembler::TemporaryRegisterScope double_temps(masm);
       DoubleRegister double_hole = double_temps.AcquireDouble();
-      __ Move(double_hole, Float64::hole_nan());
+      __ Move(double_hole, i::Float64::hole_nan());
       __ bind(&loop);
       __ DecrementInt32(length);
       __ StoreFixedDoubleArrayElement(elements, length, double_hole);
@@ -3937,7 +3937,7 @@ void StoreFixedDoubleArrayHole::GenerateCode(MaglevAssembler* masm,
   }
   MaglevAssembler::TemporaryRegisterScope temps(masm);
   DoubleRegister hole = temps.AcquireDouble();
-  __ Move(hole, Float64::hole_nan());
+  __ Move(hole, i::Float64::hole_nan());
   __ StoreFixedDoubleArrayElement(elements, index, hole);
 }
 
@@ -9509,7 +9509,7 @@ void IntPtrConstant::PrintParams(std::ostream& os) const {
 
 namespace {
 
-void PrintFloat64(std::ostream& os, Float64 value) {
+void PrintFloat64(std::ostream& os, i::Float64 value) {
   if (value.is_nan()) {
     os << "(NaN [0x" << std::hex << value.get_bits() << std::dec << "]";
     if (value.is_hole_nan()) {

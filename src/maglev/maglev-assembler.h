@@ -563,7 +563,7 @@ class V8_EXPORT_PRIVATE MaglevAssembler : public MacroAssembler {
 #endif
   inline void Move(Register dst, TrustedPointerTag i);
   inline void Move(DoubleRegister dst, double n);
-  inline void Move(DoubleRegister dst, Float64 n);
+  inline void Move(DoubleRegister dst, i::Float64 n);
   inline void Move(Register dst, Handle<HeapObject> obj);
   // Loads {obj} with LoadRoot if it is an immortal immovable root, and returns
   // whether it did.

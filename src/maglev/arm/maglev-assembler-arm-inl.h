@@ -641,7 +641,7 @@ inline void MaglevAssembler::Move(Register dst, uint32_t i) {
 inline void MaglevAssembler::Move(DoubleRegister dst, double n) {
   vmov(dst, base::Double(n));
 }
-inline void MaglevAssembler::Move(DoubleRegister dst, Float64 n) {
+inline void MaglevAssembler::Move(DoubleRegister dst, i::Float64 n) {
   vmov(dst, base::Double(n.get_bits()));
 }
 inline void MaglevAssembler::Move(Register dst, Handle<HeapObject> obj) {

@@ -25,7 +25,7 @@
 namespace v8::internal::maglev {
 
 HeapConstant* Graph::GetHeapNumberConstant(double constant) {
-  uint64_t bits = Float64(constant).get_bits();
+  uint64_t bits = i::Float64(constant).get_bits();
   auto it = heap_number_constants_.find(bits);
   if (it == heap_number_constants_.end()) {
     Handle<HeapNumber> number =

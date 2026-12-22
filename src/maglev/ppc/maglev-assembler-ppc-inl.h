@@ -729,9 +729,9 @@ inline void MaglevAssembler::Move(Register dst, int32_t i) {
 inline void MaglevAssembler::Move(DoubleRegister dst, double n) {
   MacroAssembler::LoadDoubleLiteral(dst, base::Double(n));
 }
-inline void MaglevAssembler::Move(DoubleRegister dst, Float64 n) {
+inline void MaglevAssembler::Move(DoubleRegister dst, i::Float64 n) {
   MacroAssembler::LoadDoubleLiteral(
-      dst, base::Double(base::bit_cast<uint64_t, Float64>(n)));
+      dst, base::Double(base::bit_cast<uint64_t, i::Float64>(n)));
 }
 inline void MaglevAssembler::Move(Register dst, Handle<HeapObject> obj) {
   if (TryLoadRoot(dst, obj)) return;
