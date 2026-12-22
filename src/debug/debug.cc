@@ -3740,6 +3740,14 @@ void Debug::StartSideEffectCheckMode() {
   UpdateDebugInfosForExecutionMode();
 }
 
+bool Debug::FailSideEffectCheck() {
+  DCHECK(isolate_->should_check_side_effects());
+  side_effect_check_failed_ = true;
+  // Throw an uncatchable termination exception.
+  isolate_->TerminateExecution();
+  return false;
+}
+
 void Debug::StopSideEffectCheckMode() {
   RCS_SCOPE(isolate_, RuntimeCallCounterId::kDebugger);
   DCHECK_EQ(isolate_->debug_execution_mode(), DebugInfo::kSideEffects);
@@ -3861,10 +3869,7 @@ bool Debug::PerformSideEffectCheck(DirectHandle<JSFunction> function,
         PrintF("[debug-evaluate] Function %s failed side effect check.\n",
                function->shared()->DebugNameCStr().get());
       }
-      side_effect_check_failed_ = true;
-      // Throw an uncatchable termination exception.
-      isolate_->TerminateExecution();
-      return false;
+      return FailSideEffectCheck();
     case DebugInfo::kRequiresRuntimeChecks: {
       if (!shared->HasBytecodeArray()) {
         return PerformSideEffectCheckForObject(receiver);
@@ -3952,10 +3957,7 @@ bool Debug::PerformSideEffectCheckForAccessor(
     PrintF("' may cause side effect.\n");
   }
 
-  side_effect_check_failed_ = true;
-  // Throw an uncatchable termination exception.
-  isolate_->TerminateExecution();
-  return false;
+  return FailSideEffectCheck();
 }
 
 void Debug::IgnoreSideEffectsOnNextCallTo(
@@ -3990,10 +3992,7 @@ bool Debug::PerformSideEffectCheckForCallback(
     PrintF("[debug-evaluate] FunctionTemplateInfo may cause side effect.\n");
   }
 
-  side_effect_check_failed_ = true;
-  // Throw an uncatchable termination exception.
-  isolate_->TerminateExecution();
-  return false;
+  return FailSideEffectCheck();
 }
 
 bool Debug::PerformSideEffectCheckForInterceptor(
@@ -4009,10 +4008,7 @@ bool Debug::PerformSideEffectCheckForInterceptor(
     PrintF("[debug-evaluate] API Interceptor may cause side effect.\n");
   }
 
-  side_effect_check_failed_ = true;
-  // Throw an uncatchable termination exception.
-  isolate_->TerminateExecution();
-  return false;
+  return FailSideEffectCheck();
 }
 
 void Debug::FailSideEffectCheckForDeferredModuleEvaluation() {
@@ -4029,9 +4025,7 @@ void Debug::FailSideEffectCheckForDeferredModuleEvaluation() {
         "effect.\n");
   }
 
-  side_effect_check_failed_ = true;
-  // Throw an uncatchable termination exception.
-  isolate_->TerminateExecution();
+  FailSideEffectCheck();
 }
 
 bool Debug::PerformSideEffectCheckAtBytecode(InterpretedFrame* frame) {
@@ -4060,10 +4054,7 @@ bool Debug::PerformSideEffectCheckAtBytecode(InterpretedFrame* frame) {
     if (DebugEvaluate::IsSideEffectFreeIntrinsic(id)) {
       return true;
     }
-    side_effect_check_failed_ = true;
-    // Throw an uncatchable termination exception.
-    isolate_->TerminateExecution();
-    return false;
+    return FailSideEffectCheck();
   }
   interpreter::Register reg;
   switch (bytecode) {
@@ -4094,10 +4085,7 @@ bool Debug::PerformSideEffectCheckForObject(DirectHandle<Object> object) {
   if (v8_flags.trace_side_effect_free_debug_evaluate) {
     PrintF("[debug-evaluate] failed runtime side effect check.\n");
   }
-  side_effect_check_failed_ = true;
-  // Throw an uncatchable termination exception.
-  isolate_->TerminateExecution();
-  return false;
+  return FailSideEffectCheck();
 }
 
 void Debug::SetTemporaryObjectTrackingDisabled(bool disabled) {

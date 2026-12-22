@@ -418,6 +418,7 @@ class V8_EXPORT_PRIVATE Debug {
 
   void StartSideEffectCheckMode();
   void StopSideEffectCheckMode();
+  bool FailSideEffectCheck();
 
   void ApplySideEffectChecks(DirectHandle<DebugInfo> debug_info);
   void ClearSideEffectChecks(DirectHandle<DebugInfo> debug_info);
