@@ -112,8 +112,6 @@ class MaglevGraphBuilder {
   void BuildLoopForPeeling();
   void BuildLoopHeader(int offset);
 
-  void OsrAnalyzePrequel();
-
   void BuildBody();
 
   SmiConstant* GetSmiConstant(int constant) const {
@@ -1137,8 +1135,6 @@ class MaglevGraphBuilder {
 
   MaybeReduceResult TryBuildAndAllocateJSGeneratorObject(ValueNode* closure,
                                                          ValueNode* receiver);
-  MaybeReduceResult TryBuildAndAllocateJSAsyncFunctionObject(
-      ValueNode* closure, ValueNode* receiver, VirtualObject* promise);
 
   ReduceResult BuildGenericConstruct(
       ValueNode* target, ValueNode* new_target, ValueNode* context,
@@ -1362,10 +1358,6 @@ class MaglevGraphBuilder {
   ReduceResult BuildLoadField(compiler::PropertyAccessInfo const& access_info,
                               ValueNode* lookup_start_object,
                               compiler::NameRef name);
-  MaybeReduceResult BuildLoadDictionaryField(
-      ValueNode* receiver, compiler::PropertyAccessInfo const& access_info,
-      ValueNode* lookup_start_object, compiler::NameRef name,
-      compiler::FeedbackSource const& feedback_source);
   MaybeReduceResult TryBuildStoreField(
       compiler::PropertyAccessInfo const& access_info, ValueNode* receiver,
       compiler::AccessMode access_mode, compiler::NameRef name);
@@ -1916,7 +1908,6 @@ class MaglevGraphBuilder {
   uint32_t* predecessor_count_;
 
   int peeled_iteration_count_ = 0;
-  bool any_peeled_loop_ = false;
   bool allow_loop_peeling_;
 
   bool in_peeled_iteration() const {
@@ -2015,8 +2006,6 @@ class MaglevGraphBuilder {
   ContextScopeInfo accumulator_scope_info_;
 
   InterpreterFrameState current_interpreter_frame_;
-
-  ValueNode* inlined_new_target_ = nullptr;
 
   bool is_turbolev_ = false;
   bool should_abort_compilation_ = false;

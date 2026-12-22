@@ -19,7 +19,6 @@ namespace maglev {
 enum class ValueRepresentation : uint8_t;
 class MaglevCompilationInfo;
 class MaglevGraphLabeller;
-class Node;
 class ValueNode;
 
 // Bundles a static ScopeInfoRef with the distance (in Context::previous() hops)
@@ -192,7 +191,6 @@ class MaglevCompilationUnit : public ZoneObject {
   }
   void InitializeSpecializationContextForTopLevel();
 
-  void RegisterNodeInGraphLabeller(const Node* node);
   const MaglevCompilationUnit* GetTopLevelCompilationUnit() const;
 
  private:

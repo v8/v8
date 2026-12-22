@@ -223,13 +223,6 @@ MaglevCompilationInfo::DetachPersistentHandles() {
   return std::move(ph_);
 }
 
-void MaglevCompilationInfo::set_canonical_handles(
-    std::unique_ptr<CanonicalHandlesMap>&& canonical_handles) {
-  DCHECK_NULL(canonical_handles_);
-  canonical_handles_ = std::move(canonical_handles);
-  DCHECK_NOT_NULL(canonical_handles_);
-}
-
 bool MaglevCompilationInfo::is_detached() {
   return toplevel_function_->native_context()->IsDetached();
 }

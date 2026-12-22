@@ -7767,8 +7767,6 @@ ReduceResult MaglevGraphBuilder::BuildInlineFunction(
     SetArgument(i + 1, arg_value);
   }
 
-  inlined_new_target_ = new_target;
-
   BuildRegisterFrameInitialization(context, function, new_target);
 
   BuildMergeStates();
@@ -15080,7 +15078,6 @@ void MaglevGraphBuilder::PeelLoop() {
   DCHECK(loop_headers_to_peel_.Contains(loop_header));
   DCHECK(!in_peeled_iteration());
   peeled_iteration_count_ = v8_flags.maglev_optimistic_peeled_loops ? 2 : 1;
-  any_peeled_loop_ = true;
   allow_loop_peeling_ = false;
   TRACE("  * Begin loop peeling....");
   while (in_peeled_iteration()) {

@@ -7,7 +7,6 @@
 #include "src/compiler/heap-refs.h"
 #include "src/compiler/js-heap-broker.h"
 #include "src/maglev/maglev-compilation-info.h"
-#include "src/maglev/maglev-graph-labeller.h"
 #include "src/maglev/maglev-ir.h"
 #include "src/objects/js-function-inl.h"
 
@@ -255,12 +254,6 @@ MaglevGraphLabeller* MaglevCompilationUnit::graph_labeller() const {
 
 bool MaglevCompilationUnit::is_tracing_enabled() const {
   return info_->is_tracing_enabled();
-}
-
-void MaglevCompilationUnit::RegisterNodeInGraphLabeller(const Node* node) {
-  if (has_graph_labeller()) {
-    graph_labeller()->RegisterNode(node);
-  }
 }
 
 const MaglevCompilationUnit* MaglevCompilationUnit::GetTopLevelCompilationUnit()

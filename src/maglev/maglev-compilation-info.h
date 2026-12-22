@@ -205,8 +205,6 @@ class MaglevCompilationInfo final {
   void set_persistent_handles(
       std::unique_ptr<PersistentHandles>&& persistent_handles);
   std::unique_ptr<PersistentHandles> DetachPersistentHandles();
-  void set_canonical_handles(
-      std::unique_ptr<CanonicalHandlesMap>&& canonical_handles);
   std::unique_ptr<CanonicalHandlesMap> DetachCanonicalHandles();
 
   bool is_detached();

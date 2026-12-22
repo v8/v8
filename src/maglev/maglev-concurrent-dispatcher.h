@@ -44,10 +44,6 @@ class MaglevCompilationJob final : public OptimizedCompilationJob {
 
   bool specialize_to_function_context() const;
 
-  base::TimeDelta time_taken_to_prepare() { return time_taken_to_prepare_; }
-  base::TimeDelta time_taken_to_execute() { return time_taken_to_execute_; }
-  base::TimeDelta time_taken_to_finalize() { return time_taken_to_finalize_; }
-
   void RecordCompilationStats(Isolate* isolate);
   // Records the histograms that RecordCompilationStats() deferred, if any.
   void RecordDeferredCompilationStats(Isolate* isolate);

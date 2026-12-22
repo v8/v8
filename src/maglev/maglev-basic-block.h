@@ -20,7 +20,6 @@ namespace internal {
 namespace maglev {
 
 using NodeIterator = ZoneVector<Node*>::iterator;
-using NodeConstIterator = ZoneVector<Node*>::const_iterator;
 
 class BasicBlock {
  public:

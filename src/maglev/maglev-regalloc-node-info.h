@@ -49,12 +49,6 @@ class ValueLocation {
     return compiler::UnallocatedOperand::cast(operand_).IsUsedAtStart();
   }
 
-  template <typename... Args>
-  void SetConstant(Args&&... args) {
-    DCHECK(operand_.IsUnallocated());
-    operand_ = compiler::ConstantOperand(args...);
-  }
-
   Register AssignedGeneralRegister() const {
     DCHECK(!IsDoubleRegister());
     return compiler::AllocatedOperand::cast(operand_).GetRegister();
@@ -194,7 +188,6 @@ class RegallocValueNodeInfo : public RegallocNodeInfo {
 
   bool has_valid_live_range() const { return end_id_ != kInvalidNodeId; }
   LiveRange live_range() const { return LiveRange{id_, end_id_}; }
-  NodeIdT end_id() const { return end_id_; }
 
   // The following methods should only be used during register allocation, to
   // mark the _current_ state according to the register allocator.

@@ -172,12 +172,6 @@ class MaglevCodeGenState {
 // Some helpers for codegen.
 // TODO(leszeks): consider moving this to a separate header.
 
-inline int GetSafepointIndexForStackSlot(int i) {
-  // Safepoint tables also contain slots for all fixed frame slots (both
-  // above and below the fp).
-  return StandardFrameConstants::kFixedSlotCount + i;
-}
-
 inline Register ToRegister(const compiler::InstructionOperand& operand) {
   return compiler::AllocatedOperand::cast(operand).GetRegister();
 }

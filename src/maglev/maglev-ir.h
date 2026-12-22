@@ -1981,10 +1981,6 @@ class LazyDeoptInfo : public DeoptInfo {
   }
 
   bool IsResultRegister(interpreter::Register reg) const;
-  bool HasResultLocation() const {
-    DCHECK(IsConsideredForResultLocation());
-    return result_location_.is_valid();
-  }
 
   const InterpretedDeoptFrame& GetFrameForExceptionHandler(
       const ExceptionHandlerInfo* handler_info);
@@ -6030,13 +6026,6 @@ class VirtualObject : public FixedInputValueNodeT<0, VirtualObject> {
     set_by_index(object_layout_->SlotAtOffset(offset), value);
   }
 
-  void ClearSlotsAfter(uint32_t last_init_offset, ValueNode* clear_value) {
-    int last_init_slot = object_layout_->SlotAtOffset(last_init_offset);
-    for (int i = last_init_slot + 1; i < slot_count(); i++) {
-      set_by_index(i, clear_value);
-    }
-  }
-
   Allocation* allocation() const { return allocation_; }
   void set_allocation(Allocation* allocation) { allocation_ = allocation; }
 
@@ -7760,9 +7749,6 @@ class CheckMaglevType : public FixedInputNodeT<1, CheckMaglevType> {
   DECLARE_INPUT_TYPES(AnyTagged)
 
   NodeType expected_type() const { return expected_type_; }
-  void set_expected_type(NodeType expected_type) {
-    expected_type_ = expected_type;
-  }
 
   int MaxCallStackArgs() const;
   void SetValueLocationConstraints();
@@ -8574,7 +8560,6 @@ class PolymorphicAccessInfo {
   enum Kind {
     kNotFound,
     kConstant,
-    kConstantDouble,
     kDataLoad,
     kModuleExport,
     kStringLength,
@@ -8588,10 +8573,6 @@ class PolymorphicAccessInfo {
       const ZoneVector<compiler::MapRef>& maps, compiler::ObjectRef constant) {
     return PolymorphicAccessInfo(kConstant, maps, Representation::Tagged(),
                                  constant);
-  }
-  static PolymorphicAccessInfo ConstantDouble(
-      const ZoneVector<compiler::MapRef>& maps, i::Float64 constant) {
-    return PolymorphicAccessInfo(kConstantDouble, maps, constant);
   }
   static PolymorphicAccessInfo DataLoad(
       const ZoneVector<compiler::MapRef>& maps, Representation representation,
@@ -8616,11 +8597,6 @@ class PolymorphicAccessInfo {
   DirectHandle<Object> constant() const {
     DCHECK_EQ(kind_, kConstant);
     return constant_.object();
-  }
-
-  double constant_double() const {
-    DCHECK_EQ(kind_, kConstantDouble);
-    return constant_double_.get_scalar();
   }
 
   DirectHandle<Cell> cell() const {
@@ -8659,8 +8635,6 @@ class PolymorphicAccessInfo {
       case kModuleExport:
       case kConstant:
         return constant_.equals(other.constant_);
-      case kConstantDouble:
-        return constant_double_ == other.constant_double_;
       case kDataLoad:
         return data_load_.holder_.equals(other.data_load_.holder_) &&
                data_load_.field_index_ == other.data_load_.field_index_;
@@ -8681,9 +8655,6 @@ class PolymorphicAccessInfo {
       case kModuleExport:
       case kConstant:
         hasher.Add(constant_);
-        break;
-      case kConstantDouble:
-        hasher.Add(constant_double_);
         break;
       case kDataLoad:
         hasher.Add(data_load_.holder_);
@@ -8712,15 +8683,6 @@ class PolymorphicAccessInfo {
   }
 
   PolymorphicAccessInfo(Kind kind, const ZoneVector<compiler::MapRef>& maps,
-                        i::Float64 constant)
-      : kind_(kind),
-        maps_(maps),
-        representation_(Representation::Double()),
-        constant_double_(constant) {
-    DCHECK_EQ(kind, kConstantDouble);
-  }
-
-  PolymorphicAccessInfo(Kind kind, const ZoneVector<compiler::MapRef>& maps,
                         Representation representation,
                         compiler::OptionalJSObjectRef holder,
                         FieldIndex field_index)
@@ -8737,7 +8699,6 @@ class PolymorphicAccessInfo {
   const Representation representation_;
   union {
     const compiler::ObjectRef constant_;
-    const i::Float64 constant_double_;
     struct {
       const compiler::OptionalJSObjectRef holder_;
       const FieldIndex field_index_;
@@ -9983,9 +9944,6 @@ class StoreTaggedFieldWithWriteBarrier
 
   bool value_can_be_smi() const {
     return ValueCanBeSmiField::decode(bitfield());
-  }
-  void set_can_be_smi(bool value) {
-    set_bitfield(ValueCanBeSmiField::update(bitfield(), value));
   }
 
   PropertyKey property_key() const { return property_key_; }
@@ -11781,8 +11739,6 @@ class CheckDerivedConstructResult
   DECLARE_INPUT_TYPES(AnyTagged)
 
   NodeType type() const { return NodeType::kJSReceiver; }
-
-  bool for_derived_constructor();
 
   int MaxCallStackArgs() const;
   void SetValueLocationConstraints();

@@ -97,8 +97,8 @@ inline bool IsSupported(CpuOperation op) {
       return CpuFeatures::IsSupported(LZCNT);
 #elif defined(V8_TARGET_ARCH_RISCV64) || defined(V8_TARGET_ARCH_RISCV32)
       return CpuFeatures::IsSupported(ZBB);
-#elif defined(V8_TARGET_ARCH_IA32) || defined(V8_TARGET_ARCH_PPC64) || \
-    defined(V8_TARGET_ARCH_LOONG64) || defined(V8_TARGET_ARCH_MIPS64)
+#elif defined(V8_TARGET_ARCH_IA32) || defined(V8_TARGET_ARCH_LOONG64) || \
+    defined(V8_TARGET_ARCH_MIPS64)
       return false;
 #else
 #error "V8 does not support this architecture."
@@ -2335,7 +2335,6 @@ class SubgraphBase {
 
   MaglevReducer<BaseT>* reducer() { return reducer_; }
   MaglevCompilationUnit* dummy_unit() { return dummy_unit_; }
-  InterpreterFrameState& variable_frame() { return variable_frame_; }
 
   // Default CRTP hook; the builder side overrides to also MergeDead its
   // separate interpreter-frame-state tracking. The optimizer never

@@ -243,11 +243,7 @@ class NodeInfo {
   }
 
   bool is_smi() const { return NodeTypeIsSmi(type_); }
-  bool is_any_heap_object() const { return NodeTypeIsAnyHeapObject(type_); }
   bool is_string() const { return NodeTypeIsString(type_); }
-  bool is_internalized_string() const {
-    return NodeTypeIsInternalizedString(type_);
-  }
   bool is_symbol() const { return NodeTypeIsSymbol(type_); }
 
   // Mutate this node info by merging in another node info, with the result
@@ -471,18 +467,6 @@ class KnownNodeAspects {
   }
 
   void ClearAvailableExpressions() { available_expressions_.clear(); }
-
-  void ClearAll() {
-    loaded_constant_properties_.clear();
-    loaded_properties_.clear();
-    loaded_tagged_keyed_properties_.clear();
-    loaded_context_constants_.clear();
-    loaded_context_slots_.clear();
-    available_expressions_.clear();
-    side_effects_require_invalidation_ = false;
-    may_have_aliasing_contexts_ = ContextSlotLoadsAlias::kNever;
-    node_infos_.clear();
-  }
 
   // Returned `NodeInfo*` pointers (from `TryGetInfoFor`,
   // `TryGetMutableInfoFor`, and `GetOrCreateInfoFor`) point directly into
@@ -830,10 +814,6 @@ class KnownNodeAspects {
     return (assigned == kMaybeAssigned)
                ? loaded_context_slots_.contains(key)
                : loaded_context_constants_.contains(key);
-  }
-  bool IsContextCacheEmpty(MaybeAssignedFlag assigned) const {
-    return (assigned == kMaybeAssigned) ? loaded_context_slots_.empty()
-                                        : loaded_context_constants_.empty();
   }
 
   static bool BuiltinInvalidatesKNA(Builtin builtin) {

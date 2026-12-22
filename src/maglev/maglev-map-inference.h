@@ -56,10 +56,6 @@ class MapInference {
     return HaveMaps() && !node_info_->maps_are_stale();
   }
 
-  bool all_maps_are_stable() const {
-    return HaveMaps() && !node_info_->any_map_is_unstable();
-  }
-
   ReduceResult InsertMapChecks(Zone* zone) {
     if (variant_ == kOnlyFresh) {
       DCHECK(all_maps_are_fresh());
