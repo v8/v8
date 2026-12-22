@@ -221,54 +221,44 @@ class SimplifiedOptimizationReducer : public Next {
     }
     if (ShouldSkipOptimizationStep()) goto no_change;
 
-    switch (kind) {
-      case ObjectIsOp::Kind::kSmi:
-        switch (__ DecideObjectIsSmi(input)) {
-          case IsSmiDecision::kTrue:
+    switch (__ DecideObjectIsSmi(input)) {
+      case IsSmiDecision::kUnknown:
+        goto no_change;
+      case IsSmiDecision::kFalse:
+        if (kind == ObjectIsOp::Kind::kSmi) {
+          return __ Word32Constant(0);
+        }
+        if (input_assumptions == ObjectIsOp::InputAssumptions::kNone) {
+          return Next::ReduceObjectIs(
+              input, kind, ObjectIsOp::InputAssumptions::kHeapObject);
+        }
+        goto no_change;
+      case IsSmiDecision::kTrue:
+        switch (kind) {
+          case ObjectIsOp::Kind::kSmi:
+          case ObjectIsOp::Kind::kNumber:
+          case ObjectIsOp::Kind::kNumberOrUndefined:
+          case ObjectIsOp::Kind::kNumberFitsInt32:
+          case ObjectIsOp::Kind::kNumberOrBigInt:
             return __ Word32Constant(1);
-          case IsSmiDecision::kFalse:
+          case ObjectIsOp::Kind::kArrayBufferView:
+          case ObjectIsOp::Kind::kBigInt:
+          case ObjectIsOp::Kind::kBigInt64:
+          case ObjectIsOp::Kind::kCallable:
+          case ObjectIsOp::Kind::kConstructor:
+          case ObjectIsOp::Kind::kDetectableCallable:
+          case ObjectIsOp::Kind::kInternalizedString:
+          case ObjectIsOp::Kind::kReceiver:
+          case ObjectIsOp::Kind::kReceiverOrNullOrUndefined:
+          case ObjectIsOp::Kind::kString:
+          case ObjectIsOp::Kind::kStringOrStringWrapper:
+          case ObjectIsOp::Kind::kStringOrOddball:
+          case ObjectIsOp::Kind::kSymbol:
+          case ObjectIsOp::Kind::kUndetectable:
+          case ObjectIsOp::Kind::kNonCallable:
             return __ Word32Constant(0);
-          case IsSmiDecision::kUnknown:
-            goto no_change;
         }
-      case ObjectIsOp::Kind::kArrayBufferView:
-      case ObjectIsOp::Kind::kBigInt:
-      case ObjectIsOp::Kind::kBigInt64:
-      case ObjectIsOp::Kind::kCallable:
-      case ObjectIsOp::Kind::kConstructor:
-      case ObjectIsOp::Kind::kDetectableCallable:
-      case ObjectIsOp::Kind::kInternalizedString:
-      case ObjectIsOp::Kind::kReceiver:
-      case ObjectIsOp::Kind::kReceiverOrNullOrUndefined:
-      case ObjectIsOp::Kind::kString:
-      case ObjectIsOp::Kind::kStringOrStringWrapper:
-      case ObjectIsOp::Kind::kStringOrOddball:
-      case ObjectIsOp::Kind::kSymbol:
-      case ObjectIsOp::Kind::kUndetectable:
-      case ObjectIsOp::Kind::kNonCallable:
-        switch (__ DecideObjectIsSmi(input)) {
-          case IsSmiDecision::kTrue:
-            return __ Word32Constant(0);
-          case IsSmiDecision::kFalse:
-          case IsSmiDecision::kUnknown:
-            goto no_change;
-        }
-
-      case ObjectIsOp::Kind::kNumber:
-      case ObjectIsOp::Kind::kNumberOrUndefined:
-      case ObjectIsOp::Kind::kNumberFitsInt32:
-      case ObjectIsOp::Kind::kNumberOrBigInt:
-        switch (__ DecideObjectIsSmi(input)) {
-          case IsSmiDecision::kTrue:
-            return __ Word32Constant(1);
-          case IsSmiDecision::kFalse:
-          case IsSmiDecision::kUnknown:
-            goto no_change;
-        }
-
-        break;
     }
-
     UNREACHABLE();
   }
 

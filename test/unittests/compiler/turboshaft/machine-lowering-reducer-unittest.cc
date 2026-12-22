@@ -9,6 +9,7 @@
 #include "src/compiler/turboshaft/operations.h"
 #include "src/compiler/turboshaft/simplified-optimization-reducer.h"
 #include "src/compiler/turboshaft/variable-reducer.h"
+#include "src/objects/bigint.h"
 #include "test/unittests/compiler/turboshaft/reducer-test.h"
 
 namespace v8::internal::compiler::turboshaft {
@@ -135,6 +136,45 @@ TEST_F(MachineLoweringReducerTest, ConvertObjectToHeapObject) {
     EXPECT_EQ(test.CountOp(Opcode::kBranch), 0u);
     EXPECT_EQ(test.CountOp(Opcode::kAllocate), 1u);
   }
+}
+
+TEST_F(MachineLoweringReducerTest, ObjectIsNarrowInputAssumptions) {
+  base::SmallVector<RegisterRepresentation, 1> reps = {
+      RegisterRepresentation::Tagged()};
+  TestInstance test =
+      CreateFromGraph(base::VectorOf(reps), [this](TestInstance& t) {
+        V<Object> param = t.GetParameter<Object>(0);
+        V<HeapObject> heap_obj =
+            t.Asm().HeapConstantNoHole(BigInt::FromInt64(isolate(), 42));
+        V<Word32> is_str =
+            t.Asm().ObjectIs(heap_obj, ObjectIsOp::Kind::kString,
+                             ObjectIsOp::InputAssumptions::kNone);
+        V<Word32> is_num =
+            t.Asm().ObjectIs(heap_obj, ObjectIsOp::Kind::kNumber,
+                             ObjectIsOp::InputAssumptions::kNone);
+        V<Word32> is_bi64 =
+            t.Asm().ObjectIs(heap_obj, ObjectIsOp::Kind::kBigInt64,
+                             ObjectIsOp::InputAssumptions::kBigInt);
+        V<Word32> param_str =
+            t.Asm().ObjectIs(param, ObjectIsOp::Kind::kString,
+                             ObjectIsOp::InputAssumptions::kNone);
+        t.Capture(is_str, "is_str");
+        t.Capture(is_num, "is_num");
+        t.Capture(is_bi64, "is_bi64");
+        t.Capture(param_str, "param_str");
+        t.Asm().Return(t.Asm().Word32BitwiseOr(
+            t.Asm().Word32BitwiseOr(is_str, is_num),
+            t.Asm().Word32BitwiseOr(is_bi64, param_str)));
+      });
+  test.Run<SimplifiedOptimizationReducer>();
+  EXPECT_EQ(test.GetCapture("is_str").GetAs<ObjectIsOp>()->input_assumptions,
+            ObjectIsOp::InputAssumptions::kHeapObject);
+  EXPECT_EQ(test.GetCapture("is_num").GetAs<ObjectIsOp>()->input_assumptions,
+            ObjectIsOp::InputAssumptions::kHeapObject);
+  EXPECT_EQ(test.GetCapture("is_bi64").GetAs<ObjectIsOp>()->input_assumptions,
+            ObjectIsOp::InputAssumptions::kBigInt);
+  EXPECT_EQ(test.GetCapture("param_str").GetAs<ObjectIsOp>()->input_assumptions,
+            ObjectIsOp::InputAssumptions::kNone);
 }
 
 #ifdef DEBUG
