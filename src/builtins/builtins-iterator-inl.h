@@ -6,12 +6,15 @@
 #define V8_BUILTINS_BUILTINS_ITERATOR_INL_H_
 
 #include "src/builtins/builtins-iterator.h"
+// Include the non-inl header before the rest of the headers.
 
 #include "src/base/float16.h"
 #include "src/base/memory.h"
 #include "src/base/numerics/safe_conversions.h"
 #include "src/execution/execution.h"
+#include "src/execution/isolate.h"
 #include "src/execution/protectors-inl.h"
+#include "src/execution/stack-guard.h"
 #include "src/objects/js-array-buffer-inl.h"
 #include "src/objects/js-array-inl.h"
 #include "src/objects/js-collection-inl.h"
@@ -29,6 +32,16 @@ namespace internal {
 inline MaybeDirectHandle<JSReceiver> IteratorStep(
     Isolate* isolate, DirectHandle<JSReceiver> iterator,
     DirectHandle<Object> next_method, DirectHandle<Map> iterator_result_map) {
+  StackLimitCheck interrupt_check(isolate);
+  if (V8_UNLIKELY(interrupt_check.InterruptRequested())) {
+    if (interrupt_check.HasOverflowed()) {
+      isolate->StackOverflow();
+      return MaybeDirectHandle<JSReceiver>();
+    }
+    if (IsExceptionHole(isolate->stack_guard()->HandleInterrupts())) {
+      return MaybeDirectHandle<JSReceiver>();
+    }
+  }
   // While the iteration with natively supported iterators is very efficient,
   // the following call to the generic next method has unfortunately about 30%
   // overhead over the CSA version in IteratorAssembler.
