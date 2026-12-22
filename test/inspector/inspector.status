@@ -121,6 +121,7 @@
   'debugger/restart-frame/wasm-*': [SKIP],
   'debugger/wasm-*': [SKIP],
   'cpu-profiler/console-profile-wasm': [SKIP],
+  'runtime/evaluate-side-effect-array-from-of': [SKIP],
   'runtime/get-properties': [SKIP],
   'runtime/wasm-getter': [SKIP],
   'regress/regress-502287689': [SKIP],

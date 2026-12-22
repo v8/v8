@@ -629,11 +629,12 @@ DebugInfo::SideEffectState BuiltinGetSideEffectState(Builtin id) {
     case Builtin::kObjectPrototypeToString:
     case Builtin::kObjectPrototypeToLocaleString:
     // Array builtins.
+    // Array.from and Array.of are intentionally excluded: they invoke the
+    // receiver as a constructor and write properties into the returned object
+    // without checking whether it is temporary.
     case Builtin::kArrayIsArray:
     case Builtin::kArrayConstructor:
-    case Builtin::kArrayFrom:
     case Builtin::kArrayIndexOf:
-    case Builtin::kArrayOf:
     case Builtin::kArrayPrototypeValues:
     case Builtin::kArrayIncludes:
     case Builtin::kArrayPrototypeAt:
@@ -668,8 +669,10 @@ DebugInfo::SideEffectState BuiltinGetSideEffectState(Builtin id) {
     case Builtin::kIsTraceCategoryEnabled:
     case Builtin::kTrace:
     // TypedArray builtins.
+    // TypedArray.from and TypedArray.of are intentionally excluded: they invoke
+    // the receiver as a constructor and write elements into the returned
+    // TypedArray without checking whether it is temporary.
     case Builtin::kTypedArrayConstructor:
-    case Builtin::kTypedArrayOf:
     case Builtin::kTypedArrayPrototypeAt:
     case Builtin::kTypedArrayPrototypeBuffer:
     case Builtin::kTypedArrayPrototypeByteLength:
@@ -1600,22 +1603,18 @@ static bool TransitivelyCalledBuiltinHasNoSideEffect(Builtin caller,
       }
     case Builtin::kFastCreateDataProperty:
       switch (caller) {
-        case Builtin::kArrayOf:
         case Builtin::kArrayPrototypeSlice:
         case Builtin::kArrayPrototypeToSpliced:
         case Builtin::kArrayPrototypeWith:
         case Builtin::kArrayFilter:
-        case Builtin::kArrayFrom:
           return true;
         default:
           return false;
       }
     case Builtin::kSetProperty:
       switch (caller) {
-        case Builtin::kArrayOf:
         case Builtin::kArrayPrototypeSlice:
         case Builtin::kArrayPrototypeToSorted:
-        case Builtin::kArrayFrom:
         case Builtin::kTypedArrayPrototypeMap:
         case Builtin::kStringPrototypeMatchAll:
           return true;

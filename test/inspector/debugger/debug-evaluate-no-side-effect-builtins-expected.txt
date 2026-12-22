@@ -32,10 +32,8 @@ Array.isArray([1, 2, 3]): true
 new Array(): Array(0)
 new Array(2): Array(2)
 new Array(1, 2): Array(2)
-Array.from([1, 2, 3]): Array(3)
-Array.from([1, 2, 3]).pop(): 3
-Array.of(1, 2, 3): Array(3)
-Array.of(1, 2, 3).pop(): 3
+Array.from([1, 2, 3]): EvalError
+Array.of(1, 2, 3): EvalError
 array.copyWithin();: EvalError
 array.fill();: EvalError
 array.pop();: EvalError
@@ -65,7 +63,7 @@ new Uint8Array(typed_array): Uint8Array(3)
 !!typed_array.buffer: true
 typed_array.byteOffset: 0
 typed_array.byteLength: 3
-Uint8Array.of(1, 2): Uint8Array(2)
+Uint8Array.of(1, 2): EvalError
 typed_array.copyWithin();: EvalError
 typed_array.fill();: EvalError
 typed_array.reverse();: EvalError

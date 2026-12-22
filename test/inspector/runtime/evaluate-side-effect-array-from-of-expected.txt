@@ -1,0 +1,29 @@
+Tests that side-effect-free evaluate disallows Array.from, Array.of, and TypedArray.of.
+
+Running test: testArrayFromAndOf
+Array.from.call(returnFromTarget, ['pwn']): throws (undefined)
+Array.from.call(returnFromTarget, {length: 1, 0: 'pwn'}): throws (undefined)
+Array.of.call(returnOfTarget, 'pwn'): throws (undefined)
+Array.from([1, 2, 3]): throws
+Array.from.call({}, [1, 2, 3]): throws
+Array.of(1, 2, 3): throws
+
+Running test: testTypedArrayOf
+Uint8Array.of.call(fnOnHeap, 7): EvalError (0)
+Uint8Array.of.call(fnOffHeap, 7): EvalError (0)
+Uint8Array.of.call(fnShared, 7): EvalError (0)
+Uint8Array.of.call(fnWasm, 7): EvalError (0)
+Uint8Array.of.call(subOnHeap, 8): EvalError (0)
+Uint8Array.of.call(subOffHeap, 8): EvalError (0)
+Uint8Array.of.call(subShared, 8): EvalError (0)
+Uint8Array.of.call(subWasm, 8): EvalError (0)
+Uint8Array.of.call(proxyOnHeap, 9): EvalError (0)
+Uint8Array.of.call(proxyOffHeap, 9): EvalError (0)
+Uint8Array.of.call(proxyShared, 9): EvalError (0)
+Uint8Array.of.call(proxyWasm, 9): EvalError (0)
+Uint8Array.of.call(boundUint8, 1): EvalError
+Uint8Array.of.call({}, 1): EvalError
+Uint8Array.of.call(null, 1): EvalError
+Uint8Array.of(1, 2, 3): EvalError
+Int32Array.of(1, 2, 3): EvalError
+Float64Array.of(1.5, 2.5): EvalError
