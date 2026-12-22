@@ -9817,7 +9817,11 @@ void LoadFloat64::PrintParams(std::ostream& os) const {
 }
 
 void LoadInt32::PrintParams(std::ostream& os) const {
-  os << "(0x" << std::hex << offset() << std::dec << ")";
+  os << "(0x" << std::hex << offset() << std::dec;
+  if (is_const()) {
+    os << ", is_const";
+  }
+  os << ")";
 }
 
 void LoadUint32::PrintParams(std::ostream& os) const {

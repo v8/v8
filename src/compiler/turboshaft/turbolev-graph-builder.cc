@@ -3577,7 +3577,9 @@ class GraphBuildingNodeProcessor {
   }
   maglev::ProcessResult Process(maglev::LoadInt32* node,
                                 const maglev::ProcessingState& state) {
-    SetMap(node, __ Load(Map(node->ValueInput()), LoadOp::Kind::TaggedBase(),
+    LoadOp::Kind kind = LoadOp::Kind::TaggedBase();
+    if (node->is_const()) kind = kind.Immutable();
+    SetMap(node, __ Load(Map(node->ValueInput()), kind,
                          MemoryRepresentation::Int32(), node->offset()));
     return maglev::ProcessResult::kContinue;
   }

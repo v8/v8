@@ -2728,7 +2728,8 @@ ValueNode* MaglevGraphBuilder::TrySpecializeLoadContextCell(
       broker()->dependencies()->DependOnContextCell(slot_ref, state);
       return AddNewNodeNoInputConversion<LoadInt32>(
           {GetConstant(slot_ref)},
-          static_cast<int>(offsetof(ContextCell, double_value_)));
+          static_cast<int>(offsetof(ContextCell, double_value_)),
+          PropertyConstness::kMutable);
     case ContextCell::kFloat64:
       DCHECK_EQ(assigned, kMaybeAssigned);
       broker()->dependencies()->DependOnContextCell(slot_ref, state);
@@ -4238,9 +4239,10 @@ ValueNode* MaglevGraphBuilder::BuildLoadFixedArrayLength(
   // cannot end up with an empty type for it.
   DCHECK(!IsEmptyNodeType(GetType(fixed_array)));
   ValueNode* length;
-  GET_VALUE(length, AddNewNode<LoadInt32>(
-                        {fixed_array},
-                        static_cast<int>(offsetof(FixedArray, length_))));
+  GET_VALUE(length,
+            AddNewNode<LoadInt32>(
+                {fixed_array}, static_cast<int>(offsetof(FixedArray, length_)),
+                PropertyConstness::kConst));
   return length;
 }
 
