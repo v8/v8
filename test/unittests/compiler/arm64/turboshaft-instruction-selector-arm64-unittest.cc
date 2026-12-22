@@ -10653,6 +10653,37 @@ TEST_F(TurboshaftInstructionSelectorTest, Word32AndWithWord32Shl) {
   }
 }
 
+// Input:
+//   CountTrailingZeros(x)
+// Expect:
+//   CTZ(x)        (CSSC)
+//   CLZ(RBIT(x))  (otherwise)
+TEST_F(TurboshaftInstructionSelectorTest, WordCtz) {
+  for (bool is64 : {false, true}) {
+    SCOPED_TRACE(is64);
+    MachineType type = is64 ? MachineType::Uint64() : MachineType::Uint32();
+    StreamBuilder m(this, type, type);
+    ASSERT_TRUE(is64 ? SupportedOperations::word64_ctz()
+                     : SupportedOperations::word32_ctz());
+    OpIndex input = m.Parameter(0);
+    WordRepresentation rep =
+        is64 ? WordRepresentation::Word64() : WordRepresentation::Word32();
+    m.Return(m.WordCountTrailingZeros(input, rep));
+    Stream s = m.Build();
+
+    if (CpuFeatures::IsSupported(CSSC)) {
+      ASSERT_EQ(1U, s.size());
+      EXPECT_EQ(is64 ? kArm64Ctz : kArm64Ctz32, s[0]->arch_opcode());
+    } else {
+      ASSERT_EQ(2U, s.size());
+      EXPECT_EQ(is64 ? kArm64Rbit : kArm64Rbit32, s[0]->arch_opcode());
+      EXPECT_EQ(is64 ? kArm64Clz : kArm64Clz32, s[1]->arch_opcode());
+      EXPECT_EQ(s.ToVreg(s[0]->Output()), s.ToVreg(s[1]->InputAt(0)));
+    }
+    EXPECT_EQ(s.ToVreg(input), s.ToVreg(s[0]->InputAt(0)));
+  }
+}
+
 TEST_F(TurboshaftInstructionSelectorTest, Word32Clz) {
   StreamBuilder m(this, MachineType::Uint32(), MachineType::Uint32());
   OpIndex const p0 = m.Parameter(0);

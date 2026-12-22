@@ -2642,15 +2642,25 @@ RRR_OP_T_LIST(RRR_VISITOR)
 #undef RRR_OP_T_LIST
 
 void InstructionSelector::VisitWord32Ctz(OpIndex node) {
-  DCHECK(CpuFeatures::IsSupported(CSSC));
-
-  VisitRR(this, kArm64Ctz32, node);
+  if (CpuFeatures::IsSupported(CSSC)) {
+    return VisitRR(this, kArm64Ctz32, node);
+  }
+  Arm64OperandGenerator g(this);
+  OpIndex input = Cast<WordUnaryOp>(node).input();
+  InstructionOperand reversed = g.TempRegister();
+  Emit(kArm64Rbit32, reversed, g.UseRegister(input));
+  Emit(kArm64Clz32, g.DefineAsRegister(node), reversed);
 }
 
 void InstructionSelector::VisitWord64Ctz(OpIndex node) {
-  DCHECK(CpuFeatures::IsSupported(CSSC));
-
-  VisitRR(this, kArm64Ctz, node);
+  if (CpuFeatures::IsSupported(CSSC)) {
+    return VisitRR(this, kArm64Ctz, node);
+  }
+  Arm64OperandGenerator g(this);
+  OpIndex input = Cast<WordUnaryOp>(node).input();
+  InstructionOperand reversed = g.TempRegister();
+  Emit(kArm64Rbit, reversed, g.UseRegister(input));
+  Emit(kArm64Clz, g.DefineAsRegister(node), reversed);
 }
 
 void InstructionSelector::VisitInt32Add(OpIndex node) {
@@ -7781,6 +7791,8 @@ InstructionSelector::SupportedMachineOperatorFlags() {
                MachineOperatorBuilder::kFloat64RoundTiesEven |
                MachineOperatorBuilder::kFloat16MemAccess |
                MachineOperatorBuilder::kFloat16RawBitsConversion |
+               MachineOperatorBuilder::kWord32Ctz |
+               MachineOperatorBuilder::kWord64Ctz |
                MachineOperatorBuilder::kWord32Popcnt |
                MachineOperatorBuilder::kWord64Popcnt |
                MachineOperatorBuilder::kWord32ShiftIsSafe |
@@ -7797,10 +7809,6 @@ InstructionSelector::SupportedMachineOperatorFlags() {
                MachineOperatorBuilder::kLoadStorePairs;
   if (CpuFeatures::IsSupported(FP16)) {
     flags |= MachineOperatorBuilder::kFloat16Arithmetic;
-  }
-  if (CpuFeatures::IsSupported(CSSC)) {
-    flags |=
-        MachineOperatorBuilder::kWord32Ctz | MachineOperatorBuilder::kWord64Ctz;
   }
   return flags;
 }
