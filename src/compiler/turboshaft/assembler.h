@@ -2246,6 +2246,13 @@ class AssemblerOpInterface : public Next {
                          TaggedBitcastOp::Kind::kTagAndSmiBits);
   }
 
+#if V8_ENABLE_SANDBOX
+  V<Object> DecompressTagged(V<Object> input) {
+    return ReduceIfReachableDecompressTagged(input,
+                                             RegisterRepresentation::Tagged());
+  }
+#endif
+
   V<Word32> ObjectIs(V<Object> input, ObjectIsOp::Kind kind,
                      ObjectIsOp::InputAssumptions input_assumptions) {
     return ReduceIfReachableObjectIs(input, kind, input_assumptions);

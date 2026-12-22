@@ -616,9 +616,15 @@ TEST_F(LateLoadEliminationReducerTest,
   const LoadOp* escaped_load = test.GetCapturedAs<LoadOp>("escaped_load");
   ASSERT_NE(escaped_load, nullptr);
 
-  // Non-escaping allocations remain eligible for load elimination.
+  // Non-escaping allocations remain eligible for load elimination (replaced by
+  // DecompressTaggedOp when forwarding an uncaged parameter under the sandbox).
   if (!LATE_LOAD_ELIM_VERIFY) {
+#if V8_ENABLE_SANDBOX
+    EXPECT_EQ(test.GetCapturedAs<LoadOp>("local_load"), nullptr);
+    EXPECT_NE(test.GetCapturedAs<DecompressTaggedOp>("local_load"), nullptr);
+#else
     ASSERT_TRUE(test.GetCapture("local_load").IsEmpty());
+#endif
   }
 
   {
@@ -843,7 +849,13 @@ TEST_F(LateLoadEliminationReducerTest,
     EXPECT_NE(test.GetCapturedAs<LoadOp>("load_catch"), nullptr);
     if (!LATE_LOAD_ELIM_VERIFY) {
       EXPECT_TRUE(test.GetCapture("load_fast").IsEmpty());
+#if V8_ENABLE_SANDBOX
+      EXPECT_EQ(test.GetCapturedAs<LoadOp>("local_load_catch"), nullptr);
+      EXPECT_NE(test.GetCapturedAs<DecompressTaggedOp>("local_load_catch"),
+                nullptr);
+#else
       EXPECT_TRUE(test.GetCapture("local_load_catch").IsEmpty());
+#endif
     }
   }
 }
@@ -2360,6 +2372,99 @@ TEST_F(WasmLoadEliminationReducerTest,
 }
 
 #endif  // V8_ENABLE_WEBASSEMBLY
+
+#if V8_ENABLE_SANDBOX
+TEST_F(LateLoadEliminationReducerTest,
+       DecompressUncagedReplacementsForPointerAndAnyTaggedLoads) {
+  auto test = CreateFromGraph(
+      base::VectorOf({RegisterRepresentation::Tagged(),
+                      RegisterRepresentation::Tagged(),
+                      RegisterRepresentation::Word32()}),
+      [](auto& Asm) {
+        V<Object> obj = Asm.GetParameter(0);
+        V<Object> uncaged_param = Asm.GetParameter(1);
+        V<Word32> cond = Asm.template GetParameter<Word32>(2);
+
+        // 1. Uncaged store forwarded to TaggedPointer, AnyTagged, and
+        // TaggedSigned.
+        __ Store(obj, uncaged_param, StoreOp::Kind::TaggedBase(),
+                 MemoryRepresentation::AnyTagged(),
+                 WriteBarrierKind::kNoWriteBarrier, 12);
+        V<Object> C(ptr_from_uncaged) =
+            __ Load(obj, LoadOp::Kind::TaggedBase(),
+                    MemoryRepresentation::TaggedPointer(), 12);
+        V<Object> C(any_from_uncaged) =
+            __ Load(obj, LoadOp::Kind::TaggedBase(),
+                    MemoryRepresentation::AnyTagged(), 12);
+        V<Object> C(smi_from_uncaged) =
+            __ Load(obj, LoadOp::Kind::TaggedBase(),
+                    MemoryRepresentation::TaggedSigned(), 12);
+
+        // 2. Dominating decompressing LoadOp forwarded without decompression.
+        V<Object> caged_load =
+            __ Load(obj, LoadOp::Kind::TaggedBase(),
+                    MemoryRepresentation::TaggedPointer(), 16);
+        V<Object> C(ptr_from_caged) =
+            __ Load(obj, LoadOp::Kind::TaggedBase(),
+                    MemoryRepresentation::TaggedPointer(), 16);
+
+        // 3. PhiOp with all-caged inputs vs mixed uncaged input.
+        V<Object> caged_load2 = __ Load(obj, LoadOp::Kind::TaggedBase(),
+                                        MemoryRepresentation::AnyTagged(), 20);
+        Block* then_block = __ NewBlock();
+        Block* else_block = __ NewBlock();
+        Block* merge_block = __ NewBlock();
+        __ Branch(cond, then_block, else_block);
+        __ Bind(then_block);
+        __ Goto(merge_block);
+        __ Bind(else_block);
+        __ Goto(merge_block);
+        __ Bind(merge_block);
+
+        V<Object> all_caged_phi =
+            __ Phi(base::VectorOf({caged_load, caged_load2}),
+                   RegisterRepresentation::Tagged());
+        V<Object> mixed_phi =
+            __ Phi(base::VectorOf({caged_load, uncaged_param}),
+                   RegisterRepresentation::Tagged());
+        __ Store(obj, all_caged_phi, StoreOp::Kind::TaggedBase(),
+                 MemoryRepresentation::AnyTagged(),
+                 WriteBarrierKind::kNoWriteBarrier, 24);
+        __ Store(obj, mixed_phi, StoreOp::Kind::TaggedBase(),
+                 MemoryRepresentation::AnyTagged(),
+                 WriteBarrierKind::kNoWriteBarrier, 28);
+        V<Object> C(ptr_from_caged_phi) =
+            __ Load(obj, LoadOp::Kind::TaggedBase(),
+                    MemoryRepresentation::TaggedPointer(), 24);
+        V<Object> C(ptr_from_mixed_phi) =
+            __ Load(obj, LoadOp::Kind::TaggedBase(),
+                    MemoryRepresentation::TaggedPointer(), 28);
+
+        __ Return(__ Word32Constant(0),
+                  base::VectorOf<OpIndex>({ptr_from_uncaged, any_from_uncaged,
+                                           smi_from_uncaged, caged_load,
+                                           ptr_from_caged, ptr_from_caged_phi,
+                                           ptr_from_mixed_phi}));
+      });
+
+  test.Run<LateLoadEliminationReducer>();
+
+  if (!LATE_LOAD_ELIM_VERIFY) {
+    EXPECT_EQ(test.GetCapturedAs<LoadOp>("ptr_from_uncaged"), nullptr);
+    EXPECT_NE(test.GetCapturedAs<DecompressTaggedOp>("ptr_from_uncaged"),
+              nullptr);
+    EXPECT_EQ(test.GetCapturedAs<LoadOp>("any_from_uncaged"), nullptr);
+    EXPECT_NE(test.GetCapturedAs<DecompressTaggedOp>("any_from_uncaged"),
+              nullptr);
+    EXPECT_TRUE(test.GetCapture("smi_from_uncaged").IsEmpty());
+    EXPECT_TRUE(test.GetCapture("ptr_from_caged").IsEmpty());
+    EXPECT_TRUE(test.GetCapture("ptr_from_caged_phi").IsEmpty());
+    EXPECT_EQ(test.GetCapturedAs<LoadOp>("ptr_from_mixed_phi"), nullptr);
+    EXPECT_NE(test.GetCapturedAs<DecompressTaggedOp>("ptr_from_mixed_phi"),
+              nullptr);
+  }
+}
+#endif  // V8_ENABLE_SANDBOX
 
 #undef C
 

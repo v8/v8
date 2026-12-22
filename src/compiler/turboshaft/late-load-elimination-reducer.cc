@@ -4,6 +4,7 @@
 
 #include "src/compiler/turboshaft/late-load-elimination-reducer.h"
 
+#include "src/base/container-utils.h"
 #include "src/compiler/backend/instruction.h"
 #include "src/compiler/js-heap-broker.h"
 #include "src/compiler/turboshaft/operation-matcher.h"
@@ -924,6 +925,44 @@ bool LateLoadEliminationAnalyzer::BeginBlock(const Block* block) {
 template bool LateLoadEliminationAnalyzer::BeginBlock<true>(const Block* block);
 template bool LateLoadEliminationAnalyzer::BeginBlock<false>(
     const Block* block);
+
+#if V8_ENABLE_SANDBOX
+namespace {
+bool IsGuaranteedDecompressedImpl(const Graph& graph, OpIndex idx,
+                                  int* budget) {
+  // Bound total visited ops so wide PhiOp DAGs stay O(1) per load.
+  if ((*budget)-- <= 0) return false;
+  const Operation& op = graph.Get(idx);
+  switch (op.opcode) {
+    case Opcode::kLoad:
+      return IsDecompressingTaggedLoad(op.Cast<LoadOp>());
+    case Opcode::kConstant:
+      return op.Cast<ConstantOp>().kind == ConstantOp::Kind::kHeapObject;
+    case Opcode::kAllocate:
+      return true;
+    case Opcode::kDecompressTagged:
+      DCHECK_EQ(op.Cast<DecompressTaggedOp>().rep,
+                RegisterRepresentation::Tagged());
+      return true;
+    case Opcode::kPhi: {
+      const PhiOp& phi = op.Cast<PhiOp>();
+      return phi.rep == RegisterRepresentation::Tagged() &&
+             base::all_of(phi.inputs(), [&](OpIndex input) {
+               return IsGuaranteedDecompressedImpl(graph, input, budget);
+             });
+    }
+    default:
+      return false;
+  }
+}
+}  // namespace
+
+bool IsGuaranteedDecompressed(const Graph& graph, OpIndex idx) {
+  constexpr int kMaxVisitedOps = 16;
+  int budget = kMaxVisitedOps;
+  return IsGuaranteedDecompressedImpl(graph, idx, &budget);
+}
+#endif  // V8_ENABLE_SANDBOX
 
 #undef TRACE
 

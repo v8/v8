@@ -4074,6 +4074,14 @@ void InstructionSelector::VisitNode(OpIndex node) {
           UNIMPLEMENTED();
       }
     }
+#ifdef V8_ENABLE_SANDBOX
+    case Opcode::kDecompressTagged: {
+      const DecompressTaggedOp& decompress = op.Cast<DecompressTaggedOp>();
+      MarkAsRepresentation(decompress.rep, node);
+      OperandGenerator g(this);
+      return EmitDecompressTaggedValue(node, g.UseRegister(decompress.input()));
+    }
+#endif  // V8_ENABLE_SANDBOX
     case Opcode::kPhi:
       MarkAsRepresentation(op.Cast<PhiOp>().rep, node);
       return VisitPhi(node);

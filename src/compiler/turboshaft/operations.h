@@ -325,6 +325,7 @@ using Variable = SnapshotTable<OpIndex, VariableData>::Key;
   V(LoadRootRegister)                        \
   V(Load)                                    \
   IF_SANDBOX(V, LoadTrustedPointer)          \
+  IF_SANDBOX(V, DecompressTagged)            \
   V(Store)                                   \
   V(StorePair)                               \
   V(Retain)                                  \
@@ -3481,6 +3482,40 @@ struct LoadTrustedPointerOp : FixedArityOperationT<2, LoadTrustedPointerOp> {
 
   void PrintOptions(std::ostream& os) const;
   auto options() const { return std::tuple{kind, tag_range, offset}; }
+};
+
+// Zero-extends the lower 32 bits of `input` and adds the main pointer
+// compression cage base (`kPtrComprCageBaseRegister`). Only valid for main-cage
+// tagged values (not trusted-space or external-code-space pointers).
+// `RunDecompressionOptimization` may mutate `rep` in place to `Compressed()`
+// when no 64-bit tagged use remains (emitting a 32-bit zero-extending move).
+struct DecompressTaggedOp : FixedArityOperationT<1, DecompressTaggedOp> {
+  RegisterRepresentation rep = RegisterRepresentation::Tagged();
+
+  static constexpr OpEffects effects = OpEffects();
+
+  explicit DecompressTaggedOp(
+      V<Object> input,
+      RegisterRepresentation rep = RegisterRepresentation::Tagged())
+      : Base(input), rep(rep) {}
+
+  base::Vector<const RegisterRepresentation> outputs_rep() const {
+    return base::VectorOf(&rep, 1);
+  }
+
+  base::Vector<const MaybeRegisterRepresentation> inputs_rep(
+      ZoneVector<MaybeRegisterRepresentation>& storage) const {
+    return MaybeRepVector<MaybeRegisterRepresentation::Compressed()>();
+  }
+
+  V<Object> input() const { return Base::input<Object>(0); }
+
+  void Validate(const Graph& graph) const {
+    DCHECK_EQ(rep, any_of(RegisterRepresentation::Tagged(),
+                          RegisterRepresentation::Compressed()));
+  }
+
+  auto options() const { return std::tuple{rep}; }
 };
 #endif
 

@@ -2273,6 +2273,13 @@ class MachineOptimizationReducer : public Next {
     if (stored_rep.SizeInBytes() <= 4) {
       value = TryRemoveWord32ToWord64Conversion(value);
     }
+#if V8_ENABLE_SANDBOX
+    // Compressible tagged stores write only the lower 32 bits; unwrap strictly
+    // for compressible main-cage reps (not TrustedPointer/ProtectedPointer).
+    if (stored_rep.IsCompressibleTagged()) {
+      value = TryUnwrapDecompressTagged(value);
+    }
+#endif  // V8_ENABLE_SANDBOX
     index =
         ReduceMemoryIndex(index.value_or_invalid(), &offset, &element_scale);
     switch (stored_rep) {
@@ -2732,6 +2739,14 @@ class MachineOptimizationReducer : public Next {
 
   V<Word32> ReduceCompareEqual(V<Any> left, V<Any> right,
                                RegisterRepresentation rep) {
+#if V8_ENABLE_SANDBOX
+    // Tagged equality only compares the lower 32 bits under pointer
+    // compression, so main-cage decompression does not affect the result.
+    if (rep == RegisterRepresentation::Tagged()) {
+      left = TryUnwrapDecompressTagged(left);
+      right = TryUnwrapDecompressTagged(right);
+    }
+#endif  // V8_ENABLE_SANDBOX
     if (left == right && !rep.IsFloat()) {
       return __ Word32Constant(1);
     }
@@ -3154,6 +3169,18 @@ class MachineOptimizationReducer : public Next {
     }
     return value;
   }
+
+#if V8_ENABLE_SANDBOX
+  OpIndex TryUnwrapDecompressTagged(OpIndex value) {
+    if (const auto* decompress = matcher_.TryCast<DecompressTaggedOp>(value)) {
+      OpIndex input = decompress->input();
+      DCHECK_EQ(matcher_.Get(input).outputs_rep()[0],
+                RegisterRepresentation::Tagged());
+      return input;
+    }
+    return value;
+  }
+#endif  // V8_ENABLE_SANDBOX
 
   uint64_t TruncateWord(uint64_t value, WordRepresentation rep) {
     if (rep == WordRepresentation::Word32()) {

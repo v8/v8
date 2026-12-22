@@ -1860,7 +1860,7 @@ void InstructionSelector::AddOutputToSelectContinuation(OperandGenerator* g,
 
 void InstructionSelector::EmitDecompressTaggedValue(OpIndex node,
                                                     InstructionOperand src_op) {
-#if V8_ENABLE_WEBASSEMBLY && V8_ENABLE_SANDBOX
+#ifdef V8_ENABLE_SANDBOX
   RiscvOperandGenerator g(this);
   InstructionOperand result_op = g.DefineAsRegister(node);
   MachineRepresentation rep =
@@ -1877,7 +1877,7 @@ void InstructionSelector::EmitDecompressTaggedValue(OpIndex node,
   Emit(opcode, 1, &result_op, 1, &src_op);
 #else
   UNREACHABLE();
-#endif  // V8_ENABLE_WEBASSEMBLY && V8_ENABLE_SANDBOX
+#endif  // V8_ENABLE_SANDBOX
 }
 
 #if V8_ENABLE_WEBASSEMBLY

@@ -1095,6 +1095,21 @@ class V8_EXPORT_PRIVATE LateLoadEliminationAnalyzer {
   ZoneVector<MemorySnapshot> predecessor_memory_snapshots_;
 };
 
+#if V8_ENABLE_SANDBOX
+inline bool IsDecompressingTaggedLoad(const LoadOp& load) {
+  return load.result_rep == RegisterRepresentation::Tagged() &&
+         load.loaded_rep == any_of(MemoryRepresentation::TaggedPointer(),
+                                   MemoryRepresentation::AnyTagged());
+}
+
+// Returns true if `idx` is guaranteed to already carry the main pointer
+// compression cage base in its upper 32 bits (e.g., a decompressing tagged
+// load, HeapObject constant, allocation, or Phi of such values). Must only be
+// called before DecompressionOptimizationPhase.
+V8_EXPORT_PRIVATE bool IsGuaranteedDecompressed(const Graph& graph,
+                                                OpIndex idx);
+#endif  // V8_ENABLE_SANDBOX
+
 template <class Next>
 class V8_EXPORT_PRIVATE LateLoadEliminationReducer : public Next {
  public:
@@ -1149,6 +1164,21 @@ class V8_EXPORT_PRIVATE LateLoadEliminationReducer : public Next {
                          load.outputs_rep()[0],
                          Asm().output_graph().IsCreatedFromTurbofan(),
                          Asm().output_graph().IsTurbolev()));
+#if V8_ENABLE_SANDBOX
+          // Hardware LoadOp(TaggedPointer) and LoadOp(AnyTagged) always
+          // decompress into the main pointer-compression cage when their result
+          // is consumed as a 64-bit Tagged value. Wrap replacements not already
+          // guaranteed to be decompressed in DecompressTagged, preserving load
+          // removal and LateEscapeAnalysisReducer allocation elision. Query
+          // `input_graph()` so `AllocateOp` is recognized even in
+          // WasmOptimizePhase, where MemoryOptimizationReducer lowers
+          // allocations before this reducer.
+          if (IsDecompressingTaggedLoad(load) &&
+              !IsGuaranteedDecompressed(Asm().input_graph(),
+                                        replacement_ig_index)) {
+            replacement_idx = __ DecompressTagged(replacement_idx);
+          }
+#endif  // V8_ENABLE_SANDBOX
         }
 #if DEBUG
         // We cannot verify loads with a shared base: Although it is valid to

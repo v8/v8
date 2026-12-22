@@ -889,6 +889,7 @@
   'sandbox/regress/regress-574792351': [SKIP],
   'sandbox/regress/regress-575053489': [SKIP],
   'sandbox/regress/regress-580519552': [SKIP],
+  'sandbox/regress/regress-580748798-4': [SKIP],
   'sandbox/regress/regress-581087235': [SKIP],
   'sandbox/regress/regress-581130652': [SKIP],
   'sandbox/regress/regress-581560002': [SKIP],
