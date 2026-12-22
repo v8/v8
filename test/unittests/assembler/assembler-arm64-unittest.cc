@@ -6993,10 +6993,14 @@ void AssemblerArm64Test::LdrLiteralRangeHelper(
   __ ForceConstantPoolEmissionWithJump();
   CHECK_CONSTANT_POOL_SIZE(0);
 
-  // Emit prepadding to influence alignment of the pool.
+  // The first constant-pool check is scheduled in RecordKey() at the first
+  // Ldr below (kCheckInterval * kInstrSize bytes ahead), and both the check
+  // interval and the 2-instruction pool prologue are multiples of kInt64Size.
+  // Therefore the pool is emitted with the same 8-byte alignment as the first
+  // Ldr; emit a single Nop() here if needed to match {unaligned_emission}.
   bool currently_aligned = IsAligned(__ pc_offset(), kInt64Size);
-  if ((unaligned_emission == EmitAtUnaligned && !currently_aligned) ||
-      (unaligned_emission == EmitAtAligned && currently_aligned)) {
+  if ((unaligned_emission == EmitAtUnaligned && currently_aligned) ||
+      (unaligned_emission == EmitAtAligned && !currently_aligned)) {
     __ Nop();
   }
 
@@ -7109,6 +7113,81 @@ TEST_F(AssemblerArm64Test, ldr_literal_range_max_dist_no_emission_2) {
       MacroAssembler::GetApproxMaxDistToConstPoolForTesting() -
           MacroAssembler::GetCheckConstPoolIntervalForTesting(),
       NoEmitExpected, EmitAtAligned);
+}
+
+TEST_F(AssemblerArm64Test, ldr_literal_range_after_empty_pool) {
+  const size_t check_interval =
+      MacroAssembler::GetCheckConstPoolIntervalForTesting();
+  const size_t emit_window =
+      MacroAssembler::GetApproxMaxDistToConstPoolForTesting() +
+      check_interval * kInstrSize;
+  SETUP_SIZE(static_cast<int>(2 * emit_window + 32 * KB));
+
+  START();
+
+  // Emit past multiple check intervals while the constant pool is empty.
+  for (size_t i = 0; i < 4 * check_interval; ++i) {
+    __ Nop();
+  }
+  CHECK_CONSTANT_POOL_SIZE(0);
+
+  // Inserting the first entry must arm interval checks so the pool emits
+  // automatically before reaching its maximum distance.
+  int first_load_pc = __ pc_offset();
+  __ Ldr(x0, isolate->factory()->undefined_value());
+  CHECK_CONSTANT_POOL_SIZE(kInt64Size);
+
+  bool first_pool_emitted = false;
+  while (__ pc_offset() - first_load_pc < static_cast<int>(emit_window)) {
+    __ Nop();
+    if (__ GetConstantPoolEntriesSizeForTesting() == 0) {
+      first_pool_emitted = true;
+      break;
+    }
+  }
+  CHECK(first_pool_emitted);
+
+  // Emit past multiple check intervals again while the pool is empty, then
+  // insert entries inside nested BlockPoolsScopes that cross the check
+  // interval to verify lazy deferral and restore on outermost EndBlock.
+  for (size_t i = 0; i < 4 * check_interval; ++i) {
+    __ Nop();
+  }
+  CHECK_CONSTANT_POOL_SIZE(0);
+
+  int second_load_pc = 0;
+  {
+    Assembler::BlockPoolsScope outer_block(&masm);
+    second_load_pc = __ pc_offset();
+    __ Ldr(x1, isolate->factory()->the_hole_value());
+    CHECK_CONSTANT_POOL_SIZE(kInt64Size);
+    for (size_t i = 0; i < 2 * check_interval; ++i) {
+      __ Nop();
+    }
+    {
+      Assembler::BlockPoolsScope inner_block(&masm);
+      __ Ldr(x2, isolate->factory()->null_value());
+      CHECK_CONSTANT_POOL_SIZE(2 * kInt64Size);
+    }
+    CHECK_CONSTANT_POOL_SIZE(2 * kInt64Size);
+  }
+
+  bool second_pool_emitted = false;
+  while (__ pc_offset() - second_load_pc < static_cast<int>(emit_window)) {
+    __ Nop();
+    if (__ GetConstantPoolEntriesSizeForTesting() == 0) {
+      second_pool_emitted = true;
+      break;
+    }
+  }
+  CHECK(second_pool_emitted);
+
+  END();
+  RUN();
+
+  CHECK_FULL_HEAP_OBJECT_IN_REGISTER(isolate->factory()->undefined_value(), x0);
+  CHECK_FULL_HEAP_OBJECT_IN_REGISTER(isolate->factory()->the_hole_value(), x1);
+  CHECK_FULL_HEAP_OBJECT_IN_REGISTER(isolate->factory()->null_value(), x2);
 }
 
 #endif

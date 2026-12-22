@@ -29,6 +29,7 @@ RelocInfoStatus ConstantPool::RecordEntry(uint64_t data,
 }
 
 RelocInfoStatus ConstantPool::RecordKey(ConstantPoolKey key, int offset) {
+  bool was_empty = IsEmpty();
   RelocInfoStatus write_reloc_info = GetRelocInfoStatusFor(key);
   if (write_reloc_info == RelocInfoStatus::kMustRecord) {
     if (key.is_value32()) {
@@ -44,6 +45,8 @@ RelocInfoStatus ConstantPool::RecordKey(ConstantPoolKey key, int offset) {
   if (Entry32Count() + Entry64Count() > ConstantPool::kApproxMaxEntryCount) {
     // Request constant pool emission after the next instruction.
     SetNextCheckIn(1);
+  } else if (was_empty) {
+    SetNextCheckIn(ConstantPool::kCheckInterval);
   }
 
   return write_reloc_info;
@@ -103,32 +106,9 @@ void ConstantPool::Clear() {
   first_use_64_ = -1;
   entry32_count_ = 0;
   entry64_count_ = 0;
-  next_check_ = 0;
-  old_next_check_ = 0;
+  next_check_ = kMaxInt;
+  deferred_next_check_ = kMaxInt;
 }
-
-void ConstantPool::StartBlock() {
-  if (blocked_nesting_ == 0) {
-    // Prevent constant pool checks from happening by setting the next check to
-    // the biggest possible offset.
-    old_next_check_ = next_check_;
-    next_check_ = kMaxInt;
-  }
-  ++blocked_nesting_;
-}
-
-void ConstantPool::EndBlock() {
-  --blocked_nesting_;
-  if (blocked_nesting_ == 0) {
-    DCHECK(IsInImmRangeIfEmittedAt(assm_->pc_offset()));
-    // Restore the old next_check_ value if it's less than the current
-    // next_check_. This accounts for any attempt to emit pools sooner whilst
-    // pools were blocked.
-    next_check_ = std::min(next_check_, old_next_check_);
-  }
-}
-
-bool ConstantPool::IsBlocked() const { return blocked_nesting_ > 0; }
 
 void ConstantPool::SetNextCheckIn(size_t instructions) {
   next_check_ =
@@ -265,26 +245,6 @@ bool ConstantPool::IsInImmRangeIfEmittedAt(int pc_offset) {
   bool entries_in_range_64 =
       Entry64Count() == 0 || (pool_end_64 < first_use_64_ + kMaxDistToPool64);
   return entries_in_range_32 && entries_in_range_64;
-}
-
-ConstantPool::BlockScope::BlockScope(Assembler* assm, size_t margin)
-    : pool_(&assm->constpool_) {
-  pool_->assm_->EmitConstPoolWithJumpIfNeeded(margin);
-  pool_->StartBlock();
-}
-
-ConstantPool::BlockScope::BlockScope(Assembler* assm, PoolEmissionCheck check)
-    : pool_(&assm->constpool_) {
-  DCHECK_EQ(check, PoolEmissionCheck::kSkip);
-  pool_->StartBlock();
-}
-
-ConstantPool::BlockScope::~BlockScope() { pool_->EndBlock(); }
-
-void ConstantPool::MaybeCheck() {
-  if (assm_->pc_offset() >= next_check_) {
-    Check(Emission::kIfNeeded, Jump::kRequired);
-  }
 }
 
 }  // namespace internal

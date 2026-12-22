@@ -113,7 +113,7 @@ class ConstantPool {
   size_t Entry64Count() const { return entry64_count_; }
   bool IsEmpty() const { return entries_.empty(); }
   // Check if pool will be out of range at {pc_offset}.
-  bool IsInImmRangeIfEmittedAt(int pc_offset);
+  V8_EXPORT_PRIVATE bool IsInImmRangeIfEmittedAt(int pc_offset);
   // Size in bytes of the constant pool. Depending on parameters, the size will
   // include the branch over the pool and alignment padding.
   int ComputeSize(Jump require_jump, Alignment require_alignment) const;
@@ -124,25 +124,26 @@ class ConstantPool {
   V8_EXPORT_PRIVATE void Check(Emission force_emission, Jump require_jump,
                                size_t margin = 0);
 
-  V8_EXPORT_PRIVATE void MaybeCheck();
   void Clear();
 
+  int next_check() const { return next_check_; }
+
   // Constant pool emission can be blocked temporarily.
-  bool IsBlocked() const;
+  bool IsBlocked() const { return blocked_nesting_ > 0; }
 
   // Repeated checking whether the constant pool should be emitted is expensive;
   // only check once a number of instructions have been generated.
   void SetNextCheckIn(size_t instructions);
 
   // Class for scoping postponing the constant pool generation.
-  class V8_EXPORT_PRIVATE V8_NODISCARD BlockScope {
+  class V8_NODISCARD BlockScope {
    public:
-    // BlockScope immediatelly emits the pool if necessary to ensure that
+    // BlockScope immediately emits the pool if necessary to ensure that
     // during the block scope at least {margin} bytes can be emitted without
-    // pool emission becomming necessary.
-    explicit BlockScope(Assembler* pool, size_t margin = 0);
-    BlockScope(Assembler* pool, PoolEmissionCheck);
-    ~BlockScope();
+    // pool emission becoming necessary.
+    inline explicit BlockScope(Assembler* assm, size_t margin = 0);
+    inline BlockScope(Assembler* assm, PoolEmissionCheck);
+    inline ~BlockScope();
 
    private:
     ConstantPool* pool_;
@@ -165,8 +166,8 @@ class ConstantPool {
   static const size_t kApproxMaxEntryCount;
 
  private:
-  void StartBlock();
-  void EndBlock();
+  void StartBlock() { ++blocked_nesting_; }
+  inline void EndBlock();
 
   void EmitEntries(Alignment require_alignment);
   void EmitPrologue(Alignment require_alignment);
@@ -194,8 +195,22 @@ class ConstantPool {
   std::multimap<ConstantPoolKey, int> entries_;
   size_t entry32_count_ = 0;
   size_t entry64_count_ = 0;
-  int next_check_ = 0;
-  int old_next_check_ = 0;
+  // Pool check scheduling state (updated across ConstantPool::RecordKey,
+  // ConstantPool::Check, and ConstantPool::EndBlock):
+  // - Empty pool: {next_check_} and {deferred_next_check_} stay at {kMaxInt}
+  //   so Assembler::CheckBuffer() never enters Check() while empty.
+  // - First insertion: RecordKey() arms {next_check_} to {kCheckInterval}
+  //   instructions ahead (or 1 instruction if the pool exceeds
+  //   {kApproxMaxEntryCount}).
+  // - Lazy deferral while blocked ({blocked_nesting_ > 0}): StartBlock() only
+  //   increments {blocked_nesting_}. If Check() fires while blocked, it records
+  //   {next_check_} in {deferred_next_check_} and resets {next_check_} to
+  //   {kMaxInt} so subsequent instructions stay on the fast path.
+  // - Outermost unblock ({blocked_nesting_} -> 0): EndBlock() restores
+  //   {next_check_} to min({next_check_}, {deferred_next_check_}) and resets
+  //   {deferred_next_check_} to {kMaxInt}.
+  int next_check_ = kMaxInt;
+  int deferred_next_check_ = kMaxInt;
   int blocked_nesting_ = 0;
 };
 

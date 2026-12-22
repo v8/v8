@@ -5,6 +5,7 @@
 #ifndef V8_CODEGEN_ARM64_ASSEMBLER_ARM64_H_
 #define V8_CODEGEN_ARM64_ASSEMBLER_ARM64_H_
 
+#include <algorithm>
 #include <deque>
 #include <map>
 #include <memory>
@@ -250,15 +251,13 @@ class UnresolvedBranches final {
 
   explicit UnresolvedBranches(Zone* zone) : test_(zone), cond_(zone) {}
 
-  size_t size() const {
-    return test_.entries.size() + cond_.entries.size() - resolved_count_;
-  }
-  bool empty() const { return size() == 0; }
+  size_t size() const { return unresolved_count_; }
+  bool empty() const { return unresolved_count_ == 0; }
 
   template <ImmBranchType branch_type>
   V8_INLINE void Record(int pc_offset, int max_reachable_pc, Label* label) {
     if (V8_UNLIKELY(resolved_count_ >= kMinCompactThreshold &&
-                    resolved_count_ > size())) {
+                    resolved_count_ > unresolved_count_)) {
       Compact();
     }
     Queue& queue = branch_type == TestBranchType ? test_ : cond_;
@@ -266,6 +265,9 @@ class UnresolvedBranches final {
            queue.entries.back().max_reachable_pc < max_reachable_pc);
     queue.entries.push_back({max_reachable_pc, pc_offset, label});
     unresolved_bits_.Add(BitIndex(pc_offset), queue.entries.zone());
+    ++unresolved_count_;
+    DCHECK_EQ(unresolved_count_,
+              test_.entries.size() + cond_.entries.size() - resolved_count_);
   }
 
   // Marks the branch at {pc_offset} resolved if it is tracked.
@@ -274,6 +276,10 @@ class UnresolvedBranches final {
     if (!unresolved_bits_.Contains(index)) return;
     unresolved_bits_.Remove(index);
     ++resolved_count_;
+    DCHECK_GT(unresolved_count_, 0);
+    --unresolved_count_;
+    DCHECK_EQ(unresolved_count_,
+              test_.entries.size() + cond_.entries.size() - resolved_count_);
   }
 
   // Returns the unresolved branch with the lowest max_reachable_pc, or nullptr
@@ -321,6 +327,8 @@ class UnresolvedBranches final {
   GrowableBitVector unresolved_bits_;
   // The number of resolved entries in {test_} and {cond_}.
   size_t resolved_count_ = 0;
+  // The number of unresolved entries in {test_} and {cond_}.
+  size_t unresolved_count_ = 0;
 };
 
 class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
@@ -495,12 +503,19 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
 
   // Prevent veneer pool emission until EndBlockVeneerPool is called.
   // Call to this function can be nested but must be followed by an equal
-  // number of calls to EndBlockConstpool.
-  void StartBlockVeneerPool();
+  // number of calls to EndBlockVeneerPool.
+  void StartBlockVeneerPool() { ++veneer_pool_blocked_nesting_; }
 
-  // Resume constant pool emission. Need to be called as many time as
+  // Resume veneer pool emission. Need to be called as many times as
   // StartBlockVeneerPool to have an effect.
-  void EndBlockVeneerPool();
+  void EndBlockVeneerPool() {
+    DCHECK_GT(veneer_pool_blocked_nesting_, 0);
+    if (--veneer_pool_blocked_nesting_ == 0) {
+      // Check the veneer pool hasn't been blocked for too long.
+      DCHECK(unresolved_branches_.empty() ||
+             (pc_offset() < unresolved_branches_first_limit()));
+    }
+  }
 
   bool is_veneer_pool_blocked() const {
     return veneer_pool_blocked_nesting_ > 0;
@@ -511,7 +526,9 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
   void RecordDeoptReason(DeoptimizeReason reason, uint32_t node_id,
                          SourcePosition position, int id);
 
-  int buffer_space() const;
+  int buffer_space() const {
+    return static_cast<int>(reloc_info_writer.pos() - pc_);
+  }
 
   // Record the emission of a constant pool.
   //
@@ -3502,8 +3519,11 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
   // Check if the const pool needs to be emitted while pretending that {margin}
   // more bytes of instructions have already been emitted.
   void EmitConstPoolWithJumpIfNeeded(size_t margin = 0) {
-    if (constpool_.IsEmpty()) return;
-    constpool_.Check(Emission::kIfNeeded, Jump::kRequired, margin);
+    if (V8_UNLIKELY(static_cast<int64_t>(pc_offset()) +
+                        static_cast<int64_t>(margin) >=
+                    constpool_.next_check())) {
+      constpool_.Check(Emission::kIfNeeded, Jump::kRequired, margin);
+    }
   }
 
   // Used by veneer checks below - returns the max (= overapproximated) pc
@@ -3545,6 +3565,7 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
   // If force_emit is set, a veneer is generated for *all* unresolved branches.
   void CheckVeneerPool(bool force_emit, bool require_jump,
                        size_t margin = kVeneerDistanceMargin) {
+    if (!force_emit && unresolved_branches_.empty()) return;
     if (!require_jump) {
       // Prefer emitting veneers protected by an existing instruction.
       margin *= kVeneerNoProtectionFactor;
@@ -3798,7 +3819,9 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
     if (V8_UNLIKELY(pc_offset() >= next_veneer_pool_check_)) {
       CheckVeneerPoolImpl(false, true, kVeneerDistanceMargin);
     }
-    constpool_.MaybeCheck();
+    if (V8_UNLIKELY(pc_offset() >= constpool_.next_check())) {
+      constpool_.Check(Emission::kIfNeeded, Jump::kRequired);
+    }
   }
 
   // Emission of the veneer pools may be blocked in some code sequences.
@@ -3921,6 +3944,34 @@ class V8_EXPORT_PRIVATE Assembler : public AssemblerBase {
   friend class EnsureSpace;
   friend class ConstantPool;
 };
+
+inline void ConstantPool::EndBlock() {
+  DCHECK_GT(blocked_nesting_, 0);
+  if (--blocked_nesting_ == 0) {
+    DCHECK(IsInImmRangeIfEmittedAt(assm_->pc_offset()));
+    if (V8_UNLIKELY(deferred_next_check_ != kMaxInt)) {
+      // RecordKey() may have scheduled another check while blocked, so take the
+      // minimum to preserve whichever deadline is earlier.
+      next_check_ = std::min(next_check_, deferred_next_check_);
+      deferred_next_check_ = kMaxInt;
+    }
+  }
+}
+
+inline ConstantPool::BlockScope::BlockScope(Assembler* assm, size_t margin)
+    : pool_(&assm->constpool_) {
+  assm->EmitConstPoolWithJumpIfNeeded(margin);
+  pool_->StartBlock();
+}
+
+inline ConstantPool::BlockScope::BlockScope(Assembler* assm,
+                                            PoolEmissionCheck check)
+    : pool_(&assm->constpool_) {
+  DCHECK_EQ(check, PoolEmissionCheck::kSkip);
+  pool_->StartBlock();
+}
+
+inline ConstantPool::BlockScope::~BlockScope() { pool_->EndBlock(); }
 
 class PatchingAssembler : public Assembler {
  public:
