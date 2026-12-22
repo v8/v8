@@ -1,0 +1,12 @@
+Tests that side-effect-free evaluate saves and restores RegExp static state across realms.
+
+Running test: testCrossRealmRegExp
+cross-realm exec x2: first,second
+other RegExp.$1 after exec x2: other-init
+cross-realm String.match: xstr
+other RegExp.$1 after String.match: other-init
+cross-realm exec then side effect: throws
+other RegExp.$1 after abort: other-init
+same-realm exec on other RegExp: same
+main RegExp.$1: main-init
+other RegExp.$1: other-init

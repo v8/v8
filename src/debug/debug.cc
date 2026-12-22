@@ -3733,20 +3733,8 @@ void Debug::StartSideEffectCheckMode() {
   temporary_objects_.reset(new TemporaryObjectsTracker());
   isolate_->heap()->AddHeapObjectAllocationTracker(temporary_objects_.get());
 
-  DirectHandle<RegExpMatchInfo> current_match_info(
-      isolate_->native_context()->regexp_last_match_info(), isolate_);
-  int register_count = current_match_info->number_of_capture_registers();
-  regexp_match_info_ = indirect_handle(
-      RegExpMatchInfo::New(isolate_,
-                           JSRegExp::CaptureCountForRegisters(register_count)),
-      isolate_);
-  DCHECK_EQ(regexp_match_info_->number_of_capture_registers(),
-            current_match_info->number_of_capture_registers());
-  regexp_match_info_->set_last_subject(current_match_info->last_subject());
-  regexp_match_info_->set_last_input(current_match_info->last_input());
-  RegExpMatchInfo::CopyElements(isolate_, *regexp_match_info_, 0,
-                                *current_match_info, 0, register_count,
-                                SKIP_WRITE_BARRIER);
+  DCHECK(native_context_snapshots_.empty());
+  SnapshotNativeContext(isolate_->native_context());
 
   // Update debug infos to have correct execution mode.
   UpdateDebugInfosForExecutionMode();
@@ -3771,12 +3759,42 @@ void Debug::StopSideEffectCheckMode() {
   DCHECK(temporary_objects_);
   isolate_->heap()->RemoveHeapObjectAllocationTracker(temporary_objects_.get());
   temporary_objects_.reset();
-  isolate_->native_context()->set_regexp_last_match_info(*regexp_match_info_);
-  regexp_match_info_ = Handle<RegExpMatchInfo>::null();
+  RestoreNativeContextSnapshots();
 
   // Update debug infos to have correct execution mode.
   UpdateDebugInfosForExecutionMode();
   if (!is_active_) Unload();
+}
+
+void Debug::SnapshotNativeContext(DirectHandle<NativeContext> context) {
+  for (const NativeContextSnapshot& snapshot : native_context_snapshots_) {
+    if (*snapshot.context == *context) return;
+  }
+  DirectHandle<RegExpMatchInfo> current_match_info(
+      context->regexp_last_match_info(), isolate_);
+  int register_count = current_match_info->number_of_capture_registers();
+  DirectHandle<RegExpMatchInfo> match_info_copy = RegExpMatchInfo::New(
+      isolate_, JSRegExp::CaptureCountForRegisters(register_count));
+  DCHECK_EQ(match_info_copy->number_of_capture_registers(),
+            current_match_info->number_of_capture_registers());
+  match_info_copy->set_last_subject(current_match_info->last_subject());
+  match_info_copy->set_last_input(current_match_info->last_input());
+  RegExpMatchInfo::CopyElements(isolate_, *match_info_copy, 0,
+                                *current_match_info, 0, register_count,
+                                SKIP_WRITE_BARRIER);
+  native_context_snapshots_.push_back(
+      {isolate_->global_handles()->Create(*context),
+       isolate_->global_handles()->Create(*match_info_copy)});
+}
+
+void Debug::RestoreNativeContextSnapshots() {
+  for (const NativeContextSnapshot& snapshot : native_context_snapshots_) {
+    snapshot.context->set_regexp_last_match_info(
+        *snapshot.regexp_last_match_info);
+    GlobalHandles::Destroy(snapshot.context.location());
+    GlobalHandles::Destroy(snapshot.regexp_last_match_info.location());
+  }
+  native_context_snapshots_.clear();
 }
 
 void Debug::ApplySideEffectChecks(DirectHandle<DebugInfo> debug_info) {
@@ -3825,6 +3843,17 @@ bool Debug::PerformSideEffectCheck(DirectHandle<JSFunction> function,
       debug_info->GetSideEffectState(isolate_);
   if (shared->HasBuiltinId()) {
     PrepareBuiltinForSideEffectCheck(isolate_, shared->builtin_id());
+    if (side_effect_state != DebugInfo::kHasSideEffects) {
+      DCHECK(!native_context_snapshots_.empty());
+      if (*native_context_snapshots_[0].context != function->native_context()) {
+        // Builtins may mutate per-context data on their own realm (currently
+        // only regexp_last_match_info). Snapshot the callee's native context on
+        // first entry so StopSideEffectCheckMode restores it alongside the
+        // entry context.
+        SnapshotNativeContext(
+            direct_handle(function->native_context(), isolate_));
+      }
+    }
   }
   switch (side_effect_state) {
     case DebugInfo::kHasSideEffects:
