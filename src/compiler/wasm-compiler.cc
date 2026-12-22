@@ -454,6 +454,9 @@ class WasmWrapperGraphBuilder {
 
       wasm::ValueKind param_kind = wrapper_sig_->GetParam(i).kind();
       // Canonicalize NaN bits for differential fuzzing (crbug.com/597906360).
+      // This also covers f32 parameters: they are still Float64 here and only
+      // get truncated below, which turns the canonical f64 NaN into the
+      // canonical f32 NaN.
       if (V8_UNLIKELY(v8_flags.correctness_fuzzer_suppressions) &&
           (param_kind == wasm::kF32 || param_kind == wasm::kF64)) {
         auto done = gasm_.MakeLabel(MachineRepresentation::kFloat64);
