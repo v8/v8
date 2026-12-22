@@ -26,6 +26,14 @@ InspectorTest.runAsyncTestSuite([
     await check(function setB(b) { this.b = b; }, object, "lala");
     await check(function setSomeGlobal() { globalThis.someGlobal = this; }, object);
     await check(function localSideEffect() { const date = new Date(); date.setDate(this.a); return date; }, object);
+    await check(
+        'globalThis.sideEffect = 1, function() { return this.a; }', object);
+    const {result: {result: sideEffect}} = await Protocol.Runtime.evaluate({
+      expression: 'globalThis.sideEffect',
+    });
+    InspectorTest.log(`globalThis.sideEffect: ${sideEffect.value}`);
+    await check(
+        '(function() { return function() { return this.a; }; })()', object);
     await Protocol.Runtime.disable();
   }
 ]);

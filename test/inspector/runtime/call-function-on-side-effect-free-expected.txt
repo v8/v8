@@ -7,3 +7,6 @@ function getB() { return this.b; }: ok
 function setB(b) { this.b = b; }: throws
 function setSomeGlobal() { globalThis.someGlobal = this; }: throws
 function localSideEffect() { const date = new Date(); date.setDate(this.a); return date; }: ok
+globalThis.sideEffect = 1, function() { return this.a; }: throws
+globalThis.sideEffect: undefined
+(function() { return function() { return this.a; }; })(): ok

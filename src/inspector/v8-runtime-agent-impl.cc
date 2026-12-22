@@ -183,15 +183,25 @@ void innerCallFunctionOn(
   scope.allowCodeGenerationFromStrings();
 
   v8::MaybeLocal<v8::Value> maybeFunctionValue;
-  v8::Local<v8::Script> functionScript;
-  if (inspector
-          ->compileScript(scope.context(), "(" + expression + ")", String16())
-          .ToLocal(&functionScript)) {
+  if (throwOnSideEffect) {
     v8::MicrotasksScope microtasksScope(
-        scope.context(), throwOnSideEffect
-                             ? v8::MicrotasksScope::kDoNotRunMicrotasks
-                             : v8::MicrotasksScope::kRunMicrotasks);
-    maybeFunctionValue = functionScript->Run(scope.context());
+        scope.context(), v8::MicrotasksScope::kDoNotRunMicrotasks);
+    // Evaluate the declaration itself with side-effect checks and breaks
+    // disabled so callers cannot run side-effecting expressions before the
+    // returned function is invoked.
+    maybeFunctionValue = v8::debug::EvaluateGlobal(
+        inspector->isolate(),
+        toV8String(inspector->isolate(), "(" + expression + ")"),
+        v8::debug::EvaluateGlobalMode::kDisableBreaksAndThrowOnSideEffect);
+  } else {
+    v8::Local<v8::Script> functionScript;
+    if (inspector
+            ->compileScript(scope.context(), "(" + expression + ")", String16())
+            .ToLocal(&functionScript)) {
+      v8::MicrotasksScope microtasksScope(scope.context(),
+                                          v8::MicrotasksScope::kRunMicrotasks);
+      maybeFunctionValue = functionScript->Run(scope.context());
+    }
   }
   // Re-initialize after running client's code, as it could have destroyed
   // context or session.
