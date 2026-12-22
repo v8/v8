@@ -246,6 +246,22 @@ inline void StoreToMemory(LiftoffAssembler* assm, MemOperand dst,
   assm->Str(src_reg, dst);
 }
 
+// Avoid MacroAssembler::CompareAndBranch here: its Tbz/Tbnz lowering for
+// lt/ge has only a +-32 KiB range and adds veneer pool pressure, whereas
+// Cbz/Cbnz match b.cond's +-1 MiB range. The fallback passes wzr/xzr directly
+// to hit the inline CmpPlainRegister fast path in MacroAssembler::Cmp.
+inline void EmitCondJumpZero(LiftoffAssembler* assm, Condition cond,
+                             Label* label, Register lhs) {
+  if (cond == kEqual || cond == kUnsignedLessThanEqual) {
+    assm->Cbz(lhs, label);
+  } else if (cond == kNotEqual || cond == kUnsignedGreaterThan) {
+    assm->Cbnz(lhs, label);
+  } else {
+    assm->Cmp(lhs, lhs.Is32Bits() ? wzr : xzr);
+    assm->B(label, cond);
+  }
+}
+
 }  // namespace liftoff
 
 int LiftoffAssembler::PrepareStackFrame() {
@@ -2425,17 +2441,18 @@ void LiftoffAssembler::emit_cond_jump(Condition cond, Label* label,
                                       ValueKind kind, Register lhs,
                                       Register rhs,
                                       const FreezeCacheState& frozen) {
+  if (!rhs.is_valid()) {
+    DCHECK(kind == kI32 || kind == kI64);
+    liftoff::EmitCondJumpZero(this, cond, label,
+                              kind == kI32 ? lhs.W() : lhs.X());
+    return;
+  }
   switch (kind) {
     case kI32:
-      if (rhs.is_valid()) {
-        Cmp(lhs.W(), rhs.W());
-      } else {
-        Cmp(lhs.W(), wzr);
-      }
+      Cmp(lhs.W(), rhs.W());
       break;
     case kRef:
     case kRefNull:
-      DCHECK(rhs.is_valid());
       DCHECK(cond == kEqual || cond == kNotEqual);
 #if defined(V8_COMPRESS_POINTERS)
       Cmp(lhs.W(), rhs.W());
@@ -2444,11 +2461,7 @@ void LiftoffAssembler::emit_cond_jump(Condition cond, Label* label,
 #endif
       break;
     case kI64:
-      if (rhs.is_valid()) {
-        Cmp(lhs.X(), rhs.X());
-      } else {
-        Cmp(lhs.X(), xzr);
-      }
+      Cmp(lhs.X(), rhs.X());
       break;
     default:
       UNREACHABLE();
@@ -2459,8 +2472,12 @@ void LiftoffAssembler::emit_cond_jump(Condition cond, Label* label,
 void LiftoffAssembler::emit_i32_cond_jumpi(Condition cond, Label* label,
                                            Register lhs, int32_t imm,
                                            const FreezeCacheState& frozen) {
-  Cmp(lhs.W(), Operand(imm));
-  B(label, cond);
+  if (imm == 0) {
+    liftoff::EmitCondJumpZero(this, cond, label, lhs.W());
+  } else {
+    Cmp(lhs.W(), Operand(imm));
+    B(label, cond);
+  }
 }
 
 void LiftoffAssembler::emit_ptrsize_cond_jumpi(Condition cond, Label* label,
