@@ -1022,9 +1022,25 @@
     },
     'tests': [
       {'name': 'mozilla'},
-      {'name': 'test262', 'variant': 'default', 'shards': 2},
-      {'name': 'v8testing', 'shards': 2},
-      {'name': 'v8testing', 'variant': 'extra', 'shards': 2},
+      # Run these slow suites on the fastest workers to reduce CQ wait times.
+      # TODO(hpayer): Revisit the CPU requirement when the worker pool changes.
+      {
+        'name': 'test262',
+        'variant': 'default',
+        'shards': 2,
+        'swarming_dimensions': {'cpu': 'x86-64-Sapphire_Rapids_GCE'},
+      },
+      {
+        'name': 'v8testing',
+        'shards': 2,
+        'swarming_dimensions': {'cpu': 'x86-64-Sapphire_Rapids_GCE'},
+      },
+      {
+        'name': 'v8testing',
+        'variant': 'extra',
+        'shards': 2,
+        'swarming_dimensions': {'cpu': 'x86-64-Sapphire_Rapids_GCE'},
+      },
       {'name': 'v8testing', 'variant': 'conservative_stack_scanning'},
       {'name': 'v8testing', 'variant': 'scavenger_chaos_mode'},
     ],
