@@ -1611,10 +1611,7 @@ class GraphBuildingNodeProcessor {
           __ Word32Constant(kPlaceholderDispatchHandle.value()));
 #endif
 
-      // Load the context from {callee}.
-      OpIndex context =
-          __ LoadField(callee, AccessBuilder::ForJSFunctionContext());
-      arguments.push_back(context);
+      arguments.push_back(Map(node->ContextInput()));
 
       const CallDescriptor* descriptor = Linkage::GetJSCallDescriptor(
           graph_zone(), false,
