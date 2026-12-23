@@ -2207,6 +2207,7 @@ class MachineOptimizationReducer : public Next {
     if (ShouldSkipOptimizationStep()) goto no_change;
 
     // Try to remove the Select.
+    if (vtrue == vfalse) return vtrue;
     if (std::optional<bool> decision = MatchBoolConstant(cond)) {
       return *decision ? vtrue : vfalse;
     }

@@ -888,4 +888,64 @@ TEST_F(MachineOptimizationReducerTest, TaggedPointerLoadSmiCheckAndCompare) {
   }
 }
 
+TEST_F(MachineOptimizationReducerTest, SelectSameValues) {
+  // Select(cond, x, x) -> x for Word32.
+  {
+    const RegisterRepresentation rep32 = RegisterRepresentation::Word32();
+    base::SmallVector<RegisterRepresentation, 2> reps = {rep32, rep32};
+    auto test = CreateFromGraph(base::VectorOf(reps), [](auto& t) {
+      V<Word32> cond = t.template GetParameter<Word32>(0);
+      V<Word32> val = t.template GetParameter<Word32>(1);
+      t.Asm().Return(t.Asm().Word32Select(cond, val, val));
+    });
+    test.Run<MachineOptimizationReducer>();
+    const ReturnOp* ret =
+        test.graph().Get(test.graph().LastOperation()).TryCast<ReturnOp>();
+    ASSERT_NE(ret, nullptr);
+    ASSERT_EQ(ret->return_values().size(), 1u);
+    const ParameterOp* param =
+        test.graph().Get(ret->return_values()[0]).TryCast<ParameterOp>();
+    ASSERT_NE(param, nullptr);
+    EXPECT_EQ(param->parameter_index, 1);
+  }
+
+  // Select(cond, x, x) -> x for Float64.
+  {
+    base::SmallVector<RegisterRepresentation, 2> reps = {
+        RegisterRepresentation::Word32(), RegisterRepresentation::Float64()};
+    auto test = CreateFromGraph(base::VectorOf(reps), [](auto& t) {
+      V<Word32> cond = t.template GetParameter<Word32>(0);
+      V<Float64> val = t.template GetParameter<Float64>(1);
+      t.Asm().Return(t.Asm().Float64Select(cond, val, val));
+    });
+    test.Run<MachineOptimizationReducer>();
+    const ReturnOp* ret =
+        test.graph().Get(test.graph().LastOperation()).TryCast<ReturnOp>();
+    ASSERT_NE(ret, nullptr);
+    ASSERT_EQ(ret->return_values().size(), 1u);
+    const ParameterOp* param =
+        test.graph().Get(ret->return_values()[0]).TryCast<ParameterOp>();
+    ASSERT_NE(param, nullptr);
+    EXPECT_EQ(param->parameter_index, 1);
+  }
+
+  // Select(cond, x, y) with distinct values is preserved.
+  {
+    const RegisterRepresentation rep32 = RegisterRepresentation::Word32();
+    base::SmallVector<RegisterRepresentation, 3> reps = {rep32, rep32, rep32};
+    auto test = CreateFromGraph(base::VectorOf(reps), [](auto& t) {
+      V<Word32> cond = t.template GetParameter<Word32>(0);
+      V<Word32> vtrue = t.template GetParameter<Word32>(1);
+      V<Word32> vfalse = t.template GetParameter<Word32>(2);
+      t.Asm().Return(t.Asm().Word32Select(cond, vtrue, vfalse));
+    });
+    test.Run<MachineOptimizationReducer>();
+    const ReturnOp* ret =
+        test.graph().Get(test.graph().LastOperation()).TryCast<ReturnOp>();
+    ASSERT_NE(ret, nullptr);
+    ASSERT_EQ(ret->return_values().size(), 1u);
+    EXPECT_TRUE(test.graph().Get(ret->return_values()[0]).Is<SelectOp>());
+  }
+}
+
 }  // namespace v8::internal::compiler::turboshaft
