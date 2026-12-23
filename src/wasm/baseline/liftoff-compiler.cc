@@ -2253,9 +2253,9 @@ class LiftoffCompiler {
           __ MergeStackWith(target->try_info->catch_state, 1,
                             LiftoffAssembler::kForwardJump);
         } else {
-          target->try_info->catch_state = __ MergeIntoNewState(
-              __ num_locals(), 1, target->stack_depth + target->num_exceptions,
-              LiftoffAssembler::kIncludeLocals);
+          __ MergeIntoNewState(&target->try_info->catch_state, 1,
+                               target->stack_depth + target->num_exceptions,
+                               LiftoffAssembler::kIncludeLocals);
           target->try_info->catch_reached = true;
         }
         __ emit_jump(&target->try_info->catch_label);
@@ -2664,9 +2664,9 @@ class LiftoffCompiler {
       __ MergeStackWith(c->label_state, c->br_merge()->arity,
                         LiftoffAssembler::kForwardJump);
     } else {
-      c->label_state = __ MergeIntoNewState(__ num_locals(), c->end_merge.arity,
-                                            c->stack_depth + c->num_exceptions,
-                                            LiftoffAssembler::kIncludeLocals);
+      __ MergeIntoNewState(&c->label_state, c->end_merge.arity,
+                           c->stack_depth + c->num_exceptions,
+                           LiftoffAssembler::kIncludeLocals);
     }
     __ emit_jump(c->label.get());
     TraceCacheState(decoder);
@@ -2692,9 +2692,9 @@ class LiftoffCompiler {
       // the both arms of this if. Thus init the merge point from the current
       // state, then merge the else state into that.
       DCHECK_EQ(c->start_merge.arity, c->end_merge.arity);
-      c->label_state = __ MergeIntoNewState(
-          __ num_locals(), c->start_merge.arity,
-          c->stack_depth + c->num_exceptions, LiftoffAssembler::kIncludeLocals);
+      __ MergeIntoNewState(&c->label_state, c->start_merge.arity,
+                           c->stack_depth + c->num_exceptions,
+                           LiftoffAssembler::kIncludeLocals);
       __ emit_jump(c->label.get());
       // Merge the else state into the end state. Set this state as the current
       // state first so helper functions know which registers are in use.
@@ -4253,10 +4253,9 @@ class LiftoffCompiler {
                         target->is_loop() ? LiftoffAssembler::kBackwardJump
                                           : LiftoffAssembler::kForwardJump);
     } else {
-      target->label_state =
-          __ MergeIntoNewState(__ num_locals(), target->br_merge()->arity,
-                               target->stack_depth + target->num_exceptions,
-                               LiftoffAssembler::kIncludeLocals);
+      __ MergeIntoNewState(&target->label_state, target->br_merge()->arity,
+                           target->stack_depth + target->num_exceptions,
+                           LiftoffAssembler::kIncludeLocals);
     }
     __ jmp(target->label.get());
   }
@@ -4268,8 +4267,8 @@ class LiftoffCompiler {
     }
     uint32_t num_returns = static_cast<uint32_t>(decoder->sig_->return_count());
     if (return_label_.is_unused()) {
-      return_label_state_ = __ MergeIntoNewState(
-          __ num_locals(), num_returns, 0, LiftoffAssembler::kIgnoreLocals);
+      __ MergeIntoNewState(&return_label_state_, num_returns, 0,
+                           LiftoffAssembler::kIgnoreLocals);
     } else {
       __ MergeStackWith(return_label_state_, num_returns,
                         LiftoffAssembler::kForwardJump);
@@ -4383,10 +4382,9 @@ class LiftoffCompiler {
       if (c->end_merge.reached) {
         __ MergeFullStackWith(c->label_state);
       } else {
-        c->label_state =
-            __ MergeIntoNewState(__ num_locals(), c->end_merge.arity,
-                                 c->stack_depth + c->num_exceptions,
-                                 LiftoffAssembler::kIncludeLocals);
+        __ MergeIntoNewState(&c->label_state, c->end_merge.arity,
+                             c->stack_depth + c->num_exceptions,
+                             LiftoffAssembler::kIncludeLocals);
       }
       __ emit_jump(c->label.get());
     }
@@ -6676,8 +6674,8 @@ class LiftoffCompiler {
       __ MergeStackWith(current_try->try_info->catch_state, 1,
                         LiftoffAssembler::kForwardJump);
     } else {
-      current_try->try_info->catch_state = __ MergeIntoNewState(
-          __ num_locals(), 1,
+      __ MergeIntoNewState(
+          &current_try->try_info->catch_state, 1,
           current_try->stack_depth + current_try->num_exceptions,
           LiftoffAssembler::kIncludeLocals);
       current_try->try_info->catch_reached = true;
@@ -9025,12 +9023,12 @@ class LiftoffCompiler {
           __ DropValues(kNumDroppedConstants);
           EmitLandingPad(decoder, pc_offset);
 
-          uint32_t num_locals = __ num_locals();
-          uint32_t stack_depth = __ cache_state()->stack_height() - num_locals;
+          uint32_t stack_depth =
+              __ cache_state()->stack_height() - __ num_locals();
           // The decoder has already dropped start/length and pushed the array.
           DCHECK_EQ(decoder->stack_size(), stack_depth + 1 - num_exceptions_);
-          prototype_setup_end_->state = __ MergeIntoNewState(
-              num_locals, 0, stack_depth, LiftoffAssembler::kIncludeLocals);
+          __ MergeIntoNewState(&prototype_setup_end_->state, 0, stack_depth,
+                               LiftoffAssembler::kIncludeLocals);
           __ emit_jump(prototype_setup_end_->label.get());
 
           __ bind(else_state.label.get());

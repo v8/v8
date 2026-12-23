@@ -317,6 +317,18 @@ class LiftoffAssembler : public MacroAssembler {
       ++register_use_count[reg.liftoff_code()];
     }
 
+    // Mark every register in {regs} as used exactly once. Requires that none of
+    // {regs} are currently in use.
+    void set_used_once(LiftoffRegList regs) {
+      DCHECK(!frozen);
+      DCHECK((regs & used_registers).is_empty());
+      used_registers |= regs;
+      for (LiftoffRegister reg : regs) {
+        DCHECK_EQ(0u, register_use_count[reg.liftoff_code()]);
+        register_use_count[reg.liftoff_code()] = 1;
+      }
+    }
+
     // Returns whether this was the last use.
     void dec_used(LiftoffRegister reg) {
       // Note that we do not DCHECK(!frozen) here due to a special case: When
@@ -569,14 +581,13 @@ class LiftoffAssembler : public MacroAssembler {
   void PrepareForBranch(uint32_t arity, LiftoffRegList pinned,
                         IgnoreLocals ignore_locals);
 
-  // These methods handle control-flow merges. {MergeIntoNewState} is used to
-  // generate a new {CacheState} for a merge point, and also emits code to
+  // These methods handle control-flow merges. {MergeIntoNewState} initializes
+  // an empty {target} {CacheState} for a merge point, and also emits code to
   // transfer values from the current state to the new merge state.
   // {MergeFullStackWith} and {MergeStackWith} then later generate the code for
   // more merges into an existing state.
-  V8_NODISCARD CacheState MergeIntoNewState(uint32_t num_locals, uint32_t arity,
-                                            uint32_t stack_depth,
-                                            IgnoreLocals ignore_locals);
+  void MergeIntoNewState(CacheState* target, uint32_t arity,
+                         uint32_t stack_depth, IgnoreLocals ignore_locals);
   void MergeFullStackWith(CacheState& target);
   enum JumpDirection { kForwardJump, kBackwardJump };
   void MergeStackWith(CacheState& target, uint32_t arity, JumpDirection);

@@ -50,7 +50,7 @@ Spill offsets are assigned deterministically via `NextSpillOffset` (growing down
   Target label_state:  |--- locals ---|--- stack prefix ---|--- merge (arity) ---|
 ```
 
-- **First Forward Merge (`MergeIntoNewState`)**: The first path reaching an unbound merge calls `InitMergeRegion` to establish `Control::label_state` (`BrIf` calls `PrepareForBranch` first so taken and fallthrough paths share materialized transfers):
+- **First Forward Merge (`MergeIntoNewState`)**: The first path reaching an unbound merge initializes the empty `Control::label_state` in place, bulk-copying `locals` unchanged when all slots are stack slots or distinct registers that do not collide with the merge region, and calling `InitMergeRegion` otherwise (`BrIf` calls `PrepareForBranch` first so taken and fallthrough paths share materialized transfers):
   - `locals` and single-value `merge` (`arity == 1`) materialize `kIntConst` slots and deduplicate aliased registers so incoming branches have distinct targets.
   - The unchanged `stack prefix` preserves `kIntConst` entries and shared registers (`kConstantsAllowed`, `kReuseRegisters`).
   - Multi-value `merge` regions (`arity > 1`) force all merge slots to `kStack` (`kRegistersNotAllowed`, re-packed after the prefix) because simultaneous stack-to-stack moves and register reloads could otherwise conflict in `ParallelMove`.
