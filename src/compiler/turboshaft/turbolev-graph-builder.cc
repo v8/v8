@@ -4470,11 +4470,9 @@ class GraphBuildingNodeProcessor {
 #ifdef V8_ENABLE_UNDEFINED_DOUBLE
   maglev::ProcessResult Process(maglev::BranchIfFloat64IsUndefinedOrHole* node,
                                 const maglev::ProcessingState& state) {
-    V<Float64> input = Map(node->ConditionInput());
-    V<Word32> undefined_condition = __ Float64IsUndefined(input);
-    __ GotoIf(undefined_condition, Map(node->if_true()));
-    V<Word32> hole_condition = __ Float64IsHole(Map(node->ConditionInput()));
-    __ Branch(hole_condition, Map(node->if_true()), Map(node->if_false()));
+    V<Word32> condition =
+        __ Float64IsUndefinedOrHole(Map(node->ConditionInput()));
+    __ Branch(condition, Map(node->if_true()), Map(node->if_false()));
     return maglev::ProcessResult::kContinue;
   }
 #endif  // V8_ENABLE_UNDEFINED_DOUBLE
