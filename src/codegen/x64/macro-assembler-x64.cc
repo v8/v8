@@ -1962,8 +1962,8 @@ void MacroAssembler::Cvtpd2ph(XMMRegister dst, XMMRegister src, Register tmp) {
 
   // Adjust mantissa by -1/0/+1.
   Move(kScratchDoubleReg, static_cast<uint32_t>(1));
-  psignd(kScratchDoubleReg, src);
-  paddd(dst, kScratchDoubleReg);
+  vpsignd(kScratchDoubleReg, kScratchDoubleReg, src);
+  vpaddd(dst, dst, kScratchDoubleReg);
 
   bind(&f32tof16);
   // Convert Float32 -> Float16.

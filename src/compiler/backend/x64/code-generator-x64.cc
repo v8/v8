@@ -4929,7 +4929,7 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
       __ vmovd(tmp, ftmp2);
       __ vpinsrw(dst, dst, tmp, 1);
       // Set ftmp to 0.
-      __ pxor(ftmp, ftmp);
+      __ vpxor(ftmp, ftmp, ftmp);
       // Reset all unaffected lanes.
       __ F64x2ReplaceLane(dst, dst, ftmp, 1);
       __ vinsertps(dst, dst, ftmp, (1 << 4) & 0x30);
@@ -9586,7 +9586,7 @@ void CodeGenerator::AssembleSwap(InstructionOperand* source,
         // The XOR trick can be used if AVX is supported, but it needs more
         // instructions, and may introduce performance penalty if the memory
         // reference splits a cache line.
-        __ movups(kScratchDoubleReg, dst);  // Save dst in scratch register.
+        __ Movups(kScratchDoubleReg, dst);  // Save dst in scratch register.
         __ pushq(src);  // Then use stack to copy src to destination.
         unwinding_info_writer_.MaybeIncreaseBaseOffsetAt(__ pc_offset(),
                                                          kSystemPointerSize);
@@ -9599,7 +9599,7 @@ void CodeGenerator::AssembleSwap(InstructionOperand* source,
         __ popq(g.ToOperand(destination, kSystemPointerSize));
         unwinding_info_writer_.MaybeIncreaseBaseOffsetAt(__ pc_offset(),
                                                          -kSystemPointerSize);
-        __ movups(src, kScratchDoubleReg);
+        __ Movups(src, kScratchDoubleReg);
       } else if (rep == MachineRepresentation::kSimd256) {
         // Use the XOR trick to swap without a temporary. The xorps may read
         // from unaligned address, causing a slowdown, but swaps
