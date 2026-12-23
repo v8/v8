@@ -2555,7 +2555,7 @@ void LiftoffAssembler::emit_cond_jump(Condition cond, Label* label,
   } else {
     DCHECK_EQ(kind, kI32);
     CHECK(use_signed);
-    CmpS32(lhs, Operand::Zero());
+    LoadAndTest32(r0, lhs);
   }
 
   b(to_condition(cond), label);
@@ -2564,8 +2564,22 @@ void LiftoffAssembler::emit_cond_jump(Condition cond, Label* label,
 void LiftoffAssembler::emit_i32_cond_jumpi(Condition cond, Label* label,
                                            Register lhs, int32_t imm,
                                            const FreezeCacheState& frozen) {
-  bool use_signed = is_signed(cond);
-  if (use_signed) {
+  if (imm == 0) {
+    Condition c = cond;
+    // Unsigned <= 0 and > 0 are equivalent to == 0 and != 0.
+    if (c == kUnsignedLessThanEqual) {
+      c = kEqual;
+    } else if (c == kUnsignedGreaterThan) {
+      c = kNotEqual;
+    }
+    if (is_signed(c)) {
+      LoadAndTest32(r0, lhs);
+      b(to_condition(c), label);
+      return;
+    }
+  }
+
+  if (is_signed(cond)) {
     CmpS32(lhs, Operand(imm));
   } else {
     CmpU32(lhs, Operand(imm));
