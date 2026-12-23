@@ -1737,15 +1737,20 @@ void LiftoffAssembler::Spill(int offset, LiftoffRegister reg, ValueKind kind) {
 }
 
 void LiftoffAssembler::Spill(int offset, WasmValue value) {
+  DCHECK_LT(0, offset);
   RecordUsedSpillOffset(offset);
   MemOperand dst = liftoff::GetStackSlot(offset);
   UseScratchRegisterScope assembler_temps(this);
-  liftoff::CacheStatePreservingTempRegisters liftoff_temps{this};
   Register src = no_reg;
   // The scratch register will be required by str if multiple instructions
   // are required to encode the offset, and so we cannot use it in that case.
-  if (!ImmediateFitsAddrMode2Instruction(dst.offset())) {
-    src = liftoff_temps.Acquire();
+  // Push and pop r0 locally instead of consulting cache_state_, since callers
+  // like PrepareForBranch may hold popped pinned registers outside
+  // cache_state_ (all spill slots here are fp-relative).
+  bool push_pop_src = !ImmediateFitsAddrMode2Instruction(dst.offset());
+  if (push_pop_src) {
+    src = r0;
+    push(src);
   } else {
     src = assembler_temps.Acquire();
   }
@@ -1774,6 +1779,7 @@ void LiftoffAssembler::Spill(int offset, WasmValue value) {
     default:
       UNREACHABLE();
   }
+  if (push_pop_src) pop(src);
 }
 
 void LiftoffAssembler::Fill(LiftoffRegister reg, int offset, ValueKind kind) {
