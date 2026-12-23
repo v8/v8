@@ -852,6 +852,10 @@ class V8_EXPORT_PRIVATE LiveRange : public NON_EXPORTED_BASE(ZoneObject) {
   bool RegisterFromBundle(int* hint) const;
   void UpdateBundleRegister(int reg) const;
 
+  // Sets `hint` to the assigned register of the initial (`TopLevel()`) live
+  // range for this virtual register, if one is assigned.
+  bool RegisterFromInitialRange(int* hint) const;
+
  private:
   friend class LinearScanAllocator;
   friend class TopLevelLiveRange;

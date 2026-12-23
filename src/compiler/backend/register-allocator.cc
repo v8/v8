@@ -634,6 +634,13 @@ void LiveRange::UpdateBundleRegister(int reg) const {
   bundle->set_reg(reg);
 }
 
+bool LiveRange::RegisterFromInitialRange(int* hint) const {
+  DCHECK(!HasRegisterAssigned());
+  if (!TopLevel()->HasRegisterAssigned()) return false;
+  *hint = TopLevel()->assigned_register();
+  return true;
+}
+
 struct TopLevelLiveRange::SpillMoveInsertionList : ZoneObject {
   SpillMoveInsertionList(int gap_index, InstructionOperand* operand,
                          SpillMoveInsertionList* next)
@@ -4045,7 +4052,8 @@ bool LinearScanAllocator::TryAllocatePreferredReg(
   int hint_register;
   if (current->RegisterFromControlFlow(&hint_register) ||
       current->RegisterFromFirstHint(&hint_register) ||
-      current->RegisterFromBundle(&hint_register)) {
+      current->RegisterFromBundle(&hint_register) ||
+      current->RegisterFromInitialRange(&hint_register)) {
     TRACE(
         "Found reg hint %s (free until [%d) for live range %d:%d (end %d[).\n",
         RegisterName(hint_register, current->representation()),
@@ -4135,7 +4143,8 @@ bool LinearScanAllocator::TryAllocateFreeReg(
   const bool from_control_flow = current->RegisterFromControlFlow(&hint_reg);
   if (!from_control_flow) {
     current->RegisterFromFirstHint(&hint_reg) ||
-        current->RegisterFromBundle(&hint_reg);
+        current->RegisterFromBundle(&hint_reg) ||
+        current->RegisterFromInitialRange(&hint_reg);
   }
 
   // Prefer a control-flow hint even if it becomes blocked before
@@ -4268,7 +4277,8 @@ void LinearScanAllocator::AllocateBlockedReg(LiveRange* current) {
   int hint_reg = kUnassignedRegister;
   current->RegisterFromControlFlow(&hint_reg) ||
       register_use->HintRegister(&hint_reg) ||
-      current->RegisterFromBundle(&hint_reg);
+      current->RegisterFromBundle(&hint_reg) ||
+      current->RegisterFromInitialRange(&hint_reg);
   int reg =
       PickRegisterThatIsAvailableLongest(current, hint_reg, use_pos, block_pos);
 
