@@ -89,6 +89,7 @@
   'CpuProfilerTest.NoProfilingProtectorCPUProfiler': [PASS, SLOW],
   'EmbedderRootsHandlerTest.YoungGC_ParallelResetRootSharedWrappableAcrossWorlds': [PASS, ['asan or verify_heap', SLOW]],
   'HeapProfilerTest.ManyLocalsInSharedContext': [PASS, SLOW],
+  'ModuleTest.ReadyForSyncExecutionDeepGraphLinkedBottomUp': [PASS, SLOW],
   'Mutex.SharedMutexThreadsFuzz': [PASS, SLOW],
   'ParsingTest.ObjectRestNegativeTestSlow': [PASS, ['mode == debug', SKIP]],
   'SignalAndMutexTest.SignalsPlusSharedMutexes': [PASS, SLOW],
@@ -1126,6 +1127,9 @@
 
   # https://issues.chromium.org/issues/407932138
   'CpuProfilerTest.NoProfilingProtectorCPUProfiler': [SKIP],
+
+  # https://issues.chromium.org/issues/599870750
+  'ModuleTest.ReadyForSyncExecutionDeepGraphLinkedBottomUp': [SKIP],
 }],  # 'full_debug'
 
 ##############################################################################
