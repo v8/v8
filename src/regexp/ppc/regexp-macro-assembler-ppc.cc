@@ -118,6 +118,10 @@ RegExpMacroAssemblerPPC::RegExpMacroAssemblerPPC(Isolate* isolate, Zone* zone,
       internal_failure_label_() {
   DCHECK_EQ(0, registers_to_save % 2);
 
+  // Exclude callee-saved registers used by RegExp.
+  // TODO(johnyan): Revisit once PPC temp register cleanup removes callee-saved
+  // registers from DefaultTmpList().
+  masm_->GetScratchRegisterList()->clear(kRegExpCalleeSaved);
 
   __ b(&entry_label_);  // We'll write the entry code later.
   // If the code gets too big or corrupted, an internal exception will be
