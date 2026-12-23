@@ -93,8 +93,6 @@ InstructionSequence* InstructionSequenceTest::sequence() {
   if (sequence_ == nullptr) {
     sequence_ = zone()->New<InstructionSequence>(isolate(), zone(),
                                                  &instruction_blocks_);
-    InstructionSequence::SetRegisterConfigurationForTesting(
-        InstructionSequenceTest::config());
   }
   return sequence_;
 }

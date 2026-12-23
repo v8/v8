@@ -18,8 +18,6 @@ namespace internal {
 namespace compiler {
 namespace gap_resolver_unittest {
 
-const auto GetRegConfig = RegisterConfiguration::Default;
-
 // Fragments the given FP operand into an equivalent set of FP operands to
 // simplify ParallelMove equivalence testing.
 void GetCanonicalOperands(const InstructionOperand& op,
@@ -28,9 +26,9 @@ void GetCanonicalOperands(const InstructionOperand& op,
   CHECK(op.IsFPLocationOperand());
   const LocationOperand& loc = LocationOperand::cast(op);
   MachineRepresentation rep = loc.representation();
-  int base = -1;
-  int aliases = GetRegConfig()->GetAliases(
-      rep, 0, MachineRepresentation::kFloat32, &base);
+  int aliases = static_cast<int>(
+      RegisterConfiguration::GetAliases(rep, 0, MachineRepresentation::kFloat32)
+          .size());
   CHECK_LT(0, aliases);
   CHECK_GE(4, aliases);
   int index = -1;

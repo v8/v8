@@ -219,10 +219,10 @@ TEST_F(InstructionTest, OperandInterference) {
       }
     }
   } else {
-    // Complex FP aliasing: sub-registers intefere with containing registers.
-    // Test sub-register indices which may not exist on the platform. This is
-    // necessary since the GapResolver may split large moves into smaller ones.
-    for (int i = 0; i < RegisterConfiguration::kMaxFPRegisters; ++i) {
+    // Complex FP aliasing: sub-registers interfere with containing registers.
+    // Only d0..d15 alias s0..s31; d16..d31 have no kFloat32 aliases.
+    const int kNumAliasedDoubles = RegisterConfiguration::kMaxFPRegisters / 2;
+    for (int i = 0; i < kNumAliasedDoubles; ++i) {
       EXPECT_TRUE(
           Interfere(LocationOperand::REGISTER, kFloat, i * 2, kDouble, i));
       EXPECT_TRUE(
@@ -232,15 +232,16 @@ TEST_F(InstructionTest, OperandInterference) {
       EXPECT_TRUE(
           Interfere(LocationOperand::REGISTER, kDouble, i, kFloat, i * 2 + 1));
 
-      for (int j = i + 1; j < RegisterConfiguration::kMaxFPRegisters; ++j) {
+      for (int j = 0; j < RegisterConfiguration::kMaxFPRegisters; ++j) {
+        if (j == i) continue;
         EXPECT_FALSE(
             Interfere(LocationOperand::REGISTER, kFloat, i * 2, kDouble, j));
         EXPECT_FALSE(Interfere(LocationOperand::REGISTER, kFloat, i * 2 + 1,
                                kDouble, j));
         EXPECT_FALSE(
-            Interfere(LocationOperand::REGISTER, kDouble, i, kFloat, j * 2));
-        EXPECT_FALSE(Interfere(LocationOperand::REGISTER, kDouble, i, kFloat,
-                               j * 2 + 1));
+            Interfere(LocationOperand::REGISTER, kDouble, j, kFloat, i * 2));
+        EXPECT_FALSE(Interfere(LocationOperand::REGISTER, kDouble, j, kFloat,
+                               i * 2 + 1));
       }
     }
   }

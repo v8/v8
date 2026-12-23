@@ -1304,109 +1304,52 @@ SpillRange* RegisterAllocationData::AssignSpillRangeToLiveRange(
 
 void RegisterAllocationData::MarkFixedUse(MachineRepresentation rep,
                                           int index) {
-  switch (rep) {
-    case MachineRepresentation::kFloat16:
-    case MachineRepresentation::kFloat32:
-    case MachineRepresentation::kSimd128:
-    case MachineRepresentation::kSimd256:
-      if (kFPAliasing == AliasingKind::kOverlap) {
-        fixed_fp_register_use_->Add(index);
-      } else if (kFPAliasing == AliasingKind::kIndependent) {
-        if (rep == MachineRepresentation::kFloat16 ||
-            rep == MachineRepresentation::kFloat32) {
-          fixed_fp_register_use_->Add(index);
-        } else {
-          fixed_simd128_register_use_->Add(index);
-        }
-      } else {
-        int alias_base_index = -1;
-        int aliases = config()->GetAliases(
-            rep, index, MachineRepresentation::kFloat64, &alias_base_index);
-        DCHECK(aliases > 0 || (aliases == 0 && alias_base_index == -1));
-        while (aliases--) {
-          int aliased_reg = alias_base_index + aliases;
-          fixed_fp_register_use_->Add(aliased_reg);
-        }
-      }
-      break;
-    case MachineRepresentation::kFloat64:
-      fixed_fp_register_use_->Add(index);
-      break;
-    default:
-      DCHECK(!IsFloatingPoint(rep));
-      fixed_register_use_->Add(index);
-      break;
+  if (!IsFloatingPoint(rep)) {
+    fixed_register_use_->Add(index);
+    return;
+  }
+  if (kFPAliasing == AliasingKind::kIndependent &&
+      (rep == MachineRepresentation::kSimd128 ||
+       rep == MachineRepresentation::kSimd256)) {
+    fixed_simd128_register_use_->Add(index);
+    return;
+  }
+  for (int aliased_reg : RegisterConfiguration::GetAliases(
+           rep, index, MachineRepresentation::kFloat64)) {
+    fixed_fp_register_use_->Add(aliased_reg);
   }
 }
 
 bool RegisterAllocationData::HasFixedUse(MachineRepresentation rep, int index) {
-  switch (rep) {
-    case MachineRepresentation::kFloat16:
-    case MachineRepresentation::kFloat32:
-    case MachineRepresentation::kSimd128:
-    case MachineRepresentation::kSimd256: {
-      if (kFPAliasing == AliasingKind::kOverlap) {
-        return fixed_fp_register_use_->Contains(index);
-      } else if (kFPAliasing == AliasingKind::kIndependent) {
-        if (rep == MachineRepresentation::kFloat16 ||
-            rep == MachineRepresentation::kFloat32) {
-          return fixed_fp_register_use_->Contains(index);
-        } else {
-          return fixed_simd128_register_use_->Contains(index);
-        }
-      } else {
-        int alias_base_index = -1;
-        int aliases = config()->GetAliases(
-            rep, index, MachineRepresentation::kFloat64, &alias_base_index);
-        DCHECK(aliases > 0 || (aliases == 0 && alias_base_index == -1));
-        bool result = false;
-        while (aliases-- && !result) {
-          int aliased_reg = alias_base_index + aliases;
-          result |= fixed_fp_register_use_->Contains(aliased_reg);
-        }
-        return result;
-      }
-    }
-    case MachineRepresentation::kFloat64:
-      return fixed_fp_register_use_->Contains(index);
-    default:
-      DCHECK(!IsFloatingPoint(rep));
-      return fixed_register_use_->Contains(index);
+  if (!IsFloatingPoint(rep)) {
+    return fixed_register_use_->Contains(index);
   }
+  if (kFPAliasing == AliasingKind::kIndependent &&
+      (rep == MachineRepresentation::kSimd128 ||
+       rep == MachineRepresentation::kSimd256)) {
+    return fixed_simd128_register_use_->Contains(index);
+  }
+  for (int aliased_reg : RegisterConfiguration::GetAliases(
+           rep, index, MachineRepresentation::kFloat64)) {
+    if (fixed_fp_register_use_->Contains(aliased_reg)) return true;
+  }
+  return false;
 }
 
 void RegisterAllocationData::MarkAllocated(MachineRepresentation rep,
                                            int index) {
-  switch (rep) {
-    case MachineRepresentation::kFloat16:
-    case MachineRepresentation::kFloat32:
-    case MachineRepresentation::kSimd128:
-    case MachineRepresentation::kSimd256:
-      if (kFPAliasing == AliasingKind::kOverlap) {
-        assigned_double_registers_->Add(index);
-      } else if (kFPAliasing == AliasingKind::kIndependent) {
-        if (rep == MachineRepresentation::kFloat16 ||
-            rep == MachineRepresentation::kFloat32) {
-          assigned_double_registers_->Add(index);
-        }
-      } else {
-        int alias_base_index = -1;
-        int aliases = config()->GetAliases(
-            rep, index, MachineRepresentation::kFloat64, &alias_base_index);
-        DCHECK(aliases > 0 || (aliases == 0 && alias_base_index == -1));
-        while (aliases--) {
-          int aliased_reg = alias_base_index + aliases;
-          assigned_double_registers_->Add(aliased_reg);
-        }
-      }
-      break;
-    case MachineRepresentation::kFloat64:
-      assigned_double_registers_->Add(index);
-      break;
-    default:
-      DCHECK(!IsFloatingPoint(rep));
-      assigned_registers_->Add(index);
-      break;
+  if (!IsFloatingPoint(rep)) {
+    assigned_registers_->Add(index);
+    return;
+  }
+  if (kFPAliasing == AliasingKind::kIndependent &&
+      (rep == MachineRepresentation::kSimd128 ||
+       rep == MachineRepresentation::kSimd256)) {
+    return;
+  }
+  for (int aliased_reg : RegisterConfiguration::GetAliases(
+           rep, index, MachineRepresentation::kFloat64)) {
+    assigned_double_registers_->Add(aliased_reg);
   }
 }
 
@@ -3253,17 +3196,19 @@ RpoNumber LinearScanAllocator::ChooseOneOfTwoPredecessorStates(
                                   : current_block->predecessors()[1];
 }
 
-bool LinearScanAllocator::CheckConflict(
-    MachineRepresentation rep, int reg,
-    const RangeRegisterSmallMap& to_be_live) {
+namespace {
+bool CheckConflict(MachineRepresentation rep, int reg,
+                   const RangeRegisterSmallMap& to_be_live) {
   for (auto [range, expected_reg] : to_be_live) {
-    if (data()->config()->AreAliases(range->representation(), expected_reg, rep,
-                                     reg)) {
+    if (expected_reg == kUnassignedRegister) continue;
+    if (RegisterConfiguration::AreAliases(range->representation(), expected_reg,
+                                          rep, reg)) {
       return true;
     }
   }
   return false;
 }
+}  // namespace
 
 void LinearScanAllocator::ComputeStateFromManyPredecessors(
     InstructionBlock* current_block, RangeRegisterSmallMap& to_be_live) {
@@ -3411,16 +3356,10 @@ void LinearScanAllocator::UpdateDeferredFixedRanges(InstructionBlock* block) {
                                            LiveRange* other) -> bool {
         if (other->TopLevel()->IsFixed()) return false;
         int reg = range->assigned_register();
-        if (!check_fp_aliasing()) {
-          if (other->assigned_register() != reg) {
-            return false;
-          }
-        } else {
-          if (!data()->config()->AreAliases(range->representation(), reg,
-                                            other->representation(),
-                                            other->assigned_register())) {
-            return false;
-          }
+        if (!RegisterConfiguration::AreAliases(range->representation(), reg,
+                                               other->representation(),
+                                               other->assigned_register())) {
+          return false;
         }
         // The inactive range might conflict, so check whether we need to
         // split and spill. We can look for the first intersection, as there
@@ -4043,25 +3982,13 @@ void LinearScanAllocator::FindFreeRegistersForRange(
 
   for (LiveRange* cur_active : active_live_ranges()) {
     int cur_reg = cur_active->assigned_register();
-    if (!check_fp_aliasing()) {
-      positions[cur_reg] = LifetimePosition::GapFromInstructionIndex(0);
+    for (int aliased_reg : RegisterConfiguration::GetAliases(
+             cur_active->representation(), cur_reg, rep)) {
+      positions[aliased_reg] = LifetimePosition::GapFromInstructionIndex(0);
       TRACE("Register %s is free until pos %d (1) due to %d\n",
-            RegisterName(cur_reg, cur_active->representation()),
+            RegisterName(aliased_reg, rep),
             LifetimePosition::GapFromInstructionIndex(0).value(),
             cur_active->TopLevel()->vreg());
-    } else {
-      int alias_base_index = -1;
-      int aliases = data()->config()->GetAliases(
-          cur_active->representation(), cur_reg, rep, &alias_base_index);
-      DCHECK(aliases > 0 || (aliases == 0 && alias_base_index == -1));
-      while (aliases--) {
-        int aliased_reg = alias_base_index + aliases;
-        positions[aliased_reg] = LifetimePosition::GapFromInstructionIndex(0);
-        TRACE("Register %s is free until pos %d (1) due to %d\n",
-              RegisterName(aliased_reg, rep),
-              LifetimePosition::GapFromInstructionIndex(0).value(),
-              cur_active->TopLevel()->vreg());
-      }
     }
   }
 
@@ -4081,23 +4008,12 @@ void LinearScanAllocator::FindFreeRegistersForRange(
       LifetimePosition next_intersection =
           cur_inactive->FirstIntersection(range);
       if (!next_intersection.IsValid()) continue;
-      if (!check_fp_aliasing()) {
-        positions[cur_reg] = std::min(positions[cur_reg], next_intersection);
+      for (int aliased_reg : RegisterConfiguration::GetAliases(
+               cur_inactive->representation(), cur_reg, rep)) {
+        positions[aliased_reg] =
+            std::min(positions[aliased_reg], next_intersection);
         TRACE("Register %s is free until pos %d (2)\n",
-              RegisterName(cur_reg, cur_inactive->representation()),
-              positions[cur_reg].value());
-      } else {
-        int alias_base_index = -1;
-        int aliases = data()->config()->GetAliases(
-            cur_inactive->representation(), cur_reg, rep, &alias_base_index);
-        DCHECK(aliases > 0 || (aliases == 0 && alias_base_index == -1));
-        while (aliases--) {
-          int aliased_reg = alias_base_index + aliases;
-          positions[aliased_reg] =
-              std::min(positions[aliased_reg], next_intersection);
-          TRACE("Register %s is free until pos %d (2)\n",
-                RegisterName(aliased_reg, rep), positions[aliased_reg].value());
-        }
+              RegisterName(aliased_reg, rep), positions[aliased_reg].value());
       }
     }
   }
@@ -4292,34 +4208,22 @@ void LinearScanAllocator::AllocateBlockedReg(LiveRange* current) {
 
   for (LiveRange* range : active_live_ranges()) {
     int cur_reg = range->assigned_register();
-    bool is_fixed_or_cant_spill =
-        range->TopLevel()->IsFixed() || !range->CanBeSpilled(current->Start());
-    if (!check_fp_aliasing()) {
-      if (is_fixed_or_cant_spill) {
-        block_pos[cur_reg] = use_pos[cur_reg] =
+    auto aliases = RegisterConfiguration::GetAliases(range->representation(),
+                                                     cur_reg, rep);
+    if (aliases.empty()) continue;
+    if (range->TopLevel()->IsFixed() ||
+        !range->CanBeSpilled(current->Start())) {
+      for (int aliased_reg : aliases) {
+        block_pos[aliased_reg] = use_pos[aliased_reg] =
             LifetimePosition::GapFromInstructionIndex(0);
-      } else {
-        DCHECK_NE(LifetimePosition::GapFromInstructionIndex(0),
-                  block_pos[cur_reg]);
-        use_pos[cur_reg] =
-            range->NextLifetimePositionRegisterIsBeneficial(current->Start());
       }
     } else {
-      int alias_base_index = -1;
-      int aliases = data()->config()->GetAliases(
-          range->representation(), cur_reg, rep, &alias_base_index);
-      DCHECK(aliases > 0 || (aliases == 0 && alias_base_index == -1));
-      while (aliases--) {
-        int aliased_reg = alias_base_index + aliases;
-        if (is_fixed_or_cant_spill) {
-          block_pos[aliased_reg] = use_pos[aliased_reg] =
-              LifetimePosition::GapFromInstructionIndex(0);
-        } else {
-          use_pos[aliased_reg] =
-              std::min(use_pos[aliased_reg],
-                       range->NextLifetimePositionRegisterIsBeneficial(
-                           current->Start()));
-        }
+      LifetimePosition beneficial_pos =
+          range->NextLifetimePositionRegisterIsBeneficial(current->Start());
+      for (int aliased_reg : aliases) {
+        DCHECK_IMPLIES(!check_fp_aliasing(),
+                       use_pos[aliased_reg] == LifetimePosition::MaxPosition());
+        use_pos[aliased_reg] = std::min(use_pos[aliased_reg], beneficial_pos);
       }
     }
   }
@@ -4345,29 +4249,16 @@ void LinearScanAllocator::AllocateBlockedReg(LiveRange* current) {
       LifetimePosition next_intersection = range->FirstIntersection(current);
       if (!next_intersection.IsValid()) continue;
 
-      if (!check_fp_aliasing()) {
+      for (int aliased_reg : RegisterConfiguration::GetAliases(
+               range->representation(), cur_reg, rep)) {
         if (is_fixed) {
-          block_pos[cur_reg] = std::min(block_pos[cur_reg], next_intersection);
-          use_pos[cur_reg] = std::min(block_pos[cur_reg], use_pos[cur_reg]);
+          block_pos[aliased_reg] =
+              std::min(block_pos[aliased_reg], next_intersection);
+          use_pos[aliased_reg] =
+              std::min(block_pos[aliased_reg], use_pos[aliased_reg]);
         } else {
-          use_pos[cur_reg] = std::min(use_pos[cur_reg], next_intersection);
-        }
-      } else {
-        int alias_base_index = -1;
-        int aliases = data()->config()->GetAliases(
-            range->representation(), cur_reg, rep, &alias_base_index);
-        DCHECK(aliases > 0 || (aliases == 0 && alias_base_index == -1));
-        while (aliases--) {
-          int aliased_reg = alias_base_index + aliases;
-          if (is_fixed) {
-            block_pos[aliased_reg] =
-                std::min(block_pos[aliased_reg], next_intersection);
-            use_pos[aliased_reg] =
-                std::min(block_pos[aliased_reg], use_pos[aliased_reg]);
-          } else {
-            use_pos[aliased_reg] =
-                std::min(use_pos[aliased_reg], next_intersection);
-          }
+          use_pos[aliased_reg] =
+              std::min(use_pos[aliased_reg], next_intersection);
         }
       }
     }
@@ -4474,18 +4365,11 @@ void LinearScanAllocator::SplitAndSpillIntersecting(LiveRange* current) {
   for (auto it = active_live_ranges().begin();
        it != active_live_ranges().end();) {
     LiveRange* range = *it;
-    if (!check_fp_aliasing()) {
-      if (range->assigned_register() != reg) {
-        ++it;
-        continue;
-      }
-    } else {
-      if (!data()->config()->AreAliases(current->representation(), reg,
-                                        range->representation(),
-                                        range->assigned_register())) {
-        ++it;
-        continue;
-      }
+    if (!RegisterConfiguration::AreAliases(current->representation(), reg,
+                                           range->representation(),
+                                           range->assigned_register())) {
+      ++it;
+      continue;
     }
 
     UsePosition* next_pos = range->NextRegisterPosition(current->Start());
@@ -4520,9 +4404,9 @@ void LinearScanAllocator::SplitAndSpillIntersecting(LiveRange* current) {
          it != inactive_live_ranges(cur_reg).end();) {
       if (current->End() <= it->next_start) break;
       LiveRange* range = it->range;
-      if (check_fp_aliasing() &&
-          !data()->config()->AreAliases(current->representation(), reg,
-                                        range->representation(), cur_reg)) {
+      if (!RegisterConfiguration::AreAliases(current->representation(), reg,
+                                             range->representation(),
+                                             cur_reg)) {
         ++it;
         continue;
       }

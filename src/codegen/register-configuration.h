@@ -5,8 +5,11 @@
 #ifndef V8_CODEGEN_REGISTER_CONFIGURATION_H_
 #define V8_CODEGEN_REGISTER_CONFIGURATION_H_
 
+#include <ranges>
+
 #include "src/base/macros.h"
 #include "src/codegen/machine-type.h"
+#include "src/codegen/register-arch.h"
 #include "src/codegen/reglist.h"
 #include "src/common/globals.h"
 #include "src/utils/utils.h"
@@ -65,7 +68,6 @@ class V8_EXPORT_PRIVATE RegisterConfiguration {
     return num_allocatable_simd256_registers_;
   }
 
-  AliasingKind fp_aliasing_kind() const { return fp_aliasing_kind_; }
   int32_t allocatable_general_codes_mask() const {
     return allocatable_general_codes_mask_;
   }
@@ -130,17 +132,62 @@ class V8_EXPORT_PRIVATE RegisterConfiguration {
     return allocatable_simd256_codes_;
   }
 
-  // Aliasing calculations for floating point registers, when fp_aliasing_kind()
-  // is COMBINE. Currently only implemented for kFloat32, kFloat64, or kSimd128
-  // reps. Returns the number of aliases, and if > 0, alias_base_index is set to
-  // the index of the first alias.
-  int GetAliases(MachineRepresentation rep, int index,
-                 MachineRepresentation other_rep, int* alias_base_index) const;
-  // Returns a value indicating whether two registers alias each other, when
-  // fp_aliasing_kind() is COMBINE. Currently implemented for kFloat32,
-  // kFloat64, or kSimd128 reps.
-  bool AreAliases(MachineRepresentation rep, int index,
-                  MachineRepresentation other_rep, int other_index) const;
+  // Returns the codes of all `target_rep` registers that alias register `index`
+  // of `src_rep` within the same register bank. On most architectures this just
+  // returns `{index}`; this helper hides ARM32's kCombine aliasing (where
+  // multiple registers can alias, or none for d16-d31 vs kFloat32) behind a
+  // shared interface. `kAliasing` is a template parameter so unit tests can
+  // cover all aliasing kinds on any host.
+  template <AliasingKind kAliasing = kFPAliasing>
+  static std::ranges::iota_view<int, int> GetAliases(
+      MachineRepresentation src_rep, int index,
+      MachineRepresentation target_rep) {
+    DCHECK_GE(index, 0);
+    DCHECK_LT(index, kMaxRegisters);
+    DCHECK_EQ(IsFloatingPoint(src_rep), IsFloatingPoint(target_rep));
+    DCHECK_IMPLIES(kAliasing == AliasingKind::kIndependent,
+                   (src_rep == MachineRepresentation::kSimd128) ==
+                       (target_rep == MachineRepresentation::kSimd128));
+    if (kAliasing != AliasingKind::kCombine || !IsFloatingPoint(target_rep)) {
+      return std::views::iota(index, index + 1);
+    }
+    DCHECK_GE(src_rep, MachineRepresentation::kFloat32);
+    DCHECK_LE(src_rep, MachineRepresentation::kSimd128);
+    DCHECK_GE(target_rep, MachineRepresentation::kFloat32);
+    DCHECK_LE(target_rep, MachineRepresentation::kSimd128);
+    if (src_rep == target_rep) {
+      return std::views::iota(index, index + 1);
+    }
+    static_assert(static_cast<int>(MachineRepresentation::kSimd128) ==
+                  static_cast<int>(MachineRepresentation::kFloat64) + 1);
+    static_assert(static_cast<int>(MachineRepresentation::kFloat64) ==
+                  static_cast<int>(MachineRepresentation::kFloat32) + 1);
+    int src_int = static_cast<int>(src_rep);
+    int target_int = static_cast<int>(target_rep);
+    if (src_int > target_int) {
+      int shift = src_int - target_int;
+      int base = index << shift;
+      if (base >= kMaxFPRegisters) return {};
+      return std::views::iota(base, base + (1 << shift));
+    }
+    int base = index >> (target_int - src_int);
+    return std::views::iota(base, base + 1);
+  }
+
+  // Returns whether register `index` of `rep` and register `other_index` of
+  // `other_rep` alias within the same register bank. `kAliasing` is a template
+  // parameter so unit tests can cover all aliasing kinds on any host.
+  template <AliasingKind kAliasing = kFPAliasing>
+  static bool AreAliases(MachineRepresentation rep, int index,
+                         MachineRepresentation other_rep, int other_index) {
+    DCHECK_GE(other_index, 0);
+    DCHECK_LT(other_index, kMaxRegisters);
+    auto aliases = GetAliases<kAliasing>(rep, index, other_rep);
+    if (aliases.empty()) return false;
+    int base = *aliases.begin();
+    return base <= other_index &&
+           other_index < base + static_cast<int>(aliases.size());
+  }
 
   virtual ~RegisterConfiguration() = default;
 
@@ -165,7 +212,6 @@ class V8_EXPORT_PRIVATE RegisterConfiguration {
   const int* allocatable_double_codes_;
   int allocatable_simd128_codes_[kMaxFPRegisters];
   int allocatable_simd256_codes_[kMaxFPRegisters];
-  AliasingKind fp_aliasing_kind_;
 };
 
 }  // namespace internal

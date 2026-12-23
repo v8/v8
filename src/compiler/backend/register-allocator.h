@@ -1529,8 +1529,6 @@ class LinearScanAllocator final : public RegisterAllocator {
                                    RpoNumber predecessor);
   RpoNumber ChooseOneOfTwoPredecessorStates(InstructionBlock* current_block,
                                             LifetimePosition boundary);
-  bool CheckConflict(MachineRepresentation rep, int reg,
-                     const RangeRegisterSmallMap& to_be_live);
   void ComputeStateFromManyPredecessors(InstructionBlock* current_block,
                                         RangeRegisterSmallMap& to_be_live);
 

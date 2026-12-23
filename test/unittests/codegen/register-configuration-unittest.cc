@@ -3,6 +3,9 @@
 // found in the LICENSE file.
 
 #include "src/codegen/register-configuration.h"
+
+#include <vector>
+
 #include "testing/gtest-support.h"
 
 namespace v8 {
@@ -11,6 +14,13 @@ namespace internal {
 const MachineRepresentation kFloat32 = MachineRepresentation::kFloat32;
 const MachineRepresentation kFloat64 = MachineRepresentation::kFloat64;
 const MachineRepresentation kSimd128 = MachineRepresentation::kSimd128;
+
+template <AliasingKind kAliasing>
+std::vector<int> GetAliasesVec(MachineRepresentation rep, int index,
+                               MachineRepresentation other_rep) {
+  auto r = RegisterConfiguration::GetAliases<kAliasing>(rep, index, other_rep);
+  return std::vector<int>(r.begin(), r.end());
+}
 
 class RegisterConfigurationUnitTest : public ::testing::Test {
  public:
@@ -86,81 +96,113 @@ TEST_F(RegisterConfigurationUnitTest, CombineAliasing) {
   // Test that even-odd pairs of double regs combine to form a SIMD reg.
   EXPECT_EQ(test.GetAllocatableSimd128Code(0), double_codes[0] / 2);
 
+  auto AreAliases = RegisterConfiguration::AreAliases<AliasingKind::kCombine>;
+  auto GetAliases = GetAliasesVec<AliasingKind::kCombine>;
+
   // Registers alias themselves.
-  EXPECT_TRUE(test.AreAliases(kFloat32, 0, kFloat32, 0));
-  EXPECT_TRUE(test.AreAliases(kFloat64, 0, kFloat64, 0));
-  EXPECT_TRUE(test.AreAliases(kSimd128, 0, kSimd128, 0));
+  EXPECT_TRUE(AreAliases(kFloat32, 0, kFloat32, 0));
+  EXPECT_TRUE(AreAliases(kFloat64, 0, kFloat64, 0));
+  EXPECT_TRUE(AreAliases(kSimd128, 0, kSimd128, 0));
   // Registers don't alias other registers of the same size.
-  EXPECT_FALSE(test.AreAliases(kFloat32, 1, kFloat32, 0));
-  EXPECT_FALSE(test.AreAliases(kFloat64, 1, kFloat64, 0));
-  EXPECT_FALSE(test.AreAliases(kSimd128, 1, kSimd128, 0));
+  EXPECT_FALSE(AreAliases(kFloat32, 1, kFloat32, 0));
+  EXPECT_FALSE(AreAliases(kFloat64, 1, kFloat64, 0));
+  EXPECT_FALSE(AreAliases(kSimd128, 1, kSimd128, 0));
   // Float registers combine in pairs to alias a double with index / 2, and
   // in 4's to alias a simd128 with index / 4.
-  EXPECT_TRUE(test.AreAliases(kFloat32, 0, kFloat64, 0));
-  EXPECT_TRUE(test.AreAliases(kFloat32, 1, kFloat64, 0));
-  EXPECT_TRUE(test.AreAliases(kFloat32, 0, kSimd128, 0));
-  EXPECT_TRUE(test.AreAliases(kFloat32, 1, kSimd128, 0));
-  EXPECT_TRUE(test.AreAliases(kFloat32, 2, kSimd128, 0));
-  EXPECT_TRUE(test.AreAliases(kFloat32, 3, kSimd128, 0));
-  EXPECT_TRUE(test.AreAliases(kFloat64, 0, kFloat32, 0));
-  EXPECT_TRUE(test.AreAliases(kFloat64, 0, kFloat32, 1));
-  EXPECT_TRUE(test.AreAliases(kSimd128, 0, kFloat32, 0));
-  EXPECT_TRUE(test.AreAliases(kSimd128, 0, kFloat32, 1));
-  EXPECT_TRUE(test.AreAliases(kSimd128, 0, kFloat32, 2));
-  EXPECT_TRUE(test.AreAliases(kSimd128, 0, kFloat32, 3));
+  EXPECT_TRUE(AreAliases(kFloat32, 0, kFloat64, 0));
+  EXPECT_TRUE(AreAliases(kFloat32, 1, kFloat64, 0));
+  EXPECT_TRUE(AreAliases(kFloat32, 0, kSimd128, 0));
+  EXPECT_TRUE(AreAliases(kFloat32, 1, kSimd128, 0));
+  EXPECT_TRUE(AreAliases(kFloat32, 2, kSimd128, 0));
+  EXPECT_TRUE(AreAliases(kFloat32, 3, kSimd128, 0));
+  EXPECT_TRUE(AreAliases(kFloat64, 0, kFloat32, 0));
+  EXPECT_TRUE(AreAliases(kFloat64, 0, kFloat32, 1));
+  EXPECT_TRUE(AreAliases(kSimd128, 0, kFloat32, 0));
+  EXPECT_TRUE(AreAliases(kSimd128, 0, kFloat32, 1));
+  EXPECT_TRUE(AreAliases(kSimd128, 0, kFloat32, 2));
+  EXPECT_TRUE(AreAliases(kSimd128, 0, kFloat32, 3));
 
-  EXPECT_FALSE(test.AreAliases(kFloat32, 0, kFloat64, 1));
-  EXPECT_FALSE(test.AreAliases(kFloat32, 1, kFloat64, 1));
-  EXPECT_FALSE(test.AreAliases(kFloat32, 0, kSimd128, 1));
-  EXPECT_FALSE(test.AreAliases(kFloat32, 1, kSimd128, 1));
-  EXPECT_FALSE(test.AreAliases(kFloat64, 0, kSimd128, 1));
-  EXPECT_FALSE(test.AreAliases(kFloat64, 1, kSimd128, 1));
+  EXPECT_FALSE(AreAliases(kFloat32, 0, kFloat64, 1));
+  EXPECT_FALSE(AreAliases(kFloat32, 1, kFloat64, 1));
+  EXPECT_FALSE(AreAliases(kFloat32, 0, kSimd128, 1));
+  EXPECT_FALSE(AreAliases(kFloat32, 1, kSimd128, 1));
+  EXPECT_FALSE(AreAliases(kFloat64, 0, kSimd128, 1));
+  EXPECT_FALSE(AreAliases(kFloat64, 1, kSimd128, 1));
+  EXPECT_FALSE(AreAliases(kFloat64, 1, kFloat32, 1));
+  EXPECT_FALSE(AreAliases(kFloat64, 1, kFloat32, 4));
+  EXPECT_FALSE(AreAliases(kSimd128, 0, kFloat32, 4));
+  EXPECT_FALSE(AreAliases(kFloat64, RegisterConfiguration::kMaxFPRegisters / 2,
+                          kFloat32, 0));
+  EXPECT_FALSE(AreAliases(kSimd128, RegisterConfiguration::kMaxFPRegisters / 4,
+                          kFloat32, 0));
 
-  EXPECT_TRUE(test.AreAliases(kFloat64, 0, kFloat32, 1));
-  EXPECT_TRUE(test.AreAliases(kFloat64, 1, kFloat32, 2));
-  EXPECT_TRUE(test.AreAliases(kFloat64, 1, kFloat32, 3));
-  EXPECT_TRUE(test.AreAliases(kFloat64, 2, kFloat32, 4));
-  EXPECT_TRUE(test.AreAliases(kFloat64, 2, kFloat32, 5));
+  EXPECT_TRUE(AreAliases(kFloat64, 0, kFloat32, 1));
+  EXPECT_TRUE(AreAliases(kFloat64, 1, kFloat32, 2));
+  EXPECT_TRUE(AreAliases(kFloat64, 1, kFloat32, 3));
+  EXPECT_TRUE(AreAliases(kFloat64, 2, kFloat32, 4));
+  EXPECT_TRUE(AreAliases(kFloat64, 2, kFloat32, 5));
 
-  EXPECT_TRUE(test.AreAliases(kSimd128, 0, kFloat64, 1));
-  EXPECT_TRUE(test.AreAliases(kSimd128, 1, kFloat64, 2));
-  EXPECT_TRUE(test.AreAliases(kSimd128, 1, kFloat64, 3));
-  EXPECT_TRUE(test.AreAliases(kSimd128, 2, kFloat64, 4));
-  EXPECT_TRUE(test.AreAliases(kSimd128, 2, kFloat64, 5));
+  EXPECT_TRUE(AreAliases(kSimd128, 0, kFloat64, 1));
+  EXPECT_TRUE(AreAliases(kSimd128, 1, kFloat64, 2));
+  EXPECT_TRUE(AreAliases(kSimd128, 1, kFloat64, 3));
+  EXPECT_TRUE(AreAliases(kSimd128, 2, kFloat64, 4));
+  EXPECT_TRUE(AreAliases(kSimd128, 2, kFloat64, 5));
 
-  int alias_base_index = -1;
-  EXPECT_EQ(test.GetAliases(kFloat32, 0, kFloat32, &alias_base_index), 1);
-  EXPECT_EQ(alias_base_index, 0);
-  EXPECT_EQ(test.GetAliases(kFloat64, 1, kFloat64, &alias_base_index), 1);
-  EXPECT_EQ(alias_base_index, 1);
-  EXPECT_EQ(test.GetAliases(kFloat32, 0, kFloat64, &alias_base_index), 1);
-  EXPECT_EQ(alias_base_index, 0);
-  EXPECT_EQ(test.GetAliases(kFloat32, 1, kFloat64, &alias_base_index), 1);
-  EXPECT_EQ(test.GetAliases(kFloat32, 2, kFloat64, &alias_base_index), 1);
-  EXPECT_EQ(alias_base_index, 1);
-  EXPECT_EQ(test.GetAliases(kFloat32, 3, kFloat64, &alias_base_index), 1);
-  EXPECT_EQ(alias_base_index, 1);
-  EXPECT_EQ(test.GetAliases(kFloat64, 0, kFloat32, &alias_base_index), 2);
-  EXPECT_EQ(alias_base_index, 0);
-  EXPECT_EQ(test.GetAliases(kFloat64, 1, kFloat32, &alias_base_index), 2);
-  EXPECT_EQ(alias_base_index, 2);
+  EXPECT_EQ(GetAliases(kFloat32, 0, kFloat32), (std::vector<int>{0}));
+  EXPECT_EQ(GetAliases(kFloat64, 1, kFloat64), (std::vector<int>{1}));
+  EXPECT_EQ(GetAliases(kFloat32, 0, kFloat64), (std::vector<int>{0}));
+  EXPECT_EQ(GetAliases(kFloat32, 1, kFloat64), (std::vector<int>{0}));
+  EXPECT_EQ(GetAliases(kFloat32, 2, kFloat64), (std::vector<int>{1}));
+  EXPECT_EQ(GetAliases(kFloat32, 3, kFloat64), (std::vector<int>{1}));
+  EXPECT_EQ(GetAliases(kFloat64, 0, kFloat32), (std::vector<int>{0, 1}));
+  EXPECT_EQ(GetAliases(kFloat64, 1, kFloat32), (std::vector<int>{2, 3}));
 
   // Non-allocatable codes still alias.
-  EXPECT_EQ(test.GetAliases(kFloat64, 2, kFloat32, &alias_base_index), 2);
-  EXPECT_EQ(alias_base_index, 4);
+  EXPECT_EQ(GetAliases(kFloat64, 2, kFloat32), (std::vector<int>{4, 5}));
+  EXPECT_EQ(GetAliases(kSimd128, 0, kFloat32), (std::vector<int>{0, 1, 2, 3}));
+  EXPECT_EQ(GetAliases(kSimd128, 1, kFloat64), (std::vector<int>{2, 3}));
+  // Highest valid indices below the empty cutoffs.
+  EXPECT_EQ(GetAliases(kFloat64, RegisterConfiguration::kMaxFPRegisters / 2 - 1,
+                       kFloat32),
+            (std::vector<int>{RegisterConfiguration::kMaxFPRegisters - 2,
+                              RegisterConfiguration::kMaxFPRegisters - 1}));
+  EXPECT_EQ(GetAliases(kSimd128, RegisterConfiguration::kMaxFPRegisters / 4 - 1,
+                       kFloat32),
+            (std::vector<int>{RegisterConfiguration::kMaxFPRegisters - 4,
+                              RegisterConfiguration::kMaxFPRegisters - 3,
+                              RegisterConfiguration::kMaxFPRegisters - 2,
+                              RegisterConfiguration::kMaxFPRegisters - 1}));
   // High numbered double and simd regs don't alias nonexistent float registers.
-  EXPECT_EQ(
-      test.GetAliases(kFloat64, RegisterConfiguration::kMaxFPRegisters / 2,
-                      kFloat32, &alias_base_index),
-      0);
-  EXPECT_EQ(
-      test.GetAliases(kFloat64, RegisterConfiguration::kMaxFPRegisters / 2 + 1,
-                      kFloat32, &alias_base_index),
-      0);
-  EXPECT_EQ(
-      test.GetAliases(kFloat64, RegisterConfiguration::kMaxFPRegisters - 1,
-                      kFloat32, &alias_base_index),
-      0);
+  EXPECT_TRUE(
+      GetAliases(kFloat64, RegisterConfiguration::kMaxFPRegisters / 2, kFloat32)
+          .empty());
+  EXPECT_TRUE(GetAliases(kFloat64,
+                         RegisterConfiguration::kMaxFPRegisters / 2 + 1,
+                         kFloat32)
+                  .empty());
+  EXPECT_TRUE(
+      GetAliases(kFloat64, RegisterConfiguration::kMaxFPRegisters - 1, kFloat32)
+          .empty());
+  EXPECT_TRUE(
+      GetAliases(kSimd128, RegisterConfiguration::kMaxFPRegisters / 4, kFloat32)
+          .empty());
+
+  // GP representations only alias themselves.
+  EXPECT_EQ(GetAliases(MachineRepresentation::kWord32, 3,
+                       MachineRepresentation::kTagged),
+            (std::vector<int>{3}));
+  EXPECT_FALSE(AreAliases(MachineRepresentation::kWord32, 1,
+                          MachineRepresentation::kTagged, 2));
+
+  // kOverlap and kIndependent alias only by matching register index.
+  EXPECT_EQ(GetAliasesVec<AliasingKind::kOverlap>(kFloat64, 1, kFloat32),
+            (std::vector<int>{1}));
+  EXPECT_TRUE(RegisterConfiguration::AreAliases<AliasingKind::kOverlap>(
+      kFloat32, 3, kSimd128, 3));
+  EXPECT_EQ(GetAliasesVec<AliasingKind::kIndependent>(kFloat64, 2, kFloat32),
+            (std::vector<int>{2}));
+  EXPECT_FALSE(RegisterConfiguration::AreAliases<AliasingKind::kIndependent>(
+      kSimd128, 0, kSimd128, 1));
 }
 
 }  // namespace internal

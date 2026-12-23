@@ -37,8 +37,6 @@ namespace v8 {
 namespace internal {
 namespace compiler {
 
-const RegisterConfiguration* (*GetRegConfig)() = RegisterConfiguration::Default;
-
 FlagsCondition CommuteFlagsCondition(FlagsCondition condition) {
   switch (condition) {
     case kSignedLessThan:
@@ -100,8 +98,8 @@ bool InstructionOperand::InterferesWithSlow(
     MachineRepresentation other_rep = other_loc.representation();
     if (rep == other_rep) return EqualsCanonicalized(other);
     // FP register-register interference.
-    return GetRegConfig()->AreAliases(rep, loc.register_code(), other_rep,
-                                      other_loc.register_code());
+    return RegisterConfiguration::AreAliases(
+        rep, loc.register_code(), other_rep, other_loc.register_code());
   }
   if (IsAnyStackSlot() && other.IsAnyStackSlot()) {
     // Complex multi-slot operand interference:
@@ -1109,21 +1107,6 @@ void InstructionSequence::PrintBlock(int block_id) const {
   const InstructionBlock* block = InstructionBlockAt(rpo);
   CHECK(block->rpo_number() == rpo);
   StdoutStream{} << PrintableInstructionBlock{block, this} << std::endl;
-}
-
-const RegisterConfiguration*
-    InstructionSequence::registerConfigurationForTesting_ = nullptr;
-
-const RegisterConfiguration*
-InstructionSequence::RegisterConfigurationForTesting() {
-  DCHECK_NOT_NULL(registerConfigurationForTesting_);
-  return registerConfigurationForTesting_;
-}
-
-void InstructionSequence::SetRegisterConfigurationForTesting(
-    const RegisterConfiguration* regConfig) {
-  registerConfigurationForTesting_ = regConfig;
-  GetRegConfig = InstructionSequence::RegisterConfigurationForTesting;
 }
 
 namespace {

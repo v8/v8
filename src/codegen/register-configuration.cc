@@ -248,8 +248,7 @@ RegisterConfiguration::RegisterConfiguration(
       allocatable_simd128_codes_mask_(0),
       allocatable_simd256_codes_mask_(0),
       allocatable_general_codes_(allocatable_general_codes),
-      allocatable_double_codes_(allocatable_double_codes),
-      fp_aliasing_kind_(fp_aliasing_kind) {
+      allocatable_double_codes_(allocatable_double_codes) {
   DCHECK_LE(num_general_registers_,
             RegisterConfiguration::kMaxGeneralRegisters);
   DCHECK_LE(num_double_registers_, RegisterConfiguration::kMaxFPRegisters);
@@ -260,7 +259,7 @@ RegisterConfiguration::RegisterConfiguration(
     allocatable_double_codes_mask_ |= (1 << allocatable_double_codes_[i]);
   }
 
-  if (fp_aliasing_kind_ == AliasingKind::kCombine) {
+  if (fp_aliasing_kind == AliasingKind::kCombine) {
     num_float_registers_ = num_double_registers_ * 2 <= kMaxFPRegisters
                                ? num_double_registers_ * 2
                                : kMaxFPRegisters;
@@ -287,7 +286,7 @@ RegisterConfiguration::RegisterConfiguration(
       }
       last_simd128_code = next_simd128_code;
     }
-  } else if (fp_aliasing_kind_ == AliasingKind::kOverlap) {
+  } else if (fp_aliasing_kind == AliasingKind::kOverlap) {
     num_float_registers_ = num_simd128_registers_ = num_double_registers_;
     num_allocatable_float_registers_ = num_allocatable_simd128_registers_ =
         num_allocatable_double_registers_;
@@ -306,7 +305,7 @@ RegisterConfiguration::RegisterConfiguration(
     allocatable_simd256_codes_mask_ = allocatable_double_codes_mask_;
 #endif
   } else {
-    DCHECK_EQ(fp_aliasing_kind_, AliasingKind::kIndependent);
+    DCHECK_EQ(fp_aliasing_kind, AliasingKind::kIndependent);
     DCHECK_NE(independent_allocatable_simd128_codes, nullptr);
     num_float_registers_ = num_double_registers_;
     num_allocatable_float_registers_ = num_allocatable_double_registers_;
@@ -321,58 +320,6 @@ RegisterConfiguration::RegisterConfiguration(
       allocatable_simd128_codes_mask_ |= (1 << allocatable_simd128_codes_[i]);
     }
   }
-}
-
-// Assert that kFloat32, kFloat64, kSimd128 and kSimd256 are consecutive values.
-static_assert(static_cast<int>(MachineRepresentation::kSimd256) ==
-              static_cast<int>(MachineRepresentation::kSimd128) + 1);
-static_assert(static_cast<int>(MachineRepresentation::kSimd128) ==
-              static_cast<int>(MachineRepresentation::kFloat64) + 1);
-static_assert(static_cast<int>(MachineRepresentation::kFloat64) ==
-              static_cast<int>(MachineRepresentation::kFloat32) + 1);
-
-int RegisterConfiguration::GetAliases(MachineRepresentation rep, int index,
-                                      MachineRepresentation other_rep,
-                                      int* alias_base_index) const {
-  DCHECK(fp_aliasing_kind_ == AliasingKind::kCombine);
-  DCHECK(IsFloatingPoint(rep) && IsFloatingPoint(other_rep));
-  if (rep == other_rep) {
-    *alias_base_index = index;
-    return 1;
-  }
-  int rep_int = static_cast<int>(rep);
-  int other_rep_int = static_cast<int>(other_rep);
-  if (rep_int > other_rep_int) {
-    int shift = rep_int - other_rep_int;
-    int base_index = index << shift;
-    if (base_index >= kMaxFPRegisters) {
-      // Alias indices would be out of FP register range.
-      return 0;
-    }
-    *alias_base_index = base_index;
-    return 1 << shift;
-  }
-  int shift = other_rep_int - rep_int;
-  *alias_base_index = index >> shift;
-  return 1;
-}
-
-bool RegisterConfiguration::AreAliases(MachineRepresentation rep, int index,
-                                       MachineRepresentation other_rep,
-                                       int other_index) const {
-  DCHECK(fp_aliasing_kind_ == AliasingKind::kCombine);
-  DCHECK(IsFloatingPoint(rep) && IsFloatingPoint(other_rep));
-  if (rep == other_rep) {
-    return index == other_index;
-  }
-  int rep_int = static_cast<int>(rep);
-  int other_rep_int = static_cast<int>(other_rep);
-  if (rep_int > other_rep_int) {
-    int shift = rep_int - other_rep_int;
-    return index == other_index >> shift;
-  }
-  int shift = other_rep_int - rep_int;
-  return index >> shift == other_index;
 }
 
 }  // namespace internal

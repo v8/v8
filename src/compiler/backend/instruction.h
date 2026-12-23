@@ -27,9 +27,6 @@
 
 namespace v8 {
 namespace internal {
-
-class RegisterConfiguration;
-
 namespace compiler {
 
 class Schedule;
@@ -2090,10 +2087,6 @@ class V8_EXPORT_PRIVATE InstructionSequence final
   void ValidateDeferredBlockEntryPaths() const;
   void ValidateSSA() const;
 
-  static void SetRegisterConfigurationForTesting(
-      const RegisterConfiguration* regConfig);
-  static void ClearRegisterConfigurationForTesting();
-
   void RecomputeAssemblyOrderForTesting();
 
   void IncreaseRpoForTesting(size_t rpo_count) {
@@ -2195,9 +2188,6 @@ class V8_EXPORT_PRIVATE InstructionSequence final
 
   using SourcePositionMap =
       ZoneAbslFlatHashMap<const Instruction*, SourcePosition>;
-
-  static const RegisterConfiguration* RegisterConfigurationForTesting();
-  static const RegisterConfiguration* registerConfigurationForTesting_;
 
   // Puts the deferred blocks last and may rotate loops.
   void ComputeAssemblyOrder();
