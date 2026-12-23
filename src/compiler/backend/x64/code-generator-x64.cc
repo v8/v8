@@ -3008,7 +3008,7 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
       __ j(zero, &done_compare, Label::kNear);
       __ bind(&compare_swap);
       if (instr->InputAt(1)->IsFPRegister()) {
-        __ Movss(i.InputDoubleRegister(0), i.InputDoubleRegister(1));
+        __ Movaps(i.InputDoubleRegister(0), i.InputDoubleRegister(1));
       } else {
         __ Movss(i.InputDoubleRegister(0), i.InputOperand(1));
       }
@@ -3038,7 +3038,7 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
       __ j(zero, &done_compare, Label::kNear);
       __ bind(&compare_swap);
       if (instr->InputAt(1)->IsFPRegister()) {
-        __ Movss(i.InputDoubleRegister(0), i.InputDoubleRegister(1));
+        __ Movaps(i.InputDoubleRegister(0), i.InputDoubleRegister(1));
       } else {
         __ Movss(i.InputDoubleRegister(0), i.InputOperand(1));
       }
@@ -3063,7 +3063,7 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
       __ j(zero, &done_compare, Label::kNear);
       __ bind(&compare_swap);
       if (instr->InputAt(1)->IsFPRegister()) {
-        __ Movsd(i.InputDoubleRegister(0), i.InputDoubleRegister(1));
+        __ Movapd(i.InputDoubleRegister(0), i.InputDoubleRegister(1));
       } else {
         __ Movsd(i.InputDoubleRegister(0), i.InputOperand(1));
       }
@@ -3093,7 +3093,7 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
       __ j(zero, &done_compare, Label::kNear);
       __ bind(&compare_swap);
       if (instr->InputAt(1)->IsFPRegister()) {
-        __ Movsd(i.InputDoubleRegister(0), i.InputDoubleRegister(1));
+        __ Movapd(i.InputDoubleRegister(0), i.InputDoubleRegister(1));
       } else {
         __ Movsd(i.InputDoubleRegister(0), i.InputOperand(1));
       }
@@ -3552,12 +3552,12 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
             YMMRegister src = i.InputSimd256Register(0);
             CpuFeatureScope avx_scope(masm(), AVX2);
             if (dst == src) {
-              __ vpcmpeqq(kScratchSimd256Reg, kScratchSimd256Reg,
+              __ vpcmpeqd(kScratchSimd256Reg, kScratchSimd256Reg,
                           kScratchSimd256Reg);
               __ vpsrlq(kScratchSimd256Reg, kScratchSimd256Reg, uint8_t{1});
               __ vpand(dst, dst, kScratchSimd256Reg);
             } else {
-              __ vpcmpeqq(dst, dst, dst);
+              __ vpcmpeqd(dst, dst, dst);
               __ vpsrlq(dst, dst, uint8_t{1});
               __ vpand(dst, dst, src);
             }
@@ -5460,7 +5460,11 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
           case LaneSize::kL16: {
             // I16x8BitMask
             Register dst = i.OutputRegister();
-            __ Packsswb(kScratchDoubleReg, i.InputSimd128Register(0));
+            XMMRegister src = i.InputSimd128Register(0);
+            // Bytes 0..7 come from the first source and are shifted out below.
+            __ Packsswb(kScratchDoubleReg,
+                        MacroAssembler::DontCareInput(kScratchDoubleReg, src),
+                        src);
             __ Pmovmskb(dst, kScratchDoubleReg);
             __ shrq(dst, Immediate(8));
             break;
@@ -5893,7 +5897,7 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
             // I64x2Ne
             DCHECK_EQ(i.OutputSimd128Register(), i.InputSimd128Register(0));
             __ Pcmpeqq(i.OutputSimd128Register(), i.InputSimd128Register(1));
-            __ Pcmpeqq(kScratchDoubleReg, kScratchDoubleReg);
+            __ Pcmpeqd(kScratchDoubleReg, kScratchDoubleReg);
             __ Pxor(i.OutputSimd128Register(), kScratchDoubleReg);
             break;
           }
@@ -5932,7 +5936,7 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
           case LaneSize::kL64: {
             // I64x4Ne
             __ vpcmpeqq(dst, dst, i.InputSimd256Register(1));
-            __ vpcmpeqq(kScratchSimd256Reg, kScratchSimd256Reg,
+            __ vpcmpeqd(kScratchSimd256Reg, kScratchSimd256Reg,
                         kScratchSimd256Reg);
             __ vpxor(dst, dst, kScratchSimd256Reg);
             break;
@@ -6072,7 +6076,7 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
             // I64x4GeS
             __ vpcmpgtq(dst, i.InputSimd256Register(1),
                         i.InputSimd256Register(0));
-            __ vpcmpeqq(kScratchSimd256Reg, kScratchSimd256Reg,
+            __ vpcmpeqd(kScratchSimd256Reg, kScratchSimd256Reg,
                         kScratchSimd256Reg);
             __ vpxor(dst, dst, kScratchSimd256Reg);
             break;
@@ -6684,7 +6688,9 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
       XMMRegister src = i.InputSimd128Register(0);
       uint8_t shift = i.InputUint8(1);
       if (shift != 0) {
-        __ Palignr(dst, src, shift);
+        // Pmovzxbd below reads only bytes 0..3, which come solely from src.
+        DCHECK_LE(shift, 12);
+        __ Palignr(dst, MacroAssembler::DontCareInput(dst, src), src, shift);
         __ Pmovzxbd(dst, dst);
       } else {
         __ Pmovzxbd(dst, src);

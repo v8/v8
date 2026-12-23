@@ -166,6 +166,14 @@ class V8_EXPORT_PRIVATE SharedMacroAssemblerBase : public MacroAssemblerBase {
   void Pshufd(XMMRegister dst, XMMRegister src, uint8_t shuffle);
   void Pshufd(XMMRegister dst, Operand src, uint8_t shuffle);
 
+  // Picks the first source register for Op(dst, <this>, src) when callers
+  // ignore its output bits. On AVX, returns src to avoid a false dependency
+  // on dst, since the op already reads src. On SSE, returns dst because
+  // two-operand ops require the first source to equal dst. Emits no code.
+  static XMMRegister DontCareInput(XMMRegister dst, XMMRegister src) {
+    return CpuFeatures::IsSupported(AVX) ? src : dst;
+  }
+
   // Helper struct to implement functions that check for AVX support and
   // dispatch to the appropriate AVX/SSE instruction.
   template <typename Dst, typename Arg, typename... Args>
@@ -471,6 +479,28 @@ class V8_EXPORT_PRIVATE SharedMacroAssemblerBase : public MacroAssemblerBase {
 #undef AVX_OP_SSSE3
 #undef AVX_OP_SSE4_1
 #undef AVX_OP_SSE4_2
+
+  // Scalar FP overloads for register inputs. They leave the upper bits of dst
+  // unspecified to avoid a false dependency on dst. Calls with an explicit
+  // first source or an Operand still use the templates above.
+  void Cvtss2sd(XMMRegister dst, XMMRegister src) {
+    Cvtss2sd(dst, DontCareInput(dst, src), src);
+  }
+  void Cvtsd2ss(XMMRegister dst, XMMRegister src) {
+    Cvtsd2ss(dst, DontCareInput(dst, src), src);
+  }
+  void Sqrtss(XMMRegister dst, XMMRegister src) {
+    Sqrtss(dst, DontCareInput(dst, src), src);
+  }
+  void Sqrtsd(XMMRegister dst, XMMRegister src) {
+    Sqrtsd(dst, DontCareInput(dst, src), src);
+  }
+  void Roundss(XMMRegister dst, XMMRegister src, RoundingMode mode) {
+    Roundss(dst, DontCareInput(dst, src), src, mode);
+  }
+  void Roundsd(XMMRegister dst, XMMRegister src, RoundingMode mode) {
+    Roundsd(dst, DontCareInput(dst, src), src, mode);
+  }
 
   void F64x2ExtractLane(DoubleRegister dst, XMMRegister src, uint8_t lane);
   void F64x2ReplaceLane(XMMRegister dst, XMMRegister src, DoubleRegister rep,

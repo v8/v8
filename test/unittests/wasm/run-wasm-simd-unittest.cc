@@ -2591,34 +2591,42 @@ WASM_EXEC_TEST(ShuffleShufps) {
 }
 
 WASM_EXEC_TEST(I8x16ShuffleWithZeroInput) {
-  WasmRunner<int32_t> r(execution_tier);
-  static const int kElems = kSimd128Size / sizeof(uint8_t);
-  const WasmGlobal* dst = r.builder().AddGlobal(kWasmS128);
-  const WasmGlobal* src1 = r.builder().AddGlobal(kWasmS128);
-
-  // src0 is zero, it's used to zero extend src1
+  static constexpr int kElems = kSimd128Size / sizeof(uint8_t);
+  constexpr std::array<int8_t, kElems> zeros = {0};
   std::array<int8_t, kElems> src1_val;
   for (int i = 0; i < kElems; i++) {
-    LANE(src1_val, i) = i;
+    LANE(src1_val, i) = i + 1;
   }
-  r.builder().WriteGlobal(*src1, WasmValue(Simd128(src1_val)));
 
-  // Zero extend first 4 elments of src1 to 32 bit
-  constexpr std::array<int8_t, 16> shuffle = {16, 1, 2,  3,  17, 5,  6,  7,
-                                              18, 9, 10, 11, 19, 13, 14, 15};
-  constexpr std::array<int8_t, 16> expected = {0, 0, 0, 0, 1, 0, 0, 0,
-                                               2, 0, 0, 0, 3, 0, 0, 0};
-  constexpr std::array<int8_t, 16> zeros = {0};
+  for (int8_t shift : {0, 12}) {
+    WasmRunner<int32_t> r(execution_tier);
+    const WasmGlobal* dst = r.builder().AddGlobal(kWasmS128);
+    const WasmGlobal* src1 = r.builder().AddGlobal(kWasmS128);
+    const WasmGlobal* keep = r.builder().AddGlobal(kWasmS128);
+    r.builder().WriteGlobal(*src1, WasmValue(Simd128(src1_val)));
+    uint8_t src1_local = r.AllocateLocal(kWasmS128);
 
-  r.Build(
-      {WASM_GLOBAL_SET(0, WASM_SIMD_I8x16_SHUFFLE_OP(kExprI8x16Shuffle, shuffle,
-                                                     WASM_SIMD_CONSTANT(zeros),
-                                                     WASM_GLOBAL_GET(1))),
-       WASM_ONE});
-  CHECK_EQ(1, r.Call());
-  Simd128 actual = r.builder().ReadGlobal(*dst).to_s128();
-  for (int i = 0; i < kElems; i++) {
-    CHECK_EQ(LANE(actual.to_i8x16(), i), expected[i]);
+    // Zero extend 4 consecutive bytes of src1 starting at |shift| to 32-bit.
+    // Keep src1 live across the shuffle so TurboFan exercises dst != src.
+    std::array<int8_t, kElems> shuffle = {};
+    for (int i = 0; i < 4; i++) {
+      shuffle[4 * i] = static_cast<int8_t>(16 + shift + i);
+    }
+    r.Build({WASM_LOCAL_SET(src1_local, WASM_GLOBAL_GET(1)),
+             WASM_GLOBAL_SET(
+                 0, WASM_SIMD_I8x16_SHUFFLE_OP(kExprI8x16Shuffle, shuffle,
+                                               WASM_SIMD_CONSTANT(zeros),
+                                               WASM_LOCAL_GET(src1_local))),
+             WASM_GLOBAL_SET(2, WASM_LOCAL_GET(src1_local)), WASM_ONE});
+    CHECK_EQ(1, r.Call());
+    Simd128 actual = r.builder().ReadGlobal(*dst).to_s128();
+    Simd128 kept = r.builder().ReadGlobal(*keep).to_s128();
+    for (int i = 0; i < kElems; i++) {
+      int8_t expected =
+          (i % 4 == 0) ? static_cast<int8_t>(shift + i / 4 + 1) : 0;
+      CHECK_EQ(LANE(actual.to_i8x16(), i), expected);
+      CHECK_EQ(LANE(kept.to_i8x16(), i), LANE(src1_val, i));
+    }
   }
 }
 

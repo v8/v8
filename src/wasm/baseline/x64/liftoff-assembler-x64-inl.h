@@ -1271,14 +1271,8 @@ template <>
 inline void LiftoffAssembler::Move(DoubleRegister dst, DoubleRegister src,
                                    ValueKind kind) {
   DCHECK_NE(dst, src);
-  if (kind == kF32) {
-    Movss(dst, src);
-  } else if (kind == kF64) {
-    Movsd(dst, src);
-  } else {
-    DCHECK_EQ(kS128, kind);
-    Movapd(dst, src);
-  }
+  DCHECK(kind == kF32 || kind == kF64 || kind == kS128);
+  Movaps(dst, src);
 }
 
 void LiftoffAssembler::Spill(int offset, LiftoffRegister reg, ValueKind kind) {
@@ -2109,12 +2103,12 @@ inline void EmitFloatMinOrMax(LiftoffAssembler* assm, DoubleRegister dst,
 
   assm->bind(&lhs_below_rhs);
   DoubleRegister lhs_below_rhs_src = min_or_max == MinOrMax::kMin ? lhs : rhs;
-  if (dst != lhs_below_rhs_src) dop(Movs, dst, lhs_below_rhs_src);
+  if (dst != lhs_below_rhs_src) dop(Movap, dst, lhs_below_rhs_src);
   assm->jmp(&done, Label::kNear);
 
   assm->bind(&lhs_above_rhs);
   DoubleRegister lhs_above_rhs_src = min_or_max == MinOrMax::kMin ? rhs : lhs;
-  if (dst != lhs_above_rhs_src) dop(Movs, dst, lhs_above_rhs_src);
+  if (dst != lhs_above_rhs_src) dop(Movap, dst, lhs_above_rhs_src);
 
   assm->bind(&done);
 }
@@ -3366,7 +3360,7 @@ void LiftoffAssembler::emit_i64x2_ne(LiftoffRegister dst, LiftoffRegister lhs,
                                      LiftoffRegister rhs) {
   liftoff::EmitSimdCommutativeBinOp<&Assembler::vpcmpeqq, &Assembler::pcmpeqq>(
       this, dst, lhs, rhs, SSE4_1);
-  Pcmpeqq(kScratchDoubleReg, kScratchDoubleReg);
+  Pcmpeqd(kScratchDoubleReg, kScratchDoubleReg);
   Pxor(dst.fp(), kScratchDoubleReg);
 }
 
@@ -3661,7 +3655,8 @@ void LiftoffAssembler::emit_i16x8_alltrue(LiftoffRegister dst,
 void LiftoffAssembler::emit_i16x8_bitmask(LiftoffRegister dst,
                                           LiftoffRegister src) {
   XMMRegister tmp = kScratchDoubleReg;
-  Packsswb(tmp, src.fp());
+  // Bytes 0..7 come from the first source and are shifted out below.
+  Packsswb(tmp, DontCareInput(tmp, src.fp()), src.fp());
   Pmovmskb(dst.gp(), tmp);
   shrq(dst.gp(), Immediate(8));
 }

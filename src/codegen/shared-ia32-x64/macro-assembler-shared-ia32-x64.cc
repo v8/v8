@@ -520,10 +520,11 @@ void SharedMacroAssemblerBase::I8x16ShrS(XMMRegister dst, XMMRegister src1,
     return;
   }
 
-  // Unpack bytes into words, do word (16-bit) shifts, and repack.
+  // Unpack bytes into words, do word (16-bit) shifts, and repack. The low byte
+  // of each word is shifted out; write tmp before dst since dst may alias src1.
   shift += 8;
-  Punpckhbw(tmp, src1);
-  Punpcklbw(dst, src1);
+  Punpckhbw(tmp, DontCareInput(tmp, src1), src1);
+  Punpcklbw(dst, DontCareInput(dst, src1), src1);
   Psraw(tmp, shift);
   Psraw(dst, shift);
   Packsswb(dst, tmp);
@@ -536,9 +537,10 @@ void SharedMacroAssemblerBase::I8x16ShrS(XMMRegister dst, XMMRegister src1,
   DCHECK(!AreAliased(dst, tmp2, tmp3));
   DCHECK_NE(src1, tmp2);
 
-  // Unpack the bytes into words, do arithmetic shifts, and repack.
-  Punpckhbw(tmp2, src1);
-  Punpcklbw(dst, src1);
+  // Unpack the bytes into words, do arithmetic shifts, and repack. The low byte
+  // of each word is shifted out; write tmp2 before dst.
+  Punpckhbw(tmp2, DontCareInput(tmp2, src1), src1);
+  Punpcklbw(dst, DontCareInput(dst, src1), src1);
   // Prepare shift value
   Move(tmp1, src2);
   // Take shift value modulo 8.
@@ -579,9 +581,10 @@ void SharedMacroAssemblerBase::I8x16ShrU(XMMRegister dst, XMMRegister src1,
   DCHECK(!AreAliased(dst, tmp2, tmp3));
   DCHECK_NE(src1, tmp2);
 
-  // Unpack the bytes into words, do logical shifts, and repack.
-  Punpckhbw(tmp2, src1);
-  Punpcklbw(dst, src1);
+  // Unpack the bytes into words, do logical shifts, and repack. The low byte
+  // of each word is shifted out; write tmp2 before dst.
+  Punpckhbw(tmp2, DontCareInput(tmp2, src1), src1);
+  Punpcklbw(dst, DontCareInput(dst, src1), src1);
   // Prepare shift value.
   Move(tmp1, src2);
   // Take shift value modulo 8.

@@ -943,8 +943,8 @@ void Float64RoundToFloat32::GenerateCode(MaglevAssembler* masm,
                                          const ProcessingState& state) {
   DoubleRegister input = ToDoubleRegister(ValueInput());
   DoubleRegister result = ToDoubleRegister(this->result());
-  __ cvtsd2ss(result, input);
-  __ cvtss2sd(result, result);
+  __ Cvtsd2ss(result, input);
+  __ Cvtss2sd(result, result);
 }
 
 void Float64Round::GenerateCode(MaglevAssembler* masm,

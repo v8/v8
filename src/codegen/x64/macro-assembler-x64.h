@@ -173,10 +173,6 @@ class V8_EXPORT_PRIVATE MacroAssembler
   void Movq(XMMRegister dst, V8_REG_IN Register src);
   void Movq(V8_REG_OUT Register dst, XMMRegister src);
 
-  void Cvtss2sd(XMMRegister dst, XMMRegister src);
-  void Cvtss2sd(XMMRegister dst, Operand src);
-  void Cvtsd2ss(XMMRegister dst, XMMRegister src);
-  void Cvtsd2ss(XMMRegister dst, Operand src);
   void Cvttsd2si(V8_REG_OUT Register dst, XMMRegister src);
   void Cvttsd2si(V8_REG_OUT Register dst, Operand src);
   void Cvttsd2siq(V8_REG_OUT Register dst, XMMRegister src);
