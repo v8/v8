@@ -373,8 +373,12 @@ RUNTIME_FUNCTION(Runtime_NewSuppressedErrorAtDisposal) {
 RUNTIME_FUNCTION(Runtime_ThrowSuppressedErrorAtDisposal) {
   HandleScope scope(isolate);
   DCHECK_EQ(1, args.length());
+  DirectHandle<Object> exception = args.at(0);
+  if (isolate->is_catchable_by_javascript(*exception)) {
+    isolate->debug()->PrepareStepOnThrow();
+  }
   SuppressDebug while_processing(isolate->debug());
-  return isolate->Throw(args[0]);
+  return isolate->Throw(*exception);
 }
 
 RUNTIME_FUNCTION(Runtime_HandleExceptionsInDisposeDisposableStack) {

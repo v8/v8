@@ -723,7 +723,7 @@ constexpr bool CanTriggerGC(T... properties) {
   F(WasmStackGuard, 1, 1)                                        \
   F(WasmStackGuardLoop, 0, 1)                                    \
   F(WasmThrow, 3, 1)                                             \
-  F(WasmReThrow, 1, 1, RuntimeCallProperty::kCannotTriggerGC)    \
+  F(WasmReThrow, 1, 1)                                           \
   F(WasmThrowJSTypeError, 0, 1)                                  \
   F(WasmThrowTypeError, 2, 1)                                    \
   F(WasmThrowRangeError, 1, 1)                                   \

@@ -1,0 +1,47 @@
+Tests Debugger.stepOut from JS to a Wasm caller when exceptions are thrown.
+Running callLocalCatch():
+Paused in jsCalleeLocalCatch:
+  try {
+    #debugger;
+    throw new Error('direct-local');
+
+Paused after stepOut in $wasmCaller:
+Script wasm://wasm/c9e9f66a byte offset 84: Wasm opcode 0x01 (kExprNop)
+Running callCalleeLocalCatch():
+Paused in jsCalleeCallsThrowAndCatch:
+function jsCalleeCallsThrowAndCatch() {
+  #debugger;
+  throwAndCatch();
+
+Paused after stepOut in $wasmCaller:
+Script wasm://wasm/c9e9f66a byte offset 84: Wasm opcode 0x01 (kExprNop)
+Running callFinallyReturn():
+Paused in jsCalleeFinallyReturn:
+  try {
+    #debugger;
+    throw new Error('finally-return');
+
+Paused after stepOut in $wasmCaller:
+Script wasm://wasm/c9e9f66a byte offset 84: Wasm opcode 0x01 (kExprNop)
+Running outerCatchAroundWasm():
+Paused in jsCalleeThroughFinally:
+  try {
+    #debugger;
+    throw new Error('through-finally');
+
+Paused after stepOut in outerCatchAroundWasm:
+  } catch (e) {
+    let caught = #e.message;
+    return caught;
+
+Running outerCatchAroundWasmRethrow():
+Paused in jsCalleeThroughFinally:
+  try {
+    #debugger;
+    throw new Error('through-finally');
+
+Paused after stepOut in outerCatchAroundWasmRethrow:
+  } catch (e) {
+    let caughtRethrow = #e.message;
+    return caughtRethrow;
+

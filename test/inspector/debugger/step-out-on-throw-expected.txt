@@ -32,3 +32,113 @@ Paused after stepOut in stepOutThroughFinallyToCallerCatch:
     let caughtFromFinally = #e.message;
     return caughtFromFinally;
 
+Running stepOutCalleeFinallyToCallerCatch():
+Paused in callCalleeThrowThroughFinally:
+function callCalleeThrowThroughFinally() {
+  #debugger;
+  calleeThrowThroughFinally();
+
+Paused after stepOut in stepOutCalleeFinallyToCallerCatch:
+  } catch (e) {
+    let caughtFromCalleeFinally = #e.message;
+    return caughtFromCalleeFinally;
+
+Running stepOutAsyncLocalCatch():
+Paused in asyncInnerLocalCatch:
+  try {
+    #debugger;
+    throw new Error('async-local');
+
+Paused after stepOut in stepOutAsyncLocalCatch:
+  await asyncInnerLocalCatch();
+  let afterAsyncLocal = #1;
+  return afterAsyncLocal;
+
+Running stepOutAsyncCalleeLocalCatch():
+Paused in asyncInnerCalleeLocalCatch:
+  await Promise.resolve();
+  #debugger;
+  throwAndCatch();
+
+Paused after stepOut in stepOutAsyncCalleeLocalCatch:
+  await asyncInnerCalleeLocalCatch();
+  let afterAsyncCallee = #2;
+  return afterAsyncCallee;
+
+Running stepOutAsyncFinallyReturn():
+Paused in asyncInnerFinallyReturn:
+  try {
+    #debugger;
+    throw new Error('async-finally-return');
+
+Paused after stepOut in stepOutAsyncFinallyReturn:
+  await asyncInnerFinallyReturn();
+  let afterAsyncFinallyReturn = #3;
+  return afterAsyncFinallyReturn;
+
+Running stepOutAsyncSyncReject():
+Paused in asyncSyncReject:
+async function asyncSyncReject() {
+  #debugger;
+  throw new Error('async-sync-reject');
+
+Paused after stepOut in stepOutAsyncSyncReject:
+    let p = asyncSyncReject();
+    #return await p;
+  } catch (e) {
+
+Running stepOutAsyncResumedRejectNoLeak():
+Paused in asyncResumedReject:
+    shouldPauseInAsyncResumedReject = false;
+    #debugger;
+  }
+
+Finished without pausing after stepOut.
+Running stepOutAsyncGeneratorFinallyReturn():
+Paused in asyncGenFinallyReturn:
+  try {
+    #debugger;
+    throw new Error('async-gen-finally-return');
+
+Paused after stepOut in stepOutAsyncGeneratorFinallyReturn:
+  await gen.next();
+  let afterAsyncGenFinallyReturn = #6;
+  return afterAsyncGenFinallyReturn;
+
+Running stepOutAsyncGeneratorResumedRejectNoLeak():
+Paused in asyncGenResumedReject:
+    shouldPauseInAsyncGenReject = false;
+    #debugger;
+  }
+
+Finished without pausing after stepOut.
+Running stepOutUsingToCallerCatch():
+Paused in throwWithUsing:
+  };
+  #debugger;
+  throw new Error('using-body');
+
+Paused after stepOut in stepOutUsingToCallerCatch:
+  } catch (e) {
+    let caughtFromUsing = #e.message;
+    return caughtFromUsing;
+
+Running stepOutUsingSuppressedErrorToCallerCatch():
+Paused in throwWithUsing:
+  };
+  #debugger;
+  throw new Error('using-body');
+
+Paused after stepOut in stepOutUsingSuppressedErrorToCallerCatch:
+  } catch (e) {
+    let caughtSuppressed = #e.name;
+    return caughtSuppressed;
+
+Running uncaughtSyncThrow(true) then false:
+Paused in uncaughtSyncThrow:
+    shouldPauseInUncaughtSync = false;
+    #debugger;
+  }
+
+After uncaught stepOut: finished
+Follow-up non-throwing call: finished

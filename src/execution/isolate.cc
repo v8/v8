@@ -2961,6 +2961,14 @@ Tagged<Object> Isolate::Throw(Tagged<Object> raw_exception,
 Tagged<Object> Isolate::ReThrow(Tagged<Object> exception) {
   DCHECK(!has_exception());
 
+  if (is_catchable_by_javascript(exception) &&
+      debug()->last_step_action() != StepNone) {
+    HandleScope scope(this);
+    DirectHandle<Object> exception_handle(exception, this);
+    debug()->PrepareStepOnThrow();
+    exception = *exception_handle;
+  }
+
   // Set the exception being re-thrown.
   set_exception(exception);
   return ReadOnlyRoots(heap()).exception();

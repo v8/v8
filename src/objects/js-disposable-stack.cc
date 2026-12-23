@@ -184,6 +184,9 @@ MaybeDirectHandle<Object> JSDisposableStackBase::DisposeResources(
   if (!IsUninitializedHole(*existing_error_handle)) {
     if (disposable_stack->suppressed_error_created() == true) {
       // Created SuppressedError is intentionally suppressed here for debug.
+      if (isolate->is_catchable_by_javascript(*existing_error_handle)) {
+        isolate->debug()->PrepareStepOnThrow();
+      }
       SuppressDebug while_processing(isolate->debug());
       isolate->Throw(*existing_error_handle);
     } else {
