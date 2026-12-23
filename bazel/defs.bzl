@@ -209,6 +209,7 @@ def _default_args():
                 "DbgHelp.lib",
                 "Advapi32.lib",
             ],
+            "@v8//bazel/config:is_android": ["-pthread"],
             "@v8//bazel/config:is_ios": ["-pthread"],
             "@v8//bazel/config:is_macos": ["-pthread"],
             "//conditions:default": ["-Wl,--no-as-needed -ldl -latomic -pthread"],
