@@ -885,12 +885,4 @@
 }],
 # End roll-watcher patch
 ####
-
-####
-# Roll-watcher patch
-[ALWAYS, {
-  'intl402/NumberFormat/prototype/format/intl-mathematical-bounds': [SKIP],
-}],
-# End roll-watcher patch
-####
 ]

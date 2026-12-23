@@ -1732,21 +1732,33 @@ Maybe<IntlMathematicalValue> IntlMathematicalValue::From(Isolate* isolate,
     result.approx_ = 0;
     return Just(result);
   }
-  // We may have a NonDecimalIntegerLiteral:
+  // If it does not fit StrNumericLiteral StrWhiteSpace_opt, StringToDouble will
+  // parse it as NaN, in that case, return NaN.
+  result.approx_ = StringToDouble(isolate, string, ALLOW_NON_DECIMAL_PREFIX, 0);
+  if (std::isnan(result.approx_)) {
+    result.value_ = factory->nan_value();
+    return Just(result);
+  }
+  // Handle Infinity / +Infinity / -Infinity and overflowing numeric strings
+  // (per ToIntlMathematicalValue / RoundMVResult).
+  if (!std::isfinite(result.approx_)) {
+    result.value_ = result.approx_ < 0 ? factory->minus_infinity_value()
+                                       : factory->infinity_value();
+    return Just(result);
+  }
+  // Handle NonDecimalIntegerLiteral (ICU only accepts decimal strings):
   if (2 < string->length() && string->Get(0) == '0') {
     uint16_t ch = string->Get(1);
     if (ch == 'b' || ch == 'B' || ch == 'o' || ch == 'O' || ch == 'x' ||
         ch == 'X') {
-      result.approx_ =
-          StringToDouble(isolate, string, ALLOW_NON_DECIMAL_PREFIX, 0);
       // If approx is within the precision, just return as Number.
       if (result.approx_ < kMaxSafeInteger) {
-        result.value_ = isolate->factory()->NewNumber(result.approx_);
+        result.value_ = factory->NewNumber(result.approx_);
         return Just(result);
       }
-      // Otherwise return the BigInt
+      // Otherwise return the BigInt.
       MaybeHandle<BigInt> maybe_bigint = StringToBigInt(isolate, string);
-      // If the parsing of BigInt fail, return nan
+      // If the parsing of BigInt fails, return NaN.
       if (!maybe_bigint.ToHandle(&result.value_)) {
         if (isolate->has_exception()) {
           return Nothing<IntlMathematicalValue>();
@@ -1756,24 +1768,7 @@ Maybe<IntlMathematicalValue> IntlMathematicalValue::From(Isolate* isolate,
       return Just(result);
     }
   }
-  // If it does not fit StrDecimalLiteral StrWhiteSpace_opt, StringToDouble will
-  // parse it as NaN, in that case, return NaN.
-  result.approx_ = StringToDouble(isolate, string, NO_CONVERSION_FLAG, 0);
-  if (std::isnan(result.approx_)) {
-    result.value_ = factory->nan_value();
-    return Just(result);
-  }
-  // Handle Infinity / +Infinity / -Infinity
-  if (!std::isfinite(result.approx_)) {
-    if (result.approx_ < 0) {
-      result.value_ = factory->minus_infinity_value();
-    } else {
-      result.value_ = factory->infinity_value();
-    }
-    return Just(result);
-  }
-  // At this point, str is for sure fit
-  // "StrNumericLiteral StrWhiteSpace_opt" excluding "(+|-)?Infinity"
+  // At this point, str is for sure a finite StrDecimalLiteral.
   result.value_ = string;
 
   return Just(result);
