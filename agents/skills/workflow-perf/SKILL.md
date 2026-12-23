@@ -151,11 +151,20 @@ better:
 
 - Propose a V8 change to improve performance (e.g., specialized builtin,
   improved optimization pass).
+- **Simplification & Ablation Check**: When a change combines separable
+  performance-only additions (e.g., an extra fast path, cached state, or
+  compiler hints as a group), rebuild and measure locally without each one
+  before preparing the CL for upload; keep an addition only if generated code or
+  target metrics (time, memory, or code size) are measurably worse without it
+  (preserving required safety checks and clean encapsulation). Also check
+  whether fixing an existing choke point or reusing an existing helper (marked
+  `V8_INLINE` if small and hot) achieves the same win with less new code.
 - **Tests**: Add or update concise tests (preferring `mjsunit`, including `%`
   runtime functions) only when the optimization's effect is cleanly testable or
   touched/added paths (e.g., a fast/slow-path split) lack coverage; do not add
   redundant tests when existing tests already cover the affected paths, and
-  avoid bloated C++ `unittests` scaffolding or brittle change-detector checks.
+  avoid bloated C++ `unittests` scaffolding, brittle change-detector checks, or
+  production `*ForTest*` hooks for internal heuristics.
 - **Document Trade-offs (Comments & `docs/`)**: Record local optimization
   trade-offs (tuned constants, fast-path vs. slow-path splits, non-obvious caps)
   as brief "why" comments at the code site, linking `See docs/<path>.md` (file

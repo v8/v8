@@ -11,15 +11,19 @@ description: Reviews a V8 CL, commit, or local diff using targeted parallel suba
    (`gerrit_fetch`), or local diff (`git --no-pager diff HEAD`, plus any
    untracked files from `git status --short`) including the commit message (if
    any) to `v8-review-<id>.patch` in the conversation's `scratch/` directory.
-   Never write temporary files into the V8 checkout.
+   Never write temporary files into the V8 checkout. Prepare a neutral, one-line
+   **problem-only** context (omit if unknown) stating the goal or symptom
+   without presupposing the diff's chosen mechanism (e.g.,
+   `"Reduce Foo() overhead on JetStream3"` rather than
+   `"Add cached field X to bypass Bar()"`).
 2. **Select relevant subagents**: Inspect the patch (modified paths, subsystems,
    diff size, and whether the change is a bug fix, feature, or refactoring) and
    choose **only the applicable subagents** from Step 2 rather than spawning all
-   8 unconditionally. If unsure whether a subagent applies (especially
-   `sandbox-security`, `correctness-gc`, or `compiler-codegen`), include it
-   rather than skipping it. If no subagents are needed (e.g., trivial comment,
-   build, or 1–2 line edits), skip Step 2 and review the diff directly in Step
-   3:
+   9 unconditionally. If unsure whether a correctness or safety subagent applies
+   (`sandbox-security`, `correctness-gc`, `compiler-codegen`, or `concurrency`),
+   include it rather than skipping it. If no subagents are needed (e.g., trivial
+   comment, build, or 1–2 line edits), skip Step 2 and review the diff directly
+   in Step 3:
    - `sandbox-security`: Select when touching in-sandbox/out-of-sandbox
      boundaries, `HeapObject` layouts/fields, pointer tables (`*PointerTable`,
      `TrustedObject`, `ProtectedPointerSlot`, `SbxCast`/`TrustedCast`),
@@ -48,20 +52,26 @@ description: Reviews a V8 CL, commit, or local diff using targeted parallel suba
    - `architecture-api`: Select for all non-trivial code or `docs/` changes
      (especially bug fixes, refactorings, new features, cross-tier/cross-arch
      changes, API/header/`docs/` edits, or flag additions) to evaluate
-     maintainability, minimal fix design, variant completeness, documentation
-     sync, and architectural fit. Skip only for trivial comment, formatting, or
-     test-only edits.
+     maintainability, variant completeness, documentation sync, and
+     architectural fit. Skip only for trivial comment, formatting, or test-only
+     edits.
+   - `simplification`: Select when the diff adds new complexity to production
+     code (new state, parameters, types, interfaces, code paths, or optimization
+     mechanisms). Skip for pure deletions/cleanups, mechanical changes,
+     test/comment/doc/build-only edits, and localized fixes that stay within
+     existing structure.
    - `performance-containers`: Select when touching hot paths (ICs,
      interpreter/JIT fast paths, frequent compiler passes, GC, Wasm execution,
      hot builtins) or adding/modifying data structures, containers, and loops.
      Skip for cold error paths, small localized fixes with no container/loop
      changes, or test-only diffs.
    - `tests`: Select when `test/` files are added/modified, or when the CL fixes
-     a bug (crash, correctness, or security), has an effect concisely testable
-     via `mjsunit` (including `%` runtime functions), or touches/adds paths that
-     appear to lack existing coverage. Skip for comments, build changes, or
-     refactorings and optimizations without such testable effects on
-     already-covered paths when `test/` is untouched.
+     a bug (crash, correctness, or security), adds production hooks or state
+     solely for testing, has an effect concisely testable via `mjsunit`
+     (including `%` runtime functions), or touches/adds paths that appear to
+     lack existing coverage. Skip for comments, build changes, or refactorings
+     and optimizations without such testable effects on already-covered paths
+     when `test/` is untouched.
    - `style-comments`: Select when adding/modifying C++ (`.cc`, `.h`, `-inl.h`),
      Torque (`.tq`), or Markdown documentation (`docs/*.md`) files. Skip for
      test-only `.js`/`.mjs` diffs or tiny 1–2 line changes where the main agent
@@ -69,9 +79,12 @@ description: Reviews a V8 CL, commit, or local diff using targeted parallel suba
 
 ## Step 2: Parallel Subagents
 
-Run all selected reviewers concurrently, passing each reviewer only its own
-**verbatim** checklist (do not paraphrase or narrow), the patch path from Step
-1, and the shared instructions below:
+Run each selected reviewer as its own subagent concurrently, reviewing one
+non-trivial CL or diff per run rather than collapsing reviewers into one ad-hoc
+prompt or batching multiple non-trivial CLs together. Pass each reviewer only
+the problem-only context line from Step 1 (if any), its own **verbatim**
+checklist (do not paraphrase or narrow), the patch path from Step 1, and the
+shared instructions below:
 
 - **When `run_workflow` is available (preferred)**: Launch a single background
   `run_workflow` call using built-in `parallel()` so the main agent wakes up
@@ -194,15 +207,10 @@ Run all selected reviewers concurrently, passing each reviewer only its own
 
 5. `architecture-api`:
 
-   - **Minimal design & layer choice**: Trace past the modified files into
-     untouched caller/callee boundaries, producers, and consumers to check
-     whether the change is at the right layer and is the smallest, most elegant
-     design. Question changes that guard or patch multiple call sites, add
-     cross-layer plumbing, out-of-band state, or new fields/flags/branches
-     solely to preserve an existing interface, or write convoluted local logic
-     when extending an existing interface, computing the value at the point of
-     use, or making a small change at a single (possibly unmodified) callee or
-     choke point would eliminate the extra state and be cleaner long-term.
+   - **Layering & choke points**: Trace past the modified files into untouched
+     caller/callee boundaries to verify the change sits at the right layer
+     (e.g., fixing a shared choke point rather than patching multiple call
+     sites).
    - **Encapsulation & invariant consistency**: Encapsulate coupled state
      mutations and invariants on the owning class or helper. Flag changes that
      simplify one surface at the cost of implicit caller preconditions or
@@ -249,7 +257,27 @@ Run all selected reviewers concurrently, passing each reviewer only its own
      present-tense design rationale rather than mechanical code restatement, CL
      history, or benchmark numbers.
 
-6. `performance-containers`:
+6. `simplification`:
+
+   - **Challenge the premise first**: Search untouched callers, callees, and
+     sibling implementations for existing code that already achieves the goal,
+     or an interface, choke-point, or point-of-use change that lets you delete
+     the newly added layer, state, or code path.
+   - **Presume each addition removable**: Audit newly added state, abstractions,
+     parameters, code paths, compiler hints or specializations (e.g.,
+     specializing a `V8_INLINE` function or hand-inlining an existing helper),
+     and community-port `#if` shims. Ask what concretely breaks or regresses if
+     each is deleted or replaced by an existing inline accessor or helper,
+     reading its implementation rather than trusting rationale in comments or
+     the commit message. Reviewers cannot build, so raise compiler-output or
+     speed claims not backed by a measurement in the commit message as a
+     `question`.
+   - **Out of scope**: Keep required safety and invariant checks
+     (`SBXCHECK*`/`CHECK*`/`DCHECK*`) and helpers that encapsulate coupled state
+     out of removal suggestions. Leave bug hunting and test review to the other
+     reviewers.
+
+7. `performance-containers`:
 
    - **Hot-path performance**: Heap allocations on hot paths (ICs, dispatch, GC,
      interpreter/JIT fast paths, frequent compiler phases), cold error/runtime
@@ -263,7 +291,7 @@ Run all selected reviewers concurrently, passing each reviewer only its own
      `base::Vector`, `base::UniqueArray`, `absl::flat_hash_map`,
      `absl::flat_hash_set`, `base::FunctionRef`).
 
-7. `tests`:
+8. `tests`:
 
    - **Mandatory reproducer & fidelity**: Flag a `bug` if a bug fix (crash,
      correctness, or security) omits a regression test, and verify bug-fix
@@ -273,11 +301,15 @@ Run all selected reviewers concurrently, passing each reviewer only its own
      call before `%OptimizeFunctionOnNextCall`). Refactorings and optimizations
      need tests only when their effect is concisely testable via `mjsunit`
      (including `%` runtime functions) or when touched/added paths genuinely
-     lack coverage and can be tested (do not ask for tests on already-covered
-     refactorings/optimizations, heavy new C++ `unittests` fixtures, or brittle
-     assembly/change-detector checks): flag missing coverage as `design`, and
-     suggest dropping added tests that pass without the CL and only re-exercise
-     covered paths (or rely on brittle/bloated checks).
+     lack coverage and can be tested. Flag such missing coverage as `design`.
+   - **Test hooks & heuristic tests**: Flag `*ForTest*` production hooks/fields,
+     brittle change-detector tests (e.g., assembly checks), and heavy C++
+     `unittests` fixtures whose only purpose is observing an internal
+     optimization heuristic (hooks needed for deterministic bug reproducers or
+     otherwise untestable functional behavior are fine). Suggest dropping added
+     tests that pass without the CL while only re-exercising covered paths, and
+     do not request heavy new C++ `unittests` fixtures, production hooks, or
+     internal-heuristic checks when existing tests cover functional correctness.
    - **Boundary coverage**: Edge cases (`0`, `-0`, `NaN`, `INT32_MIN`,
      `INT32_MAX`, `UINT32_MAX`, `Smi` range, empty/max-size buffers or Wasm
      modules).
@@ -298,7 +330,7 @@ Run all selected reviewers concurrently, passing each reviewer only its own
      numeric offsets; no CPU-burning warmup loops or fuzzer boilerplate
      (`__f_0`, `__v_0`, `__wrapTC`, swallowed `catch (e) {}`).
 
-8. `style-comments`:
+9. `style-comments`:
 
    - **V8 C++ style & presubmit**: Spell out types instead of `auto` unless
      obvious or overly long; tight local variable scope (declared at first use);
@@ -338,6 +370,10 @@ Instructions for every subagent:
   (`tools/run-tests.py` runs one test per process/fork); only flag static,
   global, or `v8_flags` state issues in those suites if they cause a bug within
   a single test execution.
+- When suggesting a refactor or rewrite (as opposed to a bug or security fix),
+  ensure it is simpler than the code it replaces while preserving required
+  safety checks and encapsulation; on cold paths prefer plain control flow over
+  heavy template, visitor, or overload machinery.
 - Return ONLY a JSON array (`[]` if clean):
   `[{"file": "src/...", "line": 123, "type": "security|bug|design|question|nit", "comment": "Issue, impact, and suggested fix.", "suggestion": "..."}]`
 
@@ -350,9 +386,11 @@ Instructions for every subagent:
    the diff). Before dropping a structural alternative (changing an
    interface/boundary, moving responsibility to a callee/consumer, or
    eliminating cross-layer state), verify the untouched callee/interface in
-   source rather than assuming constraints or blast radius. If any reviewer
-   errored in Step 2, cover its checklist directly (or re-run it) before
-   finalizing.
+   source rather than assuming constraints or blast radius. Conversely, drop
+   suggested refactors or rewrites that are not simpler than the code they
+   replace or proportionate to code hotness (e.g., heavy template or visitor
+   machinery on cold paths). If any reviewer errored in Step 2, cover its
+   checklist directly (or re-run it) before finalizing.
 2. **Commit Message** (if reviewing a commit/CL): Verify factual accuracy
    against the diff. Check `[subsystem] Imperative subject` (\<= 72 chars,
    aiming for < 50, no period), concise body (\<= 10 lines when needed, wrapped
