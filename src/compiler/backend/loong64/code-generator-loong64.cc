@@ -784,7 +784,8 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
       } else if (arch_opcode == kArchCallWasmFunctionIndirect) {
         __ CallWasmCodePointer(
             i.InputRegister(0),
-            i.InputInt64(instr->WasmSignatureHashInputIndex()));
+            i.InputInt64(instr->WasmSignatureHashInputIndex()),
+            CallJumpMode::kCall, WasmSignatureMismatchLabel());
       } else {
         __ Call(i.InputRegister(0));
       }
@@ -803,7 +804,7 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
         __ CallWasmCodePointer(
             i.InputRegister(0),
             i.InputInt64(instr->WasmSignatureHashInputIndex()),
-            CallJumpMode::kTailCall);
+            CallJumpMode::kTailCall, WasmSignatureMismatchLabel());
       } else {
         __ Jump(i.InputRegister(0));
       }

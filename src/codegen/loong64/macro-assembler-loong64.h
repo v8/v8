@@ -303,9 +303,13 @@ class V8_EXPORT_PRIVATE MacroAssembler : public MacroAssemblerBase {
   void CallJSDispatchEntry(JSDispatchHandle dispatch_handle,
                            uint16_t argument_count);
 #ifdef V8_ENABLE_WEBASSEMBLY
-  void ResolveWasmCodePointer(Register target, uint64_t signature_hash);
+  // If `signature_mismatch` is non-null, a hash mismatch jumps there instead
+  // of aborting inline; code at that label must abort the process.
+  void ResolveWasmCodePointer(Register target, uint64_t signature_hash,
+                              Label* signature_mismatch);
   void CallWasmCodePointer(Register target, uint64_t signature_hash,
-                           CallJumpMode call_jump_mode = CallJumpMode::kCall);
+                           CallJumpMode call_jump_mode = CallJumpMode::kCall,
+                           Label* signature_mismatch = nullptr);
   void CallWasmCodePointerNoSignatureCheck(Register target);
   void LoadWasmCodePointer(Register dst, MemOperand src);
 #endif

@@ -6232,7 +6232,8 @@ void MacroAssembler::JumpJSFunction(Register function_object,
 #ifdef V8_ENABLE_WEBASSEMBLY
 
 void MacroAssembler::ResolveWasmCodePointer(Register target,
-                                            uint64_t signature_hash) {
+                                            uint64_t signature_hash,
+                                            Label* signature_mismatch) {
   ASM_CODE_COMMENT(this);
   UseScratchRegisterScope temps(this);
   Register scratch = temps.Acquire();
@@ -6255,8 +6256,12 @@ void MacroAssembler::ResolveWasmCodePointer(Register target,
     Push(signature_hash_register);
   }
   li(signature_hash_register, Operand(signature_hash));
-  SbxCheck(Condition::kEqual, AbortReason::kWasmSignatureMismatch, scratch,
-           Operand(signature_hash_register));
+  if (signature_mismatch != nullptr) {
+    Branch(signature_mismatch, ne, scratch, Operand(signature_hash_register));
+  } else {
+    SbxCheck(Condition::kEqual, AbortReason::kWasmSignatureMismatch, scratch,
+             Operand(signature_hash_register));
+  }
   if (!has_second_tmp) {
     Pop(signature_hash_register);
   }
@@ -6270,8 +6275,9 @@ void MacroAssembler::ResolveWasmCodePointer(Register target,
 
 void MacroAssembler::CallWasmCodePointer(Register target,
                                          uint64_t signature_hash,
-                                         CallJumpMode call_jump_mode) {
-  ResolveWasmCodePointer(target, signature_hash);
+                                         CallJumpMode call_jump_mode,
+                                         Label* signature_mismatch) {
+  ResolveWasmCodePointer(target, signature_hash, signature_mismatch);
   if (call_jump_mode == CallJumpMode::kTailCall) {
     Jump(target);
   } else {
