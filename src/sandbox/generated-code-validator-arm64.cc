@@ -134,7 +134,7 @@ class InstructionHandler {
   using Node = Graph::Node;
 
   // Longest prefix preceding `br` in a jump-table sequence is
-  // `Adr(..., kAdrFar)` (4 instructions) + `ldrsw` + `add` = 6 instructions.
+  // `Adr(..., kAdrFar)` (3 instructions) + `ldrsw` + `add` = 5 instructions.
   static constexpr uint8_t kMaxJumpTablePrefixLength =
       PatchingAssembler::kAdrFarPatchableNInstrs + 2;
 
@@ -704,8 +704,8 @@ class InstructionHandler {
     // label within +-1MB):
     //   adr  <table_reg>, #offset
     //   nop  (ADR_FAR_NOP)
-    //   nop  (ADR_FAR_NOP)
     //   movz <scratch>, #0
+    static_assert(PatchingAssembler::kAdrFarPatchableNInstrs == 3);
     static constexpr Da64Op kMovzZeroOp = {.type = DA_OP_UIMMSHIFT,
                                            .immshift = {.mask = 0, .shift = 0},
                                            .uimm16 = 0};
@@ -717,26 +717,22 @@ class InstructionHandler {
           GetContiguousRecent(start_reverse_index + 1, jump_pc);
       const DecodedInstruction* prev3 =
           GetContiguousRecent(start_reverse_index + 2, jump_pc);
-      const DecodedInstruction* prev4 =
-          GetContiguousRecent(start_reverse_index + 3, jump_pc);
-      if (prev2 != nullptr && prev3 != nullptr && prev4 != nullptr &&
-          IsAdrFarNop(prev2->instr) && IsAdrFarNop(prev3->instr) &&
-          prev4->instr.mnem == DA64I_ADR &&
-          IsExpectedReg64(prev4->instr.ops[0], table_reg)) {
-        DCHECK_EQ(prev4->instr.ops[1].type, DA_OP_RELADDR);
-        return AdrMatch{.table_address = prev4->pc + static_cast<int64_t>(
-                                                         prev4->instr.imm64),
-                        .start_pc = prev4->pc};
+      if (prev2 != nullptr && prev3 != nullptr && IsAdrFarNop(prev2->instr) &&
+          prev3->instr.mnem == DA64I_ADR &&
+          IsExpectedReg64(prev3->instr.ops[0], table_reg)) {
+        DCHECK_EQ(prev3->instr.ops[1].type, DA_OP_RELADDR);
+        return AdrMatch{.table_address = prev3->pc + static_cast<int64_t>(
+                                                         prev3->instr.imm64),
+                        .start_pc = prev3->pc};
       }
       // Bail out if the instructions preceding `movz <scratch>, #0` do not form
-      // the unpatched `adr` + `nop` + `nop` sequence.
+      // the unpatched `adr` + `nop` sequence.
       return std::nullopt;
     }
 
     // Case 3: Far-patched `kAdrFar` (`PatchingAssembler::PatchAdrFar`):
     //   adr  <table_reg>, #low16
-    //   movz <scratch>, #mid16, lsl #16
-    //   movk <scratch>, #high16, lsl #32
+    //   movz <scratch>, #high16, lsl #16
     //   add  <table_reg>, <table_reg>, <scratch>
     if (instr1.mnem == DA64I_ADD_SHIFT &&
         IsExpectedReg64(instr1.ops[0], table_reg) &&
@@ -747,37 +743,29 @@ class InstructionHandler {
         instr1.ops[2].reggpext.shift == 0) {
       const uint8_t scratch_reg = instr1.ops[2].reg;
       if (scratch_reg == table_reg || scratch_reg == kZeroRegCode) {
-        // Bail out if `<scratch>` aliases `<table_reg>` or is `xzr`, as
-        // `movz`/`movk` would either overwrite `<table_reg>` or be discarded.
+        // Bail out if `<scratch>` aliases `<table_reg>` or is `xzr`, as `movz`
+        // would either overwrite `<table_reg>` or be discarded.
         return std::nullopt;
       }
       const DecodedInstruction* prev2 =
           GetContiguousRecent(start_reverse_index + 1, jump_pc);
       const DecodedInstruction* prev3 =
           GetContiguousRecent(start_reverse_index + 2, jump_pc);
-      const DecodedInstruction* prev4 =
-          GetContiguousRecent(start_reverse_index + 3, jump_pc);
-      if (prev2 != nullptr && prev3 != nullptr && prev4 != nullptr &&
-          prev2->instr.mnem == DA64I_MOVK &&
+      if (prev2 != nullptr && prev3 != nullptr &&
+          prev2->instr.mnem == DA64I_MOVZ &&
           IsExpectedReg64(prev2->instr.ops[0], scratch_reg) &&
           prev2->instr.ops[1].type == DA_OP_UIMMSHIFT &&
           prev2->instr.ops[1].immshift.mask == 0 &&
-          prev2->instr.ops[1].immshift.shift == 32 &&
-          prev3->instr.mnem == DA64I_MOVZ &&
-          IsExpectedReg64(prev3->instr.ops[0], scratch_reg) &&
-          prev3->instr.ops[1].type == DA_OP_UIMMSHIFT &&
-          prev3->instr.ops[1].immshift.mask == 0 &&
-          prev3->instr.ops[1].immshift.shift == 16 &&
-          prev4->instr.mnem == DA64I_ADR &&
-          IsExpectedReg64(prev4->instr.ops[0], table_reg) &&
-          (prev4->instr.imm64 & ~uint64_t{0xFFFF}) == 0) {
-        DCHECK_EQ(prev4->instr.ops[1].type, DA_OP_RELADDR);
+          prev2->instr.ops[1].immshift.shift == 16 &&
+          prev3->instr.mnem == DA64I_ADR &&
+          IsExpectedReg64(prev3->instr.ops[0], table_reg) &&
+          (prev3->instr.imm64 & ~uint64_t{0xFFFF}) == 0) {
+        DCHECK_EQ(prev3->instr.ops[1].type, DA_OP_RELADDR);
         int64_t offset =
-            static_cast<int64_t>(prev4->instr.imm64) |
-            (static_cast<int64_t>(prev3->instr.ops[1].uimm16) << 16) |
-            (static_cast<int64_t>(prev2->instr.ops[1].uimm16) << 32);
-        return AdrMatch{.table_address = prev4->pc + offset,
-                        .start_pc = prev4->pc};
+            static_cast<int64_t>(prev3->instr.imm64) |
+            (static_cast<int64_t>(prev2->instr.ops[1].uimm16) << 16);
+        return AdrMatch{.table_address = prev3->pc + offset,
+                        .start_pc = prev3->pc};
       }
     }
 

@@ -1068,9 +1068,7 @@ void MacroAssembler::Adr(const Register& rd, Label* label, AdrHint hint) {
     InstructionAccurateScope scope(this,
                                    PatchingAssembler::kAdrFarPatchableNInstrs);
     adr(rd, label);
-    for (int i = 0; i < PatchingAssembler::kAdrFarPatchableNNops; ++i) {
-      nop(ADR_FAR_NOP);
-    }
+    nop(ADR_FAR_NOP);
     movz(scratch, 0);
   }
   // clang-format off

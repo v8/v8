@@ -3996,8 +3996,7 @@ class PatchingAssembler : public Assembler {
   }
 
   // See definition of PatchAdrFar() for details.
-  static constexpr int kAdrFarPatchableNNops = 2;
-  static constexpr int kAdrFarPatchableNInstrs = kAdrFarPatchableNNops + 2;
+  static constexpr int kAdrFarPatchableNInstrs = 3;
   void PatchAdrFar(int64_t target_offset);
   void PatchSubSp(uint32_t immediate);
 

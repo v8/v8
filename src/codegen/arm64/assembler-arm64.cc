@@ -5099,16 +5099,13 @@ void PatchingAssembler::PatchAdrFar(int64_t target_offset) {
   // The code at the current instruction should be:
   //   adr  rd, 0
   //   nop  (adr_far)
-  //   nop  (adr_far)
   //   movz scratch, 0
 
   // Verify the expected code.
   Instruction* expected_adr = InstructionAt(0);
   CHECK(expected_adr->IsAdr() && (expected_adr->ImmPCRel() == 0));
   int rd_code = expected_adr->Rd();
-  for (int i = 0; i < kAdrFarPatchableNNops; ++i) {
-    CHECK(InstructionAt((i + 1) * kInstrSize)->IsNop(ADR_FAR_NOP));
-  }
+  CHECK(InstructionAt(kInstrSize)->IsNop(ADR_FAR_NOP));
   Instruction* expected_movz =
       InstructionAt((kAdrFarPatchableNInstrs - 1) * kInstrSize);
   CHECK(expected_movz->IsMovz() && (expected_movz->ImmMoveWide() == 0) &&
@@ -5119,11 +5116,10 @@ void PatchingAssembler::PatchAdrFar(int64_t target_offset) {
   Register rd = Register::XRegFromCode(rd_code);
   Register scratch = Register::XRegFromCode(scratch_code);
   // LINT.IfChange(PatchAdrFar)
-  // Addresses are only 48 bits.
+  // Only reached for forward label binds; Assembler::pc_offset() is int.
+  CHECK(is_uint32(target_offset));
   adr(rd, target_offset & 0xFFFF);
   movz(scratch, (target_offset >> 16) & 0xFFFF, 16);
-  movk(scratch, (target_offset >> 32) & 0xFFFF, 32);
-  DCHECK_EQ(target_offset >> 48, 0);
   add(rd, rd, scratch);
   // clang-format off
   // LINT.ThenChange(

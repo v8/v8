@@ -1494,7 +1494,6 @@ TEST_F(GeneratedCodeValidatorTest, ValidateJumpTableZeroRegAndAdrFarFails) {
           &masm, (PatchingAssembler::kAdrFarPatchableNInstrs + 3) * kInstrSize);
       __ adr(x1, &table);
       __ movz(xzr, 0, 16);
-      __ movk(xzr, 0, 32);
       __ add(x1, x1, xzr);
       __ ldrsw(x2, MemOperand(x1, x0, LSL, 2));
       __ add(x2, x1, x2);
@@ -1529,7 +1528,6 @@ TEST_F(GeneratedCodeValidatorTest, ValidateJumpTableZeroRegAndAdrFarFails) {
           &masm, (PatchingAssembler::kAdrFarPatchableNInstrs + 3) * kInstrSize);
       __ adr(x1, &table);
       __ movz(x3, 1, 16);
-      __ movk(x3, 0, 32);
       __ add(x1, x1, x3);
       __ ldrsw(x2, MemOperand(x1, x0, LSL, 2));
       __ add(x2, x1, x2);
@@ -1552,6 +1550,29 @@ TEST_F(GeneratedCodeValidatorTest, ValidateJumpTableZeroRegAndAdrFarFails) {
         i_isolate, masm,
         "Skipped jump table has no matching dispatch sequence");
   }
+}
+
+TEST_F(GeneratedCodeValidatorTest, ValidateFarPatchedAdrJumpTable) {
+  auto buffer = AllocateAssemblerBuffer(2 * MB);
+  MacroAssembler masm(i_isolate(), CodeObjectRequired{false},
+                      buffer->CreateView());
+  Label table, target;
+  __ Adr(x1, &table, MacroAssembler::kAdrFar);
+  __ Ldrsw(x2, MemOperand(x1, x0, LSL, 2));
+  __ Add(x2, x1, x2);
+  __ Br(x2);
+  __ Bind(&target);
+  __ ret();
+  // Pad past 1 MiB (bit 15 of low16 set) to hit PatchAdrFar (Case 3).
+  while (masm.pc_offset() < 1 * MB + 0x8000) {
+    __ nop();
+  }
+  {
+    Assembler::BlockPoolsScope block_pools(&masm);
+    __ Bind(&table);
+    __ WriteJumpTableEntry(&target, table.pos());
+  }
+  CheckValidationSucceeds(i_isolate(), masm);
 }
 
 #endif  // V8_TARGET_ARCH_ARM64
