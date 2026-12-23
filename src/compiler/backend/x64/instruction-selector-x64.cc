@@ -3803,11 +3803,18 @@ void VisitCompareZero(InstructionSelector* selector, OpIndex user, OpIndex node,
                       InstructionCode opcode, FlagsContinuation* cont) {
   X64OperandGenerator g(selector);
   const Operation& op = selector->turboshaft_graph()->Get(node);
-  if (cont->IsBranch() &&
-      (cont->condition() == kNotEqual || cont->condition() == kEqual)) {
+  // For deopts, IsOnlyUserOfNodeInSameBlock also rejects a {node} that the
+  // FrameState captures.
+  if ((cont->IsBranch() || cont->IsDeoptimize() || cont->IsTrap()) &&
+      (cont->condition() == kNotEqual || cont->condition() == kEqual) &&
+      (opcode == kX64Cmp || opcode == kX64Cmp32) &&
+      selector->IsOnlyUserOfNodeInSameBlock(user, node)) {
+    const bool is64 = opcode == kX64Cmp;
+    // {node} can be a Word64 op truncated to Word32; require matching width.
+    const WordRepresentation expected_rep =
+        is64 ? WordRepresentation::Word64() : WordRepresentation::Word32();
     if (const WordBinopOp* binop = op.TryCast<WordBinopOp>()) {
-      if (selector->IsOnlyUserOfNodeInSameBlock(user, node)) {
-        const bool is64 = binop->rep == WordRepresentation::Word64();
+      if (binop->rep == expected_rep) {
         switch (binop->kind) {
           case WordBinopOp::Kind::kAdd:
             return VisitBinop(selector, node, is64 ? kX64Add : kX64Add32, cont);
@@ -3822,8 +3829,7 @@ void VisitCompareZero(InstructionSelector* selector, OpIndex user, OpIndex node,
         }
       }
     } else if (const ShiftOp* shift = op.TryCast<ShiftOp>()) {
-      if (selector->IsOnlyUserOfNodeInSameBlock(user, node)) {
-        const bool is64 = shift->rep == WordRepresentation::Word64();
+      if (shift->rep == expected_rep) {
         switch (shift->kind) {
           case ShiftOp::Kind::kShiftLeft:
             if (TryVisitWordShift(selector, node, is64 ? 64 : 32,

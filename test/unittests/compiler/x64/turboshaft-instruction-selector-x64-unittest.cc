@@ -2035,6 +2035,83 @@ TEST_F(TurboshaftInstructionSelectorTest, Word32BitwiseXorWithMinusOne) {
   EXPECT_EQ(s.ToVreg(n), s.ToVreg(s[0]->Output()));
 }
 
+TEST_F(TurboshaftInstructionSelectorTest,
+       DeoptimizeAndTrapIfCompareZeroFusion) {
+  // Emits DeoptimizeIf(condition) with {local} in the FrameState.
+  auto BuildDeoptimizeIf = [&](StreamBuilder& m, V<Word32> condition,
+                               OpIndex local) {
+    FrameStateData::Builder builder;
+    builder.AddInput(MachineType::AnyTagged(), m.Parameter(0));  // Closure.
+    builder.AddInput(MachineType::AnyTagged(), m.UndefinedConstant());
+    builder.AddInput(MachineType::Int32(), local);
+    builder.AddUnusedRegister();  // Accumulator.
+    const FrameStateInfo* info = zone()->New<FrameStateInfo>(
+        BytecodeOffset(0), OutputFrameStateCombine::Ignore(),
+        m.GetFrameStateFunctionInfo(0, 1));
+    V<EagerFrameState> frame_state = m.FrameState<EagerFrameState>(
+        builder.Inputs(), builder.inlined(),
+        builder.AllocateFrameStateData(*info, zone()));
+    m.DeoptimizeIf(condition, frame_state, DeoptimizeReason::kUnknown,
+                   FeedbackSource());
+    m.Return(m.Int32Constant(0));
+    return m.Build();
+  };
+
+  // The or sets the flags for the deopt.
+  {
+    StreamBuilder m(this, MachineType::Int32(), MachineType::AnyTagged(),
+                    MachineType::Int32(), MachineType::Int32());
+    V<Word32> result = m.Word32BitwiseOr(m.Parameter(1), m.Parameter(2));
+    Stream s = BuildDeoptimizeIf(m, result, m.Parameter(1));
+    ASSERT_EQ(1U, s.size());
+    EXPECT_EQ(kX64Or32, s[0]->arch_opcode());
+    EXPECT_EQ(kFlags_deoptimize, s[0]->flags_mode());
+    EXPECT_EQ(kNotEqual, s[0]->flags_condition());
+  }
+
+  // No fusion if the FrameState reads the result.
+  {
+    StreamBuilder m(this, MachineType::Int32(), MachineType::AnyTagged(),
+                    MachineType::Int32(), MachineType::Int32());
+    V<Word32> result = m.Word32BitwiseOr(m.Parameter(1), m.Parameter(2));
+    Stream s = BuildDeoptimizeIf(m, result, result);
+    ASSERT_EQ(2U, s.size());
+    EXPECT_EQ(kX64Or32, s[0]->arch_opcode());
+    EXPECT_EQ(kX64Cmp32, s[1]->arch_opcode());
+  }
+
+  // A load is not folded into the fused or across a store.
+  {
+    StreamBuilder m(this, MachineType::Int32(), MachineType::AnyTagged(),
+                    MachineType::Pointer(), MachineType::Int32());
+    V<Word32> load = m.Load(MachineType::Int32(), m.Parameter(1));
+    V<Word32> result = m.Word32BitwiseOr(m.Parameter(2), load);
+    m.Store(MachineRepresentation::kWord32, m.Parameter(1), m.IntPtrConstant(0),
+            m.Parameter(2), WriteBarrierKind::kNoWriteBarrier);
+    Stream s = BuildDeoptimizeIf(m, result, m.Parameter(2));
+    ASSERT_EQ(3U, s.size());
+    EXPECT_EQ(kX64Or32, s[2]->arch_opcode());
+    EXPECT_EQ(kFlags_deoptimize, s[2]->flags_mode());
+    EXPECT_EQ(kMode_None, s[2]->addressing_mode());
+  }
+
+#if V8_ENABLE_WEBASSEMBLY
+  // The or sets the flags for the trap.
+  {
+    StreamBuilder m(this, MachineType::Int32(), MachineType::Int32(),
+                    MachineType::Int32());
+    V<Word32> result = m.Word32BitwiseOr(m.Parameter(0), m.Parameter(1));
+    m.TrapIf(result, TrapId::kTrapMemOutOfBounds);
+    m.Return(m.Int32Constant(0));
+    Stream s = m.Build();
+    ASSERT_EQ(1U, s.size());
+    EXPECT_EQ(kX64Or32, s[0]->arch_opcode());
+    EXPECT_EQ(kFlags_trap, s[0]->flags_mode());
+    EXPECT_EQ(kNotEqual, s[0]->flags_condition());
+  }
+#endif  // V8_ENABLE_WEBASSEMBLY
+}
+
 TEST_F(TurboshaftInstructionSelectorTest, Word32BitwiseAndWith0xFF) {
   {
     StreamBuilder m(this, MachineType::Int32(), MachineType::Int32());
