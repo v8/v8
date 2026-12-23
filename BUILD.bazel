@@ -201,6 +201,27 @@ v8_flag(
     default = True,
 )
 
+# Do not bake host compiler ARM64 CPU features into mobile cross-compiled
+# snapshots (e.g. when mksnapshot runs on an Apple Silicon or Neoverse host
+# targeting older Android or iOS devices).
+selects.config_setting_group(
+    name = "v8_target_allows_host_cpu_arm_features",
+    match_any = [
+        "@v8//bazel/config:v8_target_arm",
+        "@v8//bazel/config:v8_target_linux",
+        "@v8//bazel/config:v8_target_macos",
+        "@v8//bazel/config:v8_target_windows",
+    ],
+)
+
+selects.config_setting_group(
+    name = "enable_host_cpu_arm_features",
+    match_all = [
+        ":is_v8_use_host_cpu_arm_features",
+        ":v8_target_allows_host_cpu_arm_features",
+    ],
+)
+
 # Default setting for v8_enable_maglev
 selects.config_setting_group(
     name = "maglev_by_default",
@@ -708,7 +729,6 @@ v8_config(
         "v8_enable_vtunejit": "ENABLE_VTUNE_JIT_INTERFACE",
         "v8_enable_undefined_double": "V8_ENABLE_UNDEFINED_DOUBLE",
         "v8_enable_maglev_kna_btree": "V8_ENABLE_MAGLEV_KNA_BTREE",
-        "v8_use_host_cpu_arm_features": "V8_USE_HOST_CPU_ARM_FEATURES",
         "v8_x64_16byte_stack_alignment": "V8_X64_16BYTE_STACK_ALIGNMENT",
         "v8_support_la57": "V8_SUPPORT_LA57",
         "v8_enable_icu4x_normalizer": "V8_ENABLE_ICU4X_NORMALIZER",
@@ -729,6 +749,9 @@ v8_config(
     ] + select({
         ":is_v8_jitless": [],
         "//conditions:default": ["V8_ENABLE_SPARKPLUG"],
+    }) + select({
+        ":enable_host_cpu_arm_features": ["V8_USE_HOST_CPU_ARM_FEATURES"],
+        "//conditions:default": [],
     }) + select({
         ":enable_sparkplug_plus_x64": ["V8_ENABLE_SPARKPLUG_PLUS"],
         ":enable_sparkplug_plus_arm64": ["V8_ENABLE_SPARKPLUG_PLUS"],
