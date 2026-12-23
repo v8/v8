@@ -1676,16 +1676,14 @@ void InstructionSelector::VisitChangeUint32ToUint64(OpIndex node) {
         // The load is now emitted for {node}, so {node} becomes the trapping
         // instruction and the original load can be dropped if unused.
         opcode |= AccessModeField::encode(kMemoryAccessTrapping);
-        MarkAsTrappingInstruction(node);
         SetTrappingLoadToRemove(input);
       }
       Instruction* load_instr = EmitLoad(this, input, opcode, node);
       if (load.is_trapping()) {
-        // FinishEmittedInstructions records the source position of {node}
-        // (the ChangeUint32ToUint64) on the last emitted instruction, which
-        // is the fused load. Override it with the position of the original
-        // load, so that an out-of-bounds trap reports the correct Wasm
-        // bytecode offset.
+        // Attach the original load's source position to the fused load so an
+        // out-of-bounds trap reports the load's Wasm bytecode offset. This runs
+        // before FinishEmittedInstructions, and SetSourcePosition keeps the
+        // first inserted entry.
         UpdateSourcePosition(load_instr, input);
       }
       return;

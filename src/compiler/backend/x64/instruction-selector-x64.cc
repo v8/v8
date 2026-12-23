@@ -2869,7 +2869,6 @@ void VisitFloatBinop(InstructionSelector* selector, OpIndex node,
         // produces.control_flow between right and node, and that the node has
         // no other uses. Therefore, we can record the fact that 'right' was
         // embedded in 'node' and we can later delete the Load instruction.
-        selector->MarkAsTrappingInstruction(node);
         avx_opcode |= AccessModeField::encode(kMemoryAccessTrapping);
         sse_opcode |= AccessModeField::encode(kMemoryAccessTrapping);
         selector->SetTrappingLoadToRemove(right);

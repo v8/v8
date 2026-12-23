@@ -109,7 +109,6 @@ InstructionSelector::InstructionSelector(
 {
   turboshaft_use_map_.emplace(*schedule_, zone);
   trapping_loads_to_remove_.emplace(static_cast<int>(node_count), zone);
-  additional_trapping_instructions_.emplace(static_cast<int>(node_count), zone);
 
   DCHECK_EQ(*max_unoptimized_frame_height, 0);  // Caller-initialized.
 
@@ -1542,9 +1541,6 @@ bool InstructionSelector::IsSourcePositionUsed(OpIndex node) {
     return dl->load_kind.with_trap_handler;
   }
 #endif  // V8_ENABLE_SIMD128
-  if (additional_trapping_instructions_->Contains(node.id())) {
-    return true;
-  }
   return false;
 }
 

@@ -655,13 +655,6 @@ class V8_EXPORT_PRIVATE InstructionSelector final
     trapping_loads_to_remove_->Add(node.id());
   }
 
-  // Records that this node embeds a TrappingLoad as operand, and so it is
-  // itself a trapping instruction, for which we'll need to record the source
-  // position.
-  void MarkAsTrappingInstruction(turboshaft::OpIndex node) {
-    additional_trapping_instructions_->Add(node.id());
-  }
-
   void UpdateSourcePosition(Instruction* instruction, turboshaft::OpIndex node);
   bool IsCommutative(turboshaft::OpIndex node) const;
   turboshaft::OpIndex block_terminator(const turboshaft::Block* block) const {
@@ -1673,7 +1666,6 @@ class V8_EXPORT_PRIVATE InstructionSelector final
   // Turboshaft-adapter only.
   std::optional<turboshaft::UseMap> turboshaft_use_map_;
   std::optional<BitVector> trapping_loads_to_remove_;
-  std::optional<BitVector> additional_trapping_instructions_;
 
 #if V8_TARGET_ARCH_64_BIT
   size_t node_count_;
