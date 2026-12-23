@@ -586,6 +586,12 @@ V8_OBJECT class JSTypedArray : public JSArrayBufferView {
       Isolate* isolate, DirectHandle<Object> receiver, const char* method_name,
       TypedArrayAccessMode access_mode = TypedArrayAccessMode::kRead);
 
+  // Reads a typed array element from {data_ptr}, using atomic loads when
+  // {is_shared} is set.
+  template <typename ElementType>
+  static inline ElementType ReadElement(const ElementType* data_ptr,
+                                        SharedFlag is_shared);
+
   // Dispatched behavior.
   DECL_PRINTER(JSTypedArray)
   DECL_VERIFIER(JSTypedArray)

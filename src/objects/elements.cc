@@ -3605,53 +3605,7 @@ class TypedElementsAccessor
   }
 
   static ElementType GetImpl(ElementType* data_ptr, IsSharedBuffer is_shared) {
-    // TODO(ishell, v8:8875): Independent of pointer compression, 8-byte size
-    // fields (external pointers, doubles and BigInt data) are not always
-    // 8-byte aligned.
-    if (!is_shared) {
-      return base::ReadUnalignedValue<ElementType>(
-          reinterpret_cast<Address>(data_ptr));
-    }
-
-    // The JavaScript memory model allows for racy reads and writes to a
-    // SharedArrayBuffer's backing store. Using relaxed atomics is not strictly
-    // required for JavaScript, but will avoid undefined behaviour in C++ and is
-    // unlikely to introduce noticeable overhead.
-    if (IsAligned(reinterpret_cast<uintptr_t>(data_ptr),
-                  alignof(std::atomic<ElementType>))) {
-      // Use a single relaxed atomic load.
-      static_assert(sizeof(std::atomic<ElementType>) == sizeof(ElementType));
-      // Note: acquire semantics are not needed here, but clang seems to merge
-      // this atomic load with the non-atomic load above if we use relaxed
-      // semantics. This will result in TSan failures.
-      return reinterpret_cast<std::atomic<ElementType>*>(data_ptr)->load(
-          std::memory_order_acquire);
-    }
-
-    // Some static CHECKs (are optimized out if succeeding) to ensure that
-    // {data_ptr} is at least four byte aligned, and {std::atomic<uint32_t>}
-    // has size and alignment of four bytes, such that we can cast the
-    // {data_ptr} to it.
-    CHECK_LE(kInt32Size, alignof(ElementType));
-    CHECK_EQ(kInt32Size, alignof(std::atomic<uint32_t>));
-    CHECK_EQ(kInt32Size, sizeof(std::atomic<uint32_t>));
-    // And dynamically check that we indeed have at least four byte alignment.
-    DCHECK(IsAligned(reinterpret_cast<uintptr_t>(data_ptr), kInt32Size));
-    // Load in multiple 32-bit words. Make {kNumWords} >= 1 to avoid compiler
-    // warnings for the empty array or memcpy to an empty object.
-    constexpr size_t kNumWords =
-        std::max(size_t{1}, sizeof(ElementType) / kInt32Size);
-    uint32_t words[kNumWords];
-    for (size_t word = 0; word < kNumWords; ++word) {
-      static_assert(sizeof(std::atomic<uint32_t>) == sizeof(uint32_t));
-      words[word] =
-          reinterpret_cast<std::atomic<uint32_t>*>(data_ptr)[word].load(
-              std::memory_order_relaxed);
-    }
-    ElementType result;
-    CHECK_EQ(sizeof(words), sizeof(result));
-    memcpy(&result, words, sizeof(result));
-    return result;
+    return JSTypedArray::ReadElement(data_ptr, SharedFlag(is_shared));
   }
 
   static PropertyDetails GetDetailsImpl(Tagged<JSObject> holder,

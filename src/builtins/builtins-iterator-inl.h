@@ -8,8 +8,9 @@
 #include "src/builtins/builtins-iterator.h"
 // Include the non-inl header before the rest of the headers.
 
+#include <type_traits>
+
 #include "src/base/float16.h"
-#include "src/base/memory.h"
 #include "src/base/numerics/safe_conversions.h"
 #include "src/execution/execution.h"
 #include "src/execution/isolate.h"
@@ -302,53 +303,61 @@ MaybeDirectHandle<Object> IterableForEach(
       }
       if (max_count_out) *max_count_out = len;
       bool is_resizable = kAllowJSExecution && typed_array->IsVariableLength();
+      const SharedFlag is_shared = typed_array->buffer()->is_shared();
 
       switch (kind) {
-#define TYPED_ARRAY_CASE(Type, type, TYPE, ctype)                              \
-  case TYPE##_ELEMENTS:                                                        \
-  case RAB_GSAB_##TYPE##_ELEMENTS: {                                           \
-    /* Skip BigInt's here as they often need to be handled differently. */     \
-    if constexpr (!std::is_same_v<int64_t, ctype> &&                           \
-                  !std::is_same_v<uint64_t, ctype>) {                          \
-      CHECK(!IsBigIntTypedArrayElementsKind(kind));                            \
-      for (size_t i = 0; i < len && (!max_count || i < *max_count); ++i) {     \
-        ctype val = base::ReadUnalignedValue<ctype>(                           \
-            reinterpret_cast<Address>(typed_array->DataPtr()) +                \
-            i * sizeof(ctype));                                                \
-        if constexpr (ElementsKind::TYPE##_ELEMENTS == FLOAT16_ELEMENTS) {     \
-          if (!double_visitor(fp16_ieee_to_fp32_value(val))) {                 \
-            CloseFreshArrayIterator(isolate, typed_array, i + 1);              \
-            return MaybeDirectHandle<Object>();                                \
-          }                                                                    \
-        } else if constexpr (std::is_integral_v<ctype> &&                      \
-                             base::kIsTypeInRangeForNumericType<int, ctype>) { \
-          auto cast = [](auto v) { return base::strict_cast<int>(v); };        \
-          if (!int_visitor(cast(val))) {                                       \
-            CloseFreshArrayIterator(isolate, typed_array, i + 1);              \
-            return MaybeDirectHandle<Object>();                                \
-          }                                                                    \
-        } else {                                                               \
-          static_assert(base::kIsTypeInRangeForNumericType<double, ctype>);    \
-          auto cast = [](auto v) { return base::strict_cast<double>(v); };     \
-          if (!double_visitor(cast(val))) {                                    \
-            CloseFreshArrayIterator(isolate, typed_array, i + 1);              \
-            return MaybeDirectHandle<Object>();                                \
-          }                                                                    \
-        }                                                                      \
-        len = is_resizable                                                     \
-                  ? typed_array->GetLengthOrOutOfBounds(out_of_bounds)         \
-                  : len;                                                       \
-        if (kAllowJSExecution &&                                               \
-            (out_of_bounds || typed_array->WasDetached())) {                   \
-          isolate->Throw(*isolate->factory()->NewTypeError(                    \
-              MessageTemplate::kTypedArrayDetachedErrorOperation,              \
-              isolate->factory()->NewStringFromAsciiChecked("iteration")));    \
-          return MaybeDirectHandle<Object>();                                  \
-        }                                                                      \
-      }                                                                        \
-      return isolate->root_handle(RootIndex::kUndefinedValue);                 \
-    }                                                                          \
-    break;                                                                     \
+#define TYPED_ARRAY_CASE(Type, type, TYPE, ctype)                             \
+  case TYPE##_ELEMENTS:                                                       \
+  case RAB_GSAB_##TYPE##_ELEMENTS: {                                          \
+    /* Skip BigInt's here as they often need to be handled differently. */    \
+    if constexpr (!std::is_same_v<int64_t, ctype> &&                          \
+                  !std::is_same_v<uint64_t, ctype>) {                         \
+      CHECK(!IsBigIntTypedArrayElementsKind(kind));                           \
+      auto iterate =                                                          \
+          [&]<bool kIsShared>(                                                \
+              std::bool_constant<kIsShared>) -> MaybeDirectHandle<Object> {   \
+        for (size_t i = 0; i < len && (!max_count || i < *max_count); ++i) {  \
+          ctype val = JSTypedArray::ReadElement(                              \
+              static_cast<const ctype*>(typed_array->DataPtr()) + i,          \
+              SharedFlag(kIsShared));                                         \
+          if constexpr (ElementsKind::TYPE##_ELEMENTS == FLOAT16_ELEMENTS) {  \
+            if (!double_visitor(fp16_ieee_to_fp32_value(val))) {              \
+              CloseFreshArrayIterator(isolate, typed_array, i + 1);           \
+              return MaybeDirectHandle<Object>();                             \
+            }                                                                 \
+          } else if constexpr (std::is_integral_v<ctype> &&                   \
+                               base::kIsTypeInRangeForNumericType<int,        \
+                                                                  ctype>) {   \
+            auto cast = [](auto v) { return base::strict_cast<int>(v); };     \
+            if (!int_visitor(cast(val))) {                                    \
+              CloseFreshArrayIterator(isolate, typed_array, i + 1);           \
+              return MaybeDirectHandle<Object>();                             \
+            }                                                                 \
+          } else {                                                            \
+            static_assert(base::kIsTypeInRangeForNumericType<double, ctype>); \
+            auto cast = [](auto v) { return base::strict_cast<double>(v); };  \
+            if (!double_visitor(cast(val))) {                                 \
+              CloseFreshArrayIterator(isolate, typed_array, i + 1);           \
+              return MaybeDirectHandle<Object>();                             \
+            }                                                                 \
+          }                                                                   \
+          len = is_resizable                                                  \
+                    ? typed_array->GetLengthOrOutOfBounds(out_of_bounds)      \
+                    : len;                                                    \
+          if (kAllowJSExecution &&                                            \
+              (out_of_bounds || typed_array->WasDetached())) {                \
+            isolate->Throw(*isolate->factory()->NewTypeError(                 \
+                MessageTemplate::kTypedArrayDetachedErrorOperation,           \
+                isolate->factory()->NewStringFromAsciiChecked("iteration"))); \
+            return MaybeDirectHandle<Object>();                               \
+          }                                                                   \
+        }                                                                     \
+        return isolate->root_handle(RootIndex::kUndefinedValue);              \
+      };                                                                      \
+      return V8_LIKELY(!is_shared) ? iterate(std::false_type{})               \
+                                   : iterate(std::true_type{});               \
+    }                                                                         \
+    break;                                                                    \
   }
         TYPED_ARRAYS(TYPED_ARRAY_CASE)
 #undef TYPED_ARRAY_CASE

@@ -2410,6 +2410,7 @@
 
   # Intentionally non-deterministic using shared arraybuffers between workers.
   'huge-typedarrays-*': [SKIP],
+  'math-sum-precise/regress-585058219': [SKIP],
   'wasm/atomic-wait-multi-memory': [SKIP],
   'wasm/atomics-stress': [SKIP],
   'wasm/atomics64-stress': [SKIP],
