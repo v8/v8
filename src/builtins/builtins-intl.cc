@@ -782,14 +782,8 @@ BUILTIN(LocaleConstructor) {
                                        Object::ToString(isolate, tag));
   }
 
-  // 10. Set options to ? CoerceOptionsToObject(options).
-  DirectHandle<JSReceiver> options_object;
-  ASSIGN_RETURN_FAILURE_ON_EXCEPTION(
-      isolate, options_object,
-      CoerceOptionsToObject(isolate, options, method_name));
-
-  RETURN_RESULT_OR_FAILURE(
-      isolate, JSLocale::New(isolate, map, locale_string, options_object));
+  RETURN_RESULT_OR_FAILURE(isolate,
+                           JSLocale::New(isolate, map, locale_string, options));
 }
 
 // https://tc39.es/ecma402/#sec-Intl.Locale.prototype.maximize

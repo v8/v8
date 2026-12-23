@@ -9,10 +9,15 @@
 #include "src/objects/js-locale.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
+#include <cstring>
 #include <map>
 #include <memory>
+#include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "src/execution/isolate.h"
@@ -35,6 +40,141 @@
 
 namespace v8 {
 namespace internal {
+
+// Per-isolate lazily allocated 4-entry MRU caches for `new Intl.Locale(tag)`
+// (with undefined options) and `Intl.Locale.prototype.baseName`. Owned by
+// `Isolate` and reset in `Isolate::clear_cached_icu_objects()`.
+class LocaleCaches {
+ public:
+  // Cap cached tag/baseName length so pathological tags cannot pin large
+  // buffers in the cache and callers can copy hits into a fixed stack buffer.
+  static constexpr size_t kMaxCachedTagLength = 128;
+
+  static std::shared_ptr<icu::Locale> GetLocale(Isolate* isolate,
+                                                DirectHandle<String> tag) {
+    LocaleCaches* caches = isolate->locale_caches();
+    if (!caches || tag->length() > kMaxCachedTagLength) return nullptr;
+    const std::shared_ptr<icu::Locale>* cached =
+        caches->locales_.Get([tag, isolate](const std::string& key) {
+          return tag->IsEqualTo(key, isolate);
+        });
+    return cached ? *cached : nullptr;
+  }
+
+  static void SetLocale(Isolate* isolate, std::string tag,
+                        std::shared_ptr<icu::Locale> locale) {
+    DCHECK(locale != nullptr);
+    DCHECK(!tag.empty());
+    // String::IsEqualTo compares stored bytes code-unit-by-code-unit, which is
+    // exact only for 7-bit ASCII keys (validated BCP 47 locale tags).
+    if (tag.length() > kMaxCachedTagLength ||
+        !std::all_of(tag.begin(), tag.end(),
+                     [](unsigned char c) { return c < 0x80; })) {
+      return;
+    }
+    GetOrCreate(isolate)->locales_.Set(std::move(tag), std::move(locale));
+  }
+
+  static std::optional<size_t> GetBaseName(
+      Isolate* isolate, const char* icu_base_name,
+      std::span<char, kMaxCachedTagLength> out) {
+    LocaleCaches* caches = isolate->locale_caches();
+    if (!caches) return std::nullopt;
+    std::string_view key(icu_base_name);
+    const std::string* cached = caches->base_names_.Get(
+        [key](const std::string& entry_key) { return entry_key == key; });
+    if (!cached) return std::nullopt;
+    DCHECK_LE(cached->size(), out.size());
+    std::memcpy(out.data(), cached->data(), cached->size());
+    return cached->size();
+  }
+
+  static void SetBaseName(Isolate* isolate, const char* icu_base_name,
+                          std::string base_name) {
+    DCHECK(!base_name.empty());
+    std::string_view key(icu_base_name);
+    if (base_name.length() > kMaxCachedTagLength ||
+        key.length() > kMaxCachedTagLength) {
+      return;
+    }
+    GetOrCreate(isolate)->base_names_.Set(std::string(key),
+                                          std::move(base_name));
+  }
+
+ private:
+  // 4 entries avoid thrashing when callers alternate between a few locales
+  // (e.g., 'en-US' and 'en') while keeping linear scan cost negligible.
+  static constexpr size_t kLocaleCacheSize = 4;
+
+  static LocaleCaches* GetOrCreate(Isolate* isolate) {
+    if (LocaleCaches* caches = isolate->locale_caches()) {
+      return caches;
+    }
+    Isolate::LocaleCachesPtr caches(new LocaleCaches(),
+                                    [](LocaleCaches* ptr) { delete ptr; });
+    LocaleCaches* raw = caches.get();
+    isolate->set_locale_caches(std::move(caches));
+    return raw;
+  }
+
+  template <typename Key, typename Value, size_t kSize>
+  class MruCache {
+   public:
+    static_assert(kSize > 0);
+
+    template <typename Predicate>
+    const Value* Get(Predicate&& matches) {
+      for (size_t i = 0; i < count_; ++i) {
+        if (matches(entries_[i].key)) {
+          if (i > 0) {
+            Entry hit = std::move(entries_[i]);
+            ShiftRight(i);
+            entries_[0] = std::move(hit);
+          }
+          return &entries_[0].value;
+        }
+      }
+      return nullptr;
+    }
+
+    void Set(Key key, Value value) {
+      size_t insert_at = count_ < kSize ? count_ : kSize - 1;
+      bool replaced = false;
+      for (size_t i = 0; i < count_; ++i) {
+        if (entries_[i].key == key) {
+          insert_at = i;
+          replaced = true;
+          break;
+        }
+      }
+      if (!replaced && count_ < kSize) {
+        ++count_;
+      }
+      ShiftRight(insert_at);
+      entries_[0] = Entry{std::move(key), std::move(value)};
+    }
+
+   private:
+    struct Entry {
+      Key key;
+      Value value;
+    };
+
+    void ShiftRight(size_t index) {
+      DCHECK_LT(index, kSize);
+      for (size_t i = index; i > 0; --i) {
+        entries_[i] = std::move(entries_[i - 1]);
+      }
+    }
+
+    std::array<Entry, kSize> entries_;
+    size_t count_ = 0;
+  };
+
+  MruCache<std::string, std::shared_ptr<icu::Locale>, kLocaleCacheSize>
+      locales_;
+  MruCache<std::string, std::string, kLocaleCacheSize> base_names_;
+};
 
 namespace {
 
@@ -317,28 +457,38 @@ bool IsValidVariants(std::string_view variants) {
   }
   return true;
 }
-Maybe<bool> ApplyOptionsToTag(Isolate* isolate, DirectHandle<String> tag,
-                              DirectHandle<JSReceiver> options,
-                              icu::LocaleBuilder* builder) {
-  if (tag->length() == 0) {
-    THROW_NEW_ERROR(isolate, NewRangeError(MessageTemplate::kLocaleNotEmpty));
-  }
-
-  std::string bcp47_tag = tag->ToStdString();
-  builder->setLanguageTag(bcp47_tag);
+std::optional<icu::Locale> ParseBcp47Tag(std::string_view bcp47_tag) {
   DCHECK(!bcp47_tag.empty());
   // 2. If IsStructurallyValidLanguageTag(tag) is false, throw a RangeError
   // exception.
-  if (!JSLocale::StartsWithUnicodeLanguageId(bcp47_tag.c_str())) {
-    return Just(false);
+  if (!JSLocale::StartsWithUnicodeLanguageId(bcp47_tag)) {
+    return std::nullopt;
   }
+  icu::LocaleBuilder builder;
+  builder.setLanguageTag(bcp47_tag);
   UErrorCode status = U_ZERO_ERROR;
-  icu::Locale canonicalized = builder->build(status);
+  icu::Locale canonicalized = builder.build(status);
   canonicalized.canonicalize(status);
-  if (U_FAILURE(status)) {
+  if (U_FAILURE(status) || canonicalized.isBogus()) {
+    return std::nullopt;
+  }
+  return canonicalized;
+}
+
+Maybe<bool> ApplyOptionsToTag(Isolate* isolate, DirectHandle<String> tag,
+                              DirectHandle<JSReceiver> options,
+                              icu::LocaleBuilder* builder) {
+  std::string bcp47_tag = tag->ToStdString();
+  if (bcp47_tag.empty()) {
+    THROW_NEW_ERROR(isolate, NewRangeError(MessageTemplate::kLocaleNotEmpty));
+  }
+
+  std::optional<icu::Locale> canonicalized = ParseBcp47Tag(bcp47_tag);
+  if (!canonicalized.has_value()) {
     return Just(false);
   }
-  builder->setLocale(canonicalized);
+  builder->setLocale(*canonicalized);
+  UErrorCode status = U_ZERO_ERROR;
 
   // 3. Let language be ? GetOption(options, "language", "string", undefined,
   // undefined).
@@ -452,12 +602,66 @@ Maybe<bool> ApplyOptionsToTag(Isolate* isolate, DirectHandle<String> tag,
   return Just(true);
 }
 
+DirectHandle<JSLocale> NewFromIcuLocale(
+    Isolate* isolate, DirectHandle<Map> map,
+    std::shared_ptr<icu::Locale> icu_locale) {
+  DirectHandle<Managed<icu::Locale>> managed_locale =
+      Managed<icu::Locale>::From(isolate, 0, std::move(icu_locale));
+
+  // Now all properties are ready, so we can allocate the result object.
+  DirectHandle<JSLocale> locale =
+      Cast<JSLocale>(isolate->factory()->NewFastOrSlowJSObjectFromMap(map));
+  DisallowGarbageCollection no_gc;
+  locale->set_icu_locale(*managed_locale);
+  return locale;
+}
+
+MaybeDirectHandle<JSLocale> NewFromTag(Isolate* isolate, DirectHandle<Map> map,
+                                       DirectHandle<String> locale_str) {
+  // All JSLocale operations treat the stored icu::Locale as read-only, so a
+  // cached shared_ptr<icu::Locale> can be safely shared across instances.
+  if (std::shared_ptr<icu::Locale> cached_locale =
+          LocaleCaches::GetLocale(isolate, locale_str)) {
+    return NewFromIcuLocale(isolate, map, std::move(cached_locale));
+  }
+
+  // Decode the tag once so parsing and cache insertion operate on the same
+  // local copy (avoiding both a second UTF-8 conversion and sandbox TOCTOU).
+  std::string bcp47_tag = locale_str->ToStdString();
+  if (bcp47_tag.empty()) {
+    THROW_NEW_ERROR(isolate, NewRangeError(MessageTemplate::kLocaleNotEmpty));
+  }
+
+  std::optional<icu::Locale> icu_locale = ParseBcp47Tag(bcp47_tag);
+  if (!icu_locale.has_value()) {
+    THROW_NEW_ERROR(isolate,
+                    NewRangeError(MessageTemplate::kLocaleBadParameters));
+  }
+
+  std::shared_ptr<icu::Locale> shared_locale =
+      std::make_shared<icu::Locale>(std::move(*icu_locale));
+  LocaleCaches::SetLocale(isolate, std::move(bcp47_tag), shared_locale);
+  return NewFromIcuLocale(isolate, map, std::move(shared_locale));
+}
+
 }  // namespace
 
 MaybeDirectHandle<JSLocale> JSLocale::New(Isolate* isolate,
                                           DirectHandle<Map> map,
                                           DirectHandle<String> locale_str,
-                                          DirectHandle<JSReceiver> options) {
+                                          DirectHandle<Object> options_obj) {
+  // 10. Set options to ? CoerceOptionsToObject(options).
+  if (IsUndefined(*options_obj)) {
+    // When options is undefined, CoerceOptionsToObject produces a fresh
+    // null-prototype object, so skipping options lookups is unobservable and
+    // the parsed icu::Locale depends only on locale_str.
+    return NewFromTag(isolate, map, locale_str);
+  }
+  DirectHandle<JSReceiver> options;
+  ASSIGN_RETURN_ON_EXCEPTION(
+      isolate, options,
+      CoerceOptionsToObject(isolate, options_obj, "Intl.Locale"));
+
   icu::LocaleBuilder builder;
   Maybe<bool> maybe_apply =
       ApplyOptionsToTag(isolate, locale_str, options, &builder);
@@ -481,26 +685,14 @@ MaybeDirectHandle<JSLocale> JSLocale::New(Isolate* isolate,
   }
 
   // 31. Set locale.[[Locale]] to r.[[locale]].
-  DirectHandle<Managed<icu::Locale>> managed_locale =
-      Managed<icu::Locale>::From(
-          isolate, 0, std::shared_ptr<icu::Locale>{icu_locale.clone()});
-
-  // Now all properties are ready, so we can allocate the result object.
-  DirectHandle<JSLocale> locale =
-      Cast<JSLocale>(isolate->factory()->NewFastOrSlowJSObjectFromMap(map));
-  DisallowGarbageCollection no_gc;
-  locale->set_icu_locale(*managed_locale);
-  return locale;
+  return NewFromIcuLocale(isolate, map,
+                          std::make_shared<icu::Locale>(std::move(icu_locale)));
 }
 
 namespace {
 
 MaybeDirectHandle<JSLocale> Construct(Isolate* isolate,
                                       const icu::Locale& icu_locale) {
-  DirectHandle<Managed<icu::Locale>> managed_locale =
-      Managed<icu::Locale>::From(
-          isolate, 0, std::shared_ptr<icu::Locale>{icu_locale.clone()});
-
   DirectHandle<JSFunction> constructor(
       isolate->native_context()->intl_locale_function(), isolate);
 
@@ -509,11 +701,8 @@ MaybeDirectHandle<JSLocale> Construct(Isolate* isolate,
       isolate, map,
       JSFunction::GetDerivedMap(isolate, constructor, constructor));
 
-  DirectHandle<JSLocale> locale =
-      Cast<JSLocale>(isolate->factory()->NewFastOrSlowJSObjectFromMap(map));
-  DisallowGarbageCollection no_gc;
-  locale->set_icu_locale(*managed_locale);
-  return locale;
+  return NewFromIcuLocale(isolate, map,
+                          std::shared_ptr<icu::Locale>{icu_locale.clone()});
 }
 
 }  // namespace
@@ -1024,10 +1213,26 @@ DirectHandle<Object> JSLocale::Region(Isolate* isolate,
 
 DirectHandle<String> JSLocale::BaseName(Isolate* isolate,
                                         DirectHandle<JSLocale> locale) {
-  icu::Locale icu_locale =
-      icu::Locale::createFromName(locale->icu_locale()->ptr()->getBaseName());
-  std::string base_name = Intl::ToLanguageTag(icu_locale).FromJust();
-  return isolate->factory()->NewStringFromAsciiChecked(base_name.c_str());
+  std::array<char, LocaleCaches::kMaxCachedTagLength> cached_buffer;
+  std::optional<size_t> cached_length;
+  {
+    DisallowGarbageCollection no_gc;
+    const char* icu_base_name = locale->icu_locale()->raw(no_gc)->getBaseName();
+    cached_length =
+        LocaleCaches::GetBaseName(isolate, icu_base_name, cached_buffer);
+  }
+  if (cached_length.has_value()) {
+    return isolate->factory()->NewStringFromAsciiChecked(
+        std::string_view(cached_buffer.data(), *cached_length));
+  }
+  Managed<icu::Locale>::Ptr icu_locale = locale->icu_locale()->ptr();
+  const char* icu_base_name = icu_locale->getBaseName();
+  icu::Locale base_locale = icu::Locale::createFromName(icu_base_name);
+  std::string base_name = Intl::ToLanguageTag(base_locale).FromJust();
+  DirectHandle<String> result =
+      isolate->factory()->NewStringFromAsciiChecked(base_name);
+  LocaleCaches::SetBaseName(isolate, icu_base_name, std::move(base_name));
+  return result;
 }
 
 DirectHandle<Object> JSLocale::Calendar(Isolate* isolate,

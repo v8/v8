@@ -32,7 +32,7 @@ V8_OBJECT class JSLocale : public JSObject {
   static MaybeDirectHandle<JSLocale> New(Isolate* isolate,
                                          DirectHandle<Map> map,
                                          DirectHandle<String> locale,
-                                         DirectHandle<JSReceiver> options);
+                                         DirectHandle<Object> options);
 
   static MaybeDirectHandle<JSLocale> Maximize(Isolate* isolate,
                                               DirectHandle<JSLocale> locale);

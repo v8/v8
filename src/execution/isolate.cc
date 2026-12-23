@@ -8256,6 +8256,7 @@ void Isolate::clear_cached_icu_objects() {
   for (int i = 0; i < kICUObjectCacheTypeCount; i++) {
     clear_cached_icu_object(static_cast<ICUObjectCacheType>(i));
   }
+  locale_caches_.reset();
 }
 
 #endif  // V8_INTL_SUPPORT

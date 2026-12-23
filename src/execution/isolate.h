@@ -167,6 +167,9 @@ class ThreadVisitor;  // Defined in v8threads.h
 class TieringManager;
 class TracingCpuProfilerImpl;
 class UnicodeCache;
+#ifdef V8_INTL_SUPPORT
+class LocaleCaches;
+#endif  // V8_INTL_SUPPORT
 struct ManagedPtrDestructor;
 
 template <StateTag Tag>
@@ -1740,6 +1743,13 @@ class V8_EXPORT_PRIVATE Isolate final : private HiddenFactory {
   void clear_cached_icu_object(ICUObjectCacheType cache_type);
   void clear_cached_icu_objects();
 
+  using LocaleCachesPtr =
+      std::unique_ptr<LocaleCaches, void (*)(LocaleCaches*)>;
+  LocaleCaches* locale_caches() const { return locale_caches_.get(); }
+  void set_locale_caches(LocaleCachesPtr caches) {
+    locale_caches_ = std::move(caches);
+  }
+
 #endif  // V8_INTL_SUPPORT
 
   enum class KnownPrototype { kNone, kObject, kArray, kString };
@@ -2757,6 +2767,8 @@ class V8_EXPORT_PRIVATE Isolate final : private HiddenFactory {
   };
 
   ICUObjectCacheEntry icu_object_cache_[kICUObjectCacheTypeCount];
+
+  LocaleCachesPtr locale_caches_{nullptr, [](LocaleCaches*) {}};
 #endif  // V8_INTL_SUPPORT
 
   // Whether the isolate has been created for snapshotting.
