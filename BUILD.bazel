@@ -4995,6 +4995,10 @@ v8_library(
         ":v8_shared_internal_headers",
     ],
     copts = ["-Wno-implicit-fallthrough"],
+    linkopts = select({
+        ":is_android_with_liblog": ["-llog"],
+        "//conditions:default": [],
+    }),
     deps = [
         ":llvm_libc_headers",
         "@abseil-cpp//absl/synchronization",
@@ -5231,10 +5235,6 @@ v8_binary(
     }),
     features = ["-use_header_modules"],
     icu_defines = ["V8_INTL_SUPPORT"],
-    linkopts = select({
-        ":is_android_with_liblog": ["-llog"],
-        "//conditions:default": [],
-    }),
     deps = [
         ":simdutf",
         "v8_libbase",
@@ -5260,10 +5260,6 @@ v8_binary(
         ":icu/generated_torque_initializers",
         ":icu/v8_initializers_files",
     ],
-    linkopts = select({
-        ":is_android_with_liblog": ["-llog"],
-        "//conditions:default": [],
-    }),
     noicu_deps = [":v8_libshared_noicu"],
     noicu_srcs = [
         ":noicu/generated_torque_initializers",
