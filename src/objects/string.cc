@@ -1236,14 +1236,14 @@ bool String::SlowEquals(
   if (len != other->length()) return false;
   if (len == 0) return true;
 
-  // Fast check: if at least one ThinString is involved, dereference it/them
-  // and restart.
-  if (Is<ThinString>(this) || Is<ThinString>(other)) {
+  // Fast check: if at least one ThinString is involved, dereference it/them.
+  Tagged<String> self = this;
+  if (Is<ThinString>(self) || Is<ThinString>(other)) {
+    if (Is<ThinString>(self)) self = Cast<ThinString>(self)->actual();
     if (Is<ThinString>(other)) other = Cast<ThinString>(other)->actual();
-    if (Is<ThinString>(this)) {
-      return Cast<ThinString>(this)->actual()->Equals(other);
-    } else {
-      return this->Equals(other);
+    if (self == other) return true;
+    if (Is<InternalizedString>(self) && Is<InternalizedString>(other)) {
+      return false;
     }
   }
 
@@ -1251,13 +1251,13 @@ bool String::SlowEquals(
   // a fast negative check can be performed.
   uint32_t this_hash;
   uint32_t other_hash;
-  if (TryGetHash(&this_hash) && other->TryGetHash(&other_hash)) {
+  if (self->TryGetHash(&this_hash) && other->TryGetHash(&other_hash)) {
 #ifdef ENABLE_SLOW_DCHECKS
     if (v8_flags.enable_slow_asserts) {
       if (this_hash != other_hash) {
         bool found_difference = false;
         for (uint32_t i = 0; i < len; i++) {
-          if (Get(i) != other->Get(i)) {
+          if (self->Get(i, access_guard) != other->Get(i, access_guard)) {
             found_difference = true;
             break;
           }
@@ -1269,7 +1269,7 @@ bool String::SlowEquals(
     if (this_hash != other_hash) return false;
   }
 
-  return SlowEqualsNonThinSameLength(len, other, access_guard);
+  return self->SlowEqualsNonThinSameLength(len, other, access_guard);
 }
 
 bool String::SlowEqualsNonThinSameLength(uint32_t len,
@@ -2037,32 +2037,21 @@ void SeqString::ClearPadding() {
 
 uint16_t ConsString::Get(
     uint32_t index, const SharedStringAccessGuardIfNeeded& access_guard) const {
-  DCHECK(index >= 0 && index < this->length());
+  DCHECK_LT(index, this->length());
 
-  // Check for a flattened cons string
-  if (second()->length() == 0) {
-    Tagged<String> left = first();
-    return left->Get(index);
-  }
-
-  Tagged<String> string = Cast<String>(this);
-
-  while (true) {
-    if (StringShape(string).IsCons()) {
-      Tagged<ConsString> cons_string = Cast<ConsString>(string);
-      Tagged<String> left = cons_string->first();
-      if (left->length() > index) {
-        string = left;
-      } else {
-        index -= left->length();
-        string = cons_string->second();
-      }
+  Tagged<ConsString> cons_string = this;
+  Tagged<String> string;
+  do {
+    Tagged<String> left = cons_string->first();
+    if (left->length() > index) {
+      string = left;
     } else {
-      return string->Get(index, access_guard);
+      index -= left->length();
+      string = cons_string->second();
     }
-  }
+  } while (TryCast(string, &cons_string));
 
-  UNREACHABLE();
+  return string->Get(index, access_guard);
 }
 
 void ConsString::PrintTree() {

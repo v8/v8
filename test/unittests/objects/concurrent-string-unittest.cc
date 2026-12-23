@@ -321,6 +321,52 @@ TEST_F(ConcurrentStringTest, InspectTwoByteExternalizing_ThinString) {
   thread->Join();
 }
 
+// Inspect nested unflattened and flattened ConsStrings from a background
+// thread.
+TEST_F(ConcurrentStringTest, InspectConsString) {
+  Factory* factory = i_isolate()->factory();
+  HandleScope handle_scope(i_isolate());
+
+  // Combined length must be >= ConsString::kMinLength (13).
+  DirectHandle<String> part1 = factory->NewStringFromAsciiChecked("28.1234");
+  DirectHandle<String> part2 = factory->NewStringFromAsciiChecked("567890");
+  DirectHandle<String> inner =
+      factory->NewConsString(part1, part2).ToHandleChecked();
+  EXPECT_TRUE(IsConsString(*inner));
+  EXPECT_FALSE(inner->IsFlat());
+
+  DirectHandle<String> part3 = factory->NewStringFromAsciiChecked("0");
+  DirectHandle<String> cons_string =
+      factory->NewConsString(inner, part3).ToHandleChecked();
+  EXPECT_TRUE(IsConsString(*cons_string));
+  EXPECT_FALSE(cons_string->IsFlat());
+
+  std::vector<uint16_t> chars;
+  for (uint32_t i = 0; i < cons_string->length(); ++i) {
+    chars.push_back(cons_string->Get(i));
+  }
+
+  auto inspect_on_background_thread = [&]() {
+    std::unique_ptr<PersistentHandles> ph = i_isolate()->NewPersistentHandles();
+    Handle<String> persistent_string = ph->NewHandle(cons_string);
+    base::Semaphore sema_started(0);
+    ConcurrentStringThread thread(i_isolate(), persistent_string, std::move(ph),
+                                  &sema_started, chars);
+    EXPECT_TRUE(thread.Start());
+    sema_started.Wait();
+    thread.Join();
+  };
+
+  inspect_on_background_thread();
+
+  // Flatten in place, leaving a flattened ConsString whose second() is empty.
+  String::Flatten(i_isolate(), cons_string);
+  EXPECT_TRUE(IsConsString(*cons_string));
+  EXPECT_TRUE(cons_string->IsFlat());
+
+  inspect_on_background_thread();
+}
+
 }  // anonymous namespace
 
 }  // namespace internal
