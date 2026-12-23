@@ -450,6 +450,9 @@
   # signal.
   'CpuProfilerTest.*': [SKIP],
   'CpuProfilerUninitializedTest.*': [SKIP],
+
+  # https://crbug.com/600081549
+  'ApiIcuTest.LocaleBaseNameCacheClearedDuringGC': [SKIP],
 }],  # tsan == True
 
 ##############################################################################
