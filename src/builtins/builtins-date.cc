@@ -254,14 +254,15 @@ BUILTIN(DatePrototypeSetFullYear) {
   HandleScope scope(isolate);
   CHECK_RECEIVER(JSDate, date, "Date.prototype.setFullYear");
   int const argc = args.length() - 1;
+  double const date_value = date->value();
   DirectHandle<Object> year = args.atOrUndefined(isolate, 1);
   ASSIGN_RETURN_FAILURE_ON_EXCEPTION(isolate, year,
                                      Object::ToNumber(isolate, year));
   double year_double = Object::NumberValue(*year), month_double = 0.0,
          day_double = 1.0;
   int time_within_day = 0;
-  if (!std::isnan(date->value())) {
-    int64_t const time_ms = static_cast<int64_t>(date->value());
+  if (!std::isnan(date_value)) {
+    int64_t const time_ms = static_cast<int64_t>(date_value);
     int64_t local_time_ms = isolate->date_cache()->ToLocal(time_ms);
     int const days = DateCache::DaysFromTime(local_time_ms);
     time_within_day = DateCache::TimeInDay(local_time_ms, days);
@@ -522,14 +523,15 @@ BUILTIN(DatePrototypeSetUTCFullYear) {
   HandleScope scope(isolate);
   CHECK_RECEIVER(JSDate, date, "Date.prototype.setUTCFullYear");
   int const argc = args.length() - 1;
+  double const date_value = date->value();
   DirectHandle<Object> year = args.atOrUndefined(isolate, 1);
   ASSIGN_RETURN_FAILURE_ON_EXCEPTION(isolate, year,
                                      Object::ToNumber(isolate, year));
   double year_double = Object::NumberValue(*year), month_double = 0.0,
          day_double = 1.0;
   int time_within_day = 0;
-  if (!std::isnan(date->value())) {
-    int64_t const time_ms = static_cast<int64_t>(date->value());
+  if (!std::isnan(date_value)) {
+    int64_t const time_ms = static_cast<int64_t>(date_value);
     int const days = DateCache::DaysFromTime(time_ms);
     time_within_day = DateCache::TimeInDay(time_ms, days);
     int year_int, month_int, day_int;
@@ -863,6 +865,7 @@ BUILTIN(DatePrototypeGetYear) {
 BUILTIN(DatePrototypeSetYear) {
   HandleScope scope(isolate);
   CHECK_RECEIVER(JSDate, date, "Date.prototype.setYear");
+  double const date_value = date->value();
   DirectHandle<Object> year = args.atOrUndefined(isolate, 1);
   ASSIGN_RETURN_FAILURE_ON_EXCEPTION(isolate, year,
                                      Object::ToNumber(isolate, year));
@@ -875,8 +878,8 @@ BUILTIN(DatePrototypeSetYear) {
     }
   }
   int time_within_day = 0;
-  if (!std::isnan(date->value())) {
-    int64_t const time_ms = static_cast<int64_t>(date->value());
+  if (!std::isnan(date_value)) {
+    int64_t const time_ms = static_cast<int64_t>(date_value);
     int64_t local_time_ms = isolate->date_cache()->ToLocal(time_ms);
     int const days = DateCache::DaysFromTime(local_time_ms);
     time_within_day = DateCache::TimeInDay(local_time_ms, days);

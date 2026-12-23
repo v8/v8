@@ -889,12 +889,6 @@
 ####
 # Roll-watcher patch
 [ALWAYS, {
-  'annexB/built-ins/Date/prototype/setYear/date-value-read-before-tonumber-time-part-correct-when-set-to-invalid': [SKIP],
-  'annexB/built-ins/Date/prototype/setYear/date-value-read-before-tonumber-time-part-correct-when-set-to-valid': [SKIP],
-  'built-ins/Date/prototype/setFullYear/date-value-read-before-tonumber-time-part-correct-when-set-to-invalid': [SKIP],
-  'built-ins/Date/prototype/setFullYear/date-value-read-before-tonumber-time-part-correct-when-set-to-valid': [SKIP],
-  'built-ins/Date/prototype/setUTCFullYear/date-value-read-before-tonumber-time-part-correct-when-set-to-invalid': [SKIP],
-  'built-ins/Date/prototype/setUTCFullYear/date-value-read-before-tonumber-time-part-correct-when-set-to-valid': [SKIP],
   'built-ins/SharedArrayBuffer/prototype/slice/zero-length-buffer': [SKIP],
   'intl402/NumberFormat/prototype/format/intl-mathematical-bounds': [SKIP],
 }],
