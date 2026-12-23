@@ -889,7 +889,6 @@
 ####
 # Roll-watcher patch
 [ALWAYS, {
-  'built-ins/SharedArrayBuffer/prototype/slice/zero-length-buffer': [SKIP],
   'intl402/NumberFormat/prototype/format/intl-mathematical-bounds': [SKIP],
 }],
 # End roll-watcher patch

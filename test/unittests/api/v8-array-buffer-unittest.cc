@@ -196,6 +196,39 @@ TEST_F(ArrayBufferTest, SharedArrayBufferByteSpan) {
   EXPECT_EQ(empty_mutable->data(), nullptr);
 }
 
+TEST_F(ArrayBufferTest, SharedArrayBufferSliceZeroLengthSameBackingStore) {
+  std::shared_ptr<BackingStore> backing_store =
+      SharedArrayBuffer::NewBackingStore(isolate(), 0);
+  Local<SharedArrayBuffer> sab1 =
+      SharedArrayBuffer::New(isolate(), backing_store);
+  Local<SharedArrayBuffer> sab2 =
+      SharedArrayBuffer::New(isolate(), backing_store);
+  Local<SharedArrayBuffer> sab3 = SharedArrayBuffer::New(isolate(), 0);
+
+  Local<Object> global = context()->Global();
+  global->Set(context(), String::NewFromUtf8Literal(isolate(), "sab1"), sab1)
+      .ToChecked();
+  global->Set(context(), String::NewFromUtf8Literal(isolate(), "sab2"), sab2)
+      .ToChecked();
+  global->Set(context(), String::NewFromUtf8Literal(isolate(), "sab3"), sab3)
+      .ToChecked();
+
+  // Distinct zero-length wrappers sharing the same empty BackingStore must
+  // throw TypeError when returned from @@species.
+  Local<Value> threw_type_error = RunJS(
+      "sab1.constructor = { [Symbol.species]: function() { return sab2; } };"
+      "let threw = false;"
+      "try { sab1.slice(); } catch (e) { threw = e instanceof TypeError; }"
+      "threw;");
+  EXPECT_TRUE(threw_type_error->IsTrue());
+
+  // Distinct zero-length wrappers with different empty BackingStores succeed.
+  Local<Value> sliced = RunJS(
+      "sab1.constructor = { [Symbol.species]: function() { return sab3; } };"
+      "sab1.slice();");
+  EXPECT_TRUE(sliced->StrictEquals(sab3));
+}
+
 TEST_F(ArrayBufferTest, ResizableArrayBufferByteSpan) {
   Local<Value> ab_val =
       RunJS("var rab = new ArrayBuffer(4, {maxByteLength: 16}); rab;");

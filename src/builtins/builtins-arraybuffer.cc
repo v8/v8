@@ -351,18 +351,31 @@ static Tagged<Object> SliceHelper(BuiltinArguments args, Isolate* isolate,
     }
 
     // * [AB] If SameValue(new, O) is true, throw a TypeError exception.
-    if (!is_shared && Object::SameValue(*new_, *args.receiver())) {
-      THROW_NEW_ERROR_RETURN_FAILURE(
-          isolate, NewTypeError(MessageTemplate::kArrayBufferSpeciesThis));
-    }
-
-    // * [SAB] If new.[[ArrayBufferData]] and O.[[ArrayBufferData]] are the same
-    //         Shared Data Block values, throw a TypeError exception.
-    if (is_shared &&
-        new_array_buffer->backing_store() == array_buffer->backing_store()) {
+    // * [SAB] If new.[[ArrayBufferData]] is O.[[ArrayBufferData]], throw a
+    //         TypeError exception.
+    if (Object::SameValue(*new_, *args.receiver())) {
       THROW_NEW_ERROR_RETURN_FAILURE(
           isolate,
-          NewTypeError(MessageTemplate::kSharedArrayBufferSpeciesThis));
+          NewTypeError(is_shared
+                           ? MessageTemplate::kSharedArrayBufferSpeciesThis
+                           : MessageTemplate::kArrayBufferSpeciesThis));
+    }
+
+    // Distinct zero-length SharedArrayBuffers share EmptyBackingStoreBuffer(),
+    // so when the raw pointers match, check BackingStore identity (distinct
+    // wrappers sharing one BackingStore) or non-empty aliasing (distinct
+    // non-empty BackingStores wrapping the same memory).
+    if (is_shared &&
+        new_array_buffer->backing_store() == array_buffer->backing_store()) {
+      std::shared_ptr<BackingStore> old_bs = array_buffer->GetBackingStore();
+      std::shared_ptr<BackingStore> new_bs =
+          new_array_buffer->GetBackingStore();
+      if (old_bs && new_bs &&
+          (old_bs == new_bs || (!old_bs->IsEmpty() && !new_bs->IsEmpty()))) {
+        THROW_NEW_ERROR_RETURN_FAILURE(
+            isolate,
+            NewTypeError(MessageTemplate::kSharedArrayBufferSpeciesThis));
+      }
     }
 
     // * If new.[[ArrayBufferByteLength]] < newLen, throw a TypeError exception.
