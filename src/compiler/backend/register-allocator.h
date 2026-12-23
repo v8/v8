@@ -730,8 +730,6 @@ class V8_EXPORT_PRIVATE LiveRange : public NON_EXPORTED_BASE(ZoneObject) {
 
   LiveRange* next() const { return next_; }
 
-  int relative_id() const { return relative_id_; }
-
   bool IsEmpty() const { return intervals_.empty(); }
 
   InstructionOperand GetAssignedOperand() const;
@@ -861,8 +859,7 @@ class V8_EXPORT_PRIVATE LiveRange : public NON_EXPORTED_BASE(ZoneObject) {
   friend class TopLevelLiveRange;
   friend Zone;
 
-  explicit LiveRange(int relative_id, MachineRepresentation rep,
-                     TopLevelLiveRange* top_level);
+  explicit LiveRange(MachineRepresentation rep, TopLevelLiveRange* top_level);
 
   void set_unhandled_queue_index(uint32_t index) {
     DCHECK(!HasRegisterAssigned());
@@ -902,9 +899,11 @@ class V8_EXPORT_PRIVATE LiveRange : public NON_EXPORTED_BASE(ZoneObject) {
   template <class T, int size>
   using NextBitField = ControlFlowRegisterHint::Next<T, size>;
 
-  // Unique among children of the same virtual register.
-  int relative_id_;
   uint32_t bits_;
+
+  // Index in `LinearScanAllocator::UnhandledLiveRangeQueue`, or
+  // `kNotInUnhandledQueue` when not in the queue.
+  uint32_t unhandled_queue_index_;
 
   UseIntervalVector intervals_;
   // This is a view into the `positions_` owned by the `TopLevelLiveRange`.
@@ -923,10 +922,6 @@ class V8_EXPORT_PRIVATE LiveRange : public NON_EXPORTED_BASE(ZoneObject) {
   // This is used as a cache in `RegisterFromFirstHint` during register
   // allocation.
   size_t current_hint_position_index_ = 0;
-
-  // Index in `LinearScanAllocator::UnhandledLiveRangeQueue`, or
-  // `kNotInUnhandledQueue` when not in the queue.
-  uint32_t unhandled_queue_index_;
 
   // Just a cache for `Start()` and `End()` that improves locality
   // (i.e., one less pointer indirection).
@@ -1080,8 +1075,6 @@ class V8_EXPORT_PRIVATE TopLevelLiveRange final : public LiveRange {
   // if no such range exists. Uses a binary search.
   LiveRange* GetChildCovers(LifetimePosition pos);
 
-  int GetNextChildId() { return ++last_child_id_; }
-
   bool HasSpillMoveInsertionLocations() const {
     return spill_move_insertion_locations_ != nullptr;
   }
@@ -1115,7 +1108,6 @@ class V8_EXPORT_PRIVATE TopLevelLiveRange final : public LiveRange {
       SpillAtLoopHeaderNotBeneficialField::Next<bool, 1>;
 
   int vreg_;
-  int last_child_id_;
   int spill_start_index_;
   union {
     // Correct value determined by spill_type()

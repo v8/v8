@@ -544,7 +544,8 @@ class GraphC1Visualizer {
   void PrintInputs(InputIterator* i, int count, const char* prefix);
   void PrintType(Node* node);
 
-  void PrintLiveRange(const LiveRange* range, const char* type, int vreg);
+  void PrintLiveRange(const LiveRange* range, const char* type, int vreg,
+                      int child_id);
   void PrintLiveRangeChain(const TopLevelLiveRange* range, const char* type);
 
   class Tag final {
@@ -820,17 +821,18 @@ void GraphC1Visualizer::PrintLiveRangeChain(const TopLevelLiveRange* range,
                                             const char* type) {
   if (range == nullptr || range->IsEmpty()) return;
   int vreg = range->vreg();
+  int child_id = 0;
   for (const LiveRange* child = range; child != nullptr;
-       child = child->next()) {
-    PrintLiveRange(child, type, vreg);
+       child = child->next(), ++child_id) {
+    PrintLiveRange(child, type, vreg, child_id);
   }
 }
 
 void GraphC1Visualizer::PrintLiveRange(const LiveRange* range, const char* type,
-                                       int vreg) {
+                                       int vreg, int child_id) {
   if (range != nullptr && !range->IsEmpty()) {
     PrintIndent();
-    os_ << vreg << ":" << range->relative_id() << " " << type;
+    os_ << vreg << ":" << child_id << " " << type;
     if (range->HasRegisterAssigned()) {
       AllocatedOperand op = AllocatedOperand::cast(range->GetAssignedOperand());
       if (op.IsRegister()) {
@@ -867,7 +869,7 @@ void GraphC1Visualizer::PrintLiveRange(const LiveRange* range, const char* type,
     }
 
     const TopLevelLiveRange* parent = range->TopLevel();
-    os_ << " " << parent->vreg() << ":" << parent->relative_id();
+    os_ << " " << parent->vreg() << ":0";
 
     // TODO(herhut) Find something useful to print for the hint field
     if (parent->get_bundle() != nullptr) {
@@ -1051,7 +1053,7 @@ void PrintScheduledGraph(std::ostream& os, const Schedule* schedule) {
 std::ostream& operator<<(std::ostream& os,
                          const LiveRangeAsJSON& live_range_json) {
   const LiveRange& range = live_range_json.range_;
-  os << "{\"id\":" << range.relative_id() << ",\"type\":";
+  os << "{\"id\":" << live_range_json.id_ << ",\"type\":";
   if (range.HasRegisterAssigned()) {
     const InstructionOperand op = range.GetAssignedOperand();
     os << "\"assigned\",\"op\":"
@@ -1109,15 +1111,16 @@ std::ostream& operator<<(
   bool first = true;
   int instruction_range[2] = {INT32_MAX, -1};
   os << "\"" << (vreg > 0 ? vreg : -vreg) << "\":{ \"child_ranges\":[";
+  int child_id = 0;
   for (const LiveRange* child = &(top_level_live_range_json.range_);
-       child != nullptr; child = child->next()) {
+       child != nullptr; child = child->next(), ++child_id) {
     if (!top_level_live_range_json.range_.IsEmpty()) {
       if (first) {
         first = false;
       } else {
         os << ",";
       }
-      os << LiveRangeAsJSON{*child, top_level_live_range_json.code_};
+      os << LiveRangeAsJSON{*child, top_level_live_range_json.code_, child_id};
       // Record the minimum and maximum positions observed within this
       // TopLevelLiveRange
       for (const UseInterval& interval : child->intervals()) {

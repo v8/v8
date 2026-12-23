@@ -219,6 +219,7 @@ std::ostream& operator<<(std::ostream& os,
 struct LiveRangeAsJSON {
   const LiveRange& range_;
   const InstructionSequence& code_;
+  int id_;
 };
 
 std::ostream& operator<<(std::ostream& os,

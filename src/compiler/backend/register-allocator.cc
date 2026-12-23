@@ -145,16 +145,14 @@ void UsePosition::ResolveHint(UsePosition* use_pos) {
 
 void LifetimePosition::Print() const { StdoutStream{} << *this << std::endl; }
 
-LiveRange::LiveRange(int relative_id, MachineRepresentation rep,
-                     TopLevelLiveRange* top_level)
-    : relative_id_(relative_id),
-      bits_(0),
+LiveRange::LiveRange(MachineRepresentation rep, TopLevelLiveRange* top_level)
+    : bits_(0),
+      unhandled_queue_index_(kNotInUnhandledQueue),
       intervals_(),
       positions_span_(),
       top_level_(top_level),
       next_(nullptr),
-      current_interval_(intervals_.begin()),
-      unhandled_queue_index_(kNotInUnhandledQueue) {
+      current_interval_(intervals_.begin()) {
   DCHECK(AllocatedOperand::IsSupportedRepresentation(rep));
   bits_ = AssignedRegisterField::encode(kUnassignedRegister) |
           RepresentationField::encode(rep) |
@@ -365,9 +363,7 @@ LiveRange* LiveRange::SplitAt(LifetimePosition position, Zone* zone) {
   CHECK_GT(End(), position);
   DCHECK(!IsInUnhandledQueue());
 
-  int new_id = TopLevel()->GetNextChildId();
-  LiveRange* result =
-      zone->New<LiveRange>(new_id, representation(), TopLevel());
+  LiveRange* result = zone->New<LiveRange>(representation(), TopLevel());
 
   // Partition original use intervals to the two live ranges.
 
@@ -652,9 +648,8 @@ struct TopLevelLiveRange::SpillMoveInsertionList : ZoneObject {
 
 TopLevelLiveRange::TopLevelLiveRange(int vreg, MachineRepresentation rep,
                                      Zone* zone)
-    : LiveRange(0, rep, this),
+    : LiveRange(rep, this),
       vreg_(vreg),
-      last_child_id_(0),
       spill_start_index_(kMaxInt),
       spill_operand_(nullptr),
       spill_move_insertion_locations_(nullptr),
@@ -876,8 +871,12 @@ void TopLevelLiveRange::AddUsePosition(UsePosition* use_pos, Zone* zone) {
 std::ostream& operator<<(std::ostream& os,
                          const PrintableLiveRange& printable_range) {
   const LiveRange* range = printable_range.range_;
-  os << "Range: " << range->TopLevel()->vreg() << ":" << range->relative_id()
-     << " ";
+  os << "Range: v" << range->TopLevel()->vreg() << "[";
+  if (range->IsEmpty()) {
+    os << "empty) ";
+  } else {
+    os << range->Start().value() << "..) ";
+  }
   if (range->TopLevel()->is_phi()) os << "phi ";
   if (range->TopLevel()->is_loop_phi()) os << "lphi ";
 
@@ -2496,13 +2495,13 @@ void BundleBuilder::BuildBundles() {
             data()->allocation_zone(), next_bundle_id_++);
         out->TryAddRange(out_range);
       }
-      TRACE("Processing phi for v%d with %d:%d\n", phi->virtual_register(),
-            out_range->vreg(), out_range->relative_id());
+      TRACE("Processing phi for v%d[%d..)\n", out_range->vreg(),
+            out_range->Start().value());
       bool phi_interferes_with_backedge_input = false;
       for (auto input : phi->operands()) {
         TopLevelLiveRange* input_range = data()->GetLiveRangeFor(input);
-        TRACE("Input value v%d with range %d:%d\n", input, input_range->vreg(),
-              input_range->relative_id());
+        TRACE("Input value v%d[%d..)\n", input_range->vreg(),
+              input_range->Start().value());
         LiveRangeBundle* input_bundle = input_range->get_bundle();
         if (input_bundle != nullptr) {
           TRACE("Merge\n");
@@ -2669,8 +2668,8 @@ size_t RegisterAllocator::SplitAndSpillRangesDefinedByMemoryOperand() {
       continue;
     }
     LifetimePosition start = range->Start();
-    TRACE("Live range %d:%d is defined by a spill operand.\n", range->vreg(),
-          range->relative_id());
+    TRACE("Live range v%d[%d..) is defined by a spill operand.\n",
+          range->vreg(), range->Start().value());
     LifetimePosition next_pos = start;
     if (next_pos.IsGapPosition()) {
       next_pos = next_pos.NextStart();
@@ -2705,8 +2704,8 @@ size_t RegisterAllocator::SplitAndSpillRangesDefinedByMemoryOperand() {
 LiveRange* RegisterAllocator::SplitRangeAt(LiveRange* range,
                                            LifetimePosition pos) {
   DCHECK(!range->TopLevel()->IsFixed());
-  TRACE("Splitting live range %d:%d at %d\n", range->TopLevel()->vreg(),
-        range->relative_id(), pos.value());
+  TRACE("Splitting live range v%d[%d..) at %d\n", range->TopLevel()->vreg(),
+        range->Start().value(), pos.value());
 
   if (pos <= range->Start()) return range;
 
@@ -2723,8 +2722,8 @@ LiveRange* RegisterAllocator::SplitBetween(LiveRange* range,
                                            LifetimePosition start,
                                            LifetimePosition end) {
   DCHECK(!range->TopLevel()->IsFixed());
-  TRACE("Splitting live range %d:%d in position between [%d, %d]\n",
-        range->TopLevel()->vreg(), range->relative_id(), start.value(),
+  TRACE("Splitting live range v%d[%d..) in position between [%d, %d]\n",
+        range->TopLevel()->vreg(), range->Start().value(), start.value(),
         end.value());
 
   LifetimePosition split_pos = FindOptimalSplitPos(start, end);
@@ -2825,7 +2824,8 @@ LifetimePosition RegisterAllocator::FindOptimalSpillingPos(
 void RegisterAllocator::Spill(LiveRange* range) {
   DCHECK(!range->spilled());
   TopLevelLiveRange* first = range->TopLevel();
-  TRACE("Spilling live range %d:%d\n", first->vreg(), range->relative_id());
+  TRACE("Spilling live range v%d[%d..)\n", first->vreg(),
+        range->Start().value());
 
   TRACE("Starting spill type is %d\n", static_cast<int>(first->spill_type()));
   if (first->HasNoSpillType()) {
@@ -3008,8 +3008,8 @@ void LinearScanAllocator::SpillNotLiveRanges(RangeRegisterSmallMap& to_be_live,
                            toplevel->representation()));
         ++it;
       } else {
-        TRACE("Putting back %d:%d\n", toplevel->vreg(),
-              active_range->relative_id());
+        TRACE("Putting back v%d[%d..)\n", toplevel->vreg(),
+              active_range->Start().value());
         LiveRange* split = SplitRangeAt(active_range, position);
         DCHECK_NE(split, active_range);
 
@@ -3048,16 +3048,16 @@ void LinearScanAllocator::SpillNotLiveRanges(RangeRegisterSmallMap& to_be_live,
       to_be_live.erase(found);
       if (expected_register == active_range->assigned_register()) {
         // Was life and in correct register, simply pass through.
-        TRACE("Keeping %d:%d in %s\n", toplevel->vreg(),
-              active_range->relative_id(),
+        TRACE("Keeping v%d[%d..) in %s\n", toplevel->vreg(),
+              active_range->Start().value(),
               RegisterName(active_range->assigned_register(),
                            active_range->representation()));
         ++it;
       } else {
         // Was life but wrong register. Split and schedule for
         // allocation.
-        TRACE("Scheduling %d:%d\n", toplevel->vreg(),
-              active_range->relative_id());
+        TRACE("Scheduling v%d[%d..)\n", toplevel->vreg(),
+              active_range->Start().value());
         LiveRange* split = SplitRangeAt(active_range, position);
         split->set_controlflow_hint(expected_register);
         AddToUnhandled(split);
@@ -3084,8 +3084,8 @@ void LinearScanAllocator::ReloadLiveRanges(
       // so we have to unspill it. Otherwise, it is already in the unhandled
       // queue waiting for processing.
       DCHECK(!to_resurrect->HasRegisterAssigned());
-      TRACE("Reload %d:%d starting at %d itself\n", range->vreg(),
-            to_resurrect->relative_id(), position.value());
+      TRACE("Reload v%d[%d..) itself\n", range->vreg(),
+            to_resurrect->Start().value());
       if (to_resurrect->spilled()) {
         to_resurrect->Unspill();
       } else {
@@ -3100,9 +3100,9 @@ void LinearScanAllocator::ReloadLiveRanges(
       // for allocation.
       DCHECK(to_resurrect->spilled());
       LiveRange* split = SplitRangeAt(to_resurrect, position);
-      TRACE("Reload %d:%d starting at %d as %d\n", range->vreg(),
-            to_resurrect->relative_id(), split->Start().value(),
-            split->relative_id());
+      TRACE("Reload v%d[%d..) as v%d[%d..)\n", range->vreg(),
+            to_resurrect->Start().value(), range->vreg(),
+            split->Start().value());
       DCHECK_NE(split, to_resurrect);
       to_resurrect = split;
     }
@@ -3748,8 +3748,8 @@ void LinearScanAllocator::AllocateRegisters() {
 
     DCHECK_NOT_NULL(current);
 
-    TRACE("Processing interval %d:%d start=%d\n", current->TopLevel()->vreg(),
-          current->relative_id(), position.value());
+    TRACE("Processing interval v%d[%d..)\n", current->TopLevel()->vreg(),
+          current->Start().value());
 
     // Now we can pop current, as we are sure to process it.
     unhandled_live_ranges().pop();
@@ -3782,8 +3782,8 @@ void LinearScanAllocator::SetLiveRangeAssignedRegister(LiveRange* range,
 }
 
 void LinearScanAllocator::AddToActive(LiveRange* range) {
-  TRACE("Add live range %d:%d in %s to active\n", range->TopLevel()->vreg(),
-        range->relative_id(),
+  TRACE("Add live range v%d[%d..) in %s to active\n", range->TopLevel()->vreg(),
+        range->Start().value(),
         RegisterName(range->assigned_register(), range->representation()));
   active_live_ranges().push_back(range);
   next_active_ranges_change_ =
@@ -3791,8 +3791,8 @@ void LinearScanAllocator::AddToActive(LiveRange* range) {
 }
 
 void LinearScanAllocator::AddToInactive(LiveRange* range) {
-  TRACE("Add live range %d:%d to inactive\n", range->TopLevel()->vreg(),
-        range->relative_id());
+  TRACE("Add live range v%d[%d..) to inactive\n", range->TopLevel()->vreg(),
+        range->Start().value());
   // `range->Start()` equals `range->NextStartAfter(range->Start())` without
   // searching `intervals_` when re-adding deferred fixed ranges.
   AddToInactive(range, range->Start());
@@ -3818,23 +3818,23 @@ void LinearScanAllocator::AddToUnhandled(LiveRange* range) {
   DCHECK(!range->HasRegisterAssigned() && !range->spilled());
   DCHECK(allocation_finger_ <= range->Start());
 
-  TRACE("Add live range %d:%d to unhandled\n", range->TopLevel()->vreg(),
-        range->relative_id());
+  TRACE("Add live range v%d[%d..) to unhandled\n", range->TopLevel()->vreg(),
+        range->Start().value());
   unhandled_live_ranges().insert(range);
 }
 
 ZoneVector<LiveRange*>::iterator LinearScanAllocator::ActiveToHandled(
     const ZoneVector<LiveRange*>::iterator it) {
-  TRACE("Moving live range %d:%d from active to handled\n",
-        (*it)->TopLevel()->vreg(), (*it)->relative_id());
+  TRACE("Moving live range v%d[%d..) from active to handled\n",
+        (*it)->TopLevel()->vreg(), (*it)->Start().value());
   return active_live_ranges().erase(it);
 }
 
 ZoneVector<LiveRange*>::iterator LinearScanAllocator::ActiveToInactive(
     const ZoneVector<LiveRange*>::iterator it, LifetimePosition position) {
   LiveRange* range = *it;
-  TRACE("Moving live range %d:%d from active to inactive\n",
-        range->TopLevel()->vreg(), range->relative_id());
+  TRACE("Moving live range v%d[%d..) from active to inactive\n",
+        range->TopLevel()->vreg(), range->Start().value());
   LifetimePosition next_active = range->NextStartAfter(position);
   DCHECK_GT(next_active, position);
   AddToInactive(range, next_active);
@@ -3844,8 +3844,8 @@ ZoneVector<LiveRange*>::iterator LinearScanAllocator::ActiveToInactive(
 LinearScanAllocator::InactiveLiveRangeQueue::iterator
 LinearScanAllocator::InactiveToHandled(InactiveLiveRangeQueue::iterator it) {
   LiveRange* range = it->range;
-  TRACE("Moving live range %d:%d from inactive to handled\n",
-        range->TopLevel()->vreg(), range->relative_id());
+  TRACE("Moving live range v%d[%d..) from inactive to handled\n",
+        range->TopLevel()->vreg(), range->Start().value());
   // This must keep the order of `inactive_live_ranges` intact since callers
   // rely on it being sorted.
   return inactive_live_ranges(range->assigned_register()).erase(it);
@@ -3856,8 +3856,8 @@ LinearScanAllocator::InactiveToActive(InactiveLiveRangeQueue::iterator it,
                                       LifetimePosition position) {
   LiveRange* range = it->range;
   active_live_ranges().push_back(range);
-  TRACE("Moving live range %d:%d from inactive to active\n",
-        range->TopLevel()->vreg(), range->relative_id());
+  TRACE("Moving live range v%d[%d..) from inactive to active\n",
+        range->TopLevel()->vreg(), range->Start().value());
   next_active_ranges_change_ =
       std::min(next_active_ranges_change_, range->NextEndAfter(position));
   // Keep the remaining tail of `inactive_live_ranges` sorted so
@@ -4055,16 +4055,17 @@ bool LinearScanAllocator::TryAllocatePreferredReg(
       current->RegisterFromBundle(&hint_register) ||
       current->RegisterFromInitialRange(&hint_register)) {
     TRACE(
-        "Found reg hint %s (free until [%d) for live range %d:%d (end %d[).\n",
+        "Found reg hint %s (free until [%d) for live range v%d[%d..) (end "
+        "%d[).\n",
         RegisterName(hint_register, current->representation()),
         free_until_pos[hint_register].value(), current->TopLevel()->vreg(),
-        current->relative_id(), current->End().value());
+        current->Start().value(), current->End().value());
 
     // The desired register is free until the end of the current live range.
     if (free_until_pos[hint_register] >= current->End()) {
-      TRACE("Assigning preferred reg %s to live range %d:%d\n",
+      TRACE("Assigning preferred reg %s to live range v%d[%d..)\n",
             RegisterName(hint_register, current->representation()),
-            current->TopLevel()->vreg(), current->relative_id());
+            current->TopLevel()->vreg(), current->Start().value());
       SetLiveRangeAssignedRegister(current, hint_register);
       return true;
     }
@@ -4184,9 +4185,9 @@ bool LinearScanAllocator::TryAllocateFreeReg(
   // Register reg is available at the range start and is free until the range
   // end.
   DCHECK_GE(pos, current->End());
-  TRACE("Assigning free reg %s to live range %d:%d\n",
+  TRACE("Assigning free reg %s to live range v%d[%d..)\n",
         RegisterName(reg, current->representation()),
-        current->TopLevel()->vreg(), current->relative_id());
+        current->TopLevel()->vreg(), current->Start().value());
   SetLiveRangeAssignedRegister(current, reg);
 
   return true;
@@ -4357,9 +4358,9 @@ void LinearScanAllocator::AllocateBlockedReg(LiveRange* current) {
 
   // Register reg is not blocked for the whole range.
   DCHECK(block_pos[reg] >= current->End());
-  TRACE("Assigning blocked reg %s to live range %d:%d\n",
+  TRACE("Assigning blocked reg %s to live range v%d[%d..)\n",
         RegisterName(reg, current->representation()),
-        current->TopLevel()->vreg(), current->relative_id());
+        current->TopLevel()->vreg(), current->Start().value());
   SetLiveRangeAssignedRegister(current, reg);
 
   // This register was not free. Thus we need to find and spill
@@ -4548,8 +4549,8 @@ void LinearScanAllocator::SpillBetweenUntil(LiveRange* range,
     if (GetInstructionBlock(data()->code(), second_part->Start())
             ->IsDeferred()) {
       // Try to use the same register as before.
-      TRACE("Setting control flow hint for %d:%d to %s\n",
-            third_part->TopLevel()->vreg(), third_part->relative_id(),
+      TRACE("Setting control flow hint for v%d[%d..) to %s\n",
+            third_part->TopLevel()->vreg(), third_part->Start().value(),
             RegisterName(range->controlflow_hint(), range->representation()));
       third_part->set_controlflow_hint(range->controlflow_hint());
     }
