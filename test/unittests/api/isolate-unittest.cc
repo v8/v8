@@ -366,47 +366,57 @@ TEST_F(IncumbentContextTest, MicrotaskBarrierBlocksOuterFramesAndScopes) {
 }
 
 TEST_F(IncumbentContextTest, FinalizationRegistryCleanupUsesRegistryContext) {
-  HandleScope handle_scope(isolate());
-  auto Str = [&](const char* s) {
-    return String::NewFromUtf8(isolate(), s).ToLocalChecked();
-  };
-  auto Run = [&](Local<Context> context, const char* script) {
-    Context::Scope scope(context);
-    return Script::Compile(context, Str(script))
-        .ToLocalChecked()
-        ->Run(context)
-        .ToLocalChecked();
-  };
-
   Global<Object> recorded_incumbent_global;
-  Local<External> record_data = External::New(
-      isolate(), &recorded_incumbent_global, kExternalPointerTypeTagDefault);
-  Local<FunctionTemplate> record_incumbent = FunctionTemplate::New(
-      isolate(),
-      [](const FunctionCallbackInfo<Value>& info) {
-        auto* recorded = static_cast<Global<Object>*>(
-            info.Data().As<External>()->Value(kExternalPointerTypeTagDefault));
-        Local<Context> incumbent_context =
-            info.GetIsolate()->GetIncumbentContext();
-        ASSERT_FALSE(incumbent_context.IsEmpty());
-        recorded->Reset(info.GetIsolate(), incumbent_context->Global());
-      },
-      record_data);
-  Local<ObjectTemplate> global_template = ObjectTemplate::New(isolate());
-  global_template->Set(isolate(), "recordIncumbent", record_incumbent);
-
-  Local<Context> context_a = Context::New(isolate(), nullptr, global_template);
-  Local<Context> context_c = Context::New(isolate(), nullptr, global_template);
-  Local<Object> global_a = context_a->Global();
-  Local<Object> global_c = context_c->Global();
-
-  Local<String> security_token = Str("security_token");
-  context_a->SetSecurityToken(security_token);
-  context_c->SetSecurityToken(security_token);
-  global_a->Set(context_a, Str("c"), global_c).ToChecked();
+  Global<Context> saved_context_a;
+  Global<Context> saved_context_c;
+  Global<Object> saved_global_a;
 
   {
-    HandleScope inner_scope(isolate());
+    HandleScope setup_scope(isolate());
+    auto Str = [&](const char* s) {
+      return String::NewFromUtf8(isolate(), s).ToLocalChecked();
+    };
+    auto Run = [&](Local<Context> context, const char* script) {
+      Context::Scope scope(context);
+      return Script::Compile(context, Str(script))
+          .ToLocalChecked()
+          ->Run(context)
+          .ToLocalChecked();
+    };
+
+    Local<External> record_data = External::New(
+        isolate(), &recorded_incumbent_global, kExternalPointerTypeTagDefault);
+    Local<FunctionTemplate> record_incumbent = FunctionTemplate::New(
+        isolate(),
+        [](const FunctionCallbackInfo<Value>& info) {
+          auto* recorded =
+              static_cast<Global<Object>*>(info.Data().As<External>()->Value(
+                  kExternalPointerTypeTagDefault));
+          Local<Context> incumbent_context =
+              info.GetIsolate()->GetIncumbentContext();
+          ASSERT_FALSE(incumbent_context.IsEmpty());
+          recorded->Reset(info.GetIsolate(), incumbent_context->Global());
+        },
+        record_data);
+    Local<ObjectTemplate> global_template = ObjectTemplate::New(isolate());
+    global_template->Set(isolate(), "recordIncumbent", record_incumbent);
+
+    Local<Context> context_a =
+        Context::New(isolate(), nullptr, global_template);
+    Local<Context> context_c =
+        Context::New(isolate(), nullptr, global_template);
+    Local<Object> global_a = context_a->Global();
+    Local<Object> global_c = context_c->Global();
+
+    Local<String> security_token = Str("security_token");
+    context_a->SetSecurityToken(security_token);
+    context_c->SetSecurityToken(security_token);
+    global_a->Set(context_a, Str("c"), global_c).ToChecked();
+
+    saved_context_a.Reset(isolate(), context_a);
+    saved_context_c.Reset(isolate(), context_c);
+    saved_global_a.Reset(isolate(), global_a);
+
     Run(context_a,
         "globalThis.fr = new FinalizationRegistry("
         "    c.recordIncumbent.bind(null));"
@@ -422,15 +432,18 @@ TEST_F(IncumbentContextTest, FinalizationRegistryCleanupUsesRegistryContext) {
   }
 
   {
+    HandleScope check_scope(isolate());
+    Local<Context> context_c = saved_context_c.Get(isolate());
     Context::Scope scope_c(context_c);
     Context::BackupIncumbentScope outer_incumbent(context_c);
     while (v8::platform::PumpMessageLoop(internal::V8::GetCurrentPlatform(),
                                          isolate())) {
     }
-  }
 
-  ASSERT_FALSE(recorded_incumbent_global.IsEmpty());
-  EXPECT_EQ(global_a, recorded_incumbent_global.Get(isolate()));
+    ASSERT_FALSE(recorded_incumbent_global.IsEmpty());
+    EXPECT_EQ(saved_global_a.Get(isolate()),
+              recorded_incumbent_global.Get(isolate()));
+  }
 }
 
 TEST_F(TestWithPlatform, IsolateCrashKeys) {
