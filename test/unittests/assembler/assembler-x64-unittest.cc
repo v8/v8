@@ -25,6 +25,8 @@
 // (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 // OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
+#include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -33,12 +35,14 @@
 #include "src/base/numbers/double.h"
 #include "src/base/platform/platform.h"
 #include "src/base/utils/random-number-generator.h"
+#include "src/codegen/assembler-inl.h"
 #include "src/codegen/macro-assembler.h"
 #include "src/execution/simulator.h"
 #include "src/heap/factory.h"
 #include "src/objects/objects-inl.h"
 #include "src/utils/ostreams.h"
 #include "test/common/assembler-tester.h"
+#include "test/common/flag-utils.h"
 #include "test/unittests/test-utils.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -4487,6 +4491,108 @@ TEST_F(AssemblerX64Test, AssemblerX64APX_F_NDD) {
   CHECK_EQ(0, memcmp(expected, desc.buffer, sizeof(expected)));
 }
 #endif  // V8_ENABLE_APX_F
+
+// Verifies that x64's partial constant pool separates entries with distinct
+// RelocInfo::Modes even when their 64-bit bit patterns are identical, while
+// continuing to deduplicate repeated loads of the same (value, mode) pair.
+TEST_F(AssemblerX64Test, PartialConstPoolSeparatesRelocModes) {
+  FlagScope<bool> partial_pool(&v8_flags.partial_constant_pool, true);
+  // Use non-int32 64-bit patterns so movq must emit a 64-bit immediate.
+  constexpr Address kValue = 0x00007f1234560000;
+  constexpr Address kPatchedExtRef = 0x00007f9988770000;
+  std::array<RelocInfo::Mode, 3> modes = {
+      RelocInfo::NO_INFO,
+      RelocInfo::EXTERNAL_REFERENCE,
+      RelocInfo::OFF_HEAP_TARGET,
+  };
+  std::sort(modes.begin(), modes.end());
+
+  // Exercise all 6 permutations of the three pool-eligible relocation modes.
+  do {
+    auto buffer = AllocateAssemblerBuffer();
+    AssemblerOptions options;
+    // Ensure EXTERNAL_REFERENCE and OFF_HEAP_TARGET relocations are emitted
+    // even when --debug-code is disabled.
+    options.record_reloc_info_for_serialization = true;
+    Assembler masm(options, buffer->CreateView());
+
+    // Emit the same 64-bit pattern once per mode, then repeat modes[0] to
+    // ensure same-mode deduplication stays intact while cross-mode loads remain
+    // distinct. Avoid rdi/rcx because arg1 maps to rdi on SysV and rcx on
+    // Win64.
+    int offsets[5];
+    offsets[0] = masm.pc_offset();
+    __ movq(rax, Immediate64(kValue, modes[0]));
+    offsets[1] = masm.pc_offset();
+    __ movq(r9, Immediate64(kValue, modes[1]));
+    offsets[2] = masm.pc_offset();
+    __ movq(rdx, Immediate64(kValue, modes[2]));
+    offsets[3] = masm.pc_offset();
+    __ movq(r8, Immediate64(kValue, modes[0]));
+    offsets[4] = masm.pc_offset();
+
+    __ movq(Operand(arg1, 0 * kInt64Size), rax);
+    __ movq(Operand(arg1, 1 * kInt64Size), r9);
+    __ movq(Operand(arg1, 2 * kInt64Size), rdx);
+    __ movq(Operand(arg1, 3 * kInt64Size), r8);
+    __ ret(0);
+
+    CodeDesc desc;
+    masm.GetCode(isolate(), &desc);
+
+    // Distinct modes must each emit a full 10-byte `REX.W movq reg, imm64`;
+    // the repeated modes[0] load should fold into a 7-byte RIP-relative load.
+    EXPECT_EQ(offsets[1] - offsets[0], 10);
+    EXPECT_EQ(offsets[2] - offsets[1], 10);
+    EXPECT_EQ(offsets[3] - offsets[2], 10);
+    EXPECT_EQ(offsets[4] - offsets[3], 7);
+
+    // Verify both relocatable modes retained their own RelocInfo entry, and
+    // patch EXTERNAL_REFERENCE in place to simulate relocation.
+    int ext_ref_count = 0;
+    int off_heap_count = 0;
+    constexpr int kMask = RelocInfo::ModeMask(RelocInfo::EXTERNAL_REFERENCE) |
+                          RelocInfo::ModeMask(RelocInfo::OFF_HEAP_TARGET);
+    WritableJitAllocation jit_allocation =
+        WritableJitAllocation::ForNonExecutableMemory(
+            reinterpret_cast<Address>(desc.buffer), desc.instr_size,
+            ThreadIsolation::JitAllocationType::kInstructionStream);
+    base::Vector<uint8_t> instructions(desc.buffer, desc.instr_size);
+    base::Vector<const uint8_t> reloc_info(
+        desc.buffer + desc.buffer_size - desc.reloc_size, desc.reloc_size);
+    for (WritableRelocIterator it(jit_allocation, instructions, reloc_info,
+                                  kNullAddress, kMask);
+         !it.done(); it.next()) {
+      if (it.rinfo()->rmode() == RelocInfo::EXTERNAL_REFERENCE) {
+        ++ext_ref_count;
+        it.rinfo()->set_target_external_reference(kPatchedExtRef,
+                                                  SKIP_ICACHE_FLUSH);
+      } else if (it.rinfo()->rmode() == RelocInfo::OFF_HEAP_TARGET) {
+        ++off_heap_count;
+      }
+    }
+    EXPECT_EQ(ext_ref_count, 1);
+    EXPECT_EQ(off_heap_count, 1);
+
+    // Execute the patched code and confirm only the EXTERNAL_REFERENCE load(s)
+    // observe kPatchedExtRef while NO_INFO and OFF_HEAP_TARGET keep kValue.
+    buffer->MakeExecutable();
+    auto fn =
+        GeneratedCode<void(uint64_t*)>::FromBuffer(isolate(), buffer->start());
+    uint64_t results[4] = {};
+    fn.Call(results);
+
+    auto expected_for = [&](RelocInfo::Mode mode) -> uint64_t {
+      return mode == RelocInfo::EXTERNAL_REFERENCE
+                 ? static_cast<uint64_t>(kPatchedExtRef)
+                 : static_cast<uint64_t>(kValue);
+    };
+    EXPECT_EQ(results[0], expected_for(modes[0]));
+    EXPECT_EQ(results[1], expected_for(modes[1]));
+    EXPECT_EQ(results[2], expected_for(modes[2]));
+    EXPECT_EQ(results[3], expected_for(modes[0]));
+  } while (std::next_permutation(modes.begin(), modes.end()));
+}
 
 #undef __
 
