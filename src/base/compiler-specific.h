@@ -147,15 +147,17 @@
 // Annotates a return statement indicating that the compiler must convert it to
 // a tail call. Can only be used on return statements where caller and callee
 // have compatible signatures and calling conventions.
-// Disabled on PowerPC and MIPS where non-local/template calls cannot be
-// tail-called (PPC ELFv2 TOC-pointer restoration; MIPS backend limitation).
-#if defined(__clang__) && defined(__has_cpp_attribute) && \
-    !defined(V8_HOST_ARCH_PPC64) && !defined(V8_HOST_ARCH_MIPS64)
-#if __has_cpp_attribute(clang::musttail)
+// Disabled on:
+// - PowerPC: ELFv2 TOC-pointer restoration prevents non-local/template tail
+//   calls.
+// - MIPS: backend limitation prevents non-local/template tail calls.
+// - 32-bit ARM with Clang < 20: backend unconditionally rejected sret musttail.
+#if defined(__clang__) && __has_cpp_attribute(clang::musttail) && \
+    !defined(V8_HOST_ARCH_PPC64) &&  /* PPC ELFv2 TOC-pointer */  \
+    !defined(V8_HOST_ARCH_MIPS64) && /* MIPS backend limit */     \
+    (!defined(V8_HOST_ARCH_ARM) || __clang_major__ >= 20) /* ARM < 20 sret */
 #define V8_MUSTTAIL [[clang::musttail]]
-#endif
-#endif
-#ifndef V8_MUSTTAIL
+#else
 #define V8_MUSTTAIL
 #endif
 
