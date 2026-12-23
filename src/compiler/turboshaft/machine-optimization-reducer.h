@@ -2305,13 +2305,12 @@ class MachineOptimizationReducer : public Next {
         break;
     }
 
-    // If index is invalid and base is `left+right`, we use `left` as base and
-    // `right` as index.
+    // If index is invalid and base is `left+right`, split it into base and
+    // index so ReduceMemoryIndex can fold shifts into `element_scale`.
     if (!index.valid() && matcher_.Is<Opmask::kWord64Add>(base_idx)) {
       DCHECK_EQ(element_scale, 0);
       const WordBinopOp& base = matcher_.Cast<WordBinopOp>(base_idx);
-      base_idx = base.left();
-      index = base.right();
+      std::tie(base_idx, index) = SplitAddBaseAndIndex(base);
       // We go through the Store stack again, which might merge {index} into
       // {offset}, or just do other optimizations on this Store.
       __ Store(base_idx, index, value, kind, stored_rep, write_barrier, offset,
@@ -2414,13 +2413,12 @@ class MachineOptimizationReducer : public Next {
       }
     }
 
-    // If index is invalid and base is `left+right`, we use `left` as base and
-    // `right` as index.
+    // If index is invalid and base is `left+right`, split it into base and
+    // index so ReduceMemoryIndex can fold shifts into `element_scale`.
     if (!index.valid() && matcher_.Is<Opmask::kWord64Add>(base_idx)) {
       DCHECK_EQ(element_scale, 0);
       const WordBinopOp& base = matcher_.Cast<WordBinopOp>(base_idx);
-      base_idx = base.left();
-      index = base.right();
+      std::tie(base_idx, index) = SplitAddBaseAndIndex(base);
       // We go through the Load stack again, which might merge {index} into
       // {offset}, or just do other optimizations on this Load.
       return __ Load(base_idx, index, kind, loaded_rep, result_rep, offset,
@@ -2429,6 +2427,24 @@ class MachineOptimizationReducer : public Next {
 
     return Next::ReduceLoad(base_idx, index, kind, loaded_rep, result_rep,
                             offset, element_scale, gc_reordering);
+  }
+
+  std::pair<OpIndex, OpIndex> SplitAddBaseAndIndex(const WordBinopOp& add) {
+    OpIndex base = add.left();
+    OpIndex index = add.right();
+    if (const ConstantOp* index_const = matcher_.TryCast<ConstantOp>(index)) {
+      // ReduceWordBinop canonicalizes constants (including ExternalConstant)
+      // onto the RHS. Keep non-integral constants in `base` (and integral
+      // constants in `index` so ReduceMemoryIndex folds them into `offset`).
+      if (!index_const->IsIntegral()) {
+        std::swap(base, index);
+      }
+    } else if (matcher_.Is<Opmask::kWord64ShiftLeft>(base)) {
+      // Put a left-shifted operand in `index` so ReduceMemoryIndex can fold the
+      // shift into `element_scale`.
+      std::swap(base, index);
+    }
+    return {base, index};
   }
 
 #if V8_ENABLE_WEBASSEMBLY

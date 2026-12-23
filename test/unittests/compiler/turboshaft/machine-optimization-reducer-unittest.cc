@@ -948,4 +948,70 @@ TEST_F(MachineOptimizationReducerTest, SelectSameValues) {
   }
 }
 
+#if V8_TARGET_ARCH_64_BIT
+TEST_F(MachineOptimizationReducerTest, SplitAddBaseAndIndexFoldsShiftScale) {
+  const RegisterRepresentation rep64 = RegisterRepresentation::Word64();
+  const RegisterRepresentation rep32 = RegisterRepresentation::Word32();
+
+  // Case 1: ExternalConstant + (index << 2). ReduceWordBinop canonicalizes
+  // ExternalConstant onto the RHS, and ReduceLoad should keep it as base so
+  // ReduceMemoryIndex folds the shift into element_scale = 2.
+  {
+    base::SmallVector<RegisterRepresentation, 1> reps = {rep64};
+    auto test = CreateFromGraph(base::VectorOf(reps), [](auto& t) {
+      V<Word64> index = t.template GetParameter<Word64>(0);
+      V<Word64> shifted = t.Asm().Word64ShiftLeft(index, 2);
+      V<WordPtr> base =
+          t.Asm().ExternalConstant(ExternalReference::address_of_min_int());
+      V<Word64> addr = t.Asm().Word64Add(base, shifted);
+      V<Word32> loaded = t.Asm().Load(addr, LoadOp::Kind::RawAligned(),
+                                      MemoryRepresentation::Uint32(), 8);
+      t.Capture(loaded, "loaded");
+      t.Asm().Return(loaded);
+    });
+
+    test.Run<MachineOptimizationReducer>();
+    const LoadOp* load = test.GetCapturedAs<LoadOp>("loaded");
+    ASSERT_NE(load, nullptr);
+    EXPECT_TRUE(test.graph().Get(load->base()).Is<ConstantOp>());
+    ASSERT_TRUE(load->index().valid());
+    EXPECT_TRUE(test.graph().Get(load->index().value()).Is<ParameterOp>());
+    EXPECT_EQ(load->element_size_log2, 2);
+    EXPECT_EQ(load->offset, 8);
+  }
+
+  // Case 2: (index << 2) + base_param on Store. ReduceStore should put the
+  // non-shifted base parameter in base and fold the shift into element_scale.
+  {
+    base::SmallVector<RegisterRepresentation, 3> reps = {rep64, rep64, rep32};
+    auto test = CreateFromGraph(base::VectorOf(reps), [](auto& t) {
+      V<Word64> base = t.template GetParameter<Word64>(0);
+      V<Word64> index = t.template GetParameter<Word64>(1);
+      V<Word32> val = t.template GetParameter<Word32>(2);
+      V<Word64> shifted = t.Asm().Word64ShiftLeft(index, 2);
+      V<Word64> addr = t.Asm().Word64Add(shifted, base);
+      t.Asm().Store(addr, val, StoreOp::Kind::RawAligned(),
+                    MemoryRepresentation::Uint32(),
+                    WriteBarrierKind::kNoWriteBarrier, 4);
+      t.Asm().Return(val);
+    });
+
+    test.Run<MachineOptimizationReducer>();
+    const StoreOp* store = nullptr;
+    for (OpIndex idx : test.graph().AllOperationIndices()) {
+      if (const StoreOp* s = test.graph().Get(idx).TryCast<StoreOp>()) {
+        store = s;
+        break;
+      }
+    }
+    ASSERT_NE(store, nullptr);
+    EXPECT_EQ(store->element_size_log2, 2);
+    EXPECT_EQ(store->offset, 4);
+    ASSERT_TRUE(store->index().valid());
+    EXPECT_TRUE(test.graph().Get(store->base()).Is<ParameterOp>());
+    EXPECT_TRUE(test.graph().Get(store->index().value()).Is<ParameterOp>());
+  }
+}
+#endif  // V8_TARGET_ARCH_64_BIT
+
 }  // namespace v8::internal::compiler::turboshaft
