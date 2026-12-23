@@ -1838,13 +1838,20 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
       __ cpopw(i.OutputRegister(), i.InputRegister(0));
       break;
 #endif
-    case kRiscvTst32:
-      __ And(kScratchReg, i.InputRegister(0), i.InputOperand(1));
+    case kRiscvTst32: {
+      Operand mask = i.InputOperand(1);
+      __ And(kScratchReg, i.InputRegister(0), mask);
 #if V8_TARGET_ARCH_RISCV64
-      __ SignExtendWord(kScratchReg, kScratchReg);
+      // A non-negative 12-bit immediate lowers to andi/c.andi, which clears
+      // the upper bits; other forms may leave dirty upper bits.
+      if (mask.is_reg() || !RelocInfo::IsNoInfo(mask.rmode()) ||
+          !is_int12(mask.immediate()) || mask.immediate() < 0) {
+        __ SignExtendWord(kScratchReg, kScratchReg);
+      }
 #endif
       // Pseudo-instruction used for cmp/branch. No opcode emitted here.
       break;
+    }
     case kRiscvRor32:
       __ Ror(i.OutputRegister(), i.InputRegister(0), i.InputOperand(1));
       break;
