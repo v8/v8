@@ -3510,6 +3510,42 @@ TEST_F(ValueSerializerTestWithSharedArrayBufferClone,
   ExpectScriptTrue(
       "new Uint8Array(result[0], 0, 4).toString() === '0,1,128,255'");
 }
+
+TEST_F(ValueSerializerTestWithSharedArrayBufferClone,
+       DecodeWebAssemblyMemoryRejectsOlderVersion) {
+  i::DisableHandleChecksForMockingScope mocking_scope;
+
+  std::vector<uint8_t> data(65536);
+  InitializeData(data, true);
+
+  EXPECT_CALL(serializer_delegate_,
+              GetSharedArrayBufferId(isolate(), input_buffer()))
+      .WillOnce(Return(Just(0U)));
+  EXPECT_CALL(deserializer_delegate_, GetSharedArrayBufferFromId(isolate(), 0U))
+      .Times(0);
+
+  Local<Value> input;
+  {
+    Context::Scope scope(serialization_context());
+    const int32_t kMaxPages = 1;
+    i::Isolate* i_isolate = reinterpret_cast<i::Isolate*>(isolate());
+    i::DirectHandle<i::JSArrayBuffer> buffer =
+        Utils::OpenDirectHandle(*input_buffer());
+    input = Utils::Convert<i::WasmMemoryObject, Value>(
+        i::WasmMemoryObject::New(i_isolate, buffer, buffer->GetBackingStore(),
+                                 kMaxPages, i::wasm::AddressType::kI32));
+  }
+  std::vector<uint8_t> encoded = EncodeTest(input);
+  ASSERT_GE(encoded.size(), 2u);
+  ASSERT_EQ(0xFF, encoded[0]);
+  ASSERT_EQ(v8::CurrentValueSerializerFormatVersion(), encoded[1]);
+
+  encoded[1] = v8::CurrentValueSerializerFormatVersion() - 1;
+  InvalidDecodeTest(encoded);
+
+  encoded[1] = 13;
+  InvalidDecodeTest(encoded);
+}
 #endif  // V8_ENABLE_WEBASSEMBLY
 
 TEST_F(ValueSerializerTest, UnsupportedHostObject) {

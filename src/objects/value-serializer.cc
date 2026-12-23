@@ -2804,10 +2804,11 @@ MaybeDirectHandle<WasmMemoryObject> ValueDeserializer::ReadWasmMemory() {
     return {};
   }
 
-  // A shared JSArrayBuffer is required and can only be deserialized via a
-  // delegate. Check this before allocating an incomplete WasmMemoryObject and
-  // adding it to the ID map.
-  if (delegate_ == nullptr) return {};
+  // Shared WebAssembly.Memory serialization only happens in-process with the
+  // current wire format (never persisted across versions) and requires a
+  // delegate to resolve the shared JSArrayBuffer. Check this before allocating
+  // an incomplete WasmMemoryObject and adding it to the ID map.
+  if (delegate_ == nullptr || version_ != kLatestVersion) return {};
 
   // To break a cycle on deserialization, we first allocate the
   // `WasmMemoryObject`, then read the `JSArrayBuffer`, then link the two.
@@ -2825,28 +2826,15 @@ MaybeDirectHandle<WasmMemoryObject> ValueDeserializer::ReadWasmMemory() {
   DirectHandle<JSArrayBuffer> buffer = Cast<JSArrayBuffer>(buffer_object);
   if (!buffer->is_shared()) return {};
 
-  // If the memory was grown in the meantime, the JSArrayBuffer we just read
-  // might be stale. In that case, we don't link it to the WasmMemoryObject, so
-  // the first access to the `buffer` property will create a fresh
-  // JSArrayBuffer with the correct length.
-  // We use GetByteLength() here because for resizable shared buffers,
-  // byte_length() will trigger a DCHECK.
   std::shared_ptr<BackingStore> backing_store = buffer->GetBackingStore();
   // Update the managed backing store first.
   result->managed_backing_store()->SetManagedObject(
       backing_store, isolate_, backing_store->byte_length());
-  // Register the memory object in the isolate and the isolate in the global
-  // registry for the backing store. This must happen before we check if the
-  // buffer is stale. If it grows between the registration and the check, we
-  // will see it's stale. If it grows after the check, we will receive a
-  // broadcast and refresh the buffer on the next access.
-  GlobalBackingStoreRegistry::AddSharedWasmMemoryObject(isolate_, backing_store,
-                                                        result);
-
-  if (buffer->GetByteLength() >= backing_store->byte_length()) {
-    // Link the two.
-    WasmMemoryObject::SetNewBuffer(isolate_, result, buffer);
-  }
+  // Link the two. SetNewBuffer registers `result` in
+  // GlobalBackingStoreRegistry, and GetArrayBuffer /
+  // ChangeArrayBufferResizability refresh stale fixed-length shared buffers on
+  // access.
+  WasmMemoryObject::SetNewBuffer(isolate_, result, buffer);
 
   return result;
 }
