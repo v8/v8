@@ -395,17 +395,17 @@ void Assembler::PatchInHeapNumberRequest(Address pc,
 }
 
 // Partial Constant Pool.
-bool ConstPool::AddSharedEntry(uint64_t data, int offset) {
-  auto existing = entries_.find(data);
+bool ConstPool::AddSharedEntry(EntryKey key, int offset) {
+  auto existing = entries_.find(key);
   if (existing == entries_.end()) {
-    entries_.insert(std::make_pair(data, offset + kMoveImm64Offset));
+    entries_.emplace(key, offset + kMoveImm64Offset);
     return false;
   }
 
   // Make sure this is called with strictly ascending offsets.
   DCHECK_GT(offset + kMoveImm64Offset, existing->second);
 
-  entries_.insert(std::make_pair(data, offset + kMoveRipRelativeDispOffset));
+  entries_.emplace(key, offset + kMoveRipRelativeDispOffset);
   return true;
 }
 
@@ -425,7 +425,7 @@ bool ConstPool::TryRecordEntry(intptr_t data, RelocInfo::Mode mode) {
 
   uint64_t raw_data = static_cast<uint64_t>(data);
   int offset = assm_->pc_offset();
-  return AddSharedEntry(raw_data, offset);
+  return AddSharedEntry({raw_data, mode}, offset);
 }
 
 bool ConstPool::IsMoveRipRelative(Address instr) {
@@ -439,13 +439,13 @@ void ConstPool::PatchEntries() {
   auto iter = entries_.begin();
   if (iter == entries_.end()) return;
 
-  // Read off the first value/offset pair before starting the loop proper.
-  std::pair<uint64_t, int> first_entry_of_range = *iter;
+  // Read off the first key/offset pair before starting the loop proper.
+  std::pair<EntryKey, int> first_entry_of_range = *iter;
   while (++iter != entries_.end()) {
-    // Check if we've entered a new set of values.
+    // Check if we've entered a new set of keys.
     if (first_entry_of_range.first != iter->first) {
       // Make sure that this iterator is both the (exclusive) end of the
-      // previous value's equal range, and the start of this value's equal
+      // previous key's equal range, and the start of this key's equal
       // range.
       DCHECK_EQ(entries_.equal_range(first_entry_of_range.first).second, iter);
       DCHECK_EQ(entries_.equal_range(iter->first).first, iter);
