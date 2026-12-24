@@ -6477,43 +6477,52 @@ V8_INLINE void Simulator::DecodeRVIType() {
 
 V8_INLINE void Simulator::DecodeRVSType() {
   switch (instr_.InstructionBits() & kSTypeMask) {
-    case RO_SB:
-      if (!ProbeMemory(rs1() + s_imm12(), sizeof(int8_t))) return;
-      WriteMem<uint8_t>(rs1() + s_imm12(), (uint8_t)rs2(), instr_.instr());
+    case RO_SB: {
+      sreg_t addr = rs1() + s_imm12();
+      if (!ProbeMemory(addr, sizeof(int8_t))) return;
+      WriteMem<uint8_t>(addr, (uint8_t)rs2(), instr_.instr());
       break;
-    case RO_SH:
-      if (!ProbeMemory(rs1() + s_imm12(), sizeof(int16_t))) return;
-      WriteMem<uint16_t>(rs1() + s_imm12(), (uint16_t)rs2(), instr_.instr());
+    }
+    case RO_SH: {
+      sreg_t addr = rs1() + s_imm12();
+      if (!ProbeMemory(addr, sizeof(int16_t))) return;
+      WriteMem<uint16_t>(addr, (uint16_t)rs2(), instr_.instr());
       break;
-    case RO_SW:
-      if (!ProbeMemory(rs1() + s_imm12(), sizeof(int32_t))) return;
-      WriteMem<uint32_t>(rs1() + s_imm12(), (uint32_t)rs2(), instr_.instr());
+    }
+    case RO_SW: {
+      sreg_t addr = rs1() + s_imm12();
+      if (!ProbeMemory(addr, sizeof(int32_t))) return;
+      WriteMem<uint32_t>(addr, (uint32_t)rs2(), instr_.instr());
       break;
+    }
 #ifdef V8_TARGET_ARCH_RISCV64
-    case RO_SD:
-      if (!ProbeMemory(rs1() + s_imm12(), sizeof(int64_t))) return;
-      WriteMem<uint64_t>(rs1() + s_imm12(), (uint64_t)rs2(), instr_.instr());
+    case RO_SD: {
+      sreg_t addr = rs1() + s_imm12();
+      if (!ProbeMemory(addr, sizeof(int64_t))) return;
+      WriteMem<uint64_t>(addr, (uint64_t)rs2(), instr_.instr());
       break;
+    }
 #endif /*V8_TARGET_ARCH_RISCV64*/
     // TODO(riscv): use F Extension macro block
     case RO_FSH: {
-      if (!ProbeMemory(rs1() + s_imm12(), sizeof(uint16_t))) return;
-      WriteMem<uint16_t>(rs1() + s_imm12(),
-                         get_fpu_register_Float16(rs2_reg(), false),
+      sreg_t addr = rs1() + s_imm12();
+      if (!ProbeMemory(addr, sizeof(uint16_t))) return;
+      WriteMem<uint16_t>(addr, get_fpu_register_Float16(rs2_reg(), false),
                          instr_.instr());
       break;
     }
     case RO_FSW: {
-      if (!ProbeMemory(rs1() + s_imm12(), sizeof(float))) return;
-      WriteMem<Float32>(rs1() + s_imm12(),
-                        get_fpu_register_Float32(rs2_reg(), false),
+      sreg_t addr = rs1() + s_imm12();
+      if (!ProbeMemory(addr, sizeof(float))) return;
+      WriteMem<Float32>(addr, get_fpu_register_Float32(rs2_reg(), false),
                         instr_.instr());
       break;
     }
     // TODO(riscv): use D Extension macro block
     case RO_FSD: {
-      if (!ProbeMemory(rs1() + s_imm12(), sizeof(double))) return;
-      WriteMem<Float64>(rs1() + s_imm12(), get_fpu_register_Float64(rs2_reg()),
+      sreg_t addr = rs1() + s_imm12();
+      if (!ProbeMemory(addr, sizeof(double))) return;
+      WriteMem<Float64>(addr, get_fpu_register_Float64(rs2_reg()),
                         instr_.instr());
       break;
     }
