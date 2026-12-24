@@ -51,6 +51,18 @@ class CodeGen {
   fast::Expression* Expression(int depth = 0);
   fast::Expression* ObjectLiteral(int depth = 0);
   fast::Expression* ArrayLiteral(int depth = 0);
+  // The elements of a new array: `value` at a random position among `count`
+  // literals. Each literal is a hole with the probability `hole_chance`.
+  // Writes the position of `value`. The literals have no side effects if the
+  // context has `cannot_throw`.
+  std::vector<fast::Expression*> LiteralsAround(fast::Expression* value,
+                                                int count, double hole_chance,
+                                                size_t* position);
+  // A new object literal with `value` under `key`, among `count` literals
+  // under new keys. The literals have no side effects if the context has
+  // `cannot_throw`.
+  fast::Expression* ObjectAround(fast::Expression* value, std::string_view key,
+                                 int count);
   // A function or arrow expression with a generated body. If
   // `parameter_types` is not null, the parameters get types (see
   // Parameters()), and their types go to `parameter_types`.

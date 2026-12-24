@@ -27,8 +27,14 @@ struct ShapesGenerator {
 // Generators for program shapes that the other generators do not make. Most
 // of these shapes come from Fuzzilli. They make imitations of values, literal
 // factories, number chains, control flow shapes, well-known symbol hooks and
-// iterator chains. ObjectFlow is not from Fuzzilli. It makes object flows in
-// an optimized function.
+// iterator chains. These generators are not from Fuzzilli:
+// - ObjectFlow makes object flows in an optimized function.
+// - CalleeInlining calls a callee with captured local variables and little
+//   feedback from a function that the program optimizes.
+// - SharedCallee makes one callee that several callers share, with values of
+//   different kinds.
+// - LoopCarriedValues makes values that live across nested loops of an
+//   optimized function.
 std::vector<ShapesGenerator> ShapesGenerators();
 
 // Fuzzilli's program templates (V8CommonProfile.swift, ProgramTemplates.swift)

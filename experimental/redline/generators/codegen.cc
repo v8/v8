@@ -1004,6 +1004,36 @@ REDLINE_TUNABLE(kArrayHoleyNumberHoleChance,
                 "probability that an element of such an array literal is a "
                 "hole");
 
+std::vector<fast::Expression*> CodeGen::LiteralsAround(fast::Expression* value,
+                                                       int count,
+                                                       double hole_chance,
+                                                       size_t* position) {
+  Random& r = rng();
+  std::vector<fast::Expression*> elements;
+  for (int i = 0; i < count; i++) {
+    const bool hole = hole_chance > 0 && r.Chance(hole_chance);
+    elements.push_back(hole ? nullptr : Literal());
+  }
+  *position = r.Index(elements.size() + 1);
+  elements.insert(elements.begin() + static_cast<std::ptrdiff_t>(*position),
+                  value);
+  return elements;
+}
+
+fast::Expression* CodeGen::ObjectAround(fast::Expression* value,
+                                        std::string_view key, int count) {
+  Random& r = rng();
+  std::vector<fast::Node*> properties;
+  for (int i = 0; i < count; i++) {
+    properties.push_back(
+        mk::Prop(tree(), ctx_.builder.FreshName("k"), Literal()));
+  }
+  const size_t position = r.Index(properties.size() + 1);
+  properties.insert(properties.begin() + static_cast<std::ptrdiff_t>(position),
+                    mk::Prop(tree(), key, value));
+  return mk::Object(tree(), std::move(properties));
+}
+
 fast::Expression* CodeGen::ArrayLiteral(int depth) {
   ExprDepthGuard guard(ctx_);
   if (TooDeep()) {

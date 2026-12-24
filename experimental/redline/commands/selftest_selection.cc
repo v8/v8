@@ -5143,6 +5143,23 @@ void CheckEs2025Closures(Checker* checker) {
   checker->Check("MapSetOps: emits ES2025 Set methods and Map.getOrInsert*",
                  ok && set_all, err);
 
+  auto carried = sample("LoopCarriedValues", 200, 10500, &ok, &err);
+  // A do-while loop runs at least 1 time. Thus no do-while loop has the
+  // bound 0.
+  const bool carried_ok =
+      ok && any_has(carried, "do {") && any_has(carried, "for (const e") &&
+      any_has(carried, "for (let") && any_has(carried, "break L") &&
+      any_has(carried, "continue") && any_has(carried, "globalThis.") &&
+      any_has(carried, "const g") &&
+      any_has(carried, "%OptimizeFunctionOnNextCall(") &&
+      any_has(carried, "%OptimizeMaglevOnNextCall(") &&
+      !any_has(carried, "< 0);");
+  checker->Check(
+      "LoopCarriedValues: emits loops of each form, jumps, uses after the "
+      "loops and optimization requests",
+      carried_ok,
+      carried_ok ? "" : (ok ? "missing LoopCarriedValues feature" : err));
+
   auto iters = sample("IteratorChain", 220, 9700, &ok, &err);
   const bool iter_ok =
       ok && any_has(iters, ".chunks(") && any_has(iters, ".windows(") &&
@@ -5155,6 +5172,20 @@ void CheckEs2025Closures(Checker* checker) {
       "and destructuring",
       iter_ok, iter_ok ? "" : (ok ? "missing IteratorChain feature" : err));
 
+  auto callees = sample("CalleeInlining", 200, 9800, &ok, &err);
+  const bool callees_ok =
+      ok && (any_has(callees, ".forEach(f") || any_has(callees, ".map(f")) &&
+      any_has(callees, ".call(") && any_has(callees, "Reflect.apply(") &&
+      any_has(callees, "const g") && any_has(callees, "...p") &&
+      any_has(callees, "%OptimizeFunctionOnNextCall(") &&
+      any_has(callees, "%OptimizeMaglevOnNextCall(") &&
+      any_has(callees, "for (let i");
+  checker->Check(
+      "CalleeInlining: emits a callback method, indirect calls, a rest "
+      "parameter, an inner function, an optimized function and a loop",
+      callees_ok,
+      callees_ok ? "" : (ok ? "missing CalleeInlining feature" : err));
+
   auto cdecl = sample("ConstructorFunctionDecl", 100, 9950, &ok, &err);
   const bool cdecl_ok = ok && any_has(cdecl, "if (!new.target)") &&
                         any_has(cdecl, "this?.constructor || Object") &&
@@ -5163,6 +5194,38 @@ void CheckEs2025Closures(Checker* checker) {
       "ConstructorFunctionDecl: emits new.target guard and "
       "this.constructor",
       cdecl_ok, cdecl_ok ? "" : (ok ? "missing constructor idiom" : err));
+
+  auto shared = sample("SharedCallee", 200, 10100, &ok, &err);
+  const bool shared_ok =
+      ok && any_has(shared, "const vs") && any_has(shared, "switch (k") &&
+      any_has(shared, "for (const v") && any_has(shared, "function*") &&
+      any_has(shared, ".own") &&
+      any_has(shared, "%PrepareFunctionForOptimization(") &&
+      any_has(shared, "%OptimizeFunctionOnNextCall(") &&
+      any_has(shared, "%OptimizeMaglevOnNextCall(");
+  checker->Check(
+      "SharedCallee: emits values of several kinds, a callee with a branch "
+      "for each kind, warm-up loops and optimization requests",
+      shared_ok, shared_ok ? "" : (ok ? "missing SharedCallee feature" : err));
+  // Without native calls, the generator emits no optimization request.
+  bool shared_natives_ok = generators->Find("SharedCallee") != nullptr;
+  for (int i = 0; i < 100 && shared_natives_ok; ++i) {
+    auto tree = std::make_unique<fast::Tree>();
+    tree->set_root(tree->New<fast::Program>());
+    Random rng(kSeed + 10300 + static_cast<uint64_t>(i));
+    Builder b(tree.get(), &rng, &env);
+    GenContext ctx(b, *generators, env);
+    ctx.max_depth = 0;
+    ctx.natives = false;
+    ctx.out = &tree->root()->body;
+    generators->Find("SharedCallee")->Generate(ctx, ctx.out);
+    const std::string src = fast::Print(tree->root());
+    shared_natives_ok = src.find("%Prepare") == std::string::npos &&
+                        src.find("%Optimize") == std::string::npos;
+  }
+  checker->Check("SharedCallee: emits no native call when natives=false",
+                 shared_natives_ok,
+                 shared_natives_ok ? "" : "found a native call");
 
   auto cfn = sample("ConstructorFunction", 80, 10100, &ok, &err);
   const bool cfn_ok = ok && any_has(cfn, "this?.constructor || Object");
@@ -5763,6 +5826,126 @@ bool ReadConstantArg(const fast::Expression* arg, double* value) {
     }
   }
   return false;
+}
+
+// Checks that ValueRoundTrip and EqualConstruction keep the value and the
+// meaning of the program. They must not change these parts:
+// - a callee,
+// - the operand of `delete`,
+// - the operand of `typeof` for a name that is not declared,
+// - a part of an optional chain,
+// - a construction with a shadowed global.
+void CheckValueMutators(Checker* checker) {
+  const Environment& env = Environment::Default();
+  std::string v8_err;
+  const bool v8_ok = InitializeV8(FuzzConfig().v8_flags, &v8_err);
+  std::unique_ptr<SyntaxChecker> syntax =
+      v8_ok ? std::make_unique<SyntaxChecker>() : nullptr;
+  std::unique_ptr<GeneratorSet> generators = GeneratorSet::CreateDefault();
+  std::unique_ptr<MutatorSet> mutators = MutatorSet::CreateDefault();
+
+  // Applies `name` to `code` with many seeds. Each result must be valid and
+  // must contain `kept`. If `kept` is empty, each application must be a
+  // no-op.
+  auto check = [&](std::string_view name, const char* code,
+                   std::string_view kept, std::string* err) -> bool {
+    Mutator* mut = mutators->Find(name);
+    std::string perr;
+    auto prog = Program::Parse(code, Lineage{}, &perr);
+    if (mut == nullptr || prog == nullptr || !v8_ok) {
+      *err = mut == nullptr ? "missing mutator" : (v8_ok ? perr : v8_err);
+      return false;
+    }
+    for (int i = 0; i < 200; i++) {
+      Random rng(kSeed + 4300 + static_cast<uint64_t>(i));
+      std::unique_ptr<fast::Tree> mutated = ApplyMutation(
+          *mut, *prog, nullptr, rng, env, *generators, 1, nullptr);
+      if (mutated == nullptr) {
+        continue;
+      }
+      const std::string out = fast::Print(mutated->root());
+      if (kept.empty() || out.find(kept) == std::string::npos ||
+          !syntax->Accepts(out, &perr)) {
+        *err = std::string(name) + " changed `" + code + "` to `" + out + "`";
+        return false;
+      }
+    }
+    return true;
+  };
+
+  std::string err;
+  bool ok = mutators->Find("ValueRoundTrip") != nullptr &&
+            mutators->Find("ValueRoundTrip")->weight() == 0.0 &&
+            mutators->Find("EqualConstruction") != nullptr &&
+            mutators->Find("EqualConstruction")->weight() == 0.0;
+  if (!ok) {
+    err = "expected both mutators with the default weight 0";
+  }
+  // Each pair is a program and a part that the result must keep.
+  const std::pair<const char*, std::string_view> kRoundTripCases[] = {
+      {"m();\n", "m()"},
+      {"o.m();\n", ".m()"},
+      {"eval(\"1\");\n", "eval("},
+      {"delete x;\n", "delete x"},
+      {"typeof notDeclared;\n", "typeof notDeclared"},
+      {"a?.b.c;\n", "a?.b.c"},
+      {"({__proto__});\n", "{__proto__}"},
+  };
+  for (const auto& [code, kept] : kRoundTripCases) {
+    ok = ok && check("ValueRoundTrip", code, kept, &err);
+  }
+  // The new container must not read a variable: it can be in its temporal
+  // dead zone, or a spread of it can throw. Thus the number of uses of `zq`
+  // stays the same.
+  const std::pair<const char*, int> kNoReadCases[] = {
+      {"const zq = 1;\nzq * 2;\n", 2},
+      {"function f(a, b = 1 + 2, ...zq) {}\n", 1},
+      {"class zq extends (1, Object) {}\n", 1},
+      {"for (const zq of [1, 2]) {}\n", 1},
+  };
+  Mutator* round_trip = mutators->Find("ValueRoundTrip");
+  for (const auto& [code, uses] : kNoReadCases) {
+    std::string perr;
+    auto prog = Program::Parse(code, Lineage{}, &perr);
+    if (round_trip == nullptr || prog == nullptr) {
+      ok = false;
+      err = "no mutator or no program: " + perr;
+      break;
+    }
+    for (int i = 0; ok && i < 1000; i++) {
+      Random rng(kSeed + 4600 + static_cast<uint64_t>(i));
+      std::unique_ptr<fast::Tree> mutated = ApplyMutation(
+          *round_trip, *prog, nullptr, rng, env, *generators, 1, nullptr);
+      if (mutated == nullptr) {
+        continue;
+      }
+      const std::string out = fast::Print(mutated->root());
+      int count = 0;
+      for (size_t at = out.find("zq"); at != std::string::npos;
+           at = out.find("zq", at + 2)) {
+        count++;
+      }
+      if (count != uses) {
+        ok = false;
+        err = "ValueRoundTrip added a read of a variable: `" + out + "`";
+      }
+    }
+  }
+  const char* const kNoConstructionCases[] = {
+      "function f(Array) { return [1, 2]; }\n",
+      "function f(Array) { return Array(); }\n",
+      "function f(Object) { return {}; }\n",
+      "{ let Map = 1; let m = new Map(); }\n",
+      "let o = {get a() { return 1; }};\n",
+      "let a = [1, , 2];\n",
+  };
+  for (const char* code : kNoConstructionCases) {
+    ok = ok && check("EqualConstruction", code, "", &err);
+  }
+  checker->Check(
+      "ValueRoundTrip and EqualConstruction: no change of a callee, delete, "
+      "typeof, an optional chain or a shadowed global",
+      ok, ok ? "" : err);
 }
 
 void CheckTurboshaftConstants(Checker* checker) {
@@ -6890,6 +7073,7 @@ void RunSelectionChecks(Checker* checker, const std::string& testdata_dir,
   CheckWasmBytesLiteral(checker);
   CheckEs2025Closures(checker);
   CheckTurboshaftConstants(checker);
+  CheckValueMutators(checker);
   CheckBoundedCallArguments(checker);
 }
 

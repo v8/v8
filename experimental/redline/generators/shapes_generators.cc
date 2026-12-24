@@ -38,6 +38,11 @@ std::string_view LastDeclared(GenContext& ctx) {
   return ctx.visible.front().name;
 }
 
+// `try { statement } catch (e) {}` with a fresh name for the exception.
+Statement* Guarded(GenContext& ctx, Statement* statement) {
+  return mk::Try(ctx.tree(), {statement}, ctx.builder.FreshName("e"), {});
+}
+
 // The type guess of the visible variable `name`.
 JsType TypeOf(GenContext& ctx, std::string_view name) {
   for (const Variable& v : ctx.visible) {
@@ -1882,6 +1887,828 @@ GEN(LabeledLoops) {
   return true;
 }
 
+// --- LoopCarriedValues -----------------------------------------------------
+
+REDLINE_TUNABLE(kLoopCarriedMaxParams,
+                "generators.LoopCarriedValues.max_params", 3, 1, 8,
+                "most parameters of the function. The conditions of the paths "
+                "read them");
+REDLINE_TUNABLE(kLoopCarriedMaxLocals,
+                "generators.LoopCarriedValues.max_locals", 4, 1, 12,
+                "most local variables that start before the loops");
+REDLINE_TUNABLE(kLoopCarriedVarChance,
+                "generators.LoopCarriedValues.var_chance", 0.2, 0, 1,
+                "probability that a local variable is var instead of let");
+REDLINE_TUNABLE(kLoopCarriedMaxDepth, "generators.LoopCarriedValues.max_depth",
+                3, 1, 6, "most nested loops");
+REDLINE_TUNABLE(kLoopCarriedMaxIterations,
+                "generators.LoopCarriedValues.max_iterations", 6, 1, 100,
+                "most iterations of each loop. A low bound keeps the nested "
+                "loops and the warm-up calls fast");
+REDLINE_TUNABLE(kLoopCarriedZeroIterationChance,
+                "generators.LoopCarriedValues.zero_iteration_chance", 0.05, 0,
+                1,
+                "probability that a for or for-of loop has no iteration, so "
+                "that its body has no feedback (as "
+                "generators.CountedLoop.zero_chance). A do-while loop runs "
+                "at least 1 time.");
+REDLINE_TUNABLE(kLoopCarriedMaxProperties,
+                "generators.LoopCarriedValues.max_properties", 2, 0, 16,
+                "most properties of a new object value");
+REDLINE_TUNABLE(kLoopCarriedMaxElements,
+                "generators.LoopCarriedValues.max_elements", 3, 0, 64,
+                "most elements of a new array value");
+REDLINE_TUNABLE(kLoopCarriedDoWhileChance,
+                "generators.LoopCarriedValues.do_while_chance", 0.25, 0, 1,
+                "probability of a do-while loop instead of a loop of "
+                "BoundedLoop() (as generators.WhileLoop.do_while_chance)");
+REDLINE_TUNABLE(kLoopCarriedLabelChance,
+                "generators.LoopCarriedValues.label_chance", 0.5, 0, 1,
+                "probability that a loop has a label, so that the jumps of "
+                "inner loops can leave or continue it");
+REDLINE_TUNABLE(kLoopCarriedMaxPaths, "generators.LoopCarriedValues.max_paths",
+                3, 1, 12, "most path statements in the body of each loop");
+REDLINE_TUNABLE(kLoopCarriedExitWeight,
+                "generators.LoopCarriedValues.exit_weight", 3, 0, 100,
+                "weight of a path that leaves the loop or the iteration");
+REDLINE_TUNABLE(kLoopCarriedAssignWeight,
+                "generators.LoopCarriedValues.assign_weight", 4, 0, 100,
+                "weight of a path that assigns a local variable");
+REDLINE_TUNABLE(kLoopCarriedTestWeight,
+                "generators.LoopCarriedValues.test_weight", 1, 0, 100,
+                "weight of a path whose condition is a use of a local "
+                "variable");
+REDLINE_TUNABLE(kLoopCarriedGeneratedWeight,
+                "generators.LoopCarriedValues.generated_weight", 1, 0, 100,
+                "weight of a path with generated statements");
+REDLINE_TUNABLE(kLoopCarriedUnconditionalChance,
+                "generators.LoopCarriedValues.unconditional_chance", 0.15, 0, 1,
+                "probability that an assignment has no condition");
+REDLINE_TUNABLE(kLoopCarriedSwitchChance,
+                "generators.LoopCarriedValues.switch_chance", 0.2, 0, 1,
+                "probability that a switch on a parameter selects a path "
+                "instead of an if statement");
+REDLINE_TUNABLE(kLoopCarriedCounterChance,
+                "generators.LoopCarriedValues.counter_chance", 0.25, 0, 1,
+                "probability that the condition of a path also reads a loop "
+                "variable");
+REDLINE_TUNABLE(kLoopCarriedLabeledJumpChance,
+                "generators.LoopCarriedValues.labeled_jump_chance", 0.5, 0, 1,
+                "probability that break or continue has the label of a loop, "
+                "if a loop has a label");
+REDLINE_TUNABLE(kLoopCarriedReturnChance,
+                "generators.LoopCarriedValues.return_chance", 0.15, 0, 1,
+                "probability that an exit is return instead of break or "
+                "continue");
+REDLINE_TUNABLE(kLoopCarriedSameValueWeight,
+                "generators.LoopCarriedValues.same_value_weight", 2, 0, 100,
+                "weight of an assignment of the start value of the variable");
+REDLINE_TUNABLE(kLoopCarriedSameKindWeight,
+                "generators.LoopCarriedValues.same_kind_weight", 2, 0, 100,
+                "weight of an assignment of another value of the same kind");
+REDLINE_TUNABLE(kLoopCarriedOtherKindWeight,
+                "generators.LoopCarriedValues.other_kind_weight", 2, 0, 100,
+                "weight of an assignment of a value of another kind");
+REDLINE_TUNABLE(kLoopCarriedOtherVariableWeight,
+                "generators.LoopCarriedValues.other_variable_weight", 1, 0, 100,
+                "weight of an assignment of another local variable or a loop "
+                "variable");
+REDLINE_TUNABLE(kLoopCarriedOuterValueChance,
+                "generators.LoopCarriedValues.outer_value_chance", 0.5, 0, 1,
+                "probability that an object, an array or a function is a "
+                "constant before the function, so that two places can hold "
+                "the same object");
+REDLINE_TUNABLE(kLoopCarriedStoreChance,
+                "generators.LoopCarriedValues.store_chance", 0.7, 0, 1,
+                "probability that a local variable goes to a place after the "
+                "loops");
+REDLINE_TUNABLE(kLoopCarriedScriptWeight,
+                "generators.LoopCarriedValues.script_weight", 1, 0, 100,
+                "weight of a place that is a variable before the function");
+REDLINE_TUNABLE(kLoopCarriedGlobalWeight,
+                "generators.LoopCarriedValues.global_weight", 1, 0, 100,
+                "weight of a place that is a property of the global object");
+REDLINE_TUNABLE(kLoopCarriedFieldWeight,
+                "generators.LoopCarriedValues.field_weight", 1, 0, 100,
+                "weight of a place that is a field of an object before the "
+                "function");
+REDLINE_TUNABLE(kLoopCarriedCapturedWeight,
+                "generators.LoopCarriedValues.captured_weight", 1, 0, 100,
+                "weight of a place that is a variable of the function that a "
+                "closure reads");
+REDLINE_TUNABLE(kLoopCarriedPlaceSameChance,
+                "generators.LoopCarriedValues.place_same_chance", 0.5, 0, 1,
+                "probability that a place holds the start value of its "
+                "variable before the calls, instead of another value");
+REDLINE_TUNABLE(kLoopCarriedGlobalAbsentChance,
+                "generators.LoopCarriedValues.global_absent_chance", 0.25, 0, 1,
+                "probability that a global property does not exist before its "
+                "first store");
+REDLINE_TUNABLE(kLoopCarriedBareGlobalChance,
+                "generators.LoopCarriedValues.bare_global_chance", 0.5, 0, 1,
+                "probability that a store into an existing global property "
+                "uses the bare name instead of globalThis.name");
+REDLINE_TUNABLE(kLoopCarriedMaxUses, "generators.LoopCarriedValues.max_uses", 3,
+                0, 8, "most uses of each local variable after the loops");
+REDLINE_TUNABLE(kLoopCarriedSmallIntMax,
+                "generators.LoopCarriedValues.small_int_max", 3, 0, 100,
+                "largest small integer of the arguments and the conditions. "
+                "They share the range, so a condition is true for some calls "
+                "and false for others");
+REDLINE_TUNABLE(kLoopCarriedMaxWarmupCalls,
+                "generators.LoopCarriedValues.max_warmup_calls", 3, 1, 64,
+                "most calls of the function before the optimization request");
+REDLINE_TUNABLE(kLoopCarriedMaxArgumentLists,
+                "generators.LoopCarriedValues.max_argument_lists", 2, 1, 8,
+                "most different argument lists among the warm-up calls");
+REDLINE_TUNABLE(kLoopCarriedWarmupReuseChance,
+                "generators.LoopCarriedValues.warmup_reuse_chance", 0.8, 0, 1,
+                "probability that a warm-up call reuses an earlier argument "
+                "list, so that the warm-up runs only a part of the paths");
+REDLINE_TUNABLE(kLoopCarriedTurbofanChance,
+                "generators.LoopCarriedValues.turbofan_chance", 0.5, 0, 1,
+                "probability of %OptimizeFunctionOnNextCall rather than "
+                "%OptimizeMaglevOnNextCall. Both tiers make loop phis");
+REDLINE_TUNABLE(kLoopCarriedMaxLaterCalls,
+                "generators.LoopCarriedValues.max_later_calls", 2, 0, 8,
+                "most calls after the first call of the optimized function");
+REDLINE_TUNABLE(kLoopCarriedNewArgumentsChance,
+                "generators.LoopCarriedValues.new_arguments_chance", 0.5, 0, 1,
+                "probability that a call of the optimized function gets new "
+                "arguments, which can select paths that the warm-up did not "
+                "take");
+
+// Makes one LoopCarriedValues program. The compilers make a phi at the
+// header of a loop for each local variable that the loop can assign. They
+// give the phi a type, a representation and constant facts before they know
+// the whole loop. See the loop headers of `maglev-graph-builder.cc` and the
+// loop phis of Turbofan. In this program, local variables of different
+// kinds start before nested loops of different forms. Paths in the loops
+// keep the variables, assign the same value, or assign another value of the
+// same or of another kind. Conditions on the parameters select the paths
+// and the exits, so the warm-up calls run only a part of the paths. After
+// the loops, the variables go to places with facts of their own and to uses
+// that depend on the type. The places are script variables, global
+// properties, object fields and captured variables. Global properties have
+// property cell types (`src/objects/property-details.h`). The loop forms
+// come from BoundedLoop() and Fuzzilli's DoWhileLoopGenerator. The exits
+// come from Fuzzilli's LoopBreakGenerator and ContinueGenerator.
+class LoopCarry {
+ public:
+  LoopCarry(GenContext& ctx, CodeGen& cg, Statements* out)
+      : ctx_(ctx),
+        cg_(cg),
+        r_(ctx.rng()),
+        t_(ctx.tree()),
+        out_(out),
+        fctx_(ctx.Nested(true, false, false, false)) {}
+
+  void Build() {
+    function_ = ctx_.builder.FreshName("f");
+    const int params =
+        static_cast<int>(r_.Range(1, kLoopCarriedMaxParams.AsInt()));
+    for (int i = 0; i < params; i++) {
+      params_.push_back(ctx_.builder.FreshName("a"));
+      fctx_.Declare(params_.back(), JsType::kUnknown);
+    }
+    Statements body;
+    const int locals =
+        static_cast<int>(r_.Range(1, kLoopCarriedMaxLocals.AsInt()));
+    for (int i = 0; i < locals; i++) {
+      Local local = {ctx_.builder.FreshName("w"), RandomKind(), nullptr};
+      local.start = Value(local.kind);
+      body.push_back(mk::Declare(t_,
+                                 r_.Chance(kLoopCarriedVarChance())
+                                     ? VariableKind::kVar
+                                     : VariableKind::kLet,
+                                 local.name, t_->Clone(local.start)));
+      locals_.push_back(local);
+    }
+    // The generated statements see the start of the function.
+    for (const Local& local : locals_) {
+      fctx_.Declare(local.name, JsType::kUnknown);
+    }
+    for (const Local& local : locals_) {
+      if (r_.Chance(kLoopCarriedStoreChance())) {
+        AddPlace(local, &body);
+      }
+    }
+    Loops(&body);
+    After(&body);
+    Push(out_, mk::FunctionDecl(t_, function_, params_, std::move(body)));
+    ctx_.Declare(function_, JsType::kFunction);
+    Calls();
+  }
+
+ private:
+  // The kinds of the values of the local variables. The first kinds are
+  // constants.
+  enum class Kind {
+    kInteger,
+    kDouble,
+    kString,
+    kBoolean,
+    kNull,
+    kUndefined,
+    kBigInt,
+    kObject,
+    kArray,
+    kFunction,
+    kCount
+  };
+  struct Local {
+    std::string_view name;
+    Kind kind;
+    Expression* start;  // the start value, cloned for each use
+  };
+  enum class PlaceKind { kScript, kGlobal, kField, kCaptured };
+  // A place that gets a local variable after the loops.
+  struct Place {
+    PlaceKind kind;
+    std::string_view local;
+    std::string_view name;    // the variable, the property or the object
+    std::string_view field;   // the field of an object
+    std::string_view reader;  // the closure that reads a captured variable
+    bool absent;              // a global property without a first value
+  };
+  // A loop of the nest, from the outermost loop inwards.
+  struct Loop {
+    Statement* statement;
+    std::string_view label;     // empty without a label
+    std::string_view variable;  // the counter or the element
+    Statements setup;           // statements before the loop
+  };
+
+  Expression* Id(std::string_view name) { return mk::Id(t_, name); }
+  Statement* Stmt(Expression* e) { return mk::ExprStmt(t_, e); }
+
+  Kind RandomKind() {
+    return static_cast<Kind>(r_.Index(static_cast<size_t>(Kind::kCount)));
+  }
+
+  Kind OtherKind(Kind kind) {
+    const size_t count = static_cast<size_t>(Kind::kCount);
+    return static_cast<Kind>(
+        (static_cast<size_t>(kind) + 1 + r_.Index(count - 1)) % count);
+  }
+
+  // A small integer of the range that the arguments also use.
+  Expression* SmallInteger() {
+    return mk::Num(
+        t_, static_cast<double>(r_.Range(0, kLoopCarriedSmallIntMax.AsInt())));
+  }
+
+  // A primitive constant of `kind`.
+  Expression* Constant(Kind kind) {
+    switch (kind) {
+      case Kind::kInteger:
+        return r_.Coin() ? SmallInteger() : cg_.Integer();
+      case Kind::kDouble:
+        return DoubleLiteral(cg_);
+      case Kind::kString:
+        return cg_.String();
+      case Kind::kBoolean:
+        return cg_.Boolean();
+      case Kind::kNull:
+        return mk::Null(t_);
+      case Kind::kUndefined:
+        return mk::Undefined(t_);
+      case Kind::kBigInt:
+        return cg_.BigInt();
+      default:
+        return SmallInteger();
+    }
+  }
+
+  // A new object, array or function of `kind`.
+  Expression* NewObject(Kind kind) {
+    switch (kind) {
+      case Kind::kObject: {
+        std::vector<Node*> properties;
+        const int count = static_cast<int>(r_.Index(
+            static_cast<size_t>(kLoopCarriedMaxProperties.AsInt()) + 1));
+        std::vector<std::string_view> names;
+        for (int i = 0; i < count; i++) {
+          // `valueOf` or `toString` as a data property changes the
+          // conversion of the object to a primitive.
+          std::string_view name = PlainName(cg_);
+          if (!IsPlainFieldName(name) ||
+              std::find(names.begin(), names.end(), name) != names.end()) {
+            continue;
+          }
+          names.push_back(name);
+          properties.push_back(mk::Prop(t_, name, Constant(RandomKind())));
+        }
+        return mk::Object(t_, std::move(properties));
+      }
+      case Kind::kArray: {
+        std::vector<Expression*> elements;
+        const int count = static_cast<int>(
+            r_.Index(static_cast<size_t>(kLoopCarriedMaxElements.AsInt()) + 1));
+        const Kind element = r_.Coin() ? Kind::kInteger : Kind::kDouble;
+        for (int i = 0; i < count; i++) {
+          elements.push_back(Constant(element));
+        }
+        return mk::Array(t_, std::move(elements));
+      }
+      default:
+        return mk::ArrowExpr(t_, {}, Constant(RandomKind()));
+    }
+  }
+
+  // A value of `kind`. An object can be a constant before the function:
+  // then each clone of the value is the same object.
+  Expression* Value(Kind kind) {
+    if (kind != Kind::kObject && kind != Kind::kArray &&
+        kind != Kind::kFunction) {
+      return Constant(kind);
+    }
+    if (!r_.Chance(kLoopCarriedOuterValueChance())) {
+      return NewObject(kind);
+    }
+    std::string_view name = ctx_.builder.FreshName("k");
+    Push(out_, mk::Const(t_, name, NewObject(kind)));
+    return Id(name);
+  }
+
+  // --- places ----------------------------------------------------------------
+
+  // The first value of a place: the start value of its variable, or
+  // another value.
+  Expression* PlaceValue(const Local& local) {
+    return r_.Chance(kLoopCarriedPlaceSameChance()) ? t_->Clone(local.start)
+                                                    : Value(RandomKind());
+  }
+
+  void AddPlace(const Local& local, Statements* body) {
+    const std::vector<double> weights = {
+        kLoopCarriedScriptWeight(), kLoopCarriedGlobalWeight(),
+        kLoopCarriedFieldWeight(), kLoopCarriedCapturedWeight()};
+    Place place = {static_cast<PlaceKind>(r_.Weighted(weights)),
+                   local.name,
+                   ctx_.builder.FreshName("s"),
+                   {},
+                   {},
+                   false};
+    switch (place.kind) {
+      case PlaceKind::kScript:
+        Push(out_, mk::Let(t_, place.name, PlaceValue(local)));
+        break;
+      case PlaceKind::kGlobal:
+        place.absent = r_.Chance(kLoopCarriedGlobalAbsentChance());
+        if (!place.absent) {
+          Push(out_,
+               Stmt(mk::Assign(t_, mk::Member(t_, Id("globalThis"), place.name),
+                               PlaceValue(local))));
+        }
+        break;
+      case PlaceKind::kField:
+        place.field = PlainName(cg_);
+        Push(out_, mk::Const(t_, place.name,
+                             mk::Object(t_, {mk::Prop(t_, place.field,
+                                                      PlaceValue(local))})));
+        break;
+      case PlaceKind::kCaptured:
+        place.reader = ctx_.builder.FreshName("g");
+        body->push_back(mk::Let(t_, place.name, PlaceValue(local)));
+        body->push_back(
+            mk::Const(t_, place.reader, mk::ArrowExpr(t_, {}, Id(place.name))));
+        break;
+    }
+    places_.push_back(place);
+  }
+
+  // The place as an expression. A bare global name needs a property that
+  // exists, or sloppy code.
+  Expression* PlaceTarget(const Place& place) {
+    switch (place.kind) {
+      case PlaceKind::kGlobal:
+        if ((!place.absent || !ctx_.syntax.strict) &&
+            r_.Chance(kLoopCarriedBareGlobalChance())) {
+          return Id(place.name);
+        }
+        return mk::Member(t_, Id("globalThis"), place.name);
+      case PlaceKind::kField:
+        return mk::Member(t_, Id(place.name), place.field);
+      default:
+        return Id(place.name);
+    }
+  }
+
+  // --- conditions and paths --------------------------------------------------
+
+  // A condition on a parameter, sometimes together with a loop variable.
+  Expression* Condition(const std::vector<std::string_view>& variables) {
+    Expression* parameter = Id(r_.Pick(params_));
+    Expression* test = nullptr;
+    switch (r_.Index(4)) {
+      case 0:
+        test = parameter;
+        break;
+      case 1:
+        test = mk::Unary(t_, UnaryOp::kNot, parameter);
+        break;
+      case 2: {
+        Expression* value = nullptr;
+        switch (r_.Index(3)) {
+          case 0:
+            value = cg_.Boolean();
+            break;
+          case 1:
+            value = cg_.Nullish();
+            break;
+          default:
+            value = SmallInteger();
+            break;
+        }
+        test =
+            mk::Binary(t_, CodeGen::RandomComparisonOp(r_), parameter, value);
+        break;
+      }
+      default:
+        test = mk::Binary(t_, CodeGen::RandomComparisonOp(r_), parameter,
+                          SmallInteger());
+        break;
+    }
+    if (!variables.empty() && r_.Chance(kLoopCarriedCounterChance())) {
+      Expression* counter = mk::Binary(
+          t_, CodeGen::RandomComparisonOp(r_), Id(r_.Pick(variables)),
+          mk::Num(t_, static_cast<double>(
+                          r_.Range(0, kLoopCarriedMaxIterations.AsInt()))));
+      test = mk::Logical(t_, r_.Coin() ? LogicalOp::kAnd : LogicalOp::kOr, test,
+                         counter);
+    }
+    return test;
+  }
+
+  // `statement` in an if statement or in a case of a switch on a
+  // parameter. A break in a case leaves only the switch.
+  Statement* Select(Statement* statement,
+                    const std::vector<std::string_view>& variables) {
+    if (r_.Chance(kLoopCarriedSwitchChance())) {
+      std::vector<SwitchCase*> cases = {
+          mk::Case(t_, SmallInteger(), {statement})};
+      if (r_.Coin()) {
+        cases.push_back(mk::Case(t_, nullptr, {}));
+      }
+      return mk::Switch(t_, Id(r_.Pick(params_)), std::move(cases));
+    }
+    Statement* consequent = r_.Coin() ? statement : mk::Block(t_, {statement});
+    return mk::If(t_, Condition(variables), consequent, nullptr);
+  }
+
+  // break, continue or return. Break and continue can have the label of
+  // any loop of `loops`, the loops that enclose the jump.
+  Statement* Jump(const std::vector<Loop>& loops, size_t level) {
+    if (r_.Chance(kLoopCarriedReturnChance())) {
+      return mk::Return(t_, r_.Coin() ? Id(r_.Pick(locals_).name) : nullptr);
+    }
+    std::vector<std::string_view> labels;
+    for (size_t i = 0; i <= level; i++) {
+      if (!loops[i].label.empty()) {
+        labels.push_back(loops[i].label);
+      }
+    }
+    std::string_view label;
+    if (!labels.empty() && r_.Chance(kLoopCarriedLabeledJumpChance())) {
+      label = r_.Pick(labels);
+    }
+    return r_.Coin() ? static_cast<Statement*>(mk::Break(t_, label))
+                     : mk::Continue(t_, label);
+  }
+
+  // A new value for a local variable.
+  Expression* AssignedValue(const Local& local,
+                            const std::vector<std::string_view>& variables) {
+    const std::vector<double> weights = {
+        kLoopCarriedSameValueWeight(), kLoopCarriedSameKindWeight(),
+        kLoopCarriedOtherKindWeight(), kLoopCarriedOtherVariableWeight()};
+    switch (r_.Weighted(weights)) {
+      case 0:
+        return t_->Clone(local.start);
+      case 1:
+        return Value(local.kind);
+      case 2:
+        return Value(OtherKind(local.kind));
+      default:
+        if (!variables.empty() && r_.Coin()) {
+          return Id(r_.Pick(variables));
+        }
+        return Id(r_.Pick(locals_).name);
+    }
+  }
+
+  Statement* Assignment(const std::vector<std::string_view>& variables) {
+    const Local& local = r_.Pick(locals_);
+    return Stmt(
+        mk::Assign(t_, Id(local.name), AssignedValue(local, variables)));
+  }
+
+  // One path of the body of loops[level].
+  Statement* Path(const std::vector<Loop>& loops, size_t level,
+                  GenContext& loop_ctx,
+                  const std::vector<std::string_view>& variables) {
+    const std::vector<double> weights = {
+        kLoopCarriedExitWeight(), kLoopCarriedAssignWeight(),
+        kLoopCarriedTestWeight(), kLoopCarriedGeneratedWeight()};
+    switch (r_.Weighted(weights)) {
+      case 0:
+        return Select(Jump(loops, level), variables);
+      case 2: {
+        // A condition that depends on the type of a local variable.
+        Statement* consequent =
+            r_.Coin() ? Assignment(variables) : Jump(loops, level);
+        return mk::If(t_, Use(Id(r_.Pick(locals_).name)), consequent, nullptr);
+      }
+      case 3: {
+        // The statements go into a block, so later paths do not see their
+        // variables.
+        GenContext block_ctx = loop_ctx.Inner(false, false);
+        CodeGen block_cg(block_ctx);
+        Statements generated = block_cg.Body(block_ctx, 1);
+        if (!generated.empty()) {
+          // Generated code can throw.
+          guard_ = true;
+          return mk::Block(t_, std::move(generated));
+        }
+        break;
+      }
+      default:
+        break;
+    }
+    Statement* assignment = Assignment(variables);
+    return r_.Chance(kLoopCarriedUnconditionalChance())
+               ? assignment
+               : Select(assignment, variables);
+  }
+
+  // --- loops -----------------------------------------------------------------
+
+  // A loop of `iterations` iterations with an empty body. `inner` gets the
+  // loop variable. A do-while loop runs at least 1 time. Thus a loop with 0
+  // iterations is a loop of BoundedLoop().
+  Statement* MakeLoop(GenContext& parent, Statements* setup, GenContext& inner,
+                      int iterations) {
+    if (iterations == 0 || !r_.Chance(kLoopCarriedDoWhileChance())) {
+      CodeGen pcg(parent);
+      Statement* loop = BoundedLoop(parent, pcg, setup, inner, iterations);
+      // The elements of a for-of loop are generated values, which can
+      // throw. The conditions also compare the element with numbers.
+      guard_ = guard_ || loop->Is<ForOfStatement>();
+      return loop;
+    }
+    // `let n = 0; do {...} while (++n < N);`. A continue goes to the test,
+    // so the loop always ends.
+    std::string_view counter = ctx_.builder.FreshName("n");
+    setup->push_back(mk::Let(t_, counter, mk::Num(t_, 0)));
+    inner.Declare(counter, JsType::kNumber, /*is_constant=*/true);
+    return mk::DoWhile(
+        t_, mk::Block(t_, {}),
+        mk::Binary(t_, BinaryOp::kLessThan,
+                   mk::Update(t_, UpdateOp::kIncrement, true, Id(counter)),
+                   mk::Num(t_, iterations)));
+  }
+
+  static Statements& BodyOf(Statement* loop) {
+    if (auto* s = loop->As<DoWhileStatement>()) {
+      return s->body->Cast<BlockStatement>()->body;
+    }
+    return LoopBlock(loop)->body;
+  }
+
+  Statement* Labeled(const Loop& loop) {
+    return loop.label.empty() ? loop.statement
+                              : mk::Labeled(t_, loop.label, loop.statement);
+  }
+
+  // The nested loops at the end of `body`.
+  void Loops(Statements* body) {
+    const int depth =
+        static_cast<int>(r_.Range(1, kLoopCarriedMaxDepth.AsInt()));
+    std::vector<Loop> loops;
+    std::vector<GenContext> contexts;
+    contexts.reserve(static_cast<size_t>(depth));
+    GenContext* parent = &fctx_;
+    for (int level = 0; level < depth; level++) {
+      contexts.push_back(parent->Inner(true, false));
+      GenContext& loop_ctx = contexts.back();
+      Loop loop;
+      if (r_.Chance(kLoopCarriedLabelChance())) {
+        loop.label = ctx_.builder.FreshName("L");
+        loop_ctx.syntax.labels.push_back(loop.label);
+        loop_ctx.syntax.loop_labels.push_back(loop.label);
+      }
+      const int iterations = r_.Chance(kLoopCarriedZeroIterationChance())
+                                 ? 0
+                                 : static_cast<int>(r_.Range(
+                                       1, kLoopCarriedMaxIterations.AsInt()));
+      loop.statement = MakeLoop(*parent, &loop.setup, loop_ctx, iterations);
+      // MakeLoop() declared the loop variable last.
+      loop.variable = loop_ctx.visible.front().name;
+      loops.push_back(std::move(loop));
+      parent = &loop_ctx;
+    }
+    // The bodies from the innermost loop outwards.
+    for (int level = depth - 1; level >= 0; level--) {
+      const size_t index = static_cast<size_t>(level);
+      std::vector<std::string_view> variables;
+      for (size_t i = 0; i <= index; i++) {
+        variables.push_back(loops[i].variable);
+      }
+      Statements statements;
+      const int paths =
+          static_cast<int>(r_.Range(1, kLoopCarriedMaxPaths.AsInt()));
+      for (int i = 0; i < paths; i++) {
+        statements.push_back(Path(loops, index, contexts[index], variables));
+      }
+      if (level + 1 < depth) {
+        // The setup of an inner loop runs again in each iteration.
+        Loop& inner = loops[index + 1];
+        Statements unit = inner.setup;
+        unit.push_back(Labeled(inner));
+        InsertAtRandom(r_, &statements, unit);
+      }
+      BodyOf(loops[index].statement) = std::move(statements);
+    }
+    body->insert(body->end(), loops[0].setup.begin(), loops[0].setup.end());
+    body->push_back(Labeled(loops[0]));
+  }
+
+  // --- after the loops -------------------------------------------------------
+
+  // A use of `x` whose result depends on the type of `x`.
+  Expression* Use(Expression* x) {
+    switch (r_.Index(9)) {
+      case 0:
+        return mk::Binary(
+            t_,
+            r_.Pick({BinaryOp::kEq, BinaryOp::kNotEq, BinaryOp::kStrictEq,
+                     BinaryOp::kStrictNotEq}),
+            x, cg_.Nullish());
+      case 1:
+        return mk::Binary(t_, CodeGen::RandomComparisonOp(r_), x,
+                          Value(RandomKind()));
+      case 2:
+        // The results of typeof (ECMAScript, the typeof operator).
+        return mk::Binary(
+            t_, r_.Coin() ? BinaryOp::kEq : BinaryOp::kStrictEq,
+            mk::Unary(t_, UnaryOp::kTypeof, x),
+            mk::Str(t_, r_.Pick({"undefined", "object", "boolean", "number",
+                                 "bigint", "string", "symbol", "function"})));
+      case 3:
+        return mk::Binary(t_, BinaryOp::kInstanceof, x,
+                          Id(r_.Pick({"Object", "Array", "Function"})));
+      case 4:
+        // BigInt and Number values in one operation throw a TypeError.
+        guard_ = true;
+        return mk::Binary(t_, CodeGen::RandomArithmeticOp(r_), x,
+                          Constant(r_.Coin() ? Kind::kInteger : RandomKind()));
+      case 5:
+        return mk::Cond(t_,
+                        mk::Binary(t_, BinaryOp::kStrictEq,
+                                   mk::Unary(t_, UnaryOp::kTypeof, x),
+                                   mk::Str(t_, "function")),
+                        mk::Call(t_, t_->Clone(x), {}), t_->Clone(x));
+      case 6:
+        return r_.Coin()
+                   ? static_cast<Expression*>(mk::Unary(t_, UnaryOp::kNot, x))
+                   : mk::Cond(t_, x, Constant(RandomKind()),
+                              Constant(RandomKind()));
+      case 7: {
+        MemberExpression* load = mk::Member(t_, x, "length");
+        load->optional = true;
+        return mk::Chain(t_, load);
+      }
+      default:
+        return r_.Coin() ? mk::CallMethod(t_, Id("Array"), "isArray", {x})
+                         : mk::CallMethod(t_, Id("Number"), "isInteger", {x});
+    }
+  }
+
+  // The stores into the places and the uses, then the return.
+  void After(Statements* body) {
+    Statements after;
+    std::vector<Expression*> results;
+    for (const Local& local : locals_) {
+      const int uses = static_cast<int>(
+          r_.Index(static_cast<size_t>(kLoopCarriedMaxUses.AsInt()) + 1));
+      for (int i = 0; i < uses; i++) {
+        std::string_view name = ctx_.builder.FreshName("u");
+        after.push_back(mk::Let(t_, name, Use(Id(local.name))));
+        results.push_back(Id(name));
+      }
+    }
+    for (const Place& place : places_) {
+      InsertAtRandom(
+          r_, &after,
+          {Stmt(mk::Assign(t_, PlaceTarget(place), Id(place.local)))});
+      if (r_.Coin()) {
+        // A read of the place after the store.
+        Expression* read =
+            place.kind == PlaceKind::kCaptured
+                ? static_cast<Expression*>(mk::Call(t_, Id(place.reader), {}))
+                : PlaceTarget(place);
+        if (place.kind == PlaceKind::kGlobal && place.absent) {
+          read = mk::Member(t_, Id("globalThis"), place.name);
+        }
+        after.push_back(
+            Stmt(mk::Binary(t_, BinaryOp::kStrictEq, read, Id(place.local))));
+      }
+    }
+    body->insert(body->end(), after.begin(), after.end());
+    Expression* result = nullptr;
+    if (results.size() == 1) {
+      result = results[0];
+    } else if (!results.empty()) {
+      result = mk::Array(t_, std::move(results));
+    } else {
+      result = Id(r_.Pick(locals_).name);
+    }
+    body->push_back(mk::Return(t_, result));
+  }
+
+  // --- the calls -------------------------------------------------------------
+
+  Expression* Argument() {
+    switch (r_.Index(5)) {
+      case 0:
+        return cg_.Boolean();
+      case 1:
+        return cg_.Nullish();
+      case 2:
+        return cg_.String();
+      default:
+        return SmallInteger();
+    }
+  }
+
+  std::vector<Expression*> Arguments() {
+    std::vector<Expression*> args;
+    for (size_t i = 0; i < params_.size(); i++) {
+      args.push_back(Argument());
+    }
+    return args;
+  }
+
+  Statement* Call(std::vector<Expression*> args) {
+    Statement* call = Stmt(mk::Call(t_, Id(function_), std::move(args)));
+    if (!guard_) {
+      return call;
+    }
+    return Guarded(ctx_, call);
+  }
+
+  void PushNative(std::string_view native) {
+    if (ctx_.natives) {
+      Push(out_, Stmt(mk::Native(t_, native, {Id(function_)})));
+    }
+  }
+
+  void Calls() {
+    PushNative("PrepareFunctionForOptimization");
+    ArgumentLists lists(
+        cg_, [&]() { return Arguments(); },
+        kLoopCarriedMaxArgumentLists.AsInt());
+    const int warmup =
+        static_cast<int>(r_.Range(1, kLoopCarriedMaxWarmupCalls.AsInt()));
+    for (int i = 0; i < warmup; i++) {
+      Push(out_,
+           Call(lists.Next(i == 0 ? 1.0 : kLoopCarriedWarmupReuseChance())));
+    }
+    PushNative(r_.Chance(kLoopCarriedTurbofanChance())
+                   ? "OptimizeFunctionOnNextCall"
+                   : "OptimizeMaglevOnNextCall");
+    Push(out_, Call(lists.Next(1.0)));
+    const int later = static_cast<int>(
+        r_.Index(static_cast<size_t>(kLoopCarriedMaxLaterCalls.AsInt()) + 1));
+    for (int i = 0; i < later; i++) {
+      Push(out_,
+           Call(r_.Chance(kLoopCarriedNewArgumentsChance()) ? Arguments()
+                                                            : lists.Next(1.0)));
+    }
+  }
+
+  GenContext& ctx_;
+  CodeGen& cg_;
+  Random& r_;
+  Tree* t_;
+  Statements* out_;
+  // The context of the body of the function.
+  GenContext fctx_;
+  std::string_view function_;
+  std::vector<std::string_view> params_;
+  std::vector<Local> locals_;
+  std::vector<Place> places_;
+  // True if a call of the function can throw. The calls are then in a try
+  // statement.
+  bool guard_ = false;
+};
+
+GEN(LoopCarriedValues) {
+  LoopCarry(ctx, cg, out).Build();
+  return true;
+}
+
 // --- Symbols and iteration -----------------------------------------------
 
 REDLINE_TUNABLE(kSymbolHookMaxStatements,
@@ -2418,6 +3245,1584 @@ GEN(IteratorChain) {
   return true;
 }
 
+// --- CalleeInlining ------------------------------------------------------
+
+REDLINE_TUNABLE(kCalleeInliningVisibleCalleeChance,
+                "generators.CalleeInlining.visible_callee_chance", 0.3, 0, 1,
+                "probability that the callee is a visible function instead of "
+                "a new function declaration");
+REDLINE_TUNABLE(kCalleeInliningCallbackChance,
+                "generators.CalleeInlining.callback_chance", 0.5, 0, 1,
+                "probability that an Array method calls the callee as its "
+                "callback, instead of a direct call");
+REDLINE_TUNABLE(kCalleeInliningIndirectChance,
+                "generators.CalleeInlining.indirect_chance", 0.3, 0, 1,
+                "probability that a direct call uses `call`, `apply` or "
+                "`Reflect.apply` instead of a plain call");
+REDLINE_TUNABLE(kCalleeInliningMaxParameters,
+                "generators.CalleeInlining.max_parameters", 3, 0, 16,
+                "most parameters of a new callee for a direct call");
+REDLINE_TUNABLE(kCalleeInliningMaxStatements,
+                "generators.CalleeInlining.max_statements", 3, 0, 32,
+                "most generated statements in each part of a new function");
+REDLINE_TUNABLE(kCalleeInliningStatementGroups,
+                "generators.CalleeInlining.statement_groups", 2, 0, 16,
+                "groups of generated statements after the inner function of a "
+                "new callee");
+REDLINE_TUNABLE(kCalleeInliningMaxLocals,
+                "generators.CalleeInlining.max_locals", 3, 1, 16,
+                "most local variables of a new callee");
+REDLINE_TUNABLE(kCalleeInliningConstChance,
+                "generators.CalleeInlining.const_chance", 0.3, 0, 1,
+                "probability that a local variable of a new callee is `const`");
+REDLINE_TUNABLE(kCalleeInliningClosureChance,
+                "generators.CalleeInlining.closure_chance", 0.7, 0, 1,
+                "probability that a new callee makes an inner function that "
+                "reads a local variable or a parameter of the callee");
+REDLINE_TUNABLE(kCalleeInliningArrowChance,
+                "generators.CalleeInlining.arrow_chance", 0.5, 0, 1,
+                "probability that the inner function is an arrow function");
+REDLINE_TUNABLE(kCalleeInliningAssignChance,
+                "generators.CalleeInlining.assign_chance", 0.4, 0, 1,
+                "probability of an assignment to the captured variable after "
+                "the callee makes the inner function");
+REDLINE_TUNABLE(kCalleeInliningMaxCalleeCalls,
+                "generators.CalleeInlining.max_callee_calls", 3, 0, 64,
+                "most direct calls of a new callee before the program "
+                "optimizes the caller. A small maximum keeps 0 and 1 calls, "
+                "thus incomplete feedback, frequent.");
+REDLINE_TUNABLE(kCalleeInliningPrepareCalleeChance,
+                "generators.CalleeInlining.prepare_callee_chance", 0.5, 0, 1,
+                "probability that the callee gets "
+                "%PrepareFunctionForOptimization before its first call");
+REDLINE_TUNABLE(kCalleeInliningVisibleReceiverChance,
+                "generators.CalleeInlining.visible_receiver_chance", 0.3, 0, 1,
+                "probability that a receiver is a visible array instead of a "
+                "new array");
+REDLINE_TUNABLE(kCalleeInliningLiteralChance,
+                "generators.CalleeInlining.literal_chance", 0.5, 0, 1,
+                "probability that a new array is an array literal instead of "
+                "a call of the Array constructor");
+REDLINE_TUNABLE(kCalleeInliningMaxLength,
+                "generators.CalleeInlining.max_length", 16, 0, 4096,
+                "largest length argument of the Array constructor");
+REDLINE_TUNABLE(kCalleeInliningFunctionChance,
+                "generators.CalleeInlining.function_chance", 0.5, 0, 1,
+                "probability that the call is in a new caller function that "
+                "the program optimizes");
+REDLINE_TUNABLE(kCalleeInliningParameterChance,
+                "generators.CalleeInlining.parameter_chance", 0.5, 0, 1,
+                "probability that the caller gets the receiver or the "
+                "arguments as parameters instead of making them");
+REDLINE_TUNABLE(kCalleeInliningMaxWarmupCalls,
+                "generators.CalleeInlining.max_warmup_calls", 3, 1, 64,
+                "most calls of the caller before the optimization request");
+REDLINE_TUNABLE(kCalleeInliningTurbofanChance,
+                "generators.CalleeInlining.turbofan_chance", 0.6, 0, 1,
+                "probability of %OptimizeFunctionOnNextCall rather than "
+                "%OptimizeMaglevOnNextCall");
+REDLINE_TUNABLE(kCalleeInliningLoopChance,
+                "generators.CalleeInlining.loop_chance", 0.3, 0, 1,
+                "probability that a call outside a caller function is in a "
+                "counted loop");
+REDLINE_TUNABLE(kCalleeInliningIterations,
+                "generators.CalleeInlining.iterations", 100, 2, 10000,
+                "iterations of the counted loop around the call");
+REDLINE_TUNABLE(kCalleeInliningGuardChance,
+                "generators.CalleeInlining.guard_chance", 0.5, 0, 1,
+                "probability that the call is in a try block, so that an "
+                "exception does not end the program");
+REDLINE_TUNABLE(kCalleeInliningEmptyReceiverChance,
+                "generators.CalleeInlining.empty_receiver_chance", 0.25, 0, 1,
+                "probability that a new receiver is an array without "
+                "elements");
+REDLINE_TUNABLE(kCalleeInliningLoopMethodChance,
+                "generators.CalleeInlining.loop_method_chance", 0.7, 0, 1,
+                "probability to pick the Array method from the methods that "
+                "the compilers replace by a loop");
+REDLINE_TUNABLE(kCalleeInliningFlowChance,
+                "generators.CalleeInlining.flow_chance", 0.5, 0, 1,
+                "probability that a local variable gets its value from a "
+                "parameter or an earlier local variable");
+REDLINE_TUNABLE(kCalleeInliningRestChance,
+                "generators.CalleeInlining.rest_chance", 0.25, 0, 1,
+                "probability that a new callee has a rest parameter");
+REDLINE_TUNABLE(kCalleeInliningMaxIndex, "generators.CalleeInlining.max_index",
+                3, 0, 1024,
+                "largest index of an element read from an array source. "
+                "Argument lists and callback arrays are short.");
+REDLINE_TUNABLE(kCalleeInliningMaxFillers,
+                "generators.CalleeInlining.max_fillers", 2, 0, 16,
+                "most other parts in a new container or a new object");
+REDLINE_TUNABLE(kCalleeInliningPreStatementsChance,
+                "generators.CalleeInlining.pre_statements_chance", 0.25, 0, 1,
+                "probability of generated statements in a new callee before "
+                "its local variables");
+REDLINE_TUNABLE(kCalleeInliningMaxAllocations,
+                "generators.CalleeInlining.max_allocations", 2, 0, 16,
+                "most sites that allocate after the inner function");
+
+// The Array methods of the model whose first parameter is a callback.
+std::vector<const BuiltinFunction*> ArrayCallbackMethods(
+    const Environment& env) {
+  std::vector<const BuiltinFunction*> methods;
+  const BuiltinType* array = env.ForType(JsType::kArray);
+  if (array == nullptr) {
+    return methods;
+  }
+  for (const BuiltinFunction& m : array->methods) {
+    const bool callback_first =
+        m.params.empty() ? (m.max_args > 0 && m.args[0] == JsType::kFunction)
+                         : m.params[0].kind == ArgKind::kCallback;
+    if (callback_first) {
+      methods.push_back(&m);
+    }
+  }
+  return methods;
+}
+
+// The types of the arguments that the Array method `name` gives to its
+// callback (ECMA-262, the properties of the Array prototype object). A
+// comparator gets 2 values. A reducer gets the accumulator first. Each other
+// callback gets the value, the index and the array.
+std::vector<JsType> ArrayCallbackArgumentTypes(std::string_view name) {
+  if (name == "sort" || name == "toSorted") {
+    return {JsType::kUnknown, JsType::kUnknown};
+  }
+  if (name == "reduce" || name == "reduceRight") {
+    return {JsType::kUnknown, JsType::kUnknown, JsType::kNumber,
+            JsType::kArray};
+  }
+  return {JsType::kUnknown, JsType::kNumber, JsType::kArray};
+}
+
+// A receiver for an Array method: a visible array or a new array. A new
+// array is an array literal or a call of the Array constructor of the model,
+// with or without `new`. ECMA-262 says that the two calls make the same
+// array (the Array constructor). A new array without elements is the edge
+// case of each loop that the compilers make for the method: the loop runs 0
+// times. It is an empty array literal, or a call with no argument or with
+// the length 0.
+Expression* ArrayCallbackReceiver(GenContext& ctx, CodeGen& cg) {
+  Random& r = ctx.rng();
+  Tree* t = T(ctx);
+  if (r.Chance(kCalleeInliningVisibleReceiverChance())) {
+    if (Identifier* id = cg.Variable(JsType::kArray)) {
+      return id;
+    }
+  }
+  const bool empty = r.Chance(kCalleeInliningEmptyReceiverChance());
+  const BuiltinGlobal* array = ctx.env.Global("Array");
+  if (array == nullptr || r.Chance(kCalleeInliningLiteralChance())) {
+    return empty ? mk::Array(t, {}) : cg.ArrayLiteral(1);
+  }
+  // 2 or more arguments are the elements of the new array. Thus an array
+  // without elements gets at most 1 argument.
+  const int most = empty ? std::min(array->max_args, 1) : array->max_args;
+  const int least = std::min(array->min_args, most);
+  const int count = static_cast<int>(r.Range(least, most));
+  std::vector<Expression*> args;
+  if (count == 1) {
+    // One number argument is the length. A length that is not an array
+    // length throws a RangeError, thus the length is a small integer.
+    const int length =
+        empty ? 0
+              : static_cast<int>(r.Range(0, kCalleeInliningMaxLength.AsInt()));
+    args.push_back(mk::Num(t, static_cast<double>(length)));
+  } else {
+    for (int i = 0; i < count; i++) {
+      args.push_back(cg.Value(JsType::kUnknown, 1));
+    }
+  }
+  Expression* constructor = mk::Id(t, array->name);
+  return r.Coin() ? static_cast<Expression*>(
+                        mk::New(t, constructor, std::move(args)))
+                  : static_cast<Expression*>(
+                        mk::Call(t, constructor, std::move(args)));
+}
+
+// The Array methods with a callback that Maglev replaces by a loop. Turbolev
+// uses the graph builder of Maglev. See `TryReduceArrayForEach`,
+// `TryReduceArrayMap` and `TryReduceArrayPrototypeSort` in
+// `src/maglev/maglev-graph-builder.cc`.
+bool IsMaglevLoopArrayMethod(std::string_view name) {
+  return name == "forEach" || name == "map" || name == "sort";
+}
+
+// The Array methods with a callback that TurboFan replaces by a loop. See
+// `ReduceArrayForEach`, `ReduceArrayMap`, `ReduceArrayFilter`,
+// `ReduceArrayFind`, `ReduceArrayFindIndex`, `ReduceArrayEvery`,
+// `ReduceArraySome`, `ReduceArrayReduce`, `ReduceArrayReduceRight` and
+// `ReduceArraySort` in `src/compiler/js-call-reducer.cc`.
+bool IsTurbofanLoopArrayMethod(std::string_view name) {
+  for (std::string_view m :
+       {"forEach", "map", "filter", "find", "findIndex", "every", "some",
+        "reduce", "reduceRight", "sort"}) {
+    if (name == m) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// A variable of a new callee that a local variable can get its value from.
+struct CalleeInliningSource {
+  std::string_view name;
+  JsType type = JsType::kUnknown;
+};
+
+// `kind name = ...` with the value of `source`. The forms are these:
+// - the value directly,
+// - a new array or object and a read,
+// - an array or object destructuring,
+// - an element of an array source, for example a rest parameter.
+// Escape analysis and load elimination remove the new containers in the
+// inlined code. Each form that applies has the same probability.
+Statement* CalleeInliningFlow(GenContext& ctx, CodeGen& cg, VariableKind kind,
+                              std::string_view name,
+                              const CalleeInliningSource& source) {
+  Random& r = ctx.rng();
+  Tree* t = T(ctx);
+  const bool is_array = source.type == JsType::kArray;
+  const size_t forms = is_array ? 6 : 5;
+  Expression* value = mk::Id(t, source.name);
+  auto fillers = [&]() {
+    return static_cast<int>(r.Range(0, kCalleeInliningMaxFillers.AsInt()));
+  };
+  size_t position = 0;
+  switch (r.Index(forms)) {
+    case 0:
+      return mk::Declare(t, kind, name, value);
+    case 1: {
+      // [a, source, b][1]
+      std::vector<Expression*> elements =
+          cg.LiteralsAround(value, fillers(), 0, &position);
+      return mk::Declare(t, kind, name,
+                         mk::Index(t, mk::Array(t, std::move(elements)),
+                                   mk::Num(t, static_cast<double>(position))));
+    }
+    case 2: {
+      // ({a: 1, k: source}).k
+      std::string_view key = ctx.builder.FreshName("k");
+      return mk::Declare(
+          t, kind, name,
+          mk::Member(t, cg.ObjectAround(value, key, fillers()), key));
+    }
+    case 3: {
+      // [, name] = [a, source]
+      std::vector<Expression*> elements =
+          cg.LiteralsAround(value, fillers(), 0, &position);
+      auto* pattern = t->New<ArrayPattern>();
+      for (size_t i = 0; i < position; i++) {
+        pattern->elements.push_back(nullptr);
+      }
+      pattern->elements.push_back(mk::Id(t, name));
+      VariableDeclaration* declaration =
+          mk::Declare(t, kind, name, mk::Array(t, std::move(elements)));
+      declaration->declarations[0]->target = pattern;
+      return declaration;
+    }
+    case 4: {
+      // {k: name} = {a: 1, k: source}
+      std::string_view key = ctx.builder.FreshName("k");
+      auto* pattern = t->New<ObjectPattern>();
+      pattern->properties.push_back(mk::Prop(t, key, mk::Id(t, name)));
+      VariableDeclaration* declaration =
+          mk::Declare(t, kind, name, cg.ObjectAround(value, key, fillers()));
+      declaration->declarations[0]->target = pattern;
+      return declaration;
+    }
+    default: {
+      // source[i]
+      const double index =
+          static_cast<double>(r.Range(0, kCalleeInliningMaxIndex.AsInt()));
+      return mk::Declare(t, kind, name, mk::Index(t, value, mk::Num(t, index)));
+    }
+  }
+}
+
+// A new object at a site after the inner function. It is an object literal,
+// an array literal, a closure, an instance of a new class or a template
+// literal. Each part is a reference to one of `refs`, or a literal. With few
+// calls, such a site has no feedback, and the inlined code deoptimizes
+// there.
+Expression* CalleeInliningAllocation(
+    GenContext& ctx, CodeGen& cg, const std::vector<std::string_view>& refs) {
+  Random& r = ctx.rng();
+  Tree* t = T(ctx);
+  auto part_in = [&](CodeGen& at) -> Expression* {
+    return !refs.empty() && r.Coin() ? mk::Id(t, refs[r.Index(refs.size())])
+                                     : at.Literal();
+  };
+  auto part = [&]() -> Expression* { return part_in(cg); };
+  const int count =
+      static_cast<int>(r.Range(0, kCalleeInliningMaxFillers.AsInt()));
+  switch (r.Index(5)) {
+    case 0: {
+      std::vector<Node*> properties;
+      for (int i = 0; i < count; i++) {
+        properties.push_back(mk::Prop(t, ctx.builder.FreshName("k"), part()));
+      }
+      return mk::Object(t, std::move(properties));
+    }
+    case 1: {
+      std::vector<Expression*> elements;
+      for (int i = 0; i < count; i++) {
+        elements.push_back(part());
+      }
+      return mk::Array(t, std::move(elements));
+    }
+    case 2:
+      return mk::ArrowExpr(t, {}, part());
+    case 3: {
+      // A class body is strict code, and a field initializer has no
+      // `arguments`.
+      GenContext field = ctx.Nested(true, true, false, false);
+      field.syntax.strict = true;
+      field.syntax.in_class_field = true;
+      field.syntax.has_arguments = false;
+      field.syntax.in_method = true;
+      CodeGen field_cg(field);
+      std::vector<Node*> fields;
+      for (int i = 0; i < count; i++) {
+        fields.push_back(
+            mk::ClassField(t, ctx.builder.FreshName("k"), part_in(field_cg)));
+      }
+      return mk::New(t, mk::Class(t, {}, nullptr, std::move(fields)), {});
+    }
+    default: {
+      // A template literal with at least 1 substitution makes a new string.
+      std::vector<std::string_view> strings = {""};
+      std::vector<Expression*> substitutions;
+      for (int i = 0; i <= count; i++) {
+        strings.push_back("");
+        substitutions.push_back(part());
+      }
+      return mk::Template(t, std::move(strings), std::move(substitutions));
+    }
+  }
+}
+
+// The body of a new callee. The callee declares local variables. A local
+// variable gets its value from a parameter or an earlier local variable
+// (CalleeInliningFlow), or from a new value. An inner function reads one of
+// them, and the callee calls the inner function or returns it. A later
+// assignment to the captured variable is optional. Thus the captured
+// variable is a context slot that the code assigns again or never assigns
+// again. V8 tracks such slots (`ContextCell` in `src/objects/contexts.h`,
+// flag `--function-context-cells`), and the compilers specialize the loads
+// of them.
+//
+// The local variables come first, in order. The inner function, the sites
+// that allocate, the assignment and the generated statements then go to
+// random positions. Each part comes after the declarations that it uses,
+// and its code sees only the variables that are declared before it. The
+// inner function comes after the captured variable. The sites that
+// allocate, the assignment and most generated statements come after the
+// inner function. With few calls, generated statements have no feedback,
+// and the inlined code ends at the first of them. Thus generated statements
+// before the inner function are rare.
+Statements CalleeInliningBody(GenContext& nested,
+                              const std::vector<CalleeInliningSource>& params,
+                              JsType result) {
+  Random& r = nested.rng();
+  Tree* t = T(nested);
+  const int max_statements = kCalleeInliningMaxStatements.AsInt();
+
+  // A statement of the body, and the variable that it declares, if any.
+  struct Part {
+    Statement* statement;
+    std::string_view name;
+    JsType type = JsType::kUnknown;
+    bool is_const = false;
+  };
+  std::vector<Part> parts;
+  // The context of code at position `p`: the parameters and the variables
+  // that the parts before `p` declare. The context does not know the names
+  // that the parts after `p` declare. Thus it uses no shared names
+  // (CodeGen::SharedName), which could declare a name 2 times.
+  auto context_at = [&](size_t p) {
+    GenContext at = nested;
+    at.body_used = true;
+    for (size_t i = 0; i < p; i++) {
+      if (!parts[i].name.empty()) {
+        at.Declare(parts[i].name, parts[i].type, parts[i].is_const);
+      }
+    }
+    return at;
+  };
+  // The position after the declaration of `name`, or 0 for a parameter.
+  auto after = [&](std::string_view name) -> size_t {
+    for (size_t i = 0; i < parts.size(); i++) {
+      if (parts[i].name == name) {
+        return i + 1;
+      }
+    }
+    return 0;
+  };
+  // A random position from `low` to the end.
+  auto position_from = [&](size_t low) {
+    return low + r.Index(parts.size() - low + 1);
+  };
+  auto insert = [&](size_t p, Part part) {
+    parts.insert(parts.begin() + static_cast<std::ptrdiff_t>(p), part);
+  };
+  // Generated statements at position `p`.
+  auto generated = [&](size_t p) {
+    GenContext at = context_at(p);
+    CodeGen at_cg(at);
+    Statements statements = at_cg.Body(at, r.SmallCount(max_statements));
+    for (size_t i = 0; i < statements.size(); i++) {
+      insert(p + i, {statements[i], {}});
+    }
+  };
+  // The variables that are visible at position `p`.
+  auto refs_at = [&](size_t p) {
+    std::vector<std::string_view> refs;
+    for (const CalleeInliningSource& param : params) {
+      refs.push_back(param.name);
+    }
+    for (size_t i = 0; i < p; i++) {
+      if (!parts[i].name.empty()) {
+        refs.push_back(parts[i].name);
+      }
+    }
+    return refs;
+  };
+
+  struct Local {
+    std::string_view name;
+    bool is_const;
+  };
+  std::vector<Local> locals;
+  std::vector<CalleeInliningSource> sources = params;
+  for (const CalleeInliningSource& p : params) {
+    locals.push_back({p.name, false});
+  }
+  const int count = 1 + r.SmallCount(kCalleeInliningMaxLocals.AsInt() - 1);
+  for (int i = 0; i < count; i++) {
+    const bool is_const = r.Chance(kCalleeInliningConstChance());
+    const VariableKind kind = is_const   ? VariableKind::kConst
+                              : r.Coin() ? VariableKind::kLet
+                                         : VariableKind::kVar;
+    std::string_view name = nested.builder.FreshName("v");
+    GenContext at = context_at(parts.size());
+    CodeGen at_cg(at);
+    JsType type = JsType::kUnknown;
+    Statement* declaration = nullptr;
+    if (!sources.empty() && r.Chance(kCalleeInliningFlowChance())) {
+      const CalleeInliningSource& source = sources[r.Index(sources.size())];
+      declaration = CalleeInliningFlow(at, at_cg, kind, name, source);
+    } else {
+      Expression* init = at_cg.Value(JsType::kUnknown, 1);
+      type = Builder::GuessType(init, &nested.env);
+      declaration = mk::Declare(t, kind, name, init);
+    }
+    parts.push_back({declaration, name, type, is_const});
+    locals.push_back({name, is_const});
+    sources.push_back({name, type});
+  }
+
+  std::string_view closure;
+  bool assign_after = false;
+  const Local* captured = nullptr;
+  if (r.Chance(kCalleeInliningClosureChance())) {
+    captured = &locals[r.Index(locals.size())];
+    const size_t p = position_from(after(captured->name));
+    GenContext at = context_at(p);
+    const bool arrow = r.Chance(kCalleeInliningArrowChance());
+    GenContext closure_ctx = at.Nested(true, arrow, false, false);
+    CodeGen closure_cg(closure_ctx);
+    Statements closure_body =
+        closure_cg.Body(closure_ctx, r.SmallCount(max_statements));
+    const bool assign =
+        !captured->is_const && r.Chance(kCalleeInliningAssignChance());
+    // The assignment is in the inner function or after it in the callee.
+    const bool assign_inside = assign && r.Coin();
+    assign_after = assign && !assign_inside;
+    if (assign_inside) {
+      closure_body.push_back(
+          closure_cg.Stmt(mk::Assign(t, mk::Id(t, captured->name),
+                                     closure_cg.Value(JsType::kUnknown, 1))));
+    }
+    closure_body.push_back(mk::Return(t, mk::Id(t, captured->name)));
+    Expression* function =
+        arrow ? static_cast<Expression*>(mk::Arrow(t, {}, closure_body))
+              : static_cast<Expression*>(
+                    mk::Function(t, {}, {}, std::move(closure_body)));
+    closure = nested.builder.FreshName("g");
+    insert(p,
+           {mk::Const(t, closure, function), closure, JsType::kFunction, true});
+  }
+  // The first position after the inner function, or after the local
+  // variables if there is no inner function.
+  auto after_closure = [&]() {
+    return closure.empty() ? after(locals.back().name) : after(closure);
+  };
+
+  if (r.Chance(kCalleeInliningPreStatementsChance())) {
+    // Before the inner function, or anywhere if there is none.
+    const size_t high = closure.empty() ? parts.size() : after(closure) - 1;
+    generated(r.Index(high + 1));
+  }
+  const int allocations =
+      static_cast<int>(r.Range(0, kCalleeInliningMaxAllocations.AsInt()));
+  for (int i = 0; i < allocations; i++) {
+    const size_t p = position_from(after_closure());
+    GenContext at = context_at(p);
+    CodeGen at_cg(at);
+    Expression* allocation = CalleeInliningAllocation(at, at_cg, refs_at(p));
+    Statement* declaration =
+        at_cg.Declare(allocation, Builder::GuessType(allocation, &at.env), "a");
+    const bool is_const =
+        declaration->Cast<VariableDeclaration>()->declaration_kind ==
+        VariableKind::kConst;
+    insert(p,
+           {declaration, LastDeclared(at), at.visible.front().type, is_const});
+  }
+  if (assign_after) {
+    const size_t p = position_from(after_closure());
+    GenContext at = context_at(p);
+    CodeGen at_cg(at);
+    insert(p, {at_cg.Stmt(mk::Assign(t, mk::Id(t, captured->name),
+                                     at_cg.Value(JsType::kUnknown, 1))),
+               {}});
+  }
+  for (int i = 0; i < kCalleeInliningStatementGroups.AsInt(); i++) {
+    generated(position_from(after_closure()));
+  }
+
+  // The result is a value, a new object, a call of the inner function or
+  // the inner function. A comparator returns a number.
+  GenContext at = context_at(parts.size());
+  CodeGen at_cg(at);
+  Expression* value = nullptr;
+  const size_t kinds = closure.empty() ? 2 : 4;
+  switch (result == JsType::kNumber ? 0 : r.Index(kinds)) {
+    case 0:
+      value = at_cg.Value(result, 1);
+      break;
+    case 1:
+      value = CalleeInliningAllocation(at, at_cg, refs_at(parts.size()));
+      break;
+    case 2:
+      value = mk::Call(t, mk::Id(t, closure), {});
+      break;
+    default:
+      value = mk::Id(t, closure);
+      break;
+  }
+  Statements body;
+  for (const Part& part : parts) {
+    body.push_back(part.statement);
+  }
+  body.push_back(mk::Return(t, value));
+  return body;
+}
+
+// A callee with little feedback that an optimized caller calls. A compiler
+// can inline such a callee. The sites in the callee that ran 0 or 1 times
+// have no feedback or incomplete feedback. Thus the inlined code has
+// deoptimization points for them.
+//
+// The callee is a visible function or a new function declaration. A new
+// callee declares local variables. An inner function captures one of them
+// (CalleeInliningBody). The program calls the callee 0, 1, 2 or more times,
+// with arguments of any type. Then a call site calls the callee. The call is
+// direct, with `call`, `apply` or `Reflect.apply`, or an Array method of the
+// model calls the callee as its callback. The compilers replace some of
+// these method calls by a loop that calls the callback
+// (IsMaglevLoopArrayMethod, IsTurbofanLoopArrayMethod).
+//
+// The call site is in a new caller function that the program warms up and
+// optimizes (Fuzzilli's `ForceTurboFanCompilationGenerator` and
+// `ForceMaglevCompilationGenerator`, `V8CommonProfile.swift`). The caller
+// makes the receiver and the arguments or gets them as parameters. The call
+// site can also be in a counted loop (Fuzzilli's
+// `ForceJITCompilationThroughLoopGenerator`) or in one statement.
+GEN(CalleeInlining) {
+  Random& r = ctx.rng();
+  Tree* t = T(ctx);
+  std::vector<const BuiltinFunction*> methods = ArrayCallbackMethods(ctx.env);
+  // The methods that each compiler replaces by a loop. Each compiler has the
+  // same probability.
+  std::vector<const BuiltinFunction*> maglev_methods;
+  std::vector<const BuiltinFunction*> turbofan_methods;
+  for (const BuiltinFunction* m : methods) {
+    if (IsMaglevLoopArrayMethod(m->name)) {
+      maglev_methods.push_back(m);
+    }
+    if (IsTurbofanLoopArrayMethod(m->name)) {
+      turbofan_methods.push_back(m);
+    }
+  }
+  const BuiltinFunction* method = nullptr;
+  if (!methods.empty() && r.Chance(kCalleeInliningCallbackChance())) {
+    const std::vector<const BuiltinFunction*>* pool = &methods;
+    if (r.Chance(kCalleeInliningLoopMethodChance())) {
+      const std::vector<const BuiltinFunction*>& loop =
+          r.Coin() ? maglev_methods : turbofan_methods;
+      if (!loop.empty()) {
+        pool = &loop;
+      }
+    }
+    method = (*pool)[r.Index(pool->size())];
+  }
+  std::vector<JsType> types;
+  if (method != nullptr) {
+    types = ArrayCallbackArgumentTypes(method->name);
+  }
+  const bool is_comparator = method != nullptr && types.size() == 2;
+  const bool is_reducer = method != nullptr && types.size() == 4;
+
+  std::string_view callee;
+  std::vector<JsType> param_types;
+  bool new_callee = false;
+  Identifier* visible = r.Chance(kCalleeInliningVisibleCalleeChance())
+                            ? cg.Variable(JsType::kFunction)
+                            : nullptr;
+  if (visible != nullptr) {
+    callee = visible->name;
+    if (const BindingInfo* info = ctx.InfoOf(callee)) {
+      param_types = info->parameters;
+    }
+  } else {
+    // A callback can declare fewer parameters than the method gives it.
+    new_callee = true;
+    callee = ctx.builder.FreshName("f");
+    GenContext nested = ctx.Nested(true, false, false, false);
+    const size_t count = method != nullptr
+                             ? r.Index(types.size() + 1)
+                             : static_cast<size_t>(r.Range(
+                                   0, kCalleeInliningMaxParameters.AsInt()));
+    if (method == nullptr) {
+      types = cg.ParameterTypes(static_cast<int>(count));
+    }
+    std::vector<std::string_view> params;
+    std::vector<CalleeInliningSource> sources;
+    for (size_t i = 0; i < count && i < types.size(); i++) {
+      params.push_back(ctx.builder.FreshName("p"));
+      param_types.push_back(types[i]);
+      nested.Declare(params.back(), types[i]);
+      sources.push_back({params.back(), types[i]});
+    }
+    // A rest parameter gets the arguments after the declared parameters.
+    std::string_view rest;
+    if (r.Chance(kCalleeInliningRestChance())) {
+      rest = ctx.builder.FreshName("p");
+      nested.Declare(rest, JsType::kArray);
+      sources.push_back({rest, JsType::kArray});
+    }
+    Statements body = CalleeInliningBody(
+        nested, sources, is_comparator ? JsType::kNumber : JsType::kUnknown);
+    FunctionDeclaration* declaration =
+        mk::FunctionDecl(t, callee, params, std::move(body));
+    if (!rest.empty()) {
+      declaration->params.push_back(mk::Rest(t, mk::Id(t, rest)));
+    }
+    Push(out, declaration);
+    ctx.Declare(callee, JsType::kFunction);
+    ctx.builder.RecordInfo(callee).parameters = param_types;
+  }
+  if (ctx.natives && r.Chance(kCalleeInliningPrepareCalleeChance())) {
+    Push(out, cg.Stmt(mk::Native(t, "PrepareFunctionForOptimization",
+                                 {mk::Id(t, callee)})));
+  }
+  if (new_callee) {
+    // A uniform number of calls. The arguments have any type.
+    const int calls =
+        static_cast<int>(r.Range(0, kCalleeInliningMaxCalleeCalls.AsInt()));
+    for (int i = 0; i < calls; i++) {
+      std::vector<Expression*> args;
+      for (size_t j = 0; j < param_types.size(); j++) {
+        args.push_back(cg.Value(JsType::kUnknown, 1));
+      }
+      Statement* call =
+          cg.Stmt(mk::Call(t, mk::Id(t, callee), std::move(args)));
+      Push(out, Guarded(ctx, call));
+    }
+  }
+
+  // The arguments of a direct call for the code position of `at`.
+  auto direct_arguments = [&](CodeGen& at) -> std::vector<Expression*> {
+    return param_types.empty()
+               ? at.Arguments(0, kCalleeInliningMaxParameters.AsInt())
+               : at.ArgumentsFor(param_types);
+  };
+  // A direct call of the callee with `args`. It is a plain call, or a call
+  // with `call`, `apply` or `Reflect.apply`. See ECMA-262, the properties of
+  // the Function prototype object and of the Reflect object.
+  auto direct = [&](CodeGen& at, std::vector<Expression*> args) {
+    Expression* function = mk::Id(t, callee);
+    if (!r.Chance(kCalleeInliningIndirectChance())) {
+      return static_cast<Expression*>(mk::Call(t, function, std::move(args)));
+    }
+    Expression* receiver = at.Value(JsType::kUnknown, 1);
+    switch (r.Index(3)) {
+      case 0:
+        args.insert(args.begin(), receiver);
+        return static_cast<Expression*>(
+            mk::CallMethod(t, function, "call", std::move(args)));
+      case 1:
+        return static_cast<Expression*>(mk::CallMethod(
+            t, function, "apply", {receiver, mk::Array(t, std::move(args))}));
+      default:
+        return static_cast<Expression*>(mk::CallMethod(
+            t, mk::Id(t, "Reflect"), "apply",
+            {function, receiver, mk::Array(t, std::move(args))}));
+    }
+  };
+  // `receiver.method(callee, ...)` for the code position of `at`. The model
+  // makes the arguments, and the callee replaces the first one.
+  auto iterate = [&](CodeGen& at, Expression* receiver) -> Expression* {
+    std::vector<Expression*> args = at.Arguments(*method);
+    if (args.empty()) {
+      args.push_back(nullptr);
+    }
+    args[0] = mk::Id(t, callee);
+    if (is_reducer && args.size() < 2) {
+      // A reducer without an initial value throws a TypeError for an array
+      // that has no elements.
+      args.push_back(at.Value(JsType::kUnknown, 1));
+    }
+    return at.CallMethod(receiver, method->name, std::move(args));
+  };
+  // The call site for the code position of `at`, with a new receiver and
+  // new arguments.
+  auto site = [&](GenContext& at_ctx, CodeGen& at) -> Expression* {
+    return method != nullptr ? iterate(at, ArrayCallbackReceiver(at_ctx, at))
+                             : direct(at, direct_arguments(at));
+  };
+  const bool guard = r.Chance(kCalleeInliningGuardChance());
+
+  if (ctx.natives && r.Chance(kCalleeInliningFunctionChance())) {
+    std::string_view caller = ctx.builder.FreshName("f");
+    GenContext caller_ctx = ctx.Nested(true, false, false, false);
+    CodeGen caller_cg(caller_ctx);
+    const bool by_parameter = r.Chance(kCalleeInliningParameterChance());
+    std::vector<std::string_view> params;
+    std::vector<JsType> caller_types;
+    Expression* call = nullptr;
+    if (by_parameter && method != nullptr) {
+      params.push_back(ctx.builder.FreshName("a"));
+      caller_types.push_back(JsType::kArray);
+      caller_ctx.Declare(params.back(), JsType::kArray);
+      call = iterate(caller_cg, mk::Id(t, params.back()));
+    } else if (by_parameter) {
+      std::vector<Expression*> args;
+      for (JsType type : param_types) {
+        params.push_back(ctx.builder.FreshName("a"));
+        caller_types.push_back(type);
+        caller_ctx.Declare(params.back(), type);
+        args.push_back(mk::Id(t, params.back()));
+      }
+      call = direct(caller_cg, std::move(args));
+    } else {
+      call = site(caller_ctx, caller_cg);
+    }
+    // The call comes first in the caller. With few warm-up calls, the
+    // generated statements have no feedback, and the optimized code
+    // deoptimizes at the first of them. Thus statements before the call
+    // can make the call unreachable in the optimized code.
+    Statements body;
+    caller_cg.DeclareMaybeGuarded(
+        &body, call, method != nullptr ? method->result : JsType::kUnknown, "r",
+        guard ? 1.0 : 0.0);
+    const std::string_view result = caller_ctx.visible.front().name;
+    for (Statement* s : caller_cg.Body(
+             caller_ctx, r.SmallCount(kCalleeInliningMaxStatements.AsInt()))) {
+      body.push_back(s);
+    }
+    body.push_back(mk::Return(t, mk::Id(t, result)));
+    Push(out, mk::FunctionDecl(t, caller, params, std::move(body)));
+    ctx.Declare(caller, JsType::kFunction);
+    ctx.builder.RecordInfo(caller).parameters = caller_types;
+    // The generated statements of the caller can throw for some arguments.
+    // A try block keeps the warm-up calls and the optimization request.
+    auto call_caller = [&]() -> Statement* {
+      Statement* call = cg.Stmt(
+          mk::Call(t, mk::Id(t, caller), cg.ArgumentsFor(caller_types)));
+      return Guarded(ctx, call);
+    };
+    Push(out, cg.Stmt(mk::Native(t, "PrepareFunctionForOptimization",
+                                 {mk::Id(t, caller)})));
+    // A load of a global without feedback deoptimizes. Thus the caller
+    // runs at least 1 time before the optimization request.
+    const int warmup =
+        1 + r.SmallCount(kCalleeInliningMaxWarmupCalls.AsInt() - 1);
+    for (int i = 0; i < warmup; i++) {
+      Push(out, call_caller());
+    }
+    Push(out, cg.Stmt(mk::Native(t,
+                                 r.Chance(kCalleeInliningTurbofanChance())
+                                     ? "OptimizeFunctionOnNextCall"
+                                     : "OptimizeMaglevOnNextCall",
+                                 {mk::Id(t, caller)})));
+    Push(out, call_caller());
+    return true;
+  }
+
+  if (r.Chance(kCalleeInliningLoopChance())) {
+    std::string_view counter = ctx.builder.FreshName("i");
+    GenContext loop = ctx.Inner(true, false);
+    loop.Declare(counter, JsType::kNumber, true);
+    CodeGen loop_cg(loop);
+    Statement* body = loop_cg.Stmt(site(loop, loop_cg));
+    if (guard) {
+      // A call that throws once usually throws in each iteration, thus the
+      // handler ends the loop.
+      body = mk::Try(t, {body}, ctx.builder.FreshName("e"), {mk::Break(t)});
+    }
+    Push(out,
+         mk::CountedLoop(
+             t, counter,
+             mk::Num(t, static_cast<double>(kCalleeInliningIterations.AsInt())),
+             mk::Block(t, {body})));
+    return true;
+  }
+
+  cg.DeclareMaybeGuarded(out, site(ctx, cg),
+                         method != nullptr ? method->result : JsType::kUnknown,
+                         "r", guard ? 1.0 : 0.0);
+  return true;
+}
+
+// --- SharedCallee --------------------------------------------------------
+
+REDLINE_TUNABLE(kSharedCalleeMaxKinds, "generators.SharedCallee.max_kinds", 3,
+                2, 8, "most callers, each with values of its own kind");
+REDLINE_TUNABLE(kSharedCalleeMaxVariants,
+                "generators.SharedCallee.max_variants", 8, 1, 32,
+                "most values of one kind. An inline cache state that needs "
+                "more maps gets at least that number of values.");
+REDLINE_TUNABLE(kSharedCalleeMaxFields, "generators.SharedCallee.max_fields", 8,
+                1, 8, "most shared properties of the plain objects");
+REDLINE_TUNABLE(kSharedCalleeMonomorphicWeight,
+                "generators.SharedCallee.monomorphic_weight", 1, 0, 100,
+                "weight of values of a kind with 1 map");
+REDLINE_TUNABLE(kSharedCalleePolymorphicWeight,
+                "generators.SharedCallee.polymorphic_weight", 1, 0, 100,
+                "weight of values of a kind with 2 to 4 maps");
+REDLINE_TUNABLE(kSharedCalleeHomomorphicWeight,
+                "generators.SharedCallee.homomorphic_weight", 1, 0, 100,
+                "weight of values of a kind with more than 4 maps that keep "
+                "the offsets of the shared properties");
+REDLINE_TUNABLE(kSharedCalleeMegamorphicWeight,
+                "generators.SharedCallee.megamorphic_weight", 1, 0, 100,
+                "weight of values of a kind with more than 4 maps that move "
+                "the shared properties");
+REDLINE_TUNABLE(kSharedCalleeFieldChance,
+                "generators.SharedCallee.field_chance", 0.75, 0, 1,
+                "probability that a caller of plain objects loads or stores "
+                "a shared property");
+REDLINE_TUNABLE(kSharedCalleeMaxOperations,
+                "generators.SharedCallee.max_operations", 2, 1, 16,
+                "most operations on the value in a caller of values that are "
+                "not plain objects, and yields in the generator function");
+REDLINE_TUNABLE(kSharedCalleeBranchMaxOperations,
+                "generators.SharedCallee.branch_max_operations", 1, 1, 16,
+                "most operations on the value in a branch of the callee");
+REDLINE_TUNABLE(kSharedCalleeMaxStatements,
+                "generators.SharedCallee.max_statements", 2, 0, 16,
+                "most generated statements at the start of a caller or of the "
+                "generator function");
+REDLINE_TUNABLE(kSharedCalleeCalleeMaxStatements,
+                "generators.SharedCallee.callee_max_statements", 0, 0, 16,
+                "most generated statements at the start of the callee");
+REDLINE_TUNABLE(kSharedCalleeStoreChance,
+                "generators.SharedCallee.store_chance", 0.2, 0, 1,
+                "probability that an operation on a plain object stores a "
+                "shared property rather than loads it");
+REDLINE_TUNABLE(kSharedCalleeUseChance, "generators.SharedCallee.use_chance",
+                0.75, 0, 1,
+                "probability that an operation uses a loaded property");
+REDLINE_TUNABLE(kSharedCalleeUseCallChance,
+                "generators.SharedCallee.use_call_chance", 0.2, 0, 1,
+                "probability that a use of a loaded property is a method call "
+                "rather than an operation without side effects");
+REDLINE_TUNABLE(kSharedCalleePureCallerChance,
+                "generators.SharedCallee.pure_caller_chance", 0.5, 0, 1,
+                "probability that a caller has no side effects before the call "
+                "of the callee");
+REDLINE_TUNABLE(kSharedCalleePlainObjectChance,
+                "generators.SharedCallee.plain_object_chance", 0.5, 0, 1,
+                "probability that one kind is plain objects");
+REDLINE_TUNABLE(kSharedCalleeGuardOperationChance,
+                "generators.SharedCallee.guard_operation_chance", 0.9, 0, 1,
+                "probability that a method call of the typed builtin model "
+                "in a caller is in a try statement");
+REDLINE_TUNABLE(kSharedCalleeBranchGuardOperationChance,
+                "generators.SharedCallee.branch_guard_operation_chance", 0.25,
+                0, 1,
+                "probability that a method call of the typed builtin model "
+                "in the callee is in a try statement");
+REDLINE_TUNABLE(kSharedCalleeStatementsBeforeChance,
+                "generators.SharedCallee.statements_before_chance", 0.25, 0, 1,
+                "probability that the generated statements of a caller are "
+                "before the call of the callee rather than after it");
+REDLINE_TUNABLE(kSharedCalleeConstantSelectorChance,
+                "generators.SharedCallee.constant_selector_chance", 0.1, 0, 1,
+                "probability that a caller passes a literal selector to the "
+                "callee rather than its own selector parameter");
+REDLINE_TUNABLE(kSharedCalleeSwitchChance,
+                "generators.SharedCallee.switch_chance", 0.5, 0, 1,
+                "probability that the callee selects its branch with a "
+                "switch statement rather than with if statements");
+REDLINE_TUNABLE(kSharedCalleeMaxRounds, "generators.SharedCallee.max_rounds", 2,
+                1, 16, "most warm-up rounds over all values");
+REDLINE_TUNABLE(kSharedCalleeOptimizeCallerChance,
+                "generators.SharedCallee.optimize_caller_chance", 0.8, 0, 1,
+                "probability that a caller gets an optimization request and "
+                "runs again");
+REDLINE_TUNABLE(kSharedCalleeOptimizeCalleeChance,
+                "generators.SharedCallee.optimize_callee_chance", 0.2, 0, 1,
+                "probability that the callee gets an optimization request "
+                "and runs again");
+REDLINE_TUNABLE(kSharedCalleeTurbofanChance,
+                "generators.SharedCallee.turbofan_chance", 0.6, 0, 1,
+                "probability of %OptimizeFunctionOnNextCall rather than "
+                "%OptimizeMaglevOnNextCall");
+REDLINE_TUNABLE(kSharedCalleeGuardChance,
+                "generators.SharedCallee.guard_chance", 0.9, 0, 1,
+                "probability that the calls of the callers are guarded");
+REDLINE_TUNABLE(kSharedCalleeCrossCallChance,
+                "generators.SharedCallee.cross_call_chance", 0.3, 0, 1,
+                "probability that one caller also runs with the selector and "
+                "the values of another kind");
+
+// A shared property of the plain objects, with the type guess of its value.
+struct SharedCalleeField {
+  std::string_view name;
+  JsType type = JsType::kUnknown;
+};
+
+// One kind of values, its values and its caller.
+struct SharedCalleeKind {
+  JsType type = JsType::kUnknown;
+  // The values are generator objects. JsType has no type for them.
+  bool generator = false;
+  // The shared properties, if the values are plain objects.
+  std::vector<SharedCalleeField> fields;
+  // The array variable that holds the values.
+  std::string_view values;
+  int variants = 0;
+  std::string_view caller;
+};
+
+// The kinds that a program can draw: plain objects, and the types that have
+// methods in the typed builtin model. The last entry is for generator objects.
+constexpr JsType kSharedCalleeTypes[] = {
+    JsType::kObject,      JsType::kArray,   JsType::kString,
+    JsType::kNumber,      JsType::kRegExp,  JsType::kMap,
+    JsType::kSet,         JsType::kPromise, JsType::kTypedArray,
+    JsType::kArrayBuffer, JsType::kDate,    JsType::kError,
+    JsType::kDataView,    JsType::kWeakMap, JsType::kWeakSet,
+    JsType::kIterator,    JsType::kUnknown};
+
+// The names of the shared properties: the name pool of PoolName() in
+// template_generators.cc. Objects with names of one small pool often share
+// maps and transitions.
+constexpr std::string_view kSharedCalleeNames[] = {"a", "b", "c", "d",
+                                                   "e", "f", "g", "h"};
+
+// The most maps of a polymorphic inline cache, the default value of
+// `max_valid_polymorphic_map_count` in src/flags/flag-definitions.h.
+constexpr int kSharedCalleePolymorphicMaps = 4;
+
+// True if the typed builtin model has methods for values of `type`.
+bool HasTypedMethods(CodeGen& cg, JsType type) {
+  const BuiltinType* builtin = cg.env().ForType(type);
+  return builtin != nullptr && !builtin->methods.empty();
+}
+
+// A literal of a primitive type. It does not allocate.
+Expression* SharedCalleePrimitive(CodeGen& cg) {
+  return cg.Literal(cg.rng().Pick(
+      {JsType::kNumber, JsType::kString, JsType::kBoolean, JsType::kNullish}));
+}
+
+// An operation on `value` that usually has no side effects. The operations are
+// from ECMAScript sections 13.5 to 13.11, 13.14, 13.15 and 21.3. They are
+// operators, template literals, conditional expressions, property reads,
+// element reads and functions of `Math`. The operation fits `type`. The
+// values of a primitive kind and of a field are literals of that type. Objects
+// get no conversion to a primitive. Nullish values get no read. BigInts get no
+// arithmetic. Thus the operation seldom throws and seldom calls user code. An
+// exception is the key of an element read, which can be an object. Maglev
+// forgets the known fields of objects at each side effect
+// (`ClearUnstableNodeAspects` in src/maglev). Thus these operations keep the
+// facts of a caller until the call of the callee.
+Expression* SharedCalleePureUse(CodeGen& cg, Expression* value, JsType type) {
+  Random& r = cg.rng();
+  Tree* t = cg.tree();
+  enum Use {
+    kArithmetic,
+    kComparison,
+    kUnary,
+    kTemplate,
+    kConditional,
+    kProperty,
+    kElement,
+    kMath
+  };
+  std::vector<Use> uses = {kComparison, kUnary, kConditional};
+  bool strict = false;
+  bool conversion = true;
+  switch (type) {
+    case JsType::kNumber:
+    case JsType::kBoolean:
+    case JsType::kString:
+      uses.insert(uses.end(),
+                  {kArithmetic, kTemplate, kProperty, kElement, kMath});
+      break;
+    case JsType::kBigInt:
+      uses.insert(uses.end(), {kTemplate, kProperty, kElement});
+      break;
+    case JsType::kNullish:
+      uses.insert(uses.end(), {kArithmetic, kTemplate, kMath});
+      break;
+    case JsType::kUnknown:
+    case JsType::kSymbol:
+      strict = true;
+      conversion = false;
+      break;
+    default:
+      // Objects: a conversion to a primitive calls methods.
+      uses.insert(uses.end(), {kProperty, kElement});
+      strict = true;
+      conversion = false;
+      break;
+  }
+  switch (r.Pick(uses)) {
+    case kArithmetic: {
+      const BinaryOp op = CodeGen::RandomArithmeticOp(r);
+      // `-1 ** x` is a syntax error. Thus `**` keeps `value` on the left.
+      if (op == BinaryOp::kExp || r.Coin()) {
+        return mk::Binary(t, op, value, cg.Literal(JsType::kNumber));
+      }
+      return mk::Binary(t, op, cg.Literal(JsType::kNumber), value);
+    }
+    case kComparison: {
+      BinaryOp op = CodeGen::RandomComparisonOp(r);
+      if (strict) {
+        op = r.Coin() ? BinaryOp::kStrictEq : BinaryOp::kStrictNotEq;
+      }
+      return mk::Binary(t, op, value, SharedCalleePrimitive(cg));
+    }
+    case kUnary: {
+      UnaryOp op = CodeGen::RandomUnaryOp(r);
+      const bool converts = op == UnaryOp::kMinus || op == UnaryOp::kPlus ||
+                            op == UnaryOp::kBitNot;
+      if (converts && (!conversion || type == JsType::kBigInt)) {
+        op = r.Pick({UnaryOp::kNot, UnaryOp::kTypeof, UnaryOp::kVoid});
+      }
+      return mk::Unary(t, op, value);
+    }
+    case kTemplate:
+      return mk::Template(t, {"", ""}, {value});
+    case kConditional:
+      return mk::Cond(t, value, SharedCalleePrimitive(cg),
+                      SharedCalleePrimitive(cg));
+    case kProperty:
+      if (const BuiltinType* builtin = cg.env().ForType(type);
+          builtin != nullptr && !builtin->properties.empty()) {
+        return cg.Property(value, r.Pick(builtin->properties));
+      }
+      return cg.Property(value);
+    case kElement:
+      return mk::Index(t, value, cg.Integer());
+    case kMath: {
+      std::vector<std::string_view> names;
+      if (const BuiltinGlobal* math = cg.env().Global("Math")) {
+        for (const BuiltinFunction& f : math->static_methods) {
+          if (f.result == JsType::kNumber && f.max_args >= 1 &&
+              f.args[0] == JsType::kNumber) {
+            names.push_back(f.name);
+          }
+        }
+      }
+      if (names.empty()) {
+        return mk::Unary(t, UnaryOp::kTypeof, value);
+      }
+      return mk::CallMethod(t, mk::Id(t, "Math"), r.Pick(names), {value});
+    }
+  }
+  return value;
+}
+
+// One operation on `x` in `at`. The operation fits the values of `kind`. A
+// plain object gets a load or a store of a shared property: `field`, or a
+// random one if `field` is null. A generator object gets a step (ECMAScript,
+// the properties of the generator prototype object). A value of another kind
+// gets a method call of the typed builtin model. If `pure` is true, the
+// operation has no side effects: a load of a plain object, or an operation
+// without side effects on `x`.
+void SharedCalleeOperation(GenContext& at, CodeGen& cg,
+                           const SharedCalleeKind& kind, std::string_view x,
+                           double guard_chance, bool pure, Statements* into,
+                           const SharedCalleeField* field = nullptr) {
+  Random& r = at.rng();
+  Tree* t = at.tree();
+  if (pure && kind.fields.empty()) {
+    into->push_back(cg.Declare(
+        SharedCalleePureUse(cg, mk::Id(t, x),
+                            kind.generator ? JsType::kUnknown : kind.type),
+        JsType::kUnknown));
+    return;
+  }
+  if (kind.generator) {
+    std::vector<Expression*> args;
+    if (r.Coin()) {
+      args.push_back(cg.Value(JsType::kUnknown, 1));
+    }
+    switch (r.Index(3)) {
+      case 0:
+        into->push_back(
+            cg.Declare(mk::CallMethod(t, mk::Id(t, x), "next", std::move(args)),
+                       JsType::kObject));
+        return;
+      case 1:
+        into->push_back(cg.Declare(
+            mk::CallMethod(t, mk::Id(t, x), "return", std::move(args)),
+            JsType::kObject));
+        return;
+      default:
+        // The generator can catch the exception at its yield. Otherwise the
+        // try statement here catches it.
+        into->push_back(
+            Guarded(at, cg.Stmt(mk::CallMethod(t, mk::Id(t, x), "throw",
+                                               std::move(args)))));
+        return;
+    }
+  }
+  if (!kind.fields.empty()) {
+    if (field == nullptr) {
+      field = &kind.fields[r.Index(kind.fields.size())];
+    }
+    Expression* member = mk::Member(t, mk::Id(t, x), field->name);
+    if (!pure && r.Chance(kSharedCalleeStoreChance())) {
+      into->push_back(cg.Stmt(mk::Assign(t, member, cg.Literal(field->type))));
+      return;
+    }
+    // A use of the loaded value makes the compiler check its type. Later
+    // code of the function, also an inlined callee, gets this fact. A method
+    // call can have side effects. Then the compiler forgets the known fields
+    // of `x`.
+    into->push_back(cg.Declare(member, field->type));
+    if (!r.Chance(kSharedCalleeUseChance())) {
+      return;
+    }
+    Expression* loaded = mk::Id(t, LastDeclared(at));
+    if (!pure && HasTypedMethods(cg, field->type) &&
+        r.Chance(kSharedCalleeUseCallChance())) {
+      cg.DeclareMaybeGuarded(into, cg.MethodCall(loaded, field->type),
+                             JsType::kUnknown, "v", guard_chance);
+    } else {
+      into->push_back(cg.Declare(SharedCalleePureUse(cg, loaded, field->type),
+                                 JsType::kUnknown));
+    }
+    return;
+  }
+  // The typed builtin model does not know each limit of an argument. Thus
+  // some of these calls are in a try statement. After an exception, the
+  // function continues and passes the value on.
+  cg.DeclareMaybeGuarded(into, cg.MethodCall(mk::Id(t, x), kind.type),
+                         JsType::kUnknown, "v", guard_chance);
+}
+
+// One callee with a branch for each kind of values, and one caller for each
+// kind. A caller uses its value and passes it to the callee with a selector
+// for its branch. The warm-up gives each branch the feedback of one kind.
+// Then the program optimizes the callers, and sometimes the callee.
+//
+// The shape is not from Fuzzilli. It tests a behavior of V8. A closure has
+// one feedback vector for all its call sites, and Maglev and Turbofan inline
+// the callee with this feedback (`MaglevGraphBuilder::TryBuildInlineCall`,
+// `JSInliner::ReduceJSCall`). Thus the inlined branches of the other kinds
+// have feedback that does not agree with the value of the optimized caller.
+//
+// The maps of the values of a kind set the state of the inline caches in its
+// caller (`IC::SetCache` in src/ic/ic.cc): monomorphic, polymorphic,
+// homomorphic or megamorphic. The program draws one state for each kind. The
+// plain objects share properties with names from a small pool. To make more
+// maps, each object after the first one gets one own property.
+GEN(SharedCallee) {
+  Random& r = ctx.rng();
+  Tree* t = T(ctx);
+  auto count = [&](const Tunable& max) {
+    return 1 + r.SmallCount(max.AsInt() - 1);
+  };
+
+  // Draw different kinds.
+  constexpr size_t kTypes =
+      sizeof(kSharedCalleeTypes) / sizeof(kSharedCalleeTypes[0]);
+  // Only plain objects have layouts and properties that the program sets.
+  // Thus about half of the programs have one kind of plain objects, at a
+  // random position. The other kinds are uniform over the other types.
+  std::vector<size_t> candidates;
+  for (size_t i = 0; i < kTypes; i++) {
+    const JsType type = kSharedCalleeTypes[i];
+    if (type != JsType::kObject &&
+        (type == JsType::kUnknown || HasTypedMethods(cg, type))) {
+      candidates.push_back(i);
+    }
+  }
+  const size_t kinds_count =
+      std::min(candidates.size() + 1,
+               static_cast<size_t>(r.Range(2, kSharedCalleeMaxKinds.AsInt())));
+  std::vector<SharedCalleeKind> kinds(kinds_count);
+  const size_t plain = r.Chance(kSharedCalleePlainObjectChance())
+                           ? r.Index(kinds_count)
+                           : kinds_count;
+  for (size_t i = 0; i < kinds_count; i++) {
+    SharedCalleeKind& kind = kinds[i];
+    if (i == plain || candidates.empty()) {
+      kind.type = JsType::kObject;
+      continue;
+    }
+    const size_t pick = r.Index(candidates.size());
+    kind.type = kSharedCalleeTypes[candidates[pick]];
+    candidates.erase(candidates.begin() + static_cast<std::ptrdiff_t>(pick));
+    if (kind.type == JsType::kUnknown) {
+      kind.type = JsType::kObject;
+      kind.generator = true;
+    }
+  }
+
+  // The values of each kind, in one constant array. The maps of the values
+  // set the state of the inline caches in the caller of the kind
+  // (`IC::UpdatePolymorphicIC` and `IC::UpdateHomomorphicIC` in
+  // src/ic/ic.cc). By default, each state has the same probability.
+  const int max_variants = kSharedCalleeMaxVariants.AsInt();
+  for (SharedCalleeKind& kind : kinds) {
+    const size_t state = r.Weighted(
+        {kSharedCalleeMonomorphicWeight(), kSharedCalleePolymorphicWeight(),
+         kSharedCalleeHomomorphicWeight(), kSharedCalleeMegamorphicWeight()});
+    switch (state) {
+      case 0:
+        kind.variants = static_cast<int>(r.Range(1, max_variants));
+        break;
+      case 1:
+        kind.variants = static_cast<int>(
+            r.Range(2, std::min(max_variants, kSharedCalleePolymorphicMaps)));
+        break;
+      default:
+        kind.variants = static_cast<int>(
+            r.Range(kSharedCalleePolymorphicMaps + 1,
+                    std::max(max_variants, kSharedCalleePolymorphicMaps + 1)));
+        break;
+    }
+    // In each state except the first, each value after the first one gets an
+    // own property with a new name, thus a new map.
+    const bool new_maps = state != 0;
+    std::vector<Expression*> values;
+    if (kind.generator) {
+      std::string_view gen = ctx.builder.FreshName("g");
+      GenContext g_ctx = ctx.Nested(true, false, false, true);
+      CodeGen g_cg(g_ctx);
+      Statements body =
+          g_cg.Body(g_ctx, r.SmallCount(kSharedCalleeMaxStatements.AsInt()));
+      const int yields = count(kSharedCalleeMaxOperations);
+      for (int i = 0; i < yields; i++) {
+        body.push_back(
+            g_cg.Stmt(mk::Yield(t, g_cg.Value(JsType::kUnknown, 1))));
+      }
+      Push(out, mk::FunctionDecl(t, gen, {}, std::move(body), false, true));
+      ctx.Declare(gen, JsType::kFunction);
+      for (int i = 0; i < kind.variants; i++) {
+        values.push_back(mk::Call(t, mk::Id(t, gen), {}));
+      }
+    } else if (kind.type == JsType::kObject) {
+      // The shared properties: different names of the pool, in random order.
+      std::vector<std::string_view> pool(std::begin(kSharedCalleeNames),
+                                         std::end(kSharedCalleeNames));
+      const int fields =
+          static_cast<int>(r.Range(1, std::min(kSharedCalleeMaxFields.AsInt(),
+                                               static_cast<int>(pool.size()))));
+      std::vector<Expression*> shared;
+      for (int i = 0; i < fields; i++) {
+        const size_t pick = r.Index(pool.size());
+        Expression* value = cg.Literal();
+        kind.fields.push_back(
+            {pool[pick], ctx.builder.GuessExpressionType(value)});
+        shared.push_back(value);
+        pool.erase(pool.begin() + static_cast<std::ptrdiff_t>(pick));
+      }
+      // An own property after the shared properties keeps their offsets.
+      // Thus the inline caches get the same handler for all maps, and become
+      // homomorphic. An own property before them moves them, and the inline
+      // caches become megamorphic.
+      const bool prepend = state == 3;
+      for (int i = 0; i < kind.variants; i++) {
+        std::vector<Node*> properties;
+        for (size_t k = 0; k < shared.size(); k++) {
+          // The first object takes the values. The others take copies.
+          properties.push_back(
+              mk::Prop(t, kind.fields[k].name,
+                       i == 0 ? shared[k] : t->Clone(shared[k])));
+        }
+        if (new_maps && i > 0) {
+          Node* own = mk::Prop(t, ctx.builder.FreshName("own"), cg.Literal());
+          properties.insert(prepend ? properties.begin() : properties.end(),
+                            own);
+        }
+        values.push_back(mk::Object(t, std::move(properties)));
+      }
+    }
+    kind.values = ctx.builder.FreshName("vs");
+    Push(out, mk::Const(t, kind.values, mk::Array(t, std::move(values))));
+    if (!kind.generator && kind.type != JsType::kObject) {
+      // A constructor can throw. Thus each value goes into the array in a
+      // guarded statement, and the array holds only the values that exist.
+      // A primitive value is a literal. Value() can return an expression of
+      // another type, for example a BigInt operation for a number. Then the
+      // operations of SharedCalleePureUse can throw.
+      const bool primitive =
+          kind.type == JsType::kNumber || kind.type == JsType::kString;
+      for (int i = 0; i < kind.variants; i++) {
+        Expression* value =
+            primitive ? cg.Literal(kind.type) : cg.Instance(kind.type);
+        if (value == nullptr) {
+          value = cg.Value(kind.type, 1);
+        }
+        Push(out, Guarded(ctx, cg.Stmt(mk::CallMethod(t, mk::Id(t, kind.values),
+                                                      "push", {value}))));
+      }
+    }
+    // The builtin objects and the generator objects get their own properties
+    // after they exist. A primitive value cannot have own properties.
+    if (new_maps && kind.fields.empty() && kind.type != JsType::kString &&
+        kind.type != JsType::kNumber) {
+      for (int i = 1; i < kind.variants; i++) {
+        // A constructor that threw leaves fewer values in the array.
+        Expression* value = mk::Index(t, mk::Id(t, kind.values),
+                                      mk::Num(t, static_cast<double>(i)));
+        Push(out,
+             Guarded(ctx,
+                     cg.Stmt(mk::Assign(
+                         t, mk::Member(t, value, ctx.builder.FreshName("own")),
+                         cg.Literal()))));
+      }
+    }
+  }
+
+  // The operations of `kind` on `x`, as the last statements of a function
+  // body or of a branch. Returns the name of the last new variable, or `x`.
+  auto operations = [&](GenContext& at, CodeGen& at_cg,
+                        const SharedCalleeKind& kind, std::string_view x,
+                        const Tunable& max, double guard_chance, bool pure,
+                        Statements* into) -> std::string_view {
+    const int n = count(max);
+    for (int i = 0; i < n; i++) {
+      SharedCalleeOperation(at, at_cg, kind, x, guard_chance, pure, into);
+    }
+    return LastDeclared(at);
+  };
+
+  // The callee: generated statements, then one branch for each kind.
+  std::string_view callee = ctx.builder.FreshName("f");
+  {
+    std::string_view selector = ctx.builder.FreshName("k");
+    std::string_view x = ctx.builder.FreshName("x");
+    GenContext c_ctx = ctx.Nested(true, false, false, false);
+    c_ctx.Declare(selector, JsType::kNumber, true);
+    CodeGen c_cg(c_ctx);
+    // The generated statements do not see `x`. Its type changes with the
+    // caller, so each use of `x` here can throw for some callers. By
+    // default, the callee has no generated statements. A small callee stays
+    // below the bytecode limits of inlining
+    // (`max_maglev_inlined_bytecode_size` in src/flags/flag-definitions.h).
+    Statements body = c_cg.Body(
+        c_ctx, r.SmallCount(kSharedCalleeCalleeMaxStatements.AsInt()));
+    c_ctx.Declare(x, JsType::kUnknown, true);
+    const bool use_switch = r.Chance(kSharedCalleeSwitchChance());
+    std::vector<SwitchCase*> cases;
+    Statement* chain = nullptr;
+    for (size_t i = kinds.size(); i-- > 0;) {
+      GenContext b_ctx = c_ctx.Inner(false, use_switch);
+      b_ctx.Declare(x, kinds[i].type, true);
+      CodeGen b_cg(b_ctx);
+      Statements branch;
+      // A try statement adds bytecode to the callee. An exception in a branch
+      // ends only the current call, after the call of the caller.
+      std::string_view result =
+          operations(b_ctx, b_cg, kinds[i], x, kSharedCalleeBranchMaxOperations,
+                     kSharedCalleeBranchGuardOperationChance(), false, &branch);
+      branch.push_back(mk::Return(t, mk::Id(t, result)));
+      Expression* index = mk::Num(t, static_cast<double>(i));
+      if (use_switch) {
+        cases.insert(cases.begin(),
+                     mk::Case(t, index, {mk::Block(t, std::move(branch))}));
+      } else {
+        chain = mk::If(
+            t, mk::Binary(t, BinaryOp::kStrictEq, mk::Id(t, selector), index),
+            mk::Block(t, std::move(branch)), chain);
+      }
+    }
+    body.push_back(use_switch ? static_cast<Statement*>(mk::Switch(
+                                    t, mk::Id(t, selector), std::move(cases)))
+                              : chain);
+    body.push_back(mk::Return(t, mk::Id(t, x)));
+    Push(out, mk::FunctionDecl(t, callee, {selector, x}, std::move(body)));
+  }
+
+  // The callers: the operations of the kind, the call of the callee and
+  // generated statements. An exception before the call lowers the frequency
+  // of the call below the inlining limit of Maglev
+  // (`min_maglev_inlining_frequency` in src/flags/flag-definitions.h). Thus
+  // most operations of a caller are in a try statement, and most generated
+  // statements come after the call.
+  for (size_t i = 0; i < kinds.size(); i++) {
+    SharedCalleeKind& kind = kinds[i];
+    kind.caller = ctx.builder.FreshName("f");
+    std::string_view selector = ctx.builder.FreshName("k");
+    std::string_view x = ctx.builder.FreshName("x");
+    GenContext f_ctx = ctx.Nested(true, false, false, false);
+    f_ctx.Declare(selector, JsType::kNumber, true);
+    f_ctx.Declare(x, kind.type, true);
+    CodeGen f_cg(f_ctx);
+    // A pure caller has no side effects before the call: no generated
+    // statements, no stores and no method calls. The other callers can have
+    // them.
+    const bool pure = r.Chance(kSharedCalleePureCallerChance());
+    const int statements = r.SmallCount(kSharedCalleeMaxStatements.AsInt());
+    const bool before =
+        !pure && r.Chance(kSharedCalleeStatementsBeforeChance());
+    Statements body = f_cg.Body(f_ctx, before ? statements : 0);
+    const double guard_chance = kSharedCalleeGuardOperationChance();
+    if (kind.fields.empty()) {
+      operations(f_ctx, f_cg, kind, x, kSharedCalleeMaxOperations, guard_chance,
+                 pure, &body);
+    } else {
+      // Each load of a shared property gives the compiler one more known
+      // field of `x`, and each use gives it the type of the loaded value. The
+      // inlined branches of the other kinds read `x` with these facts. Thus
+      // the caller visits most shared properties, in a random order.
+      std::vector<size_t> order(kind.fields.size());
+      for (size_t k = 0; k < order.size(); k++) {
+        order[k] = k;
+      }
+      for (size_t k = order.size(); k > 1; k--) {
+        std::swap(order[k - 1], order[r.Index(k)]);
+      }
+      bool visited = false;
+      for (size_t k : order) {
+        if (r.Chance(kSharedCalleeFieldChance())) {
+          SharedCalleeOperation(f_ctx, f_cg, kind, x, guard_chance, pure, &body,
+                                &kind.fields[k]);
+          visited = true;
+        }
+      }
+      if (!visited) {
+        SharedCalleeOperation(f_ctx, f_cg, kind, x, guard_chance, pure, &body);
+      }
+    }
+    Expression* passed =
+        r.Chance(kSharedCalleeConstantSelectorChance())
+            ? static_cast<Expression*>(mk::Num(t, static_cast<double>(i)))
+            : mk::Id(t, selector);
+    Expression* call = mk::Call(t, mk::Id(t, callee), {passed, mk::Id(t, x)});
+    if (before || statements == 0) {
+      body.push_back(mk::Return(t, call));
+    } else {
+      body.push_back(f_cg.Declare(call, JsType::kUnknown));
+      std::string_view result = LastDeclared(f_ctx);
+      for (Statement* s : f_cg.Body(f_ctx, statements)) {
+        body.push_back(s);
+      }
+      body.push_back(mk::Return(t, mk::Id(t, result)));
+    }
+    Push(out, mk::FunctionDecl(t, kind.caller, {selector, x}, std::move(body)));
+  }
+
+  // The warm-up: each caller gets all values of its kind. Without native
+  // calls (`ctx.natives`), the program has the warm-up loops but no
+  // requests.
+  auto prepare = [&](std::string_view fn) {
+    if (ctx.natives) {
+      Push(out, cg.Stmt(mk::Native(t, "PrepareFunctionForOptimization",
+                                   {mk::Id(t, fn)})));
+    }
+  };
+  prepare(callee);
+  for (const SharedCalleeKind& kind : kinds) {
+    prepare(kind.caller);
+  }
+  const bool guard = r.Chance(kSharedCalleeGuardChance());
+  // `for (const v of values) fn(selector, v);` for the values of one kind.
+  auto run = [&](std::string_view fn, size_t selector, bool guarded) {
+    std::string_view value = ctx.builder.FreshName("v");
+    Statement* s = cg.Stmt(mk::Call(
+        t, mk::Id(t, fn),
+        {mk::Num(t, static_cast<double>(selector)), mk::Id(t, value)}));
+    return mk::ForOf(t, VariableKind::kConst, value,
+                     mk::Id(t, kinds[selector].values),
+                     mk::Block(t, {guarded ? Guarded(ctx, s) : s}));
+  };
+  Statements round;
+  for (size_t i = 0; i < kinds.size(); i++) {
+    round.push_back(run(kinds[i].caller, i, guard));
+  }
+  const int rounds = count(kSharedCalleeMaxRounds);
+  if (rounds == 1) {
+    for (Statement* s : round) {
+      Push(out, s);
+    }
+  } else {
+    Push(out, mk::CountedLoop(t, ctx.builder.FreshName("i"),
+                              mk::Num(t, static_cast<double>(rounds)),
+                              mk::Block(t, std::move(round))));
+  }
+
+  // The optimization requests. Each caller has its own conflict: the
+  // feedback of its kind against the branches of the other kinds. Thus most
+  // callers get a request and run again on their values.
+  auto optimize = [&](std::string_view fn, size_t selector) {
+    const bool turbofan = r.Chance(kSharedCalleeTurbofanChance());
+    if (ctx.natives) {
+      Push(out, cg.Stmt(mk::Native(t,
+                                   turbofan ? "OptimizeFunctionOnNextCall"
+                                            : "OptimizeMaglevOnNextCall",
+                                   {mk::Id(t, fn)})));
+    }
+    Push(out, run(fn, selector, guard));
+  };
+  bool optimized = false;
+  for (size_t i = 0; i < kinds.size(); i++) {
+    if (r.Chance(kSharedCalleeOptimizeCallerChance())) {
+      optimize(kinds[i].caller, i);
+      optimized = true;
+    }
+  }
+  if (!optimized || r.Chance(kSharedCalleeOptimizeCalleeChance())) {
+    optimize(callee, r.Index(kinds.size()));
+  }
+  if (r.Chance(kSharedCalleeCrossCallChance())) {
+    // The operations of a caller can throw for a value of another kind.
+    const size_t caller = r.Index(kinds.size());
+    const size_t other =
+        (caller + 1 + r.Index(kinds.size() - 1)) % kinds.size();
+    Push(out, run(kinds[caller].caller, other, true));
+  }
+
+  // The code after this generator sees the arrays and the functions. The
+  // bodies above do not see them. A call with other values there gives a
+  // branch the feedback of another kind. A change of an array gives a caller
+  // a value of another kind.
+  for (const SharedCalleeKind& kind : kinds) {
+    ctx.Declare(kind.values, JsType::kArray, true);
+  }
+  ctx.Declare(callee, JsType::kFunction);
+  ctx.builder.RecordInfo(callee).parameters = {JsType::kNumber,
+                                               JsType::kUnknown};
+  for (const SharedCalleeKind& kind : kinds) {
+    ctx.Declare(kind.caller, JsType::kFunction);
+    ctx.builder.RecordInfo(kind.caller).parameters = {JsType::kNumber,
+                                                      kind.type};
+  }
+  return true;
+}
+
 #undef GEN
 
 }  // namespace
@@ -2509,6 +4914,11 @@ std::vector<ShapesGenerator> ShapesGenerators() {
        "L1: for (...) { L2: while (...) { if (c) continue L1; } } and "
        "break L from nested blocks",
        1, kRecursive, GenLabeledLoops},
+      {"LoopCarriedValues",
+       "locals of many kinds before nested loops whose guarded paths keep "
+       "or change them, then stores into places with facts and typed uses, "
+       "in an optimized function",
+       1, kRecursive, GenLoopCarriedValues},
       {"SymbolHook",
        "o[Symbol.split] = function(s, l) {...} for the 15 well-known symbols, "
        "then a use",
@@ -2517,6 +4927,15 @@ std::vector<ShapesGenerator> ShapesGenerators() {
        "Iterator.from(x).map(f).take(n).toArray(), Iterator.zip([a, b], "
        "{mode})",
        1, kRecursive, GenIteratorChain},
+      {"CalleeInlining",
+       "function f(p) { let v = ..; const g = () => v; ..; return g(); }; "
+       "f(..); then f(x), f.call(..) or [..].map(f) in an optimized function, "
+       "a loop or a statement",
+       1, kRecursive, GenCalleeInlining},
+      {"SharedCallee",
+       "function h(k, x) with a branch for each caller, callers f(k, x) "
+       "with values of different kinds, warmed up, most callers optimized",
+       1, kRecursive, GenSharedCallee},
   };
 }
 

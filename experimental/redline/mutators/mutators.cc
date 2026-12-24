@@ -4739,6 +4739,840 @@ class TurboshaftConstantMutator final : public Mutator {
   bool natives_ = true;
 };
 
+// --- ValueRoundTrip mutator
+// ------------------------------------------------------------
+
+REDLINE_TUNABLE(kValueRoundTripMaxAttempts,
+                "mutators.ValueRoundTrip.max_attempts", 8, 1, 64,
+                "most candidate expressions that one application tries");
+REDLINE_TUNABLE(kValueRoundTripInFunctionChance,
+                "mutators.ValueRoundTrip.in_function_chance", 0.7, 0, 1,
+                "probability to pick an expression in a function, if the "
+                "program has one. The compilers optimize functions.");
+REDLINE_TUNABLE(kValueRoundTripMaxFillers,
+                "mutators.ValueRoundTrip.max_fillers", 3, 0, 16,
+                "most other elements or properties next to the value in a "
+                "new container");
+REDLINE_TUNABLE(kValueRoundTripHoleChance,
+                "mutators.ValueRoundTrip.hole_chance", 0.2, 0, 1,
+                "probability that an other element of a new array is a hole");
+REDLINE_TUNABLE(kValueRoundTripMaxIndex, "mutators.ValueRoundTrip.max_index", 8,
+                0, 1024, "largest index of a store into a new empty array");
+
+// True if `e` is an expression that ValueRoundTrip can replace by a round
+// trip that gives the same value.
+bool IsRoundTripCandidate(Builder& b, Expression* e) {
+  // A function or a class gets its name from its position, for example in
+  // `let f = () => {}`. In a container, it gets no name.
+  if (e->Is<SpreadElement>() || e->Is<FunctionExpression>() ||
+      e->Is<ArrowFunctionExpression>() || e->Is<ClassExpression>() ||
+      e->Is<PrivateIdentifier>()) {
+    return false;
+  }
+  Node* parent = b.ParentOf(e);
+  if (parent == nullptr || IsInPatternOrAssignmentTarget(b, e)) {
+    return false;
+  }
+  // `{__proto__}` defines a property. `{__proto__: [x][0]}` sets the prototype.
+  if (auto* p = parent->As<Property>(); p != nullptr && p->shorthand) {
+    auto* key = p->key->As<Identifier>();
+    if (key != nullptr && key->name == "__proto__") {
+      return false;
+    }
+  }
+  if (auto* s = parent->As<ExpressionStatement>();
+      s != nullptr && s->is_directive) {
+    return false;
+  }
+  if (auto* u = parent->As<UnaryExpression>()) {
+    // `delete [x][0]` removes another property. `typeof [x][0]` throws for
+    // a name that is not declared.
+    if (u->op == UnaryOp::kDelete ||
+        (u->op == UnaryOp::kTypeof && e->Is<Identifier>())) {
+      return false;
+    }
+  }
+  // A callee in a container loses its receiver, and a direct `eval` becomes
+  // an indirect `eval`.
+  if (auto* call = parent->As<CallExpression>();
+      call != nullptr && call->callee == e) {
+    return false;
+  }
+  if (auto* n = parent->As<NewExpression>(); n != nullptr && n->callee == e) {
+    return false;
+  }
+  if (parent->Is<TaggedTemplateExpression>()) {
+    return false;
+  }
+  // In an optional chain, the object of a member expression is part of the
+  // chain. Out of the chain, `a?.b.c` does not stop at `a`.
+  if (auto* m = parent->As<MemberExpression>();
+      m != nullptr && m->object == e) {
+    for (Node* up = parent; up != nullptr; up = b.ParentOf(up)) {
+      if (up->Is<ChainExpression>()) {
+        return false;
+      }
+      if (up->IsStatement()) {
+        break;
+      }
+    }
+  }
+  return true;
+}
+
+// Replaces an expression `x` by an expression that puts the value of `x`
+// into a new container and reads it back. The value does not change, and
+// `x` runs one time, at the same position. The containers are these:
+// - an array literal or an object literal,
+// - an array destructuring or an object destructuring,
+// - a closure,
+// - a new object or array with a store and a load,
+// - a Map.
+//
+// The compilers of V8 remove such containers with escape analysis and load
+// elimination. See `src/compiler/escape-analysis.cc`,
+// `AnyUseMarkingAndMaglevEscapeAnalysisProcessor` in
+// `src/maglev/maglev-post-hoc-optimizations-processors.h`,
+// `src/maglev/turbolev-escape-analysis.cc` and
+// `src/compiler/turboshaft/late-load-elimination-reducer.h`. Thus the value
+// reaches its use through these optimizations. No Fuzzilli counterpart. The
+// shapes are the array and object initializers, the destructuring assignment
+// and the closures of ECMA-262.
+class ValueRoundTripMutator final : public Mutator {
+ public:
+  ValueRoundTripMutator()
+      : Mutator("ValueRoundTrip",
+                "puts a value into a new container and reads it back", 0, false,
+                2) {}
+
+  bool Mutate(Builder& b, MutationContext& ctx) override {
+    Random& r = b.rng();
+    std::vector<Expression*> all;
+    std::vector<Expression*> in_function;
+    for (Expression* e : b.ValueExpressions()) {
+      if (!IsRoundTripCandidate(b, e)) {
+        continue;
+      }
+      all.push_back(e);
+      if (b.EnclosingFunction(e) != nullptr) {
+        in_function.push_back(e);
+      }
+    }
+    for (int attempt = 0;
+         attempt < kValueRoundTripMaxAttempts.AsInt() && !all.empty();
+         attempt++) {
+      const std::vector<Expression*>& pool =
+          !in_function.empty() && r.Chance(kValueRoundTripInFunctionChance())
+              ? in_function
+              : all;
+      Expression* e = pool[r.Index(pool.size())];
+      GenContext gen = ContextForNode(b, e, ctx);
+      // The other elements of a container run at the position of `x`. A
+      // variable there can be in its temporal dead zone, and a spread or a
+      // key from a variable can throw. Then the value is lost. Thus the
+      // other elements read no variables.
+      gen.cannot_throw = true;
+      gen.visible.clear();
+      CodeGen cg(gen);
+      std::string old = Describe(e);
+      std::string how;
+      Expression* replacement = RoundTrip(b, cg, e, &how);
+      if (replacement == nullptr ||
+          ReplaceAnchored(b, e, replacement) == nullptr) {
+        continue;
+      }
+      ctx.detail = "round trip of `" + old + "` through " + how;
+      return true;
+    }
+    return false;
+  }
+
+ private:
+  // `(params) => body` called with `args`.
+  static Expression* Apply(Tree* t, std::vector<Expression*> params,
+                           Expression* body, std::vector<Expression*> args) {
+    ArrowFunctionExpression* arrow = mk::ArrowExpr(t, {}, body);
+    arrow->params = std::move(params);
+    return mk::Call(t, arrow, std::move(args));
+  }
+
+  Expression* RoundTrip(Builder& b, CodeGen& cg, Expression* x,
+                        std::string* how) {
+    Random& r = b.rng();
+    Tree* t = b.tree();
+    const int fillers = r.SmallCount(kValueRoundTripMaxFillers.AsInt());
+    size_t position = 0;
+    switch (r.Index(8)) {
+      case 0: {
+        // [a, x, b][1]
+        std::vector<Expression*> elements = cg.LiteralsAround(
+            x, fillers, kValueRoundTripHoleChance(), &position);
+        *how = "an array literal";
+        return mk::Index(t, mk::Array(t, std::move(elements)),
+                         mk::Num(t, static_cast<double>(position)));
+      }
+      case 1: {
+        // [a, x].pop(), [x, a].shift() or [a, x, b].at(i). A negative index
+        // of `at` counts from the end.
+        std::vector<Expression*> elements;
+        for (int i = 0; i < fillers; i++) {
+          elements.push_back(cg.Literal());
+        }
+        switch (r.Index(3)) {
+          case 0:
+            elements.push_back(x);
+            *how = "Array.prototype.pop";
+            return mk::CallMethod(t, mk::Array(t, std::move(elements)), "pop",
+                                  {});
+          case 1:
+            elements.insert(elements.begin(), x);
+            *how = "Array.prototype.shift";
+            return mk::CallMethod(t, mk::Array(t, std::move(elements)), "shift",
+                                  {});
+          default: {
+            position = r.Index(elements.size() + 1);
+            elements.insert(
+                elements.begin() + static_cast<std::ptrdiff_t>(position), x);
+            const double index = r.Coin()
+                                     ? static_cast<double>(position)
+                                     : static_cast<double>(position) -
+                                           static_cast<double>(elements.size());
+            *how = "Array.prototype.at";
+            return mk::CallMethod(t, mk::Array(t, std::move(elements)), "at",
+                                  {mk::Num(t, index)});
+          }
+        }
+      }
+      case 2: {
+        // ({a: 1, k: x}).k or ({k: x})["k"]
+        std::string_view key = b.FreshName("k");
+        Expression* object = cg.ObjectAround(x, key, fillers);
+        *how = "an object literal";
+        return r.Coin() ? static_cast<Expression*>(mk::Member(t, object, key))
+                        : static_cast<Expression*>(
+                              mk::Index(t, object, mk::Str(t, key)));
+      }
+      case 3: {
+        // (([, v]) => v)([a, x])
+        std::vector<Expression*> elements = cg.LiteralsAround(
+            x, fillers, kValueRoundTripHoleChance(), &position);
+        std::string_view v = b.FreshName("v");
+        auto* pattern = t->New<ArrayPattern>();
+        for (size_t i = 0; i < position; i++) {
+          pattern->elements.push_back(nullptr);
+        }
+        pattern->elements.push_back(mk::Id(t, v));
+        *how = "an array destructuring";
+        return Apply(t, {pattern}, mk::Id(t, v),
+                     {mk::Array(t, std::move(elements))});
+      }
+      case 4: {
+        // (({k: v}) => v)({a: 1, k: x})
+        std::string_view key = b.FreshName("k");
+        std::string_view v = b.FreshName("v");
+        auto* pattern = t->New<ObjectPattern>();
+        pattern->properties.push_back(mk::Prop(t, key, mk::Id(t, v)));
+        *how = "an object destructuring";
+        return Apply(t, {pattern}, mk::Id(t, v),
+                     {cg.ObjectAround(x, key, fillers)});
+      }
+      case 5: {
+        // ((v) => () => v)(x)(): a closure captures the value.
+        std::string_view v = b.FreshName("v");
+        Expression* closure = mk::ArrowExpr(t, {}, mk::Id(t, v));
+        *how = "a closure";
+        return mk::Call(t, Apply(t, {mk::Id(t, v)}, closure, {x}), {});
+      }
+      case 6: {
+        // ((o, v) => (o.k = v, o.k))({}, x) or the same with an element of
+        // a new empty array.
+        std::string_view o = b.FreshName("o");
+        std::string_view v = b.FreshName("v");
+        Expression* container = nullptr;
+        Expression* store = nullptr;
+        Expression* load = nullptr;
+        if (r.Coin()) {
+          std::string_view key = b.FreshName("k");
+          container = mk::Object(t, {});
+          store = mk::Member(t, mk::Id(t, o), key);
+          load = mk::Member(t, mk::Id(t, o), key);
+          *how = "a store into a new object";
+        } else {
+          const double index =
+              static_cast<double>(r.Range(0, kValueRoundTripMaxIndex.AsInt()));
+          container = mk::Array(t, {});
+          store = mk::Index(t, mk::Id(t, o), mk::Num(t, index));
+          load = mk::Index(t, mk::Id(t, o), mk::Num(t, index));
+          *how = "a store into a new array";
+        }
+        Expression* body =
+            mk::Seq(t, {mk::Assign(t, store, mk::Id(t, v)), load});
+        return Apply(t, {mk::Id(t, o), mk::Id(t, v)}, body, {container, x});
+      }
+      default: {
+        // new Map().set(k, x).get(k)
+        Expression* key = mk::Str(t, b.FreshName("k"));
+        Expression* same = mk::Str(t, key->Cast<StringLiteral>()->value);
+        if (!IsUnshadowedGlobalName(b, x, "Map")) {
+          return nullptr;
+        }
+        *how = "a Map";
+        return mk::CallMethod(
+            t,
+            mk::CallMethod(t, mk::New(t, mk::Id(t, "Map"), {}), "set",
+                           {key, x}),
+            "get", {same});
+      }
+    }
+  }
+};
+
+// --- EqualConstruction mutator
+// ---------------------------------------------------------
+
+REDLINE_TUNABLE(kEqualConstructionInFunctionChance,
+                "mutators.EqualConstruction.in_function_chance", 0.7, 0, 1,
+                "probability to pick a construction in a function, if the "
+                "program has one. The compilers optimize functions.");
+REDLINE_TUNABLE(kEqualConstructionMaxHoles,
+                "mutators.EqualConstruction.max_holes", 16, 0, 1024,
+                "largest length of an array literal with only holes that "
+                "replaces `Array(n)`");
+REDLINE_TUNABLE(kEqualConstructionMaxElements,
+                "mutators.EqualConstruction.max_elements", 1024, 0, 65525,
+                "most elements of an array that the mutator replaces. A call "
+                "takes at most Code::kMaxArguments (65525) arguments.");
+
+// What a construction makes, independent of the form of the code. ECMA-262
+// says that the forms of one spec make equal objects.
+struct ConstructionSpec {
+  enum Kind {
+    kArrayElements,     // [a, b], Array(a, b), new Array(a, b), Array.of(a, b)
+    kArrayLength,       // [, , ,], Array(3), new Array(3)
+    kArrayOneArgument,  // Array(x), new Array(x): x can be a length
+    kObject,            // {a: 1}, Object(), new Object(), Object.fromEntries
+    kNullPrototype,     // Object.create(null), {__proto__: null}
+    kCollection,        // new Map(), new Map([]), new Map(null), ...
+    kTypedElements,     // new T([a, b]), T.of(a, b), T.from([a, b])
+  };
+  Kind kind = kArrayElements;
+  // The form of the original code, so that the mutator picks another one.
+  int form = 0;
+  std::vector<Expression*> elements;  // kArrayElements, kTypedElements
+  bool spread = false;                // an element is a SpreadElement
+  double length = 0;                  // kArrayLength
+  Expression* argument = nullptr;     // kArrayOneArgument
+  std::vector<Property*> properties;  // kObject
+  std::string_view name;              // kCollection, kTypedElements
+};
+
+constexpr std::string_view kCollectionNames[] = {"Map", "Set", "WeakMap",
+                                                 "WeakSet"};
+constexpr std::string_view kTypedArrayNames[] = {
+    "Int8Array",    "Uint8Array",    "Uint8ClampedArray", "Int16Array",
+    "Uint16Array",  "Int32Array",    "Uint32Array",       "Float32Array",
+    "Float64Array", "BigInt64Array", "BigUint64Array"};
+
+// Replaces a construction of a new builtin object by another construction
+// that makes an equal object (ECMA-262). The groups of equal constructions
+// are these:
+// - an array literal, `Array`, `new Array` and `Array.of`,
+// - `{}`, `Object`, `new Object`, `Object.create` and `Object.fromEntries`,
+// - the constructors of the collections with no iterable or an empty one,
+// - the constructors and the `of` and `from` functions of the typed arrays.
+//
+// Some forms are one-way: the mutator makes them, but it does not replace
+// them. These forms are `Object.fromEntries([..])`,
+// `Object.setPrototypeOf({}, null)` and `new C(undefined)` for a collection
+// `C`.
+//
+// The compilers take different paths for these forms. Examples are
+// `ReduceJSCreateLiteralArrayOrObject` in `src/compiler/js-create-lowering.cc`,
+// `ReduceArrayConstructor` and `ReduceObjectCreate` in
+// `src/compiler/js-call-reducer.cc`, and `VisitCreateArrayLiteral` and
+// `TryReduceArrayConstructor` in `src/maglev/maglev-graph-builder.cc`. Thus
+// the same program reaches other allocation code and other maps of the new
+// object. No Fuzzilli counterpart.
+class EqualConstructionMutator final : public Mutator {
+ public:
+  EqualConstructionMutator()
+      : Mutator("EqualConstruction",
+                "makes a new array or object with another equal construction",
+                0, false, 2) {}
+
+  bool Mutate(Builder& b, MutationContext& ctx) override {
+    Random& r = b.rng();
+    std::vector<Expression*> all;
+    std::vector<Expression*> in_function;
+    for (Expression* e : b.ValueExpressions()) {
+      ConstructionSpec spec;
+      if (IsInPatternOrAssignmentTarget(b, e) || !Classify(b, e, &spec) ||
+          spec.elements.size() >
+              static_cast<size_t>(kEqualConstructionMaxElements.AsInt())) {
+        continue;
+      }
+      all.push_back(e);
+      if (b.EnclosingFunction(e) != nullptr) {
+        in_function.push_back(e);
+      }
+    }
+    if (all.empty()) {
+      return false;
+    }
+    const std::vector<Expression*>& pool =
+        !in_function.empty() && r.Chance(kEqualConstructionInFunctionChance())
+            ? in_function
+            : all;
+    Expression* e = pool[r.Index(pool.size())];
+    ConstructionSpec spec;
+    Classify(b, e, &spec);
+    std::string old = Describe(e);
+    Expression* replacement = Build(b, e, spec);
+    if (replacement == nullptr ||
+        ReplaceAnchored(b, e, replacement) == nullptr) {
+      return false;
+    }
+    ctx.detail =
+        "construction `" + old + "` -> `" + Describe(replacement) + "`";
+    return true;
+  }
+
+ private:
+  // The global `name`, not shadowed at `at`.
+  static bool IsGlobal(Builder& b, Node* at, Expression* e,
+                       std::string_view name) {
+    auto* id = e->As<Identifier>();
+    return id != nullptr && id->name == name &&
+           b.scopes().BindingOf(id) == nullptr &&
+           IsUnshadowedGlobalName(b, at, name);
+  }
+
+  // `object.name` with a global `object`, without `?.`.
+  static bool IsStatic(Builder& b, Node* at, Expression* e,
+                       std::string_view object, std::string_view name) {
+    auto* m = e->As<MemberExpression>();
+    if (m == nullptr || m->computed || m->optional) {
+      return false;
+    }
+    auto* property = m->property->As<Identifier>();
+    return property != nullptr && property->name == name &&
+           IsGlobal(b, at, m->object, object);
+  }
+
+  static bool HasSpread(const std::vector<Expression*>& elements) {
+    for (Expression* e : elements) {
+      if (e != nullptr && e->Is<SpreadElement>()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static bool HasHole(const std::vector<Expression*>& elements) {
+    return std::find(elements.begin(), elements.end(), nullptr) !=
+           elements.end();
+  }
+
+  // True if `n` is an integer that is a valid array length.
+  static bool IsArrayLength(Expression* e, double* length) {
+    auto* n = e->As<NumericLiteral>();
+    if (n == nullptr || !(n->value >= 0) || n->value > 4294967295.0 ||
+        n->value != std::floor(n->value)) {
+      return false;
+    }
+    *length = n->value;
+    return true;
+  }
+
+  // True if `p` is a data property with a literal key, other than
+  // `__proto__`. An anonymous function or class gets its name from the key
+  // of the literal, thus the value cannot be one.
+  static bool IsEntryProperty(Property* p) {
+    if (p->property_kind != PropertyKind::kInit || p->method || p->computed ||
+        p->value->Is<FunctionExpression>() ||
+        p->value->Is<ArrowFunctionExpression>() ||
+        p->value->Is<ClassExpression>()) {
+      return false;
+    }
+    if (auto* id = p->key->As<Identifier>()) {
+      return id->name != "__proto__";
+    }
+    if (auto* s = p->key->As<StringLiteral>()) {
+      return s->value != "__proto__";
+    }
+    return p->key->Is<NumericLiteral>();
+  }
+
+  // The key of a data property of an object literal that Object.fromEntries
+  // can make, as an expression that ToPropertyKey turns into the same key.
+  // nullptr for other properties.
+  static Expression* EntryKey(Tree* t, Property* p) {
+    if (!IsEntryProperty(p)) {
+      return nullptr;
+    }
+    std::string_view name;
+    if (auto* id = p->key->As<Identifier>()) {
+      name = id->name;
+    } else if (auto* s = p->key->As<StringLiteral>()) {
+      name = s->value;
+    } else if (auto* n = p->key->As<NumericLiteral>()) {
+      return mk::Num(t, n->value);
+    } else {
+      return nullptr;
+    }
+    return mk::Str(t, name);
+  }
+
+  // Finds the spec of the construction `e`. False if `e` is not a
+  // construction that this mutator knows.
+  static bool Classify(Builder& b, Expression* e, ConstructionSpec* spec) {
+    using K = ConstructionSpec;
+    if (auto* array = e->As<ArrayExpression>()) {
+      if (!array->elements.empty() &&
+          std::all_of(array->elements.begin(), array->elements.end(),
+                      [](Expression* x) { return x == nullptr; })) {
+        spec->kind = K::kArrayLength;
+        spec->length = static_cast<double>(array->elements.size());
+        spec->form = 0;
+        return true;
+      }
+      if (HasHole(array->elements)) {
+        return false;
+      }
+      spec->kind = K::kArrayElements;
+      spec->elements = array->elements;
+      spec->spread = HasSpread(array->elements);
+      spec->form = 0;
+      return true;
+    }
+    if (auto* object = e->As<ObjectExpression>()) {
+      if (object->properties.size() == 1) {
+        auto* p = object->properties[0]->As<Property>();
+        auto* key = p != nullptr ? p->key->As<Identifier>() : nullptr;
+        if (key != nullptr && key->name == "__proto__" && !p->computed &&
+            !p->shorthand && !p->method && p->value->Is<NullLiteral>()) {
+          spec->kind = K::kNullPrototype;
+          spec->form = 0;
+          return true;
+        }
+      }
+      for (Node* n : object->properties) {
+        auto* p = n->As<Property>();
+        if (p == nullptr || !IsEntryProperty(p)) {
+          return false;
+        }
+        spec->properties.push_back(p);
+      }
+      spec->kind = K::kObject;
+      spec->form = 0;
+      return true;
+    }
+    Expression* callee = nullptr;
+    const std::vector<Expression*>* args = nullptr;
+    const bool is_new = e->Is<NewExpression>();
+    if (is_new) {
+      callee = e->Cast<NewExpression>()->callee;
+      args = &e->Cast<NewExpression>()->arguments;
+    } else if (auto* call = e->As<CallExpression>()) {
+      if (call->optional) {
+        return false;
+      }
+      callee = call->callee;
+      args = &call->arguments;
+    } else {
+      return false;
+    }
+    if (IsGlobal(b, e, callee, "Array")) {
+      spec->form = is_new ? 1 : 2;
+      if (args->empty()) {
+        spec->kind = K::kArrayElements;
+        return true;
+      }
+      if (HasSpread(*args)) {
+        return false;
+      }
+      if (args->size() == 1) {
+        if (IsArrayLength((*args)[0], &spec->length)) {
+          spec->kind = K::kArrayLength;
+        } else {
+          spec->kind = K::kArrayOneArgument;
+          spec->argument = (*args)[0];
+        }
+        return true;
+      }
+      spec->kind = K::kArrayElements;
+      spec->elements = *args;
+      return true;
+    }
+    if (!is_new && IsStatic(b, e, callee, "Array", "of")) {
+      spec->kind = K::kArrayElements;
+      spec->elements = *args;
+      spec->spread = HasSpread(*args);
+      spec->form = 3;
+      return true;
+    }
+    if (IsGlobal(b, e, callee, "Object") && args->empty()) {
+      spec->kind = K::kObject;
+      spec->form = is_new ? 1 : 2;
+      return true;
+    }
+    if (!is_new && IsStatic(b, e, callee, "Object", "create") &&
+        args->size() == 1) {
+      if ((*args)[0]->Is<NullLiteral>()) {
+        spec->kind = K::kNullPrototype;
+        spec->form = 1;
+        return true;
+      }
+      if (IsStatic(b, e, (*args)[0], "Object", "prototype")) {
+        spec->kind = K::kObject;
+        spec->form = 3;
+        return true;
+      }
+      return false;
+    }
+    for (std::string_view name : kCollectionNames) {
+      if (!is_new || !IsGlobal(b, e, callee, name)) {
+        continue;
+      }
+      if (args->empty()) {
+        spec->form = 0;
+      } else if (args->size() == 1 && (*args)[0]->Is<NullLiteral>()) {
+        spec->form = 1;
+      } else if (args->size() == 1 && (*args)[0]->Is<ArrayExpression>() &&
+                 (*args)[0]->Cast<ArrayExpression>()->elements.empty()) {
+        spec->form = 2;
+      } else {
+        return false;
+      }
+      spec->kind = K::kCollection;
+      spec->name = name;
+      return true;
+    }
+    for (std::string_view name : kTypedArrayNames) {
+      const bool constructor = is_new && IsGlobal(b, e, callee, name);
+      const bool of = !is_new && IsStatic(b, e, callee, name, "of");
+      const bool from = !is_new && IsStatic(b, e, callee, name, "from");
+      if (!constructor && !of && !from) {
+        continue;
+      }
+      if (of) {
+        if (HasSpread(*args)) {
+          return false;
+        }
+        spec->elements = *args;
+      } else {
+        auto* list =
+            args->size() == 1 ? (*args)[0]->As<ArrayExpression>() : nullptr;
+        if (list == nullptr || HasHole(list->elements) ||
+            HasSpread(list->elements)) {
+          return false;
+        }
+        spec->elements = list->elements;
+      }
+      spec->kind = K::kTypedElements;
+      spec->name = name;
+      spec->form = constructor ? 0 : of ? 1 : 2;
+      return true;
+    }
+    return false;
+  }
+
+  // Picks a form in [0, count) that is not `original`.
+  static int OtherForm(Random& r, int count, int original) {
+    int form = static_cast<int>(r.Index(static_cast<size_t>(count - 1)));
+    return form >= original ? form + 1 : form;
+  }
+
+  // Makes another construction of `spec`. The original nodes of the
+  // elements and the values move into the new construction, in the same
+  // order. Thus they run in the same order.
+  static Expression* Build(Builder& b, Expression* e,
+                           const ConstructionSpec& spec) {
+    using K = ConstructionSpec;
+    Random& r = b.rng();
+    Tree* t = b.tree();
+    auto global = [&](std::string_view name) -> Expression* {
+      return IsUnshadowedGlobalName(b, e, name) ? mk::Id(t, name) : nullptr;
+    };
+    auto stat = [&](std::string_view object,
+                    std::string_view name) -> Expression* {
+      Expression* o = global(object);
+      return o != nullptr ? mk::Member(t, o, name) : nullptr;
+    };
+    switch (spec.kind) {
+      case K::kArrayElements: {
+        // 0: [..], 1: new Array(..), 2: Array(..), 3: Array.of(..). One
+        // argument of the Array constructor is a length, thus forms 1 and 2
+        // need 0 or 2 or more elements.
+        std::vector<int> forms = {0, 3};
+        if (!spec.spread && spec.elements.size() != 1) {
+          forms.push_back(1);
+          forms.push_back(2);
+        }
+        // The list has 2 or more forms. Thus a form other than the
+        // original form stays.
+        forms.erase(std::remove(forms.begin(), forms.end(), spec.form),
+                    forms.end());
+        Expression* array = global("Array");
+        switch (r.Pick(forms)) {
+          case 0:
+            return mk::Array(t, spec.elements);
+          case 1:
+            return array ? mk::New(t, array, spec.elements) : nullptr;
+          case 2:
+            return array ? mk::Call(t, array, spec.elements) : nullptr;
+          default: {
+            Expression* of = stat("Array", "of");
+            return of ? mk::Call(t, of, spec.elements) : nullptr;
+          }
+        }
+      }
+      case K::kArrayLength: {
+        // 0: [, , ,], 1: new Array(n), 2: Array(n). For n = 0 also
+        // 3: Array.of() and 4: [].
+        std::vector<int> forms = {1, 2};
+        if (spec.length > 0 &&
+            spec.length <= kEqualConstructionMaxHoles.AsInt()) {
+          forms.push_back(0);
+        }
+        if (spec.length == 0) {
+          forms.push_back(3);
+          forms.push_back(4);
+        }
+        // The list has 2 or more forms. Thus a form other than the
+        // original form stays.
+        forms.erase(std::remove(forms.begin(), forms.end(), spec.form),
+                    forms.end());
+        Expression* array = global("Array");
+        switch (r.Pick(forms)) {
+          case 0:
+            return mk::Array(t, std::vector<Expression*>(
+                                    static_cast<size_t>(spec.length), nullptr));
+          case 1:
+            return array ? mk::New(t, array, {mk::Num(t, spec.length)})
+                         : nullptr;
+          case 2:
+            return array ? mk::Call(t, array, {mk::Num(t, spec.length)})
+                         : nullptr;
+          case 3: {
+            Expression* of = stat("Array", "of");
+            return of ? mk::Call(t, of, {}) : nullptr;
+          }
+          default:
+            return mk::Array(t, {});
+        }
+      }
+      case K::kArrayOneArgument: {
+        Expression* array = global("Array");
+        if (array == nullptr) {
+          return nullptr;
+        }
+        return spec.form == 1 ? static_cast<Expression*>(
+                                    mk::Call(t, array, {spec.argument}))
+                              : static_cast<Expression*>(
+                                    mk::New(t, array, {spec.argument}));
+      }
+      case K::kObject: {
+        // 0: {..}, 1: new Object(), 2: Object(), 3:
+        // Object.create(Object.prototype), 4: Object.fromEntries([..]).
+        // Forms 1 to 3 make an object with no properties.
+        const bool empty = spec.properties.empty();
+        const int form = empty ? OtherForm(r, 5, spec.form) : 4;
+        switch (form) {
+          case 0:
+            return mk::Object(t, {});
+          case 1:
+          case 2: {
+            Expression* object = global("Object");
+            if (object == nullptr) {
+              return nullptr;
+            }
+            return form == 1
+                       ? static_cast<Expression*>(mk::New(t, object, {}))
+                       : static_cast<Expression*>(mk::Call(t, object, {}));
+          }
+          case 3: {
+            Expression* create = stat("Object", "create");
+            Expression* prototype = stat("Object", "prototype");
+            return create && prototype ? mk::Call(t, create, {prototype})
+                                       : nullptr;
+          }
+          case 4: {
+            Expression* from = stat("Object", "fromEntries");
+            if (from == nullptr) {
+              return nullptr;
+            }
+            std::vector<Expression*> entries;
+            for (Property* p : spec.properties) {
+              entries.push_back(mk::Array(t, {EntryKey(t, p), p->value}));
+            }
+            return mk::Call(t, from, {mk::Array(t, std::move(entries))});
+          }
+          default:
+            return nullptr;
+        }
+      }
+      case K::kNullPrototype: {
+        // 0: {__proto__: null}, 1: Object.create(null), 2:
+        // Object.setPrototypeOf({}, null).
+        switch (OtherForm(r, 3, spec.form)) {
+          case 0:
+            return mk::Object(t, {mk::Prop(t, "__proto__", mk::Null(t))});
+          case 1: {
+            Expression* create = stat("Object", "create");
+            return create ? mk::Call(t, create, {mk::Null(t)}) : nullptr;
+          }
+          default: {
+            Expression* set = stat("Object", "setPrototypeOf");
+            return set ? mk::Call(t, set, {mk::Object(t, {}), mk::Null(t)})
+                       : nullptr;
+          }
+        }
+      }
+      case K::kCollection: {
+        // 0: new C(), 1: new C(null), 2: new C([]), 3: new C(undefined).
+        Expression* collection = global(spec.name);
+        if (collection == nullptr) {
+          return nullptr;
+        }
+        switch (OtherForm(r, 4, spec.form)) {
+          case 0:
+            return mk::New(t, collection, {});
+          case 1:
+            return mk::New(t, collection, {mk::Null(t)});
+          case 2:
+            return mk::New(t, collection, {mk::Array(t, {})});
+          default:
+            if (!IsUnshadowedGlobalName(b, e, "undefined")) {
+              return nullptr;
+            }
+            return mk::New(t, collection, {mk::Undefined(t)});
+        }
+      }
+      case K::kTypedElements: {
+        // 0: new T([..]), 1: T.of(..), 2: T.from([..]).
+        switch (OtherForm(r, 3, spec.form)) {
+          case 0: {
+            Expression* typed = global(spec.name);
+            return typed ? mk::New(t, typed, {mk::Array(t, spec.elements)})
+                         : nullptr;
+          }
+          case 1: {
+            Expression* of = stat(spec.name, "of");
+            return of ? mk::Call(t, of, spec.elements) : nullptr;
+          }
+          default: {
+            Expression* from = stat(spec.name, "from");
+            return from ? mk::Call(t, from, {mk::Array(t, spec.elements)})
+                        : nullptr;
+          }
+        }
+      }
+    }
+    return nullptr;
+  }
+};
+
 }  // namespace
 
 // --- MutatorSet
@@ -4812,6 +5646,8 @@ std::unique_ptr<MutatorSet> MutatorSet::CreateDefault() {
   add(std::make_unique<WasmInvalidMutator>());
   add(std::make_unique<ModuleGraphMutator>());
   add(std::make_unique<TurboshaftConstantMutator>());
+  add(std::make_unique<ValueRoundTripMutator>());
+  add(std::make_unique<EqualConstructionMutator>());
   std::string error;
   if (!set->SetSelector(
           std::make_unique<WeightedSelector<Mutator>>(
