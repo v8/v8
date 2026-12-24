@@ -4133,35 +4133,28 @@ void InstructionSelector::VisitSwitch(OpIndex node, const SwitchInfo& sw) {
   InstructionOperand value_operand = g.UseRegister(op.input());
 
   // Emit either ArchTableSwitch or ArchBinarySearchSwitch.
-  if (enable_switch_jump_table_) {
-    static const size_t kMaxTableSwitchValueRange = 2 << 16;
-    size_t table_space_cost = 4 + sw.value_range();
-    size_t table_time_cost = 3;
-    size_t lookup_space_cost = 3 + 2 * sw.case_count();
-    size_t lookup_time_cost = sw.case_count();
-    if (sw.case_count() > 4 &&
-        table_space_cost + 3 * table_time_cost <=
-            lookup_space_cost + 3 * lookup_time_cost &&
-        sw.min_value() > std::numeric_limits<int32_t>::min() &&
-        sw.value_range() <= kMaxTableSwitchValueRange) {
-      InstructionOperand index_operand = g.TempRegister();
-      if (sw.min_value()) {
-        // The leal automatically zero extends, so result is a valid 64-bit
-        // index.
-        Emit(kX64Lea32 | AddressingModeField::encode(kMode_MRI), index_operand,
-             value_operand, g.TempImmediate(-sw.min_value()));
+  // With kBinarySearchSwitchMinimalCases == 4, up to 6 cases pack into 2 leaves
+  // of 3 cases each, avoiding a memory table load and indirect jump on small
+  // switches.
+  static constexpr size_t kMinTableSwitchCases = 7;
+  if (ShouldEmitTableSwitch(sw, kMinTableSwitchCases)) {
+    InstructionOperand index_operand = g.TempRegister();
+    if (sw.min_value()) {
+      // The leal automatically zero extends, so result is a valid 64-bit
+      // index.
+      Emit(kX64Lea32 | AddressingModeField::encode(kMode_MRI), index_operand,
+           value_operand, g.TempImmediate(-sw.min_value()));
+    } else {
+      // Zero extend, because we use it as 64-bit index into the jump table.
+      if (ZeroExtendsWord32ToWord64(op.input())) {
+        // Input value has already been zero-extended.
+        index_operand = value_operand;
       } else {
-        // Zero extend, because we use it as 64-bit index into the jump table.
-        if (ZeroExtendsWord32ToWord64(op.input())) {
-          // Input value has already been zero-extended.
-          index_operand = value_operand;
-        } else {
-          Emit(kX64Movl, index_operand, value_operand);
-        }
+        Emit(kX64Movl, index_operand, value_operand);
       }
-      // Generate a table lookup.
-      return EmitTableSwitch(sw, index_operand);
     }
+    // Generate a table lookup.
+    return EmitTableSwitch(sw, index_operand);
   }
 
   // Generate a tree of conditional jumps.

@@ -1948,6 +1948,26 @@ void InstructionSelector::MarkAsTableSwitchTarget(
       ->set_table_switch_target(true);
 }
 
+bool InstructionSelector::ShouldEmitTableSwitch(const SwitchInfo& sw,
+                                                size_t min_case_count) const {
+  DCHECK_GT(min_case_count, 0u);
+  // EmitTableSwitch passes 2 + value_range() inputs to Emit(), which fails
+  // instruction selection at input_count >= Instruction::kMaxInputCount.
+  static constexpr size_t kMaxTableSwitchValueRange =
+      Instruction::kMaxInputCount - 3;
+  // Require at least 25% density (at most 4 table slots per case) so sparse
+  // IfElseCascadeToSwitchReducer and CSA/Torque switches do not waste space on
+  // empty default entries. Wasm br_table and JS bytecode switches are dense.
+  static constexpr size_t kMaxTableSwitchSlotsPerCase = 4;
+  // Exclude INT32_MIN so subtracting sw.min_value() (or negating it for lea)
+  // cannot overflow signed 32-bit arithmetic, and so SwitchInfo::value_range()
+  // cannot wrap to 0 on [INT32_MIN, INT32_MAX].
+  return enable_switch_jump_table_ && sw.case_count() >= min_case_count &&
+         sw.min_value() > std::numeric_limits<int32_t>::min() &&
+         sw.value_range() <= kMaxTableSwitchValueRange &&
+         sw.value_range() <= sw.case_count() * kMaxTableSwitchSlotsPerCase;
+}
+
 void InstructionSelector::EmitTableSwitch(
     const SwitchInfo& sw, InstructionOperand const& index_operand) {
   OperandGenerator g(this);

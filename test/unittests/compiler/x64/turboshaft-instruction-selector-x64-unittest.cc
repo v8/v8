@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 #include <limits>
+#include <vector>
 
 #include "src/codegen/assembler.h"
 #include "src/common/globals.h"
@@ -4332,6 +4333,33 @@ TEST_F(TurboshaftInstructionSelectorTest, AtomicStoreWithWriteBarrier) {
             AtomicMemoryOrder::kSeqCst);
   EXPECT_EQ(RecordWriteModeField::decode(s[0]->opcode()),
             RecordWriteMode::kValueIsAny);
+}
+
+TEST_F(TurboshaftInstructionSelectorTest, SwitchExcludesMinInt32) {
+  // INT32_MIN is excluded even for a dense switch above the case threshold so
+  // subtracting/negating min_value() cannot overflow int32_t.
+  StreamBuilder m(this, MachineType::Int32(), MachineType::Int32());
+  OpIndex param = m.Parameter(0);
+  constexpr int kNumCases = 7;
+  constexpr int32_t kMinInt32 = std::numeric_limits<int32_t>::min();
+  std::vector<SwitchOp::Case> cases;
+  cases.reserve(kNumCases);
+  for (int i = 0; i < kNumCases; ++i) {
+    cases.emplace_back(kMinInt32 + i, m.NewBlock(), BranchHint::kNone);
+  }
+  Block* default_case = m.NewBlock();
+  Block* end = m.NewBlock();
+  m.Switch(param, base::VectorOf(cases), default_case);
+  for (const SwitchOp::Case& c : cases) {
+    m.Bind(c.destination);
+    m.Goto(end);
+  }
+  m.Bind(default_case);
+  m.Goto(end);
+  m.Bind(end);
+  m.Return(param);
+  Stream s = m.Build(kAllExceptNopInstructions);
+  EXPECT_EQ(kArchBinarySearchSwitch, s[0]->arch_opcode());
 }
 
 }  // namespace v8::internal::compiler::turboshaft

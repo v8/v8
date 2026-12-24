@@ -2,6 +2,8 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <vector>
+
 #include "src/codegen/machine-type.h"
 #include "src/common/globals.h"
 #include "src/compiler/backend/instruction-codes.h"
@@ -2799,13 +2801,21 @@ INSTANTIATE_TEST_SUITE_P(
 // Switches.
 
 namespace {
-template <typename StreamBuilder>
-void GenerateTestSwitch(OpIndex param, StreamBuilder& m, int n,
-                        SwitchOp::Case* cases) {
+constexpr int kMinTableSwitchCases = 10;
+
+TurboshaftInstructionSelectorTest::Stream GenerateTestSwitch(
+    OpIndex param, TurboshaftInstructionSelectorTest::StreamBuilder& m,
+    int count, int first_value, int value_range) {
+  std::vector<SwitchOp::Case> cases;
+  cases.reserve(count);
+  for (int i = 0; i < count - 1; ++i) {
+    cases.emplace_back(first_value + i, m.NewBlock(), BranchHint::kNone);
+  }
+  cases.emplace_back(first_value + value_range - 1, m.NewBlock(),
+                     BranchHint::kNone);
   Block *default_case = m.NewBlock(), *end = m.NewBlock();
-  m.Switch(param, base::VectorOf(cases, n), default_case);
-  for (int i = 0; i < n; i++) {
-    auto c = cases[i];
+  m.Switch(param, base::VectorOf(cases), default_case);
+  for (const SwitchOp::Case& c : cases) {
     m.Bind(c.destination);
     m.Goto(end);
   }
@@ -2814,44 +2824,27 @@ void GenerateTestSwitch(OpIndex param, StreamBuilder& m, int n,
 
   m.Bind(end);
   m.Return(param);
+  return m.Build(TurboshaftInstructionSelectorTest::kAllExceptNopInstructions);
 }
 }  // namespace
 
 TEST_F(TurboshaftInstructionSelectorTest, BinarySwitch) {
   StreamBuilder m(this, MachineType::TaggedSigned(),
                   MachineType::TaggedSigned());
-  OpIndex param = m.Parameter(0);
-  // We need more than 4 cases to generate a table switch.
-  SwitchOp::Case cases[] = {
-      {0, m.NewBlock(), BranchHint::kNone},
-      {1, m.NewBlock(), BranchHint::kNone},
-      {2, m.NewBlock(), BranchHint::kNone},
-  };
-  GenerateTestSwitch<StreamBuilder>(param, m, 3, cases);
-
-  Stream s = m.Build(kAllExceptNopInstructions);
+  // Small switches use a binary search instead of a table switch.
+  constexpr int kNumCases = 3;
+  Stream s = GenerateTestSwitch(m.Parameter(0), m, kNumCases, 0, kNumCases);
   EXPECT_EQ(kArchBinarySearchSwitch, s[0]->arch_opcode());
-  EXPECT_FALSE(s.BlockAt(1)->IsTableSwitchTarget());
-  EXPECT_FALSE(s.BlockAt(2)->IsTableSwitchTarget());
-  EXPECT_FALSE(s.BlockAt(3)->IsTableSwitchTarget());
-  EXPECT_FALSE(s.BlockAt(4)->IsTableSwitchTarget());
+  for (int i = 1; i <= kNumCases + 1; ++i) {
+    EXPECT_FALSE(s.BlockAt(i)->IsTableSwitchTarget());
+  }
 }
 
 TEST_F(TurboshaftInstructionSelectorTest, TableSwitch) {
   StreamBuilder m(this, MachineType::TaggedSigned(),
                   MachineType::TaggedSigned());
-  OpIndex param = m.Parameter(0);
-  // We need more than 4 cases to generate a table switch.
-  SwitchOp::Case cases[] = {
-      {0, m.NewBlock(), BranchHint::kNone},
-      {1, m.NewBlock(), BranchHint::kNone},
-      {2, m.NewBlock(), BranchHint::kNone},
-      {3, m.NewBlock(), BranchHint::kNone},
-      {4, m.NewBlock(), BranchHint::kNone},
-  };
-  GenerateTestSwitch<StreamBuilder>(param, m, 5, cases);
-
-  Stream s = m.Build(kAllExceptNopInstructions);
+  Stream s = GenerateTestSwitch(m.Parameter(0), m, kMinTableSwitchCases, 0,
+                                kMinTableSwitchCases);
 
   EXPECT_EQ(kArm64Mov32, s[0]->arch_opcode());
 
@@ -2859,59 +2852,34 @@ TEST_F(TurboshaftInstructionSelectorTest, TableSwitch) {
   // With no gaps in the switch, the default block is not reached via an
   // indirect jump.
   EXPECT_FALSE(s.BlockAt(1)->IsTableSwitchTarget());
-  EXPECT_TRUE(s.BlockAt(2)->IsTableSwitchTarget());
-  EXPECT_TRUE(s.BlockAt(3)->IsTableSwitchTarget());
-  EXPECT_TRUE(s.BlockAt(4)->IsTableSwitchTarget());
-  EXPECT_TRUE(s.BlockAt(5)->IsTableSwitchTarget());
-  EXPECT_TRUE(s.BlockAt(6)->IsTableSwitchTarget());
+  for (int i = 2; i <= kMinTableSwitchCases + 1; ++i) {
+    EXPECT_TRUE(s.BlockAt(i)->IsTableSwitchTarget());
+  }
 }
 
 TEST_F(TurboshaftInstructionSelectorTest, TableSwitchWithGaps) {
   StreamBuilder m(this, MachineType::TaggedSigned(),
                   MachineType::TaggedSigned());
-  OpIndex param = m.Parameter(0);
-  // We need more than 4 cases to generate a table switch.
-  SwitchOp::Case cases[] = {
-      {0, m.NewBlock(), BranchHint::kNone},
-      {1, m.NewBlock(), BranchHint::kNone},
-      // 2: Gap
-      {3, m.NewBlock(), BranchHint::kNone},
-      {4, m.NewBlock(), BranchHint::kNone},
-      // 5: Gap
-      {6, m.NewBlock(), BranchHint::kNone},
-  };
-  GenerateTestSwitch<StreamBuilder>(param, m, 5, cases);
-
-  Stream s = m.Build(kAllExceptNopInstructions);
+  // Leave two unused slots inside the range so default is a table target.
+  Stream s = GenerateTestSwitch(m.Parameter(0), m, kMinTableSwitchCases, 0,
+                                kMinTableSwitchCases + 2);
 
   EXPECT_EQ(kArm64Mov32, s[0]->arch_opcode());
 
   EXPECT_EQ(kArchTableSwitch, s[1]->arch_opcode());
   // The gaps mean that the default block may be reached via an indirect jump.
-  EXPECT_TRUE(s.BlockAt(1)->IsTableSwitchTarget());
-  EXPECT_TRUE(s.BlockAt(2)->IsTableSwitchTarget());
-  EXPECT_TRUE(s.BlockAt(3)->IsTableSwitchTarget());
-  EXPECT_TRUE(s.BlockAt(4)->IsTableSwitchTarget());
-  EXPECT_TRUE(s.BlockAt(5)->IsTableSwitchTarget());
-  EXPECT_TRUE(s.BlockAt(6)->IsTableSwitchTarget());
+  for (int i = 1; i <= kMinTableSwitchCases + 1; ++i) {
+    EXPECT_TRUE(s.BlockAt(i)->IsTableSwitchTarget());
+  }
 }
 
 TEST_F(TurboshaftInstructionSelectorTest, TableSwitchImplicitZeroExtend) {
   StreamBuilder m(this, MachineType::TaggedSigned(),
                   MachineType::TaggedSigned());
   OpIndex param = m.Parameter(0);
-  // We need more than 4 cases to generate a table switch.
-  SwitchOp::Case cases[] = {
-      {0, m.NewBlock(), BranchHint::kNone},
-      {1, m.NewBlock(), BranchHint::kNone},
-      {2, m.NewBlock(), BranchHint::kNone},
-      {3, m.NewBlock(), BranchHint::kNone},
-      {4, m.NewBlock(), BranchHint::kNone},
-  };
-  GenerateTestSwitch<StreamBuilder>(
-      m.Word32BitwiseAnd(param, m.Int32Constant(0xff)), m, 5, cases);
-
-  Stream s = m.Build(kAllExceptNopInstructions);
+  Stream s =
+      GenerateTestSwitch(m.Word32BitwiseAnd(param, m.Int32Constant(0xff)), m,
+                         kMinTableSwitchCases, 0, kMinTableSwitchCases);
 
   EXPECT_EQ(kArm64And32, s[0]->arch_opcode());
 
@@ -2919,28 +2887,16 @@ TEST_F(TurboshaftInstructionSelectorTest, TableSwitchImplicitZeroExtend) {
   // With no gaps in the switch, the default block is not reached via an
   // indirect jump.
   EXPECT_FALSE(s.BlockAt(1)->IsTableSwitchTarget());
-  EXPECT_TRUE(s.BlockAt(2)->IsTableSwitchTarget());
-  EXPECT_TRUE(s.BlockAt(3)->IsTableSwitchTarget());
-  EXPECT_TRUE(s.BlockAt(4)->IsTableSwitchTarget());
-  EXPECT_TRUE(s.BlockAt(5)->IsTableSwitchTarget());
-  EXPECT_TRUE(s.BlockAt(6)->IsTableSwitchTarget());
+  for (int i = 2; i <= kMinTableSwitchCases + 1; ++i) {
+    EXPECT_TRUE(s.BlockAt(i)->IsTableSwitchTarget());
+  }
 }
 
 TEST_F(TurboshaftInstructionSelectorTest, TableSwitchNonZeroMinimum) {
   StreamBuilder m(this, MachineType::TaggedSigned(),
                   MachineType::TaggedSigned());
-  OpIndex param = m.Parameter(0);
-  // We need more than 4 cases to generate a table switch.
-  SwitchOp::Case cases[] = {
-      {42, m.NewBlock(), BranchHint::kNone},
-      {43, m.NewBlock(), BranchHint::kNone},
-      {44, m.NewBlock(), BranchHint::kNone},
-      {45, m.NewBlock(), BranchHint::kNone},
-      {46, m.NewBlock(), BranchHint::kNone},
-  };
-  GenerateTestSwitch<StreamBuilder>(param, m, 5, cases);
-
-  Stream s = m.Build(kAllExceptNopInstructions);
+  Stream s = GenerateTestSwitch(m.Parameter(0), m, kMinTableSwitchCases, 42,
+                                kMinTableSwitchCases);
 
   EXPECT_EQ(kArm64Sub32, s[0]->arch_opcode());
   EXPECT_TRUE(s[0]->InputAt(1)->IsImmediate());
@@ -2950,11 +2906,9 @@ TEST_F(TurboshaftInstructionSelectorTest, TableSwitchNonZeroMinimum) {
   // With no gaps in the switch, the default block is not reached via an
   // indirect jump.
   EXPECT_FALSE(s.BlockAt(1)->IsTableSwitchTarget());
-  EXPECT_TRUE(s.BlockAt(2)->IsTableSwitchTarget());
-  EXPECT_TRUE(s.BlockAt(3)->IsTableSwitchTarget());
-  EXPECT_TRUE(s.BlockAt(4)->IsTableSwitchTarget());
-  EXPECT_TRUE(s.BlockAt(5)->IsTableSwitchTarget());
-  EXPECT_TRUE(s.BlockAt(6)->IsTableSwitchTarget());
+  for (int i = 2; i <= kMinTableSwitchCases + 1; ++i) {
+    EXPECT_TRUE(s.BlockAt(i)->IsTableSwitchTarget());
+  }
 }
 
 // -----------------------------------------------------------------------------

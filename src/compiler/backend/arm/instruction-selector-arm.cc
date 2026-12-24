@@ -2308,26 +2308,19 @@ void InstructionSelector::VisitSwitch(OpIndex node, const SwitchInfo& sw) {
       g.UseRegister(Cast<SwitchOp>(node).input());
 
   // Emit either ArchTableSwitch or ArchBinarySearchSwitch.
-  if (enable_switch_jump_table_) {
-    static const size_t kMaxTableSwitchValueRange = 2 << 16;
-    size_t table_space_cost = 4 + sw.value_range();
-    size_t table_time_cost = 3;
-    size_t lookup_space_cost = 3 + 2 * sw.case_count();
-    size_t lookup_time_cost = sw.case_count();
-    if (sw.case_count() > 0 &&
-        table_space_cost + 3 * table_time_cost <=
-            lookup_space_cost + 3 * lookup_time_cost &&
-        sw.min_value() > std::numeric_limits<int32_t>::min() &&
-        sw.value_range() <= kMaxTableSwitchValueRange) {
-      InstructionOperand index_operand = value_operand;
-      if (sw.min_value()) {
-        index_operand = g.TempRegister();
-        Emit(kArmSub | AddressingModeField::encode(kMode_Operand2_I),
-             index_operand, value_operand, g.TempImmediate(sw.min_value()));
-      }
-      // Generate a table lookup.
-      return EmitTableSwitch(sw, index_operand);
+  // ARM32 emits an inline `add pc, pc, input, lsl #2` branch table (no memory
+  // table load, no address materialization, 4 bytes per entry), so dense
+  // 3-case tables already break even against binary search.
+  static constexpr size_t kMinTableSwitchCases = 3;
+  if (ShouldEmitTableSwitch(sw, kMinTableSwitchCases)) {
+    InstructionOperand index_operand = value_operand;
+    if (sw.min_value()) {
+      index_operand = g.TempRegister();
+      Emit(kArmSub | AddressingModeField::encode(kMode_Operand2_I),
+           index_operand, value_operand, g.TempImmediate(sw.min_value()));
     }
+    // Generate a table lookup.
+    return EmitTableSwitch(sw, index_operand);
   }
 
   // Generate a tree of conditional jumps.

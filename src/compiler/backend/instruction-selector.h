@@ -993,6 +993,7 @@ class V8_EXPORT_PRIVATE InstructionSelector final
                                  turboshaft::OpIndex frame_state,
                                  DeoptimizeKind kind = DeoptimizeKind::kEager);
 
+  bool ShouldEmitTableSwitch(const SwitchInfo& sw, size_t min_case_count) const;
   void EmitTableSwitch(const SwitchInfo& sw,
                        InstructionOperand const& index_operand);
   void EmitBinarySearchSwitch(const SwitchInfo& sw,
