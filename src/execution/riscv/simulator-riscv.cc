@@ -9614,6 +9614,9 @@ void Simulator::Execute() {
     if (V8_UNLIKELY(instruction_checks_)) {
       ExecuteWithChecks(instr);
     } else {
+      // Tracing sets instruction_checks_, so this copy of the decoders needs
+      // none of their tests for it, up to the first call out of them.
+      V8_ASSUME(!instruction_tracing_);
       DecodeInstruction(instr);
     }
     program_counter = get_pc();
