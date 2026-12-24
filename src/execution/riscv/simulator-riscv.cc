@@ -9466,6 +9466,49 @@ V8_INLINE void Simulator::DecodeInstruction(Instruction* instr) {
   set_vill_ignore(false);
 #endif
   instr_ = instr;
+  // The 16-bit and the 32-bit instructions are dispatched separately: each
+  // switch then only has to tell apart the types of its own size, and the
+  // size of the instruction is a constant where the pc is advanced.
+  if (instr_.InstructionSize() == kShortInstrSize) {
+    switch (instr_.InstructionType()) {
+      case Instruction::kCRType:
+        DecodeCRType();
+        break;
+      case Instruction::kCAType:
+        DecodeCAType();
+        break;
+      case Instruction::kCJType:
+        DecodeCJType();
+        break;
+      case Instruction::kCBType:
+        DecodeCBType();
+        break;
+      case Instruction::kCIType:
+        DecodeCIType();
+        break;
+      case Instruction::kCIWType:
+        DecodeCIWType();
+        break;
+      case Instruction::kCSSType:
+        DecodeCSSType();
+        break;
+      case Instruction::kCLType:
+        DecodeCLType();
+        break;
+      case Instruction::kCSType:
+        DecodeCSType();
+        break;
+      default:
+        UnrecognizedInstruction(instr);
+    }
+    // Not set_register(): nothing reads pc_modified_ before the next
+    // instruction clears it.
+    if (!pc_modified_) {
+      registers_[pc] = reinterpret_cast<sreg_t>(instr) + kShortInstrSize;
+    }
+    return;
+  }
+
   switch (instr_.InstructionType()) {
     case Instruction::kRType:
       DecodeRVRType();
@@ -9488,51 +9531,23 @@ V8_INLINE void Simulator::DecodeInstruction(Instruction* instr) {
     case Instruction::kJType:
       DecodeRVJType();
       break;
-    case Instruction::kCRType:
-      DecodeCRType();
-      break;
-    case Instruction::kCAType:
-      DecodeCAType();
-      break;
-    case Instruction::kCJType:
-      DecodeCJType();
-      break;
-    case Instruction::kCBType:
-      DecodeCBType();
-      break;
-    case Instruction::kCIType:
-      DecodeCIType();
-      break;
-    case Instruction::kCIWType:
-      DecodeCIWType();
-      break;
-    case Instruction::kCSSType:
-      DecodeCSSType();
-      break;
-    case Instruction::kCLType:
-      DecodeCLType();
-      break;
-    case Instruction::kCSType:
-      DecodeCSType();
-      break;
 #ifdef CAN_USE_RVV_INSTRUCTIONS
     case Instruction::kVType:
       DecodeVType();
       break;
 #endif
     default:
-      if (1) {
-        std::cout << "Unrecognized instruction [@pc=0x" << std::hex
-                  << registers_[pc] << "]: 0x" << instr->InstructionBits()
-                  << std::dec << std::endl;
-      }
-      UNSUPPORTED();
+      UnrecognizedInstruction(instr);
   }
-
   if (!pc_modified_) {
-    set_register(pc,
-                 reinterpret_cast<sreg_t>(instr) + instr->InstructionSize());
+    registers_[pc] = reinterpret_cast<sreg_t>(instr) + kInstrSize;
   }
+}
+
+V8_NOINLINE void Simulator::UnrecognizedInstruction(Instruction* instr) {
+  std::cout << "Unrecognized instruction [@pc=0x" << std::hex << registers_[pc]
+            << "]: 0x" << instr->InstructionBits() << std::dec << std::endl;
+  UNSUPPORTED();
 }
 
 // Executes the current instruction.

@@ -290,18 +290,21 @@ class SimInstructionBase : public InstructionBase {
   // half cleared for a 16-bit instruction, so a field read needs no test of
   // the instruction size.
   inline Instr InstructionBits() const { return operand_; }
+  inline uint8_t InstructionSize() const { return size_; }
   inline int Bit(int nr) const { return (InstructionBits() >> nr) & 1; }
   inline int Bits(int hi, int lo) const {
     return (InstructionBits() >> lo) & ((2U << (hi - lo)) - 1);
   }
 
  protected:
-  SimInstructionBase() : operand_(-1), instr_(nullptr), type_(kUnsupported) {}
+  SimInstructionBase()
+      : operand_(-1), instr_(nullptr), type_(kUnsupported), size_(0) {}
   explicit SimInstructionBase(Instruction* instr) {}
 
   int32_t operand_;
   Instruction* instr_;
   Type type_;
+  uint8_t size_;
 
  private:
   DISALLOW_ASSIGN(SimInstructionBase);
@@ -321,11 +324,18 @@ class SimInstruction : public InstructionGetters<SimInstructionBase> {
   explicit SimInstruction(Instruction* instr) { *this = instr; }
 
   V8_INLINE SimInstruction& operator=(Instruction* instr) {
-    operand_ = instr->InstructionBits();
     instr_ = instr;
-    type_ = IsShortInstruction()
-                ? RvcOpcodeType(operand_)
-                : kBaseOpcodeTypes[(operand_ & kBaseOpcodeMask) >> 2];
+    // Test the size of the instruction only once: the bits to read and the
+    // way to find the type both follow from it.
+    if (instr->IsShortInstruction()) {
+      size_ = kShortInstrSize;
+      operand_ = 0x0000FFFF & (*reinterpret_cast<const ShortInstr*>(instr));
+      type_ = RvcOpcodeType(operand_);
+    } else {
+      size_ = kInstrSize;
+      operand_ = *reinterpret_cast<const Instr*>(instr);
+      type_ = kBaseOpcodeTypes[(operand_ & kBaseOpcodeMask) >> 2];
+    }
     DCHECK(reinterpret_cast<void*>(&operand_) == this);
     return *this;
   }
@@ -1300,6 +1310,7 @@ class Simulator : public SimulatorBase {
   // Executes one instruction.
   void InstructionDecode(Instruction* instr);
   void DecodeInstruction(Instruction* instr);
+  void UnrecognizedInstruction(Instruction* instr);
   void ExecuteWithChecks(Instruction* instr);
   // Sets instruction_checks_, which Execute tests before each instruction.
   void UpdateInstructionChecks();
