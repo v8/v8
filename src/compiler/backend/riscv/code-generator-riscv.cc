@@ -4905,10 +4905,10 @@ void AssembleBranchToLabels(CodeGenerator* gen, MacroAssembler* masm,
       if (imm != 0) {
         Condition cc = cond_map[is_add][imm < 0][is_overflow];
         // The overflow check compares the sign-extended 32-bit result against
-        // the left input. 32-bit producers may leave dirty upper bits in the
-        // input register, so sign-extend it before the 64-bit comparison.
-        __ SignExtendWord(kScratchReg, i.InputRegister(0));
-        __ Branch(tlabel, cc, i.OutputRegister(), Operand(kScratchReg));
+        // the left input, which the instruction selector has made sure is
+        // sign-extended.
+        Register left = i.InputRegister(0);
+        __ Branch(tlabel, cc, i.OutputRegister(), Operand(left));
       } else if (!is_overflow) {
         __ Branch(tlabel);
         return;
@@ -5110,35 +5110,35 @@ void CodeGenerator::AssembleArchBoolean(Instruction* instr,
       bool is_add = (instr->arch_opcode() == kRiscvAddOvf32);
       if (imm != 0) {
         // The overflow check compares the sign-extended 32-bit result against
-        // the left input. 32-bit producers may leave dirty upper bits in the
-        // input register, so sign-extend it before the 64-bit comparison.
-        __ SignExtendWord(kScratchReg, i.InputRegister(0));
+        // the left input, which the instruction selector has made sure is
+        // sign-extended.
+        Register left = i.InputRegister(0);
         if (is_add) {
           if (imm > 0) {
             if (condition != kNotOverflow) {
-              __ Slt(result, i.OutputRegister(), Operand(kScratchReg));
+              __ Slt(result, i.OutputRegister(), Operand(left));
             } else {
-              __ Sge(result, i.OutputRegister(), Operand(kScratchReg));
+              __ Sge(result, i.OutputRegister(), Operand(left));
             }
           } else {
             if (condition != kNotOverflow) {
-              __ Sgt(result, i.OutputRegister(), Operand(kScratchReg));
+              __ Sgt(result, i.OutputRegister(), Operand(left));
             } else {
-              __ Sle(result, i.OutputRegister(), Operand(kScratchReg));
+              __ Sle(result, i.OutputRegister(), Operand(left));
             }
           }
         } else {
           if (imm > 0) {
             if (condition != kNotOverflow) {
-              __ Sgt(result, i.OutputRegister(), Operand(kScratchReg));
+              __ Sgt(result, i.OutputRegister(), Operand(left));
             } else {
-              __ Sle(result, i.OutputRegister(), Operand(kScratchReg));
+              __ Sle(result, i.OutputRegister(), Operand(left));
             }
           } else {
             if (condition != kNotOverflow) {
-              __ Slt(result, i.OutputRegister(), Operand(kScratchReg));
+              __ Slt(result, i.OutputRegister(), Operand(left));
             } else {
-              __ Sge(result, i.OutputRegister(), Operand(kScratchReg));
+              __ Sge(result, i.OutputRegister(), Operand(left));
             }
           }
         }
@@ -5468,45 +5468,30 @@ void CodeGenerator::AssembleArchBinarySearchSwitchRange(
 
 void CodeGenerator::AssembleArchBinarySearchSwitch(Instruction* instr) {
   RiscvOperandConverter i(this, instr);
+  // AssembleArchBinarySearchSwitchRange uses JumpIfEqual and JumpIfLessThan to
+  // compare the input value with the case values. The compare is performed on
+  // the full 64-bit registers, so the instruction selector makes sure that the
+  // 32-bit input is sign-extended.
   Register input = i.InputRegister(0);
-  Register scratch = input;
   std::vector<std::pair<int32_t, Label*>> cases;
   for (size_t index = 2; index < instr->InputCount(); index += 2) {
     cases.push_back({i.InputInt32(index + 0), GetLabel(i.InputRpo(index + 1))});
   }
-  // AssembleArchBinarySearchSwitchRange use JumpIfEqual and JumpIfLessThan to
-  // compare the input value with the case values.
-  // The compare is performed on the full 64-bit registers, but the switch
-  // input is a 32-bit value whose upper 32 bits are not guaranteed to be
-  // sign-extended, so a sign extension is required.
-  // Since the input value remains unchanged throughout
-  // AssembleArchBinarySearchSwitch, we perform the sign extension once here,
-  // rather than repeatedly in JumpIfEqual and JumpIfLessThan. This reduces the
-  // total number of sign extension operations and improves efficiency.
-  UseScratchRegisterScope temps(masm());
-  scratch = temps.Acquire();
-  __ SignExtendWord(scratch, input);
-  AssembleArchBinarySearchSwitchRange(scratch, i.InputRpo(1), cases.data(),
+  AssembleArchBinarySearchSwitchRange(input, i.InputRpo(1), cases.data(),
                                       cases.data() + cases.size());
 }
 
 void CodeGenerator::AssembleArchTableSwitch(Instruction* instr) {
   RiscvOperandConverter i(this, instr);
+  // Both the range check and the jump table index below are performed on full
+  // 64-bit registers, so the instruction selector makes sure that the 32-bit
+  // input is sign-extended.
   Register input = i.InputRegister(0);
   size_t const case_count = instr->InputCount() - 2;
 
-  // The switch input is a 32-bit value whose upper 32 bits are not guaranteed
-  // to be sign-extended on riscv64, but both the range check and the jump
-  // table index below are performed on full 64-bit registers. Normalise it
-  // once into kScratchReg, as AssembleArchBinarySearchSwitch does. A dedicated
-  // register is used because GenerateSwitchTable acquires from the scratch
-  // register pool itself.
-  UseScratchRegisterScope temps(masm());
-  Register scratch = temps.Acquire();
-  __ SignExtendWord(scratch, input);
-  __ Branch(GetLabel(i.InputRpo(1)), Ugreater_equal, scratch,
+  __ Branch(GetLabel(i.InputRpo(1)), Ugreater_equal, input,
             Operand(case_count));
-  __ GenerateSwitchTable(scratch, case_count, [&i, this](size_t index) {
+  __ GenerateSwitchTable(input, case_count, [&i, this](size_t index) {
     return GetLabel(i.InputRpo(index + 2));
   });
 }

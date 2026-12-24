@@ -1568,21 +1568,202 @@ void InstructionSelector::VisitTryTruncateFloat64ToUint64(OpIndex node) {
   Emit(kRiscvTruncUlD, output_count, outputs, 1, inputs);
 }
 
+// Returns true if the register holding the value of {node} is known to contain
+// a sign-extended 32-bit value, i.e. bits 63..31 are all equal. Word32 values
+// are not sign-extended in general: an operation may consume an implicitly
+// truncated Word64 value, and the bitwise operations are selected as their
+// full-width instructions. This therefore only returns true for operations
+// whose result is sign-extended either by definition (Word64 operations) or
+// because every instruction that is selected for them sign-extends (Word32
+// operations). {budget} bounds the number of operations that are inspected.
+static bool IsSignExtendedWord32(InstructionSelector* selector, OpIndex node,
+                                 int* budget) {
+  if (--*budget < 0) return false;
+  const Operation& op = selector->Get(node);
+  switch (op.opcode) {
+    case Opcode::kConstant: {
+      const ConstantOp& constant = op.Cast<ConstantOp>();
+      // Word32 constants are materialized with their sign-extended value.
+      if (constant.kind == ConstantOp::Kind::kWord32) return true;
+      if (constant.kind == ConstantOp::Kind::kWord64) {
+        return is_int32(constant.signed_integral());
+      }
+      return false;
+    }
+    case Opcode::kChange:
+      // ChangeInt32ToInt64 sign-extends by definition. TruncateWord64ToWord32
+      // is either selected as an instruction that sign-extends, or elided if
+      // its input is already sign-extended.
+      if (op.Is<Opmask::kChangeInt32ToInt64>() ||
+          op.Is<Opmask::kTruncateWord64ToWord32>()) {
+        return true;
+      }
+      // The signed conversions from floating point use the W forms of fcvt,
+      // and the high word is extracted with an arithmetic shift.
+      switch (op.Cast<ChangeOp>().kind) {
+        case ChangeOp::Kind::kSignedFloatTruncateOverflowToMin:
+        case ChangeOp::Kind::kExtractHighHalf:
+          return op.Cast<ChangeOp>().to == WordRepresentation::Word32();
+        default:
+          return false;
+      }
+    case Opcode::kComparison:
+      // Materialized comparisons are either 0 or 1.
+      return true;
+    case Opcode::kLoad: {
+      auto load = selector->load_view(node);
+      if (load.is_atomic()) return false;
+      switch (load.ts_loaded_rep()) {
+        case MemoryRepresentation::Int8():
+        case MemoryRepresentation::Uint8():
+        case MemoryRepresentation::Int16():
+        case MemoryRepresentation::Uint16():
+        case MemoryRepresentation::Int32():
+          // Lb, Lbu, Lh, Lhu and Lw.
+          return true;
+        default:
+          return false;
+      }
+    }
+    case Opcode::kWordBinop: {
+      const WordBinopOp& binop = op.Cast<WordBinopOp>();
+      switch (binop.kind) {
+        case WordBinopOp::Kind::kAdd:
+        case WordBinopOp::Kind::kSub:
+        case WordBinopOp::Kind::kSignedDiv:
+        case WordBinopOp::Kind::kUnsignedDiv:
+        case WordBinopOp::Kind::kSignedMod:
+        case WordBinopOp::Kind::kUnsignedMod:
+          // Add32, Sub32, Div32, DivU32, Mod32 and ModU32.
+          return binop.rep == WordRepresentation::Word32();
+        case WordBinopOp::Kind::kMul:
+          // Mul32, unless VisitInt32Mul combines the multiplication of two
+          // shifted values into a MulHigh64.
+          return binop.rep == WordRepresentation::Word32() &&
+                 !(selector->Get(binop.left())
+                       .Is<Opmask::kWord64ShiftRightLogical>() &&
+                   selector->Get(binop.right())
+                       .Is<Opmask::kWord64ShiftRightLogical>());
+        case WordBinopOp::Kind::kBitwiseAnd: {
+          // The result of a bitwise and with a non-negative 32-bit constant
+          // has its upper 33 bits cleared.
+          int64_t constant;
+          if ((selector->MatchSignedIntegralConstant(binop.right(),
+                                                     &constant) ||
+               selector->MatchSignedIntegralConstant(binop.left(),
+                                                     &constant)) &&
+              is_int32(constant) && constant >= 0) {
+            return true;
+          }
+          [[fallthrough]];
+        }
+        case WordBinopOp::Kind::kBitwiseOr:
+        case WordBinopOp::Kind::kBitwiseXor:
+          // The bitwise instructions operate on the full register, and so
+          // preserve the sign-extension of their inputs.
+          return IsSignExtendedWord32(selector, binop.left(), budget) &&
+                 IsSignExtendedWord32(selector, binop.right(), budget);
+        default:
+          return false;
+      }
+    }
+    case Opcode::kShift: {
+      const ShiftOp& shift = op.Cast<ShiftOp>();
+      const bool is_32 = shift.rep == WordRepresentation::Word32();
+      // The 64-bit right shifts need to leave at most 32 (arithmetic) or 31
+      // (logical) significant bits, as e.g. Smi untagging does.
+      int64_t amount;
+      if (!is_32 &&
+          !selector->MatchSignedIntegralConstant(shift.right(), &amount)) {
+        return false;
+      }
+      switch (shift.kind) {
+        case ShiftOp::Kind::kShiftLeft:
+          // Shl32.
+          return is_32;
+        case ShiftOp::Kind::kShiftRightArithmetic:
+        case ShiftOp::Kind::kShiftRightArithmeticShiftOutZeros:
+          // Sar32.
+          return is_32 || base::IsInRange(amount, 32, 63);
+        case ShiftOp::Kind::kShiftRightLogical:
+          // Shr32.
+          return is_32 || base::IsInRange(amount, 33, 63);
+        case ShiftOp::Kind::kRotateRight:
+        case ShiftOp::Kind::kRotateLeft:
+          return false;
+      }
+    }
+    case Opcode::kProjection: {
+      // AddOvf32, SubOvf32 and MulOvf32, or Add32 and Sub32 if the overflow
+      // is unused.
+      const ProjectionOp& projection = op.Cast<ProjectionOp>();
+      const OverflowCheckedBinopOp* binop =
+          selector->Get(projection.input()).TryCast<OverflowCheckedBinopOp>();
+      return projection.index == 0 && binop != nullptr &&
+             binop->rep == WordRepresentation::Word32();
+    }
+    case Opcode::kPhi: {
+      // Phi inputs are moved with full-width or sign-extending moves.
+      for (OpIndex input : op.inputs()) {
+        if (!IsSignExtendedWord32(selector, input, budget)) return false;
+      }
+      return true;
+    }
+    default:
+      return false;
+  }
+}
+
+static bool IsSignExtendedWord32(InstructionSelector* selector, OpIndex node) {
+  // Bitwise operations and phis are inspected recursively. Keep the search
+  // small, since it is repeated for every use.
+  int budget = 16;
+  return IsSignExtendedWord32(selector, node, &budget);
+}
+
+namespace {
+
+// Shared routine for Int32AddWithOverflow and Int32SubWithOverflow.
+void VisitInt32AddSubWithOverflow(InstructionSelector* selector, OpIndex node,
+                                  ArchOpcode opcode, FlagsContinuation* cont) {
+  DCHECK(opcode == kRiscvAddOvf32 || opcode == kRiscvSubOvf32);
+  RiscvOperandGenerator g(selector);
+  const Operation& binop = selector->Get(node);
+  OpIndex left = binop.input(0);
+  OpIndex right = binop.input(1);
+  if (!g.CanBeImmediate(right, opcode)) {
+    return VisitBinop<Int32BinopMatcher>(selector, node, opcode, cont);
+  }
+  // The code generator detects an overflow of the operation with an immediate
+  // by comparing the result with the left input. This needs the left input to
+  // be sign-extended, and to not be overlapped by the output.
+  InstructionOperand inputs[2];
+  if (IsSignExtendedWord32(selector, left)) {
+    inputs[0] = g.UseUniqueRegister(left);
+  } else {
+    InstructionOperand temp = g.TempRegister();
+    selector->Emit(kRiscvSignExtendWord, temp, g.UseRegister(left));
+    inputs[0] =
+        UnallocatedOperand(UnallocatedOperand::MUST_HAVE_REGISTER,
+                           UnallocatedOperand::cast(temp).virtual_register());
+  }
+  inputs[1] = g.UseImmediate(right);
+  InstructionOperand outputs[] = {g.DefineAsRegister(node)};
+  selector->EmitWithContinuation(
+      opcode | AddressingModeField::encode(kMode_MRI), arraysize(outputs),
+      outputs, arraysize(inputs), inputs, cont);
+}
+
 void EmitSignExtendWord(InstructionSelector* selector, OpIndex node) {
   RiscvOperandGenerator g(selector);
   const Operation& op = selector->Get(node);
   DCHECK_EQ(op.input_count, 1);
   OpIndex value = op.input(0);
-  const Operation& input_op = selector->Get(value);
-  if (input_op.Is<Opmask::kTruncateWord64ToWord32>() &&
-      selector->CanCover(node, value)) {
-    // Match these patterns:
-    // Change(#395)[Truncate, NoAssumption, Word64, Word32]
-    // Change(#396)[SignExtend, NoAssumption, Word32, Word64]
-    RiscvOperandGenerator g(selector);
-    selector->Emit(kArchNop, g.DefineSameAsFirst(node), g.Use(value));
+  if (IsSignExtendedWord32(selector, value)) {
+    selector->EmitIdentity(node);
     return;
   }
+  const Operation& input_op = selector->Get(value);
   if ((input_op.Is<Opmask::kWord64Add>() ||
        input_op.Is<Opmask::kWord64Sub>())) {
     if (selector->CanCover(node, value)) {
@@ -1600,17 +1781,7 @@ void EmitSignExtendWord(InstructionSelector* selector, OpIndex node) {
                  g.UseRegister(value));
 }
 
-bool IsSignExtendWord32ToWord64(const Operation& op) {
-  if (op.Is<Opmask::kWord32Add>() || op.Is<Opmask::kWord32Sub>() ||
-      op.Is<Opmask::kWord32ShiftLeft>() ||
-      op.Is<Opmask::kWord32ShiftRightArithmetic>() ||
-      op.Is<Opmask::kWord32ShiftRightArithmeticShiftOutZeros>() ||
-      op.Is<Opmask::kWord32ShiftRightLogical>() ||
-      op.Is<Opmask::kChangeInt32ToInt64>()) {
-    return true;
-  }
-  return false;
-}
+}  // namespace
 
 void InstructionSelector::VisitChangeInt32ToInt64(OpIndex node) {
   const ChangeOp& change_op = this->Get(node).template Cast<ChangeOp>();
@@ -1642,12 +1813,6 @@ void InstructionSelector::VisitChangeInt32ToInt64(OpIndex node) {
         UNREACHABLE();
     }
     EmitLoad(this, change_op.input(), opcode, node);
-    return;
-  }
-  if (IsSignExtendWord32ToWord64(input_op) &&
-      CanCover(node, change_op.input())) {
-    RiscvOperandGenerator g(this);
-    Emit(kArchNop, g.DefineSameAsFirst(node), g.Use(change_op.input()));
     return;
   }
   EmitSignExtendWord(this, node);
@@ -1766,10 +1931,13 @@ void InstructionSelector::VisitTruncateInt64ToInt32(OpIndex node) {
       return;
     }
   }
-  // Semantics of this machine IR is not clear. For example, x86 zero-extend
-  // the truncated value; arm treats it as nop thus the upper 32-bit as
-  // undefined; Riscv emits ext instruction which zero-extend the 32-bit
-  // value; for riscv, we do sign-extension of the truncated value
+  // The upper 32 bits of the result are unspecified, but riscv64 keeps the
+  // result sign-extended, like the results of its other 32-bit instructions.
+  // Nothing needs to be done if the input already is sign-extended.
+  if (IsSignExtendedWord32(this, value)) {
+    EmitIdentity(node);
+    return;
+  }
   Emit(kRiscvSignExtendWord, g.DefineAsRegister(node), g.UseRegister(value),
        g.TempImmediate(0));
 }
@@ -1929,14 +2097,18 @@ namespace {
 void VisitFullWord32Compare(InstructionSelector* selector, OpIndex node,
                             InstructionCode opcode, FlagsContinuation* cont) {
   RiscvOperandGenerator g(selector);
-  InstructionOperand leftOp = g.TempRegister();
-  InstructionOperand rightOp = g.TempRegister();
   const Operation& op = selector->Get(node);
   DCHECK_EQ(op.input_count, 2);
-  selector->Emit(kRiscvShl64, leftOp, g.UseRegister(op.input(0)),
-                 g.TempImmediate(32));
-  selector->Emit(kRiscvShl64, rightOp, g.UseRegister(op.input(1)),
-                 g.TempImmediate(32));
+  // Signed and unsigned 32-bit comparisons are equivalent to the full-width
+  // comparisons of the sign-extended operands.
+  auto sign_extended = [&](OpIndex input) {
+    if (IsSignExtendedWord32(selector, input)) return g.UseRegister(input);
+    InstructionOperand temp = g.TempRegister();
+    selector->Emit(kRiscvSignExtendWord, temp, g.UseRegister(input));
+    return temp;
+  };
+  InstructionOperand leftOp = sign_extended(op.input(0));
+  InstructionOperand rightOp = sign_extended(op.input(1));
 
   Instruction* instr = VisitCompare(selector, opcode, leftOp, rightOp, cont);
   selector->UpdateSourcePosition(instr, node);
@@ -1956,6 +2128,14 @@ void VisitWord32Compare(InstructionSelector* selector, OpIndex node,
       (cont->condition() == kEqual || cont->condition() == kNotEqual)) {
     OpIndex left = op.input(0);
     OpIndex right = op.input(1);
+    if (IsSignExtendedWord32(selector, left) &&
+        IsSignExtendedWord32(selector, right)) {
+      // The operands can be compared directly.
+      Instruction* instr =
+          VisitWordCompare(selector, node, kRiscvCmp, cont, true);
+      selector->UpdateSourcePosition(instr, node);
+      return;
+    }
     // Make sure an immediate, if any, ends up on the right.
     if (!g.CanBeImmediate(right, kRiscvCmp32Eq) &&
         g.CanBeImmediate(left, kRiscvCmp32Eq)) {
@@ -2345,13 +2525,21 @@ void InstructionSelector::VisitWordCompareZero(OpIndex user, OpIndex value,
           switch (binop->kind) {
             case OverflowCheckedBinopOp::Kind::kSignedAdd: {
               cont->OverwriteAndNegateIfEqual(kOverflow);
-              ArchOpcode opcode = is64 ? kRiscvAddOvfWord : kRiscvAddOvf32;
-              return VisitBinop<Int32BinopMatcher>(this, node, opcode, cont);
+              if (!is64) {
+                return VisitInt32AddSubWithOverflow(this, node, kRiscvAddOvf32,
+                                                    cont);
+              }
+              return VisitBinop<Int32BinopMatcher>(this, node, kRiscvAddOvfWord,
+                                                   cont);
             }
             case OverflowCheckedBinopOp::Kind::kSignedSub: {
               cont->OverwriteAndNegateIfEqual(kOverflow);
-              ArchOpcode opcode = is64 ? kRiscvSubOvfWord : kRiscvSubOvf32;
-              return VisitBinop<Int32BinopMatcher>(this, node, opcode, cont);
+              if (!is64) {
+                return VisitInt32AddSubWithOverflow(this, node, kRiscvSubOvf32,
+                                                    cont);
+              }
+              return VisitBinop<Int32BinopMatcher>(this, node, kRiscvSubOvfWord,
+                                                   cont);
             }
             case OverflowCheckedBinopOp::Kind::kSignedMul:
               cont->OverwriteAndNegateIfEqual(kOverflow);
@@ -2375,7 +2563,10 @@ void InstructionSelector::VisitWordCompareZero(OpIndex user, OpIndex value,
       // For Word32And the operands may have dirty bits in the upper 32 bits
       // (e.g. from Word32Xor with -1, which lowers to a 64-bit xori), so the
       // zero test must normalize the 32-bit result before branching.
-      bool is_32 = value_op.Is<Opmask::kWord32BitwiseAnd>();
+      // The full-width test is sufficient if the result of the Word32And is
+      // known to be sign-extended.
+      bool is_32 = value_op.Is<Opmask::kWord32BitwiseAnd>() &&
+                   !IsSignExtendedWord32(this, value);
       VisitWordCompare(this, value, is_32 ? kRiscvTst32 : kRiscvTst64, cont,
                        true);
       return;
@@ -2397,9 +2588,8 @@ void InstructionSelector::VisitWordCompareZero(OpIndex user, OpIndex value,
       (comparison->rep.value() == RegisterRepresentation::Word64() ||
        (!COMPRESS_POINTERS_BOOL &&
         comparison->rep.value() != RegisterRepresentation::Word32()));
-  if (is_64_bit || value_op.Is<Opmask::kTruncateWord64ToWord32>() ||
-      IsLoadWord32OrSmaller(this, value) ||
-      IsSignExtendWord32ToWord64(value_op)) {
+  if (is_64_bit || IsLoadWord32OrSmaller(this, value) ||
+      IsSignExtendedWord32(this, value)) {
     return EmitWordCompareZero(this, value, cont);
   } else {
     return EmitWord32CompareZero(this, value, cont);
@@ -2469,20 +2659,22 @@ void InstructionSelector::VisitInt32AddWithOverflow(OpIndex node) {
   OptionalOpIndex ovf = FindProjection(node, 1);
   if (ovf.valid() && IsUsed(ovf.value())) {
     FlagsContinuation cont = FlagsContinuation::ForSet(kOverflow, ovf.value());
-    return VisitBinop<Int32BinopMatcher>(this, node, kRiscvAddOvf32, &cont);
+    return VisitInt32AddSubWithOverflow(this, node, kRiscvAddOvf32, &cont);
   }
+  // Use the 32-bit instruction to keep the result sign-extended.
   FlagsContinuation cont;
-  VisitBinop<Int32BinopMatcher>(this, node, kRiscvAdd64, &cont);
+  VisitBinop<Int32BinopMatcher>(this, node, kRiscvAdd32, &cont);
 }
 
 void InstructionSelector::VisitInt32SubWithOverflow(OpIndex node) {
   OptionalOpIndex ovf = FindProjection(node, 1);
   if (ovf.valid() && IsUsed(ovf.value())) {
     FlagsContinuation cont = FlagsContinuation::ForSet(kOverflow, ovf.value());
-    return VisitBinop<Int32BinopMatcher>(this, node, kRiscvSubOvf32, &cont);
+    return VisitInt32AddSubWithOverflow(this, node, kRiscvSubOvf32, &cont);
   }
+  // Use the 32-bit instruction to keep the result sign-extended.
   FlagsContinuation cont;
-  VisitBinop<Int32BinopMatcher>(this, node, kRiscvSub64, &cont);
+  VisitBinop<Int32BinopMatcher>(this, node, kRiscvSub32, &cont);
 }
 
 void InstructionSelector::VisitInt32MulWithOverflow(OpIndex node) {

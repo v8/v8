@@ -309,12 +309,12 @@ TEST_P(TurboshaftInstructionSelectorSignedCmpTest, Parameter) {
       cmp.expected_size == 1) {
     ASSERT_EQ(3U, s.size());
 
-    EXPECT_EQ(kRiscvShl64, s[0]->arch_opcode());
-    EXPECT_EQ(2U, s[0]->InputCount());
+    EXPECT_EQ(kRiscvSignExtendWord, s[0]->arch_opcode());
+    EXPECT_EQ(1U, s[0]->InputCount());
     EXPECT_EQ(1U, s[0]->OutputCount());
 
-    EXPECT_EQ(kRiscvShl64, s[1]->arch_opcode());
-    EXPECT_EQ(2U, s[1]->InputCount());
+    EXPECT_EQ(kRiscvSignExtendWord, s[1]->arch_opcode());
+    EXPECT_EQ(1U, s[1]->InputCount());
     EXPECT_EQ(1U, s[1]->OutputCount());
 
     EXPECT_EQ(cmp.mi.arch_opcode, s[2]->arch_opcode());
@@ -323,17 +323,17 @@ TEST_P(TurboshaftInstructionSelectorSignedCmpTest, Parameter) {
   } else {
     ASSERT_EQ(cmp.expected_size, s.size());
     if (cmp.expected_size == 3) {
-      EXPECT_EQ(kRiscvShl64, s[0]->arch_opcode());
-      EXPECT_EQ(2U, s[0]->InputCount());
+      EXPECT_EQ(kRiscvSignExtendWord, s[0]->arch_opcode());
+      EXPECT_EQ(1U, s[0]->InputCount());
       EXPECT_EQ(1U, s[0]->OutputCount());
 
-      EXPECT_EQ(kRiscvShl64, s[1]->arch_opcode());
-      EXPECT_EQ(2U, s[1]->InputCount());
+      EXPECT_EQ(kRiscvSignExtendWord, s[1]->arch_opcode());
+      EXPECT_EQ(1U, s[1]->InputCount());
       EXPECT_EQ(1U, s[1]->OutputCount());
     }
     EXPECT_EQ(cmp.mi.arch_opcode, s[cmp.expected_size - 1]->arch_opcode());
-    EXPECT_EQ(2U, s[0]->InputCount());
-    EXPECT_EQ(1U, s[0]->OutputCount());
+    EXPECT_EQ(2U, s[cmp.expected_size - 1]->InputCount());
+    EXPECT_EQ(1U, s[cmp.expected_size - 1]->OutputCount());
   }
 }
 
@@ -352,13 +352,13 @@ TEST_P(TurboshaftInstructionSelectorUnsignedCmpTest, Parameter) {
   Stream s = m.Build();
   ASSERT_EQ(cmp.expected_size, s.size());
   if (cmp.expected_size == 3) {
-    // Non-equality 32-bit compares are normalized with two Shl64.
-    EXPECT_EQ(kRiscvShl64, s[0]->arch_opcode());
-    EXPECT_EQ(2U, s[0]->InputCount());
+    // The operands of non-equality 32-bit compares are sign-extended.
+    EXPECT_EQ(kRiscvSignExtendWord, s[0]->arch_opcode());
+    EXPECT_EQ(1U, s[0]->InputCount());
     EXPECT_EQ(1U, s[0]->OutputCount());
 
-    EXPECT_EQ(kRiscvShl64, s[1]->arch_opcode());
-    EXPECT_EQ(2U, s[1]->InputCount());
+    EXPECT_EQ(kRiscvSignExtendWord, s[1]->arch_opcode());
+    EXPECT_EQ(1U, s[1]->InputCount());
     EXPECT_EQ(1U, s[1]->OutputCount());
   }
   EXPECT_EQ(cmp.mi.arch_opcode, s[cmp.expected_size - 1]->arch_opcode());
@@ -1048,6 +1048,139 @@ TEST_F(TurboshaftInstructionSelectorTest, LoadWithChangeUint32ToUint64Index) {
   EXPECT_EQ(s.ToVreg(m.Parameter(1)), s.ToVreg(s[0]->InputAt(0)));
   EXPECT_EQ(s.ToVreg(m.Parameter(0)), s.ToVreg(s[0]->InputAt(1)));
   EXPECT_EQ(kRiscvLw, s[1]->arch_opcode());
+}
+
+namespace {
+
+size_t CountOpcode(const TurboshaftInstructionSelectorTest::Stream& s,
+                   ArchOpcode opcode) {
+  size_t count = 0;
+  for (size_t i = 0; i < s.size(); ++i) {
+    if (s[i]->arch_opcode() == opcode) count++;
+  }
+  return count;
+}
+
+}  // namespace
+
+TEST_F(TurboshaftInstructionSelectorTest, ChangeInt32ToInt64OfSignExtended) {
+  // The result of Add32 is sign-extended, also if it has other uses.
+  StreamBuilder m(this, MachineType::Int64(), MachineType::Int32(),
+                  MachineType::Int32());
+  OpIndex sum = m.Word32Add(m.Parameter(0), m.Parameter(1));
+  OpIndex twice = m.Word32Add(sum, sum);
+  m.Return(m.Word64Add(m.ChangeInt32ToInt64(sum), m.ChangeInt32ToInt64(twice)));
+  Stream s = m.Build();
+  ASSERT_EQ(3U, s.size());
+  EXPECT_EQ(kRiscvAdd32, s[0]->arch_opcode());
+  EXPECT_EQ(kRiscvAdd32, s[1]->arch_opcode());
+  EXPECT_EQ(kRiscvAdd64, s[2]->arch_opcode());
+}
+
+TEST_F(TurboshaftInstructionSelectorTest, ChangeInt32ToInt64OfBitwiseAnd) {
+  {
+    // A mask with a clear sign bit clears the upper bits.
+    StreamBuilder m(this, MachineType::Int64(), MachineType::Int32());
+    m.Return(m.ChangeInt32ToInt64(m.Emit(
+        TSBinop::kWord32BitwiseAnd, m.Parameter(0), m.Int32Constant(0xff))));
+    Stream s = m.Build();
+    ASSERT_EQ(1U, s.size());
+    EXPECT_EQ(kRiscvAnd32, s[0]->arch_opcode());
+  }
+  {
+    // Any other mask keeps the possibly dirty upper bits of the parameter.
+    StreamBuilder m(this, MachineType::Int64(), MachineType::Int32());
+    m.Return(m.ChangeInt32ToInt64(m.Emit(
+        TSBinop::kWord32BitwiseAnd, m.Parameter(0), m.Int32Constant(-256))));
+    Stream s = m.Build();
+    ASSERT_EQ(2U, s.size());
+    EXPECT_EQ(kRiscvAnd32, s[0]->arch_opcode());
+    EXPECT_EQ(kRiscvSignExtendWord, s[1]->arch_opcode());
+  }
+  {
+    // The bitwise operations preserve the sign-extension of their inputs.
+    StreamBuilder m(this, MachineType::Int64(), MachineType::Int32(),
+                    MachineType::Int32());
+    OpIndex sum = m.Word32Add(m.Parameter(0), m.Parameter(1));
+    OpIndex difference = m.Word32Sub(m.Parameter(0), m.Parameter(1));
+    m.Return(m.ChangeInt32ToInt64(
+        m.Emit(TSBinop::kWord32BitwiseXor, sum, difference)));
+    Stream s = m.Build();
+    EXPECT_EQ(0U, CountOpcode(s, kRiscvSignExtendWord));
+  }
+  {
+    StreamBuilder m(this, MachineType::Int64(), MachineType::Int32(),
+                    MachineType::Int32());
+    m.Return(m.ChangeInt32ToInt64(
+        m.Emit(TSBinop::kWord32BitwiseXor, m.Parameter(0), m.Parameter(1))));
+    Stream s = m.Build();
+    EXPECT_EQ(1U, CountOpcode(s, kRiscvSignExtendWord));
+  }
+}
+
+TEST_F(TurboshaftInstructionSelectorTest, TruncateOfSmiUntagMultipleUses) {
+  // The shift cannot be covered by the truncation, but its result is
+  // sign-extended already.
+  StreamBuilder m(this, MachineType::Int64(), MachineType::Int64());
+  OpIndex untagged = m.Emit(TSBinop::kWord64ShiftRightArithmetic,
+                            m.Parameter(0), m.Int32Constant(32));
+  OpIndex truncated = m.Emit(TSUnop::kTruncateWord64ToWord32, untagged);
+  m.Return(m.Word64Add(
+      untagged, m.ChangeInt32ToInt64(m.Word32Add(truncated, truncated))));
+  Stream s = m.Build();
+  ASSERT_EQ(3U, s.size());
+  EXPECT_EQ(kRiscvSar64, s[0]->arch_opcode());
+  EXPECT_EQ(kRiscvAdd32, s[1]->arch_opcode());
+  EXPECT_EQ(kRiscvAdd64, s[2]->arch_opcode());
+}
+
+TEST_F(TurboshaftInstructionSelectorTest, Word32CompareOfSignExtended) {
+  {
+    StreamBuilder m(this, MachineType::Int32(), MachineType::Int32(),
+                    MachineType::Int32());
+    OpIndex sum = m.Word32Add(m.Parameter(0), m.Parameter(1));
+    OpIndex difference = m.Word32Sub(m.Parameter(0), m.Parameter(1));
+    m.Return(m.Emit(TSBinop::kUint32LessThan, sum, difference));
+    Stream s = m.Build();
+    ASSERT_EQ(3U, s.size());
+    EXPECT_EQ(kRiscvAdd32, s[0]->arch_opcode());
+    EXPECT_EQ(kRiscvSub32, s[1]->arch_opcode());
+    EXPECT_EQ(kRiscvCmp, s[2]->arch_opcode());
+    EXPECT_EQ(kUnsignedLessThan, s[2]->flags_condition());
+  }
+  {
+    // Only the parameter needs to be sign-extended.
+    StreamBuilder m(this, MachineType::Int32(), MachineType::Int32(),
+                    MachineType::Int32());
+    OpIndex sum = m.Word32Add(m.Parameter(0), m.Parameter(1));
+    m.Return(m.Emit(TSBinop::kInt32LessThan, m.Parameter(0), sum));
+    Stream s = m.Build();
+    ASSERT_EQ(3U, s.size());
+    EXPECT_EQ(kRiscvAdd32, s[0]->arch_opcode());
+    EXPECT_EQ(kRiscvSignExtendWord, s[1]->arch_opcode());
+    EXPECT_EQ(kRiscvCmp, s[2]->arch_opcode());
+    EXPECT_EQ(kSignedLessThan, s[2]->flags_condition());
+  }
+  {
+    StreamBuilder m(this, MachineType::Int32(), MachineType::Int32(),
+                    MachineType::Int32());
+    OpIndex sum = m.Word32Add(m.Parameter(0), m.Parameter(1));
+    OpIndex difference = m.Word32Sub(m.Parameter(0), m.Parameter(1));
+    m.Return(m.Emit(TSBinop::kWord32Equal, sum, difference));
+    Stream s = m.Build();
+    ASSERT_EQ(3U, s.size());
+    EXPECT_EQ(kRiscvCmp, s[2]->arch_opcode());
+    EXPECT_EQ(kEqual, s[2]->flags_condition());
+  }
+  {
+    StreamBuilder m(this, MachineType::Int32(), MachineType::Int32(),
+                    MachineType::Int32());
+    OpIndex sum = m.Word32Add(m.Parameter(0), m.Parameter(1));
+    m.Return(m.Emit(TSBinop::kWord32Equal, sum, m.Int32Constant(0)));
+    Stream s = m.Build();
+    ASSERT_EQ(2U, s.size());
+    EXPECT_EQ(kRiscvCmpZero, s[1]->arch_opcode());
+  }
 }
 
 TEST_F(TurboshaftInstructionSelectorTest,

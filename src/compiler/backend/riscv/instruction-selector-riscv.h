@@ -569,12 +569,12 @@ Instruction* VisitWordCompare(InstructionSelector* selector, OpIndex node,
         case kSignedGreaterThanOrEqual:
         case kUnsignedLessThan:
         case kUnsignedGreaterThanOrEqual: {
-            return VisitCompare(selector, opcode, g.UseRegister(left),
-                                g.UseImmediate(right), cont);
+          return VisitCompare(selector, opcode, g.UseRegister(left),
+                              g.UseImmediate(right), cont);
         } break;
         default:
-            return VisitCompare(selector, opcode, g.UseRegister(left),
-                                g.UseRegister(right), cont);
+          return VisitCompare(selector, opcode, g.UseRegister(left),
+                              g.UseRegister(right), cont);
       }
     }
   } else {
@@ -590,11 +590,28 @@ Instruction* VisitWordCompare(InstructionSelector* selector, OpIndex node,
   }
 }
 
+#if V8_TARGET_ARCH_RISCV64
+// Defined in instruction-selector-riscv64.cc.
+static bool IsSignExtendedWord32(InstructionSelector* selector, OpIndex node);
+#endif
+
 void InstructionSelector::VisitSwitch(OpIndex node, const SwitchInfo& sw) {
   RiscvOperandGenerator g(this);
   const Operation& op = this->Get(node);
   DCHECK_EQ(op.input_count, 1);
   InstructionOperand value_operand = g.UseRegister(op.input(0));
+  // The code generator compares the full register against the case values,
+  // which needs the value to be sign-extended.
+  auto sign_extended_value_operand = [&]() {
+#if V8_TARGET_ARCH_RISCV64
+    if (!IsSignExtendedWord32(this, op.input(0))) {
+      InstructionOperand temp = g.TempRegister();
+      Emit(kRiscvSignExtendWord, temp, value_operand);
+      return temp;
+    }
+#endif
+    return value_operand;
+  };
 
   // Emit either ArchTableSwitch or ArchBinarySearchSwitch.
   if (enable_switch_jump_table_) {
@@ -608,11 +625,14 @@ void InstructionSelector::VisitSwitch(OpIndex node, const SwitchInfo& sw) {
             lookup_space_cost + 3 * lookup_time_cost &&
         sw.min_value() > std::numeric_limits<int32_t>::min() &&
         sw.value_range() <= kMaxTableSwitchValueRange) {
-      InstructionOperand index_operand = value_operand;
+      InstructionOperand index_operand;
       if (sw.min_value()) {
+        // Sub32 sign-extends its result.
         index_operand = g.TempRegister();
         Emit(kRiscvSub32, index_operand, value_operand,
              g.TempImmediate(sw.min_value()));
+      } else {
+        index_operand = sign_extended_value_operand();
       }
       // Generate a table lookup.
       return EmitTableSwitch(sw, index_operand);
@@ -620,7 +640,7 @@ void InstructionSelector::VisitSwitch(OpIndex node, const SwitchInfo& sw) {
   }
 
   // Generate a tree of conditional jumps.
-  return EmitBinarySearchSwitch(sw, value_operand);
+  return EmitBinarySearchSwitch(sw, sign_extended_value_operand());
 }
 
 void EmitWordCompareZero(InstructionSelector* selector, OpIndex value,
