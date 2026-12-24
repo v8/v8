@@ -3199,8 +3199,13 @@ RpoNumber LinearScanAllocator::ChooseOneOfTwoPredecessorStates(
     }
   }
   TRACE("Left predecessor has %d more uses than right\n", use_count_difference);
-  return use_count_difference > 0 ? current_block->predecessors()[0]
-                                  : current_block->predecessors()[1];
+  RpoNumber left_pred = current_block->predecessors()[0];
+  RpoNumber right_pred = current_block->predecessors()[1];
+  if (use_count_difference > 0) return left_pred;
+  if (use_count_difference < 0) return right_pred;
+  // Break ties toward the immediate RPO predecessor so pick_state_from is a
+  // no-op when possible.
+  return left_pred.IsNext(current_block->rpo_number()) ? left_pred : right_pred;
 }
 
 namespace {
