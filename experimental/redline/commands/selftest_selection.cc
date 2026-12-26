@@ -5877,6 +5877,58 @@ void CheckEs2025Closures(Checker* checker) {
             ? ""
             : (!cpc_ok ? (ok ? "missing CollectionProtoContext feature" : err)
                        : "emitted % intrinsic when ctx.natives is false"));
+
+    std::unique_ptr<MutatorSet> mset = MutatorSet::CreateDefault();
+    Mutator* wbm = mset->Find("WideBytecodeWrapper");
+    const bool wbm_default_pos = wbm != nullptr && mset->WeightOf(wbm) > 0.0;
+    checker->Check("WideBytecodeWrapper: defaults to positive weight",
+                   wbm_default_pos,
+                   wbm_default_pos ? "" : "missing or non-positive weight");
+    ProgramPtr fn_prog = ParseOrDie(
+        "function f(a, b) { let o = {x: a}; return o.x + b; }\nf(1, 2);\n",
+        "selftest");
+    bool wbm_valid = wbm != nullptr && v8_ok;
+    bool wbm_regs_w = false, wbm_regs_ew = false;
+    bool wbm_cp_w = false, wbm_cp_ew = false;
+    bool wbm_ctx_w = false;
+    std::string wbm_err;
+    if (wbm_valid) {
+      for (int i = 0; i < 60; ++i) {
+        Random rng(kSeed + 11200 + static_cast<uint64_t>(i));
+        std::string detail;
+        std::unique_ptr<fast::Tree> mutated =
+            ApplyMutation(*wbm, *fn_prog, nullptr, rng, env, *generators,
+                          /*rounds=*/1, &detail);
+        if (mutated == nullptr) {
+          wbm_valid = false;
+          wbm_err = "returned nullptr";
+          break;
+        }
+        const std::string src = fast::Print(mutated->root());
+        std::string perr;
+        if (!syntax->Accepts(src, &perr)) {
+          wbm_valid = false;
+          wbm_err = perr;
+          break;
+        }
+        if (detail == "wide-bytecode regs Wide") wbm_regs_w = true;
+        if (detail == "wide-bytecode regs ExtraWide") wbm_regs_ew = true;
+        if (detail == "wide-bytecode const-pool Wide") wbm_cp_w = true;
+        if (detail == "wide-bytecode const-pool ExtraWide") wbm_cp_ew = true;
+        if (detail == "wide-bytecode context-slots Wide" &&
+            src.find("if (__rl_g === null)") != std::string::npos) {
+          wbm_ctx_w = true;
+        }
+      }
+    }
+    const bool wbm_all = wbm_valid && wbm_regs_w && wbm_regs_ew && wbm_cp_w &&
+                         wbm_cp_ew && wbm_ctx_w;
+    checker->Check(
+        "WideBytecodeWrapper: emits valid Wide and ExtraWide wrappers across "
+        "register, constant-pool, and context-slot modes",
+        wbm_all,
+        wbm_all ? ""
+                : (wbm_valid ? "missing one or more padding modes" : wbm_err));
   }
 
   bool srepr_reuse_ok = false;

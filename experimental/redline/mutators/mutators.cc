@@ -35,6 +35,7 @@
 #include "experimental/redline/mutators/wasm_invalid.h"
 #include "experimental/redline/mutators/wasm_js_drive.h"
 #include "experimental/redline/mutators/wasm_module_edit.h"
+#include "experimental/redline/mutators/wide_bytecode.h"
 
 namespace redline {
 
@@ -5695,6 +5696,7 @@ std::unique_ptr<MutatorSet> MutatorSet::CreateDefault() {
   add(std::make_unique<EqualConstructionMutator>());
   add(std::make_unique<SyntaxInvalidMutator>());
   add(std::make_unique<SandboxMutateMutator>());
+  add(std::make_unique<WideBytecodeWrapperMutator>());
   std::string error;
   if (!set->SetSelector(
           std::make_unique<WeightedSelector<Mutator>>(

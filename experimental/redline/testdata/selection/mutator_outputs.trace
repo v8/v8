@@ -138,3 +138,8 @@ SandboxMutate	1	05d57b1a930ae873	inserted Sandbox memory mutation	let n = 42; le
 SandboxMutate	2	58114eddef04fa12	inserted Sandbox memory mutation	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 SandboxMutate	3	6065e2cced4b2057	inserted Sandbox memory mutation	try {   if (typeof Sandbox === "object" && Sandbox.isWritable(f)) {
 SandboxMutate	4	9fb27ead6f3e967f	inserted Sandbox memory mutation	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+WideBytecodeWrapper	0	54996d44ed8753d6	wide-bytecode context-slots Wide	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+WideBytecodeWrapper	1	9640c4244a238c83	wide-bytecode regs Wide	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+WideBytecodeWrapper	2	fea7cf8ab6282ca9	wide-bytecode regs ExtraWide	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+WideBytecodeWrapper	3	abfa2394fddea011	wide-bytecode context-slots Wide	let n = 42; let s = "text"; let a = [1, 2, 3]; try {   let wp0 = [];
+WideBytecodeWrapper	4	34e8a5cd4af9fe57	wide-bytecode context-slots Wide	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
