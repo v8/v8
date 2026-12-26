@@ -1353,6 +1353,334 @@ bool GenStringReprOps(GenContext& ctx, CodeGen& cg, Statements* out) {
   return true;
 }
 
+// --- StringCodecSearch ------------------------------------------------------
+
+REDLINE_TUNABLE(kStringCodecSearchLongRepeatMin,
+                "generators.StringCodecSearch.long_repeat_min", 256, 16, 4096,
+                "fewest chunk repeats for long string search inputs");
+REDLINE_TUNABLE(kStringCodecSearchLongRepeatMax,
+                "generators.StringCodecSearch.long_repeat_max", 4096, 32, 32768,
+                "most chunk repeats for long string search inputs");
+REDLINE_TUNABLE(kStringCodecSearchFromCharCodeMax,
+                "generators.StringCodecSearch.from_char_code_max", 24, 2, 256,
+                "most code units in String.fromCharCode sweeps");
+REDLINE_TUNABLE(kStringCodecSearchBase64MinChunks,
+                "generators.StringCodecSearch.base64_min_chunks", 1040, 16,
+                4096, "fewest 4-char chunks in streaming Base64 inputs");
+REDLINE_TUNABLE(kStringCodecSearchBase64MaxChunks,
+                "generators.StringCodecSearch.base64_max_chunks", 1536, 32,
+                8192, "most 4-char chunks in streaming Base64 inputs");
+REDLINE_TUNABLE(kStringCodecSearchTwoByteChance,
+                "generators.StringCodecSearch.two_byte_chance", 0.5, 0, 1,
+                "probability to use two-byte UTF-16 characters");
+REDLINE_TUNABLE(kStringCodecSearchOverflowRepeatChance,
+                "generators.StringCodecSearch.overflow_repeat_chance", 0.1, 0,
+                1, "probability to call a guarded overflowing repeat");
+REDLINE_TUNABLE(kStringCodecSearchBase64SmallDstBytes,
+                "generators.StringCodecSearch.base64_small_dst_bytes", 96, 16,
+                180, "small destination byte length for setFromBase64");
+REDLINE_TUNABLE(kStringCodecSearchExternalizeChance,
+                "generators.StringCodecSearch.externalize_chance", 0.5, 0, 1,
+                "probability to trim an externalized two-byte string");
+
+// Exercises long one-byte and two-byte string search, trim and replaceAll,
+// `String.fromCharCode` sweeps, streaming Base64 decoding, and two-byte RegExp
+// literals and replacement templates.
+bool GenStringCodecSearch(GenContext& ctx, CodeGen& cg, Statements* out) {
+  Random& r = ctx.rng();
+  Tree* t = T(ctx);
+  auto push_all = [&](const Statements& stmts) {
+    out->insert(out->end(), stmts.begin(), stmts.end());
+  };
+  auto emit_guarded = [&](Expression* expr, JsType type,
+                          std::string_view prefix) -> std::string_view {
+    push_all(cg.DeclareGuarded(expr, type, prefix));
+    return LastDeclared(ctx);
+  };
+  auto emit_try = [&](Expression* expr) {
+    Push(out, mk::Try(t, {cg.Stmt(expr)}, ctx.builder.FreshName("e"), {}));
+  };
+
+  const bool two_byte = r.Chance(kStringCodecSearchTwoByteChance());
+  switch (r.Index(4)) {
+    case 0: {
+      // Long 1-byte or 2-byte strings with >= 7-char suffix-overlapping
+      // needles for Boyer-Moore search, trim, and SlicedString atom RegExp.
+      const int min_rep = kStringCodecSearchLongRepeatMin.AsInt();
+      const int max_rep =
+          std::max(min_rep, kStringCodecSearchLongRepeatMax.AsInt());
+      const int rep = static_cast<int>(r.Range(min_rep, max_rep));
+      std::string_view chunk;
+      std::string_view needle;
+      std::string_view atom;
+      if (two_byte && r.Coin()) {
+        if (r.Coin()) {
+          chunk =
+              "ab\xE2\x82\xAC"
+              "d";
+          needle =
+              "Xab\xE2\x82\xAC"
+              "dab\xE2\x82\xAC"
+              "d";
+          atom =
+              "\xE2\x82\xAC"
+              "d";
+        } else {
+          chunk = "\xE2\x98\x83xyz";
+          needle = "Q\xE2\x98\x83xyz\xE2\x98\x83xyz";
+          atom = "\xE2\x98\x83x";
+        }
+      } else {
+        // Pairing a one-byte needle with a two-byte-padded subject exercises
+        // cross-width Boyer-Moore search.
+        if (r.Coin()) {
+          chunk = "abcd";
+          needle = "Xabcdabcd";
+          atom = "ab";
+        } else {
+          chunk = "xyzw";
+          needle = "Qxyzwxyzw";
+          atom = "xy";
+        }
+      }
+      const std::string_view pad = two_byte ? " \t\xEF\xBB\xBF" : " \t\n ";
+      Expression* repeated =
+          mk::CallMethod(t, mk::Str(t, chunk), "repeat",
+                         {mk::Num(t, static_cast<double>(rep))});
+      Expression* long_expr = mk::Binary(
+          t, BinaryOp::kAdd,
+          mk::Binary(t, BinaryOp::kAdd, mk::Str(t, pad), repeated),
+          mk::Binary(t, BinaryOp::kAdd, mk::Str(t, needle), mk::Str(t, pad)));
+      const std::string_view s = emit_guarded(long_expr, JsType::kString, "ls");
+
+      const std::string_view trim_op = r.Pick({"trim", "trimStart", "trimEnd"});
+      emit_guarded(mk::CallMethod(t, mk::Id(t, s), trim_op, {}),
+                   JsType::kString, "ts");
+      const std::string_view search_op =
+          r.Pick({"indexOf", "lastIndexOf", "includes"});
+      emit_guarded(
+          mk::CallMethod(t, mk::Id(t, s), search_op, {mk::Str(t, needle)}),
+          search_op == "includes" ? JsType::kBoolean : JsType::kNumber, "idx");
+
+      if (r.Coin()) {
+        const std::string_view repl = two_byte ? "\xE2\x82\xAC!" : "Z";
+        emit_guarded(mk::CallMethod(t, mk::Id(t, s), "replaceAll",
+                                    {mk::Str(t, needle), mk::Str(t, repl)}),
+                     JsType::kString, "rs");
+      } else {
+        const std::string_view re =
+            emit_guarded(mk::New(t, mk::Id(t, "RegExp"),
+                                 {mk::Str(t, atom), mk::Str(t, "g")}),
+                         JsType::kRegExp, "re");
+        // Growing substring slices exercise the SlicedString global-atom cache.
+        const double slice1 = static_cast<double>(rep);
+        const double slice2 = static_cast<double>(rep * 2);
+        emit_guarded(
+            mk::CallMethod(t,
+                           mk::CallMethod(t, mk::Id(t, s), "substring",
+                                          {mk::Num(t, 0), mk::Num(t, slice1)}),
+                           "match", {mk::Id(t, re)}),
+            JsType::kUnknown, "m");
+        emit_guarded(
+            mk::CallMethod(t,
+                           mk::CallMethod(t, mk::Id(t, s), "substring",
+                                          {mk::Num(t, 0), mk::Num(t, slice2)}),
+                           "match", {mk::Id(t, re)}),
+            JsType::kUnknown, "m");
+      }
+      if (r.Chance(kStringCodecSearchOverflowRepeatChance())) {
+        emit_try(mk::CallMethod(t, mk::Id(t, s), "repeat",
+                                {mk::Num(t, 268435456.0)}));
+      }
+      break;
+    }
+    case 1: {
+      // `String.fromCharCode` and `String.fromCodePoint` sweeps.
+      const int max_codes = kStringCodecSearchFromCharCodeMax.AsInt();
+      const int count = static_cast<int>(r.Range(2, max_codes));
+      const bool code_point = r.Coin();
+      std::vector<Expression*> args;
+      args.reserve(static_cast<size_t>(count));
+      static constexpr int kSpecialUnits[] = {
+          0x09,   0x0A,   0x20,   0x41,   0x7A,   0xA0,   0xE9,  0x0100,
+          0x2028, 0x20AC, 0x2603, 0xD800, 0xDC00, 0xFEFF, 0xFFFD};
+      for (int i = 0; i < count; ++i) {
+        int code = 0;
+        if (i == 0 || i == count - 1) {
+          code = r.Coin() ? 0x20 : 0xFEFF;
+        } else if (code_point && two_byte && r.Index(4) == 0) {
+          code = static_cast<int>(r.Range(0x10000, 0x1F64F));
+        } else if (two_byte && r.Coin()) {
+          code = kSpecialUnits[r.Index(sizeof(kSpecialUnits) /
+                                       sizeof(kSpecialUnits[0]))];
+        } else {
+          code = static_cast<int>(r.Range(0x20, 0xFF));
+        }
+        if (code_point && code >= 0xD800 && code <= 0xDFFF) {
+          code = 0x20AC;
+        }
+        args.push_back(mk::Num(t, static_cast<double>(code)));
+      }
+      const std::string_view s = emit_guarded(
+          mk::CallMethod(t, mk::Id(t, "String"),
+                         code_point ? "fromCodePoint" : "fromCharCode",
+                         std::move(args)),
+          JsType::kString, "cs");
+      emit_guarded(mk::CallMethod(t, mk::Id(t, s),
+                                  r.Pick({"trim", "trimStart", "trimEnd"}), {}),
+                   JsType::kString, "ts");
+      emit_guarded(
+          mk::CallMethod(
+              t, mk::Id(t, s), "replaceAll",
+              {mk::Str(t, " "), mk::Str(t, two_byte ? "\xE2\x82\xAC" : "_")}),
+          JsType::kString, "rs");
+      if (two_byte && r.Chance(kStringCodecSearchExternalizeChance())) {
+        Expression* ext_guard = mk::Logical(
+            t, LogicalOp::kAnd,
+            mk::Binary(
+                t, BinaryOp::kStrictEq,
+                mk::Unary(t, UnaryOp::kTypeof,
+                          mk::Id(t, "createExternalizableTwoByteString")),
+                mk::Str(t, "function")),
+            mk::Binary(
+                t, BinaryOp::kStrictEq,
+                mk::Unary(t, UnaryOp::kTypeof, mk::Id(t, "externalizeString")),
+                mk::Str(t, "function")));
+        const std::string_view es = ctx.builder.FreshName("es");
+        Statements ext_body = {
+            mk::Let(t, es,
+                    mk::Call(t, mk::Id(t, "createExternalizableTwoByteString"),
+                             {mk::Id(t, s)})),
+            cg.Stmt(
+                mk::Call(t, mk::Id(t, "externalizeString"), {mk::Id(t, es)})),
+            cg.Stmt(mk::CallMethod(t, mk::Id(t, es), "trim", {})),
+            cg.Stmt(mk::CallMethod(t, mk::Id(t, es), "trimStart", {})),
+            cg.Stmt(mk::CallMethod(t, mk::Id(t, es), "trimEnd", {})),
+        };
+        Push(out,
+             mk::If(t, ext_guard,
+                    mk::Block(t, {mk::Try(t, std::move(ext_body),
+                                          ctx.builder.FreshName("e"), {})})));
+      }
+      break;
+    }
+    case 2: {
+      // Streaming Base64 inputs (> 4 KB) for `Uint8Array.fromBase64` and
+      // `setFromBase64`, across one-byte and two-byte encodings.
+      const int min_c = kStringCodecSearchBase64MinChunks.AsInt();
+      const int max_c =
+          std::max(min_c, kStringCodecSearchBase64MaxChunks.AsInt());
+      const int chunks = static_cast<int>(r.Range(min_c, max_c));
+      const bool url = r.Coin();
+      const std::string_view alpha = url ? "base64url" : "base64";
+      const std::string_view lch =
+          r.Pick({"loose", "strict", "stop-before-partial"});
+      const std::string_view chunk = url ? r.Pick({"ABCD", "_-09", "ab 12"})
+                                         : r.Pick({"ABCD", "+/09", "AB CD"});
+      const std::string_view tail =
+          url ? r.Pick({"", "AA", "AAA", " \nABCD"})
+              : r.Pick({"", "AA==", "AAA=", " \nABCD"});
+      Expression* b64_expr =
+          mk::Binary(t, BinaryOp::kAdd,
+                     mk::CallMethod(t, mk::Str(t, chunk), "repeat",
+                                    {mk::Num(t, static_cast<double>(chunks))}),
+                     mk::Str(t, tail));
+      if (two_byte) {
+        // Slicing off a leading two-byte code unit keeps a two-byte string.
+        b64_expr = mk::CallMethod(
+            t,
+            mk::Binary(t, BinaryOp::kAdd, mk::Str(t, "\xE2\x82\xAC"), b64_expr),
+            "slice", {mk::Num(t, 1)});
+      }
+      const std::string_view b64 =
+          emit_guarded(b64_expr, JsType::kString, "b64");
+      Expression* opts =
+          mk::Object(t, {mk::Prop(t, "alphabet", mk::Str(t, alpha)),
+                         mk::Prop(t, "lastChunkHandling", mk::Str(t, lch))});
+      const std::string_view u8 =
+          emit_guarded(mk::CallMethod(t, mk::Id(t, "Uint8Array"), "fromBase64",
+                                      {mk::Id(t, b64), opts}),
+                       JsType::kTypedArray, "u8");
+      if (r.Coin()) {
+        const double dst_len =
+            r.Coin() ? static_cast<double>(
+                           kStringCodecSearchBase64SmallDstBytes.AsInt())
+                     : static_cast<double>(chunks * 3);
+        const std::string_view dst = emit_guarded(
+            mk::New(t, mk::Id(t, "Uint8Array"), {mk::Num(t, dst_len)}),
+            JsType::kTypedArray, "dst");
+        emit_guarded(
+            mk::CallMethod(
+                t, mk::Id(t, dst), "setFromBase64",
+                {mk::Id(t, b64),
+                 mk::Object(
+                     t, {mk::Prop(t, "alphabet", mk::Str(t, alpha)),
+                         mk::Prop(t, "lastChunkHandling", mk::Str(t, lch))})}),
+            JsType::kObject, "res");
+      } else {
+        emit_guarded(
+            mk::CallMethod(
+                t, mk::Id(t, u8), "toBase64",
+                {mk::Object(t, {mk::Prop(t, "alphabet", mk::Str(t, alpha))})}),
+            JsType::kString, "enc");
+      }
+      break;
+    }
+    default: {
+      // Two-byte RegExp literals (`VerifyRegExpSyntax<uint16_t>`), two-byte
+      // replacement templates (`ParseReplacementPattern<uint16_t>`), and
+      // `Symbol.replace` on strings.
+      const std::string_view pat =
+          two_byte ? r.Pick({"(?<k>\xE2\x82\xAC+)(\\w*)",
+                             "[\xE2\x82\xAC-\xE2\x98\x83]+",
+                             "(?<k>\\w)\xE2\x98\x83"})
+                   : r.Pick({"(?<k>a+)(\\w*)", "[a-z]+", "(?<k>ab)"});
+      const std::string_view flags = r.Pick({"g", "gu", "gi", "gy", "gv"});
+      const std::string_view subj_lit = two_byte ? "a\xE2\x82\xAC"
+                                                   "b\xE2\x98\x83"
+                                                   "a\xE2\x82\xAC"
+                                                   "c"
+                                                 : "aaabbbabcc";
+      const std::string_view repl_lit =
+          two_byte ? r.Pick({"\xE2\x82\xAC$&-$1-$<k>", "\xE2\x98\x83$$$`$'",
+                             "\xE2\x82\xAC$<k>$2"})
+                   : r.Pick({"$&-$1-$<k>", "$$$`$'"});
+      Expression* re_expr =
+          r.Coin() ? static_cast<Expression*>(mk::RegExp(t, pat, flags))
+                   : static_cast<Expression*>(
+                         mk::New(t, mk::Id(t, "RegExp"),
+                                 {mk::Str(t, pat), mk::Str(t, flags)}));
+      const std::string_view re = emit_guarded(re_expr, JsType::kRegExp, "re");
+      const std::string_view subj =
+          emit_guarded(mk::Str(t, subj_lit), JsType::kString, "s");
+      emit_guarded(mk::CallMethod(t, mk::Id(t, subj), "replace",
+                                  {mk::Id(t, re), mk::Str(t, repl_lit)}),
+                   JsType::kString, "r");
+      if (r.Coin()) {
+        emit_guarded(mk::CallMethod(t, mk::Id(t, subj), "replaceAll",
+                                    {mk::Id(t, re), mk::Str(t, repl_lit)}),
+                     JsType::kString, "r");
+      } else {
+        // Custom `[Symbol.replace]` object called via
+        // `String.prototype.replace`.
+        std::string_view p0 = ctx.builder.FreshName("a");
+        std::string_view p1 = ctx.builder.FreshName("b");
+        FunctionExpression* hook = mk::Function(
+            t, "", {p0, p1},
+            {mk::Return(t, mk::Binary(t, BinaryOp::kAdd, mk::Id(t, p1),
+                                      mk::Id(t, p0)))});
+        Expression* replacer = mk::Object(
+            t, {ComputedMethod(t, WellKnownSymbol(t, "replace"), hook)});
+        emit_guarded(mk::CallMethod(t, mk::Id(t, subj), "replace",
+                                    {replacer, mk::Str(t, repl_lit)}),
+                     JsType::kString, "r");
+      }
+      break;
+    }
+  }
+  return true;
+}
+
 // --- ResizableBuffer --------------------------------------------------------
 
 REDLINE_TUNABLE(kResizableBufferReuseChance,
@@ -2299,6 +2627,10 @@ void AddValueGenerators(const AddGeneratorFn& add) {
   add("StringReprOps",
       "string representations, encoding helpers, and string-table consumers", 1,
       kNoRequirement, GenStringReprOps);
+  add("StringCodecSearch",
+      "long one-byte and two-byte string search, trim, replaceAll, "
+      "fromCharCode sweeps, streaming Base64, and two-byte RegExp patterns",
+      1, kNoRequirement, GenStringCodecSearch);
   add("TurboshaftConstantDecl",
       "let v = %TurboshaftInt32Constant(i) / %TurboshaftFloat64Constant(n)", 1,
       kNoRequirement, GenTurboshaftConstantDecl);

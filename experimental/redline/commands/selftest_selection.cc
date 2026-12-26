@@ -5768,6 +5768,24 @@ void CheckEs2025Closures(Checker* checker) {
       "StringReprOps: emits string representations, helpers, and consumers",
       srepr_ok, srepr_ok ? "" : (ok ? "missing StringReprOps feature" : err));
 
+  auto scodec = sample("StringCodecSearch", 200, 10850, &ok, &err);
+  const bool scodec_ok =
+      ok && any_has(scodec, ".trim(") && any_has(scodec, ".trimStart(") &&
+      any_has(scodec, ".trimEnd(") && any_has(scodec, ".replaceAll(") &&
+      any_has(scodec, ".substring(") &&
+      any_has(scodec, "String.fromCharCode(") &&
+      any_has(scodec, "String.fromCodePoint(") &&
+      any_has(scodec, "externalizeString(") &&
+      any_has(scodec, "Uint8Array.fromBase64(") &&
+      any_has(scodec, ".setFromBase64(") && any_has(scodec, ".toBase64(") &&
+      any_has(scodec, "[Symbol.replace]") && any_has(scodec, "$<k>") &&
+      any_has(scodec, "/[");
+  checker->Check(
+      "StringCodecSearch: emits long search, sweeps, streaming Base64, and "
+      "two-byte RegExp literals and templates",
+      scodec_ok,
+      scodec_ok ? "" : (ok ? "missing StringCodecSearch feature" : err));
+
   bool srepr_reuse_ok = false;
   bool srepr_nonative_ok = true;
   if (Generator* g = generators->Find("StringReprOps")) {
