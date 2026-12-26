@@ -708,13 +708,35 @@ void RunModulesOfflineChecks(Checker* checker) {
         std::vector<fast::Statement*> stmts;
         ci.out = &stmts;
         if (store_gen->Generate(ci, &stmts) && !stmts.empty()) {
-          const std::string stmt_str = fast::Print(stmts.back());
-          const bool touches_ns = stmt_str.find("ns.") != std::string::npos ||
-                                  stmt_str.find("ns[") != std::string::npos;
-          if (touches_ns) {
-            if (stmts.back()->Is<fast::TryStatement>()) {
-              store_ns_guarded++;
-            } else {
+          // Check the assignment target instead of the printed text so a read
+          // of `ns` on the right-hand side does not count as a store.
+          auto writes_ns = [](const fast::Statement* st) {
+            const auto* es = st->As<fast::ExpressionStatement>();
+            const auto* assign =
+                es != nullptr ? es->expression->As<fast::AssignmentExpression>()
+                              : nullptr;
+            const auto* mem = assign != nullptr
+                                  ? assign->left->As<fast::MemberExpression>()
+                                  : nullptr;
+            const auto* obj =
+                mem != nullptr ? mem->object->As<fast::Identifier>() : nullptr;
+            return obj != nullptr && obj->name == "ns";
+          };
+          for (const fast::Statement* st : stmts) {
+            if (const auto* ts = st->As<fast::TryStatement>()) {
+              if (ts->block != nullptr) {
+                for (const fast::Statement* inner : ts->block->body) {
+                  if (writes_ns(inner)) {
+                    if (ts->handler != nullptr) {
+                      store_ns_guarded++;
+                    } else {
+                      store_ns_unguarded = true;
+                    }
+                    break;
+                  }
+                }
+              }
+            } else if (writes_ns(st)) {
               store_ns_unguarded = true;
             }
           }

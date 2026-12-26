@@ -5444,39 +5444,64 @@ GEN(PromiseThen) {
   return true;
 }
 
+REDLINE_TUNABLE(kStringOpsMaxRepeat, "generators.StringOps.max_repeat", 16, 0,
+                1024, "largest repeat count in StringOps");
+
 GEN(StringOps) {
   Random& r = ctx.rng();
   Tree* t = T(ctx);
   Expression* s = cg.Value(JsType::kString, 1);
   Expression* v = nullptr;
+  JsType result_type = JsType::kUnknown;
   switch (r.Index(6)) {
     case 0:
       v = mk::Binary(t, BinaryOp::kAdd, s, cg.Value(JsType::kUnknown, 1));
+      result_type = JsType::kString;
       break;
     case 1:
-      v = mk::CallMethod(t, s, "repeat", {cg.Integer()});
+      v = mk::CallMethod(t, s, "repeat",
+                         {mk::Num(t, static_cast<double>(r.Range(
+                                         0, kStringOpsMaxRepeat.AsInt())))});
+      result_type = JsType::kString;
       break;
     case 2:
       v = mk::Index(t, s, cg.Integer());
       break;
     case 3:
-      v = mk::Native(t, r.Pick({"InternalizeString", "FlattenString"}), {s});
+      // `Runtime::IsEnabledForFuzzing` allows these test intrinsics.
+      v = mk::Native(
+          t, r.Pick({"ConstructInternalizedString", "ConstructThinString"}),
+          {s});
+      result_type = JsType::kString;
       break;
-    case 4:
-      v = mk::CallMethod(t, s,
-                         r.Pick({"charCodeAt", "codePointAt", "at", "slice",
-                                 "indexOf", "split"}),
-                         {cg.Value(JsType::kUnknown, 1)});
+    case 4: {
+      const std::string_view method = r.Pick(
+          {"charCodeAt", "codePointAt", "at", "slice", "indexOf", "split"});
+      const bool index_arg = method == "charCodeAt" ||
+                             method == "codePointAt" || method == "at" ||
+                             method == "slice";
+      v = mk::CallMethod(t, s, method,
+                         {index_arg ? cg.ArgumentFor(arg::Index())
+                                    : cg.Value(JsType::kUnknown, 1)});
+      if (method == "at" || method == "slice") {
+        result_type = JsType::kString;
+      } else if (method == "split") {
+        result_type = JsType::kArray;
+      } else {
+        result_type = JsType::kNumber;
+      }
       break;
+    }
     default: {
       Expression* target_str =
           r.Coin() ? s : mk::Str(t, "a\u0301b\u0323c\u0304");
       v = mk::CallMethod(t, target_str, "normalize",
                          {mk::Str(t, r.Pick({"NFC", "NFD", "NFKC", "NFKD"}))});
+      result_type = JsType::kString;
       break;
     }
   }
-  Push(out, cg.Declare(v, JsType::kUnknown, "s"));
+  Push(out, cg.Declare(v, result_type, "s"));
   return true;
 }
 
@@ -7777,8 +7802,9 @@ std::unique_ptr<GeneratorSet> GeneratorSet::CreateDefault() {
   add("TypeCheck", "typeof / instanceof / in", 1, kNoRequirement, GenTypeCheck);
   add("SpreadCall", "f(...arr) / o.m(...arr)", 1, kNoRequirement,
       GenSpreadCall);
-  add("StringOps", "string concatenation, indexing, cons/flat strings", 1.5,
-      kNoRequirement, GenStringOps);
+  add("StringOps",
+      "string concatenation, indexing, and string representation intrinsics",
+      1.5, kNoRequirement, GenStringOps);
   add("TypedArrayOps", "typed array element access, detach, views", 1.5,
       kNoRequirement, GenTypedArrayOps);
   add("MapSetOps", "Map/Set basic and ES2025 set/insert operations", 1,

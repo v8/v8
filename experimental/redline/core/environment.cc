@@ -506,10 +506,8 @@ Environment::Environment() {
       {"HasDictionaryElements", 1, T::kArray},
       {"NormalizeElements", 1, T::kArray},
       {"ToFastProperties", 1, T::kObject},
-      {"InternalizeString", 1, T::kString},
       {"ConstructConsString", 2, T::kString},
       {"ConstructSlicedString", 2, T::kString},
-      {"FlattenString", 1, T::kString},
       {"IsBeingInterpreted", 0, T::kUnknown},
       {"SetAllocationTimeout", 2, T::kNumber},
       // Special values and GC natives of Fuzzilli's V8 profile. The

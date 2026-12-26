@@ -1520,6 +1520,11 @@ JsType Builder::GuessExpression(Builder* builder, const Environment* env,
           name == "TurboshaftFloat64Constant") {
         return JsType::kNumber;
       }
+      if (name == "ConstructConsString" || name == "ConstructSlicedString" ||
+          name == "ConstructInternalizedString" ||
+          name == "ConstructThinString") {
+        return JsType::kString;
+      }
       return JsType::kUnknown;
     }
     default:

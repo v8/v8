@@ -919,8 +919,10 @@ REDLINE_TUNABLE(kSpecialValueSliceMaxOffset,
 // A string long enough for the string shape natives: they return
 // undefined for short strings. One-byte and two-byte, as in Fuzzilli.
 Expression* LongString(GenContext& ctx) {
-  return mk::Str(T(ctx), ctx.rng().Coin() ? "Long enough 1-byte string"
-                                          : "Long eno\xC2\xB5gh 2-byte string");
+  // Use `U+20AC` so the second string has a two-byte representation.
+  return mk::Str(T(ctx), ctx.rng().Coin()
+                             ? "Long enough 1-byte string"
+                             : "Long eno\xE2\x82\xACgh 2-byte string");
 }
 
 // A string operand for %ConstructConsString and its relatives.
@@ -931,6 +933,11 @@ Expression* StringOperand(GenContext& ctx, CodeGen& cg) {
     }
   }
   return ctx.rng().Coin() ? LongString(ctx) : cg.String();
+}
+
+// Picks either `StringOperand` or `LongString` for length-sensitive natives.
+Expression* LongOrStringOperand(GenContext& ctx, CodeGen& cg) {
+  return ctx.rng().Coin() ? StringOperand(ctx, cg) : LongString(ctx);
 }
 
 // A number made by a native: the hole NaN, the undefined NaN, or a heap
@@ -963,14 +970,15 @@ Expression* SpecialString(GenContext& ctx, CodeGen& cg) {
     case 1:
       return mk::Native(
           t, "ConstructSlicedString",
-          {LongString(ctx),
+          {LongOrStringOperand(ctx, cg),
            mk::Num(t, static_cast<double>(ctx.rng().Range(
                           1, kSpecialValueSliceMaxOffset.AsInt())))});
     case 2:
       return mk::Native(t, "ConstructInternalizedString",
                         {StringOperand(ctx, cg)});
     default:
-      return mk::Native(t, "ConstructThinString", {LongString(ctx)});
+      return mk::Native(t, "ConstructThinString",
+                        {LongOrStringOperand(ctx, cg)});
   }
 }
 
@@ -1043,6 +1051,307 @@ Expression* MaybeSpecialValue(CodeGen& cg, JsType type) {
 }
 
 namespace {
+
+// --- StringReprOps ----------------------------------------------------------
+
+REDLINE_TUNABLE(kStringReprOpsReuseChance,
+                "generators.StringReprOps.reuse_chance", 0.3, 0, 1,
+                "probability to reuse a visible string or object, or add a "
+                "second dynamic string");
+REDLINE_TUNABLE(kStringReprOpsMinOps, "generators.StringReprOps.min_ops", 2, 1,
+                16, "fewest operations in StringReprOps");
+REDLINE_TUNABLE(kStringReprOpsMaxOps, "generators.StringReprOps.max_ops", 6, 1,
+                32, "most operations in StringReprOps");
+REDLINE_TUNABLE(kStringReprOpsMaxRepeat, "generators.StringReprOps.max_repeat",
+                16, 1, 64,
+                "largest repeat count or pad length in StringReprOps");
+
+// Builds a runtime string expression from `CodeGen::String`.
+Expression* DynamicString(GenContext& ctx, CodeGen& cg) {
+  Random& r = ctx.rng();
+  Tree* t = T(ctx);
+  const int max_rep = kStringReprOpsMaxRepeat.AsInt();
+  switch (r.Index(5)) {
+    case 0: {
+      Expression* recv = cg.String();
+      const double count = static_cast<double>(r.Range(1, max_rep));
+      return mk::CallMethod(t, recv, "repeat", {mk::Num(t, count)});
+    }
+    case 1: {
+      Expression* first = cg.String();
+      Expression* second = cg.String();
+      return mk::CallMethod(t, mk::Array(t, {first, second}), "join",
+                            {mk::Str(t, "")});
+    }
+    case 2: {
+      Expression* recv = cg.String();
+      const char* method = r.Coin() ? "padEnd" : "padStart";
+      const double len = static_cast<double>(r.Range(1, max_rep));
+      Expression* pad = cg.String();
+      return mk::CallMethod(t, recv, method, {mk::Num(t, len), pad});
+    }
+    case 3: {
+      Expression* recv = cg.String();
+      const char* method = r.Coin() ? "toUpperCase" : "toLowerCase";
+      return mk::CallMethod(t, recv, method, {});
+    }
+    default: {
+      Expression* tail = cg.String();
+      return mk::CallMethod(t, mk::Array(t, {mk::Str(t, "\xE2\x82\xAC"), tail}),
+                            "join", {mk::Str(t, "")});
+    }
+  }
+}
+
+// Exercises V8 string representations, encoding helpers, and string consumers.
+bool GenStringReprOps(GenContext& ctx, CodeGen& cg, Statements* out) {
+  Random& r = ctx.rng();
+  Tree* t = T(ctx);
+  std::vector<std::string_view> pool;
+
+  auto emit_guarded = [&](Expression* expr, JsType type,
+                          std::string_view prefix) {
+    for (Statement* stmt : cg.DeclareGuarded(expr, type, prefix)) {
+      Push(out, stmt);
+    }
+  };
+  // Initialize with `fallback` so a thrown call keeps a string in `pool`.
+  auto emit_guarded_string = [&](Expression* expr, std::string_view fallback) {
+    const std::string_view name = ctx.builder.FreshName("s");
+    Push(out, mk::Let(t, name, mk::Id(t, fallback)));
+    Push(out, mk::Try(t, {cg.Stmt(mk::Assign(t, mk::Id(t, name), expr))},
+                      ctx.builder.FreshName("e"), {}));
+    ctx.Declare(name, JsType::kString);
+    pool.push_back(name);
+  };
+  auto emit_try_stmt = [&](Expression* expr) {
+    Push(out, mk::Try(t, {cg.Stmt(expr)}, ctx.builder.FreshName("e"), {}));
+  };
+  auto emit_let = [&](Expression* expr, JsType type, std::string_view prefix) {
+    const std::string_view name = ctx.builder.FreshName(prefix);
+    Push(out, mk::Let(t, name, expr));
+    ctx.Declare(name, type);
+    return name;
+  };
+  auto emit_let_string = [&](Expression* expr) {
+    pool.push_back(emit_let(expr, JsType::kString, "s"));
+  };
+  // Keep `fallback` when a fuzz-checked native returns `undefined`.
+  auto emit_native_string = [&](Expression* expr, std::string_view fallback) {
+    emit_let_string(
+        mk::Logical(t, LogicalOp::kNullish, expr, mk::Id(t, fallback)));
+  };
+
+  if (r.Chance(kStringReprOpsReuseChance())) {
+    if (Identifier* id = VariableOfTypes(ctx, {JsType::kString})) {
+      pool.push_back(id->name);
+    }
+  }
+  if (pool.empty() || r.Chance(kStringReprOpsReuseChance())) {
+    emit_let_string(DynamicString(ctx, cg));
+  }
+  if (r.Chance(kStringReprOpsReuseChance())) {
+    if (Identifier* id = VariableOfTypes(ctx, {JsType::kString})) {
+      if (std::find(pool.begin(), pool.end(), id->name) == pool.end()) {
+        pool.push_back(id->name);
+      }
+    }
+  }
+
+  std::string_view holder;
+  auto ensure_holder = [&]() -> std::string_view {
+    if (!holder.empty()) {
+      return holder;
+    }
+    std::vector<std::string_view> objects;
+    for (const Variable& v : ctx.visible) {
+      if (!v.is_namespace && v.name != "arguments" &&
+          v.type == JsType::kObject) {
+        objects.push_back(v.name);
+      }
+    }
+    if (!objects.empty() && r.Chance(kStringReprOpsReuseChance())) {
+      holder = r.Pick(objects);
+    } else {
+      holder = emit_let(mk::Object(t, {}), JsType::kObject, "o");
+    }
+    return holder;
+  };
+
+  auto pick_other = [&]() -> Expression* {
+    if (r.Coin()) {
+      return mk::Id(t, r.Pick(pool));
+    }
+    return r.Coin() ? LongString(ctx) : cg.String();
+  };
+
+  const int min_ops = kStringReprOpsMinOps.AsInt();
+  const int max_ops = std::max(min_ops, kStringReprOpsMaxOps.AsInt());
+  const int ops = static_cast<int>(r.Range(min_ops, max_ops));
+  for (int i = 0; i < ops; ++i) {
+    const std::string_view s = r.Pick(pool);
+    const double offset =
+        static_cast<double>(r.Range(1, kSpecialValueSliceMaxOffset.AsInt()));
+    switch (r.Index(6)) {
+      case 0: {
+        // Concatenation and cons string construction.
+        if (!ctx.natives || r.Coin()) {
+          Expression* rhs = pick_other();
+          emit_let_string(mk::Binary(t, BinaryOp::kAdd, mk::Id(t, s), rhs));
+        } else {
+          Expression* rhs =
+              r.Coin() ? LongString(ctx) : mk::Id(t, r.Pick(pool));
+          emit_native_string(
+              mk::Native(t, "ConstructConsString", {mk::Id(t, s), rhs}), s);
+        }
+        break;
+      }
+      case 1: {
+        // Slicing and sliced string construction.
+        if (!ctx.natives || r.Coin()) {
+          emit_guarded_string(
+              mk::CallMethod(t, mk::Id(t, s), "slice", {mk::Num(t, offset)}),
+              s);
+        } else {
+          emit_native_string(mk::Native(t, "ConstructSlicedString",
+                                        {mk::Id(t, s), mk::Num(t, offset)}),
+                             s);
+        }
+        break;
+      }
+      case 2: {
+        // Externalization helpers from `--expose-externalize-string`.
+        switch (r.Index(5)) {
+          case 0:
+            emit_guarded_string(
+                mk::Call(t, mk::Id(t, "createExternalizableString"),
+                         {mk::Id(t, s)}),
+                s);
+            break;
+          case 1:
+            emit_guarded_string(
+                mk::Call(t, mk::Id(t, "createExternalizableTwoByteString"),
+                         {mk::Id(t, s)}),
+                s);
+            break;
+          case 2:
+            emit_guarded_string(
+                mk::Call(t, mk::Id(t, "createUncachedExternalString"),
+                         {mk::Id(t, s)}),
+                s);
+            break;
+          case 3:
+            emit_try_stmt(
+                mk::Call(t, mk::Id(t, "externalizeString"), {mk::Id(t, s)}));
+            break;
+          default:
+            emit_guarded(
+                mk::Call(t, mk::Id(t, "isOneByteString"), {mk::Id(t, s)}),
+                JsType::kBoolean, "b");
+            break;
+        }
+        break;
+      }
+      case 3: {
+        // Internalization, thin strings, and property key lookup.
+        const size_t choice = r.Index(ctx.natives ? 5 : 3);
+        if (choice == 0) {
+          const std::string_view o = ensure_holder();
+          Expression* val = PrimitiveValue(ctx, cg);
+          emit_try_stmt(
+              mk::Assign(t, mk::Index(t, mk::Id(t, o), mk::Id(t, s)), val));
+        } else if (choice == 1) {
+          const std::string_view o = ensure_holder();
+          emit_guarded(mk::Index(t, mk::Id(t, o), mk::Id(t, s)),
+                       JsType::kUnknown, "v");
+        } else if (choice == 2) {
+          if (r.Coin()) {
+            const std::string_view o = ensure_holder();
+            emit_guarded(
+                mk::Binary(t, BinaryOp::kIn, mk::Id(t, s), mk::Id(t, o)),
+                JsType::kBoolean, "b");
+          } else {
+            emit_guarded(
+                mk::CallMethod(t, mk::Id(t, "Symbol"), "for", {mk::Id(t, s)}),
+                JsType::kSymbol, "sym");
+          }
+        } else if (choice == 3) {
+          emit_native_string(
+              mk::Native(t, "ConstructInternalizedString", {mk::Id(t, s)}), s);
+        } else {
+          emit_native_string(
+              mk::Native(t, "ConstructThinString", {mk::Id(t, s)}), s);
+        }
+        break;
+      }
+      case 4: {
+        // Consumers that compile, hash, or serialize strings.
+        switch (r.Index(4)) {
+          case 0:
+            emit_guarded(mk::New(t, mk::Id(t, "RegExp"), {mk::Id(t, s)}),
+                         JsType::kRegExp, "re");
+            break;
+          case 1:
+            emit_try_stmt(
+                mk::Call(t, mk::Seq(t, {mk::Num(t, 0), mk::Id(t, "eval")}),
+                         {mk::Id(t, s)}));
+            break;
+          case 2:
+            if (r.Coin()) {
+              emit_guarded(
+                  mk::New(t, mk::Id(t, "Set"), {mk::Array(t, {mk::Id(t, s)})}),
+                  JsType::kSet, "set");
+            } else {
+              emit_guarded(
+                  mk::New(t, mk::Id(t, "Map"),
+                          {mk::Array(t, {mk::Array(t, {mk::Id(t, s),
+                                                       mk::Num(t, 1)})})}),
+                  JsType::kMap, "map");
+            }
+            break;
+          default:
+            emit_guarded(mk::CallMethod(t, mk::Id(t, "JSON"), "stringify",
+                                        {mk::Id(t, s)}),
+                         JsType::kString, "s");
+            break;
+        }
+        break;
+      }
+      default: {
+        // Normalization, character reads, and comparison.
+        switch (r.Index(4)) {
+          case 0: {
+            const std::string_view form =
+                r.Pick({"NFC", "NFD", "NFKC", "NFKD"});
+            emit_guarded_string(mk::CallMethod(t, mk::Id(t, s), "normalize",
+                                               {mk::Str(t, form)}),
+                                s);
+            break;
+          }
+          case 1: {
+            Expression* rhs = pick_other();
+            emit_guarded(mk::CallMethod(t, mk::Id(t, s), "indexOf", {rhs}),
+                         JsType::kNumber, "n");
+            break;
+          }
+          case 2:
+            emit_guarded(mk::CallMethod(t, mk::Id(t, s), "charCodeAt",
+                                        {mk::Num(t, offset)}),
+                         JsType::kNumber, "n");
+            break;
+          default: {
+            Expression* rhs = pick_other();
+            emit_let(mk::Binary(t, BinaryOp::kStrictEq, mk::Id(t, s), rhs),
+                     JsType::kBoolean, "b");
+            break;
+          }
+        }
+        break;
+      }
+    }
+  }
+  return true;
+}
 
 // --- ResizableBuffer --------------------------------------------------------
 
@@ -1851,13 +2160,12 @@ bool NativeArgumentsFor(CodeGen& cg, std::string_view name,
     *args = {StringOperand(ctx, cg), LongString(ctx)};
   } else if (name == "ConstructSlicedString") {
     // An integer offset into a string that is long enough to slice.
-    *args = {LongString(ctx),
+    *args = {LongOrStringOperand(ctx, cg),
              mk::Num(t, static_cast<double>(ctx.rng().Range(
                             1, kSpecialValueSliceMaxOffset.AsInt())))};
   } else if (name == "ConstructThinString") {
-    *args = {LongString(ctx)};
-  } else if (name == "ConstructInternalizedString" ||
-             name == "InternalizeString" || name == "FlattenString") {
+    *args = {LongOrStringOperand(ctx, cg)};
+  } else if (name == "ConstructInternalizedString") {
     *args = {StringOperand(ctx, cg)};
   } else if (name == "AllocateHeapNumberWithValue") {
     Expression* value = VariableOfTypes(ctx, {JsType::kNumber});
@@ -1973,6 +2281,9 @@ void AddValueGenerators(const AddGeneratorFn& add) {
   add("SpecialValueDecl",
       "let v = %GetHoleNaN() / %ConstructThinString(s) / %WasmStruct() ...", 1,
       kNoRequirement, GenSpecialValueDecl);
+  add("StringReprOps",
+      "string representations, encoding helpers, and string-table consumers", 1,
+      kNoRequirement, GenStringReprOps);
   add("TurboshaftConstantDecl",
       "let v = %TurboshaftInt32Constant(i) / %TurboshaftFloat64Constant(n)", 1,
       kNoRequirement, GenTurboshaftConstantDecl);

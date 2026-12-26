@@ -1157,9 +1157,11 @@ void Environment::AddTypedModel() {
              {Of(T::kObject), arg::Enum("AccessPolicy")});
   for (const char* name :
        {"createExternalizableString", "createExternalizableTwoByteString",
-        "externalizeString", "isOneByteString"}) {
-    discovered(name, "", false, T::kUnknown, {Of(T::kString)});
+        "createUncachedExternalString"}) {
+    discovered(name, "", false, T::kString, {Of(T::kString)});
   }
+  discovered("externalizeString", "", false, T::kNullish, {Of(T::kString)});
+  discovered("isOneByteString", "", false, T::kBoolean, {Of(T::kString)});
 
   // --- WebAssembly JS API objects (section (d), row 14) ---------------------
 

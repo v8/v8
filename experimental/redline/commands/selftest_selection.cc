@@ -5510,6 +5510,151 @@ void CheckEs2025Closures(Checker* checker) {
       carried_ok,
       carried_ok ? "" : (ok ? "missing LoopCarriedValues feature" : err));
 
+  auto disc_ret = [&](std::string_view name, JsType expected) {
+    const BuiltinFunction* f = env.DiscoveredSignature(name, {}, false);
+    return f != nullptr && f->result == expected && f->params.size() == 1 &&
+           f->params[0].kind == ArgKind::kValue &&
+           f->params[0].type == JsType::kString &&
+           env.LookupGlobalCallReturnType(name) == expected;
+  };
+  const bool ext_sigs_ok =
+      disc_ret("createExternalizableString", JsType::kString) &&
+      disc_ret("createExternalizableTwoByteString", JsType::kString) &&
+      disc_ret("createUncachedExternalString", JsType::kString) &&
+      disc_ret("externalizeString", JsType::kNullish) &&
+      disc_ret("isOneByteString", JsType::kBoolean);
+  checker->Check(
+      "environment: externalize-string discovered signatures have exact types",
+      ext_sigs_ok, ext_sigs_ok ? "" : "wrong externalize-string signature");
+
+  const bool no_dead_string_natives = std::none_of(
+      env.natives().begin(), env.natives().end(), [](const NativeFunction& f) {
+        return f.name == "InternalizeString" || f.name == "FlattenString";
+      });
+  checker->Check(
+      "environment: natives omit disabled string intrinsics",
+      no_dead_string_natives,
+      no_dead_string_natives ? "" : "disabled string intrinsic still listed");
+
+  auto sops = sample("StringOps", 120, 10700, &ok, &err);
+  const bool sops_ok = ok && any_has(sops, "%ConstructInternalizedString(") &&
+                       any_has(sops, "%ConstructThinString(") &&
+                       !any_has(sops, "%InternalizeString(") &&
+                       !any_has(sops, "%FlattenString(");
+  checker->Check(
+      "StringOps: emits fuzz-enabled string intrinsics", sops_ok,
+      sops_ok ? "" : (ok ? "missing or disabled StringOps intrinsic" : err));
+
+  bool native_types_ok = true;
+  for (const char* code : {
+           "const a = %ConstructConsString(\"x\", \"y\");",
+           "const a = %ConstructSlicedString(\"xyz\", 1);",
+           "const a = %ConstructInternalizedString(\"x\");",
+           "const a = %ConstructThinString(\"x\");",
+       }) {
+    fast::ParseError perr;
+    std::unique_ptr<fast::Tree> nt =
+        fast::Parser::ParseScript(code, fast::ParseOptions(), &perr);
+    if (nt == nullptr || nt->root()->body.empty()) {
+      native_types_ok = false;
+      break;
+    }
+    Random nrng(1);
+    Builder nb(nt.get(), &nrng, &env);
+    auto* decl = nt->root()->body[0]->As<fast::VariableDeclaration>();
+    if (decl == nullptr || decl->declarations.empty() ||
+        nb.GuessExpressionType(decl->declarations[0]->init) !=
+            JsType::kString) {
+      native_types_ok = false;
+      break;
+    }
+  }
+  checker->Check("builder: string construction intrinsics infer as string",
+                 native_types_ok,
+                 native_types_ok ? "" : "wrong inferred string native type");
+
+  auto sval = sample("SpecialValueDecl", 200, 10750, &ok, &err);
+  const bool sval_two_byte = ok && any_has(sval, "Long eno\xE2\x82\xACgh");
+  checker->Check(
+      "SpecialValueDecl: uses a two-byte character in the second long string",
+      sval_two_byte,
+      sval_two_byte ? "" : (ok ? "missing two-byte long string" : err));
+
+  auto srepr = sample("StringReprOps", 200, 10800, &ok, &err);
+  const bool srepr_ok =
+      ok && any_has(srepr, "%ConstructConsString(") &&
+      any_has(srepr, "%ConstructSlicedString(") &&
+      any_has(srepr, "createExternalizableString(") &&
+      any_has(srepr, "createExternalizableTwoByteString(") &&
+      any_has(srepr, "createUncachedExternalString(") &&
+      any_has(srepr, "externalizeString(") &&
+      any_has(srepr, "isOneByteString(") &&
+      any_has(srepr, "%ConstructInternalizedString(") &&
+      any_has(srepr, "%ConstructThinString(") &&
+      any_has(srepr, "Symbol.for(") && any_has(srepr, "new RegExp(") &&
+      any_has(srepr, "(0, eval)(") && any_has(srepr, "new Set(") &&
+      any_has(srepr, "new Map(") && any_has(srepr, "JSON.stringify(") &&
+      any_has(srepr, ".normalize(") && any_has(srepr, "??") &&
+      any_has(srepr, "let s1 = s0;");
+  checker->Check(
+      "StringReprOps: emits string representations, helpers, and consumers",
+      srepr_ok, srepr_ok ? "" : (ok ? "missing StringReprOps feature" : err));
+
+  bool srepr_reuse_ok = false;
+  bool srepr_nonative_ok = true;
+  if (Generator* g = generators->Find("StringReprOps")) {
+    for (uint64_t i = 0; i < 40; ++i) {
+      auto tree = std::make_unique<fast::Tree>();
+      tree->set_root(tree->New<fast::Program>());
+      Random rng(kSeed + 10900 + i);
+      Builder b(tree.get(), &rng, &env);
+      GenContext ctx(b, *generators, env);
+      ctx.max_depth = 0;
+      ctx.natives = false;
+      ctx.Declare("seed_str", JsType::kString);
+      ctx.out = &tree->root()->body;
+      if (g->Generate(ctx, ctx.out)) {
+        std::string src = fast::Print(tree->root());
+        if (src.find("seed_str") != std::string::npos) {
+          srepr_reuse_ok = true;
+        }
+        if (src.find('%') != std::string::npos) {
+          srepr_nonative_ok = false;
+        }
+      }
+    }
+  }
+  checker->Check(
+      "StringReprOps: reuses visible strings and respects ctx.natives",
+      srepr_reuse_ok && srepr_nonative_ok,
+      (srepr_reuse_ok && srepr_nonative_ok)
+          ? ""
+          : (srepr_reuse_ok ? "emitted % intrinsic when ctx.natives is false"
+                            : "did not reuse visible string"));
+
+  {
+    const char* argv[] = {"redline", "fuzz", "--preset=runtime"};
+    Flags rflags = Flags::Parse(3, argv, 2);
+    FuzzConfig rcfg;
+    std::string rerr;
+    bool loaded = FuzzConfig::Load(rflags, &rcfg, &rerr, /*for_run=*/false);
+    reg.Reset();
+    std::unique_ptr<GeneratorSet> gset = GeneratorSet::CreateDefault();
+    std::unique_ptr<Selector<Generator>> gsel =
+        loaded ? SelectorRegistry<Generator>::Instance().Create(
+                     rcfg.selection.generators, &rerr)
+               : nullptr;
+    bool applied = gsel != nullptr && gset->SetSelector(std::move(gsel), &rerr);
+    Generator* g_ops = gset->Find("StringOps");
+    Generator* g_repr = gset->Find("StringReprOps");
+    const bool rt_ok = applied && g_ops != nullptr && g_repr != nullptr &&
+                       gset->WeightOf(g_ops) == 3.0 &&
+                       gset->WeightOf(g_repr) == 3.0;
+    checker->Check(
+        "presets: runtime sets StringOps and StringReprOps weights", rt_ok,
+        rt_ok ? "" : (rerr.empty() ? "wrong runtime weights" : rerr));
+  }
+
   auto iters = sample("IteratorChain", 220, 9700, &ok, &err);
   const bool iter_ok =
       ok && any_has(iters, ".chunks(") && any_has(iters, ".windows(") &&
