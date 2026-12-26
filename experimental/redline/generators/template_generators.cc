@@ -1629,6 +1629,118 @@ GEN(CpuProfiler) {
   return true;
 }
 
+// --- ScopedDebugger ---------------------------------------------------------
+
+REDLINE_TUNABLE(kScopedDebuggerMaxStatements,
+                "generators.ScopedDebugger.max_statements", 3, 1, 16,
+                "most generated statements inside the debugged function");
+REDLINE_TUNABLE(kScopedDebuggerOptimizeChance,
+                "generators.ScopedDebugger.optimize_chance", 0.4, 0, 1,
+                "probability to optimize the function before enabling "
+                "d8.debugger");
+REDLINE_TUNABLE(kScopedDebuggerVerifyPositionsChance,
+                "generators.ScopedDebugger.verify_positions_chance", 0.3, 0, 1,
+                "probability to call d8.test.verifySourcePositions on the "
+                "function");
+REDLINE_TUNABLE(kScopedDebuggerLoopIters,
+                "generators.ScopedDebugger.loop_iters", 3, 1, 16,
+                "iterations of the warmup loop before enabling d8.debugger");
+
+// Enables `d8.debugger`, runs a function with a `debugger` statement, and
+// disables `d8.debugger` in `finally`. `d8` installs a non-interactive dummy
+// delegate and also resets it between REPRL runs.
+GEN(ScopedDebugger) {
+  Random& r = ctx.rng();
+  Tree* t = T(ctx);
+  auto is_object = [&](Expression* expr, Expression* copy) {
+    return mk::Logical(
+        t, LogicalOp::kAnd,
+        mk::Binary(t, BinaryOp::kStrictEq, mk::Unary(t, UnaryOp::kTypeof, expr),
+                   mk::Str(t, "object")),
+        mk::Binary(t, BinaryOp::kStrictNotEq, copy, mk::Null(t)));
+  };
+  auto is_function = [&](Expression* expr) {
+    return mk::Binary(t, BinaryOp::kStrictEq,
+                      mk::Unary(t, UnaryOp::kTypeof, expr),
+                      mk::Str(t, "function"));
+  };
+  auto d8_debugger = [&]() {
+    return mk::Member(t, mk::Id(t, "d8"), "debugger");
+  };
+  auto d8_test = [&]() { return mk::Member(t, mk::Id(t, "d8"), "test"); };
+
+  Expression* guard = mk::Logical(
+      t, LogicalOp::kAnd,
+      mk::Logical(t, LogicalOp::kAnd,
+                  is_object(mk::Id(t, "d8"), mk::Id(t, "d8")),
+                  is_object(d8_debugger(), d8_debugger())),
+      mk::Logical(t, LogicalOp::kAnd,
+                  is_function(mk::Member(t, d8_debugger(), "enable")),
+                  is_function(mk::Member(t, d8_debugger(), "disable"))));
+
+  std::string_view fn_name = ctx.builder.FreshName("dbg");
+  std::string_view param = ctx.builder.FreshName("x");
+  GenContext f_ctx = ctx.Nested(true, false, false, false);
+  f_ctx.Declare(param, JsType::kUnknown);
+  CodeGen f_cg(f_ctx);
+  Statements f_body =
+      f_cg.Body(f_ctx, BodySize(r, kScopedDebuggerMaxStatements.AsInt()));
+  const size_t pos = r.Index(f_body.size() + 1);
+  f_body.insert(f_body.begin() + static_cast<std::ptrdiff_t>(pos),
+                t->New<fast::DebuggerStatement>());
+  f_body.push_back(mk::Return(t, mk::Id(t, param)));
+
+  Statements block;
+  block.push_back(mk::FunctionDecl(t, fn_name, {param}, std::move(f_body)));
+
+  auto guarded_call = [&]() {
+    return Guarded(
+        ctx, {mk::ExprStmt(t, mk::Call(t, mk::Id(t, fn_name),
+                                       {cg.Value(JsType::kUnknown, 1)}))});
+  };
+  if (ctx.natives && r.Chance(kScopedDebuggerOptimizeChance())) {
+    block.push_back(mk::ExprStmt(
+        t,
+        mk::Native(t, "PrepareFunctionForOptimization", {mk::Id(t, fn_name)})));
+    std::string_view idx = ctx.builder.FreshName("di");
+    block.push_back(mk::CountedLoop(
+        t, idx,
+        mk::Num(t, static_cast<double>(kScopedDebuggerLoopIters.AsInt())),
+        mk::Block(t, {guarded_call()})));
+    block.push_back(
+        mk::ExprStmt(t, mk::Native(t,
+                                   r.Coin() ? "OptimizeFunctionOnNextCall"
+                                            : "OptimizeMaglevOnNextCall",
+                                   {mk::Id(t, fn_name)})));
+    block.push_back(guarded_call());
+  }
+
+  Statements work = {
+      mk::ExprStmt(t, mk::CallMethod(t, d8_debugger(), "enable", {})),
+      guarded_call(),
+  };
+  if (r.Chance(kScopedDebuggerVerifyPositionsChance())) {
+    Expression* test_guard = mk::Logical(
+        t, LogicalOp::kAnd, is_object(d8_test(), d8_test()),
+        is_function(mk::Member(t, d8_test(), "verifySourcePositions")));
+    work.push_back(mk::If(
+        t, test_guard,
+        mk::Block(
+            t, {Guarded(ctx, {mk::ExprStmt(
+                                 t, mk::CallMethod(t, d8_test(),
+                                                   "verifySourcePositions",
+                                                   {mk::Id(t, fn_name)}))})})));
+  }
+  Statements fin = {
+      Guarded(ctx, {mk::ExprStmt(
+                       t, mk::CallMethod(t, d8_debugger(), "disable", {}))}),
+  };
+  block.push_back(
+      mk::Try(t, std::move(work), ctx.builder.FreshName("e"), {}, &fin));
+  Push(out, mk::If(t, guard, mk::Block(t, std::move(block))));
+  return true;
+}
+
 #undef GEN
 
 }  // namespace
@@ -1668,6 +1780,10 @@ std::vector<ShapesGenerator> TemplateGenerators() {
        "d8.profiler.triggerSample(), and optional listener-guarded "
        "console.profileEnd()",
        0.4, kNoRequirement, GenCpuProfiler},
+      {"ScopedDebugger",
+       "d8.debugger.enable(), function with debugger statement and optional "
+       "optimization, and finally d8.debugger.disable()",
+       1, kRecursive, GenScopedDebugger},
   };
 }
 

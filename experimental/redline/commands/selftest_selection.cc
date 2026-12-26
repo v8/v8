@@ -1589,9 +1589,6 @@ const UngeneratedKind kUngeneratedKinds[] = {
      "static re-export namespace declaration at module top level, synthesized "
      "by ModuleGraph"},
     {"EmptyStatement", "`;` has no behaviour to test"},
-    {"DebuggerStatement",
-     "`debugger;` does nothing without an attached debugger, and d8 runs "
-     "without one"},
 };
 
 // Which node kinds appear in the code of any generator.
@@ -2144,10 +2141,6 @@ let r1 = target(g1, 4);
   };
   fast::FunctionDeclaration* orig_target =
       find_fn(program->tree().root(), "target");
-  const uint32_t target_body_id =
-      orig_target != nullptr && orig_target->body != nullptr
-          ? orig_target->body->id
-          : 0;
   std::vector<std::string> orig_outside;
   for (fast::Statement* s : program->tree().root()->body) {
     if (s != orig_target) {
@@ -2175,11 +2168,22 @@ let r1 = target(g1, 4);
     int mutated = 0;
     for (int i = 0; i < 25 && focus_ok; i++) {
       Random rng(kSeed + 500 + static_cast<uint64_t>(i));
-      std::string detail;
-      std::unique_ptr<fast::Tree> tree =
-          ApplyMutation(*m, *program, use_partner, rng, env, *generators,
-                        /*rounds=*/1, &detail, nullptr, target_body_id);
-      if (tree == nullptr) {
+      std::unique_ptr<fast::Tree> tree = program->CopyTree();
+      Builder builder(tree.get(), &rng, &env);
+      fast::FunctionDeclaration* focus_target = find_fn(tree->root(), "target");
+      if (focus_target == nullptr || focus_target->body == nullptr) {
+        focus_ok = false;
+        focus_err = "missing target body";
+        break;
+      }
+      builder.SetFocusSubtree(focus_target->body);
+      MutationContext ctx;
+      ctx.partner = use_partner;
+      ctx.env = &env;
+      ctx.generators = generators.get();
+      // Call `Mutate` directly so an offline generator no-op does not invoke
+      // `ApplyMutation`'s unfocused full-tree fallback.
+      if (!m->Mutate(builder, ctx)) {
         continue;
       }
       mutated++;
@@ -5594,6 +5598,111 @@ void CheckEs2025Closures(Checker* checker) {
                         : (!hov_nonative_ok
                                ? "emitted when ctx.natives is false"
                                : "NativeCall did not emit %HeapObjectVerify")));
+
+  {
+    auto dbg_samples = sample("ScopedDebugger", 120, 10810, &ok, &err);
+    const bool dbg_ok =
+        ok && any_has(dbg_samples, "d8.debugger.enable()") &&
+        any_has(dbg_samples, "d8.debugger.disable()") &&
+        any_has(dbg_samples, "debugger;") && any_has(dbg_samples, "finally") &&
+        any_has(dbg_samples, "verifySourcePositions(") &&
+        any_has(dbg_samples, "%PrepareFunctionForOptimization(");
+    bool dbg_nonative_ok = true;
+    if (Generator* g = generators->Find("ScopedDebugger")) {
+      for (uint64_t i = 0; i < 30; ++i) {
+        auto tree = std::make_unique<fast::Tree>();
+        tree->set_root(tree->New<fast::Program>());
+        Random rng(kSeed + 10840 + i);
+        Builder b(tree.get(), &rng, &env);
+        GenContext ctx(b, *generators, env);
+        ctx.max_depth = 0;
+        ctx.natives = false;
+        ctx.out = &tree->root()->body;
+        if (g->Generate(ctx, ctx.out)) {
+          const std::string src = fast::Print(tree->root());
+          if (src.find('%') != std::string::npos) {
+            dbg_nonative_ok = false;
+          }
+        }
+      }
+    }
+    checker->Check(
+        "ScopedDebugger: emits guarded debugger lifecycle and respects "
+        "ctx.natives",
+        dbg_ok && dbg_nonative_ok,
+        (dbg_ok && dbg_nonative_ok)
+            ? ""
+            : (!dbg_ok ? (ok ? "missing ScopedDebugger feature" : err)
+                       : "emitted % intrinsic when ctx.natives is false"));
+
+    auto sample_realm = [&](int count, uint64_t seed_off) {
+      std::vector<std::string> res;
+      if (Generator* g = generators->Find("RealmEval")) {
+        for (int i = 0; i < count; ++i) {
+          auto tree = std::make_unique<fast::Tree>();
+          tree->set_root(tree->New<fast::Program>());
+          Random rng(kSeed + seed_off + static_cast<uint64_t>(i));
+          Builder b(tree.get(), &rng, &env);
+          GenContext ctx(b, *generators, env);
+          ctx.max_depth = 2;
+          ctx.out = &tree->root()->body;
+          if (g->Generate(ctx, ctx.out) && !ctx.out->empty()) {
+            const std::string src = fast::Print(tree->root());
+            std::string perr;
+            if (syntax && syntax->Accepts(src, &perr)) {
+              res.push_back(src);
+            }
+          }
+        }
+      }
+      return res;
+    };
+    TunableRegistry& treg = TunableRegistry::Instance();
+    treg.Set("generators.RealmEval.lifecycle_chance", 0.0, &err);
+    treg.Set("generators.RealmEval.shared_chance", 0.0, &err);
+    auto realm_off = sample_realm(40, 10860);
+    treg.Reset();
+    const bool realm_off_clean = !realm_off.empty() &&
+                                 !any_has(realm_off, "Realm.detachGlobal(") &&
+                                 !any_has(realm_off, "Realm.navigate(") &&
+                                 !any_has(realm_off, "Realm.dispose(") &&
+                                 !any_has(realm_off, "Realm.shared");
+    auto realm_def = sample_realm(80, 10870);
+    const bool realm_def_active =
+        !realm_def.empty() && any_has(realm_def, "Realm.shared") &&
+        (any_has(realm_def, "Realm.detachGlobal(") ||
+         any_has(realm_def, "Realm.navigate(") ||
+         any_has(realm_def, "Realm.navigateSameOrigin(") ||
+         any_has(realm_def, "Realm.dispose("));
+    treg.Set("generators.RealmEval.new_realm_chance", 1.0, &err);
+    treg.Set("generators.RealmEval.lifecycle_chance", 1.0, &err);
+    treg.Set("generators.RealmEval.shared_chance", 1.0, &err);
+    auto realm_life = sample_realm(120, 10880);
+    treg.Reset();
+    std::string missing_op;
+    for (std::string_view op :
+         {"Realm.detachGlobal(", "Realm.navigate(", "Realm.navigateSameOrigin(",
+          "Realm.dispose(", "Realm.global(", "Realm.shared",
+          "%FinalizeOptimization()"}) {
+      if (!any_has(realm_life, op)) {
+        missing_op = std::string(op);
+        break;
+      }
+    }
+    const bool realm_life_ok = !realm_life.empty() && missing_op.empty();
+    checker->Check(
+        "RealmEval: default enables lifecycle and zero tunables disable all "
+        "realm operations",
+        realm_off_clean && realm_def_active && realm_life_ok,
+        (realm_off_clean && realm_def_active && realm_life_ok)
+            ? ""
+            : (!realm_off_clean
+                   ? "zero-tuned RealmEval empty or emitted lifecycle op"
+                   : (!realm_def_active
+                          ? "default RealmEval omitted lifecycle or shared op"
+                          : "missing " + missing_op + " (count=" +
+                                std::to_string(realm_life.size()) + ")")));
+  }
 
   auto sops = sample("StringOps", 120, 10700, &ok, &err);
   const bool sops_ok = ok && any_has(sops, "%ConstructInternalizedString(") &&

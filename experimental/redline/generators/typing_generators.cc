@@ -868,6 +868,17 @@ REDLINE_TUNABLE(kRealmEvalGcBeforeReEvalChance,
                 "generators.RealmEval.gc_before_re_eval_chance", 0.5, 0, 1,
                 "probability to call gc() before the second evaluation at top "
                 "level");
+REDLINE_TUNABLE(kRealmEvalLifecycleChance,
+                "generators.RealmEval.lifecycle_chance", 0.25, 0, 1,
+                "probability to run a secondary realm lifecycle method after "
+                "Realm.eval");
+REDLINE_TUNABLE(kRealmEvalSharedChance, "generators.RealmEval.shared_chance",
+                0.25, 0, 1,
+                "probability to store and read a value on Realm.shared");
+REDLINE_TUNABLE(kRealmEvalDetachOptChance,
+                "generators.RealmEval.detach_opt_chance", 0.5, 0, 1,
+                "probability to start concurrent optimization before detaching "
+                "a wrapped realm function");
 
 // Compiles and runs generated code with `Realm.eval` in `d8`.
 // `Realm.eval` runs the script compilation pipeline and the script cache.
@@ -950,6 +961,15 @@ GEN(RealmEval) {
   out->push_back(mk::Const(t, src_name, mk::Str(t, source)));
   ctx.Declare(src_name, JsType::kString, true);
 
+  const double shared_chance = kRealmEvalSharedChance();
+  const bool use_shared = shared_chance > 0 && r.Chance(shared_chance);
+  if (use_shared) {
+    Statement* set_shared =
+        cg.Stmt(mk::Assign(t, mk::Member(t, mk::Id(t, "Realm"), "shared"),
+                           cg.Value(JsType::kUnknown, 1)));
+    out->push_back(mk::Try(t, {set_shared}, ctx.builder.FreshName("e"), {}));
+  }
+
   std::string_view realm1_var;
   Expression* realm1 = maybe_new_realm(&realm1_var);
   if (realm1 == nullptr) {
@@ -963,6 +983,54 @@ GEN(RealmEval) {
   if (wrap_function && r.Chance(kRealmEvalCallWrappedChance())) {
     push_all(cg.DeclareGuarded(mk::Call(t, mk::Id(t, res_name), {}),
                                JsType::kUnknown, "v"));
+  }
+
+  const double lifecycle_chance = kRealmEvalLifecycleChance();
+  if (lifecycle_chance > 0 && !realm1_var.empty() &&
+      r.Chance(lifecycle_chance)) {
+    if (r.Coin()) {
+      push_all(cg.DeclareGuarded(mk::CallMethod(t, mk::Id(t, "Realm"), "global",
+                                                {mk::Id(t, realm1_var)}),
+                                 JsType::kObject, "rg"));
+    }
+    // `ValidateRestrictedRealmIndex` refuses realm 0 and active realms, so
+    // lifecycle calls on a secondary realm keep the REPRL worker intact.
+    const std::string_view lifecycle_op =
+        r.Pick({"detachGlobal", "navigate", "navigateSameOrigin", "dispose"});
+    const bool opt_across_detach =
+        wrap_function && ctx.natives && r.Chance(kRealmEvalDetachOptChance());
+    if (opt_across_detach) {
+      Statements prep = {
+          cg.Stmt(mk::Native(t, "PrepareFunctionForOptimization",
+                             {mk::Id(t, res_name)})),
+          mk::Try(t, {cg.Stmt(mk::Call(t, mk::Id(t, res_name), {}))},
+                  ctx.builder.FreshName("e"), {}),
+          cg.Stmt(mk::Native(t, "OptimizeFunctionOnNextCall",
+                             {mk::Id(t, res_name), mk::Str(t, "concurrent")})),
+          mk::Try(t, {cg.Stmt(mk::Call(t, mk::Id(t, res_name), {}))},
+                  ctx.builder.FreshName("e"), {}),
+      };
+      Expression* is_fn =
+          mk::Binary(t, BinaryOp::kStrictEq,
+                     mk::Unary(t, UnaryOp::kTypeof, mk::Id(t, res_name)),
+                     mk::Str(t, "function"));
+      out->push_back(mk::If(t, is_fn, mk::Block(t, std::move(prep))));
+    }
+    Statement* lifecycle_stmt = cg.Stmt(mk::CallMethod(
+        t, mk::Id(t, "Realm"), lifecycle_op, {mk::Id(t, realm1_var)}));
+    out->push_back(
+        mk::Try(t, {lifecycle_stmt}, ctx.builder.FreshName("e"), {}));
+    if (opt_across_detach) {
+      out->push_back(cg.Stmt(mk::Native(t, "FinalizeOptimization", {})));
+    }
+    if (wrap_function) {
+      Statement* recall = cg.Stmt(mk::Call(t, mk::Id(t, res_name), {}));
+      out->push_back(mk::Try(t, {recall}, ctx.builder.FreshName("e"), {}));
+    }
+  }
+  if (use_shared) {
+    push_all(cg.DeclareGuarded(mk::Member(t, mk::Id(t, "Realm"), "shared"),
+                               JsType::kUnknown, "rs"));
   }
 
   if (r.Chance(kRealmEvalReEvalChance())) {
