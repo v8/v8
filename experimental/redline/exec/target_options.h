@@ -70,6 +70,13 @@ struct TargetOptions {
   // runtime exists and no sibling `*_OPTIONS` sets `abort_on_error`.
   std::vector<std::pair<std::string, std::string>> PlainEnvironment() const;
 
+  // Merges `extra` into `base` without duplicate keys. Sanitizer `*_OPTIONS`
+  // entries concatenate with `:` so later options override earlier ones while
+  // keeping inherited settings. Other keys replace the earlier value.
+  static std::vector<std::pair<std::string, std::string>> MergeEnvironment(
+      std::vector<std::pair<std::string, std::string>> base,
+      const std::vector<std::pair<std::string, std::string>>& extra);
+
   // The variables a target inherits from this process (allowlist).
   static std::vector<std::pair<std::string, std::string>>
   InheritedEnvironment();

@@ -70,7 +70,7 @@ const char kUsage[] =
     "                           --config and the flags: default, maglev,\n"
     "                           turbolev, fuzzilli, runtime, parser, "
     "builtins,\n"
-    "                           wasm, modules\n"
+    "                           wasm, modules, tsan\n"
     "                           (experimental/redline/presets/NAME.json) or a "
     "file\n"
     "  --config=FILE|'{json}'   JSON configuration (see --help-config); "

@@ -26,6 +26,7 @@
 #include "experimental/redline/engine/amplifier.h"
 #include "experimental/redline/engine/d8_flags.h"
 #include "experimental/redline/engine/prelude.h"
+#include "experimental/redline/exec/target_options.h"
 #include "experimental/redline/generators/generator.h"
 #include "experimental/redline/mutators/mutator.h"
 
@@ -869,6 +870,31 @@ bool ApplyJson(const JsonValue& json, FuzzConfig* c, std::string* error,
       }
     }
   }
+  if (json.Has("d8_env")) {
+    const JsonValue& d8_env = json.Get("d8_env");
+    if (!d8_env.is_array()) {
+      *error = "config: d8_env must be an array of KEY=VALUE strings";
+      return false;
+    }
+    std::vector<std::pair<std::string, std::string>> parsed;
+    for (const JsonValue& entry : d8_env.as_array()) {
+      if (!entry.is_string()) {
+        *error = "config: d8_env must be an array of KEY=VALUE strings";
+        return false;
+      }
+      const std::string& text = entry.as_string();
+      const size_t eq = text.find('=');
+      if (eq == 0 || eq == std::string::npos) {
+        *error = StringPrintf(
+            "config: d8_env entry '%s' is not of the form KEY=VALUE",
+            text.c_str());
+        return false;
+      }
+      parsed.emplace_back(text.substr(0, eq), text.substr(eq + 1));
+    }
+    c->target.extra_env =
+        TargetOptions::MergeEnvironment(std::move(c->target.extra_env), parsed);
+  }
   ReadMinimizerOptions(json.Get("minimizer"), &c->minimizer);
   ReadMinimizerOptions(json.Get("crash_minimizer"), &c->crash_minimizer);
   if (!ReadReducerList(json.Get("crash_minimizer"), "crash_minimizer.reducers",
@@ -1072,15 +1098,19 @@ bool FuzzConfig::Load(const Flags& flags, FuzzConfig* c, std::string* error,
          SplitWhitespace(flags.GetString("d8-extra-args"))) {
       c->target.args.push_back(arg);
     }
+    std::vector<std::pair<std::string, std::string>> cli_env;
     for (const std::string& entry : flags.GetList("d8-env")) {
       size_t eq = entry.find('=');
-      if (eq == std::string::npos) {
+      if (eq == 0 || eq == std::string::npos) {
         *error = StringPrintf(
             "--d8-env entry '%s' is not of the form KEY=VALUE", entry.c_str());
         return false;
       }
-      c->target.extra_env.emplace_back(entry.substr(0, eq),
-                                       entry.substr(eq + 1));
+      cli_env.emplace_back(entry.substr(0, eq), entry.substr(eq + 1));
+    }
+    if (!cli_env.empty()) {
+      c->target.extra_env = TargetOptions::MergeEnvironment(
+          std::move(c->target.extra_env), cli_env);
     }
     if (flags.Has("timeout-ms")) {
       int64_t timeout_ms = flags.GetInt("timeout-ms", 1000);
@@ -1489,6 +1519,12 @@ std::string FuzzConfig::ToJson(Detail detail) const {
   o.Add("d8", target.executable);
   o.Add("target_kind", TargetKindName(target.kind));
   o.AddArray("d8_args", target.args);
+  std::vector<std::string> env_entries;
+  env_entries.reserve(target.extra_env.size());
+  for (const auto& [key, value] : target.extra_env) {
+    env_entries.push_back(key + "=" + value);
+  }
+  o.AddArray("d8_env", env_entries);
   o.Add("timeout_ms", static_cast<double>(target.timeout_us) / 1000.0);
   o.Add("import_timeout_ms", static_cast<double>(import_timeout_us) / 1000.0);
   o.Add("max_execs_before_respawn", target.max_execs_before_respawn);
@@ -1649,6 +1685,8 @@ std::string FuzzConfig::JsonHelp() {
       "    \"d8_args\": [\"--expose-gc\", ...],\n"
       "    \"d8_extra_args\": [\"--maglev\"],  // appended to d8_args (like "
       "--d8-extra-args)\n"
+      "    \"d8_env\": [\"TSAN_OPTIONS=halt_on_error=1:abort_on_error=1\"],  "
+      "// merged with earlier layers (joins *_OPTIONS with :)\n"
       "    \"randomize_d8_flags\": false,     // random extra d8 flags for "
       "each "
       "new d8 (flags.* tunables)\n"

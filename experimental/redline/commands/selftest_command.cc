@@ -773,6 +773,70 @@ void RunD8FlagProfileChecks(Checker* checker) {
           fuzzilli_lines != turbolev_lines && saw_top_tier &&
           saw_turbolev_flag && saw_fuzzilli_tier,
       flags_err);
+
+  std::vector<std::string> tsan_lines;
+  std::string tsan_flags_err;
+  std::string tsan_load_err;
+  const bool tsan_ran = run_flags({"--preset=tsan", "--n=40", "--seed=11"},
+                                  &tsan_lines, &tsan_flags_err);
+  FuzzConfig tsan_cfg;
+  const char* tsan_argv[] = {"redline", "fuzz", "--preset=tsan"};
+  const bool tsan_loaded =
+      FuzzConfig::Load(Flags::Parse(3, tsan_argv, 2), &tsan_cfg, &tsan_load_err,
+                       /*for_run=*/false);
+  const std::string tsan_err =
+      !tsan_flags_err.empty() ? tsan_flags_err : tsan_load_err;
+  registry.Reset();
+  const bool has_tsan_opts = std::any_of(
+      tsan_cfg.target.extra_env.begin(), tsan_cfg.target.extra_env.end(),
+      [](const auto& kv) {
+        return kv.first == "TSAN_OPTIONS" &&
+               kv.second.find("halt_on_error=1") != std::string::npos &&
+               kv.second.find("abort_on_error=1") != std::string::npos;
+      });
+  const bool has_pool =
+      std::find(tsan_cfg.target.args.begin(), tsan_cfg.target.args.end(),
+                "--thread-pool-size=4") != tsan_cfg.target.args.end();
+  const bool has_sci =
+      std::find(tsan_cfg.target.args.begin(), tsan_cfg.target.args.end(),
+                "--stress-concurrent-inlining") != tsan_cfg.target.args.end();
+  checker->Check(
+      "random flags: the tsan preset keeps threads active and sets TSan env",
+      tsan_ran && tsan_loaded && tsan_lines.size() == 40 &&
+          !any_line_has(tsan_lines, "--single-threaded") &&
+          tsan_cfg.allow_no_dcheck && has_tsan_opts && has_pool && has_sci,
+      tsan_err);
+
+  const std::vector<std::pair<std::string, std::string>> merged =
+      TargetOptions::MergeEnvironment(
+          {{"PATH", "/usr/bin"},
+           {"TSAN_OPTIONS", "external_symbolizer_path=/sym"}},
+          {{"TSAN_OPTIONS", "halt_on_error=1:abort_on_error=1"},
+           {"PATH", "/custom"},
+           {"EXTRA", "1"}});
+  const bool merge_ok =
+      merged.size() == 3 && merged[0].first == "PATH" &&
+      merged[0].second == "/custom" && merged[1].first == "TSAN_OPTIONS" &&
+      merged[1].second ==
+          "external_symbolizer_path=/sym:halt_on_error=1:abort_on_error=1" &&
+      merged[2].first == "EXTRA" && merged[2].second == "1";
+  TargetOptions shm_opts;
+  shm_opts.extra_env = {{"SHM_ID", "override"}, {"CUSTOM", "ok"}};
+  const ReprlChild::Options reprl_opts = shm_opts.ToReprlOptions("expected");
+  const bool shm_ok =
+      std::any_of(reprl_opts.env.begin(), reprl_opts.env.end(),
+                  [](const auto& kv) {
+                    return kv.first == "SHM_ID" && kv.second == "expected";
+                  }) &&
+      std::none_of(reprl_opts.env.begin(), reprl_opts.env.end(),
+                   [](const auto& kv) {
+                     return kv.first == "SHM_ID" && kv.second == "override";
+                   });
+  checker->Check(
+      "target options: MergeEnvironment overrides keys, joins sanitizer "
+      "options, and keeps SHM_ID",
+      merge_ok && shm_ok,
+      (merge_ok && shm_ok) ? "" : "unexpected merged environment");
 }
 
 // Offline: crash signatures. A recursion that overflows the stack must get
@@ -1281,7 +1345,8 @@ void RunTargetOptionsEnvChecks(Checker* checker) {
   std::string shm;
   const bool extra_overrides =
       count_and_get(reprl.env, "UBSAN_OPTIONS", &ubsan) == 1 &&
-      ubsan == kStandalone + ":halt_on_error=0" &&
+      ubsan == kStandalone +
+                   ":suppressions=/tmp/a:suppressions=/tmp/b:halt_on_error=0" &&
       count_and_get(reprl.env, "SHM_ID", &shm) == 1 && shm == "real_shm";
 
   checker->Check(
@@ -5123,9 +5188,13 @@ void RunIsolateRespawnTargetChecks(Checker* checker,
         const std::string args_flag = "--d8-args=" + args;
         const std::string imp_flag = "--import=" + imp_dir;
         const std::string out_flag = "--out=" + dir + "/out";
+        // Keep FunctionCall from declaring hoisted `var` bindings that can
+        // throw `TypeError` before initialization on unrelated builds.
         const std::string tunable_flag = StringPrintf(
-            "--tunable=salvage.chance=0,target.respawn_after_isolate_mutation=%"
-            "d",
+            "--tunable=salvage.chance=0,"
+            "generators.FunctionCall.declare_chance=0,"
+            "generators.FunctionCall.untyped_callee_chance=0,"
+            "target.respawn_after_isolate_mutation=%d",
             tunable_val);
         std::vector<std::string> storage = {
             "redline",

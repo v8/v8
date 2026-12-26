@@ -254,17 +254,6 @@ bool HasSiblingAbortOnError(const EnvList& env) {
   return false;
 }
 
-// Replaces the entry named `key`, or appends one if absent.
-void SetEnvEntry(EnvList* env, std::string_view key, std::string value) {
-  for (auto& [k, v] : *env) {
-    if (k == key) {
-      v = std::move(value);
-      return;
-    }
-  }
-  env->emplace_back(std::string(key), std::move(value));
-}
-
 // Prepends the allowed `UBSAN_OPTIONS` defaults so caller entries win.
 void ApplyDefaultUbsanOptions(const std::string& executable, EnvList* env) {
   const UbsanMode mode = DetectUbsanMode(executable);
@@ -282,6 +271,12 @@ void ApplyDefaultUbsanOptions(const std::string& executable, EnvList* env) {
     }
   }
   env->emplace_back(std::string(kUbsanOptionsKey), std::string(defaults));
+}
+
+bool IsSanitizerOptionsVar(std::string_view key) {
+  return key == "ASAN_OPTIONS" || key == "MSAN_OPTIONS" ||
+         key == "UBSAN_OPTIONS" || key == "CFI_OPTIONS" ||
+         key == "TSAN_OPTIONS" || key == "LSAN_OPTIONS";
 }
 
 }  // namespace
@@ -345,7 +340,7 @@ bool TargetOptions::FromFlags(const Flags& flags, TargetOptions* out,
 
   for (const std::string& entry : flags.GetList("d8-env")) {
     size_t eq = entry.find('=');
-    if (eq == std::string::npos) {
+    if (eq == 0 || eq == std::string::npos) {
       *error = StringPrintf("--d8-env entry '%s' is not of the form KEY=VALUE",
                             entry.c_str());
       return false;
@@ -375,8 +370,7 @@ ReprlChild::Options TargetOptions::ToReprlOptions(
   options.max_execs_before_respawn = max_execs_before_respawn;
   options.random_args = random_args;
   options.spawn_result = spawn_result;
-  options.env = PlainEnvironment();
-  SetEnvEntry(&options.env, "SHM_ID", shm_name);
+  options.env = MergeEnvironment(PlainEnvironment(), {{"SHM_ID", shm_name}});
   return options;
 }
 
@@ -400,12 +394,40 @@ TargetOptions::InheritedEnvironment() {
 
 std::vector<std::pair<std::string, std::string>>
 TargetOptions::PlainEnvironment() const {
-  EnvList env = InheritedEnvironment();
-  for (const auto& [key, value] : extra_env) {
-    SetEnvEntry(&env, key, value);
-  }
+  EnvList env = MergeEnvironment(InheritedEnvironment(), extra_env);
   ApplyDefaultUbsanOptions(executable, &env);
   return env;
+}
+
+// static
+std::vector<std::pair<std::string, std::string>>
+TargetOptions::MergeEnvironment(
+    std::vector<std::pair<std::string, std::string>> base,
+    const std::vector<std::pair<std::string, std::string>>& extra) {
+  for (const auto& [key, value] : extra) {
+    bool merged = false;
+    for (auto& [existing_key, existing_value] : base) {
+      if (existing_key != key) {
+        continue;
+      }
+      if (IsSanitizerOptionsVar(key)) {
+        if (!existing_value.empty() && !value.empty()) {
+          existing_value += ':';
+          existing_value += value;
+        } else if (!value.empty()) {
+          existing_value = value;
+        }
+      } else {
+        existing_value = value;
+      }
+      merged = true;
+      break;
+    }
+    if (!merged) {
+      base.emplace_back(key, value);
+    }
+  }
+  return base;
 }
 
 std::string TargetOptions::CommandLine() const {

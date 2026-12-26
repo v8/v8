@@ -1256,10 +1256,11 @@ void Environment::AddTypedModel() {
     std::vector<BuiltinFunction> list;
     for (const char* name :
          {"acos", "acosh", "asin", "asinh", "atan", "atanh", "cbrt", "cosh",
-          "expm1", "fround", "log1p", "log2", "sinh", "tanh"}) {
+          "expm1", "fround", "log10", "log1p", "log2", "sinh", "tan", "tanh"}) {
       list.push_back(sig(name, T::kNumber, {Of(T::kNumber)}));
     }
     list.push_back(sig("atan2", T::kNumber, {Of(T::kNumber), Of(T::kNumber)}));
+    list.push_back(sig("sumPrecise", T::kNumber, {Iterable(T::kNumber)}));
     declare(ns("Math", std::move(list), {"E", "LN2", "LN10", "SQRT2"}));
   }
   declare(constructor("Error", T::kError, {Opt(Of(T::kString))},

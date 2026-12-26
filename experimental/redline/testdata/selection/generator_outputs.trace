@@ -86,7 +86,7 @@ FunctionDecl	4	d70c833614c674a4	let n = 42; let s = "text"; let a = [1, 2, 3]; l
 ArrowDecl	0	716d21270643ab97	let n = 42; let f0 = function(a0 = (-2.8230217440715775), a1) {   Obje
 ArrowDecl	1	129a03d6a299bf50	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 ArrowDecl	2	8226a297a85b4e01	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-ArrowDecl	3	76d8e264adeb2141	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+ArrowDecl	3	c10304c2ebd06d0f	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 ArrowDecl	4	6feea1fbf508c145	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 ClassDecl	0	23fc2e0c7f5c6d57	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 ClassDecl	1	cba510c28e9c2ff3	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
@@ -513,6 +513,11 @@ WorkerSpawn	1	92710868cb40175e	let sab0 = new SharedArrayBuffer(16); let view0 =
 WorkerSpawn	2	c2adaafb1793fae8	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 WorkerSpawn	3	9cf752916bf81baf	let n = 42; let s = "text"; let sab0 = new SharedArrayBuffer(16); let
 WorkerSpawn	4	1cb70e1b7bc633aa	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+ConcurrentWorker	0	45b204f37234ba73	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+ConcurrentWorker	1	9cff53b004d9ec67	let sab0 = new SharedArrayBuffer(4056); let view0 = new Uint8ClampedAr
+ConcurrentWorker	2	e54f56d9645b9d0b	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+ConcurrentWorker	3	bdd041452d467434	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+ConcurrentWorker	4	a5c685adcf2461a5	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 ArrowStore	0	cd13f14f213281ec	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 ArrowStore	1	90d1b5f791bc451a	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 ArrowStore	2	a4fffcec12d7212e	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
@@ -670,7 +675,7 @@ CalleeInlining	3	5549ce21b209cc51	let n = 42; let s = "text"; let a = [1, 2, 3];
 CalleeInlining	4	4f1367a2e6f8786d	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 SharedCallee	0	82c9be0a6d8f236d	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 SharedCallee	1	a25962fe32acbf88	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-SharedCallee	2	ac31d3dd4c0bf9aa	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+SharedCallee	2	64ecf1bb8f181c63	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 SharedCallee	3	7a701a9f11abf5f1	let n = 42; let s = "text"; const vs0 = []; try {   vs0.push((-3.49208
 SharedCallee	4	b7a4ba03ea3bf907	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 RegExpPaths	0	b199d4a8603de6c5	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"

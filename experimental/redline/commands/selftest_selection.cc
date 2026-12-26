@@ -442,6 +442,65 @@ void CheckConfigErrors(Checker* checker) {
        R"({"mutators": {"strategy": "weighted", "params": {"weights": {"Splice": "many"}}}})",
        false, "weight of 'Splice' must be a non-negative number"},
   };
+  {
+    auto load_env = [](const char* text, FuzzConfig* cfg) -> std::string {
+      JsonValue json;
+      std::string err;
+      if (!JsonValue::Parse(text, &json, &err)) {
+        return err;
+      }
+      return FuzzConfig::LoadJsonForTest(json, cfg, &err) ? "" : err;
+    };
+    FuzzConfig cfg;
+    const bool basic_ok =
+        load_env(R"({"d8_env": ["FOO=bar=baz", "EMPTY="]})", &cfg).empty() &&
+        cfg.target.extra_env.size() == 2 &&
+        cfg.target.extra_env[0].first == "FOO" &&
+        cfg.target.extra_env[0].second == "bar=baz" &&
+        cfg.target.extra_env[1].first == "EMPTY" &&
+        cfg.target.extra_env[1].second.empty() &&
+        !load_env(R"({"d8_env": "FOO=bar"})", &cfg).empty() &&
+        !load_env(R"({"d8_env": [123]})", &cfg).empty() &&
+        !load_env(R"({"d8_env": ["NOEQUALS"]})", &cfg).empty() &&
+        !load_env(R"({"d8_env": ["=emptykey"]})", &cfg).empty();
+    FuzzConfig layered;
+    std::string layer_err;
+    const char* layer_argv[] = {
+        "redline",
+        "fuzz",
+        "--preset=tsan",
+        R"(--config={"d8_env": ["TSAN_OPTIONS=suppressions=/x", "FOO=1"]})",
+        "--d8-env=TSAN_OPTIONS=halt_on_error=0",
+        "--d8-env=FOO=2",
+    };
+    const bool layer_loaded =
+        FuzzConfig::Load(Flags::Parse(6, layer_argv, 2), &layered, &layer_err,
+                         /*for_run=*/false);
+    auto find_env = [](const FuzzConfig& c,
+                       std::string_view key) -> std::string {
+      for (const auto& [k, v] : c.target.extra_env) {
+        if (k == key) return v;
+      }
+      return "<missing>";
+    };
+    const bool layer_ok =
+        layer_loaded &&
+        find_env(layered, "TSAN_OPTIONS") ==
+            "halt_on_error=1:abort_on_error=1:suppressions=/x:"
+            "halt_on_error=0" &&
+        find_env(layered, "FOO") == "2";
+    FuzzConfig bad_cli;
+    std::string bad_cli_err;
+    const char* bad_argv[] = {"redline", "fuzz", "--d8-env==emptykey"};
+    const bool bad_cli_rejected =
+        !FuzzConfig::Load(Flags::Parse(3, bad_argv, 2), &bad_cli, &bad_cli_err,
+                          /*for_run=*/false);
+    TunableRegistry::Instance().Reset();
+    checker->Check(
+        "config: d8_env validates entries and merges across layers",
+        basic_ok && layer_ok && bad_cli_rejected,
+        layer_err.empty() ? "d8_env validation or layering failed" : layer_err);
+  }
   for (const Case& c : cases) {
     std::string error = SelectionError(c.json);
     bool ok = c.accepted ? error.empty()
@@ -2967,6 +3026,91 @@ void CheckBuiltinsAndWorkers(Checker* checker) {
       "WorkerSpawn: stateful function workers use SharedArrayBuffer and "
       "Atomics",
       worker_ok, worker_ok ? "" : "invalid WorkerSpawn output");
+
+  auto cworkers = sample_gen("ConcurrentWorker", 20, [](GenContext&) {});
+  auto strict_cworkers =
+      sample_gen("ConcurrentWorker", 40,
+                 [](GenContext& ctx) { ctx.syntax.strict = true; });
+  const bool no_nested_worker =
+      std::all_of(cworkers.begin(), cworkers.end(), [](const std::string& src) {
+        const size_t first = src.find("new Worker(");
+        return first != std::string::npos &&
+               src.find("new Worker(", first + 1) == std::string::npos;
+      });
+  const bool cworker_ok =
+      cworkers.size() == 20 && strict_cworkers.size() == 40 &&
+      no_nested_worker && any_has(cworkers, "SharedArrayBuffer") &&
+      any_has(cworkers, "Atomics") && any_has(cworkers, "postMessage(") &&
+      any_has(cworkers, "getMessage()") && any_has(cworkers, "finally") &&
+      any_has(cworkers, "terminate()");
+  checker->Check(
+      "ConcurrentWorker: emits concurrent shared-buffer workers without "
+      "nesting",
+      cworker_ok, cworker_ok ? "" : "invalid ConcurrentWorker output");
+
+  const BuiltinGlobal* math_global = env.Global("Math");
+  auto has_math = [&](std::string_view name) {
+    if (math_global == nullptr) return false;
+    return std::any_of(
+        math_global->static_methods.begin(), math_global->static_methods.end(),
+        [&](const BuiltinFunction& f) { return f.name == name; });
+  };
+  bool iter_reused_ta_on = false;
+  bool iter_reused_ta_off = false;
+  bool iter_picked_unknown = false;
+  std::string tun_err;
+  const bool set_off_ok = TunableRegistry::Instance().Set(
+      "codegen.argument.iterable_typed_array_chance", 0.0, &tun_err);
+  for (int i = 0; i < 40; i++) {
+    auto tree = std::make_unique<fast::Tree>();
+    tree->set_root(tree->New<fast::Program>());
+    Builder builder(tree.get(), &rng);
+    GenContext gctx(builder, *generators, env);
+    gctx.Declare("shared_ta", JsType::kTypedArray);
+    CodeGen gcg(gctx);
+    fast::Expression* expr = gcg.ArgumentFor(arg::Iterable(JsType::kNumber));
+    if (auto* id = expr->As<fast::Identifier>();
+        id != nullptr && id->name == "shared_ta") {
+      iter_reused_ta_off = true;
+    }
+  }
+  const bool set_on_ok = TunableRegistry::Instance().Set(
+      "codegen.argument.iterable_typed_array_chance", 1.0, &tun_err);
+  for (int i = 0; i < 40; i++) {
+    auto tree = std::make_unique<fast::Tree>();
+    tree->set_root(tree->New<fast::Program>());
+    Builder builder(tree.get(), &rng);
+    GenContext gctx(builder, *generators, env);
+    gctx.Declare("shared_ta", JsType::kTypedArray);
+    CodeGen gcg(gctx);
+    fast::Expression* expr = gcg.ArgumentFor(arg::Iterable(JsType::kNumber));
+    if (auto* id = expr->As<fast::Identifier>();
+        id != nullptr && id->name == "shared_ta") {
+      iter_reused_ta_on = true;
+    }
+  }
+  for (int i = 0; i < 40; i++) {
+    auto tree = std::make_unique<fast::Tree>();
+    tree->set_root(tree->New<fast::Program>());
+    Builder builder(tree.get(), &rng);
+    GenContext gctx(builder, *generators, env);
+    gctx.Declare("unk", JsType::kUnknown);
+    gctx.Declare("arr", JsType::kArray);
+    CodeGen gcg(gctx);
+    fast::Expression* expr = gcg.ArgumentFor(arg::Iterable(JsType::kNumber));
+    if (auto* id = expr->As<fast::Identifier>();
+        id != nullptr && id->name == "unk") {
+      iter_picked_unknown = true;
+    }
+  }
+  TunableRegistry::Instance().Reset();
+  checker->Check(
+      "Math and iterable arguments: models log10, tan, sumPrecise and "
+      "optional typed array reuse",
+      set_off_ok && set_on_ok && has_math("log10") && has_math("tan") &&
+          has_math("sumPrecise") && !iter_reused_ta_off && iter_reused_ta_on &&
+          !iter_picked_unknown,
+      tun_err);
 
   bool cg_neg_bigint = false, cg_var_b64 = false, cg_ta_overload = false;
   for (int i = 0; i < 60; i++) {

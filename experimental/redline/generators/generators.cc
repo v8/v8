@@ -7221,16 +7221,126 @@ REDLINE_TUNABLE(kWorkerTerminateChance,
 REDLINE_TUNABLE(kWorkerMaxStatements, "generators.WorkerSpawn.max_statements",
                 4, 1, 32, "most generated statements inside a worker handler");
 
+thread_local bool g_in_worker = false;
+
+// Stops recursive worker generation inside a worker callback.
+struct WorkerGuard {
+  explicit WorkerGuard(bool* f) : flag(f) { *flag = true; }
+  ~WorkerGuard() { *flag = false; }
+  bool* flag;
+};
+
+struct SharedViewKind {
+  const char* name;
+  int shift;
+  bool is_bigint;
+};
+
+SharedViewKind PickSharedViewKind(Random& r, const Environment& env) {
+  static constexpr SharedViewKind kBaseKinds[] = {
+      {"Int8Array", 0, false},         {"Uint8Array", 0, false},
+      {"Uint8ClampedArray", 0, false}, {"Int16Array", 1, false},
+      {"Uint16Array", 1, false},       {"Int32Array", 2, false},
+      {"Uint32Array", 2, false},       {"Float32Array", 2, false},
+      {"Float64Array", 3, false},      {"BigInt64Array", 3, true},
+      {"BigUint64Array", 3, true},
+  };
+  const bool has_f16 = env.Global("Float16Array") != nullptr;
+  const size_t total = std::size(kBaseKinds) + (has_f16 ? 1u : 0u);
+  const size_t pick = r.Index(total);
+  if (pick == std::size(kBaseKinds)) {
+    return {"Float16Array", 1, false};
+  }
+  return kBaseKinds[pick];
+}
+
+// Emits one `TypedArray` view over `buffer_name`. Pass `aligned` as false when
+// the caller reuses `buffer_name` and its byte length can be unaligned.
+Expression* MakeSharedView(Tree* t, std::string_view buffer_name,
+                           const SharedViewKind& kind, bool aligned) {
+  std::vector<Expression*> args = {mk::Id(t, buffer_name)};
+  if (!aligned && kind.shift > 0) {
+    args.push_back(mk::Num(t, 0));
+    args.push_back(
+        mk::Binary(t, BinaryOp::kShiftRightLogical,
+                   mk::Member(t, mk::Id(t, buffer_name), "byteLength"),
+                   mk::Num(t, static_cast<double>(kind.shift))));
+  }
+  return mk::New(t, mk::Id(t, kind.name), std::move(args));
+}
+
+// Emits one bounded write to the shared view inside a worker loop.
+Statement* MakeSharedBufferStep(Tree* t, Random& r, std::string_view buf_name,
+                                std::string_view view_name,
+                                std::string_view atomic_name,
+                                std::string_view index_name,
+                                const SharedViewKind& kind) {
+  auto elem_val = [&]() -> Expression* {
+    Expression* idx = mk::Id(t, index_name);
+    if (kind.is_bigint) {
+      return mk::Call(t, mk::Id(t, "BigInt"), {idx});
+    }
+    return idx;
+  };
+  switch (r.Index(5)) {
+    case 0: {
+      std::string_view op = r.Pick({"add", "sub", "xor", "store", "exchange"});
+      Expression* slot =
+          mk::Binary(t, BinaryOp::kMod, mk::Id(t, index_name),
+                     mk::Member(t, mk::Id(t, atomic_name), "length"));
+      Expression* call =
+          mk::CallMethod(t, mk::Id(t, "Atomics"), op,
+                         {mk::Id(t, atomic_name), slot, mk::Id(t, index_name)});
+      return mk::If(t,
+                    mk::Binary(t, BinaryOp::kStrictNotEq,
+                               mk::Member(t, mk::Id(t, atomic_name), "length"),
+                               mk::Num(t, 0)),
+                    mk::Block(t, {mk::ExprStmt(t, call)}));
+    }
+    case 1: {
+      Expression* slot =
+          mk::Binary(t, BinaryOp::kMod, mk::Id(t, index_name),
+                     mk::Member(t, mk::Id(t, view_name), "length"));
+      return mk::ExprStmt(
+          t,
+          mk::Assign(t, mk::Index(t, mk::Id(t, view_name), slot), elem_val()));
+    }
+    case 2:
+      return mk::ExprStmt(
+          t, mk::CallMethod(t, mk::Id(t, view_name), "fill", {elem_val()}));
+    case 3:
+      return mk::ExprStmt(t,
+                          mk::CallMethod(t, mk::Id(t, view_name), "copyWithin",
+                                         {mk::Num(t, 0), mk::Num(t, 1)}));
+    default:
+      return mk::If(
+          t,
+          mk::Logical(
+              t, LogicalOp::kAnd,
+              mk::Member(t, mk::Id(t, buf_name), "growable"),
+              mk::Binary(t, BinaryOp::kLessThan,
+                         mk::Member(t, mk::Id(t, buf_name), "byteLength"),
+                         mk::Member(t, mk::Id(t, buf_name), "maxByteLength"))),
+          mk::Block(
+              t, {mk::ExprStmt(
+                     t, mk::CallMethod(
+                            t, mk::Id(t, buf_name), "grow",
+                            {mk::CallMethod(
+                                t, mk::Id(t, "Math"), "min",
+                                {mk::Binary(t, BinaryOp::kAdd,
+                                            mk::Member(t, mk::Id(t, buf_name),
+                                                       "byteLength"),
+                                            mk::Num(t, 8)),
+                                 mk::Member(t, mk::Id(t, buf_name),
+                                            "maxByteLength")})}))}));
+  }
+}
+
 GEN(WorkerSpawn) {
-  static thread_local bool in_worker = false;
-  if (in_worker) {
+  if (g_in_worker) {
     return false;
   }
-  struct WorkerGuard {
-    explicit WorkerGuard(bool* f) : flag(f) { *flag = true; }
-    ~WorkerGuard() { *flag = false; }
-    bool* flag;
-  } guard(&in_worker);
+  WorkerGuard guard(&g_in_worker);
 
   Tree* t = T(ctx);
   Random& r = ctx.rng();
@@ -7346,6 +7456,238 @@ GEN(WorkerSpawn) {
          mk::Try(t, std::move(roundtrip), ctx.builder.FreshName("err"), {}));
     Push(out, cg.Stmt(mk::CallMethod(t, mk::Id(t, w_name), "terminate", {})));
   }
+  return true;
+}
+
+REDLINE_TUNABLE(kConcurrentWorkerReuseChance,
+                "generators.ConcurrentWorker.reuse_chance", 0.25, 0, 1,
+                "probability to reuse a visible SharedArrayBuffer");
+REDLINE_TUNABLE(kConcurrentWorkerGrowableChance,
+                "generators.ConcurrentWorker.growable_chance", 0.3, 0, 1,
+                "probability that a new SharedArrayBuffer is growable");
+REDLINE_TUNABLE(kConcurrentWorkerMaxBytes,
+                "generators.ConcurrentWorker.max_bytes", 4096, 16, 1048576,
+                "largest byte length of a new SharedArrayBuffer");
+REDLINE_TUNABLE(kConcurrentWorkerPowerOfTwoChance,
+                "generators.ConcurrentWorker.power_of_two_chance", 0.5, 0, 1,
+                "probability that a new SharedArrayBuffer uses a power of two "
+                "byte length");
+REDLINE_TUNABLE(kConcurrentWorkerMaxWorkerIters,
+                "generators.ConcurrentWorker.max_worker_iterations", 128, 1,
+                1024, "most loop iterations in the worker handler");
+REDLINE_TUNABLE(kConcurrentWorkerMaxMainIters,
+                "generators.ConcurrentWorker.max_main_iterations", 16, 1, 256,
+                "most loop iterations on the main thread");
+REDLINE_TUNABLE(kConcurrentWorkerMaxStatements,
+                "generators.ConcurrentWorker.max_statements", 4, 1, 16,
+                "most generated statements in each concurrent loop body");
+
+// Starts a worker that updates a `SharedArrayBuffer` while the main thread
+// runs generated statements on a view of the same buffer. A `postMessage`
+// handshake waits for the worker to start. A `finally` block sets the stop
+// word and calls `terminate`.
+GEN(ConcurrentWorker) {
+  if (g_in_worker) {
+    return false;
+  }
+  WorkerGuard guard(&g_in_worker);
+
+  Tree* t = T(ctx);
+  Random& r = ctx.rng();
+  std::string_view sab_name;
+  bool aligned = true;
+  if (cg.HasVariable(JsType::kSharedArrayBuffer) &&
+      r.Chance(kConcurrentWorkerReuseChance())) {
+    if (Identifier* existing = cg.Variable(JsType::kSharedArrayBuffer)) {
+      sab_name = existing->name;
+      aligned = false;
+    }
+  }
+  if (sab_name.empty()) {
+    const int64_t max_bytes =
+        std::max<int64_t>(16, (kConcurrentWorkerMaxBytes.AsInt() / 8) * 8);
+    int64_t bytes = 16;
+    if (r.Chance(kConcurrentWorkerPowerOfTwoChance())) {
+      int max_shift = 0;
+      while ((int64_t{16} << (max_shift + 1)) <= max_bytes) {
+        max_shift++;
+      }
+      bytes = int64_t{16} << r.Range(0, max_shift);
+    } else {
+      bytes = 8 * r.Range(2, max_bytes / 8);
+    }
+    std::vector<Expression*> sab_args = {
+        mk::Num(t, static_cast<double>(bytes))};
+    if (r.Chance(kConcurrentWorkerGrowableChance())) {
+      const int64_t extra = 8 * r.Range(1, std::max<int64_t>(1, max_bytes / 8));
+      sab_args.push_back(mk::Object(
+          t, {mk::Prop(t, "maxByteLength",
+                       mk::Num(t, static_cast<double>(bytes + extra)))}));
+    }
+    sab_name = ctx.builder.FreshName("sab");
+    Push(out, mk::Let(t, sab_name,
+                      mk::New(t, mk::Id(t, "SharedArrayBuffer"),
+                              std::move(sab_args))));
+    ctx.Declare(sab_name, JsType::kSharedArrayBuffer);
+  }
+
+  const SharedViewKind main_kind = PickSharedViewKind(r, ctx.env);
+  const std::string_view view_name = ctx.builder.FreshName("view");
+  if (aligned) {
+    Push(out,
+         mk::Let(t, view_name, MakeSharedView(t, sab_name, main_kind, true)));
+  } else {
+    Push(out, mk::Let(t, view_name, mk::Null(t)));
+    Push(out,
+         mk::Try(
+             t,
+             {mk::ExprStmt(
+                 t, mk::Assign(t, mk::Id(t, view_name),
+                               MakeSharedView(t, sab_name, main_kind, false)))},
+             ctx.builder.FreshName("err"), {}));
+  }
+  ctx.Declare(view_name, JsType::kTypedArray);
+
+  const std::string_view ctrl_name = ctx.builder.FreshName("ctrl");
+  Push(out, mk::Let(t, ctrl_name,
+                    mk::New(t, mk::Id(t, "Int32Array"),
+                            {mk::New(t, mk::Id(t, "SharedArrayBuffer"),
+                                     {mk::Num(t, 4)})})));
+
+  // Worker isolate sees no outer lexical bindings.
+  const std::string_view e_name = ctx.builder.FreshName("e");
+  const std::string_view d_name = ctx.builder.FreshName("d");
+  const std::string_view wb_name = ctx.builder.FreshName("b");
+  const std::string_view wc_name = ctx.builder.FreshName("c");
+  const std::string_view wv_name = ctx.builder.FreshName("wv");
+  const std::string_view ai_name = ctx.builder.FreshName("ai");
+  const std::string_view wi_name = ctx.builder.FreshName("i");
+  const SharedViewKind worker_kind = PickSharedViewKind(r, ctx.env);
+  const SharedViewKind atomic_kind = {"Int32Array", 2, false};
+
+  Statements setup = {
+      mk::Const(t, d_name, mk::Member(t, mk::Id(t, e_name), "data")),
+      mk::ExprStmt(t,
+                   mk::Assign(t, mk::Id(t, wb_name),
+                              mk::Index(t, mk::Id(t, d_name), mk::Num(t, 0)))),
+      mk::ExprStmt(t, mk::Assign(t, mk::Id(t, wc_name),
+                                 mk::New(t, mk::Id(t, "Int32Array"),
+                                         {mk::Index(t, mk::Id(t, d_name),
+                                                    mk::Num(t, 1))}))),
+      mk::ExprStmt(t,
+                   mk::Assign(t, mk::Id(t, wv_name),
+                              MakeSharedView(t, wb_name, worker_kind, false))),
+      mk::ExprStmt(t,
+                   mk::Assign(t, mk::Id(t, ai_name),
+                              MakeSharedView(t, wb_name, atomic_kind, false))),
+  };
+
+  GenContext wctx(ctx.builder, ctx.generators, ctx.env);
+  wctx.syntax.in_function = true;
+  wctx.syntax.strict = ctx.syntax.strict;
+  wctx.syntax.has_this = true;
+  wctx.syntax.has_arguments = true;
+  wctx.syntax.in_loop = true;
+  wctx.natives = ctx.natives;
+  wctx.depth = ctx.depth + 1;
+  wctx.max_depth = ctx.max_depth;
+  wctx.Declare(wi_name, JsType::kNumber, /*is_constant=*/true);
+  wctx.Declare(wb_name, JsType::kSharedArrayBuffer, /*is_constant=*/true);
+  wctx.Declare(wv_name, JsType::kTypedArray, /*is_constant=*/true);
+  CodeGen wcg(wctx);
+
+  Statements wstep = {MakeSharedBufferStep(t, r, wb_name, wv_name, ai_name,
+                                           wi_name, worker_kind)};
+  Statements wgen = wcg.Body(
+      wctx, 1 + r.SmallCount(kConcurrentWorkerMaxStatements.AsInt() - 1));
+  wstep.insert(wstep.end(), wgen.begin(), wgen.end());
+
+  const int worker_iters = static_cast<int>(r.Range(
+      1, std::max<int64_t>(1, kConcurrentWorkerMaxWorkerIters.AsInt())));
+  Statement* wloop = mk::For(
+      t, mk::Let(t, wi_name, mk::Num(t, 0)),
+      mk::Logical(
+          t, LogicalOp::kAnd,
+          mk::Binary(t, BinaryOp::kLessThan, mk::Id(t, wi_name),
+                     mk::Num(t, static_cast<double>(worker_iters))),
+          mk::Binary(t, BinaryOp::kStrictEq,
+                     mk::CallMethod(t, mk::Id(t, "Atomics"), "load",
+                                    {mk::Id(t, wc_name), mk::Num(t, 0)}),
+                     mk::Num(t, 0))),
+      mk::Update(t, UpdateOp::kIncrement, false, mk::Id(t, wi_name)),
+      mk::Block(
+          t, {mk::Try(t, std::move(wstep), ctx.builder.FreshName("err"), {})}));
+
+  Statements onmsg_body = {
+      mk::Let(t, wb_name, mk::Null(t)),
+      mk::Let(t, wc_name, mk::Null(t)),
+      mk::Let(t, wv_name, mk::Null(t)),
+      mk::Let(t, ai_name, mk::Null(t)),
+      mk::Try(t, std::move(setup), ctx.builder.FreshName("err"), {}),
+      mk::Try(t,
+              {mk::ExprStmt(
+                  t, mk::Call(t, mk::Id(t, "postMessage"), {mk::Num(t, 0)}))},
+              ctx.builder.FreshName("err"), {}),
+      mk::If(
+          t,
+          mk::Logical(t, LogicalOp::kAnd,
+                      mk::Logical(t, LogicalOp::kAnd,
+                                  mk::Binary(t, BinaryOp::kStrictNotEq,
+                                             mk::Id(t, wc_name), mk::Null(t)),
+                                  mk::Binary(t, BinaryOp::kStrictNotEq,
+                                             mk::Id(t, wv_name), mk::Null(t))),
+                      mk::Binary(t, BinaryOp::kStrictNotEq, mk::Id(t, ai_name),
+                                 mk::Null(t))),
+          mk::Block(t, {wloop})),
+  };
+
+  Expression* worker_fn = mk::Function(
+      t, "", {},
+      {mk::ExprStmt(
+          t,
+          mk::Assign(t, mk::Member(t, mk::Id(t, "globalThis"), "onmessage"),
+                     mk::Function(t, "", {e_name}, std::move(onmsg_body))))});
+  Expression* worker_opts =
+      mk::Object(t, {mk::Prop(t, "type", mk::Str(t, "function"))});
+  const std::string_view w_name = ctx.builder.FreshName("w");
+  Push(out, mk::Let(t, w_name,
+                    mk::New(t, mk::Id(t, "Worker"), {worker_fn, worker_opts})));
+
+  GenContext mctx = ctx.Inner(/*in_loop=*/true, /*in_switch=*/false);
+  const std::string_view mj_name = ctx.builder.FreshName("j");
+  CodeGen mcg(mctx);
+  Statements mgen = mcg.Body(
+      mctx, 1 + r.SmallCount(kConcurrentWorkerMaxStatements.AsInt() - 1));
+  const int main_iters = static_cast<int>(
+      r.Range(1, std::max<int64_t>(1, kConcurrentWorkerMaxMainIters.AsInt())));
+  Statement* mloop = mk::For(
+      t, mk::Let(t, mj_name, mk::Num(t, 0)),
+      mk::Binary(t, BinaryOp::kLessThan, mk::Id(t, mj_name),
+                 mk::Num(t, static_cast<double>(main_iters))),
+      mk::Update(t, UpdateOp::kIncrement, false, mk::Id(t, mj_name)),
+      mk::Block(
+          t, {mk::Try(t, std::move(mgen), ctx.builder.FreshName("err"), {})}));
+
+  Statements run_body = {
+      mk::ExprStmt(
+          t,
+          mk::CallMethod(
+              t, mk::Id(t, w_name), "postMessage",
+              {mk::Array(t, {mk::Id(t, sab_name),
+                             mk::Member(t, mk::Id(t, ctrl_name), "buffer")})})),
+      mk::ExprStmt(t, mk::CallMethod(t, mk::Id(t, w_name), "getMessage", {})),
+      mloop,
+  };
+  Statements fin_body = {
+      mk::Try(t,
+              {mk::ExprStmt(t, mk::CallMethod(t, mk::Id(t, "Atomics"), "store",
+                                              {mk::Id(t, ctrl_name),
+                                               mk::Num(t, 0), mk::Num(t, 1)}))},
+              ctx.builder.FreshName("err"), {}),
+      mk::ExprStmt(t, mk::CallMethod(t, mk::Id(t, w_name), "terminate", {})),
+  };
+  Push(out, mk::Try(t, std::move(run_body), ctx.builder.FreshName("err"), {},
+                    &fin_body));
   return true;
 }
 
@@ -7567,6 +7909,9 @@ std::unique_ptr<GeneratorSet> GeneratorSet::CreateDefault() {
     add(g.name, g.description, g.weight, g.requirements, g.fn);
   }
   add("WorkerSpawn", "spawn a WebWorker", 1.0, kRecursive, GenWorkerSpawn);
+  add("ConcurrentWorker",
+      "run a worker and the main thread concurrently on a SharedArrayBuffer", 0,
+      kRecursive, GenConcurrentWorker);
   add("ArrowStore", "store an object or smi to an arrow function", 1.0,
       kNoRequirement, GenArrowStore);
   add("DynamicFunctionTransition", "dynamic function with map transition", 1.0,

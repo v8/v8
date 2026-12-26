@@ -65,6 +65,10 @@ REDLINE_TUNABLE(kArgumentOptionKeyChance, "codegen.argument.option_key_chance",
 REDLINE_TUNABLE(kArgumentIterableMaxElements,
                 "codegen.argument.iterable_max_elements", 4, 0, 64,
                 "most elements of a new iterable argument");
+REDLINE_TUNABLE(kArgumentIterableTypedArrayChance,
+                "codegen.argument.iterable_typed_array_chance", 0, 0, 1,
+                "probability that an iterable parameter reuses a visible "
+                "typed array");
 REDLINE_TUNABLE(kArgumentTypedArrayMinLength,
                 "codegen.argument.typed_array_min_length", 4, 0, 1024,
                 "smallest length of a new typed array argument");
@@ -255,6 +259,14 @@ fast::Expression* CodeGen::ArgumentFor(const ArgSpec& spec, int depth) {
       return mk::Num(t, static_cast<double>(value));
     }
     case ArgKind::kIterable: {
+      if ((spec.type == JsType::kUnknown || spec.type == JsType::kNumber) &&
+          kArgumentIterableTypedArrayChance() > 0 &&
+          HasVariable(JsType::kTypedArray) &&
+          r.Chance(kArgumentIterableTypedArrayChance())) {
+        if (fast::Identifier* id = Variable(JsType::kTypedArray)) {
+          return id;
+        }
+      }
       if (spec.type != JsType::kArray && r.Chance(kArgumentReuseChance())) {
         if (fast::Identifier* id = Variable(JsType::kArray)) {
           return id;
