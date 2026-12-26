@@ -7002,6 +7002,88 @@ void CheckWasmBytesLiteral(Checker* checker) {
   }
 }
 
+// Verifies the optional element-index key path of `DefineProperty`.
+void CheckDefinePropertyElementKey(Checker* checker) {
+  constexpr const char* kTunable =
+      "generators.DefineProperty.element_key_chance";
+  TunableRegistry& registry = TunableRegistry::Instance();
+  registry.Reset();
+  const Tunable* tunable = registry.Find(kTunable);
+  std::string err;
+  auto preset_value = [&](const std::string& name, double* out) {
+    std::string arg = "--preset=" + name;
+    const char* argv[] = {"redline", "fuzz", arg.c_str()};
+    Flags flags = Flags::Parse(3, argv, 2);
+    FuzzConfig cfg;
+    bool loaded = FuzzConfig::Load(flags, &cfg, &err, /*for_run=*/false);
+    if (loaded && tunable != nullptr) {
+      *out = (*tunable)();
+    }
+    registry.Reset();
+    return loaded && tunable != nullptr;
+  };
+  double v_runtime = -1.0;
+  double v_default = -1.0;
+  const bool presets_ok = tunable != nullptr && tunable->min() == 0.0 &&
+                          tunable->max() == 1.0 && (*tunable)() == 0.0 &&
+                          preset_value("runtime", &v_runtime) &&
+                          preset_value("default", &v_default) &&
+                          v_runtime == 0.33 && v_default == 0.0;
+  checker->Check(
+      "DefineProperty: element_key_chance defaults to 0 in [0, 1] and runtime "
+      "sets 0.33",
+      presets_ok,
+      presets_ok ? ""
+                 : StringPrintf("runtime=%g default=%g %s", v_runtime,
+                                v_default, err.c_str()));
+
+  std::unique_ptr<GeneratorSet> generators = GeneratorSet::CreateDefault();
+  Generator* gen = generators->Find("DefineProperty");
+  const Environment& env = Environment::Default();
+  err.clear();
+  std::shared_ptr<Program> seed =
+      Program::Parse("const o0 = {a: 1};\n", {}, &err);
+  std::string set_err;
+  bool set_ok = registry.Set(kTunable, 1.0, &set_err);
+  bool keys_ok = gen != nullptr && seed != nullptr && set_ok;
+  int checked = 0;
+  std::string detail = set_ok ? err : set_err;
+  for (uint64_t s = 1; s <= 40 && keys_ok; ++s) {
+    Random rng(s);
+    std::unique_ptr<fast::Tree> tree = seed->CopyTree();
+    Builder b(tree.get(), &rng, &env);
+    Builder::Slot slot{&tree->root()->body, tree->root()->body.size(),
+                       tree->root()};
+    GenContext ctx = MakeGenContext(b, slot, *generators, env);
+    std::vector<fast::Statement*> out;
+    ctx.out = &out;
+    if (!gen->Generate(ctx, &out) || out.size() != 1) {
+      keys_ok = false;
+      detail = "DefineProperty did not emit one statement";
+      break;
+    }
+    auto* expr_stmt = out[0]->As<fast::ExpressionStatement>();
+    auto* call = expr_stmt != nullptr
+                     ? expr_stmt->expression->As<fast::CallExpression>()
+                     : nullptr;
+    auto* num = (call != nullptr && call->arguments.size() == 3)
+                    ? call->arguments[1]->As<fast::NumericLiteral>()
+                    : nullptr;
+    if (num == nullptr || !std::isfinite(num->value) ||
+        std::trunc(num->value) != num->value) {
+      keys_ok = false;
+      detail = fast::Print(out[0]);
+      break;
+    }
+    checked++;
+  }
+  registry.Reset();
+  checker->Check(
+      "DefineProperty: element_key_chance=1 emits integer keys without number "
+      "or unknown bindings",
+      keys_ok && checked == 40,
+      keys_ok ? StringPrintf("%d calls checked", checked) : detail);
+}
 }  // namespace
 
 void RunSelectionChecks(Checker* checker, const std::string& testdata_dir,
@@ -7075,6 +7157,7 @@ void RunSelectionChecks(Checker* checker, const std::string& testdata_dir,
   CheckTurboshaftConstants(checker);
   CheckValueMutators(checker);
   CheckBoundedCallArguments(checker);
+  CheckDefinePropertyElementKey(checker);
 }
 
 void RunNodeKindChecks(Checker* checker) {

@@ -3840,6 +3840,9 @@ REDLINE_TUNABLE(kDefinePropertyStringKeyChance,
                 "generators.DefineProperty.string_key_chance", 0.7, 0, 1,
                 "probability that the defined key is a property name string "
                 "rather than a computed key");
+REDLINE_TUNABLE(kDefinePropertyElementKeyChance,
+                "generators.DefineProperty.element_key_chance", 0, 0, 1,
+                "probability that the defined key is an element index");
 
 GEN(DefineProperty) {
   Random& r = ctx.rng();
@@ -3874,9 +3877,17 @@ GEN(DefineProperty) {
   if (r.Coin()) {
     descriptor.push_back(mk::Prop(t, "enumerable", cg.Boolean()));
   }
-  Expression* key = r.Chance(kDefinePropertyStringKeyChance())
-                        ? mk::Str(t, cg.PropertyName())
-                        : cg.Key();
+  Expression* key = nullptr;
+  // Guard on `> 0` so the default `0` consumes no RNG draw.
+  if (kDefinePropertyElementKeyChance() > 0.0 &&
+      r.Chance(kDefinePropertyElementKeyChance())) {
+    // Emit an index key, similar to Fuzzilli `ElementConfigurationGenerator`.
+    key = cg.ArgumentFor(arg::Index());
+  } else {
+    key = r.Chance(kDefinePropertyStringKeyChance())
+              ? mk::Str(t, cg.PropertyName())
+              : cg.Key();
+  }
   Statement* stmt = cg.Stmt(
       mk::CallMethod(t, mk::Id(t, "Object"), "defineProperty",
                      {object, key, mk::Object(t, std::move(descriptor))}));

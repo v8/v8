@@ -730,7 +730,7 @@ Each built-in preset sets `prelude.on_demand` to 1, `explore.timeout_factor` to 
 | `maglev` | `--maglev --no-turbofan --jit-fuzzing --optimize-on-next-call-optimizes-to-maglev`, and random Maglev flags | `JitCompound`, `ValueRoundTrip` and `EqualConstruction`, and JIT, deoptimization, OSR, elements-kind, shape, inlining, shared-callee and loop-value generators |
 | `turbolev` | `--turbolev --turbolev-future --jit-fuzzing`, and random Turbolev flags | the same mutators and generators as `maglev`, and `TurboshaftConstant` and `TurboshaftConstantDecl` |
 | `fuzzilli` | random flags from the `fuzzilli` profile (including tier flags) | JIT, deoptimization, OSR, elements-kind and shape generators |
-| `runtime` | `--no-turbofan --no-maglev --no-sparkplug`, and random flags from the `runtime` profile | property, prototype, proxy, freeze and shape generators. The JIT generators are off. |
+| `runtime` | `--no-turbofan --no-maglev --no-sparkplug`, and random flags from the `runtime` profile | property, `PropertyDelete`, enumeration, iteration, elements-kind, constructor, prototype, proxy, freeze, shape, and GC generators. Core JIT generators are off. |
 | `parser` | none | class, destructuring, arrow, template, label, `using`, `eval` and `with` generators, and `Splice` and `Combine` |
 | `builtins` | random flags from the `runtime` profile | discovered-API, builtin-call, method-call, string, typed-array, collection and worker generators |
 | `wasm` | random flags from the `fuzzilli-wasm` profile | `WasmModule`, `V8WasmModule`, JIT, OSR, and typed-array generators, plus `WasmInsert`, `WasmJsDrive`, `WasmModuleEdit`, and `WasmInvalid` |
