@@ -78,6 +78,7 @@ using detail::EmitVoidLegacyTry;
 using detail::EmitVoidLoop;
 using detail::EmitVoidMultiValueBlock;
 using detail::EmitVoidRefBranch;
+using detail::EmitVoidRefNarrowing;
 using detail::EmitVoidReturn;
 using detail::EmitVoidReturnCall;
 using detail::EmitVoidStringRef;
@@ -261,6 +262,9 @@ REDLINE_TUNABLE(kSynthVoidReturnWeight, "wasm.synth.void_return_weight", 1, 0,
 REDLINE_TUNABLE(kSynthVoidRefBranchWeight, "wasm.synth.void_ref_branch_weight",
                 2, 0, 100,
                 "weight of void reference branches in EmitVoidSequence");
+REDLINE_TUNABLE(kSynthVoidRefNarrowWeight, "wasm.synth.void_ref_narrow_weight",
+                0, 0, 100,
+                "weight of narrowing reference branches in EmitVoidSequence");
 REDLINE_TUNABLE(kSynthVoidCallRefWeight, "wasm.synth.void_call_ref_weight", 2,
                 0, 100, "weight of void call_ref in EmitVoidSequence");
 REDLINE_TUNABLE(kSynthVoidCallIndirectWeight,
@@ -1464,6 +1468,7 @@ bool EmitVoidSequence(SynthContext& ctx, int depth, std::vector<uint8_t>* out) {
     kMultiValue,
     kReturn,
     kRefBranch,
+    kRefNarrow,
     kTryTable,
     kGcSet,
     kGcArrayBulk,
@@ -1553,6 +1558,7 @@ bool EmitVoidSequence(SynthContext& ctx, int depth, std::vector<uint8_t>* out) {
     add(VoidKind::kBranch, kSynthVoidBranchWeight());
     add(VoidKind::kReturn, kSynthVoidReturnWeight());
     add(VoidKind::kRefBranch, kSynthVoidRefBranchWeight());
+    add(VoidKind::kRefNarrow, kSynthVoidRefNarrowWeight());
     if (kSynthVoidLoopWeight() > 0.0 && CanSynthBoundedLoop(ctx)) {
       add(VoidKind::kLoop, kSynthVoidLoopWeight());
     }
@@ -1679,6 +1685,9 @@ bool EmitVoidSequence(SynthContext& ctx, int depth, std::vector<uint8_t>* out) {
         break;
       case VoidKind::kRefBranch:
         ok = EmitVoidRefBranch(ctx, depth, out);
+        break;
+      case VoidKind::kRefNarrow:
+        ok = EmitVoidRefNarrowing(ctx, depth, out);
         break;
       case VoidKind::kTryTable:
         ok = EmitVoidTryTable(ctx, depth, out);

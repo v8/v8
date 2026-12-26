@@ -1111,6 +1111,238 @@ bool EmitVoidRefBranch(SynthContext& ctx, int depth,
   return true;
 }
 
+namespace {
+
+bool HasCustomDescriptorType(const ModuleAnalysis& analysis) {
+  for (const TypeDefInfo& td : analysis.types) {
+    if (td.has_descriptor || td.is_descriptor) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void EmitNarrowedRefConsumer(SynthContext& ctx, ValueType val_type,
+                             std::vector<uint8_t>* out) {
+  std::vector<uint32_t> dst_locals;
+  for (uint32_t i = 0; i < ctx.fn.NumLocals(); ++i) {
+    if (!ctx.fn.IsProtectedLocal(i) &&
+        ctx.analysis.IsSubtypeOf(val_type, ctx.fn.LocalType(i))) {
+      dst_locals.push_back(i);
+    }
+  }
+  enum class ConsumeKind : uint8_t {
+    kDrop,
+    kLocalSet,
+    kRefIsNull,
+    kRefTest,
+    kStructGet,
+    kGetDesc,
+  };
+  std::vector<ConsumeKind> kinds = {ConsumeKind::kDrop,
+                                    ConsumeKind::kRefIsNull};
+  if (!dst_locals.empty()) {
+    kinds.push_back(ConsumeKind::kLocalSet);
+  }
+  const std::vector<ValueType> test_targets =
+      ClassifiableSubtypesOf(ctx.analysis, val_type);
+  if (!test_targets.empty()) {
+    kinds.push_back(ConsumeKind::kRefTest);
+  }
+  std::vector<uint32_t> scalar_fields;
+  bool can_get_desc = false;
+  if (val_type.IsIndexedRef() &&
+      val_type.type_index < ctx.analysis.types.size()) {
+    const TypeDefInfo& td = ctx.analysis.types[val_type.type_index];
+    if (td.kind == TypeDefKind::kStruct && !td.is_shared) {
+      can_get_desc = td.has_descriptor;
+      for (uint32_t fi = 0; fi < td.fields.size(); ++fi) {
+        const ValueType ft = td.fields[fi].type;
+        if (ft == ValueType::I32() || ft == ValueType::I64() ||
+            ft == ValueType::F32() || ft == ValueType::F64()) {
+          scalar_fields.push_back(fi);
+        }
+      }
+    }
+  }
+  if (!scalar_fields.empty() && !val_type.nullable) {
+    kinds.push_back(ConsumeKind::kStructGet);
+  }
+  if (can_get_desc && !val_type.nullable) {
+    kinds.push_back(ConsumeKind::kGetDesc);
+  }
+  switch (ctx.rng.Pick(kinds)) {
+    case ConsumeKind::kDrop:
+      AppendOpcode(ctx, kOpDrop, out);
+      return;
+    case ConsumeKind::kLocalSet:
+      AppendOpcode(ctx, kOpLocalSet, out);
+      EncodeU32Leb(ctx.rng.Pick(dst_locals), out);
+      return;
+    case ConsumeKind::kRefIsNull:
+      AppendOpcode(ctx, kOpRefIsNull, out);
+      AppendOpcode(ctx, kOpDrop, out);
+      return;
+    case ConsumeKind::kRefTest: {
+      const ValueType tgt = ctx.rng.Pick(test_targets);
+      std::vector<uint8_t> ht;
+      if (EncodeHeapType(tgt, &ht)) {
+        AppendOpcode(ctx, tgt.nullable ? kOpRefTestNull : kOpRefTest, out);
+        AppendBytes(ht, out);
+        AppendOpcode(ctx, kOpDrop, out);
+        return;
+      }
+      AppendOpcode(ctx, kOpDrop, out);
+      return;
+    }
+    case ConsumeKind::kStructGet:
+      AppendOpcode(ctx, kOpStructGet, out);
+      EncodeU32Leb(val_type.type_index, out);
+      EncodeU32Leb(ctx.rng.Pick(scalar_fields), out);
+      AppendOpcode(ctx, kOpDrop, out);
+      return;
+    case ConsumeKind::kGetDesc:
+      AppendOpcode(ctx, kOpRefGetDesc, out);
+      EncodeU32Leb(val_type.type_index, out);
+      AppendOpcode(ctx, kOpDrop, out);
+      return;
+  }
+}
+
+bool EmitNarrowBlockFallback(SynthContext& ctx, ValueType taken_t, int depth,
+                             std::vector<uint8_t>* out) {
+  if (ctx.rng.Coin()) {
+    RollbackGuard ret_guard(ctx, out);
+    bool ok = true;
+    for (const ValueType& r : ctx.fn.results) {
+      if (!EmitValue(ctx, r, depth, out)) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) {
+      AppendOpcode(ctx, kOpReturn, out);
+      ret_guard.Commit();
+      return true;
+    }
+  }
+  return EmitValue(ctx, taken_t, depth, out);
+}
+
+}  // namespace
+
+// Emits a narrowing reference branch that reads an existing reference source
+// and consumes the narrowed result on the matching path.
+bool EmitVoidRefNarrowing(SynthContext& ctx, int depth,
+                          std::vector<uint8_t>* out) {
+  std::vector<RefSource> srcs;
+  for (uint32_t i = 0; i < ctx.fn.NumLocals(); ++i) {
+    const ValueType lt = ctx.fn.LocalType(i);
+    if (!lt.IsRef() || lt.shared || IsBottomRef(lt)) {
+      continue;
+    }
+    if (i >= ctx.fn.params.size() && !lt.IsDefaultable()) {
+      continue;
+    }
+    if (ctx.analysis.IsClassifiableRef(lt)) {
+      srcs.push_back(RefSource{false, i, lt});
+    }
+  }
+  if (srcs.empty()) {
+    return false;
+  }
+  const RefSource src = ctx.rng.Pick(srcs);
+  const int sub_depth = std::max(0, depth - 1);
+  enum class BranchKind : uint8_t {
+    kBrOnNull,
+    kBrOnNonNull,
+    kBrOnCast,
+    kBrOnCastFail,
+  };
+  std::vector<BranchKind> kinds = {BranchKind::kBrOnCast,
+                                   BranchKind::kBrOnCastFail};
+  if (src.type.nullable) {
+    kinds.push_back(BranchKind::kBrOnNull);
+    kinds.push_back(BranchKind::kBrOnNonNull);
+  }
+  const BranchKind kind = ctx.rng.Pick(kinds);
+  RollbackGuard guard(ctx, out);
+  if (kind == BranchKind::kBrOnNull) {
+    AppendOpcode(ctx, kOpBlock, out);
+    EmitVoidBlockType(out);
+    EmitRefSourceGet(ctx, src, out);
+    AppendOpcode(ctx, kOpBrOnNull, out);
+    EncodeU32Leb(0, out);
+    ValueType nn = src.type;
+    nn.nullable = false;
+    EmitNarrowedRefConsumer(ctx, nn, out);
+    AppendOpcode(ctx, kOpEnd, out);
+    guard.Commit();
+    return true;
+  }
+  if (kind == BranchKind::kBrOnNonNull) {
+    ValueType nn = src.type;
+    nn.nullable = false;
+    std::vector<uint8_t> bt;
+    if (!EncodeSingleResultBlockType(ctx.analysis, nn, &bt)) {
+      return false;
+    }
+    AppendOpcode(ctx, kOpBlock, out);
+    AppendBytes(bt, out);
+    EmitRefSourceGet(ctx, src, out);
+    AppendOpcode(ctx, kOpBrOnNonNull, out);
+    EncodeU32Leb(0, out);
+    if (!EmitNarrowBlockFallback(ctx, nn, sub_depth, out)) {
+      return false;
+    }
+    AppendOpcode(ctx, kOpEnd, out);
+    EmitNarrowedRefConsumer(ctx, nn, out);
+    guard.Commit();
+    return true;
+  }
+  std::vector<ValueType> targets =
+      ClassifiableSubtypesOf(ctx.analysis, src.type);
+  if (HasCustomDescriptorType(ctx.analysis) && src.type.IsIndexedRef() &&
+      !src.type.exact) {
+    targets.push_back(
+        ValueType::IndexedRef(src.type.type_index, false, /*is_exact=*/true));
+    if (src.type.nullable) {
+      targets.push_back(
+          ValueType::IndexedRef(src.type.type_index, true, /*is_exact=*/true));
+    }
+  }
+  if (targets.empty()) {
+    return false;
+  }
+  const ValueType dst = ctx.rng.Pick(targets);
+  ValueType diff = src.type;
+  diff.nullable = src.type.nullable && !dst.nullable;
+  const bool on_fail = (kind == BranchKind::kBrOnCastFail);
+  const ValueType taken_t = on_fail ? diff : dst;
+  const ValueType fall_t = on_fail ? dst : diff;
+  std::vector<uint8_t> bt;
+  std::vector<uint8_t> br_bytes;
+  const BrOnCastInstruction br{on_fail ? kOpBrOnCastFail : kOpBrOnCast, 0,
+                               src.type, dst};
+  if (!EncodeSingleResultBlockType(ctx.analysis, taken_t, &bt) ||
+      !EncodeBrOnCastInstruction(br, &br_bytes)) {
+    return false;
+  }
+  AppendOpcode(ctx, kOpBlock, out);
+  AppendBytes(bt, out);
+  EmitRefSourceGet(ctx, src, out);
+  RecordOpcode(ctx, br.opcode);
+  AppendBytes(br_bytes, out);
+  EmitNarrowedRefConsumer(ctx, fall_t, out);
+  if (!EmitNarrowBlockFallback(ctx, taken_t, sub_depth, out)) {
+    return false;
+  }
+  AppendOpcode(ctx, kOpEnd, out);
+  EmitNarrowedRefConsumer(ctx, taken_t, out);
+  guard.Commit();
+  return true;
+}
+
 bool HasSafeCallRef(const SynthContext& ctx, ValueType result_type) {
   std::optional<ValueType> req;
   if (result_type.kind != ValueTypeKind::kVoid) {

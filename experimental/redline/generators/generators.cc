@@ -21,6 +21,7 @@
 #include "experimental/redline/generators/typing_generators.h"
 #include "experimental/redline/generators/v8_wasm_generator.h"
 #include "experimental/redline/generators/values_generators.h"
+#include "experimental/redline/generators/wasm_gc_type_flow.h"
 #include "experimental/redline/generators/wasm_module.h"
 #include "experimental/redline/wasm/v8_random_module.h"
 
@@ -7455,6 +7456,9 @@ std::unique_ptr<GeneratorSet> GeneratorSet::CreateDefault() {
       kNoRequirement, GenWasmModule);
   add("V8WasmModule", "WebAssembly module from V8's random module generator", 0,
       kNeedsV8WasmRandomFuzzer, GenV8WasmModule);
+  add("WasmGcTypeFlow",
+      "WebAssembly GC module with subtype hierarchies and narrowing branches",
+      0, kNoRequirement, GenWasmGcTypeFlow);
   add("Iteration", "Array.from / [...x] / Object.keys", 1, kNoRequirement,
       GenIteration);
   add("DiscoveredApi", "new X()/X.m()/ns.f() for builtins the target reported",

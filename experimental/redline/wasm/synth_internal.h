@@ -361,6 +361,8 @@ bool EmitVoidReturn(SynthContext& ctx, int depth, std::vector<uint8_t>* out);
 bool EmitInnerRefBranch(SynthContext& ctx, ValueType type, int depth,
                         std::vector<uint8_t>* out);
 bool EmitVoidRefBranch(SynthContext& ctx, int depth, std::vector<uint8_t>* out);
+bool EmitVoidRefNarrowing(SynthContext& ctx, int depth,
+                          std::vector<uint8_t>* out);
 bool HasSafeCallRef(const SynthContext& ctx, ValueType result_type);
 bool EmitInnerCallRef(SynthContext& ctx, ValueType type, int depth,
                       std::vector<uint8_t>* out);

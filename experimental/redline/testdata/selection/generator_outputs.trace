@@ -238,6 +238,11 @@ WasmModule	1	50f3c6634a6c32a2	const bytes0 = new Uint8Array([0, 97, 115, 109, 1,
 WasmModule	2	7b7f06c165ca46d4	const bytes0 = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 89, 8,
 WasmModule	3	e59a2dedd98bb7fd	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 WasmModule	4	52b208ce793d2cc0	let n = 42; let s = "text"; let a = [1, 2, 3]; const bytes0 = new Uint
+WasmGcTypeFlow	0	e343cb76622f1a25	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+WasmGcTypeFlow	1	db62d4178e3f95b2	let n = 42; let s = "text"; let a = [1, 2, 3]; const wbytes0 = new Uin
+WasmGcTypeFlow	2	f5feca3a73d75469	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+WasmGcTypeFlow	3	bcd82f351bca4925	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+WasmGcTypeFlow	4	696bfe34166e7f8d	const wbytes0 = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 76, 7,
 Iteration	0	0f3ea094c59baa52	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 Iteration	1	9e1dd231acc56644	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 Iteration	2	c41a99bccef415ca	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"

@@ -4,6 +4,7 @@
 
 #include "experimental/redline/commands/selftest_wasm_gc.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -16,13 +17,16 @@
 #include "experimental/redline/base/log.h"
 #include "experimental/redline/base/v8_runtime.h"
 #include "experimental/redline/commands/selftest_wasm_helpers.h"
+#include "experimental/redline/core/builder.h"
 #include "experimental/redline/core/environment.h"
 #include "experimental/redline/core/program.h"
 #include "experimental/redline/core/random.h"
 #include "experimental/redline/core/tunable.h"
 #include "experimental/redline/engine/config.h"
 #include "experimental/redline/fast/ast.h"
+#include "experimental/redline/fast/printer.h"
 #include "experimental/redline/generators/generator.h"
+#include "experimental/redline/generators/wasm_gc_type_flow.h"
 #include "experimental/redline/generators/wasm_module.h"
 #include "experimental/redline/mutators/mutator.h"
 #include "experimental/redline/wasm/body_edit.h"
@@ -748,6 +752,472 @@ void CheckLoopControlProtectionAndSingleResultRef(Checker* checker) {
   }
 }
 
+void CheckWasmGcTypeFlow(Checker* checker) {
+  std::unique_ptr<GeneratorSet> generators = GeneratorSet::CreateDefault();
+  Generator* gen =
+      generators != nullptr ? generators->Find("WasmGcTypeFlow") : nullptr;
+  const bool weight_zero = gen != nullptr && generators->WeightOf(gen) == 0.0;
+  checker->Check("wasm gc: WasmGcTypeFlow registers at default weight 0",
+                 weight_zero);
+  if (gen == nullptr) {
+    return;
+  }
+
+  Random det_a(12345);
+  Random det_b(12345);
+  const std::vector<uint8_t> mod_a = BuildRandomWasmGcTypeFlowModule(det_a);
+  const std::vector<uint8_t> mod_b = BuildRandomWasmGcTypeFlowModule(det_b);
+  checker->Check("wasm gc: WasmGcTypeFlow is deterministic for one seed",
+                 !mod_a.empty() && mod_a == mod_b);
+
+  bool all_valid = true;
+  bool saw_desc = false;
+  bool saw_loop = false;
+  std::unordered_set<uint32_t> seen_ops;
+  std::string err;
+  for (int i = 0; i < 200; ++i) {
+    Random rng(40000 + static_cast<uint64_t>(i));
+    const std::vector<uint8_t> bytes = BuildRandomWasmGcTypeFlowModule(rng);
+    std::shared_ptr<const wasm::ModuleAnalysis> analysis =
+        wasm::AnalyzeModule(bytes, &err);
+    if (analysis == nullptr) {
+      all_valid = false;
+      err = StringPrintf("seed %d: %s", i, err.c_str());
+      break;
+    }
+    for (const wasm::TypeDefInfo& td : analysis->types) {
+      if (td.has_descriptor) {
+        saw_desc = true;
+      }
+    }
+    for (const wasm::FunctionAnalysis& fn : analysis->functions) {
+      for (const wasm::InstructionRecord& ins : fn.instructions) {
+        if (ins.opcode == wasm::kOpLoop) {
+          saw_loop = true;
+        }
+        seen_ops.insert(ins.opcode);
+      }
+    }
+  }
+  const std::vector<uint32_t> branch_ops = {
+      wasm::kOpBrOnNull,
+      wasm::kOpBrOnNonNull,
+      wasm::kOpBrOnCast,
+      wasm::kOpBrOnCastFail,
+  };
+  const std::string missing = FormatMissingOpcodes(branch_ops, seen_ops);
+  checker->Check(
+      "wasm gc: WasmGcTypeFlow emits valid modules with descriptors, loops, "
+      "and narrowing branches",
+      all_valid && saw_desc && saw_loop && missing.empty(),
+      !err.empty() ? err : missing);
+
+  bool desc_ok = true;
+  std::string desc_err;
+  {
+    ScopedTunableRestore restore;
+    desc_ok = restore.Set("generators.WasmGcTypeFlow.descriptor_chance", 1.0,
+                          &desc_err);
+    for (int i = 0; desc_ok && i < 40; ++i) {
+      Random rng(50000 + static_cast<uint64_t>(i));
+      const std::vector<uint8_t> bytes = BuildRandomWasmGcTypeFlowModule(rng);
+      std::shared_ptr<const wasm::ModuleAnalysis> analysis =
+          wasm::AnalyzeModule(bytes, &desc_err);
+      bool has_desc = false;
+      if (analysis != nullptr) {
+        for (const wasm::TypeDefInfo& td : analysis->types) {
+          if (td.has_descriptor) {
+            has_desc = true;
+            break;
+          }
+        }
+      }
+      if (analysis == nullptr || !has_desc) {
+        desc_ok = false;
+        if (desc_err.empty()) {
+          desc_err = StringPrintf("seed %d has no descriptor type", i);
+        }
+      }
+    }
+  }
+  checker->Check(
+      "wasm gc: WasmGcTypeFlow validates with descriptor_chance at 1.0",
+      desc_ok, desc_err);
+
+  const Environment& env = Environment::Default();
+  std::shared_ptr<Program> base = ParseSelftestProgram("let x = 0;\n");
+  SyntaxChecker syntax;
+  bool js_ok = base != nullptr;
+  bool saw_tier_up = false;
+  bool saw_wrapper = false;
+  std::string js_err;
+  for (int mode = 0; js_ok && mode < 2; ++mode) {
+    const bool allow_natives = (mode == 1);
+    for (int i = 0; js_ok && i < 40; ++i) {
+      std::unique_ptr<fast::Tree> tree = base->CopyTree();
+      Random grng(60000 + static_cast<uint64_t>(mode) * 1000 +
+                  static_cast<uint64_t>(i));
+      Builder b(tree.get(), &grng);
+      Builder::Slot slot{&tree->root()->body, tree->root()->body.size(),
+                         tree->root()};
+      GenContext ctx = MakeGenContext(b, slot, *generators, env);
+      ctx.natives = allow_natives;
+      std::vector<fast::Statement*> out;
+      ctx.out = &out;
+      if (!gen->Generate(ctx, &out) || out.empty()) {
+        js_ok = false;
+        js_err = "generator emitted no statements";
+        break;
+      }
+      b.InsertAll(slot, out);
+      if (CountWasmLiterals(tree.get()) != 1) {
+        js_ok = false;
+        js_err = "expected 1 WasmBytesLiteral node";
+        break;
+      }
+      const fast::WasmBytesLiteral* lit = FindFirstWasmLiteral(tree.get());
+      if (lit == nullptr ||
+          wasm::AnalyzeModule(lit->bytes, &js_err) == nullptr) {
+        js_ok = false;
+        break;
+      }
+      const std::string src = fast::Print(tree->root());
+      if (!syntax.Accepts(src, &js_err)) {
+        js_ok = false;
+        break;
+      }
+      if (!allow_natives && src.find("%") != std::string::npos) {
+        js_ok = false;
+        js_err = "emitted native syntax with natives disabled";
+        break;
+      }
+      if (allow_natives) {
+        if (src.find("%WasmTierUpFunction(") != std::string::npos) {
+          saw_tier_up = true;
+        }
+        if (src.find("%OptimizeFunctionOnNextCall(") != std::string::npos) {
+          saw_wrapper = true;
+        }
+      }
+    }
+  }
+  checker->Check(
+      "wasm gc: GenWasmGcTypeFlow wraps valid bytes and honors ctx.natives",
+      js_ok && saw_tier_up && saw_wrapper, js_err);
+}
+
+void CheckVoidRefNarrowing(Checker* checker) {
+  const Tunable* weight =
+      TunableRegistry::Instance().Find("wasm.synth.void_ref_narrow_weight");
+  checker->Check("wasm gc: wasm.synth.void_ref_narrow_weight defaults to 0",
+                 weight != nullptr && weight->default_value() == 0.0);
+
+  const std::vector<double>& numbers = Environment::Default().numbers();
+  bool all_ok = true;
+  bool det_checked = false;
+  bool saw_exact = false;
+  int emitted_plain = 0;
+  int emitted_desc = 0;
+  std::unordered_set<uint32_t> seen_ops;
+  std::string err;
+  for (int use_desc = 0; all_ok && use_desc < 2; ++use_desc) {
+    ScopedTunableRestore restore;
+    all_ok = restore.Set("generators.WasmGcTypeFlow.descriptor_chance",
+                         static_cast<double>(use_desc), &err);
+    for (int s = 0; all_ok && s < 25; ++s) {
+      Random mod_rng(70000 + static_cast<uint64_t>(use_desc) * 1000 +
+                     static_cast<uint64_t>(s));
+      const std::vector<uint8_t> bytes =
+          BuildRandomWasmGcTypeFlowModule(mod_rng);
+      std::shared_ptr<const wasm::ModuleAnalysis> analysis =
+          wasm::AnalyzeModule(bytes, &err);
+      if (analysis == nullptr) {
+        all_ok = false;
+        break;
+      }
+      for (const wasm::FunctionAnalysis& fn : analysis->functions) {
+        if (fn.instructions.empty() || fn.params.empty()) {
+          continue;
+        }
+        for (int k = 0; k < 8; ++k) {
+          const uint64_t seed =
+              80000 + static_cast<uint64_t>(use_desc) * 10000 +
+              static_cast<uint64_t>(s) * 97 + static_cast<uint64_t>(k);
+          Random srng(seed);
+          std::vector<uint8_t> seq;
+          std::vector<uint32_t> ops;
+          wasm::SynthContext sctx{*analysis, fn, srng, numbers, &ops};
+          if (!wasm::detail::EmitVoidRefNarrowing(sctx, 2, &seq)) {
+            continue;
+          }
+          if (seq.empty()) {
+            all_ok = false;
+            err = "EmitVoidRefNarrowing returned true with empty sequence";
+            break;
+          }
+          if (!det_checked) {
+            Random srng2(seed);
+            std::vector<uint8_t> seq2;
+            std::vector<uint32_t> ops2;
+            wasm::SynthContext sctx2{*analysis, fn, srng2, numbers, &ops2};
+            if (!wasm::detail::EmitVoidRefNarrowing(sctx2, 2, &seq2) ||
+                seq2 != seq || ops2 != ops) {
+              all_ok = false;
+              err = "EmitVoidRefNarrowing is not deterministic for one seed";
+              break;
+            }
+            det_checked = true;
+          }
+          if (use_desc == 1 &&
+              std::ranges::find(seq, static_cast<uint8_t>(0x62)) != seq.end()) {
+            saw_exact = true;
+          }
+          std::shared_ptr<const wasm::ModuleAnalysis> target = analysis;
+          const auto res = wasm::CheckAndApplyBodyEdit(
+              bytes, &target, fn.index, fn.instructions[0].offset, 0, seq);
+          if (!res.applied()) {
+            all_ok = false;
+            err = StringPrintf("desc=%d seed=%d fn=%u k=%d: %s", use_desc, s,
+                               fn.index, k, res.error.c_str());
+            break;
+          }
+          if (use_desc == 0) {
+            ++emitted_plain;
+          } else {
+            ++emitted_desc;
+          }
+          seen_ops.insert(ops.begin(), ops.end());
+        }
+        if (!all_ok) {
+          break;
+        }
+      }
+    }
+  }
+  const std::vector<uint32_t> branch_ops = {
+      wasm::kOpBrOnNull,
+      wasm::kOpBrOnNonNull,
+      wasm::kOpBrOnCast,
+      wasm::kOpBrOnCastFail,
+  };
+  const std::vector<uint32_t> consumer_ops = {
+      wasm::kOpLocalSet,
+      wasm::kOpStructGet,
+      wasm::kOpRefGetDesc,
+  };
+  const std::string missing = FormatMissingOpcodes(branch_ops, seen_ops);
+  const std::string missing_cons = FormatMissingOpcodes(consumer_ops, seen_ops);
+  checker->Check(
+      "wasm gc: EmitVoidRefNarrowing emits valid deterministic narrowing edits",
+      all_ok && det_checked && saw_exact && emitted_plain > 0 &&
+          emitted_desc > 0 && missing.empty() && missing_cons.empty(),
+      !err.empty() ? err : (missing + " " + missing_cons));
+
+  // Verify `EmitVoidSequence` dispatch via `wasm.synth.void_ref_narrow_weight`.
+  bool dispatch_ok = true;
+  int baseline_hits = 0;
+  int dispatch_hits = 0;
+  std::string dispatch_err;
+  {
+    ScopedTunableRestore restore;
+    dispatch_ok =
+        restore.Set("wasm.synth.inner_ref_branch_weight", 0.0, &dispatch_err) &&
+        restore.Set("wasm.synth.void_ref_branch_weight", 0.0, &dispatch_err);
+    Random mod_rng(91001);
+    const std::vector<uint8_t> bytes = BuildRandomWasmGcTypeFlowModule(mod_rng);
+    std::shared_ptr<const wasm::ModuleAnalysis> analysis =
+        wasm::AnalyzeModule(bytes, &dispatch_err);
+    if (analysis == nullptr) {
+      dispatch_ok = false;
+    }
+    for (int phase = 0; dispatch_ok && phase < 2; ++phase) {
+      const double w = (phase == 0) ? 0.0 : 100.0;
+      if (!restore.Set("wasm.synth.void_ref_narrow_weight", w, &dispatch_err)) {
+        dispatch_ok = false;
+        break;
+      }
+      for (int k = 0; dispatch_ok && k < 120; ++k) {
+        for (const wasm::FunctionAnalysis& fn : analysis->functions) {
+          if (fn.instructions.empty() || fn.params.empty()) {
+            continue;
+          }
+          Random srng(92000 + static_cast<uint64_t>(k) * 31 + fn.index);
+          std::vector<uint8_t> seq;
+          std::vector<uint32_t> ops;
+          wasm::SynthContext sctx{*analysis, fn, srng, numbers, &ops};
+          if (!wasm::EmitVoidSequence(sctx, 2, &seq)) {
+            continue;
+          }
+          bool is_branch = false;
+          for (uint32_t op : ops) {
+            if (std::ranges::find(branch_ops, op) != branch_ops.end()) {
+              is_branch = true;
+              break;
+            }
+          }
+          if (!is_branch) {
+            continue;
+          }
+          if (phase == 0) {
+            ++baseline_hits;
+            continue;
+          }
+          std::shared_ptr<const wasm::ModuleAnalysis> target = analysis;
+          const auto res = wasm::CheckAndApplyBodyEdit(
+              bytes, &target, fn.index, fn.instructions[0].offset, 0, seq);
+          if (!res.applied()) {
+            dispatch_ok = false;
+            dispatch_err = res.error;
+            break;
+          }
+          ++dispatch_hits;
+        }
+      }
+    }
+  }
+  checker->Check("wasm gc: EmitVoidSequence dispatches EmitVoidRefNarrowing",
+                 dispatch_ok && baseline_hits == 0 && dispatch_hits > 0 &&
+                     weight != nullptr && (*weight)() == 0.0,
+                 dispatch_err);
+
+  // Verify packed fields, protected locals, and `funcref`/`externref` safety.
+  bool edge_ok = true;
+  std::string edge_err;
+  {
+    // Type 0: `(struct (field i8) (field i16))`.
+    // Type 1: `(func (param (ref 0) (ref null 0) funcref externref) -> i32)`.
+    std::vector<uint8_t> mod = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00};
+    AppendWasmSection(&mod, 1,
+                      {0x02, 0x5f, 0x02, 0x78, 0x00, 0x77, 0x00, 0x60, 0x04,
+                       0x64, 0x00, 0x63, 0x00, 0x70, 0x6f, 0x01, 0x7f});
+    AppendWasmSection(&mod, 3, {0x01, 0x01});
+    std::vector<uint8_t> code = {0x01};
+    AppendWasmCodeBody(&code, {0x00, 0x41, 0x00, 0x0b});
+    AppendWasmSection(&mod, 10, code);
+    std::shared_ptr<const wasm::ModuleAnalysis> analysis =
+        wasm::AnalyzeModule(mod, &edge_err);
+    int applied = 0;
+    if (analysis == nullptr || analysis->functions.size() != 1) {
+      edge_ok = false;
+    } else {
+      const wasm::FunctionAnalysis& fn = analysis->functions[0];
+      wasm::FunctionAnalysis fn_prot = fn;
+      fn_prot.protected_locals.assign(fn.NumLocals(), 1);
+      for (int k = 0; edge_ok && k < 120; ++k) {
+        Random srng(93000 + static_cast<uint64_t>(k));
+        std::vector<uint8_t> seq;
+        std::vector<uint32_t> ops;
+        wasm::SynthContext sctx{*analysis, fn, srng, numbers, &ops};
+        if (wasm::detail::EmitVoidRefNarrowing(sctx, 2, &seq)) {
+          if (std::ranges::find(ops, wasm::kOpStructGet) != ops.end()) {
+            edge_ok = false;
+            edge_err = "emitted struct.get on packed-only struct";
+            break;
+          }
+          std::shared_ptr<const wasm::ModuleAnalysis> target = analysis;
+          const auto res = wasm::CheckAndApplyBodyEdit(
+              mod, &target, fn.index, fn.instructions[0].offset, 0, seq);
+          if (!res.applied()) {
+            edge_ok = false;
+            edge_err = res.error;
+            break;
+          }
+          ++applied;
+        }
+        Random prng(94000 + static_cast<uint64_t>(k));
+        std::vector<uint8_t> pseq;
+        std::vector<uint32_t> pops;
+        wasm::SynthContext pctx{*analysis, fn_prot, prng, numbers, &pops};
+        if (wasm::detail::EmitVoidRefNarrowing(pctx, 2, &pseq) &&
+            std::ranges::find(pops, wasm::kOpLocalSet) != pops.end()) {
+          edge_ok = false;
+          edge_err = "emitted local.set targeting a protected local";
+          break;
+        }
+      }
+    }
+    edge_ok = edge_ok && applied > 0;
+  }
+
+  // Verify skipped-only refs keep pre-existing buffers unchanged.
+  if (edge_ok) {
+    // Type 0: `(struct (field i32))`.
+    // Type 1: `(func (param i32 nullref nofuncref noexternref) -> i32)`.
+    // Local 4: uninitialized `(ref 0)`.
+    std::vector<uint8_t> skip_mod = {0x00, 0x61, 0x73, 0x6d,
+                                     0x01, 0x00, 0x00, 0x00};
+    AppendWasmSection(&skip_mod, 1,
+                      {0x02, 0x5f, 0x01, 0x7f, 0x00, 0x60, 0x04, 0x7f, 0x71,
+                       0x73, 0x72, 0x01, 0x7f});
+    AppendWasmSection(&skip_mod, 3, {0x01, 0x01});
+    std::vector<uint8_t> code = {0x01};
+    AppendWasmCodeBody(&code, {0x01, 0x01, 0x64, 0x00, 0x41, 0x00, 0x0b});
+    AppendWasmSection(&skip_mod, 10, code);
+    std::shared_ptr<const wasm::ModuleAnalysis> analysis =
+        wasm::AnalyzeModule(skip_mod, &edge_err);
+    if (analysis == nullptr || analysis->functions.size() != 1) {
+      edge_ok = false;
+    } else {
+      Random srng(95000);
+      std::vector<uint8_t> seq = {0xaa};
+      std::vector<uint32_t> ops = {wasm::kOpNop};
+      wasm::SynthContext sctx{*analysis, analysis->functions[0], srng, numbers,
+                              &ops};
+      if (wasm::detail::EmitVoidRefNarrowing(sctx, 2, &seq) ||
+          seq != std::vector<uint8_t>{0xaa} ||
+          ops != std::vector<uint32_t>{wasm::kOpNop}) {
+        edge_ok = false;
+        edge_err = "EmitVoidRefNarrowing modified buffers on skipped-only refs";
+      }
+    }
+  }
+  // Verify `RollbackGuard` restores buffers when fallback emission fails.
+  if (edge_ok) {
+    // Type 0: `(struct (field (ref 0)))`.
+    // Type 1: `(func (param (ref null 0)) -> (ref 0))`.
+    std::vector<uint8_t> rb_mod = {0x00, 0x61, 0x73, 0x6d,
+                                   0x01, 0x00, 0x00, 0x00};
+    AppendWasmSection(&rb_mod, 1,
+                      {0x02, 0x5f, 0x01, 0x64, 0x00, 0x00, 0x60, 0x01, 0x63,
+                       0x00, 0x01, 0x64, 0x00});
+    AppendWasmSection(&rb_mod, 3, {0x01, 0x01});
+    std::vector<uint8_t> code = {0x01};
+    AppendWasmCodeBody(&code, {0x00, 0x00, 0x0b});
+    AppendWasmSection(&rb_mod, 10, code);
+    std::shared_ptr<const wasm::ModuleAnalysis> analysis =
+        wasm::AnalyzeModule(rb_mod, &edge_err);
+    bool saw_rollback = false;
+    if (analysis == nullptr || analysis->functions.size() != 1) {
+      edge_ok = false;
+    } else {
+      for (int k = 0; edge_ok && k < 60 && !saw_rollback; ++k) {
+        Random srng(96000 + static_cast<uint64_t>(k));
+        std::vector<uint8_t> seq = {0xaa};
+        std::vector<uint32_t> ops = {wasm::kOpNop};
+        wasm::SynthContext sctx{*analysis, analysis->functions[0], srng,
+                                numbers, &ops};
+        if (!wasm::detail::EmitVoidRefNarrowing(sctx, 2, &seq)) {
+          if (seq != std::vector<uint8_t>{0xaa} ||
+              ops != std::vector<uint32_t>{wasm::kOpNop}) {
+            edge_ok = false;
+            edge_err = "EmitVoidRefNarrowing leaked bytes on rollback";
+            break;
+          }
+          saw_rollback = true;
+        }
+      }
+      if (edge_ok && !saw_rollback) {
+        edge_ok = false;
+        edge_err = "EmitVoidRefNarrowing never hit a fallback rollback";
+      }
+    }
+  }
+  checker->Check(
+      "wasm gc: EmitVoidRefNarrowing skips unsafe locals and rolls back on "
+      "failed fallback",
+      edge_ok, edge_err);
+}
+
 }  // namespace
 
 void RunWasmGcChecks(Checker* checker) {
@@ -760,6 +1230,8 @@ void RunWasmGcChecks(Checker* checker) {
   CheckDirectGcSynth(checker);
   CheckGcMutateSeeds(checker);
   CheckLoopControlProtectionAndSingleResultRef(checker);
+  CheckWasmGcTypeFlow(checker);
+  CheckVoidRefNarrowing(checker);
 }
 
 }  // namespace redline

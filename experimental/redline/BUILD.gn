@@ -207,6 +207,8 @@ v8_executable("redline") {
     "generators/v8_wasm_generator.h",
     "generators/values_generators.cc",
     "generators/values_generators.h",
+    "generators/wasm_gc_type_flow.cc",
+    "generators/wasm_gc_type_flow.h",
     "generators/wasm_module.cc",
     "generators/wasm_module.h",
     "main.cc",

@@ -23,6 +23,7 @@
           "OsrLoop": 2,
           "TypedArrayOps": 3,
           "V8WasmModule": 6,
+          "WasmGcTypeFlow": 3,
           "WasmModule": 6
         }
       }
@@ -79,12 +80,14 @@
     "wasm.synth.inner_loop_weight": 4,
     "wasm.synth.inner_wide_weight": 5,
     "wasm.synth.leaf_local_weight": 10,
+    "wasm.synth.max_loop_iters": 12,
     "wasm.synth.transform_tee_weight": 5,
     "wasm.synth.transform_wide_weight": 4,
     "wasm.synth.void_builtin_call_weight": 2,
     "wasm.synth.void_legacy_try_weight": 4,
     "wasm.synth.void_local_set_weight": 8,
     "wasm.synth.void_loop_weight": 4,
+    "wasm.synth.void_ref_narrow_weight": 3,
     "wasm.synth.void_wide_weight": 4,
     "wasm.synth.wrap_loop_weight": 5
   }
