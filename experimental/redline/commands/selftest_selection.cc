@@ -7660,6 +7660,240 @@ void CheckSandboxComponents(Checker* checker) {
       args_ok, args_err);
 }
 
+// Checks coercion hooks in `RegExpPaths` and string `Imitation`.
+void CheckRegExpPathsCoercion(Checker* checker) {
+  TunableRegistry& reg = TunableRegistry::Instance();
+  reg.Reset();
+  const Environment& env = Environment::Default();
+  std::string v8_err;
+  if (!InitializeV8(FuzzConfig().v8_flags, &v8_err)) {
+    checker->Check("RegExpPaths: initialize V8 syntax checker", false, v8_err);
+    return;
+  }
+  SyntaxChecker syntax;
+  std::unique_ptr<GeneratorSet> generators = GeneratorSet::CreateDefault();
+  Generator* re_gen = generators->Find("RegExpPaths");
+  Generator* im_gen = generators->Find("Imitation");
+
+  auto generate_at_end = [&](Generator* gen, const char* source, uint64_t seed,
+                             std::unique_ptr<fast::Tree>* out_tree,
+                             std::string* err) -> bool {
+    if (gen == nullptr) {
+      *err = "missing generator";
+      return false;
+    }
+    ProgramPtr prog = Program::Parse(source, Lineage{}, err);
+    if (prog == nullptr) return false;
+    std::unique_ptr<fast::Tree> tree = prog->CopyTree();
+    Random rng(seed);
+    Builder builder(tree.get(), &rng, &env);
+    fast::Program* root = tree->root();
+    Builder::Slot slot{&root->body, root->body.size(), root};
+    GenContext ctx = MakeGenContext(builder, slot, *generators, env);
+    std::vector<fast::Statement*> stmts;
+    ctx.out = &stmts;
+    if (!gen->Generate(ctx, &stmts) || stmts.empty()) {
+      *err = "generator produced no statements";
+      return false;
+    }
+    builder.InsertAll(slot, stmts);
+    const std::string js = fast::Print(root);
+    if (!syntax.Accepts(js, err)) return false;
+    *out_tree = std::move(tree);
+    return true;
+  };
+
+  auto hook_name = [](fast::Expression* expr,
+                      bool* updates_re_last_index) -> std::string_view {
+    auto* obj = expr->As<fast::ObjectExpression>();
+    if (obj == nullptr || obj->properties.size() != 1) return {};
+    auto* prop = obj->properties[0]->As<fast::Property>();
+    if (prop == nullptr || !prop->method) return {};
+    if (updates_re_last_index != nullptr && prop->value != nullptr) {
+      fast::Walk(prop->value, [&](fast::Node* n) -> bool {
+        auto* assign = n->As<fast::AssignmentExpression>();
+        if (assign == nullptr) return true;
+        auto* mem = assign->left->As<fast::MemberExpression>();
+        if (mem == nullptr || mem->computed) return true;
+        auto* base = mem->object->As<fast::Identifier>();
+        auto* key = mem->property->As<fast::Identifier>();
+        if (base != nullptr && base->name == "re0" && key != nullptr &&
+            key->name == "lastIndex") {
+          *updates_re_last_index = true;
+          return false;
+        }
+        return true;
+      });
+    }
+    if (!prop->computed) {
+      auto* id = prop->key->As<fast::Identifier>();
+      return id != nullptr ? id->name : std::string_view{};
+    }
+    auto* mem = prop->key->As<fast::MemberExpression>();
+    if (mem == nullptr || mem->computed) return {};
+    auto* base = mem->object->As<fast::Identifier>();
+    auto* key = mem->property->As<fast::Identifier>();
+    if (base != nullptr && base->name == "Symbol" && key != nullptr &&
+        key->name == "toPrimitive") {
+      return "Symbol.toPrimitive";
+    }
+    return {};
+  };
+
+  // Extracts the regexp method call on `re0` from `RegExpPaths` `f0`.
+  auto find_re_call =
+      [](fast::Program* root,
+         std::string_view* method_out) -> fast::CallExpression* {
+    if (root->body.empty()) return nullptr;
+    auto* fn = root->body[0]->As<fast::FunctionDeclaration>();
+    if (fn == nullptr || fn->body == nullptr || fn->body->body.size() < 5) {
+      return nullptr;
+    }
+    auto* try_stmt = fn->body->body[4]->As<fast::TryStatement>();
+    if (try_stmt == nullptr || try_stmt->block == nullptr ||
+        try_stmt->block->body.empty()) {
+      return nullptr;
+    }
+    auto* es = try_stmt->block->body[0]->As<fast::ExpressionStatement>();
+    auto* assign = es != nullptr
+                       ? es->expression->As<fast::AssignmentExpression>()
+                       : nullptr;
+    if (assign == nullptr) return nullptr;
+    fast::Expression* rhs = assign->right;
+    if (auto* arr = rhs->As<fast::ArrayExpression>();
+        arr != nullptr && arr->elements.size() == 1) {
+      if (auto* sp = arr->elements[0]->As<fast::SpreadElement>()) {
+        rhs = sp->argument;
+      }
+    }
+    auto* call = rhs->As<fast::CallExpression>();
+    auto* callee =
+        call != nullptr ? call->callee->As<fast::MemberExpression>() : nullptr;
+    auto* recv =
+        callee != nullptr ? callee->object->As<fast::Identifier>() : nullptr;
+    if (recv == nullptr || recv->name != "re0") return nullptr;
+    if (!callee->computed) {
+      auto* id = callee->property->As<fast::Identifier>();
+      if (id == nullptr) return nullptr;
+      *method_out = id->name;
+      return call;
+    }
+    auto* sym = callee->property->As<fast::MemberExpression>();
+    auto* base = sym != nullptr ? sym->object->As<fast::Identifier>() : nullptr;
+    auto* key =
+        sym != nullptr ? sym->property->As<fast::Identifier>() : nullptr;
+    if (base == nullptr || base->name != "Symbol" || key == nullptr) {
+      return nullptr;
+    }
+    *method_out = key->name;
+    return call;
+  };
+
+  std::string err;
+  bool ok = reg.Set("generators.RegExpPaths.coercion_chance", 1.0, &err) &&
+            reg.Set("generators.RegExpPaths.hook_update_last_index_chance", 1.0,
+                    &err) &&
+            reg.Set("generators.RegExpPaths.to_primitive_chance", 0.3, &err);
+  bool subj_to_string = false;
+  bool subj_to_prim = false;
+  bool repl_hook = false;
+  bool split_value_of = false;
+  bool hook_updates_li = false;
+  for (uint64_t i = 0; ok && i < 120; ++i) {
+    std::unique_ptr<fast::Tree> tree;
+    if (!generate_at_end(re_gen, "", kSeed + 7100 + i, &tree, &err)) {
+      ok = false;
+      break;
+    }
+    std::string_view method;
+    fast::CallExpression* call = find_re_call(tree->root(), &method);
+    if (call == nullptr || call->arguments.empty()) {
+      ok = false;
+      err = "missing regexp method call in RegExpPaths";
+      break;
+    }
+    const std::string_view s_hook =
+        hook_name(call->arguments[0], &hook_updates_li);
+    subj_to_string = subj_to_string || s_hook == "toString";
+    subj_to_prim = subj_to_prim || s_hook == "Symbol.toPrimitive";
+    if (method == "replace" && call->arguments.size() == 2) {
+      const std::string_view r_hook =
+          hook_name(call->arguments[1], &hook_updates_li);
+      repl_hook =
+          repl_hook || r_hook == "toString" || r_hook == "Symbol.toPrimitive";
+    }
+    if (method == "split" && call->arguments.size() == 2) {
+      const std::string_view l_hook =
+          hook_name(call->arguments[1], &hook_updates_li);
+      split_value_of = split_value_of || l_hook == "valueOf";
+    }
+  }
+  const bool re_ok = ok && subj_to_string && subj_to_prim && repl_hook &&
+                     split_value_of && hook_updates_li;
+  checker->Check(
+      "RegExpPaths: coercion hooks cover subject, replace, split, and "
+      "lastIndex",
+      re_ok,
+      re_ok ? "120 samples checked"
+            : (ok ? "missing expected coercion hook on call arguments" : err));
+
+  reg.Reset();
+  bool off_ok = reg.Set("generators.RegExpPaths.coercion_chance", 0.0, &err);
+  for (uint64_t i = 0; off_ok && i < 60; ++i) {
+    std::unique_ptr<fast::Tree> tree;
+    if (!generate_at_end(re_gen, "", kSeed + 7150 + i, &tree, &err)) {
+      off_ok = false;
+      break;
+    }
+    std::string_view method;
+    fast::CallExpression* call = find_re_call(tree->root(), &method);
+    if (call == nullptr) {
+      off_ok = false;
+      err = "missing regexp method call when coercion_chance is 0";
+      break;
+    }
+    for (fast::Expression* arg : call->arguments) {
+      if (arg->Is<fast::ObjectExpression>()) {
+        off_ok = false;
+        err = "unexpected object argument when coercion_chance is 0";
+        break;
+      }
+    }
+  }
+  checker->Check("RegExpPaths: coercion_chance=0 emits no coercion object",
+                 off_ok, off_ok ? "60 samples checked" : err);
+
+  reg.Reset();
+  bool im_ok = reg.Set("generators.Imitation.to_primitive_chance", 0.0, &err);
+  auto check_imitation = [&](const char* source, uint64_t base_seed,
+                             std::string_view expected) -> bool {
+    for (uint64_t i = 0; i < 20; ++i) {
+      std::unique_ptr<fast::Tree> tree;
+      if (!generate_at_end(im_gen, source, base_seed + i, &tree, &err)) {
+        return false;
+      }
+      if (tree->root()->body.size() < 2) {
+        err = "missing Imitation declaration";
+        return false;
+      }
+      auto* decl = tree->root()->body[1]->As<fast::VariableDeclaration>();
+      fast::Expression* init = (decl != nullptr && !decl->declarations.empty())
+                                   ? decl->declarations[0]->init
+                                   : nullptr;
+      if (init == nullptr || hook_name(init, nullptr) != expected) {
+        err = "unexpected Imitation hook method";
+        return false;
+      }
+    }
+    return true;
+  };
+  im_ok = im_ok &&
+          check_imitation("const s0 = \"a\";\n", kSeed + 7200, "toString") &&
+          check_imitation("const n0 = 1;\n", kSeed + 7300, "valueOf");
+  reg.Reset();
+  checker->Check("Imitation: string uses toString and number uses valueOf",
+                 im_ok, im_ok ? "40 samples checked" : err);
+}
 }  // namespace
 
 void RunSelectionChecks(Checker* checker, const std::string& testdata_dir,
@@ -7732,6 +7966,7 @@ void RunSelectionChecks(Checker* checker, const std::string& testdata_dir,
   CheckEs2025Closures(checker);
   CheckTurboshaftConstants(checker);
   CheckValueMutators(checker);
+  CheckRegExpPathsCoercion(checker);
   CheckBoundedCallArguments(checker);
   CheckDefinePropertyElementKey(checker);
   CheckSandboxComponents(checker);

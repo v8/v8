@@ -619,10 +619,10 @@ TurboshaftConstantDecl	2	aaa02c86c549297c	let n = 42; let s = "text"; let a = [1
 TurboshaftConstantDecl	3	02a7a08e37886e95	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 TurboshaftConstantDecl	4	bb442634fb94e12a	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 Imitation	0	77ead46ed8e6df59	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-Imitation	1	12ff4aea954ef375	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+Imitation	1	7410bf761d85583b	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 Imitation	2	618e3193e520b6be	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 Imitation	3	4415748e6eb4d63e	let n = 42; let s = "text"; let w1 = {valueOf() {   let sab0 = new Sha
-Imitation	4	89a1a18f2ffeaf19	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+Imitation	4	e77c521769c49889	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 LiteralFactory	0	518787413adee83d	let n = 42; let s = "text"; function mk0(a0) {   return {c: a0}; } con
 LiteralFactory	1	5fb35657af6a16ad	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 LiteralFactory	2	a33361897c6cee80	let n = 42; let s = "text"; let a = [1, 2, 3]; function mk0(a0, a1) {
@@ -678,11 +678,11 @@ SharedCallee	1	a25962fe32acbf88	let n = 42; let s = "text"; let a = [1, 2, 3]; l
 SharedCallee	2	64ecf1bb8f181c63	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 SharedCallee	3	7a701a9f11abf5f1	let n = 42; let s = "text"; const vs0 = []; try {   vs0.push((-3.49208
 SharedCallee	4	b7a4ba03ea3bf907	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-RegExpPaths	0	b199d4a8603de6c5	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-RegExpPaths	1	ef4ed3e626392c0a	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-RegExpPaths	2	57af42f18dd5faa7	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-RegExpPaths	3	f86ee32840fb8b2d	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
-RegExpPaths	4	c4ba67d3b8b417e4	let n = 42; let s = "text"; let a = [1, 2, 3]; function f0() {   const
+RegExpPaths	0	15a848a2276d41f9	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+RegExpPaths	1	38d3033abf885f3e	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+RegExpPaths	2	df46354d4ba2e354	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+RegExpPaths	3	76d1111ef4dcfe91	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
+RegExpPaths	4	f55d15f0c7f268c3	let n = 42; let s = "text"; let a = [1, 2, 3]; function f0() {   const
 SerializerRoundTrip	0	57b047717f3e6259	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 SerializerRoundTrip	1	55dafd9e5dd3c2fc	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"
 SerializerRoundTrip	2	d14c5c3d85ca6322	let n = 42; let s = "text"; let a = [1, 2, 3]; let o = {x: 1, y: "two"

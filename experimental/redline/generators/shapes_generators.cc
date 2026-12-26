@@ -87,7 +87,7 @@ REDLINE_TUNABLE(kImitationMaxStatements, "generators.Imitation.max_statements",
 REDLINE_TUNABLE(kImitationToPrimitiveChance,
                 "generators.Imitation.to_primitive_chance", 0.5, 0, 1,
                 "probability that a primitive imitation uses "
-                "Symbol.toPrimitive instead of valueOf");
+                "Symbol.toPrimitive instead of valueOf or toString");
 REDLINE_TUNABLE(kImitationSubclassChance,
                 "generators.Imitation.subclass_chance", 0.5, 0, 1,
                 "probability that an object imitation is an instance of a "
@@ -131,8 +131,9 @@ ImitationKind KindOf(JsType type, Random& r) {
   }
 }
 
-// `{valueOf() {...; return v;}}` or `{[Symbol.toPrimitive](hint) {...}}`.
-Expression* PrimitiveImitation(GenContext& ctx, std::string_view orig) {
+// `{valueOf() {...}}`, `{toString() {...}}`, or `[Symbol.toPrimitive](hint)`.
+Expression* PrimitiveImitation(GenContext& ctx, std::string_view orig,
+                               JsType type) {
   Random& r = ctx.rng();
   Tree* t = T(ctx);
   GenContext nested = MethodContext(ctx);
@@ -148,7 +149,8 @@ Expression* PrimitiveImitation(GenContext& ctx, std::string_view orig) {
   body.push_back(mk::Return(t, mk::Id(t, orig)));
   FunctionExpression* fn = mk::Function(t, "", params, std::move(body));
   if (!to_primitive) {
-    return mk::Object(t, {mk::Method(t, "valueOf", fn)});
+    const char* name = type == JsType::kString ? "toString" : "valueOf";
+    return mk::Object(t, {mk::Method(t, name, fn)});
   }
   Property* hook =
       mk::Prop(t, mk::Member(t, mk::Id(t, "Symbol"), "toPrimitive"), fn, true);
@@ -238,9 +240,9 @@ std::vector<Node*> SubclassMembers(GenContext& ctx, CodeGen& cg) {
 }
 
 // Fuzzilli's ImitationGenerator (CodeGenerators.swift:3396). It builds a
-// stand-in for a value. A primitive gets an object with a valueOf or a
-// Symbol.toPrimitive hook. A function gets a proxy. An object gets a
-// subclass instance, or an object with the original as prototype.
+// stand-in for a value. A primitive gets an object with a `valueOf`,
+// `toString`, or `Symbol.toPrimitive` hook. A function gets a proxy. An object
+// gets a subclass instance, or an object with the original as prototype.
 GEN(Imitation) {
   Random& r = ctx.rng();
   Tree* t = T(ctx);
@@ -256,8 +258,8 @@ GEN(Imitation) {
   const JsType type = TypeOf(ctx, orig);
   switch (KindOf(type, r)) {
     case ImitationKind::kPrimitive: {
-      Push(out,
-           cg.Declare(PrimitiveImitation(ctx, orig), JsType::kObject, "w"));
+      Push(out, cg.Declare(PrimitiveImitation(ctx, orig, type), JsType::kObject,
+                           "w"));
       break;
     }
     case ImitationKind::kFunction: {
@@ -4888,8 +4890,8 @@ fast::Expression* AnyIterable(CodeGen& cg) {
 std::vector<ShapesGenerator> ShapesGenerators() {
   return {
       {"Imitation",
-       "a stand-in for a value: valueOf/toPrimitive hook, proxy, subclass "
-       "instance or __proto__ literal",
+       "a stand-in for a value: valueOf/toString/toPrimitive hook, proxy, "
+       "subclass instance or __proto__ literal",
        1.5, kRecursive, GenImitation},
       {"LiteralFactory",
        "function mk(a) { ...; return {x: a}; } called 5-10 times in a loop", 1,

@@ -88,12 +88,91 @@ REDLINE_TUNABLE(kRegExpPathsMaxStatements,
                 "generators.RegExpPaths.max_statements", 3, 1, 16,
                 "most generated statements after the regexp call, and in a "
                 "replacer function");
+REDLINE_TUNABLE(
+    kRegExpPathsCoercionChance, "generators.RegExpPaths.coercion_chance", 0.25,
+    0, 1,
+    "probability that a regexp method argument is an object with a coercion "
+    "hook");
+REDLINE_TUNABLE(
+    kRegExpPathsToPrimitiveChance, "generators.RegExpPaths.to_primitive_chance",
+    0.3, 0, 1,
+    "probability that a coercion hook uses Symbol.toPrimitive instead of "
+    "toString or valueOf");
+REDLINE_TUNABLE(
+    kRegExpPathsHookUpdateLastIndexChance,
+    "generators.RegExpPaths.hook_update_last_index_chance", 0.5, 0, 1,
+    "probability that a coercion hook updates lastIndex on the regexp");
 
-// The replacement argument of Symbol.replace (V8CommonProfile.swift:713-738):
-// a string, a pattern with `$` substitutions or a function.
-Expression* RegExpReplacement(GenContext& ctx, CodeGen& cg) {
+enum class CoercionKind { kString, kNumber };
+
+// Edge-case `lastIndex` value (`V8CommonProfile.swift:654-675`).
+Expression* RegExpLastIndex(GenContext& ctx) {
   Random& r = ctx.rng();
   Tree* t = T(ctx);
+  if (r.Chance(kRegExpPathsEdgeLastIndexChance())) {
+    static constexpr double kLastIndex[] = {
+        -1,           0,           1, 2, 3, 4, 5, 6, 7, 8, 9, 50, 2147483647.0,
+        2147483648.0, 4294967296.0};
+    return mk::Num(
+        t, kLastIndex[r.Index(sizeof(kLastIndex) / sizeof(kLastIndex[0]))]);
+  }
+  switch (r.Index(3)) {
+    case 0:
+      return mk::Undefined(t);
+    case 1:
+      return mk::Id(t, "NaN");
+    default:
+      return mk::Str(t, "Not a Number");
+  }
+}
+
+// Object with a `toString`, `valueOf`, or `Symbol.toPrimitive` hook.
+// The hook runs generated statements and can update `re.lastIndex`.
+Expression* RegExpCoercionObject(GenContext& ctx, std::string_view re,
+                                 CoercionKind kind,
+                                 std::string_view return_var = {}) {
+  Random& r = ctx.rng();
+  Tree* t = T(ctx);
+  GenContext nested = ctx.Nested(true, false, false, false);
+  nested.syntax.in_method = true;
+  const bool to_primitive = r.Chance(kRegExpPathsToPrimitiveChance());
+  std::vector<std::string_view> params;
+  if (to_primitive) {
+    params.push_back(ctx.builder.FreshName("hint"));
+    nested.Declare(params.back(), JsType::kString);
+  }
+  CodeGen inner(nested);
+  Statements body =
+      inner.Body(nested, r.SmallCount(kRegExpPathsMaxStatements.AsInt()));
+  if (r.Chance(kRegExpPathsHookUpdateLastIndexChance())) {
+    body.push_back(
+        inner.Stmt(mk::Assign(t, mk::Member(t, mk::Id(t, re), "lastIndex"),
+                              RegExpLastIndex(nested))));
+  }
+  Expression* result =
+      !return_var.empty()
+          ? static_cast<Expression*>(mk::Id(t, return_var))
+          : (kind == CoercionKind::kString ? inner.String() : inner.Integer());
+  body.push_back(mk::Return(t, result));
+  FunctionExpression* fn = mk::Function(t, "", params, std::move(body));
+  if (!to_primitive) {
+    const char* name = kind == CoercionKind::kString ? "toString" : "valueOf";
+    return mk::Object(t, {mk::Method(t, name, fn)});
+  }
+  Property* hook = mk::Prop(t, WellKnownSymbol(t, "toPrimitive"), fn, true);
+  hook->method = true;
+  return mk::Object(t, {hook});
+}
+
+// The replacement argument of `Symbol.replace`: a string, a pattern with `$`
+// substitutions, a function, or a coercible object.
+Expression* RegExpReplacement(GenContext& ctx, CodeGen& cg,
+                              std::string_view re) {
+  Random& r = ctx.rng();
+  Tree* t = T(ctx);
+  if (r.Chance(kRegExpPathsCoercionChance())) {
+    return RegExpCoercionObject(ctx, re, CoercionKind::kString);
+  }
   switch (r.Index(3)) {
     case 0:
       return cg.String();
@@ -129,15 +208,19 @@ Expression* RegExpMethodCall(GenContext& ctx, CodeGen& cg, std::string_view re,
                              std::string_view subject) {
   Random& r = ctx.rng();
   Tree* t = T(ctx);
+  Expression* subject_arg =
+      r.Chance(kRegExpPathsCoercionChance())
+          ? RegExpCoercionObject(ctx, re, CoercionKind::kString, subject)
+          : static_cast<Expression*>(mk::Id(t, subject));
   auto symbol_call = [&](std::string_view symbol,
                          std::vector<Expression*> args) -> Expression* {
-    args.insert(args.begin(), mk::Id(t, subject));
+    args.insert(args.begin(), subject_arg);
     return mk::Call(t, mk::Index(t, mk::Id(t, re), WellKnownSymbol(t, symbol)),
                     std::move(args));
   };
   switch (r.Index(7)) {
     case 0:
-      return mk::CallMethod(t, mk::Id(t, re), "exec", {mk::Id(t, subject)});
+      return mk::CallMethod(t, mk::Id(t, re), "exec", {subject_arg});
     case 1:
       return symbol_call("match", {});
     case 2: {
@@ -148,12 +231,14 @@ Expression* RegExpMethodCall(GenContext& ctx, CodeGen& cg, std::string_view re,
       return it;
     }
     case 3:
-      return symbol_call("replace", {RegExpReplacement(ctx, cg)});
+      return symbol_call("replace", {RegExpReplacement(ctx, cg, re)});
     case 4:
       return symbol_call("search", {});
     case 5: {
       Expression* limit = nullptr;
-      if (!r.Chance(kRegExpPathsSplitNumericLimitChance())) {
+      if (r.Chance(kRegExpPathsCoercionChance())) {
+        limit = RegExpCoercionObject(ctx, re, CoercionKind::kNumber);
+      } else if (!r.Chance(kRegExpPathsSplitNumericLimitChance())) {
         limit = mk::Str(t, "not a number");
       } else if (r.Coin()) {
         limit = mk::Undefined(t);
@@ -163,14 +248,17 @@ Expression* RegExpMethodCall(GenContext& ctx, CodeGen& cg, std::string_view re,
       return symbol_call("split", {limit});
     }
     default:
-      return mk::CallMethod(t, mk::Id(t, re), "test", {mk::Id(t, subject)});
+      return mk::CallMethod(t, mk::Id(t, re), "test", {subject_arg});
   }
 }
 
 // Fuzzilli's V8RegExpFuzzer (V8CommonProfile.swift:644-792). A function makes
 // a regexp, sets an edge-case lastIndex and calls one regexp method in a try
-// block. The program calls the function twice on the fast path. Then it calls
-// the function once more under %SetForceSlowPath(true).
+// block. Unlike `V8RegExpFuzzer`, it can also wrap the subject, the
+// `Symbol.replace` replacement, and the `Symbol.split` limit in coercion
+// objects that can update `lastIndex`. The program calls the function twice on
+// the fast path. Then it calls the function once more under
+// `%SetForceSlowPath(true)`.
 GEN(RegExpPaths) {
   Random& r = ctx.rng();
   Tree* t = T(ctx);
@@ -183,29 +271,8 @@ GEN(RegExpPaths) {
   body.push_back(mk::Const(t, re, f_cg.RegExp()));
   f_ctx.Declare(re, JsType::kRegExp, true);
 
-  // V8CommonProfile.swift:654-675.
-  Expression* last_index = nullptr;
-  if (r.Chance(kRegExpPathsEdgeLastIndexChance())) {
-    static const double kLastIndex[] = {
-        -1,           0,           1, 2, 3, 4, 5, 6, 7, 8, 9, 50, 2147483647.0,
-        2147483648.0, 4294967296.0};
-    last_index = mk::Num(
-        t, kLastIndex[r.Index(sizeof(kLastIndex) / sizeof(kLastIndex[0]))]);
-  } else {
-    switch (r.Index(3)) {
-      case 0:
-        last_index = mk::Undefined(t);
-        break;
-      case 1:
-        last_index = mk::Id(t, "NaN");
-        break;
-      default:
-        last_index = mk::Str(t, "Not a Number");
-        break;
-    }
-  }
-  body.push_back(f_cg.Stmt(
-      mk::Assign(t, mk::Member(t, mk::Id(t, re), "lastIndex"), last_index)));
+  body.push_back(f_cg.Stmt(mk::Assign(
+      t, mk::Member(t, mk::Id(t, re), "lastIndex"), RegExpLastIndex(f_ctx))));
 
   // V8CommonProfile.swift:646 and :677-683.
   std::string_view subject = ctx.builder.FreshName("s");
@@ -1376,8 +1443,8 @@ GEN(JsonRoundTrip) {
 std::vector<ShapesGenerator> TemplateGenerators() {
   return {
       {"RegExpPaths",
-       "regexp with an edge-case lastIndex and Symbol methods, called on the "
-       "fast path and under %SetForceSlowPath(true)",
+       "regexp with an edge-case lastIndex, coercible arguments, and Symbol "
+       "methods, called on the fast path and under %SetForceSlowPath(true)",
        0.4, kRecursive, GenRegExpPaths},
       {"SerializerRoundTrip",
        "d8.serializer.serialize(v), edit or splice payload bytes, "
